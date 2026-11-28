@@ -102,7 +102,17 @@ public static class StringConcatNullScanner
 
         private readonly Stack<QueryScope> _enclosingQueries = new();
 
-        public void OnEnterSelectStatementScope(SelectStatement node, ModuleWalker walker) => UpdateCurrentState(node);
+        private readonly Dictionary<string, List<string>> _cteFilteredColumns = new(catalog.IdentifierComparer);
+
+        public void OnEnterSelectStatementScope(SelectStatement node, ModuleWalker walker)
+        {
+            UpdateCurrentState(node);
+            _cteFilteredColumns.Clear();
+            foreach (var cte in node.WithCtesAndXmlNamespaces?.CommonTableExpressions ?? [])
+            {
+                _cteFilteredColumns[cte.ExpressionName.Value] = FilteredOutputColumns(cte.QueryExpression, cte.Columns);
+            }
+        }
 
         public void OnEnterInsertStatementScope(InsertStatement node, ModuleWalker walker) => UpdateCurrentState(node);
 
@@ -114,6 +124,7 @@ public static class StringConcatNullScanner
         {
             var nullRejected = CollectNullRejectedColumns(
                 [node.WhereClause?.SearchCondition, node.HavingClause?.SearchCondition, .. NullRejection.PreservedInnerJoinConditions(node.FromClause)]);
+            nullRejected.UnionWith((node.FromClause?.TableReferences ?? []).SelectMany(KeysFilteredByDefiningQuery));
             _enclosingQueries.Push(new QueryScope(nullRejected, DeclaredAliases(node.FromClause)));
 
             if (_concatNullYieldsNullOff || nullReplacedSubqueries.Contains(node))
@@ -144,6 +155,41 @@ public static class StringConcatNullScanner
             var collector = new DeclaredAliasCollector(catalog.IdentifierComparer);
             fromClause?.Accept(collector);
             return collector.Aliases;
+        }
+
+        private IEnumerable<string> KeysFilteredByDefiningQuery(TableReference reference) => reference switch
+        {
+            QueryDerivedTable { Alias.Value: var alias } derived =>
+                QualifiedKeys(alias, FilteredOutputColumns(derived.QueryExpression, derived.Columns)),
+            NamedTableReference { SchemaObject: { SchemaIdentifier: null, BaseIdentifier.Value: var name } } named
+                when _cteFilteredColumns.TryGetValue(name, out var columns) => QualifiedKeys(named.Alias?.Value ?? name, columns),
+            JoinParenthesisTableReference parenthesis => KeysFilteredByDefiningQuery(parenthesis.Join),
+            QualifiedJoin { QualifiedJoinType: QualifiedJoinType.Inner } join =>
+                KeysFilteredByDefiningQuery(join.FirstTableReference).Concat(KeysFilteredByDefiningQuery(join.SecondTableReference)),
+            QualifiedJoin { QualifiedJoinType: QualifiedJoinType.LeftOuter } join => KeysFilteredByDefiningQuery(join.FirstTableReference),
+            _ => [],
+        };
+
+        private static IEnumerable<string> QualifiedKeys(string alias, List<string> columns) =>
+            columns.SelectMany(column => new[] { column.ToUpperInvariant(), $"{alias}.{column}".ToUpperInvariant() });
+
+        private static List<string> FilteredOutputColumns(QueryExpression query, IList<Identifier> declaredColumns)
+        {
+            if (query is not QuerySpecification spec)
+            {
+                return [];
+            }
+
+            var rejected = CollectNullRejectedColumns(
+                [spec.WhereClause?.SearchCondition, spec.HavingClause?.SearchCondition, .. NullRejection.PreservedInnerJoinConditions(spec.FromClause)]);
+            return [.. spec.SelectElements
+                .Select((element, index) => element is SelectScalarExpression { Expression: ColumnReferenceExpression column } scalar
+                    && rejected.Contains(ReferenceKeyOf(column))
+                    ? index < declaredColumns.Count
+                        ? declaredColumns[index].Value
+                        : scalar.ColumnName?.Value ?? column.MultiPartIdentifier.Identifiers[^1].Value
+                    : null)
+                .OfType<string>()];
         }
 
         private bool IsRejectedByAnEnclosingQuery(string referenceKey)

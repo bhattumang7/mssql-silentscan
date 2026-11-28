@@ -8,7 +8,7 @@ internal static class ConcatenatedValueInConstantSql
 
     public static RuleDocContent Content { get; } = new(
         WhyItMatters: """
-            A value this tool proved constant was spliced into an `EXEC`/`sp_executesql` dynamic
+            A value that differs between executions - a runtime value, or one of several constants - is spliced into an `EXEC`/`sp_executesql` dynamic
             SQL string via concatenation rather than authored as one whole literal or passed
             through `sp_executesql`'s own `@params` mechanism - on ANY call shape, whether the site
             is a plain `EXEC(string)` or a proper `sp_executesql` call. Every distinct concatenated
@@ -49,18 +49,16 @@ internal static class ConcatenatedValueInConstantSql
             new RuleDocExample(
                 Title: "A literal value concatenated into an sp_executesql call's own SQL text",
                 NoncompliantSql: """
-                    CREATE PROCEDURE dbo.usp_Find AS
+                    CREATE PROCEDURE dbo.usp_Find @Code VARCHAR(20) AS
                     BEGIN
-                        DECLARE @Code VARCHAR(20) = 'ABC';
                         DECLARE @sql NVARCHAR(MAX) = N'SELECT TOP (10) * FROM dbo.T WHERE Code = ''' + @Code + '''';
                         EXEC sp_executesql @sql;
                     END;
                     """,
                 NoncompliantExplanation: "The proc already reached for sp_executesql, but @Code was still concatenated directly into the SQL text instead of passed as a real parameter - a different @Code value compiles a whole new cached plan every time, exactly as if sp_executesql had never been used at all.",
                 CompliantSql: """
-                    CREATE PROCEDURE dbo.usp_Find AS
+                    CREATE PROCEDURE dbo.usp_Find @Code VARCHAR(20) AS
                     BEGIN
-                        DECLARE @Code VARCHAR(20) = 'ABC';
                         EXEC sp_executesql
                             N'SELECT TOP (10) * FROM dbo.T WHERE Code = @Code',
                             N'@Code VARCHAR(20)',

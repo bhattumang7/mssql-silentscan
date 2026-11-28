@@ -10,6 +10,22 @@ public sealed class SqlScriptParserTests
         AppContext.BaseDirectory, "fixtures", "phase0_spike.sql");
 
     [Fact]
+    public void DecodeFile_AnsiBytesWithoutAByteOrderMark_AreReadAsWindows1252()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllBytes(path, [0x4E, 0x27, 0x92, 0x80, 0x27]);
+
+            Assert.Equal("N'\u2019\u20AC'", SqlScriptParser.DecodeFile(path));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void ParseFile_Phase0Spike_ProducesNoErrors()
     {
         var result = SqlScriptParser.ParseFile(FixturePath);

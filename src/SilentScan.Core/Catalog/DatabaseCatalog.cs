@@ -130,9 +130,9 @@ public sealed class DatabaseCatalog
 
     private Dictionary<string, IReadOnlyList<string>> _viewCompiledColumnsByQualifiedName;
 
-    private readonly Dictionary<string, string> _viewDefinitionTextByQualifiedName;
+    private Dictionary<string, string> _viewDefinitionTextByQualifiedName;
 
-    private readonly Dictionary<string, PartitionFunctionSignature> _partitionFunctionSignatureBySchemeName;
+    private Dictionary<string, PartitionFunctionSignature> _partitionFunctionSignatureBySchemeName;
 
     private Dictionary<string, bool> _moduleUsesQuotedIdentifierByQualifiedName;
 
@@ -507,6 +507,8 @@ public sealed class DatabaseCatalog
         _columnEncryptionKeyMasterKeysByName = new(_columnEncryptionKeyMasterKeysByName, comparer);
         _msShippedObjectNames = new(_msShippedObjectNames, comparer);
         _clrUserDefinedTypeNames = new(_clrUserDefinedTypeNames, comparer);
+        _viewDefinitionTextByQualifiedName = new(_viewDefinitionTextByQualifiedName, comparer);
+        _partitionFunctionSignatureBySchemeName = new(_partitionFunctionSignatureBySchemeName, comparer);
     }
 
     private sealed class TempScopedIdentifierComparer(StringComparer defaultComparer, StringComparer tempComparer) : StringComparer
@@ -652,9 +654,9 @@ public sealed class DatabaseCatalog
 
     public void Remove(string qualifiedName, string? scope)
     {
-        if (scope is not null)
+        if (scope is not null && _tablesByQualifiedName.Remove(Key(qualifiedName, scope)))
         {
-            _tablesByQualifiedName.Remove(Key(qualifiedName, scope));
+            return;
         }
 
         _tablesByQualifiedName.Remove(qualifiedName);
@@ -669,7 +671,7 @@ public sealed class DatabaseCatalog
         {
             if (table.Kind is CatalogTableKind.TemporaryTable or CatalogTableKind.TableVariable or CatalogTableKind.TableType)
             {
-                _tablesByQualifiedName[key] = table;
+                _tablesByQualifiedName.TryAdd(key, table);
             }
         }
 

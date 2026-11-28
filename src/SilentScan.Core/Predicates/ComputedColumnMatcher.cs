@@ -43,7 +43,7 @@ internal static class ComputedColumnMatcher
             if (parameter is not null && Unwrap(parameter) is ColumnReferenceExpression columnRef
                 && catalog.IdentifierComparer.Equals(LastIdentifier(columnRef), baseColumnName)
                 && dataType is not null
-                && SqlTypeReferenceResolver.Resolve(dataType, columnCollation: null) is { } resolvedType
+                && SqlTypeReferenceResolver.Resolve(dataType, columnCollation: null, unsizedStringOrBinaryDefaultLength: 30) is { } resolvedType
                 && resolvedType == explicitType)
             {
                 return true;
@@ -181,8 +181,8 @@ internal static class ComputedColumnMatcher
             : null;
 
     private static bool TypeEqual(DataTypeReference a, DataTypeReference b) =>
-        SqlTypeReferenceResolver.Resolve(a, columnCollation: null) is { } resolvedA
-        && SqlTypeReferenceResolver.Resolve(b, columnCollation: null) is { } resolvedB
+        SqlTypeReferenceResolver.Resolve(a, columnCollation: null, unsizedStringOrBinaryDefaultLength: 30) is { } resolvedA
+        && SqlTypeReferenceResolver.Resolve(b, columnCollation: null, unsizedStringOrBinaryDefaultLength: 30) is { } resolvedB
         && resolvedA == resolvedB;
 
     private static string? LastIdentifier(ColumnReferenceExpression columnRef) =>

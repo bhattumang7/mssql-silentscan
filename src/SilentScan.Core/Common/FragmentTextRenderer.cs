@@ -6,7 +6,7 @@ public static class FragmentTextRenderer
 {
     public static string Render(TSqlFragment fragment)
     {
-        var generator = new Sql160ScriptGenerator();
+        var generator = new Sql170ScriptGenerator();
         generator.GenerateScript(fragment, out var script);
         return script.Trim();
     }

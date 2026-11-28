@@ -203,7 +203,7 @@ public static class ReadableLiveScanWriter
 
         yield return new ReadableBlock.Heading(2, $"Modules with no readable T-SQL body ({result.UnanalyzableModules.Count})");
         yield return new ReadableBlock.Paragraph(
-            "These exist in the database and were deliberately not analyzed - there is no T-SQL text to analyze. They are listed rather than dropped so nothing above is read as covering them.");
+            "These exist in the database and were deliberately not analyzed. They are listed rather than dropped so nothing above is read as covering them.");
 
         if (verbosity == ReadableVerbosity.Brief)
         {
@@ -227,6 +227,7 @@ public static class ReadableLiveScanWriter
         UnanalyzableModuleReason.ClrAssemblyModule => "backed by a CLR assembly",
         UnanalyzableModuleReason.NonStandardModuleType => "non-standard module type (RF/R/D) - never modeled",
         UnanalyzableModuleReason.NumberedProcedureBody => "numbered procedure body #2+ - sys.sql_modules only holds body #1",
+        UnanalyzableModuleReason.DatabaseTrigger => "database-scoped DDL trigger - not modeled",
         _ => throw new ArgumentOutOfRangeException(nameof(reason), reason, "Unhandled UnanalyzableModuleReason."),
     };
 }

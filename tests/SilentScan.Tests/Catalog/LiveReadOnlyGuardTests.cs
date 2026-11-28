@@ -26,6 +26,7 @@ public sealed class LiveReadOnlyGuardTests
     [InlineData("DROP TABLE dbo.T;")]
     [InlineData("CREATE TABLE dbo.T (Id INT);")]
     [InlineData("ALTER TABLE dbo.T ADD Id INT;")]
+    [InlineData("SELECT Id INTO dbo.Copy FROM dbo.T;")]
     [InlineData("EXEC dbo.usp_DoSomething;")]
     [InlineData("TRUNCATE TABLE dbo.T;")]
     [InlineData("SELECT 1; DROP TABLE dbo.T;")]

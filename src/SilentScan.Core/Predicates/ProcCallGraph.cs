@@ -33,6 +33,8 @@ public sealed class ProcCallGraph(
 
     public IReadOnlyList<ProcCallEdge> Edges { get; } = edges;
 
+    public Collation? DefaultCollation { get; init; }
+
     public IReadOnlyList<SpExecuteSqlCallSite> SpExecuteSqlCallSites { get; } = spExecuteSqlCallSites ?? [];
 
     public IEnumerable<ProcCallEdge> EdgesCalling(string calleeQualifiedName) =>

@@ -5,9 +5,6 @@ using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Lineage;
 
-public sealed record RecursiveCteTypeMismatch(
-    string CteName, string ColumnName, SqlType AnchorType, SqlType RecursiveType, string SourcePath, int Line, int Column);
-
 internal readonly record struct CteResolutionContext(
     DatabaseCatalog Catalog, IReadOnlyDictionary<string, ResolvedRelation> ResolvedViews, string SourcePath, string? ProcScope);
 
@@ -15,7 +12,7 @@ public static class CteResolver
 {
     public static IReadOnlyDictionary<string, ResolvedRelation> Resolve(
         WithCtesAndXmlNamespaces? withClause, DatabaseCatalog catalog, IReadOnlyDictionary<string, ResolvedRelation> resolvedViews, string sourcePath, SkipLedger? ledger,
-        string? procScope = null, List<RecursiveCteTypeMismatch>? typeMismatches = null)
+        string? procScope = null)
     {
         var ctes = new Dictionary<string, ResolvedRelation>(catalog.IdentifierComparer);
         if (withClause is null)
@@ -29,7 +26,7 @@ public static class CteResolver
         {
             var name = cte.ExpressionName.Value;
             var columns = ReferencesSelf(cte.QueryExpression, name, catalog.IdentifierComparer)
-                ? ResolveRecursiveAnchor(cte, context, ctes, ledger, typeMismatches)
+                ? ResolveRecursiveAnchor(cte, context, ctes, ledger)
                 : QueryExpressionResolver.Resolve(cte.QueryExpression, catalog, resolvedViews, sourcePath, ledger, new QueryResolutionScope(ctes, procScope));
 
             if (cte.Columns.Count > 0)
@@ -44,9 +41,8 @@ public static class CteResolver
                     ledger?.Record(
                         AnalysisPass.Lineage, sourcePath, cte.StartLine, cte.StartColumn, "CTE column list",
                         $"'{name}' declares {cte.Columns.Count} column name(s) but its query resolved {columns.Count} - column identity can't be trusted");
-                    columns = [.. columns.Select((c, i) => new ResolvedColumn(
-                        i < cte.Columns.Count ? cte.Columns[i].Value : c.Name,
-                        new ColumnProvenance.Unknown("CTE's declared column count does not match its resolved query")))];
+                    columns = [.. cte.Columns.Select(id => new ResolvedColumn(
+                        id.Value, new ColumnProvenance.Unknown("CTE's declared column count does not match its resolved query")))];
                 }
             }
 
@@ -58,7 +54,7 @@ public static class CteResolver
 
     private static List<ResolvedColumn> ResolveRecursiveAnchor(
         CommonTableExpression cte, CteResolutionContext context, IReadOnlyDictionary<string, ResolvedRelation> priorCtes,
-        SkipLedger? ledger, List<RecursiveCteTypeMismatch>? typeMismatches)
+        SkipLedger? ledger)
     {
         var name = cte.ExpressionName.Value;
         var comparer = context.Catalog.IdentifierComparer;
@@ -72,8 +68,6 @@ public static class CteResolver
             return [];
         }
 
-        var anchorBranchCount = FlattenUnionBranches(anchorExpression).Count;
-        var branches = FlattenUnionBranches(cte.QueryExpression);
         var anchorColumns = QueryExpressionResolver.Resolve(
             anchorExpression, context.Catalog, context.ResolvedViews, context.SourcePath, ledger, new QueryResolutionScope(priorCtes, context.ProcScope));
         var finalColumns = anchorColumns.Select(c => c with
@@ -88,85 +82,7 @@ public static class CteResolver
             },
         }).ToList();
 
-        if (typeMismatches is not null)
-        {
-            CompareRecursiveBranchTypes(name, cte, branches.Skip(anchorBranchCount).ToList(), finalColumns, context, priorCtes, typeMismatches);
-        }
-
         return finalColumns;
-    }
-
-    private static void CompareRecursiveBranchTypes(
-        string name, CommonTableExpression cte, List<QueryExpression> recursiveBranches, List<ResolvedColumn> anchorColumns,
-        CteResolutionContext context, IReadOnlyDictionary<string, ResolvedRelation> priorCtes, List<RecursiveCteTypeMismatch> mismatches)
-    {
-        var selfRelation = new ResolvedRelation(QualifiedName: null, anchorColumns);
-        var priorCtesWithSelf = new Dictionary<string, ResolvedRelation>(priorCtes, context.Catalog.IdentifierComparer)
-        {
-            [name] = selfRelation,
-        };
-
-        var columnNames = cte.Columns.Count == anchorColumns.Count
-            ? [.. cte.Columns.Select(c => c.Value)]
-            : anchorColumns.Select(c => c.Name).ToList();
-
-        foreach (var branch in recursiveBranches)
-        {
-            var recursiveColumns = QueryExpressionResolver.Resolve(
-                branch, context.Catalog, context.ResolvedViews, context.SourcePath, ledger: null, new QueryResolutionScope(priorCtesWithSelf, context.ProcScope));
-            if (recursiveColumns.Count != anchorColumns.Count)
-            {
-                continue;
-            }
-
-            var selectElements = (UnwrapParentheses(branch) as QuerySpecification)?.SelectElements;
-
-            for (var i = 0; i < anchorColumns.Count; i++)
-            {
-                var anchorType = ColumnProvenanceAnalysis.TryGetScalarType(anchorColumns[i].Provenance);
-                var recursiveType = ColumnProvenanceAnalysis.TryGetScalarType(recursiveColumns[i].Provenance);
-                if (anchorType is null || recursiveType is null || !TypesProvablyDisagree(anchorType, recursiveType))
-                {
-                    continue;
-                }
-
-                var (line, column) = selectElements is { Count: > 0 } elements && i < elements.Count
-                    ? (elements[i].StartLine, elements[i].StartColumn)
-                    : (branch.StartLine, branch.StartColumn);
-
-                mismatches.Add(new RecursiveCteTypeMismatch(name, columnNames[i], anchorType, recursiveType, context.SourcePath, line, column));
-            }
-        }
-    }
-
-    private static bool TypesProvablyDisagree(SqlType anchor, SqlType recursive)
-    {
-        if (anchor.Category != recursive.Category || anchor.IsMax != recursive.IsMax)
-        {
-            return true;
-        }
-
-        if (!anchor.IsMax && anchor.LengthKnown && recursive.LengthKnown
-            && anchor.Length is { } anchorLength && recursive.Length is { } recursiveLength
-            && anchorLength != recursiveLength)
-        {
-            return true;
-        }
-
-        if (anchor.Precision is { } anchorPrecision && recursive.Precision is { } recursivePrecision && anchorPrecision != recursivePrecision)
-        {
-            return true;
-        }
-
-        if (anchor.Scale is { } anchorScale && recursive.Scale is { } recursiveScale && anchorScale != recursiveScale)
-        {
-            return true;
-        }
-
-        return anchor.IsStringFamily
-            && anchor.Collation?.Name is { } anchorCollation
-            && recursive.Collation?.Name is { } recursiveCollation
-            && !string.Equals(anchorCollation, recursiveCollation, StringComparison.OrdinalIgnoreCase);
     }
 
     private static ColumnProvenance MergeAnchorBranches(string cteName, ColumnProvenance.Union union)
@@ -191,19 +107,6 @@ public static class CteResolver
         return ReferencesSelf(binary.FirstQueryExpression, cteName, comparer)
             ? FindAnchorExpression(binary.FirstQueryExpression, cteName, comparer)
             : binary.FirstQueryExpression;
-    }
-
-    private static List<QueryExpression> FlattenUnionBranches(QueryExpression queryExpression)
-    {
-        var unwrapped = UnwrapParentheses(queryExpression);
-        if (unwrapped is not BinaryQueryExpression binary)
-        {
-            return [unwrapped];
-        }
-
-        var branches = FlattenUnionBranches(binary.FirstQueryExpression);
-        branches.AddRange(FlattenUnionBranches(binary.SecondQueryExpression));
-        return branches;
     }
 
     private static QueryExpression UnwrapParentheses(QueryExpression queryExpression) =>

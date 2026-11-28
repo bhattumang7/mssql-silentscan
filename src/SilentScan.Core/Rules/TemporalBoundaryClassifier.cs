@@ -28,8 +28,9 @@ public static partial class TemporalBoundaryClassifier
 
     private static int CountFractionalDigits(string text)
     {
+        var timeStart = text.IndexOf(':', StringComparison.Ordinal);
         var dotIndex = text.LastIndexOf('.');
-        if (dotIndex < 0)
+        if (timeStart < 0 || dotIndex < timeStart)
         {
             return 0;
         }

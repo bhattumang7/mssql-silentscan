@@ -1,5 +1,6 @@
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 using SilentScan.Core.Catalog;
+using SilentScan.Core.Common;
 using SilentScan.Core.Lineage;
 using SilentScan.Core.Parsing;
 using SilentScan.Core.Predicates.Normalization;
@@ -12,12 +13,13 @@ public static class NotInNullableSubqueryScanner
 
     public static IReadOnlyList<NotInNullableSubqueryFinding> Scan(SqlParseResult parseResult, DatabaseCatalog catalog)
     {
-        var rule = CreateRule(parseResult.SourcePath, catalog);
+        var rule = CreateRule(parseResult.SourcePath, catalog, parseResult.Fragment);
         var walker = new ModuleWalker(parseResult.SourcePath, catalog, EmptyResolvedViews, rules: [rule]);
         parseResult.Fragment.Accept(walker);
     return Harvest(rule);
     }
-    internal static Rule CreateRule(string sourcePath, DatabaseCatalog catalog) => new(sourcePath, catalog);
+    internal static Rule CreateRule(string sourcePath, DatabaseCatalog catalog, TSqlFragment fragment) =>
+        new(sourcePath, catalog, SetOptionByStatementResolver.ResolveFinal(fragment, SetOptions.AnsiNulls, setting: false).MaySet);
 
     internal static IReadOnlyList<NotInNullableSubqueryFinding> Harvest(Rule rule) =>
             [
@@ -28,7 +30,7 @@ public static class NotInNullableSubqueryScanner
         ];
 
 
-    internal sealed class Rule(string sourcePath, DatabaseCatalog catalog) : IModuleRule
+    internal sealed class Rule(string sourcePath, DatabaseCatalog catalog, bool scriptTurnsAnsiNullsOff) : IModuleRule
     {
         public List<NotInNullableSubqueryFinding> Findings { get; } = [];
 
@@ -43,7 +45,7 @@ public static class NotInNullableSubqueryScanner
 
         private void InspectSearchCondition(BooleanExpression? searchCondition, ModuleWalker walker)
         {
-            if (searchCondition is null)
+            if (searchCondition is null || walker.RunsWithAnsiNullsOff(scriptTurnsAnsiNullsOff))
             {
                 return;
             }

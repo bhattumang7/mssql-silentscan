@@ -71,9 +71,7 @@ public static class OuterJoinPredicateCollapseScanner
 
         private void Inspect(FromClause? fromClause, WhereClause? whereClause, ModuleWalker walker)
         {
-            _ansiNullsOff = walker.CurrentProcScope is { } module && catalog.TryGetModuleUsesAnsiNulls(module, out var usesAnsiNulls)
-                ? !usesAnsiNulls
-                : scriptTurnsAnsiNullsOff;
+            _ansiNullsOff = walker.RunsWithAnsiNullsOff(scriptTurnsAnsiNullsOff);
 
             if (fromClause is null || whereClause?.SearchCondition is not { } searchCondition)
             {

@@ -6,6 +6,8 @@ public enum UnanalyzableModuleReason
 
     Encrypted,
 
+    DatabaseTrigger,
+
     NonStandardModuleType,
 
     NumberedProcedureBody,

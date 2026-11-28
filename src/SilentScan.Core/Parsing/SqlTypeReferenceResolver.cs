@@ -9,6 +9,10 @@ public static class SqlTypeReferenceResolver
 {
     private const string SysnameTypeName = "sysname";
 
+    private const int DefaultDecimalPrecision = 18;
+
+    private const int LargestRealMantissaBits = 24;
+
     private static readonly Dictionary<string, SqlTypeCategory> BuiltInClrTypeNames =
         new Dictionary<string, SqlTypeCategory>(StringComparer.OrdinalIgnoreCase)
         {
@@ -145,22 +149,17 @@ public static class SqlTypeReferenceResolver
             ? int.Parse(p.Value, CultureInfo.InvariantCulture)
             : 53;
 
-        return new SqlType(category, Precision: precision);
+        return new SqlType(precision <= LargestRealMantissaBits ? SqlTypeCategory.Real : category, Precision: precision);
     }
 
     private static SqlType ResolveDecimal(SqlTypeCategory category, SqlDataTypeReference sqlDataType)
     {
-        int? precision = null;
-        int? scale = null;
-        if (sqlDataType.Parameters.Count > 0 && sqlDataType.Parameters[0] is IntegerLiteral p)
-        {
-            precision = int.Parse(p.Value, CultureInfo.InvariantCulture);
-        }
-
-        if (sqlDataType.Parameters.Count > 1 && sqlDataType.Parameters[1] is IntegerLiteral s)
-        {
-            scale = int.Parse(s.Value, CultureInfo.InvariantCulture);
-        }
+        var precision = sqlDataType.Parameters.Count > 0 && sqlDataType.Parameters[0] is IntegerLiteral p
+            ? int.Parse(p.Value, CultureInfo.InvariantCulture)
+            : DefaultDecimalPrecision;
+        var scale = sqlDataType.Parameters.Count > 1 && sqlDataType.Parameters[1] is IntegerLiteral s
+            ? int.Parse(s.Value, CultureInfo.InvariantCulture)
+            : 0;
 
         return new SqlType(category, Precision: precision, Scale: scale);
     }

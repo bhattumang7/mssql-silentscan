@@ -35,9 +35,8 @@ public sealed class DynamicSqlUnparameterizedTests
     public void ExecStringConcatenatesLiteralValue_FiresBothKinds()
     {
         var appSql =
-            "CREATE PROCEDURE dbo.usp_Find AS\n" +
+            "CREATE PROCEDURE dbo.usp_Find @Code VARCHAR(20) AS\n" +
             "BEGIN\n" +
-            "    DECLARE @Code VARCHAR(20) = 'ABC'\n" +
             "    EXEC('SELECT * FROM dbo.T a JOIN dbo.T b ON a.Name = b.Name WHERE a.Code = ''' + @Code + '''')\n" +
             "END\n";
 
@@ -49,7 +48,7 @@ public sealed class DynamicSqlUnparameterizedTests
         Assert.All(result.UnparameterizedFindings, f =>
         {
             Assert.Equal("app.sql", f.SourcePath);
-            Assert.Equal(4, f.Line);
+            Assert.Equal(3, f.Line);
         });
     }
 
@@ -58,9 +57,8 @@ public sealed class DynamicSqlUnparameterizedTests
     {
 
         var appSql =
-            "CREATE PROCEDURE dbo.usp_Find AS\n" +
+            "CREATE PROCEDURE dbo.usp_Find @Code VARCHAR(20) AS\n" +
             "BEGIN\n" +
-            "    DECLARE @Code VARCHAR(20) = 'ABC'\n" +
             "    DECLARE @sql NVARCHAR(MAX) = N'SELECT * FROM dbo.T a JOIN dbo.T b ON a.Name = b.Name WHERE a.Code = ''' + @Code + ''''\n" +
             "    EXEC sp_executesql @sql\n" +
             "END\n";
@@ -78,9 +76,8 @@ public sealed class DynamicSqlUnparameterizedTests
     public void ConcatenatedValueInAStatementTheEngineCanAutoParameterize_NeverFires(string dynamicSql)
     {
         var appSql =
-            "CREATE PROCEDURE dbo.usp_Find AS\n" +
+            "CREATE PROCEDURE dbo.usp_Find @Code VARCHAR(20) AS\n" +
             "BEGIN\n" +
-            "    DECLARE @Code VARCHAR(20) = 'ABC'\n" +
             $"    EXEC('{dynamicSql}')\n" +
             "END\n";
 
@@ -96,13 +93,31 @@ public sealed class DynamicSqlUnparameterizedTests
     public void ConcatenatedValueInAStatementTheEngineCannotAutoParameterize_Fires(string dynamicSql)
     {
         var appSql =
-            "CREATE PROCEDURE dbo.usp_Find AS\n" +
+            "CREATE PROCEDURE dbo.usp_Find @Code VARCHAR(20) AS\n" +
             "BEGIN\n" +
-            "    DECLARE @Code VARCHAR(20) = 'ABC'\n" +
             $"    EXEC('{dynamicSql}')\n" +
             "END\n";
 
         Assert.Contains(Analyze(appSql).UnparameterizedFindings, f => f.Kind == UnparameterizedDynamicSqlFindingKind.ConcatenatedValueInConstantSql);
+    }
+
+    [Theory]
+    [InlineData("DECLARE @Code VARCHAR(20) = 'ABC';", false)]
+    [InlineData("DECLARE @Code VARCHAR(20) = 'ABC'; IF @Flag = 1 SET @Code = 'XYZ';", true)]
+    public void AValueSpliceIsReportedOnlyWhenMoreThanOneTextCanReachTheEngine(string prelude, bool fires)
+    {
+        var appSql =
+            "CREATE PROCEDURE dbo.usp_Find @Flag INT AS\n"
+            + "BEGIN\n"
+            + $"    {prelude}\n"
+            + "    EXEC('SELECT * FROM dbo.T a JOIN dbo.T b ON a.Name = b.Name WHERE a.Code = ''' + @Code + '''')\n"
+            + "END\n";
+        var (catalog, lineage) = BuildCatalog();
+        var parseResult = SqlScriptParser.ParseText("app.sql", appSql);
+
+        var result = DynamicSqlPipeline.Analyze(DynamicSqlScannerV2.Scan(parseResult).AnalyzableScripts, catalog, lineage);
+
+        Assert.Equal(fires, result.UnparameterizedFindings.Count > 0);
     }
 
     [Fact]
@@ -139,9 +154,8 @@ public sealed class DynamicSqlUnparameterizedTests
     public void OnlyShapesTheEngineLeavesUnparameterizedAreReported(string inner, bool fires)
     {
         var appSql =
-            "CREATE PROCEDURE dbo.usp_Find AS\n"
+            "CREATE PROCEDURE dbo.usp_Find @Code VARCHAR(20) AS\n"
             + "BEGIN\n"
-            + "    DECLARE @Code VARCHAR(20) = 'ABC'\n"
             + $"    EXEC('{inner}')\n"
             + "END\n";
 

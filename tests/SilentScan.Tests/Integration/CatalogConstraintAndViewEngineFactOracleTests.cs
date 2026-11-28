@@ -8,6 +8,61 @@ public sealed class CatalogConstraintAndViewEngineFactOracleTests : OracleTestFi
 {
     protected override string DatabaseNameSeed => nameof(CatalogConstraintAndViewEngineFactOracleTests);
 
+    [Fact]
+    public async Task AlterColumnWithoutNullability_MakesTheColumnNullableAndInlineClusteredIndexesAreClustered()
+    {
+        await using var connection = await OpenConnectionAsync();
+        await ExecuteAsync(connection, """
+            CREATE TABLE dbo.Altered (a INT NOT NULL, b INT NOT NULL, INDEX cx CLUSTERED (b));
+            SET ANSI_NULL_DFLT_ON OFF; SET ANSI_NULL_DFLT_OFF ON;
+            ALTER TABLE dbo.Altered ALTER COLUMN a BIGINT;
+            CREATE TABLE dbo.Displaced (a INT NOT NULL, b INT NULL, CONSTRAINT PK_Displaced PRIMARY KEY (a), CONSTRAINT UQ_Displaced UNIQUE CLUSTERED (b));
+            """);
+
+        Assert.True(await ScalarAsync<bool>(connection, "SELECT is_nullable FROM sys.columns WHERE object_id = OBJECT_ID('dbo.Altered') AND name = 'a';"));
+        Assert.Equal("cx", await ScalarAsync<string>(connection, "SELECT name FROM sys.indexes WHERE object_id = OBJECT_ID('dbo.Altered') AND type_desc = 'CLUSTERED';"));
+        Assert.Equal("UQ_Displaced", await ScalarAsync<string>(connection, "SELECT name FROM sys.indexes WHERE object_id = OBJECT_ID('dbo.Displaced') AND type_desc = 'CLUSTERED';"));
+    }
+
+    [Fact]
+    public async Task TableVariableColumnsTakeTheDatabaseCollationWhileTempTablesTakeTempdbs()
+    {
+        var database = "SilentScan_Collation_" + Guid.NewGuid().ToString("N");
+        await ExecuteAsync($"CREATE DATABASE [{database}] COLLATE Latin1_General_100_BIN2;");
+        try
+        {
+            await using var connection = await OpenConnectionAsync();
+            await connection.ChangeDatabaseAsync(database);
+
+            var tableVariable = await ScalarAsync<int>(connection, "DECLARE @t TABLE (c VARCHAR(10)); INSERT INTO @t VALUES ('a'); SELECT COUNT(*) FROM @t WHERE c = 'A';");
+            var tempTable = await ScalarAsync<int>(connection, "CREATE TABLE #x (c VARCHAR(10)); INSERT INTO #x VALUES ('a'); SELECT COUNT(*) FROM #x WHERE c = 'A';");
+
+            Assert.Equal(0, tableVariable);
+            Assert.Equal(1, tempTable);
+        }
+        finally
+        {
+            Microsoft.Data.SqlClient.SqlConnection.ClearAllPools();
+            await ExecuteAsync($"ALTER DATABASE [{database}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [{database}];");
+        }
+    }
+
+    [Fact]
+    public async Task DatabaseScopedDdlTriggers_AreListedAsUnanalyzedModules()
+    {
+        await ExecuteAsync("CREATE TRIGGER audit_ddl ON DATABASE FOR CREATE_TABLE AS PRINT 'created';");
+        try
+        {
+            var read = await new SilentScan.Verify.Catalog.LiveModuleReader(Options.BuildConnectionString(DatabaseName)).ReadAsync();
+
+            Assert.Contains(read.Unanalyzable, module => module.ObjectName == "audit_ddl");
+        }
+        finally
+        {
+            await ExecuteAsync("DROP TRIGGER audit_ddl ON DATABASE;");
+        }
+    }
+
     protected override string Ddl => """
         CREATE TABLE dbo.ChkNull (Id INT NOT NULL, Qty INT NULL, CONSTRAINT CK_ChkNull CHECK (Qty > 0));
         GO

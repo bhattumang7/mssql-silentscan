@@ -52,6 +52,13 @@ public sealed class NotInNullableSubqueryOracleTests : RuleOracle
         new(new("null-rejecting-not-like", Setup, "SELECT Id FROM dbo.Parent WHERE Id NOT IN (SELECT RefId FROM dbo.ChildNullable WHERE RefId NOT LIKE '9%');"), SelectFiring),
         new(new("null-rejecting-between", Setup, "SELECT Id FROM dbo.Parent WHERE Id NOT IN (SELECT RefId FROM dbo.ChildNullable WHERE RefId BETWEEN 0 AND 100);"), SelectFiring),
         new(new("delete-behind-is-not-null-filter", Setup, "DELETE FROM dbo.Parent WHERE Id NOT IN (SELECT RefId FROM dbo.ChildNullable WHERE RefId IS NOT NULL);", "is-not-null-filter"), DeleteFiring),
+        new(
+            new(
+                "module-created-with-ansi-nulls-off",
+                Setup + "\nSET ANSI_NULLS OFF;\nGO\nCREATE PROCEDURE dbo.Legacy AS SELECT Id FROM dbo.Parent WHERE Id NOT IN (SELECT RefId FROM dbo.ChildNullable);\nGO\nSET ANSI_NULLS ON;\nGO\n",
+                "EXEC dbo.Legacy;"),
+            SelectFiring,
+            OwnSetup: true),
         new(new("update-behind-is-not-null-filter", Setup, "UPDATE dbo.Parent SET Tag = 1 WHERE Id NOT IN (SELECT RefId FROM dbo.ChildNullable WHERE RefId IS NOT NULL);", "is-not-null-filter"), UpdateFiring),
     ];
 }

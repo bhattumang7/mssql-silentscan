@@ -11,7 +11,7 @@ public static class LiveReadOnlyGuard
     public static void AssertSelectOnly(string sql)
     {
         var statements = ParseSingleBatch(sql);
-        var disallowed = statements.FirstOrDefault(s => s is not SelectStatement);
+        var disallowed = statements.FirstOrDefault(s => s is not SelectStatement { Into: null });
         if (disallowed is not null)
         {
             throw new InvalidOperationException(
@@ -22,7 +22,7 @@ public static class LiveReadOnlyGuard
     public static void AssertDescribeFirstResultSetProbeOnly(string sql)
     {
         var statements = ParseSingleBatch(sql);
-        var disallowed = statements.FirstOrDefault(s => s is not SelectStatement
+        var disallowed = statements.FirstOrDefault(s => s is not SelectStatement { Into: null }
             && s is not ExecuteStatement { ExecuteSpecification.ExecutableEntity: ExecutableProcedureReference });
         if (disallowed is not null)
         {

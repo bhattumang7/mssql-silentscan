@@ -48,6 +48,17 @@ public sealed class NotInNullableSubqueryScannerTests
         Assert.Single(Scan(sql));
     }
 
+    [Theory]
+    [InlineData("SET ANSI_NULLS OFF;", false)]
+    [InlineData("IF 1 = 1 SET ANSI_NULLS OFF;", false)]
+    [InlineData("SET ANSI_NULLS OFF; SET ANSI_NULLS ON;", true)]
+    public void AnsiNullsOffInTheScript_Suppresses(string prefix, bool fires)
+    {
+        var findings = Scan(prefix + " SELECT Id FROM dbo.Parent WHERE Id NOT IN (SELECT RefId FROM dbo.ChildNullable);");
+
+        Assert.Equal(fires, findings.Count == 1);
+    }
+
     [Fact]
     public void NullableSubqueryColumn_Fires()
     {

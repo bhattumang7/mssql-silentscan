@@ -41,7 +41,9 @@ public sealed record Collation(string Name, CollationSource Source = CollationSo
         Name.EndsWith("_AI", StringComparison.OrdinalIgnoreCase)
         || Name.Contains("_AI_", StringComparison.OrdinalIgnoreCase);
 
-    public bool GuaranteesDistinctLiteralsAreUnequal => IsCaseSensitive && !IsAccentInsensitive;
+    public bool GuaranteesDistinctLiteralsAreUnequal =>
+        Name.EndsWith("_BIN", StringComparison.OrdinalIgnoreCase)
+        || Name.Contains("_BIN2", StringComparison.OrdinalIgnoreCase);
 
     public bool IsUtf8 => Name.EndsWith("_UTF8", StringComparison.OrdinalIgnoreCase);
 

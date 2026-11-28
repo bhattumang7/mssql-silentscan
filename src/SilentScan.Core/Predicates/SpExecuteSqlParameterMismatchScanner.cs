@@ -1,5 +1,6 @@
 using SilentScan.Core.Common;
 using SilentScan.Core.Rules;
+using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Predicates;
 
@@ -13,7 +14,7 @@ public static class SpExecuteSqlParameterMismatchScanner
         {
             foreach (var binding in callSite.Bindings)
             {
-                AddIfNarrowing(findings, callSite, binding);
+                AddIfNarrowing(findings, callSite, binding, graph.DefaultCollation);
             }
         }
 
@@ -27,12 +28,12 @@ public static class SpExecuteSqlParameterMismatchScanner
     }
 
     private static void AddIfNarrowing(
-        List<SpExecuteSqlParameterMismatchFinding> findings, SpExecuteSqlCallSite callSite, SpExecuteSqlParameterBinding binding)
+        List<SpExecuteSqlParameterMismatchFinding> findings, SpExecuteSqlCallSite callSite, SpExecuteSqlParameterBinding binding, Collation? defaultCollation)
     {
         if (binding.CallerVariableWasAssignedBeforeCall
             && binding.CallerArgumentType is { } callerType
             && binding.DeclaredType is { } declaredType
-            && WriteLossClassifier.Classify(declaredType, callerType, binding.CallerArgumentExpression, isVariableTarget: true) is { } passedInKind
+            && WriteLossClassifier.Classify(declaredType, callerType, binding.CallerArgumentExpression, isVariableTarget: true, defaultCollation: defaultCollation) is { } passedInKind
             && !(callSite.NumericRoundAbortOn && WriteLossClassifier.RaisesUnderNumericRoundAbort(passedInKind, declaredType, callerType)))
         {
             findings.Add(new SpExecuteSqlParameterMismatchFinding(
@@ -45,7 +46,7 @@ public static class SpExecuteSqlParameterMismatchScanner
             && binding.CallerVariableName is { } callerVariableName
             && binding.CallerArgumentType is { } outputCallerType
             && binding.DeclaredType is { } outputDeclaredType
-            && WriteLossClassifier.Classify(outputCallerType, outputDeclaredType, sourceExpression: null, isVariableTarget: true) is { } passedBackKind
+            && WriteLossClassifier.Classify(outputCallerType, outputDeclaredType, sourceExpression: null, isVariableTarget: true, defaultCollation: defaultCollation) is { } passedBackKind
             && !(callSite.NumericRoundAbortOn && WriteLossClassifier.RaisesUnderNumericRoundAbort(passedBackKind, outputCallerType, outputDeclaredType)))
         {
             findings.Add(new SpExecuteSqlParameterMismatchFinding(

@@ -45,7 +45,7 @@ public sealed class LiveTableRowValueFetcher(SqlConnection connection) : ILiveRo
         var whereClause = equalityKeys.Count == 0
             ? string.Empty
             : "WHERE " + string.Join(" AND ", equalityKeys.Select((k, i) => $"{Bracket(k.Column)} = @p{i}"));
-        var sql = $"SELECT DISTINCT TOP ({maxRows}) {Bracket(selectColumn)} FROM {Bracket(parts[0])}.{Bracket(parts[1])} {whereClause};";
+        var sql = $"SELECT DISTINCT TOP ({maxRows + 1L}) {Bracket(selectColumn)} FROM {Bracket(parts[0])}.{Bracket(parts[1])} {whereClause};";
 
         try
         {
@@ -55,14 +55,16 @@ public sealed class LiveTableRowValueFetcher(SqlConnection connection) : ILiveRo
                 command.Parameters.AddWithValue($"@p{i}", equalityKeys[i].LiteralValue);
             }
 
-            var values = new List<string>(maxRows);
+            var values = new List<string>();
             await using var reader = await command.ExecuteReaderAsync();
             while (await reader.ReadAsync())
             {
-                if (!await reader.IsDBNullAsync(0))
+                if (await reader.IsDBNullAsync(0) || values.Count == maxRows)
                 {
-                    values.Add(reader.GetValue(0)?.ToString() ?? string.Empty);
+                    return null;
                 }
+
+                values.Add(Convert.ToString(reader.GetValue(0), System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty);
             }
 
             return values.Count > 0 ? values : null;

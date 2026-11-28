@@ -13,7 +13,7 @@ public static partial class WriteLossClassifier
 
     public static Predicates.WriteLossKind? Classify(
         SqlType? target, SqlType? source, ScalarExpression? sourceExpression, bool isVariableTarget,
-        Func<ScalarExpression, SqlType?>? operandType = null)
+        Func<ScalarExpression, SqlType?>? operandType = null, Collation? defaultCollation = null)
     {
         if (target is null || source is null)
         {
@@ -22,7 +22,8 @@ public static partial class WriteLossClassifier
 
         var literal = Unwrap(sourceExpression) as Literal;
 
-        if (IsUnicodeReplacementRisk(target, source, literal) && !IsProvablyRepresentable(target, sourceExpression, operandType))
+        var collated = target.Collation is null ? target with { Collation = defaultCollation } : target;
+        if (IsUnicodeReplacementRisk(collated, source, literal) && !IsProvablyRepresentable(collated, sourceExpression, operandType))
         {
             return Predicates.WriteLossKind.UnicodeToNonUnicodeReplacement;
         }
@@ -287,7 +288,7 @@ public static partial class WriteLossClassifier
 
         if (CollationCodePageCatalog.TryGetCodePage(target.Collation?.Name) is not { } codePage)
         {
-            return false;
+            return true;
         }
 
         var encoding = Encoding.GetEncoding(codePage);
@@ -323,6 +324,10 @@ public static partial class WriteLossClassifier
         var fractional = text[(dot + 1)..];
         return fractional.Length <= targetScale || fractional[targetScale..].All(c => c == '0');
     }
+
+    [System.Text.RegularExpressions.GeneratedRegex(
+        @"\d[Tt]\d", System.Text.RegularExpressions.RegexOptions.None, matchTimeoutMilliseconds: 100)]
+    private static partial System.Text.RegularExpressions.Regex IsoTimeSeparatorRegex();
 
     [System.Text.RegularExpressions.GeneratedRegex(
         @"[T ]00:00(:00)?(\.0+)?$", System.Text.RegularExpressions.RegexOptions.None, matchTimeoutMilliseconds: 100)]
@@ -414,7 +419,7 @@ public static partial class WriteLossClassifier
         }
 
         var value = stringLiteral.Value;
-        if (!value.Contains(':', StringComparison.Ordinal) && !value.Contains('T', StringComparison.OrdinalIgnoreCase))
+        if (!value.Contains(':', StringComparison.Ordinal) && !IsoTimeSeparatorRegex().IsMatch(value))
         {
             return true;
         }

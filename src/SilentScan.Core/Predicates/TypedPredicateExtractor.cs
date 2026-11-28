@@ -857,14 +857,21 @@ public static class TypedPredicateExtractor
             EmitAssignment(new AssignmentSite(target, tableQualifiedName, name, targetType, sourceType, source, scopeChain, walker));
         }
 
+        private static SqlType? WithDeclaredDefaultLength(SqlType? type) =>
+            type is { Length: null, LengthKnown: true, IsMax: false, Category: SqlTypeCategory.Char or SqlTypeCategory.VarChar
+                or SqlTypeCategory.NChar or SqlTypeCategory.NVarChar or SqlTypeCategory.Binary or SqlTypeCategory.VarBinary }
+                ? type with { Length = 1 }
+                : type;
+
         private bool EmitAssignment(AssignmentSite site)
         {
             Func<ScalarExpression, SqlType?>? operandType = site.Scope is null || site.Walker is null
                 ? null
                 : leaf => OperandType(ResolveOperand(leaf, site.Scope, site.Walker));
+            var targetType = WithDeclaredDefaultLength(site.TargetType);
             var kind = Rules.WriteLossClassifier.Classify(
-                site.TargetType, site.SourceType, site.Source as ScalarExpression,
-                isVariableTarget: site.Target.IsSilentTarget() || IsAnsiWarningsOffForCurrentStatement, operandType);
+                targetType, site.SourceType, site.Source as ScalarExpression,
+                isVariableTarget: site.Target.IsSilentTarget() || IsAnsiWarningsOffForCurrentStatement, operandType, catalog.DefaultCollation);
             if (kind is null || !site.Target.IsOracleVerified(kind.Value))
             {
                 return false;
@@ -1500,7 +1507,9 @@ public static class TypedPredicateExtractor
             if (TypeInference.BuiltinFunctionTypeResolver.TryGetArgumentTypeIndex(name) is { } argumentIndex && functionCall.Parameters.Count > argumentIndex)
             {
                 var argumentType = OperandType(ResolveOperand(functionCall.Parameters[argumentIndex], scopeChain, walker));
-                argumentType = TypeInference.BuiltinFunctionTypeResolver.AdjustArgumentTypeFunctionResult(name, argumentType);
+                argumentType = TypeInference.BuiltinFunctionTypeResolver.PromoteForUnicodeOperand(
+                    name, functionCall.Parameters, TypeInference.BuiltinFunctionTypeResolver.AdjustArgumentTypeFunctionResult(name, argumentType),
+                    parameter => OperandType(ResolveOperand(parameter, scopeChain, walker)));
                 return new PredicateOperand.Value(argumentType);
             }
 

@@ -194,13 +194,30 @@ public sealed class WriteLossClassifierTests
     [Fact]
     public void UnicodeReplacement_NonUtf8CollationTarget_StillFlags()
     {
-        var target = new SqlType(SqlTypeCategory.VarChar, Length: 20);
+        var target = new SqlType(SqlTypeCategory.VarChar, Length: 20, Collation: new Collation("Latin1_General_CI_AS", CollationSource.ColumnExplicit));
         var source = new SqlType(SqlTypeCategory.NVarChar, Length: 5);
         var literal = new StringLiteral { IsNational = true, Value = "龍龍龍龍龍" };
 
         var kind = WriteLossClassifier.Classify(target, source, literal, isVariableTarget: true);
 
         Assert.Equal(WriteLossKind.UnicodeToNonUnicodeReplacement, kind);
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("Latin1_General_CI_AS", true)]
+    [InlineData("Japanese_CI_AS", false)]
+    public void UnicodeReplacement_LiteralIsFlaggedOnlyWhenTheCodePageIsKnownToLackIt(string? databaseCollation, bool flags)
+    {
+        var target = new SqlType(SqlTypeCategory.VarChar, Length: 20);
+        var source = new SqlType(SqlTypeCategory.NVarChar, Length: 3);
+        var literal = new StringLiteral { IsNational = true, Value = "日本語" };
+
+        var kind = WriteLossClassifier.Classify(
+            target, source, literal, isVariableTarget: true,
+            defaultCollation: databaseCollation is null ? null : new Collation(databaseCollation, CollationSource.DatabaseDefaultFromDdl));
+
+        Assert.Equal(flags, kind == WriteLossKind.UnicodeToNonUnicodeReplacement);
     }
 
     [Fact]

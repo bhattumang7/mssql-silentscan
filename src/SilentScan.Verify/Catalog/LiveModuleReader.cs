@@ -23,7 +23,9 @@ public sealed class LiveModuleReader
         var nonStandard = await ReadNonStandardModuleTypesAsync(connection, cancellationToken);
         var numberedProcedureBodies = await ReadNumberedProcedureBodiesBeyondFirstAsync(connection, cancellationToken);
 
-        return new LiveModuleReadResult(modules, [.. encrypted, .. clr, .. nonStandard, .. numberedProcedureBodies]);
+        var databaseTriggers = await ReadDatabaseTriggersAsync(connection, cancellationToken);
+
+        return new LiveModuleReadResult(modules, [.. encrypted, .. clr, .. nonStandard, .. numberedProcedureBodies, .. databaseTriggers]);
     }
 
     private static async Task<List<LiveModule>> ReadReadableModulesAsync(SqlConnection connection, IScanStage? stage, CancellationToken cancellationToken)
@@ -109,6 +111,18 @@ public sealed class LiveModuleReader
             """;
 
         return await ReadUnanalyzableAsync(connection, sql, UnanalyzableModuleReason.NonStandardModuleType, cancellationToken);
+    }
+
+    private static async Task<List<UnanalyzableModule>> ReadDatabaseTriggersAsync(SqlConnection connection, CancellationToken cancellationToken)
+    {
+        const string sql = """
+            SELECT N'(database)' AS schema_name, t.name AS object_name, t.type AS object_type
+            FROM sys.triggers t
+            WHERE t.parent_class = 0 AND t.is_ms_shipped = 0
+            ORDER BY t.name;
+            """;
+
+        return await ReadUnanalyzableAsync(connection, sql, UnanalyzableModuleReason.DatabaseTrigger, cancellationToken);
     }
 
     private static async Task<List<UnanalyzableModule>> ReadNumberedProcedureBodiesBeyondFirstAsync(SqlConnection connection, CancellationToken cancellationToken)
