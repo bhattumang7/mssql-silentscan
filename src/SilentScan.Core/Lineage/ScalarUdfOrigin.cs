@@ -8,7 +8,8 @@ public sealed record ScalarUdfOrigin(
     ScalarUdfContext OriginContext,
     string OriginSourcePath,
     int OriginLine,
-    int Depth);
+    int Depth,
+    bool IsInlined = false);
 
 public static class ScalarUdfContextExtensions
 {

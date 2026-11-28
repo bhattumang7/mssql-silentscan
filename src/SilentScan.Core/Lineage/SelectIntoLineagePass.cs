@@ -49,8 +49,12 @@ public static class SelectIntoLineagePass
                 return;
             }
 
-            var resolved = QueryExpressionResolver.Resolve(
-                select.QueryExpression, catalog, resolvedViews, sourcePath, catalog.Skipped, new QueryResolutionScope(walker.CurrentCteRelations(), walker.CurrentProcScope));
+            IReadOnlyList<ResolvedColumn> Resolve(QueryExpression query) => QueryExpressionResolver.Resolve(
+                query, catalog, resolvedViews, sourcePath, catalog.Skipped, new QueryResolutionScope(walker.CurrentCteRelations(), walker.CurrentProcScope));
+
+            var resolved = Resolve(select.QueryExpression);
+            var nullability = new SelectIntoNullability(catalog, walker.CurrentProcScope, Resolve)
+                .ByColumnName(select.QueryExpression, resolved);
 
             var existingByName = new Dictionary<string, CatalogColumn>(catalog.IdentifierComparer);
             foreach (var column in existing.Columns)
@@ -69,8 +73,8 @@ public static class SelectIntoLineagePass
 
                 var resolvedType = ColumnProvenanceAnalysis.TryGetScalarType(r.Provenance);
                 mergedColumns.Add(existingByName.TryGetValue(r.Name, out var known)
-                    ? known with { Type = known.Type ?? resolvedType }
-                    : new CatalogColumn(r.Name, resolvedType, IsNullable: true, IsIdentity: false, IsComputed: false, IsPersisted: false));
+                    ? known with { Type = known.Type ?? resolvedType, IsNullable = nullability[r.Name] }
+                    : new CatalogColumn(r.Name, resolvedType, nullability[r.Name], IsIdentity: false, IsComputed: false, IsPersisted: false));
             }
 
             mergedColumns.AddRange(existing.Columns.Where(column => !resolvedNames.Contains(column.Name)));

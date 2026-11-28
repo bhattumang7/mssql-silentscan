@@ -17,8 +17,9 @@ public sealed class RejectionAndCarriedKeyEngineFactOracleTests : OracleTestFixt
     protected override string Ddl => """
         CREATE TABLE dbo.Scalar (Val INT NOT NULL);
         CREATE TABLE dbo.Rejecting (Val INT NOT NULL);
-        CREATE TABLE dbo.Carried (Region INT NOT NULL, Id INT NOT NULL, Amount INT NOT NULL, CONSTRAINT PK_Carried PRIMARY KEY CLUSTERED (Region, Id));
-        CREATE TABLE dbo.Uncarried (Id INT NOT NULL PRIMARY KEY, Region INT NOT NULL, Amount INT NOT NULL);
+        CREATE TABLE dbo.Carried (Region INT NULL, Id INT NOT NULL, Amount INT NOT NULL);
+        CREATE CLUSTERED INDEX CX_Carried ON dbo.Carried (Region, Id);
+        CREATE TABLE dbo.Uncarried (Id INT NOT NULL PRIMARY KEY, Region INT NULL, Amount INT NOT NULL);
         GO
         CREATE TRIGGER dbo.ScalarTrigger ON dbo.Scalar AFTER INSERT AS BEGIN DECLARE @v INT; SET @v = (SELECT Val FROM inserted); END;
         GO
@@ -28,8 +29,8 @@ public sealed class RejectionAndCarriedKeyEngineFactOracleTests : OracleTestFixt
             INSERT INTO dbo.Rejecting (Val) SELECT Val FROM inserted WHERE Val > 0;
         END;
         GO
-        CREATE INDEX IX_Carried ON dbo.Carried (Amount) WHERE Region = 7;
-        CREATE INDEX IX_Uncarried ON dbo.Uncarried (Amount) WHERE Region = 7;
+        CREATE INDEX IX_Carried ON dbo.Carried (Amount) WHERE Region IS NULL;
+        CREATE INDEX IX_Uncarried ON dbo.Uncarried (Amount) WHERE Region IS NULL;
         GO
         """;
 
@@ -51,7 +52,7 @@ public sealed class RejectionAndCarriedKeyEngineFactOracleTests : OracleTestFixt
     {
         await ExecuteAsync($"UPDATE STATISTICS dbo.{table};");
 
-        var plan = await PlanInSessionAsync(string.Empty, $"SELECT Amount, Region FROM dbo.{table} WITH (INDEX(IX_{table})) WHERE Region = 7 AND Amount = 5;");
+        var plan = await PlanInSessionAsync(string.Empty, $"SELECT Amount FROM dbo.{table} WITH (INDEX(IX_{table})) WHERE Region IS NULL AND Amount = 5;");
 
         Assert.Equal(looksUp, plan.Descendants().Any(e => (string?)e.Attribute("Lookup") is "1" or "true"));
     }

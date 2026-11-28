@@ -21,10 +21,12 @@ public sealed class IndexDesignEngineFactOracleTests : OracleTestFixture
         INSERT INTO dbo.ChdOff (ParId) SELECT ParId FROM dbo.ChdNo;
         ALTER TABLE dbo.ChdOff NOCHECK CONSTRAINT FK_ChdOff;
         GO
-        CREATE TABLE dbo.Fi (Id INT PRIMARY KEY, Status INT NOT NULL, Other INT NOT NULL);
-        INSERT INTO dbo.Fi SELECT TOP (5000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)), ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) % 10, 1 FROM sys.all_objects a, sys.all_objects b;
+        CREATE TABLE dbo.Fi (Id INT PRIMARY KEY, Status INT NOT NULL, Other INT NOT NULL, Removed DATETIME NULL);
+        INSERT INTO dbo.Fi SELECT TOP (5000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)), ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) % 10, 1, NULL FROM sys.all_objects a, sys.all_objects b;
         CREATE INDEX IX_Fi_Other ON dbo.Fi(Other) WHERE Status = 1;
         CREATE INDEX IX_Fi_OtherS ON dbo.Fi(Other) INCLUDE (Status) WHERE Status = 1;
+        CREATE INDEX IX_Fi_Live ON dbo.Fi(Other) WHERE Removed IS NULL;
+        CREATE INDEX IX_Fi_LiveR ON dbo.Fi(Other) INCLUDE (Removed) WHERE Removed IS NULL;
         GO
         CREATE TABLE dbo.Mg (K INT NOT NULL, A INT NOT NULL, B INT NOT NULL, Id INT PRIMARY KEY);
         INSERT INTO dbo.Mg SELECT TOP (5000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) % 500, 1, 1, ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) FROM sys.all_objects a, sys.all_objects b;
@@ -126,20 +128,6 @@ public sealed class IndexDesignEngineFactOracleTests : OracleTestFixture
     }
 
     [Fact]
-    [Trait("Rule", FindingRuleIds.IndexDesignFilterColumnNotInIndexRuleId)]
-    public async Task FilteredIndexWithoutFilterColumn_NeedsKeyLookup_IncludeControlDoesNot()
-    {
-        var missing = await PlanInSessionAsync(string.Empty, "SELECT Status FROM dbo.Fi WITH (INDEX(IX_Fi_Other)) WHERE Status = 1 AND Other = 1;");
-        var included = await PlanInSessionAsync(string.Empty, "SELECT Status FROM dbo.Fi WITH (INDEX(IX_Fi_OtherS)) WHERE Status = 1 AND Other = 1;");
-
-        var filterOnly = await PlanInSessionAsync(string.Empty, "SELECT Other FROM dbo.Fi WITH (INDEX(IX_Fi_Other)) WHERE Status = 1 AND Other = 1;");
-
-        Assert.True(ShowPlan.HasKeyLookup(missing));
-        Assert.False(ShowPlan.HasKeyLookup(included));
-        Assert.False(ShowPlan.HasKeyLookup(filterOnly));
-    }
-
-    [Fact]
     [Trait("Rule", FindingRuleIds.IndexDesignSubsumedIndexRuleId)]
     public async Task NarrowerIndexStillWinsAScanOverItsKeyOnly_SoItIsRedundantForSeeksNotForScans()
     {
@@ -214,5 +202,33 @@ public sealed class IndexDesignEngineFactOracleTests : OracleTestFixture
 
         Assert.True(await ScalarAsync<int>(backwardsSql.Replace("{0}", "dbo.GuidKey", StringComparison.Ordinal)) > 0);
         Assert.Equal(0, await ScalarAsync<int>(backwardsSql.Replace("{0}", "dbo.IdentityKey", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    [Trait("Rule", FindingRuleIds.IndexDesignFilterColumnNotInIndexRuleId)]
+    public async Task FilteredIndexWithoutIsNullFilterColumn_NeedsKeyLookupEvenWhenOnlyRestatingTheFilter_IncludeAndEqualityFilterControlsDoNot()
+    {
+        var missing = await PlanInSessionAsync(string.Empty, "SELECT Other FROM dbo.Fi WITH (INDEX(IX_Fi_Live)) WHERE Removed IS NULL AND Other = 1;");
+        var included = await PlanInSessionAsync(string.Empty, "SELECT Other FROM dbo.Fi WITH (INDEX(IX_Fi_LiveR)) WHERE Removed IS NULL AND Other = 1;");
+        var equalityFilter = await PlanInSessionAsync(string.Empty, "SELECT Other FROM dbo.Fi WITH (INDEX(IX_Fi_Other)) WHERE Status = 1 AND Other = 1;");
+
+        Assert.True(ShowPlan.HasKeyLookup(missing));
+        Assert.False(ShowPlan.HasKeyLookup(included));
+        Assert.False(ShowPlan.HasKeyLookup(equalityFilter));
+    }
+
+    [Fact]
+    [Trait("Rule", FindingRuleIds.IndexDesignDuplicateIndexRuleId)]
+    public async Task SameKeyIndexesWithDifferentIncludes_EachCoversOnlyItsOwnQuery_IdenticalDefinitionsControlCoverTheSame()
+    {
+        var aOnA = await PlanInSessionAsync(string.Empty, "SELECT A FROM dbo.Mg WITH (INDEX(IX_Mg_A)) WHERE K = 7;");
+        var aOnB = await PlanInSessionAsync(string.Empty, "SELECT A FROM dbo.Mg WITH (INDEX(IX_Mg_B)) WHERE K = 7;");
+        var onDu1 = await PlanInSessionAsync(string.Empty, "SELECT A FROM dbo.Du WITH (INDEX(IX_Du1)) WHERE A = 7;");
+        var onDu2 = await PlanInSessionAsync(string.Empty, "SELECT A FROM dbo.Du WITH (INDEX(IX_Du2)) WHERE A = 7;");
+
+        Assert.False(ShowPlan.HasKeyLookup(aOnA));
+        Assert.True(ShowPlan.HasKeyLookup(aOnB));
+        Assert.False(ShowPlan.HasKeyLookup(onDu1));
+        Assert.False(ShowPlan.HasKeyLookup(onDu2));
     }
 }

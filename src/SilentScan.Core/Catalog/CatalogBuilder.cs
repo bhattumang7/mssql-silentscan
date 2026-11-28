@@ -1604,7 +1604,7 @@ public static partial class CatalogBuilder
             }
         }
 
-        return isNullable;
+        return isNullable && columnDefinition.IdentityOptions is null;
     }
 
     private static bool IsColumnstoreIndexType(IndexType? indexType) =>

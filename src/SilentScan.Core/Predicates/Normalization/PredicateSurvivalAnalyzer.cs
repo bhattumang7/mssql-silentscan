@@ -7,7 +7,8 @@ namespace SilentScan.Core.Predicates.Normalization;
 public static class PredicateSurvivalAnalyzer
 {
     public readonly record struct ColumnFacts(
-        bool? IsNotNull, bool? CollationGuaranteesDistinctLiterals, bool IsLegacyLargeObject = false, bool IsApproximateNumeric = false);
+        bool? IsNotNull, bool? CollationGuaranteesDistinctLiterals, bool IsLegacyLargeObject = false, bool IsApproximateNumeric = false,
+        bool CollationGuaranteesDistinctAsciiLiterals = false);
 
     public static IReadOnlySet<TSqlFragment> FindDeadComparisons(
         BooleanExpression? searchCondition, Func<ColumnReferenceExpression, ColumnFacts> resolveColumnFacts)
@@ -467,7 +468,8 @@ public static class PredicateSurvivalAnalyzer
         var (required, excluded) = PartitionStringConstraints(literalConstraints);
         if (required.Overlaps(excluded)
             || (required.Select(value => value.TrimEnd(' ')).Distinct(StringComparer.Ordinal).Skip(1).Any()
-                && ColumnGuaranteesDistinctLiterals(leaves, resolveColumnFacts) == true))
+                && (ColumnGuaranteesDistinctLiterals(leaves, resolveColumnFacts) == true
+                    || (ColumnGuaranteesDistinctAsciiLiterals(leaves, resolveColumnFacts) && required.All(IsPrintableAscii)))))
         {
             return (true, confirmedNotNull);
         }
@@ -602,6 +604,12 @@ public static class PredicateSurvivalAnalyzer
     }
 
     private static bool HasLikeWildcard(string pattern) => pattern.AsSpan().IndexOfAny("%_[]") >= 0;
+
+    private static bool IsPrintableAscii(string value) => value.All(character => character is >= ' ' and <= '~');
+
+    private static bool ColumnGuaranteesDistinctAsciiLiterals(
+        IReadOnlyList<GroupedLeaf> leaves, Func<ColumnReferenceExpression, ColumnFacts> resolveColumnFacts) =>
+        leaves.Count > 0 && resolveColumnFacts(leaves[0].ColumnRef).CollationGuaranteesDistinctAsciiLiterals;
 
     private static bool? IsColumnNotNull(
         IReadOnlyList<GroupedLeaf> leaves, Func<ColumnReferenceExpression, ColumnFacts> resolveColumnFacts) =>

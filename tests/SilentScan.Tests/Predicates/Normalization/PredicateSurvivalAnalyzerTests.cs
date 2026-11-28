@@ -23,7 +23,8 @@ public sealed class PredicateSurvivalAnalyzerTests
             _ => null,
         };
 
-        return new PredicateSurvivalAnalyzer.ColumnFacts(isNotNull, guaranteesDistinctLiterals, IsApproximateNumeric: name == "RealCol");
+        return new PredicateSurvivalAnalyzer.ColumnFacts(isNotNull, guaranteesDistinctLiterals, IsApproximateNumeric: name == "RealCol",
+            CollationGuaranteesDistinctAsciiLiterals: name == "LatinCsCol");
     }
 
     private sealed class LeafCollector : TSqlFragmentVisitor
@@ -202,6 +203,15 @@ public sealed class PredicateSurvivalAnalyzerTests
     public void LiteralsThatPaddingOrLikeCanReconcile_NeverConcluded(string condition)
     {
         Assert.Empty(Analyze(condition).Dead);
+    }
+
+    [Theory]
+    [InlineData("LatinCsCol = 'a' AND LatinCsCol = 'A'", true)]
+    [InlineData("LatinCsCol = 'a' AND LatinCsCol = 'a '", false)]
+    [InlineData("LatinCsCol = N'a' AND LatinCsCol = N'\uFF41'", false)]
+    public void LatinCaseSensitiveColumn_ContradictsOnlyOnDistinctPrintableAsciiLiterals(string condition, bool dead)
+    {
+        Assert.Equal(dead, Analyze(condition).Dead.Count > 0);
     }
 
     [Fact]

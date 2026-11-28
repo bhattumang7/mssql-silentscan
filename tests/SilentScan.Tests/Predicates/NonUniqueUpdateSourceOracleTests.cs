@@ -136,4 +136,28 @@ public sealed class NonUniqueUpdateSourceOracleTests : OracleTestFixture
         Assert.Equal(8672, exception.Number);
         Assert.Contains("attempted to UPDATE or DELETE the same row more than once", exception.Message, StringComparison.OrdinalIgnoreCase);
     }
+
+    [Fact]
+    public async Task NonUniqueSource_SetValueIsTheJoinKeyItself_IsDeterministic()
+    {
+        await using var connection = await OpenConnectionAsync();
+
+        await using (var seed = new SqlCommand(
+            """
+            INSERT INTO dbo.TargetT (Id, Val) VALUES (1, NULL);
+            INSERT INTO dbo.SourceNonUnique (TargetId, Val) VALUES (1, 100), (1, 200), (1, 300);
+            """, connection))
+        {
+            await seed.ExecuteNonQueryAsync();
+        }
+
+        await using (var update = new SqlCommand(
+            "UPDATE t SET t.Val = s.TargetId FROM dbo.TargetT t JOIN dbo.SourceNonUnique s ON t.Id = s.TargetId;", connection))
+        {
+            await update.ExecuteNonQueryAsync();
+        }
+
+        await using var read = new SqlCommand("SELECT Val FROM dbo.TargetT WHERE Id = 1;", connection);
+        Assert.Equal(1, (int)(await read.ExecuteScalarAsync())!);
+    }
 }

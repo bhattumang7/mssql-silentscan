@@ -8,6 +8,8 @@ internal static class NestedUnderViewOrTvf
 
     public static RuleDocContent Content { get; } = new(
         WhyItMatters: """
+            This is reported only for a function the engine does not inline.
+
             A view or inline TVF is transparent to the optimizer - referencing one expands its
             defining query into the caller before optimization, exactly as if the caller had written
             that query out by hand. That means if the view's own SELECT list, or an inline TVF it in
@@ -38,6 +40,8 @@ internal static class NestedUnderViewOrTvf
             new RuleDocExample(
                 Title: "A view computes a column via a scalar UDF, invisibly to the caller",
                 NoncompliantSql: """
+                    ALTER DATABASE CURRENT SET COMPATIBILITY_LEVEL = 140;
+                    GO
                     CREATE FUNCTION dbo.discount_price(@price DECIMAL(12,2), @discount DECIMAL(12,2))
                     RETURNS DECIMAL(12,2)
                     AS

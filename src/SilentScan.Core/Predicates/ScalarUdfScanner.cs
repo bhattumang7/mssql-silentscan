@@ -361,7 +361,7 @@ public static class ScalarUdfScanner
 
         private void TryEmitNested(string qualifiedName, int line, int column, string fragmentText)
         {
-            if (!scalarUdfMap.TryGetValue(qualifiedName, out var origin))
+            if (!scalarUdfMap.TryGetValue(qualifiedName, out var origin) || origin.IsInlined)
             {
                 return;
             }

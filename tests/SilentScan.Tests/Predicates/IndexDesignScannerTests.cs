@@ -539,7 +539,7 @@ public sealed class IndexDesignScannerTests
 
         var filtered = new CatalogIndex(
             "IX_Orders_Active", CatalogIndexKind.Index, IsUnique: false, ["CustomerId"], [],
-            IsFiltered: true, FilterDefinition: "([IsActive]=(1))");
+            IsFiltered: true, FilterDefinition: "([IsActive] IS NULL)");
         catalog.AddOrReplace(Table(
             "dbo", "Orders",
             [Column("CustomerId", IntType), Column("IsActive", new SqlType(SqlTypeCategory.Bit))],
@@ -643,7 +643,7 @@ public sealed class IndexDesignScannerTests
     {
         var catalog = new DatabaseCatalog();
         var clustered = new CatalogIndex("CX", CatalogIndexKind.Index, IsUnique: false, [clusteredOnFilterColumn ? "Region" : "Id"], [], IsClustered: true);
-        var filtered = new CatalogIndex("IX", CatalogIndexKind.Index, IsUnique: false, ["Amount"], [], IsClustered: false, IsFiltered: true, FilterDefinition: "([Region]=(7))");
+        var filtered = new CatalogIndex("IX", CatalogIndexKind.Index, IsUnique: false, ["Amount"], [], IsClustered: false, IsFiltered: true, FilterDefinition: "([Region] IS NULL)");
         catalog.AddOrReplace(Table("dbo", "Orders", [Column("Id", IntType), Column("Region", IntType), Column("Amount", IntType)], [clustered, filtered]));
 
         Assert.Equal(expected, IndexDesignScanner.Scan(catalog).Count(f => f.Kind == IndexDesignFindingKind.FilterColumnNotInIndex));
@@ -662,5 +662,90 @@ public sealed class IndexDesignScannerTests
         var finding = Assert.Single(IndexDesignScanner.Scan(catalog), f => f.Kind == IndexDesignFindingKind.DuplicateIndex);
 
         Assert.Equal(safeToDrop, finding.IndexName);
+    }
+
+    [Theory]
+    [InlineData("([DeletedDate] IS NULL)")]
+    [InlineData("([DeletedDate] IS NULL AND [IsActive]=(1))")]
+    public void FilteredIndex_IsNullFilterColumnMissingFromKeyAndInclude_Fires(string filter)
+    {
+        var catalog = new DatabaseCatalog();
+
+        var filtered = new CatalogIndex(
+            "IX_Orders_Active", CatalogIndexKind.Index, IsUnique: false, ["CustomerId"], [],
+            IsFiltered: true, FilterDefinition: filter);
+        catalog.AddOrReplace(Table(
+            "dbo", "Orders",
+            [Column("CustomerId", IntType), Column("IsActive", new SqlType(SqlTypeCategory.Bit)), Column("DeletedDate", new SqlType(SqlTypeCategory.DateTime), isNullable: true)],
+            [filtered]));
+
+        var findings = IndexDesignScanner.Scan(catalog);
+
+        var finding = Assert.Single(findings, f => f.Kind == IndexDesignFindingKind.FilterColumnNotInIndex);
+        Assert.Equal(FindingConfidence.High, finding.Confidence);
+        Assert.Contains("DeletedDate", finding.DetailText);
+        Assert.DoesNotContain("IsActive", finding.DetailText.Split("not in its own key/INCLUDE list:")[1]);
+    }
+
+    [Theory]
+    [InlineData("([IsActive]=(1))")]
+    [InlineData("([IsActive] IS NOT NULL)")]
+    [InlineData("([Amount]>(0))")]
+    [InlineData("([IsActive]=(1) OR [DeletedDate] IS NULL)")]
+    [InlineData("(NOT ([DeletedDate] IS NULL))")]
+    public void FilteredIndex_FilterNotAConjunctiveIsNullTest_NoKeyLookupWithoutSelectingTheColumn_DoesNotFire(string filter)
+    {
+        var catalog = new DatabaseCatalog();
+
+        var filtered = new CatalogIndex(
+            "IX_Orders_Active", CatalogIndexKind.Index, IsUnique: false, ["CustomerId"], [],
+            IsFiltered: true, FilterDefinition: filter);
+        catalog.AddOrReplace(Table(
+            "dbo", "Orders",
+            [Column("CustomerId", IntType), Column("IsActive", new SqlType(SqlTypeCategory.Bit)), Column("Amount", IntType), Column("DeletedDate", new SqlType(SqlTypeCategory.DateTime), isNullable: true)],
+            [filtered]));
+
+        var findings = IndexDesignScanner.Scan(catalog);
+
+        Assert.DoesNotContain(findings, f => f.Kind == IndexDesignFindingKind.FilterColumnNotInIndex);
+    }
+
+    [Fact]
+    public void SameKeysDifferentIncludes_NeverFiresDuplicate()
+    {
+        var catalog = new DatabaseCatalog();
+        var a = new CatalogIndex("IX_A", CatalogIndexKind.Index, IsUnique: false, ["CustomerId"], ["Amount"]);
+        var b = new CatalogIndex("IX_B", CatalogIndexKind.Index, IsUnique: false, ["CustomerId"], ["Status"]);
+        catalog.AddOrReplace(Table("dbo", "Orders", [Column("Id", IntType), Column("CustomerId", IntType), Column("Amount", IntType), Column("Status", IntType)], [a, b]));
+
+        var findings = IndexDesignScanner.Scan(catalog);
+
+        Assert.DoesNotContain(findings, f => f.Kind == IndexDesignFindingKind.DuplicateIndex);
+    }
+
+    [Fact]
+    public void SameKeysSameIncludesInDifferentOrder_FiresDuplicate()
+    {
+        var catalog = new DatabaseCatalog();
+        var a = new CatalogIndex("IX_A", CatalogIndexKind.Index, IsUnique: false, ["CustomerId"], ["Amount", "Status"]);
+        var b = new CatalogIndex("IX_B", CatalogIndexKind.Index, IsUnique: false, ["CustomerId"], ["Status", "Amount"]);
+        catalog.AddOrReplace(Table("dbo", "Orders", [Column("Id", IntType), Column("CustomerId", IntType), Column("Amount", IntType), Column("Status", IntType)], [a, b]));
+
+        var findings = IndexDesignScanner.Scan(catalog);
+
+        Assert.Single(findings, f => f.Kind == IndexDesignFindingKind.DuplicateIndex);
+    }
+
+    [Fact]
+    public void SameKeysOppositeSortDirection_NeverFiresDuplicate()
+    {
+        var catalog = new DatabaseCatalog();
+        var a = new CatalogIndex("IX_A", CatalogIndexKind.Index, IsUnique: false, ["CustomerId", "OrderDate"], [], KeyColumnIsDescendingRaw: [false, false]);
+        var b = new CatalogIndex("IX_B", CatalogIndexKind.Index, IsUnique: false, ["CustomerId", "OrderDate"], [], KeyColumnIsDescendingRaw: [false, true]);
+        catalog.AddOrReplace(Table("dbo", "Orders", [Column("Id", IntType), Column("CustomerId", IntType), Column("OrderDate", IntType)], [a, b]));
+
+        var findings = IndexDesignScanner.Scan(catalog);
+
+        Assert.DoesNotContain(findings, f => f.Kind == IndexDesignFindingKind.DuplicateIndex);
     }
 }

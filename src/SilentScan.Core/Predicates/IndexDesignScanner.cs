@@ -339,7 +339,7 @@ public static class IndexDesignScanner
                 IndexDesignFindingKind.FilterColumnNotInIndex,
                 table.QualifiedName,
                 index.Name,
-                $"'{table.QualifiedName}' filtered index '{index.Name ?? UnnamedIndexPlaceholder}' has filter '{filterDefinition}' referencing column(s) not in its own key/INCLUDE list: {string.Join(", ", missing)} - the engine can only substitute this index for a query whose own WHERE clause restates the filter predicate, and a query that returns or otherwise needs those column(s) pays a key lookup per row to read them from the base table.",
+                $"'{table.QualifiedName}' filtered index '{index.Name ?? UnnamedIndexPlaceholder}' has filter '{filterDefinition}' with an IS NULL test on column(s) not in its own key/INCLUDE list: {string.Join(", ", missing)} - a query that restates the filter still has that IS NULL test evaluated against the base table, so the engine adds a key lookup to every query the index serves.",
                 table.SourcePath,
                 table.SourceLine));
         }
@@ -355,9 +355,24 @@ public static class IndexDesignScanner
         }
 
         var collector = new ColumnNameCollector();
-        searchCondition.Accept(collector);
+        foreach (var conjunct in ConjunctsOf(searchCondition))
+        {
+            if (conjunct is BooleanIsNullExpression { IsNot: false, Expression: ColumnReferenceExpression } isNull)
+            {
+                isNull.Expression.Accept(collector);
+            }
+        }
+
         return [.. collector.Names];
     }
+
+    private static IEnumerable<BooleanExpression> ConjunctsOf(BooleanExpression expression) => expression switch
+    {
+        BooleanParenthesisExpression parenthesis => ConjunctsOf(parenthesis.Expression),
+        BooleanBinaryExpression { BinaryExpressionType: BooleanBinaryExpressionType.And } and =>
+            ConjunctsOf(and.FirstExpression).Concat(ConjunctsOf(and.SecondExpression)),
+        _ => [expression],
+    };
 
     public static (string ColumnName, string LiteralText)? TryExtractSimpleLiteralEqualityFilter(string filterDefinition, int? compatibilityLevel = null)
     {
