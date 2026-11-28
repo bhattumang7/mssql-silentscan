@@ -10,6 +10,8 @@ public sealed class DynamicSqlUnparameterizedTests
 {
     private const string SchemaSql = "CREATE TABLE dbo.T (Code VARCHAR(20) NOT NULL, Name VARCHAR(50) NOT NULL);";
 
+    private const string TwoPossibleCodes = "    DECLARE @Code VARCHAR(20) = 'ABC' IF @Flag = 1 SET @Code = 'XYZ'\n";
+
     private static (DatabaseCatalog Catalog, LineageCatalog Lineage) BuildCatalog()
     {
         var schema = SqlScriptParser.ParseText("schema.sql", SchemaSql);
@@ -26,17 +28,18 @@ public sealed class DynamicSqlUnparameterizedTests
         var parseResult = SqlScriptParser.ParseText("app.sql", appSql);
         Assert.False(parseResult.HasErrors, string.Join("; ", parseResult.Errors.Select(e => e.Message)));
 
-        var extraction = DynamicSqlScannerV2.Scan(parseResult);
-        var script = Assert.Single(extraction.AnalyzableScripts);
-        return DynamicSqlPipeline.Analyze([script], catalog, lineage);
+        var extraction = DynamicSqlScannerV2.Scan(parseResult, callGraph: new ProcCallGraph([]), catalog: catalog);
+        Assert.NotEmpty(extraction.AnalyzableScripts);
+        return DynamicSqlPipeline.Analyze(extraction.AnalyzableScripts, catalog, lineage);
     }
 
     [Fact]
     public void ExecStringConcatenatesLiteralValue_FiresBothKinds()
     {
         var appSql =
-            "CREATE PROCEDURE dbo.usp_Find @Code VARCHAR(20) AS\n" +
+            "CREATE PROCEDURE dbo.usp_Find @Flag INT AS\n" +
             "BEGIN\n" +
+            TwoPossibleCodes +
             "    EXEC('SELECT * FROM dbo.T a JOIN dbo.T b ON a.Name = b.Name WHERE a.Code = ''' + @Code + '''')\n" +
             "END\n";
 
@@ -48,7 +51,7 @@ public sealed class DynamicSqlUnparameterizedTests
         Assert.All(result.UnparameterizedFindings, f =>
         {
             Assert.Equal("app.sql", f.SourcePath);
-            Assert.Equal(3, f.Line);
+            Assert.Equal(4, f.Line);
         });
     }
 
@@ -57,8 +60,9 @@ public sealed class DynamicSqlUnparameterizedTests
     {
 
         var appSql =
-            "CREATE PROCEDURE dbo.usp_Find @Code VARCHAR(20) AS\n" +
+            "CREATE PROCEDURE dbo.usp_Find @Flag INT AS\n" +
             "BEGIN\n" +
+            TwoPossibleCodes +
             "    DECLARE @sql NVARCHAR(MAX) = N'SELECT * FROM dbo.T a JOIN dbo.T b ON a.Name = b.Name WHERE a.Code = ''' + @Code + ''''\n" +
             "    EXEC sp_executesql @sql\n" +
             "END\n";
@@ -76,8 +80,9 @@ public sealed class DynamicSqlUnparameterizedTests
     public void ConcatenatedValueInAStatementTheEngineCanAutoParameterize_NeverFires(string dynamicSql)
     {
         var appSql =
-            "CREATE PROCEDURE dbo.usp_Find @Code VARCHAR(20) AS\n" +
+            "CREATE PROCEDURE dbo.usp_Find @Flag INT AS\n" +
             "BEGIN\n" +
+            TwoPossibleCodes +
             $"    EXEC('{dynamicSql}')\n" +
             "END\n";
 
@@ -93,8 +98,9 @@ public sealed class DynamicSqlUnparameterizedTests
     public void ConcatenatedValueInAStatementTheEngineCannotAutoParameterize_Fires(string dynamicSql)
     {
         var appSql =
-            "CREATE PROCEDURE dbo.usp_Find @Code VARCHAR(20) AS\n" +
+            "CREATE PROCEDURE dbo.usp_Find @Flag INT AS\n" +
             "BEGIN\n" +
+            TwoPossibleCodes +
             $"    EXEC('{dynamicSql}')\n" +
             "END\n";
 
@@ -112,12 +118,19 @@ public sealed class DynamicSqlUnparameterizedTests
             + $"    {prelude}\n"
             + "    EXEC('SELECT * FROM dbo.T a JOIN dbo.T b ON a.Name = b.Name WHERE a.Code = ''' + @Code + '''')\n"
             + "END\n";
-        var (catalog, lineage) = BuildCatalog();
-        var parseResult = SqlScriptParser.ParseText("app.sql", appSql);
+        Assert.Equal(fires, Analyze(appSql).UnparameterizedFindings.Count > 0);
+    }
 
-        var result = DynamicSqlPipeline.Analyze(DynamicSqlScannerV2.Scan(parseResult).AnalyzableScripts, catalog, lineage);
+    [Fact]
+    public void ARuntimeParameterSplicedIntoTheText_IsReported()
+    {
+        var appSql =
+            "CREATE PROCEDURE dbo.usp_Find @Code VARCHAR(20) AS\n"
+            + "BEGIN\n"
+            + "    EXEC('SELECT TOP (5) * FROM dbo.T WHERE Code = ''' + @Code + '''')\n"
+            + "END\n";
 
-        Assert.Equal(fires, result.UnparameterizedFindings.Count > 0);
+        Assert.Equal(2, Analyze(appSql).UnparameterizedFindings.Count);
     }
 
     [Fact]
@@ -154,8 +167,9 @@ public sealed class DynamicSqlUnparameterizedTests
     public void OnlyShapesTheEngineLeavesUnparameterizedAreReported(string inner, bool fires)
     {
         var appSql =
-            "CREATE PROCEDURE dbo.usp_Find @Code VARCHAR(20) AS\n"
+            "CREATE PROCEDURE dbo.usp_Find @Flag INT AS\n"
             + "BEGIN\n"
+            + TwoPossibleCodes
             + $"    EXEC('{inner}')\n"
             + "END\n";
 
