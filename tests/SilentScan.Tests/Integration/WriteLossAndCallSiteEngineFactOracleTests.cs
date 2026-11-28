@@ -5,8 +5,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Category", "Oracle")]
 public sealed class WriteLossAndCallSiteEngineFactOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(WriteLossAndCallSiteEngineFactOracleTests);
-
     protected override string Ddl => """
         CREATE FUNCTION dbo.ItvfEcho (@p VARCHAR(5)) RETURNS TABLE AS RETURN SELECT @p AS V;
         GO

@@ -6,8 +6,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Rule", FindingRuleIds.WriteLossTemporalPrecisionLossRuleId)]
 public sealed class TemporalMidnightSourceOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(TemporalMidnightSourceOracleTests);
-
     protected override string Ddl => "SELECT 1;";
 
     private async Task<int> RoundTripKeepsTheValueAsync(string expression) =>

@@ -7,8 +7,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Rule", FindingRuleIds.Tier1LeadingWildcardLikeRuleId)]
 public sealed partial class LikeBarePercentOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(LikeBarePercentOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.Lk (Id INT NOT NULL PRIMARY KEY, Code VARCHAR(20) NOT NULL, Pad CHAR(100) NOT NULL DEFAULT 'x');
         GO

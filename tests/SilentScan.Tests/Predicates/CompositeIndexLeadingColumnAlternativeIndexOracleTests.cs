@@ -10,8 +10,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Rule", FindingRuleIds.CompositeIndexLeadingColumnRuleId)]
 public sealed class CompositeIndexLeadingColumnAlternativeIndexOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(CompositeIndexLeadingColumnAlternativeIndexOracleTests);
-
     protected override string Ddl => StaticDdl + "\nGO\n";
 
     private const string StaticDdl =

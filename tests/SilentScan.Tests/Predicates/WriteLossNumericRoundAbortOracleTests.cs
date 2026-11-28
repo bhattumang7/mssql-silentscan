@@ -13,8 +13,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Rule", FindingRuleIds.WriteLossApproximateTruncationRuleId)]
 public sealed class WriteLossNumericRoundAbortOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(WriteLossNumericRoundAbortOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.T (
             Id INT IDENTITY PRIMARY KEY,

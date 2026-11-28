@@ -7,8 +7,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Rule", FindingRuleIds.ControlFlowRiskDirtyReadIsolationHintRuleId)]
 public sealed class DirtyReadHintOnSystemViewOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(DirtyReadHintOnSystemViewOracleTests);
-
     protected override string Ddl => "CREATE TABLE dbo.Anchor (Id INT NOT NULL PRIMARY KEY);";
 
     private async Task<(int? Count, bool TimedOut)> ReadWhileDdlIsUncommittedAsync(string tableHint)

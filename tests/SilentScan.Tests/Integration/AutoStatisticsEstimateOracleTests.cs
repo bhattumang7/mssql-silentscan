@@ -10,8 +10,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Rule", FindingRuleIds.DatabaseConfigurationAutoUpdateStatisticsOffRuleId)]
 public sealed class AutoStatisticsEstimateOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(AutoStatisticsEstimateOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.T (Id INT NOT NULL PRIMARY KEY, A INT NOT NULL, B INT NOT NULL);
         GO

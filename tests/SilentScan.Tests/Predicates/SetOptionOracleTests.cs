@@ -12,8 +12,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Rule", FindingRuleIds.SetOptionConcatNullYieldsNullOffBlocksIndexedFeatureRuleId)]
 public sealed class SetOptionOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(SetOptionOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.Orders (OrderId INT NOT NULL, CustomerId INT NOT NULL, IsActive BIT NOT NULL);
         GO

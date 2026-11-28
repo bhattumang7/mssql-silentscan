@@ -7,8 +7,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Rule", FindingRuleIds.SelfReferencingDmlRuleId)]
 public sealed class SelfReferencingDmlOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(SelfReferencingDmlOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.T (Id INT NOT NULL PRIMARY KEY, Val INT NOT NULL, Flag BIT NOT NULL DEFAULT 0);
         GO

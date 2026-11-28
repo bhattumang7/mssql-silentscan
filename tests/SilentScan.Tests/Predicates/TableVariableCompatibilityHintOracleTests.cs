@@ -8,8 +8,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Rule", FindingRuleIds.QueryAntiPatternTableVariableStaleEstimateInLoopRuleId)]
 public sealed class TableVariableCompatibilityHintOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(TableVariableCompatibilityHintOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.Big (Id INT NOT NULL PRIMARY KEY);
         INSERT INTO dbo.Big SELECT TOP (5000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) FROM sys.all_objects a CROSS JOIN sys.all_objects b;

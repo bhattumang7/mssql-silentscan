@@ -13,8 +13,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Rule", FindingRuleIds.ProcCallArgumentMismatchRuleId)]
 public sealed class ProcCallArgumentMismatchOutputParameterOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(ProcCallArgumentMismatchOutputParameterOracleTests);
-
     private const string ProcedureText = """
         CREATE PROCEDURE dbo.SetAmount @Amount DECIMAL(10,2) OUTPUT AS
         BEGIN

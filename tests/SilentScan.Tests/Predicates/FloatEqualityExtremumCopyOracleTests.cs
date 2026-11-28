@@ -11,8 +11,6 @@ public sealed class FloatEqualityExtremumCopyOracleTests : OracleTestFixture
 {
     private const string TableDdl = "CREATE TABLE dbo.Readings (Grp INT NOT NULL, V FLOAT NOT NULL);";
 
-    protected override string DatabaseNameSeed => nameof(FloatEqualityExtremumCopyOracleTests);
-
     protected override string Ddl => TableDdl;
 
     protected override async Task SeedAsync()

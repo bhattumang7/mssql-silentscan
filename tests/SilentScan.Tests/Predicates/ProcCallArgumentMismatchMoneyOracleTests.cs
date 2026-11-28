@@ -12,8 +12,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Rule", FindingRuleIds.ProcCallArgumentMismatchRuleId)]
 public sealed class ProcCallArgumentMismatchMoneyOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(ProcCallArgumentMismatchMoneyOracleTests);
-
     private const string TakeMoneyInputProcedureText = """
         CREATE PROCEDURE dbo.TakeMoneyInput @Amount DECIMAL(4,1) AS
         BEGIN

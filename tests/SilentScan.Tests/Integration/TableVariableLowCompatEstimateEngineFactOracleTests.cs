@@ -9,8 +9,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Rule", FindingRuleIds.QueryAntiPatternTableVariableLowCompatEstimateRuleId)]
 public sealed partial class TableVariableLowCompatEstimateEngineFactOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(TableVariableLowCompatEstimateEngineFactOracleTests);
-
     protected override string Ddl => """
         ALTER DATABASE CURRENT SET COMPATIBILITY_LEVEL = 140;
         GO

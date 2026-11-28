@@ -5,8 +5,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Category", "Oracle")]
 public sealed class PlanShapeEngineFactOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(PlanShapeEngineFactOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.Src (Id INT PRIMARY KEY, K INT NOT NULL);
         INSERT INTO dbo.Src SELECT TOP (5000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)), ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) FROM sys.all_objects a, sys.all_objects b;

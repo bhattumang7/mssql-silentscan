@@ -8,8 +8,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Rule", FindingRuleIds.DynamicDataMaskingComputedExpressionCollapseRuleId)]
 public sealed class DynamicDataMaskingOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(DynamicDataMaskingOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.MaskProbe
         (

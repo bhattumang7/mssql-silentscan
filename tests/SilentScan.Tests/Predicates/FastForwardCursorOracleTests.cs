@@ -7,8 +7,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Rule", FindingRuleIds.ForcedSerialFastForwardCursorRuleId)]
 public sealed class FastForwardCursorOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(FastForwardCursorOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.BigTable (Id INT NOT NULL, Grp INT NOT NULL, Val VARCHAR(100) NOT NULL);
         GO

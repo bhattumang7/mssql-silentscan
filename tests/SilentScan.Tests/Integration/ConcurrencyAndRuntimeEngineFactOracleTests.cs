@@ -7,8 +7,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Category", "Oracle")]
 public sealed partial class ConcurrencyAndRuntimeEngineFactOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(ConcurrencyAndRuntimeEngineFactOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.Dr (Id INT PRIMARY KEY, V INT NOT NULL);
         INSERT INTO dbo.Dr VALUES (1, 10), (2, 20);

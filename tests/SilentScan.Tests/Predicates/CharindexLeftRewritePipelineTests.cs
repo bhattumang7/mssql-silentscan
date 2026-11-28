@@ -9,8 +9,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Category", "Oracle")]
 public sealed class CharindexLeftRewritePipelineTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(CharindexLeftRewritePipelineTests);
-
     private const string GuardSql = """
         CREATE TABLE dbo.GuardCustomers (
             Code VARCHAR(50) NOT NULL,

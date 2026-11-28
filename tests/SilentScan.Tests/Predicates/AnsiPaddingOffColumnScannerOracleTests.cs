@@ -9,8 +9,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Rule", FindingRuleIds.ColumnAnsiPaddingOffRuleId)]
 public sealed class AnsiPaddingOffColumnScannerOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(AnsiPaddingOffColumnScannerOracleTests);
-
     protected override string Ddl => """
         SET ANSI_PADDING OFF;
         CREATE TABLE dbo.NonPadded (Code VARCHAR(20), Bin VARBINARY(20), FixedCode CHAR(10) NULL, FixedBin BINARY(10) NULL, RequiredCode CHAR(10) NOT NULL DEFAULT '', RequiredBin BINARY(10) NOT NULL DEFAULT 0x00, N INT);

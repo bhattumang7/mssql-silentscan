@@ -6,8 +6,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Category", "Oracle")]
 public sealed class CastConvertUnsizedLengthOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(CastConvertUnsizedLengthOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.Customers (Code VARCHAR(40) NOT NULL);
         """;

@@ -9,8 +9,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Rule", FindingRuleIds.MemoryOptimizedSchemaOnlyDurabilityRuleId)]
 public sealed class MemoryOptimizedSchemaOnlyDurabilityOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(MemoryOptimizedSchemaOnlyDurabilityOracleTests);
-
     protected override string Ddl =>
         """
         DECLARE @dataDir NVARCHAR(260) = (

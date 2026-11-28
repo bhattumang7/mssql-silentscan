@@ -7,8 +7,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Rule", FindingRuleIds.QueryAntiPatternMultiRowInsertIgnoreDupKeyDropRuleId)]
 public sealed class MultiRowInsertIgnoreDupKeyDropEngineFactOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(MultiRowInsertIgnoreDupKeyDropEngineFactOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.T3 (Id INT NOT NULL);
         CREATE UNIQUE INDEX UX_T3_Id ON dbo.T3(Id) WITH (IGNORE_DUP_KEY = ON);

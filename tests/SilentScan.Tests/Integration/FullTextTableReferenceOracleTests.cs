@@ -9,8 +9,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Category", "Oracle")]
 public sealed class FullTextTableReferenceOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(FullTextTableReferenceOracleTests);
-
     private const string ViewDdl = """
         CREATE VIEW dbo.vw_Ranked AS
         SELECT k.[KEY] AS DocKey, k.[RANK] AS DocRank, f.[KEY] AS FreeKey, f.[RANK] AS FreeRank

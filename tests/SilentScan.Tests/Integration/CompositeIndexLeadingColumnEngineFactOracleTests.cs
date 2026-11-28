@@ -7,8 +7,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Rule", FindingRuleIds.CompositeIndexLeadingColumnRuleId)]
 public sealed class CompositeIndexLeadingColumnEngineFactOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(CompositeIndexLeadingColumnEngineFactOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.Orders (CustomerId INT NOT NULL, OrderDate DATE NOT NULL, OrderId INT NOT NULL PRIMARY KEY);
         INSERT INTO dbo.Orders (CustomerId, OrderDate, OrderId)

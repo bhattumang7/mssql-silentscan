@@ -11,8 +11,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Rule", FindingRuleIds.ParameterReassignmentPredicateRuleId)]
 public sealed class ParameterReassignmentPredicateOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(ParameterReassignmentPredicateOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.Customers (Id INT NOT NULL, Region VARCHAR(20) NOT NULL);
         GO

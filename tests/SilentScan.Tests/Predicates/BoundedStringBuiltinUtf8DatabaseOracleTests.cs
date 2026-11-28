@@ -11,8 +11,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Rule", FindingRuleIds.BoundedStringBuiltinTruncationReplaceResultTruncatedRuleId)]
 public sealed class BoundedStringBuiltinUtf8DatabaseOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(BoundedStringBuiltinUtf8DatabaseOracleTests);
-
     protected override string Ddl => "CREATE TABLE dbo.Anchor (Id INT);";
 
     protected override async Task SeedAsync()

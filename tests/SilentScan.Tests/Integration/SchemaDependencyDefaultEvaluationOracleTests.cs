@@ -6,8 +6,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Rule", FindingRuleIds.ScalarUdfSchemaDependencyRuleId)]
 public sealed class SchemaDependencyDefaultEvaluationOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(SchemaDependencyDefaultEvaluationOracleTests);
-
     protected override string Ddl => """
         CREATE FUNCTION dbo.fnConstBound() RETURNS INT WITH SCHEMABINDING AS BEGIN RETURN 5; END;
         GO

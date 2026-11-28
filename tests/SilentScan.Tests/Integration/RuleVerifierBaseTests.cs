@@ -14,8 +14,6 @@ public sealed class RuleVerifierBaseTests : OracleTestFixture
 
     private static readonly TouchedObject[] TouchesT = [new("dbo", "T")];
 
-    protected override string DatabaseNameSeed => nameof(RuleVerifierBaseTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.T (V INT NULL);
         GO

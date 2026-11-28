@@ -11,8 +11,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Category", "Oracle")]
 public sealed class TypeAndValueDivergenceOracleTests : EngineDivergenceOracleTestBase
 {
-    protected override string DatabaseNameSeed => nameof(TypeAndValueDivergenceOracleTests);
-
     private async Task<string> EngineTypeAsync(string expression) =>
         (await ScalarAsync<string>(
             $"SELECT system_type_name FROM sys.dm_exec_describe_first_result_set(N'SELECT {expression.Replace("'", "''", StringComparison.Ordinal)} AS c', NULL, 0);"))!;

@@ -7,8 +7,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Rule", FindingRuleIds.AnsiPaddingMismatchRuleId)]
 public sealed class AnsiPaddingMismatchOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(AnsiPaddingMismatchOracleTests);
-
     protected override string Ddl => """
         SET ANSI_PADDING OFF;
         CREATE TABLE dbo.NonPadded (Code VARCHAR(20));

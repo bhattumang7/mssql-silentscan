@@ -7,8 +7,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Category", "Oracle")]
 public sealed class ScanDbCommandOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(ScanDbCommandOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.Widgets (
             WidgetId INT NOT NULL PRIMARY KEY,

@@ -7,8 +7,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Rule", FindingRuleIds.TruncateSwallowedRuleId)]
 public sealed class TruncateSwallowedOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(TruncateSwallowedOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.Foo (Id INT NOT NULL PRIMARY KEY);
         GO

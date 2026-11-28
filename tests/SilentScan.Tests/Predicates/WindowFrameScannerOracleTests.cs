@@ -7,8 +7,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Rule", FindingRuleIds.WindowFrameImplicitDefaultRangeFrameRuleId)]
 public sealed class WindowFrameScannerOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(WindowFrameScannerOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.WindowFrameProbe (GroupId INT NOT NULL, D INT NOT NULL, Amt INT NOT NULL);
         GO

@@ -9,8 +9,6 @@ public sealed class MultiRowUnsafeSingleRowAssignmentEngineFactOracleTests : Ora
 {
     private static readonly int[] PossibleCapturedValues = [10, 20, 30];
 
-    protected override string DatabaseNameSeed => nameof(MultiRowUnsafeSingleRowAssignmentEngineFactOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.T4 (Id INT NOT NULL, Val INT NOT NULL);
         GO

@@ -9,8 +9,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Category", "Oracle")]
 public sealed class DatabaseScopedGateOracleTests : EngineDivergenceOracleTestBase
 {
-    protected override string DatabaseNameSeed => nameof(DatabaseScopedGateOracleTests);
-
     private const string Orders = "CREATE TABLE dbo.Orders (Id INT IDENTITY PRIMARY KEY, CustomerId INT NOT NULL, Pad CHAR(200) NOT NULL DEFAULT 'x', INDEX IX_Customer (CustomerId));";
 
     private async Task SeedOrdersAsync()

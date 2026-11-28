@@ -10,8 +10,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Category", "Oracle")]
 public sealed class ViewColumnExpressionTypeOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(ViewColumnExpressionTypeOracleTests);
-
     private const string ViewName = "dbo.vw_Shapes";
 
     private const string GroupingViewName = "dbo.vw_Grouping";

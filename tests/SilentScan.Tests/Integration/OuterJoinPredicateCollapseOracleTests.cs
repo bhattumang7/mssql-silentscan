@@ -10,8 +10,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Rule", FindingRuleIds.OuterJoinPredicateCollapseRuleId)]
 public sealed class OuterJoinPredicateCollapseOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(OuterJoinPredicateCollapseOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.Parent
         (

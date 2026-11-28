@@ -10,8 +10,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Category", "Oracle")]
 public sealed class MethodCallTypingOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(MethodCallTypingOracleTests);
-
     protected override string Ddl => MethodCallTypingDdl.Script;
 
     private async Task<Dictionary<string, string?>> EngineViewColumnTypesAsync(string view)

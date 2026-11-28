@@ -7,8 +7,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Rule", FindingRuleIds.NotNullPredicateContradictionRuleId)]
 public sealed class InsteadOfInsertedConstraintOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => "SilentScanInsteadOfInserted";
-
     protected override string Ddl => """
         CREATE TABLE dbo.Guarded (Qty INT NOT NULL CONSTRAINT CK_Guarded CHECK (Qty >= 0));
         CREATE TABLE dbo.Seen (Kind VARCHAR(10) NOT NULL);

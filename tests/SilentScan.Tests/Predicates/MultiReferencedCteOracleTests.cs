@@ -7,8 +7,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Rule", FindingRuleIds.MultiReferencedCteRuleId)]
 public sealed class MultiReferencedCteOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(MultiReferencedCteOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.T (Id INT NOT NULL, Val INT NOT NULL);
         GO

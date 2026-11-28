@@ -7,8 +7,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Category", "Oracle")]
 public sealed class LiveCatalogReaderAliasTypeColumnTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(LiveCatalogReaderAliasTypeColumnTests);
-
     protected override string Ddl => """
         CREATE TYPE dbo.PersonName FROM NVARCHAR(50) NULL;
         GO

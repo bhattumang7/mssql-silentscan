@@ -14,8 +14,6 @@ public sealed class ScalarUdfProjectionRowSourceOracleTests : OracleTestFixture
 {
     private const int RowCount = 50;
 
-    protected override string DatabaseNameSeed => nameof(ScalarUdfProjectionRowSourceOracleTests);
-
     protected override string Ddl => $"""
         CREATE TABLE dbo.Source (Id INT NOT NULL PRIMARY KEY, V INT NOT NULL DEFAULT 0);
         GO

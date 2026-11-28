@@ -10,8 +10,6 @@ public sealed class CartesianJoinSingleRowSourceOracleTests : OracleTestFixture
 {
     private const int OrderCount = 40;
 
-    protected override string DatabaseNameSeed => nameof(CartesianJoinSingleRowSourceOracleTests);
-
     protected override string Ddl => $"""
         CREATE TABLE dbo.Config (Id INT NOT NULL PRIMARY KEY, Val INT NOT NULL);
         INSERT dbo.Config (Id, Val) VALUES (1, 10), (2, 20), (3, 30);

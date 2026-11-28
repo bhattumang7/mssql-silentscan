@@ -7,8 +7,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Category", "Oracle")]
 public sealed class LiveTableRowValueFetcherOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(LiveTableRowValueFetcherOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.Widget (
             Id INT IDENTITY(1,1) PRIMARY KEY,

@@ -11,8 +11,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Category", "Oracle")]
 public sealed class StatementShapeDivergenceOracleTests : EngineDivergenceOracleTestBase
 {
-    protected override string DatabaseNameSeed => nameof(StatementShapeDivergenceOracleTests);
-
     [Theory]
     [InlineData("1E2")]
     [InlineData("100.0E0")]

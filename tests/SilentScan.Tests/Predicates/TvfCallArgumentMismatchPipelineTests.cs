@@ -6,8 +6,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Category", "Oracle")]
 public sealed class TvfCallArgumentMismatchPipelineTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(TvfCallArgumentMismatchPipelineTests);
-
     private const string Sql = """
         CREATE FUNCTION dbo.fn_ByCode (@Code VARCHAR(10))
         RETURNS TABLE

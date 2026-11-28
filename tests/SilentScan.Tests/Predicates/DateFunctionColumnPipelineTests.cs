@@ -13,8 +13,6 @@ public sealed class DateFunctionColumnPipelineTests : OracleTestFixture
 
     private static string ReadFixture(string fileName) => File.ReadAllText(Path.Combine(FixturesDir, fileName));
 
-    protected override string DatabaseNameSeed => nameof(DateFunctionColumnPipelineTests);
-
     protected override string Ddl => ReadFixture("DATE_YEAR_ON_COLUMN_clean.sql");
 
     [Fact]

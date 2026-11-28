@@ -31,13 +31,14 @@ public sealed class LiveModuleReader
     private static async Task<List<LiveModule>> ReadReadableModulesAsync(SqlConnection connection, IScanStage? stage, CancellationToken cancellationToken)
     {
         const string sql = """
-            SELECT s.name AS schema_name, o.name AS object_name, o.type AS object_type, m.definition, m.uses_quoted_identifier, m.uses_ansi_nulls,
+            SELECT s.name AS schema_name, o.name AS object_name, o.type AS object_type, d.definition, m.uses_quoted_identifier, m.uses_ansi_nulls,
                    m.is_recompiled
-            FROM sys.sql_modules m
-            JOIN sys.objects o ON o.object_id = m.object_id
+            FROM sys.objects o
             JOIN sys.schemas s ON s.schema_id = o.schema_id
+            JOIN sys.sql_modules m ON m.object_id = o.object_id
+            CROSS APPLY (SELECT OBJECT_DEFINITION(o.object_id) AS definition) d
             WHERE o.is_ms_shipped = 0
-              AND m.definition IS NOT NULL
+              AND d.definition IS NOT NULL
               AND o.type IN ('V', 'P', 'FN', 'TF', 'IF', 'TR')
             ORDER BY s.name, o.name;
             """;
@@ -72,10 +73,11 @@ public sealed class LiveModuleReader
 
         const string sql = """
             SELECT s.name AS schema_name, o.name AS object_name, o.type AS object_type
-            FROM sys.sql_modules m
-            JOIN sys.objects o ON o.object_id = m.object_id
+            FROM sys.objects o
             JOIN sys.schemas s ON s.schema_id = o.schema_id
-            WHERE o.is_ms_shipped = 0 AND m.definition IS NULL
+            WHERE o.is_ms_shipped = 0
+              AND EXISTS (SELECT 1 FROM sys.sql_modules m WHERE m.object_id = o.object_id)
+              AND OBJECT_DEFINITION(o.object_id) IS NULL
             ORDER BY s.name, o.name;
             """;
 
@@ -101,11 +103,11 @@ public sealed class LiveModuleReader
     {
         const string sql = """
             SELECT s.name AS schema_name, o.name AS object_name, o.type AS object_type
-            FROM sys.sql_modules m
-            JOIN sys.objects o ON o.object_id = m.object_id
+            FROM sys.objects o
             JOIN sys.schemas s ON s.schema_id = o.schema_id
             WHERE o.is_ms_shipped = 0
-              AND m.definition IS NOT NULL
+              AND EXISTS (SELECT 1 FROM sys.sql_modules m WHERE m.object_id = o.object_id)
+              AND OBJECT_DEFINITION(o.object_id) IS NOT NULL
               AND o.type NOT IN ('V', 'P', 'FN', 'TF', 'IF', 'TR')
             ORDER BY s.name, o.name;
             """;

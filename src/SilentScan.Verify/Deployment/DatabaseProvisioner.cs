@@ -7,7 +7,7 @@ public sealed partial class DatabaseProvisioner
 {
     private const int PinnedCompatibilityLevel = 160;
 
-    private static readonly SemaphoreSlim CreationGate = new(1, 1);
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> CreationGates = new(StringComparer.Ordinal);
 
     private readonly SqlServerOptions _options;
 
@@ -31,7 +31,8 @@ public sealed partial class DatabaseProvisioner
 
         await using var connection = await OpenMasterConnectionAsync(databaseName, cancellationToken);
 
-        await CreationGate.WaitAsync(cancellationToken);
+        var creationGate = CreationGates.GetOrAdd(_options.BuildConnectionString(database: null), static _ => new SemaphoreSlim(1, 1));
+        await creationGate.WaitAsync(cancellationToken);
         try
         {
             await DropIfExistsCoreAsync(connection, databaseName, cancellationToken);
@@ -58,7 +59,7 @@ public sealed partial class DatabaseProvisioner
         }
         finally
         {
-            CreationGate.Release();
+            creationGate.Release();
         }
 
         await ExecuteAsync(connection, $"EXEC [{databaseName}].sys.sp_addextendedproperty @name = N'{Oracle.HarnessDatabaseGuard.MarkerName}', @value = N'1';", cancellationToken);
@@ -135,7 +136,8 @@ public sealed partial class DatabaseProvisioner
         ExecuteAsync(connection, $"""
             IF DB_ID(N'{databaseName}') IS NOT NULL
             BEGIN
-                ALTER DATABASE [{databaseName}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+                IF DATABASEPROPERTYEX(N'{databaseName}', 'Status') = N'ONLINE'
+                    ALTER DATABASE [{databaseName}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
                 DROP DATABASE [{databaseName}];
             END
             """, cancellationToken);

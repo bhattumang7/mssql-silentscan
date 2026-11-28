@@ -10,8 +10,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Rule", FindingRuleIds.ControlFlowRiskReadCommittedLockRevertsRowVersioningRuleId)]
 public sealed class ControlFlowRiskScannerReadCommittedLockOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(ControlFlowRiskScannerReadCommittedLockOracleTests);
-
     protected override string Ddl => """
         ALTER DATABASE CURRENT SET READ_COMMITTED_SNAPSHOT ON;
         GO

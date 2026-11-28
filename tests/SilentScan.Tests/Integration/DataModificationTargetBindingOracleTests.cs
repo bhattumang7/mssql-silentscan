@@ -5,8 +5,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Category", "Oracle")]
 public sealed class DataModificationTargetBindingOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(DataModificationTargetBindingOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.Target (Id INT NOT NULL PRIMARY KEY, Note VARCHAR(10) NULL);
         GO

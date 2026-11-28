@@ -9,8 +9,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Category", "Oracle")]
 public sealed class DynamicSqlSchemaBindingOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(DynamicSqlSchemaBindingOracleTests);
-
     private const string Tables = """
         CREATE SCHEMA sa;
         GO

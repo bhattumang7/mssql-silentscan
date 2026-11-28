@@ -13,8 +13,6 @@ public sealed class UnindexedTempTableUsageCommaCrossJoinOracleTests : OracleTes
 {
     private static readonly XNamespace ShowPlanNs = "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
 
-    protected override string DatabaseNameSeed => nameof(UnindexedTempTableUsageCommaCrossJoinOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.Source (Id INT NOT NULL, Code INT NOT NULL);
         GO

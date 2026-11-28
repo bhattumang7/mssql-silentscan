@@ -8,8 +8,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Rule", FindingRuleIds.ExpressionDerivedRuleId)]
 public sealed class ExpressionDerivedSeekableCastOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(ExpressionDerivedSeekableCastOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.Ed (Id INT NOT NULL PRIMARY KEY, Dt DATETIME NOT NULL, S VARCHAR(20) NOT NULL, Pad CHAR(100) NOT NULL DEFAULT 'x');
         INSERT INTO dbo.Ed (Id, Dt, S)

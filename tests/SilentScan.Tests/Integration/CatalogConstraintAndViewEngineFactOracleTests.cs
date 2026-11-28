@@ -6,8 +6,6 @@ namespace SilentScan.Tests.Integration;
 [Collection("ServerLevelConfiguration")]
 public sealed class CatalogConstraintAndViewEngineFactOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(CatalogConstraintAndViewEngineFactOracleTests);
-
     [Fact]
     public async Task AlterColumnWithoutNullability_MakesTheColumnNullableAndInlineClusteredIndexesAreClustered()
     {

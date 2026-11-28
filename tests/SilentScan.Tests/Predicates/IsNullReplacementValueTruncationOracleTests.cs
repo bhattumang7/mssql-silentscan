@@ -8,8 +8,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Rule", FindingRuleIds.IsNullReplacementValueTruncationRuleId)]
 public sealed class IsNullReplacementValueTruncationEngineFactOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(IsNullReplacementValueTruncationEngineFactOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.T (
             Id INT IDENTITY PRIMARY KEY,

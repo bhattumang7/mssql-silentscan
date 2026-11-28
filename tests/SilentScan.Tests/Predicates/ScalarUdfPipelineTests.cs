@@ -25,8 +25,6 @@ public sealed class ScalarUdfPipelineTests : OracleTestFixture
         SELECT Code FROM dbo.AccountsMissing WHERE Code = dbo.fn_NeverDeclared();
         """;
 
-    protected override string DatabaseNameSeed => nameof(ScalarUdfPipelineTests);
-
     protected override string Ddl => NvarcharReturningSql;
 
     [Fact]

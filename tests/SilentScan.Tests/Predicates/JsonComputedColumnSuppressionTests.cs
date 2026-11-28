@@ -13,8 +13,6 @@ public sealed class JsonComputedColumnSuppressionTests : OracleTestFixture
 
     private static string ReadFixture(string fileName) => File.ReadAllText(Path.Combine(FixturesDir, fileName));
 
-    protected override string DatabaseNameSeed => nameof(JsonComputedColumnSuppressionTests);
-
     protected override string Ddl => ReadFixture("FUNCTION_WRAPPED_COLUMN_json_value_clean.sql");
 
     [Fact]

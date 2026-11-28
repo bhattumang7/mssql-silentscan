@@ -10,8 +10,6 @@ public sealed class StatementContextEngineFactOracleTests : OracleTestFixture
 {
     protected override SqlServerOptions Options => SqlServerOptions.LocalDockerLatest;
 
-    protected override string DatabaseNameSeed => nameof(StatementContextEngineFactOracleTests);
-
     protected override string Ddl => """
         ALTER DATABASE CURRENT SET AUTO_UPDATE_STATISTICS OFF;
         ALTER DATABASE CURRENT SET AUTO_CREATE_STATISTICS OFF;

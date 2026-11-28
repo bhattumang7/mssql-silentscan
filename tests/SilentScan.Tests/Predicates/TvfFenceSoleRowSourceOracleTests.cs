@@ -9,8 +9,6 @@ public sealed class TvfFenceSoleRowSourceOracleTests : OracleTestFixture
 {
     private static readonly string[] ConsumingOperators = ["Nested Loops", "Hash Match", "Merge Join", "Sort", "Stream Aggregate"];
 
-    protected override string DatabaseNameSeed => nameof(TvfFenceSoleRowSourceOracleTests);
-
     protected override string Ddl => """
         ALTER DATABASE CURRENT SET COMPATIBILITY_LEVEL = 130;
         GO

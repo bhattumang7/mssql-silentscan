@@ -2685,8 +2685,6 @@ public sealed class TypedPredicateExtractorOracleTests : OracleTestFixture
         return TypedPredicateExtractor.Extract(result, catalog, lineage);
     }
 
-    protected override string DatabaseNameSeed => nameof(TypedPredicateExtractorOracleTests);
-
     protected override string Ddl => string.Join(
         "\nGO\n",
         "CREATE TABLE dbo.Users (DisplayName VARCHAR(40) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL);",

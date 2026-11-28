@@ -30,22 +30,15 @@ public static class EngineAuthoritativeScan
     private static async Task<LiveScanResult> RunAsync(
         string sql, string? collation, SqlServerOptions options, int? compatibilityLevel, CancellationToken cancellationToken)
     {
-        var databaseName = $"SilentScanTest_{Guid.NewGuid():N}";
-        var provisioner = new DatabaseProvisioner(options);
-        await provisioner.CreateFreshAsync(databaseName, collationName: collation, cancellationToken: cancellationToken);
+        var databaseName = await BlankDatabasePool.Shared.RentAsync(options, collation, compatibilityLevel, cancellationToken);
         try
         {
-            if (compatibilityLevel is { } level)
-            {
-                await provisioner.SetCompatibilityLevelAsync(databaseName, level, cancellationToken);
-            }
-
             await new ScriptDeployer(options).DeployAsync(WrapBareStatementsInProcedures(sql), databaseName, cancellationToken);
             return await LiveScanRunner.RunAsync(options.BuildConnectionString(databaseName), cancellationToken: cancellationToken);
         }
         finally
         {
-            await provisioner.DropIfExistsAsync(databaseName, cancellationToken);
+            await BlankDatabasePool.Shared.ReturnAsync(databaseName);
         }
     }
 

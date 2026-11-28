@@ -7,8 +7,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Rule", FindingRuleIds.CatchAllPredicateRuleId)]
 public sealed class CatchAllPredicateOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(CatchAllPredicateOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.Customers (Id INT NOT NULL, Region VARCHAR(20) NOT NULL);
         GO

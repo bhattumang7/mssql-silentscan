@@ -14,8 +14,6 @@ public sealed class RejectionAndCarriedKeyEngineFactOracleTests : OracleTestFixt
 
     private const int TransactionEndedInTrigger = 3609;
 
-    protected override string DatabaseNameSeed => "SilentScanRejectionFacts";
-
     protected override string Ddl => """
         CREATE TABLE dbo.Scalar (Val INT NOT NULL);
         CREATE TABLE dbo.Rejecting (Val INT NOT NULL);

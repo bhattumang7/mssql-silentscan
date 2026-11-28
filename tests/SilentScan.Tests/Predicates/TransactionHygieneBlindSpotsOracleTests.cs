@@ -9,8 +9,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Rule", FindingRuleIds.TransactionHygieneImplicitTransactionUnresolvedOnSomePathRuleId)]
 public sealed class TransactionHygieneBlindSpotsOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(TransactionHygieneBlindSpotsOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.T1 (Id INT NOT NULL PRIMARY KEY);
         GO

@@ -5,8 +5,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Category", "Oracle")]
 public sealed class IndexDesignEngineFactOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(IndexDesignEngineFactOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.ParNo (Id INT PRIMARY KEY);
         CREATE TABLE dbo.ChdNo (Id INT IDENTITY PRIMARY KEY, ParId INT NOT NULL CONSTRAINT FK_ChdNo FOREIGN KEY REFERENCES dbo.ParNo(Id), Pad CHAR(100) DEFAULT 'x');

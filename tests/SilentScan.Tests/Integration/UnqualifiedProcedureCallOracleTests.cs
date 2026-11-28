@@ -9,8 +9,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Category", "Oracle")]
 public sealed class UnqualifiedProcedureCallOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(UnqualifiedProcedureCallOracleTests);
-
     private const string Setup = """
         CREATE SCHEMA sa;
         GO

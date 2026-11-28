@@ -13,8 +13,6 @@ public sealed class IsNullNotNullSuppressionTests : OracleTestFixture
 
     private static string ReadFixture(string fileName) => File.ReadAllText(Path.Combine(FixturesDir, fileName));
 
-    protected override string DatabaseNameSeed => nameof(IsNullNotNullSuppressionTests);
-
     protected override string Ddl => ReadFixture("FUNCTION_WRAPPED_COLUMN_isnull_not_null_clean.sql");
 
     [Fact]

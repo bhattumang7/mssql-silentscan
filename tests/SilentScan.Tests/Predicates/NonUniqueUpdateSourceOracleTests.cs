@@ -7,8 +7,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Rule", FindingRuleIds.NonUniqueUpdateSourceRuleId)]
 public sealed class NonUniqueUpdateSourceOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(NonUniqueUpdateSourceOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.TargetT (Id INT NOT NULL PRIMARY KEY, Val INT NULL);
         GO

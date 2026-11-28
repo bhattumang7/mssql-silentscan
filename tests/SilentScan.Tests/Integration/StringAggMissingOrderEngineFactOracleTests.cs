@@ -7,8 +7,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Rule", FindingRuleIds.StringAggMissingOrderRuleId)]
 public sealed class StringAggMissingOrderEngineFactOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(StringAggMissingOrderEngineFactOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.Member (GroupId INT NOT NULL, Name VARCHAR(50) NOT NULL);
         INSERT INTO dbo.Member (GroupId, Name) VALUES (1,'Charlie'),(1,'Alice'),(1,'Bob');

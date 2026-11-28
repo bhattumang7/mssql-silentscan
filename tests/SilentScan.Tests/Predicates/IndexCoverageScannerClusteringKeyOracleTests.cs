@@ -10,8 +10,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Rule", FindingRuleIds.IndexCoverageKeyLookupProneIndexRuleId)]
 public sealed class IndexCoverageScannerClusteringKeyOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(IndexCoverageScannerClusteringKeyOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.HeapT (Id INT NOT NULL, A INT NOT NULL, CONSTRAINT PK_HeapT PRIMARY KEY NONCLUSTERED (Id));
         CREATE NONCLUSTERED INDEX IX_HeapT_A ON dbo.HeapT(A);

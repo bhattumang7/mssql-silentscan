@@ -6,8 +6,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Category", "Oracle")]
 public sealed class ProcCallArgumentMismatchPipelineTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(ProcCallArgumentMismatchPipelineTests);
-
     private const string Sql = """
         CREATE PROCEDURE dbo.usp_Callee @Code VARCHAR(20)
         AS

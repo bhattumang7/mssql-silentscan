@@ -13,8 +13,6 @@ public sealed class DateFunctionSynonymColumnPipelineTests : OracleTestFixture
 
     private static string ReadFixture(string fileName) => File.ReadAllText(Path.Combine(FixturesDir, fileName));
 
-    protected override string DatabaseNameSeed => nameof(DateFunctionSynonymColumnPipelineTests);
-
     protected override string Ddl => ReadFixture("DATE_DATEPART_SYNONYM_ON_COLUMN_clean.sql");
 
     [Fact]
