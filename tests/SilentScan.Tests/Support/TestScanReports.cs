@@ -69,7 +69,7 @@ public static class TestScanReports
         IReadOnlyList<JsonArrayAggMissingOrderFinding>? JsonArrayAggMissingOrderFindings = null,
         IReadOnlyList<JsonObjectDuplicateKeyFinding>? JsonObjectDuplicateKeyFindings = null,
         IReadOnlyList<UnistrUnpairedSurrogateFinding>? UnistrUnpairedSurrogateFindings = null,
-        IReadOnlyList<RegexpReplaceDollarBackreferenceFinding>? RegexpReplaceDollarBackreferenceFindings = null,
+        IReadOnlyList<RegexpReplaceBackreferenceFinding>? RegexpReplaceBackreferenceFindings = null,
         IReadOnlyList<RegexpDefaultCaseSensitiveOnCiColumnFinding>? RegexpDefaultCaseSensitiveOnCiColumnFindings = null,
         IReadOnlyList<RegexpAccentInsensitiveColumnFinding>? RegexpAccentInsensitiveColumnFindings = null,
         IReadOnlyList<StringConcatNullFinding>? StringConcatNullFindings = null,
@@ -154,7 +154,7 @@ public static class TestScanReports
         Set("JsonArrayAggMissingOrderScanner", JsonArrayAggMissingOrderFindings);
         Set("JsonObjectDuplicateKeyScanner", JsonObjectDuplicateKeyFindings);
         Set("UnistrUnpairedSurrogateScanner", UnistrUnpairedSurrogateFindings);
-        Set("RegexpReplaceDollarBackreferenceScanner", RegexpReplaceDollarBackreferenceFindings);
+        Set("RegexpReplaceBackreferenceScanner", RegexpReplaceBackreferenceFindings);
         Set("RegexpDefaultCaseSensitiveOnCiColumnScanner", RegexpDefaultCaseSensitiveOnCiColumnFindings);
         Set("RegexpAccentInsensitiveColumnScanner", RegexpAccentInsensitiveColumnFindings);
         Set("StringConcatNullScanner", StringConcatNullFindings);

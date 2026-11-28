@@ -98,6 +98,10 @@ public static class FindingRuleIds
     public const string JsonObjectDuplicateKeyRuleId = "silentscan/json-builtin/json-object-duplicate-key";
     public const string UnistrUnpairedSurrogateRuleId = "silentscan/string-builtin/unistr-unpaired-surrogate";
     public const string RegexpReplaceDollarBackreferenceRuleId = "silentscan/string-builtin/regexp-replace-dollar-backreference";
+    public const string RegexpReplaceMissingGroupRuleId = "silentscan/string-builtin/regexp-replace-missing-group";
+
+    public static string RegexpReplaceBackreferenceRuleId(RegexpReplaceBackreferenceFindingKind kind) =>
+        kind == RegexpReplaceBackreferenceFindingKind.DollarToken ? RegexpReplaceDollarBackreferenceRuleId : RegexpReplaceMissingGroupRuleId;
     public const string RegexpDefaultCaseSensitiveOnCiColumnRuleId = "silentscan/string-builtin/regexp-default-case-sensitive-on-ci-collation";
     public const string RegexpAccentInsensitiveColumnRuleId = "silentscan/string-builtin/regexp-accent-insensitive-column-unsupported";
     public const string StringConcatNullRuleId = "silentscan/predicate/plus-operator-null-propagation";

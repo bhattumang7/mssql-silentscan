@@ -54,6 +54,7 @@ public static class RuleDocCatalog
         [BoundedStringBuiltinTruncation.SpaceResultTruncated.RuleId] = BoundedStringBuiltinTruncation.SpaceResultTruncated.Content,
         [StringBuiltin.StringAggMissingOrder.RuleId] = StringBuiltin.StringAggMissingOrder.Content,
         [StringBuiltin.UnistrUnpairedSurrogate.RuleId] = StringBuiltin.UnistrUnpairedSurrogate.Content,
+        [StringBuiltin.RegexpReplaceMissingGroup.RuleId] = StringBuiltin.RegexpReplaceMissingGroup.Content,
         [StringBuiltin.RegexpReplaceDollarBackreference.RuleId] = StringBuiltin.RegexpReplaceDollarBackreference.Content,
         [StringBuiltin.RegexpDefaultCaseSensitiveOnCiColumn.RuleId] = StringBuiltin.RegexpDefaultCaseSensitiveOnCiColumn.Content,
         [StringBuiltin.RegexpAccentInsensitiveColumn.RuleId] = StringBuiltin.RegexpAccentInsensitiveColumn.Content,

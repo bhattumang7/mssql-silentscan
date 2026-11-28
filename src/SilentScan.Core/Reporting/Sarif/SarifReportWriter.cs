@@ -96,7 +96,7 @@ public static class SarifReportWriter
         results.AddRange(report.Find<JsonArrayAggMissingOrderFinding>("JsonArrayAggMissingOrderScanner").Select(ToResult));
         results.AddRange(report.Find<JsonObjectDuplicateKeyFinding>("JsonObjectDuplicateKeyScanner").Select(ToResult));
         results.AddRange(report.Find<UnistrUnpairedSurrogateFinding>("UnistrUnpairedSurrogateScanner").Select(ToResult));
-        results.AddRange(report.Find<RegexpReplaceDollarBackreferenceFinding>("RegexpReplaceDollarBackreferenceScanner").Select(ToResult));
+        results.AddRange(report.Find<RegexpReplaceBackreferenceFinding>("RegexpReplaceBackreferenceScanner").Select(ToResult));
         results.AddRange(report.Find<RegexpDefaultCaseSensitiveOnCiColumnFinding>("RegexpDefaultCaseSensitiveOnCiColumnScanner").Select(ToResult));
         results.AddRange(report.Find<RegexpAccentInsensitiveColumnFinding>("RegexpAccentInsensitiveColumnScanner").Select(ToResult));
         results.AddRange(report.Find<StringConcatNullFinding>("StringConcatNullScanner").Select(ToResult));
@@ -653,11 +653,13 @@ public static class SarifReportWriter
         return BuildResult(ruleId, level, message, finding.SourcePath, finding.Line, finding.Column);
     }
 
-    private static SarifResult ToResult(RegexpReplaceDollarBackreferenceFinding finding)
+    private static SarifResult ToResult(RegexpReplaceBackreferenceFinding finding)
     {
-        var ruleId = SarifRuleCatalog.RuleId(SarifRuleCatalog.RegexpReplaceDollarBackreferenceRuleId, finding.Confidence);
+        var ruleId = SarifRuleCatalog.RuleId(finding.RuleId, finding.Confidence);
         var level = FloorLevelForConfidence(LevelWarning, finding.Confidence);
-        var message = $"REGEXP_REPLACE replacement string references a captured group with '{finding.DollarToken}' - $ has no special meaning in a replacement string, so the token is accepted with no error and passed through into the output unchanged; only \\N substitutes a captured group.";
+        var message = finding.Kind == RegexpReplaceBackreferenceFindingKind.DollarToken
+            ? $"REGEXP_REPLACE replacement string references a captured group with '{finding.Token}' - $ has no special meaning in a replacement string, so the token is accepted with no error and passed through into the output unchanged; only \\N substitutes a captured group."
+            : $"REGEXP_REPLACE replacement string references '{finding.Token}', but the pattern has no capturing group with that number - the reference is replaced with nothing, with no error.";
 
         return BuildResult(ruleId, level, message, finding.SourcePath, finding.Line, finding.Column);
     }

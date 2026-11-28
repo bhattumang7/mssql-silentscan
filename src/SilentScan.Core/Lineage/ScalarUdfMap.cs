@@ -1,13 +1,13 @@
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 using SilentScan.Core.Catalog;
 using SilentScan.Core.Common;
-using SilentScan.Core.Predicates;
 
 namespace SilentScan.Core.Lineage;
 
 public static class ScalarUdfMap
 {
-    public static IReadOnlyDictionary<string, ScalarUdfOrigin> Build(IReadOnlyList<ViewDefinition> views, DatabaseCatalog catalog)
+    public static IReadOnlyDictionary<string, ScalarUdfOrigin> Build(
+        IReadOnlyList<ViewDefinition> views, DatabaseCatalog catalog, Func<ScalarUdfInfo, bool>? isInlined = null)
     {
         var viewsByName = new Dictionary<string, ViewDefinition>(catalog.IdentifierComparer);
         foreach (var view in views)
@@ -16,7 +16,7 @@ public static class ScalarUdfMap
         }
 
         var context = new ResolutionContext(
-            viewsByName, catalog, new Dictionary<string, ScalarUdfOrigin?>(catalog.IdentifierComparer), new HashSet<string>(catalog.IdentifierComparer));
+            viewsByName, catalog, new Dictionary<string, ScalarUdfOrigin?>(catalog.IdentifierComparer), new HashSet<string>(catalog.IdentifierComparer), isInlined ?? (static _ => false));
 
         foreach (var view in viewsByName.Values)
         {
@@ -32,7 +32,8 @@ public static class ScalarUdfMap
         IReadOnlyDictionary<string, ViewDefinition> ViewsByName,
         DatabaseCatalog Catalog,
         Dictionary<string, ScalarUdfOrigin?> Resolved,
-        HashSet<string> InProgress);
+        HashSet<string> InProgress,
+        Func<ScalarUdfInfo, bool> IsInlined);
 
     private static ScalarUdfOrigin? Resolve(ViewDefinition view, ResolutionContext context)
     {
@@ -46,7 +47,7 @@ public static class ScalarUdfMap
             return null;
         }
 
-        var direct = FindWorstDirectCall(view, context.Catalog);
+        var direct = FindWorstDirectCall(view, context.Catalog, context.IsInlined);
 
         var (functionRefs, namedRefs) = TvfReferenceWalker.CollectFromClauses(view.SelectStatement, context.Catalog.IdentifierComparer);
         ScalarUdfOrigin? inherited = null;
@@ -105,14 +106,14 @@ public static class ScalarUdfMap
             : direct;
     }
 
-    private static ScalarUdfOrigin? FindWorstDirectCall(ViewDefinition view, DatabaseCatalog catalog)
+    private static ScalarUdfOrigin? FindWorstDirectCall(ViewDefinition view, DatabaseCatalog catalog, Func<ScalarUdfInfo, bool> isInlined)
     {
-        var visitor = new DirectCallVisitor(view.SourcePath, catalog);
+        var visitor = new DirectCallVisitor(view.SourcePath, catalog, isInlined);
         view.SelectStatement.Accept(visitor);
         return visitor.Best;
     }
 
-    private sealed class DirectCallVisitor(string sourcePath, DatabaseCatalog catalog) : TSqlFragmentVisitor
+    private sealed class DirectCallVisitor(string sourcePath, DatabaseCatalog catalog, Func<ScalarUdfInfo, bool> isInlined) : TSqlFragmentVisitor
     {
         private readonly List<(int Start, int End, ScalarUdfContext Context)> _regions = [];
 
@@ -146,8 +147,7 @@ public static class ScalarUdfMap
                         sourcePath,
                         node.StartLine,
                         Depth: 1,
-                        IsInlined: ScalarUdfInlineabilityClassifier.Classify(
-                            info, catalog.CompatibilityLevel, catalog.IsScopedConfigurationDisabled("TSQL_SCALAR_UDF_INLINING")).Inlineability == ScalarUdfInlineability.Inlineable);
+                        IsInlined: isInlined(info));
 
                     Best = WorseOf(Best, candidate);
                 }

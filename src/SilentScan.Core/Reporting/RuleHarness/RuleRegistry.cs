@@ -19,7 +19,7 @@ public static class RuleRegistry
         new JsonArrayAggMissingOrderRule(),
         new JsonObjectDuplicateKeyRule(),
         new UnistrUnpairedSurrogateRule(),
-        new RegexpReplaceDollarBackreferenceRule(),
+        new RegexpReplaceBackreferenceRule(),
         new RegexpDefaultCaseSensitiveOnCiColumnRule(),
         new RegexpAccentInsensitiveColumnRule(),
         new StringConcatNullRule(),

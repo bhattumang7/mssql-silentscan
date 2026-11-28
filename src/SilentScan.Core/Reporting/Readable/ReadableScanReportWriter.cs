@@ -219,7 +219,7 @@ public static class ReadableScanReportWriter
         AddCount(counts, "JSON_ARRAYAGG with no ORDER BY", report.Find<JsonArrayAggMissingOrderFinding>(nameof(JsonArrayAggMissingOrderScanner)).Count);
         AddCount(counts, "JSON_OBJECT with a repeated literal key", report.Find<JsonObjectDuplicateKeyFinding>(nameof(JsonObjectDuplicateKeyScanner)).Count);
         AddCount(counts, "UNISTR escape with an unpaired surrogate", report.Find<UnistrUnpairedSurrogateFinding>(nameof(UnistrUnpairedSurrogateScanner)).Count);
-        AddCount(counts, "REGEXP_REPLACE with a $N backreference", report.Find<RegexpReplaceDollarBackreferenceFinding>(nameof(RegexpReplaceDollarBackreferenceScanner)).Count);
+        AddCount(counts, "REGEXP_REPLACE backreference that does not substitute", report.Find<RegexpReplaceBackreferenceFinding>(nameof(RegexpReplaceBackreferenceScanner)).Count);
         AddCount(counts, "REGEXP_* call defaults to case-sensitive on a case-insensitive column", report.Find<RegexpDefaultCaseSensitiveOnCiColumnFinding>(nameof(RegexpDefaultCaseSensitiveOnCiColumnScanner)).Count);
         AddCount(counts, "REGEXP_* call on an accent-insensitive column has no accent-insensitive match mode", report.Find<RegexpAccentInsensitiveColumnFinding>(nameof(RegexpAccentInsensitiveColumnScanner)).Count);
         AddCount(counts, "+ concatenation of a nullable string column with no NULL guard", report.Find<StringConcatNullFinding>(nameof(StringConcatNullScanner)).Count);
@@ -1517,22 +1517,23 @@ public static class ReadableScanReportWriter
 
     private static IEnumerable<ReadableBlock> RegexpReplaceDollarBackreference(ScanReport report, int level, string? pathBase)
     {
-        if (report.Find<RegexpReplaceDollarBackreferenceFinding>(nameof(RegexpReplaceDollarBackreferenceScanner)).Count == 0)
+        if (report.Find<RegexpReplaceBackreferenceFinding>(nameof(RegexpReplaceBackreferenceScanner)).Count == 0)
         {
             yield break;
         }
 
-        yield return new ReadableBlock.Heading(level, $"REGEXP_REPLACE with a $N backreference ({report.Find<RegexpReplaceDollarBackreferenceFinding>(nameof(RegexpReplaceDollarBackreferenceScanner)).Count})");
+        yield return new ReadableBlock.Heading(level, $"REGEXP_REPLACE backreference that does not substitute ({report.Find<RegexpReplaceBackreferenceFinding>(nameof(RegexpReplaceBackreferenceScanner)).Count})");
         yield return new ReadableBlock.Paragraph(
-            "A REGEXP_REPLACE() replacement string references a captured group using $N. The engine gives $ no special meaning in a replacement string - only \\N substitutes a captured group. Oracle-confirmed the $N token is accepted with no error and passed through into the output unchanged.");
+            "A REGEXP_REPLACE() replacement string refers to a captured group in a way that never substitutes it: $N passes through into the output unchanged, and \\N with no such capturing group in the pattern is replaced with nothing. Neither raises an error.");
 
         yield return new ReadableBlock.Paragraph(RuleDocSite.Url(SarifRuleCatalog.RegexpReplaceDollarBackreferenceRuleId));
+        yield return new ReadableBlock.Paragraph(RuleDocSite.Url(SarifRuleCatalog.RegexpReplaceMissingGroupRuleId));
         yield return new ReadableBlock.Table(
-            [WhereHeader, "Dollar token"],
-            [.. report.Find<RegexpReplaceDollarBackreferenceFinding>(nameof(RegexpReplaceDollarBackreferenceScanner)).Select(f => new List<string>
+            [WhereHeader, "Token"],
+            [.. report.Find<RegexpReplaceBackreferenceFinding>(nameof(RegexpReplaceBackreferenceScanner)).Select(f => new List<string>
             {
                 Where(f.SourcePath, f.Line, dynamicSqlCallSite: DynamicSqlCallSiteOf(f), pathBase, f.Confidence),
-                f.DollarToken,
+                f.Token,
             })]);
     }
 

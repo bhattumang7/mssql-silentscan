@@ -47,7 +47,8 @@ public static class ScanReportBuilder
         {
             (viewDefinitions, _) = Lineage.ViewDefinitionExtractor.Extract(usableParseResults, catalog.DefaultCollation, catalog.TypeAliases, ledger: null, fenceMapStage);
             tvfFenceMap = Lineage.TvfFenceMap.Build(viewDefinitions, catalog);
-            scalarUdfMap = Lineage.ScalarUdfMap.Build(viewDefinitions, catalog);
+            scalarUdfMap = Lineage.ScalarUdfMap.Build(viewDefinitions, catalog, info => ScalarUdfInlineabilityClassifier.Classify(
+                    info, catalog.CompatibilityLevel, catalog.IsScopedConfigurationDisabled("TSQL_SCALAR_UDF_INLINING")).Inlineability == ScalarUdfInlineability.Inlineable);
             viewExpansionMap = Lineage.ViewExpansionMap.Build(viewDefinitions, catalog);
             fenceMapStage.Complete($"{tvfFenceMap.Count:N0} view/TVF layers inherit a fence, {scalarUdfMap.Count:N0} inherit a scalar UDF");
         }
