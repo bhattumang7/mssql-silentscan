@@ -9,9 +9,9 @@ public static class LiteralTypeResolver
 
     public static SqlType? Resolve(Literal literal) => literal switch
     {
-        StringLiteral { IsNational: true } s => new SqlType(SqlTypeCategory.NVarChar, Length: EmptyStringAwareLength(s.Value), Collation: ExplicitCollation(s)),
+        StringLiteral { IsNational: true } s => StringType(SqlTypeCategory.NVarChar, s, MaxNonLobNationalLength),
 
-        StringLiteral s => new SqlType(SqlTypeCategory.VarChar, Length: EmptyStringAwareLength(s.Value), Collation: ExplicitCollation(s)),
+        StringLiteral s => StringType(SqlTypeCategory.VarChar, s, MaxNonLobLength),
 
         IntegerLiteral => new SqlType(SqlTypeCategory.Int),
 
@@ -25,6 +25,15 @@ public static class LiteralTypeResolver
 
         _ => null,
     };
+
+    private const int MaxNonLobLength = 8000;
+
+    private const int MaxNonLobNationalLength = 4000;
+
+    private static SqlType StringType(SqlTypeCategory category, StringLiteral literal, int longestSized) =>
+        literal.Value.Length > longestSized
+            ? new SqlType(category, Collation: ExplicitCollation(literal), IsMax: true)
+            : new SqlType(category, Length: EmptyStringAwareLength(literal.Value), Collation: ExplicitCollation(literal));
 
     private static int EmptyStringAwareLength(string value) => value.Length == 0 ? 1 : value.Length;
 

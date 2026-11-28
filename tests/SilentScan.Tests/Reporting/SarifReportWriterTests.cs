@@ -337,6 +337,18 @@ public sealed class SarifReportWriterTests
     }
 
     [Fact]
+    public void Write_CoverageGapsKnownOnlyToTheCaller_AreNotifiedAndFlagExecutionUnsuccessful()
+    {
+        var report = ScanReportBuilder.BuildFromParseResults([], new DatabaseCatalog());
+
+        using var document = JsonDocument.Parse(SarifReportWriter.Write(report, ["Module 'dbo.Hidden' was not analyzed (Encrypted)."]));
+
+        var invocation = document.RootElement.GetProperty("runs")[0].GetProperty("invocations")[0];
+        Assert.False(invocation.GetProperty("executionSuccessful").GetBoolean());
+        Assert.Contains("dbo.Hidden", invocation.GetProperty("toolExecutionNotifications")[0].GetProperty("message").GetProperty("text").GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Write_SkippedConstructs_EmitsWarningNotificationAndFlagsExecutionUnsuccessful()
     {
         var skipped = new SkippedConstruct(AnalysisPass.Predicates, "test.sql", 1, 1, "MERGE", "unsupported-syntax");

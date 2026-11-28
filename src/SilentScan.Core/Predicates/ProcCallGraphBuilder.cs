@@ -27,7 +27,7 @@ public static class ProcCallGraphBuilder
             spExecuteSqlCallSites.AddRange(rule.SpExecuteSqlCallSites);
         }
 
-        return new ProcCallGraph(edges, spExecuteSqlCallSites, catalog.IdentifierComparer);
+        return new ProcCallGraph(edges, spExecuteSqlCallSites, catalog.IdentifierComparer) { DefaultCollation = catalog.DefaultCollation };
     }
 
     private const string CallGraphConstructKind = "procedure call graph edge";

@@ -72,7 +72,7 @@ public static partial class DynamicSqlPipeline
             var perCallSite = new ResultAccumulator();
             foreach (var script in group)
             {
-                ProcessScript(script, context, depth, seeds, perCallSite);
+                ProcessScript(script, [.. group.Select(s => s.SegmentMap.ConcatenatedLiterals)], context, depth, seeds, perCallSite);
             }
 
             accumulator.Findings.AddRange(perCallSite.Findings);
@@ -489,6 +489,7 @@ public static partial class DynamicSqlPipeline
 
     private static void ProcessScript(
         DynamicSqlScript script,
+        IReadOnlyList<IReadOnlyList<(int Offset, string Value)>> callSiteVariants,
         PipelineContext context,
         int depth,
         Dictionary<DynamicSqlScript, IReadOnlyDictionary<string, SqlType?>>? seeds,
@@ -514,7 +515,7 @@ public static partial class DynamicSqlPipeline
         accumulator.Findings.Add(new DynamicSqlFinding(
             script.CallSite.SourcePath, script.CallSite.Line, script.CallSite.Column, outcome, reason));
 
-        DetectPlanPerValue(isForced, script, innerParseResult, elisionMap is null ? placeholders : null, map, accumulator);
+        DetectPlanPerValue(isForced, script, innerParseResult, elisionMap is null ? placeholders : null, callSiteVariants, map, accumulator);
 
         var tier1Ledger = new SkipLedger();
         var (innerTier1Findings, innerTemporalFindings) = NonSargablePredicateScanner.ScanFull(
@@ -646,15 +647,16 @@ public static partial class DynamicSqlPipeline
         }
     }
 
-    private static void DetectUnparameterizedConcatenation(DynamicSqlScript script, SqlParseResult innerParseResult, ResultAccumulator accumulator)
+    private static void DetectUnparameterizedConcatenation(
+        DynamicSqlScript script, SqlParseResult innerParseResult, IReadOnlyList<PlaceholderOccurrence>? placeholders,
+        IReadOnlyList<IReadOnlyList<(int Offset, string Value)>> callSiteVariants, ResultAccumulator accumulator)
     {
-        var boundaries = script.SegmentMap.ConcatenationBoundaryOffsets;
-        if (boundaries.Count == 0)
-        {
-            return;
-        }
+        var varyingOffsets = script.SegmentMap.ConcatenatedLiterals
+            .Where((literal, index) => callSiteVariants.Any(other => index < other.Count && other[index].Value != literal.Value))
+            .Select(literal => literal.Offset)
+            .Concat((placeholders ?? []).Where(p => p.ChangesPerExecution).Select(p => p.InnerStartOffset));
 
-        var sawValueSplice = boundaries.Any(offset =>
+        var sawValueSplice = varyingOffsets.Any(offset =>
             DynamicSqlOperandPositionClassifier.Classify(innerParseResult.Fragment, offset) == DynamicSqlOperandPosition.Value
             && DynamicSqlAutoParameterizationGuard.IsProvablyNotAutoParameterized(innerParseResult.Fragment, offset));
 
@@ -668,7 +670,7 @@ public static partial class DynamicSqlPipeline
 
     private static void DetectPlanPerValue(
         bool isForced, DynamicSqlScript script, SqlParseResult innerParseResult, IReadOnlyList<PlaceholderOccurrence>? placeholders,
-        Func<int, int, SourceSpan> map, ResultAccumulator accumulator)
+        IReadOnlyList<IReadOnlyList<(int Offset, string Value)>> callSiteVariants, Func<int, int, SourceSpan> map, ResultAccumulator accumulator)
     {
         if (isForced)
         {
@@ -676,7 +678,7 @@ public static partial class DynamicSqlPipeline
         }
         else
         {
-            DetectUnparameterizedConcatenation(script, innerParseResult, accumulator);
+            DetectUnparameterizedConcatenation(script, innerParseResult, placeholders, callSiteVariants, accumulator);
         }
     }
 

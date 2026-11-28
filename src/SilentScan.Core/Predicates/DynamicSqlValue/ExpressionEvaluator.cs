@@ -281,7 +281,7 @@ public static class ExpressionEvaluator
     private static SqlTextValue FoldCastOrConvert(
         ScalarExpression source, DataTypeReference dataType, TSqlFragment site, Dictionary<string, SqlTextValue> state, string sourcePath, int cap, DatabaseCatalog? catalog)
     {
-        var targetType = SqlTypeReferenceResolver.Resolve(dataType, columnCollation: null);
+        var targetType = SqlTypeReferenceResolver.Resolve(dataType, columnCollation: null, unsizedStringOrBinaryDefaultLength: 30);
         if (targetType is null)
         {
             return new SqlTextValue.Tainted("non-literal-expression:cast-target-not-pinned", Span(sourcePath, site));

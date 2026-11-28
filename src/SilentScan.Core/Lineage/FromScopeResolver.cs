@@ -425,9 +425,8 @@ public static class FromScopeResolver
                 ledger?.Record(
                     AnalysisPass.Lineage, sourcePath, derived.StartLine, derived.StartColumn, "derived table column list",
                     $"declares {derived.Columns.Count} column name(s) but its query resolved {innerColumns.Count} - column identity can't be trusted");
-                innerColumns = [.. innerColumns.Select((c, i) => new ResolvedColumn(
-                    i < derived.Columns.Count ? derived.Columns[i].Value : c.Name,
-                    new ColumnProvenance.Unknown("derived table's declared column count does not match its resolved query")))];
+                innerColumns = [.. derived.Columns.Select(id => new ResolvedColumn(
+                    id.Value, new ColumnProvenance.Unknown("derived table's declared column count does not match its resolved query")))];
             }
         }
 

@@ -182,7 +182,7 @@ public static class ScanDbCommand
         {
             content = reportFormat switch
             {
-                ReportFormat.Sarif => SarifReportWriter.Write(result.Report),
+                ReportFormat.Sarif => SarifReportWriter.Write(result.Report, DescribeCoverageGaps(result)),
                 ReportFormat.Json => JsonSerializer.Serialize(result, JsonOptions),
                 _ => ReadableLiveScanWriter.Write(result, ReadableLiveScanWriter.DescribeTarget(connectionString), ReportOutput.ToStyle(reportFormat), verbosity),
             };
@@ -196,13 +196,14 @@ public static class ScanDbCommand
 
         progress.Done(overall.Elapsed);
 
-        if (result.LineageParity.Mismatches.Count != 0)
-        {
-            return 1;
-        }
-
-        return flags.Strict && ReportOutput.HasCoverageGaps(result.Report) ? 1 : 0;
+        return flags.Strict && (ReportOutput.HasCoverageGaps(result.Report) || DescribeCoverageGaps(result).Count > 0) ? 1 : 0;
     }
+
+    private static List<string> DescribeCoverageGaps(LiveScanResult result) =>
+    [
+        .. result.UnanalyzableModules.Select(module => $"Module '{module.QualifiedName}' was not analyzed ({module.Reason})."),
+        .. result.LineageParity.Mismatches.Select(mismatch => $"Lineage parity mismatch on {mismatch.QualifiedViewName}.{mismatch.ColumnName} ({mismatch.Facet})."),
+    ];
 
     private readonly record struct ParsedOptions(ReportFormat Format, ReadableVerbosity Verbosity);
 

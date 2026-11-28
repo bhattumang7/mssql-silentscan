@@ -36,7 +36,7 @@ public sealed class LiveTableRowValueFetcherOracleTests : OracleTestFixture
     }
 
     [Fact]
-    public async Task TryFetchDistinctValues_MaxRowsCapsTheReturnedValueCount()
+    public async Task TryFetchDistinctValues_MoreValuesThanTheCap_ReturnsNullRatherThanAPartialSet()
     {
         await using var connection = await OpenConnectionAsync();
         for (var i = 0; i < 5; i++)
@@ -46,10 +46,8 @@ public sealed class LiveTableRowValueFetcherOracleTests : OracleTestFixture
 
         var fetcher = new LiveTableRowValueFetcher(connection);
 
-        var result = fetcher.TryFetchDistinctValues("dbo.Widget", "Code", [("GroupId", "1")], maxRows: 2);
-
-        Assert.NotNull(result);
-        Assert.Equal(2, result.Count);
+        Assert.Null(fetcher.TryFetchDistinctValues("dbo.Widget", "Code", [("GroupId", "1")], maxRows: 2));
+        Assert.Equal(5, fetcher.TryFetchDistinctValues("dbo.Widget", "Code", [("GroupId", "1")], maxRows: 5)!.Count);
     }
 
     [Fact]
@@ -66,7 +64,7 @@ public sealed class LiveTableRowValueFetcherOracleTests : OracleTestFixture
     }
 
     [Fact]
-    public async Task TryFetchDistinctValues_NullColumnValuesAreExcludedFromTheResult()
+    public async Task TryFetchDistinctValues_ANullAmongTheValues_ReturnsNull()
     {
         await using var connection = await OpenConnectionAsync();
         await InsertAsync(connection, 1, null, null);
@@ -74,11 +72,7 @@ public sealed class LiveTableRowValueFetcherOracleTests : OracleTestFixture
 
         var fetcher = new LiveTableRowValueFetcher(connection);
 
-        var result = fetcher.TryFetchDistinctValues("dbo.Widget", "Code", [("GroupId", "1")], maxRows: 10);
-
-        Assert.NotNull(result);
-        var single = Assert.Single(result);
-        Assert.Equal("Value", single);
+        Assert.Null(fetcher.TryFetchDistinctValues("dbo.Widget", "Code", [("GroupId", "1")], maxRows: 10));
     }
 
     [Fact]

@@ -484,7 +484,7 @@ public static class NonSargablePredicateScanner
 
         private bool PreservesSeekability(DataTypeReference targetDataType, SqlType? sourceType, CastSite site) =>
             sourceType is not null
-            && SqlTypeReferenceResolver.Resolve(targetDataType, columnCollation: null, catalog.TypeAliases) is { } targetType
+            && SqlTypeReferenceResolver.Resolve(targetDataType, columnCollation: null, catalog.TypeAliases, unsizedStringOrBinaryDefaultLength: 30) is { } targetType
             && CastKeepsSeek(targetType, sourceType, site);
 
         internal static bool CoversSide(ScalarExpression expression) => UnwrapParentheses(expression) switch

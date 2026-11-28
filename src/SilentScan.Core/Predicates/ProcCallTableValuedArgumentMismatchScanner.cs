@@ -218,7 +218,7 @@ public static class ProcCallTableValuedArgumentMismatchScanner
                     valueExpression, scopeChain ?? [], sourcePath,
                     new ScalarExpressionResolver.ScalarTypeContext(null, catalog.TypeAliases, catalog, _scalarVariableTypes));
 
-                if (WriteLossClassifier.Classify(column.Type, sourceType, valueExpression, isVariableTarget: _currentInsertTruncatesSilently) is { } kind)
+                if (WriteLossClassifier.Classify(column.Type, sourceType, valueExpression, isVariableTarget: _currentInsertTruncatesSilently, defaultCollation: catalog.DefaultCollation) is { } kind)
                 {
                     writes.Add(new NarrowingWrite(
                         column.Name, column.Type.ToString(), FragmentTextRenderer.Render(valueExpression), sourceType!.ToString(),

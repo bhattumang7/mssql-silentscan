@@ -100,7 +100,7 @@ public sealed class WriteLossExtractionTests
     public void Extract_InsertValuesWithNonAsciiUnicodeLiteralIntoVarchar_FlagsUnicodeReplacement()
     {
         var findings = Extract(
-            "CREATE TABLE dbo.T (VarCol VARCHAR(20) NULL);",
+            "CREATE TABLE dbo.T (VarCol VARCHAR(20) COLLATE Latin1_General_CI_AS NULL);",
             "INSERT INTO dbo.T (VarCol) VALUES (N'日本語');");
 
         var finding = Assert.Single(findings);
@@ -314,7 +314,7 @@ public sealed class WriteLossExtractionTests
     public void Extract_InsertWithoutExplicitColumnList_PairsPositionallyByDeclaredOrder()
     {
         var findings = Extract(
-            "CREATE TABLE dbo.T (IntCol INT NULL, VarCol VARCHAR(20) NULL);",
+            "CREATE TABLE dbo.T (IntCol INT NULL, VarCol VARCHAR(20) COLLATE Latin1_General_CI_AS NULL);",
             "INSERT INTO dbo.T VALUES (1, N'日本語');");
 
         var finding = Assert.Single(findings);
@@ -466,6 +466,16 @@ public sealed class WriteLossExtractionTests
         Assert.Equal(WriteLossKind.UnicodeToNonUnicodeReplacement, finding.Kind);
         Assert.Equal("dbo.T", finding.TableQualifiedName);
         Assert.Equal("VarCol", finding.ColumnName);
+    }
+
+    [Theory]
+    [InlineData("DECLARE @v VARCHAR; SET @v = 'abc';", true)]
+    [InlineData("DECLARE @v VARCHAR(3); SET @v = 'abc';", false)]
+    public void Extract_UnsizedStringVariable_HoldsOneCharacter(string sql, bool truncates)
+    {
+        var findings = Extract(sql);
+
+        Assert.Equal(truncates, findings.Any(finding => finding.Kind == WriteLossKind.LengthTruncation));
     }
 
     [Fact]

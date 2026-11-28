@@ -6,7 +6,7 @@ using SilentScan.Core.Common;
 
 namespace SilentScan.Core.Catalog;
 
-public static class CatalogBuilder
+public static partial class CatalogBuilder
 {
     private const string SpRenameConstructKind = "sp_rename";
 
@@ -145,7 +145,7 @@ public static class CatalogBuilder
         ApplyEverythingElse,
     }
 
-    private sealed class Visitor(
+    private sealed partial class Visitor(
         DatabaseCatalog catalog, string sourcePath, BuildPhase phase, TSqlFragment fragment,
         List<PendingDrop> pendingDrops, IReadOnlyDictionary<DropTableStatement, IReadOnlyList<PendingDrop>>? pendingDropsByNode = null) : TSqlFragmentVisitor
     {
@@ -795,7 +795,7 @@ public static class CatalogBuilder
             var indexName = alterIndex.Name?.Value;
 
             var updatedIndexes = existing.Indexes
-                .Select(i => indexName is null || string.Equals(i.Name, indexName, StringComparison.OrdinalIgnoreCase)
+                .Select(i => indexName is null || catalog.IdentifierComparer.Equals(i.Name, indexName)
                     ? i with { IsDisabled = targetDisabledState }
                     : i)
                 .ToList();
@@ -873,7 +873,7 @@ public static class CatalogBuilder
                 }
 
                 var remainingIndexes = existing.Indexes
-                    .Where(i => !string.Equals(i.Name, indexName, StringComparison.OrdinalIgnoreCase))
+                    .Where(i => !catalog.IdentifierComparer.Equals(i.Name, indexName))
                     .ToList();
 
                 if (remainingIndexes.Count == existing.Indexes.Count)
@@ -898,7 +898,7 @@ public static class CatalogBuilder
                 return;
             }
 
-            var droppedIndex = existing.Indexes.FirstOrDefault(i => string.Equals(i.Name, indexName, StringComparison.OrdinalIgnoreCase));
+            var droppedIndex = existing.Indexes.FirstOrDefault(i => catalog.IdentifierComparer.Equals(i.Name, indexName));
             if (droppedIndex is { IsClustered: true, Kind: CatalogIndexKind.Index })
             {
                 catalog.AddDropIndexOnlineEvent(new CatalogDropIndexOnlineEvent(
@@ -1012,7 +1012,7 @@ public static class CatalogBuilder
             }
 
             var updatedColumns = existing.Columns
-                .Select(c => string.Equals(c.Name, oldColumnName, StringComparison.OrdinalIgnoreCase) ? c with { Name = newName } : c)
+                .Select(c => catalog.IdentifierComparer.Equals(c.Name, oldColumnName) ? c with { Name = newName } : c)
                 .ToList();
 
             catalog.AddOrReplace(existing with { Columns = updatedColumns }, writeScope);
@@ -1038,7 +1038,7 @@ public static class CatalogBuilder
             }
 
             var updatedIndexes = existing.Indexes
-                .Select(i => string.Equals(i.Name, oldIndexName, StringComparison.OrdinalIgnoreCase) ? i with { Name = newName } : i)
+                .Select(i => catalog.IdentifierComparer.Equals(i.Name, oldIndexName) ? i with { Name = newName } : i)
                 .ToList();
 
             catalog.AddOrReplace(existing with { Indexes = updatedIndexes }, writeScope);
@@ -1048,25 +1048,38 @@ public static class CatalogBuilder
 
         private static (string? Schema, string QualifiedName) SplitTableTarget(string name)
         {
-            if (name.StartsWith('#'))
+            var parts = SplitNameParts(name);
+            if (parts[^1].StartsWith('#'))
             {
-                return (null, name);
+                return (null, parts[^1]);
             }
 
-            var parts = name.Split('.');
-            return parts.Length switch
+            return parts.Count switch
             {
                 1 => (SchemaObjectNameHelper.DefaultSchema, $"{SchemaObjectNameHelper.DefaultSchema}.{parts[0]}"),
-                2 => (parts[0], name),
+                2 => (parts[0], $"{parts[0]}.{parts[1]}"),
                 _ => (UnresolvableSchema, name),
             };
         }
 
         private static (string Container, string Element) SplitLastSegment(string name)
         {
-            var lastDot = name.LastIndexOf('.');
-            return lastDot < 0 ? (name, name) : (name[..lastDot], name[(lastDot + 1)..]);
+            var parts = SplitNameParts(name);
+            return parts.Count < 2
+                ? (name, parts[0])
+                : (string.Join('.', parts.Take(parts.Count - 1).Select(part => $"[{part.Replace("]", "]]", StringComparison.Ordinal)}]")), parts[^1]);
         }
+
+        [System.Text.RegularExpressions.GeneratedRegex(
+            """\[(?<bracketed>(?:[^\]]|\]\])*)\]|"(?<quoted>(?:[^"]|"")*)"|(?<bare>[^.\[\]"]+)""",
+            System.Text.RegularExpressions.RegexOptions.None, matchTimeoutMilliseconds: 100)]
+        private static partial System.Text.RegularExpressions.Regex NamePartRegex();
+
+        private static List<string> SplitNameParts(string name) =>
+            [.. NamePartRegex().Matches(name).Cast<System.Text.RegularExpressions.Match>().Select(match =>
+                match.Groups["bracketed"] is { Success: true } bracketed ? bracketed.Value.Replace("]]", "]", StringComparison.Ordinal)
+                : match.Groups["quoted"] is { Success: true } quoted ? quoted.Value.Replace("\"\"", "\"", StringComparison.Ordinal)
+                : match.Groups["bare"].Value)];
 
         private void VisitCreateTable(CreateTableStatement createTable)
         {
@@ -1087,6 +1100,7 @@ public static class CatalogBuilder
             var indexesFromConstraints = BuildIndexesFromTableConstraints(createTable.Definition.TableConstraints);
             var allIndexes = (List<CatalogIndex>)[.. indexesFromColumns, .. indexesFromConstraints];
             columns = ApplyPrimaryKeyNotNull(columns, allIndexes);
+            DemoteDisplacedClusteredPrimaryKey(allIndexes);
 
             var table = new CatalogTable(
                 schema,
@@ -1121,10 +1135,11 @@ public static class CatalogBuilder
                 return;
             }
 
-            var (newColumns, indexesFromColumns) = BuildColumns(alterTable.Definition, catalog.DefaultCollation, catalog.TypeAliases, catalog.Skipped, sourcePath, catalog, defaultNullable: true);
+            var (newColumns, indexesFromColumns) = BuildColumns(alterTable.Definition, CollationFor(existing), catalog.TypeAliases, catalog.Skipped, sourcePath, catalog, defaultNullable: true);
             var newIndexes = BuildIndexesFromTableConstraints(alterTable.Definition.TableConstraints);
             var mergedColumns = (List<CatalogColumn>)[.. existing.Columns, .. newColumns];
             var mergedIndexes = (List<CatalogIndex>)[.. existing.Indexes, .. indexesFromColumns, .. newIndexes];
+            DemoteDisplacedClusteredPrimaryKey(mergedIndexes);
 
             catalog.AddOrReplace(
                 existing with
@@ -1168,27 +1183,47 @@ public static class CatalogBuilder
             if (alterColumn.DataType is null)
             {
                 updatedColumns = existing.Columns
-                    .Select(c => string.Equals(c.Name, columnName, StringComparison.OrdinalIgnoreCase)
+                    .Select(c => catalog.IdentifierComparer.Equals(c.Name, columnName)
                         ? ApplyAlterColumnOption(c, alterColumn.AlterTableAlterColumnOption, alterColumn.MaskingFunction)
                         : c)
                     .ToList();
             }
             else
             {
-                var newType = SqlTypeReferenceResolver.Resolve(alterColumn.DataType, alterColumn.Collation, catalog.TypeAliases);
-                if (newType is { IsStringFamily: true, Collation: null } && catalog.DefaultCollation is not null)
+                var newType = SqlTypeReferenceResolver.Resolve(alterColumn.DataType, alterColumn.Collation, catalog.TypeAliases, unsizedStringOrBinaryDefaultLength: 1);
+                if (newType is { IsStringFamily: true, Collation: null } && CollationFor(existing) is { } tableCollation)
                 {
-                    newType = newType with { Collation = catalog.DefaultCollation };
+                    newType = newType with { Collation = tableCollation };
                 }
 
+                var isNullable = alterColumn.AlterTableAlterColumnOption != AlterTableAlterColumnOption.NotNull;
                 updatedColumns = existing.Columns
-                    .Select(c => string.Equals(c.Name, columnName, StringComparison.OrdinalIgnoreCase)
-                        ? c with { Type = newType, IsMasked = false, MaskingFunctionName = null }
+                    .Select(c => catalog.IdentifierComparer.Equals(c.Name, columnName)
+                        ? c with { Type = newType, IsNullable = isNullable, IsMasked = false, MaskingFunctionName = null }
                         : c)
                     .ToList();
             }
 
             catalog.AddOrReplace(existing with { Columns = updatedColumns }, writeScope);
+        }
+
+        private Collation? CollationFor(CatalogTable table) =>
+            table.Kind == CatalogTableKind.TemporaryTable ? catalog.EffectiveTempdbCollation : catalog.DefaultCollation;
+
+        private static void DemoteDisplacedClusteredPrimaryKey(List<CatalogIndex> indexes)
+        {
+            if (!indexes.Any(index => index.IsClustered && index.Kind != CatalogIndexKind.PrimaryKey))
+            {
+                return;
+            }
+
+            for (var i = 0; i < indexes.Count; i++)
+            {
+                if (indexes[i].Kind == CatalogIndexKind.PrimaryKey)
+                {
+                    indexes[i] = indexes[i] with { IsClustered = false };
+                }
+            }
         }
 
         private static CatalogColumn ApplyAlterColumnOption(
@@ -1321,7 +1356,7 @@ public static class CatalogBuilder
                 return;
             }
 
-            var (columns, indexesFromColumns) = BuildColumns(body.Definition, catalog.EffectiveTempdbCollation, catalog.TypeAliases, catalog.Skipped, sourcePath, catalog, defaultNullable: true);
+            var (columns, indexesFromColumns) = BuildColumns(body.Definition, catalog.DefaultCollation, catalog.TypeAliases, catalog.Skipped, sourcePath, catalog, defaultNullable: true);
             var indexesFromConstraints = BuildIndexesFromTableConstraints(body.Definition.TableConstraints);
 
             var table = new CatalogTable(
@@ -1449,7 +1484,7 @@ public static class CatalogBuilder
         }
 
         var declaredType = columnDefinition.DataType;
-        var resolvedType = declaredType is null ? null : SqlTypeReferenceResolver.Resolve(declaredType, columnDefinition.Collation, context.TypeAliases);
+        var resolvedType = declaredType is null ? null : SqlTypeReferenceResolver.Resolve(declaredType, columnDefinition.Collation, context.TypeAliases, unsizedStringOrBinaryDefaultLength: 1);
         if (resolvedType is null && context.SourcePath is not null && declaredType is not null)
         {
 
@@ -1586,7 +1621,7 @@ public static class CatalogBuilder
             [.. inlineIndex.IncludeColumns.Select(c => c.MultiPartIdentifier.Identifiers[^1].Value)],
             IsFiltered: inlineIndex.FilterPredicate is not null,
             IsColumnstore: IsColumnstoreIndexType(inlineIndex.IndexType),
-            IsClustered: inlineIndex.IndexType?.IndexTypeKind == IndexTypeKind.ClusteredColumnStore,
+            IsClustered: inlineIndex.IndexType?.IndexTypeKind is IndexTypeKind.Clustered or IndexTypeKind.ClusteredColumnStore,
             IgnoreDupKey: ignoreDupKey,
             AllowRowLocks: allowRowLocks,
             AllowPageLocks: allowPageLocks,

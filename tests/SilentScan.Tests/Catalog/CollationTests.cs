@@ -62,10 +62,10 @@ public sealed class CollationTests
     }
 
     [Theory]
-    [InlineData("Latin1_General_CS_AS")]
-    [InlineData("SQL_Latin1_General_CP1_CS_AS")]
+    [InlineData("Latin1_General_BIN")]
     [InlineData("Latin1_General_100_BIN2")]
-    public void GuaranteesDistinctLiteralsAreUnequal_CaseSensitiveAndAccentSensitive_ReturnsTrue(string name)
+    [InlineData("Latin1_General_100_BIN2_UTF8")]
+    public void GuaranteesDistinctLiteralsAreUnequal_BinaryCollation_ReturnsTrue(string name)
     {
         Assert.True(new Collation(name).GuaranteesDistinctLiteralsAreUnequal);
     }
@@ -74,7 +74,9 @@ public sealed class CollationTests
     [InlineData("Latin1_General_100_CS_AI")]
     [InlineData("Latin1_General_CI_AS")]
     [InlineData("SQL_Latin1_General_CP1_CI_AS")]
-    public void GuaranteesDistinctLiteralsAreUnequal_CaseInsensitiveOrAccentInsensitive_ReturnsFalse(string name)
+    [InlineData("Latin1_General_CS_AS")]
+    [InlineData("SQL_Latin1_General_CP1_CS_AS")]
+    public void GuaranteesDistinctLiteralsAreUnequal_NonBinaryCollation_ReturnsFalse(string name)
     {
         Assert.False(new Collation(name).GuaranteesDistinctLiteralsAreUnequal);
     }

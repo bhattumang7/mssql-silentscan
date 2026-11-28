@@ -67,6 +67,11 @@ public sealed class ModuleWalker : TSqlFragmentVisitor
 
     public string? CurrentProcScope { get; private set; }
 
+    internal bool RunsWithAnsiNullsOff(bool scriptMayTurnItOff) =>
+        CurrentProcScope is { } module && _catalog.TryGetModuleUsesAnsiNulls(module, out var usesAnsiNulls)
+            ? !usesAnsiNulls
+            : scriptMayTurnItOff;
+
     public IReadOnlyDictionary<IModuleRule, Exception> CrashedRules => _crashed;
 
     public bool IsDeadPredicate(TSqlFragment node) => _deadPredicateStack.Count > 0 && _deadPredicateStack.Peek().Contains(node);
@@ -130,7 +135,8 @@ public sealed class ModuleWalker : TSqlFragmentVisitor
         return new PredicateSurvivalAnalyzer.ColumnFacts(
             catalogColumn is null || baseColumn.IsNullableSide ? null : !catalogColumn.IsNullable,
             baseColumn.Type?.Collation?.GuaranteesDistinctLiteralsAreUnequal,
-            baseColumn.Type?.Category is SqlTypeCategory.Text or SqlTypeCategory.NText or SqlTypeCategory.Image);
+            baseColumn.Type?.Category is SqlTypeCategory.Text or SqlTypeCategory.NText or SqlTypeCategory.Image,
+            baseColumn.Type?.Category is SqlTypeCategory.Real or SqlTypeCategory.Float);
     }
 
     public (string TableQualifiedName, CatalogColumn Column)? ResolveCatalogColumn(ColumnReferenceExpression columnRef, ScopeChain scopeChain)

@@ -390,6 +390,21 @@ public static class BuiltinFunctionTypeResolver
         return argumentType;
     }
 
+    private static readonly Dictionary<string, int[]> ReplacementStringArguments = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["REPLACE"] = [1, 2],
+        ["TRANSLATE"] = [1, 2],
+        ["STUFF"] = [3],
+    };
+
+    public static SqlType? PromoteForUnicodeOperand(
+        string functionName, IList<ScalarExpression> parameters, SqlType? result, Func<ScalarExpression, SqlType?> resolve) =>
+        result is { Category: SqlTypeCategory.VarChar }
+        && ReplacementStringArguments.TryGetValue(functionName, out var indexes)
+        && indexes.Any(index => index < parameters.Count && resolve(parameters[index]) is { IsUnicodeString: true })
+            ? result with { Category = SqlTypeCategory.NVarChar }
+            : result;
+
     public static SqlType ResolveLengthResult(SqlType? argumentType) =>
         argumentType is { IsMax: true }
             ? new SqlType(SqlTypeCategory.BigInt)

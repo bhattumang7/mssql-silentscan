@@ -5,6 +5,8 @@ namespace SilentScan.Core.Parsing;
 
 public static class SqlScriptParser
 {
+    private static readonly Encoding WindowsAnsi = CodePagesEncodingProvider.Instance.GetEncoding(1252)!;
+
     public static SqlParseResult ParseText(string sourcePath, string sql) =>
         Parse(sourcePath, sql, initialQuotedIdentifiers: true, compatibilityLevel: null);
 
@@ -45,37 +47,28 @@ public static class SqlScriptParser
             return [];
         }
 
-        var survivingStarts = script.Batches.Select(b => b.StartOffset).ToList();
+        var survivingStarts = script.Batches.Select(b => b.StartOffset).Order().ToArray();
+        var countedUpTo = 0;
+        var line = 1;
         List<UnanalyzedBatch>? unanalyzed = null;
 
         foreach (var (start, length, text) in GoBatchSplitter.SplitWithSpans(sql))
         {
             var end = start + length;
-            if (survivingStarts.Any(s => s >= start && s < end))
+            var firstAtOrAfter = Array.BinarySearch(survivingStarts, start);
+            var candidate = firstAtOrAfter >= 0 ? firstAtOrAfter : ~firstAtOrAfter;
+            if (candidate < survivingStarts.Length && survivingStarts[candidate] < end)
             {
                 continue;
             }
 
             var (kind, name) = DroppedBatchObjectSniffer.Sniff(text);
-            var startLine = CountLines(sql, start);
-            (unanalyzed ??= []).Add(new UnanalyzedBatch(sourcePath, startLine, kind, name));
+            line += sql.AsSpan(countedUpTo, start - countedUpTo).Count('\n');
+            countedUpTo = start;
+            (unanalyzed ??= []).Add(new UnanalyzedBatch(sourcePath, line, kind, name));
         }
 
         return unanalyzed ?? [];
-    }
-
-    private static int CountLines(string sql, int upToOffset)
-    {
-        var line = 1;
-        for (var i = 0; i < upToOffset && i < sql.Length; i++)
-        {
-            if (sql[i] == '\n')
-            {
-                line++;
-            }
-        }
-
-        return line;
     }
 
     private static TSqlParser CreateParser(int? compatibilityLevel, bool initialQuotedIdentifiers) => compatibilityLevel switch
@@ -93,7 +86,7 @@ public static class SqlScriptParser
     };
 
     private static SqlParseResult Better(SqlParseResult current, SqlParseResult candidate) =>
-        candidate.Errors.Count < current.Errors.Count ? candidate : current;
+        candidate.Errors.Count == 0 ? candidate : current;
 
     private static string DecodeText(byte[] bytes)
     {
@@ -108,6 +101,6 @@ public static class SqlScriptParser
         }
 
         var utf8Text = Encoding.UTF8.GetString(bytes);
-        return utf8Text.Contains('�') ? Encoding.Latin1.GetString(bytes) : utf8Text;
+        return utf8Text.Contains('�') ? WindowsAnsi.GetString(bytes) : utf8Text;
     }
 }

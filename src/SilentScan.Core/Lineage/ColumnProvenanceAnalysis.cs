@@ -105,9 +105,10 @@ public static class ColumnProvenanceAnalysis
         }
 
         var scale = Math.Max(s1, s2);
-        var integerDigits = Math.Max(p1 - s1, p2 - s2);
-        var precision = Math.Min(integerDigits + scale, MaxDecimalPrecision);
-        return agreedType with { Precision = precision, Scale = scale };
+        var integralDigits = Math.Max(p1 - s1, p2 - s2);
+        return integralDigits + scale <= MaxDecimalPrecision
+            ? agreedType with { Precision = integralDigits + scale, Scale = scale }
+            : agreedType with { Precision = MaxDecimalPrecision, Scale = Math.Min(scale, Math.Max(0, MaxDecimalPrecision - integralDigits)) };
     }
 
     public static IReadOnlyList<ColumnProvenance.BaseColumn> FindUnderlyingBaseColumns(ColumnProvenance provenance) => provenance switch

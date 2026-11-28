@@ -155,17 +155,17 @@ public sealed class StringConcatNullScannerTests
         Assert.Empty(findings);
     }
 
-    [Fact]
-    public void CteSharesNameWithRealTable_ResolvesThroughCteToRealColumn_Fires()
+    [Theory]
+    [InlineData("WITH Person AS (SELECT FirstName, MiddleName FROM dbo.Person) SELECT FirstName + ' ' + MiddleName FROM Person;", true)]
+    [InlineData("WITH Person AS (SELECT FirstName, MiddleName FROM dbo.Person WHERE MiddleName IS NOT NULL) SELECT FirstName + ' ' + MiddleName FROM Person;", false)]
+    [InlineData("WITH p (F, M) AS (SELECT FirstName, MiddleName FROM dbo.Person WHERE MiddleName <> '') SELECT x.F + ' ' + x.M FROM p AS x;", false)]
+    [InlineData("SELECT d.FirstName + ' ' + d.M FROM (SELECT FirstName, MiddleName AS M FROM dbo.Person WHERE MiddleName IS NOT NULL) AS d;", false)]
+    [InlineData("SELECT o.FirstName + ' ' + d.M FROM dbo.Person AS o LEFT JOIN (SELECT MiddleName AS M FROM dbo.Person WHERE MiddleName IS NOT NULL) AS d ON d.M = o.FirstName;", true)]
+    public void ColumnsOfCtesAndDerivedTables_FireUnlessTheDefiningQueryRemovedTheNulls(string sql, bool fires)
     {
+        var findings = Scan(sql);
 
-        var findings = Scan(
-            "WITH Person AS (SELECT FirstName, MiddleName FROM dbo.Person WHERE MiddleName IS NOT NULL) " +
-            "SELECT FirstName + ' ' + MiddleName FROM Person;");
-
-        var finding = Assert.Single(findings);
-        Assert.Equal("dbo.Person", finding.TableQualifiedName);
-        Assert.Equal("MiddleName", finding.ColumnName);
+        Assert.Equal(fires, findings.Any(finding => finding.ColumnName == "MiddleName"));
     }
 
     [Fact]

@@ -61,6 +61,8 @@ public static class ExpressionTypeInferencer
         FunctionCall { FunctionName.Value: var groupingIdName } when string.Equals(groupingIdName, "GROUPING_ID", StringComparison.OrdinalIgnoreCase) =>
             new SqlType(SqlTypeCategory.Int),
 
+        FunctionCall { CallTarget: MultiPartIdentifierCallTarget } => null,
+
         FunctionCall functionCall => ResolveBuiltinCall(functionCall.FunctionName.Value, functionCall.Parameters, resolveLeaf, typeAliases),
 
         LeftFunctionCall left => ResolveBuiltinCall("LEFT", left.Parameters, resolveLeaf, typeAliases),
@@ -144,8 +146,9 @@ public static class ExpressionTypeInferencer
         if (BuiltinFunctionTypeResolver.TryGetArgumentTypeIndex(name) is { } argumentIndex && parameters.Count > argumentIndex)
         {
             var argumentType = Resolve(parameters[argumentIndex], resolveLeaf, typeAliases);
-            return DerivedResultFunctionTypes.NarrowToLiteralLength(
+            var narrowed = DerivedResultFunctionTypes.NarrowToLiteralLength(
                 name, parameters, argumentType, DerivedResultFunctionTypes.AdjustCaseMapping(name, BuiltinFunctionTypeResolver.AdjustArgumentTypeFunctionResult(name, argumentType)));
+            return BuiltinFunctionTypeResolver.PromoteForUnicodeOperand(name, parameters, narrowed, p => Resolve(p, resolveLeaf, typeAliases));
         }
 
         if (BuiltinFunctionTypeResolver.TryGetMaxWidenedArgumentIndex(name) is { } maxWidenedIndex)
@@ -372,7 +375,7 @@ public static class ExpressionTypeInferencer
 
         if (left.Length is not { } l || right.Length is not { } r)
         {
-            return new SqlType(category, Collation: collation);
+            return new SqlType(category, Collation: collation, LengthKnown: false);
         }
 
         var maxWidth = category is SqlTypeCategory.NChar or SqlTypeCategory.NVarChar ? 4000 : 8000;
@@ -486,9 +489,12 @@ public static class ExpressionTypeInferencer
             return new SqlType(category, Collation: collation, IsMax: true);
         }
 
-        var length = left.Length is { } l && right.Length is { } r ? Math.Max(l, r) : left.Length ?? right.Length;
-        return new SqlType(category, Length: length, Collation: collation);
+        var length = LongerKnownLength(left, right);
+        return new SqlType(category, Length: length, Collation: collation, LengthKnown: length is not null);
     }
+
+    private static int? LongerKnownLength(SqlType left, SqlType right) =>
+        left.Length is { } l && right.Length is { } r ? Math.Max(l, r) : null;
 
     private static bool IsFixedLengthStringOrBinary(SqlTypeCategory category) =>
         category is SqlTypeCategory.Binary or SqlTypeCategory.Char or SqlTypeCategory.NChar;
@@ -514,8 +520,8 @@ public static class ExpressionTypeInferencer
             return new SqlType(winnerCategory, IsMax: true);
         }
 
-        var length = left.Length is { } l && right.Length is { } r ? Math.Max(l, r) : left.Length ?? right.Length;
-        return new SqlType(winnerCategory, Length: length);
+        var length = LongerKnownLength(left, right);
+        return new SqlType(winnerCategory, Length: length, LengthKnown: length is not null);
     }
 
     private static bool IsAmbiguousCollationConflict(Collation? left, Collation? right) =>

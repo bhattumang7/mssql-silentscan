@@ -63,7 +63,7 @@ public static class IsNullReplacementValueTruncationScanner
             var replacementValueType = ScalarExpressionResolver.ResolveScalarType(replacementValue, scopeChain, sourcePath, context);
 
             if (WriteLossClassifier.Classify(checkExpressionType, replacementValueType, replacementValue, isVariableTarget: true,
-                    leaf => ScalarExpressionResolver.ResolveScalarType(leaf, scopeChain, sourcePath, context)) is not { } kind)
+                    leaf => ScalarExpressionResolver.ResolveScalarType(leaf, scopeChain, sourcePath, context), Catalog.DefaultCollation) is not { } kind)
             {
                 return;
             }

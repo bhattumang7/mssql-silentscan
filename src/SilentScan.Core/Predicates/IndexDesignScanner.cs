@@ -273,7 +273,7 @@ public static class IndexDesignScanner
                 IndexDesignFindingKind.UnindexedForeignKey,
                 parentTable.QualifiedName,
                 IndexName: null,
-                $"'{parentTable.QualifiedName}' foreign key '{group.Key.ConstraintName}' ({string.Join(", ", fkColumns)}) referencing '{referencedTable}' has no active index leading on its own column set - every parent-side DELETE/UPDATE forces a referential-integrity scan of this table, and every join along this relationship has no seek path.",
+                $"'{parentTable.QualifiedName}' foreign key '{group.Key.ConstraintName}' ({string.Join(", ", fkColumns)}) referencing '{referencedTable}' has no active index leading on its own column set - every DELETE on '{referencedTable}', and every UPDATE of its referenced key, must run the referential-integrity check against this table without a seek, and a join into this table on these columns has no seek path.",
                 parentTable.SourcePath,
                 parentTable.SourceLine,
                 ColumnNames: [.. group.Select(fk => fk.ParentColumnName)]));

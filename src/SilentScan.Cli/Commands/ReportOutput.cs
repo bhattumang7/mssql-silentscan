@@ -33,7 +33,7 @@ internal static class ReportOutput
         "Write every finding of this scan to this file as a baseline for later --baseline runs. The parent directory must exist.";
 
     internal const string StrictOptionDescription =
-        "Fail the command (non-zero exit code) when the scan could not fully look at the code: parse errors, dropped/unanalyzed batches, skipped constructs, unanalyzable dynamic SQL, or predicates that could not be classified. Off by default - the same coverage gaps are always reported (stderr warnings, SARIF notifications), this flag only changes whether they also affect the exit code.";
+        "Fail the command (non-zero exit code) when the scan could not fully look at the code: parse errors, dropped/unanalyzed batches, skipped constructs, unanalyzable dynamic SQL, predicates that could not be classified, modules that could not be read, or lineage self-check mismatches. Off by default - the same coverage gaps are always reported (stderr warnings, SARIF notifications), this flag only changes whether they also affect the exit code.";
 
     internal const string PlanCacheEvidenceOptionDescription =
         "Also read the live plan cache and rank findings by whether they are actually observed converting in a real cached plan, with execution counts. Requires VIEW SERVER STATE; off by default.";

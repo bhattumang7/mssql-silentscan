@@ -11,8 +11,8 @@ public sealed class DynamicSqlSegmentMap
 
     public string InnerText => _innerText.ToString();
 
-    public IReadOnlyList<int> ConcatenationBoundaryOffsets =>
-        [.. _segments.Skip(1).Where(s => !s.IsPlaceholder).Select(s => s.InnerStart)];
+    public IReadOnlyList<(int Offset, string Value)> ConcatenatedLiterals =>
+        [.. _segments.Skip(1).Where(s => !s.IsPlaceholder).Select(s => (s.InnerStart, s.Value))];
 
     public void AppendLiteral(string sourcePath, int startLine, int startColumn, int prefixLength, string value)
     {

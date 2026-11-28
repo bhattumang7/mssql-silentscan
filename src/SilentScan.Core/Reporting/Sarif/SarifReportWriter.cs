@@ -27,7 +27,7 @@ public static class SarifReportWriter
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
 
-    public static string Write(ScanReport report)
+    public static string Write(ScanReport report, IReadOnlyList<string>? coverageGaps = null)
     {
         var results = new List<SarifResult>();
         results.AddRange(report.Find<SargabilityFinding>("NonSargablePredicateScanner").Select(ToResult));
@@ -106,12 +106,13 @@ public static class SarifReportWriter
         results = AnnotateDynamicSqlOrigins(results, report);
 
         var notifications = BuildParseHealthNotifications(report.ParseHealth);
+        notifications.AddRange((coverageGaps ?? []).Select(gap => new SarifNotification(new SarifMessage(gap), LevelWarning, [])));
         notifications.AddRange(BuildSkippedConstructNotifications(report.SkippedConstructSummary));
         notifications.AddRange(BuildDynamicSqlNotifications(report.DynamicSqlSummary));
         notifications.AddRange(BuildTypedPredicateNotifications(report.TypedPredicateSummary));
 
         var hasParseIssues = report.ParseHealth.Files.Any(f => f.Errors.Count > 0 || f.UnanalyzedBatches.Count > 0);
-        var executionSuccessful = !hasParseIssues && report.SkippedConstructSummary.TotalCount == 0;
+        var executionSuccessful = !hasParseIssues && report.SkippedConstructSummary.TotalCount == 0 && coverageGaps is not { Count: > 0 };
         var invocation = new SarifInvocation(executionSuccessful, notifications);
 
         var log = new SarifLog(
@@ -905,8 +906,8 @@ public static class SarifReportWriter
         var message = finding.Kind switch
         {
             UnparameterizedDynamicSqlFindingKind.ExecStringConcatenatesParameterizableValue =>
-                "This EXEC(string) call concatenates a proven-constant value into its SQL text instead of passing it through sp_executesql's own @params - each distinct value compiles its own cached plan.",
-            _ => "This dynamic SQL call concatenates a proven-constant value into its SQL text rather than a single fixed literal - each distinct value compiles its own cached plan.",
+                "This EXEC(string) call concatenates a changing value into its SQL text instead of passing it through sp_executesql's own @params - each distinct value compiles its own cached plan.",
+            _ => "This dynamic SQL call concatenates a changing value into its SQL text rather than a single fixed literal - each distinct value compiles its own cached plan.",
         };
 
         return BuildResult(ruleId, level, message, finding.SourcePath, finding.Line, startColumn: finding.Column);
@@ -1194,7 +1195,7 @@ public static class SarifReportWriter
 
     private static string DescribeWriteLossKind(WriteLossKind kind) => kind switch
     {
-        WriteLossKind.UnicodeToNonUnicodeReplacement => "characters outside the target collation's codepage are silently replaced with '?'",
+        WriteLossKind.UnicodeToNonUnicodeReplacement => "characters outside the target collation's codepage are silently replaced with a best-fit character or '?'",
         WriteLossKind.ApproximateToExactTruncation => "the fractional part is silently lost",
         WriteLossKind.NumericScaleNarrowing => "digits past the target's scale are silently lost",
         WriteLossKind.TemporalPrecisionLoss => "the time-of-day component is silently dropped",

@@ -25,7 +25,9 @@ public static class SchemaObjectNameHelper
         var (schema, tableName) = Resolve(name);
         var baseName = schema is null ? tableName : $"{schema}.{tableName}";
 
-        return name.DatabaseIdentifier is { Value.Length: > 0 } db ? $"{db.Value}.{baseName}" : baseName;
+        var databaseQualified = name.DatabaseIdentifier is { Value.Length: > 0 } db ? $"{db.Value}.{baseName}" : baseName;
+
+        return name.ServerIdentifier is { Value.Length: > 0 } server ? $"{server.Value}.{databaseQualified}" : databaseQualified;
     }
 
     public static string QualifyFunctionCall(FunctionCall functionCall)

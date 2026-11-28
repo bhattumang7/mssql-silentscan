@@ -1,5 +1,6 @@
 using SilentScan.Core.Common;
 using SilentScan.Core.Rules;
+using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Predicates;
 
@@ -13,7 +14,7 @@ public static class ProcCallArgumentMismatchScanner
         {
             foreach (var argument in edge.Arguments)
             {
-                AddIfNarrowing(findings, edge, argument);
+                AddIfNarrowing(findings, edge, argument, graph.DefaultCollation);
             }
         }
 
@@ -26,12 +27,12 @@ public static class ProcCallArgumentMismatchScanner
         ];
     }
 
-    private static void AddIfNarrowing(List<ProcCallArgumentMismatchFinding> findings, ProcCallEdge edge, ProcCallArgument argument)
+    private static void AddIfNarrowing(List<ProcCallArgumentMismatchFinding> findings, ProcCallEdge edge, ProcCallArgument argument, Collation? defaultCollation)
     {
         if (argument.CallerVariableWasAssignedBeforeCall
             && argument.CallerArgumentType is { } callerType
             && argument.FormalParameterType is { } formalType
-            && WriteLossClassifier.Classify(formalType, callerType, argument.CallerArgumentExpression, isVariableTarget: true) is { } passedInKind
+            && WriteLossClassifier.Classify(formalType, callerType, argument.CallerArgumentExpression, isVariableTarget: true, defaultCollation: defaultCollation) is { } passedInKind
             && !(edge.NumericRoundAbortOn && WriteLossClassifier.RaisesUnderNumericRoundAbort(passedInKind, formalType, callerType)))
         {
             findings.Add(new ProcCallArgumentMismatchFinding(
@@ -45,7 +46,7 @@ public static class ProcCallArgumentMismatchScanner
             && argument.CallerVariableName is { } callerVariableName
             && argument.CallerArgumentType is { } outputCallerType
             && argument.FormalParameterType is { } outputFormalType
-            && WriteLossClassifier.Classify(outputCallerType, outputFormalType, sourceExpression: null, isVariableTarget: true) is { } passedBackKind
+            && WriteLossClassifier.Classify(outputCallerType, outputFormalType, sourceExpression: null, isVariableTarget: true, defaultCollation: defaultCollation) is { } passedBackKind
             && !(edge.NumericRoundAbortOn && WriteLossClassifier.RaisesUnderNumericRoundAbort(passedBackKind, outputCallerType, outputFormalType)))
         {
             findings.Add(new ProcCallArgumentMismatchFinding(

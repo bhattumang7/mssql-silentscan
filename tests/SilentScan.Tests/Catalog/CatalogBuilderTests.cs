@@ -13,6 +13,66 @@ public sealed class CatalogBuilderTests
         return CatalogBuilder.Build([result]);
     }
 
+    [Theory]
+    [InlineData("ALTER TABLE dbo.T ALTER COLUMN a BIGINT;", true)]
+    [InlineData("ALTER TABLE dbo.T ALTER COLUMN a BIGINT NULL;", true)]
+    [InlineData("ALTER TABLE dbo.T ALTER COLUMN a BIGINT NOT NULL;", false)]
+    public void Build_AlterColumnWithAType_IsNullableUnlessNotNullIsWritten(string alter, bool nullable)
+    {
+        var catalog = BuildFrom("CREATE TABLE dbo.T (a INT NOT NULL);\nGO\n" + alter);
+
+        Assert.Equal(nullable, catalog.Find("dbo.T")!.FindColumn("a")!.IsNullable);
+    }
+
+    [Theory]
+    [InlineData("CREATE TABLE dbo.T (a INT, b INT, INDEX cx CLUSTERED (a), INDEX ix NONCLUSTERED (b));", "cx")]
+    [InlineData("CREATE TABLE dbo.T (a INT NOT NULL, b INT, CONSTRAINT pk PRIMARY KEY (a), CONSTRAINT uq UNIQUE CLUSTERED (b));", "uq")]
+    [InlineData("CREATE TABLE dbo.T (a INT NOT NULL, b INT, CONSTRAINT pk PRIMARY KEY (a), INDEX cx CLUSTERED (b));", "cx")]
+    [InlineData("CREATE TABLE dbo.T (a INT NOT NULL, b INT, CONSTRAINT pk PRIMARY KEY (a));", "pk")]
+    public void Build_OnlyOneIndexIsClustered(string ddl, string clustered)
+    {
+        var catalog = BuildFrom(ddl);
+
+        Assert.Equal(clustered, Assert.Single(catalog.Find("dbo.T")!.Indexes, index => index.IsClustered).Name);
+    }
+
+    [Theory]
+    [InlineData("DECLARE @t TABLE (c VARCHAR(10));", "@t", "Latin1_General_CS_AS")]
+    [InlineData("CREATE TABLE #t (c VARCHAR(10));", "#t", "SQL_Latin1_General_CP1_CI_AS")]
+    [InlineData("CREATE TABLE #t (a INT);\nGO\nALTER TABLE #t ADD c VARCHAR(10);", "#t", "SQL_Latin1_General_CP1_CI_AS")]
+    [InlineData("CREATE TABLE #t (c CHAR(5));\nGO\nALTER TABLE #t ALTER COLUMN c VARCHAR(10);", "#t", "SQL_Latin1_General_CP1_CI_AS")]
+    public void Build_TableVariablesFollowTheDatabaseCollationAndTempTablesFollowTempdb(string ddl, string table, string expected)
+    {
+        var result = SqlScriptParser.ParseText("test.sql", ddl);
+        var catalog = CatalogBuilder.Build(
+            [result], manifestDeclaredCollation: "Latin1_General_CS_AS", manifestTempdbCollation: "SQL_Latin1_General_CP1_CI_AS");
+
+        Assert.Equal(expected, catalog.Find(table)!.FindColumn("c")!.Type!.Collation!.Name);
+    }
+
+    [Theory]
+    [InlineData("EXEC sp_rename '[dbo].[T]', 'U';", "dbo.U", "a")]
+    [InlineData("EXEC sp_rename 'dbo.T.[a]', 'b', 'COLUMN';", "dbo.T", "b")]
+    [InlineData("EXEC sp_rename '\"dbo\".T.a', 'b', 'COLUMN';", "dbo.T", "b")]
+    public void Build_SpRenameWithDelimitedNames_AppliesTheRename(string rename, string table, string column)
+    {
+        var catalog = BuildFrom("CREATE TABLE dbo.T (a INT);\nGO\n" + rename);
+
+        Assert.NotNull(catalog.Find(table)!.FindColumn(column));
+    }
+
+    [Fact]
+    public void Build_DropOfAProceduresOwnTempTable_LeavesTheScriptLevelOneInPlace()
+    {
+        var catalog = BuildFrom("""
+            CREATE TABLE #t (a INT);
+            GO
+            CREATE PROCEDURE dbo.p AS BEGIN CREATE TABLE #t (b INT); DROP TABLE #t; END
+            """);
+
+        Assert.NotNull(catalog.Find("#t")?.FindColumn("a"));
+    }
+
     [Fact]
     public void Build_CreateTable_CapturesColumnsTypesAndNullability()
     {
@@ -416,7 +476,7 @@ public sealed class CatalogBuilderTests
     }
 
     [Fact]
-    public void Build_TableVariableColumn_DefaultsToManifestTempdbCollationNotDatabaseCollation()
+    public void Build_TableVariableColumn_DefaultsToTheDatabaseCollationNotTempdb()
     {
         var catalog = CatalogBuilder.Build(
             [Parse("""
@@ -431,7 +491,7 @@ public sealed class CatalogBuilderTests
 
         var tableVar = catalog.Find("@t", "dbo.UsesTableVar")!;
 
-        Assert.Equal("SQL_Latin1_General_CP1_CI_AS", tableVar.FindColumn("Col")!.Type!.Collation!.Name);
+        Assert.Equal("Latin1_General_CI_AS", tableVar.FindColumn("Col")!.Type!.Collation!.Name);
     }
 
     [Fact]

@@ -233,7 +233,7 @@ public static class ReadableScanReportWriter
         AddCount(counts, "JOINs matching some but not all of a composite foreign key's columns", report.Find<PartialCompositeForeignKeyJoinFinding>(nameof(PartialCompositeForeignKeyJoinScanner)).Count);
         AddCount(counts, "OUTER JOIN predicates that silently collapse to an INNER JOIN", report.Find<OuterJoinPredicateCollapseFinding>(nameof(OuterJoinPredicateCollapseScanner)).Count);
         AddCount(counts, "SET options silently disabling a filtered index/indexed view the module touches", report.Find<SetOptionFinding>(nameof(SetOptionScanner)).Count);
-        AddCount(counts, "Dynamic SQL call sites concatenating a proven-constant value instead of parameterizing it", report.Find<UnparameterizedDynamicSqlFinding>(DynamicSqlRuleId).Count);
+        AddCount(counts, "Dynamic SQL call sites concatenating a changing value instead of parameterizing it", report.Find<UnparameterizedDynamicSqlFinding>(DynamicSqlRuleId).Count);
         AddCount(counts, "INSERT INTO #temp EXEC proc shape mismatches", report.Find<TempTableExecShapeFinding>(TempTableExecShapeRuleId).Count);
         AddCount(counts, "EXEC ... WITH RESULT SETS shape mismatches", report.Find<ExecResultSetsShapeFinding>(ExecResultSetsShapeRuleId).Count);
         AddCount(counts, "Self-referencing DML (Halloween Protection risk)", report.Find<SelfReferencingDmlFinding>(nameof(SelfReferencingDmlScanner)).Count);

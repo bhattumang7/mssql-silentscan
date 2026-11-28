@@ -37,6 +37,54 @@ public sealed class TypeAndValueDivergenceOracleTests : EngineDivergenceOracleTe
     }
 
     [Theory]
+    [InlineData("REPLACE(CAST('a' AS VARCHAR(5)), 'a', N'b')", "nvarchar(4000)", SqlTypeCategory.NVarChar)]
+    [InlineData("STUFF(CAST('a' AS VARCHAR(5)), 1, 1, N'b')", "nvarchar(5)", SqlTypeCategory.NVarChar)]
+    [InlineData("REPLACE(CAST('a' AS VARCHAR(5)), 'a', 'b')", "varchar(8000)", SqlTypeCategory.VarChar)]
+    [InlineData("CAST(1 AS FLOAT(24))", "real", SqlTypeCategory.Real)]
+    [InlineData("CAST(1 AS FLOAT(25))", "float", SqlTypeCategory.Float)]
+    public async Task StringReplacementAndShortFloat_TakeTheEnginesTypeFamily(string expression, string engineType, SqlTypeCategory category)
+    {
+        Assert.Equal(engineType, await EngineTypeAsync(expression));
+        Assert.Equal(category, OurType(expression)!.Category);
+    }
+
+    [Theory]
+    [InlineData("CAST(1 AS DECIMAL)", "decimal(18,0)", 18)]
+    [InlineData("CAST(1 AS DECIMAL(10))", "decimal(10,0)", 10)]
+    public async Task UnparameterizedDecimal_DefaultsPrecisionAndScale(string expression, string engineType, int precision)
+    {
+        Assert.Equal(engineType, await EngineTypeAsync(expression));
+        var ours = OurType(expression)!;
+        Assert.Equal(precision, ours.Precision);
+        Assert.Equal(0, ours.Scale);
+    }
+
+    [Theory]
+    [InlineData("N", 4000, "nvarchar(4000)", false)]
+    [InlineData("N", 4001, "nvarchar(max)", true)]
+    [InlineData("", 8000, "varchar(8000)", false)]
+    [InlineData("", 8001, "varchar(max)", true)]
+    public async Task OverlongStringLiterals_AreTypedAsMax(string prefix, int length, string engineType, bool isMax)
+    {
+        var expression = $"{prefix}'{new string('a', length)}'";
+
+        Assert.Equal(engineType, await EngineTypeAsync(expression));
+        Assert.Equal(isMax, OurType(expression)!.IsMax);
+    }
+
+    [Fact]
+    public async Task DistinctDecimalLiteralsCanBothEqualOneRealValue()
+    {
+        Assert.Equal(1, await ScalarAsync<int>("SELECT COUNT(*) FROM (VALUES (CAST(0.1 AS REAL))) AS t(c) WHERE c = 0.1 AND c = 0.1000000001;"));
+    }
+
+    [Fact]
+    public async Task UnsizedVariable_KeepsOneCharacter()
+    {
+        Assert.Equal("a", await ScalarAsync<string>("DECLARE @v VARCHAR; SET @v = 'abc'; SELECT @v;"));
+    }
+
+    [Theory]
     [InlineData("SUM", SqlTypeCategory.Money, "money")]
     [InlineData("AVG", SqlTypeCategory.Money, "money")]
     [InlineData("MAX", SqlTypeCategory.SmallMoney, "smallmoney")]

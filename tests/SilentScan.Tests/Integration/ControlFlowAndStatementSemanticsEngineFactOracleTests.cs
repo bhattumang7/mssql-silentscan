@@ -7,6 +7,30 @@ public sealed class ControlFlowAndStatementSemanticsEngineFactOracleTests : Orac
 {
     protected override string DatabaseNameSeed => nameof(ControlFlowAndStatementSemanticsEngineFactOracleTests);
 
+    [Theory]
+    [InlineData("c = 'a' AND c = 'a '", "Latin1_General_CS_AS", 1)]
+    [InlineData("c = 'a' AND c = 'a '", "Latin1_General_100_BIN2", 1)]
+    [InlineData("c = N'a' AND c = N'\uFF41'", "Latin1_General_CS_AS", 1)]
+    [InlineData("c = N'a' AND c = N'\uFF41'", "Latin1_General_100_BIN2", 0)]
+    [InlineData("c = 'a' AND c NOT LIKE 'a'", "Latin1_General_100_BIN2", 1)]
+    public async Task TwoLiteralPredicates_CanBothHoldUnlessTheLiteralsDifferBinarilyBeyondPadding(string predicate, string collation, int rows)
+    {
+        await using var connection = await OpenConnectionAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"SELECT COUNT(*) FROM (SELECT CAST('a' AS NCHAR(3)) COLLATE {collation} AS c) AS t WHERE {predicate};";
+
+        Assert.Equal(rows, (int)(await command.ExecuteScalarAsync())!);
+    }
+
+    [Fact]
+    public async Task AnUnqualifiedColumnBindsToTheInnerRowsetBeforeTheOuterOne()
+    {
+        var matches = await ScalarAsync<int>(
+            """SELECT COUNT(*) FROM (VALUES (1)) AS a (code) WHERE 99 IN (SELECT code FROM OPENJSON(N'[{"code":99}]') WITH (code INT));""");
+
+        Assert.Equal(1, matches);
+    }
+
     protected override string Ddl => """
         CREATE TABLE dbo.N (Id INT, V INT NULL);
         INSERT INTO dbo.N VALUES (1, NULL), (2, 5);

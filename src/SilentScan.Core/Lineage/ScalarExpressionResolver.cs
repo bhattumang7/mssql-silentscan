@@ -134,7 +134,9 @@ public static class ScalarExpressionResolver
         {
             var argumentType = ColumnProvenanceAnalysis.TryGetScalarType(Resolve(functionCall.Parameters[argumentIndex], context));
             var adjustedType = BuiltinFunctionTypeResolver.AdjustArgumentTypeFunctionResult(name, argumentType);
-            argumentType = DerivedResultFunctionTypes.NarrowToLiteralLength(name, functionCall.Parameters, argumentType, adjustedType);
+            argumentType = BuiltinFunctionTypeResolver.PromoteForUnicodeOperand(
+                name, functionCall.Parameters, DerivedResultFunctionTypes.NarrowToLiteralLength(name, functionCall.Parameters, argumentType, adjustedType),
+                parameter => ColumnProvenanceAnalysis.TryGetScalarType(Resolve(parameter, context)));
             return new ColumnProvenance.Expression(argumentType, inputs, context.SourcePath, functionCall.StartLine);
         }
 
@@ -217,7 +219,7 @@ public static class ScalarExpressionResolver
     private static ColumnProvenance ResolveCastOrConvert(PrimaryExpression cast, DataTypeReference dataType, ScalarExpression parameter, ExpressionContext context)
     {
         var line = cast.StartLine;
-        var resolved = SqlTypeReferenceResolver.Resolve(dataType, columnCollation: null, context.TypeAliases);
+        var resolved = SqlTypeReferenceResolver.Resolve(dataType, columnCollation: null, context.TypeAliases, unsizedStringOrBinaryDefaultLength: 30);
         if (resolved is not { } type)
         {
             context.Ledger?.Record(AnalysisPass.Lineage, context.SourcePath, line, dataType.StartColumn, "CAST/CONVERT", "target type could not be resolved");
@@ -329,15 +331,23 @@ public static class ScalarExpressionResolver
             {
                 return Unresolved($"column '{columnName}' is ambiguous across the FROM scope");
             }
+
+            if (matches.Count == 0 && HoldsRelationWithUnknownColumns(ordered))
+            {
+                break;
+            }
         }
 
-        if (scopeChain.Any(level => level.Ordered.Any(entry => entry.Relation.Columns.Count == 0)))
+        if (scopeChain.Any(level => HoldsRelationWithUnknownColumns(level.Ordered)))
         {
             return new ColumnProvenance.Unknown($"column '{columnName}' not found in FROM scope, which holds a relation whose columns are unknown");
         }
 
         return Unresolved($"column '{columnName}' not found in FROM scope");
     }
+
+    private static bool HoldsRelationWithUnknownColumns(IReadOnlyList<ScopeEntry> relations) =>
+        relations.Any(entry => entry.Relation.Columns.Count == 0);
 
     private static string DescribeRelation(ResolvedRelation relation) =>
         relation.QualifiedName is { Length: > 0 } name
@@ -383,6 +393,11 @@ public static class ScalarExpressionResolver
                 .Select(entry => (Entry: entry, Column: entry.Relation.FindColumn(columnName, identifierComparer)))
                 .Where(m => m.Column is not null)
                 .ToList();
+
+            if (matches.Count == 0 && HoldsRelationWithUnknownColumns(ordered))
+            {
+                return null;
+            }
 
             if (matches.Count == 1)
             {

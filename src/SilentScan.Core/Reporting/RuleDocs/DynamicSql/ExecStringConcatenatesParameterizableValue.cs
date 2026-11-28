@@ -38,17 +38,15 @@ internal static class ExecStringConcatenatesParameterizableValue
             new RuleDocExample(
                 Title: "EXEC(string) concatenating a value where sp_executesql's @params was never used",
                 NoncompliantSql: """
-                    CREATE PROCEDURE dbo.usp_Find AS
+                    CREATE PROCEDURE dbo.usp_Find @Code VARCHAR(20) AS
                     BEGIN
-                        DECLARE @Code VARCHAR(20) = 'ABC';
                         EXEC('SELECT TOP (10) * FROM dbo.T WHERE Code = ''' + @Code + '''');
                     END;
                     """,
                 NoncompliantExplanation: "This is a plain EXEC(string) call - sp_executesql's own @params mechanism was never used at all, so every distinct @Code value compiles a fresh cached plan with no straightforward parameterized alternative already in play.",
                 CompliantSql: """
-                    CREATE PROCEDURE dbo.usp_Find AS
+                    CREATE PROCEDURE dbo.usp_Find @Code VARCHAR(20) AS
                     BEGIN
-                        DECLARE @Code VARCHAR(20) = 'ABC';
                         EXEC sp_executesql
                             N'SELECT TOP (10) * FROM dbo.T WHERE Code = @Code',
                             N'@Code VARCHAR(20)',

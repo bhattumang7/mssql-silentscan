@@ -26,6 +26,20 @@ public sealed class UnknownRelationColumnSkipTests
         Assert.DoesNotContain(report.SkippedConstructs, s => s.ConstructKind == "column reference");
     }
 
+    [Theory]
+    [InlineData("OPENJSON(N'[]') WITH (Code INT)")]
+    [InlineData("#FromOutside")]
+    public void AColumnThatMayComeFromAnInnerUnknownRelation_IsNotBoundToAnOuterColumn(string inner)
+    {
+        var report = Scan($"""
+            CREATE TABLE dbo.Known (Code VARCHAR(10) NOT NULL);
+            GO
+            CREATE PROCEDURE dbo.p AS SELECT 1 FROM dbo.Known AS k WHERE EXISTS (SELECT 1 FROM {inner} WHERE Code = 1);
+            """);
+
+        Assert.DoesNotContain(report.FindingsByRuleId, rule => rule.Value.Count > 0 && rule.Key.Contains("predicates", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void AMissingColumnOnAKnownTable_IsStillSkippedPerColumn()
     {

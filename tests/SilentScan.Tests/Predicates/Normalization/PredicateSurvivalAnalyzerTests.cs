@@ -23,7 +23,7 @@ public sealed class PredicateSurvivalAnalyzerTests
             _ => null,
         };
 
-        return new PredicateSurvivalAnalyzer.ColumnFacts(isNotNull, guaranteesDistinctLiterals);
+        return new PredicateSurvivalAnalyzer.ColumnFacts(isNotNull, guaranteesDistinctLiterals, IsApproximateNumeric: name == "RealCol");
     }
 
     private sealed class LeafCollector : TSqlFragmentVisitor
@@ -193,6 +193,21 @@ public sealed class PredicateSurvivalAnalyzerTests
     {
         var (dead, leaves) = Analyze("NotNullCol BETWEEN 5 AND 10 AND NotNullCol = 20");
         Assert.All(leaves, l => Assert.Contains(l, dead));
+    }
+
+    [Theory]
+    [InlineData("CsCol = 'a' AND CsCol = 'a '")]
+    [InlineData("CsCol = 'a' AND CsCol NOT LIKE 'a'")]
+    [InlineData("NotNullCol LIKE 'a' OR NotNullCol <> 'a'")]
+    public void LiteralsThatPaddingOrLikeCanReconcile_NeverConcluded(string condition)
+    {
+        Assert.Empty(Analyze(condition).Dead);
+    }
+
+    [Fact]
+    public void DistinctDecimalLiteralsOnAnApproximateColumn_AreNotAContradiction()
+    {
+        Assert.Empty(Analyze("RealCol = 0.1 AND RealCol = 0.1000000001").Dead);
     }
 
     [Fact]
@@ -496,10 +511,9 @@ public sealed class PredicateSurvivalAnalyzerTests
     }
 
     [Fact]
-    public void NotLikeLiteralPattern_SameLiteralAsEquality_MarkedDead()
+    public void NotLikeLiteralPattern_SameLiteralAsEquality_NotDeadBecauseOfPadding()
     {
-        var (dead, leaves) = Analyze("NotNullCol = 'a' AND NotNullCol NOT LIKE 'a'");
-        Assert.All(leaves, l => Assert.Contains(l, dead));
+        Assert.Empty(Analyze("NotNullCol = 'a' AND NotNullCol NOT LIKE 'a'").Dead);
     }
 
     [Fact]

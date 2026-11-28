@@ -180,7 +180,7 @@ internal sealed class NotInNullableSubqueryRule : IPerFileRule
     public string Id => "NotInNullableSubqueryScanner";
     public DynamicSqlApplicability DynamicSql => DynamicSqlApplicability.Always;
     public IReadOnlyList<IFinding> Scan(SqlParseResult parseResult, RuleContext context, object? state) => NotInNullableSubqueryScanner.Scan(parseResult, context.Catalog);
-    public IModuleRule CreateModuleRule(SqlParseResult parseResult, RuleContext context, object? state) => NotInNullableSubqueryScanner.CreateRule(parseResult.SourcePath, context.Catalog);
+    public IModuleRule CreateModuleRule(SqlParseResult parseResult, RuleContext context, object? state) => NotInNullableSubqueryScanner.CreateRule(parseResult.SourcePath, context.Catalog, parseResult.Fragment);
     public IReadOnlyList<IFinding> HarvestFindings(SqlParseResult parseResult, RuleContext context, object? state, IModuleRule moduleRule) => NotInNullableSubqueryScanner.Harvest((NotInNullableSubqueryScanner.Rule)moduleRule);
 }
 

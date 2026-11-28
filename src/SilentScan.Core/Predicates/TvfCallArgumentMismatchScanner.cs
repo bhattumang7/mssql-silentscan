@@ -83,7 +83,7 @@ public static class TvfCallArgumentMismatchScanner
                     argumentExpression, [], sourcePath,
                     new ScalarExpressionResolver.ScalarTypeContext(null, Catalog.TypeAliases, Catalog, VariableTypes));
 
-                if (WriteLossClassifier.Classify(formalType, argumentType, argumentExpression, isVariableTarget: true) is not { } kindResult)
+                if (WriteLossClassifier.Classify(formalType, argumentType, argumentExpression, isVariableTarget: true, defaultCollation: Catalog.DefaultCollation) is not { } kindResult)
                 {
                     continue;
                 }
