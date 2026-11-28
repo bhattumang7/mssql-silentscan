@@ -2787,13 +2787,13 @@ public sealed class DynamicSqlScannerTests
     }
 
     [Fact]
-    public void Scan_CastToCharTargetWithNoExplicitLength_DeclinesRatherThanGuessingTheDefaultLength()
+    public void Scan_CastToCharTargetWithNoExplicitLength_PadsToTheDefaultCastLength()
     {
 
         var result = Scan("DECLARE @sql NVARCHAR(MAX) = CAST(N'ab' AS CHAR); EXEC(@sql);");
 
-        var finding = Assert.Single(result.Findings);
-        Assert.Equal("non-literal-expression:cast-target-not-pinned", finding.Reason);
+        Assert.Empty(result.Findings);
+        Assert.Equal("ab".PadRight(30), Assert.Single(result.AnalyzableScripts).InnerText);
     }
 
     [Fact]
