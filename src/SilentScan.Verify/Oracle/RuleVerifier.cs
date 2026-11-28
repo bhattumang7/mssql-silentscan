@@ -46,6 +46,8 @@ public enum Difference
     EstimatesChanged,
 
     PlanTextChanged,
+
+    ResultUnchanged,
 }
 
 public interface ITouch
@@ -284,6 +286,13 @@ public abstract class RuleVerifier<TFinding> : IRuleVerifier
             return perturbed.NullCells > baseline.NullCells
                 ? new EngineVerification(EngineVerdict.Confirmed, "Applying the condition turned a value the statement returns into NULL.")
                 : new EngineVerification(EngineVerdict.Refuted, "Applying the condition did not turn any value the statement returns into NULL.");
+        }
+
+        if (expected == Difference.ResultUnchanged)
+        {
+            return perturbed.SameAs(baseline)
+                ? new EngineVerification(EngineVerdict.Confirmed, "Removing the text the claim says the engine ignores left the statement's result as it was.")
+                : new EngineVerification(EngineVerdict.Refuted, "Removing the text the claim says the engine ignores changed the statement's result.");
         }
 
         if (perturbed.SameAs(baseline))

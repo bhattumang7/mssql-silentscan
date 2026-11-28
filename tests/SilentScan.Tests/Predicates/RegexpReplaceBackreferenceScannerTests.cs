@@ -3,13 +3,13 @@ using SilentScan.Core.Predicates;
 
 namespace SilentScan.Tests.Predicates;
 
-public sealed class RegexpReplaceDollarBackreferenceScannerTests
+public sealed class RegexpReplaceBackreferenceScannerTests
 {
-    private static IReadOnlyList<RegexpReplaceDollarBackreferenceFinding> Scan(string sql)
+    private static IReadOnlyList<RegexpReplaceBackreferenceFinding> Scan(string sql)
     {
         var result = SqlScriptParser.ParseText("test.sql", sql);
         Assert.False(result.HasErrors, string.Join("; ", result.Errors.Select(e => e.Message)));
-        return RegexpReplaceDollarBackreferenceScanner.Scan(result);
+        return RegexpReplaceBackreferenceScanner.Scan(result);
     }
 
     [Fact]
@@ -18,8 +18,8 @@ public sealed class RegexpReplaceDollarBackreferenceScannerTests
         var findings = Scan("SELECT REGEXP_REPLACE('abc123def', '([a-z]+)([0-9]+)', '$2-$1');");
 
         Assert.Equal(2, findings.Count);
-        Assert.Contains(findings, f => f.DollarToken == "$1");
-        Assert.Contains(findings, f => f.DollarToken == "$2");
+        Assert.Contains(findings, f => f.Token == "$1");
+        Assert.Contains(findings, f => f.Token == "$2");
     }
 
     [Theory]

@@ -754,10 +754,10 @@ public sealed class SarifReportWriterCoverageTests
 
 
     [Fact]
-    public void Write_RegexpReplaceDollarBackreferenceFinding_EmitsItsOwnRule()
+    public void Write_RegexpReplaceBackreferenceFinding_EmitsItsOwnRule()
     {
-        var report = TestScanReports.Build(RegexpReplaceDollarBackreferenceFindings:
-            [new RegexpReplaceDollarBackreferenceFinding("$1", "test.sql", 1, 1)]);
+        var report = TestScanReports.Build(RegexpReplaceBackreferenceFindings:
+            [new RegexpReplaceBackreferenceFinding(RegexpReplaceBackreferenceFindingKind.DollarToken, "$1", "test.sql", 1, 1)]);
 
         var result = FirstResult(report);
         Assert.Equal(SarifRuleCatalog.RegexpReplaceDollarBackreferenceRuleId, result.GetProperty("ruleId").GetString());
