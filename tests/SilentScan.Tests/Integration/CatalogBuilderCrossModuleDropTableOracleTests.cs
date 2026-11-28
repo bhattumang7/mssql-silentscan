@@ -10,8 +10,6 @@ public sealed class CatalogBuilderCrossModuleDropTableOracleTests : OracleTestFi
 {
     private const string GlobalTempName = "##CatalogBuilderCrossModuleDropRepro";
 
-    protected override string DatabaseNameSeed => nameof(CatalogBuilderCrossModuleDropTableOracleTests);
-
     protected override string Ddl => $$"""
         CREATE PROCEDURE dbo.AAA_DropsGlobalTemp AS
         BEGIN

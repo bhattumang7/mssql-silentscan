@@ -6,8 +6,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Rule", FindingRuleIds.WriteLossApproximateTruncationRuleId)]
 public sealed class WriteLossApproximateTargetOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(WriteLossApproximateTargetOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.Targets (DecCol DECIMAL(5,2) NULL, MoneyCol MONEY NULL, IntCol INT NULL, SmallCol SMALLINT NULL, TinyCol TINYINT NULL, BigCol BIGINT NULL, FloatCol FLOAT NULL);
         """;

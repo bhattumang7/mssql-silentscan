@@ -50,6 +50,14 @@ public sealed class RuleOracleBaseTests
         IReadOnlyList<RuleCondition>? conditions = null,
         int? minimumLevel = null) : RuleOracle
     {
+        private readonly BlankDatabasePool _pool = new();
+
+        public int RentedDatabaseCount => _pool.RentedCount;
+
+        public Task DropPooledDatabasesAsync() => _pool.DropIdleAsync();
+
+        protected override BlankDatabasePool Databases => _pool;
+
         protected override IReadOnlyList<OracleCase> FiringCases => firing;
 
         protected override IReadOnlyList<SilentCase> SilentCases => silent;
@@ -260,15 +268,17 @@ public sealed class RuleOracleBaseTests
     }
 
     [Fact]
-    public async Task RunningTheCasesDirectly_LeavesNoPooledDatabaseBehind()
+    public async Task RunningTheCasesDirectly_LeavesNoDatabaseRented()
     {
         var probe = new Probe([Firing], [Quiet, NotNull]);
 
         await probe.FiringCases_ScannerFlagsEachAndTheEngineConfirmsEveryFinding();
-        Assert.Equal(0, probe.PooledDatabaseCount);
+        Assert.Equal(0, probe.RentedDatabaseCount);
 
         await probe.SilentCases_ScannerStaysSilentAndTheEngineRefutesEachClaim();
-        Assert.Equal(0, probe.PooledDatabaseCount);
+        Assert.Equal(0, probe.RentedDatabaseCount);
+
+        await probe.DropPooledDatabasesAsync();
     }
 
     [Fact]

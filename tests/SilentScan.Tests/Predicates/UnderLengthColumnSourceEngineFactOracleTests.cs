@@ -6,8 +6,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Rule", FindingRuleIds.UnderLengthParameterRuleId)]
 public sealed class UnderLengthColumnSourceEngineFactOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => "SilentScanUnderLengthSource";
-
     protected override string Ddl => """
         CREATE TABLE dbo.Customers (Code VARCHAR(20) NOT NULL);
         CREATE TABLE dbo.Codes (Country VARCHAR(2) NOT NULL);

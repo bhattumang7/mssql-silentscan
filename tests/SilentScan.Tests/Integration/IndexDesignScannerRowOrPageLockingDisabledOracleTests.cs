@@ -9,8 +9,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Rule", FindingRuleIds.IndexDesignRowOrPageLockingDisabledRuleId)]
 public sealed class IndexDesignScannerRowOrPageLockingDisabledOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(IndexDesignScannerRowOrPageLockingDisabledOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.T1 (Id INT NOT NULL PRIMARY KEY, A INT NOT NULL, B INT NOT NULL, C INT NOT NULL, D INT NOT NULL);
         GO

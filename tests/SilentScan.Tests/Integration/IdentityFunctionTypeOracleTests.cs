@@ -10,8 +10,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Category", "Oracle")]
 public sealed class IdentityFunctionTypeOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(IdentityFunctionTypeOracleTests);
-
     protected override string Ddl => "CREATE TABLE dbo.Src (i INT NULL);";
 
     [Theory]

@@ -5,8 +5,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Category", "Oracle")]
 public sealed class PinningAndPaddingEngineFactOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(PinningAndPaddingEngineFactOracleTests);
-
     protected override string Ddl => """
         SET ANSI_PADDING OFF;
         CREATE TABLE dbo.Padding (CharNull CHAR(5) NULL, CharNotNull CHAR(5) NOT NULL, Bytes VARBINARY(5) NULL);

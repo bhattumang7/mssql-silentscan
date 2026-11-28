@@ -9,8 +9,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Rule", FindingRuleIds.CartesianJoinAlwaysFalseInnerJoinPredicateRuleId)]
 public sealed class CartesianJoinAlwaysFalseInnerJoinPredicateOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(CartesianJoinAlwaysFalseInnerJoinPredicateOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.Orders
         (

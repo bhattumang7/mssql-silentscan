@@ -5,8 +5,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Category", "Oracle")]
 public sealed class PlanCacheParameterizationEngineFactOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(PlanCacheParameterizationEngineFactOracleTests);
-
     protected override string Ddl => """
         ALTER DATABASE CURRENT SET PARAMETERIZATION FORCED;
         GO

@@ -6,8 +6,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Category", "Oracle")]
 public sealed class ForcedParameterizationStaticCallArgumentOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(ForcedParameterizationStaticCallArgumentOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.StaticCallProbeTable (Id INT NOT NULL, Val INT NOT NULL);
         """;

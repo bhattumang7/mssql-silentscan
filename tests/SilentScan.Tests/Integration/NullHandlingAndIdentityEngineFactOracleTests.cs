@@ -5,8 +5,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Category", "Oracle")]
 public sealed class NullHandlingAndIdentityEngineFactOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(NullHandlingAndIdentityEngineFactOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.A (Id INT NOT NULL PRIMARY KEY);
         CREATE TABLE dbo.B (AId INT NOT NULL, Y INT NULL, Name VARCHAR(20) NULL);

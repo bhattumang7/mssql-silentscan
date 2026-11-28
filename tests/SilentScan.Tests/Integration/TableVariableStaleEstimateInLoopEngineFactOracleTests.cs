@@ -10,8 +10,6 @@ public sealed partial class TableVariableStaleEstimateInLoopEngineFactOracleTest
 {
     private const int LoopIterations = 200;
 
-    protected override string DatabaseNameSeed => nameof(TableVariableStaleEstimateInLoopEngineFactOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.SourceRows (RowId INT NOT NULL PRIMARY KEY, Amount DECIMAL(10,2) NOT NULL);
         INSERT INTO dbo.SourceRows (RowId, Amount)

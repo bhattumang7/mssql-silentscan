@@ -7,8 +7,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Category", "Oracle")]
 public sealed class DbNameModuleContextOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(DbNameModuleContextOracleTests);
-
     protected override SqlServerOptions Options => SqlServerOptions.LocalDockerLatest;
 
     protected override string Ddl => "CREATE TABLE dbo.Marker (Id INT NOT NULL);\nGO\nCREATE PROCEDURE dbo.usp_WhereAmI AS SELECT DB_NAME();";

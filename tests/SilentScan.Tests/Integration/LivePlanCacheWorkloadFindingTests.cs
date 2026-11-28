@@ -7,10 +7,9 @@ using SilentScan.Core.Predicates;
 namespace SilentScan.Tests.Integration;
 
 [Trait("Category", "Oracle")]
+[Collection("ServerLevelConfiguration")]
 public sealed class LivePlanCacheWorkloadFindingTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(LivePlanCacheWorkloadFindingTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.Accounts (
             AccountId INT NOT NULL PRIMARY KEY,
@@ -52,10 +51,9 @@ public sealed class LivePlanCacheWorkloadFindingTests : OracleTestFixture
 }
 
 [Trait("Category", "Oracle")]
+[Collection("ServerLevelConfiguration")]
 public sealed class LivePlanCacheReaderPerConversionAttributionOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(LivePlanCacheReaderPerConversionAttributionOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.Probe (
             Id INT NOT NULL PRIMARY KEY,

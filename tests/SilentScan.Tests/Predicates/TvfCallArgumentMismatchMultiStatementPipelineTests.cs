@@ -7,8 +7,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Rule", FindingRuleIds.TvfCallArgumentMismatchRuleId)]
 public sealed class TvfCallArgumentMismatchMultiStatementPipelineTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(TvfCallArgumentMismatchMultiStatementPipelineTests);
-
     private const string Sql = """
         CREATE FUNCTION dbo.fn_Multi (@Code VARCHAR(3))
         RETURNS @t TABLE (Code VARCHAR(10))

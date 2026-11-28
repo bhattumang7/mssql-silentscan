@@ -6,8 +6,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Rule", FindingRuleIds.TriggerCorrectnessInsteadOfInsertFilteredNoRejectPathRuleId)]
 public sealed class InsteadOfInsertFilteredNoRejectPathEngineFactOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(InsteadOfInsertFilteredNoRejectPathEngineFactOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.T1 (Id INT NOT NULL, Val INT NOT NULL);
         GO

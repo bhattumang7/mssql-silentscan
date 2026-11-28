@@ -6,8 +6,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Rule", FindingRuleIds.WriteLossSmallDateTimeRoundingRuleId)]
 public sealed class SmallDateTimeRoundingOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(SmallDateTimeRoundingOracleTests);
-
     protected override string Ddl => "CREATE TABLE dbo.Slot (Id INT NOT NULL, At SMALLDATETIME NOT NULL);";
 
     private async Task<int> VariableAssignmentKeepsTheValueAsync(string sourceType, string literal) =>

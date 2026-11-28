@@ -6,10 +6,9 @@ using SilentScan.Verify.Deployment;
 namespace SilentScan.Tests.Integration;
 
 [Trait("Category", "Oracle")]
+[Collection("ServerLevelConfiguration")]
 public sealed class LivePlanCacheRankingTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(LivePlanCacheRankingTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.Orders (
             OrderId INT NOT NULL PRIMARY KEY,

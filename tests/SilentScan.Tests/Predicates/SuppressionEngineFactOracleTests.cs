@@ -13,8 +13,6 @@ public sealed class SuppressionEngineFactOracleTests : OracleTestFixture
 {
     private const int InvalidObjectName = 208;
 
-    protected override string DatabaseNameSeed => "SilentScanSuppressionFacts";
-
     protected override string Ddl => """
         CREATE TABLE dbo.Skewed (Id INT NOT NULL, V INT NOT NULL, Pad CHAR(100) NOT NULL DEFAULT '', INDEX CX CLUSTERED (V));
         CREATE TABLE dbo.Sink (Id INT NOT NULL);

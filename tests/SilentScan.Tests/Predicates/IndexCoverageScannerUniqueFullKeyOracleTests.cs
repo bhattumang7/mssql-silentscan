@@ -16,8 +16,6 @@ public sealed class IndexCoverageScannerUniqueFullKeyOracleTests : OracleTestFix
         + "CREATE NONCLUSTERED INDEX IX_Items_Grp ON dbo.Items(Grp);"
         + "CREATE UNIQUE NONCLUSTERED INDEX UX_Items_AB ON dbo.Items(A, B);";
 
-    protected override string DatabaseNameSeed => nameof(IndexCoverageScannerUniqueFullKeyOracleTests);
-
     protected override string Ddl => StaticDdl.Replace(";", ";\nGO\n", StringComparison.Ordinal);
 
     protected override async Task SeedAsync()

@@ -13,8 +13,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Category", "Oracle")]
 public sealed class BuiltinReturnTypeOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(BuiltinReturnTypeOracleTests);
-
     protected override SqlServerOptions Options => SqlServerOptions.LocalDockerLatest;
 
     private const string ViewDdl = """

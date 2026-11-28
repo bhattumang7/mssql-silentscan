@@ -7,8 +7,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Rule", FindingRuleIds.UntrustedCheckConstraintRuleId)]
 public sealed class UntrustedCheckConstraintEngineFactOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(UntrustedCheckConstraintEngineFactOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.Orders_Open (OrderId INT NOT NULL PRIMARY KEY, Status VARCHAR(10) NOT NULL
             CONSTRAINT CK_Orders_Open_Status CHECK (Status = 'Open'));

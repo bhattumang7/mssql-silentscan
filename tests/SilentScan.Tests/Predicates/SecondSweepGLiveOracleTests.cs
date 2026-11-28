@@ -8,8 +8,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Rule", FindingRuleIds.BareTopNoOrderByRuleId)]
 public sealed class BareTopNoOrderByEngineFactOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(BareTopNoOrderByEngineFactOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.Items (Id INT NOT NULL, Val INT NOT NULL);
         GO
@@ -131,8 +129,6 @@ public sealed class BareTopNoOrderByEngineFactOracleTests : OracleTestFixture
 [Trait("Rule", FindingRuleIds.ViewOrderingOrderByNotGuaranteedToConsumerRuleId)]
 public sealed class ViewOrderingNotGuaranteedToConsumerEngineFactOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(ViewOrderingNotGuaranteedToConsumerEngineFactOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.BranchA (Id INT NOT NULL, Amt INT NOT NULL);
         CREATE TABLE dbo.BranchB (Id INT NOT NULL, Amt INT NOT NULL);

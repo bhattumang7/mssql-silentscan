@@ -8,8 +8,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Category", "Oracle")]
 public sealed class HypotheticalIndexOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(HypotheticalIndexOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.Parent (Id INT NOT NULL PRIMARY KEY);
         CREATE TABLE dbo.Child (Id INT IDENTITY PRIMARY KEY, ParentId INT NOT NULL CONSTRAINT FK_Child FOREIGN KEY REFERENCES dbo.Parent(Id));

@@ -8,8 +8,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Rule", FindingRuleIds.WriteLossNumericScaleNarrowingRuleId)]
 public sealed class WriteLossOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(WriteLossOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.T (
             Id INT IDENTITY PRIMARY KEY,

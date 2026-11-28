@@ -7,6 +7,7 @@ using SilentScan.Core.Predicates;
 using SilentScan.Core.Reporting;
 using SilentScan.Core.Reporting.Sarif;
 using SilentScan.Verify;
+using SilentScan.Verify.Deployment;
 using SilentScan.Verify.Oracle;
 
 namespace SilentScan.Tests.Support;
@@ -83,7 +84,7 @@ public static partial class StatementForms
     private static partial Regex FromSchemaQualifiedName();
 }
 
-public abstract class RuleOracle : IAsyncLifetime, IAsyncDisposable
+public abstract class RuleOracle
 {
     private const string UnrelatedStatement = "SELECT 1;";
 
@@ -102,21 +103,13 @@ public abstract class RuleOracle : IAsyncLifetime, IAsyncDisposable
             .. WithLevels(SqlServerOptions.LocalDockerLatest, [170]),
         ];
 
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, ScanReport> _scans = [];
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<Task<ScanReport>>> Scans = new(StringComparer.Ordinal);
 
-    private readonly OracleDatabasePool _databases = new();
+    private const int ConcurrentDatabasesPerServer = 4;
 
-    public Task InitializeAsync() => Task.CompletedTask;
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<SqlServerOptions, SemaphoreSlim> ServerGates = new();
 
-    public async ValueTask DisposeAsync()
-    {
-        await _databases.DisposeAsync();
-        GC.SuppressFinalize(this);
-    }
-
-    Task IAsyncLifetime.DisposeAsync() => DisposeAsync().AsTask();
-
-    public int PooledDatabaseCount => _databases.IdleCount;
+    protected virtual BlankDatabasePool Databases => BlankDatabasePool.Shared;
 
     protected virtual IReadOnlyList<EngineTarget> Targets => AllTargets;
 
@@ -176,14 +169,7 @@ public abstract class RuleOracle : IAsyncLifetime, IAsyncDisposable
     [Fact]
     public async Task FiringCases_ScannerFlagsEachAndTheEngineConfirmsEveryFinding()
     {
-        try
-        {
-            await JudgeFiringCasesAsync();
-        }
-        finally
-        {
-            await _databases.DisposeAsync();
-        }
+        await JudgeFiringCasesAsync();
     }
 
     private async Task JudgeFiringCasesAsync()
@@ -212,14 +198,7 @@ public abstract class RuleOracle : IAsyncLifetime, IAsyncDisposable
     [Fact]
     public async Task SilentCases_ScannerStaysSilentAndTheEngineRefutesEachClaim()
     {
-        try
-        {
-            await JudgeSilentCasesAsync();
-        }
-        finally
-        {
-            await _databases.DisposeAsync();
-        }
+        await JudgeSilentCasesAsync();
     }
 
     private async Task JudgeSilentCasesAsync()
@@ -429,19 +408,22 @@ public abstract class RuleOracle : IAsyncLifetime, IAsyncDisposable
             : new SilentOutcome($"the engine did not refute the claim on {target.Label} ({verification.Verdict}): {verification.Detail}", verification);
     }
 
-    private async Task<ScanReport> ScanAsync(OracleCase oracleCase, EngineTarget target)
+    private static async Task<ScanReport> ScanAsync(OracleCase oracleCase, EngineTarget target)
     {
         var sql = string.IsNullOrWhiteSpace(oracleCase.Setup)
             ? oracleCase.Statement
             : oracleCase.Setup + "\nGO\n" + oracleCase.Statement;
         var key = target.Label + "\n" + sql;
-        if (!_scans.TryGetValue(key, out var report))
+        var scan = Scans.GetOrAdd(key, _ => new Lazy<Task<ScanReport>>(() => ThrottledAsync(target.Options, () => EngineAuthoritativeScan.ScanOnAsync(sql, target.Options, target.CompatibilityLevel))));
+        try
         {
-            report = await EngineAuthoritativeScan.ScanOnAsync(sql, target.Options, target.CompatibilityLevel);
-            _scans[key] = report;
+            return await scan.Value;
         }
-
-        return report;
+        catch
+        {
+            Scans.TryRemove(new KeyValuePair<string, Lazy<Task<ScanReport>>>(key, scan));
+            throw;
+        }
     }
 
     private static List<IFinding> FindingsOf(ScanReport report, IRuleVerifier verifier) =>
@@ -457,7 +439,7 @@ public abstract class RuleOracle : IAsyncLifetime, IAsyncDisposable
 
     private Task<List<List<EngineVerification>>> VerifyAgainstEngineAsync(
         string setup, IRuleVerifier verifier, IReadOnlyList<Probe> probes, EngineTarget target) =>
-        _databases.UseAsync(target.Options, target.CompatibilityLevel, setup, async databaseName =>
+        ThrottledAsync(target.Options, () => OnDeployedDatabaseAsync(target, setup, async databaseName =>
         {
             var results = new List<List<EngineVerification>>();
             foreach (var probe in probes)
@@ -475,7 +457,39 @@ public abstract class RuleOracle : IAsyncLifetime, IAsyncDisposable
                 results.Count == probes.Count && results.Zip(probes).All(pair => pair.First.Count == pair.Second.Findings.Count),
                 "Some verifications did not execute.");
             return results;
-        });
+        }));
+
+    private static async Task<T> ThrottledAsync<T>(SqlServerOptions options, Func<Task<T>> work)
+    {
+        var gate = ServerGates.GetOrAdd(options, static _ => new SemaphoreSlim(ConcurrentDatabasesPerServer, ConcurrentDatabasesPerServer));
+        await gate.WaitAsync();
+        try
+        {
+            return await work();
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    private async Task<T> OnDeployedDatabaseAsync<T>(EngineTarget target, string setup, Func<string, Task<T>> use)
+    {
+        var databaseName = await Databases.RentAsync(target.Options, null, target.CompatibilityLevel);
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(setup))
+            {
+                await new ScriptDeployer(target.Options).DeployAsync(setup, databaseName);
+            }
+
+            return await use(databaseName);
+        }
+        finally
+        {
+            await Databases.ReturnAsync(databaseName);
+        }
+    }
 
     private sealed record Probe(string Label, bool IsClaimSwap, string Statement, IReadOnlyList<IFinding> Findings);
 

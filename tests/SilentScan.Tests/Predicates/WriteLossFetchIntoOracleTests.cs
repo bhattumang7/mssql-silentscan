@@ -12,8 +12,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Rule", FindingRuleIds.WriteLossLengthTruncationRuleId)]
 public sealed class WriteLossFetchIntoOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(WriteLossFetchIntoOracleTests);
-
     protected override string Ddl => string.Empty;
 
     [Fact]

@@ -13,8 +13,6 @@ public sealed class FullPipelineSyntheticMiniProjectTests : OracleTestFixture
 
     private ScanReport _report = null!;
 
-    protected override string DatabaseNameSeed => nameof(FullPipelineSyntheticMiniProjectTests);
-
     protected override string Ddl =>
         File.ReadAllText(Path.Combine(ProjectDir, "01_schema.sql")) + "\nGO\n" +
         File.ReadAllText(Path.Combine(ProjectDir, "02_views.sql"));

@@ -10,8 +10,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Rule", FindingRuleIds.IndexDesignSubsumedIndexRuleId)]
 public sealed class IndexDesignDuplicateIndexOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(IndexDesignDuplicateIndexOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.Plain (Id INT NOT NULL, A INT NOT NULL, B INT NOT NULL);
         CREATE INDEX IX_Plain_1 ON dbo.Plain(A);

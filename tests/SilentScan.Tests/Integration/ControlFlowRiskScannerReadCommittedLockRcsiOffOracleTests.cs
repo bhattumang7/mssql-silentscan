@@ -9,8 +9,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Rule", FindingRuleIds.ControlFlowRiskReadCommittedLockRevertsRowVersioningRuleId)]
 public sealed class ControlFlowRiskScannerReadCommittedLockRcsiOffOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(ControlFlowRiskScannerReadCommittedLockRcsiOffOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.Widgets (Id INT NOT NULL PRIMARY KEY);
         """;

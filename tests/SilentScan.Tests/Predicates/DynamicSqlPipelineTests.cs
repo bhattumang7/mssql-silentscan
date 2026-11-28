@@ -21,8 +21,6 @@ public sealed class DynamicSqlPipelineTests : OracleTestFixture
         "GO\n" +
         "CREATE VIEW dbo.vw_T_L2 AS SELECT Col FROM dbo.vw_T_L1;";
 
-    protected override string DatabaseNameSeed => nameof(DynamicSqlPipelineTests);
-
     protected override string Ddl => SchemaSql;
 
     private static (DatabaseCatalog Catalog, LineageCatalog Lineage) BuildCatalog()

@@ -8,8 +8,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Category", "Oracle")]
 public sealed class ModuleSchemaNameBindingOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(ModuleSchemaNameBindingOracleTests);
-
     protected override string Ddl => """
         CREATE SCHEMA sa;
         GO

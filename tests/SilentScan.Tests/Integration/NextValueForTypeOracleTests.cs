@@ -11,8 +11,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Category", "Oracle")]
 public sealed class NextValueForTypeOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(NextValueForTypeOracleTests);
-
     private const string Script = """
         CREATE SCHEMA seq;
         GO

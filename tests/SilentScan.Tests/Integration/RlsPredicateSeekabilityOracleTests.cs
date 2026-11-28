@@ -7,8 +7,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Rule", FindingRuleIds.SecurityPredicateIndexRuleId)]
 public sealed class RlsPredicateSeekabilityOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(RlsPredicateSeekabilityOracleTests);
-
     protected override string Ddl => """
         CREATE SCHEMA Sec;
         GO

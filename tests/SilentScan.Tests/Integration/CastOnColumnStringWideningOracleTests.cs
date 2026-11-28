@@ -7,8 +7,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Rule", FindingRuleIds.Tier1CastOrConvertOnColumnRuleId)]
 public sealed class CastOnColumnStringWideningOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(CastOnColumnStringWideningOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.Names
         (

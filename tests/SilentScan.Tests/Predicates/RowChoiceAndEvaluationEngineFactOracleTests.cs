@@ -5,8 +5,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Category", "Oracle")]
 public sealed class RowChoiceAndEvaluationEngineFactOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(RowChoiceAndEvaluationEngineFactOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.T (Id INT NOT NULL PRIMARY KEY, Val INT NOT NULL);
         CREATE TABLE dbo.Cfg (Val INT NOT NULL);

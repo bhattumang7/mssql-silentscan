@@ -12,8 +12,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Rule", FindingRuleIds.NotNullPredicateContradictionRuleId)]
 public sealed class CheckConstraintPredicateContradictionOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(CheckConstraintPredicateContradictionOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.Orders
         (

@@ -6,8 +6,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Rule", FindingRuleIds.Tier1ColumnArithmeticRuleId)]
 public sealed class ColumnArithmeticNormalizationOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(ColumnArithmeticNormalizationOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.Products (ProductId INT NOT NULL PRIMARY KEY, UnitPrice INT NOT NULL);
         GO

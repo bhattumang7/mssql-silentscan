@@ -9,8 +9,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Rule", FindingRuleIds.IndexHintHintedIndexNotSeekableRuleId)]
 public sealed class IndexHintOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(IndexHintOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.Orders (Id INT NOT NULL, Region INT NOT NULL, Status INT NOT NULL);
         GO

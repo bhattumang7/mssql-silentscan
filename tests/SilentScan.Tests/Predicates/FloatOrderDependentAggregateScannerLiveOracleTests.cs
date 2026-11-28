@@ -8,8 +8,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Rule", FindingRuleIds.FloatOrderDependentAggregateRuleId)]
 public sealed class FloatOrderDependentAggregateEngineFactOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(FloatOrderDependentAggregateEngineFactOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.Measurements (Id INT IDENTITY PRIMARY KEY, Amount FLOAT NOT NULL);
         GO
@@ -64,8 +62,6 @@ public sealed class FloatOrderDependentAggregateEngineFactOracleTests : OracleTe
 [Trait("Rule", FindingRuleIds.FloatOrderDependentAggregateRuleId)]
 public sealed class VarianceAggregateAlwaysFloatEngineFactOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(VarianceAggregateAlwaysFloatEngineFactOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.Measurements (Id INT IDENTITY PRIMARY KEY, Quantity INT NOT NULL);
         GO

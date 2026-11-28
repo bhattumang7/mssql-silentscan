@@ -7,8 +7,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Rule", FindingRuleIds.TemporalBoundaryPrecisionRuleId)]
 public sealed class TemporalBoundaryPrecisionOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(TemporalBoundaryPrecisionOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.Events (EventId INT IDENTITY PRIMARY KEY, OccurredAt DATETIME2(7) NOT NULL);
         """;

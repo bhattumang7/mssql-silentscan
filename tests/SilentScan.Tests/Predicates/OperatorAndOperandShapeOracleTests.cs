@@ -20,8 +20,6 @@ public sealed class OperatorAndOperandShapeOracleTests : OracleTestFixture
         CREATE TABLE dbo.NVarCharSql (Code NVARCHAR(20) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL);
         """;
 
-    protected override string DatabaseNameSeed => nameof(OperatorAndOperandShapeOracleTests);
-
     protected override string Ddl => Ddl_;
 
     private static async Task<ScanReport> Scan(string sql)

@@ -10,8 +10,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Category", "Oracle")]
 public sealed class RecursiveCteAnchorTypingOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(RecursiveCteAnchorTypingOracleTests);
-
     protected override string Ddl => "CREATE TABLE dbo.Unused (Id INT NOT NULL);";
 
     public static TheoryData<string> Bodies => [

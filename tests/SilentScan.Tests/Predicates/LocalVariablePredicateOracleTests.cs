@@ -8,8 +8,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Rule", FindingRuleIds.LocalVariablePredicateRuleId)]
 public sealed class LocalVariablePredicateOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(LocalVariablePredicateOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.Customers (Id INT NOT NULL, Region VARCHAR(20) NOT NULL);
         GO

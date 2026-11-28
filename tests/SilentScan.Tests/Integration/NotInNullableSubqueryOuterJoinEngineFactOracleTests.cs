@@ -6,8 +6,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Rule", FindingRuleIds.NotInNullableSubqueryRuleId)]
 public sealed class NotInNullableSubqueryOuterJoinEngineFactOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(NotInNullableSubqueryOuterJoinEngineFactOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.Parent (Id INT NOT NULL PRIMARY KEY);
         CREATE TABLE dbo.A (Id INT NOT NULL PRIMARY KEY);

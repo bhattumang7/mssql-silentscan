@@ -7,8 +7,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Rule", FindingRuleIds.SetOptionAnsiWarningsOffBlocksIndexedFeatureRuleId)]
 public sealed class SetOptionStatementOrderEngineFactOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(SetOptionStatementOrderEngineFactOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.F (Id INT PRIMARY KEY, Status INT NOT NULL, K INT NOT NULL);
         INSERT INTO dbo.F SELECT TOP (20000) ROW_NUMBER() OVER (ORDER BY (SELECT 1)), CASE WHEN ROW_NUMBER() OVER (ORDER BY (SELECT 1)) % 100 = 0 THEN 1 ELSE 0 END, ROW_NUMBER() OVER (ORDER BY (SELECT 1)) FROM sys.all_objects a, sys.all_objects b;

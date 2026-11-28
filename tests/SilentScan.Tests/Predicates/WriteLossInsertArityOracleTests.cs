@@ -15,8 +15,6 @@ public sealed class WriteLossInsertArityOracleTests : OracleTestFixture
         CREATE TABLE dbo.WithComputed (Seq INT NULL, Doubled AS (Seq * 2), Lon FLOAT NULL);
         """;
 
-    protected override string DatabaseNameSeed => nameof(WriteLossInsertArityOracleTests);
-
     protected override string Ddl => TableDdl;
 
     [Fact]

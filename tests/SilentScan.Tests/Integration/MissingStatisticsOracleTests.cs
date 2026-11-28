@@ -9,8 +9,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Rule", FindingRuleIds.MissingStatisticsRuleId)]
 public sealed class MissingStatisticsAutoCreateDisabledOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(MissingStatisticsAutoCreateDisabledOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.T1 (A INT NOT NULL, B INT NOT NULL, C INT NOT NULL);
         GO
@@ -76,8 +74,6 @@ public sealed class MissingStatisticsAutoCreateDisabledOracleTests : OracleTestF
 [Trait("Rule", FindingRuleIds.MissingStatisticsRuleId)]
 public sealed class MissingStatisticsAutoCreateEnabledOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(MissingStatisticsAutoCreateEnabledOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.T1 (A INT NOT NULL, B INT NOT NULL);
         GO
@@ -104,8 +100,6 @@ public sealed class MissingStatisticsAutoCreateEnabledOracleTests : OracleTestFi
 [Trait("Rule", FindingRuleIds.MissingStatisticsRuleId)]
 public sealed class MissingStatisticsSingleColumnStatisticOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(MissingStatisticsSingleColumnStatisticOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.T1 (A INT NOT NULL, B INT NOT NULL);
         GO

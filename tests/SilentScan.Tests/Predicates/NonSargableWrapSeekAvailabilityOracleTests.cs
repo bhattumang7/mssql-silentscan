@@ -24,8 +24,6 @@ public sealed class NonSargableWrapSeekAvailabilityOracleTests : OracleTestFixtu
         + "CREATE NONCLUSTERED INDEX IX_WrapSmall_V ON dbo.WrapSmall(V);"
         + "\nGO\nCREATE VIEW dbo.WrapView AS SELECT Id, Idx, NonKey, D FROM dbo.Wrap UNION ALL SELECT Id, Idx, NonKey, D FROM dbo.Wrap;";
 
-    protected override string DatabaseNameSeed => nameof(NonSargableWrapSeekAvailabilityOracleTests);
-
     protected override string Ddl => StaticDdl.Replace(";", ";\nGO\n", StringComparison.Ordinal);
 
     protected override async Task SeedAsync()

@@ -17,8 +17,6 @@ public sealed class ScanForcedIndexPresenceOracleTests : OracleTestFixture
         + "CREATE NONCLUSTERED INDEX IX_Conv_KeyedV ON dbo.Conv(KeyedV);"
         + "CREATE NONCLUSTERED INDEX IX_Conv_Id_SecondV ON dbo.Conv(Id, SecondV);";
 
-    protected override string DatabaseNameSeed => nameof(ScanForcedIndexPresenceOracleTests);
-
     protected override string Ddl => StaticDdl.Replace(";", ";\nGO\n", StringComparison.Ordinal);
 
     protected override async Task SeedAsync()

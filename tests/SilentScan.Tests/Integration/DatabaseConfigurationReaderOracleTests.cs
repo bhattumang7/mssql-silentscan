@@ -9,8 +9,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Category", "Oracle")]
 public sealed class DatabaseConfigurationReaderDefaultsOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(DatabaseConfigurationReaderDefaultsOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.T (Id INT NOT NULL PRIMARY KEY);
         GO
@@ -43,8 +41,6 @@ public sealed class DatabaseConfigurationReaderDefaultsOracleTests : OracleTestF
 [Trait("Rule", FindingRuleIds.DatabaseConfigurationAutoCloseOnRuleId)]
 public sealed class DatabaseConfigurationReaderAutoCloseOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(DatabaseConfigurationReaderAutoCloseOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.T (Id INT NOT NULL PRIMARY KEY);
         GO
@@ -81,8 +77,6 @@ public sealed class DatabaseConfigurationReaderAutoCloseOracleTests : OracleTest
 [Trait("Rule", FindingRuleIds.DatabaseConfigurationAutoUpdateStatisticsOffRuleId)]
 public sealed class DatabaseConfigurationReaderStatisticsFlagsOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(DatabaseConfigurationReaderStatisticsFlagsOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.T (Id INT NOT NULL PRIMARY KEY);
         GO
@@ -111,8 +105,6 @@ public sealed class DatabaseConfigurationReaderStatisticsFlagsOracleTests : Orac
 [Trait("Rule", FindingRuleIds.DatabaseConfigurationSpatialPersistedComputedColumnDisabledOnCompatibilityLevelChangeRuleId)]
 public sealed class DatabaseConfigurationReaderSpatialPersistedComputedColumnOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(DatabaseConfigurationReaderSpatialPersistedComputedColumnOracleTests);
-
     protected override string Ddl => """
         SET ANSI_NULLS ON;
         SET ANSI_PADDING ON;

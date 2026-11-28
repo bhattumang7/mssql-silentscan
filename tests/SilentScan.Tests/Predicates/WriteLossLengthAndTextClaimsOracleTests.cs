@@ -5,8 +5,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Category", "Oracle")]
 public sealed class WriteLossLengthAndTextClaimsOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(WriteLossLengthAndTextClaimsOracleTests);
-
     protected override string Ddl => "CREATE TABLE dbo.Anchor (Id INT);";
 
     [Theory]

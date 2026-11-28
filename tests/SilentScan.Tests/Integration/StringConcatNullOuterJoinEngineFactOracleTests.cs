@@ -6,8 +6,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Rule", FindingRuleIds.StringConcatNullRuleId)]
 public sealed class StringConcatNullOuterJoinEngineFactOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(StringConcatNullOuterJoinEngineFactOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.P (Id INT NOT NULL PRIMARY KEY, B VARCHAR(10) NOT NULL);
         CREATE TABLE dbo.Ch (Id INT NOT NULL PRIMARY KEY, C VARCHAR(10) NOT NULL);

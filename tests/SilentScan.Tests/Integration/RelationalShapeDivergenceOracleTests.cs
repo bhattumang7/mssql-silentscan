@@ -10,8 +10,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Category", "Oracle")]
 public sealed class RelationalShapeDivergenceOracleTests : EngineDivergenceOracleTestBase
 {
-    protected override string DatabaseNameSeed => nameof(RelationalShapeDivergenceOracleTests);
-
     private async Task RunBatchesAsync(string script)
     {
         foreach (var batch in script.Split("\nGO", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))

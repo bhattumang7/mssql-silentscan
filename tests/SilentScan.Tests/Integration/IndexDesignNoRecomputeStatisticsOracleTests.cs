@@ -8,8 +8,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Rule", FindingRuleIds.IndexDesignNoRecomputeStatisticsRuleId)]
 public sealed class IndexDesignNoRecomputeStatisticsOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(IndexDesignNoRecomputeStatisticsOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.T1 (A INT NOT NULL, B INT NOT NULL);
         GO

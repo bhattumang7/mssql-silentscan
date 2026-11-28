@@ -7,8 +7,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Rule", FindingRuleIds.WriteLossUnicodeReplacementRuleId)]
 public sealed class WriteLossUnicodeReplacementUtf8CollationOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(WriteLossUnicodeReplacementUtf8CollationOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.Utf8Target (v varchar(30) COLLATE Latin1_General_100_CI_AS_SC_UTF8 NOT NULL);
         CREATE TABLE dbo.NonUtf8Target (v varchar(30) COLLATE Latin1_General_100_CI_AS NOT NULL);

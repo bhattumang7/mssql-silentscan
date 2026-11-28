@@ -6,8 +6,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Category", "Oracle")]
 public sealed class MemoryOptimizedOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(MemoryOptimizedOracleTests);
-
     protected override string Ddl =>
         """
         DECLARE @dataDir NVARCHAR(260) = (

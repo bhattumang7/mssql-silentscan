@@ -7,8 +7,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Rule", FindingRuleIds.QueryAntiPatternMergeMissingHoldlockRuleId)]
 public sealed class MergeMissingHoldlockEngineFactOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(MergeMissingHoldlockEngineFactOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.Inventory (Sku VARCHAR(20) NOT NULL PRIMARY KEY, Quantity INT NOT NULL);
         CREATE TABLE dbo.KeyedTarget (K INT NOT NULL PRIMARY KEY, V INT NOT NULL);

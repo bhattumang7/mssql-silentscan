@@ -14,8 +14,6 @@ public sealed class IndexCoverageScannerCompetingAccessPathOracleTests : OracleT
         + "CREATE NONCLUSTERED INDEX IX_Trips_Funding ON dbo.Trips(Funding);"
         + "CREATE TABLE dbo.Big (Id INT NOT NULL PRIMARY KEY, Fk INT NOT NULL);";
 
-    protected override string DatabaseNameSeed => nameof(IndexCoverageScannerCompetingAccessPathOracleTests);
-
     protected override string Ddl => StaticDdl.Replace(";", ";\nGO\n", StringComparison.Ordinal);
 
     protected override async Task SeedAsync()

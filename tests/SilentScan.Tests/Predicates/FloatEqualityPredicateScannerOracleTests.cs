@@ -10,8 +10,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Rule", FindingRuleIds.FloatEqualityRuleId)]
 public sealed class FloatEqualityPredicateScannerOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(FloatEqualityPredicateScannerOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.SensorReadings (ReadingId INT NOT NULL PRIMARY KEY, Threshold FLOAT NOT NULL);
         GO

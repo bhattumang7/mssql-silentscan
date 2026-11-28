@@ -8,8 +8,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Category", "Oracle")]
 public sealed class LiveCatalogReaderScalarUdfTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(LiveCatalogReaderScalarUdfTests);
-
     protected override string Ddl => """
         CREATE FUNCTION dbo.fn_InlineOff (@x INT)
         RETURNS INT

@@ -6,8 +6,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Rule", FindingRuleIds.TriggerCorrectnessUpdateFunctionWithoutValueComparisonRuleId)]
 public sealed class UpdateFunctionWithoutValueComparisonEngineFactOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(UpdateFunctionWithoutValueComparisonEngineFactOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.T2 (Id INT NOT NULL, Val INT NOT NULL);
         INSERT INTO dbo.T2 (Id, Val) VALUES (1, 100);

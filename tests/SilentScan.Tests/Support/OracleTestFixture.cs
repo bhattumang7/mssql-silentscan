@@ -9,9 +9,7 @@ public abstract class OracleTestFixture : IAsyncLifetime
 {
     protected virtual SqlServerOptions Options => SqlServerOptions.LocalDocker;
 
-    protected abstract string DatabaseNameSeed { get; }
-
-    protected string DatabaseName => _databaseName ??= $"{DatabaseNameSeed}_{Guid.NewGuid():N}";
+    protected string DatabaseName => _databaseName ?? throw new InvalidOperationException("The database is rented in InitializeAsync and returned in DisposeAsync.");
 
     private string? _databaseName;
 
@@ -23,10 +21,10 @@ public abstract class OracleTestFixture : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
-        var provisioner = new DatabaseProvisioner(Options);
-        await provisioner.CreateFreshAsync(DatabaseName);
+        _databaseName = await Databases.RentAsync(Options, null, null);
         try
         {
+            await ExecuteAsync("ALTER DATABASE SCOPED CONFIGURATION CLEAR PROCEDURE_CACHE;");
             await PrepareAsync();
             await new ScriptDeployer(Options).DeployAsync(Ddl, DatabaseName);
             await SeedAsync();
@@ -34,7 +32,7 @@ public abstract class OracleTestFixture : IAsyncLifetime
         catch
         {
             SqlConnection.ClearAllPools();
-            await provisioner.DropIfExistsAsync(DatabaseName);
+            await Databases.ReturnAsync(DatabaseName);
             throw;
         }
     }
@@ -42,8 +40,10 @@ public abstract class OracleTestFixture : IAsyncLifetime
     public virtual async Task DisposeAsync()
     {
         SqlConnection.ClearAllPools();
-        await new DatabaseProvisioner(Options).DropIfExistsAsync(DatabaseName);
+        await Databases.ReturnAsync(DatabaseName);
     }
+
+    protected virtual BlankDatabasePool Databases => BlankDatabasePool.Shared;
 
     protected async Task<int> CountBufferedPagesAsync()
     {

@@ -12,8 +12,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Rule", FindingRuleIds.ProcCallArgumentMismatchRuleId)]
 public sealed class ProcCallArgumentMismatchApproximateNumericOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(ProcCallArgumentMismatchApproximateNumericOracleTests);
-
     private const string RoundTripApproximateInputProcedureText = """
         CREATE PROCEDURE dbo.RoundTripApproximateInput @Value REAL, @Echo FLOAT OUTPUT AS
         BEGIN

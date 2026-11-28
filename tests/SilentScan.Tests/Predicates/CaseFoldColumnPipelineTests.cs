@@ -9,8 +9,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Category", "Oracle")]
 public sealed class CaseFoldColumnPipelineTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(CaseFoldColumnPipelineTests);
-
     private const string CiSql = """
         CREATE TABLE dbo.CiUsers (Code VARCHAR(20) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL, INDEX IX_CiUsers_Code (Code));
         """;

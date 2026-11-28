@@ -6,8 +6,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Category", "Oracle")]
 public sealed class LiveDefaultSchemaReaderTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(LiveDefaultSchemaReaderTests);
-
     protected override string Ddl => """
         CREATE SCHEMA sa;
         GO

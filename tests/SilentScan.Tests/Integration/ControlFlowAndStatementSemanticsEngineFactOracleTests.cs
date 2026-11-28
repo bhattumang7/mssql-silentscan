@@ -5,8 +5,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Category", "Oracle")]
 public sealed class ControlFlowAndStatementSemanticsEngineFactOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(ControlFlowAndStatementSemanticsEngineFactOracleTests);
-
     [Theory]
     [InlineData("c = 'a' AND c = 'a '", "Latin1_General_CS_AS", 1)]
     [InlineData("c = 'a' AND c = 'a '", "Latin1_General_100_BIN2", 1)]

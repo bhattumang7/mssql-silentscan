@@ -6,8 +6,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Rule", FindingRuleIds.TriggerCorrectnessMultiRowUnsafeKeyedDmlRuleId)]
 public sealed class MultiRowUnsafeKeyedDmlEngineFactOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(MultiRowUnsafeKeyedDmlEngineFactOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.Products (ProductId INT NOT NULL PRIMARY KEY, Touched BIT NOT NULL DEFAULT 0);
         INSERT INTO dbo.Products (ProductId, Touched) VALUES (1, 0), (2, 0), (3, 0);

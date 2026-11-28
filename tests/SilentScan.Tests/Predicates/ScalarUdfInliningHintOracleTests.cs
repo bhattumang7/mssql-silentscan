@@ -9,8 +9,6 @@ public sealed class ScalarUdfInliningHintOracleTests : OracleTestFixture
 {
     private const int RowCount = 50;
 
-    protected override string DatabaseNameSeed => nameof(ScalarUdfInliningHintOracleTests);
-
     protected override string Ddl => $"""
         CREATE TABLE dbo.Source (Id INT NOT NULL PRIMARY KEY);
         GO

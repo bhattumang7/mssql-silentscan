@@ -12,8 +12,6 @@ public sealed class WrappedPredicateAndSilentNarrowingEngineFactOracleTests : Or
 
     protected override SqlServerOptions Options => SqlServerOptions.LocalDockerLatest;
 
-    protected override string DatabaseNameSeed => nameof(WrappedPredicateAndSilentNarrowingEngineFactOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.N (Id INT IDENTITY PRIMARY KEY, C VARCHAR(20) NULL, K INT NOT NULL, Pad CHAR(100) NOT NULL DEFAULT '');
         CREATE INDEX IC ON dbo.N (C);

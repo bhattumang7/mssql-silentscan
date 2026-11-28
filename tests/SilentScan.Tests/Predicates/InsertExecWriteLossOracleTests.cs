@@ -12,8 +12,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Rule", FindingRuleIds.WriteLossNumericScaleNarrowingRuleId)]
 public sealed class InsertExecWriteLossOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(InsertExecWriteLossOracleTests);
-
     protected override string Ddl => string.Empty;
 
     [Theory]

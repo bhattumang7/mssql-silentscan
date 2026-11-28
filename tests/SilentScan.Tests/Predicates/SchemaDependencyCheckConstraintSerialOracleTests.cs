@@ -7,8 +7,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Rule", FindingRuleIds.ScalarUdfSchemaDependencyRuleId)]
 public sealed class SchemaDependencyCheckConstraintSerialOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(SchemaDependencyCheckConstraintSerialOracleTests);
-
     protected override string Ddl => """
         CREATE FUNCTION dbo.fnIsValid (@x INT) RETURNS BIT AS
         BEGIN

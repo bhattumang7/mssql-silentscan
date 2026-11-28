@@ -11,8 +11,6 @@ public sealed class DuplicateKeyAndCaseInputEngineFactOracleTests : OracleTestFi
 {
     private const int DuplicateKeyInUniqueIndex = 2601;
 
-    protected override string DatabaseNameSeed => "SilentScanDuplicateKeyFacts";
-
     protected override string Ddl => """
         CREATE TABLE dbo.Codes (Id INT NOT NULL, Code INT NOT NULL);
         CREATE UNIQUE INDEX UX_Ignoring ON dbo.Codes (Code) WITH (IGNORE_DUP_KEY = ON);

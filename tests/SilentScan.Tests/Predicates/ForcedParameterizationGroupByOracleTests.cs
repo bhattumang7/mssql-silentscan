@@ -7,8 +7,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Rule", FindingRuleIds.ForcedParameterizationGroupByExpressionLiteralRuleId)]
 public sealed class ForcedParameterizationGroupByOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(ForcedParameterizationGroupByOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.GroupByProbeTable (Id INT NOT NULL, Val INT NOT NULL);
         """;

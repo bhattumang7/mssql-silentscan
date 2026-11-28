@@ -13,8 +13,6 @@ public sealed class SetOptionWriteTargetEngineFactOracleTests : OracleTestFixtur
 {
     private const int WrongSetOptionsForTheStatement = 1934;
 
-    protected override string DatabaseNameSeed => "SilentScanSetOptionWrites";
-
     protected override string Ddl => """
         CREATE TABLE dbo.Filtered (Id INT NOT NULL, A INT NOT NULL);
         CREATE TABLE dbo.Other (Id INT NOT NULL);

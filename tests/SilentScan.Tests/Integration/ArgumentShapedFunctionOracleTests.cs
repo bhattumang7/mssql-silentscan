@@ -11,8 +11,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Category", "Oracle")]
 public sealed class ArgumentShapedFunctionOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(ArgumentShapedFunctionOracleTests);
-
     protected override SqlServerOptions Options => SqlServerOptions.LocalDockerLatest;
 
     protected override string Ddl => "SELECT 1 AS Placeholder INTO dbo.Placeholder;";

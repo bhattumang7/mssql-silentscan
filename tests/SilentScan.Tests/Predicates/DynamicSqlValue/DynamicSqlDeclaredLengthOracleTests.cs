@@ -6,8 +6,6 @@ namespace SilentScan.Tests.Predicates.DynamicSqlValue;
 [Trait("Category", "Oracle")]
 public sealed class DynamicSqlDeclaredLengthOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(DynamicSqlDeclaredLengthOracleTests);
-
     protected override string Ddl => string.Empty;
 
     [Theory]

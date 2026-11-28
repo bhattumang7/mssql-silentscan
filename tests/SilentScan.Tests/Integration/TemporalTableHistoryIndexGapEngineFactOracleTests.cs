@@ -8,8 +8,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Rule", FindingRuleIds.TemporalTableHistoryIndexGapRuleId)]
 public sealed partial class TemporalTableHistoryIndexGapEngineFactOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(TemporalTableHistoryIndexGapEngineFactOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.Widget
         (

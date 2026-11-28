@@ -6,8 +6,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Category", "Oracle")]
 public sealed class LiveScanRunnerQuotedIdentifierTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(LiveScanRunnerQuotedIdentifierTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.Orders (OrderId INT NOT NULL PRIMARY KEY);
         """;

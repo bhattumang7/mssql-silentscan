@@ -7,8 +7,6 @@ namespace SilentScan.Tests.Catalog;
 [Trait("Category", "Oracle")]
 public sealed class ScalarUdfInlineabilityBlockerOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(ScalarUdfInlineabilityBlockerOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.Anchor (Id INT NOT NULL);
         GO

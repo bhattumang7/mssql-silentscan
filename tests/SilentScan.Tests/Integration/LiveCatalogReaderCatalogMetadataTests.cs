@@ -9,8 +9,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Category", "Oracle")]
 public sealed class LiveCatalogReaderCatalogMetadataTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(LiveCatalogReaderCatalogMetadataTests);
-
     protected override string Ddl => """
         ALTER DATABASE CURRENT SET AUTO_CREATE_STATISTICS OFF;
         GO

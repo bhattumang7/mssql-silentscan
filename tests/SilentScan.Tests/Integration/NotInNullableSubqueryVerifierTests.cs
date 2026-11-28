@@ -9,8 +9,6 @@ namespace SilentScan.Tests.Integration;
 [Trait("Rule", FindingRuleIds.NotInNullableSubqueryRuleId)]
 public sealed class NotInNullableSubqueryVerifierTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(NotInNullableSubqueryVerifierTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.Parent (Id INT NOT NULL);
         GO

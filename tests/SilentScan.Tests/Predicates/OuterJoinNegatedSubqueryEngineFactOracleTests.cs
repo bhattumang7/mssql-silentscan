@@ -8,8 +8,6 @@ public sealed class OuterJoinNegatedSubqueryEngineFactOracleTests : OracleTestFi
 {
     private const string From = "SELECT COUNT(*) FROM dbo.L AS l LEFT JOIN dbo.R AS r ON r.K = l.K WHERE ";
 
-    protected override string DatabaseNameSeed => "SilentScanOuterJoinSubquery";
-
     protected override string Ddl => """
         CREATE TABLE dbo.L (K INT NOT NULL);
         CREATE TABLE dbo.R (K INT NOT NULL, V INT NOT NULL);

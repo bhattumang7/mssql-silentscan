@@ -7,8 +7,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Rule", FindingRuleIds.PartialCompositeForeignKeyJoinRuleId)]
 public sealed class PartialCompositeForeignKeyJoinOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(PartialCompositeForeignKeyJoinOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.Orders (OrderId INT NOT NULL, RevisionId INT NOT NULL, Total DECIMAL(10,2) NOT NULL, CONSTRAINT PK_Orders PRIMARY KEY (OrderId, RevisionId));
         CREATE TABLE dbo.OrderLines (LineId INT IDENTITY PRIMARY KEY, OrderId INT NOT NULL, RevisionId INT NOT NULL, Sku NVARCHAR(50) NOT NULL,

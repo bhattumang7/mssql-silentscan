@@ -8,8 +8,6 @@ public sealed class FilteredIndexConjunctionOracleTests : OracleTestFixture
 {
     private const int NoPlanBecauseOfHints = 8622;
 
-    protected override string DatabaseNameSeed => nameof(FilteredIndexConjunctionOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.Orders (Id INT NOT NULL PRIMARY KEY, Status INT NOT NULL, CustomerId INT NOT NULL);
         GO

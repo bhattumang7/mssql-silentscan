@@ -10,8 +10,6 @@ public sealed class TableVariableModificationOracleTests : OracleTestFixture
 {
     private static readonly string[] NonScanningOperators = ["Table Insert", "Constant Scan", "Compute Scalar", "Parameter Table Scan"];
 
-    protected override string DatabaseNameSeed => nameof(TableVariableModificationOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.BigTable (Id INT NOT NULL, Grp INT NOT NULL, Val VARCHAR(100) NOT NULL);
         GO

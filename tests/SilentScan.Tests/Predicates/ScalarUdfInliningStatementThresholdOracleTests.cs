@@ -11,8 +11,6 @@ public sealed class ScalarUdfInliningStatementThresholdOracleTests : OracleTestF
 
     private const string NotInlinedMarker = "<UserDefinedFunction FunctionName=";
 
-    protected override string DatabaseNameSeed => nameof(ScalarUdfInliningStatementThresholdOracleTests);
-
     protected override string Ddl => """
         ALTER DATABASE CURRENT SET COMPATIBILITY_LEVEL = 160;
         GO

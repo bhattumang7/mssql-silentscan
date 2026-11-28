@@ -12,8 +12,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Rule", FindingRuleIds.SpExecuteSqlParameterMismatchRuleId)]
 public sealed class SpExecuteSqlParameterMismatchOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(SpExecuteSqlParameterMismatchOracleTests);
-
     protected override string Ddl => string.Empty;
 
     [Fact]

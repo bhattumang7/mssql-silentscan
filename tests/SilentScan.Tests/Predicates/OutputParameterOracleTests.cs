@@ -9,8 +9,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Rule", FindingRuleIds.OutputParameterRuleId)]
 public sealed class OutputParameterOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(OutputParameterOracleTests);
-
     protected override string Ddl => """
         CREATE PROCEDURE dbo.p_never_assigns @x INT OUTPUT AS
         BEGIN

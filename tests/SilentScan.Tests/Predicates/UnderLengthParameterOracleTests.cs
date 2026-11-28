@@ -7,8 +7,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Rule", FindingRuleIds.UnderLengthParameterRuleId)]
 public sealed class UnderLengthParameterOracleTests : OracleTestFixture
 {
-    protected override string DatabaseNameSeed => nameof(UnderLengthParameterOracleTests);
-
     protected override string Ddl => """
         CREATE TABLE dbo.Customers (Code VARCHAR(20) NOT NULL);
         """;
