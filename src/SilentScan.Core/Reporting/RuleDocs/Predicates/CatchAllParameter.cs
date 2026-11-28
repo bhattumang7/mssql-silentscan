@@ -32,11 +32,11 @@ internal static class CatchAllParameter
             the idiom forfeits; a column that leads no index scans either way, with or without
             OPTION (RECOMPILE), so there is nothing to lose.
 
-            This finding is suppressed when the statement carries OPTION (RECOMPILE) or the
-            enclosing procedure is created WITH RECOMPILE, because both force the optimizer to
-            compile a fresh plan against the real, current value of @p on every single execution -
-            at which point it can correctly choose "seek" when a value is supplied and "scan" when
-            it isn't, instead of committing to one compromise plan up front.
+            This finding is suppressed when the statement carries OPTION (RECOMPILE), because that
+            compiles a fresh plan with the current value of @p embedded on every execution, at which
+            point the optimizer can choose a seek when a value is supplied and a scan when it is
+            not. A procedure created WITH RECOMPILE is still reported: it compiles against the
+            passed value but cannot embed it, so the plan keeps the shape that covers both branches.
 
             It is also suppressed in a database at compatibility level 170 or higher:
             oracle-confirmed on SQL Server 2025, optional parameter optimization there compiles a
@@ -47,7 +47,7 @@ internal static class CatchAllParameter
             OFF, in which case a database at level 170 is reported like one at level 160.
             """,
         HowToFixIt: """
-            Add OPTION (RECOMPILE) to the statement, or WITH RECOMPILE to the procedure, so the
+            Add OPTION (RECOMPILE) to the statement, so the
             optimizer builds a plan against the actual runtime value of @p on every call instead of
             one plan that has to stay valid for every possible NULL/non-NULL state at once. This
             trades a small per-execution compilation cost for a plan shaped correctly to each call -

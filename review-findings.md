@@ -17,8 +17,6 @@ Severity: H = likely wrong finding / false positive / crash; M = missed case, fr
 - [x] Cli / Analyzer. Bench not reviewed (internal tooling).
 
 ## Fix-first list (H, ordered by blast radius)
-1. F45 — proc-level WITH RECOMPILE treated as OPTION (RECOMPILE) in 3 rules; published claim + fix advice false.
-2. F42 — filtered-index-parameter-mismatch: "OPTION (RECOMPILE) doesn't help" is false.
 3. F11 — SET-option flow drops branch SETs → FPs in StringConcatNull and `= NULL` rules.
 4. F20 — variables carry no collation → false Unicode-loss on every `DECLARE @v varchar = N'…'`.
 5. F25 — unqualified column falls through to outer scope (repro pending) — feeds many rules.
@@ -171,16 +169,6 @@ Determinism checker oracle-checked (PARSENAME, COMPRESS, DATENAME, ISDATE, SQL_V
 Engine claims still to verify (deferred to the rule-claim pass): `ScalarUdfInlineabilityScanner` blocker list (ORDER BY without TOP, multiple RETURN, CTE, STRING_AGG, sys.* access, @@ list).
 
 ### Predicates
-
-**F42 [H, oracle-confirmed — rule claim false] `filtered-index-parameter-mismatch` says OPTION (RECOMPILE) doesn't help; it does**
-Rationale in `Reporting/RuleCatalog.cs:81` ("Not suppressed by OPTION (RECOMPILE) - a compile-time limitation"); code `TypedPredicateExtractor.TryAddFilteredIndexParameterMismatchFinding` ignores `HasActiveRecompileGuard`. Oracle (SQL 2025): filtered index `WHERE st = 'A'`; `DECLARE @s char(1)='A'; SELECT … WITH (INDEX(fx)) WHERE st = @s OPTION (RECOMPILE)` compiles and runs (and the unhinted plan picks `[fx]`); the same query without RECOMPILE → Msg 8622. Parameter embedding under statement-level `OPTION (RECOMPILE)` turns the variable into a literal. Fix: suppress when `_statementHasOptionRecompile` (not proc-level WITH RECOMPILE, which does not embed), fix the rationale, and add the RECOMPILE sibling to the oracle test. Also fires for any operator (`>`, `LIKE`), not only `=` — check that's intended.
-
-**F45 [H, oracle-confirmed — published claim + fix advice false] Procedure-level `WITH RECOMPILE` treated as equivalent to `OPTION (RECOMPILE)` in three rules**
-Rules: local-variable-predicate (`RuleCatalog.cs:80`), catch-all predicate, parameter-reassignment. Each says WITH RECOMPILE "lets the optimizer see the real value", suppresses on it (`TypedPredicateExtractor.cs:929` `HasActiveRecompileGuard`, `CatchAllPredicateScanner.cs:53`, `ParameterReassignmentPredicateScanner.cs:85`) and recommends it as a fix. Oracle (SQL 2025, skewed 20k-row table, actual value matches 1 row):
-- local variable in `WITH RECOMPILE` proc → Index Seek EstimateRows **1818.18** (density); with `OPTION (RECOMPILE)` → **1**.
-- catch-all `(@p IS NULL OR k = @p)` in `WITH RECOMPILE` proc → **Index Scan** (compiled value sniffed, still no seek).
-- parameter reassigned before use in `WITH RECOMPILE` proc → ParameterCompiledValue `(1)`, EstimateRows **19990**.
-WITH RECOMPILE compiles the whole procedure up front with the *passed* parameter values and no parameter embedding. Impact: false negatives plus wrong published fix advice. Fix: guard on statement-level OPTION (RECOMPILE) only; rewrite the three rationales/fix texts; add WITH RECOMPILE sibling cases to their oracle tests.
 
 **F46 [H, oracle-confirmed] NOT IN nullable-subquery rule ignores ANSI_NULLS OFF**
 `Predicates/NotInNullableSubqueryScanner.cs` never consults the module's `uses_ansi_nulls` (`DatabaseCatalog.TryGetModuleUsesAnsiNulls` exists) or an in-script `SET ANSI_NULLS OFF`. Oracle: `SET ANSI_NULLS OFF; … WHERE x NOT IN (SELECT y … containing NULL)` returns 1 row; with ON returns 0. Modules created under ANSI_NULLS OFF are common in legacy databases, so in scan-db this is a real FP source. Fix: suppress when the enclosing module (or flow state) has ANSI_NULLS OFF. Also exposed to F25 (unqualified inner column binds to an outer column when the subquery's FROM is unresolved).

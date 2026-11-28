@@ -28,7 +28,6 @@ public static class CatchAllPredicateScanner
                 .ThenBy(f => f.Column),
         ];
 
-
     internal sealed class Rule(string sourcePath, DatabaseCatalog catalog) : IModuleRule
     {
         public List<CatchAllPredicateFinding> Findings { get; } = [];
@@ -36,8 +35,6 @@ public static class CatchAllPredicateScanner
         private readonly HashSet<string> _formalParameterNames = new(StringComparer.OrdinalIgnoreCase);
 
         private readonly Stack<bool> _statementRecompileStack = new();
-
-        private bool _procedureHasWithRecompile;
 
         private bool _statementHasOptionRecompile;
 
@@ -47,25 +44,17 @@ public static class CatchAllPredicateScanner
 
         private bool _queryTakesPlanPerBranch;
 
-        private bool HasActiveRecompileGuard => _procedureHasWithRecompile || _statementHasOptionRecompile;
-
         private HashSet<string> _previousFormalParameterNames = new(StringComparer.OrdinalIgnoreCase);
-
-        private bool _previousProcedureHasWithRecompile;
 
         public void OnEnterProcedureOrFunctionBody(ProcedureStatementBodyBase node, ModuleWalker walker)
         {
             _previousFormalParameterNames = new HashSet<string>(_formalParameterNames, StringComparer.OrdinalIgnoreCase);
-            _previousProcedureHasWithRecompile = _procedureHasWithRecompile;
 
             _formalParameterNames.Clear();
             foreach (var parameter in node.Parameters)
             {
                 _formalParameterNames.Add(parameter.VariableName.Value);
             }
-
-            _procedureHasWithRecompile = node is ProcedureStatementBody { Options: { } options }
-                && options.Any(o => o.OptionKind == ProcedureOptionKind.Recompile);
         }
 
         public void OnLeaveProcedureOrFunctionBody(ProcedureStatementBodyBase node, ModuleWalker walker)
@@ -76,13 +65,11 @@ public static class CatchAllPredicateScanner
                 _formalParameterNames.Add(name);
             }
 
-            _procedureHasWithRecompile = _previousProcedureHasWithRecompile;
         }
 
         public void OnEnterTriggerBody(TriggerStatementBody node, ModuleWalker walker)
         {
             _formalParameterNames.Clear();
-            _procedureHasWithRecompile = false;
         }
 
         public void OnEnterSelectStatementScope(SelectStatement node, ModuleWalker walker)
@@ -102,7 +89,7 @@ public static class CatchAllPredicateScanner
 
         public void OnEnterQuerySpecificationScope(QuerySpecification node, ScopeChain scopeChain, ModuleWalker walker)
         {
-            if (!HasActiveRecompileGuard)
+            if (!_statementHasOptionRecompile)
             {
                 _queryTakesPlanPerBranch = !_queriesWithoutAPlanPerBranch.Contains(node);
                 ModuleWalker.InspectAllPredicateLocations(node, scopeChain, (condition, chain) => InspectSearchCondition(condition, chain, walker));
@@ -118,7 +105,7 @@ public static class CatchAllPredicateScanner
         public void OnEnterUpdateStatementScope(UpdateStatement node, ScopeChain scopeChain, ModuleWalker walker)
         {
             _statementRecompileStack.Push(BeginStatementOptimizerHints(node.OptimizerHints));
-            if (!HasActiveRecompileGuard)
+            if (!_statementHasOptionRecompile)
             {
                 _queryTakesPlanPerBranch = true;
                 ModuleWalker.InspectAllPredicateLocations(node, scopeChain, (condition, chain) => InspectSearchCondition(condition, chain, walker));
@@ -131,7 +118,7 @@ public static class CatchAllPredicateScanner
         public void OnEnterDeleteStatementScope(DeleteStatement node, ScopeChain scopeChain, ModuleWalker walker)
         {
             _statementRecompileStack.Push(BeginStatementOptimizerHints(node.OptimizerHints));
-            if (!HasActiveRecompileGuard)
+            if (!_statementHasOptionRecompile)
             {
                 _queryTakesPlanPerBranch = true;
                 ModuleWalker.InspectAllPredicateLocations(node, scopeChain, (condition, chain) => InspectSearchCondition(condition, chain, walker));

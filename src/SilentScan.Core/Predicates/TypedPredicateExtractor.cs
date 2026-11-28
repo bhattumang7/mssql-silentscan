@@ -112,9 +112,7 @@ public static class TypedPredicateExtractor
 
         public List<ExpressionDerivedFinding> ExpressionDerivedFindings { get; } = [];
 
-
         public List<WriteLossFinding> WriteLossFindings { get; } = [];
-
 
         private readonly List<(UnderLengthParameterFinding Finding, VariableSourceCollector? Sources, SqlType DeclaredType)> _underLengthCandidates = [];
 
@@ -167,8 +165,6 @@ public static class TypedPredicateExtractor
             }
         }
 
-        private bool _procedureHasWithRecompile;
-
         private SqlType? _scalarReturnType;
 
         private bool _statementHasOptionRecompile;
@@ -176,8 +172,6 @@ public static class TypedPredicateExtractor
         private readonly Stack<(bool Recompile, HashSet<string> OptimizeFor)> _statementRecompileStack = new();
 
         private HashSet<string> _statementOptimizeForVariables = new(StringComparer.OrdinalIgnoreCase);
-
-        private bool HasActiveRecompileGuard => _procedureHasWithRecompile || _statementHasOptionRecompile;
 
         private IReadOnlyList<CatalogColumn?>? _pendingInsertTargetColumns;
 
@@ -190,8 +184,6 @@ public static class TypedPredicateExtractor
         private readonly Dictionary<QuerySpecification, List<InsertSourceColumn>?> _collectedInsertBranches = new(ReferenceEqualityComparer.Instance);
 
         private readonly record struct InsertSourceColumn(SqlType? Type, TSqlFragment Source, ScalarExpression? Expression, ScopeChain Scope, ModuleWalker Walker);
-
-        private bool _previousProcedureHasWithRecompile;
 
         private TSqlStatement? _currentWriteStatement;
 
@@ -220,14 +212,10 @@ public static class TypedPredicateExtractor
                 ? SqlTypeReferenceResolver.Resolve(scalarReturn.DataType, columnCollation: null, catalog.TypeAliases)
                 : null;
 
-            _previousProcedureHasWithRecompile = _procedureHasWithRecompile;
-            _procedureHasWithRecompile = node is ProcedureStatementBody { Options: { } options }
-                && options.Any(o => o.OptionKind == ProcedureOptionKind.Recompile);
         }
 
         public void OnLeaveProcedureOrFunctionBody(ProcedureStatementBodyBase node, ModuleWalker walker)
         {
-            _procedureHasWithRecompile = _previousProcedureHasWithRecompile;
             _scalarReturnType = null;
         }
 
@@ -1256,7 +1244,7 @@ public static class TypedPredicateExtractor
 
         private void TryAddLocalVariablePredicateFinding(PredicateOperand.Column column, PredicateOperand other, string operatorText, TSqlFragment node)
         {
-            if (HasActiveRecompileGuard
+            if (_statementHasOptionRecompile
                 || column.TableQualifiedName.StartsWith('@')
                 || other is not PredicateOperand.Value { VariableName: { } variableName, IsFormalParameter: false }
                 || _statementOptimizeForVariables.Contains(variableName)
@@ -1314,7 +1302,7 @@ public static class TypedPredicateExtractor
 
         private void TryAddFilteredIndexParameterMismatchFinding(PredicateOperand.Column column, PredicateOperand other, string operatorText, TSqlFragment node)
         {
-            if (HasActiveRecompileGuard
+            if (_statementHasOptionRecompile
                 || other is not PredicateOperand.Value { VariableName: { } variableName, IsFormalParameter: var isFormalParameter }
                 || !LiteralEqualityFilteredIndexesByColumn.TryGetValue((column.TableQualifiedName, column.ColumnName), out var candidates))
             {

@@ -30,14 +30,15 @@ internal static class FilteredIndexParameterMismatch
             whatever other access path is available (a different, non-filtered index, or a scan)
             for every call.
 
-            This finding is suppressed when the statement carries OPTION (RECOMPILE) or the
-            enclosing procedure is created WITH RECOMPILE: oracle-confirmed on SQL Server 2025, a
+            This finding is suppressed when the statement carries OPTION (RECOMPILE): oracle-confirmed on SQL Server 2025, a
             statement that compiles against the real runtime value of the variable or parameter
             matches the filtered index and uses it, while the same statement without RECOMPILE
-            scans the clustered index instead.
+            scans the clustered index instead. A procedure created WITH
+            RECOMPILE is still reported, because it compiles against the passed value without
+            embedding it as a literal.
             """,
         HowToFixIt: """
-            Add OPTION (RECOMPILE) to the statement, or WITH RECOMPILE to the procedure, so the
+            Add OPTION (RECOMPILE) to the statement, so the
             statement compiles against the real value and can match the filtered index, or write
             the filter literal into the query (dynamic SQL, or one statement per filter value).
             """,
@@ -61,7 +62,7 @@ internal static class FilteredIndexParameterMismatch
                     FROM dbo.Orders
                     WHERE CustomerId = 42 AND Status = @status;
                     """,
-                NoncompliantExplanation: "IX_Orders_Open's own filter (Status = 'Open') can only be matched against a query that restates it with the literal 'Open' - comparing Status against @status can never satisfy that match at compile time, so this query can never use the index, even on a call where @status happens to be 'Open'. Adding OPTION (RECOMPILE) would not change this outcome.",
+                NoncompliantExplanation: "IX_Orders_Open's own filter (Status = 'Open') can only be matched against a query that restates it with the literal 'Open' - comparing Status against @status can never satisfy that match at compile time, so this query can never use the index, even on a call where @status happens to be 'Open'.",
                 CompliantSql: """
                     CREATE TABLE dbo.Orders
                     (

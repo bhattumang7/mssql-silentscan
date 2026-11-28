@@ -2177,7 +2177,7 @@ public sealed class TypedPredicateExtractorTests
     }
 
     [Fact]
-    public void Extract_ColumnComparedToDeclaredLocalVariable_ProcedureWithRecompile_NeverFires()
+    public void Extract_ColumnComparedToDeclaredLocalVariable_ProcedureWithRecompile_StillFires()
     {
         var result = ExtractAll(
             "CREATE TABLE dbo.Customers (Code VARCHAR(20) NOT NULL);",
@@ -2189,7 +2189,7 @@ public sealed class TypedPredicateExtractorTests
             END
             """);
 
-        Assert.Empty(result.LocalVariablePredicateFindings);
+        Assert.Single(result.LocalVariablePredicateFindings);
     }
 
     [Fact]
@@ -2314,7 +2314,6 @@ public sealed class TypedPredicateExtractorTests
     [Theory]
     [InlineData("DECLARE @p VARCHAR(20) = 'Active'; SELECT 1 FROM dbo.Customers WHERE Status = @p OPTION (RECOMPILE);")]
     [InlineData("CREATE PROCEDURE dbo.usp_Find @p VARCHAR(20) AS BEGIN SELECT 1 FROM dbo.Customers WHERE Status = @p OPTION (RECOMPILE); END")]
-    [InlineData("CREATE PROCEDURE dbo.usp_Find @p VARCHAR(20) WITH RECOMPILE AS BEGIN SELECT 1 FROM dbo.Customers WHERE Status = @p; END")]
     public void Extract_FilteredIndexMismatchUnderRecompile_NeverFires(string sql)
     {
         var result = ExtractWithFilteredIndex(

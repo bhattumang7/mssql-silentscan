@@ -32,14 +32,13 @@ internal static class LocalVariablePredicate
             the generic estimate that's too small once the seek returns far more rows than
             expected, spilling to tempdb.
 
-            Suppressed when the statement carries OPTION (RECOMPILE) or the procedure is WITH
-            RECOMPILE - not because recompiling makes the variable's value visible at parse time in
-            the general case, but because RECOMPILE causes the optimizer to defer estimation until
-            the value the variable actually holds at execution can be used, giving the same
-            value-specific estimate a sniffed parameter would get.
+            Suppressed when the statement carries OPTION (RECOMPILE), which defers compilation of
+            that statement until the value the variable holds can be used. A procedure created
+            WITH RECOMPILE is still reported, because it compiles before any local variable has
+            been assigned.
             """,
         HowToFixIt: """
-            Add OPTION (RECOMPILE) to the statement, or WITH RECOMPILE to the procedure, so the
+            Add OPTION (RECOMPILE) to the statement, so the
             cardinality estimate for the local-variable predicate is built from the variable's real
             runtime value instead of a value-independent estimate. Where the
             variable's value is really just standing in for a caller-supplied value, converting it

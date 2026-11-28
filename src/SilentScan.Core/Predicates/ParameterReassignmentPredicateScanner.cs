@@ -37,36 +37,24 @@ public static class ParameterReassignmentPredicateScanner
     {
         public List<ParameterReassignmentPredicateFinding> Findings { get; } = [];
 
-        private bool _procedureHasWithRecompile;
-
         private HashSet<string> _formalParameterNames = new(StringComparer.OrdinalIgnoreCase);
 
         private ModuleWalker? _walker;
 
         public void OnEnterProcedureOrFunctionBody(ProcedureStatementBodyBase node, ModuleWalker walker)
         {
-            var hasWithRecompile = node switch
-            {
-                CreateProcedureStatement p => p.Options.Any(o => o.OptionKind == ProcedureOptionKind.Recompile),
-                AlterProcedureStatement p => p.Options.Any(o => o.OptionKind == ProcedureOptionKind.Recompile),
-                CreateOrAlterProcedureStatement p => p.Options.Any(o => o.OptionKind == ProcedureOptionKind.Recompile),
-                _ => false,
-            };
-
             _walker = walker;
-            AnalyzeProcedure(node.Parameters, node.StatementList, hasWithRecompile);
+            AnalyzeProcedure(node.Parameters, node.StatementList);
             _walker = null;
         }
 
-        private void AnalyzeProcedure(IList<ProcedureParameter> parameters, StatementList? statementList, bool hasWithRecompile)
+        private void AnalyzeProcedure(IList<ProcedureParameter> parameters, StatementList? statementList)
         {
             _formalParameterNames = new HashSet<string>(parameters.Select(p => p.VariableName.Value), StringComparer.OrdinalIgnoreCase);
             if (_formalParameterNames.Count == 0 || statementList is null)
             {
                 return;
             }
-
-            _procedureHasWithRecompile = hasWithRecompile;
 
             var statements = statementList.Statements is [BeginEndBlockStatement singleBlock]
                 ? singleBlock.StatementList.Statements
@@ -82,10 +70,7 @@ public static class ParameterReassignmentPredicateScanner
 
         public FlowState PerStatement(TSqlStatement statement, FlowState state)
         {
-            if (!_procedureHasWithRecompile)
-            {
-                InspectStatementForFindings(statement, state);
-            }
+            InspectStatementForFindings(statement, state);
 
             foreach (var (name, site, isUnconditional) in VariableWriteSites.InStatement(statement))
             {
