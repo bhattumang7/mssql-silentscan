@@ -19,7 +19,7 @@ public static class TypedPredicateExtractor
         var ledger = new SkipLedger();
         var settings = new StatementSettings(
             SetOptionByStatementResolver.Resolve(parseResult.Fragment, SetOptions.NumericRoundAbort, setting: true),
-            SetOptionByStatementResolver.Resolve(parseResult.Fragment, SetOptions.AnsiWarnings, setting: false));
+            SetOptionByStatementResolver.ResolveCertain(parseResult.Fragment, SetOptions.AnsiWarnings, setting: false));
         var rule = new Rule(parseResult.SourcePath, catalog, resolvedViews, externalVariables, ledger, callerScopeByCalleeScope, settings);
         var walker = new ModuleWalker(
             parseResult.SourcePath, catalog, resolvedViews, rules: [rule],

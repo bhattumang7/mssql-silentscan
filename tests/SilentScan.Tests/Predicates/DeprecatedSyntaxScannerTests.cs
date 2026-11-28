@@ -84,11 +84,11 @@ public sealed class DeprecatedSyntaxScannerTests
     }
 
     [Fact]
-    public void EqualsNull_SetAnsiNullsOffInsideConditionalBlock_DoesNotPropagatePastBlock()
+    public void EqualsNull_SetAnsiNullsOffOnSomePath_IsNotReportedAfterTheBlock()
     {
         var findings = Scan("IF 1 = 1 BEGIN SET ANSI_NULLS OFF; END SELECT * FROM dbo.T WHERE Col = NULL;");
 
-        Assert.Contains(findings, f => f.Kind == DeprecatedSyntaxFindingKind.EqualsNullComparison);
+        Assert.DoesNotContain(findings, f => f.Kind == DeprecatedSyntaxFindingKind.EqualsNullComparison);
     }
 
     [Fact]
@@ -117,12 +117,12 @@ public sealed class DeprecatedSyntaxScannerTests
     }
 
     [Fact]
-    public void EqualsNull_SetAnsiNullsOffInsideWhileBody_SuppressedWithinBodyButNotAfterLoop()
+    public void EqualsNull_SetAnsiNullsOffInsideWhileBody_SuppressedWithinAndAfterLoop()
     {
         var findings = Scan(
             "WHILE 1 = 0 BEGIN SET ANSI_NULLS OFF; SELECT * FROM dbo.T WHERE Col = NULL; END SELECT * FROM dbo.T WHERE Col2 = NULL;");
 
-        Assert.Single(findings, f => f.Kind == DeprecatedSyntaxFindingKind.EqualsNullComparison);
+        Assert.DoesNotContain(findings, f => f.Kind == DeprecatedSyntaxFindingKind.EqualsNullComparison);
     }
 
     [Fact]

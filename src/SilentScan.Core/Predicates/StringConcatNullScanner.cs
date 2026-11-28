@@ -23,7 +23,7 @@ public static class StringConcatNullScanner
     return Harvest(rule);
     }
     internal static Rule CreateRule(string sourcePath, DatabaseCatalog catalog, TSqlFragment fragment) =>
-        new(sourcePath, catalog, ConcatNullYieldsNullFlowResolver.Resolve(fragment), NullReplacedSubqueryCollector.Collect(fragment));
+        new(sourcePath, catalog, SetOptionByStatementResolver.Resolve(fragment, SetOptions.ConcatNullYieldsNull, setting: false), NullReplacedSubqueryCollector.Collect(fragment));
 
     internal static IReadOnlyList<StringConcatNullFinding> Harvest(Rule rule) =>
             [
