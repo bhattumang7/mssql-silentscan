@@ -21,6 +21,8 @@ public sealed class FilteredIndexParameterMismatchPairedOracleTests : RuleOracle
 
     private const string Recompiled = Base + "\nCREATE PROCEDURE dbo.P @s INT AS SELECT CustomerId FROM dbo.Orders WHERE Status = @s OPTION (RECOMPILE);\nGO\n";
 
+    private const string ProcedureRecompiled = Base + "\nCREATE PROCEDURE dbo.P @s INT WITH RECOMPILE AS SELECT CustomerId FROM dbo.Orders WHERE Status = @s;\nGO\n";
+
     private const string Mismatch = "parameter-against-a-filtered-index-literal";
 
     private const string Statement = "EXEC dbo.P @s = 1;";
@@ -34,6 +36,7 @@ public sealed class FilteredIndexParameterMismatchPairedOracleTests : RuleOracle
     protected override IReadOnlyList<OracleCase> FiringCases { get; } =
     [
         new(Mismatch, Parameterized, Statement),
+        new("procedure-with-recompile", ProcedureRecompiled, Statement),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =

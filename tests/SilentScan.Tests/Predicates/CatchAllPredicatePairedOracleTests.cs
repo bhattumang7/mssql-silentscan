@@ -22,6 +22,8 @@ public sealed class CatchAllPredicatePairedOracleTests : RuleOracle
 
     private const string Recompiled = Base + "\nCREATE PROCEDURE dbo.P @p INT = NULL AS SELECT Id FROM dbo.Wide WHERE (A = @p OR @p IS NULL) OPTION (RECOMPILE);\nGO\n";
 
+    private const string ProcedureRecompiled = Base + "\nCREATE PROCEDURE dbo.P @p INT = NULL WITH RECOMPILE AS SELECT Id FROM dbo.Wide WHERE (A = @p OR @p IS NULL);\nGO\n";
+
     private const string CatchAll = "catch-all-optional-filter";
 
     private const string Statement = "EXEC dbo.P @p = 5;";
@@ -37,6 +39,7 @@ public sealed class CatchAllPredicatePairedOracleTests : RuleOracle
     protected override IReadOnlyList<OracleCase> FiringCases { get; } =
     [
         new(CatchAll, Cached, Statement),
+        new("procedure-with-recompile", ProcedureRecompiled, Statement),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =

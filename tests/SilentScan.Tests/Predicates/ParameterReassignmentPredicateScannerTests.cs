@@ -334,7 +334,7 @@ public sealed class ParameterReassignmentPredicateScannerTests
     }
 
     [Fact]
-    public void ProcedureWithRecompile_Suppresses()
+    public void ProcedureWithRecompile_StillFires()
     {
         var findings = Scan(
             """
@@ -345,7 +345,7 @@ public sealed class ParameterReassignmentPredicateScannerTests
             END
             """);
 
-        Assert.Empty(findings);
+        Assert.Single(findings);
     }
 
     [Fact]

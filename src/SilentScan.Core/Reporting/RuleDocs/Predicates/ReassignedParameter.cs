@@ -35,12 +35,13 @@ internal static class ReassignedParameter
             The predicate itself remains fully sargable - the column still appears bare and any
             index on it can still be seeked - only the estimated row count built from the
             now-stale sniffed value is at risk, in the same way it is for a plain local-variable
-            predicate. Suppressed when the statement carries OPTION (RECOMPILE) or the procedure is
-            WITH RECOMPILE, because both defer estimation to execution time, when the reassigned
-            value is actually known.
+            predicate. Suppressed when the statement carries OPTION (RECOMPILE), which defers estimation to
+            execution time, when the reassigned value is known. A procedure created WITH
+            RECOMPILE is still reported, because it compiles every statement from the passed
+            argument before the reassignment runs.
             """,
         HowToFixIt: """
-            Add OPTION (RECOMPILE) to the statement, or WITH RECOMPILE to the procedure, so the
+            Add OPTION (RECOMPILE) to the statement, so the
             estimate for the predicate is built from the value @p actually holds at the point the
             predicate runs, not the compile-time-stale value sniffed from the caller's original
             argument. Where the reassignment exists only to apply a default when the caller passes

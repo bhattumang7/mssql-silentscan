@@ -21,6 +21,8 @@ public sealed class ParameterReassignmentPairedOracleTests : RuleOracle
 
     private const string Recompiled = Base + "\nCREATE PROCEDURE dbo.P @p INT AS BEGIN SET @p = 5000; SELECT Id FROM dbo.T WHERE B = @p OPTION (RECOMPILE); END\nGO\n";
 
+    private const string ProcedureRecompiled = Base + "\nCREATE PROCEDURE dbo.P @p INT WITH RECOMPILE AS BEGIN SET @p = 5000; SELECT Id FROM dbo.T WHERE B = @p; END\nGO\n";
+
     private const string Reassigned = "predicate-on-a-reassigned-parameter";
 
     private const string Statement = "EXEC dbo.P @p = 1;";
@@ -34,6 +36,7 @@ public sealed class ParameterReassignmentPairedOracleTests : RuleOracle
     protected override IReadOnlyList<OracleCase> FiringCases { get; } =
     [
         new(Reassigned, Plain, Statement),
+        new("procedure-with-recompile", ProcedureRecompiled, Statement),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
