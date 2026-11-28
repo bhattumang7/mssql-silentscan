@@ -219,4 +219,32 @@ public sealed class NonUniqueUpdateSourceScannerTests
 
         Assert.Single(findings);
     }
+
+    [Theory]
+    [InlineData("UPDATE t SET t.Val = s.TargetId FROM dbo.TargetT t JOIN dbo.SourceNonUnique s ON t.Id = s.TargetId;")]
+    [InlineData("UPDATE t SET t.Val = s.TargetId FROM dbo.TargetT t JOIN dbo.SourceNonUnique s ON s.TargetId = t.Id;")]
+    [InlineData("UPDATE t SET t.Val = s.Val FROM dbo.TargetT t JOIN dbo.SourceNonUnique s ON t.Id = s.TargetId AND s.Val = 5;")]
+    public void SetValueIsAColumnEqualityPinnedByTheJoin_NeverFires(string sql)
+    {
+        Assert.Empty(Scan(sql));
+    }
+
+    [Theory]
+    [InlineData("UPDATE t SET t.Val = s.TargetId + s.Val FROM dbo.TargetT t JOIN dbo.SourceNonUnique s ON t.Id = s.TargetId;")]
+    [InlineData("UPDATE t SET t.Val = s.Val FROM dbo.TargetT t JOIN dbo.SourceNonUnique s ON t.Id = s.TargetId AND s.Val > 5;")]
+    [InlineData("UPDATE t SET t.Val = s.Val FROM dbo.TargetT t JOIN dbo.SourceNonUnique s ON t.Id = s.TargetId AND s.Val = s.TargetId;")]
+    public void SetValueNotPinnedByTheJoin_StillFires(string sql)
+    {
+        Assert.Single(Scan(sql));
+    }
+
+    [Fact]
+    public void SetValueIsAStringJoinKey_StillFires()
+    {
+        var findings = Scan(
+            "UPDATE t SET t.Code = s.Code FROM dbo.TargetS t JOIN dbo.SourceS s ON t.Code = s.Code;",
+            extraDdl: "CREATE TABLE dbo.TargetS (Code VARCHAR(10) NOT NULL PRIMARY KEY);CREATE TABLE dbo.SourceS (Code VARCHAR(10) NOT NULL);");
+
+        Assert.Single(findings);
+    }
 }

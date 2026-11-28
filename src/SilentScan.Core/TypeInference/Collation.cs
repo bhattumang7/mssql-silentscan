@@ -45,6 +45,11 @@ public sealed record Collation(string Name, CollationSource Source = CollationSo
         Name.EndsWith("_BIN", StringComparison.OrdinalIgnoreCase)
         || Name.Contains("_BIN2", StringComparison.OrdinalIgnoreCase);
 
+    public bool GuaranteesDistinctAsciiLiteralsAreUnequal =>
+        (Name.StartsWith("Latin1_General_", StringComparison.OrdinalIgnoreCase)
+            || Name.StartsWith("SQL_Latin1_General_", StringComparison.OrdinalIgnoreCase))
+        && Name.Contains("_CS_AS", StringComparison.OrdinalIgnoreCase);
+
     public bool IsUtf8 => Name.EndsWith("_UTF8", StringComparison.OrdinalIgnoreCase);
 
     public bool IsSupplementaryCharacterAware =>

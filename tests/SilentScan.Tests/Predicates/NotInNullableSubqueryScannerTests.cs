@@ -283,4 +283,52 @@ public sealed class NotInNullableSubqueryScannerTests
         Assert.Equal(fires, findings.Count == 1);
         Assert.Equal(underDisjunction, findings.Any(f => f.UnderDisjunction));
     }
+
+    [Theory]
+    [InlineData("WHERE RefId > 0")]
+    [InlineData("WHERE RefId = 1")]
+    [InlineData("WHERE RefId IN (1, 2)")]
+    [InlineData("WHERE RefId BETWEEN 1 AND 5")]
+    [InlineData("WHERE RefId <> 3")]
+    [InlineData("WHERE (RefId > 0 AND 1 = 1)")]
+    public void SubqueryColumnRejectsNullsByComparisonInWhere_NeverFires(string where)
+    {
+        var findings = Scan($"SELECT Id FROM dbo.Parent WHERE Id NOT IN (SELECT RefId FROM dbo.ChildNullable {where});");
+
+        Assert.Empty(findings);
+    }
+
+    [Theory]
+    [InlineData("WHERE RefId > 0 OR RefId IS NULL")]
+    [InlineData("WHERE ISNULL(RefId, 0) > 0")]
+    [InlineData("WHERE Id2 > 0")]
+    public void SubqueryColumnNotRejectingNulls_StillFires(string where)
+    {
+        var findings = Scan(
+            $"SELECT Id FROM dbo.Parent WHERE Id NOT IN (SELECT RefId FROM dbo.ChildNullable {where});",
+            extraDdl: "ALTER TABLE dbo.ChildNullable ADD Id2 INT NULL;");
+
+        Assert.Single(findings);
+    }
+
+    [Fact]
+    public void SubqueryColumnIsInnerJoinEqualityKey_NeverFires()
+    {
+        var findings = Scan(
+            "SELECT Id FROM dbo.Parent WHERE Id NOT IN (SELECT c.RefId FROM dbo.ChildNullable c INNER JOIN dbo.ChildNotNull n ON c.RefId = n.RefId);");
+
+        Assert.Empty(findings);
+    }
+
+    [Theory]
+    [InlineData("LEFT JOIN")]
+    [InlineData("RIGHT JOIN")]
+    [InlineData("FULL JOIN")]
+    public void SubqueryColumnIsOuterJoinKey_StillFires(string join)
+    {
+        var findings = Scan(
+            $"SELECT Id FROM dbo.Parent WHERE Id NOT IN (SELECT c.RefId FROM dbo.ChildNullable c {join} dbo.ChildNotNull n ON c.RefId = n.RefId);");
+
+        Assert.Single(findings);
+    }
 }

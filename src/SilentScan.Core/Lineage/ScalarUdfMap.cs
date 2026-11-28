@@ -1,6 +1,7 @@
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 using SilentScan.Core.Catalog;
 using SilentScan.Core.Common;
+using SilentScan.Core.Predicates;
 
 namespace SilentScan.Core.Lineage;
 
@@ -94,6 +95,11 @@ public static class ScalarUdfMap
             return direct;
         }
 
+        if (direct.IsInlined != inherited.IsInlined)
+        {
+            return direct.IsInlined ? inherited : direct;
+        }
+
         return inherited.OriginContext.IsPredicate() && !direct.OriginContext.IsPredicate()
             ? inherited
             : direct;
@@ -139,7 +145,9 @@ public static class ScalarUdfMap
                         ResolveContext(node),
                         sourcePath,
                         node.StartLine,
-                        Depth: 1);
+                        Depth: 1,
+                        IsInlined: ScalarUdfInlineabilityClassifier.Classify(
+                            info, catalog.CompatibilityLevel, catalog.IsScopedConfigurationDisabled("TSQL_SCALAR_UDF_INLINING")).Inlineability == ScalarUdfInlineability.Inlineable);
 
                     Best = WorseOf(Best, candidate);
                 }
@@ -163,7 +171,9 @@ public static class ScalarUdfMap
 
         private static ScalarUdfOrigin? WorseOf(ScalarUdfOrigin? existing, ScalarUdfOrigin candidate)
         {
-            if (existing is null || (!existing.OriginContext.IsPredicate() && candidate.OriginContext.IsPredicate()))
+            if (existing is null
+                || (existing.IsInlined && !candidate.IsInlined)
+                || (existing.IsInlined == candidate.IsInlined && !existing.OriginContext.IsPredicate() && candidate.OriginContext.IsPredicate()))
             {
                 return candidate;
             }

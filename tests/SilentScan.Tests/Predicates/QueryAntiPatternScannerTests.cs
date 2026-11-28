@@ -1417,4 +1417,36 @@ public sealed class QueryAntiPatternScannerTests
 
         Assert.Equal(fires, findings.Any(f => f.Kind == kind));
     }
+
+    [Theory]
+    [InlineData("IF @cnt > 0 SELECT 1; PRINT 'rows: ' + CAST(@cnt AS VARCHAR(10));")]
+    [InlineData("IF @cnt > 0 PRINT @cnt;")]
+    [InlineData("IF @cnt > 0 BEGIN SELECT 1; END ELSE BEGIN RAISERROR('n=%d', 16, 1, @cnt); END")]
+    [InlineData("IF @cnt = 0 SELECT 1; SELECT @cnt AS Total;")]
+    public void CountStarComparedToZeroButReadAgainLater_NeverFires(string rest)
+    {
+        var findings = Scan($"DECLARE @cnt INT; SELECT @cnt = COUNT(*) FROM dbo.Big; {rest}");
+
+        Assert.DoesNotContain(findings, f => f.Kind == QueryAntiPatternFindingKind.CountStarVariableExistenceCheck);
+    }
+
+    [Fact]
+    public void CountStarComparedToZeroAndOnlyReassignedLater_Fires()
+    {
+        var findings = Scan(
+            "DECLARE @cnt INT; SELECT @cnt = COUNT(*) FROM dbo.Big; IF @cnt > 0 SELECT 1; SELECT @cnt = 5;");
+
+        Assert.Single(findings, f => f.Kind == QueryAntiPatternFindingKind.CountStarVariableExistenceCheck);
+    }
+
+    [Theory]
+    [InlineData("IF @cnt > 0 SELECT 1; PRINT @cnt; SET @cnt = 0;")]
+    [InlineData("IF @cnt > 0 SELECT 1; IF 1 = 1 SET @cnt = 0; PRINT @cnt;")]
+    [InlineData("IF @cnt > 0 SELECT 1; SET @cnt = @cnt + 1; PRINT @cnt;")]
+    public void CountStarReadBeforeAnUnconditionalOverwriteOrOverwrittenOnlyConditionally_NeverFires(string rest)
+    {
+        var findings = Scan($"DECLARE @cnt INT; SELECT @cnt = COUNT(*) FROM dbo.Big; {rest}");
+
+        Assert.DoesNotContain(findings, f => f.Kind == QueryAntiPatternFindingKind.CountStarVariableExistenceCheck);
+    }
 }

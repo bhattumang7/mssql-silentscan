@@ -20,6 +20,24 @@ public sealed class ControlFlowAndStatementSemanticsEngineFactOracleTests : Orac
         Assert.Equal(rows, (int)(await command.ExecuteScalarAsync())!);
     }
 
+    [Theory]
+    [InlineData("Latin1_General_CS_AS", false)]
+    [InlineData("Latin1_General_100_CS_AS", false)]
+    [InlineData("SQL_Latin1_General_CP1_CS_AS", false)]
+    [InlineData("Welsh_100_CS_AS", true)]
+    public async Task DistinctPrintableAsciiStrings_CompareEqualOnlyOutsideTheLatinGeneralCaseSensitiveCollations(string collation, bool someAreEqual)
+    {
+        var collapsed = await ScalarAsync<int>(
+            $"""
+            WITH c AS (SELECT TOP (95) CHAR(31 + ROW_NUMBER() OVER (ORDER BY (SELECT NULL))) AS ch FROM sys.all_objects),
+            s AS (SELECT CAST(RTRIM(ch) AS VARCHAR(2)) COLLATE Latin1_General_100_BIN2 AS v FROM c
+                  UNION SELECT CAST(RTRIM(a.ch + b.ch) AS VARCHAR(2)) COLLATE Latin1_General_100_BIN2 FROM c AS a CROSS JOIN c AS b)
+            SELECT COUNT(*) - COUNT(DISTINCT v COLLATE {collation}) FROM s;
+            """);
+
+        Assert.Equal(someAreEqual, collapsed > 0);
+    }
+
     [Fact]
     public async Task AnUnqualifiedColumnBindsToTheInnerRowsetBeforeTheOuterOne()
     {

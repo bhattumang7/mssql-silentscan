@@ -9,16 +9,13 @@ internal static class FilterColumnNotInIndex
 
     public static RuleDocContent Content { get; } = new(
         WhyItMatters: """
-            A filtered index's own filter predicate can only be substituted by the optimizer for a
-            query whose own WHERE clause restates (or logically implies) that same predicate. When
-            the filter predicate references a column the index itself does not carry - neither as a
-            key column nor as an INCLUDE column - any query that returns, sorts or otherwise needs
-            that column's value must fetch it from the base table with a key lookup per row, even
-            though the filter fixes what the value is. Oracle-confirmed on the engine: a query whose only use of the column is a predicate the index filter already
-            guarantees (such as restating the filter) is covered; a stricter predicate on it
-            needs the lookup, and a query that also selects it gets the lookup unless the column is in the INCLUDE
-            list. The finding is therefore a structural fact about the index, and the lookup cost
-            applies only to queries that need the column's value.
+            A filtered index can serve a query whose WHERE clause restates its filter. For an
+            equality or range filter the engine treats the restated predicate as already satisfied
+            by the index's rows, so the filter column need not be stored. An IS NULL test is
+            different: when the filtered column is not in the index's key or INCLUDE list, the
+            IS NULL test is still evaluated against the base table, and the engine adds a key
+            lookup to every query the index serves, defeating the covering benefit a filtered
+            index exists for.
 
             This finding only fires when the filter's own definition text reparses cleanly - a
             filter this pass cannot parse is left unanalyzed rather than guessed at, the same
@@ -26,26 +23,26 @@ internal static class FilterColumnNotInIndex
             apply to an unfiltered index's own key/INCLUDE comparison.
             """,
         HowToFixIt: """
-            Add the filtered index's own filter column(s) to its key or INCLUDE list.
+            Add the IS NULL filter column(s) to the index's key or INCLUDE list.
             """,
         Examples:
         [
             new RuleDocExample(
-                Title: "A filtered index whose filter column isn't carried by the index itself",
+                Title: "A filtered index whose IS NULL filter column isn't carried by the index itself",
                 NoncompliantSql: """
-                    CREATE TABLE dbo.Orders (CustomerId INT NOT NULL, IsActive BIT NOT NULL);
-                    CREATE NONCLUSTERED INDEX IX_Orders_Active
+                    CREATE TABLE dbo.Orders (CustomerId INT NOT NULL, RemovedAt DATETIME NULL);
+                    CREATE NONCLUSTERED INDEX IX_Orders_Live
                         ON dbo.Orders (CustomerId)
-                        WHERE IsActive = 1;
+                        WHERE RemovedAt IS NULL;
                     """,
-                NoncompliantExplanation: "The filter references IsActive, but the index only carries CustomerId - IsActive is neither a key column nor an INCLUDE column, so any query that returns or sorts by IsActive must fetch it from the base table with a key lookup per row.",
+                NoncompliantExplanation: "The filter tests RemovedAt IS NULL, but the index only carries CustomerId - RemovedAt is neither a key column nor an INCLUDE column, so the IS NULL test is still evaluated against the base table and every query using the index gets a key lookup.",
                 CompliantSql: """
-                    CREATE TABLE dbo.Orders (CustomerId INT NOT NULL, IsActive BIT NOT NULL);
-                    CREATE NONCLUSTERED INDEX IX_Orders_Active
+                    CREATE TABLE dbo.Orders (CustomerId INT NOT NULL, RemovedAt DATETIME NULL);
+                    CREATE NONCLUSTERED INDEX IX_Orders_Live
                         ON dbo.Orders (CustomerId)
-                        INCLUDE (IsActive)
-                        WHERE IsActive = 1;
+                        INCLUDE (RemovedAt)
+                        WHERE RemovedAt IS NULL;
                     """,
-                CompliantExplanation: "IsActive is now carried by the index as an INCLUDE column, so a query that returns IsActive is answered from the index alone, with no key lookup."),
+                CompliantExplanation: "RemovedAt is now carried by the index as an INCLUDE column, so the IS NULL test is answered from the index without a key lookup."),
         ]);
 }

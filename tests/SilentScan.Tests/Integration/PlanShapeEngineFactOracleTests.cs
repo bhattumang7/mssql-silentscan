@@ -49,6 +49,10 @@ public sealed class PlanShapeEngineFactOracleTests : OracleTestFixture
         GO
         CREATE VIEW dbo.VPlain AS SELECT Id, V + 1 AS W FROM dbo.Big;
         GO
+        CREATE FUNCTION dbo.Loop(@x INT) RETURNS INT AS BEGIN DECLARE @i INT = 0; WHILE @i < 0 SET @i += 1; RETURN @x + 1; END;
+        GO
+        CREATE VIEW dbo.VLoop AS SELECT Id, dbo.Loop(V) AS W FROM dbo.Big;
+        GO
         ALTER DATABASE CURRENT SET COMPATIBILITY_LEVEL = 130;
         GO
         CREATE FUNCTION dbo.MsSmall() RETURNS @t TABLE (Id INT, V INT) AS BEGIN INSERT @t VALUES (1, 1), (2, 2); RETURN; END;
@@ -135,16 +139,17 @@ public sealed class PlanShapeEngineFactOracleTests : OracleTestFixture
 
     [Theory]
     [Trait("Rule", FindingRuleIds.ScalarUdfNestedUnderViewOrTvfRuleId)]
-    [InlineData(140)]
-    [InlineData(160)]
-    public async Task ViewWithAUdfColumnKeepsTheQuerySerialEvenWhenThatColumnIsNotSelected(int compatibilityLevel)
+    [InlineData(140, "VSu", true)]
+    [InlineData(160, "VSu", false)]
+    [InlineData(160, "VLoop", true)]
+    public async Task ViewWithAUdfColumnKeepsTheQuerySerialOnlyWhileTheFunctionIsNotInlined(int compatibilityLevel, string view, bool forcedSerial)
     {
         await ExecuteAsync($"ALTER DATABASE CURRENT SET COMPATIBILITY_LEVEL = {compatibilityLevel};");
 
-        var udf = await PlanInSessionAsync(string.Empty, "SELECT SUM(CAST(Id AS BIGINT)) FROM dbo.VSu OPTION (RECOMPILE);");
+        var udf = await PlanInSessionAsync(string.Empty, $"SELECT SUM(CAST(Id AS BIGINT)) FROM dbo.{view} OPTION (RECOMPILE);");
         var plain = await PlanInSessionAsync(string.Empty, "SELECT SUM(CAST(Id AS BIGINT)) FROM dbo.VPlain OPTION (RECOMPILE);");
 
-        Assert.Equal("TSQLUserDefinedFunctionsNotParallelizable", ShowPlan.NonParallelPlanReason(udf));
+        Assert.Equal(forcedSerial, ShowPlan.NonParallelPlanReason(udf) == "TSQLUserDefinedFunctionsNotParallelizable");
         Assert.NotEqual("TSQLUserDefinedFunctionsNotParallelizable", ShowPlan.NonParallelPlanReason(plain));
     }
 

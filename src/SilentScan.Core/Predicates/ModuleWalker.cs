@@ -136,7 +136,8 @@ public sealed class ModuleWalker : TSqlFragmentVisitor
             catalogColumn is null || baseColumn.IsNullableSide ? null : !catalogColumn.IsNullable,
             baseColumn.Type?.Collation?.GuaranteesDistinctLiteralsAreUnequal,
             baseColumn.Type?.Category is SqlTypeCategory.Text or SqlTypeCategory.NText or SqlTypeCategory.Image,
-            baseColumn.Type?.Category is SqlTypeCategory.Real or SqlTypeCategory.Float);
+            baseColumn.Type?.Category is SqlTypeCategory.Real or SqlTypeCategory.Float,
+            baseColumn.Type?.Collation?.GuaranteesDistinctAsciiLiteralsAreUnequal ?? false);
     }
 
     public (string TableQualifiedName, CatalogColumn Column)? ResolveCatalogColumn(ColumnReferenceExpression columnRef, ScopeChain scopeChain)

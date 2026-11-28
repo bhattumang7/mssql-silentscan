@@ -41,9 +41,9 @@ internal static class RegexpSeekDropsMatches
 
                     SELECT ProductId
                     FROM dbo.Products
-                    WHERE REGEXP_LIKE(Sku, '^sku-1', 'i');
+                    WHERE REGEXP_LIKE(Sku, '^sku1', 'i');
                     """,
-                NoncompliantExplanation: "A seek reads only values that start with lower-case sku-1, so a row holding SKU-1 is never tested.",
+                NoncompliantExplanation: "A seek reads only values that start with lower-case sku1, so a row holding SKU1 is never tested.",
                 CompliantSql: """
                     ALTER DATABASE CURRENT SET COMPATIBILITY_LEVEL = 170;
                     GO
@@ -56,7 +56,7 @@ internal static class RegexpSeekDropsMatches
 
                     SELECT ProductId
                     FROM dbo.Products
-                    WHERE REGEXP_LIKE(CONCAT(Sku, ''), '^sku-1', 'i');
+                    WHERE REGEXP_LIKE(CONCAT(Sku, ''), '^sku1', 'i');
                     """,
                 CompliantExplanation: "The index cannot be sought through the expression, so every row is tested against the pattern with the flag applied.",
                 RequiresLatestEngine: true),
