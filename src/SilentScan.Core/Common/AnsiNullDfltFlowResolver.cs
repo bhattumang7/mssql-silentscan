@@ -16,13 +16,13 @@ internal static class AnsiNullDfltFlowResolver
         var state = default(FlowState);
         foreach (var batch in script.Batches)
         {
-            state = ProcedureBodyFlowWalker.Walk(batch.Statements, state with { Depth = 0 }, policy);
+            state = ProcedureBodyFlowWalker.Walk(batch.Statements, state, policy);
         }
 
         return map;
     }
 
-    private readonly record struct FlowState(bool? Override, bool? RestoreOverride, int Depth);
+    private readonly record struct FlowState(bool? Override);
 
     private sealed class Policy(Dictionary<TSqlStatement, bool?> map) : IStatementFlowPolicy<FlowState>
     {
@@ -70,13 +70,8 @@ internal static class AnsiNullDfltFlowResolver
 
         public FlowState OnGoTo(FlowState state) => state;
 
-        public FlowState CloneForBranch(FlowState state) =>
-            state with { RestoreOverride = state.Override, Depth = state.Depth + 1 };
+        public FlowState CloneForBranch(FlowState state) => state;
 
-        public FlowState Merge(FlowState a, FlowState b)
-        {
-            var winner = a.Depth >= b.Depth ? a : b;
-            return new FlowState(winner.RestoreOverride, winner.RestoreOverride, winner.Depth - 1);
-        }
+        public FlowState Merge(FlowState a, FlowState b) => a == b ? a : default;
     }
 }

@@ -286,6 +286,19 @@ public sealed class StringConcatNullScannerTests
         Assert.Empty(findings);
     }
 
+    [Theory]
+    [InlineData("IF 1 = 1 SET CONCAT_NULL_YIELDS_NULL OFF ELSE SET CONCAT_NULL_YIELDS_NULL OFF;", 0)]
+    [InlineData("IF 1 = 1 SET CONCAT_NULL_YIELDS_NULL OFF;", 0)]
+    [InlineData("SET CONCAT_NULL_YIELDS_NULL OFF; IF 1 = 1 SET CONCAT_NULL_YIELDS_NULL ON;", 0)]
+    [InlineData("SET CONCAT_NULL_YIELDS_NULL OFF; IF 1 = 1 SET CONCAT_NULL_YIELDS_NULL ON ELSE SET CONCAT_NULL_YIELDS_NULL ON;", 1)]
+    [InlineData("IF 1 = 1 SET NOCOUNT ON;", 1)]
+    public void ConcatNullSetInsideBranches_FiresOnlyWhenTheOptionIsOnOnEveryPath(string prefix, int expected)
+    {
+        var findings = Scan(prefix + "\nSELECT FirstName + ' ' + MiddleName FROM dbo.Person;");
+
+        Assert.Equal(expected, findings.Count);
+    }
+
     [Fact]
     public void ConcatNullYieldsNullOff_InUpdateSetClause_SuppressesFinding()
     {

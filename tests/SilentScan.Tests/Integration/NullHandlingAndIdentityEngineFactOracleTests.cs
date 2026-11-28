@@ -29,6 +29,8 @@ public sealed class NullHandlingAndIdentityEngineFactOracleTests : OracleTestFix
     [InlineData("SET CONCAT_NULL_YIELDS_NULL OFF;", "b.Name + 'y' = 'y'", 1)]
     [InlineData("SET CONCAT_NULL_YIELDS_NULL ON;", "b.Name + 'y' = 'y'", 0)]
     [InlineData("SET ANSI_NULLS OFF;", "b.Y = NULL", 1)]
+    [InlineData("IF 1 = 1 SET ANSI_NULLS OFF; ELSE SET ANSI_NULLS OFF;", "b.Y = NULL", 1)]
+    [InlineData("IF 1 = 1 SET CONCAT_NULL_YIELDS_NULL OFF; ELSE SET CONCAT_NULL_YIELDS_NULL OFF;", "b.Name + 'y' = 'y'", 1)]
     [InlineData("SET ANSI_NULLS OFF;", "b.Y NOT IN (1, 2)", 1)]
     [InlineData("SET ANSI_NULLS OFF;", "b.Y <> 1", 0)]
     public async Task SessionSettingsDecideWhetherThePredicateKeepsTheNullExtendedRow(string setting, string predicate, int rows)

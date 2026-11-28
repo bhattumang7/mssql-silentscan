@@ -17,7 +17,6 @@ Severity: H = likely wrong finding / false positive / crash; M = missed case, fr
 - [x] Cli / Analyzer. Bench not reviewed (internal tooling).
 
 ## Fix-first list (H, ordered by blast radius)
-3. F11 — SET-option flow drops branch SETs → FPs in StringConcatNull and `= NULL` rules.
 4. F20 — variables carry no collation → false Unicode-loss on every `DECLARE @v varchar = N'…'`.
 5. F25 — unqualified column falls through to outer scope (repro pending) — feeds many rules.
 6. F1 — CS_AS distinct literals "contradiction" false (trailing spaces, width).
@@ -70,11 +69,6 @@ Numbering is review order, not file order. F49–F65 sit in the Predicates secti
 
 ### Common
 
-**F11 [M] SET-option flow resolvers drop SETs made inside IF/WHILE/TRY branches**
-`Common/SetOptionFlowPolicyBase.cs:394-398`, `NumericRoundAbortFlowResolver.cs:313-317`, `AnsiNullDfltFlowResolver.cs:241-245`: `Merge` returns the *pre-branch* value (`RestoreIsOff`). So after `IF @x=1 SET CONCAT_NULL_YIELDS_NULL OFF ELSE SET CONCAT_NULL_YIELDS_NULL OFF;` the state is "ON", although the option is OFF on every path (SET persists past the IF in a batch). `StringConcatNullScanner` fires when the state is ON → FP on code after such an IF; same shape for NUMERIC_ROUNDABORT consumers. Same merge in `DeprecatedSyntaxScanner.AnsiNullsFlowPolicy.Merge` (`DeprecatedSyntaxScanner.cs:186-190`) → `= NULL` / `<> NULL` reported as "never matches" after an IF whose branches all `SET ANSI_NULLS OFF`. Precision-safe fix: track a tri-state (On/Off/Unknown); when branches disagree → Unknown → consumers suppress; when they agree → that value.
-
-**F12 [L] ANSI_NULL_DFLT_ON OFF modelled as "NOT NULL"** — `AnsiNullDfltFlowResolver.cs:219-227`. Engine: with both DFLT_ON and DFLT_OFF off, the database's `ANSI_NULL_DEFAULT` option decides. Code hard-codes NOT NULL (correct only for the default-OFF database setting). `SET ANSI_NULL_DFLT_OFF OFF` after `..._OFF ON` keeps `false` rather than reverting. Low impact; could read the db option on scan-db.
-
 **F13 [M] Unsized `varchar`/`nvarchar`/`char`/`binary` in DECLARE/params/columns resolves to unknown length, engine says 1**
 `Common/VariableTypeTracker.cs:155` and every `SqlTypeReferenceResolver.Resolve` call without `unsizedStringOrBinaryDefaultLength`. `DECLARE @v varchar; SET @v='abc'` silently keeps 'a'. Recall loss for truncation rules (unless a dedicated rule covers it — check Predicates).
 
@@ -108,8 +102,6 @@ Original note:
 **F23 [L] `TemporalBoundaryClassifier.CountFractionalDigits` uses `LastIndexOf('.')`** — dotted date formats (`'31.01.2024 23:59:59'`) count the year as fractional digits. Mostly harmless, but wrong when column scale is 5-7.
 
 ### Common (cont.)
-
-**F24 [note] `StringConcatNullScanner` is the consumer that makes F11 a false-positive (it fires when the resolver reports ON).**
 
 ### Lineage
 

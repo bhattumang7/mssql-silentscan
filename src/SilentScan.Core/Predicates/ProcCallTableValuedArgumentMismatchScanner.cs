@@ -24,7 +24,7 @@ public static class ProcCallTableValuedArgumentMismatchScanner
 
     internal static Rule CreateRule(SqlParseResult parseResult, ProcCallGraph graph, DatabaseCatalog catalog, SkipLedger ledger) =>
         new(parseResult.SourcePath, graph, catalog, ledger,
-            SetOptionByStatementResolver.Resolve(parseResult.Fragment, SetOptions.AnsiWarnings, setting: false));
+            SetOptionByStatementResolver.ResolveCertain(parseResult.Fragment, SetOptions.AnsiWarnings, setting: false));
 
     internal static IReadOnlyList<ProcCallTableValuedArgumentMismatchFinding> Harvest(Rule rule) =>
         [

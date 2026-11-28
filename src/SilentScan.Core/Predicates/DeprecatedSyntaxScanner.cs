@@ -78,59 +78,20 @@ public static class DeprecatedSyntaxScanner
 
     private static List<DeprecatedSyntaxFinding> ScanAdHocAnsiNullComparisons(TSqlScript script, string sourcePath)
     {
-        var policy = new AnsiNullsFlowPolicy(sourcePath);
-        var state = default(AnsiNullsFlowState);
-
-        foreach (var batch in script.Batches)
+        var findings = new List<DeprecatedSyntaxFinding>();
+        foreach (var (statement, mayBeOff) in SetOptionByStatementResolver.Resolve(script, SetOptions.AnsiNulls, setting: false))
         {
-            state = ProcedureBodyFlowWalker.Walk(batch.Statements, state with { Depth = 0 }, policy);
-        }
-
-        return policy.Findings;
-    }
-
-    private readonly record struct AnsiNullsFlowState(bool IsOff, bool RestoreIsOff, int Depth);
-
-    private sealed class AnsiNullsFlowPolicy(string sourcePath) : IStatementFlowPolicy<AnsiNullsFlowState>
-    {
-        public List<DeprecatedSyntaxFinding> Findings { get; } = [];
-
-        public bool IsDeclined(AnsiNullsFlowState state) => false;
-
-        public bool IsDone(AnsiNullsFlowState state) => false;
-
-        public AnsiNullsFlowState PerStatement(TSqlStatement statement, AnsiNullsFlowState state)
-        {
-            if (statement is PredicateSetStatement { Options: var options, IsOn: var isOn } && (options & SetOptions.AnsiNulls) != 0)
+            if (statement is BeginEndBlockStatement or IfStatement or WhileStatement or TryCatchStatement or PredicateSetStatement)
             {
-                return state with { IsOff = !isOn };
+                continue;
             }
 
-            if (statement is BeginEndBlockStatement or IfStatement or WhileStatement or TryCatchStatement)
-            {
-                return state;
-            }
-
-            var walker = new ComparisonFindingVisitor(sourcePath, state.IsOff);
-            statement.Accept(walker);
-            Findings.AddRange(walker.Findings);
-            return state;
+            var visitor = new ComparisonFindingVisitor(sourcePath, mayBeOff);
+            statement.Accept(visitor);
+            findings.AddRange(visitor.Findings);
         }
 
-        public AnsiNullsFlowState OnReturn(AnsiNullsFlowState state, TSqlStatement statement) => state;
-
-        public AnsiNullsFlowState OnThrow(AnsiNullsFlowState state) => state;
-
-        public AnsiNullsFlowState OnGoTo(AnsiNullsFlowState state) => state;
-
-        public AnsiNullsFlowState CloneForBranch(AnsiNullsFlowState state) =>
-            state with { RestoreIsOff = state.IsOff, Depth = state.Depth + 1 };
-
-        public AnsiNullsFlowState Merge(AnsiNullsFlowState a, AnsiNullsFlowState b)
-        {
-            var winner = a.Depth >= b.Depth ? a : b;
-            return new AnsiNullsFlowState(winner.RestoreIsOff, winner.RestoreIsOff, winner.Depth - 1);
-        }
+        return findings;
     }
 
     private static readonly IReadOnlyDictionary<string, ResolvedRelation> EmptyResolvedViews = new Dictionary<string, ResolvedRelation>();

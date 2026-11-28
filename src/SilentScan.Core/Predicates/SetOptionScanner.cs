@@ -34,11 +34,11 @@ public static class SetOptionScanner
         var isAdHocScript = IsAdHocScript(parseResult.Fragment);
 
         var quotedIdentifierOff = isAdHocScript
-            ? SetOptionFlowTracker.ComputeFinalOffState(parseResult.Fragment, SetOptions.QuotedIdentifier)
+            ? SetOptionByStatementResolver.ResolveFinal(parseResult.Fragment, SetOptions.QuotedIdentifier, setting: false).MustSet
             : catalog.TryGetModuleUsesQuotedIdentifier(moduleQualifiedName, out var usesQuotedIdentifier) && !usesQuotedIdentifier;
 
         var ansiNullsOff = isAdHocScript
-            ? SetOptionFlowTracker.ComputeFinalOffState(parseResult.Fragment, SetOptions.AnsiNulls)
+            ? SetOptionByStatementResolver.ResolveFinal(parseResult.Fragment, SetOptions.AnsiNulls, setting: false).MustSet
             : catalog.TryGetModuleUsesAnsiNulls(moduleQualifiedName, out var usesAnsiNulls) && !usesAnsiNulls;
 
         if (!quotedIdentifierOff && !ansiNullsOff && rule.MatchedStatements.Count == 0)

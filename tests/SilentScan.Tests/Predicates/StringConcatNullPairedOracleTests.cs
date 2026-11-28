@@ -39,6 +39,13 @@ public sealed class StringConcatNullPairedOracleTests : RuleOracle
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
     [
+        new(
+            new(
+                "option-off-in-both-branches",
+                Setup + "\nCREATE PROCEDURE dbo.Branches AS BEGIN IF 1 = 1 SET CONCAT_NULL_YIELDS_NULL OFF ELSE SET CONCAT_NULL_YIELDS_NULL OFF; SELECT B + A AS Joined FROM dbo.T; END\nGO\n",
+                "EXEC dbo.Branches;"),
+            TwoOperands,
+            OwnSetup: true),
         new(new("column-not-null", Setup, "SELECT B + C AS Joined FROM dbo.T;"), TwoOperands, OverNotNullColumn),
         new(new("isnull-guard", Setup, "SELECT B + ISNULL(A, '') AS Joined FROM dbo.T;"), TwoOperands),
         new(new("coalesce-guard", Setup, "SELECT B + COALESCE(A, '') AS Joined FROM dbo.T;"), TwoOperands),

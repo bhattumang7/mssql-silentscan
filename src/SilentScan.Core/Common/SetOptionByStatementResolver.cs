@@ -4,27 +4,47 @@ namespace SilentScan.Core.Common;
 
 internal static class SetOptionByStatementResolver
 {
-    public static Dictionary<TSqlStatement, bool> Resolve(TSqlFragment fragment, SetOptions flag, bool setting)
+    public static Dictionary<TSqlStatement, bool> Resolve(TSqlFragment fragment, SetOptions flag, bool setting) =>
+        Observe(fragment, flag, setting).ToDictionary(e => e.Key, e => e.Value.MayBeSet, (IEqualityComparer<TSqlStatement>)ReferenceEqualityComparer.Instance);
+
+    public static Dictionary<TSqlStatement, bool> ResolveCertain(TSqlFragment fragment, SetOptions flag, bool setting) =>
+        Observe(fragment, flag, setting).ToDictionary(e => e.Key, e => e.Value.MustBeSet, (IEqualityComparer<TSqlStatement>)ReferenceEqualityComparer.Instance);
+
+    public static (bool MaySet, bool MustSet) ResolveFinal(TSqlFragment fragment, SetOptions flag, bool setting)
     {
-        var map = new Dictionary<TSqlStatement, bool>(ReferenceEqualityComparer.Instance);
-        if (fragment is not TSqlScript script)
-        {
-            return map;
-        }
+        var state = Walk(fragment, new Policy([], flag, setting));
+        return (state.MayBeSet, state.MustBeSet);
+    }
 
-        var policy = new Policy(map, flag, setting);
-        var state = default(FlowState);
-        foreach (var batch in script.Batches)
-        {
-            state = ProcedureBodyFlowWalker.Walk(batch.Statements, state with { Depth = 0 }, policy);
-        }
-
+    private static Dictionary<TSqlStatement, FlowState> Observe(TSqlFragment fragment, SetOptions flag, bool setting)
+    {
+        var map = new Dictionary<TSqlStatement, FlowState>(ReferenceEqualityComparer.Instance);
+        Walk(fragment, new Policy(map, flag, setting));
         return map;
     }
 
-    private readonly record struct FlowState(bool IsSet, bool RestoreIsSet, int Depth);
+    private static FlowState Walk(TSqlFragment fragment, Policy policy)
+    {
+        var state = new FlowState(MayBeSet: false, MayBeUnset: true);
+        if (fragment is TSqlScript script)
+        {
+            foreach (var batch in script.Batches)
+            {
+                state = ProcedureBodyFlowWalker.Walk(batch.Statements, state, policy);
+            }
+        }
 
-    private sealed class Policy(Dictionary<TSqlStatement, bool> map, SetOptions flag, bool setting) : IStatementFlowPolicy<FlowState>
+        return state;
+    }
+
+    private readonly record struct FlowState(bool MayBeSet, bool MayBeUnset)
+    {
+        public bool MustBeSet => MayBeSet && !MayBeUnset;
+
+        public FlowState Union(FlowState other) => new(MayBeSet || other.MayBeSet, MayBeUnset || other.MayBeUnset);
+    }
+
+    private sealed class Policy(Dictionary<TSqlStatement, FlowState> map, SetOptions flag, bool setting) : IStatementFlowPolicy<FlowState>
     {
         private static StatementList? GetScopedStatementList(TSqlStatement statement) => statement switch
         {
@@ -39,11 +59,11 @@ internal static class SetOptionByStatementResolver
 
         public FlowState PerStatement(TSqlStatement statement, FlowState state)
         {
-            map[statement] = state.IsSet;
+            map[statement] = state.Union(map.GetValueOrDefault(statement));
 
             if (GetScopedStatementList(statement) is { Statements: var nestedStatements })
             {
-                ProcedureBodyFlowWalker.Walk(nestedStatements, default(FlowState), this);
+                ProcedureBodyFlowWalker.Walk(nestedStatements, new FlowState(MayBeSet: false, MayBeUnset: true), this);
             }
 
             if (statement is not PredicateSetStatement { Options: var options, IsOn: var isOn } || (options & flag) == 0)
@@ -51,7 +71,7 @@ internal static class SetOptionByStatementResolver
                 return state;
             }
 
-            return state with { IsSet = isOn == setting };
+            return new FlowState(MayBeSet: isOn == setting, MayBeUnset: isOn != setting);
         }
 
         public FlowState OnReturn(FlowState state, TSqlStatement statement) => state;
@@ -60,13 +80,8 @@ internal static class SetOptionByStatementResolver
 
         public FlowState OnGoTo(FlowState state) => state;
 
-        public FlowState CloneForBranch(FlowState state) =>
-            state with { RestoreIsSet = state.IsSet, Depth = state.Depth + 1 };
+        public FlowState CloneForBranch(FlowState state) => state;
 
-        public FlowState Merge(FlowState a, FlowState b)
-        {
-            var winner = a.Depth >= b.Depth ? a : b;
-            return new FlowState(winner.RestoreIsSet, winner.RestoreIsSet, winner.Depth - 1);
-        }
+        public FlowState Merge(FlowState a, FlowState b) => a.Union(b);
     }
 }

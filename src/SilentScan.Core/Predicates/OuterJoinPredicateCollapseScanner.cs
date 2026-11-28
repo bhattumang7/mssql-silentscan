@@ -20,8 +20,8 @@ public static class OuterJoinPredicateCollapseScanner
         new(
             sourcePath,
             catalog ?? new DatabaseCatalog(),
-            ConcatNullYieldsNullFlowResolver.Resolve(fragment),
-            SetOptionFlowTracker.ComputeFinalOffState(fragment, SetOptions.AnsiNulls));
+            SetOptionByStatementResolver.Resolve(fragment, SetOptions.ConcatNullYieldsNull, setting: false),
+            SetOptionByStatementResolver.ResolveFinal(fragment, SetOptions.AnsiNulls, setting: false).MaySet);
 
     internal static IReadOnlyList<OuterJoinPredicateCollapseFinding> Harvest(Rule rule) =>
         [
