@@ -12,6 +12,20 @@ public sealed class WriteLossTextConversionVerifier : RuleVerifier<WriteLossFind
     public override string RuleId => FindingRuleIds.WriteLossTextConversionRuleId;
 
     protected override Perturbation Describe(WriteLossFinding finding) =>
+        finding.Target.ToString() == "ConcatArgument"
+            ? DescribeConcatArgument(finding)
+            : DescribeAssignment(finding);
+
+    private static Perturbation DescribeConcatArgument(WriteLossFinding finding) =>
+        finding.ColumnName.StartsWith('@')
+            ? RewrittenModuleProbe.Describe(
+                finding.SourcePath, definition => ConversionWidening.WidenConcatVariable(definition, finding.ColumnName, ExactType))
+            : WidenedColumnProbe.Describe(finding.TableQualifiedName, finding.ColumnName, finding.SourcePath, ExactType);
+
+    private static string ExactType(string declared) =>
+        declared.Equals("datetime", StringComparison.OrdinalIgnoreCase) ? "DATETIME2(3)" : "DECIMAL(38,10)";
+
+    private static Perturbation DescribeAssignment(WriteLossFinding finding) =>
         finding.Target.ToString() == "Column"
             ? WidenedColumnProbe.Describe(finding.TableQualifiedName, finding.ColumnName, finding.SourcePath, static _ => UnconvertedColumn)
             : WidenedVariableProbe.Describe(

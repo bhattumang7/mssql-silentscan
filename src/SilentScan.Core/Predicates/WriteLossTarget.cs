@@ -9,6 +9,10 @@ public enum WriteLossTarget
     FunctionReturn,
 
     ParameterDefault,
+
+    ExplicitConversion,
+
+    ConcatArgument,
 }
 
 public static class WriteLossTargetPolicy

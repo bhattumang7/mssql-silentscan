@@ -477,6 +477,80 @@ public static class TypedPredicateExtractor
                 WriteSourceConstructKind, $"cursor '{name}' is defined by a query this pass does not resolve a flat scalar select list for (top level is not a SELECT, a parenthesized SELECT or a set operation over plain scalar select lists) - FETCH INTO write-loss analysis skipped for it");
         }
 
+        public void OnEnterCastCall(CastCall node, ModuleWalker walker) => CheckConversionWithoutLength(node, "CAST", node.DataType, node.Parameter, walker);
+
+        public void OnEnterTryCastCall(TryCastCall node, ModuleWalker walker) => CheckConversionWithoutLength(node, "TRY_CAST", node.DataType, node.Parameter, walker);
+
+        public void OnEnterConvertCall(ConvertCall node, ModuleWalker walker) => CheckConversionWithoutLength(node, "CONVERT", node.DataType, node.Parameter, walker);
+
+        public void OnEnterTryConvertCall(TryConvertCall node, ModuleWalker walker) => CheckConversionWithoutLength(node, "TRY_CONVERT", node.DataType, node.Parameter, walker);
+
+        public void OnEnterFunctionCall(FunctionCall node, ModuleWalker walker)
+        {
+            var name = node.FunctionName.Value;
+            if (node.CallTarget is not null
+                || !name.Equals("CONCAT", StringComparison.OrdinalIgnoreCase) && !name.Equals("CONCAT_WS", StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            var scopeChain = walker.CurrentScopeChain();
+            foreach (var argument in node.Parameters)
+            {
+                if (ReferencedName(argument) is not { } argumentName)
+                {
+                    continue;
+                }
+
+                var operand = ResolveOperand(argument, scopeChain, walker);
+                if (OperandType(operand) is { Category: SqlTypeCategory.Real or SqlTypeCategory.Float
+                    or SqlTypeCategory.Money or SqlTypeCategory.SmallMoney or SqlTypeCategory.DateTime } argumentType)
+                {
+                    var column = operand as PredicateOperand.Column;
+                    WriteLossFindings.Add(new WriteLossFinding(
+                        column?.TableQualifiedName, column?.ColumnName ?? argumentName, WriteLossKind.TextConversionPrecisionLoss,
+                        new SqlType(SqlTypeCategory.VarChar, IsMax: true), argumentType,
+                        sourcePath, argument.StartLine, argument.StartColumn, Site: WriteLossTarget.ConcatArgument));
+                }
+            }
+        }
+
+        private static string? ReferencedName(ScalarExpression expression) => expression switch
+        {
+            VariableReference variable => variable.Name,
+            ColumnReferenceExpression { MultiPartIdentifier.Identifiers: { Count: > 0 } identifiers } => identifiers[^1].Value,
+            _ => null,
+        };
+
+        private void CheckConversionWithoutLength(
+            ScalarExpression node, string conversion, DataTypeReference dataType, ScalarExpression source, ModuleWalker walker)
+        {
+            if (dataType is not SqlDataTypeReference
+                {
+                    SqlDataTypeOption: SqlDataTypeOption.Char or SqlDataTypeOption.VarChar or SqlDataTypeOption.NChar or SqlDataTypeOption.NVarChar,
+                    Parameters.Count: 0,
+                } target
+                || ReferencedName(source) is null
+                || OperandType(ResolveOperand(source, walker.CurrentScopeChain(), walker)) is not { IsStringFamily: true } sourceType
+                || !(sourceType.IsMax || sourceType.IsLegacyLob || sourceType.Length > UnspecifiedConversionLength))
+            {
+                return;
+            }
+
+            var category = target.SqlDataTypeOption switch
+            {
+                SqlDataTypeOption.Char => SqlTypeCategory.Char,
+                SqlDataTypeOption.NChar => SqlTypeCategory.NChar,
+                SqlDataTypeOption.NVarChar => SqlTypeCategory.NVarChar,
+                _ => SqlTypeCategory.VarChar,
+            };
+            WriteLossFindings.Add(new WriteLossFinding(
+                null, conversion, WriteLossKind.LengthTruncation, new SqlType(category, UnspecifiedConversionLength), sourceType,
+                sourcePath, node.StartLine, node.StartColumn, Site: WriteLossTarget.ExplicitConversion));
+        }
+
+        private const int UnspecifiedConversionLength = 30;
+
         public void OnEnterFetchCursorStatement(FetchCursorStatement node, ModuleWalker walker)
         {
             _currentWriteStatement = node;

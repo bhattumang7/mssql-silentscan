@@ -39,6 +39,8 @@ public sealed class WriteLossLengthTruncationPairedOracleTests : RuleOracle
 
     private const string ColumnTruncating = "value-written-to-a-shorter-column-with-ansi-warnings-off";
 
+    private const string ConversionTruncating = "conversion-without-a-length-of-a-longer-value";
+
     protected override IReadOnlyList<Func<IFinding, IFinding>> ClaimMutations { get; } =
     [
         finding => ((WriteLossFinding)finding) with { ColumnName = "@other" },
@@ -52,6 +54,7 @@ public sealed class WriteLossLengthTruncationPairedOracleTests : RuleOracle
         new(SelectTruncating, SelectTruncated, "EXEC dbo.P;"),
         new(DefaultTruncating, DefaultTruncated, "EXEC dbo.P;"),
         new(ColumnTruncating, ColumnTruncated, "EXEC dbo.P;"),
+        new(ConversionTruncating, "CREATE PROCEDURE dbo.P AS BEGIN DECLARE @src VARCHAR(200) = REPLICATE('a', 100); SELECT CAST(@src AS VARCHAR) AS V; END\nGO\n", "EXEC dbo.P;"),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
@@ -61,5 +64,6 @@ public sealed class WriteLossLengthTruncationPairedOracleTests : RuleOracle
         new(new("value-selected-fits-the-variable", SelectFitting, "EXEC dbo.P;"), SelectTruncating, OwnSetup: true),
         new(new("default-value-fits-the-parameter", DefaultFitting, "EXEC dbo.P;"), DefaultTruncating, OwnSetup: true),
         new(new("value-fits-the-column", ColumnFitting, "EXEC dbo.P;"), ColumnTruncating, OwnSetup: true),
+        new(new("conversion-with-a-length-that-fits", "CREATE PROCEDURE dbo.P AS BEGIN DECLARE @src VARCHAR(200) = REPLICATE('a', 100); SELECT CAST(@src AS VARCHAR(200)) AS V; END\nGO\n", "EXEC dbo.P;"), ConversionTruncating, OwnSetup: true),
     ];
 }
