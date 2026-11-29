@@ -374,31 +374,10 @@ public static class ReadableScanReportWriter
                     f.TableQualifiedName is { } table ? $"{table}.{f.ColumnName}" : f.ColumnName,
                     f.TargetType.ToString(),
                     f.SourceType.ToString(),
-                    DescribeWriteLossKind(f.Kind),
+                    WriteLossRiskText.Summary(f.Kind),
                 })]);
         }
     }
-
-    private static string DescribeWriteLossKind(WriteLossKind kind) => kind switch
-    {
-        WriteLossKind.UnicodeToNonUnicodeReplacement => "Unicode characters outside the target's codepage become '?'",
-        WriteLossKind.ApproximateToExactTruncation => "fractional part silently dropped",
-        WriteLossKind.NumericScaleNarrowing => "digits past the target's scale silently lost",
-        WriteLossKind.TemporalPrecisionLoss => "the date or the time-of-day is silently dropped",
-        WriteLossKind.LengthTruncation => "characters/bytes past the target's length silently dropped",
-        WriteLossKind.TemporalScaleNarrowing => "fractional-second digits silently rounded away",
-        WriteLossKind.TemporalOffsetDropped => "UTC offset silently dropped",
-        WriteLossKind.SmallDateTimeRounding => "seconds silently rounded to the nearest minute",
-        WriteLossKind.ExactToApproximatePrecisionLoss => "digits beyond what the approximate target keeps are silently lost",
-        WriteLossKind.NumericToBit => "every non-zero number is silently stored as 1",
-        WriteLossKind.TextConversionPrecisionLoss => "digits or seconds the default text form leaves out are silently lost",
-        WriteLossKind.ConcatenationTruncation => "text past 8000 bytes of a concatenation is silently cut off",
-        WriteLossKind.QuoteNameNull => "a value longer than 128 characters silently becomes NULL",
-        WriteLossKind.LikeRangeMatchesBeyondAscii => "a LIKE range also matches characters beyond the ones it spells out",
-        WriteLossKind.StrOutputLoss => "asterisks or rounded digits are silently printed",
-        WriteLossKind.FormatMinutesAsMonth => "minutes are printed where the month was meant",
-        _ => kind.ToString(),
-    };
 
     private static IEnumerable<ReadableBlock> Tier1(ScanReport report, int level, string? pathBase)
     {
@@ -600,7 +579,7 @@ public static class ReadableScanReportWriter
                 f.CallerExpressionDisplay,
                 f.CallerTypeDisplay,
                 f.FormalParameterTypeDisplay,
-                DescribeWriteLossKind(f.Kind),
+                WriteLossRiskText.Summary(f.Kind),
             })]);
     }
 
@@ -626,7 +605,7 @@ public static class ReadableScanReportWriter
                 f.CallerExpressionDisplay,
                 f.CallerTypeDisplay,
                 f.FormalParameterTypeDisplay,
-                DescribeWriteLossKind(f.Kind),
+                WriteLossRiskText.Summary(f.Kind),
             })]);
     }
 
@@ -653,7 +632,7 @@ public static class ReadableScanReportWriter
                 f.CallerExpressionDisplay,
                 f.CallerTypeDisplay,
                 f.ColumnTypeDisplay,
-                DescribeWriteLossKind(f.Kind),
+                WriteLossRiskText.Summary(f.Kind),
             })]);
     }
 
@@ -679,7 +658,7 @@ public static class ReadableScanReportWriter
                 f.CallerExpressionDisplay,
                 f.CallerTypeDisplay,
                 f.DeclaredParameterTypeDisplay,
-                DescribeWriteLossKind(f.Kind),
+                WriteLossRiskText.Summary(f.Kind),
             })]);
     }
 
@@ -1099,7 +1078,7 @@ public static class ReadableScanReportWriter
                 f.CheckExpressionTypeDisplay,
                 f.ReplacementValueDisplay,
                 f.ReplacementValueTypeDisplay,
-                DescribeWriteLossKind(f.Kind),
+                WriteLossRiskText.Summary(f.Kind),
             })]);
     }
 

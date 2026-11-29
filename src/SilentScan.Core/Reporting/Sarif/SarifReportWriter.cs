@@ -278,8 +278,8 @@ public static class SarifReportWriter
         var level = FloorLevelForConfidence(LevelWarning, finding.Confidence);
         var callerLabel = finding.CallerScopeQualifiedName ?? TopLevelBatchCallerLabel;
         var message = finding.IsOutputWriteback
-            ? $"EXEC '{finding.CalleeQualifiedName}': OUTPUT parameter '{finding.FormalParameterName}' ({finding.FormalParameterTypeDisplay}) writes its final value back into '{finding.CallerExpressionDisplay}' ({finding.CallerTypeDisplay}) in {callerLabel} - {DescribeWriteLossKind(finding.Kind)}."
-            : $"EXEC '{finding.CalleeQualifiedName}': parameter '{finding.FormalParameterName}' ({finding.FormalParameterTypeDisplay}) receives '{finding.CallerExpressionDisplay}' ({finding.CallerTypeDisplay}) from {callerLabel} - {DescribeWriteLossKind(finding.Kind)}.";
+            ? $"EXEC '{finding.CalleeQualifiedName}': OUTPUT parameter '{finding.FormalParameterName}' ({finding.FormalParameterTypeDisplay}) writes its final value back into '{finding.CallerExpressionDisplay}' ({finding.CallerTypeDisplay}) in {callerLabel} - {WriteLossRiskText.Sentence(finding.Kind)}."
+            : $"EXEC '{finding.CalleeQualifiedName}': parameter '{finding.FormalParameterName}' ({finding.FormalParameterTypeDisplay}) receives '{finding.CallerExpressionDisplay}' ({finding.CallerTypeDisplay}) from {callerLabel} - {WriteLossRiskText.Sentence(finding.Kind)}.";
 
         return BuildResult(ruleId, level, message, finding.SourcePath, finding.Line, startColumn: finding.Column);
     }
@@ -289,7 +289,7 @@ public static class SarifReportWriter
         var ruleId = SarifRuleCatalog.RuleId(SarifRuleCatalog.TvfCallArgumentMismatchRuleId, finding.Confidence);
         var level = FloorLevelForConfidence(LevelWarning, finding.Confidence);
         var callerLabel = finding.CallerScopeQualifiedName ?? TopLevelBatchCallerLabel;
-        var message = $"'{finding.CalleeQualifiedName}': parameter '{finding.FormalParameterName}' ({finding.FormalParameterTypeDisplay}) receives '{finding.CallerExpressionDisplay}' ({finding.CallerTypeDisplay}) from {callerLabel} - {DescribeWriteLossKind(finding.Kind)}.";
+        var message = $"'{finding.CalleeQualifiedName}': parameter '{finding.FormalParameterName}' ({finding.FormalParameterTypeDisplay}) receives '{finding.CallerExpressionDisplay}' ({finding.CallerTypeDisplay}) from {callerLabel} - {WriteLossRiskText.Sentence(finding.Kind)}.";
 
         return BuildResult(ruleId, level, message, finding.SourcePath, finding.Line, startColumn: finding.Column);
     }
@@ -300,7 +300,7 @@ public static class SarifReportWriter
         var ruleId = SarifRuleCatalog.RuleId(SarifRuleCatalog.ProcCallTableValuedArgumentMismatchRuleId, finding.Confidence);
         var level = FloorLevelForConfidence(LevelWarning, finding.Confidence);
         var callerLabel = finding.CallerScopeQualifiedName ?? TopLevelBatchCallerLabel;
-        var message = $"EXEC '{finding.CalleeQualifiedName}': table-valued parameter '{finding.FormalParameterName}' ({finding.TableTypeQualifiedName}) column '{finding.ColumnName}' ({finding.ColumnTypeDisplay}) was populated with '{finding.CallerExpressionDisplay}' ({finding.CallerTypeDisplay}) in {callerLabel} - {DescribeWriteLossKind(finding.Kind)}.";
+        var message = $"EXEC '{finding.CalleeQualifiedName}': table-valued parameter '{finding.FormalParameterName}' ({finding.TableTypeQualifiedName}) column '{finding.ColumnName}' ({finding.ColumnTypeDisplay}) was populated with '{finding.CallerExpressionDisplay}' ({finding.CallerTypeDisplay}) in {callerLabel} - {WriteLossRiskText.Sentence(finding.Kind)}.";
 
         return BuildResult(ruleId, level, message, finding.SourcePath, finding.Line, startColumn: finding.Column);
     }
@@ -312,8 +312,8 @@ public static class SarifReportWriter
         var level = FloorLevelForConfidence(LevelWarning, finding.Confidence);
         var callerLabel = finding.CallerScopeQualifiedName ?? TopLevelBatchCallerLabel;
         var message = finding.IsOutputWriteback
-            ? $"sp_executesql: declared OUTPUT parameter '{finding.ParameterName}' ({finding.DeclaredParameterTypeDisplay}) writes its final value back into '{finding.CallerExpressionDisplay}' ({finding.CallerTypeDisplay}) in {callerLabel} - {DescribeWriteLossKind(finding.Kind)}."
-            : $"sp_executesql: declared parameter '{finding.ParameterName}' ({finding.DeclaredParameterTypeDisplay}) receives '{finding.CallerExpressionDisplay}' ({finding.CallerTypeDisplay}) from {callerLabel} - {DescribeWriteLossKind(finding.Kind)}.";
+            ? $"sp_executesql: declared OUTPUT parameter '{finding.ParameterName}' ({finding.DeclaredParameterTypeDisplay}) writes its final value back into '{finding.CallerExpressionDisplay}' ({finding.CallerTypeDisplay}) in {callerLabel} - {WriteLossRiskText.Sentence(finding.Kind)}."
+            : $"sp_executesql: declared parameter '{finding.ParameterName}' ({finding.DeclaredParameterTypeDisplay}) receives '{finding.CallerExpressionDisplay}' ({finding.CallerTypeDisplay}) from {callerLabel} - {WriteLossRiskText.Sentence(finding.Kind)}.";
 
         return BuildResult(ruleId, level, message, finding.SourcePath, finding.Line, startColumn: finding.Column);
     }
@@ -958,7 +958,7 @@ public static class SarifReportWriter
     {
         var ruleId = SarifRuleCatalog.RuleId(SarifRuleCatalog.IsNullReplacementValueTruncationRuleId, finding.Confidence);
         var level = FloorLevelForConfidence(LevelWarning, finding.Confidence);
-        var message = $"ISNULL('{finding.CheckExpressionDisplay}' ({finding.CheckExpressionTypeDisplay}), '{finding.ReplacementValueDisplay}' ({finding.ReplacementValueTypeDisplay})): the result always takes the check expression's exact type - {DescribeWriteLossKind(finding.Kind)}.";
+        var message = $"ISNULL('{finding.CheckExpressionDisplay}' ({finding.CheckExpressionTypeDisplay}), '{finding.ReplacementValueDisplay}' ({finding.ReplacementValueTypeDisplay})): the result always takes the check expression's exact type - {WriteLossRiskText.Sentence(finding.Kind)}.";
 
         return BuildResult(ruleId, level, message, finding.SourcePath, finding.Line, startColumn: finding.Column);
     }
@@ -973,7 +973,6 @@ public static class SarifReportWriter
 
         return BuildResult(ruleId, level, message, finding.SourcePath, finding.Line, startColumn: finding.Column);
     }
-
 
     private static SarifResult ToResult(QueryAntiPatternFinding finding)
     {
@@ -1024,7 +1023,7 @@ public static class SarifReportWriter
         var ruleId = SarifRuleCatalog.RuleId(SarifRuleCatalog.TempTableExecShapeRuleId(finding.Kind), finding.Confidence);
 
         var typeLevel = FloorLevelForConfidence(LevelWarning, finding.Confidence);
-        var typeMessage = $"INSERT INTO {finding.TempTableQualifiedName} EXEC {finding.ExecutedProcQualifiedName}: position {finding.ColumnPosition} ('{finding.ColumnName}', {finding.TempColumnTypeDisplay}) receives {finding.DescribedColumnTypeDisplay} from the executed proc's real result set - {DescribeWriteLossKind(finding.WriteLoss!.Value)}.";
+        var typeMessage = $"INSERT INTO {finding.TempTableQualifiedName} EXEC {finding.ExecutedProcQualifiedName}: position {finding.ColumnPosition} ('{finding.ColumnName}', {finding.TempColumnTypeDisplay}) receives {finding.DescribedColumnTypeDisplay} from the executed proc's real result set - {WriteLossRiskText.Sentence(finding.WriteLoss!.Value)}.";
         return BuildResult(ruleId, typeLevel, typeMessage, finding.SourcePath, finding.Line, startColumn: finding.Column);
     }
 
@@ -1033,7 +1032,7 @@ public static class SarifReportWriter
         var ruleId = SarifRuleCatalog.RuleId(SarifRuleCatalog.ExecResultSetsShapeRuleId(finding.Kind), finding.Confidence);
 
         var typeLevel = FloorLevelForConfidence(LevelWarning, finding.Confidence);
-        var typeMessage = $"EXEC {finding.ExecutedProcQualifiedName} WITH RESULT SETS: position {finding.ColumnPosition} ('{finding.ColumnName}', {finding.DeclaredColumnTypeDisplay}) receives {finding.DescribedColumnTypeDisplay} from the executed proc's real result set - {DescribeWriteLossKind(finding.WriteLoss!.Value)}.";
+        var typeMessage = $"EXEC {finding.ExecutedProcQualifiedName} WITH RESULT SETS: position {finding.ColumnPosition} ('{finding.ColumnName}', {finding.DeclaredColumnTypeDisplay}) receives {finding.DescribedColumnTypeDisplay} from the executed proc's real result set - {WriteLossRiskText.Sentence(finding.WriteLoss!.Value)}.";
         return BuildResult(ruleId, typeLevel, typeMessage, finding.SourcePath, finding.Line, startColumn: finding.Column);
     }
 
@@ -1051,18 +1050,10 @@ public static class SarifReportWriter
                 $"'{target}' ({finding.TargetType}) is assigned a concatenation whose bounded parts can reach {finding.SourceType.Length} characters",
             _ => $"'{target}' ({finding.TargetType}) is assigned a {finding.SourceType} value",
         };
-        var message = $"{action} - {DescribeWriteLossKind(finding.Kind)}.{DynamicSqlOriginNote(finding.DynamicSqlCallSite)}";
+        var message = $"{action} - {WriteLossRiskText.Sentence(finding.Kind)}.{DynamicSqlOriginNote(finding.DynamicSqlCallSite)}";
 
         return BuildResult(ruleId, level, message, finding.SourcePath, finding.Line, finding.ColumnPosition);
     }
-
-    private static string DescribeFunctionUse(WriteLossKind kind) => kind switch
-    {
-        WriteLossKind.LikeRangeMatchesBeyondAscii => "is matched against a pattern character range",
-        WriteLossKind.StrOutputLoss => "is formatted by STR",
-        WriteLossKind.FormatMinutesAsMonth => "is formatted by FORMAT",
-        _ => "is passed to QUOTENAME",
-    };
 
     private static SarifResult ToResult(TvfFenceFinding finding)
     {
@@ -1213,25 +1204,12 @@ public static class SarifReportWriter
     private static string DescribeTransformationSite(TransformationSite site) =>
         site.SourcePath is null ? site.Description : $"{site.Description} at {site.SourcePath}:{site.Line}";
 
-    private static string DescribeWriteLossKind(WriteLossKind kind) => kind switch
+    private static string DescribeFunctionUse(WriteLossKind kind) => kind switch
     {
-        WriteLossKind.UnicodeToNonUnicodeReplacement => "characters outside the target collation's codepage are silently replaced with a best-fit character or '?'",
-        WriteLossKind.ApproximateToExactTruncation => "the fractional part is silently lost",
-        WriteLossKind.NumericScaleNarrowing => "digits past the target's scale are silently lost",
-        WriteLossKind.TemporalPrecisionLoss => "the date or the time-of-day is silently dropped",
-        WriteLossKind.LengthTruncation => "characters/bytes past the target's declared length are silently dropped, and an integer that does not fit becomes '*'",
-        WriteLossKind.TemporalScaleNarrowing => "fractional-second digits past the target's precision are silently rounded away",
-        WriteLossKind.TemporalOffsetDropped => "the UTC offset is silently dropped, keeping the local date/time digits unchanged",
-        WriteLossKind.SmallDateTimeRounding => "the seconds and fractional seconds are silently rounded to the nearest minute",
-        WriteLossKind.ExactToApproximatePrecisionLoss => "digits beyond what the approximate target keeps are silently lost",
-        WriteLossKind.NumericToBit => "every non-zero number is silently stored as 1",
-        WriteLossKind.TextConversionPrecisionLoss => "digits or seconds the default text form leaves out are silently lost",
-        WriteLossKind.ConcatenationTruncation => "text past 8000 bytes of a concatenation is silently cut off before it reaches the target",
-        WriteLossKind.QuoteNameNull => "a value longer than 128 characters silently turns the result into NULL",
-        WriteLossKind.LikeRangeMatchesBeyondAscii => "the range also matches characters beyond the ones it spells out",
-        WriteLossKind.StrOutputLoss => "STR silently prints asterisks or rounds away digits",
-        WriteLossKind.FormatMinutesAsMonth => "mm in the format prints minutes, not the month",
-        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unhandled WriteLossKind."),
+        WriteLossKind.LikeRangeMatchesBeyondAscii => "is matched against a pattern character range",
+        WriteLossKind.StrOutputLoss => "is formatted by STR",
+        WriteLossKind.FormatMinutesAsMonth => "is formatted by FORMAT",
+        _ => "is passed to QUOTENAME",
     };
 
     private static string DescribeIndexNote(PredicateOperand.Column column) => column.Indexed switch

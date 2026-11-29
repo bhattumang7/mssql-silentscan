@@ -20,8 +20,9 @@ public static class TypedPredicateExtractor
         var ledger = new SkipLedger();
         var settings = new StatementSettings(
             SetOptionByStatementResolver.Resolve(parseResult.Fragment, SetOptions.NumericRoundAbort, setting: true),
-            SetOptionByStatementResolver.ResolveCertain(parseResult.Fragment, SetOptions.AnsiWarnings, setting: false));
-        var rule = new Rule(parseResult.SourcePath, catalog, resolvedViews, externalVariables, ledger, callerScopeByCalleeScope, settings, callGraph);
+            SetOptionByStatementResolver.ResolveCertain(parseResult.Fragment, SetOptions.AnsiWarnings, setting: false),
+            callGraph);
+        var rule = new Rule(parseResult.SourcePath, catalog, resolvedViews, externalVariables, ledger, callerScopeByCalleeScope, settings);
         var walker = new ModuleWalker(
             parseResult.SourcePath, catalog, resolvedViews, rules: [rule],
             callerContext: new ModuleWalkerCallerContext(ledger, enclosingScope?.ProcScope, callerScopeByCalleeScope));
@@ -40,7 +41,8 @@ public static class TypedPredicateExtractor
 
     private sealed record StatementSettings(
         IReadOnlyDictionary<TSqlStatement, bool> NumericRoundAbortOn,
-        IReadOnlyDictionary<TSqlStatement, bool> AnsiWarningsOff);
+        IReadOnlyDictionary<TSqlStatement, bool> AnsiWarningsOff,
+        ProcCallGraph? CallGraph);
 
     private sealed class Rule(
         string sourcePath,
@@ -49,8 +51,7 @@ public static class TypedPredicateExtractor
         IReadOnlyDictionary<string, SqlType?>? externalVariables,
         SkipLedger ledger,
         IReadOnlyDictionary<string, IReadOnlyList<string>>? callerScopeByCalleeScope,
-        StatementSettings settings,
-        ProcCallGraph? callGraph) : IModuleRule
+        StatementSettings settings) : IModuleRule
     {
         private const string PredicateOperandConstructKind = "predicate operand";
 
@@ -210,7 +211,7 @@ public static class TypedPredicateExtractor
 
         private void RecordCallerArgumentLengths(IList<ProcedureParameter> parameters, ModuleWalker walker)
         {
-            if (callGraph is null || walker.CurrentProcScope is not { } procedure)
+            if (settings.CallGraph is not { } callGraph || walker.CurrentProcScope is not { } procedure)
             {
                 return;
             }
@@ -573,37 +574,33 @@ public static class TypedPredicateExtractor
 
         public void OnEnterFunctionCall(FunctionCall node, ModuleWalker walker)
         {
-            var name = node.FunctionName.Value;
-            if (node.CallTarget is null && name.Equals("QUOTENAME", StringComparison.OrdinalIgnoreCase) && node.Parameters.Count > 0)
-            {
-                CheckQuoteName(node.Parameters[0], walker);
-                return;
-            }
-
-            if (node.CallTarget is null && name.Equals("PATINDEX", StringComparison.OrdinalIgnoreCase) && node.Parameters.Count == 2)
-            {
-                CheckPatternRange(node.Parameters[1], node.Parameters[0], node, walker);
-                return;
-            }
-
-            if (node.CallTarget is null && name.Equals("STR", StringComparison.OrdinalIgnoreCase) && node.Parameters.Count > 0)
-            {
-                CheckStr(node, walker);
-                return;
-            }
-
-            if (node.CallTarget is null && name.Equals("FORMAT", StringComparison.OrdinalIgnoreCase) && node.Parameters.Count > 1)
-            {
-                CheckFormat(node, walker);
-                return;
-            }
-
-            if (node.CallTarget is not null
-                || !name.Equals("CONCAT", StringComparison.OrdinalIgnoreCase) && !name.Equals("CONCAT_WS", StringComparison.OrdinalIgnoreCase))
+            if (node.CallTarget is not null)
             {
                 return;
             }
 
+            switch (node.FunctionName.Value.ToUpperInvariant())
+            {
+                case "QUOTENAME" when node.Parameters.Count > 0:
+                    CheckQuoteName(node.Parameters[0], walker);
+                    break;
+                case "PATINDEX" when node.Parameters.Count == 2:
+                    CheckPatternRange(node.Parameters[1], node.Parameters[0], node, walker);
+                    break;
+                case "STR" when node.Parameters.Count > 0:
+                    CheckStr(node, walker);
+                    break;
+                case "FORMAT" when node.Parameters.Count > 1:
+                    CheckFormat(node, walker);
+                    break;
+                case "CONCAT" or "CONCAT_WS":
+                    CheckConcatArguments(node, walker);
+                    break;
+            }
+        }
+
+        private void CheckConcatArguments(FunctionCall node, ModuleWalker walker)
+        {
             var scopeChain = walker.CurrentScopeChain();
             foreach (var argument in node.Parameters)
             {
