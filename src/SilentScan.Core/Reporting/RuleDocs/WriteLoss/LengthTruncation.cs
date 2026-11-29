@@ -20,6 +20,11 @@ internal static class LengthTruncation
             that is too short for it loses bytes with no error, whatever ANSI_WARNINGS is set to. So
             does a longer binary value assigned to an integer, money or uniqueidentifier target.
 
+            Two kinds of value are changed in a column just as in a variable, whatever
+            ANSI_WARNINGS is set to. A date or time value written to a string shorter than its text
+            is cut off. A TINYINT, SMALLINT or INT whose digits do not fit a CHAR or VARCHAR is
+            stored as a single '*'.
+
             Inserting or updating a table column with a value longer than its declared length
             normally raises an error ("String or binary data would be truncated"), which this rule
             leaves to the engine. Under SET ANSI_WARNINGS OFF that error is not raised and the
