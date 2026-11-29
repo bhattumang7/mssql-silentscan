@@ -1,3 +1,7 @@
+using SilentScan.Core.Catalog;
+using SilentScan.Core.Diagnostics;
+using SilentScan.Core.Parsing;
+using SilentScan.Core.Predicates;
 using SilentScan.Tests.Support;
 
 namespace SilentScan.Tests.Predicates;
@@ -50,6 +54,26 @@ public sealed class WriteLossLengthAndTextClaimsOracleTests : OracleTestFixture
     public async Task RoundingToAShorterScaleCanChangeTheDate()
     {
         await AssertStoredAsync("DATETIME2(7)", "'2024-12-31 23:59:59.9999999'", "DATETIME2(0)", "2025-01-01T00:00:00");
+    }
+
+    [Theory]
+    [Trait("Rule", FindingRuleIds.ProcCallArgumentMismatchRuleId)]
+    [InlineData("VARCHAR", "'abc'", "a")]
+    [InlineData("NVARCHAR", "N'abc'", "a")]
+    [InlineData("VARCHAR(3)", "'abc'", "abc")]
+    public async Task AStringParameterDeclaredWithoutALengthKeepsOneCharacterOfTheArgument(string type, string argument, string kept)
+    {
+        var callee = $"CREATE PROCEDURE dbo.Probe @v {type} AS BEGIN SELECT @v; END";
+        var caller = $"CREATE PROCEDURE dbo.Caller AS BEGIN EXEC dbo.Probe @v = {argument}; END";
+        await ExecuteAsync(callee);
+        await ExecuteAsync(caller);
+        Assert.Equal(kept, await ScalarAsync<string>("EXEC dbo.Caller;"));
+
+        var parsed = SqlScriptParser.ParseText("test.sql", callee + "\nGO\n" + caller);
+        var catalog = CatalogBuilder.Build([parsed]);
+        var findings = ProcCallArgumentMismatchScanner.Scan(ProcCallGraphBuilder.Build([parsed], catalog, new SkipLedger()));
+
+        Assert.Equal(kept != "abc", findings.Count > 0);
     }
 
     private async Task AssertStoredAsync(string sourceType, string value, string targetType, string stored)

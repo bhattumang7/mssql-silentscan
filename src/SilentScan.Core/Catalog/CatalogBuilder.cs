@@ -656,7 +656,7 @@ public static partial class CatalogBuilder
                     && catalog.Find(SchemaObjectNameHelper.Qualify(userType.Name)) is { Kind: CatalogTableKind.TableType }
                     ? SchemaObjectNameHelper.Qualify(userType.Name)
                     : null;
-                var resolvedType = tableTypeQualifiedName is not null ? null : SqlTypeReferenceResolver.Resolve(parameter.DataType, columnCollation: null, catalog.TypeAliases);
+                var resolvedType = tableTypeQualifiedName is not null ? null : SqlTypeReferenceResolver.Resolve(parameter.DataType, columnCollation: null, catalog.TypeAliases, unsizedStringOrBinaryDefaultLength: 1);
                 registered.Add(new ProcedureParameterInfo(parameter.VariableName.Value, resolvedType, parameter.Modifier == ParameterModifier.Output, tableTypeQualifiedName));
             }
 
@@ -1260,12 +1260,12 @@ public static partial class CatalogBuilder
             var droppedColumnNames = dropStatement.AlterTableDropTableElements
                 .Where(e => e.TableElementType == TableElementType.Column)
                 .Select(e => e.Name.Value)
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                .ToHashSet(catalog.IdentifierComparer);
 
             var droppedConstraintOrIndexNames = dropStatement.AlterTableDropTableElements
                 .Where(e => e.TableElementType is TableElementType.Constraint or TableElementType.Index)
                 .Select(e => e.Name.Value)
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                .ToHashSet(catalog.IdentifierComparer);
 
             if (droppedColumnNames.Count == 0 && droppedConstraintOrIndexNames.Count == 0)
             {
