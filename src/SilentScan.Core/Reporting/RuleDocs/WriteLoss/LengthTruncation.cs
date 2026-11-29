@@ -17,7 +17,8 @@ internal static class LengthTruncation
 
             A fixed-size value behaves the same way against a shorter binary target. An integer,
             money or uniqueidentifier value assigned to a BINARY or VARBINARY variable or column
-            that is too short for it loses bytes with no error, whatever ANSI_WARNINGS is set to.
+            that is too short for it loses bytes with no error, whatever ANSI_WARNINGS is set to. So
+            does a longer binary value assigned to an integer, money or uniqueidentifier target.
 
             Inserting or updating a table column with a value longer than its declared length
             normally raises an error ("String or binary data would be truncated"), which this rule

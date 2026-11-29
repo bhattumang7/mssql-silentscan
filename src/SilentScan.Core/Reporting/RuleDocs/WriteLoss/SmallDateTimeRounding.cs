@@ -18,7 +18,7 @@ internal static class SmallDateTimeRounding
             apart can collapse into the same stored value, an event can end up recorded a minute
             later than it happened, and a later comparison against the original value no longer
             matches. The same rounding applies to variable assignment and to INSERT or UPDATE into a
-            table column. A TIME value assigned to SMALLDATETIME is rounded in the same way.
+            table column. A TIME value, or a fractional number of days, assigned to SMALLDATETIME is rounded in the same way.
             """,
         HowToFixIt: """
             Declare the target as DATETIME2 with the precision the data needs if the seconds
