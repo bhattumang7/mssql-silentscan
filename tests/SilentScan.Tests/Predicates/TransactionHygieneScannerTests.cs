@@ -89,4 +89,19 @@ public sealed class TransactionHygieneScannerTests
 
         Assert.Empty(Scan(body));
     }
+
+    [Theory]
+    [InlineData("@@TRANCOUNT > 0")]
+    [InlineData("@@TRANCOUNT >= 1")]
+    [InlineData("@@TRANCOUNT <> 0")]
+    [InlineData("XACT_STATE() <> 0")]
+    [InlineData("XACT_STATE() != 0")]
+    [InlineData("0 <> XACT_STATE()")]
+    public void CatchRollsBackUnderTransactionStateGuard_NeverFires(string guard)
+    {
+        var findings = Scan(
+            $"BEGIN TRANSACTION;\nBEGIN TRY\nSELECT 1;\nCOMMIT TRANSACTION;\nEND TRY\nBEGIN CATCH\nIF ({guard}) ROLLBACK TRANSACTION;\nEND CATCH");
+
+        Assert.Empty(findings);
+    }
 }

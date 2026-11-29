@@ -67,7 +67,9 @@ public static class TvfFenceMap
 
         if (kind is TableValuedFunctionKind.MultiStatement or TableValuedFunctionKind.Clr)
         {
-            return new TvfFenceOrigin(qualifiedName, kind, view.SourcePath, functionRef.Reference.StartLine, Depth: 1, SoleRowSource: true);
+            return new TvfFenceOrigin(
+                qualifiedName, kind, view.SourcePath, functionRef.Reference.StartLine, Depth: 1, SoleRowSource: true,
+                PassedInlineParameters: ReferencedVariableNames(functionRef.Reference.Parameters));
         }
 
         return context.ViewsByName.TryGetValue(qualifiedName, out var inlineTvfDefinition)
@@ -83,5 +85,24 @@ public static class TvfFenceMap
             : null;
     }
 
-    private static TvfFenceOrigin? Inherit(TvfFenceOrigin? origin) => origin is null ? null : origin with { Depth = origin.Depth + 1 };
+    private static TvfFenceOrigin? Inherit(TvfFenceOrigin? origin) =>
+        origin is null ? null : origin with { Depth = origin.Depth + 1, PassedInlineParameters = null };
+
+    private static List<string> ReferencedVariableNames(IList<ScalarExpression> arguments)
+    {
+        var finder = new VariableReferenceFinder();
+        foreach (var argument in arguments)
+        {
+            argument.Accept(finder);
+        }
+
+        return finder.Names;
+    }
+
+    private sealed class VariableReferenceFinder : TSqlFragmentVisitor
+    {
+        public List<string> Names { get; } = [];
+
+        public override void ExplicitVisit(VariableReference node) => Names.Add(node.Name);
+    }
 }

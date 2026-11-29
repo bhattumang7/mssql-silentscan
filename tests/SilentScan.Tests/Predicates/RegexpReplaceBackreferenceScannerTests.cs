@@ -105,4 +105,18 @@ public sealed class RegexpReplaceBackreferenceScannerTests
     {
         Assert.Equal(fires, Scan($"SELECT REGEXP_REPLACE('a(b', '{pattern}', '{replacement}');").Count > 0);
     }
+
+    [Theory]
+    [InlineData(@"[^)]+(a)", 1)]
+    [InlineData(@"[](](a)", 1)]
+    [InlineData(@"[\](](a)", 1)]
+    [InlineData(@"[[:digit:](]+(a)", 1)]
+    [InlineData(@"\Q((", 0)]
+    [InlineData(@"\((a)", 1)]
+    public void CaptureGroupCount_IgnoresParenthesesThatAreNotGroups(string pattern, int groups)
+    {
+        var findings = Scan($"SELECT REGEXP_REPLACE('a', '{pattern}', '\\{groups + 1}\\{Math.Max(groups, 0)}');");
+
+        Assert.Equal($"\\{groups + 1}", Assert.Single(findings).Token);
+    }
 }

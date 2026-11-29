@@ -33,6 +33,35 @@ public static class NonUniqueUpdateSourceScanner
     {
         public List<NonUniqueUpdateSourceFinding> Findings { get; } = [];
 
+        private readonly Dictionary<string, SqlTypeCategory> _variableCategories = new(StringComparer.OrdinalIgnoreCase);
+
+        public void OnEnterTSqlBatch(TSqlBatch node, ModuleWalker walker) => _variableCategories.Clear();
+
+        public void OnEnterProcedureOrFunctionBody(ProcedureStatementBodyBase node, ModuleWalker walker)
+        {
+            _variableCategories.Clear();
+            foreach (var parameter in node.Parameters)
+            {
+                RecordVariable(parameter);
+            }
+        }
+
+        public void OnEnterDeclareVariableStatement(DeclareVariableStatement node, ModuleWalker walker)
+        {
+            foreach (var declaration in node.Declarations)
+            {
+                RecordVariable(declaration);
+            }
+        }
+
+        private void RecordVariable(DeclareVariableElement declaration)
+        {
+            if (SqlTypeReferenceResolver.Resolve(declaration.DataType, columnCollation: null, catalog.TypeAliases) is { } type)
+            {
+                _variableCategories[declaration.VariableName.Value] = type.Category;
+            }
+        }
+
         public void OnEnterUpdateStatementScope(UpdateStatement node, ScopeChain scopeChain, ModuleWalker walker)
         {
             var spec = node.UpdateSpecification;
@@ -276,6 +305,7 @@ public static class NonUniqueUpdateSourceScanner
                     {
                         IntegerLiteral => category is SqlTypeCategory.TinyInt or SqlTypeCategory.SmallInt
                             or SqlTypeCategory.Int or SqlTypeCategory.BigInt,
+                        VariableReference variable => _variableCategories.TryGetValue(variable.Name, out var declared) && declared == category,
                         _ => ColumnAliasHelpers.ColumnNameIfQualifiedByAlias(otherSide, targetAlias, catalog.IdentifierComparer) is { } target
                             && targetTable?.FindColumn(target, catalog.IdentifierComparer)?.Type?.Category == category,
                     };

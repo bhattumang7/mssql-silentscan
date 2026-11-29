@@ -143,7 +143,8 @@ public sealed partial class BuiltinMatrixGenerator
         }
 
         await using var command = new SqlCommand(
-            $"SELECT CAST(COLUMNPROPERTY(OBJECT_ID('{table}'), 'cc', 'IsDeterministic') AS VARCHAR(5)), CAST(COLUMNPROPERTY(OBJECT_ID('{table}'), 'cc', 'IsPrecise') AS VARCHAR(5));", connection);
+            "SELECT CAST(COLUMNPROPERTY(OBJECT_ID(@table), 'cc', 'IsDeterministic') AS VARCHAR(5)), CAST(COLUMNPROPERTY(OBJECT_ID(@table), 'cc', 'IsPrecise') AS VARCHAR(5));", connection);
+        command.Parameters.AddWithValue("@table", table);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         await reader.ReadAsync(cancellationToken);
         return ((await reader.IsDBNullAsync(0, cancellationToken)) ? "NULL" : reader.GetString(0), (await reader.IsDBNullAsync(1, cancellationToken)) ? "NULL" : reader.GetString(1));

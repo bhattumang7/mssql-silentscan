@@ -185,11 +185,20 @@ public static class StringConcatNullScanner
             return [.. spec.SelectElements
                 .Select((element, index) => element is SelectScalarExpression { Expression: ColumnReferenceExpression column } scalar
                     && rejected.Contains(ReferenceKeyOf(column))
-                    ? index < declaredColumns.Count
-                        ? declaredColumns[index].Value
-                        : scalar.ColumnName?.Value ?? column.MultiPartIdentifier.Identifiers[^1].Value
+                    ? OutputColumnName(declaredColumns, index, scalar, column)
                     : null)
                 .OfType<string>()];
+        }
+
+        private static string OutputColumnName(
+            IList<Identifier> declaredColumns, int index, SelectScalarExpression scalar, ColumnReferenceExpression column)
+        {
+            if (index < declaredColumns.Count)
+            {
+                return declaredColumns[index].Value;
+            }
+
+            return scalar.ColumnName?.Value ?? column.MultiPartIdentifier.Identifiers[^1].Value;
         }
 
         private bool IsRejectedByAnEnclosingQuery(string referenceKey)

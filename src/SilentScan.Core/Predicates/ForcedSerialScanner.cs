@@ -38,19 +38,16 @@ public static class ForcedSerialScanner
 
     private static HashSet<string> FindCatalogReadingViews(IReadOnlyList<ViewDefinition> views)
     {
-        var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> found = new(StringComparer.OrdinalIgnoreCase);
         var pending = views.Select(view => (view.QualifiedName, References: ReferencedTables(view.SelectStatement))).ToList();
-        while (pending.RemoveAll(view => view.References.Any(r => ReadsSystemCatalog(r, found)) && Add(found, view.QualifiedName)) > 0)
+        int added;
+        do
         {
+            added = pending.RemoveAll(view => view.References.Any(r => ReadsSystemCatalog(r, found)) && found.Add(view.QualifiedName));
         }
+        while (added > 0);
 
         return found;
-
-        static bool Add(HashSet<string> set, string name)
-        {
-            set.Add(name);
-            return true;
-        }
     }
 
     private static List<NamedTableReference> ReferencedTables(TSqlFragment query)

@@ -1076,10 +1076,19 @@ public static partial class CatalogBuilder
         private static partial System.Text.RegularExpressions.Regex NamePartRegex();
 
         private static List<string> SplitNameParts(string name) =>
-            [.. NamePartRegex().Matches(name).Cast<System.Text.RegularExpressions.Match>().Select(match =>
-                match.Groups["bracketed"] is { Success: true } bracketed ? bracketed.Value.Replace("]]", "]", StringComparison.Ordinal)
-                : match.Groups["quoted"] is { Success: true } quoted ? quoted.Value.Replace("\"\"", "\"", StringComparison.Ordinal)
-                : match.Groups["bare"].Value)];
+            [.. NamePartRegex().Matches(name).Cast<System.Text.RegularExpressions.Match>().Select(UnquotedNamePart)];
+
+        private static string UnquotedNamePart(System.Text.RegularExpressions.Match match)
+        {
+            if (match.Groups["bracketed"] is { Success: true } bracketed)
+            {
+                return bracketed.Value.Replace("]]", "]", StringComparison.Ordinal);
+            }
+
+            return match.Groups["quoted"] is { Success: true } quoted
+                ? quoted.Value.Replace("\"\"", "\"", StringComparison.Ordinal)
+                : match.Groups["bare"].Value;
+        }
 
         private void VisitCreateTable(CreateTableStatement createTable)
         {

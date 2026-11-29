@@ -153,7 +153,9 @@ public static class TvfFenceScanner
 
             if (kind is TableValuedFunctionKind.Inline)
             {
-                TryEmitNestedFinding(qualifiedName, function, FragmentTextRenderer.Render(function));
+                TryEmitNestedFinding(
+                    qualifiedName, function, FragmentTextRenderer.Render(function),
+                    PassesRowOrSubqueryValueToFunction(qualifiedName, function, isApplySecondSide));
                 return;
             }
 
@@ -187,7 +189,7 @@ public static class TvfFenceScanner
         private void VisitNamedReference(NamedTableReference named)
         {
             var qualifiedName = catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(named.SchemaObject));
-            TryEmitNestedFinding(qualifiedName, named, FragmentTextRenderer.Render(named));
+            TryEmitNestedFinding(qualifiedName, named, FragmentTextRenderer.Render(named), blockedByArgument: false);
         }
 
         private bool EstimateIsInheritedFromTheFence =>
@@ -195,9 +197,24 @@ public static class TvfFenceScanner
             && (level < 140 || _insideAStatementWithoutInterleavedExecution
                 || catalog.IsScopedConfigurationDisabled("INTERLEAVED_EXECUTION_TVF"));
 
-        private void TryEmitNestedFinding(string qualifiedName, TableReference reference, string fragmentText)
+        private bool PassesRowOrSubqueryValueToFunction(string qualifiedName, SchemaObjectFunctionTableReference function, bool isApplySecondSide)
         {
-            if (!EstimateIsInheritedFromTheFence || !fenceMap.TryGetValue(qualifiedName, out var origin))
+            if (!fenceMap.TryGetValue(qualifiedName, out var origin)
+                || origin.PassedInlineParameters is not { } passed
+                || !catalog.TryGetProcedureParameters(qualifiedName, out var formals))
+            {
+                return false;
+            }
+
+            return function.Parameters
+                .Zip(formals)
+                .Where(pair => passed.Contains(pair.Second.Name, catalog.IdentifierComparer))
+                .Any(pair => ContainsSubquery(pair.First) || isApplySecondSide && CollectOuterColumnReferences(pair.First).Count > 0);
+        }
+
+        private void TryEmitNestedFinding(string qualifiedName, TableReference reference, string fragmentText, bool blockedByArgument)
+        {
+            if (!(EstimateIsInheritedFromTheFence || blockedByArgument) || !fenceMap.TryGetValue(qualifiedName, out var origin))
             {
                 return;
             }
@@ -206,8 +223,6 @@ public static class TvfFenceScanner
             {
                 return;
             }
-
-            var (line, column) = (reference.StartLine, reference.StartColumn);
 
             Findings.Add(new TvfFenceFinding(
                 TvfFenceFindingKind.NestedUnderViewOrTvf,
