@@ -66,7 +66,7 @@ public sealed class VarianceAggregateAlwaysFloatEngineFactOracleTests : OracleTe
         CREATE TABLE dbo.Measurements (Id INT IDENTITY PRIMARY KEY, Quantity INT NOT NULL);
         GO
         INSERT INTO dbo.Measurements (Quantity)
-        SELECT CAST(ABS(CHECKSUM(NEWID())) % 2000000000 AS INT)
+        SELECT CAST(ABS(CHECKSUM(NEWID()) % 2000000000) AS INT)
         FROM sys.all_objects a CROSS JOIN sys.all_objects b;
         GO
         UPDATE STATISTICS dbo.Measurements WITH FULLSCAN;
