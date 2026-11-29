@@ -186,10 +186,21 @@ public sealed class BoundedStringBuiltinTruncationLiveOracleTests
     [Theory]
     [InlineData("SELECT REPLACE('{0}', 'a', 'bb');", true)]
     [InlineData("SELECT REPLACE('{0}' COLLATE Latin1_General_CS_AS, 'a', 'bb');", false)]
+    [InlineData("SELECT REPLACE('{0}', 'a' COLLATE Latin1_General_CS_AS, 'bb');", false)]
+    [InlineData("SELECT REPLACE('{0}', 'a', 'bb' COLLATE Latin1_General_CS_AS);", false)]
     public async Task LiveDeployment_ReplaceMatchesUnderTheLiteralCollation(string statement, bool truncates)
     {
         var sql = string.Format(System.Globalization.CultureInfo.InvariantCulture, statement, new string('A', 4001));
         await AssertEngineAndScannerAgreeAsync(sql, truncates, expectedBytes: truncates ? 8000 : 4001);
+    }
+
+    [Theory]
+    [InlineData("Turkish_CI_AS")]
+    [InlineData("Azeri_Latin_100_CI_AS")]
+    public async Task LiveDeployment_ReplaceKeepsDottedAndDotlessIApart(string collation)
+    {
+        var select = $"SELECT REPLACE('{new string('I', 4001)}' COLLATE {collation}, 'i', 'bb');";
+        await AssertEngineAndScannerAgreeAsync(select, truncates: false, expectedBytes: 4001);
     }
 
     private static async Task AssertEngineAndScannerAgreeAsync(string select, bool truncates, int expectedBytes)

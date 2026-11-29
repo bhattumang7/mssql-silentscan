@@ -4,6 +4,10 @@ namespace SilentScan.Core.TypeInference;
 
 public static class BuiltinFunctionTypeResolver
 {
+    private const string ReplaceName = "REPLACE";
+    private const string StuffName = "STUFF";
+    private const string TranslateName = "TRANSLATE";
+
     private static readonly Dictionary<string, SqlType> FixedReturnTypes = new(StringComparer.OrdinalIgnoreCase)
     {
         ["GETDATE"] = new SqlType(SqlTypeCategory.DateTime),
@@ -306,25 +310,25 @@ public static class BuiltinFunctionTypeResolver
         ["LTRIM"] = 0,
         ["RTRIM"] = 0,
         ["REVERSE"] = 0,
-        ["REPLACE"] = 0,
+        [ReplaceName] = 0,
         ["LEFT"] = 0,
         ["RIGHT"] = 0,
         ["SUBSTRING"] = 0,
-        ["STUFF"] = 0,
+        [StuffName] = 0,
         ["MIN"] = 0,
         ["MAX"] = 0,
         ["SUM"] = 0,
         ["AVG"] = 0,
         ["DATEADD"] = 2,
         ["TRIM"] = 0,
-        ["TRANSLATE"] = 0,
+        [TranslateName] = 0,
     };
 
     private static readonly HashSet<string> IntegerWideningAggregates = new(StringComparer.OrdinalIgnoreCase) { "SUM", "AVG" };
 
     private static readonly HashSet<string> LengthUnknownAfterArgumentType = new(StringComparer.OrdinalIgnoreCase)
     {
-        "LEFT", "RIGHT", "SUBSTRING", "STUFF", "REPLACE", "TRANSLATE",
+        "LEFT", "RIGHT", "SUBSTRING", StuffName, ReplaceName, TranslateName,
     };
 
     public static bool ResultLengthDiffersFromArgument(string functionName) =>
@@ -335,7 +339,7 @@ public static class BuiltinFunctionTypeResolver
 
     private static readonly HashSet<string> DemotesFixedWidthSourceCategory = new(StringComparer.OrdinalIgnoreCase)
     {
-        "UPPER", "LOWER", "LTRIM", "RTRIM", "REVERSE", "REPLACE", "LEFT", "RIGHT", "SUBSTRING", "STUFF", "TRIM", "TRANSLATE",
+        "UPPER", "LOWER", "LTRIM", "RTRIM", "REVERSE", ReplaceName, "LEFT", "RIGHT", "SUBSTRING", StuffName, "TRIM", TranslateName,
     };
 
     public static bool DemotesFixedWidthArgumentCategory(string functionName) =>
@@ -392,9 +396,9 @@ public static class BuiltinFunctionTypeResolver
 
     private static readonly Dictionary<string, int[]> ReplacementStringArguments = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["REPLACE"] = [1, 2],
-        ["TRANSLATE"] = [1, 2],
-        ["STUFF"] = [3],
+        [ReplaceName] = [1, 2],
+        [TranslateName] = [1, 2],
+        [StuffName] = [3],
     };
 
     public static SqlType? PromoteForUnicodeOperand(

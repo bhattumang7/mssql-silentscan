@@ -8,4 +8,5 @@ public sealed record TvfFenceOrigin(
     string OriginSourcePath,
     int OriginLine,
     int Depth,
-    bool SoleRowSource = false);
+    bool SoleRowSource = false,
+    IReadOnlyList<string>? PassedInlineParameters = null);

@@ -116,7 +116,7 @@ public sealed class RelationalShapeDivergenceOracleTests : EngineDivergenceOracl
 
         var executions = operators.Max(o => o.Descendants()
             .Where(e => e.Name.LocalName == "RunTimeCountersPerThread")
-            .Sum(e => (int)e.Attribute("ActualExecutions")!));
+            .Sum((XElement e) => (int)e.Attribute("ActualExecutions")!));
         Assert.Equal(perRow, executions > 1);
         Assert.Equal(perRow, TvfFindings(probe).Correlated);
     }
@@ -124,7 +124,10 @@ public sealed class RelationalShapeDivergenceOracleTests : EngineDivergenceOracl
     [Theory]
     [InlineData("SELECT v FROM dbo.OverFive;", false)]
     [InlineData("WHILE (SELECT COUNT(*) FROM dbo.OverFive) < 0 PRINT 1;", true)]
+    [InlineData("SELECT p.v FROM dbo.Outer50 s CROSS APPLY dbo.Pass(7, s.i) p;", true)]
     [InlineData("SELECT p.v FROM dbo.Outer50 s CROSS APPLY dbo.Pass(s.i, 7) p;", false)]
+    [InlineData("SELECT p.v FROM dbo.Outer50 s JOIN dbo.Pass(1, (SELECT MAX(i) FROM dbo.Outer50)) p ON p.v = s.i;", true)]
+    [InlineData("SELECT p.v FROM dbo.Outer50 s JOIN dbo.Pass((SELECT MAX(i) FROM dbo.Outer50), 1) p ON p.v = s.i;", false)]
     [InlineData("SELECT p.v FROM dbo.Pass((SELECT MAX(i) FROM dbo.Outer50), 1) p;", false)]
     [Trait("Rule", FindingRuleIds.TvfFenceNestedUnderViewOrTvfRuleId)]
     public async Task NestedMultiStatementFunction_KeepsTheFixedEstimate_ExactlyWhereReported(string probe, bool fixedEstimate)

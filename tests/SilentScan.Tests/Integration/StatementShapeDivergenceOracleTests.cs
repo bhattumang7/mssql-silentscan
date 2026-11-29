@@ -153,6 +153,7 @@ public sealed class StatementShapeDivergenceOracleTests : EngineDivergenceOracle
     }
 
     [Theory]
+    [InlineData("DATETIME2(0)", "'2020-01-01 00:00:00'", "'2020-01-01 00:00:00'", false)]
     [InlineData("DATETIMEOFFSET(0)", "'2020-01-01 00:00:00 +00:00'", "'2020-01-01 01:00:00 +01:00'", true)]
     [InlineData("SQL_VARIANT", "CAST(1 AS INT)", "CAST(1 AS BIGINT)", true)]
     [Trait("Rule", FindingRuleIds.NonUniqueUpdateSourceRuleId)]

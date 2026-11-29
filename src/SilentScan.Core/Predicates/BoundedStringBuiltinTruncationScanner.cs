@@ -93,7 +93,7 @@ public static class BoundedStringBuiltinTruncationScanner
 
         private static readonly SearchValues<char> RegexMetacharacters = SearchValues.Create(@"\.^$|?*+()[]{}");
 
-        private void CheckReplace(FunctionCall node) => CheckSubstitution(node, "REPLACE", MatchingComparison);
+        private void CheckReplace(FunctionCall node) => CheckSubstitution(node, "REPLACE", () => ReplaceComparison(node));
 
         private void CheckRegexpReplace(FunctionCall node)
         {
@@ -101,11 +101,11 @@ public static class BoundedStringBuiltinTruncationScanner
                 && !pattern.AsSpan().ContainsAny(RegexMetacharacters)
                 && LiteralComparisonFolder.TryFoldToString(node.Parameters[2])?.Contains('\\') == false)
             {
-                CheckSubstitution(node, "REGEXP_REPLACE", _ => StringComparison.Ordinal);
+                CheckSubstitution(node, "REGEXP_REPLACE", () => StringComparison.Ordinal);
             }
         }
 
-        private void CheckSubstitution(FunctionCall node, string functionName, Func<StringLiteral, StringComparison> comparison)
+        private void CheckSubstitution(FunctionCall node, string functionName, Func<StringComparison> comparison)
         {
             if (node.Parameters[0] is not StringLiteral input)
             {
@@ -125,7 +125,7 @@ public static class BoundedStringBuiltinTruncationScanner
                 return;
             }
 
-            var replaced = LengthInCapUnits(input.Value.Replace(from, to, comparison(input)), input.IsNational);
+            var replaced = LengthInCapUnits(input.Value.Replace(from, to, comparison()), input.IsNational);
             if (replaced <= cap)
             {
                 return;
@@ -136,12 +136,6 @@ public static class BoundedStringBuiltinTruncationScanner
 
         private long LengthInCapUnits(string value, bool isNational) =>
             !isNational && databaseCollation is { IsUtf8: true } ? Encoding.UTF8.GetByteCount(value) : value.Length;
-
-        private StringComparison MatchingComparison(StringLiteral input)
-        {
-            var collation = input.Collation is { } explicitCollation ? new Collation(explicitCollation.Value) : databaseCollation;
-            return collation is { IsCaseSensitive: false } ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        }
 
         private StringComparison ReplaceComparison(FunctionCall node)
         {

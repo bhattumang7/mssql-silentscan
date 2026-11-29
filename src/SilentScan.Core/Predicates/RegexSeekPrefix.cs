@@ -14,15 +14,17 @@ internal static class RegexSeekPrefix
         }
 
         var literalAtoms = 0;
-        for (var i = 1; i < pattern.Length; i++)
+        var i = 1;
+        while (i < pattern.Length)
         {
+            var width = 1;
             switch (pattern[i])
             {
                 case '[':
                     return !ContainsNamedClass(pattern, i) && (!IsNegatedClass(pattern, i) || literalAtoms > 0);
                 case '\\' when i + 1 < pattern.Length && !EscapesWithoutALiteralRange.Contains(pattern[i + 1], StringComparison.Ordinal):
                     literalAtoms++;
-                    i++;
+                    width = 2;
                     break;
                 case '\\':
                     return false;
@@ -38,6 +40,8 @@ internal static class RegexSeekPrefix
                     literalAtoms++;
                     break;
             }
+
+            i += width;
         }
 
         return literalAtoms > 0;

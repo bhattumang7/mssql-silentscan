@@ -38,6 +38,17 @@ public static partial class WriteLossClassifier
             return Predicates.WriteLossKind.ExactToApproximatePrecisionLoss;
         }
 
+        if (TemporalKind(target, source, sourceExpression, literal, operandType) is { } temporalKind)
+        {
+            return temporalKind;
+        }
+
+        return isVariableTarget && IsLengthTruncationRisk(target, source) ? Predicates.WriteLossKind.LengthTruncation : null;
+    }
+
+    private static Predicates.WriteLossKind? TemporalKind(
+        SqlType target, SqlType source, ScalarExpression? sourceExpression, Literal? literal, Func<ScalarExpression, SqlType?>? operandType)
+    {
         if (IsTemporalPrecisionLossRisk(target, source, literal) && !IsProvablyMidnight(sourceExpression, operandType))
         {
             return Predicates.WriteLossKind.TemporalPrecisionLoss;
@@ -56,11 +67,6 @@ public static partial class WriteLossClassifier
         if (IsSmallDateTimeRoundingRisk(target, source, literal) && !IsProvablyMidnight(sourceExpression, operandType))
         {
             return Predicates.WriteLossKind.SmallDateTimeRounding;
-        }
-
-        if (isVariableTarget && IsLengthTruncationRisk(target, source))
-        {
-            return Predicates.WriteLossKind.LengthTruncation;
         }
 
         return null;
