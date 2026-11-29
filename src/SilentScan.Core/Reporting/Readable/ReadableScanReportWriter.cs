@@ -393,6 +393,7 @@ public static class ReadableScanReportWriter
         WriteLossKind.NumericToBit => "every non-zero number is silently stored as 1",
         WriteLossKind.TextConversionPrecisionLoss => "digits or seconds the default text form leaves out are silently lost",
         WriteLossKind.ConcatenationTruncation => "text past 8000 bytes of a concatenation is silently cut off",
+        WriteLossKind.QuoteNameNull => "a value longer than 128 characters silently becomes NULL",
         _ => kind.ToString(),
     };
 

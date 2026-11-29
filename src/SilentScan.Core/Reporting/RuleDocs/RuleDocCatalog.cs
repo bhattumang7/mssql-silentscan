@@ -27,6 +27,8 @@ public static class RuleDocCatalog
         [WriteLoss.NumericToBit.RuleId] = WriteLoss.NumericToBit.Content,
         [WriteLoss.TextConversion.RuleId] = WriteLoss.TextConversion.Content,
         [WriteLoss.ConcatenationTruncation.RuleId] = WriteLoss.ConcatenationTruncation.Content,
+        [WriteLoss.QuoteNameNull.RuleId] = WriteLoss.QuoteNameNull.Content,
+        [QueryAntiPattern.ChecksumComparison.RuleId] = QueryAntiPattern.ChecksumComparison.Content,
         [WriteLoss.TemporalScaleNarrowing.RuleId] = WriteLoss.TemporalScaleNarrowing.Content,
         [WriteLoss.TemporalOffsetDropped.RuleId] = WriteLoss.TemporalOffsetDropped.Content,
         [WriteLoss.SmallDateTimeRounding.RuleId] = WriteLoss.SmallDateTimeRounding.Content,

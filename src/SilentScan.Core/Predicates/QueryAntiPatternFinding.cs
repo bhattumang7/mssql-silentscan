@@ -28,6 +28,8 @@ public enum QueryAntiPatternFindingKind
 
 
     MultiRowInsertIgnoreDupKeyDrop,
+
+    ChecksumComparison,
 }
 
 public sealed record QueryAntiPatternFinding(

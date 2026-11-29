@@ -488,6 +488,12 @@ public static class TypedPredicateExtractor
         public void OnEnterFunctionCall(FunctionCall node, ModuleWalker walker)
         {
             var name = node.FunctionName.Value;
+            if (node.CallTarget is null && name.Equals("QUOTENAME", StringComparison.OrdinalIgnoreCase) && node.Parameters.Count > 0)
+            {
+                CheckQuoteName(node.Parameters[0], walker);
+                return;
+            }
+
             if (node.CallTarget is not null
                 || !name.Equals("CONCAT", StringComparison.OrdinalIgnoreCase) && !name.Equals("CONCAT_WS", StringComparison.OrdinalIgnoreCase))
             {
@@ -513,6 +519,22 @@ public static class TypedPredicateExtractor
                         sourcePath, argument.StartLine, argument.StartColumn, Site: WriteLossTarget.ConcatArgument));
                 }
             }
+        }
+
+        private const int QuoteNameInputCap = 128;
+
+        private void CheckQuoteName(ScalarExpression argument, ModuleWalker walker)
+        {
+            if (ReferencedName(argument) is not { } argumentName
+                || OperandType(ResolveOperand(argument, walker.CurrentScopeChain(), walker)) is not { IsStringFamily: true } argumentType
+                || !(argumentType.IsMax || argumentType.Length > QuoteNameInputCap))
+            {
+                return;
+            }
+
+            WriteLossFindings.Add(new WriteLossFinding(
+                null, argumentName, WriteLossKind.QuoteNameNull, new SqlType(SqlTypeCategory.NVarChar, QuoteNameInputCap), argumentType,
+                sourcePath, argument.StartLine, argument.StartColumn, Site: WriteLossTarget.FunctionArgument));
         }
 
         private static string? ReferencedName(ScalarExpression expression) => expression switch
