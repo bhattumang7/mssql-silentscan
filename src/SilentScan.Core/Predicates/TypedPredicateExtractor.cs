@@ -580,6 +580,18 @@ public static class TypedPredicateExtractor
                 return;
             }
 
+            if (node.CallTarget is null && name.Equals("STR", StringComparison.OrdinalIgnoreCase) && node.Parameters.Count > 0)
+            {
+                CheckStr(node, walker);
+                return;
+            }
+
+            if (node.CallTarget is null && name.Equals("FORMAT", StringComparison.OrdinalIgnoreCase) && node.Parameters.Count > 1)
+            {
+                CheckFormat(node, walker);
+                return;
+            }
+
             if (node.CallTarget is not null
                 || !name.Equals("CONCAT", StringComparison.OrdinalIgnoreCase) && !name.Equals("CONCAT_WS", StringComparison.OrdinalIgnoreCase))
             {
@@ -606,6 +618,69 @@ public static class TypedPredicateExtractor
                 }
             }
         }
+
+        private void CheckStr(FunctionCall node, ModuleWalker walker)
+        {
+            var source = node.Parameters[0];
+            int? length = null;
+            if (node.Parameters.Count > 1)
+            {
+                if (node.Parameters[1] is not IntegerLiteral literal
+                    || !int.TryParse(literal.Value, System.Globalization.CultureInfo.InvariantCulture, out var parsed))
+                {
+                    return;
+                }
+
+                length = parsed;
+            }
+
+            if (ReferencedName(source) is { } name
+                && OperandType(ResolveOperand(source, walker.CurrentScopeChain(), walker)) is { } sourceType
+                && Rules.SilentBuiltinConditions.StrCanLoseDigits(sourceType, length))
+            {
+                AddFunctionArgumentFinding(name, WriteLossKind.StrOutputLoss, new SqlType(SqlTypeCategory.VarChar, length ?? 10), sourceType, node);
+            }
+        }
+
+        private void CheckFormat(FunctionCall node, ModuleWalker walker)
+        {
+            var source = node.Parameters[0];
+            if (node.Parameters[1] is StringLiteral format
+                && Rules.SilentBuiltinConditions.FormatPrintsMinutesForTheMonth(format.Value)
+                && ReferencedName(source) is { } name
+                && OperandType(ResolveOperand(source, walker.CurrentScopeChain(), walker)) is { IsDateTimeFamily: true } sourceType)
+            {
+                AddFunctionArgumentFinding(
+                    name, WriteLossKind.FormatMinutesAsMonth, new SqlType(SqlTypeCategory.NVarChar, IsMax: true), sourceType, node);
+            }
+        }
+
+        private void CheckLikeRange(LikePredicate node, ModuleWalker walker)
+        {
+            if (node.SecondExpression is not StringLiteral pattern || ReferencedName(node.FirstExpression) is not { } name)
+            {
+                return;
+            }
+
+            var operand = ResolveOperand(node.FirstExpression, walker.CurrentScopeChain(), walker);
+            var explicitCollation = new[] { node.FirstExpression, node.SecondExpression }
+                .OfType<PrimaryExpression>()
+                .Select(side => side.Collation?.Value)
+                .FirstOrDefault(value => value is not null);
+            if (OperandType(operand) is { } type
+                && (explicitCollation is null ? type.Collation ?? catalog.DefaultCollation : new Collation(explicitCollation)) is { } collation
+                && Rules.SilentBuiltinConditions.LikeRangeMatchesOtherCharacters(pattern.Value, type, collation))
+            {
+                var column = operand as PredicateOperand.Column;
+                WriteLossFindings.Add(new WriteLossFinding(
+                    column?.TableQualifiedName, column?.ColumnName ?? name, WriteLossKind.LikeRangeMatchesBeyondAscii, type, type,
+                    sourcePath, node.StartLine, node.StartColumn, Site: WriteLossTarget.FunctionArgument));
+            }
+        }
+
+        private void AddFunctionArgumentFinding(string name, WriteLossKind kind, SqlType target, SqlType source, TSqlFragment node) =>
+            WriteLossFindings.Add(new WriteLossFinding(
+                null, name, kind, target, source, sourcePath, node.StartLine, node.StartColumn, Site: WriteLossTarget.FunctionArgument));
 
         private const int QuoteNameInputCap = 128;
 
@@ -1142,6 +1217,8 @@ public static class TypedPredicateExtractor
 
         public void OnLikePredicate(LikePredicate node, ModuleWalker walker)
         {
+            CheckLikeRange(node, walker);
+
             if (walker.IsDeadPredicate(node))
             {
                 ledger.Record(AnalysisPass.Predicates, sourcePath, node.StartLine, node.StartColumn, ModuleWalker.NormalizationEliminatedConstructKind, ModuleWalker.NormalizationEliminatedLedgerReason);

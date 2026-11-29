@@ -394,6 +394,9 @@ public static class ReadableScanReportWriter
         WriteLossKind.TextConversionPrecisionLoss => "digits or seconds the default text form leaves out are silently lost",
         WriteLossKind.ConcatenationTruncation => "text past 8000 bytes of a concatenation is silently cut off",
         WriteLossKind.QuoteNameNull => "a value longer than 128 characters silently becomes NULL",
+        WriteLossKind.LikeRangeMatchesBeyondAscii => "a LIKE range also matches characters beyond the ones it spells out",
+        WriteLossKind.StrOutputLoss => "asterisks or rounded digits are silently printed",
+        WriteLossKind.FormatMinutesAsMonth => "minutes are printed where the month was meant",
         _ => kind.ToString(),
     };
 
