@@ -847,7 +847,7 @@ public static class QueryAntiPatternScanner
                 }
 
                 if (IsZeroExistenceComparison(NextStatementPredicate(statements[i + 1]), variableName)
-                    && OnlyEverComparedToZero(variableName))
+                    && OnlyEverComparedToZero(variableName, statements, i + 2))
                 {
                     Findings.Add(new QueryAntiPatternFinding(
                         QueryAntiPatternFindingKind.CountStarVariableExistenceCheck, sourcePath,
@@ -858,7 +858,7 @@ public static class QueryAntiPatternScanner
             }
         }
 
-        private bool OnlyEverComparedToZero(string variableName)
+        private bool OnlyEverComparedToZero(string variableName, IList<TSqlStatement> statements, int firstLaterIndex)
         {
             if (_currentBatch is null)
             {
@@ -867,18 +867,53 @@ public static class QueryAntiPatternScanner
 
             var counter = new VariableUseCounter(variableName);
             _currentBatch.Accept(counter);
-            return counter.Uses == 0;
+            if (counter.UseOffsets.Count == 0)
+            {
+                return true;
+            }
+
+            if (counter.HasLabel
+                || statements.Skip(firstLaterIndex).FirstOrDefault(s => Overwrites(s, variableName)) is not { } overwrite)
+            {
+                return false;
+            }
+
+            var listEnd = statements[^1].StartOffset + statements[^1].FragmentLength;
+            return counter.UseOffsets.TrueForAll(offset => offset >= overwrite.StartOffset && offset < listEnd);
+        }
+
+        private static bool Overwrites(TSqlStatement statement, string variableName)
+        {
+            var assigned = statement switch
+            {
+                SelectStatement { QueryExpression: QuerySpecification { GroupByClause: not null } or QuerySpecification { HavingClause: not null } } => null,
+                SetVariableStatement { AssignmentKind: AssignmentKind.Equals, Expression: Literal } set => set.Variable.Name,
+                _ => CountStarAssignedVariable(statement),
+            };
+
+            if (!string.Equals(assigned, variableName, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            var counter = new VariableUseCounter(variableName);
+            statement.Accept(counter);
+            return counter.UseOffsets.Count == 0;
         }
 
         private sealed class VariableUseCounter(string variableName) : TSqlFragmentVisitor
         {
-            public int Uses { get; private set; }
+            public List<int> UseOffsets { get; } = [];
+
+            public bool HasLabel { get; private set; }
+
+            public override void ExplicitVisit(LabelStatement node) => HasLabel = true;
 
             public override void ExplicitVisit(VariableReference node)
             {
                 if (string.Equals(node.Name, variableName, StringComparison.OrdinalIgnoreCase))
                 {
-                    Uses++;
+                    UseOffsets.Add(node.StartOffset);
                 }
             }
 
@@ -891,7 +926,7 @@ public static class QueryAntiPatternScanner
                 if (node.Modifier == ParameterModifier.Output
                     && string.Equals(node.VariableName.Value, variableName, StringComparison.OrdinalIgnoreCase))
                 {
-                    Uses++;
+                    UseOffsets.Add(node.StartOffset);
                 }
             }
 

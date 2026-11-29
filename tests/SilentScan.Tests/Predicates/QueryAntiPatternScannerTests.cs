@@ -1440,6 +1440,29 @@ public sealed class QueryAntiPatternScannerTests
     }
 
     [Theory]
+    [InlineData("IF @cnt > 0 SELECT 1; SET @cnt = 7; PRINT @cnt;")]
+    [InlineData("IF @cnt > 0 SELECT 1; SELECT @cnt = COUNT(*) FROM dbo.Big WHERE Col = 'y'; PRINT @cnt;")]
+    public void CountStarOverwrittenUnconditionallyBeforeItsNextRead_Fires(string rest)
+    {
+        var findings = Scan($"DECLARE @cnt INT; SELECT @cnt = COUNT(*) FROM dbo.Big; {rest}");
+
+        Assert.Single(findings, f => f.Kind == QueryAntiPatternFindingKind.CountStarVariableExistenceCheck);
+    }
+
+    [Theory]
+    [InlineData("IF @cnt > 0 SELECT 1; SET @cnt += 1; PRINT @cnt;")]
+    [InlineData("IF @cnt > 0 SELECT 1; SELECT @cnt = COUNT(*) FROM dbo.Big WHERE Col = 'y' HAVING COUNT(*) > 0; PRINT @cnt;")]
+    [InlineData("IF @cnt > 0 SELECT 1; SELECT @cnt = Id FROM dbo.Big; PRINT @cnt;")]
+    [InlineData("IF @cnt > 0 SELECT 1; again: PRINT @cnt; SET @cnt = 7; GOTO again;")]
+    [InlineData("IF @cnt > 0 SELECT 1; BEGIN TRY SET @cnt = 1 / 0; END TRY BEGIN CATCH PRINT @cnt; END CATCH")]
+    public void CountStarThatMayStillBeReadAfterALaterAssignment_NeverFires(string rest)
+    {
+        var findings = Scan($"DECLARE @cnt INT; SELECT @cnt = COUNT(*) FROM dbo.Big; {rest}");
+
+        Assert.DoesNotContain(findings, f => f.Kind == QueryAntiPatternFindingKind.CountStarVariableExistenceCheck);
+    }
+
+    [Theory]
     [InlineData("IF @cnt > 0 SELECT 1; PRINT @cnt; SET @cnt = 0;")]
     [InlineData("IF @cnt > 0 SELECT 1; IF 1 = 1 SET @cnt = 0; PRINT @cnt;")]
     [InlineData("IF @cnt > 0 SELECT 1; SET @cnt = @cnt + 1; PRINT @cnt;")]
