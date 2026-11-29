@@ -83,14 +83,26 @@ public sealed class LivePlanCacheReaderPerConversionAttributionOracleTests : Ora
             UNION ALL
             SELECT Id FROM dbo.Probe WHERE SqlColCol = @s;
             """;
-        await new ScriptDeployer(Options).DeployAsync(adHocQuery, DatabaseName);
-
-        var result = await LiveScanRunner.RunAsync(Options.BuildConnectionString(DatabaseName), includePlanCacheEvidence: true);
+        var result = await ScanUntilCachedAsync(adHocQuery, "WindowsColCol", "SqlColCol");
 
         var windowsFinding = Assert.Single(result.WorkloadFindings, f => f.ColumnName == "WindowsColCol");
         Assert.Equal(WorkloadVerdict.RangeSeek, windowsFinding.Verdict);
 
         var sqlFinding = Assert.Single(result.WorkloadFindings, f => f.ColumnName == "SqlColCol");
         Assert.Equal(WorkloadVerdict.ScanForced, sqlFinding.Verdict);
+    }
+
+    private async Task<LiveScanResult> ScanUntilCachedAsync(string query, params string[] columns)
+    {
+        const int attempts = 5;
+        for (var attempt = 1; ; attempt++)
+        {
+            await new ScriptDeployer(Options).DeployAsync(query, DatabaseName);
+            var result = await LiveScanRunner.RunAsync(Options.BuildConnectionString(DatabaseName), includePlanCacheEvidence: true);
+            if (attempt == attempts || columns.All(column => result.WorkloadFindings.Any(finding => finding.ColumnName == column)))
+            {
+                return result;
+            }
+        }
     }
 }
