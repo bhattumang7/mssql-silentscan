@@ -23,6 +23,9 @@ public static class SarifRuleCatalog
     public const string WriteLossJsonValueNullRuleId = FindingRuleIds.WriteLossJsonValueNullRuleId;
     public const string WriteLossOpenJsonRuleId = FindingRuleIds.WriteLossOpenJsonRuleId;
     public const string WriteLossMoneyDivisionRuleId = FindingRuleIds.WriteLossMoneyDivisionRuleId;
+    public const string WriteLossDateAddFractionRuleId = FindingRuleIds.WriteLossDateAddFractionRuleId;
+    public const string WriteLossDateAddNoEffectRuleId = FindingRuleIds.WriteLossDateAddNoEffectRuleId;
+    public const string WriteLossDecimalScaleRuleId = FindingRuleIds.WriteLossDecimalScaleRuleId;
     public const string QueryAntiPatternChecksumComparisonRuleId = FindingRuleIds.QueryAntiPatternChecksumComparisonRuleId;
     public const string WriteLossTemporalScaleNarrowingRuleId = FindingRuleIds.WriteLossTemporalScaleNarrowingRuleId;
     public const string WriteLossTemporalOffsetDroppedRuleId = FindingRuleIds.WriteLossTemporalOffsetDroppedRuleId;

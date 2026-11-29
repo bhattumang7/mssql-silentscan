@@ -41,4 +41,10 @@ public enum WriteLossKind
     OpenJsonTruncation,
 
     MoneyDivision,
+
+    DateAddFractionDropped,
+
+    DateAddNoEffect,
+
+    DecimalScaleCut,
 }

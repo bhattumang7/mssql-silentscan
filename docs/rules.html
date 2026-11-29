@@ -86,7 +86,7 @@ footer { margin-top: 4rem; color: var(--muted); font-size: 0.85rem; }
 <main>
   <a class="back-link" href="index.html">&larr; SilentScan</a>
   <h1>SilentScan rules</h1>
-  <p class="tagline">159 rules. 125 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own <code>rules</code> block reads &mdash; never hand-edited.</p>
+  <p class="tagline">162 rules. 128 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own <code>rules</code> block reads &mdash; never hand-edited.</p>
 
   <section class="family-section">
     <h2>call-graph</h2>
@@ -144,6 +144,14 @@ footer { margin-top: 4rem; color: var(--muted); font-size: 0.85rem; }
       <li><a class="id" href="rules/database-auto-create-statistics-off.html">Auto Create Statistics Off</a> <code class="rule-key">silentscan/database/auto-create-statistics-off</code><span class="snippet">AUTO_CREATE_STATISTICS is OFF.</span></li>
       <li><a class="id" href="rules/database-auto-update-statistics-off.html">Auto Update Statistics Off</a> <code class="rule-key">silentscan/database/auto-update-statistics-off</code><span class="snippet">AUTO_UPDATE_STATISTICS is OFF.</span></li>
       <li><a class="id" href="rules/database-spatial-persisted-computed-column-compatibility-change.html">Spatial Persisted Computed Column Compatibility Change</a> <code class="rule-key">silentscan/database/spatial-persisted-computed-column-compatibility-change</code><span class="snippet">SQL Server&#x27;s own sys.dm_db_objects_disabled_on_compatibility_level_change DMV reports that this index depends on a persisted computed column using a spatial UDT method and will be disabled at the compatibility level of the instance&#x27;s model database (the level new databases get).</span></li>
+    </ul>
+  </section>
+
+  <section class="family-section">
+    <h2>date-builtin</h2>
+    <ul class="rule-list">
+      <li><a class="id" href="rules/date-builtin-dateadd-below-precision.html">Dateadd Below Precision</a> <code class="rule-key">silentscan/date-builtin/dateadd-below-precision</code><span class="snippet">DATEADD adds an amount finer than the precision of the date value&#x27;s type.</span></li>
+      <li><a class="id" href="rules/date-builtin-dateadd-fraction-dropped.html">Dateadd Fraction Dropped</a> <code class="rule-key">silentscan/date-builtin/dateadd-fraction-dropped</code><span class="snippet">The number passed to DATEADD is a decimal, float or money value with a fraction.</span></li>
     </ul>
   </section>
 
@@ -430,6 +438,7 @@ footer { margin-top: 4rem; color: var(--muted); font-size: 0.85rem; }
     <ul class="rule-list">
       <li><a class="id" href="rules/write-loss-approximate-to-exact-truncation.html">Approximate To Exact Truncation</a> <code class="rule-key">silentscan/write-loss/approximate-to-exact-truncation</code><span class="snippet">An INSERT/UPDATE, SET/SELECT variable assignment, scalar-function RETURN, parameter default value, or proc-call argument assigns an approximate-numeric (REAL/FLOAT) value to an exact numeric target (an integer, DECIMAL/NUMERIC, or MONEY/SMALLMONEY).</span></li>
       <li><a class="id" href="rules/write-loss-concatenation-truncation.html">Concatenation Truncation</a> <code class="rule-key">silentscan/write-loss/concatenation-truncation</code><span class="snippet">Strings that are not MAX types are joined with &#x2B;, CONCAT, CONCAT_WS or STUFF, their declared lengths add up to more than 8000 characters (4000 for Unicode), and the result goes to a MAX target.</span></li>
+      <li><a class="id" href="rules/write-loss-decimal-scale-cut.html">Decimal Scale Cut</a> <code class="rule-key">silentscan/write-loss/decimal-scale-cut</code><span class="snippet">Multiplying or dividing these decimal operands needs more than 38 digits of precision.</span></li>
       <li><a class="id" href="rules/write-loss-exact-to-approximate-precision-loss.html">Exact To Approximate Precision Loss</a> <code class="rule-key">silentscan/write-loss/exact-to-approximate-precision-loss</code><span class="snippet">An exact numeric value (an integer, DECIMAL/NUMERIC or MONEY/SMALLMONEY) is stored into a FLOAT or REAL target that keeps fewer significant digits than the source type can hold.</span></li>
       <li><a class="id" href="rules/write-loss-length-truncation.html">Length Truncation</a> <code class="rule-key">silentscan/write-loss/length-truncation</code><span class="snippet">An INSERT/UPDATE, SET/SELECT variable assignment, scalar-function RETURN, parameter default value, or proc-call argument assigns a string or binary value, including a MAX value, to a target with a shorter declared length, or a binary, date or time value to a string variable too short for it.</span></li>
       <li><a class="id" href="rules/write-loss-money-division-precision-loss.html">Money Division Precision Loss</a> <code class="rule-key">silentscan/write-loss/money-division-precision-loss</code><span class="snippet">A MONEY or SMALLMONEY value is divided by, or divides, a MONEY or integer value.</span></li>
