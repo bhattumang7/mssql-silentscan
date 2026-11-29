@@ -88,6 +88,20 @@ public sealed class RelationalShapeDivergenceOracleTests : EngineDivergenceOracl
         return [.. operators.Where(o => (string?)o.Attribute("PhysicalOp") == "Table-valued function")];
     }
 
+    private static int ExecutionsOf(XElement relOp)
+    {
+        var total = 0;
+        foreach (XElement element in relOp.Descendants())
+        {
+            if (element.Name.LocalName == "RunTimeCountersPerThread")
+            {
+                total += int.Parse(element.Attribute("ActualExecutions")!.Value, System.Globalization.CultureInfo.InvariantCulture);
+            }
+        }
+
+        return total;
+    }
+
     private static (bool Correlated, bool Nested) TvfFindings(string probe)
     {
         var result = SqlScriptParser.ParseText("test.sql", $"{TvfDdl}\nGO\n{probe}");
@@ -114,9 +128,7 @@ public sealed class RelationalShapeDivergenceOracleTests : EngineDivergenceOracl
 
         var operators = await TvfOperatorsAsync(probe);
 
-        var executions = operators.Max(o => o.Descendants()
-            .Where(e => e.Name.LocalName == "RunTimeCountersPerThread")
-            .Sum((XElement e) => (int)e.Attribute("ActualExecutions")!));
+        var executions = operators.Max(ExecutionsOf);
         Assert.Equal(perRow, executions > 1);
         Assert.Equal(perRow, TvfFindings(probe).Correlated);
     }

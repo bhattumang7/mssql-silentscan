@@ -23,7 +23,7 @@ public static class ForcedSerialScanner
         "GET_FILESTREAM_TRANSACTION_CONTEXT", "GET_TRANSMISSION_STATUS", "IS_OBJECTSIGNED", "TEXTVALID", "USER_OID", "COLUMNS_UPDATED",
     };
 
-    private static readonly ConditionalWeakTable<IReadOnlyList<ViewDefinition>, HashSet<string>> CatalogReadingViewsByDefinitions = new();
+    private static readonly ConditionalWeakTable<IReadOnlyList<ViewDefinition>, HashSet<string>> CatalogReadingViewsByDefinitions = [];
 
     public static IReadOnlyList<ForcedSerialFinding> Scan(SqlParseResult parseResult, IReadOnlyList<ViewDefinition>? views = null)
     {
@@ -38,7 +38,7 @@ public static class ForcedSerialScanner
 
     private static HashSet<string> FindCatalogReadingViews(IReadOnlyList<ViewDefinition> views)
     {
-        HashSet<string> found = new(StringComparer.OrdinalIgnoreCase);
+        var found = Enumerable.Empty<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
         var pending = views.Select(view => (view.QualifiedName, References: ReferencedTables(view.SelectStatement))).ToList();
         int added;
         do

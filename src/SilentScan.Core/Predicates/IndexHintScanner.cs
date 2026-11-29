@@ -154,9 +154,9 @@ public static class IndexHintScanner
             References references, HashSet<(string Table, string Column)> statementColumns, bool hasWildcard,
             string? orderingColumn)
         {
-            foreach (var indexValue in hint.IndexValues)
+            foreach (var hintedName in hint.IndexValues.Select(value => value.Identifier?.Value).OfType<string>())
             {
-                if (FindKeyedIndex(table, indexValue.Identifier?.Value) is not { } matchedIndex)
+                if (FindKeyedIndex(table, hintedName) is not { } matchedIndex)
                 {
                     continue;
                 }
@@ -173,17 +173,15 @@ public static class IndexHintScanner
                         : !IsCoveringScanWithNoPredicate(matchedIndex, table, references.Any, statementColumns, hasWildcard)))
                 {
                     Findings.Add(new IndexHintFinding(
-                        IndexHintFindingKind.HintedIndexNotSeekable, table.QualifiedName, indexValue.Identifier!.Value, leadingColumn,
+                        IndexHintFindingKind.HintedIndexNotSeekable, table.QualifiedName, hintedName, leadingColumn,
                         sourcePath, hint.StartLine, hint.StartColumn));
                 }
             }
         }
 
 
-        private CatalogIndex? FindKeyedIndex(CatalogTable table, string? hintedName) =>
-            hintedName is null
-                ? null
-                : table.Indexes.FirstOrDefault(i => i.KeyColumns.Count > 0 && catalog.IdentifierComparer.Equals(i.Name, hintedName));
+        private CatalogIndex? FindKeyedIndex(CatalogTable table, string hintedName) =>
+            table.Indexes.FirstOrDefault(i => i.KeyColumns.Count > 0 && catalog.IdentifierComparer.Equals(i.Name, hintedName));
 
         private bool IsCoveringScanWithNoPredicate(
             CatalogIndex index, CatalogTable table,
