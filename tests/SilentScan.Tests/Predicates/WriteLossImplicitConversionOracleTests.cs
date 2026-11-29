@@ -228,6 +228,29 @@ public sealed class WriteLossImplicitConversionOracleTests : OracleTestFixture
     }
 
     [Theory]
+    [InlineData("VARCHAR(8000)", "VARCHAR(100)", "@left + @right", true)]
+    [InlineData("VARCHAR(8000)", "VARCHAR(100)", "CONCAT(@left, @right)", true)]
+    [InlineData("VARCHAR(8000)", "VARCHAR(100)", "CONCAT_WS(',', @left, @right)", true)]
+    [InlineData("VARCHAR(8000)", "VARCHAR(100)", "STUFF(@left, 1, 0, @right)", true)]
+    [InlineData("NVARCHAR(4000)", "NVARCHAR(100)", "@left + @right", true)]
+    [InlineData("VARCHAR(8000)", "VARCHAR(100)", "@left + @right + CAST('' AS VARCHAR(MAX))", true)]
+    [InlineData("VARCHAR(MAX)", "VARCHAR(100)", "@left + @right", false)]
+    [InlineData("VARCHAR(8000)", "VARCHAR(100)", "CAST(@left AS VARCHAR(MAX)) + @right", false)]
+    [InlineData("VARCHAR(7000)", "VARCHAR(100)", "@left + @right", false)]
+    [Trait("Rule", FindingRuleIds.WriteLossConcatenationTruncationRuleId)]
+    public async Task ConcatenationOfBoundedStrings_IsReportedExactlyWhereItCanBeCutShortOfAMaxTarget(
+        string leftType, string rightType, string expression, bool loses)
+    {
+        var declarations = $"DECLARE @left {leftType} = REPLICATE('a', 8000), @right {rightType} = REPLICATE('b', 100); DECLARE @target {(leftType[0] == 'N' ? "NVARCHAR" : "VARCHAR")}(MAX); SET @target = {expression};";
+
+        var kept = await ScalarAsync<int>(
+            declarations + " SELECT CASE WHEN LEN(@target) < LEN(CAST(@left AS NVARCHAR(MAX))) + LEN(@right) THEN 0 ELSE 1 END;");
+
+        Assert.Equal(loses, kept == 0);
+        Assert.Equal(loses, Extract(declarations).Any(f => f.Kind == WriteLossKind.ConcatenationTruncation));
+    }
+
+    [Theory]
     [InlineData("DECLARE @target BINARY(2); SET @target = 7;")]
     [InlineData("DECLARE @target INT; SET @target = 0x0102;")]
     [InlineData("DECLARE @target SMALLDATETIME; SET @target = 45000.0;")]

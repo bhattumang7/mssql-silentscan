@@ -30,6 +30,17 @@ internal static class ConversionWidening
         return declaration.Replace(definition, match => match.Groups[1].Value + widen(match.Groups[2].Value));
     }
 
+    public static string WidenBoundedStringVariables(string definition, string target)
+    {
+        if (!VerifierRegex.Create(Regex.Escape(target) + @"(?!\w)", RegexOptions.IgnoreCase).IsMatch(definition))
+        {
+            return definition;
+        }
+
+        var declaration = VerifierRegex.Create(@"(@\w+\s+(?:AS\s+)?\[?n?varchar\]?)\s*\(\s*\d+\s*\)", RegexOptions.IgnoreCase);
+        return declaration.Replace(definition, "$1(max)");
+    }
+
     private static string Widened(Match match) =>
         match.Groups[1].Value + (match.Groups[2].Value.Contains("var", StringComparison.OrdinalIgnoreCase)
             ? match.Groups[2].Value
