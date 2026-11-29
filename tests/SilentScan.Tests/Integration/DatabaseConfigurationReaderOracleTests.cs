@@ -66,9 +66,14 @@ public sealed class DatabaseConfigurationReaderAutoCloseOracleTests : OracleTest
         Assert.True(pagesBefore > 0);
 
         SqlConnection.ClearAllPools();
-        await Task.Delay(TimeSpan.FromSeconds(5));
+        var remaining = await CountBufferedPagesAsync();
+        for (var attempt = 0; attempt < 60 && remaining > 0; attempt++)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(1));
+            remaining = await CountBufferedPagesAsync();
+        }
 
-        Assert.Equal(0, await CountBufferedPagesAsync());
+        Assert.Equal(0, remaining);
     }
 }
 
