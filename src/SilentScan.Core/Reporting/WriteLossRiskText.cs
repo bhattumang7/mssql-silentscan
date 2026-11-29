@@ -1,0 +1,62 @@
+using SilentScan.Core.Predicates;
+
+namespace SilentScan.Core.Reporting;
+
+internal static class WriteLossRiskText
+{
+    private static readonly Dictionary<WriteLossKind, (string Summary, string Sentence)> Texts = new()
+    {
+        [WriteLossKind.UnicodeToNonUnicodeReplacement] = (
+            "Unicode characters outside the target's codepage become '?'",
+            "characters outside the target collation's codepage are silently replaced with a best-fit character or '?'"),
+        [WriteLossKind.ApproximateToExactTruncation] = (
+            "fractional part silently dropped",
+            "the fractional part is silently lost"),
+        [WriteLossKind.NumericScaleNarrowing] = (
+            "digits past the target's scale silently lost",
+            "digits past the target's scale are silently lost"),
+        [WriteLossKind.TemporalPrecisionLoss] = (
+            "the date or the time-of-day is silently dropped",
+            "the date or the time-of-day is silently dropped"),
+        [WriteLossKind.LengthTruncation] = (
+            "characters/bytes past the target's length silently dropped",
+            "characters/bytes past the target's declared length are silently dropped, and an integer that does not fit becomes '*'"),
+        [WriteLossKind.TemporalScaleNarrowing] = (
+            "fractional-second digits silently rounded away",
+            "fractional-second digits past the target's precision are silently rounded away"),
+        [WriteLossKind.TemporalOffsetDropped] = (
+            "UTC offset silently dropped",
+            "the UTC offset is silently dropped, keeping the local date/time digits unchanged"),
+        [WriteLossKind.SmallDateTimeRounding] = (
+            "seconds silently rounded to the nearest minute",
+            "the seconds and fractional seconds are silently rounded to the nearest minute"),
+        [WriteLossKind.ExactToApproximatePrecisionLoss] = (
+            "digits beyond what the approximate target keeps are silently lost",
+            "digits beyond what the approximate target keeps are silently lost"),
+        [WriteLossKind.NumericToBit] = (
+            "every non-zero number is silently stored as 1",
+            "every non-zero number is silently stored as 1"),
+        [WriteLossKind.TextConversionPrecisionLoss] = (
+            "digits or seconds the default text form leaves out are silently lost",
+            "digits or seconds the default text form leaves out are silently lost"),
+        [WriteLossKind.ConcatenationTruncation] = (
+            "text past 8000 bytes of a concatenation is silently cut off",
+            "text past 8000 bytes of a concatenation is silently cut off before it reaches the target"),
+        [WriteLossKind.QuoteNameNull] = (
+            "a value longer than 128 characters silently becomes NULL",
+            "a value longer than 128 characters silently turns the result into NULL"),
+        [WriteLossKind.LikeRangeMatchesBeyondAscii] = (
+            "a LIKE range also matches characters beyond the ones it spells out",
+            "the range also matches characters beyond the ones it spells out"),
+        [WriteLossKind.StrOutputLoss] = (
+            "asterisks or rounded digits are silently printed",
+            "STR silently prints asterisks or rounds away digits"),
+        [WriteLossKind.FormatMinutesAsMonth] = (
+            "minutes are printed where the month was meant",
+            "mm in the format prints minutes, not the month"),
+    };
+
+    public static string Summary(WriteLossKind kind) => Texts.TryGetValue(kind, out var text) ? text.Summary : kind.ToString();
+
+    public static string Sentence(WriteLossKind kind) => Texts.TryGetValue(kind, out var text) ? text.Sentence : kind.ToString();
+}

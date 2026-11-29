@@ -22,22 +22,26 @@ internal static class QuoteNameNull
         Examples:
         [
             new RuleDocExample(
-                Title: "A long value quoted into dynamic SQL",
+                Title: "A long column quoted",
                 NoncompliantSql: """
-                    CREATE PROCEDURE dbo.Search (@term NVARCHAR(500))
+                    CREATE TABLE dbo.Note (Body NVARCHAR(500) NOT NULL);
+
+                    GO
+                    CREATE PROCEDURE dbo.Quote
                     AS
                     BEGIN
-                        DECLARE @sql NVARCHAR(MAX) = N'SELECT ' + QUOTENAME(@term, '''') + N';';
-                        EXEC (@sql);
+                        SELECT QUOTENAME(Body, '''') FROM dbo.Note;
                     END;
                     """,
-                NoncompliantExplanation: "A term longer than 128 characters makes @sql NULL, so nothing runs and no error is raised.",
+                NoncompliantExplanation: "A body longer than 128 characters comes back as NULL, with no error.",
                 CompliantSql: """
-                    CREATE PROCEDURE dbo.Search (@term NVARCHAR(500))
+                    CREATE TABLE dbo.Note (Body NVARCHAR(500) NOT NULL);
+
+                    GO
+                    CREATE PROCEDURE dbo.Quote
                     AS
                     BEGIN
-                        DECLARE @sql NVARCHAR(MAX) = N'SELECT N''' + REPLACE(@term, N'''', N'''''') + N''';';
-                        EXEC (@sql);
+                        SELECT N'''' + REPLACE(Body, N'''', N'''''') + N'''' FROM dbo.Note;
                     END;
                     """,
                 CompliantExplanation: "REPLACE has no 128 character limit."),

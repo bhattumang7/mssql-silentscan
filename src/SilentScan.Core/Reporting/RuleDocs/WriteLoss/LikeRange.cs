@@ -22,7 +22,7 @@ internal static class LikeRange
             new RuleDocExample(
                 Title: "A digits-only check",
                 NoncompliantSql: """
-                    CREATE PROCEDURE dbo.Check (@code NVARCHAR(20))
+                    CREATE PROCEDURE dbo.ValidateCode (@code NVARCHAR(20))
                     AS
                     BEGIN
                         IF @code NOT LIKE '%[^0-9]%'
@@ -31,7 +31,7 @@ internal static class LikeRange
                     """,
                 NoncompliantExplanation: "A value containing a superscript two passes the check.",
                 CompliantSql: """
-                    CREATE PROCEDURE dbo.Check (@code NVARCHAR(20))
+                    CREATE PROCEDURE dbo.ValidateCode (@code NVARCHAR(20))
                     AS
                     BEGIN
                         IF @code COLLATE Latin1_General_BIN2 NOT LIKE '%[^0-9]%'
