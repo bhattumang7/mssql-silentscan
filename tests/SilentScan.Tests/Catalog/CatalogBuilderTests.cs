@@ -632,6 +632,21 @@ public sealed class CatalogBuilderTests
     }
 
     [Fact]
+    public void Build_DropColumnUnderACaseSensitiveCollation_KeepsTheColumnThatDiffersOnlyByCase()
+    {
+        var catalog = CatalogBuilder.Build(
+            [Parse("""
+                CREATE TABLE dbo.Users (Id INT NOT NULL, Code INT NULL, code INT NULL);
+                ALTER TABLE dbo.Users DROP COLUMN code;
+                """)],
+            manifestDeclaredCollation: "Latin1_General_CS_AS");
+
+        var table = catalog.Find("dbo.Users")!;
+
+        Assert.Equal(["Id", "Code"], table.Columns.Select(c => c.Name));
+    }
+
+    [Fact]
     public void Build_DropColumn_RemovesColumnFromCatalog()
     {
         var catalog = CatalogBuilder.Build(

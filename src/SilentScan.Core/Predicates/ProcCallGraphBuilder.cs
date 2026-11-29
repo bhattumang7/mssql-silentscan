@@ -287,7 +287,7 @@ public static class ProcCallGraphBuilder
 
             foreach (var parameter in createStatement.Parameters)
             {
-                var resolvedType = SqlTypeReferenceResolver.Resolve(parameter.DataType, columnCollation: null, catalog.TypeAliases);
+                var resolvedType = SqlTypeReferenceResolver.Resolve(parameter.DataType, columnCollation: null, catalog.TypeAliases, unsizedStringOrBinaryDefaultLength: 1);
                 parameters.Add(new ProcedureParameterInfo(parameter.VariableName.Value, resolvedType, parameter.Modifier == ParameterModifier.Output));
             }
 
