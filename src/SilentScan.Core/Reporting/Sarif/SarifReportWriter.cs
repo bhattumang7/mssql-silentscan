@@ -1058,7 +1058,7 @@ public static class SarifReportWriter
 
     private static string DescribeFunctionUse(WriteLossKind kind) => kind switch
     {
-        WriteLossKind.LikeRangeMatchesBeyondAscii => "is matched against a LIKE character range",
+        WriteLossKind.LikeRangeMatchesBeyondAscii => "is matched against a pattern character range",
         WriteLossKind.StrOutputLoss => "is formatted by STR",
         WriteLossKind.FormatMinutesAsMonth => "is formatted by FORMAT",
         _ => "is passed to QUOTENAME",

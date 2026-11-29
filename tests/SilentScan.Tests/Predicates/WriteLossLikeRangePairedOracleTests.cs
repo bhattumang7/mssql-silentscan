@@ -18,6 +18,7 @@ public sealed class WriteLossLikeRangePairedOracleTests : RuleOracle
     protected override IReadOnlyList<OracleCase> FiringCases { get; } =
     [
         new(Firing, "CREATE PROCEDURE dbo.P AS BEGIN DECLARE @src NVARCHAR(10) = NCHAR(178); IF @src LIKE '[0-9]' SELECT 1 AS V ELSE SELECT 0 AS V; END\nGO\n", "EXEC dbo.P;"),
+        new("range-searched-by-position", "CREATE PROCEDURE dbo.P AS BEGIN DECLARE @src NVARCHAR(10) = NCHAR(178); SELECT PATINDEX('%[^0-9]%', @src) AS V; END\nGO\n", "EXEC dbo.P;", "range-under-a-linguistic-collation"),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
