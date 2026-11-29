@@ -62,7 +62,7 @@ public sealed partial class CatchAllOptionalParameterOptimizationOracleTests : I
         await connection.OpenAsync();
 
         await using (var setup = new SqlCommand(
-            $"ALTER DATABASE [{_databaseName}] SET COMPATIBILITY_LEVEL = {compatibilityLevel}; DBCC FREEPROCCACHE; SET STATISTICS IO ON;", connection))
+            $"ALTER DATABASE [{_databaseName}] SET COMPATIBILITY_LEVEL = {compatibilityLevel}; ALTER DATABASE SCOPED CONFIGURATION CLEAR PROCEDURE_CACHE; SET STATISTICS IO ON;", connection))
         {
             await setup.ExecuteNonQueryAsync();
         }
@@ -127,7 +127,7 @@ public sealed partial class CatchAllOptionalParameterOptimizationOracleTests : I
         await connection.OpenAsync();
 
         await using (var setup = new SqlCommand(
-            $"ALTER DATABASE [{_databaseName}] SET COMPATIBILITY_LEVEL = {compatibilityLevel}; DBCC FREEPROCCACHE; SET STATISTICS XML ON;", connection))
+            $"ALTER DATABASE [{_databaseName}] SET COMPATIBILITY_LEVEL = {compatibilityLevel}; ALTER DATABASE SCOPED CONFIGURATION CLEAR PROCEDURE_CACHE; SET STATISTICS XML ON;", connection))
         {
             await setup.ExecuteNonQueryAsync();
         }
