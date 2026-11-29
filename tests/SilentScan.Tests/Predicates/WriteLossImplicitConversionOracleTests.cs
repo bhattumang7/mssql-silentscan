@@ -251,6 +251,41 @@ public sealed class WriteLossImplicitConversionOracleTests : OracleTestFixture
     }
 
     [Theory]
+    [InlineData("NVARCHAR(500)", 129, true)]
+    [InlineData("VARCHAR(MAX)", 200, true)]
+    [InlineData("VARCHAR(129)", 129, true)]
+    [InlineData("SYSNAME", 128, false)]
+    [InlineData("NVARCHAR(128)", 128, false)]
+    [Trait("Rule", FindingRuleIds.WriteLossQuoteNameNullRuleId)]
+    public async Task QuoteName_IsReportedExactlyWhereALongerArgumentTurnsTheResultIntoNull(string type, int length, bool becomesNull)
+    {
+        var script = $"DECLARE @source {type} = REPLICATE('a', {length}); SELECT CASE WHEN QUOTENAME(@source) IS NULL THEN 1 ELSE 0 END;";
+
+        var isNull = await ScalarAsync<int>(script);
+
+        Assert.Equal(becomesNull, isNull == 1);
+        Assert.Equal(becomesNull, Extract(script).Any(f => f.Kind == WriteLossKind.QuoteNameNull));
+    }
+
+    [Theory]
+    [InlineData("IF CHECKSUM(@a) = CHECKSUM(@b) SELECT 1 ELSE SELECT 0;", true)]
+    [InlineData("IF BINARY_CHECKSUM(@c) <> BINARY_CHECKSUM(@d) SELECT 0 ELSE SELECT 1;", true)]
+    [InlineData("IF CHECKSUM(@a) = CHECKSUM(@b) AND @a = @b SELECT 1 ELSE SELECT 0;", false)]
+    [InlineData("IF @a = @b SELECT 1 ELSE SELECT 0;", false)]
+    [Trait("Rule", FindingRuleIds.QueryAntiPatternChecksumComparisonRuleId)]
+    public async Task ChecksumComparison_IsReportedExactlyWhereDifferentValuesAreTreatedAsEqual(string statement, bool treatsDifferentAsEqual)
+    {
+        var script = "DECLARE @a NVARCHAR(20) = N'a-b', @b NVARCHAR(20) = N'ab', @c VARBINARY(20) = 0x00000000000000000000000000000000, @d VARBINARY(20) = 0x00000000; " + statement;
+
+        var equal = await ScalarAsync<int>(script);
+
+        Assert.Equal(treatsDifferentAsEqual, equal == 1);
+        var parsed = SqlScriptParser.ParseText("test.sql", "CREATE PROCEDURE dbo.P AS BEGIN " + script + " END");
+        Assert.Equal(treatsDifferentAsEqual, QueryAntiPatternScanner.Scan(parsed, new DatabaseCatalog())
+            .Any(f => f.Kind == QueryAntiPatternFindingKind.ChecksumComparison));
+    }
+
+    [Theory]
     [InlineData("DECLARE @target BINARY(2); SET @target = 7;")]
     [InlineData("DECLARE @target INT; SET @target = 0x0102;")]
     [InlineData("DECLARE @target SMALLDATETIME; SET @target = 45000.0;")]

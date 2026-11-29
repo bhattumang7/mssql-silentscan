@@ -13,6 +13,8 @@ public enum WriteLossTarget
     ExplicitConversion,
 
     ConcatArgument,
+
+    FunctionArgument,
 }
 
 public static class WriteLossTargetPolicy

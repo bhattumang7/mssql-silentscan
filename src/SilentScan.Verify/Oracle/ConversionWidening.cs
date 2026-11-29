@@ -41,6 +41,13 @@ internal static class ConversionWidening
         return declaration.Replace(definition, "$1(max)");
     }
 
+    public static string CutQuotedArgument(string definition, string name)
+    {
+        var argument = VerifierRegex.Create(
+            @"(\bQUOTENAME\s*\(\s*)((?:\[?\w+\]?\.)*\[?" + Regex.Escape(name) + @"\]?)(?=\s*[,)])", RegexOptions.IgnoreCase);
+        return argument.Replace(definition, "$1LEFT($2, 128)");
+    }
+
     private static string Widened(Match match) =>
         match.Groups[1].Value + (match.Groups[2].Value.Contains("var", StringComparison.OrdinalIgnoreCase)
             ? match.Groups[2].Value

@@ -50,6 +50,83 @@ public static class QueryAntiPatternScanner
     {
         public List<QueryAntiPatternFinding> Findings { get; } = [];
 
+        private readonly HashSet<BooleanComparisonExpression> _confirmedChecksumComparisons = [];
+
+        public void OnEnterBooleanBinaryExpression(BooleanBinaryExpression node, ModuleWalker walker)
+        {
+            if (node.BinaryExpressionType != BooleanBinaryExpressionType.And)
+            {
+                return;
+            }
+
+            var conjuncts = Conjuncts(node).OfType<BooleanComparisonExpression>().ToList();
+            foreach (var comparison in conjuncts)
+            {
+                if (ChecksumArguments(comparison) is { } arguments
+                    && conjuncts.Any(other => other.ComparisonType == BooleanComparisonType.Equals
+                        && ComparesTexts(other, arguments.First, arguments.Second)))
+                {
+                    _confirmedChecksumComparisons.Add(comparison);
+                }
+            }
+        }
+
+        public void OnBooleanComparisonExpression(BooleanComparisonExpression node, ModuleWalker walker)
+        {
+            if (node.ComparisonType is not (BooleanComparisonType.Equals
+                    or BooleanComparisonType.NotEqualToBrackets or BooleanComparisonType.NotEqualToExclamation)
+                || _confirmedChecksumComparisons.Contains(node)
+                || ChecksumArguments(node) is null)
+            {
+                return;
+            }
+
+            var function = ((FunctionCall)WithoutParentheses(node.FirstExpression)).FunctionName.Value.ToUpperInvariant();
+            Findings.Add(new QueryAntiPatternFinding(
+                QueryAntiPatternFindingKind.ChecksumComparison, sourcePath, node.StartLine, node.StartColumn,
+                $"{function} results are compared in place of the values - different values can produce the same {function}, so they are silently treated as equal.",
+                FindingConfidence.High));
+        }
+
+        private static IEnumerable<BooleanExpression> Conjuncts(BooleanExpression expression) => expression switch
+        {
+            BooleanBinaryExpression { BinaryExpressionType: BooleanBinaryExpressionType.And } both =>
+                Conjuncts(both.FirstExpression).Concat(Conjuncts(both.SecondExpression)),
+            BooleanParenthesisExpression parenthesis => Conjuncts(parenthesis.Expression),
+            _ => [expression],
+        };
+
+        private static ScalarExpression WithoutParentheses(ScalarExpression expression) =>
+            expression is ParenthesisExpression parenthesis ? WithoutParentheses(parenthesis.Expression) : expression;
+
+        private static (string First, string Second)? ChecksumArguments(BooleanComparisonExpression comparison) =>
+            ChecksumArgument(comparison.FirstExpression) is { } first && ChecksumArgument(comparison.SecondExpression) is { } second
+                && !first.Equals(second, StringComparison.OrdinalIgnoreCase)
+                ? (first, second)
+                : null;
+
+        private static string? ChecksumArgument(ScalarExpression expression) =>
+            WithoutParentheses(expression) is FunctionCall { CallTarget: null, Parameters.Count: > 0 } call
+                && (call.FunctionName.Value.Equals("CHECKSUM", StringComparison.OrdinalIgnoreCase)
+                    || call.FunctionName.Value.Equals("BINARY_CHECKSUM", StringComparison.OrdinalIgnoreCase))
+                ? string.Join(",", call.Parameters.Select(TextOf))
+                : null;
+
+        private static bool ComparesTexts(BooleanComparisonExpression comparison, string first, string second)
+        {
+            var left = TextOf(comparison.FirstExpression);
+            var right = TextOf(comparison.SecondExpression);
+            return left.Equals(first, StringComparison.OrdinalIgnoreCase) && right.Equals(second, StringComparison.OrdinalIgnoreCase)
+                || left.Equals(second, StringComparison.OrdinalIgnoreCase) && right.Equals(first, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static string TextOf(TSqlFragment fragment) =>
+            string.Concat(fragment.ScriptTokenStream
+                .Skip(fragment.FirstTokenIndex)
+                .Take(fragment.LastTokenIndex - fragment.FirstTokenIndex + 1)
+                .Where(token => token.TokenType != TSqlTokenType.WhiteSpace)
+                .Select(token => token.Text));
+
         private TSqlBatch? _currentBatch;
         private readonly HashSet<string> _tableVariableNames = new(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> _tableValuedParameterNames = new(StringComparer.OrdinalIgnoreCase);

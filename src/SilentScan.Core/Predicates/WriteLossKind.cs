@@ -25,4 +25,6 @@ public enum WriteLossKind
     TextConversionPrecisionLoss,
 
     ConcatenationTruncation,
+
+    QuoteNameNull,
 }
