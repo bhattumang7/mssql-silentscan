@@ -200,8 +200,10 @@ public sealed class IndexDesignEngineFactOracleTests : OracleTestFixture
     {
         const string backwardsSql = "SELECT COUNT(*) FROM (SELECT p.page_id, LAG(p.page_id) OVER (ORDER BY Id) AS prev FROM {0} CROSS APPLY sys.fn_PhysLocCracker(%%physloc%%) p) x WHERE prev > page_id;";
 
-        Assert.True(await ScalarAsync<int>(backwardsSql.Replace("{0}", "dbo.GuidKey", StringComparison.Ordinal)) > 0);
-        Assert.Equal(0, await ScalarAsync<int>(backwardsSql.Replace("{0}", "dbo.IdentityKey", StringComparison.Ordinal)));
+        const int stepsBackThatPageAllocationAloneCanCause = 1;
+
+        Assert.True(await ScalarAsync<int>(backwardsSql.Replace("{0}", "dbo.GuidKey", StringComparison.Ordinal)) > stepsBackThatPageAllocationAloneCanCause);
+        Assert.InRange(await ScalarAsync<int>(backwardsSql.Replace("{0}", "dbo.IdentityKey", StringComparison.Ordinal)), 0, stepsBackThatPageAllocationAloneCanCause);
     }
 
     [Fact]
