@@ -27,4 +27,10 @@ public enum WriteLossKind
     ConcatenationTruncation,
 
     QuoteNameNull,
+
+    LikeRangeMatchesBeyondAscii,
+
+    StrOutputLoss,
+
+    FormatMinutesAsMonth,
 }

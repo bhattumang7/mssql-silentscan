@@ -1,0 +1,45 @@
+using System.Text.RegularExpressions;
+using SilentScan.Core.Predicates;
+using SilentScan.Core.Rules;
+
+namespace SilentScan.Verify.Oracle;
+
+public sealed class WriteLossLikeRangeVerifier : RuleVerifier<WriteLossFinding>
+{
+    public override string RuleId => FindingRuleIds.WriteLossLikeRangeRuleId;
+
+    protected override Perturbation Describe(WriteLossFinding finding)
+    {
+        var predicate = VerifierRegex.Create(
+            @"(?<![\w@])(\[?" + Regex.Escape(finding.ColumnName) + @"\]?\s+(?:NOT\s+)?LIKE\s+N?'(?:[^']|'')*')", RegexOptions.IgnoreCase);
+        return RewrittenModuleProbe.Describe(
+            finding.SourcePath, definition => predicate.Replace(definition, "$1 COLLATE Latin1_General_BIN2"));
+    }
+}
+
+public sealed class WriteLossStrOutputVerifier : RuleVerifier<WriteLossFinding>
+{
+    public override string RuleId => FindingRuleIds.WriteLossStrOutputRuleId;
+
+    protected override Perturbation Describe(WriteLossFinding finding)
+    {
+        var call = VerifierRegex.Create(
+            @"\bSTR\s*\(\s*((?:\[?\w+\]?\.)*\[?" + Regex.Escape(finding.ColumnName) + @"\]?)\s*(?:,\s*\d+\s*)*\)", RegexOptions.IgnoreCase);
+        return RewrittenModuleProbe.Describe(finding.SourcePath, definition => call.Replace(definition, "CONVERT(VARCHAR(50), $1)"));
+    }
+}
+
+public sealed class WriteLossFormatMinutesVerifier : RuleVerifier<WriteLossFinding>
+{
+    public override string RuleId => FindingRuleIds.WriteLossFormatMinutesRuleId;
+
+    protected override Perturbation Describe(WriteLossFinding finding)
+    {
+        var call = VerifierRegex.Create(
+            @"(\bFORMAT\s*\(\s*(?:\[?\w+\]?\.)*\[?" + Regex.Escape(finding.ColumnName) + @"\]?\s*,\s*N?')([^']*)(?=')", RegexOptions.IgnoreCase);
+        return RewrittenModuleProbe.Describe(
+            finding.SourcePath,
+            definition => call.Replace(
+                definition, match => match.Groups[1].Value + match.Groups[2].Value.Replace("mm", "MM", StringComparison.Ordinal)));
+    }
+}

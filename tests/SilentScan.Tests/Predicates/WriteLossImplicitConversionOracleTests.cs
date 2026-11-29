@@ -306,6 +306,60 @@ public sealed class WriteLossImplicitConversionOracleTests : OracleTestFixture
         Assert.Equal(reported, Extract(script).Count > 0);
 
     [Theory]
+    [InlineData("NVARCHAR(5)", "Latin1_General_CI_AS", 178, "[0-9]", true)]
+    [InlineData("NVARCHAR(5)", "SQL_Latin1_General_CP1_CI_AS", 178, "[0-9]", true)]
+    [InlineData("VARCHAR(5)", "Latin1_General_CI_AS", 178, "[0-9]", true)]
+    [InlineData("VARCHAR(5)", "SQL_Latin1_General_CP1_CI_AS", 178, "[0-9]", false)]
+    [InlineData("NVARCHAR(5)", "Latin1_General_BIN2", 178, "[0-9]", false)]
+    [InlineData("NVARCHAR(5)", "Latin1_General_CS_AS", 66, "[a-z]", true)]
+    [InlineData("NVARCHAR(5)", "Latin1_General_BIN2", 66, "[a-z]", false)]
+    [Trait("Rule", FindingRuleIds.WriteLossLikeRangeRuleId)]
+    public async Task LikeRange_IsReportedExactlyWhereItMatchesACharacterOutsideTheSpelledRange(
+        string type, string collation, int code, string pattern, bool matchesMore)
+    {
+        var character = type[0] == 'N' ? "NCHAR" : "CHAR";
+        var matched = await ScalarAsync<int>(
+            $"SELECT CASE WHEN CAST({character}({code}) AS {type}) COLLATE {collation} LIKE '{pattern}' THEN 1 ELSE 0 END;");
+
+        Assert.Equal(matchesMore, matched == 1);
+        Assert.Equal(matchesMore, Extract($"CREATE TABLE dbo.T (C {type} COLLATE {collation});\nGO\nSELECT C FROM dbo.T WHERE C LIKE '{pattern}';").Count > 0);
+    }
+
+    [Theory]
+    [InlineData("BIGINT", "12345678901234567", "STR(@s)", true)]
+    [InlineData("BIGINT", "12345678901234567", "STR(@s, 20)", true)]
+    [InlineData("DECIMAL(14,2)", "123456789012.34", "STR(@s)", true)]
+    [InlineData("DECIMAL(8,0)", "12345678", "STR(@s)", false)]
+    [InlineData("INT", "123456789", "STR(@s, 12)", false)]
+    [Trait("Rule", FindingRuleIds.WriteLossStrOutputRuleId)]
+    public async Task Str_IsReportedExactlyWhereTheTextNoLongerHoldsTheInteger(string type, string value, string expression, bool loses)
+    {
+        var script = $"DECLARE @s {type} = {value}; SELECT {expression};";
+        var held = await ScalarAsync<int>(
+            $"DECLARE @s {type} = {value}; SELECT CASE WHEN TRY_CAST({expression} AS DECIMAL(38,0)) = ROUND(@s, 0) THEN 1 ELSE 0 END;");
+
+        Assert.Equal(loses, held == 0);
+        Assert.Equal(loses, Extract(script).Count > 0);
+    }
+
+    [Theory]
+    [InlineData("yyyy-mm-dd", true)]
+    [InlineData("dd/mm/yyyy", true)]
+    [InlineData("yyyymmdd", true)]
+    [InlineData("yyyy-MM-dd", false)]
+    [InlineData("yyyy-MM-dd HH:mm", false)]
+    [Trait("Rule", FindingRuleIds.WriteLossFormatMinutesRuleId)]
+    public async Task FormatPattern_IsReportedExactlyWhereTheMonthIsNotPrinted(string pattern, bool monthMissing)
+    {
+        var script = $"DECLARE @s DATETIME = '2024-03-15T00:00:00'; SELECT FORMAT(@s, '{pattern}');";
+        var printed = await ScalarAsync<int>(
+            $"DECLARE @s DATETIME = '2024-03-15T00:00:00'; SELECT CASE WHEN CHARINDEX('03', FORMAT(@s, '{pattern}')) > 0 THEN 1 ELSE 0 END;");
+
+        Assert.Equal(monthMissing, printed == 0);
+        Assert.Equal(monthMissing, Extract(script).Count > 0);
+    }
+
+    [Theory]
     [InlineData("DECLARE @target BINARY(2); SET @target = 7;")]
     [InlineData("DECLARE @target INT; SET @target = 0x0102;")]
     [InlineData("DECLARE @target SMALLDATETIME; SET @target = 45000.0;")]
