@@ -596,6 +596,12 @@ public static class TypedPredicateExtractor
                 case "CONCAT" or "CONCAT_WS":
                     CheckConcatArguments(node, walker);
                     break;
+                case "FORMATMESSAGE" when node.Parameters.Count > 1:
+                    CheckFormatMessage(node, walker);
+                    break;
+                case "JSON_VALUE" when node.Parameters.Count > 1:
+                    CheckJsonValue(node, walker);
+                    break;
             }
         }
 
@@ -621,6 +627,97 @@ public static class TypedPredicateExtractor
                 }
             }
         }
+
+        private const int FormatMessageCap = 2047;
+
+        private const int JsonValueCap = 4000;
+
+        private void CheckFormatMessage(FunctionCall node, ModuleWalker walker)
+        {
+            foreach (var argument in node.Parameters.Skip(1))
+            {
+                CheckLongArgument(argument, WriteLossKind.FormatMessageTruncation, FormatMessageCap, walker);
+            }
+        }
+
+        private void CheckJsonValue(FunctionCall node, ModuleWalker walker)
+        {
+            if (node.Parameters[1] is StringLiteral path && path.Value.TrimStart().StartsWith("strict", StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            CheckLongArgument(node.Parameters[0], WriteLossKind.JsonValueNull, JsonValueCap, walker);
+        }
+
+        private void CheckLongArgument(ScalarExpression argument, WriteLossKind kind, int limit, ModuleWalker walker)
+        {
+            if (ReferencedName(argument) is not { } name
+                || OperandType(ResolveOperand(argument, walker.CurrentScopeChain(), walker)) is not { IsStringFamily: true } type
+                || !(type.IsMax || type.Length > limit))
+            {
+                return;
+            }
+
+            AddWhereALongerValueCanArrive(
+                new WriteLossFinding(
+                    null, name, kind, new SqlType(SqlTypeCategory.NVarChar, limit), type,
+                    sourcePath, argument.StartLine, argument.StartColumn, Site: WriteLossTarget.FunctionArgument),
+                argument, limit);
+        }
+
+        public void OnEnterOpenJsonTableReference(OpenJsonTableReference node, ModuleWalker walker)
+        {
+            if (node.Variable is not { } document || ReferencedName(document) is not { } name)
+            {
+                return;
+            }
+
+            foreach (var item in node.SchemaDeclarationItems.OfType<SchemaDeclarationItemOpenjson>().Where(item => !item.AsJson))
+            {
+                var columnType = SqlTypeReferenceResolver.Resolve(item.ColumnDefinition.DataType, columnCollation: null, catalog.TypeAliases);
+                if (columnType is not { IsStringFamily: true, IsMax: false, Length: { } length }
+                    || OperandType(ResolveOperand(document, walker.CurrentScopeChain(), walker)) is not { IsStringFamily: true } documentType
+                    || !(documentType.IsMax || documentType.Length > length))
+                {
+                    continue;
+                }
+
+                AddWhereALongerValueCanArrive(
+                    new WriteLossFinding(
+                        null, name, WriteLossKind.OpenJsonTruncation, columnType, documentType,
+                        sourcePath, item.StartLine, item.StartColumn, Site: WriteLossTarget.FunctionArgument),
+                    document, length);
+            }
+        }
+
+        public void OnEnterBinaryExpression(BinaryExpression node, ModuleWalker walker)
+        {
+            if (node.BinaryExpressionType != BinaryExpressionType.Divide)
+            {
+                return;
+            }
+
+            var scopeChain = walker.CurrentScopeChain();
+            var first = OperandType(ResolveOperand(node.FirstExpression, scopeChain, walker));
+            var second = OperandType(ResolveOperand(node.SecondExpression, scopeChain, walker));
+            if (first is null || second is null || !(IsMoney(first) || IsMoney(second)) || !KeepsMoneyResult(first) || !KeepsMoneyResult(second))
+            {
+                return;
+            }
+
+            var operand = IsMoney(first) ? node.FirstExpression : node.SecondExpression;
+            if (ReferencedName(operand) is { } name)
+            {
+                AddFunctionArgumentFinding(
+                    name, WriteLossKind.MoneyDivision, new SqlType(SqlTypeCategory.Money), IsMoney(first) ? first : second, node);
+            }
+        }
+
+        private static bool IsMoney(SqlType type) => type.Category is SqlTypeCategory.Money or SqlTypeCategory.SmallMoney;
+
+        private static bool KeepsMoneyResult(SqlType type) =>
+            IsMoney(type) || type.Category is SqlTypeCategory.TinyInt or SqlTypeCategory.SmallInt or SqlTypeCategory.Int or SqlTypeCategory.BigInt;
 
         private void CheckStr(FunctionCall node, ModuleWalker walker)
         {

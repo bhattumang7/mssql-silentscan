@@ -324,6 +324,10 @@ public interface IModuleRule
     {
     }
 
+    void OnEnterOpenJsonTableReference(OpenJsonTableReference node, ModuleWalker walker)
+    {
+    }
+
     void OnEnterRegexpLikePredicate(RegexpLikePredicate node, ModuleWalker walker)
     {
     }
