@@ -1213,6 +1213,9 @@ public static class SarifReportWriter
         WriteLossKind.JsonValueNull => "is read by JSON_VALUE",
         WriteLossKind.OpenJsonTruncation => "is shredded by OPENJSON",
         WriteLossKind.MoneyDivision => "takes part in a money division",
+        WriteLossKind.DateAddFractionDropped => "is the number added by DATEADD",
+        WriteLossKind.DateAddNoEffect => "is advanced by DATEADD",
+        WriteLossKind.DecimalScaleCut => "takes part in decimal arithmetic",
         _ => "is passed to QUOTENAME",
     };
 

@@ -66,6 +66,15 @@ internal static class WriteLossRiskText
         [WriteLossKind.MoneyDivision] = (
             "the quotient keeps four decimals",
             "the quotient silently keeps only four decimal places"),
+        [WriteLossKind.DateAddFractionDropped] = (
+            "the fraction is silently dropped",
+            "DATEADD silently drops the fraction of the number"),
+        [WriteLossKind.DateAddNoEffect] = (
+            "the value is silently unchanged",
+            "the amount is finer than the date type can hold, so the value is silently unchanged"),
+        [WriteLossKind.DecimalScaleCut] = (
+            "decimal places are silently dropped",
+            "the result type silently keeps fewer decimal places than the operands"),
     };
 
     public static string Summary(WriteLossKind kind) => Texts.TryGetValue(kind, out var text) ? text.Summary : kind.ToString();

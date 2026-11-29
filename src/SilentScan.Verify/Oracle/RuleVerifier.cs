@@ -391,9 +391,17 @@ public abstract class RuleVerifier<TFinding> : IRuleVerifier
         {
             var values = new object?[reader.FieldCount];
             reader.GetValues(values);
-            rows.Add(prefix + string.Join('|', values.Select(v => v is DBNull ? NullCell : Convert.ToString(v, CultureInfo.InvariantCulture))));
+            rows.Add(prefix + string.Join('|', values.Select(CellText)));
         }
     }
+
+    private static string? CellText(object? value) => value switch
+    {
+        DBNull => NullCell,
+        DateTime moment => moment.ToString("O", CultureInfo.InvariantCulture),
+        DateTimeOffset moment => moment.ToString("O", CultureInfo.InvariantCulture),
+        _ => Convert.ToString(value, CultureInfo.InvariantCulture),
+    };
 
     private static string SignatureOf(Difference expected, string planXml) => expected switch
     {

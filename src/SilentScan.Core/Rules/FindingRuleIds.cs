@@ -24,6 +24,9 @@ public static class FindingRuleIds
     public const string WriteLossJsonValueNullRuleId = "silentscan/json-builtin/json-value-long-result-null";
     public const string WriteLossOpenJsonRuleId = "silentscan/json-builtin/openjson-column-truncated";
     public const string WriteLossMoneyDivisionRuleId = "silentscan/write-loss/money-division-precision-loss";
+    public const string WriteLossDateAddFractionRuleId = "silentscan/date-builtin/dateadd-fraction-dropped";
+    public const string WriteLossDateAddNoEffectRuleId = "silentscan/date-builtin/dateadd-below-precision";
+    public const string WriteLossDecimalScaleRuleId = "silentscan/write-loss/decimal-scale-cut";
     public const string QueryAntiPatternChecksumComparisonRuleId = "silentscan/query/checksum-comparison";
     public const string TvfFenceCorrelatedApplyRuleId = "silentscan/tvf-fence/correlated-apply";
     public const string TvfFenceNestedUnderViewOrTvfRuleId = "silentscan/tvf-fence/nested-under-view-or-tvf";
@@ -368,6 +371,9 @@ public static class FindingRuleIds
         WriteLossKind.JsonValueNull => WriteLossJsonValueNullRuleId,
         WriteLossKind.OpenJsonTruncation => WriteLossOpenJsonRuleId,
         WriteLossKind.MoneyDivision => WriteLossMoneyDivisionRuleId,
+        WriteLossKind.DateAddFractionDropped => WriteLossDateAddFractionRuleId,
+        WriteLossKind.DateAddNoEffect => WriteLossDateAddNoEffectRuleId,
+        WriteLossKind.DecimalScaleCut => WriteLossDecimalScaleRuleId,
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unhandled WriteLossKind."),
     };
     public const string Tier1FunctionWrappedColumnRuleId = "silentscan/tier1/function-wrapped-column";

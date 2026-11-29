@@ -599,6 +599,9 @@ public static class TypedPredicateExtractor
                 case "FORMATMESSAGE" when node.Parameters.Count > 1:
                     CheckFormatMessage(node, walker);
                     break;
+                case "DATEADD" when node.Parameters.Count == 3:
+                    CheckDateAdd(node, DateAddArithmetic.PartName(node.Parameters[0]), walker);
+                    break;
                 case "JSON_VALUE" when node.Parameters.Count > 1:
                     CheckJsonValue(node, walker);
                     break;
@@ -693,6 +696,11 @@ public static class TypedPredicateExtractor
 
         public void OnEnterBinaryExpression(BinaryExpression node, ModuleWalker walker)
         {
+            if (node.BinaryExpressionType is BinaryExpressionType.Multiply or BinaryExpressionType.Divide)
+            {
+                CheckDecimalScale(node, walker);
+            }
+
             if (node.BinaryExpressionType != BinaryExpressionType.Divide)
             {
                 return;
@@ -711,6 +719,59 @@ public static class TypedPredicateExtractor
             {
                 AddFunctionArgumentFinding(
                     name, WriteLossKind.MoneyDivision, new SqlType(SqlTypeCategory.Money), IsMoney(first) ? first : second, node);
+            }
+        }
+
+        private void CheckDateAdd(FunctionCall node, string part, ModuleWalker walker)
+        {
+            var number = node.Parameters[1];
+            var date = node.Parameters[2];
+            var scopeChain = walker.CurrentScopeChain();
+
+            if (DateAddArithmetic.FractionalLiteral(number) is { } literal)
+            {
+                AddFunctionArgumentFinding(
+                    literal, WriteLossKind.DateAddFractionDropped, new SqlType(SqlTypeCategory.Int),
+                    new SqlType(SqlTypeCategory.Decimal), number);
+            }
+            else if (ReferencedName(number) is { } numberName
+                && OperandType(ResolveOperand(number, scopeChain, walker)) is { } numberType
+                && DateAddArithmetic.CanCarryAFraction(numberType))
+            {
+                AddFunctionArgumentFinding(
+                    numberName, WriteLossKind.DateAddFractionDropped, new SqlType(SqlTypeCategory.Int), numberType, number);
+            }
+
+            if (DateAddArithmetic.IntegerLiteralValue(number) is { } amount
+                && ReferencedName(date) is { } dateName
+                && OperandType(ResolveOperand(date, scopeChain, walker)) is { } dateType
+                && DateAddArithmetic.LeavesTheValueUnchanged(part, amount, dateType))
+            {
+                AddFunctionArgumentFinding(dateName, WriteLossKind.DateAddNoEffect, dateType, dateType, date);
+            }
+        }
+
+        private void CheckDecimalScale(BinaryExpression node, ModuleWalker walker)
+        {
+            if (!DecimalArithmetic.IsDeclaredOperand(node.FirstExpression) || !DecimalArithmetic.IsDeclaredOperand(node.SecondExpression))
+            {
+                return;
+            }
+
+            var scopeChain = walker.CurrentScopeChain();
+            var first = OperandType(ResolveOperand(node.FirstExpression, scopeChain, walker));
+            var second = OperandType(ResolveOperand(node.SecondExpression, scopeChain, walker));
+            if (first is null || second is null || DecimalArithmetic.CutScale(node, first, second) is not { } result)
+            {
+                return;
+            }
+
+            var wider = (first.Scale ?? 0) >= (second.Scale ?? 0)
+                ? (Expression: node.FirstExpression, Type: first)
+                : (Expression: node.SecondExpression, Type: second);
+            if (ReferencedName(wider.Expression) is { } name)
+            {
+                AddFunctionArgumentFinding(name, WriteLossKind.DecimalScaleCut, result, wider.Type, node);
             }
         }
 
