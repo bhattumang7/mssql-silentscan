@@ -20,6 +20,10 @@ public static class FindingRuleIds
     public const string WriteLossLikeRangeRuleId = "silentscan/predicates/like-range-matches-other-characters";
     public const string WriteLossStrOutputRuleId = "silentscan/string-builtin/str-silent-loss";
     public const string WriteLossFormatMinutesRuleId = "silentscan/string-builtin/format-minutes-as-month";
+    public const string WriteLossFormatMessageRuleId = "silentscan/string-builtin/formatmessage-truncated";
+    public const string WriteLossJsonValueNullRuleId = "silentscan/json-builtin/json-value-long-result-null";
+    public const string WriteLossOpenJsonRuleId = "silentscan/json-builtin/openjson-column-truncated";
+    public const string WriteLossMoneyDivisionRuleId = "silentscan/write-loss/money-division-precision-loss";
     public const string QueryAntiPatternChecksumComparisonRuleId = "silentscan/query/checksum-comparison";
     public const string TvfFenceCorrelatedApplyRuleId = "silentscan/tvf-fence/correlated-apply";
     public const string TvfFenceNestedUnderViewOrTvfRuleId = "silentscan/tvf-fence/nested-under-view-or-tvf";
@@ -360,6 +364,10 @@ public static class FindingRuleIds
         WriteLossKind.LikeRangeMatchesBeyondAscii => WriteLossLikeRangeRuleId,
         WriteLossKind.StrOutputLoss => WriteLossStrOutputRuleId,
         WriteLossKind.FormatMinutesAsMonth => WriteLossFormatMinutesRuleId,
+        WriteLossKind.FormatMessageTruncation => WriteLossFormatMessageRuleId,
+        WriteLossKind.JsonValueNull => WriteLossJsonValueNullRuleId,
+        WriteLossKind.OpenJsonTruncation => WriteLossOpenJsonRuleId,
+        WriteLossKind.MoneyDivision => WriteLossMoneyDivisionRuleId,
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unhandled WriteLossKind."),
     };
     public const string Tier1FunctionWrappedColumnRuleId = "silentscan/tier1/function-wrapped-column";

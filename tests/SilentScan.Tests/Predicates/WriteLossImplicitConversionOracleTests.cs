@@ -360,6 +360,21 @@ public sealed class WriteLossImplicitConversionOracleTests : OracleTestFixture
     }
 
     [Theory]
+    [InlineData("DECLARE @s NVARCHAR(MAX) = REPLICATE(N'a', 2100); SELECT FORMATMESSAGE(N'%s', @s);", true)]
+    [InlineData("DECLARE @s NVARCHAR(MAX) = N'short'; SELECT FORMATMESSAGE(N'%s', @s);", false)]
+    [InlineData("DECLARE @s NVARCHAR(MAX) = REPLICATE(N'a', 5000); SELECT JSON_VALUE(@s, '$.a');", true)]
+    [InlineData("DECLARE @s NVARCHAR(MAX) = REPLICATE(N'a', 5000); SELECT JSON_VALUE(@s, 'strict $.a');", false)]
+    [InlineData("DECLARE @s NVARCHAR(4000) = N'{}'; SELECT JSON_VALUE(@s, '$.a');", false)]
+    [InlineData("DECLARE @s NVARCHAR(MAX) = REPLICATE(N'a', 50); SELECT a FROM OPENJSON(@s) WITH (a NVARCHAR(10));", true)]
+    [InlineData("DECLARE @s NVARCHAR(MAX) = REPLICATE(N'a', 50); SELECT a FROM OPENJSON(@s) WITH (a NVARCHAR(MAX), b NVARCHAR(MAX) AS JSON);", false)]
+    [InlineData("DECLARE @m MONEY = 1; SELECT @m / 3;", true)]
+    [InlineData("DECLARE @m MONEY = 1; SELECT 100 / @m;", true)]
+    [InlineData("DECLARE @m MONEY = 1; SELECT @m / 3.0;", false)]
+    [InlineData("DECLARE @m INT = 1; SELECT @m / 3;", false)]
+    public void BuiltinResultLosses_AreReportedOnlyWhereTheyCanHappen(string script, bool reported) =>
+        Assert.Equal(reported, Extract(script).Count > 0);
+
+    [Theory]
     [InlineData("DECLARE @target BINARY(2); SET @target = 7;")]
     [InlineData("DECLARE @target INT; SET @target = 0x0102;")]
     [InlineData("DECLARE @target SMALLDATETIME; SET @target = 45000.0;")]

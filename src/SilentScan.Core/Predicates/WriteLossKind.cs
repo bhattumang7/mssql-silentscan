@@ -33,4 +33,12 @@ public enum WriteLossKind
     StrOutputLoss,
 
     FormatMinutesAsMonth,
+
+    FormatMessageTruncation,
+
+    JsonValueNull,
+
+    OpenJsonTruncation,
+
+    MoneyDivision,
 }

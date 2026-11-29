@@ -54,6 +54,18 @@ internal static class WriteLossRiskText
         [WriteLossKind.FormatMinutesAsMonth] = (
             "minutes are printed where the month was meant",
             "mm in the format prints minutes, not the month"),
+        [WriteLossKind.FormatMessageTruncation] = (
+            "text past 2047 characters is silently cut",
+            "the formatted message is silently cut at 2047 characters"),
+        [WriteLossKind.JsonValueNull] = (
+            "a long value silently becomes NULL",
+            "a value longer than 4000 characters is silently returned as NULL"),
+        [WriteLossKind.OpenJsonTruncation] = (
+            "a longer JSON value is silently cut",
+            "a JSON value longer than the declared column is silently cut"),
+        [WriteLossKind.MoneyDivision] = (
+            "the quotient keeps four decimals",
+            "the quotient silently keeps only four decimal places"),
     };
 
     public static string Summary(WriteLossKind kind) => Texts.TryGetValue(kind, out var text) ? text.Summary : kind.ToString();
