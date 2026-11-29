@@ -11,7 +11,8 @@ internal static class NumericToBit
             A BIT holds only 0, 1 or NULL. When a number is assigned to a BIT variable or column, SQL
             Server raises no error: zero stays 0 and every other value, including negative numbers and
             fractions, becomes 1. A count of 250 and a count of 1 are stored identically, and the original
-            value cannot be recovered.
+            value cannot be recovered. A bitwise AND such as @options & 4 is not reported, because
+            reducing it to a flag is its purpose.
             """,
         HowToFixIt: """
             Keep the target numeric if the number matters. If a flag is what is meant, write the

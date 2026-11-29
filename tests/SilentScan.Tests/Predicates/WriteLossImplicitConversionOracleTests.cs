@@ -2,6 +2,8 @@ using SilentScan.Core.Catalog;
 using SilentScan.Core.Lineage;
 using SilentScan.Core.Parsing;
 using SilentScan.Core.Predicates;
+using SilentScan.Core.Rules;
+using SilentScan.Core.TypeInference;
 using SilentScan.Tests.Support;
 
 namespace SilentScan.Tests.Predicates;
@@ -112,6 +114,70 @@ public sealed class WriteLossImplicitConversionOracleTests : OracleTestFixture
 
         Assert.Equal(rounds, changed == 1);
         Assert.Equal(rounds, Extract($"DECLARE @target {targetType}; SET @target = '{text}';").Count > 0);
+    }
+
+    [Theory]
+    [InlineData("DATETIME", "'2024-03-15T13:45:31'", "VARCHAR(10)", true)]
+    [InlineData("SMALLDATETIME", "'2024-03-15T13:45:00'", "CHAR(10)", true)]
+    [InlineData("DATE", "'2024-03-15'", "NVARCHAR(5)", true)]
+    [InlineData("TIME(0)", "'13:45:31'", "VARCHAR(5)", true)]
+    [InlineData("DATETIME2(7)", "'2024-03-15T13:45:31.1234567'", "VARCHAR(10)", true)]
+    [InlineData("DATE", "'2024-03-15'", "VARCHAR(10)", false)]
+    [InlineData("DATETIME", "'2024-03-15T13:45:00'", "VARCHAR(30)", false)]
+    [InlineData("TINYINT", "250", "VARCHAR(2)", true)]
+    [InlineData("SMALLINT", "30000", "CHAR(4)", true)]
+    [InlineData("INT", "305419896", "VARCHAR(5)", true)]
+    [InlineData("TINYINT", "250", "VARCHAR(3)", false)]
+    [InlineData("INT", "2147483647", "VARCHAR(10)", false)]
+    public async Task ValueTooLongForAShortString_IsReportedExactlyWhereTheEngineStoresSomethingElseSilently(
+        string sourceType, string value, string targetType, bool loses)
+    {
+        var changed = await ScalarAsync<int>(
+            $"""
+            DECLARE @source {sourceType} = {value};
+            DECLARE @written TABLE (C {targetType} NULL);
+            INSERT @written (C) VALUES (@source);
+            SELECT CASE WHEN RTRIM((SELECT C FROM @written)) = CONVERT(VARCHAR(60), @source) THEN 0 ELSE 1 END;
+            """);
+
+        Assert.Equal(loses, changed == 1);
+        Assert.Equal(loses, Extract($"DECLARE @source {sourceType} = {value}; DECLARE @target {targetType}; SET @target = @source;")
+            .Any(f => f.Kind == WriteLossKind.LengthTruncation));
+        Assert.Equal(loses, Extract($"CREATE TABLE dbo.T (C {targetType} NULL);\nGO\nCREATE PROCEDURE dbo.P @source {sourceType} AS INSERT dbo.T (C) VALUES (@source);")
+            .Any(f => f.Kind == WriteLossKind.LengthTruncation));
+    }
+
+    [Theory]
+    [InlineData("DECLARE @s INT = 6; DECLARE @t BIT; SET @t = @s & 4;")]
+    [InlineData("DECLARE @s INT = 6; DECLARE @t BIT = (@s & 4);")]
+    [InlineData("DECLARE @target INT; SET @target = 0x0020000000;")]
+    [InlineData("DECLARE @target INT; SET @target = 0x000000016;")]
+    [InlineData("DECLARE @target VARCHAR(2); SET @target = 42;")]
+    [InlineData("DECLARE @s VARCHAR(10) = 'x'; DECLARE @t BIT; SET @t = ISNUMERIC(@s);")]
+    [InlineData("DECLARE @s VARCHAR(10) = 'x'; DECLARE @t BIT; SET @t = ISDATE(@s);")]
+    [InlineData("DECLARE @s VARCHAR(10) = 'x'; DECLARE @t BIT; SET @t = ISJSON(@s);")]
+    [InlineData("DECLARE @target BIT; SET @target = CASE WHEN 1 = 1 THEN 6 & 4 ELSE 0 END;")]
+    [Trait("Rule", FindingRuleIds.WriteLossNumericToBitRuleId)]
+    public void FlagTestsAndLiteralsThatLoseNothing_AreNotReported(string script) => Assert.Empty(Extract(script));
+
+    [Theory]
+    [InlineData("DECLARE @target INT; SET @target = 0x0120000000;")]
+    [InlineData("DECLARE @s INT = 6; DECLARE @t BIT; SET @t = @s | 4;")]
+    public void LiteralsAndBitExpressionsThatDoLoseData_AreReported(string script) => Assert.Single(Extract(script));
+
+    [Theory]
+    [InlineData("TEXT", SqlTypeCategory.Text)]
+    [InlineData("NTEXT", SqlTypeCategory.NText)]
+    public async Task ValuePassedIntoALegacyLobParameter_KeepsItsLengthAndIsNotReported(string parameterType, SqlTypeCategory category)
+    {
+        await ExecuteAsync($"CREATE OR ALTER PROCEDURE dbo.TakesLob @value {parameterType} AS SELECT CAST(DATALENGTH(@value) AS INT);");
+
+        var kept = await ScalarAsync<int>(
+            "DECLARE @source VARCHAR(512) = REPLICATE('a', 512); EXEC dbo.TakesLob @value = @source;");
+
+        Assert.Equal(category == SqlTypeCategory.NText ? 1024 : 512, kept);
+        Assert.Null(WriteLossClassifier.Classify(
+            new SqlType(category, 1), new SqlType(SqlTypeCategory.VarChar, 512), sourceExpression: null, isVariableTarget: true));
     }
 
     [Theory]

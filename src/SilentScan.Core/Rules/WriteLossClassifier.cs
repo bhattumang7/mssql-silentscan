@@ -51,7 +51,8 @@ public static partial class WriteLossClassifier
 
         if (IsBinaryTruncationOfFixedSizeValue(target, source, literal)
             || IsFixedSizeTruncationOfBinaryValue(target, source, literal)
-            || isVariableTarget && IsLengthTruncationRisk(target, source))
+            || IsIntegerTooLongForString(target, source, literal)
+            || (isVariableTarget || TemporalTextLength(source) is not null) && IsLengthTruncationRisk(target, source))
         {
             return Predicates.WriteLossKind.LengthTruncation;
         }
@@ -76,7 +77,35 @@ public static partial class WriteLossClassifier
         source.IsBinaryFamily
         && FixedBinarySize(target) is { } targetSize
         && (source.IsMax || source.Length > targetSize)
-        && !(literal is BinaryLiteral binary && (binary.Value.Length - HexPrefixLength + 1) / HexDigitsPerByte <= targetSize);
+        && !(literal is BinaryLiteral binary && IsBinaryLiteralThatFits(binary, target, targetSize));
+
+    private static bool IsBinaryLiteralThatFits(BinaryLiteral literal, SqlType target, int targetSize)
+    {
+        var digits = literal.Value.AsSpan(HexPrefixLength);
+        var excess = ((digits.Length + 1) / HexDigitsPerByte) - targetSize;
+        return excess <= 0
+            || target.Category != SqlTypeCategory.UniqueIdentifier
+            && digits[..(digits.Length - (targetSize * HexDigitsPerByte))].IndexOfAnyExcept('0') < 0;
+    }
+
+    private static bool IsIntegerTooLongForString(SqlType target, SqlType source, Literal? literal) =>
+        target is { IsStringFamily: true, IsUnicodeString: false, IsMax: false, Length: { } targetLength }
+        && IntegerTextLength(source) > targetLength
+        && !(literal is IntegerLiteral && literal.Value.Length <= targetLength);
+
+    private static int? IntegerTextLength(SqlType source) => source.Category switch
+    {
+        SqlTypeCategory.TinyInt => TinyIntTextLength,
+        SqlTypeCategory.SmallInt => SmallIntTextLength,
+        SqlTypeCategory.Int => IntTextLength,
+        _ => null,
+    };
+
+    private const int TinyIntTextLength = 3;
+
+    private const int SmallIntTextLength = 5;
+
+    private const int IntTextLength = 10;
 
     private const int HexPrefixLength = 2;
 
@@ -118,25 +147,29 @@ public static partial class WriteLossClassifier
         SqlType target, SqlType source, ScalarExpression? expression, Func<ScalarExpression, SqlType?>? operandType) =>
         target.Category == SqlTypeCategory.Bit
         && source.IsNumericFamily
-        && !IsProvablyZeroOrOne(expression, operandType);
+        && !IsAlreadyAFlag(expression, operandType);
 
-    private static bool IsProvablyZeroOrOne(ScalarExpression? expression, Func<ScalarExpression, SqlType?>? operandType) => expression switch
+    private static bool IsAlreadyAFlag(ScalarExpression? expression, Func<ScalarExpression, SqlType?>? operandType) => expression switch
     {
-        ParenthesisExpression paren => IsProvablyZeroOrOne(paren.Expression, operandType),
+        ParenthesisExpression paren => IsAlreadyAFlag(paren.Expression, operandType),
         NullLiteral => true,
+        BinaryExpression { BinaryExpressionType: BinaryExpressionType.BitwiseAnd } => true,
         IntegerLiteral literal => literal.Value is "0" or "1",
-        SearchedCaseExpression searched => searched.WhenClauses.All(when => IsProvablyZeroOrOne(when.ThenExpression, operandType))
-            && (searched.ElseExpression is null || IsProvablyZeroOrOne(searched.ElseExpression, operandType)),
-        SimpleCaseExpression simple => simple.WhenClauses.All(when => IsProvablyZeroOrOne(when.ThenExpression, operandType))
-            && (simple.ElseExpression is null || IsProvablyZeroOrOne(simple.ElseExpression, operandType)),
-        IIfCall call => IsProvablyZeroOrOne(call.ThenExpression, operandType) && IsProvablyZeroOrOne(call.ElseExpression, operandType),
-        CoalesceExpression coalesce => coalesce.Expressions.All(item => IsProvablyZeroOrOne(item, operandType)),
+        FunctionCall { CallTarget: null } predicate when ZeroOrOneFunctions.Contains(predicate.FunctionName.Value) => true,
+        SearchedCaseExpression searched => searched.WhenClauses.All(when => IsAlreadyAFlag(when.ThenExpression, operandType))
+            && (searched.ElseExpression is null || IsAlreadyAFlag(searched.ElseExpression, operandType)),
+        SimpleCaseExpression simple => simple.WhenClauses.All(when => IsAlreadyAFlag(when.ThenExpression, operandType))
+            && (simple.ElseExpression is null || IsAlreadyAFlag(simple.ElseExpression, operandType)),
+        IIfCall call => IsAlreadyAFlag(call.ThenExpression, operandType) && IsAlreadyAFlag(call.ElseExpression, operandType),
+        CoalesceExpression coalesce => coalesce.Expressions.All(item => IsAlreadyAFlag(item, operandType)),
         FunctionCall { CallTarget: null, Parameters.Count: 2 } call
             when call.FunctionName.Value.Equals("ISNULL", StringComparison.OrdinalIgnoreCase) =>
-            call.Parameters.All(parameter => IsProvablyZeroOrOne(parameter, operandType)),
+            call.Parameters.All(parameter => IsAlreadyAFlag(parameter, operandType)),
         null => false,
         _ => operandType?.Invoke(expression) is { Category: SqlTypeCategory.Bit },
     };
+
+    private static readonly HashSet<string> ZeroOrOneFunctions = new(StringComparer.OrdinalIgnoreCase) { "ISNUMERIC", "ISDATE", "ISJSON" };
 
     private const int MoneyTextDecimals = 2;
 
@@ -300,14 +333,14 @@ public static partial class WriteLossClassifier
 
     private static bool IsLengthTruncationRisk(SqlType target, SqlType source)
     {
-        if (target.IsMax || target.Length is not { } targetLength)
+        if (target.IsMax || target.IsLegacyLob || target.Length is not { } targetLength)
         {
             return false;
         }
 
         if (target.IsStringFamily && source.IsStringFamily || target.IsBinaryFamily && source.IsBinaryFamily)
         {
-            return source.IsMax || source.Length > targetLength;
+            return source.IsMax || source.IsLegacyLob || source.Length > targetLength;
         }
 
         if (!target.IsStringFamily)
