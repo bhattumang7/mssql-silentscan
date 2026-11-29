@@ -580,6 +580,12 @@ public static class TypedPredicateExtractor
                 return;
             }
 
+            if (node.CallTarget is null && name.Equals("PATINDEX", StringComparison.OrdinalIgnoreCase) && node.Parameters.Count == 2)
+            {
+                CheckPatternRange(node.Parameters[1], node.Parameters[0], node, walker);
+                return;
+            }
+
             if (node.CallTarget is null && name.Equals("STR", StringComparison.OrdinalIgnoreCase) && node.Parameters.Count > 0)
             {
                 CheckStr(node, walker);
@@ -655,15 +661,15 @@ public static class TypedPredicateExtractor
             }
         }
 
-        private void CheckLikeRange(LikePredicate node, ModuleWalker walker)
+        private void CheckPatternRange(ScalarExpression matched, ScalarExpression patternExpression, TSqlFragment node, ModuleWalker walker)
         {
-            if (node.SecondExpression is not StringLiteral pattern || ReferencedName(node.FirstExpression) is not { } name)
+            if (patternExpression is not StringLiteral pattern || ReferencedName(matched) is not { } name)
             {
                 return;
             }
 
-            var operand = ResolveOperand(node.FirstExpression, walker.CurrentScopeChain(), walker);
-            var explicitCollation = new[] { node.FirstExpression, node.SecondExpression }
+            var operand = ResolveOperand(matched, walker.CurrentScopeChain(), walker);
+            var explicitCollation = new[] { matched, patternExpression }
                 .OfType<PrimaryExpression>()
                 .Select(side => side.Collation?.Value)
                 .FirstOrDefault(value => value is not null);
@@ -1217,7 +1223,7 @@ public static class TypedPredicateExtractor
 
         public void OnLikePredicate(LikePredicate node, ModuleWalker walker)
         {
-            CheckLikeRange(node, walker);
+            CheckPatternRange(node.FirstExpression, node.SecondExpression, node, walker);
 
             if (walker.IsDeadPredicate(node))
             {

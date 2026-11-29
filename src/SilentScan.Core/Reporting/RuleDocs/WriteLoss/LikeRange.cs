@@ -8,7 +8,7 @@ internal static class LikeRange
 
     public static RuleDocContent Content { get; } = new(
         WhyItMatters: """
-            A character range in a LIKE pattern is evaluated in the sort order of the collation, not by
+            A character range in a LIKE or PATINDEX pattern is evaluated in the sort order of the collation, not by
             character code. Under a linguistic collation, [0-9] also matches superscript digits, fractions
             and digits from other scripts, and under a case-sensitive collation [a-z] also matches most
             capital letters. A check written to allow only plain digits or lower-case letters therefore lets
