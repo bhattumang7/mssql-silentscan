@@ -1045,6 +1045,8 @@ public static class SarifReportWriter
         {
             WriteLossTarget.ExplicitConversion => $"{finding.ColumnName} to {finding.TargetType.Category} without a length keeps {finding.TargetType.Length} characters of a {finding.SourceType} value",
             WriteLossTarget.ConcatArgument => $"'{target}' ({finding.SourceType}) is converted to text by CONCAT",
+            _ when finding.Kind == WriteLossKind.ConcatenationTruncation =>
+                $"'{target}' ({finding.TargetType}) is assigned a concatenation whose bounded parts can reach {finding.SourceType.Length} characters",
             _ => $"'{target}' ({finding.TargetType}) is assigned a {finding.SourceType} value",
         };
         var message = $"{action} - {DescribeWriteLossKind(finding.Kind)}.{DynamicSqlOriginNote(finding.DynamicSqlCallSite)}";
@@ -1214,6 +1216,7 @@ public static class SarifReportWriter
         WriteLossKind.ExactToApproximatePrecisionLoss => "digits beyond what the approximate target keeps are silently lost",
         WriteLossKind.NumericToBit => "every non-zero number is silently stored as 1",
         WriteLossKind.TextConversionPrecisionLoss => "digits or seconds the default text form leaves out are silently lost",
+        WriteLossKind.ConcatenationTruncation => "text past 8000 bytes of a concatenation is silently cut off before it reaches the target",
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unhandled WriteLossKind."),
     };
 

@@ -943,6 +943,16 @@ public static class TypedPredicateExtractor
                 ? null
                 : leaf => OperandType(ResolveOperand(leaf, site.Scope, site.Walker));
             var targetType = WithDeclaredDefaultLength(site.TargetType);
+            if (targetType is { IsMax: true, IsStringFamily: true } && site.Source is ScalarExpression concatenation && operandType is not null
+                && Rules.ConcatenationLength.Measure(concatenation, operandType) is { TruncatedLength: { } truncatedLength, IsUnicode: var isUnicode })
+            {
+                WriteLossFindings.Add(new WriteLossFinding(
+                    site.TableQualifiedName, site.Name, WriteLossKind.ConcatenationTruncation, targetType,
+                    new SqlType(isUnicode ? SqlTypeCategory.NVarChar : SqlTypeCategory.VarChar, truncatedLength),
+                    sourcePath, site.Source.StartLine, site.Source.StartColumn, Site: site.Target));
+                return true;
+            }
+
             var kind = Rules.WriteLossClassifier.Classify(
                 targetType, site.SourceType, site.Source as ScalarExpression,
                 isVariableTarget: site.Target.IsSilentTarget() || IsAnsiWarningsOffForCurrentStatement, operandType, catalog.DefaultCollation);

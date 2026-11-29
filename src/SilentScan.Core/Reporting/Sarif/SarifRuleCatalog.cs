@@ -14,6 +14,7 @@ public static class SarifRuleCatalog
     public const string WriteLossExactToApproximateRuleId = FindingRuleIds.WriteLossExactToApproximateRuleId;
     public const string WriteLossNumericToBitRuleId = FindingRuleIds.WriteLossNumericToBitRuleId;
     public const string WriteLossTextConversionRuleId = FindingRuleIds.WriteLossTextConversionRuleId;
+    public const string WriteLossConcatenationTruncationRuleId = FindingRuleIds.WriteLossConcatenationTruncationRuleId;
     public const string WriteLossTemporalScaleNarrowingRuleId = FindingRuleIds.WriteLossTemporalScaleNarrowingRuleId;
     public const string WriteLossTemporalOffsetDroppedRuleId = FindingRuleIds.WriteLossTemporalOffsetDroppedRuleId;
     public const string WriteLossSmallDateTimeRoundingRuleId = FindingRuleIds.WriteLossSmallDateTimeRoundingRuleId;

@@ -23,4 +23,6 @@ public enum WriteLossKind
     NumericToBit,
 
     TextConversionPrecisionLoss,
+
+    ConcatenationTruncation,
 }

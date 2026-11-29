@@ -392,6 +392,7 @@ public static class ReadableScanReportWriter
         WriteLossKind.ExactToApproximatePrecisionLoss => "digits beyond what the approximate target keeps are silently lost",
         WriteLossKind.NumericToBit => "every non-zero number is silently stored as 1",
         WriteLossKind.TextConversionPrecisionLoss => "digits or seconds the default text form leaves out are silently lost",
+        WriteLossKind.ConcatenationTruncation => "text past 8000 bytes of a concatenation is silently cut off",
         _ => kind.ToString(),
     };
 
