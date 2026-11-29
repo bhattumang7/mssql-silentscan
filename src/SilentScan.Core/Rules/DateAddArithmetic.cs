@@ -23,7 +23,7 @@ internal static class DateAddArithmetic
     };
 
     private static string? Fraction(Literal literal) =>
-        double.TryParse(literal.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) && value % 1 != 0
+        decimal.TryParse(literal.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) && value != decimal.Truncate(value)
             ? literal.Value
             : null;
 

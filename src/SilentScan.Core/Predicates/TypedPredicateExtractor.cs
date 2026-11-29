@@ -761,7 +761,9 @@ public static class TypedPredicateExtractor
             var scopeChain = walker.CurrentScopeChain();
             var first = OperandType(ResolveOperand(node.FirstExpression, scopeChain, walker));
             var second = OperandType(ResolveOperand(node.SecondExpression, scopeChain, walker));
-            if (first is null || second is null || DecimalArithmetic.CutScale(node, first, second) is not { } result)
+            if (first is null || second is null
+                || OperandType(ResolveOperand(node, scopeChain, walker)) is not { } result
+                || !DecimalArithmetic.CutsScale(first, second, result))
             {
                 return;
             }

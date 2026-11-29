@@ -12,18 +12,8 @@ internal static class DecimalArithmetic
         _ => false,
     };
 
-    public static SqlType? CutScale(BinaryExpression expression, SqlType first, SqlType second)
-    {
-        if (first.Category != SqlTypeCategory.Decimal && second.Category != SqlTypeCategory.Decimal)
-        {
-            return null;
-        }
-
-        var result = ExpressionTypeInferencer.Resolve(
-            expression, operand => ReferenceEquals(operand, expression.FirstExpression) ? first : second, typeAliases: null);
-        return result is { Category: SqlTypeCategory.Decimal, Precision: 38, Scale: { } scale }
-            && scale < Math.Max(first.Scale ?? 0, second.Scale ?? 0)
-                ? result
-                : null;
-    }
+    public static bool CutsScale(SqlType first, SqlType second, SqlType result) =>
+        (first.Category == SqlTypeCategory.Decimal || second.Category == SqlTypeCategory.Decimal)
+        && result is { Category: SqlTypeCategory.Decimal, Precision: 38, Scale: { } scale }
+        && scale < Math.Max(first.Scale ?? 0, second.Scale ?? 0);
 }
