@@ -1041,7 +1041,13 @@ public static class SarifReportWriter
         var ruleId = SarifRuleCatalog.RuleId(SarifRuleCatalog.WriteLossRuleId(finding.Kind), finding.Confidence);
         var level = FloorLevelForConfidence(LevelWarning, finding.Confidence);
         var target = finding.TableQualifiedName is { } table ? $"{table}.{finding.ColumnName}" : finding.ColumnName;
-        var message = $"'{target}' ({finding.TargetType}) is assigned a {finding.SourceType} value - {DescribeWriteLossKind(finding.Kind)}.{DynamicSqlOriginNote(finding.DynamicSqlCallSite)}";
+        var action = finding.Target switch
+        {
+            WriteLossTarget.ExplicitConversion => $"{finding.ColumnName} to {finding.TargetType.Category} without a length keeps {finding.TargetType.Length} characters of a {finding.SourceType} value",
+            WriteLossTarget.ConcatArgument => $"'{target}' ({finding.SourceType}) is converted to text by CONCAT",
+            _ => $"'{target}' ({finding.TargetType}) is assigned a {finding.SourceType} value",
+        };
+        var message = $"{action} - {DescribeWriteLossKind(finding.Kind)}.{DynamicSqlOriginNote(finding.DynamicSqlCallSite)}";
 
         return BuildResult(ruleId, level, message, finding.SourcePath, finding.Line, finding.ColumnPosition);
     }

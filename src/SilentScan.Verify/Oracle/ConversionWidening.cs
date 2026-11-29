@@ -1,0 +1,37 @@
+using System.Text.RegularExpressions;
+
+namespace SilentScan.Verify.Oracle;
+
+[VerifierSupport]
+internal static class ConversionWidening
+{
+    private const string UnspecifiedType = @"(\[?\b(?:n?varchar|n?char)\b\]?)(?!\s*\()";
+
+    public static string WidenUnspecifiedLength(string definition, string conversion)
+    {
+        var head = conversion.EndsWith("CAST", StringComparison.Ordinal)
+            ? @"(\b" + Regex.Escape(conversion) + @"\s*\((?:[^()']|'[^']*')*?\bAS\s+)" + UnspecifiedType + @"(?=\s*\))"
+            : @"(\b" + Regex.Escape(conversion) + @"\s*\(\s*)" + UnspecifiedType + @"(?=\s*,)";
+        return VerifierRegex.Create(head, RegexOptions.IgnoreCase).Replace(definition, Widened);
+    }
+
+    public static string WidenConcatVariable(string definition, string variable, Func<string, string> widen)
+    {
+        var escaped = Regex.Escape(variable);
+        var directArgument = VerifierRegex.Create(
+            @"\bCONCAT(?:_WS)?\s*\((?:(?:[^()']|'[^']*')*?,)?\s*" + escaped + @"\s*[,)]", RegexOptions.IgnoreCase);
+        if (!directArgument.IsMatch(definition))
+        {
+            return definition;
+        }
+
+        var declaration = VerifierRegex.Create(
+            @"(\bDECLARE\s+" + escaped + @"\s+(?:AS\s+)?)(float|real|smallmoney|money|datetime)(?![\w])", RegexOptions.IgnoreCase);
+        return declaration.Replace(definition, match => match.Groups[1].Value + widen(match.Groups[2].Value));
+    }
+
+    private static string Widened(Match match) =>
+        match.Groups[1].Value + (match.Groups[2].Value.Contains("var", StringComparison.OrdinalIgnoreCase)
+            ? match.Groups[2].Value
+            : match.Groups[2].Value.Replace("char", "varchar", StringComparison.OrdinalIgnoreCase)) + "(max)";
+}

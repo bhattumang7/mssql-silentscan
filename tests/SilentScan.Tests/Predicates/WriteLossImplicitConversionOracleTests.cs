@@ -181,6 +181,53 @@ public sealed class WriteLossImplicitConversionOracleTests : OracleTestFixture
     }
 
     [Theory]
+    [InlineData("VARCHAR(200)", "CAST(@source AS VARCHAR)", true)]
+    [InlineData("VARCHAR(MAX)", "CONVERT(VARCHAR, @source)", true)]
+    [InlineData("NVARCHAR(200)", "TRY_CAST(@source AS NVARCHAR)", true)]
+    [InlineData("VARCHAR(200)", "TRY_CONVERT(CHAR, @source)", true)]
+    [InlineData("VARCHAR(30)", "CAST(@source AS VARCHAR)", false)]
+    [InlineData("VARCHAR(200)", "CAST(@source AS VARCHAR(200))", false)]
+    public async Task ConversionToAStringWithoutALength_IsReportedExactlyWhereItCutsALongerSource(string sourceType, string expression, bool loses)
+    {
+        var script = $"DECLARE @source {sourceType} = REPLICATE('a', 200); SELECT CAST(DATALENGTH({expression}) AS INT) - CAST(DATALENGTH(@source) AS INT);";
+
+        var difference = await ScalarAsync<int>(script);
+
+        Assert.Equal(loses, difference < 0);
+        Assert.Equal(loses, Extract(script).Any(f => f.Kind == WriteLossKind.LengthTruncation));
+    }
+
+    [Theory]
+    [InlineData("FLOAT", "1234567.891", "CONCAT('v=', @source)", true)]
+    [InlineData("REAL", "0.1234567", "CONCAT(@source, 'x')", true)]
+    [InlineData("MONEY", "10.1299", "CONCAT_WS(',', 'a', @source)", true)]
+    [InlineData("SMALLMONEY", "10.1299", "CONCAT('v=', @source)", true)]
+    [InlineData("DATETIME", "'2024-03-15T13:45:31'", "CONCAT('v=', @source)", true)]
+    [InlineData("DECIMAL(18,4)", "12345.6789", "CONCAT('v=', @source)", false)]
+    [InlineData("DATETIME2(7)", "'2024-03-15T13:45:31.1234567'", "CONCAT('v=', @source)", false)]
+    [InlineData("FLOAT", "1234567.891", "CONCAT('v=', CONVERT(VARCHAR(30), @source, 3))", false)]
+    [Trait("Rule", FindingRuleIds.WriteLossTextConversionRuleId)]
+    public async Task ConcatOfAValueWithALossyTextForm_IsReportedExactlyWhereTheTextNoLongerHoldsIt(
+        string sourceType, string value, string expression, bool loses)
+    {
+        var exact = sourceType switch
+        {
+            "FLOAT" or "REAL" => "CONVERT(VARCHAR(40), @source, 3)",
+            "MONEY" or "SMALLMONEY" => "CONVERT(VARCHAR(40), @source, 2)",
+            _ => "CONVERT(VARCHAR(40), @source)",
+        };
+        var script = $"DECLARE @source {sourceType} = {value}; SELECT {expression} AS V;";
+        var kept = sourceType == "DATETIME"
+            ? $"DECLARE @source {sourceType} = {value}; SELECT CASE WHEN CONVERT(DATETIME, STUFF({expression}, 1, 2, '')) = @source THEN 1 ELSE 0 END;"
+            : $"DECLARE @source {sourceType} = {value}; SELECT CASE WHEN CHARINDEX({exact}, {expression}) > 0 THEN 1 ELSE 0 END;";
+
+        var held = await ScalarAsync<int>(kept);
+
+        Assert.Equal(loses, held == 0);
+        Assert.Equal(loses, Extract(script).Any(f => f.Kind == WriteLossKind.TextConversionPrecisionLoss));
+    }
+
+    [Theory]
     [InlineData("DECLARE @target BINARY(2); SET @target = 7;")]
     [InlineData("DECLARE @target INT; SET @target = 0x0102;")]
     [InlineData("DECLARE @target SMALLDATETIME; SET @target = 45000.0;")]

@@ -25,6 +25,10 @@ internal static class LengthTruncation
             is cut off. A TINYINT, SMALLINT or INT whose digits do not fit a CHAR or VARCHAR is
             stored as a single '*'.
 
+            A CAST or CONVERT to CHAR, VARCHAR, NCHAR or NVARCHAR written without a length means
+            a length of 30. A longer variable or column converted that way is cut to its first 30
+            characters with no error.
+
             Inserting or updating a table column with a value longer than its declared length
             normally raises an error ("String or binary data would be truncated"), which this rule
             leaves to the engine. Under SET ANSI_WARNINGS OFF that error is not raised and the

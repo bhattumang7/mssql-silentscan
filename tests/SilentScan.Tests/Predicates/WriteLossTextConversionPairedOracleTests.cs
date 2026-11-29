@@ -19,10 +19,13 @@ public sealed class WriteLossTextConversionPairedOracleTests : RuleOracle
     [
         new("value-converted-to-a-string-variable", "CREATE PROCEDURE dbo.P AS BEGIN DECLARE @src MONEY = 10.1299; DECLARE @v VARCHAR(40); SET @v = @src; SELECT @v AS V; END\nGO\n", "EXEC dbo.P;"),
         new("value-converted-to-a-string-column", Table + "CREATE PROCEDURE dbo.P AS BEGIN DECLARE @src FLOAT = 1234567.891; INSERT INTO dbo.T (C) VALUES (@src); SELECT C FROM dbo.T; END\nGO\n", "EXEC dbo.P;"),
+        new("value-passed-to-concat", "CREATE PROCEDURE dbo.P AS BEGIN DECLARE @src FLOAT = 1234567.891; SELECT CONCAT('v=', @src) AS V; END\nGO\n", "EXEC dbo.P;"),
+        new("column-passed-to-concat", "CREATE TABLE dbo.S (M MONEY NULL);\nGO\nINSERT dbo.S (M) VALUES (10.1299);\nGO\nCREATE PROCEDURE dbo.P AS BEGIN SELECT CONCAT(M, 'x') AS V FROM dbo.S; END\nGO\n", "EXEC dbo.P;", "value-passed-to-concat"),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
     [
+        new(new("converted-before-concat", "CREATE PROCEDURE dbo.P AS BEGIN DECLARE @src FLOAT = 1234567.891; SELECT CONCAT('v=', CONVERT(VARCHAR(30), @src, 3)) AS V; END\nGO\n", "EXEC dbo.P;"), "value-passed-to-concat", OwnSetup: true),
         new(new("literal-that-survives-the-text-form", "CREATE PROCEDURE dbo.P AS BEGIN DECLARE @v VARCHAR(40); SET @v = 1.5e0; SELECT @v AS V; END\nGO\n", "EXEC dbo.P;"), "value-converted-to-a-string-variable", OwnSetup: true),
         new(new("literal-that-survives-the-column-text-form", Table + "CREATE PROCEDURE dbo.P AS BEGIN INSERT INTO dbo.T (C) VALUES (1.5e0); SELECT C FROM dbo.T; END\nGO\n", "EXEC dbo.P;"), "value-converted-to-a-string-column", OwnSetup: true),
     ];

@@ -13,6 +13,9 @@ internal static class TextConversion
             most six significant digits of an approximate number, so 1234567.891 becomes 1.23457e+006. It
             keeps two decimal places of a money value, so 10.1299 becomes 10.13. It keeps no seconds of a
             DATETIME.
+
+            CONCAT and CONCAT_WS convert their arguments in the same way, so a number or DATETIME
+            passed to them loses the same digits or seconds.
             """,
         HowToFixIt: """
             Use CONVERT with a style that keeps the whole value: style 3 for FLOAT and REAL, style 2 for
