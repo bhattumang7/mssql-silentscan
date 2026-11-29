@@ -39,12 +39,18 @@ public static partial class WriteLossClassifier
             return Predicates.WriteLossKind.ExactToApproximatePrecisionLoss;
         }
 
+        if (IsNumericStringLiteralRounded(target, literal))
+        {
+            return Predicates.WriteLossKind.NumericScaleNarrowing;
+        }
+
         if (TemporalKind(target, source, sourceExpression, literal, operandType) is { } temporalKind)
         {
             return temporalKind;
         }
 
         if (IsBinaryTruncationOfFixedSizeValue(target, source, literal)
+            || IsFixedSizeTruncationOfBinaryValue(target, source, literal)
             || isVariableTarget && IsLengthTruncationRisk(target, source))
         {
             return Predicates.WriteLossKind.LengthTruncation;
@@ -65,6 +71,33 @@ public static partial class WriteLossClassifier
         && FixedBinarySize(source) is { } sourceSize
         && sourceSize > targetLength
         && !IsIntegerLiteralThatFits(literal, targetLength);
+
+    private static bool IsFixedSizeTruncationOfBinaryValue(SqlType target, SqlType source, Literal? literal) =>
+        source.IsBinaryFamily
+        && FixedBinarySize(target) is { } targetSize
+        && (source.IsMax || source.Length > targetSize)
+        && !(literal is BinaryLiteral binary && (binary.Value.Length - HexPrefixLength + 1) / HexDigitsPerByte <= targetSize);
+
+    private const int HexPrefixLength = 2;
+
+    private const int HexDigitsPerByte = 2;
+
+    private const int MoneyScale = 4;
+
+    private static bool IsNumericStringLiteralRounded(SqlType target, Literal? literal)
+    {
+        int? scale = target.Category switch
+        {
+            SqlTypeCategory.Decimal => target.Scale ?? 0,
+            SqlTypeCategory.Money or SqlTypeCategory.SmallMoney => MoneyScale,
+            _ => null,
+        };
+
+        return scale is { } kept
+            && literal is StringLiteral text
+            && NumericTextRegex().Match(text.Value) is { Success: true } match
+            && match.Groups[1].Value.AsSpan(Math.Min(kept, match.Groups[1].Length)).IndexOfAnyExcept('0') >= 0;
+    }
 
     private static int? FixedBinarySize(SqlType source) => source.Category switch
     {
@@ -257,7 +290,13 @@ public static partial class WriteLossClassifier
     private static bool IsSmallDateTimeRoundingRisk(SqlType target, SqlType source, Literal? literal) =>
         target.Category == SqlTypeCategory.SmallDateTime
         && (source.Category is SqlTypeCategory.DateTime or SqlTypeCategory.DateTime2 or SqlTypeCategory.Time
+            || IsFractionalDayCount(source, literal)
             || source.IsStringFamily && literal is StringLiteral stringLiteral && SecondsComponentRegex().IsMatch(stringLiteral.Value));
+
+    private static bool IsFractionalDayCount(SqlType source, Literal? literal) =>
+        (source.Category is SqlTypeCategory.Real or SqlTypeCategory.Float or SqlTypeCategory.Money or SqlTypeCategory.SmallMoney
+            || source is { Category: SqlTypeCategory.Decimal, Scale: > 0 })
+        && !IsWithinScaleLiteral(literal, 0);
 
     private static bool IsLengthTruncationRisk(SqlType target, SqlType source)
     {
@@ -424,6 +463,10 @@ public static partial class WriteLossClassifier
         var fractional = text[(dot + 1)..];
         return fractional.Length <= targetScale || fractional[targetScale..].All(c => c == '0');
     }
+
+    [System.Text.RegularExpressions.GeneratedRegex(
+        @"^\s*[-+]?\s*[$]?[\d,]*\.(\d+)\s*$", System.Text.RegularExpressions.RegexOptions.None, matchTimeoutMilliseconds: 100)]
+    private static partial System.Text.RegularExpressions.Regex NumericTextRegex();
 
     [System.Text.RegularExpressions.GeneratedRegex(
         @"\d[Tt]\d", System.Text.RegularExpressions.RegexOptions.None, matchTimeoutMilliseconds: 100)]

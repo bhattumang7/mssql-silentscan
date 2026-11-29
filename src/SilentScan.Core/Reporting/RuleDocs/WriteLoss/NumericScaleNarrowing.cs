@@ -38,6 +38,9 @@ internal static class NumericScaleNarrowing
             unrounded values would have given, and reconciliation against an external system that
             kept the extra scale can drift by fractions of a cent per row, invisible until totals
             are compared line by line.
+
+            A literal string such as '123.4567' assigned to a DECIMAL(9,2) or MONEY target is
+            converted and rounded the same way, again with no error.
             """,
         HowToFixIt: """
             Widen the target column's DECIMAL/NUMERIC scale to match (or exceed) the scale of the

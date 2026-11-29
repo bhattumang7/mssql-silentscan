@@ -28,6 +28,17 @@ public sealed class WriteLossImplicitConversionOracleTests : OracleTestFixture
     [InlineData("UNIQUEIDENTIFIER", "'6F9619FF-8B86-D011-B42D-00C04FC964FF'", "BINARY(8)", true)]
     [InlineData("INT", "305419896", "BINARY(4)", false)]
     [InlineData("SMALLINT", "30000", "VARBINARY(8)", false)]
+    [InlineData("VARBINARY(8)", "0x0102030405060708", "INT", true)]
+    [InlineData("VARBINARY(8)", "0x0102030405060708", "SMALLMONEY", true)]
+    [InlineData("BINARY(4)", "0x00000102", "TINYINT", true)]
+    [InlineData("VARBINARY(20)", "0x0102030405060708090A0B0C0D0E0F101112", "UNIQUEIDENTIFIER", true)]
+    [InlineData("BINARY(4)", "0x01020304", "INT", false)]
+    [InlineData("VARBINARY(8)", "0x0102030405060708", "BIGINT", false)]
+    [InlineData("DECIMAL(9,4)", "45000.1234", "SMALLDATETIME", true)]
+    [InlineData("FLOAT", "45000.1234", "SMALLDATETIME", true)]
+    [InlineData("MONEY", "45000.1234", "SMALLDATETIME", true)]
+    [InlineData("INT", "45000", "SMALLDATETIME", false)]
+    [InlineData("DECIMAL(9,0)", "45000", "SMALLDATETIME", false)]
     public async Task ImplicitAssignment_IsReportedExactlyWhereTheEngineChangesTheValueSilently(
         string sourceType, string value, string targetType, bool loses)
     {
@@ -82,7 +93,32 @@ public sealed class WriteLossImplicitConversionOracleTests : OracleTestFixture
         Assert.Equal(reported, Extract(script).Count > 0);
 
     [Theory]
+    [InlineData("DECIMAL(9,2)", "123.4567", true)]
+    [InlineData("MONEY", "1.234567", true)]
+    [InlineData("SMALLMONEY", "-1,234.56789", true)]
+    [InlineData("DECIMAL(9,1)", "2.25", true)]
+    [InlineData("DECIMAL", "2.5", true)]
+    [InlineData("DECIMAL(9,2)", "123.4500", false)]
+    [InlineData("MONEY", "1.2345", false)]
+    [InlineData("DECIMAL(9,1)", "2.50", false)]
+    [Trait("Rule", FindingRuleIds.WriteLossNumericScaleNarrowingRuleId)]
+    public async Task NumericStringLiteral_IsReportedExactlyWhereTheTargetRoundsIt(string targetType, string text, bool rounds)
+    {
+        var changed = await ScalarAsync<int>(
+            $"""
+            DECLARE @target {targetType}; SET @target = '{text}';
+            SELECT CASE WHEN @target = CAST(REPLACE('{text}', ',', '') AS DECIMAL(38,10)) THEN 0 ELSE 1 END;
+            """);
+
+        Assert.Equal(rounds, changed == 1);
+        Assert.Equal(rounds, Extract($"DECLARE @target {targetType}; SET @target = '{text}';").Count > 0);
+    }
+
+    [Theory]
     [InlineData("DECLARE @target BINARY(2); SET @target = 7;")]
+    [InlineData("DECLARE @target INT; SET @target = 0x0102;")]
+    [InlineData("DECLARE @target SMALLDATETIME; SET @target = 45000.0;")]
+    [InlineData("DECLARE @text VARCHAR(20) = '1.23456'; DECLARE @target DECIMAL(9,2); SET @target = @text;")]
     [InlineData("CREATE TABLE dbo.T (C VARBINARY(1) NULL);\nGO\nINSERT dbo.T (C) VALUES (200);")]
     public void IntegerLiteralThatFitsTheBinaryTarget_IsNotReported(string script) => Assert.Empty(Extract(script));
 
