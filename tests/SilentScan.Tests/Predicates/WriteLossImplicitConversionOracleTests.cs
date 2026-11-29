@@ -1,4 +1,6 @@
 using SilentScan.Core.Catalog;
+using SilentScan.Core.Diagnostics;
+using SilentScan.Core.Common;
 using SilentScan.Core.Lineage;
 using SilentScan.Core.Parsing;
 using SilentScan.Core.Predicates;
@@ -286,6 +288,24 @@ public sealed class WriteLossImplicitConversionOracleTests : OracleTestFixture
     }
 
     [Theory]
+    [InlineData("DECLARE @s VARCHAR(255) = REPLICATE('a', 100); SELECT CAST(@s AS VARCHAR);", true)]
+    [InlineData("DECLARE @s VARCHAR(255); SET @s = '1234567890123456789012345678901'; SELECT CAST(@s AS VARCHAR);", true)]
+    [InlineData("DECLARE @s VARCHAR(255) = 'a'; SET @s = @s + 'b'; SELECT CAST(@s AS VARCHAR);", true)]
+    [InlineData("DECLARE @s VARCHAR(255) = 'a'; SET @s += 'b'; SELECT CAST(@s AS VARCHAR);", true)]
+    [InlineData("DECLARE @long VARCHAR(100) = REPLICATE('a', 100); DECLARE @s VARCHAR(255) = @long; SELECT CAST(@s AS VARCHAR);", true)]
+    [InlineData("CREATE TABLE dbo.T (C VARCHAR(200));\nGO\nCREATE PROCEDURE dbo.P AS BEGIN DECLARE @s VARCHAR(255); SELECT @s = C FROM dbo.T; SELECT CAST(@s AS VARCHAR); END", true)]
+    [InlineData("CREATE PROCEDURE dbo.P @s VARCHAR(255) AS SELECT CAST(@s AS VARCHAR);\nGO\nCREATE PROCEDURE dbo.Caller @long VARCHAR(100) AS EXEC dbo.P @s = @long;", true)]
+    [InlineData("DECLARE @s VARCHAR(255) = '42'; SELECT CAST(@s AS VARCHAR);", false)]
+    [InlineData("DECLARE @n INT = 42; DECLARE @s VARCHAR(255) = @n; SELECT CAST(@s AS VARCHAR);", false)]
+    [InlineData("CREATE PROCEDURE dbo.P @s VARCHAR(255) AS SELECT CAST(@s AS VARCHAR);", false)]
+    [InlineData("CREATE PROCEDURE dbo.P @s VARCHAR(255) AS SELECT CAST(@s AS VARCHAR);\nGO\nCREATE PROCEDURE dbo.Caller @n SMALLINT AS EXEC dbo.P @s = @n;", false)]
+    [InlineData("CREATE TABLE dbo.T (Id INT);\nGO\nCREATE PROCEDURE dbo.P @s VARCHAR(255) AS BEGIN SET @s = REPLICATE('1', 100); SELECT Id FROM dbo.T WHERE Id = @s; SELECT CAST(@s AS VARCHAR); END", false)]
+    [InlineData("DECLARE @s NVARCHAR(500) = N'name'; SELECT QUOTENAME(@s);", false)]
+    [InlineData("DECLARE @s NVARCHAR(500) = REPLICATE(N'a', 200); SELECT QUOTENAME(@s);", true)]
+    public void LengthLimitedConversions_AreReportedOnlyWhereTheModuleOrACallerCanSupplyALongerValue(string script, bool reported) =>
+        Assert.Equal(reported, Extract(script).Count > 0);
+
+    [Theory]
     [InlineData("DECLARE @target BINARY(2); SET @target = 7;")]
     [InlineData("DECLARE @target INT; SET @target = 0x0102;")]
     [InlineData("DECLARE @target SMALLDATETIME; SET @target = 45000.0;")]
@@ -299,6 +319,7 @@ public sealed class WriteLossImplicitConversionOracleTests : OracleTestFixture
         Assert.False(result.HasErrors, string.Join("; ", result.Errors.Select(e => e.Message)));
         var catalog = CatalogBuilder.Build([result]);
         var lineage = LineageResolver.Resolve(catalog, [result]);
-        return TypedPredicateExtractor.Extract(result, catalog, lineage).WriteLossFindings;
+        var callGraph = ProcCallGraphBuilder.Build([result], catalog, new SkipLedger());
+        return TypedPredicateExtractor.Extract(result, catalog, lineage, callGraph: callGraph).WriteLossFindings;
     }
 }

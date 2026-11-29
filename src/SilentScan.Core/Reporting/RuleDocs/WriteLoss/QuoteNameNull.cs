@@ -11,6 +11,9 @@ internal static class QuoteNameNull
             QUOTENAME is built for identifiers and accepts at most 128 characters. Given anything longer it
             raises no error and returns NULL. A NULL then spreads: dynamic SQL concatenated with it becomes
             NULL as a whole, and executing a NULL string does nothing.
+
+            A variable is reported only where an assignment in the module or an argument from a
+            calling module can give it a longer value.
             """,
         HowToFixIt: """
             Declare identifier values as SYSNAME. To quote longer text, double the quote characters with
