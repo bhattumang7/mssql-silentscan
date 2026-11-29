@@ -24,7 +24,8 @@ public sealed class PredicateSurvivalAnalyzerTests
         };
 
         return new PredicateSurvivalAnalyzer.ColumnFacts(isNotNull, guaranteesDistinctLiterals, IsApproximateNumeric: name == "RealCol",
-            CollationGuaranteesDistinctAsciiLiterals: name == "LatinCsCol");
+            CollationGuaranteesDistinctAsciiLiterals: name == "LatinCsCol",
+            LikeAgreesWithAsciiEquality: name == "VarcharCol");
     }
 
     private sealed class LeafCollector : TSqlFragmentVisitor
@@ -524,6 +525,29 @@ public sealed class PredicateSurvivalAnalyzerTests
     public void NotLikeLiteralPattern_SameLiteralAsEquality_NotDeadBecauseOfPadding()
     {
         Assert.Empty(Analyze("NotNullCol = 'a' AND NotNullCol NOT LIKE 'a'").Dead);
+    }
+
+    [Theory]
+    [InlineData("VarcharCol = 'a' AND VarcharCol NOT LIKE 'a'")]
+    [InlineData("VarcharCol NOT LIKE 'a' AND 'a' = VarcharCol")]
+    public void NotLikeLiteralPattern_SameNarrowLiteralAsEqualityOnAColumnWhereLikeAgrees_MarkedDead(string whereExpr)
+    {
+        var (dead, leaves) = Analyze(whereExpr);
+
+        Assert.All(leaves, l => Assert.Contains(l, dead));
+    }
+
+    [Theory]
+    [InlineData("VarcharCol = N'a' AND VarcharCol NOT LIKE 'a'")]
+    [InlineData("VarcharCol = 'a' AND VarcharCol NOT LIKE N'a'")]
+    [InlineData("VarcharCol = 'a ' AND VarcharCol NOT LIKE 'a '")]
+    [InlineData("VarcharCol = 'a' AND VarcharCol NOT LIKE 'a%'")]
+    [InlineData("VarcharCol = 'a' AND VarcharCol NOT LIKE 'a' ESCAPE '!'")]
+    [InlineData("VarcharCol = 'a' AND VarcharCol NOT LIKE 'A'")]
+    [InlineData("VarcharCol = 'a' OR VarcharCol NOT LIKE 'a'")]
+    public void NotLikeLiteralPattern_WhereTheEngineMayStillMatch_NotDead(string whereExpr)
+    {
+        Assert.Empty(Analyze(whereExpr).Dead);
     }
 
     [Fact]

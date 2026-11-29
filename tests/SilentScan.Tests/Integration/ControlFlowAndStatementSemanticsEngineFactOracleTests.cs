@@ -38,6 +38,36 @@ public sealed class ControlFlowAndStatementSemanticsEngineFactOracleTests : Orac
         Assert.Equal(someAreEqual, collapsed > 0);
     }
 
+    [Theory]
+    [InlineData("VARCHAR(20)", "SQL_Latin1_General_CP1_CI_AS", "")]
+    [InlineData("VARCHAR(20)", "Latin1_General_CI_AS", "")]
+    [InlineData("VARCHAR(20)", "SQL_Latin1_General_CP1_CS_AS", "")]
+    [InlineData("VARCHAR(20)", "Latin1_General_BIN2", "")]
+    [InlineData("CHAR(20)", "Latin1_General_CI_AS", "")]
+    [InlineData("VARCHAR(20)", "Latin1_General_100_CI_AI_SC_UTF8", "")]
+    [InlineData("NVARCHAR(20)", "Latin1_General_CI_AS", "N")]
+    public async Task AValueEqualToAnAsciiLiteralAlsoMatchesItAsALikePatternWhereTheScannerAssumesSo(string type, string collation, string prefix)
+    {
+        var escaping = await ScalarAsync<int>(
+            $"""
+            WITH n AS (SELECT TOP (256) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) - 1 AS i FROM sys.all_objects),
+            ch AS (SELECT CAST(CHAR(i) AS VARCHAR(4)) AS c FROM n),
+            lits AS (SELECT l FROM (VALUES ('ab'), ('ss'), ('ae'), ('aa'), ('a'), ('co-op')) AS v(l)),
+            vals AS (
+                SELECT l, CAST(x AS {type}) COLLATE {collation} AS x
+                FROM lits CROSS JOIN ch AS a
+                CROSS APPLY (VALUES (a.c), (a.c + l), (l + a.c), (l + ' '), (STUFF(l, 2, 0, a.c)), (a.c + a.c)) AS v(x))
+            SELECT COUNT(*) FROM vals WHERE x = {prefix}'a' AND x NOT LIKE {prefix}'a'
+                OR x = {prefix}'aa' AND x NOT LIKE {prefix}'aa'
+                OR x = l AND x NOT LIKE l;
+            """);
+        var column = new SilentScan.Core.TypeInference.SqlType(
+            type.StartsWith('N') ? SilentScan.Core.TypeInference.SqlTypeCategory.NVarChar : SilentScan.Core.TypeInference.SqlTypeCategory.VarChar,
+            Collation: new SilentScan.Core.TypeInference.Collation(collation));
+
+        Assert.Equal(column.LikeAgreesWithAsciiEquality, escaping == 0);
+    }
+
     [Fact]
     public async Task AnUnqualifiedColumnBindsToTheInnerRowsetBeforeTheOuterOne()
     {

@@ -8,7 +8,7 @@ public static class PredicateSurvivalAnalyzer
 {
     public readonly record struct ColumnFacts(
         bool? IsNotNull, bool? CollationGuaranteesDistinctLiterals, bool IsLegacyLargeObject = false, bool IsApproximateNumeric = false,
-        bool CollationGuaranteesDistinctAsciiLiterals = false);
+        bool CollationGuaranteesDistinctAsciiLiterals = false, bool LikeAgreesWithAsciiEquality = false);
 
     public static IReadOnlySet<TSqlFragment> FindDeadComparisons(
         BooleanExpression? searchCondition, Func<ColumnReferenceExpression, ColumnFacts> resolveColumnFacts)
@@ -467,6 +467,7 @@ public static class PredicateSurvivalAnalyzer
 
         var (required, excluded) = PartitionStringConstraints(literalConstraints);
         if (required.Overlaps(excluded)
+            || RequiresAValueItsNotLikeRejects(leaves, resolveColumnFacts)
             || (required.Select(value => value.TrimEnd(' ')).Distinct(StringComparer.Ordinal).Skip(1).Any()
                 && (ColumnGuaranteesDistinctLiterals(leaves, resolveColumnFacts) == true
                     || (ColumnGuaranteesDistinctAsciiLiterals(leaves, resolveColumnFacts) && required.All(IsPrintableAscii)))))
@@ -542,7 +543,8 @@ public static class PredicateSurvivalAnalyzer
     }
 
     private readonly record struct GroupedLeaf(
-        bool IsNull, bool IsNotNull, LiteralConstraint? Constraint, ColumnReferenceExpression ColumnRef, bool FromLike = false);
+        bool IsNull, bool IsNotNull, LiteralConstraint? Constraint, ColumnReferenceExpression ColumnRef, bool FromLike = false,
+        string? NarrowEquality = null, string? NarrowNotLikePattern = null);
 
     private static Dictionary<ColumnKey, List<GroupedLeaf>> GroupByColumn(IReadOnlyList<BooleanExpression> members)
     {
@@ -577,7 +579,9 @@ public static class PredicateSurvivalAnalyzer
                     var colRef2 = TryGetBareColumnReference(cmp.FirstExpression) ?? TryGetBareColumnReference(cmp.SecondExpression);
                     if (colRef2 is not null)
                     {
-                        Add(constraint.Column, new GroupedLeaf(false, false, constraint, colRef2));
+                        Add(constraint.Column, new GroupedLeaf(
+                            false, false, constraint, colRef2,
+                            NarrowEquality: constraint.Op == CmpOp.Eq ? NarrowLiteralOf(cmp) : null));
                     }
 
                     break;
@@ -597,11 +601,29 @@ public static class PredicateSurvivalAnalyzer
                         && !HasLikeWildcard(pattern):
                     Add(likeKey, new GroupedLeaf(false, false, new LiteralConstraint(likeKey, CmpOp.Eq, null, pattern), colRef4, FromLike: true));
                     break;
+
+                case LikePredicate { NotDefined: true, EscapeExpression: null, SecondExpression: StringLiteral { IsNational: false, Value: { } rejected } } notLike
+                    when TryGetColumnKey(notLike.FirstExpression) is { } notLikeKey
+                        && notLike.FirstExpression is ColumnReferenceExpression colRef5
+                        && !HasLikeWildcard(rejected):
+                    Add(notLikeKey, new GroupedLeaf(false, false, null, colRef5, NarrowNotLikePattern: rejected));
+                    break;
             }
         }
 
         return groups;
     }
+
+    private static string? NarrowLiteralOf(BooleanComparisonExpression cmp) =>
+        (cmp.SecondExpression as StringLiteral ?? cmp.FirstExpression as StringLiteral) is { IsNational: false } literal ? literal.Value : null;
+
+    private static bool RequiresAValueItsNotLikeRejects(
+        IReadOnlyList<GroupedLeaf> leaves, Func<ColumnReferenceExpression, ColumnFacts> resolveColumnFacts) =>
+        leaves.Any(rejection => rejection.NarrowNotLikePattern is { } pattern
+            && IsPrintableAscii(pattern)
+            && !pattern.EndsWith(' ')
+            && leaves.Any(leaf => string.Equals(leaf.NarrowEquality, pattern, StringComparison.Ordinal))
+            && resolveColumnFacts(rejection.ColumnRef).LikeAgreesWithAsciiEquality);
 
     private static bool HasLikeWildcard(string pattern) => pattern.AsSpan().IndexOfAny("%_[]") >= 0;
 
