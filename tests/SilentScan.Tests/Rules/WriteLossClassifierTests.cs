@@ -228,7 +228,7 @@ public sealed class WriteLossClassifierTests
 
         var kind = WriteLossClassifier.Classify(target, source, sourceExpression: null, isVariableTarget: true);
 
-        Assert.Null(kind);
+        Assert.Equal(WriteLossKind.NumericToBit, kind);
     }
 
     private static ScalarExpression ParseExpression(string sql)

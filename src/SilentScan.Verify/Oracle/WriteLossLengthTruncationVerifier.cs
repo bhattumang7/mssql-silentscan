@@ -14,7 +14,7 @@ public sealed class WriteLossLengthTruncationVerifier : RuleVerifier<WriteLossFi
                 finding.Target.ToString(),
                 finding.ColumnName,
                 finding.SourcePath,
-                @"(?:n?var(?:char|binary)|n?char|binary)\s*\(\s*\d+\s*\)",
+                @"(?<!\w)(?:n?var(?:char|binary)|n?char|binary)\s*\(\s*\d+\s*\)",
                 Unbounded);
 
     private static string Unbounded(string type) => type.ToUpperInvariant() switch

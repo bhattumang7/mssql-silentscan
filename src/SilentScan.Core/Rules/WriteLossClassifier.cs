@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 using SilentScan.Core.TypeInference;
@@ -43,8 +44,97 @@ public static partial class WriteLossClassifier
             return temporalKind;
         }
 
-        return isVariableTarget && IsLengthTruncationRisk(target, source) ? Predicates.WriteLossKind.LengthTruncation : null;
+        if (IsBinaryTruncationOfFixedSizeValue(target, source, literal)
+            || isVariableTarget && IsLengthTruncationRisk(target, source))
+        {
+            return Predicates.WriteLossKind.LengthTruncation;
+        }
+
+        if (IsNumberToBitRisk(target, source, sourceExpression, operandType))
+        {
+            return Predicates.WriteLossKind.NumericToBit;
+        }
+
+        return IsTextConversionRisk(target, source, sourceExpression, literal, operandType)
+            ? Predicates.WriteLossKind.TextConversionPrecisionLoss
+            : null;
     }
+
+    private static bool IsBinaryTruncationOfFixedSizeValue(SqlType target, SqlType source, Literal? literal) =>
+        target is { IsBinaryFamily: true, IsMax: false, Length: { } targetLength }
+        && FixedBinarySize(source) is { } sourceSize
+        && sourceSize > targetLength
+        && !IsIntegerLiteralThatFits(literal, targetLength);
+
+    private static int? FixedBinarySize(SqlType source) => source.Category switch
+    {
+        SqlTypeCategory.TinyInt => 1,
+        SqlTypeCategory.SmallInt => 2,
+        SqlTypeCategory.Int or SqlTypeCategory.SmallMoney => 4,
+        SqlTypeCategory.BigInt or SqlTypeCategory.Money => 8,
+        SqlTypeCategory.UniqueIdentifier => 16,
+        _ => null,
+    };
+
+    private static bool IsIntegerLiteralThatFits(Literal? literal, int targetLength) =>
+        literal is IntegerLiteral
+        && long.TryParse(literal.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var value)
+        && (targetLength >= sizeof(long) || value < 1L << (targetLength * 8));
+
+    private static bool IsNumberToBitRisk(
+        SqlType target, SqlType source, ScalarExpression? expression, Func<ScalarExpression, SqlType?>? operandType) =>
+        target.Category == SqlTypeCategory.Bit
+        && source.IsNumericFamily
+        && !IsProvablyZeroOrOne(expression, operandType);
+
+    private static bool IsProvablyZeroOrOne(ScalarExpression? expression, Func<ScalarExpression, SqlType?>? operandType) => expression switch
+    {
+        ParenthesisExpression paren => IsProvablyZeroOrOne(paren.Expression, operandType),
+        NullLiteral => true,
+        IntegerLiteral literal => literal.Value is "0" or "1",
+        SearchedCaseExpression searched => searched.WhenClauses.All(when => IsProvablyZeroOrOne(when.ThenExpression, operandType))
+            && (searched.ElseExpression is null || IsProvablyZeroOrOne(searched.ElseExpression, operandType)),
+        SimpleCaseExpression simple => simple.WhenClauses.All(when => IsProvablyZeroOrOne(when.ThenExpression, operandType))
+            && (simple.ElseExpression is null || IsProvablyZeroOrOne(simple.ElseExpression, operandType)),
+        IIfCall call => IsProvablyZeroOrOne(call.ThenExpression, operandType) && IsProvablyZeroOrOne(call.ElseExpression, operandType),
+        CoalesceExpression coalesce => coalesce.Expressions.All(item => IsProvablyZeroOrOne(item, operandType)),
+        FunctionCall { CallTarget: null, Parameters.Count: 2 } call
+            when call.FunctionName.Value.Equals("ISNULL", StringComparison.OrdinalIgnoreCase) =>
+            call.Parameters.All(parameter => IsProvablyZeroOrOne(parameter, operandType)),
+        null => false,
+        _ => operandType?.Invoke(expression) is { Category: SqlTypeCategory.Bit },
+    };
+
+    private const int MoneyTextDecimals = 2;
+
+    private const int ApproximateTextDigits = 6;
+
+    private static bool IsTextConversionRisk(
+        SqlType target, SqlType source, ScalarExpression? expression, Literal? literal, Func<ScalarExpression, SqlType?>? operandType)
+    {
+        if (!target.IsStringFamily)
+        {
+            return false;
+        }
+
+        return source.Category switch
+        {
+            SqlTypeCategory.Real or SqlTypeCategory.Float =>
+                literal is not (IntegerLiteral or NumericLiteral or RealLiteral) || SignificantDigits(literal) > ApproximateTextDigits,
+            SqlTypeCategory.Money or SqlTypeCategory.SmallMoney =>
+                !IsWithinScaleLiteral(literal, MoneyTextDecimals) && !IsConvertedFromInteger(expression, operandType),
+            SqlTypeCategory.DateTime => !IsProvablyMidnight(expression, operandType),
+            _ => false,
+        };
+    }
+
+    private static bool IsConvertedFromInteger(ScalarExpression? expression, Func<ScalarExpression, SqlType?>? operandType) =>
+        Unwrap(expression) switch
+        {
+            CastCall cast => IsIntegerOperand(cast.Parameter, operandType),
+            ConvertCall convert => IsIntegerOperand(convert.Parameter, operandType),
+            _ => false,
+        };
 
     private static Predicates.WriteLossKind? TemporalKind(
         SqlType target, SqlType source, ScalarExpression? sourceExpression, Literal? literal, Func<ScalarExpression, SqlType?>? operandType)
@@ -69,7 +159,7 @@ public static partial class WriteLossClassifier
             return Predicates.WriteLossKind.SmallDateTimeRounding;
         }
 
-        return null;
+        return IsDateDroppedRisk(target, source) ? Predicates.WriteLossKind.TemporalPrecisionLoss : null;
     }
 
     public static bool RaisesUnderNumericRoundAbort(Predicates.WriteLossKind kind, SqlType target, SqlType source) =>
@@ -136,6 +226,10 @@ public static partial class WriteLossClassifier
         && target.Category is SqlTypeCategory.DateTime2 or SqlTypeCategory.DateTime or SqlTypeCategory.SmallDateTime
             or SqlTypeCategory.Date or SqlTypeCategory.Time;
 
+    private static bool IsDateDroppedRisk(SqlType target, SqlType source) =>
+        target.Category == SqlTypeCategory.Time
+        && source.Category is SqlTypeCategory.DateTime or SqlTypeCategory.SmallDateTime or SqlTypeCategory.DateTime2;
+
     private static bool LiteralLosesFractionalDigits(SqlType target, SqlType source, Literal? literal) =>
         source.IsStringFamily
         && target.IsFractionalSecondsFamily
@@ -162,7 +256,7 @@ public static partial class WriteLossClassifier
 
     private static bool IsSmallDateTimeRoundingRisk(SqlType target, SqlType source, Literal? literal) =>
         target.Category == SqlTypeCategory.SmallDateTime
-        && (source.Category is SqlTypeCategory.DateTime or SqlTypeCategory.DateTime2
+        && (source.Category is SqlTypeCategory.DateTime or SqlTypeCategory.DateTime2 or SqlTypeCategory.Time
             || source.IsStringFamily && literal is StringLiteral stringLiteral && SecondsComponentRegex().IsMatch(stringLiteral.Value));
 
     private static bool IsLengthTruncationRisk(SqlType target, SqlType source)

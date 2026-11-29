@@ -1206,6 +1206,8 @@ public static class SarifReportWriter
         WriteLossKind.TemporalOffsetDropped => "the UTC offset is silently dropped, keeping the local date/time digits unchanged",
         WriteLossKind.SmallDateTimeRounding => "the seconds and fractional seconds are silently rounded to the nearest minute",
         WriteLossKind.ExactToApproximatePrecisionLoss => "digits beyond what the approximate target keeps are silently lost",
+        WriteLossKind.NumericToBit => "every non-zero number is silently stored as 1",
+        WriteLossKind.TextConversionPrecisionLoss => "digits or seconds the default text form leaves out are silently lost",
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unhandled WriteLossKind."),
     };
 

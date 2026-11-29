@@ -19,4 +19,8 @@ public enum WriteLossKind
     SmallDateTimeRounding,
 
     ExactToApproximatePrecisionLoss,
+
+    NumericToBit,
+
+    TextConversionPrecisionLoss,
 }
