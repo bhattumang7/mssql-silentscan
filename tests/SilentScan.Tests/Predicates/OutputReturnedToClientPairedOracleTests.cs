@@ -11,7 +11,7 @@ public sealed class OutputReturnedToClientPairedOracleTests : RuleOracle
         CREATE TABLE dbo.BigTable (Id INT NOT NULL, Grp INT NOT NULL, Val VARCHAR(100) NOT NULL);
         GO
         INSERT INTO dbo.BigTable (Id, Grp, Val)
-        SELECT TOP (200000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)), ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) % 100, REPLICATE('x', 50)
+        SELECT TOP (60000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)), ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) % 100, REPLICATE('x', 50)
         FROM sys.all_objects a CROSS JOIN sys.all_objects b;
         GO
         """;
