@@ -35,7 +35,7 @@ public static class SqlScriptParser
     {
         var parser = CreateParser(compatibilityLevel, initialQuotedIdentifiers);
         using var reader = new StringReader(sql);
-        var fragment = parser.Parse(reader, out var errors);
+        var fragment = parser.Parse(reader, out var errors) ?? new TSqlScript();
         var unanalyzedBatches = FindUnanalyzedBatches(sourcePath, sql, fragment);
         return new SqlParseResult(sourcePath, fragment, errors.ToList(), unanalyzedBatches);
     }
