@@ -291,9 +291,9 @@ public sealed class DatabaseScopedGateOracleTests : EngineDivergenceOracleTestBa
         const string function = "CREATE FUNCTION dbo.Twice(@x INT) RETURNS INT AS BEGIN RETURN @x * 2; END";
         await ExecuteAsync(function);
 
-        await ExecuteAsync($"SELECT MAX(dbo.Twice(CustomerId)) FROM dbo.Orders{hint};");
-        var calls = await ScalarAsync<long>("SELECT ISNULL(SUM(execution_count), 0) FROM sys.dm_exec_function_stats WHERE database_id = DB_ID();");
-        Assert.Equal(inlined, calls == 0);
+        var operators = await ActualRelOpsAsync($"SELECT MAX(dbo.Twice(CustomerId)) FROM dbo.Orders{hint};", "dbo.Twice");
+        Assert.NotEmpty(operators);
+        Assert.Equal(inlined, !operators.Any(o => o.Descendants().Any(e => e.Name.LocalName == "UserDefinedFunction")));
 
         var (result, catalog) = ParseGated($"{function}\nGO\nSELECT dbo.Twice(CustomerId) FROM dbo.Orders{hint};", await LiveCatalogAsync());
         var (views, _) = SilentScan.Core.Lineage.ViewDefinitionExtractor.Extract([result], catalog.DefaultCollation, catalog.TypeAliases);
