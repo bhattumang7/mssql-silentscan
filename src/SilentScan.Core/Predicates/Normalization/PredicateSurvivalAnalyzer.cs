@@ -595,23 +595,30 @@ public static class PredicateSurvivalAnalyzer
                     Add(key, new GroupedLeaf(false, false, new LiteralConstraint(key, CmpOp.Le, upper, null), colRef3));
                     break;
 
-                case LikePredicate { NotDefined: false, EscapeExpression: null, SecondExpression: StringLiteral { Value: { } pattern } } like
-                    when TryGetColumnKey(like.FirstExpression) is { } likeKey
-                        && like.FirstExpression is ColumnReferenceExpression colRef4
-                        && !HasLikeWildcard(pattern):
-                    Add(likeKey, new GroupedLeaf(false, false, new LiteralConstraint(likeKey, CmpOp.Eq, null, pattern), colRef4, FromLike: true));
-                    break;
-
-                case LikePredicate { NotDefined: true, EscapeExpression: null, SecondExpression: StringLiteral { IsNational: false, Value: { } rejected } } notLike
-                    when TryGetColumnKey(notLike.FirstExpression) is { } notLikeKey
-                        && notLike.FirstExpression is ColumnReferenceExpression colRef5
-                        && !HasLikeWildcard(rejected):
-                    Add(notLikeKey, new GroupedLeaf(false, false, null, colRef5, NarrowNotLikePattern: rejected));
+                case LikePredicate like when LiteralLikeLeaf(like) is var (likeKey, likeLeaf):
+                    Add(likeKey, likeLeaf);
                     break;
             }
         }
 
         return groups;
+    }
+
+    private static (ColumnKey Key, GroupedLeaf Leaf)? LiteralLikeLeaf(LikePredicate like)
+    {
+        if (like is not { EscapeExpression: null, FirstExpression: ColumnReferenceExpression column, SecondExpression: StringLiteral { Value: { } pattern } literal }
+            || TryGetColumnKey(column) is not { } key
+            || HasLikeWildcard(pattern))
+        {
+            return null;
+        }
+
+        if (!like.NotDefined)
+        {
+            return (key, new GroupedLeaf(false, false, new LiteralConstraint(key, CmpOp.Eq, null, pattern), column, FromLike: true));
+        }
+
+        return literal.IsNational ? null : (key, new GroupedLeaf(false, false, null, column, NarrowNotLikePattern: pattern));
     }
 
     private static string? NarrowLiteralOf(BooleanComparisonExpression cmp) =>
