@@ -90,8 +90,9 @@ footer { margin-top: 4rem; color: var(--muted); font-size: 0.85rem; }
   <p class="rule-key"><code>silentscan/write-loss/quotename-null</code></p>
   <p class="tagline">A medium-confidence or low-confidence finding of this same rule links here too - only the finding's certainty differs, not the underlying issue.</p>
   <h2>Why is this an issue?</h2>
-  <p class="rationale">A variable or column declared longer than 128 characters is passed to QUOTENAME - for any value longer than 128 characters QUOTENAME returns NULL with no error, and anything concatenated with that result becomes NULL as well. Fires when a longer value is passed to the quoting function. Never fires when the argument is cut to the limit before it is quoted.</p>
+  <p class="rationale">A column declared longer than 128 characters, or a variable that the module or a caller in the database can give a longer value, is passed to QUOTENAME - for any value longer than 128 characters QUOTENAME returns NULL with no error, and anything concatenated with that result becomes NULL as well. Fires when a longer value is passed to the quoting function. Never fires when the argument is cut to the limit before it is quoted.</p>
   <p class="rationale">QUOTENAME is built for identifiers and accepts at most 128 characters. Given anything longer it raises no error and returns NULL. A NULL then spreads: dynamic SQL concatenated with it becomes NULL as a whole, and executing a NULL string does nothing.</p>
+  <p class="rationale">A variable is reported only where an assignment in the module or an argument from a calling module can give it a longer value.</p>
   <h2>How can I fix it?</h2>
   <p class="rationale">Declare identifier values as SYSNAME. To quote longer text, double the quote characters with REPLACE and add the delimiters yourself.</p>
   <h3>A long value quoted into dynamic SQL</h3>

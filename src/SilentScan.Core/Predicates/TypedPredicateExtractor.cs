@@ -13,14 +13,15 @@ public static class TypedPredicateExtractor
 {
     public static PredicateExtractionResult Extract(
         SqlParseResult parseResult, DatabaseCatalog catalog, LineageCatalog lineage, IReadOnlyDictionary<string, SqlType?>? externalVariables = null,
-        DynamicSqlScope? enclosingScope = null, IReadOnlyDictionary<string, IReadOnlyList<string>>? callerScopeByCalleeScope = null)
+        DynamicSqlScope? enclosingScope = null, IReadOnlyDictionary<string, IReadOnlyList<string>>? callerScopeByCalleeScope = null,
+        ProcCallGraph? callGraph = null)
     {
         var resolvedViews = lineage.AllRelations;
         var ledger = new SkipLedger();
         var settings = new StatementSettings(
             SetOptionByStatementResolver.Resolve(parseResult.Fragment, SetOptions.NumericRoundAbort, setting: true),
             SetOptionByStatementResolver.ResolveCertain(parseResult.Fragment, SetOptions.AnsiWarnings, setting: false));
-        var rule = new Rule(parseResult.SourcePath, catalog, resolvedViews, externalVariables, ledger, callerScopeByCalleeScope, settings);
+        var rule = new Rule(parseResult.SourcePath, catalog, resolvedViews, externalVariables, ledger, callerScopeByCalleeScope, settings, callGraph);
         var walker = new ModuleWalker(
             parseResult.SourcePath, catalog, resolvedViews, rules: [rule],
             callerContext: new ModuleWalkerCallerContext(ledger, enclosingScope?.ProcScope, callerScopeByCalleeScope));
@@ -32,7 +33,7 @@ public static class TypedPredicateExtractor
 
         parseResult.Fragment.Accept(walker);
         return new PredicateExtractionResult(
-            rule.Findings, rule.ExpressionDerivedFindings, rule.WriteLossFindings, ledger.Entries,
+            rule.Findings, rule.ExpressionDerivedFindings, rule.WriteLossFindingsWithTracedLengths(), ledger.Entries,
             rule.UnderLengthParametersThatCanTruncate(), rule.AnsiPaddingMismatchFindings,
             rule.LocalVariablePredicateFindings, rule.FilteredIndexParameterMismatchFindings);
     }
@@ -48,7 +49,8 @@ public static class TypedPredicateExtractor
         IReadOnlyDictionary<string, SqlType?>? externalVariables,
         SkipLedger ledger,
         IReadOnlyDictionary<string, IReadOnlyList<string>>? callerScopeByCalleeScope,
-        StatementSettings settings) : IModuleRule
+        StatementSettings settings,
+        ProcCallGraph? callGraph) : IModuleRule
     {
         private const string PredicateOperandConstructKind = "predicate operand";
 
@@ -199,13 +201,91 @@ public static class TypedPredicateExtractor
 
         private VariableSourceCollector _variableSources = new();
 
+        private VariableValueLengths _valueLengths = new();
+
+        private readonly List<(WriteLossFinding Finding, string Variable, int Limit, VariableValueLengths Lengths)> _lengthCandidates = [];
+
+        public List<WriteLossFinding> WriteLossFindingsWithTracedLengths() =>
+            [.. WriteLossFindings, .. _lengthCandidates.Where(c => c.Lengths.CanExceed(c.Variable, c.Limit)).Select(c => c.Finding)];
+
+        private void RecordCallerArgumentLengths(IList<ProcedureParameter> parameters, ModuleWalker walker)
+        {
+            if (callGraph is null || walker.CurrentProcScope is not { } procedure)
+            {
+                return;
+            }
+
+            var passed = callGraph.EdgesCalling(procedure).SelectMany(edge => edge.Arguments).ToList();
+            foreach (var name in parameters.Select(parameter => parameter.VariableName.Value))
+            {
+                _valueLengths.Record(name, passed
+                    .Where(argument => catalog.IdentifierComparer.Equals(argument.FormalParameterName, name))
+                    .Select(argument => LengthTerm.OfType(argument.CallerArgumentType)));
+            }
+        }
+
+        private IReadOnlyList<LengthTerm> LengthTerms(ScalarExpression expression, ScopeChain scopeChain, ModuleWalker walker)
+        {
+            IReadOnlyList<LengthTerm> Terms(ScalarExpression inner) => LengthTerms(inner, scopeChain, walker);
+
+            IReadOnlyList<LengthTerm> Joined(IEnumerable<ScalarExpression> parts) =>
+                parts.Aggregate(
+                    (IReadOnlyList<LengthTerm>)[LengthTerm.Of(0)],
+                    (joined, part) => [.. joined.SelectMany(head => Terms(part).DefaultIfEmpty(LengthTerm.Of(0)).Select(head.Then)).Take(MaxLengthTerms)]);
+
+            return expression switch
+            {
+                ParenthesisExpression parenthesis => Terms(parenthesis.Expression),
+                StringLiteral literal => [LengthTerm.Of(literal.Value.Length)],
+                VariableReference variable => [LengthTerm.OfVariable(variable.Name)],
+                BinaryExpression { BinaryExpressionType: BinaryExpressionType.Add } addition =>
+                    Joined([addition.FirstExpression, addition.SecondExpression]),
+                FunctionCall { CallTarget: null } call when call.FunctionName.Value.Equals("CONCAT", StringComparison.OrdinalIgnoreCase) =>
+                    Joined(call.Parameters),
+                FunctionCall { CallTarget: null, Parameters: [StringLiteral repeated, IntegerLiteral times] } call
+                    when call.FunctionName.Value.Equals("REPLICATE", StringComparison.OrdinalIgnoreCase)
+                        && int.TryParse(times.Value, System.Globalization.CultureInfo.InvariantCulture, out var count) =>
+                    [LengthTerm.Of((int)Math.Min((long)repeated.Value.Length * count, int.MaxValue))],
+                SearchedCaseExpression searched => [.. searched.WhenClauses.Select(when => when.ThenExpression)
+                    .Append(searched.ElseExpression).Where(branch => branch is not null).SelectMany(branch => Terms(branch!))],
+                SimpleCaseExpression simple => [.. simple.WhenClauses.Select(when => when.ThenExpression)
+                    .Append(simple.ElseExpression).Where(branch => branch is not null).SelectMany(branch => Terms(branch!))],
+                CoalesceExpression coalesce => [.. coalesce.Expressions.SelectMany(Terms)],
+                _ => [LengthTerm.OfType(OperandType(ResolveOperand(expression, scopeChain, walker)))],
+            };
+        }
+
+        private const int MaxLengthTerms = 32;
+
+        private void RecordNumericUse(BooleanComparisonExpression node, ModuleWalker walker)
+        {
+            var (variable, other) = node switch
+            {
+                { FirstExpression: VariableReference first, SecondExpression: ColumnReferenceExpression second } => (first, second),
+                { FirstExpression: ColumnReferenceExpression first, SecondExpression: VariableReference second } => (second, first),
+                _ => (null, null),
+            };
+            if (variable is not null && other is not null
+                && OperandType(ResolveOperand(other, walker.CurrentScopeChain(), walker)) is { IsNumericFamily: true })
+            {
+                _valueLengths.RecordNumericUse(variable.Name);
+            }
+        }
+
         public void OnEnterProcedureOrFunctionBody(ProcedureStatementBodyBase node, ModuleWalker walker)
         {
             _variableSources = VariableSourceCollector.Collect(node);
             _variables.Clear();
             _formalParameterNames.Clear();
             _cursorSelectSourcesByName.Clear();
+            _valueLengths = new VariableValueLengths();
             RecordParameters(node.Parameters);
+            foreach (var name in node.Parameters.Select(parameter => parameter.VariableName.Value))
+            {
+                _valueLengths.Declare(name, _variables.GetValueOrDefault(name));
+            }
+
+            RecordCallerArgumentLengths(node.Parameters, walker);
             EmitParameterDefaultFindings(node.Parameters, walker);
 
             _scalarReturnType = node is FunctionStatementBody { ReturnType: ScalarFunctionReturnType scalarReturn }
@@ -248,6 +328,7 @@ public static class TypedPredicateExtractor
 
         public void OnEnterTriggerBody(TriggerStatementBody node, ModuleWalker walker)
         {
+            _valueLengths = new VariableValueLengths();
             _variableSources = VariableSourceCollector.Collect(node);
             _variables.Clear();
             _formalParameterNames.Clear();
@@ -430,6 +511,10 @@ public static class TypedPredicateExtractor
         public void OnEnterSetVariableStatement(SetVariableStatement node, ModuleWalker walker)
         {
             _currentWriteStatement = node;
+            if (node is { AssignmentKind: not AssignmentKind.Equals, Variable.Name: var appendedTo })
+            {
+                _valueLengths.Record(appendedTo, [LengthTerm.Of(int.MaxValue)]);
+            }
 
             if (node.Expression is { } sourceExpression)
             {
@@ -439,6 +524,7 @@ public static class TypedPredicateExtractor
 
         public void OnEnterTSqlBatch(TSqlBatch node, ModuleWalker walker)
         {
+            _valueLengths = new VariableValueLengths();
             _variableSources = VariableSourceCollector.Collect(node);
             _variables.Clear();
             _formalParameterNames.Clear();
@@ -532,9 +618,11 @@ public static class TypedPredicateExtractor
                 return;
             }
 
-            WriteLossFindings.Add(new WriteLossFinding(
-                null, argumentName, WriteLossKind.QuoteNameNull, new SqlType(SqlTypeCategory.NVarChar, QuoteNameInputCap), argumentType,
-                sourcePath, argument.StartLine, argument.StartColumn, Site: WriteLossTarget.FunctionArgument));
+            AddWhereALongerValueCanArrive(
+                new WriteLossFinding(
+                    null, argumentName, WriteLossKind.QuoteNameNull, new SqlType(SqlTypeCategory.NVarChar, QuoteNameInputCap), argumentType,
+                    sourcePath, argument.StartLine, argument.StartColumn, Site: WriteLossTarget.FunctionArgument),
+                argument, QuoteNameInputCap);
         }
 
         private static string? ReferencedName(ScalarExpression expression) => expression switch
@@ -566,9 +654,22 @@ public static class TypedPredicateExtractor
                 SqlDataTypeOption.NVarChar => SqlTypeCategory.NVarChar,
                 _ => SqlTypeCategory.VarChar,
             };
-            WriteLossFindings.Add(new WriteLossFinding(
-                null, conversion, WriteLossKind.LengthTruncation, new SqlType(category, UnspecifiedConversionLength), sourceType,
-                sourcePath, node.StartLine, node.StartColumn, Site: WriteLossTarget.ExplicitConversion));
+            AddWhereALongerValueCanArrive(
+                new WriteLossFinding(
+                    null, conversion, WriteLossKind.LengthTruncation, new SqlType(category, UnspecifiedConversionLength), sourceType,
+                    sourcePath, node.StartLine, node.StartColumn, Site: WriteLossTarget.ExplicitConversion),
+                source, UnspecifiedConversionLength);
+        }
+
+        private void AddWhereALongerValueCanArrive(WriteLossFinding finding, ScalarExpression source, int limit)
+        {
+            if (source is VariableReference variable)
+            {
+                _lengthCandidates.Add((finding, variable.Name, limit, _valueLengths));
+                return;
+            }
+
+            WriteLossFindings.Add(finding);
         }
 
         private const int UnspecifiedConversionLength = 30;
@@ -594,6 +695,7 @@ public static class TypedPredicateExtractor
                 }
 
                 var (sourceType, source) = sources[i];
+                _valueLengths.Record(variableName, [LengthTerm.OfType(sourceType)]);
                 EmitAssignment(new AssignmentSite(WriteLossTarget.Variable, null, variableName, target, sourceType, source));
             }
         }
@@ -633,6 +735,7 @@ public static class TypedPredicateExtractor
             {
                 var targetType = SqlTypeReferenceResolver.Resolve(declaration.DataType, columnCollation: null, catalog.TypeAliases);
                 _variables[declaration.VariableName.Value] = targetType;
+                _valueLengths.Declare(declaration.VariableName.Value, targetType);
 
                 if (declaration.Value is { } sourceExpression && targetType is { } resolvedTargetType)
                 {
@@ -949,6 +1052,11 @@ public static class TypedPredicateExtractor
             WriteLossTarget target, string? tableQualifiedName, string name, SqlType targetType, ScalarExpression source, ModuleWalker walker)
         {
             var scopeChain = walker.CurrentScopeChain();
+            if (target is WriteLossTarget.Variable or WriteLossTarget.ParameterDefault)
+            {
+                _valueLengths.Record(name, LengthTerms(source, scopeChain, walker));
+            }
+
             var sourceType = OperandType(ResolveOperand(source, scopeChain, walker));
             EmitAssignment(new AssignmentSite(target, tableQualifiedName, name, targetType, sourceType, source, scopeChain, walker));
         }
@@ -997,6 +1105,8 @@ public static class TypedPredicateExtractor
 
         public void OnBooleanComparisonExpression(BooleanComparisonExpression node, ModuleWalker walker)
         {
+            RecordNumericUse(node, walker);
+
             if (walker.IsDeadPredicate(node))
             {
                 ledger.Record(AnalysisPass.Predicates, sourcePath, node.StartLine, node.StartColumn, ModuleWalker.NormalizationEliminatedConstructKind, ModuleWalker.NormalizationEliminatedLedgerReason);

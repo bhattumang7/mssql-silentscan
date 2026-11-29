@@ -27,7 +27,9 @@ internal static class LengthTruncation
 
             A CAST or CONVERT to CHAR, VARCHAR, NCHAR or NVARCHAR written without a length means
             a length of 30. A longer variable or column converted that way is cut to its first 30
-            characters with no error.
+            characters with no error. A variable is reported only where something in the database can
+            give it a longer value: an assignment in the module or an argument from a calling module.
+            One compared with a numeric column is being used as a number and is not reported.
 
             Inserting or updating a table column with a value longer than its declared length
             normally raises an error ("String or binary data would be truncated"), which this rule

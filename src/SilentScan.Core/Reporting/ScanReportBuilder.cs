@@ -129,7 +129,7 @@ public static class ScanReportBuilder
                 .Select(r =>
                 {
                     typedStage.Advance(currentItem: r.SourcePath);
-                    return TypedPredicateExtractor.Extract(r, catalog, lineage, callerScopeByCalleeScope: callerScopeByCalleeScope);
+                    return TypedPredicateExtractor.Extract(r, catalog, lineage, callerScopeByCalleeScope: callerScopeByCalleeScope, callGraph: procCallGraph);
                 })
                 .ToList();
         }
