@@ -23,11 +23,6 @@
     not, always the quality gate status. Pass -Verbose (a native PowerShell
     common parameter) to see the full scan/build/test output as it runs.
 
-.PARAMETER Password
-    SonarQube admin password, used to mint a short-lived analysis token.
-    A hardcoded default is acceptable only because this script is gitignored
-    (see .gitignore) and never committed. Override with -Password if it changes.
-
 .PARAMETER SkipTests
     Import the coverage and test results already in TestResults/ instead of
     running the test suite inside the scan. Run `dotnet test` with the same
@@ -47,7 +42,7 @@
 
 [CmdletBinding()]
 param(
-    [string]$Password     = 'SonarPassword@1',
+    [string]$Password     = $env:SILENTSCAN_SONAR_PASSWORD,
     [string]$HostUrl      = 'http://localhost:9010',
     [string]$ProjectKey   = 'silentscan',
     [switch]$WithCoverage = $true,
@@ -69,6 +64,14 @@ $Solution = Join-Path $RootDir 'SilentScan.slnx'
 $IsVerbose = $VerbosePreference -eq 'Continue'
 $TimeoutExe = 'timeout'
 $OnWindows = $IsWindows -or $env:OS -eq 'Windows_NT'
+$EnvFile = Join-Path $RootDir '.env'
+if (-not $Password -and (Test-Path $EnvFile)) {
+    $entry = Get-Content $EnvFile | Where-Object { $_ -match '^\s*SILENTSCAN_SONAR_PASSWORD=' } | Select-Object -Last 1
+    if ($entry) { $Password = ($entry -split '=', 2)[1].Trim() }
+}
+if (-not $Password) {
+    throw "No SonarQube password. Pass -Password, set SILENTSCAN_SONAR_PASSWORD, or add SILENTSCAN_SONAR_PASSWORD=<value> to $EnvFile."
+}
 if ($OnWindows) {
     $env:MSYS2_ARG_CONV_EXCL = '*'
     $gnuTimeout = Join-Path $env:ProgramFiles 'Git\usr\bin\timeout.exe'
