@@ -1,0 +1,29 @@
+using SilentScan.Core.Predicates;
+using SilentScan.Tests.Support;
+
+namespace SilentScan.Tests.Predicates;
+
+[Trait("Category", "Oracle")]
+[Trait("Rule", FindingRuleIds.WriteLossTextConversionRuleId)]
+public sealed class WriteLossTextConversionPairedOracleTests : RuleOracle
+{
+    private const string Table = "CREATE TABLE dbo.T (C VARCHAR(40) NULL);\nGO\n";
+
+    protected override IReadOnlyList<Func<IFinding, IFinding>> ClaimMutations { get; } =
+    [
+        finding => ((WriteLossFinding)finding) with { ColumnName = "@other" },
+        finding => ((WriteLossFinding)finding) with { SourcePath = "dbo.Other" },
+    ];
+
+    protected override IReadOnlyList<OracleCase> FiringCases { get; } =
+    [
+        new("value-converted-to-a-string-variable", "CREATE PROCEDURE dbo.P AS BEGIN DECLARE @src MONEY = 10.1299; DECLARE @v VARCHAR(40); SET @v = @src; SELECT @v AS V; END\nGO\n", "EXEC dbo.P;"),
+        new("value-converted-to-a-string-column", Table + "CREATE PROCEDURE dbo.P AS BEGIN DECLARE @src FLOAT = 1234567.891; INSERT INTO dbo.T (C) VALUES (@src); SELECT C FROM dbo.T; END\nGO\n", "EXEC dbo.P;"),
+    ];
+
+    protected override IReadOnlyList<SilentCase> SilentCases { get; } =
+    [
+        new(new("literal-that-survives-the-text-form", "CREATE PROCEDURE dbo.P AS BEGIN DECLARE @v VARCHAR(40); SET @v = 1.5e0; SELECT @v AS V; END\nGO\n", "EXEC dbo.P;"), "value-converted-to-a-string-variable", OwnSetup: true),
+        new(new("literal-that-survives-the-column-text-form", Table + "CREATE PROCEDURE dbo.P AS BEGIN INSERT INTO dbo.T (C) VALUES (1.5e0); SELECT C FROM dbo.T; END\nGO\n", "EXEC dbo.P;"), "value-converted-to-a-string-column", OwnSetup: true),
+    ];
+}

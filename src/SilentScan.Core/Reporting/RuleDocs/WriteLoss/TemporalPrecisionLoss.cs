@@ -32,6 +32,10 @@ internal static class TemporalPrecisionLoss
             that was modeled (or later narrowed) to DATE loses the time silently, often without the
             author realizing the column's type had ever been anything other than "the current
             timestamp."
+
+            The opposite half is lost the same way when a DATETIME, DATETIME2 or SMALLDATETIME
+            value is assigned to a TIME target: the time of day is kept and the date is discarded,
+            again with no error.
             """,
         HowToFixIt: """
             If the time-of-day is meaningful for this column, widen it back to a temporal type that

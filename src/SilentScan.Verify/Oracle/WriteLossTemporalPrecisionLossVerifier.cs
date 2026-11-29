@@ -12,6 +12,6 @@ public sealed class WriteLossTemporalPrecisionLossVerifier : RuleVerifier<WriteL
             finding.Target.ToString(),
             finding.ColumnName,
             finding.SourcePath,
-            @"date(?![\w(])",
+            @"(?:date(?![\w(])|time(?:\s*\(\s*\d\s*\))?(?![\w(]))",
             static _ => "DATETIME2(7)");
 }

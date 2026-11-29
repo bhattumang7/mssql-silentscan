@@ -384,12 +384,14 @@ public static class ReadableScanReportWriter
         WriteLossKind.UnicodeToNonUnicodeReplacement => "Unicode characters outside the target's codepage become '?'",
         WriteLossKind.ApproximateToExactTruncation => "fractional part silently dropped",
         WriteLossKind.NumericScaleNarrowing => "digits past the target's scale silently lost",
-        WriteLossKind.TemporalPrecisionLoss => "time-of-day silently dropped",
+        WriteLossKind.TemporalPrecisionLoss => "the date or the time-of-day is silently dropped",
         WriteLossKind.LengthTruncation => "characters/bytes past the target's length silently dropped",
         WriteLossKind.TemporalScaleNarrowing => "fractional-second digits silently rounded away",
         WriteLossKind.TemporalOffsetDropped => "UTC offset silently dropped",
         WriteLossKind.SmallDateTimeRounding => "seconds silently rounded to the nearest minute",
         WriteLossKind.ExactToApproximatePrecisionLoss => "digits beyond what the approximate target keeps are silently lost",
+        WriteLossKind.NumericToBit => "every non-zero number is silently stored as 1",
+        WriteLossKind.TextConversionPrecisionLoss => "digits or seconds the default text form leaves out are silently lost",
         _ => kind.ToString(),
     };
 
