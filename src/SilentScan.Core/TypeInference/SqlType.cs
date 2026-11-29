@@ -14,6 +14,13 @@ public sealed record SqlType(
         or SqlTypeCategory.NChar or SqlTypeCategory.NVarChar or SqlTypeCategory.Text
         or SqlTypeCategory.NText;
 
+    public bool LikeAgreesWithAsciiEquality =>
+        Category is SqlTypeCategory.Char or SqlTypeCategory.VarChar
+        && Collation is { Name: var collation }
+        && (collation.StartsWith("Latin1_General_", StringComparison.OrdinalIgnoreCase)
+            || collation.StartsWith("SQL_Latin1_General_", StringComparison.OrdinalIgnoreCase))
+        && !collation.Contains("_AI", StringComparison.OrdinalIgnoreCase);
+
     public bool IsUnicodeString => Category is SqlTypeCategory.NChar or SqlTypeCategory.NVarChar
         or SqlTypeCategory.NText;
 
