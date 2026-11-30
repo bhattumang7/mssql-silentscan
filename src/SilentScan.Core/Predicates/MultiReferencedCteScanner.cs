@@ -62,6 +62,11 @@ public static class MultiReferencedCteScanner
                 var name = cte.ExpressionName.Value;
 
                 var referenceLines = CollectReferences(mainBody, name);
+                if (RebindsFromClauseInstance(mainBody, name) is { } targetLine)
+                {
+                    referenceLines.Remove(targetLine);
+                }
+
                 foreach (var other in ctes.Where(other => !ReferenceEquals(other, cte) && reachable.Contains(other)))
                 {
                     referenceLines.AddRange(CollectReferences(other.QueryExpression, name));
@@ -75,6 +80,16 @@ public static class MultiReferencedCteScanner
                 }
             }
         }
+
+        private int? RebindsFromClauseInstance(TSqlFragment mainBody, string cteName) =>
+            mainBody is UpdateDeleteSpecificationBase { Target: NamedTableReference { SchemaObject: { SchemaIdentifier: null } target } reference, FromClause: { } from }
+            && identifierComparer.Equals(target.BaseIdentifier.Value, cteName)
+            && from.TableReferences
+                .SelectMany(SelectIntoColumnResolver.FlattenJoins)
+                .OfType<NamedTableReference>()
+                .Any(source => identifierComparer.Equals(source.Alias?.Value ?? source.SchemaObject.BaseIdentifier.Value, cteName))
+                ? reference.StartLine
+                : null;
 
         private HashSet<CommonTableExpression> ReachableCtes(IList<CommonTableExpression> ctes, TSqlFragment mainBody)
         {

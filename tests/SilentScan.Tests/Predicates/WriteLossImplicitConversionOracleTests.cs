@@ -348,6 +348,8 @@ public sealed class WriteLossImplicitConversionOracleTests : OracleTestFixture
     [InlineData("yyyymmdd", true)]
     [InlineData("yyyy-MM-dd", false)]
     [InlineData("yyyy-MM-dd HH:mm", false)]
+    [InlineData("HH.mm dd/MM/yyyy", false)]
+    [InlineData("HH-mm dd/MM/yyyy", false)]
     [Trait("Rule", FindingRuleIds.WriteLossFormatMinutesRuleId)]
     public async Task FormatPattern_IsReportedExactlyWhereTheMonthIsNotPrinted(string pattern, bool monthMissing)
     {

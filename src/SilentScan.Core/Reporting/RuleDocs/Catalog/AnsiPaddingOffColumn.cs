@@ -8,7 +8,7 @@ internal static class AnsiPaddingOffColumn
 
     public static RuleDocContent Content { get; } = new(
         WhyItMatters: """
-            Every `VARCHAR`/`NVARCHAR`/`VARBINARY` column carries its own `ANSI_PADDING` state
+            Every `VARCHAR`, `VARBINARY` and nullable `CHAR`/`BINARY` column carries its own `ANSI_PADDING` state
             (`sys.columns.is_ansi_padded`), and that state is a permanent, one-time snapshot taken
             when the column is created (or last had `ALTER COLUMN` run against it) - whichever
             `SET ANSI_PADDING` setting happened to be in effect for that one statement. It is not a

@@ -6,7 +6,8 @@ namespace SilentScan.Core.Predicates;
 public static class AnsiPaddingOffColumnScanner
 {
     private static bool TrimsTrailingPadding(CatalogColumn column) => column.Type is { } type
-        && (type.Category is SqlTypeCategory.VarChar or SqlTypeCategory.NVarChar or SqlTypeCategory.VarBinary
+        && !type.IsMax
+        && (type.Category is SqlTypeCategory.VarChar or SqlTypeCategory.VarBinary
             || column.IsNullable && type.Category is SqlTypeCategory.Char or SqlTypeCategory.Binary);
 
     public static IReadOnlyList<AnsiPaddingOffColumnFinding> Scan(DatabaseCatalog catalog)

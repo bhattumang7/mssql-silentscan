@@ -39,6 +39,21 @@ public sealed class FloatOrderDependentAggregateScannerTests
     }
 
     [Fact]
+    public void ProductOfFloatColumn_Fires()
+    {
+        var finding = Assert.Single(Scan("SELECT PRODUCT(Amount) FROM dbo.Measurements;"));
+
+        Assert.Equal("Amount", finding.ColumnName);
+        Assert.Equal("PRODUCT", finding.AggregateFunctionName);
+    }
+
+    [Fact]
+    public void ProductOfIntegerColumn_NeverFires()
+    {
+        Assert.Empty(Scan("SELECT PRODUCT(Quantity) FROM dbo.Measurements;"));
+    }
+
+    [Fact]
     public void AvgOfRealColumn_Fires()
     {
         var findings = Scan("SELECT AVG(Rate) FROM dbo.Measurements;");

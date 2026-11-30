@@ -1,14 +1,10 @@
 using Microsoft.SqlServer.TransactSql.ScriptDom;
+using SilentScan.Core.Common;
 
 namespace SilentScan.Core.Predicates;
 
 internal static class RowIndependentExpression
 {
-    private static readonly HashSet<string> AggregateNames = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "COUNT", "COUNT_BIG", "SUM", "AVG", "MIN", "MAX", "STDEV", "STDEVP", "VAR", "VARP",
-    };
-
     public static bool Is(ScalarExpression value)
     {
         while (value is ParenthesisExpression parenthesis)
@@ -59,7 +55,7 @@ internal static class RowIndependentExpression
         return value switch
         {
             Literal or VariableReference or GlobalVariableExpression => true,
-            FunctionCall { OverClause: null } call when AggregateNames.Contains(call.FunctionName.Value) => true,
+            FunctionCall { OverClause: null } call when AggregateFunctions.Names.Contains(call.FunctionName.Value) => true,
             FunctionCall { OverClause: null } call => call.Parameters.All(IsAggregateOnly),
             BinaryExpression binary => IsAggregateOnly(binary.FirstExpression) && IsAggregateOnly(binary.SecondExpression),
             UnaryExpression unary => IsAggregateOnly(unary.Expression),

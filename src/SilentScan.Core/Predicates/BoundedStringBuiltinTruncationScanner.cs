@@ -99,11 +99,16 @@ public static class BoundedStringBuiltinTruncationScanner
         {
             if (LiteralComparisonFolder.TryFoldToString(node.Parameters[1]) is { } pattern
                 && !pattern.AsSpan().ContainsAny(RegexMetacharacters)
-                && LiteralComparisonFolder.TryFoldToString(node.Parameters[2])?.Contains('\\') == false)
+                && LiteralComparisonFolder.TryFoldToString(node.Parameters[2])?.Contains('\\') == false
+                && !IsMaxLiteral(node.Parameters[2]))
             {
                 CheckSubstitution(node, "REGEXP_REPLACE", () => StringComparison.Ordinal);
             }
         }
+
+        private bool IsMaxLiteral(ScalarExpression expression) =>
+            expression is StringLiteral literal
+            && LengthInCapUnits(literal.Value, literal.IsNational) > (literal.IsNational ? UnicodeCapBytes : NonUnicodeCapBytes);
 
         private void CheckSubstitution(FunctionCall node, string functionName, Func<StringComparison> comparison)
         {

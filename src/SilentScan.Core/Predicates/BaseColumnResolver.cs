@@ -117,8 +117,21 @@ internal static class BaseColumnResolver
         IReadOnlyList<(IReadOnlyDictionary<string, ScopeEntry> ByAlias, IReadOnlyList<ScopeEntry> Ordered)> scopeChain,
         HashSet<(string Table, string Column)> sink,
         DatabaseCatalog? catalog = null,
-        bool valuePositionsOnly = false) : TSqlFragmentVisitor
+        bool valuePositionsOnly = false,
+        bool skipOverwrittenColumns = false) : TSqlFragmentVisitor
     {
+        public override void ExplicitVisit(AssignmentSetClause node)
+        {
+            if (!skipOverwrittenColumns || node.AssignmentKind != AssignmentKind.Equals)
+            {
+                base.ExplicitVisit(node);
+                return;
+            }
+
+            node.Variable?.Accept(this);
+            node.NewValue?.Accept(this);
+        }
+
         public override void ExplicitVisit(SearchedCaseExpression node)
         {
             if (!valuePositionsOnly)

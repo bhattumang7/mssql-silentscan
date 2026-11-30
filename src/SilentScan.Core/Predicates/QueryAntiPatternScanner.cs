@@ -4,6 +4,7 @@ using SilentScan.Core.Lineage;
 using SilentScan.Core.Parsing;
 using SilentScan.Core.Predicates.Normalization;
 using SilentScan.Core.Common;
+using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Predicates;
 
@@ -52,6 +53,8 @@ public static class QueryAntiPatternScanner
 
         private readonly HashSet<BooleanComparisonExpression> _confirmedChecksumComparisons = [];
 
+        private readonly VariableTypeTracker _variables = new(catalog);
+
         public void OnEnterBooleanBinaryExpression(BooleanBinaryExpression node, ModuleWalker walker)
         {
             if (node.BinaryExpressionType != BooleanBinaryExpressionType.And)
@@ -76,7 +79,8 @@ public static class QueryAntiPatternScanner
             if (node.ComparisonType is not (BooleanComparisonType.Equals
                     or BooleanComparisonType.NotEqualToBrackets or BooleanComparisonType.NotEqualToExclamation)
                 || _confirmedChecksumComparisons.Contains(node)
-                || ChecksumArguments(node) is null)
+                || ChecksumArguments(node) is null
+                || CannotCollide(node, walker))
             {
                 return;
             }
@@ -86,6 +90,51 @@ public static class QueryAntiPatternScanner
                 QueryAntiPatternFindingKind.ChecksumComparison, sourcePath, node.StartLine, node.StartColumn,
                 $"{function} results are compared in place of the values - different values can produce the same {function}, so they are silently treated as equal.",
                 FindingConfidence.High));
+        }
+
+        private bool CannotCollide(BooleanComparisonExpression comparison, ModuleWalker walker)
+        {
+            var first = (FunctionCall)WithoutParentheses(comparison.FirstExpression);
+            var second = (FunctionCall)WithoutParentheses(comparison.SecondExpression);
+            return first.FunctionName.Value.Equals(second.FunctionName.Value, StringComparison.OrdinalIgnoreCase)
+                && first.Parameters.Count == 1
+                && second.Parameters.Count == 1
+                && CollisionFreeType(first.Parameters[0], walker) is { } firstType
+                && CollisionFreeType(second.Parameters[0], walker) == firstType;
+        }
+
+        private SqlTypeCategory? CollisionFreeType(ScalarExpression argument, ModuleWalker walker)
+        {
+            var (type, isNotNull) = WithoutParentheses(argument) switch
+            {
+                ColumnReferenceExpression column => ColumnTypeAndNullability(column, walker),
+                VariableReference variable => (_variables.Find(variable.Name), false),
+                _ => (null, false),
+            };
+
+            return type?.Category switch
+            {
+                SqlTypeCategory.TinyInt or SqlTypeCategory.SmallInt => type.Category,
+                SqlTypeCategory.Int when isNotNull => type.Category,
+                _ => null,
+            };
+        }
+
+        private static (SqlType? Type, bool IsNotNull) ColumnTypeAndNullability(ColumnReferenceExpression column, ModuleWalker walker)
+        {
+            var scopeChain = walker.CurrentScopeChain();
+            return (walker.ResolveCatalogColumn(column, scopeChain)?.Column.Type, walker.ResolveColumnFacts(column, scopeChain).IsNotNull == true);
+        }
+
+        public void OnEnterDeclareVariableStatement(DeclareVariableStatement node, ModuleWalker walker) =>
+            _variables.OnEnterDeclareVariableStatement(node, walker);
+
+        public void OnLeaveProcedureOrFunctionBody(ProcedureStatementBodyBase node, ModuleWalker walker) =>
+            _variables.OnLeaveProcedureOrFunctionBody(node, walker);
+
+        private sealed class VariableTypeTracker(DatabaseCatalog catalog) : VariableTrackingModuleRule(catalog)
+        {
+            public SqlType? Find(string name) => VariableTypes.GetValueOrDefault(name);
         }
 
         private static IEnumerable<BooleanExpression> Conjuncts(BooleanExpression expression) => expression switch
@@ -144,6 +193,7 @@ public static class QueryAntiPatternScanner
 
         public void OnEnterProcedureOrFunctionBody(ProcedureStatementBodyBase node, ModuleWalker walker)
         {
+            _variables.OnEnterProcedureOrFunctionBody(node, walker);
             _tableVariableNames.Clear();
             _tableValuedParameterNames.Clear();
             InspectTableValuedParameters(node.Parameters);
@@ -324,6 +374,7 @@ public static class QueryAntiPatternScanner
 
         public void OnEnterTSqlBatch(TSqlBatch node, ModuleWalker walker)
         {
+            _variables.OnEnterTSqlBatch(node, walker);
             _currentBatch = node;
             node.Accept(new PlanPerBranchExclusions(_queriesWithoutPlanVariants));
             InspectCountStarExistenceSequence(node.Statements);

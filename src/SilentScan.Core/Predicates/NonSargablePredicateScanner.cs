@@ -1,5 +1,6 @@
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 using SilentScan.Core.Catalog;
+using SilentScan.Core.Common;
 using SilentScan.Core.Diagnostics;
 using SilentScan.Core.Lineage;
 using SilentScan.Core.Parsing;
@@ -10,13 +11,6 @@ namespace SilentScan.Core.Predicates;
 
 public static class NonSargablePredicateScanner
 {
-    private static readonly HashSet<string> AggregateFunctionNames = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "SUM", "COUNT", "COUNT_BIG", "AVG", "MIN", "MAX",
-        "STDEV", "STDEVP", "VAR", "VARP",
-        "GROUPING", "GROUPING_ID", "STRING_AGG", "CHECKSUM_AGG", "APPROX_COUNT_DISTINCT",
-    };
-
     public static IReadOnlyList<SargabilityFinding> Scan(SqlParseResult parseResult) =>
         Scan(parseResult, new DatabaseCatalog(), new LineageCatalog(new Dictionary<string, ResolvedRelation>(), new HashSet<string>(StringComparer.OrdinalIgnoreCase), new SkipLedger()));
 
@@ -46,7 +40,7 @@ public static class NonSargablePredicateScanner
     internal static bool CoversComparisonSide(ScalarExpression expression) => Rule.CoversSide(expression);
 
     internal static bool IsSeekableThroughConvert(SqlType targetType, SqlType sourceType) =>
-        (targetType.IsNumericFamily && sourceType.IsNumericFamily)
+        (targetType.IsNumericFamily && (sourceType.IsNumericFamily || sourceType.Category == SqlTypeCategory.Bit))
         || (targetType.IsDateTimeFamily && sourceType.IsDateTimeFamily
             && sourceType.Category != SqlTypeCategory.DateTimeOffset
             && targetType.Category is not SqlTypeCategory.Time
@@ -490,7 +484,7 @@ public static class NonSargablePredicateScanner
         internal static bool CoversSide(ScalarExpression expression) => UnwrapParentheses(expression) switch
         {
             FunctionCall { Parameters.Count: > 0 } functionCall =>
-                !AggregateFunctionNames.Contains(functionCall.FunctionName.Value)
+                !AggregateFunctions.Names.Contains(functionCall.FunctionName.Value)
                 && (FirstNamedColumn(functionCall.Parameters) ?? NestedColumn(functionCall)) is not null,
             CastCall castCall => FindAnyColumn(castCall.Parameter) is not null,
             ConvertCall convertCall => FindAnyColumn(convertCall.Parameter) is not null,
@@ -508,7 +502,7 @@ public static class NonSargablePredicateScanner
             switch (expression)
             {
                 case FunctionCall { Parameters.Count: > 0 } functionCall
-                    when !AggregateFunctionNames.Contains(functionCall.FunctionName.Value)
+                    when !AggregateFunctions.Names.Contains(functionCall.FunctionName.Value)
                         && (FirstNamedColumn(functionCall.Parameters) ?? NestedColumn(functionCall)) is { } named:
                     InspectFunctionCall(functionCall, named, scopeChain, walker);
                     break;
@@ -702,7 +696,7 @@ public static class NonSargablePredicateScanner
         private static (ColumnReferenceExpression Ref, string Name)? NestedColumnOf(ScalarExpression expression) =>
             UnwrapParentheses(expression) switch
             {
-                FunctionCall inner when AggregateFunctionNames.Contains(inner.FunctionName.Value) => null,
+                FunctionCall inner when AggregateFunctions.Names.Contains(inner.FunctionName.Value) => null,
                 FunctionCall inner => FirstNamedColumn(inner.Parameters) is { } direct
                     && !DatePartFirstFunctions.Contains(inner.FunctionName.Value)
                         ? direct

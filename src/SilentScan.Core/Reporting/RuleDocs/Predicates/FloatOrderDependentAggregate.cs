@@ -8,11 +8,11 @@ internal static class FloatOrderDependentAggregate
 
     public static RuleDocContent Content { get; } = new(
         WhyItMatters: """
-            `SUM`, `AVG`, `VAR`, `VARP`, `STDEV`, and `STDEVP` accumulate their result by repeatedly
-            adding IEEE-754 binary floating-point values together, and binary floating-point addition
-            is not associative: `(a + b) + c` and `a + (b + c)` can produce different bit patterns for
-            the same three inputs, because each intermediate sum is rounded to the nearest
-            representable value before the next addition happens. The engine gives no guarantee about
+            `SUM`, `AVG`, `PRODUCT`, `VAR`, `VARP`, `STDEV`, and `STDEVP` accumulate their result by
+            repeatedly combining IEEE-754 binary floating-point values, and binary floating-point
+            addition and multiplication are not associative: `(a + b) + c` and `a + (b + c)` can
+            produce different bit patterns for the same three inputs, because each intermediate result
+            is rounded to the nearest representable value before the next operation happens. The engine gives no guarantee about
             the order in which rows are fed into one of these aggregates - a serial plan may accumulate
             them in storage order, a parallel plan splits the rows across threads and combines their
             partial sums in whatever order the threads finish, and neither order is fixed across runs,
@@ -21,10 +21,10 @@ internal static class FloatOrderDependentAggregate
             because the optimizer chose a different plan shape or scheduled the parallel threads
             differently - with no error, no warning, and no code change to point at.
 
-            The same risk applies whenever the value actually fed to `SUM`/`AVG` is float/real, even
+            The same risk applies whenever the value actually fed to `SUM`/`AVG`/`PRODUCT` is float/real, even
             when the underlying column is not: an arithmetic expression (`Amount * Rate`), a
             `CAST`/`CONVERT` to `FLOAT`/`REAL`, or an expression that only becomes float/real because a
-            float literal constant (e.g. `1.5e0`) participates in it, are all summed/averaged in the
+            float literal constant (e.g. `1.5e0`) participates in it, are all accumulated in the
             same plan-shape-dependent order as a bare float column would be.
 
             `VAR`, `VARP`, `STDEV`, and `STDEVP` are flagged unconditionally, regardless of the
@@ -63,7 +63,7 @@ internal static class FloatOrderDependentAggregate
                     SELECT SUM(Value) AS Total
                     FROM dbo.SensorReadings;
                     """,
-                CompliantExplanation: "DECIMAL is an exact base-10 type, so summing it produces the same exact result regardless of the order the plan happens to combine rows in. Where FLOAT is genuinely required, treat SUM/AVG/VAR/VARP/STDEV/STDEVP results over it as reproducible only up to floating-point rounding error, not bit-for-bit stable across runs."),
+                CompliantExplanation: "DECIMAL is an exact base-10 type, so summing it produces the same exact result regardless of the order the plan happens to combine rows in. Where FLOAT is genuinely required, treat SUM/AVG/PRODUCT/VAR/VARP/STDEV/STDEVP results over it as reproducible only up to floating-point rounding error, not bit-for-bit stable across runs."),
             new RuleDocExample(
                 Title: "SUM over an arithmetic expression that resolves to FLOAT is order-dependent too",
                 NoncompliantSql: """
