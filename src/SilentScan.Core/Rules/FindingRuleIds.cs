@@ -23,6 +23,9 @@ public static class FindingRuleIds
     public const string WriteLossFormatMessageRuleId = "silentscan/string-builtin/formatmessage-truncated";
     public const string WriteLossJsonValueNullRuleId = "silentscan/json-builtin/json-value-long-result-null";
     public const string WriteLossOpenJsonRuleId = "silentscan/json-builtin/openjson-column-truncated";
+    public const string WriteLossPowerResultRuleId = "silentscan/write-loss/power-result-truncated";
+    public const string WriteLossShiftClearsAllBitsRuleId = "silentscan/write-loss/shift-clears-all-bits";
+    public const string WriteLossCharacterCodeNullRuleId = "silentscan/write-loss/character-code-returns-null";
     public const string WriteLossMoneyDivisionRuleId = "silentscan/write-loss/money-division-precision-loss";
     public const string WriteLossDateAddFractionRuleId = "silentscan/date-builtin/dateadd-fraction-dropped";
     public const string WriteLossDateAddNoEffectRuleId = "silentscan/date-builtin/dateadd-below-precision";
@@ -55,6 +58,7 @@ public static class FindingRuleIds
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unhandled DynamicDataMaskingFindingKind."),
     };
     public const string FloatEqualityRuleId = "silentscan/predicates/float-equality";
+    public const string DateTimeEqualityRuleId = "silentscan/correctness/datetime-datetime2-equality";
     public const string ExactApproximateComparisonRuleId = "silentscan/predicates/exact-approximate-comparison";
     public const string FloatOrderDependentAggregateRuleId = "silentscan/predicates/float-order-dependent-aggregate";
     public const string IsNullReplacementValueTruncationRuleId = "silentscan/predicates/isnull-replacement-value-truncation";
@@ -374,6 +378,9 @@ public static class FindingRuleIds
         WriteLossKind.DateAddFractionDropped => WriteLossDateAddFractionRuleId,
         WriteLossKind.DateAddNoEffect => WriteLossDateAddNoEffectRuleId,
         WriteLossKind.DecimalScaleCut => WriteLossDecimalScaleRuleId,
+        WriteLossKind.PowerResultTruncated => WriteLossPowerResultRuleId,
+        WriteLossKind.ShiftClearsAllBits => WriteLossShiftClearsAllBitsRuleId,
+        WriteLossKind.CharacterCodeNull => WriteLossCharacterCodeNullRuleId,
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unhandled WriteLossKind."),
     };
     public const string Tier1FunctionWrappedColumnRuleId = "silentscan/tier1/function-wrapped-column";

@@ -25,8 +25,10 @@ internal static class TemporalScaleNarrowing
             source's own precision.
 
             DATETIME is covered too. It stores time in 1/300-second ticks, so widening it to
-            DATETIME2 keeps values such as .003 as .0033333. Assigning a DATETIME into a DATETIME2
-            or DATETIMEOFFSET declared with fewer than 7 digits rounds those thirds away, and
+            DATETIME2 keeps values such as .003 as .0033333 from compatibility level 130, and as .003
+            below it. Assigning a DATETIME into a DATETIME2
+            or DATETIMEOFFSET declared with fewer than 7 digits rounds those thirds away (below level 130,
+            only fewer than 3 digits lose anything), and
             assigning a DATETIME2 or DATETIMEOFFSET with 3 or more digits into a DATETIME
             re-rounds the milliseconds onto the tick grid (.001 becomes .000, .005 becomes .007).
             """,

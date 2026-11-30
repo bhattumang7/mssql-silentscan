@@ -22,6 +22,9 @@ public static class SarifRuleCatalog
     public const string WriteLossFormatMessageRuleId = FindingRuleIds.WriteLossFormatMessageRuleId;
     public const string WriteLossJsonValueNullRuleId = FindingRuleIds.WriteLossJsonValueNullRuleId;
     public const string WriteLossOpenJsonRuleId = FindingRuleIds.WriteLossOpenJsonRuleId;
+    public const string WriteLossPowerResultRuleId = FindingRuleIds.WriteLossPowerResultRuleId;
+    public const string WriteLossShiftClearsAllBitsRuleId = FindingRuleIds.WriteLossShiftClearsAllBitsRuleId;
+    public const string WriteLossCharacterCodeNullRuleId = FindingRuleIds.WriteLossCharacterCodeNullRuleId;
     public const string WriteLossMoneyDivisionRuleId = FindingRuleIds.WriteLossMoneyDivisionRuleId;
     public const string WriteLossDateAddFractionRuleId = FindingRuleIds.WriteLossDateAddFractionRuleId;
     public const string WriteLossDateAddNoEffectRuleId = FindingRuleIds.WriteLossDateAddNoEffectRuleId;
@@ -45,6 +48,7 @@ public static class SarifRuleCatalog
     public static string MaxTypedColumnRuleId(NonIndexableColumnFindingKind kind) => FindingRuleIds.MaxTypedColumnRuleId(kind);
     public static string DynamicDataMaskingRuleId(DynamicDataMaskingFindingKind kind) => FindingRuleIds.DynamicDataMaskingRuleId(kind);
     public const string FloatEqualityRuleId = FindingRuleIds.FloatEqualityRuleId;
+    public const string DateTimeEqualityRuleId = FindingRuleIds.DateTimeEqualityRuleId;
     public const string ExactApproximateComparisonRuleId = FindingRuleIds.ExactApproximateComparisonRuleId;
     public const string FloatOrderDependentAggregateRuleId = FindingRuleIds.FloatOrderDependentAggregateRuleId;
     public const string IsNullReplacementValueTruncationRuleId = FindingRuleIds.IsNullReplacementValueTruncationRuleId;

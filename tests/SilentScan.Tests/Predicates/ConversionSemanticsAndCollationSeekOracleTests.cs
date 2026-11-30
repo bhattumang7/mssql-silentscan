@@ -1,0 +1,210 @@
+using System.Text.Json;
+using System.Xml.Linq;
+using Microsoft.Data.SqlClient;
+using SilentScan.Core.Predicates;
+using SilentScan.Core.Reporting;
+using SilentScan.Core.Reporting.Sarif;
+using SilentScan.Live;
+using SilentScan.Tests.Support;
+using SilentScan.Verify;
+using SilentScan.Verify.Deployment;
+
+namespace SilentScan.Tests.Predicates;
+
+[Trait("Category", "Oracle")]
+public sealed class ConversionSemanticsAndCollationSeekOracleTests
+{
+    private const string Utf8Collation = "Latin1_General_100_CI_AS_SC_UTF8";
+
+    private static readonly SqlServerOptions Options = SqlServerOptions.LocalDocker;
+
+    [Theory]
+    [Trait("Rule", FindingRuleIds.WriteLossTemporalScaleNarrowingRuleId)]
+    [InlineData(110, "DATETIME2(7)", false)]
+    [InlineData(120, "DATETIME2(3)", false)]
+    [InlineData(120, "DATETIMEOFFSET(3)", false)]
+    [InlineData(120, "DATETIME2(2)", true)]
+    [InlineData(130, "DATETIME2(3)", true)]
+    [InlineData(160, "DATETIMEOFFSET(3)", true)]
+    [InlineData(160, "DATETIME2(7)", false)]
+    public async Task DateTimeCopiedToAFinerType_IsReportedOnlyWhereTheEngineDropsDigits(int level, string target, bool loses)
+    {
+        var script = $"""
+            CREATE PROCEDURE dbo.P AS
+            BEGIN
+                DECLARE @source DATETIME = '2024-01-01T10:00:00.013';
+                DECLARE @target {target};
+                SET @target = @source;
+                SELECT CASE WHEN CONVERT(DATETIME2(7), @target) = CONVERT(DATETIME2(7), @source) THEN 0 ELSE 1 END;
+            END
+            """;
+
+        await OnDatabaseAsync(null, level, script, async (report, connection) =>
+        {
+            Assert.Equal(loses, await ScalarAsync(connection, "EXEC dbo.P;") == 1);
+            Assert.Equal(loses, ReportedRuleIds(report).Contains(FindingRuleIds.WriteLossTemporalScaleNarrowingRuleId));
+        });
+    }
+
+    [Theory]
+    [Trait("Rule", FindingRuleIds.Tier1CastOrConvertOnColumnRuleId)]
+    [InlineData("Latin1_General_CI_AI", "Name COLLATE Latin1_General_CS_AS = @value", true)]
+    [InlineData("Latin1_General_CI_AI", "Name COLLATE Latin1_General_CS_AS_KS_WS = @value", true)]
+    [InlineData("Latin1_General_CI_AI", "Name = @value COLLATE Latin1_General_CS_AS", true)]
+    [InlineData("Latin1_General_CI_AI", "Name COLLATE Latin1_General_BIN2 = @value", false)]
+    [InlineData("Latin1_General_CI_AS", "Name COLLATE Latin1_General_CS_AS = @value", false)]
+    [InlineData("Latin1_General_CI_AI", "Name COLLATE French_CS_AS = @value", false)]
+    [InlineData("Latin1_General_CI_AI", "Name COLLATE Latin1_General_CS_AS = @value", true, "NULL")]
+    [InlineData("Latin1_General_CI_AS", "Name COLLATE Latin1_General_CS_AS = @value", false, "NULL")]
+    public async Task ComparisonUnderAnotherCollation_IsReportedOnlyWhereTheIndexCannotBeSought(string collation, string predicate, bool seeks, string nullability = "NOT NULL")
+    {
+        var script = $"""
+            CREATE TABLE dbo.Items (Id INT IDENTITY PRIMARY KEY, Name NVARCHAR(20) COLLATE {collation} {nullability}, Filler CHAR(200) NOT NULL DEFAULT 'x');
+            GO
+            CREATE INDEX IX_Name ON dbo.Items (Name);
+            GO
+            INSERT dbo.Items (Name)
+            SELECT TOP (20000) CONCAT(N'v', ROW_NUMBER() OVER (ORDER BY (SELECT 1))) FROM sys.all_columns AS a CROSS JOIN sys.all_columns AS b;
+            GO
+            CREATE PROCEDURE dbo.P @value NVARCHAR(20) AS SELECT Id FROM dbo.Items WHERE {predicate};
+            """;
+
+        await OnDatabaseAsync(null, null, script, async (report, connection) =>
+        {
+            var plan = await ActualPlanAsync(connection, "EXEC dbo.P @value = N'v5';");
+            var operators = plan.Descendants().Where(e => e.Name.LocalName == "RelOp").Select(e => (string?)e.Attribute("PhysicalOp")).ToList();
+
+            Assert.Equal(seeks, operators.Contains("Index Seek"));
+            Assert.Equal(!seeks, ReportedRuleIds(report).Any(id =>
+                id.StartsWith("silentscan/tier1/", StringComparison.Ordinal)
+                || id.StartsWith("silentscan/verdict/", StringComparison.Ordinal)
+                || id.StartsWith("silentscan/lineage/", StringComparison.Ordinal)));
+        });
+    }
+
+    [Theory]
+    [Trait("Rule", FindingRuleIds.WriteLossLengthTruncationRuleId)]
+    [InlineData(Utf8Collation, "NVARCHAR(5)", "VARCHAR(5)", "REPLICATE(NCHAR(233), 5)", true)]
+    [InlineData(Utf8Collation, "NVARCHAR(5)", "VARCHAR(15)", "REPLICATE(NCHAR(233), 5)", false)]
+    [InlineData(Utf8Collation, "NVARCHAR(1)", "VARCHAR(5)", "NCHAR(233)", false)]
+    [InlineData("Latin1_General_100_CI_AS", "NVARCHAR(5)", "VARCHAR(5)", "REPLICATE(NCHAR(233), 5)", false)]
+    public async Task UnicodeValueAssignedToAUtf8Variable_IsReportedWhereItsBytesDoNotFit(
+        string collation, string sourceType, string targetType, string value, bool truncates)
+    {
+        var script = $"""
+            CREATE PROCEDURE dbo.P @source {sourceType} AS
+            BEGIN
+                DECLARE @target {targetType};
+                SET @target = @source;
+                SELECT CASE WHEN CONVERT(NVARCHAR(100), @target) = @source THEN 0 ELSE 1 END;
+            END
+            """;
+
+        await OnDatabaseAsync(collation, null, script, async (report, connection) =>
+        {
+            var changed = await ScalarAsync(connection, $"DECLARE @value {sourceType} = {value}; EXEC dbo.P @source = @value;");
+
+            Assert.Equal(truncates, changed == 1);
+            Assert.Equal(truncates, ReportedRuleIds(report).Contains(FindingRuleIds.WriteLossLengthTruncationRuleId));
+        });
+    }
+
+    [Theory]
+    [Trait("Rule", FindingRuleIds.WriteLossCharacterCodeNullRuleId)]
+    [InlineData(Utf8Collation, "CHAR(160)", true)]
+    [InlineData(Utf8Collation, "CHAR(127)", false)]
+    [InlineData(Utf8Collation, "NCHAR(128512)", false)]
+    [InlineData("Japanese_XJIS_140_CI_AS", "NCHAR(128512)", false)]
+    [InlineData("Japanese_XJIS_140_BIN2", "NCHAR(128512)", true)]
+    [InlineData("Latin1_General_100_BIN2_UTF8", "NCHAR(128512)", true)]
+    [InlineData("Latin1_General_100_CI_AS", "NCHAR(128512)", true)]
+    [InlineData("Latin1_General_100_CI_AS", "CHAR(160)", false)]
+    [InlineData("Latin1_General_100_CI_AS", "NCHAR(1114112)", true)]
+    public async Task CharacterFunction_IsReportedExactlyWhereTheEngineReturnsNull(string collation, string call, bool returnsNull)
+    {
+        var script = $"CREATE PROCEDURE dbo.P AS SELECT CASE WHEN {call} IS NULL THEN 1 ELSE 0 END;";
+
+        await OnDatabaseAsync(collation, null, script, async (report, connection) =>
+        {
+            Assert.Equal(returnsNull, await ScalarAsync(connection, "EXEC dbo.P;") == 1);
+            Assert.Equal(returnsNull, ReportedRuleIds(report).Contains(FindingRuleIds.WriteLossCharacterCodeNullRuleId));
+        });
+    }
+
+    [Theory]
+    [Trait("Rule", FindingRuleIds.WriteLossPowerResultRuleId)]
+    [InlineData("10.00", "-2", false)]
+    [InlineData("10.0", "-2", true)]
+    [InlineData("4.0", "0.5", false)]
+    [InlineData("2.0", "0.5", true)]
+    public async Task PowerOfADecimalLiteral_IsReportedExactlyWhereTheResultLosesDigits(string raised, string exponent, bool loses)
+    {
+        var script = $"CREATE PROCEDURE dbo.P AS SELECT CASE WHEN ABS(CAST(POWER({raised}, {exponent}) AS FLOAT) - POWER(CAST({raised} AS FLOAT), {exponent})) > 1e-9 THEN 1 ELSE 0 END;";
+
+        await OnDatabaseAsync(null, null, script, async (report, connection) =>
+        {
+            Assert.Equal(loses, await ScalarAsync(connection, "EXEC dbo.P;") == 1);
+            Assert.Equal(loses, ReportedRuleIds(report).Contains(FindingRuleIds.WriteLossPowerResultRuleId));
+        });
+    }
+
+    private static async Task OnDatabaseAsync(string? collation, int? level, string script, Func<ScanReport, SqlConnection, Task> use)
+    {
+        var database = await BlankDatabasePool.Shared.RentAsync(Options, collation, level);
+        try
+        {
+            await new ScriptDeployer(Options).DeployAsync(script, database);
+            var report = (await LiveScanRunner.RunAsync(Options.BuildConnectionString(database))).Report;
+            await using var connection = new SqlConnection(Options.BuildConnectionString(database));
+            await connection.OpenAsync();
+            await use(report, connection);
+        }
+        finally
+        {
+            SqlConnection.ClearAllPools();
+            await BlankDatabasePool.Shared.ReturnAsync(database);
+        }
+    }
+
+    private static List<string> ReportedRuleIds(ScanReport report)
+    {
+        using var document = JsonDocument.Parse(SarifReportWriter.Write(report));
+        return [.. document.RootElement.GetProperty("runs")[0].GetProperty("results").EnumerateArray()
+            .Select(result => SarifRuleCatalog.BaseRuleId(result.GetProperty("ruleId").GetString()!))];
+    }
+
+    private static async Task<int> ScalarAsync(SqlConnection connection, string sql)
+    {
+        await using var command = new SqlCommand(sql, connection) { CommandTimeout = 120 };
+        return (int)(await command.ExecuteScalarAsync())!;
+    }
+
+    private static async Task<XDocument> ActualPlanAsync(SqlConnection connection, string sql)
+    {
+        await using (var on = new SqlCommand("SET STATISTICS XML ON;", connection))
+        {
+            await on.ExecuteNonQueryAsync();
+        }
+
+        string? plan = null;
+        await using (var command = new SqlCommand(sql, connection) { CommandTimeout = 120 })
+        await using (var reader = await command.ExecuteReaderAsync())
+        {
+            do
+            {
+                while (await reader.ReadAsync())
+                {
+                    if (reader.FieldCount == 1 && reader.GetFieldType(0) == typeof(string) && reader.GetString(0) is var text
+                        && text.Contains("ShowPlanXML", StringComparison.Ordinal))
+                    {
+                        plan = text;
+                    }
+                }
+            }
+            while (await reader.NextResultAsync());
+        }
+
+        Assert.NotNull(plan);
+        return XDocument.Parse(plan);
+    }
+}

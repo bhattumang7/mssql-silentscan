@@ -602,6 +602,15 @@ public static class TypedPredicateExtractor
                 case "DATEADD" when node.Parameters.Count == 3:
                     CheckDateAdd(node, DateAddArithmetic.PartName(node.Parameters[0]), walker);
                     break;
+                case "POWER" when node.Parameters.Count == 2:
+                    CheckPower(node, walker);
+                    break;
+                case "LEFT_SHIFT" or "RIGHT_SHIFT" when node.Parameters.Count == 2:
+                    CheckShift(node.Parameters[0], node.Parameters[1], node, walker);
+                    break;
+                case "CHAR" or "NCHAR" when node.Parameters.Count == 1:
+                    CheckCharacterCode(node, walker);
+                    break;
                 case "JSON_VALUE" when node.Parameters.Count > 1:
                     CheckJsonValue(node, walker);
                     break;
@@ -701,6 +710,11 @@ public static class TypedPredicateExtractor
                 CheckDecimalScale(node, walker);
             }
 
+            if (node.BinaryExpressionType is BinaryExpressionType.LeftShift or BinaryExpressionType.RightShift)
+            {
+                CheckShift(node.FirstExpression, node.SecondExpression, node, walker);
+            }
+
             if (node.BinaryExpressionType != BinaryExpressionType.Divide)
             {
                 return;
@@ -749,6 +763,47 @@ public static class TypedPredicateExtractor
             {
                 AddFunctionArgumentFinding(dateName, WriteLossKind.DateAddNoEffect, dateType, dateType, date);
             }
+        }
+
+        private void CheckPower(FunctionCall node, ModuleWalker walker)
+        {
+            var raised = node.Parameters[0];
+            var exponent = node.Parameters[1];
+            if ((ReferencedName(raised) ?? Rules.PowerArithmetic.LiteralText(raised)) is not { } name
+                || OperandType(ResolveOperand(raised, walker.CurrentScopeChain(), walker)) is not { } raisedType
+                || !Rules.PowerArithmetic.TruncatesResult(raisedType, raised, exponent))
+            {
+                return;
+            }
+
+            AddFunctionArgumentFinding(name, WriteLossKind.PowerResultTruncated, raisedType, raisedType, node);
+        }
+
+        private void CheckShift(ScalarExpression shifted, ScalarExpression count, TSqlFragment node, ModuleWalker walker)
+        {
+            if (Rules.DateAddArithmetic.IntegerLiteralValue(count) is not { } bits
+                || (ReferencedName(shifted) ?? Rules.PowerArithmetic.LiteralText(shifted)) is not { } name
+                || OperandType(ResolveOperand(shifted, walker.CurrentScopeChain(), walker)) is not { } shiftedType
+                || !Rules.BuiltinConstantResults.ShiftClearsEveryBit(shiftedType, bits))
+            {
+                return;
+            }
+
+            AddFunctionArgumentFinding(name, WriteLossKind.ShiftClearsAllBits, shiftedType, shiftedType, node);
+        }
+
+        private void CheckCharacterCode(FunctionCall node, ModuleWalker walker)
+        {
+            var unicode = string.Equals(node.FunctionName.Value, "NCHAR", StringComparison.OrdinalIgnoreCase);
+            if (Rules.DateAddArithmetic.IntegerLiteralValue(node.Parameters[0]) is not { } code
+                || Rules.PowerArithmetic.LiteralText(node.Parameters[0]) is not { } text
+                || !Rules.BuiltinConstantResults.CharacterCodeReturnsNull(unicode, code, catalog.DefaultCollation))
+            {
+                return;
+            }
+
+            var result = new SqlType(unicode ? SqlTypeCategory.NChar : SqlTypeCategory.Char, Length: 1);
+            AddFunctionArgumentFinding(text, WriteLossKind.CharacterCodeNull, result, result, node);
         }
 
         private void CheckDecimalScale(BinaryExpression node, ModuleWalker walker)
@@ -1323,7 +1378,7 @@ public static class TypedPredicateExtractor
 
             var kind = Rules.WriteLossClassifier.Classify(
                 targetType, site.SourceType, site.Source as ScalarExpression,
-                isVariableTarget: site.Target.IsSilentTarget() || IsAnsiWarningsOffForCurrentStatement, operandType, catalog.DefaultCollation);
+                isVariableTarget: site.Target.IsSilentTarget() || IsAnsiWarningsOffForCurrentStatement, operandType, catalog.DefaultCollation, catalog.CompatibilityLevel);
             if (kind is null || !site.Target.IsOracleVerified(kind.Value))
             {
                 return false;

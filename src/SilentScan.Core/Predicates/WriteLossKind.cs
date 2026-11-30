@@ -47,4 +47,10 @@ public enum WriteLossKind
     DateAddNoEffect,
 
     DecimalScaleCut,
+
+    PowerResultTruncated,
+
+    ShiftClearsAllBits,
+
+    CharacterCodeNull,
 }

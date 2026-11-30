@@ -30,6 +30,7 @@ public static class RuleRegistry
         new CheckConstraintPredicateContradictionRule(),
         new FloatEqualityPredicateRule(),
         new ExactApproximateComparisonRule(),
+        new DateTimeEqualityRule(),
         new FloatOrderDependentAggregateRule(),
         new IsNullReplacementValueTruncationRule(),
         new IndexCoverageRule(),
