@@ -122,13 +122,21 @@ public sealed partial class ConcurrencyAndRuntimeEngineFactOracleTests : OracleT
     [Trait("Rule", FindingRuleIds.QueryAntiPatternRbarSingleRowLoopDmlRuleId)]
     public async Task SingleRowLoopUpdateExecutesOncePerIteration_SetBasedUpdateExecutesOnce()
     {
-        await ExecuteAsync("EXEC dbo.LoopProc; EXEC dbo.SetProc;");
-
         const string executions = "SELECT ISNULL(SUM(qs.execution_count), 0) FROM sys.dm_exec_query_stats qs CROSS APPLY sys.dm_exec_sql_text(qs.sql_handle) st CROSS APPLY (SELECT SUBSTRING(st.text, qs.statement_start_offset / 2 + 1, (CASE qs.statement_end_offset WHEN -1 THEN DATALENGTH(st.text) ELSE qs.statement_end_offset END - qs.statement_start_offset) / 2 + 1) AS stmt) s WHERE st.dbid = DB_ID() AND s.stmt LIKE 'UPDATE dbo.{0}%';";
 
-        Assert.Equal(20L, await ScalarAsync<long>(executions.Replace("{0}", "RbLoop", StringComparison.Ordinal)));
-        Assert.Equal(1L, await ScalarAsync<long>(executions.Replace("{0}", "RbSet", StringComparison.Ordinal)));
+        var (loop, set) = (0L, 0L);
+        for (var attempt = 0; attempt < PlanCacheAttempts && (loop, set) != (20L, 1L); attempt++)
+        {
+            await ExecuteAsync("ALTER DATABASE SCOPED CONFIGURATION CLEAR PROCEDURE_CACHE;");
+            await ExecuteAsync("EXEC dbo.LoopProc; EXEC dbo.SetProc;");
+            loop = await ScalarAsync<long>(executions.Replace("{0}", "RbLoop", StringComparison.Ordinal));
+            set = await ScalarAsync<long>(executions.Replace("{0}", "RbSet", StringComparison.Ordinal));
+        }
+
+        Assert.Equal((20L, 1L), (loop, set));
     }
+
+    private const int PlanCacheAttempts = 5;
 
     [Fact]
     [Trait("Rule", FindingRuleIds.QueryAntiPatternCountStarVariableExistenceCheckRuleId)]

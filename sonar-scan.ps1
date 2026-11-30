@@ -53,7 +53,7 @@ param(
     # hung - the cap exists to catch an unresponsive dependency, not to rush a healthy run.
     [int]$BeginTimeoutSeconds = 180,
     [int]$BuildTimeoutSeconds = 600,
-    [int]$TestTimeoutSeconds  = 1800,
+    [int]$TestTimeoutSeconds  = 10800,
     [int]$EndTimeoutSeconds   = 300,
     [int]$RestTimeoutSeconds  = 30
 )
@@ -288,7 +288,8 @@ try {
             '--collect', 'XPlat Code Coverage;Format=opencover',
             '--results-directory', (Join-Path $RootDir 'TestResults'),
             '--logger', 'trx',
-            '--verbosity', 'quiet'
+            '--logger', 'console;verbosity=normal',
+            '--verbosity', 'minimal'
         ) $TestTimeoutSeconds
         if ($exit -ne 0) {
             $dotnetTestFailed = $true

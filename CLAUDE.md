@@ -117,4 +117,4 @@ Done | Not Done/Unverified | Issues | Next.
 No work-log narration. Distinguish implemented from verified.
 
 # Compile and test 
-Compile and test takes 5 minutes. So, try to complete as much work as possible before doing this.
+Compile and the tests without a database take about a minute; the full suite takes about half an hour, and much longer with `SILENTSCAN_ORACLE_FULL=1`. So, try to complete as much work as possible before running it.
