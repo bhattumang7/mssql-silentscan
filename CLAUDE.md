@@ -23,6 +23,9 @@ The artifacts in `./vendor/sql2025` are the de facto first go-to for gap discove
 Keep the urge to spin up agents in control. For very small tasks do not spin up agents.
 If you are Fable or Opus, make sure to always launch Sonnet or Haiku agents, except in situations where I explicitly ask you otherwise.
 
+# Do not restrict the agents
+You keep instructing the agents to return only xx lines or xx words, or not to go deep, or at times only ask them to look at a specific thing when you should have generalized it (for example, when fixing a bug, asking them to review only from that bug's perspective instead of asking generically).
+
 ## Comments
 Remove any existing comments and do not write any new comments in the code. Not optional.
 
