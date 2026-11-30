@@ -7,6 +7,8 @@ Static analyser for SQL Server code.
 - a silently wrong result;
 - silent data loss (truncation, rounding, precision or offset dropped).
 
+All of the above should be decidable based on the schema that we have - some things are not decidable just by looking at the SQL and that is where the actual schema helps.
+
 Style, formatting, metrics, naming, duplication, dead code and general design
 advice are out of scope. Do not add a rule outside these three.
 
@@ -14,38 +16,12 @@ advice are out of scope. Do not add a rule outside these three.
 findings) is the deliverable. **Precision beats recall everywhere** — one false
 positive in a published finding is worse than ten missed true positives.
 
-## Hard errors are out of scope — assume the code executes without error
-Assume every statement SilentScan looks at actually runs to completion
-without throwing. A hard, synchronous error that SQL Server reports loudly
-and unambiguously the moment its path is hit — a `CREATE`/`ALTER` that fails
-outright, a statement that never parses/binds, or a statement that compiles
-fine (including via deferred name resolution, where the referenced object
-doesn't exist yet at `CREATE` time) but always throws the instant it first
-executes — is never in scope, regardless of whether the erroring object is
-reachable in a deployed catalog. Reachability in `sys.*` is necessary but not
-sufficient: the question is not "can `scan-db` see this object," it's "does
-the engine already scream about this the moment it's hit." Two independent
-reasons, either one is sufficient:
-- **Loud, not silent.** SilentScan's whole reason to exist is surfacing what
-  the engine stays silent about. An error the engine already reports,
-  immediately and unmistakably, needs no static analyzer — the first test
-  run or real invocation already tells the user exactly what's wrong. See
-  the `FullTextIndexDdlScanner` and `ComputedColumnIndexKeyScanner` removals
-  for the deploy-time pattern.
-- **Not our job.** Catching what the engine already refuses — whether at
-  compile/deploy time or on first execution — means re-deriving the engine's
-  own validation logic, at the limit reimplementing the compiler.
-
-Only build (or keep) a rule for what survives execution without error: a
-wrong or silently lossy result, a precision/rounding loss, a plan-shape or
-performance consequence, an internal engine decision (locking, caching,
-serialization, evaluation order, deferred materialization) that produces a
-correct-looking but wrong outcome. If the only oracle-confirmable fact about
-a rule is "this throws Msg NNNN," it's out of scope, full stop — it doesn't
-matter when in the object's lifecycle that throw happens.
+## Discovering the gaps
+The artifacts in `./vendor/sql2025` are the de facto first go-to for gap discovery work. Try to mimic what is in there in our codebase. Looking at the artifacts in `./vendor/sql2025` should be the first way of doing things, rather than probing things with a real SQL Server.
 
 ## Do not launch agents
 Keep the urge to spin up agents in control. For very small tasks do not spin up agents.
+If you are Fable or Opus, make sure to always launch Sonnet or Haiku agents, except in situations where I explicitly ask you otherwise.
 
 ## Comments
 Remove any existing comments and do not write any new comments in the code. Not optional.
@@ -54,27 +30,12 @@ Remove any existing comments and do not write any new comments in the code. Not 
 Do not write unnecessary markdown documents that won't have meaning in 10 years.
 
 ## Local database
-- `mssql-silentscan-sql`, `silentscan-sql2025` (this is SQL 2025 instance), and `silentscan-sql` are local SQL instances in Docker for running tests and verifying behaviour. silentscan-mssql-fts-2025 has full text search installed.
+- `mssql-silentscan-sql`, `silentscan-sql2025` (this is the SQL 2025 instance), and `silentscan-sql` are local SQL instances in Docker for running tests and verifying behaviour. `silentscan-mssql-fts-2025` has full-text search installed.
 
 ## Adding red test first
 Add a red test first before adding a correction in SUT. When the correction changes what a
 rule claims about the engine, the red test is the oracle test, not a fixture that only proves
-the scanner agrees with itself.
-
-## Every rule needs an oracle test
-A rule is not done, and may not stay published, until a test under
-`tests/SilentScan.Tests` proves its claim against a real SQL Server instance and
-would fail if the claim were false. No rule is judged "syntax-only" or
-"structural" to escape this: the claim in its rationale is an engine fact, and
-that fact is what the test checks, with a sibling case that must not show the
-effect. Fixtures that only show the scanner firing do not count. Tag it
-`[Trait("Category", "Oracle")]` plus `[Trait("Rule", "<rule-id>")]` (repeat the
-`Rule` trait for each rule the test backs). `RuleOracleCoverageTests` fails
-listing every published rule with no such test. If the claim cannot be backed
-by a real-database test, delete the rule rather than exempting it.
-
-## To do list
-`docs/detection-tasklist.md` has the list of to do items. Read it only if asked.
+the scanner agrees with itself. Each test that we add must exercise our tool and also verify the same behaviour on a real SQL Server instance as part of the test. Exercising our tool and exercising SQL Server need to stay in the same test and need to stay in sync.
 
 ## Local environment
 - `docs/local-dev.md` — local setup; read only if you need more detail.
@@ -84,7 +45,7 @@ scripts/dotnet-safe.sh build
 scripts/dotnet-safe.sh test
 scripts/dotnet-safe.sh test --filter "FullyQualifiedName~DynamicSql"
 ```
-The docker container named `silentscan-mssql-fts` is the full text search SQL server. 
+The docker container named `silentscan-mssql-fts` is the full-text search SQL Server.
 
 ## Published SQL rules
 * `docs/rules.html` (index) and `docs/rules/*.html` (one page per rule).
@@ -92,7 +53,8 @@ The docker container named `silentscan-mssql-fts` is the full text search SQL se
   (`src/SilentScan.Core/Reporting/RuleCatalog.cs`), the single source of truth
   whose id/rationale/fix-guidance/example data also feeds SARIF's `rules`
   block (`helpUri` links straight to a rule's own page) — never hand-edit
-  either; regenerate instead.
+  either; regenerate instead with
+  `scripts/dotnet-safe.sh run --project src/SilentScan.Cli -- rules-doc`.
 * `./docs` publishes to https://umangbhatt.in/mssql-silentscan/ — everything public goes there.
 
 ## Not stopping for the user
@@ -125,22 +87,7 @@ published. This holds regardless of scope changes above.
   then oracle-verify the resulting claim — never the other way around, and
   never skip the code read because a docs page or a test already agrees.
   
-## Codebase map — what is where
-  - src/SilentScan.Core/Predicates/ — one <Name>Finding.cs (enum+record) and <Name>Scanner.cs
-    (TSqlFragmentVisitor) per rule family; scanners here are the source of every finding.
-  - src/SilentScan.Core/Reporting/ScanReport.cs + ScanReportBuilder.cs — the report's finding-list
-    fields and the scan pipeline that populates them; every new finding list threads through both.
-  - src/SilentScan.Core/Reporting/RuleCatalog.cs — canonical rule id/rationale/fix-guidance list.
-  - src/SilentScan.Core/Reporting/Sarif/SarifRuleCatalog.cs (rule id strings) and
-    SarifReportWriter.cs (finding -> SARIF result) — SARIF output wiring.
-  - src/SilentScan.Core/Reporting/RuleDocs/<Family>/*.cs — per-rule doc content, registered in
-    RuleDocs/RuleDocCatalog.cs; regenerate docs/rules.html + docs/rules/*.html via
-    `dotnet-safe.sh run --project src/SilentScan.Cli -- rules-doc` after editing.
-  - src/SilentScan.Core/Reporting/Readable/ReadableScanReportWriter.cs — human-readable text/
-    markdown report sections, one method per finding family, dispatched from a central list.
-  - tests/SilentScan.Tests/Support/TestScanReports.cs — the one place to build a ScanReport in
-    tests; grep for stray `new ScanReport(` positional call sites too, they don't use it.
-  - docs/detection-tasklist.md — open work items; docs/rules.html/rules/ — published rule docs.
+## Investigating
   - Undocumented ScriptDom AST shape: `DOTNET_ROLL_FORWARD=LatestMajor ilspycmd -t
     Microsoft.SqlServer.TransactSql.ScriptDom.<TypeName> <scriptdom.dll under ~/.nuget/packages>`.
   - Oracle-verify actual engine behavior: `docker exec <container> sqlcmd ...` against the local
