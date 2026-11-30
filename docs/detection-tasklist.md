@@ -63,6 +63,15 @@ False-positive shapes still to remove:
   (the real engine merges a not-nullable flag across CASE branches into the
   result type), but no current rule consumes SqlType nullability — revisit
   only if a rule needs it, don't add speculatively.
+- character-code typing: under a supplementary-character collation `NCHAR` returns `nvarchar(2)`
+  while the scanner types it `nchar(1)`, so `NCHAR(128512)` assigned to `nvarchar(1)`, which
+  leaves an empty value, is not reported. Widening the type must not report codes that fit in
+  one character.
+- character-code-returns-null: `CHAR` also returns NULL for some codes under double-byte
+  collations (`CHAR(160)` under a `Chinese_PRC` collation); those are not reported.
+- power-result-truncated: a `DECIMAL` base with decimal places that is a variable or column is
+  not reported, because whether digits are lost depends on the value. Decide whether a loss the
+  declared types allow is enough to report.
 
 ---
 
