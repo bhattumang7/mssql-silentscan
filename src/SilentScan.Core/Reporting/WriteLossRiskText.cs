@@ -72,6 +72,15 @@ internal static class WriteLossRiskText
         [WriteLossKind.DateAddNoEffect] = (
             "the value is silently unchanged",
             "the amount is finer than the date type can hold, so the value is silently unchanged"),
+        [WriteLossKind.PowerResultTruncated] = (
+            "the fraction is silently dropped",
+            "POWER returns the base type, so the fractional part of the result is silently dropped"),
+        [WriteLossKind.ShiftClearsAllBits] = (
+            "every bit is silently shifted out",
+            "the shift count is at least the width of the type, so the result is silently zero"),
+        [WriteLossKind.CharacterCodeNull] = (
+            "the character silently becomes NULL",
+            "the code has no character here, so the function silently returns NULL"),
         [WriteLossKind.DecimalScaleCut] = (
             "decimal places are silently dropped",
             "the result type silently keeps fewer decimal places than the operands"),

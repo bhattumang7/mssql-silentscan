@@ -15,6 +15,11 @@ internal static class LengthTruncation
             binary value assigned into a string variable, and to a date or time value assigned into
             a string variable shorter than its text form.
 
+            A string variable under a UTF-8 collation counts its declared length in bytes, so an NCHAR
+            or NVARCHAR value with characters outside ASCII can be cut even when it has no more
+            characters than the declared length. This applies to variables in a database whose
+            default collation is UTF-8.
+
             A fixed-size value behaves the same way against a shorter binary target. An integer,
             money or uniqueidentifier value assigned to a BINARY or VARBINARY variable or column
             that is too short for it loses bytes with no error, whatever ANSI_WARNINGS is set to. So

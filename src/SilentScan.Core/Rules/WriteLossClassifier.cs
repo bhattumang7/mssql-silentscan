@@ -14,7 +14,7 @@ public static partial class WriteLossClassifier
 
     public static Predicates.WriteLossKind? Classify(
         SqlType? target, SqlType? source, ScalarExpression? sourceExpression, bool isVariableTarget,
-        Func<ScalarExpression, SqlType?>? operandType = null, Collation? defaultCollation = null)
+        Func<ScalarExpression, SqlType?>? operandType = null, Collation? defaultCollation = null, int? compatibilityLevel = null)
     {
         if (target is null || source is null)
         {
@@ -44,7 +44,7 @@ public static partial class WriteLossClassifier
             return Predicates.WriteLossKind.NumericScaleNarrowing;
         }
 
-        if (TemporalKind(target, source, sourceExpression, literal, operandType) is { } temporalKind)
+        if (TemporalKind(target, source, sourceExpression, literal, operandType, compatibilityLevel) is { } temporalKind)
         {
             return temporalKind;
         }
@@ -52,7 +52,7 @@ public static partial class WriteLossClassifier
         if (IsBinaryTruncationOfFixedSizeValue(target, source, literal)
             || IsFixedSizeTruncationOfBinaryValue(target, source, literal)
             || IsIntegerTooLongForString(target, source, literal)
-            || (isVariableTarget || TemporalTextLength(source) is not null) && IsLengthTruncationRisk(target, source))
+            || ExceedsDeclaredLength(collated, source, sourceExpression, isVariableTarget, operandType))
         {
             return Predicates.WriteLossKind.LengthTruncation;
         }
@@ -203,7 +203,8 @@ public static partial class WriteLossClassifier
         };
 
     private static Predicates.WriteLossKind? TemporalKind(
-        SqlType target, SqlType source, ScalarExpression? sourceExpression, Literal? literal, Func<ScalarExpression, SqlType?>? operandType)
+        SqlType target, SqlType source, ScalarExpression? sourceExpression, Literal? literal, Func<ScalarExpression, SqlType?>? operandType,
+        int? compatibilityLevel)
     {
         if (IsTemporalPrecisionLossRisk(target, source, literal) && !IsProvablyMidnight(sourceExpression, operandType))
         {
@@ -215,7 +216,7 @@ public static partial class WriteLossClassifier
             return Predicates.WriteLossKind.TemporalOffsetDropped;
         }
 
-        if (IsTemporalScaleNarrowingRisk(target, source) || LiteralLosesFractionalDigits(target, source, literal))
+        if (IsTemporalScaleNarrowingRisk(target, source, compatibilityLevel) || LiteralLosesFractionalDigits(target, source, literal))
         {
             return Predicates.WriteLossKind.TemporalScaleNarrowing;
         }
@@ -304,12 +305,21 @@ public static partial class WriteLossClassifier
         && FractionalDigitsRegex().Match(stringLiteral.Value) is { Success: true } match
         && match.Groups[1].Value.AsSpan(Math.Min(scale, match.Groups[1].Length)).IndexOfAnyExcept('0') >= 0;
 
-    public static bool IsTemporalScaleNarrowingRisk(SqlType target, SqlType source) =>
+    public const int ExactDateTimeConversionCompatibilityLevel = 130;
+
+    private const int DateTimeMillisecondScale = 3;
+
+    private const int FinestFractionalScale = 7;
+
+    public static bool IsTemporalScaleNarrowingRisk(SqlType target, SqlType source, int? compatibilityLevel = null) =>
         target.IsFractionalSecondsFamily && source.IsFractionalSecondsFamily
         && target.Scale is { } targetScale && source.Scale is { } sourceScale && targetScale < sourceScale
-        || IsDateTimeGridLoss(target, source);
+        || IsDateTimeGridLoss(target, source, compatibilityLevel);
 
-    private static bool IsDateTimeGridLoss(SqlType target, SqlType source) =>
+    private static int LosslessDateTimeScale(int? compatibilityLevel) =>
+        compatibilityLevel < ExactDateTimeConversionCompatibilityLevel ? DateTimeMillisecondScale : FinestFractionalScale;
+
+    private static bool IsDateTimeGridLoss(SqlType target, SqlType source, int? compatibilityLevel) =>
         target.Category == SqlTypeCategory.DateTime
             && source.Category is SqlTypeCategory.DateTime2 or SqlTypeCategory.DateTimeOffset
             && source.Scale is >= 3
@@ -318,7 +328,7 @@ public static partial class WriteLossClassifier
             && source.Scale is >= 3
         || source.Category == SqlTypeCategory.DateTime
             && target.Category is SqlTypeCategory.DateTime2 or SqlTypeCategory.DateTimeOffset
-            && target.Scale is < 7;
+            && target.Scale < LosslessDateTimeScale(compatibilityLevel);
 
     private static bool IsSmallDateTimeRoundingRisk(SqlType target, SqlType source, Literal? literal) =>
         target.Category == SqlTypeCategory.SmallDateTime
@@ -330,6 +340,32 @@ public static partial class WriteLossClassifier
         (source.Category is SqlTypeCategory.Real or SqlTypeCategory.Float or SqlTypeCategory.Money or SqlTypeCategory.SmallMoney
             || source is { Category: SqlTypeCategory.Decimal, Scale: > 0 })
         && !IsWithinScaleLiteral(literal, 0);
+
+    private static bool ExceedsDeclaredLength(
+        SqlType target, SqlType source, ScalarExpression? expression, bool isVariableTarget, Func<ScalarExpression, SqlType?>? operandType) =>
+        (isVariableTarget || TemporalTextLength(source) is not null) && IsLengthTruncationRisk(target, source)
+        || isVariableTarget && IsUtf8ByteOverflowRisk(target, source, expression, operandType);
+
+    private const int LargestUtf8BytesPerUtf16Unit = 3;
+
+    private static bool IsUtf8ByteOverflowRisk(
+        SqlType target, SqlType source, ScalarExpression? expression, Func<ScalarExpression, SqlType?>? operandType)
+    {
+        if (target is not { IsStringFamily: true, IsUnicodeString: false, IsMax: false, Length: { } targetLength, Collation.IsUtf8: true }
+            || !source.IsUnicodeString
+            || !(source.IsMax || source.Length * LargestUtf8BytesPerUtf16Unit > targetLength))
+        {
+            return false;
+        }
+
+        return Unwrap(expression) switch
+        {
+            StringLiteral literal => Encoding.UTF8.GetByteCount(literal.Value) > targetLength,
+            CastCall { Parameter: { } operand } => !IsAsciiOnlyTextRendering(operand, operandType),
+            ConvertCall { Parameter: { } operand } => !IsAsciiOnlyTextRendering(operand, operandType),
+            _ => true,
+        };
+    }
 
     private static bool IsLengthTruncationRisk(SqlType target, SqlType source)
     {

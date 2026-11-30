@@ -19,7 +19,8 @@ internal static class ExpressionDerivedColumn
             numeric family (`INT` to `BIGINT`, `DECIMAL`) or inside the date/time family
             (`DATETIME` to `DATE`) still seeks the base column's index, because the engine converts
             the constant instead. So does a `VARCHAR` column with a Windows collation cast to an
-            `NVARCHAR` at least as wide. A cast to a narrower string, a cast of a SQL-collation
+            `NVARCHAR` at least as wide, and an `NVARCHAR` column with a case- and accent-insensitive
+            Windows collation given a stricter form of the same collation with `COLLATE`. A cast to a narrower string, a cast of a SQL-collation
             column, a function such as `UPPER`, and arithmetic on the column all lose the seek,
             and those are what this finding covers.
 

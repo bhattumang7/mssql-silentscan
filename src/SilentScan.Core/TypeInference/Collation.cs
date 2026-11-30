@@ -56,6 +56,20 @@ public sealed record Collation(string Name, CollationSource Source = CollationSo
         Name.EndsWith("_SC", StringComparison.OrdinalIgnoreCase)
         || Name.Contains("_SC_", StringComparison.OrdinalIgnoreCase);
 
+    public bool KeepsSeekWhenComparedUnder(Collation applied) =>
+        IsWindowsFamily && applied is { IsWindowsFamily: true, IsBinary: false }
+        && string.Equals(Name, MostInsensitiveForm(applied.Name), StringComparison.OrdinalIgnoreCase);
+
+    private static string MostInsensitiveForm(string name) =>
+        string.Join('_', name.ToUpperInvariant().Split('_')
+            .Where(part => part is not ("KS" or "WS"))
+            .Select(part => part switch
+            {
+                "CS" => "CI",
+                "AS" => "AI",
+                _ => part,
+            }));
+
     public static StringComparer IdentifierComparer(Collation? collation) =>
         collation is { IsCaseSensitive: true } ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
 }

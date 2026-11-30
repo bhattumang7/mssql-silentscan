@@ -79,6 +79,7 @@ public static class SarifReportWriter
         results.AddRange(report.Find<IndexDesignFinding>("IndexDesignScanner").Select(ToResult));
         results.AddRange(report.Find<ForcedParameterizationFinding>("ForcedParameterizationScanner").Select(ToResult));
         results.AddRange(report.Find<FloatEqualityFinding>("FloatEqualityPredicateScanner").Select(ToResult));
+        results.AddRange(report.Find<DateTimeEqualityFinding>("DateTimeEqualityScanner").Select(ToResult));
         results.AddRange(report.Find<ExactApproximateComparisonFinding>("ExactApproximateComparisonScanner").Select(ToResult));
         results.AddRange(report.Find<FloatOrderDependentAggregateFinding>("FloatOrderDependentAggregateScanner").Select(ToResult));
         results.AddRange(report.Find<IsNullReplacementValueTruncationFinding>("IsNullReplacementValueTruncationScanner").Select(ToResult));
@@ -935,6 +936,15 @@ public static class SarifReportWriter
         return BuildResult(ruleId, level, message, finding.SourcePath, finding.Line, startColumn: finding.Column);
     }
 
+    private static SarifResult ToResult(DateTimeEqualityFinding finding)
+    {
+        var ruleId = SarifRuleCatalog.RuleId(SarifRuleCatalog.DateTimeEqualityRuleId, finding.Confidence);
+        var level = FloorLevelForConfidence(LevelError, finding.Confidence);
+        var message = $"DATETIME '{finding.DateTimeOperand}' is compared for equality with '{finding.FinerOperand}' ({finding.FinerTypeDisplay}) - the DATETIME value is converted exactly, so a value showing the same milliseconds does not compare equal.";
+
+        return BuildResult(ruleId, level, message, finding.SourcePath, finding.Line, startColumn: finding.Column);
+    }
+
     private static SarifResult ToResult(ExactApproximateComparisonFinding finding)
     {
         var ruleId = SarifRuleCatalog.RuleId(SarifRuleCatalog.ExactApproximateComparisonRuleId, finding.Confidence);
@@ -1216,6 +1226,9 @@ public static class SarifReportWriter
         WriteLossKind.DateAddFractionDropped => "is the number added by DATEADD",
         WriteLossKind.DateAddNoEffect => "is advanced by DATEADD",
         WriteLossKind.DecimalScaleCut => "takes part in decimal arithmetic",
+        WriteLossKind.PowerResultTruncated => "is raised with POWER",
+        WriteLossKind.ShiftClearsAllBits => "is shifted",
+        WriteLossKind.CharacterCodeNull => "is used as a character code",
         _ => "is passed to QUOTENAME",
     };
 

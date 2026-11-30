@@ -136,6 +136,7 @@ public static class ReadableScanReportWriter
         blocks.AddRange(ForcedParameterization(report, headingLevel, pathBase));
         blocks.AddRange(FloatEquality(report, headingLevel, pathBase));
         blocks.AddRange(ExactApproximateComparison(report, headingLevel, pathBase));
+        blocks.AddRange(DateTimeEquality(report, headingLevel, pathBase));
         blocks.AddRange(FloatOrderDependentAggregate(report, headingLevel, pathBase));
         blocks.AddRange(IsNullReplacementValueTruncation(report, headingLevel, pathBase));
         blocks.AddRange(DynamicDataMasking(report, headingLevel, pathBase));
@@ -205,6 +206,7 @@ public static class ReadableScanReportWriter
         AddCount(counts, "Dynamic SQL values forced parameterization leaves in place", report.Find<ForcedParameterizationFinding>(nameof(ForcedParameterizationScanner)).Count);
         AddCount(counts, "Float/real equality predicates", report.Find<FloatEqualityFinding>(nameof(FloatEqualityPredicateScanner)).Count);
         AddCount(counts, "Exact numeric columns compared with float/real columns", report.Find<ExactApproximateComparisonFinding>(nameof(ExactApproximateComparisonScanner)).Count);
+        AddCount(counts, "DATETIME values compared for equality with finer types", report.Find<DateTimeEqualityFinding>(nameof(DateTimeEqualityScanner)).Count);
         AddCount(counts, "Float/real columns in order-dependent aggregates", report.Find<FloatOrderDependentAggregateFinding>(nameof(FloatOrderDependentAggregateScanner)).Count);
         AddCount(counts, "ISNULL replacement value silently narrowed to check-expression type", report.Find<IsNullReplacementValueTruncationFinding>(nameof(IsNullReplacementValueTruncationScanner)).Count);
         AddCount(counts, "Dynamic Data Masking silently defeated", report.Find<DynamicDataMaskingFinding>(nameof(DynamicDataMaskingScanner)).Count);
@@ -1006,6 +1008,29 @@ public static class ReadableScanReportWriter
                 $"{f.TableQualifiedName}.{f.ColumnName}",
                 f.TypeDisplay,
                 $"Compared with = at line {f.Line}, column {f.Column}.",
+            })]);
+    }
+
+    private static IEnumerable<ReadableBlock> DateTimeEquality(ScanReport report, int level, string? pathBase)
+    {
+        var findings = report.Find<DateTimeEqualityFinding>(nameof(DateTimeEqualityScanner));
+        if (findings.Count == 0)
+        {
+            yield break;
+        }
+
+        yield return new ReadableBlock.Heading(level, $"DATETIME values compared for equality with finer types ({findings.Count})");
+        yield return new ReadableBlock.Paragraph(
+            "An equality comparison sets a DATETIME value beside a DATETIME2 or DATETIMEOFFSET value. The DATETIME value is converted exactly, so a value showing the same milliseconds does not compare equal and rows are silently left out.");
+        yield return new ReadableBlock.Paragraph(RuleDocSite.Url(SarifRuleCatalog.DateTimeEqualityRuleId));
+        yield return new ReadableBlock.Table(
+            [WhereHeader, "DATETIME operand", "Finer operand", DetailHeader],
+            [.. findings.Select(f => new List<string>
+            {
+                Where(f.SourcePath, f.Line, dynamicSqlCallSite: DynamicSqlCallSiteOf(f), pathBase, f.Confidence),
+                f.DateTimeOperand,
+                $"{f.FinerOperand} ({f.FinerTypeDisplay})",
+                $"Compared at line {f.Line}, column {f.Column}.",
             })]);
     }
 

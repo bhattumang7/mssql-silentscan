@@ -220,6 +220,15 @@ internal sealed class ExactApproximateComparisonRule : IPerFileRule
     public IReadOnlyList<IFinding> HarvestFindings(SqlParseResult parseResult, RuleContext context, object? state, IModuleRule moduleRule) => ExactApproximateComparisonScanner.Harvest((ExactApproximateComparisonScanner.Rule)moduleRule);
 }
 
+internal sealed class DateTimeEqualityRule : IPerFileRule
+{
+    public string Id => "DateTimeEqualityScanner";
+    public DynamicSqlApplicability DynamicSql => DynamicSqlApplicability.Always;
+    public IReadOnlyList<IFinding> Scan(SqlParseResult parseResult, RuleContext context, object? state) => DateTimeEqualityScanner.Scan(parseResult, context.Catalog);
+    public IModuleRule CreateModuleRule(SqlParseResult parseResult, RuleContext context, object? state) => DateTimeEqualityScanner.CreateRule(parseResult.SourcePath, context.Catalog);
+    public IReadOnlyList<IFinding> HarvestFindings(SqlParseResult parseResult, RuleContext context, object? state, IModuleRule moduleRule) => DateTimeEqualityScanner.Harvest((DateTimeEqualityScanner.Rule)moduleRule);
+}
+
 internal sealed class FloatOrderDependentAggregateRule : IPerFileRule
 {
     public string Id => "FloatOrderDependentAggregateScanner";

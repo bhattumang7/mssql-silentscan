@@ -50,12 +50,19 @@ public static class NonSargablePredicateScanner
         targetType.Category == sourceType.Category
         && !targetType.IsMax
         && !sourceType.IsMax
-        && targetType.Length == sourceType.Length;
+        && targetType.Length == sourceType.Length
+        && (targetType.Collation is not { } applied || string.Equals(applied.Name, sourceType.Collation?.Name, StringComparison.OrdinalIgnoreCase));
 
     private static bool IsSeekableStringWidening(SqlType targetType, SqlType sourceType) =>
         targetType is { Category: SqlTypeCategory.NVarChar or SqlTypeCategory.NChar, IsMax: false, Length: { } targetLength }
         && sourceType is { Category: SqlTypeCategory.VarChar or SqlTypeCategory.Char, IsMax: false, Length: { } sourceLength, Collation: { IsSqlFamily: false } }
         && targetLength >= sourceLength;
+
+    private static bool IsSeekableRecollation(SqlType targetType, SqlType sourceType) =>
+        sourceType is { Category: SqlTypeCategory.NVarChar or SqlTypeCategory.NChar, IsMax: false, Collation: { } columnCollation }
+        && targetType.Collation is { } appliedCollation
+        && targetType with { Collation = columnCollation } == sourceType
+        && columnCollation.KeepsSeekWhenComparedUnder(appliedCollation);
 
     internal static bool CastKeepsSeek(SqlType targetType, SqlType sourceType, CastSite site)
     {
@@ -67,6 +74,11 @@ public static class NonSargablePredicateScanner
         if (site.ExplicitCollation is { } collation && !string.Equals(collation, sourceType.Collation?.Name, StringComparison.OrdinalIgnoreCase))
         {
             return false;
+        }
+
+        if (site is { ExplicitCollation: null, HasStyle: false } && IsSeekableRecollation(targetType, sourceType))
+        {
+            return true;
         }
 
         return IsSeekableStringWidening(targetType, sourceType)
