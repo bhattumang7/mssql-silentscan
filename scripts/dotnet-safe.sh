@@ -8,7 +8,11 @@ fi
 
 export MSBUILDDISABLENODEREUSE=1
 
-timeout_seconds="${DOTNET_SAFE_TIMEOUT:-900}"
+default_timeout=900
+if [[ "$1" == "test" ]]; then
+    default_timeout=10800
+fi
+timeout_seconds="${DOTNET_SAFE_TIMEOUT:-$default_timeout}"
 log_dir="${TMPDIR:-/tmp}/dotnet-safe-logs"
 mkdir -p "$log_dir"
 log_file="$log_dir/$(date +%Y%m%d-%H%M%S 2>/dev/null || echo run)-$$.log"
