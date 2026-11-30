@@ -3,6 +3,7 @@ using SilentScan.Core.Catalog;
 using SilentScan.Core.Lineage;
 using SilentScan.Core.Parsing;
 using SilentScan.Core.Predicates.Normalization;
+using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Predicates;
 
@@ -263,6 +264,12 @@ public static class CheckConstraintPredicateContradictionScanner
                 }
 
                 var columnName = referencedColumns.Single();
+                if (catalog.Find(check.TableQualifiedName)?.FindColumn(columnName, catalog.IdentifierComparer)?.Type is not { } columnType
+                    || !ComparesExactly(columnType))
+                {
+                    continue;
+                }
+
                 var range = CheckConstraintDomainFolder.TryBuildRangeSet(condition, columnName, catalog.IdentifierComparer);
                 if (range is null)
                 {
@@ -281,6 +288,10 @@ public static class CheckConstraintPredicateContradictionScanner
 
             return domains;
         }
+
+        private static bool ComparesExactly(SqlType type) =>
+            type.Category == SqlTypeCategory.Bit
+            || type.IsNumericFamily && type.Category is not (SqlTypeCategory.Real or SqlTypeCategory.Float);
 
         private readonly record struct Evidence(
             string TableQualifiedName, string ColumnName, string? ConstraintName,

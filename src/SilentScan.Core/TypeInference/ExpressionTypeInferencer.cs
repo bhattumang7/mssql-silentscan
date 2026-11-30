@@ -181,26 +181,39 @@ public static class ExpressionTypeInferencer
             return ConcatenateBinary(left, right);
         }
 
+        if (binary.BinaryExpressionType == BinaryExpressionType.Add && left is not null && right is not null
+            && IsBinaryOrRowVersion(left) && IsBinaryOrRowVersion(right))
+        {
+            return ConcatenateBinary(AsConcatenationOperand(left), AsConcatenationOperand(right));
+        }
+
         return ResolveExactArithmetic(binary.BinaryExpressionType, left, right) ?? Combine(left, right);
     }
 
     private const int MaxSizedBinaryLength = 8000;
+
+    private const int MaxSizedUnicodeLength = 4000;
+
+    private const int RowVersionConcatenationLength = 40;
+
+    private static bool IsBinaryOrRowVersion(SqlType type) => type.IsBinaryFamily || type.Category == SqlTypeCategory.Timestamp;
+
+    private static SqlType AsConcatenationOperand(SqlType type) =>
+        type.Category == SqlTypeCategory.Timestamp ? new SqlType(SqlTypeCategory.VarBinary, Length: RowVersionConcatenationLength) : type;
 
     private static SqlType ConcatenateBinary(SqlType left, SqlType right)
     {
         var category = left.Category == SqlTypeCategory.Binary && right.Category == SqlTypeCategory.Binary
             ? SqlTypeCategory.Binary
             : SqlTypeCategory.VarBinary;
-        if (left.IsMax || right.IsMax || left.Length is not { } l || right.Length is not { } r)
+        if (left.IsMax || right.IsMax)
         {
-            return left.IsMax || right.IsMax
-                ? new SqlType(SqlTypeCategory.VarBinary, IsMax: true)
-                : new SqlType(category, LengthKnown: false);
+            return new SqlType(SqlTypeCategory.VarBinary, IsMax: true);
         }
 
-        return l + r > MaxSizedBinaryLength
-            ? new SqlType(SqlTypeCategory.VarBinary, IsMax: true)
-            : new SqlType(category, Length: l + r);
+        return left.Length is { } l && right.Length is { } r
+            ? new SqlType(category, Length: Math.Min(l + r, MaxSizedBinaryLength))
+            : new SqlType(category, LengthKnown: false);
     }
 
     private static SqlType? ResolveExactArithmetic(BinaryExpressionType op, SqlType? left, SqlType? right)
@@ -378,7 +391,7 @@ public static class ExpressionTypeInferencer
             return new SqlType(category, Collation: collation, LengthKnown: false);
         }
 
-        var maxWidth = category is SqlTypeCategory.NChar or SqlTypeCategory.NVarChar ? 4000 : 8000;
+        var maxWidth = IsUnicodeCategory(category) ? MaxSizedUnicodeLength : MaxSizedBinaryLength;
         return new SqlType(category, Length: Math.Min(l + r, maxWidth), Collation: collation);
     }
 
@@ -472,7 +485,7 @@ public static class ExpressionTypeInferencer
         }
 
         return loser.IsBinaryFamily && winner.Length is { } winnerLength && loser.Length is { } loserLength
-            ? winner with { Category = winnerCategory, Length = Math.Max(winnerLength, loserLength) }
+            ? winner with { Category = winnerCategory, Length = CapUnicodeLength(winnerCategory, Math.Max(winnerLength, loserLength)) }
             : winner with { Category = winnerCategory };
     }
 
@@ -489,9 +502,15 @@ public static class ExpressionTypeInferencer
             return new SqlType(category, Collation: collation, IsMax: true);
         }
 
-        var length = LongerKnownLength(left, right);
+        var length = LongerKnownLength(left, right) is { } longer ? CapUnicodeLength(category, longer) : (int?)null;
         return new SqlType(category, Length: length, Collation: collation, LengthKnown: length is not null);
     }
+
+    private static bool IsUnicodeCategory(SqlTypeCategory category) =>
+        category is SqlTypeCategory.NChar or SqlTypeCategory.NVarChar;
+
+    private static int CapUnicodeLength(SqlTypeCategory category, int length) =>
+        IsUnicodeCategory(category) ? Math.Min(length, MaxSizedUnicodeLength) : length;
 
     private static int? LongerKnownLength(SqlType left, SqlType right) =>
         left.Length is { } l && right.Length is { } r ? Math.Max(l, r) : null;

@@ -46,6 +46,6 @@ internal static partial class SilentBuiltinConditions
     [GeneratedRegex(@"\[\^?(?:a-z|A-Z)\]", RegexOptions.None, matchTimeoutMilliseconds: 100)]
     private static partial Regex LetterRangeRegex();
 
-    [GeneratedRegex(@"y[-/. ]?mm(?!m)|(?<![:Hhm])mm[-/. ]?(?:d|y)", RegexOptions.None, matchTimeoutMilliseconds: 100)]
+    [GeneratedRegex(@"y[-/. ]?mm(?!m)|(?<![:Hhm]|[Hh][-. ])mm[-/. ]?(?:d|y)", RegexOptions.None, matchTimeoutMilliseconds: 100)]
     private static partial Regex MinutesBesideADatePartRegex();
 }

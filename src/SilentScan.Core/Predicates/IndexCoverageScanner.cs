@@ -38,7 +38,8 @@ public static class IndexCoverageScanner
         {
 
             var allReferencedColumns = new HashSet<(string Table, string Column)>(TableColumnKeyComparer.For(Catalog));
-            var referenceVisitor = new BaseColumnResolver.ColumnReferenceCollector(SourcePath, statement.ScopeChain, allReferencedColumns, Catalog);
+            var referenceVisitor = new BaseColumnResolver.ColumnReferenceCollector(
+                SourcePath, statement.ScopeChain, allReferencedColumns, Catalog, skipOverwrittenColumns: true);
             statement.Node.Accept(referenceVisitor);
 
             foreach (var table in statement.BaseTables)

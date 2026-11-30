@@ -51,6 +51,8 @@ public static class PartialCompositeForeignKeyJoinScanner
                 .ThenBy(f => f.Column),
         ];
 
+    internal sealed record Equality(ScalarExpression FirstExpression, ScalarExpression SecondExpression);
+
     internal sealed class Rule(string sourcePath, DatabaseCatalog catalog, IReadOnlyList<CompositeForeignKey> compositeForeignKeys) : IModuleRule
     {
         public List<PartialCompositeForeignKeyJoinFinding> Findings { get; } = [];
@@ -93,12 +95,9 @@ public static class PartialCompositeForeignKeyJoinScanner
                 return;
             }
 
-            var statementWideEqualities = joinNodes
+            var statementWideEqualities = Equalities(joinNodes
                 .SelectMany(j => PredicateTreeWalker.FlattenAnd(j.SearchCondition))
-                .Concat(PredicateTreeWalker.FlattenAnd(whereClause?.SearchCondition))
-                .OfType<BooleanComparisonExpression>()
-                .Where(c => c.ComparisonType == BooleanComparisonType.Equals)
-                .ToList();
+                .Concat(PredicateTreeWalker.FlattenAnd(whereClause?.SearchCondition)));
 
             var directlyJoinedTablePairs = new HashSet<(string, string)>(TableColumnKeyComparer.For(catalog));
             foreach (var join in joinNodes)
@@ -109,11 +108,22 @@ public static class PartialCompositeForeignKeyJoinScanner
             InspectCommaJoins(ordered, statementWideEqualities, scopeChain, directlyJoinedTablePairs, fromClause);
         }
 
+        private static List<Equality> Equalities(IEnumerable<BooleanExpression> conjuncts) =>
+            [.. conjuncts.Select(AsEquality).OfType<Equality>()];
+
+        private static Equality? AsEquality(BooleanExpression conjunct) => conjunct switch
+        {
+            BooleanComparisonExpression { ComparisonType: BooleanComparisonType.Equals } comparison =>
+                new Equality(comparison.FirstExpression, comparison.SecondExpression),
+            DistinctPredicate { IsNot: true } distinct => new Equality(distinct.FirstExpression, distinct.SecondExpression),
+            _ => null,
+        };
+
         private void InspectJoin(
             QualifiedJoin join,
             IReadOnlyDictionary<string, ScopeEntry> byAlias,
             IReadOnlyList<(IReadOnlyDictionary<string, ScopeEntry> ByAlias, IReadOnlyList<ScopeEntry> Ordered)> scopeChain,
-            IReadOnlyList<BooleanComparisonExpression> statementWideEqualities,
+            IReadOnlyList<Equality> statementWideEqualities,
             HashSet<(string, string)> directlyJoinedTablePairs)
         {
 
@@ -126,10 +136,7 @@ public static class PartialCompositeForeignKeyJoinScanner
 
             directlyJoinedTablePairs.Add(NormalizedPair(firstTable, secondTable));
 
-            var joinEqualities = PredicateTreeWalker.FlattenAnd(join.SearchCondition)
-                .OfType<BooleanComparisonExpression>()
-                .Where(c => c.ComparisonType == BooleanComparisonType.Equals)
-                .ToList();
+            var joinEqualities = Equalities(PredicateTreeWalker.FlattenAnd(join.SearchCondition));
 
             foreach (var fk in FindCandidateForeignKeys(firstTable, secondTable))
             {
@@ -139,7 +146,7 @@ public static class PartialCompositeForeignKeyJoinScanner
 
         private void InspectCommaJoins(
             IReadOnlyList<ScopeEntry> ordered,
-            IReadOnlyList<BooleanComparisonExpression> statementWideEqualities,
+            IReadOnlyList<Equality> statementWideEqualities,
             IReadOnlyList<(IReadOnlyDictionary<string, ScopeEntry> ByAlias, IReadOnlyList<ScopeEntry> Ordered)> scopeChain,
             HashSet<(string, string)> directlyJoinedTablePairs,
             FromClause fromClause)
@@ -173,8 +180,8 @@ public static class PartialCompositeForeignKeyJoinScanner
 
         private void TryReportFinding(
             CompositeForeignKey fk,
-            IReadOnlyList<BooleanComparisonExpression> localEqualities,
-            IReadOnlyList<BooleanComparisonExpression> statementWideEqualities,
+            IReadOnlyList<Equality> localEqualities,
+            IReadOnlyList<Equality> statementWideEqualities,
             IReadOnlyList<(IReadOnlyDictionary<string, ScopeEntry> ByAlias, IReadOnlyList<ScopeEntry> Ordered)> scopeChain,
             int line, int column)
         {
@@ -207,7 +214,7 @@ public static class PartialCompositeForeignKeyJoinScanner
         }
 
         private ColumnEqualityClasses EquatedColumns(
-            IReadOnlyList<BooleanComparisonExpression> equalities,
+            IReadOnlyList<Equality> equalities,
             IReadOnlyList<(IReadOnlyDictionary<string, ScopeEntry> ByAlias, IReadOnlyList<ScopeEntry> Ordered)> scopeChain)
         {
             var classes = new ColumnEqualityClasses(TableColumnKeyComparer.For(catalog));
@@ -254,7 +261,7 @@ public static class PartialCompositeForeignKeyJoinScanner
         private bool IsSuppressedByUniqueIndex(
             CompositeForeignKey fk,
             IReadOnlyList<ForeignKeyColumnPair> coveredLocally,
-            IReadOnlyList<BooleanComparisonExpression> statementWideEqualities,
+            IReadOnlyList<Equality> statementWideEqualities,
             IReadOnlyList<(IReadOnlyDictionary<string, ScopeEntry> ByAlias, IReadOnlyList<ScopeEntry> Ordered)> scopeChain)
         {
             var referencedTable = catalog.Find(fk.ReferencedTableQualifiedName);
@@ -281,7 +288,7 @@ public static class PartialCompositeForeignKeyJoinScanner
         }
 
         private bool PredicateCoversPair(
-            BooleanComparisonExpression predicate,
+            Equality predicate,
             IReadOnlyList<(IReadOnlyDictionary<string, ScopeEntry> ByAlias, IReadOnlyList<ScopeEntry> Ordered)> scopeChain,
             CompositeForeignKey fk, ForeignKeyColumnPair pair)
         {

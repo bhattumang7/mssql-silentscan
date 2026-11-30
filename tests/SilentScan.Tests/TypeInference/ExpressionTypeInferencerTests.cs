@@ -303,6 +303,71 @@ public sealed class ExpressionTypeInferencerTests
         Assert.Equal(4000, result.Length);
     }
 
+    [Theory]
+    [InlineData("CASE WHEN A IS NULL THEN A ELSE B END")]
+    [InlineData("COALESCE(A, B)")]
+    [InlineData("IIF(A IS NULL, A, B)")]
+    [InlineData("CHOOSE(1, A, B)")]
+    public void Resolve_BranchMergeIntoUnicode_CapsAtFourThousandCharacters(string expression)
+    {
+        var typesByName = new Dictionary<string, SqlType?>
+        {
+            ["A"] = new SqlType(SqlTypeCategory.VarChar, Length: 8000),
+            ["B"] = new SqlType(SqlTypeCategory.NVarChar, Length: 10),
+        };
+
+        var result = Resolve(expression, typesByName);
+
+        Assert.Equal(SqlTypeCategory.NVarChar, result!.Category);
+        Assert.Equal(4000, result.Length);
+    }
+
+    [Fact]
+    public void Resolve_BranchMergeOfWideBinaryIntoUnicode_CapsAtFourThousandCharacters()
+    {
+        var typesByName = new Dictionary<string, SqlType?>
+        {
+            ["A"] = new SqlType(SqlTypeCategory.VarBinary, Length: 8000),
+            ["B"] = new SqlType(SqlTypeCategory.NVarChar, Length: 10),
+        };
+
+        Assert.Equal(4000, Resolve("COALESCE(A, B)", typesByName)!.Length);
+    }
+
+    [Fact]
+    public void Resolve_BinaryConcatenation_CapsAtEightThousandBytesRatherThanPromotingToMax()
+    {
+        var typesByName = new Dictionary<string, SqlType?>
+        {
+            ["A"] = new SqlType(SqlTypeCategory.VarBinary, Length: 8000),
+            ["B"] = new SqlType(SqlTypeCategory.Binary, Length: 1),
+        };
+
+        var result = Resolve("A + B", typesByName);
+
+        Assert.False(result!.IsMax);
+        Assert.Equal(SqlTypeCategory.VarBinary, result.Category);
+        Assert.Equal(8000, result.Length);
+    }
+
+    [Theory]
+    [InlineData("A + B", 41)]
+    [InlineData("B + A", 41)]
+    [InlineData("A + A", 80)]
+    public void Resolve_RowVersionConcatenation_CountsFortyBytesPerRowVersionOperand(string expression, int length)
+    {
+        var typesByName = new Dictionary<string, SqlType?>
+        {
+            ["A"] = new SqlType(SqlTypeCategory.Timestamp),
+            ["B"] = new SqlType(SqlTypeCategory.Binary, Length: 1),
+        };
+
+        var result = Resolve(expression, typesByName);
+
+        Assert.Equal(SqlTypeCategory.VarBinary, result!.Category);
+        Assert.Equal(length, result.Length);
+    }
+
     [Fact]
     public void Resolve_StringConcatenation_EitherSideMax_ResultIsMax()
     {

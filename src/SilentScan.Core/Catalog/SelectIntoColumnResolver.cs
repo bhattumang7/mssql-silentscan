@@ -96,7 +96,7 @@ internal static class SelectIntoColumnResolver
         return (byAlias, ordered);
     }
 
-    private static IEnumerable<TableReference> FlattenJoins(TableReference tableReference)
+    internal static IEnumerable<TableReference> FlattenJoins(TableReference tableReference)
     {
         switch (tableReference)
         {

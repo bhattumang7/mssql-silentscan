@@ -29,6 +29,13 @@ public sealed class BareTopNoOrderByScannerTests
     [InlineData("SELECT TOP (1) ISNULL(MAX(Id), 0) + 1 FROM dbo.H;", false)]
     [InlineData("SELECT TOP (5) COUNT(*), 'x' FROM dbo.H;", false)]
     [InlineData("SELECT TOP (5) Name, COUNT(*) FROM dbo.H GROUP BY Name;", true)]
+    [InlineData("SELECT TOP (5) STRING_AGG(Name, ',') FROM dbo.H;", false)]
+    [InlineData("SELECT TOP (5) CHECKSUM_AGG(Id) FROM dbo.H;", false)]
+    [InlineData("SELECT TOP (5) APPROX_COUNT_DISTINCT(Id) FROM dbo.H;", false)]
+    [InlineData("SELECT TOP (5) PRODUCT(Id) FROM dbo.H;", false)]
+    [InlineData("SELECT TOP (5) JSON_ARRAYAGG(Name) FROM dbo.H;", false)]
+    [InlineData("SELECT TOP (5) JSON_OBJECTAGG(Name:Id) FROM dbo.H;", false)]
+    [InlineData("SELECT TOP (5) Name, STRING_AGG(Name, ',') FROM dbo.H GROUP BY Name;", true)]
     public void OrderByOfOnlyRowIndependentKeysOrAnAggregateOnlySelectList(string sql, bool fires)
     {
         Assert.Equal(fires, Scan(sql).Count == 1);

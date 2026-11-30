@@ -18,7 +18,7 @@ public static class FloatOrderDependentAggregateScanner
 
     private static readonly HashSet<string> OrderDependentAggregateFunctionNames = new(StringComparer.OrdinalIgnoreCase)
     {
-        "SUM", "AVG", "VAR", "VARP", "STDEV", "STDEVP",
+        "SUM", "AVG", "PRODUCT", "VAR", "VARP", "STDEV", "STDEVP",
     };
 
     public static IReadOnlyList<FloatOrderDependentAggregateFinding> Scan(SqlParseResult parseResult, DatabaseCatalog catalog)

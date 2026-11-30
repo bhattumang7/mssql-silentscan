@@ -314,10 +314,25 @@ public static class PredicateSurvivalAnalyzer
 
     private static bool? EvaluateString(CmpOp op, string a, string b) => op switch
     {
-        CmpOp.Eq => string.Equals(a, b, StringComparison.Ordinal),
-        CmpOp.Ne => !string.Equals(a, b, StringComparison.Ordinal),
+        CmpOp.Eq => LiteralsAreEqual(a, b),
+        CmpOp.Ne => !LiteralsAreEqual(a, b),
         _ => null,
     };
+
+    private static bool? LiteralsAreEqual(string a, string b)
+    {
+        var left = a.TrimEnd(' ');
+        var right = b.TrimEnd(' ');
+        if (string.Equals(left, right, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        return left.All(char.IsAsciiLetterOrDigit) && right.All(char.IsAsciiLetterOrDigit)
+            && !string.Equals(left, right, StringComparison.OrdinalIgnoreCase)
+            ? false
+            : null;
+    }
 
     private static ColumnKey? TryGetColumnKey(ScalarExpression expr)
     {

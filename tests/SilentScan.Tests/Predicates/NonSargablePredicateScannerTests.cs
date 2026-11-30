@@ -792,6 +792,24 @@ public sealed class NonSargablePredicateScannerTests
         Assert.Empty(findings);
     }
 
+    [Theory]
+    [InlineData("PRODUCT(Qty) > 5")]
+    [InlineData("JSON_ARRAYAGG(Qty) IS NOT NULL")]
+    [InlineData("JSON_OBJECTAGG('q':Qty) IS NOT NULL")]
+    [InlineData("APPROX_PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY Qty) > 5")]
+    public void FunctionWrappedColumn_NewerAggregateInHaving_DoesNotFire(string predicate)
+    {
+        var findings = ScanSql($"""
+            CREATE TABLE dbo.OrderLines (OrderId INT NOT NULL, Qty INT NOT NULL);
+            GO
+            CREATE INDEX IX_OrderLines_Qty ON dbo.OrderLines(Qty);
+            GO
+            SELECT OrderId FROM dbo.OrderLines GROUP BY OrderId HAVING {predicate};
+            """);
+
+        Assert.Empty(findings);
+    }
+
     [Fact]
     public void FunctionWrappedColumn_ScalarFunctionInHaving_StillFires()
     {

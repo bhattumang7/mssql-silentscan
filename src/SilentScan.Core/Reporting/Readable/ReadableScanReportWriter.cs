@@ -544,7 +544,7 @@ public static class ReadableScanReportWriter
 
         yield return new ReadableBlock.Heading(level, $"Columns with ANSI_PADDING OFF in their own catalog state ({report.Find<AnsiPaddingOffColumnFinding>(nameof(AnsiPaddingOffColumnScanner)).Count})");
         yield return new ReadableBlock.Paragraph(
-            "A VARCHAR/NVARCHAR/VARBINARY column's own ANSI_PADDING state was fixed OFF at creation (or its last ALTER COLUMN) and stays that way regardless of any later session's own ANSI_PADDING setting - every write into it silently strips trailing blanks/zero bytes, oracle-confirmed even under a writing session with ANSI_PADDING ON.");
+            "A VARCHAR, VARBINARY or nullable CHAR/BINARY column's own ANSI_PADDING state was fixed OFF at creation (or its last ALTER COLUMN) and stays that way regardless of any later session's own ANSI_PADDING setting - every write into it silently strips trailing blanks/zero bytes, oracle-confirmed even under a writing session with ANSI_PADDING ON.");
 
         yield return new ReadableBlock.Paragraph(RuleDocSite.Url(SarifRuleCatalog.ColumnAnsiPaddingOffRuleId));
         yield return new ReadableBlock.Table(
@@ -1041,7 +1041,7 @@ public static class ReadableScanReportWriter
 
         yield return new ReadableBlock.Heading(level, $"Float/real columns in order-dependent aggregates ({report.Find<FloatOrderDependentAggregateFinding>(nameof(FloatOrderDependentAggregateScanner)).Count})");
         yield return new ReadableBlock.Paragraph(
-            "SUM/AVG/VAR/VARP/STDEV/STDEVP is applied to a float/real (IEEE-754 approximate) column, or to an arithmetic/CAST/CONVERT expression (including one involving a float literal constant) whose result type is float/real - these aggregates accumulate their running result in an order that depends on plan shape (serial vs parallel, degree of parallelism), so the identical aggregate over identical data can return a different bit pattern across runs, silently. MIN/MAX/COUNT are unaffected and not flagged.");
+            "SUM/AVG/PRODUCT/VAR/VARP/STDEV/STDEVP is applied to a float/real (IEEE-754 approximate) column, or to an arithmetic/CAST/CONVERT expression (including one involving a float literal constant) whose result type is float/real - these aggregates accumulate their running result in an order that depends on plan shape (serial vs parallel, degree of parallelism), so the identical aggregate over identical data can return a different bit pattern across runs, silently. MIN/MAX/COUNT are unaffected and not flagged.");
 
         yield return new ReadableBlock.Paragraph(RuleDocSite.Url(SarifRuleCatalog.FloatOrderDependentAggregateRuleId));
         yield return new ReadableBlock.Table(
