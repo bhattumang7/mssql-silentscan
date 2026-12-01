@@ -33,6 +33,12 @@ internal static class TableVariableModification
             parallelism - a large read, join, or aggregation feeding the rows being written -
             because that entire statement is pinned to one thread for the write's sake, not just the
             insert/update/delete operator itself.
+
+            A statement that already carries OPTION (MAXDOP 1) is serial because of that hint - a
+            real executed plan reports NonParallelPlanReason = "MaxDOPSetToOne" for it - so
+            replacing the table variable would not change its plan, and the finding is not
+            reported for it. OPTION (MAXDOP 0) or any other degree does not change the reason, and
+            the finding stays.
             """,
         HowToFixIt: """
             If the statement's read side is large enough that parallelism would meaningfully help

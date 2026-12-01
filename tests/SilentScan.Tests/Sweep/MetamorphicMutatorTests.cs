@@ -1,5 +1,7 @@
+using Microsoft.Data.SqlClient;
 using SilentScan.Core.Parsing;
 using SilentScan.Live.Sweep;
+using SilentScan.Verify;
 
 namespace SilentScan.Tests.Sweep;
 
@@ -213,6 +215,27 @@ public sealed class MetamorphicMutatorTests
 
         Assert.Contains("VARCHAR(MAX)", mutation.MutatedSql, StringComparison.Ordinal);
         Assert.Contains("[Products]", mutation.MutatedSql, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [Trait("Category", "Oracle")]
+    [InlineData("COLLATE Latin1_General_100_CI_AS", "Latin1_General_100_CI_AS")]
+    [InlineData("COLLATE /* name */\n Danish_Norwegian_CS_AS", "Danish_Norwegian_CS_AS")]
+    [InlineData("COLLATE -- name\n DATABASE_DEFAULT", "DATABASE_DEFAULT")]
+    public async Task Mutate_BracketQuoting_LeavesCollationNamesUnquotedBecauseTheServerRejectsThemInBrackets(string clause, string collation)
+    {
+        var sql = $"SELECT Name FROM (VALUES ('a')) AS T (Name) ORDER BY Name {clause};";
+        var mutation = Assert.Single(MetamorphicMutator.Mutate(sql), m => m.Name == "identifier-bracket-quoting");
+        var quoted = $"SELECT [Name] FROM (VALUES ('a')) AS [T] ([Name]) ORDER BY [Name] {clause};";
+
+        await using var connection = new SqlConnection(SqlServerOptions.LocalDocker.BuildConnectionString("tempdb"));
+        await connection.OpenAsync();
+        await using var accepted = new SqlCommand(quoted, connection);
+        await using var rejected = new SqlCommand(quoted.Replace(collation, $"[{collation}]", StringComparison.Ordinal), connection);
+
+        Assert.Equal("a", await accepted.ExecuteScalarAsync());
+        Assert.Equal(102, (await Assert.ThrowsAsync<SqlException>(rejected.ExecuteScalarAsync)).Number);
+        Assert.Equal(quoted, mutation.MutatedSql);
     }
 
     [Fact]

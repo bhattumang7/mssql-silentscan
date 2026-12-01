@@ -33,6 +33,7 @@ public static class NonSargablePredicateScanner
             walker.PushCteRelations(walker.BuildTriggerPseudoTableRelations(target, parseResult.Fragment));
         }
 
+        rule.Prepare(parseResult.Fragment);
         parseResult.Fragment.Accept(walker);
         return (rule.Findings, rule.TemporalBoundaryFindings);
     }
@@ -103,6 +104,29 @@ public static class NonSargablePredicateScanner
 
         private HashSet<RegexpLikePredicate> _filteringRegexps = [];
 
+        private IReadOnlyList<BooleanExpression> _conjuncts = [];
+
+        private HashSet<string> _scanForcedTables = new(StringComparer.OrdinalIgnoreCase);
+
+        private HashSet<TSqlFragment> _optionForcedFragments = [];
+
+        private bool _scanForcedByOption;
+
+        public void Prepare(TSqlFragment root)
+        {
+            var collector = new OptionForcedFragmentCollector();
+            root.Accept(collector);
+            _optionForcedFragments = collector.Forced;
+        }
+
+        private void EnterScanScope(TSqlFragment node)
+        {
+            var hints = new TableHintCollector();
+            node.Accept(hints);
+            _scanForcedTables = hints.Tables;
+            _scanForcedByOption = _optionForcedFragments.Contains(node);
+        }
+
         private enum OtherSideKind
         {
             ColumnFree,
@@ -113,6 +137,7 @@ public static class NonSargablePredicateScanner
 
         public void OnEnterQuerySpecificationScope(QuerySpecification node, ScopeChain scopeChain, ModuleWalker walker)
         {
+            EnterScanScope(node);
             var where = node.WhereClause?.SearchCondition;
             var innerOnConditions = (node.FromClause?.TableReferences ?? [])
                 .SelectMany(PredicateTreeWalker.FlattenJoinNodes)
@@ -133,14 +158,22 @@ public static class NonSargablePredicateScanner
             });
         }
 
-        public void OnEnterUpdateStatementScope(UpdateStatement node, ScopeChain scopeChain, ModuleWalker walker) =>
+        public void OnEnterUpdateStatementScope(UpdateStatement node, ScopeChain scopeChain, ModuleWalker walker)
+        {
+            EnterScanScope(node);
             ModuleWalker.InspectAllPredicateLocations(node, scopeChain, (condition, chain) => InspectCondition(condition, chain, walker));
+        }
 
-        public void OnEnterDeleteStatementScope(DeleteStatement node, ScopeChain scopeChain, ModuleWalker walker) =>
+        public void OnEnterDeleteStatementScope(DeleteStatement node, ScopeChain scopeChain, ModuleWalker walker)
+        {
+            EnterScanScope(node);
             ModuleWalker.InspectAllPredicateLocations(node, scopeChain, (condition, chain) => InspectCondition(condition, chain, walker));
+        }
 
         public void OnEnterMergeStatementScope(MergeStatement node, ScopeChain scopeChain, ModuleWalker walker)
         {
+            EnterScanScope(node);
+            _conjuncts = [];
             _seekable = [];
             _equalityBound = [];
             _filteringRegexps = [];
@@ -300,7 +333,9 @@ public static class NonSargablePredicateScanner
         private void InspectCondition(BooleanExpression condition, ScopeChain scopeChain, ModuleWalker walker)
         {
             var dead = PredicateSurvivalAnalyzer.FindDeadComparisons(condition, columnRef => walker.ResolveColumnFacts(columnRef, scopeChain));
-            (_seekable, _equalityBound) = CollectBareSeekableColumns(_companions.Contains(condition) ? _companions : [condition], scopeChain);
+            var siblings = _companions.Contains(condition) ? _companions : [condition];
+            _conjuncts = [.. siblings.SelectMany(PredicateTreeWalker.FlattenAnd)];
+            (_seekable, _equalityBound) = CollectBareSeekableColumns(siblings, scopeChain);
             _filteringRegexps = [.. FilteringRegexps(condition)];
 
             var collector = new PredicateLeafCollector();
@@ -347,7 +382,7 @@ public static class NonSargablePredicateScanner
         {
             RegexpLikePredicate regexp => [regexp],
             BooleanParenthesisExpression parenthesis => FilteringRegexps(parenthesis.Expression),
-            BooleanBinaryExpression binary => FilteringRegexps(binary.FirstExpression).Concat(FilteringRegexps(binary.SecondExpression)),
+            BooleanBinaryExpression { BinaryExpressionType: BooleanBinaryExpressionType.And } binary => FilteringRegexps(binary.FirstExpression).Concat(FilteringRegexps(binary.SecondExpression)),
             _ => [],
         };
 
@@ -456,23 +491,85 @@ public static class NonSargablePredicateScanner
 
         private string? FlagTheSeekRangeIgnores(RegexpLikePredicate node, string pattern, ColumnReferenceExpression columnRef, ScopeChain scopeChain, ModuleWalker walker)
         {
-            if (!_filteringRegexps.Contains(node)
-                || node.Flags is not StringLiteral { Value: { } flags }
-                || ResolveIndexInfo(columnRef, scopeChain, walker).Indexed != true)
+            var (tableQualifiedName, indexed, _) = ResolveIndexInfo(columnRef, scopeChain, walker);
+            if (!_filteringRegexps.Contains(node) || indexed != true || SeekPreventedByHint(tableQualifiedName) || ValuesConstrainedElsewhere(node, columnRef, scopeChain))
             {
                 return null;
             }
 
+            var flags = node.Flags switch
+            {
+                null => string.Empty,
+                StringLiteral { Value: { } literalFlags } => literalFlags,
+                _ => null,
+            };
+            if (flags is null)
+            {
+                return null;
+            }
+
+            var column = walker.ResolveCatalogColumn(columnRef, scopeChain);
             if (flags.Contains('m', StringComparison.Ordinal))
             {
                 return "m";
             }
 
-            return RegexpSeekability.LastCaseFlag(flags) == 'i'
+            if (RegexpSeekability.LastCaseFlag(flags) == 'i'
                 && RegexpSeekability.RangeHoldsALetter(pattern)
-                && walker.ResolveCatalogColumn(columnRef, scopeChain) is { Column.Type.Collation.IsBinary: true }
-                    ? "i"
-                    : null;
+                && column is { Column.Type.Collation.IsBinary: true })
+            {
+                return "i";
+            }
+
+            return column is { Column.Type: { } type }
+                && RegexpSeekability.MaximumValueLength(type, flags) is { } maximumLength
+                ? RegexSeekRangeGaps.Find(pattern, maximumLength, RegexpSeekability.PadsToItsLength(type), RegexpSeekability.RangeEndOf(type))
+                : null;
+        }
+
+        private bool SeekPreventedByHint(string? tableQualifiedName) =>
+            _scanForcedByOption
+            || (tableQualifiedName is { } table && _scanForcedTables.Contains(table[(table.LastIndexOf('.') + 1)..]));
+
+        private bool ValuesConstrainedElsewhere(RegexpLikePredicate node, ColumnReferenceExpression columnRef, ScopeChain scopeChain)
+        {
+            if (BaseColumnResolver.ResolveBaseColumn(columnRef, sourcePath, scopeChain, catalog) is not { } baseColumn)
+            {
+                return false;
+            }
+
+            foreach (var conjunct in _conjuncts)
+            {
+                if (UnwrapBooleanParentheses(conjunct) == node)
+                {
+                    continue;
+                }
+
+                var references = new ColumnAliasHelpers.RawColumnReferenceCollector();
+                conjunct.Accept(references);
+                if (references.References.Any(reference =>
+                    BaseColumnResolver.ResolveBaseColumn(reference, sourcePath, scopeChain, catalog) is { } other
+                    && catalog.IdentifierComparer.Equals(other.TableQualifiedName, baseColumn.TableQualifiedName)
+                    && catalog.IdentifierComparer.Equals(other.ColumnName, baseColumn.ColumnName)))
+                {
+                    return true;
+                }
+            }
+
+            return catalog.CheckConstraints.Any(check =>
+                !check.IsDisabled
+                && catalog.IdentifierComparer.Equals(check.TableQualifiedName, baseColumn.TableQualifiedName)
+                && check.DefinitionText.Contains(baseColumn.ColumnName, StringComparison.OrdinalIgnoreCase));
+        }
+
+        private static BooleanExpression UnwrapBooleanParentheses(BooleanExpression expression)
+        {
+            while (expression is BooleanParenthesisExpression parenthesized)
+            {
+                expression = parenthesized.Expression;
+            }
+
+            return expression;
         }
 
         private static ScalarExpression UnwrapParentheses(ScalarExpression expression)
@@ -887,6 +984,70 @@ public static class NonSargablePredicateScanner
             };
 
             return result;
+        }
+
+        private static bool PreventsSeek(TableHint hint) => hint.HintKind is TableHintKind.ForceScan or TableHintKind.Index;
+
+        private sealed class TableHintCollector : TSqlFragmentVisitor
+        {
+            public HashSet<string> Tables { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+            public override void ExplicitVisit(NamedTableReference node)
+            {
+                if (node.TableHints.Any(PreventsSeek) && node.SchemaObject.BaseIdentifier?.Value is { } name)
+                {
+                    Tables.Add(name);
+                }
+
+                base.ExplicitVisit(node);
+            }
+        }
+
+        private sealed class OptionForcedFragmentCollector : TSqlFragmentVisitor
+        {
+            public HashSet<TSqlFragment> Forced { get; } = [];
+
+            public override void ExplicitVisit(SelectStatement node)
+            {
+                Collect(node, node.OptimizerHints);
+                base.ExplicitVisit(node);
+            }
+
+            public override void ExplicitVisit(UpdateStatement node)
+            {
+                Collect(node, node.OptimizerHints);
+                base.ExplicitVisit(node);
+            }
+
+            public override void ExplicitVisit(DeleteStatement node)
+            {
+                Collect(node, node.OptimizerHints);
+                base.ExplicitVisit(node);
+            }
+
+            public override void ExplicitVisit(MergeStatement node)
+            {
+                Collect(node, node.OptimizerHints);
+                base.ExplicitVisit(node);
+            }
+
+            private void Collect(TSqlFragment statement, IList<OptimizerHint> hints)
+            {
+                if (hints.OfType<TableHintsOptimizerHint>().Any(hint => hint.TableHints.Any(PreventsSeek)))
+                {
+                    Forced.Add(statement);
+                    statement.Accept(new SpecificationCollector(Forced));
+                }
+            }
+        }
+
+        private sealed class SpecificationCollector(HashSet<TSqlFragment> specifications) : TSqlFragmentVisitor
+        {
+            public override void ExplicitVisit(QuerySpecification node)
+            {
+                specifications.Add(node);
+                base.ExplicitVisit(node);
+            }
         }
 
         private sealed class PredicateLeafCollector : TSqlFragmentVisitor

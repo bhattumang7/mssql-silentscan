@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using SilentScan.Core.Predicates;
 using SilentScan.Core.Rules;
 
@@ -15,19 +14,22 @@ public sealed class OutputReturnedToClientVerifier : RuleVerifier<ForcedSerialFi
             return Perturbation.NotApplicable("The finding does not carry the OUTPUT clause text.");
         }
 
-        var withoutInto = VerifierRegex.Create(Regex.Escape(clause) + @"(?!\s+INTO\b)", RegexOptions.IgnoreCase);
+        var withoutClause = ForcedSerialStatementClaims.WithoutOutputClause(clause);
         return new Perturbation(
             [],
-            Difference.PlanChanged,
+            Difference.ParallelismChanged,
             static (_, _, _) => Task.FromResult(0),
             (connection, transaction, cancellationToken) => ModuleRecompiler.RecompileAsync(
                 connection,
                 transaction,
                 finding.SourcePath,
                 string.Empty,
-                definition => withoutInto.Replace(definition, string.Empty, 1),
+                definition => withoutClause(definition),
                 cancellationToken),
             static _ => false,
-            options: new PerturbationOptions(PlanCompiledInModule: true));
+            options: new PerturbationOptions(
+                PlanCompiledInModule: true,
+                JudgedStatement: ForcedSerialStatementClaims.CarriesOutputClause(clause),
+                StatementRewrite: withoutClause));
     }
 }

@@ -47,6 +47,8 @@ public enum Difference
 
     PlanTextChanged,
 
+    ParallelismChanged,
+
     ResultUnchanged,
 }
 
@@ -63,7 +65,7 @@ public delegate Task<int> PerturbationStep(SqlConnection connection, SqlTransact
 [VerifierSupport]
 public sealed record PerturbationOptions(
     string? AfterStatementQuery = null, bool TouchesReadAfterCondition = false, bool PlanCompiledInModule = false,
-    Func<string, string?>? AppliedStatement = null);
+    Func<string, string?>? AppliedStatement = null, Func<string, bool>? JudgedStatement = null, Func<string, string>? StatementRewrite = null);
 
 public sealed class Perturbation
 {
@@ -81,6 +83,8 @@ public sealed class Perturbation
         TouchesReadAfterCondition = options?.TouchesReadAfterCondition ?? false;
         BaselineStatement = baselineStatement;
         AppliedStatement = options?.AppliedStatement;
+        JudgedStatement = options?.JudgedStatement;
+        StatementRewrite = options?.StatementRewrite;
         Touches = touches;
         Expected = expected;
         RemoveCondition = removeCondition;
@@ -110,6 +114,10 @@ public sealed class Perturbation
     public Func<string, string?>? BaselineStatement { get; }
 
     public Func<string, string?>? AppliedStatement { get; }
+
+    public Func<string, bool>? JudgedStatement { get; }
+
+    public Func<string, string>? StatementRewrite { get; }
 
     public string? AfterStatementQuery { get; }
 
@@ -258,20 +266,34 @@ public abstract class RuleVerifier<TFinding> : IRuleVerifier
         }
 
         var perturbed = await ObserveOnceAsync(connection, transaction, applied, observe, cancellationToken);
-        return Classify(perturbation.Expected, baseline, perturbed);
+        return Classify(perturbation, baseline, perturbed);
     }
+
+    private static bool IsPlanComparison(Difference expected) =>
+        expected is Difference.PlanChanged or Difference.EstimatesChanged or Difference.PlanTextChanged or Difference.ParallelismChanged;
+
+    private static EngineVerification ClassifyParallelism(Perturbation perturbation, Observation baseline, Observation perturbed) =>
+        baseline.Statements is null || perturbed.Statements is null
+            ? NotDecided("The engine returned no plan for the statement.")
+            : StatementParallelism.Judge(baseline.Statements, perturbed.Statements, perturbation.JudgedStatement, perturbation.StatementRewrite);
 
     private static string? AppliedStatementOf(Perturbation perturbation, string statement) =>
         perturbation.AppliedStatement is { } derive ? derive(statement) : statement;
 
-    private static EngineVerification Classify(Difference expected, Observation baseline, Observation perturbed)
+    private static EngineVerification Classify(Perturbation perturbation, Observation baseline, Observation perturbed)
     {
+        var expected = perturbation.Expected;
         if (expected == Difference.FailureSuppressed)
         {
             return ClassifyFailure(baseline, perturbed);
         }
 
-        if (expected is Difference.PlanChanged or Difference.EstimatesChanged or Difference.PlanTextChanged)
+        if (expected == Difference.ParallelismChanged)
+        {
+            return ClassifyParallelism(perturbation, baseline, perturbed);
+        }
+
+        if (IsPlanComparison(expected))
         {
             return ClassifyPlan(baseline, perturbed);
         }
@@ -343,7 +365,12 @@ public abstract class RuleVerifier<TFinding> : IRuleVerifier
     private static async Task<Observation> ObserveOnceAsync(
         SqlConnection connection, SqlTransaction transaction, string statement, Observe observe, CancellationToken cancellationToken)
     {
-        if (observe.Expected is Difference.PlanChanged or Difference.EstimatesChanged or Difference.PlanTextChanged)
+        if (observe.Expected == Difference.ParallelismChanged)
+        {
+            return await ObserveParallelismAsync(connection, transaction, statement, observe, cancellationToken);
+        }
+
+        if (IsPlanComparison(observe.Expected))
         {
             var plan = observe.PlanInModule
                 ? await ModulePlanOfAsync(connection, transaction, statement, cancellationToken)
@@ -383,6 +410,28 @@ public abstract class RuleVerifier<TFinding> : IRuleVerifier
         {
             await transaction.RollbackAsync(StatementSavepoint, CancellationToken.None);
         }
+    }
+
+    private static async Task<Observation> ObserveParallelismAsync(
+        SqlConnection connection, SqlTransaction transaction, string statement, Observe observe, CancellationToken cancellationToken)
+    {
+        IReadOnlyList<string> documents;
+        if (observe.PlanInModule)
+        {
+            documents = await ModulePlansOfAsync(connection, transaction, statement, cancellationToken);
+        }
+        else
+        {
+            documents = await PlanOfAsync(connection, transaction, PlanText(statement), cancellationToken) is { } plan ? [plan] : [];
+        }
+
+        if (documents.Count == 0)
+        {
+            return new Observation([], 0);
+        }
+
+        var statements = StatementParallelism.Read(documents);
+        return new Observation([], 0, null, StatementParallelism.Signature(statements), statements);
     }
 
     private static async Task ReadRowsAsync(SqlDataReader reader, string prefix, List<string> rows, CancellationToken cancellationToken)
@@ -448,6 +497,12 @@ public abstract class RuleVerifier<TFinding> : IRuleVerifier
     }
 
     private static async Task<string?> ModulePlanOfAsync(
+        SqlConnection connection, SqlTransaction transaction, string statement, CancellationToken cancellationToken) =>
+        LastOf(await ModulePlansOfAsync(connection, transaction, statement, cancellationToken));
+
+    private static string? LastOf(IReadOnlyList<string> plans) => plans.Count > 0 ? plans[^1] : null;
+
+    private static async Task<IReadOnlyList<string>> ModulePlansOfAsync(
         SqlConnection connection, SqlTransaction transaction, string statement, CancellationToken cancellationToken)
     {
         const string ProbeName = "#silentscan_plan_probe";
@@ -459,7 +514,7 @@ public abstract class RuleVerifier<TFinding> : IRuleVerifier
                 await create.ExecuteNonQueryAsync(cancellationToken);
             }
 
-            string? planXml = null;
+            IReadOnlyList<string> planXml = [];
             await using (var on = new SqlCommand("SET STATISTICS XML ON;", connection, transaction))
             {
                 await on.ExecuteNonQueryAsync(cancellationToken);
@@ -468,7 +523,7 @@ public abstract class RuleVerifier<TFinding> : IRuleVerifier
             try
             {
                 await using var run = new SqlCommand($"EXEC {ProbeName};", connection, transaction) { CommandTimeout = 120 };
-                planXml = await ReadShowPlanAsync(run, cancellationToken);
+                planXml = await ReadShowPlansAsync(run, cancellationToken);
             }
             finally
             {
@@ -507,9 +562,12 @@ public abstract class RuleVerifier<TFinding> : IRuleVerifier
         return planXml;
     }
 
-    private static async Task<string?> ReadShowPlanAsync(SqlCommand command, CancellationToken cancellationToken)
+    private static async Task<string?> ReadShowPlanAsync(SqlCommand command, CancellationToken cancellationToken) =>
+        LastOf(await ReadShowPlansAsync(command, cancellationToken));
+
+    private static async Task<IReadOnlyList<string>> ReadShowPlansAsync(SqlCommand command, CancellationToken cancellationToken)
     {
-        string? planXml = null;
+        var plans = new List<string>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         do
         {
@@ -518,13 +576,13 @@ public abstract class RuleVerifier<TFinding> : IRuleVerifier
                 if (reader.FieldCount == 1 && reader.GetFieldType(0) == typeof(string) && reader.GetString(0) is { } value
                     && value.Contains("ShowPlanXML", StringComparison.Ordinal))
                 {
-                    planXml = value;
+                    plans.Add(value);
                 }
             }
         }
         while (await reader.NextResultAsync(cancellationToken));
 
-        return planXml;
+        return plans;
     }
 
     private static string? Unbracket(string? name) => name?.Trim('[', ']');
@@ -556,7 +614,8 @@ public abstract class RuleVerifier<TFinding> : IRuleVerifier
 
     private static EngineVerification NotDecided(string detail) => new(EngineVerdict.NotDecided, detail);
 
-    private sealed record Observation(List<string> Rows, int RecordsAffected, int? FailureNumber = null, string? Plan = null)
+    private sealed record Observation(
+        List<string> Rows, int RecordsAffected, int? FailureNumber = null, string? Plan = null, IReadOnlyList<StatementPlan>? Statements = null)
     {
         public int NullCells => Rows.Sum(row => row.Split('|').Count(cell => string.Equals(cell, NullCell, StringComparison.Ordinal)));
 

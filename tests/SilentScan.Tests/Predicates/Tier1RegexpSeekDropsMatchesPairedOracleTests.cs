@@ -11,6 +11,14 @@ public sealed class Tier1RegexpSeekDropsMatchesPairedOracleTests : RuleOracle
 
     private const string BinaryIgnoreCase = "ignore-case-flag-on-binary-collation";
 
+    private const string AlternationAfterQuantifier = "alternation-after-quantifier";
+
+    private const string AlternationAfterClass = "alternation-after-class";
+
+    private const string OptionalClass = "optional-class";
+
+    private const string CountedSingleClass = "counted-single-class";
+
     private const string Rows = """
         INSERT INTO dbo.T (Name) VALUES ('john1'), ('JOHN2'), ('John3'), (CONCAT('x', CHAR(10), 'john4')), ('1201'), ('1202');
         GO
@@ -34,8 +42,17 @@ public sealed class Tier1RegexpSeekDropsMatchesPairedOracleTests : RuleOracle
 
         """ + Rows;
 
+    private static readonly string CoveringBinary = Tier1RegexpSeekDropsMatchesEngineAgreementTests.CoveringSetup("Latin1_General_100_BIN2", "VARCHAR", 40, 2000);
+
+    private static readonly string CoveringInsensitive = Tier1RegexpSeekDropsMatchesEngineAgreementTests.CoveringSetup("Latin1_General_100_CI_AS", "VARCHAR", 40, 2000);
+
+    private static readonly string CoveringSensitive = Tier1RegexpSeekDropsMatchesEngineAgreementTests.CoveringSetup("Latin1_General_100_CS_AS", "VARCHAR", 40, 2000);
+
     private static string Counting(string pattern, string flags) =>
         $"SELECT COUNT(*) AS Matches FROM dbo.T WHERE REGEXP_LIKE(Name, '{pattern}', '{flags}');";
+
+    private static string CountingWithoutFlags(string pattern) =>
+        $"SELECT COUNT(*) AS Matches FROM dbo.T WHERE REGEXP_LIKE(Name, '{pattern}');";
 
     protected override IReadOnlyList<string> ScannerOnlyForms => [StatementForms.Procedure, StatementForms.View];
 
@@ -49,6 +66,20 @@ public sealed class Tier1RegexpSeekDropsMatchesPairedOracleTests : RuleOracle
     [
         new(Multiline, Insensitive, Counting("^john", "m")),
         new(BinaryIgnoreCase, Binary, Counting("^john", "i")),
+        new(AlternationAfterQuantifier, CoveringInsensitive, CountingWithoutFlags("^ab+|cd")),
+        new("alternation-after-star-quantifier", CoveringInsensitive, CountingWithoutFlags("^ab*|cd"), AlternationAfterQuantifier),
+        new("alternation-after-quantifier-with-case-flag", CoveringInsensitive, Counting("^ab+|cd", "c"), AlternationAfterQuantifier),
+        new("alternation-after-quantifier-with-dot-all-flag", CoveringInsensitive, Counting("^ab+|cd", "s"), AlternationAfterQuantifier),
+        new(AlternationAfterClass, CoveringInsensitive, CountingWithoutFlags("^[ab]+c|cd")),
+        new(OptionalClass, CoveringInsensitive, CountingWithoutFlags("^[ab]?c")),
+        new("optional-class-after-literal", CoveringInsensitive, CountingWithoutFlags("^a[ab]*"), OptionalClass),
+        new(CountedSingleClass, CoveringInsensitive, CountingWithoutFlags("^a[b]{2}")),
+        new("alternation-after-quantifier-on-binary-collation", CoveringBinary, CountingWithoutFlags("^ab+|cd"), AlternationAfterQuantifier),
+        new("optional-class-on-binary-collation", CoveringBinary, CountingWithoutFlags("^[ab]?c"), OptionalClass),
+        new("counted-single-class-on-binary-collation", CoveringBinary, CountingWithoutFlags("^a[b]{2}"), CountedSingleClass),
+        new("alternation-after-quantifier-on-sensitive-collation", CoveringSensitive, CountingWithoutFlags("^ab+|cd"), AlternationAfterQuantifier),
+        new("optional-class-on-sensitive-collation", CoveringSensitive, CountingWithoutFlags("^[ab]?c"), OptionalClass),
+        new("counted-single-class-on-sensitive-collation", CoveringSensitive, CountingWithoutFlags("^a[b]{2}"), CountedSingleClass),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
@@ -57,5 +88,13 @@ public sealed class Tier1RegexpSeekDropsMatchesPairedOracleTests : RuleOracle
         new(new("case-sensitive-flag-on-binary-collation", Binary, Counting("^john", "c")), BinaryIgnoreCase),
         new(new("pattern-without-letters", Binary, Counting("^120", "i")), BinaryIgnoreCase),
         new(new("flags-without-multiline", Insensitive, Counting("^john", "s")), Multiline),
+        new(new("literal-prefix-only", CoveringInsensitive, CountingWithoutFlags("^ab"), "range-covers-every-match"), AlternationAfterQuantifier),
+        new(new("alternative-inside-range", CoveringInsensitive, CountingWithoutFlags("^ab+|^abc")), AlternationAfterQuantifier),
+        new(new("mandatory-class", CoveringInsensitive, CountingWithoutFlags("^[ab]+c"), "range-covers-every-match"), OptionalClass),
+        new(new("optional-class-tail-inside-range", CoveringInsensitive, CountingWithoutFlags("^a[bc]?c")), OptionalClass),
+        new(new("single-class-repeating-last-literal", CoveringInsensitive, CountingWithoutFlags("^ab[b]{2}")), CountedSingleClass),
+        new(new("single-class-optional", CoveringInsensitive, CountingWithoutFlags("^a[b]?"), "range-covers-every-match"), CountedSingleClass),
+        new(new("single-class-counted-once", CoveringInsensitive, CountingWithoutFlags("^ab[c]{1}"), "range-covers-every-match"), CountedSingleClass),
+        new(new("counted-single-class-anchored-at-end", CoveringSensitive, CountingWithoutFlags("^a[b]{2}$")), "counted-single-class-on-sensitive-collation"),
     ];
 }

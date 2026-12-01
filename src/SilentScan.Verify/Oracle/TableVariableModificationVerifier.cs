@@ -16,11 +16,11 @@ public sealed class TableVariableModificationVerifier : RuleVerifier<ForcedSeria
         }
 
         var declaration = VerifierRegex.Create(@"\bDECLARE\s+" + Regex.Escape(variable) + @"\s+TABLE\s*\(", RegexOptions.IgnoreCase);
-        var reference = VerifierRegex.Create(Regex.Escape(variable) + @"\b", RegexOptions.IgnoreCase);
+        var reference = VerifierRegex.Create(@"(?<![\w@$#])" + Regex.Escape(variable) + @"(?![\w@$#])", RegexOptions.IgnoreCase);
         var replacement = "#" + variable[1..];
         return new Perturbation(
             [],
-            Difference.PlanChanged,
+            Difference.ParallelismChanged,
             static (_, _, _) => Task.FromResult(0),
             (connection, transaction, cancellationToken) => ModuleRecompiler.RecompileAsync(
                 connection,
@@ -30,6 +30,9 @@ public sealed class TableVariableModificationVerifier : RuleVerifier<ForcedSeria
                 definition => reference.Replace(declaration.Replace(definition, "CREATE TABLE " + replacement + " (", 1), replacement),
                 cancellationToken),
             static _ => false,
-            options: new PerturbationOptions(PlanCompiledInModule: true));
+            options: new PerturbationOptions(
+                PlanCompiledInModule: true,
+                JudgedStatement: ForcedSerialStatementClaims.TouchesTableVariableOrItsTemporaryTable(variable),
+                StatementRewrite: text => reference.Replace(text, replacement)));
     }
 }

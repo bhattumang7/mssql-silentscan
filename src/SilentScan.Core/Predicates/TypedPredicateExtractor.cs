@@ -609,7 +609,7 @@ public static class TypedPredicateExtractor
                     CheckShift(node.Parameters[0], node.Parameters[1], node, walker);
                     break;
                 case "CHAR" or "NCHAR" when node.Parameters.Count == 1:
-                    CheckCharacterCode(node, walker);
+                    CheckCharacterCode(node);
                     break;
                 case "JSON_VALUE" when node.Parameters.Count > 1:
                     CheckJsonValue(node, walker);
@@ -792,7 +792,7 @@ public static class TypedPredicateExtractor
             AddFunctionArgumentFinding(name, WriteLossKind.ShiftClearsAllBits, shiftedType, shiftedType, node);
         }
 
-        private void CheckCharacterCode(FunctionCall node, ModuleWalker walker)
+        private void CheckCharacterCode(FunctionCall node)
         {
             var unicode = string.Equals(node.FunctionName.Value, "NCHAR", StringComparison.OrdinalIgnoreCase);
             if (Rules.DateAddArithmetic.IntegerLiteralValue(node.Parameters[0]) is not { } code

@@ -10,6 +10,12 @@ internal static class StatementHints
     public static bool UsesHint(IList<OptimizerHint> hints, string hintName) =>
         UseHints(hints).Any(hint => string.Equals(hint, hintName, StringComparison.OrdinalIgnoreCase));
 
+    public static bool LimitsDegreeOfParallelismToOne(IList<OptimizerHint> hints) =>
+        hints.OfType<LiteralOptimizerHint>().Any(hint =>
+            hint.HintKind == OptimizerHintKind.MaxDop
+            && int.TryParse(hint.Value?.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var degree)
+            && degree == 1);
+
     public static bool DisablesParameterSniffing(IList<OptimizerHint> hints) =>
         UsesHint(hints, "DISABLE_PARAMETER_SNIFFING")
         || hints.OfType<OptimizeForOptimizerHint>().Any(hint => hint.IsForUnknown);

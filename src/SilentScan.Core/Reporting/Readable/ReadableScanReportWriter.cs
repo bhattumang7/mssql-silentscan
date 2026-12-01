@@ -448,7 +448,7 @@ public static class ReadableScanReportWriter
         SargabilityFindingKind.CharindexOrLeftOnColumn =>
             "See the finding's own Detail for whether this specific comparison is a prefix match with a real sargable rewrite (col LIKE 'x%'), or a genuine substring search with none.",
         SargabilityFindingKind.RegexpSeekDropsMatches =>
-            "The engine builds the index range from the literal start of the pattern without applying the flags, so a seek never reads some rows the pattern matches. See the finding's own Detail for the flag.",
+            "The engine builds the index range from the literal start of the pattern without applying the flags or looking at the pattern after its first quantifier or class, so a seek never reads some rows the pattern matches. See the finding's own Detail for the flag or the pattern shape.",
         _ =>
             "The pattern is a variable or expression, so the plan cannot be built around a known prefix; the engine has to assume the worst at compile time.",
     };
@@ -1294,7 +1294,7 @@ public static class ReadableScanReportWriter
 
         yield return new ReadableBlock.Heading(level, $"Forced-serial constructs ({report.Find<ForcedSerialFinding>(nameof(ForcedSerialScanner)).Count})");
         yield return new ReadableBlock.Paragraph(
-            "Three independent, oracle-confirmed constructs that force SQL Server to disable parallelism (effective MAXDOP 1) for the statement/query that contains them - a performance-cost finding, not a correctness one, since the result never changes, only its cost. A table-variable modification's forced-serial scope is the one containing statement, not the whole batch/procedure. A FAST_FORWARD cursor (or the equivalent bare FORWARD_ONLY READ_ONLY) forces its own defining query serial - the opposite of the common 'always use LOCAL FAST_FORWARD' fetch-overhead advice, which remains correct advice for a different reason. STATIC/KEYSET/DYNAMIC cursors do not trigger this.");
+            "Four independent, oracle-confirmed constructs (a table-variable modification, an OUTPUT clause returned to the client, a FAST_FORWARD cursor and a non-parallelizable intrinsic such as @@TRANCOUNT) that force SQL Server to disable parallelism (effective MAXDOP 1) for the statement/query that contains them - a performance-cost finding, not a correctness one, since the result never changes, only its cost. A table-variable modification's forced-serial scope is the one containing statement, not the whole batch/procedure. A FAST_FORWARD cursor (or the equivalent bare FORWARD_ONLY READ_ONLY) forces its own defining query serial - the opposite of the common 'always use LOCAL FAST_FORWARD' fetch-overhead advice, which remains correct advice for a different reason. STATIC/KEYSET/DYNAMIC cursors do not trigger this. A statement that carries OPTION (MAXDOP 1) is already serial because of the hint, so none of the four is reported for it.");
 
         foreach (var group in report.Find<ForcedSerialFinding>(nameof(ForcedSerialScanner))
             .GroupBy(f => f.Kind)
