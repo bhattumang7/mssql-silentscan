@@ -33,6 +33,12 @@ internal static class NonParallelizableIntrinsic
             not "make the engine evaluate it fresh once per parallel worker" - the forced-serial
             behavior is a side effect of where the call sits in the query, not of anything the author
             was trying to achieve.
+
+            A statement that already carries OPTION (MAXDOP 1) is serial because of that hint - a
+            real executed plan reports NonParallelPlanReason = "MaxDOPSetToOne" for it, not the
+            intrinsic - so moving the call into a variable would not change its plan, and the
+            finding is not reported for it. OPTION (MAXDOP 0) or any other degree does not change
+            the reason, and the finding stays.
             """,
         HowToFixIt: """
             Compute the intrinsic's value into a variable before the query runs, then reference the

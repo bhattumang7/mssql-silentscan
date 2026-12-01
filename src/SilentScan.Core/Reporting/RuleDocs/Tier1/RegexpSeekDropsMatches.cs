@@ -19,11 +19,29 @@ internal static class RegexpSeekDropsMatches
             fall outside it. In both situations the query returns fewer rows through the seek than
             the same predicate returns through a scan, without an error. Which of the two happens
             depends on the plan, so the result can change when the data or statistics change.
+
+            The range is also built only from the pattern up to its first quantifier or class, and
+            the rest of the pattern is not looked at. A top-level alternative after that point, a
+            class that the quantifier makes optional (`^[ab]?c`), or a single-character class
+            repeated at least twice after a literal (`^a[b]{2}`, whose range is built from the
+            repeated literal instead of the class character) lets a value match without lying
+            inside the range, so the seek leaves it out. The finding detail names which of these
+            applies: `alternation`, `optional-class` or `counted-class`.
+
+            A finding needs a value the column could hold that matches the pattern and lies outside
+            the range, whether or not such a row exists today. The rule stays silent when it cannot
+            decide that: for collations other than the plain `Latin1_General` and
+            `SQL_Latin1_General` ones it was checked against, for fixed-length `CHAR` and `NCHAR`
+            columns when the value would need to end exactly where the pattern ends (stored values
+            are padded with spaces), when the value would not fit the column, when the table is
+            hinted to scan (`FORCESCAN`, `INDEX`), when another condition or a check constraint on
+            the same column can rule out the value, under `OR`, and under `NOT`.
             """,
         HowToFixIt: """
-            Remove the flag when the pattern does not need it. Otherwise make the predicate one the
-            index cannot seek, for example by wrapping the column in an expression, or force a scan
-            with a table hint, so that every row reaches the pattern.
+            Remove the flag when the pattern does not need it. Otherwise force a scan with the
+            `FORCESCAN` table hint, or make the predicate one the index cannot seek by wrapping the
+            column in an expression such as `CONCAT(column, '')`. Both return what a scan returns,
+            because every row reaches the pattern.
             """,
         Examples:
         [
@@ -59,6 +77,39 @@ internal static class RegexpSeekDropsMatches
                     WHERE REGEXP_LIKE(CONCAT(Sku, ''), '^sku1', 'i');
                     """,
                 CompliantExplanation: "The index cannot be sought through the expression, so every row is tested against the pattern with the flag applied.",
+                RequiresLatestEngine: true),
+            new RuleDocExample(
+                Title: "An alternative after a quantifier loses rows through the index",
+                NoncompliantSql: """
+                    ALTER DATABASE CURRENT SET COMPATIBILITY_LEVEL = 170;
+                    GO
+                    CREATE TABLE dbo.Products
+                    (
+                        ProductId INT          NOT NULL PRIMARY KEY,
+                        Sku       VARCHAR(50)  COLLATE Latin1_General_100_CI_AS NOT NULL
+                    );
+                    CREATE INDEX IX_Products_Sku ON dbo.Products(Sku);
+
+                    SELECT ProductId
+                    FROM dbo.Products
+                    WHERE REGEXP_LIKE(Sku, '^ab+|cd');
+                    """,
+                NoncompliantExplanation: "The range is built from the text before the quantifier, so a value such as cd, which matches the second alternative, lies outside it and a seek never tests it.",
+                CompliantSql: """
+                    ALTER DATABASE CURRENT SET COMPATIBILITY_LEVEL = 170;
+                    GO
+                    CREATE TABLE dbo.Products
+                    (
+                        ProductId INT          NOT NULL PRIMARY KEY,
+                        Sku       VARCHAR(50)  COLLATE Latin1_General_100_CI_AS NOT NULL
+                    );
+                    CREATE INDEX IX_Products_Sku ON dbo.Products(Sku);
+
+                    SELECT ProductId
+                    FROM dbo.Products
+                    WHERE REGEXP_LIKE(CONCAT(Sku, ''), '^ab+|cd');
+                    """,
+                CompliantExplanation: "The index cannot be sought through the expression, so every row is tested against both alternatives.",
                 RequiresLatestEngine: true),
         ]);
 }

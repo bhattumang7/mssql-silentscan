@@ -26,7 +26,8 @@ public static class MetamorphicMutator
         var mutations = new List<Mutation>();
 
         TryAdd(mutations, "identifier-case-flip", RebuildWithTokenEdits(tokens, FlipIdentifierCase));
-        TryAdd(mutations, "identifier-bracket-quoting", RebuildWithTokenEdits(tokens, BracketQuoteIdentifier));
+        var collationNames = CollationNames(tokens);
+        TryAdd(mutations, "identifier-bracket-quoting", RebuildWithTokenEdits(tokens, token => collationNames.Contains(token) ? null : BracketQuoteIdentifier(token)));
         TryAdd(mutations, "comment-injection", RebuildWithTokenEdits(tokens, InjectCommentBeforeKeyword));
         TryAdd(mutations, "blank-line-injection", RebuildWithTokenEdits(tokens, InjectBlankLineBeforeKeyword));
 
@@ -553,11 +554,21 @@ public static class MetamorphicMutator
         "CAST", "CONVERT", "TRY_CAST", "TRY_CONVERT", "COUNT", "SESSION_CONTEXT", "REGEXP_LIKE", "OPENJSON",
         "READONLY", "FAST_FORWARD", "MATCHED", "IMMEDIATE", "SCHEMABINDING", "RANGE", "DURABILITY",
         "GEOGRAPHY_GRID", "GEOMETRY_GRID", "GEOMETRY_AUTO_GRID", "GEOGRAPHY_AUTO_GRID",
-        "SQL_LATIN1_GENERAL_CP1_CI_AS", "LATIN1_GENERAL_CI_AS", "LATIN1_GENERAL_CI_AI", "LATIN1_GENERAL_100_BIN2",
         "ALWAYS", "ROW", "START", "PERIOD", "POLICY", "FILTER", "PREDICATE", "STATE",
         "SCHEME", "PRIMARY", "SCHEMA_ONLY", "SOURCE", "TARGET", "READCOMMITTEDLOCK", "SETS",
         "SYSTEM_VERSIONING", "HISTORY_TABLE",
     };
+
+    private static HashSet<TSqlParserToken> CollationNames(IList<TSqlParserToken> tokens)
+    {
+        var significant = tokens
+            .Where(token => token.TokenType is not (TSqlTokenType.WhiteSpace or TSqlTokenType.SingleLineComment or TSqlTokenType.MultilineComment))
+            .ToList();
+
+        return [.. significant.Zip(significant.Skip(1))
+            .Where(pair => pair.First.TokenType == TSqlTokenType.Collate)
+            .Select(pair => pair.Second)];
+    }
 
     private static string? BracketQuoteIdentifier(TSqlParserToken token) =>
         IsPlainIdentifier(token) && !BuiltInTypeNames.Contains(token.Text) && !ContextualKeywords.Contains(token.Text)

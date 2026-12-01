@@ -765,6 +765,314 @@ public sealed class NonSargablePredicateScannerTests
         Assert.Empty(findings);
     }
 
+    [Theory]
+    [InlineData("^ab+|cd", "", "alternation")]
+    [InlineData("^ab*|cd", "", "alternation")]
+    [InlineData("^ab?|cd", "", "alternation")]
+    [InlineData("^a{2}|cd", "", "alternation")]
+    [InlineData("^ab+|cd|ef", "", "alternation")]
+    [InlineData("^ab+|^cd", "", "alternation")]
+    [InlineData("^ab+|c", "", "alternation")]
+    [InlineData("^ab+|^a", "", "alternation")]
+    [InlineData("^ab+|^c$", "", "alternation")]
+    [InlineData("^ab+(c)|d", "", "alternation")]
+    [InlineData("^[ab]?$|x", "", "alternation")]
+    [InlineData("^[ab]+c|cd", "", "alternation")]
+    [InlineData("^ab+|cd", ", 'c'", "alternation")]
+    [InlineData("^ab+|cd", ", 's'", "alternation")]
+    [InlineData("^ab+|cd", ", 'ic'", "alternation")]
+    [InlineData("^ab+|cd", ", 'm'", "m")]
+    [InlineData("^[ab]?c", "", "optional-class")]
+    [InlineData("^[ab]*c", "", "optional-class")]
+    [InlineData("^[ab]{0,2}c", "", "optional-class")]
+    [InlineData("^[ab]??c", "", "optional-class")]
+    [InlineData("^a[ab]?", "", "optional-class")]
+    [InlineData("^a[ab]*$", "", "optional-class")]
+    [InlineData("^[12]?3", "", "optional-class")]
+    [InlineData("^a[b]{2}", "", "counted-class")]
+    [InlineData("^ab[c]{3}", "", "counted-class")]
+    [InlineData("^a[b]{2,}", "", "counted-class")]
+    [InlineData("^a[b]{2,4}c", "", "counted-class")]
+    public void RegexpLikeSeekRange_ThatCannotCoverEveryMatch_FiresAsDroppedMatches(string pattern, string flags, string detail)
+    {
+        foreach (var collation in new[] { "Latin1_General_100_CI_AS", "Latin1_General_100_CS_AS", "Latin1_General_100_BIN2", "SQL_Latin1_General_CP1_CI_AS" })
+        {
+            var finding = Assert.Single(ScanSqlWithCatalog(RegexpGapQuery(pattern, flags, collation)));
+
+            Assert.Equal(SargabilityFindingKind.RegexpSeekDropsMatches, finding.Kind);
+            Assert.Equal(detail, finding.Detail);
+        }
+    }
+
+    [Theory]
+    [InlineData("^ab")]
+    [InlineData("^ab+")]
+    [InlineData("^ab+|^abc")]
+    [InlineData("^ab+|^ab")]
+    [InlineData("^ab+|ab")]
+    [InlineData("^ab+(c|d)")]
+    [InlineData("^ab+[|]cd")]
+    [InlineData(@"^ab+\|cd")]
+    [InlineData("^a[b]+|cd")]
+    [InlineData("^a[b]c|cd")]
+    [InlineData("^[ab]+c")]
+    [InlineData("^[ab]+")]
+    [InlineData("^[ab]c")]
+    [InlineData("^a[bc]?c")]
+    [InlineData("^a[b]?")]
+    [InlineData("^a[b]*c")]
+    [InlineData("^[bb]?c")]
+    [InlineData("^[a-c]?d")]
+    [InlineData("^[aA]?c")]
+    [InlineData("^ab[b]{2}")]
+    [InlineData("^ab[c]{1}")]
+    [InlineData("^ab[c]{0,2}")]
+    [InlineData("^a[b]{2}$")]
+    [InlineData("^a[b]{2}|cd")]
+    [InlineData("^a[B]{2}")]
+    [InlineData("^[b]{2}")]
+    [InlineData("^ab[c]{2}x(y)")]
+    public void RegexpLikeSeekRange_ThatCoversEveryMatchOrIsNotProven_DoesNotFire(string pattern)
+    {
+        Assert.Empty(ScanSqlWithCatalog(RegexpGapQuery(pattern, string.Empty, "Latin1_General_100_CI_AS")));
+    }
+
+    [Theory]
+    [InlineData("Japanese_CI_AS")]
+    [InlineData("Czech_CI_AS")]
+    [InlineData("Turkish_CI_AS")]
+    [InlineData("")]
+    public void RegexpLikeSeekRange_OnACollationThatIsNotModelled_DoesNotFire(string collation)
+    {
+        Assert.Empty(ScanSqlWithCatalog(RegexpGapQuery("^ab+|cd", string.Empty, collation)));
+        Assert.Empty(ScanSqlWithCatalog(RegexpGapQuery("^[ab]?c", string.Empty, collation)));
+        Assert.Empty(ScanSqlWithCatalog(RegexpGapQuery("^a[b]{2}", string.Empty, collation)));
+    }
+
+    [Theory]
+    [InlineData("^ab+|cd", "VARCHAR(2)")]
+    [InlineData("^a[b]{2}", "VARCHAR(3)")]
+    [InlineData("^[ab]?c", "VARCHAR(1)")]
+    [InlineData("^ab+|cd", "INT")]
+    public void RegexpLikeSeekRange_WhereNoValueTheColumnCanHoldFallsOutside_DoesNotFire(string pattern, string type)
+    {
+        var sql = RegexpGapQuery(pattern, string.Empty, "Latin1_General_100_CI_AS")
+            .Replace("VARCHAR(40) COLLATE Latin1_General_100_CI_AS", type.Replace(" NOT NULL", string.Empty, StringComparison.Ordinal) + (type.StartsWith("INT", StringComparison.Ordinal) ? string.Empty : " COLLATE Latin1_General_100_CI_AS"), StringComparison.Ordinal);
+
+        Assert.Empty(ScanSqlWithCatalog(sql));
+    }
+
+    [Theory]
+    [InlineData("WHERE NOT REGEXP_LIKE(DisplayName, '^ab+|cd')")]
+    [InlineData("WHERE REGEXP_LIKE(DisplayName, '^ab+|cd') OR DisplayName = 'zz'")]
+    [InlineData("WHERE REGEXP_LIKE(DisplayName, '^ab+|cd') OR DisplayName LIKE '%b'")]
+    [InlineData("WHERE REGEXP_LIKE(DisplayName, '^ab+|cd', 'm') OR DisplayName LIKE '%b'")]
+    [InlineData("WHERE CASE WHEN REGEXP_LIKE(DisplayName, '^ab+|cd') THEN 1 ELSE 0 END = 1")]
+    [InlineData("WHERE UserId = 1 AND REGEXP_LIKE(DisplayName, '^ab+|cd')")]
+    [InlineData("WHERE REGEXP_LIKE(LOWER(DisplayName), '^ab+|cd')")]
+    [InlineData("WHERE REGEXP_LIKE(DisplayName, @pattern)")]
+    [InlineData("WHERE REGEXP_LIKE(DisplayName, '^ab+|cd', @flags)")]
+    [InlineData("WHERE REGEXP_LIKE(DisplayName, '^ab+|cd', 'x')")]
+    public void RegexpLikeSeekRange_WhereNoSeekOrNoKnownPatternCanHappen_DoesNotFire(string where) =>
+        Assert.DoesNotContain(
+            ScanSqlWithCatalog(RegexpGapQuery("^ab+|cd", string.Empty, "Latin1_General_100_CI_AS")
+                .Replace("WHERE REGEXP_LIKE(DisplayName, '^ab+|cd')", "DECLARE @pattern VARCHAR(40) = '^ab+|cd', @flags VARCHAR(10) = 'c'; SELECT UserId FROM dbo.Users " + where, StringComparison.Ordinal)
+                .Replace("SELECT UserId FROM dbo.Users DECLARE", "DECLARE", StringComparison.Ordinal)),
+            finding => finding.Kind == SargabilityFindingKind.RegexpSeekDropsMatches);
+
+    [Fact]
+    public void RegexpLikeSeekRange_WithTheRegexpAsAConjunctOnAnotherColumn_Fires() =>
+        Assert.Contains(
+            ScanSqlWithCatalog(RegexpGapQuery("^ab+|cd", string.Empty, "Latin1_General_100_CI_AS")
+                .Replace("WHERE REGEXP_LIKE(DisplayName, '^ab+|cd')", "WHERE UserId % 2 = 0 AND REGEXP_LIKE(DisplayName, '^ab+|cd')", StringComparison.Ordinal)),
+            finding => finding.Kind == SargabilityFindingKind.RegexpSeekDropsMatches && finding.Detail == "alternation");
+
+    [Theory]
+    [InlineData("AND DisplayName LIKE 'ab%'")]
+    [InlineData("AND DisplayName = 'cd'")]
+    [InlineData("AND DisplayName <> 'zz'")]
+    [InlineData("AND LEN(DisplayName) > 1")]
+    [InlineData("AND (DisplayName = 'a' OR UserId = 1)")]
+    [InlineData("AND REGEXP_LIKE(DisplayName, '^c')")]
+    public void RegexpLikeSeekRange_WithAnotherConjunctOnTheSameColumn_DoesNotFire(string conjunct)
+    {
+        foreach (var flagged in new[] { ("^ab+|cd", string.Empty), ("^ab", ", 'm'") })
+        {
+            var sql = RegexpGapQuery(flagged.Item1, flagged.Item2, "Latin1_General_100_CI_AS")
+                .TrimEnd(';') + " " + conjunct + ";";
+
+            Assert.DoesNotContain(ScanSqlWithCatalog(sql), finding => finding.Kind == SargabilityFindingKind.RegexpSeekDropsMatches && finding.Detail is "alternation" or "m");
+        }
+    }
+
+    [Theory]
+    [InlineData("WITH (FORCESCAN)")]
+    [InlineData("WITH (INDEX(0))")]
+    [InlineData("WITH (INDEX = 0)")]
+    [InlineData("WITH (NOLOCK, FORCESCAN)")]
+    [InlineData("WITH (INDEX(IX_Users_DisplayName))")]
+    [InlineData("AS u WITH (FORCESCAN)")]
+    public void RegexpLikeSeekRange_OnATableWhoseScanIsForced_DoesNotFire(string hint)
+    {
+        foreach (var (pattern, flags) in new[] { ("^ab+|cd", string.Empty), ("^ab", ", 'm'") })
+        {
+            var sql = RegexpGapQuery(pattern, flags, "Latin1_General_100_CI_AS")
+                .Replace("FROM dbo.Users", $"FROM dbo.Users {hint}", StringComparison.Ordinal);
+
+            Assert.DoesNotContain(ScanSqlWithCatalog(sql), finding => finding.Kind == SargabilityFindingKind.RegexpSeekDropsMatches);
+        }
+    }
+
+    [Fact]
+    public void RegexpLikeSeekRange_WithATableHintQueryOption_DoesNotFire()
+    {
+        var sql = RegexpGapQuery("^ab+|cd", string.Empty, "Latin1_General_100_CI_AS").TrimEnd(';') + " OPTION (TABLE HINT(dbo.Users, FORCESCAN));";
+
+        Assert.DoesNotContain(ScanSqlWithCatalog(sql), finding => finding.Kind == SargabilityFindingKind.RegexpSeekDropsMatches);
+    }
+
+    [Theory]
+    [InlineData("WITH (NOLOCK)")]
+    [InlineData("WITH (FORCESEEK)")]
+    [InlineData("WITH (READUNCOMMITTED)")]
+    public void RegexpLikeSeekRange_OnATableWithAHintThatKeepsTheSeek_Fires(string hint)
+    {
+        var sql = RegexpGapQuery("^ab+|cd", string.Empty, "Latin1_General_100_CI_AS").Replace("FROM dbo.Users", $"FROM dbo.Users {hint}", StringComparison.Ordinal);
+
+        Assert.Contains(ScanSqlWithCatalog(sql), finding => finding.Kind == SargabilityFindingKind.RegexpSeekDropsMatches);
+    }
+
+    [Theory]
+    [InlineData("([DisplayName] like 'ab%')", false, true)]
+    [InlineData("([DisplayName]<>'cd')", false, true)]
+    [InlineData("([UserId]>(0))", false, false)]
+    [InlineData("([DisplayName] like 'ab%')", true, false)]
+    public void RegexpLikeSeekRange_WithACheckConstraintOnTheColumn_FiresOnlyWhereNothingCanRuleOutTheValues(string definition, bool disabled, bool silent)
+    {
+        var sql = RegexpGapQuery("^ab+|cd", string.Empty, "Latin1_General_100_CI_AS");
+        var result = SqlScriptParser.ParseText("test.sql", sql);
+        var catalog = CatalogBuilder.Build([result]);
+        catalog.AddCheckConstraint(new CatalogCheckConstraint("CK_Users", "dbo.Users", IsNotTrusted: false, IsDisabled: disabled, definition));
+        var lineage = LineageResolver.Resolve(catalog, [result]);
+
+        var fired = NonSargablePredicateScanner.Scan(result, catalog, lineage).Any(finding => finding.Kind == SargabilityFindingKind.RegexpSeekDropsMatches);
+
+        Assert.Equal(!silent, fired);
+    }
+
+    [Theory]
+    [MemberData(nameof(Tier1RegexpSeekDropsMatchesEngineAgreementTests.NextValueCases), MemberType = typeof(Tier1RegexpSeekDropsMatchesEngineAgreementTests))]
+    public void RegexpLikeSeekRange_OnTheValueAfterTheRange_FiresOnlyWhereTheServerLosesIt(string collation, string type, string pattern, bool fires)
+    {
+        var sql = RegexpGapQuery(pattern, string.Empty, collation, $"{type}(10)");
+
+        Assert.Equal(fires, ScanSqlWithCatalog(sql).Any(finding => finding.Kind == SargabilityFindingKind.RegexpSeekDropsMatches));
+    }
+
+    [Theory]
+    [InlineData("^ab+|^cd$", "CHAR(10)", false)]
+    [InlineData("^ab+|^cd$", "NCHAR(10)", false)]
+    [InlineData("^ab+|^cd$", "VARCHAR(10)", true)]
+    [InlineData("^ab+|^cd$", "NVARCHAR(10)", true)]
+    [InlineData("^[ab]?c$", "CHAR(10)", false)]
+    [InlineData("^[ab]?c$", "VARCHAR(10)", true)]
+    [InlineData("^[ab]?d$", "VARCHAR(10)", true)]
+    [InlineData("^ab+|cd$", "CHAR(10)", false)]
+    [InlineData("^ab+|cd$", "VARCHAR(10)", true)]
+    [InlineData("^ab+|cd", "CHAR(10)", true)]
+    [InlineData("^ab+|cd", "NCHAR(10)", true)]
+    [InlineData("^[ab]?c", "CHAR(10)", true)]
+    [InlineData("^[ab]?", "CHAR(10)", true)]
+    [InlineData("^ab+|cd", "CHAR(2)", false)]
+    [InlineData("^ab+|cd", "CHAR(3)", true)]
+    [InlineData("^ab+|cd", "NCHAR(3)", true)]
+    [InlineData("^ab+|cd", "VARCHAR(2)", false)]
+    [InlineData("^ab+|cd", "NVARCHAR(2)", false)]
+    [InlineData("^ab+|cd", "NVARCHAR(3)", true)]
+    [InlineData("^a[b]{2}", "CHAR(4)", true)]
+    [InlineData("^a[b]{2}", "CHAR(3)", false)]
+    public void RegexpLikeSeekRange_OnAColumnThatPadsOrHasALimitedLength_FiresOnlyForValuesTheColumnCanHold(string pattern, string type, bool fires)
+    {
+        var sql = RegexpGapQuery(pattern, string.Empty, "Latin1_General_100_CI_AS", type);
+
+        Assert.Equal(fires, ScanSqlWithCatalog(sql).Any(finding => finding.Kind == SargabilityFindingKind.RegexpSeekDropsMatches));
+    }
+
+    [Theory]
+    [InlineData("Latin1_General_CI_AS", true)]
+    [InlineData("Latin1_General_100_CI_AI", true)]
+    [InlineData("Latin1_General_100_CS_AS", true)]
+    [InlineData("Latin1_General_BIN", true)]
+    [InlineData("Latin1_General_100_BIN2", true)]
+    [InlineData("Latin1_General_100_CI_AS_SC_UTF8", true)]
+    [InlineData("Latin1_General_100_CS_AS_SC_UTF8", true)]
+    [InlineData("SQL_Latin1_General_CP1_CI_AS", true)]
+    [InlineData("SQL_Latin1_General_CP1_CS_AS", true)]
+    [InlineData("Latin1_General_100_CI_AS_KS_WS", false)]
+    [InlineData("Latin1_General_140_CI_AS", false)]
+    [InlineData("Latin1_General_100_CS_AI", false)]
+    [InlineData("Latin1_General_100_CI_AI_SC_UTF8", false)]
+    [InlineData("SQL_Latin1_General_CP850_CI_AS", false)]
+    [InlineData("SQL_Latin1_General_CP1_CI_AI", false)]
+    public void RegexpLikeSeekRange_FiresOnlyOnTheCollationsTheRangeWasCheckedOn(string collation, bool fires) =>
+        Assert.Equal(fires, ScanSqlWithCatalog(RegexpGapQuery("^ab+|cd", string.Empty, collation)).Any(finding => finding.Kind == SargabilityFindingKind.RegexpSeekDropsMatches));
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("^")]
+    [InlineData("^ab{")]
+    [InlineData("^ab{x")]
+    [InlineData("^ab{,2}|cd")]
+    [InlineData("^ab{2,1}|cd")]
+    [InlineData("^ab{99999999999}")]
+    [InlineData("^ab{99999999999}|cd")]
+    [InlineData("^ab{99999999999,}|cd")]
+    [InlineData("^ab{2147483648,}|cd")]
+    [InlineData("^ab{12345}|cd")]
+    [InlineData("^a[b]{99999999999}")]
+    [InlineData("^a[b]{99999999999,}")]
+    [InlineData("^[ab]{0,99999999999}c")]
+    [InlineData("^[ab]{99999999999}c")]
+    [InlineData("^ab{٢}|cd")]
+    [InlineData("^a[b]{٢}")]
+    [InlineData("^[ab]{٠,٢}c")]
+    [InlineData("^ab\\")]
+    [InlineData("^ab+\\")]
+    [InlineData("^ab+[")]
+    [InlineData("^ab+|[a")]
+    [InlineData("^ab+|(")]
+    [InlineData("^ab+)|cd")]
+    [InlineData("^a[b]{2")]
+    [InlineData("^[ab")]
+    [InlineData("^ab+(?i)|cd")]
+    [InlineData("^ab+(?#c)|cd")]
+    [InlineData("^ab+\\Q|\\Ecd")]
+    [InlineData("^ab+|")]
+    [InlineData("^ab++|cd")]
+    [InlineData("^ab+*|cd")]
+    [InlineData("^ab??+|cd")]
+    [InlineData("^[ab]?+c")]
+    [InlineData("^a[b]{2}+")]
+    [InlineData("^a[b]{2}{2}")]
+    public void RegexpLikeSeekRange_OnUnusualPatterns_FinishesWithoutThrowing(string pattern)
+    {
+        var sql = RegexpGapQuery(pattern, string.Empty, "Latin1_General_100_CI_AS") + "\nSELECT UserId FROM dbo.Users WHERE REGEXP_LIKE(DisplayName, '^ab+|cd');";
+
+        var finding = Assert.Single(ScanSqlWithCatalog(sql), f => f.Kind == SargabilityFindingKind.RegexpSeekDropsMatches);
+
+        Assert.Equal(sql.Split('\n').Length, finding.Line);
+    }
+
+    [Fact]
+    public void RegexpLikeSeekRange_OnAnUnindexedColumn_DoesNotFire() =>
+        Assert.Empty(ScanSqlWithCatalog(RegexpGapQuery("^ab+|cd", string.Empty, "Latin1_General_100_CI_AS")
+            .Replace("CREATE INDEX IX_Users_DisplayName ON dbo.Users(DisplayName);", string.Empty, StringComparison.Ordinal)));
+
+    private static string RegexpGapQuery(string pattern, string flags, string collation, string type = "VARCHAR(40)") =>
+        RegexpQuery(pattern)
+            .Replace("DisplayName NVARCHAR(40) NOT NULL", collation.Length == 0 ? $"DisplayName {type} NOT NULL" : $"DisplayName {type} COLLATE {collation} NOT NULL", StringComparison.Ordinal)
+            .Replace($"'{pattern}')", $"'{pattern}'{flags})", StringComparison.Ordinal);
+
     private static string RegexpQuery(string pattern) =>
         $"""
         CREATE TABLE dbo.Users (UserId INT NOT NULL PRIMARY KEY, DisplayName NVARCHAR(40) NOT NULL);

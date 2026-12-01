@@ -462,10 +462,39 @@ confirmed independently of any one tool's output.
   compile time from a literal.** Oracle-confirmed (Docker, SQL Server 2025 RTM-CU8, `SHOWPLAN_XML`)
   against an indexed column: a parameterized `REGEXP_LIKE(Col, @p)` compiles to an Index Seek whose
   bounds are computed per-execution from the parameter's actual value; the plan shape does not wait
-  to know what the pattern will be. What actually forces a scan is a *literal* pattern that isn't
-  reducible to a leading anchor (`^`) followed by nothing but literal characters - any other
-  construct anywhere in the pattern (missing anchor, wildcard, character class, a trailing anchor)
-  defeats the derivation and forces an Index Scan even with a supporting index in place. `REGEXP_LIKE`
+  to know what the pattern will be. The range is built only from the part of the pattern up to the
+  first quantifier or multi-character class: a missing anchor, a wildcard, a group, a trailing
+  anchor or a top-level alternative met before that point forces an Index Scan even with a
+  supporting index in place. Nothing after that point is examined, and the original predicate is
+  applied only to the rows inside the range, so a seek returns fewer rows than a scan when the
+  rest of the pattern allows a match outside the range. Oracle-confirmed on 2025 CU8, with default
+  and `FORCESCAN` counts compared over every string of up to three letters from a small alphabet
+  plus longer values: a top-level alternative after the stop (`^ab+|cd`, `^ab*|cd`), an optional
+  class (`^[ab]?c`, `^a[ab]*`), and a single-character class repeated at least twice after a
+  literal (`^a[b]{2}`, whose range is built from the repeated literal instead of the class
+  character) all lose rows, while `^ab`, `^[ab]+c`, `^ab{2}` and `^ab+|^abc` lose none. The range
+  upper bound can include the one value that is the last range character's successor (`c` for a
+  range ending in `b`), and only under case-sensitive dictionary collations
+  (`Latin1_General_CS_AS`, `Latin1_General_100_CS_AS` with or without `_SC` or `_SC_UTF8`, and
+  `SQL_Latin1_General_CP1_CS_AS`). Case-insensitive, accent-insensitive and binary collations never
+  include it, so `^[ab]?c$` and `^ab+|^ac$` lose `c` and `ac` there. Under the case-sensitive
+  collations the lowercase successor is included whatever the case of the range character, an
+  uppercase successor, a digit successor and `^[ab]?d$` are lost; `9` followed by `a` is included
+  only in a non-Unicode column; for `SQL_Latin1_General_CP1_CS_AS` in a non-Unicode column the
+  only value included is an uppercase successor of a lowercase last character of the literal
+  prefix, and a value from `NVARCHAR`, `NCHAR` or a UTF-8 collation behaves like
+  `Latin1_General_CS_AS` in an `NVARCHAR` column. Any longer value is lost under every collation.
+  The loss does not depend on the data holding such rows today. A seek is not taken for a
+  disjunction with a predicate that cannot seek, so `OR` with such a predicate loses nothing,
+  while `OR` with a predicate that can seek still seeks and still loses rows. The `FORCESCAN` and
+  `INDEX(0)` table hints give the scan result, `FORCESEEK` and `NOLOCK` leave the loss in place,
+  and another condition on the same column (`LIKE 'ab%'`, `= 'cd'`, `IN (...)`) can leave nothing
+  to lose. Fixed-length `CHAR` and `NCHAR` values are padded with spaces, so a value that must end
+  exactly where an end-anchored alternative ends is not one the column stores. The counts were
+  confirmed on `VARCHAR`, `NVARCHAR`, `CHAR` and `NCHAR` columns, including short ones, with
+  Windows, SQL, binary and UTF-8 Latin1 collations. A repetition count too large for a 32-bit
+  integer (`^ab{99999999999}`) compiles and runs, so it can appear in a real module.
+  `REGEXP_LIKE`
   is a boolean predicate (like `CONTAINS`/`FREETEXT`), not a general scalar function: oracle-confirmed
   that `SELECT REGEXP_LIKE(...)` and any use of it as a value expression (`x = REGEXP_LIKE(...)`)
   both fail with the engine's own syntax error; only `SELECT ... WHERE REGEXP_LIKE(...)` is accepted,

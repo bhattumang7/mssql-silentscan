@@ -34,6 +34,12 @@ internal static class FastForwardCursor
             over a small, cheap lookup pays a negligible serial-plan cost either way; a cursor whose
             defining SELECT does a large scan, join, or aggregation is where the forced-serial
             restriction on that one query can genuinely matter.
+
+            A cursor whose defining query carries OPTION (MAXDOP 1) is serial because of that hint
+            - a real executed plan reports NonParallelPlanReason = "MaxDOPSetToOne" for the
+            defining query - so changing the cursor type would not change that plan, and the
+            finding is not reported for it. OPTION (MAXDOP 0) or any other degree does not change
+            the reason, and the finding stays.
             """,
         HowToFixIt: """
             There's no cursor-type substitution that resolves this - forcing the defining query

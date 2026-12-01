@@ -96,6 +96,8 @@ public static class ForcedSerialScanner
 
         private readonly HashSet<string> _tableVariableNames = new(StringComparer.OrdinalIgnoreCase);
 
+        private readonly List<(int First, int Last)> _statementsLimitedToOneDegree = [];
+
         private int _queryWithFromDepth;
 
         private bool _outermostQueryReadsSystemCatalogView;
@@ -103,7 +105,12 @@ public static class ForcedSerialScanner
         private bool ReadsSystemCatalogView(TSqlFragment query) =>
             ReferencedTables(query).Exists(reference => ReadsSystemCatalog(reference, catalogReadingViews));
 
-        public void OnEnterTSqlBatch(TSqlBatch node, ModuleWalker walker) => _tableVariableNames.Clear();
+        public void OnEnterTSqlBatch(TSqlBatch node, ModuleWalker walker)
+        {
+            _tableVariableNames.Clear();
+            _statementsLimitedToOneDegree.Clear();
+            node.Accept(new LimitedStatementCollector(_statementsLimitedToOneDegree));
+        }
 
         public void OnEnterDeclareTableVariableStatement(DeclareTableVariableStatement node, ModuleWalker walker) =>
             _tableVariableNames.Add(node.Body.VariableName.Value);
@@ -119,6 +126,35 @@ public static class ForcedSerialScanner
 
         public void OnEnterMergeStatementScope(MergeStatement node, ScopeChain scopeChain, ModuleWalker walker) =>
             InspectDataModification(node.MergeSpecification);
+
+        private bool InStatementLimitedToOneDegree(TSqlFragment node) =>
+            _statementsLimitedToOneDegree.Exists(span => span.First <= node.FirstTokenIndex && node.LastTokenIndex <= span.Last);
+
+        private bool IntrinsicForcesSerial(TSqlFragment node) =>
+            _queryWithFromDepth > 0
+            && !_outermostQueryReadsSystemCatalogView
+            && !InStatementLimitedToOneDegree(node);
+
+        private sealed class LimitedStatementCollector(List<(int First, int Last)> spans) : TSqlFragmentVisitor
+        {
+            public override void Visit(SelectStatement node) => Collect(node, node.OptimizerHints);
+
+            public override void Visit(InsertStatement node) => Collect(node, node.OptimizerHints);
+
+            public override void Visit(UpdateStatement node) => Collect(node, node.OptimizerHints);
+
+            public override void Visit(DeleteStatement node) => Collect(node, node.OptimizerHints);
+
+            public override void Visit(MergeStatement node) => Collect(node, node.OptimizerHints);
+
+            private void Collect(TSqlFragment statement, IList<OptimizerHint> hints)
+            {
+                if (StatementHints.LimitsDegreeOfParallelismToOne(hints))
+                {
+                    spans.Add((statement.FirstTokenIndex, statement.LastTokenIndex));
+                }
+            }
+        }
 
         public void OnEnterDeclareCursorStatement(DeclareCursorStatement node, ModuleWalker walker) =>
             InspectCursorDefinition(node.CursorDefinition, node.Name.Value);
@@ -154,7 +190,7 @@ public static class ForcedSerialScanner
 
         public void OnEnterFunctionCall(FunctionCall node, ModuleWalker walker)
         {
-            if (_queryWithFromDepth > 0 && !_outermostQueryReadsSystemCatalogView && NonParallelizableIntrinsicFunctionNames.Contains(node.FunctionName.Value))
+            if (IntrinsicForcesSerial(node) && NonParallelizableIntrinsicFunctionNames.Contains(node.FunctionName.Value))
             {
                 Findings.Add(new ForcedSerialFinding(
                     ForcedSerialFindingKind.NonParallelizableIntrinsic, sourcePath, sourcePath,
@@ -164,7 +200,7 @@ public static class ForcedSerialScanner
 
         public void OnEnterGlobalVariableExpression(GlobalVariableExpression node, ModuleWalker walker)
         {
-            if (_queryWithFromDepth > 0 && !_outermostQueryReadsSystemCatalogView && string.Equals(node.Name, "@@TRANCOUNT", StringComparison.OrdinalIgnoreCase))
+            if (IntrinsicForcesSerial(node) && string.Equals(node.Name, "@@TRANCOUNT", StringComparison.OrdinalIgnoreCase))
             {
                 Findings.Add(new ForcedSerialFinding(
                     ForcedSerialFindingKind.NonParallelizableIntrinsic, sourcePath, sourcePath,
@@ -174,6 +210,11 @@ public static class ForcedSerialScanner
 
         private void InspectDataModification(DataModificationSpecification spec)
         {
+            if (InStatementLimitedToOneDegree(spec))
+            {
+                return;
+            }
+
             if (spec.OutputClause is { } output)
             {
                 Findings.Add(new ForcedSerialFinding(
@@ -257,7 +298,9 @@ public static class ForcedSerialScanner
 
         private void InspectCursorDefinition(CursorDefinition definition, string cursorName)
         {
-            if (ReadsSystemCatalogView(definition.Select) || IsBareTableVariableScan(definition.Select.QueryExpression))
+            if (InStatementLimitedToOneDegree(definition.Select)
+                || ReadsSystemCatalogView(definition.Select)
+                || IsBareTableVariableScan(definition.Select.QueryExpression))
             {
                 return;
             }
