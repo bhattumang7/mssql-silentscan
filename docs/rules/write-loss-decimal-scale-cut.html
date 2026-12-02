@@ -90,8 +90,8 @@ footer { margin-top: 4rem; color: var(--muted); font-size: 0.85rem; }
   <p class="rule-key"><code>silentscan/write-loss/decimal-scale-cut</code></p>
   <p class="tagline">A medium-confidence or low-confidence finding of this same rule links here too - only the finding's certainty differs, not the underlying issue.</p>
   <h2>Why is this an issue?</h2>
-  <p class="rationale">Multiplying or dividing these decimal operands needs more than 38 digits of precision - SQL Server reduces the result scale below that of an operand and silently drops decimal places. Fires when the combined precision exceeds the maximum. Never fires when the combined precision fits.</p>
-  <p class="rationale">A decimal result is limited to 38 digits. When the rules for multiplication or division ask for more, SQL Server keeps the integer digits and reduces the scale, often to 6. The remaining decimal places are rounded away.</p>
+  <p class="rationale">Multiplying, dividing, adding or subtracting these decimal operands needs more than 38 digits of precision - SQL Server reduces the result scale below that of an operand and silently drops decimal places. Fires when the combined precision exceeds the maximum; operands of different scales that are added need more than the maximum precision; operands of different scales that are subtracted need more than the maximum precision. Never fires when the combined precision fits; the added operands fit within the maximum precision; the added operands have the same scale, so the result keeps it.</p>
+  <p class="rationale">A decimal result is limited to 38 digits. When the rules for multiplication, division, addition or subtraction ask for more (adding a DECIMAL(38, 10) to a DECIMAL(38, 2) needs 47), SQL Server keeps the integer digits and reduces the scale, often to 6. The remaining decimal places are rounded away.</p>
   <h2>How can I fix it?</h2>
   <p class="rationale">Declare operands only as wide as their values need.</p>
   <h3>A rate multiplied in the widest decimal type</h3>
