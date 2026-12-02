@@ -14,13 +14,13 @@ internal static class UnindexedWhereFilter
             directly by its own WHERE clause instead. A `SELECT ... INTO #t` populates the temp
             table with no indexes of its own, and if nothing creates one before a later `SELECT *
             FROM #t WHERE Code = 'X'`-shaped query runs against it, that WHERE predicate has no seek
-            path available at all - the engine must scan every row of #t to evaluate the filter,
-            exactly the same no-seek-possible cost the JOIN-operand case reports, just reached
-            through a WHERE clause rather than a JOIN's ON condition.
+            path available at all - oracle-confirmed on SQL Server 2022 and 2025: the engine must
+            scan every row of #t to evaluate the filter, where an index on the filtered column would
+            seek.
 
-            Like its sibling, this is a structural fact from the catalog/AST (temp table has zero
-            indexes at the point it's filtered), not a plan-shape guess - it fires regardless of the
-            temp table's row count, though the cost scales with it.
+            This is a structural fact from the catalog/AST (temp table has zero indexes at the
+            point it's filtered), not a plan-shape guess - it fires regardless of the temp table's
+            row count, though the cost scales with it.
             """,
         HowToFixIt: """
             Create an index on the #temp table covering the WHERE-filtered column(s).

@@ -25,6 +25,8 @@ public sealed class ScanForcedVerifier : RuleVerifier<TypedPredicateFinding>
             static _ => false,
             baselineStatement: statement => occurrence.Count(statement) == 1
                 ? occurrence.Replace(statement, $"CAST({operand} AS {bareType})")
-                : null);
+                : null,
+            options: new PerturbationOptions(
+                Claim: PlanClaims.SeekLost(TableAddress.TryParse(finding.ColumnTableText)?.Touched.Name, finding.ColumnNameText)));
     }
 }

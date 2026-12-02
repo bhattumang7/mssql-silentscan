@@ -43,6 +43,25 @@ internal static class PartialCompositeForeignKeyJoin
             joining across TenantId for an administrative cross-tenant report - that intent should
             be explicit in review and ideally documented at the call site, since it's
             indistinguishable from an accidental omission otherwise.
+
+            A column pair is also honored when the referenced column is compared on its own with an
+            expression built only from the child row's columns, such as ISNULL(child.RevisionId, -1)
+            = parent.RevisionId, or with the null-safe form child.x = parent.x OR (child.x IS NULL
+            AND parent.x IS NULL) over exactly those two columns: the referenced key is unique, so
+            each child row still reaches one parent row. That holds only while the comparison keeps
+            the referenced column's own equality. A wrapper on the referenced column, a comparison
+            that converts the referenced column to a coarser type or collation (a VARCHAR key
+            compared with an integer expression, a BIGINT key compared with a FLOAT expression, a
+            VARCHAR key under a SQL collation compared with an NVARCHAR expression), or an
+            expression that reads anything but the joined child alias can still match several parent
+            rows, and those joins are still reported.
+
+            The two columns of a pair do not have to meet in one predicate. A chain such as
+            child.x = staging.x AND staging.x = parent.x equates them, whatever the middle source
+            is, as long as every step filters the join and no column on the way merges distinct key
+            values. A step written in the ON of an outer join that no other condition depends on
+            filters nothing, so it does not count. A self-referencing key equated as a whole in
+            either direction is not reported, and a partial one is reported once.
             """,
         Examples:
         [

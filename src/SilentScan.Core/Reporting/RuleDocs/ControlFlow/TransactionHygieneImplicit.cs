@@ -24,6 +24,13 @@ internal static class TransactionHygieneImplicit
             TRANSACTION` is not reported by this tool because the engine raises Msg 266 the moment
             the procedure returns; oracle-confirmed, this implicit case raises no error at all, so
             nothing in the code or at run time draws the eye to it.
+
+            `SET ANSI_DEFAULTS ON` switches the same setting on, and `SET ANSI_DEFAULTS OFF`
+            switches it off again, so the last of `SET IMPLICIT_TRANSACTIONS` and `SET
+            ANSI_DEFAULTS` before the statement decides, whether they are written as separate
+            statements or in one list such as `SET ANSI_DEFAULTS, IMPLICIT_TRANSACTIONS ON`. A
+            setting changed by a procedure that this one calls is restored when that procedure
+            returns, so it does not carry into the caller.
             """,
         HowToFixIt: """
             Ensure every RETURN/THROW path, and the natural end of the module body, is preceded by a

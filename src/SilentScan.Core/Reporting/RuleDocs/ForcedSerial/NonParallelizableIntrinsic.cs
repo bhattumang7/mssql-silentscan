@@ -34,6 +34,11 @@ internal static class NonParallelizableIntrinsic
             behavior is a side effect of where the call sits in the query, not of anything the author
             was trying to achieve.
 
+            SESSION_CONTEXT is in the list only below compatibility level 150: on SQL Server 2022
+            and 2025 a query reading it is serial at levels 110 to 140 and goes parallel from 150
+            on, so the finding is reported only when the database level (or a USE HINT
+            QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_n on the statement) is below 150.
+
             A statement that already carries OPTION (MAXDOP 1) is serial because of that hint - a
             real executed plan reports NonParallelPlanReason = "MaxDOPSetToOne" for it, not the
             intrinsic - so moving the call into a variable would not change its plan, and the

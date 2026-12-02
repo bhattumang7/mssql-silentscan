@@ -156,7 +156,7 @@ public static class TransactionHygieneScanner
 
         private static FlowState ApplySetOptions(FlowState state, SetOptions options, bool isOn)
         {
-            if ((options & SetOptions.ImplicitTransactions) != 0)
+            if ((options & (SetOptions.ImplicitTransactions | SetOptions.AnsiDefaults)) != 0)
             {
                 state = state with { ImplicitTransactionsOn = isOn };
             }

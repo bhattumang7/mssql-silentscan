@@ -25,6 +25,15 @@ internal static class RangeSeek
             and the engine seeks through a dynamic range (GetRangeWithMismatchedTypes) instead of a
             direct seek, which a same-length parameter does not need.
 
+            A DECIMAL or NUMERIC column of scale 0 is not reported against a FLOAT value when its
+            precision is 15 or less, nor against a REAL value when its precision is 7 or less: every
+            such value is exactly representable, so the engine can seek the column directly, and a plan
+            that seeks shows no conversion on it (a plan that scans for cost reasons may still evaluate
+            the comparison with a conversion, which loses no seek). A column of larger precision or with decimal places, such as
+            DECIMAL(16,0) or DECIMAL(10,2), is converted and is reported. Only comparisons that
+            leave the column alone are covered (equality, ordering, not-equal, BETWEEN and IN); NOT IN,
+            LIKE and the other forms that keep a conversion of the column in the plan are still reported.
+
             This verdict exists specifically so this tool's own output doesn't lump every implicit
             conversion into one severity bucket: a conversion that still lets the engine seek is a
             genuinely different, less urgent finding than one that forces a scan, and conflating

@@ -21,6 +21,11 @@ internal static class JoinPredicateEmptyWithWhereClause
             This is the WHERE-clause-aware sibling of the always-false-inner-join-predicate family:
             that one finds the contradiction inside the ON predicate itself, this one finds it only
             by combining the ON predicate with the surrounding WHERE clause.
+
+            The column types decide how values are compared. A join in floating point, a string
+            column compared with a decimal literal, or a datetime column compared with a decimal
+            number can treat literals that differ as the same value, so such a statement can return
+            rows. It is not reported unless the two ranges stay apart under that comparison.
             """,
         HowToFixIt: """
             Correct the WHERE clause or the ON predicate - as written, the two provably never match

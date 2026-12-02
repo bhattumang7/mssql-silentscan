@@ -76,8 +76,81 @@ public static class MultiReferencedCteScanner
                 {
                     Findings.Add(new MultiReferencedCteFinding(
                         name, referenceLines.Count, [.. referenceLines.OrderBy(l => l)],
-                        sourcePath, cte.StartLine));
+                        sourcePath, cte.StartLine,
+                        NonDeterministicColumn: ReadRandomColumn(cte, ctes, mainBody, reachable)));
                 }
+            }
+        }
+
+        private string? ReadRandomColumn(CommonTableExpression cte, IList<CommonTableExpression> ctes, TSqlFragment mainBody, HashSet<CommonTableExpression> reachable)
+        {
+            if (cte.Columns.Count > 0 || cte.QueryExpression is not QuerySpecification { TopRowFilter: null } specification)
+            {
+                return null;
+            }
+
+            foreach (var element in specification.SelectElements.OfType<SelectScalarExpression>())
+            {
+                if (element.ColumnName?.Value is not { } column || !CallsRandomFunction(element.Expression))
+                {
+                    continue;
+                }
+
+                var readers = new List<TSqlFragment> { mainBody };
+                readers.AddRange(ctes.Where(other => !ReferenceEquals(other, cte) && reachable.Contains(other)).Select(other => other.QueryExpression));
+                if (readers.Sum(reader => CountColumnReads(reader, column)) >= 2)
+                {
+                    return column;
+                }
+            }
+
+            return null;
+        }
+
+        private int CountColumnReads(TSqlFragment fragment, string column)
+        {
+            var counter = new ColumnReadCounter(column, identifierComparer);
+            fragment.Accept(counter);
+            return counter.Count;
+        }
+
+        private static bool CallsRandomFunction(ScalarExpression expression)
+        {
+            var finder = new RandomFunctionFinder();
+            expression.Accept(finder);
+            return finder.Found;
+        }
+
+        private sealed class RandomFunctionFinder : TSqlFragmentVisitor
+        {
+            public bool Found { get; private set; }
+
+            public override void ExplicitVisit(FunctionCall node)
+            {
+                var name = node.FunctionName.Value;
+                if (name.Equals("NEWID", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("CRYPT_GEN_RANDOM", StringComparison.OrdinalIgnoreCase)
+                    || (name.Equals("RAND", StringComparison.OrdinalIgnoreCase) && node.Parameters.Count == 0))
+                {
+                    Found = true;
+                }
+
+                base.ExplicitVisit(node);
+            }
+        }
+
+        private sealed class ColumnReadCounter(string column, StringComparer identifierComparer) : TSqlFragmentVisitor
+        {
+            public int Count { get; private set; }
+
+            public override void ExplicitVisit(ColumnReferenceExpression node)
+            {
+                if (node.MultiPartIdentifier is { Identifiers: { Count: > 0 } parts } && identifierComparer.Equals(parts[^1].Value, column))
+                {
+                    Count++;
+                }
+
+                base.ExplicitVisit(node);
             }
         }
 

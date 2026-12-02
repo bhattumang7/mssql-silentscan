@@ -19,7 +19,9 @@ internal static class SubsumedIndex
             put in INCLUDE - so for seeks the shorter index adds nothing the longer one lacks.
             Oracle-confirmed it is not redundant for scans: a scan over only its key columns reads
             the narrower index, which is smaller than the wide one, so dropping it can make such
-            scans read more pages. Every DML on the table still maintains both.
+            scans read more pages. Every INSERT and DELETE, and every UPDATE of a column in either
+            index, still maintains both; an UPDATE of other columns touches neither (checked on SQL
+            Server 2022 and 2025).
 
             Unlike `duplicate-index` (exact key-list equality), this rule catches the more common
             real-world shape: someone adds `IX_Orders_Status` on `(Status)`, and later - not knowing

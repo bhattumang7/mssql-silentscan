@@ -34,6 +34,12 @@ public sealed record TypedPredicateFinding(
     public string? ColumnTypeText => Column.Type?.ToString();
 
     [JsonIgnore]
+    public string ColumnTableText => Column.TableQualifiedName;
+
+    [JsonIgnore]
+    public string ColumnNameText => Column.ColumnName;
+
+    [JsonIgnore]
     public string? OtherOperandText => OtherOperand is PredicateOperand.Value value ? value.LiteralText ?? value.VariableName : null;
 
     TypedPredicateFinding IRelocatableFinding<TypedPredicateFinding>.Relocated(SourceSpan span, SourceSpan? callSite, FindingConfidence confidence) =>

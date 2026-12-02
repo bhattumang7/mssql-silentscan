@@ -27,6 +27,7 @@ public sealed partial class UnindexedForeignKeyVerifier : RuleVerifier<IndexDesi
             static (_, _, _) => Task.FromResult(0),
             (connection, transaction, cancellationToken) => TableAddress.ExecuteAsync(
                 connection, transaction, $"CREATE INDEX silentscan_probe_index ON {table.Table} ({keys});", cancellationToken),
-            static _ => false);
+            static _ => false,
+            options: new PerturbationOptions(Claim: PlanClaims.SeekGained("silentscan_probe_index", table.Touched.Name, columns[0])));
     }
 }

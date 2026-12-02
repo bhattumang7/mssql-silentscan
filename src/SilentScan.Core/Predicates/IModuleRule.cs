@@ -360,6 +360,10 @@ public interface IModuleRule
     {
     }
 
+    void OnEnterOutputIntoClause(OutputIntoClause node, ModuleWalker walker)
+    {
+    }
+
     void OnEnterConvertCall(ConvertCall node, ModuleWalker walker)
     {
     }

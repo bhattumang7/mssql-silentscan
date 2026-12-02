@@ -68,8 +68,61 @@ public static class VariableWriteSites
         }
     }
 
-    private static bool IsGuaranteedRow(QuerySpecification spec, SelectSetVariable element) =>
-        spec.FromClause is null || (spec.GroupByClause is null && ContainsTopLevelAggregate(element.Expression));
+    private static bool IsGuaranteedRow(QuerySpecification spec, SelectSetVariable element)
+    {
+        if (spec.HavingClause is not null || IsTopZero(spec.TopRowFilter))
+        {
+            return false;
+        }
+
+        if (spec.GroupByClause is null && ContainsTopLevelAggregate(element.Expression))
+        {
+            return true;
+        }
+
+        return spec.FromClause is null && (spec.WhereClause is null || IsConstantTrue(spec.WhereClause.SearchCondition));
+    }
+
+    private static bool IsTopZero(TopRowFilter? filter) =>
+        filter is { Expression: var expression } && Unwrap(expression) is IntegerLiteral { Value: var value } && decimal.TryParse(value, System.Globalization.CultureInfo.InvariantCulture, out var count) && count == 0;
+
+    private static ScalarExpression Unwrap(ScalarExpression expression)
+    {
+        while (expression is ParenthesisExpression parenthesized)
+        {
+            expression = parenthesized.Expression;
+        }
+
+        return expression;
+    }
+
+    private static bool IsConstantTrue(BooleanExpression condition)
+    {
+        while (condition is BooleanParenthesisExpression parenthesized)
+        {
+            condition = parenthesized.Expression;
+        }
+
+        if (condition is not BooleanComparisonExpression comparison
+            || Unwrap(comparison.FirstExpression) is not IntegerLiteral { Value: var left }
+            || Unwrap(comparison.SecondExpression) is not IntegerLiteral { Value: var right }
+            || !decimal.TryParse(left, System.Globalization.CultureInfo.InvariantCulture, out var leftValue)
+            || !decimal.TryParse(right, System.Globalization.CultureInfo.InvariantCulture, out var rightValue))
+        {
+            return false;
+        }
+
+        return comparison.ComparisonType switch
+        {
+            BooleanComparisonType.Equals => leftValue == rightValue,
+            BooleanComparisonType.NotEqualToBrackets or BooleanComparisonType.NotEqualToExclamation => leftValue != rightValue,
+            BooleanComparisonType.LessThan => leftValue < rightValue,
+            BooleanComparisonType.LessThanOrEqualTo => leftValue <= rightValue,
+            BooleanComparisonType.GreaterThan => leftValue > rightValue,
+            BooleanComparisonType.GreaterThanOrEqualTo => leftValue >= rightValue,
+            _ => false,
+        };
+    }
 
     public static bool ProducesAtMostOneRow(QueryExpression query)
     {

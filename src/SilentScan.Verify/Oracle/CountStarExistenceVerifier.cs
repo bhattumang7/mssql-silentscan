@@ -32,6 +32,8 @@ public sealed class CountStarExistenceVerifier : RuleVerifier<QueryAntiPatternFi
                 definition => assignment.Replace(definition, Inline, 1),
                 cancellationToken),
             static _ => false,
-            options: new PerturbationOptions(PlanCompiledInModule: true));
+            options: new PerturbationOptions(
+                PlanCompiledInModule: true,
+                Claim: PlanClaims.FewerAggregates("a full count that the inline existence test avoids")));
     }
 }

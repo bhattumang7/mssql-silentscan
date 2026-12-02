@@ -7,7 +7,7 @@ public static class Tier1ProbeBuilder
 {
     public static string? Build(SargabilityFinding finding, DatabaseCatalog catalog)
     {
-        if (finding.Kind == SargabilityFindingKind.RegexpSeekDropsMatches
+        if (finding.Kind is SargabilityFindingKind.RegexpSeekDropsMatches or SargabilityFindingKind.LikeSeekDropsMatches
             || finding.PredicateFragmentText is not { } fragmentText || finding.TableQualifiedName is not { } tableQualifiedName)
         {
             return null;

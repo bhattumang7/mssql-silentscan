@@ -4,7 +4,7 @@ using SilentScan.Core.Lineage;
 using SilentScan.Core.Parsing;
 using SilentScan.Core.Common;
 using SilentScan.Core.Predicates.Normalization;
-using static SilentScan.Core.Predicates.Normalization.NumericLiteralFolding;
+using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Predicates;
 
@@ -17,7 +17,8 @@ public static class CartesianJoinScanner
         parseResult.Fragment.Accept(walker);
     return Harvest(rule);
     }
-    internal static Rule CreateRule(string sourcePath, DatabaseCatalog? catalog = null) => new(sourcePath, catalog ?? new DatabaseCatalog());
+    internal static Rule CreateRule(string sourcePath, DatabaseCatalog? catalog = null, IReadOnlyDictionary<string, ResolvedRelation>? views = null) =>
+        new(sourcePath, catalog ?? new DatabaseCatalog(), views ?? EmptyResolvedViews);
 
     internal static IReadOnlyList<CartesianJoinFinding> Harvest(Rule rule) =>
             [
@@ -30,7 +31,7 @@ public static class CartesianJoinScanner
 
     private static readonly IReadOnlyDictionary<string, ResolvedRelation> EmptyResolvedViews = new Dictionary<string, ResolvedRelation>();
 
-    internal sealed class Rule(string sourcePath, DatabaseCatalog catalog) : IModuleRule
+    internal sealed class Rule(string sourcePath, DatabaseCatalog catalog, IReadOnlyDictionary<string, ResolvedRelation> views) : IModuleRule
     {
         private readonly StringComparer identifierComparer = catalog.IdentifierComparer;
 
@@ -138,7 +139,8 @@ public static class CartesianJoinScanner
                     continue;
                 }
 
-                if (PredicateSurvivalAnalyzer.IsUnsatisfiable(condition, columnRef => walker.ResolveColumnFacts(columnRef, scopeChain)))
+                if (PredicateSurvivalAnalyzer.IsUnsatisfiable(
+                        condition, columnRef => FactsIncludingViewTypes(columnRef, [first, second], scopeChain, walker)))
                 {
                     Findings.Add(new CartesianJoinFinding(
                         CartesianJoinKind.AlwaysFalseInnerJoinPredicate,
@@ -157,7 +159,6 @@ public static class CartesianJoinScanner
             {
                 if (join.QualifiedJoinType != QualifiedJoinType.Inner
                     || join.SearchCondition is not { } condition
-                    || join.FirstTableReference is not NamedTableReference first
                     || join.SecondTableReference is not NamedTableReference second
                     || PredicateSurvivalAnalyzer.IsUnsatisfiable(condition, columnRef => walker.ResolveColumnFacts(columnRef, scopeChain)))
                 {
@@ -165,93 +166,96 @@ public static class CartesianJoinScanner
                 }
 
                 var onConjuncts = PredicateTreeWalker.FlattenAnd(condition).ToList();
-                if (FindEquiJoinEdge(onConjuncts, AliasKey(first), AliasKey(second)) is not { } edge)
-                {
-                    continue;
-                }
-
                 var allConjuncts = onConjuncts.Concat(PredicateTreeWalker.FlattenAnd(whereClause?.SearchCondition)).ToList();
-                var firstRange = BuildNumericRange(allConjuncts, edge.FirstQualifier, edge.FirstColumn);
-                var secondRange = BuildNumericRange(allConjuncts, edge.SecondQualifier, edge.SecondColumn);
-
-                if (!firstRange.Intersect(secondRange).IsEmpty)
+                var emptyWith = PredicateTreeWalker.FlattenNamedTables(join.FirstTableReference).FirstOrDefault(first =>
+                    FindEquiJoinEdge(onConjuncts, AliasKey(first), AliasKey(second)) is { } edge
+                    && JoinedColumnRanges.CannotMatch(
+                        allConjuncts, Joined(edge.First, first, scopeChain, walker), Joined(edge.Second, second, scopeChain, walker)));
+                if (emptyWith is null)
                 {
                     continue;
                 }
 
                 Findings.Add(new CartesianJoinFinding(
                     CartesianJoinKind.JoinPredicateEmptyWithWhereClause,
-                    SchemaObjectNameHelper.Qualify(first.SchemaObject),
+                    SchemaObjectNameHelper.Qualify(emptyWith.SchemaObject),
                     SchemaObjectNameHelper.Qualify(second.SchemaObject),
                     sourcePath, condition.StartLine, condition.StartColumn,
                     FindingConfidence.High));
             }
         }
 
-        private readonly record struct EquiJoinEdge(string FirstQualifier, string FirstColumn, string SecondQualifier, string SecondColumn);
+        private readonly record struct EquiJoinEdge(ColumnReferenceExpression First, ColumnReferenceExpression Second);
+
+        private JoinedColumnRanges.JoinedColumn Joined(
+            ColumnReferenceExpression reference, NamedTableReference table, ScopeChain scopeChain, ModuleWalker walker)
+        {
+            var identifiers = reference.MultiPartIdentifier.Identifiers;
+            var type = ScalarExpressionResolver.ResolveScalarType(
+                    reference, scopeChain, sourcePath, new ScalarExpressionResolver.ScalarTypeContext(Ledger: null, catalog.TypeAliases, catalog))
+                ?? ViewColumnType(table, identifiers[^1].Value, walker);
+            return new JoinedColumnRanges.JoinedColumn(identifiers[^2].Value, identifiers[^1].Value, type);
+        }
+
+        private PredicateSurvivalAnalyzer.ColumnFacts FactsIncludingViewTypes(
+            ColumnReferenceExpression reference, IReadOnlyList<NamedTableReference> tables, ScopeChain scopeChain, ModuleWalker walker)
+        {
+            var facts = walker.ResolveColumnFacts(reference, scopeChain);
+            if (facts.ValueType is not null || reference.MultiPartIdentifier?.Identifiers is not [.., { } qualifier, { } column])
+            {
+                return facts;
+            }
+
+            var table = tables.FirstOrDefault(candidate => identifierComparer.Equals(AliasKey(candidate), qualifier.Value));
+            return table is not null && ViewColumnType(table, column.Value, walker) is { } type
+                ? ModuleWalker.FactsOfComputedType(type)
+                : facts;
+        }
+
+        private SqlType? ViewColumnType(NamedTableReference table, string column, ModuleWalker walker)
+        {
+            if (table.SchemaObject.SchemaIdentifier is null && walker.CurrentCteRelations().ContainsKey(table.SchemaObject.BaseIdentifier.Value))
+            {
+                return null;
+            }
+
+            var name = catalog.StripSelfReferencingDatabasePrefix(catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(table.SchemaObject)));
+            return views.TryGetValue(name, out var view) && view.FindColumn(column, identifierComparer) is { } viewColumn
+                ? ColumnProvenanceAnalysis.TryGetScalarType(viewColumn.Provenance)
+                : null;
+        }
 
         private static EquiJoinEdge? FindEquiJoinEdge(IEnumerable<BooleanExpression> conjuncts, string firstAlias, string secondAlias)
         {
             foreach (var conjunct in conjuncts)
             {
                 if (conjunct is not BooleanComparisonExpression { ComparisonType: BooleanComparisonType.Equals } cmp
-                    || TryGetQualifiedColumn(cmp.FirstExpression) is not { } left
-                    || TryGetQualifiedColumn(cmp.SecondExpression) is not { } right)
+                    || cmp.FirstExpression is not ColumnReferenceExpression leftReference
+                    || cmp.SecondExpression is not ColumnReferenceExpression rightReference
+                    || QualifierOf(leftReference) is not { } left
+                    || QualifierOf(rightReference) is not { } right)
                 {
                     continue;
                 }
 
-                if (string.Equals(left.Qualifier, firstAlias, StringComparison.OrdinalIgnoreCase)
-                    && string.Equals(right.Qualifier, secondAlias, StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(left, firstAlias, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(right, secondAlias, StringComparison.OrdinalIgnoreCase))
                 {
-                    return new EquiJoinEdge(left.Qualifier, left.Column, right.Qualifier, right.Column);
+                    return new EquiJoinEdge(leftReference, rightReference);
                 }
 
-                if (string.Equals(left.Qualifier, secondAlias, StringComparison.OrdinalIgnoreCase)
-                    && string.Equals(right.Qualifier, firstAlias, StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(left, secondAlias, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(right, firstAlias, StringComparison.OrdinalIgnoreCase))
                 {
-                    return new EquiJoinEdge(right.Qualifier, right.Column, left.Qualifier, left.Column);
+                    return new EquiJoinEdge(rightReference, leftReference);
                 }
             }
 
             return null;
         }
 
-        private static (string Qualifier, string Column)? TryGetQualifiedColumn(ScalarExpression expr) =>
-            expr is ColumnReferenceExpression { MultiPartIdentifier.Identifiers: { Count: >= 2 } ids }
-                ? (ids[^2].Value, ids[^1].Value)
-                : null;
-
-        private static NumericValueRangeSet BuildNumericRange(IEnumerable<BooleanExpression> conjuncts, string qualifier, string column)
-        {
-            var range = NumericValueRangeSet.Universal;
-            foreach (var conjunct in conjuncts)
-            {
-                if (conjunct is not BooleanComparisonExpression cmp || CmpOpHelper.ToCmpOp(cmp.ComparisonType) is not { } op)
-                {
-                    continue;
-                }
-
-                if (TryGetQualifiedColumn(cmp.FirstExpression) is { } left && MatchesColumn(left, qualifier, column)
-                    && TryGetNumericLiteral(cmp.SecondExpression) is { } rightValue)
-                {
-                    range = range.Intersect(ToRangeSet(op, rightValue));
-                    continue;
-                }
-
-                if (TryGetQualifiedColumn(cmp.SecondExpression) is { } right && MatchesColumn(right, qualifier, column)
-                    && TryGetNumericLiteral(cmp.FirstExpression) is { } leftValue)
-                {
-                    range = range.Intersect(ToRangeSet(CmpOpHelper.Flip(op), leftValue));
-                }
-            }
-
-            return range;
-        }
-
-        private static bool MatchesColumn((string Qualifier, string Column) candidate, string qualifier, string column) =>
-            string.Equals(candidate.Qualifier, qualifier, StringComparison.OrdinalIgnoreCase)
-            && string.Equals(candidate.Column, column, StringComparison.OrdinalIgnoreCase);
+        private static string? QualifierOf(ColumnReferenceExpression reference) =>
+            reference.MultiPartIdentifier?.Identifiers is { Count: >= 2 } ids ? ids[^2].Value : null;
 
         private void ReportExplicitCrossJoinGaps(
             IList<TableReference> topLevel, AliasUnionFind unionFind, string sourcePath)

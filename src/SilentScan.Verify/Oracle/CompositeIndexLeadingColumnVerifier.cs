@@ -25,6 +25,7 @@ public sealed partial class CompositeIndexLeadingColumnVerifier : RuleVerifier<C
             static (_, _, _) => Task.FromResult(0),
             (connection, transaction, cancellationToken) => TableAddress.ExecuteAsync(
                 connection, transaction, $"CREATE INDEX silentscan_probe_index ON {table.Table} ([{finding.ViolatingColumnName}]);", cancellationToken),
-            static _ => false);
+            static _ => false,
+            options: new PerturbationOptions(Claim: PlanClaims.SeekGained("silentscan_probe_index", table.Touched.Name, finding.ViolatingColumnName)));
     }
 }

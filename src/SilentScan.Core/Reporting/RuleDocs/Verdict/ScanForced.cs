@@ -29,6 +29,12 @@ internal static class ScanForced
             a mismatch that's invisible in the C#/Java source and only visible by comparing the
             column's DDL against the parameter's declared type.
 
+            LIKE is the one comparison that type precedence does not decide. It compares characters,
+            so a numeric, date, uniqueidentifier or binary column matched with LIKE is converted to a
+            character type whatever the pattern's type is, and the index on it cannot be seeked. A
+            character column matched with LIKE against a number or a date keeps its seek, because
+            the value is converted instead.
+
             The finding states the conversion itself, which the plan shows whenever the two types
             differ in this way, whether or not the column is indexed today. An index that leads
             with the column is what makes the conversion expensive, so adding one later turns a

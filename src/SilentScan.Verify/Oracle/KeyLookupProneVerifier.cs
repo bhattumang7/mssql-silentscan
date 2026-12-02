@@ -45,7 +45,7 @@ public sealed partial class KeyLookupProneVerifier : RuleVerifier<IndexCoverageF
                     cancellationToken);
             },
             static _ => false,
-            options: new PerturbationOptions(TouchesReadAfterCondition: true));
+            options: new PerturbationOptions(TouchesReadAfterCondition: true, Claim: PlanClaims.LookupGone(table.Touched.Name)));
     }
 
     private static async Task<bool> IsPlainNonclusteredAsync(

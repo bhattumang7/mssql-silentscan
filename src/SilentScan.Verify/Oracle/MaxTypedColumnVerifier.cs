@@ -71,6 +71,7 @@ public sealed partial class MaxTypedColumnVerifier : RuleVerifier<MaxTypedColumn
 
                 return -1;
             },
-            static _ => false);
+            static _ => false,
+            options: new PerturbationOptions(Claim: PlanClaims.SeekLost(table.Touched.Name, finding.ColumnName)));
     }
 }

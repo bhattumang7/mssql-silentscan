@@ -18,8 +18,11 @@ public sealed class HintedIndexVerifier : RuleVerifier<IndexHintFinding>
             Difference.PlanChanged,
             static (_, _, _) => Task.FromResult(0),
             (connection, transaction, cancellationToken) => ModuleRecompiler.RecompileAsync(
-                connection, transaction, finding.SourcePath, string.Empty, definition => hint.Replace(definition, string.Empty, 1), cancellationToken),
+                connection, transaction, finding.SourcePath, string.Empty,
+                definition => PlanClaims.ReplaceCovering(hint, definition, finding.Line, string.Empty), cancellationToken),
             static _ => false,
-            options: new PerturbationOptions(PlanCompiledInModule: true));
+            options: new PerturbationOptions(
+                PlanCompiledInModule: true,
+                Claim: PlanClaims.ForcedScanGone(finding.HintedIndexName, new FlaggedStatement(finding.SourcePath, finding.Line))));
     }
 }

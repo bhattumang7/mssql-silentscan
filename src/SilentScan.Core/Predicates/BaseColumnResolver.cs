@@ -118,7 +118,8 @@ internal static class BaseColumnResolver
         HashSet<(string Table, string Column)> sink,
         DatabaseCatalog? catalog = null,
         bool valuePositionsOnly = false,
-        bool skipOverwrittenColumns = false) : TSqlFragmentVisitor
+        bool skipOverwrittenColumns = false,
+        ISet<ColumnReferenceExpression>? ignoredReferences = null) : TSqlFragmentVisitor
     {
         public override void ExplicitVisit(AssignmentSetClause node)
         {
@@ -186,6 +187,10 @@ internal static class BaseColumnResolver
 
         public override void ExplicitVisit(ColumnReferenceExpression node)
         {
+            if (ignoredReferences?.Contains(node) == true)
+            {
+                return;
+            }
 
             if (node.ColumnType != ColumnType.Wildcard)
             {

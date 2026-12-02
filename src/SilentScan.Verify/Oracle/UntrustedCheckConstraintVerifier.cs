@@ -28,6 +28,7 @@ public sealed partial class UntrustedCheckConstraintVerifier : RuleVerifier<Untr
                 transaction,
                 $"ALTER TABLE {table.Table} WITH CHECK CHECK CONSTRAINT [{finding.ConstraintName}];",
                 cancellationToken),
-            static _ => false);
+            static _ => false,
+            options: new PerturbationOptions(Claim: PlanClaims.FewerAccesses(table.Touched.Name)));
     }
 }

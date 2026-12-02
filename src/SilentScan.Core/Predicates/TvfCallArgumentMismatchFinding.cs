@@ -15,9 +15,10 @@ public sealed record TvfCallArgumentMismatchFinding(
     [property: JsonIgnore] int Line,
     [property: JsonIgnore] int Column,
     FindingConfidence Confidence = FindingConfidence.High,
-    SourceSpan? DynamicSqlCallSite = null) : IRelocatableFinding<TvfCallArgumentMismatchFinding>, IFinding
+    SourceSpan? DynamicSqlCallSite = null,
+    [property: JsonIgnore] bool IsScalarFunction = false) : IRelocatableFinding<TvfCallArgumentMismatchFinding>, IFinding
 {
-    public string RuleId { get; } = FindingRuleIds.TvfCallArgumentMismatchRuleId;
+    public string RuleId => IsScalarFunction ? FindingRuleIds.ScalarFunctionArgumentMismatchRuleId : FindingRuleIds.TvfCallArgumentMismatchRuleId;
 
     public SourceSpan Location => new(SourcePath, Line, Column);
     int IRelocatableFinding.PositionColumn => Column;

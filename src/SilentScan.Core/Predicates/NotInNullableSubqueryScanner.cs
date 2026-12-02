@@ -123,6 +123,11 @@ public static class NotInNullableSubqueryScanner
                 return;
             }
 
+            if (!innerColumn.IsNullableSide && CheckConstraintNullability.IsEffectivelyNotNull(catalog, innerColumn.TableQualifiedName, innerColumn.ColumnName))
+            {
+                return;
+            }
+
             if (HasDefensiveNotNullFilter([subquerySpec.WhereClause?.SearchCondition, subquerySpec.HavingClause?.SearchCondition, .. NullRejection.PreservedInnerJoinConditions(subquerySpec.FromClause)], innerColumn.TableQualifiedName, innerColumn.ColumnName, subqueryScopeChain))
             {
                 return;

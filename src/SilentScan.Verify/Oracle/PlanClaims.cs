@@ -1,0 +1,159 @@
+using System.Text.RegularExpressions;
+using System.Xml.Linq;
+
+namespace SilentScan.Verify.Oracle;
+
+[VerifierSupport]
+public sealed record FlaggedStatement(string ModuleQualifiedName, int Line);
+
+[VerifierSupport]
+public sealed record PlanClaim(Func<PlanView, PlanView, bool> Holds, string Description, FlaggedStatement? Statement = null);
+
+[VerifierSupport]
+public sealed class PlanView(IReadOnlyList<XElement> statements)
+{
+    public bool IsEmpty => statements.Count == 0;
+
+    private IEnumerable<XElement> Operators => statements.SelectMany(s => s.DescendantsAndSelf()).Where(e => e.Name.LocalName == "RelOp");
+
+    private static IEnumerable<XElement> Accesses(XElement relationalOperator) =>
+        relationalOperator.Elements()
+            .Where(access => access.Elements().Any(e => e.Name.LocalName == "Object"));
+
+    private IEnumerable<(XElement Operator, XElement Access, XElement Object)> Reads =>
+        from relationalOperator in Operators
+        from access in Accesses(relationalOperator)
+        from target in access.Elements()
+        where target.Name.LocalName == "Object"
+        select (relationalOperator, access, target);
+
+    private static bool IsSeek(XElement access) => access.Elements().Any(e => e.Name.LocalName == "SeekPredicates");
+
+    private static bool IsLookup(XElement relationalOperator, XElement access) =>
+        (string?)access.Attribute("Lookup") is "1" or "true" || PhysicalOp(relationalOperator) == "RID Lookup";
+
+    private static string? PhysicalOp(XElement relationalOperator) => (string?)relationalOperator.Attribute("PhysicalOp");
+
+    private static bool Named(XElement element, string attribute, string? name) =>
+        name is null || string.Equals(((string?)element.Attribute(attribute))?.Trim('[', ']'), name, StringComparison.OrdinalIgnoreCase);
+
+    public bool SeeksIndex(string index) => Reads.Any(read => Named(read.Object, "Index", index) && IsSeek(read.Access));
+
+    public bool ScansIndex(string index) => Reads.Any(read => Named(read.Object, "Index", index) && !IsSeek(read.Access));
+
+    public bool UsesIndex(string index) => Reads.Any(read => Named(read.Object, "Index", index));
+
+    public bool SeeksColumn(string? table, string column) =>
+        Reads.Any(read => !IsLookup(read.Operator, read.Access) && read.Access.Elements()
+            .Where(e => e.Name.LocalName == "SeekPredicates")
+            .SelectMany(seek => seek.Descendants())
+            .Where(e => e.Name.LocalName == "RangeColumns")
+            .SelectMany(range => range.Elements())
+            .Any(reference => Named(reference, "Table", table) && Named(reference, "Column", column)));
+
+    public int AccessesOf(string table) => Reads.Count(read => Named(read.Object, "Table", table));
+
+    public int LookupsOf(string table) => Reads.Count(read => Named(read.Object, "Table", table) && IsLookup(read.Operator, read.Access));
+
+    public bool InsertsInSerialZone =>
+        Operators.Any(e => PhysicalOp(e) == "Parallelism")
+        && Operators.Any(e => PhysicalOp(e)?.Contains("Insert", StringComparison.Ordinal) == true && (string?)e.Attribute("Parallel") != "1");
+
+    public bool InsertsInParallelZone =>
+        Operators.Any(e => PhysicalOp(e)?.Contains("Insert", StringComparison.Ordinal) == true && (string?)e.Attribute("Parallel") == "1");
+
+    public int Aggregates => Operators.Count(o => (string?)o.Attribute("LogicalOp") is "Aggregate" or "Partial Aggregate");
+}
+
+[VerifierSupport]
+internal static class PlanClaims
+{
+    public static PlanClaim SeekGained(string index, string table, string column) =>
+        new(
+            (baseline, perturbed) => !baseline.SeeksColumn(table, column) && perturbed.SeeksIndex(index),
+            $"a seek on [{column}] through [{index}] that the statement did not have before");
+
+    public static PlanClaim SeekLost(string? table, string column, FlaggedStatement? statement = null) =>
+        new(
+            (baseline, perturbed) => baseline.SeeksColumn(table, column) && !perturbed.SeeksColumn(table, column),
+            $"a seek on [{column}] that is lost",
+            statement);
+
+    public static PlanClaim SeekAppears(string? table, string column, FlaggedStatement statement) =>
+        new(
+            (baseline, perturbed) => !baseline.SeeksColumn(table, column) && perturbed.SeeksColumn(table, column),
+            $"a seek on [{column}] that the statement did not have before",
+            statement);
+
+    public static PlanClaim LookupGone(string table) =>
+        new(
+            (baseline, perturbed) => baseline.LookupsOf(table) > 0 && perturbed.LookupsOf(table) == 0,
+            $"a key or row lookup on [{table}] that goes away");
+
+    public static PlanClaim MoreAccesses(string table) =>
+        new(
+            (baseline, perturbed) => baseline.AccessesOf(table) < perturbed.AccessesOf(table),
+            $"a read of [{table}] that the engine had removed");
+
+    public static PlanClaim FewerAccesses(string table) =>
+        new(
+            (baseline, perturbed) => perturbed.AccessesOf(table) < baseline.AccessesOf(table),
+            $"a read of [{table}] that the engine removes");
+
+    public static PlanClaim ForcedScanGone(string index, FlaggedStatement statement) =>
+        new(
+            (baseline, perturbed) => baseline.ScansIndex(index) && !baseline.SeeksIndex(index) && !perturbed.ScansIndex(index),
+            $"a scan of [{index}] that only the hint causes",
+            statement);
+
+    public static PlanClaim IndexUseGained(string index, FlaggedStatement? statement = null) =>
+        new(
+            (baseline, perturbed) => !baseline.UsesIndex(index) && perturbed.UsesIndex(index),
+            $"a use of [{index}] that the statement did not have before",
+            statement);
+
+    public static PlanClaim ObjectUseGained(string table) =>
+        new(
+            (baseline, perturbed) => baseline.AccessesOf(table) < perturbed.AccessesOf(table),
+            $"a read of [{table}] that the module did not have before");
+
+    public static PlanClaim InsertMovedIntoParallelZone(FlaggedStatement statement) =>
+        new(
+            (baseline, perturbed) => baseline.InsertsInSerialZone && perturbed.InsertsInParallelZone,
+            "a table insert that runs in the parallel zone once the identity compute is gone",
+            statement);
+
+    public static PlanClaim FewerAggregates(string description) =>
+        new((baseline, perturbed) => perturbed.Aggregates < baseline.Aggregates, description);
+
+    public static string ReplaceCovering(Regex pattern, string definition, int line, string replacement)
+    {
+        var matches = pattern.Matches(definition);
+        var covering = matches.FirstOrDefault(m => LineOf(definition, m.Index) <= line && line <= LineOf(definition, m.Index + m.Length))
+            ?? (matches.Count == 1 ? matches[0] : null);
+        return covering is null
+            ? definition
+            : string.Concat(definition.AsSpan(0, covering.Index), covering.Result(replacement), definition.AsSpan(covering.Index + covering.Length));
+    }
+
+    public static bool CoversLine(string definition, string statementText, int line)
+    {
+        var text = statementText.Trim();
+        if (text.Length == 0)
+        {
+            return false;
+        }
+
+        for (var at = definition.IndexOf(text, StringComparison.Ordinal); at >= 0; at = definition.IndexOf(text, at + 1, StringComparison.Ordinal))
+        {
+            if (LineOf(definition, at) <= line && line <= LineOf(definition, at + text.Length))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static int LineOf(string text, int offset) => 1 + text.AsSpan(0, offset).Count('\n');
+}

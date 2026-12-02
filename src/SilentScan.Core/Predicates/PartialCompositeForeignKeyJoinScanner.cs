@@ -3,6 +3,7 @@ using SilentScan.Core.Catalog;
 using SilentScan.Core.Lineage;
 using SilentScan.Core.Parsing;
 using SilentScan.Core.Predicates.Normalization;
+using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Predicates;
 
@@ -18,10 +19,10 @@ public static class PartialCompositeForeignKeyJoinScanner
 
     public static IReadOnlyList<CompositeForeignKey> BuildCompositeForeignKeys(DatabaseCatalog catalog) =>
         [.. catalog.ForeignKeys
-            .GroupBy(fk => fk.ConstraintName, catalog.IdentifierComparer)
+            .GroupBy(fk => $"{fk.ParentTableQualifiedName}\u001f{fk.ConstraintName}", catalog.IdentifierComparer)
             .Where(g => g.Count() >= 2)
             .Select(g => new CompositeForeignKey(
-                g.Key,
+                g.First().ConstraintName,
                 g.First().ParentTableQualifiedName,
                 g.First().ReferencedTableQualifiedName,
                 [.. g.Select(fk => new ForeignKeyColumnPair(fk.ParentColumnName, fk.ReferencedColumnName))]))];
@@ -53,8 +54,20 @@ public static class PartialCompositeForeignKeyJoinScanner
 
     internal sealed record Equality(ScalarExpression FirstExpression, ScalarExpression SecondExpression);
 
-    internal sealed class Rule(string sourcePath, DatabaseCatalog catalog, IReadOnlyList<CompositeForeignKey> compositeForeignKeys) : IModuleRule
+    private sealed record FromScope(
+        ScopeChain ScopeChain, RestrictingJoinConditions Restrictions, IReadOnlyList<Equality> StatementWide, IReadOnlyList<Equality> Filtering,
+        IReadOnlyList<(string Alias, string Table)> BaseTables);
+
+    private sealed record Orientation(bool Honoured, PartialCompositeForeignKeyJoinFinding? Partial);
+
+    internal sealed class Rule(string sourcePath, DatabaseCatalog databaseCatalog, IReadOnlyList<CompositeForeignKey> compositeForeignKeys) : VariableTrackingModuleRule(databaseCatalog), IModuleRule
     {
+        private readonly DatabaseCatalog catalog = databaseCatalog;
+
+        private readonly ChildRowPinning pinning = new(sourcePath, databaseCatalog);
+
+        private readonly DirectColumnResolver directColumns = new(databaseCatalog);
+
         public List<PartialCompositeForeignKeyJoinFinding> Findings { get; } = [];
 
         public void OnEnterQuerySpecificationScope(QuerySpecification node, ScopeChain scopeChain, ModuleWalker walker) =>
@@ -83,6 +96,7 @@ public static class PartialCompositeForeignKeyJoinScanner
             {
                 (byAlias, ordered),
             };
+            scopeChain.AddRange(walker.CurrentScopeChain().Skip(1));
 
             if (PredicateSurvivalAnalyzer.IsUnsatisfiable(whereClause?.SearchCondition, columnRef => walker.ResolveColumnFacts(columnRef, scopeChain)))
             {
@@ -99,170 +113,236 @@ public static class PartialCompositeForeignKeyJoinScanner
                 .SelectMany(j => PredicateTreeWalker.FlattenAnd(j.SearchCondition))
                 .Concat(PredicateTreeWalker.FlattenAnd(whereClause?.SearchCondition)));
 
+            var filteringEqualities = Equalities(joinNodes
+                .Where(j => j.QualifiedJoinType == QualifiedJoinType.Inner)
+                .SelectMany(j => PredicateTreeWalker.FlattenAnd(j.SearchCondition))
+                .Concat(PredicateTreeWalker.FlattenAnd(whereClause?.SearchCondition)));
+
+            var scope = new FromScope(
+                scopeChain,
+                new RestrictingJoinConditions(catalog, scopeChain, joinNodes, whereClause?.SearchCondition),
+                statementWideEqualities,
+                filteringEqualities,
+                BaseTablesOf(byAlias));
+
             var directlyJoinedTablePairs = new HashSet<(string, string)>(TableColumnKeyComparer.For(catalog));
             foreach (var join in joinNodes)
             {
-                InspectJoin(join, byAlias, scopeChain, statementWideEqualities, directlyJoinedTablePairs);
+                InspectJoin(join, byAlias, scope, directlyJoinedTablePairs);
             }
 
-            InspectCommaJoins(ordered, statementWideEqualities, scopeChain, directlyJoinedTablePairs, fromClause);
+            InspectCommaJoins(scope, directlyJoinedTablePairs, fromClause);
         }
 
-        private static List<Equality> Equalities(IEnumerable<BooleanExpression> conjuncts) =>
+        private List<(string Alias, string Table)> BaseTablesOf(IReadOnlyDictionary<string, ScopeEntry> byAlias) =>
+            [.. byAlias
+                .Where(e => !e.Value.IsViewLayer && e.Value.Relation.QualifiedName is { } name && catalog.Find(name)?.Kind == CatalogTableKind.Table)
+                .Select(e => (Alias: e.Key, Table: e.Value.Relation.QualifiedName!))];
+
+        private List<Equality> Equalities(IEnumerable<BooleanExpression> conjuncts) =>
             [.. conjuncts.Select(AsEquality).OfType<Equality>()];
 
-        private static Equality? AsEquality(BooleanExpression conjunct) => conjunct switch
+        private Equality? AsEquality(BooleanExpression conjunct) => conjunct switch
         {
             BooleanComparisonExpression { ComparisonType: BooleanComparisonType.Equals } comparison =>
                 new Equality(comparison.FirstExpression, comparison.SecondExpression),
             DistinctPredicate { IsNot: true } distinct => new Equality(distinct.FirstExpression, distinct.SecondExpression),
+            BooleanBinaryExpression when NullSafeEqualityIdiom.TryMatch(conjunct, catalog.IdentifierComparer, out var first, out var second) =>
+                new Equality(first, second),
             _ => null,
         };
 
         private void InspectJoin(
             QualifiedJoin join,
             IReadOnlyDictionary<string, ScopeEntry> byAlias,
-            IReadOnlyList<(IReadOnlyDictionary<string, ScopeEntry> ByAlias, IReadOnlyList<ScopeEntry> Ordered)> scopeChain,
-            IReadOnlyList<Equality> statementWideEqualities,
+            FromScope scope,
             HashSet<(string, string)> directlyJoinedTablePairs)
         {
+            var joinEqualities = Equalities(PredicateTreeWalker.FlattenAnd(join.SearchCondition));
+            var direct = join.FirstTableReference is NamedTableReference && join.SecondTableReference is NamedTableReference;
 
-            var firstTable = ResolveDirectBaseTable(join.FirstTableReference, byAlias);
-            var secondTable = ResolveDirectBaseTable(join.SecondTableReference, byAlias);
-            if (firstTable is null || secondTable is null)
+            var secondTables = BaseTablesUnder(join.SecondTableReference, byAlias).ToList();
+            var tablePairs = BaseTablesUnder(join.FirstTableReference, byAlias)
+                .SelectMany(_ => secondTables, (first, second) => (First: first, Second: second))
+                .Where(pair => direct || IsCoveredBy(pair.First, pair.Second, scope, joinEqualities))
+                .ToList();
+
+            foreach (var (first, second) in tablePairs)
             {
-                return;
+                directlyJoinedTablePairs.Add(NormalizedPair(first.Table, second.Table));
+
+                foreach (var fk in FindCandidateForeignKeys(first.Table, second.Table))
+                {
+                    var orientations = Orient(fk, first, second)
+                        .Select(sides => Evaluate(fk, sides, scope, joinEqualities, [.. joinEqualities, .. scope.Filtering], join.StartLine, join.StartColumn));
+                    if (PartialUnlessHonoured(orientations) is { } finding)
+                    {
+                        Findings.Add(finding);
+                    }
+                }
+            }
+        }
+
+        private IEnumerable<(string Alias, string Table)> BaseTablesUnder(
+            TableReference tableReference, IReadOnlyDictionary<string, ScopeEntry> byAlias) => tableReference switch
+            {
+                JoinTableReference nested => BaseTablesUnder(nested.FirstTableReference, byAlias)
+                    .Concat(BaseTablesUnder(nested.SecondTableReference, byAlias)),
+                JoinParenthesisTableReference parenthesis => BaseTablesUnder(parenthesis.Join, byAlias),
+                NamedTableReference named when ResolveDirectBaseTable(named, byAlias) is { } table =>
+                    [(named.Alias?.Value ?? named.SchemaObject.BaseIdentifier.Value, table)],
+                _ => [],
+            };
+
+        private bool IsCoveredBy(
+            (string Alias, string Table) first, (string Alias, string Table) second, FromScope scope, IReadOnlyList<Equality> equalities) =>
+            FindCandidateForeignKeys(first.Table, second.Table)
+                .Any(fk => Orient(fk, first, second).Any(sides => CoveredPairs(fk, sides, scope, equalities).Count > 0));
+
+        private List<ForeignKeyColumnPair> CoveredPairs(
+            CompositeForeignKey fk, JoinSides sides, FromScope scope, IReadOnlyList<Equality> equalities) =>
+            [.. fk.Pairs.Where(p => equalities.Any(equality => PredicateCoversPair(equality, scope.ScopeChain, sides, p)))];
+
+        private static PartialCompositeForeignKeyJoinFinding? PartialUnlessHonoured(IEnumerable<Orientation> orientations)
+        {
+            var evaluated = orientations.ToList();
+            return evaluated.Exists(o => o.Honoured)
+                ? null
+                : evaluated.Select(o => o.Partial).OfType<PartialCompositeForeignKeyJoinFinding>().MaxBy(f => f.MatchedColumnPairs.Count);
+        }
+
+        private IEnumerable<JoinSides> Orient(CompositeForeignKey fk, (string Alias, string Table) first, (string Alias, string Table) second)
+        {
+            if (Eq(fk.ParentTableQualifiedName, first.Table) && Eq(fk.ReferencedTableQualifiedName, second.Table))
+            {
+                yield return new JoinSides(first.Alias, first.Table, second.Alias, second.Table);
             }
 
-            directlyJoinedTablePairs.Add(NormalizedPair(firstTable, secondTable));
-
-            var joinEqualities = Equalities(PredicateTreeWalker.FlattenAnd(join.SearchCondition));
-
-            foreach (var fk in FindCandidateForeignKeys(firstTable, secondTable))
+            if (Eq(fk.ParentTableQualifiedName, second.Table) && Eq(fk.ReferencedTableQualifiedName, first.Table))
             {
-                TryReportFinding(fk, joinEqualities, statementWideEqualities, scopeChain, join.StartLine, join.StartColumn);
+                yield return new JoinSides(second.Alias, second.Table, first.Alias, first.Table);
             }
         }
 
         private void InspectCommaJoins(
-            IReadOnlyList<ScopeEntry> ordered,
-            IReadOnlyList<Equality> statementWideEqualities,
-            IReadOnlyList<(IReadOnlyDictionary<string, ScopeEntry> ByAlias, IReadOnlyList<ScopeEntry> Ordered)> scopeChain,
+            FromScope scope,
             HashSet<(string, string)> directlyJoinedTablePairs,
             FromClause fromClause)
         {
-            var baseTables = ordered
-                .Where(e => !e.IsViewLayer)
-                .Select(e => e.Relation.QualifiedName)
-                .Where(name => name is not null && catalog.Find(name)?.Kind == CatalogTableKind.Table)
-                .Select(name => name!)
-                .Distinct(catalog.IdentifierComparer)
-                .ToList();
+            var baseTables = scope.BaseTables;
+            var aliasPairs =
+                from i in Enumerable.Range(0, baseTables.Count)
+                from j in Enumerable.Range(i + 1, baseTables.Count - i - 1)
+                where !directlyJoinedTablePairs.Contains(NormalizedPair(baseTables[i].Table, baseTables[j].Table))
+                select (First: baseTables[i], Second: baseTables[j]);
 
-            for (var i = 0; i < baseTables.Count; i++)
+            foreach (var sameTables in aliasPairs.GroupBy(p => NormalizedPair(p.First.Table, p.Second.Table), TableColumnKeyComparer.For(catalog)))
             {
-                for (var j = i + 1; j < baseTables.Count; j++)
+                foreach (var fk in FindCandidateForeignKeys(sameTables.Key.Item1, sameTables.Key.Item2))
                 {
-                    var pairKey = NormalizedPair(baseTables[i], baseTables[j]);
-                    if (directlyJoinedTablePairs.Contains(pairKey))
+                    var finding = sameTables
+                        .Select(pair => PartialUnlessHonoured(Orient(fk, pair.First, pair.Second)
+                            .Select(sides => Evaluate(fk, sides, scope, scope.StatementWide, scope.Filtering, fromClause.StartLine, fromClause.StartColumn))))
+                        .FirstOrDefault(f => f is not null);
+                    if (finding is not null)
                     {
-                        continue;
-                    }
-
-                    foreach (var fk in FindCandidateForeignKeys(baseTables[i], baseTables[j]))
-                    {
-
-                        TryReportFinding(fk, statementWideEqualities, statementWideEqualities, scopeChain, fromClause.StartLine, fromClause.StartColumn);
+                        Findings.Add(finding);
                     }
                 }
             }
         }
 
-        private void TryReportFinding(
+        private Orientation Evaluate(
             CompositeForeignKey fk,
+            JoinSides sides,
+            FromScope scope,
             IReadOnlyList<Equality> localEqualities,
-            IReadOnlyList<Equality> statementWideEqualities,
-            IReadOnlyList<(IReadOnlyDictionary<string, ScopeEntry> ByAlias, IReadOnlyList<ScopeEntry> Ordered)> scopeChain,
+            IReadOnlyList<Equality> pinningEqualities,
             int line, int column)
         {
-            var coveredLocally = fk.Pairs.Where(p => localEqualities.Any(pred => PredicateCoversPair(pred, scopeChain, fk, p))).ToList();
-            if (coveredLocally.Count == 0)
-            {
-
-                return;
-            }
-
-            var equated = EquatedColumns(statementWideEqualities, scopeChain);
-            var missingEverywhere = fk.Pairs
-                .Where(p => !equated.AreEqual(
-                    (fk.ParentTableQualifiedName, p.ParentColumnName), (fk.ReferencedTableQualifiedName, p.ReferencedColumnName)))
-                .ToList();
+            var equalities = GraphBetween(sides, scope);
+            var notEquated = fk.Pairs.Where(p => !IsEquated(fk, sides, p, equalities)).ToList();
+            var pinned = notEquated.Where(p => IsPinnedByChildRowExpression(fk, sides, p, equalities, pinningEqualities, scope.ScopeChain)).ToList();
+            var missingEverywhere = notEquated.Except(pinned).ToList();
             if (missingEverywhere.Count == 0)
             {
-
-                return;
+                return new Orientation(Honoured: true, Partial: null);
             }
 
-            if (IsSuppressedByUniqueIndex(fk, coveredLocally, statementWideEqualities, scopeChain))
+            var coveredLocally = CoveredPairs(fk, sides, scope, localEqualities);
+            if (coveredLocally.Count == 0)
             {
-                return;
+                return new Orientation(Honoured: false, Partial: null);
             }
 
-            Findings.Add(new PartialCompositeForeignKeyJoinFinding(
+            if (IsSuppressedByUniqueIndex(fk, sides, [.. coveredLocally, .. pinned], equalities, scope.StatementWide))
+            {
+                return new Orientation(Honoured: true, Partial: null);
+            }
+
+            if (LinksAnotherChildToTheKey(fk, sides, scope))
+            {
+                return new Orientation(Honoured: false, Partial: null);
+            }
+
+            return new Orientation(Honoured: false, new PartialCompositeForeignKeyJoinFinding(
                 fk.ConstraintName, fk.ParentTableQualifiedName, fk.ReferencedTableQualifiedName,
                 fk.Pairs, coveredLocally, missingEverywhere, sourcePath, line, column));
         }
 
-        private ColumnEqualityClasses EquatedColumns(
-            IReadOnlyList<Equality> equalities,
-            IReadOnlyList<(IReadOnlyDictionary<string, ScopeEntry> ByAlias, IReadOnlyList<ScopeEntry> Ordered)> scopeChain)
+        private ColumnEqualityGraph GraphBetween(JoinSides sides, FromScope scope)
         {
-            var classes = new ColumnEqualityClasses(TableColumnKeyComparer.For(catalog));
-            foreach (var equality in equalities)
+            var graph = new ColumnEqualityGraph(sourcePath, catalog, scope.ScopeChain);
+            foreach (var equality in Equalities(scope.Restrictions.Between(sides.ParentAlias, sides.ReferencedAlias)))
             {
-                if (BaseColumnResolver.ResolveBaseColumn(equality.FirstExpression, sourcePath, scopeChain, catalog) is { } left
-                    && BaseColumnResolver.ResolveBaseColumn(equality.SecondExpression, sourcePath, scopeChain, catalog) is { } right)
-                {
-                    classes.Equate((left.TableQualifiedName, left.ColumnName), (right.TableQualifiedName, right.ColumnName));
-                }
+                graph.Equate(equality.FirstExpression, equality.SecondExpression);
             }
 
-            return classes;
+            return graph;
         }
 
-        private sealed class ColumnEqualityClasses(IEqualityComparer<(string Table, string Column)> comparer)
+        private bool IsEquated(
+            CompositeForeignKey fk, JoinSides sides, ForeignKeyColumnPair pair, ColumnEqualityGraph graph, string? withoutAlias = null) =>
+            graph.Connects(
+                new ColumnNode(sides.ReferencedAlias, pair.ReferencedColumnName), new ColumnNode(sides.ParentAlias, pair.ParentColumnName),
+                ReferencedType(fk, pair.ReferencedColumnName), withoutAlias);
+
+        private bool LinksAnotherChildToTheKey(CompositeForeignKey fk, JoinSides sides, FromScope scope) =>
+            scope.BaseTables
+                .Where(t => Eq(t.Table, sides.ParentTable)
+                    && !directColumns.SameAlias(t.Alias, sides.ParentAlias)
+                    && !directColumns.SameAlias(t.Alias, sides.ReferencedAlias))
+                .Select(other => sides with { ParentAlias = other.Alias })
+                .Any(other =>
+                {
+                    var graph = GraphBetween(other, scope);
+                    return fk.Pairs.All(p => IsEquated(fk, other, p, graph))
+                        && !fk.Pairs.All(p => IsEquated(fk, other, p, graph, sides.ParentAlias));
+                });
+
+        private SqlType? ReferencedType(CompositeForeignKey fk, string column) =>
+            catalog.Find(fk.ReferencedTableQualifiedName)?.Columns.FirstOrDefault(c => catalog.IdentifierComparer.Equals(c.Name, column))?.Type;
+
+        private bool IsPinnedByChildRowExpression(
+            CompositeForeignKey fk, JoinSides sides, ForeignKeyColumnPair pair, ColumnEqualityGraph equalities,
+            IReadOnlyList<Equality> pinningEqualities, ScopeChain scopeChain)
         {
-            private readonly Dictionary<(string Table, string Column), (string Table, string Column)> _parents = new(comparer);
-
-            public void Equate((string Table, string Column) left, (string Table, string Column) right)
-            {
-                var leftRoot = Root(left);
-                var rightRoot = Root(right);
-                if (!comparer.Equals(leftRoot, rightRoot))
-                {
-                    _parents[leftRoot] = rightRoot;
-                }
-            }
-
-            public bool AreEqual((string Table, string Column) left, (string Table, string Column) right) =>
-                comparer.Equals(Root(left), Root(right));
-
-            private (string Table, string Column) Root((string Table, string Column) column)
-            {
-                while (_parents.TryGetValue(column, out var parent))
-                {
-                    column = parent;
-                }
-
-                return column;
-            }
+            var key = new ColumnNode(sides.ReferencedAlias, pair.ReferencedColumnName);
+            var keyType = ReferencedType(fk, pair.ReferencedColumnName);
+            var context = new ChildRowPinning.Context(
+                sides.ParentAlias, keyType, scopeChain, VariableTypes, NeedsAChildColumn: Eq(sides.ParentTable, sides.ReferencedTable));
+            return pinningEqualities.Any(e => pinning.Pins(
+                e.FirstExpression, e.SecondExpression,
+                expression => equalities.Identify(expression) is { } node && equalities.Reaches(key, node, keyType),
+                context));
         }
 
         private bool IsSuppressedByUniqueIndex(
             CompositeForeignKey fk,
+            JoinSides sides,
             IReadOnlyList<ForeignKeyColumnPair> coveredLocally,
-            IReadOnlyList<Equality> statementWideEqualities,
-            IReadOnlyList<(IReadOnlyDictionary<string, ScopeEntry> ByAlias, IReadOnlyList<ScopeEntry> Ordered)> scopeChain)
+            ColumnEqualityGraph equalities,
+            IReadOnlyList<Equality> statementWideEqualities)
         {
             var referencedTable = catalog.Find(fk.ReferencedTableQualifiedName);
             if (referencedTable is null)
@@ -270,43 +350,56 @@ public static class PartialCompositeForeignKeyJoinScanner
                 return false;
             }
 
+            var uniqueIndexes = referencedTable.Indexes.Where(i => i.IsUnique && !i.IsFiltered && !i.IsDisabled && i.KeyColumns.Count > 0).ToList();
+            var fixedValues = FixedValueColumns(statementWideEqualities, equalities);
             var usedReferencedColumns = new HashSet<string>(coveredLocally.Select(p => p.ReferencedColumnName), catalog.IdentifierComparer);
-            foreach (var equality in statementWideEqualities)
+            foreach (var keyColumn in uniqueIndexes.SelectMany(i => i.KeyColumns).Distinct(catalog.IdentifierComparer))
+            {
+                var key = new ColumnNode(sides.ReferencedAlias, keyColumn);
+                var keyType = ReferencedType(fk, keyColumn);
+                if (fixedValues.Exists(f => equalities.Reaches(key, f.Column, keyType) && ChildRowPinning.ValueKeepsKeyEquality(keyType, f.Value, VariableTypes)))
+                {
+                    usedReferencedColumns.Add(keyColumn);
+                }
+            }
+
+            return uniqueIndexes.Exists(i => i.KeyColumns.All(usedReferencedColumns.Contains));
+        }
+
+        private static List<(ColumnNode Column, ScalarExpression Value)> FixedValueColumns(
+            IReadOnlyList<Equality> equalities, ColumnEqualityGraph graph)
+        {
+            var fixedValues = new List<(ColumnNode Column, ScalarExpression Value)>();
+            foreach (var equality in equalities)
             {
                 foreach (var (columnSide, valueSide) in new[] { (equality.FirstExpression, equality.SecondExpression), (equality.SecondExpression, equality.FirstExpression) })
                 {
-                    if (valueSide is VariableReference or Literal
-                        && BaseColumnResolver.ResolveBaseColumn(columnSide, sourcePath, scopeChain, catalog) is { } pinned
-                        && Eq(pinned.TableQualifiedName, fk.ReferencedTableQualifiedName))
+                    if (valueSide is VariableReference or Literal && graph.Identify(columnSide) is { } column)
                     {
-                        usedReferencedColumns.Add(pinned.ColumnName);
+                        fixedValues.Add((column, valueSide));
                     }
                 }
             }
 
-            return referencedTable.Indexes.Any(i => i.IsUnique && !i.IsFiltered && !i.IsDisabled && i.KeyColumns.Count > 0 && i.KeyColumns.All(usedReferencedColumns.Contains));
+            return fixedValues;
         }
 
-        private bool PredicateCoversPair(
-            Equality predicate,
-            IReadOnlyList<(IReadOnlyDictionary<string, ScopeEntry> ByAlias, IReadOnlyList<ScopeEntry> Ordered)> scopeChain,
-            CompositeForeignKey fk, ForeignKeyColumnPair pair)
+        private bool PredicateCoversPair(Equality predicate, ScopeChain scopeChain, JoinSides sides, ForeignKeyColumnPair pair)
         {
-            var left = BaseColumnResolver.ResolveBaseColumn(predicate.FirstExpression, sourcePath, scopeChain, catalog);
-            var right = BaseColumnResolver.ResolveBaseColumn(predicate.SecondExpression, sourcePath, scopeChain, catalog);
+            var left = directColumns.Resolve(predicate.FirstExpression, scopeChain);
+            var right = directColumns.Resolve(predicate.SecondExpression, scopeChain);
             if (left is null || right is null)
             {
                 return false;
             }
 
-            return (Matches(left, fk.ParentTableQualifiedName, pair.ParentColumnName) && Matches(right, fk.ReferencedTableQualifiedName, pair.ReferencedColumnName))
-                || (Matches(left, fk.ReferencedTableQualifiedName, pair.ReferencedColumnName) && Matches(right, fk.ParentTableQualifiedName, pair.ParentColumnName));
+            return (Matches(left, sides.ParentAlias, pair.ParentColumnName) && Matches(right, sides.ReferencedAlias, pair.ReferencedColumnName))
+                || (Matches(left, sides.ReferencedAlias, pair.ReferencedColumnName) && Matches(right, sides.ParentAlias, pair.ParentColumnName));
         }
 
-        private bool Matches(ColumnProvenance.BaseColumn? resolved, string table, string column) =>
-            resolved is { } r
-            && catalog.IdentifierComparer.Equals(r.TableQualifiedName, table)
-            && catalog.IdentifierComparer.Equals(r.ColumnName, column);
+        private bool Matches(DirectColumn resolved, string alias, string column) =>
+            directColumns.SameAlias(resolved.Alias, alias)
+            && catalog.IdentifierComparer.Equals(resolved.Column, column);
 
         private string? ResolveDirectBaseTable(TableReference tableReference, IReadOnlyDictionary<string, ScopeEntry> byAlias)
         {

@@ -12,6 +12,10 @@ public enum ForcedSerialFindingKind
     NonParallelizableIntrinsic,
 
     OutputReturnedToClient,
+
+    UpdatingWritebackVariable,
+
+    IdentityIntoSerialInsert,
 }
 
 public sealed record ForcedSerialFinding(
@@ -22,7 +26,8 @@ public sealed record ForcedSerialFinding(
     [property: JsonIgnore] int Column,
     string? DetailText = null,
     FindingConfidence Confidence = FindingConfidence.High,
-    SourceSpan? DynamicSqlCallSite = null) : IRelocatableFinding<ForcedSerialFinding>, IFinding
+    SourceSpan? DynamicSqlCallSite = null,
+    string? ReadVariable = null) : IRelocatableFinding<ForcedSerialFinding>, IFinding
 {
     public string RuleId { get; } = FindingRuleIds.ForcedSerialRuleId(Kind);
 

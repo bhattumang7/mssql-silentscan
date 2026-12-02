@@ -36,7 +36,8 @@ internal sealed class CartesianJoinRule : IPerFileRule
     public string Id => "CartesianJoinScanner";
     public DynamicSqlApplicability DynamicSql => DynamicSqlApplicability.LiteralOnly;
     public IReadOnlyList<IFinding> Scan(SqlParseResult parseResult, RuleContext context, object? state) => CartesianJoinScanner.Scan(parseResult, context.Catalog);
-    public IModuleRule CreateModuleRule(SqlParseResult parseResult, RuleContext context, object? state) => CartesianJoinScanner.CreateRule(parseResult.SourcePath, context.Catalog);
+    public IModuleRule CreateModuleRule(SqlParseResult parseResult, RuleContext context, object? state) =>
+        CartesianJoinScanner.CreateRule(parseResult.SourcePath, context.Catalog, context.Lineage.AllRelations);
     public IReadOnlyList<IFinding> HarvestFindings(SqlParseResult parseResult, RuleContext context, object? state, IModuleRule moduleRule) => CartesianJoinScanner.Harvest((CartesianJoinScanner.Rule)moduleRule);
 }
 
@@ -162,7 +163,7 @@ internal sealed class TvfCallArgumentMismatchRule : IPerFileRule
     public string Id => "TvfCallArgumentMismatchScanner";
     public DynamicSqlApplicability DynamicSql => DynamicSqlApplicability.Always;
     public IReadOnlyList<IFinding> Scan(SqlParseResult parseResult, RuleContext context, object? state) => TvfCallArgumentMismatchScanner.Scan(parseResult, context.Catalog);
-    public IModuleRule CreateModuleRule(SqlParseResult parseResult, RuleContext context, object? state) => TvfCallArgumentMismatchScanner.CreateRule(parseResult.SourcePath, context.Catalog);
+    public IModuleRule CreateModuleRule(SqlParseResult parseResult, RuleContext context, object? state) => TvfCallArgumentMismatchScanner.CreateRule(parseResult.SourcePath, context.Catalog, parseResult.Fragment);
     public IReadOnlyList<IFinding> HarvestFindings(SqlParseResult parseResult, RuleContext context, object? state, IModuleRule moduleRule) => TvfCallArgumentMismatchScanner.Harvest((TvfCallArgumentMismatchScanner.Rule)moduleRule);
 }
 

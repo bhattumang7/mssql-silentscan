@@ -95,6 +95,12 @@ public static class DerivedResultFunctionTypes
             "SUBSTRING" => 2,
             _ => -1,
         };
+        if (lengthIndex == 1 && parameters.Count > 1 && IsIntegerCategory(argument)
+            && PositiveIntegerLiteral(parameters[1]) is { } count && AsConcatenatedText(argument) is { Length: { } width })
+        {
+            return TextOfWidth(Math.Min(count, width));
+        }
+
         if (lengthIndex < 0 || parameters.Count <= lengthIndex || result is not { IsStringFamily: true, IsMax: false }
             || argument is not { IsMax: false, Length: { } argumentLength })
         {
@@ -149,6 +155,8 @@ public static class DerivedResultFunctionTypes
         return Binary(source, length);
     }
 
+    private const int Base64MaxBytesForNonMax = 6000;
+
     private static SqlType? Base64EncodedType(SqlType? input)
     {
         if (input is not { IsBinaryFamily: true } source)
@@ -156,8 +164,8 @@ public static class DerivedResultFunctionTypes
             return null;
         }
 
-        int? length = source.IsMax ? null : NonUnicodeCap;
-        return new SqlType(SqlTypeCategory.VarChar, Length: length, IsMax: source.IsMax);
+        var isMax = source.IsMax || source.Length > Base64MaxBytesForNonMax;
+        return new SqlType(SqlTypeCategory.VarChar, Length: isMax ? null : NonUnicodeCap, IsMax: isMax);
     }
 
     private static SqlType? Base64DecodedType(SqlType? input) =>
@@ -274,6 +282,9 @@ public static class DerivedResultFunctionTypes
         var total = parts.Sum(p => (long)p!.Length!.Value) + (separator is null ? 0 : (long)separator.Length!.Value * (parts.Count - 1));
         return new SqlType(category, Length: (int)Math.Min(total, unicode ? UnicodeCap : NonUnicodeCap));
     }
+
+    private static bool IsIntegerCategory(SqlType? type) =>
+        type?.Category is SqlTypeCategory.TinyInt or SqlTypeCategory.SmallInt or SqlTypeCategory.Int or SqlTypeCategory.BigInt;
 
     private static bool IsConstant(ScalarExpression expression) => expression switch
     {

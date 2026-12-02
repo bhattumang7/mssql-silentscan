@@ -67,6 +67,11 @@ public static class NonSargablePredicateScanner
 
     internal static bool CastKeepsSeek(SqlType targetType, SqlType sourceType, CastSite site)
     {
+        if (site.NonLiteralStyle)
+        {
+            return false;
+        }
+
         if (!sourceType.IsStringFamily && !sourceType.IsBinaryFamily)
         {
             return !targetType.NeedsConversionFrom(sourceType) || IsSeekableThroughConvert(targetType, sourceType);
@@ -86,7 +91,7 @@ public static class NonSargablePredicateScanner
             || (!site.ColumnIsNotNull && !site.HasStyle && IsRemovableSameTypeCast(targetType, sourceType));
     }
 
-    internal readonly record struct CastSite(bool ColumnIsNotNull, bool HasStyle, string? ExplicitCollation);
+    internal readonly record struct CastSite(bool ColumnIsNotNull, bool HasStyle, string? ExplicitCollation, bool NonLiteralStyle = false);
 
     private sealed class Rule(string sourcePath, DatabaseCatalog catalog) : IModuleRule
     {
@@ -102,7 +107,7 @@ public static class NonSargablePredicateScanner
 
         private ScalarExpression? _otherSide;
 
-        private HashSet<RegexpLikePredicate> _filteringRegexps = [];
+        private HashSet<BooleanExpression> _filteringLeaves = [];
 
         private IReadOnlyList<BooleanExpression> _conjuncts = [];
 
@@ -176,7 +181,7 @@ public static class NonSargablePredicateScanner
             _conjuncts = [];
             _seekable = [];
             _equalityBound = [];
-            _filteringRegexps = [];
+            _filteringLeaves = [];
             var collector = new PredicateLeafCollector();
             node.Accept(collector);
             foreach (var leaf in collector.Leaves)
@@ -336,7 +341,7 @@ public static class NonSargablePredicateScanner
             var siblings = _companions.Contains(condition) ? _companions : [condition];
             _conjuncts = [.. siblings.SelectMany(PredicateTreeWalker.FlattenAnd)];
             (_seekable, _equalityBound) = CollectBareSeekableColumns(siblings, scopeChain);
-            _filteringRegexps = [.. FilteringRegexps(condition)];
+            _filteringLeaves = [.. FilteringLeaves(condition)];
 
             var collector = new PredicateLeafCollector();
             condition.Accept(collector);
@@ -378,11 +383,11 @@ public static class NonSargablePredicateScanner
             }
         }
 
-        private static IEnumerable<RegexpLikePredicate> FilteringRegexps(BooleanExpression condition) => condition switch
+        private static IEnumerable<BooleanExpression> FilteringLeaves(BooleanExpression condition) => condition switch
         {
-            RegexpLikePredicate regexp => [regexp],
-            BooleanParenthesisExpression parenthesis => FilteringRegexps(parenthesis.Expression),
-            BooleanBinaryExpression { BinaryExpressionType: BooleanBinaryExpressionType.And } binary => FilteringRegexps(binary.FirstExpression).Concat(FilteringRegexps(binary.SecondExpression)),
+            RegexpLikePredicate or LikePredicate => [condition],
+            BooleanParenthesisExpression parenthesis => FilteringLeaves(parenthesis.Expression),
+            BooleanBinaryExpression { BinaryExpressionType: BooleanBinaryExpressionType.And } binary => FilteringLeaves(binary.FirstExpression).Concat(FilteringLeaves(binary.SecondExpression)),
             _ => [],
         };
 
@@ -437,22 +442,55 @@ public static class NonSargablePredicateScanner
                 return;
             }
 
-            if (node.FirstExpression is not ColumnReferenceExpression columnRef || ColumnName(columnRef) is not { } columnName)
+            if (node.FirstExpression is ColumnReferenceExpression columnRef && ColumnName(columnRef) is { } columnName)
             {
-                return;
-            }
-
-            switch (node.SecondExpression)
-            {
-                case StringLiteral literal
-                    when node.EscapeExpression is null && StartsWithUnseekableWildcard(literal.Value):
-                    Add(SargabilityFindingKind.LeadingWildcardLike, columnName, literal.Value, node, columnRef, scopeChain, walker);
-                    break;
-                case StringLiteral:
-
-                    break;
+                InspectColumnLike(node, columnRef, columnName, scopeChain, walker);
             }
         }
+
+        private void InspectColumnLike(LikePredicate node, ColumnReferenceExpression columnRef, string columnName, ScopeChain scopeChain, ModuleWalker walker)
+        {
+            if (node.EscapeExpression is null && LeadingPatternLiteral(node.SecondExpression) is { } literal
+                && (StartsWithUnseekableWildcard(literal.Value) || UnwrapParentheses(node.SecondExpression) is not StringLiteral && literal.Value is ['%', ..]))
+            {
+                Add(SargabilityFindingKind.LeadingWildcardLike, columnName, literal.Value, node, columnRef, scopeChain, walker);
+            }
+            else if (StartsWithUnescapedWildcard(node) is { } escapedLiteral)
+            {
+                Add(SargabilityFindingKind.LeadingWildcardLike, columnName, escapedLiteral.Value, node, columnRef, scopeChain, walker);
+            }
+            else if (HoldsEmptyNegatedSet(node))
+            {
+                var (tableQualifiedName, indexed, _) = ResolveIndexInfo(columnRef, scopeChain, walker);
+                if (SeekReachable(node, tableQualifiedName, indexed, columnRef, scopeChain))
+                {
+                    Add(SargabilityFindingKind.LikeSeekDropsMatches, columnName, Rules.LikePatternSets.EmptyNegatedSet, node, columnRef, scopeChain, walker);
+                }
+            }
+        }
+
+        private static StringLiteral? StartsWithUnescapedWildcard(LikePredicate node) =>
+            !node.NotDefined
+            && node.EscapeExpression is StringLiteral { Value: [var escape] }
+            && UnwrapParentheses(node.SecondExpression) is StringLiteral { Value: [var first, ..] } pattern
+            && first is '%' or '_'
+            && first != escape
+                ? pattern
+                : null;
+
+        private static bool HoldsEmptyNegatedSet(LikePredicate node) =>
+            !node.NotDefined
+            && node.EscapeExpression is null
+            && UnwrapParentheses(node.SecondExpression) is StringLiteral { Value: var pattern }
+            && Rules.LikePatternSets.HoldsEmptyNegatedSet(pattern);
+
+        private static StringLiteral? LeadingPatternLiteral(ScalarExpression pattern) => UnwrapParentheses(pattern) switch
+        {
+            StringLiteral literal => literal,
+            BinaryExpression { BinaryExpressionType: BinaryExpressionType.Add, FirstExpression: var first } => LeadingPatternLiteral(first),
+            FunctionCall { CallTarget: null, Parameters: [var first, _, ..] } concat when concat.FunctionName.Value.Equals("CONCAT", StringComparison.OrdinalIgnoreCase) => LeadingPatternLiteral(first),
+            _ => null,
+        };
 
         private static bool IsSeekablePattern(LikePredicate node) =>
             !node.NotDefined
@@ -492,7 +530,7 @@ public static class NonSargablePredicateScanner
         private string? FlagTheSeekRangeIgnores(RegexpLikePredicate node, string pattern, ColumnReferenceExpression columnRef, ScopeChain scopeChain, ModuleWalker walker)
         {
             var (tableQualifiedName, indexed, _) = ResolveIndexInfo(columnRef, scopeChain, walker);
-            if (!_filteringRegexps.Contains(node) || indexed != true || SeekPreventedByHint(tableQualifiedName) || ValuesConstrainedElsewhere(node, columnRef, scopeChain))
+            if (!SeekReachable(node, tableQualifiedName, indexed, columnRef, scopeChain))
             {
                 return null;
             }
@@ -531,7 +569,10 @@ public static class NonSargablePredicateScanner
             _scanForcedByOption
             || (tableQualifiedName is { } table && _scanForcedTables.Contains(table[(table.LastIndexOf('.') + 1)..]));
 
-        private bool ValuesConstrainedElsewhere(RegexpLikePredicate node, ColumnReferenceExpression columnRef, ScopeChain scopeChain)
+        private bool SeekReachable(BooleanExpression node, string? tableQualifiedName, bool? indexed, ColumnReferenceExpression columnRef, ScopeChain scopeChain) =>
+            _filteringLeaves.Contains(node) && indexed == true && !SeekPreventedByHint(tableQualifiedName) && !ValuesConstrainedElsewhere(node, columnRef, scopeChain);
+
+        private bool ValuesConstrainedElsewhere(BooleanExpression node, ColumnReferenceExpression columnRef, ScopeChain scopeChain)
         {
             if (BaseColumnResolver.ResolveBaseColumn(columnRef, sourcePath, scopeChain, catalog) is not { } baseColumn)
             {
@@ -582,9 +623,6 @@ public static class NonSargablePredicateScanner
             return expression;
         }
 
-        private static ColumnReferenceExpression? AsDirectColumn(ScalarExpression expression) =>
-            UnwrapParentheses(expression) as ColumnReferenceExpression;
-
         private bool PreservesSeekability(DataTypeReference targetDataType, SqlType? sourceType, CastSite site) =>
             sourceType is not null
             && SqlTypeReferenceResolver.Resolve(targetDataType, columnCollation: null, catalog.TypeAliases, unsizedStringOrBinaryDefaultLength: 30) is { } targetType
@@ -604,9 +642,17 @@ public static class NonSargablePredicateScanner
             _ => false,
         };
 
+        private BareColumnReducer ReducerFor(ScopeChain scopeChain, ModuleWalker walker) =>
+            new(column => IsKnownNotNullColumn(column, scopeChain, walker), column => ResolveIndexInfo(column, scopeChain, walker).Type);
+
         private void InspectSide(ScalarExpression expression, ScopeChain scopeChain, ModuleWalker walker)
         {
             expression = UnwrapParentheses(expression);
+
+            if (expression is not ColumnReferenceExpression && ReducerFor(scopeChain, walker).Reduce(expression) is not null)
+            {
+                return;
+            }
 
             switch (expression)
             {
@@ -643,6 +689,22 @@ public static class NonSargablePredicateScanner
             }
         }
 
+        private static bool ReadsVariableOrColumn(ScalarExpression expression)
+        {
+            var finder = new VariableOrColumnFinder();
+            expression.Accept(finder);
+            return finder.Found;
+        }
+
+        private sealed class VariableOrColumnFinder : TSqlFragmentVisitor
+        {
+            public bool Found { get; private set; }
+
+            public override void Visit(VariableReference node) => Found = true;
+
+            public override void Visit(ColumnReferenceExpression node) => Found = true;
+        }
+
         private void InspectCastOrConvert(ScalarExpression castOrConvert, ScalarExpression parameter, DataTypeReference dataType, string constructName, (ColumnReferenceExpression Ref, string Name) found, ScopeChain scopeChain, ModuleWalker walker)
         {
             var (tableQualifiedName, _, sourceType) = ResolveIndexInfo(found.Ref, scopeChain, walker);
@@ -654,8 +716,9 @@ public static class NonSargablePredicateScanner
             var site = new CastSite(
                 IsKnownNotNullColumn(found.Ref, scopeChain, walker),
                 castOrConvert is ConvertCall { Style: not null } or TryConvertCall { Style: not null },
-                (castOrConvert as PrimaryExpression)?.Collation?.Value);
-            if (AsDirectColumn(parameter) is not null && PreservesSeekability(dataType, sourceType, site))
+                (castOrConvert as PrimaryExpression)?.Collation?.Value,
+                castOrConvert is ConvertCall { Style: { } style } && ReadsVariableOrColumn(style));
+            if (ReducerFor(scopeChain, walker).Reduce(parameter) is not null && PreservesSeekability(dataType, sourceType, site))
             {
                 return;
             }

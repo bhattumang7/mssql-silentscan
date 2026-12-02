@@ -14,6 +14,10 @@ internal static class MultiRowInsertIgnoreDupKeyDrop
             an INSERT would violate the index's own uniqueness. The offending row is skipped with an informational message instead of failing the
             statement - for a single-row INSERT just as for a batch.
 
+            The same skip applies to INSERT ... SELECT and INSERT ... EXEC; the rule reports those
+            too, except when the SELECT filters keys with NOT EXISTS, NOT IN, EXCEPT or an IS NULL
+            anti join, when the statement has an OUTPUT clause, or when the SELECT has no FROM.
+
             The loss is easiest to miss on a multi-row INSERT ... VALUES statement: if any one of
             the rows in the batch collides with an existing key value, or with an earlier row in the
             same batch, that single row is silently skipped - no error, no exception, nothing a

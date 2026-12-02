@@ -6,72 +6,56 @@ internal static class AnsiNullDfltFlowResolver
 {
     public static Dictionary<TSqlStatement, bool?> Resolve(TSqlFragment fragment)
     {
-        var map = new Dictionary<TSqlStatement, bool?>(ReferenceEqualityComparer.Instance);
-        if (fragment is not TSqlScript script)
+        var map = new Dictionary<TSqlStatement, FlowState>(ReferenceEqualityComparer.Instance);
+        if (fragment is TSqlScript script)
         {
-            return map;
+            var policy = new Policy(map);
+            var state = new FlowState(Reachable: true, Override: null);
+            foreach (var batch in script.Batches)
+            {
+                state = policy.RunScope(batch.Statements, state);
+            }
         }
 
-        var policy = new Policy(map);
-        var state = default(FlowState);
-        foreach (var batch in script.Batches)
-        {
-            state = ProcedureBodyFlowWalker.Walk(batch.Statements, state, policy);
-        }
-
-        return map;
+        return map.ToDictionary(e => e.Key, e => e.Value.Override, (IEqualityComparer<TSqlStatement>)ReferenceEqualityComparer.Instance);
     }
 
-    private readonly record struct FlowState(bool? Override);
+    private readonly record struct FlowState(bool Reachable, bool? Override);
 
-    private sealed class Policy(Dictionary<TSqlStatement, bool?> map) : IStatementFlowPolicy<FlowState>
+    private sealed class Policy(Dictionary<TSqlStatement, FlowState> map) : JumpingFlowPolicy<FlowState>
     {
-        private static StatementList? GetScopedStatementList(TSqlStatement statement) => statement switch
+        protected override FlowState Unreachable => default;
+
+        protected override FlowState ModuleEntry => new(Reachable: true, Override: null);
+
+        protected override FlowState Union(FlowState a, FlowState b)
         {
-            ProcedureStatementBodyBase p => p.StatementList,
-            TriggerStatementBody t => t.StatementList,
-            _ => null,
-        };
-
-        public bool IsDeclined(FlowState state) => false;
-
-        public bool IsDone(FlowState state) => false;
-
-        public FlowState PerStatement(TSqlStatement statement, FlowState state)
-        {
-            map[statement] = state.Override;
-
-            if (GetScopedStatementList(statement) is { Statements: var nestedStatements })
+            if (!a.Reachable)
             {
-                ProcedureBodyFlowWalker.Walk(nestedStatements, default(FlowState), this);
+                return b;
             }
 
+            return !b.Reachable || a == b ? a : new FlowState(Reachable: true, Override: null);
+        }
+
+        protected override bool IsReachable(FlowState state) => state.Reachable;
+
+        protected override void Observe(TSqlStatement statement, FlowState state) =>
+            map[statement] = Union(state, map.GetValueOrDefault(statement));
+
+        protected override FlowState Apply(TSqlStatement statement, FlowState state)
+        {
             if (statement is not PredicateSetStatement { Options: var options, IsOn: var isOn })
             {
                 return state;
             }
 
-            if ((options & SetOptions.AnsiNullDfltOn) != 0)
+            if ((options & (SetOptions.AnsiNullDfltOn | SetOptions.AnsiDefaults)) != 0)
             {
                 return state with { Override = isOn };
             }
 
-            if ((options & SetOptions.AnsiNullDfltOff) != 0 && isOn)
-            {
-                return state with { Override = false };
-            }
-
-            return state;
+            return (options & SetOptions.AnsiNullDfltOff) != 0 && isOn ? state with { Override = false } : state;
         }
-
-        public FlowState OnReturn(FlowState state, TSqlStatement statement) => state;
-
-        public FlowState OnThrow(FlowState state) => state;
-
-        public FlowState OnGoTo(FlowState state) => state;
-
-        public FlowState CloneForBranch(FlowState state) => state;
-
-        public FlowState Merge(FlowState a, FlowState b) => a == b ? a : default;
     }
 }

@@ -23,7 +23,65 @@ internal static class RegexSeekPrefix
 
     private const string EscapesWithoutALiteralRange = "abdfnprstvwxzABCDEPQSW";
 
-    public static bool CanBeDerived(string pattern) => Derive(pattern) is not null;
+    public static bool CanBeDerived(string pattern) =>
+        Derive(pattern) is { } range
+        && (range.Stop != RegexSeekStop.Class || RangeSurvivesFromClass(pattern, range.StopIndex, range.Atoms.Count));
+
+    private static bool RangeSurvivesFromClass(string pattern, int index, int literals)
+    {
+        var buffered = literals;
+        while (index < pattern.Length)
+        {
+            if (IsSingleCharacterClass(pattern, index))
+            {
+                if (buffered > 0 && !char.IsAsciiLetterOrDigit(pattern[index + 1]))
+                {
+                    return true;
+                }
+
+                buffered++;
+                index += 3;
+            }
+            else if (pattern[index] == '[')
+            {
+                return !IsNegatedClass(pattern, index) || buffered > 0;
+            }
+            else if (LiteralWidth(pattern, index) is { } width)
+            {
+                literals++;
+                buffered++;
+                index += width;
+            }
+            else
+            {
+                return QuantifierLeavesARange(pattern, index, literals, buffered);
+            }
+        }
+
+        return buffered > 0;
+    }
+
+    private static bool IsSingleCharacterClass(string pattern, int open) =>
+        pattern[open] == '[' && open + 2 < pattern.Length && pattern[open + 2] == ']' && pattern[open + 1] is not ('^' or '\\');
+
+    private static int? LiteralWidth(string pattern, int index)
+    {
+        if (pattern[index] == '\\')
+        {
+            return index + 1 < pattern.Length && !EscapesWithoutALiteralRange.Contains(pattern[index + 1], StringComparison.Ordinal) ? 2 : null;
+        }
+
+        return pattern[index] is '*' or '?' or '{' or '+' || StoppingMetacharacters.Contains(pattern[index], StringComparison.Ordinal) ? null : 1;
+    }
+
+    private static bool QuantifierLeavesARange(string pattern, int index, int literals, int buffered) =>
+        pattern[index] switch
+        {
+            '*' or '?' => literals > 0 && buffered > 1,
+            '+' => buffered > 0,
+            '{' => buffered > 1 || !MayRepeatZeroTimes(pattern, index),
+            _ => false,
+        };
 
     public static RegexSeekRange? Derive(string pattern)
     {

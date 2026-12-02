@@ -29,6 +29,8 @@ public enum QueryAntiPatternFindingKind
 
     MultiRowInsertIgnoreDupKeyDrop,
 
+    CursorModelDowngraded,
+
     ChecksumComparison,
 }
 
@@ -41,7 +43,8 @@ public sealed record QueryAntiPatternFinding(
     FindingConfidence Confidence = FindingConfidence.Medium,
     SourceSpan? DynamicSqlCallSite = null,
     [property: JsonIgnore] string? TableQualifiedName = null,
-    [property: JsonIgnore] string? IndexName = null) : IRelocatableFinding<QueryAntiPatternFinding>, IFinding
+    [property: JsonIgnore] string? IndexName = null,
+    [property: JsonIgnore] string? CursorName = null) : IRelocatableFinding<QueryAntiPatternFinding>, IFinding
 {
     public string RuleId { get; } = FindingRuleIds.QueryAntiPatternRuleId(Kind);
 

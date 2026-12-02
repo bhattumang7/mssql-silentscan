@@ -5,6 +5,8 @@ namespace SilentScan.Core.Rules;
 
 public static class VerdictClassifier
 {
+    private const string LikeOperator = "LIKE";
+
     public static Verdict Classify(SqlType? columnType, SqlType? otherType, bool otherIsLiteral = false, string? operatorText = null) =>
         ClassifyWithReason(columnType, otherType, otherIsLiteral, operatorText).Verdict;
 
@@ -16,6 +18,31 @@ public static class VerdictClassifier
             return (Verdict.Unknown, "operand-type-unresolved");
         }
 
+        if (ClassifyOutsideTheModel(columnType, otherType) is { } outside)
+        {
+            return outside;
+        }
+
+        if (string.Equals(operatorText, LikeOperator, StringComparison.Ordinal) && !(columnType.IsStringFamily && otherType.IsStringFamily))
+        {
+            return (columnType.IsStringFamily ? Verdict.SeekPreserved : Verdict.ScanForced, null);
+        }
+
+        if (!otherIsLiteral && HasGenuineCollationMismatch(columnType, otherType))
+        {
+            return (Verdict.OperandClash, null);
+        }
+
+        if (columnType.Category == otherType.Category)
+        {
+            return ClassifySameCategory(columnType, otherType, otherIsColumn);
+        }
+
+        return ClassifyCrossCategory(columnType, otherType, otherIsLiteral, operatorText);
+    }
+
+    private static (Verdict Verdict, string? UnknownReason)? ClassifyOutsideTheModel(SqlType columnType, SqlType otherType)
+    {
         if (columnType.Category == SqlTypeCategory.SqlVariant && !IsOutOfModelCategory(otherType.Category))
         {
             return (Verdict.SeekPreserved, null);
@@ -36,17 +63,7 @@ public static class VerdictClassifier
             return (Verdict.Unknown, $"out-of-model-category:{otherType.Category}");
         }
 
-        if (!otherIsLiteral && HasGenuineCollationMismatch(columnType, otherType))
-        {
-            return (Verdict.OperandClash, null);
-        }
-
-        if (columnType.Category == otherType.Category)
-        {
-            return ClassifySameCategory(columnType, otherType, otherIsColumn);
-        }
-
-        return ClassifyCrossCategory(columnType, otherType, otherIsLiteral, operatorText);
+        return null;
     }
 
     public static bool HasGenuineCollationMismatch(SqlType? columnType, SqlType? otherType) =>
@@ -60,6 +77,11 @@ public static class VerdictClassifier
         if (IsLengthTriggeredUnicodePromotion(columnType, otherType))
         {
             return (Verdict.ScanForced, null);
+        }
+
+        if (IsIntegralDecimalExactlyConvertibleToApproximate(columnType, otherType, operatorText))
+        {
+            return (Verdict.SeekPreserved, null);
         }
 
         var outcome = columnType.IsStringFamily
@@ -87,9 +109,29 @@ public static class VerdictClassifier
             return (Verdict.ScanForced, null);
         }
 
-        var isNonLiteralLike = string.Equals(operatorText, "LIKE", StringComparison.Ordinal) && !otherIsLiteral;
+        var isNonLiteralLike = string.Equals(operatorText, LikeOperator, StringComparison.Ordinal) && !otherIsLiteral;
         return (isNonLiteralLike ? Verdict.ScanForced : Verdict.RangeSeek, null);
     }
+
+    private const int MaxDecimalDigitsExactInFloat = 15;
+
+    private const int MaxDecimalDigitsExactInReal = 7;
+
+    private static readonly HashSet<string> OperatorsThatLeaveASafelyConvertibleColumnAlone = new(StringComparer.Ordinal)
+    {
+        "=", "<", ">", "<=", ">=", "<>", "!<", "!>", "IN",
+    };
+
+    private static bool IsIntegralDecimalExactlyConvertibleToApproximate(SqlType columnType, SqlType otherType, string? operatorText) =>
+        columnType is { Category: SqlTypeCategory.Decimal, Scale: 0, Precision: { } precision }
+        && operatorText is not null
+        && OperatorsThatLeaveASafelyConvertibleColumnAlone.Contains(operatorText)
+        && otherType.Category switch
+        {
+            SqlTypeCategory.Float => precision <= MaxDecimalDigitsExactInFloat,
+            SqlTypeCategory.Real => precision <= MaxDecimalDigitsExactInReal,
+            _ => false,
+        };
 
     private static bool IsLengthTriggeredUnicodePromotion(SqlType columnType, SqlType otherType) =>
         columnType.IsNonUnicodeString && !columnType.IsMax && columnType.Length is > 4000

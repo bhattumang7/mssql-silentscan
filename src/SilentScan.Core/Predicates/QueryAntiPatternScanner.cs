@@ -55,6 +55,33 @@ public static class QueryAntiPatternScanner
 
         private readonly VariableTypeTracker _variables = new(catalog);
 
+        public void OnEnterDeclareCursorStatement(DeclareCursorStatement node, ModuleWalker walker) =>
+            InspectCursorModel(node.CursorDefinition, node.Name.Value);
+
+        public void OnEnterSetVariableStatement(SetVariableStatement node, ModuleWalker walker)
+        {
+            if (node.CursorDefinition is not null)
+            {
+                InspectCursorModel(node.CursorDefinition, node.Variable.Name);
+            }
+        }
+
+        private void InspectCursorModel(CursorDefinition definition, string cursorName)
+        {
+            var found = CursorModelDowngrade.Find(definition, catalog);
+            if (found is not { } downgrade)
+            {
+                return;
+            }
+
+            Findings.Add(new QueryAntiPatternFinding(
+                QueryAntiPatternFindingKind.CursorModelDowngraded, sourcePath,
+                definition.StartLine, definition.StartColumn,
+                $"Cursor '{cursorName}' is declared {downgrade.Declared} but the query contains {downgrade.Reason}, so the engine creates a STATIC read-only snapshot instead.",
+                FindingConfidence.High,
+                CursorName: cursorName));
+        }
+
         public void OnEnterBooleanBinaryExpression(BooleanBinaryExpression node, ModuleWalker walker)
         {
             if (node.BinaryExpressionType != BooleanBinaryExpressionType.And)
@@ -207,14 +234,22 @@ public static class QueryAntiPatternScanner
         private int? StatementCompatibilityLevel =>
             (_hintedCompatibilityLevels.TryPeek(out var hinted) ? hinted : null) ?? catalog.CompatibilityLevel;
 
-        private bool TableVariableEstimateIsFixed(int? level, bool deferredCompilationHintedOff) =>
-            level is < 150 || level is not null
-                && (deferredCompilationHintedOff || catalog.IsScopedConfigurationDisabled("DEFERRED_COMPILATION_TV"));
+        private bool TableVariableEstimateIsFixed(int? level, bool deferredCompilationHintedOff, bool deferredCompilationHintedOn) =>
+            level is not null
+            && (DeferredCompilationIsSwitchedOff(deferredCompilationHintedOff) || !deferredCompilationHintedOn && level < 150);
+
+        private bool DeferredCompilationIsSwitchedOff(bool deferredCompilationHintedOff) =>
+            deferredCompilationHintedOff || catalog.IsScopedConfigurationDisabled("DEFERRED_COMPILATION_TV");
 
         private int _deferredCompilationHintedOffDepth;
 
+        private int _deferredCompilationHintedOnDepth;
+
         private static bool HintsDeferredCompilationOff(StatementWithCtesAndXmlNamespaces statement) =>
             StatementHints.UsesHint(statement.OptimizerHints, "DISABLE_DEFERRED_COMPILATION_TV");
+
+        private static bool HintsDeferredCompilationOn(StatementWithCtesAndXmlNamespaces statement) =>
+            StatementHints.UsesHint(statement.OptimizerHints, "FORCE_DEFERRED_COMPILATION_TV");
 
         public void OnEnterFromClause(FromClause node, ModuleWalker walker)
         {
@@ -239,7 +274,7 @@ public static class QueryAntiPatternScanner
                 || !estimateSensitiveFromClauses.Contains(node)
                 || !_tableVariableNames.Contains(variableRef.Variable.Name)
                 || StatementCompatibilityLevel is not { } level
-                || !TableVariableEstimateIsFixed(level, _deferredCompilationHintedOffDepth > 0))
+                || !TableVariableEstimateIsFixed(level, _deferredCompilationHintedOffDepth > 0, _deferredCompilationHintedOnDepth > 0))
             {
                 return;
             }
@@ -247,7 +282,7 @@ public static class QueryAntiPatternScanner
             var switchedOff = _deferredCompilationHintedOffDepth > 0
                 ? "the statement's hint switches deferred compilation of table variables off"
                 : "deferred compilation of table variables is switched off for the database";
-            var reason = level < 150 ? $"connected compatibility level {level}, below 150" : switchedOff;
+            var reason = level < 150 && _deferredCompilationHintedOnDepth == 0 ? $"connected compatibility level {level}, below 150" : switchedOff;
             Findings.Add(new QueryAntiPatternFinding(
                 QueryAntiPatternFindingKind.TableVariableLowCompatEstimate, sourcePath,
                 variableRef.StartLine, variableRef.StartColumn,
@@ -316,6 +351,11 @@ public static class QueryAntiPatternScanner
             {
                 _deferredCompilationHintedOffDepth++;
             }
+
+            if (HintsDeferredCompilationOn(statement))
+            {
+                _deferredCompilationHintedOnDepth++;
+            }
         }
 
         private void LeaveStatementHints(StatementWithCtesAndXmlNamespaces statement)
@@ -330,6 +370,11 @@ public static class QueryAntiPatternScanner
             if (HintsDeferredCompilationOff(statement))
             {
                 _deferredCompilationHintedOffDepth--;
+            }
+
+            if (HintsDeferredCompilationOn(statement))
+            {
+                _deferredCompilationHintedOnDepth--;
             }
         }
 
@@ -483,7 +528,7 @@ public static class QueryAntiPatternScanner
             for (var i = 0; i < statements.Count; i++)
             {
                 if (statements[i] is not InsertStatement node
-                    || node.InsertSpecification.InsertSource is not ValuesInsertSource { RowValues.Count: > 1 }
+                    || !SourceCanDropDuplicateKeys(node.InsertSpecification)
                     || node.InsertSpecification.Target is not NamedTableReference named)
                 {
                     continue;
@@ -510,10 +555,61 @@ public static class QueryAntiPatternScanner
                 Findings.Add(new QueryAntiPatternFinding(
                     QueryAntiPatternFindingKind.MultiRowInsertIgnoreDupKeyDrop, sourcePath,
                     node.StartLine, node.StartColumn,
-                    $"Multi-row INSERT into '{qualifiedName}' - unique index '{hazardIndex.Name}' has IGNORE_DUP_KEY=ON, so a row whose key duplicates an existing (or an earlier row in this same batch's) value is silently skipped instead of raising an error.",
+                    $"INSERT into '{qualifiedName}' - unique index '{hazardIndex.Name}' has IGNORE_DUP_KEY=ON, so a row whose key duplicates an existing (or an earlier row in this same batch's) value is silently skipped instead of raising an error.",
                     FindingConfidence.High,
                     TableQualifiedName: qualifiedName,
                     IndexName: hazardIndex.Name));
+            }
+        }
+
+        private static bool SourceCanDropDuplicateKeys(InsertSpecification specification)
+        {
+            if (specification.OutputClause is not null || specification.OutputIntoClause is not null)
+            {
+                return false;
+            }
+
+            switch (specification.InsertSource)
+            {
+                case ValuesInsertSource { RowValues.Count: > 1 }:
+                case ExecuteInsertSource:
+                    return true;
+                case SelectInsertSource { Select: QuerySpecification { FromClause: not null } query }
+                    when !ProducesOneRow(query):
+                    var anti = new AntiJoinFinder();
+                    query.Accept(anti);
+                    return !anti.Found;
+                default:
+                    return false;
+            }
+        }
+
+        private static bool ProducesOneRow(QuerySpecification query) =>
+            query.TopRowFilter is { Percent: false, Expression: IntegerLiteral { Value: "1" } or ParenthesisExpression { Expression: IntegerLiteral { Value: "1" } } }
+            || query.FromClause is { TableReferences: [InlineDerivedTable { RowValues.Count: 1 }] };
+
+        private sealed class AntiJoinFinder : TSqlFragmentVisitor
+        {
+            public bool Found { get; private set; }
+
+            public override void Visit(BooleanNotExpression node) => Found = true;
+
+            public override void Visit(InPredicate node)
+            {
+                if (node.NotDefined)
+                {
+                    Found = true;
+                }
+            }
+
+            public override void Visit(BooleanIsNullExpression node) => Found = true;
+
+            public override void Visit(BinaryQueryExpression node)
+            {
+                if (node.BinaryQueryExpressionType != BinaryQueryExpressionType.Union)
+                {
+                    Found = true;
+                }
             }
         }
 
@@ -675,14 +771,14 @@ public static class QueryAntiPatternScanner
         private void InspectStaleTableVariableInLoop(WhileStatement node)
         {
             var writtenVariables = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var readSites = new List<(VariableTableReference Reference, int? HintedLevel, bool HintedOff)>();
+            var readSites = new List<(VariableTableReference Reference, int? HintedLevel, bool HintedOff, bool HintedOn)>();
 
             var collector = new LoopWriteAndReadCollector(readSites, writtenVariables, _tableVariableNames);
             node.Statement.Accept(collector);
 
             foreach (var read in readSites
                 .Where(site => writtenVariables.Contains(site.Reference.Variable.Name)
-                    && !TableVariableEstimateIsFixed(site.HintedLevel ?? catalog.CompatibilityLevel, site.HintedOff))
+                    && !TableVariableEstimateIsFixed(site.HintedLevel ?? catalog.CompatibilityLevel, site.HintedOff, site.HintedOn))
                 .Select(site => site.Reference))
             {
                 Findings.Add(new QueryAntiPatternFinding(
@@ -738,7 +834,7 @@ public static class QueryAntiPatternScanner
         }
 
         private sealed class LoopWriteAndReadCollector(
-            List<(VariableTableReference Reference, int? HintedLevel, bool HintedOff)> readSites,
+            List<(VariableTableReference Reference, int? HintedLevel, bool HintedOff, bool HintedOn)> readSites,
             HashSet<string> writtenVariables,
             HashSet<string> knownTableVariables) : TSqlFragmentVisitor
         {
@@ -746,6 +842,8 @@ public static class QueryAntiPatternScanner
             private int? _hintedLevel;
 
             private bool _hintedOff;
+
+            private bool _hintedOn;
 
             public override void ExplicitVisit(WhileStatement node)
             {
@@ -761,7 +859,7 @@ public static class QueryAntiPatternScanner
                         foreach (var variableRef in CollectVariableTableReferences(tableReference)
                             .Where(v => knownTableVariables.Contains(v.Variable.Name)))
                         {
-                            readSites.Add((variableRef, _hintedLevel, _hintedOff));
+                            readSites.Add((variableRef, _hintedLevel, _hintedOff, _hintedOn));
                         }
                     }
                 }
@@ -805,11 +903,14 @@ public static class QueryAntiPatternScanner
 
                 var enclosingLevel = _hintedLevel;
                 var enclosingOff = _hintedOff;
+                var enclosingOn = _hintedOn;
                 _hintedLevel = StatementHints.CompatibilityLevelOverride(statement.OptimizerHints) ?? enclosingLevel;
                 _hintedOff = enclosingOff || HintsDeferredCompilationOff(statement);
+                _hintedOn = enclosingOn || HintsDeferredCompilationOn(statement);
                 visit();
                 _hintedLevel = enclosingLevel;
                 _hintedOff = enclosingOff;
+                _hintedOn = enclosingOn;
                 if (recompiles)
                 {
                     _recompileDepth--;

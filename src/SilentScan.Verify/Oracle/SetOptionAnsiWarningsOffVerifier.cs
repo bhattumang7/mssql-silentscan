@@ -12,5 +12,7 @@ public sealed partial class SetOptionAnsiWarningsOffVerifier : RuleVerifier<SetO
     private static partial Regex Setting();
 
     protected override Perturbation Describe(SetOptionFinding finding) =>
-        SetOptionRestoreProbe.Describe(finding.ModuleQualifiedName, Setting(), "SET ANSI_WARNINGS ON");
+        SetOptionRestoreProbe.Describe(
+            new TouchedIndexClaim(finding.ModuleQualifiedName, finding.TouchedIndexName, finding.TouchedObjectQualifiedName),
+            Setting(), "SET ANSI_WARNINGS ON");
 }

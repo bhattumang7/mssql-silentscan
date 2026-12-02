@@ -18,4 +18,6 @@ public enum SargabilityFindingKind
 
     CharindexOrLeftOnColumn,
     RegexpSeekDropsMatches,
+
+    LikeSeekDropsMatches,
 }

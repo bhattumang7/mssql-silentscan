@@ -52,9 +52,17 @@ public sealed class TypePairMatrix
             return TryGetOutcomeAgreeingAcrossCollations(columnCategory, otherCategory);
         }
 
-        return TryGetOutcome(columnCategory, otherCategory, collation.Name)
-            ?? TryGetOutcomeAgreeingWithinFamily(columnCategory, otherCategory, collation.IsSqlFamily);
+        var exact = TryGetOutcome(columnCategory, otherCategory, collation.Name);
+        if (exact is not null || IsSqlBinaryCollation(collation))
+        {
+            return exact;
+        }
+
+        return TryGetOutcomeAgreeingWithinFamily(columnCategory, otherCategory, collation.IsSqlFamily);
     }
+
+    private static bool IsSqlBinaryCollation(Collation collation) =>
+        collation.IsSqlFamily && collation.Name.EndsWith("_BIN", StringComparison.OrdinalIgnoreCase);
 
     private static TypePairOutcome? TryGetAgreeingOutcome(List<TypePairOutcome> variants)
     {

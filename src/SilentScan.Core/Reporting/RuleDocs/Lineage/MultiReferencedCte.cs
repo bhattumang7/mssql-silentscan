@@ -8,6 +8,10 @@ internal static class MultiReferencedCte
 
     public static RuleDocContent Content { get; } = new(
         WhyItMatters: """
+            A CTE column produced by NEWID(), CRYPT_GEN_RANDOM() or RAND() with no argument gets a
+            new value in every reference, so joining the CTE to itself on that column matches
+            nothing; the finding says so when the column is read in two or more places.
+
             SQL Server does NOT materialize a plain (non-recursive) CTE once and reuse the result
             across every reference - each reference to the same CTE name independently re-runs the
             CTE's own defining query. A CTE referenced twice downstream of its own WITH clause costs

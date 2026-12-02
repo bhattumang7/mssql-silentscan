@@ -29,6 +29,7 @@ public static class FindingRuleIds
     public const string WriteLossMoneyDivisionRuleId = "silentscan/write-loss/money-division-precision-loss";
     public const string WriteLossDateAddFractionRuleId = "silentscan/date-builtin/dateadd-fraction-dropped";
     public const string WriteLossDateAddNoEffectRuleId = "silentscan/date-builtin/dateadd-below-precision";
+    public const string WriteLossTryConversionRoundAbortRuleId = "silentscan/write-loss/numeric-roundabort-try-conversion-null";
     public const string WriteLossDecimalScaleRuleId = "silentscan/write-loss/decimal-scale-cut";
     public const string QueryAntiPatternChecksumComparisonRuleId = "silentscan/query/checksum-comparison";
     public const string TvfFenceCorrelatedApplyRuleId = "silentscan/tvf-fence/correlated-apply";
@@ -40,6 +41,7 @@ public static class FindingRuleIds
     public const string ColumnAnsiPaddingOffRuleId = "silentscan/catalog/column-ansi-padding-off";
     public const string ProcCallArgumentMismatchRuleId = "silentscan/call-graph/argument-type-mismatch";
     public const string TvfCallArgumentMismatchRuleId = "silentscan/call-graph/tvf-argument-type-mismatch";
+    public const string ScalarFunctionArgumentMismatchRuleId = "silentscan/call-graph/scalar-function-argument-type-mismatch";
     public const string ProcCallTableValuedArgumentMismatchRuleId = "silentscan/call-graph/table-valued-argument-column-mismatch";
     public const string SpExecuteSqlParameterMismatchRuleId = "silentscan/call-graph/sp-executesql-parameter-type-mismatch";
     public const string TemporalBoundaryPrecisionRuleId = "silentscan/correctness/between-end-of-period-boundary";
@@ -72,6 +74,7 @@ public static class FindingRuleIds
     public const string QueryAntiPatternUnqualifiedTableReferenceRuleId = "silentscan/query/unqualified-table-reference";
     public const string QueryAntiPatternMergeMissingHoldlockRuleId = "silentscan/query/merge-missing-holdlock";
     public const string QueryAntiPatternMultiRowInsertIgnoreDupKeyDropRuleId = "silentscan/query/multi-row-insert-ignore-dup-key-drop";
+    public const string QueryAntiPatternCursorModelDowngradedRuleId = "silentscan/query/cursor-model-downgraded";
     public const string IndexCoverageKeyLookupProneIndexRuleId = "silentscan/index/key-lookup-prone";
     public const string TriggerCorrectnessMultiRowUnsafeSingleRowAssignmentRuleId = "silentscan/trigger/multi-row-unsafe-single-row-assignment";
     public const string TriggerCorrectnessMultiRowUnsafeKeyedDmlRuleId = "silentscan/trigger/multi-row-unsafe-keyed-dml";
@@ -90,15 +93,33 @@ public static class FindingRuleIds
     public const string ControlFlowRiskLegacyIdentityIntrinsicRuleId = "silentscan/control-flow/legacy-identity-intrinsic";
     public const string ControlFlowRiskCaseExpressionMissingElseRuleId = "silentscan/control-flow/case-expression-missing-else";
     public const string ControlFlowRiskNonDeterministicCaseInputRuleId = "silentscan/control-flow/non-deterministic-case-input";
-    public const string NotInNullableSubqueryRuleId = "silentscan/correctness/not-in-nullable-subquery";
+    public const string ControlFlowRiskGlobalReadAfterResettingStatementRuleId = "silentscan/control-flow/global-read-after-resetting-statement";
+    public const string ControlFlowRiskSubqueryColumnBindsToOuterQueryRuleId = "silentscan/correctness/subquery-column-binds-to-outer-query";
+    public const string ControlFlowRiskLikeOnDateTimeDigitPatternRuleId = "silentscan/predicates/like-on-datetime-digit-pattern";
+    public const string ControlFlowRiskInsertTopIgnoresOrderByRuleId = "silentscan/correctness/insert-top-ignores-order-by";
+    public const string ControlFlowRiskLagLeadDefaultConvertedRuleId = "silentscan/write-loss/lag-lead-default-converted";
+    public const string ControlFlowRiskDateTimeFloorByIntegerCastRuleId = "silentscan/correctness/datetime-floor-by-integer-cast";
+    public const string ControlFlowRiskChooseNondeterministicIndexRuleId = "silentscan/correctness/choose-nondeterministic-index";
+    public const string ControlFlowRiskDynamicSetHasNoEffectRuleId = "silentscan/correctness/dynamic-set-has-no-effect-on-caller";
+    public const string ControlFlowRiskIntegerRadiansDegreesRuleId = "silentscan/write-loss/integer-radians-degrees";
+    public const string ControlFlowRiskNonDeterministicOperandCopiedRuleId = "silentscan/correctness/non-deterministic-operand-copied";
+    public const string ControlFlowRiskBranchTypeMergeLossRuleId = "silentscan/write-loss/branch-type-merge";
+    public const string ControlFlowRiskAggregateDecimalScaleCutRuleId = "silentscan/write-loss/aggregate-decimal-scale-cut";
+    public const string ControlFlowRiskOrderByNameBindsToConvertedAliasRuleId = "silentscan/correctness/order-by-name-binds-to-converted-alias";
+    public const string ControlFlowRiskSubqueryColumnComparedWithItselfRuleId = "silentscan/correctness/subquery-column-compared-with-itself";
+    public const string ControlFlowRiskIntegerAverageConvertedToFractionRuleId = "silentscan/write-loss/integer-average-converted-to-fraction";
+    public const string ControlFlowRiskIntegerDivisionConvertedToFractionRuleId = "silentscan/write-loss/integer-division-converted-to-fraction";    public const string NotInNullableSubqueryRuleId = "silentscan/correctness/not-in-nullable-subquery";
     public const string NonUniqueUpdateSourceRuleId = "silentscan/correctness/nonunique-update-source";
     public const string CheckConstraintPredicateContradictionIntervalRuleId = "silentscan/correctness/check-constraint-predicate-contradiction";
     public const string NotNullPredicateContradictionRuleId = "silentscan/correctness/not-null-predicate-contradiction";
     public const string ForcedSerialTableVariableModificationRuleId = "silentscan/forced-serial/table-variable-modification";
     public const string ForcedSerialOutputReturnedToClientRuleId = "silentscan/forced-serial/output-returned-to-client";
-    public const string ForcedSerialFastForwardCursorRuleId = "silentscan/forced-serial/fast-forward-cursor";
+    public const string ForcedSerialUpdatingWritebackVariableRuleId = "silentscan/forced-serial/updating-writeback-variable";
+    public const string ForcedSerialIdentityIntoSerialInsertRuleId = "silentscan/forced-serial/identity-into-serial-insert";
+    public const string ForcedSerialFastForwardCursorRuleId ="silentscan/forced-serial/fast-forward-cursor";
     public const string ForcedSerialNonParallelizableIntrinsicRuleId = "silentscan/forced-serial/nonparallelizable-intrinsic";
     public const string UntrustedCheckConstraintRuleId = "silentscan/catalog/untrusted-check-constraint";
+    public const string UntrustedForeignKeyRuleId = "silentscan/catalog/untrusted-foreign-key";
     public const string MultiReferencedCteRuleId = "silentscan/lineage/multi-referenced-cte";
     public const string PartialCompositeForeignKeyJoinRuleId = "silentscan/join/partial-composite-fk";
     public const string OuterJoinPredicateCollapseRuleId = "silentscan/join/outer-join-predicate-collapse";
@@ -279,6 +300,8 @@ public static class FindingRuleIds
         ForcedSerialFindingKind.FastForwardCursor => ForcedSerialFastForwardCursorRuleId,
         ForcedSerialFindingKind.NonParallelizableIntrinsic => ForcedSerialNonParallelizableIntrinsicRuleId,
         ForcedSerialFindingKind.OutputReturnedToClient => ForcedSerialOutputReturnedToClientRuleId,
+        ForcedSerialFindingKind.UpdatingWritebackVariable => ForcedSerialUpdatingWritebackVariableRuleId,
+        ForcedSerialFindingKind.IdentityIntoSerialInsert => ForcedSerialIdentityIntoSerialInsertRuleId,
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unhandled ForcedSerialFindingKind."),
     };
     public static string DeprecatedSyntaxRuleId(DeprecatedSyntaxFindingKind kind) => kind switch
@@ -294,6 +317,21 @@ public static class FindingRuleIds
         ControlFlowRiskFindingKind.LegacyIdentityIntrinsic => ControlFlowRiskLegacyIdentityIntrinsicRuleId,
         ControlFlowRiskFindingKind.CaseExpressionMissingElse => ControlFlowRiskCaseExpressionMissingElseRuleId,
         ControlFlowRiskFindingKind.NonDeterministicCaseInput => ControlFlowRiskNonDeterministicCaseInputRuleId,
+        ControlFlowRiskFindingKind.GlobalReadAfterResettingStatement => ControlFlowRiskGlobalReadAfterResettingStatementRuleId,
+        ControlFlowRiskFindingKind.SubqueryColumnBindsToOuterQuery => ControlFlowRiskSubqueryColumnBindsToOuterQueryRuleId,
+        ControlFlowRiskFindingKind.LagLeadDefaultConverted => ControlFlowRiskLagLeadDefaultConvertedRuleId,
+        ControlFlowRiskFindingKind.DateTimeFloorByIntegerCast => ControlFlowRiskDateTimeFloorByIntegerCastRuleId,
+        ControlFlowRiskFindingKind.ChooseNondeterministicIndex => ControlFlowRiskChooseNondeterministicIndexRuleId,
+        ControlFlowRiskFindingKind.DynamicSetHasNoEffect => ControlFlowRiskDynamicSetHasNoEffectRuleId,
+        ControlFlowRiskFindingKind.IntegerRadiansDegrees => ControlFlowRiskIntegerRadiansDegreesRuleId,
+        ControlFlowRiskFindingKind.NonDeterministicOperandCopied => ControlFlowRiskNonDeterministicOperandCopiedRuleId,
+        ControlFlowRiskFindingKind.BranchTypeMergeLoss => ControlFlowRiskBranchTypeMergeLossRuleId,
+        ControlFlowRiskFindingKind.AggregateDecimalScaleCut => ControlFlowRiskAggregateDecimalScaleCutRuleId,
+        ControlFlowRiskFindingKind.OrderByNameBindsToConvertedAlias => ControlFlowRiskOrderByNameBindsToConvertedAliasRuleId,
+        ControlFlowRiskFindingKind.SubqueryColumnComparedWithItself => ControlFlowRiskSubqueryColumnComparedWithItselfRuleId,
+        ControlFlowRiskFindingKind.IntegerAverageConvertedToFraction => ControlFlowRiskIntegerAverageConvertedToFractionRuleId,
+        ControlFlowRiskFindingKind.IntegerDivisionConvertedToFraction => ControlFlowRiskIntegerDivisionConvertedToFractionRuleId,        ControlFlowRiskFindingKind.InsertTopIgnoresOrderBy => ControlFlowRiskInsertTopIgnoresOrderByRuleId,
+        ControlFlowRiskFindingKind.LikeOnDateTimeDigitPattern => ControlFlowRiskLikeOnDateTimeDigitPatternRuleId,
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unhandled ControlFlowRiskFindingKind."),
     };
     public static string QueryAntiPatternRuleId(QueryAntiPatternFindingKind kind) => kind switch
@@ -307,6 +345,7 @@ public static class FindingRuleIds
         QueryAntiPatternFindingKind.UnqualifiedTableReference => QueryAntiPatternUnqualifiedTableReferenceRuleId,
         QueryAntiPatternFindingKind.MergeMissingHoldlock => QueryAntiPatternMergeMissingHoldlockRuleId,
         QueryAntiPatternFindingKind.MultiRowInsertIgnoreDupKeyDrop => QueryAntiPatternMultiRowInsertIgnoreDupKeyDropRuleId,
+        QueryAntiPatternFindingKind.CursorModelDowngraded => QueryAntiPatternCursorModelDowngradedRuleId,
         QueryAntiPatternFindingKind.ChecksumComparison => QueryAntiPatternChecksumComparisonRuleId,
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unhandled QueryAntiPatternFindingKind."),
     };
@@ -326,6 +365,7 @@ public static class FindingRuleIds
     public static string UntrustedConstraintRuleId(UntrustedConstraintFindingKind kind) => kind switch
     {
         UntrustedConstraintFindingKind.CheckConstraint => UntrustedCheckConstraintRuleId,
+        UntrustedConstraintFindingKind.ForeignKey => UntrustedForeignKeyRuleId,
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unhandled UntrustedConstraintFindingKind."),
     };
     public static string CheckConstraintRuleId(CheckConstraintFindingKind kind) => kind switch
@@ -377,6 +417,7 @@ public static class FindingRuleIds
         WriteLossKind.MoneyDivision => WriteLossMoneyDivisionRuleId,
         WriteLossKind.DateAddFractionDropped => WriteLossDateAddFractionRuleId,
         WriteLossKind.DateAddNoEffect => WriteLossDateAddNoEffectRuleId,
+        WriteLossKind.TryConversionNullUnderNumericRoundAbort => WriteLossTryConversionRoundAbortRuleId,
         WriteLossKind.DecimalScaleCut => WriteLossDecimalScaleRuleId,
         WriteLossKind.PowerResultTruncated => WriteLossPowerResultRuleId,
         WriteLossKind.ShiftClearsAllBits => WriteLossShiftClearsAllBitsRuleId,
@@ -389,7 +430,8 @@ public static class FindingRuleIds
     public const string Tier1LeadingWildcardLikeRuleId = "silentscan/tier1/leading-wildcard-like";
     public const string Tier1RegexpPatternNoLiteralPrefixRuleId = "silentscan/tier1/regexp-pattern-no-literal-prefix";
     public const string Tier1RegexpSeekDropsMatchesRuleId = "silentscan/tier1/regexp-seek-drops-matches";
-    public const string Tier1CaseFoldOnColumnRuleId = "silentscan/tier1/case-fold-on-column";
+    public const string Tier1LikeSeekDropsMatchesRuleId = "silentscan/tier1/like-seek-drops-matches";
+    public const string Tier1CaseFoldOnColumnRuleId ="silentscan/tier1/case-fold-on-column";
     public const string Tier1DateFunctionOnColumnRuleId = "silentscan/tier1/date-function-on-column";
     public const string Tier1CharindexOrLeftOnColumnRuleId = "silentscan/tier1/charindex-or-left-on-column";
     public static string Tier1RuleId(SargabilityFindingKind kind) => kind switch
@@ -400,6 +442,7 @@ public static class FindingRuleIds
         SargabilityFindingKind.LeadingWildcardLike => Tier1LeadingWildcardLikeRuleId,
         SargabilityFindingKind.RegexpPatternNoLiteralPrefix => Tier1RegexpPatternNoLiteralPrefixRuleId,
         SargabilityFindingKind.RegexpSeekDropsMatches => Tier1RegexpSeekDropsMatchesRuleId,
+        SargabilityFindingKind.LikeSeekDropsMatches => Tier1LikeSeekDropsMatchesRuleId,
         SargabilityFindingKind.CaseFoldOnColumn => Tier1CaseFoldOnColumnRuleId,
         SargabilityFindingKind.DateFunctionOnColumn => Tier1DateFunctionOnColumnRuleId,
         SargabilityFindingKind.CharindexOrLeftOnColumn => Tier1CharindexOrLeftOnColumnRuleId,

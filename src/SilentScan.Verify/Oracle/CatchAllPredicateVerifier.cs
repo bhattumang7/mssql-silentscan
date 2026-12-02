@@ -18,8 +18,13 @@ public sealed class CatchAllPredicateVerifier : RuleVerifier<CatchAllPredicateFi
             Difference.PlanChanged,
             static (_, _, _) => Task.FromResult(0),
             (connection, transaction, cancellationToken) => ModuleRecompiler.RecompileAsync(
-                connection, transaction, finding.SourcePath, string.Empty, definition => statement.Replace(definition, "$1 OPTION (RECOMPILE)$2", 1), cancellationToken),
+                connection, transaction, finding.SourcePath, string.Empty,
+                definition => PlanClaims.ReplaceCovering(statement, definition, finding.Line, "$1 OPTION (RECOMPILE)$2"), cancellationToken),
             static _ => false,
-            options: new PerturbationOptions(PlanCompiledInModule: true));
+            options: new PerturbationOptions(
+                PlanCompiledInModule: true,
+                Claim: PlanClaims.SeekAppears(
+                    TableAddress.TryParse(finding.TableQualifiedName)?.Touched.Name, finding.ColumnName,
+                    new FlaggedStatement(finding.SourcePath, finding.Line))));
     }
 }

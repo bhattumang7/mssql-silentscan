@@ -30,6 +30,18 @@ internal interface IStatementFlowPolicy<TState>
 
     bool ModelsLoopJumps => false;
 
+    bool ContinuesPastJumps => false;
+
+    TState OnLoopIterationEnd(TState state) => state;
+
+    bool CatchMayEnterFromAnyTryStatement => false;
+
+    void OnLoopBackEdge(WhileStatement loop, TState state)
+    {
+    }
+
+    IDictionary<(WhileStatement Loop, TState Entering), (TState Exit, TState[] Raised)>? LoopOutcomes => null;
+
     void OnEnterLoop()
     {
     }
@@ -56,53 +68,63 @@ internal static class ProcedureBodyFlowWalker
                 continue;
             }
 
+            if (policy.CatchMayEnterFromAnyTryStatement)
+            {
+                catchEntries?.Add(policy.CloneForBranch(state));
+            }
+
             state = policy.PerStatement(statement, state);
 
-            if (catchEntries is not null && RaisesIntoCatch(statement))
+            if (!policy.CatchMayEnterFromAnyTryStatement && RaisesIntoCatch(statement))
             {
-                catchEntries.Add(policy.CloneForBranch(state));
+                catchEntries?.Add(policy.CloneForBranch(state));
             }
 
-            switch (statement)
+            if (LeavesTheList(statement, policy, catchEntries))
             {
-                case ReturnStatement:
-                    return policy.OnReturn(state, statement);
+                state = StateAfterLeaving(statement, state, policy);
+                if (!policy.ContinuesPastJumps)
+                {
+                    return state;
+                }
 
-                case ThrowStatement:
-                    return policy.OnThrow(state);
-
-                case GoToStatement:
-                    return policy.OnGoTo(state);
-
-                case BreakStatement or ContinueStatement when policy.ModelsLoopJumps:
-                    return policy.OnLoopJump(state);
-
-                case RaiseErrorStatement when catchEntries is not null && RaisesIntoCatch(statement):
-                    return policy.OnThrow(state);
-
-                case BeginEndBlockStatement block:
-                    state = Walk(block.StatementList.Statements, state, policy, catchEntries);
-                    break;
-
-                case IfStatement ifStatement:
-                    state = WalkIf(ifStatement, state, policy, catchEntries);
-                    break;
-
-                case WhileStatement whileStatement:
-                    state = WalkWhile(whileStatement, state, policy, catchEntries);
-                    break;
-
-                case TryCatchStatement tryCatch:
-                    state = WalkTryCatch(tryCatch, state, policy, catchEntries);
-                    break;
-
-                default:
-                    break;
+                continue;
             }
+
+            state = WalkNested(statement, state, policy, catchEntries);
         }
 
         return state;
     }
+
+    private static TState WalkNested<TState>(
+        TSqlStatement statement, TState state, IStatementFlowPolicy<TState> policy, List<TState>? catchEntries) =>
+        statement switch
+        {
+            BeginEndBlockStatement block => Walk(block.StatementList.Statements, state, policy, catchEntries),
+            IfStatement ifStatement => WalkIf(ifStatement, state, policy, catchEntries),
+            WhileStatement whileStatement => WalkWhile(whileStatement, state, policy, catchEntries),
+            TryCatchStatement tryCatch => WalkTryCatch(tryCatch, state, policy, catchEntries),
+            _ => state,
+        };
+
+    private static bool LeavesTheList<TState>(TSqlStatement statement, IStatementFlowPolicy<TState> policy, List<TState>? catchEntries) =>
+        statement switch
+        {
+            ReturnStatement or ThrowStatement or GoToStatement => true,
+            BreakStatement or ContinueStatement => policy.ModelsLoopJumps,
+            RaiseErrorStatement => catchEntries is not null && RaisesIntoCatch(statement),
+            _ => false,
+        };
+
+    private static TState StateAfterLeaving<TState>(TSqlStatement statement, TState state, IStatementFlowPolicy<TState> policy) =>
+        statement switch
+        {
+            ReturnStatement => policy.OnReturn(state, statement),
+            GoToStatement => policy.OnGoTo(state),
+            BreakStatement or ContinueStatement => policy.OnLoopJump(state),
+            _ => policy.OnThrow(state),
+        };
 
     private static bool RaisesIntoCatch(TSqlStatement statement) =>
         statement is ThrowStatement
@@ -133,6 +155,26 @@ internal static class ProcedureBodyFlowWalker
             return enteringState;
         }
 
+        if (policy.LoopOutcomes is not { } outcomes)
+        {
+            return WalkLoop(whileStatement, enteringState, policy, catchEntries);
+        }
+
+        if (!outcomes.TryGetValue((whileStatement, enteringState), out var outcome))
+        {
+            var raised = catchEntries is null ? null : new List<TState>();
+            var exit = WalkLoop(whileStatement, enteringState, policy, raised);
+            outcome = (exit, raised?.Distinct().ToArray() ?? []);
+            outcomes[(whileStatement, enteringState)] = outcome;
+        }
+
+        catchEntries?.AddRange(outcome.Raised);
+        return outcome.Exit;
+    }
+
+    private static TState WalkLoop<TState>(
+        WhileStatement whileStatement, TState enteringState, IStatementFlowPolicy<TState> policy, List<TState>? catchEntries)
+    {
         policy.OnEnterLoop();
         return policy.OnExitLoop(WalkLoopBody(whileStatement, enteringState, policy, catchEntries));
     }
@@ -143,8 +185,15 @@ internal static class ProcedureBodyFlowWalker
         var current = enteringState;
         for (var iteration = 0; iteration < policy.WhileFixpointCap; iteration++)
         {
-            var bodyResult = Walk(ToStatementList(whileStatement.Statement), policy.CloneForBranch(current), policy, catchEntries);
+            var bodyResult = policy.OnLoopIterationEnd(
+                Walk(ToStatementList(whileStatement.Statement), policy.CloneForBranch(current), policy, catchEntries));
             var next = policy.Merge(enteringState, bodyResult);
+            policy.OnLoopBackEdge(whileStatement, next);
+            if (policy.CatchMayEnterFromAnyTryStatement)
+            {
+                catchEntries?.Add(policy.CloneForBranch(next));
+            }
+
             if (policy.StatesEqual(next, current))
             {
                 return next;
@@ -162,6 +211,15 @@ internal static class ProcedureBodyFlowWalker
         if (policy.IsDeclined(enteringState))
         {
             return enteringState;
+        }
+
+        if (policy.CatchMayEnterFromAnyTryStatement)
+        {
+            var anyPointStates = new List<TState> { policy.CloneForBranch(enteringState) };
+            var tryEnded = Walk(tryCatch.TryStatements.Statements, policy.CloneForBranch(enteringState), policy, anyPointStates);
+            var anyPointEntry = anyPointStates.Aggregate(policy.Merge);
+            var catchEnded = Walk(tryCatch.CatchStatements.Statements, anyPointEntry, policy, outerCatchEntries);
+            return policy.Merge(tryEnded, catchEnded);
         }
 
         if (!policy.CatchEntersOnlyThroughExplicitRaise)

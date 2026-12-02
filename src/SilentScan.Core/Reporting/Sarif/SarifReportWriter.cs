@@ -287,7 +287,7 @@ public static class SarifReportWriter
 
     private static SarifResult ToResult(TvfCallArgumentMismatchFinding finding)
     {
-        var ruleId = SarifRuleCatalog.RuleId(SarifRuleCatalog.TvfCallArgumentMismatchRuleId, finding.Confidence);
+        var ruleId = SarifRuleCatalog.RuleId(finding.RuleId, finding.Confidence);
         var level = FloorLevelForConfidence(LevelWarning, finding.Confidence);
         var callerLabel = finding.CallerScopeQualifiedName ?? TopLevelBatchCallerLabel;
         var message = $"'{finding.CalleeQualifiedName}': parameter '{finding.FormalParameterName}' ({finding.FormalParameterTypeDisplay}) receives '{finding.CallerExpressionDisplay}' ({finding.CallerTypeDisplay}) from {callerLabel} - {WriteLossRiskText.Sentence(finding.Kind)}.";
@@ -501,7 +501,20 @@ public static class SarifReportWriter
         var ruleId = SarifRuleCatalog.RuleId(SarifRuleCatalog.ControlFlowRiskRuleId(finding.Kind), finding.Confidence);
         var baseLevel = finding.Kind is ControlFlowRiskFindingKind.CaseExpressionMissingElse
             or ControlFlowRiskFindingKind.NonDeterministicCaseInput
-            ? LevelError
+            or ControlFlowRiskFindingKind.SubqueryColumnBindsToOuterQuery
+            or ControlFlowRiskFindingKind.InsertTopIgnoresOrderBy
+            or ControlFlowRiskFindingKind.LagLeadDefaultConverted
+            or ControlFlowRiskFindingKind.DateTimeFloorByIntegerCast
+            or ControlFlowRiskFindingKind.ChooseNondeterministicIndex
+            or ControlFlowRiskFindingKind.DynamicSetHasNoEffect
+            or ControlFlowRiskFindingKind.IntegerRadiansDegrees
+            or ControlFlowRiskFindingKind.NonDeterministicOperandCopied
+            or ControlFlowRiskFindingKind.BranchTypeMergeLoss
+            or ControlFlowRiskFindingKind.AggregateDecimalScaleCut
+            or ControlFlowRiskFindingKind.OrderByNameBindsToConvertedAlias
+            or ControlFlowRiskFindingKind.SubqueryColumnComparedWithItself
+            or ControlFlowRiskFindingKind.IntegerAverageConvertedToFraction
+            or ControlFlowRiskFindingKind.IntegerDivisionConvertedToFraction            ? LevelError
             : LevelWarning;
         var level = FloorLevelForConfidence(baseLevel, finding.Confidence);
 
@@ -542,6 +555,10 @@ public static class SarifReportWriter
                 $"'{finding.ModuleQualifiedName}' writes to table variable '{finding.DetailText}' - this statement's own plan is forced serial (effective MAXDOP 1).",
             ForcedSerialFindingKind.OutputReturnedToClient =>
                 $"'{finding.ModuleQualifiedName}': an OUTPUT clause without INTO returns rows to the client - this statement's own plan is forced serial (effective MAXDOP 1).",
+            ForcedSerialFindingKind.UpdatingWritebackVariable =>
+                $"'{finding.ModuleQualifiedName}': this SELECT assigns '{finding.DetailText}' from an expression that reads '{finding.ReadVariable ?? finding.DetailText}', a variable the same SELECT assigns - the statement's plan is forced serial (UpdatingWritebackVariable).",
+            ForcedSerialFindingKind.IdentityIntoSerialInsert =>
+                $"'{finding.ModuleQualifiedName}': this SELECT ... INTO computes IDENTITY() - the identity compute and the table insert run in a serial zone above the parallel part of the plan, where the same SELECT INTO without IDENTITY() inserts in parallel.",
             ForcedSerialFindingKind.FastForwardCursor =>
                 $"'{finding.ModuleQualifiedName}': cursor '{finding.DetailText}' is FAST_FORWARD (or the equivalent bare FORWARD_ONLY READ_ONLY) - its own defining query plan is forced serial.",
             _ => $"'{finding.ModuleQualifiedName}': {finding.DetailText}{(finding.DetailText!.StartsWith("@@", StringComparison.Ordinal) ? string.Empty : "()")} referenced inside a query with a FROM clause forces that query's plan serial.",
@@ -568,7 +585,10 @@ public static class SarifReportWriter
 
         var ruleId = SarifRuleCatalog.RuleId(SarifRuleCatalog.UntrustedConstraintRuleId(finding.Kind), finding.Confidence);
         var level = FloorLevelForConfidence(LevelWarning, finding.Confidence);
-        var message = $"'{finding.ConstraintName}' (CHECK constraint on '{finding.TableQualifiedName}') is untrusted - the engine does not guarantee it holds over existing rows, so constraint-based query rewrites that assume its predicate are unavailable.";
+        var message = finding.Kind == UntrustedConstraintFindingKind.ForeignKey
+            ? $"'{finding.ConstraintName}' (FOREIGN KEY on '{finding.TableQualifiedName}' referencing '{finding.ReferencedTableQualifiedName}') is untrusted - the engine does not guarantee every row has a parent, so a join to the parent that reads none of its columns is kept in the plan instead of being eliminated, and other key-based rewrites are unavailable."
+            : $"'{finding.ConstraintName}' (CHECK constraint on '{finding.TableQualifiedName}') is untrusted - the engine does not guarantee it holds over existing rows, so constraint-based query rewrites that assume its predicate are unavailable."
+            + NotForReplicationNote(finding.NotForReplication);
 
         return BuildResult(ruleId, level, message, finding.SourcePath, finding.Line, startColumn: null);
     }
@@ -769,7 +789,7 @@ public static class SarifReportWriter
         var ruleId = SarifRuleCatalog.RuleId(SarifRuleCatalog.OutputParameterRuleId, finding.Confidence);
         var level = FloorLevelForConfidence(LevelWarning, finding.Confidence);
         var message =
-            $"OUTPUT parameter '{finding.ParameterName}' is not assigned on this path - the caller's own variable is left completely unchanged (not reset to NULL), so a reused caller variable can silently read stale data from a previous call.";
+            $"OUTPUT parameter '{finding.ParameterName}' is not assigned on this path - the caller's own variable keeps the value it held before the call (not reset to NULL), so a reused caller variable can silently read stale data from a previous call.";
 
         return BuildResult(ruleId, level, message, finding.SourcePath, finding.UnresolvedExitLine, finding.UnresolvedExitColumn);
     }
@@ -896,7 +916,10 @@ public static class SarifReportWriter
 
         var ruleId = SarifRuleCatalog.RuleId(SarifRuleCatalog.MultiReferencedCteRuleId, finding.Confidence);
         var level = FloorLevelForConfidence(LevelWarning, finding.Confidence);
-        var message = $"CTE '{finding.CteName}' is referenced {finding.ReferenceCount} times downstream of its own WITH clause - each reference independently re-runs the CTE's own defining query, SQL Server does not materialize it once and reuse it.";
+        var message = $"CTE '{finding.CteName}' is referenced {finding.ReferenceCount} times downstream of its own WITH clause - each reference independently re-runs the CTE's own defining query, SQL Server does not materialize it once and reuse it."
+            + (finding.NonDeterministicColumn is { } random
+                ? $" Column '{random}' is generated by a random function and read in more than one place, so each reference sees a different value: comparing it across references matches nothing and the results are silently wrong; materialize the CTE into a temp table first."
+                : string.Empty);
 
         return BuildResult(ruleId, level, message, finding.SourcePath, finding.Line, startColumn: null);
     }
@@ -1153,6 +1176,11 @@ public static class SarifReportWriter
         ? "so this branch of the condition is never TRUE"
         : "so the whole predicate evaluates to UNKNOWN and silently returns zero rows";
 
+    private static string NotForReplicationNote(bool notForReplication) =>
+        notForReplication
+            ? " The constraint is declared NOT FOR REPLICATION, which the engine never trusts: WITH CHECK CHECK CONSTRAINT does not change that, only removing NOT FOR REPLICATION does."
+            : string.Empty;
+
     private static string FloorLevelForConfidence(string level, FindingConfidence confidence) =>
         confidence == FindingConfidence.High ? level : LevelNote;
 
@@ -1229,6 +1257,7 @@ public static class SarifReportWriter
         WriteLossKind.PowerResultTruncated => "is raised with POWER",
         WriteLossKind.ShiftClearsAllBits => "is shifted",
         WriteLossKind.CharacterCodeNull => "is used as a character code",
+        WriteLossKind.TryConversionNullUnderNumericRoundAbort => "is converted to fewer decimal places by TRY_CAST or TRY_CONVERT",
         _ => "is passed to QUOTENAME",
     };
 

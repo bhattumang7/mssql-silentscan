@@ -14,17 +14,17 @@ internal static class UnindexedJoinOperand
             front, the temp table's structure comes entirely from whatever the SELECT list produced,
             and nothing about `SELECT INTO` creates a supporting index automatically. When that temp
             table is later used as a JOIN operand in the same batch or procedure and no `CREATE
-            INDEX` statement appears anywhere between the population and the join, there is no seek
-            alternative available at all - oracle-confirmed directly: the engine has no choice but a
-            full scan (typically materializing into a Hash Match) of the entire temp table's
-            contents for every execution.
+            INDEX` statement appears anywhere between the population and the join, no existing seek
+            is available - oracle-confirmed on SQL Server 2022 and 2025: the engine either scans
+            the entire temp table's contents for every execution (typically as the build side of a
+            Hash Match) or, for a correlated lookup such as `CROSS APPLY (SELECT TOP (1) ...)`, builds
+            a temporary index on it with an Index Spool on every execution.
 
-            This is a purely structural, always-true cost claim, not a plan-shape guess: the finding
-            fires from the catalog/AST fact that the temp table has zero indexes at the point it's
-            joined, which by itself rules out any seek regardless of row counts, statistics, or
-            which specific join algorithm the optimizer ultimately picks. It gets more expensive as
-            the temp table grows, but it's a real cost even for a small one, since a scan-driven
-            Hash Match is real CPU and memory grant work.
+            The finding fires from the catalog/AST fact that the temp table has zero indexes at the
+            point it's joined, which by itself rules out any seek on a stored index regardless of row
+            counts, statistics, or which specific join algorithm the optimizer ultimately picks. It
+            gets more expensive as the temp table grows, but it's a real cost even for a small one,
+            since a scan-driven Hash Match or a rebuilt spool is real CPU and memory grant work.
             """,
         HowToFixIt: """
             Create an index on the #temp table before using it as a JOIN operand, covering the

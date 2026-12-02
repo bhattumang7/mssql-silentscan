@@ -10,6 +10,13 @@ internal sealed class VariableSourceCollector : TSqlFragmentVisitor
 
     private readonly HashSet<string> _otherwiseWritten = new(StringComparer.OrdinalIgnoreCase);
 
+    private readonly Dictionary<string, int> _writes = new(StringComparer.OrdinalIgnoreCase);
+
+    private readonly Dictionary<string, StringLiteral> _declaredLiterals = new(StringComparer.OrdinalIgnoreCase);
+
+    public StringLiteral? ConstantLiteral(string variableName) =>
+        _writes.GetValueOrDefault(variableName) == 1 ? _declaredLiterals.GetValueOrDefault(variableName) : null;
+
     public static VariableSourceCollector Collect(TSqlFragment root)
     {
         var collector = new VariableSourceCollector();
@@ -26,6 +33,11 @@ internal sealed class VariableSourceCollector : TSqlFragmentVisitor
 
     public override void ExplicitVisit(DeclareVariableElement node)
     {
+        if (node.Value is StringLiteral literal)
+        {
+            _declaredLiterals[node.VariableName.Value] = literal;
+        }
+
         if (node.Value is not null)
         {
             RecordWrite(node.VariableName.Value, node.Value);
@@ -95,6 +107,7 @@ internal sealed class VariableSourceCollector : TSqlFragmentVisitor
 
     private void RecordWrite(string variableName, ScalarExpression? source)
     {
+        _writes[variableName] = _writes.GetValueOrDefault(variableName) + 1;
         switch (source)
         {
             case StringLiteral literal:

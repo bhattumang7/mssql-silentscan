@@ -9,7 +9,8 @@ public sealed record MultiReferencedCteFinding(
     IReadOnlyList<int> ReferenceLines,
     [property: JsonIgnore] string SourcePath,
     [property: JsonIgnore] int Line,
-    FindingConfidence Confidence = FindingConfidence.High) : IFinding
+    FindingConfidence Confidence = FindingConfidence.High,
+    string? NonDeterministicColumn = null) : IFinding
 {
     public string RuleId { get; } = FindingRuleIds.MultiReferencedCteRuleId;
 

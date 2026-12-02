@@ -43,8 +43,44 @@ public static class ControlFlowRiskScanner
 
         private readonly Stack<QuerySpecification> _querySpecifications = new();
 
-        public void OnEnterQuerySpecificationScope(QuerySpecification node, ScopeChain scopeChain, ModuleWalker walker) =>
+        public void OnEnterQuerySpecificationScope(QuerySpecification node, ScopeChain scopeChain, ModuleWalker walker)
+        {
             _querySpecifications.Push(node);
+            InspectOrderByAlias(node, scopeChain, walker);
+        }
+
+        public void OnBooleanComparisonExpression(BooleanComparisonExpression node, ModuleWalker walker)
+        {
+            if (SelfComparedColumnDetector.Detect(node, walker.CurrentScopeChain(), catalog.IdentifierComparer) is not { } hit)
+            {
+                return;
+            }
+
+            Findings.Add(new ControlFlowRiskFinding(
+                ControlFlowRiskFindingKind.SubqueryColumnComparedWithItself,
+                CurrentModule(walker), sourcePath, node.StartLine, node.StartColumn,
+                $"'{hit.ColumnName}' here binds to the subquery's own source, so this comparison compares that column with itself instead of with the enclosing query's '{hit.ColumnName}'.",
+                FindingConfidence.High,
+                RewritableFragmentText: GlobalReadAfterResetDetector.TextOf(hit.BareOperand, hit.BareOperand),
+                FragmentOffsetInModule: walker.OffsetInCurrentModule(hit.BareOperand),
+                ReplacementFragmentText: $"[{hit.EnclosingQualifier.Replace("]", "]]", StringComparison.Ordinal)}].[{hit.ColumnName.Replace("]", "]]", StringComparison.Ordinal)}]"));
+        }
+
+        private void InspectOrderByAlias(QuerySpecification node, ScopeChain scopeChain, ModuleWalker walker)
+        {
+            foreach (var hit in OrderByAliasDetector.Detect(node, scopeChain, column => ColumnTypeOf(column, walker), catalog.IdentifierComparer))
+            {
+                var expression = hit.OrderByExpression;
+                Findings.Add(new ControlFlowRiskFinding(
+                    ControlFlowRiskFindingKind.OrderByNameBindsToConvertedAlias,
+                    CurrentModule(walker), sourcePath, expression.StartLine, expression.StartColumn,
+                    $"ORDER BY '{hit.ColumnName}' sorts by the select alias of the same name, which is the column converted to text, not by the {hit.SourceType} column, so the rows come out in text order.",
+                    FindingConfidence.High,
+                    RewritableFragmentText: GlobalReadAfterResetDetector.TextOf(expression, expression),
+                    FragmentOffsetInModule: walker.OffsetInCurrentModule(expression),
+                    ReplacementFragmentText: $"[{hit.SourceQualifier.Replace("]", "]]", StringComparison.Ordinal)}].[{hit.ColumnName.Replace("]", "]]", StringComparison.Ordinal)}]"));
+            }
+        }
 
         public void OnLeaveQuerySpecificationScope(QuerySpecification node, ScopeChain scopeChain, ModuleWalker walker) =>
             _querySpecifications.Pop();
@@ -145,12 +181,519 @@ public static class ControlFlowRiskScanner
             }
         }
 
+        public void OnEnterInsertStatementScope(InsertStatement node, ModuleWalker walker)
+        {
+            if (node.InsertSpecification is not { TopRowFilter: { Percent: false } top, InsertSource: SelectInsertSource { Select: QuerySpecification { OrderByClause: not null, TopRowFilter: null } } })
+            {
+                return;
+            }
+
+            Findings.Add(new ControlFlowRiskFinding(
+                ControlFlowRiskFindingKind.InsertTopIgnoresOrderBy,
+                CurrentModule(walker), sourcePath, top.StartLine, top.StartColumn,
+                "TOP on the INSERT does not use the SELECT's ORDER BY to choose the rows: any n rows of the source are inserted.",
+                FindingConfidence.High,
+                RewritableFragmentText: GlobalReadAfterResetDetector.TextOf(node, node),
+                FragmentOffsetInModule: walker.OffsetInCurrentModule(node),
+                ReplacementFragmentText: TopMovedIntoSelect(node, top, (QuerySpecification)((SelectInsertSource)node.InsertSpecification.InsertSource).Select)));
+        }
+
+        private static string TopMovedIntoSelect(InsertStatement insert, TopRowFilter top, QuerySpecification select)
+        {
+            var tokens = insert.ScriptTokenStream;
+            var before = GlobalReadAfterResetDetector.TokenRun(tokens, insert.FirstTokenIndex, top.FirstTokenIndex - 1);
+            var between = GlobalReadAfterResetDetector.TokenRun(tokens, top.LastTokenIndex + 1, select.FirstTokenIndex);
+            var rest = GlobalReadAfterResetDetector.TokenRun(tokens, select.FirstTokenIndex + 1, insert.LastTokenIndex);
+            return $"{before.TrimEnd()}{between} {GlobalReadAfterResetDetector.TextOf(top, top)}{rest}";
+        }
+
+        public void OnEnterFunctionCall(FunctionCall node, ModuleWalker walker)
+        {
+            switch (node.FunctionName.Value.ToUpperInvariant())
+            {
+                case "LAG" or "LEAD":
+                    InspectLagLead(node, walker);
+                    break;
+                case "RADIANS" or "DEGREES":
+                    InspectIntegerAngle(node, walker);
+                    break;
+                case "CHOOSE":
+                    InspectChoose(node, walker);
+                    break;
+            }
+        }
+
+        public void OnEnterBinaryExpression(BinaryExpression node, ModuleWalker walker)
+        {
+            if (node.BinaryExpressionType is not (BinaryExpressionType.Add or BinaryExpressionType.Subtract)
+                || DecimalOperandType(node.FirstExpression, walker) is not { } first
+                || DecimalOperandType(node.SecondExpression, walker) is not { } second
+                || !(IsSum(node.FirstExpression) || IsSum(node.SecondExpression))
+                || ExpressionTypeInferencer.MergeBranchTypes([first, second]) is not { } result
+                || !DecimalArithmetic.CutsScale(first, second, result))
+            {
+                return;
+            }
+
+            var scale = Math.Max(first.Scale ?? 0, second.Scale ?? 0);
+            var tokens = node.ScriptTokenStream;
+            var between = GlobalReadAfterResetDetector.TokenRun(tokens, node.FirstExpression.LastTokenIndex + 1, node.SecondExpression.FirstTokenIndex - 1);
+            Findings.Add(new ControlFlowRiskFinding(
+                ControlFlowRiskFindingKind.AggregateDecimalScaleCut,
+                CurrentModule(walker), sourcePath, node.StartLine, node.StartColumn,
+                $"The sum of these decimal operands needs more than 38 digits, so SQL Server cuts its scale to {result.Scale} and rounds the extra decimals of the operand with the larger scale away.",
+                FindingConfidence.High,
+                RewritableFragmentText: GlobalReadAfterResetDetector.TextOf(node, node),
+                FragmentOffsetInModule: walker.OffsetInCurrentModule(node),
+                ReplacementFragmentText: $"CAST({GlobalReadAfterResetDetector.TextOf(node.FirstExpression, node.FirstExpression)} AS DECIMAL(24, {scale})){between}CAST({GlobalReadAfterResetDetector.TextOf(node.SecondExpression, node.SecondExpression)} AS DECIMAL(24, {scale}))"));
+        }
+
+        private static bool IsSum(ScalarExpression expression) =>
+            Unwrap(expression) is FunctionCall { OverClause: null } call && call.FunctionName.Value.Equals("SUM", StringComparison.OrdinalIgnoreCase);
+
+        private SqlType? DecimalOperandType(ScalarExpression expression, ModuleWalker walker)
+        {
+            var operand = Unwrap(expression);
+            var type = operand switch
+            {
+                ColumnReferenceExpression column => ColumnTypeOf(column, walker),
+                FunctionCall { OverClause: null, Parameters: [ColumnReferenceExpression argument], UniqueRowFilter: UniqueRowFilter.NotSpecified } call
+                    when call.FunctionName.Value.Equals("SUM", StringComparison.OrdinalIgnoreCase) => ColumnTypeOf(argument, walker) is { Category: SqlTypeCategory.Decimal, Scale: { } scale }
+                        ? new SqlType(SqlTypeCategory.Decimal, Precision: 38, Scale: scale)
+                        : null,
+                _ => null,
+            };
+            return type is { Category: SqlTypeCategory.Decimal, Precision: not null, Scale: not null } ? type : null;
+        }
+
+        public void OnEnterCastCall(CastCall node, ModuleWalker walker)
+        {
+            InspectFloor(node, node.DataType, node.Parameter, walker);
+            InspectConversion(node.DataType, node.Parameter, walker);
+        }
+
+        public void OnEnterConvertCall(ConvertCall node, ModuleWalker walker)
+        {
+            if (node.Style is null)
+            {
+                InspectFloor(node, node.DataType, node.Parameter, walker);
+            }
+
+            InspectConversion(node.DataType, node.Parameter, walker);
+        }
+
+        private void InspectConversion(DataTypeReference target, ScalarExpression parameter, ModuleWalker walker)
+        {
+            InspectIntegerAverage(target, parameter, walker);
+            InspectIntegerDivision(FractionalTargetType.Holds(target), parameter, walker);
+        }
+
+        private readonly Dictionary<string, SqlType?> _declaredVariableTypes = new(StringComparer.OrdinalIgnoreCase);
+
+        public void OnEnterProcedureOrFunctionBody(ProcedureStatementBodyBase node, ModuleWalker walker) => _declaredVariableTypes.Clear();
+
+        public void OnEnterDeclareVariableStatement(DeclareVariableStatement node, ModuleWalker walker)
+        {
+            foreach (var declaration in node.Declarations)
+            {
+                var type = SqlTypeReferenceResolver.Resolve(declaration.DataType, columnCollation: null, catalog.TypeAliases);
+                _declaredVariableTypes[declaration.VariableName.Value] = type;
+                if (declaration.Value is { } initializer && type is not null)
+                {
+                    InspectIntegerDivision(FractionalTargetType.Holds(type), initializer, walker);
+                }
+            }
+        }
+
+        public void OnEnterSetVariableStatement(SetVariableStatement node, ModuleWalker walker)
+        {
+            if (node.CursorDefinition is null && node.AssignmentKind == AssignmentKind.Equals && node.Expression is { } value
+                && _declaredVariableTypes.TryGetValue(node.Variable.Name, out var type) && type is not null)
+            {
+                InspectIntegerDivision(FractionalTargetType.Holds(type), value, walker);
+            }
+        }
+
+        public void OnEnterAssignmentSetClause(AssignmentSetClause node, ModuleWalker walker)
+        {
+            if (node is { Column: { } column, AssignmentKind: AssignmentKind.Equals, NewValue: { } value })
+            {
+                var context = new ScalarExpressionResolver.ScalarTypeContext(Ledger: null, catalog.TypeAliases, catalog);
+                if (ScalarExpressionResolver.ResolveScalarType(column, walker.CurrentScopeChain(), sourcePath, context) is { } type)
+                {
+                    InspectIntegerDivision(FractionalTargetType.Holds(type), value, walker);
+                }
+            }
+        }
+
+        private void InspectIntegerDivision(bool targetHoldsFraction, ScalarExpression parameter, ModuleWalker walker)
+        {
+            var context = new ScalarExpressionResolver.ScalarTypeContext(Ledger: null, catalog.TypeAliases, catalog, _declaredVariableTypes);
+            if (IntegerDivisionDetector.Detect(parameter, targetHoldsFraction, operand => ScalarExpressionResolver.ResolveScalarType(operand, walker.CurrentScopeChain(), sourcePath, context)) is not { } division)
+            {
+                return;
+            }
+
+            var numerator = division.FirstExpression;
+            var tokens = division.ScriptTokenStream;
+            var widened = $"CAST({GlobalReadAfterResetDetector.TextOf(numerator, numerator)} AS DECIMAL(38, 6))"
+                + GlobalReadAfterResetDetector.TokenRun(tokens, numerator.LastTokenIndex + 1, division.LastTokenIndex);
+            Findings.Add(new ControlFlowRiskFinding(
+                ControlFlowRiskFindingKind.IntegerDivisionConvertedToFraction,
+                CurrentModule(walker), sourcePath, division.StartLine, division.StartColumn,
+                "Both operands of this division are integers, so SQL Server divides them as integers and cuts the fraction before the result is converted to a type that holds one.",
+                FindingConfidence.High,
+                RewritableFragmentText: GlobalReadAfterResetDetector.TextOf(division, division),
+                FragmentOffsetInModule: walker.OffsetInCurrentModule(division),
+                ReplacementFragmentText: widened));
+        }
+
+        private void InspectIntegerAverage(DataTypeReference target, ScalarExpression parameter, ModuleWalker walker)
+        {
+            var context = new ScalarExpressionResolver.ScalarTypeContext(Ledger: null, catalog.TypeAliases, catalog);
+            if (IntegerAverageDetector.Detect(parameter, target, call => ScalarExpressionResolver.ResolveScalarType(call, walker.CurrentScopeChain(), sourcePath, context)) is not { } average)
+            {
+                return;
+            }
+
+            var argument = average.Parameters[0];
+            var text = GlobalReadAfterResetDetector.TextOf(average, average);
+            var tokens = average.ScriptTokenStream;
+            var widened = GlobalReadAfterResetDetector.TokenRun(tokens, average.FirstTokenIndex, argument.FirstTokenIndex - 1)
+                + $"CAST({GlobalReadAfterResetDetector.TextOf(argument, argument)} AS DECIMAL(38, 6))"
+                + GlobalReadAfterResetDetector.TokenRun(tokens, argument.LastTokenIndex + 1, average.LastTokenIndex);
+            Findings.Add(new ControlFlowRiskFinding(
+                ControlFlowRiskFindingKind.IntegerAverageConvertedToFraction,
+                CurrentModule(walker), sourcePath, average.StartLine, average.StartColumn,
+                "AVG of an integer type returns an integer, so the fractional part of the average is already cut before the conversion to a type that holds a fraction.",
+                FindingConfidence.High,
+                RewritableFragmentText: text,
+                FragmentOffsetInModule: walker.OffsetInCurrentModule(average),
+                ReplacementFragmentText: widened));
+        }
+
+        public void OnEnterExecuteStatement(ExecuteStatement node, ModuleWalker walker)
+        {
+
+            var text = node.ExecuteSpecification?.ExecutableEntity switch
+            {
+                ExecutableStringList { Strings: [StringLiteral only] } => only.Value,
+                ExecutableProcedureReference
+                {
+                    ProcedureReference.ProcedureReference.Name.BaseIdentifier.Value: var name,
+                    Parameters: [{ ParameterValue: StringLiteral literal }],
+                } when string.Equals(name, "sp_executesql", StringComparison.OrdinalIgnoreCase) => literal.Value,
+                _ => null,
+            };
+
+            if (text is null || !DynamicSetOnlyString.IsSetOnly(text))
+            {
+                return;
+            }
+
+            Findings.Add(new ControlFlowRiskFinding(
+                ControlFlowRiskFindingKind.DynamicSetHasNoEffect,
+                CurrentModule(walker), sourcePath, node.StartLine, node.StartColumn,
+                "The SET option is changed inside a dynamic batch and restored when that batch ends, so the caller's session is not changed.",
+                FindingConfidence.High,
+                RewritableFragmentText: GlobalReadAfterResetDetector.TextOf(node, node),
+                FragmentOffsetInModule: walker.OffsetInCurrentModule(node),
+                ReplacementFragmentText: text.Trim().TrimEnd(';') + ";"));
+        }
+
+        private void InspectFloor(ScalarExpression outer, DataTypeReference outerType, ScalarExpression inner, ModuleWalker walker)
+        {
+            while (inner is ParenthesisExpression parenthesized)
+            {
+                inner = parenthesized.Expression;
+            }
+
+            var (innerType, source) = inner switch
+            {
+                CastCall cast => (cast.DataType, cast.Parameter),
+                ConvertCall { Style: null } convert => (convert.DataType, convert.Parameter),
+                _ => (null, null),
+            };
+
+            if (outerType is not SqlDataTypeReference { SqlDataTypeOption: SqlDataTypeOption.DateTime or SqlDataTypeOption.SmallDateTime }
+                || innerType is not SqlDataTypeReference { SqlDataTypeOption: SqlDataTypeOption.Int or SqlDataTypeOption.BigInt }
+                || source is not ColumnReferenceExpression column
+                || ColumnTypeOf(column, walker) is not { Category: SqlTypeCategory.DateTime or SqlTypeCategory.SmallDateTime })
+            {
+                return;
+            }
+
+            var columnText = GlobalReadAfterResetDetector.TextOf(column, column);
+            Findings.Add(new ControlFlowRiskFinding(
+                ControlFlowRiskFindingKind.DateTimeFloorByIntegerCast,
+                CurrentModule(walker), sourcePath, outer.StartLine, outer.StartColumn,
+                "Casting a DATETIME to INT rounds to the nearest day, so a time at or after 12:00 gives the next date and this floor-to-date idiom returns the wrong day for every afternoon value.",
+                FindingConfidence.High,
+                RewritableFragmentText: GlobalReadAfterResetDetector.TextOf(outer, outer),
+                FragmentOffsetInModule: walker.OffsetInCurrentModule(outer),
+                ReplacementFragmentText: $"CAST(DATEADD(DAY, DATEDIFF(DAY, 0, {columnText}), 0) AS {GlobalReadAfterResetDetector.TextOf(outerType, outerType)})"));
+        }
+
+        private void InspectIntegerAngle(FunctionCall node, ModuleWalker walker)
+        {
+            if (node.Parameters is not [var argument]
+                || argument is IntegerLiteral { Value: "0" }
+                || !(argument is IntegerLiteral
+                    || argument is ColumnReferenceExpression column
+                        && ColumnTypeOf(column, walker) is { Category: SqlTypeCategory.TinyInt or SqlTypeCategory.SmallInt or SqlTypeCategory.Int or SqlTypeCategory.BigInt }))
+            {
+                return;
+            }
+
+            var call = GlobalReadAfterResetDetector.TextOf(node, node);
+            var argumentText = GlobalReadAfterResetDetector.TextOf(argument, argument);
+            var widened = GlobalReadAfterResetDetector.TokenRun(node.ScriptTokenStream, node.FirstTokenIndex, argument.FirstTokenIndex - 1)
+                + $"CAST({argumentText} AS FLOAT)"
+                + GlobalReadAfterResetDetector.TokenRun(node.ScriptTokenStream, argument.LastTokenIndex + 1, node.LastTokenIndex);
+            Findings.Add(new ControlFlowRiskFinding(
+                ControlFlowRiskFindingKind.IntegerRadiansDegrees,
+                CurrentModule(walker), sourcePath, node.StartLine, node.StartColumn,
+                $"{node.FunctionName.Value.ToUpperInvariant()} of an integer returns an integer, so the fractional part of the result is dropped.",
+                FindingConfidence.High,
+                RewritableFragmentText: call,
+                FragmentOffsetInModule: walker.OffsetInCurrentModule(node),
+                ReplacementFragmentText: $"CAST({widened} AS FLOAT)",
+                BaselineFragmentText: $"CAST({call} AS FLOAT)"));
+        }
+
+        private void InspectChoose(FunctionCall node, ModuleWalker walker)
+        {
+            if (node.Parameters.Count < 3 || !ContainsRandomSource(node.Parameters[0]))
+            {
+                return;
+            }
+
+            var index = node.Parameters[0];
+            var replaced = GlobalReadAfterResetDetector.TokenRun(node.ScriptTokenStream, node.FirstTokenIndex, index.FirstTokenIndex - 1)
+                + "1"
+                + GlobalReadAfterResetDetector.TokenRun(node.ScriptTokenStream, index.LastTokenIndex + 1, node.LastTokenIndex);
+            Findings.Add(new ControlFlowRiskFinding(
+                ControlFlowRiskFindingKind.ChooseNondeterministicIndex,
+                CurrentModule(walker), sourcePath, node.StartLine, node.StartColumn,
+                "CHOOSE copies its index expression into every choice, so a random index is drawn again for each comparison and the result is NULL for a share of the rows.",
+                FindingConfidence.High,
+                RewritableFragmentText: GlobalReadAfterResetDetector.TextOf(node, node),
+                FragmentOffsetInModule: walker.OffsetInCurrentModule(node),
+                ReplacementFragmentText: replaced));
+        }
+
+        private static bool ContainsRandomSource(ScalarExpression expression)
+        {
+            var finder = new RandomSourceFinder();
+            expression.Accept(finder);
+            return finder.Found;
+        }
+
+        private sealed class RandomSourceFinder : TSqlFragmentVisitor
+        {
+            public bool Found { get; private set; }
+
+            public override void Visit(FunctionCall node)
+            {
+                Found |= node.FunctionName.Value.Equals("NEWID", StringComparison.OrdinalIgnoreCase)
+                    || node.FunctionName.Value.Equals("CRYPT_GEN_RANDOM", StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
+        private SqlType? ColumnTypeOf(ColumnReferenceExpression column, ModuleWalker walker) =>
+            ScalarExpressionResolver.ResolveColumnReference(column, walker.CurrentScopeChain(), sourcePath, ledger: null, catalog) is { } provenance
+                ? ColumnProvenanceAnalysis.TryGetScalarType(provenance)
+                : null;
+
+        private void InspectLagLead(FunctionCall node, ModuleWalker walker)
+        {
+            if (node.OverClause is null
+                || node.Parameters is not [ColumnReferenceExpression column, _, var fallback]
+                || ColumnTypeOf(column, walker) is not { } valueType
+                || LagLeadCast(valueType, fallback) is not { } cast)
+            {
+                return;
+            }
+
+            var call = GlobalReadAfterResetDetector.TextOf(node, node);
+            var tokens = node.ScriptTokenStream;
+            var widened = GlobalReadAfterResetDetector.TokenRun(tokens, node.FirstTokenIndex, column.FirstTokenIndex - 1)
+                + $"CAST({GlobalReadAfterResetDetector.TextOf(column, column)} AS {cast})"
+                + GlobalReadAfterResetDetector.TokenRun(tokens, column.LastTokenIndex + 1, node.LastTokenIndex);
+            Findings.Add(new ControlFlowRiskFinding(
+                ControlFlowRiskFindingKind.LagLeadDefaultConverted,
+                CurrentModule(walker), sourcePath, fallback.StartLine, fallback.StartColumn,
+                $"The default argument of {node.FunctionName.Value.ToUpperInvariant()} is converted to the type of its first argument, so the default does not keep its full value.",
+                FindingConfidence.High,
+                RewritableFragmentText: call,
+                FragmentOffsetInModule: walker.OffsetInCurrentModule(node),
+                ReplacementFragmentText: $"CAST({widened} AS {cast})",
+                BaselineFragmentText: $"CAST({call} AS {cast})"));
+        }
+
+        private static string? LagLeadCast(SqlType valueType, ScalarExpression fallback)
+        {
+            switch (fallback)
+            {
+                case NumericLiteral literal when valueType.Category is SqlTypeCategory.TinyInt or SqlTypeCategory.SmallInt or SqlTypeCategory.Int or SqlTypeCategory.BigInt
+                    or SqlTypeCategory.Decimal:
+                    var valueScale = valueType.Category == SqlTypeCategory.Decimal ? valueType.Scale ?? 0 : 0;
+                    var fraction = literal.Value.Contains('.', StringComparison.Ordinal) ? literal.Value[(literal.Value.IndexOf('.', StringComparison.Ordinal) + 1)..] : string.Empty;
+                    return fraction.Length > valueScale && fraction[valueScale..].Any(digit => digit != '0') && (valueType.Precision ?? 18) <= 26
+                        ? "DECIMAL(38, 12)"
+                        : null;
+                case StringLiteral { IsNational: false } text when valueType is { Category: SqlTypeCategory.Char or SqlTypeCategory.VarChar or SqlTypeCategory.NChar or SqlTypeCategory.NVarChar, IsMax: false, Length: { } length }:
+                    return text.Value.TrimEnd().Length > length ? "VARCHAR(100)" : null;
+                default:
+                    return null;
+            }
+        }
+
+        public void OnLikePredicate(LikePredicate node, ModuleWalker walker)
+        {
+            if (node.SecondExpression is not StringLiteral { Value: [>= '0' and <= '9', ..] } pattern
+                || node.FirstExpression is not ColumnReferenceExpression column
+                || ScalarExpressionResolver.ResolveColumnReference(column, walker.CurrentScopeChain(), sourcePath, ledger: null, catalog) is not { } provenance
+                || ColumnProvenanceAnalysis.TryGetScalarType(provenance) is not { Category: SqlTypeCategory.DateTime or SqlTypeCategory.SmallDateTime })
+            {
+                return;
+            }
+
+            Findings.Add(new ControlFlowRiskFinding(
+                ControlFlowRiskFindingKind.LikeOnDateTimeDigitPattern,
+                CurrentModule(walker), sourcePath, node.StartLine, node.StartColumn,
+                "This DATETIME/SMALLDATETIME column is converted to text that starts with a month name ('Jan  5 2024 10:30AM'), so a LIKE pattern that starts with a digit can never match.",
+                FindingConfidence.High,
+                RewritableFragmentText: GlobalReadAfterResetDetector.TextOf(pattern, pattern),
+                FragmentOffsetInModule: walker.OffsetInCurrentModule(pattern),
+                ReplacementFragmentText: "'%'"));
+        }
+
+        public void OnInPredicate(InPredicate node, ModuleWalker walker)
+        {
+            InspectSubqueryColumn(node.Subquery, walker);
+            if (node.Subquery is null && node.Values.Count >= 2)
+            {
+                InspectCopiedOperand(node, node.Expression, walker);
+            }
+        }
+
+        public void OnBooleanTernaryExpression(BooleanTernaryExpression node, ModuleWalker walker)
+        {
+            if (node.TernaryExpressionType is BooleanTernaryExpressionType.Between or BooleanTernaryExpressionType.NotBetween)
+            {
+                InspectCopiedOperand(node, node.FirstExpression, walker);
+            }
+        }
+
+        private void InspectCopiedOperand(BooleanExpression node, ScalarExpression operand, ModuleWalker walker)
+        {
+            var finder = new RandomRowOperandFinder();
+            operand.Accept(finder);
+            if (!finder.Found)
+            {
+                return;
+            }
+
+            var operandText = GlobalReadAfterResetDetector.TextOf(operand, operand);
+            var rest = GlobalReadAfterResetDetector.TokenRun(node.ScriptTokenStream, operand.LastTokenIndex + 1, node.LastTokenIndex);
+            Findings.Add(new ControlFlowRiskFinding(
+                ControlFlowRiskFindingKind.NonDeterministicOperandCopied,
+                CurrentModule(walker), sourcePath, node.StartLine, node.StartColumn,
+                "The row-dependent random operand is copied into every comparison of this predicate, so each copy draws its own value and the predicate no longer tests one value.",
+                FindingConfidence.High,
+                RewritableFragmentText: GlobalReadAfterResetDetector.TextOf(node, node),
+                FragmentOffsetInModule: walker.OffsetInCurrentModule(node),
+                ReplacementFragmentText: $"EXISTS (SELECT 1 FROM (VALUES ({operandText})) AS q(r) WHERE q.r{rest})"));
+        }
+
+        private sealed class RandomRowOperandFinder : TSqlFragmentVisitor
+        {
+            private bool random;
+
+            private bool column;
+
+            public bool Found => random && column;
+
+            public override void Visit(FunctionCall node)
+            {
+                random |= node.FunctionName.Value.Equals("NEWID", StringComparison.OrdinalIgnoreCase)
+                    || node.FunctionName.Value.Equals("CRYPT_GEN_RANDOM", StringComparison.OrdinalIgnoreCase);
+            }
+
+            public override void Visit(ColumnReferenceExpression node) => column = true;
+        }
+
+        public void OnSubqueryComparisonPredicate(SubqueryComparisonPredicate node, ModuleWalker walker) => InspectSubqueryColumn(node.Subquery, walker);
+
+        private void InspectSubqueryColumn(ScalarSubquery? subquery, ModuleWalker walker)
+        {
+            if (subquery?.QueryExpression is not QuerySpecification { FromClause: not null, SelectElements: [SelectScalarExpression { Expression: ColumnReferenceExpression { ColumnType: ColumnType.Regular, MultiPartIdentifier.Identifiers: [_] } column }] } spec)
+            {
+                return;
+            }
+
+            var innerScope = FromScopeResolver.Resolve(spec.FromClause, walker.CurrentResolutionContext());
+            var chain = new List<(IReadOnlyDictionary<string, ScopeEntry> ByAlias, IReadOnlyList<ScopeEntry> Ordered)> { innerScope };
+            chain.AddRange(walker.CurrentScopeChain());
+
+            if (Detects(column, chain))
+            {
+                Findings.Add(new ControlFlowRiskFinding(
+                    ControlFlowRiskFindingKind.SubqueryColumnBindsToOuterQuery,
+                    CurrentModule(walker), sourcePath, column.StartLine, column.StartColumn,
+                    $"'{column.MultiPartIdentifier.Identifiers[0].Value}' in this subquery's select list is not a column of any of its FROM sources, so it silently binds to the enclosing query instead of raising error 207.",
+                    FindingConfidence.High,
+                    RewritableFragmentText: GlobalReadAfterResetDetector.TextOf(spec, spec),
+                    FragmentOffsetInModule: walker.OffsetInCurrentModule(spec),
+                    ReplacementFragmentText: "SELECT NULL WHERE 1 = 0"));
+            }
+        }
+
+        private bool Detects(ColumnReferenceExpression column, List<(IReadOnlyDictionary<string, ScopeEntry> ByAlias, IReadOnlyList<ScopeEntry> Ordered)> chain)
+        {
+            var name = column.MultiPartIdentifier.Identifiers[0].Value;
+            var inner = chain[0].Ordered;
+            return inner.Count > 0
+                && inner.All(entry => entry.Relation.Columns.Count > 0 && entry.Relation.FindColumn(name, catalog.IdentifierComparer) is null)
+                && ScalarExpressionResolver.ResolveColumnReference(column, chain, sourcePath, ledger: null, catalog) is ColumnProvenance.BaseColumn;
+        }
+
+        public void OnEnterStatementList(StatementList node, ModuleWalker walker)
+        {
+            foreach (var hit in GlobalReadAfterResetDetector.Detect(node.Statements))
+            {
+                Findings.Add(new ControlFlowRiskFinding(
+                    ControlFlowRiskFindingKind.GlobalReadAfterResettingStatement,
+                    CurrentModule(walker), sourcePath, hit.Read.StartLine, hit.Read.StartColumn,
+                    $"{hit.GlobalName} is read after a statement that has already reset it, so it no longer describes the INSERT/UPDATE/DELETE/MERGE before that statement.",
+                    FindingConfidence.High,
+                    RewritableFragmentText: GlobalReadAfterResetDetector.TextOf(hit.FirstReset, hit.LastReset),
+                    FragmentOffsetInModule: walker.OffsetInCurrentModule(hit.FirstReset)));
+            }
+        }
+
         public void OnEnterOperandPosition(TSqlFragment node, ModuleWalker walker)
         {
+            switch (node)
+            {
+                case SearchedCaseExpression searched:
+                    InspectBranchMerge(searched, [.. searched.WhenClauses.Select(clause => clause.ThenExpression), .. searched.ElseExpression is { } e ? [e] : Array.Empty<ScalarExpression>()], walker);
+                    return;
+                case CoalesceExpression coalesce:
+                    InspectBranchMerge(coalesce, [.. coalesce.Expressions], walker);
+                    return;
+                case IIfCall iif:
+                    InspectBranchMerge(iif, [iif.ThenExpression, iif.ElseExpression], walker);
+                    return;
+            }
+
             if (node is not SimpleCaseExpression simpleCase)
             {
                 return;
             }
+
+            InspectBranchMerge(simpleCase, [.. simpleCase.WhenClauses.Select(clause => clause.ThenExpression), .. simpleCase.ElseExpression is { } other ? [other] : Array.Empty<ScalarExpression>()], walker);
 
             if (simpleCase.ElseExpression is null && !WhenValuesCoverInputDomain(simpleCase, walker))
             {
@@ -174,6 +717,60 @@ public static class ControlFlowRiskScanner
             }
         }
 
+
+        private void InspectBranchMerge(ScalarExpression node, IReadOnlyList<ScalarExpression> branches, ModuleWalker walker)
+        {
+            var typed = new List<(ScalarExpression Expression, SqlType Type)>();
+            foreach (var branch in branches)
+            {
+                if (branch is NullLiteral)
+                {
+                    continue;
+                }
+
+                var type = branch switch
+                {
+                    ColumnReferenceExpression column => ColumnTypeOf(column, walker),
+                    Literal literal => LiteralTypeResolver.Resolve(literal),
+                    _ => null,
+                };
+                if (type is null)
+                {
+                    return;
+                }
+
+                typed.Add((branch, type));
+            }
+
+            if (typed.Count < 2 || ExpressionTypeInferencer.MergeBranchTypes(typed.Select(t => t.Type)) is not { } merged)
+            {
+                return;
+            }
+
+            foreach (var (expression, type) in typed.Where(t => t.Expression is ColumnReferenceExpression))
+            {
+                var kind = WriteLossClassifier.Classify(merged, type, expression, isVariableTarget: true);
+                var numeric = kind is WriteLossKind.NumericScaleNarrowing or WriteLossKind.ExactToApproximatePrecisionLoss;
+                var cutByUnicodeCap = kind is WriteLossKind.LengthTruncation && merged.IsUnicodeString && !type.IsUnicodeString && type.IsStringFamily;
+                if (!numeric && !cutByUnicodeCap)
+                {
+                    continue;
+                }
+
+                var text = GlobalReadAfterResetDetector.TextOf(node, node);
+                var branchText = GlobalReadAfterResetDetector.TextOf(expression, expression);
+                Findings.Add(new ControlFlowRiskFinding(
+                    ControlFlowRiskFindingKind.BranchTypeMergeLoss,
+                    CurrentModule(walker), sourcePath, expression.StartLine, expression.StartColumn,
+                    $"This branch is converted to the merged result type {merged} of the whole expression, which cannot hold every value of the branch's declared type.",
+                    FindingConfidence.High,
+                    RewritableFragmentText: text,
+                    FragmentOffsetInModule: walker.OffsetInCurrentModule(node),
+                    ReplacementFragmentText: numeric ? $"CAST({branchText} AS DECIMAL(38, 6))" : branchText,
+                    BaselineFragmentText: numeric ? $"CAST({text} AS DECIMAL(38, 6))" : null));
+                return;
+            }
+        }
 
         private bool WhenValuesCoverInputDomain(SimpleCaseExpression simpleCase, ModuleWalker walker)
         {

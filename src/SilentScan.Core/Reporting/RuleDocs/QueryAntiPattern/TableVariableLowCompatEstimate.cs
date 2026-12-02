@@ -37,8 +37,10 @@ internal static class TableVariableLowCompatEstimate
             where the database has switched the DEFERRED_COMPILATION_TV database scoped
             configuration off, which brings the fixed estimate back at any level.
 
-            A statement's `USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_n')` replaces the database
-            level for that statement, in both directions.
+            A statement carrying `USE HINT('FORCE_DEFERRED_COMPILATION_TV')` gets deferred
+            compilation below level 150 as well, so it is not reported, unless the same statement
+            also carries `DISABLE_DEFERRED_COMPILATION_TV` or the database has switched the
+            DEFERRED_COMPILATION_TV configuration off: either of those wins over the force hint.
 
             The level that decides is the one the statement compiles under: a
             USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_n') on the statement replaces the database
