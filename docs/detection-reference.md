@@ -100,6 +100,28 @@ confirmed independently of any one tool's output.
   are correct to describe them as genuinely different branches rather than
   variations of the same rule.
 
+- **A DECIMAL/NUMERIC column of scale 0 compared with a FLOAT value (column
+  precision 15 or less) or a REAL value (column precision 7 or less) is not
+  converted in a plan that seeks.** The engine treats the conversion to the
+  approximate type as exact, so such a plan shows no conversion on the column (a direct seek for `=`;
+  ranges, `BETWEEN` and `IN` lists seek through a dynamic range with no
+  residual conversion, as INT against FLOAT does). This holds on SQL Server 2022 and 2025 for `=`, ranges, `BETWEEN`, `IN` lists and
+  subqueries, joins to a FLOAT or REAL column in either operand order, variables,
+  parameters and literals, and any index key position or direction. `FLOAT(n)`
+  with n up to 24 is REAL. DECIMAL(16,0) and above, any scale above 0, BIGINT,
+  MONEY and SMALLMONEY against either type still convert the column (a range
+  seek with the conversion as a residual). Only the comparisons that leave the
+  column alone are covered: `=`, `<`, `>`, `<=`, `>=`, `<>`/`!=`, `!<`, `!>`,
+  `BETWEEN`, `NOT BETWEEN` and `IN` lists or subqueries (checked with `D15` and
+  `D16` columns on both servers). "Not converted" describes a plan that seeks,
+  including one forced to seek for a non-covering query; when the optimizer
+  chooses a scan (a small table, or a lookup it costs as dearer) the residual
+  predicate evaluates the same conversion, which loses no seek. `NOT IN`, a negated `IN` list, `<> ALL`,
+  `> ANY` and `IS DISTINCT FROM` keep a conversion of the column in a residual
+  predicate or a scan even at precision 15, and `LIKE` converts both sides to
+  strings and scans whatever the precision, so none of those is covered by
+  this exception.
+
 - **A real-data probe's plan CHOICE for the dynamic-range-through-convert path
   is a cardinality-driven fact, not a structural one, and must not be
   confused with the other.** A same-table WHERE-clause column-vs-column
@@ -470,9 +492,13 @@ confirmed independently of any one tool's output.
   rest of the pattern allows a match outside the range. Oracle-confirmed on 2025 CU8, with default
   and `FORCESCAN` counts compared over every string of up to three letters from a small alphabet
   plus longer values: a top-level alternative after the stop (`^ab+|cd`, `^ab*|cd`), an optional
-  class (`^[ab]?c`, `^a[ab]*`), and a single-character class repeated at least twice after a
-  literal (`^a[b]{2}`, whose range is built from the repeated literal instead of the class
-  character) all lose rows, while `^ab`, `^[ab]+c`, `^ab{2}` and `^ab+|^abc` lose none. The range
+  class (`^[ab]?c`, `^a[ab]*`), and a single-character class repeated at least twice (`^a[b]{2}`,
+  whose range is built from the repeated literal instead of the class character, and `^[b]{2}`)
+  all lose rows, while `^ab`, `^[ab]+c`, `^[b]+c`, `^ab{2}` and `^ab+|^abc` lose none. An
+  alternative without `^` can match anywhere in a value, so it loses rows even when its text
+  starts like the range (`^a+|ab`). A single-character class with no repetition (`^[b]c`,
+  `^a[b]c`) does not seek, and neither does one with nothing before it that may repeat zero times
+  (`^[b]?`). The range
   upper bound can include the one value that is the last range character's successor (`c` for a
   range ending in `b`), and only under case-sensitive dictionary collations
   (`Latin1_General_CS_AS`, `Latin1_General_100_CS_AS` with or without `_SC` or `_SC_UTF8`, and
@@ -500,6 +526,101 @@ confirmed independently of any one tool's output.
   both fail with the engine's own syntax error; only `SELECT ... WHERE REGEXP_LIKE(...)` is accepted,
   matching the existing MAX-argument finding above. This project's ScriptDom parser dependency parses
   it into its own dedicated predicate AST node, which the rule below is built against.
+
+- **A filtered index whose filter is `col = literal` is matched by a query that compares the same
+  column to a parameter when the same `WHERE` clause also restricts that column, with literals,
+  to exactly the filter value.** The match is a constraint-implication test over the query's
+  top-level conjuncts, not text equality, so the restatement may be `col = lit` (either order),
+  a single-element `IN (lit)`, `BETWEEN lit AND lit`, or a pair `col >= lit AND col <= lit`
+  (either operand order). A literal counts as the same value when it is the same number
+  (`1`, `1.0` and `1.00` for `INT`, `DECIMAL` and `FLOAT` columns), or the same string once
+  trailing blanks are dropped, and, under a case-insensitive collation, once case is ignored.
+  Oracle-confirmed on SQL Server 2022 and 2025 by plan shape, and on 2022 with an `INDEX(...)`
+  hint, which fails with Msg 8622 when the filtered index cannot be matched: the restated forms
+  above run, while `IN` with a second
+  value, `NOT IN`, `BETWEEN` or a range pair with a different bound, a lower bound alone, an
+  exclusive bound, a `NVARCHAR` literal against a `VARCHAR` column, a different letter, and a
+  different case under a case-sensitive or binary collation all fail with Msg 8622. Under
+  `Turkish_*` collations `i` and `I` are different letters and do not restate each other; other
+  letters' case does. An `NVARCHAR` column accepts the restatement with or without the `N` prefix.
+  `filtered-index-parameter-mismatch` stays silent for the forms that run and reports the others.
+  When the column's collation is unknown the rule stays silent for a case-only difference.
+
+- **A `CASE`, `IIF`, `COALESCE`, `NULLIF` or `CHOOSE` that the engine folds down to one bare column
+  keeps the index seek on that column.** Plan-confirmed on SQL Server 2022 and 2025, and
+  `FORCESEEK` confirmed (Msg 8622 absent) on 2022: `IIF`, searched and simple `CASE` whose
+  condition is a comparison of two numeric literals (or an `AND`, `OR` or `NOT` of those, where a
+  false `AND` operand or a true `OR` operand settles the whole condition even beside a variable)
+  fold to the chosen branch, so `IIF(1 = 1, col, 0) = 5` and `CASE WHEN 1 = 0 THEN 0 ELSE col END
+  = 5` seek; `CASE`, `IIF` and `COALESCE` whose every result is the same column seek even under a
+  variable condition (`CASE WHEN @i = 1 THEN col ELSE col END`, `COALESCE(col, col)`, nullable
+  columns included); `CHOOSE` with a literal index in range reduces to that argument;
+  `NULLIF(col, NULL)` reduces to `col`; and `CAST(ISNULL(notnull, 0) AS BIGINT)` and
+  `CAST(IIF(1 = 1, col, 0) AS BIGINT)` follow whatever the bare `CAST(col AS BIGINT)` does. The
+  branches that are not chosen must not change the result type of the expression: `NULL`, the same
+  column, a numeric literal beside a numeric column, or a non-national string literal beside a
+  numeric or string column keep the seek; a numeric literal beside a string column
+  (`IIF(1 = 1, varchar_col, 0)`) or an `N'..'` literal beside a `VARCHAR` column converts the column
+  and scans. A variable condition (`IIF(@i = 1, col, 0)`), a `CASE` without `ELSE` under a variable
+  condition, any other function on the column inside a branch, a different second column in
+  `COALESCE`, a variable or non-`NULL` second argument of `NULLIF`, a variable `CHOOSE` index, and
+  `COALESCE(col, 0)` even over a `NOT NULL` column all scan, and `function-wrapped-column` and
+  `cast-or-convert-on-column` keep reporting them. `ISNULL(nullable, nullable)` also scans.
+  Separately, `CAST(int_col AS SMALLINT)`, `CAST(int_col AS TINYINT)` and `CAST(int_col AS
+  DECIMAL(5,2))` scan on both servers (plan: `CONVERT(smallint, col)` as a residual predicate)
+  although `CAST(int_col AS DECIMAL(10,2))`, `FLOAT`, `BIGINT` and `INT` seek.
+
+- **A constant `TOP (<expression>) PERCENT` that folds to 100 returns every row and, in a derived
+  table or view, drops the `ORDER BY` exactly as `TOP (100) PERCENT` does.** Confirmed on SQL
+  Server 2022 and 2025 by row counts over 1000 rows and by plan (a plain scan, no `Sort` or `Top`):
+  `50+50`, `(50)+(50)`, `200/2`, `201/2`, `25*4`, `101-1`, `99.9+0.1` and `+100` return all 1000
+  rows, while `199/2` returns 990 and `1/3*300` returns 0. Division between two integers
+  truncates (`201/2` is 100, `199/2` is 99), a division with a decimal operand is not folded here,
+  and a variable (`TOP (@p) PERCENT`) keeps the `Sort` and `Top`. `view/top-percent-order-by-no-op`
+  and `bare-top-no-order-by` therefore treat a foldable constant like the literal 100. `OFFSET 0
+  ROWS` without `FETCH` removes no row but the engine keeps its `Sort` in these builds, and the
+  consumer still gets no ordering guarantee, so `view/order-by-not-guaranteed` keeps reporting it.
+
+- **`LEFT(int_expr, n)` and `RIGHT(int_expr, n)` over an integer argument are `VARCHAR(min(n, w))`,
+  where `w` is the text width of the integer type (`TINYINT` 4, `SMALLINT` 6, `INT` 12, `BIGINT`
+  24).** Confirmed on SQL Server 2022 and 2025 by `sys.dm_exec_describe_first_result_set`
+  (`LEFT(CAST(12345 AS INT), 2)` is `varchar(2)`, `LEFT(..., 20)` is `varchar(12)`, `RIGHT(CAST(1 AS
+  BIGINT), 30)` is `varchar(24)`) and by values: `DECLARE @a VARCHAR(2) = LEFT(@i, 2)` keeps `12`
+  and `@b VARCHAR(3) = RIGHT(@i, 3)` keeps `345`, so assigning them into a target that holds the
+  count loses nothing, while `@g VARCHAR(1) = LEFT(@i, 2)` and `@c VARCHAR(2) = LTRIM(@i)` do lose
+  characters. A non-literal count (`LEFT(@i, @n)`) and a count of 0 or a decimal literal give the
+  full width (12 for `INT`) or width 1; only the literal positive count is typed here.
+  `SUBSTRING` of an integer is a compile error (Msg 8116) and is not typed.
+
+- **An indexed computed column is matched by comparing normalized expression trees, and the stored
+  definition is already normalized: `CAST(a AS BIGINT)` is stored as `CONVERT([bigint],[a])`, and
+  `IIF(c, x, y)` as `case when c then x else y end`.** Confirmed on SQL Server 2022 and 2025 from
+  `sys.computed_columns` and by plans (`FORCESEEK` on the computed column's index). A predicate
+  seeks the computed column's index when it is the same tree as the definition up to these
+  equivalences: `CAST` and `CONVERT` with no style or style 0; `IIF`, searched `CASE` and simple `CASE`
+  (`CASE a WHEN 1 THEN ..` equals `CASE WHEN a = 1 THEN ..`), with an absent `ELSE` equal to `ELSE
+  NULL`; `<>` equal to `!=`; `COALESCE`, `NULLIF`, unary minus, `IS NULL`, `AND` and `OR` compared
+  operand by operand; and a decimal literal compared by its text. It does not seek when the operand
+  order differs (`1 + a` against `a + 1`, `1.5 * n` against `n * 1.5`, `1 < a` against `a > 1`), the
+  literal scale differs (`1.50` against `1.5`), the `WHEN` branches are in another order, the
+  `COALESCE` default differs, or `CONVERT` carries a style other than 0 for the index of the
+  computed column. The engine is more lenient in a few shapes (`AND` operands in either order, `1 = a`
+  for `a = 1`, `NOT a > 1` for `a <= 1`, `LEFT(s, n)` for `SUBSTRING(s, 1, n)`, `numeric` is not
+  `decimal`); the scanner keeps reporting those, which is a precision-safe miss of the suppression,
+  not a false claim of a seek.
+
+- **`index/key-lookup-prone` does not count a column whose only references are in a top-level `WHERE`
+  conjunct that the engine folds to true.** On SQL Server 2022 and 2025 the plan stays an index seek with
+  no key lookup for `col IS NOT NULL` and `NOT (col IS NULL)` on a column that cannot be NULL (declared
+  `NOT NULL`, or nullable under a trusted single-column `CHECK (col IS NOT NULL)`), for a disjunction on
+  such a column whose ranges cover every value (`c > 0 OR c <= 0`, `c = 1 OR c <> 1`, `c > 0 OR c <= 1`),
+  for a disjunction containing `col IS NOT NULL`, and, on a nullable column, for ranges that cover every
+  value together with `col IS NULL`. `c > 5 OR c < 5`, a nullable column without the `IS NULL` arm, `c = c`,
+  `c > 0`, `(e > 0 OR e IS NULL)`, the column also selected or compared elsewhere, and a statement with a
+  join all keep the lookup, and the rule keeps reporting them. A range implied by a `CHECK`
+  (`K < 100` under `CHECK (K BETWEEN 0 AND 99)`) folds on a session temporary table but keeps the lookup
+  on a permanent table, so it is not treated as folded. A `CASE` branch under a constant-false condition is
+  not recognised; the rule still reports it.
 
 ## Predicate survival (normalization/simplification)
 
@@ -622,6 +743,22 @@ predicate does not - it still preserves null-extended rows from the
 non-null-supplying side - and disentangling that per-join-kind case wasn't
 worth mixing into this pass.
 
+A trusted, enabled, not-`NOT FOR REPLICATION` `CHECK` constraint over a single
+column whose top-level conjunct is `col IS NOT NULL` or `NOT (col IS NULL)`
+(any parenthesization and nesting of the `AND`) makes a nullable column
+effectively `NOT NULL` for `x NOT IN (SELECT col ...)`: SQL Server 2022 and 2025
+build a `Right Anti Semi Join` with no `col IS NULL` arm, exactly as for a
+declared `NOT NULL` column, and an insert of `NULL` fails with error 547.
+`not-in-nullable-subquery` therefore stays silent for that column unless the
+column is on the null-supplied side of an outer join. The engine keeps the
+`IS NULL` arm, and the rule keeps reporting, for a `CHECK` with no such
+conjunct (`col > 0`, `col IN (..)`, `ISNULL(col, 0) >= 0`), with the test only
+inside an `OR`, spanning a second column (`col IS NOT NULL AND other > 0`),
+declared `NOT FOR REPLICATION`, added `WITH NOCHECK`, or disabled. An `OR`
+whose other members are constant-false comparisons of integer or plain ASCII string literals
+(`col IS NOT NULL OR 1 = 0`, `NOT (col IS NULL OR 1 = 0)`) is treated as the remaining member, because the
+engine drops the arm for it too; `OR 1 = 1`, `OR col <> col` and a second live disjunct keep the arm.
+
 ### Shipped rules that assume a predicate reaches the optimizer as written
 
 Every one of these treats each `FlattenAnd`-split leaf (or, for
@@ -663,6 +800,94 @@ scores it:
 - `PartialCompositeForeignKeyJoinScanner` - closed: a `WHERE`-side
   contradiction now short-circuits the finding before the JOIN's column-pair
   coverage is even inspected.
+- `TypedPredicateExtractor` - with `SET NUMERIC_ROUNDABORT ON` possibly in effect, a write
+  that rounds a decimal, money or numeric-text value into a narrower decimal, and a decimal
+  multiplication or division whose result scale is cut, are not reported as silent digit
+  loss: such a statement raises Msg 8115, or, with `ANSI_WARNINGS` off, stores NULL, and in
+  neither case does it keep the rounded digits. A `TRY_CAST`/`TRY_CONVERT` to a narrower
+  decimal returns NULL and, like an explicit `CAST` (which raises), is not a write the rule
+  reports at all. That `TRY_CAST`/`TRY_CONVERT` is the subject of its own rule,
+  `write-loss/numeric-roundabort-try-conversion-null`: with `NUMERIC_ROUNDABORT` certainly ON
+  at the statement (set earlier on every path of the module, not inherited from the caller),
+  converting a DECIMAL, NUMERIC, MONEY or SMALLMONEY column or variable to DECIMAL or NUMERIC
+  with fewer decimal places than the source has (a bare `DECIMAL` target has none) returns
+  NULL for every row, including 0 and 1.5, with no error and no warning, also with
+  `ANSI_WARNINGS` and `ARITHABORT` off, and with a `CONVERT` style. The same scale or a
+  wider one, the setting off, turned off again, set only on some paths or after the
+  statement, a FLOAT source and an integer or money target keep their values; the plain
+  `CAST` raises instead. A view, inline function or table (computed column) defined while the
+  setting is on is not reported: the setting of the session that later reads it applies, and a
+  default session returns the rounded values. Checked on SQL Server 2022 and 2025. Addition and subtraction never cut the scale this way, float or real
+  sources into a decimal and decimal into an integer or money still round silently and stay
+  reported. The setting is read at the statement that contains the expression: a `SET` after
+  an earlier write does not apply to it, a `SET` that only some paths reach (taken or not)
+  makes the statement unreported because it may raise, a `SET` made before a loop's later
+  iteration reaches the earlier statements of the loop, a `SET` made in a `TRY` block
+  reaches the `CATCH` block only when a later statement or loop condition in that block can
+  still raise, and a `SET` made by a called procedure is restored when it returns. A
+  setting made by a calling procedure is not visible to the called module. Checked on SQL
+  Server 2022 and 2025.
+- `TransactionHygieneScanner` - `SET ANSI_DEFAULTS` is followed like
+  `SET IMPLICIT_TRANSACTIONS`: ON starts implicit transactions and OFF stops them
+  (checked on SQL Server 2022 and 2025 with `@@TRANCOUNT` after the procedure
+  returns), alone or in a list such as `SET ANSI_DEFAULTS, IMPLICIT_TRANSACTIONS ON`.
+  The same switch also changes `CURSOR_CLOSE_ON_COMMIT`, `ANSI_WARNINGS`,
+  `ANSI_PADDING`, `ANSI_NULLS` and `ANSI_NULL_DFLT_ON`, but not `ARITHABORT`,
+  `CONCAT_NULL_YIELDS_NULL` or `NUMERIC_ROUNDABORT`. A procedure restores the
+  caller's setting when it returns, so a `SET` inside a called procedure does not
+  carry into the caller; the open transaction it may leave does.
+- `PartialCompositeForeignKeyJoinScanner` - a key pair also counts as honored
+  when the referenced column is compared bare with an expression that reads only
+  the child table's own columns (plus literals and variables), built from
+  arithmetic, `CAST`/`CONVERT`, `COALESCE`, `NULLIF`, `ISNULL` and built-in
+  functions the engine marks deterministic, with no `COLLATE` clause and no
+  subquery. A referenced key is unique, so one value of the referenced column
+  matches at most one referenced row - but only while the comparison keeps the
+  key column's own equality. That holds within the integer, decimal, approximate
+  (key column FLOAT or REAL), date/time and string-with-identical-collation
+  groups, and between integer and decimal (checked for every such key and
+  operand type combination at compatibility levels 110 to 170 on both servers).
+  A non-Unicode key under a SQL collation (`SQL_...`) compared with a Unicode
+  operand is not proven: the key is converted to Unicode first, and two
+  spellings that the SQL collation keeps apart, such as `'ss'` and `CHAR(223)`,
+  become one value, so one Unicode operand matches both; the same holds for an
+  `N'...'` literal or an `NVARCHAR` variable or parameter compared with such a
+  key. Windows, binary, double-byte and UTF-8 collations convert without
+  merging any key (checked over every one- and two-byte value for a sample of
+  Windows, binary and double-byte collations, and over every character of the
+  basic plane for a UTF-8 collation) and stay proven; a Unicode key against a
+  non-Unicode operand also stays proven. A pair is also equated when the
+  conditions that filter the join connect the referenced column of the joined
+  referenced alias with the child column of the joined child alias through a
+  chain of equalities over any other source: a second alias, a temporary table, a
+  table variable, a derived table, a common table expression, an `APPLY`, a view
+  or an outer query's alias. A column passed through on the way must not be of a
+  type or collation that merges distinct key values. Each column in a chain is
+  identified by its alias and name, and an unqualified name belongs to a table
+  only when exactly one table in the `FROM` clause exposes it. The conditions
+  that filter the join are its own `ON`, the `ON` of every inner join, the
+  `WHERE` clause, and the `ON` of an outer join whose NULL-supplied side one of
+  those conditions reads. A constant, variable or child-row expression compared
+  with a column connected to the referenced column in that way counts as
+  compared with the referenced column; the child-row expression itself must read
+  the joined child alias and no other source. A comparison with a constant or
+  variable is still not checked for type compatibility apart from that Unicode
+  case. When another alias of the child table has the whole key equated with the
+  referenced row only through the joined child alias, the joined child alias is a
+  step in that chain and is not reported. It does not hold when the key column
+  is converted to a coarser type (a VARCHAR key compared with an INTEGER
+  expression matches `'1'` and `'01'`, a BIGINT or DECIMAL key compared with a
+  FLOAT expression matches every value the float rounds together, a key under a
+  case-sensitive collation compared under an explicit case-insensitive
+  `COLLATE` matches `'A'` and `'a'`), so those joins are still reported. The
+  null-safe idiom `x = y OR (x IS NULL AND y IS NULL)` over exactly the two bare
+  columns equates them like `=` does: a unique key holds one row per value
+  including NULL, so it still matches at most one row (any further disjunct, or
+  `p.b IS NULL` alone, matches every NULL-keyed row and is still reported). A
+  self-referencing key can be read in either direction between two aliases of
+  the table: a join that equates the whole key in one direction is not reported,
+  and a partial one is reported once. Such a key is never proven through an
+  expression, so those joins are still reported.
 - `QueryAntiPatternScanner` - closed for its `HAVING`-derived
   (non-aggregate-`HAVING`-predicate) and join-column-derived
   (`MERGE ... USING` non-unique-source, `DISTINCT`-masking join-fan-out)
@@ -1027,6 +1252,149 @@ never triggered it: the Eager Spool/Sort still appeared in every case tried
 outside the literal-TOP(1) shape above. Not implemented - no catalog-decidable
 condition for it was found precise enough to gate on.
 
+## Write-loss at MERGE insert sites
+
+`MERGE ... WHEN NOT MATCHED THEN INSERT (cols) VALUES (...)` converts each value to the target column's
+type with the same silent cut as `INSERT ... VALUES`: on SQL Server 2022 and 2025 a `DECIMAL(10,5)` value
+`1.23456` stored in `DECIMAL(10,2)` becomes `1.23`, an `NVARCHAR` value with a non-ASCII character stored in
+`VARCHAR` becomes `?`, and a `DATETIME2(7)` time `10:00:00.9999999` stored in `DATETIME2(0)` becomes
+`10:00:01`. The write-loss analysis now covers these sites, including an insert action with no column
+list (values pair with the target columns in order, skipping identity and computed columns). Fitting values
+and over-long strings (error 2628) are not part of the claim. `OUTPUT inserted.col INTO target (col)`
+(and `deleted.col`) converts the same way and is analyzed for a plain pseudo-table column. A column `DEFAULT`
+constant is cut the same way on both servers (`DEFAULT 1.23456` on `DECIMAL(5,2)` stores `1.23`), but it is
+not analyzed: a default has no statement site in a live catalog scan, so such a finding would never reach
+`scan-db`.
+
+## INSERT TOP with a SELECT that has an ORDER BY
+
+`INSERT TOP (3) INTO d SELECT a FROM s ORDER BY a DESC` puts the `TOP` on the insert. On SQL Server 2022
+and 2025 it inserted 1, 2, 3 from a 200-row source, where `INSERT INTO d SELECT TOP (3) a ... ORDER BY a
+DESC` inserted 200, 199, 198. The rule reports a non-percent `TOP` on an `INSERT ... SELECT` whose single
+query has an `ORDER BY` and no `TOP` of its own. Without an `ORDER BY` the existing bare-TOP reasoning
+would apply and is not part of this rule; the engine can coincide with the ordered result for some
+sources, which the paired test avoids by using a descending order.
+
+## LIKE against a DATETIME or SMALLDATETIME column with a digit-leading pattern
+
+`LIKE` converts a non-text left operand to text first. On SQL Server 2022 and 2025 a `DATETIME` or
+`SMALLDATETIME` becomes `Jan  5 2024 10:30AM`, which starts with a month name: `dt LIKE '2024-01%'`,
+`'2024%'`, `'5%'` and `'[0-9]%'` match nothing for a January row, while `'Jan%'` and `'%2024%'` match and
+`dt NOT LIKE '2024-01%'` returns the row. `DATE`, `DATETIME2`, `FLOAT` and `MONEY` operands convert to
+digit-leading text and match. The rule reports a `DATETIME`/`SMALLDATETIME` column compared with a string
+literal pattern whose first character is a digit; bracket sets, leading wildcards and variable patterns
+are not reported, and neither are `FLOAT`, `REAL` or money columns.
+
+## Decimal scale cut by addition and subtraction
+
+Adding or subtracting two decimal operands needs `max(s1, s2) + max(p1 - s1, p2 - s2) + 1` digits. When
+that exceeds 38 the engine keeps the integer digits and reduces the scale (SQL Server 2022 and 2025:
+`DECLARE @a DECIMAL(38,10) = 1.0000000001, @b DECIMAL(38,2) = 1.01; SELECT @a + @b` returns six
+decimal places, and `18,10` plus `18,2` keeps ten). The rule covers `+` and `-` between two declared
+operands (columns, variables, `CAST`/`CONVERT`) the same way it covers `*` and `/`; operands of the same
+scale keep it. `SUM`/`AVG` operands (always precision 38) are not covered, because the paired verifier
+narrows declared types and a `SUM` has none to narrow.
+
+## A bare column in a subquery that binds to the enclosing query
+
+On SQL Server 2022 and 2025 an unqualified column in the select list of an `IN`, `NOT IN` or `= ANY`
+subquery that none of the subquery's FROM sources has binds to the enclosing query instead of raising
+error 207: with three parent rows and a child table without an `Id` column, `Id IN (SELECT Id FROM
+child)` returns all three rows and `Id NOT IN (SELECT Id FROM child)` returns none, while `SELECT K FROM
+child` gives the one real match. `EXISTS (SELECT 1 FROM child WHERE K = p.Id)` is the legal correlated
+form. The rule reports only a single bare column in the select list when every FROM source of the
+subquery has a known column list and none has that column; a subquery without a FROM clause, a qualified
+column, or a source whose columns are unknown is not reported. `UPDATE SET`, `DELETE` predicates, `MERGE`
+and `APPLY` forms are not part of the rule.
+
+The same lookup order makes a bare name that the subquery's own source also has bind to that source,
+so `EXISTS (SELECT 1 FROM child AS c WHERE c.Id = Id)` compares `c.Id` with itself. On SQL Server 2022
+and 2025 with four parent rows and two child rows it returns all four parent rows (`c.Id = o.Id` returns
+two), `NOT EXISTS` returns none, a scalar `MAX` subquery and a `CROSS APPLY (SELECT TOP (1) ...)` return
+the same value for every row, `UPDATE ... SET v = (SELECT w ... WHERE c.id = id)` assigns to every row,
+a `DELETE` with the `EXISTS` removes every row, and `<>` or `<` is never true. The rule reports a
+comparison (`=`, `<>`, `!=`, `<`, `>`, `<=`, `>=`) inside a subquery in which one operand is qualified
+with an alias or table name of the subquery's FROM clause, the other operand is the same column name
+unqualified and resolves to exactly that source, and an enclosing scope exposes a column of that name
+through exactly one source (so the intended correlation can be written). Two bare names, a bare name that
+the subquery's sources do not have, an enclosing column that is already qualified (`o.Id = Id` is the
+correct idiom) and comparisons outside a subquery are not reported.
+
+## ORDER BY on a name that is also the alias of a converted column
+
+A bare name in `ORDER BY` is matched against the names of the select list first (the database's
+default collation decides equality) and against the `FROM` columns only when no select item has that
+name; a qualified name, an expression such as `d + 0` or `CAST(d AS date)`, and the `ORDER BY` inside
+`OVER` or `WITHIN GROUP` always bind to the source column, and two select items with that name raise
+error 209. On SQL Server 2022 and 2025, `SELECT CONVERT(varchar(10), d, 103) AS d FROM t ORDER BY d`
+sorts `01/02/2024, 05/01/2024, 15/01/2024, 31/12/2023`, while `ORDER BY t.d` gives the date order, and
+`TOP` and `OFFSET ... FETCH` then return different rows. The text of a style sorts like the date only
+for the year-first fixed-width styles: comparing the text order with the date order over 400 dates under
+`Latin1_General_CI_AS` and `Latin1_General_BIN2` on both servers gives the sorting styles 20, 21, 23, 25,
+102, 111, 112, 120, 121, 126 and 127 for every date-bearing type (the same list without 23, 102, 111 and
+112, plus 8, 13, 24, 108, 113 and 114, for `TIME`), and the text of every other style differs from the date
+order at least once in that sample: 0, 1 to 7, 9 to 13, 22, 100, 101, 103 to 107, 109, 110, 113, 130 and 131
+for the date-bearing types, and 0, 9, 22, 100, 109, 130 and 131 for `TIME`. Without a style, `CAST` and `CONVERT` of a `DATETIME` or `SMALLDATETIME` give `Jan  5 2024
+10:30AM`, while `DATE`, `DATETIME2`, `DATETIMEOFFSET` and `TIME` give the year-first form. The rule reports a bare `ORDER BY` name that equals the alias
+of a `CAST`, `CONVERT` or `FORMAT` (a pattern that starts with `d` or `M` and holds `yyyy` later, and no
+quoted or escaped text) to character text of the column of the same name, when the column is a date or
+time type and the format does not sort like the date. Not reported: the two-digit-year styles 2, 11 and
+12 (they sort within one century), the time-only styles of `DATETIME` (8, 24, 108, 114), an alias with
+another name, numeric columns (`CAST(n AS varchar)` sorts like the number when every value has the same
+width, which a schema cannot show), `DISTINCT` and `GROUP BY` queries (a qualified name is not allowed
+there), `UNION` queries and variable styles.
+
+## AVG of an integer type converted to a type with a fraction
+
+On SQL Server 2022 and 2025 `AVG` over `TINYINT` or `SMALLINT` returns `INT`, over `INT` returns `INT` and
+over `BIGINT` returns `BIGINT` (`SQL_VARIANT_PROPERTY` of the result), and the truncation happens inside the
+aggregate: for the values 1, 2 and 2, `AVG` is 1, `CAST(AVG(i) AS DECIMAL(10, 2))` is 1.00, `CAST(AVG(i) AS FLOAT)`
+is 1 and `CONVERT(MONEY, AVG(i))` is 1.0000, while `AVG(CAST(i AS DECIMAL(38, 6)))` is 1.666666 (the same with
+`DISTINCT` and with `OVER`). `AVG` of `DECIMAL`, `FLOAT` and of an integer multiplied by `1.0` keeps the
+fraction. The rule reports only a `CAST` or `CONVERT` that wraps the `AVG` call directly and converts to `DECIMAL`
+or `NUMERIC` with a scale above zero, `FLOAT`, `REAL`, `MONEY` or `SMALLMONEY`: that conversion shows the
+author expected a fraction. An integer average that is not converted (an integer average can be intended),
+a conversion to an integer type or to a scale of zero (the engine rounds the decimal average where the integer
+average was truncated, but the whole number is what the author asked for), and text targets are not reported.
+
+## Integer division converted to a type with a fraction
+
+Dividing two integer-typed operands is an integer division on SQL Server 2022 and 2025 (`int / int` is `int`,
+`bigint / int` is `bigint`, `tinyint / tinyint` is `tinyint`): with the rows (7, 2) and (1, 3), `CAST(a / b AS
+DECIMAL(9, 2))` is 3.00 and 0.00, `CAST(a / b * 100.0 AS DECIMAL(9, 2))` is 300.00 and 0.00, `CAST(1.0 * (a / b) AS
+DECIMAL(9, 2))` is 3.00 and 0.00, while `CAST(a * 1.0 / b AS DECIMAL(9, 2))` and `CAST(100.0 * a / b ...)` keep the fraction
+(3.50, 0.33) because their dividend is already decimal; a decimal or float operand, and `CAST(a % b ...)`,
+are unaffected. The rule reports a `CAST` or `CONVERT` to `DECIMAL`/`NUMERIC` with a scale above zero, `FLOAT`, `REAL`,
+`MONEY` or `SMALLMONEY` whose operand reaches a division of two integer-typed operands through `+`, `-`, `*`, `/`,
+unary signs and parentheses only. Not reported: a division of two literals, a division under a function call or
+`CASE`, a conversion to an integer type, to a scale of zero (the engine then rounds the decimal quotient where
+the integer quotient was truncated, but a whole number is what was asked for), to text, and a division that is
+not converted at all (the integer quotient may be intended).
+
+## Reading @@ROWCOUNT and @@ERROR after another statement
+
+`@@ROWCOUNT` and `@@ERROR` describe only the statement that ran last. On SQL Server 2022 and 2025,
+after an `UPDATE` of three rows (or an `INSERT` that fails with error 515) a following `SET NOCOUNT ON`
+or other `SET` option, `PRINT`, `WAITFOR`, `RAISERROR` with severity 10, `BEGIN`/`COMMIT TRANSACTION`
+leaves `@@ROWCOUNT` at 0 and `@@ERROR` at 0; `SET @v = ...`, `DECLARE @v INT = ...` and a statement that
+itself reads `@@ROWCOUNT` leave `@@ROWCOUNT` at 1 and `@@ERROR` at 0. A `DECLARE` without an initializer
+keeps both. `IF`, `WHILE` and `TRY` return the value of the statement they ran inside, `EXEC` leaves
+the callee's value, and a label can be reached by a jump, so none of those is treated as a reset. The
+rule reports a read of `@@ROWCOUNT` or `@@ERROR` in a statement list when the statements right before it,
+skipping `DECLARE` without an initializer, are resetting statements that follow an `INSERT`, `UPDATE`,
+`DELETE` or `MERGE`; a read in the same statement list directly after the DML, after anything else, or at
+the start of a list is not reported.
+
+## Variable assignment by SELECT
+
+A `SELECT @v = expr` assigns on every execution only when it always produces a row. On SQL Server
+2022 and 2025 the variable keeps its earlier value for `SELECT @v = 1 WHERE <condition that is false>`,
+`SELECT @v = COUNT(*) FROM t HAVING COUNT(*) > 5` and `SELECT TOP 0 @v = ...`, so the assignment
+is conditional for the unassigned-output-parameter rule. An ungrouped aggregate with no `HAVING`
+and no `TOP 0` still assigns even when its `WHERE` removes every row (`SELECT @c = COUNT(*) FROM t
+WHERE 1 = 0` and `SELECT @c = COUNT(*) WHERE 1 = 0` both assign 0), a FROM-less select with no
+`WHERE` or a `WHERE` that compares two integer literals as true assigns, and `TOP 1` assigns.
+
 ## Memory-optimized (Hekaton) table structural restrictions
 
 Oracle-confirmed directly (Docker, SQL Server 2022/2025) against a real
@@ -1262,6 +1630,19 @@ rule for any of these shapes.
   silently empty for every function scope, including a function's own
   formal parameters when resolving dynamic SQL folding state inside its own
   body.
+
+* **The same rule covers scalar user-defined function calls.** Checked on
+  SQL Server 2022 and 2025: `dbo.f(@p VARCHAR(3))` called with a `VARCHAR(10)`
+  column, variable or the literal `'hello'` returns `'hel'` with no error
+  (so a literal is silent truncation too, not a compile error), and a
+  `DECIMAL(10,4)` column or variable into `DECIMAL(5,2)` returns `1.2300` for
+  `1.2345`. An `INT` column holding 300 into a `TINYINT` parameter raises
+  error 220 (loud, not reported). Under `SET NUMERIC_ROUNDABORT ON` the
+  decimal case raises error 8115, so the finding is not reported there;
+  the same suppression now applies to the table-valued form. Arguments
+  are resolved with the enclosing query's scope, so column arguments are
+  classified; a call is matched only when the callee is a scalar function in
+  the catalog.
 
 * **`STRING_AGG` result type modeled in `BuiltinFunctionTypeResolver`/
   `ScalarExpressionResolver` — not a standalone rule.** Oracle-confirmed
@@ -2661,3 +3042,135 @@ rule for any of these shapes.
 * **Writing a longer value into a shorter table column is an error, not a silent
   loss; only a shorter variable or parameter truncates silently.** `length-truncation`
   therefore fires for variable and parameter targets only.
+
+* **`CONVERT` with a style that reads a variable or a column loses the seek on every conversion
+  that otherwise seeks.** On SQL Server 2022 and 2025, `CONVERT(bigint, int_col, @s)`,
+  `CONVERT(decimal(12,2), decimal_col, @s)`, `CONVERT(datetime2(7), datetime2_col, @s)` and
+  `CONVERT(datetime, date_col, @s)` scan, while the same calls with a literal style, and with a style
+  built only from constants (`100 + 21`, `ABS(121)`, `CAST(121 AS INT)`), seek. The scanner treats a
+  style as non-literal only when it contains a variable or a column reference.
+* **An `UPDATE ... FROM` whose source is a derived table or a CTE over one base table keeps one
+  arbitrary matching row when the join columns are not unique in that table.** Same result on both
+  servers for the derived-table and CTE forms. The source must be a plain select of columns (no
+  `GROUP BY`, `DISTINCT`, `TOP`, `HAVING`, window, offset, join or column list); an inner equality
+  on a column pins it like an outer one. `APPLY` sources and an updatable-CTE target are not
+  reported.
+* **`IGNORE_DUP_KEY` drops rows silently for `INSERT ... SELECT` and `INSERT ... EXEC`, not only
+  multi-row `VALUES`.** The rule stays silent when the insert has an `OUTPUT` clause, when the
+  `SELECT` has no `FROM`, when it filters with `NOT`, `NOT IN`, `IS NULL`, `EXCEPT` or `INTERSECT`,
+  and keeps the existing `@@ROWCOUNT` suppression. Single-row `VALUES` stays silent.
+* **A CTE column built from `NEWID()`, `CRYPT_GEN_RANDOM()` or `RAND()` with no argument takes a
+  new value in every reference.** A self-join on it matches nothing on both servers (and a
+  deterministic CTE, or a random column that is not read, matches every row). The multi-referenced
+  CTE finding adds this warning when the column is aliased and read in two or more places.
+* **`SELECT @v = @v + x` over a join forces a serial plan.** The statement reports a non-parallel
+  reason for the variable write-back on both servers, including `@v = @v + SUM(x)`; assigning the
+  aggregate to a second variable and adding afterwards, or not reading the variable in its own
+  assignment, removes it. The rule requires a join in the `FROM` and stays silent under
+  `OPTION (MAXDOP 1)`. Paired oracle runs use `ENABLE_PARALLEL_PLAN_PREFERENCE` to show the
+  rewritten form can go parallel, so the rule needs compatibility level 130 or higher.
+* **`ENCRYPTBYKEY` makes a query serial** like the other non-parallelizable intrinsics, while
+  `DECRYPTBYKEY` does not (checked in a plan on both servers).
+* **`WHERE col IS NOT DISTINCT FROM <non-null literal>` on the null-supplying side of an outer
+  join turns it into an inner join**, like `col = <literal>` does (plan and result checked on both
+  servers); with a variable it stays silent because the variable can be NULL, and `IS DISTINCT
+  FROM` keeps the unmatched rows. A strict function around the column (`UPPER`, `LEN`, `ABS`, ...)
+  also rejects the unmatched rows, but the rule keeps declining those wrappers.
+* **`LIKE` with the set `[^]` loses rows through an index seek.** `[^]` (a caret and nothing
+  before the closing bracket, with no later `]` in the pattern) matches any one character in a scan,
+  but the seek range is built from the literal text up to the caret: `V LIKE 'a[^]'` returned 1
+  row through the default plan and 6 through `FORCESCAN`, and `'[^]'` 0 against 2, with the same
+  numbers on both servers for a Windows, a SQL, a binary, an `NVARCHAR` and a UTF-8 column. The
+  patterns `a[^]b`, `a[^]%`, `a[^]_`, `[^]_` and `ab[^]` differ the same way; `a[^]]`, `[^]a]%`
+  (a negated set holding `]` and `a`), `a[^a]` and `a[]]` do not. A pattern that starts with
+  `[^]%` lost rows on a 15-row table and not on a 3000-row one (the plan decides), and stays
+  unreported. The rule needs an index with the column as a key, a literal pattern, no
+  `ESCAPE`, no `NOT LIKE`, no scan hint, and no other condition or check constraint on the
+  column. The paired oracle compares `INDEX(0)` against `FORCESEEK`.
+* **A varchar column under `SQL_Latin1_General_CP437_BIN` or `CP850_BIN` keeps an index seek
+  against an `nvarchar` value.** Checked on both servers with twelve collations: those two, the
+  Windows collations tried (`Latin1_General_CI_AS`, `_BIN`, `_BIN2`) seek through a computed
+  range, while the other SQL collations (including `CP437_BIN2` and `CP850_BIN2`) scan. The
+  comparison matrix has no row for the two binary SQL collations, so the lookup no longer falls
+  back to the SQL-family result for a name ending in `_BIN`, and the scan-forced verdict is not
+  reported for them.
+* **A `LEFT` or `RIGHT` join through a trusted foreign key on `NOT NULL` columns, on exactly the
+  key columns, is not reported as collapsing to an inner join.** Every preserved row has a match,
+  so a `WHERE` that rejects NULL on the other side drops nothing (counts equal on both servers). A
+  nullable key column, a `NOCHECK` key (an orphan row was dropped), an extra `ON` condition, or a
+  preserved table that is itself null-supplied keep the finding.
+* **Rows before a `@@ROWCOUNT` guard in a trigger.** `DECLARE @t TABLE` and `DECLARE c CURSOR` leave
+  `@@ROWCOUNT` unchanged (3 and 6 after the preceding inserts), like a bare `DECLARE @x INT`,
+  while `DECLARE @x INT = 5` resets it to 1; the trigger rule now accepts the first two before the
+  guard.
+* **A `CATCH` that returns a non-zero status is not swallowing the `TRUNCATE` failure.** With
+  the `TRUNCATE` failing on a referenced table (error 4712), `CATCH RETURN 1` and `RETURN -1`
+  give the caller 1 and -1, and a bare `RETURN;` gives the error status -6, while `PRINT` and `RETURN 0` give 0 and keep the finding.
+* **`LIKE '%x' ESCAPE '\'` and `LIKE '_x' ESCAPE '\'` scan, `LIKE '\%x' ESCAPE '\'`, `'5%' ESCAPE
+  '\'`, `'#%x' ESCAPE '#'` and `'%x' ESCAPE '%'` seek.** The leading-wildcard rule now also reports a
+  literal pattern whose first character is an unescaped `%` or `_` when the `ESCAPE` clause is a
+  single-character literal.
+* **An integer quotient assigned to a fractional target is cut before the assignment.** On both
+  servers `DECLARE @r DECIMAL(9, 2) = @a / @b`, `SET @r = @a / @b` for a DECIMAL with a scale,
+  FLOAT or MONEY variable, and `UPDATE t SET d = a / b` for such a column give `3.00` (or `3`)
+  for 7 and 2, where `a * 1.0 / b` gives `3.50`. The integer-division rule reports these
+  assignments like the CAST and CONVERT forms; INSERT targets and procedure parameters are not
+  tracked.
+* **Two single-column foreign keys that share a name in different schemas are not one composite key.**
+  Constraint names are unique only within a schema, so the composite-key rebuild groups the key
+  columns by owning table and name. Before, a join along one key was reported as covering only
+  part of a composite key fabricated from both.
+* **A `KEYSET` or `DYNAMIC` cursor over `DISTINCT`, `GROUP BY`, `HAVING`, an aggregate or window
+  function in the select list, or a set operator is created as a `STATIC` read-only snapshot.**
+  `sp_describe_cursor` reports model 1 (static) and concurrency 1 (read-only) on both servers; the
+  same holds for a `KEYSET` cursor over a single heap with no unique index. A `KEYSET` cursor over
+  a primary key or a unique index stays keyset, as does one whose aggregate sits in a scalar
+  subquery, and `DYNAMIC` over a heap stays dynamic. The rule `silentscan/query/cursor-model-downgraded`
+  reports the first group; CTE-based cursors and joins are left silent.
+* **A database-scoped `MAXDOP` of 1 makes the forced-serial findings vacuous** (the plan reason is
+  `MaxDOPSetToOne` for every statement, while a statement hint of `MAXDOP 4` goes back to the
+  intrinsic reason). The catalog reads the scoped value and the scanner treats such a database like
+  a statement limited to one degree, except for statements that carry their own `MAXDOP` hint.
+* **`SESSION_CONTEXT` makes a query serial only below compatibility level 150.** A query reading
+  it in a `WHERE` over a join reports the non-parallelizable-intrinsic reason at levels 110 to 140
+  and plans parallel from 150 on, on both servers. The finding needs the database compatibility
+  level, and a `USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_n')` on the statement replaces it
+  for that statement. Every other intrinsic in the list gave the same plan at all six levels
+  probed (110, 130, 140, 150, 160, 170).
+* **A CHECK constraint declared `NOT FOR REPLICATION` stays untrusted after `WITH CHECK CHECK
+  CONSTRAINT`.** The finding stays, and its advice is to remove `NOT FOR REPLICATION`.
+* **`LIKE '%' + @p`, `LIKE '_' + @p` and `LIKE CONCAT('%', @p)` read the whole index like a
+  literal leading wildcard** (56 pages against 3 for a prefix on both servers). A pattern that
+  starts with the variable, or with a literal prefix, still seeks.
+* **A `CASE` branch under a comparison of two integer literals that is false is removed by the
+  engine, so a column read only there causes no key lookup.** `CASE WHEN 1 = 0 THEN c END` and
+  `CASE WHEN 2 < 1 THEN c END` plan without a lookup; a true condition, an `ELSE` that reads the
+  column, a column also selected elsewhere, and a column-based condition keep the lookup.
+* **`SELECT IDENTITY(...) INTO` is not reported as serial.** The plans with and without
+  `IDENTITY` looked the same in temp-table probes, so the claim was not reproduced.
+* **Declined for a missing precise rule:** `AVG` operands in the decimal scale cut (the result scale
+  depends on a count the schema does not know), `CHOOSE`/`RAND` shapes with a variable index,
+  `UNION` branch merges, and `TOP ... ORDER BY NEWID()` inside a multi-referenced CTE (the
+  difference between references is probabilistic).
+
+* **A FOREIGN KEY that is not trusted keeps a redundant join to its parent.** Oracle-confirmed on
+  SQL Server 2022 and 2025: for `SELECT Id FROM dbo.Child JOIN dbo.Parent ON PK = K` the plan reads
+  only the child when the key is trusted, and also reads the parent when the key was added
+  `WITH NOCHECK`, is disabled, or is declared `NOT FOR REPLICATION` (never trusted, even after
+  `WITH CHECK CHECK CONSTRAINT`). `silentscan/catalog/untrusted-foreign-key` reports an enabled key
+  with `sys.foreign_keys.is_not_trusted = 1`; a disabled key is left to the disabled-constraint
+  reading, as for CHECK constraints.
+
+* **`SELECT IDENTITY(...) INTO` over a join runs the identity compute and the insert serially.**
+  Real plans on SQL Server 2022 and 2025: the Compute Scalar and the Table Insert sit in a serial
+  zone above the Gather Streams, while `SELECT ... INTO` without `IDENTITY()`, or with
+  `ROW_NUMBER()`, inserts inside the parallel zone. `silentscan/forced-serial/identity-into-serial-insert`
+  needs a join in the `FROM` (a single-table scan is a trivial plan and is serial either way), and
+  stays silent under `OPTION (MAXDOP 1)`. Paired oracle runs use `ENABLE_PARALLEL_PLAN_PREFERENCE`,
+  so the rule needs compatibility level 130 or higher.
+
+* **The variable write-back serial plan covers compound assignment and cross-variable reads.** On
+  both servers `SELECT @v += x ...`, `SELECT @a = x, @b = @a + y ...` (in either order), a CASE
+  that reads the variable it assigns and `@v += SUM(x)` over a join all carry
+  `NonParallelPlanReason = UpdatingWritebackVariable`; a read in the `WHERE` clause or inside a
+  scalar subquery does not, and the rule no longer reports those subquery reads.
