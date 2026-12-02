@@ -10,8 +10,8 @@ internal static class WriteLossRiskText
             "Unicode characters outside the target's codepage become '?'",
             "characters outside the target collation's codepage are silently replaced with a best-fit character or '?'"),
         [WriteLossKind.ApproximateToExactTruncation] = (
-            "fractional part silently dropped",
-            "the fractional part is silently lost"),
+            "fractional part silently dropped (integer target) or rounded (decimal or money target)",
+            "the fractional part is silently dropped for an integer target and rounded to the target's scale for a decimal or money target"),
         [WriteLossKind.NumericScaleNarrowing] = (
             "digits past the target's scale silently lost",
             "digits past the target's scale are silently lost"),
@@ -81,6 +81,9 @@ internal static class WriteLossRiskText
         [WriteLossKind.CharacterCodeNull] = (
             "the character silently becomes NULL",
             "the code has no character here, so the function silently returns NULL"),
+        [WriteLossKind.TryConversionNullUnderNumericRoundAbort] = (
+            "every value silently becomes NULL",
+            "NUMERIC_ROUNDABORT is on, so the conversion silently returns NULL for every value instead of rounding it"),
         [WriteLossKind.DecimalScaleCut] = (
             "decimal places are silently dropped",
             "the result type silently keeps fewer decimal places than the operands"),

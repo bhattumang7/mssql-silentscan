@@ -38,6 +38,13 @@ internal static class FunctionWrappedColumn
             column (joined by AND) is not reported at all, because the bare predicate still drives
             the seek and the wrapped one is applied afterwards as a residual filter. A bare
             predicate on the other side of an OR does not help, and the wrap is still reported.
+
+            The finding is also withheld when the engine folds the wrapper away before it looks for a
+            seek: IIF or CASE whose condition is a comparison of two numeric literals (so only one
+            branch is ever chosen), CASE, IIF or COALESCE whose every result is the same column,
+            CHOOSE with a literal index, NULLIF(column, NULL), and ISNULL over a NOT NULL column all
+            leave the bare column, provided the branches that are not chosen do not change the
+            expression's data type.
             """,
         HowToFixIt: """
             The general technique is called sargability (from "Search ARGument ABLE"): rewrite the

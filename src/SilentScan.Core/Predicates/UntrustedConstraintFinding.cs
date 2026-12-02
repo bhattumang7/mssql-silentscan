@@ -7,6 +7,8 @@ namespace SilentScan.Core.Predicates;
 public enum UntrustedConstraintFindingKind
 {
     CheckConstraint,
+
+    ForeignKey,
 }
 
 public sealed record UntrustedConstraintFinding(
@@ -15,7 +17,9 @@ public sealed record UntrustedConstraintFinding(
     string TableQualifiedName,
     [property: JsonIgnore] string SourcePath,
     [property: JsonIgnore] int Line,
-    FindingConfidence Confidence = FindingConfidence.High) : IFinding
+    FindingConfidence Confidence = FindingConfidence.High,
+    [property: JsonIgnore] bool NotForReplication = false,
+    [property: JsonIgnore] string? ReferencedTableQualifiedName = null) : IFinding
 {
     public string RuleId { get; } = FindingRuleIds.UntrustedConstraintRuleId(Kind);
 

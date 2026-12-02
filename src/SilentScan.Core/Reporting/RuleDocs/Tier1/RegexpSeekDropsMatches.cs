@@ -23,8 +23,8 @@ internal static class RegexpSeekDropsMatches
             The range is also built only from the pattern up to its first quantifier or class, and
             the rest of the pattern is not looked at. A top-level alternative after that point, a
             class that the quantifier makes optional (`^[ab]?c`), or a single-character class
-            repeated at least twice after a literal (`^a[b]{2}`, whose range is built from the
-            repeated literal instead of the class character) lets a value match without lying
+            repeated at least twice (`^a[b]{2}`, whose range is built from the repeated literal
+            instead of the class character, or `^[b]{2}`) lets a value match without lying
             inside the range, so the seek leaves it out. The finding detail names which of these
             applies: `alternation`, `optional-class` or `counted-class`.
 

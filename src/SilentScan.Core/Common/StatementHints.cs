@@ -16,6 +16,9 @@ internal static class StatementHints
             && int.TryParse(hint.Value?.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var degree)
             && degree == 1);
 
+    public static bool SetsDegreeOfParallelism(IList<OptimizerHint> hints) =>
+        hints.OfType<LiteralOptimizerHint>().Any(hint => hint.HintKind == OptimizerHintKind.MaxDop);
+
     public static bool DisablesParameterSniffing(IList<OptimizerHint> hints) =>
         UsesHint(hints, "DISABLE_PARAMETER_SNIFFING")
         || hints.OfType<OptimizeForOptimizerHint>().Any(hint => hint.IsForUnknown);

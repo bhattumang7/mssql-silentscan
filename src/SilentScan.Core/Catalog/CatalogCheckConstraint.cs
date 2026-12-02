@@ -5,4 +5,5 @@ public sealed record CatalogCheckConstraint(
     string TableQualifiedName,
     bool IsNotTrusted,
     bool IsDisabled,
-    string DefinitionText = "");
+    string DefinitionText = "",
+    bool IsNotForReplication = false);

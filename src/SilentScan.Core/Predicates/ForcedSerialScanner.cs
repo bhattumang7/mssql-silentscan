@@ -19,22 +19,22 @@ public static class ForcedSerialScanner
         "PERMISSIONS", "TYPEPROPERTY", "DATABASE_PRINCIPAL_ID", "FILE_ID", "INDEX_COL",
         "APPLOCK_MODE", "APPLOCK_TEST", "LOGINPROPERTY", "SESSIONPROPERTY", "CERT_ID", "ASYMKEY_ID", "KEY_ID", "KEY_GUID",
         "CHANGE_TRACKING_CURRENT_VERSION", "HAS_DBACCESS", "CERTPROPERTY", "ASYMKEYPROPERTY", "USER_SID", "INDEXKEY_PROPERTY", "CERTENCODED",
-        "COLUMNPROPERTYEX", "CERTPRIVATEKEY", "DEFAULT_DOMAIN", "ENCRYPTBYASYMKEY", "ENCRYPTBYCERT", "EVENTDATA",
+        "COLUMNPROPERTYEX", "CERTPRIVATEKEY", "DEFAULT_DOMAIN", "ENCRYPTBYASYMKEY", "ENCRYPTBYCERT", "ENCRYPTBYKEY", "EVENTDATA",
         "GET_FILESTREAM_TRANSACTION_CONTEXT", "GET_TRANSMISSION_STATUS", "IS_OBJECTSIGNED", "TEXTVALID", "USER_OID", "COLUMNS_UPDATED",
     };
 
     private static readonly ConditionalWeakTable<IReadOnlyList<ViewDefinition>, HashSet<string>> CatalogReadingViewsByDefinitions = [];
 
-    public static IReadOnlyList<ForcedSerialFinding> Scan(SqlParseResult parseResult, IReadOnlyList<ViewDefinition>? views = null)
+    public static IReadOnlyList<ForcedSerialFinding> Scan(SqlParseResult parseResult, IReadOnlyList<ViewDefinition>? views = null, int? compatibilityLevel = null, bool databaseLimitsToOneDegree = false)
     {
-        var rule = CreateRule(parseResult.SourcePath, views);
+        var rule = CreateRule(parseResult.SourcePath, views, compatibilityLevel, databaseLimitsToOneDegree);
         var walker = new ModuleWalker(parseResult.SourcePath, new DatabaseCatalog(), EmptyResolvedViews, rules: [rule]);
         parseResult.Fragment.Accept(walker);
     return Harvest(rule);
     }
 
-    internal static Rule CreateRule(string sourcePath, IReadOnlyList<ViewDefinition>? views = null) =>
-        new(sourcePath, views is null ? [] : CatalogReadingViewsByDefinitions.GetValue(views, FindCatalogReadingViews));
+    internal static Rule CreateRule(string sourcePath, IReadOnlyList<ViewDefinition>? views = null, int? compatibilityLevel = null, bool databaseLimitsToOneDegree = false) =>
+        new(sourcePath, views is null ? [] : CatalogReadingViewsByDefinitions.GetValue(views, FindCatalogReadingViews), compatibilityLevel, databaseLimitsToOneDegree);
 
     private static HashSet<string> FindCatalogReadingViews(IReadOnlyList<ViewDefinition> views)
     {
@@ -90,13 +90,17 @@ public static class ForcedSerialScanner
 
     private static readonly IReadOnlyDictionary<string, ResolvedRelation> EmptyResolvedViews = new Dictionary<string, ResolvedRelation>();
 
-    internal sealed class Rule(string sourcePath, HashSet<string> catalogReadingViews) : IModuleRule
+    internal sealed class Rule(string sourcePath, HashSet<string> catalogReadingViews, int? compatibilityLevel, bool databaseLimitsToOneDegree) : IModuleRule
     {
+        private const int FirstCompatibilityLevelWithParallelSessionContext = 150;
+
         public List<ForcedSerialFinding> Findings { get; } = [];
 
         private readonly HashSet<string> _tableVariableNames = new(StringComparer.OrdinalIgnoreCase);
 
         private readonly List<(int First, int Last)> _statementsLimitedToOneDegree = [];
+
+        private readonly List<(int First, int Last, int Level)> _statementsWithCompatibilityHint = [];
 
         private int _queryWithFromDepth;
 
@@ -109,33 +113,52 @@ public static class ForcedSerialScanner
         {
             _tableVariableNames.Clear();
             _statementsLimitedToOneDegree.Clear();
-            node.Accept(new LimitedStatementCollector(_statementsLimitedToOneDegree));
+            _statementsWithCompatibilityHint.Clear();
+            node.Accept(new LimitedStatementCollector(_statementsLimitedToOneDegree, _statementsWithCompatibilityHint, databaseLimitsToOneDegree));
         }
 
         public void OnEnterDeclareTableVariableStatement(DeclareTableVariableStatement node, ModuleWalker walker) =>
             _tableVariableNames.Add(node.Body.VariableName.Value);
 
         public void OnEnterInsertStatementScope(InsertStatement node, ModuleWalker walker) =>
-            InspectDataModification(node.InsertSpecification);
+            InspectDataModification(node.InsertSpecification, node.WithCtesAndXmlNamespaces);
 
         public void OnEnterUpdateStatementScope(UpdateStatement node, ScopeChain scopeChain, ModuleWalker walker) =>
-            InspectDataModification(node.UpdateSpecification);
+            InspectDataModification(node.UpdateSpecification, node.WithCtesAndXmlNamespaces);
 
         public void OnEnterDeleteStatementScope(DeleteStatement node, ScopeChain scopeChain, ModuleWalker walker) =>
-            InspectDataModification(node.DeleteSpecification);
+            InspectDataModification(node.DeleteSpecification, node.WithCtesAndXmlNamespaces);
 
         public void OnEnterMergeStatementScope(MergeStatement node, ScopeChain scopeChain, ModuleWalker walker) =>
-            InspectDataModification(node.MergeSpecification);
+            InspectDataModification(node.MergeSpecification, node.WithCtesAndXmlNamespaces);
 
         private bool InStatementLimitedToOneDegree(TSqlFragment node) =>
             _statementsLimitedToOneDegree.Exists(span => span.First <= node.FirstTokenIndex && node.LastTokenIndex <= span.Last);
+
+        private int? EffectiveCompatibilityLevel(TSqlFragment node)
+        {
+            foreach (var (first, last, level) in _statementsWithCompatibilityHint)
+            {
+                if (first <= node.FirstTokenIndex && node.LastTokenIndex <= last)
+                {
+                    return level;
+                }
+            }
+
+            return compatibilityLevel;
+        }
+
+        private bool IsSerialSessionContext(FunctionCall node) =>
+            string.Equals(node.FunctionName.Value, "SESSION_CONTEXT", StringComparison.OrdinalIgnoreCase)
+            && EffectiveCompatibilityLevel(node) is { } level
+            && level < FirstCompatibilityLevelWithParallelSessionContext;
 
         private bool IntrinsicForcesSerial(TSqlFragment node) =>
             _queryWithFromDepth > 0
             && !_outermostQueryReadsSystemCatalogView
             && !InStatementLimitedToOneDegree(node);
 
-        private sealed class LimitedStatementCollector(List<(int First, int Last)> spans) : TSqlFragmentVisitor
+        private sealed class LimitedStatementCollector(List<(int First, int Last)> spans, List<(int First, int Last, int Level)> levelSpans, bool databaseLimitsToOneDegree) : TSqlFragmentVisitor
         {
             public override void Visit(SelectStatement node) => Collect(node, node.OptimizerHints);
 
@@ -149,9 +172,14 @@ public static class ForcedSerialScanner
 
             private void Collect(TSqlFragment statement, IList<OptimizerHint> hints)
             {
-                if (StatementHints.LimitsDegreeOfParallelismToOne(hints))
+                if (StatementHints.LimitsDegreeOfParallelismToOne(hints) || (databaseLimitsToOneDegree && !StatementHints.SetsDegreeOfParallelism(hints)))
                 {
                     spans.Add((statement.FirstTokenIndex, statement.LastTokenIndex));
+                }
+
+                if (StatementHints.CompatibilityLevelOverride(hints) is { } level)
+                {
+                    levelSpans.Add((statement.FirstTokenIndex, statement.LastTokenIndex, level));
                 }
             }
         }
@@ -167,8 +195,40 @@ public static class ForcedSerialScanner
             }
         }
 
+        public void OnEnterSelectStatementScope(SelectStatement node, ModuleWalker walker)
+        {
+            if (node is { Into: not null, QueryExpression: QuerySpecification { FromClause.TableReferences: { } references } query }
+                && (references.Count > 1 || references[0] is JoinTableReference)
+                && !InStatementLimitedToOneDegree(node)
+                && query.SelectElements.OfType<SelectScalarExpression>().Select(element => element.Expression).OfType<IdentityFunctionCall>().FirstOrDefault() is { } identity)
+            {
+                Findings.Add(new ForcedSerialFinding(
+                    ForcedSerialFindingKind.IdentityIntoSerialInsert, sourcePath, sourcePath,
+                    identity.StartLine, identity.StartColumn));
+            }
+        }
+
         public void OnEnterQuerySpecificationScope(QuerySpecification node, ScopeChain scopeChain, ModuleWalker walker)
         {
+            if (node.FromClause is { TableReferences: [QualifiedJoin] } && !InStatementLimitedToOneDegree(node))
+            {
+                var assignments = node.SelectElements.OfType<SelectSetVariable>().ToList();
+                var assigned = assignments.Select(a => a.Variable.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                foreach (var assignment in assignments)
+                {
+                    var reads = new VariableReadFinder(assigned);
+                    assignment.Expression.Accept(reads);
+                    var readVariable = assignment.AssignmentKind == AssignmentKind.Equals ? reads.FirstRead : assignment.Variable.Name;
+                    if (readVariable is not null)
+                    {
+                        Findings.Add(new ForcedSerialFinding(
+                            ForcedSerialFindingKind.UpdatingWritebackVariable, sourcePath, sourcePath,
+                            assignment.StartLine, assignment.StartColumn, DetailText: assignment.Variable.Name,
+                            ReadVariable: readVariable));
+                    }
+                }
+            }
+
             if (node.FromClause is not null)
             {
                 if (_queryWithFromDepth == 0)
@@ -190,7 +250,7 @@ public static class ForcedSerialScanner
 
         public void OnEnterFunctionCall(FunctionCall node, ModuleWalker walker)
         {
-            if (IntrinsicForcesSerial(node) && NonParallelizableIntrinsicFunctionNames.Contains(node.FunctionName.Value))
+            if (IntrinsicForcesSerial(node) && (NonParallelizableIntrinsicFunctionNames.Contains(node.FunctionName.Value) || IsSerialSessionContext(node)))
             {
                 Findings.Add(new ForcedSerialFinding(
                     ForcedSerialFindingKind.NonParallelizableIntrinsic, sourcePath, sourcePath,
@@ -208,7 +268,7 @@ public static class ForcedSerialScanner
             }
         }
 
-        private void InspectDataModification(DataModificationSpecification spec)
+        private void InspectDataModification(DataModificationSpecification spec, WithCtesAndXmlNamespaces? with)
         {
             if (InStatementLimitedToOneDegree(spec))
             {
@@ -222,7 +282,8 @@ public static class ForcedSerialScanner
                     output.StartLine, output.StartColumn, DetailText: SourceText(output)));
             }
 
-            var targetVariable = TableVariableName(spec.Target);
+            var fromClause = (spec as UpdateDeleteSpecificationBase)?.FromClause;
+            var targetVariable = TableVariableName(WrittenSource(spec.Target, fromClause, with));
             var outputVariable = TableVariableName(spec.OutputIntoClause?.IntoTable);
             var variableName = targetVariable ?? outputVariable;
             if (variableName is null || (targetVariable is not null && InsertHasNoRowSource(spec)))
@@ -233,6 +294,21 @@ public static class ForcedSerialScanner
             Findings.Add(new ForcedSerialFinding(
                 ForcedSerialFindingKind.TableVariableModification, sourcePath, sourcePath,
                 spec.StartLine, spec.StartColumn, DetailText: variableName));
+        }
+
+        private sealed class VariableReadFinder(HashSet<string> names) : TSqlFragmentVisitor
+        {
+            public string? FirstRead { get; private set; }
+
+            public override void ExplicitVisit(ScalarSubquery node) => _ = node;
+
+            public override void Visit(VariableReference node)
+            {
+                if (FirstRead is null && names.Contains(node.Name))
+                {
+                    FirstRead = node.Name;
+                }
+            }
         }
 
         private static string SourceText(TSqlFragment fragment) =>
@@ -267,6 +343,43 @@ public static class ForcedSerialScanner
                 }
             }
         }
+
+        private static TableReference? WrittenSource(TableReference? target, FromClause? fromClause, WithCtesAndXmlNamespaces? with)
+        {
+            if (target is not NamedTableReference { SchemaObject: { SchemaIdentifier: null, BaseIdentifier.Value: var name } })
+            {
+                return target;
+            }
+
+            var aliased = fromClause?.TableReferences
+                .SelectMany(Leaves)
+                .FirstOrDefault(leaf => string.Equals(ExposedName(leaf), name, StringComparison.OrdinalIgnoreCase));
+            if (aliased is not null)
+            {
+                return aliased is QueryDerivedTable derived ? SoleSource(derived.QueryExpression) : aliased;
+            }
+
+            var expression = with?.CommonTableExpressions
+                .FirstOrDefault(cte => string.Equals(cte.ExpressionName.Value, name, StringComparison.OrdinalIgnoreCase));
+            return expression is null ? target : SoleSource(expression.QueryExpression);
+        }
+
+        private static IEnumerable<TableReference> Leaves(TableReference tableReference) => tableReference switch
+        {
+            JoinTableReference join => Leaves(join.FirstTableReference).Concat(Leaves(join.SecondTableReference)),
+            JoinParenthesisTableReference parenthesis => Leaves(parenthesis.Join),
+            _ => [tableReference],
+        };
+
+        private static string? ExposedName(TableReference tableReference) => tableReference switch
+        {
+            TableReferenceWithAlias { Alias: { } alias } => alias.Value,
+            NamedTableReference named => named.SchemaObject.BaseIdentifier.Value,
+            _ => null,
+        };
+
+        private static TableReference? SoleSource(QueryExpression query) =>
+            query is QuerySpecification { FromClause.TableReferences: [var only] } ? only : null;
 
         private string? TableVariableName(TableReference? tableReference) =>
             tableReference is VariableTableReference variableRef && _tableVariableNames.Contains(variableRef.Variable.Name)

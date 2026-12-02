@@ -70,9 +70,9 @@ public static class SetOptionScanner
                 TouchedIsComputedColumnIndex: touch.IsComputedColumnIndex));
         }
 
-        foreach (var (statement, kind) in rule.MatchedStatements)
+        foreach (var (statement, flag, kind) in rule.MatchedStatements)
         {
-            if (!rule.StaysInEffectForATouch(statement, touch.Offsets))
+            if (!rule.StaysInEffectForATouch(statement, flag, touch.Offsets))
             {
                 continue;
             }
@@ -98,24 +98,24 @@ public static class SetOptionScanner
 
     internal sealed class SetStatementRule : IModuleRule
     {
-        public List<(PredicateSetStatement Statement, SetOptionFindingKind Kind)> MatchedStatements { get; } = [];
+        public List<(PredicateSetStatement Statement, SetOptions Flag, SetOptionFindingKind Kind)> MatchedStatements { get; } = [];
 
         private readonly List<PredicateSetStatement> _allSetStatements = [];
 
-        public bool StaysInEffectForATouch(PredicateSetStatement statement, IReadOnlyList<int> touchOffsets) =>
+        public bool StaysInEffectForATouch(PredicateSetStatement statement, SetOptions flag, IReadOnlyList<int> touchOffsets) =>
             touchOffsets.Any(touchOffset => touchOffset > statement.StartOffset
                 && !_allSetStatements.Any(other =>
                     other.StartOffset > statement.StartOffset && other.StartOffset < touchOffset
-                    && (other.Options & statement.Options) != 0 && other.IsOn != statement.IsOn));
+                    && (SetOptionByStatementResolver.OptionsSetBy(other.Options) & flag) != 0 && other.IsOn != statement.IsOn));
 
         public void OnEnterPredicateSetStatement(PredicateSetStatement node, ModuleWalker walker)
         {
             _allSetStatements.Add(node);
             foreach (var (flag, triggerIsOn, kind) in SyntaxOnlyTriggers)
             {
-                if ((node.Options & flag) != 0 && node.IsOn == triggerIsOn)
+                if ((SetOptionByStatementResolver.OptionsSetBy(node.Options) & flag) != 0 && node.IsOn == triggerIsOn)
                 {
-                    MatchedStatements.Add((node, kind));
+                    MatchedStatements.Add((node, flag, kind));
                 }
             }
         }

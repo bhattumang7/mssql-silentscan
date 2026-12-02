@@ -14,8 +14,10 @@ internal static class DuplicateIndex
             included columns, the same uniqueness and the same index kind, are real,
             deterministic duplicates - not merely similar indexes, genuinely redundant objects. One
             of the pair serves no query the other doesn't already serve equally well; it exists
-            purely as write amplification (every INSERT/UPDATE/DELETE maintains both copies) and
-            wasted storage, with zero query benefit over keeping just one.
+            purely as write amplification (every INSERT and DELETE, and every UPDATE of an indexed
+            column, maintains both copies; an UPDATE of other columns touches neither, checked on
+            SQL Server 2022 and 2025) and wasted storage, with zero query benefit over keeping just
+            one.
 
             This comparison deliberately declines two precision-risk cases rather than guess: a
             filtered index is never compared this way at all, since this pass reads only whether an

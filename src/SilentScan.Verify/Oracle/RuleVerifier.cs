@@ -65,7 +65,8 @@ public delegate Task<int> PerturbationStep(SqlConnection connection, SqlTransact
 [VerifierSupport]
 public sealed record PerturbationOptions(
     string? AfterStatementQuery = null, bool TouchesReadAfterCondition = false, bool PlanCompiledInModule = false,
-    Func<string, string?>? AppliedStatement = null, Func<string, bool>? JudgedStatement = null, Func<string, string>? StatementRewrite = null);
+    Func<string, string?>? AppliedStatement = null, Func<string, bool>? JudgedStatement = null, Func<string, string>? StatementRewrite = null,
+    PlanClaim? Claim = null);
 
 public sealed class Perturbation
 {
@@ -79,6 +80,7 @@ public sealed class Perturbation
         PerturbationOptions? options = null)
     {
         PlanCompiledInModule = options?.PlanCompiledInModule ?? false;
+        Claim = options?.Claim;
         AfterStatementQuery = options?.AfterStatementQuery;
         TouchesReadAfterCondition = options?.TouchesReadAfterCondition ?? false;
         BaselineStatement = baselineStatement;
@@ -124,6 +126,8 @@ public sealed class Perturbation
     public bool TouchesReadAfterCondition { get; }
 
     public bool PlanCompiledInModule { get; }
+
+    public PlanClaim? Claim { get; }
 
     public string? NotApplicableReason { get; }
 
@@ -224,7 +228,7 @@ public abstract class RuleVerifier<TFinding> : IRuleVerifier
             return NotDecided("The rewrite left the statement as it was, so the condition was never removed.");
         }
 
-        var observe = new Observe(perturbation.Expected, perturbation.AfterStatementQuery, perturbation.PlanCompiledInModule);
+        var observe = new Observe(perturbation.Expected, perturbation.AfterStatementQuery, perturbation.PlanCompiledInModule, perturbation.Claim);
         var baseline = await ObserveOnceAsync(connection, transaction, baselineStatement, observe, cancellationToken);
         var control = await ObserveOnceAsync(connection, transaction, baselineStatement, observe, cancellationToken);
         if (!baseline.SameAs(control))
@@ -295,7 +299,7 @@ public abstract class RuleVerifier<TFinding> : IRuleVerifier
 
         if (IsPlanComparison(expected))
         {
-            return ClassifyPlan(baseline, perturbed);
+            return ClassifyPlan(perturbation.Claim, baseline, perturbed);
         }
 
         if (expected is Difference.ResultEmptied or Difference.NullAppeared && baseline.IsEmpty)
@@ -334,8 +338,13 @@ public abstract class RuleVerifier<TFinding> : IRuleVerifier
             : NotDecided("The condition changed the statement's result, but did not empty it as the claim describes.");
     }
 
-    private static EngineVerification ClassifyPlan(Observation baseline, Observation perturbed)
+    private static EngineVerification ClassifyPlan(PlanClaim? claim, Observation baseline, Observation perturbed)
     {
+        if (claim is not null)
+        {
+            return ClassifyClaim(claim, baseline, perturbed);
+        }
+
         if (baseline.Plan is null || perturbed.Plan is null)
         {
             return NotDecided("The engine returned no plan for the statement.");
@@ -344,6 +353,18 @@ public abstract class RuleVerifier<TFinding> : IRuleVerifier
         return string.Equals(baseline.Plan, perturbed.Plan, StringComparison.Ordinal)
             ? new EngineVerification(EngineVerdict.Refuted, "Applying the condition did not change the statement's plan.")
             : new EngineVerification(EngineVerdict.Confirmed, "Applying the condition changed the statement's plan.");
+    }
+
+    private static EngineVerification ClassifyClaim(PlanClaim claim, Observation baseline, Observation perturbed)
+    {
+        if (baseline.View is not { IsEmpty: false } before || perturbed.View is not { IsEmpty: false } after)
+        {
+            return NotDecided("The engine returned no plan for the statement the claim is about.");
+        }
+
+        return claim.Holds(before, after)
+            ? new EngineVerification(EngineVerdict.Confirmed, $"Applying the condition showed {claim.Description}.")
+            : new EngineVerification(EngineVerdict.Refuted, $"Applying the condition did not show {claim.Description}.");
     }
 
     private static EngineVerification ClassifyFailure(Observation baseline, Observation perturbed)
@@ -360,7 +381,7 @@ public abstract class RuleVerifier<TFinding> : IRuleVerifier
             : new EngineVerification(EngineVerdict.Refuted, string.Create(CultureInfo.InvariantCulture, $"The statement still fails with error {perturbed.FailureNumber} when the condition is applied."));
     }
 
-    private sealed record Observe(Difference Expected, string? AfterQuery, bool PlanInModule = false);
+    private sealed record Observe(Difference Expected, string? AfterQuery, bool PlanInModule = false, PlanClaim? Claim = null);
 
     private static async Task<Observation> ObserveOnceAsync(
         SqlConnection connection, SqlTransaction transaction, string statement, Observe observe, CancellationToken cancellationToken)
@@ -372,10 +393,7 @@ public abstract class RuleVerifier<TFinding> : IRuleVerifier
 
         if (IsPlanComparison(observe.Expected))
         {
-            var plan = observe.PlanInModule
-                ? await ModulePlanOfAsync(connection, transaction, statement, cancellationToken)
-                : await PlanOfAsync(connection, transaction, PlanText(statement), cancellationToken);
-            return new Observation([], 0, null, plan is null ? null : SignatureOf(observe.Expected, plan));
+            return await ObservePlanAsync(connection, transaction, statement, observe, cancellationToken);
         }
 
         var allowFailure = observe.Expected == Difference.FailureSuppressed;
@@ -410,6 +428,56 @@ public abstract class RuleVerifier<TFinding> : IRuleVerifier
         {
             await transaction.RollbackAsync(StatementSavepoint, CancellationToken.None);
         }
+    }
+
+    private static async Task<Observation> ObservePlanAsync(
+        SqlConnection connection, SqlTransaction transaction, string statement, Observe observe, CancellationToken cancellationToken)
+    {
+        IReadOnlyList<string> documents;
+        if (observe.PlanInModule)
+        {
+            documents = await ModulePlansOfAsync(connection, transaction, statement, cancellationToken);
+        }
+        else
+        {
+            documents = await PlanOfAsync(connection, transaction, PlanText(statement), cancellationToken) is { } single ? [single] : [];
+        }
+
+        if (LastOf(documents) is not { } plan)
+        {
+            return new Observation([], 0);
+        }
+
+        var view = observe.Claim is { } claim
+            ? new PlanView(await ClaimedStatementsAsync(connection, transaction, claim, documents, cancellationToken))
+            : null;
+        var signature = observe.Claim?.Statement is null ? SignatureOf(observe.Expected, plan) : string.Join(";", documents.Select(d => SignatureOf(observe.Expected, d)));
+        return new Observation([], 0, null, signature, View: view);
+    }
+
+    private static async Task<IReadOnlyList<XElement>> ClaimedStatementsAsync(
+        SqlConnection connection, SqlTransaction transaction, PlanClaim claim, IReadOnlyList<string> documents, CancellationToken cancellationToken)
+    {
+        var parsed = documents.Select(XDocument.Parse).ToList();
+        if (claim.Statement is not { } flagged)
+        {
+            return [.. parsed.Select(d => d.Root!)];
+        }
+
+        await using var command = new SqlCommand("SELECT OBJECT_DEFINITION(OBJECT_ID(@name));", connection, transaction);
+        command.Parameters.AddWithValue("@name", flagged.ModuleQualifiedName);
+        if (await command.ExecuteScalarAsync(cancellationToken) is not string definition)
+        {
+            return [];
+        }
+
+        return
+        [
+            .. parsed.SelectMany(d => d.Descendants())
+                .Where(e => e.Name.LocalName.StartsWith("Stmt", StringComparison.Ordinal)
+                    && (string?)e.Attribute("StatementText") is { } text
+                    && PlanClaims.CoversLine(definition, text, flagged.Line)),
+        ];
     }
 
     private static async Task<Observation> ObserveParallelismAsync(
@@ -615,7 +683,8 @@ public abstract class RuleVerifier<TFinding> : IRuleVerifier
     private static EngineVerification NotDecided(string detail) => new(EngineVerdict.NotDecided, detail);
 
     private sealed record Observation(
-        List<string> Rows, int RecordsAffected, int? FailureNumber = null, string? Plan = null, IReadOnlyList<StatementPlan>? Statements = null)
+        List<string> Rows, int RecordsAffected, int? FailureNumber = null, string? Plan = null, IReadOnlyList<StatementPlan>? Statements = null,
+        PlanView? View = null)
     {
         public int NullCells => Rows.Sum(row => row.Split('|').Count(cell => string.Equals(cell, NullCell, StringComparison.Ordinal)));
 

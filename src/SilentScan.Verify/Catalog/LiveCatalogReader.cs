@@ -32,6 +32,7 @@ public sealed class LiveCatalogReader
             catalog.DisabledScopedConfigurations.Add(name);
         }
 
+        catalog.ScopedMaxDegreeOfParallelism = await ReadScopedMaxDegreeOfParallelismAsync(connection, cancellationToken);
         catalog.EngineMajorVersion = await ReadEngineMajorVersionAsync(connection, cancellationToken);
         catalog.IsParameterizationForced = await ReadIsParameterizationForcedAsync(connection, cancellationToken);
         catalog.IsNestedTriggersEnabled = await ReadIsNestedTriggersEnabledAsync(connection, cancellationToken);
@@ -451,7 +452,7 @@ public sealed class LiveCatalogReader
     {
         const string sql = """
             SELECT cc.name AS constraint_name, s.name AS schema_name, t.name AS table_name,
-                   cc.is_not_trusted, cc.is_disabled, cc.definition
+                   cc.is_not_trusted, cc.is_disabled, cc.definition, cc.is_not_for_replication
             FROM sys.check_constraints cc
             JOIN sys.tables t ON t.object_id = cc.parent_object_id
             JOIN sys.schemas s ON s.schema_id = t.schema_id
@@ -469,7 +470,8 @@ public sealed class LiveCatalogReader
                 TableQualifiedName: $"{reader.GetString(1)}.{reader.GetString(2)}",
                 IsNotTrusted: reader.GetBoolean(3),
                 IsDisabled: reader.GetBoolean(4),
-                DefinitionText: await reader.IsDBNullAsync(5, cancellationToken) ? string.Empty : reader.GetString(5)));
+                DefinitionText: await reader.IsDBNullAsync(5, cancellationToken) ? string.Empty : reader.GetString(5),
+                IsNotForReplication: reader.GetBoolean(6)));
         }
 
         return constraints;
@@ -800,6 +802,12 @@ public sealed class LiveCatalogReader
         }
 
         return disabled;
+    }
+
+    private static async Task<int?> ReadScopedMaxDegreeOfParallelismAsync(SqlConnection connection, CancellationToken cancellationToken)
+    {
+        await using var command = connection.CreateReadOnlyCommand("SELECT TRY_CAST(value AS INT) FROM sys.database_scoped_configurations WHERE name = N'MAXDOP';");
+        return await command.ExecuteScalarAsync(cancellationToken) is int degree ? degree : null;
     }
 
     private static async Task<int?> ReadEngineMajorVersionAsync(SqlConnection connection, CancellationToken cancellationToken)

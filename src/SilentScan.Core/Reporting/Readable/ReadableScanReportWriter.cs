@@ -188,7 +188,7 @@ public static class ReadableScanReportWriter
         AddCount(counts, "Scalar UDF calls (per-row cost, non-sargable when predicate-context)", report.Find<ScalarUdfFinding>(nameof(ScalarUdfScanner)).Count);
         AddCount(counts, "Columns with ANSI_PADDING OFF in their own catalog state", report.Find<AnsiPaddingOffColumnFinding>(nameof(AnsiPaddingOffColumnScanner)).Count);
         AddCount(counts, "EXEC call-site arguments risking silent data loss at the parameter boundary", report.Find<ProcCallArgumentMismatchFinding>(nameof(ProcCallArgumentMismatchScanner)).Count);
-        AddCount(counts, "Inline TVF call-site arguments risking silent data loss at the parameter boundary", report.Find<TvfCallArgumentMismatchFinding>(nameof(TvfCallArgumentMismatchScanner)).Count);
+        AddCount(counts, "Function call-site arguments risking silent data loss at the parameter boundary", report.Find<TvfCallArgumentMismatchFinding>(nameof(TvfCallArgumentMismatchScanner)).Count);
         AddCount(counts, "EXEC call-site table-valued parameter columns risking silent data loss when their caller-side table variable was populated", report.Find<ProcCallTableValuedArgumentMismatchFinding>(nameof(ProcCallTableValuedArgumentMismatchScanner)).Count);
         AddCount(counts, "sp_executesql call-site arguments risking silent data loss against their own declared parameter type", report.Find<SpExecuteSqlParameterMismatchFinding>(nameof(SpExecuteSqlParameterMismatchScanner)).Count);
         AddCount(counts, "BETWEEN predicates silently excluding rows at an imprecise end-of-period boundary", report.Find<TemporalBoundaryPrecisionFinding>(nameof(NonSargablePredicateScanner)).Count);
@@ -428,6 +428,7 @@ public static class ReadableScanReportWriter
         SargabilityFindingKind.CharindexOrLeftOnColumn => "CHARINDEX/LEFT applied to the column",
         SargabilityFindingKind.RegexpPatternNoLiteralPrefix => "REGEXP_LIKE pattern has no anchored literal prefix",
         SargabilityFindingKind.RegexpSeekDropsMatches => "REGEXP_LIKE index seek leaves out matching rows",
+        SargabilityFindingKind.LikeSeekDropsMatches => "LIKE index seek leaves out matching rows",
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unhandled SargabilityFindingKind."),
     };
 
@@ -447,6 +448,8 @@ public static class ReadableScanReportWriter
             "Oracle-verified: the date-part function forces a per-row scan just like any other function wrap. Usually rewritable to a sargable literal date range (e.g. YEAR(col)=2024 becomes col >= '2024-01-01' AND col < '2025-01-01') that restores the seek.",
         SargabilityFindingKind.CharindexOrLeftOnColumn =>
             "See the finding's own Detail for whether this specific comparison is a prefix match with a real sargable rewrite (col LIKE 'x%'), or a genuine substring search with none.",
+        SargabilityFindingKind.LikeSeekDropsMatches =>
+            "The set [^] with nothing before the closing bracket matches any one character, but the engine builds the index range from the literal text up to the caret, so a seek never reads rows the pattern matches. Write _ for any one character.",
         SargabilityFindingKind.RegexpSeekDropsMatches =>
             "The engine builds the index range from the literal start of the pattern without applying the flags or looking at the pattern after its first quantifier or class, so a seek never reads some rows the pattern matches. See the finding's own Detail for the flag or the pattern shape.",
         _ =>
@@ -592,7 +595,7 @@ public static class ReadableScanReportWriter
             yield break;
         }
 
-        yield return new ReadableBlock.Heading(level, $"Inline TVF call-site argument mismatches ({report.Find<TvfCallArgumentMismatchFinding>(nameof(TvfCallArgumentMismatchScanner)).Count})");
+        yield return new ReadableBlock.Heading(level, $"Function call-site argument mismatches ({report.Find<TvfCallArgumentMismatchFinding>(nameof(TvfCallArgumentMismatchScanner)).Count})");
         yield return new ReadableBlock.Paragraph(
             "A real FROM/APPLY call site invoking an inline or multi-statement table-valued function has a silent narrowing conversion at parameter marshalling, not a predicate - an assignment-shaped conversion, classified the same way an INSERT/UPDATE assignment's silent data loss is, applied to an inline TVF's own parameter boundary the same way it already applies to a stored procedure's EXEC call site.");
 
@@ -1321,6 +1324,8 @@ public static class ReadableScanReportWriter
         ForcedSerialFindingKind.FastForwardCursor => "FAST_FORWARD cursor",
         ForcedSerialFindingKind.NonParallelizableIntrinsic => "Non-parallelizable intrinsic",
         ForcedSerialFindingKind.OutputReturnedToClient => "OUTPUT returned to client",
+        ForcedSerialFindingKind.UpdatingWritebackVariable => "Variable assigned from itself",
+        ForcedSerialFindingKind.IdentityIntoSerialInsert => "SELECT INTO with IDENTITY()",
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unhandled ForcedSerialFindingKind."),
     };
 
@@ -1331,14 +1336,14 @@ public static class ReadableScanReportWriter
             yield break;
         }
 
-        yield return new ReadableBlock.Heading(level, $"Untrusted CHECK constraints ({report.Find<UntrustedConstraintFinding>(nameof(UntrustedConstraintScanner)).Count})");
+        yield return new ReadableBlock.Heading(level, $"Untrusted constraints ({report.Find<UntrustedConstraintFinding>(nameof(UntrustedConstraintScanner)).Count})");
         yield return new ReadableBlock.Paragraph(
-            "A CHECK constraint the engine itself does not trust - left behind by ALTER TABLE ... WITH NOCHECK, or by a bulk load run without CHECK_CONSTRAINTS. The constraint may not actually hold over existing rows, so the optimizer cannot use its predicate for constraint-based rewrites. A disabled constraint is not reported - it's openly off, not silently weaker than it looks.");
+            "A CHECK or FOREIGN KEY constraint the engine itself does not trust - left behind by ALTER TABLE ... WITH NOCHECK, by a bulk load run without CHECK_CONSTRAINTS, or by NOT FOR REPLICATION. The constraint may not actually hold over existing rows, so the optimizer cannot use it for constraint-based rewrites (a CHECK predicate, or a join to the parent that reads none of its columns). A disabled constraint is not reported - it's openly off, not silently weaker than it looks.");
 
         foreach (var group in report.Find<UntrustedConstraintFinding>(nameof(UntrustedConstraintScanner)).GroupBy(f => f.Kind).OrderBy(g => g.Key))
         {
             var ordered = group.ToList();
-            yield return new ReadableBlock.Heading(level + 1, $"CHECK constraint ({ordered.Count})");
+            yield return new ReadableBlock.Heading(level + 1, $"{(group.Key == UntrustedConstraintFindingKind.ForeignKey ? "FOREIGN KEY" : "CHECK constraint")} ({ordered.Count})");
             yield return new ReadableBlock.Paragraph(RuleDocSite.Url(SarifRuleCatalog.UntrustedConstraintRuleId(group.Key)));
             yield return new ReadableBlock.Table(
                 [WhereHeader, ConstraintHeader, TableHeader],
@@ -2087,7 +2092,7 @@ public static class ReadableScanReportWriter
 
         yield return new ReadableBlock.Heading(level, $"Unassigned OUTPUT parameters ({report.Find<OutputParameterFinding>(nameof(OutputParameterScanner)).Count})");
         yield return new ReadableBlock.Paragraph(
-            "An OUTPUT parameter is not assigned on some statically reachable path - oracle-confirmed a caller's own variable is left completely unchanged by the call on that path (not reset to NULL), so a reused caller variable can silently carry stale data from a previous, unrelated call.");
+            "An OUTPUT parameter is not assigned on some statically reachable path - oracle-confirmed a caller's own variable keeps the value it held before the call on that path (not reset to NULL), so a reused caller variable can silently carry stale data from a previous, unrelated call.");
 
         yield return new ReadableBlock.Paragraph(RuleDocSite.Url(SarifRuleCatalog.OutputParameterRuleId));
         yield return new ReadableBlock.Table(

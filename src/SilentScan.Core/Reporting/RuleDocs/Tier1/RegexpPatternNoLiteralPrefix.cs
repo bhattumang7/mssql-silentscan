@@ -15,8 +15,11 @@ internal static class RegexpPatternNoLiteralPrefix
             bracket class and most quantifiers after them still leave a usable range. A missing
             anchor, a wildcard dot, a group, an alternation, a trailing anchor straight after the
             literal characters, a shorthand class such as \d, or an unescaped hyphen defeats it,
-            and so does a quantifier that makes the only literal character optional. The engine
-            then scans every row and evaluates the pattern per row.
+            and so does a quantifier that makes the only literal character optional. A bracket
+            class holding one character counts as a literal for the range but not for the
+            quantifier rule, so '^[b]?' and '^[b]*' leave no range, and a pattern such as
+            '^[b]c|d' or '^a[b]$' is defeated by what follows the class just as a plain literal
+            would be. The engine then scans every row and evaluates the pattern per row.
             """,
         HowToFixIt: """
             Rewrite the pattern so it starts with an anchor followed by literal characters (e.g.

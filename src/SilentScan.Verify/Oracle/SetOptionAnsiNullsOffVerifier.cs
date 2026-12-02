@@ -15,5 +15,6 @@ public sealed class SetOptionAnsiNullsOffVerifier : RuleVerifier<SetOptionFindin
             (connection, transaction, cancellationToken) => ModuleRecompiler.RecompileAsync(
                 connection, transaction, finding.ModuleQualifiedName, "SET ANSI_NULLS ON;", null, cancellationToken),
             static _ => false,
-            options: new PerturbationOptions(PlanCompiledInModule: true));
+            options: SetOptionRestoreProbe.Judging(
+                new TouchedIndexClaim(finding.ModuleQualifiedName, finding.TouchedIndexName, finding.TouchedObjectQualifiedName)));
 }

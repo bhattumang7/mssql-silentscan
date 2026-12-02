@@ -3,6 +3,8 @@ using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Rules;
 
+internal readonly record struct LikeComparison(char? Escape, bool NationalOperand);
+
 internal static partial class SilentBuiltinConditions
 {
     private const int DefaultStrLength = 10;
@@ -13,17 +15,40 @@ internal static partial class SilentBuiltinConditions
 
     private const int BigIntDigits = 19;
 
-    public static bool LikeRangeMatchesOtherCharacters(string pattern, SqlType operand, Collation collation)
+    private const string EbcdicCollationPrefix = "SQL_EBCDIC";
+
+    private static readonly int[] CodePagesWithoutOtherDigits = [1250, 1251];
+
+    public static bool LikeRangeMatchesOtherCharacters(string pattern, SqlType operand, Collation collation, LikeComparison comparison)
     {
         if (!operand.IsStringFamily || collation.Name.Contains("_BIN", StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }
 
-        var matchesOtherDigits = DigitRangeRegex().IsMatch(pattern)
-            && (operand.IsUnicodeString || !collation.Name.StartsWith("SQL_", StringComparison.OrdinalIgnoreCase));
-        return matchesOtherDigits || collation.IsCaseSensitive && LetterRangeRegex().IsMatch(pattern);
+        var holdsAnyCharacter = operand.IsUnicodeString || collation.IsUtf8;
+        var comparesAsUnicode = holdsAnyCharacter || comparison.NationalOperand;
+        if (LikePatternSets.OfAPatternThatCanMatch(pattern, comparison.Escape, collation.IsSqlFamily && !comparesAsUnicode) is not { } sets)
+        {
+            return false;
+        }
+
+        var takesInOtherDigits = holdsAnyCharacter
+            ? sets.Any(set => !set.ListsNonAsciiCharacters && set.Ranges.Any(IsDigitRange))
+            : (comparesAsUnicode || !collation.IsSqlFamily)
+                && CodePageHoldsOtherDigits(collation)
+                && sets.Any(set => !set.ListsNonAsciiCharacters && set.Ranges.Contains(new LikeRange('0', '9')));
+        var ordersCasesApart = !comparesAsUnicode && collation.Name.StartsWith(EbcdicCollationPrefix, StringComparison.OrdinalIgnoreCase);
+        return takesInOtherDigits || collation.IsCaseSensitive && !ordersCasesApart && sets.Any(SpellsOneLetterCase);
     }
+
+    private static bool IsDigitRange(LikeRange range) => char.IsAsciiDigit(range.Low) && char.IsAsciiDigit(range.High) && range.Low < range.High;
+
+    private static bool CodePageHoldsOtherDigits(Collation collation) =>
+        CollationCodePageCatalog.TryGetCodePage(collation.Name) is { } codePage && !CodePagesWithoutOtherDigits.Contains(codePage);
+
+    private static bool SpellsOneLetterCase(LikeSet set) =>
+        set.Ranges.Contains(new LikeRange('a', 'z')) != set.Ranges.Contains(new LikeRange('A', 'Z'));
 
     public static bool StrCanLoseDigits(SqlType source, int? length)
     {
@@ -39,12 +64,6 @@ internal static partial class SilentBuiltinConditions
     }
 
     public static bool FormatPrintsMinutesForTheMonth(string format) => MinutesBesideADatePartRegex().IsMatch(format);
-
-    [GeneratedRegex(@"\[\^?0-9\]", RegexOptions.None, matchTimeoutMilliseconds: 100)]
-    private static partial Regex DigitRangeRegex();
-
-    [GeneratedRegex(@"\[\^?(?:a-z|A-Z)\]", RegexOptions.None, matchTimeoutMilliseconds: 100)]
-    private static partial Regex LetterRangeRegex();
 
     [GeneratedRegex(@"y[-/. ]?mm(?!m)|(?<![:Hhm]|[Hh][-. ])mm[-/. ]?(?:d|y)", RegexOptions.None, matchTimeoutMilliseconds: 100)]
     private static partial Regex MinutesBesideADatePartRegex();

@@ -13,13 +13,14 @@ public static class TvfCallArgumentMismatchScanner
 
     public static IReadOnlyList<TvfCallArgumentMismatchFinding> Scan(SqlParseResult parseResult, DatabaseCatalog catalog)
     {
-        var rule = CreateRule(parseResult.SourcePath, catalog);
+        var rule = CreateRule(parseResult.SourcePath, catalog, parseResult.Fragment);
         var walker = new ModuleWalker(parseResult.SourcePath, catalog, EmptyResolvedViews, rules: [rule]);
         parseResult.Fragment.Accept(walker);
         return Harvest(rule);
     }
 
-    internal static Rule CreateRule(string sourcePath, DatabaseCatalog catalog) => new(sourcePath, catalog);
+    internal static Rule CreateRule(string sourcePath, DatabaseCatalog catalog, TSqlFragment fragment) =>
+        new(sourcePath, catalog, [.. SetOptionByStatementResolver.Resolve(fragment, SetOptions.NumericRoundAbort, setting: true).Where(e => e.Value).Select(e => (e.Key.FirstTokenIndex, e.Key.LastTokenIndex))]);
 
     internal static IReadOnlyList<TvfCallArgumentMismatchFinding> Harvest(Rule rule) =>
         [
@@ -29,7 +30,7 @@ public static class TvfCallArgumentMismatchScanner
                 .ThenBy(f => f.Column),
         ];
 
-    internal sealed class Rule(string sourcePath, DatabaseCatalog catalog) : VariableTrackingModuleRule(catalog), IModuleRule
+    internal sealed class Rule(string sourcePath, DatabaseCatalog catalog, List<(int First, int Last)> numericRoundAbortSpans) : VariableTrackingModuleRule(catalog), IModuleRule
     {
         public List<TvfCallArgumentMismatchFinding> Findings { get; } = [];
 
@@ -69,7 +70,30 @@ public static class TvfCallArgumentMismatchScanner
                 return;
             }
 
-            var count = Math.Min(function.Parameters.Count, formalParameters.Count);
+            InspectArguments(qualifiedName, function, function.Parameters, formalParameters, [], walker, false);
+        }
+
+        public void OnEnterFunctionCall(FunctionCall node, ModuleWalker walker)
+        {
+            if (node.CallTarget is not MultiPartIdentifierCallTarget)
+            {
+                return;
+            }
+
+            var qualifiedName = Catalog.ResolveSynonymName(SchemaObjectNameHelper.QualifyFunctionCall(node));
+            if (Catalog.TryGetScalarFunctionReturnType(qualifiedName, out _) && Catalog.TryGetProcedureParameters(qualifiedName, out var formalParameters))
+            {
+                InspectArguments(qualifiedName, node, node.Parameters, formalParameters, walker.CurrentScopeChain(), walker, true);
+            }
+        }
+
+        private bool InNumericRoundAbortStatement(TSqlFragment site) =>
+            numericRoundAbortSpans.Exists(span => span.First <= site.FirstTokenIndex && site.LastTokenIndex <= span.Last);
+
+        private void InspectArguments(
+            string qualifiedName, TSqlFragment site, IList<ScalarExpression> arguments, IReadOnlyList<ProcedureParameterInfo> formalParameters, ScopeChain scopeChain, ModuleWalker walker, bool isScalarFunction)
+        {
+            var count = Math.Min(arguments.Count, formalParameters.Count);
             for (var i = 0; i < count; i++)
             {
                 var formal = formalParameters[i];
@@ -78,12 +102,14 @@ public static class TvfCallArgumentMismatchScanner
                     continue;
                 }
 
-                var argumentExpression = function.Parameters[i];
+                var argumentExpression = arguments[i];
                 var argumentType = ScalarExpressionResolver.ResolveScalarType(
-                    argumentExpression, [], sourcePath,
+                    argumentExpression, scopeChain, sourcePath,
                     new ScalarExpressionResolver.ScalarTypeContext(null, Catalog.TypeAliases, Catalog, VariableTypes));
 
-                if (WriteLossClassifier.Classify(formalType, argumentType, argumentExpression, isVariableTarget: true, defaultCollation: Catalog.DefaultCollation, compatibilityLevel: Catalog.CompatibilityLevel) is not { } kindResult)
+                if (WriteLossClassifier.Classify(formalType, argumentType, argumentExpression, isVariableTarget: true, defaultCollation: Catalog.DefaultCollation, compatibilityLevel: Catalog.CompatibilityLevel) is not { } kindResult
+                    || argumentType is null
+                    || (InNumericRoundAbortStatement(site) && WriteLossClassifier.RaisesUnderNumericRoundAbort(kindResult, formalType, argumentType)))
                 {
                     continue;
                 }
@@ -93,8 +119,8 @@ public static class TvfCallArgumentMismatchScanner
                     : FragmentTextRenderer.Render(argumentExpression);
 
                 Findings.Add(new TvfCallArgumentMismatchFinding(
-                    walker.CurrentProcScope, qualifiedName, formal.Name, display, argumentType!.ToString(), formalType.ToString(),
-                    kindResult, sourcePath, argumentExpression.StartLine, argumentExpression.StartColumn));
+                    walker.CurrentProcScope, qualifiedName, formal.Name, display, argumentType.ToString(), formalType.ToString(),
+                    kindResult, sourcePath, argumentExpression.StartLine, argumentExpression.StartColumn, IsScalarFunction: isScalarFunction));
             }
         }
     }

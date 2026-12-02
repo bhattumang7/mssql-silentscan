@@ -57,11 +57,28 @@ internal static partial class RegexSeekRangeGaps
                 return null;
             }
 
-            return range.LeadingAlphanumerics(quantifier.Minimum >= 1 ? range.Atoms.Count : range.Atoms.Count - 1);
+            return quantifier.Minimum >= 1
+                ? WithRepeats(range, quantifier.Minimum)
+                : range.LeadingAlphanumerics(range.Atoms.Count - 1);
         }
 
-        return plainClass is { Body.Length: >= 2 } ? range.LeadingAlphanumerics(range.Atoms.Count) : null;
+        return plainClass is { } found && GivesARange(pattern, range, found) ? range.LeadingAlphanumerics(range.Atoms.Count) : null;
     }
+
+    private static string WithRepeats(RegexSeekRange range, int minimum)
+    {
+        var leading = range.LeadingAlphanumerics(range.Atoms.Count);
+        return range.Atoms.Count > 0 && leading.Length == range.Atoms.Count && minimum is > 1 and <= LongestRepeatWorthSpelling
+            ? leading + new string(leading[^1], minimum - 1)
+            : leading;
+    }
+
+    private const int LongestRepeatWorthSpelling = 100;
+
+    private static bool GivesARange(string pattern, RegexSeekRange range, PlainClass found) =>
+        found.Distinct.Length > 1
+        || (found.End < pattern.Length && ParseQuantifier(pattern, found.End) is { } quantifier
+            && (range.Atoms.Count > 0 || quantifier.Minimum >= 1));
 
     private static bool AlternativeLeavesRange(string alternative, string leading, RegexSeekRange range, PlainClass? plainClass, int maxValueLength, bool paddedToLength, RangeEnd rangeEnd)
     {
@@ -70,9 +87,24 @@ internal static partial class RegexSeekRangeGaps
             return false;
         }
 
-        var witness = match.Groups[1].Value + (match.Groups[2].Length == 0 ? "a" : string.Empty);
-        return witness.Length <= maxValueLength
-            && (DivergesFromPrefix(witness, leading, rangeEnd) || DivergesInsideClass(witness, leading, range, plainClass, rangeEnd));
+        return Witnesses(alternative, match.Groups[1].Value, match.Groups[2].Length > 0)
+            .Any(witness => witness.Length <= maxValueLength
+                && (DivergesFromPrefix(witness, leading, rangeEnd) || DivergesInsideClass(witness, leading, range, plainClass, rangeEnd)));
+    }
+
+    private static IEnumerable<string> Witnesses(string alternative, string literal, bool endAnchored)
+    {
+        yield return literal;
+        if (!endAnchored)
+        {
+            yield return literal + "a";
+        }
+
+        if (!alternative.StartsWith('^'))
+        {
+            yield return "z" + literal;
+            yield return "0" + literal;
+        }
     }
 
     private static bool DivergesFromPrefix(string witness, string prefix, RangeEnd rangeEnd)
@@ -92,7 +124,7 @@ internal static partial class RegexSeekRangeGaps
     private static bool DivergesInsideClass(string witness, string leading, RegexSeekRange range, PlainClass? plainClass, RangeEnd rangeEnd)
     {
         if (range.Stop != RegexSeekStop.Class || plainClass is not { } found || !range.RunIsAlphanumeric
-            || found.Distinct.Length < 2 || witness.Length <= leading.Length
+            || witness.Length <= leading.Length
             || !witness.StartsWith(leading, StringComparison.OrdinalIgnoreCase))
         {
             return false;
@@ -112,7 +144,8 @@ internal static partial class RegexSeekRangeGaps
             return false;
         }
 
-        if (LiteralTail().Match(pattern[quantifier.End..]) is not { Success: true } match || (paddedToLength && match.Groups[2].Length > 0))
+        if (FirstBranchFrom(pattern, quantifier.End) is not { } branch
+            || LiteralTail().Match(branch) is not { Success: true } match || (paddedToLength && match.Groups[2].Length > 0))
         {
             return false;
         }
@@ -136,23 +169,34 @@ internal static partial class RegexSeekRangeGaps
 
     private static bool CountedSingleClassCorruptsRange(string pattern, RegexSeekRange range, PlainClass found, int maxValueLength)
     {
-        if (found.Body.Length != 1 || range.Atoms.Count == 0 || found.End >= pattern.Length || pattern[found.End] != '{'
-            || ParseQuantifier(pattern, found.End) is not { Minimum: >= 2 } quantifier)
+        if (found.Body.Length != 1 || found.End >= pattern.Length || pattern[found.End] != '{'
+            || ParseQuantifier(pattern, found.End) is not { Minimum: >= 2 } quantifier
+            || !DiffersFromTheRunBefore(range, found.Body[0]))
         {
             return false;
         }
 
-        var last = range.Atoms[^1];
-        if (!last.Alphanumeric
-            || char.ToLowerInvariant(last.Character) == char.ToLowerInvariant(found.Body[0])
-            || !SameKind(found.Body + last.Character))
-        {
-            return false;
-        }
-
-        return AlphanumericTail().Match(pattern[quantifier.End..]) is { Success: true } tail
-            && range.Run.Length + quantifier.Minimum + tail.Value.Length + 1 <= maxValueLength;
+        return FirstBranchFrom(pattern, quantifier.End) is { } branch
+            && AlphanumericTail().IsMatch(branch)
+            && range.Run.Length + quantifier.Minimum + branch.Length + 1 <= maxValueLength;
     }
+
+    private static string? FirstBranchFrom(string pattern, int start)
+    {
+        var bar = pattern.IndexOf('|', start);
+        if (bar < 0)
+        {
+            return pattern[start..];
+        }
+
+        return TopLevelAlternatives(pattern, bar) is null ? null : pattern[start..bar];
+    }
+
+    private static bool DiffersFromTheRunBefore(RegexSeekRange range, char member) =>
+        range.Atoms.Count == 0
+        || (range.Atoms[^1] is { Alphanumeric: true } last
+            && char.ToLowerInvariant(last.Character) != char.ToLowerInvariant(member)
+            && SameKind($"{member}{last.Character}"));
 
     private static bool OutsideClassRange(PlainClass found, char character) =>
         char.ToLowerInvariant(character) < char.ToLowerInvariant(found.Lowest)

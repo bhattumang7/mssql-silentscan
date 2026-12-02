@@ -1,5 +1,6 @@
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 using SilentScan.Core.Catalog;
+using SilentScan.Core.Common;
 using SilentScan.Core.Lineage;
 using SilentScan.Core.Parsing;
 using SilentScan.Core.TypeInference;
@@ -62,8 +63,13 @@ public static class NonUniqueUpdateSourceScanner
             }
         }
 
+        private IList<CommonTableExpression> _ctes = [];
+
+        private sealed record DerivedSource(string Alias, string BaseQualifiedName, CatalogTable Table, Dictionary<string, string> OutputToBase, List<string> InnerPinned);
+
         public void OnEnterUpdateStatementScope(UpdateStatement node, ScopeChain scopeChain, ModuleWalker walker)
         {
+            _ctes = node.WithCtesAndXmlNamespaces?.CommonTableExpressions ?? [];
             var spec = node.UpdateSpecification;
             if (spec.FromClause is not null)
             {
@@ -111,28 +117,43 @@ public static class NonUniqueUpdateSourceScanner
             List<(IReadOnlyDictionary<string, ScopeEntry> ByAlias, IReadOnlyList<ScopeEntry> Ordered)> scopeChain,
             ModuleWalker walker)
         {
-            var firstAlias = AliasOf(join.FirstTableReference);
-            var secondAlias = AliasOf(join.SecondTableReference);
+            var otherSide = OtherSide(join, targetAlias);
+            if (otherSide is not null && TryDerive(otherSide) is { } derived)
+            {
+                InspectDerived(join, derived, targetQualifiedName, spec, scopeChain, walker);
+                return;
+            }
 
-            string sourceAlias, sourceQualifiedName;
-            if (catalog.IdentifierComparer.Equals(firstAlias, targetAlias)
-                && secondAlias is not null && byAlias.TryGetValue(secondAlias, out var secondEntry)
-                && !secondEntry.IsViewLayer && secondEntry.Relation.QualifiedName is { } secondQualifiedName)
-            {
-                (sourceAlias, sourceQualifiedName) = (secondAlias, secondQualifiedName);
-            }
-            else if (catalog.IdentifierComparer.Equals(secondAlias, targetAlias)
-                && firstAlias is not null && byAlias.TryGetValue(firstAlias, out var firstEntry)
-                && !firstEntry.IsViewLayer && firstEntry.Relation.QualifiedName is { } firstQualifiedName)
-            {
-                (sourceAlias, sourceQualifiedName) = (firstAlias, firstQualifiedName);
-            }
-            else
+            if (otherSide is null
+                || AliasOf(otherSide) is not { } sourceAlias
+                || !byAlias.TryGetValue(sourceAlias, out var sourceEntry)
+                || sourceEntry.IsViewLayer
+                || sourceEntry.Relation.QualifiedName is not { } sourceQualifiedName)
             {
                 InspectSecondHop(join, targetAlias, targetQualifiedName, spec, byAlias, scopeChain, walker);
                 return;
             }
 
+            InspectBaseTableSource(join, (sourceAlias, sourceQualifiedName), targetAlias, targetQualifiedName, spec, scopeChain, walker);
+        }
+
+        private TableReference? OtherSide(QualifiedJoin join, string targetAlias)
+        {
+            if (catalog.IdentifierComparer.Equals(AliasOf(join.FirstTableReference), targetAlias))
+            {
+                return join.SecondTableReference;
+            }
+
+            return catalog.IdentifierComparer.Equals(AliasOf(join.SecondTableReference), targetAlias) ? join.FirstTableReference : null;
+        }
+
+        private void InspectBaseTableSource(
+            QualifiedJoin join, (string Alias, string QualifiedName) source, string targetAlias, string targetQualifiedName,
+            UpdateSpecification spec,
+            List<(IReadOnlyDictionary<string, ScopeEntry> ByAlias, IReadOnlyList<ScopeEntry> Ordered)> scopeChain,
+            ModuleWalker walker)
+        {
+            var (sourceAlias, sourceQualifiedName) = source;
             var sourceTable = catalog.Find(sourceQualifiedName);
             if (sourceTable is null)
             {
@@ -173,6 +194,100 @@ public static class NonUniqueUpdateSourceScanner
 
             Findings.Add(new NonUniqueUpdateSourceFinding(
                 targetQualifiedName, sourceQualifiedName, joinColumns, setColumnNames,
+                sourcePath, join.StartLine, join.StartColumn));
+        }
+
+        private DerivedSource? TryDerive(TableReference reference)
+        {
+            QuerySpecification? body;
+            string alias;
+            switch (reference)
+            {
+                case QueryDerivedTable { Alias: { } derivedAlias, Columns.Count: 0, QueryExpression: QuerySpecification derivedBody }:
+                    (alias, body) = (derivedAlias.Value, derivedBody);
+                    break;
+                case NamedTableReference { SchemaObject: { SchemaIdentifier: null, DatabaseIdentifier: null, ServerIdentifier: null } cteName } cteReference
+                    when _ctes.FirstOrDefault(c => catalog.IdentifierComparer.Equals(c.ExpressionName.Value, cteName.BaseIdentifier.Value))
+                        is { Columns.Count: 0, QueryExpression: QuerySpecification cteBody }:
+                    (alias, body) = (cteReference.Alias?.Value ?? cteName.BaseIdentifier.Value, cteBody);
+                    break;
+                default:
+                    return null;
+            }
+
+            if (body.UniqueRowFilter != UniqueRowFilter.NotSpecified || body.TopRowFilter is not null
+                || body.GroupByClause is not null || body.HavingClause is not null || body.OffsetClause is not null
+                || body.WindowClause is not null
+                || body.FromClause is not { TableReferences: [NamedTableReference inner] }
+                || inner.SchemaObject.ServerIdentifier is not null
+                || (inner.SchemaObject.SchemaIdentifier is null
+                    && _ctes.Any(c => catalog.IdentifierComparer.Equals(c.ExpressionName.Value, inner.SchemaObject.BaseIdentifier.Value))))
+            {
+                return null;
+            }
+
+            var baseQualifiedName = catalog.StripSelfReferencingDatabasePrefix(catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(inner.SchemaObject)));
+            if (catalog.Find(baseQualifiedName) is not { } table)
+            {
+                return null;
+            }
+
+            var innerAlias = inner.Alias?.Value ?? inner.SchemaObject.BaseIdentifier.Value;
+            var outputToBase = new Dictionary<string, string>(catalog.IdentifierComparer);
+            foreach (var element in body.SelectElements)
+            {
+                if (element is not SelectScalarExpression { Expression: ColumnReferenceExpression { ColumnType: ColumnType.Regular, MultiPartIdentifier.Identifiers: { Count: 1 or 2 } parts } } scalar
+                    || (parts.Count == 2 && !catalog.IdentifierComparer.Equals(parts[0].Value, innerAlias))
+                    || table.FindColumn(parts[^1].Value, catalog.IdentifierComparer) is null)
+                {
+                    return null;
+                }
+
+                outputToBase[scalar.ColumnName?.Value ?? parts[^1].Value] = parts[^1].Value;
+            }
+
+            var innerPinned = PredicateTreeWalker.FlattenAnd(body.WhereClause?.SearchCondition)
+                .OfType<BooleanComparisonExpression>()
+                .Where(c => c.ComparisonType == BooleanComparisonType.Equals)
+                .SelectMany(c => new[] { c.FirstExpression, c.SecondExpression })
+                .OfType<ColumnReferenceExpression>()
+                .Where(c => c.MultiPartIdentifier is { Identifiers: { Count: 1 or 2 } ids }
+                    && (ids.Count == 1 || catalog.IdentifierComparer.Equals(ids[0].Value, innerAlias)))
+                .Select(c => c.MultiPartIdentifier.Identifiers[^1].Value)
+                .Distinct(catalog.IdentifierComparer)
+                .ToList();
+            return new DerivedSource(alias, baseQualifiedName, table, outputToBase, innerPinned);
+        }
+
+        private void InspectDerived(
+            QualifiedJoin join, DerivedSource derived, string targetQualifiedName,
+            UpdateSpecification spec,
+            List<(IReadOnlyDictionary<string, ScopeEntry> ByAlias, IReadOnlyList<ScopeEntry> Ordered)> scopeChain,
+            ModuleWalker walker)
+        {
+            var joinOutputs = JoinKeyUniqueness.EqualityColumnsQualifiedBy(join.SearchCondition, derived.Alias, catalog.IdentifierComparer);
+            var pinnedOutputs = JoinKeyUniqueness.EqualityColumnsQualifiedBy(spec.WhereClause?.SearchCondition, derived.Alias, catalog.IdentifierComparer);
+            if (joinOutputs.Count == 0 || joinOutputs.Concat(pinnedOutputs).Any(output => !derived.OutputToBase.ContainsKey(output)))
+            {
+                return;
+            }
+
+            var joinColumns = joinOutputs.Select(output => derived.OutputToBase[output]).ToList();
+            var pinned = pinnedOutputs.Select(output => derived.OutputToBase[output]).Concat(derived.InnerPinned);
+            if (JoinKeyUniqueness.IsProvenUniqueOver(derived.Table, [.. joinColumns, .. pinned], catalog.IdentifierComparer)
+                || PredicateSurvivalAnalyzer.IsUnsatisfiable(join.SearchCondition, columnRef => walker.ResolveColumnFacts(columnRef, scopeChain)))
+            {
+                return;
+            }
+
+            var setColumnNames = SetColumnsReading(spec, derived.Alias, joinOutputs);
+            if (setColumnNames.Count == 0)
+            {
+                return;
+            }
+
+            Findings.Add(new NonUniqueUpdateSourceFinding(
+                targetQualifiedName, derived.BaseQualifiedName, joinColumns, setColumnNames,
                 sourcePath, join.StartLine, join.StartColumn));
         }
 

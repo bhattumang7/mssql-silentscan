@@ -13,7 +13,20 @@ public static class UntrustedConstraintScanner
             var table = catalog.Find(check.TableQualifiedName);
             findings.Add(new UntrustedConstraintFinding(
                 UntrustedConstraintFindingKind.CheckConstraint, check.ConstraintName, check.TableQualifiedName,
-                table?.SourcePath ?? check.TableQualifiedName, table?.SourceLine ?? 0));
+                table?.SourcePath ?? check.TableQualifiedName, table?.SourceLine ?? 0, NotForReplication: check.IsNotForReplication));
+        }
+
+        var untrustedKeys = catalog.ForeignKeys
+            .Where(key => key.IsNotTrusted && !key.IsDisabled)
+            .GroupBy(key => (key.ParentTableQualifiedName, key.ConstraintName))
+            .Select(group => group.First());
+        foreach (var key in untrustedKeys)
+        {
+            var table = catalog.Find(key.ParentTableQualifiedName);
+            findings.Add(new UntrustedConstraintFinding(
+                UntrustedConstraintFindingKind.ForeignKey, key.ConstraintName, key.ParentTableQualifiedName,
+                table?.SourcePath ?? key.ParentTableQualifiedName, table?.SourceLine ?? 0,
+                ReferencedTableQualifiedName: key.ReferencedTableQualifiedName));
         }
 
         return

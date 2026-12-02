@@ -30,6 +30,13 @@ internal static class FilteredIndexParameterMismatch
             whatever other access path is available (a different, non-filtered index, or a scan)
             for every call.
 
+            This finding is also suppressed when the same WHERE clause restates the filter with a literal
+            on that column - the engine matches the filtered index by checking that the query's own
+            conjuncts imply the filter, so Status = @status AND Status = 'Open' (or IN ('Open'),
+            BETWEEN 'Open' AND 'Open', or Status >= 'Open' AND Status <= 'Open') uses the index, and
+            a literal that is the same number, or the same text apart from trailing blanks and, under a
+            case-insensitive collation, case, counts as the same value.
+
             This finding is suppressed when the statement carries OPTION (RECOMPILE): oracle-confirmed on SQL Server 2025, a
             statement that compiles against the real runtime value of the variable or parameter
             matches the filtered index and uses it, while the same statement without RECOMPILE

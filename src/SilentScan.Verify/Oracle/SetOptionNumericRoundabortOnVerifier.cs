@@ -12,5 +12,7 @@ public sealed partial class SetOptionNumericRoundabortOnVerifier : RuleVerifier<
     private static partial Regex Setting();
 
     protected override Perturbation Describe(SetOptionFinding finding) =>
-        SetOptionRestoreProbe.Describe(finding.ModuleQualifiedName, Setting(), "SET NUMERIC_ROUNDABORT OFF");
+        SetOptionRestoreProbe.Describe(
+            new TouchedIndexClaim(finding.ModuleQualifiedName, finding.TouchedIndexName, finding.TouchedObjectQualifiedName),
+            Setting(), "SET NUMERIC_ROUNDABORT OFF");
 }

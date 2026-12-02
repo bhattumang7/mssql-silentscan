@@ -35,6 +35,10 @@ internal static class UntrustedCheckConstraint
             again. If a row genuinely violates it, the ALTER fails and names the constraint, which
             is real signal that the data needs to be fixed or the constraint's predicate needs to be
             reconsidered - not silently left in an unverified state indefinitely.
+
+            A CHECK declared NOT FOR REPLICATION is never trusted, and WITH CHECK CHECK CONSTRAINT
+            leaves it untrusted. For that constraint the only cure is to drop and recreate it without
+            NOT FOR REPLICATION.
             """,
         Examples:
         [

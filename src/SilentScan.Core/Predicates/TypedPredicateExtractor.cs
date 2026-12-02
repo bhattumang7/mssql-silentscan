@@ -18,10 +18,14 @@ public static class TypedPredicateExtractor
     {
         var resolvedViews = lineage.AllRelations;
         var ledger = new SkipLedger();
+        var numericRoundAbortOn = SetOptionByStatementResolver.Resolve(parseResult.Fragment, SetOptions.NumericRoundAbort, setting: true);
         var settings = new StatementSettings(
-            SetOptionByStatementResolver.Resolve(parseResult.Fragment, SetOptions.NumericRoundAbort, setting: true),
+            numericRoundAbortOn,
             SetOptionByStatementResolver.ResolveCertain(parseResult.Fragment, SetOptions.AnsiWarnings, setting: false),
-            callGraph);
+            callGraph,
+            ScalarStatementSetting.Resolve(parseResult.Fragment, numericRoundAbortOn),
+            ScalarStatementSetting.Resolve(
+                parseResult.Fragment, SetOptionByStatementResolver.ResolveCertain(parseResult.Fragment, SetOptions.NumericRoundAbort, setting: true)));
         var rule = new Rule(parseResult.SourcePath, catalog, resolvedViews, externalVariables, ledger, callerScopeByCalleeScope, settings);
         var walker = new ModuleWalker(
             parseResult.SourcePath, catalog, resolvedViews, rules: [rule],
@@ -42,7 +46,9 @@ public static class TypedPredicateExtractor
     private sealed record StatementSettings(
         IReadOnlyDictionary<TSqlStatement, bool> NumericRoundAbortOn,
         IReadOnlyDictionary<TSqlStatement, bool> AnsiWarningsOff,
-        ProcCallGraph? CallGraph);
+        ProcCallGraph? CallGraph,
+        IReadOnlyDictionary<TSqlFragment, bool> NumericRoundAbortOnAtExpression,
+        IReadOnlyDictionary<TSqlFragment, bool> NumericRoundAbortCertainlyOnAtExpression);
 
     private sealed class Rule(
         string sourcePath,
@@ -194,6 +200,9 @@ public static class TypedPredicateExtractor
             _currentWriteStatement is { } statement
             && settings.NumericRoundAbortOn.TryGetValue(statement, out var isOn)
             && isOn;
+
+        private bool IsNumericRoundAbortOnAt(TSqlFragment fragment) =>
+            settings.NumericRoundAbortOnAtExpression.TryGetValue(fragment, out var isOn) ? isOn : IsNumericRoundAbortOnForCurrentStatement;
 
         private bool IsAnsiWarningsOffForCurrentStatement =>
             _currentWriteStatement is { } statement
@@ -477,6 +486,53 @@ public static class TypedPredicateExtractor
 
         public void OnLeaveInsertStatementScope(InsertStatement node, ModuleWalker walker) => EndStatementOptimizerHints();
 
+        public void OnEnterOutputIntoClause(OutputIntoClause node, ModuleWalker walker)
+        {
+            var statementTarget = _currentWriteStatement switch
+            {
+                InsertStatement insert => insert.InsertSpecification.Target,
+                UpdateStatement update => update.UpdateSpecification.Target,
+                DeleteStatement delete => delete.DeleteSpecification.Target,
+                MergeStatement merge => merge.MergeSpecification.Target,
+                _ => null,
+            };
+
+            if (statementTarget is null
+                || ResolveWriteTargetTable(statementTarget, walker) is not { } sourceTable
+                || ResolveWriteTargetTable(node.IntoTable, walker) is not { } intoTable
+                || node.SelectColumns.Any(element => element is not SelectScalarExpression))
+            {
+                return;
+            }
+
+            var targetColumns = ResolveInsertTargetColumns(node.IntoTableColumns, intoTable);
+            var count = Math.Min(node.SelectColumns.Count, targetColumns.Count);
+            for (var i = 0; i < count; i++)
+            {
+                if (targetColumns[i]?.Type is not { } targetType
+                    || ((SelectScalarExpression)node.SelectColumns[i]).Expression is not ColumnReferenceExpression { MultiPartIdentifier.Identifiers: [{ Value: var pseudoTable }, { Value: var columnName }] }
+                    || !(string.Equals(pseudoTable, "inserted", StringComparison.OrdinalIgnoreCase) || string.Equals(pseudoTable, "deleted", StringComparison.OrdinalIgnoreCase))
+                    || sourceTable.FindColumn(columnName, catalog.IdentifierComparer)?.Type is not { } sourceType)
+                {
+                    continue;
+                }
+
+                EmitAssignment(new AssignmentSite(WriteLossTarget.Column, intoTable.QualifiedName, targetColumns[i]!.Name, targetType, sourceType, node));
+            }
+        }
+
+        public void OnEnterInsertMergeAction(InsertMergeAction node, ModuleWalker walker)
+        {
+            if (_currentWriteStatement is not MergeStatement { MergeSpecification: { } merge }
+                || ResolveWriteTargetTable(merge.Target, walker) is not { } table
+                || node.Source is null)
+            {
+                return;
+            }
+
+            AnalyzeValuesInsertSource(node.Source, ResolveInsertTargetColumns(node.Columns, table), table.QualifiedName, walker);
+        }
+
         public void OnEnterDeleteStatementScope(DeleteStatement node, ScopeChain scopeChain, ModuleWalker walker) =>
             _statementRecompileStack.Push(BeginStatementOptimizerHints(node.OptimizerHints));
 
@@ -566,11 +622,60 @@ public static class TypedPredicateExtractor
 
         public void OnEnterCastCall(CastCall node, ModuleWalker walker) => CheckConversionWithoutLength(node, "CAST", node.DataType, node.Parameter, walker);
 
-        public void OnEnterTryCastCall(TryCastCall node, ModuleWalker walker) => CheckConversionWithoutLength(node, "TRY_CAST", node.DataType, node.Parameter, walker);
+        public void OnEnterTryCastCall(TryCastCall node, ModuleWalker walker)
+        {
+            CheckConversionWithoutLength(node, "TRY_CAST", node.DataType, node.Parameter, walker);
+            CheckTryConversionUnderNumericRoundAbort(node, node.DataType, node.Parameter, walker);
+        }
 
         public void OnEnterConvertCall(ConvertCall node, ModuleWalker walker) => CheckConversionWithoutLength(node, "CONVERT", node.DataType, node.Parameter, walker);
 
-        public void OnEnterTryConvertCall(TryConvertCall node, ModuleWalker walker) => CheckConversionWithoutLength(node, "TRY_CONVERT", node.DataType, node.Parameter, walker);
+        public void OnEnterTryConvertCall(TryConvertCall node, ModuleWalker walker)
+        {
+            CheckConversionWithoutLength(node, "TRY_CONVERT", node.DataType, node.Parameter, walker);
+            CheckTryConversionUnderNumericRoundAbort(node, node.DataType, node.Parameter, walker);
+        }
+
+        private void CheckTryConversionUnderNumericRoundAbort(
+            ScalarExpression node, DataTypeReference dataType, ScalarExpression source, ModuleWalker walker)
+        {
+            if (!settings.NumericRoundAbortCertainlyOnAtExpression.GetValueOrDefault(node)
+                || DecimalScaleOf(dataType) is not { } targetScale
+                || ReferencedName(source) is not { } name
+                || OperandType(ResolveOperand(source, walker.CurrentScopeChain(), walker)) is not { } sourceType
+                || ExactScaleOf(sourceType) is not { } sourceScale
+                || sourceScale <= targetScale)
+            {
+                return;
+            }
+
+            AddFunctionArgumentFinding(
+                name, WriteLossKind.TryConversionNullUnderNumericRoundAbort, new SqlType(SqlTypeCategory.Decimal, Scale: targetScale), sourceType, node);
+        }
+
+        private static int? DecimalScaleOf(DataTypeReference dataType)
+        {
+            if (dataType is not SqlDataTypeReference { SqlDataTypeOption: SqlDataTypeOption.Decimal or SqlDataTypeOption.Numeric } target)
+            {
+                return null;
+            }
+
+            if (target.Parameters.Count < 2)
+            {
+                return 0;
+            }
+
+            return int.TryParse(target.Parameters[1].Value, System.Globalization.CultureInfo.InvariantCulture, out var scale) ? scale : null;
+        }
+
+        private static int? ExactScaleOf(SqlType type) => type.Category switch
+        {
+            SqlTypeCategory.Decimal => type.Scale,
+            SqlTypeCategory.Money or SqlTypeCategory.SmallMoney => MoneyScale,
+            _ => null,
+        };
+
+        private const int MoneyScale = 4;
 
         public void OnEnterFunctionCall(FunctionCall node, ModuleWalker walker)
         {
@@ -705,7 +810,7 @@ public static class TypedPredicateExtractor
 
         public void OnEnterBinaryExpression(BinaryExpression node, ModuleWalker walker)
         {
-            if (node.BinaryExpressionType is BinaryExpressionType.Multiply or BinaryExpressionType.Divide)
+            if (node.BinaryExpressionType is BinaryExpressionType.Multiply or BinaryExpressionType.Divide or BinaryExpressionType.Add or BinaryExpressionType.Subtract)
             {
                 CheckDecimalScale(node, walker);
             }
@@ -826,7 +931,7 @@ public static class TypedPredicateExtractor
             var wider = (first.Scale ?? 0) >= (second.Scale ?? 0)
                 ? (Expression: node.FirstExpression, Type: first)
                 : (Expression: node.SecondExpression, Type: second);
-            if (ReferencedName(wider.Expression) is { } name)
+            if (ReferencedName(wider.Expression) is { } name && !IsNumericRoundAbortOnAt(node))
             {
                 AddFunctionArgumentFinding(name, WriteLossKind.DecimalScaleCut, result, wider.Type, node);
             }
@@ -873,7 +978,8 @@ public static class TypedPredicateExtractor
             }
         }
 
-        private void CheckPatternRange(ScalarExpression matched, ScalarExpression patternExpression, TSqlFragment node, ModuleWalker walker)
+        private void CheckPatternRange(
+            ScalarExpression matched, ScalarExpression patternExpression, TSqlFragment node, ModuleWalker walker, Rules.LikeComparison escape = default)
         {
             if (patternExpression is not StringLiteral pattern || ReferencedName(matched) is not { } name)
             {
@@ -887,7 +993,8 @@ public static class TypedPredicateExtractor
                 .FirstOrDefault(value => value is not null);
             if (OperandType(operand) is { } type
                 && (explicitCollation is null ? type.Collation ?? catalog.DefaultCollation : new Collation(explicitCollation)) is { } collation
-                && Rules.SilentBuiltinConditions.LikeRangeMatchesOtherCharacters(pattern.Value, type, collation))
+                && Rules.SilentBuiltinConditions.LikeRangeMatchesOtherCharacters(
+                    pattern.Value, type, collation, escape with { NationalOperand = escape.NationalOperand || pattern.IsNational }))
             {
                 var column = operand as PredicateOperand.Column;
                 WriteLossFindings.Add(new WriteLossFinding(
@@ -895,6 +1002,26 @@ public static class TypedPredicateExtractor
                     sourcePath, node.StartLine, node.StartColumn, Site: WriteLossTarget.FunctionArgument));
             }
         }
+
+        private void CheckLikePatternRange(LikePredicate node, ModuleWalker walker)
+        {
+            if (node.EscapeExpression is null)
+            {
+                CheckPatternRange(node.FirstExpression, node.SecondExpression, node, walker);
+            }
+            else if (KnownEscape(node.EscapeExpression) is { } escape)
+            {
+                CheckPatternRange(node.FirstExpression, node.SecondExpression, node, walker, escape);
+            }
+        }
+
+        private Rules.LikeComparison? KnownEscape(ScalarExpression expression) => expression switch
+        {
+            StringLiteral { Value: [var character] } literal => new Rules.LikeComparison(character, literal.IsNational),
+            VariableReference variable when _variableSources.ConstantLiteral(variable.Name) is { Value: [var character] } literal =>
+                new Rules.LikeComparison(character, literal.IsNational || _variables.GetValueOrDefault(variable.Name) is { IsUnicodeString: true }),
+            _ => null,
+        };
 
         private void AddFunctionArgumentFinding(string name, WriteLossKind kind, SqlType target, SqlType source, TSqlFragment node) =>
             WriteLossFindings.Add(new WriteLossFinding(
@@ -1111,7 +1238,7 @@ public static class TypedPredicateExtractor
                 return;
             }
 
-            var targetColumns = ResolveInsertTargetColumns(spec, table);
+            var targetColumns = ResolveInsertTargetColumns(spec.Columns, table);
 
             switch (spec.InsertSource)
             {
@@ -1171,15 +1298,15 @@ public static class TypedPredicateExtractor
             return table;
         }
 
-        private List<CatalogColumn?> ResolveInsertTargetColumns(InsertSpecification spec, CatalogTable table)
+        private List<CatalogColumn?> ResolveInsertTargetColumns(IList<ColumnReferenceExpression> columns, CatalogTable table)
         {
-            if (spec.Columns.Count == 0)
+            if (columns.Count == 0)
             {
                 return [.. table.Columns.Where(column => column is { IsIdentity: false, IsComputed: false })];
             }
 
-            var resolved = new List<CatalogColumn?>(spec.Columns.Count);
-            foreach (var columnRef in spec.Columns)
+            var resolved = new List<CatalogColumn?>(columns.Count);
+            foreach (var columnRef in columns)
             {
                 var name = columnRef.MultiPartIdentifier.Identifiers[^1].Value;
                 var column = table.FindColumn(name, catalog.IdentifierComparer);
@@ -1385,7 +1512,7 @@ public static class TypedPredicateExtractor
             }
 
             if (Rules.WriteLossClassifier.RaisesUnderNumericRoundAbort(kind.Value, site.TargetType, site.SourceType!)
-                && IsNumericRoundAbortOnForCurrentStatement)
+                && IsNumericRoundAbortOnAt(site.Source))
             {
                 return false;
             }
@@ -1435,7 +1562,7 @@ public static class TypedPredicateExtractor
 
         public void OnLikePredicate(LikePredicate node, ModuleWalker walker)
         {
-            CheckPatternRange(node.FirstExpression, node.SecondExpression, node, walker);
+            CheckLikePatternRange(node, walker);
 
             if (walker.IsDeadPredicate(node))
             {
@@ -1795,7 +1922,7 @@ public static class TypedPredicateExtractor
                 && index.KeyColumns.Count == 1
                 && catalog.IdentifierComparer.Equals(index.KeyColumns[0], column.ColumnName));
 
-        private bool IsPinnedToFilterLiteral(TSqlFragment parameterPredicate, string literalText)
+        private bool IsPinnedToFilterLiteral(TSqlFragment parameterPredicate, string literalText, SqlType? columnType)
         {
             var columnPath = parameterPredicate switch
             {
@@ -1804,14 +1931,70 @@ public static class TypedPredicateExtractor
                 _ => null,
             };
 
-            return columnPath is not null
-                && _whereEqualityScopes.TryPeek(out var scope)
-                && scope.TopLevelConjuncts.OfType<BooleanComparisonExpression>().Any(conjunct =>
-                    conjunct.ComparisonType == BooleanComparisonType.Equals
-                    && string.Equals(ColumnPath(conjunct.FirstExpression, conjunct.SecondExpression), columnPath, StringComparison.OrdinalIgnoreCase)
-                    && (conjunct.FirstExpression as Literal ?? conjunct.SecondExpression as Literal) is { } literal
-                    && Rules.LiteralTextRenderer.Render(literal) == literalText);
+            if (columnPath is null || !_whereEqualityScopes.TryPeek(out var scope))
+            {
+                return false;
+            }
+
+            var restated = FilterRestatements.None;
+            foreach (var conjunct in scope.TopLevelConjuncts)
+            {
+                var effect = RestatementBy(conjunct, columnPath, literalText, columnType);
+                if (effect.HasFlag(FilterRestatements.Complete))
+                {
+                    return true;
+                }
+
+                restated |= effect;
+            }
+
+            return restated.HasFlag(FilterRestatements.Lower | FilterRestatements.Upper);
         }
+
+        [Flags]
+        private enum FilterRestatements
+        {
+            None = 0,
+            Lower = 1,
+            Upper = 2,
+            Complete = 4,
+        }
+
+        private static bool IsOnColumn(ScalarExpression expression, string columnPath) =>
+            string.Equals(ColumnPath(expression, expression), columnPath, StringComparison.OrdinalIgnoreCase);
+
+        private static bool RestatesFilterLiteral(ScalarExpression expression, string literalText, SqlType? columnType) =>
+            UnwrapParentheses(expression) is Literal literal && FilteredIndexLiteralEquivalence.Matches(literalText, literal, columnType);
+
+        private static FilterRestatements RestatementBy(BooleanExpression conjunct, string columnPath, string literalText, SqlType? columnType)
+        {
+            bool OnColumn(ScalarExpression expression) => IsOnColumn(expression, columnPath);
+            bool Restates(ScalarExpression expression) => RestatesFilterLiteral(expression, literalText, columnType);
+
+            switch (conjunct)
+            {
+                case BooleanComparisonExpression { ComparisonType: BooleanComparisonType.Equals } equality:
+                    return OnColumn(equality.FirstExpression) && Restates(equality.SecondExpression)
+                        || OnColumn(equality.SecondExpression) && Restates(equality.FirstExpression)
+                        ? FilterRestatements.Complete
+                        : FilterRestatements.None;
+                case BooleanComparisonExpression { ComparisonType: BooleanComparisonType.GreaterThanOrEqualTo } atLeast:
+                    return Bound(OnColumn(atLeast.FirstExpression) && Restates(atLeast.SecondExpression), OnColumn(atLeast.SecondExpression) && Restates(atLeast.FirstExpression));
+                case BooleanComparisonExpression { ComparisonType: BooleanComparisonType.LessThanOrEqualTo } atMost:
+                    return Bound(OnColumn(atMost.SecondExpression) && Restates(atMost.FirstExpression), OnColumn(atMost.FirstExpression) && Restates(atMost.SecondExpression));
+                case InPredicate { NotDefined: false, Subquery: null, Values: [var only] } list
+                    when OnColumn(list.Expression) && Restates(only):
+                    return FilterRestatements.Complete;
+                case BooleanTernaryExpression { TernaryExpressionType: BooleanTernaryExpressionType.Between } between
+                    when OnColumn(between.FirstExpression) && Restates(between.SecondExpression) && Restates(between.ThirdExpression):
+                    return FilterRestatements.Complete;
+                default:
+                    return FilterRestatements.None;
+            }
+        }
+
+        private static FilterRestatements Bound(bool lower, bool upper) =>
+            (lower ? FilterRestatements.Lower : FilterRestatements.None) | (upper ? FilterRestatements.Upper : FilterRestatements.None);
 
         private static string? ColumnPath(ScalarExpression first, ScalarExpression second) =>
             (first as ColumnReferenceExpression ?? second as ColumnReferenceExpression)?.MultiPartIdentifier is { } name
@@ -1827,7 +2010,7 @@ public static class TypedPredicateExtractor
                 return;
             }
 
-            foreach (var (indexName, literalText) in candidates.Where(c => !IsPinnedToFilterLiteral(node, c.LiteralText)))
+            foreach (var (indexName, literalText) in candidates.Where(c => !IsPinnedToFilterLiteral(node, c.LiteralText, column.Type)))
             {
                 FilteredIndexParameterMismatchFindings.Add(new FilteredIndexParameterMismatchFinding(
                     column.TableQualifiedName, column.ColumnName, indexName, literalText,
@@ -2042,6 +2225,12 @@ public static class TypedPredicateExtractor
             if (fixedType is not null)
             {
                 return new PredicateOperand.Value(fixedType);
+            }
+
+            if (string.Equals(name, "BASE64_ENCODE", StringComparison.OrdinalIgnoreCase))
+            {
+                return new PredicateOperand.Value(
+                    ExpressionTypeInferencer.Resolve(functionCall, e => OperandType(ResolveOperand(e, scopeChain, walker)), catalog.TypeAliases));
             }
 
             var qualifiedName = SchemaObjectNameHelper.QualifyFunctionCall(functionCall);

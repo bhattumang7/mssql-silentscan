@@ -24,8 +24,10 @@ internal static class OutputParameter
             `CATCH` that only an unplanned failure could reach does not create a path.
 
             Oracle-confirmed directly against a real engine: on the unassigned path, the caller's
-            own variable is left COMPLETELY UNCHANGED by the call - not reset to NULL, not zeroed,
-            simply whatever it already held before the call. That makes this a genuinely dangerous,
+            own variable keeps the value it already held before the call - not reset to NULL, not
+            zeroed (on SQL Server 2022 and 2025; a variable wider than the parameter is first cut
+            to the parameter's type, so a `VARCHAR(20)` holding `abcdefghijkl` becomes `abcde` for a
+            `VARCHAR(5)` parameter). That makes this a genuinely dangerous,
             easy-to-miss defect: a caller that reuses the same variable across several calls (a
             common pattern in a loop, or a batch of related calls sharing local variables) can
             silently carry forward stale data from a previous, unrelated call whenever the current
@@ -54,7 +56,7 @@ internal static class OutputParameter
                         SELECT @Total = SUM(Amount) FROM dbo.OrderLines WHERE OrderId = @OrderId;
                     END;
                     """,
-                NoncompliantExplanation: "The early RETURN path never assigns @Total at all - the caller's own variable is left completely unchanged, so if it was reused from a previous call, it silently carries that stale value forward as if it were this order's real total.",
+                NoncompliantExplanation: "The early RETURN path never assigns @Total at all - the caller's own variable keeps the value it held before the call, so if it was reused from a previous call, it silently carries that stale value forward as if it were this order's real total.",
                 CompliantSql: """
                     CREATE PROCEDURE dbo.usp_GetOrderTotal
                         @OrderId INT,

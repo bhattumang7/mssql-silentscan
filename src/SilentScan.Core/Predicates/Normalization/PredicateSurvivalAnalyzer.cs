@@ -1,5 +1,6 @@
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 using SilentScan.Core.Common;
+using SilentScan.Core.TypeInference;
 using static SilentScan.Core.Predicates.Normalization.NumericLiteralFolding;
 
 namespace SilentScan.Core.Predicates.Normalization;
@@ -8,7 +9,8 @@ public static class PredicateSurvivalAnalyzer
 {
     public readonly record struct ColumnFacts(
         bool? IsNotNull, bool? CollationGuaranteesDistinctLiterals, bool IsLegacyLargeObject = false, bool IsApproximateNumeric = false,
-        bool CollationGuaranteesDistinctAsciiLiterals = false, bool LikeAgreesWithAsciiEquality = false);
+        bool CollationGuaranteesDistinctAsciiLiterals = false, bool LikeAgreesWithAsciiEquality = false,
+        bool ComparesNumbersByConversion = false, bool ComparesNumbersApproximately = false, SqlType? ValueType = null);
 
     public static IReadOnlySet<TSqlFragment> FindDeadComparisons(
         BooleanExpression? searchCondition, Func<ColumnReferenceExpression, ColumnFacts> resolveColumnFacts)
@@ -25,9 +27,14 @@ public static class PredicateSurvivalAnalyzer
     public static bool IsUnsatisfiable(BooleanExpression? searchCondition, Func<ColumnReferenceExpression, ColumnFacts> resolveColumnFacts) =>
         searchCondition is not null && Classify(searchCondition, resolveColumnFacts).NeverTrue;
 
+    public static bool IsAlwaysTrue(BooleanExpression searchCondition, Func<ColumnReferenceExpression, ColumnFacts> resolveColumnFacts) =>
+        Classify(searchCondition, resolveColumnFacts).AlwaysTrue;
+
     public static bool IsTautology(IReadOnlyList<BooleanExpression> orMembers, Func<ColumnReferenceExpression, ColumnFacts> resolveColumnFacts) =>
         orMembers.Count > 0
-        && (orMembers.Any(member => Classify(member, resolveColumnFacts).AlwaysTrue) || DetectTautology(orMembers, resolveColumnFacts));
+        && (orMembers.Any(member => Classify(member, resolveColumnFacts).AlwaysTrue)
+            || DetectTautology(
+                [.. orMembers.SelectMany(member => Flatten(member, BooleanBinaryExpressionType.Or))], resolveColumnFacts));
 
     private readonly record struct ColumnKey(string Qualifier, string Name, string? Wrapper = null);
 
@@ -101,13 +108,14 @@ public static class PredicateSurvivalAnalyzer
         }
     }
 
-    private static void MarkSubsumedDisjuncts(IReadOnlyList<BooleanExpression> disjuncts, HashSet<TSqlFragment> dead)
+    private static void MarkSubsumedDisjuncts(
+        IReadOnlyList<BooleanExpression> disjuncts, Func<ColumnReferenceExpression, ColumnFacts> resolveColumnFacts, HashSet<TSqlFragment> dead)
     {
-        var byColumn = new Dictionary<ColumnKey, List<(BooleanExpression Node, NumericValueRangeSet Range)>>();
+        var byColumn = new Dictionary<ColumnKey, List<(BooleanExpression Node, LiteralConstraint Constraint)>>();
         foreach (var disjunct in disjuncts)
         {
             if (disjunct is not BooleanComparisonExpression cmp
-                || TryGetLiteralConstraint(cmp) is not { Numeric: { } value } constraint)
+                || TryGetLiteralConstraint(cmp) is not { Numeric: not null } constraint)
             {
                 continue;
             }
@@ -117,14 +125,20 @@ public static class PredicateSurvivalAnalyzer
                 byColumn[constraint.Column] = list = [];
             }
 
-            list.Add((disjunct, ToRangeSet(constraint.Op, value)));
+            list.Add((disjunct, constraint));
         }
 
         foreach (var group in byColumn.Values.Where(g => g.Count > 1))
         {
+            var trusted = ComparedOperand.TrustedNumbers(
+                group,
+                member => member.Constraint.Numeric!.Value,
+                member => member.Constraint.IsInteger,
+                ComparedOperand.ComparisonOf(group[0].Constraint.Operand, resolveColumnFacts));
             NumericValueRangeSet? coveredSoFar = null;
-            foreach (var (node, range) in group)
+            foreach (var (node, constraint) in trusted)
             {
+                var range = ToRangeSet(constraint.Op, constraint.Numeric!.Value);
                 if (coveredSoFar is not null && range.IsSubsetOf(coveredSoFar))
                 {
                     dead.Add(node);
@@ -152,6 +166,8 @@ public static class PredicateSurvivalAnalyzer
 
     private static bool SameScalar(ScalarExpression left, ScalarExpression right) => (left, right) switch
     {
+        (PrimaryExpression leftPrimary, PrimaryExpression rightPrimary)
+            when !string.Equals(leftPrimary.Collation?.Value, rightPrimary.Collation?.Value, StringComparison.OrdinalIgnoreCase) => false,
         (ColumnReferenceExpression { MultiPartIdentifier.Identifiers: { } leftIds }, ColumnReferenceExpression { MultiPartIdentifier.Identifiers: { } rightIds }) =>
             leftIds.Count == rightIds.Count && leftIds.Zip(rightIds).All(pair => string.Equals(pair.First.Value, pair.Second.Value, StringComparison.Ordinal)),
         (VariableReference leftVariable, VariableReference rightVariable) => string.Equals(leftVariable.Name, rightVariable.Name, StringComparison.Ordinal),
@@ -188,7 +204,7 @@ public static class PredicateSurvivalAnalyzer
 
             case BooleanBinaryExpression { BinaryExpressionType: BooleanBinaryExpressionType.Or }:
                 var disjuncts = Flatten(node, BooleanBinaryExpressionType.Or);
-                MarkSubsumedDisjuncts(disjuncts, dead);
+                MarkSubsumedDisjuncts(disjuncts, resolveColumnFacts, dead);
                 foreach (var d in disjuncts)
                 {
                     MarkDead(d, resolveColumnFacts, dead);
@@ -255,7 +271,13 @@ public static class PredicateSurvivalAnalyzer
     {
         if (TryGetNumericLiteral(between.SecondExpression) is { } lower
             && TryGetNumericLiteral(between.ThirdExpression) is { } upper
-            && lower > upper)
+            && lower > upper
+            && !ComparedOperand.CanDifferBetweenEvaluations(between.FirstExpression)
+            && ComparedOperand.TrustedNumbers(
+                [(Value: lower, Literal: between.SecondExpression), (Value: upper, Literal: between.ThirdExpression)],
+                bound => bound.Value,
+                bound => IsIntegerSpelling(bound.Literal),
+                ComparedOperand.ComparisonOf(between.FirstExpression, resolveColumnFacts)).Count == 2)
         {
 
             var alwaysFalse = between.FirstExpression is ColumnReferenceExpression colRef
@@ -336,14 +358,17 @@ public static class PredicateSurvivalAnalyzer
 
     private static ColumnKey? TryGetColumnKey(ScalarExpression expr)
     {
-        if (expr is ColumnReferenceExpression { MultiPartIdentifier.Identifiers: { Count: > 0 } ids })
+        if (expr is ColumnReferenceExpression { MultiPartIdentifier.Identifiers: { Count: > 0 } ids } column)
         {
             return new ColumnKey(
                 string.Join(".", ids.Take(ids.Count - 1).Select(i => i.Value.ToLowerInvariant())),
-                ids[^1].Value.ToLowerInvariant());
+                ids[^1].Value.ToLowerInvariant(),
+                column.Collation is { } collation ? "COLLATE " + collation.Value.ToLowerInvariant() : null);
         }
 
-        if (TryGetWrappedColumnOperand(expr) is not { } wrapped || TryGetColumnKey(wrapped) is not { } innerKey)
+        if (TryGetWrappedColumnOperand(expr) is not { } wrapped
+            || ComparedOperand.CanDifferBetweenEvaluations(expr)
+            || TryGetColumnKey(wrapped) is not { } innerKey)
         {
             return null;
         }
@@ -406,7 +431,12 @@ public static class PredicateSurvivalAnalyzer
     private static string? TryGetStringLiteral(ScalarExpression expr) =>
         expr is StringLiteral lit ? lit.Value : null;
 
-    private readonly record struct LiteralConstraint(ColumnKey Column, CmpOp Op, decimal? Numeric, string? Str);
+    private readonly record struct LiteralConstraint(
+        ColumnKey Column, CmpOp Op, decimal? Numeric, string? Str, ScalarExpression Operand, ScalarExpression Literal,
+        BooleanTernaryExpression? Between = null)
+    {
+        public bool IsInteger => IsIntegerSpelling(Literal);
+    }
 
     private static LiteralConstraint? TryGetLiteralConstraint(BooleanComparisonExpression cmp)
     {
@@ -419,13 +449,16 @@ public static class PredicateSurvivalAnalyzer
         var rightLiteral = TryGetLiteralValue(cmp.SecondExpression);
         if (TryGetColumnKey(cmp.FirstExpression) is { } column && HasLiteralValue(rightLiteral))
         {
-            return new LiteralConstraint(column, op.Value, rightLiteral.Numeric, rightLiteral.Str);
+            return new LiteralConstraint(
+                column, op.Value, rightLiteral.Numeric, rightLiteral.Str, cmp.FirstExpression, cmp.SecondExpression);
         }
 
         var leftLiteral = TryGetLiteralValue(cmp.FirstExpression);
         if (TryGetColumnKey(cmp.SecondExpression) is { } column2 && HasLiteralValue(leftLiteral))
         {
-            return new LiteralConstraint(column2, CmpOpHelper.Flip(op.Value), leftLiteral.Numeric, leftLiteral.Str);
+            return new LiteralConstraint(
+                column2, CmpOpHelper.Flip(op.Value), leftLiteral.Numeric, leftLiteral.Str, cmp.SecondExpression,
+                cmp.FirstExpression);
         }
 
         return null;
@@ -473,24 +506,42 @@ public static class PredicateSurvivalAnalyzer
             return (true, confirmedNotNull);
         }
 
-        var numeric = literalConstraints.Where(c => c.Numeric is not null && !IsColumnApproximate(leaves, resolveColumnFacts))
-            .Aggregate(NumericValueRangeSet.Universal, (ranges, constraint) => ranges.Intersect(ToRangeSet(constraint.Op, constraint.Numeric!.Value)));
-        if (numeric.IsEmpty)
+        if (NumbersCannotAllHold(leaves, literalConstraints, resolveColumnFacts))
         {
             return (true, confirmedNotNull);
         }
 
-        var (required, excluded) = PartitionStringConstraints(literalConstraints);
+        var (required, excluded) = PartitionStringConstraints(literalConstraints, FactsOf(leaves, resolveColumnFacts).ValueType);
+        var requiredValues = required.Select(literal => literal.Value).ToList();
         if (required.Overlaps(excluded)
             || RequiresAValueItsNotLikeRejects(leaves, resolveColumnFacts)
-            || (required.Select(value => value.TrimEnd(' ')).Distinct(StringComparer.Ordinal).Skip(1).Any()
+            || (requiredValues.Select(value => value.TrimEnd(' ')).Distinct(StringComparer.Ordinal).Skip(1).Any()
                 && (ColumnGuaranteesDistinctLiterals(leaves, resolveColumnFacts) == true
-                    || (ColumnGuaranteesDistinctAsciiLiterals(leaves, resolveColumnFacts) && required.All(IsPrintableAscii)))))
+                    || (ColumnGuaranteesDistinctAsciiLiterals(leaves, resolveColumnFacts) && requiredValues.TrueForAll(IsPrintableAscii)))))
         {
             return (true, confirmedNotNull);
         }
 
         return (false, false);
+    }
+
+    private static bool NumbersCannotAllHold(
+        IReadOnlyList<GroupedLeaf> leaves, IReadOnlyList<LiteralConstraint> constraints,
+        Func<ColumnReferenceExpression, ColumnFacts> resolveColumnFacts)
+    {
+        var type = FactsOf(leaves, resolveColumnFacts).ValueType;
+        if (type is not null && ComparedValueRanges.Covers(type))
+        {
+            return ComparedValueRanges.CannotAllHold(
+                [.. constraints
+                    .Where(constraint => constraint.Numeric is not null)
+                    .Select(constraint => new NumericConstraint(constraint.Op, constraint.Numeric!.Value, constraint.Literal))],
+                type);
+        }
+
+        return TrustedNumericConstraints(leaves, constraints, resolveColumnFacts)
+            .Aggregate(NumericValueRangeSet.Universal, (ranges, constraint) => ranges.Intersect(ToRangeSet(constraint.Op, constraint.Numeric!.Value)))
+            .IsEmpty;
     }
 
     private static bool DetectTautology(
@@ -523,8 +574,11 @@ public static class PredicateSurvivalAnalyzer
         }
 
         var literalConstraints = leaves.Select(c => c.Constraint).Where(c => c is not null).Select(c => c!.Value).ToList();
-        var numericUnion = literalConstraints.Where(c => c.Numeric is not null && !IsColumnApproximate(leaves, resolveColumnFacts))
-            .Select(c => ToRangeSet(c.Op, c.Numeric!.Value))
+        var numericUnion = TrustedNumericConstraints(leaves, literalConstraints, resolveColumnFacts)
+            .GroupBy(c => (TSqlFragment?)c.Between ?? c.Operand)
+            .Where(member => member.Key is not BooleanTernaryExpression || member.Count() == 2)
+            .Select(member => member.Aggregate(
+                NumericValueRangeSet.Universal, (range, c) => range.Intersect(ToRangeSet(c.Op, c.Numeric!.Value))))
             .Aggregate((NumericValueRangeSet?)null, Union);
         if (numericUnion?.HasFullCoverage == true)
         {
@@ -532,25 +586,33 @@ public static class PredicateSurvivalAnalyzer
         }
 
         var (required, excluded) = PartitionStringConstraints(
-            leaves.Where(c => c.Constraint is not null && !c.FromLike).Select(c => c.Constraint!.Value));
+            leaves.Where(c => c.Constraint is not null && !c.FromLike).Select(c => c.Constraint!.Value),
+            FactsOf(leaves, resolveColumnFacts).ValueType);
         return required.Overlaps(excluded);
     }
 
     private static NumericValueRangeSet? Union(NumericValueRangeSet? current, NumericValueRangeSet next) => current is null ? next : current.Union(next);
 
-    private static (HashSet<string> Required, HashSet<string> Excluded) PartitionStringConstraints(IEnumerable<LiteralConstraint> constraints)
+    private static (HashSet<(string Value, bool National)> Required, HashSet<(string Value, bool National)> Excluded) PartitionStringConstraints(
+        IEnumerable<LiteralConstraint> constraints, SqlType? valueType)
     {
-        var required = new HashSet<string>(StringComparer.Ordinal);
-        var excluded = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var constraint in constraints.Where(constraint => constraint.Str is not null))
+        var required = new HashSet<(string Value, bool National)>();
+        var excluded = new HashSet<(string Value, bool National)>();
+        foreach (var constraint in constraints)
         {
+            if (constraint.Literal is not StringLiteral literal || (!literal.IsNational && !literal.Value.All(char.IsAscii)))
+            {
+                continue;
+            }
+
+            var spelled = (literal.Value, literal.IsNational || valueType is { IsUnicodeString: true });
             if (constraint.Op == CmpOp.Eq)
             {
-                required.Add(constraint.Str!);
+                required.Add(spelled);
             }
             else if (constraint.Op == CmpOp.Ne)
             {
-                excluded.Add(constraint.Str!);
+                excluded.Add(spelled);
             }
         }
 
@@ -559,7 +621,30 @@ public static class PredicateSurvivalAnalyzer
 
     private readonly record struct GroupedLeaf(
         bool IsNull, bool IsNotNull, LiteralConstraint? Constraint, ColumnReferenceExpression ColumnRef, bool FromLike = false,
-        string? NarrowEquality = null, string? NarrowNotLikePattern = null);
+        string? NarrowEquality = null, string? NarrowNotLikePattern = null)
+    {
+        public ScalarExpression Operand => Constraint?.Operand ?? ColumnRef;
+    }
+
+    private static IReadOnlyList<LiteralConstraint> TrustedNumericConstraints(
+        IReadOnlyList<GroupedLeaf> leaves, IReadOnlyList<LiteralConstraint> constraints,
+        Func<ColumnReferenceExpression, ColumnFacts> resolveColumnFacts)
+    {
+        var numbers = constraints.Where(constraint => constraint.Numeric is not null).ToList();
+        if (numbers.Count == 0)
+        {
+            return numbers;
+        }
+
+        var comparison = ComparedOperand.ComparisonOf(numbers[0].Operand, resolveColumnFacts);
+        return comparison == NumericComparison.ApproximateColumn || FactsOf(leaves, resolveColumnFacts).IsApproximateNumeric
+            ? []
+            : ComparedOperand.TrustedNumbers(numbers, constraint => constraint.Numeric!.Value, constraint => constraint.IsInteger, comparison);
+    }
+
+    private static ColumnFacts FactsOf(
+        IReadOnlyList<GroupedLeaf> leaves, Func<ColumnReferenceExpression, ColumnFacts> resolveColumnFacts) =>
+        leaves.Count > 0 ? ComparedOperand.FactsOf(leaves[0].Operand, leaves[0].ColumnRef, resolveColumnFacts) : default;
 
     private static Dictionary<ColumnKey, List<GroupedLeaf>> GroupByColumn(IReadOnlyList<BooleanExpression> members)
     {
@@ -606,8 +691,10 @@ public static class PredicateSurvivalAnalyzer
                         && between.FirstExpression is ColumnReferenceExpression colRef3
                         && TryGetNumericLiteral(between.SecondExpression) is { } lower
                         && TryGetNumericLiteral(between.ThirdExpression) is { } upper:
-                    Add(key, new GroupedLeaf(false, false, new LiteralConstraint(key, CmpOp.Ge, lower, null), colRef3));
-                    Add(key, new GroupedLeaf(false, false, new LiteralConstraint(key, CmpOp.Le, upper, null), colRef3));
+                    Add(key, new GroupedLeaf(false, false, new LiteralConstraint(
+                        key, CmpOp.Ge, lower, null, colRef3, between.SecondExpression, between), colRef3));
+                    Add(key, new GroupedLeaf(false, false, new LiteralConstraint(
+                        key, CmpOp.Le, upper, null, colRef3, between.ThirdExpression, between), colRef3));
                     break;
 
                 case LikePredicate like when LiteralLikeLeaf(like) is var (likeKey, likeLeaf):
@@ -630,7 +717,7 @@ public static class PredicateSurvivalAnalyzer
 
         if (!like.NotDefined)
         {
-            return (key, new GroupedLeaf(false, false, new LiteralConstraint(key, CmpOp.Eq, null, pattern), column, FromLike: true));
+            return (key, new GroupedLeaf(false, false, new LiteralConstraint(key, CmpOp.Eq, null, pattern, column, literal), column, FromLike: true));
         }
 
         return literal.IsNational ? null : (key, new GroupedLeaf(false, false, null, column, NarrowNotLikePattern: pattern));
@@ -653,21 +740,17 @@ public static class PredicateSurvivalAnalyzer
 
     private static bool ColumnGuaranteesDistinctAsciiLiterals(
         IReadOnlyList<GroupedLeaf> leaves, Func<ColumnReferenceExpression, ColumnFacts> resolveColumnFacts) =>
-        leaves.Count > 0 && resolveColumnFacts(leaves[0].ColumnRef).CollationGuaranteesDistinctAsciiLiterals;
+        FactsOf(leaves, resolveColumnFacts).CollationGuaranteesDistinctAsciiLiterals;
 
     private static bool? IsColumnNotNull(
         IReadOnlyList<GroupedLeaf> leaves, Func<ColumnReferenceExpression, ColumnFacts> resolveColumnFacts) =>
-        leaves.Count > 0 ? resolveColumnFacts(leaves[0].ColumnRef).IsNotNull : null;
-
-    private static bool IsColumnApproximate(
-        IReadOnlyList<GroupedLeaf> leaves, Func<ColumnReferenceExpression, ColumnFacts> resolveColumnFacts) =>
-        leaves.Count > 0 && resolveColumnFacts(leaves[0].ColumnRef).IsApproximateNumeric;
+        FactsOf(leaves, resolveColumnFacts).IsNotNull;
 
     private static bool IsColumnLegacyLargeObject(
         IReadOnlyList<GroupedLeaf> leaves, Func<ColumnReferenceExpression, ColumnFacts> resolveColumnFacts) =>
-        leaves.Count > 0 && resolveColumnFacts(leaves[0].ColumnRef).IsLegacyLargeObject;
+        FactsOf(leaves, resolveColumnFacts).IsLegacyLargeObject;
 
     private static bool? ColumnGuaranteesDistinctLiterals(
         IReadOnlyList<GroupedLeaf> leaves, Func<ColumnReferenceExpression, ColumnFacts> resolveColumnFacts) =>
-        leaves.Count > 0 ? resolveColumnFacts(leaves[0].ColumnRef).CollationGuaranteesDistinctLiterals : null;
+        FactsOf(leaves, resolveColumnFacts).CollationGuaranteesDistinctLiterals;
 }

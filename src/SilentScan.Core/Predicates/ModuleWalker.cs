@@ -67,6 +67,11 @@ public sealed class ModuleWalker : TSqlFragmentVisitor
 
     public string? CurrentProcScope { get; private set; }
 
+    public int? CurrentModuleStartOffset { get; private set; }
+
+    public int? OffsetInCurrentModule(TSqlFragment fragment) =>
+        CurrentModuleStartOffset is { } start && fragment.StartOffset >= start ? fragment.StartOffset - start : null;
+
     internal bool RunsWithAnsiNullsOff(bool scriptMayTurnItOff) =>
         CurrentProcScope is { } module && _catalog.TryGetModuleUsesAnsiNulls(module, out var usesAnsiNulls)
             ? !usesAnsiNulls
@@ -126,9 +131,10 @@ public sealed class ModuleWalker : TSqlFragmentVisitor
 
     public PredicateSurvivalAnalyzer.ColumnFacts ResolveColumnFacts(ColumnReferenceExpression columnRef, ScopeChain scopeChain)
     {
-        if (ScalarExpressionResolver.ResolveColumnReference(columnRef, scopeChain, _sourcePath, ledger: null, _catalog) is not ColumnProvenance.BaseColumn baseColumn)
+        var provenance = ScalarExpressionResolver.ResolveColumnReference(columnRef, scopeChain, _sourcePath, ledger: null, _catalog);
+        if (provenance is not ColumnProvenance.BaseColumn baseColumn)
         {
-            return default;
+            return FactsOfComputedType(ColumnProvenanceAnalysis.TryGetScalarType(provenance));
         }
 
         var catalogColumn = _catalog.Find(baseColumn.TableQualifiedName, CurrentProcScope)?.FindColumn(baseColumn.ColumnName, _catalog.IdentifierComparer);
@@ -138,8 +144,18 @@ public sealed class ModuleWalker : TSqlFragmentVisitor
             baseColumn.Type?.Category is SqlTypeCategory.Text or SqlTypeCategory.NText or SqlTypeCategory.Image,
             baseColumn.Type?.Category is SqlTypeCategory.Real or SqlTypeCategory.Float,
             baseColumn.Type?.Collation?.GuaranteesDistinctAsciiLiteralsAreUnequal ?? false,
-            baseColumn.Type?.LikeAgreesWithAsciiEquality ?? false);
+            baseColumn.Type?.LikeAgreesWithAsciiEquality ?? false,
+            ComparedOperand.ComparesNumbersByConversion(baseColumn.Type),
+            ValueType: baseColumn.Type);
     }
+
+    public static PredicateSurvivalAnalyzer.ColumnFacts FactsOfComputedType(SqlType? type) =>
+        new(
+            IsNotNull: null,
+            CollationGuaranteesDistinctLiterals: null,
+            IsApproximateNumeric: type?.Category is SqlTypeCategory.Real or SqlTypeCategory.Float,
+            ComparesNumbersByConversion: type is null || ComparedOperand.ComparesNumbersByConversion(type),
+            ValueType: type);
 
     public (string TableQualifiedName, CatalogColumn Column)? ResolveCatalogColumn(ColumnReferenceExpression columnRef, ScopeChain scopeChain)
     {
@@ -817,6 +833,13 @@ public sealed class ModuleWalker : TSqlFragmentVisitor
         base.ExplicitVisit(node);
     }
 
+    public sealed override void ExplicitVisit(OutputIntoClause node)
+    {
+        Dispatch(rule => rule.OnEnterOutputIntoClause(node, this));
+
+        base.ExplicitVisit(node);
+    }
+
     public sealed override void ExplicitVisit(ConvertCall node)
     {
         Dispatch(rule => rule.OnEnterConvertCall(node, this));
@@ -1102,12 +1125,15 @@ public sealed class ModuleWalker : TSqlFragmentVisitor
     private void VisitProcedureOrFunctionBody(ProcedureStatementBodyBase node, SchemaObjectName name)
     {
         var previousScope = CurrentProcScope;
+        var previousStart = CurrentModuleStartOffset;
         CurrentProcScope = SchemaObjectNameHelper.Qualify(name);
+        CurrentModuleStartOffset = node.StartOffset;
 
         Dispatch(rule => rule.OnEnterProcedureOrFunctionBody(node, this));
 
         node.AcceptChildren(this);
         CurrentProcScope = previousScope;
+        CurrentModuleStartOffset = previousStart;
 
         Dispatch(rule => rule.OnLeaveProcedureOrFunctionBody(node, this));
     }

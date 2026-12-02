@@ -15,6 +15,38 @@ public enum ControlFlowRiskFindingKind
     CaseExpressionMissingElse,
 
     NonDeterministicCaseInput,
+
+    GlobalReadAfterResettingStatement,
+
+    SubqueryColumnBindsToOuterQuery,
+
+    LikeOnDateTimeDigitPattern,
+
+    InsertTopIgnoresOrderBy,
+
+    LagLeadDefaultConverted,
+
+    DateTimeFloorByIntegerCast,
+
+    ChooseNondeterministicIndex,
+
+    DynamicSetHasNoEffect,
+
+    IntegerRadiansDegrees,
+
+    NonDeterministicOperandCopied,
+
+    BranchTypeMergeLoss,
+
+    AggregateDecimalScaleCut,
+
+    OrderByNameBindsToConvertedAlias,
+
+    SubqueryColumnComparedWithItself,
+
+    IntegerAverageConvertedToFraction,
+
+    IntegerDivisionConvertedToFraction,
 }
 
 public sealed record ControlFlowRiskFinding(
@@ -25,7 +57,11 @@ public sealed record ControlFlowRiskFinding(
     [property: JsonIgnore] int Column,
     string DetailText,
     FindingConfidence Confidence = FindingConfidence.Medium,
-    SourceSpan? DynamicSqlCallSite = null) : IRelocatableFinding<ControlFlowRiskFinding>, IFinding
+    SourceSpan? DynamicSqlCallSite = null,
+    [property: JsonIgnore] string? RewritableFragmentText = null,
+    [property: JsonIgnore] int? FragmentOffsetInModule = null,
+    [property: JsonIgnore] string ReplacementFragmentText = "",
+    [property: JsonIgnore] string? BaselineFragmentText = null) : IRelocatableFinding<ControlFlowRiskFinding>, IFinding
 {
     public string RuleId { get; } = FindingRuleIds.ControlFlowRiskRuleId(Kind);
 

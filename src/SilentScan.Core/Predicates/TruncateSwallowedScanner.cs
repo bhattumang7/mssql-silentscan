@@ -82,10 +82,20 @@ public static class TruncateSwallowedScanner
                 return true;
             }
 
+            var returnCollector = new NodeCollector<ReturnStatement>();
+            fragment.Accept(returnCollector);
+            if (returnCollector.Nodes.Any(ReportsAFailureStatus))
+            {
+                return true;
+            }
+
             var executeCollector = new NodeCollector<ExecuteStatement>();
             fragment.Accept(executeCollector);
             return executeCollector.Nodes.Any(MayRaiseAnError);
         }
+
+        private static bool ReportsAFailureStatus(ReturnStatement statement) =>
+            statement.Expression is not IntegerLiteral { Value: "0" };
 
     private static bool RaisesToTheCaller(RaiseErrorStatement raise) =>
         raise.SecondParameter is not IntegerLiteral { Value: var severity } || !int.TryParse(severity, out var level) || level > 10;

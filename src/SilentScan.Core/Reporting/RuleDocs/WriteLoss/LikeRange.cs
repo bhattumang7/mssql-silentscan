@@ -10,9 +10,11 @@ internal static class LikeRange
         WhyItMatters: """
             A character range in a LIKE or PATINDEX pattern is evaluated in the sort order of the collation, not by
             character code. Under a linguistic collation, [0-9] also matches superscript digits, fractions
-            and digits from other scripts, and under a case-sensitive collation [a-z] also matches most
-            capital letters. A check written to allow only plain digits or lower-case letters therefore lets
-            other characters through, and a later numeric conversion of such a value can fail or give NULL.
+            and, in Unicode values, digits from other scripts, and under a case-sensitive collation [a-z]
+            also matches most capital letters. A check written to allow only plain digits or lower-case
+            letters therefore lets other characters through, and a later numeric conversion of such a value
+            can fail or give NULL. A pattern that cannot match anything, such as one ending in an opening
+            bracket, is not reported.
             """,
         HowToFixIt: """
             Compare under a binary collation, where a range means a range of character codes.

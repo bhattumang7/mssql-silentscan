@@ -96,6 +96,11 @@ public static class OuterJoinPredicateCollapseScanner
                 .ToHashSet();
             foreach (var (finding, side) in _hits)
             {
+                if (side.OuterJoin is { } outerJoin && ForeignKeyJoinGuarantee.MatchesEveryPreservedRow(outerJoin, catalog, nullSupplyingAliases.ContainsKey))
+                {
+                    continue;
+                }
+
                 if (side.FullJoin is null
                     || (rejectedFullJoinBranches.Contains((side.FullJoin, true)) && rejectedFullJoinBranches.Contains((side.FullJoin, false))))
                 {
@@ -128,6 +133,14 @@ public static class OuterJoinPredicateCollapseScanner
 
                 case BooleanTernaryExpression between:
                     InspectOperand(between.FirstExpression, nullSupplyingAliases);
+                    break;
+
+                case DistinctPredicate { IsNot: true } distinct when IsNonNullLiteral(distinct.SecondExpression):
+                    InspectOperand(distinct.FirstExpression, nullSupplyingAliases);
+                    break;
+
+                case DistinctPredicate { IsNot: true } distinct when IsNonNullLiteral(distinct.FirstExpression):
+                    InspectOperand(distinct.SecondExpression, nullSupplyingAliases);
                     break;
 
                 case InPredicate inPredicate when !KeepsNull(inPredicate, negated: false):
@@ -181,6 +194,15 @@ public static class OuterJoinPredicateCollapseScanner
             && comparison.ComparisonType is BooleanComparisonType.Equals
                 or BooleanComparisonType.NotEqualToBrackets or BooleanComparisonType.NotEqualToExclamation
             && (IsNullOrVariable(comparison.FirstExpression) || IsNullOrVariable(comparison.SecondExpression));
+
+        private static bool IsNonNullLiteral(ScalarExpression expression) => expression switch
+        {
+            NullLiteral => false,
+            Literal => true,
+            ParenthesisExpression parenthesis => IsNonNullLiteral(parenthesis.Expression),
+            UnaryExpression { UnaryExpressionType: UnaryExpressionType.Negative, Expression: var inner } => IsNonNullLiteral(inner),
+            _ => false,
+        };
 
         private static bool IsNullOrVariable(ScalarExpression expression) => expression switch
         {
@@ -256,16 +278,16 @@ public static class OuterJoinPredicateCollapseScanner
                     switch (join.QualifiedJoinType)
                     {
                         case QualifiedJoinType.LeftOuter:
-                            AddAliases(join.SecondTableReference, OuterJoinPredicateCollapseKind.LeftOuterJoin, null, false, result);
+                            AddAliases(join.SecondTableReference, OuterJoinPredicateCollapseKind.LeftOuterJoin, new JoinBranch(join, null, false), result);
                             break;
 
                         case QualifiedJoinType.RightOuter:
-                            AddAliases(join.FirstTableReference, OuterJoinPredicateCollapseKind.RightOuterJoin, null, false, result);
+                            AddAliases(join.FirstTableReference, OuterJoinPredicateCollapseKind.RightOuterJoin, new JoinBranch(join, null, false), result);
                             break;
 
                         case QualifiedJoinType.FullOuter:
-                            AddAliases(join.FirstTableReference, OuterJoinPredicateCollapseKind.FullOuterJoin, join, true, result);
-                            AddAliases(join.SecondTableReference, OuterJoinPredicateCollapseKind.FullOuterJoin, join, false, result);
+                            AddAliases(join.FirstTableReference, OuterJoinPredicateCollapseKind.FullOuterJoin, new JoinBranch(null, join, true), result);
+                            AddAliases(join.SecondTableReference, OuterJoinPredicateCollapseKind.FullOuterJoin, new JoinBranch(null, join, false), result);
                             break;
                     }
                 }
@@ -277,8 +299,7 @@ public static class OuterJoinPredicateCollapseScanner
         private static void AddAliases(
             TableReference branch,
             OuterJoinPredicateCollapseKind kind,
-            QualifiedJoin? fullJoin,
-            bool isFirstBranch,
+            JoinBranch joinBranch,
             Dictionary<string, AliasNullSide> result)
         {
             foreach (var named in PredicateTreeWalker.FlattenNamedTables(branch))
@@ -286,14 +307,16 @@ public static class OuterJoinPredicateCollapseScanner
                 var alias = AliasKey(named);
                 if (!result.ContainsKey(alias))
                 {
-                    result.Add(alias, new AliasNullSide(kind, SchemaObjectNameHelper.Qualify(named.SchemaObject), fullJoin, isFirstBranch));
+                    result.Add(alias, new AliasNullSide(kind, SchemaObjectNameHelper.Qualify(named.SchemaObject), joinBranch.FullJoin, joinBranch.IsFirstBranch, joinBranch.OuterJoin));
                 }
             }
         }
 
+        private readonly record struct JoinBranch(QualifiedJoin? OuterJoin, QualifiedJoin? FullJoin, bool IsFirstBranch);
+
         private static string AliasKey(NamedTableReference named) =>
             named.Alias?.Value ?? named.SchemaObject.BaseIdentifier.Value;
 
-        private readonly record struct AliasNullSide(OuterJoinPredicateCollapseKind Kind, string TableQualifiedName, QualifiedJoin? FullJoin, bool IsFirstBranch);
+        private readonly record struct AliasNullSide(OuterJoinPredicateCollapseKind Kind, string TableQualifiedName, QualifiedJoin? FullJoin, bool IsFirstBranch, QualifiedJoin? OuterJoin);
     }
 }

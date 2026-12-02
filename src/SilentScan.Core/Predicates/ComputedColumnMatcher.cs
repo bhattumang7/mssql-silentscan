@@ -102,23 +102,27 @@ internal static class ComputedColumnMatcher
 
     private static bool StructurallyEqual(ScalarExpression? a, ScalarExpression? b, StringComparer identifierComparer)
     {
-        a = a is null ? null : Unwrap(a);
-        b = b is null ? null : Unwrap(b);
-
-        if (TryAsCanonicalDatePart(a) is { } canonicalA)
-        {
-            a = canonicalA;
-        }
-
-        if (TryAsCanonicalDatePart(b) is { } canonicalB)
-        {
-            b = canonicalB;
-        }
+        a = Canonical(a);
+        b = Canonical(b);
 
         return (a, b) switch
         {
             (null, null) => true,
             (ColumnReferenceExpression ca, ColumnReferenceExpression cb) => identifierComparer.Equals(LastIdentifier(ca), LastIdentifier(cb)),
+            _ => CallsEqual(a, b, identifierComparer) || OperatorsAndLiteralsEqual(a, b, identifierComparer),
+        };
+    }
+
+    private static ScalarExpression? Canonical(ScalarExpression? expression)
+    {
+        var unwrapped = expression is null ? null : Unwrap(expression);
+        return TryAsCanonicalDatePart(unwrapped) is { } canonical ? canonical : unwrapped;
+    }
+
+    private static bool CallsEqual(ScalarExpression? a, ScalarExpression? b, StringComparer identifierComparer)
+    {
+        return (a, b) switch
+        {
             (FunctionCall fa, FunctionCall fb) => string.Equals(fa.FunctionName.Value, fb.FunctionName.Value, StringComparison.OrdinalIgnoreCase)
                 && fa.Parameters.Count == fb.Parameters.Count
                 && fa.Parameters.Zip(fb.Parameters, (x, y) => StructurallyEqual(x, y, identifierComparer)).All(equal => equal),
@@ -128,11 +132,30 @@ internal static class ComputedColumnMatcher
             (CastCall casta, CastCall castb) => TypeEqual(casta.DataType, castb.DataType) && StructurallyEqual(casta.Parameter, castb.Parameter, identifierComparer),
             (ConvertCall converta, ConvertCall convertb) => TypeEqual(converta.DataType, convertb.DataType)
                 && StructurallyEqual(converta.Parameter, convertb.Parameter, identifierComparer)
-                && StructurallyEqual(converta.Style, convertb.Style, identifierComparer),
+                && (HasNoEffectiveStyle(converta.Style) && HasNoEffectiveStyle(convertb.Style)
+                    || StructurallyEqual(converta.Style, convertb.Style, identifierComparer)),
+            (CastCall cast, ConvertCall convert) => CastEqualsConvert(cast, convert, identifierComparer),
+            (ConvertCall convert, CastCall cast) => CastEqualsConvert(cast, convert, identifierComparer),
             (TryCastCall tryA, TryCastCall tryB) => TypeEqual(tryA.DataType, tryB.DataType) && StructurallyEqual(tryA.Parameter, tryB.Parameter, identifierComparer),
             (TryConvertCall tryA, TryConvertCall tryB) => TypeEqual(tryA.DataType, tryB.DataType)
                 && StructurallyEqual(tryA.Parameter, tryB.Parameter, identifierComparer)
                 && StructurallyEqual(tryA.Style, tryB.Style, identifierComparer),
+            _ => false,
+        };
+    }
+
+    private static bool OperatorsAndLiteralsEqual(ScalarExpression? a, ScalarExpression? b, StringComparer identifierComparer)
+    {
+        return (a, b) switch
+        {
+            (CoalesceExpression ca, CoalesceExpression cb) => ListsEqual(ca.Expressions, cb.Expressions, identifierComparer),
+            (NullIfExpression na, NullIfExpression nb) => StructurallyEqual(na.FirstExpression, nb.FirstExpression, identifierComparer)
+                && StructurallyEqual(na.SecondExpression, nb.SecondExpression, identifierComparer),
+            (UnaryExpression ua, UnaryExpression ub) => ua.UnaryExpressionType == ub.UnaryExpressionType
+                && StructurallyEqual(ua.Expression, ub.Expression, identifierComparer),
+            (NumericLiteral numa, NumericLiteral numb) => string.Equals(numa.Value, numb.Value, StringComparison.Ordinal),
+            (IIfCall or SearchedCaseExpression or SimpleCaseExpression, IIfCall or SearchedCaseExpression or SimpleCaseExpression) =>
+                CaseShapesEqual(AsCaseShape(a!), AsCaseShape(b!), identifierComparer),
             (BinaryExpression ba, BinaryExpression bb) => ba.BinaryExpressionType == bb.BinaryExpressionType
                 && StructurallyEqual(ba.FirstExpression, bb.FirstExpression, identifierComparer)
                 && StructurallyEqual(ba.SecondExpression, bb.SecondExpression, identifierComparer),
@@ -143,7 +166,79 @@ internal static class ComputedColumnMatcher
         };
     }
 
-    private static readonly HashSet<string> DatePartSugarFunctions = new(StringComparer.OrdinalIgnoreCase) { "YEAR", "MONTH", "DAY" };
+    private sealed record CaseShape(IReadOnlyList<(BooleanExpression Condition, ScalarExpression Result)> Branches, ScalarExpression? Otherwise);
+
+    private static bool CastEqualsConvert(CastCall cast, ConvertCall convert, StringComparer identifierComparer) =>
+        HasNoEffectiveStyle(convert.Style)
+        && TypeEqual(cast.DataType, convert.DataType)
+        && StructurallyEqual(cast.Parameter, convert.Parameter, identifierComparer);
+
+    private static bool HasNoEffectiveStyle(ScalarExpression? style) =>
+        style is null || Unwrap(style) is IntegerLiteral { Value: "0" };
+
+    private static bool ListsEqual(IList<ScalarExpression> a, IList<ScalarExpression> b, StringComparer identifierComparer) =>
+        a.Count == b.Count && a.Zip(b, (x, y) => StructurallyEqual(x, y, identifierComparer)).All(equal => equal);
+
+    private static CaseShape? AsCaseShape(ScalarExpression expression) => expression switch
+    {
+        IIfCall iif => new CaseShape([(iif.Predicate, iif.ThenExpression)], WithoutNullElse(iif.ElseExpression)),
+        SearchedCaseExpression searched => new CaseShape(
+            [.. searched.WhenClauses.Select(when => (when.WhenExpression, when.ThenExpression))], WithoutNullElse(searched.ElseExpression)),
+        SimpleCaseExpression simple => new CaseShape(
+            [.. simple.WhenClauses.Select(when => ((BooleanExpression)new BooleanComparisonExpression
+            {
+                ComparisonType = BooleanComparisonType.Equals,
+                FirstExpression = simple.InputExpression,
+                SecondExpression = when.WhenExpression,
+            }, when.ThenExpression))],
+            WithoutNullElse(simple.ElseExpression)),
+        _ => null,
+    };
+
+    private static ScalarExpression? WithoutNullElse(ScalarExpression? otherwise) =>
+        otherwise is not null && Unwrap(otherwise) is NullLiteral ? null : otherwise;
+
+    private static bool CaseShapesEqual(CaseShape? a, CaseShape? b, StringComparer identifierComparer) =>
+        a is not null && b is not null
+        && a.Branches.Count == b.Branches.Count
+        && a.Branches.Zip(b.Branches, (x, y) =>
+            BooleansEqual(x.Condition, y.Condition, identifierComparer) && StructurallyEqual(x.Result, y.Result, identifierComparer)).All(equal => equal)
+        && (a.Otherwise is null && b.Otherwise is null
+            || a.Otherwise is not null && b.Otherwise is not null && StructurallyEqual(a.Otherwise, b.Otherwise, identifierComparer));
+
+    private static bool BooleansEqual(BooleanExpression a, BooleanExpression b, StringComparer identifierComparer)
+    {
+        while (a is BooleanParenthesisExpression parenthesizedA)
+        {
+            a = parenthesizedA.Expression;
+        }
+
+        while (b is BooleanParenthesisExpression parenthesizedB)
+        {
+            b = parenthesizedB.Expression;
+        }
+
+        return (a, b) switch
+        {
+            (BooleanComparisonExpression ca, BooleanComparisonExpression cb) => SameComparison(ca.ComparisonType, cb.ComparisonType)
+                && StructurallyEqual(ca.FirstExpression, cb.FirstExpression, identifierComparer)
+                && StructurallyEqual(ca.SecondExpression, cb.SecondExpression, identifierComparer),
+            (BooleanBinaryExpression ba, BooleanBinaryExpression bb) => ba.BinaryExpressionType == bb.BinaryExpressionType
+                && BooleansEqual(ba.FirstExpression, bb.FirstExpression, identifierComparer)
+                && BooleansEqual(ba.SecondExpression, bb.SecondExpression, identifierComparer),
+            (BooleanNotExpression na, BooleanNotExpression nb) => BooleansEqual(na.Expression, nb.Expression, identifierComparer),
+            (BooleanIsNullExpression ia, BooleanIsNullExpression ib) => ia.IsNot == ib.IsNot
+                && StructurallyEqual(ia.Expression, ib.Expression, identifierComparer),
+            _ => false,
+        };
+    }
+
+    private static bool SameComparison(BooleanComparisonType a, BooleanComparisonType b) =>
+        a == b
+        || (a is BooleanComparisonType.NotEqualToBrackets or BooleanComparisonType.NotEqualToExclamation
+            && b is BooleanComparisonType.NotEqualToBrackets or BooleanComparisonType.NotEqualToExclamation);
+
+    private static readonly HashSet<string> DatePartSugarFunctions =new(StringComparer.OrdinalIgnoreCase) { "YEAR", "MONTH", "DAY" };
 
     private static readonly string[][] DatePartUnitSynonymGroups =
     [

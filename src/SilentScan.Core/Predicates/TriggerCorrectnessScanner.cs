@@ -114,8 +114,14 @@ public static class TriggerCorrectnessScanner
             || comparison.SecondExpression is ParenthesisExpression { Expression: GlobalVariableExpression };
 
         private static bool RowCountIntactBefore(IList<TSqlStatement> statements, int guardIndex) =>
-            statements.Take(guardIndex).All(statement => statement is DeclareVariableStatement { Declarations: var declarations }
-                && declarations.All(declaration => declaration.Value is null));
+            statements.Take(guardIndex).All(LeavesRowCountIntact);
+
+        private static bool LeavesRowCountIntact(TSqlStatement statement) => statement switch
+        {
+            DeclareVariableStatement { Declarations: var declarations } => declarations.All(declaration => declaration.Value is null),
+            DeclareTableVariableStatement or DeclareCursorStatement => true,
+            _ => false,
+        };
 
         private static bool RejectsMoreThanOneRow(BooleanComparisonExpression comparison)
         {
@@ -515,7 +521,9 @@ public static class TriggerCorrectnessScanner
                 return new PredicateSurvivalAnalyzer.ColumnFacts(
                     catalogColumn is null ? null : !catalogColumn.IsNullable,
                     null,
-                    catalogColumn?.Type?.Category is SqlTypeCategory.Text or SqlTypeCategory.NText or SqlTypeCategory.Image);
+                    catalogColumn?.Type?.Category is SqlTypeCategory.Text or SqlTypeCategory.NText or SqlTypeCategory.Image,
+                    ComparesNumbersByConversion: ComparedOperand.ComparesNumbersByConversion(catalogColumn?.Type),
+                    ComparesNumbersApproximately: catalogColumn?.Type?.Category is SqlTypeCategory.Real or SqlTypeCategory.Float);
             }
 
             return PredicateSurvivalAnalyzer.IsTautology(searchConditions, ResolveInsertedColumnFacts);

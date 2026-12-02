@@ -53,4 +53,6 @@ public enum WriteLossKind
     ShiftClearsAllBits,
 
     CharacterCodeNull,
+
+    TryConversionNullUnderNumericRoundAbort,
 }
