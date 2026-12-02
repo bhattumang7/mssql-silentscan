@@ -33,6 +33,33 @@ public sealed class StatementShapeDivergenceOracleTests : EngineDivergenceOracle
             Assert.Single(ViewOrderingScanner.Scan(view)).Kind);
     }
 
+    [Theory]
+    [InlineData("50+50", true)]
+    [InlineData("(50)+(50)", true)]
+    [InlineData("200/2", true)]
+    [InlineData("201/2", true)]
+    [InlineData("25*4", true)]
+    [InlineData("101-1", true)]
+    [InlineData("99.9+0.1", true)]
+    [InlineData("+100", true)]
+    [InlineData("199/2", false)]
+    [InlineData("1/3*300", false)]
+    [InlineData("50+49", false)]
+    [Trait("Rule", FindingRuleIds.BareTopNoOrderByRuleId)]
+    [Trait("Rule", FindingRuleIds.ViewOrderingTopPercentOrderByNeverLimitsRuleId)]
+    public async Task ConstantPercentExpression_ReturnsAllRowsExactlyWhenItFoldsToOneHundred_AndIsTreatedAsNonLimitingOnlyThen(string expression, bool hundred)
+    {
+        var count = await ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM (SELECT TOP ({expression}) PERCENT v FROM (SELECT TOP (1000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS v FROM sys.all_columns) t) d;");
+        Assert.Equal(hundred, count == 1000);
+
+        var (bare, _) = Parse($"SELECT TOP ({expression}) PERCENT v FROM dbo.T;");
+        Assert.Equal(hundred, BareTopNoOrderByScanner.Scan(bare).Count == 0);
+
+        var (view, _) = Parse($"CREATE VIEW dbo.v1 AS SELECT TOP ({expression}) PERCENT v FROM dbo.T ORDER BY v;");
+        Assert.Equal(hundred, Assert.Single(ViewOrderingScanner.Scan(view)).Kind == ViewOrderingFindingKind.TopPercentOrderByNeverLimits);
+    }
+
     [Fact]
     [Trait("Rule", FindingRuleIds.IndexDesignSubsumedIndexRuleId)]
     public async Task UniquePrefixIndex_EnforcesWhatTheWiderUniqueIndexDoesNot_AndIsNotReportedAsSubsumed()

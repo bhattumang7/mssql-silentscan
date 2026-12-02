@@ -65,6 +65,27 @@ public sealed class CatalogBuilderAnsiNullDfltBranchOracleTests
         await AssertModuleBodyStaticAnalysisMatchesRealEngineAsync(procedureSql, "dbo.usp_OffThenOffOff");
     }
 
+    [Theory]
+    [InlineData("SET ANSI_DEFAULTS OFF;")]
+    [InlineData("SET ANSI_NULL_DFLT_OFF ON; SET ANSI_DEFAULTS ON; SET IMPLICIT_TRANSACTIONS OFF;")]
+    [InlineData("SET ANSI_DEFAULTS OFF; SET ANSI_NULL_DFLT_ON ON;")]
+    [InlineData("GOTO skip; SET ANSI_NULL_DFLT_OFF ON; skip:")]
+    [InlineData("SET ANSI_NULL_DFLT_OFF ON; GOTO skip; SET ANSI_NULL_DFLT_ON ON; skip:")]
+    [InlineData("SET ANSI_NULL_DFLT_OFF ON; WHILE 1 = 1 BEGIN BREAK; SET ANSI_NULL_DFLT_ON ON; END")]
+    public async Task Build_SettingsThatReachTheTableThroughJumpsAndAnsiDefaults_MatchTheRealEngine(string settings)
+    {
+        var procedureSql = $"""
+            CREATE PROCEDURE dbo.usp_Settings AS
+            BEGIN
+                {settings}
+                CREATE TABLE #t (Col INT);
+                SELECT is_nullable FROM tempdb.sys.columns WHERE object_id = OBJECT_ID('tempdb..#t') AND name = 'Col';
+            END
+            """;
+
+        await AssertModuleBodyStaticAnalysisMatchesRealEngineAsync(procedureSql, "dbo.usp_Settings");
+    }
+
     [Fact]
     [Trait("Rule", FindingRuleIds.NotNullPredicateContradictionRuleId)]
     public async Task Build_UnspecifiedNullabilityUnderDatabaseAnsiNullDefaultOff_MatchesRealClientSessionStayingNullable()

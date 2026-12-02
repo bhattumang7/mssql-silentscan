@@ -238,6 +238,29 @@ public sealed class MetamorphicMutatorTests
         Assert.Equal(quoted, mutation.MutatedSql);
     }
 
+    [Theory]
+    [Trait("Category", "Oracle")]
+    [InlineData("LAG(Quantity, 1, 0.5)")]
+    [InlineData("LEAD(Quantity, 1, 0.5)")]
+    [InlineData("FIRST_VALUE(Quantity)")]
+    [InlineData("LAST_VALUE(Quantity)")]
+    public async Task Mutate_BracketQuoting_LeavesWindowFunctionNamesUnquotedBecauseTheServerRejectsThemInBrackets(string call)
+    {
+        var sql = $"SELECT {call} OVER (ORDER BY OrderDate) FROM (VALUES (1, 2)) AS Orders (Quantity, OrderDate);";
+        var mutation = Assert.Single(MetamorphicMutator.Mutate(sql), m => m.Name == "identifier-bracket-quoting");
+        var name = call[..call.IndexOf('(', StringComparison.Ordinal)];
+
+        await using var connection = new SqlConnection(SqlServerOptions.LocalDocker.BuildConnectionString("tempdb"));
+        await connection.OpenAsync();
+        await using var accepted = new SqlCommand(sql.Replace(" OVER (ORDER BY OrderDate)", " OVER (ORDER BY OrderDate)", StringComparison.Ordinal), connection);
+        await using var rejected = new SqlCommand(sql.Replace(name + "(", $"[{name}](", StringComparison.Ordinal), connection);
+
+        await accepted.ExecuteScalarAsync();
+        Assert.Throws<SqlException>(() => rejected.ExecuteScalar());
+        Assert.False(SqlScriptParser.ParseText("mutated.sql", mutation.MutatedSql).HasErrors);
+        Assert.Contains(name + "(", mutation.MutatedSql, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Mutate_UnparseableInput_ReturnsNoMutations()
     {

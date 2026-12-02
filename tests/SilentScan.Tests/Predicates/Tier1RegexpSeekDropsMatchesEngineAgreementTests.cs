@@ -54,56 +54,22 @@ public sealed class Tier1RegexpSeekDropsMatchesEngineAgreementTests(ITestOutputH
         new("Latin1_General_100_CS_AS_SC_UTF8", "VARCHAR", 40, false),
     ];
 
-    private static readonly string[] OptionalClassWithSuccessorAlternativeMisses =
+    private static readonly string[] CountedClassWithATailBeyondFourCharacters =
     [
-        "^[ab]?c|^c$", "^[ab]?d|^c$", "^[ab]?|^c$", "^[ab]{0,2}c|^c$", "^[ab]{0,2}d|^c$", "^[ab]{0,2}|^c$",
-    ];
-
-    private static readonly string[] PaddedColumnMisses =
-    [
-        "^a[ab]?c|^c$", "^a[ab]?d|^c$", "^a[ab]?|^c$", "^a[ab]{0,2}c|^c$", "^a[ab]{0,2}d|^c$", "^a[ab]{0,2}|^c$",
-        .. OptionalClassWithSuccessorAlternativeMisses,
+        "^a[b]{2,}c", "^a[b]{2}c", "^a[b]{2,}c|^abc", "^a[b]{2}c|^abc",
     ];
 
     private static readonly Dictionary<string, HashSet<string>> ConfigurationMisses = new(StringComparer.Ordinal)
     {
-        ["CHAR(10) Latin1_General_100_CI_AS"] = [.. PaddedColumnMisses],
-        ["NCHAR(10) Latin1_General_100_BIN2"] = [.. PaddedColumnMisses],
-        ["CHAR(4) Latin1_General_100_BIN2"] = [.. PaddedColumnMisses, "^a[b]{2,}c", "^a[b]{2}c"],
-        ["VARCHAR(3) Latin1_General_100_CI_AS"] = ["^a[b]{2,}", "^a[b]{2}"],
-        ["NVARCHAR(4) Latin1_General_100_CS_AS"] = [.. OptionalClassWithSuccessorAlternativeMisses, "^a[b]{2,}c", "^a[b]{2}c"],
-        ["NVARCHAR(40) Latin1_General_100_CS_AS"] = [.. OptionalClassWithSuccessorAlternativeMisses],
-        ["VARCHAR(40) Latin1_General_CS_AS"] = ["^[ab]?d|^c$"],
-        ["NVARCHAR(40) SQL_Latin1_General_CP1_CS_AS"] = ["^[ab]?d|^c$"],
-        ["VARCHAR(40) Latin1_General_100_CS_AS_SC_UTF8"] = ["^[ab]?d|^c$"],
+        ["CHAR(4) Latin1_General_100_BIN2"] = [.. CountedClassWithATailBeyondFourCharacters, "^a[b]{2,}c|^c$", "^a[b]{2}c|^c$"],
+        ["VARCHAR(3) Latin1_General_100_CI_AS"] =
+        [
+            "^a[b]{2,}", "^a[b]{2}", "^a[b]{2,}|^abc", "^a[b]{2}|^abc", "^[b]{2,}c", "^[b]{2}c", "^a[b]{2,}c|^abc", "^a[b]{2}c|^abc",
+        ],
+        ["NVARCHAR(4) Latin1_General_100_CS_AS"] = [.. CountedClassWithATailBeyondFourCharacters],
     };
 
-    private static readonly HashSet<string> KnownMisses = new(StringComparer.Ordinal)
-    {
-        "^[ab]+c|ab", "^[ab]+d|ab", "^[ab]+|ab", "^[ab]?c|^abc",
-        "^[ab]?c|ab", "^[ab]?d|^abc", "^[ab]?d|ab", "^[ab]?|^abc",
-        "^[ab]?|ab", "^[ab]c|ab", "^[ab]d|ab", "^[ab]{0,2}c|^abc",
-        "^[ab]{0,2}c|ab", "^[ab]{0,2}d|^abc", "^[ab]{0,2}d|ab", "^[ab]{0,2}|^abc",
-        "^[ab]{0,2}|ab", "^[ab]{2,}c|ab", "^[ab]{2,}d|ab",
-        "^[ab]{2,}|ab", "^[ab]{2}c|ab", "^[ab]{2}d|ab",
-        "^[ab]{2}|ab", "^[ab]|ab", "^[b]+c|^abc", "^[b]+c|^c$", "^[b]+c|ab",
-        "^[b]+c|cd", "^[b]+|^abc", "^[b]+|^c$", "^[b]+|ab", "^[b]+|cd", "^[b]{2,}", "^[b]{2,}c", "^[b]{2,}c|^abc",
-        "^[b]{2,}c|^c$", "^[b]{2,}c|ab", "^[b]{2,}c|cd", "^[b]{2,}|^abc", "^[b]{2,}|^c$", "^[b]{2,}|ab",
-        "^[b]{2,}|cd", "^[b]{2}", "^[b]{2}c", "^[b]{2}c|^abc", "^[b]{2}c|^c$", "^[b]{2}c|ab", "^[b]{2}c|cd",
-        "^[b]{2}|^abc", "^[b]{2}|^c$", "^[b]{2}|ab", "^[b]{2}|cd", "^a+c|ab", "^a+|ab", "^a[ab]+c|ab", "^a[ab]+d|ab",
-        "^a[ab]+|ab", "^a[ab]?c|^abc", "^a[ab]?c|ab", "^a[ab]?d|^abc", "^a[ab]?d|ab", "^a[ab]?|^abc", "^a[ab]?|ab",
-        "^a[ab]c|ab", "^a[ab]d|ab", "^a[ab]{0,2}c|^abc", "^a[ab]{0,2}c|ab", "^a[ab]{0,2}d|^abc", "^a[ab]{0,2}d|ab",
-        "^a[ab]{0,2}|^abc", "^a[ab]{0,2}|ab", "^a[ab]{2,}c|ab", "^a[ab]{2,}d|ab", "^a[ab]{2,}|ab", "^a[ab]{2}c|ab",
-        "^a[ab]{2}d|ab", "^a[ab]{2}|ab", "^a[ab]|ab", "^a[b]+c|^c$", "^a[b]+c|ab", "^a[b]+c|cd", "^a[b]+|^c$",
-        "^a[b]+|ab", "^a[b]+|cd", "^a[b]?c|^c$", "^a[b]?c|ab", "^a[b]?c|cd", "^a[b]?|^c$", "^a[b]?|ab", "^a[b]?|cd",
-        "^a[b]{0,2}c|^c$", "^a[b]{0,2}c|ab", "^a[b]{0,2}c|cd", "^a[b]{0,2}|^c$", "^a[b]{0,2}|ab", "^a[b]{0,2}|cd",
-        "^a[b]{2,}c|^abc", "^a[b]{2,}c|^c$", "^a[b]{2,}c|ab", "^a[b]{2,}c|cd", "^a[b]{2,}|^abc", "^a[b]{2,}|^c$",
-        "^a[b]{2,}|ab", "^a[b]{2,}|cd", "^a[b]{2}c|^abc", "^a[b]{2}c|^c$", "^a[b]{2}c|ab", "^a[b]{2}c|cd",
-        "^a[b]{2}|^abc", "^a[b]{2}|^c$", "^a[b]{2}|ab", "^a[b]{2}|cd", "^ab*c|ab", "^ab*|ab", "^ab+c|ab", "^ab+|ab",
-        "^ab?c|ab", "^ab?|ab", "^ab{2,}c|^abc", "^ab{2,}c|ab", "^ab{2,}|^abc", "^ab{2,}|ab", "^ab{2}c|^abc",
-        "^ab{2}c|ab", "^ab{2}|^abc", "^ab{2}|ab", "^a{2,}c|^abc", "^a{2,}c|ab", "^a{2,}|^abc", "^a{2,}|ab",
-        "^a{2}c|^abc", "^a{2}c|ab", "^a{2}|^abc", "^a{2}|ab",
-    };
+    private static readonly HashSet<string> KnownMisses = new(StringComparer.Ordinal);
 
     internal static readonly string[] NextValuePatterns =
     [
@@ -301,7 +267,7 @@ public sealed class Tier1RegexpSeekDropsMatchesEngineAgreementTests(ITestOutputH
             ("optional class with a tail", "REGEXP_LIKE(Name, '^[ab]?c')", true, true, true, true),
             ("optional class with an empty tail", "REGEXP_LIKE(Name, '^[ab]?')", true, true, true, true),
             ("alternative that fits the column with its extension", "REGEXP_LIKE(Name, '^ab+|cdefghijk')", true, true, true, true),
-            ("alternative that fills the column without room for its extension", "REGEXP_LIKE(Name, '^ab+|cdefghijkl')", false, true, false, true),
+            ("alternative that fills the column without room for its extension", "REGEXP_LIKE(Name, '^ab+|cdefghijkl')", true, true, true, true),
         ];
 
         foreach (var (collation, type) in new[] { ("Latin1_General_100_CI_AS", "CHAR"), ("Latin1_General_100_BIN2", "NCHAR"), ("Latin1_General_100_CI_AS", "VARCHAR"), ("Latin1_General_100_BIN2", "NVARCHAR") })
@@ -312,6 +278,21 @@ public sealed class Tier1RegexpSeekDropsMatchesEngineAgreementTests(ITestOutputH
                 .ToList();
             var setup = CoveringSetup(collation, type, 10, 20000) + "INSERT INTO dbo.T (Name) VALUES ('xxxxxxxxcd'), ('cdefghijk'), ('cdefghijkl');\nGO\n";
             await AssertShapesAsync($"{type}(10) {collation}", setup, expected);
+        }
+    }
+
+    [Fact]
+    public async Task AnAlternativeThatFillsAShortColumn_IsReportedWhereTheServerLosesIt()
+    {
+        List<Shape> shapes =
+        [
+            new("alternative that fills the column", string.Empty, "REGEXP_LIKE(Name, '^ab+|cd')", true, true),
+            new("alternative longer than the column", string.Empty, "REGEXP_LIKE(Name, '^ab+|cde')", false, false),
+        ];
+
+        foreach (var (collation, type) in new[] { ("Latin1_General_100_CI_AS", "CHAR"), ("Latin1_General_100_BIN2", "NCHAR"), ("Latin1_General_100_CI_AS", "VARCHAR"), ("Latin1_General_100_BIN2", "NVARCHAR") })
+        {
+            await AssertShapesAsync($"{type}(2) {collation}", CoveringSetup(collation, type, 2, 20000), shapes);
         }
     }
 
@@ -416,6 +397,30 @@ public sealed class Tier1RegexpSeekDropsMatchesEngineAgreementTests(ITestOutputH
             new("ignore case or a seekable filter", string.Empty, "REGEXP_LIKE(Name, '^ab', 'i') OR Name = 'zz'", false, true),
         ];
         await AssertShapesAsync("VARCHAR(40) Latin1_General_100_BIN2", CoveringSetup("Latin1_General_100_BIN2", "VARCHAR", 40, 20000), binary);
+    }
+
+    [Fact]
+    public async Task AlternativesThatMayMatchAnywhere_AreReportedBesideAnyRunOrClass()
+    {
+        List<Shape> shapes =
+        [
+            new("run then repeat", string.Empty, "REGEXP_LIKE(Name, '^a+|ab')", true, true),
+            new("class then repeat", string.Empty, "REGEXP_LIKE(Name, '^[ab]+c|ab')", true, true),
+            new("single character class", string.Empty, "REGEXP_LIKE(Name, '^[b]+c|cd')", true, true),
+            new("run then single character class", string.Empty, "REGEXP_LIKE(Name, '^a[b]+c|cd')", true, true),
+            new("anchored value outside a single character class run", string.Empty, "REGEXP_LIKE(Name, '^a[b]+|^c$')", true, true),
+            new("anchored value below a single character class", string.Empty, "REGEXP_LIKE(Name, '^[b]+c|^abc')", true, true),
+            new("counted single character class with no run", string.Empty, "REGEXP_LIKE(Name, '^[b]{2}')", true, true),
+            new("counted single character class with a tail and no run", string.Empty, "REGEXP_LIKE(Name, '^[b]{2,}c')", true, true),
+            new("single character class alone", string.Empty, "REGEXP_LIKE(Name, '^[b]+c')", false, false),
+            new("anchored alternative inside the run", string.Empty, "REGEXP_LIKE(Name, '^a+|^ab')", false, false),
+            new("anchored alternative inside the class", string.Empty, "REGEXP_LIKE(Name, '^[ab]+|^ab')", false, false),
+        ];
+
+        foreach (var (collation, type) in new[] { ("Latin1_General_100_CI_AS", "VARCHAR"), ("Latin1_General_100_BIN2", "NVARCHAR"), ("Latin1_General_100_CS_AS", "NVARCHAR"), ("SQL_Latin1_General_CP1_CI_AS", "VARCHAR") })
+        {
+            await AssertShapesAsync($"{type}(40) {collation}", CoveringSetup(collation, type, 40, 20000), shapes);
+        }
     }
 
     [Fact]

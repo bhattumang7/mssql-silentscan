@@ -233,6 +233,29 @@ public sealed class OutputParameterOracleTests : OracleTestFixture
         Assert.Empty(findings);
     }
 
+    [Theory]
+    [InlineData("SELECT @V = 1 WHERE @f = 1", 999, true)]
+    [InlineData("SELECT @V = COUNT(*) FROM @T HAVING COUNT(*) > 5", 999, true)]
+    [InlineData("SELECT TOP 0 @V = 1", 999, true)]
+    [InlineData("SELECT TOP (0) @V = COUNT(*) FROM @T", 999, true)]
+    [InlineData("SELECT @V = 1 WHERE 1 = 1", 1, false)]
+    [InlineData("SELECT @V = 1 WHERE 1 = 2", 999, true)]
+    [InlineData("SELECT @V = COUNT(*) FROM @T WHERE @f = 1", 0, false)]
+    [InlineData("SELECT @V = COUNT(*) WHERE @f = 1", 0, false)]
+    [InlineData("SELECT TOP 1 @V = 1", 1, false)]
+    [InlineData("SELECT @V = 1", 1, false)]
+    public async Task SelectAssignmentThatAWhereHavingOrTopZeroCanSkip_LeavesTheCallerVariableUnchanged_AndScannerFlagsSoleAssignmentOnlyThen(
+        string assignment, int callerValueAfter, bool flagged)
+    {
+        const string Prelude = "DECLARE @f INT = 0; DECLARE @T TABLE (Id INT); INSERT INTO @T VALUES (1), (2); ";
+
+        Assert.Equal(callerValueAfter, await CallerValueAfterAsync(Prelude + assignment.Replace("@V", "@caller", StringComparison.Ordinal)));
+
+        var findings = Scan("DECLARE @f INT = 0; DECLARE @T TABLE (Id INT); " + assignment.Replace("@V", "@x", StringComparison.Ordinal) + ";");
+
+        Assert.Equal(flagged, findings.Count == 1);
+    }
+
     private async Task<object?> CallerValueAfterAsync(string call)
     {
         await using var connection = await OpenConnectionAsync();

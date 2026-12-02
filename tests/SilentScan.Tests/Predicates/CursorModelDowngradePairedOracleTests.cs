@@ -1,0 +1,42 @@
+using SilentScan.Core.Predicates;
+using SilentScan.Tests.Support;
+
+namespace SilentScan.Tests.Predicates;
+
+[Trait("Category", "Oracle")]
+[Trait("Rule", FindingRuleIds.QueryAntiPatternCursorModelDowngradedRuleId)]
+public sealed class CursorModelDowngradePairedOracleTests : RuleOracle
+{
+    private const string Setup = """
+        CREATE TABLE dbo.K (Id INT NOT NULL PRIMARY KEY);
+        GO
+        CREATE TABLE dbo.H (Id INT NOT NULL);
+        GO
+        INSERT INTO dbo.K VALUES (1), (2), (3);
+        GO
+        INSERT INTO dbo.H VALUES (1), (2), (3);
+        GO
+        """;
+
+    private const string Distinct = "keyset-over-distinct";
+
+    private static IFinding OnAnotherCursor(IFinding finding) =>
+        ((QueryAntiPatternFinding)finding) with { CursorName = "other_cursor" };
+
+    protected override IReadOnlyList<string> ScannerOnlyForms => [StatementForms.Procedure, StatementForms.DynamicSql];
+
+    protected override IReadOnlyList<Func<IFinding, IFinding>> ClaimMutations { get; } = [OnAnotherCursor];
+
+    protected override IReadOnlyList<OracleCase> FiringCases { get; } =
+    [
+        new(Distinct, Setup, "DECLARE c CURSOR LOCAL KEYSET FOR SELECT DISTINCT Id FROM dbo.K;"),
+        new("dynamic-over-group-by", Setup, "DECLARE c CURSOR LOCAL DYNAMIC FOR SELECT Id, COUNT(*) AS C FROM dbo.K GROUP BY Id;"),
+        new("keyset-over-heap", Setup, "DECLARE c CURSOR LOCAL KEYSET FOR SELECT Id FROM dbo.H;"),
+    ];
+
+    protected override IReadOnlyList<SilentCase> SilentCases { get; } =
+    [
+        new(new("keyset-over-primary-key", Setup, "DECLARE c CURSOR LOCAL KEYSET FOR SELECT Id FROM dbo.K;"), Distinct),
+        new(new("keyset-with-aggregate-in-subquery", Setup, "DECLARE c CURSOR LOCAL KEYSET FOR SELECT Id, (SELECT MAX(Id) FROM dbo.H) AS M FROM dbo.K;"), Distinct),
+    ];
+}

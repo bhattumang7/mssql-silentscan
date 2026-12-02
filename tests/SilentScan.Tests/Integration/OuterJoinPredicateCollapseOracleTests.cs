@@ -128,6 +128,55 @@ public sealed class OuterJoinPredicateCollapseOracleTests : OracleTestFixture
             SELECT p.Id FROM dbo.Parent p LEFT JOIN dbo.Child c ON c.ParentId = p.Id WHERE c.Status IS NOT DISTINCT FROM NULL;
         END
         GO
+        CREATE TABLE dbo.Ref (Id INT NOT NULL PRIMARY KEY, Label VARCHAR(10) NOT NULL);
+        GO
+        CREATE TABLE dbo.Total (Id INT NOT NULL PRIMARY KEY, RefId INT NOT NULL CONSTRAINT FK_Total_Ref FOREIGN KEY REFERENCES dbo.Ref (Id));
+        GO
+        CREATE TABLE dbo.NullableFk (Id INT NOT NULL PRIMARY KEY, RefId INT NULL CONSTRAINT FK_NullableFk_Ref FOREIGN KEY REFERENCES dbo.Ref (Id));
+        GO
+        CREATE TABLE dbo.Unchecked (Id INT NOT NULL PRIMARY KEY, RefId INT NOT NULL);
+        GO
+        INSERT INTO dbo.Ref (Id, Label) VALUES (1, 'A'), (2, 'B');
+        INSERT INTO dbo.Total (Id, RefId) VALUES (1, 1), (2, 2), (3, 2);
+        INSERT INTO dbo.NullableFk (Id, RefId) VALUES (1, 1), (2, NULL);
+        INSERT INTO dbo.Unchecked (Id, RefId) VALUES (1, 1), (2, 99);
+        ALTER TABLE dbo.Unchecked WITH NOCHECK ADD CONSTRAINT FK_Unchecked_Ref FOREIGN KEY (RefId) REFERENCES dbo.Ref (Id);
+        GO
+        CREATE PROCEDURE dbo.P_TotalForeignKeyJoinNoFire AS
+        BEGIN
+            SELECT t.Id FROM dbo.Total t LEFT JOIN dbo.Ref r ON r.Id = t.RefId WHERE r.Label = 'A';
+        END
+        GO
+        CREATE PROCEDURE dbo.P_TotalForeignKeyRightJoinNoFire AS
+        BEGIN
+            SELECT t.Id FROM dbo.Ref r RIGHT JOIN dbo.Total t ON t.RefId = r.Id WHERE r.Label IS NOT NULL;
+        END
+        GO
+        CREATE PROCEDURE dbo.P_NullableForeignKeyJoinFires AS
+        BEGIN
+            SELECT t.Id FROM dbo.NullableFk t LEFT JOIN dbo.Ref r ON r.Id = t.RefId WHERE r.Label IS NOT NULL;
+        END
+        GO
+        CREATE PROCEDURE dbo.P_UntrustedForeignKeyJoinFires AS
+        BEGIN
+            SELECT t.Id FROM dbo.Unchecked t LEFT JOIN dbo.Ref r ON r.Id = t.RefId WHERE r.Label IS NOT NULL;
+        END
+        GO
+        CREATE PROCEDURE dbo.P_TotalForeignKeyJoinWithExtraConditionFires AS
+        BEGIN
+            SELECT t.Id FROM dbo.Total t LEFT JOIN dbo.Ref r ON r.Id = t.RefId AND r.Label = 'A' WHERE r.Label IS NOT NULL;
+        END
+        GO
+        CREATE PROCEDURE dbo.P_LeftJoinIsNotDistinctFromLiteralFires AS
+        BEGIN
+            SELECT p.Id FROM dbo.Parent p LEFT JOIN dbo.Child c ON c.ParentId = p.Id WHERE c.Status IS NOT DISTINCT FROM 'X';
+        END
+        GO
+        CREATE PROCEDURE dbo.P_LeftJoinIsNotDistinctFromVariableNoFire @s VARCHAR(10) AS
+        BEGIN
+            SELECT p.Id FROM dbo.Parent p LEFT JOIN dbo.Child c ON c.ParentId = p.Id WHERE c.Status IS NOT DISTINCT FROM @s;
+        END
+        GO
         CREATE PROCEDURE dbo.P_ArithmeticOperandFires AS
         BEGIN
             SELECT p.Id FROM dbo.Parent p LEFT JOIN dbo.Child c ON c.ParentId = p.Id WHERE c.Amount + 1 = 6;
@@ -306,6 +355,67 @@ public sealed class OuterJoinPredicateCollapseOracleTests : OracleTestFixture
         var findings = await FindingsForAsync("P_LikeFires");
 
         Assert.Single(findings);
+    }
+
+    [Theory]
+    [InlineData("P_TotalForeignKeyJoinNoFire")]
+    [InlineData("P_TotalForeignKeyRightJoinNoFire")]
+    public async Task JoinThroughATrustedNonNullForeignKey_DoesNotFire_BecauseEveryPreservedRowHasAMatch(string procedure)
+    {
+        var findings = await FindingsForAsync(procedure);
+        var plain = await ScalarAsync<int>("SELECT COUNT(*) FROM dbo.Total t LEFT JOIN dbo.Ref r ON r.Id = t.RefId;");
+        var rejecting = await ScalarAsync<int>("SELECT COUNT(*) FROM dbo.Total t LEFT JOIN dbo.Ref r ON r.Id = t.RefId WHERE r.Label IS NOT NULL;");
+
+        Assert.Empty(findings);
+        Assert.Equal(plain, rejecting);
+    }
+
+    [Theory]
+    [InlineData("P_NullableForeignKeyJoinFires", "NullableFk")]
+    [InlineData("P_UntrustedForeignKeyJoinFires", "Unchecked")]
+    public async Task JoinThroughAForeignKeyThatDoesNotGuaranteeAMatch_Fires_BecauseTheUnmatchedRowIsDropped(string procedure, string table)
+    {
+        var findings = await FindingsForAsync(procedure);
+        var plain = await ScalarAsync<int>($"SELECT COUNT(*) FROM dbo.{table} t LEFT JOIN dbo.Ref r ON r.Id = t.RefId;");
+        var rejecting = await ScalarAsync<int>($"SELECT COUNT(*) FROM dbo.{table} t LEFT JOIN dbo.Ref r ON r.Id = t.RefId WHERE r.Label IS NOT NULL;");
+
+        Assert.Single(findings);
+        Assert.Equal(plain - 1, rejecting);
+    }
+
+    [Fact]
+    public async Task ForeignKeyJoinWithAnExtraOnCondition_Fires_BecauseTheMatchCanBeRestricted()
+    {
+        var findings = await FindingsForAsync("P_TotalForeignKeyJoinWithExtraConditionFires");
+        var plain = await ScalarAsync<int>("SELECT COUNT(*) FROM dbo.Total t LEFT JOIN dbo.Ref r ON r.Id = t.RefId AND r.Label = 'A';");
+        var rejecting = await ScalarAsync<int>("SELECT COUNT(*) FROM dbo.Total t LEFT JOIN dbo.Ref r ON r.Id = t.RefId AND r.Label = 'A' WHERE r.Label IS NOT NULL;");
+
+        Assert.Single(findings);
+        Assert.True(rejecting < plain);
+    }
+
+    [Fact]
+    public async Task IsNotDistinctFromNonNullLiteralOnNullSuppliedColumn_Fires_AndReturnsTheInnerJoinRows()
+    {
+        var findings = await FindingsForAsync("P_LeftJoinIsNotDistinctFromLiteralFires");
+        var left = await ScalarAsync<int>("SELECT COUNT(*) FROM dbo.Parent p LEFT JOIN dbo.Child c ON c.ParentId = p.Id WHERE c.Status IS NOT DISTINCT FROM 'X';");
+        var inner = await ScalarAsync<int>("SELECT COUNT(*) FROM dbo.Parent p INNER JOIN dbo.Child c ON c.ParentId = p.Id WHERE c.Status IS NOT DISTINCT FROM 'X';");
+        var unmatchedKept = await ScalarAsync<int>("SELECT COUNT(*) FROM dbo.Parent p LEFT JOIN dbo.Child c ON c.ParentId = p.Id WHERE c.Status IS DISTINCT FROM 'X';");
+
+        Assert.Single(findings);
+        Assert.Equal(inner, left);
+        Assert.Equal(1, left);
+        Assert.Equal(1, unmatchedKept);
+    }
+
+    [Fact]
+    public async Task IsNotDistinctFromVariableOnNullSuppliedColumn_DoesNotFire_BecauseTheVariableCanBeNull()
+    {
+        var findings = await FindingsForAsync("P_LeftJoinIsNotDistinctFromVariableNoFire");
+        var matchesUnmatchedRows = await ScalarAsync<int>("DECLARE @s VARCHAR(10) = NULL; SELECT COUNT(*) FROM dbo.Parent p LEFT JOIN dbo.Child c ON c.ParentId = p.Id WHERE c.Status IS NOT DISTINCT FROM @s;");
+
+        Assert.Empty(findings);
+        Assert.Equal(1, matchesUnmatchedRows);
     }
 
     [Fact]

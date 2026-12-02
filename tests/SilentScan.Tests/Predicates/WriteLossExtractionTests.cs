@@ -478,6 +478,28 @@ public sealed class WriteLossExtractionTests
         Assert.Equal(truncates, findings.Any(finding => finding.Kind == WriteLossKind.LengthTruncation));
     }
 
+    [Theory]
+    [InlineData("INT", "VARCHAR(2)", "LEFT(@i, 2)", false)]
+    [InlineData("INT", "VARCHAR(3)", "RIGHT(@i, 3)", false)]
+    [InlineData("INT", "VARCHAR(12)", "LEFT(@i, 20)", false)]
+    [InlineData("INT", "VARCHAR(12)", "RIGHT(@i, 100)", false)]
+    [InlineData("TINYINT", "VARCHAR(4)", "LEFT(@i, 9)", false)]
+    [InlineData("SMALLINT", "VARCHAR(6)", "RIGHT(@i, 9)", false)]
+    [InlineData("BIGINT", "VARCHAR(9)", "LEFT(@i, 9)", false)]
+    [InlineData("BIGINT", "VARCHAR(24)", "RIGHT(@i, 30)", false)]
+    [InlineData("INT", "VARCHAR(1)", "LEFT(@i, 2)", true)]
+    [InlineData("INT", "VARCHAR(2)", "RIGHT(@i, 3)", true)]
+    [InlineData("INT", "VARCHAR(11)", "LEFT(@i, 20)", true)]
+    [InlineData("TINYINT", "VARCHAR(3)", "LEFT(@i, 9)", true)]
+    [InlineData("BIGINT", "VARCHAR(23)", "RIGHT(@i, 30)", true)]
+    [InlineData("INT", "VARCHAR(2)", "LTRIM(@i)", true)]
+    public void Extract_LeftOrRightOfAnInteger_TypedAsTheEngineTypesItAndLosesOnlyAboveThatWidth(string sourceType, string targetType, string expression, bool loses)
+    {
+        var findings = Extract($"DECLARE @i {sourceType} = 1; DECLARE @t {targetType} = {expression};");
+
+        Assert.Equal(loses, findings.Any(finding => finding.Kind is WriteLossKind.LengthTruncation or WriteLossKind.TextConversionPrecisionLoss));
+    }
+
     [Fact]
     public void Extract_SetVariableWithLossyLiteral_FlagsWriteLoss()
     {

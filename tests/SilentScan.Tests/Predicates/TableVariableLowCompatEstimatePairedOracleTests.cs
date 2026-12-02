@@ -19,6 +19,8 @@ public sealed class TableVariableLowCompatEstimatePairedOracleTests : RuleOracle
 
     private const string Recompiled = Base + "\nCREATE PROCEDURE dbo.P AS BEGIN DECLARE @t TABLE (Id INT); INSERT INTO @t SELECT TOP (20000) Id FROM dbo.Big; SELECT b.Id FROM dbo.Big b JOIN @t t ON b.Id = t.Id OPTION (RECOMPILE); END\nGO\n";
 
+    private const string Forced = Base + "\nCREATE PROCEDURE dbo.P AS BEGIN DECLARE @t TABLE (Id INT); INSERT INTO @t SELECT TOP (20000) Id FROM dbo.Big; SELECT b.Id FROM dbo.Big b JOIN @t t ON b.Id = t.Id OPTION (USE HINT('FORCE_DEFERRED_COMPILATION_TV')); END\nGO\n";
+
     private const string FixedEstimate = "table-variable-joined-below-compat-150";
 
     private const string Statement = "EXEC dbo.P;";
@@ -39,5 +41,6 @@ public sealed class TableVariableLowCompatEstimatePairedOracleTests : RuleOracle
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
     [
         new(new("statement-with-option-recompile", Recompiled, Statement), FixedEstimate, OwnSetup: true),
+        new(new("statement-hint-forces-deferred-compilation", Forced, Statement), FixedEstimate, OwnSetup: true),
     ];
 }

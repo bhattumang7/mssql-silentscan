@@ -99,6 +99,92 @@ public sealed class NonSargablePredicateScannerTests
         Assert.Empty(findings);
     }
 
+    [Theory]
+    [InlineData("IIF(1 = 1, Quantity, 0) = 5", null, null)]
+    [InlineData("IIF(1 = 0, 0, Quantity) = 5", null, null)]
+    [InlineData("CASE WHEN 1 = 1 THEN Quantity END = 5", null, null)]
+    [InlineData("CASE WHEN 1 = 0 THEN 0 WHEN 1 = 1 THEN Quantity ELSE 0 END = 5", null, null)]
+    [InlineData("CASE 1 WHEN 1 THEN Quantity ELSE 0 END = 5", null, null)]
+    [InlineData("CASE WHEN @p = 1 THEN Quantity ELSE Quantity END = 5", null, null)]
+    [InlineData("COALESCE(Quantity, Quantity) = 5", null, null)]
+    [InlineData("CHOOSE(2, 0, Quantity) = 5", null, null)]
+    [InlineData("NULLIF(Quantity, NULL) = 5", null, null)]
+    [InlineData("CAST(ISNULL(Quantity, 0) AS BIGINT) = 5", null, null)]
+    [InlineData("CAST(IIF(1 = 1, Quantity, 0) AS BIGINT) = 5", null, null)]
+    [InlineData("IIF(@p = 1, Quantity, 0) = 5", SargabilityFindingKind.FunctionWrappedColumn, "IIF")]
+    [InlineData("IIF(1 = 1 AND @p = 1, Quantity, 0) = 5", SargabilityFindingKind.FunctionWrappedColumn, "IIF")]
+    [InlineData("CASE WHEN @p = 1 THEN Quantity END = 5", SargabilityFindingKind.FunctionWrappedColumn, "CASE")]
+    [InlineData("CASE WHEN 1 = 1 THEN ABS(Quantity) END = 5", SargabilityFindingKind.FunctionWrappedColumn, "CASE")]
+    [InlineData("COALESCE(Quantity, 0) = 5", SargabilityFindingKind.FunctionWrappedColumn, "COALESCE")]
+    [InlineData("NULLIF(Quantity, 0) = 5", SargabilityFindingKind.FunctionWrappedColumn, "NULLIF")]
+    [InlineData("IIF(1 = 1, Label, 0) = '5'", SargabilityFindingKind.FunctionWrappedColumn, "IIF")]
+    [InlineData("CAST(ISNULL(Backorder, 0) AS BIGINT) = 5", SargabilityFindingKind.CastOrConvertOnColumn, "CAST")]
+    public void WrapperThatTheEngineReducesToTheBareColumn_DoesNotFire(string predicate, SargabilityFindingKind? expectedKind, string? expectedDetail)
+    {
+        var sql = $"""
+            CREATE TABLE dbo.Orders (OrderId INT NOT NULL PRIMARY KEY, Quantity INT NOT NULL, Backorder INT NULL, Label VARCHAR(10) NOT NULL);
+            GO
+            CREATE INDEX IX_Orders_Quantity ON dbo.Orders(Quantity);
+            CREATE INDEX IX_Orders_Backorder ON dbo.Orders(Backorder);
+            CREATE INDEX IX_Orders_Label ON dbo.Orders(Label);
+            GO
+            CREATE PROCEDURE dbo.Find @p INT AS SELECT OrderId FROM dbo.Orders WHERE {predicate};
+            """;
+
+        var findings = ScanSqlWithCatalog(sql);
+
+        if (expectedKind is null)
+        {
+            Assert.Empty(findings);
+            return;
+        }
+
+        var finding = Assert.Single(findings);
+        Assert.Equal(expectedKind, finding.Kind);
+        Assert.Equal(expectedDetail, finding.Detail);
+    }
+
+    [Theory]
+    [InlineData("CAST(A AS BIGINT)", "CONVERT(BIGINT, A) = 5", false)]
+    [InlineData("CONVERT(BIGINT, A)", "CAST(A AS BIGINT) = 5", false)]
+    [InlineData("CONVERT(BIGINT, A, 0)", "CAST(A AS BIGINT) = 5", false)]
+    [InlineData("CAST(A AS BIGINT)", "CONVERT(BIGINT, A, 0) = 5", false)]
+    [InlineData("IIF(A > 1, A, 0)", "CASE WHEN A > 1 THEN A ELSE 0 END = 5", false)]
+    [InlineData("CASE WHEN A > 1 THEN A ELSE 0 END", "IIF(A > 1, A, 0) = 5", false)]
+    [InlineData("IIF(A > 1, A, 0)", "IIF(A > 1, A, 0) = 5", false)]
+    [InlineData("CASE A WHEN 1 THEN 10 ELSE A END", "CASE WHEN A = 1 THEN 10 ELSE A END = 5", false)]
+    [InlineData("CASE WHEN A = 1 THEN 10 END", "CASE A WHEN 1 THEN 10 ELSE NULL END = 5", false)]
+    [InlineData("COALESCE(B, 0)", "COALESCE(B, 0) = 5", false)]
+    [InlineData("NULLIF(B, 0)", "NULLIF(B, 0) = 5", false)]
+    [InlineData("-A", "-A = -5", false)]
+    [InlineData("A * 1.5", "A * 1.5 = 7.5", false)]
+    [InlineData("CASE WHEN A > 1 AND B < 5 THEN A ELSE -A END", "IIF(A > 1 AND B < 5, A, -A) = -7", false)]
+    [InlineData("CASE WHEN B IS NULL THEN 0 ELSE B END", "IIF(B IS NULL, 0, B) = 5", false)]
+    [InlineData("IIF(A <> 1, A, 9)", "IIF(A != 1, A, 9) = 5", false)]
+    [InlineData("IIF(A > 1, A, 0)", "IIF(A >= 1, A, 0) = 5", true)]
+    [InlineData("IIF(A > 1, A, 0)", "IIF(1 < A, A, 0) = 5", true)]
+    [InlineData("IIF(A > 1, A, 0)", "IIF(A > 1, A, 1) = 5", true)]
+    [InlineData("CASE WHEN A = 1 THEN 10 WHEN A = 2 THEN 20 END", "CASE WHEN A = 2 THEN 20 WHEN A = 1 THEN 10 END = 5", true)]
+    [InlineData("COALESCE(B, 0)", "COALESCE(B, 1) = 5", true)]
+    [InlineData("A * 1.5", "A * 1.50 = 7.5", true)]
+    [InlineData("A * 1.5", "1.5 * A = 7.5", true)]
+    [InlineData("-A", "0 - A = -5", true)]
+    [InlineData("A + 1", "1 + A = 5", true)]
+    public void IndexedComputedColumnWithTheSameExpressionTree_SuppressesTheWrapperFindingOnlyWhenTheEngineMatchesIt(string definition, string predicate, bool fires)
+    {
+        var sql = $"""
+            CREATE TABLE dbo.Orders (OrderId INT NOT NULL PRIMARY KEY, A INT NOT NULL, B INT NULL, Calc AS {definition});
+            GO
+            CREATE INDEX IX_Orders_A ON dbo.Orders(A);
+            CREATE INDEX IX_Orders_B ON dbo.Orders(B);
+            CREATE INDEX IX_Orders_Calc ON dbo.Orders(Calc);
+            GO
+            CREATE PROCEDURE dbo.Find AS SELECT OrderId FROM dbo.Orders WHERE {predicate};
+            """;
+
+        Assert.Equal(fires, ScanSqlWithCatalog(sql).Count > 0);
+    }
+
     [Fact]
     public void ConvertOnColumn_NoOpConvertToSameCategory_DoesNotFire()
     {
@@ -567,7 +653,7 @@ public sealed class NonSargablePredicateScannerTests
     }
 
     [Fact]
-    public void LeadingWildcardLike_PatternHasEscapeClause_DoesNotFire()
+    public void LeadingWildcardLike_PatternHasEscapeClauseButStartsWithUnescapedWildcard_Fires()
     {
         var sql = """
             CREATE TABLE dbo.Users (UserId INT NOT NULL PRIMARY KEY, DisplayName NVARCHAR(40) NOT NULL);
@@ -575,6 +661,21 @@ public sealed class NonSargablePredicateScannerTests
             CREATE INDEX IX_Users_DisplayName ON dbo.Users(DisplayName);
             GO
             SELECT UserId FROM dbo.Users WHERE DisplayName LIKE '_ozar' ESCAPE '$';
+            """;
+        var findings = ScanSql(sql);
+
+        Assert.Single(findings);
+    }
+
+    [Fact]
+    public void LeadingWildcardLike_PatternStartsWithEscapedWildcard_DoesNotFire()
+    {
+        var sql = """
+            CREATE TABLE dbo.Users (UserId INT NOT NULL PRIMARY KEY, DisplayName NVARCHAR(40) NOT NULL);
+            GO
+            CREATE INDEX IX_Users_DisplayName ON dbo.Users(DisplayName);
+            GO
+            SELECT UserId FROM dbo.Users WHERE DisplayName LIKE '$_ozar%' ESCAPE '$';
             """;
         var findings = ScanSql(sql);
 
@@ -702,6 +803,10 @@ public sealed class NonSargablePredicateScannerTests
     [InlineData(@"^\w12")]
     [InlineData(@"^\Qab\E")]
     [InlineData("^ab[[:alpha:]]")]
+    [InlineData("^a[b]c|cd")]
+    [InlineData("^[b]?|cd")]
+    [InlineData("^[b]?")]
+    [InlineData("^[b]$")]
     public void RegexpLikePattern_NoSeekableLeadingRun_Fires(string pattern)
     {
         var findings = ScanSql(RegexpQuery(pattern));
@@ -793,6 +898,10 @@ public sealed class NonSargablePredicateScannerTests
     [InlineData("^ab[c]{3}", "", "counted-class")]
     [InlineData("^a[b]{2,}", "", "counted-class")]
     [InlineData("^a[b]{2,4}c", "", "counted-class")]
+    [InlineData("^[b]{2}", "", "counted-class")]
+    [InlineData("^ab+|ab", "", "alternation")]
+    [InlineData("^a[b]+|cd", "", "alternation")]
+    [InlineData("^a[b]{2}|cd", "", "alternation")]
     public void RegexpLikeSeekRange_ThatCannotCoverEveryMatch_FiresAsDroppedMatches(string pattern, string flags, string detail)
     {
         foreach (var collation in new[] { "Latin1_General_100_CI_AS", "Latin1_General_100_CS_AS", "Latin1_General_100_BIN2", "SQL_Latin1_General_CP1_CI_AS" })
@@ -809,12 +918,9 @@ public sealed class NonSargablePredicateScannerTests
     [InlineData("^ab+")]
     [InlineData("^ab+|^abc")]
     [InlineData("^ab+|^ab")]
-    [InlineData("^ab+|ab")]
     [InlineData("^ab+(c|d)")]
     [InlineData("^ab+[|]cd")]
     [InlineData(@"^ab+\|cd")]
-    [InlineData("^a[b]+|cd")]
-    [InlineData("^a[b]c|cd")]
     [InlineData("^[ab]+c")]
     [InlineData("^[ab]+")]
     [InlineData("^[ab]c")]
@@ -828,9 +934,8 @@ public sealed class NonSargablePredicateScannerTests
     [InlineData("^ab[c]{1}")]
     [InlineData("^ab[c]{0,2}")]
     [InlineData("^a[b]{2}$")]
-    [InlineData("^a[b]{2}|cd")]
     [InlineData("^a[B]{2}")]
-    [InlineData("^[b]{2}")]
+    [InlineData("^[b]c")]
     [InlineData("^ab[c]{2}x(y)")]
     public void RegexpLikeSeekRange_ThatCoversEveryMatchOrIsNotProven_DoesNotFire(string pattern)
     {
@@ -850,7 +955,7 @@ public sealed class NonSargablePredicateScannerTests
     }
 
     [Theory]
-    [InlineData("^ab+|cd", "VARCHAR(2)")]
+    [InlineData("^ab+|cde", "VARCHAR(2)")]
     [InlineData("^a[b]{2}", "VARCHAR(3)")]
     [InlineData("^[ab]?c", "VARCHAR(1)")]
     [InlineData("^ab+|cd", "INT")]
@@ -983,11 +1088,12 @@ public sealed class NonSargablePredicateScannerTests
     [InlineData("^ab+|cd", "NCHAR(10)", true)]
     [InlineData("^[ab]?c", "CHAR(10)", true)]
     [InlineData("^[ab]?", "CHAR(10)", true)]
-    [InlineData("^ab+|cd", "CHAR(2)", false)]
+    [InlineData("^ab+|cd", "CHAR(2)", true)]
     [InlineData("^ab+|cd", "CHAR(3)", true)]
     [InlineData("^ab+|cd", "NCHAR(3)", true)]
-    [InlineData("^ab+|cd", "VARCHAR(2)", false)]
-    [InlineData("^ab+|cd", "NVARCHAR(2)", false)]
+    [InlineData("^ab+|cd", "VARCHAR(2)", true)]
+    [InlineData("^ab+|cd", "NVARCHAR(2)", true)]
+    [InlineData("^ab+|cde", "VARCHAR(2)", false)]
     [InlineData("^ab+|cd", "NVARCHAR(3)", true)]
     [InlineData("^a[b]{2}", "CHAR(4)", true)]
     [InlineData("^a[b]{2}", "CHAR(3)", false)]

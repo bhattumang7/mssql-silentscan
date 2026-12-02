@@ -38,6 +38,28 @@ public sealed class VerdictClassifierTests
         Assert.Equal(Verdict.ScanForced, VerdictClassifier.Classify(column, value));
     }
 
+    [Theory]
+    [InlineData("SQL_Latin1_General_CP437_BIN")]
+    [InlineData("SQL_Latin1_General_CP850_BIN")]
+    public void Classify_VarcharColumnVsNVarcharValue_SqlBinaryCollationThatKeepsTheComputedRange_IsNotScanForced(string collationName)
+    {
+        var column = new SqlType(SqlTypeCategory.VarChar, Length: 20, Collation: new Collation(collationName));
+        var value = new SqlType(SqlTypeCategory.NVarChar, Length: 20);
+
+        Assert.NotEqual(Verdict.ScanForced, VerdictClassifier.Classify(column, value));
+    }
+
+    [Theory]
+    [InlineData("SQL_Latin1_General_CP437_BIN2")]
+    [InlineData("SQL_Latin1_General_CP850_BIN2")]
+    public void Classify_VarcharColumnVsNVarcharValue_SqlBinary2Collation_StaysScanForced(string collationName)
+    {
+        var column = new SqlType(SqlTypeCategory.VarChar, Length: 20, Collation: new Collation(collationName));
+        var value = new SqlType(SqlTypeCategory.NVarChar, Length: 20);
+
+        Assert.Equal(Verdict.ScanForced, VerdictClassifier.Classify(column, value));
+    }
+
     [Fact]
     public void Classify_VarcharColumnVsNVarcharValue_UnprobedWindowsFamilyCollation_FallsBackToRangeSeek()
     {
@@ -757,6 +779,67 @@ public sealed class VerdictClassifierTests
         var other = new SqlType(SqlTypeCategory.VarChar, IsMax: true, Collation: new Collation("SQL_Latin1_General_CP1_CI_AS"));
 
         Assert.Equal(Verdict.RangeSeek, VerdictClassifier.ClassifyWithReason(column, other, otherIsColumn: false).Verdict);
+    }
+
+    public static TheoryData<SqlTypeCategory, int?, int?, SqlTypeCategory, string?, Verdict> DecimalAgainstApproximateCases() => new()
+    {
+        { SqlTypeCategory.Decimal, 1, 0, SqlTypeCategory.Float, "=", Verdict.SeekPreserved },
+        { SqlTypeCategory.Decimal, 15, 0, SqlTypeCategory.Float, "=", Verdict.SeekPreserved },
+        { SqlTypeCategory.Decimal, 15, 0, SqlTypeCategory.Float, "<", Verdict.SeekPreserved },
+        { SqlTypeCategory.Decimal, 15, 0, SqlTypeCategory.Float, "IN", Verdict.SeekPreserved },
+        { SqlTypeCategory.Decimal, 16, 0, SqlTypeCategory.Float, "=", Verdict.RangeSeek },
+        { SqlTypeCategory.Decimal, 38, 0, SqlTypeCategory.Float, "=", Verdict.RangeSeek },
+        { SqlTypeCategory.Decimal, 10, 2, SqlTypeCategory.Float, "=", Verdict.RangeSeek },
+        { SqlTypeCategory.Decimal, 15, 1, SqlTypeCategory.Float, "=", Verdict.RangeSeek },
+        { SqlTypeCategory.Decimal, 7, 0, SqlTypeCategory.Real, "=", Verdict.SeekPreserved },
+        { SqlTypeCategory.Decimal, 8, 0, SqlTypeCategory.Real, "=", Verdict.RangeSeek },
+        { SqlTypeCategory.Decimal, 15, 0, SqlTypeCategory.Real, "=", Verdict.RangeSeek },
+        { SqlTypeCategory.Decimal, null, null, SqlTypeCategory.Float, "=", Verdict.RangeSeek },
+        { SqlTypeCategory.Decimal, 10, 0, SqlTypeCategory.Float, "LIKE", Verdict.ScanForced },
+        { SqlTypeCategory.Decimal, 10, 0, SqlTypeCategory.Float, "<>", Verdict.SeekPreserved },
+        { SqlTypeCategory.Decimal, 10, 0, SqlTypeCategory.Float, "<=", Verdict.SeekPreserved },
+        { SqlTypeCategory.Decimal, 10, 0, SqlTypeCategory.Float, ">=", Verdict.SeekPreserved },
+        { SqlTypeCategory.Decimal, 10, 0, SqlTypeCategory.Float, "!<", Verdict.SeekPreserved },
+        { SqlTypeCategory.Decimal, 10, 0, SqlTypeCategory.Float, "!>", Verdict.SeekPreserved },
+        { SqlTypeCategory.Decimal, 10, 0, SqlTypeCategory.Float, "NOT IN", Verdict.RangeSeek },
+        { SqlTypeCategory.Decimal, 10, 0, SqlTypeCategory.Float, "IS DISTINCT FROM", Verdict.RangeSeek },
+        { SqlTypeCategory.Decimal, 10, 0, SqlTypeCategory.Float, null, Verdict.RangeSeek },
+        { SqlTypeCategory.Decimal, 16, 0, SqlTypeCategory.Float, "NOT IN", Verdict.RangeSeek },
+        { SqlTypeCategory.Decimal, 15, null, SqlTypeCategory.Float, "=", Verdict.RangeSeek },
+        { SqlTypeCategory.Decimal, null, 0, SqlTypeCategory.Float, "=", Verdict.RangeSeek },
+        { SqlTypeCategory.Decimal, null, 0, SqlTypeCategory.Real, "=", Verdict.RangeSeek },
+        { SqlTypeCategory.BigInt, null, null, SqlTypeCategory.Float, "=", Verdict.RangeSeek },
+        { SqlTypeCategory.Money, null, null, SqlTypeCategory.Float, "=", Verdict.RangeSeek },
+        { SqlTypeCategory.Int, null, null, SqlTypeCategory.Real, "=", Verdict.RangeSeek },
+        { SqlTypeCategory.Int, null, null, SqlTypeCategory.Float, "=", Verdict.SeekPreserved },
+    };
+
+    [Theory]
+    [MemberData(nameof(DecimalAgainstApproximateCases))]
+    public void Classify_DecimalColumnVsApproximateValue_SeeksDirectlyOnlyWhenTheConversionIsExactAndIntegral(
+        SqlTypeCategory columnCategory, int? precision, int? scale, SqlTypeCategory otherCategory, string? operatorText, Verdict expected)
+    {
+        var column = new SqlType(columnCategory, Precision: precision, Scale: scale);
+        var other = new SqlType(otherCategory);
+
+        Assert.Equal(expected, VerdictClassifier.Classify(column, other, operatorText: operatorText));
+    }
+
+    [Theory]
+    [InlineData("float(1)", SqlTypeCategory.Real)]
+    [InlineData("float(24)", SqlTypeCategory.Real)]
+    [InlineData("real", SqlTypeCategory.Real)]
+    [InlineData("float(25)", SqlTypeCategory.Float)]
+    [InlineData("float(53)", SqlTypeCategory.Float)]
+    [InlineData("float", SqlTypeCategory.Float)]
+    public void FloatWithAtMost24MantissaBitsResolvesToRealBeforeTheClassifierSeesIt(string syntax, SqlTypeCategory expected)
+    {
+        var parser = new Microsoft.SqlServer.TransactSql.ScriptDom.TSql160Parser(initialQuotedIdentifiers: true);
+        var fragment = parser.Parse(new StringReader($"DECLARE @x {syntax};"), out var errors);
+        Assert.Empty(errors);
+        var declare = (Microsoft.SqlServer.TransactSql.ScriptDom.DeclareVariableStatement)((Microsoft.SqlServer.TransactSql.ScriptDom.TSqlScript)fragment).Batches[0].Statements[0];
+
+        Assert.Equal(expected, SilentScan.Core.Parsing.SqlTypeReferenceResolver.Resolve(declare.Declarations[0].DataType, columnCollation: null)!.Category);
     }
 
     [Theory]

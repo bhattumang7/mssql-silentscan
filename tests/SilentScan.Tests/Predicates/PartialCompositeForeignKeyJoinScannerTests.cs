@@ -262,6 +262,43 @@ public sealed class PartialCompositeForeignKeyJoinScannerTests
         Assert.Empty(findings);
     }
 
+    public static TheoryData<string> ChildExpressionsThatAreNotProvablyOneValuePerChildRow() =>
+    [
+        "ol.RevisionId + ABS(CHECKSUM(NEWID()))",
+        "ol.RevisionId + DATEPART(SECOND, GETDATE())",
+        "ol.RevisionId + CAST(RAND() * 2 AS INT)",
+        "dbo.RevisionOf(ol.RevisionId)",
+        "(SELECT TOP (1) x.RevisionId FROM dbo.Orders AS x)",
+        "ol.RevisionId + @@ROWCOUNT",
+        "ISNULL(ol.RevisionId, o.OrderId)",
+        "ol.LineId COLLATE Latin1_General_CI_AS",
+    ];
+
+    [Theory]
+    [MemberData(nameof(ChildExpressionsThatAreNotProvablyOneValuePerChildRow))]
+    public void ChildExpressionThatIsNotDeterministicAndChildRowOnly_StillFires(string childExpression)
+    {
+        var catalog = BuildCatalog();
+        var findings = Scan(
+            $"SELECT 1 FROM dbo.OrderLines ol JOIN dbo.Orders o ON ol.OrderId = o.OrderId AND {childExpression} = o.RevisionId;", catalog);
+
+        Assert.Single(findings);
+    }
+
+    [Theory]
+    [InlineData("ISNULL(ol.RevisionId, -1)")]
+    [InlineData("ol.RevisionId + 0")]
+    [InlineData("CAST(ol.RevisionId AS BIGINT)")]
+    [InlineData("ABS(ol.RevisionId)")]
+    public void ChildExpressionThatIsDeterministicAndChildRowOnly_NeverFires(string childExpression)
+    {
+        var catalog = BuildCatalog();
+        var findings = Scan(
+            $"SELECT 1 FROM dbo.OrderLines ol JOIN dbo.Orders o ON ol.OrderId = o.OrderId AND {childExpression} = o.RevisionId;", catalog);
+
+        Assert.Empty(findings);
+    }
+
     [Fact]
     public void ColumnPairEquatedThroughAThirdTable_NeverFires()
     {
