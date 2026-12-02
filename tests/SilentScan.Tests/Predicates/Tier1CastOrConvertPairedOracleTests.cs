@@ -18,6 +18,8 @@ public sealed class Tier1CastOrConvertPairedOracleTests : RuleOracle
 
     private const string Wrapped = "wrapped-column-predicate";
 
+    private const string NonLiteralStyle = "convert-with-a-variable-style";
+
     protected override IReadOnlyList<Func<IFinding, IFinding>> ClaimMutations { get; } =
     [
         finding => ((SargabilityFinding)finding) with { TableQualifiedName = "dbo.Other" },
@@ -27,10 +29,13 @@ public sealed class Tier1CastOrConvertPairedOracleTests : RuleOracle
     protected override IReadOnlyList<OracleCase> FiringCases { get; } =
     [
         new(Wrapped, Setup, "SELECT Id FROM dbo.T WHERE CAST(X AS VARCHAR(10)) = '5';"),
+        new(NonLiteralStyle, Setup, "SELECT Id FROM dbo.T WHERE CONVERT(BIGINT, Id, X - X) = 5;"),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
     [
         new(new("residual-beside-a-key-seek", Setup, "SELECT Id FROM dbo.T WHERE Id = 5 AND CAST(X AS VARCHAR(10)) = '5';"), Wrapped),
+        new(new("literal-style-convert", Setup, "SELECT Id FROM dbo.T WHERE CONVERT(BIGINT, Id, 0) = 5;"), Wrapped),
+        new(new("constant-expression-style-convert", Setup, "SELECT Id FROM dbo.T WHERE CONVERT(BIGINT, Id, 100 + 21) = 5;"), Wrapped),
     ];
 }

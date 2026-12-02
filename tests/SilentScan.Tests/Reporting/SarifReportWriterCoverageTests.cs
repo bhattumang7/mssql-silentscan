@@ -744,6 +744,20 @@ public sealed class SarifReportWriterCoverageTests
     [Theory]
     [InlineData(ControlFlowRiskFindingKind.CaseExpressionMissingElse, "error")]
     [InlineData(ControlFlowRiskFindingKind.NonDeterministicCaseInput, "error")]
+    [InlineData(ControlFlowRiskFindingKind.SubqueryColumnBindsToOuterQuery, "error")]
+    [InlineData(ControlFlowRiskFindingKind.InsertTopIgnoresOrderBy, "error")]
+    [InlineData(ControlFlowRiskFindingKind.LagLeadDefaultConverted, "error")]
+    [InlineData(ControlFlowRiskFindingKind.DateTimeFloorByIntegerCast, "error")]
+    [InlineData(ControlFlowRiskFindingKind.ChooseNondeterministicIndex, "error")]
+    [InlineData(ControlFlowRiskFindingKind.DynamicSetHasNoEffect, "error")]
+    [InlineData(ControlFlowRiskFindingKind.IntegerRadiansDegrees, "error")]
+    [InlineData(ControlFlowRiskFindingKind.NonDeterministicOperandCopied, "error")]
+    [InlineData(ControlFlowRiskFindingKind.BranchTypeMergeLoss, "error")]
+    [InlineData(ControlFlowRiskFindingKind.AggregateDecimalScaleCut, "error")]
+    [InlineData(ControlFlowRiskFindingKind.OrderByNameBindsToConvertedAlias, "error")]
+    [InlineData(ControlFlowRiskFindingKind.SubqueryColumnComparedWithItself, "error")]
+    [InlineData(ControlFlowRiskFindingKind.IntegerAverageConvertedToFraction, "error")]
+    [InlineData(ControlFlowRiskFindingKind.IntegerDivisionConvertedToFraction, "error")]    [InlineData(ControlFlowRiskFindingKind.GlobalReadAfterResettingStatement, "warning")]
     public void Write_ControlFlowRiskFinding_OnlyTheThreeNamedKindsAreError(ControlFlowRiskFindingKind kind, string expectedLevel)
     {
         var finding = new ControlFlowRiskFinding(kind, "dbo.usp_Test", "test.sql", 1, 1, "detail", FindingConfidence.High);

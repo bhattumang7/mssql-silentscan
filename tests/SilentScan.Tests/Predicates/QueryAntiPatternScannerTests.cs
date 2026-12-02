@@ -758,15 +758,14 @@ public sealed class QueryAntiPatternScannerTests
     }
 
     [Fact]
-    public void MultiRowInsertSelect_IntoIgnoreDupKeyUniqueIndex_NeverFires()
+    public void InsertSelect_IntoIgnoreDupKeyUniqueIndex_Fires()
     {
-
         var findings = ScanCoupon(
             "CREATE TABLE dbo.CouponSource (Code VARCHAR(20) NOT NULL, Pct INT NOT NULL); "
             + "INSERT INTO dbo.Coupon (Code, Pct) SELECT Code, Pct FROM dbo.CouponSource;",
             ignoreDupKey: true);
 
-        Assert.DoesNotContain(findings, f => f.Kind == QueryAntiPatternFindingKind.MultiRowInsertIgnoreDupKeyDrop);
+        Assert.Contains(findings, f => f.Kind == QueryAntiPatternFindingKind.MultiRowInsertIgnoreDupKeyDrop);
     }
 
     [Fact]

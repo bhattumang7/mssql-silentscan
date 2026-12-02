@@ -2228,6 +2228,127 @@ public sealed class TypedPredicateExtractorTests
     }
 
     [Theory]
+    [InlineData("WHERE Status = @p AND Status IN (1)", false)]
+    [InlineData("WHERE Status = @p AND (Status IN (1))", false)]
+    [InlineData("WHERE Status IN (@p) AND Status IN (1)", false)]
+    [InlineData("WHERE Status = @p AND Status IN (1, 2)", true)]
+    [InlineData("WHERE Status = @p AND Status NOT IN (1)", true)]
+    [InlineData("WHERE Status = @p AND Status IN (2)", true)]
+    [InlineData("WHERE Status = @p AND Status BETWEEN 1 AND 1", false)]
+    [InlineData("WHERE Status = @p AND Status BETWEEN 1 AND 2", true)]
+    [InlineData("WHERE Status = @p AND Status BETWEEN 0 AND 1", true)]
+    [InlineData("WHERE Status = @p AND Status NOT BETWEEN 1 AND 1", true)]
+    [InlineData("WHERE Status = @p AND Status >= 1 AND Status <= 1", false)]
+    [InlineData("WHERE Status = @p AND 1 <= Status AND 1 >= Status", false)]
+    [InlineData("WHERE Status = @p AND Status >= 1 AND 1 >= Status", false)]
+    [InlineData("WHERE Status = @p AND Status >= 1", true)]
+    [InlineData("WHERE Status = @p AND Status <= 1", true)]
+    [InlineData("WHERE Status = @p AND Status >= 1 AND Status <= 2", true)]
+    [InlineData("WHERE Status = @p AND Status > 0 AND Status <= 1", true)]
+    [InlineData("WHERE Status = @p AND Status >= 1 AND Status < 2", true)]
+    [InlineData("WHERE Status = @p AND (Status >= 1 OR Status <= 1)", true)]
+    [InlineData("WHERE Status = @p AND Status = 1.0", false)]
+    [InlineData("WHERE Status = @p AND Status IN (1.0)", false)]
+    [InlineData("WHERE Status = @p AND Status = (1)", false)]
+    [InlineData("WHERE Status = @p AND Status IN (1) OR Status = 2", true)]
+    public void Extract_FilterLiteralRestatedByAnEquivalentConjunct_NeverFiresFilteredIndexParameterMismatch(string where, bool fires)
+    {
+        var result = ExtractWithFilteredIndex(
+            "CREATE TABLE dbo.Customers (Status INT NOT NULL);",
+            "([Status]=(1))",
+            $"CREATE PROCEDURE dbo.usp_Find @p INT AS BEGIN SELECT 1 FROM dbo.Customers {where}; END");
+
+        Assert.Equal(fires, result.FilteredIndexParameterMismatchFindings.Count > 0);
+    }
+
+    [Theory]
+    [InlineData("Latin1_General_CI_AS", "Code = @p AND Code = 'A'", false)]
+    [InlineData("Latin1_General_CI_AS", "Code = @p AND Code = 'a'", false)]
+    [InlineData("Latin1_General_CI_AS", "Code = @p AND 'a' = Code", false)]
+    [InlineData("Latin1_General_CI_AS", "Code = @p AND Code = 'A '", false)]
+    [InlineData("Latin1_General_CI_AS", "Code = @p AND Code IN ('a')", false)]
+    [InlineData("Latin1_General_CI_AS", "Code = @p AND Code BETWEEN 'a' AND 'A'", false)]
+    [InlineData("Latin1_General_CI_AS", "Code = @p AND Code >= 'a' AND Code <= 'a'", false)]
+    [InlineData("Latin1_General_CI_AS", "Code = @p AND Code = 'b'", true)]
+    [InlineData("Latin1_General_CI_AS", "Code = @p AND Code = ' A'", true)]
+    [InlineData("Latin1_General_CI_AS", "Code = @p AND Code = N'a'", true)]
+    [InlineData("Latin1_General_CI_AS", "Code = @p AND Code = N'A'", true)]
+    [InlineData("Latin1_General_CI_AS", "Code = @p AND Code = 'a' COLLATE Latin1_General_CS_AS", true)]
+    [InlineData("Latin1_General_CI_AS", "Code = @p AND Code IN ('a', 'b')", true)]
+    [InlineData("Latin1_General_CI_AS", "Code = @p AND Code >= 'a' AND Code <= 'B'", true)]
+    [InlineData("Latin1_General_CI_AS", "Code = @p AND Code = 1", true)]
+    [InlineData("Latin1_General_CS_AS", "Code = @p AND Code = 'A'", false)]
+    [InlineData("Latin1_General_CS_AS", "Code = @p AND Code = 'A '", false)]
+    [InlineData("Latin1_General_CS_AS", "Code = @p AND Code = 'a'", true)]
+    [InlineData("Latin1_General_CS_AS", "Code = @p AND Code IN ('a')", true)]
+    [InlineData("Latin1_General_CS_AS", "Code = @p AND Code BETWEEN 'a' AND 'a'", true)]
+    [InlineData("Latin1_General_CS_AS", "Code = @p AND Code >= 'a' AND Code <= 'a'", true)]
+    [InlineData("Latin1_General_BIN2", "Code = @p AND Code = 'a'", true)]
+    [InlineData("Latin1_General_BIN2", "Code = @p AND Code = 'A '", false)]
+    [InlineData("SQL_Latin1_General_CP1_CI_AS", "Code = @p AND Code = 'a'", false)]
+    [InlineData("Latin1_General_CI_AS", "Code = @p AND Code = 'ä'", true)]
+    public void Extract_FilterStringLiteralRestatedUnderTheColumnCollation_FiresOnlyWhereTheEngineDoesNotMatchTheIndex(string collation, string where, bool fires)
+    {
+        var result = ExtractWithFilteredIndex(
+            $"CREATE TABLE dbo.Customers (Code VARCHAR(20) COLLATE {collation} NOT NULL);",
+            "([Code]='A')",
+            $"CREATE PROCEDURE dbo.usp_Find @p VARCHAR(20) AS BEGIN SELECT 1 FROM dbo.Customers WHERE {where}; END");
+
+        Assert.Equal(fires, result.FilteredIndexParameterMismatchFindings.Count > 0);
+    }
+
+    [Theory]
+    [InlineData("Turkish_CI_AS", "'I'", "Code = @p AND Code = 'i'", true)]
+    [InlineData("Turkish_CI_AS", "'I'", "Code = @p AND Code = 'I'", false)]
+    [InlineData("Turkish_CI_AS", "'A'", "Code = @p AND Code = 'a'", false)]
+    [InlineData("Latin1_General_CI_AS", "'I'", "Code = @p AND Code = 'i'", false)]
+    public void Extract_FilterStringLiteralUnderADottedAndDotlessICollation_TreatsTheLettersIAsDistinct(string collation, string filterLiteral, string where, bool fires)
+    {
+        var result = ExtractWithFilteredIndex(
+            $"CREATE TABLE dbo.Customers (Code VARCHAR(20) COLLATE {collation} NOT NULL);",
+            $"([Code]={filterLiteral})",
+            $"CREATE PROCEDURE dbo.usp_Find @p VARCHAR(20) AS BEGIN SELECT 1 FROM dbo.Customers WHERE {where}; END");
+
+        Assert.Equal(fires, result.FilteredIndexParameterMismatchFindings.Count > 0);
+    }
+
+    [Theory]
+    [InlineData("Latin1_General_CI_AS", "Code = @p AND Code = N'a'", false)]
+    [InlineData("Latin1_General_CI_AS", "Code = @p AND Code = 'a'", false)]
+    [InlineData("Latin1_General_CI_AS", "Code = @p AND Code = N'A '", false)]
+    [InlineData("Latin1_General_CS_AS", "Code = @p AND Code = N'a'", true)]
+    [InlineData("Latin1_General_CS_AS", "Code = @p AND Code = 'A'", false)]
+    public void Extract_FilterNationalStringLiteralRestatedAgainstAUnicodeColumn_FiresOnlyWhereTheEngineDoesNotMatchTheIndex(string collation, string where, bool fires)
+    {
+        var result = ExtractWithFilteredIndex(
+            $"CREATE TABLE dbo.Customers (Code NVARCHAR(20) COLLATE {collation} NOT NULL);",
+            "([Code]=N'A')",
+            $"CREATE PROCEDURE dbo.usp_Find @p NVARCHAR(20) AS BEGIN SELECT 1 FROM dbo.Customers WHERE {where}; END");
+
+        Assert.Equal(fires, result.FilteredIndexParameterMismatchFindings.Count > 0);
+    }
+
+    [Theory]
+    [InlineData("DECIMAL(10,2)", "([Amount]=(1.5))", "Amount = @p AND Amount = 1.50", false)]
+    [InlineData("DECIMAL(10,2)", "([Amount]=(1.5))", "Amount = @p AND Amount IN (1.500)", false)]
+    [InlineData("DECIMAL(10,2)", "([Amount]=(1.5))", "Amount = @p AND Amount BETWEEN 1.50 AND 1.5", false)]
+    [InlineData("DECIMAL(10,2)", "([Amount]=(1.5))", "Amount = @p AND Amount = 1.6", true)]
+    [InlineData("DECIMAL(10,2)", "([Amount]=(1.5))", "Amount = @p AND Amount = 3/2", true)]
+    [InlineData("FLOAT", "([Amount]=(1.5))", "Amount = @p AND Amount = 1.50", false)]
+    [InlineData("FLOAT", "([Amount]=(1.5))", "Amount = @p AND Amount >= 1.50 AND Amount <= 1.5", false)]
+    [InlineData("FLOAT", "([Amount]=(1.5))", "Amount = @p AND Amount = 1.6", true)]
+    [InlineData("BIGINT", "([Amount]=(1))", "Amount = @p AND Amount = 1.0", false)]
+    public void Extract_FilterNumericLiteralRestatedWithTheSameValue_NeverFiresFilteredIndexParameterMismatch(string columnType, string filter, string where, bool fires)
+    {
+        var result = ExtractWithFilteredIndex(
+            $"CREATE TABLE dbo.Customers (Amount {columnType} NOT NULL);",
+            filter,
+            $"CREATE PROCEDURE dbo.usp_Find @p {columnType} AS BEGIN SELECT 1 FROM dbo.Customers WHERE {where}; END");
+
+        Assert.Equal(fires, result.FilteredIndexParameterMismatchFindings.Count > 0);
+    }
+
+    [Theory]
     [InlineData("WHERE Status IN (@p)", true)]
     [InlineData("WHERE Status IN (@p) AND Status = 1", false)]
     [InlineData("WHERE Status NOT IN (@p)", false)]

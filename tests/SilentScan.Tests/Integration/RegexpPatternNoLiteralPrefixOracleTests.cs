@@ -1,4 +1,7 @@
+using Microsoft.Data.SqlClient;
 using SilentScan.Core.Catalog;
+using SilentScan.Core.Diagnostics;
+using SilentScan.Core.Lineage;
 using SilentScan.Core.Parsing;
 using SilentScan.Core.Predicates;
 using SilentScan.Verify;
@@ -24,7 +27,104 @@ public sealed class RegexpPatternNoLiteralPrefixOracleTests : IAsyncLifetime
         GO
         CREATE INDEX IX_Users_DisplayName ON dbo.Users(DisplayName);
         GO
+        CREATE TABLE dbo.Codes
+        (
+            WindowsCode VARCHAR(40) COLLATE Latin1_General_100_CI_AS NOT NULL,
+            SqlCode     VARCHAR(40) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
+            BinaryCode  VARCHAR(40) COLLATE Latin1_General_100_BIN2 NOT NULL
+        );
+        GO
+        CREATE INDEX IX_Codes_WindowsCode ON dbo.Codes(WindowsCode);
+        CREATE INDEX IX_Codes_SqlCode ON dbo.Codes(SqlCode);
+        CREATE INDEX IX_Codes_BinaryCode ON dbo.Codes(BinaryCode);
+        GO
         """;
+
+    private const int NoPlanUnderTheHintsError = 8622;
+
+    private static readonly string[] CodeColumns = ["WindowsCode", "SqlCode", "BinaryCode"];
+
+    private static IReadOnlyList<string> ComposedPatterns()
+    {
+        string[] atoms = ["a", "[b]", "[cd]", "[^e]", "[-]", @"\."];
+        string[] quantifiers = ["", "?", "*", "+", "{0}", "{2}"];
+        string[] others = [".", "|x", "$", "(x)", @"\d"];
+        string[] items = [.. atoms.SelectMany(atom => quantifiers.Select(quantifier => atom + quantifier)), .. others];
+        return [.. items.Select(item => "^" + item), .. items.SelectMany(first => items.Select(second => "^" + first + second))];
+    }
+
+    [Fact]
+    public async Task Scan_ComposedPatterns_ReportsExactlyThoseTheEngineCannotSeek()
+    {
+        var patterns = ComposedPatterns();
+        var reported = new HashSet<(string Pattern, string Column)>();
+        var queries = string.Join(
+            "\nGO\n",
+            patterns.SelectMany((pattern, index) => CodeColumns.Select(column =>
+                $"CREATE PROCEDURE dbo.P_{column}_{index} AS SELECT {column} FROM dbo.Codes WHERE REGEXP_LIKE({column}, '{pattern}');")));
+        var script = Ddl + "\n" + queries;
+        var parseResult = SqlScriptParser.ParseText("codes.sql", script);
+        var lineage = new LineageCatalog(new Dictionary<string, ResolvedRelation>(), new HashSet<string>(StringComparer.OrdinalIgnoreCase), new SkipLedger());
+        foreach (var finding in NonSargablePredicateScanner.Scan(parseResult, CatalogBuilder.Build([parseResult]), lineage)
+            .Where(finding => finding.Kind == SargabilityFindingKind.RegexpPatternNoLiteralPrefix))
+        {
+            reported.Add((finding.PredicateFragmentText!.Split('\'')[1], finding.ColumnName));
+        }
+
+        await using var connection = new SqlConnection(Options.BuildConnectionString(_databaseName));
+        await connection.OpenAsync();
+        var falseReports = new List<string>();
+        var unexplainedMisses = new List<string>();
+        var collationDependentMisses = new HashSet<(string Pattern, string Column)>();
+        foreach (var pattern in patterns)
+        {
+            foreach (var column in CodeColumns)
+            {
+                var seekable = await CanSeekAsync(connection, column, pattern);
+                var isReported = reported.Contains((pattern, column));
+                if (seekable && isReported)
+                {
+                    falseReports.Add($"{column} {pattern}");
+                }
+                else if (!seekable && !isReported)
+                {
+                    if (pattern.Contains("[-]", StringComparison.Ordinal))
+                    {
+                        collationDependentMisses.Add((pattern, column));
+                    }
+                    else
+                    {
+                        unexplainedMisses.Add($"{column} {pattern}");
+                    }
+                }
+            }
+        }
+
+        Assert.True(falseReports.Count == 0, $"{falseReports.Count} reported patterns the engine seeks:\n{string.Join('\n', falseReports)}");
+        Assert.True(unexplainedMisses.Count == 0, $"{unexplainedMisses.Count} unreported patterns the engine cannot seek:\n{string.Join('\n', unexplainedMisses)}");
+        Assert.NotEmpty(reported);
+        Assert.True(reported.Count < patterns.Count * CodeColumns.Length);
+        Assert.Contains(("^[-]", "WindowsCode"), collationDependentMisses);
+        Assert.DoesNotContain(("^[-]", "SqlCode"), collationDependentMisses);
+        Assert.True(await CanSeekAsync(connection, "SqlCode", "^[-]"));
+    }
+
+    private static async Task<bool> CanSeekAsync(SqlConnection connection, string column, string pattern)
+    {
+        await using var command = connection.CreateCommand();
+#pragma warning disable CA2100
+        command.CommandText = $"SELECT {column} FROM dbo.Codes WITH (FORCESEEK) WHERE REGEXP_LIKE({column}, '{pattern}');";
+#pragma warning restore CA2100
+        try
+        {
+            await command.ExecuteNonQueryAsync();
+            return true;
+        }
+        catch (SqlException exception) when (exception.Number == NoPlanUnderTheHintsError)
+        {
+            return false;
+        }
+    }
 
     public async Task InitializeAsync()
     {

@@ -805,6 +805,30 @@ public sealed class ParameterReassignmentPredicateScannerTests
         Assert.Single(findings);
     }
 
+    [Theory]
+    [InlineData("SELECT @p = 'x' WHERE @p = 'y';", 0)]
+    [InlineData("SELECT @p = MAX(Region) FROM dbo.Customers HAVING COUNT(*) > 5;", 0)]
+    [InlineData("SELECT TOP 0 @p = 'x';", 0)]
+    [InlineData("SELECT TOP (0) @p = MAX(Region) FROM dbo.Customers;", 0)]
+    [InlineData("SELECT @p = 'x' WHERE 1 = 2;", 0)]
+    [InlineData("SELECT @p = 'x' WHERE 1 = 1;", 1)]
+    [InlineData("SELECT @p = 'x';", 1)]
+    [InlineData("SELECT TOP 1 @p = 'x';", 1)]
+    [InlineData("SELECT @p = MAX(Region) FROM dbo.Customers WHERE Code = 'ZZZ';", 1)]
+    public void SelectSetVariableThatAWhereHavingOrTopZeroCanSkip_IsNotAReassignmentOfTheParameter(string assignment, int expectedFindings)
+    {
+        var findings = Scan(
+            $$"""
+            CREATE PROCEDURE dbo.usp_Find @p VARCHAR(20) AS
+            BEGIN
+                {{assignment}}
+                SELECT 1 FROM dbo.Customers WHERE Code = @p;
+            END
+            """);
+
+        Assert.Equal(expectedFindings, findings.Count);
+    }
+
     [Fact]
     public void SelectSetVariableWithAggregateAndGroupBy_MayProduceZeroGroups_NeverFires()
     {

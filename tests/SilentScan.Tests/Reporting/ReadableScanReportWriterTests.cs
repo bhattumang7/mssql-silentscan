@@ -682,7 +682,7 @@ public sealed class ReadableScanReportWriterTests
             .ToDictionary(r => r[1]);
 
         Assert.Equal("Unicode characters outside the target's codepage become '?'", byColumn["dbo.T.A"][4]);
-        Assert.Equal("fractional part silently dropped", byColumn["dbo.T.B"][4]);
+        Assert.Equal("fractional part silently dropped (integer target) or rounded (decimal or money target)", byColumn["dbo.T.B"][4]);
         Assert.Equal("digits past the target's scale silently lost", byColumn["dbo.T.C"][4]);
         Assert.Equal("the date or the time-of-day is silently dropped", byColumn["dbo.T.D"][4]);
     }

@@ -28,6 +28,17 @@ public sealed class ViewOrderingScannerTests
     [InlineData("TOP (100.00) PERCENT", true)]
     [InlineData("TOP (50) PERCENT", false)]
     [InlineData("TOP (99.9) PERCENT", false)]
+    [InlineData("TOP (50+50) PERCENT", true)]
+    [InlineData("TOP ((50)+(50)) PERCENT", true)]
+    [InlineData("TOP (200/2) PERCENT", true)]
+    [InlineData("TOP (201/2) PERCENT", true)]
+    [InlineData("TOP (25*4) PERCENT", true)]
+    [InlineData("TOP (101-1) PERCENT", true)]
+    [InlineData("TOP (99.9+0.1) PERCENT", true)]
+    [InlineData("TOP (+100) PERCENT", true)]
+    [InlineData("TOP (50+49) PERCENT", false)]
+    [InlineData("TOP (199/2) PERCENT", false)]
+    [InlineData("TOP (1/3*300) PERCENT", false)]
     public void View_TopPercent_NeverLimitsOnlyAtOneHundred(string top, bool neverLimits)
     {
         var findings = Scan($"CREATE VIEW dbo.v1 AS SELECT {top} Id FROM dbo.T ORDER BY Id;");

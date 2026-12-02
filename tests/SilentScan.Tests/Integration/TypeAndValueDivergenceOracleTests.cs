@@ -35,6 +35,32 @@ public sealed class TypeAndValueDivergenceOracleTests : EngineDivergenceOracleTe
     }
 
     [Theory]
+    [InlineData("LEFT(CAST(12345 AS INT), 2)", "varchar(2)", 2)]
+    [InlineData("RIGHT(CAST(12345 AS INT), 3)", "varchar(3)", 3)]
+    [InlineData("LEFT(CAST(12345 AS INT), 20)", "varchar(12)", 12)]
+    [InlineData("LEFT(CAST(1 AS TINYINT), 9)", "varchar(4)", 4)]
+    [InlineData("LEFT(CAST(1 AS SMALLINT), 3)", "varchar(3)", 3)]
+    [InlineData("LEFT(CAST(1 AS SMALLINT), 9)", "varchar(6)", 6)]
+    [InlineData("LEFT(CAST(1 AS BIGINT), 9)", "varchar(9)", 9)]
+    [InlineData("RIGHT(CAST(1 AS BIGINT), 30)", "varchar(24)", 24)]
+    public async Task LeftAndRightOfAnInteger_AreVarcharOfTheCountCappedAtTheTextWidthOfTheInteger(string expression, string engineType, int length)
+    {
+        Assert.Equal(engineType, await EngineTypeAsync(expression));
+        var ours = OurType(expression)!;
+        Assert.Equal(SqlTypeCategory.VarChar, ours.Category);
+        Assert.Equal(length, ours.Length);
+    }
+
+    [Fact]
+    public async Task LeftOfAnIntegerIntoANarrowVariable_KeepsAllItsCharactersWhileLtrimOfThatIntegerLosesThem()
+    {
+        Assert.Equal(
+            "12|345|1|12",
+            await ScalarAsync<string>(
+                "DECLARE @i INT = 12345; DECLARE @a VARCHAR(2) = LEFT(@i, 2), @b VARCHAR(3) = RIGHT(@i, 3), @g VARCHAR(1) = LEFT(@i, 2), @c VARCHAR(2) = LTRIM(@i); SELECT @a + '|' + @b + '|' + @g + '|' + @c;"));
+    }
+
+    [Theory]
     [InlineData("REPLACE(CAST('a' AS VARCHAR(5)), 'a', N'b')", "nvarchar(4000)", SqlTypeCategory.NVarChar)]
     [InlineData("STUFF(CAST('a' AS VARCHAR(5)), 1, 1, N'b')", "nvarchar(5)", SqlTypeCategory.NVarChar)]
     [InlineData("REPLACE(CAST('a' AS VARCHAR(5)), 'a', 'b')", "varchar(8000)", SqlTypeCategory.VarChar)]

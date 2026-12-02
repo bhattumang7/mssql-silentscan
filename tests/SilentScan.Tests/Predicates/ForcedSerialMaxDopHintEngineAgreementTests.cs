@@ -55,6 +55,7 @@ public abstract class ForcedSerialMaxDopHintEngineAgreementTests(ForcedSerialHin
         [ForcedSerialFindingKind.FastForwardCursor] = "NoParallelFastForwardCursor",
         [ForcedSerialFindingKind.TableVariableModification] = "TableVariableTransactionsDoNotSupportParallelNestedTransaction",
         [ForcedSerialFindingKind.OutputReturnedToClient] = "DMLQueryReturnsOutputToClient",
+        [ForcedSerialFindingKind.UpdatingWritebackVariable] = "UpdatingWritebackVariable",
     };
 
     private static readonly Dictionary<string, HintCase> Cases = BuildCases();
@@ -67,7 +68,14 @@ public abstract class ForcedSerialMaxDopHintEngineAgreementTests(ForcedSerialHin
 
     public static TheoryData<string> OutputCases() => Names(ForcedSerialFindingKind.OutputReturnedToClient);
 
+    public static TheoryData<string> WritebackCases() => Names(ForcedSerialFindingKind.UpdatingWritebackVariable);
+
     public static TheoryData<string> ControlCases() => Names(null);
+
+    [Theory]
+    [MemberData(nameof(WritebackCases))]
+    [Trait("Rule", FindingRuleIds.ForcedSerialUpdatingWritebackVariableRuleId)]
+    public Task Writeback_ScannerAgreesWithTheEngineOnWhetherTheConstructForcesTheSerialPlan(string name) => AssertAgreementAsync(Cases[name]);
 
     [Theory]
     [MemberData(nameof(IntrinsicCases))]
@@ -205,6 +213,7 @@ public abstract class ForcedSerialMaxDopHintEngineAgreementTests(ForcedSerialHin
         AddCursor(cases);
         AddTableVariable(cases);
         AddOutput(cases);
+        AddWriteback(cases);
         AddControls(cases);
         return cases.ToDictionary(c => c.Key, StringComparer.Ordinal);
     }
@@ -331,11 +340,21 @@ public abstract class ForcedSerialMaxDopHintEngineAgreementTests(ForcedSerialHin
         foreach (var (hint, serial) in CoreHints)
         {
             cases.Add(Single(kind, $"update of a table variable{hint}", $"{TableVariable}UPDATE @t SET Cnt = (SELECT COUNT_BIG(*) {Join}){hint};", "UPDATE @t", serial));
+            cases.Add(Single(kind, $"update through an alias{hint}", $"{TableVariable}UPDATE t SET Cnt = (SELECT COUNT_BIG(*) {Join}) FROM @t AS t{hint};", "UPDATE t", serial));
+            cases.Add(Single(kind, $"delete through an alias{hint}", $"{TableVariable}DELETE t FROM @t t WHERE t.Grp IN (SELECT a.Grp {Join}){hint};", "DELETE t", serial));
+            cases.Add(Single(kind, $"update through an alias inside a join{hint}", $"{TableVariable}UPDATE t SET Cnt = x.Cnt FROM ({Grouped}) x JOIN @t t ON t.Grp = x.Grp{hint};", "UPDATE t", serial));
+            cases.Add(Single(kind, $"update through a derived table{hint}", $"{TableVariable}UPDATE d SET Cnt = (SELECT COUNT_BIG(*) {Join}) FROM (SELECT Cnt FROM @t) AS d{hint};", "UPDATE d", serial));
+            cases.Add(Single(kind, $"update through a common table expression{hint}", $"{TableVariable}WITH w AS (SELECT Cnt FROM @t) UPDATE w SET Cnt = (SELECT COUNT_BIG(*) {Join}){hint};", "WITH w", serial));
+            cases.Add(Single(kind, $"delete through a common table expression{hint}", $"{TableVariable}WITH w AS (SELECT Grp FROM @t) DELETE w WHERE Grp IN (SELECT a.Grp {Join}){hint};", "WITH w", serial));
             cases.Add(Single(kind, $"delete from a table variable{hint}", $"{TableVariable}DELETE @t WHERE Grp IN (SELECT a.Grp {Join}){hint};", "DELETE @t", serial));
             cases.Add(Single(kind, $"merge into a table variable{hint}", $"{TableVariable}MERGE @t AS t USING ({Grouped}) AS s ON t.Grp = s.Grp WHEN NOT MATCHED THEN INSERT (Grp, Cnt) VALUES (s.Grp, s.Cnt){hint};", "MERGE @t", serial));
             cases.Add(Single(kind, $"output into a table variable{hint}", $"DECLARE @o TABLE (Id INT);\nDELETE w OUTPUT deleted.Id INTO @o FROM dbo.Work w JOIN {KeyedSource} x ON x.Id = w.Id{hint};", "DELETE w", serial));
         }
 
+        cases.Add(new HintCase(
+            "update of a real table that only reads a table variable", null,
+            $"{TableVariable}UPDATE w SET Grp = x.Grp FROM dbo.Work w JOIN {KeyedPairSource} x ON x.Id = w.Id LEFT JOIN @t t ON t.Grp = x.Grp;",
+            [new("UPDATE w", null, false)]));
         cases.Add(new HintCase(
             "hint on a different statement of the batch", kind,
             $"{TableVariable}{Hinted}INSERT @t SELECT a.Grp, COUNT_BIG(*) {Join} GROUP BY a.Grp;",
@@ -362,12 +381,22 @@ public abstract class ForcedSerialMaxDopHintEngineAgreementTests(ForcedSerialHin
             [new("SELECT COUNT_BIG(*) AS Hinted", MaxDopOne, false), new("DELETE w", ReasonByKind[kind], false)]));
     }
 
+    private static void AddWriteback(List<HintCase> cases)
+    {
+        const ForcedSerialFindingKind kind = ForcedSerialFindingKind.UpdatingWritebackVariable;
+        foreach (var (hint, serial) in CoreHints)
+        {
+            cases.Add(Single(kind, $"variable accumulated over a join{hint}", $"DECLARE @v BIGINT = 0;\nSELECT @v = @v + a.Id {Join}{hint};", "SELECT @v", serial));
+            cases.Add(Single(kind, $"variable accumulated from an aggregate over a join{hint}", $"DECLARE @v BIGINT = 0;\nSELECT @v = @v + SUM(a.Id) {Join}{hint};", "SELECT @v", serial));
+            cases.Add(Single(null, $"variable assigned from an aggregate{hint}", $"DECLARE @v BIGINT = 0;\nSELECT @v = SUM(a.Id) {Join}{hint};", "SELECT @v", serial, parallelWithoutHint: false));
+        }
+    }
+
     private static void AddControls(List<HintCase> cases)
     {
         foreach (var (hint, serial) in CoreHints.Where(h => h.Text.Length == 0 || h.Serial))
         {
-            cases.Add(Single(null, $"plain join{hint}", $"{Grouped}{hint};", "SELECT a.Grp", serial));
-            cases.Add(Single(null, $"static cursor{hint}", $"DECLARE c CURSOR LOCAL STATIC FOR {Grouped}{hint};", "DECLARE c", serial));
+            cases.Add(Single(null, $"plain join{hint}", $"{Grouped}{hint};", "SELECT a.Grp", serial));            cases.Add(Single(null, $"static cursor{hint}", $"DECLARE c CURSOR LOCAL STATIC FOR {Grouped}{hint};", "DECLARE c", serial));
             cases.Add(Single(null, $"insert into a temp table{hint}", $"CREATE TABLE #t (Grp INT, Cnt BIGINT);\nINSERT #t {Grouped}{hint};", "INSERT #t", serial));
             cases.Add(Single(null, $"output into a temp table{hint}", $"CREATE TABLE #o (Id INT);\nDELETE w OUTPUT deleted.Id INTO #o FROM dbo.Work w JOIN {KeyedSource} x ON x.Id = w.Id{hint};", "DELETE w", serial, parallelWithoutHint: false));
         }
