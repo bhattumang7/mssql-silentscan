@@ -119,6 +119,40 @@ public sealed class WindowPartitionVariableScannerTests
         Assert.Empty(Scan(Derived("n.AccountId = @a", tail: " " + option)));
     }
 
+    [Theory]
+    [InlineData("OPTION (USE HINT('ENABLE_QUERY_OPTIMIZER_HOTFIXES'))")]
+    [InlineData("OPTION (QUERYTRACEON 4199)")]
+    [InlineData("OPTION (MAXDOP 1, USE HINT('enable_query_optimizer_hotfixes'))")]
+    public void StatementThatEnablesTheOptimizerHotfixes_StaysSilent(string option)
+    {
+        Assert.Empty(Scan(Derived("n.AccountId = @a", tail: " " + option)));
+    }
+
+    [Fact]
+    public void OtherTraceFlagOrHint_StillFires()
+    {
+        Assert.Single(Scan(Derived("n.AccountId = @a", tail: " OPTION (QUERYTRACEON 9481)")));
+        Assert.Single(Scan(Derived("n.AccountId = @a", tail: " OPTION (USE HINT('DISABLE_PARAMETER_SNIFFING'))")));
+    }
+
+    [Fact]
+    public void DatabaseWithTheOptimizerHotfixesOn_StaysSilent()
+    {
+        var catalog = Catalog();
+        catalog.QueryOptimizerHotfixesEnabled = true;
+
+        Assert.Empty(Scan(Derived("n.AccountId = @a"), catalog));
+    }
+
+    [Theory]
+    [InlineData("NTILE(4) OVER (PARTITION BY AccountId ORDER BY HappenedAt)")]
+    [InlineData("RANK() OVER (PARTITION BY AccountId ORDER BY HappenedAt)")]
+    [InlineData("DENSE_RANK() OVER (PARTITION BY AccountId ORDER BY HappenedAt)")]
+    public void EveryRankingWindowFunction_Fires(string window)
+    {
+        Assert.Single(Scan(Derived("n.AccountId = @a", window + " AS Position")));
+    }
+
     [Fact]
     public void LevelUnknownOrHigh_StaysSilent()
     {

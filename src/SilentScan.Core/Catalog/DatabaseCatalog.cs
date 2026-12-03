@@ -536,6 +536,8 @@ public sealed class DatabaseCatalog
 
     public int? ScopedMaxDegreeOfParallelism { get; set; }
 
+    public bool QueryOptimizerHotfixesEnabled { get; set; }
+
     public bool IsParameterizationForced { get; set; }
 
     public IReadOnlyCollection<string>? CallerDefaultSchemas { get; set; }

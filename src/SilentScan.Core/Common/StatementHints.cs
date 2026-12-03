@@ -7,8 +7,15 @@ internal static class StatementHints
 {
     private const string CompatibilityLevelPrefix = "QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_";
 
+    private const string QueryOptimizerHotfixesTraceFlag = "4199";
+
     public static bool UsesHint(IList<OptimizerHint> hints, string hintName) =>
         UseHints(hints).Any(hint => string.Equals(hint, hintName, StringComparison.OrdinalIgnoreCase));
+
+    public static bool EnablesQueryOptimizerHotfixes(IList<OptimizerHint> hints) =>
+        UsesHint(hints, "ENABLE_QUERY_OPTIMIZER_HOTFIXES")
+        || hints.OfType<LiteralOptimizerHint>().Any(hint =>
+            hint.HintKind == OptimizerHintKind.QueryTraceOn && hint.Value?.Value == QueryOptimizerHotfixesTraceFlag);
 
     public static bool LimitsDegreeOfParallelismToOne(IList<OptimizerHint> hints) =>
         hints.OfType<LiteralOptimizerHint>().Any(hint =>

@@ -50,6 +50,7 @@ public sealed class WindowPartitionVariablePairedOracleTests : RuleOracle
         Silent("compat-160-or-higher", $"SELECT n.EventId FROM ({Inner}) AS n WHERE n.AccountId = @a AND n.Position = 1 OPTION (USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_160'));"),
         Silent("filter-column-not-partitioned", $"SELECT n.EventId FROM ({Inner}) AS n WHERE n.Other = @a AND n.Position = 1;"),
         Silent("statement-with-option-recompile", $"SELECT n.EventId FROM ({Inner}) AS n WHERE n.AccountId = @a AND n.Position = 1 OPTION (RECOMPILE);"),
+        Silent("query-optimizer-hotfixes-enabled", $"SELECT n.EventId FROM ({Inner}) AS n WHERE n.AccountId = @a AND n.Position = 1 OPTION (USE HINT('ENABLE_QUERY_OPTIMIZER_HOTFIXES'));"),
         Silent("partition-column-without-index-lead", "SELECT n.EventId FROM (SELECT EventId, AccountId, ROW_NUMBER() OVER (PARTITION BY AccountId ORDER BY HappenedAt) AS Position FROM dbo.Plain) AS n WHERE n.AccountId = @a AND n.Position = 1;"),
     ];
 

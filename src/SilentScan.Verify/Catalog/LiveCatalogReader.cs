@@ -33,6 +33,7 @@ public sealed class LiveCatalogReader
         }
 
         catalog.ScopedMaxDegreeOfParallelism = await ReadScopedMaxDegreeOfParallelismAsync(connection, cancellationToken);
+        catalog.QueryOptimizerHotfixesEnabled = await ReadQueryOptimizerHotfixesEnabledAsync(connection, cancellationToken);
         catalog.EngineMajorVersion = await ReadEngineMajorVersionAsync(connection, cancellationToken);
         catalog.IsParameterizationForced = await ReadIsParameterizationForcedAsync(connection, cancellationToken);
         catalog.IsNestedTriggersEnabled = await ReadIsNestedTriggersEnabledAsync(connection, cancellationToken);
@@ -810,6 +811,13 @@ public sealed class LiveCatalogReader
     {
         await using var command = connection.CreateReadOnlyCommand("SELECT TRY_CAST(value AS INT) FROM sys.database_scoped_configurations WHERE name = N'MAXDOP';");
         return await command.ExecuteScalarAsync(cancellationToken) is int degree ? degree : null;
+    }
+
+    private static async Task<bool> ReadQueryOptimizerHotfixesEnabledAsync(SqlConnection connection, CancellationToken cancellationToken)
+    {
+        await using var command = connection.CreateReadOnlyCommand(
+            "SELECT 1 FROM sys.database_scoped_configurations WHERE name = N'QUERY_OPTIMIZER_HOTFIXES' AND LOWER(CAST(value AS NVARCHAR(60))) IN (N'1', N'on');");
+        return await command.ExecuteScalarAsync(cancellationToken) is not null;
     }
 
     private static async Task<int?> ReadEngineMajorVersionAsync(SqlConnection connection, CancellationToken cancellationToken)
