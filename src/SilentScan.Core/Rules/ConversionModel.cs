@@ -59,7 +59,7 @@ internal static class ConversionModel
         if (precedence < 0 || recollated)
         {
             var target = column.RetypedAs(precedence < 0 ? other.Ordinal : column.Ordinal, TargetCollation(column, other, comparisonCollation, recollated));
-            return new ComparisonOutcome(false, true, ThroughConvert(column, target));
+            return new ComparisonOutcome(false, !BothIntegers(column.Ordinal, target.Ordinal), ThroughConvert(column, target));
         }
 
         return new ComparisonOutcome(false, false, WithMismatchedTypes(column, other));
@@ -117,6 +117,12 @@ internal static class ConversionModel
 
         return ConversionTables.HasTime(from.Ordinal) && TemporalCouldLosePrecision(from, to);
     }
+
+    private static bool BothIntegers(int firstOrdinal, int secondOrdinal) =>
+        IsInteger(firstOrdinal) && IsInteger(secondOrdinal);
+
+    private static bool IsInteger(int ordinal) =>
+        ordinal is ConversionTables.Tinyint or ConversionTables.Smallint or ConversionTables.Int or ConversionTables.Bigint;
 
     private static bool SameStringFamily(int columnOrdinal, int otherOrdinal) =>
         (ConversionTables.IsString(columnOrdinal) && ConversionTables.IsString(otherOrdinal))
@@ -197,6 +203,33 @@ internal static class ConversionModel
         return IsSafeConvert(column, target) ? ConvertSeekDecision.Kept : ConvertSeekDecision.Dynamic(CouldLosePrecision(column, target));
     }
 
+    private static bool IsBinaryRecollation(ConversionType column, ConversionType target)
+    {
+        if (column.Collation is not { } left || target.Collation is not { } right || string.Equals(left.Name, right.Name, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (!IsBinaryClass(column) || !IsBinaryClass(target))
+        {
+            return false;
+        }
+
+        if (IsSqlBinary2(right))
+        {
+            return column.Sort == CollationSort.Binary2;
+        }
+
+        return IsSqlBinary2(left) ? target.Sort == CollationSort.Binary1 : column.Sort == target.Sort;
+    }
+
+    private static bool IsBinaryClass(ConversionType type) =>
+        type.Sort is CollationSort.Binary1 or CollationSort.Binary2 || (type.Collation is { } collation && IsSqlBinary2(collation));
+
+    private static bool IsSqlBinary2(Collation collation) =>
+        collation.Name.StartsWith("SQL_", StringComparison.OrdinalIgnoreCase)
+        && collation.Name.EndsWith("_BIN2", StringComparison.OrdinalIgnoreCase);
+
     private static ConvertSeekDecision? StringThroughConvert(ConversionType column, ConversionType target)
     {
         if (column.IsLimitedString && target.IsLimitedWideString && FitsWidened(column, target))
@@ -206,7 +239,7 @@ internal static class ConversionModel
                 return null;
             }
 
-            if (SharesSortKind(column, target))
+            if (SharesSortKind(column, target) || IsBinaryRecollation(column, target))
             {
                 return ConvertSeekDecision.Dynamic(true);
             }
@@ -222,7 +255,8 @@ internal static class ConversionModel
             return null;
         }
 
-        return column.Collation.KeepsSeekWhenComparedUnder(target.Collation) ? ConvertSeekDecision.Dynamic(false) : ConvertSeekDecision.Scan;
+        var keepsSeek = column.Collation.KeepsSeekWhenComparedUnder(target.Collation) || (column.Sort == CollationSort.Binary1 && !column.Collation.IsSqlFamily && target.Sort == CollationSort.Binary1 && target.Collation.IsSqlFamily);
+        return keepsSeek ? ConvertSeekDecision.Dynamic(false) : ConvertSeekDecision.Scan;
     }
 
     private static bool FitsWidened(ConversionType column, ConversionType target) =>
