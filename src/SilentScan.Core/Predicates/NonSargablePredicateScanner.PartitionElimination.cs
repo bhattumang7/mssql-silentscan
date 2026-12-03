@@ -104,7 +104,7 @@ public static partial class NonSargablePredicateScanner
             return target is not null
                 && columnType is not null
                 && SqlTypeReferenceResolver.Resolve(target, columnCollation: null, catalog.TypeAliases, unsizedStringOrBinaryDefaultLength: 30) is { } targetType
-                && IsRemovableSameTypeCast(targetType, columnType);
+                && ConvertSeekability.IsSameOutputType(targetType, columnType);
         }
 
         private bool IsEligiblePartitionOperand(ScalarExpression expression)
