@@ -622,6 +622,11 @@ public static partial class NonSargablePredicateScanner
                 current = UnwrapParentheses(parts.Parameter);
             }
 
+            if (layers is [.., { ExplicitCollation: null } innermost] && column.Collation?.Value is { } columnCollate)
+            {
+                layers[^1] = innermost with { ExplicitCollation = columnCollate };
+            }
+
             layers.Reverse();
             return ReducerFor(scopeChain, walker).Reduce(current) is not null
                 && ConvertSeekability.ChainKeepsSeek(sourceType, IsKnownNotNullColumn(column, scopeChain, walker), layers);
