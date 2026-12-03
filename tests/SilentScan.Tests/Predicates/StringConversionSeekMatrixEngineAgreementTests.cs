@@ -32,6 +32,8 @@ public abstract class StringConversionSeekMatrixEngineAgreementTests : OracleTes
         "SQL_Latin1_General_CP1_CI_AS",
         "Latin1_General_100_BIN2",
         "Latin1_General_BIN",
+        "SQL_Latin1_General_CP437_BIN",
+        "SQL_Latin1_General_CP437_BIN2",
     ];
 
     private static readonly string[] ExplicitCollations =
@@ -41,6 +43,8 @@ public abstract class StringConversionSeekMatrixEngineAgreementTests : OracleTes
         "SQL_Latin1_General_CP1_CI_AS",
         "Latin1_General_100_BIN2",
         "Latin1_General_BIN",
+        "SQL_Latin1_General_CP437_BIN",
+        "Japanese_Unicode_BIN2",
     ];
 
     private const int MaxLength = 0;

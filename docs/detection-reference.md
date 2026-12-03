@@ -143,12 +143,13 @@ confirmed independently of any one tool's output.
   (`Clustered Index Scan`), even under a Windows collation where the same
   category pair at a bounded length gets a genuine dynamic-range seek** -
   a length-triggered promotion, not just the plain cross-category case
-  `TypePairMatrix` already covers. Single-probe oracle-confirmed (5,000-row
+  the conversion model covers. Single-probe oracle-confirmed (5,000-row
   real data, Windows collation, `varchar(4001)` vs `nvarchar(MAX)`); the
   control at a bounded length (`varchar(10)`) seeks cleanly, so the
   divergence is attributable to the length threshold and not row count or
-  statistics. `VerdictClassifier.IsLengthTriggeredUnicodePromotion` encodes
-  this ahead of the matrix lookup. Not yet swept across collation families
+  statistics. The conversion model encodes this: a
+  non-Unicode column longer than 4000 characters converts to a MAX Unicode
+  type, which cannot be seeked through. Not yet swept across collation families
   or the reverse operand order - only the single probed shape is confirmed.
 
 - **The `json` type (native, SQL Server 2025+, not the `NVARCHAR`-backed

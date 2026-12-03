@@ -554,7 +554,7 @@ statement — is uncontroversial syntax, not a claim needing verification).
   produce exactly the `GetRangeWithMismatchedTypes` seek-with-filter shape
   `RangeSeek` claims. The cross-category matrix itself is continuously
   oracle-verified by `TypePairMatrixLiveRegenerationTests` against every
-  probed cell, so this rule's remaining risk surface is narrow.
+  probed cell and by the verdict classifier test against the same snapshot, so this rule's remaining risk surface is narrow.
 - `QueryAntiPatternScanner` — `table-variable-low-compat-estimate` (the
   dominant volume driver in this family) gates on `catalog.CompatibilityLevel
   < 150`, null-safe when the level is unresolved, with the `DBCC

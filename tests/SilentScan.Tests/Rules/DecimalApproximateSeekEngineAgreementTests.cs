@@ -12,11 +12,12 @@ namespace SilentScan.Tests.Rules;
 
 public sealed class DecimalApproximateSeekFixture : ScannedDatabaseFixture
 {
-    private const string Declarations = "DECLARE @f float = 5, @f2 float = 7, @r real = 5, @r2 real = 7, @f24 float(24) = 5, @f25 float(25) = 5;";
+    private const string Declarations = "DECLARE @f float = 5, @f2 float = 7, @r real = 5, @r2 real = 7, @f24 float(24) = 5, @f25 float(25) = 5, @b bigint = 5, @b2 bigint = 7;";
 
     internal const string Ddl = """
         CREATE TABLE dbo.Probe (
             Id INT NOT NULL PRIMARY KEY,
+            I INT NOT NULL,
             D7 DECIMAL(7,0) NOT NULL,
             D8 DECIMAL(8,0) NOT NULL,
             D15 DECIMAL(15,0) NOT NULL,
@@ -24,6 +25,7 @@ public sealed class DecimalApproximateSeekFixture : ScannedDatabaseFixture
             D10S2 DECIMAL(10,2) NOT NULL,
             Bi BIGINT NOT NULL);
         GO
+        CREATE INDEX IX_Probe_I ON dbo.Probe(I);
         CREATE INDEX IX_Probe_D7 ON dbo.Probe(D7);
         CREATE INDEX IX_Probe_D8 ON dbo.Probe(D8);
         CREATE INDEX IX_Probe_D15 ON dbo.Probe(D15);
@@ -35,8 +37,8 @@ public sealed class DecimalApproximateSeekFixture : ScannedDatabaseFixture
         GO
         INSERT INTO dbo.Approx (Id, F, R) VALUES (1, 5, 5), (2, 7, 7), (3, 9, 9);
         GO
-        INSERT INTO dbo.Probe (Id, D7, D8, D15, D16, D10S2, Bi)
-        SELECT TOP (600) n, n % 40, n % 40, n % 40, n % 40, n % 40, n % 40
+        INSERT INTO dbo.Probe (Id, I, D7, D8, D15, D16, D10S2, Bi)
+        SELECT TOP (600) n, n % 40, n % 40, n % 40, n % 40, n % 40, n % 40, n % 40
         FROM (SELECT ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects) AS v;
         GO
         """;
@@ -121,12 +123,18 @@ public sealed class DecimalApproximateSeekEngineAgreementTests(DecimalApproximat
         new("InSubqueryFloatD15", "D15", FloatD15 + "D15 IN (SELECT F FROM dbo.Approx);", Verdict.SeekPreserved, false, Equality: true),
         new("InSubqueryFloatD16", "D16", FloatD16 + "D16 IN (SELECT F FROM dbo.Approx);", Verdict.RangeSeek, true, Equality: true),
         new("LikeFloatD15", "D15", FloatD15 + "D15 LIKE @f;", Verdict.ScanForced, true, Seeks: false),
+        new("EqFloatInt", "I", "SELECT I FROM dbo.Probe WHERE I = @f;", Verdict.SeekPreserved, false, Equality: true),
+        new("NotEqualFloatInt", "I", "SELECT I FROM dbo.Probe WHERE I <> @f;", Verdict.SeekPreserved, false),
+        new("EqBigintInt", "I", "SELECT I FROM dbo.Probe WHERE I = @b;", Verdict.SeekPreserved, false, Equality: true),
+        new("InListBigintInt", "I", "SELECT I FROM dbo.Probe WHERE I IN (@b, @b2);", Verdict.SeekPreserved, false),
     ];
 
     internal static readonly OperatorCase[] ConvertingOperatorCases =
     [
         new("NotInListFloatD15", "D15", FloatD15 + "D15 NOT IN (@f, @f2);", Modeled: true),
         new("NegatedInListFloatD15", "D15", FloatD15 + "NOT (D15 IN (@f, @f2));", Modeled: true),
+        new("NotInListFloatInt", "I", "SELECT I FROM dbo.Probe WHERE I NOT IN (@f, @f2);", Modeled: true),
+        new("NotInListBigintInt", "I", "SELECT I FROM dbo.Probe WHERE I NOT IN (@b, @b2);", Modeled: true),
         new("NotInSubqueryFloatD15", "D15", FloatD15 + "D15 NOT IN (SELECT F FROM dbo.Approx);", Modeled: false),
         new("IsDistinctFromFloatD15", "D15", FloatD15 + "D15 IS DISTINCT FROM @f;", Modeled: false),
         new("GreaterThanAnySubqueryFloatD15", "D15", FloatD15 + "D15 > ANY (SELECT F FROM dbo.Approx);", Modeled: false),
