@@ -10,6 +10,8 @@ public sealed class Tier1CastOrConvertPairedOracleTests : RuleOracle
     private const string Setup = """
         CREATE TABLE dbo.T (Id INT NOT NULL PRIMARY KEY, X INT NOT NULL, Pad CHAR(200) NOT NULL DEFAULT 'x');
         GO
+        CREATE INDEX IX_T_X ON dbo.T (X);
+        GO
         INSERT INTO dbo.T (Id, X)
         SELECT n, n
         FROM (SELECT TOP (60000) CAST(ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS INT) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b) AS numbers;
@@ -36,8 +38,6 @@ public sealed class Tier1CastOrConvertPairedOracleTests : RuleOracle
     private const string UnindexedComputed = "cast-matches-computed-column-without-leading-index";
 
     private const string UnindexedComputedSetup = Setup + "\n" + """
-        CREATE INDEX IX_T_X ON dbo.T (X);
-        GO
         ALTER TABLE dbo.T ADD XB AS CAST(X AS BIGINT);
         GO
         """;

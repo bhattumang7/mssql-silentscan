@@ -19,7 +19,7 @@ public sealed class Tier1TriggerScopeTests
     }
 
     [Fact]
-    public async Task FunctionWrappedInsertedColumn_ResolvesToTargetTableColumn_NotIndexed()
+    public async Task FunctionWrappedInsertedColumn_IsNotReported_BecauseTheInsertedRowsetLeadsNoIndex()
     {
         var report = await Scan("""
             CREATE TABLE dbo.Orders (Code VARCHAR(20) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL, INDEX IX_Orders_Code (Code));
@@ -30,12 +30,7 @@ public sealed class Tier1TriggerScopeTests
             END;
             """);
 
-        var finding = Assert.Single(report.Find<SargabilityFinding>("NonSargablePredicateScanner"));
-        Assert.Equal("dbo.Orders", finding.TableQualifiedName);
-        Assert.Equal("Code", finding.ColumnName);
-
-        Assert.False(finding.Indexed);
-        Assert.Equal(FindingConfidence.Medium, finding.Confidence);
+        Assert.Empty(report.Find<SargabilityFinding>("NonSargablePredicateScanner"));
     }
 
     [Fact]

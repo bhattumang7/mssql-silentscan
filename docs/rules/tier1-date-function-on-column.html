@@ -104,7 +104,7 @@ footer { margin-top: 4rem; color: var(--muted); font-size: 0.85rem; }
   <p class="example-explanation">The same rows, expressed as a literal range against the bare column - the optimizer seeks to 2018-01-01 and scans forward only through the matching range.</p>
   <h3>DATEDIFF against &quot;now&quot; forces a scan</h3>
   <p class="example-label fires-label">Noncompliant code example</p>
-  <div class="fires-block"><pre><code>SELECT OrderId&#xA;FROM dbo.Orders&#xA;WHERE DATEDIFF(day, OrderDate, GETDATE()) &lt; 30;</code></pre></div>
+  <div class="fires-block"><pre><code>CREATE TABLE dbo.Orders&#xA;(&#xA;    OrderId   INT      NOT NULL PRIMARY KEY,&#xA;    OrderDate DATETIME NOT NULL&#xA;);&#xA;CREATE INDEX IX_Orders_OrderDate ON dbo.Orders(OrderDate);&#xA;&#xA;SELECT OrderId&#xA;FROM dbo.Orders&#xA;WHERE DATEDIFF(day, OrderDate, GETDATE()) &lt; 30;</code></pre></div>
   <p class="example-explanation">DATEDIFF(...) is computed per row, wrapping OrderDate and defeating the seek.</p>
   <p class="example-label clean-label">Compliant solution</p>
   <div class="clean-block"><pre><code>SELECT OrderId&#xA;FROM dbo.Orders&#xA;WHERE OrderDate &gt; DATEADD(day, -30, GETDATE());</code></pre></div>

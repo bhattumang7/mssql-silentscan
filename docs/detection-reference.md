@@ -684,6 +684,15 @@ confirmed independently of any one tool's output.
   on a permanent table, so it is not treated as folded. A `CASE` branch under a constant-false condition is
   not recognised; the rule still reports it.
 
+- **A wrapped column that leads no index loses no seek, so the wrap is not reported.** With
+  `FORCESEEK` on a table whose column has no index, `col = 'a'` and `LTRIM(col) = 'a'` both fail with
+  Msg 8622 (no plan can seek), and the same holds for arithmetic, `UPPER` and a view column that wraps
+  the base column. The seek-loss rules (`function-wrapped-column`, `cast-or-convert-on-column`,
+  `column-arithmetic`, `leading-wildcard-like`, `regexp-pattern-no-literal-prefix`, `case-fold-on-column`,
+  `date-function-on-column`, `charindex-or-left-on-column`) and the expression-derived column rule publish a
+  finding only when the catalog shows an index on the column (for a derived column, on at least one
+  underlying base column); a column the catalog cannot resolve is treated the same way.
+
 ## Predicate survival (normalization/simplification)
 
 Scope note for `detection-tasklist.md`'s top open item. Every predicate

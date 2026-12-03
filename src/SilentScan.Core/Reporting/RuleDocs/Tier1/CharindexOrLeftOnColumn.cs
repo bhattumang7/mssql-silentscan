@@ -66,6 +66,13 @@ internal static class CharindexOrLeftOnColumn
             new RuleDocExample(
                 Title: "A genuine substring search has no sargable rewrite",
                 NoncompliantSql: """
+                    CREATE TABLE dbo.Products
+                    (
+                        ProductId INT          NOT NULL PRIMARY KEY,
+                        Code      NVARCHAR(50) NOT NULL
+                    );
+                    CREATE INDEX IX_Products_Code ON dbo.Products(Code);
+
                     SELECT ProductId
                     FROM dbo.Products
                     WHERE CHARINDEX('AB', Code) > 0;

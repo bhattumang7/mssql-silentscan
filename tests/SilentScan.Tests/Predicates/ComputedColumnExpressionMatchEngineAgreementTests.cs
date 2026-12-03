@@ -128,6 +128,7 @@ public sealed class ComputedColumnExpressionMatchEngineAgreementTests : OracleTe
         CREATE INDEX IX_B ON dbo.K (B);
         CREATE INDEX IX_An ON dbo.K (An);
         CREATE INDEX IX_N ON dbo.K (N);
+        CREATE INDEX IX_S ON dbo.K (S);
         CREATE INDEX IX_CCast ON dbo.K (CCast);
         CREATE INDEX IX_CIif ON dbo.K (CIif);
         CREATE INDEX IX_CSearched ON dbo.K (CSearched);
@@ -152,10 +153,12 @@ public sealed class ComputedColumnExpressionMatchEngineAgreementTests : OracleTe
         CREATE TABLE dbo.CsOnly (Id INT NOT NULL PRIMARY KEY, S VARCHAR(20) NOT NULL, CUpCs AS UPPER(S COLLATE Latin1_General_CS_AS));
         GO
         CREATE INDEX IX_CUpCs ON dbo.CsOnly (CUpCs);
+        CREATE INDEX IX_CsOnly_S ON dbo.CsOnly (S);
         GO
         CREATE TABLE dbo.SubOnly (Id INT NOT NULL PRIMARY KEY, S VARCHAR(20) NOT NULL, CSub AS SUBSTRING(S, 1, 3));
         GO
         CREATE INDEX IX_SubOnly ON dbo.SubOnly (CSub);
+        CREATE INDEX IX_SubOnly_S ON dbo.SubOnly (S);
         GO
 
         """;

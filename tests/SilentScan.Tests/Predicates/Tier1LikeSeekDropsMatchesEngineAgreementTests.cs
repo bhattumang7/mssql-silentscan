@@ -8,8 +8,10 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Rule", FindingRuleIds.Tier1LikeSeekDropsMatchesRuleId)]
 public abstract class Tier1LikeSeekDropsMatchesEngineAgreementTests : OracleTestFixture
 {
-    private sealed record Case(string Name, string Predicate, bool? EngineDiffers, bool Flagged, string Hint = "", string Join = "", string Tail = "", string Table = "dbo.L")
+    private sealed record Case(string Name, string Predicate, bool? EngineDiffers, bool Flagged, string Hint = "", string Join = "", string Tail = "")
     {
+        public string Table { get; init; } = "dbo.L";
+
         public string Statement(string select) => $"{select} FROM {Table} AS l {Hint} {Join} WHERE {Predicate}{Tail}";
 
         public string ScanStatement => $"SELECT COUNT(*) FROM {Table} AS l WITH (FORCESCAN) {Join} WHERE {Predicate}";
@@ -46,9 +48,9 @@ public abstract class Tier1LikeSeekDropsMatchesEngineAgreementTests : OracleTest
         new("OptionIndexHintNamingTheIndexLeadingTheColumn", "V LIKE 'a[^]'", true, true, "", "", " OPTION (TABLE HINT(l, INDEX(IX_L_V)))"),
         new("ForceSeekNamingTheIndexLeadingTheColumn", "V LIKE 'a[^]'", true, true, "WITH (FORCESEEK (IX_L_V (V)))"),
         new("ForceSeekNamingAnIndexLeadingAnotherColumn", "V LIKE 'a[^]' AND W = 'ab'", false, false, "WITH (FORCESEEK (IX_L_W (W)))"),
-        new("HintIndexOneWhenTheClusteredKeyLeadsTheColumn", "V LIKE 'a[^]'", true, true, "WITH (INDEX(1))", Table: "dbo.C"),
+        new("HintIndexOneWhenTheClusteredKeyLeadsTheColumn", "V LIKE 'a[^]'", true, true, "WITH (INDEX(1))") { Table = "dbo.C" },
         new("HintIndexOneWhenTheClusteredKeyLeadsAnotherColumn", "V LIKE 'a[^]'", false, false, "WITH (INDEX(1))"),
-        new("NoExpandOnAViewOverTheIndexedColumn", "V LIKE 'a[^]'", false, false, "WITH (NOEXPAND)", Table: "dbo.VL"),
+        new("NoExpandOnAViewOverTheIndexedColumn", "V LIKE 'a[^]'", false, false, "WITH (NOEXPAND)") { Table = "dbo.VL" },
     ];
 
     protected override string Ddl => FullDdl;
