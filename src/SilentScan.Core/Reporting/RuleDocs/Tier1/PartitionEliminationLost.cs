@@ -82,5 +82,32 @@ internal static class PartitionEliminationLost
                     WHERE TenantId = 1500;
                     """,
                 CompliantExplanation: "The bare column is compared with the value, so only the partition that holds 1500 is read."),
+            new RuleDocExample(
+                Title: "A higher-precedence variable converts the partitioning column and reads every partition",
+                NoncompliantSql: """
+                    CREATE PARTITION FUNCTION pf_account (INT) AS RANGE RIGHT FOR VALUES (1000, 2000, 3000);
+                    GO
+                    CREATE PARTITION SCHEME ps_account AS PARTITION pf_account ALL TO ([PRIMARY]);
+                    GO
+                    CREATE TABLE dbo.Accounts
+                    (
+                        AccountId INT NOT NULL,
+                        Balance   INT NOT NULL
+                    ) ON ps_account (AccountId);
+                    CREATE CLUSTERED INDEX CX_Accounts ON dbo.Accounts (AccountId) ON ps_account (AccountId);
+                    GO
+                    DECLARE @id BIGINT = 1500;
+                    SELECT Balance
+                    FROM dbo.Accounts
+                    WHERE AccountId = @id;
+                    """,
+                NoncompliantExplanation: "BIGINT outranks INT, so the engine converts AccountId to BIGINT and no longer relates the comparison to the partition boundaries; all four partitions are read.",
+                CompliantSql: """
+                    DECLARE @id INT = 1500;
+                    SELECT Balance
+                    FROM dbo.Accounts
+                    WHERE AccountId = @id;
+                    """,
+                CompliantExplanation: "The variable has the column's own type, so the column stays bare and only the partition that holds 1500 is read."),
         ]);
 }

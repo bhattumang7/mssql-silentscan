@@ -83,6 +83,77 @@ public sealed class PartitionEliminationLostScannerTests
     }
 
     [Theory]
+    [InlineData("DECLARE @b BIGINT = 15; SELECT V FROM dbo.R WHERE K = @b;", "@b", "bigint")]
+    [InlineData("DECLARE @n DECIMAL(9, 2) = 15; SELECT V FROM dbo.R WHERE K = @n;", "@n", "decimal")]
+    [InlineData("DECLARE @d DATETIME2 = '20200615'; SELECT V FROM dbo.D WHERE D = @d;", "@d", "datetime2")]
+    [InlineData("DECLARE @p INT = 15; SELECT V FROM dbo.R WHERE K = CAST(@p AS BIGINT);", "CAST(@p AS BIGINT)", "bigint")]
+    [InlineData("DECLARE @b BIGINT = 15; SELECT V FROM dbo.R WHERE @b <= K;", "@b", "bigint")]
+    [InlineData("DECLARE @b BIGINT = 15; SELECT V FROM dbo.R WHERE K = @b OR K = 25;", "@b", "bigint")]
+    [InlineData("DECLARE @f FLOAT = 15; UPDATE dbo.R SET V = 1 WHERE K = @f;", "@f", "float")]
+    public void ColumnConvertedByTheOtherSide_Fires(string sql, string operand, string convertedTo)
+    {
+        var finding = Assert.Single(Scan(sql));
+
+        Assert.Equal(operand, finding.PredicateFragmentText);
+        Assert.Equal(PartitionEliminationDetail.ImplicitConversionPrefix + convertedTo, finding.Detail);
+    }
+
+    [Fact]
+    public void ColumnConvertedInBothBounds_FiresOncePerBound()
+    {
+        var findings = Scan("DECLARE @b BIGINT = 15; SELECT V FROM dbo.R WHERE K >= @b AND K < @b + 10;");
+
+        Assert.Equal(["@b", "@b + 10"], findings.Select(f => f.PredicateFragmentText).Order(StringComparer.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("SELECT V FROM dbo.R WHERE ABS(K) = 15 OR ABS(K) = 25;", 2, "ABS(K)")]
+    [InlineData("SELECT V FROM dbo.R WHERE K = 15 OR ABS(K) = 25;", 1, "ABS(K)")]
+    [InlineData("SELECT V FROM dbo.R WHERE ABS(K) = 15 OR K = 25;", 1, "ABS(K)")]
+    [InlineData("SELECT V FROM dbo.R WHERE (ABS(K) = 15 OR K BETWEEN 30 AND 35) AND V = 2;", 1, "ABS(K)")]
+    [InlineData("SELECT V FROM dbo.R WHERE ABS(K) = 15 OR K IN (25, 35);", 1, "ABS(K)")]
+    public void WrapperBesideBareDisjunctsOfTheSameColumn_Fires(string sql, int count, string wrapper)
+    {
+        var findings = Scan(sql);
+
+        Assert.Equal(count, findings.Count);
+        Assert.All(findings, f => Assert.Equal(wrapper, f.PredicateFragmentText));
+    }
+
+    [Theory]
+    [InlineData("DECLARE @i INT = 15; SELECT V FROM dbo.R WHERE K = @i;")]
+    [InlineData("DECLARE @s SMALLINT = 15; SELECT V FROM dbo.R WHERE K = @s;")]
+    [InlineData("DECLARE @s VARCHAR(10) = '15'; SELECT V FROM dbo.R WHERE K = @s;")]
+    [InlineData("DECLARE @b BIGINT = 15; SELECT V FROM dbo.R WHERE K = @b AND K = 15;")]
+    [InlineData("DECLARE @b BIGINT = 15; SELECT V FROM dbo.R WHERE K = @b AND V = 2 AND K IN (15, 25);")]
+    [InlineData("DECLARE @b BIGINT = 15; SELECT V FROM dbo.R WHERE K BETWEEN @b AND @b + 5;")]
+    [InlineData("DECLARE @b BIGINT = 15; SELECT V FROM dbo.R WHERE K IN (@b, 25);")]
+    [InlineData("DECLARE @b BIGINT = 15; SELECT V FROM dbo.R WHERE K <> @b;")]
+    [InlineData("DECLARE @b BIGINT = 15; SELECT V FROM dbo.R WHERE K = @b OPTION (RECOMPILE);")]
+    [InlineData("DECLARE @b BIGINT = 15; SELECT V FROM dbo.R WHERE K = @b OR V = 2;")]
+    [InlineData("DECLARE @b BIGINT = 15; SELECT V FROM dbo.R WHERE K = @b OR K = @b + 10;")]
+    [InlineData("DECLARE @b BIGINT = 15; SELECT V FROM dbo.Single WHERE K = @b;")]
+    [InlineData("DECLARE @b BIGINT = 15; SELECT V FROM dbo.O WHERE K = @b;")]
+    [InlineData("SELECT V FROM dbo.R WHERE K = @undeclared;")]
+    [InlineData("SELECT V FROM dbo.R WHERE K = 5000000000;")]
+    [InlineData("SELECT V FROM dbo.R WHERE K = 15.5;")]
+    [InlineData("SELECT V FROM dbo.R WHERE K = (SELECT MAX(V) FROM dbo.R);")]
+    [InlineData("DECLARE @b BIGINT = 15; SELECT V FROM dbo.R WITH (FORCESCAN) WHERE K = @b;")]
+    [InlineData("DECLARE @d DATETIME = '20200615'; SELECT V FROM dbo.D WHERE D = @d;")]
+    [InlineData("DECLARE @d DATE = '20200615'; SELECT V FROM dbo.D WHERE D = @d;")]
+    [InlineData("SELECT V FROM dbo.R WHERE ABS(K) = 15 OR K + 0 = 25;")]
+    [InlineData("SELECT V FROM dbo.R WHERE ABS(K) = 15 OR V = 2;")]
+    [InlineData("SELECT V FROM dbo.R WHERE ABS(K) = 15 OR K <> 25;")]
+    [InlineData("SELECT V FROM dbo.R WHERE ABS(K) = 15 OR (K = 25 AND V = 2);")]
+    [InlineData("SELECT V FROM dbo.R WHERE ABS(K) = 15 OR K = 25 OR K = V;")]
+    [InlineData("SELECT V FROM dbo.R WHERE (ABS(K) = 15 OR K = 25) AND K = 5;")]
+    [InlineData("SELECT V FROM dbo.R WHERE K = 15 OR K = 25;")]
+    public void ConversionOrDisjunctionThatKeepsOrNeverHadElimination_IsSilent(string sql)
+    {
+        Assert.Empty(Scan(sql));
+    }
+
+    [Theory]
     [InlineData("SELECT V FROM dbo.R WHERE K = 15;")]
     [InlineData("SELECT V FROM dbo.R WHERE K >= 10 AND K < 20;")]
     [InlineData("SELECT V FROM dbo.R WHERE ABS(K) = 15 AND K = 15;")]
@@ -90,7 +161,6 @@ public sealed class PartitionEliminationLostScannerTests
     [InlineData("SELECT V FROM dbo.R WHERE ABS(K) <> 15;")]
     [InlineData("SELECT V FROM dbo.R WHERE NOT (ABS(K) = 15);")]
     [InlineData("SELECT V FROM dbo.R WHERE ABS(K) = 15 OR V = 2;")]
-    [InlineData("SELECT V FROM dbo.R WHERE ABS(K) = 15 OR ABS(K) = 25;")]
     [InlineData("SELECT V FROM dbo.R WHERE ABS(K) = V;")]
     [InlineData("SELECT V FROM dbo.R WHERE ABS(K) = ABS(K);")]
     [InlineData("SELECT V FROM dbo.R WHERE ABS(K) IN (SELECT V FROM dbo.R);")]

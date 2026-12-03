@@ -15,6 +15,10 @@ public sealed class PartitionEliminationLostPairedOracleTests : RuleOracle
 
     private const string ConversionWrapped = "conversion-of-partitioning-column";
 
+    private const string ImplicitConversion = "implicit-conversion-of-partitioning-column";
+
+    private const string Disjunction = "wrapper-in-a-disjunction-of-the-partitioning-column";
+
     private const string Setup = """
         CREATE PARTITION FUNCTION PfRight (INT) AS RANGE RIGHT FOR VALUES (10, 20, 30);
         GO
@@ -55,6 +59,8 @@ public sealed class PartitionEliminationLostPairedOracleTests : RuleOracle
         new(ArithmeticWrapped, Setup, "SELECT V FROM dbo.R WHERE K * 1 BETWEEN 12 AND 18;"),
         new(DateFunctionWrapped, Setup, "SELECT V FROM dbo.DT WHERE DATEADD(DAY, 1, D) >= '20210101';"),
         new(ConversionWrapped, Setup, "SELECT V FROM dbo.R WHERE CAST(K AS VARCHAR(10)) = '15';"),
+        new(ImplicitConversion, Setup, "SELECT V FROM dbo.R WHERE K = CAST(@@SPID AS BIGINT);"),
+        new(Disjunction, Setup, "SELECT V FROM dbo.R WHERE ABS(K) = 15 OR ABS(K) = 25;"),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
@@ -65,6 +71,9 @@ public sealed class PartitionEliminationLostPairedOracleTests : RuleOracle
         new(new("wrapper-compared-with-a-column", Setup, "SELECT V FROM dbo.R WHERE ABS(K) = V;"), FunctionWrapped),
         new(new("negated-comparison", Setup, "SELECT V FROM dbo.R WHERE NOT (ABS(K) = 15);"), FunctionWrapped),
         new(new("column-is-not-the-partitioning-column", Setup, "SELECT P FROM dbo.O WHERE ABS(K) = 15;"), FunctionWrapped, OnTable("dbo.O")),
+        new(new("bare-predicate-beside-the-conversion", Setup, "SELECT V FROM dbo.R WHERE K = CAST(@@SPID AS BIGINT) AND K = 15;"), ImplicitConversion),
+        new(new("conversion-to-the-column-type", Setup, "SELECT V FROM dbo.R WHERE K = CAST(@@SPID AS INT);"), ImplicitConversion),
+        new(new("disjunction-with-different-wrappers", Setup, "SELECT V FROM dbo.R WHERE ABS(K) = 15 OR K + 0 = 25;"), Disjunction),
         new(new("table-is-not-partitioned", Setup, "SELECT V FROM dbo.U WHERE ABS(K) = 15;"), FunctionWrapped, OnTable("dbo.U")),
     ];
 

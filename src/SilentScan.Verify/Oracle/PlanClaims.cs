@@ -85,6 +85,18 @@ public sealed class PlanView(IReadOnlyList<XElement> statements)
             .DefaultIfEmpty(0)
             .Max();
 
+    public int UnconditionalTableReads =>
+        Reads
+            .Where(read => (string?)read.Object.Attribute(TableAttribute) is not null && !BehindStartupFilter(read.Operator))
+            .Select(read => read.Operator)
+            .Distinct()
+            .Count();
+
+    private static bool BehindStartupFilter(XElement relationalOperator) =>
+        relationalOperator.Ancestors()
+            .Where(ancestor => ancestor.Name.LocalName == "RelOp")
+            .Any(ancestor => ancestor.Elements().Any(e => e.Name.LocalName == "Filter" && (string?)e.Attribute("StartupExpression") is "1" or "true"));
+
     public int AccessesOf(string table) => Reads.Count(read => Named(read.Object, TableAttribute, table));
 
     public int LookupsOf(string table) => Reads.Count(read => Named(read.Object, TableAttribute, table) && IsLookup(read.Operator, read.Access));
@@ -139,6 +151,12 @@ internal static class PlanClaims
         new(
             (baseline, perturbed) => baseline.PartitionsAccessed(table) is > 0 and var before && perturbed.PartitionsAccessed(table) > before,
             $"more partitions of [{table}] read than before",
+            null);
+
+    public static PlanClaim MoreMemberTablesRead() =>
+        new(
+            (baseline, perturbed) => baseline.UnconditionalTableReads < perturbed.UnconditionalTableReads,
+            "more member tables read unconditionally than before",
             null);
 
     public static PlanClaim LookupGone(string table) =>

@@ -22,4 +22,6 @@ public enum SargabilityFindingKind
     LikeSeekDropsMatches,
 
     PartitionEliminationLost,
+
+    PartitionedViewMemberEliminationLost,
 }

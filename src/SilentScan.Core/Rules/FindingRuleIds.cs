@@ -438,6 +438,7 @@ public static class FindingRuleIds
     public const string Tier1DateFunctionOnColumnRuleId = "silentscan/tier1/date-function-on-column";
     public const string Tier1CharindexOrLeftOnColumnRuleId = "silentscan/tier1/charindex-or-left-on-column";
     public const string Tier1PartitionEliminationLostRuleId = "silentscan/tier1/partition-elimination-lost";
+    public const string Tier1PartitionedViewMemberEliminationLostRuleId = "silentscan/tier1/partitioned-view-member-elimination-lost";
     public static string Tier1RuleId(SargabilityFindingKind kind) => kind switch
     {
         SargabilityFindingKind.FunctionWrappedColumn => Tier1FunctionWrappedColumnRuleId,
@@ -451,6 +452,7 @@ public static class FindingRuleIds
         SargabilityFindingKind.DateFunctionOnColumn => Tier1DateFunctionOnColumnRuleId,
         SargabilityFindingKind.CharindexOrLeftOnColumn => Tier1CharindexOrLeftOnColumnRuleId,
         SargabilityFindingKind.PartitionEliminationLost => Tier1PartitionEliminationLostRuleId,
+        SargabilityFindingKind.PartitionedViewMemberEliminationLost => Tier1PartitionedViewMemberEliminationLostRuleId,
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unhandled SargabilityFindingKind."),
     };
     public const string VerdictScanForcedRuleId = "silentscan/verdict/scan-forced";

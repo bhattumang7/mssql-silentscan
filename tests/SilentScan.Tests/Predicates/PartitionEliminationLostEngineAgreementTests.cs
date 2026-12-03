@@ -12,7 +12,7 @@ public abstract class PartitionEliminationLostEngineAgreementTests : OracleTestF
 {
     private const int TotalPartitions = 4;
 
-    private sealed record Case(string Name, string Table, string Predicate, bool Eliminates, bool Flagged, int? Accessed = null);
+    private sealed record Case(string Name, string Table, string Predicate, bool Eliminates, bool Flagged, int? Accessed = null, string Tail = "", string ProcedureOptions = "");
 
     private static readonly Case[] Cases =
     [
@@ -48,7 +48,7 @@ public abstract class PartitionEliminationLostEngineAgreementTests : OracleTestF
         new("WrapperBesideOtherColumnFilter", "R", "ABS(K) = 15 AND V = 2", false, true, 4),
         new("WrapperOnNonPartitioningColumn", "R", "ABS(V) = 15 AND K = 15", true, false, 1),
         new("WrapperOnNonPartitioningColumnAlone", "R", "ABS(V) = 15", false, false, 4),
-        new("WrapperUnderOr", "R", "ABS(K) = 15 OR ABS(K) = 25", false, false, 4),
+        new("WrapperUnderOr", "R", "ABS(K) = 15 OR ABS(K) = 25", false, true, 4),
         new("WrapperNotEqual", "R", "ABS(K) <> 15", false, false, 4),
         new("WrapperNegated", "R", "NOT (ABS(K) = 15)", false, false, 4),
         new("WrapperAgainstColumn", "R", "ABS(K) = V", false, false, 4),
@@ -56,9 +56,28 @@ public abstract class PartitionEliminationLostEngineAgreementTests : OracleTestF
         new("CastWideningNumeric", "R", "CAST(K AS BIGINT) = 15", false, true, 4),
         new("CastDatetimeToDate", "DT", "CAST(D AS DATE) = '20200101'", false, true, 4),
         new("CastToSameType", "R", "CAST(K AS INT) = 15", false, false, 4),
-        new("GapColumnConvertedByBigintVariable", "R", "K = @b", false, false, 4),
-        new("GapColumnConvertedByDecimalVariable", "R", "K = @n", false, false, 4),
-        new("GapColumnConvertedByDatetime2Variable", "DT", "D = @d2", false, false, 4),
+        new("ColumnConvertedByBigintVariable", "R", "K = @b", false, true, 4),
+        new("ColumnConvertedByDecimalVariable", "R", "K = @n", false, true, 4),
+        new("ColumnConvertedByDatetime2Variable", "DT", "D = @d2", false, true, 4),
+        new("ColumnConvertedByBigintVariableRange", "R", "K >= @b AND K < @b + 10", false, true, 4),
+        new("ColumnConvertedByExplicitBigintCast", "R", "K = CAST(@p AS BIGINT)", false, true, 4),
+        new("ColumnConvertedByBigintVariableBesideBare", "R", "K = @b AND K = 15", true, false, 1),
+        new("ColumnConvertedByBigintVariableUnderOr", "R", "K = @b OR K = 25", false, true, 4),
+        new("ColumnConvertedByBigintVariableBetween", "R", "K BETWEEN @b AND @b + 5", false, false, 4),
+        new("ColumnConvertedByBigintVariableStatementRecompile", "R", "K = @b", false, false, 4, " OPTION (RECOMPILE)"),
+        new("ColumnConvertedByBigintVariableProcedureRecompile", "R", "K = @b", false, true, 4, "", "WITH RECOMPILE"),
+        new("ColumnConvertedByBigintLiteral", "R", "K = 5000000000", false, false),
+        new("BigintColumnWithIntVariable", "B", "K = @i", true, false, 1),
+        new("IntColumnWithSmallintVariable", "R", "K = @si", true, false, 1),
+        new("DateColumnWithDatetimeVariable", "DA", "D = @d", false, true, 4),
+        new("DateColumnWithDatetime2Variable", "DA", "D = @d2", false, true, 4),
+        new("DateColumnWithDateVariable", "DA", "D = @dt", true, false, 1),
+        new("VarcharColumnWithNvarcharVariable", "VC", "K = @nv", false, true, 4),
+        new("VarcharColumnWithVarcharVariable", "VC", "K = @v", true, false, 1),
+        new("BareOrWrapped", "R", "K = 15 OR ABS(K) = 25", false, true, 4),
+        new("WrappedOrBare", "R", "ABS(K) = 15 OR K = 25", false, true, 4),
+        new("BareOrBare", "R", "K = 15 OR K = 25", true, false, 2),
+        new("DifferentWrappersUnderOr", "R", "ABS(K) = 15 OR K + 0 = 25", false, false, 4),
         new("VarcharVariableAgainstInt", "R", "K = @s", true, false, 1),
         new("VarcharVariableAgainstDatetime", "DT", "D = @sd", true, false, 1),
     ];
@@ -75,6 +94,18 @@ public abstract class PartitionEliminationLostEngineAgreementTests : OracleTestF
         GO
         CREATE PARTITION SCHEME PsLeft AS PARTITION PfLeft ALL TO ([PRIMARY]);
         GO
+        CREATE PARTITION FUNCTION PfBig (BIGINT) AS RANGE RIGHT FOR VALUES (10, 20, 30);
+        GO
+        CREATE PARTITION SCHEME PsBig AS PARTITION PfBig ALL TO ([PRIMARY]);
+        GO
+        CREATE PARTITION FUNCTION PfDay (DATE) AS RANGE RIGHT FOR VALUES ('20200101', '20210101', '20220101');
+        GO
+        CREATE PARTITION SCHEME PsDay AS PARTITION PfDay ALL TO ([PRIMARY]);
+        GO
+        CREATE PARTITION FUNCTION PfText (VARCHAR(10)) AS RANGE RIGHT FOR VALUES ('g', 'p', 'w');
+        GO
+        CREATE PARTITION SCHEME PsText AS PARTITION PfText ALL TO ([PRIMARY]);
+        GO
         CREATE PARTITION FUNCTION PfDate (DATETIME) AS RANGE RIGHT FOR VALUES ('20200101', '20210101', '20220101');
         GO
         CREATE PARTITION SCHEME PsDate AS PARTITION PfDate ALL TO ([PRIMARY]);
@@ -89,16 +120,25 @@ public abstract class PartitionEliminationLostEngineAgreementTests : OracleTestF
         CREATE CLUSTERED INDEX CX_DT ON dbo.DT (D) ON PsDate (D);
         CREATE TABLE dbo.U (K INT NOT NULL, V INT NOT NULL, Pad CHAR(200) NOT NULL DEFAULT 'x');
         CREATE CLUSTERED INDEX CX_U ON dbo.U (K);
+        CREATE TABLE dbo.B (K BIGINT NOT NULL, V INT NOT NULL, Pad CHAR(200) NOT NULL DEFAULT 'x') ON PsBig (K);
+        CREATE CLUSTERED INDEX CX_B ON dbo.B (K) ON PsBig (K);
+        CREATE TABLE dbo.DA (D DATE NOT NULL, V INT NOT NULL, Pad CHAR(200) NOT NULL DEFAULT 'x') ON PsDay (D);
+        CREATE CLUSTERED INDEX CX_DA ON dbo.DA (D) ON PsDay (D);
+        CREATE TABLE dbo.VC (K VARCHAR(10) NOT NULL, V INT NOT NULL, Pad CHAR(200) NOT NULL DEFAULT 'x') ON PsText (K);
+        CREATE CLUSTERED INDEX CX_VC ON dbo.VC (K) ON PsText (K);
         GO
         INSERT INTO dbo.R (K, V) SELECT TOP (2000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) % 40, ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) % 7 FROM sys.all_objects a CROSS JOIN sys.all_objects b;
         INSERT INTO dbo.L (K, V) SELECT K, V FROM dbo.R;
         INSERT INTO dbo.N (K, V) SELECT K, V FROM dbo.R;
         INSERT INTO dbo.U (K, V) SELECT K, V FROM dbo.R;
         INSERT INTO dbo.DT (D, V) SELECT DATEADD(DAY, K * 36, '20190601'), V FROM dbo.R;
+        INSERT INTO dbo.B (K, V) SELECT K, V FROM dbo.R;
+        INSERT INTO dbo.DA (D, V) SELECT CAST(DATEADD(DAY, K * 36, '20190601') AS DATE), V FROM dbo.R;
+        INSERT INTO dbo.VC (K, V) SELECT CHAR(97 + K % 26), V FROM dbo.R;
         GO
         """
         + "\n" + string.Concat(Cases.Select(c =>
-            $"CREATE PROCEDURE dbo.P_{c.Name} @p INT = 15, @d DATETIME = '20200615', @b BIGINT = 15, @s VARCHAR(10) = '15', @n DECIMAL(9, 2) = 15, @d2 DATETIME2 = '20200615', @sd VARCHAR(10) = '20200615' AS SELECT V FROM dbo.{c.Table} WHERE {c.Predicate};\nGO\n"));
+            $"CREATE PROCEDURE dbo.P_{c.Name} @p INT = 15, @d DATETIME = '20200615', @b BIGINT = 15, @s VARCHAR(10) = '15', @n DECIMAL(9, 2) = 15, @d2 DATETIME2 = '20200615', @sd VARCHAR(10) = '20200615', @i INT = 15, @si SMALLINT = 15, @dt DATE = '20200615', @nv NVARCHAR(10) = N'k', @v VARCHAR(10) = 'k' {c.ProcedureOptions} AS SELECT V FROM dbo.{c.Table} WHERE {c.Predicate}{c.Tail};\nGO\n"));
 
     public static TheoryData<string> CaseNames() => [.. Cases.Select(c => c.Name)];
 

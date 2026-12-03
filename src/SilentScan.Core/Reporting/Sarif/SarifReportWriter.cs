@@ -216,9 +216,18 @@ public static class SarifReportWriter
         var ruleId = SarifRuleCatalog.RuleId(SarifRuleCatalog.Tier1RuleId(finding.Kind), finding.Confidence);
 
         var detail = finding.Detail is null ? string.Empty : $" ({finding.Detail})";
+        if (finding.Kind == SargabilityFindingKind.PartitionedViewMemberEliminationLost)
+        {
+            var viewMessage = $"Column '{finding.ColumnName}' of the partitioned view '{finding.TableQualifiedName}' is wrapped{detail}, so the plan reads every member table.{DynamicSqlOriginNote(finding.DynamicSqlCallSite)}";
+            return BuildResult(ruleId, FloorLevelForConfidence(LevelWarning, finding.Confidence), viewMessage, finding.SourcePath, finding.Line, finding.Column);
+        }
+
         if (finding.Kind == SargabilityFindingKind.PartitionEliminationLost)
         {
-            var partitionMessage = $"Column '{finding.ColumnName}' is the partitioning column of '{finding.TableQualifiedName}' and is wrapped{detail}, so the plan reads every partition.{DynamicSqlOriginNote(finding.DynamicSqlCallSite)}";
+            var partitionCause = PartitionEliminationDetail.IsImplicitConversion(finding.Detail)
+                ? $"is converted implicitly by the type of the value it is compared with ({finding.Detail![PartitionEliminationDetail.ImplicitConversionPrefix.Length..]})"
+                : $"is wrapped{detail}";
+            var partitionMessage = $"Column '{finding.ColumnName}' is the partitioning column of '{finding.TableQualifiedName}' and {partitionCause}, so the plan reads every partition.{DynamicSqlOriginNote(finding.DynamicSqlCallSite)}";
             return BuildResult(ruleId, FloorLevelForConfidence(LevelWarning, finding.Confidence), partitionMessage, finding.SourcePath, finding.Line, finding.Column);
         }
 
