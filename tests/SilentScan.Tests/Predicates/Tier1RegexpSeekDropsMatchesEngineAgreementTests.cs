@@ -308,7 +308,7 @@ public sealed class Tier1RegexpSeekDropsMatchesEngineAgreementTests(ITestOutputH
             new("FORCESCAN", "WITH (FORCESCAN)", alternation, false, false),
             new("INDEX(0)", "WITH (INDEX(0))", alternation, false, false),
             new("FORCESCAN with NOLOCK", "WITH (NOLOCK, FORCESCAN)", alternation, false, false),
-            new("INDEX naming the index", "WITH (INDEX(IX_T_Name))", alternation, false, true),
+            new("INDEX naming the index", "WITH (INDEX(IX_T_Name))", alternation, true, true),
             new("multiline flag, no hint", string.Empty, "REGEXP_LIKE(Name, '^ab', 'm')", true, true),
             new("multiline flag, FORCESCAN", "WITH (FORCESCAN)", "REGEXP_LIKE(Name, '^ab', 'm')", false, false),
             new("multiline flag, INDEX(0)", "WITH (INDEX(0))", "REGEXP_LIKE(Name, '^ab', 'm')", false, false),

@@ -60,6 +60,11 @@ public sealed class LiveCatalogReaderCatalogMetadataTests : OracleTestFixture
             INDEX CIX_PartitionedWidgets CLUSTERED (WidgetId))
         ON PS_WidgetRange (WidgetId);
         GO
+        CREATE TABLE dbo.PartitionedHeap (
+            Payload INT NOT NULL,
+            HeapKey INT NOT NULL)
+        ON PS_WidgetRange (HeapKey);
+        GO
         CREATE TABLE dbo.FullTextSource (
             Id INT NOT NULL,
             Notes NVARCHAR(200) NOT NULL,
@@ -244,6 +249,23 @@ public sealed class LiveCatalogReaderCatalogMetadataTests : OracleTestFixture
         var unpartitioned = catalog.Find("dbo.Widgets");
         Assert.NotNull(unpartitioned);
         Assert.Null(unpartitioned!.PartitionSchemeName);
+        Assert.Null(unpartitioned.PartitioningColumnName);
+    }
+
+    [Fact]
+    public async Task ReadAsync_PartitionedTable_ExposesThePartitioningColumnOfTheClusteredIndexAndOfAHeap()
+    {
+        var catalog = await new LiveCatalogReader(Options.BuildConnectionString(DatabaseName)).ReadAsync();
+
+        var clustered = catalog.Find("dbo.PartitionedWidgets");
+        Assert.NotNull(clustered);
+        Assert.Equal("WidgetId", clustered!.PartitioningColumnName);
+
+        var heap = catalog.Find("dbo.PartitionedHeap");
+        Assert.NotNull(heap);
+        Assert.Empty(heap!.Indexes);
+        Assert.Equal("PS_WidgetRange", heap.PartitionSchemeName);
+        Assert.Equal("HeapKey", heap.PartitioningColumnName);
     }
 
     [Fact]

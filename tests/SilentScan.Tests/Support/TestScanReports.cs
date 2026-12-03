@@ -45,6 +45,7 @@ public static class TestScanReports
         IReadOnlyList<ViewOrderingFinding>? ViewOrderingFindings = null,
         IReadOnlyList<TransactionHygieneFinding>? TransactionHygieneFindings = null,
         IReadOnlyList<CompositeIndexLeadingColumnFinding>? CompositeIndexLeadingColumnFindings = null,
+        IReadOnlyList<LaterKeyPredicatesResidualFinding>? LaterKeyPredicatesResidualFindings = null,
         IReadOnlyList<IndexHintFinding>? IndexHintFindings = null,
         IReadOnlyList<AmbiguousDateLiteralConversionFinding>? AmbiguousDateLiteralConversionFindings = null,
         IReadOnlyList<CartesianJoinFinding>? CartesianJoinFindings = null,
@@ -130,6 +131,7 @@ public static class TestScanReports
         Set("ViewOrderingScanner", ViewOrderingFindings);
         Set("TransactionHygieneScanner", TransactionHygieneFindings);
         Set("CompositeIndexLeadingColumnScanner", CompositeIndexLeadingColumnFindings);
+        Set("LaterKeyPredicatesResidualScanner", LaterKeyPredicatesResidualFindings);
         Set("IndexHintScanner", IndexHintFindings);
         Set("AmbiguousDateLiteralConversionScanner", AmbiguousDateLiteralConversionFindings);
         Set("CartesianJoinScanner", CartesianJoinFindings);

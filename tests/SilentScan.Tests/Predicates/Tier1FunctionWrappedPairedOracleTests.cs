@@ -30,11 +30,25 @@ public sealed class Tier1FunctionWrappedPairedOracleTests : RuleOracle
     [
         new(Wrapped, Setup, "SELECT Id FROM dbo.T WHERE LTRIM(X) = 'k5';"),
         new("wrapped-column-like", Setup, "SELECT Id FROM dbo.T WHERE RTRIM(X) LIKE 'k5%';", Wrapped),
+        new("right-wrapped-column", Setup, "SELECT Id FROM dbo.T WHERE RIGHT(X, 3) = '555';", Wrapped),
+        new("right-wrapped-column-in-list", Setup, "SELECT Id FROM dbo.T WHERE RIGHT(X, 3) IN ('555', '666');", Wrapped),
+        new("left-wrapped-column-in-list", Setup, "SELECT Id FROM dbo.T WHERE LEFT(X, 3) IN ('k55', 'k66');", Wrapped),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
     [
         new(new("residual-beside-a-key-seek", Setup, "SELECT Id FROM dbo.T WHERE Id = 5 AND LTRIM(X) = 'k5';"), Wrapped),
         new(new("bare-column-like-prefix", Setup, "SELECT Id FROM dbo.T WHERE X LIKE 'k5%';", "bare-column-like-prefix"), "wrapped-column-like"),
+        new(new("right-residual-beside-a-key-seek", Setup, "SELECT Id FROM dbo.T WHERE Id = 5 AND RIGHT(X, 3) = '555';", "residual-beside-a-key-seek"), "right-wrapped-column"),
+        new(new("left-residual-beside-a-key-seek", Setup, "SELECT Id FROM dbo.T WHERE Id = 5 AND LEFT(X, 3) IN ('k55', 'k66');", "residual-beside-a-key-seek"), "left-wrapped-column-in-list"),
+        new(new("right-matching-indexed-computed-column", RightComputedSetup, "SELECT Id FROM dbo.T WHERE RIGHT(X, 3) = '555';", "matching-indexed-computed-column"), "right-wrapped-column", OwnSetup: true),
+        new(new("right-matching-indexed-computed-column-in-list", RightComputedSetup, "SELECT Id FROM dbo.T WHERE RIGHT(X, 3) IN ('555', '666');", "matching-indexed-computed-column"), "right-wrapped-column-in-list", OwnSetup: true),
     ];
+
+    private const string RightComputedSetup = Setup + "\n" + """
+        ALTER TABLE dbo.T ADD XRight AS RIGHT(X, 3);
+        GO
+        CREATE INDEX IX_T_XRight ON dbo.T (XRight);
+        GO
+        """;
 }

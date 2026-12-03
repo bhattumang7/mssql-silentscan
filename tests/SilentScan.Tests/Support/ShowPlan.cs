@@ -45,6 +45,14 @@ public static class ShowPlan
                 .Any(o => string.Equals(((string?)o.Attribute("Table"))?.Trim('[', ']'), table, StringComparison.OrdinalIgnoreCase)))
             .Select(op => (string)op.Attribute("PhysicalOp")!)];
 
+    public static IReadOnlySet<string> SeekedColumns(XDocument plan, string table) =>
+        plan.Descendants(Ns + "IndexScan")
+            .Where(scan => (string?)scan.Attribute("Lookup") is not ("1" or "true") && scan.Element(Ns + "SeekPredicates") is not null)
+            .SelectMany(scan => scan.Descendants(Ns + "RangeColumns").Elements(Ns + "ColumnReference"))
+            .Where(reference => string.Equals(((string?)reference.Attribute("Table"))?.Trim('[', ']'), table, StringComparison.OrdinalIgnoreCase))
+            .Select(reference => ((string)reference.Attribute("Column")!).Trim('[', ']'))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
     public static bool HasKeyLookup(XDocument plan) =>
         plan.Descendants(Ns + "IndexScan").Any(scan => (string?)scan.Attribute("Lookup") is "1" or "true");
 }
