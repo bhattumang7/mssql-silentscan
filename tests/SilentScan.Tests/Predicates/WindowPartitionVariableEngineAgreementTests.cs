@@ -37,6 +37,13 @@ public abstract class WindowPartitionVariableEngineAgreementTests : OracleTestFi
         new("CompatibilityHint160", $"{Declare}SELECT n.EventId FROM ({Inner}) AS n WHERE n.AccountId = @a AND n.Position = 1 OPTION (USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_160'));", false, true),
         new("CompatibilityHint150", $"{Declare}SELECT n.EventId FROM ({Inner}) AS n WHERE n.AccountId = @a AND n.Position = 1 OPTION (USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_150'));", true, false),
         new("OptionRecompile", $"{Declare}SELECT n.EventId FROM ({Inner}) AS n WHERE n.AccountId = @a AND n.Position = 1 OPTION (RECOMPILE);", false, true),
+        new("HotfixesHint", $"{Declare}SELECT n.EventId FROM ({Inner}) AS n WHERE n.AccountId = @a AND n.Position = 1 OPTION (USE HINT('ENABLE_QUERY_OPTIMIZER_HOTFIXES'));", false, true),
+        new("TraceFlag4199", $"{Declare}SELECT n.EventId FROM ({Inner}) AS n WHERE n.AccountId = @a AND n.Position = 1 OPTION (QUERYTRACEON 4199);", false, true),
+        new("OtherTraceFlag", $"{Declare}SELECT n.EventId FROM ({Inner}) AS n WHERE n.AccountId = @a AND n.Position = 1 OPTION (QUERYTRACEON 9481);", true, false),
+        new("NtileWindow", $"{Declare}SELECT n.EventId FROM (SELECT EventId, AccountId, NTILE(4) OVER (PARTITION BY AccountId ORDER BY HappenedAt) AS Position FROM dbo.Events) AS n WHERE n.AccountId = @a AND n.Position = 1;", true, false),
+        new("DenseRankWindow", $"{Declare}SELECT n.EventId FROM (SELECT EventId, AccountId, DENSE_RANK() OVER (PARTITION BY AccountId ORDER BY HappenedAt) AS Position FROM dbo.Events) AS n WHERE n.AccountId = @a AND n.Position = 1;", true, false),
+        new("SumWindow", $"{Declare}SELECT n.EventId FROM (SELECT EventId, AccountId, SUM(Other) OVER (PARTITION BY AccountId) AS Position FROM dbo.Events) AS n WHERE n.AccountId = @a AND n.Position = 1;", true, false),
+        new("LagWindow", $"{Declare}SELECT n.EventId FROM (SELECT EventId, AccountId, LAG(Other) OVER (PARTITION BY AccountId ORDER BY HappenedAt) AS Position FROM dbo.Events) AS n WHERE n.AccountId = @a AND n.Position = 1;", true, false),
         new("FilterOnNonPartitionColumn", $"{Declare}SELECT n.EventId FROM ({Inner}) AS n WHERE n.Other = @a AND n.Position = 1;", false, false),
         new("SecondWindowPartitionsByOtherColumn", $"{Declare}SELECT n.EventId FROM ({InnerSelect}, RANK() OVER (PARTITION BY Other ORDER BY HappenedAt) AS Rk FROM dbo.Events) AS n WHERE n.AccountId = @a AND n.Position = 1 AND n.Rk = 1;", false, false),
         new("WindowOutputNotUsed", $"{Declare}SELECT n.EventId FROM ({Inner}) AS n WHERE n.AccountId = @a;", false, true),
@@ -89,6 +96,32 @@ public abstract class WindowPartitionVariableEngineAgreementTests : OracleTestFi
         }
 
         Assert.True(failures.Count == 0, string.Join('\n', failures));
+    }
+
+    [Fact]
+    public async Task DatabaseScopedOptimizerHotfixes_SilenceTheScannerExactlyWhenThePlanSeeks()
+    {
+        const string procedure = "dbo.P_DerivedTableVariable";
+        var body = Shapes.Single(s => s.Name == "DerivedTableVariable").Body;
+        var observed = new List<(bool Seeks, bool Flagged)>();
+        foreach (var setting in new[] { "OFF", "ON" })
+        {
+            await ExecuteAsync($"ALTER DATABASE SCOPED CONFIGURATION SET QUERY_OPTIMIZER_HOTFIXES = {setting};");
+            try
+            {
+                var plan = XDocument.Parse(await CaptureActualPlanAsync(body));
+                var result = await LiveScanRunner.RunAsync(Options.BuildConnectionString(DatabaseName));
+                var flagged = result.Report.FindingsByRuleId.Values.SelectMany(findings => findings).OfType<WindowPartitionVariableFinding>()
+                    .Any(f => string.Equals(f.SourcePath, procedure, StringComparison.OrdinalIgnoreCase));
+                observed.Add((ShowPlan.SeekedColumns(plan, "Events").Contains("AccountId"), flagged));
+            }
+            finally
+            {
+                await ExecuteAsync("ALTER DATABASE SCOPED CONFIGURATION SET QUERY_OPTIMIZER_HOTFIXES = OFF;");
+            }
+        }
+
+        Assert.Equal([(false, true), (true, false)], observed);
     }
 }
 

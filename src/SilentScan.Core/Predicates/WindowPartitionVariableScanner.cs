@@ -99,8 +99,10 @@ public static class WindowPartitionVariableScanner
 
         private int? EffectiveLevel() => StatementHints.CompatibilityLevelOverride(_statements.Peek().Hints) ?? Catalog.CompatibilityLevel;
 
-        private static bool PreventsReading(IList<OptimizerHint> hints) =>
-            hints.Any(h => h.HintKind is OptimizerHintKind.Recompile || h is TableHintsOptimizerHint);
+        private bool PreventsReading(IList<OptimizerHint> hints) =>
+            Catalog.QueryOptimizerHotfixesEnabled
+            || StatementHints.EnablesQueryOptimizerHotfixes(hints)
+            || hints.Any(h => h.HintKind is OptimizerHintKind.Recompile || h is TableHintsOptimizerHint);
 
         private static Pushdown? PushdownOf(BooleanExpression conjunct)
         {

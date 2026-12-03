@@ -18,15 +18,19 @@ internal static class WindowPartitionVariableBelowCompat160
             compares the column with a variable or a procedure parameter, real plans on SQL Server 2022
             and 2025 keep the filter above the window function: the table is read without a seek on the
             column and every row is numbered before the filter throws most of them away. At level 160 or
-            higher, or with OPTION (RECOMPILE), the same filter reaches the index.
+            higher, with the optimizer hotfixes enabled, or with OPTION (RECOMPILE), the same filter
+            reaches the index.
 
             The finding is silent when the filter uses a literal, when the compatibility level (or a
-            QUERY_OPTIMIZER_COMPATIBILITY_LEVEL hint) is 160 or higher, when the filtered column is not a
-            PARTITION BY column of every window function, when the statement has OPTION (RECOMPILE), and
-            when the column does not lead an index.
+            QUERY_OPTIMIZER_COMPATIBILITY_LEVEL hint) is 160 or higher, when the QUERY_OPTIMIZER_HOTFIXES
+            database scoped configuration is ON or the statement enables the hotfixes with
+            USE HINT('ENABLE_QUERY_OPTIMIZER_HOTFIXES') or QUERYTRACEON 4199, when the filtered column is
+            not a PARTITION BY column of every window function, when the statement has
+            OPTION (RECOMPILE), and when the column does not lead an index.
             """,
         HowToFixIt: """
-            Raise the database compatibility level to 160 or higher, add `OPTION (RECOMPILE)` or
+            Raise the database compatibility level to 160 or higher, turn on the QUERY_OPTIMIZER_HOTFIXES
+            database scoped configuration or add `OPTION (USE HINT('ENABLE_QUERY_OPTIMIZER_HOTFIXES'))`, add `OPTION (RECOMPILE)` or
             `OPTION (USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_160'))` to the statement, or repeat
             the filter on the partition column inside the derived table or CTE so the rows are removed
             before they are numbered.
