@@ -546,6 +546,31 @@ confirmed independently of any one tool's output.
   `filtered-index-parameter-mismatch` stays silent for the forms that run and reports the others.
   When the column's collation is unknown the rule stays silent for a case-only difference.
 
+- **The same implication test covers every filter that is a conjunction of per-column ranges and
+  not-null conditions, not only `col = literal`.** The query side contributes, per column, the
+  intersection of its top-level conjuncts (the `WHERE` clause and the join conditions of the same
+  query block, plus those of enclosing blocks): `=`, `<`, `<=`, `>`, `>=`, `<>`, `BETWEEN`, `IN`,
+  `NOT IN`, `IS NULL`, `IS NOT NULL` and `OR` between conditions on one column. A comparison with a
+  parameter or variable (any operator, `IN`, `BETWEEN`, `LIKE`) contributes only that the column is not
+  null, never a range. The filter is matched when every column it constrains has its query set inside
+  the filter set, so `Score > 990` is matched by `Score > @p AND Score > 995`, `Score >= 991`,
+  `Score BETWEEN 991 AND 999` or `Score IN (995, 996)`, and not by `Score >= 990`, an `IN` list with a
+  value outside the range, `Score > 995 OR Score IS NULL`, or `Score IS NOT NULL`. A list filter
+  (stored as an OR of equalities) is matched by equalities and lists inside it; `Status <> 0` is two
+  ranges and is matched by `Status > 0`, `Status = 5`, `Status IN (1, 2)` or `Status <> 0`, not by
+  `Status >= 0` or an `IN` list containing 0; `col IS NOT NULL` is matched by any comparison of the
+  column, including one with a parameter, and not by `col = @p OR col IS NULL`; a filter naming several
+  columns needs every one of them constrained. A filter containing an `OR` across columns, a function or
+  a column-to-column comparison is never matched. Plan-confirmed on SQL Server 2022 and 2025 with an
+  `INDEX(...)` hint (Msg 8622 when the filtered index cannot be matched) and by the unmatched-indexes
+  warning in the unhinted plan, which names the index exactly when it is not matched. A disabled
+  filtered index is never offered as a loss. The finding
+  fires only when the parameter is what blocks the match: the other columns of the filter must be implied
+  once every parameter comparison on them is read as a literal inside the filter. Reached through a view
+  or derived table the column is not analysed, because the inner conditions can restate the filter, and
+  a literal of another type than the column (a number against a string column, a string against a number,
+  an out-of-range or fractional number against an integer column) or an expression is read as unknown.
+
 - **A `CASE`, `IIF`, `COALESCE`, `NULLIF` or `CHOOSE` that the engine folds down to one bare column
   keeps the index seek on that column.** Plan-confirmed on SQL Server 2022 and 2025, and
   `FORCESEEK` confirmed (Msg 8622 absent) on 2022: `IIF`, searched and simple `CASE` whose
@@ -604,10 +629,33 @@ confirmed independently of any one tool's output.
   order differs (`1 + a` against `a + 1`, `1.5 * n` against `n * 1.5`, `1 < a` against `a > 1`), the
   literal scale differs (`1.50` against `1.5`), the `WHEN` branches are in another order, the
   `COALESCE` default differs, or `CONVERT` carries a style other than 0 for the index of the
-  computed column. The engine is more lenient in a few shapes (`AND` operands in either order, `1 = a`
-  for `a = 1`, `NOT a > 1` for `a <= 1`, `LEFT(s, n)` for `SUBSTRING(s, 1, n)`, `numeric` is not
-  `decimal`); the scanner keeps reporting those, which is a precision-safe miss of the suppression,
-  not a false claim of a seek.
+  computed column. For a boolean definition the engine also matches `AND` operands in any order and
+  grouping, `=` with its sides swapped, a negation pushed inward (`NOT a > 1` for `a <= 1`, and De
+  Morgan: `NOT (a = 1 AND b = 2)` for `a <> 1 OR b <> 2`), and `SUBSTRING(s, 1, n)` for `LEFT(s, n)`
+  in either direction; it does not match `OR` operands in another order, `<>` with its sides swapped,
+  or `1 < a` for `a > 1`. The scanner applies the same normalization. A predicate side is also
+  rescued by an indexed computed column when it is a `LIKE`, `<>`, `IN` or `NOT IN` comparison, but
+  not under `NOT LIKE`, and `RIGHT(s, n)` matches only a `RIGHT(s, n)` definition. A string literal
+  matches only a literal of the same national or non-national kind, and an explicit `COLLATE` must
+  match the definition's.
+
+- **Any deterministic computed column with the same definition replaces a matching expression, indexed
+  or not.** Confirmed in executed plans on SQL Server 2022 and 2025. The rewrite is structural and picks
+  the first such column; a seek is regained only when that column leads an enabled index. When the
+  matching column is unindexed, or indexed only as a non-leading key, the expression loses the seek for
+  every comparison kind, `<>`, `IN` and `OR` included, whether or not the column is persisted. A
+  non-deterministic definition is never matched. A cast or convert that matches such a column and would
+  have reached an index on its base column is reported; one whose base column has no index to lose is
+  not.
+
+- **Whether an implicit string conversion keeps the seek follows the engine's conversion rules, not a
+  list of cases.** Confirmed in executed plans on SQL Server 2022 and 2025 across `char`, `varchar`,
+  `nchar` and `nvarchar` columns and operands, SQL, Windows and binary collations, several lengths and
+  explicit `COLLATE` clauses. A large-object operand never seeks. Within one string family an equal
+  collation seeks only against a large-object target. Crossing from non-Unicode to Unicode keeps the seek
+  only when both collations are binary of the same kind or are the same Windows collation; Unicode to
+  Unicode keeps it when the collation change preserves the ordering. An explicit `COLLATE` on the
+  operand is evaluated the same way.
 
 - **`index/key-lookup-prone` does not count a column whose only references are in a top-level `WHERE`
   conjunct that the engine folds to true.** On SQL Server 2022 and 2025 the plan stays an index seek with
@@ -1395,6 +1443,74 @@ and no `TOP 0` still assigns even when its `WHERE` removes every row (`SELECT @c
 WHERE 1 = 0` and `SELECT @c = COUNT(*) WHERE 1 = 0` both assign 0), a FROM-less select with no
 `WHERE` or a `WHERE` that compares two integer literals as true assigns, and `TOP 1` assigns.
 
+## OR across different columns of one table with an outer reference
+
+`t.a = o.x OR t.b = o.y`, with `a` and `b` each leading an index on `t` and `o` another table, is not
+planned as one index seek per arm. On SQL Server 2022 and 2025 at compatibility levels 130 through 170 the
+plan is a scan of the other table, a Table Spool and a Clustered Index Scan of `t` with the whole OR as a
+predicate, whether the OR is a top-level conjunct of an inner or left join's `ON`, of the `WHERE` of a
+plain `CROSS APPLY` subquery, or of the `WHERE` of a plain correlated `EXISTS` subquery. It stays a scan
+with an extra `AND` on an unindexed column of `t`, with a constant or variable arm beside a correlated
+one, with three arms, and with range, `BETWEEN` and `IN` arms; an unindexed arm column or an arm that
+converts its column cannot seek either way. The same OR seeks (an index union of one seek per arm) when
+every arm tests the same column or is an `IN` list, when no arm reads another table, under `NOT EXISTS`,
+as `EXISTS (...) OR EXISTS (...)`, inside `OUTER APPLY`, when the `CROSS APPLY` subquery has `TOP`, an
+aggregate or an `ORDER BY`, as a `UNION` of one join per arm, and with `FORCESEEK` on `t`, either inline or
+as `OPTION (TABLE HINT(t, FORCESEEK))`. When another conjunct seeks a leading key of `t` (`t.id = o.id AND
+(...)`) the OR is only a residual on that seek. `FORCESEEK` on an arm column without an index, on a column
+compared with a conversion, or on the preserved side of an outer join fails with error 8622, which is how
+the paired oracle refutes those silent cases.
+
+The rule reports the `OR` once, on the first table among the join operands (or the single table of the
+subquery) whose arms are all single comparisons of a bare column with `=`, `<`, `>`, `<=`, `>=`, `BETWEEN`
+or `IN`, at least two distinct columns, every column the leading key of an enabled unfiltered index, every
+comparison free of a conversion of the column, and at least one comparison reading another table. It is
+silent for the preserved side of an outer join and for `FULL JOIN`, for `OUTER APPLY`, for `NOT EXISTS`, for
+a subquery that is not a plain single-table select (`TOP`, `DISTINCT`, aggregates, `ORDER BY`, more than
+one table), for an `EXISTS` that is not itself a top-level conjunct, for a table carrying `FORCESEEK`,
+`FORCESCAN` or an `INDEX` hint or named in an `OPTION (TABLE HINT ...)`, and for a view, derived table,
+CTE, temporary table or memory-optimized table in place of the base table. Any other conjunct of the
+same condition (or, for a join, of the whole query) that touches a leading index key of the table or joins
+it to another source with a comparison silences it as well.
+
+Every arm comparing with the same indexed column of the other table (`o.x = a.id OR o.y = a.id` with
+`a.id` a key) is also silent. The engine can then read `o` once and seek `a` for each row, and which of the
+two plans it picks depends on the row counts: with a 100-row `a` and a 20000-row `o` the plan was the spool
+and scan above, and with both at 20000 rows it was a seek on `a.id`. Whether the other table can take the
+seek is not known from the text alone, so the rule leaves the shape unreported. A scan can also be the
+cheaper plan for a small table, so the finding states what the plan does and not that it is slow.
+
+## Variable filter on a window PARTITION BY column below compatibility level 160
+
+A derived table or CTE that computes window functions, filtered in the outer query on a column every
+window function partitions by, can have the filter applied before the window function, so the index on
+the column is seeked and only one group is numbered. On SQL Server 2022 and 2025 below compatibility
+level 160 that happens for a literal but not for a variable or a procedure parameter: the plan reads the
+table without a seek on the column and filters after the window function. `OPTION (RECOMPILE)`, which
+embeds the value, `USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_160')` and a database at level 160 or
+higher all restore the seek in the actual plan. A window function whose output the outer query never reads is
+dropped by the optimizer and does not block the seek; one that the outer query reads and that partitions
+by another column, or by nothing, does. The rule reports an equality of an outer column with a variable
+or parameter of the same type category, against a single-table derived table or CTE with no `TOP`,
+`DISTINCT` or `GROUP BY`, when the partition column leads an enabled unfiltered index, the level is known
+and below 160 (the hint overrides the database level in both directions), and the statement has no
+`OPTION (TABLE HINT ...)`. A `CROSS JOIN` to a derived table of constants only (one row, no `FROM` or
+`WHERE`) beside the derived table, the CTE or the table inside it changes neither the plan nor the finding.
+Other comparison operators, views and several real tables are not reported.
+
+## Index hints and table hints that decide whether a seek is possible
+
+`WITH (INDEX(name))` on a table can seek only through that index, so the predicate column is reachable
+only when the named index is enabled, unfiltered, rowstore and leads with the column; a disabled index
+raises error 315 and is not treated as seekable. `FORCESEEK` leaves every index reachable and
+`FORCESCAN` removes the seek. `INDEX(0)` alone removes the seek, `INDEX(1)` reaches only the clustered
+index, several `INDEX` hints on one table reach no named index, `FORCESEEK(index(cols))` restricts the
+seek to the named index like `INDEX(name)`, and `NOEXPAND` on a view removes the seek on the view's
+columns. `OPTION (TABLE HINT(obj, ...))` applies only to the table reference it
+names, not to the whole statement. `LEFT(s, n)` and `RIGHT(s, n)` around an indexed column prevent the
+seek like any other function, and a `LEFT(s, n)` with a literal `n` is advised as a `LIKE` prefix only
+for `LEFT`; `RIGHT` has no prefix form.
+
 ## Memory-optimized (Hekaton) table structural restrictions
 
 Oracle-confirmed directly (Docker, SQL Server 2022/2025) against a real
@@ -1446,6 +1562,58 @@ rule for any of these shapes.
   task item loosely gestured at. The `LEDGER`/`MEMORY_OPTIMIZED` conflict
   (shipped, catalog-observable) is the closest confirmed fact found in this
   area.
+
+## Key columns after a seek ends: later predicates become residual
+
+An index seek takes predicates on the key columns in key order and stops at the first column that cannot
+extend it; predicates on the key columns after that point show up as a `Predicate` (residual) on the seek
+operator instead of in `SeekPredicates`. Executed plans on SQL Server 2022 and 2025 give these shapes, each
+checked with `SELECT Id` (the clustering key) against a table with a 60,000-row spread of values:
+
+* An equality on one value, or a one-value `IN`, extends the seek and leaves the sort
+  direction the next column is compared with unchanged. A list of several distinct values (`IN`, or an
+  `OR` of equalities on one column) extends the seek too, and from then on the next key column must be
+  stored in the same direction as the last list column or the seek stops before it: `(A ASC, B DESC)` with
+  `A IN (1, 2) AND B > 5` or `B = 5` seeks `A` and leaves `B` residual, while `A = 1 AND B > 5`, `A IN (1, 1)
+  AND B > 5`, `A IN (1) AND B > 5`, all-ascending and all-descending keys seek both columns. An equality
+  between two lists does not change the direction compared against: `(A ASC, B ASC, C DESC)` with
+  `A IN (1, 2) AND B = 5 AND C = 7` seeks `A` and `B` and leaves `C` residual, and `(A ASC, B DESC, C ASC)`
+  with `A = 1 AND B IN (5, 6) AND C = 7` seeks `A` and `B` and leaves `C` residual.
+* A range (`<`, `<=`, `>`, `>=`, `BETWEEN`) on a key column ends the seek: later columns matched by an
+  equality or a list are residual, whether or not a column between them has a predicate. `A > 90 AND B = 5`
+  seeks `A` and leaves `B` residual; with both bounds (`BETWEEN`) the plan also uses `B` in the seek
+  boundaries but keeps it residual. Variables behave like literals.
+* Duplicates in a list of literals are removed before the shape is decided; a list of variables keeps
+  its length even when the values will be equal.
+* Lists that multiply to more than 64 combinations end the seek at the column that would overflow: nine
+  values on `A` and eight on `B` seek `A` and leave `B` and `C` residual, eight and eight seek all three.
+  The rule does not report this: the engine reads fewer seek operations for more rows and there is no key
+  order or direction that avoids it for the same lists.
+
+The rule `later-key-predicates-residual` reports the first two shapes when the index holds every column the
+statement reads and no other index on the table seeks as many key columns, and it stays silent when the
+table is partitioned, memory-optimized, carries a columnstore index, is hinted, joined to itself, or when a
+unique index is matched on every key column. A key column with no predicate between the seek and a later
+predicate (`A = 1 AND C = 5` on `(A, B, C)`) is not reported unless a range precedes it. The paired verifier
+creates an index with the key order or directions that remove the cause and checks that the later column
+turns into a seek predicate.
+
+## Partition elimination lost to a wrapped partitioning column
+
+The engine narrows the partitions of a partitioned table from the comparison of the bare partitioning
+column with a value or range (equality, `<`, `<=`, `>`, `>=`, `BETWEEN`, `IN`); `<>` never narrows. On SQL
+Server 2022 and 2025 the executed plan showed one partition accessed for `K = 15` and `K = @p`, and every
+partition accessed for `K + 0 = 15`, `ABS(K) = 15`, `K * 1 BETWEEN ...`, `YEAR(D) = 2020`,
+`DATEADD(DAY, 1, D) >= ...`, `CAST(K AS VARCHAR(10)) = '15'`, `CAST(K AS BIGINT) = 15` and
+`CAST(D AS DATE) = ...`, so even a conversion the engine seeks through reads every partition. `ISNULL(K, 0)`
+on a NOT NULL column is simplified away and still narrows. A bare comparison beside the wrapped one keeps
+the narrowing. At a boundary constant the bare form can read one partition fewer under RANGE RIGHT for
+`<` and not under RANGE LEFT for `>` (`K > 10` read three partitions under RIGHT and four under LEFT).
+The rule reports a wrapper over the partitioning column of a table whose indexes are all aligned with its
+scheme, in a top-level `=`, range, `BETWEEN` or `IN` comparison with a column-free other side, when no other
+predicate of the statement mentions that column name. Not reported: `<>`, negation, `OR`, a comparison with
+another column, hinted tables, and implicit conversions of the column by a `BIGINT`, `DECIMAL` or
+`DATETIME2` variable, which also read every partition but are not yet recognised.
 
 ## Settled (do not re-propose)
 

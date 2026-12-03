@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Window Partition Variable Below Compat 160 - SilentScan rules</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #ffffff;
+  --fg: #1a1a1a;
+  --muted: #5c5c5c;
+  --accent: #0a5cff;
+  --border: #e0e0e0;
+  --code-bg: #f5f5f5;
+  --fires-bg: #fff5f5;
+  --fires-border: #e0a0a0;
+  --clean-bg: #f2fbf3;
+  --clean-border: #9fcfa6;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0d1117;
+    --fg: #e6edf3;
+    --muted: #9198a1;
+    --accent: #4993ff;
+    --border: #30363d;
+    --code-bg: #161b22;
+    --fires-bg: #1e1315;
+    --fires-border: #6e3b3b;
+    --clean-bg: #131e14;
+    --clean-border: #3b6e42;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  line-height: 1.6;
+}
+main {
+  max-width: 860px;
+  margin: 0 auto;
+  padding: 4rem 1.5rem 6rem;
+}
+h1 { font-size: 2.2rem; margin-bottom: 0.25rem; }
+h2 { font-size: 1.3rem; margin-top: 2.5rem; border-bottom: 1px solid var(--border); padding-bottom: 0.4rem; }
+h3 { font-size: 1.05rem; margin-top: 1.75rem; }
+.tagline { color: var(--muted); font-size: 1.1rem; margin-top: 0; margin-bottom: 2.5rem; }
+code, pre {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  background: var(--code-bg);
+  border-radius: 6px;
+}
+code { padding: 0.15em 0.4em; font-size: 0.9em; }
+pre { padding: 0.9rem 1rem; overflow-x: auto; font-size: 0.85em; margin: 0.5rem 0; }
+a { color: var(--accent); }
+.back-link { display: inline-block; margin-bottom: 1.5rem; }
+.rule { border-top: 1px solid var(--border); padding: 1.5rem 0; }
+.rule:first-of-type { border-top: none; }
+.rule-id { font-size: 1rem; margin: 0 0 0.5rem; }
+.rationale { margin: 0.5rem 0; }
+.fix { margin: 0.5rem 0; padding-left: 1rem; border-left: 3px solid var(--accent); }
+.fix-label { font-weight: 600; color: var(--muted); font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.04em; }
+.example { margin: 0.5rem 0; font-size: 0.9em; color: var(--muted); }
+.example-path { font-size: 0.8em; color: var(--muted); margin: 0 0 0.3rem; }
+.example-label { font-weight: 600; font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.04em; margin: 1rem 0 0.3rem; }
+.example-explanation { font-size: 0.9em; color: var(--muted); margin: 0.3rem 0 0.5rem; }
+.fires-block pre { background: var(--fires-bg); border: 1px solid var(--fires-border); }
+.clean-block pre { background: var(--clean-bg); border: 1px solid var(--clean-border); }
+.fires-label { color: #c14040; }
+.clean-label { color: #2f8f42; }
+.family-section { margin-top: 2rem; }
+.rule-list { list-style: none; padding: 0; margin: 0.5rem 0 0; }
+.rule-list li { padding: 0.5rem 0; border-top: 1px solid var(--border); }
+.rule-list li:first-child { border-top: none; }
+.rule-list .id { font-weight: 600; }
+.rule-list .snippet { display: block; color: var(--muted); font-size: 0.9em; margin-top: 0.15rem; }
+.rule-key { color: var(--muted); font-size: 0.8em; margin: 0 0 1.5rem; }
+.rule-key code { padding: 0.1em 0.35em; }
+footer { margin-top: 4rem; color: var(--muted); font-size: 0.85rem; }
+</style>
+</head>
+<body>
+<main>
+  <a class="back-link" href="../rules.html">&larr; All rules</a>
+  <h1>Window Partition Variable Below Compat 160</h1>
+  <p class="rule-key"><code>silentscan/predicates/window-partition-variable-below-compat-160</code></p>
+  <p class="tagline">A medium-confidence or low-confidence finding of this same rule links here too - only the finding's certainty differs, not the underlying issue.</p>
+  <h2>Why is this an issue?</h2>
+  <p class="rationale">A derived table or common table expression numbers or ranks rows with window functions that all PARTITION BY a column of one table, the outer query filters that column with a variable or parameter, the column leads an index, and the effective compatibility level is below 160. Confirmed in real plans on SQL Server 2022 and 2025: at those levels the optimizer pushes a literal filter on the partition column below the window function and seeks the index, but a variable or parameter filter stays above it, so the table is read without that seek and every row is numbered before the filter applies. At compatibility level 160 or higher, or with OPTION (RECOMPILE), the same variable filter is pushed down and seeks. Fires when an outer equality filter compares a variable or parameter with a column that every window function of the derived table or CTE partitions by, while the effective compatibility level is below 160. Never fires when the outer filter compares the column with a literal, which the optimizer pushes below the window function; the effective compatibility level, including a QUERY_OPTIMIZER_COMPATIBILITY_LEVEL hint, is 160 or higher; the filtered column is not a PARTITION BY column of every window function, so the filter cannot move below them at any level; statement with option recompile; the partition column does not lead an enabled, unfiltered index, so there is no seek to lose.</p>
+  <p class="rationale">A common way to pick one row per group is a derived table or CTE that numbers the rows with `ROW_NUMBER() OVER (PARTITION BY AccountId ORDER BY ...)`, with an outer query that filters on `AccountId`. A filter on a partition column can be applied before the numbering, because it only removes whole groups, so a well-behaved optimizer seeks the index on `AccountId` and numbers only the rows it finds.</p>
+  <p class="rationale">Below database compatibility level 160 that only happens for a literal. When the filter compares the column with a variable or a procedure parameter, real plans on SQL Server 2022 and 2025 keep the filter above the window function: the table is read without a seek on the column and every row is numbered before the filter throws most of them away. At level 160 or higher, or with OPTION (RECOMPILE), the same filter reaches the index.</p>
+  <p class="rationale">The finding is silent when the filter uses a literal, when the compatibility level (or a QUERY_OPTIMIZER_COMPATIBILITY_LEVEL hint) is 160 or higher, when the filtered column is not a PARTITION BY column of every window function, when the statement has OPTION (RECOMPILE), and when the column does not lead an index.</p>
+  <h2>How can I fix it?</h2>
+  <p class="rationale">Raise the database compatibility level to 160 or higher, add `OPTION (RECOMPILE)` or `OPTION (USE HINT(&#x27;QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_160&#x27;))` to the statement, or repeat the filter on the partition column inside the derived table or CTE so the rows are removed before they are numbered.</p>
+  <h3>A parameter filter on the PARTITION BY column of a numbered derived table</h3>
+  <p class="example-label fires-label">Noncompliant code example</p>
+  <div class="fires-block"><pre><code>ALTER DATABASE CURRENT SET COMPATIBILITY_LEVEL = 140;&#xA;&#xA;CREATE TABLE dbo.Events (EventId INT NOT NULL PRIMARY KEY, AccountId INT NOT NULL, HappenedAt DATETIME2 NOT NULL);&#xA;CREATE INDEX IX_Events_Account ON dbo.Events (AccountId);&#xA;GO&#xA;CREATE PROCEDURE dbo.LatestEvent @AccountId INT&#xA;AS&#xA;SELECT numbered.EventId&#xA;FROM (SELECT EventId, AccountId, ROW_NUMBER() OVER (PARTITION BY AccountId ORDER BY HappenedAt DESC) AS Position FROM dbo.Events) AS numbered&#xA;WHERE numbered.AccountId = @AccountId AND numbered.Position = 1;</code></pre></div>
+  <p class="example-explanation">At a compatibility level below 160 the filter on @AccountId is applied after the window function, so dbo.Events is read without a seek on IX_Events_Account.</p>
+  <p class="example-label clean-label">Compliant solution</p>
+  <div class="clean-block"><pre><code>ALTER DATABASE CURRENT SET COMPATIBILITY_LEVEL = 140;&#xA;&#xA;CREATE TABLE dbo.Events (EventId INT NOT NULL PRIMARY KEY, AccountId INT NOT NULL, HappenedAt DATETIME2 NOT NULL);&#xA;CREATE INDEX IX_Events_Account ON dbo.Events (AccountId);&#xA;GO&#xA;CREATE PROCEDURE dbo.LatestEvent @AccountId INT&#xA;AS&#xA;SELECT numbered.EventId&#xA;FROM (SELECT EventId, AccountId, ROW_NUMBER() OVER (PARTITION BY AccountId ORDER BY HappenedAt DESC) AS Position FROM dbo.Events WHERE AccountId = @AccountId) AS numbered&#xA;WHERE numbered.Position = 1;</code></pre></div>
+  <p class="example-explanation">The filter sits inside the derived table, so only the rows of one account are read and numbered.</p>
+  <footer>
+    Generated by <code>silentscan rules-doc</code> from RuleCatalog/RuleDocs - do not hand-edit.
+  </footer>
+</main>
+</body>
+</html>
