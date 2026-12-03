@@ -595,6 +595,86 @@ public sealed partial class NonSargablePredicateScannerTests
         Assert.Single(ScanSql($"SELECT Id FROM dbo.Names WHERE Code LIKE '{pattern}';"));
     }
 
+    [Theory]
+    [InlineData("[ab", "")]
+    [InlineData("[a-c", "")]
+    [InlineData("[a", "")]
+    [InlineData("[", "")]
+    [InlineData("[^a]%", "")]
+    [InlineData("[^a]%", " ESCAPE '\\'")]
+    [InlineData("[ab", " ESCAPE '\\'")]
+    [InlineData("%a", " ESCAPE '^'")]
+    [InlineData("[a!]", " ESCAPE '!'")]
+    public void LikeWhoseLeadingTextGivesTheEngineNoPrefix_FiresLeadingWildcard(string pattern, string escape)
+    {
+        var finding = Assert.Single(ScanSql($"SELECT Id FROM dbo.Names WHERE Code LIKE '{pattern}'{escape};"));
+
+        Assert.Equal(SargabilityFindingKind.LeadingWildcardLike, finding.Kind);
+    }
+
+    [Theory]
+    [InlineData("x[ab", "")]
+    [InlineData("xy[", "")]
+    [InlineData("[ab]%", "")]
+    [InlineData("[a-c]%", "")]
+    [InlineData("[a]", "")]
+    [InlineData("[a]%", "")]
+    [InlineData("[^]", "")]
+    [InlineData("\\[ab", " ESCAPE '\\'")]
+    [InlineData("\\\\[ab", " ESCAPE '\\'")]
+    [InlineData("\\%a", " ESCAPE '\\'")]
+    [InlineData("\\\\%a", " ESCAPE '\\'")]
+    [InlineData("%", " ESCAPE '\\'")]
+    [InlineData("%a", " ESCAPE '%'")]
+    [InlineData("[-a]%", "")]
+    public void LikeWhoseLeadingTextGivesTheEngineAPrefixOrCannotBeDecided_DoesNotFireLeadingWildcard(string pattern, string escape)
+    {
+        Assert.Empty(ScanSql($"SELECT Id FROM dbo.Names WHERE Code LIKE '{pattern}'{escape};"));
+    }
+
+    [Theory]
+    [InlineData("'[^' + @p")]
+    [InlineData("'[a' + @p")]
+    [InlineData("'x' + @p")]
+    [InlineData("@p")]
+    public void LikeWhoseConcatenatedTailCouldCompleteTheSet_DoesNotFireLeadingWildcard(string pattern)
+    {
+        Assert.Empty(ScanSql($"CREATE PROCEDURE dbo.usp_P @p VARCHAR(20) AS SELECT Id FROM dbo.Names WHERE Code LIKE {pattern};"));
+    }
+
+    [Theory]
+    [InlineData("'[^a' + @p")]
+    [InlineData("'_' + @p")]
+    [InlineData("'%' + @p")]
+    public void LikeWhoseConcatenatedHeadAlreadyEndsThePrefix_FiresLeadingWildcard(string pattern)
+    {
+        Assert.Single(ScanSql($"CREATE PROCEDURE dbo.usp_P @p VARCHAR(20) AS SELECT Id FROM dbo.Names WHERE Code LIKE {pattern};"));
+    }
+
+    [Theory]
+    [InlineData("^a{9}")]
+    [InlineData("^ab{8}")]
+    [InlineData("^a{100}|zz")]
+    [InlineData("^a[[bc]")]
+    [InlineData("^[[ab]c")]
+    public void RegexpLikePattern_RepeatCountPastThePatternOrNestedBracket_FiresAsNoLiteralPrefix(string pattern)
+    {
+        var finding = Assert.Single(ScanSql(RegexpQuery(pattern)));
+
+        Assert.Equal(SargabilityFindingKind.RegexpPatternNoLiteralPrefix, finding.Kind);
+    }
+
+    [Theory]
+    [InlineData("^a{6}")]
+    [InlineData("^ab{6}")]
+    [InlineData("^a{2,100}")]
+    [InlineData("^a[[]")]
+    [InlineData("^a[[")]
+    public void RegexpLikePattern_RepeatCountWithinThePatternOrBracketWithoutNesting_DoesNotFire(string pattern)
+    {
+        Assert.Empty(ScanSql(RegexpQuery(pattern)));
+    }
+
     [Fact]
     public void LeadingWildcardLike_TrailingWildcardOnly_DoesNotFire()
     {
