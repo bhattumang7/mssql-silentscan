@@ -1,3 +1,4 @@
+using SilentScan.Core.Rules;
 using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Predicates;
@@ -10,13 +11,6 @@ internal static class ConvertSeekability
     {
         public bool BlocksRemoval => HasStyle || ExplicitCollation is not null;
     }
-
-    internal static bool IsSeekableThroughConvert(SqlType targetType, SqlType sourceType) =>
-        (targetType.IsNumericFamily && (sourceType.IsNumericFamily || sourceType.Category == SqlTypeCategory.Bit))
-        || (targetType.IsDateTimeFamily && sourceType.IsDateTimeFamily
-            && sourceType.Category != SqlTypeCategory.DateTimeOffset
-            && targetType.Category is not SqlTypeCategory.Time
-            && sourceType.Category != SqlTypeCategory.Time);
 
     internal static bool IsSameOutputType(SqlType target, SqlType child) =>
         target.Category == child.Category
@@ -66,22 +60,12 @@ internal static class ConvertSeekability
             return false;
         }
 
-        if (!sourceType.IsStringFamily && !sourceType.IsBinaryFamily)
-        {
-            return !targetType.NeedsConversionFrom(sourceType) || IsSeekableThroughConvert(targetType, sourceType);
-        }
-
         if (site.ExplicitCollation is { } collation && !string.Equals(collation, sourceType.Collation?.Name, StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }
 
-        if (site is { ExplicitCollation: null, HasStyle: false } && IsSeekableRecollation(targetType, sourceType))
-        {
-            return true;
-        }
-
-        return IsSeekableStringWidening(targetType, sourceType)
+        return ConversionModel.ExplicitConvert(sourceType, targetType) is { KeepsSeek: true }
             || (!site.ColumnIsNotNull && !site.HasStyle && IsSameOutputType(targetType, sourceType));
     }
 
@@ -94,15 +78,4 @@ internal static class ConvertSeekability
         SqlTypeCategory.Float => target.Precision is not { } targetPrecision || child.Precision is not { } childPrecision || targetPrecision == childPrecision,
         _ => true,
     };
-
-    private static bool IsSeekableStringWidening(SqlType targetType, SqlType sourceType) =>
-        targetType is { Category: SqlTypeCategory.NVarChar or SqlTypeCategory.NChar, IsMax: false, Length: { } targetLength }
-        && sourceType is { Category: SqlTypeCategory.VarChar or SqlTypeCategory.Char, IsMax: false, Length: { } sourceLength, Collation: { IsSqlFamily: false } }
-        && targetLength >= sourceLength;
-
-    private static bool IsSeekableRecollation(SqlType targetType, SqlType sourceType) =>
-        sourceType is { Category: SqlTypeCategory.NVarChar or SqlTypeCategory.NChar, IsMax: false, Collation: { } columnCollation }
-        && targetType.Collation is { } appliedCollation
-        && targetType with { Collation = columnCollation } == sourceType
-        && columnCollation.KeepsSeekWhenComparedUnder(appliedCollation);
 }

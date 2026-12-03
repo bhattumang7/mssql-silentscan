@@ -1,5 +1,4 @@
 using SilentScan.Core.Catalog;
-using SilentScan.Core.Predicates;
 using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Rules;
@@ -7,6 +6,13 @@ namespace SilentScan.Core.Rules;
 public static class VerdictClassifier
 {
     private const string LikeOperator = "LIKE";
+
+    private const string NoModelledOutcome = "no-probed-matrix-cell";
+
+    private static readonly HashSet<string> OperatorsThatReachTheConversionRewrite = new(StringComparer.Ordinal)
+    {
+        "=", "<", ">", "<=", ">=", "<>", "!<", "!>", "IN",
+    };
 
     public static Verdict Classify(SqlType? columnType, SqlType? otherType, bool otherIsLiteral = false, string? operatorText = null) =>
         ClassifyWithReason(columnType, otherType, otherIsLiteral, operatorText).Verdict;
@@ -24,14 +30,15 @@ public static class VerdictClassifier
             return outside;
         }
 
-        if (string.Equals(operatorText, LikeOperator, StringComparison.Ordinal) && !(columnType.IsStringFamily && otherType.IsStringFamily))
+        var isLike = string.Equals(operatorText, LikeOperator, StringComparison.Ordinal);
+        if (isLike && !(columnType.IsStringFamily && otherType.IsStringFamily))
         {
             return (columnType.IsStringFamily ? Verdict.SeekPreserved : Verdict.ScanForced, null);
         }
 
-        if (!string.Equals(operatorText, LikeOperator, StringComparison.Ordinal) && ClassifyUnderExplicitCollation(columnType, otherType) is { } collated)
+        if (!isLike && ExplicitlyAppliedCollation(columnType, otherType) is { } applied)
         {
-            return (collated, null);
+            return ClassifyByModel(columnType, otherType, applied, operatorText, otherIsLiteral);
         }
 
         if (!otherIsLiteral && HasGenuineCollationMismatch(columnType, otherType))
@@ -39,13 +46,15 @@ public static class VerdictClassifier
             return (Verdict.OperandClash, null);
         }
 
-        if (columnType.Category == otherType.Category)
-        {
-            return ClassifySameCategory(columnType, otherType, otherIsColumn);
-        }
-
-        return ClassifyCrossCategory(columnType, otherType, otherIsLiteral, operatorText);
+        return columnType.Category == otherType.Category
+            ? ClassifySameCategory(columnType, otherType, operatorText, otherIsLiteral, otherIsColumn)
+            : ClassifyByModel(columnType, otherType, null, operatorText, otherIsLiteral);
     }
+
+    public static bool HasGenuineCollationMismatch(SqlType? columnType, SqlType? otherType) =>
+        columnType is { IsStringFamily: true } && otherType is { IsStringFamily: true }
+        && columnType.Collation is { } columnCollation && otherType.Collation is { } otherCollation
+        && !string.Equals(columnCollation.Name, otherCollation.Name, StringComparison.OrdinalIgnoreCase);
 
     private static (Verdict Verdict, string? UnknownReason)? ClassifyOutsideTheModel(SqlType columnType, SqlType otherType)
     {
@@ -72,7 +81,7 @@ public static class VerdictClassifier
         return null;
     }
 
-    private static Verdict? ClassifyUnderExplicitCollation(SqlType columnType, SqlType otherType)
+    private static Collation? ExplicitlyAppliedCollation(SqlType columnType, SqlType otherType)
     {
         if (!columnType.IsStringFamily || !otherType.IsStringFamily || columnType.IsLegacyLob || otherType.IsLegacyLob
             || columnType.Collation is not { } columnCollation
@@ -82,126 +91,78 @@ public static class VerdictClassifier
             return null;
         }
 
-        var target = columnType.IsNonUnicodeString && otherType.IsUnicodeString ? otherType : columnType with { Collation = applied };
-        if (!StringConvertSeekability.Seekable(columnType, target))
-        {
-            return Verdict.ScanForced;
-        }
-
-        return columnType.IsUnicodeString == target.IsUnicodeString ? Verdict.SeekPreserved : Verdict.RangeSeek;
+        return applied;
     }
-
-    public static bool HasGenuineCollationMismatch(SqlType? columnType, SqlType? otherType) =>
-        columnType is { IsStringFamily: true } && otherType is { IsStringFamily: true }
-        && columnType.Collation is { } columnCollation && otherType.Collation is { } otherCollation
-        && !string.Equals(columnCollation.Name, otherCollation.Name, StringComparison.OrdinalIgnoreCase);
-
-    private static (Verdict Verdict, string? UnknownReason) ClassifyCrossCategory(SqlType columnType, SqlType otherType, bool otherIsLiteral, string? operatorText)
-    {
-
-        if (IsLengthTriggeredUnicodePromotion(columnType, otherType))
-        {
-            return (Verdict.ScanForced, null);
-        }
-
-        if (IsIntegralDecimalExactlyConvertibleToApproximate(columnType, otherType, operatorText))
-        {
-            return (Verdict.SeekPreserved, null);
-        }
-
-        var outcome = columnType.IsStringFamily
-            ? TypePairMatrix.Instance.TryGetOutcomeForColumnCollation(columnType.Category, otherType.Category, columnType.Collation)
-            : TypePairMatrix.Instance.TryGetOutcome(columnType.Category, otherType.Category, collationName: null);
-
-        if (outcome is null)
-        {
-            return (Verdict.Unknown, "no-probed-matrix-cell");
-        }
-
-        if (outcome.CompileFailed)
-        {
-
-            return (Verdict.OperandClash, null);
-        }
-
-        if (!outcome.ColumnConverts)
-        {
-            return (Verdict.SeekPreserved, null);
-        }
-
-        if (!outcome.DynamicRangeSeekAvailable)
-        {
-            return (Verdict.ScanForced, null);
-        }
-
-        var isNonLiteralLike = string.Equals(operatorText, LikeOperator, StringComparison.Ordinal) && !otherIsLiteral;
-        return (isNonLiteralLike ? Verdict.ScanForced : Verdict.RangeSeek, null);
-    }
-
-    private const int MaxDecimalDigitsExactInFloat = 15;
-
-    private const int MaxDecimalDigitsExactInReal = 7;
-
-    private static readonly HashSet<string> OperatorsThatLeaveASafelyConvertibleColumnAlone = new(StringComparer.Ordinal)
-    {
-        "=", "<", ">", "<=", ">=", "<>", "!<", "!>", "IN",
-    };
-
-    private static bool IsIntegralDecimalExactlyConvertibleToApproximate(SqlType columnType, SqlType otherType, string? operatorText) =>
-        columnType is { Category: SqlTypeCategory.Decimal, Scale: 0, Precision: { } precision }
-        && operatorText is not null
-        && OperatorsThatLeaveASafelyConvertibleColumnAlone.Contains(operatorText)
-        && otherType.Category switch
-        {
-            SqlTypeCategory.Float => precision <= MaxDecimalDigitsExactInFloat,
-            SqlTypeCategory.Real => precision <= MaxDecimalDigitsExactInReal,
-            _ => false,
-        };
-
-    private static bool IsLengthTriggeredUnicodePromotion(SqlType columnType, SqlType otherType) =>
-        columnType.IsNonUnicodeString && !columnType.IsMax && columnType.Length is > 4000
-        && otherType.IsUnicodeString;
 
     private static bool IsOutOfModelCategory(SqlTypeCategory category) =>
         category is SqlTypeCategory.SqlVariant or SqlTypeCategory.Xml or SqlTypeCategory.UserDefined
             or SqlTypeCategory.Text or SqlTypeCategory.NText or SqlTypeCategory.Image or SqlTypeCategory.Json
             or SqlTypeCategory.Vector or SqlTypeCategory.Geometry or SqlTypeCategory.Geography;
 
-    private static (Verdict Verdict, string? UnknownReason) ClassifySameCategory(SqlType columnType, SqlType otherType, bool otherIsColumn)
+    private static (Verdict Verdict, string? UnknownReason) ClassifySameCategory(
+        SqlType columnType, SqlType otherType, string? operatorText, bool otherIsLiteral, bool otherIsColumn)
     {
         if (!columnType.IsStringFamily)
         {
-
-            return (Verdict.SeekPreserved, null);
+            return ClassifyByModel(columnType, otherType, null, operatorText, otherIsLiteral);
         }
 
         if (columnType.IsMax != otherType.IsMax)
         {
-            if (columnType.IsMax)
+            return (columnType.IsMax, otherIsColumn) switch
             {
-                return (Verdict.SeekPreserved, null);
-            }
-
-            return otherIsColumn ? (Verdict.Unknown, "max-length-column-comparison") : (Verdict.RangeSeek, null);
+                (true, _) => (Verdict.SeekPreserved, null),
+                (false, true) => (Verdict.Unknown, "max-length-column-comparison"),
+                _ => (Verdict.RangeSeek, null),
+            };
         }
 
         if (columnType.Collation is null)
         {
-
             return (Verdict.Unknown, "collation-unresolved");
         }
 
-        if (otherType.Collation is null)
-        {
+        return ClassifyByModel(columnType, otherType, otherType.Collation, operatorText, otherIsLiteral);
+    }
 
-            return (Verdict.SeekPreserved, null);
+    private static (Verdict Verdict, string? UnknownReason) ClassifyByModel(
+        SqlType columnType, SqlType otherType, Collation? comparisonCollation, string? operatorText, bool otherIsLiteral)
+    {
+        if (ConversionModel.Compare(columnType, otherType, comparisonCollation) is not { } outcome)
+        {
+            return (Verdict.Unknown, NoModelledOutcome);
         }
 
-        if (string.Equals(columnType.Collation.Name, otherType.Collation.Name, StringComparison.OrdinalIgnoreCase))
+        if (outcome.ImplicitConversionFails)
         {
-            return (Verdict.SeekPreserved, null);
+            return (Verdict.OperandClash, null);
         }
 
-        return (Verdict.ScanForced, null);
+        return outcome.Decision is { } decision
+            ? (VerdictOf(outcome.ColumnConverted, decision, operatorText, otherIsLiteral, columnType.IsMax), null)
+            : (Verdict.Unknown, NoModelledOutcome);
+    }
+
+    private static Verdict VerdictOf(bool columnConverted, ConvertSeekDecision decision, string? operatorText, bool otherIsLiteral, bool columnIsLargeObject)
+    {
+        if (columnIsLargeObject)
+        {
+            return Verdict.SeekPreserved;
+        }
+
+        if (decision.Seek == ConvertSeek.Scan)
+        {
+            return columnConverted ? Verdict.ScanForced : Verdict.SeekPreserved;
+        }
+
+        if (decision.NeedsRuntimeRange)
+        {
+            var isNonLiteralLike = string.Equals(operatorText, LikeOperator, StringComparison.Ordinal) && !otherIsLiteral;
+            return isNonLiteralLike ? Verdict.ScanForced : Verdict.RangeSeek;
+        }
+
+        return columnConverted && operatorText is not null && !OperatorsThatReachTheConversionRewrite.Contains(operatorText)
+            ? Verdict.RangeSeek
+            : Verdict.SeekPreserved;
     }
 }

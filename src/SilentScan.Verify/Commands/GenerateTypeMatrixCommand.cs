@@ -26,7 +26,7 @@ public static class GenerateTypeMatrixCommand
         MatrixCommandSupport.Create(
             "generate-type-matrix",
             "Probe the Docker SQL Server oracle for every numeric/datetime/string type-pair cell and write the checked-in matrix JSON.",
-            "src/SilentScan.Core/Rules/TypePairMatrix.json",
+            "tests/SilentScan.Tests/fixtures/oracle/TypePairProbes.json",
             (output, options, stdout, ct) => RunAsync(output, options, stdout, cancellationToken: ct));
 
     internal static async Task<int> RunAsync(

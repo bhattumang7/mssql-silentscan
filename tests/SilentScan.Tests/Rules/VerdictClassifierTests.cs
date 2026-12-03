@@ -1,6 +1,8 @@
 using SilentScan.Core.Catalog;
 using SilentScan.Core.Rules;
 using SilentScan.Core.TypeInference;
+using SilentScan.Tests.Support;
+using SilentScan.Verify.Oracle;
 
 namespace SilentScan.Tests.Rules;
 
@@ -172,14 +174,6 @@ public sealed class VerdictClassifierTests
         var value = new SqlType(SqlTypeCategory.Date);
 
         Assert.Equal(Verdict.OperandClash, VerdictClassifier.Classify(column, value));
-    }
-
-    [Fact]
-    public void Classify_UnprobedSameFamilyPair_Unknown()
-    {
-
-        var outcome = TypePairMatrix.Instance.TryGetOutcome(SqlTypeCategory.Bit, SqlTypeCategory.Bit);
-        Assert.Null(outcome);
     }
 
     [Fact]
@@ -602,7 +596,7 @@ public sealed class VerdictClassifierTests
         SqlTypeCategory columnCategory, SqlTypeCategory otherCategory, string? collationName, bool columnConverts, bool compileFailed, bool dynamicRangeSeekAvailable)
     {
 
-        var entry = new TypePairOutcome(columnCategory, otherCategory, collationName, columnConverts, compileFailed, dynamicRangeSeekAvailable);
+        var entry = new TypePairProbeResult(columnCategory, otherCategory, collationName, columnConverts, compileFailed, dynamicRangeSeekAvailable);
         var columnType = BuildProbedType(entry.ColumnCategory, entry.CollationName);
         var otherType = BuildProbedType(entry.OtherCategory, entry.CollationName);
 
@@ -625,7 +619,7 @@ public sealed class VerdictClassifierTests
     public static TheoryData<SqlTypeCategory, SqlTypeCategory, string?, bool, bool, bool> AllMatrixEntries()
     {
         var data = new TheoryData<SqlTypeCategory, SqlTypeCategory, string?, bool, bool, bool>();
-        foreach (var e in TypePairMatrix.Instance.Entries)
+        foreach (var e in TypePairProbeSnapshot.Entries)
         {
             data.Add(e.ColumnCategory, e.OtherCategory, e.CollationName, e.ColumnConverts, e.CompileFailed, e.DynamicRangeSeekAvailable);
         }
@@ -635,9 +629,19 @@ public sealed class VerdictClassifierTests
 
     private static SqlType BuildProbedType(SqlTypeCategory category, string? collationName)
     {
-        var isStringFamily = category is SqlTypeCategory.Char or SqlTypeCategory.VarChar
-            or SqlTypeCategory.NChar or SqlTypeCategory.NVarChar;
-        return new SqlType(category, Length: isStringFamily ? 20 : null, Collation: collationName is null ? null : new Collation(collationName));
+        int? length = category switch
+        {
+            SqlTypeCategory.Char or SqlTypeCategory.VarChar or SqlTypeCategory.NChar or SqlTypeCategory.NVarChar => 40,
+            SqlTypeCategory.Binary or SqlTypeCategory.VarBinary => 16,
+            _ => null,
+        };
+        var isDecimal = category == SqlTypeCategory.Decimal;
+        return new SqlType(
+            category,
+            Length: length,
+            Precision: isDecimal ? 18 : null,
+            Scale: isDecimal ? 4 : null,
+            Collation: collationName is null ? null : new Collation(collationName));
     }
 
     [Fact]
@@ -803,7 +807,7 @@ public sealed class VerdictClassifierTests
         { SqlTypeCategory.Decimal, 10, 0, SqlTypeCategory.Float, "!>", Verdict.SeekPreserved },
         { SqlTypeCategory.Decimal, 10, 0, SqlTypeCategory.Float, "NOT IN", Verdict.RangeSeek },
         { SqlTypeCategory.Decimal, 10, 0, SqlTypeCategory.Float, "IS DISTINCT FROM", Verdict.RangeSeek },
-        { SqlTypeCategory.Decimal, 10, 0, SqlTypeCategory.Float, null, Verdict.RangeSeek },
+        { SqlTypeCategory.Decimal, 10, 0, SqlTypeCategory.Float, null, Verdict.SeekPreserved },
         { SqlTypeCategory.Decimal, 16, 0, SqlTypeCategory.Float, "NOT IN", Verdict.RangeSeek },
         { SqlTypeCategory.Decimal, 15, null, SqlTypeCategory.Float, "=", Verdict.RangeSeek },
         { SqlTypeCategory.Decimal, null, 0, SqlTypeCategory.Float, "=", Verdict.RangeSeek },

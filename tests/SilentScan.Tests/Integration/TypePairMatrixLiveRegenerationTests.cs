@@ -1,4 +1,4 @@
-using SilentScan.Core.Rules;
+using SilentScan.Tests.Support;
 using SilentScan.Verify;
 using SilentScan.Verify.Oracle;
 
@@ -8,10 +8,10 @@ namespace SilentScan.Tests.Integration;
 public sealed class TypePairMatrixLiveRegenerationTests
 {
     [Fact]
-    public Task LiveMatrix_MatchesCheckedInMatrix_ForEveryProbedCell() => AssertMatchesAsync(SqlServerOptions.LocalDocker);
+    public Task LiveMatrix_MatchesCheckedInSnapshot_ForEveryProbedCell() => AssertMatchesAsync(SqlServerOptions.LocalDocker);
 
     [Fact]
-    public Task LatestEngineMatrix_MatchesCheckedInMatrix_ForEveryProbedCell() => AssertMatchesAsync(SqlServerOptions.LocalDockerLatest);
+    public Task LatestEngineMatrix_MatchesCheckedInSnapshot_ForEveryProbedCell() => AssertMatchesAsync(SqlServerOptions.LocalDockerLatest);
 
     private static async Task AssertMatchesAsync(SqlServerOptions options)
     {
@@ -24,30 +24,26 @@ public sealed class TypePairMatrixLiveRegenerationTests
             TypeMatrixGenerator.CrossFamilyOther,
             TypeMatrixGenerator.BinaryFamily);
 
-        var checkedIn = TypePairMatrix.Instance;
+        var snapshot = TypePairProbeSnapshot.Entries;
         var mismatches = new List<string>();
 
         foreach (var live in liveEntries)
         {
-            var pinned = checkedIn.TryGetOutcome(live.ColumnCategory, live.OtherCategory, live.CollationName);
+            var pinned = snapshot.FirstOrDefault(e =>
+                e.ColumnCategory == live.ColumnCategory && e.OtherCategory == live.OtherCategory && e.CollationName == live.CollationName);
             if (pinned is null)
             {
-                mismatches.Add($"{live.ColumnCategory} vs {live.OtherCategory} (collation {live.CollationName ?? "n/a"}): live oracle probed this cell but it is MISSING from the checked-in matrix.");
+                mismatches.Add($"{live.ColumnCategory} vs {live.OtherCategory} (collation {live.CollationName ?? "n/a"}): live oracle probed this cell but it is MISSING from the checked-in snapshot.");
                 continue;
             }
 
-            if (pinned.ColumnConverts != live.ColumnConverts
-                || pinned.CompileFailed != live.CompileFailed
-                || pinned.DynamicRangeSeekAvailable != live.DynamicRangeSeekAvailable)
+            if (pinned != live)
             {
-                mismatches.Add(
-                    $"{live.ColumnCategory} vs {live.OtherCategory} (collation {live.CollationName ?? "n/a"}): "
-                    + $"checked-in [ColumnConverts={pinned.ColumnConverts}, CompileFailed={pinned.CompileFailed}, DynamicRangeSeekAvailable={pinned.DynamicRangeSeekAvailable}] "
-                    + $"vs live [ColumnConverts={live.ColumnConverts}, CompileFailed={live.CompileFailed}, DynamicRangeSeekAvailable={live.DynamicRangeSeekAvailable}].");
+                mismatches.Add($"{live.ColumnCategory} vs {live.OtherCategory} (collation {live.CollationName ?? "n/a"}): checked-in {pinned} vs live {live}.");
             }
         }
 
-        foreach (var pinned in checkedIn.Entries)
+        foreach (var pinned in snapshot)
         {
             var stillProbed = liveEntries.Any(e =>
                 e.ColumnCategory == pinned.ColumnCategory && e.OtherCategory == pinned.OtherCategory && e.CollationName == pinned.CollationName);
@@ -57,7 +53,7 @@ public sealed class TypePairMatrixLiveRegenerationTests
             }
         }
 
-        Assert.True(mismatches.Count == 0, "TypePairMatrix.json has drifted from the live oracle:\n" + string.Join("\n", mismatches));
-        Assert.Equal(checkedIn.Entries.Count, liveEntries.Count);
+        Assert.True(mismatches.Count == 0, "TypePairProbes.json has drifted from the live oracle:\n" + string.Join("\n", mismatches));
+        Assert.Equal(snapshot.Count, liveEntries.Count);
     }
 }

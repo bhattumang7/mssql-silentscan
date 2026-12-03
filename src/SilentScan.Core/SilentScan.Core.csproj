@@ -11,9 +11,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Checked-in oracle-probed data (Phase 0.2 of docs/audit-remediation-plan.md), embedded
-         so TypePairMatrix works regardless of the process's working directory. -->
-    <EmbeddedResource Include="Rules/TypePairMatrix.json" />
     <EmbeddedResource Include="Rules/AssignMatrix.json" />
     <EmbeddedResource Include="Rules/CastMatrix.json" />
     <EmbeddedResource Include="Rules/OperatorMatrix.json" />

@@ -12,6 +12,6 @@ public sealed class GenerateTypeMatrixCommandTests
         Assert.Equal("generate-type-matrix", command.Name);
         var outputOption = Assert.Single(command.Options, o => o.Name == "--output");
         var defaultValue = outputOption.GetDefaultValue();
-        Assert.Equal("src/SilentScan.Core/Rules/TypePairMatrix.json", defaultValue);
+        Assert.Equal("tests/SilentScan.Tests/fixtures/oracle/TypePairProbes.json", defaultValue);
     }
 }

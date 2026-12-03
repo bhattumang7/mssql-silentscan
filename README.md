@@ -106,7 +106,7 @@ flowchart TD
         PARSE --> LIN["Lineage<br/>LineageResolver, TVF fences,<br/>scalar-UDF map, view expansion"]
         LIN --> TYPE["TypeInference<br/>ExpressionTypeInferencer"]
         TYPE --> PRED["Predicates<br/>69 TSqlFragmentVisitor scanners<br/>(one Finding+Scanner pair per rule family)"]
-        PRED --> RULES["Rules<br/>Verdict / TypePairMatrix classifiers"]
+        PRED --> RULES["Rules<br/>Verdict classifier over the conversion model"]
         RULES --> SRB["Reporting<br/>ScanReportBuilder → ScanReport"]
     end
 
