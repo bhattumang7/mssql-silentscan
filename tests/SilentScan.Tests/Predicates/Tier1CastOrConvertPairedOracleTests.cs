@@ -30,12 +30,28 @@ public sealed class Tier1CastOrConvertPairedOracleTests : RuleOracle
     [
         new(Wrapped, Setup, "SELECT Id FROM dbo.T WHERE CAST(X AS VARCHAR(10)) = '5';"),
         new(NonLiteralStyle, Setup, "SELECT Id FROM dbo.T WHERE CONVERT(BIGINT, Id, X - X) = 5;"),
+        new(UnindexedComputed, UnindexedComputedSetup, "SELECT Id FROM dbo.T WHERE CAST(X AS BIGINT) = 5;"),
     ];
+
+    private const string UnindexedComputed = "cast-matches-computed-column-without-leading-index";
+
+    private const string UnindexedComputedSetup = Setup + "\n" + """
+        CREATE INDEX IX_T_X ON dbo.T (X);
+        GO
+        ALTER TABLE dbo.T ADD XB AS CAST(X AS BIGINT);
+        GO
+        """;
+
+    private const string IndexedComputedSetup = UnindexedComputedSetup + "\n" + """
+        CREATE INDEX IX_T_XB ON dbo.T (XB);
+        GO
+        """;
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
     [
         new(new("residual-beside-a-key-seek", Setup, "SELECT Id FROM dbo.T WHERE Id = 5 AND CAST(X AS VARCHAR(10)) = '5';"), Wrapped),
         new(new("literal-style-convert", Setup, "SELECT Id FROM dbo.T WHERE CONVERT(BIGINT, Id, 0) = 5;"), Wrapped),
         new(new("constant-expression-style-convert", Setup, "SELECT Id FROM dbo.T WHERE CONVERT(BIGINT, Id, 100 + 21) = 5;"), Wrapped),
+        new(new("matching-indexed-computed-column", IndexedComputedSetup, "SELECT Id FROM dbo.T WHERE CAST(X AS BIGINT) = 5;"), UnindexedComputed, OwnSetup: true),
     ];
 }

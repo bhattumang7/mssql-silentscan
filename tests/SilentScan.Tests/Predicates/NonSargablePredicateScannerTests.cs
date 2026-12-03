@@ -5,7 +5,7 @@ using SilentScan.Core.Predicates;
 
 namespace SilentScan.Tests.Predicates;
 
-public sealed class NonSargablePredicateScannerTests
+public sealed partial class NonSargablePredicateScannerTests
 {
     private static readonly string FixturesDir = Path.Combine(AppContext.BaseDirectory, "fixtures", "tier1");
 
@@ -1015,7 +1015,6 @@ public sealed class NonSargablePredicateScannerTests
     [InlineData("WITH (INDEX(0))")]
     [InlineData("WITH (INDEX = 0)")]
     [InlineData("WITH (NOLOCK, FORCESCAN)")]
-    [InlineData("WITH (INDEX(IX_Users_DisplayName))")]
     [InlineData("AS u WITH (FORCESCAN)")]
     public void RegexpLikeSeekRange_OnATableWhoseScanIsForced_DoesNotFire(string hint)
     {
@@ -1040,6 +1039,7 @@ public sealed class NonSargablePredicateScannerTests
     [InlineData("WITH (NOLOCK)")]
     [InlineData("WITH (FORCESEEK)")]
     [InlineData("WITH (READUNCOMMITTED)")]
+    [InlineData("WITH (INDEX(IX_Users_DisplayName))")]
     public void RegexpLikeSeekRange_OnATableWithAHintThatKeepsTheSeek_Fires(string hint)
     {
         var sql = RegexpGapQuery("^ab+|cd", string.Empty, "Latin1_General_100_CI_AS").Replace("FROM dbo.Users", $"FROM dbo.Users {hint}", StringComparison.Ordinal);
@@ -1491,7 +1491,7 @@ public sealed class NonSargablePredicateScannerTests
     }
 
     [Fact]
-    public void CharindexOrLeftOnColumn_LeftWithNonLiteralLength_DoesNotFire()
+    public void CharindexOrLeftOnColumn_LeftWithNonLiteralLength_ReportsAFunctionWrappedColumnWithoutThePrefixAdvice()
     {
         var findings = ScanSql("""
             CREATE TABLE dbo.Products (ProductId INT NOT NULL PRIMARY KEY, Sku VARCHAR(50) NOT NULL);
@@ -1500,6 +1500,8 @@ public sealed class NonSargablePredicateScannerTests
             SELECT ProductId FROM dbo.Products WHERE LEFT(Sku, @n) = 'ABC';
             """);
 
-        Assert.Empty(findings);
+        var finding = Assert.Single(findings);
+        Assert.Equal(SargabilityFindingKind.FunctionWrappedColumn, finding.Kind);
+        Assert.Equal("LEFT", finding.Detail);
     }
 }

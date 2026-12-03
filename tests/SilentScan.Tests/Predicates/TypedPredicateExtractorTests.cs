@@ -2333,7 +2333,7 @@ public sealed class TypedPredicateExtractorTests
     [InlineData("DECIMAL(10,2)", "([Amount]=(1.5))", "Amount = @p AND Amount IN (1.500)", false)]
     [InlineData("DECIMAL(10,2)", "([Amount]=(1.5))", "Amount = @p AND Amount BETWEEN 1.50 AND 1.5", false)]
     [InlineData("DECIMAL(10,2)", "([Amount]=(1.5))", "Amount = @p AND Amount = 1.6", true)]
-    [InlineData("DECIMAL(10,2)", "([Amount]=(1.5))", "Amount = @p AND Amount = 3/2", true)]
+    [InlineData("DECIMAL(10,2)", "([Amount]=(1.5))", "Amount = @p AND Amount = 3/2", false)]
     [InlineData("FLOAT", "([Amount]=(1.5))", "Amount = @p AND Amount = 1.50", false)]
     [InlineData("FLOAT", "([Amount]=(1.5))", "Amount = @p AND Amount >= 1.50 AND Amount <= 1.5", false)]
     [InlineData("FLOAT", "([Amount]=(1.5))", "Amount = @p AND Amount = 1.6", true)]
@@ -2384,7 +2384,184 @@ public sealed class TypedPredicateExtractorTests
         Assert.Equal(fires, findings.Count > 0);
     }
 
-    private static PredicateExtractionResult ExtractWithFilteredIndex(string ddl, string filteredIndex, string query)
+    private const string ImplicationTable = "CREATE TABLE dbo.Customers (Id INT NOT NULL, Status INT NOT NULL, Score INT NULL, Opt INT NULL, Other INT NOT NULL, Tag VARCHAR(10) COLLATE Latin1_General_CI_AS NOT NULL); CREATE TABLE dbo.Peers (Id INT NOT NULL);";
+
+    [Theory]
+    [InlineData("([Score]>(990))", "WHERE Score > @p", true)]
+    [InlineData("([Score]>(990))", "WHERE @p < Score", true)]
+    [InlineData("([Score]>(990))", "WHERE Score > @p AND Score > 995", false)]
+    [InlineData("([Score]>(990))", "WHERE Score > @p AND Score >= 991", false)]
+    [InlineData("([Score]>(990))", "WHERE Score > @p AND Score >= 990", true)]
+    [InlineData("([Score]>(990))", "WHERE Score > @p AND Score BETWEEN 991 AND 999", false)]
+    [InlineData("([Score]>(990))", "WHERE Score > @p AND Score IN (995, 996)", false)]
+    [InlineData("([Score]>(990))", "WHERE Score > @p AND Score IN (995, 5)", true)]
+    [InlineData("([Score]>(990))", "WHERE Score > @p AND Score = 995", false)]
+    [InlineData("([Score]>(990))", "WHERE Score > @p AND (Score > 995 OR Score IS NULL)", false)]
+    [InlineData("([Score]>(990))", "WHERE Score > @p AND (Score < 995 OR Score IS NULL)", true)]
+    [InlineData("([Score]>(990))", "WHERE Score > @p AND (Score > 995 OR Score > 998)", false)]
+    [InlineData("([Score]>(990))", "WHERE Score > @p AND Score IS NOT NULL", true)]
+    [InlineData("([Score]>(990))", "WHERE Score > @p AND Score <> 5", true)]
+    [InlineData("([Score]>(990))", "WHERE Score > @p AND Other = 3", true)]
+    [InlineData("([Score]>(990))", "WHERE Score > @p AND Score > 995 AND Score < 990", false)]
+    [InlineData("([Score]>=(990) AND [Score]<(995))", "WHERE Score >= @p", true)]
+    [InlineData("([Score]>=(990) AND [Score]<(995))", "WHERE Score >= @p AND Score BETWEEN 991 AND 994", false)]
+    [InlineData("([Score]>=(990) AND [Score]<(995))", "WHERE Score >= @p AND Score BETWEEN 991 AND 995", true)]
+    [InlineData("([Score]<=(5))", "WHERE Score <= @p AND Score < 5", false)]
+    [InlineData("([Score]<=(5))", "WHERE Score <= @p AND Score < 6", true)]
+    [InlineData("([Score]>(-5))", "WHERE Score > @p", true)]
+    [InlineData("([Score]>(-5))", "WHERE Score > @p AND Score >= -4", false)]
+    [InlineData("([Score]>(990))", "WHERE Score > @p AND Score = 5000000000", false)]
+    [InlineData("([Score]>(990))", "WHERE Score > @p AND Score = 995.5", false)]
+    [InlineData("([Score]>(990))", "WHERE Score > @p AND Score = '995'", false)]
+    [InlineData("([Score]>(990))", "WHERE Score > @p AND Score IN (995, NULL)", false)]
+    [InlineData("([Score]>(990))", "WHERE Score > @p AND Score = NULL", false)]
+    [InlineData("([Score]>(990))", "WHERE Score > @p AND Score + 0 > 995", false)]
+    public void Extract_FilteredIndexRangeImpliedByTheQueryConjuncts_FiresOnlyWhereTheParameterBlocksTheMatch(string filter, string where, bool fires)
+    {
+        var result = ExtractWithFilteredIndex(
+            ImplicationTable, filter, $"CREATE PROCEDURE dbo.usp_Find @p INT AS BEGIN SELECT 1 FROM dbo.Customers {where}; END");
+
+        Assert.Equal(fires, result.FilteredIndexParameterMismatchFindings.Count > 0);
+    }
+
+    [Theory]
+    [InlineData("([Tag]='A' OR [Tag]='B')", "WHERE Tag = @p", true)]
+    [InlineData("([Tag]='A' OR [Tag]='B')", "WHERE Tag = @p AND Tag = 'A'", false)]
+    [InlineData("([Tag]='A' OR [Tag]='B')", "WHERE Tag = @p AND Tag = 'a'", false)]
+    [InlineData("([Tag]='A' OR [Tag]='B')", "WHERE Tag = @p AND Tag IN ('A', 'B')", false)]
+    [InlineData("([Tag]='A' OR [Tag]='B')", "WHERE Tag = @p AND Tag IN ('B', 'A', 'b')", false)]
+    [InlineData("([Tag]='A' OR [Tag]='B')", "WHERE Tag = @p AND (Tag = 'B' OR Tag = 'A')", false)]
+    [InlineData("([Tag]='A' OR [Tag]='B')", "WHERE Tag = @p AND Tag IN ('A', 'C')", true)]
+    [InlineData("([Tag]='A' OR [Tag]='B')", "WHERE Tag IN (@p)", true)]
+    [InlineData("([Tag]='A' OR [Tag]='B')", "WHERE Tag = @p AND Tag NOT IN ('C')", true)]
+    [InlineData("([Tag]='A' OR [Tag]='B')", "WHERE Tag = @p AND Tag LIKE 'A%'", false)]
+    [InlineData("([Tag]<>'Z')", "WHERE Tag = @p", true)]
+    [InlineData("([Tag]<>'Z')", "WHERE Tag = @p AND Tag = 'A'", false)]
+    [InlineData("([Tag]<>'Z')", "WHERE Tag = @p AND Tag = 'z'", true)]
+    [InlineData("([Tag]<>'Z')", "WHERE Tag = @p AND Tag IN ('A', 'B')", false)]
+    [InlineData("([Tag]<>'Z')", "WHERE Tag = @p AND Tag <> 'Z'", false)]
+    public void Extract_FilteredIndexOnStringValues_FiresOnlyWhereTheParameterBlocksTheMatch(string filter, string where, bool fires)
+    {
+        var result = ExtractWithFilteredIndex(
+            ImplicationTable, filter, $"CREATE PROCEDURE dbo.usp_Find @p VARCHAR(10) AS BEGIN SELECT 1 FROM dbo.Customers {where}; END");
+
+        Assert.Equal(fires, result.FilteredIndexParameterMismatchFindings.Count > 0);
+    }
+
+    [Theory]
+    [InlineData("([Status]<>(0))", "WHERE Status = @p", true)]
+    [InlineData("([Status]<>(0))", "WHERE Status = @p AND Status > 0", false)]
+    [InlineData("([Status]<>(0))", "WHERE Status = @p AND Status = 5", false)]
+    [InlineData("([Status]<>(0))", "WHERE Status = @p AND Status >= 0", true)]
+    [InlineData("([Status]<>(0))", "WHERE Status = @p AND Status IN (1, 2)", false)]
+    [InlineData("([Status]<>(0))", "WHERE Status = @p AND Status IN (0, 1)", true)]
+    [InlineData("([Status]<>(0))", "WHERE Status = @p AND Status <> 0", false)]
+    [InlineData("([Status]<>(0))", "WHERE Status = @p AND (Status < 0 OR Status > 0)", false)]
+    [InlineData("([Status]<>(0))", "WHERE Status <> @p", true)]
+    [InlineData("([Status]<>(0))", "WHERE Status = @p AND Status NOT BETWEEN 0 AND 0", false)]
+    [InlineData("([Opt] IS NOT NULL)", "WHERE Opt = @p", false)]
+    [InlineData("([Opt] IS NOT NULL)", "WHERE Opt > @p", false)]
+    [InlineData("([Opt] IS NOT NULL)", "WHERE Opt <> @p", false)]
+    [InlineData("([Opt] IS NOT NULL)", "WHERE Opt IN (@p, 2)", false)]
+    [InlineData("([Opt] IS NOT NULL)", "WHERE Opt BETWEEN @p AND 9", false)]
+    [InlineData("([Opt] IS NOT NULL)", "WHERE Opt = @p OR Opt IS NULL", true)]
+    [InlineData("([Opt] IS NOT NULL)", "WHERE Opt = @p OR Other = 1", false)]
+    [InlineData("([Opt] IS NULL)", "WHERE Opt > @p", false)]
+    [InlineData("([Opt] IS NULL)", "WHERE Opt = @p", false)]
+    [InlineData("([Opt] IS NULL AND [Status]=(1))", "WHERE Opt IS NULL AND Status = @p", true)]
+    [InlineData("([Opt] IS NULL AND [Status]=(1))", "WHERE Opt IS NULL AND Status = @p AND Status = 1", false)]
+    [InlineData("([Opt] IS NULL AND [Status]=(1))", "WHERE Status = @p", false)]
+    [InlineData("([Opt] IS NULL AND [Status]=(1))", "WHERE Opt IS NOT NULL AND Status = @p", false)]
+    [InlineData("([Status]=(1) AND [Opt] IS NOT NULL)", "WHERE Status = @p AND Opt = 3", true)]
+    [InlineData("([Status]=(1) AND [Opt] IS NOT NULL)", "WHERE Status = @p AND Status = 1 AND Opt > 0", false)]
+    [InlineData("([Status]=(1) AND [Opt] IS NOT NULL)", "WHERE Opt = @p AND Status = 1", false)]
+    [InlineData("([Status]=(1) AND [Opt] IS NOT NULL)", "WHERE Status = @p", false)]
+    [InlineData("([Status]=(1) AND [Opt] IS NOT NULL)", "WHERE Status = @p AND Opt = @p", true)]
+    [InlineData("([Status]=(1))", "WHERE Status = @p AND (Status = 1 OR Other = 2)", true)]
+    [InlineData("([Status]=(1))", "WHERE (Status = @p OR Other = 2) AND Status = 1", false)]
+    [InlineData("([Status]=(1))", "WHERE Status = @p AND Status IN (SELECT Id FROM dbo.Peers)", false)]
+    [InlineData("([Status]=(1))", "WHERE Status = @p AND EXISTS (SELECT 1 FROM dbo.Peers WHERE Peers.Id = Customers.Status)", false)]
+    [InlineData("([Status]=(1) OR [Other]=(2))", "WHERE Status = @p", false)]
+    [InlineData("([Status]=(1) AND [Other]>=[Id])", "WHERE Status = @p", false)]
+    [InlineData("(len([Tag])>(3))", "WHERE Status = @p", false)]
+    public void Extract_FilteredIndexOnNullsInequalitiesAndConjunctions_FiresOnlyWhereTheParameterBlocksTheMatch(string filter, string where, bool fires)
+    {
+        var result = ExtractWithFilteredIndex(
+            ImplicationTable, filter, $"CREATE PROCEDURE dbo.usp_Find @p INT AS BEGIN SELECT 1 FROM dbo.Customers {where}; END");
+
+        Assert.Equal(fires, result.FilteredIndexParameterMismatchFindings.Count > 0);
+    }
+
+    [Theory]
+    [InlineData("FROM dbo.Customers AS c JOIN dbo.Peers AS o ON o.Id = c.Id AND c.Status = 1 WHERE c.Status = @p", false)]
+    [InlineData("FROM dbo.Customers AS c JOIN dbo.Peers AS o ON o.Id = c.Id WHERE c.Status = @p AND c.Status = 1", false)]
+    [InlineData("FROM dbo.Customers AS c JOIN dbo.Peers AS o ON o.Id = c.Id WHERE c.Status = @p", true)]
+    [InlineData("FROM dbo.Customers AS c JOIN dbo.Peers AS o ON o.Id = c.Id AND c.Status = @p AND c.Status = 1", false)]
+    [InlineData("FROM dbo.Customers AS c LEFT JOIN dbo.Peers AS o ON o.Id = c.Id AND c.Status = 1 WHERE c.Status = @p", false)]
+    [InlineData("FROM dbo.Customers AS c JOIN dbo.Customers AS d ON d.Id = c.Id AND d.Status = 1 WHERE c.Status = @p", true)]
+    [InlineData("FROM dbo.Customers AS c JOIN dbo.Customers AS d ON d.Id = c.Id AND c.Status = 1 WHERE d.Status = @p", true)]
+    [InlineData("FROM dbo.Customers AS c WHERE c.Status = @p AND Status = 1", false)]
+    [InlineData("FROM dbo.Customers AS c WHERE Status = @p AND c.Status = 1", false)]
+    [InlineData("FROM dbo.Customers AS c WHERE EXISTS (SELECT 1 FROM dbo.Peers AS o WHERE o.Id = c.Id AND c.Status = @p) AND c.Status = 1", false)]
+    [InlineData("FROM dbo.Customers AS c WHERE EXISTS (SELECT 1 FROM dbo.Customers AS d WHERE d.Id = c.Id AND d.Status = @p) AND c.Status = 1", true)]
+    public void Extract_FilteredIndexRestatedInAJoinConditionOrAnotherInstance_FiresOnlyWhereTheEngineCannotMatchTheIndex(string from, bool fires)
+    {
+        var result = ExtractWithFilteredIndex(
+            ImplicationTable, "([Status]=(1))", $"CREATE PROCEDURE dbo.usp_Find @p INT AS BEGIN SELECT 1 {from}; END");
+
+        Assert.Equal(fires, result.FilteredIndexParameterMismatchFindings.Count > 0);
+    }
+
+    [Fact]
+    public void Extract_FilteredIndexThatIsDisabled_NeverFires()
+    {
+        var result = ExtractWithFilteredIndex(
+            ImplicationTable, "([Status]=(1))", "CREATE PROCEDURE dbo.usp_Find @p INT AS BEGIN SELECT 1 FROM dbo.Customers WHERE Status = @p; END", isDisabled: true);
+
+        Assert.Empty(result.FilteredIndexParameterMismatchFindings);
+    }
+
+    [Theory]
+    [InlineData("\nGO\nCREATE VIEW dbo.Restating AS SELECT Id, Status FROM dbo.Customers WHERE Status = 1;", "SELECT 1 FROM dbo.Restating WHERE Status = @p")]
+    [InlineData("\nGO\nCREATE VIEW dbo.Plain AS SELECT Id, Status FROM dbo.Customers WHERE Other = 1;", "SELECT 1 FROM dbo.Plain WHERE Status = @p")]
+    [InlineData("", "WITH r AS (SELECT Id, Status FROM dbo.Customers WHERE Status = 1) SELECT 1 FROM r WHERE Status = @p")]
+    [InlineData("", "SELECT 1 FROM (SELECT Id, Status FROM dbo.Customers WHERE Status = 1) AS d WHERE d.Status = @p")]
+    public void Extract_FilteredIndexQueriedThroughAViewOrDerivedTable_StaysSilentBecauseTheInnerBlockMayRestateTheFilter(string setup, string query)
+    {
+        var result = ExtractWithFilteredIndex(
+            ImplicationTable + setup, "([Status]=(1))", $"CREATE PROCEDURE dbo.usp_Find @p INT AS BEGIN {query}; END");
+
+        Assert.Empty(result.FilteredIndexParameterMismatchFindings);
+    }
+
+    [Theory]
+    [InlineData("Status IN (1, 2)", false)]
+    [InlineData("Other > 0", true)]
+    public void Extract_FilteredIndexOnAColumnTheTableConstrains_StaysSilentBecauseTheConstraintCanImplyTheFilter(string check, bool fires)
+    {
+        var result = ExtractWithFilteredIndex(
+            ImplicationTable,
+            "([Status]=(1))",
+            "CREATE PROCEDURE dbo.usp_Find @p INT AS BEGIN SELECT 1 FROM dbo.Customers WHERE Status = @p; END",
+            checkDefinition: check);
+
+        Assert.Equal(fires, result.FilteredIndexParameterMismatchFindings.Count > 0);
+    }
+
+    [Fact]
+    public void Extract_FilteredIndexBlockedByAParameter_ReportsTheFilterDefinition()
+    {
+        var result = ExtractWithFilteredIndex(
+            ImplicationTable, "([Score]>(990))", "CREATE PROCEDURE dbo.usp_Find @p INT AS BEGIN SELECT 1 FROM dbo.Customers WHERE Score > @p; END");
+
+        var finding = Assert.Single(result.FilteredIndexParameterMismatchFindings);
+        Assert.Equal("([Score]>(990))", finding.FilterDefinition);
+        Assert.Equal("Score", finding.ColumnName);
+        Assert.Equal(">", finding.Operator);
+    }
+
+    private static PredicateExtractionResult ExtractWithFilteredIndex(
+        string ddl, string filteredIndex, string query, bool isDisabled = false, string? checkDefinition = null)
     {
         var ddlResult = SqlScriptParser.ParseText("ddl.sql", ddl);
         var sqlResult = SqlScriptParser.ParseText("test.sql", query);
@@ -2395,8 +2572,12 @@ public sealed class TypedPredicateExtractorTests
         var table = catalog.Find("dbo.Customers")!;
         var index = new CatalogIndex(
             "IX_Active", CatalogIndexKind.Index, IsUnique: false, ["Status"], [],
-            IsFiltered: true, FilterDefinition: filteredIndex);
+            IsFiltered: true, IsDisabled: isDisabled, FilterDefinition: filteredIndex);
         catalog.AddOrReplace(table with { Indexes = [.. table.Indexes, index] });
+        if (checkDefinition is not null)
+        {
+            catalog.AddCheckConstraint(new CatalogCheckConstraint("CK_Customers", "dbo.Customers", IsNotTrusted: false, IsDisabled: false, $"({checkDefinition})"));
+        }
 
         var lineage = LineageResolver.Resolve(catalog, [ddlResult, sqlResult]);
         return TypedPredicateExtractor.Extract(sqlResult, catalog, lineage);
@@ -2414,7 +2595,7 @@ public sealed class TypedPredicateExtractorTests
         Assert.Equal("dbo.Customers", finding.TableQualifiedName);
         Assert.Equal("Status", finding.ColumnName);
         Assert.Equal("IX_Active", finding.IndexName);
-        Assert.Equal("'Active'", finding.FilterLiteralText);
+        Assert.Equal("([Status]='Active')", finding.FilterDefinition);
         Assert.Equal("@p", finding.VariableName);
         Assert.False(finding.IsFormalParameter);
         Assert.Equal("=", finding.Operator);
@@ -2429,7 +2610,7 @@ public sealed class TypedPredicateExtractorTests
             "CREATE PROCEDURE dbo.usp_Find @p INT AS BEGIN SELECT 1 FROM dbo.Customers WHERE Status = @p; END");
 
         var finding = Assert.Single(result.FilteredIndexParameterMismatchFindings);
-        Assert.Equal("1", finding.FilterLiteralText);
+        Assert.Equal("([Status]=(1))", finding.FilterDefinition);
     }
 
     [Theory]

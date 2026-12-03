@@ -9,7 +9,9 @@ public sealed class FilteredIndexLiteralRestatementEngineAgreementTests : Oracle
 {
     private const int NoPlanBecauseOfHints = 8622;
 
-    private sealed record RestatementCase(string Name, string Column, string ParameterType, string ParameterValue, string Index, string Extra, bool IndexUsable);
+    private const int DisabledIndexHint = 315;
+
+    private sealed record RestatementCase(string Name, string Column, string ParameterType, string ParameterValue, string Index, string Extra, bool IndexUsable, string Join = "", bool Disabled = false);
 
     private static readonly RestatementCase[] Cases =
     [
@@ -60,6 +62,12 @@ public sealed class FilteredIndexLiteralRestatementEngineAgreementTests : Oracle
         new("NationalCaseSensitive_OtherCase", "NameCs", "NVARCHAR(10)", "N'A'", "IX_NameCs", "AND NameCs = N'a'", false),
         new("NationalCaseInsensitive_OtherCase", "NameCi", "NVARCHAR(10)", "N'A'", "IX_NameCi", "AND NameCi = N'a'", true),
         new("NationalCaseInsensitive_NonNationalOtherCase", "NameCi", "NVARCHAR(10)", "N'A'", "IX_NameCi", "AND NameCi = 'a'", true),
+        new("InnerJoin_OnRestates", "Num", "INT", "1", "IX_Num", "", true, "JOIN dbo.Pair AS q ON q.Id = dbo.Items.Id AND dbo.Items.Num = 1"),
+        new("InnerJoin_OnRestatesInNestedAnd", "Num", "INT", "1", "IX_Num", "", true, "JOIN dbo.Pair AS q ON q.Id = dbo.Items.Id AND (dbo.Items.Num = 1 AND q.Id > 0)"),
+        new("InnerJoin_OnOtherValue", "Num", "INT", "1", "IX_Num", "", false, "JOIN dbo.Pair AS q ON q.Id = dbo.Items.Id AND dbo.Items.Num = 2"),
+        new("InnerJoin_OnRestatesUnderOr", "Num", "INT", "1", "IX_Num", "", false, "JOIN dbo.Pair AS q ON q.Id = dbo.Items.Id AND (dbo.Items.Num = 1 OR q.Id = 5)"),
+        new("InnerJoin_WhereRestates", "Num", "INT", "1", "IX_Num", "AND Num = 1", true, "JOIN dbo.Pair AS q ON q.Id = dbo.Items.Id"),
+        new("DisabledIndex_Parameter_Alone", "NumOff", "INT", "1", "IX_NumDisabled", "", false, Disabled: true),
     ];
 
     private static readonly Lazy<Task<HashSet<string>>> FlaggedProcedures = new(FlaggedProceduresAsync);
@@ -72,7 +80,7 @@ public sealed class FilteredIndexLiteralRestatementEngineAgreementTests : Oracle
 
     private static string SchemaDdl => """
         CREATE TABLE dbo.Items (
-            Id INT NOT NULL PRIMARY KEY, Owner INT NOT NULL, Num INT NOT NULL, Amt DECIMAL(10,2) NOT NULL, Fl FLOAT NOT NULL,
+            Id INT NOT NULL PRIMARY KEY, Owner INT NOT NULL, Num INT NOT NULL, NumOff INT NOT NULL, Amt DECIMAL(10,2) NOT NULL, Fl FLOAT NOT NULL,
             CodeCi VARCHAR(10) COLLATE Latin1_General_CI_AS NOT NULL, CodeCs VARCHAR(10) COLLATE Latin1_General_CS_AS NOT NULL,
             CodeTr VARCHAR(10) COLLATE Turkish_CI_AS NOT NULL, CodeTa VARCHAR(10) COLLATE Turkish_CI_AS NOT NULL,
             NameCs NVARCHAR(10) COLLATE Latin1_General_CS_AS NOT NULL, NameCi NVARCHAR(10) COLLATE Latin1_General_CI_AS NOT NULL);
@@ -86,12 +94,16 @@ public sealed class FilteredIndexLiteralRestatementEngineAgreementTests : Oracle
         CREATE INDEX IX_CodeTa ON dbo.Items (Owner) WHERE CodeTa = 'A';
         CREATE INDEX IX_NameCs ON dbo.Items (Owner) WHERE NameCs = N'A';
         CREATE INDEX IX_NameCi ON dbo.Items (Owner) WHERE NameCi = N'A';
+        CREATE INDEX IX_NumDisabled ON dbo.Items (Owner) WHERE NumOff = 1;
+        ALTER INDEX IX_NumDisabled ON dbo.Items DISABLE;
+        GO
+        CREATE TABLE dbo.Pair (Id INT NOT NULL PRIMARY KEY);
         GO
 
         """;
 
     private static string ProcedureDdl(RestatementCase c) =>
-        $"CREATE PROCEDURE dbo.{c.Name} @p {c.ParameterType} AS SELECT Owner FROM dbo.Items WITH (INDEX({c.Index})) WHERE {c.Column} = @p {c.Extra};\nGO\n";
+        $"CREATE PROCEDURE dbo.{c.Name} @p {c.ParameterType} AS SELECT Owner FROM dbo.Items WITH (INDEX({c.Index})) {c.Join} WHERE {c.Column} = @p {c.Extra};\nGO\n";
 
     private static async Task<HashSet<string>> FlaggedProceduresAsync()
     {
@@ -108,7 +120,7 @@ public sealed class FilteredIndexLiteralRestatementEngineAgreementTests : Oracle
         var engineError = await SqlErrorNumberAsync($"EXEC dbo.{name} @p = {restatement.ParameterValue};");
         var flagged = (await FlaggedProcedures.Value).Contains($"dbo.{name}");
 
-        Assert.Equal(restatement.IndexUsable ? null : NoPlanBecauseOfHints, engineError);
-        Assert.Equal(!restatement.IndexUsable, flagged);
+        Assert.Equal(restatement.Disabled ? DisabledIndexHint : restatement.IndexUsable ? null : NoPlanBecauseOfHints, engineError);
+        Assert.Equal(!restatement.IndexUsable && !restatement.Disabled, flagged);
     }
 }
