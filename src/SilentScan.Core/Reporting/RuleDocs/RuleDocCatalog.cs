@@ -15,6 +15,7 @@ public static class RuleDocCatalog
         [Tier1.CaseFoldOnColumn.RuleId] = Tier1.CaseFoldOnColumn.Content,
         [Tier1.DateFunctionOnColumn.RuleId] = Tier1.DateFunctionOnColumn.Content,
         [Tier1.CharindexOrLeftOnColumn.RuleId] = Tier1.CharindexOrLeftOnColumn.Content,
+        [Tier1.PartitionEliminationLost.RuleId] = Tier1.PartitionEliminationLost.Content,
 
         [Verdict.ScanForced.RuleId] = Verdict.ScanForced.Content,
         [Verdict.RangeSeek.RuleId] = Verdict.RangeSeek.Content,
@@ -59,6 +60,7 @@ public static class RuleDocCatalog
         [Join.CartesianAlwaysFalseInnerJoinPredicate.RuleId] = Join.CartesianAlwaysFalseInnerJoinPredicate.Content,
         [Join.JoinPredicateEmptyWithWhereClause.RuleId] = Join.JoinPredicateEmptyWithWhereClause.Content,
         [Join.OuterJoinPredicateCollapse.RuleId] = Join.OuterJoinPredicateCollapse.Content,
+        [Join.OrAcrossColumnsWithOuterReference.RuleId] = Join.OrAcrossColumnsWithOuterReference.Content,
         [Dml.SelfReferencingDml.RuleId] = Dml.SelfReferencingDml.Content,
         [Index.KeyLookupProneIndex.RuleId] = Index.KeyLookupProneIndex.Content,
         [Predicate.StringConcatNull.RuleId] = Predicate.StringConcatNull.Content,
@@ -119,6 +121,7 @@ public static class RuleDocCatalog
         [CallGraph.SpExecuteSqlParameterMismatch.RuleId] = CallGraph.SpExecuteSqlParameterMismatch.Content,
         [Catalog.MaxTypedColumn.RuleId] = Catalog.MaxTypedColumn.Content,
         [Predicates.FloatEquality.RuleId] = Predicates.FloatEquality.Content,
+        [Predicates.WindowPartitionVariableBelowCompat160.RuleId] = Predicates.WindowPartitionVariableBelowCompat160.Content,
         [Predicates.DateTimeEquality.RuleId] = Predicates.DateTimeEquality.Content,
         [Predicates.ExactApproximateComparison.RuleId] = Predicates.ExactApproximateComparison.Content,
         [Predicates.FloatOrderDependentAggregate.RuleId] = Predicates.FloatOrderDependentAggregate.Content,
@@ -207,6 +210,7 @@ public static class RuleDocCatalog
 
         [Catalog.MemoryOptimizedSchemaOnlyDurability.RuleId] = Catalog.MemoryOptimizedSchemaOnlyDurability.Content,
         [IndexShape.CompositeIndexLeadingColumn.RuleId] = IndexShape.CompositeIndexLeadingColumn.Content,
+        [IndexShape.LaterKeyPredicatesResidual.RuleId] = IndexShape.LaterKeyPredicatesResidual.Content,
         [Statistics.MissingStatistics.RuleId] = Statistics.MissingStatistics.Content,
 
         [SetOption.QuotedIdentifierOff.RuleId] = SetOption.QuotedIdentifierOff.Content,

@@ -20,4 +20,6 @@ public enum SargabilityFindingKind
     RegexpSeekDropsMatches,
 
     LikeSeekDropsMatches,
+
+    PartitionEliminationLost,
 }

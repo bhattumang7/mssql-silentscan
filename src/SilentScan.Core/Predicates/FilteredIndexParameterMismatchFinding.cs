@@ -7,7 +7,7 @@ public sealed record FilteredIndexParameterMismatchFinding(
     string TableQualifiedName,
     string ColumnName,
     string? IndexName,
-    string FilterLiteralText,
+    string FilterDefinition,
     string VariableName,
     bool IsFormalParameter,
     string Operator,

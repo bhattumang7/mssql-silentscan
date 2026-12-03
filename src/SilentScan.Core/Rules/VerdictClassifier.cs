@@ -1,4 +1,5 @@
 using SilentScan.Core.Catalog;
+using SilentScan.Core.Predicates;
 using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Rules;
@@ -26,6 +27,11 @@ public static class VerdictClassifier
         if (string.Equals(operatorText, LikeOperator, StringComparison.Ordinal) && !(columnType.IsStringFamily && otherType.IsStringFamily))
         {
             return (columnType.IsStringFamily ? Verdict.SeekPreserved : Verdict.ScanForced, null);
+        }
+
+        if (!string.Equals(operatorText, LikeOperator, StringComparison.Ordinal) && ClassifyUnderExplicitCollation(columnType, otherType) is { } collated)
+        {
+            return (collated, null);
         }
 
         if (!otherIsLiteral && HasGenuineCollationMismatch(columnType, otherType))
@@ -64,6 +70,25 @@ public static class VerdictClassifier
         }
 
         return null;
+    }
+
+    private static Verdict? ClassifyUnderExplicitCollation(SqlType columnType, SqlType otherType)
+    {
+        if (!columnType.IsStringFamily || !otherType.IsStringFamily || columnType.IsLegacyLob || otherType.IsLegacyLob
+            || columnType.Collation is not { } columnCollation
+            || otherType.Collation is not { Source: CollationSource.ExplicitCollateClause } applied
+            || string.Equals(columnCollation.Name, applied.Name, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var target = columnType.IsNonUnicodeString && otherType.IsUnicodeString ? otherType : columnType with { Collation = applied };
+        if (!StringConvertSeekability.Seekable(columnType, target))
+        {
+            return Verdict.ScanForced;
+        }
+
+        return columnType.IsUnicodeString == target.IsUnicodeString ? Verdict.SeekPreserved : Verdict.RangeSeek;
     }
 
     public static bool HasGenuineCollationMismatch(SqlType? columnType, SqlType? otherType) =>

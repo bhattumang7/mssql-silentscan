@@ -374,44 +374,6 @@ public static class IndexDesignScanner
         _ => [expression],
     };
 
-    public static (string ColumnName, string LiteralText)? TryExtractSimpleLiteralEqualityFilter(string filterDefinition, int? compatibilityLevel = null)
-    {
-        var result = SqlScriptParser.ParseText("filter-definition.sql", $"SELECT 1 WHERE {filterDefinition};", initialQuotedIdentifiers: true, compatibilityLevel);
-        if (result.HasErrors
-            || result.Fragment is not TSqlScript { Batches: [{ Statements: [SelectStatement { QueryExpression: QuerySpecification { WhereClause.SearchCondition: { } searchCondition } }] }] })
-        {
-            return null;
-        }
-
-        var condition = searchCondition;
-        while (condition is BooleanParenthesisExpression parenthesized)
-        {
-            condition = parenthesized.Expression;
-        }
-
-        if (condition is not BooleanComparisonExpression
-            {
-                ComparisonType: BooleanComparisonType.Equals,
-                FirstExpression: ColumnReferenceExpression { MultiPartIdentifier.Identifiers: [.., { Value: { } columnName }] },
-                SecondExpression: { } second,
-            })
-        {
-            return null;
-        }
-
-        while (second is ParenthesisExpression wrapped)
-        {
-            second = wrapped.Expression;
-        }
-
-        if (second is not Literal literal || Rules.LiteralTextRenderer.Render(literal) is not { } literalText)
-        {
-            return null;
-        }
-
-        return (columnName, literalText);
-    }
-
     private sealed class ColumnNameCollector : TSqlFragmentVisitor
     {
         public HashSet<string> Names { get; } = new(StringComparer.OrdinalIgnoreCase);

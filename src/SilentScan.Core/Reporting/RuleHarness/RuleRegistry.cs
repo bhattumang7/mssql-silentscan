@@ -7,10 +7,13 @@ public static class RuleRegistry
     public static IReadOnlyList<IRule> All { get; } =
     [
         new CompositeIndexLeadingColumnRule(),
+        new LaterKeyPredicatesResidualRule(),
         new MissingStatisticsRule(),
         new AmbiguousDateLiteralConversionRule(),
         new CartesianJoinRule(),
         new OuterJoinPredicateCollapseRule(),
+        new OrAcrossColumnsRule(),
+        new WindowPartitionVariableRule(),
         new TruncateSwallowedRule(),
         new CatchAllPredicateRule(),
         new BareTopNoOrderByRule(),

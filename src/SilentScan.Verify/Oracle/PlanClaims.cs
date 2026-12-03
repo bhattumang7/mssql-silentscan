@@ -34,26 +34,60 @@ public sealed class PlanView(IReadOnlyList<XElement> statements)
 
     private static string? PhysicalOp(XElement relationalOperator) => (string?)relationalOperator.Attribute("PhysicalOp");
 
+    private const string IndexAttribute = "Index";
+
+    private const string TableAttribute = "Table";
+
+    private const string ColumnAttribute = "Column";
+
     private static bool Named(XElement element, string attribute, string? name) =>
         name is null || string.Equals(((string?)element.Attribute(attribute))?.Trim('[', ']'), name, StringComparison.OrdinalIgnoreCase);
 
-    public bool SeeksIndex(string index) => Reads.Any(read => Named(read.Object, "Index", index) && IsSeek(read.Access));
+    public bool SeeksIndex(string index) => Reads.Any(read => Named(read.Object, IndexAttribute, index) && IsSeek(read.Access));
 
-    public bool ScansIndex(string index) => Reads.Any(read => Named(read.Object, "Index", index) && !IsSeek(read.Access));
+    public bool SeeksAnIndexStartingWith(string prefix) =>
+        Reads.Any(read => ((string?)read.Object.Attribute(IndexAttribute))?.Trim('[', ']').StartsWith(prefix, StringComparison.OrdinalIgnoreCase) == true && IsSeek(read.Access));
 
-    public bool UsesIndex(string index) => Reads.Any(read => Named(read.Object, "Index", index));
+    public bool ScansIndex(string index) => Reads.Any(read => Named(read.Object, IndexAttribute, index) && !IsSeek(read.Access));
+
+    public bool UsesIndex(string index) => Reads.Any(read => Named(read.Object, IndexAttribute, index));
 
     public bool SeeksColumn(string? table, string column) =>
-        Reads.Any(read => !IsLookup(read.Operator, read.Access) && read.Access.Elements()
+        Reads.Any(read => !IsLookup(read.Operator, read.Access)
+            && SeekRangeColumns(read.Access).Any(reference => Named(reference, TableAttribute, table) && Named(reference, ColumnAttribute, column)));
+
+    private static IEnumerable<XElement> SeekRangeColumns(XElement access) =>
+        access.Elements()
             .Where(e => e.Name.LocalName == "SeekPredicates")
             .SelectMany(seek => seek.Descendants())
             .Where(e => e.Name.LocalName == "RangeColumns")
-            .SelectMany(range => range.Elements())
-            .Any(reference => Named(reference, "Table", table) && Named(reference, "Column", column)));
+            .SelectMany(range => range.Elements());
 
-    public int AccessesOf(string table) => Reads.Count(read => Named(read.Object, "Table", table));
+    public bool SeeksColumnThrough(string index, string? table, string column) =>
+        Reads.Any(read => !IsLookup(read.Operator, read.Access)
+            && Named(read.Object, IndexAttribute, index)
+            && SeekRangeColumns(read.Access).Any(reference => Named(reference, TableAttribute, table) && Named(reference, ColumnAttribute, column)));
 
-    public int LookupsOf(string table) => Reads.Count(read => Named(read.Object, "Table", table) && IsLookup(read.Operator, read.Access));
+    public bool LeavesResidualBesideSeek(string? table, string column) =>
+        Reads.Any(read => !IsLookup(read.Operator, read.Access)
+            && IsSeek(read.Access)
+            && Named(read.Object, TableAttribute, table)
+            && read.Access.Elements()
+                .Where(e => e.Name.LocalName == "Predicate")
+                .SelectMany(predicate => predicate.Descendants())
+                .Any(reference => reference.Name.LocalName == "ColumnReference" && Named(reference, TableAttribute, table) && Named(reference, ColumnAttribute, column)));
+
+    public int PartitionsAccessed(string table) =>
+        Reads
+            .Where(read => Named(read.Object, TableAttribute, table))
+            .SelectMany(read => read.Operator.Descendants().Where(e => e.Name.LocalName == "PartitionsAccessed"))
+            .Select(access => int.TryParse((string?)access.Attribute("PartitionCount"), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var count) ? count : 0)
+            .DefaultIfEmpty(0)
+            .Max();
+
+    public int AccessesOf(string table) => Reads.Count(read => Named(read.Object, TableAttribute, table));
+
+    public int LookupsOf(string table) => Reads.Count(read => Named(read.Object, TableAttribute, table) && IsLookup(read.Operator, read.Access));
 
     public bool InsertsInSerialZone =>
         Operators.Any(e => PhysicalOp(e) == "Parallelism")
@@ -73,6 +107,22 @@ internal static class PlanClaims
             (baseline, perturbed) => !baseline.SeeksColumn(table, column) && perturbed.SeeksIndex(index),
             $"a seek on [{column}] through [{index}] that the statement did not have before");
 
+    public static PlanClaim SeekGainedThroughProbeIndex(string table, string column) =>
+        new(
+            (baseline, perturbed) => !baseline.SeeksColumn(table, column) && perturbed.SeeksAnIndexStartingWith("silentscan_probe_"),
+            $"a seek on [{column}] through an index the probe added that the statement did not have before");
+
+    public static PlanClaim SeekOnEveryColumnGained(string? table, IReadOnlyList<string> columns) =>
+        new(
+            (baseline, perturbed) => columns.All(column => !baseline.SeeksColumn(table, column))
+                && columns.All(column => perturbed.SeeksColumn(table, column)),
+            $"a seek on each of [{string.Join("], [", columns)}] that the statement did not have before");
+
+    public static PlanClaim ResidualBecomesSeek(string index, string table, string column) =>
+        new(
+            (baseline, perturbed) => baseline.LeavesResidualBesideSeek(table, column) && perturbed.SeeksColumnThrough(index, table, column),
+            $"a seek on [{column}] through [{index}] where the statement had it only as a residual predicate beside a seek");
+
     public static PlanClaim SeekLost(string? table, string column, FlaggedStatement? statement = null) =>
         new(
             (baseline, perturbed) => baseline.SeeksColumn(table, column) && !perturbed.SeeksColumn(table, column),
@@ -84,6 +134,12 @@ internal static class PlanClaims
             (baseline, perturbed) => !baseline.SeeksColumn(table, column) && perturbed.SeeksColumn(table, column),
             $"a seek on [{column}] that the statement did not have before",
             statement);
+
+    public static PlanClaim MorePartitionsRead(string table) =>
+        new(
+            (baseline, perturbed) => baseline.PartitionsAccessed(table) is > 0 and var before && perturbed.PartitionsAccessed(table) > before,
+            $"more partitions of [{table}] read than before",
+            null);
 
     public static PlanClaim LookupGone(string table) =>
         new(

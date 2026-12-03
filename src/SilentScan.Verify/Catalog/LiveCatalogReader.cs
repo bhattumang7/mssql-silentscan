@@ -77,6 +77,7 @@ public sealed class LiveCatalogReader
         {
             var qualifiedName = $"{schemaName}.{tableName}";
             var (filegroupName, filegroupIsReadOnly) = filegroupByTable.GetValueOrDefault(objectId);
+            var (partitionSchemeName, partitioningColumnName) = partitionSchemeByTable.GetValueOrDefault(objectId);
             catalog.AddOrReplace(new CatalogTable(
                 SchemaName: schemaName,
                 Name: tableName,
@@ -92,12 +93,13 @@ public sealed class LiveCatalogReader
                 FilegroupIsReadOnly: filegroupIsReadOnly,
                 HasRuleConstraint: ruleConstraintTables.Contains(objectId),
                 CdcPartitionSwitchDisallowed: cdcPartitionSwitchDisallowedTables.Contains(objectId),
-                PartitionSchemeName: partitionSchemeByTable.GetValueOrDefault(objectId),
+                PartitionSchemeName: partitionSchemeName,
                 HasFullTextIndex: fullTextIndexTables.ContainsKey(objectId),
                 SemanticFullTextColumnNames: fullTextIndexTables.ContainsKey(objectId)
                     ? semanticFullTextColumnsByTable.GetValueOrDefault(objectId, [])
                     : null,
-                FullTextKeyColumnName: fullTextIndexTables.GetValueOrDefault(objectId)));
+                FullTextKeyColumnName: fullTextIndexTables.GetValueOrDefault(objectId),
+                PartitioningColumnName: partitioningColumnName));
         }
 
         foreach (var (schemaName, functionName, columns) in await ReadClrTableValuedFunctionShapesAsync(connection, catalog.Skipped, cancellationToken))
@@ -1289,24 +1291,26 @@ public sealed class LiveCatalogReader
         return filegroupByTable;
     }
 
-    private static async Task<Dictionary<int, string>> ReadTablePartitionSchemesAsync(
+    private static async Task<Dictionary<int, (string? Scheme, string? Column)>> ReadTablePartitionSchemesAsync(
         SqlConnection connection, CancellationToken cancellationToken)
     {
         const string sql = """
-            SELECT t.object_id, ps.name
+            SELECT t.object_id, ps.name, pc.name
             FROM sys.tables t
             JOIN sys.indexes i ON i.object_id = t.object_id AND i.index_id IN (0, 1)
             JOIN sys.partition_schemes ps ON ps.data_space_id = i.data_space_id
+            LEFT JOIN sys.index_columns pic ON pic.object_id = i.object_id AND pic.index_id = i.index_id AND pic.partition_ordinal = 1
+            LEFT JOIN sys.columns pc ON pc.object_id = pic.object_id AND pc.column_id = pic.column_id
             WHERE t.is_ms_shipped = 0;
             """;
 
         await using var command = connection.CreateReadOnlyCommand(sql);
 
-        var schemeByTable = new Dictionary<int, string>();
+        var schemeByTable = new Dictionary<int, (string? Scheme, string? Column)>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {
-            schemeByTable[reader.GetInt32(0)] = reader.GetString(1);
+            schemeByTable[reader.GetInt32(0)] = (reader.GetString(1), await reader.IsDBNullAsync(2, cancellationToken) ? null : reader.GetString(2));
         }
 
         return schemeByTable;

@@ -9,7 +9,7 @@ using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Predicates;
 
-public static class NonSargablePredicateScanner
+public static partial class NonSargablePredicateScanner
 {
     public static IReadOnlyList<SargabilityFinding> Scan(SqlParseResult parseResult) =>
         Scan(parseResult, new DatabaseCatalog(), new LineageCatalog(new Dictionary<string, ResolvedRelation>(), new HashSet<string>(StringComparer.OrdinalIgnoreCase), new SkipLedger()));
@@ -93,7 +93,7 @@ public static class NonSargablePredicateScanner
 
     internal readonly record struct CastSite(bool ColumnIsNotNull, bool HasStyle, string? ExplicitCollation, bool NonLiteralStyle = false);
 
-    private sealed class Rule(string sourcePath, DatabaseCatalog catalog) : IModuleRule
+    private sealed partial class Rule(string sourcePath, DatabaseCatalog catalog) : IModuleRule
     {
         public List<SargabilityFinding> Findings { get; } = [];
 
@@ -111,26 +111,23 @@ public static class NonSargablePredicateScanner
 
         private IReadOnlyList<BooleanExpression> _conjuncts = [];
 
-        private HashSet<string> _scanForcedTables = new(StringComparer.OrdinalIgnoreCase);
+        private HashSet<TSqlFragment> _negatedLeaves = [];
 
-        private HashSet<TSqlFragment> _optionForcedFragments = [];
+        private bool _leafBlocksComputedColumnRewrite;
 
-        private bool _scanForcedByOption;
+        private Dictionary<TSqlFragment, IReadOnlyList<TableHintsOptimizerHint>> _optionHintsByScope = [];
+
+        private TableHintMap _hintMap = TableHintMap.Build(new TSqlScript(), []);
 
         public void Prepare(TSqlFragment root)
         {
-            var collector = new OptionForcedFragmentCollector();
+            var collector = new OptionHintCollector();
             root.Accept(collector);
-            _optionForcedFragments = collector.Forced;
+            _optionHintsByScope = collector.ByScope;
         }
 
-        private void EnterScanScope(TSqlFragment node)
-        {
-            var hints = new TableHintCollector();
-            node.Accept(hints);
-            _scanForcedTables = hints.Tables;
-            _scanForcedByOption = _optionForcedFragments.Contains(node);
-        }
+        private void EnterScanScope(TSqlFragment node) =>
+            _hintMap = TableHintMap.Build(node, _optionHintsByScope.GetValueOrDefault(node) ?? []);
 
         private enum OtherSideKind
         {
@@ -155,24 +152,36 @@ public static class NonSargablePredicateScanner
                 shared.Add(where);
             }
 
+            List<BooleanExpression> every = [];
+            ModuleWalker.InspectAllPredicateLocations(node, scopeChain, (condition, _) => every.Add(condition));
+            BeginPartitionStatement(every, shared);
             ModuleWalker.InspectAllPredicateLocations(node, scopeChain, (condition, chain) =>
             {
                 _companions = shared.Contains(condition) ? shared : [];
                 InspectCondition(condition, chain, walker);
                 _companions = [];
             });
+            CompletePartitionStatement();
         }
 
         public void OnEnterUpdateStatementScope(UpdateStatement node, ScopeChain scopeChain, ModuleWalker walker)
         {
             EnterScanScope(node);
+            List<BooleanExpression> every = [];
+            ModuleWalker.InspectAllPredicateLocations(node, scopeChain, (condition, _) => every.Add(condition));
+            BeginPartitionStatement(every, node.UpdateSpecification.WhereClause?.SearchCondition is { } where ? [where] : []);
             ModuleWalker.InspectAllPredicateLocations(node, scopeChain, (condition, chain) => InspectCondition(condition, chain, walker));
+            CompletePartitionStatement();
         }
 
         public void OnEnterDeleteStatementScope(DeleteStatement node, ScopeChain scopeChain, ModuleWalker walker)
         {
             EnterScanScope(node);
+            List<BooleanExpression> every = [];
+            ModuleWalker.InspectAllPredicateLocations(node, scopeChain, (condition, _) => every.Add(condition));
+            BeginPartitionStatement(every, node.DeleteSpecification.WhereClause?.SearchCondition is { } where ? [where] : []);
             ModuleWalker.InspectAllPredicateLocations(node, scopeChain, (condition, chain) => InspectCondition(condition, chain, walker));
+            CompletePartitionStatement();
         }
 
         public void OnEnterMergeStatementScope(MergeStatement node, ScopeChain scopeChain, ModuleWalker walker)
@@ -184,6 +193,7 @@ public static class NonSargablePredicateScanner
             _filteringLeaves = [];
             var collector = new PredicateLeafCollector();
             node.Accept(collector);
+            _negatedLeaves = collector.NegatedLeaves;
             foreach (var leaf in collector.Leaves)
             {
                 InspectLeaf(leaf, scopeChain, dead: false, walker);
@@ -345,6 +355,7 @@ public static class NonSargablePredicateScanner
 
             var collector = new PredicateLeafCollector();
             condition.Accept(collector);
+            _negatedLeaves = collector.NegatedLeaves;
             foreach (var leaf in collector.Leaves)
             {
                 InspectLeaf(leaf, scopeChain, dead.Contains(leaf), walker);
@@ -359,6 +370,8 @@ public static class NonSargablePredicateScanner
                 return;
             }
 
+            _leafBlocksComputedColumnRewrite = leaf is LikePredicate like && (like.NotDefined || _negatedLeaves.Contains(leaf));
+            _partitionLeaf = leaf;
             switch (leaf)
             {
                 case BooleanComparisonExpression comparison:
@@ -381,6 +394,8 @@ public static class NonSargablePredicateScanner
                     InspectRegexpLikePredicate(regexpLikePredicate, scopeChain, walker);
                     break;
             }
+
+            _partitionLeaf = null;
         }
 
         private static IEnumerable<BooleanExpression> FilteringLeaves(BooleanExpression condition) => condition switch
@@ -426,7 +441,7 @@ public static class NonSargablePredicateScanner
 
         private void InspectLikePredicate(LikePredicate node, ScopeChain scopeChain, ModuleWalker walker)
         {
-            if (node.FirstExpression is FunctionCall or CoalesceExpression or NullIfExpression)
+            if (node.FirstExpression is FunctionCall or CoalesceExpression or NullIfExpression or LeftFunctionCall or RightFunctionCall)
             {
                 InspectSide(node.FirstExpression, scopeChain, walker);
                 return;
@@ -461,8 +476,8 @@ public static class NonSargablePredicateScanner
             }
             else if (HoldsEmptyNegatedSet(node))
             {
-                var (tableQualifiedName, indexed, _) = ResolveIndexInfo(columnRef, scopeChain, walker);
-                if (SeekReachable(node, tableQualifiedName, indexed, columnRef, scopeChain))
+                var (_, indexed, _) = ResolveIndexInfo(columnRef, scopeChain, walker);
+                if (SeekReachable(node, indexed, columnRef, scopeChain))
                 {
                     Add(SargabilityFindingKind.LikeSeekDropsMatches, columnName, Rules.LikePatternSets.EmptyNegatedSet, node, columnRef, scopeChain, walker);
                 }
@@ -529,8 +544,8 @@ public static class NonSargablePredicateScanner
 
         private string? FlagTheSeekRangeIgnores(RegexpLikePredicate node, string pattern, ColumnReferenceExpression columnRef, ScopeChain scopeChain, ModuleWalker walker)
         {
-            var (tableQualifiedName, indexed, _) = ResolveIndexInfo(columnRef, scopeChain, walker);
-            if (!SeekReachable(node, tableQualifiedName, indexed, columnRef, scopeChain))
+            var (_, indexed, _) = ResolveIndexInfo(columnRef, scopeChain, walker);
+            if (!SeekReachable(node, indexed, columnRef, scopeChain))
             {
                 return null;
             }
@@ -565,12 +580,13 @@ public static class NonSargablePredicateScanner
                 : null;
         }
 
-        private bool SeekPreventedByHint(string? tableQualifiedName) =>
-            _scanForcedByOption
-            || (tableQualifiedName is { } table && _scanForcedTables.Contains(table[(table.LastIndexOf('.') + 1)..]));
+        private bool HintsLeaveSeekReachable(ColumnReferenceExpression columnRef, ScopeChain scopeChain) =>
+            BaseColumnResolver.ResolveBaseColumn(columnRef, sourcePath, scopeChain, catalog) is { } baseColumn
+            && catalog.Find(baseColumn.TableQualifiedName) is { } table
+            && _hintMap.SeekReachable(table, baseColumn.ColumnName, catalog.IdentifierComparer);
 
-        private bool SeekReachable(BooleanExpression node, string? tableQualifiedName, bool? indexed, ColumnReferenceExpression columnRef, ScopeChain scopeChain) =>
-            _filteringLeaves.Contains(node) && indexed == true && !SeekPreventedByHint(tableQualifiedName) && !ValuesConstrainedElsewhere(node, columnRef, scopeChain);
+        private bool SeekReachable(BooleanExpression node, bool? indexed, ColumnReferenceExpression columnRef, ScopeChain scopeChain) =>
+            _filteringLeaves.Contains(node) && indexed == true && HintsLeaveSeekReachable(columnRef, scopeChain) && !ValuesConstrainedElsewhere(node, columnRef, scopeChain);
 
         private bool ValuesConstrainedElsewhere(BooleanExpression node, ColumnReferenceExpression columnRef, ScopeChain scopeChain)
         {
@@ -637,6 +653,8 @@ public static class NonSargablePredicateScanner
             ConvertCall convertCall => FindAnyColumn(convertCall.Parameter) is not null,
             TryCastCall tryCast => FindAnyColumn(tryCast.Parameter) is not null,
             TryConvertCall tryConvert => FindAnyColumn(tryConvert.Parameter) is not null,
+            LeftFunctionCall { Parameters.Count: > 0 } leftCall => FindAnyColumn(leftCall.Parameters[0]) is not null,
+            RightFunctionCall { Parameters.Count: > 0 } rightCall => FindAnyColumn(rightCall.Parameters[0]) is not null,
             BinaryExpression binary => FindAnyColumn(binary.FirstExpression) is not null || FindAnyColumn(binary.SecondExpression) is not null,
             CoalesceExpression or NullIfExpression or IIfCall or SearchedCaseExpression or SimpleCaseExpression => FindAnyColumn(UnwrapParentheses(expression)) is not null,
             _ => false,
@@ -653,6 +671,8 @@ public static class NonSargablePredicateScanner
             {
                 return;
             }
+
+            RecordPartitionCandidate(expression, scopeChain, walker);
 
             switch (expression)
             {
@@ -678,6 +698,14 @@ public static class NonSargablePredicateScanner
                     InspectCastOrConvert(tryConvert, tryConvert.Parameter, tryConvert.DataType, "TRY_CONVERT", found, scopeChain, walker);
                     break;
 
+                case LeftFunctionCall { Parameters.Count: > 0 } leftCall when FindAnyColumn(leftCall.Parameters[0]) is { } leftColumn:
+                    InspectWrappedColumn(leftCall, leftColumn, scopeChain, walker);
+                    break;
+
+                case RightFunctionCall { Parameters.Count: > 0 } rightCall when FindAnyColumn(rightCall.Parameters[0]) is { } rightColumn:
+                    InspectWrappedColumn(rightCall, rightColumn, scopeChain, walker);
+                    break;
+
                 case BinaryExpression binary:
                     InspectArithmetic(binary, scopeChain, walker);
                     break;
@@ -688,6 +716,9 @@ public static class NonSargablePredicateScanner
                     break;
             }
         }
+
+        private bool HasRescuingComputedColumn(string tableQualifiedName, ScalarExpression expression) =>
+            !_leafBlocksComputedColumnRewrite && ComputedColumnMatcher.HasIndexedMatchingComputedColumn(catalog, tableQualifiedName, expression);
 
         private static bool ReadsVariableOrColumn(ScalarExpression expression)
         {
@@ -708,7 +739,8 @@ public static class NonSargablePredicateScanner
         private void InspectCastOrConvert(ScalarExpression castOrConvert, ScalarExpression parameter, DataTypeReference dataType, string constructName, (ColumnReferenceExpression Ref, string Name) found, ScopeChain scopeChain, ModuleWalker walker)
         {
             var (tableQualifiedName, _, sourceType) = ResolveIndexInfo(found.Ref, scopeChain, walker);
-            if (tableQualifiedName is { } table && ComputedColumnMatcher.HasIndexedMatchingComputedColumn(catalog, table, castOrConvert))
+            sourceType = StoredTypeBehindRecollation(found.Ref, scopeChain, walker) ?? sourceType;
+            if (tableQualifiedName is { } table && HasRescuingComputedColumn(table, castOrConvert))
             {
                 return;
             }
@@ -716,9 +748,10 @@ public static class NonSargablePredicateScanner
             var site = new CastSite(
                 IsKnownNotNullColumn(found.Ref, scopeChain, walker),
                 castOrConvert is ConvertCall { Style: not null } or TryConvertCall { Style: not null },
-                (castOrConvert as PrimaryExpression)?.Collation?.Value,
+                (castOrConvert as PrimaryExpression)?.Collation?.Value ?? found.Ref.Collation?.Value,
                 castOrConvert is ConvertCall { Style: { } style } && ReadsVariableOrColumn(style));
-            if (ReducerFor(scopeChain, walker).Reduce(parameter) is not null && PreservesSeekability(dataType, sourceType, site))
+            if (ReducerFor(scopeChain, walker).Reduce(parameter) is not null && PreservesSeekability(dataType, sourceType, site)
+                && !LosesSeekToComputedColumn(tableQualifiedName, castOrConvert, found.Ref, scopeChain, walker))
             {
                 return;
             }
@@ -726,10 +759,24 @@ public static class NonSargablePredicateScanner
             Add(SargabilityFindingKind.CastOrConvertOnColumn, found.Name, constructName, castOrConvert, found.Ref, scopeChain, walker);
         }
 
+        private SqlType? StoredTypeBehindRecollation(ColumnReferenceExpression columnRef, ScopeChain scopeChain, ModuleWalker walker) =>
+            columnRef.Collation is not null
+            && scopeChain.Count > 0
+            && ScalarExpressionResolver.ResolveColumnReference(columnRef, scopeChain, sourcePath, walker.Ledger, catalog) is ColumnProvenance.Cast { Inner: ColumnProvenance.BaseColumn stored }
+                ? stored.Type
+                : null;
+
+        private bool LosesSeekToComputedColumn(string? tableQualifiedName, ScalarExpression castOrConvert, ColumnReferenceExpression columnRef, ScopeChain scopeChain, ModuleWalker walker) =>
+            tableQualifiedName is { } table
+            && !_leafBlocksComputedColumnRewrite
+            && ResolveIndexInfo(columnRef, scopeChain, walker).Indexed == true
+            && HintsLeaveSeekReachable(columnRef, scopeChain)
+            && ComputedColumnMatcher.Classify(catalog, table, castOrConvert) == ComputedColumnMatcher.RewriteOutcome.SeekLost;
+
         private void InspectWrappedColumn(ScalarExpression expression, (ColumnReferenceExpression Ref, string Name) wrapped, ScopeChain scopeChain, ModuleWalker walker)
         {
             var (wrappedTableQualifiedName, _, _) = ResolveIndexInfo(wrapped.Ref, scopeChain, walker);
-            if (wrappedTableQualifiedName is { } wrappedTable && ComputedColumnMatcher.HasIndexedMatchingComputedColumn(catalog, wrappedTable, expression))
+            if (wrappedTableQualifiedName is { } wrappedTable && HasRescuingComputedColumn(wrappedTable, expression))
             {
                 return;
             }
@@ -767,7 +814,7 @@ public static class NonSargablePredicateScanner
             if (Rules.SargabilityClassifier.IsDateFunction(functionCall.FunctionName.Value))
             {
                 if (ResolveIndexInfo(named.Ref, scopeChain, walker).TableQualifiedName is { } dateTable
-                    && ComputedColumnMatcher.HasIndexedMatchingComputedColumn(catalog, dateTable, functionCall))
+                    && HasRescuingComputedColumn(dateTable, functionCall))
                 {
                     return;
                 }
@@ -777,7 +824,7 @@ public static class NonSargablePredicateScanner
             }
 
             if (ResolveIndexInfo(named.Ref, scopeChain, walker).TableQualifiedName is { } genericTable
-                && ComputedColumnMatcher.HasIndexedMatchingComputedColumn(catalog, genericTable, functionCall))
+                && HasRescuingComputedColumn(genericTable, functionCall))
             {
                 return;
             }
@@ -790,6 +837,8 @@ public static class NonSargablePredicateScanner
             CoalesceExpression => "COALESCE",
             NullIfExpression => "NULLIF",
             IIfCall => "IIF",
+            LeftFunctionCall => "LEFT",
+            RightFunctionCall => "RIGHT",
             CaseExpression => "CASE",
             _ => expression.GetType().Name,
         };
@@ -810,7 +859,7 @@ public static class NonSargablePredicateScanner
             if (found is { } column)
             {
                 var (arithmeticTableQualifiedName, _, _) = ResolveIndexInfo(column.Ref, scopeChain, walker);
-                if (arithmeticTableQualifiedName is { } arithmeticTable && ComputedColumnMatcher.HasIndexedMatchingComputedColumn(catalog, arithmeticTable, binary))
+                if (arithmeticTableQualifiedName is { } arithmeticTable && HasRescuingComputedColumn(arithmeticTable, binary))
                 {
                     return;
                 }
@@ -828,6 +877,8 @@ public static class NonSargablePredicateScanner
             ConvertCall convertCall => FindAnyColumn(convertCall.Parameter),
             TryCastCall tryCast => FindAnyColumn(tryCast.Parameter),
             TryConvertCall tryConvert => FindAnyColumn(tryConvert.Parameter),
+            LeftFunctionCall { Parameters.Count: > 0 } leftCall => FindAnyColumn(leftCall.Parameters[0]),
+            RightFunctionCall { Parameters.Count: > 0 } rightCall => FindAnyColumn(rightCall.Parameters[0]),
             BinaryExpression binary => FindAnyColumn(binary.FirstExpression) ?? FindAnyColumn(binary.SecondExpression),
             FunctionCall functionCall => functionCall.Parameters.Select(FindAnyColumn).FirstOrDefault(r => r is not null),
             CoalesceExpression coalesce => coalesce.Expressions.Select(FindAnyColumn).FirstOrDefault(r => r is not null),
@@ -939,7 +990,7 @@ public static class NonSargablePredicateScanner
             var detail = Rules.SargabilityClassifier.DescribeCharindexRemediation(isExactPrefixMatch);
 
             if (ResolveIndexInfo(named.Ref, scopeChain, walker).TableQualifiedName is { } table
-                && ComputedColumnMatcher.HasIndexedMatchingComputedColumn(catalog, table, functionCall))
+                && HasRescuingComputedColumn(table, functionCall))
             {
                 return true;
             }
@@ -961,7 +1012,7 @@ public static class NonSargablePredicateScanner
             var detail = Rules.SargabilityClassifier.DescribeLeftRemediation(isExactPrefixMatch);
 
             if (ResolveIndexInfo(named.Ref, scopeChain, walker).TableQualifiedName is { } table
-                && ComputedColumnMatcher.HasIndexedMatchingComputedColumn(catalog, table, leftCall))
+                && HasRescuingComputedColumn(table, leftCall))
             {
                 return true;
             }
@@ -1006,7 +1057,7 @@ public static class NonSargablePredicateScanner
         {
             var (tableQualifiedName, indexed, type) = ResolveIndexInfo(named.Ref, scopeChain, walker);
 
-            if (tableQualifiedName is { } table && ComputedColumnMatcher.HasIndexedMatchingComputedColumn(catalog, table, functionCall))
+            if (tableQualifiedName is { } table && HasRescuingComputedColumn(table, functionCall))
             {
                 return;
             }
@@ -1041,6 +1092,11 @@ public static class NonSargablePredicateScanner
                     catalog.Find(baseColumn.TableQualifiedName, walker.CurrentProcScope)?.IsIndexedColumn(baseColumn.ColumnName, catalog.IdentifierComparer),
                     baseColumn.Type),
 
+                ColumnProvenance.Cast { Inner: ColumnProvenance.BaseColumn recollated } recollation when columnRef.Collation is not null => (
+                    recollated.TableQualifiedName,
+                    catalog.Find(recollated.TableQualifiedName, walker.CurrentProcScope)?.IsIndexedColumn(recollated.ColumnName, catalog.IdentifierComparer),
+                    recollation.ExplicitType),
+
                 ColumnProvenance.Declared declared => (declared.TableQualifiedName, (bool?)false, declared.Type),
 
                 _ => ((string?)null, (bool?)null, (SqlType?)null),
@@ -1049,26 +1105,9 @@ public static class NonSargablePredicateScanner
             return result;
         }
 
-        private static bool PreventsSeek(TableHint hint) => hint.HintKind is TableHintKind.ForceScan or TableHintKind.Index;
-
-        private sealed class TableHintCollector : TSqlFragmentVisitor
+        private sealed class OptionHintCollector : TSqlFragmentVisitor
         {
-            public HashSet<string> Tables { get; } = new(StringComparer.OrdinalIgnoreCase);
-
-            public override void ExplicitVisit(NamedTableReference node)
-            {
-                if (node.TableHints.Any(PreventsSeek) && node.SchemaObject.BaseIdentifier?.Value is { } name)
-                {
-                    Tables.Add(name);
-                }
-
-                base.ExplicitVisit(node);
-            }
-        }
-
-        private sealed class OptionForcedFragmentCollector : TSqlFragmentVisitor
-        {
-            public HashSet<TSqlFragment> Forced { get; } = [];
+            public Dictionary<TSqlFragment, IReadOnlyList<TableHintsOptimizerHint>> ByScope { get; } = [];
 
             public override void ExplicitVisit(SelectStatement node)
             {
@@ -1096,60 +1135,82 @@ public static class NonSargablePredicateScanner
 
             private void Collect(TSqlFragment statement, IList<OptimizerHint> hints)
             {
-                if (hints.OfType<TableHintsOptimizerHint>().Any(hint => hint.TableHints.Any(PreventsSeek)))
+                var optionHints = TableHintMap.OptionHintsOf(hints);
+                if (optionHints.Count > 0)
                 {
-                    Forced.Add(statement);
-                    statement.Accept(new SpecificationCollector(Forced));
+                    ByScope[statement] = optionHints;
+                    statement.Accept(new SpecificationCollector(ByScope, optionHints));
                 }
             }
         }
 
-        private sealed class SpecificationCollector(HashSet<TSqlFragment> specifications) : TSqlFragmentVisitor
+        private sealed class SpecificationCollector(
+            Dictionary<TSqlFragment, IReadOnlyList<TableHintsOptimizerHint>> byScope, IReadOnlyList<TableHintsOptimizerHint> optionHints) : TSqlFragmentVisitor
         {
             public override void ExplicitVisit(QuerySpecification node)
             {
-                specifications.Add(node);
+                byScope[node] = optionHints;
                 base.ExplicitVisit(node);
             }
         }
 
         private sealed class PredicateLeafCollector : TSqlFragmentVisitor
         {
+            private int _notDepth;
+
             public List<TSqlFragment> Leaves { get; } = [];
+
+            public HashSet<TSqlFragment> NegatedLeaves { get; } = [];
+
+            public override void ExplicitVisit(BooleanNotExpression node)
+            {
+                _notDepth++;
+                base.ExplicitVisit(node);
+                _notDepth--;
+            }
 
             public override void ExplicitVisit(BooleanComparisonExpression node)
             {
-                Leaves.Add(node);
+                Collect(node);
                 base.ExplicitVisit(node);
             }
 
             public override void ExplicitVisit(BooleanTernaryExpression node)
             {
-                Leaves.Add(node);
+                Collect(node);
                 base.ExplicitVisit(node);
             }
 
             public override void ExplicitVisit(InPredicate node)
             {
-                Leaves.Add(node);
+                Collect(node);
                 base.ExplicitVisit(node);
             }
 
             public override void ExplicitVisit(LikePredicate node)
             {
-                Leaves.Add(node);
+                Collect(node);
                 base.ExplicitVisit(node);
             }
 
             public override void ExplicitVisit(RegexpLikePredicate node)
             {
-                Leaves.Add(node);
+                Collect(node);
                 base.ExplicitVisit(node);
             }
 
             public override void ExplicitVisit(QuerySpecification node)
             {
                 _ = node;
+            }
+
+            private void Collect(TSqlFragment leaf)
+            {
+                Leaves.Add(leaf);
+                if (_notDepth % 2 == 1)
+                {
+                    NegatedLeaves.Add(leaf);
+                }
             }
         }
     }
