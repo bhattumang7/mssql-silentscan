@@ -16,6 +16,7 @@ public static class RuleDocCatalog
         [Tier1.DateFunctionOnColumn.RuleId] = Tier1.DateFunctionOnColumn.Content,
         [Tier1.CharindexOrLeftOnColumn.RuleId] = Tier1.CharindexOrLeftOnColumn.Content,
         [Tier1.PartitionEliminationLost.RuleId] = Tier1.PartitionEliminationLost.Content,
+        [Tier1.PartitionedViewMemberEliminationLost.RuleId] = Tier1.PartitionedViewMemberEliminationLost.Content,
 
         [Verdict.ScanForced.RuleId] = Verdict.ScanForced.Content,
         [Verdict.RangeSeek.RuleId] = Verdict.RangeSeek.Content,

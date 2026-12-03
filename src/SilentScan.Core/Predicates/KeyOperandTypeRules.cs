@@ -6,41 +6,14 @@ internal static class KeyOperandTypeRules
 {
     private const int DefaultFractionalScale = 7;
 
-    private static readonly Dictionary<SqlTypeCategory, int> Precedence = new()
-    {
-        [SqlTypeCategory.Char] = 1,
-        [SqlTypeCategory.VarChar] = 2,
-        [SqlTypeCategory.NChar] = 3,
-        [SqlTypeCategory.NVarChar] = 4,
-        [SqlTypeCategory.UniqueIdentifier] = 5,
-        [SqlTypeCategory.Bit] = 6,
-        [SqlTypeCategory.TinyInt] = 7,
-        [SqlTypeCategory.SmallInt] = 8,
-        [SqlTypeCategory.Int] = 9,
-        [SqlTypeCategory.BigInt] = 10,
-        [SqlTypeCategory.SmallMoney] = 11,
-        [SqlTypeCategory.Money] = 12,
-        [SqlTypeCategory.Decimal] = 13,
-        [SqlTypeCategory.Real] = 14,
-        [SqlTypeCategory.Float] = 15,
-        [SqlTypeCategory.Time] = 16,
-        [SqlTypeCategory.Date] = 17,
-        [SqlTypeCategory.SmallDateTime] = 18,
-        [SqlTypeCategory.DateTime] = 19,
-        [SqlTypeCategory.DateTime2] = 20,
-        [SqlTypeCategory.DateTimeOffset] = 21,
-    };
-
     public static bool KeepsColumnUnconverted(SqlType? column, SqlType? operand)
     {
-        if (column is null || operand is null
-            || !Precedence.TryGetValue(column.Category, out var columnRank)
-            || !Precedence.TryGetValue(operand.Category, out var operandRank))
+        if (column is null || operand is null || OperandConversion.Compare(column.Category, operand.Category) is not { } order)
         {
             return false;
         }
 
-        return operandRank < columnRank || (operandRank == columnRank && SameCategoryFits(column, operand));
+        return order > 0 || (order == 0 && SameCategoryFits(column, operand));
     }
 
     private static bool SameCategoryFits(SqlType column, SqlType operand) => column.Category switch

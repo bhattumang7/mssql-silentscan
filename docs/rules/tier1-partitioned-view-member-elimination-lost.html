@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Partitioned View Member Elimination Lost - SilentScan rules</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #ffffff;
+  --fg: #1a1a1a;
+  --muted: #5c5c5c;
+  --accent: #0a5cff;
+  --border: #e0e0e0;
+  --code-bg: #f5f5f5;
+  --fires-bg: #fff5f5;
+  --fires-border: #e0a0a0;
+  --clean-bg: #f2fbf3;
+  --clean-border: #9fcfa6;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0d1117;
+    --fg: #e6edf3;
+    --muted: #9198a1;
+    --accent: #4993ff;
+    --border: #30363d;
+    --code-bg: #161b22;
+    --fires-bg: #1e1315;
+    --fires-border: #6e3b3b;
+    --clean-bg: #131e14;
+    --clean-border: #3b6e42;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  line-height: 1.6;
+}
+main {
+  max-width: 860px;
+  margin: 0 auto;
+  padding: 4rem 1.5rem 6rem;
+}
+h1 { font-size: 2.2rem; margin-bottom: 0.25rem; }
+h2 { font-size: 1.3rem; margin-top: 2.5rem; border-bottom: 1px solid var(--border); padding-bottom: 0.4rem; }
+h3 { font-size: 1.05rem; margin-top: 1.75rem; }
+.tagline { color: var(--muted); font-size: 1.1rem; margin-top: 0; margin-bottom: 2.5rem; }
+code, pre {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  background: var(--code-bg);
+  border-radius: 6px;
+}
+code { padding: 0.15em 0.4em; font-size: 0.9em; }
+pre { padding: 0.9rem 1rem; overflow-x: auto; font-size: 0.85em; margin: 0.5rem 0; }
+a { color: var(--accent); }
+.back-link { display: inline-block; margin-bottom: 1.5rem; }
+.rule { border-top: 1px solid var(--border); padding: 1.5rem 0; }
+.rule:first-of-type { border-top: none; }
+.rule-id { font-size: 1rem; margin: 0 0 0.5rem; }
+.rationale { margin: 0.5rem 0; }
+.fix { margin: 0.5rem 0; padding-left: 1rem; border-left: 3px solid var(--accent); }
+.fix-label { font-weight: 600; color: var(--muted); font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.04em; }
+.example { margin: 0.5rem 0; font-size: 0.9em; color: var(--muted); }
+.example-path { font-size: 0.8em; color: var(--muted); margin: 0 0 0.3rem; }
+.example-label { font-weight: 600; font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.04em; margin: 1rem 0 0.3rem; }
+.example-explanation { font-size: 0.9em; color: var(--muted); margin: 0.3rem 0 0.5rem; }
+.fires-block pre { background: var(--fires-bg); border: 1px solid var(--fires-border); }
+.clean-block pre { background: var(--clean-bg); border: 1px solid var(--clean-border); }
+.fires-label { color: #c14040; }
+.clean-label { color: #2f8f42; }
+.family-section { margin-top: 2rem; }
+.rule-list { list-style: none; padding: 0; margin: 0.5rem 0 0; }
+.rule-list li { padding: 0.5rem 0; border-top: 1px solid var(--border); }
+.rule-list li:first-child { border-top: none; }
+.rule-list .id { font-weight: 600; }
+.rule-list .snippet { display: block; color: var(--muted); font-size: 0.9em; margin-top: 0.15rem; }
+.rule-key { color: var(--muted); font-size: 0.8em; margin: 0 0 1.5rem; }
+.rule-key code { padding: 0.1em 0.35em; }
+footer { margin-top: 4rem; color: var(--muted); font-size: 0.85rem; }
+</style>
+</head>
+<body>
+<main>
+  <a class="back-link" href="../rules.html">&larr; All rules</a>
+  <h1>Partitioned View Member Elimination Lost</h1>
+  <p class="rule-key"><code>silentscan/tier1/partitioned-view-member-elimination-lost</code></p>
+  <p class="tagline">A medium-confidence or low-confidence finding of this same rule links here too - only the finding's certainty differs, not the underlying issue.</p>
+  <h2>Why is this an issue?</h2>
+  <p class="rationale">A predicate on a UNION ALL view compares one of its columns only through a function, arithmetic or a CAST or CONVERT, and a member table of the view carries a trusted CHECK constraint on that column - the engine skips a member only when the bare column is compared with a value that contradicts the member&#x27;s constraint (at compile time) or with a variable it can test at run time (through a startup filter on the member), so with the column wrapped the executed plan reads every member table where the bare column would read only the members whose constraint allows the value. Fires when a function wraps the view column in a comparison with a value; arithmetic on the view column is compared with a value. Never fires when another predicate compares the bare view column, so the members are already narrowed; the bare comparison would not contradict any member&#x27;s CHECK constraint, so no member is skipped with the column bare either; no member table has a trusted CHECK constraint on the column, so the engine cannot skip any member; the wrapped column is compared with another column or with a comparison that never narrows, such as not-equal.</p>
+  <p class="rationale">A view that is a UNION ALL of member tables, each holding one slice of the data and each carrying a trusted CHECK constraint on the column that defines the slice, lets SQL Server leave members out of a query. The engine pushes the predicate into every member and compares it with the member&#x27;s CHECK constraint: a bare column compared with a value that the constraint rules out removes the member from the plan, and a bare column compared with a variable keeps the member behind a startup filter that skips it at run time.</p>
+  <p class="rationale">When the view column is wrapped in a function, arithmetic or a CAST or CONVERT, the engine cannot compare the predicate with the constraint, so every member table is read. The query returns the same rows, an index in each member may even be used, and the cost grows with the sum of all members instead of with the slice that was asked for.</p>
+  <h2>How can I fix it?</h2>
+  <p class="rationale">Compare the bare view column with a value or a range. YEAR(OrderDate) = 2021 becomes OrderDate &gt;= &#x27;20210101&#x27; AND OrderDate &lt; &#x27;20220101&#x27;, and Region &#x2B; 0 = @r becomes Region = @r.</p>
+  <h3>A function on the view column reads every member table</h3>
+  <p class="example-label fires-label">Noncompliant code example</p>
+  <div class="fires-block"><pre><code>CREATE TABLE dbo.Orders2020 (OrderYear INT NOT NULL CHECK (OrderYear = 2020), OrderId INT NOT NULL);&#xA;CREATE TABLE dbo.Orders2021 (OrderYear INT NOT NULL CHECK (OrderYear = 2021), OrderId INT NOT NULL);&#xA;CREATE TABLE dbo.Orders2022 (OrderYear INT NOT NULL CHECK (OrderYear = 2022), OrderId INT NOT NULL);&#xA;GO&#xA;CREATE VIEW dbo.Orders AS&#xA;SELECT OrderYear, OrderId FROM dbo.Orders2020&#xA;UNION ALL&#xA;SELECT OrderYear, OrderId FROM dbo.Orders2021&#xA;UNION ALL&#xA;SELECT OrderYear, OrderId FROM dbo.Orders2022;&#xA;GO&#xA;SELECT OrderId&#xA;FROM dbo.Orders&#xA;WHERE ABS(OrderYear) = 2021;</code></pre></div>
+  <p class="example-explanation">ABS(OrderYear) hides the view column from the member constraints, so all three member tables are read.</p>
+  <p class="example-label clean-label">Compliant solution</p>
+  <div class="clean-block"><pre><code>SELECT OrderId&#xA;FROM dbo.Orders&#xA;WHERE OrderYear = 2021;</code></pre></div>
+  <p class="example-explanation">The bare column contradicts the constraints of the 2020 and 2022 members, so only the 2021 member is read.</p>
+  <footer>
+    Generated by <code>silentscan rules-doc</code> from RuleCatalog/RuleDocs - do not hand-edit.
+  </footer>
+</main>
+</body>
+</html>

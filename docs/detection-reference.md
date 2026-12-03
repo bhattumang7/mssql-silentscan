@@ -1634,9 +1634,49 @@ the narrowing. At a boundary constant the bare form can read one partition fewer
 `<` and not under RANGE LEFT for `>` (`K > 10` read three partitions under RIGHT and four under LEFT).
 The rule reports a wrapper over the partitioning column of a table whose indexes are all aligned with its
 scheme, in a top-level `=`, range, `BETWEEN` or `IN` comparison with a column-free other side, when no other
-predicate of the statement mentions that column name. Not reported: `<>`, negation, `OR`, a comparison with
-another column, hinted tables, and implicit conversions of the column by a `BIGINT`, `DECIMAL` or
-`DATETIME2` variable, which also read every partition but are not yet recognised.
+predicate of the statement mentions that column name.
+
+The engine builds the narrowing predicate from a comparison only when one side is the bare column
+identifier, the comparison is `=`, `<`, `<=`, `>`, `>=` or IS, and the other side does not mention the
+column; an `OR` narrows only when every branch yields such a predicate. The side that converts in a
+comparison is the one with the lower type precedence (strings, binaries and the narrow or wide string pair
+tie within their family), so a variable, parameter or CAST of a higher-precedence type leaves the column
+under a conversion and nothing narrows (`INT` column against a `BIGINT`, `DECIMAL` or `FLOAT` variable,
+`DATETIME` against `DATETIME2`, `DATE` against `DATETIME`). The rule reports that conversion for a
+variable, parameter or CAST operand; a literal operand is not reported because its type depends on how
+the statement is parameterized, and neither is a statement with `OPTION (RECOMPILE)`, which also reads every partition but is left unreported
+to stay precise. It also reports a wrapper inside an `OR` whose branches all compare that column, when the wrapped
+branches share one text so a single rewrite narrows the partitions. Not reported: `<>`, negation, an `OR`
+with a branch on another column or with differently wrapped branches, a comparison with another column,
+hinted tables, and a conversion inside `BETWEEN` or an `IN` list.
+
+## Partitioned view member elimination lost to a wrapped view column
+
+A view that is a `UNION ALL` of member tables is narrowed the same way a partitioned table is, through the
+member CHECK constraints: the select is pushed into every member, a bare column compared with a value that
+contradicts a member's trusted CHECK constraint removes the member from the plan, and a bare column
+compared with a variable keeps the member behind a startup filter that the executor evaluates before the
+member runs (a startup expression of at most 48 nodes is built from the constrained columns of the member).
+A wrapped view column gives the engine no interval to compare with the constraint, so every member is
+read. The rule reports a wrapper over a view column in a top-level `=`, range, `BETWEEN` or `IN`
+comparison with an integer literal or variable operands, when the view is a `UNION ALL` of single-table
+selects that name the column, every member is a rowstore base table, at least one member has a trusted
+CHECK constraint on the column that the bare literal comparison would contradict (or, for variables, any
+such constraint), and no other predicate mentions the column name. Not reported: `UNION` without `ALL`,
+`SELECT *` members, members with joins, grouping or TOP, an `OR`, a view without any member constraint,
+and a bare comparison that no member constraint contradicts.
+
+## Joins without an equality key are not reported
+
+The engine can run a join as a hash or merge join only when `CPredUtil::ExtractComparisonKeys` finds a
+top-level `=` (or `IS`) conjunct whose two sides each depend on one join input; with none,
+`FIsOnlyLoopJoinViable` leaves nested loops as the only algorithm. An `ON` clause such as
+`a.x = b.x OR a.x IS NULL OR b.x IS NULL` has no such key (`FHasOpNotInPattern` recognises that shape only
+for the null-aware NOT IN anti semi join). Whether nested loops over such a join is harmful depends on the
+row counts of the two inputs and on whether the inner side is seekable for the inequality, neither of
+which is decidable from the SQL text and the schema, so no rule reports it. The index-lookup rules for
+inner, left outer, semi, anti semi and pseudo-select joins share one body, which agrees with the
+preserved-side silence of the OR-across-columns rule.
 
 ## Settled (do not re-propose)
 

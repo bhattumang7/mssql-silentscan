@@ -1,6 +1,7 @@
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 using SilentScan.Core.Catalog;
 using SilentScan.Core.Common;
+using SilentScan.Core.Lineage;
 using SilentScan.Core.Parsing;
 using SilentScan.Core.TypeInference;
 
@@ -10,19 +11,44 @@ public static partial class NonSargablePredicateScanner
 {
     private sealed partial class Rule
     {
-        private readonly record struct PartitionCandidate(ScalarExpression Wrapper, string PartitionColumn, string TableQualifiedName, string Detail);
+        private readonly record struct PartitionCandidate(
+            ScalarExpression Wrapper, string PartitionColumn, string TableQualifiedName, string Detail,
+            SargabilityFindingKind Kind = SargabilityFindingKind.PartitionEliminationLost);
+
+        private enum PartitionLeafKind
+        {
+            Other,
+            Bare,
+            Wrapped,
+            Converted,
+        }
+
+        private readonly record struct PartitionLeafClass(PartitionLeafKind Kind, string? Table, string? Column, ScalarExpression? Cause, string? Detail);
+
+        private static readonly PartitionLeafClass NotPartitioned = new(PartitionLeafKind.Other, null, null, null, null);
 
         private readonly List<PartitionCandidate> _partitionCandidates = [];
 
         private Dictionary<string, int> _predicateColumnNameCounts = [];
 
+        private Dictionary<string, int> _partitionOrBareReferences = [];
+
+        private HashSet<TSqlFragment> _partitionOrLeaves = new(ReferenceEqualityComparer.Instance);
+
+        private HashSet<TSqlFragment> _recompileScopes = new(ReferenceEqualityComparer.Instance);
+
+        private bool _partitionStatementRecompiles;
+
         private IReadOnlyList<BooleanExpression> _partitionTopLevel = [];
 
         private TSqlFragment? _partitionLeaf;
 
-        private void BeginPartitionStatement(IEnumerable<BooleanExpression> everyPredicate, IEnumerable<BooleanExpression> eligiblePredicates)
+        private void BeginPartitionStatement(TSqlFragment statement, IEnumerable<BooleanExpression> everyPredicate, IEnumerable<BooleanExpression> eligiblePredicates)
         {
             _partitionCandidates.Clear();
+            _partitionOrLeaves.Clear();
+            _partitionOrBareReferences = new Dictionary<string, int>(catalog.IdentifierComparer);
+            _partitionStatementRecompiles = _recompileScopes.Contains(statement);
             _partitionTopLevel = [.. eligiblePredicates.SelectMany(PredicateTreeWalker.FlattenAnd)];
             _predicateColumnNameCounts = new Dictionary<string, int>(catalog.IdentifierComparer);
             foreach (var predicate in everyPredicate)
@@ -38,10 +64,11 @@ public static partial class NonSargablePredicateScanner
 
         private void CompletePartitionStatement()
         {
-            foreach (var candidate in _partitionCandidates.Where(c => _predicateColumnNameCounts.GetValueOrDefault(c.PartitionColumn) == CandidatesOnColumn(c.PartitionColumn)))
+            foreach (var candidate in _partitionCandidates.Where(c =>
+                _predicateColumnNameCounts.GetValueOrDefault(c.PartitionColumn) == CandidatesOnColumn(c.PartitionColumn) + _partitionOrBareReferences.GetValueOrDefault(c.PartitionColumn)))
             {
                 Findings.Add(new SargabilityFinding(
-                    SargabilityFindingKind.PartitionEliminationLost, candidate.PartitionColumn, candidate.Detail, sourcePath,
+                    candidate.Kind, candidate.PartitionColumn, candidate.Detail, sourcePath,
                     candidate.Wrapper.StartLine, candidate.Wrapper.StartColumn,
                     TableQualifiedName: candidate.TableQualifiedName,
                     Indexed: catalog.Find(candidate.TableQualifiedName)?.IsIndexedColumn(candidate.PartitionColumn, catalog.IdentifierComparer),
@@ -49,6 +76,8 @@ public static partial class NonSargablePredicateScanner
             }
 
             _partitionCandidates.Clear();
+            _partitionOrLeaves.Clear();
+            _partitionOrBareReferences = [];
             _partitionTopLevel = [];
             _predicateColumnNameCounts = [];
         }
@@ -66,18 +95,171 @@ public static partial class NonSargablePredicateScanner
                 return;
             }
 
-            var (tableQualifiedName, _, columnType) = ResolveIndexInfo(wrapped.Ref, scopeChain, walker);
-            if (tableQualifiedName is null
-                || catalog.Find(tableQualifiedName, walker.CurrentProcScope) is not { } table
-                || !_hintMap.SeekReachable(table, wrapped.Name, catalog.IdentifierComparer)
-                || !IsPartitionedOn(table, wrapped.Name)
-                || IsSameTypeConversion(expression, columnType))
+            if (ResolvePartitionColumn(wrapped.Ref, wrapped.Name, scopeChain, walker) is not { } partition)
+            {
+                RecordPartitionedViewCandidate(expression, wrapped, scopeChain);
+                return;
+            }
+
+            if (IsSameTypeConversion(expression, partition.Type))
             {
                 return;
             }
 
-            _partitionCandidates.Add(new PartitionCandidate(expression, wrapped.Name, tableQualifiedName, WrapperDetail(expression)));
+            _partitionCandidates.Add(new PartitionCandidate(expression, wrapped.Name, partition.Table, WrapperDetail(expression)));
         }
+
+        private (string Table, SqlType? Type)? ResolvePartitionColumn(ColumnReferenceExpression reference, string columnName, ScopeChain scopeChain, ModuleWalker walker)
+        {
+            var (tableQualifiedName, _, columnType) = ResolveIndexInfo(reference, scopeChain, walker);
+            return tableQualifiedName is not null
+                && catalog.Find(tableQualifiedName, walker.CurrentProcScope) is { } table
+                && _hintMap.SeekReachable(table, columnName, catalog.IdentifierComparer)
+                && IsPartitionedOn(table, columnName)
+                ? (tableQualifiedName, columnType)
+                : null;
+        }
+
+        private void RecordPartitionConversion(TSqlFragment leaf, ScopeChain scopeChain, ModuleWalker walker)
+        {
+            if (!IsPartitionLeafInScope(leaf)
+                || leaf is not BooleanComparisonExpression comparison
+                || ClassifyComparison(comparison, scopeChain, walker) is not { Kind: PartitionLeafKind.Converted, Cause: { } operand, Column: { } column, Table: { } table, Detail: { } detail })
+            {
+                return;
+            }
+
+            _partitionCandidates.Add(new PartitionCandidate(operand, column, table, detail));
+        }
+
+        private bool IsPartitionLeafInScope(TSqlFragment leaf) =>
+            leaf is BooleanExpression expression && (_partitionTopLevel.Contains(expression) || _partitionOrLeaves.Contains(leaf));
+
+        private void PreparePartitionOrGroups(BooleanExpression condition, ScopeChain scopeChain, ModuleWalker walker)
+        {
+            foreach (var conjunct in PredicateTreeWalker.FlattenAnd(condition).Where(_partitionTopLevel.Contains))
+            {
+                if (conjunct is BooleanBinaryExpression { BinaryExpressionType: BooleanBinaryExpressionType.Or } disjunction)
+                {
+                    AcceptPartitionOrGroup(disjunction, scopeChain, walker);
+                }
+            }
+        }
+
+        private void AcceptPartitionOrGroup(BooleanBinaryExpression disjunction, ScopeChain scopeChain, ModuleWalker walker)
+        {
+            var leaves = FlattenOr(disjunction).ToList();
+            var classes = leaves.Select(leaf => ClassifyPartitionLeaf(leaf, scopeChain, walker)).ToList();
+            var causes = classes.Where(c => c.Kind is PartitionLeafKind.Wrapped or PartitionLeafKind.Converted).ToList();
+            if (leaves.Count < 2
+                || causes.Count == 0
+                || classes.Any(c => c.Kind == PartitionLeafKind.Other)
+                || classes.Select(c => (c.Table, c.Column)).Distinct().Count() != 1
+                || causes.Select(c => c.Kind).Distinct().Count() != 1
+                || causes.Select(c => SourceText(c.Cause!)).Distinct(StringComparer.Ordinal).Count() != 1)
+            {
+                return;
+            }
+
+            _partitionOrLeaves.UnionWith(leaves);
+            var column = classes[0].Column!;
+            _partitionOrBareReferences[column] = _partitionOrBareReferences.GetValueOrDefault(column) + classes.Count(c => c.Kind == PartitionLeafKind.Bare);
+        }
+
+        private static IEnumerable<BooleanExpression> FlattenOr(BooleanExpression expression) => expression switch
+        {
+            BooleanBinaryExpression { BinaryExpressionType: BooleanBinaryExpressionType.Or } or =>
+                FlattenOr(or.FirstExpression).Concat(FlattenOr(or.SecondExpression)),
+            BooleanParenthesisExpression parenthesis => FlattenOr(parenthesis.Expression),
+            _ => [expression],
+        };
+
+        private PartitionLeafClass ClassifyPartitionLeaf(BooleanExpression leaf, ScopeChain scopeChain, ModuleWalker walker) => leaf switch
+        {
+            BooleanComparisonExpression comparison => ClassifyComparison(comparison, scopeChain, walker),
+            BooleanTernaryExpression { TernaryExpressionType: BooleanTernaryExpressionType.Between } between
+                when IsColumnFree(between.SecondExpression) && IsColumnFree(between.ThirdExpression)
+                => ClassifySide(between.FirstExpression, [between.SecondExpression, between.ThirdExpression], scopeChain, walker),
+            InPredicate { NotDefined: false, Subquery: null } inList when inList.Values.All(IsColumnFree)
+                => ClassifySide(inList.Expression, [.. inList.Values], scopeChain, walker),
+            _ => NotPartitioned,
+        };
+
+        private PartitionLeafClass ClassifyComparison(BooleanComparisonExpression comparison, ScopeChain scopeChain, ModuleWalker walker)
+        {
+            if (comparison.ComparisonType is not (BooleanComparisonType.Equals or BooleanComparisonType.LessThan or BooleanComparisonType.GreaterThan
+                or BooleanComparisonType.LessThanOrEqualTo or BooleanComparisonType.GreaterThanOrEqualTo))
+            {
+                return NotPartitioned;
+            }
+
+            if (IsColumnFree(comparison.SecondExpression) && ClassifySide(comparison.FirstExpression, [comparison.SecondExpression], scopeChain, walker) is { Kind: not PartitionLeafKind.Other } first)
+            {
+                return first;
+            }
+
+            return IsColumnFree(comparison.FirstExpression)
+                ? ClassifySide(comparison.SecondExpression, [comparison.FirstExpression], scopeChain, walker)
+                : NotPartitioned;
+        }
+
+        private PartitionLeafClass ClassifySide(ScalarExpression side, IReadOnlyList<ScalarExpression> others, ScopeChain scopeChain, ModuleWalker walker)
+        {
+            var expression = UnwrapParentheses(side);
+            if (expression is ColumnReferenceExpression reference)
+            {
+                return ClassifyBareSide(reference, others, scopeChain, walker);
+            }
+
+            if (WrappedColumn(expression) is not { } wrapped
+                || ReducerFor(scopeChain, walker).Reduce(expression) is not null
+                || ResolvePartitionColumn(wrapped.Ref, wrapped.Name, scopeChain, walker) is not { } partition
+                || IsSameTypeConversion(expression, partition.Type))
+            {
+                return NotPartitioned;
+            }
+
+            return new PartitionLeafClass(PartitionLeafKind.Wrapped, partition.Table, wrapped.Name, expression, WrapperDetail(expression));
+        }
+
+        private PartitionLeafClass ClassifyBareSide(ColumnReferenceExpression reference, IReadOnlyList<ScalarExpression> others, ScopeChain scopeChain, ModuleWalker walker)
+        {
+            if (ColumnName(reference) is not { } name || ResolvePartitionColumn(reference, name, scopeChain, walker) is not { } partition || partition.Type is not { } columnType)
+            {
+                return NotPartitioned;
+            }
+
+            var converted = new List<(ScalarExpression Operand, SqlType Type)>();
+            foreach (var other in others.Select(UnwrapParentheses))
+            {
+                if (OperandType(other, scopeChain, walker) is not { } operandType || OperandConversion.Compare(columnType.Category, operandType.Category) is not { } order)
+                {
+                    return NotPartitioned;
+                }
+
+                if (order >= 0)
+                {
+                    continue;
+                }
+
+                if (other is Literal || _partitionStatementRecompiles || others.Count != 1)
+                {
+                    return NotPartitioned;
+                }
+
+                converted.Add((other, operandType));
+            }
+
+            return converted.Count == 0
+                ? new PartitionLeafClass(PartitionLeafKind.Bare, partition.Table, name, null, null)
+                : new PartitionLeafClass(
+                    PartitionLeafKind.Converted, partition.Table, name, converted[0].Operand,
+                    PartitionEliminationDetail.ImplicitConversionPrefix + converted[0].Type.Category.ToString().ToLowerInvariant());
+        }
+
+        private SqlType? OperandType(ScalarExpression operand, ScopeChain scopeChain, ModuleWalker walker) =>
+            ScalarExpressionResolver.ResolveScalarType(
+                operand, scopeChain, sourcePath, new ScalarExpressionResolver.ScalarTypeContext(walker.Ledger, catalog.TypeAliases, catalog, VariableTypes));
 
         private bool IsPartitionedOn(CatalogTable table, string columnName) =>
             table.PartitionSchemeName is { } scheme
@@ -107,7 +289,7 @@ public static partial class NonSargablePredicateScanner
 
         private bool IsEligiblePartitionOperand(ScalarExpression expression)
         {
-            if (_partitionLeaf is not BooleanExpression leaf || !_partitionTopLevel.Contains(leaf))
+            if (_partitionLeaf is not BooleanExpression leaf || !IsPartitionLeafInScope(leaf))
             {
                 return false;
             }

@@ -331,6 +331,9 @@ public sealed class DatabaseCatalog
     public void AddViewDefinitionText(string qualifiedName, string definitionText) =>
         _viewDefinitionTextByQualifiedName[qualifiedName] = definitionText;
 
+    public bool TryGetViewDefinitionText(string qualifiedName, out string definitionText) =>
+        _viewDefinitionTextByQualifiedName.TryGetValue(qualifiedName, out definitionText!);
+
     public void AddPartitionFunctionSignature(string schemeName, PartitionFunctionSignature signature) =>
         _partitionFunctionSignatureBySchemeName[schemeName] = signature;
 

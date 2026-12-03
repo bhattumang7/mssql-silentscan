@@ -40,8 +40,10 @@ public static partial class NonSargablePredicateScanner
 
     internal static bool CoversComparisonSide(ScalarExpression expression) => Rule.CoversSide(expression);
 
-    private sealed partial class Rule(string sourcePath, DatabaseCatalog catalog) : IModuleRule
+    private sealed partial class Rule(string sourcePath, DatabaseCatalog catalogSource) : VariableTrackingModuleRule(catalogSource), IModuleRule
     {
+        private readonly DatabaseCatalog catalog = catalogSource;
+
         public List<SargabilityFinding> Findings { get; } = [];
 
         public List<TemporalBoundaryPrecisionFinding> TemporalBoundaryFindings { get; } = [];
@@ -71,6 +73,7 @@ public static partial class NonSargablePredicateScanner
             var collector = new OptionHintCollector();
             root.Accept(collector);
             _optionHintsByScope = collector.ByScope;
+            _recompileScopes = collector.RecompileScopes;
         }
 
         private void EnterScanScope(TSqlFragment node) =>
@@ -101,7 +104,7 @@ public static partial class NonSargablePredicateScanner
 
             List<BooleanExpression> every = [];
             ModuleWalker.InspectAllPredicateLocations(node, scopeChain, (condition, _) => every.Add(condition));
-            BeginPartitionStatement(every, shared);
+            BeginPartitionStatement(node, every, shared);
             ModuleWalker.InspectAllPredicateLocations(node, scopeChain, (condition, chain) =>
             {
                 _companions = shared.Contains(condition) ? shared : [];
@@ -116,7 +119,7 @@ public static partial class NonSargablePredicateScanner
             EnterScanScope(node);
             List<BooleanExpression> every = [];
             ModuleWalker.InspectAllPredicateLocations(node, scopeChain, (condition, _) => every.Add(condition));
-            BeginPartitionStatement(every, node.UpdateSpecification.WhereClause?.SearchCondition is { } where ? [where] : []);
+            BeginPartitionStatement(node, every, node.UpdateSpecification.WhereClause?.SearchCondition is { } where ? [where] : []);
             ModuleWalker.InspectAllPredicateLocations(node, scopeChain, (condition, chain) => InspectCondition(condition, chain, walker));
             CompletePartitionStatement();
         }
@@ -126,7 +129,7 @@ public static partial class NonSargablePredicateScanner
             EnterScanScope(node);
             List<BooleanExpression> every = [];
             ModuleWalker.InspectAllPredicateLocations(node, scopeChain, (condition, _) => every.Add(condition));
-            BeginPartitionStatement(every, node.DeleteSpecification.WhereClause?.SearchCondition is { } where ? [where] : []);
+            BeginPartitionStatement(node, every, node.DeleteSpecification.WhereClause?.SearchCondition is { } where ? [where] : []);
             ModuleWalker.InspectAllPredicateLocations(node, scopeChain, (condition, chain) => InspectCondition(condition, chain, walker));
             CompletePartitionStatement();
         }
@@ -293,6 +296,7 @@ public static partial class NonSargablePredicateScanner
 
         private void InspectCondition(BooleanExpression condition, ScopeChain scopeChain, ModuleWalker walker)
         {
+            PreparePartitionOrGroups(condition, scopeChain, walker);
             var dead = PredicateSurvivalAnalyzer.FindDeadComparisons(condition, columnRef => walker.ResolveColumnFacts(columnRef, scopeChain));
             var siblings = _companions.Contains(condition) ? _companions : [condition];
             _conjuncts = [.. siblings.SelectMany(PredicateTreeWalker.FlattenAnd)];
@@ -341,6 +345,7 @@ public static partial class NonSargablePredicateScanner
                     break;
             }
 
+            RecordPartitionConversion(leaf, scopeChain, walker);
             _partitionLeaf = null;
         }
 
@@ -1107,6 +1112,8 @@ public static partial class NonSargablePredicateScanner
         {
             public Dictionary<TSqlFragment, IReadOnlyList<TableHintsOptimizerHint>> ByScope { get; } = [];
 
+            public HashSet<TSqlFragment> RecompileScopes { get; } = new(ReferenceEqualityComparer.Instance);
+
             public override void ExplicitVisit(SelectStatement node)
             {
                 Collect(node, node.OptimizerHints);
@@ -1133,12 +1140,27 @@ public static partial class NonSargablePredicateScanner
 
             private void Collect(TSqlFragment statement, IList<OptimizerHint> hints)
             {
+                if (hints.Any(h => h.HintKind == OptimizerHintKind.Recompile))
+                {
+                    RecompileScopes.Add(statement);
+                    statement.Accept(new RecompileSpecificationCollector(RecompileScopes));
+                }
+
                 var optionHints = TableHintMap.OptionHintsOf(hints);
                 if (optionHints.Count > 0)
                 {
                     ByScope[statement] = optionHints;
                     statement.Accept(new SpecificationCollector(ByScope, optionHints));
                 }
+            }
+        }
+
+        private sealed class RecompileSpecificationCollector(HashSet<TSqlFragment> scopes) : TSqlFragmentVisitor
+        {
+            public override void ExplicitVisit(QuerySpecification node)
+            {
+                scopes.Add(node);
+                base.ExplicitVisit(node);
             }
         }
 
