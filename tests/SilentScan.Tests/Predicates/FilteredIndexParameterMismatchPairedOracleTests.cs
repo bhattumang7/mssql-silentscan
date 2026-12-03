@@ -70,6 +70,10 @@ public sealed class FilteredIndexParameterMismatchPairedOracleTests : RuleOracle
             WideSetup("CREATE INDEX IX_W ON dbo.Orders (CustomerId) INCLUDE (Status) WHERE Status <> 0;", "INT", Select("WHERE Status = @s")),
             Statement),
         new(
+            "parameter-against-a-filtered-columnstore-index",
+            WideSetup("CREATE NONCLUSTERED COLUMNSTORE INDEX IX_W ON dbo.Orders (CustomerId, Status) WHERE Status = 1;", "INT", Select("WHERE Status = @s")),
+            Statement),
+        new(
             "parameter-against-a-filtered-index-conjunction",
             WideSetup("CREATE INDEX IX_W ON dbo.Orders (CustomerId) INCLUDE (Status, Opt) WHERE Status = 1 AND Opt IS NOT NULL;", "INT", Select("WHERE Status = @s AND Opt = 500")),
             Statement),
