@@ -10,6 +10,8 @@ public sealed class BacklogShapeCoverageTests
     private const string Tables = """
         CREATE TABLE dbo.T (Id INT NOT NULL PRIMARY KEY, A INT NULL, V VARCHAR(10) NULL, D DATETIME NULL, N DECIMAL(10,2) NULL, M MONEY NULL, F FLOAT NULL, B VARBINARY(8000) NULL, W NVARCHAR(100) NULL, S VARCHAR(5000) NULL);
         CREATE TABLE dbo.U (K INT NOT NULL, X INT NULL);
+        CREATE INDEX IX_T_V ON dbo.T (V);
+        CREATE INDEX IX_T_D ON dbo.T (D);
         CREATE UNIQUE INDEX IX_U ON dbo.U (K) WITH (IGNORE_DUP_KEY = ON);
         GO
         """;
