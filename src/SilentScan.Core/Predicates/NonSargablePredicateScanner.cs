@@ -205,8 +205,7 @@ public static partial class NonSargablePredicateScanner
         }
 
         private bool HasFullUniqueKeyEquality(CatalogTable table) =>
-            table.Indexes.Any(i => i.IsUnique && !i.IsFiltered && !i.IsColumnstore && !i.IsDisabled && !i.IsJsonIndex && i.KeyColumns.Count > 0
-                && i.KeyColumns.All(k => _equalityBound.Contains((table.QualifiedName, k))));
+            table.Indexes.Any(i => i.IsUnique && SeekPrefixWalker.SeeksEveryKey(i, k => _equalityBound.Contains((table.QualifiedName, k))));
 
         private FindingConfidence ConfidenceFor(ColumnReferenceExpression columnRef, ScopeChain scopeChain, ModuleWalker walker)
         {

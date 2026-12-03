@@ -6,8 +6,6 @@ using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Predicates;
 
-internal readonly record struct KeyColumnPredicate(KeyPredicateClass Class, int PointCount);
-
 internal sealed class KeyPredicateCollector(
     ConstrainedStatement statement,
     string sourcePath,
@@ -141,6 +139,8 @@ internal sealed class KeyPredicateCollector(
         BooleanComparisonExpression comparison => ClassifyComparison(comparison),
         InPredicate { NotDefined: false, Subquery: null } list => ClassifyList(list),
         BooleanTernaryExpression { TernaryExpressionType: BooleanTernaryExpressionType.Between } between => ClassifyBetween(between),
+        BooleanIsNullExpression { Expression: ColumnReferenceExpression } isNull => ClassifyIsNull(isNull),
+        LikePredicate { NotDefined: false, EscapeExpression: null, FirstExpression: ColumnReferenceExpression } like => ClassifyLike(like),
         BooleanBinaryExpression { BinaryExpressionType: BooleanBinaryExpressionType.Or } disjunction => ClassifyDisjunction(disjunction),
         _ => null,
     };
@@ -181,6 +181,35 @@ internal sealed class KeyPredicateCollector(
         Bind(between.FirstExpression, [between.SecondExpression, between.ThirdExpression]) is { } bound
             ? new Classified(bound.Column, Part.Both, 2, bound.Operands)
             : null;
+
+    private Classified? ClassifyIsNull(BooleanIsNullExpression isNull)
+    {
+        if (BaseColumnResolver.ResolveBaseColumn(isNull.Expression, sourcePath, statement.ScopeChain, catalog) is not { IsNullableSide: false } column
+            || catalog.Find(column.TableQualifiedName)?.FindColumn(column.ColumnName, catalog.IdentifierComparer) is not { IsNullable: true, IsComputed: false }
+            || CheckConstraintNullability.IsEffectivelyNotNull(catalog, column.TableQualifiedName, column.ColumnName))
+        {
+            return null;
+        }
+
+        return new Classified(column, isNull.IsNot ? Part.Both : Part.Equality, 1, []);
+    }
+
+    private Classified? ClassifyLike(LikePredicate like)
+    {
+        var hasRange = like.SecondExpression switch
+        {
+            StringLiteral literal => LikeHasRange(literal.Value),
+            VariableReference => !recompiles,
+            _ => false,
+        };
+
+        return hasRange
+            && Bind(like.FirstExpression, [like.SecondExpression]) is { Column.Type.Category: SqlTypeCategory.Char or SqlTypeCategory.VarChar or SqlTypeCategory.NChar or SqlTypeCategory.NVarChar } bound
+                ? new Classified(bound.Column, Part.Both, 1, bound.Operands)
+                : null;
+    }
+
+    private static bool LikeHasRange(string pattern) => pattern.Length > 0 && char.IsAsciiLetterOrDigit(pattern[0]);
 
     private Classified? ClassifyDisjunction(BooleanBinaryExpression disjunction)
     {

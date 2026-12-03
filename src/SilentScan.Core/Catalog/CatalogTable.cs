@@ -48,15 +48,7 @@ public sealed record CatalogTable(
     public CatalogIndex? FindIndexedColumn(string columnName, StringComparer? identifierComparer = null)
     {
         var comparer = identifierComparer ?? StringComparer.OrdinalIgnoreCase;
-        return Indexes.FirstOrDefault(i => !i.IsFiltered && !i.IsColumnstore && !i.IsDisabled && !i.IsJsonIndex && i.KeyColumns.Count > 0
-            && comparer.Equals(i.KeyColumns[0], columnName));
-    }
-
-    public bool IsKeyColumnOfAnyIndex(string columnName, StringComparer? identifierComparer = null)
-    {
-        var comparer = identifierComparer ?? StringComparer.OrdinalIgnoreCase;
-        return Indexes.Any(i => !i.IsFiltered && !i.IsColumnstore && !i.IsDisabled && !i.IsJsonIndex
-            && i.KeyColumns.Any(c => comparer.Equals(c, columnName)));
+        return SeekPrefixWalker.IndexSeekingOn(Indexes, columnName, comparer);
     }
 
     public bool IsColumnStoredInAnIndex(string columnName, StringComparer? identifierComparer = null)

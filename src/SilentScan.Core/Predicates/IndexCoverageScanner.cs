@@ -231,12 +231,8 @@ public static class IndexCoverageScanner
                 return;
             }
 
-            var usableNonclusteredIndexes = table.Indexes
-                .Where(i => !i.IsFiltered && !i.IsColumnstore && !i.IsDisabled && !i.IsClustered && !i.IsJsonIndex && i.KeyColumns.Count > 0)
-                .ToList();
-
-            var candidateIndexes = usableNonclusteredIndexes
-                .Where(i => constrainedColumnsOnTable.Contains(i.KeyColumns[0]))
+            var candidateIndexes = table.Indexes
+                .Where(i => !i.IsClustered && SeekPrefixWalker.Seeks(i, constrainedColumnsOnTable.Contains))
                 .ToList();
 
             if (candidateIndexes.Count != 1)
@@ -251,7 +247,7 @@ public static class IndexCoverageScanner
                 return;
             }
 
-            if (index.IsUnique && index.KeyColumns.All(constrainedColumnsOnTable.Contains))
+            if (index.IsUnique && SeekPrefixWalker.SeeksEveryKey(index, constrainedColumnsOnTable.Contains))
             {
                 return;
             }

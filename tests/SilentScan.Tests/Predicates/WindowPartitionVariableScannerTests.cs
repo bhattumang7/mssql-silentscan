@@ -128,6 +128,22 @@ public sealed class WindowPartitionVariableScannerTests
         Assert.Empty(Scan(Derived("n.AccountId = @a", tail: " " + option)));
     }
 
+    [Theory]
+    [InlineData("WITH (NOLOCK)")]
+    [InlineData("WITH (READUNCOMMITTED)")]
+    public void TableHintThatDoesNotChooseTheAccessPath_StillFires(string hint)
+    {
+        Assert.Single(Scan($"DECLARE @a INT = 7; SELECT n.EventId FROM (SELECT EventId, AccountId, Other, {Window} FROM dbo.Events {hint}) AS n WHERE n.AccountId = @a AND n.Position = 1;"));    }
+
+    [Theory]
+    [InlineData("WITH (FORCESCAN)")]
+    [InlineData("WITH (FORCESEEK)")]
+    [InlineData("WITH (INDEX(IX_Account))")]
+    public void TableHintThatChoosesTheAccessPath_StaysSilent(string hint)
+    {
+        Assert.Empty(Scan($"DECLARE @a INT = 7; SELECT n.EventId FROM (SELECT EventId, AccountId, Other, {Window} FROM dbo.Events {hint}) AS n WHERE n.AccountId = @a AND n.Position = 1;"));
+    }
+
     [Fact]
     public void OtherTraceFlagOrHint_StillFires()
     {

@@ -1987,8 +1987,8 @@ another column, hinted tables, and implicit conversions of the column by a `BIGI
   either side) - column/expression order, output aliasing, and the WHERE
   predicate itself all independently break the match even when the
   partitioning column lines up fine. Resolved by parsing both views'
-  definition text and comparing their query specifications structurally
-  (`IndexedViewCorrespondenceMatcher`), restricted to the single-table,
+  definition text and comparing their query specifications structurally,
+  restricted to the single-table,
   no-join, no-GROUP-BY/HAVING/TOP/DISTINCT/ORDER-BY case for precision; any
   unsupported shape resolves Unknown rather than risking a false 11404.
 

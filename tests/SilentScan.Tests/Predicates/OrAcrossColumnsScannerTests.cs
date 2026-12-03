@@ -258,6 +258,11 @@ public sealed class OrAcrossColumnsScannerTests
     }
 
     [Fact]
+    public void InlineHintOnTheOuterTable_DoesNotSilenceTheInnerTable()
+    {
+        Assert.Single(Scan("SELECT 1 FROM dbo.Accounts AS a WITH (FORCESCAN) JOIN dbo.Orders AS o ON " + Arms + ";"));    }
+
+    [Fact]
     public void CrossApply_PlainSubqueryOverOneTable_Fires()
     {
         var finding = Assert.Single(Scan(

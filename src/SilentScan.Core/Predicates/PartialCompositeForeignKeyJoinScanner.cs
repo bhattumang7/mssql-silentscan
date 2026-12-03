@@ -350,7 +350,7 @@ public static class PartialCompositeForeignKeyJoinScanner
                 return false;
             }
 
-            var uniqueIndexes = referencedTable.Indexes.Where(i => i.IsUnique && !i.IsFiltered && !i.IsDisabled && i.KeyColumns.Count > 0).ToList();
+            var uniqueIndexes = referencedTable.Indexes.Where(i => i.IsUnique && SeekPrefixWalker.IsSeekStructure(i)).ToList();
             var fixedValues = FixedValueColumns(statementWideEqualities, equalities);
             var usedReferencedColumns = new HashSet<string>(coveredLocally.Select(p => p.ReferencedColumnName), catalog.IdentifierComparer);
             foreach (var keyColumn in uniqueIndexes.SelectMany(i => i.KeyColumns).Distinct(catalog.IdentifierComparer))
@@ -363,7 +363,7 @@ public static class PartialCompositeForeignKeyJoinScanner
                 }
             }
 
-            return uniqueIndexes.Exists(i => i.KeyColumns.All(usedReferencedColumns.Contains));
+            return uniqueIndexes.Exists(i => SeekPrefixWalker.SeeksEveryKey(i, usedReferencedColumns.Contains));
         }
 
         private static List<(ColumnNode Column, ScalarExpression Value)> FixedValueColumns(

@@ -25,13 +25,13 @@ internal static class LaterKeyPredicatesResidualAnalysis
             return [];
         }
 
-        var usable = table.Indexes.Where(IsUsable).ToList();
+        var usable = table.Indexes.Where(SeekPrefixWalker.IsSeekStructure).ToList();
         if (usable.Any(i => i.KeyColumnIsDescending.Count != i.KeyColumns.Count))
         {
             return [];
         }
 
-        var walks = usable.ToDictionary(i => i, i => SeekPrefixWalker.Walk(Shapes(i, facts)));
+        var walks = usable.ToDictionary(i => i, i => SeekPrefixWalker.Walk(i, facts.PredicateOf));
         if (usable.Any(i => i.IsUnique && AllEquality(i, facts)))
         {
             return [];
@@ -51,17 +51,6 @@ internal static class LaterKeyPredicatesResidualAnalysis
     }
 
     private sealed record Candidate(LaterKeyCut Cut, int CounterfactualCount);
-
-    private static bool IsUsable(CatalogIndex index) =>
-        !index.IsFiltered && !index.IsColumnstore && !index.IsDisabled && !index.IsJsonIndex && !index.IsXmlIndex && !index.IsSpatialIndex
-        && index.KeyColumns.Count > 0;
-
-    private static List<KeyColumnShape> Shapes(CatalogIndex index, TableStatementFacts facts) =>
-        [.. index.KeyColumns.Select((column, ordinal) =>
-        {
-            var predicate = facts.PredicateOf(column);
-            return new KeyColumnShape(predicate.Class, predicate.PointCount, index.KeyColumnIsDescending[ordinal]);
-        })];
 
     private static bool AllEquality(CatalogIndex index, TableStatementFacts facts) =>
         index.KeyColumns.All(column => facts.PredicateOf(column).Class == KeyPredicateClass.Equality);
@@ -86,7 +75,7 @@ internal static class LaterKeyPredicatesResidualAnalysis
 
     private static Candidate? CandidateFor(CatalogIndex index, TableStatementFacts facts)
     {
-        var shapes = Shapes(index, facts);
+        var shapes = SeekPrefixWalker.Shapes(index, facts.PredicateOf);
         var actual = SeekPrefixWalker.Walk(shapes);
         if (actual.Stop == SeekPrefixStop.OppositeDirection)
         {

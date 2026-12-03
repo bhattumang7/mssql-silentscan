@@ -51,7 +51,7 @@ public static class ModuleReachableObjectWalker
                 return true;
             }
 
-            foreach (var index in table.Indexes.Where(i => !i.IsDisabled && !i.IsColumnstore && !i.IsFiltered && i.KeyColumns.Count > 0))
+            foreach (var index in table.Indexes.Where(SeekPrefixWalker.IsSeekStructure))
             {
                 var leading = index.KeyColumns[0];
                 if (table.FindColumn(leading, catalog.IdentifierComparer) is not { IsComputed: true })

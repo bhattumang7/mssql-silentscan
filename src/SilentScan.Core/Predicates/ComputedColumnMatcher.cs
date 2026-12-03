@@ -58,9 +58,7 @@ internal static class ComputedColumnMatcher
     }
 
     private static bool LeadsAnEnabledIndex(CatalogTable table, string columnName, StringComparer identifierComparer) =>
-        table.Indexes.Any(index =>
-            !index.IsDisabled && !index.IsColumnstore && !index.IsJsonIndex
-            && index.KeyColumns.Count > 0 && identifierComparer.Equals(index.KeyColumns[0], columnName));
+        table.Indexes.Any(index => SeekPrefixWalker.Seeks(index, columnName, identifierComparer, admitFiltered: true));
 
     public static bool DefinitionMatches(
         DatabaseCatalog catalog, string tableQualifiedName, string computedColumnName, IEnumerable<ScalarExpression> expressions) =>

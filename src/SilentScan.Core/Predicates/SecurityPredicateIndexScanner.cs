@@ -60,9 +60,8 @@ public static class SecurityPredicateIndexScanner
             return;
         }
 
-        var ledByBoundColumn = table.Indexes.Where(i =>
-            !i.IsDisabled && !i.IsFiltered && !i.IsColumnstore && !i.IsJsonIndex && i.KeyColumns.Count > 0
-            && boundColumns.Contains(i.KeyColumns[0], catalog.IdentifierComparer))
+        var ledByBoundColumn = table.Indexes
+            .Where(i => SeekPrefixWalker.Seeks(i, column => boundColumns.Contains(column, catalog.IdentifierComparer)))
             .ToList();
 
         if (ledByBoundColumn.Exists(index => !MustConvertColumn(table, index.KeyColumns[0], seekable, catalog.IdentifierComparer)))

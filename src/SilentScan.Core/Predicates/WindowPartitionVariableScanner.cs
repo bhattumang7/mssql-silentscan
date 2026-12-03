@@ -31,7 +31,7 @@ public static class WindowPartitionVariableScanner
                 .ThenBy(f => f.Column),
         ];
 
-    private sealed record StatementContext(IList<OptimizerHint> Hints, IReadOnlyDictionary<string, QuerySpecification> Ctes);
+    private sealed record StatementContext(IList<OptimizerHint> Hints, IReadOnlyDictionary<string, QuerySpecification> Ctes, TableHintMap TableHints);
 
     private sealed record Pushdown(string OuterColumn, VariableReference Variable, string? Qualifier);
 
@@ -42,7 +42,7 @@ public static class WindowPartitionVariableScanner
         public List<WindowPartitionVariableFinding> Findings { get; } = [];
 
         public void OnEnterSelectStatementScope(SelectStatement node, ModuleWalker walker) =>
-            _statements.Push(new StatementContext(node.OptimizerHints, CtesOf(node)));
+            _statements.Push(new StatementContext(node.OptimizerHints, CtesOf(node), TableHintMap.Build(node, [])));
 
         public void OnLeaveSelectStatementScope(SelectStatement node, ModuleWalker walker) => _statements.Pop();
 
@@ -136,6 +136,7 @@ public static class WindowPartitionVariableScanner
             {
                 if (BaseColumnOf(inner, pushdown.OuterColumn) is { } baseColumn
                     && windows.All(w => PartitionsBy(w, baseColumn))
+                    && _statements.Peek().TableHints.Reach(table, Catalog.IdentifierComparer) is { Restricted: false, ForcesSeek: false }
                     && IndexLedBy(table, baseColumn) is { } index
                     && TypesAgree(table, baseColumn, pushdown.Variable))
                 {
@@ -146,7 +147,7 @@ public static class WindowPartitionVariableScanner
         }
 
         private static bool IsPlainSingleTableSelect(QuerySpecification inner) =>
-            SoleSource(inner.FromClause) is NamedTableReference { TableHints.Count: 0 }
+            SoleSource(inner.FromClause) is NamedTableReference
             && inner is { TopRowFilter: null, GroupByClause: null, HavingClause: null, WindowClause: null }
             && inner.UniqueRowFilter == UniqueRowFilter.NotSpecified;
 

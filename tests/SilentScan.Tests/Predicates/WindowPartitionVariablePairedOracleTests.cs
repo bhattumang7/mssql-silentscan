@@ -41,6 +41,7 @@ public sealed class WindowPartitionVariablePairedOracleTests : RuleOracle
     [
         new(Fires, Procedure($"SELECT n.EventId FROM ({Inner}) AS n WHERE n.AccountId = @a AND n.Position = 1;"), Statement),
         new("variable-on-window-partition-column-in-cte", Procedure($"WITH n AS ({Inner}) SELECT n.EventId FROM n WHERE n.AccountId = @a AND n.Position = 1;"), Statement, Fires),
+        new("variable-on-window-partition-column-over-a-nolock-table", Procedure($"SELECT n.EventId FROM ({Inner.Replace("dbo.Events", "dbo.Events WITH (NOLOCK)", StringComparison.Ordinal)}) AS n WHERE n.AccountId = @a AND n.Position = 1;"), Statement, Fires),
         new("variable-on-window-partition-column-beside-a-constant-row-join", Procedure($"SELECT n.EventId FROM ({Inner} CROSS JOIN (SELECT 1 AS J) AS m) AS n CROSS JOIN (SELECT 1 AS K) AS o WHERE n.AccountId = @a AND n.Position = 1;"), Statement, Fires),
     ];
 
@@ -48,6 +49,7 @@ public sealed class WindowPartitionVariablePairedOracleTests : RuleOracle
     [
         Silent("literal-instead-of-variable", $"SELECT n.EventId FROM ({Inner}) AS n WHERE n.AccountId = 7 AND n.Position = 1;"),
         Silent("compat-160-or-higher", $"SELECT n.EventId FROM ({Inner}) AS n WHERE n.AccountId = @a AND n.Position = 1 OPTION (USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_160'));"),
+        Silent("table-hint-chooses-the-access-path", $"SELECT n.EventId FROM ({Inner.Replace("dbo.Events", "dbo.Events WITH (FORCESCAN)", StringComparison.Ordinal)}) AS n WHERE n.AccountId = @a AND n.Position = 1;"),
         Silent("filter-column-not-partitioned", $"SELECT n.EventId FROM ({Inner}) AS n WHERE n.Other = @a AND n.Position = 1;"),
         Silent("statement-with-option-recompile", $"SELECT n.EventId FROM ({Inner}) AS n WHERE n.AccountId = @a AND n.Position = 1 OPTION (RECOMPILE);"),
         Silent("query-optimizer-hotfixes-enabled", $"SELECT n.EventId FROM ({Inner}) AS n WHERE n.AccountId = @a AND n.Position = 1 OPTION (USE HINT('ENABLE_QUERY_OPTIMIZER_HOTFIXES'));"),

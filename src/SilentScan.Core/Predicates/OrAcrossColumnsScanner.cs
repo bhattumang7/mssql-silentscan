@@ -57,17 +57,18 @@ public static class OrAcrossColumnsScanner
             }
 
             _analyzer ??= new OrAcrossColumnsAnalyzer(sourcePath, Catalog, VariableTypes);
+            var hints = TableHintMap.Build(node, []);
             RegisterSubqueries(node);
             if (_applySubqueries.Remove(node))
             {
-                InspectSubquery(node, OrAcrossColumnsForm.CrossApplySubquery, scopeChain, walker);
+                InspectSubquery(node, OrAcrossColumnsForm.CrossApplySubquery, hints, scopeChain, walker);
             }
             else if (_existsSubqueries.Remove(node))
             {
-                InspectSubquery(node, OrAcrossColumnsForm.CorrelatedExistsSubquery, scopeChain, walker);
+                InspectSubquery(node, OrAcrossColumnsForm.CorrelatedExistsSubquery, hints, scopeChain, walker);
             }
 
-            InspectJoins(node, scopeChain, walker);
+            InspectJoins(node, hints, scopeChain, walker);
         }
 
         private void MarkTableHinted(StatementWithCtesAndXmlNamespaces statement)
@@ -101,7 +102,7 @@ public static class OrAcrossColumnsScanner
             }
         }
 
-        private void InspectSubquery(QuerySpecification node, OrAcrossColumnsForm form, ScopeChain scopeChain, ModuleWalker walker)
+        private void InspectSubquery(QuerySpecification node, OrAcrossColumnsForm form, TableHintMap hints, ScopeChain scopeChain, ModuleWalker walker)
         {
             if (!IsPlainSelectOverOneTable(node, out var table))
             {
@@ -111,11 +112,11 @@ public static class OrAcrossColumnsScanner
             var conjuncts = PredicateTreeWalker.FlattenAnd(node.WhereClause?.SearchCondition).ToList();
             foreach (var or in conjuncts.OfType<BooleanBinaryExpression>().Where(IsOr))
             {
-                Report(new OrSite(form, or, [.. conjuncts.Where(c => !ReferenceEquals(c, or))], [table], scopeChain, walker));
+                Report(new OrSite(form, or, [.. conjuncts.Where(c => !ReferenceEquals(c, or))], [table], hints, scopeChain, walker));
             }
         }
 
-        private void InspectJoins(QuerySpecification node, ScopeChain scopeChain, ModuleWalker walker)
+        private void InspectJoins(QuerySpecification node, TableHintMap hints, ScopeChain scopeChain, ModuleWalker walker)
         {
             var joins = (node.FromClause?.TableReferences ?? []).SelectMany(PredicateTreeWalker.FlattenJoinNodes).ToList();
             var conjuncts = joins
@@ -127,7 +128,7 @@ public static class OrAcrossColumnsScanner
                 var candidates = JoinCandidates(join);
                 foreach (var or in PredicateTreeWalker.FlattenAnd(join.SearchCondition).OfType<BooleanBinaryExpression>().Where(IsOr))
                 {
-                    Report(new OrSite(OrAcrossColumnsForm.JoinOn, or, [.. conjuncts.Where(c => !ReferenceEquals(c, or))], candidates, scopeChain, walker));
+                    Report(new OrSite(OrAcrossColumnsForm.JoinOn, or, [.. conjuncts.Where(c => !ReferenceEquals(c, or))], candidates, hints, scopeChain, walker));
                 }
             }
         }

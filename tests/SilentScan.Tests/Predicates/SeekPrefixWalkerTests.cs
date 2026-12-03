@@ -1,3 +1,4 @@
+using SilentScan.Core.Catalog;
 using SilentScan.Core.Predicates;
 
 namespace SilentScan.Tests.Predicates;
@@ -120,6 +121,61 @@ public sealed class SeekPrefixWalkerTests
 
         Assert.Equal([0], walk.Accepted);
         Assert.Equal(SeekPrefixStop.UnclassifiedPredicate, walk.Stop);
+    }
+
+    private static CatalogIndex Index(params string[] keys) =>
+        new("IX", CatalogIndexKind.Index, IsUnique: false, keys, [], KeyColumnIsDescendingRaw: [.. keys.Select(_ => false)]);
+
+    [Fact]
+    public void BoundColumn_IsSoughtOnlyWhenItLeadsTheKey()
+    {
+        var index = Index("A", "B");
+
+        Assert.True(SeekPrefixWalker.Seeks(index, "A", StringComparer.OrdinalIgnoreCase));
+        Assert.False(SeekPrefixWalker.Seeks(index, "B", StringComparer.OrdinalIgnoreCase));
+        Assert.True(SeekPrefixWalker.Seeks(index, column => column is "B" or "A"));
+        Assert.False(SeekPrefixWalker.Seeks(index, column => column == "B"));
+    }
+
+    [Fact]
+    public void EveryKeyColumnBound_SeeksEveryKeyOnlyWithoutAGap()
+    {
+        var index = Index("A", "B", "C");
+
+        Assert.True(SeekPrefixWalker.SeeksEveryKey(index, _ => true));
+        Assert.False(SeekPrefixWalker.SeeksEveryKey(index, column => column != "B"));
+    }
+
+    [Fact]
+    public void IndexThatIsFilteredDisabledColumnstoreOrNotARowstoreKey_IsNotASeekStructure()
+    {
+        var index = Index("A");
+
+        Assert.True(SeekPrefixWalker.IsSeekStructure(index));
+        Assert.False(SeekPrefixWalker.IsSeekStructure(index with { IsFiltered = true }));
+        Assert.False(SeekPrefixWalker.IsSeekStructure(index with { IsDisabled = true }));
+        Assert.False(SeekPrefixWalker.IsSeekStructure(index with { IsColumnstore = true }));
+        Assert.False(SeekPrefixWalker.IsSeekStructure(index with { IsXmlIndex = true }));
+        Assert.False(SeekPrefixWalker.IsSeekStructure(index with { IsSpatialIndex = true }));
+        Assert.False(SeekPrefixWalker.IsSeekStructure(index with { IsJsonIndex = true }));
+        Assert.False(SeekPrefixWalker.IsSeekStructure(Index()));
+        Assert.False(SeekPrefixWalker.Seeks(index with { IsFiltered = true }, "A", StringComparer.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void IndexWalk_ReadsTheDescendingFlagsOfTheIndex()
+    {
+        var index = new CatalogIndex("IX", CatalogIndexKind.Index, IsUnique: false, ["A", "B"], [], KeyColumnIsDescendingRaw: [false, true]);
+        var predicates = new Dictionary<string, KeyColumnPredicate>
+        {
+            ["A"] = new(KeyPredicateClass.Points, 2),
+            ["B"] = new(KeyPredicateClass.Equality, 1),
+        };
+
+        var walk = SeekPrefixWalker.Walk(index, column => predicates.GetValueOrDefault(column));
+
+        Assert.Equal([0], walk.Accepted);
+        Assert.Equal(SeekPrefixStop.OppositeDirection, walk.Stop);
     }
 
     [Fact]
