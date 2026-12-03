@@ -739,8 +739,7 @@ public static class QueryAntiPatternScanner
             }
 
             return !table.Indexes.Any(index =>
-                index.IsUnique && !index.IsFiltered && !index.IsDisabled && index.KeyColumns.Count > 0
-                && index.KeyColumns.All(matchedColumns.Contains));
+                index.IsUnique && SeekPrefixWalker.SeeksEveryKey(index, matchedColumns.Contains));
         }
 
         private sealed class MatchColumnCollector(List<string> targetNames, StringComparer comparer, HashSet<string> matchedColumns) : TSqlFragmentVisitor
@@ -953,8 +952,7 @@ public static class QueryAntiPatternScanner
         private bool ComparedColumnsIdentifyOneRow(TableReference? target, HashSet<string> columns) =>
             target is NamedTableReference named
             && catalog.Find(catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(named.SchemaObject))) is { } table
-            && table.Indexes.Any(index => index.IsUnique && !index.IsFiltered && !index.IsDisabled
-                && index.KeyColumns.Count > 0 && index.KeyColumns.All(columns.Contains));
+            && table.Indexes.Any(index => index.IsUnique && SeekPrefixWalker.SeeksEveryKey(index, columns.Contains));
 
         private (HashSet<string> Columns, string Detail)? VariableKeyedEqualities(WhereClause? where, HashSet<string> loopVariables)
         {
@@ -1322,8 +1320,8 @@ public static class QueryAntiPatternScanner
             var joinColumns = JoinColumnsQualifiedBy(join, firstAlias);
             var pinnedColumns = PinnedColumnsQualifiedBy(node, firstAlias);
             if (joinColumns.Count == 0 || table.Indexes.Any(index =>
-                    index.IsUnique && !index.IsFiltered && !index.IsDisabled && index.KeyColumns.Count > 0
-                    && index.KeyColumns.All(key => joinColumns.Contains(key, catalog.IdentifierComparer)
+                    index.IsUnique
+                    && SeekPrefixWalker.SeeksEveryKey(index, key => joinColumns.Contains(key, catalog.IdentifierComparer)
                         || pinnedColumns.Contains(key, catalog.IdentifierComparer))))
             {
                 return;
@@ -1361,9 +1359,8 @@ public static class QueryAntiPatternScanner
 
             var pinnedColumns = PinnedColumnsQualifiedBy(node, joinedAlias);
             var isProvablyUnique = joinedTable.Indexes.Any(ix =>
-                ix.IsUnique && !ix.IsFiltered && !ix.IsDisabled
-                && ix.KeyColumns.Count > 0
-                && ix.KeyColumns.All(kc => joinColumns.Contains(kc, catalog.IdentifierComparer)
+                ix.IsUnique
+                && SeekPrefixWalker.SeeksEveryKey(ix, kc => joinColumns.Contains(kc, catalog.IdentifierComparer)
                     || pinnedColumns.Contains(kc, catalog.IdentifierComparer)
                     || Projects(node, joinedAlias, kc)));
             if (!isProvablyUnique)

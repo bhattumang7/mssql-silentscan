@@ -11,6 +11,7 @@ internal sealed record OrSite(
     BooleanBinaryExpression Or,
     IReadOnlyList<BooleanExpression> Siblings,
     IReadOnlyList<NamedTableReference> Candidates,
+    TableHintMap Hints,
     ScopeChain Chain,
     ModuleWalker Walker);
 
@@ -94,7 +95,6 @@ internal sealed class OrAcrossColumnsAnalyzer(string sourcePath, DatabaseCatalog
         if (candidate.TemporalClause is not null
             || candidate.TableSampleClause is not null
             || candidate.SchemaObject.ServerIdentifier is not null
-            || candidate.TableHints.Any(h => h.HintKind is TableHintKind.ForceSeek or TableHintKind.ForceScan or TableHintKind.Index)
             || (candidate.SchemaObject.SchemaIdentifier is null && site.Walker.CurrentCteRelations().ContainsKey(candidate.SchemaObject.BaseIdentifier.Value))
             || !site.Chain[0].ByAlias.TryGetValue(alias, out var entry)
             || entry.IsViewLayer
@@ -103,7 +103,10 @@ internal sealed class OrAcrossColumnsAnalyzer(string sourcePath, DatabaseCatalog
             return null;
         }
 
-        return catalog.Find(name, site.Walker.CurrentProcScope) is { Kind: CatalogTableKind.Table, IsMemoryOptimized: false } table ? table : null;
+        return catalog.Find(name, site.Walker.CurrentProcScope) is { Kind: CatalogTableKind.Table, IsMemoryOptimized: false } table
+            && site.Hints.Reach(table, catalog.IdentifierComparer) is { Restricted: false, ForcesSeek: false }
+                ? table
+                : null;
     }
 
     private ResolvedArm? ResolveArm(IReadOnlyList<ArmOption> options, string alias, CatalogTable table, OrSite site)

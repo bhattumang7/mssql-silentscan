@@ -57,9 +57,9 @@ public static class LaterKeyPredicatesResidualScanner
             statement.Node.Accept(new BaseColumnResolver.ColumnReferenceCollector(SourcePath, statement.ScopeChain, referenced, Catalog));
             var star = new StarFinder();
             statement.Node.Accept(star);
-            var hinted = HintedTableNames(statement.Node);
+            var hintMap = TableHintMap.Build(statement.Node, []);
 
-            foreach (var table in statement.BaseTables.Where(t => IsAnalysable(t, statement, hinted)))
+            foreach (var table in statement.BaseTables.Where(t => IsAnalysable(t, statement, hintMap)))
             {
                 var facts = new TableStatementFacts(
                     table,
@@ -81,16 +81,9 @@ public static class LaterKeyPredicatesResidualScanner
             _ => _selectHints.Count > 0 ? _selectHints.Peek() : [],
         };
 
-        private bool IsAnalysable(CatalogTable table, ConstrainedStatement statement, HashSet<string> hinted) =>
-            !hinted.Contains(table.Name, Catalog.IdentifierComparer)
+        private bool IsAnalysable(CatalogTable table, ConstrainedStatement statement, TableHintMap hintMap) =>
+            hintMap.Reach(table, Catalog.IdentifierComparer) is { Restricted: false, ForcesSeek: false }
             && statement.ScopeChain.Sum(scope => scope.Ordered.Count(entry => Catalog.IdentifierComparer.Equals(entry.Relation.QualifiedName, table.QualifiedName))) == 1;
-
-        private static HashSet<string> HintedTableNames(TSqlFragment node)
-        {
-            var finder = new HintedTableFinder();
-            node.Accept(finder);
-            return finder.Names;
-        }
 
         private LaterKeyPredicatesResidualFinding ToFinding(LaterKeyCut cut, CatalogTable table, TSqlFragment node) =>
             new(
@@ -102,19 +95,6 @@ public static class LaterKeyPredicatesResidualScanner
             public bool Found { get; private set; }
 
             public override void Visit(SelectStarExpression node) => Found = true;
-        }
-
-        private sealed class HintedTableFinder : TSqlFragmentVisitor
-        {
-            public HashSet<string> Names { get; } = new(StringComparer.OrdinalIgnoreCase);
-
-            public override void Visit(NamedTableReference node)
-            {
-                if (node.TableHints.Any(hint => hint is IndexTableHint || hint.HintKind is TableHintKind.ForceSeek or TableHintKind.ForceScan))
-                {
-                    Names.Add(node.SchemaObject.BaseIdentifier.Value);
-                }
-            }
         }
     }
 }

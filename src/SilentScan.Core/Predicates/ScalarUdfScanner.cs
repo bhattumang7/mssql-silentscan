@@ -55,7 +55,7 @@ public static class ScalarUdfScanner
 
         private readonly List<(int Start, int End)> _conditionallyEvaluatedRegions = [];
 
-        private bool _scanForcingHintSeen;
+        private readonly List<NamedTableReference> _namedReferences = [];
 
         private readonly List<(int Start, int End, bool ByHint)> _inliningDisabledStatements = [];
 
@@ -122,13 +122,7 @@ public static class ScalarUdfScanner
                 && level < 150;
         }
 
-        public void OnEnterNamedTableReference(NamedTableReference node, ModuleWalker walker)
-        {
-            if (node.TableHints.Any(hint => hint.HintKind is TableHintKind.ForceScan || hint is IndexTableHint))
-            {
-                _scanForcingHintSeen = true;
-            }
-        }
+        public void OnEnterNamedTableReference(NamedTableReference node, ModuleWalker walker) => _namedReferences.Add(node);
 
         public void OnEnterWhereClause(WhereClause node, ModuleWalker walker)
         {
@@ -139,11 +133,6 @@ public static class ScalarUdfScanner
 
         private void RecordIndexSeekBounds(BooleanExpression? condition, ModuleWalker walker)
         {
-            if (_scanForcingHintSeen)
-            {
-                return;
-            }
-
             var scopeChain = walker.CurrentScopeChain();
             foreach (var comparison in PredicateTreeWalker.FlattenAnd(condition).OfType<BooleanComparisonExpression>())
             {
@@ -179,10 +168,9 @@ public static class ScalarUdfScanner
             var table = catalog.Find(resolved.TableQualifiedName, walker.CurrentProcScope);
             var leadsUsableIndex = table is { Kind: CatalogTableKind.Table }
                 && table.Indexes.Any(ix =>
-                    !ix.IsFiltered && !ix.IsDisabled && !ix.IsColumnstore
-                    && (isEquality || !ix.IsClustered && !ix.IsUnique)
-                    && ix.KeyColumns.Count > 0
-                    && catalog.IdentifierComparer.Equals(ix.KeyColumns[0], resolved.Column.Name));
+                    (isEquality || !ix.IsClustered && !ix.IsUnique)
+                    && SeekPrefixWalker.Seeks(ix, resolved.Column.Name, catalog.IdentifierComparer))
+                && TableHintMap.Of(_namedReferences, []).SeekReachable(table, resolved.Column.Name, catalog.IdentifierComparer);
             if (!leadsUsableIndex)
             {
                 return null;

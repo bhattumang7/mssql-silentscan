@@ -167,7 +167,7 @@ public static class IndexHintScanner
                     continue;
                 }
 
-                if (!references.Seekable.Contains((table.QualifiedName, leadingColumn))
+                if (SeekPrefixWalker.WalkBound(matchedIndex, column => references.Seekable.Contains((table.QualifiedName, column))).Accepted.Count == 0
                     && (references.Any.Contains((table.QualifiedName, leadingColumn))
                         ? table.FindColumn(leadingColumn, catalog.IdentifierComparer) is not { IsComputed: true }
                         : !IsCoveringScanWithNoPredicate(matchedIndex, table, references.Any, statementColumns, hasWildcard)))

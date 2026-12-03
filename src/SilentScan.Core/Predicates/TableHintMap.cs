@@ -3,16 +3,20 @@ using SilentScan.Core.Catalog;
 
 namespace SilentScan.Core.Predicates;
 
+internal sealed record IndexReach(IReadOnlyList<CatalogIndex> Indexes, bool Restricted, bool ForcesSeek);
+
 internal sealed class TableHintMap
 {
     private readonly List<HintedReference> _references = [];
 
     private readonly bool _unresolvedOptionHintPreventsSeek;
 
-    private TableHintMap(TSqlFragment scope, IReadOnlyList<TableHintsOptimizerHint> optionHints)
+    private TableHintMap(IEnumerable<NamedTableReference> references, IReadOnlyList<TableHintsOptimizerHint> optionHints)
     {
-        var collector = new ReferenceCollector(_references);
-        scope.Accept(collector);
+        foreach (var reference in references.Where(reference => reference.SchemaObject.BaseIdentifier?.Value is not null))
+        {
+            _references.Add(new HintedReference(reference.SchemaObject.SchemaIdentifier?.Value, reference.SchemaObject.BaseIdentifier.Value, reference.Alias?.Value, [.. reference.TableHints]));
+        }
 
         foreach (var optionHint in optionHints)
         {
@@ -30,51 +34,70 @@ internal sealed class TableHintMap
         }
     }
 
-    public static TableHintMap Build(TSqlFragment scope, IReadOnlyList<TableHintsOptimizerHint> optionHints) => new(scope, optionHints);
+    public static TableHintMap Build(TSqlFragment scope, IReadOnlyList<TableHintsOptimizerHint> optionHints)
+    {
+        var collector = new ReferenceCollector();
+        scope.Accept(collector);
+        return new TableHintMap(collector.References, optionHints);
+    }
+
+    public static TableHintMap Of(IEnumerable<NamedTableReference> references, IReadOnlyList<TableHintsOptimizerHint> optionHints) => new(references, optionHints);
 
     public static IReadOnlyList<TableHintsOptimizerHint> OptionHintsOf(IList<OptimizerHint> hints) =>
         [.. hints.OfType<TableHintsOptimizerHint>().Where(hint => hint.TableHints.Any(PreventsSeek))];
 
-    public bool SeekReachable(CatalogTable table, string columnName, StringComparer identifierComparer)
+    public IndexReach Reach(CatalogTable table, StringComparer identifierComparer)
     {
+        var matches = _references.Where(reference => reference.Names(table, identifierComparer)).ToList();
+        var forcesSeek = matches.Any(reference => reference.Hints.Any(IsForceSeek));
         if (_unresolvedOptionHintPreventsSeek)
         {
-            return false;
+            return new IndexReach([], Restricted: true, forcesSeek);
         }
 
-        var matches = _references.Where(reference => reference.Names(table, identifierComparer)).ToList();
         if (matches.Count == 0)
         {
-            return !_references.Any(reference => reference.Hints.Any(PreventsSeek));
+            return Unrestricted(table, !_references.Any(reference => reference.Hints.Any(PreventsSeek)), forcesSeek);
         }
 
         if (matches.Count > 1)
         {
-            return !matches.Any(reference => reference.Hints.Any(PreventsSeek));
+            return Unrestricted(table, !matches.Any(reference => reference.Hints.Any(PreventsSeek)), forcesSeek);
         }
 
-        return SingleReferenceReachable(matches[0].Hints, table, columnName, identifierComparer);
+        return SingleReferenceReach(matches[0].Hints, table, identifierComparer, forcesSeek);
     }
 
-    private static bool SingleReferenceReachable(List<TableHint> hints, CatalogTable table, string columnName, StringComparer identifierComparer)
+    public bool SeekReachable(CatalogTable table, string columnName, StringComparer identifierComparer)
+    {
+        var reach = Reach(table, identifierComparer);
+        return !reach.Restricted
+            || (reach.Indexes.Count > 0 && reach.Indexes.All(index => SeekPrefixWalker.Seeks(index, columnName, identifierComparer)));
+    }
+
+    private static IndexReach Unrestricted(CatalogTable table, bool reachable, bool forcesSeek) =>
+        reachable ? new IndexReach(table.Indexes, Restricted: false, forcesSeek) : new IndexReach([], Restricted: true, forcesSeek);
+
+    private static IndexReach SingleReferenceReach(List<TableHint> hints, CatalogTable table, StringComparer identifierComparer, bool forcesSeek)
     {
         if (hints.Any(hint => hint.HintKind is TableHintKind.ForceScan or TableHintKind.NoExpand))
         {
-            return false;
+            return new IndexReach([], Restricted: true, forcesSeek);
         }
 
         var references = hints.SelectMany(IndexReferences).Distinct().ToList();
         if (references.Count == 0)
         {
-            return true;
+            return new IndexReach(table.Indexes, Restricted: false, forcesSeek);
         }
 
-        return references is [var only]
-            && ResolveForcedIndex(table, only, identifierComparer) is { } forced
-            && !forced.IsFiltered && !forced.IsColumnstore && !forced.IsDisabled && !forced.IsJsonIndex
-            && forced.KeyColumns.Count > 0
-            && identifierComparer.Equals(forced.KeyColumns[0], columnName);
+        var forced = references.Select(reference => ResolveForcedIndex(table, reference, identifierComparer)).ToList();
+        return forced.Exists(index => index is null || !SeekPrefixWalker.IsSeekStructure(index))
+            ? new IndexReach([], Restricted: true, forcesSeek)
+            : new IndexReach([.. forced.OfType<CatalogIndex>().Distinct()], Restricted: true, forcesSeek);
     }
+
+    private static bool IsForceSeek(TableHint hint) => hint.HintKind == TableHintKind.ForceSeek;
 
     private readonly record struct IndexReference(string? Name, string? Number);
 
@@ -129,15 +152,13 @@ internal sealed class TableHintMap
         }
     }
 
-    private sealed class ReferenceCollector(List<HintedReference> references) : TSqlFragmentVisitor
+    private sealed class ReferenceCollector : TSqlFragmentVisitor
     {
+        public List<NamedTableReference> References { get; } = [];
+
         public override void ExplicitVisit(NamedTableReference node)
         {
-            if (node.SchemaObject.BaseIdentifier?.Value is { } name)
-            {
-                references.Add(new HintedReference(node.SchemaObject.SchemaIdentifier?.Value, name, node.Alias?.Value, [.. node.TableHints]));
-            }
-
+            References.Add(node);
             base.ExplicitVisit(node);
         }
     }

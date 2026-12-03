@@ -20,8 +20,6 @@ internal static class JoinKeyUniqueness
     {
         var comparer = identifierComparer ?? StringComparer.OrdinalIgnoreCase;
         return table.Indexes.Any(ix =>
-            ix.IsUnique && !ix.IsFiltered && !ix.IsDisabled
-            && ix.KeyColumns.Count > 0
-            && ix.KeyColumns.All(kc => joinColumns.Contains(kc, comparer)));
+            ix.IsUnique && SeekPrefixWalker.SeeksEveryKey(ix, kc => joinColumns.Contains(kc, comparer)));
     }
 }

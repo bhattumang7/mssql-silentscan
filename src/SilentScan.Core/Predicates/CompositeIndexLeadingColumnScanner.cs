@@ -73,14 +73,12 @@ public static class CompositeIndexLeadingColumnScanner
             HashSet<(string Table, string Column)> anyReferencedColumns,
             TSqlFragment node)
         {
-            var usableIndexes = table.Indexes.Where(i => !i.IsFiltered && !i.IsColumnstore && !i.IsDisabled && !i.IsJsonIndex && i.KeyColumns.Count > 0).ToList();
+            var usableIndexes = table.Indexes.Where(SeekPrefixWalker.IsSeekStructure).ToList();
 
             foreach (var index in usableIndexes.Where(i => i.KeyColumns.Count >= 2))
             {
-                var leadingColumn = index.KeyColumns[0];
-                if (anyReferencedColumns.Contains((table.QualifiedName, leadingColumn)))
+                if (SeekPrefixWalker.Seeks(index, column => anyReferencedColumns.Contains((table.QualifiedName, column))))
                 {
-
                     continue;
                 }
 
@@ -94,8 +92,9 @@ public static class CompositeIndexLeadingColumnScanner
 
                     var hasAlternativeSeekPath = usableIndexes.Any(other =>
                         !ReferenceEquals(other, index)
-                        && (Catalog.IdentifierComparer.Equals(other.KeyColumns[0], violatingColumn)
-                            || constantComparedColumns.Contains(new ColumnProvenance.BaseColumn(table.QualifiedName, other.KeyColumns[0], Type: null))));
+                        && SeekPrefixWalker.Seeks(other, column =>
+                            Catalog.IdentifierComparer.Equals(column, violatingColumn)
+                            || constantComparedColumns.Contains(new ColumnProvenance.BaseColumn(table.QualifiedName, column, Type: null))));
                     if (hasAlternativeSeekPath)
                     {
                         continue;

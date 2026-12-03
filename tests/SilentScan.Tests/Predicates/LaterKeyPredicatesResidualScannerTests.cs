@@ -13,9 +13,14 @@ public sealed class LaterKeyPredicatesResidualScannerTests
 
     private const string AscendingIndex = "CREATE INDEX IX ON dbo.T (A, B, C);";
 
-    private static IReadOnlyList<LaterKeyPredicatesResidualFinding> Scan(string indexDdl, string query)
+    private const string NullableTable =
+        "CREATE TABLE dbo.T (Id INT NOT NULL PRIMARY KEY, A INT NULL, B INT NULL, C INT NULL, V VARCHAR(20) NULL, Pad CHAR(10) NOT NULL);";
+
+    private static IReadOnlyList<LaterKeyPredicatesResidualFinding> Scan(string indexDdl, string query) => Scan(Table, indexDdl, query);
+
+    private static IReadOnlyList<LaterKeyPredicatesResidualFinding> Scan(string table, string indexDdl, string query)
     {
-        var result = SqlScriptParser.ParseText("test.sql", $"{Table}\nGO\n{indexDdl}\nGO\n{query}");
+        var result = SqlScriptParser.ParseText("test.sql", $"{table}\nGO\n{indexDdl}\nGO\n{query}");
         Assert.False(result.HasErrors, string.Join("; ", result.Errors.Select(e => e.Message)));
         var catalog = CatalogBuilder.Build([result]);
         return LaterKeyPredicatesResidualScanner.Scan(result, catalog);
@@ -199,6 +204,72 @@ public sealed class LaterKeyPredicatesResidualScannerTests
     public void HintsThatChooseTheAccessPath_LeaveTheStatementSilent(string statement)
     {
         Assert.Empty(Scan(MixedIndex, statement));
+    }
+
+    [Fact]
+    public void IsNullOnANullableColumn_IsAnEqualityThatExtendsThePrefixToTheRange()
+    {
+        var finding = Assert.Single(Scan(NullableTable, AscendingIndex, "SELECT Id FROM dbo.T WHERE A IS NULL AND B > 5 AND C = 1;"));
+
+        Assert.Equal(LaterKeyPredicatesResidualCause.PredicateAfterRangeColumn, finding.Cause);
+        Assert.Equal("B", finding.CauseColumnName);
+        Assert.Equal(["C"], finding.ResidualColumnNames);
+    }
+
+    [Theory]
+    [InlineData("SELECT Id FROM dbo.T WHERE A IS NULL AND B = 5 AND C = 1;")]
+    [InlineData("SELECT Id FROM dbo.T WHERE A IS NULL AND B IS NULL;")]
+    public void IsNullEqualityOnEveryLeadingKeyColumn_LeavesNothingResidual(string query)
+    {
+        Assert.Empty(Scan(NullableTable, AscendingIndex, query));
+    }
+
+    [Fact]
+    public void IsNullOnAColumnThatCannotBeNull_IsNotClassified()
+    {
+        Assert.Empty(Scan(AscendingIndex, "SELECT Id FROM dbo.T WHERE A IS NULL AND B > 5 AND C = 1;"));
+    }
+
+    [Fact]
+    public void IsNotNullOnANullableColumn_IsARangeThatLeavesTheNextColumnResidual()
+    {
+        var finding = Assert.Single(Scan(NullableTable, AscendingIndex, "SELECT Id FROM dbo.T WHERE A IS NOT NULL AND B = 5;"));
+
+        Assert.Equal(LaterKeyPredicatesResidualCause.PredicateAfterRangeColumn, finding.Cause);
+        Assert.Equal("A", finding.CauseColumnName);
+        Assert.Equal(["B"], finding.ResidualColumnNames);
+    }
+
+    [Theory]
+    [InlineData("SELECT Id FROM dbo.T WHERE V LIKE 'abc' AND A = 5;")]
+    [InlineData("SELECT Id FROM dbo.T WHERE V LIKE 'abc%' AND A = 5;")]
+    [InlineData("SELECT Id FROM dbo.T WHERE V LIKE 'abc[x-z]%' AND A = 5;")]
+    public void LikeWithALiteralPrefix_IsARangeThatLeavesTheNextColumnResidual(string query)
+    {
+        var finding = Assert.Single(Scan("CREATE INDEX IX ON dbo.T (V, A);", query));
+
+        Assert.Equal(LaterKeyPredicatesResidualCause.PredicateAfterRangeColumn, finding.Cause);
+        Assert.Equal("V", finding.CauseColumnName);
+        Assert.Equal(["A"], finding.ResidualColumnNames);
+    }
+
+    [Theory]
+    [InlineData("SELECT Id FROM dbo.T WHERE V LIKE '%abc' AND A = 5;")]
+    [InlineData("SELECT Id FROM dbo.T WHERE V LIKE '_bc' AND A = 5;")]
+    [InlineData("SELECT Id FROM dbo.T WHERE V LIKE '[ab]c' AND A = 5;")]
+    [InlineData("SELECT Id FROM dbo.T WHERE V NOT LIKE 'abc' AND A = 5;")]
+    [InlineData("SELECT Id FROM dbo.T WHERE V LIKE 'abc' ESCAPE '\\' AND A = 5;")]
+    [InlineData("SELECT Id FROM dbo.T WHERE V LIKE N'abc' AND A = 5;")]
+    [InlineData("SELECT Id FROM dbo.T WHERE A LIKE 'abc' AND V = 'x';")]
+    public void LikeWithoutARangeOrOutsideTheModel_IsNotClassified(string query)
+    {
+        Assert.Empty(Scan("CREATE INDEX IX ON dbo.T (V, A);", query));
+    }
+
+    [Fact]
+    public void InlineHintOnAnotherTable_DoesNotSilenceTheTable()
+    {
+        Assert.Single(Scan(AscendingIndex, "SELECT T.Id FROM dbo.T JOIN dbo.O WITH (FORCESCAN) ON O.K = T.Id WHERE T.A > 90 AND T.B = 5;"));
     }
 
     [Fact]

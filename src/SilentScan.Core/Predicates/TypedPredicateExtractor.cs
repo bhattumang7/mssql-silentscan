@@ -423,10 +423,8 @@ public static class TypedPredicateExtractor
 
         private static bool IsFullyPinnedUniqueKey(CatalogIndex index, HashSet<string> pinnedColumns) =>
             index.IsUnique
-            && !index.IsFiltered
-            && !index.IsDisabled
             && index.KeyColumns.Count > 1
-            && index.KeyColumns.All(pinnedColumns.Contains);
+            && SeekPrefixWalker.SeeksEveryKey(index, pinnedColumns.Contains);
 
         public void OnEnterHavingClause(HavingClause node, ModuleWalker walker)
         {
@@ -1912,10 +1910,7 @@ public static class TypedPredicateExtractor
             && catalog.Find(column.TableQualifiedName) is { } table
             && table.Indexes.Any(index =>
                 index.IsUnique
-                && !index.IsFiltered
-                && !index.IsDisabled
-                && index.KeyColumns.Count == 1
-                && catalog.IdentifierComparer.Equals(index.KeyColumns[0], column.ColumnName));
+                && SeekPrefixWalker.SeeksEveryKey(index, key => catalog.IdentifierComparer.Equals(key, column.ColumnName)));
 
         private static ColumnReferenceExpression? TriggerColumnReference(TSqlFragment node) => node switch
         {
