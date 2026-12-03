@@ -127,6 +127,7 @@ public sealed class DecimalApproximateSeekEngineAgreementTests(DecimalApproximat
         new("NotEqualFloatInt", "I", "SELECT I FROM dbo.Probe WHERE I <> @f;", Verdict.SeekPreserved, false),
         new("EqBigintInt", "I", "SELECT I FROM dbo.Probe WHERE I = @b;", Verdict.SeekPreserved, false, Equality: true),
         new("InListBigintInt", "I", "SELECT I FROM dbo.Probe WHERE I IN (@b, @b2);", Verdict.SeekPreserved, false),
+        new("NotInListBigintInt", "I", "SELECT I FROM dbo.Probe WHERE I NOT IN (@b, @b2);", Verdict.SeekPreserved, false),
     ];
 
     internal static readonly OperatorCase[] ConvertingOperatorCases =
@@ -134,7 +135,6 @@ public sealed class DecimalApproximateSeekEngineAgreementTests(DecimalApproximat
         new("NotInListFloatD15", "D15", FloatD15 + "D15 NOT IN (@f, @f2);", Modeled: true),
         new("NegatedInListFloatD15", "D15", FloatD15 + "NOT (D15 IN (@f, @f2));", Modeled: true),
         new("NotInListFloatInt", "I", "SELECT I FROM dbo.Probe WHERE I NOT IN (@f, @f2);", Modeled: true),
-        new("NotInListBigintInt", "I", "SELECT I FROM dbo.Probe WHERE I NOT IN (@b, @b2);", Modeled: true),
         new("NotInSubqueryFloatD15", "D15", FloatD15 + "D15 NOT IN (SELECT F FROM dbo.Approx);", Modeled: false),
         new("IsDistinctFromFloatD15", "D15", FloatD15 + "D15 IS DISTINCT FROM @f;", Modeled: false),
         new("GreaterThanAnySubqueryFloatD15", "D15", FloatD15 + "D15 > ANY (SELECT F FROM dbo.Approx);", Modeled: false),
