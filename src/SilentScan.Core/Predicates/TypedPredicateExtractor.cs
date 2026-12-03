@@ -2339,52 +2339,50 @@ public static class TypedPredicateExtractor
             return new PredicateOperand.Value(Type: null);
         }
 
-        private ColumnProvenance WithoutRedundantCasts(ColumnProvenance provenance, ModuleWalker walker)
+        private static (ColumnProvenance.BaseColumn Column, List<ConvertSeekability.ConvertLayer> Layers)? FlattenCastLayers(ColumnProvenance provenance)
         {
-            if (provenance is not ColumnProvenance.Cast { Inner: var inner } cast)
+            var layers = new List<ConvertSeekability.ConvertLayer>();
+            while (provenance is ColumnProvenance.Cast cast)
             {
-                return provenance;
+                layers.Add(new ConvertSeekability.ConvertLayer(cast.ExplicitType, cast.HasStyle, cast.ExplicitCollation, NonLiteralStyle: false));
+                provenance = cast.Inner;
             }
 
-            var collapsed = WithoutRedundantCasts(inner, walker);
-            if (collapsed is ColumnProvenance.Cast repeated && repeated.ExplicitType == cast.ExplicitType
-                && !repeated.HasStyle && !cast.HasStyle && repeated.ExplicitCollation is null && cast.ExplicitCollation is null)
+            if (provenance is not ColumnProvenance.BaseColumn column)
             {
-                return repeated;
+                return null;
             }
 
-            if (collapsed is ColumnProvenance.Cast
-                {
-                    HasStyle: false, ExplicitCollation: null, Inner: ColumnProvenance.BaseColumn { Type: { } columnType } column,
-                } identity
-                && identity.ExplicitType == columnType
-                && catalog.Find(column.TableQualifiedName, walker.CurrentProcScope)?.FindColumn(column.ColumnName, catalog.IdentifierComparer)
-                    is { IsNullable: true })
-            {
-                return cast with { Inner = column };
-            }
-
-            return cast with { Inner = collapsed };
+            layers.Reverse();
+            return (column, layers);
         }
+
+        private bool ConvertLayersKeepSeek(ColumnProvenance provenance, ModuleWalker walker)
+        {
+            if (FlattenCastLayers(provenance) is not { } flattened)
+            {
+                return false;
+            }
+
+            var (source, layers) = flattened;
+            if (source.Type is not { } sourceType)
+            {
+                return layers.Count == 1 && HasIndexedCastComputedColumn(source, layers[0]);
+            }
+
+            var columnIsNotNull = catalog.Find(source.TableQualifiedName, walker.CurrentProcScope)?.FindColumn(source.ColumnName, catalog.IdentifierComparer) is not { IsNullable: true };
+            var remaining = ConvertSeekability.RemoveRedundantLayers(sourceType, columnIsNotNull, layers);
+            return (remaining.Count == 1 && HasIndexedCastComputedColumn(source, remaining[0]))
+                || ConvertSeekability.RemainingLayersKeepSeek(sourceType, columnIsNotNull, remaining);
+        }
+
+        private bool HasIndexedCastComputedColumn(ColumnProvenance.BaseColumn source, ConvertSeekability.ConvertLayer layer) =>
+            ComputedColumnMatcher.HasIndexedMatchingCastComputedColumn(catalog, source.TableQualifiedName, source.ColumnName, layer.Target);
 
         private void RecordExpressionDerivedFinding(
             string columnName, ColumnReferenceExpression columnRef, ColumnProvenance provenance, ScopeChain scopeChain, ModuleWalker walker)
         {
-            var collapsed = WithoutRedundantCasts(provenance, walker);
-            if (collapsed is ColumnProvenance.Cast { ExplicitType: { } explicitType, Inner: ColumnProvenance.BaseColumn baseColumn }
-                && ComputedColumnMatcher.HasIndexedMatchingCastComputedColumn(catalog, baseColumn.TableQualifiedName, baseColumn.ColumnName, explicitType))
-            {
-                return;
-            }
-
-            if (collapsed is ColumnProvenance.Cast { ExplicitType: { } castType, Inner: ColumnProvenance.BaseColumn { Type: { } sourceType } source } cast
-                && NonSargablePredicateScanner.CastKeepsSeek(
-                    castType,
-                    sourceType,
-                    new NonSargablePredicateScanner.CastSite(
-                        catalog.Find(source.TableQualifiedName, walker.CurrentProcScope)?.FindColumn(source.ColumnName, catalog.IdentifierComparer) is not { IsNullable: true },
-                        cast.HasStyle,
-                        cast.ExplicitCollation)))
+            if (ConvertLayersKeepSeek(provenance, walker))
             {
                 return;
             }
