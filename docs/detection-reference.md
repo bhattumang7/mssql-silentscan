@@ -595,6 +595,20 @@ confirmed independently of any one tool's output.
   DECIMAL(5,2))` scan on both servers (plan: `CONVERT(smallint, col)` as a residual predicate)
   although `CAST(int_col AS DECIMAL(10,2))`, `FLOAT`, `BIGINT` and `INT` seek.
 
+- **Stacked `CAST`/`CONVERT` layers are folded from the inside out before the seek test, and one
+  surviving layer is the most a seek can look through.** `FORCESEEK` confirmed (Msg 8622 absent or
+  present) on SQL Server 2022: a layer whose target type equals the type directly beneath it is
+  dropped, so `CAST(CAST(bigint_expr AS BIGINT) AS BIGINT)` and `CAST(CAST(nullable_int AS INT) AS
+  BIGINT)` leave a single conversion and seek, `CAST(CAST(nullable_varchar AS VARCHAR(20)) AS
+  NVARCHAR(20))` seeks on a Windows-collated column, and `TRY_CAST` folds like `CAST`. A layer
+  directly over a `NOT NULL` column survives even when the types match, a layer with a style
+  argument or an explicit `COLLATE` survives, and two layers that change the type
+  (`CAST(CAST(int_col AS BIGINT) AS DECIMAL(20,0))`, `CAST(CAST(not_null_int AS INT) AS BIGINT)`)
+  scan. The same folding applies to a conversion exposed through a view or derived table. A
+  comparison against a variable of a different type does not add a second conversion over a single
+  `CAST`: `CAST(int_col AS SMALLINT) = @int_variable`, `CAST(int_col AS BIGINT) = @decimal_variable`
+  and `CAST(datetime_col AS DATE) = @datetime_variable` all seek.
+
 - **A constant `TOP (<expression>) PERCENT` that folds to 100 returns every row and, in a derived
   table or view, drops the `ORDER BY` exactly as `TOP (100) PERCENT` does.** Confirmed on SQL
   Server 2022 and 2025 by row counts over 1000 rows and by plan (a plain scan, no `Sort` or `Top`):

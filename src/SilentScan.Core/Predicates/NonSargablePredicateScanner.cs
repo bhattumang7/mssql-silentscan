@@ -40,59 +40,6 @@ public static partial class NonSargablePredicateScanner
 
     internal static bool CoversComparisonSide(ScalarExpression expression) => Rule.CoversSide(expression);
 
-    internal static bool IsSeekableThroughConvert(SqlType targetType, SqlType sourceType) =>
-        (targetType.IsNumericFamily && (sourceType.IsNumericFamily || sourceType.Category == SqlTypeCategory.Bit))
-        || (targetType.IsDateTimeFamily && sourceType.IsDateTimeFamily
-            && sourceType.Category != SqlTypeCategory.DateTimeOffset
-            && targetType.Category is not SqlTypeCategory.Time
-            && sourceType.Category != SqlTypeCategory.Time);
-
-    private static bool IsRemovableSameTypeCast(SqlType targetType, SqlType sourceType) =>
-        targetType.Category == sourceType.Category
-        && !targetType.IsMax
-        && !sourceType.IsMax
-        && targetType.Length == sourceType.Length
-        && (targetType.Collation is not { } applied || string.Equals(applied.Name, sourceType.Collation?.Name, StringComparison.OrdinalIgnoreCase));
-
-    private static bool IsSeekableStringWidening(SqlType targetType, SqlType sourceType) =>
-        targetType is { Category: SqlTypeCategory.NVarChar or SqlTypeCategory.NChar, IsMax: false, Length: { } targetLength }
-        && sourceType is { Category: SqlTypeCategory.VarChar or SqlTypeCategory.Char, IsMax: false, Length: { } sourceLength, Collation: { IsSqlFamily: false } }
-        && targetLength >= sourceLength;
-
-    private static bool IsSeekableRecollation(SqlType targetType, SqlType sourceType) =>
-        sourceType is { Category: SqlTypeCategory.NVarChar or SqlTypeCategory.NChar, IsMax: false, Collation: { } columnCollation }
-        && targetType.Collation is { } appliedCollation
-        && targetType with { Collation = columnCollation } == sourceType
-        && columnCollation.KeepsSeekWhenComparedUnder(appliedCollation);
-
-    internal static bool CastKeepsSeek(SqlType targetType, SqlType sourceType, CastSite site)
-    {
-        if (site.NonLiteralStyle)
-        {
-            return false;
-        }
-
-        if (!sourceType.IsStringFamily && !sourceType.IsBinaryFamily)
-        {
-            return !targetType.NeedsConversionFrom(sourceType) || IsSeekableThroughConvert(targetType, sourceType);
-        }
-
-        if (site.ExplicitCollation is { } collation && !string.Equals(collation, sourceType.Collation?.Name, StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        if (site is { ExplicitCollation: null, HasStyle: false } && IsSeekableRecollation(targetType, sourceType))
-        {
-            return true;
-        }
-
-        return IsSeekableStringWidening(targetType, sourceType)
-            || (!site.ColumnIsNotNull && !site.HasStyle && IsRemovableSameTypeCast(targetType, sourceType));
-    }
-
-    internal readonly record struct CastSite(bool ColumnIsNotNull, bool HasStyle, string? ExplicitCollation, bool NonLiteralStyle = false);
-
     private sealed partial class Rule(string sourcePath, DatabaseCatalog catalog) : IModuleRule
     {
         public List<SargabilityFinding> Findings { get; } = [];
@@ -639,10 +586,46 @@ public static partial class NonSargablePredicateScanner
             return expression;
         }
 
-        private bool PreservesSeekability(DataTypeReference targetDataType, SqlType? sourceType, CastSite site) =>
-            sourceType is not null
-            && SqlTypeReferenceResolver.Resolve(targetDataType, columnCollation: null, catalog.TypeAliases, unsizedStringOrBinaryDefaultLength: 30) is { } targetType
-            && CastKeepsSeek(targetType, sourceType, site);
+        private readonly record struct ConvertParts(ScalarExpression Parameter, DataTypeReference DataType);
+
+        private static ConvertParts? Unpack(ScalarExpression expression) => expression switch
+        {
+            CastCall cast => new ConvertParts(cast.Parameter, cast.DataType),
+            ConvertCall convert => new ConvertParts(convert.Parameter, convert.DataType),
+            TryCastCall tryCast => new ConvertParts(tryCast.Parameter, tryCast.DataType),
+            TryConvertCall tryConvert => new ConvertParts(tryConvert.Parameter, tryConvert.DataType),
+            _ => null,
+        };
+
+        private bool ConvertChainKeepsSeek(
+            ScalarExpression outermost, ColumnReferenceExpression column, SqlType? sourceType, ScopeChain scopeChain, ModuleWalker walker)
+        {
+            if (sourceType is null)
+            {
+                return false;
+            }
+
+            var layers = new List<ConvertSeekability.ConvertLayer>();
+            var current = outermost;
+            while (Unpack(current) is { } parts)
+            {
+                if (SqlTypeReferenceResolver.Resolve(parts.DataType, columnCollation: null, catalog.TypeAliases, unsizedStringOrBinaryDefaultLength: 30) is not { } target)
+                {
+                    return false;
+                }
+
+                layers.Add(new ConvertSeekability.ConvertLayer(
+                    target,
+                    HasStyle: current is ConvertCall { Style: not null } or TryConvertCall { Style: not null },
+                    ExplicitCollation: (current as PrimaryExpression)?.Collation?.Value,
+                    NonLiteralStyle: current is ConvertCall { Style: { } style } && ReadsVariableOrColumn(style)));
+                current = UnwrapParentheses(parts.Parameter);
+            }
+
+            layers.Reverse();
+            return ReducerFor(scopeChain, walker).Reduce(current) is not null
+                && ConvertSeekability.ChainKeepsSeek(sourceType, IsKnownNotNullColumn(column, scopeChain, walker), layers);
+        }
 
         internal static bool CoversSide(ScalarExpression expression) => UnwrapParentheses(expression) switch
         {
@@ -683,19 +666,19 @@ public static partial class NonSargablePredicateScanner
                     break;
 
                 case CastCall castCall when FindAnyColumn(castCall.Parameter) is { } found:
-                    InspectCastOrConvert(castCall, castCall.Parameter, castCall.DataType, "CAST", found, scopeChain, walker);
+                    InspectCastOrConvert(castCall, "CAST", found, scopeChain, walker);
                     break;
 
                 case ConvertCall convertCall when FindAnyColumn(convertCall.Parameter) is { } found:
-                    InspectCastOrConvert(convertCall, convertCall.Parameter, convertCall.DataType, "CONVERT", found, scopeChain, walker);
+                    InspectCastOrConvert(convertCall, "CONVERT", found, scopeChain, walker);
                     break;
 
                 case TryCastCall tryCast when FindAnyColumn(tryCast.Parameter) is { } found:
-                    InspectCastOrConvert(tryCast, tryCast.Parameter, tryCast.DataType, "TRY_CAST", found, scopeChain, walker);
+                    InspectCastOrConvert(tryCast, "TRY_CAST", found, scopeChain, walker);
                     break;
 
                 case TryConvertCall tryConvert when FindAnyColumn(tryConvert.Parameter) is { } found:
-                    InspectCastOrConvert(tryConvert, tryConvert.Parameter, tryConvert.DataType, "TRY_CONVERT", found, scopeChain, walker);
+                    InspectCastOrConvert(tryConvert, "TRY_CONVERT", found, scopeChain, walker);
                     break;
 
                 case LeftFunctionCall { Parameters.Count: > 0 } leftCall when FindAnyColumn(leftCall.Parameters[0]) is { } leftColumn:
@@ -736,7 +719,7 @@ public static partial class NonSargablePredicateScanner
             public override void Visit(ColumnReferenceExpression node) => Found = true;
         }
 
-        private void InspectCastOrConvert(ScalarExpression castOrConvert, ScalarExpression parameter, DataTypeReference dataType, string constructName, (ColumnReferenceExpression Ref, string Name) found, ScopeChain scopeChain, ModuleWalker walker)
+        private void InspectCastOrConvert(ScalarExpression castOrConvert, string constructName, (ColumnReferenceExpression Ref, string Name) found, ScopeChain scopeChain, ModuleWalker walker)
         {
             var (tableQualifiedName, _, sourceType) = ResolveIndexInfo(found.Ref, scopeChain, walker);
             sourceType = StoredTypeBehindRecollation(found.Ref, scopeChain, walker) ?? sourceType;
@@ -745,12 +728,7 @@ public static partial class NonSargablePredicateScanner
                 return;
             }
 
-            var site = new CastSite(
-                IsKnownNotNullColumn(found.Ref, scopeChain, walker),
-                castOrConvert is ConvertCall { Style: not null } or TryConvertCall { Style: not null },
-                (castOrConvert as PrimaryExpression)?.Collation?.Value ?? found.Ref.Collation?.Value,
-                castOrConvert is ConvertCall { Style: { } style } && ReadsVariableOrColumn(style));
-            if (ReducerFor(scopeChain, walker).Reduce(parameter) is not null && PreservesSeekability(dataType, sourceType, site)
+            if (ConvertChainKeepsSeek(castOrConvert, found.Ref, sourceType, scopeChain, walker)
                 && !LosesSeekToComputedColumn(tableQualifiedName, castOrConvert, found.Ref, scopeChain, walker))
             {
                 return;
