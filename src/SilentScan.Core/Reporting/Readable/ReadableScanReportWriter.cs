@@ -428,7 +428,7 @@ public static class ReadableScanReportWriter
         SargabilityFindingKind.FunctionWrappedColumn => "Column wrapped in a function",
         SargabilityFindingKind.CastOrConvertOnColumn => "CAST/CONVERT applied to the column",
         SargabilityFindingKind.ColumnArithmetic => "Arithmetic on the column",
-        SargabilityFindingKind.LeadingWildcardLike => "LIKE with a leading wildcard",
+        SargabilityFindingKind.LeadingWildcardLike => "LIKE with no literal prefix",
         SargabilityFindingKind.CaseFoldOnColumn => "UPPER/LOWER applied to the column",
         SargabilityFindingKind.DateFunctionOnColumn => "Date-part function applied to the column",
         SargabilityFindingKind.CharindexOrLeftOnColumn => "CHARINDEX/LEFT applied to the column",
@@ -448,7 +448,7 @@ public static class ReadableScanReportWriter
         SargabilityFindingKind.ColumnArithmetic =>
             "The column is part of an expression rather than standing alone. Moving the arithmetic to the other side of the comparison usually restores the seek.",
         SargabilityFindingKind.LeadingWildcardLike =>
-            "A pattern starting with % has no known prefix, and a b-tree can only seek on a prefix - the whole index or table is read.",
+            "A pattern whose first element is %, _, a negated set or an unclosed bracket set has no literal prefix, and a b-tree can only seek on a prefix - the whole index or table is read.",
         SargabilityFindingKind.CaseFoldOnColumn =>
             "Oracle-verified: the wrap forces a scan regardless of the column's collation family - it is never a no-op for the PLAN, even when it's a no-op for the RESULT SET. See the finding's own Detail for whether this specific column's wrap is safe to delete or needs a real rewrite.",
         SargabilityFindingKind.DateFunctionOnColumn =>

@@ -31,18 +31,20 @@ public sealed class RegexpPatternNoLiteralPrefixOracleTests : IAsyncLifetime
         (
             WindowsCode VARCHAR(40) COLLATE Latin1_General_100_CI_AS NOT NULL,
             SqlCode     VARCHAR(40) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
-            BinaryCode  VARCHAR(40) COLLATE Latin1_General_100_BIN2 NOT NULL
+            BinaryCode  VARCHAR(40) COLLATE Latin1_General_100_BIN2 NOT NULL,
+            UnicodeCode NVARCHAR(40) COLLATE Latin1_General_100_CI_AS NOT NULL
         );
         GO
         CREATE INDEX IX_Codes_WindowsCode ON dbo.Codes(WindowsCode);
         CREATE INDEX IX_Codes_SqlCode ON dbo.Codes(SqlCode);
         CREATE INDEX IX_Codes_BinaryCode ON dbo.Codes(BinaryCode);
+        CREATE INDEX IX_Codes_UnicodeCode ON dbo.Codes(UnicodeCode);
         GO
         """;
 
     private const int NoPlanUnderTheHintsError = 8622;
 
-    private static readonly string[] CodeColumns = ["WindowsCode", "SqlCode", "BinaryCode"];
+    private static readonly string[] CodeColumns = ["WindowsCode", "SqlCode", "BinaryCode", "UnicodeCode"];
 
     private static IReadOnlyList<string> ComposedPatterns()
     {
@@ -50,8 +52,15 @@ public sealed class RegexpPatternNoLiteralPrefixOracleTests : IAsyncLifetime
         string[] quantifiers = ["", "?", "*", "+", "{0}", "{2}"];
         string[] others = [".", "|x", "$", "(x)", @"\d"];
         string[] items = [.. atoms.SelectMany(atom => quantifiers.Select(quantifier => atom + quantifier)), .. others];
-        return [.. items.Select(item => "^" + item), .. items.SelectMany(first => items.Select(second => "^" + first + second))];
+        return [.. items.Select(item => "^" + item), .. items.SelectMany(first => items.Select(second => "^" + first + second)), .. RepeatAndNestingPatterns];
     }
+
+    private static readonly string[] RepeatAndNestingPatterns =
+    [
+        "^a{6}", "^a{7}", "^a{9}", "^a{100}", "^ab{6}", "^ab{7}", "^ab{8}", "^abc{20}", "^a{2,100}", "^a{0}b", "^a{0,100}bcd",
+        "^a[b]{9}", "^a[b]{10}", "^a[b]{20}", "^ab[cd]{2}ef", "^ab[cd]{20}",
+        "^a[[bc]", "^[[ab]c", "^ab[[cd]", "^a[[]", "^a[[", "^abc[[", "^ab[[c]",
+    ];
 
     [Fact]
     public async Task Scan_ComposedPatterns_ReportsExactlyThoseTheEngineCannotSeek()

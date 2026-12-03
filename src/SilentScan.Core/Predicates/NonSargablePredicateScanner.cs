@@ -411,14 +411,9 @@ public static partial class NonSargablePredicateScanner
 
         private void InspectColumnLike(LikePredicate node, ColumnReferenceExpression columnRef, string columnName, ScopeChain scopeChain, ModuleWalker walker)
         {
-            if (node.EscapeExpression is null && LeadingPatternLiteral(node.SecondExpression) is { } literal
-                && (StartsWithUnseekableWildcard(literal.Value) || UnwrapParentheses(node.SecondExpression) is not StringLiteral && literal.Value is ['%', ..]))
+            if (PatternWithoutRange(node, walker.ResolveCatalogColumn(columnRef, scopeChain)?.Column.Type) is { } pattern)
             {
-                Add(SargabilityFindingKind.LeadingWildcardLike, columnName, literal.Value, node, columnRef, scopeChain, walker);
-            }
-            else if (StartsWithUnescapedWildcard(node) is { } escapedLiteral)
-            {
-                Add(SargabilityFindingKind.LeadingWildcardLike, columnName, escapedLiteral.Value, node, columnRef, scopeChain, walker);
+                Add(SargabilityFindingKind.LeadingWildcardLike, columnName, pattern, node, columnRef, scopeChain, walker);
             }
             else if (HoldsEmptyNegatedSet(node))
             {
@@ -430,14 +425,37 @@ public static partial class NonSargablePredicateScanner
             }
         }
 
-        private static StringLiteral? StartsWithUnescapedWildcard(LikePredicate node) =>
-            !node.NotDefined
-            && node.EscapeExpression is StringLiteral { Value: [var escape] }
-            && UnwrapParentheses(node.SecondExpression) is StringLiteral { Value: [var first, ..] } pattern
-            && first is '%' or '_'
-            && first != escape
-                ? pattern
-                : null;
+        private static string? PatternWithoutRange(LikePredicate node, SqlType? columnType)
+        {
+            if (!TryReadEscape(node, out var escape) || LeadingPatternLiteral(node.SecondExpression) is not { } literal)
+            {
+                return null;
+            }
+
+            var complete = UnwrapParentheses(node.SecondExpression) is StringLiteral;
+            if (complete && literal.Value == LoneAnyString)
+            {
+                return null;
+            }
+
+            var outcome = Rules.LikePrefixExtraction.Extract(literal.Value, complete, escape, Rules.LikePrefixExtraction.RegularityOf(columnType));
+            return outcome == Rules.LikeRangeOutcome.NoRange ? literal.Value : null;
+        }
+
+        private static bool TryReadEscape(LikePredicate node, out char? escape)
+        {
+            escape = null;
+            switch (node.EscapeExpression)
+            {
+                case null:
+                    return true;
+                case StringLiteral { Value: [var marker] }:
+                    escape = marker;
+                    return true;
+                default:
+                    return false;
+            }
+        }
 
         private static bool HoldsEmptyNegatedSet(LikePredicate node) =>
             !node.NotDefined
@@ -457,14 +475,12 @@ public static partial class NonSargablePredicateScanner
             !node.NotDefined
             && UnwrapParentheses(node.SecondExpression) switch
             {
-                StringLiteral literal => node.EscapeExpression is not null || !StartsWithUnseekableWildcard(literal.Value),
+                StringLiteral => PatternWithoutRange(node, null) is null,
                 VariableReference => true,
                 _ => false,
             };
 
-        private static bool StartsWithUnseekableWildcard(string pattern) =>
-            pattern != "%" && pattern is ['%' or '_', ..]
-            || pattern is ['[', '^', ..] && pattern is not ['[', '^', ']', ..];
+        private const string LoneAnyString = "%";
 
         private void InspectRegexpLikePredicate(RegexpLikePredicate node, ScopeChain scopeChain, ModuleWalker walker)
         {

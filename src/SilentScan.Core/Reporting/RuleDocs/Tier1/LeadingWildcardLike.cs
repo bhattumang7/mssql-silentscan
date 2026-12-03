@@ -25,6 +25,16 @@ internal static class LeadingWildcardLike
             column. The cost scales with table size exactly like a table scan, because that's
             functionally what it is.
 
+            The engine builds the seek range from the literal characters at the start of the
+            pattern: it reads them up to the first '%' or '_', and treats an escaped character, or
+            a bracket set holding one character, as a literal. A negated set such as '[^a]', a
+            bracket set that is never closed ('[ab') or has fewer than three characters left
+            ('[a'), and a set that starts with a character the collation does not sort as a regular
+            one all end the prefix on the spot, so a pattern that starts with one of them is read
+            the same way as one that starts with '%'. A set that is closed and lists regular
+            characters, such as '[ab]c%', does give a range and is not reported, and neither is a
+            pattern with an ESCAPE character that makes the first wildcard literal.
+
             A pattern that is exactly '%' is not reported: it matches every non-NULL value, so it
             reads the same pages as the query with no predicate and no rewrite could seek.
             """,
