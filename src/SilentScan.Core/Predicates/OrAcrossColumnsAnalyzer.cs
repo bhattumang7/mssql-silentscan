@@ -85,11 +85,8 @@ internal sealed class OrAcrossColumnsAnalyzer(string sourcePath, DatabaseCatalog
 
     private static string ReferenceText(NamedTableReference reference)
     {
-        var tokens = reference.ScriptTokenStream;
         var last = reference.Alias?.LastTokenIndex ?? reference.SchemaObject.LastTokenIndex;
-        return tokens is null || reference.FirstTokenIndex < 0 || last < reference.FirstTokenIndex
-            ? string.Empty
-            : string.Concat(Enumerable.Range(reference.FirstTokenIndex, last - reference.FirstTokenIndex + 1).Select(i => tokens[i].Text));
+        return Common.FragmentTextRenderer.SourceText(reference, last) ?? string.Empty;
     }
 
     private CatalogTable? PlainBaseTable(NamedTableReference candidate, string alias, OrSite site)

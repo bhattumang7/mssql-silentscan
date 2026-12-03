@@ -60,6 +60,11 @@ public sealed class TableVariablePspSkipEngineFactOracleTests : IAsyncLifetime
 
     private static async Task<List<string>> CapturePlanTypesAsync(SqlConnection connection, string procedureName)
     {
+        await using (var flush = new SqlCommand("EXEC sys.sp_query_store_flush_db;", connection))
+        {
+            await flush.ExecuteNonQueryAsync();
+        }
+
         const string query = """
             SELECT qsp.plan_type_desc
             FROM sys.query_store_query qsq

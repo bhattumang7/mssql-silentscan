@@ -40,6 +40,7 @@ internal static class ExpressionDerivedColumn
                 Title: "A CAST baked into an upstream view, round-tripped through a second view",
                 NoncompliantSql: """
                     CREATE TABLE dbo.Orders (OrderId INT NOT NULL PRIMARY KEY, CustomerId INT NOT NULL);
+                    CREATE INDEX IX_Orders_CustomerId ON dbo.Orders(CustomerId);
                     GO
                     CREATE VIEW dbo.vw_OrdersStr AS
                         SELECT OrderId, CAST(CustomerId AS VARCHAR(20)) AS CustomerIdStr

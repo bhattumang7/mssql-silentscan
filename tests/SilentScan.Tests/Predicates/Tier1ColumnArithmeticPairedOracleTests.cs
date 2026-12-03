@@ -10,6 +10,8 @@ public sealed class Tier1ColumnArithmeticPairedOracleTests : RuleOracle
     private const string Setup = """
         CREATE TABLE dbo.T (Id INT NOT NULL PRIMARY KEY, X INT NOT NULL, Y INT NOT NULL DEFAULT 0, Pad CHAR(200) NOT NULL DEFAULT 'x');
         GO
+        CREATE INDEX IX_T_X ON dbo.T (X);
+        GO
         INSERT INTO dbo.T (Id, X, Y)
         SELECT n, CASE WHEN n % 1000 = 0 THEN 7 ELSE n % 300 + 100 END, 1
         FROM (SELECT TOP (60000) CAST(ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS INT) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b) AS numbers;

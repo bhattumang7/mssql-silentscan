@@ -11,7 +11,21 @@ public sealed class FilteredIndexLiteralRestatementEngineAgreementTests : Oracle
 
     private const int DisabledIndexHint = 315;
 
-    private sealed record RestatementCase(string Name, string Column, string ParameterType, string ParameterValue, string Index, string Extra, bool IndexUsable, string Join = "", bool Disabled = false);
+    private const string DisabledIndexName = "IX_NumDisabled";
+
+    private sealed record RestatementCase(string Name, string Column, string ParameterType, string ParameterValue, string Index, string Extra, bool IndexUsable)
+    {
+        public string Join { get; init; } = string.Empty;
+
+        public bool Disabled => string.Equals(Index, DisabledIndexName, StringComparison.Ordinal);
+
+        public int? ExpectedEngineError => (Disabled, IndexUsable) switch
+        {
+            (true, _) => DisabledIndexHint,
+            (false, true) => null,
+            (false, false) => NoPlanBecauseOfHints,
+        };
+    }
 
     private static readonly RestatementCase[] Cases =
     [
@@ -62,12 +76,12 @@ public sealed class FilteredIndexLiteralRestatementEngineAgreementTests : Oracle
         new("NationalCaseSensitive_OtherCase", "NameCs", "NVARCHAR(10)", "N'A'", "IX_NameCs", "AND NameCs = N'a'", false),
         new("NationalCaseInsensitive_OtherCase", "NameCi", "NVARCHAR(10)", "N'A'", "IX_NameCi", "AND NameCi = N'a'", true),
         new("NationalCaseInsensitive_NonNationalOtherCase", "NameCi", "NVARCHAR(10)", "N'A'", "IX_NameCi", "AND NameCi = 'a'", true),
-        new("InnerJoin_OnRestates", "Num", "INT", "1", "IX_Num", "", true, "JOIN dbo.Pair AS q ON q.Id = dbo.Items.Id AND dbo.Items.Num = 1"),
-        new("InnerJoin_OnRestatesInNestedAnd", "Num", "INT", "1", "IX_Num", "", true, "JOIN dbo.Pair AS q ON q.Id = dbo.Items.Id AND (dbo.Items.Num = 1 AND q.Id > 0)"),
-        new("InnerJoin_OnOtherValue", "Num", "INT", "1", "IX_Num", "", false, "JOIN dbo.Pair AS q ON q.Id = dbo.Items.Id AND dbo.Items.Num = 2"),
-        new("InnerJoin_OnRestatesUnderOr", "Num", "INT", "1", "IX_Num", "", false, "JOIN dbo.Pair AS q ON q.Id = dbo.Items.Id AND (dbo.Items.Num = 1 OR q.Id = 5)"),
-        new("InnerJoin_WhereRestates", "Num", "INT", "1", "IX_Num", "AND Num = 1", true, "JOIN dbo.Pair AS q ON q.Id = dbo.Items.Id"),
-        new("DisabledIndex_Parameter_Alone", "NumOff", "INT", "1", "IX_NumDisabled", "", false, Disabled: true),
+        new("InnerJoin_OnRestates", "Num", "INT", "1", "IX_Num", "", true) { Join = "JOIN dbo.Pair AS q ON q.Id = dbo.Items.Id AND dbo.Items.Num = 1" },
+        new("InnerJoin_OnRestatesInNestedAnd", "Num", "INT", "1", "IX_Num", "", true) { Join = "JOIN dbo.Pair AS q ON q.Id = dbo.Items.Id AND (dbo.Items.Num = 1 AND q.Id > 0)" },
+        new("InnerJoin_OnOtherValue", "Num", "INT", "1", "IX_Num", "", false) { Join = "JOIN dbo.Pair AS q ON q.Id = dbo.Items.Id AND dbo.Items.Num = 2" },
+        new("InnerJoin_OnRestatesUnderOr", "Num", "INT", "1", "IX_Num", "", false) { Join = "JOIN dbo.Pair AS q ON q.Id = dbo.Items.Id AND (dbo.Items.Num = 1 OR q.Id = 5)" },
+        new("InnerJoin_WhereRestates", "Num", "INT", "1", "IX_Num", "AND Num = 1", true) { Join = "JOIN dbo.Pair AS q ON q.Id = dbo.Items.Id" },
+        new("DisabledIndex_Parameter_Alone", "NumOff", "INT", "1", DisabledIndexName, "", false),
     ];
 
     private static readonly Lazy<Task<HashSet<string>>> FlaggedProcedures = new(FlaggedProceduresAsync);
@@ -120,7 +134,7 @@ public sealed class FilteredIndexLiteralRestatementEngineAgreementTests : Oracle
         var engineError = await SqlErrorNumberAsync($"EXEC dbo.{name} @p = {restatement.ParameterValue};");
         var flagged = (await FlaggedProcedures.Value).Contains($"dbo.{name}");
 
-        Assert.Equal(restatement.Disabled ? DisabledIndexHint : restatement.IndexUsable ? null : NoPlanBecauseOfHints, engineError);
+        Assert.Equal(restatement.ExpectedEngineError, engineError);
         Assert.Equal(!restatement.IndexUsable && !restatement.Disabled, flagged);
     }
 }

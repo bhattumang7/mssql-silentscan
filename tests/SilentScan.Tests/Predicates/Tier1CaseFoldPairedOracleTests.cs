@@ -10,6 +10,8 @@ public sealed class Tier1CaseFoldPairedOracleTests : RuleOracle
     private const string Base = """
         CREATE TABLE dbo.T (Id INT NOT NULL, Name VARCHAR(50) NOT NULL);
         GO
+        CREATE INDEX IX_T_Name ON dbo.T (Name);
+        GO
         INSERT INTO dbo.T (Id, Name)
         SELECT TOP (30000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)), 'name ' + CAST(ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS VARCHAR(10))
         FROM sys.all_objects a CROSS JOIN sys.all_objects b;

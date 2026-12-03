@@ -33,7 +33,7 @@ internal static class FunctionWrappedColumn
             an index can seek to.
 
             The finding is withheld when the wrap costs nothing: a column that is a key of no
-            index has no seek to lose, so it is reported only at lower confidence, and a wrapped
+            index, or one the catalog cannot resolve, has no seek to lose and is not reported, and a wrapped
             predicate sitting next to a bare equality or range predicate on the same indexed
             column (joined by AND) is not reported at all, because the bare predicate still drives
             the seek and the wrapped one is applied afterwards as a residual filter. A bare

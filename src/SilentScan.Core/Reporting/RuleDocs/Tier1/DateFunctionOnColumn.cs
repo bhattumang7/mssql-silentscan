@@ -58,6 +58,13 @@ internal static class DateFunctionOnColumn
             new RuleDocExample(
                 Title: "DATEDIFF against \"now\" forces a scan",
                 NoncompliantSql: """
+                    CREATE TABLE dbo.Orders
+                    (
+                        OrderId   INT      NOT NULL PRIMARY KEY,
+                        OrderDate DATETIME NOT NULL
+                    );
+                    CREATE INDEX IX_Orders_OrderDate ON dbo.Orders(OrderDate);
+
                     SELECT OrderId
                     FROM dbo.Orders
                     WHERE DATEDIFF(day, OrderDate, GETDATE()) < 30;

@@ -10,6 +10,8 @@ public sealed class Tier1CharindexOrLeftPairedOracleTests : RuleOracle
     private const string Setup = """
         CREATE TABLE dbo.T (Id INT NOT NULL PRIMARY KEY, X VARCHAR(20) NOT NULL, Pad CHAR(200) NOT NULL DEFAULT 'x');
         GO
+        CREATE INDEX IX_T_X ON dbo.T (X);
+        GO
         INSERT INTO dbo.T (Id, X)
         SELECT n, 'k' + RIGHT('00000000' + CAST(n AS VARCHAR(10)), 8)
         FROM (SELECT TOP (60000) CAST(ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS INT) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b) AS numbers;

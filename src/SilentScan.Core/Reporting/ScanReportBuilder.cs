@@ -184,7 +184,7 @@ public static class ScanReportBuilder
 
         typedFindings = [.. typedFindings.Where(f => f.Verdict is not (Verdict.SeekPreserved or Verdict.Unknown or Verdict.OperandClash))];
 
-        tier1Findings = [.. tier1Findings
+        tier1Findings = [.. ConfirmedSeekFilter.Apply(tier1Findings)
             .OrderBy(f => f.Indexed switch { true => 0, null => 1, false => 2 })
             .ThenBy(f => f.SourcePath, StringComparer.Ordinal)
             .ThenBy(f => f.Line)
@@ -202,7 +202,7 @@ public static class ScanReportBuilder
             .ThenBy(f => f.SourcePath, StringComparer.Ordinal)
             .ThenBy(f => f.Line)
             .ThenBy(f => f.ColumnPosition)];
-        expressionDerivedFindings = [.. expressionDerivedFindings.OrderBy(f => f.SourcePath, StringComparer.Ordinal).ThenBy(f => f.Line).ThenBy(f => f.ColumnPosition)];
+        expressionDerivedFindings = [.. ConfirmedSeekFilter.Apply(expressionDerivedFindings).OrderBy(f => f.SourcePath, StringComparer.Ordinal).ThenBy(f => f.Line).ThenBy(f => f.ColumnPosition)];
         writeLossFindings = [.. writeLossFindings.OrderBy(f => f.SourcePath, StringComparer.Ordinal).ThenBy(f => f.Line).ThenBy(f => f.ColumnPosition)];
 
         tvfFenceFindings = [.. tvfFenceFindings

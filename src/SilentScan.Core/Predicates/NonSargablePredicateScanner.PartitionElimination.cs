@@ -54,9 +54,7 @@ public static partial class NonSargablePredicateScanner
         }
 
         private static string SourceText(TSqlFragment fragment) =>
-            fragment.ScriptTokenStream is { } tokens && fragment.FirstTokenIndex >= 0 && fragment.LastTokenIndex < tokens.Count
-                ? string.Concat(tokens.Skip(fragment.FirstTokenIndex).Take(fragment.LastTokenIndex - fragment.FirstTokenIndex + 1).Select(token => token.Text))
-                : Common.FragmentTextRenderer.Render(fragment);
+            Common.FragmentTextRenderer.SourceText(fragment, fragment.LastTokenIndex) ?? Common.FragmentTextRenderer.Render(fragment);
 
         private int CandidatesOnColumn(string columnName) =>
             _partitionCandidates.Count(c => catalog.IdentifierComparer.Equals(c.PartitionColumn, columnName));
