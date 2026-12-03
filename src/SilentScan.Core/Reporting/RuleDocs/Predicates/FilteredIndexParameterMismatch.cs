@@ -30,12 +30,26 @@ internal static class FilteredIndexParameterMismatch
             whatever other access path is available (a different, non-filtered index, or a scan)
             for every call.
 
-            This finding is also suppressed when the same WHERE clause restates the filter with a literal
-            on that column - the engine matches the filtered index by checking that the query's own
-            conjuncts imply the filter, so Status = @status AND Status = 'Open' (or IN ('Open'),
-            BETWEEN 'Open' AND 'Open', or Status >= 'Open' AND Status <= 'Open') uses the index, and
-            a literal that is the same number, or the same text apart from trailing blanks and, under a
-            case-insensitive collation, case, counts as the same value.
+            The same holds for every filter the optimizer can read as per-column ranges and not-null
+            conditions, not only equality: a range (WHERE Score > 990), a list (WHERE Tag IN ('A', 'B'),
+            stored as an OR of equalities), an exclusion (WHERE Status <> 0), IS NULL, or several of these
+            joined by AND. The plan then shows the filtered index unused and an unmatched-indexes warning
+            naming it. A filter that only requires the column to be not null (WHERE Opt IS NOT NULL) is
+            different: any comparison of the column with a parameter already guarantees that, so the index
+            is matched and the finding stays silent.
+
+            This finding is also suppressed when another top-level condition of the same query block - its
+            WHERE clause or a join condition - restricts that column to values inside the filter. The
+            engine matches the filtered index by checking that the query's own conjuncts imply the filter,
+            so Status = @status AND Status = 'Open' (or IN ('Open'), BETWEEN 'Open' AND 'Open', or
+            Status >= 'Open' AND Status <= 'Open') uses the index, and so does Score > @min AND Score > 995
+            for a filter of Score > 990, or Tag = @tag AND Tag IN ('A', 'B') for a list filter. A literal
+            that is the same number, or the same text apart from trailing blanks and, under a
+            case-insensitive collation, case, counts as the same value. It is silent as well when the filter
+            constrains another column that the query leaves unconstrained, because a literal in place of the
+            parameter would not match the index either; when the filter is not a conjunction of per-column
+            conditions; when the index is disabled; and when the column is reached through a view or derived
+            table, whose own conditions the scan does not read.
 
             This finding is suppressed when the statement carries OPTION (RECOMPILE): oracle-confirmed on SQL Server 2025, a
             statement that compiles against the real runtime value of the variable or parameter
@@ -87,5 +101,41 @@ internal static class FilteredIndexParameterMismatch
                     WHERE CustomerId = 42 AND Status = 'Open';
                     """,
                 CompliantExplanation: "With the literal 'Open' written directly into the query, the predicate now matches the filtered index's own filter expression and the optimizer can use IX_Orders_Open - but only because this query is now hardcoded to that one status."),
+            new RuleDocExample(
+                Title: "A range filter that a parameterized bound can never satisfy",
+                NoncompliantSql: """
+                    CREATE TABLE dbo.Readings
+                    (
+                        ReadingId INT NOT NULL PRIMARY KEY,
+                        SensorId  INT NOT NULL,
+                        Value     INT NOT NULL
+                    );
+                    CREATE INDEX IX_Readings_High ON dbo.Readings(SensorId) INCLUDE (Value) WHERE Value > 990;
+
+                    GO
+                    CREATE PROCEDURE dbo.FindHighReadings (@minimum INT)
+                    AS
+                    SELECT ReadingId
+                    FROM dbo.Readings
+                    WHERE SensorId = 7 AND Value > @minimum;
+                    """,
+                NoncompliantExplanation: "IX_Readings_High holds only the rows with Value > 990. Comparing Value with @minimum tells the optimizer only that Value is not null, never which values qualify, so it cannot prove the query stays inside the index and leaves the index unused, with an unmatched-indexes warning in the plan, even when @minimum is 995.",
+                CompliantSql: """
+                    CREATE TABLE dbo.Readings
+                    (
+                        ReadingId INT NOT NULL PRIMARY KEY,
+                        SensorId  INT NOT NULL,
+                        Value     INT NOT NULL
+                    );
+                    CREATE INDEX IX_Readings_High ON dbo.Readings(SensorId) INCLUDE (Value) WHERE Value > 990;
+
+                    GO
+                    CREATE PROCEDURE dbo.FindHighReadings (@minimum INT)
+                    AS
+                    SELECT ReadingId
+                    FROM dbo.Readings
+                    WHERE SensorId = 7 AND Value > @minimum AND Value > 990;
+                    """,
+                CompliantExplanation: "Restating the filter bound as a literal in the same WHERE clause lets the optimizer prove the query's own conditions imply the index filter, so IX_Readings_High is matched."),
         ]);
 }

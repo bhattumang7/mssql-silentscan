@@ -181,7 +181,7 @@ public static class IndexHintScanner
 
 
         private CatalogIndex? FindKeyedIndex(CatalogTable table, string hintedName) =>
-            table.Indexes.FirstOrDefault(i => i.KeyColumns.Count > 0 && catalog.IdentifierComparer.Equals(i.Name, hintedName));
+            table.Indexes.FirstOrDefault(i => i.KeyColumns.Count > 0 && !i.IsDisabled && catalog.IdentifierComparer.Equals(i.Name, hintedName));
 
         private bool IsCoveringScanWithNoPredicate(
             CatalogIndex index, CatalogTable table,

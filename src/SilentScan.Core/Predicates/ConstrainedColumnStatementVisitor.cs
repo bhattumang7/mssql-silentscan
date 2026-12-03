@@ -23,13 +23,11 @@ internal sealed record ConstrainedStatement(
             WhereCondition, columnRef => Walker.ResolveColumnFacts(columnRef, ScopeChain));
 }
 
-internal abstract class ConstrainedColumnStatementVisitor(string sourcePath, DatabaseCatalog catalog) : IModuleRule
+internal abstract class ConstrainedColumnStatementVisitor(string sourcePath, DatabaseCatalog catalog) : VariableTrackingModuleRule(catalog), IModuleRule
 {
     private static readonly IReadOnlyDictionary<string, ResolvedRelation> EmptyResolvedViews = new Dictionary<string, ResolvedRelation>();
 
     protected string SourcePath { get; } = sourcePath;
-
-    protected DatabaseCatalog Catalog { get; } = catalog;
 
     protected abstract void InspectStatement(ConstrainedStatement statement);
 

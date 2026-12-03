@@ -114,6 +114,8 @@ public static class SarifRuleCatalog
     public const string MultiReferencedCteRuleId = FindingRuleIds.MultiReferencedCteRuleId;
     public const string PartialCompositeForeignKeyJoinRuleId = FindingRuleIds.PartialCompositeForeignKeyJoinRuleId;
     public const string OuterJoinPredicateCollapseRuleId = FindingRuleIds.OuterJoinPredicateCollapseRuleId;
+    public const string OrAcrossColumnsWithOuterReferenceRuleId = FindingRuleIds.OrAcrossColumnsWithOuterReferenceRuleId;
+    public const string WindowPartitionVariableBelowCompat160RuleId = FindingRuleIds.WindowPartitionVariableBelowCompat160RuleId;
     public const string ConcatenatedValueInConstantSqlRuleId = FindingRuleIds.ConcatenatedValueInConstantSqlRuleId;
     public const string ExecStringConcatenatesParameterizableValueRuleId = FindingRuleIds.ExecStringConcatenatesParameterizableValueRuleId;
     public const string TempTableExecShapeColumnTypeMismatchRuleId = FindingRuleIds.TempTableExecShapeColumnTypeMismatchRuleId;
@@ -139,6 +141,7 @@ public static class SarifRuleCatalog
     public static string TransactionHygieneRuleId(TransactionHygieneFindingKind kind) => FindingRuleIds.TransactionHygieneRuleId(kind);
     public const string OutputParameterRuleId = FindingRuleIds.OutputParameterRuleId;
     public const string CompositeIndexLeadingColumnRuleId = FindingRuleIds.CompositeIndexLeadingColumnRuleId;
+    public const string LaterKeyPredicatesResidualRuleId = FindingRuleIds.LaterKeyPredicatesResidualRuleId;
     public const string MissingStatisticsRuleId = FindingRuleIds.MissingStatisticsRuleId;
     public static string IndexHintRuleId(IndexHintFindingKind kind) => FindingRuleIds.IndexHintRuleId(kind);
     public const string AmbiguousDateLiteralConversionRuleId = FindingRuleIds.AmbiguousDateLiteralConversionRuleId;

@@ -416,6 +416,31 @@ public static class ScalarExpressionResolver
         return null;
     }
 
+    internal static bool IsDirectTableColumn(
+        ColumnReferenceExpression columnRef,
+        IReadOnlyList<(IReadOnlyDictionary<string, ScopeEntry> ByAlias, IReadOnlyList<ScopeEntry> Ordered)> scopeChain,
+        string tableQualifiedName,
+        DatabaseCatalog catalog)
+    {
+        var identifiers = columnRef.MultiPartIdentifier.Identifiers;
+        var columnName = identifiers[^1].Value;
+        foreach (var (byAlias, ordered) in scopeChain)
+        {
+            var candidates = identifiers.Count >= 2
+                ? EntriesForQualifier(byAlias, identifiers[^2].Value)
+                : [.. ordered.Where(entry => entry.Relation.FindColumn(columnName, catalog.IdentifierComparer) is not null)];
+            if (candidates.Count > 0)
+            {
+                return candidates is [{ IsViewLayer: false, Relation.QualifiedName: { } name }] && catalog.IdentifierComparer.Equals(name, tableQualifiedName);
+            }
+        }
+
+        return false;
+    }
+
+    private static List<ScopeEntry> EntriesForQualifier(IReadOnlyDictionary<string, ScopeEntry> byAlias, string qualifier) =>
+        byAlias.TryGetValue(qualifier, out var entry) ? [entry] : [];
+
     internal static ColumnProvenance BumpDepthIfViewLayer(ColumnProvenance provenance, bool isViewLayer)
     {
         if (!isViewLayer)

@@ -59,6 +59,8 @@ public static class SarifReportWriter
         results.AddRange(report.Find<SelfReferencingDmlFinding>("SelfReferencingDmlScanner").Select(ToResult));
         results.AddRange(report.Find<PartialCompositeForeignKeyJoinFinding>("PartialCompositeForeignKeyJoinScanner").Select(ToResult));
         results.AddRange(report.Find<OuterJoinPredicateCollapseFinding>(nameof(OuterJoinPredicateCollapseScanner)).Select(ToResult));
+        results.AddRange(report.Find<OrAcrossColumnsFinding>(nameof(OrAcrossColumnsScanner)).Select(ToResult));
+        results.AddRange(report.Find<WindowPartitionVariableFinding>(nameof(WindowPartitionVariableScanner)).Select(ToResult));
         results.AddRange(report.Find<SetOptionFinding>("SetOptionScanner").Select(ToResult));
         results.AddRange(report.Find<TemporalTableHistoryIndexGapFinding>("TemporalTableHistoryIndexGapScanner").Select(ToResult));
         results.AddRange(report.Find<WindowFrameFinding>("WindowFrameScanner").Select(ToResult));
@@ -66,6 +68,7 @@ public static class SarifReportWriter
         results.AddRange(report.Find<ViewOrderingFinding>("ViewOrderingScanner").Select(ToResult));
         results.AddRange(report.Find<TransactionHygieneFinding>("TransactionHygieneScanner").Select(ToResult));
         results.AddRange(report.Find<CompositeIndexLeadingColumnFinding>("CompositeIndexLeadingColumnScanner").Select(ToResult));
+        results.AddRange(report.Find<LaterKeyPredicatesResidualFinding>("LaterKeyPredicatesResidualScanner").Select(ToResult));
         results.AddRange(report.Find<IndexHintFinding>("IndexHintScanner").Select(ToResult));
         results.AddRange(report.Find<AmbiguousDateLiteralConversionFinding>("AmbiguousDateLiteralConversionScanner").Select(ToResult));
         results.AddRange(report.Find<CartesianJoinFinding>("CartesianJoinScanner").Select(ToResult));
@@ -212,10 +215,16 @@ public static class SarifReportWriter
     {
         var ruleId = SarifRuleCatalog.RuleId(SarifRuleCatalog.Tier1RuleId(finding.Kind), finding.Confidence);
 
+        var detail = finding.Detail is null ? string.Empty : $" ({finding.Detail})";
+        if (finding.Kind == SargabilityFindingKind.PartitionEliminationLost)
+        {
+            var partitionMessage = $"Column '{finding.ColumnName}' is the partitioning column of '{finding.TableQualifiedName}' and is wrapped{detail}, so the plan reads every partition.{DynamicSqlOriginNote(finding.DynamicSqlCallSite)}";
+            return BuildResult(ruleId, FloorLevelForConfidence(LevelWarning, finding.Confidence), partitionMessage, finding.SourcePath, finding.Line, finding.Column);
+        }
+
         var isConfirmedIndexed = finding.Indexed == true;
         var level = isConfirmedIndexed ? LevelWarning : LevelNote;
         level = FloorLevelForConfidence(level, finding.Confidence);
-        var detail = finding.Detail is null ? string.Empty : $" ({finding.Detail})";
         var indexNote = finding.TableQualifiedName is { } table
             ? $" [{table}.{finding.ColumnName}, indexed={IndexedDisplay(finding.Indexed)}]"
             : string.Empty;
@@ -377,6 +386,27 @@ public static class SarifReportWriter
         return BuildResult(ruleId, level, message, finding.SourcePath, finding.Line, startColumn: finding.Column);
     }
 
+    private static SarifResult ToResult(OrAcrossColumnsFinding finding)
+    {
+        var ruleId = SarifRuleCatalog.RuleId(SarifRuleCatalog.OrAcrossColumnsWithOuterReferenceRuleId, finding.Confidence);
+        var level = FloorLevelForConfidence(LevelWarning, finding.Confidence);
+        var columns = string.Join(", ", finding.ArmColumns);
+        var message =
+            $"This OR compares different columns ({columns}) of {finding.TableQualifiedName} ({finding.TableAlias}) with another table in this {finding.Form.Label()}. Each column leads an index, but with the OR reading another table the engine does not seek per column: it scans {finding.TableQualifiedName} under a Table Spool and re-tests the OR for every outer row. One join or EXISTS per column combined with UNION, or a FORCESEEK hint, seeks each index.";
+
+        return BuildResult(ruleId, level, message, finding.SourcePath, finding.Line, startColumn: finding.Column);
+    }
+
+    private static SarifResult ToResult(WindowPartitionVariableFinding finding)
+    {
+        var ruleId = SarifRuleCatalog.RuleId(SarifRuleCatalog.WindowPartitionVariableBelowCompat160RuleId, finding.Confidence);
+        var level = FloorLevelForConfidence(LevelWarning, finding.Confidence);
+        var message =
+            $"The filter on {finding.PartitionColumn} compares it with {finding.VariableName}, but {finding.TableQualifiedName} is read through a window function partitioned by that column at compatibility level {finding.CompatibilityLevel}. Below level 160 the optimizer does not push a variable or parameter filter below the window function, so it reads the table without a seek on [{finding.IndexName}] and filters afterwards. A literal value, OPTION (RECOMPILE), or compatibility level 160 or higher lets the filter reach the index.";
+
+        return BuildResult(ruleId, level, message, finding.SourcePath, finding.Line, startColumn: finding.Column);
+    }
+
     private static SarifResult ToResult(SetOptionFinding finding)
     {
 
@@ -463,7 +493,7 @@ public static class SarifReportWriter
         var ruleId = SarifRuleCatalog.RuleId(SarifRuleCatalog.FilteredIndexParameterMismatchRuleId, finding.Confidence);
         var level = FloorLevelForConfidence(LevelError, finding.Confidence);
         var operandKind = finding.IsFormalParameter ? "formal parameter" : "local variable";
-        var message = $"'{finding.TableQualifiedName}.{finding.ColumnName}' {finding.Operator} {finding.VariableName} - filtered index '{finding.IndexName ?? "<unnamed>"}' filters this exact column against the literal {finding.FilterLiteralText}, but the optimizer can only match a filtered index against a query that restates its filter with a LITERAL, never a {operandKind}. This query can never use that index, no matter what value {finding.VariableName} holds at runtime - a compile-time limitation OPTION (RECOMPILE) does not fix.";
+        var message = $"'{finding.TableQualifiedName}.{finding.ColumnName}' {finding.Operator} {finding.VariableName} - filtered index '{finding.IndexName ?? "<unnamed>"}' has the filter {finding.FilterDefinition}, and the optimizer only matches a filtered index when the query's own conditions imply that filter. A {operandKind} gives the optimizer no value for this column, only that it is not null, so the index is not used and the plan carries an unmatched-indexes warning, whatever value {finding.VariableName} holds at runtime. OPTION (RECOMPILE) lets the statement embed the value and match the index.";
 
         return BuildResult(ruleId, level, message, finding.SourcePath, finding.Line, startColumn: finding.Column);
     }
@@ -825,6 +855,17 @@ public static class SarifReportWriter
         var indexLabel = finding.IndexName ?? "(unnamed index)";
         var message =
             $"Index {indexLabel} on {finding.TableQualifiedName} is keyed ({string.Join(", ", finding.IndexKeyColumns)}) - this query constrains {finding.ViolatingColumnName} (key position {finding.ViolatingColumnPosition}) but never binds the leading key column {finding.IndexKeyColumns[0]} anywhere in the statement, and no other index on this table leads with {finding.ViolatingColumnName} either, so nothing here can seek {finding.ViolatingColumnName} through a real index.";
+
+        return BuildResult(ruleId, level, message, finding.SourcePath, finding.Line, finding.Column);
+    }
+
+    private static SarifResult ToResult(LaterKeyPredicatesResidualFinding finding)
+    {
+        var ruleId = SarifRuleCatalog.RuleId(SarifRuleCatalog.LaterKeyPredicatesResidualRuleId, finding.Confidence);
+        var level = FloorLevelForConfidence(LevelWarning, finding.Confidence);
+        var plural = finding.ResidualColumnNames.Count > 1;
+        var message =
+            $"Index {finding.IndexName ?? "(unnamed index)"} on {finding.TableQualifiedName} is keyed ({finding.KeyColumnsWithDirection}): {finding.Consequence}, so the predicate{(plural ? "s" : string.Empty)} on {string.Join(", ", finding.ResidualColumnNames)} become{(plural ? string.Empty : "s")} residual predicate{(plural ? "s" : string.Empty)} in the plan, checked against every row the seek reads instead of narrowing the seek.";
 
         return BuildResult(ruleId, level, message, finding.SourcePath, finding.Line, finding.Column);
     }

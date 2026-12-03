@@ -251,16 +251,10 @@ public abstract class RuleVerifier<TFinding> : IRuleVerifier
             return NotDecided("The condition changed no rows, so nothing was put in place to observe.");
         }
 
-        if (perturbation.TouchesReadAfterCondition)
+        if (perturbation.TouchesReadAfterCondition
+            && await TouchedObjectsUnreadAsync(connection, transaction, statement, perturbation, cancellationToken) is { } unread)
         {
-            var touched = perturbation.Touches.OfType<TouchedObject>().ToList();
-            var planXml = perturbation.PlanCompiledInModule
-                ? await ModulePlanOfAsync(connection, transaction, statement, cancellationToken)
-                : await PlanOfAsync(connection, transaction, PlanText(statement), cancellationToken);
-            if (planXml is null || !PlanReadsObjects(planXml, touched))
-            {
-                return NotDecided($"Even with the condition applied the statement's plan does not read {string.Join(", ", touched.Select(NameOf))}, so the claim cannot be observed through it.");
-            }
+            return unread;
         }
 
         var applied = AppliedStatementOf(perturbation, statement);
@@ -269,8 +263,29 @@ public abstract class RuleVerifier<TFinding> : IRuleVerifier
             return NotDecided("The statement cannot be rewritten to apply the condition.");
         }
 
-        var perturbed = await ObserveOnceAsync(connection, transaction, applied, observe, cancellationToken);
+        Observation perturbed;
+        try
+        {
+            perturbed = await ObserveOnceAsync(connection, transaction, applied, observe, cancellationToken);
+        }
+        catch (SqlException ex) when (perturbation.EngineRefusalRefutes(ex))
+        {
+            return new EngineVerification(EngineVerdict.Refuted, $"The engine refused the changed statement the claim depends on: {ex.Message}", engineRefusal: true);
+        }
+
         return Classify(perturbation, baseline, perturbed);
+    }
+
+    private static async Task<EngineVerification?> TouchedObjectsUnreadAsync(
+        SqlConnection connection, SqlTransaction transaction, string statement, Perturbation perturbation, CancellationToken cancellationToken)
+    {
+        var touched = perturbation.Touches.OfType<TouchedObject>().ToList();
+        var planXml = perturbation.PlanCompiledInModule
+            ? await ModulePlanOfAsync(connection, transaction, statement, cancellationToken)
+            : await PlanOfAsync(connection, transaction, PlanText(statement), cancellationToken);
+        return planXml is null || !PlanReadsObjects(planXml, touched)
+            ? NotDecided($"Even with the condition applied the statement's plan does not read {string.Join(", ", touched.Select(NameOf))}, so the claim cannot be observed through it.")
+            : null;
     }
 
     private static bool IsPlanComparison(Difference expected) =>

@@ -1302,6 +1302,7 @@ public static partial class CatalogBuilder
                 [.. createIndex.IncludeColumns.Select(c => c.MultiPartIdentifier.Identifiers[^1].Value)],
                 IsFiltered: createIndex.FilterPredicate is not null,
                 IsClustered: createIndex.Clustered == true,
+                KeyColumnIsDescendingRaw: DescendingFlags(createIndex.Columns),
                 IgnoreDupKey: ignoreDupKey,
                 AllowRowLocks: allowRowLocks,
                 AllowPageLocks: allowPageLocks,
@@ -1419,6 +1420,7 @@ public static partial class CatalogBuilder
                     [.. constraint.Columns.Select(ColumnName)],
                     IncludedColumns: [],
                     IsClustered: constraint.Clustered ?? constraint.IsPrimaryKey,
+                    KeyColumnIsDescendingRaw: DescendingFlags(constraint.Columns),
                     IgnoreDupKey: ignoreDupKey,
                     AllowRowLocks: allowRowLocks,
                     AllowPageLocks: allowPageLocks,
@@ -1591,19 +1593,7 @@ public static partial class CatalogBuilder
                     isNullable = nullable.Nullable;
                     break;
                 case UniqueConstraintDefinition unique:
-                    var (ignoreDupKey, allowRowLocks, allowPageLocks, optimizeForSequentialKey) = ResolveIndexStateOptions(unique.IndexOptions);
-                    inlineIndexes.Add(new CatalogIndex(
-                        unique.ConstraintIdentifier?.Value,
-                        unique.IsPrimaryKey ? CatalogIndexKind.PrimaryKey : CatalogIndexKind.UniqueConstraint,
-                        IsUnique: true,
-                        unique.Columns.Count > 0 ? [.. unique.Columns.Select(ColumnName)] : [columnName],
-                        IncludedColumns: [],
-                        IsClustered: unique.Clustered ?? unique.IsPrimaryKey,
-                        IgnoreDupKey: ignoreDupKey,
-                        AllowRowLocks: allowRowLocks,
-                        AllowPageLocks: allowPageLocks,
-                        OptimizeForSequentialKey: optimizeForSequentialKey));
-
+                    inlineIndexes.Add(BuildInlineUniqueIndex(unique, columnName));
                     if (unique.IsPrimaryKey)
                     {
                         isNullable = false;
@@ -1614,6 +1604,24 @@ public static partial class CatalogBuilder
         }
 
         return isNullable && columnDefinition.IdentityOptions is null;
+    }
+
+    private static CatalogIndex BuildInlineUniqueIndex(UniqueConstraintDefinition unique, string columnName)
+    {
+        var (ignoreDupKey, allowRowLocks, allowPageLocks, optimizeForSequentialKey) = ResolveIndexStateOptions(unique.IndexOptions);
+        var hasColumns = unique.Columns.Count > 0;
+        return new CatalogIndex(
+            unique.ConstraintIdentifier?.Value,
+            unique.IsPrimaryKey ? CatalogIndexKind.PrimaryKey : CatalogIndexKind.UniqueConstraint,
+            IsUnique: true,
+            hasColumns ? [.. unique.Columns.Select(ColumnName)] : [columnName],
+            IncludedColumns: [],
+            IsClustered: unique.Clustered ?? unique.IsPrimaryKey,
+            KeyColumnIsDescendingRaw: hasColumns ? DescendingFlags(unique.Columns) : [false],
+            IgnoreDupKey: ignoreDupKey,
+            AllowRowLocks: allowRowLocks,
+            AllowPageLocks: allowPageLocks,
+            OptimizeForSequentialKey: optimizeForSequentialKey);
     }
 
     private static bool IsColumnstoreIndexType(IndexType? indexType) =>
@@ -1631,11 +1639,15 @@ public static partial class CatalogBuilder
             IsFiltered: inlineIndex.FilterPredicate is not null,
             IsColumnstore: IsColumnstoreIndexType(inlineIndex.IndexType),
             IsClustered: inlineIndex.IndexType?.IndexTypeKind is IndexTypeKind.Clustered or IndexTypeKind.ClusteredColumnStore,
+            KeyColumnIsDescendingRaw: inlineIndex.Columns.Count > 0 ? DescendingFlags(inlineIndex.Columns) : [false],
             IgnoreDupKey: ignoreDupKey,
             AllowRowLocks: allowRowLocks,
             AllowPageLocks: allowPageLocks,
             OptimizeForSequentialKey: optimizeForSequentialKey);
     }
+
+    private static List<bool> DescendingFlags(IList<ColumnWithSortOrder> columns) =>
+        [.. columns.Select(column => column.SortOrder == SortOrder.Descending)];
 
     private static string ColumnName(ColumnWithSortOrder columnWithSortOrder) =>
         columnWithSortOrder.Column.MultiPartIdentifier.Identifiers[^1].Value;

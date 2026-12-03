@@ -25,7 +25,8 @@ public static class TypedPredicateExtractor
             callGraph,
             ScalarStatementSetting.Resolve(parseResult.Fragment, numericRoundAbortOn),
             ScalarStatementSetting.Resolve(
-                parseResult.Fragment, SetOptionByStatementResolver.ResolveCertain(parseResult.Fragment, SetOptions.NumericRoundAbort, setting: true)));
+                parseResult.Fragment, SetOptionByStatementResolver.ResolveCertain(parseResult.Fragment, SetOptions.NumericRoundAbort, setting: true)),
+            PredicateBlocks.Build(parseResult.Fragment));
         var rule = new Rule(parseResult.SourcePath, catalog, resolvedViews, externalVariables, ledger, callerScopeByCalleeScope, settings);
         var walker = new ModuleWalker(
             parseResult.SourcePath, catalog, resolvedViews, rules: [rule],
@@ -48,7 +49,8 @@ public static class TypedPredicateExtractor
         IReadOnlyDictionary<TSqlStatement, bool> AnsiWarningsOff,
         ProcCallGraph? CallGraph,
         IReadOnlyDictionary<TSqlFragment, bool> NumericRoundAbortOnAtExpression,
-        IReadOnlyDictionary<TSqlFragment, bool> NumericRoundAbortCertainlyOnAtExpression);
+        IReadOnlyDictionary<TSqlFragment, bool> NumericRoundAbortCertainlyOnAtExpression,
+        PredicateBlocks PredicateBlocks);
 
     private sealed class Rule(
         string sourcePath,
@@ -136,43 +138,36 @@ public static class TypedPredicateExtractor
 
         public List<FilteredIndexParameterMismatchFinding> FilteredIndexParameterMismatchFindings { get; } = [];
 
-        private Dictionary<(string Table, string Column), List<(string? IndexName, string LiteralText)>>? _literalEqualityFilteredIndexesByColumn;
+        private sealed record ParsedFilteredIndex(string? Name, string FilterDefinition, FilteredIndexFilter Filter);
 
-        private Dictionary<(string Table, string Column), List<(string? IndexName, string LiteralText)>> LiteralEqualityFilteredIndexesByColumn
+        private readonly Dictionary<CatalogTable, IReadOnlyList<ParsedFilteredIndex>> _filteredIndexesByTable = new(ReferenceEqualityComparer.Instance);
+
+        private IReadOnlyList<ParsedFilteredIndex> FilteredIndexesOf(CatalogTable table)
         {
-            get
+            if (_filteredIndexesByTable.TryGetValue(table, out var cached))
             {
-                if (_literalEqualityFilteredIndexesByColumn is not null)
-                {
-                    return _literalEqualityFilteredIndexesByColumn;
-                }
-
-                var map = new Dictionary<(string, string), List<(string?, string)>>(TableColumnKeyComparer.For(catalog));
-                foreach (var table in catalog.Tables)
-                {
-                    foreach (var index in table.Indexes)
-                    {
-                        if (!index.IsFiltered || index.FilterDefinition is not { } filterDefinition
-                            || IndexDesignScanner.TryExtractSimpleLiteralEqualityFilter(filterDefinition, catalog.CompatibilityLevel) is not { } extracted)
-                        {
-                            continue;
-                        }
-
-                        var key = (table.QualifiedName, extracted.ColumnName);
-                        if (!map.TryGetValue(key, out var entries))
-                        {
-                            entries = [];
-                            map[key] = entries;
-                        }
-
-                        entries.Add((index.Name, extracted.LiteralText));
-                    }
-                }
-
-                _literalEqualityFilteredIndexesByColumn = map;
-                return map;
+                return cached;
             }
+
+            var parsed = new List<ParsedFilteredIndex>();
+            foreach (var index in table.Indexes.Where(i => i.IsFiltered && !i.IsDisabled && i.FilterDefinition is not null))
+            {
+                if (FilteredIndexFilter.TryParse(index.FilterDefinition!, catalog.CompatibilityLevel, table, catalog.IdentifierComparer) is { } filter
+                    && !TableConstrainsAnyColumnOf(table, filter))
+                {
+                    parsed.Add(new ParsedFilteredIndex(index.Name, index.FilterDefinition!, filter));
+                }
+            }
+
+            _filteredIndexesByTable[table] = parsed;
+            return parsed;
         }
+
+        private bool TableConstrainsAnyColumnOf(CatalogTable table, FilteredIndexFilter filter) =>
+            catalog.CheckConstraints.Any(check =>
+                !check.IsDisabled
+                && catalog.IdentifierComparer.Equals(check.TableQualifiedName, table.QualifiedName)
+                && (string.IsNullOrWhiteSpace(check.DefinitionText) || filter.IsMentionedIn(check.DefinitionText)));
 
         private SqlType? _scalarReturnType;
 
@@ -1635,7 +1630,7 @@ public static class TypedPredicateExtractor
             if (!isNotIn && node.Values is [VariableReference only]
                 && ResolvePredicateOperand(only, scopeChain, walker) is { } single)
             {
-                TryAddFilteredIndexParameterMismatchFinding(column, single, "IN", node);
+                TryAddFilteredIndexParameterMismatchFinding(column, single, "IN", node, walker);
             }
 
             var inOperator = isNotIn ? "NOT IN" : "IN";
@@ -1872,7 +1867,7 @@ public static class TypedPredicateExtractor
             TryAddUnderLengthParameterFinding(column, other, otherIsLiteral, operatorText, node);
             TryAddAnsiPaddingMismatchFinding(column, other, operatorText, node, walker);
             TryAddLocalVariablePredicateFinding(column, other, operatorText, node);
-            TryAddFilteredIndexParameterMismatchFinding(column, other, operatorText, node);
+            TryAddFilteredIndexParameterMismatchFinding(column, other, operatorText, node, walker);
         }
 
         private void RecordColumnPinnedByValue(PredicateOperand.Column column, PredicateOperand other, string operatorText, TSqlFragment node)
@@ -1922,99 +1917,51 @@ public static class TypedPredicateExtractor
                 && index.KeyColumns.Count == 1
                 && catalog.IdentifierComparer.Equals(index.KeyColumns[0], column.ColumnName));
 
-        private bool IsPinnedToFilterLiteral(TSqlFragment parameterPredicate, string literalText, SqlType? columnType)
+        private static ColumnReferenceExpression? TriggerColumnReference(TSqlFragment node) => node switch
         {
-            var columnPath = parameterPredicate switch
-            {
-                BooleanComparisonExpression comparison => ColumnPath(comparison.FirstExpression, comparison.SecondExpression),
-                InPredicate inList => ColumnPath(inList.Expression, inList.Expression),
-                _ => null,
-            };
+            BooleanComparisonExpression comparison =>
+                FilteredIndexLiterals.Unwrap(comparison.FirstExpression) as ColumnReferenceExpression
+                    ?? FilteredIndexLiterals.Unwrap(comparison.SecondExpression) as ColumnReferenceExpression,
+            InPredicate inList => FilteredIndexLiterals.Unwrap(inList.Expression) as ColumnReferenceExpression,
+            LikePredicate like => FilteredIndexLiterals.Unwrap(like.FirstExpression) as ColumnReferenceExpression,
+            BooleanTernaryExpression ternary => FilteredIndexLiterals.Unwrap(ternary.FirstExpression) as ColumnReferenceExpression,
+            _ => null,
+        };
 
-            if (columnPath is null || !_whereEqualityScopes.TryPeek(out var scope))
-            {
-                return false;
-            }
-
-            var restated = FilterRestatements.None;
-            foreach (var conjunct in scope.TopLevelConjuncts)
-            {
-                var effect = RestatementBy(conjunct, columnPath, literalText, columnType);
-                if (effect.HasFlag(FilterRestatements.Complete))
-                {
-                    return true;
-                }
-
-                restated |= effect;
-            }
-
-            return restated.HasFlag(FilterRestatements.Lower | FilterRestatements.Upper);
-        }
-
-        [Flags]
-        private enum FilterRestatements
-        {
-            None = 0,
-            Lower = 1,
-            Upper = 2,
-            Complete = 4,
-        }
-
-        private static bool IsOnColumn(ScalarExpression expression, string columnPath) =>
-            string.Equals(ColumnPath(expression, expression), columnPath, StringComparison.OrdinalIgnoreCase);
-
-        private static bool RestatesFilterLiteral(ScalarExpression expression, string literalText, SqlType? columnType) =>
-            UnwrapParentheses(expression) is Literal literal && FilteredIndexLiteralEquivalence.Matches(literalText, literal, columnType);
-
-        private static FilterRestatements RestatementBy(BooleanExpression conjunct, string columnPath, string literalText, SqlType? columnType)
-        {
-            bool OnColumn(ScalarExpression expression) => IsOnColumn(expression, columnPath);
-            bool Restates(ScalarExpression expression) => RestatesFilterLiteral(expression, literalText, columnType);
-
-            switch (conjunct)
-            {
-                case BooleanComparisonExpression { ComparisonType: BooleanComparisonType.Equals } equality:
-                    return OnColumn(equality.FirstExpression) && Restates(equality.SecondExpression)
-                        || OnColumn(equality.SecondExpression) && Restates(equality.FirstExpression)
-                        ? FilterRestatements.Complete
-                        : FilterRestatements.None;
-                case BooleanComparisonExpression { ComparisonType: BooleanComparisonType.GreaterThanOrEqualTo } atLeast:
-                    return Bound(OnColumn(atLeast.FirstExpression) && Restates(atLeast.SecondExpression), OnColumn(atLeast.SecondExpression) && Restates(atLeast.FirstExpression));
-                case BooleanComparisonExpression { ComparisonType: BooleanComparisonType.LessThanOrEqualTo } atMost:
-                    return Bound(OnColumn(atMost.SecondExpression) && Restates(atMost.FirstExpression), OnColumn(atMost.FirstExpression) && Restates(atMost.SecondExpression));
-                case InPredicate { NotDefined: false, Subquery: null, Values: [var only] } list
-                    when OnColumn(list.Expression) && Restates(only):
-                    return FilterRestatements.Complete;
-                case BooleanTernaryExpression { TernaryExpressionType: BooleanTernaryExpressionType.Between } between
-                    when OnColumn(between.FirstExpression) && Restates(between.SecondExpression) && Restates(between.ThirdExpression):
-                    return FilterRestatements.Complete;
-                default:
-                    return FilterRestatements.None;
-            }
-        }
-
-        private static FilterRestatements Bound(bool lower, bool upper) =>
-            (lower ? FilterRestatements.Lower : FilterRestatements.None) | (upper ? FilterRestatements.Upper : FilterRestatements.None);
-
-        private static string? ColumnPath(ScalarExpression first, ScalarExpression second) =>
-            (first as ColumnReferenceExpression ?? second as ColumnReferenceExpression)?.MultiPartIdentifier is { } name
-                ? string.Join('.', name.Identifiers.Select(identifier => identifier.Value))
-                : null;
-
-        private void TryAddFilteredIndexParameterMismatchFinding(PredicateOperand.Column column, PredicateOperand other, string operatorText, TSqlFragment node)
+        private void TryAddFilteredIndexParameterMismatchFinding(
+            PredicateOperand.Column column, PredicateOperand other, string operatorText, TSqlFragment node, ModuleWalker walker)
         {
             if (_statementHasOptionRecompile
+                || column.Depth > 0
+                || column.ImmediateRelationQualifiedName is not null
                 || other is not PredicateOperand.Value { VariableName: { } variableName, IsFormalParameter: var isFormalParameter }
-                || !LiteralEqualityFilteredIndexesByColumn.TryGetValue((column.TableQualifiedName, column.ColumnName), out var candidates))
+                || TriggerColumnReference(node) is not { } reference
+                || catalog.Find(column.TableQualifiedName, walker.CurrentProcScope) is not { } table
+                || table.FindColumn(column.ColumnName, catalog.IdentifierComparer) is not { } filterColumn)
             {
                 return;
             }
 
-            foreach (var (indexName, literalText) in candidates.Where(c => !IsPinnedToFilterLiteral(node, c.LiteralText, column.Type)))
+            var scopeChain = walker.CurrentScopeChain();
+            if (!ScalarExpressionResolver.IsDirectTableColumn(reference, scopeChain, column.TableQualifiedName, catalog))
             {
-                FilteredIndexParameterMismatchFindings.Add(new FilteredIndexParameterMismatchFinding(
-                    column.TableQualifiedName, column.ColumnName, indexName, literalText,
-                    variableName, isFormalParameter, operatorText, sourcePath, node.StartLine, node.StartColumn));
+                return;
+            }
+
+            var qualifiers = reference.MultiPartIdentifier.Identifiers;
+            var instanceQualifier = qualifiers.Count > 1 ? qualifiers[^2].Value : null;
+            var conjuncts = settings.PredicateBlocks.ConjunctsAround(node);
+            foreach (var index in FilteredIndexesOf(table).Where(i => i.Filter.Columns.ContainsKey(filterColumn.Name)))
+            {
+                var resolver = new QueryFilterColumnResolver(
+                    table, index.Filter, instanceQualifier,
+                    c => ScalarExpressionResolver.ResolveColumnReference(c, scopeChain, sourcePath, ledger: null, catalog), catalog.IdentifierComparer);
+                if (new FilteredIndexImplication(index.Filter, resolver, catalog.IdentifierComparer).IsBlockedByParameter(conjuncts, node, filterColumn.Name))
+                {
+                    FilteredIndexParameterMismatchFindings.Add(new FilteredIndexParameterMismatchFinding(
+                        column.TableQualifiedName, column.ColumnName, index.Name, index.FilterDefinition,
+                        variableName, isFormalParameter, operatorText, sourcePath, node.StartLine, node.StartColumn));
+                }
             }
         }
 
@@ -2095,13 +2042,18 @@ public static class TypedPredicateExtractor
             _directPredicateOperand = expression as ColumnReferenceExpression;
             try
             {
-                return ResolveOperand(expression, scopeChain, walker);
+                return WithExplicitCollation(expression, ResolveOperand(expression, scopeChain, walker));
             }
             finally
             {
                 _directPredicateOperand = previous;
             }
         }
+
+        private static PredicateOperand WithExplicitCollation(ScalarExpression expression, PredicateOperand operand) =>
+            expression is PrimaryExpression { Collation.Value: { } collationName } && operand is PredicateOperand.Value { Type: { IsStringFamily: true } type } value
+                ? value with { Type = type with { Collation = new Collation(collationName, CollationSource.ExplicitCollateClause) } }
+                : operand;
 
         private PredicateOperand ResolveOperand(ScalarExpression expression, ScopeChain scopeChain, ModuleWalker walker)
         {

@@ -110,6 +110,8 @@ public static class ReadableScanReportWriter
         blocks.AddRange(MultiReferencedCte(report, headingLevel, pathBase));
         blocks.AddRange(PartialCompositeForeignKeyJoin(report, headingLevel, pathBase));
         blocks.AddRange(OuterJoinPredicateCollapse(report, headingLevel, pathBase));
+        blocks.AddRange(OrAcrossColumns(report, headingLevel, pathBase));
+        blocks.AddRange(WindowPartitionVariable(report, headingLevel, pathBase));
         blocks.AddRange(SetOption(report, headingLevel, pathBase));
         blocks.AddRange(UnparameterizedDynamicSql(report, headingLevel, pathBase));
         blocks.AddRange(TempTableExecShape(report, headingLevel, pathBase));
@@ -121,6 +123,7 @@ public static class ReadableScanReportWriter
         blocks.AddRange(ViewOrdering(report, headingLevel, pathBase));
         blocks.AddRange(TransactionHygiene(report, headingLevel, pathBase));
         blocks.AddRange(CompositeIndexLeadingColumn(report, headingLevel, pathBase));
+        blocks.AddRange(LaterKeyPredicatesResidual(report, headingLevel, pathBase));
         blocks.AddRange(MissingStatistics(report, headingLevel, pathBase));
         blocks.AddRange(IndexHint(report, headingLevel, pathBase));
         blocks.AddRange(AmbiguousDateLiteralConversion(report, headingLevel, pathBase));
@@ -243,7 +246,10 @@ public static class ReadableScanReportWriter
         AddCount(counts, "RANGE window-function frames", report.Find<WindowFrameFinding>(nameof(WindowFrameScanner)).Count);
         AddCount(counts, "REPLICATE/REPLACE/SPACE constant-provable result truncation", report.Find<BoundedStringBuiltinTruncationFinding>(nameof(BoundedStringBuiltinTruncationScanner)).Count);
         AddCount(counts, "View/inline TVF ordering not guaranteed", report.Find<ViewOrderingFinding>(nameof(ViewOrderingScanner)).Count);
+        AddCount(counts, "ORs across different columns of one table with an outer reference", report.Find<OrAcrossColumnsFinding>(nameof(OrAcrossColumnsScanner)).Count);
+        AddCount(counts, "Variable filters on a window PARTITION BY column below compatibility level 160", report.Find<WindowPartitionVariableFinding>(nameof(WindowPartitionVariableScanner)).Count);
         AddCount(counts, "Composite index leading-column violations", report.Find<CompositeIndexLeadingColumnFinding>(nameof(CompositeIndexLeadingColumnScanner)).Count);
+        AddCount(counts, "Later key predicates that become residual", report.Find<LaterKeyPredicatesResidualFinding>(nameof(LaterKeyPredicatesResidualScanner)).Count);
         AddCount(counts, "Predicate columns with no applicable statistic and auto-create disabled", report.Find<MissingStatisticsFinding>(nameof(MissingStatisticsScanner)).Count);
         AddCount(counts, "INDEX hints naming a nonexistent or non-seekable index", report.Find<IndexHintFinding>(nameof(IndexHintScanner)).Count);
         AddCount(counts, "Ambiguous date literal cast/converted with no explicit style", report.Find<AmbiguousDateLiteralConversionFinding>(nameof(AmbiguousDateLiteralConversionScanner)).Count);
@@ -429,6 +435,7 @@ public static class ReadableScanReportWriter
         SargabilityFindingKind.RegexpPatternNoLiteralPrefix => "REGEXP_LIKE pattern has no anchored literal prefix",
         SargabilityFindingKind.RegexpSeekDropsMatches => "REGEXP_LIKE index seek leaves out matching rows",
         SargabilityFindingKind.LikeSeekDropsMatches => "LIKE index seek leaves out matching rows",
+        SargabilityFindingKind.PartitionEliminationLost => "Partitioning column wrapped, so every partition is read",
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unhandled SargabilityFindingKind."),
     };
 
@@ -450,6 +457,8 @@ public static class ReadableScanReportWriter
             "See the finding's own Detail for whether this specific comparison is a prefix match with a real sargable rewrite (col LIKE 'x%'), or a genuine substring search with none.",
         SargabilityFindingKind.LikeSeekDropsMatches =>
             "The set [^] with nothing before the closing bracket matches any one character, but the engine builds the index range from the literal text up to the caret, so a seek never reads rows the pattern matches. Write _ for any one character.",
+        SargabilityFindingKind.PartitionEliminationLost =>
+            "The engine narrows the partitions to read only from a comparison of the bare partitioning column with a value; once the column sits inside a function, arithmetic or conversion, the plan reads every partition of the table, as a scan or as one seek per partition. Compare the bare column with a range instead.",
         SargabilityFindingKind.RegexpSeekDropsMatches =>
             "The engine builds the index range from the literal start of the pattern without applying the flags or looking at the pattern after its first quantifier or class, so a seek never reads some rows the pattern matches. See the finding's own Detail for the flag or the pattern shape.",
         _ =>
@@ -837,19 +846,19 @@ public static class ReadableScanReportWriter
             yield break;
         }
 
-        yield return new ReadableBlock.Heading(level, $"Filtered index matched only against a literal, but the query uses a parameter/variable ({report.Find<FilteredIndexParameterMismatchFinding>(nameof(TypedPredicateExtractor)).Count})");
+        yield return new ReadableBlock.Heading(level, $"Filtered index not matched because the query compares a filter column to a parameter/variable ({report.Find<FilteredIndexParameterMismatchFinding>(nameof(TypedPredicateExtractor)).Count})");
         yield return new ReadableBlock.Paragraph(
-            "A real access-path defect, oracle-confirmed (SET SHOWPLAN_XML, 2026-08-18): the optimizer can only match a filtered index against a query whose own WHERE clause restates the filter with a LITERAL value - a query filtering the same column via a parameter or local variable can never use that index, even when the runtime value is identical to the index's own filter literal. Not a cardinality-estimate risk like a plain local-variable predicate; the access path itself is unavailable. Not suppressed by OPTION (RECOMPILE)/WITH RECOMPILE - confirmed directly that a recompiled plan still cannot match the index, since the limitation is evaluated against the predicate's compile-time shape, not its runtime value.");
+            "A real access-path defect, confirmed in executed plans: the optimizer matches a filtered index only when the query's own conditions imply the index filter, using per-column intervals and not-null conditions. A parameter or local variable gives it only that the column is not null, never a value, so the index is not used and the plan carries an unmatched-indexes warning, even when the runtime value would satisfy the filter. Not a cardinality-estimate risk like a plain local-variable predicate; the access path itself is unavailable. A statement carrying OPTION (RECOMPILE) embeds the value and is not reported; a procedure created WITH RECOMPILE still is.");
 
         yield return new ReadableBlock.Paragraph(RuleDocSite.Url(SarifRuleCatalog.FilteredIndexParameterMismatchRuleId));
         yield return new ReadableBlock.Table(
-            [WhereHeader, ColumnHeader, "Filtered index", "Filter literal", "Variable", OperatorHeader],
+            [WhereHeader, ColumnHeader, "Filtered index", "Filter", "Variable", OperatorHeader],
             [.. report.Find<FilteredIndexParameterMismatchFinding>(nameof(TypedPredicateExtractor)).Select(f => new List<string>
             {
                 Where(f.SourcePath, f.Line, dynamicSqlCallSite: DynamicSqlCallSiteOf(f), pathBase, f.Confidence),
                 $"{f.TableQualifiedName}.{f.ColumnName}",
                 f.IndexName ?? "<unnamed>",
-                f.FilterLiteralText,
+                f.FilterDefinition,
                 f.VariableName,
                 f.Operator,
             })]);
@@ -1566,7 +1575,7 @@ public static class ReadableScanReportWriter
 
         yield return new ReadableBlock.Paragraph(RuleDocSite.Url(SarifRuleCatalog.RegexpDefaultCaseSensitiveOnCiColumnRuleId));
         yield return new ReadableBlock.Table(
-            [WhereHeader, "Function", "Column"],
+            [WhereHeader, FunctionHeader, ColumnHeader],
             [.. report.Find<RegexpDefaultCaseSensitiveOnCiColumnFinding>(nameof(RegexpDefaultCaseSensitiveOnCiColumnScanner)).Select(f => new List<string>
             {
                 Where(f.SourcePath, f.Line, dynamicSqlCallSite: DynamicSqlCallSiteOf(f), pathBase, f.Confidence),
@@ -1588,7 +1597,7 @@ public static class ReadableScanReportWriter
 
         yield return new ReadableBlock.Paragraph(RuleDocSite.Url(SarifRuleCatalog.RegexpAccentInsensitiveColumnRuleId));
         yield return new ReadableBlock.Table(
-            [WhereHeader, "Function", "Column"],
+            [WhereHeader, FunctionHeader, ColumnHeader],
             [.. report.Find<RegexpAccentInsensitiveColumnFinding>(nameof(RegexpAccentInsensitiveColumnScanner)).Select(f => new List<string>
             {
                 Where(f.SourcePath, f.Line, dynamicSqlCallSite: DynamicSqlCallSiteOf(f), pathBase, f.Confidence),
@@ -1953,6 +1962,32 @@ public static class ReadableScanReportWriter
             })]);
     }
 
+    private static IEnumerable<ReadableBlock> LaterKeyPredicatesResidual(ScanReport report, int level, string? pathBase)
+    {
+        var findings = report.Find<LaterKeyPredicatesResidualFinding>(nameof(LaterKeyPredicatesResidualScanner));
+        if (findings.Count == 0)
+        {
+            yield break;
+        }
+
+        yield return new ReadableBlock.Heading(level, $"Later key predicates that become residual ({findings.Count})");
+        yield return new ReadableBlock.Paragraph(
+            "A seek on a composite index stops at the first key column that cannot extend it: a column stored in the opposite sort direction after a list of several values, or any column after a range. Predicates on the later key columns then show as residual predicates in the plan, checked against every row the seek reads instead of narrowing it. Only reported when no other index on the table reaches a longer seek for the same predicates.");
+
+        yield return new ReadableBlock.Paragraph(RuleDocSite.Url(SarifRuleCatalog.LaterKeyPredicatesResidualRuleId));
+        yield return new ReadableBlock.Table(
+            [WhereHeader, TableHeader, IndexHeader, "Key columns", "Seek ends at", "Residual predicates on"],
+            [.. findings.Select(f => new List<string>
+            {
+                Where(f.SourcePath, f.Line, dynamicSqlCallSite: DynamicSqlCallSiteOf(f), pathBase, f.Confidence),
+                f.TableQualifiedName,
+                f.IndexName ?? "(unnamed)",
+                f.KeyColumnsWithDirection,
+                f.CauseColumnName,
+                string.Join(", ", f.ResidualColumnNames),
+            })]);
+    }
+
     private static IEnumerable<ReadableBlock> IndexHint(ScanReport report, int level, string? pathBase)
     {
         if (report.Find<IndexHintFinding>(nameof(IndexHintScanner)).Count == 0)
@@ -2189,6 +2224,55 @@ public static class ReadableScanReportWriter
                 },
                 f.NullSupplyingTableQualifiedName,
                 f.ColumnName,
+            })]);
+    }
+
+    private static IEnumerable<ReadableBlock> OrAcrossColumns(ScanReport report, int level, string? pathBase)
+    {
+        var findings = report.Find<OrAcrossColumnsFinding>(nameof(OrAcrossColumnsScanner));
+        if (findings.Count == 0)
+        {
+            yield break;
+        }
+
+        yield return new ReadableBlock.Heading(level, $"OR across different columns of one table with an outer reference ({findings.Count})");
+        yield return new ReadableBlock.Paragraph(
+            "An OR compares different indexed columns of one base table, at least one arm against a column of another table, in a JOIN condition, a CROSS APPLY subquery or a correlated EXISTS subquery. With the OR reading another table the engine does not seek one index per arm: it scans the table under a Table Spool and re-tests the OR for every outer row.");
+
+        yield return new ReadableBlock.Paragraph(RuleDocSite.Url(SarifRuleCatalog.OrAcrossColumnsWithOuterReferenceRuleId));
+        yield return new ReadableBlock.Table(
+            [WhereHeader, "Location", TableHeader, "Arm columns"],
+            [.. findings.Select(f => new List<string>
+            {
+                Where(f.SourcePath, f.Line, dynamicSqlCallSite: DynamicSqlCallSiteOf(f), pathBase, f.Confidence),
+                f.Form.Label(),
+                f.TableQualifiedName,
+                string.Join(", ", f.ArmColumns),
+            })]);
+    }
+
+    private static IEnumerable<ReadableBlock> WindowPartitionVariable(ScanReport report, int level, string? pathBase)
+    {
+        var findings = report.Find<WindowPartitionVariableFinding>(nameof(WindowPartitionVariableScanner));
+        if (findings.Count == 0)
+        {
+            yield break;
+        }
+
+        yield return new ReadableBlock.Heading(level, $"Variable filter on a window PARTITION BY column below compatibility level 160 ({findings.Count})");
+        yield return new ReadableBlock.Paragraph(
+            "A query filters the output of a derived table or CTE that computes a window function with a variable or parameter on a column every window function partitions by. Below compatibility level 160 the engine does not push that filter below the window function, so the index on the column is not seeked and every row is numbered first.");
+
+        yield return new ReadableBlock.Paragraph(RuleDocSite.Url(SarifRuleCatalog.WindowPartitionVariableBelowCompat160RuleId));
+        yield return new ReadableBlock.Table(
+            [WhereHeader, TableHeader, ColumnHeader, "Variable", "Compatibility level"],
+            [.. findings.Select(f => new List<string>
+            {
+                Where(f.SourcePath, f.Line, dynamicSqlCallSite: DynamicSqlCallSiteOf(f), pathBase, f.Confidence),
+                f.TableQualifiedName,
+                f.PartitionColumn,
+                f.VariableName,
+                f.CompatibilityLevel.ToString(System.Globalization.CultureInfo.InvariantCulture),
             })]);
     }
 

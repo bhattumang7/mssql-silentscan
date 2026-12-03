@@ -123,6 +123,8 @@ public static class FindingRuleIds
     public const string MultiReferencedCteRuleId = "silentscan/lineage/multi-referenced-cte";
     public const string PartialCompositeForeignKeyJoinRuleId = "silentscan/join/partial-composite-fk";
     public const string OuterJoinPredicateCollapseRuleId = "silentscan/join/outer-join-predicate-collapse";
+    public const string OrAcrossColumnsWithOuterReferenceRuleId = "silentscan/join/or-across-columns-with-outer-reference";
+    public const string WindowPartitionVariableBelowCompat160RuleId = "silentscan/predicates/window-partition-variable-below-compat-160";
     public const string ConcatenatedValueInConstantSqlRuleId = "silentscan/dynamic-sql/concatenated-value-in-constant-sql";
     public const string ExecStringConcatenatesParameterizableValueRuleId = "silentscan/dynamic-sql/exec-string-concatenates-parameterizable-value";
     public const string TempTableExecShapeColumnTypeMismatchRuleId = "silentscan/dynamic-sql/insert-exec-temp-table-column-type-mismatch";
@@ -170,6 +172,7 @@ public static class FindingRuleIds
     };
     public const string OutputParameterRuleId = "silentscan/control-flow/unassigned-output-parameter";
     public const string CompositeIndexLeadingColumnRuleId = "silentscan/index-shape/composite-leading-column-unconstrained";
+    public const string LaterKeyPredicatesResidualRuleId = "silentscan/index-shape/later-key-predicates-residual";
     public const string MissingStatisticsRuleId = "silentscan/statistics/no-applicable-statistic-auto-create-disabled";
     public const string IndexHintHintedIndexNotSeekableRuleId = "silentscan/hint/index-not-seekable";
     public static string IndexHintRuleId(IndexHintFindingKind kind) => kind switch
@@ -434,6 +437,7 @@ public static class FindingRuleIds
     public const string Tier1CaseFoldOnColumnRuleId ="silentscan/tier1/case-fold-on-column";
     public const string Tier1DateFunctionOnColumnRuleId = "silentscan/tier1/date-function-on-column";
     public const string Tier1CharindexOrLeftOnColumnRuleId = "silentscan/tier1/charindex-or-left-on-column";
+    public const string Tier1PartitionEliminationLostRuleId = "silentscan/tier1/partition-elimination-lost";
     public static string Tier1RuleId(SargabilityFindingKind kind) => kind switch
     {
         SargabilityFindingKind.FunctionWrappedColumn => Tier1FunctionWrappedColumnRuleId,
@@ -446,6 +450,7 @@ public static class FindingRuleIds
         SargabilityFindingKind.CaseFoldOnColumn => Tier1CaseFoldOnColumnRuleId,
         SargabilityFindingKind.DateFunctionOnColumn => Tier1DateFunctionOnColumnRuleId,
         SargabilityFindingKind.CharindexOrLeftOnColumn => Tier1CharindexOrLeftOnColumnRuleId,
+        SargabilityFindingKind.PartitionEliminationLost => Tier1PartitionEliminationLostRuleId,
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unhandled SargabilityFindingKind."),
     };
     public const string VerdictScanForcedRuleId = "silentscan/verdict/scan-forced";

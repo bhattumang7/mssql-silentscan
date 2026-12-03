@@ -12,6 +12,33 @@ internal sealed class CompositeIndexLeadingColumnRule : IPerFileRule
     public IReadOnlyList<IFinding> HarvestFindings(SqlParseResult parseResult, RuleContext context, object? state, IModuleRule moduleRule) => CompositeIndexLeadingColumnScanner.Harvest((CompositeIndexLeadingColumnScanner.Visitor)moduleRule);
 }
 
+internal sealed class OrAcrossColumnsRule : IPerFileRule
+{
+    public string Id => "OrAcrossColumnsScanner";
+    public DynamicSqlApplicability DynamicSql => DynamicSqlApplicability.Always;
+    public IReadOnlyList<IFinding> Scan(SqlParseResult parseResult, RuleContext context, object? state) => OrAcrossColumnsScanner.Scan(parseResult, context.Catalog);
+    public IModuleRule CreateModuleRule(SqlParseResult parseResult, RuleContext context, object? state) => OrAcrossColumnsScanner.CreateRule(parseResult.SourcePath, context.Catalog);
+    public IReadOnlyList<IFinding> HarvestFindings(SqlParseResult parseResult, RuleContext context, object? state, IModuleRule moduleRule) => OrAcrossColumnsScanner.Harvest((OrAcrossColumnsScanner.Rule)moduleRule);
+}
+
+internal sealed class WindowPartitionVariableRule : IPerFileRule
+{
+    public string Id => "WindowPartitionVariableScanner";
+    public DynamicSqlApplicability DynamicSql => DynamicSqlApplicability.Always;
+    public IReadOnlyList<IFinding> Scan(SqlParseResult parseResult, RuleContext context, object? state) => WindowPartitionVariableScanner.Scan(parseResult, context.Catalog);
+    public IModuleRule CreateModuleRule(SqlParseResult parseResult, RuleContext context, object? state) => WindowPartitionVariableScanner.CreateRule(parseResult.SourcePath, context.Catalog);
+    public IReadOnlyList<IFinding> HarvestFindings(SqlParseResult parseResult, RuleContext context, object? state, IModuleRule moduleRule) => WindowPartitionVariableScanner.Harvest((WindowPartitionVariableScanner.Rule)moduleRule);
+}
+
+internal sealed class LaterKeyPredicatesResidualRule : IPerFileRule
+{
+    public string Id => "LaterKeyPredicatesResidualScanner";
+    public DynamicSqlApplicability DynamicSql => DynamicSqlApplicability.LiteralOnly;
+    public IReadOnlyList<IFinding> Scan(SqlParseResult parseResult, RuleContext context, object? state) => LaterKeyPredicatesResidualScanner.Scan(parseResult, context.Catalog);
+    public IModuleRule CreateModuleRule(SqlParseResult parseResult, RuleContext context, object? state) => LaterKeyPredicatesResidualScanner.CreateRule(parseResult.SourcePath, context.Catalog);
+    public IReadOnlyList<IFinding> HarvestFindings(SqlParseResult parseResult, RuleContext context, object? state, IModuleRule moduleRule) => LaterKeyPredicatesResidualScanner.Harvest((LaterKeyPredicatesResidualScanner.Visitor)moduleRule);
+}
+
 internal sealed class MissingStatisticsRule : IPerFileRule
 {
     public string Id => "MissingStatisticsScanner";

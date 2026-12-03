@@ -7,6 +7,13 @@ namespace SilentScan.Core.Predicates;
 
 internal static class ComputedColumnMatcher
 {
+    public enum RewriteOutcome
+    {
+        NoMatch,
+        SeekRegained,
+        SeekLost,
+    }
+
     public static bool HasIndexedMatchingComputedColumn(
         DatabaseCatalog catalog, string tableQualifiedName, ScalarExpression predicateExpression)
     {
@@ -20,6 +27,40 @@ internal static class ComputedColumnMatcher
 
         return false;
     }
+
+    public static RewriteOutcome Classify(DatabaseCatalog catalog, string tableQualifiedName, ScalarExpression predicateExpression)
+    {
+        if (catalog.Find(tableQualifiedName) is not { } table)
+        {
+            return RewriteOutcome.NoMatch;
+        }
+
+        var outcome = RewriteOutcome.NoMatch;
+        foreach (var (columnName, definitionExpression) in ComputedColumnDefinitions(catalog, tableQualifiedName))
+        {
+            if (!StructurallyEqual(definitionExpression, predicateExpression, catalog.IdentifierComparer))
+            {
+                continue;
+            }
+
+            if (LeadsAnEnabledIndex(table, columnName, catalog.IdentifierComparer))
+            {
+                return RewriteOutcome.SeekRegained;
+            }
+
+            if (table.FindColumn(columnName, catalog.IdentifierComparer) is { IsDeterministic: true })
+            {
+                outcome = RewriteOutcome.SeekLost;
+            }
+        }
+
+        return outcome;
+    }
+
+    private static bool LeadsAnEnabledIndex(CatalogTable table, string columnName, StringComparer identifierComparer) =>
+        table.Indexes.Any(index =>
+            !index.IsDisabled && !index.IsColumnstore && !index.IsJsonIndex
+            && index.KeyColumns.Count > 0 && identifierComparer.Equals(index.KeyColumns[0], columnName));
 
     public static bool DefinitionMatches(
         DatabaseCatalog catalog, string tableQualifiedName, string computedColumnName, IEnumerable<ScalarExpression> expressions) =>
@@ -54,20 +95,19 @@ internal static class ComputedColumnMatcher
     }
 
     private static IEnumerable<(string ColumnName, ScalarExpression Definition)> IndexedComputedColumnDefinitions(
+        DatabaseCatalog catalog, string tableQualifiedName) =>
+        catalog.Find(tableQualifiedName) is { } table
+            ? ComputedColumnDefinitions(catalog, tableQualifiedName).Where(definition => table.IsIndexedColumn(definition.ColumnName, catalog.IdentifierComparer))
+            : [];
+
+    private static IEnumerable<(string ColumnName, ScalarExpression Definition)> ComputedColumnDefinitions(
         DatabaseCatalog catalog, string tableQualifiedName)
     {
-        var table = catalog.Find(tableQualifiedName);
-        if (table is null)
-        {
-            yield break;
-        }
-
         foreach (var expression in catalog.SchemaExpressions)
         {
             if (expression.Kind != SchemaDependencyKind.ComputedColumn
                 || expression.ColumnName is not { } computedColumnName
-                || !catalog.IdentifierComparer.Equals(expression.TableQualifiedName, tableQualifiedName)
-                || !table.IsIndexedColumn(computedColumnName, catalog.IdentifierComparer))
+                || !catalog.IdentifierComparer.Equals(expression.TableQualifiedName, tableQualifiedName))
             {
                 continue;
             }
@@ -102,6 +142,11 @@ internal static class ComputedColumnMatcher
 
     private static bool StructurallyEqual(ScalarExpression? a, ScalarExpression? b, StringComparer identifierComparer)
     {
+        if (!string.Equals(AppliedCollation(a), AppliedCollation(b), StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
         a = Canonical(a);
         b = Canonical(b);
 
@@ -113,11 +158,30 @@ internal static class ComputedColumnMatcher
         };
     }
 
+    private static string? AppliedCollation(ScalarExpression? expression)
+    {
+        string? collation = null;
+        while (expression is not null)
+        {
+            collation ??= (expression as PrimaryExpression)?.Collation?.Value;
+            expression = (expression as ParenthesisExpression)?.Expression;
+        }
+
+        return collation;
+    }
+
     private static ScalarExpression? Canonical(ScalarExpression? expression)
     {
         var unwrapped = expression is null ? null : Unwrap(expression);
-        return TryAsCanonicalDatePart(unwrapped) is { } canonical ? canonical : unwrapped;
+        return TryAsCanonicalDatePart(unwrapped) ?? TryAsLeft(unwrapped) ?? unwrapped;
     }
+
+    private static LeftFunctionCall? TryAsLeft(ScalarExpression? expression) =>
+        expression is FunctionCall { CallTarget: null, Parameters: [var text, var start, var length] } call
+        && string.Equals(call.FunctionName.Value, "SUBSTRING", StringComparison.OrdinalIgnoreCase)
+        && Unwrap(start) is IntegerLiteral { Value: "1" }
+            ? new LeftFunctionCall { Parameters = { text, length } }
+            : null;
 
     private static bool CallsEqual(ScalarExpression? a, ScalarExpression? b, StringComparer identifierComparer)
     {
@@ -129,6 +193,8 @@ internal static class ComputedColumnMatcher
 
             (LeftFunctionCall la, LeftFunctionCall lb) => la.Parameters.Count == lb.Parameters.Count
                 && la.Parameters.Zip(lb.Parameters, (x, y) => StructurallyEqual(x, y, identifierComparer)).All(equal => equal),
+            (RightFunctionCall ra, RightFunctionCall rb) => ra.Parameters.Count == rb.Parameters.Count
+                && ra.Parameters.Zip(rb.Parameters, (x, y) => StructurallyEqual(x, y, identifierComparer)).All(equal => equal),
             (CastCall casta, CastCall castb) => TypeEqual(casta.DataType, castb.DataType) && StructurallyEqual(casta.Parameter, castb.Parameter, identifierComparer),
             (ConvertCall converta, ConvertCall convertb) => TypeEqual(converta.DataType, convertb.DataType)
                 && StructurallyEqual(converta.Parameter, convertb.Parameter, identifierComparer)
@@ -159,7 +225,7 @@ internal static class ComputedColumnMatcher
             (BinaryExpression ba, BinaryExpression bb) => ba.BinaryExpressionType == bb.BinaryExpressionType
                 && StructurallyEqual(ba.FirstExpression, bb.FirstExpression, identifierComparer)
                 && StructurallyEqual(ba.SecondExpression, bb.SecondExpression, identifierComparer),
-            (StringLiteral sa, StringLiteral sb) => string.Equals(sa.Value, sb.Value, StringComparison.Ordinal),
+            (StringLiteral sa, StringLiteral sb) => sa.IsNational == sb.IsNational && string.Equals(sa.Value, sb.Value, StringComparison.Ordinal),
             (IntegerLiteral ia, IntegerLiteral ib) => string.Equals(ia.Value, ib.Value, StringComparison.Ordinal),
             (IdentifierLiteral da, IdentifierLiteral db) => string.Equals(NormalizeDatePartUnit(da.Value), NormalizeDatePartUnit(db.Value), StringComparison.OrdinalIgnoreCase),
             _ => false,
@@ -206,39 +272,13 @@ internal static class ComputedColumnMatcher
         && (a.Otherwise is null && b.Otherwise is null
             || a.Otherwise is not null && b.Otherwise is not null && StructurallyEqual(a.Otherwise, b.Otherwise, identifierComparer));
 
-    private static bool BooleansEqual(BooleanExpression a, BooleanExpression b, StringComparer identifierComparer)
-    {
-        while (a is BooleanParenthesisExpression parenthesizedA)
-        {
-            a = parenthesizedA.Expression;
-        }
+    private static bool BooleansEqual(BooleanExpression a, BooleanExpression b, StringComparer identifierComparer) =>
+        NormalizedPredicate.Equivalent(
+            NormalizedPredicate.From(a),
+            NormalizedPredicate.From(b),
+            (x, y) => StructurallyEqual(x, y, identifierComparer));
 
-        while (b is BooleanParenthesisExpression parenthesizedB)
-        {
-            b = parenthesizedB.Expression;
-        }
-
-        return (a, b) switch
-        {
-            (BooleanComparisonExpression ca, BooleanComparisonExpression cb) => SameComparison(ca.ComparisonType, cb.ComparisonType)
-                && StructurallyEqual(ca.FirstExpression, cb.FirstExpression, identifierComparer)
-                && StructurallyEqual(ca.SecondExpression, cb.SecondExpression, identifierComparer),
-            (BooleanBinaryExpression ba, BooleanBinaryExpression bb) => ba.BinaryExpressionType == bb.BinaryExpressionType
-                && BooleansEqual(ba.FirstExpression, bb.FirstExpression, identifierComparer)
-                && BooleansEqual(ba.SecondExpression, bb.SecondExpression, identifierComparer),
-            (BooleanNotExpression na, BooleanNotExpression nb) => BooleansEqual(na.Expression, nb.Expression, identifierComparer),
-            (BooleanIsNullExpression ia, BooleanIsNullExpression ib) => ia.IsNot == ib.IsNot
-                && StructurallyEqual(ia.Expression, ib.Expression, identifierComparer),
-            _ => false,
-        };
-    }
-
-    private static bool SameComparison(BooleanComparisonType a, BooleanComparisonType b) =>
-        a == b
-        || (a is BooleanComparisonType.NotEqualToBrackets or BooleanComparisonType.NotEqualToExclamation
-            && b is BooleanComparisonType.NotEqualToBrackets or BooleanComparisonType.NotEqualToExclamation);
-
-    private static readonly HashSet<string> DatePartSugarFunctions =new(StringComparer.OrdinalIgnoreCase) { "YEAR", "MONTH", "DAY" };
+    private static readonly HashSet<string> DatePartSugarFunctions = new(StringComparer.OrdinalIgnoreCase) { "YEAR", "MONTH", "DAY" };
 
     private static readonly string[][] DatePartUnitSynonymGroups =
     [
