@@ -652,12 +652,9 @@ public sealed partial class NonSargablePredicateScannerTests
     }
 
     [Theory]
-    [InlineData("^a{9}")]
-    [InlineData("^ab{8}")]
-    [InlineData("^a{100}|zz")]
     [InlineData("^a[[bc]")]
     [InlineData("^[[ab]c")]
-    public void RegexpLikePattern_RepeatCountPastThePatternOrNestedBracket_FiresAsNoLiteralPrefix(string pattern)
+    public void RegexpLikePattern_NestedBracket_FiresAsNoLiteralPrefix(string pattern)
     {
         var finding = Assert.Single(ScanSql(RegexpQuery(pattern)));
 
@@ -667,10 +664,14 @@ public sealed partial class NonSargablePredicateScannerTests
     [Theory]
     [InlineData("^a{6}")]
     [InlineData("^ab{6}")]
+    [InlineData("^a{9}")]
+    [InlineData("^ab{8}")]
+    [InlineData("^a{100}")]
+    [InlineData("^a{3000000000}")]
     [InlineData("^a{2,100}")]
     [InlineData("^a[[]")]
     [InlineData("^a[[")]
-    public void RegexpLikePattern_RepeatCountWithinThePatternOrBracketWithoutNesting_DoesNotFire(string pattern)
+    public void RegexpLikePattern_RepeatCountOfAnySizeOrBracketWithoutNesting_DoesNotFire(string pattern)
     {
         Assert.Empty(ScanSql(RegexpQuery(pattern)));
     }

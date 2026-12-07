@@ -37,6 +37,9 @@ public abstract class PartitionedViewMemberEliminationLostEngineAgreementTests :
         new("MixedMembersWrapped", "MV", "ABS(K) = 15", 2, true),
         new("MixedMembersBare", "MV", "K = 15", 1, false),
         new("DistinctUnionWrapped", "DV", "ABS(K) = 15", 2, false),
+        new("ConstantJoinedMembersWrapped", "CV", "ABS(K) = 15", 4, true),
+        new("ConstantJoinedMembersBare", "CV", "K = 15", 1, false),
+        new("ConstantJoinedOuterWrapped", "PV CROSS JOIN (SELECT 1 AS J) AS j", "ABS(K) = 15", 4, true),
     ];
 
     protected override string Ddl => FullDdl;
@@ -61,6 +64,15 @@ public abstract class PartitionedViewMemberEliminationLostEngineAgreementTests :
         CREATE VIEW dbo.MV AS SELECT K, V FROM dbo.M0 UNION ALL SELECT K, V FROM dbo.N1;
         GO
         CREATE VIEW dbo.DV AS SELECT K, V FROM dbo.M0 UNION SELECT K, V FROM dbo.M1;
+        GO
+        CREATE VIEW dbo.CV AS
+        SELECT K, V FROM dbo.M0 CROSS JOIN (SELECT 1 AS J) AS j
+        UNION ALL
+        SELECT K, V FROM dbo.M1 CROSS JOIN (SELECT 1 AS J) AS j
+        UNION ALL
+        SELECT K, V FROM dbo.M2 CROSS JOIN (SELECT 1 AS J) AS j
+        UNION ALL
+        SELECT K, V FROM dbo.M3 CROSS JOIN (SELECT 1 AS J) AS j;
         GO
         WITH n AS (SELECT TOP (4000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS r FROM sys.all_objects a CROSS JOIN sys.all_objects b)
         INSERT INTO dbo.M0 (K, V) SELECT r % 10, r % 7 FROM n;

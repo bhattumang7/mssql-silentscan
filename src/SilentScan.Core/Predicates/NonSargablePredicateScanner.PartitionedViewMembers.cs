@@ -108,7 +108,7 @@ public static partial class NonSargablePredicateScanner
                     return CollectUnionAllBranches(parenthesis.QueryExpression, branches);
 
                 case QuerySpecification { TopRowFilter: null, GroupByClause: null, HavingClause: null, UniqueRowFilter: UniqueRowFilter.NotSpecified } specification
-                    when specification.FromClause?.TableReferences is [NamedTableReference]:
+                    when MemberTable(specification) is not null:
                     branches.Add(specification);
                     return true;
 
@@ -116,6 +116,35 @@ public static partial class NonSargablePredicateScanner
                     return false;
             }
         }
+
+        private static NamedTableReference? MemberTable(QuerySpecification branch)
+        {
+            if (branch.FromClause?.TableReferences is not [{ } reference])
+            {
+                return null;
+            }
+
+            List<TableReference> operands = [];
+            return CollectCrossJoinOperands(reference, operands) && operands.OfType<NamedTableReference>().Count() == 1
+                && operands.All(operand => operand is NamedTableReference || IsSingleRowConstant(operand))
+                ? operands.OfType<NamedTableReference>().Single()
+                : null;
+        }
+
+        private static bool CollectCrossJoinOperands(TableReference reference, List<TableReference> operands)
+        {
+            if (reference is UnqualifiedJoin { UnqualifiedJoinType: UnqualifiedJoinType.CrossJoin } join)
+            {
+                return CollectCrossJoinOperands(join.FirstTableReference, operands) && CollectCrossJoinOperands(join.SecondTableReference, operands);
+            }
+
+            operands.Add(reference);
+            return true;
+        }
+
+        private static bool IsSingleRowConstant(TableReference reference) =>
+            reference is QueryDerivedTable { QueryExpression: QuerySpecification { FromClause: null, WhereClause: null, TopRowFilter: null, GroupByClause: null, HavingClause: null } query }
+            && query.SelectElements.All(element => element is SelectScalarExpression { Expression: Literal });
 
         private int? ColumnPosition(QuerySpecification branch, string columnName)
         {
@@ -136,12 +165,16 @@ public static partial class NonSargablePredicateScanner
             return null;
         }
 
-        private static (string Table, string Column)? MemberColumn(QuerySpecification branch, int position) =>
-            branch.FromClause.TableReferences[0] is NamedTableReference named
+        private (string Table, string Column)? MemberColumn(QuerySpecification branch, int position) =>
+            MemberTable(branch) is { } named
             && position < branch.SelectElements.Count
-            && branch.SelectElements[position] is SelectScalarExpression { Expression: ColumnReferenceExpression { MultiPartIdentifier.Identifiers: [.., { } last] } }
-                ? (SchemaObjectNameHelper.Qualify(named.SchemaObject), last.Value)
+            && branch.SelectElements[position] is SelectScalarExpression { Expression: ColumnReferenceExpression { MultiPartIdentifier.Identifiers: var identifiers } }
+            && (identifiers.Count == 1 || QualifierNamesTable(identifiers[^2].Value, named))
+                ? (SchemaObjectNameHelper.Qualify(named.SchemaObject), identifiers[^1].Value)
                 : null;
+
+        private bool QualifierNamesTable(string qualifier, NamedTableReference table) =>
+            catalog.IdentifierComparer.Equals(qualifier, table.Alias?.Value ?? table.SchemaObject.BaseIdentifier.Value);
 
         private static bool BareFormEliminatesMembers(PartitionedViewColumn view, BooleanExpression leaf, ScalarExpression wrapper)
         {

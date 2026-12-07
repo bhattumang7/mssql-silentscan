@@ -25,6 +25,8 @@ public sealed class PartitionedViewMemberEliminationLostScannerTests
         GO
         CREATE VIEW dbo.SV AS SELECT * FROM dbo.M0 UNION ALL SELECT * FROM dbo.M1;
         GO
+        CREATE VIEW dbo.CV AS SELECT K, V FROM dbo.M0 CROSS JOIN (SELECT 1 AS J) AS j UNION ALL SELECT K, V FROM dbo.M1 CROSS JOIN (SELECT 1 AS J) AS j UNION ALL SELECT K, V FROM dbo.M2 CROSS JOIN (SELECT 1 AS J) AS j;
+        GO
         CREATE VIEW dbo.JV AS SELECT K, V FROM dbo.M0 UNION ALL SELECT m.K, m.V FROM dbo.M1 AS m JOIN dbo.M2 AS o ON o.K = m.K;
         GO
         """;
@@ -59,6 +61,10 @@ public sealed class PartitionedViewMemberEliminationLostScannerTests
     [InlineData("DECLARE @v INT = 15; SELECT V FROM dbo.PV WHERE ABS(K) = @v;", "ABS(K)")]
     [InlineData("SELECT V FROM dbo.PV WHERE CAST(K AS BIGINT) = 15;", "CAST(K AS BIGINT)")]
     [InlineData("SELECT V FROM dbo.MV WHERE ABS(K) = 15;", "ABS(K)")]
+    [InlineData("SELECT V FROM dbo.PV CROSS JOIN (SELECT 1 AS J) AS j WHERE ABS(K) = 15;", "ABS(K)")]
+    [InlineData("SELECT V FROM dbo.CV WHERE ABS(K) = 15;", "ABS(K)")]
+    [InlineData("SELECT p.V FROM dbo.PV AS p CROSS JOIN (SELECT 1 AS J) AS j WHERE ABS(p.K) = 15;", "ABS(p.K)")]
+    [InlineData("SELECT V FROM dbo.PV INNER JOIN dbo.N0 AS n ON n.V = PV.V WHERE ABS(PV.K) = 15;", "ABS(PV.K)")]
     public void WrappedViewColumn_Fires(string sql, string wrapper)
     {
         var finding = Assert.Single(Scan(sql));

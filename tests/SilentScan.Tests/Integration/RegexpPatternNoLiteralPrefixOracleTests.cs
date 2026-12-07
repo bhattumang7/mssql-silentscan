@@ -57,7 +57,7 @@ public sealed class RegexpPatternNoLiteralPrefixOracleTests : IAsyncLifetime
 
     private static readonly string[] RepeatAndNestingPatterns =
     [
-        "^a{6}", "^a{7}", "^a{9}", "^a{100}", "^ab{6}", "^ab{7}", "^ab{8}", "^abc{20}", "^a{2,100}", "^a{0}b", "^a{0,100}bcd",
+        "^a{6}", "^a{7}", "^a{9}", "^a{100}", "^a{3000000000}", "^a{1}", "^a{5}", "^ab{6}", "^ab{7}", "^ab{8}", "^abc{20}", "^a{2,100}", "^a{0}b", "^a{0,100}bcd",
         "^a[b]{9}", "^a[b]{10}", "^a[b]{20}", "^ab[cd]{2}ef", "^ab[cd]{20}",
         "^a[[bc]", "^[[ab]c", "^ab[[cd]", "^a[[]", "^a[[", "^abc[[", "^ab[[c]",
     ];

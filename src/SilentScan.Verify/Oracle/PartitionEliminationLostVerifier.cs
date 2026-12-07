@@ -40,7 +40,7 @@ public sealed class PartitionEliminationLostVerifier : RuleVerifier<SargabilityF
         }
 
         return new Perturbation(
-            [table.Touched, new TouchedExpression(fragment)],
+            [table.Touched, new TouchedExpression(fragment, EveryOccurrence: true)],
             Difference.PlanChanged,
             static (_, _, _) => Task.FromResult(0),
             static (_, _, _) => Task.FromResult(0),
@@ -62,7 +62,9 @@ public sealed class PartitionEliminationLostVerifier : RuleVerifier<SargabilityF
             },
             static (_, _, _) => Task.FromResult(0),
             static _ => false,
-            baselineStatement: statement => columnType is null ? null : statement.Replace(operand, $"CAST({operand} AS {columnType})", StringComparison.Ordinal),
+            baselineStatement: statement => columnType is null || !ComparesColumnWith(statement, finding.ColumnName, operand)
+                ? null
+                : statement.Replace(operand, $"CAST({operand} AS {columnType})", StringComparison.Ordinal),
             options: new PerturbationOptions(PlanCompiledInModule: true, Claim: PlanClaims.MorePartitionsRead(table.Touched.Name)));
     }
 
@@ -73,6 +75,14 @@ public sealed class PartitionEliminationLostVerifier : RuleVerifier<SargabilityF
         command.Parameters.AddWithValue("@table", table.Table);
         command.Parameters.AddWithValue("@column", column.Trim('[', ']'));
         return await command.ExecuteScalarAsync(cancellationToken) as string;
+    }
+
+    private static bool ComparesColumnWith(string statement, string columnName, string operand)
+    {
+        var column = Regex.Escape(columnName.Trim('[', ']'));
+        var reference = $@"(?:(?:\[[^\]]+\]|[A-Za-z_]\w*)\s*\.\s*)*(?:\[{column}\]|\b{column}\b)";
+        var other = Regex.Escape(operand);
+        return VerifierRegex.IsMatch(statement, $@"(?<![\w\].]){reference}\s*(?:=|<>|<=|>=|<|>)\s*{other}|{other}\s*(?:=|<>|<=|>=|<|>)\s*{reference}(?![\w(])", RegexOptions.IgnoreCase);
     }
 
     private static string? BareColumn(string wrapper, string columnName)

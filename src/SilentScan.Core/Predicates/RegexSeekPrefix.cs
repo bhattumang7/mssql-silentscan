@@ -23,10 +23,6 @@ internal static class RegexSeekPrefix
 
     private const string EscapesWithoutALiteralRange = "abdfnprstvwxzABCDEPQSW";
 
-    private const int MaximumCountDigits = 9;
-
-    private const int RepeatOverflowTolerance = 2;
-
     public static bool CanBeDerived(string pattern) =>
         Derive(pattern) is { } range
         && (range.Stop != RegexSeekStop.Class || RangeSurvivesFromClass(pattern, range.StopIndex, range.Atoms.Count));
@@ -83,7 +79,7 @@ internal static class RegexSeekPrefix
         {
             '*' or '?' => literals > 0 && buffered > 1,
             '+' => buffered > 0,
-            '{' => !RepeatsPastThePattern(pattern, index, literals) && (buffered > 1 || !MayRepeatZeroTimes(pattern, index)),
+            '{' => buffered > 1 || !MayRepeatZeroTimes(pattern, index),
             _ => false,
         };
 
@@ -130,7 +126,7 @@ internal static class RegexSeekPrefix
             : null;
 
     private static RegexSeekRange? RangeAtQuantifier(string pattern, List<(char Character, bool Alphanumeric)> atoms, int index) =>
-        atoms.Count >= AtomsBeforeQuantifier(pattern, index) && !RepeatsPastThePattern(pattern, index, atoms.Count)
+        atoms.Count >= AtomsBeforeQuantifier(pattern, index)
             ? new RegexSeekRange(atoms, RegexSeekStop.Quantifier, index)
             : null;
 
@@ -149,25 +145,6 @@ internal static class RegexSeekPrefix
 
     private static bool OpensNestedBracket(string pattern, int open) =>
         open + 2 < pattern.Length && pattern[open + 1] == '[' && pattern[open + 2] != ']';
-
-    private static bool RepeatsPastThePattern(string pattern, int index, int literals)
-    {
-        if (pattern[index] != '{')
-        {
-            return false;
-        }
-
-        var digits = 0;
-        long count = 0;
-        while (index + 1 + digits < pattern.Length && char.IsAsciiDigit(pattern[index + 1 + digits]) && digits < MaximumCountDigits)
-        {
-            count = (count * 10) + (pattern[index + 1 + digits] - '0');
-            digits++;
-        }
-
-        var added = Math.Min(count, Math.Max(0, pattern.Length - literals + 1));
-        return digits > 0 && count - added >= RepeatOverflowTolerance;
-    }
 
     private static bool MayRepeatZeroTimes(string pattern, int brace) =>
         brace + 1 < pattern.Length && pattern[brace + 1] is '0' or ',';

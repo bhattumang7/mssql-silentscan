@@ -58,7 +58,7 @@ public interface ITouch
 
 public sealed record TouchedObject(string? Schema, string Name) : ITouch;
 
-public sealed record TouchedExpression(string Text) : ITouch;
+public sealed record TouchedExpression(string Text, bool EveryOccurrence = false) : ITouch;
 
 public delegate Task<int> PerturbationStep(SqlConnection connection, SqlTransaction transaction, CancellationToken cancellationToken);
 
@@ -672,12 +672,12 @@ public abstract class RuleVerifier<TFinding> : IRuleVerifier
 
     private static string? UnreadTouch(string statement, IReadOnlyList<ITouch> touches)
     {
-        foreach (var text in touches.OfType<TouchedExpression>().Select(expression => expression.Text))
+        foreach (var expression in touches.OfType<TouchedExpression>())
         {
-            var first = statement.IndexOf(text, StringComparison.OrdinalIgnoreCase);
-            if (first < 0 || statement.IndexOf(text, first + 1, StringComparison.OrdinalIgnoreCase) >= 0)
+            var first = statement.IndexOf(expression.Text, StringComparison.OrdinalIgnoreCase);
+            if (first < 0 || (!expression.EveryOccurrence && statement.IndexOf(expression.Text, first + 1, StringComparison.OrdinalIgnoreCase) >= 0))
             {
-                return $"expression '{text}'";
+                return $"expression '{expression.Text}'";
             }
         }
 

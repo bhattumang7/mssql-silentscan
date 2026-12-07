@@ -72,10 +72,13 @@ public sealed class PartitionEliminationLostPairedOracleTests : RuleOracle
         new(new("negated-comparison", Setup, "SELECT V FROM dbo.R WHERE NOT (ABS(K) = 15);"), FunctionWrapped),
         new(new("column-is-not-the-partitioning-column", Setup, "SELECT P FROM dbo.O WHERE ABS(K) = 15;"), FunctionWrapped, OnTable("dbo.O")),
         new(new("bare-predicate-beside-the-conversion", Setup, "SELECT V FROM dbo.R WHERE K = CAST(@@SPID AS BIGINT) AND K = 15;"), ImplicitConversion),
-        new(new("conversion-to-the-column-type", Setup, "SELECT V FROM dbo.R WHERE K = CAST(@@SPID AS INT);"), ImplicitConversion),
+        new(new("conversion-to-the-column-type", Setup, "SELECT V FROM dbo.R WHERE K = CAST(@@SPID AS INT);"), ImplicitConversion, OperandText("CAST(@@SPID AS INT)")),
         new(new("disjunction-with-different-wrappers", Setup, "SELECT V FROM dbo.R WHERE ABS(K) = 15 OR K + 0 = 25;"), Disjunction),
         new(new("table-is-not-partitioned", Setup, "SELECT V FROM dbo.U WHERE ABS(K) = 15;"), FunctionWrapped, OnTable("dbo.U")),
     ];
+
+    private static Func<IFinding, IFinding> OperandText(string operand) =>
+        finding => ((SargabilityFinding)finding) with { PredicateFragmentText = operand };
 
     private static Func<IFinding, IFinding> OnTable(string table) =>
         finding => ((SargabilityFinding)finding) with { TableQualifiedName = table };
