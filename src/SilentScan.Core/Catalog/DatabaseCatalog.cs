@@ -126,6 +126,8 @@ public sealed class DatabaseCatalog
 
     private Dictionary<string, IReadOnlyList<CatalogIndex>> _indexedViewIndexesByQualifiedName;
 
+    private Dictionary<string, CatalogTable> _indexedViewRowsetsByQualifiedName;
+
     private Dictionary<string, List<string>> _indexedViewsByBaseTableQualifiedName;
 
     private Dictionary<string, IReadOnlyList<string>> _viewCompiledColumnsByQualifiedName;
@@ -164,6 +166,7 @@ public sealed class DatabaseCatalog
         _tableValuedFunctionKindsByQualifiedName = new(_identifierComparer);
         _scalarUdfInfoByQualifiedName = new(_identifierComparer);
         _indexedViewIndexesByQualifiedName = new(_identifierComparer);
+        _indexedViewRowsetsByQualifiedName = new(_identifierComparer);
         _indexedViewsByBaseTableQualifiedName = new(_identifierComparer);
         _viewCompiledColumnsByQualifiedName = new(_identifierComparer);
         _viewDefinitionTextByQualifiedName = new(_identifierComparer);
@@ -296,6 +299,9 @@ public sealed class DatabaseCatalog
 
     public void AddIndexedView(string qualifiedName, IReadOnlyList<CatalogIndex> indexes) =>
         _indexedViewIndexesByQualifiedName[qualifiedName] = indexes;
+
+    public void AddIndexedViewRowset(CatalogTable rowset) =>
+        _indexedViewRowsetsByQualifiedName[rowset.QualifiedName] = rowset;
 
     public bool IsIndexedView(string qualifiedName) => _indexedViewIndexesByQualifiedName.ContainsKey(qualifiedName);
 
@@ -497,6 +503,7 @@ public sealed class DatabaseCatalog
         _tableValuedFunctionKindsByQualifiedName = new(_tableValuedFunctionKindsByQualifiedName, comparer);
         _scalarUdfInfoByQualifiedName = new(_scalarUdfInfoByQualifiedName, comparer);
         _indexedViewIndexesByQualifiedName = new(_indexedViewIndexesByQualifiedName, comparer);
+        _indexedViewRowsetsByQualifiedName = new(_indexedViewRowsetsByQualifiedName, comparer);
         _indexedViewsByBaseTableQualifiedName = new(_indexedViewsByBaseTableQualifiedName, comparer);
         _viewCompiledColumnsByQualifiedName = new(_viewCompiledColumnsByQualifiedName, comparer);
         _moduleUsesQuotedIdentifierByQualifiedName = new(_moduleUsesQuotedIdentifierByQualifiedName, comparer);
@@ -591,15 +598,19 @@ public sealed class DatabaseCatalog
 
     public CatalogTable? Find(string qualifiedName)
     {
-        if (_tablesByQualifiedName.TryGetValue(qualifiedName, out var table))
+        if (FindExact(qualifiedName) is { } table)
         {
             return table;
         }
 
         return TryStripSelfReferencingDatabasePrefix(qualifiedName) is { } normalized
-            ? _tablesByQualifiedName.GetValueOrDefault(normalized)
+            ? FindExact(normalized)
             : null;
     }
+
+    private CatalogTable? FindExact(string qualifiedName) =>
+        _tablesByQualifiedName.GetValueOrDefault(qualifiedName)
+        ?? _indexedViewRowsetsByQualifiedName.GetValueOrDefault(qualifiedName);
 
     public CatalogTable? Find(string qualifiedName, string? scope)
     {

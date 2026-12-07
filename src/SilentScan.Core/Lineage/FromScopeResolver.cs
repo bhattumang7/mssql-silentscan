@@ -343,8 +343,9 @@ public static class FromScopeResolver
         }
 
         var qualifiedName = catalog.StripSelfReferencingDatabasePrefix(catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(named.SchemaObject)));
-        var isViewLayer = resolvedViews.TryGetValue(qualifiedName, out var view);
         var catalogTable = catalog.Find(qualifiedName, procScope);
+        ResolvedRelation? view = null;
+        var isViewLayer = !ReadsStoredViewRows(named, catalogTable) && resolvedViews.TryGetValue(qualifiedName, out view);
 
         if (catalogTable is null
             && procScope is not null
@@ -383,6 +384,10 @@ public static class FromScopeResolver
         var alias = named.Alias?.Value ?? aliasOverride ?? SchemaObjectNameHelper.Resolve(named.SchemaObject).Name;
         return (alias, new ScopeEntry(relation, isViewLayer));
     }
+
+    private static bool ReadsStoredViewRows(NamedTableReference named, CatalogTable? table) =>
+        table is { Kind: CatalogTableKind.IndexedView }
+        && named.TableHints.Any(hint => hint.HintKind == TableHintKind.NoExpand);
 
     internal static CatalogTable? TryResolveFromCallerScopes(DatabaseCatalog catalog, string qualifiedName, IReadOnlyList<string> callerScopes)
     {

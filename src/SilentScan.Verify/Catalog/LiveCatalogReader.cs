@@ -173,9 +173,23 @@ public sealed class LiveCatalogReader
             catalog.AddSecurityPredicate(securityPredicate);
         }
 
-        foreach (var (qualifiedName, indexes) in await ReadIndexedViewsAsync(connection, cancellationToken))
+        var indexedViews = await ReadIndexedViewsAsync(connection, cancellationToken);
+        foreach (var (qualifiedName, indexes) in indexedViews)
         {
             catalog.AddIndexedView(qualifiedName, indexes);
+        }
+
+        foreach (var (objectId, schemaName, viewName) in await ReadIndexedViewObjectsAsync(connection, cancellationToken))
+        {
+            var qualifiedName = $"{schemaName}.{viewName}";
+            catalog.AddIndexedViewRowset(new CatalogTable(
+                SchemaName: schemaName,
+                Name: viewName,
+                Kind: CatalogTableKind.IndexedView,
+                Columns: columnsByTable.GetValueOrDefault(objectId, []),
+                Indexes: indexedViews.GetValueOrDefault(qualifiedName, []),
+                SourcePath: qualifiedName,
+                SourceLine: 0));
         }
 
         foreach (var (viewQualifiedName, baseTableQualifiedNames) in await ReadIndexedViewBaseTablesAsync(connection, cancellationToken))
@@ -999,7 +1013,12 @@ public sealed class LiveCatalogReader
             FROM sys.columns c
             JOIN sys.types ty ON ty.user_type_id = c.user_type_id
             LEFT JOIN sys.types bt ON bt.user_type_id = ty.system_type_id AND ty.is_user_defined = 1 AND ty.is_assembly_type = 0 AND ty.is_table_type = 0
-            JOIN sys.tables t ON t.object_id = c.object_id
+            JOIN (
+                SELECT object_id, schema_id, name, is_ms_shipped FROM sys.tables
+                UNION ALL
+                SELECT v.object_id, v.schema_id, v.name, v.is_ms_shipped FROM sys.views v
+                WHERE EXISTS (SELECT 1 FROM sys.indexes i WHERE i.object_id = v.object_id AND i.index_id > 0)
+            ) t ON t.object_id = c.object_id
             JOIN sys.schemas s ON s.schema_id = t.schema_id
             LEFT JOIN sys.computed_columns cc ON cc.object_id = c.object_id AND cc.column_id = c.column_id
             LEFT JOIN sys.identity_columns idc ON idc.object_id = c.object_id AND idc.column_id = c.column_id
@@ -1482,6 +1501,30 @@ public sealed class LiveCatalogReader
         bool IgnoreDupKey = false,
         bool AllowRowLocks = true,
         bool AllowPageLocks = true);
+
+    private static async Task<List<(int ObjectId, string SchemaName, string ViewName)>> ReadIndexedViewObjectsAsync(
+        SqlConnection connection, CancellationToken cancellationToken)
+    {
+        const string sql = """
+            SELECT v.object_id, s.name AS schema_name, v.name AS view_name
+            FROM sys.views v
+            JOIN sys.schemas s ON s.schema_id = v.schema_id
+            WHERE v.is_ms_shipped = 0
+              AND EXISTS (SELECT 1 FROM sys.indexes i WHERE i.object_id = v.object_id AND i.index_id > 0 AND i.is_hypothetical = 0)
+            ORDER BY s.name, v.name;
+            """;
+
+        await using var command = connection.CreateReadOnlyCommand(sql);
+
+        var views = new List<(int ObjectId, string SchemaName, string ViewName)>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            views.Add((reader.GetInt32(0), reader.GetString(1), reader.GetString(2)));
+        }
+
+        return views;
+    }
 
     private static async Task<Dictionary<string, IReadOnlyList<CatalogIndex>>> ReadIndexedViewsAsync(
         SqlConnection connection, CancellationToken cancellationToken)

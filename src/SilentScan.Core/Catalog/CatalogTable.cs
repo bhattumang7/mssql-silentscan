@@ -9,6 +9,8 @@ public enum CatalogTableKind
     TableType,
 
     ClrTableValuedFunction,
+
+    IndexedView,
 }
 
 public sealed record CatalogTable(

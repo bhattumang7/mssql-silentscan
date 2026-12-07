@@ -62,7 +62,7 @@ internal sealed class TableHintMap
 
         if (matches.Count > 1)
         {
-            return Unrestricted(table, !matches.Any(reference => reference.Hints.Any(PreventsSeek)), forcesSeek);
+            return Unrestricted(table, !matches.Any(reference => reference.Hints.Any(hint => PreventsSeekOn(table, hint))), forcesSeek);
         }
 
         return SingleReferenceReach(matches[0].Hints, table, identifierComparer, forcesSeek);
@@ -80,7 +80,8 @@ internal sealed class TableHintMap
 
     private static IndexReach SingleReferenceReach(List<TableHint> hints, CatalogTable table, StringComparer identifierComparer, bool forcesSeek)
     {
-        if (hints.Any(hint => hint.HintKind is TableHintKind.ForceScan or TableHintKind.NoExpand))
+        if (hints.Any(hint => hint.HintKind == TableHintKind.ForceScan
+            || (hint.HintKind == TableHintKind.NoExpand && table.Kind != CatalogTableKind.IndexedView)))
         {
             return new IndexReach([], Restricted: true, forcesSeek);
         }
@@ -120,6 +121,9 @@ internal sealed class TableHintMap
             { Number: "1" } => table.Indexes.FirstOrDefault(index => index.IsClustered),
             _ => null,
         };
+
+    private static bool PreventsSeekOn(CatalogTable table, TableHint hint) =>
+        PreventsSeek(hint) && (hint.HintKind != TableHintKind.NoExpand || table.Kind != CatalogTableKind.IndexedView);
 
     private static bool PreventsSeek(TableHint hint) =>
         hint.HintKind is TableHintKind.ForceScan or TableHintKind.Index or TableHintKind.NoExpand
