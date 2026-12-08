@@ -31,6 +31,7 @@ public sealed class HashIndexKeyPartlyBoundPairedOracleTests : RuleOracle
     protected override IReadOnlyList<OracleCase> FiringCases { get; } =
     [
         new(Firing, Setup, "SELECT Id FROM dbo.T WHERE A = 1;"),
+        new("key-column-only-ranged", Setup, "SELECT Id FROM dbo.T WHERE A = 1 AND B > 0;"),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =

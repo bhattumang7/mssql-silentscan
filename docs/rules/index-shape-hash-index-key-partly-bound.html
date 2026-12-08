@@ -90,7 +90,7 @@ footer { margin-top: 4rem; color: var(--muted); font-size: 0.85rem; }
   <p class="rule-key"><code>silentscan/index-shape/hash-index-key-partly-bound</code></p>
   <p class="tagline">A medium-confidence or low-confidence finding of this same rule links here too - only the finding's certainty differs, not the underlying issue.</p>
   <h2>Why is this an issue?</h2>
-  <p class="rationale">A statement constrains some key columns of a hash index and never mentions others - a hash index is usable only when every key column is compared for equality, so this index cannot be used and the rows are found by scanning. Fires when a hash key column is constrained while another is never mentioned. Never fires when every key column is compared; another index leads with the constrained column.</p>
+  <p class="rationale">A statement constrains some key columns of a hash index and leaves others unmentioned or compared only with a strict range - a hash index is usable only when every key column is compared for equality, so this index cannot be used and the rows are found by scanning. Fires when a hash key column is constrained while another is never mentioned; a hash key column is compared only with a strict range. Never fires when every key column is compared; another index leads with the constrained column.</p>
   <p class="rationale">A hash index finds rows by hashing the values of all its key columns together. With any key column missing there is no hash to look up, so the index cannot be used at all and the rows are found by scanning.</p>
   <h2>How can I fix it?</h2>
   <p class="rationale">Compare every key column for equality, or add a nonclustered index that leads with the columns the query constrains.</p>

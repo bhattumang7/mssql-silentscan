@@ -881,7 +881,7 @@ public static class SarifReportWriter
         var level = FloorLevelForConfidence(LevelWarning, finding.Confidence);
         var indexLabel = finding.IndexName ?? "(unnamed index)";
         var message = finding.UnboundHashKeyColumns is { } unbound
-            ? $"Hash index {indexLabel} on {finding.TableQualifiedName} is keyed ({string.Join(", ", finding.IndexKeyColumns)}) and is usable only when every key column is compared for equality - this query constrains {finding.ViolatingColumnName} but never binds {string.Join(", ", unbound)}, so the index cannot be used."
+            ? $"Hash index {indexLabel} on {finding.TableQualifiedName} is keyed ({string.Join(", ", finding.IndexKeyColumns)}) and is usable only when every key column is compared for equality - this query constrains {finding.ViolatingColumnName} but never compares {string.Join(", ", unbound)} for equality, so the index cannot be used."
             : $"Index {indexLabel} on {finding.TableQualifiedName} is keyed ({string.Join(", ", finding.IndexKeyColumns)}) - this query constrains {finding.ViolatingColumnName} (key position {finding.ViolatingColumnPosition}) but never binds the leading key column {finding.IndexKeyColumns[0]} anywhere in the statement, and no other index on this table leads with {finding.ViolatingColumnName} either, so nothing here can seek {finding.ViolatingColumnName} through a real index.";
 
         return BuildResult(ruleId, level, message, finding.SourcePath, finding.Line, finding.Column);

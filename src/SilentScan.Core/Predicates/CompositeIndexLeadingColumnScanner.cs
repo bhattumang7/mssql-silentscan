@@ -55,6 +55,8 @@ public static class CompositeIndexLeadingColumnScanner
                 join.SearchCondition.Accept(compared);
             }
 
+            var hashBindable = HashBindableColumns(statement);
+
             foreach (var table in statement.BaseTables)
             {
                 var references = new HashSet<(string Table, string Column)>(anyReferencedColumns, TableColumnKeyComparer.For(Catalog));
@@ -62,7 +64,45 @@ public static class CompositeIndexLeadingColumnScanner
                     .Where(column => column.IsComputed
                         && ComputedColumnMatcher.DefinitionMatches(Catalog, table.QualifiedName, column.Name, compared.Expressions))
                     .Select(column => (table.QualifiedName, column.Name)));
-                InspectTable(table, statement.RowFilterColumns, statement.RowFilterConstantComparedColumns, references, statement.Node);
+                var bindable = new HashSet<(string Table, string Column)>(hashBindable, TableColumnKeyComparer.For(Catalog));
+                bindable.UnionWith(references.Except(anyReferencedColumns));
+                InspectTable(table, statement.RowFilterColumns, statement.RowFilterConstantComparedColumns, new(references, bindable), statement.Node);
+            }
+        }
+
+        private sealed record ReferencedColumns(HashSet<(string Table, string Column)> Any, HashSet<(string Table, string Column)> HashBindable);
+
+        private HashSet<(string Table, string Column)> HashBindableColumns(ConstrainedStatement statement)
+        {
+            var ranged = new StrictRangeOperandCollector();
+            statement.WhereCondition?.Accept(ranged);
+            foreach (var join in statement.JoinNodes)
+            {
+                join.SearchCondition.Accept(ranged);
+            }
+
+            var bindable = new HashSet<(string Table, string Column)>(TableColumnKeyComparer.For(Catalog));
+            var collector = new BaseColumnResolver.ColumnReferenceCollector(
+                SourcePath, statement.ScopeChain, bindable, Catalog, ignoredReferences: ranged.Operands);
+            statement.WhereCondition?.Accept(collector);
+            foreach (var join in statement.JoinNodes)
+            {
+                join.SearchCondition.Accept(collector);
+            }
+
+            return bindable;
+        }
+
+        private sealed class StrictRangeOperandCollector : TSqlFragmentVisitor
+        {
+            public HashSet<ColumnReferenceExpression> Operands { get; } = [];
+
+            public override void Visit(BooleanComparisonExpression node)
+            {
+                if (node.ComparisonType is BooleanComparisonType.GreaterThan or BooleanComparisonType.LessThan)
+                {
+                    Operands.UnionWith(new[] { node.FirstExpression, node.SecondExpression }.OfType<ColumnReferenceExpression>());
+                }
             }
         }
 
@@ -70,16 +110,17 @@ public static class CompositeIndexLeadingColumnScanner
             CatalogTable table,
             HashSet<ColumnProvenance.BaseColumn> andConstrainedColumns,
             HashSet<ColumnProvenance.BaseColumn> constantComparedColumns,
-            HashSet<(string Table, string Column)> anyReferencedColumns,
+            ReferencedColumns referenced,
             TSqlFragment node)
         {
+            var anyReferencedColumns = referenced.Any;
             var usableIndexes = table.Indexes.Where(SeekPrefixWalker.IsSeekStructure).ToList();
 
             foreach (var index in usableIndexes.Where(i => i.KeyColumns.Count >= 2))
             {
                 if (index.IsHash)
                 {
-                    InspectHashIndex(table, index, usableIndexes, andConstrainedColumns, constantComparedColumns, anyReferencedColumns, node);
+                    InspectHashIndex(table, index, usableIndexes, andConstrainedColumns, constantComparedColumns, referenced.HashBindable, node);
                     continue;
                 }
 
@@ -127,10 +168,10 @@ public static class CompositeIndexLeadingColumnScanner
             List<CatalogIndex> usableIndexes,
             HashSet<ColumnProvenance.BaseColumn> andConstrainedColumns,
             HashSet<ColumnProvenance.BaseColumn> constantComparedColumns,
-            HashSet<(string Table, string Column)> anyReferencedColumns,
+            HashSet<(string Table, string Column)> bindableColumns,
             TSqlFragment node)
         {
-            var unbound = index.KeyColumns.Where(column => !anyReferencedColumns.Contains((table.QualifiedName, column))).ToList();
+            var unbound = index.KeyColumns.Where(column => !bindableColumns.Contains((table.QualifiedName, column))).ToList();
             var position = Enumerable.Range(0, index.KeyColumns.Count).FirstOrDefault(
                 i => andConstrainedColumns.Contains(new ColumnProvenance.BaseColumn(table.QualifiedName, index.KeyColumns[i], Type: null)), -1);
             if (unbound.Count == 0
