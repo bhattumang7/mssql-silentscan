@@ -169,6 +169,7 @@ public static class RuleDocCatalog
         [ControlFlow.DynamicSetHasNoEffect.RuleId] = ControlFlow.DynamicSetHasNoEffect.Content,
         [ControlFlow.IntegerRadiansDegrees.RuleId] = ControlFlow.IntegerRadiansDegrees.Content,
         [ControlFlow.IntegerQuotientRounded.RuleId] = ControlFlow.IntegerQuotientRounded.Content,
+        [ControlFlow.HashBytesUnknownAlgorithm.RuleId] = ControlFlow.HashBytesUnknownAlgorithm.Content,
         [ControlFlow.LagLeadDefaultConverted.RuleId] = ControlFlow.LagLeadDefaultConverted.Content,
         [ControlFlow.InsertTopIgnoresOrderBy.RuleId] = ControlFlow.InsertTopIgnoresOrderBy.Content,
         [ControlFlow.LikeOnDateTimeDigitPattern.RuleId] = ControlFlow.LikeOnDateTimeDigitPattern.Content,

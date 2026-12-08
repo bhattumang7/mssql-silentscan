@@ -303,6 +303,9 @@ public static class ControlFlowRiskScanner
                 case "CHOOSE":
                     InspectChoose(node, walker);
                     break;
+                case "HASHBYTES":
+                    InspectHashAlgorithm(node, walker);
+                    break;
                 case "DATEADD":
                     InspectDayNumberAdded(node, walker);
                     break;
@@ -546,6 +549,31 @@ public static class ControlFlowRiskScanner
             }
 
             AddFloorFinding(outer, walker, $"CAST(DATEADD(DAY, DATEDIFF(DAY, 0, {source}), 0) AS {GlobalReadAfterResetDetector.TextOf(outerType, outerType)})");
+        }
+
+        private static readonly HashSet<string> HashAlgorithms = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "MD2", "MD4", "MD5", "SHA", "SHA1", "SHA2_256", "SHA2_512",
+        };
+
+        private void InspectHashAlgorithm(FunctionCall node, ModuleWalker walker)
+        {
+            if (node.CallTarget is not null
+                || node.Parameters is not [StringLiteral algorithm, _]
+                || HashAlgorithms.Contains(algorithm.Value)
+                || algorithm.Value.Trim().Length != algorithm.Value.Length)
+            {
+                return;
+            }
+
+            Findings.Add(new ControlFlowRiskFinding(
+                ControlFlowRiskFindingKind.HashBytesUnknownAlgorithm,
+                CurrentModule(walker), sourcePath, node.StartLine, node.StartColumn,
+                $"'{algorithm.Value}' is not a HASHBYTES algorithm name, so the call returns NULL with no error.",
+                FindingConfidence.High,
+                RewritableFragmentText: GlobalReadAfterResetDetector.TextOf(algorithm, algorithm),
+                FragmentOffsetInModule: walker.OffsetInCurrentModule(algorithm),
+                ReplacementFragmentText: "'SHA2_256'"));
         }
 
         private void InspectDayNumberAdded(FunctionCall node, ModuleWalker walker)

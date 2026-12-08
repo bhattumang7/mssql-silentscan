@@ -578,7 +578,8 @@ public static class SarifReportWriter
             or ControlFlowRiskFindingKind.SubqueryColumnComparedWithItself
             or ControlFlowRiskFindingKind.IntegerAverageConvertedToFraction
             or ControlFlowRiskFindingKind.IntegerDivisionConvertedToFraction
-            or ControlFlowRiskFindingKind.IntegerQuotientRounded            ? LevelError
+            or ControlFlowRiskFindingKind.IntegerQuotientRounded
+            or ControlFlowRiskFindingKind.HashBytesUnknownAlgorithm            ? LevelError
             : LevelWarning;
         var level = FloorLevelForConfidence(baseLevel, finding.Confidence);
 

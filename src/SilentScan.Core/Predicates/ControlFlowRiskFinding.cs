@@ -49,6 +49,8 @@ public enum ControlFlowRiskFindingKind
     IntegerDivisionConvertedToFraction,
 
     IntegerQuotientRounded,
+
+    HashBytesUnknownAlgorithm,
 }
 
 public sealed record ControlFlowRiskFinding(
