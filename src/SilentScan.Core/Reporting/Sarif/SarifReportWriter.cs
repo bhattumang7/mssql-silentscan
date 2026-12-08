@@ -240,6 +240,12 @@ public static class SarifReportWriter
             return BuildResult(ruleId, FloorLevelForConfidence(LevelWarning, finding.Confidence), xmlMessage, finding.SourcePath, finding.Line, finding.Column);
         }
 
+        if (finding.Kind == SargabilityFindingKind.JsonIndexPathNotCovered)
+        {
+            var jsonMessage = $"The JSON index on '{finding.TableQualifiedName}.{finding.ColumnName}' does not list the path {finding.Detail}, so every document is read.{DynamicSqlOriginNote(finding.DynamicSqlCallSite)}";
+            return BuildResult(ruleId, FloorLevelForConfidence(LevelWarning, finding.Confidence), jsonMessage, finding.SourcePath, finding.Line, finding.Column);
+        }
+
         if (finding.Kind == SargabilityFindingKind.PartitionEliminationLost)
         {
             var partitionCause = PartitionEliminationDetail.IsImplicitConversion(finding.Detail)

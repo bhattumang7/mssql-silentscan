@@ -47,8 +47,13 @@ public sealed class PlanView(IReadOnlyList<XElement> statements)
 
     public bool SeeksIndex(string index) => Reads.Any(read => Named(read.Object, IndexAttribute, index) && IsSeek(read.Access));
 
+    public bool ReadsAnIndexStartingWith(string prefix) =>
+        Reads.Any(read => ((string?)read.Object.Attribute(IndexAttribute))?.Trim('[', ']').StartsWith(prefix, StringComparison.OrdinalIgnoreCase) == true);
+
     public bool SeeksAnIndexStartingWith(string prefix) =>
         Reads.Any(read => ((string?)read.Object.Attribute(IndexAttribute))?.Trim('[', ']').StartsWith(prefix, StringComparison.OrdinalIgnoreCase) == true && IsSeek(read.Access));
+
+    public bool ScansTable(string table) => Reads.Any(read => Named(read.Object, TableAttribute, table) && !IsSeek(read.Access));
 
     public bool ScansIndex(string index) => Reads.Any(read => Named(read.Object, IndexAttribute, index) && !IsSeek(read.Access));
 
@@ -124,6 +129,11 @@ internal static class PlanClaims
         new(
             (baseline, perturbed) => !baseline.SeeksColumn(table, column) && perturbed.SeeksIndex(index),
             $"a seek on [{column}] through [{index}] that the statement did not have before");
+
+    public static PlanClaim FullScanReplacedByTheProbeIndex(string table) =>
+        new(
+            (baseline, perturbed) => baseline.ScansTable(table) && !perturbed.ScansTable(table) && perturbed.ReadsAnIndexStartingWith("silentscan_probe_"),
+            $"a scan of [{table}] replaced by a read through an index the probe added");
 
     public static PlanClaim KeyedJoinGained() =>
         new(

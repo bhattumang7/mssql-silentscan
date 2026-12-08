@@ -11,6 +11,7 @@ public static class RuleDocCatalog
         [Tier1.LeadingWildcardLike.RuleId] = Tier1.LeadingWildcardLike.Content,
         [Tier1.RegexpPatternNoLiteralPrefix.RuleId] = Tier1.RegexpPatternNoLiteralPrefix.Content,
         [Tier1.RegexpSeekDropsMatches.RuleId] = Tier1.RegexpSeekDropsMatches.Content,
+        [Tier1.JsonIndexPathNotCovered.RuleId] = Tier1.JsonIndexPathNotCovered.Content,
         [Tier1.LikeSeekDropsMatches.RuleId] = Tier1.LikeSeekDropsMatches.Content,
         [Tier1.CaseFoldOnColumn.RuleId] = Tier1.CaseFoldOnColumn.Content,
         [Tier1.DateFunctionOnColumn.RuleId] = Tier1.DateFunctionOnColumn.Content,

@@ -1,3 +1,4 @@
+using SilentScan.Core.TypeInference;
 using SilentScan.Verify;
 using SilentScan.Verify.Catalog;
 using SilentScan.Verify.Deployment;
@@ -39,5 +40,7 @@ public sealed class LiveCatalogReaderJsonIndexOracleTests : IAsyncLifetime
         Assert.True(whole.IsJsonIndex);
         Assert.Equal(["$.a", "$.b"], listed.JsonPaths!.Order(StringComparer.Ordinal));
         Assert.Equal(["$"], whole.JsonPaths!);
+        Assert.Equal(["D"], listed.KeyColumns);
+        Assert.Equal(SqlTypeCategory.Json, catalog.Find("dbo.Listed")!.FindColumn("D", catalog.IdentifierComparer)?.Type?.Category);
     }
 }

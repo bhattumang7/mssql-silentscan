@@ -445,6 +445,7 @@ public static class FindingRuleIds
     public const string Tier1SpatialIndexBypassedRuleId = "silentscan/tier1/spatial-index-bypassed";
     public const string Tier1SpatialNearestNeighborNotIndexedRuleId = "silentscan/tier1/spatial-nearest-neighbor-not-indexed";
     public const string Tier1SelectiveXmlIndexTypeMismatchRuleId = "silentscan/tier1/selective-xml-index-type-mismatch";
+    public const string Tier1JsonIndexPathNotCoveredRuleId = "silentscan/tier1/json-index-path-not-covered";
     public static string Tier1RuleId(SargabilityFindingKind kind) => kind switch
     {
         SargabilityFindingKind.FunctionWrappedColumn => Tier1FunctionWrappedColumnRuleId,
@@ -462,6 +463,7 @@ public static class FindingRuleIds
         SargabilityFindingKind.SpatialIndexBypassed => Tier1SpatialIndexBypassedRuleId,
         SargabilityFindingKind.SpatialNearestNeighborNotIndexed => Tier1SpatialNearestNeighborNotIndexedRuleId,
         SargabilityFindingKind.SelectiveXmlIndexTypeMismatch => Tier1SelectiveXmlIndexTypeMismatchRuleId,
+        SargabilityFindingKind.JsonIndexPathNotCovered => Tier1JsonIndexPathNotCoveredRuleId,
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unhandled SargabilityFindingKind."),
     };
     public const string VerdictScanForcedRuleId = "silentscan/verdict/scan-forced";

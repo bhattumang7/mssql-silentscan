@@ -813,6 +813,11 @@ public static partial class NonSargablePredicateScanner
                 return;
             }
 
+            if (TryJudgeByJsonIndex(functionCall, named, scopeChain, walker))
+            {
+                return;
+            }
+
             if (Rules.SargabilityClassifier.IsCaseFoldFunction(functionCall.FunctionName.Value))
             {
                 AddCaseFold(functionCall, named, scopeChain, walker);
@@ -849,6 +854,23 @@ public static partial class NonSargablePredicateScanner
             }
 
             Add(SargabilityFindingKind.FunctionWrappedColumn, named.Name, functionCall.FunctionName.Value, functionCall, named.Ref, scopeChain, walker);
+        }
+
+        private bool TryJudgeByJsonIndex(FunctionCall functionCall, (ColumnReferenceExpression Ref, string Name) named, ScopeChain scopeChain, ModuleWalker walker)
+        {
+            if (JsonIndexPathCoverage.QueriedPath(functionCall) is not { } path
+                || ResolveIndexInfo(named.Ref, scopeChain, walker).TableQualifiedName is not { } table
+                || JsonIndexPathCoverage.FindJsonIndex(catalog, table, named.Name) is not { } index)
+            {
+                return false;
+            }
+
+            if (!JsonIndexPathCoverage.Covers(index, path))
+            {
+                Add(SargabilityFindingKind.JsonIndexPathNotCovered, named.Name, path, functionCall, named.Ref, scopeChain, walker);
+            }
+
+            return true;
         }
 
         private static string WrapConstructName(ScalarExpression expression) => expression switch
