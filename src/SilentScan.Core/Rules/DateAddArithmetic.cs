@@ -27,14 +27,6 @@ internal static class DateAddArithmetic
             ? literal.Value
             : null;
 
-    public static long? IntegerLiteralValue(ScalarExpression number) => number switch
-    {
-        UnaryExpression { UnaryExpressionType: UnaryExpressionType.Negative } negated => -IntegerLiteralValue(negated.Expression),
-        ParenthesisExpression parenthesized => IntegerLiteralValue(parenthesized.Expression),
-        IntegerLiteral literal when int.TryParse(literal.Value, CultureInfo.InvariantCulture, out var value) => value,
-        _ => null,
-    };
-
     public static bool CanCarryAFraction(SqlType type) => type.Category switch
     {
         SqlTypeCategory.Real or SqlTypeCategory.Float or SqlTypeCategory.Money or SqlTypeCategory.SmallMoney => true,

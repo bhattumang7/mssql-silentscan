@@ -904,7 +904,7 @@ public static class TypedPredicateExtractor
                     numberName, WriteLossKind.DateAddFractionDropped, new SqlType(SqlTypeCategory.Int), numberType, number);
             }
 
-            if (DateAddArithmetic.IntegerLiteralValue(number) is { } amount
+            if (IntegerLiterals.ValueOf(number) is { } amount
                 && ReferencedName(date) is { } dateName
                 && OperandType(ResolveOperand(date, scopeChain, walker)) is { } dateType
                 && DateAddArithmetic.LeavesTheValueUnchanged(part, amount, dateType))
@@ -929,7 +929,7 @@ public static class TypedPredicateExtractor
 
         private void CheckShift(ScalarExpression shifted, ScalarExpression count, TSqlFragment node, ModuleWalker walker)
         {
-            if (Rules.DateAddArithmetic.IntegerLiteralValue(count) is not { } bits
+            if (IntegerLiterals.ValueOf(count) is not { } bits
                 || (ReferencedName(shifted) ?? Rules.PowerArithmetic.LiteralText(shifted)) is not { } name
                 || OperandType(ResolveOperand(shifted, walker.CurrentScopeChain(), walker)) is not { } shiftedType
                 || !Rules.BuiltinConstantResults.ShiftClearsEveryBit(shiftedType, bits))
@@ -943,7 +943,7 @@ public static class TypedPredicateExtractor
         private void CheckCharacterCode(FunctionCall node)
         {
             var unicode = string.Equals(node.FunctionName.Value, "NCHAR", StringComparison.OrdinalIgnoreCase);
-            if (Rules.DateAddArithmetic.IntegerLiteralValue(node.Parameters[0]) is not { } code
+            if (IntegerLiterals.ValueOf(node.Parameters[0]) is not { } code
                 || Rules.PowerArithmetic.LiteralText(node.Parameters[0]) is not { } text
                 || !Rules.BuiltinConstantResults.CharacterCodeReturnsNull(unicode, code, catalog.DefaultCollation))
             {
@@ -2228,7 +2228,7 @@ public static class TypedPredicateExtractor
                 return new PredicateOperand.Value(TypeInference.ArgumentShapedFunctionTypes.Resolve(name, shapingType));
             }
 
-            var fixedType = Rules.BuiltinConstantResults.SupplementaryCharacterResult(name, functionCall.Parameters, catalog.DefaultCollation)
+            var fixedType = SupplementaryCharacters.NcharResult(name, functionCall.Parameters, catalog.DefaultCollation)
                 ?? TypeInference.BuiltinFunctionTypeResolver.ResolveFixedReturnType(name);
             if (fixedType is not null)
             {
