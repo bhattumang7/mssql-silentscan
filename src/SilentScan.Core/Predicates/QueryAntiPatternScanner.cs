@@ -215,6 +215,22 @@ public static class QueryAntiPatternScanner
             !StatementHints.DisablesParameterSniffing(statement.OptimizerHints)
             && !(statement is SelectStatement { QueryExpression: QuerySpecification query } && _queriesWithoutPlanVariants.Contains(query));
 
+        private bool IsTableVariable(string name) => _tableVariableNames.Contains(name) || _tableValuedParameterNames.Contains(name);
+
+        private bool UsesLocalVariable(TSqlFragment statement)
+        {
+            var collector = new VariableNameCollector();
+            statement.Accept(collector);
+            return collector.Names.Any(name => !_scalarParameterNames.Contains(name) && !IsTableVariable(name));
+        }
+
+        private sealed class VariableNameCollector : TSqlFragmentVisitor
+        {
+            public List<string> Names { get; } = [];
+
+            public override void Visit(VariableReference node) => Names.Add(node.Name);
+        }
+
         private static string? AliasOf(TableReference reference) =>
             reference is NamedTableReference named ? named.Alias?.Value ?? named.SchemaObject.BaseIdentifier.Value : null;
 
@@ -258,7 +274,7 @@ public static class QueryAntiPatternScanner
                 foreach (var variableRef in CollectVariableTableReferences(tableReference))
                 {
                     InspectLowCompatEstimate(node, variableRef);
-                    InspectTableValuedParameterPspSkip(variableRef);
+                    InspectTableVariablePspSkip(variableRef);
                 }
 
                 foreach (var named in CollectNamedTableReferences(tableReference))
@@ -293,9 +309,9 @@ public static class QueryAntiPatternScanner
         private const int SelectPspCompatibilityLevel = 160;
         private const int DataModificationPspCompatibilityLevel = 170;
 
-        private void InspectTableValuedParameterPspSkip(VariableTableReference variableRef)
+        private void InspectTableVariablePspSkip(VariableTableReference variableRef)
         {
-            if (!_tableValuedParameterNames.Contains(variableRef.Variable.Name)
+            if (!IsTableVariable(variableRef.Variable.Name)
                 || !_hintedStatements.TryPeek(out var statement) || !statement.ComparesAColumnToAParameter
                 || !statement.TakesPlanVariants
                 || catalog.IsScopedConfigurationDisabled("PARAMETER_SNIFFING")
@@ -341,7 +357,7 @@ public static class QueryAntiPatternScanner
             _hintedCompatibilityLevels.Push(StatementHints.CompatibilityLevelOverride(statement.OptimizerHints));
             var finder = new ColumnToParameterEqualityFinder(_scalarParameterNames);
             statement.Accept(finder);
-            _hintedStatements.Push((finder.Found, statement is SelectStatement, TakesPlanVariants(statement)));
+            _hintedStatements.Push((finder.Found, statement is SelectStatement, TakesPlanVariants(statement) && !UsesLocalVariable(statement)));
             if (HasOptionRecompile(statement))
             {
                 _recompileStatementDepth++;

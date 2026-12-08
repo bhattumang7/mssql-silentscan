@@ -1,4 +1,6 @@
 using Microsoft.Data.SqlClient;
+using SilentScan.Core.Predicates;
+using SilentScan.Tests.Support;
 using SilentScan.Verify;
 using SilentScan.Verify.Deployment;
 
@@ -36,6 +38,21 @@ public sealed class TableVariablePspSkipEngineFactOracleTests : IAsyncLifetime
         CREATE PROCEDURE dbo.StatementIgnoresTvp @CustomerId INT, @Ids dbo.IdList READONLY
         AS
         SELECT COUNT(*) FROM dbo.Orders WHERE CustomerId = @CustomerId;
+        GO
+        CREATE PROCEDURE dbo.StatementReadsDeclared @CustomerId INT, @Ids dbo.IdList READONLY
+        AS
+        DECLARE @local TABLE (Id INT NOT NULL PRIMARY KEY);
+        SELECT COUNT(*) FROM dbo.Orders o WHERE o.CustomerId = @CustomerId AND NOT EXISTS (SELECT 1 FROM @local i WHERE i.Id = o.Id);
+        GO
+        CREATE PROCEDURE dbo.StatementUsesLocalVariable @CustomerId INT, @Ids dbo.IdList READONLY
+        AS
+        DECLARE @floor INT = 0;
+        SELECT COUNT(*) FROM dbo.Orders o WHERE o.CustomerId = @CustomerId AND o.Id > @floor;
+        GO
+        CREATE PROCEDURE dbo.StatementReadsTvpAndLocalVariable @CustomerId INT, @Ids dbo.IdList READONLY
+        AS
+        DECLARE @floor INT = 0;
+        SELECT COUNT(*) FROM dbo.Orders o WHERE o.CustomerId = @CustomerId AND o.Id > @floor AND NOT EXISTS (SELECT 1 FROM @Ids i WHERE i.Id = o.Id);
         GO
         """;
 
@@ -85,6 +102,31 @@ public sealed class TableVariablePspSkipEngineFactOracleTests : IAsyncLifetime
         }
 
         return planTypes;
+    }
+
+    [Theory]
+    [InlineData("StatementReadsTvp", true, false)]
+    [InlineData("StatementReadsDeclared", true, false)]
+    [InlineData("StatementIgnoresTvp", false, true)]
+    [InlineData("StatementUsesLocalVariable", false, false)]
+    [InlineData("StatementReadsTvpAndLocalVariable", false, false)]
+    public async Task TheFinding_NamesTheTableVariableOnlyWhenItIsWhatCostsTheDispatcher(string procedureName, bool reported, bool dispatched)
+    {
+        await using var connection = new SqlConnection(Options.BuildConnectionString(_databaseName));
+        await connection.OpenAsync();
+
+        await ExecuteAsync(connection, procedureName, customerId: 1);
+        await ExecuteAsync(connection, procedureName, customerId: 2);
+        var planTypes = await CapturePlanTypesAsync(connection, procedureName);
+
+        var report = await EngineAuthoritativeScan.ScanOnAsync(Ddl, Options, null);
+        var findings = report.FindingsByRuleId.Values.SelectMany(group => group)
+            .OfType<QueryAntiPatternFinding>()
+            .Where(f => f.Kind == QueryAntiPatternFindingKind.TableVariablePspSkip && f.SourcePath.EndsWith(procedureName, StringComparison.OrdinalIgnoreCase));
+
+        Assert.NotEmpty(planTypes);
+        Assert.Equal(dispatched, planTypes.Contains("Dispatcher Plan"));
+        Assert.Equal(reported, findings.Any());
     }
 
     [Fact]
