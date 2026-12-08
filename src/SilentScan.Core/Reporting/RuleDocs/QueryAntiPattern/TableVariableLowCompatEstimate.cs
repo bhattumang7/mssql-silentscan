@@ -19,6 +19,9 @@ internal static class TableVariableLowCompatEstimate
             against the actual plan XML rather than assuming it from the DECLARE alone, because the
             behavior is compatibility-level-gated, not table-variable-gated in an absolute sense.
 
+            A statement that also reads a temporary table created in the same module or batch is
+            compiled when it runs, sees the real row count, and is not reported.
+
             The 1-row estimate cascades into every operator downstream of it. A join against the
             table variable gets sized for a 1-row build side and the optimizer picks a nested loops
             join - fine at genuinely small row counts, catastrophic once the table variable holds

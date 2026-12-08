@@ -349,6 +349,58 @@ public static class QueryAntiPatternScanner
 
         private int _recompileStatementDepth;
 
+        private HashSet<string> _createdTempTables = new(StringComparer.OrdinalIgnoreCase);
+
+        private bool SeesRealRowCount(StatementWithCtesAndXmlNamespaces statement) =>
+            HasOptionRecompile(statement) || ReferencesAny(statement, _createdTempTables);
+
+        private static bool ReferencesAny(TSqlFragment statement, HashSet<string> tableNames)
+        {
+            if (tableNames.Count == 0)
+            {
+                return false;
+            }
+
+            var uses = new TempTableUseCollector();
+            statement.Accept(uses);
+            return uses.Referenced.Overlaps(tableNames);
+        }
+
+        private sealed class TempTableUseCollector : TSqlFragmentVisitor
+        {
+            public HashSet<string> Created { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+            public HashSet<string> Referenced { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+            public HashSet<string> Written { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+            public override void Visit(CreateTableStatement node) => Add(Created, node.SchemaObjectName);
+
+            public override void Visit(SelectStatement node) => Add(Created, node.Into);
+
+            public override void Visit(NamedTableReference node) => Add(Referenced, node.SchemaObject);
+
+            public override void Visit(InsertSpecification node) => AddTarget(node.Target);
+
+            public override void Visit(UpdateDeleteSpecificationBase node) => AddTarget(node.Target);
+
+            private void AddTarget(TableReference target)
+            {
+                if (target is NamedTableReference named)
+                {
+                    Add(Written, named.SchemaObject);
+                }
+            }
+
+            private static void Add(HashSet<string> names, SchemaObjectName? name)
+            {
+                if (name?.BaseIdentifier.Value is { } value && value.StartsWith('#'))
+                {
+                    names.Add(value);
+                }
+            }
+        }
+
         private static bool HasOptionRecompile(StatementWithCtesAndXmlNamespaces statement) =>
             statement.OptimizerHints.Any(h => h.HintKind == OptimizerHintKind.Recompile);
 
@@ -358,7 +410,7 @@ public static class QueryAntiPatternScanner
             var finder = new ColumnToParameterEqualityFinder(_scalarParameterNames);
             statement.Accept(finder);
             _hintedStatements.Push((finder.Found, statement is SelectStatement, TakesPlanVariants(statement) && !UsesLocalVariable(statement)));
-            if (HasOptionRecompile(statement))
+            if (SeesRealRowCount(statement))
             {
                 _recompileStatementDepth++;
             }
@@ -378,7 +430,7 @@ public static class QueryAntiPatternScanner
         {
             _hintedCompatibilityLevels.Pop();
             _hintedStatements.Pop();
-            if (HasOptionRecompile(statement))
+            if (SeesRealRowCount(statement))
             {
                 _recompileStatementDepth--;
             }
@@ -437,6 +489,9 @@ public static class QueryAntiPatternScanner
         {
             _variables.OnEnterTSqlBatch(node, walker);
             _currentBatch = node;
+            var temps = new TempTableUseCollector();
+            node.Accept(temps);
+            _createdTempTables = temps.Created;
             node.Accept(new PlanPerBranchExclusions(_queriesWithoutPlanVariants));
             InspectCountStarExistenceSequence(node.Statements);
             InspectMultiRowInsertIgnoreDupKeySequence(node.Statements);
@@ -788,7 +843,9 @@ public static class QueryAntiPatternScanner
             var writtenVariables = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var readSites = new List<(VariableTableReference Reference, int? HintedLevel, bool HintedOff, bool HintedOn)>();
 
-            var collector = new LoopWriteAndReadCollector(readSites, writtenVariables, _tableVariableNames);
+            var temps = new TempTableUseCollector();
+            node.Statement.Accept(temps);
+            var collector = new LoopWriteAndReadCollector(readSites, writtenVariables, _tableVariableNames, temps.Written);
             node.Statement.Accept(collector);
 
             foreach (var read in readSites
@@ -851,7 +908,8 @@ public static class QueryAntiPatternScanner
         private sealed class LoopWriteAndReadCollector(
             List<(VariableTableReference Reference, int? HintedLevel, bool HintedOff, bool HintedOn)> readSites,
             HashSet<string> writtenVariables,
-            HashSet<string> knownTableVariables) : TSqlFragmentVisitor
+            HashSet<string> knownTableVariables,
+            HashSet<string> writtenTempTables) : TSqlFragmentVisitor
         {
             private int _recompileDepth;
             private int? _hintedLevel;
@@ -910,7 +968,7 @@ public static class QueryAntiPatternScanner
 
             private void VisitWithRecompileScope(StatementWithCtesAndXmlNamespaces statement, Action visit)
             {
-                var recompiles = HasOptionRecompile(statement);
+                var recompiles = HasOptionRecompile(statement) || ReferencesAny(statement, writtenTempTables);
                 if (recompiles)
                 {
                     _recompileDepth++;

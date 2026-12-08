@@ -37,6 +37,8 @@ internal static class TableVariableStaleEstimateInLoop
             A read statement that carries OPTION (RECOMPILE) is not reported: oracle-confirmed that
             such a statement is recompiled on every iteration and its estimate follows the growing
             table variable, while the same loop without the hint keeps the first iteration's estimate.
+            The same applies to a read that also uses a temporary table the loop modifies, because
+            the temporary table's changes recompile the statement.
             """,
         HowToFixIt: """
             A read statement carrying OPTION (RECOMPILE) is recompiled on every iteration and gets

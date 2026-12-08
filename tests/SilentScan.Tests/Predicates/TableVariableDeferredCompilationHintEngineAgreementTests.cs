@@ -5,16 +5,20 @@ using SilentScan.Tests.Support;
 
 namespace SilentScan.Tests.Predicates;
 
-public sealed record DeferredHintCase(string Name, string Hints, bool Loop, bool Deferred)
+public sealed record DeferredHintCase(string Name, string Hints, bool Loop, bool Deferred, bool JoinsTemp = false)
 {
     public string Procedure => "Case_" + Name;
 
-    private string Read => $"FROM @t t JOIN dbo.Big b ON b.Id = t.Id{(Hints.Length == 0 ? string.Empty : $" OPTION (USE HINT({Hints}))")};";
+    private string Read => $"FROM @t t JOIN dbo.Big b ON b.Id = t.Id{(JoinsTemp ? " LEFT JOIN #x x ON x.Id = t.Id" : string.Empty)}{(Hints.Length == 0 ? string.Empty : $" OPTION (USE HINT({Hints}))")};";
 
-    public string Body => Loop
+    private string TempSetup => JoinsTemp ? "CREATE TABLE #x (Id INT); INSERT INTO #x SELECT TOP (10) Id FROM dbo.Big; " : string.Empty;
+
+    private string TempGrowth => JoinsTemp ? "INSERT INTO #x SELECT TOP (2000) Id FROM dbo.Big; " : string.Empty;
+
+    public string Body => TempSetup + (Loop
         ? "DECLARE @t TABLE (Id INT); DECLARE @i INT = 0; DECLARE @c INT; INSERT INTO @t SELECT TOP (100) Id FROM dbo.Big; "
-            + $"WHILE @i < 3 BEGIN SELECT @c = COUNT(*) {Read} INSERT INTO @t SELECT TOP (1000) Id FROM dbo.Big; SET @i = @i + 1; END"
-        : $"DECLARE @t TABLE (Id INT); INSERT INTO @t SELECT TOP (90) Id FROM dbo.Big; SELECT COUNT(*) {Read}";
+            + $"WHILE @i < 3 BEGIN SELECT @c = COUNT(*) {Read} INSERT INTO @t SELECT TOP (1000) Id FROM dbo.Big; {TempGrowth}SET @i = @i + 1; END"
+        : $"DECLARE @t TABLE (Id INT); INSERT INTO @t SELECT TOP (90) Id FROM dbo.Big; SELECT COUNT(*) {Read}");
 }
 
 public abstract class DeferredHintFixture : ScannedDatabaseFixture
@@ -43,15 +47,17 @@ public abstract class DeferredHintFixture : ScannedDatabaseFixture
             var label = $"{name} on {server.Label}: estimates {string.Join(",", reads.Select(r => r.Estimate))} actual {string.Join(",", reads.Select(r => r.Actual))}";
             Assert.True(reads.Count == (hintCase.Loop ? 3 : 1), label);
             var expected = hintCase.Deferred ? (double)reads[0].Actual : 1d;
-            Assert.True(reads.All(r => r.Estimate.Equals(expected)), $"{label}, expected every estimate to be {expected}.");
+            Assert.True(
+                hintCase.JoinsTemp ? reads.All(r => r.Estimate.Equals((double)r.Actual)) : reads.All(r => r.Estimate.Equals(expected)),
+                $"{label}, expected every estimate to be {(hintCase.JoinsTemp ? "the actual row count" : expected)}.");
             Assert.True(reads.Zip(reads.Skip(1)).All(pair => pair.Second.Actual > pair.First.Actual), label);
             Assert.True(reads[0].Actual > 1, label);
         }
 
         foreach (var server in Servers)
         {
-            AssertReported(server, hintCase, FindingRuleIds.QueryAntiPatternTableVariableLowCompatEstimateRuleId, QueryAntiPatternFindingKind.TableVariableLowCompatEstimate, !hintCase.Deferred);
-            AssertReported(server, hintCase, FindingRuleIds.QueryAntiPatternTableVariableStaleEstimateInLoopRuleId, QueryAntiPatternFindingKind.TableVariableStaleEstimateInLoop, hintCase.Loop && hintCase.Deferred);
+            AssertReported(server, hintCase, FindingRuleIds.QueryAntiPatternTableVariableLowCompatEstimateRuleId, QueryAntiPatternFindingKind.TableVariableLowCompatEstimate, !hintCase.Deferred && !hintCase.JoinsTemp);
+            AssertReported(server, hintCase, FindingRuleIds.QueryAntiPatternTableVariableStaleEstimateInLoopRuleId, QueryAntiPatternFindingKind.TableVariableStaleEstimateInLoop, hintCase.Loop && hintCase.Deferred && !hintCase.JoinsTemp);
         }
     }
 
@@ -122,6 +128,7 @@ public sealed class DeferredHintCurrentLevelFixture : DeferredHintFixture
         new("LoopHinted140Forced", $"{Level140}, {Force}", true, true),
         new("LoopHinted140ForcedAndDisabled", $"{Level140}, {Force}, {Disable}", true, false),
         new("LoopForced", Force, true, true),
+        new("LoopForcedJoinsGrowingTemp", Force, true, true, true),
     ];
 
     protected override string DatabaseSetting => "SELECT 1;";
@@ -142,6 +149,8 @@ public sealed class DeferredHintLowLevelFixture : DeferredHintFixture
         new("ForcedAndDisabled", $"{Force}, {Disable}", false, false),
         new("Hinted160", "'QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_160'", false, true),
         new("LoopPlain", string.Empty, true, false),
+        new("PlainJoinsTemp", string.Empty, false, false, true),
+        new("LoopPlainJoinsGrowingTemp", string.Empty, true, false, true),
         new("LoopForced", Force, true, true),
     ];
 
