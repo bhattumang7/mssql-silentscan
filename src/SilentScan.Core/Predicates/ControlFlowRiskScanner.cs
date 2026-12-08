@@ -312,6 +312,9 @@ public static class ControlFlowRiskScanner
                 case "GREATEST" or "LEAST" when node.CallTarget is null:
                     InspectBranchMerge(node, [.. node.Parameters], walker);
                     break;
+                case "FORMAT" when node.CallTarget is null:
+                    InspectFormatString(node, walker);
+                    break;
                 case "RAND":
                     InspectRandSeed(node, walker);
                     break;
@@ -785,6 +788,62 @@ public static class ControlFlowRiskScanner
             }
 
             return TypeOf(source, walker) is { Category: SqlTypeCategory.Binary, Length: { } length } ? length : null;
+        }
+
+        private void InspectFormatString(FunctionCall node, ModuleWalker walker)
+        {
+            if (node.Parameters is not [var value, StringLiteral format, ..]
+                || TypeOf(value, walker) is not { } type
+                || ValidFormatFor(type.Category, format.Value) is not { } valid)
+            {
+                return;
+            }
+
+            Findings.Add(new ControlFlowRiskFinding(
+                ControlFlowRiskFindingKind.FormatReturnsNull,
+                CurrentModule(walker), sourcePath, node.StartLine, node.StartColumn,
+                $"'{format.Value}' is not a valid format for a {type.Category} value, so FORMAT returns NULL.",
+                FindingConfidence.High,
+                RewritableFragmentText: GlobalReadAfterResetDetector.TextOf(format, format),
+                FragmentOffsetInModule: walker.OffsetInCurrentModule(format),
+                ReplacementFragmentText: $"'{valid}'"));
+        }
+
+        private static string? ValidFormatFor(SqlTypeCategory category, string format)
+        {
+            var specifier = format.Length > 0 && format.Length <= 3 && format.Skip(1).All(char.IsAsciiDigit) ? char.ToUpperInvariant(format[0]) : default;
+            return category switch
+            {
+                SqlTypeCategory.Time when HasUnescapedTimeSeparator(format) => "c",
+                SqlTypeCategory.Decimal or SqlTypeCategory.Money or SqlTypeCategory.SmallMoney or SqlTypeCategory.Float or SqlTypeCategory.Real
+                    when specifier is 'D' or 'X' => "N2",
+                SqlTypeCategory.TinyInt or SqlTypeCategory.SmallInt or SqlTypeCategory.Int or SqlTypeCategory.BigInt
+                    when specifier is 'R' => "D",
+                _ => null,
+            };
+        }
+
+        private static bool HasUnescapedTimeSeparator(string format)
+        {
+            for (var i = 0; i < format.Length; i++)
+            {
+                var current = format[i];
+                if (current == '\\')
+                {
+                    i++;
+                }
+                else if (current is '\'' or '"')
+                {
+                    var closing = format.IndexOf(current, i + 1);
+                    i = closing < 0 ? format.Length : closing;
+                }
+                else if (current is ':' or '.' or ' ' or 'H' && format.Length > 1)
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private void InspectRandSeed(FunctionCall node, ModuleWalker walker)

@@ -579,6 +579,7 @@ public static class SarifReportWriter
             or ControlFlowRiskFindingKind.IntegerAverageConvertedToFraction
             or ControlFlowRiskFindingKind.IntegerDivisionConvertedToFraction
             or ControlFlowRiskFindingKind.IntegerQuotientRounded
+            or ControlFlowRiskFindingKind.FormatReturnsNull
             or ControlFlowRiskFindingKind.HexTextTruncated
             or ControlFlowRiskFindingKind.OpaqueBytesCastToText
             or ControlFlowRiskFindingKind.ScopeIdentityAfterInsertWithoutIdentity
