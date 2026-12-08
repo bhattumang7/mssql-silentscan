@@ -36,6 +36,7 @@ public sealed class MaxTypedColumnPairedOracleTests : RuleOracle
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
     [
         new(new("bounded-column-in-a-predicate", Bounded, Statement), Unseekable, OwnSetup: true),
+        new(new("max-typed-column-only-inside-a-function", MaxTyped, "SELECT Id FROM dbo.T WHERE UPPER(Code) = '1234';"), Unseekable, OwnSetup: true),
         new(new("max-typed-column-only-selected", MaxTyped, "SELECT Code FROM dbo.T WHERE Id = 1;"), Unseekable, OwnSetup: true),
     ];
 }

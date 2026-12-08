@@ -79,8 +79,20 @@ public static class MaxTypedColumnScanner
 
         private void Collect(TSqlFragment fragment, ScopeChain scopeChain)
         {
-            var collector = new ColumnAliasHelpers.RawColumnReferenceCollector();
-            fragment.Accept(collector);
+            var collector = new SearchedOperandCollector();
+            if (fragment is ScalarExpression sorted)
+            {
+                collector.Add(sorted);
+            }
+            else if (fragment is ExpressionGroupingSpecification grouping)
+            {
+                collector.Add(grouping.Expression);
+            }
+            else
+            {
+                fragment.Accept(collector);
+            }
+
             foreach (var reference in collector.References)
             {
                 if (BaseColumnResolver.ResolveBaseColumn(reference, sourcePath, scopeChain, catalog) is { } column)
@@ -89,5 +101,59 @@ public static class MaxTypedColumnScanner
                 }
             }
         }
+    }
+
+    private sealed class SearchedOperandCollector : TSqlFragmentVisitor
+    {
+        public List<ColumnReferenceExpression> References { get; } = [];
+
+        public void Add(ScalarExpression operand)
+        {
+            while (operand is ParenthesisExpression parenthesized)
+            {
+                operand = parenthesized.Expression;
+            }
+
+            if (operand is ColumnReferenceExpression reference)
+            {
+                References.Add(reference);
+            }
+        }
+
+        public override void Visit(BooleanComparisonExpression node)
+        {
+            Add(node.FirstExpression);
+            Add(node.SecondExpression);
+        }
+
+        public override void Visit(BooleanTernaryExpression node)
+        {
+            Add(node.FirstExpression);
+            Add(node.SecondExpression);
+            Add(node.ThirdExpression);
+        }
+
+        public override void Visit(DistinctPredicate node)
+        {
+            Add(node.FirstExpression);
+            Add(node.SecondExpression);
+        }
+
+        public override void Visit(InPredicate node)
+        {
+            Add(node.Expression);
+            foreach (var value in node.Values)
+            {
+                Add(value);
+            }
+        }
+
+        public override void Visit(LikePredicate node)
+        {
+            Add(node.FirstExpression);
+            Add(node.SecondExpression);
+        }
+
+        public override void Visit(BooleanIsNullExpression node) => Add(node.Expression);
     }
 }
