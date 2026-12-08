@@ -22,6 +22,8 @@ public sealed class BranchTypeMergeLossPairedOracleTests : RuleOracle
         new(NarrowAndWideDecimal, Module("CASE WHEN K = 1 THEN D104 ELSE D380 END"), Statement),
         new("iif-over-a-narrow-and-a-wide-decimal", Module("IIF(K = 1, D104, D380)"), Statement),
         new("coalesce-over-a-long-varchar-and-an-nvarchar", Module("COALESCE(V8000, N50)"), Statement),
+        new("least-over-a-narrow-and-a-wide-decimal", Module("LEAST(D104, D380)"), Statement),
+        new("greatest-over-a-bigint-and-a-float", Module("GREATEST(Big, F)"), Statement),
         new("case-over-a-bigint-and-a-float", Module("CASE WHEN K = 1 THEN Big ELSE F END"), Statement),
     ];
 
@@ -29,6 +31,7 @@ public sealed class BranchTypeMergeLossPairedOracleTests : RuleOracle
     [
         new(new("case-over-decimals-that-fit", Module("CASE WHEN K = 1 THEN D104 ELSE D52 END"), Statement), NarrowAndWideDecimal, OwnSetup: true),
         new(new("coalesce-over-a-4000-varchar-and-an-nvarchar", Module("COALESCE(V4000, N50)"), Statement), NarrowAndWideDecimal, OwnSetup: true),
+        new(new("least-over-decimals-that-fit", Module("LEAST(D104, D52)"), Statement), NarrowAndWideDecimal, OwnSetup: true),
         new(new("isnull-over-a-long-varchar-and-an-nvarchar", Module("ISNULL(V8000, N50)"), Statement), NarrowAndWideDecimal, OwnSetup: true),
     ];
 

@@ -309,6 +309,9 @@ public static class ControlFlowRiskScanner
                 case "ISNULL":
                     _nullReplaced.UnionWith(node.Parameters);
                     break;
+                case "GREATEST" or "LEAST" when node.CallTarget is null:
+                    InspectBranchMerge(node, [.. node.Parameters], walker);
+                    break;
                 case "RAND":
                     InspectRandSeed(node, walker);
                     break;

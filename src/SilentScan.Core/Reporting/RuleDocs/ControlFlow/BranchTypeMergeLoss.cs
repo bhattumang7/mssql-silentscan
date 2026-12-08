@@ -15,6 +15,8 @@ internal static class BranchTypeMergeLoss
             integer or wide decimal merged with `FLOAT` loses digits beyond binary precision, and a
             `VARCHAR(8000)` merged with an `NVARCHAR(50)` is cut to `NVARCHAR(4000)`. Nothing is
             raised.
+
+            `GREATEST` and `LEAST` merge their arguments into one type in the same way.
             """,
         HowToFixIt: """
             Cast every branch to a type that holds all of them (`CAST(Price AS DECIMAL(38, 4))`),
