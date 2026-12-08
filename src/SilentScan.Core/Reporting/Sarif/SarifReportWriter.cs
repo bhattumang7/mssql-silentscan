@@ -222,6 +222,12 @@ public static class SarifReportWriter
             return BuildResult(ruleId, FloorLevelForConfidence(LevelWarning, finding.Confidence), viewMessage, finding.SourcePath, finding.Line, finding.Column);
         }
 
+        if (finding.Kind == SargabilityFindingKind.SpatialIndexBypassed)
+        {
+            var spatialMessage = $"Column '{finding.ColumnName}' of '{finding.TableQualifiedName}' has a spatial index that this predicate cannot use; {finding.Detail} asks the same question and uses it.{DynamicSqlOriginNote(finding.DynamicSqlCallSite)}";
+            return BuildResult(ruleId, FloorLevelForConfidence(LevelWarning, finding.Confidence), spatialMessage, finding.SourcePath, finding.Line, finding.Column);
+        }
+
         if (finding.Kind == SargabilityFindingKind.PartitionEliminationLost)
         {
             var partitionCause = PartitionEliminationDetail.IsImplicitConversion(finding.Detail)

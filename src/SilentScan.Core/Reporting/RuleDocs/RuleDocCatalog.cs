@@ -17,6 +17,7 @@ public static class RuleDocCatalog
         [Tier1.CharindexOrLeftOnColumn.RuleId] = Tier1.CharindexOrLeftOnColumn.Content,
         [Tier1.PartitionEliminationLost.RuleId] = Tier1.PartitionEliminationLost.Content,
         [Tier1.PartitionedViewMemberEliminationLost.RuleId] = Tier1.PartitionedViewMemberEliminationLost.Content,
+        [Tier1.SpatialIndexBypassed.RuleId] = Tier1.SpatialIndexBypassed.Content,
 
         [Verdict.ScanForced.RuleId] = Verdict.ScanForced.Content,
         [Verdict.RangeSeek.RuleId] = Verdict.RangeSeek.Content,

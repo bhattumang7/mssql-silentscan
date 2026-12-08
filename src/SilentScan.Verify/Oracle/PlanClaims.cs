@@ -50,6 +50,8 @@ public sealed class PlanView(IReadOnlyList<XElement> statements)
 
     public bool ScansIndex(string index) => Reads.Any(read => Named(read.Object, IndexAttribute, index) && !IsSeek(read.Access));
 
+    public bool UsesSpatialIndex => Reads.Any(read => (string?)read.Object.Attribute("IndexKind") == "Spatial");
+
     public bool UsesIndex(string index) => Reads.Any(read => Named(read.Object, IndexAttribute, index));
 
     public bool SeeksColumn(string? table, string column) =>
@@ -152,6 +154,11 @@ internal static class PlanClaims
             (baseline, perturbed) => baseline.PartitionsAccessed(table) is > 0 and var before && perturbed.PartitionsAccessed(table) > before,
             $"more partitions of [{table}] read than before",
             null);
+
+    public static PlanClaim SpatialIndexLost() =>
+        new(
+            (baseline, perturbed) => baseline.UsesSpatialIndex && !perturbed.UsesSpatialIndex,
+            "a spatial index that the statement stops using");
 
     public static PlanClaim MoreMemberTablesRead() =>
         new(

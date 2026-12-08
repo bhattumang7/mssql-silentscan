@@ -359,6 +359,11 @@ public static partial class NonSargablePredicateScanner
 
         private void InspectComparison(BooleanComparisonExpression node, ScopeChain scopeChain, ModuleWalker walker)
         {
+            if (TryAddSpatialFinding(node, scopeChain, walker))
+            {
+                return;
+            }
+
             _otherSide = node.SecondExpression;
             if (!TryAddCharindexOrLeftFinding(node.FirstExpression, node.SecondExpression, node.ComparisonType, scopeChain, walker))
             {

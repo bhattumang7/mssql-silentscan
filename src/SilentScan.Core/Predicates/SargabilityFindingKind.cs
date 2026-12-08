@@ -24,4 +24,6 @@ public enum SargabilityFindingKind
     PartitionEliminationLost,
 
     PartitionedViewMemberEliminationLost,
+
+    SpatialIndexBypassed,
 }
