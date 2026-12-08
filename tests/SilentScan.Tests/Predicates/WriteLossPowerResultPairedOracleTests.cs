@@ -22,6 +22,7 @@ public sealed class WriteLossPowerResultPairedOracleTests : RuleOracle
         Case(Firing, "INT = 2", "POWER(@base, -1)"),
         Case(LiteralBase, "INT = 2", "POWER(2, 0.5)", Firing),
         Case("whole-decimal-base", "DECIMAL(19, 0) = 2", "POWER(@base, -1)"),
+        Case("scaled-decimal-base", "DECIMAL(10, 2) = 3", "POWER(@base, -1)"),
         Case("decimal-literal-base", "INT = 2", "POWER(10.0, -2)", "whole-decimal-base"),
     ];
 

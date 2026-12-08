@@ -19,7 +19,7 @@ internal static class PowerArithmetic
 
         if (LiteralValue(baseExpression) is not { } literalBase)
         {
-            return scale == 0;
+            return true;
         }
 
         var scaled = Math.Pow(literalBase, exponent) * Math.Pow(10, scale);

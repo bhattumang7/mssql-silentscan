@@ -397,13 +397,14 @@ public static class TypedPredicateExtractor
             List<(LocalVariablePredicateFinding Finding, string Table, string Column)> Equalities,
             List<(string Table, string Column)> PinnedByValue,
             List<(string Table, string Column)> SeekingEqualities,
-            int FirstFinding);
+            int FirstFinding,
+            int FirstExpressionDerivedFinding);
 
         public void OnEnterWhereClause(WhereClause node, ModuleWalker walker)
         {
             _positionStack.Push(_position);
             _position = PredicatePosition.Seekable;
-            _whereEqualityScopes.Push(new WhereEqualityScope([.. PredicateTreeWalker.FlattenAnd(node.SearchCondition)], [], [], [], Findings.Count));
+            _whereEqualityScopes.Push(new WhereEqualityScope([.. PredicateTreeWalker.FlattenAnd(node.SearchCondition)], [], [], [], Findings.Count, ExpressionDerivedFindings.Count));
         }
 
         public void OnLeaveWhereClause(WhereClause node, ModuleWalker walker)
@@ -432,20 +433,42 @@ public static class TypedPredicateExtractor
                 var finding = Findings[index];
                 if (finding.Verdict == Verdict.ScanForced
                     && conjuncts.Contains((finding.Line, finding.ColumnPosition))
-                    && AnotherColumnSeeks(finding.Column, scope))
+                    && AnotherColumnSeeks(finding.Column.TableQualifiedName, finding.Column.ColumnName, scope))
                 {
                     Findings.RemoveAt(index);
                 }
             }
+
+            DropDerivedColumnsBesideAnotherSeek(scope);
         }
 
-        private bool AnotherColumnSeeks(PredicateOperand.Column converted, WhereEqualityScope scope) =>
-            catalog.Find(converted.TableQualifiedName) is { } table
+        private void DropDerivedColumnsBesideAnotherSeek(WhereEqualityScope scope)
+        {
+            var references = new ColumnAliasHelpers.RawColumnReferenceCollector();
+            foreach (var conjunct in scope.TopLevelConjuncts)
+            {
+                conjunct.Accept(references);
+            }
+
+            var filtering = references.References.Select(r => (r.StartLine, r.StartColumn)).ToHashSet();
+            for (var index = ExpressionDerivedFindings.Count - 1; index >= scope.FirstExpressionDerivedFinding; index--)
+            {
+                var finding = ExpressionDerivedFindings[index];
+                if (filtering.Contains((finding.Line, finding.ColumnPosition))
+                    && finding.UnderlyingBaseColumns.All(c => AnotherColumnSeeks(c.TableQualifiedName, c.ColumnName, scope)))
+                {
+                    ExpressionDerivedFindings.RemoveAt(index);
+                }
+            }
+        }
+
+        private bool AnotherColumnSeeks(string tableName, string columnName, WhereEqualityScope scope) =>
+            catalog.Find(tableName) is { } table
             && table.Indexes.Any(i => SeekPrefixWalker.Seeks(
                 i,
-                key => !catalog.IdentifierComparer.Equals(key, converted.ColumnName)
+                key => !catalog.IdentifierComparer.Equals(key, columnName)
                     && table.FindColumn(key, catalog.IdentifierComparer)?.Type?.Category != SqlTypeCategory.Bit
-                    && scope.SeekingEqualities.Exists(e => catalog.IdentifierComparer.Equals(e.Table, converted.TableQualifiedName)
+                    && scope.SeekingEqualities.Exists(e => catalog.IdentifierComparer.Equals(e.Table, tableName)
                         && catalog.IdentifierComparer.Equals(e.Column, key))));
 
         private static bool IsFullyPinnedUniqueKey(CatalogIndex index, HashSet<string> pinnedColumns) =>

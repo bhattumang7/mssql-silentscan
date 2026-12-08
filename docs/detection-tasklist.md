@@ -27,19 +27,12 @@ A finding is a false positive only when the code or schema rules the claimed eff
 Table size and the values stored today never make a finding false: data grows, so a
 consequence the code allows counts as true.
 
-False-positive shapes not yet confirmed removed:
-- expression-derived-column: a sargable predicate on another column drives the access.
-- unresolved-transaction: a reported exit that cannot leave the transaction open.
-
 ### Detections
 
 - CASE/COALESCE/IIF type-merge: nullability isn't modeled on SqlType at all
   (the real engine merges a not-nullable flag across CASE branches into the
   result type), but no current rule consumes SqlType nullability — revisit
   only if a rule needs it, don't add speculatively.
-- power-result-truncated: a `DECIMAL` base with decimal places that is a variable or column is
-  not reported, because whether digits are lost depends on the value. Decide whether a loss the
-  declared types allow is enough to report.
 
 ---
 
