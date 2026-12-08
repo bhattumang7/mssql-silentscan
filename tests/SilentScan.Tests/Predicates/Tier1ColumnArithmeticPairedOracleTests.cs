@@ -29,6 +29,7 @@ public sealed class Tier1ColumnArithmeticPairedOracleTests : RuleOracle
     protected override IReadOnlyList<OracleCase> FiringCases { get; } =
     [
         new(Arithmetic, Setup, "SELECT Id FROM dbo.T WHERE X + Y = 8;"),
+        new("negated-column", Setup, "SELECT Id FROM dbo.T WHERE -X = -7;", Arithmetic),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =

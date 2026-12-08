@@ -675,6 +675,7 @@ public static partial class NonSargablePredicateScanner
             LeftFunctionCall { Parameters.Count: > 0 } leftCall => FindAnyColumn(leftCall.Parameters[0]) is not null,
             RightFunctionCall { Parameters.Count: > 0 } rightCall => FindAnyColumn(rightCall.Parameters[0]) is not null,
             BinaryExpression binary => FindAnyColumn(binary.FirstExpression) is not null || FindAnyColumn(binary.SecondExpression) is not null,
+            UnaryExpression { UnaryExpressionType: not UnaryExpressionType.Positive } unary => FindAnyColumn(unary.Expression) is not null,
             CoalesceExpression or NullIfExpression or IIfCall or SearchedCaseExpression or SimpleCaseExpression => FindAnyColumn(UnwrapParentheses(expression)) is not null,
             _ => false,
         };
@@ -727,6 +728,10 @@ public static partial class NonSargablePredicateScanner
 
                 case BinaryExpression binary:
                     InspectArithmetic(binary, scopeChain, walker);
+                    break;
+
+                case UnaryExpression { UnaryExpressionType: not UnaryExpressionType.Positive } unary when FindAnyColumn(unary.Expression) is { } negated:
+                    InspectArithmetic(unary, unary.UnaryExpressionType.ToString(), negated, scopeChain, walker);
                     break;
 
                 case CoalesceExpression or NullIfExpression or IIfCall or SearchedCaseExpression or SimpleCaseExpression
@@ -869,17 +874,22 @@ public static partial class NonSargablePredicateScanner
 
         private void InspectArithmetic(BinaryExpression binary, ScopeChain scopeChain, ModuleWalker walker)
         {
-            var found = FindAnyColumn(binary.FirstExpression) ?? FindAnyColumn(binary.SecondExpression);
-            if (found is { } column)
+            if ((FindAnyColumn(binary.FirstExpression) ?? FindAnyColumn(binary.SecondExpression)) is { } column)
             {
-                var (arithmeticTableQualifiedName, _, _) = ResolveIndexInfo(column.Ref, scopeChain, walker);
-                if (arithmeticTableQualifiedName is { } arithmeticTable && HasRescuingComputedColumn(arithmeticTable, binary))
-                {
-                    return;
-                }
-
-                Add(SargabilityFindingKind.ColumnArithmetic, column.Name, binary.BinaryExpressionType.ToString(), binary, column.Ref, scopeChain, walker);
+                InspectArithmetic(binary, binary.BinaryExpressionType.ToString(), column, scopeChain, walker);
             }
+        }
+
+        private void InspectArithmetic(
+            ScalarExpression arithmetic, string operation, (ColumnReferenceExpression Ref, string Name) column, ScopeChain scopeChain, ModuleWalker walker)
+        {
+            var (tableQualifiedName, _, _) = ResolveIndexInfo(column.Ref, scopeChain, walker);
+            if (tableQualifiedName is { } table && HasRescuingComputedColumn(table, arithmetic))
+            {
+                return;
+            }
+
+            Add(SargabilityFindingKind.ColumnArithmetic, column.Name, operation, arithmetic, column.Ref, scopeChain, walker);
         }
 
         private static (ColumnReferenceExpression Ref, string Name)? FindAnyColumn(ScalarExpression expression) => expression switch
