@@ -25,6 +25,14 @@ public sealed class HashIndexSeekOracleTests : OracleTestFixture
         CREATE PROCEDURE dbo.Partial AS SELECT Id FROM dbo.T WHERE A = 1 AND B + 1 = 2;
         GO
         CREATE PROCEDURE dbo.Whole AS SELECT Id FROM dbo.T WHERE A = 1 AND C = 1 AND B + 1 = 2;
+        GO
+        CREATE TABLE dbo.H (Id INT NOT NULL PRIMARY KEY NONCLUSTERED, A INT NOT NULL, B INT NOT NULL, C INT NOT NULL,
+            INDEX IX_ABC NONCLUSTERED HASH (A, B, C) WITH (BUCKET_COUNT = 1024))
+        WITH (MEMORY_OPTIMIZED = ON, DURABILITY = SCHEMA_ONLY);
+        GO
+        CREATE PROCEDURE dbo.LeadingBound AS SELECT Id FROM dbo.H WHERE A = 1 AND B = 1;
+        GO
+        CREATE PROCEDURE dbo.LeadingUnbound AS SELECT Id FROM dbo.H WHERE B = 1;
         """;
 
     [Fact]
@@ -42,5 +50,19 @@ public sealed class HashIndexSeekOracleTests : OracleTestFixture
             .ToList();
 
         Assert.Equal(["dbo.Partial"], flagged);
+    }
+
+    [Fact]
+    public async Task AHashIndexIsNeverSaidToMissItsLeadingColumnWhereThatColumnIsBound()
+    {
+        var plan = XDocument.Parse(await CaptureActualPlanAsync("SELECT Id, A, B FROM dbo.H WHERE A = 1 AND B = 1;"));
+        Assert.DoesNotContain("A", ShowPlan.SeekedColumns(plan, "H"));
+
+        var result = await LiveScanRunner.RunAsync(Options.BuildConnectionString(DatabaseName));
+        var flagged = result.Report.FindingsByRuleId.Values.SelectMany(f => f).OfType<CompositeIndexLeadingColumnFinding>()
+            .Select(f => f.SourcePath)
+            .ToList();
+
+        Assert.Equal(["dbo.LeadingUnbound"], flagged);
     }
 }

@@ -77,7 +77,8 @@ public static class CompositeIndexLeadingColumnScanner
 
             foreach (var index in usableIndexes.Where(i => i.KeyColumns.Count >= 2))
             {
-                if (SeekPrefixWalker.Seeks(index, column => anyReferencedColumns.Contains((table.QualifiedName, column))))
+                if (SeekPrefixWalker.Seeks(index, column => anyReferencedColumns.Contains((table.QualifiedName, column)))
+                    || index.IsHash && anyReferencedColumns.Contains((table.QualifiedName, index.KeyColumns[0])))
                 {
                     continue;
                 }
