@@ -22,8 +22,13 @@ public sealed class StringConcatNullPairedOracleTests : RuleOracle
 
     private const string ThreeOperands = "three-operand-chain";
 
+    private const string Exec = "EXEC dbo.Acc;";
+
     private static IFinding OverNotNullColumn(IFinding finding) =>
         ((StringConcatNullFinding)finding) with { ColumnName = "C" };
+
+    private static string Accumulate(string assignment, string filter = "") =>
+        Setup + $"\nCREATE PROCEDURE dbo.Acc AS BEGIN DECLARE @s VARCHAR(100) = ''; SELECT {assignment} FROM dbo.T{filter}; SELECT @s AS Joined; END\nGO\n";
 
     protected override IReadOnlyList<Func<IFinding, IFinding>> ClaimMutations { get; } =
     [
@@ -35,6 +40,9 @@ public sealed class StringConcatNullPairedOracleTests : RuleOracle
     [
         new(TwoOperands, Setup, "SELECT B + A AS Joined FROM dbo.T;"),
         new(ThreeOperands, Setup, "SELECT B + ' ' + A AS Joined FROM dbo.T;"),
+        new("accumulator-add-assignment", Accumulate("@s += A"), Exec),
+        new("accumulator-self-reference", Accumulate("@s = @s + A"), Exec),
+        new("accumulator-chain-assignment", Accumulate("@s += B + A"), Exec),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
@@ -47,6 +55,9 @@ public sealed class StringConcatNullPairedOracleTests : RuleOracle
             TwoOperands,
             OwnSetup: true),
         new(new("column-not-null", Setup, "SELECT B + C AS Joined FROM dbo.T;"), TwoOperands, OverNotNullColumn),
+        new(new("accumulator-guarded", Accumulate("@s += ISNULL(A, '')"), Exec), TwoOperands, OwnSetup: true),
+        new(new("accumulator-not-null-column", Accumulate("@s += C"), Exec), TwoOperands, OverNotNullColumn, OwnSetup: true),
+        new(new("accumulator-filtered", Accumulate("@s += A", " WHERE A IS NOT NULL"), Exec), TwoOperands, OwnSetup: true),
         new(new("isnull-guard", Setup, "SELECT B + ISNULL(A, '') AS Joined FROM dbo.T;"), TwoOperands),
         new(new("coalesce-guard", Setup, "SELECT B + COALESCE(A, '') AS Joined FROM dbo.T;"), TwoOperands),
         new(new("is-not-null-filter", Setup, "SELECT B + A AS Joined FROM dbo.T WHERE A IS NOT NULL;"), TwoOperands),

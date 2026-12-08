@@ -45,7 +45,7 @@ public static class StringConcatNullScanner
         Guarded,
     }
 
-    private readonly record struct Leaf(LeafKind Kind, bool IsNullableColumn, string? TableQualifiedName, string? ColumnName, string? ReferenceKey = null, IReadOnlyList<string>? FallbackKeys = null);
+    private readonly record struct Leaf(LeafKind Kind, bool IsNullableColumn, string? TableQualifiedName, string? ColumnName, string? ReferenceKey = null, IReadOnlyList<string>? FallbackKeys = null, bool IsAccumulator = false);
 
     private sealed class NullReplacedSubqueryCollector : TSqlFragmentVisitor
     {
@@ -100,6 +100,37 @@ public static class StringConcatNullScanner
 
         private bool _concatNullYieldsNullOff;
 
+        private readonly HashSet<string> _stringVariables = new(StringComparer.OrdinalIgnoreCase);
+
+        private string? _accumulator;
+
+        public void OnEnterTSqlBatch(TSqlBatch node, ModuleWalker walker) => _stringVariables.Clear();
+
+        public void OnEnterProcedureOrFunctionBody(ProcedureStatementBodyBase node, ModuleWalker walker)
+        {
+            _stringVariables.Clear();
+            foreach (var parameter in node.Parameters)
+            {
+                RecordVariable(parameter.VariableName.Value, parameter.DataType);
+            }
+        }
+
+        public void OnEnterDeclareVariableStatement(DeclareVariableStatement node, ModuleWalker walker)
+        {
+            foreach (var declaration in node.Declarations)
+            {
+                RecordVariable(declaration.VariableName.Value, declaration.DataType);
+            }
+        }
+
+        private void RecordVariable(string name, DataTypeReference dataType)
+        {
+            if (SqlTypeReferenceResolver.Resolve(dataType, columnCollation: null, catalog.TypeAliases) is { } type && StringCategories.Contains(type.Category))
+            {
+                _stringVariables.Add(name);
+            }
+        }
+
         private readonly Stack<QueryScope> _enclosingQueries = new();
 
         private readonly Dictionary<string, List<string>> _cteFilteredColumns = new(catalog.IdentifierComparer);
@@ -141,6 +172,37 @@ public static class StringConcatNullScanner
             foreach (var element in node.SelectElements.OfType<SelectScalarExpression>())
             {
                 InspectTopLevel(element.Expression, scopeChain, nullRejected);
+            }
+
+            if (node.FromClause is not null)
+            {
+                foreach (var assignment in node.SelectElements.OfType<SelectSetVariable>())
+                {
+                    InspectAccumulation(assignment, scopeChain, nullRejected);
+                }
+            }
+        }
+
+        private void InspectAccumulation(
+            SelectSetVariable assignment,
+            IReadOnlyList<(IReadOnlyDictionary<string, ScopeEntry> ByAlias, IReadOnlyList<ScopeEntry> Ordered)> scopeChain,
+            IReadOnlySet<string> nullRejected)
+        {
+            if (assignment.Expression is not { } value || !_stringVariables.Contains(assignment.Variable.Name))
+            {
+                return;
+            }
+
+            var leaves = new List<Leaf>();
+            _accumulator = assignment.Variable.Name;
+            FlattenAddChain(value, scopeChain, leaves);
+            _accumulator = null;
+
+            var accumulates = assignment.AssignmentKind == AssignmentKind.AddEquals
+                || (assignment.AssignmentKind == AssignmentKind.Equals && leaves.Exists(leaf => leaf.IsAccumulator));
+            if (accumulates)
+            {
+                InspectLeaves(leaves, value, nullRejected, []);
             }
         }
 
@@ -279,7 +341,11 @@ public static class StringConcatNullScanner
         {
             var leaves = new List<Leaf>();
             FlattenAddChain(chainRoot, scopeChain, leaves);
+            InspectLeaves(leaves, chainRoot, nullRejected, provenNonNull);
+        }
 
+        private void InspectLeaves(List<Leaf> leaves, ScalarExpression site, IReadOnlySet<string> nullRejected, List<(string Table, string Column)> provenNonNull)
+        {
             if (leaves.Any(l => l.Kind == LeafKind.Unknown))
             {
 
@@ -301,7 +367,7 @@ public static class StringConcatNullScanner
             }
 
             Findings.Add(new StringConcatNullFinding(
-                nullableLeaf.TableQualifiedName, nullableLeaf.ColumnName!, sourcePath, chainRoot.StartLine, chainRoot.StartColumn));
+                nullableLeaf.TableQualifiedName, nullableLeaf.ColumnName!, sourcePath, site.StartLine, site.StartColumn));
         }
 
         private void FlattenAddChain(
@@ -326,6 +392,9 @@ public static class StringConcatNullScanner
         {
             switch (expression)
             {
+                case VariableReference variable when string.Equals(variable.Name, _accumulator, StringComparison.OrdinalIgnoreCase):
+                    return new Leaf(LeafKind.String, IsNullableColumn: false, TableQualifiedName: null, ColumnName: null, IsAccumulator: true);
+
                 case StringLiteral:
                     return new Leaf(LeafKind.String, IsNullableColumn: false, TableQualifiedName: null, ColumnName: null);
 
