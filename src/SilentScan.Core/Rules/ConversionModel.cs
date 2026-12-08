@@ -255,9 +255,23 @@ internal static class ConversionModel
             return null;
         }
 
-        var keepsSeek = column.Collation.KeepsSeekWhenComparedUnder(target.Collation) || (column.Sort == CollationSort.Binary1 && !column.Collation.IsSqlFamily && target.Sort == CollationSort.Binary1 && target.Collation.IsSqlFamily);
+        var keepsSeek = column.Collation.KeepsSeekWhenComparedUnder(target.Collation) || MatchesCanonicalBinary(column, target);
         return keepsSeek ? ConvertSeekDecision.Dynamic(false) : ConvertSeekDecision.Scan;
     }
+
+    private static bool MatchesCanonicalBinary(ConversionType column, ConversionType target)
+    {
+        if (target.Sort == CollationSort.Binary1)
+        {
+            return IsNamed(column, "Latin1_General_BIN");
+        }
+
+        return (target.Sort == CollationSort.Binary2 || IsSqlBinary2(target.Collation!))
+            && IsNamed(column, "Latin1_General_BIN2");
+    }
+
+    private static bool IsNamed(ConversionType type, string collationName) =>
+        string.Equals(type.Collation?.Name, collationName, StringComparison.OrdinalIgnoreCase);
 
     private static bool FitsWidened(ConversionType column, ConversionType target) =>
         column.CbMax is { } columnBytes && target.CbMax is { } targetBytes && (long)columnBytes * 2 <= targetBytes;
