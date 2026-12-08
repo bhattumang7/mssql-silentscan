@@ -10,6 +10,7 @@ public sealed class ForcedParameterizationHavingLiteralPairedOracleTests : Force
 
     protected override IReadOnlyList<OracleCase> FiringCases { get; } =
     [
+        new("value-in-a-having-list", Setup, Splicing("N'SELECT Val FROM dbo.T GROUP BY Val HAVING MAX(Name) IN (''' + CAST(@v AS NVARCHAR(10)) + N''', ''z'')'")),
         new(Kept, Setup, Splicing("N'SELECT Val FROM dbo.T GROUP BY Val HAVING MAX(Name) > ''' + CAST(@v AS NVARCHAR(10)) + N''''")),
     ];
 

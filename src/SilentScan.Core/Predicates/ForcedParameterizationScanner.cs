@@ -22,12 +22,15 @@ public static class ForcedParameterizationScanner
         var rule = new Rule(inner, new ChangingValues(changing), moduleName, confidence);
         var walker = new ModuleWalker(inner.SourcePath, new DatabaseCatalog(), EmptyResolvedViews, rules: [rule]);
         inner.Fragment.Accept(walker);
-        var outputSites = rule.Findings
-            .Where(f => f.Kind == ForcedParameterizationFindingKind.DmlOutputListLiteral)
+        var specificSites = rule.Findings
+            .Where(f => !CoversWholeClause(f.Kind))
             .Select(f => (f.Line, f.Column))
             .ToHashSet();
-        return [.. rule.Findings.Where(f => f.Kind != ForcedParameterizationFindingKind.SelectListLiteral || !outputSites.Contains((f.Line, f.Column)))];
+        return [.. rule.Findings.Where(f => !CoversWholeClause(f.Kind) || !specificSites.Contains((f.Line, f.Column)))];
     }
+
+    private static bool CoversWholeClause(ForcedParameterizationFindingKind kind) =>
+        kind is ForcedParameterizationFindingKind.SelectListLiteral or ForcedParameterizationFindingKind.HavingLiteral;
 
     private static readonly IReadOnlyDictionary<string, ResolvedRelation> EmptyResolvedViews = new Dictionary<string, ResolvedRelation>();
 
@@ -89,17 +92,17 @@ public static class ForcedParameterizationScanner
 
         public void OnEnterSelectScalarExpression(SelectScalarExpression node, ModuleWalker walker)
         {
-            if (values.IsValue(node.Expression))
+            if (values.FindValue(node.Expression, anyBareToken: false) is { } value)
             {
-                Add(ForcedParameterizationFindingKind.SelectListLiteral, node.Expression, "select-list value");
+                Add(ForcedParameterizationFindingKind.SelectListLiteral, value, "select-list value");
             }
         }
 
         public void OnEnterHavingClause(HavingClause node, ModuleWalker walker)
         {
-            foreach (var operand in FindDirectComparisonOperands(node.SearchCondition).Where(values.IsValue))
+            if (values.FindValue(node.SearchCondition, anyBareToken: false) is { } value)
             {
-                Add(ForcedParameterizationFindingKind.HavingLiteral, operand, "HAVING comparand");
+                Add(ForcedParameterizationFindingKind.HavingLiteral, value, "value in a HAVING clause");
             }
         }
 
@@ -116,11 +119,10 @@ public static class ForcedParameterizationScanner
 
         public void OnEnterGroupByClause(GroupByClause node, ModuleWalker walker)
         {
-            foreach (var expression in node.GroupingSpecifications.OfType<ExpressionGroupingSpecification>()
-                         .Select(specification => specification.Expression)
-                         .Where(e => e is not ColumnReferenceExpression))
+            foreach (var specification in node.GroupingSpecifications
+                         .Where(g => g is not ExpressionGroupingSpecification { Expression: ColumnReferenceExpression }))
             {
-                if (values.FindValue(expression, anyBareToken: false) is { } value)
+                if (values.FindValue(specification, anyBareToken: false) is { } value)
                 {
                     Add(ForcedParameterizationFindingKind.GroupByExpressionLiteral, value, "value inside a GROUP BY expression");
                 }
@@ -177,13 +179,5 @@ public static class ForcedParameterizationScanner
 
         private static string SourceText(TSqlFragment fragment) =>
             string.Concat(Enumerable.Range(fragment.FirstTokenIndex, fragment.LastTokenIndex - fragment.FirstTokenIndex + 1).Select(i => fragment.ScriptTokenStream[i].Text));
-
-        private static IEnumerable<ScalarExpression> FindDirectComparisonOperands(BooleanExpression expression) => expression switch
-        {
-            BooleanComparisonExpression comparison => [comparison.FirstExpression, comparison.SecondExpression],
-            BooleanBinaryExpression binary => FindDirectComparisonOperands(binary.FirstExpression).Concat(FindDirectComparisonOperands(binary.SecondExpression)),
-            BooleanParenthesisExpression parenthesis => FindDirectComparisonOperands(parenthesis.Expression),
-            _ => [],
-        };
     }
 }

@@ -10,6 +10,8 @@ public sealed class ForcedParameterizationGroupByExpressionLiteralPairedOracleTe
 
     protected override IReadOnlyList<OracleCase> FiringCases { get; } =
     [
+        new("value-inside-a-rollup", Setup, Splicing("N'SELECT COUNT(*) FROM dbo.T GROUP BY ROLLUP(CHARINDEX(''' + CAST(@v AS NVARCHAR(10)) + N''', Name))'")),
+        new("value-inside-grouping-sets", Setup, Splicing("N'SELECT COUNT(*) FROM dbo.T GROUP BY GROUPING SETS ((CHARINDEX(''' + CAST(@v AS NVARCHAR(10)) + N''', Name)), ())'")),
         new(Kept, Setup, Splicing("N'SELECT COUNT(*) FROM dbo.T GROUP BY CHARINDEX(''' + CAST(@v AS NVARCHAR(10)) + N''', Name)'")),
     ];
 
