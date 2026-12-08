@@ -4,7 +4,7 @@ using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Rules;
 
-internal readonly record struct ConcatenationLength(int Length, bool IsUnicode, bool IsMax, int? TruncatedLength)
+internal readonly record struct ConcatenationLength(int Length, bool IsUnicode, bool IsMax, int? TruncatedLength, bool DependsOnData = false)
 {
     private const int NonUnicodeCap = 8000;
 
@@ -23,6 +23,12 @@ internal readonly record struct ConcatenationLength(int Length, bool IsUnicode, 
         FunctionCall { CallTarget: null, Parameters: [not Literal and var repeated, var count] } call
             when IsNamed(call, "REPLICATE") && LiteralComparisonFolder.TryFoldToNumeric(count) is (>= 1 and var times) =>
             Repeated(repeated, times, operandType),
+        FunctionCall { CallTarget: null, Parameters: [not Literal and var repeated, not Literal] } call
+            when IsNamed(call, "REPLICATE") && LiteralComparisonFolder.TryFoldToNumeric(call.Parameters[1]) is null =>
+            Repeated(repeated, int.MaxValue, operandType) is { } unbounded ? unbounded with { DependsOnData = true } : null,
+        FunctionCall { CallTarget: null, Parameters: [not Literal and var searched, StringLiteral pattern, StringLiteral replacement] } call
+            when IsNamed(call, "REPLACE") && pattern.Value.Length > 0 && replacement.Value.Length > pattern.Value.Length =>
+            Replaced(searched, pattern.Value.Length, replacement.Value.Length, operandType),
         FunctionCall { CallTarget: null, Parameters: [var count] } call
             when IsNamed(call, "SPACE") && LiteralComparisonFolder.TryFoldToNumeric(count) is (>= 0 and var spaces) =>
             new ConcatenationLength((int)Math.Min(spaces, NonUnicodeCap), false, false, null),
@@ -55,7 +61,19 @@ internal readonly record struct ConcatenationLength(int Length, bool IsUnicode, 
         }
 
         var length = (int)Math.Min(part.Length * Math.Truncate(times), int.MaxValue);
-        return Capped(length, part.IsUnicode, part.IsMax, part.TruncatedLength);
+        return Capped(length, part.IsUnicode, part.IsMax, part.TruncatedLength) with { DependsOnData = part.DependsOnData };
+    }
+
+    private static ConcatenationLength? Replaced(ScalarExpression searched, int patternLength, int replacementLength, Func<ScalarExpression, SqlType?> operandType)
+    {
+        if (Measure(searched, operandType) is not { } part)
+        {
+            return null;
+        }
+
+        var matches = part.Length / patternLength;
+        var grown = (int)Math.Min(part.Length + ((long)matches * (replacementLength - patternLength)), int.MaxValue);
+        return Capped(grown, part.IsUnicode, part.IsMax, part.TruncatedLength) with { DependsOnData = true };
     }
 
     private static ConcatenationLength? Combine(IEnumerable<ScalarExpression> parts, Func<ScalarExpression, SqlType?> operandType, int removed = 0)
@@ -63,6 +81,7 @@ internal readonly record struct ConcatenationLength(int Length, bool IsUnicode, 
         var length = -removed;
         var isUnicode = false;
         var isMax = false;
+        var dependsOnData = false;
         int? truncated = null;
         foreach (var part in parts)
         {
@@ -74,10 +93,11 @@ internal readonly record struct ConcatenationLength(int Length, bool IsUnicode, 
             length += measured.Length;
             isUnicode |= measured.IsUnicode;
             isMax |= measured.IsMax;
+            dependsOnData |= measured.DependsOnData;
             truncated ??= measured.TruncatedLength;
         }
 
-        return Capped(length, isUnicode, isMax, truncated);
+        return Capped(length, isUnicode, isMax, truncated) with { DependsOnData = dependsOnData };
     }
 
     private static ConcatenationLength Capped(int length, bool isUnicode, bool isMax, int? truncated)

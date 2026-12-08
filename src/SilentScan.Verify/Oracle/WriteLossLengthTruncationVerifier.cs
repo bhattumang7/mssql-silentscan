@@ -10,7 +10,10 @@ public sealed class WriteLossLengthTruncationVerifier : RuleVerifier<WriteLossFi
     protected override Perturbation Describe(WriteLossFinding finding) =>
         finding.Target.ToString() == "ExplicitConversion"
             ? RewrittenModuleProbe.Describe(
-                finding.SourcePath, definition => ConversionWidening.WidenUnspecifiedLength(definition, finding.ColumnName))
+                finding.SourcePath,
+                definition => finding.Confidence.ToString() == "Low"
+                    ? ConversionWidening.WidenDeclaredLength(definition, finding.ColumnName)
+                    : ConversionWidening.WidenUnspecifiedLength(definition, finding.ColumnName))
             : DescribeAssignment(finding);
 
     private static Perturbation DescribeAssignment(WriteLossFinding finding) =>

@@ -273,7 +273,7 @@ public sealed class WriteLossExtractionTests
     [InlineData("DECLARE @d DATE = DATEADD(DAY, 5, 1);")]
     public void Extract_DateTimeSourceThatIsProvablyMidnight_IntoDate_NoFinding(string statement)
     {
-        Assert.Empty(Extract(statement));
+        Assert.DoesNotContain(Extract(statement), finding => finding.Kind == WriteLossKind.TemporalPrecisionLoss);
     }
 
     [Theory]

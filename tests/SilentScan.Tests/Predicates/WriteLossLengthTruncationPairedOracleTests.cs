@@ -41,6 +41,8 @@ public sealed class WriteLossLengthTruncationPairedOracleTests : RuleOracle
 
     private const string ConversionTruncating = "conversion-without-a-length-of-a-longer-value";
 
+    private const string IntegerOverflowing = "integer-converted-to-a-too-short-string";
+
     protected override IReadOnlyList<Func<IFinding, IFinding>> ClaimMutations { get; } =
     [
         finding => ((WriteLossFinding)finding) with { ColumnName = "@other" },
@@ -55,6 +57,8 @@ public sealed class WriteLossLengthTruncationPairedOracleTests : RuleOracle
         new(DefaultTruncating, DefaultTruncated, "EXEC dbo.P;"),
         new(ColumnTruncating, ColumnTruncated, "EXEC dbo.P;"),
         new(ConversionTruncating, "CREATE PROCEDURE dbo.P AS BEGIN DECLARE @src VARCHAR(200) = REPLICATE('a', 100); SELECT CAST(@src AS VARCHAR) AS V; END\nGO\n", "EXEC dbo.P;"),
+        new(IntegerOverflowing, "CREATE PROCEDURE dbo.P AS BEGIN DECLARE @src INT = 12345; SELECT CAST(@src AS VARCHAR(2)) AS V; END\nGO\n", "EXEC dbo.P;"),
+        new("integer-convert-too-short", "CREATE PROCEDURE dbo.P AS BEGIN DECLARE @src SMALLINT = 12345; SELECT CONVERT(CHAR(3), @src) AS V; END\nGO\n", "EXEC dbo.P;", IntegerOverflowing),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
@@ -65,5 +69,6 @@ public sealed class WriteLossLengthTruncationPairedOracleTests : RuleOracle
         new(new("default-value-fits-the-parameter", DefaultFitting, "EXEC dbo.P;"), DefaultTruncating, OwnSetup: true),
         new(new("value-fits-the-column", ColumnFitting, "EXEC dbo.P;"), ColumnTruncating, OwnSetup: true),
         new(new("conversion-with-a-length-that-fits", "CREATE PROCEDURE dbo.P AS BEGIN DECLARE @src VARCHAR(200) = REPLICATE('a', 100); SELECT CAST(@src AS VARCHAR(200)) AS V; END\nGO\n", "EXEC dbo.P;"), ConversionTruncating, OwnSetup: true),
+        new(new("integer-converted-to-a-long-enough-string", "CREATE PROCEDURE dbo.P AS BEGIN DECLARE @src INT = 12345; SELECT CAST(@src AS VARCHAR(11)) AS V; END\nGO\n", "EXEC dbo.P;"), IntegerOverflowing, OwnSetup: true),
     ];
 }

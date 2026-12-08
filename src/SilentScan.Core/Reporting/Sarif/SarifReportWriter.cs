@@ -1147,9 +1147,15 @@ public static class SarifReportWriter
         var target = finding.TableQualifiedName is { } table ? $"{table}.{finding.ColumnName}" : finding.ColumnName;
         var action = finding.Target switch
         {
+            WriteLossTarget.ExplicitConversion when finding.Kind == WriteLossKind.TextConversionPrecisionLoss =>
+                $"'{target}' ({finding.SourceType}) is converted to text without a style",
+            WriteLossTarget.ExplicitConversion when finding.Confidence == FindingConfidence.Low =>
+                $"{finding.ColumnName} of a {finding.SourceType} value to {finding.TargetType} returns '*' when the number does not fit",
             WriteLossTarget.ExplicitConversion => $"{finding.ColumnName} to {finding.TargetType.Category} without a length keeps {finding.TargetType.Length} characters of a {finding.SourceType} value",
             WriteLossTarget.ConcatArgument => $"'{target}' ({finding.SourceType}) is converted to text by CONCAT",
             WriteLossTarget.FunctionArgument => $"'{target}' ({finding.SourceType}) {DescribeFunctionUse(finding.Kind)}",
+            _ when finding.Kind == WriteLossKind.ConcatenationTruncation && finding.Confidence == FindingConfidence.Low =>
+                $"'{target}' ({finding.TargetType}) is assigned a non-MAX string result that is cut at the byte limit when the data makes it longer",
             _ when finding.Kind == WriteLossKind.ConcatenationTruncation =>
                 $"'{target}' ({finding.TargetType}) is assigned a concatenation whose bounded parts can reach {finding.SourceType.Length} characters",
             _ => $"'{target}' ({finding.TargetType}) is assigned a {finding.SourceType} value",

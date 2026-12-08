@@ -88,6 +88,13 @@ public static partial class WriteLossClassifier
             && digits[..(digits.Length - (targetSize * HexDigitsPerByte))].IndexOfAnyExcept('0') < 0;
     }
 
+    internal static bool IntegerOverflowsToAsterisk(SqlType target, SqlType source) =>
+        IsIntegerTooLongForString(target, source, literal: null);
+
+    internal static bool DefaultTextFormDropsDigits(SqlType source) =>
+        source.Category is SqlTypeCategory.Real or SqlTypeCategory.Float
+            or SqlTypeCategory.Money or SqlTypeCategory.SmallMoney or SqlTypeCategory.DateTime;
+
     private static bool IsIntegerTooLongForString(SqlType target, SqlType source, Literal? literal) =>
         target is { IsStringFamily: true, IsUnicodeString: false, IsMax: false, Length: { } targetLength }
         && IntegerTextLength(source) > targetLength

@@ -663,19 +663,35 @@ public static class TypedPredicateExtractor
                 WriteSourceConstructKind, $"cursor '{name}' is defined by a query this pass does not resolve a flat scalar select list for (top level is not a SELECT, a parenthesized SELECT or a set operation over plain scalar select lists) - FETCH INTO write-loss analysis skipped for it");
         }
 
-        public void OnEnterCastCall(CastCall node, ModuleWalker walker) => CheckConversionWithoutLength(node, "CAST", node.DataType, node.Parameter, walker);
+        public void OnEnterCastCall(CastCall node, ModuleWalker walker)
+        {
+            CheckConversionWithoutLength(node, "CAST", node.DataType, node.Parameter, walker);
+            CheckUnstyledTextConversion(node, "CAST", node.DataType, node.Parameter, walker);
+        }
 
         public void OnEnterTryCastCall(TryCastCall node, ModuleWalker walker)
         {
             CheckConversionWithoutLength(node, "TRY_CAST", node.DataType, node.Parameter, walker);
+            CheckUnstyledTextConversion(node, "TRY_CAST", node.DataType, node.Parameter, walker);
             CheckTryConversionUnderNumericRoundAbort(node, node.DataType, node.Parameter, walker);
         }
 
-        public void OnEnterConvertCall(ConvertCall node, ModuleWalker walker) => CheckConversionWithoutLength(node, "CONVERT", node.DataType, node.Parameter, walker);
+        public void OnEnterConvertCall(ConvertCall node, ModuleWalker walker)
+        {
+            CheckConversionWithoutLength(node, "CONVERT", node.DataType, node.Parameter, walker);
+            if (node.Style is null)
+            {
+                CheckUnstyledTextConversion(node, "CONVERT", node.DataType, node.Parameter, walker);
+            }
+        }
 
         public void OnEnterTryConvertCall(TryConvertCall node, ModuleWalker walker)
         {
             CheckConversionWithoutLength(node, "TRY_CONVERT", node.DataType, node.Parameter, walker);
+            if (node.Style is null)
+            {
+                CheckUnstyledTextConversion(node, "TRY_CONVERT", node.DataType, node.Parameter, walker);
+            }
             CheckTryConversionUnderNumericRoundAbort(node, node.DataType, node.Parameter, walker);
         }
 
@@ -776,8 +792,7 @@ public static class TypedPredicateExtractor
                 }
 
                 var operand = ResolveOperand(argument, scopeChain, walker);
-                if (OperandType(operand) is { Category: SqlTypeCategory.Real or SqlTypeCategory.Float
-                    or SqlTypeCategory.Money or SqlTypeCategory.SmallMoney or SqlTypeCategory.DateTime } argumentType)
+                if (OperandType(operand) is { } argumentType && Rules.WriteLossClassifier.DefaultTextFormDropsDigits(argumentType))
                 {
                     var column = operand as PredicateOperand.Column;
                     WriteLossFindings.Add(new WriteLossFinding(
@@ -1122,6 +1137,36 @@ public static class TypedPredicateExtractor
                     null, conversion, WriteLossKind.LengthTruncation, new SqlType(category, UnspecifiedConversionLength), sourceType,
                     sourcePath, node.StartLine, node.StartColumn, Site: WriteLossTarget.ExplicitConversion),
                 source, UnspecifiedConversionLength);
+        }
+
+        private void CheckUnstyledTextConversion(
+            ScalarExpression node, string conversion, DataTypeReference dataType, ScalarExpression source, ModuleWalker walker)
+        {
+            if (ReferencedName(source) is not { } name)
+            {
+                return;
+            }
+
+            var target = Parsing.SqlTypeReferenceResolver.Resolve(dataType, columnCollation: null, catalog.TypeAliases, unsizedStringOrBinaryDefaultLength: UnspecifiedConversionLength);
+            var operand = ResolveOperand(source, walker.CurrentScopeChain(), walker);
+            if (target is not { IsStringFamily: true } || OperandType(operand) is not { } sourceType)
+            {
+                return;
+            }
+
+            if (Rules.WriteLossClassifier.IntegerOverflowsToAsterisk(target, sourceType))
+            {
+                WriteLossFindings.Add(new WriteLossFinding(
+                    null, conversion, WriteLossKind.LengthTruncation, target, sourceType, sourcePath, node.StartLine, node.StartColumn,
+                    Confidence: FindingConfidence.Low, Site: WriteLossTarget.ExplicitConversion));
+            }
+            else if (Rules.WriteLossClassifier.DefaultTextFormDropsDigits(sourceType))
+            {
+                var column = operand as PredicateOperand.Column;
+                WriteLossFindings.Add(new WriteLossFinding(
+                    column?.TableQualifiedName, column?.ColumnName ?? name, WriteLossKind.TextConversionPrecisionLoss, target, sourceType,
+                    sourcePath, node.StartLine, node.StartColumn, Confidence: FindingConfidence.Low, Site: WriteLossTarget.ExplicitConversion));
+            }
         }
 
         private void AddWhereALongerValueCanArrive(WriteLossFinding finding, ScalarExpression source, int limit)
@@ -1537,12 +1582,13 @@ public static class TypedPredicateExtractor
                 : leaf => OperandType(ResolveOperand(leaf, site.Scope, site.Walker));
             var targetType = WithDeclaredDefaultLength(site.TargetType);
             if (targetType is { IsMax: true, IsStringFamily: true } && site.Source is ScalarExpression concatenation && operandType is not null
-                && Rules.ConcatenationLength.Measure(concatenation, operandType) is { TruncatedLength: { } truncatedLength, IsUnicode: var isUnicode })
+                && Rules.ConcatenationLength.Measure(concatenation, operandType) is { TruncatedLength: { } truncatedLength, IsUnicode: var isUnicode, DependsOnData: var dependsOnData })
             {
                 WriteLossFindings.Add(new WriteLossFinding(
                     site.TableQualifiedName, site.Name, WriteLossKind.ConcatenationTruncation, targetType,
                     new SqlType(isUnicode ? SqlTypeCategory.NVarChar : SqlTypeCategory.VarChar, truncatedLength),
-                    sourcePath, site.Source.StartLine, site.Source.StartColumn, Site: site.Target));
+                    sourcePath, site.Source.StartLine, site.Source.StartColumn,
+                    Confidence: dependsOnData ? FindingConfidence.Low : FindingConfidence.High, Site: site.Target));
                 return true;
             }
 
