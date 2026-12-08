@@ -604,8 +604,33 @@ public static class TypedPredicateExtractor
             var scopeChain = walker.CurrentModificationTargetScopeChain() ?? walker.CurrentScopeChain();
             if (ResolveOperand(columnRef, scopeChain, walker) is PredicateOperand.Column target && target.Type is { } targetType)
             {
-                EmitResolvedAssignment(WriteLossTarget.Column, target.TableQualifiedName, target.ColumnName, targetType, node.NewValue, walker);
+                EmitResolvedAssignment(WriteLossTarget.Column, target.TableQualifiedName, target.ColumnName, targetType, Combined(columnRef, node.AssignmentKind, node.NewValue, targetType), walker);
             }
+        }
+
+        private static ScalarExpression Combined(ScalarExpression target, AssignmentKind assignment, ScalarExpression value, SqlType targetType)
+        {
+            BinaryExpressionType? operation = assignment switch
+            {
+                AssignmentKind.AddEquals => BinaryExpressionType.Add,
+                AssignmentKind.SubtractEquals => BinaryExpressionType.Subtract,
+                AssignmentKind.MultiplyEquals => BinaryExpressionType.Multiply,
+                AssignmentKind.DivideEquals => BinaryExpressionType.Divide,
+                AssignmentKind.ModEquals => BinaryExpressionType.Modulo,
+                _ => null,
+            };
+
+            return operation is { } combine && !targetType.IsStringFamily
+                ? new BinaryExpression
+                {
+                    FirstExpression = target,
+                    SecondExpression = value,
+                    BinaryExpressionType = combine,
+                    ScriptTokenStream = value.ScriptTokenStream,
+                    FirstTokenIndex = value.FirstTokenIndex,
+                    LastTokenIndex = value.LastTokenIndex,
+                }
+                : value;
         }
 
         public void OnEnterSetVariableStatement(SetVariableStatement node, ModuleWalker walker)
@@ -618,7 +643,10 @@ public static class TypedPredicateExtractor
 
             if (node.Expression is { } sourceExpression)
             {
-                AssignToVariable(node.Variable.Name, sourceExpression, walker);
+                var assigned = _variables.GetValueOrDefault(node.Variable.Name) is { } declared
+                    ? Combined(new VariableReference { Name = node.Variable.Name }, node.AssignmentKind, sourceExpression, declared)
+                    : sourceExpression;
+                AssignToVariable(node.Variable.Name, assigned, walker);
             }
         }
 
