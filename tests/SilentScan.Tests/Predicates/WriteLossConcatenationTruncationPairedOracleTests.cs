@@ -17,6 +17,8 @@ public sealed class WriteLossConcatenationTruncationPairedOracleTests : RuleOrac
     [
         new("bounded-parts-longer-than-the-cap", Module("VARCHAR(8000)", 8000, "@left + @right"), "EXEC dbo.P;"),
         new("bounded-parts-concatenated-by-a-function", Module("VARCHAR(8000)", 8000, "CONCAT(@left, @right)"), "EXEC dbo.P;"),
+        new("repeated-string", Module("VARCHAR(8000)", 8000, "REPLICATE(@left, 2)"), "EXEC dbo.P;", "bounded-parts-concatenated-by-a-function"),
+        new("spaces-appended", Module("VARCHAR(8000)", 8000, "@left + SPACE(100)"), "EXEC dbo.P;", "bounded-parts-longer-than-the-cap"),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =

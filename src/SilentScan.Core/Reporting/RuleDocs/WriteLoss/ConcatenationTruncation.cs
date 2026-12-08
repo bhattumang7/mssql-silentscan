@@ -12,7 +12,7 @@ internal static class ConcatenationTruncation
             no part is a MAX type, the result is at most 8000 characters, or 4000 for Unicode, and
             anything past that limit is dropped with no error. This happens even when the result is
             assigned to VARCHAR(MAX) or NVARCHAR(MAX), which is why it surprises: the target looks
-            large enough. +, CONCAT, CONCAT_WS and STUFF all behave this way. Dynamic SQL built from
+            large enough. +, CONCAT, CONCAT_WS, STUFF and REPLICATE all behave this way. Dynamic SQL built from
             several long variables is a common place for it, and the statement that runs is then
             missing its end.
             """,

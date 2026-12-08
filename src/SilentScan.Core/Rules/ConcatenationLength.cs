@@ -20,6 +20,12 @@ internal readonly record struct ConcatenationLength(int Length, bool IsUnicode, 
             Combine([.. call.Parameters.Skip(1), .. Enumerable.Repeat(call.Parameters[0], call.Parameters.Count - 2)], operandType),
         FunctionCall { CallTarget: null, Parameters.Count: 4 } call when IsNamed(call, "STUFF") =>
             Stuffed(call, operandType),
+        FunctionCall { CallTarget: null, Parameters: [not Literal and var repeated, var count] } call
+            when IsNamed(call, "REPLICATE") && LiteralComparisonFolder.TryFoldToNumeric(count) is (>= 1 and var times) =>
+            Repeated(repeated, times, operandType),
+        FunctionCall { CallTarget: null, Parameters: [var count] } call
+            when IsNamed(call, "SPACE") && LiteralComparisonFolder.TryFoldToNumeric(count) is (>= 0 and var spaces) =>
+            new ConcatenationLength((int)Math.Min(spaces, NonUnicodeCap), false, false, null),
         _ => operandType(expression) is { IsStringFamily: true } type && (type.IsMax || type.Length is not null)
             ? new ConcatenationLength(type.Length ?? 0, type.IsUnicodeString, type.IsMax, null)
             : null,
@@ -41,6 +47,17 @@ internal readonly record struct ConcatenationLength(int Length, bool IsUnicode, 
         return Combine([call.Parameters[0], call.Parameters[3]], operandType, removed);
     }
 
+    private static ConcatenationLength? Repeated(ScalarExpression repeated, decimal times, Func<ScalarExpression, SqlType?> operandType)
+    {
+        if (Measure(repeated, operandType) is not { } part)
+        {
+            return null;
+        }
+
+        var length = (int)Math.Min(part.Length * Math.Truncate(times), int.MaxValue);
+        return Capped(length, part.IsUnicode, part.IsMax, part.TruncatedLength);
+    }
+
     private static ConcatenationLength? Combine(IEnumerable<ScalarExpression> parts, Func<ScalarExpression, SqlType?> operandType, int removed = 0)
     {
         var length = -removed;
@@ -60,6 +77,11 @@ internal readonly record struct ConcatenationLength(int Length, bool IsUnicode, 
             truncated ??= measured.TruncatedLength;
         }
 
+        return Capped(length, isUnicode, isMax, truncated);
+    }
+
+    private static ConcatenationLength Capped(int length, bool isUnicode, bool isMax, int? truncated)
+    {
         var cap = isUnicode ? UnicodeCap : NonUnicodeCap;
         if (!isMax && length > cap)
         {
