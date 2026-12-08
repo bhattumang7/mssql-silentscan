@@ -234,6 +234,12 @@ public static class SarifReportWriter
             return BuildResult(ruleId, FloorLevelForConfidence(LevelWarning, finding.Confidence), nearestMessage, finding.SourcePath, finding.Line, finding.Column);
         }
 
+        if (finding.Kind == SargabilityFindingKind.SelectiveXmlIndexTypeMismatch)
+        {
+            var xmlMessage = $"value() on '{finding.TableQualifiedName}.{finding.ColumnName}' asks for a type the selective XML index does not serve ({finding.Detail}), so every row's XML is read.{DynamicSqlOriginNote(finding.DynamicSqlCallSite)}";
+            return BuildResult(ruleId, FloorLevelForConfidence(LevelWarning, finding.Confidence), xmlMessage, finding.SourcePath, finding.Line, finding.Column);
+        }
+
         if (finding.Kind == SargabilityFindingKind.PartitionEliminationLost)
         {
             var partitionCause = PartitionEliminationDetail.IsImplicitConversion(finding.Detail)

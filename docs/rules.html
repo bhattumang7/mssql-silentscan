@@ -86,7 +86,7 @@ footer { margin-top: 4rem; color: var(--muted); font-size: 0.85rem; }
 <main>
   <a class="back-link" href="index.html">&larr; SilentScan</a>
   <h1>SilentScan rules</h1>
-  <p class="tagline">196 rules. 161 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own <code>rules</code> block reads &mdash; never hand-edited.</p>
+  <p class="tagline">197 rules. 162 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own <code>rules</code> block reads &mdash; never hand-edited.</p>
 
   <section class="family-section">
     <h2>call-graph</h2>
@@ -410,6 +410,7 @@ footer { margin-top: 4rem; color: var(--muted); font-size: 0.85rem; }
       <li><a class="id" href="rules/tier1-partitioned-view-member-elimination-lost.html">Partitioned View Member Elimination Lost</a> <code class="rule-key">silentscan/tier1/partitioned-view-member-elimination-lost</code><span class="snippet">A predicate on a UNION ALL view compares one of its columns only through a function, arithmetic or a CAST or CONVERT, and a member table of the view carries a trusted CHECK constraint on that column.</span></li>
       <li><a class="id" href="rules/tier1-regexp-pattern-no-literal-prefix.html">Regexp Pattern No Literal Prefix</a> <code class="rule-key">silentscan/tier1/regexp-pattern-no-literal-prefix</code><span class="snippet">A REGEXP_LIKE predicate&#x27;s literal pattern has no anchored literal prefix, so the engine cannot derive a seek range from it and the predicate forces a scan.</span></li>
       <li><a class="id" href="rules/tier1-regexp-seek-drops-matches.html">Regexp Seek Drops Matches</a> <code class="rule-key">silentscan/tier1/regexp-seek-drops-matches</code><span class="snippet">A REGEXP_LIKE predicate on an indexed column has an anchored literal prefix, but the flags or the part of the pattern after the range ends allow matches the seek range does not hold.</span></li>
+      <li><a class="id" href="rules/tier1-selective-xml-index-type-mismatch.html">Selective Xml Index Type Mismatch</a> <code class="rule-key">silentscan/tier1/selective-xml-index-type-mismatch</code><span class="snippet">A predicate reads an XML path with value() and asks for a type that is not compatible with the SQL type a selective XML index declares for that path, so the engine reads the XML of every row instead of the index.</span></li>
       <li><a class="id" href="rules/tier1-spatial-index-bypassed.html">Spatial Index Bypassed</a> <code class="rule-key">silentscan/tier1/spatial-index-bypassed</code><span class="snippet">A column with a spatial index is tested in a form the engine does not match to that index.</span></li>
       <li><a class="id" href="rules/tier1-spatial-nearest-neighbor-not-indexed.html">Spatial Nearest Neighbor Not Indexed</a> <code class="rule-key">silentscan/tier1/spatial-nearest-neighbor-not-indexed</code><span class="snippet">A TOP query sorts by STDistance between a column that has a spatial index and a variable or parameter, and its WHERE clause does not test that column.</span></li>
     </ul>

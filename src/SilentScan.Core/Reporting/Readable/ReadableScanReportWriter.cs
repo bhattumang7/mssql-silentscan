@@ -439,6 +439,7 @@ public static class ReadableScanReportWriter
         SargabilityFindingKind.PartitionedViewMemberEliminationLost => "Partitioned view column wrapped, so every member table is read",
         SargabilityFindingKind.SpatialIndexBypassed => "Spatial predicate written so the spatial index is not used",
         SargabilityFindingKind.SpatialNearestNeighborNotIndexed => "Nearest-neighbour query that cannot use the spatial index",
+        SargabilityFindingKind.SelectiveXmlIndexTypeMismatch => "value() type keeps the selective XML index out",
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unhandled SargabilityFindingKind."),
     };
 
@@ -468,6 +469,8 @@ public static class ReadableScanReportWriter
             "A spatial index is used only when the method comes first in the comparison and is compared in a recognised form. See the finding's own Detail for the form that uses the index.",
         SargabilityFindingKind.SpatialNearestNeighborNotIndexed =>
             "The spatial index is read in distance order only when the WHERE clause rules out a NULL distance; without that condition every row's distance is computed and sorted.",
+        SargabilityFindingKind.SelectiveXmlIndexTypeMismatch =>
+            "A selective XML index answers value() only for a type compatible with the one declared for the path. See the finding's own Detail for the requested and the indexed type.",
         SargabilityFindingKind.RegexpSeekDropsMatches =>
             "The engine builds the index range from the literal start of the pattern without applying the flags or looking at the pattern after its first quantifier or class, so a seek never reads some rows the pattern matches. See the finding's own Detail for the flag or the pattern shape.",
         _ =>

@@ -52,6 +52,8 @@ public sealed class PlanView(IReadOnlyList<XElement> statements)
 
     public bool UsesSpatialIndex => Reads.Any(read => (string?)read.Object.Attribute("IndexKind") == "Spatial");
 
+    public bool UsesSelectiveXmlIndex => Reads.Any(read => ((string?)read.Object.Attribute(TableAttribute))?.StartsWith("[xml_sxi_table_", StringComparison.Ordinal) == true);
+
     public bool UsesIndex(string index) => Reads.Any(read => Named(read.Object, IndexAttribute, index));
 
     public bool SeeksColumn(string? table, string column) =>
@@ -159,6 +161,11 @@ internal static class PlanClaims
         new(
             (baseline, perturbed) => baseline.UsesSpatialIndex && !perturbed.UsesSpatialIndex,
             "a spatial index that the statement stops using");
+
+    public static PlanClaim SelectiveXmlIndexLost() =>
+        new(
+            (baseline, perturbed) => baseline.UsesSelectiveXmlIndex && !perturbed.UsesSelectiveXmlIndex,
+            "a selective XML index that the statement stops using");
 
     public static PlanClaim MoreMemberTablesRead() =>
         new(

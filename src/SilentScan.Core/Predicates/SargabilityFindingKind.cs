@@ -28,4 +28,6 @@ public enum SargabilityFindingKind
     SpatialIndexBypassed,
 
     SpatialNearestNeighborNotIndexed,
+
+    SelectiveXmlIndexTypeMismatch,
 }

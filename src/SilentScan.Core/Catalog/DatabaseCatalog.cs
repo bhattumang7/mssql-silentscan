@@ -238,6 +238,12 @@ public sealed class DatabaseCatalog
 
     public IReadOnlyList<CatalogCheckConstraint> CheckConstraints => _checkConstraints;
 
+    private readonly List<CatalogSelectiveXmlPath> _selectiveXmlPaths = [];
+
+    public void AddSelectiveXmlPath(CatalogSelectiveXmlPath path) => _selectiveXmlPaths.Add(path);
+
+    public IReadOnlyList<CatalogSelectiveXmlPath> SelectiveXmlPaths => _selectiveXmlPaths;
+
     public void AddSecurityPredicate(CatalogSecurityPredicate predicate) => _securityPredicates.Add(predicate);
 
     public IReadOnlyList<CatalogSecurityPredicate> SecurityPredicates => _securityPredicates;

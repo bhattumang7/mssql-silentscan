@@ -46,7 +46,7 @@ public static class MethodCallTypeResolver
             _ => null,
         };
 
-    private static SqlType? ParseXmlValueType(string typeText, IReadOnlyDictionary<string, SqlType>? typeAliases)
+    internal static SqlType? ParseXmlValueType(string typeText, IReadOnlyDictionary<string, SqlType>? typeAliases)
     {
         var dataType = new TSql170Parser(initialQuotedIdentifiers: true).ParseScalarDataType(new StringReader(typeText), out var errors);
         return errors.Count == 0 && dataType is not null

@@ -163,6 +163,11 @@ public sealed class LiveCatalogReader
             catalog.AddCheckConstraint(checkConstraint);
         }
 
+        foreach (var path in await ReadSelectiveXmlPathsAsync(connection, cancellationToken))
+        {
+            catalog.AddSelectiveXmlPath(path);
+        }
+
         foreach (var triggerEvent in await ReadTriggerEventsAsync(connection, cancellationToken))
         {
             catalog.AddTriggerEvent(triggerEvent);
@@ -493,6 +498,47 @@ public sealed class LiveCatalogReader
 
         return constraints;
     }
+
+    private static async Task<List<CatalogSelectiveXmlPath>> ReadSelectiveXmlPathsAsync(
+        SqlConnection connection, CancellationToken cancellationToken)
+    {
+        const string sql = """
+            SELECT s.name AS schema_name, t.name AS table_name, c.name AS column_name, i.name AS index_name, p.path,
+                   TYPE_NAME(p.system_type_id) AS type_name, p.max_length, p.[precision], p.scale
+            FROM sys.selective_xml_index_paths p
+            JOIN sys.indexes i ON i.object_id = p.object_id AND i.index_id = p.index_id
+            JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
+            JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+            JOIN sys.tables t ON t.object_id = p.object_id
+            JOIN sys.schemas s ON s.schema_id = t.schema_id
+            WHERE t.is_ms_shipped = 0 AND i.is_disabled = 0 AND p.path_type_desc = 'SQL' AND p.system_type_id IS NOT NULL;
+            """;
+
+        await using var command = connection.CreateReadOnlyCommand(sql);
+
+        var paths = new List<CatalogSelectiveXmlPath>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            var typeName = reader.GetString(5);
+            paths.Add(new CatalogSelectiveXmlPath(
+                TableQualifiedName: $"{reader.GetString(0)}.{reader.GetString(1)}",
+                ColumnName: reader.GetString(2),
+                IndexName: reader.GetString(3),
+                Path: reader.GetString(4),
+                SqlTypeText: SelectiveXmlTypeText(typeName, reader.GetInt16(6), reader.GetByte(7), reader.GetByte(8))));
+        }
+
+        return paths;
+    }
+
+    private static string SelectiveXmlTypeText(string typeName, short maxLength, byte precision, byte scale) => typeName switch
+    {
+        "decimal" or "numeric" => $"{typeName}({precision},{scale})",
+        "nvarchar" or "nchar" => $"{typeName}({maxLength / 2})",
+        "varchar" or "char" => $"{typeName}({maxLength})",
+        _ => typeName,
+    };
 
     private static async Task<List<CatalogTriggerEvent>> ReadTriggerEventsAsync(
         SqlConnection connection, CancellationToken cancellationToken)

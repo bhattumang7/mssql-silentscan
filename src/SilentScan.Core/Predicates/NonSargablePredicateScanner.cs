@@ -360,7 +360,7 @@ public static partial class NonSargablePredicateScanner
 
         private void InspectComparison(BooleanComparisonExpression node, ScopeChain scopeChain, ModuleWalker walker)
         {
-            if (TryAddSpatialFinding(node, scopeChain, walker))
+            if (TryAddSpatialFinding(node, scopeChain, walker) || TryAddSelectiveXmlFinding(node, scopeChain, walker))
             {
                 return;
             }
