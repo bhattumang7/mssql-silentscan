@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using SilentScan.Core.Catalog;
 using SilentScan.Core.Diagnostics;
 using SilentScan.Core.Lineage;
@@ -14,4 +15,7 @@ public sealed record RuleContext(
     IReadOnlyDictionary<string, ScalarUdfOrigin> ScalarUdfMap,
     IReadOnlyDictionary<string, ViewExpansionOrigin> ViewExpansionMap,
     IReadOnlyList<ViewDefinition> ViewDefinitions,
-    IReadOnlyDictionary<string, IReadOnlyList<string>> CallerScopeByCalleeScope);
+    IReadOnlyDictionary<string, IReadOnlyList<string>> CallerScopeByCalleeScope)
+{
+    public ConcurrentDictionary<(string Table, string Column), bool> SearchedColumns { get; } = new(TableColumnKeyComparer.For(Catalog));
+}

@@ -26,14 +26,14 @@ public static class DeprecatedSyntaxScanner
 
         var isAdHocScript = moduleQualifiedName is null && HasNoModuleDefinition(parseResult.Fragment);
 
-        return new Rule(parseResult.SourcePath, ansiNullsIsOff, skipComparisonFindings: isAdHocScript);
+        return new Rule(parseResult.SourcePath, catalog, ansiNullsIsOff, skipComparisonFindings: isAdHocScript);
     }
 
     internal static IReadOnlyList<DeprecatedSyntaxFinding> Harvest(SqlParseResult parseResult, Rule rule)
     {
         var findings = new List<DeprecatedSyntaxFinding>();
 
-        findings.AddRange(rule.Findings);
+        findings.AddRange(rule.LiveFindings);
 
         var moduleQualifiedName = TryGetModuleQualifiedName(parseResult.Fragment);
         var isAdHocScript = moduleQualifiedName is null && HasNoModuleDefinition(parseResult.Fragment);
@@ -144,14 +144,65 @@ public static class DeprecatedSyntaxScanner
         private readonly bool ansiNullsIsOff;
         private readonly bool skipComparisonFindings;
 
-        public Rule(string sourcePath, bool ansiNullsIsOff, bool skipComparisonFindings = false)
+        private readonly DatabaseCatalog? catalog;
+        private readonly HashSet<(int Line, int Column)> deadBranches = [];
+
+        public Rule(string sourcePath, DatabaseCatalog? catalog, bool ansiNullsIsOff, bool skipComparisonFindings = false)
         {
             this.sourcePath = sourcePath;
+            this.catalog = catalog;
             this.ansiNullsIsOff = ansiNullsIsOff;
             this.skipComparisonFindings = skipComparisonFindings;
         }
 
         public List<DeprecatedSyntaxFinding> Findings { get; } = [];
+
+        public IEnumerable<DeprecatedSyntaxFinding> LiveFindings =>
+            Findings.Where(f => f.Kind != DeprecatedSyntaxFindingKind.EqualsNullComparison || !deadBranches.Contains((f.Line, f.Column)));
+
+        public void OnEnterQuerySpecificationScope(QuerySpecification node, ScopeChain scopeChain, ModuleWalker walker) =>
+            ModuleWalker.InspectAllPredicateLocations(node, scopeChain, CollectDeadBranches);
+
+        public void OnEnterUpdateStatementScope(UpdateStatement node, ScopeChain scopeChain, ModuleWalker walker) =>
+            ModuleWalker.InspectAllPredicateLocations(node, scopeChain, CollectDeadBranches);
+
+        public void OnEnterDeleteStatementScope(DeleteStatement node, ScopeChain scopeChain, ModuleWalker walker) =>
+            ModuleWalker.InspectAllPredicateLocations(node, scopeChain, CollectDeadBranches);
+
+        private void CollectDeadBranches(BooleanExpression condition, ScopeChain scopeChain)
+        {
+            foreach (var conjunct in PredicateTreeWalker.FlattenAnd(condition))
+            {
+                var arms = FlattenOr(conjunct).ToList();
+                if (arms.Count < 2)
+                {
+                    continue;
+                }
+
+                foreach (var comparison in arms.OfType<BooleanComparisonExpression>().Where(arm => ComparesANeverNullColumnToNull(arm, scopeChain)))
+                {
+                    deadBranches.Add((comparison.StartLine, comparison.StartColumn));
+                }
+            }
+        }
+
+        private static IEnumerable<BooleanExpression> FlattenOr(BooleanExpression expression) => expression switch
+        {
+            BooleanParenthesisExpression parenthesized => FlattenOr(parenthesized.Expression),
+            BooleanBinaryExpression { BinaryExpressionType: BooleanBinaryExpressionType.Or } or => FlattenOr(or.FirstExpression).Concat(FlattenOr(or.SecondExpression)),
+            _ => [expression],
+        };
+
+        private bool ComparesANeverNullColumnToNull(BooleanComparisonExpression comparison, ScopeChain scopeChain)
+        {
+            var other = IsNullLiteral(comparison.SecondExpression) ? comparison.FirstExpression : comparison.SecondExpression;
+            return catalog is not null
+                && comparison.ComparisonType == BooleanComparisonType.Equals
+                && (IsNullLiteral(comparison.FirstExpression) || IsNullLiteral(comparison.SecondExpression))
+                && other is ColumnReferenceExpression reference
+                && BaseColumnResolver.ResolveBaseColumn(reference, sourcePath, scopeChain, catalog) is { IsNullableSide: false } column
+                && catalog.Find(column.TableQualifiedName)?.FindColumn(column.ColumnName, catalog.IdentifierComparer) is { IsNullable: false };
+        }
 
         public void OnBooleanComparisonExpression(BooleanComparisonExpression node, ModuleWalker walker)
         {

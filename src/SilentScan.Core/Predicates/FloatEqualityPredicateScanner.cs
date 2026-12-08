@@ -28,13 +28,64 @@ public static class FloatEqualityPredicateScanner
         ];
 
 
+    private sealed class AssignedVariableCollector : TSqlFragmentVisitor
+    {
+        public HashSet<string> Names { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        public override void Visit(SetVariableStatement node) => Names.Add(node.Variable.Name);
+
+        public override void Visit(SelectSetVariable node) => Names.Add(node.Variable.Name);
+
+        public override void Visit(AssignmentSetClause node)
+        {
+            if (node.Variable is { } variable)
+            {
+                Names.Add(variable.Name);
+            }
+        }
+
+        public override void Visit(FetchCursorStatement node)
+        {
+            foreach (var variable in node.IntoVariables)
+            {
+                Names.Add(variable.Name);
+            }
+        }
+
+        public override void Visit(ExecuteParameter node)
+        {
+            if (node.IsOutput && node.ParameterValue is VariableReference variable)
+            {
+                Names.Add(variable.Name);
+            }
+        }
+    }
+
     internal sealed class Rule(string sourcePath, DatabaseCatalog catalog) : IModuleRule
     {
         private readonly ExtremumCopyTracker _extremumCopies = new(sourcePath, catalog);
         private readonly List<(FloatEqualityFinding Finding, ColumnProvenance.BaseColumn Column, ColumnProvenance.BaseColumn? Other)> _candidates = [];
 
+        private readonly Dictionary<string, SqlTypeCategory> _parameters = new(StringComparer.OrdinalIgnoreCase);
+
         public IReadOnlyList<FloatEqualityFinding> Findings =>
             [.. _candidates.Where(c => !_extremumCopies.AreExactCopies(c.Column, c.Other)).Select(c => c.Finding)];
+
+        public void OnEnterProcedureOrFunctionBody(ProcedureStatementBodyBase node, ModuleWalker walker)
+        {
+            _parameters.Clear();
+            var assigned = new AssignedVariableCollector();
+            node.Accept(assigned);
+            foreach (var parameter in node.Parameters.Where(p => !assigned.Names.Contains(p.VariableName.Value)))
+            {
+                if (SqlTypeReferenceResolver.Resolve(parameter.DataType, columnCollation: null, catalog.TypeAliases) is { } type)
+                {
+                    _parameters[parameter.VariableName.Value] = type.Category;
+                }
+            }
+        }
+
+        public void OnLeaveProcedureOrFunctionBody(ProcedureStatementBodyBase node, ModuleWalker walker) => _parameters.Clear();
 
         public void OnEnterQuerySpecificationScope(QuerySpecification node, ScopeChain scopeChain, ModuleWalker walker)
         {
@@ -79,6 +130,11 @@ public static class FloatEqualityPredicateScanner
                 }
 
                 var otherSide = ReferenceEquals(side, comparison.FirstExpression) ? comparison.SecondExpression : comparison.FirstExpression;
+                if (ComparesStoredValuesAsTheyAre(resolved, otherSide, scopeChain))
+                {
+                    return;
+                }
+
                 var finding = new FloatEqualityFinding(
                     resolved.TableQualifiedName,
                     resolved.ColumnName,
@@ -91,6 +147,22 @@ public static class FloatEqualityPredicateScanner
                 return;
             }
         }
+
+        private bool ComparesStoredValuesAsTheyAre(ColumnProvenance.BaseColumn column, ScalarExpression other, ScopeChain scopeChain) =>
+            IsStoredColumn(column)
+            && other switch
+            {
+                ColumnReferenceExpression reference =>
+                    BaseColumnResolver.ResolveBaseColumn(reference, sourcePath, scopeChain, catalog) is { } compared
+                    && compared.Type?.Category == column.Type?.Category
+                    && IsStoredColumn(compared),
+                VariableReference variable => _parameters.TryGetValue(variable.Name, out var type) && type == column.Type?.Category,
+                _ => false,
+            };
+
+        private bool IsStoredColumn(ColumnProvenance.BaseColumn column) =>
+            catalog.Find(column.TableQualifiedName) is { Kind: CatalogTableKind.Table } table
+            && table.FindColumn(column.ColumnName, catalog.IdentifierComparer) is { IsComputed: false };
 
         private sealed class EqualityCollector : TSqlFragmentVisitor
         {

@@ -244,6 +244,7 @@ public static class ScanReportBuilder
                 .ThenBy(f => f.Column)],
             ["TvfFenceScanner"] = tvfFenceFindings,
             ["ScalarUdfScanner"] = scalarUdfFindings,
+            ["MaxTypedColumnScanner"] = MaxTypedColumnScanner.Report(catalog, ruleContext.SearchedColumns),
         };
 
         if (dynamicSqlResult.HarnessFindings is { Count: > 0 } harnessFindings)

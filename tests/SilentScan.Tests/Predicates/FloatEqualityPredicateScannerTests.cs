@@ -59,7 +59,7 @@ public sealed class FloatEqualityPredicateScannerTests
     public void EqualityAgainstFloatColumn_InJoinOnClause_Fires()
     {
         var findings = Scan(
-            "SELECT * FROM dbo.Prices p JOIN dbo.Other o ON p.Amount = o.Amount WHERE p.Id = o.Id;");
+            "SELECT * FROM dbo.Prices p JOIN dbo.Other o ON p.Amount = o.Amount * 1 WHERE p.Id = o.Id;");
 
         Assert.Single(findings);
     }
@@ -75,7 +75,7 @@ public sealed class FloatEqualityPredicateScannerTests
     [Fact]
     public void EqualityAgainstFloatColumn_InUpdateFromJoinOn_Fires()
     {
-        var findings = Scan("UPDATE p SET Name = 'x' FROM dbo.Prices p JOIN dbo.Other o ON p.Amount = o.Amount;");
+        var findings = Scan("UPDATE p SET Name = 'x' FROM dbo.Prices p JOIN dbo.Other o ON p.Amount = o.Amount * 1;");
 
         Assert.Single(findings);
     }

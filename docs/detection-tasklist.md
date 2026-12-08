@@ -33,9 +33,7 @@ False-positive shapes still to remove:
   predicate on the same or another column drives the access, the wrapped side is the outer
   side of a join, or the comparison is against another column of the same row.
 - key-lookup-prone: the equality covers every key column of a unique or clustered index.
-- max-typed-column: the MAX column is never filtered, joined or sorted on.
 - unicode-to-non-unicode: varchar text round-trips through an nvarchar function back to varchar.
-- float-equality: a stored float compared to a same-typed value with no arithmetic.
 - case-expression-missing-else: the CASE is exhaustive over a domain bounded by DATEPART, an
   IN filter or the statement's own WHERE.
 - rbar-single-row-loop-dml: the loop is a retry loop that resets its key variable, not one that
@@ -49,11 +47,9 @@ False-positive shapes still to remove:
 - scalar-udf/nested-under-view-or-tvf: the UDF sits in a view column the caller never projects.
 - scalar-udf/in-computed-column-or-constraint: the UDF is only in a DEFAULT constraint.
 - dml/self-referencing: the statement is bounded to one row by a key.
-- equals-null-comparison: the `= NULL` is in a dead OR branch against NOT NULL columns.
 - outer-join-predicate-collapse: the outer-joined side is reached through a non-nullable
   foreign key, so no unmatched rows exist.
 - tvf-fence/nested-under-view-or-tvf: the TVF is the only row source.
-- filter-column-not-in-index: the filtered index is unique and exists to enforce uniqueness.
 - check-constraint-null-not-handled: NULL is handled through COALESCE or a validating function.
 - post-expansion-join-width: the claim states no engine consequence by itself.
 

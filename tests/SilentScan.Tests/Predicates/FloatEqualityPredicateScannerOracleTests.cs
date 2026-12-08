@@ -17,6 +17,38 @@ public sealed class FloatEqualityPredicateScannerOracleTests : OracleTestFixture
         GO
         """;
 
+    [Theory]
+    [InlineData("CREATE PROCEDURE dbo.Q @v FLOAT AS SELECT ReadingId FROM dbo.SensorReadings WHERE Threshold = @v;")]
+    [InlineData("SELECT a.ReadingId FROM dbo.SensorReadings AS a JOIN dbo.SensorReadings AS b ON a.Threshold = b.Threshold;")]
+    public async Task AStoredFloatComparedAsItIsToTheSameType_MatchesItself_ScannerStaysSilent(string statement)
+    {
+        await using var connection = new SqlConnection(Options.BuildConnectionString(DatabaseName));
+        await connection.OpenAsync();
+        await using var command = new SqlCommand(
+            "DELETE dbo.SensorReadings; INSERT dbo.SensorReadings VALUES (1, CAST(0.1 AS FLOAT) + CAST(0.2 AS FLOAT));"
+            + "DECLARE @v FLOAT = (SELECT Threshold FROM dbo.SensorReadings); SELECT COUNT(*) FROM dbo.SensorReadings WHERE Threshold = @v;",
+            connection);
+        Assert.Equal(1, (int)(await command.ExecuteScalarAsync())!);
+
+        Assert.Empty(Scan(statement));
+    }
+
+    [Theory]
+    [InlineData("CREATE PROCEDURE dbo.Q @v FLOAT AS BEGIN SET @v = @v * 3; SELECT ReadingId FROM dbo.SensorReadings WHERE Threshold = @v; END")]
+    [InlineData("CREATE PROCEDURE dbo.Q @v REAL AS SELECT ReadingId FROM dbo.SensorReadings WHERE Threshold = @v;")]
+    public async Task AComputedOrNarrowerValueMissesTheStoredFloat_ScannerFlags(string statement)
+    {
+        await using var connection = new SqlConnection(Options.BuildConnectionString(DatabaseName));
+        await connection.OpenAsync();
+        await using var command = new SqlCommand(
+            "DELETE dbo.SensorReadings; INSERT dbo.SensorReadings VALUES (1, CAST(0.1 AS FLOAT));"
+            + "DECLARE @v REAL = 0.1; SELECT COUNT(*) FROM dbo.SensorReadings WHERE Threshold = @v;",
+            connection);
+        Assert.Equal(0, (int)(await command.ExecuteScalarAsync())!);
+
+        Assert.Single(Scan(statement));
+    }
+
     [Fact]
     public async Task FloatNotEqualPredicate_AgainstValueAPersonWouldCallTheSame_EngineReportsUnequal_ScannerMustFlag()
     {

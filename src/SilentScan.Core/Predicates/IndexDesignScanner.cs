@@ -311,7 +311,7 @@ public static class IndexDesignScanner
     {
         foreach (var index in table.Indexes)
         {
-            if (!index.IsFiltered || index.FilterDefinition is not { } filterDefinition)
+            if (!index.IsFiltered || index.IsUnique || index.FilterDefinition is not { } filterDefinition)
             {
                 continue;
             }

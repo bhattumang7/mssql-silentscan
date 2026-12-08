@@ -24,7 +24,7 @@ public sealed class MaxTypedColumnJsonOracleTests : IAsyncLifetime
         var result = SqlScriptParser.ParseText("test.sql", sql);
         Assert.False(result.HasErrors, string.Join("; ", result.Errors.Select(e => e.Message)));
         var catalog = CatalogBuilder.Build([result]);
-        return MaxTypedColumnScanner.Scan(catalog);
+        return MaxTypedColumnScanner.Scan([result], catalog);
     }
 
     [Fact]
@@ -47,7 +47,7 @@ public sealed class MaxTypedColumnJsonOracleTests : IAsyncLifetime
             await includeCommand.ExecuteNonQueryAsync();
         }
 
-        var finding = Assert.Single(Scan(Ddl));
+        var finding = Assert.Single(Scan(Ddl + "\nSELECT Id FROM dbo.Documents WHERE Body IS NOT NULL;"));
         Assert.Equal("dbo.Documents", finding.TableQualifiedName);
         Assert.Equal("Body", finding.ColumnName);
         Assert.Equal(NonIndexableColumnFindingKind.MaxLength, finding.Kind);

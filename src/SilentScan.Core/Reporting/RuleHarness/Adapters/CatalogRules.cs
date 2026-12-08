@@ -1,3 +1,4 @@
+using SilentScan.Core.Parsing;
 using SilentScan.Core.Predicates;
 
 namespace SilentScan.Core.Reporting.RuleHarness.Adapters;
@@ -21,13 +22,6 @@ internal sealed class SpExecuteSqlParameterMismatchRule : ICatalogRule
     public string Id => "SpExecuteSqlParameterMismatchScanner";
     public DynamicSqlApplicability DynamicSql => DynamicSqlApplicability.NotApplicable;
     public IReadOnlyList<IFinding> Scan(RuleContext context) => SpExecuteSqlParameterMismatchScanner.Scan(context.ProcCallGraph);
-}
-
-internal sealed class MaxTypedColumnRule : ICatalogRule
-{
-    public string Id => "MaxTypedColumnScanner";
-    public DynamicSqlApplicability DynamicSql => DynamicSqlApplicability.NotApplicable;
-    public IReadOnlyList<IFinding> Scan(RuleContext context) => MaxTypedColumnScanner.Scan(context.Catalog);
 }
 
 internal sealed class MemoryOptimizedSchemaOnlyDurabilityRule : ICatalogRule
@@ -63,4 +57,13 @@ internal sealed class TemporalTableHistoryIndexGapRule : ICatalogRule
     public string Id => "TemporalTableHistoryIndexGapScanner";
     public DynamicSqlApplicability DynamicSql => DynamicSqlApplicability.NotApplicable;
     public IReadOnlyList<IFinding> Scan(RuleContext context) => TemporalTableHistoryIndexGapScanner.Scan(context.Catalog);
+}
+
+internal sealed class MaxTypedColumnRule : IPerFileRule
+{
+    public string Id => "MaxTypedColumnScanner";
+    public DynamicSqlApplicability DynamicSql => DynamicSqlApplicability.Always;
+    public IReadOnlyList<IFinding> Scan(SqlParseResult parseResult, RuleContext context, object? state) => [];
+    public IModuleRule CreateModuleRule(SqlParseResult parseResult, RuleContext context, object? state) =>
+        MaxTypedColumnScanner.CreateRule(parseResult.SourcePath, context.Catalog, context.SearchedColumns);
 }
