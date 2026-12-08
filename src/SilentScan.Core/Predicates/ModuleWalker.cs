@@ -393,6 +393,12 @@ public sealed class ModuleWalker : TSqlFragmentVisitor
         base.ExplicitVisit(node);
     }
 
+    public sealed override void ExplicitVisit(TSqlScript node)
+    {
+        DefaultCollationClauses.Resolve(node, _catalog);
+        base.ExplicitVisit(node);
+    }
+
     public sealed override void ExplicitVisit(TSqlBatch node)
     {
         Dispatch(rule => rule.OnEnterTSqlBatch(node, this));
