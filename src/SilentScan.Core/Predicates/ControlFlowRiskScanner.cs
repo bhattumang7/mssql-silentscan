@@ -303,6 +303,9 @@ public static class ControlFlowRiskScanner
                 case "CHOOSE":
                     InspectChoose(node, walker);
                     break;
+                case "DATEADD":
+                    InspectDayNumberAdded(node, walker);
+                    break;
                 case "CEILING" or "ROUND":
                     InspectRoundedQuotient(node, walker);
                     break;
@@ -536,27 +539,53 @@ public static class ControlFlowRiskScanner
 
         private void InspectFloor(ScalarExpression outer, DataTypeReference outerType, ScalarExpression inner, ModuleWalker walker)
         {
-            while (inner is ParenthesisExpression parenthesized)
+            if (outerType is not SqlDataTypeReference { SqlDataTypeOption: SqlDataTypeOption.DateTime or SqlDataTypeOption.SmallDateTime }
+                || RoundedDayNumberSource(inner, walker) is not { } source)
             {
-                inner = parenthesized.Expression;
+                return;
             }
 
-            var (innerType, source) = inner switch
+            AddFloorFinding(outer, walker, $"CAST(DATEADD(DAY, DATEDIFF(DAY, 0, {source}), 0) AS {GlobalReadAfterResetDetector.TextOf(outerType, outerType)})");
+        }
+
+        private void InspectDayNumberAdded(FunctionCall node, ModuleWalker walker)
+        {
+            if (node.Parameters is [var part, var number, IntegerLiteral { Value: "0" }]
+                && WriteLossClassifier.DatePartName(part)?.ToUpperInvariant() is "DAY" or "DD" or "D"
+                && RoundedDayNumberSource(number, walker) is { } source)
+            {
+                AddFloorFinding(node, walker, $"DATEADD(DAY, DATEDIFF(DAY, 0, {source}), 0)");
+            }
+        }
+
+        private string? RoundedDayNumberSource(ScalarExpression expression, ModuleWalker walker)
+        {
+            while (expression is ParenthesisExpression parenthesized)
+            {
+                expression = parenthesized.Expression;
+            }
+
+            var (type, source) = expression switch
             {
                 CastCall cast => (cast.DataType, cast.Parameter),
                 ConvertCall { Style: null } convert => (convert.DataType, convert.Parameter),
                 _ => (null, null),
             };
 
-            if (outerType is not SqlDataTypeReference { SqlDataTypeOption: SqlDataTypeOption.DateTime or SqlDataTypeOption.SmallDateTime }
-                || innerType is not SqlDataTypeReference { SqlDataTypeOption: SqlDataTypeOption.Int or SqlDataTypeOption.BigInt }
-                || source is not ColumnReferenceExpression column
-                || ColumnTypeOf(column, walker) is not { Category: SqlTypeCategory.DateTime or SqlTypeCategory.SmallDateTime })
-            {
-                return;
-            }
+            return type is SqlDataTypeReference { SqlDataTypeOption: SqlDataTypeOption.Int or SqlDataTypeOption.BigInt }
+                && source is not null
+                && TypeOf(source, walker) is { Category: SqlTypeCategory.DateTime or SqlTypeCategory.SmallDateTime }
+                && !WriteLossClassifier.IsProvablyMidnight(source, operand => TypeOf(operand, walker))
+                    ? GlobalReadAfterResetDetector.TextOf(source, source)
+                    : null;
+        }
 
-            var columnText = GlobalReadAfterResetDetector.TextOf(column, column);
+        private SqlType? TypeOf(ScalarExpression expression, ModuleWalker walker) =>
+            ScalarExpressionResolver.ResolveScalarType(
+                expression, walker.CurrentScopeChain(), sourcePath,
+                new ScalarExpressionResolver.ScalarTypeContext(Ledger: null, catalog.TypeAliases, catalog, _declaredVariableTypes));
+
+        private void AddFloorFinding(ScalarExpression outer, ModuleWalker walker, string replacement) =>
             Findings.Add(new ControlFlowRiskFinding(
                 ControlFlowRiskFindingKind.DateTimeFloorByIntegerCast,
                 CurrentModule(walker), sourcePath, outer.StartLine, outer.StartColumn,
@@ -564,8 +593,7 @@ public static class ControlFlowRiskScanner
                 FindingConfidence.High,
                 RewritableFragmentText: GlobalReadAfterResetDetector.TextOf(outer, outer),
                 FragmentOffsetInModule: walker.OffsetInCurrentModule(outer),
-                ReplacementFragmentText: $"CAST(DATEADD(DAY, DATEDIFF(DAY, 0, {columnText}), 0) AS {GlobalReadAfterResetDetector.TextOf(outerType, outerType)})"));
-        }
+                ReplacementFragmentText: replacement));
 
         private void InspectIntegerAngle(FunctionCall node, ModuleWalker walker)
         {

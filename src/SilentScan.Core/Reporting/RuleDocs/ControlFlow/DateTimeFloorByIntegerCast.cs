@@ -14,6 +14,10 @@ internal static class DateTimeFloorByIntegerCast
             `CAST(CAST(OrderedAt AS INT) AS DATETIME)` therefore returns the next date for every
             afternoon value (`2024-03-05 12:00:00.003` becomes `2024-03-06`) and the right date for
             mornings, which hides the bug in casual testing.
+
+            The same happens when the value is a variable, `GETDATE()` or any other `DATETIME`
+            expression, and when the rounded number is added to day zero with
+            `DATEADD(DAY, CAST(OrderedAt AS INT), 0)`.
             """,
         HowToFixIt: """
             Use `CAST(OrderedAt AS DATE)`, or `DATEADD(DAY, DATEDIFF(DAY, 0, OrderedAt), 0)` when the

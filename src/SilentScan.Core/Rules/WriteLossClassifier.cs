@@ -567,7 +567,7 @@ public static partial class WriteLossClassifier
         "day", "dd", "d", "week", "wk", "ww", "weekday", "dw", "w",
     };
 
-    private static bool IsProvablyMidnight(ScalarExpression? expression, Func<ScalarExpression, SqlType?>? operandType)
+    internal static bool IsProvablyMidnight(ScalarExpression? expression, Func<ScalarExpression, SqlType?>? operandType)
     {
         switch (expression)
         {
@@ -587,7 +587,7 @@ public static partial class WriteLossClassifier
         }
     }
 
-    private static string? DatePartName(ScalarExpression expression) =>
+    internal static string? DatePartName(ScalarExpression expression) =>
         expression.ScriptTokenStream is { } tokens && expression.FirstTokenIndex >= 0 && expression.FirstTokenIndex == expression.LastTokenIndex
             ? tokens[expression.FirstTokenIndex].Text
             : null;
