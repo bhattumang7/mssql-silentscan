@@ -148,7 +148,8 @@ public static class ScalarExpressionResolver
             return new ColumnProvenance.Expression(BuiltinFunctionTypeResolver.ResolveMaxWidenedReturnType(decidingType), inputs, context.SourcePath, functionCall.StartLine);
         }
 
-        var fixedType = BuiltinFunctionTypeResolver.ResolveFixedReturnType(name);
+        var fixedType = Rules.BuiltinConstantResults.SupplementaryCharacterResult(name, functionCall.Parameters, context.Catalog?.DefaultCollation)
+            ?? BuiltinFunctionTypeResolver.ResolveFixedReturnType(name);
         if (fixedType is not null)
         {
             return new ColumnProvenance.Expression(fixedType, inputs, context.SourcePath, functionCall.StartLine);

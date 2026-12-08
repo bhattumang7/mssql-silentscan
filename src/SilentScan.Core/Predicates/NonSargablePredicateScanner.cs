@@ -205,8 +205,13 @@ public static partial class NonSargablePredicateScanner
             return table is not null
                 && ((_seekable.Contains((baseColumn.TableQualifiedName, baseColumn.ColumnName))
                         && table.IsIndexedColumn(baseColumn.ColumnName, catalog.IdentifierComparer))
-                    || HasFullUniqueKeyEquality(table));
+                    || HasFullUniqueKeyEquality(table)
+                    || HasEqualityLeadingAnIndex(table));
         }
+
+        private bool HasEqualityLeadingAnIndex(CatalogTable table) =>
+            table.Indexes.Any(i => SeekPrefixWalker.Seeks(
+                i, k => _equalityBound.Contains((table.QualifiedName, k)) && table.FindColumn(k, catalog.IdentifierComparer)?.Type?.Category != SqlTypeCategory.Bit));
 
         private bool HasFullUniqueKeyEquality(CatalogTable table) =>
             table.Indexes.Any(i => i.IsUnique && SeekPrefixWalker.SeeksEveryKey(i, k => _equalityBound.Contains((table.QualifiedName, k))));

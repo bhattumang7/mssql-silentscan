@@ -2168,7 +2168,8 @@ public static class TypedPredicateExtractor
                 return new PredicateOperand.Value(TypeInference.ArgumentShapedFunctionTypes.Resolve(name, shapingType));
             }
 
-            var fixedType = TypeInference.BuiltinFunctionTypeResolver.ResolveFixedReturnType(name);
+            var fixedType = Rules.BuiltinConstantResults.SupplementaryCharacterResult(name, functionCall.Parameters, catalog.DefaultCollation)
+                ?? TypeInference.BuiltinFunctionTypeResolver.ResolveFixedReturnType(name);
             if (fixedType is not null)
             {
                 return new PredicateOperand.Value(fixedType);

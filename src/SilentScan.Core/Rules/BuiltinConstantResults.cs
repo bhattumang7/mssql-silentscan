@@ -1,3 +1,4 @@
+using Microsoft.SqlServer.TransactSql.ScriptDom;
 using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Rules;
@@ -12,6 +13,8 @@ internal static class BuiltinConstantResults
 
     private const long LargestCodePoint = 1114111;
 
+    private const int SurrogatePairLength = 2;
+
     public static bool CharacterCodeReturnsNull(bool unicode, long code, Collation? databaseCollation) =>
         unicode
             ? code is < 0 or > LargestCodePoint
@@ -21,6 +24,15 @@ internal static class BuiltinConstantResults
 
     public static bool ShiftClearsEveryBit(SqlType shifted, long count) =>
         BitWidth(shifted) is { } width && Math.Abs(count) >= width;
+
+    public static SqlType? SupplementaryCharacterResult(string functionName, IList<ScalarExpression> parameters, Collation? databaseCollation) =>
+        string.Equals(functionName, "NCHAR", StringComparison.OrdinalIgnoreCase)
+        && parameters is [var code]
+        && DateAddArithmetic.IntegerLiteralValue(code) is > LargestBasicPlaneCode and <= LargestCodePoint
+        && databaseCollation is not null
+        && HoldsSupplementaryCharacters(databaseCollation)
+            ? new SqlType(SqlTypeCategory.NVarChar, Length: SurrogatePairLength)
+            : null;
 
     private static bool HoldsSupplementaryCharacters(Collation collation) =>
         !collation.IsBinary
