@@ -21,6 +21,8 @@ public static class WindowPartitionVariableScanner
         return Harvest(rule);
     }
 
+    private static readonly SqlTypeCategory[] IntegersByWidth = [SqlTypeCategory.TinyInt, SqlTypeCategory.SmallInt, SqlTypeCategory.Int, SqlTypeCategory.BigInt];
+
     internal static Rule CreateRule(string sourcePath, DatabaseCatalog catalog) => new(sourcePath, catalog);
 
     internal static IReadOnlyList<WindowPartitionVariableFinding> Harvest(Rule rule) =>
@@ -31,7 +33,22 @@ public static class WindowPartitionVariableScanner
                 .ThenBy(f => f.Column),
         ];
 
-    private sealed record StatementContext(IList<OptimizerHint> Hints, IReadOnlyDictionary<string, QuerySpecification> Ctes, TableHintMap TableHints);
+    private sealed record StatementContext(IList<OptimizerHint> Hints, IReadOnlyDictionary<string, WindowedQuery> Ctes, TableHintMap TableHints);
+
+    private sealed record WindowedQuery(QuerySpecification Query, IList<Identifier> Columns)
+    {
+        public string? OutputNameOf(int index)
+        {
+            if (Columns.Count > 0)
+            {
+                return index < Columns.Count ? Columns[index].Value : null;
+            }
+
+            var element = Query.SelectElements[index] as SelectScalarExpression;
+            return element?.ColumnName?.Value
+                ?? (element?.Expression as ColumnReferenceExpression)?.MultiPartIdentifier.Identifiers[^1].Value;
+        }
+    }
 
     private sealed record Pushdown(string OuterColumn, VariableReference Variable, string? Qualifier);
 
@@ -48,7 +65,7 @@ public static class WindowPartitionVariableScanner
 
         public void OnEnterQuerySpecificationScope(QuerySpecification node, ScopeChain scopeChain, ModuleWalker walker)
         {
-            if (_statements.Count == 0 || SoleSource(node.FromClause) is not { } source || SourceQuery(source) is not { } inner)
+            if (_statements.Count == 0 || SoleSource(node.FromClause) is not { } source || SourceQuery(source) is not { } windowed)
             {
                 return;
             }
@@ -57,10 +74,11 @@ public static class WindowPartitionVariableScanner
                 .Select(PushdownOf)
                 .OfType<Pushdown>()
                 .Where(pushdown => pushdown.Qualifier is null || Catalog.IdentifierComparer.Equals(pushdown.Qualifier, AliasOf(source)))
+                .Where(pushdown => !IsAlsoBoundByLiterals(node.WhereClause?.SearchCondition, pushdown.OuterColumn))
                 .ToList();
             if (pushdowns.Count > 0 && EffectiveLevel() is { } level and < FirstCompatibilityLevelThatPushesVariables && !PreventsReading(_statements.Peek().Hints))
             {
-                InspectWindowedSource(node, inner, pushdowns, level, walker);
+                InspectWindowedSource(node, windowed, pushdowns, level, walker);
             }
         }
 
@@ -85,14 +103,14 @@ public static class WindowPartitionVariableScanner
             _ => null,
         };
 
-        private static Dictionary<string, QuerySpecification> CtesOf(SelectStatement node) =>
+        private static Dictionary<string, WindowedQuery> CtesOf(SelectStatement node) =>
             (node.WithCtesAndXmlNamespaces?.CommonTableExpressions ?? [])
                 .Where(cte => cte.QueryExpression is QuerySpecification)
-                .ToDictionary(cte => cte.ExpressionName.Value, cte => (QuerySpecification)cte.QueryExpression, StringComparer.OrdinalIgnoreCase);
+                .ToDictionary(cte => cte.ExpressionName.Value, cte => new WindowedQuery((QuerySpecification)cte.QueryExpression, cte.Columns), StringComparer.OrdinalIgnoreCase);
 
-        private QuerySpecification? SourceQuery(TableReference source) => source switch
+        private WindowedQuery? SourceQuery(TableReference source) => source switch
         {
-            QueryDerivedTable { QueryExpression: QuerySpecification inner } => inner,
+            QueryDerivedTable { QueryExpression: QuerySpecification inner } derived => new WindowedQuery(inner, derived.Columns),
             NamedTableReference { SchemaObject: { SchemaIdentifier: null, BaseIdentifier.Value: var name }, TableHints.Count: 0 } when _statements.Peek().Ctes.TryGetValue(name, out var cte) => cte,
             _ => null,
         };
@@ -103,6 +121,21 @@ public static class WindowPartitionVariableScanner
             Catalog.QueryOptimizerHotfixesEnabled
             || StatementHints.EnablesQueryOptimizerHotfixes(hints)
             || hints.Any(h => h.HintKind is OptimizerHintKind.Recompile || h is TableHintsOptimizerHint);
+
+        private bool IsAlsoBoundByLiterals(BooleanExpression? condition, string column) =>
+            PredicateTreeWalker.FlattenAnd(condition).Any(conjunct => conjunct switch
+            {
+                BooleanComparisonExpression comparison =>
+                    (IsColumnNamed(comparison.FirstExpression, column) && comparison.SecondExpression is Literal)
+                    || (IsColumnNamed(comparison.SecondExpression, column) && comparison.FirstExpression is Literal),
+                BooleanTernaryExpression { FirstExpression: var tested, SecondExpression: Literal, ThirdExpression: Literal } => IsColumnNamed(tested, column),
+                InPredicate { Subquery: null, NotDefined: false } list => IsColumnNamed(list.Expression, column) && list.Values.All(value => value is Literal),
+                _ => false,
+            });
+
+        private bool IsColumnNamed(ScalarExpression expression, string column) =>
+            expression is ColumnReferenceExpression { MultiPartIdentifier.Identifiers: [.., var last] }
+            && Catalog.IdentifierComparer.Equals(last.Value, column);
 
         private static Pushdown? PushdownOf(BooleanExpression conjunct)
         {
@@ -125,16 +158,17 @@ public static class WindowPartitionVariableScanner
             return new Pushdown(identifiers[^1].Value, variable, identifiers.Count > 1 ? identifiers[^2].Value : null);
         }
 
-        private void InspectWindowedSource(QuerySpecification outer, QuerySpecification inner, IReadOnlyList<Pushdown> pushdowns, int level, ModuleWalker walker)
+        private void InspectWindowedSource(QuerySpecification outer, WindowedQuery windowed, IReadOnlyList<Pushdown> pushdowns, int level, ModuleWalker walker)
         {
-            if (!IsPlainSingleTableSelect(inner) || LiveWindowsOf(outer, inner) is not { Count: > 0 } windows || TableOf(inner, walker) is not { } table)
+            var inner = windowed.Query;
+            if (!IsPlainSingleTableSelect(inner) || LiveWindowsOf(outer, windowed) is not { Count: > 0 } windows || TableOf(inner, walker) is not { } table)
             {
                 return;
             }
 
             foreach (var pushdown in pushdowns)
             {
-                if (BaseColumnOf(inner, pushdown.OuterColumn) is { } baseColumn
+                if (BaseColumnOf(windowed, pushdown.OuterColumn) is { } baseColumn
                     && windows.All(w => PartitionsBy(w, baseColumn))
                     && _statements.Peek().TableHints.Reach(table, Catalog.IdentifierComparer) is { Restricted: false, ForcesSeek: false }
                     && IndexLedBy(table, baseColumn) is { } index
@@ -151,7 +185,7 @@ public static class WindowPartitionVariableScanner
             && inner is { TopRowFilter: null, GroupByClause: null, HavingClause: null, WindowClause: null }
             && inner.UniqueRowFilter == UniqueRowFilter.NotSpecified;
 
-        private List<OverClause> LiveWindowsOf(QuerySpecification outer, QuerySpecification inner)
+        private List<OverClause> LiveWindowsOf(QuerySpecification outer, WindowedQuery windowed)
         {
             var references = new OuterReferences(Catalog.IdentifierComparer);
             foreach (var element in outer.SelectElements)
@@ -162,11 +196,16 @@ public static class WindowPartitionVariableScanner
             outer.WhereClause?.Accept(references);
             outer.OrderByClause?.Accept(references);
             var windows = new List<OverClause>();
-            foreach (var element in inner.SelectElements.OfType<SelectScalarExpression>())
+            for (var index = 0; index < windowed.Query.SelectElements.Count; index++)
             {
+                if (windowed.Query.SelectElements[index] is not SelectScalarExpression element)
+                {
+                    continue;
+                }
+
                 var collector = new WindowCollector();
                 element.Expression.Accept(collector);
-                if (collector.Windows.Count > 0 && (references.HasStar || (element.ColumnName?.Value is { } name && references.Names.Contains(name))))
+                if (collector.Windows.Count > 0 && (references.HasStar || (windowed.OutputNameOf(index) is { } name && references.Names.Contains(name))))
                 {
                     windows.AddRange(collector.Windows);
                 }
@@ -184,19 +223,16 @@ public static class WindowPartitionVariableScanner
                     : null;
         }
 
-        private string? BaseColumnOf(QuerySpecification inner, string outputName)
+        private string? BaseColumnOf(WindowedQuery windowed, string outputName)
         {
-            var matches = inner.SelectElements.OfType<SelectScalarExpression>()
-                .Where(e => Catalog.IdentifierComparer.Equals(OutputNameOf(e), outputName))
+            var matches = Enumerable.Range(0, windowed.Query.SelectElements.Count)
+                .Where(index => Catalog.IdentifierComparer.Equals(windowed.OutputNameOf(index), outputName))
+                .Select(index => windowed.Query.SelectElements[index])
                 .ToList();
-            return matches is [{ Expression: ColumnReferenceExpression { ColumnType: ColumnType.Regular, Collation: null } column }]
+            return matches is [SelectScalarExpression { Expression: ColumnReferenceExpression { ColumnType: ColumnType.Regular, Collation: null } column }]
                 ? column.MultiPartIdentifier.Identifiers[^1].Value
                 : null;
         }
-
-        private static string? OutputNameOf(SelectScalarExpression element) =>
-            element.ColumnName?.Value
-            ?? (element.Expression as ColumnReferenceExpression)?.MultiPartIdentifier.Identifiers[^1].Value;
 
         private bool PartitionsBy(OverClause window, string column) =>
             window.Partitions.Any(p => p is ColumnReferenceExpression { ColumnType: ColumnType.Regular } reference
@@ -211,7 +247,10 @@ public static class WindowPartitionVariableScanner
             table.FindColumn(column, Catalog.IdentifierComparer)?.Type is { } columnType
             && VariableTypes.TryGetValue(variable.Name, out var variableType)
             && variableType is not null
-            && variableType.Category == columnType.Category;
+            && (variableType.Category == columnType.Category || IsNarrowerInteger(variableType.Category, columnType.Category));
+
+        private static bool IsNarrowerInteger(SqlTypeCategory variable, SqlTypeCategory column) =>
+            Array.IndexOf(IntegersByWidth, variable) is var narrow and >= 0 && narrow < Array.IndexOf(IntegersByWidth, column);
     }
 
     private sealed class OuterReferences(StringComparer comparer) : TSqlFragmentVisitor

@@ -49,6 +49,9 @@ public abstract class WindowPartitionVariableEngineAgreementTests : OracleTestFi
         new("WindowOutputNotUsed", $"{Declare}SELECT n.EventId FROM ({Inner}) AS n WHERE n.AccountId = @a;", false, true),
         new("UnusedSecondWindowOnAnotherColumn", $"{Declare}SELECT n.EventId FROM ({InnerSelect}, RANK() OVER (PARTITION BY Other ORDER BY HappenedAt) AS Rk FROM dbo.Events) AS n WHERE n.AccountId = @a AND n.Position = 1;", true, false),
         new("FilterInsideTheDerivedTable", $"{Declare}SELECT n.EventId FROM (SELECT EventId, AccountId, {Rn} AS Position FROM dbo.Events WHERE AccountId = @a) AS n WHERE n.Position = 1;", false, true),
+        new("NarrowerIntegerVariable", $"DECLARE @s SMALLINT = 7; SELECT n.EventId FROM ({Inner}) AS n WHERE n.AccountId = @s AND n.Position = 1;", true, false),
+        new("ColumnListRenamesThePartitionColumn", $"{Declare}SELECT n.A FROM ({Inner}) AS n (A, B, C, D) WHERE n.B = @a AND n.D = 1;", true, false),
+        new("LiteralRangeBesideTheVariable", $"{Declare}SELECT n.EventId FROM (SELECT EventId, AccountId, ROW_NUMBER() OVER (PARTITION BY AccountId ORDER BY EventId) AS Position FROM dbo.Events) AS n WHERE n.AccountId = @a AND n.AccountId < 3 AND n.Position = 1;", false, true),
         new("NoIndexOnThePartitionColumn", $"{Declare}SELECT n.EventId FROM (SELECT EventId, AccountId, ROW_NUMBER() OVER (PARTITION BY AccountId ORDER BY HappenedAt) AS Position FROM dbo.Plain) AS n WHERE n.AccountId = @a AND n.Position = 1;", false, false),
     ];
 
