@@ -303,6 +303,12 @@ public static class ControlFlowRiskScanner
                 case "CHOOSE":
                     InspectChoose(node, walker);
                     break;
+                case "SPACE" or "REPLICATE" or "STUFF":
+                    InspectNullForLiteral(node, walker);
+                    break;
+                case "ISNULL":
+                    _nullReplaced.UnionWith(node.Parameters);
+                    break;
                 case "RAND":
                     InspectRandSeed(node, walker);
                     break;
@@ -317,6 +323,8 @@ public static class ControlFlowRiskScanner
                     break;
             }
         }
+
+        public void OnEnterCoalesceExpression(CoalesceExpression node, ModuleWalker walker) => _nullReplaced.UnionWith(node.Expressions);
 
         public void OnEnterBinaryExpression(BinaryExpression node, ModuleWalker walker)
         {
@@ -578,6 +586,37 @@ public static class ControlFlowRiskScanner
                 FragmentOffsetInModule: walker.OffsetInCurrentModule(algorithm),
                 ReplacementFragmentText: "'SHA2_256'"));
         }
+
+        private readonly HashSet<ScalarExpression> _nullReplaced = [];
+
+        private void InspectNullForLiteral(FunctionCall node, ModuleWalker walker)
+        {
+            var offending = (node.FunctionName.Value.ToUpperInvariant(), node.Parameters) switch
+            {
+                ("SPACE", [var count]) when IsNegativeLiteral(count) => (count, "0"),
+                ("REPLICATE", [_, var count]) when IsNegativeLiteral(count) => (count, "1"),
+                ("STUFF", [_, var start, _, _]) when start is IntegerLiteral { Value: "0" } || IsNegativeLiteral(start) => (start, "1"),
+                ("STUFF", [_, _, var length, _]) when IsNegativeLiteral(length) => (length, "1"),
+                _ => ((ScalarExpression?)null, ""),
+            };
+
+            if (node.CallTarget is not null || offending.Item1 is not { } literal || _nullReplaced.Contains(node))
+            {
+                return;
+            }
+
+            Findings.Add(new ControlFlowRiskFinding(
+                ControlFlowRiskFindingKind.StringBuiltinNullForLiteral,
+                CurrentModule(walker), sourcePath, node.StartLine, node.StartColumn,
+                $"{node.FunctionName.Value.ToUpperInvariant()} returns NULL for the argument {GlobalReadAfterResetDetector.TextOf(literal, literal)}.",
+                FindingConfidence.High,
+                RewritableFragmentText: GlobalReadAfterResetDetector.TextOf(literal, literal),
+                FragmentOffsetInModule: walker.OffsetInCurrentModule(literal),
+                ReplacementFragmentText: offending.Item2));
+        }
+
+        private static bool IsNegativeLiteral(ScalarExpression expression) =>
+            expression is UnaryExpression { UnaryExpressionType: UnaryExpressionType.Negative, Expression: IntegerLiteral { Value: not "0" } };
 
         private void InspectRandSeed(FunctionCall node, ModuleWalker walker)
         {

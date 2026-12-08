@@ -579,6 +579,7 @@ public static class SarifReportWriter
             or ControlFlowRiskFindingKind.IntegerAverageConvertedToFraction
             or ControlFlowRiskFindingKind.IntegerDivisionConvertedToFraction
             or ControlFlowRiskFindingKind.IntegerQuotientRounded
+            or ControlFlowRiskFindingKind.StringBuiltinNullForLiteral
             or ControlFlowRiskFindingKind.RandSequentialSeed
             or ControlFlowRiskFindingKind.HashBytesUnknownAlgorithm            ? LevelError
             : LevelWarning;
