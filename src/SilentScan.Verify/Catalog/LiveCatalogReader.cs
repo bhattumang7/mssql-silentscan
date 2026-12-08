@@ -1184,7 +1184,37 @@ public sealed class LiveCatalogReader
             await AccumulateIndexRowAsync(reader, rowsByIndex, cancellationToken);
         }
 
-        return BuildIndexesByTable(rowsByIndex);
+        await reader.CloseAsync();
+        var jsonPaths = rowsByIndex.Values.Any(row => IsJsonIndexType(row.TypeDesc))
+            ? await ReadJsonIndexPathsAsync(connection, cancellationToken)
+            : [];
+        return BuildIndexesByTable(rowsByIndex, jsonPaths);
+    }
+
+    private static bool IsJsonIndexType(string typeDesc) => string.Equals(typeDesc, "JSON", StringComparison.OrdinalIgnoreCase);
+
+    private static async Task<Dictionary<(int ObjectId, int IndexId), List<string>>> ReadJsonIndexPathsAsync(
+        SqlConnection connection, CancellationToken cancellationToken)
+    {
+        const string sql = "SELECT object_id, index_id, path FROM sys.json_index_paths ORDER BY object_id, index_id, path;";
+
+        await using var command = connection.CreateReadOnlyCommand(sql);
+
+        var paths = new Dictionary<(int ObjectId, int IndexId), List<string>>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            var key = (reader.GetInt32(0), reader.GetInt32(1));
+            if (!paths.TryGetValue(key, out var list))
+            {
+                list = [];
+                paths[key] = list;
+            }
+
+            list.Add(reader.GetString(2));
+        }
+
+        return paths;
     }
 
     private static async Task AccumulateIndexRowAsync(
@@ -1243,7 +1273,8 @@ public sealed class LiveCatalogReader
     }
 
     private static Dictionary<int, List<CatalogIndex>> BuildIndexesByTable(
-        Dictionary<(int ObjectId, int IndexId), IndexRow> rowsByIndex)
+        Dictionary<(int ObjectId, int IndexId), IndexRow> rowsByIndex,
+        Dictionary<(int ObjectId, int IndexId), List<string>> jsonPaths)
     {
         var indexesByTable = new Dictionary<int, List<CatalogIndex>>();
         foreach (var ((objectId, indexId), row) in rowsByIndex)
@@ -1275,7 +1306,9 @@ public sealed class LiveCatalogReader
                 AllowRowLocks: row.AllowRowLocks,
                 AllowPageLocks: row.AllowPageLocks,
                 IsHash: string.Equals(row.TypeDesc, "NONCLUSTERED HASH", StringComparison.OrdinalIgnoreCase),
-                IndexId: indexId);
+                IndexId: indexId,
+                IsJsonIndex: IsJsonIndexType(row.TypeDesc),
+                JsonPaths: jsonPaths.GetValueOrDefault((objectId, indexId)));
 
             if (!indexesByTable.TryGetValue(objectId, out var indexes))
             {

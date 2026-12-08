@@ -1327,7 +1327,8 @@ public static partial class CatalogBuilder
                 IsUnique: false,
                 [createIndex.JsonColumn.Value],
                 IncludedColumns: [],
-                IsJsonIndex: true);
+                IsJsonIndex: true,
+                JsonPaths: createIndex.ForJsonPaths.Count > 0 ? [.. createIndex.ForJsonPaths.Select(path => path.Value)] : ["$"]);
 
             catalog.AddOrReplace(existing with { Indexes = [.. existing.Indexes, index] }, writeScope);
         }
