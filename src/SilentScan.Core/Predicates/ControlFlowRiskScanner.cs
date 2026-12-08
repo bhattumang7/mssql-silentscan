@@ -377,6 +377,7 @@ public static class ControlFlowRiskScanner
         {
             InspectFloor(node, node.DataType, node.Parameter, walker);
             InspectConversion(node.DataType, node.Parameter, walker);
+            InspectBytesAsText(node, node.DataType, node.Parameter, walker);
         }
 
         public void OnEnterConvertCall(ConvertCall node, ModuleWalker walker)
@@ -384,6 +385,7 @@ public static class ControlFlowRiskScanner
             if (node.Style is null)
             {
                 InspectFloor(node, node.DataType, node.Parameter, walker);
+                InspectBytesAsText(node, node.DataType, node.Parameter, walker);
             }
 
             InspectConversion(node.DataType, node.Parameter, walker);
@@ -709,6 +711,40 @@ public static class ControlFlowRiskScanner
                 }
             }
         }
+
+        private static readonly HashSet<string> OpaqueByteFunctions = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "HASHBYTES", "CRYPT_GEN_RANDOM", "COMPRESS", "ENCRYPTBYKEY", "ENCRYPTBYPASSPHRASE", "ENCRYPTBYCERT", "ENCRYPTBYASYMKEY",
+            "MIN_ACTIVE_ROWVERSION",
+        };
+
+        private void InspectBytesAsText(ScalarExpression node, DataTypeReference target, ScalarExpression source, ModuleWalker walker)
+        {
+            if (SqlTypeReferenceResolver.Resolve(target, columnCollation: null, catalog.TypeAliases) is not { IsStringFamily: true }
+                || !IsOpaqueBytes(source, walker))
+            {
+                return;
+            }
+
+            var sourceText = GlobalReadAfterResetDetector.TextOf(source, source);
+            Findings.Add(new ControlFlowRiskFinding(
+                ControlFlowRiskFindingKind.OpaqueBytesCastToText,
+                CurrentModule(walker), sourcePath, node.StartLine, node.StartColumn,
+                $"{sourceText} is reinterpreted as characters, not written as hexadecimal.",
+                FindingConfidence.High,
+                RewritableFragmentText: GlobalReadAfterResetDetector.TextOf(node, node),
+                FragmentOffsetInModule: walker.OffsetInCurrentModule(node),
+                ReplacementFragmentText: $"CONVERT({GlobalReadAfterResetDetector.TextOf(target, target)}, CAST({sourceText} AS VARBINARY(8000)), 2)"));
+        }
+
+        private bool IsOpaqueBytes(ScalarExpression source, ModuleWalker walker) => source switch
+        {
+            ParenthesisExpression parenthesis => IsOpaqueBytes(parenthesis.Expression, walker),
+            FunctionCall { CallTarget: null } call => OpaqueByteFunctions.Contains(call.FunctionName.Value),
+            GlobalVariableExpression global => global.Name.Equals("@@DBTS", StringComparison.OrdinalIgnoreCase),
+            ColumnReferenceExpression column => ColumnTypeOf(column, walker) is { Category: SqlTypeCategory.Timestamp },
+            _ => false,
+        };
 
         private void InspectRandSeed(FunctionCall node, ModuleWalker walker)
         {

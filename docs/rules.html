@@ -86,7 +86,7 @@ footer { margin-top: 4rem; color: var(--muted); font-size: 0.85rem; }
 <main>
   <a class="back-link" href="index.html">&larr; SilentScan</a>
   <h1>SilentScan rules</h1>
-  <p class="tagline">206 rules. 171 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own <code>rules</code> block reads &mdash; never hand-edited.</p>
+  <p class="tagline">207 rules. 172 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own <code>rules</code> block reads &mdash; never hand-edited.</p>
 
   <section class="family-section">
     <h2>call-graph</h2>
@@ -144,6 +144,7 @@ footer { margin-top: 4rem; color: var(--muted); font-size: 0.85rem; }
       <li><a class="id" href="rules/correctness-nonunique-update-source.html">Nonunique Update Source</a> <code class="rule-key">silentscan/correctness/nonunique-update-source</code><span class="snippet">UPDATE .</span></li>
       <li><a class="id" href="rules/correctness-not-in-nullable-subquery.html">Not In Nullable Subquery</a> <code class="rule-key">silentscan/correctness/not-in-nullable-subquery</code><span class="snippet">WHERE x NOT IN (SELECT y FROM t) where y is a nullable column.</span></li>
       <li><a class="id" href="rules/correctness-not-null-predicate-contradiction.html">Not Null Predicate Contradiction</a> <code class="rule-key">silentscan/correctness/not-null-predicate-contradiction</code><span class="snippet">A WHERE predicate tests IS NULL against a column the catalog declares NOT NULL (and, for an outer join&#x27;s null-supplying side, the join itself doesn&#x27;t reintroduce NULL).</span></li>
+      <li><a class="id" href="rules/correctness-opaque-bytes-cast-to-text.html">Opaque Bytes Cast To Text</a> <code class="rule-key">silentscan/correctness/opaque-bytes-cast-to-text</code><span class="snippet">The output of HASHBYTES, an ENCRYPTBY function, CRYPT_GEN_RANDOM, COMPRESS or a rowversion is converted to a character type without a style.</span></li>
       <li><a class="id" href="rules/correctness-order-by-name-binds-to-converted-alias.html">Order By Name Binds To Converted Alias</a> <code class="rule-key">silentscan/correctness/order-by-name-binds-to-converted-alias</code><span class="snippet">A bare name in ORDER BY is matched against the select list names before the FROM columns, so ORDER BY d sorts by the select alias d.</span></li>
       <li><a class="id" href="rules/correctness-rand-seeded-by-row-value.html">Rand Seeded By Row Value</a> <code class="rule-key">silentscan/correctness/rand-seeded-by-row-value</code><span class="snippet">RAND seeded with an integer column or ROW_NUMBER.</span></li>
       <li><a class="id" href="rules/correctness-scope-identity-after-insert-without-identity.html">Scope Identity After Insert Without Identity</a> <code class="rule-key">silentscan/correctness/scope-identity-after-insert-without-identity</code><span class="snippet">SCOPE_IDENTITY is read after an INSERT into a table with no identity column or with an INSTEAD OF INSERT trigger.</span></li>
