@@ -2069,6 +2069,7 @@ public static class ReadableScanReportWriter
             var title = group.Key switch
             {
                 CartesianJoinKind.ExplicitCrossJoin => "Explicit CROSS JOIN",
+                CartesianJoinKind.NullTestArmLeavesNoJoinKey => "Join keys compared only inside an OR with an IS NULL arm",
                 CartesianJoinKind.AlwaysFalseInnerJoinPredicate => "INNER JOIN with an always-false ON predicate",
                 CartesianJoinKind.JoinPredicateEmptyWithWhereClause => "INNER JOIN whose ON predicate contradicts the WHERE clause",
                 _ => "Legacy comma-join",

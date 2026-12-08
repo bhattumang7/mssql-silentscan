@@ -186,12 +186,14 @@ public static class FindingRuleIds
     public const string CartesianJoinExplicitCrossJoinRuleId = "silentscan/join/cartesian-cross-join";
     public const string CartesianJoinAlwaysFalseInnerJoinPredicateRuleId = "silentscan/join/always-false-inner-join-predicate";
     public const string CartesianJoinJoinPredicateEmptyWithWhereClauseRuleId = "silentscan/join/join-predicate-empty-with-where-clause";
+    public const string CartesianJoinNullTestArmRuleId = "silentscan/join/null-test-arm-leaves-no-join-key";
     public static string CartesianJoinRuleId(CartesianJoinKind kind) => kind switch
     {
         CartesianJoinKind.CommaJoin => CartesianJoinCommaJoinRuleId,
         CartesianJoinKind.ExplicitCrossJoin => CartesianJoinExplicitCrossJoinRuleId,
         CartesianJoinKind.AlwaysFalseInnerJoinPredicate => CartesianJoinAlwaysFalseInnerJoinPredicateRuleId,
         CartesianJoinKind.JoinPredicateEmptyWithWhereClause => CartesianJoinJoinPredicateEmptyWithWhereClauseRuleId,
+        CartesianJoinKind.NullTestArmLeavesNoJoinKey => CartesianJoinNullTestArmRuleId,
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
     };
 

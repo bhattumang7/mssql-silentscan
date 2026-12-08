@@ -3412,7 +3412,8 @@ preserved-side silence of the OR-across-columns rule.
 
 * **No finding for join strategy choices.** A join without an equality key can only run as nested
   loops, but range joins are written that way on purpose, and which side is probed by index is a
-  cost choice that the SQL and schema do not decide.
+  cost choice that the SQL and schema do not decide. The exception that ships is an equality written
+  only as an OR arm beside an `IS NULL` test, where the author meant a key and the engine finds none.
 
 * **No finding for XML paths a selective XML index does not include.** Choosing which paths to
   index is index design, not a consequence of how the query is written.

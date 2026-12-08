@@ -9,6 +9,7 @@ public enum CartesianJoinKind
     ExplicitCrossJoin,
     AlwaysFalseInnerJoinPredicate,
     JoinPredicateEmptyWithWhereClause,
+    NullTestArmLeavesNoJoinKey,
 }
 
 public sealed record CartesianJoinFinding(

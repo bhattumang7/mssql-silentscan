@@ -52,6 +52,7 @@ public static class CartesianJoinScanner
             var topLevel = from.TableReferences;
 
             ReportAlwaysFalseInnerJoinPredicates(topLevel, scopeChain, walker, sourcePath);
+            ReportNullTestArmsWithoutAJoinKey(topLevel, whereClause, scopeChain);
             ReportJoinPredicateEmptyWithWhereClause(topLevel, whereClause, scopeChain, walker, sourcePath);
             var allNamed = topLevel.SelectMany(PredicateTreeWalker.FlattenNamedTables).ToList();
             if (allNamed.Count < 2
@@ -151,6 +152,72 @@ public static class CartesianJoinScanner
                 }
             }
         }
+
+        private void ReportNullTestArmsWithoutAJoinKey(
+            IList<TableReference> topLevel, WhereClause? whereClause, ScopeChain scopeChain)
+        {
+            foreach (var join in topLevel.SelectMany(PredicateTreeWalker.FlattenJoinNodes))
+            {
+                if (join.FirstTableReference is not NamedTableReference first || join.SecondTableReference is not NamedTableReference second)
+                {
+                    continue;
+                }
+
+                var aliases = (AliasKey(first), AliasKey(second));
+                var conjuncts = PredicateTreeWalker.FlattenAnd(join.SearchCondition).ToList();
+                if (conjuncts.Concat(PredicateTreeWalker.FlattenAnd(whereClause?.SearchCondition)).Any(c => IsJoinKey(c, aliases))
+                    || !conjuncts.Exists(c => IsEqualityBesideNullTest(c, aliases, scopeChain)))
+                {
+                    continue;
+                }
+
+                Findings.Add(new CartesianJoinFinding(
+                    CartesianJoinKind.NullTestArmLeavesNoJoinKey,
+                    SchemaObjectNameHelper.Qualify(first.SchemaObject),
+                    SchemaObjectNameHelper.Qualify(second.SchemaObject),
+                    sourcePath, join.SearchCondition.StartLine, join.SearchCondition.StartColumn));
+            }
+        }
+
+        private bool IsJoinKey(BooleanExpression conjunct, (string First, string Second) aliases) =>
+            IsCrossEquality(conjunct, aliases)
+            || NullSafeEqualityIdiom.TryMatch(conjunct, identifierComparer, out var left, out var right) && Connects(left, right, aliases);
+
+        private bool IsCrossEquality(BooleanExpression expression, (string First, string Second) aliases) =>
+            expression switch
+            {
+                BooleanParenthesisExpression parenthesis => IsCrossEquality(parenthesis.Expression, aliases),
+                BooleanComparisonExpression { ComparisonType: BooleanComparisonType.Equals } comparison =>
+                    Connects(comparison.FirstExpression, comparison.SecondExpression, aliases),
+                _ => false,
+            };
+
+        private bool Connects(ScalarExpression left, ScalarExpression right, (string First, string Second) aliases) =>
+            Qualifier(left) is { } a && Qualifier(right) is { } b
+            && (identifierComparer.Equals(a, aliases.First) && identifierComparer.Equals(b, aliases.Second)
+                || identifierComparer.Equals(a, aliases.Second) && identifierComparer.Equals(b, aliases.First));
+
+        private static string? Qualifier(ScalarExpression expression) =>
+            expression is ColumnReferenceExpression { MultiPartIdentifier.Identifiers: { Count: >= 2 } identifiers } ? identifiers[^2].Value : null;
+
+        private bool IsEqualityBesideNullTest(
+            BooleanExpression conjunct, (string First, string Second) aliases, ScopeChain scopeChain)
+        {
+            var arms = Disjuncts(conjunct).ToList();
+            return arms.Count > 1
+                && arms.Exists(arm => IsCrossEquality(arm, aliases))
+                && arms.Exists(arm => arm is BooleanIsNullExpression { IsNot: false, Expression: ColumnReferenceExpression tested }
+                    && BaseColumnResolver.ResolveBaseColumn(tested, sourcePath, scopeChain, catalog) is { } column
+                    && catalog.Find(column.TableQualifiedName)?.FindColumn(column.ColumnName, identifierComparer) is { IsNullable: true });
+        }
+
+        private static IEnumerable<BooleanExpression> Disjuncts(BooleanExpression expression) => expression switch
+        {
+            BooleanParenthesisExpression parenthesis => Disjuncts(parenthesis.Expression),
+            BooleanBinaryExpression { BinaryExpressionType: BooleanBinaryExpressionType.Or } or =>
+                Disjuncts(or.FirstExpression).Concat(Disjuncts(or.SecondExpression)),
+            _ => [expression],
+        };
 
         private void ReportJoinPredicateEmptyWithWhereClause(
             IList<TableReference> topLevel, WhereClause? whereClause, ScopeChain scopeChain, ModuleWalker walker, string sourcePath)

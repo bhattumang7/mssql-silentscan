@@ -63,6 +63,7 @@ public static class RuleDocCatalog
         [Join.CartesianCrossJoin.RuleId] = Join.CartesianCrossJoin.Content,
         [Join.CartesianAlwaysFalseInnerJoinPredicate.RuleId] = Join.CartesianAlwaysFalseInnerJoinPredicate.Content,
         [Join.JoinPredicateEmptyWithWhereClause.RuleId] = Join.JoinPredicateEmptyWithWhereClause.Content,
+        [Join.NullTestArmLeavesNoJoinKey.RuleId] = Join.NullTestArmLeavesNoJoinKey.Content,
         [Join.OuterJoinPredicateCollapse.RuleId] = Join.OuterJoinPredicateCollapse.Content,
         [Join.OrAcrossColumnsWithOuterReference.RuleId] = Join.OrAcrossColumnsWithOuterReference.Content,
         [Dml.SelfReferencingDml.RuleId] = Dml.SelfReferencingDml.Content,

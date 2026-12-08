@@ -86,7 +86,7 @@ footer { margin-top: 4rem; color: var(--muted); font-size: 0.85rem; }
 <main>
   <a class="back-link" href="index.html">&larr; SilentScan</a>
   <h1>SilentScan rules</h1>
-  <p class="tagline">198 rules. 163 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own <code>rules</code> block reads &mdash; never hand-edited.</p>
+  <p class="tagline">199 rules. 164 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own <code>rules</code> block reads &mdash; never hand-edited.</p>
 
   <section class="family-section">
     <h2>call-graph</h2>
@@ -263,6 +263,7 @@ footer { margin-top: 4rem; color: var(--muted); font-size: 0.85rem; }
       <li><a class="id" href="rules/join-cartesian-comma-join.html">Cartesian Comma Join</a> <code class="rule-key">silentscan/join/cartesian-comma-join</code><span class="snippet">A legacy comma-join (FROM A, B) with no predicate anywhere in the statement.</span></li>
       <li><a class="id" href="rules/join-cartesian-cross-join.html">Cartesian Cross Join</a> <code class="rule-key">silentscan/join/cartesian-cross-join</code><span class="snippet">An explicit CROSS JOIN with no predicate anywhere in the statement connecting the two tables.</span></li>
       <li><a class="id" href="rules/join-join-predicate-empty-with-where-clause.html">Join Predicate Empty With Where Clause</a> <code class="rule-key">silentscan/join/join-predicate-empty-with-where-clause</code><span class="snippet">An INNER JOIN&#x27;s own ON predicate is satisfiable in isolation, but combined with the statement&#x27;s WHERE clause the two never hold at the same time.</span></li>
+      <li><a class="id" href="rules/join-null-test-arm-leaves-no-join-key.html">Null Test Arm Leaves No Join Key</a> <code class="rule-key">silentscan/join/null-test-arm-leaves-no-join-key</code><span class="snippet">A join compares the two tables&#x27; columns only inside an OR that also tests a nullable column IS NULL.</span></li>
       <li><a class="id" href="rules/join-or-across-columns-with-outer-reference.html">Or Across Columns With Outer Reference</a> <code class="rule-key">silentscan/join/or-across-columns-with-outer-reference</code><span class="snippet">An OR whose arms compare different columns of one base table, at least one arm reading a column of another table, sits at the top level of a JOIN .</span></li>
       <li><a class="id" href="rules/join-outer-join-predicate-collapse.html">Outer Join Predicate Collapse</a> <code class="rule-key">silentscan/join/outer-join-predicate-collapse</code><span class="snippet">A WHERE-clause predicate compares a column from an OUTER JOIN&#x27;s null-supplying side using a NULL-rejecting operator (=, &lt;&gt;, &lt;, &lt;=, &gt;, &gt;=, LIKE, IN, BETWEEN, IS NOT NULL) with no OR .</span></li>
       <li><a class="id" href="rules/join-partial-composite-fk.html">Partial Composite FK</a> <code class="rule-key">silentscan/join/partial-composite-fk</code><span class="snippet">A JOIN equates some but not all of a real composite foreign key&#x27;s column pairs.</span></li>

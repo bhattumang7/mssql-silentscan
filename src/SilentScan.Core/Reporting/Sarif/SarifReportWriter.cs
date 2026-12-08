@@ -938,6 +938,8 @@ public static class SarifReportWriter
                 $"The INNER JOIN between {finding.FirstTableQualifiedName} and {finding.SecondTableQualifiedName} has an ON predicate that provably never evaluates to TRUE - this join can never match any row.",
             CartesianJoinKind.JoinPredicateEmptyWithWhereClause =>
                 $"The INNER JOIN between {finding.FirstTableQualifiedName} and {finding.SecondTableQualifiedName} has an ON predicate that, combined with the statement's WHERE clause, provably never holds at the same time - this join can never match any row.",
+            CartesianJoinKind.NullTestArmLeavesNoJoinKey =>
+                $"The join between {finding.FirstTableQualifiedName} and {finding.SecondTableQualifiedName} compares their keys only inside an OR with an IS NULL arm - there is no equality key, so neither a hash join nor a merge join is possible.",
             CartesianJoinKind.ExplicitCrossJoin =>
                 $"{finding.FirstTableQualifiedName} and {finding.SecondTableQualifiedName} are combined via a CROSS JOIN with no predicate anywhere in the statement connecting the two - a true cartesian product.",
             _ =>

@@ -43,6 +43,8 @@ public sealed class PlanView(IReadOnlyList<XElement> statements)
     private static bool Named(XElement element, string attribute, string? name) =>
         name is null || string.Equals(((string?)element.Attribute(attribute))?.Trim('[', ']'), name, StringComparison.OrdinalIgnoreCase);
 
+    public bool JoinsOnAKey => Operators.Any(e => PhysicalOp(e) is "Hash Match" or "Merge Join");
+
     public bool SeeksIndex(string index) => Reads.Any(read => Named(read.Object, IndexAttribute, index) && IsSeek(read.Access));
 
     public bool SeeksAnIndexStartingWith(string prefix) =>
@@ -122,6 +124,11 @@ internal static class PlanClaims
         new(
             (baseline, perturbed) => !baseline.SeeksColumn(table, column) && perturbed.SeeksIndex(index),
             $"a seek on [{column}] through [{index}] that the statement did not have before");
+
+    public static PlanClaim KeyedJoinGained() =>
+        new(
+            (baseline, perturbed) => !baseline.JoinsOnAKey && perturbed.JoinsOnAKey,
+            "a hash or merge join that the statement could not use before");
 
     public static PlanClaim SeekGainedThroughProbeIndex(string table, string column) =>
         new(
