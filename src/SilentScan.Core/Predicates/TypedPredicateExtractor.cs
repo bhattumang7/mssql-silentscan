@@ -1139,6 +1139,8 @@ public static class TypedPredicateExtractor
                 source, UnspecifiedConversionLength);
         }
 
+        private const int DateOnlyTextLength = 11;
+
         private void CheckUnstyledTextConversion(
             ScalarExpression node, string conversion, DataTypeReference dataType, ScalarExpression source, ModuleWalker walker)
         {
@@ -1160,7 +1162,8 @@ public static class TypedPredicateExtractor
                     null, conversion, WriteLossKind.LengthTruncation, target, sourceType, sourcePath, node.StartLine, node.StartColumn,
                     Confidence: FindingConfidence.Low, Site: WriteLossTarget.ExplicitConversion));
             }
-            else if (Rules.WriteLossClassifier.DefaultTextFormDropsDigits(sourceType))
+            else if (Rules.WriteLossClassifier.DefaultTextFormDropsDigits(sourceType)
+                && !(sourceType.Category == SqlTypeCategory.DateTime && target is { IsMax: false, Length: <= DateOnlyTextLength }))
             {
                 var column = operand as PredicateOperand.Column;
                 WriteLossFindings.Add(new WriteLossFinding(
