@@ -19,6 +19,10 @@ internal static class IntegerDivisionConvertedToFraction
             operands through `+`, `-`, `*`, `/`, unary signs and parentheses only. A division with a decimal
             or float operand, a division of two literals, a division inside a function call and a
             conversion to an integer type or to a scale of zero are not reported.
+
+            The same applies when the quotient is written to such a type without a `CAST`: a variable or
+            parameter (`DECLARE ... =`, `SET`, `SELECT @v =`), a column (`UPDATE`, `INSERT ... VALUES`,
+            `INSERT ... SELECT`, a `MERGE` insert) or a scalar function's `RETURN`.
             """,
         HowToFixIt: """
             Make one operand non-integer before the division: `CAST(Passed AS DECIMAL(18, 6)) / Total`

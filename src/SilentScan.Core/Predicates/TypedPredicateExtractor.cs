@@ -645,7 +645,7 @@ public static class TypedPredicateExtractor
             var name = node.Name.Value;
             _cursorSelectSourcesByName.Remove(name);
 
-            if (FlattenInsertBranches(node.CursorDefinition.Select.QueryExpression) is { Count: > 0 } branches
+            if (DmlWriteTargetResolver.FlattenInsertBranches(node.CursorDefinition.Select.QueryExpression) is { Count: > 0 } branches
                 && branches.All(b => b.SelectElements.Count > 0 && b.SelectElements.All(e => e is SelectScalarExpression))
                 && branches.Select(b => b.SelectElements.Count).Distinct().Count() == 1)
             {
@@ -1298,26 +1298,6 @@ public static class TypedPredicateExtractor
             return true;
         }
 
-        private static List<QuerySpecification>? FlattenInsertBranches(QueryExpression expression)
-        {
-            switch (expression)
-            {
-                case QuerySpecification specification:
-                    return [specification];
-
-                case QueryParenthesisExpression parenthesis:
-                    return FlattenInsertBranches(parenthesis.QueryExpression);
-
-                case BinaryQueryExpression binary
-                    when FlattenInsertBranches(binary.FirstQueryExpression) is { } first
-                         && FlattenInsertBranches(binary.SecondQueryExpression) is { } second:
-                    return [.. first, .. second];
-
-                default:
-                    return null;
-            }
-        }
-
         private void AnalyzeInsertWriteLoss(InsertSpecification spec, ModuleWalker walker)
         {
             var table = ResolveWriteTargetTable(spec.Target, walker);
@@ -1338,7 +1318,7 @@ public static class TypedPredicateExtractor
                     return;
 
                 case SelectInsertSource { Select: { } selectSource }
-                    when FlattenInsertBranches(selectSource) is { } branches
+                    when DmlWriteTargetResolver.FlattenInsertBranches(selectSource) is { } branches
                          && branches.All(b => b.SelectElements.All(e => e is SelectScalarExpression or SelectStarExpression)):
                     _pendingInsertBranches.Clear();
                     _pendingInsertBranches.UnionWith(branches);
@@ -1366,24 +1346,13 @@ public static class TypedPredicateExtractor
 
         private CatalogTable? ResolveWriteTargetTable(TableReference target, ModuleWalker walker)
         {
-            if (target is VariableTableReference variableTable)
-            {
-                return catalog.Find(variableTable.Variable.Name, walker.CurrentProcScope);
-            }
+            var table = DmlWriteTargetResolver.FindTable(target, walker.CurrentProcScope, catalog);
 
-            if (target is not NamedTableReference named)
-            {
-                return null;
-            }
-
-            var qualifiedName = catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(named.SchemaObject));
-            var table = catalog.Find(qualifiedName, walker.CurrentProcScope);
-
-            if (table is null && walker.CurrentProcScope is not null
+            if (table is null && target is NamedTableReference named && walker.CurrentProcScope is not null
                 && callerScopeByCalleeScope is not null
                 && callerScopeByCalleeScope.TryGetValue(walker.CurrentProcScope, out var callerScopes))
             {
-                table = FromScopeResolver.TryResolveFromCallerScopes(catalog, qualifiedName, callerScopes);
+                table = FromScopeResolver.TryResolveFromCallerScopes(catalog, catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(named.SchemaObject)), callerScopes);
             }
 
             return table;
@@ -1391,24 +1360,15 @@ public static class TypedPredicateExtractor
 
         private List<CatalogColumn?> ResolveInsertTargetColumns(IList<ColumnReferenceExpression> columns, CatalogTable table)
         {
-            if (columns.Count == 0)
+            var resolved = DmlWriteTargetResolver.InsertColumns(columns, table, catalog.IdentifierComparer);
+            foreach (var (columnRef, column) in columns.Zip(resolved))
             {
-                return [.. table.Columns.Where(column => column is { IsIdentity: false, IsComputed: false })];
-            }
-
-            var resolved = new List<CatalogColumn?>(columns.Count);
-            foreach (var columnRef in columns)
-            {
-                var name = columnRef.MultiPartIdentifier.Identifiers[^1].Value;
-                var column = table.FindColumn(name, catalog.IdentifierComparer);
                 if (column is null)
                 {
                     ledger.Record(
                         AnalysisPass.Predicates, sourcePath, columnRef.StartLine, columnRef.StartColumn,
-                        WriteTargetConstructKind, $"INSERT target column '{name}' does not resolve on table '{table.QualifiedName}' - write-loss analysis skipped for this column");
+                        WriteTargetConstructKind, $"INSERT target column '{columnRef.MultiPartIdentifier.Identifiers[^1].Value}' does not resolve on table '{table.QualifiedName}' - write-loss analysis skipped for this column");
                 }
-
-                resolved.Add(column);
             }
 
             return resolved;

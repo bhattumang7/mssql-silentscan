@@ -43,10 +43,20 @@ public static class ControlFlowRiskScanner
 
         private readonly Stack<QuerySpecification> _querySpecifications = new();
 
+        private readonly Dictionary<QuerySpecification, List<CatalogColumn?>> _insertSelectTargets = [];
+
+        private SqlType? _scalarReturnType;
+
+        private MergeSpecification? _currentMerge;
+
         public void OnEnterQuerySpecificationScope(QuerySpecification node, ScopeChain scopeChain, ModuleWalker walker)
         {
             _querySpecifications.Push(node);
             InspectOrderByAlias(node, scopeChain, walker);
+            if (_insertSelectTargets.Remove(node, out var targetColumns))
+            {
+                InspectIntegerDivisionWrites(targetColumns, [.. node.SelectElements.Select(element => (element as SelectScalarExpression)?.Expression)], walker);
+            }
         }
 
         public void OnBooleanComparisonExpression(BooleanComparisonExpression node, ModuleWalker walker)
@@ -183,6 +193,79 @@ public static class ControlFlowRiskScanner
 
         public void OnEnterInsertStatementScope(InsertStatement node, ModuleWalker walker)
         {
+            InspectInsertSource(node.InsertSpecification, walker);
+            InspectInsertTop(node, walker);
+        }
+
+        public void OnEnterMergeStatementScope(MergeStatement node, ScopeChain scopeChain, ModuleWalker walker) =>
+            _currentMerge = node.MergeSpecification;
+
+        public void OnLeaveMergeStatementScope(MergeStatement node, ScopeChain scopeChain, ModuleWalker walker) =>
+            _currentMerge = null;
+
+        public void OnEnterInsertMergeAction(InsertMergeAction node, ModuleWalker walker)
+        {
+            if (_currentMerge is { Target: { } target } && node.Source is { } values
+                && DmlWriteTargetResolver.FindTable(target, walker.CurrentProcScope, catalog) is { } table)
+            {
+                InspectValuesRows(values, DmlWriteTargetResolver.InsertColumns(node.Columns, table, catalog.IdentifierComparer), walker);
+            }
+        }
+
+        public void OnEnterSelectSetVariable(SelectSetVariable node, ModuleWalker walker) =>
+            InspectIntegerDivisionIntoVariable(node.Variable.Name, node.AssignmentKind, node.Expression, walker);
+
+        public void OnEnterReturnStatement(ReturnStatement node, ModuleWalker walker)
+        {
+            if (_scalarReturnType is { } returnType && node.Expression is { } returned)
+            {
+                InspectIntegerDivision(FractionalTargetType.Holds(returnType), returned, walker);
+            }
+        }
+
+        private void InspectInsertSource(InsertSpecification specification, ModuleWalker walker)
+        {
+            if (DmlWriteTargetResolver.FindTable(specification.Target, walker.CurrentProcScope, catalog) is not { } table)
+            {
+                return;
+            }
+
+            var targetColumns = DmlWriteTargetResolver.InsertColumns(specification.Columns, table, catalog.IdentifierComparer);
+            if (specification.InsertSource is ValuesInsertSource values)
+            {
+                InspectValuesRows(values, targetColumns, walker);
+            }
+            else if (specification.InsertSource is SelectInsertSource { Select: { } select }
+                && DmlWriteTargetResolver.FlattenInsertBranches(select) is { } branches)
+            {
+                foreach (var branch in branches.Where(branch => branch.SelectElements.All(element => element is SelectScalarExpression)))
+                {
+                    _insertSelectTargets[branch] = targetColumns;
+                }
+            }
+        }
+
+        private void InspectValuesRows(ValuesInsertSource values, List<CatalogColumn?> targetColumns, ModuleWalker walker)
+        {
+            foreach (var row in values.RowValues)
+            {
+                InspectIntegerDivisionWrites(targetColumns, [.. row.ColumnValues], walker);
+            }
+        }
+
+        private void InspectIntegerDivisionWrites(List<CatalogColumn?> targetColumns, IReadOnlyList<ScalarExpression?> values, ModuleWalker walker)
+        {
+            for (var i = 0; i < Math.Min(targetColumns.Count, values.Count); i++)
+            {
+                if (targetColumns[i]?.Type is { } type && values[i] is { } value)
+                {
+                    InspectIntegerDivision(FractionalTargetType.Holds(type), value, walker);
+                }
+            }
+        }
+
+        private void InspectInsertTop(InsertStatement node, ModuleWalker walker)
+        {
             if (node.InsertSpecification is not { TopRowFilter: { Percent: false } top, InsertSource: SelectInsertSource { Select: QuerySpecification { OrderByClause: not null, TopRowFilter: null } } })
             {
                 return;
@@ -290,7 +373,20 @@ public static class ControlFlowRiskScanner
 
         private readonly Dictionary<string, SqlType?> _declaredVariableTypes = new(StringComparer.OrdinalIgnoreCase);
 
-        public void OnEnterProcedureOrFunctionBody(ProcedureStatementBodyBase node, ModuleWalker walker) => _declaredVariableTypes.Clear();
+        public void OnEnterProcedureOrFunctionBody(ProcedureStatementBodyBase node, ModuleWalker walker)
+        {
+            _declaredVariableTypes.Clear();
+            foreach (var parameter in node.Parameters)
+            {
+                _declaredVariableTypes[parameter.VariableName.Value] = SqlTypeReferenceResolver.Resolve(parameter.DataType, columnCollation: null, catalog.TypeAliases);
+            }
+
+            _scalarReturnType = node is FunctionStatementBody { ReturnType: ScalarFunctionReturnType scalarReturn }
+                ? SqlTypeReferenceResolver.Resolve(scalarReturn.DataType, columnCollation: null, catalog.TypeAliases)
+                : null;
+        }
+
+        public void OnLeaveProcedureOrFunctionBody(ProcedureStatementBodyBase node, ModuleWalker walker) => _scalarReturnType = null;
 
         public void OnEnterDeclareVariableStatement(DeclareVariableStatement node, ModuleWalker walker)
         {
@@ -307,8 +403,16 @@ public static class ControlFlowRiskScanner
 
         public void OnEnterSetVariableStatement(SetVariableStatement node, ModuleWalker walker)
         {
-            if (node.CursorDefinition is null && node.AssignmentKind == AssignmentKind.Equals && node.Expression is { } value
-                && _declaredVariableTypes.TryGetValue(node.Variable.Name, out var type) && type is not null)
+            if (node.CursorDefinition is null)
+            {
+                InspectIntegerDivisionIntoVariable(node.Variable.Name, node.AssignmentKind, node.Expression, walker);
+            }
+        }
+
+        private void InspectIntegerDivisionIntoVariable(string variableName, AssignmentKind assignment, ScalarExpression? value, ModuleWalker walker)
+        {
+            if (assignment == AssignmentKind.Equals && value is not null
+                && _declaredVariableTypes.TryGetValue(variableName, out var type) && type is not null)
             {
                 InspectIntegerDivision(FractionalTargetType.Holds(type), value, walker);
             }

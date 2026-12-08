@@ -38,6 +38,38 @@ internal static class DmlWriteTargetResolver
         return aliased ?? target;
     }
 
+    public static CatalogTable? FindTable(TableReference target, string? procScope, DatabaseCatalog catalog) => target switch
+    {
+        VariableTableReference variableTable => catalog.Find(variableTable.Variable.Name, procScope),
+        NamedTableReference named => catalog.Find(catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(named.SchemaObject)), procScope),
+        _ => null,
+    };
+
+    public static List<CatalogColumn?> InsertColumns(IList<ColumnReferenceExpression> columns, CatalogTable table, StringComparer identifierComparer) =>
+        columns.Count == 0
+            ? [.. table.Columns.Where(column => column is { IsIdentity: false, IsComputed: false })]
+            : [.. columns.Select(column => table.FindColumn(column.MultiPartIdentifier.Identifiers[^1].Value, identifierComparer))];
+
+    public static List<QuerySpecification>? FlattenInsertBranches(QueryExpression expression)
+    {
+        switch (expression)
+        {
+            case QuerySpecification specification:
+                return [specification];
+
+            case QueryParenthesisExpression parenthesis:
+                return FlattenInsertBranches(parenthesis.QueryExpression);
+
+            case BinaryQueryExpression binary
+                when FlattenInsertBranches(binary.FirstQueryExpression) is { } first
+                     && FlattenInsertBranches(binary.SecondQueryExpression) is { } second:
+                return [.. first, .. second];
+
+            default:
+                return null;
+        }
+    }
+
     private sealed class NamedTableReferenceCollector : TSqlFragmentVisitor
     {
         public List<NamedTableReference> References { get; } = [];
