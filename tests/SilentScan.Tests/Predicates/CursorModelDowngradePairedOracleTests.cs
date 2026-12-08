@@ -31,11 +31,13 @@ public sealed class CursorModelDowngradePairedOracleTests : RuleOracle
     [
         new(Distinct, Setup, "DECLARE c CURSOR LOCAL KEYSET FOR SELECT DISTINCT Id FROM dbo.K;"),
         new("dynamic-over-group-by", Setup, "DECLARE c CURSOR LOCAL DYNAMIC FOR SELECT Id, COUNT(*) AS C FROM dbo.K GROUP BY Id;"),
+        new("keyset-over-join-with-a-heap", Setup, "DECLARE c CURSOR LOCAL KEYSET FOR SELECT k.Id FROM dbo.K AS k JOIN dbo.H AS h ON h.Id = k.Id;"),
         new("keyset-over-heap", Setup, "DECLARE c CURSOR LOCAL KEYSET FOR SELECT Id FROM dbo.H;"),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
     [
+        new(new("keyset-over-join-of-keyed-tables", Setup, "DECLARE c CURSOR LOCAL KEYSET FOR SELECT a.Id FROM dbo.K AS a JOIN dbo.K AS b ON b.Id = a.Id;"), Distinct),
         new(new("keyset-over-primary-key", Setup, "DECLARE c CURSOR LOCAL KEYSET FOR SELECT Id FROM dbo.K;"), Distinct),
         new(new("keyset-with-aggregate-in-subquery", Setup, "DECLARE c CURSOR LOCAL KEYSET FOR SELECT Id, (SELECT MAX(Id) FROM dbo.H) AS M FROM dbo.K;"), Distinct),
     ];

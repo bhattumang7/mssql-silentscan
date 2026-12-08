@@ -85,9 +85,18 @@ internal static class CursorModelDowngrade
     }
 
     private static bool IsHeapWithoutUniqueIndex(QuerySpecification specification, DatabaseCatalog catalog) =>
-        specification.FromClause is { TableReferences: [NamedTableReference named] }
-        && catalog.Find(catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(named.SchemaObject))) is { Kind: CatalogTableKind.Table } table
-        && table.Indexes.All(index => !index.IsUnique && !index.IsClustered);
+        specification.FromClause is { } from && from.TableReferences.SelectMany(JoinedTables).Any(named =>
+            catalog.Find(catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(named.SchemaObject))) is { Kind: CatalogTableKind.Table } table
+            && table.Indexes.All(index => !index.IsUnique && !index.IsClustered));
+
+    private static IEnumerable<NamedTableReference> JoinedTables(TableReference reference) => reference switch
+    {
+        NamedTableReference named => [named],
+        QualifiedJoin join => JoinedTables(join.FirstTableReference).Concat(JoinedTables(join.SecondTableReference)),
+        UnqualifiedJoin join => JoinedTables(join.FirstTableReference).Concat(JoinedTables(join.SecondTableReference)),
+        JoinParenthesisTableReference parenthesis => JoinedTables(parenthesis.Join),
+        _ => [],
+    };
 
     private sealed class AggregateCollector : TSqlFragmentVisitor
     {

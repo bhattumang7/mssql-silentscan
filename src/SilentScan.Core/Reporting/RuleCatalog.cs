@@ -204,7 +204,7 @@ public static class RuleCatalog
  [
  new RuleCondition("keyset-over-distinct", RuleConditionKind.Fires, "a KEYSET cursor over DISTINCT, GROUP BY, HAVING, an aggregate or window function, or a set operator"),
  new RuleCondition("dynamic-over-group-by", RuleConditionKind.Fires, "a DYNAMIC cursor over DISTINCT, GROUP BY, HAVING, an aggregate or window function, or a set operator"),
- new RuleCondition("keyset-over-heap", RuleConditionKind.Fires, "a KEYSET cursor over a single table that has no clustered or unique index"),
+ new RuleCondition("keyset-over-join-with-a-heap", RuleConditionKind.Fires, "one joined table has no unique or clustered index"), new RuleCondition("keyset-over-join-of-keyed-tables", RuleConditionKind.Excluded, "every joined table has a key"), new RuleCondition("keyset-over-heap", RuleConditionKind.Fires, "a KEYSET cursor over a single table that has no clustered or unique index"),
  new RuleCondition("keyset-over-primary-key", RuleConditionKind.Excluded, "the table has a unique or clustered index, so the keyset is kept"),
  new RuleCondition("keyset-with-aggregate-in-subquery", RuleConditionKind.Excluded, "the aggregate sits in a scalar subquery, which does not change the cursor type"),
  ]),
