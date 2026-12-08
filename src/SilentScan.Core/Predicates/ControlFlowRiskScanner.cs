@@ -330,6 +330,8 @@ public static class ControlFlowRiskScanner
 
         public void OnEnterBinaryExpression(BinaryExpression node, ModuleWalker walker)
         {
+            InspectMoneyProduct(node, walker);
+
             if (node.BinaryExpressionType is not (BinaryExpressionType.Add or BinaryExpressionType.Subtract)
                 || DecimalOperandType(node.FirstExpression, walker) is not { } first
                 || DecimalOperandType(node.SecondExpression, walker) is not { } second
@@ -619,6 +621,31 @@ public static class ControlFlowRiskScanner
 
         private static bool IsNegativeLiteral(ScalarExpression expression) =>
             expression is UnaryExpression { UnaryExpressionType: UnaryExpressionType.Negative, Expression: IntegerLiteral { Value: not "0" } };
+
+        private void InspectMoneyProduct(BinaryExpression node, ModuleWalker walker)
+        {
+            if (node.BinaryExpressionType != BinaryExpressionType.Multiply
+                || node.FirstExpression is Literal && node.SecondExpression is Literal
+                || !IsMoneyValue(node.FirstExpression, walker)
+                || !IsMoneyValue(node.SecondExpression, walker))
+            {
+                return;
+            }
+
+            var first = GlobalReadAfterResetDetector.TextOf(node.FirstExpression, node.FirstExpression);
+            var second = GlobalReadAfterResetDetector.TextOf(node.SecondExpression, node.SecondExpression);
+            Findings.Add(new ControlFlowRiskFinding(
+                ControlFlowRiskFindingKind.MoneyMultiplicationRounded,
+                CurrentModule(walker), sourcePath, node.StartLine, node.StartColumn,
+                $"The product of the money values {first} and {second} is rounded to four decimals.",
+                FindingConfidence.High,
+                RewritableFragmentText: GlobalReadAfterResetDetector.TextOf(node, node),
+                FragmentOffsetInModule: walker.OffsetInCurrentModule(node),
+                ReplacementFragmentText: $"CAST({first} AS DECIMAL(19, 4)) * CAST({second} AS DECIMAL(19, 4))"));
+        }
+
+        private bool IsMoneyValue(ScalarExpression expression, ModuleWalker walker) =>
+            TypeOf(expression, walker) is { Category: SqlTypeCategory.Money or SqlTypeCategory.SmallMoney };
 
         private void InspectRandSeed(FunctionCall node, ModuleWalker walker)
         {

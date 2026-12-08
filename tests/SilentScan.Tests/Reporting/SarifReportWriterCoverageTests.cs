@@ -752,6 +752,7 @@ public sealed class SarifReportWriterCoverageTests
     [InlineData(ControlFlowRiskFindingKind.DynamicSetHasNoEffect, "error")]
     [InlineData(ControlFlowRiskFindingKind.IntegerRadiansDegrees, "error")]
     [InlineData(ControlFlowRiskFindingKind.IntegerQuotientRounded, "error")]
+    [InlineData(ControlFlowRiskFindingKind.MoneyMultiplicationRounded, "error")]
     [InlineData(ControlFlowRiskFindingKind.StringBuiltinNullForLiteral, "error")]
     [InlineData(ControlFlowRiskFindingKind.RandSequentialSeed, "error")]
     [InlineData(ControlFlowRiskFindingKind.HashBytesUnknownAlgorithm, "error")]

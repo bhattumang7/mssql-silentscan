@@ -169,6 +169,7 @@ public static class RuleDocCatalog
         [ControlFlow.DynamicSetHasNoEffect.RuleId] = ControlFlow.DynamicSetHasNoEffect.Content,
         [ControlFlow.IntegerRadiansDegrees.RuleId] = ControlFlow.IntegerRadiansDegrees.Content,
         [ControlFlow.IntegerQuotientRounded.RuleId] = ControlFlow.IntegerQuotientRounded.Content,
+        [ControlFlow.MoneyMultiplicationRounded.RuleId] = ControlFlow.MoneyMultiplicationRounded.Content,
         [ControlFlow.StringBuiltinNullForLiteral.RuleId] = ControlFlow.StringBuiltinNullForLiteral.Content,
         [ControlFlow.RandSequentialSeed.RuleId] = ControlFlow.RandSequentialSeed.Content,
         [ControlFlow.HashBytesUnknownAlgorithm.RuleId] = ControlFlow.HashBytesUnknownAlgorithm.Content,

@@ -110,6 +110,7 @@ public static class FindingRuleIds
     public const string ControlFlowRiskIntegerAverageConvertedToFractionRuleId = "silentscan/write-loss/integer-average-converted-to-fraction";
     public const string ControlFlowRiskIntegerDivisionConvertedToFractionRuleId = "silentscan/write-loss/integer-division-converted-to-fraction";    public const string NotInNullableSubqueryRuleId = "silentscan/correctness/not-in-nullable-subquery";
     public const string ControlFlowRiskIntegerQuotientRoundedRuleId = "silentscan/write-loss/integer-quotient-rounded";
+    public const string ControlFlowRiskMoneyMultiplicationRoundedRuleId = "silentscan/write-loss/money-multiplication-precision-loss";
     public const string ControlFlowRiskStringBuiltinNullForLiteralRuleId = "silentscan/correctness/string-function-null-for-literal-argument";
     public const string ControlFlowRiskRandSequentialSeedRuleId = "silentscan/correctness/rand-seeded-by-row-value";
     public const string ControlFlowRiskHashBytesUnknownAlgorithmRuleId = "silentscan/correctness/hashbytes-unknown-algorithm";
@@ -342,6 +343,7 @@ public static class FindingRuleIds
         ControlFlowRiskFindingKind.IntegerAverageConvertedToFraction => ControlFlowRiskIntegerAverageConvertedToFractionRuleId,
         ControlFlowRiskFindingKind.IntegerDivisionConvertedToFraction => ControlFlowRiskIntegerDivisionConvertedToFractionRuleId,        ControlFlowRiskFindingKind.InsertTopIgnoresOrderBy => ControlFlowRiskInsertTopIgnoresOrderByRuleId,
         ControlFlowRiskFindingKind.IntegerQuotientRounded => ControlFlowRiskIntegerQuotientRoundedRuleId,
+        ControlFlowRiskFindingKind.MoneyMultiplicationRounded => ControlFlowRiskMoneyMultiplicationRoundedRuleId,
         ControlFlowRiskFindingKind.StringBuiltinNullForLiteral => ControlFlowRiskStringBuiltinNullForLiteralRuleId,
         ControlFlowRiskFindingKind.RandSequentialSeed => ControlFlowRiskRandSequentialSeedRuleId,
         ControlFlowRiskFindingKind.HashBytesUnknownAlgorithm => ControlFlowRiskHashBytesUnknownAlgorithmRuleId,
