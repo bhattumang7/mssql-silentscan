@@ -395,19 +395,22 @@ public static class TypedPredicateExtractor
         private sealed record WhereEqualityScope(
             HashSet<BooleanExpression> TopLevelConjuncts,
             List<(LocalVariablePredicateFinding Finding, string Table, string Column)> Equalities,
-            List<(string Table, string Column)> PinnedByValue);
+            List<(string Table, string Column)> PinnedByValue,
+            List<(string Table, string Column)> SeekingEqualities,
+            int FirstFinding);
 
         public void OnEnterWhereClause(WhereClause node, ModuleWalker walker)
         {
             _positionStack.Push(_position);
             _position = PredicatePosition.Seekable;
-            _whereEqualityScopes.Push(new WhereEqualityScope([.. PredicateTreeWalker.FlattenAnd(node.SearchCondition)], [], []));
+            _whereEqualityScopes.Push(new WhereEqualityScope([.. PredicateTreeWalker.FlattenAnd(node.SearchCondition)], [], [], [], Findings.Count));
         }
 
         public void OnLeaveWhereClause(WhereClause node, ModuleWalker walker)
         {
             _position = _positionStack.Pop();
             var scope = _whereEqualityScopes.Pop();
+            DropConversionsBesideAnotherSeek(scope);
             foreach (var tableGroup in scope.Equalities.GroupBy(e => e.Table, catalog.IdentifierComparer))
             {
                 var pinnedColumns = tableGroup.Select(e => e.Column).ToHashSet(catalog.IdentifierComparer);
@@ -420,6 +423,30 @@ public static class TypedPredicateExtractor
                 }
             }
         }
+
+        private void DropConversionsBesideAnotherSeek(WhereEqualityScope scope)
+        {
+            var conjuncts = scope.TopLevelConjuncts.Select(c => (c.StartLine, c.StartColumn)).ToHashSet();
+            for (var index = Findings.Count - 1; index >= scope.FirstFinding; index--)
+            {
+                var finding = Findings[index];
+                if (finding.Verdict == Verdict.ScanForced
+                    && conjuncts.Contains((finding.Line, finding.ColumnPosition))
+                    && AnotherColumnSeeks(finding.Column, scope))
+                {
+                    Findings.RemoveAt(index);
+                }
+            }
+        }
+
+        private bool AnotherColumnSeeks(PredicateOperand.Column converted, WhereEqualityScope scope) =>
+            catalog.Find(converted.TableQualifiedName) is { } table
+            && table.Indexes.Any(i => SeekPrefixWalker.Seeks(
+                i,
+                key => !catalog.IdentifierComparer.Equals(key, converted.ColumnName)
+                    && table.FindColumn(key, catalog.IdentifierComparer)?.Type?.Category != SqlTypeCategory.Bit
+                    && scope.SeekingEqualities.Exists(e => catalog.IdentifierComparer.Equals(e.Table, converted.TableQualifiedName)
+                        && catalog.IdentifierComparer.Equals(e.Column, key))));
 
         private static bool IsFullyPinnedUniqueKey(CatalogIndex index, HashSet<string> pinnedColumns) =>
             index.IsUnique
@@ -1862,6 +1889,16 @@ public static class TypedPredicateExtractor
                 Fingerprint: TypedPredicateFindingIdentity.ComputeFingerprint(column, other, operatorText)));
 
             RecordColumnPinnedByValue(column, other, operatorText, node);
+            if (verdict == Verdict.SeekPreserved
+                && operatorText == "="
+                && other is PredicateOperand.Value
+                && node is BooleanExpression equality
+                && _whereEqualityScopes.TryPeek(out var enclosing)
+                && enclosing.TopLevelConjuncts.Contains(equality))
+            {
+                enclosing.SeekingEqualities.Add((column.TableQualifiedName, column.ColumnName));
+            }
+
             TryAddUnderLengthParameterFinding(column, other, otherIsLiteral, operatorText, node);
             TryAddAnsiPaddingMismatchFinding(column, other, operatorText, node, walker);
             TryAddLocalVariablePredicateFinding(column, other, operatorText, node);
