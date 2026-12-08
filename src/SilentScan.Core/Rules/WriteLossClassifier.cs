@@ -54,7 +54,8 @@ public static partial class WriteLossClassifier
             return temporalKind;
         }
 
-        if (IsBinaryTruncationOfFixedSizeValue(target, source, literal)
+        if (IsRowVersionCutToSmallNumber(target, source)
+            || IsBinaryTruncationOfFixedSizeValue(target, source, literal)
             || IsFixedSizeTruncationOfBinaryValue(target, source, literal)
             || IsIntegerTooLongForString(target, source, literal)
             || ExceedsDeclaredLength(collated, source, sourceExpression, isVariableTarget, operandType))
@@ -80,6 +81,10 @@ public static partial class WriteLossClassifier
         target.Category is SqlTypeCategory.Date or SqlTypeCategory.Time or SqlTypeCategory.DateTime2
         && literal is StringLiteral { Value: { } text }
         && NonZeroOffsetRegex().IsMatch(text);
+
+    private static bool IsRowVersionCutToSmallNumber(SqlType target, SqlType source) =>
+        source.Category == SqlTypeCategory.Timestamp
+        && target.Category is SqlTypeCategory.TinyInt or SqlTypeCategory.SmallInt or SqlTypeCategory.Int or SqlTypeCategory.SmallMoney or SqlTypeCategory.Bit;
 
     private static bool IsBinaryTruncationOfFixedSizeValue(SqlType target, SqlType source, Literal? literal) =>
         target is { IsBinaryFamily: true, IsMax: false, Length: { } targetLength }
