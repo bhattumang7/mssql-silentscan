@@ -366,7 +366,7 @@ public static class SarifReportWriter
 
         var ruleId = SarifRuleCatalog.RuleId(SarifRuleCatalog.TemporalBoundaryPrecisionRuleId, finding.Confidence);
         var level = FloorLevelForConfidence(LevelError, finding.Confidence);
-        var message = $"'{finding.TableQualifiedName}.{finding.ColumnName}' (scale {finding.ColumnScale}) is compared with BETWEEN against upper bound '{finding.BoundaryLiteralText}' ({finding.BoundaryLiteralFractionalDigits} fractional digit(s)) - rows in the precision gap are silently excluded. Rewrite as >= start AND < (start of the next period).";
+        var message = $"'{finding.TableQualifiedName}.{finding.ColumnName}' (scale {finding.ColumnScale}) is limited by upper bound '{finding.BoundaryLiteralText}' ({(finding.BoundaryIsDateOnly ? "a date with no time of day" : $"{finding.BoundaryLiteralFractionalDigits} fractional digit(s)")}) - later values of the last period are silently excluded. Rewrite as >= start AND < (start of the next period).";
 
         return BuildResult(ruleId, level, message, finding.SourcePath, finding.Line, startColumn: finding.Column);
     }

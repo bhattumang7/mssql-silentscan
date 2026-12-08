@@ -20,6 +20,11 @@ internal static class TemporalBoundaryPrecision
             the author intended, for exactly the rows that occurred in the precision gap between the
             literal's own digits and the column's real declared scale.
 
+            The same happens with a date that has no time of day. On a `DATETIME`, `SMALLDATETIME`,
+            `DATETIME2` or `DATETIMEOFFSET` column, `BETWEEN '2024-01-01' AND '2024-12-31'`, a `>=` / `<=`
+            pair, or an upper bound of type `DATE` (`EOMONTH(...)`, a `DATE` parameter) ends at midnight of
+            the last day and leaves out the rest of it. A lone `<=` with no lower bound is not reported.
+
             This is the well-documented "bad habit" of using BETWEEN for a date range (the canonical
             write-up traces back to Aaron Bertrand's widely-cited piece on exactly this bug), reported
             here as a correctness defect rather than a sargability one: the predicate can still seek

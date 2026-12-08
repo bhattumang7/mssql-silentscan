@@ -1,5 +1,7 @@
 using Microsoft.Data.SqlClient;
+using SilentScan.Core.Predicates;
 using SilentScan.Tests.Support;
+using SilentScan.Verify;
 
 namespace SilentScan.Tests.Predicates;
 
@@ -57,6 +59,28 @@ public sealed class TemporalBoundaryPrecisionOracleTests : OracleTestFixture
         await InsertAsync("2024-06-01 17:00:00.0000000");
 
         Assert.Equal(1, await CountAsync(upperBound));
+    }
+
+    [Theory]
+    [InlineData("BETWEEN '2024-01-01' AND @end", true)]
+    [InlineData(">= '2024-01-01' AND OccurredAt <= @end", true)]
+    [InlineData("<= @end", false)]
+    [InlineData(">= '2024-01-01' AND OccurredAt < DATEADD(DAY, 1, @end)", false)]
+    public async Task DateTypedBound_IsReportedForARangeThatDropsTheLastDay(string comparison, bool reported)
+    {
+        await InsertAsync("2024-12-31 12:00:00");
+        var statement = $"DECLARE @end DATE = '2024-12-31'; SELECT COUNT(*) FROM dbo.Events WHERE OccurredAt {comparison};";
+
+        await using var connection = new SqlConnection(Options.BuildConnectionString(DatabaseName));
+        await connection.OpenAsync();
+        await using var command = new SqlCommand(statement, connection);
+        var count = (int)(await command.ExecuteScalarAsync())!;
+
+        var report = await EngineAuthoritativeScan.ScanOnAsync(Ddl + $"\nGO\nCREATE PROCEDURE dbo.P AS BEGIN {statement} END\nGO\n", Options, null);
+        var findings = report.FindingsByRuleId.Values.SelectMany(group => group).OfType<TemporalBoundaryPrecisionFinding>();
+
+        Assert.Equal(comparison.Contains("DATEADD", StringComparison.Ordinal) ? 1 : 0, count);
+        Assert.Equal(reported, findings.Any());
     }
 
     private async Task InsertAsync(string value)

@@ -7,6 +7,11 @@ public static partial class TemporalBoundaryClassifier
     [GeneratedRegex(@"(\d{1,2}):(\d{2})(?::(\d{2}))?")]
     private static partial Regex TimeOfDayPattern { get; }
 
+    [GeneratedRegex(@"^\s*(\d{4}-\d{1,2}-\d{1,2}|\d{4}/\d{1,2}/\d{1,2}|\d{8})\s*$")]
+    private static partial Regex DateOnlyPattern { get; }
+
+    public static bool IsDateOnlyLiteral(string text) => DateOnlyPattern.IsMatch(text);
+
     public static bool HasInsufficientFractionalPrecision(int columnScale, string upperBoundLiteralText, out int literalFractionalDigits)
     {
         literalFractionalDigits = CountFractionalDigits(upperBoundLiteralText);

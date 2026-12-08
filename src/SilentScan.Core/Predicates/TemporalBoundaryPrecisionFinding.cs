@@ -10,6 +10,8 @@ public sealed record TemporalBoundaryPrecisionFinding(
     int ColumnScale,
     int BoundaryLiteralFractionalDigits,
     string BoundaryLiteralText,
+    string BoundarySql,
+    bool BoundaryIsDateOnly,
     [property: JsonIgnore] string SourcePath,
     [property: JsonIgnore] int Line,
     [property: JsonIgnore] int Column,

@@ -331,6 +331,7 @@ public static partial class NonSargablePredicateScanner
             switch (leaf)
             {
                 case BooleanComparisonExpression comparison:
+                    TryAddTemporalUpperBoundComparison(comparison, scopeChain, walker);
                     InspectComparison(comparison, scopeChain, walker);
                     break;
 
@@ -395,9 +396,9 @@ public static partial class NonSargablePredicateScanner
                 InspectSide(node.ThirdExpression, scopeChain, walker);
             }
 
-            if (node.TernaryExpressionType == BooleanTernaryExpressionType.Between)
+            if (node.TernaryExpressionType == BooleanTernaryExpressionType.Between && node.FirstExpression is ColumnReferenceExpression boundedColumn)
             {
-                TryAddTemporalBoundaryFinding(node, scopeChain, walker);
+                TryAddTemporalBoundaryFinding(boundedColumn, node.ThirdExpression, node, scopeChain, walker);
             }
         }
 
@@ -1067,36 +1068,84 @@ public static partial class NonSargablePredicateScanner
             return true;
         }
 
-        private void TryAddTemporalBoundaryFinding(BooleanTernaryExpression node, ScopeChain scopeChain, ModuleWalker walker)
+        private void TryAddTemporalUpperBoundComparison(BooleanComparisonExpression node, ScopeChain scopeChain, ModuleWalker walker)
         {
-            if (node.FirstExpression is not ColumnReferenceExpression columnRef || ColumnName(columnRef) is not { } columnName)
+            var (column, bound) = node switch
             {
-                return;
-            }
+                { ComparisonType: BooleanComparisonType.LessThanOrEqualTo or BooleanComparisonType.NotGreaterThan, FirstExpression: ColumnReferenceExpression left } => (left, node.SecondExpression),
+                { ComparisonType: BooleanComparisonType.GreaterThanOrEqualTo or BooleanComparisonType.NotLessThan, SecondExpression: ColumnReferenceExpression right } => (right, node.FirstExpression),
+                _ => (null, null),
+            };
 
-            if (node.ThirdExpression is not StringLiteral { Value: { } upperBoundText })
+            if (column is not null && _conjuncts.Contains(node) && _conjuncts.Any(other => BoundsFromBelow(other, column)))
+            {
+                TryAddTemporalBoundaryFinding(column, bound!, node, scopeChain, walker);
+            }
+        }
+
+        private bool BoundsFromBelow(BooleanExpression conjunct, ColumnReferenceExpression column) => conjunct switch
+        {
+            BooleanComparisonExpression { ComparisonType: BooleanComparisonType.GreaterThan or BooleanComparisonType.GreaterThanOrEqualTo or BooleanComparisonType.NotLessThan, FirstExpression: ColumnReferenceExpression left } => SameColumn(left, column),
+            BooleanComparisonExpression { ComparisonType: BooleanComparisonType.LessThan or BooleanComparisonType.LessThanOrEqualTo or BooleanComparisonType.NotGreaterThan, SecondExpression: ColumnReferenceExpression right } => SameColumn(right, column),
+            _ => false,
+        };
+
+        private bool SameColumn(ColumnReferenceExpression first, ColumnReferenceExpression second) =>
+            first.MultiPartIdentifier is { } left && second.MultiPartIdentifier is { } right
+            && left.Identifiers.Select(identifier => identifier.Value).SequenceEqual(right.Identifiers.Select(identifier => identifier.Value), catalog.IdentifierComparer);
+
+        private void TryAddTemporalBoundaryFinding(ColumnReferenceExpression columnRef, ScalarExpression upperBound, TSqlFragment site, ScopeChain scopeChain, ModuleWalker walker)
+        {
+            if (ColumnName(columnRef) is not { } columnName)
             {
                 return;
             }
 
             var (tableQualifiedName, _, type) = ResolveIndexInfo(columnRef, scopeChain, walker);
-            if (tableQualifiedName is not { } table)
+            int? scale = type switch
+            {
+                { Category: SqlTypeCategory.DateTime } => 3,
+                { Category: SqlTypeCategory.SmallDateTime } => 0,
+                { Category: SqlTypeCategory.DateTime2 or SqlTypeCategory.DateTimeOffset or SqlTypeCategory.Time, Scale: { } declared } => declared,
+                _ => null,
+            };
+            if (tableQualifiedName is not { } table || scale is not { } columnScale)
             {
                 return;
             }
 
-            if (type is not { Category: SqlTypeCategory.DateTime2 or SqlTypeCategory.DateTimeOffset or SqlTypeCategory.Time, Scale: { } columnScale })
+            var holdsTimeOfDayAfterADate = type!.Category != SqlTypeCategory.Time;
+            var fractionalDigits = 0;
+            bool dateOnly;
+            string boundText;
+            string boundSql;
+            if (upperBound is StringLiteral { Value: { } literalText })
             {
-                return;
-            }
+                dateOnly = holdsTimeOfDayAfterADate && Rules.TemporalBoundaryClassifier.IsDateOnlyLiteral(literalText);
+                if (!dateOnly && (type.Category == SqlTypeCategory.SmallDateTime
+                    || !Rules.TemporalBoundaryClassifier.HasInsufficientFractionalPrecision(columnScale, literalText, out fractionalDigits)))
+                {
+                    return;
+                }
 
-            if (!Rules.TemporalBoundaryClassifier.HasInsufficientFractionalPrecision(columnScale, upperBoundText, out var fractionalDigits))
+                boundText = literalText;
+                boundSql = $"'{literalText.Replace("'", "''", StringComparison.Ordinal)}'";
+            }
+            else
             {
-                return;
+                var context = new ScalarExpressionResolver.ScalarTypeContext(Ledger: null, catalog.TypeAliases, catalog, VariableTypes);
+                if (!holdsTimeOfDayAfterADate
+                    || ScalarExpressionResolver.ResolveScalarType(upperBound, scopeChain, sourcePath, context) is not { Category: SqlTypeCategory.Date })
+                {
+                    return;
+                }
+
+                dateOnly = true;
+                boundText = boundSql = Common.FragmentTextRenderer.Render(upperBound);
             }
 
             TemporalBoundaryFindings.Add(new TemporalBoundaryPrecisionFinding(
-                table, columnName, columnScale, fractionalDigits, upperBoundText, sourcePath, node.StartLine, node.StartColumn));
+                table, columnName, columnScale, fractionalDigits, boundText, boundSql, dateOnly, sourcePath, site.StartLine, site.StartColumn));
         }
 
         private void AddCaseFold(FunctionCall functionCall, (ColumnReferenceExpression Ref, string Name) named, ScopeChain scopeChain, ModuleWalker walker)
