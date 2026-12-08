@@ -131,7 +131,7 @@ public sealed class DatabaseScopedGateOracleTests : EngineDivergenceOracleTestBa
         Assert.Equal(secondSeeks, operators.Any(o => (string?)o.Attribute("PhysicalOp") == "Index Seek"));
 
         var (result, catalog) = ParseGated($"{table}\nGO\n{procedure}", await LiveCatalogAsync());
-        Assert.Empty(CatchAllPredicateScanner.Scan(result, catalog));
+        Assert.Equal(2, CatchAllPredicateScanner.Scan(result, catalog).Count);
     }
 
     [Theory]

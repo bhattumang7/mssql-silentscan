@@ -45,6 +45,10 @@ internal static class CatchAllParameter
             scan reads at level 160 or lower. A variable-assigning SELECT, a subquery in SET or DECLARE, an IF predicate, a cursor declaration and an insert into a table variable get no such plan and are still reported. A local variable never qualifies. The optimization is
             also switched off by the database scoped configuration OPTIONAL_PARAMETER_OPTIMIZATION =
             OFF, in which case a database at level 170 is reported like one at level 160.
+
+            The suppression applies only to a query with one optional parameter. With two or more,
+            which filters get a plan per branch depends on the first compilation, and a call that
+            filters on another one still scans, so each is reported.
             """,
         HowToFixIt: """
             Add OPTION (RECOMPILE) to the statement, so the

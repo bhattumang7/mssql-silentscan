@@ -92,7 +92,7 @@ public static class CatchAllPredicateScanner
             if (!_statementHasOptionRecompile)
             {
                 _queryTakesPlanPerBranch = !_queriesWithoutAPlanPerBranch.Contains(node);
-                ModuleWalker.InspectAllPredicateLocations(node, scopeChain, (condition, chain) => InspectSearchCondition(condition, chain, walker));
+                InspectStatementPredicates(inspect => ModuleWalker.InspectAllPredicateLocations(node, scopeChain, inspect), walker);
             }
         }
 
@@ -108,7 +108,7 @@ public static class CatchAllPredicateScanner
             if (!_statementHasOptionRecompile)
             {
                 _queryTakesPlanPerBranch = true;
-                ModuleWalker.InspectAllPredicateLocations(node, scopeChain, (condition, chain) => InspectSearchCondition(condition, chain, walker));
+                InspectStatementPredicates(inspect => ModuleWalker.InspectAllPredicateLocations(node, scopeChain, inspect), walker);
             }
         }
 
@@ -121,7 +121,7 @@ public static class CatchAllPredicateScanner
             if (!_statementHasOptionRecompile)
             {
                 _queryTakesPlanPerBranch = true;
-                ModuleWalker.InspectAllPredicateLocations(node, scopeChain, (condition, chain) => InspectSearchCondition(condition, chain, walker));
+                InspectStatementPredicates(inspect => ModuleWalker.InspectAllPredicateLocations(node, scopeChain, inspect), walker);
             }
         }
 
@@ -140,6 +140,16 @@ public static class CatchAllPredicateScanner
             _statementHints = hints;
             _statementHasOptionRecompile = hints.Any(h => h.HintKind == OptimizerHintKind.Recompile);
             return previous;
+        }
+
+        private readonly List<CatchAllPredicateFinding> _candidates = [];
+
+        private void InspectStatementPredicates(Action<Action<BooleanExpression, ScopeChain>> inspectLocations, ModuleWalker walker)
+        {
+            _candidates.Clear();
+            inspectLocations((condition, chain) => InspectSearchCondition(condition, chain, walker));
+            var singleOptionalParameter = _candidates.Select(c => c.ParameterName).Distinct(StringComparer.OrdinalIgnoreCase).Count() == 1;
+            Findings.AddRange(_candidates.Where(c => !(singleOptionalParameter && CompilesAPlanPerBranch(c.ParameterName))));
         }
 
         private bool CompilesAPlanPerBranch(string variableName) =>
@@ -345,12 +355,7 @@ public static class CatchAllPredicateScanner
                 return;
             }
 
-            if (CompilesAPlanPerBranch(variableRef.Name))
-            {
-                return;
-            }
-
-            Findings.Add(new CatchAllPredicateFinding(
+            _candidates.Add(new CatchAllPredicateFinding(
                 baseColumn.TableQualifiedName, baseColumn.ColumnName, indexed, variableRef.Name,
                 sourcePath, node.StartLine, node.StartColumn));
         }

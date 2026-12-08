@@ -1,4 +1,6 @@
 using Microsoft.Data.SqlClient;
+using SilentScan.Core.Predicates;
+using SilentScan.Tests.Support;
 using SilentScan.Verify;
 using SilentScan.Verify.Deployment;
 
@@ -22,6 +24,19 @@ public sealed partial class CatchAllOptionalParameterOptimizationOracleTests : I
         UPDATE STATISTICS dbo.Wide WITH FULLSCAN;
         GO
         CREATE PROCEDURE dbo.FindByA @p INT = NULL AS SELECT Id FROM dbo.Wide WHERE (A = @p OR @p IS NULL);
+        GO
+        CREATE TABLE dbo.Pair (Id INT NOT NULL, A INT NOT NULL, B INT NOT NULL, Pad CHAR(200) NOT NULL);
+        GO
+        INSERT INTO dbo.Pair (Id, A, B, Pad)
+        SELECT TOP (100000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)), ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) % 4000,
+            ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) % 4000, 'x'
+        FROM sys.all_objects a CROSS JOIN sys.all_objects b;
+        CREATE INDEX IX_Pair_A ON dbo.Pair(A);
+        CREATE INDEX IX_Pair_B ON dbo.Pair(B);
+        UPDATE STATISTICS dbo.Pair WITH FULLSCAN;
+        GO
+        CREATE PROCEDURE dbo.FindByEither @a INT = NULL, @b INT = NULL AS
+            SELECT Id, Pad FROM dbo.Pair WHERE (A = @a OR @a IS NULL) AND (B = @b OR @b IS NULL);
         GO
         CREATE TABLE dbo.Sink (Id INT NOT NULL);
         GO
@@ -56,7 +71,7 @@ public sealed partial class CatchAllOptionalParameterOptimizationOracleTests : I
     public async Task DisposeAsync() =>
         await new DatabaseProvisioner(Options).DropIfExistsAsync(_databaseName);
 
-    private async Task<long> LogicalReadsAsync(int compatibilityLevel, string statement)
+    private async Task<long> LogicalReadsAsync(int compatibilityLevel, string statement, string table = "Wide")
     {
         await using var connection = new SqlConnection(Options.BuildConnectionString(_databaseName));
         await connection.OpenAsync();
@@ -70,15 +85,23 @@ public sealed partial class CatchAllOptionalParameterOptimizationOracleTests : I
         long reads = 0;
         connection.InfoMessage += (_, e) =>
         {
-            var match = LogicalReads().Match(e.Message);
-            if (match.Success)
+            foreach (System.Text.RegularExpressions.Match match in LogicalReads().Matches(e.Message))
             {
-                reads += long.Parse(match.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+                if (match.Groups[1].Value == table)
+                {
+                    reads += long.Parse(match.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture);
+                }
             }
         };
 
         await using var call = new SqlCommand(statement, connection);
-        await call.ExecuteNonQueryAsync();
+        await using (var reader = await call.ExecuteReaderAsync())
+        {
+            while (await reader.NextResultAsync())
+            {
+            }
+        }
+
         return reads;
     }
 
@@ -163,6 +186,24 @@ public sealed partial class CatchAllOptionalParameterOptimizationOracleTests : I
     }
 
     [Fact]
+    public async Task SecondOptionalParameterOnTheStatement_LeavesOneCallScanningAtCompat170_AndBothAreReported()
+    {
+        var byA = await LogicalReadsAsync(170, "EXEC dbo.FindByEither @a = 7; EXEC dbo.FindByEither @b = 7;", "Pair");
+        var bothSeek = await LogicalReadsAsync(170, "EXEC dbo.FindByEither @a = 7; EXEC dbo.FindByEither @a = 8;", "Pair");
+
+        Assert.True(byA > bothSeek * 5, $"calls on each parameter read {byA} pages, two calls on the first read {bothSeek}");
+
+        var report = await EngineAuthoritativeScan.ScanOnAsync(
+            "ALTER DATABASE CURRENT SET COMPATIBILITY_LEVEL = 170;\nGO\n" + Ddl, Options, null);
+        var reported = report.FindingsByRuleId.Values.SelectMany(group => group).OfType<CatchAllPredicateFinding>()
+            .Where(f => f.SourcePath.Contains("Find", StringComparison.Ordinal))
+            .Select(f => f.ParameterName)
+            .Order(StringComparer.Ordinal);
+
+        Assert.Equal(["@a", "@b"], reported);
+    }
+
+    [Fact]
     public async Task SelectiveCallOnALocalVariable_StillScansAtCompat170()
     {
         var variableReads = await LogicalReadsAsync(
@@ -172,6 +213,6 @@ public sealed partial class CatchAllOptionalParameterOptimizationOracleTests : I
         Assert.True(variableReads > parameterReads * 5, $"local variable read {variableReads} pages, parameter read {parameterReads}");
     }
 
-    [System.Text.RegularExpressions.GeneratedRegex(@"Table 'Wide'\. Scan count \d+, logical reads (\d+)")]
+    [System.Text.RegularExpressions.GeneratedRegex(@"Table '(\w+)'\. Scan count \d+, logical reads (\d+)")]
     private static partial System.Text.RegularExpressions.Regex LogicalReads();
 }
