@@ -438,6 +438,7 @@ public static class ReadableScanReportWriter
         SargabilityFindingKind.PartitionEliminationLost => "Partitioning column wrapped or converted, so every partition is read",
         SargabilityFindingKind.PartitionedViewMemberEliminationLost => "Partitioned view column wrapped, so every member table is read",
         SargabilityFindingKind.SpatialIndexBypassed => "Spatial predicate written so the spatial index is not used",
+        SargabilityFindingKind.SpatialNearestNeighborNotIndexed => "Nearest-neighbour query that cannot use the spatial index",
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unhandled SargabilityFindingKind."),
     };
 
@@ -465,6 +466,8 @@ public static class ReadableScanReportWriter
             "The engine skips a member of a UNION ALL view only when a bare view column is compared with a value that contradicts the member's CHECK constraint, or with a variable it can test at run time; once the column sits inside a function, arithmetic or conversion, every member table is read. Compare the bare column with a value or a range instead.",
         SargabilityFindingKind.SpatialIndexBypassed =>
             "A spatial index is used only when the method comes first in the comparison and is compared in a recognised form. See the finding's own Detail for the form that uses the index.",
+        SargabilityFindingKind.SpatialNearestNeighborNotIndexed =>
+            "The spatial index is read in distance order only when the WHERE clause rules out a NULL distance; without that condition every row's distance is computed and sorted.",
         SargabilityFindingKind.RegexpSeekDropsMatches =>
             "The engine builds the index range from the literal start of the pattern without applying the flags or looking at the pattern after its first quantifier or class, so a seek never reads some rows the pattern matches. See the finding's own Detail for the flag or the pattern shape.",
         _ =>

@@ -228,6 +228,12 @@ public static class SarifReportWriter
             return BuildResult(ruleId, FloorLevelForConfidence(LevelWarning, finding.Confidence), spatialMessage, finding.SourcePath, finding.Line, finding.Column);
         }
 
+        if (finding.Kind == SargabilityFindingKind.SpatialNearestNeighborNotIndexed)
+        {
+            var nearestMessage = $"TOP sorts by {finding.Detail} without a WHERE condition on it, so the spatial index on '{finding.TableQualifiedName}' is not used; add {finding.Detail} IS NOT NULL.{DynamicSqlOriginNote(finding.DynamicSqlCallSite)}";
+            return BuildResult(ruleId, FloorLevelForConfidence(LevelWarning, finding.Confidence), nearestMessage, finding.SourcePath, finding.Line, finding.Column);
+        }
+
         if (finding.Kind == SargabilityFindingKind.PartitionEliminationLost)
         {
             var partitionCause = PartitionEliminationDetail.IsImplicitConversion(finding.Detail)

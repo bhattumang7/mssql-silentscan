@@ -440,6 +440,7 @@ public static class FindingRuleIds
     public const string Tier1PartitionEliminationLostRuleId = "silentscan/tier1/partition-elimination-lost";
     public const string Tier1PartitionedViewMemberEliminationLostRuleId = "silentscan/tier1/partitioned-view-member-elimination-lost";
     public const string Tier1SpatialIndexBypassedRuleId = "silentscan/tier1/spatial-index-bypassed";
+    public const string Tier1SpatialNearestNeighborNotIndexedRuleId = "silentscan/tier1/spatial-nearest-neighbor-not-indexed";
     public static string Tier1RuleId(SargabilityFindingKind kind) => kind switch
     {
         SargabilityFindingKind.FunctionWrappedColumn => Tier1FunctionWrappedColumnRuleId,
@@ -455,6 +456,7 @@ public static class FindingRuleIds
         SargabilityFindingKind.PartitionEliminationLost => Tier1PartitionEliminationLostRuleId,
         SargabilityFindingKind.PartitionedViewMemberEliminationLost => Tier1PartitionedViewMemberEliminationLostRuleId,
         SargabilityFindingKind.SpatialIndexBypassed => Tier1SpatialIndexBypassedRuleId,
+        SargabilityFindingKind.SpatialNearestNeighborNotIndexed => Tier1SpatialNearestNeighborNotIndexedRuleId,
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unhandled SargabilityFindingKind."),
     };
     public const string VerdictScanForcedRuleId = "silentscan/verdict/scan-forced";

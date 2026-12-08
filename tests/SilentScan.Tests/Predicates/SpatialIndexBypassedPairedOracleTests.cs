@@ -14,10 +14,12 @@ public sealed class SpatialIndexBypassedPairedOracleTests : RuleOracle
     private const string Setup = """
         CREATE TABLE dbo.S (Id INT NOT NULL PRIMARY KEY, Shape GEOMETRY NOT NULL, Unindexed GEOMETRY NOT NULL);
         GO
-        WITH n AS (SELECT TOP (20000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS r FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+        WITH n AS (SELECT TOP (2000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS r FROM sys.all_objects a CROSS JOIN sys.all_objects b)
         INSERT INTO dbo.S (Id, Shape, Unindexed) SELECT r, geometry::Point(r % 100, (r / 100) % 100, 0), geometry::Point(r % 100, (r / 100) % 100, 0) FROM n;
         GO
         CREATE SPATIAL INDEX SIX_S ON dbo.S (Shape) USING GEOMETRY_AUTO_GRID WITH (BOUNDING_BOX = (0, 0, 100, 100));
+        GO
+        UPDATE STATISTICS dbo.S WITH ROWCOUNT = 10000000, PAGECOUNT = 1000000;
         GO
         """;
 

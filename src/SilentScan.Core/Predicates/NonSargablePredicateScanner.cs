@@ -105,6 +105,7 @@ public static partial class NonSargablePredicateScanner
             List<BooleanExpression> every = [];
             ModuleWalker.InspectAllPredicateLocations(node, scopeChain, (condition, _) => every.Add(condition));
             BeginPartitionStatement(node, every, shared);
+            InspectNearestNeighbor(node, scopeChain, walker);
             ModuleWalker.InspectAllPredicateLocations(node, scopeChain, (condition, chain) =>
             {
                 _companions = shared.Contains(condition) ? shared : [];

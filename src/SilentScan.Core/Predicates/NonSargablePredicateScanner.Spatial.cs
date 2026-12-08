@@ -25,6 +25,24 @@ public static partial class NonSargablePredicateScanner
     private sealed record SpatialComparison(
         ColumnReferenceExpression Column, string Method, bool ColumnIsTarget, ScalarExpression Argument, BooleanComparisonType Comparison, ScalarExpression Comparand, bool MethodFirst = true);
 
+    private sealed record SpatialCall(ColumnReferenceExpression Column, string Method, bool ColumnIsTarget, ScalarExpression Argument);
+
+    private sealed class SpatialColumnReaderCollector : TSqlFragmentVisitor
+    {
+        public List<string> Names { get; } = [];
+
+        public override void Visit(ColumnReferenceExpression node)
+        {
+            if (node.MultiPartIdentifier?.Identifiers is { Count: > 0 } identifiers)
+            {
+                Names.Add(identifiers[^1].Value);
+            }
+        }
+
+        public override void Visit(MultiPartIdentifierCallTarget node) =>
+            Names.Add(node.MultiPartIdentifier.Identifiers[^1].Value);
+    }
+
     private sealed partial class Rule
     {
         private bool TryAddSpatialFinding(BooleanComparisonExpression node, ScopeChain scopeChain, ModuleWalker walker)
@@ -52,9 +70,14 @@ public static partial class NonSargablePredicateScanner
                 : null);
 
         private SpatialComparison? ReadSpatialSide(
-            ScalarExpression side, BooleanComparisonType comparison, ScalarExpression comparand, ScopeChain scopeChain, ModuleWalker walker)
+            ScalarExpression side, BooleanComparisonType comparison, ScalarExpression comparand, ScopeChain scopeChain, ModuleWalker walker) =>
+            ReadSpatialCall(side, scopeChain, walker) is { } call
+                ? new SpatialComparison(call.Column, call.Method, call.ColumnIsTarget, call.Argument, comparison, comparand)
+                : null;
+
+        private SpatialCall? ReadSpatialCall(ScalarExpression expression, ScopeChain scopeChain, ModuleWalker walker)
         {
-            if (UnwrapParentheses(side) is not FunctionCall { Parameters: [var argument] } call)
+            if (UnwrapParentheses(expression) is not FunctionCall { Parameters: [var argument] } call)
             {
                 return null;
             }
@@ -64,7 +87,7 @@ public static partial class NonSargablePredicateScanner
             {
                 var column = new ColumnReferenceExpression { MultiPartIdentifier = target.MultiPartIdentifier };
                 return IsColumnFree(argument) && HasSpatialIndex(column, scopeChain, walker)
-                    ? new SpatialComparison(column, method, true, argument, comparison, comparand)
+                    ? new SpatialCall(column, method, true, argument)
                     : null;
             }
 
@@ -72,8 +95,45 @@ public static partial class NonSargablePredicateScanner
                 && IsColumnFree(receiver)
                 && UnwrapParentheses(argument) is ColumnReferenceExpression passed
                 && HasSpatialIndex(passed, scopeChain, walker)
-                    ? new SpatialComparison(passed, method, false, receiver, comparison, comparand)
+                    ? new SpatialCall(passed, method, false, receiver)
                     : null;
+        }
+
+        private void InspectNearestNeighbor(QuerySpecification node, ScopeChain scopeChain, ModuleWalker walker)
+        {
+            if (node.TopRowFilter is not { Percent: false, WithTies: false }
+                || node.UniqueRowFilter == UniqueRowFilter.Distinct
+                || node.GroupByClause is not null
+                || node.FromClause?.TableReferences is not [NamedTableReference]
+                || node.OrderByClause?.OrderByElements is not [var first, ..]
+                || first.SortOrder == SortOrder.Descending
+                || ReadSpatialCall(SortedExpression(node, first.Expression), scopeChain, walker) is not { Method: SpatialDistanceMethod } distance
+                || UnwrapParentheses(distance.Argument) is not VariableReference
+                || ReadsColumn(node.WhereClause, distance.Column))
+            {
+                return;
+            }
+
+            var sorted = Common.FragmentTextRenderer.Render(SortedExpression(node, first.Expression));
+            Add(SargabilityFindingKind.SpatialNearestNeighborNotIndexed, ColumnName(distance.Column)!, sorted, first, distance.Column, scopeChain, walker);
+        }
+
+        private ScalarExpression SortedExpression(QuerySpecification node, ScalarExpression sorted) =>
+            sorted is ColumnReferenceExpression { MultiPartIdentifier.Identifiers: [var alias] }
+                ? node.SelectElements.OfType<SelectScalarExpression>()
+                    .FirstOrDefault(element => catalog.IdentifierComparer.Equals(element.ColumnName?.Value, alias.Value))?.Expression ?? sorted
+                : sorted;
+
+        private bool ReadsColumn(WhereClause? where, ColumnReferenceExpression column)
+        {
+            if (where is null)
+            {
+                return false;
+            }
+
+            var collector = new SpatialColumnReaderCollector();
+            where.Accept(collector);
+            return collector.Names.Contains(ColumnName(column)!, catalog.IdentifierComparer);
         }
 
         private bool HasSpatialIndex(ColumnReferenceExpression columnRef, ScopeChain scopeChain, ModuleWalker walker)
