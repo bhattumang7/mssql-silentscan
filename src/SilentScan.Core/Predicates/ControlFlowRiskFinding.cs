@@ -47,6 +47,8 @@ public enum ControlFlowRiskFindingKind
     IntegerAverageConvertedToFraction,
 
     IntegerDivisionConvertedToFraction,
+
+    IntegerQuotientRounded,
 }
 
 public sealed record ControlFlowRiskFinding(

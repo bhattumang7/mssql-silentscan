@@ -99,6 +99,7 @@ public static class SarifRuleCatalog
     public const string ControlFlowRiskSubqueryColumnComparedWithItselfRuleId = FindingRuleIds.ControlFlowRiskSubqueryColumnComparedWithItselfRuleId;
     public const string ControlFlowRiskIntegerAverageConvertedToFractionRuleId = FindingRuleIds.ControlFlowRiskIntegerAverageConvertedToFractionRuleId;
     public const string ControlFlowRiskIntegerDivisionConvertedToFractionRuleId = FindingRuleIds.ControlFlowRiskIntegerDivisionConvertedToFractionRuleId;    public const string NotInNullableSubqueryRuleId = FindingRuleIds.NotInNullableSubqueryRuleId;
+    public const string ControlFlowRiskIntegerQuotientRoundedRuleId = FindingRuleIds.ControlFlowRiskIntegerQuotientRoundedRuleId;
     public const string NonUniqueUpdateSourceRuleId = FindingRuleIds.NonUniqueUpdateSourceRuleId;
     public const string CheckConstraintPredicateContradictionIntervalRuleId = FindingRuleIds.CheckConstraintPredicateContradictionIntervalRuleId;
     public const string NotNullPredicateContradictionRuleId = FindingRuleIds.NotNullPredicateContradictionRuleId;

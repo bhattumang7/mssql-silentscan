@@ -109,6 +109,7 @@ public static class FindingRuleIds
     public const string ControlFlowRiskSubqueryColumnComparedWithItselfRuleId = "silentscan/correctness/subquery-column-compared-with-itself";
     public const string ControlFlowRiskIntegerAverageConvertedToFractionRuleId = "silentscan/write-loss/integer-average-converted-to-fraction";
     public const string ControlFlowRiskIntegerDivisionConvertedToFractionRuleId = "silentscan/write-loss/integer-division-converted-to-fraction";    public const string NotInNullableSubqueryRuleId = "silentscan/correctness/not-in-nullable-subquery";
+    public const string ControlFlowRiskIntegerQuotientRoundedRuleId = "silentscan/write-loss/integer-quotient-rounded";
     public const string NonUniqueUpdateSourceRuleId = "silentscan/correctness/nonunique-update-source";
     public const string CheckConstraintPredicateContradictionIntervalRuleId = "silentscan/correctness/check-constraint-predicate-contradiction";
     public const string NotNullPredicateContradictionRuleId = "silentscan/correctness/not-null-predicate-contradiction";
@@ -337,6 +338,7 @@ public static class FindingRuleIds
         ControlFlowRiskFindingKind.SubqueryColumnComparedWithItself => ControlFlowRiskSubqueryColumnComparedWithItselfRuleId,
         ControlFlowRiskFindingKind.IntegerAverageConvertedToFraction => ControlFlowRiskIntegerAverageConvertedToFractionRuleId,
         ControlFlowRiskFindingKind.IntegerDivisionConvertedToFraction => ControlFlowRiskIntegerDivisionConvertedToFractionRuleId,        ControlFlowRiskFindingKind.InsertTopIgnoresOrderBy => ControlFlowRiskInsertTopIgnoresOrderByRuleId,
+        ControlFlowRiskFindingKind.IntegerQuotientRounded => ControlFlowRiskIntegerQuotientRoundedRuleId,
         ControlFlowRiskFindingKind.LikeOnDateTimeDigitPattern => ControlFlowRiskLikeOnDateTimeDigitPatternRuleId,
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unhandled ControlFlowRiskFindingKind."),
     };

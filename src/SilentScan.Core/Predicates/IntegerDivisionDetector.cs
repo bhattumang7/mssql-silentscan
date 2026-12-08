@@ -10,6 +10,31 @@ internal static class IntegerDivisionDetector
             ? Divisions(parameter).FirstOrDefault(division => DividesIntegers(division, typeOf))
             : null;
 
+    public static bool RoundsUpBeforeDividing(BinaryExpression division) =>
+        Unwrapped(division.FirstExpression) is BinaryExpression { BinaryExpressionType: BinaryExpressionType.Subtract, SecondExpression: IntegerLiteral { Value: "1" } } minusOne
+        && Unwrapped(minusOne.FirstExpression) is BinaryExpression { BinaryExpressionType: BinaryExpressionType.Add } sum
+        && (SameText(sum.SecondExpression, division.SecondExpression) || SameText(sum.FirstExpression, division.SecondExpression))
+        || Unwrapped(division.FirstExpression) is BinaryExpression { BinaryExpressionType: BinaryExpressionType.Add } offset
+        && IsOneLessThan(offset.SecondExpression, division.SecondExpression);
+
+    private static bool IsOneLessThan(ScalarExpression addend, ScalarExpression divisor) =>
+        (Unwrapped(addend), Unwrapped(divisor)) switch
+        {
+            (IntegerLiteral less, IntegerLiteral whole) => long.TryParse(less.Value, System.Globalization.CultureInfo.InvariantCulture, out var low)
+                && long.TryParse(whole.Value, System.Globalization.CultureInfo.InvariantCulture, out var high)
+                && low == high - 1,
+            (BinaryExpression { BinaryExpressionType: BinaryExpressionType.Subtract, SecondExpression: IntegerLiteral { Value: "1" } } minus, var other) => SameText(minus.FirstExpression, other),
+            _ => false,
+        };
+
+    private static ScalarExpression Unwrapped(ScalarExpression expression) =>
+        expression is ParenthesisExpression parenthesis ? Unwrapped(parenthesis.Expression) : expression;
+
+    private static bool SameText(ScalarExpression left, ScalarExpression right) =>
+        string.Equals(Text(Unwrapped(left)), Text(Unwrapped(right)), StringComparison.OrdinalIgnoreCase);
+
+    private static string Text(TSqlFragment fragment) => GlobalReadAfterResetDetector.TextOf(fragment, fragment);
+
     private static IEnumerable<BinaryExpression> Divisions(ScalarExpression expression)
     {
         switch (expression)

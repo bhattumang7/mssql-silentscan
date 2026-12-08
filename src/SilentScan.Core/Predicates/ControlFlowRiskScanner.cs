@@ -303,6 +303,9 @@ public static class ControlFlowRiskScanner
                 case "CHOOSE":
                     InspectChoose(node, walker);
                     break;
+                case "CEILING" or "ROUND":
+                    InspectRoundedQuotient(node, walker);
+                    break;
             }
         }
 
@@ -438,14 +441,40 @@ public static class ControlFlowRiskScanner
                 return;
             }
 
-            var numerator = division.FirstExpression;
-            var tokens = division.ScriptTokenStream;
-            var widened = $"CAST({GlobalReadAfterResetDetector.TextOf(numerator, numerator)} AS DECIMAL(38, 6))"
-                + GlobalReadAfterResetDetector.TokenRun(tokens, numerator.LastTokenIndex + 1, division.LastTokenIndex);
-            Findings.Add(new ControlFlowRiskFinding(
-                ControlFlowRiskFindingKind.IntegerDivisionConvertedToFraction,
-                CurrentModule(walker), sourcePath, division.StartLine, division.StartColumn,
+            ReportIntegerQuotient(ControlFlowRiskFindingKind.IntegerDivisionConvertedToFraction, division,
                 "Both operands of this division are integers, so SQL Server divides them as integers and cuts the fraction before the result is converted to a type that holds one.",
+                walker);
+        }
+
+        private void InspectRoundedQuotient(FunctionCall node, ModuleWalker walker)
+        {
+            var isRound = string.Equals(node.FunctionName.Value, "ROUND", StringComparison.OrdinalIgnoreCase);
+            if (node.Parameters.Count != (isRound ? 2 : 1) || (isRound && node.Parameters[1] is not IntegerLiteral))
+            {
+                return;
+            }
+
+            var context = new ScalarExpressionResolver.ScalarTypeContext(Ledger: null, catalog.TypeAliases, catalog, _declaredVariableTypes);
+            if (IntegerDivisionDetector.Detect(node.Parameters[0], targetHoldsFraction: true, operand => ScalarExpressionResolver.ResolveScalarType(operand, walker.CurrentScopeChain(), sourcePath, context)) is not { } division
+                || IntegerDivisionDetector.RoundsUpBeforeDividing(division))
+            {
+                return;
+            }
+
+            ReportIntegerQuotient(ControlFlowRiskFindingKind.IntegerQuotientRounded, division,
+                $"Both operands of this division are integers, so the fraction is already cut when {node.FunctionName.Value.ToUpperInvariant()} sees the quotient and it has nothing left to round.",
+                walker);
+        }
+
+        private void ReportIntegerQuotient(ControlFlowRiskFindingKind kind, BinaryExpression division, string detail, ModuleWalker walker)
+        {
+            var numerator = division.FirstExpression;
+            var widened = $"CAST({GlobalReadAfterResetDetector.TextOf(numerator, numerator)} AS DECIMAL(38, 6))"
+                + GlobalReadAfterResetDetector.TokenRun(division.ScriptTokenStream, numerator.LastTokenIndex + 1, division.LastTokenIndex);
+            Findings.Add(new ControlFlowRiskFinding(
+                kind,
+                CurrentModule(walker), sourcePath, division.StartLine, division.StartColumn,
+                detail,
                 FindingConfidence.High,
                 RewritableFragmentText: GlobalReadAfterResetDetector.TextOf(division, division),
                 FragmentOffsetInModule: walker.OffsetInCurrentModule(division),

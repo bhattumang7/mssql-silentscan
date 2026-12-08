@@ -168,6 +168,7 @@ public static class RuleDocCatalog
         [ControlFlow.IntegerDivisionConvertedToFraction.RuleId] = ControlFlow.IntegerDivisionConvertedToFraction.Content,        [ControlFlow.ChooseNondeterministicIndex.RuleId] = ControlFlow.ChooseNondeterministicIndex.Content,
         [ControlFlow.DynamicSetHasNoEffect.RuleId] = ControlFlow.DynamicSetHasNoEffect.Content,
         [ControlFlow.IntegerRadiansDegrees.RuleId] = ControlFlow.IntegerRadiansDegrees.Content,
+        [ControlFlow.IntegerQuotientRounded.RuleId] = ControlFlow.IntegerQuotientRounded.Content,
         [ControlFlow.LagLeadDefaultConverted.RuleId] = ControlFlow.LagLeadDefaultConverted.Content,
         [ControlFlow.InsertTopIgnoresOrderBy.RuleId] = ControlFlow.InsertTopIgnoresOrderBy.Content,
         [ControlFlow.LikeOnDateTimeDigitPattern.RuleId] = ControlFlow.LikeOnDateTimeDigitPattern.Content,
