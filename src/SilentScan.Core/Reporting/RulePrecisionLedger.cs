@@ -17,7 +17,7 @@ public static class RulePrecisionLedger
         new("silentscan/call-graph/argument-type-mismatch", 92, 11, 9, 0),
         new("silentscan/call-graph/sp-executesql-parameter-type-mismatch", 1, 1, 0, 0),
         new("silentscan/catalog/check-constraint-null-not-handled", 68, 16, 4, 0),
-        new("silentscan/catalog/max-typed-column", 25, 16, 4, 0),
+        new("silentscan/catalog/max-typed-column", 21, 20, 0, 0),
         new("silentscan/catalog/non-persisted-computed-column", 41, 20, 0, 0),
         new("silentscan/catalog/untrusted-check-constraint", 16, 16, 0, 0),
         new("silentscan/control-flow/case-expression-missing-else", 55, 9, 11, 0),
