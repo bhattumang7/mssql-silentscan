@@ -2043,7 +2043,7 @@ public static class ReadableScanReportWriter
 
         yield return new ReadableBlock.Heading(level, $"Ambiguous date literal cast/converted with no explicit style ({report.Find<AmbiguousDateLiteralConversionFinding>(nameof(AmbiguousDateLiteralConversionScanner)).Count})");
         yield return new ReadableBlock.Paragraph(
-            "A CAST or style-less CONVERT to a date/time type is given a string literal where both the day and month positions parse as valid month numbers - oracle-confirmed the identical literal resolves to a different real date depending purely on the session's own DATEFORMAT/LANGUAGE, with no SET DATEFORMAT statement required anywhere in this module.");
+            "A string literal that becomes a date or time value - by CAST, TRY_CAST or style-less CONVERT, by comparison with or assignment to a date/time column or variable, or as a procedure or date function argument - is one where both the day and month positions parse as valid month numbers - oracle-confirmed the identical literal resolves to a different real date depending purely on the session's own DATEFORMAT/LANGUAGE, with no SET DATEFORMAT statement required anywhere in this module.");
 
         yield return new ReadableBlock.Paragraph(RuleDocSite.Url(SarifRuleCatalog.AmbiguousDateLiteralConversionRuleId));
         yield return new ReadableBlock.Table(

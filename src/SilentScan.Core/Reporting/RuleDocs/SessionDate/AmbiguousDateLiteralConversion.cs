@@ -15,6 +15,10 @@ internal static class AmbiguousDateLiteralConversion
             resolves to a different real date depending purely on session state the module's own text
             never mentions.
 
+            No `CAST` is needed for this. The same parsing applies when the literal is compared with a
+            date/time column or variable, assigned to one by `DECLARE`, `SET`, `INSERT` or `UPDATE`,
+            passed to a date/time procedure parameter or to a date function, or given to `TRY_CAST`.
+
             This is a broader risk than the sibling `SET DATEFORMAT`/`SET DATEFIRST` rules: those fire
             only when the module's own body contains an explicit `SET DATEFORMAT`. Oracle-confirmed
             directly that the ambiguity exists with no `SET DATEFORMAT` anywhere at all - with the

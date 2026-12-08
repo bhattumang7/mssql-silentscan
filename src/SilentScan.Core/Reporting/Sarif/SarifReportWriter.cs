@@ -932,7 +932,7 @@ public static class SarifReportWriter
     private static SarifResult ToResult(AmbiguousDateLiteralConversionFinding finding)
     {
         var ruleId = SarifRuleCatalog.RuleId(SarifRuleCatalog.AmbiguousDateLiteralConversionRuleId, finding.Confidence);
-        var message = $"'{finding.LiteralText}' is cast/converted to a date/time type with no explicit style - oracle-confirmed the identical ambiguous literal resolves to a different real date depending purely on the session's own DATEFORMAT/LANGUAGE, with no SET DATEFORMAT statement required in this module.";
+        var message = $"'{finding.LiteralText}' is converted to a date/time type with no explicit style - oracle-confirmed the identical ambiguous literal resolves to a different real date depending purely on the session's own DATEFORMAT/LANGUAGE, with no SET DATEFORMAT statement required in this module.";
         return BuildResult(ruleId, FloorLevelForConfidence(LevelNote, finding.Confidence), message, finding.SourcePath, finding.Line, finding.Column);
     }
 
