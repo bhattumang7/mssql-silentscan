@@ -21,11 +21,8 @@ internal readonly record struct ConcatenationLength(int Length, bool IsUnicode, 
         FunctionCall { CallTarget: null, Parameters.Count: 4 } call when IsNamed(call, "STUFF") =>
             Stuffed(call, operandType),
         FunctionCall { CallTarget: null, Parameters: [not Literal and var repeated, var count] } call
-            when IsNamed(call, "REPLICATE") && LiteralComparisonFolder.TryFoldToNumeric(count) is (>= 1 and var times) =>
-            Repeated(repeated, times, operandType),
-        FunctionCall { CallTarget: null, Parameters: [not Literal and var repeated, not Literal] } call
-            when IsNamed(call, "REPLICATE") && LiteralComparisonFolder.TryFoldToNumeric(call.Parameters[1]) is null =>
-            Repeated(repeated, int.MaxValue, operandType) is { } unbounded ? unbounded with { DependsOnData = true } : null,
+            when IsNamed(call, "REPLICATE") && IsRepeatCount(count) =>
+            Replicated(repeated, LiteralComparisonFolder.TryFoldToNumeric(count), operandType),
         FunctionCall { CallTarget: null, Parameters: [not Literal and var searched, StringLiteral pattern, StringLiteral replacement] } call
             when IsNamed(call, "REPLACE") && pattern.Value.Length > 0 && replacement.Value.Length > pattern.Value.Length =>
             Replaced(searched, pattern.Value.Length, replacement.Value.Length, operandType),
@@ -53,15 +50,18 @@ internal readonly record struct ConcatenationLength(int Length, bool IsUnicode, 
         return Combine([call.Parameters[0], call.Parameters[3]], operandType, removed);
     }
 
-    private static ConcatenationLength? Repeated(ScalarExpression repeated, decimal times, Func<ScalarExpression, SqlType?> operandType)
+    private static bool IsRepeatCount(ScalarExpression count) =>
+        LiteralComparisonFolder.TryFoldToNumeric(count) is { } times ? times >= 1 : count is not Literal;
+
+    private static ConcatenationLength? Replicated(ScalarExpression repeated, decimal? times, Func<ScalarExpression, SqlType?> operandType)
     {
         if (Measure(repeated, operandType) is not { } part)
         {
             return null;
         }
 
-        var length = (int)Math.Min(part.Length * Math.Truncate(times), int.MaxValue);
-        return Capped(length, part.IsUnicode, part.IsMax, part.TruncatedLength) with { DependsOnData = part.DependsOnData };
+        var length = (int)Math.Min(part.Length * Math.Truncate(times ?? int.MaxValue), int.MaxValue);
+        return Capped(length, part.IsUnicode, part.IsMax, part.TruncatedLength) with { DependsOnData = part.DependsOnData || times is null };
     }
 
     private static ConcatenationLength? Replaced(ScalarExpression searched, int patternLength, int replacementLength, Func<ScalarExpression, SqlType?> operandType)
