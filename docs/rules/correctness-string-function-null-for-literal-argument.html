@@ -90,7 +90,7 @@ footer { margin-top: 4rem; color: var(--muted); font-size: 0.85rem; }
   <p class="rule-key"><code>silentscan/correctness/string-function-null-for-literal-argument</code></p>
   <p class="tagline">A medium-confidence or low-confidence finding of this same rule links here too - only the finding's certainty differs, not the underlying issue.</p>
   <h2>Why is this an issue?</h2>
-  <p class="rationale">SPACE or REPLICATE with a negative literal count, or STUFF with a literal start below 1 or a negative literal length - the call returns NULL with no error (oracle-confirmed on SQL Server 2022 and 2025). Fires when SPACE of a negative count; REPLICATE a negative number of times; STUFF starts at position 0; STUFF deletes a negative length. Never fires when a zero count gives an empty string; a valid start and length; the NULL is replaced.</p>
+  <p class="rationale">SPACE or REPLICATE with a negative literal count, or STUFF with a literal start below 1 or a negative literal length - the call returns NULL with no error (oracle-confirmed on SQL Server 2022 and 2025). Fires when SPACE of a negative count; REPLICATE a negative number of times; STUFF starts at position 0; STUFF deletes a negative length. Never fires when a zero count gives an empty string; a valid start and length; COALESCE supplies a value for the NULL; the NULL is replaced.</p>
   <p class="rationale">`SPACE` and `REPLICATE` with a negative count, and `STUFF` with a start below 1 or a negative length, return NULL with no error. The NULL then spreads through concatenation and is stored or compared as unknown. A start of 0 is the usual sign of a zero-based index.</p>
   <h2>How can I fix it?</h2>
   <p class="rationale">Pass a count of 0 or more, and a STUFF start of 1 or more.</p>

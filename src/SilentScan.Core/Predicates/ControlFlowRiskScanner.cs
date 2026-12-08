@@ -324,7 +324,6 @@ public static class ControlFlowRiskScanner
             }
         }
 
-        public void OnEnterCoalesceExpression(CoalesceExpression node, ModuleWalker walker) => _nullReplaced.UnionWith(node.Expressions);
 
         public void OnEnterBinaryExpression(BinaryExpression node, ModuleWalker walker)
         {
@@ -941,6 +940,7 @@ public static class ControlFlowRiskScanner
                     InspectBranchMerge(searched, [.. searched.WhenClauses.Select(clause => clause.ThenExpression), .. searched.ElseExpression is { } e ? [e] : Array.Empty<ScalarExpression>()], walker);
                     return;
                 case CoalesceExpression coalesce:
+                    _nullReplaced.UnionWith(coalesce.Expressions);
                     InspectBranchMerge(coalesce, [.. coalesce.Expressions], walker);
                     return;
                 case IIfCall iif:

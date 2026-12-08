@@ -27,6 +27,7 @@ public sealed class StringBuiltinNullForLiteralPairedOracleTests : RuleOracle
     [
         new(new("zero-replicate-count", Module("REPLICATE(S, 0)"), Statement), "negative-space-count", OwnSetup: true),
         new(new("stuff-start-one", Module("STUFF(S, 1, 0, 'x')"), Statement), "negative-space-count", OwnSetup: true),
+        new(new("null-coalesced", Module("COALESCE(STUFF(S, 0, 1, 'x'), S)"), Statement), "negative-space-count", OwnSetup: true),
         new(new("null-handled", Module("ISNULL(STUFF(S, 0, 1, 'x'), S)"), Statement), "negative-space-count", OwnSetup: true),
     ];
 
