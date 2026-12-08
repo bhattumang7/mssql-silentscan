@@ -303,6 +303,9 @@ public static class ControlFlowRiskScanner
                 case "CHOOSE":
                     InspectChoose(node, walker);
                     break;
+                case "RAND":
+                    InspectRandSeed(node, walker);
+                    break;
                 case "HASHBYTES":
                     InspectHashAlgorithm(node, walker);
                     break;
@@ -575,6 +578,35 @@ public static class ControlFlowRiskScanner
                 FragmentOffsetInModule: walker.OffsetInCurrentModule(algorithm),
                 ReplacementFragmentText: "'SHA2_256'"));
         }
+
+        private void InspectRandSeed(FunctionCall node, ModuleWalker walker)
+        {
+            if (node.CallTarget is not null || node.Parameters is not [var seed] || !FollowsRowOrder(seed, walker))
+            {
+                return;
+            }
+
+            var seedText = GlobalReadAfterResetDetector.TextOf(seed, seed);
+            Findings.Add(new ControlFlowRiskFinding(
+                ControlFlowRiskFindingKind.RandSequentialSeed,
+                CurrentModule(walker), sourcePath, node.StartLine, node.StartColumn,
+                $"RAND({seedText}) gives values that rise with the seed, not random values.",
+                FindingConfidence.High,
+                RewritableFragmentText: GlobalReadAfterResetDetector.TextOf(node, node),
+                FragmentOffsetInModule: walker.OffsetInCurrentModule(node),
+                ReplacementFragmentText: $"RAND(CHECKSUM(HASHBYTES('SHA2_256', CAST({seedText} AS VARBINARY(8)))))"));
+        }
+
+        private bool FollowsRowOrder(ScalarExpression seed, ModuleWalker walker) => seed switch
+        {
+            ParenthesisExpression parenthesis => FollowsRowOrder(parenthesis.Expression, walker),
+            ColumnReferenceExpression column => ColumnTypeOf(column, walker) is { Category: SqlTypeCategory.TinyInt or SqlTypeCategory.SmallInt or SqlTypeCategory.Int or SqlTypeCategory.BigInt },
+            FunctionCall { OverClause: not null } call => call.FunctionName.Value.Equals("ROW_NUMBER", StringComparison.OrdinalIgnoreCase),
+            BinaryExpression { BinaryExpressionType: BinaryExpressionType.Add or BinaryExpressionType.Subtract or BinaryExpressionType.Multiply } binary =>
+                binary.FirstExpression is IntegerLiteral && FollowsRowOrder(binary.SecondExpression, walker)
+                || binary.SecondExpression is IntegerLiteral && FollowsRowOrder(binary.FirstExpression, walker),
+            _ => false,
+        };
 
         private void InspectDayNumberAdded(FunctionCall node, ModuleWalker walker)
         {
