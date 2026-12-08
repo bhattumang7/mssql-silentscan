@@ -86,7 +86,7 @@ footer { margin-top: 4rem; color: var(--muted); font-size: 0.85rem; }
 <main>
   <a class="back-link" href="index.html">&larr; SilentScan</a>
   <h1>SilentScan rules</h1>
-  <p class="tagline">209 rules. 174 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own <code>rules</code> block reads &mdash; never hand-edited.</p>
+  <p class="tagline">210 rules. 175 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own <code>rules</code> block reads &mdash; never hand-edited.</p>
 
   <section class="family-section">
     <h2>call-graph</h2>
@@ -141,6 +141,7 @@ footer { margin-top: 4rem; color: var(--muted); font-size: 0.85rem; }
       <li><a class="id" href="rules/correctness-format-returns-null.html">Format Returns Null</a> <code class="rule-key">silentscan/correctness/format-returns-null</code><span class="snippet">FORMAT with a literal format string that is not valid for the value type.</span></li>
       <li><a class="id" href="rules/correctness-hashbytes-unknown-algorithm.html">Hashbytes Unknown Algorithm</a> <code class="rule-key">silentscan/correctness/hashbytes-unknown-algorithm</code><span class="snippet">HASHBYTES with an algorithm literal that is not one of MD2, MD4, MD5, SHA, SHA1, SHA2_256 or SHA2_512.</span></li>
       <li><a class="id" href="rules/correctness-insert-top-ignores-order-by.html">Insert TOP Ignores Order By</a> <code class="rule-key">silentscan/correctness/insert-top-ignores-order-by</code><span class="snippet">INSERT TOP (n) INTO t SELECT .</span></li>
+      <li><a class="id" href="rules/correctness-integer-quotient-compared-with-fraction.html">Integer Quotient Compared With Fraction</a> <code class="rule-key">silentscan/correctness/integer-quotient-compared-with-fraction</code><span class="snippet">The quotient of two integers is compared with a literal that has a non-zero fraction.</span></li>
       <li><a class="id" href="rules/correctness-non-deterministic-operand-copied.html">Non Deterministic Operand Copied</a> <code class="rule-key">silentscan/correctness/non-deterministic-operand-copied</code><span class="snippet">A row-dependent expression that calls NEWID or CRYPT_GEN_RANDOM is the tested operand of IN, NOT IN or BETWEEN, or the first argument of NULLIF.</span></li>
       <li><a class="id" href="rules/correctness-nonunique-update-source.html">Nonunique Update Source</a> <code class="rule-key">silentscan/correctness/nonunique-update-source</code><span class="snippet">UPDATE .</span></li>
       <li><a class="id" href="rules/correctness-not-in-nullable-subquery.html">Not In Nullable Subquery</a> <code class="rule-key">silentscan/correctness/not-in-nullable-subquery</code><span class="snippet">WHERE x NOT IN (SELECT y FROM t) where y is a nullable column.</span></li>

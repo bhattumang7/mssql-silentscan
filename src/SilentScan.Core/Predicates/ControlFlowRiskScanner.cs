@@ -61,6 +61,9 @@ public static class ControlFlowRiskScanner
 
         public void OnBooleanComparisonExpression(BooleanComparisonExpression node, ModuleWalker walker)
         {
+            InspectQuotientAgainstFraction(node.FirstExpression, [node.SecondExpression], walker);
+            InspectQuotientAgainstFraction(node.SecondExpression, [node.FirstExpression], walker);
+
             if (SelfComparedColumnDetector.Detect(node, walker.CurrentScopeChain(), catalog.IdentifierComparer) is not { } hit)
             {
                 return;
@@ -846,6 +849,32 @@ public static class ControlFlowRiskScanner
             return false;
         }
 
+        private void InspectQuotientAgainstFraction(ScalarExpression operand, ScalarExpression[] others, ModuleWalker walker)
+        {
+            while (operand is ParenthesisExpression parenthesis)
+            {
+                operand = parenthesis.Expression;
+            }
+
+            if (operand is not BinaryExpression { BinaryExpressionType: BinaryExpressionType.Divide }
+                || !others.Any(HasFraction)
+                || IntegerDivisionDetector.Detect(operand, targetHoldsFraction: true, value => TypeOf(value, walker)) is not { } division)
+            {
+                return;
+            }
+
+            ReportIntegerQuotient(ControlFlowRiskFindingKind.IntegerQuotientComparedWithFraction, division,
+                "Both operands of this division are integers, so the fraction is cut before the quotient is compared with a fractional value.",
+                walker);
+        }
+
+        private static bool HasFraction(ScalarExpression expression) => expression switch
+        {
+            UnaryExpression unary => HasFraction(unary.Expression),
+            NumericLiteral literal => decimal.TryParse(literal.Value, System.Globalization.CultureInfo.InvariantCulture, out var value) && value != decimal.Truncate(value),
+            _ => false,
+        };
+
         private void InspectRandSeed(FunctionCall node, ModuleWalker walker)
         {
             if (node.CallTarget is not null || node.Parameters is not [var seed] || !FollowsRowOrder(seed, walker))
@@ -1071,6 +1100,7 @@ public static class ControlFlowRiskScanner
             if (node.TernaryExpressionType is BooleanTernaryExpressionType.Between or BooleanTernaryExpressionType.NotBetween)
             {
                 InspectCopiedOperand(node, node.FirstExpression, walker);
+                InspectQuotientAgainstFraction(node.FirstExpression, [node.SecondExpression, node.ThirdExpression], walker);
             }
         }
 

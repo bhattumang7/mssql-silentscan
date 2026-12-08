@@ -169,6 +169,7 @@ public static class RuleDocCatalog
         [ControlFlow.DynamicSetHasNoEffect.RuleId] = ControlFlow.DynamicSetHasNoEffect.Content,
         [ControlFlow.IntegerRadiansDegrees.RuleId] = ControlFlow.IntegerRadiansDegrees.Content,
         [ControlFlow.IntegerQuotientRounded.RuleId] = ControlFlow.IntegerQuotientRounded.Content,
+        [ControlFlow.IntegerQuotientComparedWithFraction.RuleId] = ControlFlow.IntegerQuotientComparedWithFraction.Content,
         [ControlFlow.FormatReturnsNull.RuleId] = ControlFlow.FormatReturnsNull.Content,
         [ControlFlow.HexTextTruncated.RuleId] = ControlFlow.HexTextTruncated.Content,
         [ControlFlow.OpaqueBytesCastToText.RuleId] = ControlFlow.OpaqueBytesCastToText.Content,
