@@ -1246,7 +1246,7 @@ public sealed class LiveCatalogReader
         Dictionary<(int ObjectId, int IndexId), IndexRow> rowsByIndex)
     {
         var indexesByTable = new Dictionary<int, List<CatalogIndex>>();
-        foreach (var ((objectId, _), row) in rowsByIndex)
+        foreach (var ((objectId, indexId), row) in rowsByIndex)
         {
             var kind = ClassifyIndexKind(row);
 
@@ -1274,7 +1274,8 @@ public sealed class LiveCatalogReader
                 IsSpatialIndex: string.Equals(row.TypeDesc, "SPATIAL", StringComparison.OrdinalIgnoreCase),
                 AllowRowLocks: row.AllowRowLocks,
                 AllowPageLocks: row.AllowPageLocks,
-                IsHash: string.Equals(row.TypeDesc, "NONCLUSTERED HASH", StringComparison.OrdinalIgnoreCase));
+                IsHash: string.Equals(row.TypeDesc, "NONCLUSTERED HASH", StringComparison.OrdinalIgnoreCase),
+                IndexId: indexId);
 
             if (!indexesByTable.TryGetValue(objectId, out var indexes))
             {

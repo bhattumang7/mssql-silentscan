@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 using SilentScan.Core.Predicates;
 using SilentScan.Core.Rules;
@@ -11,7 +12,7 @@ public sealed class HintedIndexVerifier : RuleVerifier<IndexHintFinding>
     protected override Perturbation Describe(IndexHintFinding finding)
     {
         var hint = VerifierRegex.Create(
-            @"\bWITH\s*\(\s*INDEX\s*(?:\(\s*|=\s*)\[?" + Regex.Escape(finding.HintedIndexName) + @"\]?\s*\)?\s*\)",
+            @"\bWITH\s*\(\s*INDEX\s*(?:\(\s*|=\s*)\[?" + Regex.Escape(finding.HintedIndexId?.ToString(CultureInfo.InvariantCulture) ?? finding.HintedIndexName) + @"\]?\s*\)?\s*\)",
             RegexOptions.IgnoreCase | RegexOptions.Singleline);
         return new Perturbation(
             [],

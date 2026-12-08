@@ -17,7 +17,8 @@ public sealed record IndexHintFinding(
     [property: JsonIgnore] int Line,
     [property: JsonIgnore] int Column,
     FindingConfidence Confidence = FindingConfidence.High,
-    SourceSpan? DynamicSqlCallSite = null) : IRelocatableFinding<IndexHintFinding>, IFinding
+    SourceSpan? DynamicSqlCallSite = null,
+    int? HintedIndexId = null) : IRelocatableFinding<IndexHintFinding>, IFinding
 {
     public string RuleId { get; } = FindingRuleIds.IndexHintRuleId(Kind);
 

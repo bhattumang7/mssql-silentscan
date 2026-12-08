@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 using SilentScan.Core.Catalog;
 using SilentScan.Core.Lineage;
@@ -154,9 +155,10 @@ public static class IndexHintScanner
             References references, HashSet<(string Table, string Column)> statementColumns, bool hasWildcard,
             string? orderingColumn)
         {
-            foreach (var hintedName in hint.IndexValues.Select(value => value.Identifier?.Value).OfType<string>())
+            foreach (var value in hint.IndexValues)
             {
-                if (FindKeyedIndex(table, hintedName) is not { } matchedIndex)
+                var hintedId = value.ValueExpression is IntegerLiteral literal && int.TryParse(literal.Value, CultureInfo.InvariantCulture, out var id) ? id : (int?)null;
+                if (FindKeyedIndex(table, value.Identifier?.Value, hintedId) is not { Name: { } indexName } matchedIndex)
                 {
                     continue;
                 }
@@ -173,15 +175,18 @@ public static class IndexHintScanner
                         : !IsCoveringScanWithNoPredicate(matchedIndex, table, references.Any, statementColumns, hasWildcard)))
                 {
                     Findings.Add(new IndexHintFinding(
-                        IndexHintFindingKind.HintedIndexNotSeekable, table.QualifiedName, hintedName, leadingColumn,
-                        sourcePath, hint.StartLine, hint.StartColumn));
+                        IndexHintFindingKind.HintedIndexNotSeekable, table.QualifiedName, indexName, leadingColumn,
+                        sourcePath, hint.StartLine, hint.StartColumn, HintedIndexId: hintedId));
                 }
             }
         }
 
 
-        private CatalogIndex? FindKeyedIndex(CatalogTable table, string hintedName) =>
-            table.Indexes.FirstOrDefault(i => i.KeyColumns.Count > 0 && !i.IsDisabled && catalog.IdentifierComparer.Equals(i.Name, hintedName));
+        private CatalogIndex? FindKeyedIndex(CatalogTable table, string? hintedName, int? hintedId) =>
+            table.Indexes.FirstOrDefault(i => i.KeyColumns.Count > 0 && !i.IsDisabled
+                && (hintedId is { } id
+                    ? i.IndexId == id || id == 1 && i.IsClustered && !i.IsColumnstore
+                    : catalog.IdentifierComparer.Equals(i.Name, hintedName)));
 
         private bool IsCoveringScanWithNoPredicate(
             CatalogIndex index, CatalogTable table,
