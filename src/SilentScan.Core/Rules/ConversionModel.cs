@@ -203,33 +203,6 @@ internal static class ConversionModel
         return IsSafeConvert(column, target) ? ConvertSeekDecision.Kept : ConvertSeekDecision.Dynamic(CouldLosePrecision(column, target));
     }
 
-    private static bool IsBinaryRecollation(ConversionType column, ConversionType target)
-    {
-        if (column.Collation is not { } left || target.Collation is not { } right || string.Equals(left.Name, right.Name, StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        if (!IsBinaryClass(column) || !IsBinaryClass(target))
-        {
-            return false;
-        }
-
-        if (IsSqlBinary2(right))
-        {
-            return column.Sort == CollationSort.Binary2;
-        }
-
-        return IsSqlBinary2(left) ? target.Sort == CollationSort.Binary1 : column.Sort == target.Sort;
-    }
-
-    private static bool IsBinaryClass(ConversionType type) =>
-        type.Sort is CollationSort.Binary1 or CollationSort.Binary2 || (type.Collation is { } collation && IsSqlBinary2(collation));
-
-    private static bool IsSqlBinary2(Collation collation) =>
-        collation.Name.StartsWith("SQL_", StringComparison.OrdinalIgnoreCase)
-        && collation.Name.EndsWith("_BIN2", StringComparison.OrdinalIgnoreCase);
-
     private static ConvertSeekDecision? StringThroughConvert(ConversionType column, ConversionType target)
     {
         if (column.IsLimitedString && target.IsLimitedWideString && FitsWidened(column, target))
@@ -239,7 +212,7 @@ internal static class ConversionModel
                 return null;
             }
 
-            if (SharesSortKind(column, target) || IsBinaryRecollation(column, target))
+            if (SharesSortKind(column, target))
             {
                 return ConvertSeekDecision.Dynamic(true);
             }
@@ -266,8 +239,7 @@ internal static class ConversionModel
             return IsNamed(column, "Latin1_General_BIN");
         }
 
-        return (target.Sort == CollationSort.Binary2 || IsSqlBinary2(target.Collation!))
-            && IsNamed(column, "Latin1_General_BIN2");
+        return target.Sort == CollationSort.Binary2 && IsNamed(column, "Latin1_General_BIN2");
     }
 
     private static bool IsNamed(ConversionType type, string collationName) =>

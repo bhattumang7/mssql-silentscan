@@ -24,7 +24,7 @@ internal readonly record struct ConversionType(int Ordinal, int? CbMax, bool IsM
 
     internal bool IsCharacter => ConversionTables.IsString(Ordinal) || ConversionTables.IsWideString(Ordinal);
 
-    internal CollationSort Sort => Collation is null ? CollationSort.Other : SortOf(Collation);
+    internal CollationSort Sort => Collation is null ? CollationSort.Other : SortOf(Collation, ConversionTables.IsWideString(Ordinal));
 
     internal static int? OrdinalOf(SqlTypeCategory category) => category switch
     {
@@ -99,8 +99,13 @@ internal readonly record struct ConversionType(int Ordinal, int? CbMax, bool IsM
 
     private static int BytesPerCharacter(int ordinal) => ConversionTables.IsWideString(ordinal) ? 2 : 1;
 
-    private static CollationSort SortOf(Collation collation)
+    private static CollationSort SortOf(Collation collation, bool wide)
     {
+        if (collation.IsSqlFamily && collation.Name.EndsWith("_BIN2", StringComparison.OrdinalIgnoreCase))
+        {
+            return wide ? CollationSort.Binary2 : CollationSort.Binary1;
+        }
+
         if (collation.Name.EndsWith("_BIN", StringComparison.OrdinalIgnoreCase))
         {
             return CollationSort.Binary1;
