@@ -382,6 +382,8 @@ public static class ControlFlowRiskScanner
 
         public void OnEnterConvertCall(ConvertCall node, ModuleWalker walker)
         {
+            InspectHexText(node, walker);
+
             if (node.Style is null)
             {
                 InspectFloor(node, node.DataType, node.Parameter, walker);
@@ -745,6 +747,45 @@ public static class ControlFlowRiskScanner
             ColumnReferenceExpression column => ColumnTypeOf(column, walker) is { Category: SqlTypeCategory.Timestamp },
             _ => false,
         };
+
+        private void InspectHexText(ConvertCall node, ModuleWalker walker)
+        {
+            if (node.Style is not IntegerLiteral { Value: "1" or "2" } style
+                || SqlTypeReferenceResolver.Resolve(node.DataType, columnCollation: null, catalog.TypeAliases, unsizedStringOrBinaryDefaultLength: 30) is not { IsStringFamily: true, IsMax: false, Length: { } length } target
+                || ByteLength(node.Parameter, walker) is not { } bytes
+                || length >= 2 * bytes + (style.Value == "1" ? 2 : 0))
+            {
+                return;
+            }
+
+            var unicode = target.IsUnicodeString ? "N" : string.Empty;
+            Findings.Add(new ControlFlowRiskFinding(
+                ControlFlowRiskFindingKind.HexTextTruncated,
+                CurrentModule(walker), sourcePath, node.StartLine, node.StartColumn,
+                $"The hex text of {bytes} bytes needs {2 * bytes + (style.Value == "1" ? 2 : 0)} characters but the target holds {length}.",
+                FindingConfidence.High,
+                RewritableFragmentText: GlobalReadAfterResetDetector.TextOf(node, node),
+                FragmentOffsetInModule: walker.OffsetInCurrentModule(node),
+                ReplacementFragmentText: $"CONVERT({unicode}VARCHAR(MAX), {GlobalReadAfterResetDetector.TextOf(node.Parameter, node.Parameter)}, {style.Value})"));
+        }
+
+        private int? ByteLength(ScalarExpression source, ModuleWalker walker)
+        {
+            if (source is FunctionCall { CallTarget: null, Parameters: [StringLiteral algorithm, _] } call
+                && call.FunctionName.Value.Equals("HASHBYTES", StringComparison.OrdinalIgnoreCase))
+            {
+                return algorithm.Value.ToUpperInvariant() switch
+                {
+                    "MD2" or "MD4" or "MD5" => 16,
+                    "SHA" or "SHA1" => 20,
+                    "SHA2_256" => 32,
+                    "SHA2_512" => 64,
+                    _ => null,
+                };
+            }
+
+            return TypeOf(source, walker) is { Category: SqlTypeCategory.Binary, Length: { } length } ? length : null;
+        }
 
         private void InspectRandSeed(FunctionCall node, ModuleWalker walker)
         {

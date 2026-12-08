@@ -110,6 +110,7 @@ public static class FindingRuleIds
     public const string ControlFlowRiskIntegerAverageConvertedToFractionRuleId = "silentscan/write-loss/integer-average-converted-to-fraction";
     public const string ControlFlowRiskIntegerDivisionConvertedToFractionRuleId = "silentscan/write-loss/integer-division-converted-to-fraction";    public const string NotInNullableSubqueryRuleId = "silentscan/correctness/not-in-nullable-subquery";
     public const string ControlFlowRiskIntegerQuotientRoundedRuleId = "silentscan/write-loss/integer-quotient-rounded";
+    public const string ControlFlowRiskHexTextTruncatedRuleId = "silentscan/write-loss/hex-text-truncated";
     public const string ControlFlowRiskOpaqueBytesCastToTextRuleId = "silentscan/correctness/opaque-bytes-cast-to-text";
     public const string ControlFlowRiskScopeIdentityAfterInsertWithoutIdentityRuleId = "silentscan/correctness/scope-identity-after-insert-without-identity";
     public const string ControlFlowRiskMoneyMultiplicationRoundedRuleId = "silentscan/write-loss/money-multiplication-precision-loss";
@@ -345,6 +346,7 @@ public static class FindingRuleIds
         ControlFlowRiskFindingKind.IntegerAverageConvertedToFraction => ControlFlowRiskIntegerAverageConvertedToFractionRuleId,
         ControlFlowRiskFindingKind.IntegerDivisionConvertedToFraction => ControlFlowRiskIntegerDivisionConvertedToFractionRuleId,        ControlFlowRiskFindingKind.InsertTopIgnoresOrderBy => ControlFlowRiskInsertTopIgnoresOrderByRuleId,
         ControlFlowRiskFindingKind.IntegerQuotientRounded => ControlFlowRiskIntegerQuotientRoundedRuleId,
+        ControlFlowRiskFindingKind.HexTextTruncated => ControlFlowRiskHexTextTruncatedRuleId,
         ControlFlowRiskFindingKind.OpaqueBytesCastToText => ControlFlowRiskOpaqueBytesCastToTextRuleId,
         ControlFlowRiskFindingKind.ScopeIdentityAfterInsertWithoutIdentity => ControlFlowRiskScopeIdentityAfterInsertWithoutIdentityRuleId,
         ControlFlowRiskFindingKind.MoneyMultiplicationRounded => ControlFlowRiskMoneyMultiplicationRoundedRuleId,
