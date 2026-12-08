@@ -17,6 +17,9 @@ internal static class TemporalOffsetDropped
             2024-03-15T09:00:00 -05:00 becomes 2024-03-15T09:00:00 in the target - the same wall-clock
             digits, now with no record of which time zone they were ever relative to.
 
+            A string literal such as '2024-03-15T09:00:00-05:00' written to a DATETIME2, DATE or TIME
+            target loses its offset in the same way.
+
             This is a genuinely easy assumption to get backwards: it's natural to expect the engine
             to convert to a canonical instant (UTC) before dropping the offset, the way many
             application-level datetime libraries do. SQL Server does not do that here. Two source

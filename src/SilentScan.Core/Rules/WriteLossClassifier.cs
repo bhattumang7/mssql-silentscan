@@ -44,6 +44,11 @@ public static partial class WriteLossClassifier
             return Predicates.WriteLossKind.NumericScaleNarrowing;
         }
 
+        if (IsLiteralOffsetDropped(target, literal))
+        {
+            return Predicates.WriteLossKind.TemporalOffsetDropped;
+        }
+
         if (TemporalKind(target, source, sourceExpression, literal, operandType, compatibilityLevel) is { } temporalKind)
         {
             return temporalKind;
@@ -66,6 +71,15 @@ public static partial class WriteLossClassifier
             ? Predicates.WriteLossKind.TextConversionPrecisionLoss
             : null;
     }
+
+    [System.Text.RegularExpressions.GeneratedRegex(
+        @"\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?\s*[+-](?!00:00)(?:0\d|1[0-4]):[0-5]\d\s*$", System.Text.RegularExpressions.RegexOptions.None, matchTimeoutMilliseconds: 100)]
+    private static partial System.Text.RegularExpressions.Regex NonZeroOffsetRegex();
+
+    private static bool IsLiteralOffsetDropped(SqlType target, Literal? literal) =>
+        target.Category is SqlTypeCategory.Date or SqlTypeCategory.Time or SqlTypeCategory.DateTime2
+        && literal is StringLiteral { Value: { } text }
+        && NonZeroOffsetRegex().IsMatch(text);
 
     private static bool IsBinaryTruncationOfFixedSizeValue(SqlType target, SqlType source, Literal? literal) =>
         target is { IsBinaryFamily: true, IsMax: false, Length: { } targetLength }
