@@ -24,12 +24,14 @@ public sealed class NonDeterministicOperandCopiedPairedOracleTests : RuleOracle
         new(InList, Module($"{Random} IN (0, 1)", 3670, "once", "copied"), Statement),
         new("not-in-list-over-a-random-operand", Module($"{Random} NOT IN (0, 1)", 2333, "copied", "once"), Statement),
         new("between-over-a-random-operand", Module($"{Random} BETWEEN 1 AND 1", 2333, "copied", "once"), Statement),
+        new("nullif-over-a-random-operand", Module($"NULLIF({Random}, 0) = 0", 200, "copied", "once"), Statement),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
     [
         new(new("in-list-over-a-deterministic-operand", Module("I % 3 IN (0, 1)", 3670, "once", "copied"), Statement), InList, OwnSetup: true),
         new(new("in-list-over-a-column-computed-once", ColumnModule(), Statement), InList, OwnSetup: true),
+        new(new("nullif-over-a-deterministic-operand", Module("NULLIF(I % 3, 0) = 0", 200, "copied", "once"), Statement), InList, OwnSetup: true),
         new(new("equality-over-a-random-operand", Module($"{Random} = 1", 1500, "once", "copied"), Statement), InList, OwnSetup: true),
     ];
 

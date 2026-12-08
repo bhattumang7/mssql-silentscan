@@ -14,6 +14,8 @@ internal static class NonDeterministicOperandCopied
             `CRYPT_GEN_RANDOM` and depends on the row, each copy draws its own random value, so the
             predicate no longer tests one value. `ABS(CHECKSUM(NEWID(), Id)) % 3 IN (0, 1, 2)` keeps
             only about 70 percent of the rows, though every possible value is listed.
+
+            `NULLIF` copies its first argument the same way, so the value it tests is not the value it returns.
             """,
         HowToFixIt: """
             Compute the random value once, in a derived table or `CROSS APPLY`, and test that column.

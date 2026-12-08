@@ -869,6 +869,27 @@ public static class ControlFlowRiskScanner
                 ReplacementFragmentText: $"EXISTS (SELECT 1 FROM (VALUES ({operandText})) AS q(r) WHERE q.r{rest})"));
         }
 
+        private void InspectCopiedNullIfOperand(NullIfExpression node, ModuleWalker walker)
+        {
+            var finder = new RandomRowOperandFinder();
+            node.FirstExpression.Accept(finder);
+            if (!finder.Found)
+            {
+                return;
+            }
+
+            var operandText = GlobalReadAfterResetDetector.TextOf(node.FirstExpression, node.FirstExpression);
+            var other = GlobalReadAfterResetDetector.TextOf(node.SecondExpression, node.SecondExpression);
+            Findings.Add(new ControlFlowRiskFinding(
+                ControlFlowRiskFindingKind.NonDeterministicOperandCopied,
+                CurrentModule(walker), sourcePath, node.StartLine, node.StartColumn,
+                "NULLIF writes its first argument twice, so the random value tested against the second argument is not the value returned.",
+                FindingConfidence.High,
+                RewritableFragmentText: GlobalReadAfterResetDetector.TextOf(node, node),
+                FragmentOffsetInModule: walker.OffsetInCurrentModule(node),
+                ReplacementFragmentText: $"(SELECT NULLIF(q.r, {other}) FROM (VALUES ({operandText})) AS q(r))"));
+        }
+
         private sealed class RandomRowOperandFinder : TSqlFragmentVisitor
         {
             private bool random;
@@ -945,6 +966,9 @@ public static class ControlFlowRiskScanner
                 case CoalesceExpression coalesce:
                     _nullReplaced.UnionWith(coalesce.Expressions);
                     InspectBranchMerge(coalesce, [.. coalesce.Expressions], walker);
+                    return;
+                case NullIfExpression nullIf:
+                    InspectCopiedNullIfOperand(nullIf, walker);
                     return;
                 case IIfCall iif:
                     InspectBranchMerge(iif, [iif.ThenExpression, iif.ElseExpression], walker);
