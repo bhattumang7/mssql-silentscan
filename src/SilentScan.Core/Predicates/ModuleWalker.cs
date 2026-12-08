@@ -1107,6 +1107,13 @@ public sealed class ModuleWalker : TSqlFragmentVisitor
         base.Visit(node);
     }
 
+    public override void Visit(DistinctPredicate node)
+    {
+        Dispatch(rule => rule.OnDistinctPredicate(node, this));
+
+        base.Visit(node);
+    }
+
     public override void Visit(LikePredicate node)
     {
         Dispatch(rule => rule.OnLikePredicate(node, this));

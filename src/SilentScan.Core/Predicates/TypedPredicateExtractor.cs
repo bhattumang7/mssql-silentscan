@@ -1640,6 +1640,22 @@ public static class TypedPredicateExtractor
             TryAddFinding(node.FirstExpression, node.ThirdExpression, "<=", node, walker);
         }
 
+        public void OnDistinctPredicate(DistinctPredicate node, ModuleWalker walker)
+        {
+            if (!node.IsNot || _negated)
+            {
+                return;
+            }
+
+            if (walker.IsDeadPredicate(node))
+            {
+                ledger.Record(AnalysisPass.Predicates, sourcePath, node.StartLine, node.StartColumn, ModuleWalker.NormalizationEliminatedConstructKind, ModuleWalker.NormalizationEliminatedLedgerReason);
+                return;
+            }
+
+            TryAddFinding(node.FirstExpression, node.SecondExpression, "=", node, walker);
+        }
+
         public void OnLikePredicate(LikePredicate node, ModuleWalker walker)
         {
             CheckLikePatternRange(node, walker);

@@ -23,6 +23,24 @@ internal sealed class PredicateLeafCollector : TSqlFragmentVisitor
         base.ExplicitVisit(node);
     }
 
+    public override void ExplicitVisit(DistinctPredicate node)
+    {
+        if (node.IsNot && _notDepth % 2 == 0)
+        {
+            Collect(new BooleanComparisonExpression
+            {
+                ComparisonType = BooleanComparisonType.Equals,
+                FirstExpression = node.FirstExpression,
+                SecondExpression = node.SecondExpression,
+                ScriptTokenStream = node.ScriptTokenStream,
+                FirstTokenIndex = node.FirstTokenIndex,
+                LastTokenIndex = node.LastTokenIndex,
+            });
+        }
+
+        base.ExplicitVisit(node);
+    }
+
     public override void ExplicitVisit(BooleanTernaryExpression node)
     {
         Collect(node);

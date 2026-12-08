@@ -156,6 +156,10 @@ public interface IModuleRule
     {
     }
 
+    void OnDistinctPredicate(DistinctPredicate node, ModuleWalker walker)
+    {
+    }
+
     void OnLikePredicate(LikePredicate node, ModuleWalker walker)
     {
     }
