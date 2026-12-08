@@ -1638,6 +1638,7 @@ public static partial class CatalogBuilder
             [.. inlineIndex.IncludeColumns.Select(c => c.MultiPartIdentifier.Identifiers[^1].Value)],
             IsFiltered: inlineIndex.FilterPredicate is not null,
             IsColumnstore: IsColumnstoreIndexType(inlineIndex.IndexType),
+            IsHash: inlineIndex.IndexType?.IndexTypeKind == IndexTypeKind.NonClusteredHash,
             IsClustered: inlineIndex.IndexType?.IndexTypeKind is IndexTypeKind.Clustered or IndexTypeKind.ClusteredColumnStore,
             KeyColumnIsDescendingRaw: inlineIndex.Columns.Count > 0 ? DescendingFlags(inlineIndex.Columns) : [false],
             IgnoreDupKey: ignoreDupKey,

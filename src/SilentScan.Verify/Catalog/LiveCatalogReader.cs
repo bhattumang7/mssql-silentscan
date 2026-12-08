@@ -1273,7 +1273,8 @@ public sealed class LiveCatalogReader
                 IsXmlIndex: string.Equals(row.TypeDesc, "XML", StringComparison.OrdinalIgnoreCase),
                 IsSpatialIndex: string.Equals(row.TypeDesc, "SPATIAL", StringComparison.OrdinalIgnoreCase),
                 AllowRowLocks: row.AllowRowLocks,
-                AllowPageLocks: row.AllowPageLocks);
+                AllowPageLocks: row.AllowPageLocks,
+                IsHash: string.Equals(row.TypeDesc, "NONCLUSTERED HASH", StringComparison.OrdinalIgnoreCase));
 
             if (!indexesByTable.TryGetValue(objectId, out var indexes))
             {

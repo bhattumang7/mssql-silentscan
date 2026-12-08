@@ -43,8 +43,18 @@ internal static class SeekPrefixWalker
             return new KeyColumnShape(predicate.Class, predicate.PointCount, ordinal < index.KeyColumnIsDescending.Count && index.KeyColumnIsDescending[ordinal]);
         })];
 
-    public static SeekPrefixWalk Walk(CatalogIndex index, Func<string, KeyColumnPredicate> predicateOf, bool honourDirection = true) =>
-        Walk(Shapes(index, predicateOf), honourDirection);
+    public static SeekPrefixWalk Walk(CatalogIndex index, Func<string, KeyColumnPredicate> predicateOf, bool honourDirection = true)
+    {
+        if (!index.IsHash)
+        {
+            return Walk(Shapes(index, predicateOf), honourDirection);
+        }
+
+        var walk = Walk(Shapes(index, predicateOf), honourDirection: false);
+        return walk.Accepted.Count == index.KeyColumns.Count && walk.RangeOrdinal is null
+            ? walk
+            : new SeekPrefixWalk([], null, SeekPrefixStop.NoSeekablePredicate, 0);
+    }
 
     public static SeekPrefixWalk Walk(IReadOnlyList<KeyColumnShape> keys, bool honourDirection = true)
     {
