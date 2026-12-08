@@ -36,6 +36,7 @@ internal static class JsonIndexPathNotCovered
                     GO
                     SELECT Id FROM dbo.Orders WHERE JSON_CONTAINS(Doc, 'open', '$.status') = 1;
                     """,
-                CompliantExplanation: "The index lists the queried path, so the engine can seek it."),
+                CompliantExplanation: "The index lists the queried path, so the engine can seek it.",
+                RequiresLatestEngine: true),
         ]);
 }
