@@ -27,31 +27,9 @@ A finding is a false positive only when the code or schema rules the claimed eff
 Table size and the values stored today never make a finding false: data grows, so a
 consequence the code allows counts as true.
 
-False-positive shapes still to remove:
-- function-wrapped-column, column-arithmetic, cast-or-convert-on-column, date-function-on-column,
-  expression-derived-column, scan-forced, composite-leading-column-unconstrained: a sargable
-  predicate on the same or another column drives the access, the wrapped side is the outer
-  side of a join, or the comparison is against another column of the same row.
-- key-lookup-prone: the equality covers every key column of a unique or clustered index.
-- unicode-to-non-unicode: varchar text round-trips through an nvarchar function back to varchar.
-- case-expression-missing-else: the CASE is exhaustive over a domain bounded by DATEPART, an
-  IN filter or the statement's own WHERE.
-- rbar-single-row-loop-dml: the loop is a retry loop that resets its key variable, not one that
-  advances it over rows.
-- unresolved-transaction: BEGIN and COMMIT guarded by the same trancount flag, or a reported
-  exit that cannot leave the transaction open.
-- argument-type-mismatch, length-truncation, under-length-parameter,
-  isnull-replacement-value-truncation, approximate-to-exact-truncation, temporal-precision-loss:
-  the value's declared source already fits the target (narrow temp-table column, short
-  constant, same parameter written to the column, integer-only or date-typed source).
-- scalar-udf/nested-under-view-or-tvf: the UDF sits in a view column the caller never projects.
-- scalar-udf/in-computed-column-or-constraint: the UDF is only in a DEFAULT constraint.
-- dml/self-referencing: the statement is bounded to one row by a key.
-- outer-join-predicate-collapse: the outer-joined side is reached through a non-nullable
-  foreign key, so no unmatched rows exist.
-- tvf-fence/nested-under-view-or-tvf: the TVF is the only row source.
-- check-constraint-null-not-handled: NULL is handled through COALESCE or a validating function.
-- post-expansion-join-width: the claim states no engine consequence by itself.
+False-positive shapes not yet confirmed removed:
+- expression-derived-column: a sargable predicate on another column drives the access.
+- unresolved-transaction: a reported exit that cannot leave the transaction open.
 
 ### Detections
 
@@ -59,12 +37,6 @@ False-positive shapes still to remove:
   (the real engine merges a not-nullable flag across CASE branches into the
   result type), but no current rule consumes SqlType nullability — revisit
   only if a rule needs it, don't add speculatively.
-- character-code typing: under a supplementary-character collation `NCHAR` returns `nvarchar(2)`
-  while the scanner types it `nchar(1)`, so `NCHAR(128512)` assigned to `nvarchar(1)`, which
-  leaves an empty value, is not reported. Widening the type must not report codes that fit in
-  one character.
-- character-code-returns-null: `CHAR` also returns NULL for some codes under double-byte
-  collations (`CHAR(160)` under a `Chinese_PRC` collation); those are not reported.
 - power-result-truncated: a `DECIMAL` base with decimal places that is a variable or column is
   not reported, because whether digits are lost depends on the value. Decide whether a loss the
   declared types allow is enough to report.

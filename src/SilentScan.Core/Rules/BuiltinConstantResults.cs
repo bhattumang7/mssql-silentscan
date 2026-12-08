@@ -20,7 +20,21 @@ internal static class BuiltinConstantResults
             ? code is < 0 or > LargestCodePoint
                 || code > LargestBasicPlaneCode && databaseCollation is not null && !HoldsSupplementaryCharacters(databaseCollation)
             : code is < 0 or > LargestSingleByteCode
-                || code > LargestAsciiCode && databaseCollation is { IsUtf8: true };
+                || code > LargestAsciiCode && databaseCollation is { } collation && (collation.IsUtf8 || IsLeadByte(collation, code));
+
+    private static bool IsLeadByte(Collation collation, long code)
+    {
+        if (StartsWithAny(collation, "Japanese"))
+        {
+            return code is >= 0x81 and <= 0x9F or >= 0xE0 and <= 0xFC;
+        }
+
+        return StartsWithAny(collation, "Chinese_PRC", "Chinese_Simplified", "Chinese_Taiwan", "Chinese_Traditional", "Chinese_Hong_Kong", "Korean")
+            && code is >= 0x81 and <= 0xFE;
+    }
+
+    private static bool StartsWithAny(Collation collation, params string[] prefixes) =>
+        Array.Exists(prefixes, prefix => collation.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
 
     public static bool ShiftClearsEveryBit(SqlType shifted, long count) =>
         BitWidth(shifted) is { } width && Math.Abs(count) >= width;
