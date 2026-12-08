@@ -647,6 +647,69 @@ public static class ControlFlowRiskScanner
         private bool IsMoneyValue(ScalarExpression expression, ModuleWalker walker) =>
             TypeOf(expression, walker) is { Category: SqlTypeCategory.Money or SqlTypeCategory.SmallMoney };
 
+        private void InspectScopeIdentityReads(IList<TSqlStatement> statements, ModuleWalker walker)
+        {
+            string? unsetting = null;
+            foreach (var statement in statements)
+            {
+                if (unsetting is not null)
+                {
+                    ReportScopeIdentityReads(statement, unsetting, walker);
+                }
+
+                unsetting = statement switch
+                {
+                    InsertStatement insert => TableThatLeavesScopeIdentity(insert, walker),
+                    SelectStatement or SetVariableStatement or DeclareVariableStatement or UpdateStatement or DeleteStatement or PredicateSetStatement or PrintStatement => unsetting,
+                    _ => null,
+                };
+            }
+        }
+
+        private string? TableThatLeavesScopeIdentity(InsertStatement insert, ModuleWalker walker)
+        {
+            if (DmlWriteTargetResolver.FindTable(insert.InsertSpecification.Target, walker.CurrentProcScope, catalog) is not { Kind: CatalogTableKind.Table } table
+                || table.QualifiedName.Contains('#', StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            var redirected = catalog.TriggerEvents.Any(trigger => trigger.IsInsteadOf && !trigger.IsDisabled
+                && trigger.EventTypeDescription.Equals("INSERT", StringComparison.OrdinalIgnoreCase)
+                && catalog.IdentifierComparer.Equals(trigger.TableQualifiedName, table.QualifiedName));
+            return redirected || !table.Columns.Any(column => column.IsIdentity) ? table.QualifiedName : null;
+        }
+
+        private void ReportScopeIdentityReads(TSqlStatement statement, string tableName, ModuleWalker walker)
+        {
+            var collector = new ScopeIdentityReadCollector();
+            statement.Accept(collector);
+            foreach (var read in collector.Reads)
+            {
+                Findings.Add(new ControlFlowRiskFinding(
+                    ControlFlowRiskFindingKind.ScopeIdentityAfterInsertWithoutIdentity,
+                    CurrentModule(walker), sourcePath, read.StartLine, read.StartColumn,
+                    $"The preceding INSERT into {tableName} generates no identity value in this scope, so SCOPE_IDENTITY does not return its key.",
+                    FindingConfidence.High,
+                    RewritableFragmentText: GlobalReadAfterResetDetector.TextOf(read, read),
+                    FragmentOffsetInModule: walker.OffsetInCurrentModule(read),
+                    ReplacementFragmentText: "CAST(1 AS NUMERIC(38, 0))"));
+            }
+        }
+
+        private sealed class ScopeIdentityReadCollector : TSqlFragmentVisitor
+        {
+            public List<FunctionCall> Reads { get; } = [];
+
+            public override void Visit(FunctionCall node)
+            {
+                if (node.FunctionName.Value.Equals("SCOPE_IDENTITY", StringComparison.OrdinalIgnoreCase))
+                {
+                    Reads.Add(node);
+                }
+            }
+        }
+
         private void InspectRandSeed(FunctionCall node, ModuleWalker walker)
         {
             if (node.CallTarget is not null || node.Parameters is not [var seed] || !FollowsRowOrder(seed, walker))
@@ -971,6 +1034,8 @@ public static class ControlFlowRiskScanner
 
         public void OnEnterStatementList(StatementList node, ModuleWalker walker)
         {
+            InspectScopeIdentityReads(node.Statements, walker);
+
             foreach (var hit in GlobalReadAfterResetDetector.Detect(node.Statements))
             {
                 Findings.Add(new ControlFlowRiskFinding(

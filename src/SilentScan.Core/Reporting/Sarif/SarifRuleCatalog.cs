@@ -100,6 +100,7 @@ public static class SarifRuleCatalog
     public const string ControlFlowRiskIntegerAverageConvertedToFractionRuleId = FindingRuleIds.ControlFlowRiskIntegerAverageConvertedToFractionRuleId;
     public const string ControlFlowRiskIntegerDivisionConvertedToFractionRuleId = FindingRuleIds.ControlFlowRiskIntegerDivisionConvertedToFractionRuleId;    public const string NotInNullableSubqueryRuleId = FindingRuleIds.NotInNullableSubqueryRuleId;
     public const string ControlFlowRiskIntegerQuotientRoundedRuleId = FindingRuleIds.ControlFlowRiskIntegerQuotientRoundedRuleId;
+    public const string ControlFlowRiskScopeIdentityAfterInsertWithoutIdentityRuleId = FindingRuleIds.ControlFlowRiskScopeIdentityAfterInsertWithoutIdentityRuleId;
     public const string ControlFlowRiskMoneyMultiplicationRoundedRuleId = FindingRuleIds.ControlFlowRiskMoneyMultiplicationRoundedRuleId;
     public const string ControlFlowRiskStringBuiltinNullForLiteralRuleId = FindingRuleIds.ControlFlowRiskStringBuiltinNullForLiteralRuleId;
     public const string ControlFlowRiskRandSequentialSeedRuleId = FindingRuleIds.ControlFlowRiskRandSequentialSeedRuleId;
