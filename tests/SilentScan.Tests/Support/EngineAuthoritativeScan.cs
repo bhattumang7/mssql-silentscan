@@ -18,19 +18,20 @@ public static class EngineAuthoritativeScan
         return result.Report;
     }
 
-    public static async Task<ScanReport> ScanOnAsync(string sql, SqlServerOptions options, int? compatibilityLevel, CancellationToken cancellationToken = default)
+    public static async Task<ScanReport> ScanOnAsync(
+        string sql, SqlServerOptions options, int? compatibilityLevel, BlankDatabasePool? databases = null, CancellationToken cancellationToken = default)
     {
-        var result = await RunAsync(sql, null, options, compatibilityLevel, cancellationToken);
+        var result = await RunAsync(sql, null, options, compatibilityLevel, databases ?? BlankDatabasePool.Shared, cancellationToken);
         return result.Report;
     }
 
     public static Task<LiveScanResult> RunAsync(string sql, string? collation = null, CancellationToken cancellationToken = default) =>
-        RunAsync(sql, collation, Options, null, cancellationToken);
+        RunAsync(sql, collation, Options, null, BlankDatabasePool.Shared, cancellationToken);
 
     private static async Task<LiveScanResult> RunAsync(
-        string sql, string? collation, SqlServerOptions options, int? compatibilityLevel, CancellationToken cancellationToken)
+        string sql, string? collation, SqlServerOptions options, int? compatibilityLevel, BlankDatabasePool databases, CancellationToken cancellationToken)
     {
-        var databaseName = await BlankDatabasePool.Shared.RentAsync(options, collation, compatibilityLevel, cancellationToken);
+        var databaseName = await databases.RentAsync(options, collation, compatibilityLevel, cancellationToken);
         try
         {
             await new ScriptDeployer(options).DeployAsync(WrapBareStatementsInProcedures(sql), databaseName, cancellationToken);
@@ -38,7 +39,7 @@ public static class EngineAuthoritativeScan
         }
         finally
         {
-            await BlankDatabasePool.Shared.ReturnAsync(databaseName);
+            await databases.ReturnAsync(databaseName);
         }
     }
 

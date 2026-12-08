@@ -1961,15 +1961,18 @@ public static class ReadableScanReportWriter
             "A real composite index's leading key column is never bound anywhere in this statement, while the query genuinely constrains one of that index's later key columns - the index is a single B-tree keyed first by its leading column, so this specific index cannot be seek-used for this predicate at all. Only fires when no other usable index on the table leads with the same violating column either, so this is not an index-recommendation or an overall-query-is-slow claim - just \"this query cannot seek this index\".");
 
         yield return new ReadableBlock.Paragraph(RuleDocSite.Url(SarifRuleCatalog.CompositeIndexLeadingColumnRuleId));
+        yield return new ReadableBlock.Paragraph(
+            "A hash index is usable only when every one of its key columns is compared for equality, so an unconstrained key column at any position leaves it unused.");
+        yield return new ReadableBlock.Paragraph(RuleDocSite.Url(SarifRuleCatalog.HashIndexKeyPartlyBoundRuleId));
         yield return new ReadableBlock.Table(
-            [WhereHeader, TableHeader, IndexHeader, "Key columns", "Unconstrained leading column", "Violating column"],
+            [WhereHeader, TableHeader, IndexHeader, "Key columns", "Unconstrained columns", "Constrained column"],
             [.. report.Find<CompositeIndexLeadingColumnFinding>(nameof(CompositeIndexLeadingColumnScanner)).Select(f => new List<string>
             {
                 Where(f.SourcePath, f.Line, dynamicSqlCallSite: DynamicSqlCallSiteOf(f), pathBase, f.Confidence),
                 f.TableQualifiedName,
                 f.IndexName ?? "(unnamed)",
                 string.Join(", ", f.IndexKeyColumns),
-                f.IndexKeyColumns[0],
+                f.UnboundHashKeyColumns is { } unbound ? string.Join(", ", unbound) : f.IndexKeyColumns[0],
                 $"{f.ViolatingColumnName} (position {f.ViolatingColumnPosition})",
             })]);
     }

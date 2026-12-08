@@ -86,7 +86,7 @@ footer { margin-top: 4rem; color: var(--muted); font-size: 0.85rem; }
 <main>
   <a class="back-link" href="index.html">&larr; SilentScan</a>
   <h1>SilentScan rules</h1>
-  <p class="tagline">197 rules. 162 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own <code>rules</code> block reads &mdash; never hand-edited.</p>
+  <p class="tagline">198 rules. 163 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own <code>rules</code> block reads &mdash; never hand-edited.</p>
 
   <section class="family-section">
     <h2>call-graph</h2>
@@ -251,6 +251,7 @@ footer { margin-top: 4rem; color: var(--muted); font-size: 0.85rem; }
     <h2>index-shape</h2>
     <ul class="rule-list">
       <li><a class="id" href="rules/index-shape-composite-leading-column-unconstrained.html">Composite Leading Column Unconstrained</a> <code class="rule-key">silentscan/index-shape/composite-leading-column-unconstrained</code><span class="snippet">A real composite index&#x27;s leading key column is never bound anywhere in the statement while the query genuinely constrains one of its NON-leading key columns.</span></li>
+      <li><a class="id" href="rules/index-shape-hash-index-key-partly-bound.html">Hash Index Key Partly Bound</a> <code class="rule-key">silentscan/index-shape/hash-index-key-partly-bound</code><span class="snippet">A statement constrains some key columns of a hash index and never mentions others.</span></li>
       <li><a class="id" href="rules/index-shape-later-key-predicates-residual.html">Later Key Predicates Residual</a> <code class="rule-key">silentscan/index-shape/later-key-predicates-residual</code><span class="snippet">A seek on a composite index stops at the first key column that cannot extend it, and the predicates on the later key columns then appear as residual predicates in the executed plan, checked against every row the seek reads instead of narrowing the seek (confirmed in executed plans on SQL Server 2022 and 2025).</span></li>
     </ul>
   </section>

@@ -53,16 +53,18 @@ public sealed class HashIndexSeekOracleTests : OracleTestFixture
     }
 
     [Fact]
-    public async Task AHashIndexIsNeverSaidToMissItsLeadingColumnWhereThatColumnIsBound()
+    public async Task APartlyBoundHashKeyIsReportedAsSuchAndNeverAsAMissingLeadingColumn()
     {
         var plan = XDocument.Parse(await CaptureActualPlanAsync("SELECT Id, A, B FROM dbo.H WHERE A = 1 AND B = 1;"));
         Assert.DoesNotContain("A", ShowPlan.SeekedColumns(plan, "H"));
 
         var result = await LiveScanRunner.RunAsync(Options.BuildConnectionString(DatabaseName));
         var flagged = result.Report.FindingsByRuleId.Values.SelectMany(f => f).OfType<CompositeIndexLeadingColumnFinding>()
-            .Select(f => f.SourcePath)
+            .Select(f => (f.SourcePath, f.RuleId))
             .ToList();
 
-        Assert.Equal(["dbo.LeadingUnbound"], flagged);
+        Assert.Equal(
+            [("dbo.LeadingBound", FindingRuleIds.HashIndexKeyPartlyBoundRuleId), ("dbo.LeadingUnbound", FindingRuleIds.HashIndexKeyPartlyBoundRuleId), ("dbo.Partial", FindingRuleIds.HashIndexKeyPartlyBoundRuleId)],
+            flagged);
     }
 }

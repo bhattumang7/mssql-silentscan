@@ -29,8 +29,6 @@ consequence the code allows counts as true.
 
 ### Detections
 
-- hash index with only some key columns bound by equality: the index cannot be used and nothing
-  reports it. The paired oracle harness needs a memory-optimized database before a rule can ship.
 - CASE/COALESCE/IIF type-merge: nullability isn't modeled on SqlType at all
   (the real engine merges a not-nullable flag across CASE branches into the
   result type), but no current rule consumes SqlType nullability — revisit

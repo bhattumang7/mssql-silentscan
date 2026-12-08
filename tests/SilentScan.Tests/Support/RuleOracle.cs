@@ -111,6 +111,8 @@ public abstract class RuleOracle
 
     protected virtual BlankDatabasePool Databases => BlankDatabasePool.Shared;
 
+    protected virtual BlankDatabasePool ScanDatabases => BlankDatabasePool.Shared;
+
     protected virtual IReadOnlyList<EngineTarget> Targets => AllTargets;
 
     protected virtual int? MinimumCompatibilityLevel =>
@@ -408,13 +410,14 @@ public abstract class RuleOracle
             : new SilentOutcome($"the engine did not refute the claim on {target.Label} ({verification.Verdict}): {verification.Detail}", verification);
     }
 
-    private static async Task<ScanReport> ScanAsync(OracleCase oracleCase, EngineTarget target)
+    private async Task<ScanReport> ScanAsync(OracleCase oracleCase, EngineTarget target)
     {
         var sql = string.IsNullOrWhiteSpace(oracleCase.Setup)
             ? oracleCase.Statement
             : oracleCase.Setup + "\nGO\n" + oracleCase.Statement;
-        var key = target.Label + "\n" + sql;
-        var scan = Scans.GetOrAdd(key, _ => new Lazy<Task<ScanReport>>(() => ThrottledAsync(target.Options, () => EngineAuthoritativeScan.ScanOnAsync(sql, target.Options, target.CompatibilityLevel))));
+        var databases = ScanDatabases;
+        var key = target.Label + "\n" + databases.GetHashCode().ToString(System.Globalization.CultureInfo.InvariantCulture) + "\n" + sql;
+        var scan = Scans.GetOrAdd(key, _ => new Lazy<Task<ScanReport>>(() => ThrottledAsync(target.Options, () => EngineAuthoritativeScan.ScanOnAsync(sql, target.Options, target.CompatibilityLevel, databases))));
         try
         {
             return await scan.Value;

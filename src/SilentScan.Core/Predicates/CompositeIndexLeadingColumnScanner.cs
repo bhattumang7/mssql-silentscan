@@ -77,8 +77,13 @@ public static class CompositeIndexLeadingColumnScanner
 
             foreach (var index in usableIndexes.Where(i => i.KeyColumns.Count >= 2))
             {
-                if (SeekPrefixWalker.Seeks(index, column => anyReferencedColumns.Contains((table.QualifiedName, column)))
-                    || index.IsHash && anyReferencedColumns.Contains((table.QualifiedName, index.KeyColumns[0])))
+                if (index.IsHash)
+                {
+                    InspectHashIndex(table, index, usableIndexes, andConstrainedColumns, constantComparedColumns, anyReferencedColumns, node);
+                    continue;
+                }
+
+                if (SeekPrefixWalker.Seeks(index, column => anyReferencedColumns.Contains((table.QualifiedName, column))))
                 {
                     continue;
                 }
@@ -91,12 +96,7 @@ public static class CompositeIndexLeadingColumnScanner
                         continue;
                     }
 
-                    var hasAlternativeSeekPath = usableIndexes.Any(other =>
-                        !ReferenceEquals(other, index)
-                        && SeekPrefixWalker.Seeks(other, column =>
-                            Catalog.IdentifierComparer.Equals(column, violatingColumn)
-                            || constantComparedColumns.Contains(new ColumnProvenance.BaseColumn(table.QualifiedName, column, Type: null))));
-                    if (hasAlternativeSeekPath)
+                    if (HasAlternativeSeekPath(table, index, usableIndexes, violatingColumn, constantComparedColumns))
                     {
                         continue;
                     }
@@ -107,6 +107,42 @@ public static class CompositeIndexLeadingColumnScanner
                     break;
                 }
             }
+        }
+
+        private bool HasAlternativeSeekPath(
+            CatalogTable table,
+            CatalogIndex index,
+            List<CatalogIndex> usableIndexes,
+            string constrainedColumn,
+            HashSet<ColumnProvenance.BaseColumn> constantComparedColumns) =>
+            usableIndexes.Exists(other =>
+                !ReferenceEquals(other, index)
+                && SeekPrefixWalker.Seeks(other, column =>
+                    Catalog.IdentifierComparer.Equals(column, constrainedColumn)
+                    || constantComparedColumns.Contains(new ColumnProvenance.BaseColumn(table.QualifiedName, column, Type: null))));
+
+        private void InspectHashIndex(
+            CatalogTable table,
+            CatalogIndex index,
+            List<CatalogIndex> usableIndexes,
+            HashSet<ColumnProvenance.BaseColumn> andConstrainedColumns,
+            HashSet<ColumnProvenance.BaseColumn> constantComparedColumns,
+            HashSet<(string Table, string Column)> anyReferencedColumns,
+            TSqlFragment node)
+        {
+            var unbound = index.KeyColumns.Where(column => !anyReferencedColumns.Contains((table.QualifiedName, column))).ToList();
+            var position = Enumerable.Range(0, index.KeyColumns.Count).FirstOrDefault(
+                i => andConstrainedColumns.Contains(new ColumnProvenance.BaseColumn(table.QualifiedName, index.KeyColumns[i], Type: null)), -1);
+            if (unbound.Count == 0
+                || position < 0
+                || HasAlternativeSeekPath(table, index, usableIndexes, index.KeyColumns[position], constantComparedColumns))
+            {
+                return;
+            }
+
+            Findings.Add(new CompositeIndexLeadingColumnFinding(
+                table.QualifiedName, index.Name, index.KeyColumns, index.KeyColumns[position], position,
+                SourcePath, node.StartLine, node.StartColumn, UnboundHashKeyColumns: unbound));
         }
     }
 }

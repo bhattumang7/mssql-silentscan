@@ -141,6 +141,7 @@ public static class SarifRuleCatalog
     public static string TransactionHygieneRuleId(TransactionHygieneFindingKind kind) => FindingRuleIds.TransactionHygieneRuleId(kind);
     public const string OutputParameterRuleId = FindingRuleIds.OutputParameterRuleId;
     public const string CompositeIndexLeadingColumnRuleId = FindingRuleIds.CompositeIndexLeadingColumnRuleId;
+    public const string HashIndexKeyPartlyBoundRuleId = FindingRuleIds.HashIndexKeyPartlyBoundRuleId;
     public const string LaterKeyPredicatesResidualRuleId = FindingRuleIds.LaterKeyPredicatesResidualRuleId;
     public const string MissingStatisticsRuleId = FindingRuleIds.MissingStatisticsRuleId;
     public static string IndexHintRuleId(IndexHintFindingKind kind) => FindingRuleIds.IndexHintRuleId(kind);

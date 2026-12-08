@@ -172,6 +172,7 @@ public static class FindingRuleIds
     };
     public const string OutputParameterRuleId = "silentscan/control-flow/unassigned-output-parameter";
     public const string CompositeIndexLeadingColumnRuleId = "silentscan/index-shape/composite-leading-column-unconstrained";
+    public const string HashIndexKeyPartlyBoundRuleId = "silentscan/index-shape/hash-index-key-partly-bound";
     public const string LaterKeyPredicatesResidualRuleId = "silentscan/index-shape/later-key-predicates-residual";
     public const string MissingStatisticsRuleId = "silentscan/statistics/no-applicable-statistic-auto-create-disabled";
     public const string IndexHintHintedIndexNotSeekableRuleId = "silentscan/hint/index-not-seekable";

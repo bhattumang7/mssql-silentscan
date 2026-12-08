@@ -214,6 +214,7 @@ public static class RuleDocCatalog
 
         [Catalog.MemoryOptimizedSchemaOnlyDurability.RuleId] = Catalog.MemoryOptimizedSchemaOnlyDurability.Content,
         [IndexShape.CompositeIndexLeadingColumn.RuleId] = IndexShape.CompositeIndexLeadingColumn.Content,
+        [IndexShape.HashIndexKeyPartlyBound.RuleId] = IndexShape.HashIndexKeyPartlyBound.Content,
         [IndexShape.LaterKeyPredicatesResidual.RuleId] = IndexShape.LaterKeyPredicatesResidual.Content,
         [Statistics.MissingStatistics.RuleId] = Statistics.MissingStatistics.Content,
 

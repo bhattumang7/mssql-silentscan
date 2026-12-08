@@ -13,9 +13,12 @@ public sealed record CompositeIndexLeadingColumnFinding(
     [property: JsonIgnore] int Line,
     [property: JsonIgnore] int Column,
     FindingConfidence Confidence = FindingConfidence.High,
-    SourceSpan? DynamicSqlCallSite = null) : IRelocatableFinding<CompositeIndexLeadingColumnFinding>, IFinding
+    SourceSpan? DynamicSqlCallSite = null,
+    IReadOnlyList<string>? UnboundHashKeyColumns = null) : IRelocatableFinding<CompositeIndexLeadingColumnFinding>, IFinding
 {
-    public string RuleId { get; } = FindingRuleIds.CompositeIndexLeadingColumnRuleId;
+    public string RuleId => UnboundHashKeyColumns is null
+        ? FindingRuleIds.CompositeIndexLeadingColumnRuleId
+        : FindingRuleIds.HashIndexKeyPartlyBoundRuleId;
 
     public SourceSpan Location => new(SourcePath, Line, Column);
     int IRelocatableFinding.PositionColumn => Column;

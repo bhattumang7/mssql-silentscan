@@ -137,11 +137,16 @@ public sealed class BlankDatabasePool
 
     private readonly ConcurrentDictionary<string, Lazy<Task>> _sweeps = new(StringComparer.Ordinal);
 
-    public static BlankDatabasePool Shared { get; } = CreateShared();
+    private readonly bool _memoryOptimized;
 
-    private static BlankDatabasePool CreateShared()
+    public BlankDatabasePool(bool memoryOptimized = false) => _memoryOptimized = memoryOptimized;
+
+    public static BlankDatabasePool Shared { get; } = DroppedOnExit(new BlankDatabasePool());
+
+    public static BlankDatabasePool MemoryOptimized { get; } = DroppedOnExit(new BlankDatabasePool(memoryOptimized: true));
+
+    private static BlankDatabasePool DroppedOnExit(BlankDatabasePool pool)
     {
-        var pool = new BlankDatabasePool();
         AppDomain.CurrentDomain.ProcessExit += (_, _) => pool.DropIdleAsync().GetAwaiter().GetResult();
         return pool;
     }
@@ -190,7 +195,7 @@ public sealed class BlankDatabasePool
         }
     }
 
-    private static async Task<PooledBlank> CreateAsync(SqlServerOptions options, string? collation, int? compatibilityLevel, CancellationToken cancellationToken)
+    private async Task<PooledBlank> CreateAsync(SqlServerOptions options, string? collation, int? compatibilityLevel, CancellationToken cancellationToken)
     {
         var name = string.Create(CultureInfo.InvariantCulture, $"{NamePrefix}{Environment.ProcessId}_{Guid.NewGuid():N}");
         var provisioner = new DatabaseProvisioner(options);
@@ -200,6 +205,13 @@ public sealed class BlankDatabasePool
             if (compatibilityLevel is { } level)
             {
                 await provisioner.SetCompatibilityLevelAsync(name, level, cancellationToken);
+            }
+
+            if (_memoryOptimized)
+            {
+                await provisioner.AddMemoryOptimizedFilegroupAsync(name, cancellationToken);
+                await using var elevating = await OpenAsync(options, null, cancellationToken);
+                await ExecuteAsync(elevating, $"ALTER DATABASE [{name}] SET MEMORY_OPTIMIZED_ELEVATE_TO_SNAPSHOT = ON;", cancellationToken);
             }
 
             await using var master = await OpenAsync(options, null, cancellationToken);
