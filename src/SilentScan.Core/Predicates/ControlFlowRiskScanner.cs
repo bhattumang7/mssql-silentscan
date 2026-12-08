@@ -337,6 +337,8 @@ public static class ControlFlowRiskScanner
         public void OnEnterBinaryExpression(BinaryExpression node, ModuleWalker walker)
         {
             InspectMoneyProduct(node, walker);
+            InspectAverageBesideFraction(node.FirstExpression, node.SecondExpression, node.BinaryExpressionType, walker);
+            InspectAverageBesideFraction(node.SecondExpression, node.FirstExpression, node.BinaryExpressionType, walker);
 
             if (node.BinaryExpressionType is not (BinaryExpressionType.Add or BinaryExpressionType.Subtract)
                 || DecimalOperandType(node.FirstExpression, walker) is not { } first
@@ -401,7 +403,6 @@ public static class ControlFlowRiskScanner
 
         private void InspectConversion(DataTypeReference target, ScalarExpression parameter, ModuleWalker walker)
         {
-            InspectIntegerAverage(target, parameter, walker);
             InspectIntegerDivision(FractionalTargetType.Holds(target), parameter, walker);
         }
 
@@ -466,6 +467,8 @@ public static class ControlFlowRiskScanner
 
         private void InspectIntegerDivision(bool targetHoldsFraction, ScalarExpression parameter, ModuleWalker walker)
         {
+            InspectIntegerAverage(targetHoldsFraction, parameter, walker);
+
             var context = new ScalarExpressionResolver.ScalarTypeContext(Ledger: null, catalog.TypeAliases, catalog, _declaredVariableTypes);
             if (IntegerDivisionDetector.Detect(parameter, targetHoldsFraction, operand => ScalarExpressionResolver.ResolveScalarType(operand, walker.CurrentScopeChain(), sourcePath, context)) is not { } division)
             {
@@ -512,10 +515,10 @@ public static class ControlFlowRiskScanner
                 ReplacementFragmentText: widened));
         }
 
-        private void InspectIntegerAverage(DataTypeReference target, ScalarExpression parameter, ModuleWalker walker)
+        private void InspectIntegerAverage(bool targetHoldsFraction, ScalarExpression parameter, ModuleWalker walker)
         {
             var context = new ScalarExpressionResolver.ScalarTypeContext(Ledger: null, catalog.TypeAliases, catalog);
-            if (IntegerAverageDetector.Detect(parameter, target, call => ScalarExpressionResolver.ResolveScalarType(call, walker.CurrentScopeChain(), sourcePath, context)) is not { } average)
+            if (IntegerAverageDetector.Detect(parameter, targetHoldsFraction, call => ScalarExpressionResolver.ResolveScalarType(call, walker.CurrentScopeChain(), sourcePath, context)) is not { } average)
             {
                 return;
             }
@@ -874,6 +877,15 @@ public static class ControlFlowRiskScanner
             NumericLiteral literal => decimal.TryParse(literal.Value, System.Globalization.CultureInfo.InvariantCulture, out var value) && value != decimal.Truncate(value),
             _ => false,
         };
+
+        private void InspectAverageBesideFraction(ScalarExpression average, ScalarExpression other, BinaryExpressionType operation, ModuleWalker walker)
+        {
+            if (operation is BinaryExpressionType.Multiply or BinaryExpressionType.Add or BinaryExpressionType.Subtract or BinaryExpressionType.Divide
+                && other is NumericLiteral or RealLiteral)
+            {
+                InspectIntegerAverage(targetHoldsFraction: true, average, walker);
+            }
+        }
 
         private void InspectRandSeed(FunctionCall node, ModuleWalker walker)
         {
