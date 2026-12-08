@@ -191,9 +191,13 @@ public static partial class NonSargablePredicateScanner
             var method = spatial.ColumnIsTarget ? spatial.Method : swapped;
             if (spatial.Method == SpatialDistanceMethod)
             {
-                return IsUpperBound(spatial.Comparison)
-                    ? $"{column}.{method}({argument}) {(spatial.Comparison == BooleanComparisonType.LessThan ? "<" : "<=")} {Common.FragmentTextRenderer.Render(spatial.Comparand)}"
-                    : null;
+                if (!IsUpperBound(spatial.Comparison))
+                {
+                    return null;
+                }
+
+                var bound = spatial.Comparison == BooleanComparisonType.LessThan ? "<" : "<=";
+                return $"{column}.{method}({argument}) {bound} {Common.FragmentTextRenderer.Render(spatial.Comparand)}";
             }
 
             return AsksForTrue(spatial) ? $"{column}.{method}({argument}) = 1" : null;

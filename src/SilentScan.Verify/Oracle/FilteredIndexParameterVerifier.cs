@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using SilentScan.Core.Predicates;
 using SilentScan.Core.Rules;
 
@@ -15,19 +14,8 @@ public sealed class FilteredIndexParameterVerifier : RuleVerifier<FilteredIndexP
             return Perturbation.NotApplicable("The finding does not name the filtered index.");
         }
 
-        var statement = VerifierRegex.Create(
-            @"(\bWHERE\b(?:(?!OPTION)[^;])*" + Regex.Escape(finding.VariableName) + @"\b(?:(?!OPTION)[^;])*)(;)",
-            RegexOptions.IgnoreCase | RegexOptions.Singleline);
-        return new Perturbation(
-            [],
-            Difference.PlanChanged,
-            static (_, _, _) => Task.FromResult(0),
-            (connection, transaction, cancellationToken) => ModuleRecompiler.RecompileAsync(
-                connection, transaction, finding.SourcePath, string.Empty,
-                definition => PlanClaims.ReplaceCovering(statement, definition, finding.Line, "$1 OPTION (RECOMPILE)$2"), cancellationToken),
-            static _ => false,
-            options: new PerturbationOptions(
-                PlanCompiledInModule: true,
-                Claim: PlanClaims.IndexUseGained(index, new FlaggedStatement(finding.SourcePath, finding.Line))));
+        return StatementHintPerturbation.Create(
+            finding.SourcePath, finding.Line, finding.VariableName, "RECOMPILE",
+            PlanClaims.IndexUseGained(index, new FlaggedStatement(finding.SourcePath, finding.Line)));
     }
 }

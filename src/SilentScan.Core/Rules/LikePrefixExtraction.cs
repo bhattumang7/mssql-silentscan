@@ -40,8 +40,6 @@ internal static class LikePrefixExtraction
 
     private sealed class Walk(string pattern, bool complete, char? escape, Func<char, bool?> isRegular)
     {
-        private bool _unknownRegularity;
-
         public bool RanOutOfKnownText { get; private set; }
 
         public bool HasWildcard()
@@ -158,30 +156,17 @@ internal static class LikePrefixExtraction
                 return LikeRangeOutcome.NoRange;
             }
 
-            _unknownRegularity = isRegular(pattern[first]) is null;
+            return RemainingMembers(first, isRegular(pattern[first]) is null);
+        }
+
+        private LikeRangeOutcome RemainingMembers(int position, bool unknownRegularity)
+        {
             var count = 1;
-            var position = first;
-            while (true)
+            while (NextMember(position) is var (next, escaped))
             {
-                var next = position + 1;
-                if (!Has(next))
-                {
-                    return LikeRangeOutcome.NoRange;
-                }
-
-                var escaped = IsEscape(next);
-                if (escaped)
-                {
-                    next++;
-                    if (!Has(next))
-                    {
-                        return LikeRangeOutcome.NoRange;
-                    }
-                }
-
                 if (!escaped && pattern[next] == SetClosing)
                 {
-                    return _unknownRegularity ? LikeRangeOutcome.Undecided : LikeRangeOutcome.Range;
+                    return unknownRegularity ? LikeRangeOutcome.Undecided : LikeRangeOutcome.Range;
                 }
 
                 count++;
@@ -192,15 +177,32 @@ internal static class LikePrefixExtraction
                     continue;
                 }
 
-                switch (isRegular(pattern[next]))
+                var regular = isRegular(pattern[next]);
+                if (regular == false)
                 {
-                    case false:
-                        return LikeRangeOutcome.NoRange;
-                    case null:
-                        _unknownRegularity = true;
-                        break;
+                    break;
                 }
+
+                unknownRegularity |= regular is null;
             }
+
+            return LikeRangeOutcome.NoRange;
+        }
+
+        private (int Index, bool Escaped)? NextMember(int position)
+        {
+            var next = position + 1;
+            if (!Has(next))
+            {
+                return null;
+            }
+
+            if (!IsEscape(next))
+            {
+                return (next, false);
+            }
+
+            return Has(next + 1) ? (next + 1, true) : null;
         }
 
         private bool IsRangeOperator(int index, int count)

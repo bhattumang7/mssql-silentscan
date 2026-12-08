@@ -614,10 +614,6 @@ public sealed class DatabaseCatalog
             : null;
     }
 
-    private CatalogTable? FindExact(string qualifiedName) =>
-        _tablesByQualifiedName.GetValueOrDefault(qualifiedName)
-        ?? _indexedViewRowsetsByQualifiedName.GetValueOrDefault(qualifiedName);
-
     public CatalogTable? Find(string qualifiedName, string? scope)
     {
         if (scope is not null && _scriptTablesByScopedName is not null && _scriptTablesByScopedName.TryGetValue(Key(qualifiedName, scope), out var scriptScoped))
@@ -642,6 +638,10 @@ public sealed class DatabaseCatalog
 
         return Find(qualifiedName);
     }
+
+    private CatalogTable? FindExact(string qualifiedName) =>
+        _tablesByQualifiedName.GetValueOrDefault(qualifiedName)
+        ?? _indexedViewRowsetsByQualifiedName.GetValueOrDefault(qualifiedName);
 
     public (CatalogTable? Table, string? ActualScope) FindForMutation(string qualifiedName, string? scope)
     {

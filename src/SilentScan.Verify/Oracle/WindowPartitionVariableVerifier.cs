@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using SilentScan.Core.Predicates;
 using SilentScan.Core.Rules;
 
@@ -15,19 +14,8 @@ public sealed class WindowPartitionVariableVerifier : RuleVerifier<WindowPartiti
             return Perturbation.NotApplicable("The finding does not name a plain table and its partition column.");
         }
 
-        var statement = VerifierRegex.Create(
-            @"(\bWHERE\b(?:(?!OPTION)[^;])*" + Regex.Escape(finding.VariableName) + @"\b(?:(?!OPTION)[^;])*)(;)",
-            RegexOptions.IgnoreCase | RegexOptions.Singleline);
-        return new Perturbation(
-            [],
-            Difference.PlanChanged,
-            static (_, _, _) => Task.FromResult(0),
-            (connection, transaction, cancellationToken) => ModuleRecompiler.RecompileAsync(
-                connection, transaction, finding.SourcePath, string.Empty,
-                definition => PlanClaims.ReplaceCovering(statement, definition, finding.Line, "$1 OPTION (USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_160'))$2"), cancellationToken),
-            static _ => false,
-            options: new PerturbationOptions(
-                PlanCompiledInModule: true,
-                Claim: PlanClaims.SeekAppears(table.Touched.Name, finding.PartitionColumn, new FlaggedStatement(finding.SourcePath, finding.Line))));
+        return StatementHintPerturbation.Create(
+            finding.SourcePath, finding.Line, finding.VariableName, "USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_160')",
+            PlanClaims.SeekAppears(table.Touched.Name, finding.PartitionColumn, new FlaggedStatement(finding.SourcePath, finding.Line)));
     }
 }

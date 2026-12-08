@@ -46,21 +46,6 @@ internal static class SeekPrefixWalker
     public static SeekPrefixWalk Walk(CatalogIndex index, Func<string, KeyColumnPredicate> predicateOf, bool honourDirection = true) =>
         Walk(Shapes(index, predicateOf), honourDirection);
 
-    public static SeekPrefixWalk WalkBound(CatalogIndex index, Func<string, bool> isBound) =>
-        Walk(index, column => isBound(column) ? BoundColumn : default);
-
-    public static bool Seeks(CatalogIndex index, Func<string, bool> isBound, bool admitFiltered = false) =>
-        IsSeekStructure(index, admitFiltered) && WalkBound(index, isBound).Accepted.Count > 0;
-
-    public static bool SeeksEveryKey(CatalogIndex index, Func<string, bool> isBound) =>
-        IsSeekStructure(index) && WalkBound(index, isBound).Accepted.Count == index.KeyColumns.Count;
-
-    public static bool Seeks(CatalogIndex index, string column, StringComparer comparer, bool admitFiltered = false) =>
-        Seeks(index, candidate => comparer.Equals(candidate, column), admitFiltered);
-
-    public static CatalogIndex? IndexSeekingOn(IEnumerable<CatalogIndex> indexes, string column, StringComparer comparer) =>
-        indexes.FirstOrDefault(index => Seeks(index, column, comparer));
-
     public static SeekPrefixWalk Walk(IReadOnlyList<KeyColumnShape> keys, bool honourDirection = true)
     {
         var accepted = new List<int>();
@@ -95,6 +80,21 @@ internal static class SeekPrefixWalker
 
         return new SeekPrefixWalk(accepted, null, SeekPrefixStop.KeyColumnsExhausted, keys.Count);
     }
+
+    public static SeekPrefixWalk WalkBound(CatalogIndex index, Func<string, bool> isBound) =>
+        Walk(index, column => isBound(column) ? BoundColumn : default);
+
+    public static bool Seeks(CatalogIndex index, Func<string, bool> isBound, bool admitFiltered = false) =>
+        IsSeekStructure(index, admitFiltered) && WalkBound(index, isBound).Accepted.Count > 0;
+
+    public static bool Seeks(CatalogIndex index, string column, StringComparer comparer, bool admitFiltered = false) =>
+        Seeks(index, candidate => comparer.Equals(candidate, column), admitFiltered);
+
+    public static bool SeeksEveryKey(CatalogIndex index, Func<string, bool> isBound) =>
+        IsSeekStructure(index) && WalkBound(index, isBound).Accepted.Count == index.KeyColumns.Count;
+
+    public static CatalogIndex? IndexSeekingOn(IEnumerable<CatalogIndex> indexes, string column, StringComparer comparer) =>
+        indexes.FirstOrDefault(index => Seeks(index, column, comparer));
 
     private static SeekPrefixWalk EndOfPrefix(List<int> accepted, int ordinal, KeyPredicateClass endingClass) =>
         endingClass switch
