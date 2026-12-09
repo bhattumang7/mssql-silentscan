@@ -34,15 +34,29 @@ public enum PhysicalOperatorKind
     ParallelExchange,
 }
 
-public sealed record PhysicalProperties(IReadOnlyList<SortKey> RequiredOrder, bool Parallel)
+public sealed record PhysicalProperties(IReadOnlyList<SortKey> RequiredOrder, bool Parallel, double RowGoal = 0.0)
 {
     public static readonly PhysicalProperties AnySerial = new([], Parallel: false);
 
     public static readonly PhysicalProperties AnyParallel = new([], Parallel: true);
 
+    public static double CalculateChildRowGoal(double childCard, double parentCard, double parentRowGoal)
+    {
+        if (parentRowGoal <= 0.0 || parentRowGoal >= parentCard || childCard <= 0.0 || parentCard <= 0.0)
+        {
+            return 0.0;
+        }
+
+        var goal = Math.Max(1.0, parentRowGoal * (childCard / parentCard));
+        return goal < childCard ? goal : 0.0;
+    }
+
     public bool Equals(PhysicalProperties? other)
     {
-        if (other is null || Parallel != other.Parallel || RequiredOrder.Count != other.RequiredOrder.Count)
+        if (other is null
+            || Parallel != other.Parallel
+            || Math.Abs(RowGoal - other.RowGoal) > 1e-6
+            || RequiredOrder.Count != other.RequiredOrder.Count)
         {
             return false;
         }
@@ -63,6 +77,7 @@ public sealed record PhysicalProperties(IReadOnlyList<SortKey> RequiredOrder, bo
     {
         var hash = new HashCode();
         hash.Add(Parallel);
+        hash.Add(Math.Round(RowGoal, 4));
         foreach (var key in RequiredOrder)
         {
             hash.Add(key.ColumnName, StringComparer.OrdinalIgnoreCase);

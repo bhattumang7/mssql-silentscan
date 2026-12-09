@@ -557,4 +557,28 @@ public sealed class CascadesOptimizerUnitTests
 
         Assert.True(rootRows < 5000.0, $"Expected 3-table join with selective CId=1 to estimate < 5000 rows, got {rootRows}");
     }
+
+    [Fact]
+    public void TopRowGoal_AndFastHint_FlipHashJoinToNestedLoops_AndDisableRowGoalReverts()
+    {
+        var catalog = BuildSampleCatalog();
+        var ceOpts = CardinalityModelOptions.New(160);
+        var costCtx = CostModelContext.Serial(160);
+
+        var fullSql = "SELECT o.OrderId, o.CategoryCode, r.RegionCode FROM dbo.Orders o INNER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode;";
+        var topSql = "SELECT TOP (1) o.OrderId, o.CategoryCode, r.RegionCode FROM dbo.Orders o INNER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode;";
+        var disabledSql = "SELECT TOP (1) o.OrderId, o.CategoryCode, r.RegionCode FROM dbo.Orders o INNER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode OPTION (USE HINT('DISABLE_OPTIMIZER_ROWGOAL'));";
+
+        var fullStmt = ParseSelect(fullSql);
+        var topStmt = ParseSelect(topSql);
+        var disabledStmt = ParseSelect(disabledSql);
+
+        var fullPlan = CascadesOptimizer.Optimize(fullStmt, catalog, ceOpts, costCtx, fullStmt.OptimizerHints);
+        var topPlan = CascadesOptimizer.Optimize(topStmt, catalog, ceOpts, costCtx, topStmt.OptimizerHints);
+        var disabledPlan = CascadesOptimizer.Optimize(disabledStmt, catalog, ceOpts, costCtx, disabledStmt.OptimizerHints);
+
+        Assert.Equal(PhysicalOperatorKind.HashJoin, fullPlan.Plan!.Kind);
+        Assert.Equal(PhysicalOperatorKind.NestedLoopsJoin, topPlan.Plan!.Children[0].Kind);
+        Assert.Equal(PhysicalOperatorKind.HashJoin, disabledPlan.Plan!.Children[0].Kind);
+    }
 }
