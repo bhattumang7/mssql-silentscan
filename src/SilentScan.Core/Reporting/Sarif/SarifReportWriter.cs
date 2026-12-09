@@ -1382,13 +1382,21 @@ public static class SarifReportWriter
         return $" (inherited through {depth} view {layerWord})";
     }
 
-    private static SarifResult BuildResult(string ruleId, string level, string message, string sourcePath, int line, int? startColumn) =>
-        new(
+    private static SarifResult BuildResult(string ruleId, string level, string message, string sourcePath, int line, int? startColumn)
+    {
+        if (RulePrecisionLedger.CapsConfidence(ruleId))
+        {
+            ruleId = SarifRuleCatalog.RuleId(ruleId, FindingConfidence.Low);
+            level = FloorLevelForConfidence(level, FindingConfidence.Low);
+        }
+
+        return new(
             ruleId,
             level,
             new SarifMessage(message),
             [new SarifLocation(new SarifPhysicalLocation(new SarifArtifactLocation(ToUri(sourcePath)), new SarifRegion(line, startColumn)))],
             new SarifResultProperties(DetermineTier(level)));
+    }
 
     private static string ToUri(string sourcePath)
     {

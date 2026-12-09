@@ -495,8 +495,8 @@ public sealed class SarifReportWriterCoverageTests
 
     [Theory]
     [InlineData(ScalarUdfFindingKind.PredicateInvocation, "error")]
-    [InlineData(ScalarUdfFindingKind.NestedUnderViewOrTvf, "error")]
-    [InlineData(ScalarUdfFindingKind.SchemaDependency, "warning")]
+    [InlineData(ScalarUdfFindingKind.NestedUnderViewOrTvf, "note")]
+    [InlineData(ScalarUdfFindingKind.SchemaDependency, "note")]
     [InlineData(ScalarUdfFindingKind.ProjectionInvocation, "note")]
     public void Write_ScalarUdfFinding_MapsKindToLevelWhenNotInlineable(ScalarUdfFindingKind kind, string expectedLevel)
     {
@@ -742,7 +742,7 @@ public sealed class SarifReportWriterCoverageTests
 
 
     [Theory]
-    [InlineData(ControlFlowRiskFindingKind.CaseExpressionMissingElse, "error")]
+    [InlineData(ControlFlowRiskFindingKind.CaseExpressionMissingElse, "note")]
     [InlineData(ControlFlowRiskFindingKind.NonDeterministicCaseInput, "error")]
     [InlineData(ControlFlowRiskFindingKind.SubqueryColumnBindsToOuterQuery, "error")]
     [InlineData(ControlFlowRiskFindingKind.InsertTopIgnoresOrderBy, "error")]

@@ -61,9 +61,9 @@ public sealed class SarifReportWriterTests
         using var document = JsonDocument.Parse(sarif);
 
         var result = document.RootElement.GetProperty("runs")[0].GetProperty("results")[0];
-        Assert.Equal("error", result.GetProperty("level").GetString());
-        Assert.Equal("silentscan/verdict/scan-forced", result.GetProperty("ruleId").GetString());
-        Assert.Equal("Proven", result.GetProperty("properties").GetProperty("tier").GetString());
+        Assert.Equal("note", result.GetProperty("level").GetString());
+        Assert.Equal("silentscan/verdict/scan-forced/low-confidence", result.GetProperty("ruleId").GetString());
+        Assert.Equal("Advisory", result.GetProperty("properties").GetProperty("tier").GetString());
     }
 
     [Fact]
@@ -82,8 +82,8 @@ public sealed class SarifReportWriterTests
         using var document = JsonDocument.Parse(sarif);
 
         var result = document.RootElement.GetProperty("runs")[0].GetProperty("results")[0];
-        Assert.Equal("warning", result.GetProperty("level").GetString());
-        Assert.Equal("Contextual", result.GetProperty("properties").GetProperty("tier").GetString());
+        Assert.Equal("note", result.GetProperty("level").GetString());
+        Assert.Equal("Advisory", result.GetProperty("properties").GetProperty("tier").GetString());
     }
 
     [Fact]
@@ -101,8 +101,8 @@ public sealed class SarifReportWriterTests
         using var document = JsonDocument.Parse(sarif);
 
         var result = document.RootElement.GetProperty("runs")[0].GetProperty("results")[0];
-        Assert.Equal("error", result.GetProperty("level").GetString());
-        Assert.Equal("silentscan/lineage/expression-derived-column", result.GetProperty("ruleId").GetString());
+        Assert.Equal("note", result.GetProperty("level").GetString());
+        Assert.Equal("silentscan/lineage/expression-derived-column/low-confidence", result.GetProperty("ruleId").GetString());
         var message = result.GetProperty("message").GetProperty("text").GetString();
         Assert.Contains("dbo.Orders.CustomerId (indexed)", message, StringComparison.Ordinal);
         Assert.Contains("vw_outer.sql:3", message, StringComparison.Ordinal);
@@ -123,8 +123,8 @@ public sealed class SarifReportWriterTests
         using var document = JsonDocument.Parse(sarif);
 
         var result = document.RootElement.GetProperty("runs")[0].GetProperty("results")[0];
-        Assert.Equal("warning", result.GetProperty("level").GetString());
-        Assert.Equal("Contextual", result.GetProperty("properties").GetProperty("tier").GetString());
+        Assert.Equal("note", result.GetProperty("level").GetString());
+        Assert.Equal("Advisory", result.GetProperty("properties").GetProperty("tier").GetString());
     }
 
     [Fact]

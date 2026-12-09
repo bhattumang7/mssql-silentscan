@@ -12,6 +12,13 @@ public sealed record RulePrecisionEntry(string RuleId, int HighFindings, int Tru
 
 public static class RulePrecisionLedger
 {
+    public const int MinimumDecided = 10;
+
+    public const double MinimumPrecision = 0.5;
+
+    public static bool CapsConfidence(string baseRuleId) =>
+        Entries.Any(entry => entry.RuleId == baseRuleId && entry.Decided >= MinimumDecided && entry.Precision < MinimumPrecision);
+
     public static IReadOnlyList<RulePrecisionEntry> Entries { get; } =
     [
         new("silentscan/call-graph/argument-type-mismatch", 92, 11, 9, 0),
