@@ -181,4 +181,24 @@ public static class DateTimeEqualityScanner
             public override void ExplicitVisit(ColumnReferenceExpression node) => Found = true;
         }
     }
+
+    public static IReadOnlyList<DateTimeEqualityFinding> ScanSchemaExpressions(DatabaseCatalog catalog)
+    {
+        var findings = new List<DateTimeEqualityFinding>();
+        foreach (var (sourcePath, line, wrappedSql) in LevelSemanticsScanner.EnumerateSchemaQueries(catalog))
+        {
+            var parsed = SqlScriptParser.ParseText(sourcePath, wrappedSql, initialQuotedIdentifiers: true, catalog.CompatibilityLevel);
+            if (parsed.HasErrors)
+            {
+                continue;
+            }
+
+            foreach (var finding in Scan(parsed, catalog))
+            {
+                findings.Add(finding with { SourcePath = sourcePath, Line = line, Column = 0 });
+            }
+        }
+
+        return findings;
+    }
 }

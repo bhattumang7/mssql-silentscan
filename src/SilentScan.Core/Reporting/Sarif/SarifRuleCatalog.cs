@@ -58,6 +58,12 @@ public static class SarifRuleCatalog
     public const string SmallmoneyProductSignRuleId = FindingRuleIds.SmallmoneyProductSignRuleId;
     public const string BigintRoundLengthRuleId = FindingRuleIds.BigintRoundLengthRuleId;
     public const string StringBitSignOrSpaceRuleId = FindingRuleIds.StringBitSignOrSpaceRuleId;
+    public const string XmlExistNullPolarityRuleId = FindingRuleIds.XmlExistNullPolarityRuleId;
+    public const string DbcsSubstringEmptyVsNullRuleId = FindingRuleIds.DbcsSubstringEmptyVsNullRuleId;
+    public const string OpenXmlAliasDecimalScaleRuleId = FindingRuleIds.OpenXmlAliasDecimalScaleRuleId;
+    public const string SoundexAlgorithmChangeRuleId = FindingRuleIds.SoundexAlgorithmChangeRuleId;
+    public const string DateToStringLanguageRuleId = FindingRuleIds.DateToStringLanguageRuleId;
+    public const string MergeActionCollationRuleId = FindingRuleIds.MergeActionCollationRuleId;
     public static string LevelSemanticsRuleId(LevelSemanticsKind kind) => FindingRuleIds.LevelSemanticsRuleId(kind);
     public const string ExactApproximateComparisonRuleId = FindingRuleIds.ExactApproximateComparisonRuleId;
     public const string FloatOrderDependentAggregateRuleId = FindingRuleIds.FloatOrderDependentAggregateRuleId;

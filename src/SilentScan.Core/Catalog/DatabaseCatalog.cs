@@ -468,6 +468,8 @@ public sealed class DatabaseCatalog
         }
     }
 
+    public Collation? CatalogCollation { get; set; }
+
     private Collation? _tempdbCollation;
 
     public Collation? TempdbCollation

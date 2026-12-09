@@ -1,6 +1,7 @@
 using SilentScan.Core.Catalog;
 using SilentScan.Core.Parsing;
 using SilentScan.Core.Predicates;
+using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Tests.Predicates;
 
@@ -165,5 +166,104 @@ public sealed class LevelSemanticsScannerTests
         catalog.CompatibilityLevel = level;
 
         Assert.Empty(DateTimeEqualityScanner.Scan(result, catalog));
+    }
+
+    [Fact]
+    public void Level110Rules_FireBelow110_AndStaySilentAt110()
+    {
+        const string sql = """
+            CREATE TYPE dbo.MoneyAmount FROM DECIMAL(18, 4);
+            GO
+            CREATE TABLE dbo.Docs (
+                Id INT NOT NULL PRIMARY KEY,
+                Payload XML NULL,
+                NonNullPayload XML NOT NULL,
+                DbcsName VARCHAR(20) COLLATE Japanese_CI_AS NOT NULL,
+                LatinName VARCHAR(20) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL
+            );
+            GO
+            SELECT Id
+            FROM dbo.Docs
+            WHERE Payload.exist('/a') = 0
+              AND NonNullPayload.exist('/a') = 0;
+            SELECT SUBSTRING(DbcsName, 5, 2), SUBSTRING(LatinName, 5, 2) FROM dbo.Docs;
+            SELECT Amt FROM OPENXML(@h, '/r', 1) WITH (Amt dbo.MoneyAmount);
+            SELECT SOUNDEX('ASHCRAFT'), SOUNDEX('ashcraft'), SOUNDEX('Pfister');
+            """;
+
+        var result = SqlScriptParser.ParseText("test.sql", sql);
+        Assert.False(result.HasErrors, string.Join("; ", result.Errors.Select(e => e.Message)));
+        var catalog = CatalogBuilder.Build([result]);
+        catalog.CompatibilityLevel = 100;
+
+        var at100 = LevelSemanticsScanner.Scan(result, catalog);
+        Assert.Single(at100, f => f.Kind == LevelSemanticsKind.XmlExistNullPolarity);
+        Assert.Single(at100, f => f.Kind == LevelSemanticsKind.DbcsSubstringEmptyVsNull);
+        Assert.Single(at100, f => f.Kind == LevelSemanticsKind.OpenXmlAliasDecimalScale);
+        Assert.Equal(2, at100.Count(f => f.Kind == LevelSemanticsKind.SoundexAlgorithmChange));
+
+        catalog.CompatibilityLevel = 110;
+        var at110 = LevelSemanticsScanner.Scan(result, catalog);
+        Assert.Empty(at110);
+    }
+
+    [Fact]
+    public void Level120Rules_FireBelow120_AndStaySilentAt120()
+    {
+        const string sql = """
+            CREATE TABLE dbo.Target (Id INT NOT NULL PRIMARY KEY, Val INT NOT NULL);
+            CREATE TABLE dbo.Source (Id INT NOT NULL PRIMARY KEY, Val INT NOT NULL);
+            GO
+            SELECT CONVERT(VARCHAR(20), CAST('2020-03-15' AS DATE), 106);
+            SELECT CONVERT(VARCHAR(20), CAST('2020-03-15' AS DATE), 23);
+            MERGE dbo.Target AS t
+            USING dbo.Source AS s ON t.Id = s.Id
+            WHEN MATCHED THEN UPDATE SET t.Val = s.Val
+            OUTPUT $action;
+            """;
+
+        var result = SqlScriptParser.ParseText("test.sql", sql);
+        Assert.False(result.HasErrors, string.Join("; ", result.Errors.Select(e => e.Message)));
+        var catalog = CatalogBuilder.Build([result]);
+        catalog.DefaultCollation = new Collation("SQL_Latin1_General_CP1_CS_AS", CollationSource.DatabaseDefaultFromDdl);
+        catalog.CatalogCollation = new Collation("SQL_Latin1_General_CP1_CI_AS", CollationSource.DatabaseDefaultFromDdl);
+        catalog.CompatibilityLevel = 110;
+
+        var at110 = LevelSemanticsScanner.Scan(result, catalog);
+        Assert.Single(at110, f => f.Kind == LevelSemanticsKind.DateToStringLanguage);
+        Assert.Single(at110, f => f.Kind == LevelSemanticsKind.MergeActionCollation);
+
+        catalog.CompatibilityLevel = 120;
+        Assert.Empty(LevelSemanticsScanner.Scan(result, catalog));
+    }
+
+    [Fact]
+    public void ScanSchemaExpressions_InspectsPersistedComputedColumnsChecksAndFilteredIndexes()
+    {
+        const string sql = """
+            CREATE TABLE dbo.Events (
+                Id INT NOT NULL PRIMARY KEY,
+                CreatedAt DATETIME NOT NULL,
+                MsPart AS DATEPART(millisecond, CreatedAt) PERSISTED,
+                NonPersistedPart AS DATEPART(millisecond, CreatedAt),
+                CONSTRAINT CK_NullStyle CHECK (CONVERT(INT, '5', NULL) = 5)
+            );
+            GO
+            CREATE NONCLUSTERED INDEX IX_Events_Filtered
+            ON dbo.Events (Id)
+            WHERE CreatedAt = CAST('2020-01-01T00:00:00.003' AS DATETIME2(3));
+            """;
+
+        var result = SqlScriptParser.ParseText("schema.sql", sql);
+        Assert.False(result.HasErrors, string.Join("; ", result.Errors.Select(e => e.Message)));
+        var catalog = CatalogBuilder.Build([result]);
+        catalog.CompatibilityLevel = 120;
+
+        var levelFindings = LevelSemanticsScanner.ScanSchemaExpressions(catalog);
+        var dtFindings = DateTimeEqualityScanner.ScanSchemaExpressions(catalog);
+
+        Assert.Single(levelFindings, f => f.Kind == LevelSemanticsKind.DatetimeSubsecondPart);
+        Assert.Single(levelFindings, f => f.Kind == LevelSemanticsKind.ConvertNullStyle);
+        Assert.Single(dtFindings);
     }
 }

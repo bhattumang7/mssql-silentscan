@@ -228,3 +228,139 @@ public sealed class StringBitSignOrSpacePairedOracleTests : LevelSemanticsPaired
         Silent(Case("trailing-spaces-only", "SELECT CAST('1 ' AS BIT) AS V;"), Signed, "CAST('1 ' AS BIT)"),
     ];
 }
+
+[Trait("Category", "Oracle")]
+[Trait("Rule", FindingRuleIds.XmlExistNullPolarityRuleId)]
+public sealed class XmlExistNullPolarityPairedOracleTests : LevelSemanticsPairedOracle
+{
+    private const string Condition = "nullable-xml-negative-exist";
+
+    private const string Docs = "CREATE TABLE dbo.Docs (Id INT NOT NULL, Payload XML NULL, NonNullPayload XML NOT NULL);\nGO\n"
+        + "INSERT dbo.Docs (Id, Payload, NonNullPayload) VALUES (1, N'<a/>', N'<a/>'), (2, N'<b/>', N'<b/>'), (3, NULL, N'<c/>');\nGO\n";
+
+    protected override int? MaximumCompatibilityLevel => 100;
+
+    protected override IReadOnlyList<OracleCase> FiringCases { get; } =
+    [
+        Case(Condition, "SELECT COUNT(*) AS C FROM dbo.Docs WHERE Payload.exist('/a') = 0;", Docs),
+    ];
+
+    protected override IReadOnlyList<SilentCase> SilentCases { get; } =
+    [
+        Silent(Case("non-nullable-xml", "SELECT COUNT(*) AS C FROM dbo.Docs WHERE NonNullPayload.exist('/a') = 0;", Docs), Condition, "NonNullPayload.exist('/a') = 0"),
+        Silent(Case("positive-exist", "SELECT COUNT(*) AS C FROM dbo.Docs WHERE Payload.exist('/a') = 1;", Docs), Condition, "Payload.exist('/a') = 1"),
+    ];
+}
+
+[Trait("Category", "Oracle")]
+[Trait("Rule", FindingRuleIds.DbcsSubstringEmptyVsNullRuleId)]
+public sealed class DbcsSubstringEmptyVsNullPairedOracleTests : LevelSemanticsPairedOracle
+{
+    private const string Condition = "dbcs-varchar-substring";
+
+    private const string Strings = "CREATE TABLE dbo.Items (DbcsName VARCHAR(20) COLLATE Japanese_CI_AS NOT NULL, LatinName VARCHAR(20) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL);\nGO\n"
+        + "INSERT dbo.Items (DbcsName, LatinName) VALUES ('abc', 'abc');\nGO\n";
+
+    protected override int? MaximumCompatibilityLevel => 100;
+
+    protected override IReadOnlyList<OracleCase> FiringCases { get; } =
+    [
+        Case(Condition, "SELECT SUBSTRING(DbcsName, 5, 2) AS V FROM dbo.Items;", Strings),
+    ];
+
+    protected override IReadOnlyList<SilentCase> SilentCases { get; } =
+    [
+        Silent(Case("single-byte-or-nvarchar", "SELECT SUBSTRING(LatinName, 5, 2) AS V FROM dbo.Items;", Strings), Condition, "SUBSTRING(LatinName, 5, 2)"),
+    ];
+}
+
+[Trait("Category", "Oracle")]
+[Trait("Rule", FindingRuleIds.OpenXmlAliasDecimalScaleRuleId)]
+public sealed class OpenXmlAliasDecimalScalePairedOracleTests : LevelSemanticsPairedOracle
+{
+    private const string Condition = "openxml-alias-decimal-column";
+
+    private const string AliasSetup = "CREATE TYPE dbo.MoneyAmount FROM DECIMAL(18, 4);\nGO\n";
+
+    protected override int? MaximumCompatibilityLevel => 100;
+
+    protected override IReadOnlyList<OracleCase> FiringCases { get; } =
+    [
+        Case(Condition, "DECLARE @h INT; EXEC sp_xml_preparedocument @h OUTPUT, N'<r Amt=\"12.3456\"/>'; SELECT Amt FROM OPENXML(@h, '/r', 1) WITH (Amt dbo.MoneyAmount); EXEC sp_xml_removedocument @h;", AliasSetup),
+    ];
+
+    protected override IReadOnlyList<SilentCase> SilentCases { get; } =
+    [
+        Silent(Case("builtin-decimal-column", "DECLARE @h INT; EXEC sp_xml_preparedocument @h OUTPUT, N'<r Amt=\"12.3456\"/>'; SELECT Amt FROM OPENXML(@h, '/r', 1) WITH (Amt DECIMAL(18, 4)); EXEC sp_xml_removedocument @h;"), Condition, "Amt DECIMAL(18, 4)"),
+    ];
+}
+
+[Trait("Category", "Oracle")]
+[Trait("Rule", FindingRuleIds.SoundexAlgorithmChangeRuleId)]
+public sealed class SoundexAlgorithmChangePairedOracleTests : LevelSemanticsPairedOracle
+{
+    private const string Condition = "constant-soundex-differs";
+
+    protected override int? MaximumCompatibilityLevel => 100;
+
+    protected override IReadOnlyList<OracleCase> FiringCases { get; } =
+    [
+        Case(Condition, "SELECT SOUNDEX('ASHCRAFT') AS V;"),
+        Case("pfister", "SELECT SOUNDEX('Pfister') AS V;", proves: Condition),
+    ];
+
+    protected override IReadOnlyList<SilentCase> SilentCases { get; } =
+    [
+        Silent(Case("constant-soundex-matches", "SELECT SOUNDEX('ashcraft') AS V;"), Condition, "SOUNDEX('ashcraft')"),
+    ];
+}
+
+[Trait("Category", "Oracle")]
+[Trait("Rule", FindingRuleIds.DateToStringLanguageRuleId)]
+public sealed class DateToStringLanguagePairedOracleTests : LevelSemanticsPairedOracle
+{
+    private const string Condition = "date-to-string-month-style";
+
+    protected override int? MaximumCompatibilityLevel => 110;
+
+    protected override IReadOnlyList<OracleCase> FiringCases { get; } =
+    [
+        Case(Condition, "SELECT CONVERT(VARCHAR(30), CAST('2020-03-15' AS DATE), 106) AS V;", "SET LANGUAGE German;\nGO\n"),
+    ];
+
+    protected override IReadOnlyList<SilentCase> SilentCases { get; } =
+    [
+        Silent(Case("numeric-only-style", "SELECT CONVERT(VARCHAR(30), CAST('2020-03-15' AS DATE), 23) AS V;", "SET LANGUAGE German;\nGO\n"), Condition, "CONVERT(VARCHAR(30), CAST('2020-03-15' AS DATE), 23)"),
+        Silent(Case("datetime-or-datetime2-source", "SELECT CONVERT(VARCHAR(30), CAST('2020-03-15' AS DATETIME), 106) AS V;", "SET LANGUAGE German;\nGO\n"), Condition, "CONVERT(VARCHAR(30), CAST('2020-03-15' AS DATETIME), 106)"),
+    ];
+}
+
+[Trait("Category", "Oracle")]
+[Trait("Rule", FindingRuleIds.MergeActionCollationRuleId)]
+public sealed class MergeActionCollationPairedOracleTests : LevelSemanticsPairedOracle
+{
+    private const string Condition = "merge-action-different-collations";
+
+    private const string MergeSetup = "ALTER DATABASE CURRENT COLLATE SQL_Latin1_General_CP1_CS_AS;\nGO\n"
+        + "CREATE TABLE dbo.Target (Id INT NOT NULL PRIMARY KEY, Val INT NOT NULL);\n"
+        + "CREATE TABLE dbo.Source (Id INT NOT NULL PRIMARY KEY, Val INT NOT NULL);\n"
+        + "INSERT dbo.Target (Id, Val) VALUES (1, 10);\n"
+        + "INSERT dbo.Source (Id, Val) VALUES (1, 20);\nGO\n";
+
+    private const string MatchingSetup = "CREATE TABLE dbo.Target (Id INT NOT NULL PRIMARY KEY, Val INT NOT NULL);\n"
+        + "CREATE TABLE dbo.Source (Id INT NOT NULL PRIMARY KEY, Val INT NOT NULL);\n"
+        + "INSERT dbo.Target (Id, Val) VALUES (1, 10);\n"
+        + "INSERT dbo.Source (Id, Val) VALUES (1, 20);\nGO\n";
+
+    protected override int? MaximumCompatibilityLevel => 110;
+
+    protected override IReadOnlyList<OracleCase> FiringCases { get; } =
+    [
+        Case(Condition, "MERGE dbo.Target AS t USING dbo.Source AS s ON t.Id = s.Id WHEN MATCHED THEN UPDATE SET t.Val = s.Val OUTPUT CASE WHEN $action = 'update' THEN 1 ELSE 0 END;", MergeSetup),
+    ];
+
+    protected override IReadOnlyList<SilentCase> SilentCases { get; } =
+    [
+        Silent(Case("matching-collations", "MERGE dbo.Target AS t USING dbo.Source AS s ON t.Id = s.Id WHEN MATCHED THEN UPDATE SET t.Val = s.Val OUTPUT $action;", MatchingSetup), Condition, "OUTPUT $action"),
+    ];
+}

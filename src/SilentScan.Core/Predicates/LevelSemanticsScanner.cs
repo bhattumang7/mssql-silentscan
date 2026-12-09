@@ -37,25 +37,62 @@ public static class LevelSemanticsScanner
 
         private const decimal SmallmoneyUnit = 10_000m;
 
-        private readonly Knowledge _atBoundary = OptimizerEnvironment.From(catalog).LanguageAtLeast(LevelSemantics.BoundaryLevel);
+        private readonly OptimizerEnvironment _environment = OptimizerEnvironment.From(catalog);
 
         public List<LevelSemanticsFinding> Findings { get; } = [];
 
         public void OnEnterConvertCall(ConvertCall node, ModuleWalker walker)
         {
             InspectNullStyle(node, node.Style, node.DataType, node.Parameter, walker);
-            InspectConversion(node, node.DataType, node.Parameter, walker);
+            InspectConversion(node, node.DataType, node.Parameter, node.Style, walker);
         }
 
         public void OnEnterTryConvertCall(TryConvertCall node, ModuleWalker walker)
         {
             InspectNullStyle(node, node.Style, node.DataType, node.Parameter, walker);
-            InspectConversion(node, node.DataType, node.Parameter, walker);
+            InspectConversion(node, node.DataType, node.Parameter, node.Style, walker);
         }
 
-        public void OnEnterCastCall(CastCall node, ModuleWalker walker) => InspectConversion(node, node.DataType, node.Parameter, walker);
+        public void OnEnterCastCall(CastCall node, ModuleWalker walker) => InspectConversion(node, node.DataType, node.Parameter, null, walker);
 
-        public void OnEnterTryCastCall(TryCastCall node, ModuleWalker walker) => InspectConversion(node, node.DataType, node.Parameter, walker);
+        public void OnEnterTryCastCall(TryCastCall node, ModuleWalker walker) => InspectConversion(node, node.DataType, node.Parameter, null, walker);
+
+        public void OnBooleanComparisonExpression(BooleanComparisonExpression node, ModuleWalker walker)
+        {
+            if (node.ComparisonType is not (BooleanComparisonType.Equals or BooleanComparisonType.NotEqualToBrackets or BooleanComparisonType.NotEqualToExclamation))
+            {
+                return;
+            }
+
+            var expectedValue = node.ComparisonType == BooleanComparisonType.Equals ? 0L : 1L;
+            InspectXmlExistComparison(node, node.FirstExpression, node.SecondExpression, expectedValue, walker);
+            InspectXmlExistComparison(node, node.SecondExpression, node.FirstExpression, expectedValue, walker);
+        }
+
+        public void OnEnterFromClause(FromClause node, ModuleWalker walker)
+        {
+            foreach (var tableReference in node.TableReferences)
+            {
+                InspectOpenXmlReferences(tableReference);
+            }
+        }
+
+        public void OnEnterOutputClause(OutputClause node, ModuleWalker walker)
+        {
+            if (Catalog.CatalogCollation is not { } catalogCollation
+                || Catalog.DefaultCollation is not { } dataCollation
+                || string.Equals(catalogCollation.Name, dataCollation.Name, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            var probe = new MergeActionProbe();
+            node.Accept(probe);
+            if (probe.Found)
+            {
+                Emit(LevelSemanticsKind.MergeActionCollation, node, $"$action ({catalogCollation.Name} vs {dataCollation.Name})", FindingConfidence.High);
+            }
+        }
 
         public void OnEnterFunctionCall(FunctionCall node, ModuleWalker walker)
         {
@@ -72,6 +109,14 @@ public static class LevelSemanticsScanner
             else if (string.Equals(name, "ROUND", StringComparison.OrdinalIgnoreCase) && node.Parameters.Count >= 2)
             {
                 InspectRound(node, walker);
+            }
+            else if (string.Equals(name, "SUBSTRING", StringComparison.OrdinalIgnoreCase) && node.Parameters.Count == 3)
+            {
+                InspectDbcsSubstring(node, walker);
+            }
+            else if (string.Equals(name, "SOUNDEX", StringComparison.OrdinalIgnoreCase) && node.Parameters.Count == 1)
+            {
+                InspectSoundex(node);
             }
         }
 
@@ -133,7 +178,7 @@ public static class LevelSemanticsScanner
             && Catalog.TryGetProcedureParameters(scope, out var parameters)
             && parameters.Any(parameter => string.Equals(parameter.Name, name, StringComparison.OrdinalIgnoreCase));
 
-        private void InspectConversion(ScalarExpression node, DataTypeReference dataType, ScalarExpression operand, ModuleWalker walker)
+        private void InspectConversion(ScalarExpression node, DataTypeReference dataType, ScalarExpression operand, ScalarExpression? style, ModuleWalker walker)
         {
             var chain = walker.CurrentScopeChain();
             if (SqlTypeReferenceResolver.Resolve(dataType, null, Catalog.TypeAliases) is not { } target
@@ -162,6 +207,93 @@ public static class LevelSemanticsScanner
             else if (target.Category == SqlTypeCategory.Bit && LiteralText(operand) is { } text && LevelSemantics.StringToBitDiffers(text))
             {
                 Emit(LevelSemanticsKind.StringBitSignOrSpace, node, $"'{text}' to bit", FindingConfidence.High);
+            }
+            else if (source.Category == SqlTypeCategory.Date
+                && target.IsStringFamily
+                && style is not null
+                && IntegerLiteralValue(style) is { } styleNumber
+                && LevelSemantics.IsMonthNameDateStyle(styleNumber))
+            {
+                Emit(LevelSemanticsKind.DateToStringLanguage, node, $"{detail} (style {styleNumber.ToString(CultureInfo.InvariantCulture)})", FindingConfidence.Medium);
+            }
+        }
+
+        private void InspectXmlExistComparison(
+            BooleanComparisonExpression comparison,
+            ScalarExpression functionSide,
+            ScalarExpression constantSide,
+            long expectedValue,
+            ModuleWalker walker)
+        {
+            if (functionSide is not FunctionCall { FunctionName.Value: var fn, CallTarget: MultiPartIdentifierCallTarget target }
+                || !string.Equals(fn, "exist", StringComparison.OrdinalIgnoreCase)
+                || IntegerLiteralValue(constantSide) != expectedValue)
+            {
+                return;
+            }
+
+            var columnRef = new ColumnReferenceExpression { MultiPartIdentifier = target.MultiPartIdentifier };
+            var chain = walker.CurrentScopeChain();
+            if (TypeOf(columnRef, chain)?.Category != SqlTypeCategory.Xml
+                || walker.ResolveColumnFacts(columnRef, chain).IsNotNull != false)
+            {
+                return;
+            }
+
+            Emit(LevelSemanticsKind.XmlExistNullPolarity, comparison, $"{UnitOf(columnRef)}.exist()", FindingConfidence.High);
+        }
+
+        private void InspectOpenXmlReferences(TableReference tableReference)
+        {
+            switch (tableReference)
+            {
+                case JoinTableReference join:
+                    InspectOpenXmlReferences(join.FirstTableReference);
+                    InspectOpenXmlReferences(join.SecondTableReference);
+                    break;
+                case JoinParenthesisTableReference parenthesis:
+                    InspectOpenXmlReferences(parenthesis.Join);
+                    break;
+                case OpenXmlTableReference openXml:
+                    foreach (var item in openXml.SchemaDeclarationItems)
+                    {
+                        if (item.ColumnDefinition?.DataType is UserDataTypeReference userType)
+                        {
+                            var aliasName = SchemaObjectNameHelper.Qualify(userType.Name);
+                            if (Catalog.TypeAliases.TryGetValue(aliasName, out var aliasedType)
+                                && aliasedType.Category == SqlTypeCategory.Decimal
+                                && ((aliasedType.Scale ?? 0) > 0 || (aliasedType.Precision ?? 0) > 18))
+                            {
+                                var columnName = item.ColumnDefinition.ColumnIdentifier?.Value ?? aliasName;
+                                Emit(LevelSemanticsKind.OpenXmlAliasDecimalScale, item, $"{columnName} ({aliasName} -> {aliasedType})", FindingConfidence.High);
+                            }
+                        }
+                    }
+
+                    break;
+            }
+        }
+
+        private void InspectDbcsSubstring(FunctionCall node, ModuleWalker walker)
+        {
+            var type = TypeOf(node.Parameters[0], walker.CurrentScopeChain());
+            if (type?.Category != SqlTypeCategory.VarChar)
+            {
+                return;
+            }
+
+            var collationName = type.Collation?.Name ?? Catalog.DefaultCollation?.Name;
+            if (LevelSemantics.IsDbcsCodePage(CollationCodePageCatalog.TryGetCodePage(collationName)))
+            {
+                Emit(LevelSemanticsKind.DbcsSubstringEmptyVsNull, node, $"SUBSTRING on DBCS varchar ({collationName})", FindingConfidence.Medium);
+            }
+        }
+
+        private void InspectSoundex(FunctionCall node)
+        {
+            if (LiteralText(node.Parameters[0]) is { } text && LevelSemantics.SoundexDiffers(text, out var legacy, out var modern))
+            {
+                Emit(LevelSemanticsKind.SoundexAlgorithmChange, node, $"'{text}' ({legacy} -> {modern})", FindingConfidence.High);
             }
         }
 
@@ -229,14 +361,15 @@ public static class LevelSemanticsScanner
 
         private void Emit(LevelSemanticsKind kind, TSqlFragment node, string detail, FindingConfidence confidence)
         {
-            if (_atBoundary == Knowledge.Unknown || (_atBoundary == Knowledge.Yes && kind != LevelSemanticsKind.ConvertNullStyle))
+            var atBoundary = _environment.LanguageAtLeast(LevelSemantics.BoundaryLevelOf(kind));
+            if (atBoundary == Knowledge.Unknown || (atBoundary == Knowledge.Yes && kind != LevelSemanticsKind.ConvertNullStyle))
             {
                 return;
             }
 
             var text = FragmentTextRenderer.SourceText(node, node.LastTokenIndex) ?? FragmentTextRenderer.Render(node);
             Findings.Add(new LevelSemanticsFinding(
-                kind, text, detail, Catalog.CompatibilityLevel, Advisory: _atBoundary == Knowledge.No, sourcePath, node.StartLine, node.StartColumn, confidence));
+                kind, text, detail, Catalog.CompatibilityLevel, Advisory: atBoundary == Knowledge.No, sourcePath, node.StartLine, node.StartColumn, confidence));
         }
 
         private SqlType? TypeOf(ScalarExpression expression, ScopeChain chain) =>
@@ -300,6 +433,66 @@ public static class LevelSemanticsScanner
             public override void ExplicitVisit(ScalarSubquery node) => Found = true;
 
             public override void ExplicitVisit(GlobalVariableExpression node) => Found = true;
+        }
+
+        private sealed class MergeActionProbe : TSqlFragmentVisitor
+        {
+            public bool Found { get; private set; }
+
+            public override void ExplicitVisit(ColumnReferenceExpression node)
+            {
+                if (node.ColumnType == ColumnType.PseudoColumnAction)
+                {
+                    Found = true;
+                }
+            }
+        }
+    }
+
+    public static IReadOnlyList<LevelSemanticsFinding> ScanSchemaExpressions(DatabaseCatalog catalog)
+    {
+        var findings = new List<LevelSemanticsFinding>();
+        foreach (var (sourcePath, line, wrappedSql) in EnumerateSchemaQueries(catalog))
+        {
+            var parsed = SqlScriptParser.ParseText(sourcePath, wrappedSql, initialQuotedIdentifiers: true, catalog.CompatibilityLevel);
+            if (parsed.HasErrors)
+            {
+                continue;
+            }
+
+            foreach (var finding in Scan(parsed, catalog))
+            {
+                findings.Add(finding with { SourcePath = sourcePath, Line = line, Column = 0 });
+            }
+        }
+
+        return findings;
+    }
+
+    internal static IEnumerable<(string SourcePath, int Line, string WrappedSql)> EnumerateSchemaQueries(DatabaseCatalog catalog)
+    {
+        foreach (var reference in catalog.SchemaExpressions)
+        {
+            if (reference.Kind == SchemaDependencyKind.ComputedColumn)
+            {
+                if (reference.ColumnName is not null
+                    && catalog.Find(reference.TableQualifiedName)?.FindColumn(reference.ColumnName, catalog.IdentifierComparer)?.IsPersisted is true)
+                {
+                    yield return (reference.SourcePath, reference.Line, $"SELECT {reference.DefinitionText} FROM {reference.TableQualifiedName};");
+                }
+            }
+            else if (reference.Kind == SchemaDependencyKind.CheckConstraint)
+            {
+                yield return (reference.SourcePath, reference.Line, $"SELECT 1 FROM {reference.TableQualifiedName} WHERE {reference.DefinitionText};");
+            }
+        }
+
+        foreach (var table in catalog.Tables)
+        {
+            foreach (var index in table.Indexes.Where(i => !string.IsNullOrWhiteSpace(i.FilterDefinition)))
+            {
+                yield return (table.SourcePath, table.SourceLine, $"SELECT 1 FROM {table.QualifiedName} WHERE {index.FilterDefinition};");
+            }
         }
     }
 }

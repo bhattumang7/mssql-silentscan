@@ -259,6 +259,9 @@ public static class ScanReportBuilder
             ["MaxTypedColumnScanner"] = MaxTypedColumnScanner.Report(catalog, ruleContext.SearchedColumns),
         };
 
+        AppendSchemaFindings(findingsByRuleId, "LevelSemanticsScanner", LevelSemanticsScanner.ScanSchemaExpressions(catalog));
+        AppendSchemaFindings(findingsByRuleId, "DateTimeEqualityScanner", DateTimeEqualityScanner.ScanSchemaExpressions(catalog));
+
         if (dynamicSqlResult.HarnessFindings is { Count: > 0 } harnessFindings)
         {
             var rulesById = RuleHarness.RuleRegistry.All.ToDictionary(r => r.Id, StringComparer.Ordinal);
@@ -279,6 +282,27 @@ public static class ScanReportBuilder
         return new ScanReport(
             new ParseHealthReport(fileHealth), findingsByRuleId,
             orderedSkippedConstructs, SkippedConstructSummary.From(orderedSkippedConstructs), typedPredicateSummary, dynamicSqlSummary, dynamicSqlFindings);
+    }
+
+    private static void AppendSchemaFindings<TFinding>(
+        Dictionary<string, IReadOnlyList<IFinding>> findingsByRuleId,
+        string ruleId,
+        IReadOnlyList<TFinding> schemaFindings)
+        where TFinding : IFinding
+    {
+        if (schemaFindings.Count == 0)
+        {
+            return;
+        }
+
+        var existing = findingsByRuleId.TryGetValue(ruleId, out var current) ? current : [];
+        findingsByRuleId[ruleId] =
+        [
+            .. existing.Concat(schemaFindings.Cast<IFinding>())
+                .OrderBy(f => f.Location.SourcePath, StringComparer.Ordinal)
+                .ThenBy(f => f.Location.Line)
+                .ThenBy(f => f.Location.Column),
+        ];
     }
 
     private static (HashSet<string> UsableSourcePaths, int UsableCount) CollectUsableSourcePaths(

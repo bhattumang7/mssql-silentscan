@@ -14,6 +14,12 @@ public enum LevelSemanticsKind
     SmallmoneyProductSign,
     BigintRoundLength,
     StringBitSignOrSpace,
+    XmlExistNullPolarity,
+    DbcsSubstringEmptyVsNull,
+    OpenXmlAliasDecimalScale,
+    SoundexAlgorithmChange,
+    DateToStringLanguage,
+    MergeActionCollation,
 }
 
 public sealed record LevelSemanticsFinding(

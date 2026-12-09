@@ -1301,6 +1301,9 @@ public static partial class CatalogBuilder
                 [.. createIndex.Columns.Select(ColumnName)],
                 [.. createIndex.IncludeColumns.Select(c => c.MultiPartIdentifier.Identifiers[^1].Value)],
                 IsFiltered: createIndex.FilterPredicate is not null,
+                FilterDefinition: createIndex.FilterPredicate is { } filter
+                    ? FragmentTextRenderer.SourceText(filter, filter.LastTokenIndex)
+                    : null,
                 IsClustered: createIndex.Clustered == true,
                 KeyColumnIsDescendingRaw: DescendingFlags(createIndex.Columns),
                 IgnoreDupKey: ignoreDupKey,

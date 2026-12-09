@@ -5,18 +5,16 @@ namespace SilentScan.Verify.Oracle;
 [VerifierSupport]
 internal static class CompatibilityLevelProbe
 {
-    private const int BoundaryLevel = 130;
+    private const int DefaultBoundaryLevel = 130;
 
-    private const int LegacyLevel = 120;
-
-    public static Perturbation Describe(int? currentLevel, bool advisory, string expression)
+    public static Perturbation Describe(int? currentLevel, bool advisory, string expression, int boundaryLevel = DefaultBoundaryLevel)
     {
         if (currentLevel is not { } current)
         {
             return Perturbation.NotApplicable("The database compatibility level is not known, so the level cannot be switched to compare.");
         }
 
-        var target = advisory ? BoundaryLevel : LegacyLevel;
+        var target = advisory ? boundaryLevel : boundaryLevel - 10;
         bool Names(string statement) =>
             statement.Contains(expression, StringComparison.OrdinalIgnoreCase)
             || statement.Contains(expression.Replace("'", "''", StringComparison.Ordinal), StringComparison.OrdinalIgnoreCase);

@@ -53,7 +53,10 @@ public static class CompatibilityMigrationAnalyzer
         var targetWithPinsItems = ExtractItems(targetReportWithPins, includeAdvisorySilentChanges: false, out _);
         var targetWithoutPinsItems = ExtractItems(targetReportWithoutPins, includeAdvisorySilentChanges: false, out _);
 
-        var silentResultChanges = crossing130 ? new List<MigrationFindingChange>(currentAdvisorySilent) : [];
+        var silentResultChanges = currentAdvisorySilent
+            .Where(item => currentLevel is { } curLevel && curLevel < item.BoundaryLevel && targetLevel >= item.BoundaryLevel)
+            .Select(item => item.Change)
+            .ToList();
         var (resolved, blockedByPin) = ClassifyCurrentItems(currentItems, targetWithPinsItems, targetWithoutPinsItems);
         var introduced = CollectIntroduced(currentItems, targetWithPinsItems, crossing130, silentResultChanges);
 
@@ -110,15 +113,15 @@ public static class CompatibilityMigrationAnalyzer
         var remainingCurrent = CountKeys(currentItems);
         var introduced = new List<MigrationFindingChange>();
 
-        foreach (var item in targetWithPinsItems.Where(item => !TryConsume(remainingCurrent, item.Key)))
+        foreach (var change in targetWithPinsItems.Where(item => !TryConsume(remainingCurrent, item.Key)).Select(item => item.Change))
         {
-            if (crossing130 && item.Change.RuleId is FindingRuleIds.WriteLossTemporalPrecisionLossRuleId or FindingRuleIds.WriteLossTemporalScaleNarrowingRuleId)
+            if (crossing130 && change.RuleId is FindingRuleIds.WriteLossTemporalPrecisionLossRuleId or FindingRuleIds.WriteLossTemporalScaleNarrowingRuleId)
             {
-                silentResultChanges.Add(item.Change);
+                silentResultChanges.Add(change);
             }
             else
             {
-                introduced.Add(item.Change);
+                introduced.Add(change);
             }
         }
 
@@ -129,10 +132,12 @@ public static class CompatibilityMigrationAnalyzer
 
     private readonly record struct ExtractedItem(FindingKey Key, MigrationFindingChange Change);
 
+    private readonly record struct AdvisorySilentItem(int BoundaryLevel, MigrationFindingChange Change);
+
     private static List<ExtractedItem> ExtractItems(
         ScanReport report,
         bool includeAdvisorySilentChanges,
-        out List<MigrationFindingChange> advisorySilentChanges)
+        out List<AdvisorySilentItem> advisorySilentChanges)
     {
         advisorySilentChanges = [];
         var items = new List<ExtractedItem>();
@@ -150,11 +155,11 @@ public static class CompatibilityMigrationAnalyzer
                     Summarize(finding, ruleId),
                     finding.Confidence);
 
-                if (IsAdvisorySilentResultChange(finding))
+                if (AdvisoryBoundaryLevel(finding) is { } boundaryLevel)
                 {
                     if (includeAdvisorySilentChanges)
                     {
-                        advisorySilentChanges.Add(change);
+                        advisorySilentChanges.Add(new AdvisorySilentItem(boundaryLevel, change));
                     }
 
                     continue;
@@ -167,11 +172,11 @@ public static class CompatibilityMigrationAnalyzer
         return items;
     }
 
-    private static bool IsAdvisorySilentResultChange(IFinding finding) => finding switch
+    private static int? AdvisoryBoundaryLevel(IFinding finding) => finding switch
     {
-        LevelSemanticsFinding { Advisory: true } => true,
-        DateTimeEqualityFinding { Advisory: true } => true,
-        _ => false,
+        LevelSemanticsFinding { Advisory: true } levelSemantics => LevelSemantics.BoundaryLevelOf(levelSemantics.Kind),
+        DateTimeEqualityFinding { Advisory: true } => LevelSemantics.BoundaryLevel,
+        _ => null,
     };
 
     private static string ResolveRuleId(IFinding finding, string fallback) =>

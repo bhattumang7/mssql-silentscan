@@ -193,6 +193,79 @@ internal static class LevelSemantics
         return rest.All(char.IsAsciiDigit);
     }
 
+    public static int BoundaryLevelOf(LevelSemanticsKind kind) => kind switch
+    {
+        LevelSemanticsKind.XmlExistNullPolarity
+            or LevelSemanticsKind.DbcsSubstringEmptyVsNull
+            or LevelSemanticsKind.OpenXmlAliasDecimalScale
+            or LevelSemanticsKind.SoundexAlgorithmChange => 110,
+        LevelSemanticsKind.DateToStringLanguage
+            or LevelSemanticsKind.MergeActionCollation => 120,
+        _ => BoundaryLevel,
+    };
+
+    public static bool IsDbcsCodePage(int? codePage) => codePage is 932 or 936 or 949 or 950;
+
+    public static bool IsMonthNameDateStyle(long style) => style is 0 or 6 or 7 or 9 or 13 or 100 or 106 or 107 or 109 or 113;
+
+    public static bool SoundexDiffers(string text, out string legacyCode, out string modernCode)
+    {
+        legacyCode = ComputeSoundex(text, modern: false);
+        modernCode = ComputeSoundex(text, modern: true);
+        return !string.Equals(legacyCode, modernCode, StringComparison.Ordinal);
+    }
+
+    private static string ComputeSoundex(string text, bool modern)
+    {
+        if (string.IsNullOrEmpty(text) || SoundexDigit(text[0]) is not { } firstDigit)
+        {
+            return "0000";
+        }
+
+        Span<char> output = ['0', '0', '0', '0'];
+        output[0] = char.ToUpperInvariant(text[0]);
+        var writeIndex = 1;
+        var previousCode = modern ? firstDigit : output[0];
+
+        for (var i = 1; i < text.Length && writeIndex < 4; i++)
+        {
+            var ch = text[i];
+            if (SoundexDigit(ch) is not { } code)
+            {
+                break;
+            }
+
+            if (code == '0')
+            {
+                previousCode = KeepSoundexCodeAcrossZero(ch, modern, previousCode);
+                continue;
+            }
+
+            if (code != previousCode)
+            {
+                output[writeIndex++] = code;
+                previousCode = code;
+            }
+        }
+
+        return new string(output);
+    }
+
+    private static char KeepSoundexCodeAcrossZero(char ch, bool modern, char previousCode) =>
+        modern && (ch == 'H' || ch == 'W') ? previousCode : '0';
+
+    private static char? SoundexDigit(char ch) => char.ToUpperInvariant(ch) switch
+    {
+        'A' or 'E' or 'H' or 'I' or 'O' or 'U' or 'W' or 'Y' => '0',
+        'B' or 'F' or 'P' or 'V' => '1',
+        'C' or 'G' or 'J' or 'K' or 'Q' or 'S' or 'X' or 'Z' => '2',
+        'D' or 'T' => '3',
+        'L' => '4',
+        'M' or 'N' => '5',
+        'R' => '6',
+        _ => null,
+    };
+
     public static bool SmallmoneyProductFlips(long firstRaw, long secondRaw)
     {
         var product = firstRaw * secondRaw;

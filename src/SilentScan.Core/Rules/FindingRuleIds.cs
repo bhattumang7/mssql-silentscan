@@ -68,6 +68,12 @@ public static class FindingRuleIds
     public const string SmallmoneyProductSignRuleId = "silentscan/correctness/smallmoney-product-sign";
     public const string BigintRoundLengthRuleId = "silentscan/correctness/bigint-round-length";
     public const string StringBitSignOrSpaceRuleId = "silentscan/correctness/string-to-bit-sign-or-space";
+    public const string XmlExistNullPolarityRuleId = "silentscan/correctness/xml-exist-null-polarity";
+    public const string DbcsSubstringEmptyVsNullRuleId = "silentscan/correctness/dbcs-substring-empty-vs-null";
+    public const string OpenXmlAliasDecimalScaleRuleId = "silentscan/correctness/openxml-alias-decimal-scale";
+    public const string SoundexAlgorithmChangeRuleId = "silentscan/correctness/soundex-algorithm-change";
+    public const string DateToStringLanguageRuleId = "silentscan/correctness/date-to-string-language";
+    public const string MergeActionCollationRuleId = "silentscan/correctness/merge-action-collation";
     public static string LevelSemanticsRuleId(LevelSemanticsKind kind) => kind switch
     {
         LevelSemanticsKind.ConvertNullStyle => ConvertNullStyleRuleId,
@@ -77,6 +83,12 @@ public static class FindingRuleIds
         LevelSemanticsKind.SmallmoneyProductSign => SmallmoneyProductSignRuleId,
         LevelSemanticsKind.BigintRoundLength => BigintRoundLengthRuleId,
         LevelSemanticsKind.StringBitSignOrSpace => StringBitSignOrSpaceRuleId,
+        LevelSemanticsKind.XmlExistNullPolarity => XmlExistNullPolarityRuleId,
+        LevelSemanticsKind.DbcsSubstringEmptyVsNull => DbcsSubstringEmptyVsNullRuleId,
+        LevelSemanticsKind.OpenXmlAliasDecimalScale => OpenXmlAliasDecimalScaleRuleId,
+        LevelSemanticsKind.SoundexAlgorithmChange => SoundexAlgorithmChangeRuleId,
+        LevelSemanticsKind.DateToStringLanguage => DateToStringLanguageRuleId,
+        LevelSemanticsKind.MergeActionCollation => MergeActionCollationRuleId,
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unhandled LevelSemanticsKind."),
     };
     public const string ExactApproximateComparisonRuleId = "silentscan/predicates/exact-approximate-comparison";
