@@ -69,6 +69,7 @@ public static partial class ControlFlowRiskScanner
         public void OnBooleanComparisonExpression(BooleanComparisonExpression node, ModuleWalker walker)
         {
             InspectHashFamilyMismatch(node, walker);
+            InspectIsNumericFilter(node, walker);
             InspectEmptyStringOperand(node.FirstExpression, node.SecondExpression, walker);
             InspectEmptyStringOperand(node.SecondExpression, node.FirstExpression, walker);
             InspectQuotientAgainstFraction(node.FirstExpression, [node.SecondExpression], walker);
@@ -1075,6 +1076,34 @@ public static partial class ControlFlowRiskScanner
                 FragmentOffsetInModule: walker.OffsetInCurrentModule(node),
                 ReplacementFragmentText: $"SWITCHOFFSET({value}, {offset})"));
         }
+
+        private void InspectIsNumericFilter(BooleanComparisonExpression node, ModuleWalker walker)
+        {
+            if (node.ComparisonType != BooleanComparisonType.Equals
+                || (IsNumericCall(node.FirstExpression, node.SecondExpression) ?? IsNumericCall(node.SecondExpression, node.FirstExpression)) is not { } argument
+                || TypeOf(argument, walker) is not { IsStringFamily: true }
+                || argument is not ColumnReferenceExpression)
+            {
+                return;
+            }
+
+            var text = GlobalReadAfterResetDetector.TextOf(argument, argument);
+            Findings.Add(new ControlFlowRiskFinding(
+                ControlFlowRiskFindingKind.IsNumericAcceptsNonNumbers,
+                CurrentModule(walker), sourcePath, node.StartLine, node.StartColumn,
+                $"ISNUMERIC also accepts currency signs, separators and signs, so this keeps values of '{text}' that are not numbers.",
+                FindingConfidence.Medium,
+                RewritableFragmentText: GlobalReadAfterResetDetector.TextOf(node, node),
+                FragmentOffsetInModule: walker.OffsetInCurrentModule(node),
+                ReplacementFragmentText: $"TRY_CONVERT(FLOAT, {text}) IS NOT NULL"));
+        }
+
+        private static ScalarExpression? IsNumericCall(ScalarExpression call, ScalarExpression other) =>
+            other is IntegerLiteral { Value: "1" }
+            && call is FunctionCall { CallTarget: null, Parameters: [var argument] } function
+            && function.FunctionName.Value.Equals("ISNUMERIC", StringComparison.OrdinalIgnoreCase)
+                ? argument
+                : null;
 
         [System.Text.RegularExpressions.GeneratedRegex(@"(\d{1,2}:\d{2}:\d{2}):(\d{1,2})(?![\d:])")]
         private static partial System.Text.RegularExpressions.Regex ColonFraction { get; }

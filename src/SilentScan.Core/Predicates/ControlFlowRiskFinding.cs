@@ -50,6 +50,8 @@ public enum ControlFlowRiskFindingKind
 
     IntegerQuotientRounded,
 
+    IsNumericAcceptsNonNumbers,
+
     ColonFractionReadAsMilliseconds,
 
     ToDateTimeOffsetRelabels,
