@@ -1076,7 +1076,8 @@ public static class TypedPredicateExtractor
             var wider = (first.Scale ?? 0) >= (second.Scale ?? 0)
                 ? (Expression: node.FirstExpression, Type: first)
                 : (Expression: node.SecondExpression, Type: second);
-            if (ReferencedName(wider.Expression) is { } name && !IsNumericRoundAbortOnAt(node))
+            var named = wider.Expression is FunctionCall { Parameters: [var summed] } ? summed : wider.Expression;
+            if (ReferencedName(named) is { } name && !IsNumericRoundAbortOnAt(node))
             {
                 AddFunctionArgumentFinding(name, WriteLossKind.DecimalScaleCut, result, wider.Type, node);
             }

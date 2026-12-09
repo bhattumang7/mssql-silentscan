@@ -9,6 +9,7 @@ internal static class DecimalArithmetic
     {
         ParenthesisExpression parenthesized => IsDeclaredOperand(parenthesized.Expression),
         ColumnReferenceExpression or VariableReference or CastCall or ConvertCall => true,
+        FunctionCall { OverClause: null, Parameters: [var summed] } call when call.FunctionName.Value.Equals("SUM", StringComparison.OrdinalIgnoreCase) => IsDeclaredOperand(summed),
         _ => false,
     };
 
