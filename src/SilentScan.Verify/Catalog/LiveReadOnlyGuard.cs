@@ -53,6 +53,23 @@ public static class LiveReadOnlyGuard
         return command;
     }
 
+    public static SqlCommand CreateShowStatisticsDensityVectorCommand(
+        this SqlConnection connection,
+        string schemaName,
+        string tableName,
+        string statisticsName,
+        int commandTimeoutSeconds = DefaultCommandTimeoutSeconds)
+    {
+        var qualifiedObject = $"[{schemaName.Replace("]", "]]", StringComparison.Ordinal)}].[{tableName.Replace("]", "]]", StringComparison.Ordinal)}]";
+        var escapedObject = qualifiedObject.Replace("'", "''", StringComparison.Ordinal);
+        var escapedStat = statisticsName.Replace("'", "''", StringComparison.Ordinal);
+
+        var command = connection.CreateCommand();
+        command.CommandText = $"DBCC SHOW_STATISTICS (N'{escapedObject}', N'{escapedStat}') WITH DENSITY_VECTOR, NO_INFOMSGS;";
+        command.CommandTimeout = commandTimeoutSeconds;
+        return command;
+    }
+
     public static SqlCommand CreateReadOnlyCommand(
         this SqlConnection connection,
         string commandText,

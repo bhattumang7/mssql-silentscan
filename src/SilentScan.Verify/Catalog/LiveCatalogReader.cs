@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.Data.SqlClient;
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 using SilentScan.Core.Catalog;
@@ -48,6 +49,7 @@ public sealed class LiveCatalogReader
         catalog.IsAnsiNullDefaultOn = await ReadIsAnsiNullDefaultOnAsync(connection, cancellationToken);
         catalog.IsLocalCursorDefault = await ReadIsLocalCursorDefaultAsync(connection, cancellationToken);
         catalog.IsReadCommittedSnapshotOn = await ReadIsReadCommittedSnapshotOnAsync(connection, cancellationToken);
+        catalog.ServerOptimizerConfig = await ReadServerOptimizerConfigAsync(connection, cancellationToken);
 
         foreach (var (qualifiedName, underlyingType) in await ReadTypeAliasesAsync(connection, cancellationToken))
         {
@@ -66,7 +68,8 @@ public sealed class LiveCatalogReader
 
         var tables = await ReadTablesAsync(connection, cancellationToken);
         var columnsByTable = await ReadColumnsAsync(connection, catalog.Skipped, cancellationToken);
-        var indexesByTable = await ReadIndexesAsync(connection, cancellationToken);
+        var pageCountsByIndex = await ReadIndexPageCountsAsync(connection, cancellationToken);
+        var indexesByTable = await ReadIndexesAsync(connection, pageCountsByIndex, cancellationToken);
         var statisticsByTable = await ReadStatisticsAsync(connection, cancellationToken);
         var rowCountByTable = await ReadTableRowCountsAsync(connection, cancellationToken);
         var filegroupByTable = await ReadTableFilegroupsAsync(connection, cancellationToken);
@@ -108,7 +111,8 @@ public sealed class LiveCatalogReader
                     : null,
                 FullTextKeyColumnName: fullTextIndexTables.GetValueOrDefault(objectId),
                 PartitioningColumnName: partitioningColumnName,
-                RowCount: rowCountByTable.TryGetValue(objectId, out var rowCount) ? rowCount : null));
+                RowCount: rowCountByTable.TryGetValue(objectId, out var rowCount) ? rowCount : null,
+                DataPageCount: ResolveTableDataPageCount(pageCountsByIndex, objectId)));
         }
 
         foreach (var (schemaName, functionName, columns) in await ReadClrTableValuedFunctionShapesAsync(connection, catalog.Skipped, cancellationToken))
@@ -1271,7 +1275,9 @@ public sealed class LiveCatalogReader
     }
 
     private static async Task<Dictionary<int, List<CatalogIndex>>> ReadIndexesAsync(
-        SqlConnection connection, CancellationToken cancellationToken)
+        SqlConnection connection,
+        Dictionary<(int ObjectId, int IndexId), (long InRowDataPages, long UsedPages)> pageCountsByIndex,
+        CancellationToken cancellationToken)
     {
 
         const string sql = """
@@ -1307,7 +1313,7 @@ public sealed class LiveCatalogReader
         var jsonPaths = rowsByIndex.Values.Any(row => IsJsonIndexType(row.TypeDesc))
             ? await ReadJsonIndexPathsAsync(connection, cancellationToken)
             : [];
-        return BuildIndexesByTable(rowsByIndex, jsonPaths);
+        return BuildIndexesByTable(rowsByIndex, jsonPaths, pageCountsByIndex);
     }
 
     private static bool IsJsonIndexType(string typeDesc) => string.Equals(typeDesc, "JSON", StringComparison.OrdinalIgnoreCase);
@@ -1393,7 +1399,8 @@ public sealed class LiveCatalogReader
 
     private static Dictionary<int, List<CatalogIndex>> BuildIndexesByTable(
         Dictionary<(int ObjectId, int IndexId), IndexRow> rowsByIndex,
-        Dictionary<(int ObjectId, int IndexId), List<string>> jsonPaths)
+        Dictionary<(int ObjectId, int IndexId), List<string>> jsonPaths,
+        Dictionary<(int ObjectId, int IndexId), (long InRowDataPages, long UsedPages)> pageCountsByIndex)
     {
         var indexesByTable = new Dictionary<int, List<CatalogIndex>>();
         foreach (var ((objectId, indexId), row) in rowsByIndex)
@@ -1427,7 +1434,8 @@ public sealed class LiveCatalogReader
                 IsHash: string.Equals(row.TypeDesc, "NONCLUSTERED HASH", StringComparison.OrdinalIgnoreCase),
                 IndexId: indexId,
                 IsJsonIndex: IsJsonIndexType(row.TypeDesc),
-                JsonPaths: jsonPaths.GetValueOrDefault((objectId, indexId)));
+                JsonPaths: jsonPaths.GetValueOrDefault((objectId, indexId)),
+                PageCount: pageCountsByIndex.TryGetValue((objectId, indexId), out var pageCount) ? pageCount.UsedPages : null);
 
             if (!indexesByTable.TryGetValue(objectId, out var indexes))
             {
@@ -1445,9 +1453,11 @@ public sealed class LiveCatalogReader
         SqlConnection connection, CancellationToken cancellationToken)
     {
         const string sql = """
-            SELECT s.object_id, s.stats_id, s.name, s.no_recompute, s.auto_created, c.name AS column_name, s.filter_definition
+            SELECT s.object_id, s.stats_id, s.name, s.no_recompute, s.auto_created, c.name AS column_name, s.filter_definition,
+                   sch.name AS schema_name, t.name AS table_name
             FROM sys.stats s
             JOIN sys.tables t ON t.object_id = s.object_id
+            JOIN sys.schemas sch ON sch.schema_id = t.schema_id
             JOIN sys.stats_columns sc ON sc.object_id = s.object_id AND sc.stats_id = s.stats_id
             JOIN sys.columns c ON c.object_id = sc.object_id AND c.column_id = sc.column_id
             WHERE t.is_ms_shipped = 0
@@ -1456,43 +1466,290 @@ public sealed class LiveCatalogReader
 
         await using var command = connection.CreateReadOnlyCommand(sql);
 
-        var rowsByStat = new Dictionary<(int ObjectId, int StatsId), (string Name, bool NoRecompute, bool IsAutoCreated, List<string> KeyColumns, string? Filter)>();
+        var rowsByStat = new Dictionary<(int ObjectId, int StatsId), (string Name, bool NoRecompute, bool IsAutoCreated, List<string> KeyColumns, string? Filter, string SchemaName, string TableName)>();
         var statOrderByTable = new Dictionary<int, List<(int ObjectId, int StatsId)>>();
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
+        await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
         {
-            var objectId = reader.GetInt32(0);
-            var statsId = reader.GetInt32(1);
-            var key = (objectId, statsId);
-
-            if (!rowsByStat.TryGetValue(key, out var row))
+            while (await reader.ReadAsync(cancellationToken))
             {
-                row = (reader.GetString(2), reader.GetBoolean(3), reader.GetBoolean(4), [],
-                    await reader.IsDBNullAsync(6, cancellationToken) ? null : reader.GetString(6));
-                rowsByStat[key] = row;
+                var objectId = reader.GetInt32(0);
+                var statsId = reader.GetInt32(1);
+                var key = (objectId, statsId);
 
-                if (!statOrderByTable.TryGetValue(objectId, out var order))
+                if (!rowsByStat.TryGetValue(key, out var row))
                 {
-                    order = [];
-                    statOrderByTable[objectId] = order;
+                    row = (
+                        reader.GetString(2),
+                        reader.GetBoolean(3),
+                        reader.GetBoolean(4),
+                        [],
+                        await reader.IsDBNullAsync(6, cancellationToken) ? null : reader.GetString(6),
+                        reader.GetString(7),
+                        reader.GetString(8));
+                    rowsByStat[key] = row;
+
+                    if (!statOrderByTable.TryGetValue(objectId, out var order))
+                    {
+                        order = [];
+                        statOrderByTable[objectId] = order;
+                    }
+
+                    order.Add(key);
                 }
 
-                order.Add(key);
+                row.KeyColumns.Add(reader.GetString(5));
             }
-
-            row.KeyColumns.Add(reader.GetString(5));
         }
+
+        var propertiesByStat = await ReadStatisticsPropertiesAsync(connection, cancellationToken);
+        var histogramsByStat = await ReadStatisticsHistogramsAsync(connection, cancellationToken);
+        var densityVectorsByStat = await ReadStatisticsDensityVectorsAsync(connection, rowsByStat, propertiesByStat, cancellationToken);
 
         var statisticsByTable = new Dictionary<int, List<CatalogStatisticsInfo>>();
         foreach (var (objectId, order) in statOrderByTable)
         {
             statisticsByTable[objectId] = order
-                .Select(key => rowsByStat[key])
-                .Select(row => new CatalogStatisticsInfo(row.Name, row.NoRecompute, row.IsAutoCreated, row.KeyColumns, row.Filter))
+                .Select(key =>
+                {
+                    var row = rowsByStat[key];
+                    return new CatalogStatisticsInfo(
+                        row.Name,
+                        row.NoRecompute,
+                        row.IsAutoCreated,
+                        row.KeyColumns,
+                        row.Filter,
+                        propertiesByStat.GetValueOrDefault(key),
+                        histogramsByStat.GetValueOrDefault(key),
+                        densityVectorsByStat.GetValueOrDefault(key));
+                })
                 .ToList();
         }
 
         return statisticsByTable;
+    }
+
+    private static async Task<Dictionary<(int ObjectId, int StatsId), CatalogStatisticsProperties>> ReadStatisticsPropertiesAsync(
+        SqlConnection connection, CancellationToken cancellationToken)
+    {
+        const string sql = """
+            SELECT s.object_id, s.stats_id, sp.rows, sp.rows_sampled, sp.steps, sp.unfiltered_rows, sp.modification_counter
+            FROM sys.stats s
+            JOIN sys.tables t ON t.object_id = s.object_id
+            CROSS APPLY sys.dm_db_stats_properties(s.object_id, s.stats_id) sp
+            WHERE t.is_ms_shipped = 0;
+            """;
+
+        var result = new Dictionary<(int ObjectId, int StatsId), CatalogStatisticsProperties>();
+        try
+        {
+            await using var command = connection.CreateReadOnlyCommand(sql);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                var key = (reader.GetInt32(0), reader.GetInt32(1));
+                result[key] = new CatalogStatisticsProperties(
+                    Rows: await reader.IsDBNullAsync(2, cancellationToken) ? null : reader.GetInt64(2),
+                    RowsSampled: await reader.IsDBNullAsync(3, cancellationToken) ? null : reader.GetInt64(3),
+                    Steps: await reader.IsDBNullAsync(4, cancellationToken) ? null : reader.GetInt32(4),
+                    UnfilteredRows: await reader.IsDBNullAsync(5, cancellationToken) ? null : reader.GetInt64(5),
+                    ModificationCounter: await reader.IsDBNullAsync(6, cancellationToken) ? null : reader.GetInt64(6));
+            }
+        }
+        catch (SqlException)
+        {
+            return result;
+        }
+
+        return result;
+    }
+
+    private static async Task<Dictionary<(int ObjectId, int StatsId), List<CatalogHistogramStep>>> ReadStatisticsHistogramsAsync(
+        SqlConnection connection, CancellationToken cancellationToken)
+    {
+        const string sql = """
+            SELECT s.object_id, s.stats_id, h.step_number, h.range_high_key,
+                   h.range_rows, h.equal_rows, h.distinct_range_rows, h.average_range_rows
+            FROM sys.stats s
+            JOIN sys.tables t ON t.object_id = s.object_id
+            CROSS APPLY sys.dm_db_stats_histogram(s.object_id, s.stats_id) h
+            WHERE t.is_ms_shipped = 0
+            ORDER BY s.object_id, s.stats_id, h.step_number;
+            """;
+
+        var result = new Dictionary<(int ObjectId, int StatsId), List<CatalogHistogramStep>>();
+        try
+        {
+            await using var command = connection.CreateReadOnlyCommand(sql);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                var key = (reader.GetInt32(0), reader.GetInt32(1));
+                if (!result.TryGetValue(key, out var steps))
+                {
+                    steps = [];
+                    result[key] = steps;
+                }
+
+                steps.Add(await ReadHistogramStepAsync(reader, cancellationToken));
+            }
+        }
+        catch (SqlException)
+        {
+            return result;
+        }
+
+        return result;
+    }
+
+    private static async Task<CatalogHistogramStep> ReadHistogramStepAsync(
+        SqlDataReader reader,
+        CancellationToken cancellationToken)
+    {
+        var rangeHighKey = await reader.IsDBNullAsync(3, cancellationToken) ? null : reader.GetValue(3);
+        var rangeHighKeyText = rangeHighKey is null ? null : Convert.ToString(rangeHighKey, CultureInfo.InvariantCulture);
+        return new CatalogHistogramStep(
+            RangeHighKey: rangeHighKey,
+            RangeHighKeyText: rangeHighKeyText,
+            RangeRows: await ReadDoubleOrZeroAsync(reader, 4, cancellationToken),
+            EqualRows: await ReadDoubleOrZeroAsync(reader, 5, cancellationToken),
+            DistinctRangeRows: await ReadDoubleOrZeroAsync(reader, 6, cancellationToken),
+            AverageRangeRows: await ReadDoubleOrZeroAsync(reader, 7, cancellationToken));
+    }
+
+    private static async Task<double> ReadDoubleOrZeroAsync(
+        SqlDataReader reader,
+        int ordinal,
+        CancellationToken cancellationToken) =>
+        await reader.IsDBNullAsync(ordinal, cancellationToken)
+            ? 0.0
+            : Convert.ToDouble(reader.GetValue(ordinal), CultureInfo.InvariantCulture);
+
+    private static async Task<Dictionary<(int ObjectId, int StatsId), List<CatalogDensityVectorEntry>>> ReadStatisticsDensityVectorsAsync(
+        SqlConnection connection,
+        Dictionary<(int ObjectId, int StatsId), (string Name, bool NoRecompute, bool IsAutoCreated, List<string> KeyColumns, string? Filter, string SchemaName, string TableName)> rowsByStat,
+        Dictionary<(int ObjectId, int StatsId), CatalogStatisticsProperties> propertiesByStat,
+        CancellationToken cancellationToken)
+    {
+        var result = new Dictionary<(int ObjectId, int StatsId), List<CatalogDensityVectorEntry>>();
+        foreach (var (key, row) in rowsByStat)
+        {
+            if (propertiesByStat.TryGetValue(key, out var props) && props.Steps is <= 0)
+            {
+                continue;
+            }
+
+            try
+            {
+                await using var command = connection.CreateShowStatisticsDensityVectorCommand(row.SchemaName, row.TableName, row.Name);
+                await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+                var entries = new List<CatalogDensityVectorEntry>();
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    var allDensity = await reader.IsDBNullAsync(0, cancellationToken) ? 0.0 : Convert.ToDouble(reader.GetValue(0), CultureInfo.InvariantCulture);
+                    var avgLength = await reader.IsDBNullAsync(1, cancellationToken) ? 0.0 : Convert.ToDouble(reader.GetValue(1), CultureInfo.InvariantCulture);
+                    var columnsRaw = await reader.IsDBNullAsync(2, cancellationToken) ? string.Empty : reader.GetString(2);
+                    var columns = columnsRaw.Split(", ", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                    entries.Add(new CatalogDensityVectorEntry(columns, allDensity, avgLength));
+                }
+
+                if (entries.Count > 0)
+                {
+                    result[key] = entries;
+                }
+            }
+            catch (SqlException)
+            {
+                break;
+            }
+        }
+
+        return result;
+    }
+
+    private static async Task<Dictionary<(int ObjectId, int IndexId), (long InRowDataPages, long UsedPages)>> ReadIndexPageCountsAsync(
+        SqlConnection connection, CancellationToken cancellationToken)
+    {
+        const string sql = """
+            SELECT ps.object_id, ps.index_id, SUM(ps.in_row_data_page_count), SUM(ps.used_page_count)
+            FROM sys.dm_db_partition_stats ps
+            JOIN sys.tables t ON t.object_id = ps.object_id
+            WHERE t.is_ms_shipped = 0
+            GROUP BY ps.object_id, ps.index_id;
+            """;
+
+        await using var command = connection.CreateReadOnlyCommand(sql);
+
+        var pageCounts = new Dictionary<(int ObjectId, int IndexId), (long InRowDataPages, long UsedPages)>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            pageCounts[(reader.GetInt32(0), reader.GetInt32(1))] = (reader.GetInt64(2), reader.GetInt64(3));
+        }
+
+        return pageCounts;
+    }
+
+    private static long? ResolveTableDataPageCount(
+        Dictionary<(int ObjectId, int IndexId), (long InRowDataPages, long UsedPages)> pageCountsByIndex,
+        int objectId)
+    {
+        if (pageCountsByIndex.TryGetValue((objectId, 1), out var clustered))
+        {
+            return clustered.InRowDataPages > 0 ? clustered.InRowDataPages : clustered.UsedPages;
+        }
+
+        if (pageCountsByIndex.TryGetValue((objectId, 0), out var heap))
+        {
+            return heap.InRowDataPages > 0 ? heap.InRowDataPages : heap.UsedPages;
+        }
+
+        return null;
+    }
+
+    private static async Task<ServerOptimizerConfig?> ReadServerOptimizerConfigAsync(
+        SqlConnection connection, CancellationToken cancellationToken)
+    {
+        const string sql = """
+            SELECT
+                MAX(CASE WHEN c.name = N'cost threshold for parallelism' THEN CAST(c.value_in_use AS int) END),
+                MAX(CASE WHEN c.name = N'max degree of parallelism' THEN CAST(c.value_in_use AS int) END),
+                MAX(CASE WHEN c.name = N'max server memory (MB)' THEN CAST(c.value_in_use AS bigint) END),
+                MAX(osi.cpu_count)
+            FROM sys.configurations c
+            CROSS JOIN sys.dm_os_sys_info osi
+            WHERE c.name IN (
+                N'cost threshold for parallelism',
+                N'max degree of parallelism',
+                N'max server memory (MB)');
+            """;
+
+        try
+        {
+            await using var command = connection.CreateReadOnlyCommand(sql);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            if (!await reader.ReadAsync(cancellationToken))
+            {
+                return null;
+            }
+
+            if (await reader.IsDBNullAsync(0, cancellationToken)
+                || await reader.IsDBNullAsync(1, cancellationToken)
+                || await reader.IsDBNullAsync(2, cancellationToken)
+                || await reader.IsDBNullAsync(3, cancellationToken))
+            {
+                return null;
+            }
+
+            return new ServerOptimizerConfig(
+                CostThresholdForParallelism: reader.GetInt32(0),
+                ServerMaxDegreeOfParallelism: reader.GetInt32(1),
+                CpuCount: reader.GetInt32(3),
+                MaxServerMemoryMb: reader.GetInt64(2));
+        }
+        catch (SqlException)
+        {
+            return null;
+        }
     }
 
     private static async Task<Dictionary<int, long>> ReadTableRowCountsAsync(

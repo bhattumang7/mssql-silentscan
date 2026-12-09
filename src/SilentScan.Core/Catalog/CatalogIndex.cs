@@ -23,7 +23,8 @@ public sealed record CatalogIndex(
     bool AllowPageLocks = true,
     bool IsHash = false,
     int? IndexId = null,
-    IReadOnlyList<string>? JsonPaths = null)
+    IReadOnlyList<string>? JsonPaths = null,
+    long? PageCount = null)
 {
     public IReadOnlyList<bool> KeyColumnIsDescending => KeyColumnIsDescendingRaw ?? [];
 }

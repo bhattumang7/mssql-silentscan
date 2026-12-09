@@ -573,6 +573,8 @@ public sealed class DatabaseCatalog
 
     internal OptimizerEnvironment? OptimizerEnvironmentOverride { get; set; }
 
+    public ServerOptimizerConfig? ServerOptimizerConfig { get; set; }
+
     public DatabaseCatalog WithOptimizerEnvironment(OptimizerEnvironment environment)
     {
         var clone = (DatabaseCatalog)MemberwiseClone();
@@ -580,6 +582,27 @@ public sealed class DatabaseCatalog
         clone.LegacyCardinalityEstimationEnabled = environment.LegacyCardinalityEstimation;
         clone.QueryOptimizerHotfixesEnabled = environment.QueryOptimizerHotfixes ?? QueryOptimizerHotfixesEnabled;
         clone.OptimizerEnvironmentOverride = environment;
+        return clone;
+    }
+
+    public DatabaseCatalog WithTransformedTables(Func<CatalogTable, CatalogTable> transform)
+    {
+        var clone = (DatabaseCatalog)MemberwiseClone();
+        clone._tablesByQualifiedName = new Dictionary<string, CatalogTable>(_tablesByQualifiedName.Count, _identifierComparer);
+        foreach (var (key, table) in _tablesByQualifiedName)
+        {
+            clone._tablesByQualifiedName[key] = transform(table);
+        }
+
+        if (_scriptTablesByScopedName is not null)
+        {
+            clone._scriptTablesByScopedName = new Dictionary<string, CatalogTable>(_scriptTablesByScopedName.Count, _identifierComparer);
+            foreach (var (key, table) in _scriptTablesByScopedName)
+            {
+                clone._scriptTablesByScopedName[key] = transform(table);
+            }
+        }
+
         return clone;
     }
 

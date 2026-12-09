@@ -1,0 +1,292 @@
+using System.Globalization;
+using Microsoft.Data.SqlClient;
+using SilentScan.Core.Catalog;
+
+namespace SilentScan.Verify.Catalog;
+
+public sealed record ColumnCorrelationProbeResult(
+    long TotalRows,
+    IReadOnlyDictionary<string, long> DistinctCountsByColumn,
+    long JointDistinctCount,
+    double IndependenceExpectedSelectivity,
+    double EmpiricalJointSelectivity,
+    double CorrelationRatio);
+
+public sealed record JoinContainmentProbeResult(
+    long LeftRows,
+    long RightRows,
+    long JoinRows,
+    double EmpiricalSelectivity);
+
+public sealed record AscendingKeyProbeResult(
+    object? ActualMaxValue,
+    object? HistogramMaxValue,
+    bool ExceedsHistogramMax,
+    long? RowsAboveHistogramMax);
+
+public static class SampleDataStatisticsReader
+{
+    public const long DefaultMinimumSampleRows = 100;
+
+    public static async Task<ColumnCorrelationProbeResult?> ProbeColumnCorrelationAsync(
+        SqlConnection connection,
+        CatalogTable table,
+        IReadOnlyList<string> columnNames,
+        long minimumSampleRows = DefaultMinimumSampleRows,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        ArgumentNullException.ThrowIfNull(table);
+        ArgumentNullException.ThrowIfNull(columnNames);
+
+        if (columnNames.Count < 2)
+        {
+            throw new ArgumentException("At least two columns are required to probe column correlation.", nameof(columnNames));
+        }
+
+        if (table.RowCount is long cachedCount && cachedCount < minimumSampleRows)
+        {
+            return null;
+        }
+
+        var validatedColumns = ValidateColumns(table, columnNames);
+        var tableRef = FormatTableReference(table);
+
+        var distinctExpressions = string.Join(
+            ", ",
+            validatedColumns.Select(c => $"COUNT_BIG(DISTINCT {QuoteIdentifier(c)})"));
+        var summarySql = $"SELECT COUNT_BIG(*), {distinctExpressions} FROM {tableRef};";
+
+        long totalRows;
+        var distinctByColumn = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+        await using (var command = connection.CreateReadOnlyCommand(summarySql))
+        await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
+        {
+            if (!await reader.ReadAsync(cancellationToken))
+            {
+                return null;
+            }
+
+            totalRows = reader.GetInt64(0);
+            if (totalRows < minimumSampleRows)
+            {
+                return null;
+            }
+
+            for (var i = 0; i < validatedColumns.Count; i++)
+            {
+                distinctByColumn[validatedColumns[i]] = reader.GetInt64(i + 1);
+            }
+        }
+
+        var quotedColumns = string.Join(", ", validatedColumns.Select(QuoteIdentifier));
+        var nonNullPredicate = string.Join(" AND ", validatedColumns.Select(c => $"{QuoteIdentifier(c)} IS NOT NULL"));
+        var jointSql = $"SELECT COUNT_BIG(*) FROM (SELECT DISTINCT {quotedColumns} FROM {tableRef} WHERE {nonNullPredicate}) AS d;";
+
+        long jointDistinctCount;
+        await using (var jointCommand = connection.CreateReadOnlyCommand(jointSql))
+        {
+            var rawJoint = await jointCommand.ExecuteScalarAsync(cancellationToken);
+            jointDistinctCount = Convert.ToInt64(rawJoint, CultureInfo.InvariantCulture);
+        }
+
+        var independenceSelectivity = 1.0;
+        foreach (var col in validatedColumns)
+        {
+            var distinct = Math.Max(1L, distinctByColumn[col]);
+            independenceSelectivity *= 1.0 / distinct;
+        }
+
+        var empiricalJointSelectivity = jointDistinctCount > 0 ? 1.0 / jointDistinctCount : 0.0;
+        var correlationRatio = independenceSelectivity > 0
+            ? empiricalJointSelectivity / independenceSelectivity
+            : 1.0;
+
+        return new ColumnCorrelationProbeResult(
+            TotalRows: totalRows,
+            DistinctCountsByColumn: distinctByColumn,
+            JointDistinctCount: jointDistinctCount,
+            IndependenceExpectedSelectivity: independenceSelectivity,
+            EmpiricalJointSelectivity: empiricalJointSelectivity,
+            CorrelationRatio: correlationRatio);
+    }
+
+    public static async Task<JoinContainmentProbeResult?> ProbeJoinContainmentAsync(
+        SqlConnection connection,
+        CatalogTable leftTable,
+        string leftKeyColumn,
+        CatalogTable rightTable,
+        string rightKeyColumn,
+        long minimumSampleRows = DefaultMinimumSampleRows,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        ArgumentNullException.ThrowIfNull(leftTable);
+        ArgumentNullException.ThrowIfNull(rightTable);
+
+        if ((leftTable.RowCount is long leftCached && leftCached < minimumSampleRows)
+            || (rightTable.RowCount is long rightCached && rightCached < minimumSampleRows))
+        {
+            return null;
+        }
+
+        var leftCol = ValidateColumn(leftTable, leftKeyColumn);
+        var rightCol = ValidateColumn(rightTable, rightKeyColumn);
+
+        var leftRef = FormatTableReference(leftTable);
+        var rightRef = FormatTableReference(rightTable);
+
+        var leftRows = await ExecuteCountAsync(connection, $"SELECT COUNT_BIG(*) FROM {leftRef};", cancellationToken);
+        var rightRows = await ExecuteCountAsync(connection, $"SELECT COUNT_BIG(*) FROM {rightRef};", cancellationToken);
+        if (leftRows < minimumSampleRows || rightRows < minimumSampleRows)
+        {
+            return null;
+        }
+
+        var joinSql = $"SELECT COUNT_BIG(*) FROM {leftRef} AS l INNER JOIN {rightRef} AS r ON l.{QuoteIdentifier(leftCol)} = r.{QuoteIdentifier(rightCol)};";
+        var joinRows = await ExecuteCountAsync(connection, joinSql, cancellationToken);
+
+        var product = (double)leftRows * rightRows;
+        var empiricalSelectivity = product > 0 ? joinRows / product : 0.0;
+
+        return new JoinContainmentProbeResult(
+            LeftRows: leftRows,
+            RightRows: rightRows,
+            JoinRows: joinRows,
+            EmpiricalSelectivity: empiricalSelectivity);
+    }
+
+    public static async Task<AscendingKeyProbeResult> ProbeAscendingKeyAsync(
+        SqlConnection connection,
+        CatalogTable table,
+        string columnName,
+        CatalogStatisticsInfo? statistics = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        ArgumentNullException.ThrowIfNull(table);
+
+        var col = ValidateColumn(table, columnName);
+        var stat = statistics ?? FindLeadingColumnStatistics(table, col);
+        var histogramMax = stat?.HistogramSteps
+            .Select(s => s.RangeHighKey)
+            .LastOrDefault(k => k is not null);
+
+        var tableRef = FormatTableReference(table);
+        var quotedCol = QuoteIdentifier(col);
+
+        object? actualMax;
+        await using (var maxCommand = connection.CreateReadOnlyCommand($"SELECT MAX({quotedCol}) FROM {tableRef};"))
+        {
+            var raw = await maxCommand.ExecuteScalarAsync(cancellationToken);
+            actualMax = raw is DBNull ? null : raw;
+        }
+
+        if (actualMax is null || histogramMax is null)
+        {
+            return new AscendingKeyProbeResult(
+                ActualMaxValue: actualMax,
+                HistogramMaxValue: histogramMax,
+                ExceedsHistogramMax: false,
+                RowsAboveHistogramMax: null);
+        }
+
+        var exceeds = CompareValues(actualMax, histogramMax) > 0;
+        if (!exceeds)
+        {
+            return new AscendingKeyProbeResult(
+                ActualMaxValue: actualMax,
+                HistogramMaxValue: histogramMax,
+                ExceedsHistogramMax: false,
+                RowsAboveHistogramMax: 0);
+        }
+
+        await using var aboveCommand = connection.CreateReadOnlyCommand($"SELECT COUNT_BIG(*) FROM {tableRef} WHERE {quotedCol} > @histMax;");
+        aboveCommand.Parameters.AddWithValue("@histMax", histogramMax);
+        var rawAbove = await aboveCommand.ExecuteScalarAsync(cancellationToken);
+        var rowsAbove = Convert.ToInt64(rawAbove, CultureInfo.InvariantCulture);
+
+        return new AscendingKeyProbeResult(
+            ActualMaxValue: actualMax,
+            HistogramMaxValue: histogramMax,
+            ExceedsHistogramMax: true,
+            RowsAboveHistogramMax: rowsAbove);
+    }
+
+    private static CatalogStatisticsInfo? FindLeadingColumnStatistics(CatalogTable table, string columnName) =>
+        table.EffectiveStatistics
+            .Where(s => s.FilterDefinition is null
+                && s.KeyColumns.Count > 0
+                && string.Equals(s.KeyColumns[0], columnName, StringComparison.OrdinalIgnoreCase)
+                && s.HistogramSteps.Count > 0)
+            .OrderByDescending(s => s.Properties?.Rows ?? 0)
+            .FirstOrDefault();
+
+    private static async Task<long> ExecuteCountAsync(
+        SqlConnection connection,
+        string sql,
+        CancellationToken cancellationToken)
+    {
+        await using var command = connection.CreateReadOnlyCommand(sql);
+        var raw = await command.ExecuteScalarAsync(cancellationToken);
+        return Convert.ToInt64(raw, CultureInfo.InvariantCulture);
+    }
+
+    private static List<string> ValidateColumns(CatalogTable table, IReadOnlyList<string> columnNames)
+    {
+        var validated = new List<string>(columnNames.Count);
+        foreach (var col in columnNames)
+        {
+            validated.Add(ValidateColumn(table, col));
+        }
+
+        return validated;
+    }
+
+    private static string ValidateColumn(CatalogTable table, string columnName)
+    {
+        var found = table.FindColumn(columnName)
+            ?? throw new ArgumentException($"Column '{columnName}' was not found on table '{table.QualifiedName}'.", nameof(columnName));
+        return found.Name;
+    }
+
+    private static string FormatTableReference(CatalogTable table) =>
+        string.IsNullOrEmpty(table.SchemaName)
+            ? QuoteIdentifier(table.Name)
+            : $"{QuoteIdentifier(table.SchemaName)}.{QuoteIdentifier(table.Name)}";
+
+    private static string QuoteIdentifier(string identifier) =>
+        $"[{identifier.Replace("]", "]]", StringComparison.Ordinal)}]";
+
+    private static int CompareValues(object left, object right)
+    {
+        if (left.GetType() == right.GetType() && left is IComparable comparable)
+        {
+            return comparable.CompareTo(right);
+        }
+
+        if (IsNumeric(left) && IsNumeric(right))
+        {
+            return Convert.ToDecimal(left, CultureInfo.InvariantCulture)
+                .CompareTo(Convert.ToDecimal(right, CultureInfo.InvariantCulture));
+        }
+
+        if (left is DateTime leftDt && right is DateTime rightDt)
+        {
+            return leftDt.CompareTo(rightDt);
+        }
+
+        if (left is DateTimeOffset leftDto && right is DateTimeOffset rightDto)
+        {
+            return leftDto.CompareTo(rightDto);
+        }
+
+        return string.Compare(
+            Convert.ToString(left, CultureInfo.InvariantCulture),
+            Convert.ToString(right, CultureInfo.InvariantCulture),
+            StringComparison.Ordinal);
+    }
+
+    private static bool IsNumeric(object value) =>
+        value is byte or sbyte or short or ushort or int or uint or long or ulong or float or double or decimal;
+}
