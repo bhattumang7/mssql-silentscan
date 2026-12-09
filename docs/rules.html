@@ -86,7 +86,7 @@ footer { margin-top: 4rem; color: var(--muted); font-size: 0.85rem; }
 <main>
   <a class="back-link" href="index.html">&larr; SilentScan</a>
   <h1>SilentScan rules</h1>
-  <p class="tagline">213 rules. 178 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own <code>rules</code> block reads &mdash; never hand-edited.</p>
+  <p class="tagline">214 rules. 179 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own <code>rules</code> block reads &mdash; never hand-edited.</p>
 
   <section class="family-section">
     <h2>call-graph</h2>
@@ -139,6 +139,7 @@ footer { margin-top: 4rem; color: var(--muted); font-size: 0.85rem; }
       <li><a class="id" href="rules/correctness-datetime-floor-by-integer-cast.html">Datetime Floor By Integer Cast</a> <code class="rule-key">silentscan/correctness/datetime-floor-by-integer-cast</code><span class="snippet">CAST(CAST(dt AS INT) AS DATETIME), or DATEADD(DAY, CAST(dt AS INT), 0), over any DATETIME or SMALLDATETIME value that is not already midnight.</span></li>
       <li><a class="id" href="rules/correctness-dynamic-set-has-no-effect-on-caller.html">Dynamic Set Has No Effect On Caller</a> <code class="rule-key">silentscan/correctness/dynamic-set-has-no-effect-on-caller</code><span class="snippet">EXEC(&#x27;SET ...&#x27;) or sp_executesql with a constant string made only of SET DATEFIRST, DATEFORMAT, LANGUAGE, NOCOUNT or TRANSACTION ISOLATION LEVEL statements.</span></li>
       <li><a class="id" href="rules/correctness-format-returns-null.html">Format Returns Null</a> <code class="rule-key">silentscan/correctness/format-returns-null</code><span class="snippet">FORMAT with a literal format string that is not valid for the value type.</span></li>
+      <li><a class="id" href="rules/correctness-hash-of-varchar-compared-with-nvarchar.html">Hash Of Varchar Compared With Nvarchar</a> <code class="rule-key">silentscan/correctness/hash-of-varchar-compared-with-nvarchar</code><span class="snippet">Two HASHBYTES calls with the same algorithm are compared while one input is a narrow string and the other Unicode.</span></li>
       <li><a class="id" href="rules/correctness-hashbytes-unknown-algorithm.html">Hashbytes Unknown Algorithm</a> <code class="rule-key">silentscan/correctness/hashbytes-unknown-algorithm</code><span class="snippet">HASHBYTES with an algorithm literal that is not one of MD2, MD4, MD5, SHA, SHA1, SHA2_256 or SHA2_512.</span></li>
       <li><a class="id" href="rules/correctness-insert-top-ignores-order-by.html">Insert TOP Ignores Order By</a> <code class="rule-key">silentscan/correctness/insert-top-ignores-order-by</code><span class="snippet">INSERT TOP (n) INTO t SELECT .</span></li>
       <li><a class="id" href="rules/correctness-integer-quotient-compared-with-fraction.html">Integer Quotient Compared With Fraction</a> <code class="rule-key">silentscan/correctness/integer-quotient-compared-with-fraction</code><span class="snippet">The quotient of two integers is compared with a literal that has a non-zero fraction.</span></li>

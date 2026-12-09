@@ -63,6 +63,7 @@ public static class ControlFlowRiskScanner
 
         public void OnBooleanComparisonExpression(BooleanComparisonExpression node, ModuleWalker walker)
         {
+            InspectHashFamilyMismatch(node, walker);
             InspectQuotientAgainstFraction(node.FirstExpression, [node.SecondExpression], walker);
             InspectQuotientAgainstFraction(node.SecondExpression, [node.FirstExpression], walker);
 
@@ -988,6 +989,37 @@ public static class ControlFlowRiskScanner
                 InspectIntegerAverage(targetHoldsFraction: true, average, walker);
             }
         }
+
+        private void InspectHashFamilyMismatch(BooleanComparisonExpression node, ModuleWalker walker)
+        {
+            if (node.ComparisonType is not (BooleanComparisonType.Equals or BooleanComparisonType.NotEqualToBrackets or BooleanComparisonType.NotEqualToExclamation)
+                || HashCall(node.FirstExpression) is not var (firstAlgorithm, firstInput)
+                || HashCall(node.SecondExpression) is not var (secondAlgorithm, secondInput)
+                || !firstAlgorithm.Equals(secondAlgorithm, StringComparison.OrdinalIgnoreCase)
+                || TypeOf(firstInput, walker) is not { IsStringFamily: true } firstType
+                || TypeOf(secondInput, walker) is not { IsStringFamily: true } secondType
+                || firstType.IsUnicodeString == secondType.IsUnicodeString)
+            {
+                return;
+            }
+
+            var narrow = firstType.IsUnicodeString ? secondInput : firstInput;
+            var text = GlobalReadAfterResetDetector.TextOf(narrow, narrow);
+            Findings.Add(new ControlFlowRiskFinding(
+                ControlFlowRiskFindingKind.HashOfNarrowAndUnicodeTextCompared,
+                CurrentModule(walker), sourcePath, node.StartLine, node.StartColumn,
+                "One side hashes a varchar value and the other an nvarchar value, so equal text never produces equal hashes.",
+                FindingConfidence.High,
+                RewritableFragmentText: text,
+                FragmentOffsetInModule: walker.OffsetInCurrentModule(narrow),
+                ReplacementFragmentText: $"CAST({text} AS NVARCHAR(4000))"));
+        }
+
+        private static (string Algorithm, ScalarExpression Input)? HashCall(ScalarExpression expression) =>
+            expression is FunctionCall { Parameters: [StringLiteral algorithm, var input] } call
+                && call.FunctionName.Value.Equals("HASHBYTES", StringComparison.OrdinalIgnoreCase)
+                    ? (algorithm.Value, input)
+                    : null;
 
         private void InspectRandSeed(FunctionCall node, ModuleWalker walker)
         {
