@@ -150,7 +150,7 @@ public static class EmpiricalWorkloadProbeCollector
 
         var cols = andPred.Children
             .OfType<ColumnComparisonPredicate>()
-            .Where(c => c.Operator == ComparisonOperator.Equal)
+            .Where(c => c.Operator == ComparisonOperator.Equal && table.FindColumn(c.ColumnName) is not null)
             .Select(c => c.ColumnName)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
@@ -173,7 +173,7 @@ public static class EmpiricalWorkloadProbeCollector
         List<(CatalogTable, string)> ascendingKeys,
         HashSet<string> seenKeys)
     {
-        if (predicate is ColumnComparisonPredicate cmp)
+        if (predicate is ColumnComparisonPredicate cmp && table.FindColumn(cmp.ColumnName) is not null)
         {
             var stat = HistogramEvaluator.FindLeadingColumnStatistics(table, cmp.ColumnName);
             if (stat is not null && (stat.Properties?.ModificationCounter ?? 0) > 0)
@@ -223,10 +223,29 @@ public static class EmpiricalWorkloadProbeCollector
             return;
         }
 
-        var key = EmpiricalCardinalityContext.JoinKey(leftGet.Table.QualifiedName, eq.LeftColumnName, rightGet.Table.QualifiedName, eq.RightColumnName);
+        string leftCol;
+        string rightCol;
+        if (leftGet.Table.FindColumn(eq.LeftColumnName) is not null
+            && rightGet.Table.FindColumn(eq.RightColumnName) is not null)
+        {
+            leftCol = eq.LeftColumnName;
+            rightCol = eq.RightColumnName;
+        }
+        else if (leftGet.Table.FindColumn(eq.RightColumnName) is not null
+            && rightGet.Table.FindColumn(eq.LeftColumnName) is not null)
+        {
+            leftCol = eq.RightColumnName;
+            rightCol = eq.LeftColumnName;
+        }
+        else
+        {
+            return;
+        }
+
+        var key = EmpiricalCardinalityContext.JoinKey(leftGet.Table.QualifiedName, leftCol, rightGet.Table.QualifiedName, rightCol);
         if (seenKeys.Add(key))
         {
-            joins.Add((leftGet.Table, eq.LeftColumnName, rightGet.Table, eq.RightColumnName));
+            joins.Add((leftGet.Table, leftCol, rightGet.Table, rightCol));
         }
     }
 
@@ -254,7 +273,7 @@ public static class EmpiricalWorkloadProbeCollector
                     filterOverrides[EmpiricalCardinalityContext.FilterKey(table.QualifiedName, cols)] = probed.EmpiricalJointSelectivity;
                 }
             }
-            catch (SqlException)
+            catch (Exception ex) when (ex is SqlException or ArgumentException)
             {
                 continue;
             }
@@ -279,7 +298,7 @@ public static class EmpiricalWorkloadProbeCollector
                     joinOverrides[key] = probed.JoinRows;
                 }
             }
-            catch (SqlException)
+            catch (Exception ex) when (ex is SqlException or ArgumentException)
             {
                 continue;
             }
@@ -304,7 +323,7 @@ public static class EmpiricalWorkloadProbeCollector
                         probed.RowsAboveHistogramMax.Value;
                 }
             }
-            catch (SqlException)
+            catch (Exception ex) when (ex is SqlException or ArgumentException)
             {
                 continue;
             }

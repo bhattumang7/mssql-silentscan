@@ -246,7 +246,7 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
             AS
             BEGIN
                 SET NOCOUNT ON;
-                SELECT s.SaleId FROM dbo.Sales s INNER JOIN dbo.Customers c ON s.CustomerId = c.CustomerId;
+                SELECT s.SaleId FROM dbo.Sales s INNER JOIN dbo.Customers c ON c.CustomerId = s.CustomerId;
                 SELECT s.SaleId FROM dbo.Sales s INNER JOIN dbo.Products p ON s.ProductId = p.ProductId;
                 SELECT s.SaleId FROM dbo.Sales s WHERE s.RegionCode = 1 AND s.ChannelCode = 1;
                 SELECT s.SaleId FROM dbo.Sales s WHERE s.RegionCode = 1 AND s.SegmentCode = 1;
@@ -364,6 +364,64 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
         var or65At160 = CascadesOptimizer.Optimize(ParseSelect(or65Sql), catalog, ceOpts160, costCtx);
         Assert.NotEqual(PhysicalOperatorKind.Concatenation, or65At150.Plan!.Kind);
         Assert.Equal(PhysicalOperatorKind.Concatenation, or65At160.Plan!.Kind);
+    }
+
+    [Fact]
+    public async Task ReversedOnPredicate_AndNullRejectingOuterJoin_MatchSqlServer2025()
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            CREATE TABLE dbo.Parents (
+                ParentId INT NOT NULL PRIMARY KEY CLUSTERED,
+                Code INT NOT NULL
+            );
+            GO
+            CREATE TABLE dbo.Children (
+                ChildId INT NOT NULL PRIMARY KEY CLUSTERED,
+                ParentCode INT NOT NULL,
+                Status INT NOT NULL,
+                Payload CHAR(200) NOT NULL DEFAULT ('x')
+            );
+            GO
+            CREATE NONCLUSTERED INDEX IX_Children_ParentCode ON dbo.Children (ParentCode);
+            CREATE NONCLUSTERED INDEX IX_Children_Status ON dbo.Children (Status);
+            GO
+            WITH P AS (
+                SELECT TOP (50) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n
+                FROM sys.all_objects
+            )
+            INSERT INTO dbo.Parents (ParentId, Code)
+            SELECT n, n FROM P;
+            GO
+            WITH C AS (
+                SELECT TOP (10000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n
+                FROM sys.all_objects a CROSS JOIN sys.all_objects b
+            )
+            INSERT INTO dbo.Children (ChildId, ParentCode, Status)
+            SELECT n, ((n - 1) % 50) + 1, CASE WHEN n <= 5 THEN 99 ELSE ((n - 1) % 5) + 1 END
+            FROM C;
+            GO
+            UPDATE STATISTICS dbo.Parents WITH FULLSCAN;
+            UPDATE STATISTICS dbo.Children WITH FULLSCAN;
+            """,
+            _databaseName);
+
+        var connectionString = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connectionString).ReadAsync();
+        var ceOpts = CardinalityModelOptions.New(160);
+        var costCtx = CostModelContext.From(catalog, statementMaxDop: 1);
+
+        var reversedJoinSql = "SELECT p.ParentId, c.ChildId FROM dbo.Parents p INNER JOIN dbo.Children c ON c.ParentCode = p.Code WHERE p.ParentId = 1 OPTION (MAXDOP 1);";
+        var reversedPlan = CascadesOptimizer.Optimize(ParseSelect(reversedJoinSql), catalog, ceOpts, costCtx);
+        var serverHasSeek = await HasPhysicalOpAsync(connectionString, reversedJoinSql, "Index Seek");
+        Assert.True(serverHasSeek);
+        Assert.Contains("IndexSeek(dbo.Children.IX_Children_ParentCode)", reversedPlan.Plan!.Signature(), StringComparison.Ordinal);
+
+        var outerNullRejectSql = "SELECT p.ParentId, c.ChildId FROM dbo.Parents p LEFT OUTER JOIN dbo.Children c ON p.Code = c.ParentCode WHERE c.Status = 99 OPTION (MAXDOP 1);";
+        var outerNullRejectPlan = CascadesOptimizer.Optimize(ParseSelect(outerNullRejectSql), catalog, ceOpts, costCtx);
+        var serverOuterHasSeek = await HasPhysicalOpAsync(connectionString, outerNullRejectSql, "Index Seek");
+        Assert.True(serverOuterHasSeek);
+        Assert.Contains("IndexSeek(dbo.Children.IX_Children_Status)", outerNullRejectPlan.Plan!.Signature(), StringComparison.Ordinal);
     }
 
     private static Microsoft.SqlServer.TransactSql.ScriptDom.SelectStatement ParseSelectFromBatch(string sql, int statementIndex)

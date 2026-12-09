@@ -345,13 +345,56 @@ public static class QueryToLogicalTreeBuilder
             return new LogUnmodeled("Unsupported join type.");
         }
 
-        var joinPreds = ExtractJoinPredicates(qj.SearchCondition, tablesByAlias);
+        var leftAliases = CollectOpAliases(left);
+        var rightAliases = CollectOpAliases(right);
+        var joinPreds = ExtractJoinPredicates(qj.SearchCondition, tablesByAlias, leftAliases, rightAliases);
         return new LogJoin(left, right, joinKind.Value, joinPreds);
+    }
+
+    private static HashSet<string> CollectOpAliases(ILogicalOp op)
+    {
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        void Walk(ILogicalOp current)
+        {
+            switch (current)
+            {
+                case LogGet get:
+                    set.Add(get.Alias);
+                    set.Add(get.Table.Name);
+                    set.Add(get.Table.QualifiedName);
+                    break;
+                case LogSelect sel:
+                    Walk(sel.Child);
+                    break;
+                case LogJoin j:
+                    Walk(j.Left);
+                    Walk(j.Right);
+                    break;
+                case LogGroupBy gb:
+                    Walk(gb.Child);
+                    break;
+                case LogSort sort:
+                    Walk(sort.Child);
+                    break;
+                case LogTop top:
+                    Walk(top.Child);
+                    break;
+                case LogUnionAll u:
+                    Walk(u.Left);
+                    Walk(u.Right);
+                    break;
+            }
+        }
+
+        Walk(op);
+        return set;
     }
 
     private static List<JoinPredicate> ExtractJoinPredicates(
         BooleanExpression? expr,
-        Dictionary<string, CatalogTable> tablesByAlias)
+        Dictionary<string, CatalogTable> tablesByAlias,
+        HashSet<string> leftAliases,
+        HashSet<string> rightAliases)
     {
         var predicates = new List<JoinPredicate>();
         if (expr is null)
@@ -363,11 +406,18 @@ public static class QueryToLogicalTreeBuilder
         {
             if (conjunct is BooleanComparisonExpression cmp
                 && TryMapComparisonOperator(cmp.ComparisonType, out var op)
-                && TryResolveColumnRef(cmp.FirstExpression, tablesByAlias, out var leftAlias, out var leftCol)
-                && TryResolveColumnRef(cmp.SecondExpression, tablesByAlias, out var rightAlias, out var rightCol)
-                && !string.Equals(leftAlias, rightAlias, StringComparison.OrdinalIgnoreCase))
+                && TryResolveColumnRef(cmp.FirstExpression, tablesByAlias, out var firstAlias, out var firstCol)
+                && TryResolveColumnRef(cmp.SecondExpression, tablesByAlias, out var secondAlias, out var secondCol)
+                && !string.Equals(firstAlias, secondAlias, StringComparison.OrdinalIgnoreCase))
             {
-                predicates.Add(new JoinPredicate(leftCol, rightCol, op));
+                if (rightAliases.Contains(firstAlias) && leftAliases.Contains(secondAlias))
+                {
+                    predicates.Add(new JoinPredicate(secondCol, firstCol, FlipOperator(op)));
+                }
+                else
+                {
+                    predicates.Add(new JoinPredicate(firstCol, secondCol, op));
+                }
             }
         }
 
