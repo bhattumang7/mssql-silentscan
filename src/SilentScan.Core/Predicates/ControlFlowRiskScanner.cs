@@ -428,6 +428,9 @@ public static class ControlFlowRiskScanner
                 case "FORMAT" when node.CallTarget is null:
                     InspectFormatString(node, walker);
                     break;
+                case "TODATETIMEOFFSET" when node.Parameters.Count == 2:
+                    InspectOffsetRelabel(node, walker);
+                    break;
                 case "RAND":
                     InspectRandSeed(node, walker);
                     break;
@@ -1051,6 +1054,25 @@ public static class ControlFlowRiskScanner
                 RewritableFragmentText: GlobalReadAfterResetDetector.TextOf(literal, literal),
                 FragmentOffsetInModule: walker.OffsetInCurrentModule(literal),
                 ReplacementFragmentText: "NULL"));
+        }
+
+        private void InspectOffsetRelabel(FunctionCall node, ModuleWalker walker)
+        {
+            if (TypeOf(node.Parameters[0], walker) is not { Category: SqlTypeCategory.DateTimeOffset })
+            {
+                return;
+            }
+
+            var value = GlobalReadAfterResetDetector.TextOf(node.Parameters[0], node.Parameters[0]);
+            var offset = GlobalReadAfterResetDetector.TextOf(node.Parameters[1], node.Parameters[1]);
+            Findings.Add(new ControlFlowRiskFinding(
+                ControlFlowRiskFindingKind.ToDateTimeOffsetRelabels,
+                CurrentModule(walker), sourcePath, node.StartLine, node.StartColumn,
+                "The value already has an offset; TODATETIMEOFFSET keeps its clock digits and replaces the offset, which changes the instant.",
+                FindingConfidence.High,
+                RewritableFragmentText: GlobalReadAfterResetDetector.TextOf(node, node),
+                FragmentOffsetInModule: walker.OffsetInCurrentModule(node),
+                ReplacementFragmentText: $"SWITCHOFFSET({value}, {offset})"));
         }
 
         private void InspectRandSeed(FunctionCall node, ModuleWalker walker)

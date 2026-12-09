@@ -86,7 +86,7 @@ footer { margin-top: 4rem; color: var(--muted); font-size: 0.85rem; }
 <main>
   <a class="back-link" href="index.html">&larr; SilentScan</a>
   <h1>SilentScan rules</h1>
-  <p class="tagline">215 rules. 180 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own <code>rules</code> block reads &mdash; never hand-edited.</p>
+  <p class="tagline">216 rules. 181 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own <code>rules</code> block reads &mdash; never hand-edited.</p>
 
   <section class="family-section">
     <h2>call-graph</h2>
@@ -503,6 +503,7 @@ footer { margin-top: 4rem; color: var(--muted); font-size: 0.85rem; }
       <li><a class="id" href="rules/write-loss-temporal-precision-loss.html">Temporal Precision Loss</a> <code class="rule-key">silentscan/write-loss/temporal-precision-loss</code><span class="snippet">An INSERT/UPDATE or SET variable assignment assigns a DATETIME/DATETIME2/SMALLDATETIME/DATETIMEOFFSET value to a DATE target, or a DATETIME/DATETIME2/SMALLDATETIME value to a TIME target.</span></li>
       <li><a class="id" href="rules/write-loss-temporal-scale-narrowing.html">Temporal Scale Narrowing</a> <code class="rule-key">silentscan/write-loss/temporal-scale-narrowing</code><span class="snippet">An INSERT/UPDATE, SET variable assignment, or proc-call argument assigns a TIME/DATETIME2/DATETIMEOFFSET value to a target with a smaller declared fractional-seconds scale.</span></li>
       <li><a class="id" href="rules/write-loss-text-conversion-precision-loss.html">Text Conversion Precision Loss</a> <code class="rule-key">silentscan/write-loss/text-conversion-precision-loss</code><span class="snippet">A FLOAT/REAL, MONEY/SMALLMONEY or DATETIME value is implicitly converted into a string target.</span></li>
+      <li><a class="id" href="rules/write-loss-todatetimeoffset-relabels-offset.html">Todatetimeoffset Relabels Offset</a> <code class="rule-key">silentscan/write-loss/todatetimeoffset-relabels-offset</code><span class="snippet">TODATETIMEOFFSET applied to a value that is already DATETIMEOFFSET replaces its offset while keeping the clock digits, silently changing the instant (oracle-confirmed on SQL Server 2022 and 2025).</span></li>
       <li><a class="id" href="rules/write-loss-unicode-to-non-unicode.html">Unicode To Non Unicode</a> <code class="rule-key">silentscan/write-loss/unicode-to-non-unicode</code><span class="snippet">An INSERT/UPDATE or SET variable assignment assigns a Unicode (NVARCHAR/NCHAR) value to a non-Unicode (VARCHAR/CHAR) target.</span></li>
     </ul>
   </section>
