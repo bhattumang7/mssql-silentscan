@@ -59,8 +59,16 @@ public static class ScalarUdfScanner
 
         private readonly List<(int Start, int End, bool ByHint)> _inliningDisabledStatements = [];
 
-        public void OnEnterSelectStatementScope(SelectStatement node, ModuleWalker walker) =>
+        private readonly List<(int Start, int End)> _statementOrderByRegions = [];
+
+        public void OnEnterSelectStatementScope(SelectStatement node, ModuleWalker walker)
+        {
             RecordInliningHints(node, node.OptimizerHints);
+            if (node.QueryExpression.OrderByClause is { } orderBy)
+            {
+                _statementOrderByRegions.Add((orderBy.StartOffset, orderBy.StartOffset + orderBy.FragmentLength));
+            }
+        }
 
         public void OnEnterInsertStatementScope(InsertStatement node, ModuleWalker walker) =>
             RecordInliningHints(node, node.OptimizerHints);
@@ -388,7 +396,12 @@ public static class ScalarUdfScanner
             var disabled = _inliningDisabledStatements.FindAll(r => node.StartOffset >= r.Start && node.StartOffset < r.End);
             if (inlineability == ScalarUdfInlineability.Inlineable && disabled.Count == 0)
             {
-                return;
+                if (!_statementOrderByRegions.Exists(region => node.StartOffset >= region.Start && node.StartOffset < region.End))
+                {
+                    return;
+                }
+
+                (inlineability, blocker) = (ScalarUdfInlineability.NotInlineable, "a scalar UDF call in the query's ORDER BY is not inlined");
             }
 
             if (inlineability != ScalarUdfInlineability.NotInlineable && disabled.Exists(r => r.ByHint))
