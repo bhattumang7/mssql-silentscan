@@ -832,6 +832,9 @@ public static class TypedPredicateExtractor
                 case "HASHBYTES" when node.Parameters.Count == 2:
                     CheckConcatenationCutBeforeUse(consumerIsMax: true, node.Parameters[1], walker);
                     break;
+                case "ASCII" or "SOUNDEX" when node.Parameters.Count == 1:
+                    CheckNarrowOnlyArgument(node.Parameters[0], walker);
+                    break;
                 case "PATINDEX" when node.Parameters.Count == 2:
                     CheckPatternRange(node.Parameters[1], node.Parameters[0], node, walker);
                     break;
@@ -1170,6 +1173,16 @@ public static class TypedPredicateExtractor
                 null, name, kind, target, source, sourcePath, node.StartLine, node.StartColumn, Site: WriteLossTarget.FunctionArgument));
 
         private const int QuoteNameInputCap = 128;
+
+        private void CheckNarrowOnlyArgument(ScalarExpression argument, ModuleWalker walker)
+        {
+            if (ReferencedName(argument) is { } name
+                && OperandType(ResolveOperand(argument, walker.CurrentScopeChain(), walker)) is { IsUnicodeString: true } type)
+            {
+                AddFunctionArgumentFinding(
+                    name, WriteLossKind.UnicodeToNonUnicodeReplacement, new SqlType(SqlTypeCategory.VarChar), type, argument);
+            }
+        }
 
         private void CheckQuoteName(ScalarExpression argument, ModuleWalker walker)
         {
