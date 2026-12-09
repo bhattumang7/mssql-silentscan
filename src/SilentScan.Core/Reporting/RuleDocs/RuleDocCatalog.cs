@@ -170,6 +170,7 @@ public static class RuleDocCatalog
         [ControlFlow.DynamicSetHasNoEffect.RuleId] = ControlFlow.DynamicSetHasNoEffect.Content,
         [ControlFlow.IntegerRadiansDegrees.RuleId] = ControlFlow.IntegerRadiansDegrees.Content,
         [ControlFlow.IntegerQuotientRounded.RuleId] = ControlFlow.IntegerQuotientRounded.Content,
+        [ControlFlow.RandSameForEveryRow.RuleId] = ControlFlow.RandSameForEveryRow.Content,
         [ControlFlow.TrailingSpaceSeparatorCutByLen.RuleId] = ControlFlow.TrailingSpaceSeparatorCutByLen.Content,
         [ControlFlow.IntegerQuotientComparedWithFraction.RuleId] = ControlFlow.IntegerQuotientComparedWithFraction.Content,
         [ControlFlow.FormatReturnsNull.RuleId] = ControlFlow.FormatReturnsNull.Content,

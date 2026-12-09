@@ -51,6 +51,8 @@ public static class ControlFlowRiskScanner
 
         public void OnEnterQuerySpecificationScope(QuerySpecification node, ScopeChain scopeChain, ModuleWalker walker)
         {
+            InspectRandOverRows(node, walker);
+
             _querySpecifications.Push(node);
             InspectOrderByAlias(node, scopeChain, walker);
             if (_insertSelectTargets.Remove(node, out var targetColumns))
@@ -92,6 +94,78 @@ public static class ControlFlowRiskScanner
                     RewritableFragmentText: GlobalReadAfterResetDetector.TextOf(expression, expression),
                     FragmentOffsetInModule: walker.OffsetInCurrentModule(expression),
                     ReplacementFragmentText: $"[{hit.SourceQualifier.Replace("]", "]]", StringComparison.Ordinal)}].[{hit.ColumnName.Replace("]", "]]", StringComparison.Ordinal)}]"));
+            }
+        }
+
+        private void InspectRandOverRows(QuerySpecification node, ModuleWalker walker)
+        {
+            if (node.FromClause is not { TableReferences: var sources } || !sources.Any(source => source is NamedTableReference or QualifiedJoin))
+            {
+                return;
+            }
+
+            var judged = new List<TSqlFragment>();
+            if (node.OrderByClause is { } order)
+            {
+                judged.AddRange(order.OrderByElements);
+            }
+
+            if (node.WhereClause is null && node.GroupByClause is null && node.TopRowFilter is null)
+            {
+                judged.AddRange(node.SelectElements.OfType<SelectScalarExpression>());
+            }
+
+            ReportRandOncePerQuery(judged, walker);
+        }
+
+        public void OnEnterUpdateStatementScope(UpdateStatement node, ScopeChain scopeChain, ModuleWalker walker)
+        {
+            var specification = node.UpdateSpecification;
+            if (specification.WhereClause is null && specification.TopRowFilter is null && specification.Target is NamedTableReference)
+            {
+                ReportRandOncePerQuery(specification.SetClauses.OfType<AssignmentSetClause>(), walker);
+            }
+        }
+
+        private void ReportRandOncePerQuery(IEnumerable<TSqlFragment> positions, ModuleWalker walker)
+        {
+            var finder = new ConstantRandFinder();
+            foreach (var position in positions)
+            {
+                position.Accept(finder);
+            }
+
+            foreach (var call in finder.Calls)
+            {
+                var text = GlobalReadAfterResetDetector.TextOf(call, call);
+                Findings.Add(new ControlFlowRiskFinding(
+                    ControlFlowRiskFindingKind.RandSameForEveryRow,
+                    CurrentModule(walker), sourcePath, call.StartLine, call.StartColumn,
+                    $"'{text}' is computed once for the whole query, so every row receives the same value.",
+                    FindingConfidence.High,
+                    RewritableFragmentText: text,
+                    FragmentOffsetInModule: walker.OffsetInCurrentModule(call),
+                    ReplacementFragmentText: "RAND(CHECKSUM(NEWID()))"));
+            }
+        }
+
+        private sealed class ConstantRandFinder : TSqlFragmentVisitor
+        {
+            public List<FunctionCall> Calls { get; } = [];
+
+            public override void ExplicitVisit(ScalarSubquery node)
+            {
+                _ = node;
+            }
+
+            public override void Visit(FunctionCall node)
+            {
+                if (node.CallTarget is null
+                    && node.FunctionName.Value.Equals("RAND", StringComparison.OrdinalIgnoreCase)
+                    && node.Parameters.All(parameter => parameter is Literal or VariableReference))
+                {
+                    Calls.Add(node);
+                }
             }
         }
 

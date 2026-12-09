@@ -111,6 +111,7 @@ public static class FindingRuleIds
     public const string ControlFlowRiskIntegerAverageConvertedToFractionRuleId = "silentscan/write-loss/integer-average-converted-to-fraction";
     public const string ControlFlowRiskIntegerDivisionConvertedToFractionRuleId = "silentscan/write-loss/integer-division-converted-to-fraction";    public const string NotInNullableSubqueryRuleId = "silentscan/correctness/not-in-nullable-subquery";
     public const string ControlFlowRiskIntegerQuotientRoundedRuleId = "silentscan/write-loss/integer-quotient-rounded";
+    public const string ControlFlowRiskRandSameForEveryRowRuleId = "silentscan/correctness/rand-same-for-every-row";
     public const string ControlFlowRiskTrailingSpaceSeparatorCutByLenRuleId = "silentscan/correctness/trailing-space-separator-cut-by-len";
     public const string ControlFlowRiskIntegerQuotientComparedWithFractionRuleId = "silentscan/correctness/integer-quotient-compared-with-fraction";
     public const string ControlFlowRiskFormatReturnsNullRuleId = "silentscan/correctness/format-returns-null";
@@ -350,6 +351,7 @@ public static class FindingRuleIds
         ControlFlowRiskFindingKind.IntegerAverageConvertedToFraction => ControlFlowRiskIntegerAverageConvertedToFractionRuleId,
         ControlFlowRiskFindingKind.IntegerDivisionConvertedToFraction => ControlFlowRiskIntegerDivisionConvertedToFractionRuleId,        ControlFlowRiskFindingKind.InsertTopIgnoresOrderBy => ControlFlowRiskInsertTopIgnoresOrderByRuleId,
         ControlFlowRiskFindingKind.IntegerQuotientRounded => ControlFlowRiskIntegerQuotientRoundedRuleId,
+        ControlFlowRiskFindingKind.RandSameForEveryRow => ControlFlowRiskRandSameForEveryRowRuleId,
         ControlFlowRiskFindingKind.TrailingSpaceSeparatorCutByLen => ControlFlowRiskTrailingSpaceSeparatorCutByLenRuleId,
         ControlFlowRiskFindingKind.IntegerQuotientComparedWithFraction => ControlFlowRiskIntegerQuotientComparedWithFractionRuleId,
         ControlFlowRiskFindingKind.FormatReturnsNull => ControlFlowRiskFormatReturnsNullRuleId,
