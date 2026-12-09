@@ -637,7 +637,6 @@ public static class QueryToLogicalTreeBuilder
     {
         var conjuncts = FlattenAnd(whereExpr);
         var pushedByAlias = new Dictionary<string, List<IFilterPredicate>>(StringComparer.OrdinalIgnoreCase);
-        var residual = new List<IFilterPredicate>();
         var semiJoins = new List<(ILogicalOp Right, JoinKind Kind, List<JoinPredicate> Preds)>();
 
         var current = root;
@@ -661,22 +660,7 @@ public static class QueryToLogicalTreeBuilder
                 continue;
             }
 
-            var (pred, aliases) = TranslatePredicate(conjunct, tablesByAlias);
-            if (aliases.Count == 1)
-            {
-                var alias = aliases.First();
-                if (!pushedByAlias.TryGetValue(alias, out var list))
-                {
-                    list = [];
-                    pushedByAlias[alias] = list;
-                }
-
-                list.Add(pred);
-            }
-            else
-            {
-                remainingResidual.Add(pred);
-            }
+            AddWhereConjunct(conjunct, tablesByAlias, pushedByAlias, remainingResidual);
         }
 
         current = PushPredicatesToGets(current, pushedByAlias, simplifyOuterToInner: true, remainingResidual);
@@ -692,6 +676,29 @@ public static class QueryToLogicalTreeBuilder
         }
 
         return current;
+    }
+
+    private static void AddWhereConjunct(
+        BooleanExpression conjunct,
+        Dictionary<string, CatalogTable> tablesByAlias,
+        Dictionary<string, List<IFilterPredicate>> pushedByAlias,
+        List<IFilterPredicate> remainingResidual)
+    {
+        var (pred, aliases) = TranslatePredicate(conjunct, tablesByAlias);
+        if (aliases.Count != 1)
+        {
+            remainingResidual.Add(pred);
+            return;
+        }
+
+        var alias = aliases.First();
+        if (!pushedByAlias.TryGetValue(alias, out var list))
+        {
+            list = [];
+            pushedByAlias[alias] = list;
+        }
+
+        list.Add(pred);
     }
 
     private static bool TryAttachWhereJoinPredicate(
@@ -921,9 +928,14 @@ public static class QueryToLogicalTreeBuilder
 
         if (anyNullRejecting)
         {
-            kind = kind == JoinKind.FullOuter
-                ? (singleOuterSide == JoinKind.LeftOuter ? JoinKind.RightOuter : JoinKind.LeftOuter)
-                : JoinKind.Inner;
+            if (kind == JoinKind.FullOuter)
+            {
+                kind = singleOuterSide == JoinKind.LeftOuter ? JoinKind.RightOuter : JoinKind.LeftOuter;
+            }
+            else
+            {
+                kind = JoinKind.Inner;
+            }
         }
 
         return pushable;

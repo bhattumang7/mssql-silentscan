@@ -838,152 +838,144 @@ public static class CascadesOptimizer
 
         var allowAll = !settings.JoinHints.HasAny;
         var eqPreds = join.Predicates.Where(p => p.Operator == ComparisonOperator.Equal).ToList();
+        var args = new JoinImplementArgs(group, join, leftGroupId, rightGroupId, leftGroup, rightGroup, leftPlan, rightPlan, eqPreds, required, settings);
 
         if (allowAll || settings.JoinHints.ForceLoop)
         {
-            AddNestedLoopsCandidates(group, join, leftGroup, rightGroup, leftPlan, rightPlan, eqPreds, required.Parallel, ctx, results);
+            AddNestedLoopsCandidates(args, ctx, results);
         }
 
         if (eqPreds.Count > 0 && (allowAll || settings.JoinHints.ForceHash))
         {
-            results.Add(BuildHashJoinCandidate(group, join, leftGroup, rightGroup, leftPlan, rightPlan, eqPreds.Count, required.Parallel, ctx));
+            results.Add(BuildHashJoinCandidate(args, ctx));
         }
 
         if (eqPreds.Count > 0 && settings.AllowMergeJoin && (allowAll || settings.JoinHints.ForceMerge))
         {
-            AddMergeJoinCandidate(memo, group, join, leftGroupId, rightGroupId, leftGroup, rightGroup, eqPreds, required, settings, ctx, results);
+            AddMergeJoinCandidate(memo, args, ctx, results);
         }
 
         return results;
     }
 
+    private readonly record struct JoinImplementArgs(
+        MemoGroup Group,
+        LogJoin Join,
+        int LeftGroupId,
+        int RightGroupId,
+        MemoGroup LeftGroup,
+        MemoGroup RightGroup,
+        PhysicalPlanNode LeftPlan,
+        PhysicalPlanNode RightPlan,
+        List<JoinPredicate> EqPreds,
+        PhysicalProperties Required,
+        SearchSettings Settings);
+
     private static void AddNestedLoopsCandidates(
-        MemoGroup group,
-        LogJoin join,
-        MemoGroup leftGroup,
-        MemoGroup rightGroup,
-        PhysicalPlanNode leftPlan,
-        PhysicalPlanNode rightPlan,
-        List<JoinPredicate> eqPreds,
-        bool parallel,
+        JoinImplementArgs args,
         CostModelContext ctx,
         List<PhysicalPlanNode> results)
     {
         var nlCost = OperatorCostModel.CostNestedLoopsJoin(
-            new JoinChildInput(leftPlan.Cost, leftGroup.EstimatedRows, leftGroup.AverageRowBytes),
-            rightPlan.Cost,
+            new JoinChildInput(args.LeftPlan.Cost, args.LeftGroup.EstimatedRows, args.LeftGroup.AverageRowBytes),
+            args.RightPlan.Cost,
             ctx,
             new NestedLoopsOptions(
                 InnerRebindIoFactor: 0.5,
                 InnerRewindIoFactor: 0.0,
-                IsCorrelated: join.Predicates.Count > 0,
-                DistinctOuterKeys: Math.Max(1.0, leftGroup.EstimatedRows * 0.5)));
+                IsCorrelated: args.Join.Predicates.Count > 0,
+                DistinctOuterKeys: Math.Max(1.0, args.LeftGroup.EstimatedRows * 0.5)));
 
         results.Add(new PhysicalPlanNode(
             PhysicalOperatorKind.NestedLoopsJoin,
             "NestedLoopsJoin",
-            group.EstimatedRows,
-            group.AverageRowBytes,
+            args.Group.EstimatedRows,
+            args.Group.AverageRowBytes,
             nlCost,
-            [leftPlan, rightPlan],
-            new PhysicalPlanMetadata(JoinKind: join.Kind) { JoinPredicates = join.Predicates })
+            [args.LeftPlan, args.RightPlan],
+            new PhysicalPlanMetadata(JoinKind: args.Join.Kind) { JoinPredicates = args.Join.Predicates })
         {
-            DeliveredOrder = leftPlan.DeliveredOrder,
-            IsParallel = parallel,
+            DeliveredOrder = args.LeftPlan.DeliveredOrder,
+            IsParallel = args.Required.Parallel,
         });
 
-        if (eqPreds.Count > 0
-            && rightGroup.SingleTable is { } rightTable
-            && join.Kind is JoinKind.Inner or JoinKind.LeftOuter or JoinKind.LeftSemi or JoinKind.LeftAntiSemi)
+        if (args.EqPreds.Count > 0
+            && args.RightGroup.SingleTable is { } rightTable
+            && args.Join.Kind is JoinKind.Inner or JoinKind.LeftOuter or JoinKind.LeftSemi or JoinKind.LeftAntiSemi)
         {
             AddCorrelatedIndexSeekJoinCandidates(
-                new CorrelatedJoinArgs(leftPlan, leftGroup, rightTable, rightGroup, group, join, eqPreds, parallel),
+                new CorrelatedJoinArgs(args.LeftPlan, args.LeftGroup, rightTable, args.RightGroup, args.Group, args.Join, args.EqPreds, args.Required.Parallel),
                 ctx,
                 results);
         }
     }
 
     private static PhysicalPlanNode BuildHashJoinCandidate(
-        MemoGroup group,
-        LogJoin join,
-        MemoGroup leftGroup,
-        MemoGroup rightGroup,
-        PhysicalPlanNode leftPlan,
-        PhysicalPlanNode rightPlan,
-        int keyColumnCount,
-        bool parallel,
+        JoinImplementArgs args,
         CostModelContext ctx)
     {
-        var useBatch = ctx.BatchModeEnabled && Math.Max(leftGroup.EstimatedRows, rightGroup.EstimatedRows) >= 10_000.0;
+        var useBatch = ctx.BatchModeEnabled && Math.Max(args.LeftGroup.EstimatedRows, args.RightGroup.EstimatedRows) >= 10_000.0;
         var hashCost = OperatorCostModel.CostHashJoin(
-            new JoinChildInput(leftPlan.Cost, leftGroup.EstimatedRows, leftGroup.AverageRowBytes),
-            new JoinChildInput(rightPlan.Cost, rightGroup.EstimatedRows, rightGroup.AverageRowBytes),
-            group.EstimatedRows,
+            new JoinChildInput(args.LeftPlan.Cost, args.LeftGroup.EstimatedRows, args.LeftGroup.AverageRowBytes),
+            new JoinChildInput(args.RightPlan.Cost, args.RightGroup.EstimatedRows, args.RightGroup.AverageRowBytes),
+            args.Group.EstimatedRows,
             ctx,
-            new HashJoinOptions(HashKeyColumns: keyColumnCount, IsFullOuter: join.Kind == JoinKind.FullOuter, BatchMode: useBatch));
+            new HashJoinOptions(HashKeyColumns: args.EqPreds.Count, IsFullOuter: args.Join.Kind == JoinKind.FullOuter, BatchMode: useBatch));
 
         return new PhysicalPlanNode(
             PhysicalOperatorKind.HashJoin,
             "HashJoin",
-            group.EstimatedRows,
-            group.AverageRowBytes,
+            args.Group.EstimatedRows,
+            args.Group.AverageRowBytes,
             hashCost,
-            [leftPlan, rightPlan],
-            new PhysicalPlanMetadata(JoinKind: join.Kind, KeyColumnCount: keyColumnCount)
+            [args.LeftPlan, args.RightPlan],
+            new PhysicalPlanMetadata(JoinKind: args.Join.Kind, KeyColumnCount: args.EqPreds.Count)
             {
                 CompiledMemoryGrantKb = hashCost.MemoryGrantKb,
-                JoinPredicates = join.Predicates,
+                JoinPredicates = args.Join.Predicates,
             })
         {
-            IsParallel = parallel,
+            IsParallel = args.Required.Parallel,
             IsBatchMode = useBatch,
         };
     }
 
     private static void AddMergeJoinCandidate(
         CascadesMemo memo,
-        MemoGroup group,
-        LogJoin join,
-        int leftGroupId,
-        int rightGroupId,
-        MemoGroup leftGroup,
-        MemoGroup rightGroup,
-        List<JoinPredicate> eqPreds,
-        PhysicalProperties required,
-        SearchSettings settings,
+        JoinImplementArgs args,
         CostModelContext ctx,
         List<PhysicalPlanNode> results)
     {
-        var leftKeys = eqPreds.Select(p => new SortKey(p.LeftColumnName)).ToList();
-        var rightKeys = eqPreds.Select(p => new SortKey(p.RightColumnName)).ToList();
-        var sortedLeft = OptimizeGroup(memo, leftGroupId, new PhysicalProperties(leftKeys, required.Parallel), settings, ctx);
-        var sortedRight = OptimizeGroup(memo, rightGroupId, new PhysicalProperties(rightKeys, required.Parallel), settings, ctx);
+        var leftKeys = args.EqPreds.Select(p => new SortKey(p.LeftColumnName)).ToList();
+        var rightKeys = args.EqPreds.Select(p => new SortKey(p.RightColumnName)).ToList();
+        var sortedLeft = OptimizeGroup(memo, args.LeftGroupId, new PhysicalProperties(leftKeys, args.Required.Parallel), args.Settings, ctx);
+        var sortedRight = OptimizeGroup(memo, args.RightGroupId, new PhysicalProperties(rightKeys, args.Required.Parallel), args.Settings, ctx);
         if (sortedLeft is null || sortedRight is null)
         {
             return;
         }
 
         var mergeCost = OperatorCostModel.CostMergeJoin(
-            new JoinChildInput(sortedLeft.Cost, leftGroup.EstimatedRows, leftGroup.AverageRowBytes),
-            new JoinChildInput(sortedRight.Cost, rightGroup.EstimatedRows, rightGroup.AverageRowBytes),
-            group.EstimatedRows,
+            new JoinChildInput(sortedLeft.Cost, args.LeftGroup.EstimatedRows, args.LeftGroup.AverageRowBytes),
+            new JoinChildInput(sortedRight.Cost, args.RightGroup.EstimatedRows, args.RightGroup.AverageRowBytes),
+            args.Group.EstimatedRows,
             ctx,
-            new MergeJoinOptions(IsFullOuter: join.Kind == JoinKind.FullOuter));
+            new MergeJoinOptions(IsFullOuter: args.Join.Kind == JoinKind.FullOuter));
 
         results.Add(new PhysicalPlanNode(
             PhysicalOperatorKind.MergeJoin,
             "MergeJoin",
-            group.EstimatedRows,
-            group.AverageRowBytes,
+            args.Group.EstimatedRows,
+            args.Group.AverageRowBytes,
             mergeCost,
             [sortedLeft, sortedRight],
-            new PhysicalPlanMetadata(JoinKind: join.Kind, KeyColumnCount: eqPreds.Count)
+            new PhysicalPlanMetadata(JoinKind: args.Join.Kind, KeyColumnCount: args.EqPreds.Count)
             {
-                JoinPredicates = join.Predicates,
+                JoinPredicates = args.Join.Predicates,
             })
         {
             DeliveredOrder = leftKeys,
-            IsParallel = required.Parallel,
+            IsParallel = args.Required.Parallel,
         });
     }
 
