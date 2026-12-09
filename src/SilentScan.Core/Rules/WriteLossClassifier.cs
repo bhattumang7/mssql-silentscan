@@ -55,6 +55,7 @@ public static partial class WriteLossClassifier
         }
 
         if (IsRowVersionCutToSmallNumber(target, source)
+            || IsLongTextCutToGuid(target, literal)
             || IsBinaryTruncationOfFixedSizeValue(target, source, literal)
             || IsFixedSizeTruncationOfBinaryValue(target, source, literal)
             || IsIntegerTooLongForString(target, source, literal)
@@ -85,6 +86,16 @@ public static partial class WriteLossClassifier
     private static bool IsRowVersionCutToSmallNumber(SqlType target, SqlType source) =>
         source.Category == SqlTypeCategory.Timestamp
         && target.Category is SqlTypeCategory.TinyInt or SqlTypeCategory.SmallInt or SqlTypeCategory.Int or SqlTypeCategory.SmallMoney or SqlTypeCategory.Bit;
+
+    private const int GuidTextLength = 36;
+
+    private static bool IsLongTextCutToGuid(SqlType target, Literal? literal) =>
+        target.Category == SqlTypeCategory.UniqueIdentifier
+        && literal is StringLiteral { Value: var text }
+        && text.Length > GuidTextLength
+        && text[0] != '{'
+        && Guid.TryParseExact(text[..GuidTextLength], "D", out _)
+        && !string.IsNullOrWhiteSpace(text[GuidTextLength..]);
 
     private static bool IsBinaryTruncationOfFixedSizeValue(SqlType target, SqlType source, Literal? literal) =>
         target is { IsBinaryFamily: true, IsMax: false, Length: { } targetLength }
