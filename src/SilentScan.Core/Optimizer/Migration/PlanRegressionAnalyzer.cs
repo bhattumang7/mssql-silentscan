@@ -326,50 +326,75 @@ public static class PlanRegressionAnalyzer
         double baseRows,
         EmpiricalCardinalityContext empirical)
     {
-        if (table is not null)
+        if (table is null)
         {
-            if (predicate is AndFilterPredicate andPred && empirical.FilterSelectivityOverrides is not null)
-            {
-                var cols = andPred.Children
-                    .OfType<ColumnComparisonPredicate>()
-                    .Where(c => c.Operator == ComparisonOperator.Equal)
-                    .Select(c => c.ColumnName)
-                    .Distinct(StringComparer.OrdinalIgnoreCase)
-                    .ToList();
-                if (cols.Count >= 2
-                    && empirical.FilterSelectivityOverrides.TryGetValue(
-                        EmpiricalCardinalityContext.FilterKey(table.QualifiedName, cols),
-                        out var multiSel))
-                {
-                    return Math.Max(1.0, baseRows * CardinalityConstants.ClampSelectivity(multiSel));
-                }
-            }
+            return Math.Max(1.0, estimatedRows);
+        }
 
-            if (predicate is ColumnComparisonPredicate
-                {
-                    Operator: ComparisonOperator.Equal
-                        or ComparisonOperator.GreaterThan
-                        or ComparisonOperator.GreaterThanOrEqual
-                        or ComparisonOperator.LessThan
-                        or ComparisonOperator.LessThanOrEqual,
-                    IsUnknownVariable: false,
-                    ConstantValue: not null,
-                } cmp
-                && empirical.AscendingKeyRowOverrides is not null
-                && empirical.AscendingKeyRowOverrides.TryGetValue(
-                    EmpiricalCardinalityContext.AscendingKey(table.QualifiedName, cmp.ColumnName),
-                    out var ascRows))
-            {
-                var stat = HistogramEvaluator.FindLeadingColumnStatistics(table, cmp.ColumnName);
-                var maxKey = stat?.HistogramSteps.Select(s => s.RangeHighKey).LastOrDefault(k => k is not null);
-                if (maxKey is not null && HistogramEvaluator.CompareKeys(cmp.ConstantValue, maxKey) > 0)
-                {
-                    return Math.Max(1.0, ascRows);
-                }
-            }
+        if (TryResolveMultiColumnFilterRows(table, predicate, baseRows, empirical) is { } multiRows)
+        {
+            return multiRows;
+        }
+
+        if (TryResolveAscendingKeyRows(table, predicate, empirical) is { } ascRows)
+        {
+            return ascRows;
         }
 
         return Math.Max(1.0, estimatedRows);
+    }
+
+    private static double? TryResolveMultiColumnFilterRows(
+        CatalogTable table,
+        IFilterPredicate? predicate,
+        double baseRows,
+        EmpiricalCardinalityContext empirical)
+    {
+        if (predicate is not AndFilterPredicate andPred || empirical.FilterSelectivityOverrides is null)
+        {
+            return null;
+        }
+
+        var cols = andPred.Children
+            .OfType<ColumnComparisonPredicate>()
+            .Where(c => c.Operator == ComparisonOperator.Equal)
+            .Select(c => c.ColumnName)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (cols.Count < 2)
+        {
+            return null;
+        }
+
+        var key = EmpiricalCardinalityContext.FilterKey(table.QualifiedName, cols);
+        return empirical.FilterSelectivityOverrides.TryGetValue(key, out var multiSel)
+            ? Math.Max(1.0, baseRows * CardinalityConstants.ClampSelectivity(multiSel))
+            : null;
+    }
+
+    private static double? TryResolveAscendingKeyRows(
+        CatalogTable table,
+        IFilterPredicate? predicate,
+        EmpiricalCardinalityContext empirical)
+    {
+        if (predicate is not ColumnComparisonPredicate { IsUnknownVariable: false, ConstantValue: not null } cmp
+            || cmp.Operator == ComparisonOperator.NotEqual
+            || empirical.AscendingKeyRowOverrides is null)
+        {
+            return null;
+        }
+
+        var key = EmpiricalCardinalityContext.AscendingKey(table.QualifiedName, cmp.ColumnName);
+        if (!empirical.AscendingKeyRowOverrides.TryGetValue(key, out var ascRows))
+        {
+            return null;
+        }
+
+        var stat = HistogramEvaluator.FindLeadingColumnStatistics(table, cmp.ColumnName);
+        var maxKey = stat?.HistogramSteps.Select(s => s.RangeHighKey).LastOrDefault(k => k is not null);
+        return maxKey is not null && HistogramEvaluator.CompareKeys(cmp.ConstantValue, maxKey) > 0
+            ? Math.Max(1.0, ascRows)
+            : null;
     }
 
     private static double ResolveEmpiricalJoinRows(
@@ -716,9 +741,23 @@ public static class PlanRegressionAnalyzer
     {
         public List<TSqlStatement> Statements { get; } = [];
 
-        public override void ExplicitVisit(SelectStatement node) => Statements.Add(node);
+        public override void ExplicitVisit(SelectStatement node)
+        {
+            if (node.QueryExpression is QuerySpecification { FromClause: null })
+            {
+                return;
+            }
 
-        public override void ExplicitVisit(InsertStatement node) => Statements.Add(node);
+            Statements.Add(node);
+        }
+
+        public override void ExplicitVisit(InsertStatement node)
+        {
+            if (node.InsertSpecification?.InsertSource is SelectInsertSource)
+            {
+                Statements.Add(node);
+            }
+        }
 
         public override void ExplicitVisit(UpdateStatement node) => Statements.Add(node);
 

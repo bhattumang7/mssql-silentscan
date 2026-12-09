@@ -422,6 +422,20 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
         var serverOuterHasSeek = await HasPhysicalOpAsync(connectionString, outerNullRejectSql, "Index Seek");
         Assert.True(serverOuterHasSeek);
         Assert.Contains("IndexSeek(dbo.Children.IX_Children_Status)", outerNullRejectPlan.Plan!.Signature(), StringComparison.Ordinal);
+
+        var crossApplySql = "SELECT p.ParentId, c.ChildId FROM dbo.Parents p CROSS APPLY (SELECT TOP (1) c2.ChildId FROM dbo.Children c2 WHERE c2.ParentCode = p.Code) c WHERE p.ParentId = 1 OPTION (MAXDOP 1);";
+        var crossApplyPlan = CascadesOptimizer.Optimize(ParseSelect(crossApplySql), catalog, ceOpts, costCtx);
+        var serverApplyHasNl = await HasPhysicalOpAsync(connectionString, crossApplySql, "Nested Loops");
+        Assert.True(serverApplyHasNl);
+        Assert.False(crossApplyPlan.IsUnmodeled);
+        Assert.Equal(PhysicalOperatorKind.NestedLoopsJoin, crossApplyPlan.Plan!.Kind);
+
+        var unionDistinctSql = "SELECT Code FROM dbo.Parents UNION SELECT ParentCode FROM dbo.Children OPTION (MAXDOP 1);";
+        var unionDistinctPlan = CascadesOptimizer.Optimize(ParseSelect(unionDistinctSql), catalog, ceOpts, costCtx);
+        var serverUnionHasConcat = await HasPhysicalOpAsync(connectionString, unionDistinctSql, "Concatenation", "Merge Join");
+        Assert.True(serverUnionHasConcat);
+        Assert.False(unionDistinctPlan.IsUnmodeled);
+        Assert.NotNull(unionDistinctPlan.Plan);
     }
 
     private static Microsoft.SqlServer.TransactSql.ScriptDom.SelectStatement ParseSelectFromBatch(string sql, int statementIndex)

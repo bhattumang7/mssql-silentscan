@@ -334,9 +334,23 @@ public static class EmpiricalWorkloadProbeCollector
     {
         public List<TSqlStatement> Statements { get; } = [];
 
-        public override void ExplicitVisit(SelectStatement node) => Statements.Add(node);
+        public override void ExplicitVisit(SelectStatement node)
+        {
+            if (node.QueryExpression is QuerySpecification { FromClause: null })
+            {
+                return;
+            }
 
-        public override void ExplicitVisit(InsertStatement node) => Statements.Add(node);
+            Statements.Add(node);
+        }
+
+        public override void ExplicitVisit(InsertStatement node)
+        {
+            if (node.InsertSpecification?.InsertSource is SelectInsertSource)
+            {
+                Statements.Add(node);
+            }
+        }
 
         public override void ExplicitVisit(UpdateStatement node) => Statements.Add(node);
 

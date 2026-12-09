@@ -337,4 +337,100 @@ public sealed class CascadesOptimizerUnitTests
         Assert.Equal(PlanMigrationVerdict.Regression, assessment.Verdict);
         Assert.Equal("QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_150", assessment.RecommendedFixHint);
     }
+
+    [Fact]
+    public void ReversedOnJoinPredicate_AndCommaJoin_OrientPredicatesForInnerSeek()
+    {
+        var catalog = BuildSampleCatalog();
+        var ceOpts = CardinalityModelOptions.New(160);
+        var costCtx = CostModelContext.Serial();
+
+        var reversedTree = QueryToLogicalTreeBuilder.Build(
+            ParseSelect("SELECT o.OrderId, r.RegionCode FROM dbo.Regions r INNER JOIN dbo.Orders o ON o.RegionCode = r.RegionCode WHERE r.RegionCode = 1;"),
+            catalog);
+        var join = Assert.IsType<LogJoin>(reversedTree);
+        var pred = Assert.Single(join.Predicates);
+        Assert.Equal("RegionCode", pred.LeftColumnName);
+        Assert.Equal("RegionCode", pred.RightColumnName);
+
+        var reversedDiffColsSql = "SELECT o.OrderId, r.RegionCode FROM dbo.Regions r INNER JOIN dbo.Orders o ON o.CategoryCode = r.RegionCode WHERE r.RegionCode = 1;";
+        var reversedDiffTree = QueryToLogicalTreeBuilder.Build(ParseSelect(reversedDiffColsSql), catalog);
+        var diffJoin = Assert.IsType<LogJoin>(reversedDiffTree);
+        var diffPred = Assert.Single(diffJoin.Predicates);
+        Assert.Equal("RegionCode", diffPred.LeftColumnName);
+        Assert.Equal("CategoryCode", diffPred.RightColumnName);
+
+        var reversedPlan = CascadesOptimizer.Optimize(ParseSelect(reversedDiffColsSql), catalog, ceOpts, costCtx);
+        Assert.NotNull(reversedPlan.Plan);
+        Assert.Contains("IndexSeek(dbo.Orders.IX_Orders_Cat)", reversedPlan.Plan!.Signature(), StringComparison.Ordinal);
+
+        var commaSql = "SELECT o.OrderId, r.RegionCode FROM dbo.Regions r, dbo.Orders o WHERE o.CategoryCode = r.RegionCode AND r.RegionCode = 1;";
+        var commaTree = QueryToLogicalTreeBuilder.Build(ParseSelect(commaSql), catalog);
+        var commaJoin = Assert.IsType<LogJoin>(commaTree);
+        var commaPred = Assert.Single(commaJoin.Predicates);
+        Assert.Equal("RegionCode", commaPred.LeftColumnName);
+        Assert.Equal("CategoryCode", commaPred.RightColumnName);
+    }
+
+    [Fact]
+    public void OuterJoinWherePushdown_AndOnSingleTableFilter_RespectNullRejection()
+    {
+        var catalog = BuildSampleCatalog();
+
+        var isNullTree = QueryToLogicalTreeBuilder.Build(
+            ParseSelect("SELECT r.RegionCode FROM dbo.Regions r LEFT OUTER JOIN dbo.Orders o ON r.RegionCode = o.RegionCode WHERE o.OrderId IS NULL;"),
+            catalog);
+        var outerSelect = Assert.IsType<LogSelect>(isNullTree);
+        var leftJoin = Assert.IsType<LogJoin>(outerSelect.Child);
+        Assert.Equal(JoinKind.LeftOuter, leftJoin.Kind);
+        var nullPred = Assert.IsType<ColumnNullPredicate>(outerSelect.Predicate);
+        Assert.False(nullPred.IsNotNull);
+
+        var nullRejectingTree = QueryToLogicalTreeBuilder.Build(
+            ParseSelect("SELECT r.RegionCode FROM dbo.Regions r LEFT OUTER JOIN dbo.Orders o ON r.RegionCode = o.RegionCode WHERE o.CategoryCode = 1;"),
+            catalog);
+        var simplifiedJoin = Assert.IsType<LogJoin>(nullRejectingTree);
+        Assert.Equal(JoinKind.Inner, simplifiedJoin.Kind);
+        var pushedRight = Assert.IsType<LogSelect>(simplifiedJoin.Right);
+        Assert.IsType<ColumnComparisonPredicate>(pushedRight.Predicate);
+
+        var onFilterTree = QueryToLogicalTreeBuilder.Build(
+            ParseSelect("SELECT r.RegionCode FROM dbo.Regions r LEFT OUTER JOIN dbo.Orders o ON r.RegionCode = o.RegionCode AND o.CategoryCode = 1;"),
+            catalog);
+        var onJoin = Assert.IsType<LogJoin>(onFilterTree);
+        Assert.Equal(JoinKind.LeftOuter, onJoin.Kind);
+        var onRightSelect = Assert.IsType<LogSelect>(onJoin.Right);
+        Assert.IsType<ColumnComparisonPredicate>(onRightSelect.Predicate);
+    }
+
+    [Fact]
+    public void UnmodeledGaps_NonRelationalExcluded_ApplyTempTableVarTvfAndUnionDistinctModeled()
+    {
+        var catalog = BuildSampleCatalog();
+        const string sql = """
+            INSERT INTO dbo.Orders (OrderId, RegionCode, CategoryCode, Payload) VALUES (1, 1, 1, 'x');
+            DECLARE @x INT;
+            SELECT @x = 1;
+            SELECT o.OrderId FROM dbo.Orders o CROSS APPLY (SELECT TOP (1) r.RegionCode FROM dbo.Regions r WHERE r.RegionCode = o.RegionCode) d;
+            SELECT o.OrderId FROM dbo.Orders o OUTER APPLY (SELECT TOP (1) r.RegionCode FROM dbo.Regions r WHERE r.RegionCode = o.RegionCode) d;
+            SELECT RegionCode FROM dbo.Regions UNION SELECT RegionCode FROM dbo.Orders;
+            SELECT t.Id FROM #Tmp t INNER JOIN dbo.Orders o ON t.Id = o.OrderId;
+            DECLARE @tv TABLE (Id INT);
+            SELECT tv.Id FROM @tv tv INNER JOIN dbo.Orders o ON tv.Id = o.OrderId;
+            SELECT f.Id FROM dbo.SomeTvf(1) f INNER JOIN dbo.Orders o ON f.Id = o.OrderId;
+            """;
+
+        var parsed = SqlScriptParser.ParseText("gaps.sql", sql);
+        Assert.False(parsed.HasErrors);
+
+        var batch = PlanRegressionAnalyzer.AnalyzeScriptsWithCoverage(
+            [parsed],
+            catalog,
+            CardinalityModelOptions.Legacy(110),
+            CardinalityModelOptions.New(170));
+
+        Assert.Equal(6, batch.Coverage.TotalStatements);
+        Assert.Equal(6, batch.Coverage.ModeledStatements);
+        Assert.Equal(0, batch.Coverage.UnmodeledStatements);
+    }
 }
