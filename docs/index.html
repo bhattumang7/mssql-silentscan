@@ -211,7 +211,7 @@
   }
   .navlink { color: var(--dim); font-size: 0.895rem; font-weight: 500; transition: color 0.16s ease; }
   .navlink:hover { color: var(--fg); text-decoration: none; }
-  @media (max-width: 660px) { .navlink.hide-sm { display: none; } .navbar { gap: 1rem; } }
+  @media (max-width: 660px) { .navlink.hide-sm { display: none; } .navbar { gap: 0.8rem; } .navlink { font-size: 0.84rem; } }
 
   header.hero { padding: clamp(3.2rem, 8vw, 6.2rem) 0 0; }
   .eyebrow {
@@ -732,7 +732,7 @@
     <nav class="navbar surface" aria-label="Primary">
       <a class="brand" href="#top"><span class="caret" aria-hidden="true"></span>silentscan</a>
       <a class="navlink" href="rules.html">Rules</a>
-      <a class="navlink hide-sm" href="compatibility-migration.html">Compat levels</a>
+      <a class="navlink" href="compatibility-migration.html">Compat levels</a>
       <a class="navlink hide-sm" href="#loop">How it works</a>
       <a class="navlink hide-sm" href="#usage">Get started</a>
       <a class="navlink" href="https://github.com/bhattumang7/mssql-silentscan">GitHub</a>
