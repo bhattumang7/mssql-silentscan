@@ -22,6 +22,8 @@ public enum ForcedParameterizationFindingKind
     ConvertStyleCodeLiteral,
 
     GroupByExpressionLiteral,
+
+    UnionHintLiteral,
 }
 
 public sealed record ForcedParameterizationFinding(

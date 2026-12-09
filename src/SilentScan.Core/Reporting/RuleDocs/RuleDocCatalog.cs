@@ -230,6 +230,7 @@ public static class RuleDocCatalog
         [ForcedParameterization.OrderByExpressionLiteral.RuleId] = ForcedParameterization.OrderByExpressionLiteral.Content,
         [ForcedParameterization.TableSampleSizeLiteral.RuleId] = ForcedParameterization.TableSampleSizeLiteral.Content,
         [ForcedParameterization.DmlOutputListLiteral.RuleId] = ForcedParameterization.DmlOutputListLiteral.Content,
+        [ForcedParameterization.UnionHintLiteral.RuleId] = ForcedParameterization.UnionHintLiteral.Content,
         [ForcedParameterization.ConvertStyleCodeLiteral.RuleId] = ForcedParameterization.ConvertStyleCodeLiteral.Content,
         [ForcedParameterization.GroupByExpressionLiteral.RuleId] = ForcedParameterization.GroupByExpressionLiteral.Content,
 

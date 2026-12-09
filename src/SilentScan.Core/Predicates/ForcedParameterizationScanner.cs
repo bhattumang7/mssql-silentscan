@@ -73,6 +73,15 @@ public static class ForcedParameterizationScanner
     {
         public List<ForcedParameterizationFinding> Findings { get; } = [];
 
+        public void OnEnterSelectStatementScope(SelectStatement node, ModuleWalker walker)
+        {
+            if (node.OptimizerHints.Any(hint => hint.HintKind is OptimizerHintKind.HashUnion or OptimizerHintKind.MergeUnion or OptimizerHintKind.ConcatUnion)
+                && values.FindValue(node.QueryExpression, anyBareToken: false) is { } value)
+            {
+                Add(ForcedParameterizationFindingKind.UnionHintLiteral, value, "value in a statement with a union hint");
+            }
+        }
+
         public void OnLikePredicate(LikePredicate node, ModuleWalker walker)
         {
             if (values.IsValue(node.SecondExpression))

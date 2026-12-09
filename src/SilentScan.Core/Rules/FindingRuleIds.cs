@@ -273,6 +273,7 @@ public static class FindingRuleIds
     public const string ForcedParameterizationOrderByExpressionLiteralRuleId = "silentscan/forced-parameterization/order-by-expression-literal";
     public const string ForcedParameterizationTableSampleSizeLiteralRuleId = "silentscan/forced-parameterization/table-sample-size-literal";
     public const string ForcedParameterizationDmlOutputListLiteralRuleId = "silentscan/forced-parameterization/dml-output-list-literal";
+    public const string ForcedParameterizationUnionHintLiteralRuleId = "silentscan/forced-parameterization/union-hint-literal";
     public const string ForcedParameterizationConvertStyleCodeLiteralRuleId = "silentscan/forced-parameterization/convert-style-code-literal";
     public const string ForcedParameterizationGroupByExpressionLiteralRuleId = "silentscan/forced-parameterization/group-by-expression-literal";
     public static string ForcedParameterizationRuleId(ForcedParameterizationFindingKind kind) => kind switch
@@ -284,6 +285,7 @@ public static class FindingRuleIds
         ForcedParameterizationFindingKind.OrderByExpressionLiteral => ForcedParameterizationOrderByExpressionLiteralRuleId,
         ForcedParameterizationFindingKind.TableSampleSizeLiteral => ForcedParameterizationTableSampleSizeLiteralRuleId,
         ForcedParameterizationFindingKind.DmlOutputListLiteral => ForcedParameterizationDmlOutputListLiteralRuleId,
+        ForcedParameterizationFindingKind.UnionHintLiteral => ForcedParameterizationUnionHintLiteralRuleId,
         ForcedParameterizationFindingKind.ConvertStyleCodeLiteral => ForcedParameterizationConvertStyleCodeLiteralRuleId,
         ForcedParameterizationFindingKind.GroupByExpressionLiteral => ForcedParameterizationGroupByExpressionLiteralRuleId,
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
