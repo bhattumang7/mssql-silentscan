@@ -166,5 +166,8 @@ public sealed class CardinalityEstimatorUnitTests
             JoinKind.Inner,
             CardinalityModelOptions.New(160) with { AssumeJoinPredicateDependsOnFilters = true });
         Assert.True(simpleJoinRows < 15000.0);
+
+        var subOneDistinct = GroupByAndTopCardinalityEstimator.ScaleDistinctCountForFilter(100.0, 10.0, 0.5);
+        Assert.InRange(subOneDistinct, 0.0, 0.5);
     }
 }

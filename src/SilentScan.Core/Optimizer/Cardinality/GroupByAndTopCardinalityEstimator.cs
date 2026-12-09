@@ -60,7 +60,8 @@ public static class GroupByAndTopCardinalityEstimator
 
         var groupSize = baseRows / baseDistinct;
         var factor = ProbSampleWithoutReplacement(baseRows, groupSize, filteredRows);
-        return Math.Clamp(baseDistinct * factor, 1.0, filteredRows);
+        var minDistinct = Math.Min(1.0, filteredRows);
+        return Math.Clamp(baseDistinct * factor, minDistinct, filteredRows);
     }
 
     public static double CardGuessedDistinctCount(double rows, int columnCount)
