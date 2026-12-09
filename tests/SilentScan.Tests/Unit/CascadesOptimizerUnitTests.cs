@@ -581,4 +581,56 @@ public sealed class CascadesOptimizerUnitTests
         Assert.Equal(PhysicalOperatorKind.NestedLoopsJoin, topPlan.Plan!.Children[0].Kind);
         Assert.Equal(PhysicalOperatorKind.HashJoin, disabledPlan.Plan!.Children[0].Kind);
     }
+
+    [Fact]
+    public void BackwardIndexScan_FilteredIndexRangeSubsumption_AndMergeJoinManyToMany_MatchEngine()
+    {
+        var catalog = BuildSampleCatalog();
+        var ceOpts = CardinalityModelOptions.New(160);
+        var costCtx = CostModelContext.Serial(160);
+
+        var descPlan = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT OrderId FROM dbo.Orders ORDER BY OrderId DESC;"),
+            catalog,
+            ceOpts,
+            costCtx);
+        Assert.NotNull(descPlan.Plan);
+        Assert.DoesNotContain("Sort", descPlan.Plan!.Signature(), StringComparison.Ordinal);
+
+        var intType = new SqlType(SqlTypeCategory.Int);
+        var payloadType = new SqlType(SqlTypeCategory.Char, Length: 200);
+        var rangedTable = new CatalogTable(
+            "dbo", "Tasks", CatalogTableKind.Table,
+            [
+                new CatalogColumn("TaskId", intType, false, false, false, false),
+                new CatalogColumn("Priority", intType, false, false, false, false),
+                new CatalogColumn("Payload", payloadType, false, false, false, false),
+            ],
+            [
+                new CatalogIndex("PK_Tasks", CatalogIndexKind.PrimaryKey, true, ["TaskId"], [], IsClustered: true, PageCount: 500),
+                new CatalogIndex("IX_Tasks_HighPri", CatalogIndexKind.Index, false, ["Priority"], ["Payload"], IsFiltered: true, FilterDefinition: "([Priority]>(0))", PageCount: 20),
+            ],
+            "dbo.Tasks", 0, RowCount: 20000, DataPageCount: 500);
+        var rangeCatalog = new DatabaseCatalog { CompatibilityLevel = 160 };
+        rangeCatalog.AddOrReplace(rangedTable);
+
+        var subsumedPlan = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT TaskId, Payload FROM dbo.Tasks WHERE Priority = 5;"),
+            rangeCatalog,
+            ceOpts,
+            costCtx);
+        Assert.Contains("IX_Tasks_HighPri", subsumedPlan.Plan!.Signature(), StringComparison.Ordinal);
+
+        var notSubsumedPlan = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT TaskId, Payload FROM dbo.Tasks WHERE Priority = 0;"),
+            rangeCatalog,
+            ceOpts,
+            costCtx);
+        Assert.DoesNotContain("IX_Tasks_HighPri", notSubsumedPlan.Plan!.Signature(), StringComparison.Ordinal);
+
+        var mergeStmt = ParseSelect("SELECT o1.OrderId, o2.OrderId FROM dbo.Orders o1 INNER JOIN dbo.Orders o2 ON o1.CategoryCode = o2.CategoryCode OPTION (MERGE JOIN);");
+        var mergePlan = CascadesOptimizer.Optimize(mergeStmt, catalog, ceOpts, costCtx, mergeStmt.OptimizerHints);
+        Assert.Equal(PhysicalOperatorKind.MergeJoin, mergePlan.Plan!.Kind);
+        Assert.True(mergePlan.Plan!.Details.IsManyToMany);
+    }
 }

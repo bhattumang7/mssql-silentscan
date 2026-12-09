@@ -554,7 +554,7 @@ public static class CascadesOptimizer
         {
             if (index.IsFiltered && IndexCovers(table, index, get.RequiredColumns))
             {
-                var scanCost = OperatorCostModel.CostRangeScanOrSeek(args.FilteredRows, args.IndexPages * 20.0, args.IndexPages, isSeek: false, ctx);
+                var scanCost = OperatorCostModel.CostRangeScanOrSeek(args.FilteredRows, args.TotalRows, args.IndexPages, isSeek: false, ctx);
                 results.Add(new PhysicalPlanNode(
                     PhysicalOperatorKind.IndexScan,
                     $"IndexScan({table.QualifiedName}.{index.Name})",
@@ -656,11 +656,14 @@ public static class CascadesOptimizer
         var filteredRows = Math.Max(1.0, group.EstimatedRows);
         var dop = Math.Max(1, ctx.EffectiveDop);
         var concatCpu = (filteredRows * CostConstants.TopCpuPerRow) / dop;
-        var totalIo = armPlans.Sum(a => a.Cost.IoCost);
-        var totalCpu = armPlans.Sum(a => a.Cost.CpuCost) + concatCpu;
-        var totalSubtree = armPlans.Sum(a => a.Cost.SubtreeCost) + concatCpu;
-        var maxGrant = armPlans.Max(a => a.Cost.MemoryGrantKb);
-        var totalSpill = armPlans.Sum(a => a.Cost.SpillIoCost);
+        var dedupCost = otherArmCols.Count >= 2
+            ? OperatorCostModel.CostStreamAggregate(OperatorCost.Zero, Math.Max(filteredRows, armPlans.Sum(a => a.EstimatedRows)), filteredRows, false, ctx)
+            : OperatorCost.Zero;
+        var totalIo = armPlans.Sum(a => a.Cost.IoCost) + dedupCost.IoCost;
+        var totalCpu = armPlans.Sum(a => a.Cost.CpuCost) + concatCpu + dedupCost.CpuCost;
+        var totalSubtree = armPlans.Sum(a => a.Cost.SubtreeCost) + concatCpu + dedupCost.SubtreeCost;
+        var maxGrant = Math.Max(armPlans.Max(a => a.Cost.MemoryGrantKb), dedupCost.MemoryGrantKb);
+        var totalSpill = armPlans.Sum(a => a.Cost.SpillIoCost) + dedupCost.SpillIoCost;
 
         results.Add(new PhysicalPlanNode(
             PhysicalOperatorKind.Concatenation,
@@ -776,19 +779,72 @@ public static class CascadesOptimizer
     {
         return requiredConjunct switch
         {
-            ColumnComparisonPredicate { IsUnknownVariable: false, ConstantValue: not null } reqCmp
-                when queryConjunct is ColumnComparisonPredicate { IsUnknownVariable: false, ConstantValue: not null } qCmp
-                && string.Equals(qCmp.ColumnName, reqCmp.ColumnName, StringComparison.OrdinalIgnoreCase)
-                => qCmp.Operator == reqCmp.Operator
-                    && HistogramEvaluator.CompareKeys(qCmp.ConstantValue, reqCmp.ConstantValue) == 0,
+            ColumnComparisonPredicate { IsUnknownVariable: false, ConstantValue: not null } reqCmp =>
+                ComparisonSubsumedBy(queryConjunct, reqCmp),
             ColumnNullPredicate reqNull when queryConjunct is ColumnNullPredicate qNull
                 && string.Equals(qNull.ColumnName, reqNull.ColumnName, StringComparison.OrdinalIgnoreCase)
                 => qNull.IsNotNull == reqNull.IsNotNull,
-            ColumnNullPredicate { IsNotNull: true } reqNotNull when queryConjunct is ColumnComparisonPredicate qCmp
-                && string.Equals(qCmp.ColumnName, reqNotNull.ColumnName, StringComparison.OrdinalIgnoreCase)
-                => true,
+            ColumnNullPredicate { IsNotNull: true } reqNotNull => queryConjunct switch
+            {
+                ColumnComparisonPredicate qCmp => string.Equals(qCmp.ColumnName, reqNotNull.ColumnName, StringComparison.OrdinalIgnoreCase),
+                ColumnBetweenPredicate qBtw => string.Equals(qBtw.ColumnName, reqNotNull.ColumnName, StringComparison.OrdinalIgnoreCase),
+                ColumnInListPredicate qIn => string.Equals(qIn.ColumnName, reqNotNull.ColumnName, StringComparison.OrdinalIgnoreCase) && qIn.Values.All(v => v is not null),
+                ColumnLikePredicate qLike => string.Equals(qLike.ColumnName, reqNotNull.ColumnName, StringComparison.OrdinalIgnoreCase),
+                _ => false,
+            },
             _ => false,
         };
+    }
+
+    private static bool ComparisonSubsumedBy(IFilterPredicate queryConjunct, ColumnComparisonPredicate reqCmp)
+    {
+        if (queryConjunct is ColumnComparisonPredicate { IsUnknownVariable: false, ConstantValue: not null } qCmp
+            && string.Equals(qCmp.ColumnName, reqCmp.ColumnName, StringComparison.OrdinalIgnoreCase))
+        {
+            var cmp = HistogramEvaluator.CompareKeys(qCmp.ConstantValue, reqCmp.ConstantValue);
+            return reqCmp.Operator switch
+            {
+                ComparisonOperator.Equal => qCmp.Operator == ComparisonOperator.Equal && cmp == 0,
+                ComparisonOperator.NotEqual => (qCmp.Operator == ComparisonOperator.NotEqual && cmp == 0)
+                    || (qCmp.Operator == ComparisonOperator.Equal && cmp != 0)
+                    || (qCmp.Operator == ComparisonOperator.GreaterThan && cmp >= 0)
+                    || (qCmp.Operator == ComparisonOperator.GreaterThanOrEqual && cmp > 0)
+                    || (qCmp.Operator == ComparisonOperator.LessThan && cmp <= 0)
+                    || (qCmp.Operator == ComparisonOperator.LessThanOrEqual && cmp < 0),
+                ComparisonOperator.GreaterThan => (qCmp.Operator is ComparisonOperator.Equal or ComparisonOperator.GreaterThanOrEqual && cmp > 0)
+                    || (qCmp.Operator == ComparisonOperator.GreaterThan && cmp >= 0),
+                ComparisonOperator.GreaterThanOrEqual => (qCmp.Operator is ComparisonOperator.Equal or ComparisonOperator.GreaterThan or ComparisonOperator.GreaterThanOrEqual && cmp >= 0),
+                ComparisonOperator.LessThan => (qCmp.Operator is ComparisonOperator.Equal or ComparisonOperator.LessThanOrEqual && cmp < 0)
+                    || (qCmp.Operator == ComparisonOperator.LessThan && cmp <= 0),
+                ComparisonOperator.LessThanOrEqual => (qCmp.Operator is ComparisonOperator.Equal or ComparisonOperator.LessThan or ComparisonOperator.LessThanOrEqual && cmp <= 0),
+                _ => false,
+            };
+        }
+
+        if (queryConjunct is ColumnBetweenPredicate { IsUnknownVariable: false, LowValue: not null, HighValue: not null } qBtw
+            && string.Equals(qBtw.ColumnName, reqCmp.ColumnName, StringComparison.OrdinalIgnoreCase))
+        {
+            var cmpLow = HistogramEvaluator.CompareKeys(qBtw.LowValue, reqCmp.ConstantValue);
+            var cmpHigh = HistogramEvaluator.CompareKeys(qBtw.HighValue, reqCmp.ConstantValue);
+            return reqCmp.Operator switch
+            {
+                ComparisonOperator.GreaterThan => cmpLow > 0 || (cmpLow == 0 && !qBtw.LowInclusive),
+                ComparisonOperator.GreaterThanOrEqual => cmpLow >= 0,
+                ComparisonOperator.LessThan => cmpHigh < 0 || (cmpHigh == 0 && !qBtw.HighInclusive),
+                ComparisonOperator.LessThanOrEqual => cmpHigh <= 0,
+                ComparisonOperator.NotEqual => cmpLow > 0 || cmpHigh < 0,
+                _ => false,
+            };
+        }
+
+        if (queryConjunct is ColumnInListPredicate { HasUnknownVariables: false, Values.Count: > 0 } qIn
+            && string.Equals(qIn.ColumnName, reqCmp.ColumnName, StringComparison.OrdinalIgnoreCase))
+        {
+            return qIn.Values.All(v => v is not null
+                && ComparisonSubsumedBy(new ColumnComparisonPredicate(qIn.ColumnName, ComparisonOperator.Equal, v), reqCmp));
+        }
+
+        return false;
     }
 
     private readonly record struct SeekLookupArgs(
@@ -1014,12 +1070,17 @@ public static class CascadesOptimizer
             return;
         }
 
+        var leftCols = args.EqPreds.Select(p => p.LeftColumnName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var rightCols = args.EqPreds.Select(p => p.RightColumnName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var isManyToMany = !IsJoinKeyUnique(args.LeftGroup, leftCols) && !IsJoinKeyUnique(args.RightGroup, rightCols);
+        var distinctGroups = Math.Max(1.0, Math.Min(args.LeftGroup.EstimatedRows, args.RightGroup.EstimatedRows) * 0.5);
+
         var mergeCost = OperatorCostModel.CostMergeJoin(
             new JoinChildInput(sortedLeft.Cost, args.LeftGroup.EstimatedRows, args.LeftGroup.AverageRowBytes),
             new JoinChildInput(sortedRight.Cost, args.RightGroup.EstimatedRows, args.RightGroup.AverageRowBytes),
             args.Group.EstimatedRows,
             ctx,
-            new MergeJoinOptions(IsFullOuter: args.Join.Kind == JoinKind.FullOuter));
+            new MergeJoinOptions(IsManyToMany: isManyToMany, DistinctGroups: distinctGroups, IsFullOuter: args.Join.Kind == JoinKind.FullOuter));
 
         results.Add(new PhysicalPlanNode(
             PhysicalOperatorKind.MergeJoin,
@@ -1030,6 +1091,7 @@ public static class CascadesOptimizer
             [sortedLeft, sortedRight],
             new PhysicalPlanMetadata(JoinKind: args.Join.Kind, KeyColumnCount: args.EqPreds.Count)
             {
+                IsManyToMany = isManyToMany,
                 JoinPredicates = args.Join.Predicates,
             })
         {
@@ -1037,6 +1099,15 @@ public static class CascadesOptimizer
             IsParallel = args.Required.Parallel,
         });
     }
+
+    private static bool IsJoinKeyUnique(MemoGroup group, HashSet<string> joinColumns) =>
+        group.SingleTable is { } table
+        && table.Indexes.Any(i =>
+            i.IsUnique
+            && !i.IsDisabled
+            && !i.IsFiltered
+            && i.KeyColumns.Count > 0
+            && i.KeyColumns.All(joinColumns.Contains));
 
     private readonly record struct CorrelatedJoinArgs(
         PhysicalPlanNode LeftPlan,
@@ -1389,7 +1460,13 @@ public static class CascadesOptimizer
             return plan;
         }
 
-        var exchangeCost = OperatorCostModel.CostExchange(plan.Cost, plan.EstimatedRows, plan.AverageRowBytes, 4, dop);
+        var exchangeCost = OperatorCostModel.CostExchange(
+            plan.Cost,
+            plan.EstimatedRows,
+            plan.AverageRowBytes,
+            4,
+            dop,
+            new ExchangeOptions(IsOrderPreserving: plan.DeliveredOrder.Count > 0));
         return new PhysicalPlanNode(
             PhysicalOperatorKind.ParallelExchange,
             "Parallelism(GatherStreams)",

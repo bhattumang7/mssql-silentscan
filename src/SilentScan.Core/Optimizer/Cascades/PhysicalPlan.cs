@@ -99,10 +99,25 @@ public sealed record PhysicalProperties(IReadOnlyList<SortKey> RequiredOrder, bo
             return false;
         }
 
+        var forwardMatch = true;
+        var backwardMatch = true;
         for (var i = 0; i < required.Count; i++)
         {
-            if (delivered[i].Descending != required[i].Descending
-                || !string.Equals(delivered[i].ColumnName, required[i].ColumnName, StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(delivered[i].ColumnName, required[i].ColumnName, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            if (delivered[i].Descending != required[i].Descending)
+            {
+                forwardMatch = false;
+            }
+            else
+            {
+                backwardMatch = false;
+            }
+
+            if (!forwardMatch && !backwardMatch)
             {
                 return false;
             }
