@@ -11,7 +11,7 @@ internal static class CursorModelDowngrade
         "COUNT", "COUNT_BIG", "SUM", "AVG", "MIN", "MAX", "STDEV", "STDEVP", "VAR", "VARP", "STRING_AGG", "CHECKSUM_AGG",
     };
 
-    public static (string Declared, string Reason)? Find(CursorDefinition definition, DatabaseCatalog catalog)
+    public static (string Declared, string Reason, string Becomes)? Find(CursorDefinition definition, DatabaseCatalog catalog)
     {
         var kinds = definition.Options.Select(option => option.OptionKind).ToHashSet();
         if (kinds.Overlaps([CursorOptionKind.Static, CursorOptionKind.Insensitive, CursorOptionKind.FastForward]))
@@ -26,13 +26,42 @@ internal static class CursorModelDowngrade
         }
 
         var reason = ReasonForStatic(definition.Select, catalog, isKeyset);
-        if (reason is null)
+        var declared = isKeyset ? "KEYSET" : "DYNAMIC";
+        if (reason is not null)
         {
-            return null;
+            return (declared, reason, "STATIC read-only snapshot");
         }
 
-        var declared = isKeyset ? "KEYSET" : "DYNAMIC";
-        return (declared, reason);
+        return !isKeyset && OrdersWithoutSupportingIndex(definition.Select, catalog)
+            ? (declared, "an ORDER BY no index supports", "KEYSET cursor")
+            : null;
+    }
+
+    private static bool OrdersWithoutSupportingIndex(SelectStatement select, DatabaseCatalog catalog)
+    {
+        if (select.WithCtesAndXmlNamespaces is not null
+            || select.QueryExpression is not QuerySpecification
+            {
+                WhereClause: null,
+                TopRowFilter: null,
+                OffsetClause: null,
+                OrderByClause: { } order,
+                FromClause.TableReferences: [NamedTableReference named],
+            }
+            || catalog.Find(catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(named.SchemaObject))) is not { Kind: CatalogTableKind.Table } table
+            || !table.Indexes.Any(index => index.IsUnique))
+        {
+            return false;
+        }
+
+        var ordered = order.OrderByElements
+            .Select(element => element.Expression is ColumnReferenceExpression { MultiPartIdentifier.Identifiers: [.., var column] }
+                ? column.Value
+                : null)
+            .ToList();
+        return ordered.All(column => column is not null && table.Columns.Any(known => catalog.IdentifierComparer.Equals(known.Name, column)))
+            && !table.Indexes.Any(index => index.KeyColumns.Count >= ordered.Count
+                && ordered.Select((column, position) => catalog.IdentifierComparer.Equals(index.KeyColumns[position], column)).All(matches => matches));
     }
 
     private static string? ReasonForStatic(SelectStatement select, DatabaseCatalog catalog, bool isKeyset)

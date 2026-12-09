@@ -30,7 +30,7 @@ public sealed partial class CursorModelDowngradeVerifier : RuleVerifier<QueryAnt
             static (_, _, _) => Task.FromResult(0),
             static (_, _, _) => Task.FromResult(0),
             static _ => true,
-            baselineStatement: statement => DeclaredType().IsMatch(statement) ? Described(DeclaredType().Replace(statement, "STATIC"), name) : null,
+            baselineStatement: statement => DeclaredType().IsMatch(statement) ? Described(DeclaredType().Replace(statement, finding.CursorBecomes ?? "STATIC"), name) : null,
             options: new PerturbationOptions(AppliedStatement: statement => Described(statement, name)));
     }
 

@@ -19,7 +19,9 @@ internal static class CursorModelDowngraded
             function in the select list, and UNION, UNION ALL, EXCEPT or INTERSECT turn a KEYSET or
             DYNAMIC cursor into a STATIC one, and a KEYSET cursor over a heap with no unique index
             does the same. A KEYSET cursor over a table with a primary key or a unique index keeps
-            its type, and so does a cursor whose aggregate sits in a scalar subquery.
+            its type, and so does a cursor whose aggregate sits in a scalar subquery. A DYNAMIC cursor
+            over one table whose ORDER BY no index supports becomes KEYSET: rows added after OPEN do
+            not appear.
 
             Code that relies on seeing later changes, or on updating through the cursor, then works
             on stale data without any sign of it.

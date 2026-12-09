@@ -77,9 +77,10 @@ public static class QueryAntiPatternScanner
             Findings.Add(new QueryAntiPatternFinding(
                 QueryAntiPatternFindingKind.CursorModelDowngraded, sourcePath,
                 definition.StartLine, definition.StartColumn,
-                $"Cursor '{cursorName}' is declared {downgrade.Declared} but the query contains {downgrade.Reason}, so the engine creates a STATIC read-only snapshot instead.",
+                $"Cursor '{cursorName}' is declared {downgrade.Declared} but the query contains {downgrade.Reason}, so the engine creates a {downgrade.Becomes} instead.",
                 FindingConfidence.High,
-                CursorName: cursorName));
+                CursorName: cursorName,
+                CursorBecomes: downgrade.Becomes.Split(' ')[0]));
         }
 
         public void OnEnterBooleanBinaryExpression(BooleanBinaryExpression node, ModuleWalker walker)

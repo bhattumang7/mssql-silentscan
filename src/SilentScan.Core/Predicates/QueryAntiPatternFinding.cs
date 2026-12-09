@@ -46,7 +46,8 @@ public sealed record QueryAntiPatternFinding(
     SourceSpan? DynamicSqlCallSite = null,
     [property: JsonIgnore] string? TableQualifiedName = null,
     [property: JsonIgnore] string? IndexName = null,
-    [property: JsonIgnore] string? CursorName = null) : IRelocatableFinding<QueryAntiPatternFinding>, IFinding
+    [property: JsonIgnore] string? CursorName = null,
+    [property: JsonIgnore] string? CursorBecomes = null) : IRelocatableFinding<QueryAntiPatternFinding>, IFinding
 {
     public string RuleId { get; } = FindingRuleIds.QueryAntiPatternRuleId(Kind);
 
