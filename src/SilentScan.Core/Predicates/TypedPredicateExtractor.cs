@@ -693,6 +693,7 @@ public static class TypedPredicateExtractor
 
         public void OnEnterCastCall(CastCall node, ModuleWalker walker)
         {
+            CheckConcatenationCutBeforeUse(node.DataType, node.Parameter, walker);
             CheckConversionWithoutLength(node, "CAST", node.DataType, node.Parameter, walker);
             CheckUnstyledTextConversion(node, "CAST", node.DataType, node.Parameter, walker);
         }
@@ -706,6 +707,7 @@ public static class TypedPredicateExtractor
 
         public void OnEnterConvertCall(ConvertCall node, ModuleWalker walker)
         {
+            CheckConcatenationCutBeforeUse(node.DataType, node.Parameter, walker);
             CheckConversionWithoutLength(node, "CONVERT", node.DataType, node.Parameter, walker);
             if (node.Style is null)
             {
@@ -721,6 +723,36 @@ public static class TypedPredicateExtractor
                 CheckUnstyledTextConversion(node, "TRY_CONVERT", node.DataType, node.Parameter, walker);
             }
             CheckTryConversionUnderNumericRoundAbort(node, node.DataType, node.Parameter, walker);
+        }
+
+        private void CheckConcatenationCutBeforeUse(DataTypeReference target, ScalarExpression source, ModuleWalker walker) =>
+            CheckConcatenationCutBeforeUse(
+                target is SqlDataTypeReference { Parameters: [{ LiteralType: LiteralType.Max }] }, source, walker);
+
+        private void CheckConcatenationCutBeforeUse(bool consumerIsMax, ScalarExpression source, ModuleWalker walker)
+        {
+            var scopeChain = walker.CurrentScopeChain();
+            if (!consumerIsMax
+                || Rules.ConcatenationLength.Measure(source, leaf => OperandType(ResolveOperand(leaf, scopeChain, walker)))
+                    is not { TruncatedLength: { } truncatedLength, IsUnicode: var isUnicode, DependsOnData: var dependsOnData })
+            {
+                return;
+            }
+
+            var category = isUnicode ? SqlTypeCategory.NVarChar : SqlTypeCategory.VarChar;
+            var variables = new VariableReferenceCollector();
+            source.Accept(variables);
+            WriteLossFindings.Add(new WriteLossFinding(
+                null, variables.First ?? "concatenation", WriteLossKind.ConcatenationTruncation, new SqlType(category, IsMax: true),
+                new SqlType(category, truncatedLength), sourcePath, source.StartLine, source.StartColumn,
+                Confidence: dependsOnData ? FindingConfidence.Low : FindingConfidence.High, Site: WriteLossTarget.Variable));
+        }
+
+        private sealed class VariableReferenceCollector : TSqlFragmentVisitor
+        {
+            public string? First { get; private set; }
+
+            public override void Visit(VariableReference node) => First ??= node.Name;
         }
 
         private void CheckTryConversionUnderNumericRoundAbort(
@@ -775,6 +807,9 @@ public static class TypedPredicateExtractor
             {
                 case "QUOTENAME" when node.Parameters.Count > 0:
                     CheckQuoteName(node.Parameters[0], walker);
+                    break;
+                case "HASHBYTES" when node.Parameters.Count == 2:
+                    CheckConcatenationCutBeforeUse(consumerIsMax: true, node.Parameters[1], walker);
                     break;
                 case "PATINDEX" when node.Parameters.Count == 2:
                     CheckPatternRange(node.Parameters[1], node.Parameters[0], node, walker);
