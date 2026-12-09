@@ -4,6 +4,9 @@ namespace SilentScan.Cli.Commands;
 
 public static class RulesDocGenerator
 {
+    private static bool SamePath(string first, string second) =>
+        string.Equals(Path.GetFullPath(first), Path.GetFullPath(second), StringComparison.Ordinal);
+
     private static void WriteLf(string path, string content) =>
         File.WriteAllText(path, content.Replace("\r\n", "\n", StringComparison.Ordinal));
 
@@ -23,7 +26,7 @@ public static class RulesDocGenerator
         }
 
         var stale = Directory.EnumerateFiles(rulesDir, "*.html")
-            .Where(existing => !expectedFileNames.Contains(Path.GetFileName(existing)))
+            .Where(existing => !expectedFileNames.Contains(Path.GetFileName(existing)) && !SamePath(existing, indexPath))
             .ToList();
         foreach (var existing in stale)
         {

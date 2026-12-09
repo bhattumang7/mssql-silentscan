@@ -56,6 +56,17 @@ public sealed class RulesDocGeneratorTests : IDisposable
         Assert.False(File.Exists(orphanPath));
     }
 
+    [Fact]
+    public void WriteAll_IndexInsideRulesDir_IsNotPruned()
+    {
+        var repoRoot = FindRepoRoot() ?? throw new InvalidOperationException("Could not locate repo root from test output directory.");
+        var indexPath = Path.Combine(_tempDir, "rules.html");
+
+        RulesDocGenerator.WriteAll(repoRoot, indexPath, _tempDir);
+
+        Assert.True(File.Exists(indexPath));
+    }
+
     private static string? FindRepoRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
