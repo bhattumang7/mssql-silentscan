@@ -523,4 +523,38 @@ public sealed class CascadesOptimizerUnitTests
 
     private static bool ContainsBatchModeOperator(PhysicalPlanNode node) =>
         node.IsBatchMode || node.Children.Any(ContainsBatchModeOperator);
+
+    [Fact]
+    public void ThreeTableJoin_UsesRealJoinCardinalityEstimator_NotMaxChildFallback()
+    {
+        var intType = new SqlType(SqlTypeCategory.Int);
+        var a = new CatalogTable(
+            "dbo", "A", CatalogTableKind.Table,
+            [new CatalogColumn("Id", intType, false, false, false, false), new CatalogColumn("BId", intType, false, false, false, false)],
+            [new CatalogIndex("PK_A", CatalogIndexKind.PrimaryKey, true, ["Id"], [], IsClustered: true, PageCount: 500)],
+            "dbo.A", 0, RowCount: 10000, DataPageCount: 500);
+        var b = new CatalogTable(
+            "dbo", "B", CatalogTableKind.Table,
+            [new CatalogColumn("BId", intType, false, false, false, false), new CatalogColumn("CId", intType, false, false, false, false)],
+            [new CatalogIndex("PK_B", CatalogIndexKind.PrimaryKey, true, ["BId"], [], IsClustered: true, PageCount: 50)],
+            "dbo.B", 0, RowCount: 1000, DataPageCount: 50);
+        var c = new CatalogTable(
+            "dbo", "C", CatalogTableKind.Table,
+            [new CatalogColumn("CId", intType, false, false, false, false)],
+            [new CatalogIndex("PK_C", CatalogIndexKind.PrimaryKey, true, ["CId"], [], IsClustered: true, PageCount: 5)],
+            "dbo.C", 0, RowCount: 10, DataPageCount: 5);
+
+        var catalog = new DatabaseCatalog { CompatibilityLevel = 160 };
+        catalog.AddOrReplace(a);
+        catalog.AddOrReplace(b);
+        catalog.AddOrReplace(c);
+
+        var sql = "SELECT a.Id FROM dbo.A a INNER JOIN dbo.B b ON a.BId = b.BId INNER JOIN dbo.C c ON b.CId = c.CId WHERE c.CId = 1;";
+        var tree = QueryToLogicalTreeBuilder.Build(ParseSelect(sql), catalog);
+        var memo = new CascadesMemo();
+        var rootId = memo.InsertLogicalTree(tree, CardinalityModelOptions.New(160));
+        var rootRows = memo.GetGroup(rootId).EstimatedRows;
+
+        Assert.True(rootRows < 5000.0, $"Expected 3-table join with selective CId=1 to estimate < 5000 rows, got {rootRows}");
+    }
 }

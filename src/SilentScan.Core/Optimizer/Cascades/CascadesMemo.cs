@@ -33,7 +33,8 @@ public sealed class MemoGroup
         double estimatedRows,
         int averageRowBytes,
         CatalogTable? singleTable,
-        IReadOnlySet<string> tableAliases)
+        IReadOnlySet<string> tableAliases,
+        IReadOnlyList<CatalogTable>? tables = null)
     {
         GroupId = groupId;
         TableCount = tableCount;
@@ -42,6 +43,7 @@ public sealed class MemoGroup
         AverageRowBytes = averageRowBytes;
         SingleTable = singleTable;
         TableAliases = tableAliases;
+        Tables = tables ?? (singleTable is not null ? [singleTable] : []);
     }
 
     public int GroupId { get; }
@@ -57,6 +59,8 @@ public sealed class MemoGroup
     public CatalogTable? SingleTable { get; }
 
     public IReadOnlySet<string> TableAliases { get; }
+
+    public IReadOnlyList<CatalogTable> Tables { get; }
 
     public List<MemoGroupExpr> LogicalExpressions { get; } = [];
 
@@ -111,7 +115,7 @@ public sealed class CascadesMemo
         LogJoin joinOp,
         CardinalityModelOptions ceOptions)
     {
-        var key = $"Join({joinOp.Kind}:{leftGroupId},{rightGroupId})";
+        var key = $"Join({joinOp.Kind}:{leftGroupId},{rightGroupId}:{BuildJoinPredicatesKey(joinOp.Predicates)})";
         if (_groupByKey.TryGetValue(key, out var existingId))
         {
             return existingId;
@@ -122,6 +126,9 @@ public sealed class CascadesMemo
         var estRows = EstimateJoinGroupRows(left, right, joinOp, ceOptions);
         var aliases = new HashSet<string>(left.TableAliases, StringComparer.OrdinalIgnoreCase);
         aliases.UnionWith(right.TableAliases);
+        var combinedTables = new List<CatalogTable>(left.Tables.Count + right.Tables.Count);
+        combinedTables.AddRange(left.Tables);
+        combinedTables.AddRange(right.Tables);
 
         var group = CreateGroup(
             left.TableCount + right.TableCount,
@@ -129,7 +136,8 @@ public sealed class CascadesMemo
             estRows,
             left.AverageRowBytes + right.AverageRowBytes,
             singleTable: null,
-            aliases);
+            aliases,
+            combinedTables);
         group.TryAddExpression(new MemoGroupExpr(MemoExprKind.Join, [leftGroupId, rightGroupId], key, joinOp));
         _groupByKey[key] = group.GroupId;
         return group.GroupId;
@@ -141,21 +149,70 @@ public sealed class CascadesMemo
         LogJoin join,
         CardinalityModelOptions ceOptions)
     {
-        if (left.SingleTable is { } lt && right.SingleTable is { } rt)
+        var leftTable = left.SingleTable ?? ResolveJoinTable(left.Tables, join.Predicates, isLeft: true);
+        var rightTable = right.SingleTable ?? ResolveJoinTable(right.Tables, join.Predicates, isLeft: false);
+        if (leftTable is not null && rightTable is not null)
         {
+            var leftBase = left.SingleTable is not null
+                ? left.BaseRows
+                : Math.Max(left.EstimatedRows, leftTable.RowCount ?? left.EstimatedRows);
+            var rightBase = right.SingleTable is not null
+                ? right.BaseRows
+                : Math.Max(right.EstimatedRows, rightTable.RowCount ?? right.EstimatedRows);
             return JoinCardinalityEstimator.EstimateRows(
-                new JoinInput(lt, left.BaseRows, left.EstimatedRows),
-                new JoinInput(rt, right.BaseRows, right.EstimatedRows),
+                new JoinInput(leftTable, leftBase, left.EstimatedRows),
+                new JoinInput(rightTable, rightBase, right.EstimatedRows),
                 join.Predicates,
                 join.Kind,
                 ceOptions);
         }
 
+        if (join.Predicates.Count == 0)
+        {
+            var crossRaw = join.Kind switch
+            {
+                JoinKind.LeftOuter or JoinKind.LeftSemi => left.EstimatedRows,
+                JoinKind.RightOuter or JoinKind.RightSemi => right.EstimatedRows,
+                JoinKind.LeftAntiSemi => right.EstimatedRows > 0.0 ? 0.0 : left.EstimatedRows,
+                JoinKind.RightAntiSemi => left.EstimatedRows > 0.0 ? 0.0 : right.EstimatedRows,
+                _ => left.EstimatedRows * right.EstimatedRows,
+            };
+            return CardinalityConstants.ApplyRowFloor(crossRaw, ceOptions.DisableOneRowFloor);
+        }
+
         var minCard = Math.Max(1.0, Math.Min(left.EstimatedRows, right.EstimatedRows));
-        var raw = join.Predicates.Count == 0
-            ? left.EstimatedRows * right.EstimatedRows
-            : (left.EstimatedRows * right.EstimatedRows) / minCard;
-        return CardinalityConstants.ApplyRowFloor(raw, ceOptions.DisableOneRowFloor);
+        var fallbackRaw = join.Kind switch
+        {
+            JoinKind.LeftSemi => left.EstimatedRows * CardinalityConstants.SelectivityEqual,
+            JoinKind.RightSemi => right.EstimatedRows * CardinalityConstants.SelectivityEqual,
+            JoinKind.LeftAntiSemi => left.EstimatedRows * (1.0 - CardinalityConstants.SelectivityEqual),
+            JoinKind.RightAntiSemi => right.EstimatedRows * (1.0 - CardinalityConstants.SelectivityEqual),
+            JoinKind.LeftOuter => Math.Max(left.EstimatedRows, (left.EstimatedRows * right.EstimatedRows) / minCard),
+            JoinKind.RightOuter => Math.Max(right.EstimatedRows, (left.EstimatedRows * right.EstimatedRows) / minCard),
+            JoinKind.FullOuter => Math.Max(Math.Max(left.EstimatedRows, right.EstimatedRows), (left.EstimatedRows * right.EstimatedRows) / minCard),
+            _ => (left.EstimatedRows * right.EstimatedRows) / minCard,
+        };
+        return CardinalityConstants.ApplyRowFloor(fallbackRaw, ceOptions.DisableOneRowFloor);
+    }
+
+    private static CatalogTable? ResolveJoinTable(IReadOnlyList<CatalogTable> tables, IReadOnlyList<JoinPredicate> predicates, bool isLeft)
+    {
+        if (tables.Count == 0)
+        {
+            return null;
+        }
+
+        foreach (var pred in predicates)
+        {
+            var colName = isLeft ? pred.LeftColumnName : pred.RightColumnName;
+            var match = tables.FirstOrDefault(t => t.FindColumn(colName) is not null);
+            if (match is not null)
+            {
+                return match;
+            }
+        }
+
+        return tables[0];
     }
 
     public int AddJoinToExistingOrNewGroup(
@@ -164,9 +221,10 @@ public sealed class CascadesMemo
         LogJoin joinOp,
         int targetGroupId)
     {
-        var key = $"Join({joinOp.Kind}:{leftGroupId},{rightGroupId})";
+        var key = $"Join({joinOp.Kind}:{leftGroupId},{rightGroupId}:{BuildJoinPredicatesKey(joinOp.Predicates)})";
         var expr = new MemoGroupExpr(MemoExprKind.Join, [leftGroupId, rightGroupId], key, joinOp);
         _groups[targetGroupId].TryAddExpression(expr);
+        _groupByKey.TryAdd(key, targetGroupId);
         return targetGroupId;
     }
 
@@ -192,16 +250,17 @@ public sealed class CascadesMemo
     {
         var childId = InsertLogicalTree(sel.Child, ceOptions);
         var child = _groups[childId];
-        var key = $"Select({childId}:{sel.Predicate.GetHashCode()})";
+        var key = $"Select({childId}:{BuildPredicateKey(sel.Predicate)})";
         if (_groupByKey.TryGetValue(key, out var existingId))
         {
             return existingId;
         }
 
         double estRows;
-        if (child.SingleTable is { } table)
+        var filterTable = child.SingleTable ?? ResolveFilterTable(child.Tables, sel.Predicate);
+        if (filterTable is not null)
         {
-            var selFactor = FilterCardinalityEstimator.EstimateSelectivity(table, sel.Predicate, ceOptions);
+            var selFactor = FilterCardinalityEstimator.EstimateSelectivity(filterTable, sel.Predicate, ceOptions);
             estRows = CardinalityConstants.ApplyRowFloor(child.EstimatedRows * selFactor, ceOptions.DisableOneRowFloor);
         }
         else
@@ -209,7 +268,7 @@ public sealed class CascadesMemo
             estRows = CardinalityConstants.ApplyRowFloor(child.EstimatedRows * CardinalityConstants.SelectivityUnknown, ceOptions.DisableOneRowFloor);
         }
 
-        var group = CreateGroup(child.TableCount, child.BaseRows, estRows, child.AverageRowBytes, child.SingleTable, child.TableAliases);
+        var group = CreateGroup(child.TableCount, child.BaseRows, estRows, child.AverageRowBytes, child.SingleTable, child.TableAliases, child.Tables);
         group.TryAddExpression(new MemoGroupExpr(MemoExprKind.Select, [childId], key, sel));
         _groupByKey[key] = group.GroupId;
         return group.GroupId;
@@ -249,7 +308,7 @@ public sealed class CascadesMemo
             estRows = CardinalityConstants.ApplyRowFloor(guessed, ceOptions.DisableOneRowFloor);
         }
 
-        var group = CreateGroup(child.TableCount, child.BaseRows, estRows, child.AverageRowBytes, null, child.TableAliases);
+        var group = CreateGroup(child.TableCount, child.BaseRows, estRows, child.AverageRowBytes, null, child.TableAliases, child.Tables);
         group.TryAddExpression(new MemoGroupExpr(MemoExprKind.GroupBy, [childId], key, gb));
         _groupByKey[key] = group.GroupId;
         return group.GroupId;
@@ -266,7 +325,7 @@ public sealed class CascadesMemo
             return existingId;
         }
 
-        var group = CreateGroup(child.TableCount, child.BaseRows, child.EstimatedRows, child.AverageRowBytes, child.SingleTable, child.TableAliases);
+        var group = CreateGroup(child.TableCount, child.BaseRows, child.EstimatedRows, child.AverageRowBytes, child.SingleTable, child.TableAliases, child.Tables);
         group.TryAddExpression(new MemoGroupExpr(MemoExprKind.Sort, [childId], key, sort));
         _groupByKey[key] = group.GroupId;
         return group.GroupId;
@@ -285,7 +344,7 @@ public sealed class CascadesMemo
         var estRows = GroupByAndTopCardinalityEstimator.EstimateTop(
             child.EstimatedRows, top.ConstantCount, top.Percent, top.Offset, top.IsVariable, ceOptions);
 
-        var group = CreateGroup(child.TableCount, child.BaseRows, estRows, child.AverageRowBytes, child.SingleTable, child.TableAliases);
+        var group = CreateGroup(child.TableCount, child.BaseRows, estRows, child.AverageRowBytes, child.SingleTable, child.TableAliases, child.Tables);
         group.TryAddExpression(new MemoGroupExpr(MemoExprKind.Top, [childId], key, top));
         _groupByKey[key] = group.GroupId;
         return group.GroupId;
@@ -307,13 +366,18 @@ public sealed class CascadesMemo
         var aliases = new HashSet<string>(left.TableAliases, StringComparer.OrdinalIgnoreCase);
         aliases.UnionWith(right.TableAliases);
 
+        var combinedTables = new List<CatalogTable>(left.Tables.Count + right.Tables.Count);
+        combinedTables.AddRange(left.Tables);
+        combinedTables.AddRange(right.Tables);
+
         var group = CreateGroup(
             left.TableCount + right.TableCount,
             left.BaseRows + right.BaseRows,
             left.EstimatedRows + right.EstimatedRows,
             Math.Max(left.AverageRowBytes, right.AverageRowBytes),
             singleTable: null,
-            aliases);
+            aliases,
+            combinedTables);
         group.TryAddExpression(new MemoGroupExpr(MemoExprKind.UnionAll, [leftId, rightId], key, unionAll));
         _groupByKey[key] = group.GroupId;
         return group.GroupId;
@@ -325,10 +389,43 @@ public sealed class CascadesMemo
         double estimatedRows,
         int averageRowBytes,
         CatalogTable? singleTable,
-        IReadOnlySet<string> tableAliases)
+        IReadOnlySet<string> tableAliases,
+        IReadOnlyList<CatalogTable>? tables = null)
     {
-        var group = new MemoGroup(_groups.Count, tableCount, baseRows, estimatedRows, averageRowBytes, singleTable, tableAliases);
+        var group = new MemoGroup(_groups.Count, tableCount, baseRows, estimatedRows, averageRowBytes, singleTable, tableAliases, tables);
         _groups.Add(group);
         return group;
     }
+
+    private static CatalogTable? ResolveFilterTable(IReadOnlyList<CatalogTable> tables, IFilterPredicate predicate)
+    {
+        var colName = predicate switch
+        {
+            ColumnComparisonPredicate cmp => cmp.ColumnName,
+            ColumnBetweenPredicate btw => btw.ColumnName,
+            ColumnInListPredicate inList => inList.ColumnName,
+            ColumnNullPredicate n => n.ColumnName,
+            ColumnLikePredicate lk => lk.ColumnName,
+            _ => null,
+        };
+        return colName is null ? null : tables.FirstOrDefault(t => t.FindColumn(colName) is not null);
+    }
+
+    private static string BuildJoinPredicatesKey(IReadOnlyList<JoinPredicate> predicates) =>
+        predicates.Count == 0
+            ? string.Empty
+            : string.Join("&", predicates.Select(p => $"{p.LeftColumnName}{p.Operator}{p.RightColumnName}"));
+
+    private static string BuildPredicateKey(IFilterPredicate predicate) => predicate switch
+    {
+        ColumnComparisonPredicate cmp => $"Cmp({cmp.ColumnName},{cmp.Operator},{cmp.ConstantValue},{cmp.IsUnknownVariable})",
+        ColumnBetweenPredicate btw => $"Btw({btw.ColumnName},{btw.LowValue},{btw.LowInclusive},{btw.HighValue},{btw.HighInclusive},{btw.IsUnknownVariable})",
+        ColumnInListPredicate inList => $"In({inList.ColumnName},{inList.HasUnknownVariables}:{string.Join(",", inList.Values)})",
+        ColumnNullPredicate n => $"Null({n.ColumnName},{n.IsNotNull})",
+        ColumnLikePredicate lk => $"Like({lk.ColumnName},{lk.Pattern},{lk.IsUnknownPattern})",
+        AndFilterPredicate and => $"And({string.Join("&", and.Children.Select(BuildPredicateKey))})",
+        OrFilterPredicate or => $"Or({string.Join("|", or.Children.Select(BuildPredicateKey))})",
+        OpaqueFilterPredicate op => $"Opaque({op.FixedSelectivity})",
+        _ => predicate.GetType().Name,
+    };
 }
