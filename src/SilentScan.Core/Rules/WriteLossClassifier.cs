@@ -59,7 +59,7 @@ public static partial class WriteLossClassifier
             || target.Category == SqlTypeCategory.Bit && source.IsBinaryFamily && (source.IsMax || source.Length > 1) && literal is null
             || IsBinaryTruncationOfFixedSizeValue(target, source, literal)
             || IsFixedSizeTruncationOfBinaryValue(target, source, literal)
-            || IsIntegerTooLongForString(target, source, literal)
+            || IsIntegerTooLongForString(target, source, literal, IsNegated(sourceExpression))
             || ExceedsDeclaredLength(collated, source, sourceExpression, isVariableTarget, operandType))
         {
             return Predicates.WriteLossKind.LengthTruncation;
@@ -120,16 +120,23 @@ public static partial class WriteLossClassifier
     }
 
     internal static bool IntegerOverflowsToAsterisk(SqlType target, SqlType source) =>
-        IsIntegerTooLongForString(target, source, literal: null);
+        IsIntegerTooLongForString(target, source, literal: null, negated: false);
 
     internal static bool DefaultTextFormDropsDigits(SqlType source) =>
         source.Category is SqlTypeCategory.Real or SqlTypeCategory.Float
             or SqlTypeCategory.Money or SqlTypeCategory.SmallMoney or SqlTypeCategory.DateTime;
 
-    private static bool IsIntegerTooLongForString(SqlType target, SqlType source, Literal? literal) =>
+    private static bool IsIntegerTooLongForString(SqlType target, SqlType source, Literal? literal, bool negated) =>
         target is { IsStringFamily: true, IsUnicodeString: false, IsMax: false, Length: { } targetLength }
         && IntegerTextLength(source) > targetLength
-        && !(literal is IntegerLiteral && literal.Value.Length <= targetLength);
+        && !(literal is IntegerLiteral && literal.Value.Length + (negated ? 1 : 0) <= targetLength);
+
+    private static bool IsNegated(ScalarExpression? expression) => expression switch
+    {
+        ParenthesisExpression paren => IsNegated(paren.Expression),
+        UnaryExpression { UnaryExpressionType: UnaryExpressionType.Negative } => true,
+        _ => false,
+    };
 
     private static int? IntegerTextLength(SqlType source) => source.Category switch
     {
