@@ -64,6 +64,8 @@ public static class ControlFlowRiskScanner
         public void OnBooleanComparisonExpression(BooleanComparisonExpression node, ModuleWalker walker)
         {
             InspectHashFamilyMismatch(node, walker);
+            InspectEmptyStringOperand(node.FirstExpression, node.SecondExpression, walker);
+            InspectEmptyStringOperand(node.SecondExpression, node.FirstExpression, walker);
             InspectQuotientAgainstFraction(node.FirstExpression, [node.SecondExpression], walker);
             InspectQuotientAgainstFraction(node.SecondExpression, [node.FirstExpression], walker);
 
@@ -1020,6 +1022,29 @@ public static class ControlFlowRiskScanner
                 && call.FunctionName.Value.Equals("HASHBYTES", StringComparison.OrdinalIgnoreCase)
                     ? (algorithm.Value, input)
                     : null;
+
+        private void InspectEmptyStringOperand(ScalarExpression literal, ScalarExpression other, ModuleWalker walker)
+        {
+            if (literal is not StringLiteral { Value.Length: 0 }
+                || TypeOf(other, walker) is not
+                {
+                    Category: SqlTypeCategory.TinyInt or SqlTypeCategory.SmallInt or SqlTypeCategory.Int or SqlTypeCategory.BigInt
+                        or SqlTypeCategory.Money or SqlTypeCategory.SmallMoney or SqlTypeCategory.Float or SqlTypeCategory.Real
+                        or SqlTypeCategory.Date or SqlTypeCategory.DateTime or SqlTypeCategory.SmallDateTime or SqlTypeCategory.DateTime2,
+                })
+            {
+                return;
+            }
+
+            Findings.Add(new ControlFlowRiskFinding(
+                ControlFlowRiskFindingKind.EmptyStringComparedAsZero,
+                CurrentModule(walker), sourcePath, literal.StartLine, literal.StartColumn,
+                "The empty string is converted to the other operand's type, so it compares as 0 or 1900-01-01 rather than as a blank value.",
+                FindingConfidence.High,
+                RewritableFragmentText: GlobalReadAfterResetDetector.TextOf(literal, literal),
+                FragmentOffsetInModule: walker.OffsetInCurrentModule(literal),
+                ReplacementFragmentText: "NULL"));
+        }
 
         private void InspectRandSeed(FunctionCall node, ModuleWalker walker)
         {
