@@ -86,7 +86,7 @@ footer { margin-top: 4rem; color: var(--muted); font-size: 0.85rem; }
 <main>
   <a class="back-link" href="index.html">&larr; SilentScan</a>
   <h1>SilentScan rules</h1>
-  <p class="tagline">219 rules. 184 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own <code>rules</code> block reads &mdash; never hand-edited.</p>
+  <p class="tagline">220 rules. 185 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own <code>rules</code> block reads &mdash; never hand-edited.</p>
 
   <section class="family-section">
     <h2>call-graph</h2>
@@ -339,6 +339,7 @@ footer { margin-top: 4rem; color: var(--muted); font-size: 0.85rem; }
       <li><a class="id" href="rules/query-cursor-model-downgraded.html">Cursor Model Downgraded</a> <code class="rule-key">silentscan/query/cursor-model-downgraded</code><span class="snippet">A cursor declared KEYSET or DYNAMIC over a query the engine cannot keep that way (DISTINCT, GROUP BY, HAVING, an aggregate or window function in the select list, a set operator, or for KEYSET a single table that is a heap with no unique index) is silently created as a STATIC read-only snapshot.</span></li>
       <li><a class="id" href="rules/query-distinct-masking-join-fanout.html">Distinct Masking Join Fanout</a> <code class="rule-key">silentscan/query/distinct-masking-join-fanout</code><span class="snippet">A SELECT DISTINCT joins a table whose own join columns are not backed by a unique index.</span></li>
       <li><a class="id" href="rules/query-for-xml-path-missing-order.html">For Xml Path Missing Order</a> <code class="rule-key">silentscan/query/for-xml-path-missing-order</code><span class="snippet">The classic &#x27;SELECT .</span></li>
+      <li><a class="id" href="rules/query-group-by-all-rereads.html">Group By All Rereads</a> <code class="rule-key">silentscan/query/group-by-all-rereads</code><span class="snippet">GROUP BY ALL beside a WHERE clause reads the table a second time to keep the groups the filter removed (oracle-confirmed on SQL Server 2022 and 2025).</span></li>
       <li><a class="id" href="rules/query-merge-missing-holdlock.html">MERGE Missing Holdlock</a> <code class="rule-key">silentscan/query/merge-missing-holdlock</code><span class="snippet">A MERGE target carries no HOLDLOCK, SERIALIZABLE, TABLOCK or TABLOCKX hint (UPDLOCK or XLOCK alone does not close the race).</span></li>
       <li><a class="id" href="rules/query-multi-row-insert-ignore-dup-key-drop.html">Multi Row Insert Ignore Dup Key Drop</a> <code class="rule-key">silentscan/query/multi-row-insert-ignore-dup-key-drop</code><span class="snippet">A multi-row INSERT .</span></li>
       <li><a class="id" href="rules/query-rbar-single-row-loop-dml.html">Rbar Single Row Loop DML</a> <code class="rule-key">silentscan/query/rbar-single-row-loop-dml</code><span class="snippet">A WHILE loop issues a single-row UPDATE/DELETE, matching a unique single-column key to a variable the same loop advances per iteration (row-by-row processing).</span></li>

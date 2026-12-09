@@ -34,6 +34,8 @@ public enum QueryAntiPatternFindingKind
     ChecksumComparison,
 
     TempTableCacheDefeatedByDdl,
+
+    GroupByAllRereads,
 }
 
 public sealed record QueryAntiPatternFinding(

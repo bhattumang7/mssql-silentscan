@@ -55,6 +55,22 @@ public static class QueryAntiPatternScanner
 
         private readonly VariableTypeTracker _variables = new(catalog);
 
+        private void InspectGroupByAll(QuerySpecification node)
+        {
+            if (node is not { WhereClause: not null, GroupByClause.All: true, FromClause.TableReferences: [NamedTableReference named] }
+                || catalog.Find(catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(named.SchemaObject))) is not { Kind: CatalogTableKind.Table } table)
+            {
+                return;
+            }
+
+            Findings.Add(new QueryAntiPatternFinding(
+                QueryAntiPatternFindingKind.GroupByAllRereads, sourcePath,
+                node.GroupByClause.StartLine, node.GroupByClause.StartColumn,
+                $"GROUP BY ALL beside a WHERE clause reads '{table.QualifiedName}' twice.",
+                FindingConfidence.High,
+                TableQualifiedName: table.QualifiedName));
+        }
+
         public void OnEnterDeclareCursorStatement(DeclareCursorStatement node, ModuleWalker walker) =>
             InspectCursorModel(node.CursorDefinition, node.Name.Value);
 
@@ -527,6 +543,8 @@ public static class QueryAntiPatternScanner
 
         public void OnEnterQuerySpecificationScope(QuerySpecification node, ScopeChain scopeChain, ModuleWalker walker)
         {
+            InspectGroupByAll(node);
+
             var byAlias = scopeChain[0].ByAlias;
 
             InspectDistinctJoinFanout(node, byAlias, scopeChain, walker);
