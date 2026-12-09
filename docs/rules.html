@@ -270,7 +270,7 @@ footer { margin-top: 4rem; padding-top: 1.4rem; border-top: 1px solid var(--edge
 </header>
 <main id="main" class="catalog">
   <h1>SilentScan rules</h1>
-  <p class="tagline">236 rules. 201 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own <code>rules</code> block reads &mdash; never hand-edited.</p>
+  <p class="tagline">240 rules. 205 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own <code>rules</code> block reads &mdash; never hand-edited.</p>
 
   <div class="filter" hidden>
     <label for="rule-filter">Filter rules</label>
@@ -284,7 +284,7 @@ footer { margin-top: 4rem; padding-top: 1.4rem; border-top: 1px solid var(--edge
       <li><a href="#sargability">Sargability &amp; index shape <span class="count">23</span></a></li>
       <li><a href="#wrong-results">Silently wrong results <span class="count">54</span></a></li>
       <li><a href="#predicates">Predicates &amp; parameters <span class="count">15</span></a></li>
-      <li><a href="#plan-shape">Plan shape &amp; parallelism <span class="count">26</span></a></li>
+      <li><a href="#plan-shape">Plan shape &amp; parallelism <span class="count">30</span></a></li>
       <li><a href="#control-flow">Control flow &amp; transactions <span class="count">9</span></a></li>
       <li><a href="#dynamic-sql">Dynamic SQL <span class="count">4</span></a></li>
       <li><a href="#catalog">Catalog, indexes &amp; settings <span class="count">28</span></a></li>
@@ -542,7 +542,7 @@ footer { margin-top: 4rem; padding-top: 1.4rem; border-top: 1px solid var(--edge
   </section>
 
   <section class="family-section" id="plan-shape" aria-labelledby="plan-shape-title">
-    <h2 id="plan-shape-title">Plan shape &amp; parallelism <span class="count">26 rules</span></h2>
+    <h2 id="plan-shape-title">Plan shape &amp; parallelism <span class="count">30 rules</span></h2>
     <p class="family-blurb">Scalar UDFs that block inlining, table-valued functions used as row-count fences, forced-serial constructs, literals forced parameterization cannot replace, and CTEs re-run per reference.</p>
     <div class="rule-group">
       <h3>scalar-udf</h3>
@@ -598,6 +598,15 @@ footer { margin-top: 4rem; padding-top: 1.4rem; border-top: 1px solid var(--edge
       <h3>window-frame</h3>
       <ul class="rule-list">
         <li><a class="id" href="rules/window-frame-implicit-default-range.html">Implicit Default Range</a> <code class="rule-key">silentscan/window-frame/implicit-default-range</code><span class="snippet">A window function&#x27;s OVER clause has an ORDER BY but no explicit frame clause at all - T-SQL silently defaults this to RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW, oracle-confirmed to carry the identical measured cost as an explicit RANGE frame, invisible in the source text.</span></li>
+      </ul>
+    </div>
+    <div class="rule-group">
+      <h3>perf</h3>
+      <ul class="rule-list">
+        <li><a class="id" href="rules/perf-mstvf-fixed-estimate.html">Mstvf Fixed Estimate</a> <code class="rule-key">silentscan/perf/mstvf-fixed-estimate</code><span class="snippet">A multi-statement table-valued function is joined or consumed where interleaved execution is not active (below compatibility level 140, in DML or SELECT INTO, or disabled by hint or configuration).</span></li>
+        <li><a class="id" href="rules/perf-ncci-wide-dml-below-140.html">Ncci Wide DML Below 140</a> <code class="rule-key">silentscan/perf/ncci-wide-dml-below-140</code><span class="snippet">An INSERT, UPDATE, DELETE or MERGE modifies a table with a nonclustered columnstore index below compatibility level 140.</span></li>
+        <li><a class="id" href="rules/perf-or-index-union-limit-below-160.html">Or Index UNION Limit Below 160</a> <code class="rule-key">silentscan/perf/or-index-union-limit-below-160</code><span class="snippet">An OR or IN predicate with 65 to 100 indexed equality arms runs below compatibility level 160 without query optimizer hotfixes.</span></li>
+        <li><a class="id" href="rules/perf-spatial-srid-filter-below-140.html">Spatial Srid Filter Below 140</a> <code class="rule-key">silentscan/perf/spatial-srid-filter-below-140</code><span class="snippet">A spatial method predicate on an indexed geometry or geography column runs below compatibility level 140 without query optimizer hotfixes.</span></li>
       </ul>
     </div>
   </section>

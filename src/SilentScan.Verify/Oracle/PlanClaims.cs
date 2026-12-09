@@ -12,6 +12,8 @@ public sealed record PlanClaim(Func<PlanView, PlanView, bool> Holds, string Desc
 [VerifierSupport]
 public sealed class PlanView(IReadOnlyList<XElement> statements)
 {
+    internal IReadOnlyList<XElement> Statements => statements;
+
     public bool IsEmpty => statements.Count == 0;
 
     private IEnumerable<XElement> Operators => statements.SelectMany(s => s.DescendantsAndSelf()).Where(e => e.Name.LocalName == "RelOp");

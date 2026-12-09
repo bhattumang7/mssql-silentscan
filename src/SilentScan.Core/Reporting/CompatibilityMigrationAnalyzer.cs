@@ -185,6 +185,7 @@ public static class CompatibilityMigrationAnalyzer
     private static string Summarize(IFinding finding, string ruleId) => finding switch
     {
         LevelSemanticsFinding levelSemantics => $"{levelSemantics.Expression}: {levelSemantics.Detail}",
+        CompatibilityPerformanceFinding compatPerf => $"{compatPerf.TargetName}: {compatPerf.Detail}",
         DateTimeEqualityFinding dateTimeEquality => $"{dateTimeEquality.DateTimeOperand} {dateTimeEquality.Comparison} {dateTimeEquality.FinerOperand} ({dateTimeEquality.FinerTypeDisplay})",
         QueryAntiPatternFinding antiPattern => antiPattern.DetailText,
         ScalarUdfFinding udf => $"{udf.FunctionQualifiedName} ({udf.Kind})",

@@ -23,7 +23,7 @@ public static class RuleFamilies
             ["predicates"]),
         new("plan-shape", "Plan shape & parallelism",
             "Scalar UDFs that block inlining, table-valued functions used as row-count fences, forced-serial constructs, literals forced parameterization cannot replace, and CTEs re-run per reference.",
-            ["scalar-udf", "tvf-fence", "forced-serial", "forced-parameterization", "lineage", "window-frame"]),
+            ["scalar-udf", "tvf-fence", "forced-serial", "forced-parameterization", "lineage", "window-frame", "perf"]),
         new("control-flow", "Control flow & transactions",
             "A TRUNCATE whose failure a CATCH swallows, an OUTPUT parameter left unassigned on some path, @@ROWCOUNT read after it was reset, and implicit transactions left open.",
             ["control-flow"]),

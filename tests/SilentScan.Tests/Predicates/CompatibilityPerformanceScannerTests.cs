@@ -1,0 +1,143 @@
+using SilentScan.Core.Catalog;
+using SilentScan.Core.Parsing;
+using SilentScan.Core.Predicates;
+using SilentScan.Core.Rules;
+
+namespace SilentScan.Tests.Predicates;
+
+public sealed class CompatibilityPerformanceScannerTests
+{
+    [Fact]
+    public void MstvfFixedEstimate_ReportsLegacy1AndNew100_AndHonoursInterleavedExecution()
+    {
+        const string sql = """
+            CREATE TABLE dbo.Orders (Id INT NOT NULL PRIMARY KEY);
+            GO
+            CREATE FUNCTION dbo.GetIds()
+            RETURNS @t TABLE (Id INT NOT NULL)
+            AS
+            BEGIN
+                INSERT INTO @t (Id) SELECT Id FROM dbo.Orders;
+                RETURN;
+            END;
+            GO
+            SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds() g ON g.Id = o.Id;
+            """;
+
+        var result = SqlScriptParser.ParseText("test.sql", sql);
+        Assert.False(result.HasErrors, string.Join("; ", result.Errors.Select(e => e.Message)));
+        var catalog = CatalogBuilder.Build([result]);
+
+        catalog.CompatibilityLevel = 130;
+        catalog.LegacyCardinalityEstimationEnabled = true;
+        var legacyFinding = Assert.Single(
+            CompatibilityPerformanceScanner.Scan(result, catalog),
+            f => f.Kind == CompatibilityPerformanceKind.MstvfFixedEstimate);
+        Assert.Contains("1 row", legacyFinding.Detail, StringComparison.Ordinal);
+
+        catalog.LegacyCardinalityEstimationEnabled = false;
+        var newFinding = Assert.Single(
+            CompatibilityPerformanceScanner.Scan(result, catalog),
+            f => f.Kind == CompatibilityPerformanceKind.MstvfFixedEstimate);
+        Assert.Contains("100 rows", newFinding.Detail, StringComparison.Ordinal);
+
+        catalog.CompatibilityLevel = 140;
+        Assert.DoesNotContain(
+            CompatibilityPerformanceScanner.Scan(result, catalog),
+            f => f.Kind == CompatibilityPerformanceKind.MstvfFixedEstimate);
+    }
+
+    [Fact]
+    public void SpatialSridFilterConversion_RespectsLevel140AndHotfixSwitch()
+    {
+        const string sql = """
+            CREATE TABLE dbo.Shapes (Id INT NOT NULL PRIMARY KEY, Geo GEOMETRY NOT NULL);
+            GO
+            SELECT Id FROM dbo.Shapes WHERE Geo.STIntersects(GEOMETRY::Point(0, 0, 0)) = 1;
+            """;
+
+        var result = SqlScriptParser.ParseText("test.sql", sql);
+        Assert.False(result.HasErrors, string.Join("; ", result.Errors.Select(e => e.Message)));
+        var catalog = CatalogBuilder.Build([result]);
+        var table = catalog.Find("dbo.Shapes")!;
+        catalog.AddOrReplace(table with
+        {
+            Indexes = [.. table.Indexes, new CatalogIndex("IX_Geo", CatalogIndexKind.Index, false, ["Geo"], [], IsSpatialIndex: true)],
+        });
+
+        catalog.CompatibilityLevel = 130;
+        Assert.Single(CompatibilityPerformanceScanner.Scan(result, catalog), f => f.Kind == CompatibilityPerformanceKind.SpatialSridFilterConversion);
+
+        catalog.QueryOptimizerHotfixesEnabled = true;
+        Assert.Empty(CompatibilityPerformanceScanner.Scan(result, catalog));
+
+        catalog.QueryOptimizerHotfixesEnabled = false;
+        catalog.CompatibilityLevel = 140;
+        Assert.Empty(CompatibilityPerformanceScanner.Scan(result, catalog));
+    }
+
+    [Fact]
+    public void OrIndexUnionLimitBelow160_RespectsArmCountRowFloorForceSeekAndHotfixes()
+    {
+        var arms70 = string.Join(" OR ", Enumerable.Range(1, 70).Select(i => i % 2 == 0 ? $"A = {i}" : $"B = {i}"));
+        var arms64 = string.Join(" OR ", Enumerable.Range(1, 64).Select(i => i % 2 == 0 ? $"A = {i}" : $"B = {i}"));
+        var sql = $"""
+            CREATE TABLE dbo.Items (
+                Id INT NOT NULL PRIMARY KEY,
+                A INT NOT NULL,
+                B INT NOT NULL,
+                INDEX IX_A (A),
+                INDEX IX_B (B)
+            );
+            GO
+            SELECT Id FROM dbo.Items WHERE {arms70};
+            SELECT Id FROM dbo.Items WHERE {arms64};
+            SELECT Id FROM dbo.Items WITH (FORCESEEK) WHERE {arms70};
+            """;
+
+        var result = SqlScriptParser.ParseText("test.sql", sql);
+        Assert.False(result.HasErrors, string.Join("; ", result.Errors.Select(e => e.Message)));
+        var catalog = CatalogBuilder.Build([result]);
+        var table = catalog.Find("dbo.Items")!;
+        catalog.AddOrReplace(table with { RowCount = 5000 });
+        catalog.CompatibilityLevel = 150;
+
+        var findings = CompatibilityPerformanceScanner.Scan(result, catalog);
+        Assert.Single(findings, f => f.Kind == CompatibilityPerformanceKind.OrIndexUnionLimitBelow160);
+
+        catalog.AddOrReplace(table with { RowCount = 100 });
+        Assert.Empty(CompatibilityPerformanceScanner.Scan(result, catalog));
+
+        catalog.AddOrReplace(table with { RowCount = 5000 });
+        catalog.QueryOptimizerHotfixesEnabled = true;
+        Assert.Empty(CompatibilityPerformanceScanner.Scan(result, catalog));
+
+        catalog.QueryOptimizerHotfixesEnabled = false;
+        catalog.CompatibilityLevel = 160;
+        Assert.Empty(CompatibilityPerformanceScanner.Scan(result, catalog));
+    }
+
+    [Fact]
+    public void NcciWideDmlBelow140_DoesNotLiftWithHotfixes_AndClearsAt140()
+    {
+        const string sql = """
+            CREATE TABLE dbo.Fact (Id INT NOT NULL PRIMARY KEY, Val INT NOT NULL);
+            GO
+            CREATE NONCLUSTERED COLUMNSTORE INDEX NCCI_Fact ON dbo.Fact (Val);
+            GO
+            UPDATE dbo.Fact SET Val = Val + 1 WHERE Id = 1;
+            """;
+
+        var result = SqlScriptParser.ParseText("test.sql", sql);
+        Assert.False(result.HasErrors, string.Join("; ", result.Errors.Select(e => e.Message)));
+        var catalog = CatalogBuilder.Build([result]);
+
+        catalog.CompatibilityLevel = 130;
+        catalog.QueryOptimizerHotfixesEnabled = true;
+        Assert.Single(CompatibilityPerformanceScanner.Scan(result, catalog), f => f.Kind == CompatibilityPerformanceKind.NcciWideDmlBelow140);
+
+        catalog.QueryOptimizerHotfixesEnabled = false;
+        catalog.CompatibilityLevel = 140;
+        Assert.Empty(CompatibilityPerformanceScanner.Scan(result, catalog));
+    }
+}

@@ -74,6 +74,18 @@ public static class FindingRuleIds
     public const string SoundexAlgorithmChangeRuleId = "silentscan/correctness/soundex-algorithm-change";
     public const string DateToStringLanguageRuleId = "silentscan/correctness/date-to-string-language";
     public const string MergeActionCollationRuleId = "silentscan/correctness/merge-action-collation";
+    public const string MstvfFixedEstimateRuleId = "silentscan/perf/mstvf-fixed-estimate";
+    public const string SpatialSridFilterBelow140RuleId = "silentscan/perf/spatial-srid-filter-below-140";
+    public const string OrIndexUnionLimitBelow160RuleId = "silentscan/perf/or-index-union-limit-below-160";
+    public const string NcciWideDmlBelow140RuleId = "silentscan/perf/ncci-wide-dml-below-140";
+    public static string CompatibilityPerformanceRuleId(CompatibilityPerformanceKind kind) => kind switch
+    {
+        CompatibilityPerformanceKind.MstvfFixedEstimate => MstvfFixedEstimateRuleId,
+        CompatibilityPerformanceKind.SpatialSridFilterConversion => SpatialSridFilterBelow140RuleId,
+        CompatibilityPerformanceKind.OrIndexUnionLimitBelow160 => OrIndexUnionLimitBelow160RuleId,
+        CompatibilityPerformanceKind.NcciWideDmlBelow140 => NcciWideDmlBelow140RuleId,
+        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unhandled CompatibilityPerformanceKind."),
+    };
     public static string LevelSemanticsRuleId(LevelSemanticsKind kind) => kind switch
     {
         LevelSemanticsKind.ConvertNullStyle => ConvertNullStyleRuleId,

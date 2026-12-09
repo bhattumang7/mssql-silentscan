@@ -64,6 +64,10 @@ public static class SarifRuleCatalog
     public const string SoundexAlgorithmChangeRuleId = FindingRuleIds.SoundexAlgorithmChangeRuleId;
     public const string DateToStringLanguageRuleId = FindingRuleIds.DateToStringLanguageRuleId;
     public const string MergeActionCollationRuleId = FindingRuleIds.MergeActionCollationRuleId;
+    public const string MstvfFixedEstimateRuleId = FindingRuleIds.MstvfFixedEstimateRuleId;
+    public const string SpatialSridFilterBelow140RuleId = FindingRuleIds.SpatialSridFilterBelow140RuleId;
+    public const string OrIndexUnionLimitBelow160RuleId = FindingRuleIds.OrIndexUnionLimitBelow160RuleId;
+    public const string NcciWideDmlBelow140RuleId = FindingRuleIds.NcciWideDmlBelow140RuleId;
     public static string LevelSemanticsRuleId(LevelSemanticsKind kind) => FindingRuleIds.LevelSemanticsRuleId(kind);
     public const string ExactApproximateComparisonRuleId = FindingRuleIds.ExactApproximateComparisonRuleId;
     public const string FloatOrderDependentAggregateRuleId = FindingRuleIds.FloatOrderDependentAggregateRuleId;

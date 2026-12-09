@@ -141,6 +141,7 @@ public static class ReadableScanReportWriter
         blocks.AddRange(ExactApproximateComparison(report, headingLevel, pathBase));
         blocks.AddRange(DateTimeEquality(report, headingLevel, pathBase));
         blocks.AddRange(LevelSemantics(report, headingLevel, pathBase));
+        blocks.AddRange(CompatibilityPerformance(report, headingLevel, pathBase));
         blocks.AddRange(FloatOrderDependentAggregate(report, headingLevel, pathBase));
         blocks.AddRange(IsNullReplacementValueTruncation(report, headingLevel, pathBase));
         blocks.AddRange(DynamicDataMasking(report, headingLevel, pathBase));
@@ -212,6 +213,7 @@ public static class ReadableScanReportWriter
         AddCount(counts, "Exact numeric columns compared with float/real columns", report.Find<ExactApproximateComparisonFinding>(nameof(ExactApproximateComparisonScanner)).Count);
         AddCount(counts, "DATETIME values compared with finer types", report.Find<DateTimeEqualityFinding>(nameof(DateTimeEqualityScanner)).Count);
         AddCount(counts, "Conversions and arithmetic whose result depends on the database compatibility level", report.Find<LevelSemanticsFinding>(nameof(LevelSemanticsScanner)).Count);
+        AddCount(counts, "Plan-shape and estimate behaviours gated by compatibility level", report.Find<CompatibilityPerformanceFinding>(nameof(CompatibilityPerformanceScanner)).Count);
         AddCount(counts, "Float/real columns in order-dependent aggregates", report.Find<FloatOrderDependentAggregateFinding>(nameof(FloatOrderDependentAggregateScanner)).Count);
         AddCount(counts, "ISNULL replacement value silently narrowed to check-expression type", report.Find<IsNullReplacementValueTruncationFinding>(nameof(IsNullReplacementValueTruncationScanner)).Count);
         AddCount(counts, "Dynamic Data Masking silently defeated", report.Find<DynamicDataMaskingFinding>(nameof(DynamicDataMaskingScanner)).Count);
@@ -1063,6 +1065,32 @@ public static class ReadableScanReportWriter
                 Where(f.SourcePath, f.Line, dynamicSqlCallSite: DynamicSqlCallSiteOf(f), pathBase, f.Confidence),
                 f.Expression,
                 LevelSemanticsText.Message(f),
+            })]);
+    }
+
+    private static IEnumerable<ReadableBlock> CompatibilityPerformance(ScanReport report, int level, string? pathBase)
+    {
+        var findings = report.Find<CompatibilityPerformanceFinding>(nameof(CompatibilityPerformanceScanner));
+        if (findings.Count == 0)
+        {
+            yield break;
+        }
+
+        yield return new ReadableBlock.Heading(level, $"Plan-shape and estimate behaviours gated by compatibility level ({findings.Count})");
+        yield return new ReadableBlock.Paragraph(
+            "These plan-shape and fixed-estimate rules change deterministically at the named compatibility level.");
+        foreach (var ruleId in findings.Select(f => f.RuleId).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
+        {
+            yield return new ReadableBlock.Paragraph(RuleDocSite.Url(ruleId));
+        }
+
+        yield return new ReadableBlock.Table(
+            [WhereHeader, "Target", DetailHeader],
+            [.. findings.Select(f => new List<string>
+            {
+                Where(f.SourcePath, f.Line, dynamicSqlCallSite: DynamicSqlCallSiteOf(f), pathBase, f.Confidence),
+                f.TargetName,
+                CompatibilityPerformanceText.Message(f),
             })]);
     }
 

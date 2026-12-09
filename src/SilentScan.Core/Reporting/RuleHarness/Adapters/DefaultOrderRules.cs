@@ -266,6 +266,15 @@ internal sealed class LevelSemanticsRule : IPerFileRule
     public IReadOnlyList<IFinding> HarvestFindings(SqlParseResult parseResult, RuleContext context, object? state, IModuleRule moduleRule) => LevelSemanticsScanner.Harvest((LevelSemanticsScanner.Rule)moduleRule);
 }
 
+internal sealed class CompatibilityPerformanceRule : IPerFileRule
+{
+    public string Id => "CompatibilityPerformanceScanner";
+    public DynamicSqlApplicability DynamicSql => DynamicSqlApplicability.Always;
+    public IReadOnlyList<IFinding> Scan(SqlParseResult parseResult, RuleContext context, object? state) => CompatibilityPerformanceScanner.Scan(parseResult, context.Catalog);
+    public IModuleRule CreateModuleRule(SqlParseResult parseResult, RuleContext context, object? state) => CompatibilityPerformanceScanner.CreateRule(parseResult.SourcePath, context.Catalog);
+    public IReadOnlyList<IFinding> HarvestFindings(SqlParseResult parseResult, RuleContext context, object? state, IModuleRule moduleRule) => CompatibilityPerformanceScanner.Harvest((CompatibilityPerformanceScanner.Rule)moduleRule);
+}
+
 internal sealed class FloatOrderDependentAggregateRule : IPerFileRule
 {
     public string Id => "FloatOrderDependentAggregateScanner";
