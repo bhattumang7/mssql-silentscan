@@ -90,8 +90,8 @@ footer { margin-top: 4rem; color: var(--muted); font-size: 0.85rem; }
   <p class="rule-key"><code>silentscan/date-builtin/dateadd-fraction-dropped</code></p>
   <p class="tagline">A medium-confidence or low-confidence finding of this same rule links here too - only the finding's certainty differs, not the underlying issue.</p>
   <h2>Why is this an issue?</h2>
-  <p class="rationale">The number passed to DATEADD is a decimal, float or money value with a fraction - DATEADD converts it to a whole number and silently drops the fraction. Fires when a fractional value is added. Never fires when the value is a whole number type.</p>
-  <p class="rationale">DATEADD takes a whole number. A fraction is removed without any error, so adding one and a half days adds one day.</p>
+  <p class="rationale">The number passed to DATEADD is a decimal, float or money value with a fraction - DATEADD converts it to a whole number, silently cutting the fraction (a money value is rounded instead). Fires when a fractional value is added. Never fires when the value is a whole number type.</p>
+  <p class="rationale">DATEADD takes a whole number. A fraction is removed without any error, so adding one and a half days adds one day. A money amount is rounded to a whole number instead of cut.</p>
   <h2>How can I fix it?</h2>
   <p class="rationale">Convert the amount to a smaller date part.</p>
   <h3>A duration in fractional days</h3>

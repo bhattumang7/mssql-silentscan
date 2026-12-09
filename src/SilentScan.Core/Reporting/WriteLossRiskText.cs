@@ -67,8 +67,8 @@ internal static class WriteLossRiskText
             "the quotient keeps four decimals",
             "the quotient silently keeps only four decimal places"),
         [WriteLossKind.DateAddFractionDropped] = (
-            "the fraction is silently dropped",
-            "DATEADD silently drops the fraction of the number"),
+            "the fraction is silently lost",
+            "DATEADD takes a whole number, so the fraction is silently cut, or rounded when the number is money"),
         [WriteLossKind.DateAddNoEffect] = (
             "the value is silently unchanged",
             "the amount is finer than the date type can hold, so the value is silently unchanged"),

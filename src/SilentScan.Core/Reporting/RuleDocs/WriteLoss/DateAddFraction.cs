@@ -9,7 +9,7 @@ internal static class DateAddFraction
     public static RuleDocContent Content { get; } = new(
         WhyItMatters: """
             DATEADD takes a whole number. A fraction is removed without any error, so adding one and a half
-            days adds one day.
+            days adds one day. A money amount is rounded to a whole number instead of cut.
             """,
         HowToFixIt: """
             Convert the amount to a smaller date part.
