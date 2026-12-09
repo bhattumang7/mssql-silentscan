@@ -33,4 +33,15 @@ public sealed record SarifPhysicalLocation(SarifArtifactLocation ArtifactLocatio
 
 public sealed record SarifArtifactLocation(string Uri);
 
-public sealed record SarifRegion(int StartLine, int? StartColumn);
+public sealed record SarifRegion
+{
+    public SarifRegion(int startLine, int? startColumn)
+    {
+        StartLine = Math.Max(startLine, 1);
+        StartColumn = startColumn is { } column ? Math.Max(column, 1) : null;
+    }
+
+    public int StartLine { get; init; }
+
+    public int? StartColumn { get; init; }
+}
