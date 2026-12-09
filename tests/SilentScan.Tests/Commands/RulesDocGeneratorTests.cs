@@ -63,6 +63,21 @@ public sealed class RulesDocGeneratorTests : IDisposable
         var landing = File.ReadAllText(Path.Combine(repoRoot, "docs", "index.html"));
 
         Assert.Contains($"{SilentScan.Core.Reporting.RuleCatalog.BaseRules.Count} rules in", landing, StringComparison.Ordinal);
+        Assert.Contains($"<div class=\"n\">{SilentScan.Core.Reporting.RuleCatalog.BaseRules.Count}</div>", landing, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void LandingPage_LinksEveryCatalogFamilySection()
+    {
+        var repoRoot = FindRepoRoot() ?? throw new InvalidOperationException("Could not locate repo root from test output directory.");
+        var landing = File.ReadAllText(Path.Combine(repoRoot, "docs", "index.html"));
+
+        foreach (var family in SilentScan.Core.Reporting.RuleFamilies.All)
+        {
+            Assert.Contains($"href=\"rules.html#{family.Slug}\"", landing, StringComparison.Ordinal);
+        }
+
+        Assert.Equal(SilentScan.Core.Reporting.RuleFamilies.All.Count, landing.Split("href=\"rules.html#").Length - 1);
     }
 
     [Fact]

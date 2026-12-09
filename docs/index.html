@@ -4,22 +4,26 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>SilentScan — detect the bugs SQL Server never warns you about</title>
-<meta name="description" content="A free static analyzer for SQL Server / T-SQL. Rules read from your code and schema — no execution plan needed. Runs locally against a dev copy, so silent defects are caught on your machine, not in production.">
+<meta name="description" content="A free static analyzer for SQL Server / T-SQL. Rules read from your code and schema — no execution plan needed. Finds slower plans, wrong results and lost data before they reach production.">
+<link rel="canonical" href="https://umangbhatt.in/mssql-silentscan/">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
 <meta property="og:title" content="SilentScan — detect the bugs SQL Server never warns you about">
 <meta property="og:description" content="Free static analyzer for SQL Server / T-SQL. Rules read from code and schema — no execution plan needed. Runs locally and read-only.">
 <meta property="og:type" content="website">
+<meta property="og:url" content="https://umangbhatt.in/mssql-silentscan/">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="SilentScan — detect the bugs SQL Server never warns you about">
+<meta name="twitter:description" content="Free static analyzer for SQL Server / T-SQL. Rules read from code and schema — no execution plan needed.">
 <meta name="theme-color" content="#08090c" media="(prefers-color-scheme: dark)">
 <meta name="theme-color" content="#fbfbfd" media="(prefers-color-scheme: light)">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Instrument+Sans:wght@500;600;700&family=Inter:wght@400;450;500;600&display=swap" rel="stylesheet">
-<!-- reveals are opt-in: without JS to add .in, nothing may start hidden -->
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Instrument+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <script>document.documentElement.classList.add('js');</script>
 <style>
   :root {
     color-scheme: dark light;
 
-    /* ground */
     --void: #08090c;
     --sunken: #050609;
     --pane: rgba(255, 255, 255, 0.042);
@@ -27,39 +31,37 @@
     --pane-solid: #12141a;
     --well: rgba(0, 0, 0, 0.3);
 
-    /* hairlines: bright at the top edge, fading down — surfaces catch light */
     --edge-top: rgba(255, 255, 255, 0.16);
     --edge-bot: rgba(255, 255, 255, 0.045);
     --edge-flat: rgba(255, 255, 255, 0.09);
     --edge-soft: rgba(255, 255, 255, 0.06);
 
-    /* ink */
     --fg: #f3f5f8;
     --dim: #a3adba;
-    --faint: #6d7787;
+    --faint: #8590a0;
 
-    /* signal */
     --signal: #4d9bff;
     --signal-lo: #1668e3;
     --signal-hi: #4d9bff;
     --signal-bg: rgba(77, 155, 255, 0.13);
     --signal-line: rgba(77, 155, 255, 0.34);
+    --btn-hi: #1f6fde;
+    --btn-lo: #1556c4;
     --on-signal: #ffffff;
     --alert: #ff6152;
     --accent: var(--signal);
 
-    /* light: bloom + specular + elevation */
     --bloom-key: rgba(77, 155, 255, 0.2);
     --bloom-fill: rgba(88, 74, 214, 0.2);
-    --spec: linear-gradient(180deg, rgba(255, 255, 255, 0.085), rgba(255, 255, 255, 0) 150px);
+    --spec: linear-gradient(180deg, rgba(255, 255, 255, 0.04), rgba(255, 255, 255, 0) 150px);
     --lift: 0 1px 0 rgba(255, 255, 255, 0.055) inset, 0 24px 60px -34px rgba(0, 0, 0, 0.95);
     --lift-hi: 0 1px 0 rgba(255, 255, 255, 0.08) inset, 0 34px 74px -34px rgba(0, 0, 0, 1);
 
     --display: "Instrument Sans", "Helvetica Neue", Arial, sans-serif;
-    --body: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    --body: "Instrument Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
     --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
-    --gut: clamp(1.15rem, 4vw, 2.5rem);
+    --gut: clamp(1rem, 4vw, 2.5rem);
     --wide: 1140px;
     --r-lg: 20px;
     --r-md: 14px;
@@ -82,7 +84,7 @@
 
       --fg: #0a0c11;
       --dim: #4e5765;
-      --faint: #7a8494;
+      --faint: #626b7a;
 
       --signal: #0969da;
       --signal-lo: #1d5fd0;
@@ -103,21 +105,43 @@
   * { box-sizing: border-box; }
   html { -webkit-text-size-adjust: 100%; scroll-behavior: smooth; }
   @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+  [id] { scroll-margin-top: 5.5rem; }
 
   body {
     margin: 0;
     background: var(--void);
     color: var(--fg);
     font-family: var(--body);
-    font-size: 16.5px;
+    font-size: 1.03rem;
     line-height: 1.62;
-    letter-spacing: -0.006em;
+    letter-spacing: -0.003em;
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
   }
 
-  /* ambient bloom: the accent keys the hero, indigo fills the sides.
-     absolute, not fixed — the light belongs to the hero and scrolls away with it */
+  .skip {
+    position: absolute;
+    left: 1rem;
+    top: -4rem;
+    z-index: 60;
+    padding: 0.6rem 1rem;
+    border-radius: var(--r-sm);
+    background: var(--pane-solid);
+    color: var(--fg);
+    border: 1px solid var(--edge-flat);
+  }
+  .skip:focus { top: 1rem; }
+
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
   .atmos {
     position: absolute;
     top: -180px;
@@ -127,19 +151,17 @@
     pointer-events: none;
     z-index: 0;
     background:
-      radial-gradient(720px 460px at 50% 300px, var(--bloom-key), transparent 68%),
-      radial-gradient(980px 560px at 12% 170px, var(--bloom-fill), transparent 70%),
-      radial-gradient(820px 500px at 90% 360px, var(--bloom-fill), transparent 72%);
-    filter: blur(16px);
+      radial-gradient(760px 500px at 50% 300px, var(--bloom-key), transparent 75%),
+      radial-gradient(1020px 600px at 12% 170px, var(--bloom-fill), transparent 78%),
+      radial-gradient(860px 540px at 90% 360px, var(--bloom-fill), transparent 80%);
   }
 
   .wrap { position: relative; z-index: 1; max-width: var(--wide); margin: 0 auto; padding: 0 var(--gut); }
 
   a { color: var(--accent); text-decoration: none; }
   a:hover { text-decoration: underline; text-underline-offset: 3px; }
-  a:focus-visible, button:focus-visible { outline: 2px solid var(--signal); outline-offset: 3px; border-radius: 4px; }
+  a:focus-visible, button:focus-visible, input:focus-visible { outline: 2px solid var(--signal); outline-offset: 3px; }
 
-  /* the surface system: gradient hairline + specular top, on every raised thing */
   .surface {
     position: relative;
     border: 1px solid transparent;
@@ -148,7 +170,6 @@
       linear-gradient(var(--pane), var(--pane-2)) padding-box,
       linear-gradient(180deg, var(--edge-top), var(--edge-bot)) border-box;
     box-shadow: var(--lift);
-    backdrop-filter: blur(20px) saturate(1.25);
   }
   .surface::before {
     content: "";
@@ -160,7 +181,6 @@
   }
   .surface > * { position: relative; }
 
-  /* ---------- nav ---------- */
   .navdock { position: sticky; top: 0; z-index: 40; padding-top: 0.7rem; }
   .navbar {
     display: flex;
@@ -169,10 +189,11 @@
     height: 54px;
     padding: 0 1.15rem;
     border-radius: 100px;
+    backdrop-filter: blur(20px) saturate(1.25);
   }
   .brand {
     font-family: var(--mono);
-    font-weight: 600;
+    font-weight: 500;
     font-size: 0.95rem;
     letter-spacing: -0.03em;
     color: var(--fg);
@@ -188,11 +209,10 @@
     background: linear-gradient(180deg, var(--signal-hi), var(--signal-lo));
     box-shadow: 0 0 14px var(--signal-line);
   }
-  .navlink { color: var(--dim); font-size: 0.895rem; font-weight: 450; transition: color 0.16s ease; }
+  .navlink { color: var(--dim); font-size: 0.895rem; font-weight: 500; transition: color 0.16s ease; }
   .navlink:hover { color: var(--fg); text-decoration: none; }
   @media (max-width: 660px) { .navlink.hide-sm { display: none; } .navbar { gap: 1rem; } }
 
-  /* ---------- hero ---------- */
   header.hero { padding: clamp(3.2rem, 8vw, 6.2rem) 0 0; }
   .eyebrow {
     font-family: var(--mono);
@@ -208,6 +228,8 @@
   }
   .eyebrow b { color: var(--signal); font-weight: 500; }
   .eyebrow .sep { color: var(--edge-flat); }
+
+  h1, h2 { text-wrap: balance; }
 
   h1 {
     font-family: var(--display);
@@ -227,9 +249,30 @@
     font-size: clamp(1.03rem, 1.9vw, 1.21rem);
     color: var(--dim);
     max-width: 60ch;
-    margin: 0 0 2.2rem;
+    margin: 0 0 1.1rem;
+    text-wrap: pretty;
   }
   .lede strong { color: var(--fg); font-weight: 500; }
+
+  .outcomes {
+    list-style: none;
+    padding: 0;
+    margin: 0 0 2.2rem;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem 1.1rem;
+    font-family: var(--mono);
+    font-size: 0.82rem;
+    letter-spacing: 0.04em;
+    color: var(--fg);
+  }
+  .outcomes li { display: inline-flex; align-items: center; gap: 0.5rem; }
+  .outcomes li::before {
+    content: "";
+    width: 6px; height: 6px;
+    border-radius: 50%;
+    background: var(--alert);
+  }
 
   .cta { display: flex; flex-wrap: wrap; gap: 0.7rem; align-items: center; }
   .btn {
@@ -243,46 +286,39 @@
     padding: 0.76rem 1.25rem;
     border-radius: 100px;
     border: 1px solid transparent;
-    transition: transform 0.18s ease, box-shadow 0.18s ease, filter 0.18s ease;
   }
-  .btn:hover { text-decoration: none; transform: translateY(-1.5px); }
-  .btn:active { transform: translateY(0); }
+  .btn:hover { text-decoration: none; }
   .btn-primary {
-    background: linear-gradient(180deg, var(--signal-hi), var(--signal-lo));
+    background: linear-gradient(180deg, var(--btn-hi), var(--btn-lo));
     color: var(--on-signal);
     font-weight: 600;
     box-shadow:
-      0 1px 0 rgba(255, 255, 255, 0.45) inset,
+      0 1px 0 rgba(255, 255, 255, 0.3) inset,
       0 10px 30px -12px var(--signal-line),
       0 2px 6px -2px rgba(0, 0, 0, 0.4);
   }
-  .btn-primary:hover { filter: brightness(1.06); box-shadow: 0 1px 0 rgba(255,255,255,0.5) inset, 0 18px 40px -14px var(--signal-line), 0 2px 6px -2px rgba(0,0,0,0.4); }
   .btn-ghost {
     color: var(--fg);
     background:
       linear-gradient(var(--pane), var(--pane-2)) padding-box,
       linear-gradient(180deg, var(--edge-top), var(--edge-bot)) border-box;
     box-shadow: 0 1px 0 rgba(255, 255, 255, 0.05) inset;
-    backdrop-filter: blur(16px);
   }
-  .btn-ghost:hover { box-shadow: 0 1px 0 rgba(255,255,255,0.08) inset, 0 12px 30px -18px rgba(0,0,0,0.9); }
   .cta-note { font-size: 0.845rem; color: var(--faint); font-family: var(--mono); }
 
-  /* ---------- signature: the silence readout ---------- */
   .readout-shell { position: relative; margin: clamp(2.6rem, 6vw, 4.2rem) 0 0; }
-  /* warm bloom bleeding out from under the panel */
   .readout-shell::before {
     content: "";
     position: absolute;
-    inset: 12% 6% -8%;
+    inset: 4% -4% -18%;
     border-radius: 50%;
-    background: radial-gradient(closest-side, var(--bloom-key), transparent);
-    filter: blur(40px);
+    background: radial-gradient(closest-side, var(--bloom-key), transparent 100%);
     z-index: 0;
     pointer-events: none;
   }
   .readout {
     position: relative;
+    margin: 0;
     overflow: hidden;
     border-radius: var(--r-lg);
     box-shadow: var(--lift-hi);
@@ -290,7 +326,7 @@
   .readout .head {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.75rem;
+    gap: 0.4rem 0.75rem;
     justify-content: space-between;
     align-items: center;
     padding: 0.78rem 1.25rem;
@@ -301,6 +337,7 @@
     text-transform: uppercase;
     color: var(--faint);
   }
+  .readout .head .types { text-transform: none; letter-spacing: 0.02em; }
   .readout .head .tag {
     color: var(--alert);
     display: inline-flex;
@@ -368,38 +405,20 @@
     font-size: 0.885rem;
     color: var(--dim);
     margin: 1.2rem -1.25rem 0;
+    text-wrap: pretty;
   }
   .readout .foot code { color: var(--fg); }
 
   .sweep {
     position: absolute;
-    top: 0; bottom: 0;
-    width: 180px;
+    top: 0; bottom: 0; left: 0;
+    width: 22%;
     pointer-events: none;
     z-index: 2;
     background: linear-gradient(90deg, transparent, var(--signal-bg), transparent);
     opacity: 0;
   }
-  @media (prefers-reduced-motion: no-preference) {
-    .sweep { animation: sweep 9s cubic-bezier(0.45, 0, 0.2, 1) infinite; }
-    @keyframes sweep {
-      0%   { transform: translateX(-200px); opacity: 0; }
-      14%  { opacity: 1; }
-      66%  { opacity: 1; }
-      80%, 100% { transform: translateX(1240px); opacity: 0; }
-    }
-    /* traces draw themselves left to right, the way the scan reads the statement.
-       on load, not on scroll — the readout is above the fold, and gating the
-       signature element on JS would leave it blank if the script never runs */
-    .lane .trace path {
-      stroke-dasharray: 660;
-      animation: draw 1.5s cubic-bezier(0.35, 0.1, 0.2, 1) 0.35s backwards;
-    }
-    .lane.loud .trace path { animation-delay: 0.8s; }
-    @keyframes draw { from { stroke-dashoffset: 660; } to { stroke-dashoffset: 0; } }
-  }
 
-  /* ---------- stat rail ---------- */
   .rail {
     display: grid;
     grid-template-columns: repeat(4, 1fr);
@@ -407,14 +426,15 @@
     overflow: hidden;
     margin-top: 1.1rem;
   }
-  .rail div { padding: 1.1rem 1.15rem; border-left: 1px solid var(--edge-soft); }
-  .rail div:first-child { border-left: 0; }
+  .rail > div { padding: 1.1rem 1.15rem; border-left: 1px solid var(--edge-soft); }
+  .rail > div:first-child { border-left: 0; }
   .rail .n {
     font-family: var(--display);
     font-weight: 700;
-    font-size: 1.95rem;
+    font-size: clamp(1.45rem, 4.4vw, 1.95rem);
     letter-spacing: -0.035em;
     line-height: 1.1;
+    white-space: nowrap;
     background: linear-gradient(170deg, var(--fg) 30%, var(--dim));
     -webkit-background-clip: text;
     background-clip: text;
@@ -430,11 +450,10 @@
   }
   @media (max-width: 640px) {
     .rail { grid-template-columns: repeat(2, 1fr); }
-    .rail div:nth-child(3) { border-left: 0; }
-    .rail div:nth-child(n+3) { border-top: 1px solid var(--edge-soft); }
+    .rail > div:nth-child(3) { border-left: 0; }
+    .rail > div:nth-child(n+3) { border-top: 1px solid var(--edge-soft); }
   }
 
-  /* ---------- sections ---------- */
   section { padding: clamp(3.6rem, 8vw, 6.8rem) 0 0; }
   .kicker {
     font-family: var(--mono);
@@ -457,14 +476,12 @@
     background-clip: text;
     color: transparent;
   }
-  .sub { color: var(--dim); max-width: 62ch; margin: 0 0 2.3rem; }
+  .sub { color: var(--dim); max-width: 62ch; margin: 0 0 2.3rem; text-wrap: pretty; }
   p { margin: 0 0 1rem; }
 
-  /* ---------- the loop (a real sequence, so it is numbered) ---------- */
-  .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.9rem; }
+  .steps { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.9rem; }
   @media (max-width: 800px) { .steps { grid-template-columns: 1fr; } }
-  .step { padding: 1.35rem 1.3rem 1.45rem; transition: transform 0.2s ease, box-shadow 0.2s ease; }
-  .step:hover { transform: translateY(-2px); box-shadow: var(--lift-hi); }
+  .step { padding: 1.35rem 1.3rem 1.45rem; }
   .step .no {
     font-family: var(--mono);
     font-size: 0.73rem;
@@ -482,8 +499,10 @@
   }
   .step p { color: var(--dim); font-size: 0.925rem; margin: 0; }
 
-  /* ---------- families ---------- */
   .families {
+    list-style: none;
+    padding: 0;
+    margin: 0;
     display: grid;
     grid-template-columns: repeat(3, 1fr);
     gap: 1px;
@@ -497,26 +516,31 @@
   }
   @media (max-width: 900px) { .families { grid-template-columns: repeat(2, 1fr); } }
   @media (max-width: 600px) { .families { grid-template-columns: 1fr; } }
-  .fam {
-    background: var(--pane-solid);
+  .fam { background: var(--pane-solid); }
+  .fam > a {
+    display: block;
+    height: 100%;
     padding: 1.3rem 1.25rem 1.4rem;
+    color: inherit;
     transition: background 0.18s ease;
   }
-  .fam:hover { background: color-mix(in srgb, var(--pane-solid) 88%, var(--signal)); }
+  .fam > a:hover { text-decoration: none; background: color-mix(in srgb, var(--pane-solid) 90%, var(--signal)); }
+  .fam > a:focus-visible { outline-offset: -3px; }
   .fam h3 {
     font-size: 0.985rem;
     font-weight: 600;
     font-family: var(--body);
     margin: 0 0 0.4rem;
     letter-spacing: -0.018em;
+    color: var(--fg);
   }
   .fam p { color: var(--dim); font-size: 0.875rem; margin: 0; }
   .fam code { font-size: 0.85em; }
-  .fam-cta { display: block; color: inherit; }
-  .fam-cta:hover { text-decoration: none; background: var(--signal-bg); }
+  .fam-cta { grid-column: span 2; }
+  @media (max-width: 600px) { .fam-cta { grid-column: auto; } }
+  .fam-cta > a:hover { background: var(--signal-bg); }
   .fam-cta h3 { color: var(--signal); }
 
-  /* ---------- split panels ---------- */
   .split { display: grid; grid-template-columns: 1fr 1fr; gap: 0.9rem; }
   @media (max-width: 860px) { .split { grid-template-columns: 1fr; } }
   .card { padding: 1.5rem 1.4rem 1.6rem; }
@@ -541,13 +565,13 @@
   }
   .hop .k {
     display: block;
-    font-size: 0.63rem;
-    letter-spacing: 0.1em;
+    font-size: 0.7rem;
+    letter-spacing: 0.08em;
     text-transform: uppercase;
     color: var(--faint);
     margin-bottom: 0.15rem;
   }
-  .arrow { color: var(--faint); align-self: center; opacity: 0.6; }
+  .arrow { color: var(--faint); align-self: center; }
   .badge {
     display: inline-block;
     font-family: var(--mono);
@@ -559,10 +583,9 @@
     padding: 0.32rem 0.75rem;
   }
 
-  /* ---------- checklist ---------- */
   .checks { list-style: none; padding: 0; margin: 0; display: grid; gap: 1rem; max-width: 78ch; }
   .checks li { display: grid; grid-template-columns: 1.5rem 1fr; gap: 0.6rem; color: var(--dim); font-size: 0.945rem; }
-  .checks li b { color: var(--fg); font-weight: 500; }
+  .checks li b { color: var(--fg); font-weight: 600; }
   .checks .mark {
     width: 7px; height: 7px;
     margin-top: 0.66rem;
@@ -571,7 +594,18 @@
     box-shadow: 0 0 10px var(--signal-line);
   }
 
-  /* ---------- code block ---------- */
+  .usage h3 {
+    font-family: var(--display);
+    font-weight: 600;
+    font-size: 1.2rem;
+    letter-spacing: -0.025em;
+    margin: 2.4rem 0 0.7rem;
+  }
+  .usage p { color: var(--dim); max-width: 70ch; }
+  .reqs { margin: 0 0 1.2rem; padding-left: 1.2rem; color: var(--dim); max-width: 70ch; }
+  .reqs li { margin-bottom: 0.35rem; }
+  .reqs li::marker { color: var(--signal); }
+
   pre {
     font-family: var(--mono);
     background: var(--sunken);
@@ -585,6 +619,10 @@
     box-shadow: 0 1px 0 rgba(255, 255, 255, 0.04) inset;
   }
   pre .c { color: var(--faint); }
+  pre.json { line-height: 1.6; }
+  pre.json .k { color: var(--signal); }
+  pre.json .s { color: var(--fg); }
+  pre.json .e { color: var(--faint); }
   pre code { background: none; border: 0; padding: 0; font-size: inherit; }
   code {
     font-family: var(--mono);
@@ -595,15 +633,13 @@
     font-size: 0.86em;
   }
 
-  /* ---------- closing cta ---------- */
   .close-shell { position: relative; margin-top: clamp(3.6rem, 8vw, 6.8rem); }
   .close-shell::before {
     content: "";
     position: absolute;
-    inset: 14% 8% -10%;
+    inset: 2% -2% -22%;
     border-radius: 50%;
-    background: radial-gradient(closest-side, var(--bloom-key), transparent);
-    filter: blur(44px);
+    background: radial-gradient(closest-side, var(--bloom-key), transparent 100%);
     z-index: 0;
     pointer-events: none;
   }
@@ -632,59 +668,111 @@
   }
   footer a { color: var(--dim); }
 
-  /* ---------- motion ---------- */
   @media (prefers-reduced-motion: no-preference) {
+    .btn { transition: transform 0.18s ease, box-shadow 0.18s ease, filter 0.18s ease; }
+    .btn:hover { transform: translateY(-1.5px); }
+    .btn:active { transform: translateY(0); }
+    .btn-primary:hover { filter: brightness(1.08); }
+    .btn-ghost:hover { box-shadow: 0 1px 0 rgba(255,255,255,0.08) inset, 0 12px 30px -18px rgba(0,0,0,0.9); }
+
+    .sweep { animation: sweep 9s cubic-bezier(0.45, 0, 0.2, 1) infinite; }
+    .readout.offscreen .sweep { animation-play-state: paused; }
+    @keyframes sweep {
+      0%   { transform: translateX(-100%); opacity: 0; }
+      14%  { opacity: 1; }
+      66%  { opacity: 1; }
+      80%, 100% { transform: translateX(460%); opacity: 0; }
+    }
+    .lane .trace path {
+      stroke-dasharray: 660;
+      animation: draw 1.5s cubic-bezier(0.35, 0.1, 0.2, 1) 0.35s backwards;
+    }
+    .lane.loud .trace path { animation-delay: 0.8s; }
+    @keyframes draw { from { stroke-dashoffset: 660; } to { stroke-dashoffset: 0; } }
+
     .js .rise { opacity: 0; transform: translateY(16px); transition: opacity 0.7s ease, transform 0.7s cubic-bezier(0.2, 0.7, 0.3, 1); }
     .js .rise.in { opacity: 1; transform: none; }
     .d1 { transition-delay: 0.07s; } .d2 { transition-delay: 0.14s; } .d3 { transition-delay: 0.21s; }
   }
+
+  @media print {
+    :root {
+      --void: #ffffff;
+      --sunken: #f4f5f7;
+      --pane: #ffffff;
+      --pane-2: #ffffff;
+      --pane-solid: #ffffff;
+      --well: #f4f5f7;
+      --edge-top: #c9ced6;
+      --edge-bot: #c9ced6;
+      --edge-flat: #c9ced6;
+      --edge-soft: #dde1e6;
+      --fg: #000000;
+      --dim: #30363f;
+      --faint: #4e5765;
+      --signal: #0a58ca;
+      --alert: #b02a15;
+      --spec: none;
+      --lift: none;
+      --lift-hi: none;
+    }
+    .atmos, .sweep, .navdock, .skip, .readout-shell::before, .close-shell::before { display: none; }
+    .rise, .js .rise { opacity: 1 !important; transform: none !important; }
+    h1, h2, .rail .n { background: none; color: var(--fg); }
+    .readout, .card, .step, .fam, pre { break-inside: avoid; }
+  }
 </style>
 </head>
 <body>
+<a class="skip" href="#main">Skip to content</a>
 <div class="atmos" aria-hidden="true"></div>
 
 <div class="navdock">
   <div class="wrap">
-    <nav class="navbar surface">
+    <nav class="navbar surface" aria-label="Primary">
       <a class="brand" href="#top"><span class="caret" aria-hidden="true"></span>silentscan</a>
       <a class="navlink" href="rules.html">Rules</a>
       <a class="navlink hide-sm" href="#loop">How it works</a>
+      <a class="navlink hide-sm" href="#usage">Get started</a>
       <a class="navlink" href="https://github.com/bhattumang7/mssql-silentscan">GitHub</a>
     </nav>
   </div>
 </div>
 
-<main id="top">
-<header class="hero">
+<main id="main">
+<header class="hero" id="top">
   <div class="wrap">
     <div class="eyebrow rise in">
-      <b>Free to use</b><span class="sep">/</span>SQL Server &amp; T-SQL<span class="sep">/</span>runs on your machine
+      <b>Free to use</b><span class="sep" aria-hidden="true">/</span>SQL Server &amp; T-SQL<span class="sep" aria-hidden="true">/</span>static analysis
     </div>
     <h1 class="rise in d1">Detect the bugs SQL Server never warns you about.</h1>
     <p class="lede rise in d2">
-      SilentScan is a static analyzer for T-SQL. <strong>Every rule</strong> reads
-      your code and your database's real catalog, and resolve lineage through
-      views and functions down to the base column. <strong>No execution plan
-      needed</strong> — nothing has to run first. Point it at a dev copy and it
-      finds what compiles, runs, returns the right rows on test data — and is
-      still wrong.
+      SilentScan is a static analyzer for SQL Server that reads your T-SQL and
+      your database's real catalog, tracing every column through views and
+      functions to its base table. It finds code that compiles, runs and
+      returns the right rows on test data, <strong>yet is slower, wrong or
+      quietly losing data</strong>.
     </p>
+    <ul class="outcomes rise in d2" aria-label="What a finding means">
+      <li>Slower plan</li>
+      <li>Wrong result</li>
+      <li>Lost data</li>
+    </ul>
     <div class="cta rise in d3">
       <a class="btn btn-primary" href="https://github.com/bhattumang7/mssql-silentscan">Get it on GitHub &rarr;</a>
       <a class="btn btn-ghost" href="rules.html">Browse the rule catalog</a>
-      <span class="cta-note">Free &middot; read-only &middot; nothing leaves your machine</span>
+      <span class="cta-note">No execution plan needed</span>
     </div>
 
     <div class="readout-shell rise in d3">
-      <div class="readout surface" aria-label="Example: a silent implicit conversion">
-        <div class="sweep" aria-hidden="true"></div>
-        <div class="head">
-          <span class="tag">Silent failure</span>
-          <span>orders.OrderCode varchar(20) &middot; @code nvarchar(20)</span>
-        </div>
+      <figure class="readout surface" aria-labelledby="readout-caption">
+        <figcaption class="head" id="readout-caption">
+          <span class="tag"><span class="visually-hidden">Example: </span>Silent slowdown</span>
+          <span class="types">dbo.Orders.OrderCode varchar(20) SQL_Latin1_General_CP1_CI_AS &middot; @code nvarchar(20)</span>
+        </figcaption>
         <div class="body">
           <div class="stmt">
-            <span class="clip"><span class="kw">SELECT</span> * <span class="kw">FROM</span> <span class="col">orders</span> </span><span class="kw">WHERE</span> <span class="col">OrderCode</span> = <span class="var">@code</span>
+            <span class="clip"><span class="kw">SELECT</span> * <span class="kw">FROM</span> <span class="col">dbo.Orders</span> </span><span class="kw">WHERE</span> <span class="col">OrderCode</span> = <span class="var">@code</span>
           </div>
 
           <div class="lane quiet">
@@ -700,124 +788,126 @@
             <svg class="trace" viewBox="0 0 600 34" preserveAspectRatio="none" aria-hidden="true">
               <path d="M0 17 H286 L300 3 L314 31 L326 17 H600" fill="none" stroke="var(--alert)" stroke-width="1.7"/>
             </svg>
-            <span class="verdict"><b>column converted, not the value</b> &middot; index seek lost &middot; read from the types alone</span>
+            <span class="verdict"><b>column converted, not the value</b> &middot; index seek lost &middot; read from the types and the collation</span>
           </div>
 
           <p class="foot">
-            T-SQL always converts the lower-precedence side. When that side is the
-            column, the seek quietly becomes a scan — same results, more reads,
-            every time it runs. Flip the cast to the parameter and the seek comes
-            back. Two declared types and a predicate are all it takes to know
-            that, so SilentScan says it without running the query. The execution
+            <code>nvarchar</code> outranks <code>varchar</code>, so the column is
+            the side that gets converted, and under a SQL collation that turns
+            the seek into a scan — same rows, more reads, every time it runs.
+            Declare <code>@code</code> as <code>varchar(20)</code> and the seek
+            comes back. The declared types and the column's collation decide
+            it, so SilentScan says it without running the query; the execution
             plan is where the rule was <em>proven</em>, not where the finding
             comes from.
           </p>
         </div>
-      </div>
+        <div class="sweep" aria-hidden="true"></div>
+      </figure>
     </div>
 
     <div class="rail surface rise">
-      <div><div class="n">Read-only</div><div class="l">no DDL or DML</div></div>
+      <div><div class="n">223</div><div class="l">rules, one schema</div></div>
+      <div><div class="n">Read-only</div><div class="l">SELECTs, no DDL or DML</div></div>
+      <div><div class="n">SARIF</div><div class="l">plus JSON, HTML, text</div></div>
       <div><div class="n">Local</div><div class="l">runs on a dev copy</div></div>
-      <div><div class="n">SARIF</div><div class="l">and JSON output</div></div>
-      <div><div class="n">0</div><div class="l">guessed verdicts</div></div>
     </div>
   </div>
 </header>
 
-<section id="loop">
+<section id="loop" aria-labelledby="loop-title">
   <div class="wrap">
     <div class="kicker rise">The loop</div>
-    <h2 class="rise">Caught on your machine, not in production.</h2>
+    <h2 class="rise" id="loop-title">Caught on your machine, not in production.</h2>
     <p class="sub rise">
       Every rule is provable from the code and the schema, which is what lets
       the scan run before the commit instead of after the incident. That matters
       most for SQL nobody read closely — the kind an assistant drafts in seconds
       and a reviewer skims because it looks fine.
     </p>
-    <div class="steps">
-      <div class="step surface rise">
-        <span class="no">01</span>
+    <ol class="steps">
+      <li class="step surface rise">
+        <span class="no" aria-hidden="true">01</span>
         <h3>Write</h3>
         <p>You or your AI assistant drafts the SQL. It compiles and it passes the smoke test — that was never the hard part.</p>
-      </div>
-      <div class="step surface rise d1">
-        <span class="no">02</span>
+      </li>
+      <li class="step surface rise d1">
+        <span class="no" aria-hidden="true">02</span>
         <h3>Scan</h3>
         <p>Run <code>scan-db</code> against a disposable dev copy. It reads the catalog and your module text — no plan, no workload, nothing executed.</p>
-      </div>
-      <div class="step surface rise d2">
-        <span class="no">03</span>
+      </li>
+      <li class="step surface rise d2">
+        <span class="no" aria-hidden="true">03</span>
         <h3>Fix</h3>
         <p>Findings come back as JSON or SARIF with rule id, location, base column and the evidence behind the verdict. Fix, re-scan, watch it disappear.</p>
-      </div>
-    </div>
+      </li>
+    </ol>
   </div>
 </section>
 
-<section>
+<section id="coverage" aria-labelledby="coverage-title">
   <div class="wrap">
     <div class="kicker rise">Coverage</div>
-    <h2 class="rise">223 rules in ten families. One finding schema.</h2>
+    <h2 class="rise" id="coverage-title">223 rules in ten families. One finding schema.</h2>
     <p class="sub rise">
       Some rules are oracle-backed and carry a verdict about what the plan will
       do. Some are pure catalog facts. Some are syntax-only and cheap. All of
       them read the same code and schema, report the same way, filter the same
       way, and gate CI the same way.
     </p>
-    <div class="families rise">
-      <div class="fam">
+    <ul class="families rise">
+      <li class="fam"><a href="rules.html#conversions">
         <h3>Conversions &amp; silent write loss</h3>
-        <p>Direction- and collation-aware conversion detection — column side vs. value side, inherited through views and dynamic SQL — plus DML that truncates or rounds your data with no engine error at all.</p>
-      </div>
-      <div class="fam">
+        <p>Which side of a comparison gets converted and whether the seek survives, plus assignments and built-ins that truncate, round, or drop a fraction or an offset with no error.</p>
+      </a></li>
+      <li class="fam"><a href="rules.html#sargability">
         <h3>Sargability &amp; index shape</h3>
-        <p>Function-wrapped columns, leading-wildcard <code>LIKE</code>, column arithmetic, and composite-index predicates that constrain a trailing key while leaving the leading one wide open.</p>
-      </div>
-      <div class="fam">
-        <h3>Lineage metrics</h3>
-        <p>The numbers that need the lineage pass to exist at all: real join width after every view and function expands, nested-view depth, CTEs re-run once per reference.</p>
-      </div>
-      <div class="fam">
-        <h3>Catalog &amp; database config</h3>
-        <p>Untrusted foreign keys and CHECK constraints, cascading deletes, collation drift, temporal history tables missing the current table's indexes, and database options that quietly cost you.</p>
-      </div>
-      <div class="fam">
-        <h3>Plan shape &amp; correctness</h3>
-        <p>Multi-statement functions used as row-count fences, scalar UDFs that block inlining, forced-serial constructs, and predicates that defeat cached-plan cardinality sniffing.</p>
-      </div>
-      <div class="fam">
+        <p>Function-wrapped columns, leading-wildcard <code>LIKE</code>, column arithmetic, composite-index predicates that leave the leading key open, and seeks that turn into key lookups.</p>
+      </a></li>
+      <li class="fam"><a href="rules.html#wrong-results">
+        <h3>Silently wrong results</h3>
+        <p><code>NOT IN</code> over a nullable subquery, a subquery column that binds to the outer query, <code>= NULL</code>, an outer join collapsed by its own predicate, <code>RAND()</code> drawn once per query.</p>
+      </a></li>
+      <li class="fam"><a href="rules.html#predicates">
+        <h3>Predicates &amp; parameters</h3>
+        <p>Catch-all parameters, local variables and reassigned parameters the estimate can't see, float equality, under-length parameters, and filtered indexes a parameter can never use.</p>
+      </a></li>
+      <li class="fam"><a href="rules.html#plan-shape">
+        <h3>Plan shape &amp; parallelism</h3>
+        <p>Scalar UDFs that block inlining, table-valued functions used as row-count fences, forced-serial constructs, literals forced parameterization can't replace, CTEs re-run per reference.</p>
+      </a></li>
+      <li class="fam"><a href="rules.html#control-flow">
         <h3>Control flow &amp; transactions</h3>
-        <p><code>BEGIN TRANSACTION</code> with no guaranteed commit path, a <code>TRUNCATE</code> whose failure a <code>CATCH</code> swallows, an <code>OUTPUT</code> parameter left unassigned on some return path.</p>
-      </div>
-      <div class="fam">
+        <p>A <code>TRUNCATE</code> whose failure a <code>CATCH</code> swallows, an <code>OUTPUT</code> parameter left unassigned on some path, <code>@@ROWCOUNT</code> read after it was reset, implicit transactions left open.</p>
+      </a></li>
+      <li class="fam"><a href="rules.html#dynamic-sql">
         <h3>Dynamic SQL</h3>
         <p>Text that can be <em>proven</em> constant is analyzed exactly like static SQL, remapped to its real source line. Anything unprovable is counted and reported, never quietly treated as clean.</p>
-      </div>
-      <div class="fam">
-        <h3>Index &amp; physical design</h3>
-        <p>Unindexed foreign keys, duplicate and prefix-subsumed indexes, clustering-key quality, and identity ranges heading for exhaustion — the catalog half of a DBA review.</p>
-      </div>
-      <div class="fam">
+      </a></li>
+      <li class="fam"><a href="rules.html#catalog">
+        <h3>Catalog, indexes &amp; settings</h3>
+        <p>Untrusted foreign keys and <code>CHECK</code> constraints, duplicate and subsumed indexes, unindexed foreign keys, and database or <code>SET</code> options that change results or plans.</p>
+      </a></li>
+      <li class="fam"><a href="rules.html#query-patterns">
         <h3>Query anti-patterns</h3>
-        <p>Row-by-row DML, cursors without <code>LOCAL</code>, <code>MERGE</code> without <code>HOLDLOCK</code>, recursive CTEs with no <code>MAXRECURSION</code>, <code>DISTINCT</code> masking a join fan-out.</p>
-      </div>
-      <div class="fam">
-        <h3>Triggers &amp; cross-module</h3>
-        <p>Triggers that collapse a multi-row <code>inserted</code> set into one scalar, triggers re-entering their own table, and write ordering across two procedures that only lineage can see.</p>
-      </div>
-      <a class="fam fam-cta" href="rules.html">
+        <p>Row-by-row DML in a loop, <code>MERGE</code> without <code>HOLDLOCK</code>, <code>DISTINCT</code> masking a join fan-out, <code>TOP</code> without <code>ORDER BY</code>, table variables estimated at one row.</p>
+      </a></li>
+      <li class="fam"><a href="rules.html#cross-module">
+        <h3>Triggers &amp; cross-module calls</h3>
+        <p>Triggers that collapse a multi-row <code>inserted</code> set into one value, and arguments that lose data crossing a procedure, function or <code>sp_executesql</code> boundary.</p>
+      </a></li>
+      <li class="fam fam-cta"><a href="rules.html">
         <h3>All rules &rarr;</h3>
         <p>Every rule gets its own page: what it finds, why it matters, and how to fix it.</p>
-      </a>
-    </div>
+      </a></li>
+    </ul>
   </div>
 </section>
 
-<section>
+<section id="precision" aria-labelledby="precision-title">
   <div class="wrap">
     <div class="kicker rise">Precision</div>
-    <h2 class="rise">A finding you can trust is worth ten you have to check.</h2>
+    <h2 class="rise" id="precision-title">A finding you can trust is worth ten you have to check.</h2>
     <p class="sub rise">
       Precision beats recall everywhere in this tool. One false positive costs
       more attention than ten missed true positives, so a rule that can't prove
@@ -855,11 +945,11 @@
         </p>
         <div class="hops">
           <div class="hop"><span class="k">app code</span>EXEC(@sql)</div>
-          <span class="arrow">&rarr;</span>
+          <span class="arrow" aria-hidden="true">&rarr;</span>
           <div class="hop"><span class="k">reparsed</span>view L2</div>
-          <span class="arrow">&rarr;</span>
+          <span class="arrow" aria-hidden="true">&rarr;</span>
           <div class="hop"><span class="k">resolved</span>view L1</div>
-          <span class="arrow">&rarr;</span>
+          <span class="arrow" aria-hidden="true">&rarr;</span>
           <div class="hop"><span class="k">resolved</span>dbo.T.Col</div>
         </div>
         <span class="badge">depth 2 &middot; resolved without running a thing</span>
@@ -868,10 +958,10 @@
   </div>
 </section>
 
-<section>
+<section id="ai" aria-labelledby="ai-title">
   <div class="wrap">
     <div class="kicker rise">Built for the AI development loop</div>
-    <h2 class="rise">Written for a machine to read, and to stay put.</h2>
+    <h2 class="rise" id="ai-title">Written for a machine to read, and to stay put.</h2>
     <p class="sub rise">
       Nothing about SilentScan is AI-specific, and that is exactly what makes it
       usable by an assistant: it is a command-line tool whose entire output is
@@ -886,33 +976,69 @@
   </div>
 </section>
 
-<section>
+<section id="usage" class="usage" aria-labelledby="usage-title">
   <div class="wrap">
     <div class="kicker rise">Usage</div>
-    <h2 class="rise">One command, one pass, every rule.</h2>
+    <h2 class="rise" id="usage-title">One command, one pass, every rule.</h2>
     <p class="sub rise">
       SilentScan connects to a live database, reads its catalog from engine
       metadata instead of guessing from parsed DDL, and runs every readable
       view, procedure, function and trigger through every rule in a single pass.
     </p>
-    <pre class="rise"><code>silentscan scan-db &lt;connection-string&gt;                  <span class="c"># readable report</span>
-silentscan scan-db &lt;connection-string&gt; --format json    <span class="c"># for a tool or an assistant</span>
-silentscan scan-db &lt;connection-string&gt; --format sarif   <span class="c"># for CI</span></code></pre>
-    <p class="sub rise">
-      Types, per-column collations and the indexed flag are facts read from the
-      engine, never guessed. Read-only by design: no DDL or DML is ever executed
-      against the database you connect to.
-    </p>
+
+    <h3 class="rise" id="get-started">Get started</h3>
+    <ul class="reqs rise">
+      <li>The .NET 10 SDK and git.</li>
+      <li>A dev copy of your database, and a login that can read its catalog and module definitions (<code>VIEW DEFINITION</code>).</li>
+    </ul>
+    <pre class="rise"><code>git clone https://github.com/bhattumang7/mssql-silentscan.git
+cd mssql-silentscan
+CONN="Server=localhost;Database=AppDev;User ID=reader;Password=&lt;password&gt;;TrustServerCertificate=True"
+dotnet run --project src/SilentScan.Cli -- scan-db "$CONN"</code></pre>
+    <p class="rise">The default is a readable text report. Pick another with <code>--format</code> and write it to a file with <code>--output</code>:</p>
+    <pre class="rise"><code><span class="c"># one self-contained offline page with search, filters and sorting</span>
+dotnet run --project src/SilentScan.Cli -- scan-db "$CONN" --format html --output scan.html
+<span class="c"># the versioned findings schema, for a tool or an assistant</span>
+dotnet run --project src/SilentScan.Cli -- scan-db "$CONN" --format json --output scan.json
+<span class="c"># for CI; each rule's helpUri links to its page in the catalog</span>
+dotnet run --project src/SilentScan.Cli -- scan-db "$CONN" --format sarif --output scan.sarif
+<span class="c"># the text report as a shareable Markdown document</span>
+dotnet run --project src/SilentScan.Cli -- scan-db "$CONN" --format markdown --output scan.md</code></pre>
+
+    <h3 class="rise" id="finding-json">What a finding looks like</h3>
+    <p class="rise">The example at the top of this page, as one finding in <code>--format json</code>. Type objects are trimmed (<code>…</code>) for length.</p>
+    <pre class="json rise"><code>{
+  <span class="k">"Verdict"</span>: <span class="s">"ScanForced"</span>,
+  <span class="k">"Column"</span>: {
+    <span class="k">"TableQualifiedName"</span>: <span class="s">"dbo.Orders"</span>,
+    <span class="k">"ColumnName"</span>: <span class="s">"OrderCode"</span>,
+    <span class="k">"Type"</span>: { <span class="k">"Category"</span>: <span class="s">"VarChar"</span>, <span class="k">"Length"</span>: 20, <span class="k">"Collation"</span>: { <span class="k">"Name"</span>: <span class="s">"SQL_Latin1_General_CP1_CI_AS"</span>, <span class="e">…</span> }, <span class="e">…</span> },
+    <span class="k">"Indexed"</span>: true,
+    <span class="k">"Depth"</span>: 0,
+    <span class="k">"Provenance"</span>: { <span class="k">"$type"</span>: <span class="s">"BaseColumn"</span>, <span class="e">…</span> },
+    <span class="k">"IndexName"</span>: <span class="s">"IX_Orders_OrderCode"</span>
+  },
+  <span class="k">"OtherOperand"</span>: {
+    <span class="k">"$type"</span>: <span class="s">"Value"</span>,
+    <span class="k">"Type"</span>: { <span class="k">"Category"</span>: <span class="s">"NVarChar"</span>, <span class="k">"Length"</span>: 20, <span class="e">…</span> },
+    <span class="k">"VariableName"</span>: <span class="s">"@code"</span>,
+    <span class="k">"IsFormalParameter"</span>: true
+  },
+  <span class="k">"Operator"</span>: <span class="s">"="</span>,
+  <span class="k">"PredicateFragmentText"</span>: <span class="s">"OrderCode = @code"</span>,
+  <span class="k">"Confidence"</span>: <span class="s">"High"</span>,
+  <span class="k">"RuleId"</span>: <span class="s">"silentscan/verdict/scan-forced"</span>,
+  <span class="k">"Location"</span>: { <span class="k">"SourcePath"</span>: <span class="s">"dbo.usp_FindOrder"</span>, <span class="k">"Line"</span>: 7, <span class="k">"Column"</span>: 11 }
+}</code></pre>
 
     <div class="close-shell rise">
       <div class="close surface">
         <h2>Free, and it never leaves your laptop.</h2>
         <p class="sub">
-          Clone it, point it at a dev copy, read the findings. No account, no
-          upload, no service in the middle.
+          Clone it, point it at a dev copy, read the findings.
         </p>
         <div class="cta">
-          <a class="btn btn-primary" href="https://github.com/bhattumang7/mssql-silentscan">github.com/bhattumang7/mssql-silentscan</a>
+          <a class="btn btn-primary" href="https://github.com/bhattumang7/mssql-silentscan">Get it on GitHub &rarr;</a>
           <a class="btn btn-ghost" href="rules.html">See what it finds</a>
         </div>
       </div>
@@ -928,6 +1054,12 @@ silentscan scan-db &lt;connection-string&gt; --format sarif   <span class="c"># 
 
 <script>
   (function () {
+    var readout = document.querySelector('.readout');
+    if (readout && 'IntersectionObserver' in globalThis) {
+      new IntersectionObserver(function (entries) {
+        entries.forEach(function (e) { readout.classList.toggle('offscreen', !e.isIntersecting); });
+      }).observe(readout);
+    }
     var reduce = globalThis.matchMedia('(prefers-reduced-motion: reduce)');
     var items = document.querySelectorAll('.rise:not(.in)');
     if (reduce.matches || !('IntersectionObserver' in globalThis)) {
@@ -940,6 +1072,9 @@ silentscan scan-db &lt;connection-string&gt; --format sarif   <span class="c"># 
       });
     }, { rootMargin: '0px 0px -8% 0px', threshold: 0.05 });
     items.forEach(function (el) { io.observe(el); });
+    globalThis.addEventListener('beforeprint', function () {
+      items.forEach(function (el) { el.classList.add('in'); });
+    });
   })();
 </script>
 </body>
