@@ -57,13 +57,24 @@ public static class ScalarUdfScanner
 
         private readonly List<NamedTableReference> _namedReferences = [];
 
-        private readonly List<(int Start, int End, bool ByHint)> _inliningDisabledStatements = [];
+        private readonly List<InliningStatement> _inliningStatements = [];
+
+        private OptimizerEnvironment? _environment;
+
+        private OptimizerEnvironment Optimizer => _environment ??= OptimizerEnvironment.From(catalog);
+
+        private sealed record InliningStatement(int Start, int End, StatementOptimizerModel Model, bool ByHint, bool OverReferenceLimit)
+        {
+            public bool Disabled => ByHint || OverReferenceLimit;
+
+            public bool Contains(int offset) => offset >= Start && offset < End;
+        }
 
         private readonly List<(int Start, int End)> _statementOrderByRegions = [];
 
         public void OnEnterSelectStatementScope(SelectStatement node, ModuleWalker walker)
         {
-            RecordInliningHints(node, node.OptimizerHints);
+            RecordInliningHints(node, node.OptimizerHints, walker);
             if (node.QueryExpression.OrderByClause is { } orderBy)
             {
                 _statementOrderByRegions.Add((orderBy.StartOffset, orderBy.StartOffset + orderBy.FragmentLength));
@@ -71,25 +82,24 @@ public static class ScalarUdfScanner
         }
 
         public void OnEnterInsertStatementScope(InsertStatement node, ModuleWalker walker) =>
-            RecordInliningHints(node, node.OptimizerHints);
+            RecordInliningHints(node, node.OptimizerHints, walker);
 
-        private void RecordInliningHints(TSqlFragment statement, IList<OptimizerHint> hints)
+        private void RecordInliningHints(TSqlFragment statement, IList<OptimizerHint> hints, ModuleWalker walker)
         {
+            var model = Optimizer.ForStatement(statement, hints, walker.CurrentProcScope);
             var byHint = hints.OfType<UseHintList>().SelectMany(list => list.Hints).Any(hint => DisablesInlining(hint.Value));
-            if (byHint || InlineableReferenceCount(statement) > MaxInlinedReferencesPerStatement)
-            {
-                _inliningDisabledStatements.Add((statement.StartOffset, statement.StartOffset + statement.FragmentLength, byHint));
-            }
+            var overLimit = InlineableReferenceCount(statement, model) > MaxInlinedReferencesPerStatement;
+            _inliningStatements.Add(new InliningStatement(statement.StartOffset, statement.StartOffset + statement.FragmentLength, model, byHint, overLimit));
         }
 
-        private int InlineableReferenceCount(TSqlFragment statement)
+        private int InlineableReferenceCount(TSqlFragment statement, StatementOptimizerModel model)
         {
-            var counter = new InlineableReferenceCounter(this);
+            var counter = new InlineableReferenceCounter(this, model);
             statement.Accept(counter);
             return counter.Count;
         }
 
-        private bool IsInlineableReference(FunctionCall node)
+        private bool IsInlineableReference(FunctionCall node, StatementOptimizerModel model)
         {
             if (node.CallTarget is not MultiPartIdentifierCallTarget)
             {
@@ -99,16 +109,16 @@ public static class ScalarUdfScanner
             var qualifiedName = catalog.ResolveSynonymName(SchemaObjectNameHelper.QualifyFunctionCall(node));
             return catalog.TryGetScalarUdfInfo(qualifiedName, out var info)
                 && info is not null
-                && ScalarUdfInlineabilityClassifier.Classify(info, catalog.CompatibilityLevel, catalog.IsScopedConfigurationDisabled("TSQL_SCALAR_UDF_INLINING")).Inlineability == ScalarUdfInlineability.Inlineable;
+                && ScalarUdfInlineabilityClassifier.Classify(info, model.PreOptimizerLevel, catalog.IsScopedConfigurationDisabled("TSQL_SCALAR_UDF_INLINING")).Inlineability == ScalarUdfInlineability.Inlineable;
         }
 
-        private sealed class InlineableReferenceCounter(Rule owner) : TSqlFragmentVisitor
+        private sealed class InlineableReferenceCounter(Rule owner, StatementOptimizerModel model) : TSqlFragmentVisitor
         {
             public int Count { get; private set; }
 
             public override void ExplicitVisit(FunctionCall node)
             {
-                if (owner.IsInlineableReference(node))
+                if (owner.IsInlineableReference(node, model))
                 {
                     Count++;
                 }
@@ -117,18 +127,8 @@ public static class ScalarUdfScanner
             }
         }
 
-        private static bool DisablesInlining(string hint)
-        {
-            if (string.Equals(hint, "DISABLE_TSQL_SCALAR_UDF_INLINING", StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-
-            const string CompatPrefix = "QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_";
-            return hint.StartsWith(CompatPrefix, StringComparison.OrdinalIgnoreCase)
-                && int.TryParse(hint.AsSpan(CompatPrefix.Length), out var level)
-                && level < 150;
-        }
+        private static bool DisablesInlining(string hint) =>
+            string.Equals(hint, "DISABLE_TSQL_SCALAR_UDF_INLINING", StringComparison.OrdinalIgnoreCase);
 
         public void OnEnterNamedTableReference(NamedTableReference node, ModuleWalker walker) => _namedReferences.Add(node);
 
@@ -222,19 +222,19 @@ public static class ScalarUdfScanner
 
         public void OnEnterUpdateStatementScope(UpdateStatement node, ScopeChain scopeChain, ModuleWalker walker)
         {
-            RecordInliningHints(node, node.OptimizerHints);
+            RecordInliningHints(node, node.OptimizerHints, walker);
             RecordRowSource(node.UpdateSpecification);
         }
 
         public void OnEnterDeleteStatementScope(DeleteStatement node, ScopeChain scopeChain, ModuleWalker walker)
         {
-            RecordInliningHints(node, node.OptimizerHints);
+            RecordInliningHints(node, node.OptimizerHints, walker);
             RecordRowSource(node.DeleteSpecification);
         }
 
         public void OnEnterMergeStatementScope(MergeStatement node, ScopeChain scopeChain, ModuleWalker walker)
         {
-            RecordInliningHints(node, node.OptimizerHints);
+            RecordInliningHints(node, node.OptimizerHints, walker);
             RecordRowSource(node.MergeSpecification);
         }
 
@@ -392,9 +392,10 @@ public static class ScalarUdfScanner
                 return;
             }
 
-            var (inlineability, blocker) = ScalarUdfInlineabilityClassifier.Classify(info, catalog.CompatibilityLevel, catalog.IsScopedConfigurationDisabled("TSQL_SCALAR_UDF_INLINING"));
-            var disabled = _inliningDisabledStatements.FindAll(r => node.StartOffset >= r.Start && node.StartOffset < r.End);
-            if (inlineability == ScalarUdfInlineability.Inlineable && disabled.Count == 0)
+            var enclosing = _inliningStatements.FindAll(r => r.Contains(node.StartOffset));
+            var model = enclosing.OrderBy(r => r.End - r.Start).FirstOrDefault()?.Model ?? Optimizer.ForStatement([]);
+            var (inlineability, blocker) = ScalarUdfInlineabilityClassifier.Classify(info, model.PreOptimizerLevel, catalog.IsScopedConfigurationDisabled("TSQL_SCALAR_UDF_INLINING"));
+            if (inlineability == ScalarUdfInlineability.Inlineable && !enclosing.Exists(r => r.Disabled))
             {
                 if (!_statementOrderByRegions.Exists(region => node.StartOffset >= region.Start && node.StartOffset < region.End))
                 {
@@ -404,9 +405,15 @@ public static class ScalarUdfScanner
                 (inlineability, blocker) = (ScalarUdfInlineability.NotInlineable, "a scalar UDF call in the query's ORDER BY is not inlined");
             }
 
-            if (inlineability != ScalarUdfInlineability.NotInlineable && disabled.Exists(r => r.ByHint))
+            if (inlineability != ScalarUdfInlineability.NotInlineable && enclosing.Exists(r => r.ByHint))
             {
                 (inlineability, blocker) = (ScalarUdfInlineability.NotInlineable, "scalar UDF inlining is switched off by a statement hint");
+            }
+
+            var hintsUncertain = !model.HintsCertain;
+            if (hintsUncertain)
+            {
+                blocker = (blocker is null ? string.Empty : blocker + "; ") + "a plan guide or Query Store hint that this scan cannot match to the statement may change the compatibility level it is optimized at";
             }
 
             var constantArgumentsNotFolded = info.IsSchemaBound == false && node.Parameters.Count > 0 && node.Parameters.All(p => p is Literal);
@@ -426,7 +433,8 @@ public static class ScalarUdfScanner
                 SourcePath: sourcePath,
                 Line: node.StartLine,
                 Column: node.StartColumn,
-                ReferenceFragmentText: FragmentTextRenderer.Render(node)));
+                ReferenceFragmentText: FragmentTextRenderer.Render(node),
+                Confidence: hintsUncertain ? FindingConfidence.Low : FindingConfidence.High));
         }
 
         private ScalarUdfContext ResolveContext(FunctionCall node) =>
