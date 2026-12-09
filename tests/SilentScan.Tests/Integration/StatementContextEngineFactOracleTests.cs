@@ -105,6 +105,8 @@ public sealed class StatementContextEngineFactOracleTests : OracleTestFixture
     [InlineData("IF EXISTS (SELECT 1 FROM dbo.VMs WHERE V < 0) SELECT 1;", 100)]
     [InlineData("SELECT Id FROM dbo.VMs OPTION (USE HINT('DISABLE_INTERLEAVED_EXECUTION_TVF'));", 100)]
     [InlineData("SELECT Id FROM dbo.VMs OPTION (QUERYTRACEON 11005);", 100)]
+    [InlineData("SELECT Id FROM dbo.VMs OPTION (USE HINT('DISABLE_PARAMETER_SNIFFING'));", 100)]
+    [InlineData("SELECT Id FROM dbo.VMs OPTION (OPTIMIZE FOR UNKNOWN);", 5000)]
     public async Task OnlyAReadOnlySelectGetsTheRealRowCount(string statement, double estimate)
     {
         var plan = await ActualPlanAsync(statement);

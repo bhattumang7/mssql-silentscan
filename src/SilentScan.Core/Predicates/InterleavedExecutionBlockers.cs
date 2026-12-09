@@ -41,6 +41,7 @@ internal sealed class InterleavedExecutionBlockers(HashSet<FromClause> blocked) 
 
     private static bool DisablesInterleavedExecution(string hint) =>
         string.Equals(hint, "DISABLE_INTERLEAVED_EXECUTION_TVF", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(hint, "DISABLE_PARAMETER_SNIFFING", StringComparison.OrdinalIgnoreCase)
         || (hint.StartsWith(CompatibilityHintPrefix, StringComparison.OrdinalIgnoreCase)
             && int.TryParse(hint.AsSpan(CompatibilityHintPrefix.Length), out var level)
             && level < InterleavedExecutionCompatibilityLevel);

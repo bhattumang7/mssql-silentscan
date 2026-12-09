@@ -203,6 +203,8 @@ public sealed class TvfFenceScannerTests
     [InlineData("DECLARE c CURSOR LOCAL FOR SELECT v.Id FROM dbo.VMs v JOIN dbo.Other o ON o.Id = v.Id;", true)]
     [InlineData("SELECT v.Id FROM dbo.VMs v JOIN dbo.Other o ON o.Id = v.Id OPTION (USE HINT('DISABLE_INTERLEAVED_EXECUTION_TVF'));", true)]
     [InlineData("SELECT v.Id FROM dbo.VMs v JOIN dbo.Other o ON o.Id = v.Id OPTION (QUERYTRACEON 11005);", true)]
+    [InlineData("SELECT v.Id FROM dbo.VMs v JOIN dbo.Other o ON o.Id = v.Id OPTION (USE HINT('DISABLE_PARAMETER_SNIFFING'));", true)]
+    [InlineData("SELECT v.Id FROM dbo.VMs v JOIN dbo.Other o ON o.Id = v.Id OPTION (OPTIMIZE FOR UNKNOWN);", false)]
     public void AtCompat140AndLater_OnlyStatementsWithoutInterleavedExecutionInheritTheFence(string statement, bool fires)
     {
         const string setup = """
