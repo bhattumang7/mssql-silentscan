@@ -417,7 +417,7 @@ public static partial class NonSargablePredicateScanner
                 return;
             }
 
-            if (node.FirstExpression is FunctionCall or CoalesceExpression or NullIfExpression or LeftFunctionCall or RightFunctionCall)
+            if (node.FirstExpression is FunctionCall or ParseCall or TryParseCall or CoalesceExpression or NullIfExpression or LeftFunctionCall or RightFunctionCall)
             {
                 InspectSide(node.FirstExpression, scopeChain, walker);
                 return;
@@ -633,6 +633,13 @@ public static partial class NonSargablePredicateScanner
 
         private readonly record struct ConvertParts(ScalarExpression Parameter, DataTypeReference DataType);
 
+        private static ScalarExpression? StyleOf(ScalarExpression expression) => expression switch
+        {
+            ConvertCall convert => convert.Style,
+            TryConvertCall tryConvert => tryConvert.Style,
+            _ => null,
+        };
+
         private static ConvertParts? Unpack(ScalarExpression expression) => expression switch
         {
             CastCall cast => new ConvertParts(cast.Parameter, cast.DataType),
@@ -663,7 +670,7 @@ public static partial class NonSargablePredicateScanner
                     target,
                     HasStyle: current is ConvertCall { Style: not null } or TryConvertCall { Style: not null },
                     ExplicitCollation: (current as PrimaryExpression)?.Collation?.Value,
-                    NonLiteralStyle: current is ConvertCall { Style: { } style } && ReadsVariableOrColumn(style)));
+                    NonLiteralStyle: StyleOf(current) is { } style && ReadsVariableOrColumn(style)));
                 current = UnwrapParentheses(parts.Parameter);
             }
 
@@ -693,6 +700,8 @@ public static partial class NonSargablePredicateScanner
             ConvertCall convertCall => FindAnyColumn(convertCall.Parameter) is not null,
             TryCastCall tryCast => FindAnyColumn(tryCast.Parameter) is not null,
             TryConvertCall tryConvert => FindAnyColumn(tryConvert.Parameter) is not null,
+            ParseCall parseCall => FindAnyColumn(parseCall.StringValue) is not null,
+            TryParseCall tryParse => FindAnyColumn(tryParse.StringValue) is not null,
             LeftFunctionCall { Parameters.Count: > 0 } leftCall => FindAnyColumn(leftCall.Parameters[0]) is not null,
             RightFunctionCall { Parameters.Count: > 0 } rightCall => FindAnyColumn(rightCall.Parameters[0]) is not null,
             BinaryExpression binary => FindAnyColumn(binary.FirstExpression) is not null || FindAnyColumn(binary.SecondExpression) is not null,
@@ -737,6 +746,14 @@ public static partial class NonSargablePredicateScanner
 
                 case TryConvertCall tryConvert when FindAnyColumn(tryConvert.Parameter) is { } found:
                     InspectCastOrConvert(tryConvert, "TRY_CONVERT", found, scopeChain, walker);
+                    break;
+
+                case ParseCall parseCall when FindAnyColumn(parseCall.StringValue) is { } found:
+                    InspectWrappedColumn(parseCall, found, scopeChain, walker);
+                    break;
+
+                case TryParseCall tryParse when FindAnyColumn(tryParse.StringValue) is { } found:
+                    InspectWrappedColumn(tryParse, found, scopeChain, walker);
                     break;
 
                 case LeftFunctionCall { Parameters.Count: > 0 } leftCall when FindAnyColumn(leftCall.Parameters[0]) is { } leftColumn:
@@ -902,6 +919,8 @@ public static partial class NonSargablePredicateScanner
             LeftFunctionCall => "LEFT",
             RightFunctionCall => "RIGHT",
             CaseExpression => "CASE",
+            ParseCall => "PARSE",
+            TryParseCall => "TRY_PARSE",
             _ => expression.GetType().Name,
         };
 
@@ -944,6 +963,8 @@ public static partial class NonSargablePredicateScanner
             ConvertCall convertCall => FindAnyColumn(convertCall.Parameter),
             TryCastCall tryCast => FindAnyColumn(tryCast.Parameter),
             TryConvertCall tryConvert => FindAnyColumn(tryConvert.Parameter),
+            ParseCall parseCall => FindAnyColumn(parseCall.StringValue),
+            TryParseCall tryParse => FindAnyColumn(tryParse.StringValue),
             LeftFunctionCall { Parameters.Count: > 0 } leftCall => FindAnyColumn(leftCall.Parameters[0]),
             RightFunctionCall { Parameters.Count: > 0 } rightCall => FindAnyColumn(rightCall.Parameters[0]),
             BinaryExpression binary => FindAnyColumn(binary.FirstExpression) ?? FindAnyColumn(binary.SecondExpression),

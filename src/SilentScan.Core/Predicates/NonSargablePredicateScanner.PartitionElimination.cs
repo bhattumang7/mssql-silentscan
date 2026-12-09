@@ -312,7 +312,7 @@ public static partial class NonSargablePredicateScanner
         private static (ColumnReferenceExpression Ref, string Name)? WrappedColumn(ScalarExpression expression) => expression switch
         {
             FunctionCall { Parameters.Count: > 0 } call when !AggregateFunctions.Names.Contains(call.FunctionName.Value) => ColumnOfFunction(call),
-            CastCall or ConvertCall or TryCastCall or TryConvertCall or BinaryExpression or CoalesceExpression or NullIfExpression
+            CastCall or ConvertCall or TryCastCall or TryConvertCall or ParseCall or TryParseCall or BinaryExpression or CoalesceExpression or NullIfExpression
                 or IIfCall or SearchedCaseExpression or SimpleCaseExpression => FindAnyColumn(expression),
             _ => null,
         };
@@ -330,6 +330,8 @@ public static partial class NonSargablePredicateScanner
             ConvertCall => "CONVERT",
             TryCastCall => "TRY_CAST",
             TryConvertCall => "TRY_CONVERT",
+            ParseCall => "PARSE",
+            TryParseCall => "TRY_PARSE",
             BinaryExpression binary => binary.BinaryExpressionType.ToString(),
             _ => WrapConstructName(expression),
         };

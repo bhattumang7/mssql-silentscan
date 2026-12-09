@@ -66,4 +66,26 @@ public sealed class NonSargableSameTypeCastTests
 
         Assert.Contains(Scan("INT", "CAST(c AS VARCHAR(30)) = '1'"), f => f.Kind == SargabilityFindingKind.CastOrConvertOnColumn);
     }
+
+    [Theory]
+    [InlineData("VARCHAR(10)", "INT", "PARSE(c AS INT) = @p")]
+    [InlineData("VARCHAR(10)", "DATE", "TRY_PARSE(c AS DATE) = @p")]
+    public void ParseAndTryParseOnIndexedColumn_AreFlagged(string columnType, string parameterType, string predicate) =>
+        Assert.NotEmpty(Scan(columnType, predicate, parameterType));
+
+    [Fact]
+    public void TryConvertWithNonLiteralStyle_IsFlagged_WhileLiteralStyleIsNot()
+    {
+        var sqlNonLiteral = "CREATE TABLE dbo.t (c INT NOT NULL);\nGO\nCREATE INDEX ix ON dbo.t (c);\nGO\nCREATE PROCEDURE dbo.p @p BIGINT, @style INT AS SELECT c FROM dbo.t WHERE TRY_CONVERT(BIGINT, c, @style) = @p;";
+        var parsedNonLiteral = SqlScriptParser.ParseText("t.sql", sqlNonLiteral);
+        var catalogNonLiteral = CatalogBuilder.Build([parsedNonLiteral]);
+        Assert.Contains(
+            NonSargablePredicateScanner.Scan(parsedNonLiteral, catalogNonLiteral, LineageResolver.Resolve(catalogNonLiteral, [parsedNonLiteral])),
+            f => f.Kind == SargabilityFindingKind.CastOrConvertOnColumn);
+
+        var sqlLiteral = "CREATE TABLE dbo.t (c INT NOT NULL);\nGO\nCREATE INDEX ix ON dbo.t (c);\nGO\nCREATE PROCEDURE dbo.p @p BIGINT AS SELECT c FROM dbo.t WHERE TRY_CONVERT(BIGINT, c, 0) = @p;";
+        var parsedLiteral = SqlScriptParser.ParseText("t.sql", sqlLiteral);
+        var catalogLiteral = CatalogBuilder.Build([parsedLiteral]);
+        Assert.Empty(NonSargablePredicateScanner.Scan(parsedLiteral, catalogLiteral, LineageResolver.Resolve(catalogLiteral, [parsedLiteral])));
+    }
 }

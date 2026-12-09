@@ -113,6 +113,39 @@ public sealed class ConversionSemanticsAndCollationSeekOracleTests
     }
 
     [Theory]
+    [Trait("Rule", FindingRuleIds.Tier1CastOrConvertOnColumnRuleId)]
+    [InlineData("PARSE(Code AS INT) = @intVal", "EXEC dbo.P @intVal = 5, @bigVal = 5, @strVal = '5', @style = 0;", false)]
+    [InlineData("TRY_PARSE(Code AS INT) = @intVal", "EXEC dbo.P @intVal = 5, @bigVal = 5, @strVal = '5', @style = 0;", false)]
+    [InlineData("Code = @strVal", "EXEC dbo.P @intVal = 5, @bigVal = 5, @strVal = '5', @style = 0;", true)]
+    [InlineData("TRY_CONVERT(BIGINT, OrderNo, @style) = @bigVal", "EXEC dbo.P @intVal = 5, @bigVal = 5, @strVal = '5', @style = 0;", false)]
+    [InlineData("TRY_CONVERT(BIGINT, OrderNo, 0) = @bigVal", "EXEC dbo.P @intVal = 5, @bigVal = 5, @strVal = '5', @style = 0;", true)]
+    public async Task ParseAndTryConvertStyle_AreReportedOnlyWhereTheEngineScans(string predicate, string execSql, bool seeks)
+    {
+        var script = $"""
+            CREATE TABLE dbo.Items (Id INT IDENTITY PRIMARY KEY, OrderNo INT NOT NULL, Code VARCHAR(20) NOT NULL, Filler CHAR(200) NOT NULL DEFAULT 'x');
+            GO
+            CREATE INDEX IX_OrderNo ON dbo.Items (OrderNo);
+            GO
+            CREATE INDEX IX_Code ON dbo.Items (Code);
+            GO
+            INSERT dbo.Items (OrderNo, Code)
+            SELECT TOP (20000) ROW_NUMBER() OVER (ORDER BY (SELECT 1)), CAST(ROW_NUMBER() OVER (ORDER BY (SELECT 1)) AS VARCHAR(20)) FROM sys.all_columns AS a CROSS JOIN sys.all_columns AS b;
+            GO
+            CREATE PROCEDURE dbo.P @intVal INT, @bigVal BIGINT, @strVal VARCHAR(20), @style INT AS
+            SELECT Id FROM dbo.Items WHERE {predicate};
+            """;
+
+        await OnDatabaseAsync(null, null, script, async (report, connection) =>
+        {
+            var plan = await ActualPlanAsync(connection, execSql);
+            var operators = plan.Descendants().Where(e => e.Name.LocalName == "RelOp").Select(e => (string?)e.Attribute("PhysicalOp")).ToList();
+
+            Assert.Equal(seeks, operators.Contains("Index Seek"));
+            Assert.Equal(!seeks, ReportedRuleIds(report).Any(id => id.StartsWith("silentscan/tier1/", StringComparison.Ordinal)));
+        });
+    }
+
+    [Theory]
     [Trait("Rule", FindingRuleIds.WriteLossLengthTruncationRuleId)]
     [InlineData(Utf8Collation, "NVARCHAR(5)", "VARCHAR(5)", "REPLICATE(NCHAR(233), 5)", true)]
     [InlineData(Utf8Collation, "NVARCHAR(5)", "VARCHAR(15)", "REPLICATE(NCHAR(233), 5)", false)]
