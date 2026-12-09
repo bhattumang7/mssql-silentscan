@@ -26,19 +26,21 @@ public static class RulePageHtmlWriter
     private static void AppendDocumentStart(StringBuilder sb, RuleDefinition rule)
     {
         var encodedId = HtmlEncoder.Default.Encode(rule.Id);
-        var encodedTitle = HtmlEncoder.Default.Encode(RuleDocSite.HumanizeTitle(rule.Id));
+        var title = RuleDocSite.HumanizeTitle(rule.Id);
+        var encodedTitle = HtmlEncoder.Default.Encode(title);
+        var family = RuleFamilies.All.FirstOrDefault(f => f.Contains(rule.Id));
 
-        sb.Append("""
-            <!DOCTYPE html>
-            <html lang="en">
-            <head>
-            <meta charset="UTF-8">
-            <meta name="viewport" content="width=device-width, initial-scale=1.0">
-            <title>
-            """);
-        sb.Append(encodedTitle).Append(" - SilentScan rules</title>\n<style>\n").Append(RuleDocStyle.Css).Append("\n</style>\n</head>\n<body>\n<main>\n");
+        RuleDocStyle.AppendHead(sb, title + " - SilentScan rules", RuleCatalogHtmlWriter.Summary(rule.Rationale).Replace("`", string.Empty, StringComparison.Ordinal), "../");
+        RuleDocStyle.AppendTopBar(sb, "../", onCatalog: false);
+        sb.Append("<main id=\"main\">\n");
+        sb.Append("  <nav class=\"crumbs\" aria-label=\"Breadcrumb\"><a href=\"../rules.html\">All rules</a>");
+        if (family is not null)
+        {
+            sb.Append("<span class=\"sep\" aria-hidden=\"true\">/</span><a href=\"../rules.html#")
+              .Append(family.Slug).Append("\">").Append(HtmlEncoder.Default.Encode(family.Title)).Append("</a>");
+        }
 
-        sb.Append("  <a class=\"back-link\" href=\"../rules.html\">&larr; All rules</a>\n");
+        sb.Append("</nav>\n");
         sb.Append("  <h1>").Append(encodedTitle).Append("</h1>\n");
         sb.Append("  <p class=\"rule-key\"><code>").Append(encodedId).Append("</code>").Append(ParagraphEnd);
         sb.Append("  <p class=\"tagline\">A medium-confidence or low-confidence finding of this same rule links here too - only the finding's certainty differs, not the underlying issue.").Append(ParagraphEnd);
@@ -47,7 +49,7 @@ public static class RulePageHtmlWriter
     private static void AppendWhySection(StringBuilder sb, RuleDefinition rule, RuleDocContent? doc)
     {
         sb.Append("  <h2>Why is this an issue?</h2>\n");
-        sb.Append("  <p class=\"rationale\">").Append(HtmlEncoder.Default.Encode(rule.Rationale)).Append(ParagraphEnd);
+        sb.Append("  <p class=\"rationale\">").Append(RuleDocSite.EncodeInline(rule.Rationale)).Append(ParagraphEnd);
         if (doc?.WhyItMatters is { } whyItMatters)
         {
             AppendParagraphs(sb, whyItMatters);
@@ -69,7 +71,7 @@ public static class RulePageHtmlWriter
         }
         else if (rule.FixGuidance is { } fixGuidance)
         {
-            sb.Append("  <p class=\"fix\">").Append(HtmlEncoder.Default.Encode(fixGuidance)).Append(ParagraphEnd);
+            sb.Append("  <p class=\"fix\">").Append(RuleDocSite.EncodeInline(fixGuidance)).Append(ParagraphEnd);
         }
 
         foreach (var example in doc?.AllExamples ?? [])
@@ -80,7 +82,7 @@ public static class RulePageHtmlWriter
 
     private static void AppendAuthoredExample(StringBuilder sb, RuleDocExample example)
     {
-        sb.Append("  <h3>").Append(HtmlEncoder.Default.Encode(example.Title)).Append("</h3>\n");
+        sb.Append("  <h3>").Append(RuleDocSite.EncodeInline(example.Title)).Append("</h3>\n");
         sb.Append("  <p class=\"example-label fires-label\">Noncompliant code example").Append(ParagraphEnd);
         sb.Append("  <div class=\"fires-block\"><pre><code>").Append(HtmlEncoder.Default.Encode(example.NoncompliantSql.Trim())).Append(CodeBlockEnd);
         AppendExplanation(sb, example.NoncompliantExplanation);
@@ -99,7 +101,7 @@ public static class RulePageHtmlWriter
     {
         if (explanation is not null)
         {
-            sb.Append("  <p class=\"example-explanation\">").Append(HtmlEncoder.Default.Encode(explanation)).Append(ParagraphEnd);
+            sb.Append("  <p class=\"example-explanation\">").Append(RuleDocSite.EncodeInline(explanation)).Append(ParagraphEnd);
         }
     }
 
@@ -151,7 +153,7 @@ public static class RulePageHtmlWriter
         foreach (var paragraph in paragraphs)
         {
             var normalized = string.Join(' ', paragraph.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
-            sb.Append("  <p class=\"rationale\">").Append(HtmlEncoder.Default.Encode(normalized)).Append(ParagraphEnd);
+            sb.Append("  <p class=\"rationale\">").Append(RuleDocSite.EncodeInline(normalized)).Append(ParagraphEnd);
         }
     }
 }

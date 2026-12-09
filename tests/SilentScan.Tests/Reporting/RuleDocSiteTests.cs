@@ -56,4 +56,21 @@ public sealed partial class RuleDocSiteTests
             Assert.Equal(RuleDocSite.Url(rule.Id), rule.HelpUri);
         }
     }
+
+    [Theory]
+    [InlineData("silentscan/call-graph/sp-executesql-parameter-type-mismatch", "sp_executesql Parameter Type Mismatch")]
+    [InlineData("silentscan/catalog/rls-predicate-unindexed-column", "RLS Predicate Unindexed Column")]
+    [InlineData("silentscan/json-builtin/json-value-long-result-null", "JSON_VALUE Long Result NULL")]
+    [InlineData("silentscan/json-builtin/openjson-column-truncated", "OPENJSON Column Truncated")]
+    [InlineData("silentscan/string-builtin/string-agg-missing-order", "STRING_AGG Missing Order")]
+    [InlineData("silentscan/query/multi-row-insert-ignore-dup-key-drop", "Multi Row Insert IGNORE_DUP_KEY Drop")]
+    [InlineData("silentscan/correctness/scope-identity-after-insert-without-identity", "SCOPE_IDENTITY After Insert Without Identity")]
+    [InlineData("silentscan/query/for-xml-path-missing-order", "FOR XML PATH Missing Order")]
+    [InlineData("silentscan/tier1/case-fold-on-column", "Case Fold On Column")]
+    [InlineData("silentscan/predicates/catch-all-parameter", "Catch All Parameter")]
+    [InlineData("silentscan/tier1/function-wrapped-column", "Function Wrapped Column")]
+    public void HumanizeTitle_KeepsSqlNamesInTheirOwnSpelling(string ruleId, string expected)
+    {
+        Assert.Equal(expected, RuleDocSite.HumanizeTitle(ruleId));
+    }
 }

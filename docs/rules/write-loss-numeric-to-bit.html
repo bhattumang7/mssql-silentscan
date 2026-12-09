@@ -4,88 +4,272 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Numeric To Bit - SilentScan rules</title>
+<meta name="description" content="A numeric value (an integer, DECIMAL/NUMERIC, MONEY/SMALLMONEY, REAL or FLOAT) is assigned to a BIT target - every non-zero value is silently stored as 1, with no error.">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#08090c" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#fbfbfd" media="(prefers-color-scheme: light)">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Instrument+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
 :root {
-  color-scheme: light dark;
-  --bg: #ffffff;
-  --fg: #1a1a1a;
-  --muted: #5c5c5c;
-  --accent: #0a5cff;
-  --border: #e0e0e0;
-  --code-bg: #f5f5f5;
-  --fires-bg: #fff5f5;
-  --fires-border: #e0a0a0;
-  --clean-bg: #f2fbf3;
-  --clean-border: #9fcfa6;
+  color-scheme: dark light;
+  --void: #08090c;
+  --sunken: #050609;
+  --pane: #101217;
+  --well: rgba(255, 255, 255, 0.03);
+  --edge: rgba(255, 255, 255, 0.1);
+  --edge-soft: rgba(255, 255, 255, 0.065);
+  --fg: #f3f5f8;
+  --dim: #a3adba;
+  --faint: #8590a0;
+  --signal: #4d9bff;
+  --signal-lo: #1668e3;
+  --signal-hi: #4d9bff;
+  --signal-bg: rgba(77, 155, 255, 0.12);
+  --signal-line: rgba(77, 155, 255, 0.34);
+  --alert: #ff6152;
+  --alert-bg: rgba(255, 97, 82, 0.07);
+  --alert-line: rgba(255, 97, 82, 0.32);
+  --ok: #4cc38a;
+  --ok-bg: rgba(76, 195, 138, 0.07);
+  --ok-line: rgba(76, 195, 138, 0.32);
+  --display: "Instrument Sans", "Helvetica Neue", Arial, sans-serif;
+  --body: "Instrument Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
-@media (prefers-color-scheme: dark) {
+@media (prefers-color-scheme: light) {
   :root {
-    --bg: #0d1117;
-    --fg: #e6edf3;
-    --muted: #9198a1;
-    --accent: #4993ff;
-    --border: #30363d;
-    --code-bg: #161b22;
-    --fires-bg: #1e1315;
-    --fires-border: #6e3b3b;
-    --clean-bg: #131e14;
-    --clean-border: #3b6e42;
+    --void: #fbfbfd;
+    --sunken: #f2f3f7;
+    --pane: #ffffff;
+    --well: rgba(15, 20, 30, 0.035);
+    --edge: rgba(15, 20, 30, 0.12);
+    --edge-soft: rgba(15, 20, 30, 0.08);
+    --fg: #0a0c11;
+    --dim: #4e5765;
+    --faint: #626b7a;
+    --signal: #0969da;
+    --signal-lo: #1d5fd0;
+    --signal-hi: #3b82f6;
+    --signal-bg: rgba(9, 105, 218, 0.075);
+    --signal-line: rgba(9, 105, 218, 0.26);
+    --alert: #c0341d;
+    --alert-bg: #fff6f4;
+    --alert-line: #ecbdb4;
+    --ok: #1a7f45;
+    --ok-bg: #f3fbf6;
+    --ok-line: #a9d9bb;
   }
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
+[id] { scroll-margin-top: 4.75rem; }
+html { -webkit-text-size-adjust: 100%; }
 body {
   margin: 0;
-  background: var(--bg);
+  background: var(--void);
   color: var(--fg);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
-  line-height: 1.6;
+  font-family: var(--body);
+  font-size: 1rem;
+  line-height: 1.62;
+  -webkit-font-smoothing: antialiased;
 }
+a { color: var(--signal); text-decoration: none; }
+a:hover { text-decoration: underline; text-underline-offset: 3px; }
+a:focus-visible, input:focus-visible { outline: 2px solid var(--signal); outline-offset: 3px; }
+.skip {
+  position: absolute;
+  left: 1rem;
+  top: -4rem;
+  z-index: 30;
+  padding: 0.55rem 0.9rem;
+  border-radius: 10px;
+  background: var(--pane);
+  color: var(--fg);
+  border: 1px solid var(--edge);
+}
+.skip:focus { top: 0.75rem; }
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: color-mix(in srgb, var(--void) 84%, transparent);
+  backdrop-filter: blur(16px) saturate(1.2);
+  border-bottom: 1px solid var(--edge-soft);
+}
+.topbar-inner {
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 0 1rem;
+  height: 56px;
+  display: flex;
+  align-items: center;
+  gap: 1.3rem;
+}
+.brand {
+  font-family: var(--mono);
+  font-weight: 500;
+  font-size: 0.95rem;
+  letter-spacing: -0.03em;
+  color: var(--fg);
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  margin-right: auto;
+}
+.brand:hover { text-decoration: none; }
+.brand .caret {
+  width: 8px;
+  height: 16px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, var(--signal-hi), var(--signal-lo));
+  box-shadow: 0 0 14px var(--signal-line);
+}
+.navlink { color: var(--dim); font-size: 0.9rem; font-weight: 500; }
+.navlink:hover, .navlink[aria-current="page"] { color: var(--fg); text-decoration: none; }
 main {
   max-width: 860px;
   margin: 0 auto;
-  padding: 4rem 1.5rem 6rem;
+  padding: 2.6rem 1rem 5rem;
+  overflow-wrap: break-word;
 }
-h1 { font-size: 2.2rem; margin-bottom: 0.25rem; }
-h2 { font-size: 1.3rem; margin-top: 2.5rem; border-bottom: 1px solid var(--border); padding-bottom: 0.4rem; }
-h3 { font-size: 1.05rem; margin-top: 1.75rem; }
-.tagline { color: var(--muted); font-size: 1.1rem; margin-top: 0; margin-bottom: 2.5rem; }
-code, pre {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  background: var(--code-bg);
-  border-radius: 6px;
+main.catalog { max-width: 1040px; }
+h1, h2, h3 { font-family: var(--display); text-wrap: balance; }
+h1 {
+  font-size: clamp(2rem, 5.4vw, 2.9rem);
+  font-weight: 700;
+  line-height: 1.05;
+  letter-spacing: -0.035em;
+  margin: 0 0 0.6rem;
 }
-code { padding: 0.15em 0.4em; font-size: 0.9em; }
-pre { padding: 0.9rem 1rem; overflow-x: auto; font-size: 0.85em; margin: 0.5rem 0; }
-a { color: var(--accent); }
-.back-link { display: inline-block; margin-bottom: 1.5rem; }
-.rule { border-top: 1px solid var(--border); padding: 1.5rem 0; }
-.rule:first-of-type { border-top: none; }
-.rule-id { font-size: 1rem; margin: 0 0 0.5rem; }
-.rationale { margin: 0.5rem 0; }
-.fix { margin: 0.5rem 0; padding-left: 1rem; border-left: 3px solid var(--accent); }
-.fix-label { font-weight: 600; color: var(--muted); font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.04em; }
-.example { margin: 0.5rem 0; font-size: 0.9em; color: var(--muted); }
-.example-path { font-size: 0.8em; color: var(--muted); margin: 0 0 0.3rem; }
-.example-label { font-weight: 600; font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.04em; margin: 1rem 0 0.3rem; }
-.example-explanation { font-size: 0.9em; color: var(--muted); margin: 0.3rem 0 0.5rem; }
-.fires-block pre { background: var(--fires-bg); border: 1px solid var(--fires-border); }
-.clean-block pre { background: var(--clean-bg); border: 1px solid var(--clean-border); }
-.fires-label { color: #c14040; }
-.clean-label { color: #2f8f42; }
-.family-section { margin-top: 2rem; }
-.rule-list { list-style: none; padding: 0; margin: 0.5rem 0 0; }
-.rule-list li { padding: 0.5rem 0; border-top: 1px solid var(--border); }
+h2 {
+  font-size: 1.4rem;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.2;
+  margin: 2.6rem 0 0.8rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid var(--edge-soft);
+}
+h3 { font-size: 1.08rem; font-weight: 600; letter-spacing: -0.015em; margin: 1.8rem 0 0.5rem; }
+p { margin: 0.5rem 0; text-wrap: pretty; }
+.tagline { color: var(--dim); font-size: 1.05rem; margin: 0 0 2rem; max-width: 70ch; }
+.crumbs { font-family: var(--mono); font-size: 0.8rem; color: var(--faint); margin: 0 0 1.4rem; }
+.crumbs a { color: var(--dim); }
+.crumbs .sep { margin: 0 0.45rem; }
+code, pre { font-family: var(--mono); }
+code {
+  background: var(--well);
+  border: 1px solid var(--edge-soft);
+  border-radius: 5px;
+  padding: 0.08em 0.35em;
+  font-size: 0.88em;
+}
+pre {
+  background: var(--sunken);
+  border: 1px solid var(--edge-soft);
+  border-radius: 12px;
+  padding: 0.95rem 1.05rem;
+  overflow-x: auto;
+  font-size: 0.85rem;
+  line-height: 1.6;
+  margin: 0.5rem 0;
+}
+pre code { background: none; border: 0; padding: 0; font-size: inherit; }
+.rationale { margin: 0.6rem 0; }
+.fix { margin: 0.6rem 0; padding-left: 1rem; border-left: 3px solid var(--signal); }
+.example { margin: 0.5rem 0; font-size: 0.92em; color: var(--dim); }
+.example-path { font-size: 0.8em; color: var(--faint); margin: 1rem 0 0.3rem; overflow-wrap: anywhere; }
+.example-label {
+  font-family: var(--mono);
+  font-weight: 500;
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  margin: 1.1rem 0 0.3rem;
+}
+.example-explanation { font-size: 0.93em; color: var(--dim); margin: 0.35rem 0 0.6rem; }
+.fires-block pre { background: var(--alert-bg); border-color: var(--alert-line); }
+.clean-block pre { background: var(--ok-bg); border-color: var(--ok-line); }
+.fires-label { color: var(--alert); }
+.clean-label { color: var(--ok); }
+.rule-key { color: var(--faint); font-size: 0.85em; margin: 0 0 1rem; }
+.rule-key code { overflow-wrap: anywhere; }
+.filter { margin: 0 0 1.4rem; }
+.filter label {
+  display: block;
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--faint);
+  margin-bottom: 0.4rem;
+}
+.filter input {
+  width: 100%;
+  max-width: 34rem;
+  font: inherit;
+  color: var(--fg);
+  background: var(--pane);
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  padding: 0.6rem 0.85rem;
+}
+.filter-count { font-family: var(--mono); font-size: 0.8rem; color: var(--faint); min-height: 1.3em; margin: 0.4rem 0 0; }
+.jump ul { list-style: none; padding: 0; margin: 0 0 1rem; display: flex; flex-wrap: wrap; gap: 0.45rem; }
+.jump a {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.32rem 0.75rem;
+  border-radius: 100px;
+  border: 1px solid var(--edge);
+  background: var(--pane);
+  color: var(--fg);
+  font-size: 0.86rem;
+}
+.jump a:hover { text-decoration: none; border-color: var(--signal-line); background: var(--signal-bg); }
+.count { font-family: var(--mono); font-size: 0.75rem; font-weight: 500; color: var(--faint); white-space: nowrap; }
+.family-section h2 { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
+.family-blurb { color: var(--dim); max-width: 75ch; margin: 0 0 0.4rem; }
+.rule-group h3 {
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--faint);
+  margin: 1.4rem 0 0.2rem;
+}
+.rule-list { list-style: none; padding: 0; margin: 0; }
+.rule-list li { padding: 0.6rem 0; border-top: 1px solid var(--edge-soft); }
 .rule-list li:first-child { border-top: none; }
 .rule-list .id { font-weight: 600; }
-.rule-list .snippet { display: block; color: var(--muted); font-size: 0.9em; margin-top: 0.15rem; }
-.rule-key { color: var(--muted); font-size: 0.8em; margin: 0 0 1.5rem; }
-.rule-key code { padding: 0.1em 0.35em; }
-footer { margin-top: 4rem; color: var(--muted); font-size: 0.85rem; }
+.rule-list .rule-key { margin: 0 0 0 0.35rem; font-size: 0.75rem; }
+.rule-list .snippet { display: block; color: var(--dim); font-size: 0.92em; margin-top: 0.15rem; max-width: 80ch; overflow-wrap: anywhere; }
+.filter-empty { color: var(--dim); }
+footer { margin-top: 4rem; padding-top: 1.4rem; border-top: 1px solid var(--edge-soft); color: var(--faint); font-size: 0.85rem; }
+@media (max-width: 560px) {
+  .rule-list .rule-key { display: block; margin: 0.15rem 0 0; }
+}
+@media print {
+  .topbar, .skip, .filter, .jump { display: none; }
+  body { background: #ffffff; color: #000000; }
+}
 </style>
 </head>
 <body>
-<main>
-  <a class="back-link" href="../rules.html">&larr; All rules</a>
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar">
+  <nav class="topbar-inner" aria-label="Site">
+    <a class="brand" href="../index.html"><span class="caret" aria-hidden="true"></span>silentscan</a>
+    <a class="navlink" href="../rules.html">Rules</a>
+    <a class="navlink" href="https://github.com/bhattumang7/mssql-silentscan">GitHub</a>
+  </nav>
+</header>
+<main id="main">
+  <nav class="crumbs" aria-label="Breadcrumb"><a href="../rules.html">All rules</a><span class="sep" aria-hidden="true">/</span><a href="../rules.html#conversions">Conversions &amp; silent write loss</a></nav>
   <h1>Numeric To Bit</h1>
   <p class="rule-key"><code>silentscan/write-loss/numeric-to-bit</code></p>
   <p class="tagline">A medium-confidence or low-confidence finding of this same rule links here too - only the finding's certainty differs, not the underlying issue.</p>

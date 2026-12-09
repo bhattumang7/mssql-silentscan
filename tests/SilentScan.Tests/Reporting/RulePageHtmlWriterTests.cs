@@ -74,4 +74,47 @@ public sealed class RulePageHtmlWriterTests
         Assert.Contains("<h1>Trigger Emits Output</h1>", html);
         Assert.Contains("silentscan/control-flow/trigger-emits-output", html);
     }
+
+    [Fact]
+    public void Write_BacktickSpans_RenderAsInlineCode()
+    {
+        var rule = new RuleDefinition("silentscan/tier1/backticks", "Use `EXEC <x>` here and `a & b` there.", "Prefer `sp_executesql`.");
+
+        var html = RulePageHtmlWriter.Write(rule, []);
+
+        Assert.Contains("Use <code>EXEC &lt;x&gt;</code> here and <code>a &amp; b</code> there.", html, StringComparison.Ordinal);
+        Assert.Contains("Prefer <code>sp_executesql</code>.", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("`", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Write_UnpairedBacktick_StaysLiteral()
+    {
+        var rule = new RuleDefinition("silentscan/tier1/unpaired", "A lone ` stays.");
+
+        var html = RulePageHtmlWriter.Write(rule, []);
+
+        Assert.Contains("A lone ` stays.", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Write_TopBarLinksHomeCatalogAndOwnFamily()
+    {
+        var rule = new RuleDefinition("silentscan/tier1/function-wrapped-column", "Some rationale.");
+
+        var html = RulePageHtmlWriter.Write(rule, []);
+
+        Assert.Contains("href=\"../index.html\"", html, StringComparison.Ordinal);
+        Assert.Contains("href=\"../rules.html\"", html, StringComparison.Ordinal);
+        Assert.Contains($"href=\"../rules.html#{RuleFamilies.Of(rule.Id).Slug}\"", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Write_EveryPageOfTheCatalog_HasNoLiteralBackticks()
+    {
+        foreach (var rule in RuleCatalog.BaseRules)
+        {
+            Assert.DoesNotContain("`", RulePageHtmlWriter.Write(rule, []), StringComparison.Ordinal);
+        }
+    }
 }

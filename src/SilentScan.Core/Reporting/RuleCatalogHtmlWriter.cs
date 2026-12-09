@@ -5,25 +5,50 @@ namespace SilentScan.Core.Reporting;
 
 public static class RuleCatalogHtmlWriter
 {
+    private const string FilterScript = """
+        <script>
+          (function () {
+            var box = document.querySelector('.filter');
+            var input = document.getElementById('rule-filter');
+            if (!box || !input) { return; }
+            box.hidden = false;
+            var items = Array.prototype.slice.call(document.querySelectorAll('.rule-list li'));
+            var count = document.getElementById('filter-count');
+            var empty = document.getElementById('filter-empty');
+            function apply() {
+              var query = input.value.trim().toLowerCase();
+              var shown = 0;
+              items.forEach(function (li) {
+                var hit = !query || li.textContent.toLowerCase().indexOf(query) >= 0;
+                li.hidden = !hit;
+                if (hit) { shown++; }
+              });
+              document.querySelectorAll('.rule-group, .family-section').forEach(function (el) {
+                el.hidden = !el.querySelector('li:not([hidden])');
+              });
+              count.textContent = query ? shown + ' of ' + items.length + ' rules match' : '';
+              empty.hidden = shown > 0;
+            }
+            input.addEventListener('input', apply);
+            if (input.value) { apply(); }
+          })();
+        </script>
+        """;
+
     public static string Write()
     {
         var rules = RuleCatalog.BaseRules.OrderBy(r => r.Id, StringComparer.Ordinal).ToList();
         var withFixGuidance = rules.Count(r => r.FixGuidance is not null);
         var withExamples = rules.Count(r => r.Examples.Count > 0);
-        var families = rules.GroupBy(Family).OrderBy(g => g.Key, StringComparer.Ordinal);
+        var familyOf = rules.ToDictionary(r => r.Id, r => RuleFamilies.Of(r.Id), StringComparer.Ordinal);
+        var byFamily = RuleFamilies.All
+            .Select(family => (Family: family, Rules: rules.Where(r => familyOf[r.Id] == family).ToList()))
+            .ToList();
 
         var sb = new StringBuilder();
-        sb.Append("""
-            <!DOCTYPE html>
-            <html lang="en">
-            <head>
-            <meta charset="UTF-8">
-            <meta name="viewport" content="width=device-width, initial-scale=1.0">
-            <title>SilentScan Rules</title>
-            <style>
-            """);
-        sb.Append(RuleDocStyle.Css).Append("\n</style>\n</head>\n<body>\n<main>\n");
-        sb.Append("  <a class=\"back-link\" href=\"index.html\">&larr; SilentScan</a>\n");
+        RuleDocStyle.AppendHead(sb, "SilentScan rules", $"Every SilentScan rule for SQL Server / T-SQL in {RuleFamilies.All.Count} families: what it finds, why it matters, and how to fix it.", string.Empty);
+        RuleDocStyle.AppendTopBar(sb, string.Empty, onCatalog: true);
+        sb.Append("<main id=\"main\" class=\"catalog\">\n");
         sb.Append("  <h1>SilentScan rules</h1>\n");
 
         sb.Append("  <p class=\"tagline\">")
@@ -34,30 +59,37 @@ public static class RuleCatalogHtmlWriter
           .Append(withExamples)
           .Append(" link a real fixture example. Generated from the same catalog SARIF's own <code>rules</code> block reads &mdash; never hand-edited.</p>\n\n");
 
-        foreach (var family in families)
-        {
-            sb.Append("  <section class=\"family-section\">\n");
-            sb.Append("    <h2>").Append(HtmlEncoder.Default.Encode(family.Key)).Append("</h2>\n");
-            sb.Append("    <ul class=\"rule-list\">\n");
-            foreach (var rule in family)
-            {
-                var url = RuleDocSite.RelativePath(rule.Id);
-                var title = RuleDocSite.HumanizeTitle(rule.Id);
-                sb.Append("      <li><a class=\"id\" href=\"").Append(HtmlEncoder.Default.Encode(url)).Append("\">")
-                  .Append(HtmlEncoder.Default.Encode(title)).Append("</a> <code class=\"rule-key\">")
-                  .Append(HtmlEncoder.Default.Encode(rule.Id)).Append("</code><span class=\"snippet\">")
-                  .Append(HtmlEncoder.Default.Encode(FirstSentence(rule.Rationale))).Append("</span></li>\n");
-            }
+        sb.Append("  <div class=\"filter\" hidden>\n")
+          .Append("    <label for=\"rule-filter\">Filter rules</label>\n")
+          .Append("    <input id=\"rule-filter\" type=\"search\" placeholder=\"Name, id or text, e.g. truncation\" autocomplete=\"off\" spellcheck=\"false\">\n")
+          .Append("    <p class=\"filter-count\" id=\"filter-count\" aria-live=\"polite\"></p>\n")
+          .Append("  </div>\n\n");
 
-            sb.Append("    </ul>\n");
-            sb.Append("  </section>\n\n");
+        sb.Append("  <nav class=\"jump\" aria-label=\"Rule families\">\n    <ul>\n");
+        foreach (var (family, familyRules) in byFamily)
+        {
+            sb.Append("      <li><a href=\"#").Append(family.Slug).Append("\">")
+              .Append(HtmlEncoder.Default.Encode(family.Title))
+              .Append(" <span class=\"count\">").Append(familyRules.Count).Append("</span></a></li>\n");
         }
 
+        sb.Append("    </ul>\n  </nav>\n\n");
+
+        foreach (var (family, familyRules) in byFamily)
+        {
+            AppendFamily(sb, family, familyRules);
+        }
+
+        sb.Append("  <p class=\"filter-empty\" id=\"filter-empty\" hidden>No rule matches that filter.</p>\n\n");
         sb.Append("""
               <footer>
                 Generated by <code>silentscan rules-doc</code> from RuleCatalog - do not hand-edit.
               </footer>
             </main>
+
+            """);
+        sb.Append(FilterScript).Append('\n');
+        sb.Append("""
             </body>
             </html>
             """);
@@ -65,17 +97,60 @@ public static class RuleCatalogHtmlWriter
         return sb.ToString();
     }
 
-    private static string Family(RuleDefinition rule)
+    private static void AppendFamily(StringBuilder sb, RuleFamily family, List<RuleDefinition> familyRules)
     {
-        var parts = rule.Id.Split('/');
-        return parts.Length >= 2 ? parts[1] : rule.Id;
+        sb.Append("  <section class=\"family-section\" id=\"").Append(family.Slug)
+          .Append("\" aria-labelledby=\"").Append(family.Slug).Append("-title\">\n");
+        sb.Append("    <h2 id=\"").Append(family.Slug).Append("-title\">")
+          .Append(HtmlEncoder.Default.Encode(family.Title))
+          .Append(" <span class=\"count\">").Append(familyRules.Count).Append(familyRules.Count == 1 ? " rule" : " rules").Append("</span></h2>\n");
+        sb.Append("    <p class=\"family-blurb\">").Append(HtmlEncoder.Default.Encode(family.Blurb)).Append("</p>\n");
+
+        foreach (var group in family.Groups)
+        {
+            var groupRules = familyRules.Where(r => RuleFamilies.Group(r.Id) == group).ToList();
+            if (groupRules.Count == 0)
+            {
+                continue;
+            }
+
+            sb.Append("    <div class=\"rule-group\">\n");
+            sb.Append("      <h3>").Append(HtmlEncoder.Default.Encode(group)).Append("</h3>\n");
+            sb.Append("      <ul class=\"rule-list\">\n");
+            foreach (var rule in groupRules)
+            {
+                var url = RuleDocSite.RelativePath(rule.Id);
+                var title = RuleDocSite.HumanizeTitle(rule.Id);
+                sb.Append("        <li><a class=\"id\" href=\"").Append(HtmlEncoder.Default.Encode(url)).Append("\">")
+                  .Append(HtmlEncoder.Default.Encode(title)).Append("</a> <code class=\"rule-key\">")
+                  .Append(HtmlEncoder.Default.Encode(rule.Id)).Append("</code><span class=\"snippet\">")
+                  .Append(RuleDocSite.EncodeInline(Summary(rule.Rationale))).Append("</span></li>\n");
+            }
+
+            sb.Append("      </ul>\n    </div>\n");
+        }
+
+        sb.Append("  </section>\n\n");
     }
 
-    private static string FirstSentence(string rationale)
+    internal static string Summary(string rationale)
     {
-        var dashIndex = rationale.IndexOf(" - ", StringComparison.Ordinal);
-        var periodIndex = rationale.IndexOf(". ", StringComparison.Ordinal);
-        var cut = new[] { dashIndex, periodIndex }.Where(i => i >= 0).DefaultIfEmpty(-1).Min();
-        return cut >= 0 ? rationale[..cut].TrimEnd('.') + "." : rationale;
+        for (var i = 1; i < rationale.Length - 2; i++)
+        {
+            if (rationale[i] == '.' && rationale[i + 1] == ' ' && IsSentenceStart(rationale[i + 2])
+                && rationale[i - 1] is not ('.' or ' ') && !EndsWithAbbreviation(rationale, i))
+            {
+                return rationale[..(i + 1)];
+            }
+        }
+
+        return rationale;
     }
+
+    private static bool IsSentenceStart(char c) => char.IsUpper(c) || c is '@' or '"' or '\'' or '`';
+
+    private static bool EndsWithAbbreviation(string text, int periodIndex) =>
+        text[..periodIndex].EndsWith("e.g", StringComparison.OrdinalIgnoreCase)
+        || text[..periodIndex].EndsWith("i.e", StringComparison.OrdinalIgnoreCase)
+        || text[..periodIndex].EndsWith(" vs", StringComparison.OrdinalIgnoreCase);
 }
