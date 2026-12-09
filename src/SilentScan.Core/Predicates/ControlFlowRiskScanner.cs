@@ -52,6 +52,11 @@ public static class ControlFlowRiskScanner
         public void OnEnterQuerySpecificationScope(QuerySpecification node, ScopeChain scopeChain, ModuleWalker walker)
         {
             InspectRandOverRows(node, walker);
+            foreach (var element in node.SelectElements.OfType<SelectScalarExpression>())
+            {
+                InspectSubqueryColumn(element.Expression as ScalarSubquery, walker);
+            }
+
 
             _querySpecifications.Push(node);
             InspectOrderByAlias(node, scopeChain, walker);
@@ -560,6 +565,8 @@ public static class ControlFlowRiskScanner
 
         public void OnEnterAssignmentSetClause(AssignmentSetClause node, ModuleWalker walker)
         {
+            InspectSubqueryColumn(node.NewValue as ScalarSubquery, walker);
+
             if (node is { Column: { } column, AssignmentKind: AssignmentKind.Equals, NewValue: { } value })
             {
                 var context = new ScalarExpressionResolver.ScalarTypeContext(Ledger: null, catalog.TypeAliases, catalog);

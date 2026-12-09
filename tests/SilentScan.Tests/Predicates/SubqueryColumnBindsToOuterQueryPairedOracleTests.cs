@@ -23,6 +23,8 @@ public sealed class SubqueryColumnBindsToOuterQueryPairedOracleTests : RuleOracl
         new("not-in-subquery-selects-a-column-its-table-lacks", Module("SELECT Id FROM dbo.Parent WHERE Id NOT IN (SELECT Id FROM dbo.Child)"), Statement),
         new("any-subquery-selects-a-column-its-table-lacks", Module("SELECT Id FROM dbo.Parent WHERE Id = ANY (SELECT Id FROM dbo.Child)"), Statement),
         new("aliased-inner-source", Module("SELECT Id FROM dbo.Parent WHERE Id IN (SELECT Id FROM dbo.Child AS c)"), Statement),
+        new("scalar-subquery-selects-a-column-its-table-lacks", Module("SELECT (SELECT Id FROM dbo.Child) AS V FROM dbo.Parent"), Statement),
+        new("update-value-selects-a-column-its-table-lacks", Module("UPDATE p SET G = (SELECT Id FROM dbo.Child) FROM dbo.Parent AS p;\nSELECT G FROM dbo.Parent"), Statement),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
