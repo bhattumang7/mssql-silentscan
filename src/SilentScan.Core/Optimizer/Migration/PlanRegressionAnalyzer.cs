@@ -460,12 +460,16 @@ public static class PlanRegressionAnalyzer
         IReadOnlyList<SqlParseResult> parseResults,
         DatabaseCatalog catalog,
         CardinalityModelOptions currentOptions,
-        CardinalityModelOptions targetOptions)
+        CardinalityModelOptions targetOptions,
+        EmpiricalCardinalityContext? empirical = null,
+        IReadOnlyList<double>? scaleFactors = null)
     {
         ArgumentNullException.ThrowIfNull(parseResults);
         ArgumentNullException.ThrowIfNull(catalog);
 
+        var effectiveScales = scaleFactors is { Count: > 0 } ? scaleFactors : [1.0];
         var results = new List<PlanMigrationAssessment>();
+
         foreach (var parseResult in parseResults)
         {
             if (parseResult.Fragment is not TSqlFragment fragment)
@@ -477,11 +481,7 @@ public static class PlanRegressionAnalyzer
             fragment.Accept(collector);
             foreach (var stmt in collector.Statements)
             {
-                var assessment = AnalyzeStatement(
-                    stmt,
-                    catalog,
-                    new PlanRegressionRequest(parseResult.SourcePath, currentOptions, targetOptions));
-                if (assessment.Verdict is PlanMigrationVerdict.Regression or PlanMigrationVerdict.Improved)
+                if (AnalyzeAcrossScales(stmt, parseResult.SourcePath, catalog, currentOptions, targetOptions, empirical, effectiveScales) is { } assessment)
                 {
                     results.Add(assessment);
                 }
@@ -489,6 +489,37 @@ public static class PlanRegressionAnalyzer
         }
 
         return results;
+    }
+
+    private static PlanMigrationAssessment? AnalyzeAcrossScales(
+        TSqlStatement stmt,
+        string sourcePath,
+        DatabaseCatalog catalog,
+        CardinalityModelOptions currentOptions,
+        CardinalityModelOptions targetOptions,
+        EmpiricalCardinalityContext? empirical,
+        IReadOnlyList<double> scaleFactors)
+    {
+        PlanMigrationAssessment? improved = null;
+        foreach (var scale in scaleFactors)
+        {
+            var assessment = AnalyzeStatement(
+                stmt,
+                catalog,
+                new PlanRegressionRequest(sourcePath, currentOptions, targetOptions, empirical, scale));
+
+            if (assessment.Verdict == PlanMigrationVerdict.Regression)
+            {
+                return assessment;
+            }
+
+            if (improved is null && assessment.Verdict == PlanMigrationVerdict.Improved)
+            {
+                improved = assessment;
+            }
+        }
+
+        return improved;
     }
 
     private sealed class SelectStatementCollector : TSqlFragmentVisitor

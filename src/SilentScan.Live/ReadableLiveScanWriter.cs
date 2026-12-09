@@ -136,7 +136,9 @@ public static class ReadableLiveScanWriter
             [.. assessments.Select(a => new List<string>
             {
                 $"{a.SourcePath}:{a.Line.ToString(CultureInfo.InvariantCulture)}:{a.Column.ToString(CultureInfo.InvariantCulture)}",
-                a.Verdict.ToString(),
+                a.ScaleFactor > 1.0
+                    ? $"{a.Verdict} ({a.ScaleFactor.ToString("0.#", CultureInfo.InvariantCulture)}x)"
+                    : a.Verdict.ToString(),
                 a.OldPlanSignature,
                 a.NewPlanSignature,
                 $"{a.OldTrueCost.ToString("F4", CultureInfo.InvariantCulture)} -> {a.NewTrueCost.ToString("F4", CultureInfo.InvariantCulture)}",

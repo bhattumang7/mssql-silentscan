@@ -6,6 +6,9 @@ using SilentScan.Core.Optimizer.Cascades;
 using SilentScan.Core.Optimizer.Costing;
 using SilentScan.Core.Optimizer.Migration;
 using SilentScan.Core.Parsing;
+using SilentScan.Core.Reporting;
+using SilentScan.Core.Reporting.Readable;
+using SilentScan.Live;
 using SilentScan.Verify;
 using SilentScan.Verify.Catalog;
 using SilentScan.Verify.Deployment;
@@ -113,6 +116,61 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
             new PlanRegressionRequest("query.sql", legacyOpts, newOpts, empirical));
         Assert.NotNull(assessment);
         Assert.NotEqual(PlanMigrationVerdict.Unmodeled, assessment.Verdict);
+    }
+
+    [Fact]
+    public async Task LiveScanRunner_WithTargetCompat_ProbesSampleDataAndRunsPlanAssessments()
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            $"""
+            ALTER DATABASE [{_databaseName}] SET COMPATIBILITY_LEVEL = 110;
+            GO
+            CREATE TABLE dbo.CorrelatedOrders (
+                OrderId INT NOT NULL PRIMARY KEY CLUSTERED,
+                CountryCode INT NOT NULL,
+                CurrencyCode INT NOT NULL,
+                Payload CHAR(120) NOT NULL DEFAULT ('x')
+            );
+            GO
+            CREATE NONCLUSTERED INDEX IX_CorrelatedOrders_Country ON dbo.CorrelatedOrders (CountryCode);
+            GO
+            WITH N AS (
+                SELECT TOP (500) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n
+                FROM sys.all_objects a CROSS JOIN sys.all_objects b
+            )
+            INSERT INTO dbo.CorrelatedOrders (OrderId, CountryCode, CurrencyCode)
+            SELECT n, ((n - 1) % 5) + 1, ((n - 1) % 5) + 1 FROM N;
+            GO
+            UPDATE STATISTICS dbo.CorrelatedOrders WITH FULLSCAN;
+            GO
+            CREATE PROCEDURE dbo.GetCorrelatedOrders
+            AS
+            BEGIN
+                SET NOCOUNT ON;
+                SELECT OrderId, Payload
+                FROM dbo.CorrelatedOrders
+                WHERE CountryCode = 1 AND CurrencyCode = 1;
+            END;
+            """,
+            _databaseName);
+
+        var connectionString = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connectionString).ReadAsync();
+        var (modules, _) = await new LiveModuleReader(connectionString).ReadAsync();
+        var parsedModules = modules.Select(m => SqlScriptParser.ParseText(m.QualifiedName, m.Definition)).ToList();
+
+        var empirical = await EmpiricalWorkloadProbeCollector.CollectAsync(connectionString, parsedModules, catalog);
+        Assert.NotNull(empirical.FilterSelectivityOverrides);
+        Assert.True(empirical.FilterSelectivityOverrides!.ContainsKey("dbo.CorrelatedOrders"));
+        Assert.InRange(empirical.FilterSelectivityOverrides["dbo.CorrelatedOrders"], 0.19, 0.21);
+
+        var liveResult = await LiveScanRunner.RunAsync(
+            connectionString,
+            migrationTarget: new CompatibilityMigrationTarget(160, false));
+
+        Assert.NotNull(liveResult.MigrationAdvisory);
+        var rendered = ReadableLiveScanWriter.Write(liveResult, _databaseName, ReadableStyle.Text, ReadableVerbosity.Full);
+        Assert.Contains("Compatibility migration advisory", rendered, StringComparison.Ordinal);
     }
 
     private static Microsoft.SqlServer.TransactSql.ScriptDom.SelectStatement ParseSelect(string sql)

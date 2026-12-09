@@ -34,7 +34,9 @@ public static class CompatibilityMigrationAnalyzer
         DatabaseCatalog catalog,
         LineageCatalog lineage,
         ScanReport currentReport,
-        CompatibilityMigrationTarget target)
+        CompatibilityMigrationTarget target,
+        EmpiricalCardinalityContext? empirical = null,
+        IReadOnlyList<double>? growthScaleFactors = null)
     {
         var targetLevel = target.CompatibilityLevel ?? catalog.CompatibilityLevel ?? DefaultTargetCompatibilityLevel;
         var targetLegacyCe = target.LegacyCardinalityEstimation ?? (targetLevel < 120 || catalog.LegacyCardinalityEstimationEnabled == true);
@@ -64,7 +66,7 @@ public static class CompatibilityMigrationAnalyzer
 
         var pinnedStatements = PinnedStatementScanner.Scan(parseResults, catalog, targetLevel, targetLegacyCe);
         var environmentPins = BuildEnvironmentPins(catalog);
-        var planAssessments = ComputePlanAssessments(parseResults, catalog, currentLevel, targetLevel, targetLegacyCe);
+        var planAssessments = ComputePlanAssessments(parseResults, catalog, currentLevel, targetLevel, targetLegacyCe, empirical, growthScaleFactors);
 
         return new CompatibilityMigrationAdvisory(
             CurrentCompatibilityLevel: currentLevel,
@@ -85,7 +87,9 @@ public static class CompatibilityMigrationAnalyzer
         DatabaseCatalog catalog,
         int? currentLevel,
         int targetLevel,
-        bool targetLegacyCe)
+        bool targetLegacyCe,
+        EmpiricalCardinalityContext? empirical,
+        IReadOnlyList<double>? growthScaleFactors)
     {
         if (!catalog.Tables.Any(t => t.RowCount is > 0))
         {
@@ -101,7 +105,7 @@ public static class CompatibilityMigrationAnalyzer
         var targetCatalog = catalog.WithOptimizerEnvironment(
             OptimizerEnvironment.From(catalog).Retarget(targetLevel, targetLegacyCe, ignoreStatementPins: false));
         var targetOptions = CardinalityModelOptions.From(targetCatalog);
-        return PlanRegressionAnalyzer.AnalyzeScripts(parseResults, catalog, currentOptions, targetOptions);
+        return PlanRegressionAnalyzer.AnalyzeScripts(parseResults, catalog, currentOptions, targetOptions, empirical, growthScaleFactors);
     }
 
     private static (List<MigrationFindingChange> Resolved, List<MigrationFindingChange> BlockedByPin) ClassifyCurrentItems(

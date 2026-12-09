@@ -200,12 +200,19 @@ public static class LiveScanRunner
         if (migrationTarget is not null)
         {
             using var migrationStage = progress.Begin("analyzing compatibility migration target");
-            migrationAdvisory = CompatibilityMigrationAnalyzer.Analyze(parsedForPredicateScan, catalog, lineage, report, migrationTarget);
+            var hasSampleData = catalog.Tables.Any(t => t.RowCount is >= SampleDataStatisticsReader.DefaultMinimumSampleRows);
+            var empirical = hasSampleData
+                ? await EmpiricalWorkloadProbeCollector.CollectAsync(connectionString, parsedForPredicateScan, catalog, cancellationToken)
+                : SilentScan.Core.Optimizer.Migration.EmpiricalCardinalityContext.Empty;
+            var growthScales = hasSampleData ? new[] { 1.0, 10.0 } : null;
+            migrationAdvisory = CompatibilityMigrationAnalyzer.Analyze(
+                parsedForPredicateScan, catalog, lineage, report, migrationTarget, empirical, growthScales);
             migrationStage.Complete(
                 $"{migrationAdvisory.SilentResultChanges.Count} silent result changes, " +
                 $"{migrationAdvisory.Resolved.Count} resolved, " +
                 $"{migrationAdvisory.BlockedByPin.Count} blocked by pins, " +
-                $"{migrationAdvisory.Introduced.Count} introduced");
+                $"{migrationAdvisory.Introduced.Count} introduced, " +
+                $"{migrationAdvisory.PlanAssessments.Count} plan assessments");
         }
 
         return new LiveScanResult(
