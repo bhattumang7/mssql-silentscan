@@ -295,4 +295,23 @@ public sealed class WriteLossClassifierTests
 
         Assert.Equal(fires, kind == WriteLossKind.LengthTruncation);
     }
+
+    [Theory]
+    [InlineData(SqlTypeCategory.SmallInt, 5, null, WriteLossKind.LengthTruncation)]
+    [InlineData(SqlTypeCategory.SmallInt, 6, null, null)]
+    [InlineData(SqlTypeCategory.Int, 10, null, WriteLossKind.LengthTruncation)]
+    [InlineData(SqlTypeCategory.Int, 11, null, null)]
+    [InlineData(SqlTypeCategory.SmallInt, 5, "-10000", WriteLossKind.LengthTruncation)]
+    [InlineData(SqlTypeCategory.SmallInt, 5, "10000", null)]
+    public void LengthTruncation_SignedIntegerToShortVarcharOverflowsToAsterisk(
+        SqlTypeCategory sourceCategory, int targetLength, string? literalSql, WriteLossKind? expected)
+    {
+        var source = new SqlType(sourceCategory);
+        var target = new SqlType(SqlTypeCategory.VarChar, Length: targetLength);
+        var expression = literalSql is null ? null : ParseExpression(literalSql);
+
+        var kind = WriteLossClassifier.Classify(target, source, expression, isVariableTarget: true);
+
+        Assert.Equal(expected, kind);
+    }
 }

@@ -149,9 +149,9 @@ public static partial class WriteLossClassifier
 
     private const int TinyIntTextLength = 3;
 
-    private const int SmallIntTextLength = 5;
+    private const int SmallIntTextLength = 6;
 
-    private const int IntTextLength = 10;
+    private const int IntTextLength = 11;
 
     private const int HexPrefixLength = 2;
 

@@ -59,7 +59,6 @@ internal readonly record struct ConversionType(int Ordinal, int? CbMax, bool IsM
         SqlTypeCategory.DateTime2 => ConversionTables.DateTime2,
         SqlTypeCategory.DateTimeOffset => ConversionTables.DateTimeOffset,
         SqlTypeCategory.Json => ConversionTables.Json,
-        SqlTypeCategory.HierarchyId or SqlTypeCategory.Geometry or SqlTypeCategory.Geography => ConversionTables.UserDefined,
         _ => null,
     };
 

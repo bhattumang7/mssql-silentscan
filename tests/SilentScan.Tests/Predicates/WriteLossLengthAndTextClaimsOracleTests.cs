@@ -2,6 +2,7 @@ using SilentScan.Core.Catalog;
 using SilentScan.Core.Diagnostics;
 using SilentScan.Core.Parsing;
 using SilentScan.Core.Predicates;
+using SilentScan.Core.Reporting;
 using SilentScan.Tests.Support;
 
 namespace SilentScan.Tests.Predicates;
@@ -25,6 +26,24 @@ public sealed class WriteLossLengthAndTextClaimsOracleTests : OracleTestFixture
         var result = await ScalarAsync<string>($"DECLARE @s {sourceType} = {value}; DECLARE @t {targetType} = @s; SELECT @t;");
 
         Assert.Equal(kept, result);
+    }
+
+    [Theory]
+    [Trait("Rule", FindingRuleIds.WriteLossLengthTruncationRuleId)]
+    [InlineData("SMALLINT", "-10000", "VARCHAR(5)", "*", true)]
+    [InlineData("SMALLINT", "-10000", "VARCHAR(6)", "-10000", false)]
+    [InlineData("INT", "-1000000000", "VARCHAR(10)", "*", true)]
+    [InlineData("INT", "-1000000000", "VARCHAR(11)", "-1000000000", false)]
+    public async Task SignedIntegerAssignedToShortVarchar_OverflowsToAsteriskAndIsFlagged(
+        string sourceType, string value, string targetType, string stored, bool overflows)
+    {
+        var result = await ScalarAsync<string>($"DECLARE @s {sourceType} = {value}; DECLARE @t {targetType} = @s; SELECT @t;");
+        Assert.Equal(stored, result);
+
+        var procSql = $"CREATE PROCEDURE dbo.ProbeIntOverflow @s {sourceType} AS BEGIN DECLARE @t {targetType} = @s; SELECT @t; END";
+        var report = await EngineAuthoritativeScan.ScanAsync(procSql);
+        var flagged = report.Find<WriteLossFinding>("TypedPredicateExtractor").Any(f => f.Kind == WriteLossKind.LengthTruncation);
+        Assert.Equal(overflows, flagged);
     }
 
     [Theory]
