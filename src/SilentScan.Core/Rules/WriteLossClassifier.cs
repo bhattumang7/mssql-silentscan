@@ -56,6 +56,7 @@ public static partial class WriteLossClassifier
 
         if (IsRowVersionCutToSmallNumber(target, source)
             || IsLongTextCutToGuid(target, literal)
+            || target.Category == SqlTypeCategory.Bit && source.IsBinaryFamily && (source.IsMax || source.Length > 1) && literal is null
             || IsBinaryTruncationOfFixedSizeValue(target, source, literal)
             || IsFixedSizeTruncationOfBinaryValue(target, source, literal)
             || IsIntegerTooLongForString(target, source, literal)
