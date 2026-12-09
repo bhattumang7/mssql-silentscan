@@ -1,0 +1,1290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Compatibility level migration</title>
+<meta name="description" content="How SQL Server's database compatibility level and cardinality estimator choice change results, plans and estimates, and what that means when an application moves from an old level or the legacy estimator to the latest one.">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#08090c" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#fbfbfd" media="(prefers-color-scheme: light)">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Instrument+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  color-scheme: dark light;
+  --void: #08090c;
+  --sunken: #050609;
+  --pane: #101217;
+  --well: rgba(255, 255, 255, 0.03);
+  --edge: rgba(255, 255, 255, 0.1);
+  --edge-soft: rgba(255, 255, 255, 0.065);
+  --fg: #f3f5f8;
+  --dim: #a3adba;
+  --faint: #8590a0;
+  --signal: #4d9bff;
+  --signal-lo: #1668e3;
+  --signal-hi: #4d9bff;
+  --signal-bg: rgba(77, 155, 255, 0.12);
+  --signal-line: rgba(77, 155, 255, 0.34);
+  --alert: #ff6152;
+  --alert-bg: rgba(255, 97, 82, 0.07);
+  --alert-line: rgba(255, 97, 82, 0.32);
+  --ok: #4cc38a;
+  --ok-bg: rgba(76, 195, 138, 0.07);
+  --ok-line: rgba(76, 195, 138, 0.32);
+  --warn: #f0b429;
+  --warn-bg: rgba(240, 180, 41, 0.08);
+  --warn-line: rgba(240, 180, 41, 0.36);
+  --violet: #b59cff;
+  --violet-bg: rgba(181, 156, 255, 0.09);
+  --violet-line: rgba(181, 156, 255, 0.34);
+  --display: "Instrument Sans", "Helvetica Neue", Arial, sans-serif;
+  --body: "Instrument Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    --void: #fbfbfd;
+    --sunken: #f2f3f7;
+    --pane: #ffffff;
+    --well: rgba(15, 20, 30, 0.035);
+    --edge: rgba(15, 20, 30, 0.12);
+    --edge-soft: rgba(15, 20, 30, 0.08);
+    --fg: #0a0c11;
+    --dim: #4e5765;
+    --faint: #626b7a;
+    --signal: #0969da;
+    --signal-lo: #1d5fd0;
+    --signal-hi: #3b82f6;
+    --signal-bg: rgba(9, 105, 218, 0.075);
+    --signal-line: rgba(9, 105, 218, 0.26);
+    --alert: #c0341d;
+    --alert-bg: #fff6f4;
+    --alert-line: #ecbdb4;
+    --ok: #1a7f45;
+    --ok-bg: #f3fbf6;
+    --ok-line: #a9d9bb;
+    --warn: #8a5a00;
+    --warn-bg: #fff8e6;
+    --warn-line: #e8c77a;
+    --violet: #6b46c1;
+    --violet-bg: #f6f2ff;
+    --violet-line: #cdbcf2;
+  }
+}
+* { box-sizing: border-box; }
+[id] { scroll-margin-top: 4.75rem; }
+html { -webkit-text-size-adjust: 100%; scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+body {
+  margin: 0;
+  background: var(--void);
+  color: var(--fg);
+  font-family: var(--body);
+  font-size: 1rem;
+  line-height: 1.62;
+  -webkit-font-smoothing: antialiased;
+}
+a { color: var(--signal); text-decoration: none; }
+a:hover { text-decoration: underline; text-underline-offset: 3px; }
+a:focus-visible { outline: 2px solid var(--signal); outline-offset: 3px; }
+.skip {
+  position: absolute;
+  left: 1rem;
+  top: -4rem;
+  z-index: 30;
+  padding: 0.55rem 0.9rem;
+  border-radius: 10px;
+  background: var(--pane);
+  color: var(--fg);
+  border: 1px solid var(--edge);
+}
+.skip:focus { top: 0.75rem; }
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: color-mix(in srgb, var(--void) 84%, transparent);
+  backdrop-filter: blur(16px) saturate(1.2);
+  border-bottom: 1px solid var(--edge-soft);
+}
+.topbar-inner {
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 0 1rem;
+  height: 56px;
+  display: flex;
+  align-items: center;
+  gap: 1.3rem;
+}
+.brand {
+  font-family: var(--mono);
+  font-weight: 500;
+  font-size: 0.95rem;
+  letter-spacing: -0.03em;
+  color: var(--fg);
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  margin-right: auto;
+}
+.brand:hover { text-decoration: none; }
+.brand .caret {
+  width: 8px;
+  height: 16px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, var(--signal-hi), var(--signal-lo));
+  box-shadow: 0 0 14px var(--signal-line);
+}
+.navlink { color: var(--dim); font-size: 0.9rem; font-weight: 500; }
+.navlink:hover, .navlink[aria-current="page"] { color: var(--fg); text-decoration: none; }
+@media (max-width: 520px) { .topbar-inner { gap: 0.9rem; } .navlink { font-size: 0.84rem; } }
+main {
+  max-width: 940px;
+  margin: 0 auto;
+  padding: 2.6rem 1rem 5rem;
+  overflow-wrap: break-word;
+}
+h1, h2, h3, h4 { font-family: var(--display); text-wrap: balance; }
+h1 {
+  font-size: clamp(2rem, 5.4vw, 2.9rem);
+  font-weight: 700;
+  line-height: 1.05;
+  letter-spacing: -0.035em;
+  margin: 0 0 0.6rem;
+}
+h2 {
+  font-size: 1.5rem;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.2;
+  margin: 3.2rem 0 0.8rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid var(--edge-soft);
+}
+h3 { font-size: 1.16rem; font-weight: 650; letter-spacing: -0.015em; margin: 2.2rem 0 0.5rem; }
+h4 { font-size: 1.02rem; font-weight: 600; letter-spacing: -0.01em; margin: 0 0 0.55rem; line-height: 1.35; }
+p { margin: 0.55rem 0; text-wrap: pretty; }
+ul, ol { padding-left: 1.3rem; margin: 0.5rem 0; }
+li { margin: 0.22rem 0; }
+.tagline { color: var(--dim); font-size: 1.07rem; margin: 0 0 1.6rem; max-width: 72ch; }
+.eyebrow {
+  font-family: var(--mono);
+  font-size: 0.74rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--faint);
+  margin: 0 0 0.9rem;
+}
+code, pre, kbd { font-family: var(--mono); }
+code {
+  background: var(--well);
+  border: 1px solid var(--edge-soft);
+  border-radius: 5px;
+  padding: 0.06em 0.32em;
+  font-size: 0.86em;
+  overflow-wrap: anywhere;
+}
+pre {
+  background: var(--sunken);
+  border: 1px solid var(--edge-soft);
+  border-radius: 12px;
+  padding: 0.95rem 1.05rem;
+  overflow-x: auto;
+  font-size: 0.84rem;
+  line-height: 1.6;
+  margin: 0.7rem 0;
+}
+pre code { background: none; border: 0; padding: 0; font-size: inherit; overflow-wrap: normal; }
+.toc {
+  background: var(--pane);
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+  padding: 1.1rem 1.3rem 1rem;
+  margin: 1.6rem 0 0.5rem;
+}
+.toc h2 { margin: 0 0 0.6rem; padding: 0; border: 0; font-size: 0.78rem; font-family: var(--mono); font-weight: 500; letter-spacing: 0.12em; text-transform: uppercase; color: var(--faint); }
+.toc ol { margin: 0; padding-left: 1.25rem; columns: 2 18rem; column-gap: 2rem; }
+.toc ol ol { columns: auto; padding-left: 1.1rem; margin: 0.1rem 0 0.35rem; }
+.toc li { margin: 0.12rem 0; break-inside: avoid; }
+.toc a { color: var(--fg); }
+.toc a:hover { color: var(--signal); }
+.toc ol ol a { color: var(--dim); font-size: 0.93em; }
+.tablewrap { overflow-x: auto; margin: 0.8rem 0; border: 1px solid var(--edge-soft); border-radius: 12px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
+th, td { text-align: left; vertical-align: top; padding: 0.5rem 0.7rem; border-bottom: 1px solid var(--edge-soft); }
+th { font-weight: 600; color: var(--dim); background: var(--well); font-size: 0.84rem; }
+tr:last-child td { border-bottom: 0; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.callout {
+  border: 1px solid var(--edge);
+  border-left: 3px solid var(--signal);
+  background: var(--signal-bg);
+  border-radius: 10px;
+  padding: 0.75rem 1rem;
+  margin: 1rem 0;
+}
+.callout.warn { border-left-color: var(--warn); background: var(--warn-bg); }
+.callout.alert { border-left-color: var(--alert); background: var(--alert-bg); }
+.callout p:first-child { margin-top: 0; }
+.callout p:last-child { margin-bottom: 0; }
+.tag {
+  display: inline-block;
+  font-family: var(--mono);
+  font-size: 0.68rem;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 0.1rem 0.45rem;
+  border-radius: 100px;
+  border: 1px solid var(--edge);
+  vertical-align: 0.12em;
+  white-space: nowrap;
+  margin-left: 0.25rem;
+}
+.tag.result { color: var(--alert); border-color: var(--alert-line); background: var(--alert-bg); }
+.tag.loss { color: var(--alert); border-color: var(--alert-line); background: var(--alert-bg); }
+.tag.perf { color: var(--signal); border-color: var(--signal-line); background: var(--signal-bg); }
+.tag.est { color: var(--ok); border-color: var(--ok-line); background: var(--ok-bg); }
+.tag.open { color: var(--warn); border-color: var(--warn-line); background: var(--warn-bg); }
+.tag.err { color: var(--violet); border-color: var(--violet-line); background: var(--violet-bg); }
+.legend { display: flex; flex-wrap: wrap; gap: 0.5rem 1.1rem; margin: 0.8rem 0; font-size: 0.92rem; color: var(--dim); }
+.legend .tag { margin-left: 0; margin-right: 0.3rem; }
+.item {
+  background: var(--pane);
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+  padding: 1rem 1.15rem 0.85rem;
+  margin: 1rem 0;
+}
+.item > p:first-of-type { margin-top: 0; }
+dl.facts { display: grid; grid-template-columns: 7.2rem minmax(0, 1fr); gap: 0.35rem 1rem; margin: 0.4rem 0 0; }
+dl.facts dt { font-family: var(--mono); font-size: 0.72rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--faint); padding-top: 0.22rem; }
+dl.facts dd { margin: 0; }
+dl.facts dd > p:first-child { margin-top: 0; }
+dl.facts dd > p:last-child { margin-bottom: 0; }
+@media (max-width: 600px) {
+  dl.facts { grid-template-columns: minmax(0, 1fr); gap: 0.1rem; }
+  dl.facts dt { padding-top: 0.55rem; }
+}
+.levelband {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  color: var(--faint);
+  margin: 0 0 0.4rem;
+}
+.muted { color: var(--dim); }
+.small { font-size: 0.9rem; }
+footer { margin-top: 4rem; padding-top: 1.4rem; border-top: 1px solid var(--edge-soft); color: var(--faint); font-size: 0.85rem; display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; justify-content: space-between; }
+footer a { color: var(--dim); }
+@media print {
+  .topbar, .skip { display: none; }
+  body { background: #ffffff; color: #000000; }
+  .item, .toc, .callout, pre, .tablewrap { break-inside: avoid; }
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar">
+  <nav class="topbar-inner" aria-label="Site">
+    <a class="brand" href="index.html"><span class="caret" aria-hidden="true"></span>silentscan</a>
+    <a class="navlink" href="rules.html">Rules</a>
+    <a class="navlink" href="compatibility-migration.html" aria-current="page">Compat levels</a>
+    <a class="navlink" href="https://github.com/bhattumang7/mssql-silentscan">GitHub</a>
+  </nav>
+</header>
+<main id="main">
+  <p class="eyebrow">Technical reference &middot; SQL Server compatibility level and cardinality estimator</p>
+  <h1>Moving up a compatibility level: what actually changes</h1>
+  <p class="tagline">How the database compatibility level and the cardinality-estimator choice change query results, plan shapes and row estimates in SQL Server, level by level from 100 to 170, and what that means for an application that still runs on an old level or on the legacy estimator.</p>
+
+  <nav class="toc" aria-label="Contents">
+    <h2>Contents</h2>
+    <ol>
+      <li><a href="#reading">Reading this page</a></li>
+      <li><a href="#mechanism">How the engine decides</a>
+        <ol>
+          <li><a href="#readers">Three kinds of level reader</a></li>
+          <li><a href="#optimizer-level">Optimizer level and the statement hint</a></li>
+          <li><a href="#hotfix">The hotfix switch</a></li>
+          <li><a href="#language-level">Language and conversion level</a></li>
+          <li><a href="#estimator-choice">Which cardinality estimator runs</a></li>
+          <li><a href="#hint-sources">Plan guides, Query Store hints, QUERYTRACEON</a></li>
+          <li><a href="#matrix">Summary matrix</a></li>
+        </ol>
+      </li>
+      <li><a href="#l110">100 &rarr; 110</a></li>
+      <li><a href="#l120">110 &rarr; 120</a></li>
+      <li><a href="#l130">120 &rarr; 130</a>
+        <ol>
+          <li><a href="#l130-results">Conversion semantics: silent result changes</a></li>
+          <li><a href="#l130-persisted">Persisted values and DBCC</a></li>
+          <li><a href="#l130-seek">Seeks through conversions</a></li>
+          <li><a href="#l130-plan">Plan shape and performance</a></li>
+        </ol>
+      </li>
+      <li><a href="#l140">130 &rarr; 140</a></li>
+      <li><a href="#l150">140 &rarr; 150</a></li>
+      <li><a href="#l160">150 &rarr; 160</a></li>
+      <li><a href="#l170">160 &rarr; 170</a></li>
+      <li><a href="#estimator">Legacy versus new estimator</a>
+        <ol>
+          <li><a href="#ce-guesses">Fixed guesses</a></li>
+          <li><a href="#ce-combine">Combining predicates and IN lists</a></li>
+          <li><a href="#ce-sources">Fixed row sources</a></li>
+          <li><a href="#ce-joins">Joins</a></li>
+          <li><a href="#ce-versions">What model versions change</a></li>
+          <li><a href="#ce-decidable">What is decidable</a></li>
+        </ol>
+      </li>
+      <li><a href="#errors">Changes that add or remove an error</a></li>
+      <li><a href="#strategy">Migration strategy</a></li>
+      <li><a href="#open">Not yet confirmed</a></li>
+    </ol>
+  </nav>
+
+  <h2 id="reading">Reading this page</h2>
+  <p>Every behaviour below is described as the engine applies it: what triggers it in T-SQL, what changes, what switches it back or forward, whether a static scan of code plus schema can tell that it applies, and what to change in the application. The levels are the database compatibility levels SQL Server accepts: 100, 110, 120, 130, 140, 150, 160 and 170. A change listed under a level applies at that level and every later one.</p>
+  <div class="legend" aria-label="Legend">
+    <span><span class="tag result">Result</span>silently different value or row set</span>
+    <span><span class="tag loss">Data loss</span>precision, scale or value dropped</span>
+    <span><span class="tag perf">Plan</span>plan shape, parallelism, per-row work</span>
+    <span><span class="tag est">Estimate</span>row estimate only</span>
+    <span><span class="tag err">Error</span>an error appears or disappears</span>
+    <span><span class="tag open">Not yet confirmed</span>not yet confirmed on a live server</span>
+  </div>
+  <p>Anything tagged <span class="tag open">Not yet confirmed</span> is a statement about engine behaviour that has not yet been confirmed by a test on a live SQL Server. Treat it as the expected behaviour, not as an established fact. The consolidated list is in <a href="#open">Not yet confirmed</a>.</p>
+  <p>"Static" in each entry answers one question: could a tool decide, from the T-SQL text and the database catalog alone, that this behaviour applies to a given statement? Many estimate and plan differences depend on statistics and data distribution; they are listed because they explain why a plan changes after a move, but they cannot be predicted per statement.</p>
+
+  <h2 id="mechanism">How the engine decides</h2>
+
+  <h3 id="readers">Three kinds of level reader</h3>
+  <p>There is no single "compatibility level" inside the engine. Each decision reads one of three derived values, and the three respond differently to hints and switches. Getting this wrong is the most common reason a migration plan does not behave as expected: a statement hint that pins the optimizer to an old level does nothing for conversion results, and the hotfix switch that unlocks newer optimizer behaviour does not unlock everything that changed at a level.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Reader</th><th>Value it uses</th><th>Statement level hint</th><th>Hotfix switch</th><th>Examples</th></tr></thead>
+    <tbody>
+      <tr><td><b>Gated optimizer decisions</b></td><td>Optimizer level</td><td>Honoured</td><td>Lifts every gate at once</td><td>Most estimator refinements, exploration rules, costing changes, window-function variable pushdown (160), OR index-union limit (160), spatial SRID filter (140), trie estimates (170)</td></tr>
+      <tr><td><b>Direct optimizer comparisons</b></td><td>Optimizer level</td><td>Honoured</td><td>Not lifted</td><td>Parallel <code>INSERT ... SELECT</code> (130), batch-mode sort and window aggregates (130), foreign-key check plan (130), narrow DML plans with a nonclustered columnstore (140), batch mode on rowstore (150), row-mode memory grant feedback (150), <code>SESSION_CONTEXT</code> parallelism (150), PSP (160), optional parameter optimization (170), star-join rules under join hints (170)</td></tr>
+      <tr><td><b>Pre-optimizer decisions</b></td><td>Optimizer level, with the statement hint read directly</td><td>Honoured, even when the hint feature is switched off</td><td>Not lifted</td><td>Scalar UDF inlining (150), table-variable deferred compilation (150)</td></tr>
+      <tr><td><b>Language and conversion</b></td><td>Language level</td><td>Ignored</td><td>Ignored</td><td>Every conversion and built-in change at 130, date-to-string language at 120, SOUNDEX, SUBSTRING and xml behaviour at 110</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3 id="optimizer-level">Optimizer level and the statement hint</h3>
+  <p>The optimizer level is fixed once per statement compilation.</p>
+<pre><code>base = level recorded for the executing module, if any
+       else the current database's compatibility level
+       (internal statistics queries run at the latest level, 170)
+
+h = first QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_n in the statement's hint set
+if h is present
+   and the level-hint feature is on            -- off only with global trace flag 11041
+   and (h &lt;&gt; 170 or level 170 is available on this build):
+    optimizerLevel = h
+else:
+    optimizerLevel = base</code></pre>
+  <ul>
+    <li>Only <code>n</code> = 100, 110, 120, 130, 140, 150, 160 and 170 are honoured. There is no hint for 80, 90 or 125.</li>
+    <li>Two different <code>QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_n</code> hints in one statement are a compile error.</li>
+    <li>The 170 hint is ignored silently (no error) on a build where level 170 is not available, and the same availability switch decides whether <code>ALTER DATABASE ... SET COMPATIBILITY_LEVEL = 170</code> is accepted. It is on by default in SQL Server 2025 <span class="tag open">Not yet confirmed</span>: whether an instance can carry a different default is not settled.</li>
+    <li>Trace flag 11041 is read only as a global flag. It switches the whole level-hint feature off for the gated and direct optimizer readers, but the two pre-optimizer readers (scalar UDF inlining and table-variable deferred compilation) still read the raw hint, and they do so without the 170 availability check.</li>
+    <li>The hint never reaches the language level. A <code>QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_120</code> hint on a database at 130 keeps the 130 conversion results.</li>
+  </ul>
+
+  <h3 id="hotfix">The hotfix switch</h3>
+  <p>One per-statement bit, set when any of these is true. It is a plain OR; there is no precedence between the sources.</p>
+<pre><code>hotfix = USE HINT('ENABLE_QUERY_OPTIMIZER_HOTFIXES') in the statement
+      or trace flag 4199 is on globally
+      or trace flag 4199 is on for the session (DBCC TRACEON or OPTION (QUERYTRACEON 4199))
+      or database scoped configuration QUERY_OPTIMIZER_HOTFIXES = ON
+         (the FOR SECONDARY value when running on a readable secondary)</code></pre>
+  <p>The bit lifts every gated optimizer decision of every level at once: with it, a database at 100 gets the 130, 140, 150, 160 and 170 gated behaviour. It cannot be used to switch a gate back off: at or above the gate's level the gate is always on, and only a lower level hint turns it off. The bit never changes the optimizer level itself, never changes which estimator runs, never changes the estimator model version, and never lifts a direct comparison or a language-level decision.</p>
+<pre><code>gatedChange(N)  = optimizerLevel &gt;= N  or hotfix
+directChange(N) = optimizerLevel &gt;= N
+languageChange(N) = languageLevel &gt;= N</code></pre>
+
+  <h3 id="language-level">Language and conversion level</h3>
+  <p>Built-in functions, conversions, comparisons between date and time types and a few binder decisions read the language level:</p>
+<pre><code>languageLevel = level recorded for the executing module when it was compiled, if any
+                else the current database's compatibility level
+-- never the QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_n hint, never the hotfix switch
+
+correctedConversions =                      -- the level 130 conversion semantics
+       the code runs in a natively compiled module      -- at any level
+    or languageLevel &gt;= 130
+    or (running inside DBCC CHECKDB / CHECKTABLE / CHECKCONSTRAINTS or a ledger check
+        and trace flag 139 is on globally)</code></pre>
+  <p>The corrected-conversion switch decides every result change listed under <a href="#l130-results">level 130</a>. The trace flag 139 escape is not available to user queries; it exists so that consistency checks can evaluate persisted expressions with the 130 rules while the database is still below 130 (see <a href="#l130-persisted">Persisted values and DBCC</a>). Trace flag 139 is read only as a global flag.</p>
+  <p>Computed columns, CHECK constraints, filtered-index predicates and indexed-view expressions get no special level. They are evaluated with the level in force when the row is written.</p>
+
+  <h3 id="estimator-choice">Which cardinality estimator runs</h3>
+  <p>There are two estimators: the legacy one and the new one (introduced at 120). The new one also reports a model version that follows the optimizer level. The choice is made per statement, first match wins:</p>
+<pre><code>newByLevel = optimizerLevel &gt;= 120
+
+if USE HINT('FORCE_LEGACY_CARDINALITY_ESTIMATION'):
+    estimator = legacy                          -- beats everything, including trace flag 2312
+elif USE HINT('FORCE_DEFAULT_CARDINALITY_ESTIMATION'):
+    estimator = newByLevel ? new : legacy       -- ignores the DSC, 9481 and 2312; a no-op below 120
+elif (LEGACY_CARDINALITY_ESTIMATION = ON or trace flag 9481) and trace flag 2312:
+    -- both ignored; a message says so and the extended event
+    -- query_optimizer_force_both_cardinality_estimation_behaviors fires
+    estimator = newByLevel ? new : legacy
+elif trace flag 2312:
+    estimator = new                             -- the only way to the new estimator below 120
+elif trace flag 9481 or LEGACY_CARDINALITY_ESTIMATION = ON:
+    estimator = legacy
+else:
+    estimator = newByLevel ? new : legacy</code></pre>
+  <ul>
+    <li><code>LEGACY_CARDINALITY_ESTIMATION</code> is read from the current database; on a readable secondary the <code>FOR SECONDARY</code> value is used.</li>
+    <li>Trace flags 9481 and 2312 are honoured globally, per session and through <code>QUERYTRACEON</code>.</li>
+    <li>The optimizer level used here is the one after the statement hint, so <code>QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_110</code> on a database at 160 also selects the legacy estimator, unless trace flag 2312 is on.</li>
+    <li>Trace flag 4199 and the hotfix switch take no part in the choice.</li>
+    <li><code>FORCE_LEGACY_CARDINALITY_ESTIMATION</code> cannot be combined with <code>ASSUME_JOIN_PREDICATE_DEPENDS_ON_FILTERS</code>, <code>ASSUME_PARTIAL_CORRELATION_FOR_FILTER_ESTIMATES</code> or <code>ASSUME_CORRELATED_DISTINCT_VALUES</code> (compile error).</li>
+  </ul>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Optimizer level</th><th>Estimator by default</th><th>Showplan <code>CardinalityEstimationModelVersion</code></th></tr></thead>
+    <tbody>
+      <tr><td>below 120, or legacy chosen at any level</td><td>legacy</td><td class="num">70 (legacy)</td></tr>
+      <tr><td>120 (or below 120 with trace flag 2312)</td><td>new</td><td class="num">120</td></tr>
+      <tr><td>130</td><td>new</td><td class="num">130</td></tr>
+      <tr><td>140</td><td>new</td><td class="num">140</td></tr>
+      <tr><td>150</td><td>new</td><td class="num">150</td></tr>
+      <tr><td>160</td><td>new</td><td class="num">160</td></tr>
+      <tr><td>170</td><td>new</td><td class="num">170</td></tr>
+    </tbody>
+  </table></div>
+  <p>The model version itself changes very little (see <a href="#ce-versions">What model versions change</a>). The large estimate differences are between legacy and new, and the per-level refinements run through the gated optimizer decisions, so they follow the hotfix switch and apply in both estimators wherever the code is shared.</p>
+
+  <h3 id="hint-sources">Plan guides, Query Store hints and QUERYTRACEON</h3>
+  <ul>
+    <li><b>Plan guides replace, they do not merge.</b> When a plan guide matches, its <code>OPTION</code> text becomes the statement's complete hint set; hints written in the statement are discarded.</li>
+    <li><b>Query Store hints replace both.</b> A Query Store hint set is applied after any plan guide and replaces whatever hint set the statement had, including a plan guide's. In-text hints do not win on a conflict and are not merged.</li>
+    <li>Because the level hint and the hotfix hint are read from the final hint set, a level hint coming from a plan guide or Query Store acts exactly like one written inline, and a plan guide or Query Store hint can also remove an inline level hint by replacing the set.</li>
+    <li>Query Store hints cannot carry <code>USE PLAN</code>, table hints, <code>DISABLE_TSQL_SCALAR_UDF_INLINING</code>, <code>DISABLE_DEFERRED_COMPILATION_TV</code>, <code>FORCE_DEFERRED_COMPILATION_TV</code>, <code>IGNORE_IDENTITY_INSERT_CHECK</code>, <code>ASSUME_CORRELATED_DISTINCT_VALUES</code> and a few other hints. Scalar UDF inlining and table-variable deferred compilation are therefore controllable only in the statement text or with database scoped configurations.</li>
+    <li><b>QUERYTRACEON</b> in statement text needs sysadmin membership. Without it the statement fails to compile with error 2571 (no permission to run DBCC TRACEON). No other permission (ALTER TRACE, CONTROL SERVER, db_owner) is accepted. A plan guide is checked when it is created, so a plan guide can apply <code>QUERYTRACEON</code> for any later caller.</li>
+    <li>A <code>QUERYTRACEON</code> flag is set as a session trace flag for the duration of that statement's compilation and then restored. There is no allow-list: any flag number below 17700 is accepted by the parser, and any below 17699 is set. Flags that the engine reads only as global flags (for example 139 and 11041) are not affected by <code>QUERYTRACEON</code>.</li>
+    <li>Some hint and trace-flag pairs are compile errors in the same statement, for example <code>FORCE_LEGACY_CARDINALITY_ESTIMATION</code> with <code>QUERYTRACEON 2312</code> (and with the estimator-model flags 2363, 9471 to 9480, 9482 to 9484, 9486 to 9491 and 10074), <code>FORCE_DEFAULT_CARDINALITY_ESTIMATION</code> with 9481, <code>ASSUME_FULL_INDEPENDENCE_FOR_FILTER_ESTIMATES</code> with 9471, <code>ASSUME_MIN_SELECTIVITY_FOR_FILTER_ESTIMATES</code> with 9472, the batch-mode hints with 9453.</li>
+    <li><code>QUERYTRACEON 11034</code> (table-variable deferred compilation at any level) is accepted, but whether it takes effect for the statement is <span class="tag open">Not yet confirmed</span>; assume it does not until tested. The same applies to <code>QUERYTRACEON</code> inside a Query Store hint for a caller that is not sysadmin.</li>
+  </ul>
+  <p>Static consequence: plan guides and Query Store hints are not visible in the code. Any conclusion drawn from hints in the statement text holds only if no plan guide or Query Store hint replaces them.</p>
+
+  <h3 id="matrix">Summary matrix</h3>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Setting</th><th>Optimizer gates</th><th>Direct optimizer comparisons</th><th>UDF inlining, TV deferred compilation</th><th>Estimator choice</th><th>Conversion results</th></tr></thead>
+    <tbody>
+      <tr><td>Database level</td><td>yes</td><td>yes</td><td>yes</td><td>yes (below 120 legacy)</td><td>yes</td></tr>
+      <tr><td><code>QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_n</code></td><td>yes</td><td>yes</td><td>yes</td><td>yes</td><td>no</td></tr>
+      <tr><td>Hotfix (4199, DSC, hint)</td><td>yes, all levels at once</td><td>no</td><td>no</td><td>no</td><td>no</td></tr>
+      <tr><td><code>LEGACY_CARDINALITY_ESTIMATION</code>, 9481</td><td>no</td><td>no</td><td>no</td><td>yes</td><td>no</td></tr>
+      <tr><td><code>FORCE_LEGACY</code> / <code>FORCE_DEFAULT_CARDINALITY_ESTIMATION</code></td><td>no</td><td>no</td><td>no</td><td>yes</td><td>no</td></tr>
+      <tr><td>Trace flag 2312</td><td>no</td><td>no</td><td>no</td><td>yes (new even below 120)</td><td>no</td></tr>
+      <tr><td>Natively compiled module</td><td>-</td><td>-</td><td>-</td><td>-</td><td>yes (always 130 semantics)</td></tr>
+    </tbody>
+  </table></div>
+
+  <h2 id="l110">100 &rarr; 110</h2>
+  <p>All changes at 110 are language-level changes: the statement hint and the hotfix switch do not affect them. They matter only for databases still at 100.</p>
+
+  <div class="item" id="soundex">
+    <h4>SOUNDEX uses a different algorithm <span class="tag result">Result</span></h4>
+    <dl class="facts">
+      <dt>Trigger</dt><dd><code>SOUNDEX(x)</code>, anywhere, including persisted computed columns and indexed views.</dd>
+      <dt>Change</dt><dd>
+        <p>Both algorithms keep the first letter (uppercased) and map the remaining letters to digit codes (B F P V = 1; C G J K Q S X Z = 2; D T = 3; L = 4; M N = 5; R = 6; vowels, H, W, Y = 0). A non-letter stops the scan. The output is the first letter plus three digits.</p>
+        <ul>
+          <li><b>Below 110</b>: a following letter with the same code as the first letter is emitted; a code-0 letter (vowel, H, W or Y) separates equal codes, so a code repeated across H or W is emitted twice.</li>
+          <li><b>110 and later</b>: a following letter with the same code as the first letter is skipped; an uppercase <code>H</code> or <code>W</code> does not separate equal codes (the code is emitted once), while lowercase <code>h</code> and <code>w</code> separate them like vowels, because only the first letter is case-converted.</li>
+        </ul>
+        <p>Worked examples (derived from the rules above) <span class="tag open">Not yet confirmed</span>: <code>SOUNDEX('Pfister')</code> is <code>P123</code> below 110 and <code>P236</code> at 110; <code>SOUNDEX('Ashcraft')</code> is <code>A226</code> below 110 and <code>A261</code> at 110; lowercase <code>'ashcraft'</code> gives <code>A226</code> at both levels.</p>
+      </dd>
+      <dt>Persisted</dt><dd>When <code>ALTER DATABASE ... SET COMPATIBILITY_LEVEL</code> crosses 110 in either direction, persisted computed columns and indexed views that use <code>SOUNDEX</code> are un-persisted (the same happens for computed columns over these geography methods: <code>Parse</code>, <code>GeomFromGML</code>, the <code>ST...FromText</code> and <code>ST...FromWKB</code> constructors, <code>STUnion</code>, <code>STIntersection</code>, <code>STDifference</code>, <code>STSymDifference</code>, <code>STBuffer</code>, <code>BufferWithTolerance</code>, <code>Reduce</code>). <code>sys.dm_db_objects_disabled_on_compatibility_level_change</code> lists them.</dd>
+      <dt>Static</dt><dd>Yes for the presence of <code>SOUNDEX</code> and the level; the value change depends on the argument (literals can be evaluated).</dd>
+      <dt>Do this</dt><dd>Recompute any stored SOUNDEX codes after the move; codes stored by the application in ordinary columns are not recomputed by the engine and will no longer match newly computed ones.</dd>
+    </dl>
+  </div>
+
+  <div class="item" id="dbcs-substring">
+    <h4>SUBSTRING past the end of a double-byte varchar returns NULL <span class="tag result">Result</span></h4>
+    <dl class="facts">
+      <dt>Trigger</dt><dd><code>SUBSTRING(col, start, len)</code> on <code>varchar</code> or <code>varchar(max)</code> whose collation uses a double-byte code page (932, 936, 949, 950: Japanese, Chinese, Korean collations), where <code>start</code> lands beyond the last character but within the byte length.</dd>
+      <dt>Change</dt><dd>Below 110 the result is <code>NULL</code>; at 110 and later it is the empty string. The NULL propagates through concatenation and makes predicates unknown. Single-byte code pages and <code>nvarchar</code> are unaffected.</dd>
+      <dt>Static</dt><dd>Partial: collation code page and level are catalog facts; whether a start position runs past the end is data.</dd>
+      <dt>Do this</dt><dd>Make the intended outcome explicit: <code>ISNULL(SUBSTRING(...), '')</code> when an empty string is wanted, or a length check when the code relied on the NULL.</dd>
+    </dl>
+  </div>
+
+  <div class="item" id="xml-exist">
+    <h4><code>xml.exist() = 0</code> on a nullable xml column includes NULL rows <span class="tag result">Result</span></h4>
+    <dl class="facts">
+      <dt>Trigger</dt><dd><code>xmlcol.exist('...')</code> compared with the constant 0 or 1 using <code>=</code> or <code>&lt;&gt;</code>, on a nullable xml column.</dd>
+      <dt>Change</dt><dd>The comparison is rewritten to EXISTS or NOT EXISTS with a NULL check. The positive forms (<code>= 1</code>, <code>&lt;&gt; 0</code>) always add <code>AND xmlcol IS NOT NULL</code>. The negative forms (<code>= 0</code>, <code>&lt;&gt; 1</code>) add <code>AND xmlcol IS NOT NULL</code> at 110 and later (NULL rows excluded) but <code>OR xmlcol IS NULL</code> below 110 (NULL rows included). Comparisons with other constants or with NULL are level independent. The exact row set <span class="tag open">Not yet confirmed</span>.</dd>
+      <dt>Static</dt><dd>Yes: predicate shape, column nullability and level.</dd>
+      <dt>Do this</dt><dd>Write the NULL handling explicitly: <code>(x.exist('/a') = 0 OR x IS NULL)</code> if NULL rows are wanted.</dd>
+    </dl>
+  </div>
+
+  <div class="item" id="openxml-decimal">
+    <h4>OPENXML column of an alias type on decimal loses its scale <span class="tag loss">Data loss</span></h4>
+    <dl class="facts">
+      <dt>Trigger</dt><dd><code>OPENXML ... WITH (col MyDecimalAlias)</code> where the column type is a user-defined alias type whose base type is <code>decimal</code>. A column declared directly as <code>decimal(p,s)</code> is unaffected.</dd>
+      <dt>Change</dt><dd>Below 110 the column is rebuilt as <code>numeric(18,0)</code>: the fraction is dropped and precision is capped at 18. At 110 and later the alias type's own precision and scale are used.</dd>
+      <dt>Static</dt><dd>Yes: the WITH clause, the alias type's base type and the level.</dd>
+      <dt>Do this</dt><dd>Declare the base type explicitly in the WITH clause.</dd>
+    </dl>
+  </div>
+
+  <div class="item" id="bin2-note">
+    <h4>No level effect on BIN2, _SC or UTF-8 string functions</h4>
+    <p>LEN, SUBSTRING, LEFT, RIGHT, CHARINDEX, LTRIM, RTRIM, TRIM, TRANSLATE, REVERSE and STUFF contain a 110 switch for a trailing-sensitive binary collation flag, but no collation name produces that flag. In practice the level does not change these functions for any collation: <code>_SC</code> collations get supplementary-character-aware behaviour at every level, and <code>BIN2</code>, <code>_UTF8</code> and every other suffix behave the same at every level.</p>
+  </div>
+
+  <div class="item" id="rowcount-top">
+    <h4>DML always gets a ROWCOUNT Top below 110 <span class="tag perf">Plan</span></h4>
+    <p>Below 110 every INSERT, UPDATE, DELETE and MERGE plan gets the operator that enforces <code>SET ROWCOUNT</code>, even when ROWCOUNT is 0. From 110 the operator is added only when ROWCOUNT is actually set. The cost is negligible; listed for completeness.</p>
+  </div>
+
+  <div class="item" id="spatial-scheme">
+    <h4>Default tessellation scheme of a new spatial index <span class="tag perf">Plan</span></h4>
+    <p><code>CREATE SPATIAL INDEX</code> without a <code>USING</code> clause gets the legacy <code>GEOMETRY_GRID</code> / <code>GEOGRAPHY_GRID</code> scheme below 110 and the automatic grid scheme from 110. Visible in <code>sys.spatial_indexes.tessellation_scheme</code>. Existing indexes keep their scheme. Static: yes, from the DDL. Fix: name the scheme explicitly.</p>
+  </div>
+
+  <h2 id="l120">110 &rarr; 120</h2>
+  <p>The new cardinality estimator becomes the default at optimizer level 120 (see <a href="#estimator">Legacy versus new estimator</a>). The rest of this section is language-level behaviour.</p>
+
+  <div class="item" id="date-language">
+    <h4>Converting a <code>date</code> to text starts to follow the session language <span class="tag result">Result</span></h4>
+    <dl class="facts">
+      <dt>Trigger</dt><dd><code>CAST</code> or <code>CONVERT</code> of a value of type <code>date</code> (only <code>date</code>, not <code>datetime</code>, <code>smalldatetime</code>, <code>datetime2</code>, <code>datetimeoffset</code> or <code>time</code>, which use the session language at every level) to <code>varchar</code>/<code>nvarchar</code>, with a style that prints a month name: 0 (the default), 6, 7, 9, 13, 100, 106, 107, 109, 113. Styles 130 and 131 print Hijri names regardless of language; all other styles print digits only.</dd>
+      <dt>Change</dt><dd>
+        <p>Below 120 the month name is always the English abbreviation (<code>Jan Feb Mar ...</code>). From 120 it comes from the session language. Unaffected languages: us_english, British, Arabic. Examples of the month tokens used from 120: German <code>Jan Feb Mär Apr Mai Jun Jul Aug Sep Okt Nov Dez</code>, French <code>janv févr mars avr mai juin juil août sept oct nov déc</code>, Spanish <code>Ene Feb Mar Abr May Jun Jul Ago Sep Oct Nov Dic</code>, Italian <code>gen feb mar apr mag giu lug ago set ott nov dic</code>, Japanese, Korean and Chinese print <code>01</code>..<code>12</code>, Czech, Polish and Slovak print Roman numerals <code>I</code>..<code>XII</code>.</p>
+        <pre><code>SET LANGUAGE German;
+SELECT CONVERT(varchar(30), CAST('2024-03-05' AS date), 106);
+-- below 120: 05 Mar 2024
+-- 120+     : 05 Mär 2024</code></pre>
+        <p>Exact output strings per language <span class="tag open">Not yet confirmed</span>.</p>
+      </dd>
+      <dt>Static</dt><dd>Partial: the operand type, style and level are static; the session language is a run-time property.</dd>
+      <dt>Do this</dt><dd>Use a digits-only style (for example 23 or 112) for anything machine-read, or <code>FORMAT</code> with an explicit culture.</dd>
+    </dl>
+  </div>
+
+  <div class="item" id="merge-action">
+    <h4><code>MERGE ... OUTPUT $action</code> changes collation <span class="tag result">Result</span></h4>
+    <dl class="facts">
+      <dt>Trigger</dt><dd>Comparing or grouping <code>$action</code> in a database whose <code>CATALOG_COLLATION</code> differs from the database collation.</dd>
+      <dt>Change</dt><dd><code>$action</code> is an <code>nvarchar(10)</code> value <code>'INSERT'</code>, <code>'UPDATE'</code> or <code>'DELETE'</code>. Below 120 it carries the catalog collation; from 120 the database (data) collation. Where the two are equal nothing changes. Example: <code>$action = 'insert'</code> with a case-insensitive catalog collation and a case-sensitive data collation matches below 120 and does not match from 120. Observable outcome <span class="tag open">Not yet confirmed</span>.</dd>
+      <dt>Static</dt><dd>Yes when both collations are read from the catalog.</dd>
+      <dt>Do this</dt><dd>Compare <code>$action</code> with uppercase literals, or add an explicit <code>COLLATE</code>.</dd>
+    </dl>
+  </div>
+
+  <div class="item" id="alter-trigger">
+    <h4><code>ALTER TRIGGER</code> re-enables a disabled trigger below 120 <span class="tag result">Result</span></h4>
+    <p>Below 120, <code>CREATE</code> and <code>ALTER TRIGGER</code> clear the disabled flag, so altering a disabled trigger makes it fire again. From 120 the disabled state is preserved. A deployment script that alters triggers on a database below 120 silently turns disabled triggers back on. Static: it is DDL-time behaviour, visible from deployment scripts, not from a scan of existing objects. Confirmation with <code>sys.triggers.is_disabled</code> <span class="tag open">Not yet confirmed</span>.</p>
+  </div>
+
+  <div class="item" id="mpdiv">
+    <h4>Decimal division: quotient-digit correction <span class="tag result">Result</span></h4>
+    <p>Below 120 (outside natively compiled modules) the long division used for <code>decimal</code>/<code>numeric</code> and <code>money</code> division and modulo uses an older quotient-digit correction that can leave a quotient digit one too small for particular operand bit patterns. It is reached only when the divisor is wider than 32 bits and the dividend wider than 64 bits (roughly precision above 19 digits). The defect depends on the values, so it is not statically decidable and no rule is possible; the reading of the old loop is inferred.</p>
+  </div>
+
+  <h2 id="l130">120 &rarr; 130</h2>
+  <p>Level 130 carries the largest set of silent result changes. They all come from one language-level switch, the corrected conversion semantics described in <a href="#language-level">Language and conversion level</a>. None of them is affected by the statement level hint or the hotfix switch; all of them apply in natively compiled modules at every level.</p>
+
+  <h3 id="l130-results">Conversion semantics: silent result changes</h3>
+  <p class="muted">datetime stores the time of day as ticks of 1/300 second: <code>t</code> in 0 .. 25,919,999. A datetime displayed as <code>.003</code> is tick 1, exactly 3.333... ms; <code>.007</code> is tick 2, exactly 6.666... ms. Below 130 the engine first rounds ticks to whole milliseconds, <code>ms = floor((10t + 1) / 3)</code>; at 130 it works with the exact value <code>t / 300</code> s.</p>
+
+  <div class="item" id="dt-compare">
+    <h4>datetime compared with datetime2 or datetimeoffset <span class="tag result">Result</span></h4>
+    <dl class="facts">
+      <dt>Trigger</dt><dd>Any comparison where one operand is <code>datetime</code> and the other <code>datetime2(s)</code> or <code>datetimeoffset(s)</code> with <code>s</code> &ge; 3: column against column, column against variable or parameter (the declared type decides), typed literals (<code>CAST('...' AS datetime2(7))</code>, ODBC escapes), every operator <code>= &lt;&gt; &lt; &lt;= &gt; &gt;=</code>, <code>BETWEEN</code> (each bound separately), <code>IN</code> (each element separately), join predicates.</dd>
+      <dt>Change</dt><dd>
+        <p><b>Below 130</b> the datetime operand gets <code>CONVERT_IMPLICIT</code> to the other type at scale <code>max(3, s)</code>, through milliseconds. <b>At 130</b> no conversion is inserted; the two values are compared exactly on a common denominator:</p>
+<pre><code>datetime value  A = (days * 25,920,000 + t) * 100,000          -- units of 1/(3 * 10^7) s
+datetime2(s)    B = (days2 * 86,400 * 10^s + t2) * 3 * 10^(7-s)
+result          = A &lt; B ? less : A = B ? equal : greater</code></pre>
+        <ul>
+          <li>Ticks divisible by 3 (times ending <code>.000</code>, <code>.010</code>, <code>.020</code> ... <code>.990</code>) compare the same at both levels.</li>
+          <li>Other ticks (<code>.003</code>, <code>.007</code>, <code>.013</code>, <code>.017</code> ...): below 130 <code>datetime '10:00:00.003' = datetime2(3) '10:00:00.003'</code> is true and so is the comparison with <code>datetime2(7) '10:00:00.0030000'</code>; at 130 both are false. Orderings flip inside the 0.33 ms window: below 130 the <code>.003</code> datetime compares as <code>.0030000</code>, at 130 as <code>.00333...</code>, so <code>datetime2(7) '.0033333'</code> is greater than it below 130 and smaller at 130.</li>
+          <li>With <code>datetime2(0..2)</code> or <code>datetimeoffset(0..2)</code> nothing changes: such values are always whole multiples of 3 ticks.</li>
+          <li>For <code>datetimeoffset</code> the datetime is taken at offset +00:00 on both sides <span class="tag open">Not yet confirmed</span>.</li>
+        </ul>
+        <p>Not affected: a string literal compared with a datetime column (the literal is converted to datetime, rounded to the nearest tick, at both levels); <code>smalldatetime</code> against <code>datetime</code> (exact either way; only the plan changes, the cast disappears at 130); <code>time</code> against any other date or time type (a compile error at every level: the types are incompatible in the operator).</p>
+        <p><code>date</code> against <code>datetime</code>: below 130 the date is cast to datetime, and a date before 1753-01-01 raises the out-of-range conversion error; at 130 such a date simply compares as smaller, so the statement returns rows instead of failing.</p>
+        <p>How a hash or merge join keys an uncast datetime/datetime2 equality at 130 <span class="tag open">Not yet confirmed</span>: expected zero matches at 130 for <code>.003</code>-style values that all matched at 120.</p>
+      </dd>
+      <dt>Exits</dt><dd>None except staying below 130. The level hint does not pin it.</dd>
+      <dt>Static</dt><dd>Yes: operand types from the catalog and declarations, scale, level. The rows affected are those with <code>t mod 3 &ne; 0</code>, about two thirds of all non-round values.</dd>
+      <dt>Do this</dt><dd>Compare like with like. Either migrate the datetime column to <code>datetime2(3)</code> (and its parameters with it), or declare the parameter or variable as <code>datetime</code> so no mixed comparison exists. An explicit <code>CAST(dtcol AS datetime2(3))</code> gives the same value at every level (see the next entry), at the cost of sargability on that column.</dd>
+    </dl>
+  </div>
+
+  <div class="item" id="dt-convert">
+    <h4>datetime converted to datetime2, time or datetimeoffset with scale 4..7 <span class="tag loss">Data loss</span></h4>
+    <dl class="facts">
+      <dt>Trigger</dt><dd><code>CAST</code>, <code>CONVERT</code>, implicit conversion on <code>INSERT</code>, <code>UPDATE</code>, variable assignment or parameter passing from <code>datetime</code> to <code>datetime2(s)</code>, <code>time(s)</code> or <code>datetimeoffset(s)</code>.</dd>
+      <dt>Change</dt><dd>
+<pre><code>below 130:  u = floor((t * 10 + 1) / 3)          -- milliseconds, nearest
+            value at scale s &gt;= 3 = u padded with zeros
+130+:       u = floor((t * 100,000 + 1) / 3)     -- 100 ns units, nearest
+            rounded half up to s digits</code></pre>
+        <div class="tablewrap"><table>
+          <thead><tr><th>datetime ends in</th><th>tick</th><th>scale 3 (both)</th><th>scale 4 below / 130</th><th>scale 7 below</th><th>scale 7 at 130</th></tr></thead>
+          <tbody>
+            <tr><td><code>.003</code></td><td class="num">1</td><td><code>.003</code></td><td><code>.0030</code> / <code>.0033</code></td><td><code>.0030000</code></td><td><code>.0033333</code></td></tr>
+            <tr><td><code>.007</code></td><td class="num">2</td><td><code>.007</code></td><td><code>.0070</code> / <code>.0067</code></td><td><code>.0070000</code></td><td><code>.0066667</code></td></tr>
+            <tr><td><code>.010</code></td><td class="num">3</td><td><code>.010</code></td><td><code>.0100</code> / <code>.0100</code></td><td><code>.0100000</code></td><td><code>.0100000</code></td></tr>
+            <tr><td><code>23:59:59.997</code></td><td class="num">25,919,999</td><td><code>.997</code></td><td><code>.9970</code> / <code>.9967</code></td><td><code>.9970000</code></td><td><code>.9966667</code></td></tr>
+          </tbody>
+        </table></div>
+        <p>Target scale 0, 1, 2 or 3 gives the identical value at both levels for all 25,920,000 tick values, including the day carry: <code>23:59:59.997</code> becomes the next day's <code>00:00:00</code> at scales 0, 1 and 2 on both levels (scale 0 carries from <code>23:59:59.5</code>, scale 1 from <code>.95</code>, scale 2 only for <code>.997</code>). On <code>9999-12-31</code> the time is clamped instead (an error with trace flag 138, at every level). Scale 4..7 differs for every tick with <code>t mod 3 &ne; 0</code>: 17,280,000 of the 25,920,000 values.</p>
+      </dd>
+      <dt>Static</dt><dd>Yes: source type, target type and scale, level.</dd>
+      <dt>Do this</dt><dd>If the stored datetime2 values must keep matching values written before the move, convert through <code>datetime2(3)</code> explicitly, which is level independent. Long term, store <code>datetime2</code> at the source.</dd>
+    </dl>
+  </div>
+
+  <div class="item" id="time-carry">
+    <h4>time converted to a type with a date: carry at midnight <span class="tag result">Result</span></h4>
+    <dl class="facts">
+      <dt>Trigger</dt><dd><code>time(s)</code> converted to <code>datetime</code>, <code>smalldatetime</code>, <code>datetime2(d)</code> or <code>datetimeoffset(d)</code> where rounding to the target precision reaches 24:00.</dd>
+      <dt>Change</dt><dd>
+        <p>Below 130 the time is clamped to the last representable instant of 1900-01-01 (<code>23:59:59.997</code> for datetime, <code>23:59</code> for smalldatetime, <code>23:59:59.9...</code> for datetime2). At 130 it carries: the result is <code>1900-01-02 00:00</code>.</p>
+        <p>To datetime the rounding also changes: below 130 the time is first rounded half up to milliseconds and then to ticks with <code>ticks = floor((3 * ms + 5) / 10)</code> (two roundings); at 130 it is rounded once, directly to ticks. Example: <code>time(7) '00:00:00.0016666'</code> becomes <code>.003</code> below 130 (ms = 2, ticks = 1) and <code>.000</code> at 130.</p>
+        <pre><code>SELECT CAST(CAST('23:59:59.9999999' AS time(7)) AS datetime2(0));
+-- below 130: 1900-01-01 23:59:59
+-- 130+     : 1900-01-02 00:00:00</code></pre>
+      </dd>
+      <dt>Static</dt><dd>Yes for type and scale; only values within half a unit of midnight, or within the double-rounding window, are affected.</dd>
+      <dt>Do this</dt><dd>Round the time explicitly to the target precision before attaching a date.</dd>
+    </dl>
+  </div>
+
+  <div class="item" id="datepart">
+    <h4><code>DATEPART</code> millisecond, microsecond, nanosecond on datetime <span class="tag result">Result</span></h4>
+    <dl class="facts">
+      <dt>Trigger</dt><dd><code>DATEPART(millisecond | microsecond | nanosecond, x)</code> (and <code>ms</code>, <code>mcs</code>, <code>ns</code>) where <code>x</code> is <code>datetime</code>.</dd>
+      <dt>Change</dt><dd>
+<pre><code>f = t mod 300                      -- ticks within the second
+millisecond   below 130: nearest(10f / 3)      130+: floor(10f / 3)
+microsecond   below 130: (legacy ms) * 1000     130+: floor(10,000f / 3)
+nanosecond    below 130: (legacy ms) * 10^6     130+: floor(10^7 f / 3)</code></pre>
+        <div class="tablewrap"><table>
+          <thead><tr><th>Part</th><th>f = 1 (.003)</th><th>f = 2 (.007)</th><th>f = 299 (.997)</th></tr></thead>
+          <tbody>
+            <tr><td>millisecond</td><td>3 / 3</td><td>7 / 6</td><td>997 / 996</td></tr>
+            <tr><td>microsecond</td><td>3000 / 3333</td><td>7000 / 6666</td><td>997000 / 996666</td></tr>
+            <tr><td>nanosecond</td><td>3000000 / 3333333</td><td>7000000 / 6666666</td><td>997000000 / 996666666</td></tr>
+          </tbody>
+        </table></div>
+        <p>So <code>DATEPART(millisecond, dt)</code> drops by one for every datetime whose tick count mod 3 is 2 (<code>.007</code> becomes 6, <code>.997</code> becomes 996). Hour, minute, second and every date part are unchanged. <code>DATEADD</code> is level independent.</p>
+      </dd>
+      <dt>Static</dt><dd>Yes: datepart and operand type.</dd>
+      <dt>Do this</dt><dd><code>DATEPART(millisecond, CAST(dt AS datetime2(3)))</code> returns the pre-130 value at every level (scale 3 conversion is level independent); <code>DATEPART(microsecond, CAST(dt AS datetime2(3)))</code> likewise. Decide which semantics the application needs and write it explicitly.</dd>
+    </dl>
+  </div>
+
+  <div class="item" id="datediff">
+    <h4><code>DATEDIFF</code> / <code>DATEDIFF_BIG</code> in ms, mcs, ns between two datetime values <span class="tag result">Result</span></h4>
+    <dl class="facts">
+      <dt>Trigger</dt><dd>Both operands <code>datetime</code>, datepart millisecond, microsecond or nanosecond. If either side is another date or time type the calculation is level independent.</dd>
+      <dt>Change</dt><dd>
+<pre><code>dd = whole days between the two values, t1, t2 = ticks of day
+millisecond  below 130: dd*86,400,000      + trunc((t2 - t1) * 10 / 3)
+             130+     : dd*86,400,000      + floor(t2*10/3)     - floor(t1*10/3)
+microsecond  below 130: dd*86,400,000,000  + trunc((t2 - t1) * 10 / 3) * 1000
+             130+     : dd*86,400,000,000  + floor(t2*10,000/3) - floor(t1*10,000/3)
+nanosecond   below 130: dd*86,400*10^9     + trunc((t2 - t1) * 10 / 3) * 10^6
+             130+     : dd*86,400*10^9     + floor(t2*10^7/3)   - floor(t1*10^7/3)</code></pre>
+        <p>Example on the same day: from <code>.003</code> (t1 = 1) to <code>.010</code> (t2 = 3) is 6 ms below 130 and 7 ms at 130. From <code>.000</code> to <code>.007</code> is 6 at both. Second and coarser units are level independent.</p>
+      </dd>
+      <dt>Static</dt><dd>Yes: both operand types exactly <code>datetime</code>, datepart, level.</dd>
+      <dt>Do this</dt><dd>Convert both operands to the same <code>datetime2(n)</code> when sub-second differences matter.</dd>
+    </dl>
+  </div>
+
+  <div class="item" id="dt-int">
+    <h4>datetime converted to an integer type: the noon window <span class="tag result">Result</span></h4>
+    <dl class="facts">
+      <dt>Trigger</dt><dd><code>CAST(dt AS int | bigint | smallint | tinyint)</code> (the result is the day number, rounded at noon).</dd>
+      <dt>Change</dt><dd>Below 130 the value rounds up to the next day from tick 12,959,999 (<code>11:59:59.997</code>). At 130 it rounds up from exactly noon for dates from 1900-01-01 on, and for earlier (negative) days only after noon (<code>12:00:00.003</code>), i.e. half away from zero. Differences: a value at <code>11:59:59.997</code> (any date), and a pre-1900 value at exactly noon.</dd>
+      <dt>Static</dt><dd>Yes for the shape; the affected values are rare.</dd>
+      <dt>Do this</dt><dd>Use <code>CAST(dt AS date)</code> or <code>DATEDIFF(day, 0, dt)</code> for the day number.</dd>
+    </dl>
+  </div>
+
+  <div class="item" id="dt-numeric">
+    <h4>datetime and smalldatetime converted to decimal, numeric, money, smallmoney <span class="tag loss">Data loss</span></h4>
+    <dl class="facts">
+      <dt>Trigger</dt><dd><code>CAST(dt AS decimal(p,s))</code>, <code>numeric</code>, <code>money</code>, <code>smallmoney</code> (the result is days plus fraction of a day).</dd>
+      <dt>Change</dt><dd>Below 130 the value goes through a double: <code>days + t / 25,920,000.0</code>, then a double-to-decimal conversion that keeps at most 17 significant digits. At 130 it is exact: <code>N * 10^s / 25,920,000</code> with <code>N = days * 25,920,000 + t</code> (for smalldatetime <code>(days * 1440 + minutes) * 10^s / 1440</code>), rounded half away from zero. Differences appear at exact ties (the first at scale 4, for <code>t mod 2592 = 1296</code>; money and smallmoney have the same four-decimal ties) and at high scale (about 12 and above), where the old path produces binary noise followed by zeros.</dd>
+      <dt>Static</dt><dd>Yes for the shape; the values are ties or high scales only.</dd>
+    </dl>
+  </div>
+
+  <div class="item" id="float-decimal">
+    <h4>float and real converted to decimal or numeric <span class="tag loss">Data loss</span></h4>
+    <dl class="facts">
+      <dt>Trigger</dt><dd><code>CAST(f AS decimal(p,s))</code>, implicit conversion on insert or assignment from <code>float</code>/<code>real</code> to <code>decimal</code>/<code>numeric</code>.</dd>
+      <dt>Change</dt><dd>
+        <p>Below 130 at most 17 significant digits survive; further digits are generated by repeated double multiplication and then rounded, and the remaining scale is padded with zeros. At 130 the value is exactly <code>round_half_up(|x| * 10^s)</code> computed from the double's exact binary value, with the sign restored, then range-checked against the target precision.</p>
+        <div class="tablewrap"><table>
+          <thead><tr><th>Expression</th><th>below 130</th><th>130+</th></tr></thead>
+          <tbody>
+            <tr><td><code>CAST(CAST(0.1 AS float) AS decimal(38,20))</code></td><td><code>0.10000000000000000000</code></td><td><code>0.10000000000000000555</code></td></tr>
+            <tr><td><code>CAST(1e0/3 AS decimal(38,20))</code></td><td><code>0.33333333333333331000</code></td><td><code>0.33333333333333331483</code></td></tr>
+            <tr><td><code>CAST(CAST(0.1 AS float) AS decimal(38,17))</code></td><td><code>0.10000000000000000</code></td><td><code>0.10000000000000001</code></td></tr>
+            <tr><td><code>CAST(CAST(43830.1234567 AS float) AS decimal(38,15))</code></td><td><code>43830.123456699999000</code></td><td><code>43830.123456699999224</code></td></tr>
+          </tbody>
+        </table></div>
+        <p>The 130 column follows directly from the exact rule. The pre-130 digit strings are modelled <span class="tag open">Not yet confirmed</span>.</p>
+      </dd>
+      <dt>Static</dt><dd>Yes: source float or real, target decimal with a scale large enough to expose digits past the 17th significant digit.</dd>
+      <dt>Do this</dt><dd>Round explicitly to the scale the business needs (<code>ROUND(f, 6)</code>) before converting, or keep exact values in <code>decimal</code> end to end.</dd>
+    </dl>
+  </div>
+
+  <div class="item" id="float-money">
+    <h4>float to money, and float, numeric or money to datetime <span class="tag result">Result</span></h4>
+    <ul>
+      <li><b>float/real to money/smallmoney</b>: below 130 <code>x * 10000 &plusmn; 0.5</code> is computed in double and then converted (rounding a product that is already rounded); at 130 the exact binary value times 10000 is rounded half away from zero. Differs only at the last decimal for values whose double product lands near .5.</li>
+      <li><b>float to datetime / smalldatetime</b>: below 130 the day is the truncated integer part and the time is <code>(frac * 25,920,000)</code> truncated (1440 minutes for smalldatetime); at 130 the exact value is rounded half away from zero to a tick (or minute). A float day fraction that falls between ticks moves by up to one tick (3.3 ms) or one minute.</li>
+      <li><b>numeric, money, smallmoney to datetime / smalldatetime</b>: below 130 through a double and then the float rule; at 130 exact fractions.</li>
+      <li><b>float to real</b>: below 130 magnitudes below 1.1754943508e-38 are flushed to 0; at 130 they become denormals. Not a realistic input.</li>
+      <li><b>datetime, smalldatetime, money, smallmoney, decimal to float or real</b>: double arithmetic below 130 versus a single correctly rounded result at 130. At most one unit in the last place, and for money only above about 900 billion; not worth a rule.</li>
+    </ul>
+    <p>Static: yes for the shapes; the values affected are edge cases.</p>
+  </div>
+
+  <div class="item" id="smallmoney">
+    <h4><code>smallmoney * smallmoney</code> returns the wrong sign for tiny products <span class="tag result">Result</span></h4>
+    <dl class="facts">
+      <dt>Trigger</dt><dd>Multiplication where both operands are <code>smallmoney</code>.</dd>
+      <dt>Change</dt><dd>
+<pre><code>p = a * b                     -- raw values, i.e. value * 10,000
+q = trunc(p / 10,000); r = p - q * 10,000
+if |r| &gt;= 5,000:              -- needs rounding
+    below 130: q = q + (q &gt;= 1 ? 1 : -1)
+    130+     : q = (p &gt; 0 and q = 0) ? 1 : q + (q &gt;= 1 ? 1 : -1)</code></pre>
+        <p>For a positive product between 0.00005 and 0.0001 the old code returns <code>-0.0001</code>. <code>CAST(0.0100 AS smallmoney) * CAST(0.0099 AS smallmoney)</code> is <code>-0.0001</code> below 130 and <code>0.0001</code> at 130; so is <code>0.0100 * 0.0050</code>. <code>0.0100 * 0.0049</code> is 0 at both, <code>-0.0100 * 0.0099</code> is <code>-0.0001</code> at both. <code>money * money</code> and all divisions are level independent.</p>
+      </dd>
+      <dt>Static</dt><dd>Yes: both operand types smallmoney.</dd>
+      <dt>Do this</dt><dd>Multiply in <code>decimal(19,4)</code> or <code>money</code>.</dd>
+    </dl>
+  </div>
+
+  <div class="item" id="convert-null-style">
+    <h4><code>CONVERT</code> with a NULL style returns NULL <span class="tag result">Result</span></h4>
+    <dl class="facts">
+      <dt>Trigger</dt><dd><code>CONVERT(type, x, style)</code> or <code>TRY_CONVERT(type, x, style)</code> where the style is a literal <code>NULL</code> or a variable, parameter or column that is NULL at run time. <code>CAST</code> and implicit conversions have no style and are unaffected.</dd>
+      <dt>Change</dt><dd>
+        <p>Below 130 a NULL style is ignored and the conversion proceeds as if no style had been given. At 130 the result is NULL. This applies to the conversions between the numeric family (<code>tinyint</code>, <code>smallint</code>, <code>int</code>, <code>bigint</code>, <code>bit</code>, <code>decimal</code>/<code>numeric</code>, <code>real</code>, <code>float</code>, <code>money</code>, <code>smallmoney</code>), from <code>datetime</code>/<code>smalldatetime</code> to the numeric family and to <code>date</code>, from <code>date</code> to <code>datetime</code>/<code>smalldatetime</code>, from <code>varchar</code>/<code>nvarchar</code>/<code>varbinary</code>/<code>timestamp</code> to the numeric family, from strings and <code>varbinary</code> to <code>uniqueidentifier</code>, from numeric, money and date/time types to <code>binary</code>/<code>varbinary</code>, and every conversion to <code>decimal</code>/<code>numeric</code>.</p>
+        <p>Not affected (NULL at every level): conversions <i>to</i> <code>char</code>/<code>varchar</code>/<code>nchar</code>/<code>nvarchar</code>, to <code>date</code>/<code>time</code>/<code>datetime2</code>/<code>datetimeoffset</code>/<code>datetime</code>/<code>smalldatetime</code> from strings or numbers, from strings to <code>binary</code>/<code>varbinary</code>, to <code>timestamp</code>, from <code>sql_variant</code>.</p>
+<pre><code>SELECT CONVERT(int, '5', NULL);          -- below 130: 5     130+: NULL
+SELECT CONVERT(varchar(10), 5, NULL);    -- NULL at every level</code></pre>
+        <p>A literal convert to the same type is folded away below 130 and kept at 130, so it also returns NULL. Whether batch-mode execution sees the NULL style the same way <span class="tag open">Not yet confirmed</span>. What an explicit style <code>-1</code> does for binary-to-string conversions <span class="tag open">Not yet confirmed</span>.</p>
+      </dd>
+      <dt>Static</dt><dd>Yes for a literal NULL style and the type pair; partial for a nullable variable, parameter or column style.</dd>
+      <dt>Do this</dt><dd>Use <code>ISNULL(@style, 0)</code> or drop the style argument.</dd>
+    </dl>
+  </div>
+
+  <div class="item" id="string-bit">
+    <h4>String to bit and string to decimal accept leading blanks and a sign <span class="tag err">Error</span></h4>
+    <p><code>CAST(' 1' AS bit)</code> and <code>CAST('-1' AS bit)</code> raise a conversion error below 130. At 130 leading blanks are skipped, a single <code>+</code> or <code>-</code> sign is skipped together with blanks after it (the sign is discarded, so <code>'-1'</code> gives 1), the text <code>true</code>/<code>false</code> is matched case-insensitively, any other non-digit is an error, and the value is 1 when any digit is non-zero. An empty or sign-only string gives 0. Trailing blanks are always trimmed. For string to <code>decimal</code>/<code>numeric</code>, blanks after the optional sign are skipped at 130 and not below. These turn an error into a value; they do not silently change a value that worked before. Values <span class="tag open">Not yet confirmed</span>.</p>
+  </div>
+
+  <div class="item" id="round-bigint">
+    <h4><code>ROUND(bigint, length &le; -20)</code> <span class="tag err">Error</span></h4>
+    <p>Below 130 an arithmetic overflow error; at 130 the result is 0. For lengths -19 to -1 both levels compute the same integer rounding (half up on the magnitude). There is no double-precision path and no loss of low-order bits at either level.</p>
+  </div>
+
+  <div class="item" id="float-string">
+    <h4>No change: float and real to string</h4>
+    <p>Ordinary <code>CAST(float AS varchar)</code> output is the same at every level; the format depends only on the style. The only level-dependent rendering is the value quoted inside a string-truncation error message (17 significant digits at 130, 16 below).</p>
+  </div>
+
+  <h3 id="l130-persisted">Persisted values and DBCC</h3>
+  <ul>
+    <li>Every change above is evaluated when the expression is evaluated. Persisted computed columns, indexes on computed columns, filtered-index membership and indexed-view rows keep the value computed when the row was written; raising the level does not recompute them. The same expression can therefore hold old-rule and new-rule results inside one index or view.</li>
+    <li>CHECK constraints are evaluated per DML statement; existing rows are not re-validated.</li>
+    <li>After the move, <code>DBCC CHECKDB</code>, <code>CHECKTABLE</code> and <code>CHECKCONSTRAINTS</code> recompute those expressions with the 130 rules and report a mismatch for any value stored under the old rules.</li>
+    <li>Before the move, with trace flag 139 enabled globally, the same DBCC commands evaluate with the 130 rules on a database still below 130. That is the way to find affected persisted data ahead of time. The extended event <code>data_purity_checks_for_dbcompat_130</code> fires where the corrected semantics are evaluated.</li>
+    <li>Affected expressions: datetime to datetime2/time/datetimeoffset with scale 4..7; time to a type with a date at the midnight carry; datetime to integer types; DATEPART and DATEDIFF in ms/mcs/ns on datetime; datetime to decimal/numeric/money/smallmoney; float/real to decimal; smallmoney multiplication.</li>
+    <li>Determinism and persistability of these expressions do not change with the level.</li>
+  </ul>
+
+  <h3 id="l130-seek">Seeks through conversions</h3>
+  <div class="item" id="convert-style-seek">
+    <h4>A column wrapped in <code>CONVERT</code> with a style is no longer seekable <span class="tag perf">Plan</span></h4>
+    <dl class="facts">
+      <dt>Trigger</dt><dd>A predicate on <code>CONVERT(type, col, style)</code> (three arguments) that was seekable below 130 because the conversion preserves order and equality, for example <code>WHERE CONVERT(datetime2(7), dt_col, 121) = @x</code>.</dd>
+      <dt>Change</dt><dd>At 130 a conversion with an explicit style argument is never treated as seekable: the index seek becomes a scan with a residual predicate. The same conversion without a style (<code>CONVERT(datetime2(7), dt_col)</code>) is unaffected.</dd>
+      <dt>Static</dt><dd>Yes.</dd>
+      <dt>Do this</dt><dd>Drop the style on non-string conversions, or move the conversion to the other side of the comparison.</dd>
+    </dl>
+  </div>
+  <div class="item" id="mixed-seek">
+    <h4>datetime / datetime2 key seeks keep their seek predicate</h4>
+    <p>A type mismatch between datetime and datetime2 or datetimeoffset never turns a seek into a scan on its own, at either level. Equality keeps an exact seek with no residual. At 130, a range (<code>&lt; &lt;= &gt; &gt;=</code>) on a datetime2 key compared with a datetime value (or the reverse) seeks on a widened range and keeps the original predicate as a residual on rows the seek returns; below 130 the cast lands on the value and no residual is needed. Memory-optimized tables keep exact ranges. The exact showplan rendering at 130 <span class="tag open">Not yet confirmed</span>.</p>
+  </div>
+
+  <h3 id="l130-plan">Plan shape and performance at 130</h3>
+
+  <div class="item" id="parallel-insert">
+    <h4>Parallel <code>INSERT ... SELECT</code> <span class="tag perf">Plan</span></h4>
+    <dl class="facts">
+      <dt>Trigger</dt><dd><code>INSERT INTO target WITH (TABLOCK) SELECT ...</code> (or a target the session has exclusive access to, such as a local temporary table) where the target is a heap or a clustered columnstore with no nonclustered index, and has no trigger.</dd>
+      <dt>Change</dt><dd>Below optimizer level 130 the insert operator is always serial. From 130 it can run in parallel.</dd>
+      <dt>Exits</dt><dd>Direct comparison: the level hint moves it, the hotfix switch and trace flag 4199 do not.</dd>
+      <dt>Static</dt><dd>Yes for eligibility: hint, target kind, indexes and triggers come from the text and the catalog.</dd>
+      <dt>Do this</dt><dd>Nothing to change in code; it improves by itself after the move.</dd>
+    </dl>
+  </div>
+
+  <div class="item" id="batch-130">
+    <h4>Batch-mode sort and window aggregates <span class="tag perf">Plan</span></h4>
+    <p>Below 130 a sort cannot run in batch mode and window aggregates have no batch-mode implementation, so a batch-mode plan over a columnstore switches back to row mode for them. Both are direct comparisons on the optimizer level (hint honoured, hotfix not). Columnstore batch-mode eligibility as a whole also changes at 130 (gated). Static: partial; the columnstore and the operator shape are visible, the final execution mode is cost-based.</p>
+  </div>
+
+  <div class="item" id="fk-plan">
+    <h4>Foreign-key check plan <span class="tag perf">Plan</span></h4>
+    <p>Below 130 DML on a table referenced by foreign keys is not eligible for the newer referential-check plan. This is a direct comparison. The plan used from 130 is not described here <span class="tag open">Not yet confirmed</span>.</p>
+  </div>
+
+  <div class="item" id="stats-130">
+    <h4>Statistics maintenance <span class="tag perf">Plan</span></h4>
+    <ul>
+      <li><b>Automatic update threshold</b>: below 130 the classic threshold (20 percent of rows plus 500) applies unless trace flag 2371 is on; from 130 the sublinear threshold applies to large tables. Static: level plus table size from the catalog.</li>
+      <li><b>Parallel sampled statistics</b> are used from 130.</li>
+      <li><b>Automatic statistics update on memory-optimized tables</b> is on from 130 and off below.</li>
+      <li>The internal queries the statistics manager runs execute at the latest level regardless of the database level.</li>
+    </ul>
+  </div>
+
+  <div class="item" id="gated-130">
+    <h4>Optimizer and estimator refinements gated at 130 <span class="tag est">Estimate</span> <span class="tag perf">Plan</span></h4>
+    <p>These follow the gated rule (level 130 or the hotfix switch) and apply in whichever estimator the shared code serves. All depend on statistics or costs; they explain plan changes after the move but cannot be predicted per statement.</p>
+    <ul>
+      <li><b>Semi joins</b> (<code>EXISTS</code>, <code>IN (subquery)</code>): a one-sided selectivity calculation is used when one column of an input is in the predicate, and a distinct-count estimate that is only an upper bound is kept as a bound instead of being replaced.</li>
+      <li><b>Anti semi joins</b> (<code>NOT EXISTS</code>, <code>NOT IN</code>, <code>LEFT JOIN ... IS NULL</code>): the surviving fraction is computed as "false or unknown" instead of swapping the true and false parts, so NULLs in nullable join columns are counted differently. A constant anti-join condition (<code>ON 1 = 0</code>) keeps fraction 1.0 at 130 where the old code stored its complement. End-to-end estimate effect <span class="tag open">Not yet confirmed</span>.</li>
+      <li><b>UNION</b> (distinct) gets a lower bound on its estimate in the legacy estimator.</li>
+      <li><b>Spatial join</b> without spatial statistics: the guess becomes <code>min(selectivity from sqrt(cardinality), equality guess)</code> instead of the fixed equality guess.</li>
+      <li><b>Expression-to-expression join</b> (<code>ON f(a.x) = g(b.y)</code>) without statistics: a guess-comparison join calculation replaces the simple-join one.</li>
+      <li><b>Function or expression predicate without a histogram</b>: the new estimator uses the fixed comparison guess (0.1 for equality) instead of a distinct-count estimate.</li>
+      <li><b>Filtered statistics</b>: the comparison interval is passed when asking whether a histogram exists, so filtered statistics covering the interval can be used. Behaviour per estimator <span class="tag open">Not yet confirmed</span>.</li>
+      <li><b>AND of interval and point predicates</b>: an interval-collection calculation is always built when interval conjuncts exist.</li>
+      <li><b>LIKE in a join context</b> uses <code>1 / min(left rows, right rows)</code> instead of the fixed LIKE guess (also with trace flag 4131); LIKE on a column with a histogram falls back to the fixed guess in fewer cases.</li>
+      <li><b>DATEDIFF against a date constant</b> with a histogram: the operands used to rebuild the boundary value are swapped relative to below 130, giving the opposite sign. Numeric effect <span class="tag open">Not yet confirmed</span>.</li>
+      <li><b>Exploration</b>: a correlated join or apply can be pushed into the branches of a <code>UNION ALL</code>; an extra outer-join reordering alternative is produced (also with trace flag 4121); spool alternatives can be vetoed (also with trace flag 4115); a larger rule set is available for generating apply under forced join hints; predicates against recursive CTEs can be pushed further.</li>
+      <li><b>Costing</b>: near-equal row-goal costs are compared with a closeness percentage instead of exact equality; extra exchange placement around a parallel merge join; extra loop-join costing for correlated nested loops with unbound parameters; a sort is no longer considered useful for an apply's outer side when the child is estimated at 50 rows or fewer.</li>
+    </ul>
+  </div>
+
+  <h2 id="l140">130 &rarr; 140</h2>
+
+  <div class="item" id="interleaved">
+    <h4>Interleaved execution for multi-statement table-valued functions <span class="tag perf">Plan</span> <span class="tag est">Estimate</span></h4>
+    <dl class="facts">
+      <dt>Trigger</dt><dd>A multi-statement table-valued function (MSTVF) referenced in <code>FROM</code>.</dd>
+      <dt>Change</dt><dd>Below 140 the function's output gets a fixed guess: 1 row with the legacy estimator, 100 rows with the new one. From 140 the optimizer can pause, run the function, and compile the rest of the statement with the real row count. The fixed guess typically produces nested loops and small memory grants on legacy (spills), and still under-estimates on the new estimator.</dd>
+      <dt>Exits</dt><dd><code>USE HINT('DISABLE_INTERLEAVED_EXECUTION_TVF')</code>, database scoped configuration <code>INTERLEAVED_EXECUTION_TVF = OFF</code>; the level hint moves it.</dd>
+      <dt>Static</dt><dd>Yes: object type from the catalog and the level; the size of the gap depends on the function's real output.</dd>
+      <dt>Do this</dt><dd>Nothing for the plan; it improves after the move. Replacing the MSTVF with an inline table-valued function is better at every level.</dd>
+    </dl>
+  </div>
+
+  <div class="item" id="ncci-dml">
+    <h4>DML on a table with a nonclustered columnstore index <span class="tag perf">Plan</span></h4>
+    <p>Below 140 every nonclustered columnstore index on the DML target is maintained by its own separate, wide delete and insert branch. From 140 it is treated like a rowstore index: it can be maintained by the table's own DML operator (narrow plan) and is separated only by the usual rules (unaligned partitioning, computed columns, large objects, a per-row cost test around 250 rows). Direct comparison: hint honoured, hotfix not. Global trace flag 10223 turns the narrow plan off. Static: yes for the target having such an index. Operator names in the two plan shapes <span class="tag open">Not yet confirmed</span>.</p>
+  </div>
+
+  <div class="item" id="srid">
+    <h4>Spatial index secondary filter: SRID check per row <span class="tag perf">Plan</span></h4>
+    <p>When a spatial index is used for a spatial method predicate, the secondary filter also checks that both values have the same SRID. Below 140 that check converts both spatial values to <code>varbinary(max)</code> and compares their first four bytes, for every row that passes the index filter. From 140 (or with the hotfix switch) the SRIDs are compared directly without the conversion. Static: yes (spatial index plus a spatial method predicate). Magnitude is modest; plan rendering <span class="tag open">Not yet confirmed</span>.</p>
+  </div>
+
+  <div class="item" id="mgf-batch">
+    <h4>Batch-mode memory grant feedback <span class="tag perf">Plan</span></h4>
+    <p>Batch-mode plans get memory grant feedback from level 140 (with <code>BATCH_MODE_MEMORY_GRANT_FEEDBACK</code> on; <code>DISABLE_BATCH_MODE_MEMORY_GRANT_FEEDBACK</code> hint). Run-time behaviour; only the eligibility is static.</p>
+  </div>
+
+  <div class="item" id="gated-140">
+    <h4>Refinements gated at 140 <span class="tag est">Estimate</span> <span class="tag perf">Plan</span></h4>
+    <ul>
+      <li>Bitmap filters pushed through a nested-loops join or apply are costed with the unassigned-selectivity rule instead of halving a negative selectivity.</li>
+      <li><code>UNION ALL</code> under a row goal (<code>TOP</code>, <code>EXISTS</code>, <code>FAST n</code>): the branch with the smallest estimate is placed first, so early termination happens sooner.</li>
+      <li>A collapsed statistics collection asks its child for a distinct count and takes the minimum, instead of returning 0 (floored to 1); affects grouped subqueries. On the new estimator the correlated multi-column density path for distinct counts applies from 140.</li>
+      <li>Row counts of a table with a columnstore index subtract deleted rows.</li>
+      <li>Implied join predicates are added to semi-join estimates (also at 130 under a feature switch).</li>
+      <li>Project pull-up normalization takes an extra path; several histogram translation, distinct-context, range-conversion and constraint fix-up steps branch at 140.</li>
+      <li>Incremental statistics on partitioned tables can change their sampling rate when persisted.</li>
+    </ul>
+  </div>
+
+  <h2 id="l150">140 &rarr; 150</h2>
+
+  <div class="item" id="tv-deferred">
+    <h4>Table-variable deferred compilation <span class="tag perf">Plan</span> <span class="tag est">Estimate</span></h4>
+    <dl class="facts">
+      <dt>Trigger</dt><dd>A statement that reads a table variable.</dd>
+      <dt>Change</dt><dd>Below 150 the statement is compiled before the table variable is filled and the table variable is estimated at 1 row, with either estimator. From 150 compilation is deferred to first execution and the real row count is used.</dd>
+      <dt>Exits</dt><dd>
+<pre><code>deferred = (optimizerLevel &gt;= 150                 -- raw statement level hint if present,
+                                                 -- else module / database level
+             or trace flag 11034                  -- any level; global or session
+             or USE HINT('FORCE_DEFERRED_COMPILATION_TV'))
+       and not USE HINT('DISABLE_DEFERRED_COMPILATION_TV')
+       and DEFERRED_COMPILATION_TV is not OFF     -- database scoped configuration
+       and global or session trace flag 11033 is not on (it turns the level path off)</code></pre>
+        <p>FORCE does not override DISABLE or the database scoped configuration. The hotfix switch has no effect. Neither hint can be set as a Query Store hint.</p>
+      </dd>
+      <dt>Static</dt><dd>Yes.</dd>
+      <dt>Do this</dt><dd>Nothing after the move. Before it, a temporary table, <code>OPTION (RECOMPILE)</code> or the FORCE hint gives a real count.</dd>
+    </dl>
+  </div>
+
+  <div class="item" id="udf-inlining">
+    <h4>Scalar UDF inlining <span class="tag perf">Plan</span></h4>
+    <dl class="facts">
+      <dt>Trigger</dt><dd>A call to an inlineable T-SQL scalar function.</dd>
+      <dt>Change</dt><dd>Below 150 every call is executed per row and forces the plan serial. From 150 the function body is inlined into the calling query.</dd>
+      <dt>Exits</dt><dd>The level is the module or database level, replaced by the statement's <code>QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_n</code> read directly (even when trace flag 11041 disables the hint elsewhere, and without the 170 availability check). The hotfix switch does not enable it. Off with <code>TSQL_SCALAR_UDF_INLINING = OFF</code>, <code>WITH INLINE = OFF</code> on the function, or <code>USE HINT('DISABLE_TSQL_SCALAR_UDF_INLINING')</code> (not settable through Query Store).</dd>
+      <dt>Static</dt><dd>Yes: function body inlineability and level.</dd>
+      <dt>Do this</dt><dd>Check that inlined functions still return what the code expects; inlining changes plans, not function semantics.</dd>
+    </dl>
+  </div>
+
+  <div class="item" id="session-context">
+    <h4><code>SESSION_CONTEXT</code> no longer forces a serial plan <span class="tag perf">Plan</span></h4>
+    <p>Below optimizer level 150 a statement that calls <code>SESSION_CONTEXT</code> is not parallelizable. From 150 it is. Direct comparison: hint honoured, hotfix not. Trace flag 11042 (global, session or <code>QUERYTRACEON</code>) forces the serial plan again at any level; it is not a way to get parallelism below 150. Static: yes.</p>
+  </div>
+
+  <div class="item" id="bmor">
+    <h4>Batch mode on rowstore <span class="tag perf">Plan</span></h4>
+    <p>From optimizer level 150 a query over rowstore tables can use batch-mode operators (direct comparison, no hotfix). Off with <code>BATCH_MODE_ON_ROWSTORE = OFF</code> or trace flag 11080; per statement <code>DISALLOW_BATCH_MODE</code> / <code>ALLOW_BATCH_MODE</code>. Whether batch mode is chosen is decided by cost-based heuristics, so only eligibility is static. Adaptive joins have no level test of their own; they reach rowstore queries through this path.</p>
+  </div>
+
+  <div class="item" id="mgf-row">
+    <h4>Row-mode memory grant feedback <span class="tag perf">Plan</span></h4>
+    <p>Armed from optimizer level 150 (direct comparison). Off with <code>ROW_MODE_MEMORY_GRANT_FEEDBACK = OFF</code>, <code>DISABLE_ROW_MODE_MEMORY_GRANT_FEEDBACK</code>, or global trace flag 9409. Run-time behaviour.</p>
+  </div>
+
+  <div class="item" id="tablesample">
+    <h4><code>TABLESAMPLE (100 PERCENT)</code> with <code>TABLOCK</code> <span class="tag perf">Plan</span></h4>
+    <p>Below 150, a table (not a clustered columnstore) read with <code>TABLESAMPLE</code> at exactly 100 percent together with a <code>TABLOCK</code> hint can only be implemented as a scan of the base structure (heap or clustered index); the optimizer may not pick a narrower nonclustered index scan. From 150 it can. Niche; static from text. Plan outcome <span class="tag open">Not yet confirmed</span>.</p>
+  </div>
+
+  <div class="item" id="gated-150">
+    <h4>Refinements at 150 <span class="tag est">Estimate</span> <span class="tag perf">Plan</span></h4>
+    <ul>
+      <li>Bitmap selectivity propagation excludes the table reached through a key lookup.</li>
+      <li>The semi-join selectivity patch (applied below 150 when the semi selectivity is below the input rows) is no longer applied.</li>
+      <li>NULL is mapped into histogram intervals when translating estimator intervals; histogram comparisons handle bounds differently.</li>
+      <li>Predicates implied by OR terms that share conjuncts are derived, which can add a seekable predicate.</li>
+      <li>Foreign-key checks: when several indexes qualify, an earlier candidate is kept instead of the last match.</li>
+      <li>Exchange placement over few outer rows uses a threshold of DOP &times; 9,000 rows.</li>
+      <li>Spool input required serial for Halloween or plan-forcing spools; table functions can be pushed below joins; equijoin predicates are manufactured in more cases; bitmap pushdown to children is allowed more widely (the last three are direct comparisons).</li>
+      <li>A single rowstore table with no columnstore no longer gets the batch-mode CPU discount (direct comparison).</li>
+      <li>Fewer recompilations for temporary tables in modules.</li>
+    </ul>
+  </div>
+
+  <div class="item" id="trunc-msg">
+    <h4>String truncation message <span class="tag err">Error</span></h4>
+    <p>From 150, with <code>VERBOSE_TRUNCATION_WARNINGS = ON</code>, a truncating insert or update raises message 2628 naming the table, column and value instead of 8152. The statement fails at every level; only the text changes.</p>
+  </div>
+
+  <h2 id="l160">150 &rarr; 160</h2>
+
+  <div class="item" id="psp">
+    <h4>Parameter sensitive plan optimization (PSP) <span class="tag perf">Plan</span></h4>
+    <dl class="facts">
+      <dt>Trigger</dt><dd>A parameterized statement (procedure, <code>sp_executesql</code>, prepared statement) with an equality predicate between a column with a skewed histogram and a parameter.</dd>
+      <dt>Change</dt><dd>From optimizer level 160 (direct comparison; hint honoured, hotfix not) the statement can get a dispatcher with up to three plan variants chosen by the parameter's value range. Below 170 only <code>SELECT</code> statements are eligible.</dd>
+      <dt>Exits</dt><dd>
+        <p>Checked in this order; the first that applies skips PSP:</p>
+        <ol class="small">
+          <li>Running in master, model, msdb or the resource database; in tempdb (eligible only at 170); a temporary stored procedure executed from a user database.</li>
+          <li>Internal or system-generated statements.</li>
+          <li>Statement text above 32,000 bytes or batch above 64,000 bytes without a hint block (exact byte accounting <span class="tag open">Not yet confirmed</span>).</li>
+          <li>Natively compiled module.</li>
+          <li>Auto-parameterized ad hoc text (simple or forced parameterization).</li>
+          <li><code>USE HINT('DISABLE_PARAMETER_SENSITIVE_PLAN')</code>; the engine accepts this spelling, whether it also accepts <code>DISABLE_PARAMETER_SENSITIVE_PLAN_OPTIMIZATION</code> <span class="tag open">Not yet confirmed</span>. This hint does not affect optional parameter optimization.</li>
+          <li><code>OPTION (RECOMPILE)</code> on the statement, or a procedure created <code>WITH RECOMPILE</code>.</li>
+          <li><code>DISABLE_PARAMETER_SNIFFING</code> hint, <code>PARAMETER_SNIFFING = OFF</code>, trace flag 4136.</li>
+          <li>A statement kind that cannot be recompiled; a plan that is not cacheable.</li>
+          <li>The statement reads or writes a table variable or a table-valued parameter.</li>
+          <li>CLR objects; a multi-statement or CLR streaming table-valued function (inline TVFs are expanded and do not count); four-part names, <code>OPENQUERY</code>, <code>OPENROWSET</code>; full-text predicates; an <code>OUTPUT</code> parameter written by the statement; a plan guide or forced plan; the body of a non-inlined scalar function.</li>
+          <li>An unsupported statement kind; no parameter referenced.</li>
+          <li><b>Any local variable referenced anywhere in the statement</b> (not only in the compared predicate); a query over a system-versioned table with <code>FOR SYSTEM_TIME</code>.</li>
+          <li><code>PARAMETER_SENSITIVE_PLAN_OPTIMIZATION = OFF</code> (checked before all of these).</li>
+        </ol>
+        <p>Then predicate selection: only <code>=</code> and null-safe equality between a base-table column and a parameter (inequalities, ranges, <code>LIKE</code>, <code>BETWEEN</code>, <code>IN</code> never qualify; a predicate directly under an <code>OR</code> does not qualify); the parameter type must equal the column type, or be a string no longer than the column, or convert safely without converting the column (a parameter that forces <code>CONVERT_IMPLICIT</code> on the column cannot qualify); an implicit or explicit conversion of the parameter itself is fine; a histogram must exist on the column; the table must have at least 100,000 rows after the other, non-parameter predicates; the histogram's ratio of the largest to the smallest per-step frequency must reach a skew threshold; at most three predicates are kept, the most skewed first, at most one per table below 170. <code>OPTIMIZE FOR UNKNOWN</code> stops PSP; <code>OPTIMIZE FOR (@p = literal)</code> does not by itself <span class="tag open">Not yet confirmed</span>. The skew threshold value and the 100,000-row floor <span class="tag open">Not yet confirmed</span>.</p>
+      </dd>
+      <dt>Static</dt><dd>The exits are static. The row floor is decidable from catalog row counts; the skew threshold needs the histogram.</dd>
+      <dt>Do this</dt><dd>Keep sniffable parameters in the predicate; do not copy them into local variables; do not mix table variables into statements that should benefit.</dd>
+    </dl>
+  </div>
+
+  <div class="item" id="window-pushdown">
+    <h4>Variable filter pushed below a window function <span class="tag perf">Plan</span></h4>
+    <p>A filter on a <code>PARTITION BY</code> column that compares with a variable or parameter, applied over a window function (for example a view with <code>ROW_NUMBER() OVER (PARTITION BY c ...)</code> queried with <code>WHERE c = @v</code>), stays above the window function below 160: every row is ranked before filtering, and an index on <code>c</code> cannot be seeked. From 160, or with the hotfix switch, the predicate is pushed below the window function. Static: yes. Fix before the move: <code>OPTION (RECOMPILE)</code> turns the variable into a constant, which is pushed at every level.</p>
+  </div>
+
+  <div class="item" id="or-union">
+    <h4>OR index union: 64 arms below 160, 100 from 160 <span class="tag perf">Plan</span></h4>
+    <p>An <code>OR</code> whose arms can each be seeked can be planned as a union of index seeks. The number of arms (children of the OR node) is limited to 64 below 160 and to 100 from 160 or with the hotfix switch; beyond the limit no index union is generated (unless forced, for example with <code>FORCESEEK</code>). An <code>IN</code> list is an OR of that many arms. Before the limit is checked, the table's row count must be at least ten times the number of arms unless the union is forced. Whether a same-column OR or IN list is first merged into a multi-range seek, so that the limit never applies to it, and what the plan looks like between 65 and 100 arms, <span class="tag open">Not yet confirmed</span>. Static: arm count, indexes and level yes; the row-count condition depends on statistics.</p>
+  </div>
+
+  <div class="item" id="feedback-160">
+    <h4>DOP feedback and cardinality estimation feedback <span class="tag perf">Plan</span></h4>
+    <p>Both need level 160, Query Store on, and the database scoped configurations <code>DOP_FEEDBACK</code> and <code>CE_FEEDBACK</code> (hints <code>DISABLE_DOP_FEEDBACK</code>, <code>DISABLE_CE_FEEDBACK</code>). They act at run time; a static scan can say only whether a database is eligible.</p>
+  </div>
+
+  <div class="item" id="other-160">
+    <h4>Other 160 changes <span class="tag est">Estimate</span> <span class="tag perf">Plan</span></h4>
+    <ul>
+      <li><b>Batch-mode MIN and MAX</b> over bounded <code>char</code>, <code>nchar</code>, <code>varchar</code>, <code>nvarchar</code>, <code>binary</code>, <code>varbinary</code> become batch capable at 160, but only with trace flag 9420 on; by default nothing changes (whether an instance default differs <span class="tag open">Not yet confirmed</span>).</li>
+      <li><b>Linked servers</b> through non-SQL Server OLE DB providers: below 160 a string constant whose declared type exceeds 4,000 bytes (<code>varchar(4001)</code>, <code>nvarchar(2001)</code>, any <code>max</code> type) keeps the predicate local, so all remote rows are fetched; from 160 the constant's actual length decides. SQL Server providers are unaffected.</li>
+      <li>Equality of <code>$PARTITION</code> against an unsniffed value uses density instead of the histogram; a <code>TOP</code> whose count is NULL is estimated as unknown; the inner side of an apply may run in parallel; a non-sargable pushed-down predicate no longer uses the legacy row-goal path; normalization of <code>UNION</code> (distinct), framed window aggregates and correlated <code>GROUP BY</code> changes; semi-join pull-up over a join fires only when the column sets do not intersect; subquery removal inside <code>CUBE</code> and <code>ROLLUP</code>.</li>
+    </ul>
+  </div>
+
+  <h2 id="l170">160 &rarr; 170</h2>
+
+  <div class="item" id="oppo">
+    <h4>Optional parameter plan optimization (OPPO) <span class="tag perf">Plan</span></h4>
+    <dl class="facts">
+      <dt>Trigger</dt><dd>A catch-all predicate <code>@p IS NULL OR col = @p</code> (the null test and the column predicate in either order, the OR may sit inside a larger AND) where <code>@p</code> is a real parameter.</dd>
+      <dt>Change</dt><dd>From optimizer level 170 (direct comparison) the statement can get a dispatcher with variants compiled for "<code>@p</code> is NULL" and "<code>@p</code> is not NULL", instead of one plan that must serve both.</dd>
+      <dt>Exits</dt><dd>
+        <ul>
+          <li>The null test must be <code>IS NULL</code> or <code>IS NOT NULL</code> on a parameter. A local variable does not qualify; a large-object parameter (<code>varchar(max)</code>, <code>nvarchar(max)</code>, <code>varbinary(max)</code>, <code>xml</code>, <code>text</code>, <code>ntext</code>, <code>image</code>) does not qualify.</li>
+          <li><code>col = ISNULL(@p, col)</code> and <code>col = COALESCE(@p, col)</code> are never matched; they remain catch-all plans at every level.</li>
+          <li>The other disjunct is not checked for being an equality: any predicate that references a base-table column is accepted, and the benefit is then measured by estimating the statement with the null test folded to true and to false; a variant is kept only if the ratio of the two estimates and the folded row count reach thresholds (values <span class="tag open">Not yet confirmed</span>). Whether <code>LIKE</code> and range disjuncts produce a dispatcher in practice <span class="tag open">Not yet confirmed</span>.</li>
+          <li>At most three optional-parameter predicates per statement are optimized; a fourth keeps its catch-all branch <span class="tag open">Not yet confirmed</span>.</li>
+          <li>Every PSP exit except the PSP hint and PSP's database scoped configuration also applies: any local variable in the statement, a table variable or TVP, RECOMPILE, a TVF, CLR, distributed queries, full text, plan guides, scalar function bodies, natively compiled modules, system databases, large text, auto-parameterized text, <code>FOR SYSTEM_TIME</code>, <code>PARAMETER_SNIFFING = OFF</code>, <code>DISABLE_PARAMETER_SNIFFING</code>.</li>
+          <li>Own switches: <code>OPTIONAL_PARAMETER_OPTIMIZATION = OFF</code>, <code>USE HINT('DISABLE_OPTIONAL_PARAMETER_OPTIMIZATION')</code>.</li>
+          <li><code>OPTIMIZE FOR UNKNOWN</code> does not stop the matcher; whether the plan still gets a dispatcher <span class="tag open">Not yet confirmed</span>.</li>
+        </ul>
+      </dd>
+      <dt>Static</dt><dd>The shape and every exit are static; whether a dispatcher is actually built depends on estimates.</dd>
+      <dt>Do this</dt><dd>Below 170, keep <code>OPTION (RECOMPILE)</code> or dynamic SQL for catch-all searches. At 170, write the <code>@p IS NULL OR col = @p</code> form rather than <code>ISNULL</code>/<code>COALESCE</code>, and keep local variables out of the statement.</dd>
+    </dl>
+  </div>
+
+  <div class="item" id="psp-170">
+    <h4>PSP extended to DML and tempdb <span class="tag perf">Plan</span></h4>
+    <p>From 170, PSP and OPPO also accept <code>INSERT</code>, <code>UPDATE</code>, <code>DELETE</code> (except Service Broker <code>RECEIVE</code>), <code>MERGE</code> and <code>INSERT ... EXEC</code>, but not DML issued through a cursor and never a cursor <code>FETCH</code>; statements running in tempdb become eligible; and PSP keeps one predicate per base-table reference instead of per table, so several parameters against one table can each be selected.</p>
+  </div>
+
+  <div class="item" id="starjoin">
+    <h4>Star-join index strategy under HASH or MERGE join hints <span class="tag perf">Plan</span></h4>
+    <p>Below 170, when join hints forbid loop joins (<code>OPTION (HASH JOIN)</code>, <code>MERGE JOIN</code>), the star-join index-strategy rules stay enabled and can still produce an index-lookup star plan. From 170 they are removed together with the apply rules (direct comparison, no hotfix). Fact-table detection depends on statistics, so not statically decidable.</p>
+  </div>
+
+  <div class="item" id="trie">
+    <h4>String-statistics (trie) estimates narrowed <span class="tag est">Estimate</span></h4>
+    <p>Range and <code>LIKE</code> estimates may use the string summary stored with statistics. From 170 (or with the hotfix switch) only <code>char</code>/<code>varchar</code> with a non-UTF-8 collation and <code>nchar</code>/<code>nvarchar</code> keep it; <code>binary</code>, <code>varbinary</code>, <code>text</code>, <code>ntext</code>, <code>image</code> and UTF-8-collated <code>char</code>/<code>varchar</code> fall back to the histogram. The direction of the estimate change is data dependent.</p>
+  </div>
+
+  <div class="item" id="other-170">
+    <h4>Other 170 changes <span class="tag est">Estimate</span> <span class="tag perf">Plan</span></h4>
+    <ul>
+      <li>A hash aggregate is implementable only when all grouping keys are comparable (direct comparison).</li>
+      <li>For <code>UNION</code> (distinct) implemented by merge, the required sort order is no longer padded with the remaining output columns.</li>
+      <li><code>WHERE rn = constant</code> over <code>ROW_NUMBER()</code> can be rewritten to an aggregate even when the partition column is nullable (below 170 it had to be NOT NULL).</li>
+      <li>An index union is abandoned when one branch has fewer seek predicates than the best single index.</li>
+      <li>Deeply nested <code>IIF</code> (more than 15 levels) is flagged before batch-mode eligibility; the consequence is not established.</li>
+      <li>Ascending-key estimates beyond the histogram and histogram interval translation are refined; data dependent.</li>
+    </ul>
+  </div>
+
+  <h2 id="estimator">Legacy versus new estimator</h2>
+  <p>The two estimators differ most where the optimizer has nothing to measure: no usable statistics, a local variable whose value is not sniffed, <code>OPTIMIZE FOR UNKNOWN</code>, an opaque expression, or a fixed row source. Those are the "guess" shapes below; their numbers are functions of the table cardinality <code>N</code> and do not depend on data. Everything with a histogram is data dependent.</p>
+  <div class="callout">
+    <p>A guess applies only when the column has no histogram. With <code>AUTO_CREATE_STATISTICS</code> on, a base-table column of an eligible type gets statistics at its first compilation, so the guess formulas do not apply to it. They apply to columns that cannot carry automatic statistics (columns that are not base-table columns, such as function outputs, and some types), to databases with automatic creation off, and to expressions with no statistics of their own.</p>
+  </div>
+
+  <h3 id="ce-guesses">Fixed guesses</h3>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Predicate (unknown value)</th><th>Legacy</th><th>New</th></tr></thead>
+    <tbody>
+      <tr><td><code>col = @v</code></td><td>selectivity <code>N^-0.25</code>, i.e. <code>N^0.75</code> rows</td><td><code>N^0.5</code> rows, at least 1 row</td></tr>
+      <tr><td>&nbsp;&nbsp;at N = 10,000</td><td class="num">1,000 rows</td><td class="num">100 rows</td></tr>
+      <tr><td>&nbsp;&nbsp;at N = 1,000,000</td><td class="num">31,623 rows</td><td class="num">1,000 rows</td></tr>
+      <tr><td><code>col &lt;&gt; @v</code></td><td><code>1 - N^-0.25</code></td><td>0.9 (a literal two-sided form measures 0.51 <span class="tag open">Not yet confirmed</span>)</td></tr>
+      <tr><td><code>&lt; &lt;= &gt; &gt;=</code></td><td>0.3</td><td>0.3</td></tr>
+      <tr><td><code>BETWEEN</code> literals</td><td>0.09 (0.3 &times; 0.3)</td><td>0.09</td></tr>
+      <tr><td><code>BETWEEN</code> variables</td><td>0.09</td><td><code>0.3 &times; 0.3^0.5</code> = 0.1643</td></tr>
+      <tr><td><code>BETWEEN</code> identical bounds</td><td>&nbsp;</td><td>collapses to the equality guess</td></tr>
+      <tr><td><code>IS NULL</code></td><td>equality guess</td><td><code>N^0.5</code> rows</td></tr>
+      <tr><td><code>IS NOT NULL</code></td><td>0.9</td><td>0.9</td></tr>
+      <tr><td><code>col1 = col2</code> (same table)</td><td>equality form <span class="tag open">Not yet confirmed</span> (0.1 constant or <code>N^-0.25</code>)</td><td>0.1</td></tr>
+      <tr><td><code>col1 &lt; col2</code>, <code>col1 &lt;&gt; col2</code> (same table)</td><td>0.3 for ranges</td><td>0.3 ranges, 0.9 not-equal</td></tr>
+      <tr><td><code>f(col) = value</code></td><td>0.1 at 10,000 rows</td><td>0.1</td></tr>
+      <tr><td>bit column <code>= value</code></td><td>equality guess</td><td>equality guess, not special-cased</td></tr>
+      <tr><td>bare boolean expression</td><td>0.5 (0.33 nullable)</td><td>0.5 (0.33 nullable)</td></tr>
+      <tr><td><code>LIKE</code> without wildcard</td><td>0.1</td><td>0.09</td></tr>
+      <tr><td><code>LIKE</code> with wildcards</td><td><code>min(1, max(1, ln C) &times; max(1, W) &times; 0.09 / A)</code>; A = literal characters, W = wildcard runs, C = average column width; A = 0 gives 1.0 if W &gt; 0, else 0.09; A above the column length gives 0</td><td>0.09 flat</td></tr>
+    </tbody>
+  </table></div>
+  <p class="small muted">Legacy <code>LIKE</code> examples on the formula: <code>'ab%'</code> 0.1036, <code>'%ab%'</code> 0.2072, an unknown pattern 0.0345.</p>
+
+  <h3 id="ce-combine">Combining predicates and IN lists</h3>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Combination</th><th>Legacy</th><th>New (default)</th></tr></thead>
+    <tbody>
+      <tr><td>AND of guessed equalities on k distinct columns</td><td><code>N^-(1/4 + 1/16 + 1/64 + 1/256 + 1/256 ...)</code>, clamped to the smallest child</td><td>exponential backoff: sort ascending, keep the four smallest, <code>s1 &times; s2^(1/2) &times; s3^(1/4) &times; s4^(1/8)</code></td></tr>
+      <tr><td>AND of constant guesses (ranges, LIKE, bit)</td><td>multiplied, undamped</td><td>backoff</td></tr>
+      <tr><td>OR</td><td><code>1 - &prod;(1 - s_i)</code>, independence, no cap</td><td><code>1 - backoff(1 - s_i)</code>, four-term cap</td></tr>
+      <tr><td><code>col IN (m distinct values)</code>, no statistics</td><td><code>1 - (1 - N^-0.25)^m</code>; at 10,000 rows IN-2 1,900, IN-5 4,095 rows</td><td>an OR of m equalities: <code>1 - backoff of m values of (1 - N^-0.5)</code>; at 10,000 rows IN-2 149.6, IN-5 and any longer list 186.7 rows. No list-size threshold. Where the list is rewritten into the OR <span class="tag open">Not yet confirmed</span></td></tr>
+    </tbody>
+  </table></div>
+  <p>Strategy switches (new estimator): <code>ASSUME_MIN_SELECTIVITY_FOR_FILTER_ESTIMATES</code> (trace flag 9471) takes the minimum; <code>ASSUME_FULL_INDEPENDENCE_FOR_FILTER_ESTIMATES</code> (9472) multiplies; <code>ASSUME_PARTIAL_CORRELATION_FOR_FILTER_ESTIMATES</code> is the default backoff. On the legacy estimator trace flag 4137 selects minimum selectivity. Same-column OR terms are first merged into intervals.</p>
+
+  <h3 id="ce-sources">Fixed row sources</h3>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Source</th><th>Legacy</th><th>New</th><th>Changes with level</th></tr></thead>
+    <tbody>
+      <tr><td>Multi-statement TVF</td><td class="num">1</td><td class="num">100 (1 with trace flag 9488)</td><td>Real count with interleaved execution from 140</td></tr>
+      <tr><td>Table variable</td><td class="num">1</td><td class="num">1</td><td>Real count with deferred compilation from 150</td></tr>
+      <tr><td>Temporary table created in the same batch</td><td colspan="2">real count at compile time</td><td>no</td></tr>
+      <tr><td>Inline TVF</td><td colspan="2">expanded like a view, no fixed guess</td><td>no</td></tr>
+      <tr><td><code>STRING_SPLIT</code>, <code>OPENJSON</code>, regular-expression TVFs</td><td class="num">50</td><td class="num">50</td><td>no</td></tr>
+      <tr><td><code>TOP (@local)</code></td><td class="num">100</td><td class="num">100</td><td>NULL count treated as unknown from 160</td></tr>
+    </tbody>
+  </table></div>
+  <p><b>Runtime constants.</b> The legacy estimator gives an expression such as <code>DATEADD(day, -30, GETDATE())</code> no value and falls back to the guesses (0.3 for a range). The new estimator evaluates it at compile time and can use the histogram. Which expressions yield a value <span class="tag open">Not yet confirmed</span>.</p>
+  <p><b>Ascending keys.</b> The new estimator extrapolates for values beyond the last histogram step on an ascending key (trace flag 9489 disables this). The legacy estimator estimates 1 row there unless <code>ENABLE_HIST_AMENDMENT_FOR_ASC_KEYS</code> or trace flags 2389, 2390 or 4139 amend the histogram. Magnitudes are data dependent <span class="tag open">Not yet confirmed</span>.</p>
+
+  <h3 id="ce-joins">Joins</h3>
+  <ul>
+    <li><b>Equality join without statistics</b> (new): selectivity <code>1 / min(left rows, right rows)</code>, so the join returns <code>max(left, right)</code> rows. For semi and anti joins and non-equality joins: the comparison guess (0.1, 0.3 or 0.9).</li>
+    <li><b>Equality join with distinct counts</b> (new): base containment by default, <code>1 / min(d1, d2)</code> from the join columns' distinct counts, then adjusted for redundant filters. <code>ASSUME_JOIN_PREDICATE_DEPENDS_ON_FILTERS</code> (trace flag 9476) switches to simple containment, using table cardinalities. A semi or anti join keeps the full side (selectivity 1.0 from this step).</li>
+    <li><b>Legacy</b>: simple containment; spatial joins without spatial statistics use the equality guess (refined at 130, see above).</li>
+    <li>Anti-join and constant-condition changes at 130 and the semi-join changes at 130 and 140 are listed under those levels.</li>
+  </ul>
+
+  <h3 id="ce-versions">What model versions change and do not change</h3>
+  <ul>
+    <li>Moving between legacy and new is the big step: every guess, combination and join rule above changes.</li>
+    <li>Within the new estimator, model versions 130 to 170 change no guess-only formula. The per-level estimate changes listed under each level come from the gated optimizer decisions, which also apply to legacy-estimator code where the code is shared, and which the hotfix switch lifts. A database at 130 with <code>LEGACY_CARDINALITY_ESTIMATION = ON</code> still takes the 130 branches inside the legacy code; a database at 120 on the new estimator takes the below-130 branches.</li>
+    <li>Some features require the new estimator and are unavailable under the legacy one.</li>
+  </ul>
+
+  <h3 id="ce-decidable">What is decidable</h3>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Difference</th><th>Estimate gap decidable from code and catalog</th><th>Plan change decidable</th></tr></thead>
+    <tbody>
+      <tr><td>Equality guess <code>N^0.75</code> vs <code>N^0.5</code></td><td>yes, a formula of the row count, once the catalog proves no statistics exist</td><td>no, plan choice depends on costs</td></tr>
+      <tr><td>AND, OR, IN combinations of guesses on distinct columns</td><td>yes</td><td>no</td></tr>
+      <tr><td><code>LIKE</code> guess</td><td>yes for literal patterns (column width from the catalog)</td><td>no</td></tr>
+      <tr><td>MSTVF 1 vs 100 rows</td><td>yes</td><td>no in general</td></tr>
+      <tr><td>Table variable 1 row vs real count</td><td>yes</td><td>no</td></tr>
+      <tr><td>Anti-join complement, DATEDIFF boundary, histogram-based refinements</td><td>no</td><td>no</td></tr>
+    </tbody>
+  </table></div>
+  <p>A precise finding about the estimator can therefore state an estimate difference, never a plan change.</p>
+
+  <h2 id="errors">Changes that add or remove an error</h2>
+  <p>Not silent, but they block or unblock code during a move, so they belong in a migration checklist.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Level</th><th>Change</th></tr></thead>
+    <tbody>
+      <tr><td>110</td><td><code>datetime + x</code> where <code>x</code> is <code>date</code>, <code>time</code>, <code>datetime2</code>, <code>datetimeoffset</code>, a binary-like type or <code>uniqueidentifier</code> is accepted below 110 and an operand type error from 110.</td></tr>
+      <tr><td>110</td><td>Spatial values with curves (<code>CIRCULARSTRING</code> and others) and some invalid geography input raise an error below 110 and are accepted from 110; geography validity rules differ below 110.</td></tr>
+      <tr><td>110, 120</td><td>Additional recursive CTE restrictions; at 120 duplicate output column names in a recursive CTE resolve differently.</td></tr>
+      <tr><td>110</td><td><code>NEXT VALUE FOR</code> in a statement under <code>SET ROWCOUNT</code> is checked from 110.</td></tr>
+      <tr><td>110, 130</td><td>Encryption with deprecated symmetric algorithms is refused (some from 110, RC2/RC4/DES/DESX/3DES variants from 130); decryption still works. From 130, <code>HASHBYTES</code> with deprecated algorithms and certificate or asymmetric-key operations with deprecated algorithms raise an error.</td></tr>
+      <tr><td>120</td><td><code>OUTPUT ... INTO</code> a table with an identity column is checked for identity-insert violations from 120; silently allowed below.</td></tr>
+      <tr><td>130</td><td><code>date</code> before 1753 compared with <code>datetime</code>: error below 130, result at 130. String to <code>bit</code>/<code>decimal</code> with leading blanks or a sign: error below, value at 130. <code>ROUND(bigint, &le; -20)</code>: error below, 0 at 130. <code>STRING_SPLIT</code> becomes available.</td></tr>
+      <tr><td>150</td><td>Verbose truncation message 2628 instead of 8152 (message text only).</td></tr>
+      <tr><td>160</td><td><code>GENERATE_SERIES</code> becomes available.</td></tr>
+      <tr><td>170</td><td><code>REGEXP_LIKE</code> is accepted as a built-in only from 170; below 170 the call fails at parse time and the name is not looked up as a user function. <code>REGEXP_MATCHES</code>, <code>REGEXP_SPLIT_TO_TABLE</code> and <code>AI_GENERATE_CHUNKS</code> need 170. The exact error text <span class="tag open">Not yet confirmed</span>.</td></tr>
+      <tr><td>any</td><td>Two different <code>QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_n</code> hints; conflicting estimator hints and trace flags; <code>QUERYTRACEON</code> without sysadmin; <code>time</code> compared with another date or time type.</td></tr>
+    </tbody>
+  </table></div>
+
+  <h2 id="strategy">Migration strategy</h2>
+  <p>The facts above split a move into three independent parts that can be staged separately: conversion results (language level, cannot be pinned per statement), optimizer behaviour (optimizer level, can be pinned per statement or lifted wholesale by the hotfix switch), and the estimator (pinned by a database scoped configuration or per statement).</p>
+
+  <h3>1. Inventory what is in force today</h3>
+  <ul>
+    <li>Database compatibility level of every database the code runs in.</li>
+    <li><code>sys.database_scoped_configurations</code>: <code>LEGACY_CARDINALITY_ESTIMATION</code>, <code>QUERY_OPTIMIZER_HOTFIXES</code>, <code>PARAMETER_SNIFFING</code>, and the settings that matter at the target level (<code>TSQL_SCALAR_UDF_INLINING</code>, <code>DEFERRED_COMPILATION_TV</code>, <code>INTERLEAVED_EXECUTION_TVF</code>, <code>BATCH_MODE_ON_ROWSTORE</code>, <code>PARAMETER_SENSITIVE_PLAN_OPTIMIZATION</code>, <code>OPTIONAL_PARAMETER_OPTIMIZATION</code>), including their <code>FOR SECONDARY</code> values.</li>
+    <li>Global trace flags (<code>DBCC TRACESTATUS(-1)</code>): 4199, 9481, 2312, 2371, 4136, 11042 and any others in the startup parameters.</li>
+    <li>Plan guides (<code>sys.plan_guides</code>) and Query Store hints (<code>sys.query_store_query_hints</code>): both replace the hints written in the code.</li>
+    <li>Statement hints in the code: <code>QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_n</code>, <code>FORCE_LEGACY_CARDINALITY_ESTIMATION</code>, <code>ENABLE_QUERY_OPTIMIZER_HOTFIXES</code>, <code>QUERYTRACEON</code>.</li>
+  </ul>
+
+  <h3>2. Fix silent result changes before raising the level</h3>
+  <p>These change results the moment the database level changes, and no hint pins them back. Find and fix them first:</p>
+  <ul>
+    <li>Mixed <code>datetime</code> / <code>datetime2</code> or <code>datetimeoffset</code> comparisons (scale 3 or more), including parameters and variables declared with the other type, <code>IN</code>, <code>BETWEEN</code> and joins.</li>
+    <li>Conversions from <code>datetime</code> to <code>datetime2</code>, <code>time</code> or <code>datetimeoffset</code> with scale 4 to 7, explicit or on write.</li>
+    <li><code>DATEPART</code> and <code>DATEDIFF</code> in milliseconds, microseconds or nanoseconds on <code>datetime</code>.</li>
+    <li><code>CONVERT</code> or <code>TRY_CONVERT</code> with a style that can be NULL.</li>
+    <li><code>smallmoney * smallmoney</code>; <code>float</code>/<code>real</code> to <code>decimal</code> with large scales; <code>datetime</code> to integer types.</li>
+    <li>Persisted computed columns, indexed views, filtered indexes and CHECK constraints over any of the above. Run DBCC CHECKDB with global trace flag 139 before the move to find stored values that the new rules would compute differently, and plan to rebuild them after.</li>
+    <li>For databases at 100 or 110: <code>SOUNDEX</code>, <code>xml.exist() = 0</code> on nullable xml, double-byte <code>SUBSTRING</code>, OPENXML alias decimals, date-to-text with month names under non-English sessions, <code>MERGE $action</code> under a separate catalog collation, and deployment scripts that alter disabled triggers.</li>
+  </ul>
+  <div class="callout warn">
+    <p>A <code>QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_n</code> hint, a plan guide or a Query Store hint pins plans, not results. After the database level changes, a statement hinted back to 120 still computes datetime, conversion and style results with the new database level's rules.</p>
+  </div>
+
+  <h3>3. Separate the estimator from the level</h3>
+  <p>A common, safe sequence: raise the database level with <code>LEGACY_CARDINALITY_ESTIMATION = ON</code>, so that result changes and the direct-comparison features are taken first while estimates stay on the model the workload was tuned for; then capture a Query Store baseline and turn the new estimator on. Remember what that leaves in place: the gated per-level refinements still switch on with the level even under the legacy estimator, and <code>FORCE_DEFAULT_CARDINALITY_ESTIMATION</code> is a no-op for statements whose optimizer level is below 120.</p>
+
+  <h3>4. What improves by itself</h3>
+  <ul>
+    <li>130: parallel <code>INSERT ... SELECT</code> with <code>TABLOCK</code>; batch-mode sort and window aggregates; sublinear statistics update threshold on large tables; parallel sampled statistics.</li>
+    <li>140: interleaved execution for MSTVFs; narrow DML plans with nonclustered columnstore indexes; batch-mode memory grant feedback; direct SRID check in spatial filters.</li>
+    <li>150: table-variable deferred compilation; scalar UDF inlining; batch mode on rowstore; row-mode memory grant feedback; parallel plans with <code>SESSION_CONTEXT</code>.</li>
+    <li>160: PSP; variable filters pushed below window functions; index union up to 100 OR arms; DOP and CE feedback.</li>
+    <li>170: optional parameter optimization; PSP and OPPO for DML.</li>
+  </ul>
+  <p>Each of these is blocked by anything that keeps the statement's optimizer level below its threshold: the database level, a module's recorded level, a <code>QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_n</code> hint inline, in a plan guide or in a Query Store hint. The hotfix switch does not deliver any of the direct ones; it only delivers the gated refinements.</p>
+
+  <h3>5. What can regress, and how to pin it</h3>
+  <ul>
+    <li>Estimates: the legacy-to-new step and the gated refinements. Detect with Query Store regression reports after the move. Pin a regressed statement with a Query Store hint: <code>USE HINT('FORCE_LEGACY_CARDINALITY_ESTIMATION')</code> for estimator regressions, <code>QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_n</code> for plan-shape regressions. Remember that the level hint also turns off every direct feature above <code>n</code> for that statement and, below 120, also selects the legacy estimator.</li>
+    <li>PSP or OPPO dispatchers that do not help: <code>DISABLE_PARAMETER_SENSITIVE_PLAN</code>, <code>DISABLE_OPTIONAL_PARAMETER_OPTIMIZATION</code>, or the database scoped configurations.</li>
+    <li>Scalar UDF inlining or table-variable deferred compilation that hurts: these hints are not accepted as Query Store hints; use the database scoped configuration, <code>WITH INLINE = OFF</code> on the function, or a code change.</li>
+    <li>Trace flag 4199 or <code>QUERY_OPTIMIZER_HOTFIXES</code> on an old level gives the newer gated optimizer fixes without moving the level, but none of the direct features and none of the result changes. It cannot turn a gated change off at or above its level.</li>
+  </ul>
+
+  <h3>6. What a static scan can decide</h3>
+  <p>From code plus catalog: every silent result change in this page (operand types, styles, collations, nullability, level), the eligibility of every direct feature (level, hints, database scoped configurations, object kinds), PSP and OPPO exits, and estimate differences for guess-only shapes. Not decidable: whether a plan changes, histogram-based estimate changes, and anything replaced by a plan guide or Query Store hint the scan cannot see.</p>
+
+  <h2 id="open">Not yet confirmed</h2>
+  <p>Each item below is expected behaviour that still needs a test on a live server.</p>
+  <ul>
+    <li>Level 170 availability by default (the 170 hint and <code>ALTER DATABASE ... SET COMPATIBILITY_LEVEL = 170</code>) on an unmodified instance.</li>
+    <li>Effect of <code>QUERYTRACEON 11034</code>; <code>QUERYTRACEON</code> inside a Query Store hint for a caller that is not sysadmin.</li>
+    <li>Physical join handling of an uncast datetime/datetime2 equality at 130; the +00:00 assumption for datetime against datetimeoffset; the showplan form of mixed-type range seeks; NULL style in batch mode; explicit style -1 for binary-to-string conversions.</li>
+    <li>Legacy digit strings for float to decimal.</li>
+    <li>The exact row set of <code>xml.exist() = 0</code> below 110; SOUNDEX examples (including lowercase input); date-to-text month strings per language; <code>MERGE $action</code> collation outcome; <code>ALTER TRIGGER</code> on a disabled trigger; string to bit values.</li>
+    <li>PSP skew threshold value and the 100,000-row floor; <code>OPTIMIZE FOR</code> effect on PSP and OPPO; OPPO acceptance thresholds; OPPO with <code>LIKE</code> and range disjuncts; the limit of three OPPO predicates; the longer PSP hint spelling; exact text-length accounting.</li>
+    <li>Index union with <code>IN</code> lists and same-column ORs between 65 and 100 arms; narrow NCCI DML plan operators; <code>TABLESAMPLE</code> plan at 140 versus 150; SRID filter plan shape; batch-mode string MIN/MAX default.</li>
+    <li>Foreign-key check plan at 130.</li>
+    <li>Estimator: legacy same-table <code>col = col</code>; the 0.51 two-sided <code>&lt;&gt;</code> literal; where IN lists become ORs; filtered-statistics matching per estimator; runtime-constant expressions; ascending-key magnitudes; anti-join complement and DATEDIFF boundary effects end to end.</li>
+    <li>Error number and text for <code>REGEXP_LIKE</code> below 170.</li>
+    <li>A corner of <code>SIGN</code> on <code>decimal(38,38)</code>, whose argument type derivation differs by level.</li>
+  </ul>
+
+  <footer>
+    <span>Part of <a href="index.html">SilentScan</a>, a static analyser for SQL Server code.</span>
+    <span><a href="rules.html">Rule catalog</a> &middot; <a href="https://github.com/bhattumang7/mssql-silentscan">Source</a></span>
+  </footer>
+</main>
+</body>
+</html>
