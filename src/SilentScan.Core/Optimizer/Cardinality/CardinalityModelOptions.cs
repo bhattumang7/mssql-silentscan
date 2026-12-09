@@ -64,7 +64,7 @@ public sealed record CardinalityModelOptions(
             && (StatementHints.UsesHint(effectiveHints, "ASSUME_CORRELATED_DISTINCT_VALUES")
                 || model.TraceFlagActive(10074) == Knowledge.Yes);
 
-        var deferredTv = ResolveDeferredTableVariableCompilation(catalog, model, effectiveHints, level);
+        var deferredTv = ResolveDeferredTableVariableCompilation(catalog, model, effectiveHints, model.PreOptimizerLevel ?? level);
 
         return new CardinalityModelOptions(
             Estimator: estimator,
@@ -114,15 +114,25 @@ public sealed record CardinalityModelOptions(
         DatabaseCatalog catalog,
         StatementOptimizerModel model,
         IList<OptimizerHint> hints,
-        int level)
+        int preOptimizerLevel)
     {
         if (StatementHints.UsesHint(hints, "DISABLE_DEFERRED_COMPILATION_TV")
-            || model.TraceFlagActive(11033) == Knowledge.Yes
             || catalog.IsScopedConfigurationDisabled("DEFERRED_COMPILATION_TV"))
         {
             return false;
         }
 
-        return level >= 150 || model.TraceFlagActive(11034) == Knowledge.Yes;
+        if (StatementHints.UsesHint(hints, "FORCE_DEFERRED_COMPILATION_TV")
+            || model.TraceFlagActive(11034) == Knowledge.Yes)
+        {
+            return true;
+        }
+
+        if (model.TraceFlagActive(11033) == Knowledge.Yes)
+        {
+            return false;
+        }
+
+        return preOptimizerLevel >= 150;
     }
 }

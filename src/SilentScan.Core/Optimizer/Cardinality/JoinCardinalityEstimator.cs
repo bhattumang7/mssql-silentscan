@@ -91,16 +91,13 @@ public static class JoinCardinalityEstimator
             : 0.0;
 
         var combined = innerRows + leftAntiRows + rightAntiRows;
-        if (options.Estimator == CardinalityEstimator.Legacy)
+        var floor = joinKind switch
         {
-            var floor = joinKind switch
-            {
-                JoinKind.LeftOuter => left.FilteredRows,
-                JoinKind.RightOuter => right.FilteredRows,
-                _ => Math.Max(left.FilteredRows, right.FilteredRows),
-            };
-            combined = Math.Max(combined, floor);
-        }
+            JoinKind.LeftOuter => left.FilteredRows,
+            JoinKind.RightOuter => right.FilteredRows,
+            _ => Math.Max(left.FilteredRows, right.FilteredRows),
+        };
+        combined = Math.Max(combined, floor);
 
         return CardinalityConstants.ApplyRowFloor(combined, options.DisableOneRowFloor);
     }
@@ -251,8 +248,16 @@ public static class JoinCardinalityEstimator
             var exposedStat = HistogramEvaluator.FindLeadingColumnStatistics(exposed.Table, exposedCol);
             var otherStat = HistogramEvaluator.FindLeadingColumnStatistics(other.Table, otherCol);
 
-            var dExposed = ResolveJoinColumnDistinct(exposed, exposedCol, exposedStat, useSimple) ?? Math.Max(1.0, exposed.BaseRows);
-            var dOther = ResolveJoinColumnDistinct(other, otherCol, otherStat, useSimple) ?? Math.Max(1.0, other.BaseRows);
+            var resolvedExposed = ResolveJoinColumnDistinct(exposed, exposedCol, exposedStat, useSimple);
+            var resolvedOther = ResolveJoinColumnDistinct(other, otherCol, otherStat, useSimple);
+            if (resolvedExposed is null && resolvedOther is null)
+            {
+                selectivity *= CardinalityConstants.SelectivityEqual;
+                continue;
+            }
+
+            var dExposed = resolvedExposed ?? Math.Max(1.0, exposed.BaseRows);
+            var dOther = resolvedOther ?? Math.Max(1.0, other.BaseRows);
 
             var sel = Math.Min(dExposed, dOther) / Math.Max(1.0, dExposed);
             selectivity *= CardinalityConstants.ClampSelectivity(sel);
@@ -318,16 +323,24 @@ public static class JoinCardinalityEstimator
         double scaleR,
         bool useSimpleContainment)
     {
-        var avgL = leftInterval.RangeRows / leftInterval.RangeDistinct;
-        var avgR = rightInterval.RangeRows / rightInterval.RangeDistinct;
-
         if (useSimpleContainment)
         {
-            var dLFilt = leftInterval.RangeDistinct * scaleL;
-            var dRFilt = rightInterval.RangeDistinct * scaleR;
-            return Math.Min(dLFilt, dRFilt) * avgL * avgR;
+            var rowsLFilt = leftInterval.RangeRows * scaleL;
+            var rowsRFilt = rightInterval.RangeRows * scaleR;
+            var dLFilt = GroupByAndTopCardinalityEstimator.ScaleDistinctCountForFilter(leftInterval.RangeRows, leftInterval.RangeDistinct, rowsLFilt);
+            var dRFilt = GroupByAndTopCardinalityEstimator.ScaleDistinctCountForFilter(rightInterval.RangeRows, rightInterval.RangeDistinct, rowsRFilt);
+            if (dLFilt <= 0.0 || dRFilt <= 0.0)
+            {
+                return 0.0;
+            }
+
+            var avgLFilt = rowsLFilt / dLFilt;
+            var avgRFilt = rowsRFilt / dRFilt;
+            return Math.Min(dLFilt, dRFilt) * avgLFilt * avgRFilt;
         }
 
+        var avgL = leftInterval.RangeRows / leftInterval.RangeDistinct;
+        var avgR = rightInterval.RangeRows / rightInterval.RangeDistinct;
         var matched = Math.Min(leftInterval.RangeDistinct, rightInterval.RangeDistinct);
         return matched * avgL * avgR;
     }

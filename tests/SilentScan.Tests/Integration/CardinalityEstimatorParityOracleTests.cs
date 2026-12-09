@@ -235,6 +235,48 @@ public sealed class CardinalityEstimatorParityOracleTests : IAsyncLifetime
             $"Estimate mismatch for '{sql}': SilentScan={ourEstimate:F4}, SQLServer={serverEstimate:F4}, diff={diff:F4} > allowed={allowed:F4}");
     }
 
+    [Fact]
+    public async Task FreshStatsOutOfBounds_AndStrictGreaterThanMax_MatchSqlServer2025()
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            CREATE TABLE dbo.FreshSeq (
+                Id INT NOT NULL PRIMARY KEY CLUSTERED,
+                SeqKey INT NOT NULL
+            );
+            GO
+            CREATE NONCLUSTERED INDEX IX_FreshSeq_SeqKey ON dbo.FreshSeq (SeqKey);
+            GO
+            WITH N AS (
+                SELECT TOP (10000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n
+                FROM sys.all_objects a CROSS JOIN sys.all_objects b
+            )
+            INSERT INTO dbo.FreshSeq (Id, SeqKey)
+            SELECT n, ((n - 1) % 100) + 1 FROM N;
+            GO
+            UPDATE STATISTICS dbo.FreshSeq WITH FULLSCAN;
+            GO
+            WITH M AS (
+                SELECT TOP (500) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n
+                FROM sys.all_objects
+            )
+            INSERT INTO dbo.FreshSeq (Id, SeqKey)
+            SELECT 10000 + n, 100 + n FROM M;
+            """,
+            _databaseName);
+
+        var connectionString = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connectionString).ReadAsync();
+        var table = catalog.Find("dbo.FreshSeq")!;
+        var newOpts = CardinalityModelOptions.New(160);
+
+        await AssertParityAsync(
+            connectionString,
+            "SELECT Id FROM dbo.FreshSeq WHERE SeqKey > 100;",
+            FilterCardinalityEstimator.EstimateRows(table, new ColumnComparisonPredicate("SeqKey", ComparisonOperator.GreaterThan, 100), newOpts),
+            0.15);
+    }
+
     private static async Task<double> GetShowplanStatementEstimateRowsAsync(string connectionString, string sql)
     {
         await using var connection = new SqlConnection(connectionString);

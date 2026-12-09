@@ -196,9 +196,9 @@ public static class HistogramEvaluator
         }
 
         var histRows = TotalHistogramRows(stat, totalRows);
-        var denom = Math.Max(1.0, histRows + modRows);
         var distinct = DistinctCount(stat, histRows);
         var avgFreq = histRows / distinct;
+        var denom = Math.Max(1.0, histRows + modRows);
         var cappedFreq = Math.Min(avgFreq, modRows);
         var estRows = Math.Min(cappedFreq, Math.Sqrt(denom));
         return CardinalityConstants.ClampSelectivity(estRows / denom);
@@ -236,6 +236,14 @@ public static class HistogramEvaluator
         CardinalityModelOptions options)
     {
         var nullProb = NullProbability(stat, tableRows);
+        var nonNullSteps = stat.HistogramSteps.Where(s => s.RangeHighKey is not null).ToList();
+        if (nonNullSteps.Count == 0
+            || CompareKeys(value, nonNullSteps[0].RangeHighKey) < 0
+            || CompareKeys(value, nonNullSteps[^1].RangeHighKey) > 0)
+        {
+            return CardinalityConstants.ClampSelectivity(1.0 - nullProb);
+        }
+
         var eqProb = EvaluateEquality(stat, value, tableRows, options);
         return CardinalityConstants.ClampSelectivity(1.0 - nullProb - eqProb);
     }
@@ -266,7 +274,7 @@ public static class HistogramEvaluator
             }
         }
 
-        if (IsStrictlyOutOfBounds(steps, low, high))
+        if (IsStrictlyOutOfBounds(steps, low, lowInclusive, high, highInclusive))
         {
             return EvaluateOutOfRangeInterval(stat, total, options);
         }
@@ -282,18 +290,31 @@ public static class HistogramEvaluator
         return CardinalityConstants.ClampSelectivity(matched / total);
     }
 
-    private static bool IsStrictlyOutOfBounds(List<CatalogHistogramStep> steps, object? low, object? high)
+    private static bool IsStrictlyOutOfBounds(
+        List<CatalogHistogramStep> steps,
+        object? low,
+        bool lowInclusive,
+        object? high,
+        bool highInclusive)
     {
         var minKey = steps[0].RangeHighKey;
         var maxKey = steps[^1].RangeHighKey;
-        if (low is not null && CompareKeys(low, maxKey) > 0)
+        if (low is not null)
         {
-            return true;
+            var cmpMax = CompareKeys(low, maxKey);
+            if (cmpMax > 0 || (cmpMax == 0 && !lowInclusive))
+            {
+                return true;
+            }
         }
 
-        if (high is not null && CompareKeys(high, minKey) < 0)
+        if (high is not null)
         {
-            return true;
+            var cmpMin = CompareKeys(high, minKey);
+            if (cmpMin < 0 || (cmpMin == 0 && !highInclusive))
+            {
+                return true;
+            }
         }
 
         return false;

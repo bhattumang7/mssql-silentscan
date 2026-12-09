@@ -1,6 +1,7 @@
 using SilentScan.Core.Catalog;
 using SilentScan.Core.Common;
 using SilentScan.Core.Optimizer.Cardinality;
+using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Tests.Unit;
 
@@ -112,5 +113,58 @@ public sealed class CardinalityEstimatorUnitTests
             JoinKind.LeftOuter,
             CardinalityModelOptions.Legacy());
         Assert.True(legacyLoj >= 500.0);
+    }
+
+    [Fact]
+    public void LegacyGuessDamping_NoStatsSemiJoin_FreshOutOfRange_AndSimpleContainment_MatchEngine()
+    {
+        var bigNoStats = MakeNoStatsTable(1_000_000);
+        var twoEq = new AndFilterPredicate(
+        [
+            new ColumnComparisonPredicate("A", ComparisonOperator.Equal, 1),
+            new ColumnComparisonPredicate("B", ComparisonOperator.Equal, 2),
+        ]);
+        var legacyRows = FilterCardinalityEstimator.EstimateRows(bigNoStats, twoEq, CardinalityModelOptions.Legacy());
+        var expectedLegacyRows = 1_000_000.0 * Math.Pow(1_000_000.0, -(0.25 + 0.0625));
+        Assert.Equal(expectedLegacyRows, legacyRows, 1);
+
+        var semiRows = JoinCardinalityEstimator.EstimateRows(
+            new JoinInput(MakeNoStatsTable(1000), 1000, 1000),
+            new JoinInput(MakeNoStatsTable(1000), 1000, 1000),
+            [new JoinPredicate("A", "A", ComparisonOperator.Equal)],
+            JoinKind.LeftSemi,
+            CardinalityModelOptions.New(160));
+        Assert.Equal(100.0, semiRows, 3);
+
+        var staleStat = new CatalogStatisticsInfo(
+            "ST_K",
+            false,
+            false,
+            ["K"],
+            Properties: new CatalogStatisticsProperties(10000, 10000, 2, 10000, 500),
+            HistogramStepsRaw:
+            [
+                new CatalogHistogramStep(1, "1", 0.0, 100.0, 0.0, 0.0),
+                new CatalogHistogramStep(100, "100", 9800.0, 100.0, 98.0, 100.0),
+            ],
+            DensityVectorRaw: [new CatalogDensityVectorEntry(["K"], 0.01, 4.0)]);
+        var staleGtMax = HistogramEvaluator.EvaluateRange(staleStat, ComparisonOperator.GreaterThan, 100, 10000, CardinalityModelOptions.New(160));
+        Assert.True(staleGtMax > 0.005);
+
+        var simpleLeft = new CatalogTable(
+            "dbo", "L", CatalogTableKind.Table,
+            [new CatalogColumn("K", new SqlType(SqlTypeCategory.Int), false, false, false, false)],
+            [], "dbo.L", 0, Statistics: [staleStat], RowCount: 10000);
+        var simpleRight = new CatalogTable(
+            "dbo", "R", CatalogTableKind.Table,
+            [new CatalogColumn("K", new SqlType(SqlTypeCategory.Int), false, false, false, false)],
+            [], "dbo.R", 0, Statistics: [staleStat], RowCount: 10000);
+        var simpleJoinRows = JoinCardinalityEstimator.EstimateRows(
+            new JoinInput(simpleLeft, 10000, 1000),
+            new JoinInput(simpleRight, 10000, 1000),
+            [new JoinPredicate("K", "K", ComparisonOperator.Equal)],
+            JoinKind.Inner,
+            CardinalityModelOptions.New(160) with { AssumeJoinPredicateDependsOnFilters = true });
+        Assert.True(simpleJoinRows < 15000.0);
     }
 }

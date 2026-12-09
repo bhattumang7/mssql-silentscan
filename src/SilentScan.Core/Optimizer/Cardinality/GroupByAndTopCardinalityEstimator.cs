@@ -17,16 +17,32 @@ public static class GroupByAndTopCardinalityEstimator
             return Math.Min(1.0, (groupSize * sampleSize) / populationSize);
         }
 
-        if (populationSize - groupSize < sampleSize)
+        var remainder = populationSize - groupSize - sampleSize;
+        if (remainder < 0.0)
         {
             return 1.0;
         }
 
-        var logMiss = NLogN(populationSize - groupSize)
-            + NLogN(populationSize - sampleSize)
-            - NLogN(populationSize)
-            - NLogN(populationSize - groupSize - sampleSize);
-        var missProb = Math.Exp(Math.Min(0.0, logMiss));
+        double missProb;
+        if (remainder < 1.0)
+        {
+            var stirling = Math.Sqrt(6.283185307179586) * Math.Exp(
+                NHLogN(populationSize - sampleSize)
+                + NHLogN(sampleSize)
+                - NHLogN(populationSize));
+            missProb = stirling >= 1.0
+                ? Math.Exp(Math.Min(groupSize, sampleSize) * Math.Log(1.0 - Math.Max(groupSize, sampleSize) / populationSize))
+                : stirling;
+        }
+        else
+        {
+            var logMiss = NHLogN(populationSize - groupSize)
+                + NHLogN(populationSize - sampleSize)
+                - NHLogN(populationSize)
+                - NHLogN(remainder);
+            missProb = Math.Exp(Math.Min(0.0, logMiss));
+        }
+
         return CardinalityConstants.ClampSelectivity(1.0 - missProb);
     }
 
@@ -219,5 +235,5 @@ public static class GroupByAndTopCardinalityEstimator
         return CardinalityConstants.ApplyRowFloor(table.RowCount ?? 1.0, options.DisableOneRowFloor);
     }
 
-    private static double NLogN(double x) => x <= 0.0 ? 0.0 : x * Math.Log(x);
+    private static double NHLogN(double x) => x <= 0.0 ? 0.0 : (x + 0.5) * Math.Log(x);
 }
