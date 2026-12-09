@@ -39,6 +39,7 @@ internal static class TempTableCacheDetector
     private static string? ChangedTable(TSqlStatement statement) => statement switch
     {
         CreateIndexStatement index => index.OnName.BaseIdentifier.Value,
+        CreateXmlIndexStatement index => index.OnName.BaseIdentifier.Value,
         AlterTableStatement alter => alter.SchemaObjectName.BaseIdentifier.Value,
         _ => null,
     };

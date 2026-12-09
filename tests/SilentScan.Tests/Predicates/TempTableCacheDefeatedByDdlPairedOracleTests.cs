@@ -20,6 +20,7 @@ public sealed class TempTableCacheDefeatedByDdlPairedOracleTests : RuleOracle
     [
         new(Indexed, Module("CREATE TABLE #t (a INT, b INT); CREATE INDEX i1 ON #t (a);"), Statement),
         new("column-added-after-create", Module("CREATE TABLE #t (a INT, b INT); ALTER TABLE #t ADD c INT;"), Statement),
+        new("xml-index-after-create", Module("CREATE TABLE #t (a INT NOT NULL PRIMARY KEY, x XML); CREATE PRIMARY XML INDEX i1 ON #t (x);"), Statement),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =

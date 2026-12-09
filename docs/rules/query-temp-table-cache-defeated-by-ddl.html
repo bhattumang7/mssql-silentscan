@@ -90,7 +90,7 @@ footer { margin-top: 4rem; color: var(--muted); font-size: 0.85rem; }
   <p class="rule-key"><code>silentscan/query/temp-table-cache-defeated-by-ddl</code></p>
   <p class="tagline">A medium-confidence or low-confidence finding of this same rule links here too - only the finding's certainty differs, not the underlying issue.</p>
   <h2>Why is this an issue?</h2>
-  <p class="rationale">A local temporary table that a procedure or trigger changes with CREATE INDEX or ALTER TABLE after CREATE TABLE is not cached: it is dropped and created again on every execution (oracle-confirmed on SQL Server 2022 and 2025). Fires when an index is created after the table; a column is added after the table. Never fires when inline indexes are part of CREATE TABLE.</p>
+  <p class="rationale">A local temporary table that a procedure or trigger changes with CREATE INDEX or ALTER TABLE after CREATE TABLE is not cached: it is dropped and created again on every execution (oracle-confirmed on SQL Server 2022 and 2025). Fires when an XML index is created after the table; an index is created after the table; a column is added after the table. Never fires when inline indexes are part of CREATE TABLE.</p>
   <p class="rationale">A procedure keeps its local temporary table between executions so it does not have to create it again. Creating an index or altering the table after CREATE TABLE stops that: the table is dropped and created on every execution.</p>
   <h2>How can I fix it?</h2>
   <p class="rationale">Declare the indexes and constraints inside CREATE TABLE instead of adding them afterwards.</p>
