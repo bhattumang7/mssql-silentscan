@@ -1,0 +1,223 @@
+using SilentScan.Core.Catalog;
+using SilentScan.Core.Common;
+
+namespace SilentScan.Core.Optimizer.Cardinality;
+
+public static class GroupByAndTopCardinalityEstimator
+{
+    public static double ProbSampleWithoutReplacement(double populationSize, double groupSize, double sampleSize)
+    {
+        if (populationSize <= 0.0 || groupSize <= 0.0 || sampleSize <= 0.0)
+        {
+            return 0.0;
+        }
+
+        if (sampleSize <= 1.0 || groupSize <= 1.0)
+        {
+            return Math.Min(1.0, (groupSize * sampleSize) / populationSize);
+        }
+
+        if (populationSize - groupSize < sampleSize)
+        {
+            return 1.0;
+        }
+
+        var logMiss = NLogN(populationSize - groupSize)
+            + NLogN(populationSize - sampleSize)
+            - NLogN(populationSize)
+            - NLogN(populationSize - groupSize - sampleSize);
+        var missProb = Math.Exp(Math.Min(0.0, logMiss));
+        return CardinalityConstants.ClampSelectivity(1.0 - missProb);
+    }
+
+    public static double ScaleDistinctCountForFilter(double baseRows, double baseDistinct, double filteredRows)
+    {
+        if (baseRows <= 0.0 || baseDistinct <= 0.0 || filteredRows <= 0.0)
+        {
+            return 0.0;
+        }
+
+        if (filteredRows >= baseRows)
+        {
+            return Math.Min(baseDistinct, filteredRows);
+        }
+
+        var groupSize = baseRows / baseDistinct;
+        var factor = ProbSampleWithoutReplacement(baseRows, groupSize, filteredRows);
+        return Math.Clamp(baseDistinct * factor, 1.0, filteredRows);
+    }
+
+    public static double CardGuessedDistinctCount(double rows, int columnCount)
+    {
+        if (rows <= 1.0 || columnCount <= 0)
+        {
+            return Math.Max(0.0, rows);
+        }
+
+        var exponent = 1.0 - Math.Pow(0.5, columnCount);
+        return Math.Clamp(Math.Pow(rows, exponent), 1.0, rows);
+    }
+
+    public static double CombineDistinctCounts(
+        double rows,
+        IReadOnlyList<double> distinctCounts,
+        CardinalityModelOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(distinctCounts);
+        ArgumentNullException.ThrowIfNull(options);
+
+        if (rows <= 0.0)
+        {
+            return 0.0;
+        }
+
+        if (rows <= 1.0 || distinctCounts.Count == 0)
+        {
+            return rows;
+        }
+
+        var useBackoff = options.Estimator == CardinalityEstimator.New
+            && options.AssumeCorrelatedDistinctValues;
+
+        var ordered = distinctCounts.ToArray();
+        if (useBackoff)
+        {
+            Array.Sort(ordered, (a, b) => b.CompareTo(a));
+        }
+
+        var accumulated = 1.0;
+        var remaining = rows;
+        var maxDistinct = 1.0;
+        var exponent = 1.0;
+
+        for (var i = 0; i < ordered.Length; i++)
+        {
+            var distinct = ordered[i];
+            if (distinct <= 0.0 || distinct > rows)
+            {
+                return rows;
+            }
+
+            if (distinct > maxDistinct)
+            {
+                maxDistinct = distinct;
+            }
+
+            var groupSize = rows / distinct;
+            var factor = ProbSampleWithoutReplacement(rows, groupSize, remaining);
+            var effective = Math.Max(1.0, distinct * factor);
+            if (useBackoff)
+            {
+                effective = Math.Pow(effective, exponent);
+                exponent *= 0.5;
+            }
+
+            accumulated *= effective;
+            remaining = Math.Max(1.0, remaining / effective);
+        }
+
+        return Math.Min(rows, Math.Max(maxDistinct, accumulated));
+    }
+
+    public static double EstimateGroupBy(
+        CatalogTable table,
+        IReadOnlyList<string> groupByColumns,
+        double baseRows,
+        double filteredRows,
+        CardinalityModelOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(table);
+        ArgumentNullException.ThrowIfNull(groupByColumns);
+        ArgumentNullException.ThrowIfNull(options);
+
+        if (groupByColumns.Count == 0)
+        {
+            return CardinalityConstants.ApplyRowFloor(1.0, options.DisableOneRowFloor);
+        }
+
+        var safeBase = Math.Max(1.0, baseRows);
+        var safeFiltered = Math.Max(1.0, filteredRows);
+
+        var multiDensity = HistogramEvaluator.FindMultiColumnDensity(table, groupByColumns);
+        if (multiDensity is { } density && density > 0)
+        {
+            var baseDistinct = Math.Clamp(1.0 / density, 1.0, safeBase);
+            var scaled = safeFiltered < safeBase
+                ? ScaleDistinctCountForFilter(safeBase, baseDistinct, safeFiltered)
+                : Math.Min(baseDistinct, safeFiltered);
+            return CardinalityConstants.ApplyRowFloor(scaled, options.DisableOneRowFloor);
+        }
+
+        var columnDistincts = new List<double>(groupByColumns.Count);
+        foreach (var col in groupByColumns)
+        {
+            var stat = HistogramEvaluator.FindLeadingColumnStatistics(table, col);
+            var baseColDistinct = stat is not null
+                ? HistogramEvaluator.DistinctCount(stat, safeBase)
+                : CardGuessedDistinctCount(safeBase, 1);
+            var scaledCol = safeFiltered < safeBase
+                ? ScaleDistinctCountForFilter(safeBase, baseColDistinct, safeFiltered)
+                : Math.Min(baseColDistinct, safeFiltered);
+            columnDistincts.Add(Math.Max(1.0, scaledCol));
+        }
+
+        var combined = CombineDistinctCounts(safeFiltered, columnDistincts, options);
+        return CardinalityConstants.ApplyRowFloor(combined, options.DisableOneRowFloor);
+    }
+
+    public static double EstimateTop(
+        double childRows,
+        long? constantTopCount,
+        double? percentTop,
+        long? offsetCount,
+        bool isVariableTop,
+        CardinalityModelOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+
+        var skip = offsetCount is > 0 ? (double)offsetCount.Value : 0.0;
+        var available = Math.Max(0.0, childRows - skip);
+
+        double requested;
+        if (isVariableTop)
+        {
+            requested = CardinalityConstants.DefaultTopVariableRows;
+        }
+        else if (percentTop is { } pct)
+        {
+            requested = pct > 0.0 ? Math.Max(1.0, (pct / 100.0) * childRows) : 0.0;
+        }
+        else
+        {
+            requested = Math.Max(0.0, constantTopCount ?? childRows);
+        }
+
+        var estimated = Math.Max(0.0, Math.Min(requested, available));
+        return CardinalityConstants.ApplyRowFloor(estimated, options.DisableOneRowFloor);
+    }
+
+    public static double EstimateTableSource(
+        CatalogTable table,
+        TableValuedFunctionKind? tvfKind,
+        CardinalityModelOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(table);
+        ArgumentNullException.ThrowIfNull(options);
+
+        if (tvfKind == TableValuedFunctionKind.MultiStatement)
+        {
+            return options.Estimator == CardinalityEstimator.Legacy
+                ? CardinalityConstants.LegacyMstvfRows
+                : CardinalityConstants.NewMstvfRows;
+        }
+
+        if (table.Kind == CatalogTableKind.TableVariable && !options.DeferredTableVariableCompilation)
+        {
+            return CardinalityConstants.MinRowEstimate;
+        }
+
+        return CardinalityConstants.ApplyRowFloor(table.RowCount ?? 1.0, options.DisableOneRowFloor);
+    }
+
+    private static double NLogN(double x) => x <= 0.0 ? 0.0 : x * Math.Log(x);
+}

@@ -1,0 +1,206 @@
+using System.Globalization;
+using System.Xml.Linq;
+using Microsoft.Data.SqlClient;
+using SilentScan.Core.Catalog;
+using SilentScan.Core.Common;
+using SilentScan.Core.Optimizer.Cardinality;
+using SilentScan.Verify;
+using SilentScan.Verify.Catalog;
+using SilentScan.Verify.Deployment;
+
+namespace SilentScan.Tests.Integration;
+
+[Trait("Category", "Oracle")]
+public sealed class CardinalityEstimatorParityOracleTests : IAsyncLifetime
+{
+    private static readonly SqlServerOptions Options = SqlServerOptions.LocalDockerLatest;
+
+    private readonly string _databaseName = $"{nameof(CardinalityEstimatorParityOracleTests)}_{Guid.NewGuid():N}";
+
+    public async Task InitializeAsync() => await new DatabaseProvisioner(Options).CreateFreshAsync(_databaseName);
+
+    public async Task DisposeAsync() => await new DatabaseProvisioner(Options).DropIfExistsAsync(_databaseName);
+
+    [Fact]
+    public async Task FilterJoinGroupByAndTopEstimates_MatchSqlServer2025Showplan()
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            CREATE TABLE dbo.Regions (
+                RegionCode INT NOT NULL PRIMARY KEY CLUSTERED,
+                RegionName NVARCHAR(40) NOT NULL
+            );
+            GO
+            CREATE TABLE dbo.Orders (
+                OrderId INT NOT NULL PRIMARY KEY CLUSTERED,
+                RegionCode INT NOT NULL,
+                CategoryCode INT NOT NULL,
+                StatusCode INT NOT NULL,
+                Amount INT NOT NULL
+            );
+            GO
+            WITH R AS (
+                SELECT TOP (20) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n
+                FROM sys.all_objects
+            )
+            INSERT INTO dbo.Regions (RegionCode, RegionName)
+            SELECT n, CONCAT(N'Region-', n) FROM R;
+            GO
+            WITH N AS (
+                SELECT TOP (2000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n
+                FROM sys.all_objects a CROSS JOIN sys.all_objects b
+            )
+            INSERT INTO dbo.Orders (OrderId, RegionCode, CategoryCode, StatusCode, Amount)
+            SELECT n,
+                   ((n - 1) % 20) + 1,
+                   ((n - 1) % 10) + 1,
+                   CASE WHEN n <= 1200 THEN 1 ELSE (n % 4) + 2 END,
+                   (n * 3) % 500
+            FROM N;
+            GO
+            CREATE STATISTICS ST_Orders_Region ON dbo.Orders (RegionCode) WITH FULLSCAN;
+            CREATE STATISTICS ST_Orders_Category ON dbo.Orders (CategoryCode) WITH FULLSCAN;
+            CREATE STATISTICS ST_Orders_Status ON dbo.Orders (StatusCode) WITH FULLSCAN;
+            CREATE STATISTICS ST_Orders_Amount ON dbo.Orders (Amount) WITH FULLSCAN;
+            """,
+            _databaseName);
+
+        var connectionString = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connectionString).ReadAsync();
+        var orders = catalog.Find("dbo.Orders")!;
+        var regions = catalog.Find("dbo.Regions")!;
+
+        var newOpts = CardinalityModelOptions.New(160);
+        var legacyOpts = CardinalityModelOptions.Legacy(110);
+
+        var eqSkewed = new ColumnComparisonPredicate("StatusCode", ComparisonOperator.Equal, 1);
+        await AssertParityAsync(
+            connectionString,
+            "SELECT * FROM dbo.Orders WHERE StatusCode = 1 OPTION (USE HINT('FORCE_DEFAULT_CARDINALITY_ESTIMATION'));",
+            FilterCardinalityEstimator.EstimateRows(orders, eqSkewed, newOpts),
+            0.05);
+
+        var btwVar = new ColumnBetweenPredicate("Amount", null, null, IsUnknownVariable: true);
+        await AssertParityAsync(
+            connectionString,
+            "DECLARE @a INT = 10, @b INT = 50; SELECT * FROM dbo.Orders WHERE Amount BETWEEN @a AND @b OPTION (USE HINT('FORCE_DEFAULT_CARDINALITY_ESTIMATION'));",
+            FilterCardinalityEstimator.EstimateRows(orders, btwVar, newOpts),
+            0.02);
+        await AssertParityAsync(
+            connectionString,
+            "DECLARE @a INT = 10, @b INT = 50; SELECT * FROM dbo.Orders WHERE Amount BETWEEN @a AND @b OPTION (USE HINT('FORCE_LEGACY_CARDINALITY_ESTIMATION'));",
+            FilterCardinalityEstimator.EstimateRows(orders, btwVar, legacyOpts),
+            0.02);
+
+        var andPred = new AndFilterPredicate([
+            new ColumnComparisonPredicate("RegionCode", ComparisonOperator.Equal, 1),
+            new ColumnComparisonPredicate("CategoryCode", ComparisonOperator.Equal, 2),
+        ]);
+        await AssertParityAsync(
+            connectionString,
+            "SELECT * FROM dbo.Orders WHERE RegionCode = 1 AND CategoryCode = 2 OPTION (USE HINT('FORCE_DEFAULT_CARDINALITY_ESTIMATION'));",
+            FilterCardinalityEstimator.EstimateRows(orders, andPred, newOpts),
+            0.08);
+        await AssertParityAsync(
+            connectionString,
+            "SELECT * FROM dbo.Orders WHERE RegionCode = 1 AND CategoryCode = 2 OPTION (USE HINT('FORCE_DEFAULT_CARDINALITY_ESTIMATION', 'ASSUME_FULL_INDEPENDENCE_FOR_FILTER_ESTIMATES'));",
+            FilterCardinalityEstimator.EstimateRows(orders, andPred, newOpts with { FilterStrategy = FilterCombinationStrategy.Independence }),
+            0.08);
+        await AssertParityAsync(
+            connectionString,
+            "SELECT * FROM dbo.Orders WHERE RegionCode = 1 AND CategoryCode = 2 OPTION (USE HINT('FORCE_DEFAULT_CARDINALITY_ESTIMATION', 'ASSUME_MIN_SELECTIVITY_FOR_FILTER_ESTIMATES'));",
+            FilterCardinalityEstimator.EstimateRows(orders, andPred, newOpts with { FilterStrategy = FilterCombinationStrategy.MinSelectivity }),
+            0.08);
+        await AssertParityAsync(
+            connectionString,
+            "SELECT * FROM dbo.Orders WHERE RegionCode = 1 AND CategoryCode = 2 OPTION (USE HINT('FORCE_LEGACY_CARDINALITY_ESTIMATION'));",
+            FilterCardinalityEstimator.EstimateRows(orders, andPred, legacyOpts),
+            0.08);
+
+        var filteredOrdersRows = FilterCardinalityEstimator.EstimateRows(orders, eqSkewed, newOpts);
+        var joinPreds = new[] { new JoinPredicate("RegionCode", "RegionCode", ComparisonOperator.Equal) };
+        var newJoinEst = JoinCardinalityEstimator.EstimateRows(
+            new JoinInput(orders, orders.RowCount!.Value, filteredOrdersRows),
+            new JoinInput(regions, regions.RowCount!.Value, regions.RowCount!.Value),
+            joinPreds,
+            JoinKind.Inner,
+            newOpts);
+        await AssertParityAsync(
+            connectionString,
+            "SELECT o.OrderId, r.RegionName FROM dbo.Orders o INNER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode WHERE o.StatusCode = 1 OPTION (USE HINT('FORCE_DEFAULT_CARDINALITY_ESTIMATION'));",
+            newJoinEst,
+            0.08);
+
+        var groupEst = GroupByAndTopCardinalityEstimator.EstimateGroupBy(
+            orders, ["RegionCode", "CategoryCode"], orders.RowCount!.Value, orders.RowCount!.Value, newOpts);
+        await AssertParityAsync(
+            connectionString,
+            "SELECT RegionCode, CategoryCode FROM dbo.Orders GROUP BY RegionCode, CategoryCode OPTION (USE HINT('FORCE_DEFAULT_CARDINALITY_ESTIMATION'));",
+            groupEst,
+            0.05);
+
+        var groupCorrEst = GroupByAndTopCardinalityEstimator.EstimateGroupBy(
+            orders, ["RegionCode", "CategoryCode"], orders.RowCount!.Value, orders.RowCount!.Value, newOpts with { AssumeCorrelatedDistinctValues = true });
+        await AssertParityAsync(
+            connectionString,
+            "SELECT RegionCode, CategoryCode FROM dbo.Orders GROUP BY RegionCode, CategoryCode OPTION (USE HINT('FORCE_DEFAULT_CARDINALITY_ESTIMATION'), QUERYTRACEON 10074);",
+            groupCorrEst,
+            0.05);
+
+        var topEst = GroupByAndTopCardinalityEstimator.EstimateTop(orders.RowCount!.Value, 25, null, 0, false, newOpts);
+        await AssertParityAsync(
+            connectionString,
+            "SELECT TOP (25) OrderId FROM dbo.Orders ORDER BY OrderId OPTION (USE HINT('FORCE_DEFAULT_CARDINALITY_ESTIMATION'));",
+            topEst,
+            0.01);
+
+        var scaledCatalog = CatalogStatisticsScaler.ScaleCatalog(catalog, 100.0);
+        var scaledOrders = scaledCatalog.Find("dbo.Orders")!;
+        var scaledEst = FilterCardinalityEstimator.EstimateRows(scaledOrders, eqSkewed, newOpts);
+        Assert.InRange(scaledEst, FilterCardinalityEstimator.EstimateRows(orders, eqSkewed, newOpts) * 99.0, FilterCardinalityEstimator.EstimateRows(orders, eqSkewed, newOpts) * 101.0);
+    }
+
+    private static async Task AssertParityAsync(
+        string connectionString,
+        string sql,
+        double ourEstimate,
+        double relativeTolerance)
+    {
+        var serverEstimate = await GetShowplanStatementEstimateRowsAsync(connectionString, sql);
+        var diff = Math.Abs(ourEstimate - serverEstimate);
+        var allowed = Math.Max(1.5, serverEstimate * relativeTolerance);
+        Assert.True(
+            diff <= allowed,
+            $"Estimate mismatch for '{sql}': SilentScan={ourEstimate:F4}, SQLServer={serverEstimate:F4}, diff={diff:F4} > allowed={allowed:F4}");
+    }
+
+    private static async Task<double> GetShowplanStatementEstimateRowsAsync(string connectionString, string sql)
+    {
+        await using var connection = new SqlConnection(connectionString);
+        await connection.OpenAsync();
+
+        await using (var onCmd = connection.CreateCommand())
+        {
+            onCmd.CommandText = "SET SHOWPLAN_XML ON;";
+            await onCmd.ExecuteNonQueryAsync();
+        }
+
+        try
+        {
+            await using var cmd = connection.CreateCommand();
+            cmd.CommandText = sql;
+            var xmlText = (string)(await cmd.ExecuteScalarAsync())!;
+            var doc = XDocument.Parse(xmlText);
+            XNamespace ns = "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
+            var stmt = doc.Descendants(ns + "StmtSimple")
+                .Last(e => e.Attribute("StatementEstRows") is not null);
+            return double.Parse(stmt.Attribute("StatementEstRows")!.Value, CultureInfo.InvariantCulture);
+        }
+        finally
+        {
+            await using var offCmd = connection.CreateCommand();
+            offCmd.CommandText = "SET SHOWPLAN_XML OFF;";
+            await offCmd.ExecuteNonQueryAsync();
+        }
+    }
+}

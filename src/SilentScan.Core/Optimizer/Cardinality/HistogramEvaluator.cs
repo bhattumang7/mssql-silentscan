@@ -1,0 +1,437 @@
+using System.Globalization;
+using SilentScan.Core.Catalog;
+using SilentScan.Core.Common;
+
+namespace SilentScan.Core.Optimizer.Cardinality;
+
+public enum ComparisonOperator
+{
+    Equal,
+    NotEqual,
+    LessThan,
+    LessThanOrEqual,
+    GreaterThan,
+    GreaterThanOrEqual,
+}
+
+public static class HistogramEvaluator
+{
+    public static CatalogStatisticsInfo? FindLeadingColumnStatistics(CatalogTable table, string columnName)
+    {
+        ArgumentNullException.ThrowIfNull(table);
+        return table.EffectiveStatistics
+            .Where(s => s.FilterDefinition is null
+                && s.KeyColumns.Count > 0
+                && string.Equals(s.KeyColumns[0], columnName, StringComparison.OrdinalIgnoreCase)
+                && s.HistogramSteps.Count > 0)
+            .OrderByDescending(s => s.Properties?.Rows ?? 0)
+            .FirstOrDefault();
+    }
+
+    public static double? FindMultiColumnDensity(CatalogTable table, IReadOnlyList<string> columns)
+    {
+        ArgumentNullException.ThrowIfNull(table);
+        if (columns.Count == 0)
+        {
+            return null;
+        }
+
+        foreach (var stat in table.EffectiveStatistics.Where(s => s.FilterDefinition is null))
+        {
+            var match = FindDensityEntry(stat, columns);
+            if (match is not null && match.AllDensity > 0)
+            {
+                return match.AllDensity;
+            }
+        }
+
+        return null;
+    }
+
+    private static CatalogDensityVectorEntry? FindDensityEntry(CatalogStatisticsInfo stat, IReadOnlyList<string> columns)
+    {
+        foreach (var entry in stat.DensityVector)
+        {
+            if (entry.Columns.Count != columns.Count)
+            {
+                continue;
+            }
+
+            if (ColumnsMatchInAnyOrder(entry.Columns, columns))
+            {
+                return entry;
+            }
+        }
+
+        return null;
+    }
+
+    private static bool ColumnsMatchInAnyOrder(IReadOnlyList<string> a, IReadOnlyList<string> b) =>
+        b.All(col => a.Any(existing => string.Equals(existing, col, StringComparison.OrdinalIgnoreCase)));
+
+    public static double TotalHistogramRows(CatalogStatisticsInfo stat, double fallbackTableRows)
+    {
+        ArgumentNullException.ThrowIfNull(stat);
+        var stepSum = stat.HistogramSteps.Sum(s => s.RangeRows + s.EqualRows);
+        if (stepSum > 0)
+        {
+            return stepSum;
+        }
+
+        if (stat.Properties?.Rows is long propRows && propRows > 0)
+        {
+            return propRows;
+        }
+
+        return Math.Max(1.0, fallbackTableRows);
+    }
+
+    public static double NullRows(CatalogStatisticsInfo stat)
+    {
+        ArgumentNullException.ThrowIfNull(stat);
+        var nullStep = stat.HistogramSteps.FirstOrDefault(s => s.RangeHighKey is null);
+        return nullStep?.EqualRows ?? 0.0;
+    }
+
+    public static double NullProbability(CatalogStatisticsInfo stat, double tableRows)
+    {
+        var total = TotalHistogramRows(stat, tableRows);
+        return total > 0 ? CardinalityConstants.ClampSelectivity(NullRows(stat) / total) : 0.0;
+    }
+
+    public static double DistinctCount(CatalogStatisticsInfo stat, double tableRows)
+    {
+        ArgumentNullException.ThrowIfNull(stat);
+        var total = TotalHistogramRows(stat, tableRows);
+
+        if (stat.KeyColumns.Count > 0)
+        {
+            var singleColDensity = stat.DensityVector.FirstOrDefault(d =>
+                d.Columns.Count == 1
+                && string.Equals(d.Columns[0], stat.KeyColumns[0], StringComparison.OrdinalIgnoreCase)
+                && d.AllDensity > 0);
+            if (singleColDensity is not null)
+            {
+                return Math.Clamp(1.0 / singleColDensity.AllDensity, 1.0, Math.Max(1.0, total));
+            }
+        }
+
+        var sumDistinct = 0.0;
+        foreach (var step in stat.HistogramSteps.Where(s => s.RangeHighKey is not null))
+        {
+            sumDistinct += step.DistinctRangeRows + (step.EqualRows > 0 ? 1.0 : 0.0);
+        }
+
+        return Math.Clamp(sumDistinct, 1.0, Math.Max(1.0, total));
+    }
+
+    public static double EvaluateNullCheck(CatalogStatisticsInfo? stat, bool isNotNull, double tableRows)
+    {
+        if (stat is null || stat.HistogramSteps.Count == 0)
+        {
+            return isNotNull ? CardinalityConstants.SelectivityNotEqual : CardinalityConstants.SelectivityEqual;
+        }
+
+        var nullProb = NullProbability(stat, tableRows);
+        return isNotNull ? CardinalityConstants.ClampSelectivity(1.0 - nullProb) : nullProb;
+    }
+
+    public static double EvaluateEquality(
+        CatalogStatisticsInfo stat,
+        object? value,
+        double tableRows,
+        CardinalityModelOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(stat);
+        if (value is null)
+        {
+            return 0.0;
+        }
+
+        var total = TotalHistogramRows(stat, tableRows);
+        var nonNullSteps = stat.HistogramSteps.Where(s => s.RangeHighKey is not null).ToList();
+        if (nonNullSteps.Count == 0 || total <= 0)
+        {
+            return 0.0;
+        }
+
+        if (CompareKeys(value, nonNullSteps[0].RangeHighKey) < 0
+            || CompareKeys(value, nonNullSteps[^1].RangeHighKey) > 0)
+        {
+            return EvaluateOutOfRangeEquality(stat, total, options);
+        }
+
+        foreach (var step in nonNullSteps)
+        {
+            var cmp = CompareKeys(value, step.RangeHighKey);
+            if (cmp == 0)
+            {
+                return CardinalityConstants.ClampSelectivity(step.EqualRows / total);
+            }
+
+            if (cmp < 0)
+            {
+                var avgRows = step.DistinctRangeRows > 0 ? step.AverageRangeRows : 0.0;
+                return CardinalityConstants.ClampSelectivity(avgRows / total);
+            }
+        }
+
+        return 0.0;
+    }
+
+    private static double EvaluateOutOfRangeEquality(
+        CatalogStatisticsInfo stat,
+        double totalRows,
+        CardinalityModelOptions options)
+    {
+        if (options.Estimator == CardinalityEstimator.Legacy || options.DisableAscendingKeyLogic)
+        {
+            return 0.0;
+        }
+
+        if (stat.Properties?.ModificationCounter is > 0)
+        {
+            var distinct = DistinctCount(stat, totalRows);
+            return CardinalityConstants.ClampSelectivity(1.0 / distinct);
+        }
+
+        return 0.0;
+    }
+
+    public static double EvaluateRange(
+        CatalogStatisticsInfo stat,
+        ComparisonOperator op,
+        object? value,
+        double tableRows,
+        CardinalityModelOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(stat);
+        if (value is null)
+        {
+            return 0.0;
+        }
+
+        return op switch
+        {
+            ComparisonOperator.Equal => EvaluateEquality(stat, value, tableRows, options),
+            ComparisonOperator.NotEqual => EvaluateNotEqual(stat, value, tableRows, options),
+            ComparisonOperator.LessThan => EvaluateInterval(stat, null, false, value, false, tableRows),
+            ComparisonOperator.LessThanOrEqual => EvaluateInterval(stat, null, false, value, true, tableRows),
+            ComparisonOperator.GreaterThan => EvaluateInterval(stat, value, false, null, false, tableRows),
+            ComparisonOperator.GreaterThanOrEqual => EvaluateInterval(stat, value, true, null, false, tableRows),
+            _ => CardinalityConstants.SelectivityUnknown,
+        };
+    }
+
+    private static double EvaluateNotEqual(
+        CatalogStatisticsInfo stat,
+        object? value,
+        double tableRows,
+        CardinalityModelOptions options)
+    {
+        var nullProb = NullProbability(stat, tableRows);
+        var eqProb = EvaluateEquality(stat, value, tableRows, options);
+        return CardinalityConstants.ClampSelectivity(1.0 - nullProb - eqProb);
+    }
+
+    public static double EvaluateInterval(
+        CatalogStatisticsInfo stat,
+        object? low,
+        bool lowInclusive,
+        object? high,
+        bool highInclusive,
+        double tableRows)
+    {
+        ArgumentNullException.ThrowIfNull(stat);
+        var total = TotalHistogramRows(stat, tableRows);
+        var steps = stat.HistogramSteps.Where(s => s.RangeHighKey is not null).ToList();
+        if (steps.Count == 0 || total <= 0)
+        {
+            return 0.0;
+        }
+
+        if (low is not null && high is not null)
+        {
+            var boundCmp = CompareKeys(low, high);
+            if (boundCmp > 0 || (boundCmp == 0 && (!lowInclusive || !highInclusive)))
+            {
+                return 0.0;
+            }
+        }
+
+        var matched = 0.0;
+        object? prevKey = null;
+        for (var i = 0; i < steps.Count; i++)
+        {
+            matched += EvaluateStepContribution(steps[i], prevKey, low, lowInclusive, high, highInclusive);
+            prevKey = steps[i].RangeHighKey;
+        }
+
+        return CardinalityConstants.ClampSelectivity(matched / total);
+    }
+
+    private static double EvaluateStepContribution(
+        CatalogHistogramStep step,
+        object? prevKey,
+        object? low,
+        bool lowInclusive,
+        object? high,
+        bool highInclusive)
+    {
+        var currKey = step.RangeHighKey!;
+        var contribution = 0.0;
+
+        var currAboveLow = low is null || CompareKeys(currKey, low) > 0;
+        var prevBelowHigh = high is null || prevKey is null || CompareKeys(prevKey, high) < 0;
+
+        if (currAboveLow && prevBelowHigh && step.RangeRows > 0)
+        {
+            var lowFrac = ComputeLowFraction(prevKey, currKey, low);
+            var highFrac = ComputeHighFraction(prevKey, currKey, high);
+            var spanFrac = Math.Max(0.0, highFrac - lowFrac);
+            contribution += spanFrac * step.RangeRows;
+        }
+
+        if (IsKeyInBounds(currKey, low, lowInclusive, high, highInclusive))
+        {
+            contribution += step.EqualRows;
+        }
+
+        return contribution;
+    }
+
+    private static double ComputeLowFraction(object? prevKey, object currKey, object? low)
+    {
+        if (low is null || (prevKey is not null && CompareKeys(low, prevKey) <= 0))
+        {
+            return 0.0;
+        }
+
+        if (CompareKeys(low, currKey) >= 0)
+        {
+            return 1.0;
+        }
+
+        return prevKey is null ? 0.5 : InterpolateFraction(low, prevKey, currKey);
+    }
+
+    private static double ComputeHighFraction(object? prevKey, object currKey, object? high)
+    {
+        if (high is null || CompareKeys(high, currKey) >= 0)
+        {
+            return 1.0;
+        }
+
+        if (prevKey is not null && CompareKeys(high, prevKey) <= 0)
+        {
+            return 0.0;
+        }
+
+        return prevKey is null ? 0.5 : InterpolateFraction(high, prevKey, currKey);
+    }
+
+    private static bool IsKeyInBounds(
+        object key,
+        object? low,
+        bool lowInclusive,
+        object? high,
+        bool highInclusive)
+    {
+        if (low is not null)
+        {
+            var cmpLow = CompareKeys(key, low);
+            if (cmpLow < 0 || (cmpLow == 0 && !lowInclusive))
+            {
+                return false;
+            }
+        }
+
+        if (high is not null)
+        {
+            var cmpHigh = CompareKeys(key, high);
+            if (cmpHigh > 0 || (cmpHigh == 0 && !highInclusive))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    public static double InterpolateFraction(object? value, object? lowKey, object? highKey)
+    {
+        if (value is null || lowKey is null || highKey is null)
+        {
+            return 0.5;
+        }
+
+        if (IsNumeric(value) && IsNumeric(lowKey) && IsNumeric(highKey))
+        {
+            var v = Convert.ToDouble(value, CultureInfo.InvariantCulture);
+            var lo = Convert.ToDouble(lowKey, CultureInfo.InvariantCulture);
+            var hi = Convert.ToDouble(highKey, CultureInfo.InvariantCulture);
+            return hi > lo ? Math.Clamp((v - lo) / (hi - lo), 0.0, 1.0) : 0.5;
+        }
+
+        if (value is DateTime dt && lowKey is DateTime dtLo && highKey is DateTime dtHi)
+        {
+            var span = (double)(dtHi.Ticks - dtLo.Ticks);
+            return span > 0 ? Math.Clamp((dt.Ticks - dtLo.Ticks) / span, 0.0, 1.0) : 0.5;
+        }
+
+        if (value is DateTimeOffset dto && lowKey is DateTimeOffset dtoLo && highKey is DateTimeOffset dtoHi)
+        {
+            var span = (double)(dtoHi.UtcTicks - dtoLo.UtcTicks);
+            return span > 0 ? Math.Clamp((dto.UtcTicks - dtoLo.UtcTicks) / span, 0.0, 1.0) : 0.5;
+        }
+
+        return 0.5;
+    }
+
+    public static int CompareKeys(object? left, object? right)
+    {
+        if (ReferenceEquals(left, right))
+        {
+            return 0;
+        }
+
+        if (left is null)
+        {
+            return -1;
+        }
+
+        if (right is null)
+        {
+            return 1;
+        }
+
+        if (left.GetType() == right.GetType() && left is IComparable comparable)
+        {
+            return comparable.CompareTo(right);
+        }
+
+        if (IsNumeric(left) && IsNumeric(right))
+        {
+            return Convert.ToDecimal(left, CultureInfo.InvariantCulture)
+                .CompareTo(Convert.ToDecimal(right, CultureInfo.InvariantCulture));
+        }
+
+        if (left is DateTime ldt && right is DateTime rdt)
+        {
+            return ldt.CompareTo(rdt);
+        }
+
+        if (left is DateTimeOffset ldto && right is DateTimeOffset rdto)
+        {
+            return ldto.CompareTo(rdto);
+        }
+
+        return string.Compare(
+            Convert.ToString(left, CultureInfo.InvariantCulture),
+            Convert.ToString(right, CultureInfo.InvariantCulture),
+            StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsNumeric(object value) =>
+        value is byte or sbyte or short or ushort or int or uint or long or ulong or float or double or decimal;
+}
