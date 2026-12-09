@@ -218,6 +218,16 @@ th, td { text-align: left; vertical-align: top; padding: 0.5rem 0.7rem; border-b
 th { font-weight: 600; color: var(--dim); background: var(--well); font-size: 0.84rem; }
 tr:last-child td { border-bottom: 0; }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+@media (max-width: 600px) {
+  .tablewrap { overflow: visible; border: 0; border-radius: 0; }
+  .tablewrap table, .tablewrap tbody, .tablewrap tr, .tablewrap td { display: block; width: 100%; }
+  .tablewrap thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .tablewrap tr { background: var(--pane); border: 1px solid var(--edge); border-radius: 12px; margin: 0 0 0.75rem; padding: 0.3rem 0.85rem; }
+  .tablewrap td { border-bottom: 1px solid var(--edge-soft); padding: 0.45rem 0; overflow-wrap: anywhere; }
+  .tablewrap tr td:last-child { border-bottom: 0; }
+  .tablewrap td[data-label]::before { content: attr(data-label); display: block; font-family: var(--mono); font-size: 0.68rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--faint); margin-bottom: 0.15rem; }
+  td.num { text-align: left; white-space: normal; }
+}
 .callout {
   border: 1px solid var(--edge);
   border-left: 3px solid var(--signal);
@@ -1367,5 +1377,13 @@ SELECT CONVERT(varchar(10), 5, NULL);    -- NULL at every level</code></pre>
     <span><a href="rules.html">Rule catalog</a> &middot; <a href="https://github.com/bhattumang7/mssql-silentscan">Source</a></span>
   </footer>
 </main>
+<script>
+document.querySelectorAll('.tablewrap table').forEach(function (t) {
+  var heads = Array.prototype.map.call(t.querySelectorAll('thead th'), function (h) { return h.textContent.trim(); });
+  t.querySelectorAll('tbody tr').forEach(function (r) {
+    Array.prototype.forEach.call(r.children, function (c, i) { if (heads[i]) c.setAttribute('data-label', heads[i]); });
+  });
+});
+</script>
 </body>
 </html>
