@@ -66,7 +66,7 @@ public delegate Task<int> PerturbationStep(SqlConnection connection, SqlTransact
 public sealed record PerturbationOptions(
     string? AfterStatementQuery = null, bool TouchesReadAfterCondition = false, bool PlanCompiledInModule = false,
     Func<string, string?>? AppliedStatement = null, Func<string, bool>? JudgedStatement = null, Func<string, string>? StatementRewrite = null,
-    PlanClaim? Claim = null);
+    PlanClaim? Claim = null, bool Autocommit = false);
 
 public sealed class Perturbation
 {
@@ -81,6 +81,7 @@ public sealed class Perturbation
     {
         PlanCompiledInModule = options?.PlanCompiledInModule ?? false;
         Claim = options?.Claim;
+        Autocommit = options?.Autocommit ?? false;
         AfterStatementQuery = options?.AfterStatementQuery;
         TouchesReadAfterCondition = options?.TouchesReadAfterCondition ?? false;
         BaselineStatement = baselineStatement;
@@ -128,6 +129,8 @@ public sealed class Perturbation
     public bool PlanCompiledInModule { get; }
 
     public PlanClaim? Claim { get; }
+
+    public bool Autocommit { get; }
 
     public string? NotApplicableReason { get; }
 
@@ -192,6 +195,11 @@ public abstract class RuleVerifier<TFinding> : IRuleVerifier
                 return NotDecided($"The statement's plan does not read {string.Join(", ", objects.Select(NameOf))}, so the claim cannot be observed through it.");
             }
 
+            if (perturbation.Autocommit)
+            {
+                return await JudgeAutocommitAsync(connection, statement, perturbation, cancellationToken);
+            }
+
             await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
             try
             {
@@ -211,6 +219,42 @@ public abstract class RuleVerifier<TFinding> : IRuleVerifier
     Task<EngineVerification> IRuleVerifier.VerifyAsync(
         SqlServerOptions options, string database, IFinding finding, string statement, CancellationToken cancellationToken) =>
         VerifyAsync(options, database, (TFinding)finding, statement, cancellationToken);
+
+    private static async Task<EngineVerification> JudgeAutocommitAsync(
+        SqlConnection connection, string statement, Perturbation perturbation, CancellationToken cancellationToken)
+    {
+        if (perturbation.BaselineStatement?.Invoke(statement) is not { } baselineStatement || perturbation.AppliedStatement?.Invoke(statement) is not { } applied)
+        {
+            return NotDecided("A claim observed outside a transaction needs both statements.");
+        }
+
+        _ = await perturbation.RemoveCondition(connection, null!, cancellationToken);
+        try
+        {
+            var baseline = await RowsOfAsync(connection, baselineStatement, cancellationToken);
+            return Classify(perturbation, baseline, await RowsOfAsync(connection, applied, cancellationToken));
+        }
+        finally
+        {
+            _ = await perturbation.ApplyCondition(connection, null!, CancellationToken.None);
+        }
+    }
+
+    private static async Task<Observation> RowsOfAsync(SqlConnection connection, string statement, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand(statement, connection) { CommandTimeout = 120 };
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var lastResult = new List<string>();
+        do
+        {
+            var rows = new List<string>();
+            await ReadRowsAsync(reader, string.Empty, rows, cancellationToken);
+            lastResult = reader.FieldCount > 0 ? rows : lastResult;
+        }
+        while (await reader.NextResultAsync(cancellationToken));
+
+        return new Observation(lastResult, 0);
+    }
 
     private static async Task<EngineVerification> JudgeAsync(
         SqlConnection connection, SqlTransaction transaction, string statement, Perturbation perturbation, CancellationToken cancellationToken)

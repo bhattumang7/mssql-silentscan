@@ -32,6 +32,8 @@ public enum QueryAntiPatternFindingKind
     CursorModelDowngraded,
 
     ChecksumComparison,
+
+    TempTableCacheDefeatedByDdl,
 }
 
 public sealed record QueryAntiPatternFinding(

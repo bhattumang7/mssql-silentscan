@@ -101,6 +101,7 @@ public static class RuleDocCatalog
         [QueryAntiPattern.MergeMissingHoldlock.RuleId] = QueryAntiPattern.MergeMissingHoldlock.Content,
         [QueryAntiPattern.MultiRowInsertIgnoreDupKeyDrop.RuleId] = QueryAntiPattern.MultiRowInsertIgnoreDupKeyDrop.Content,
         [QueryAntiPattern.CursorModelDowngraded.RuleId] = QueryAntiPattern.CursorModelDowngraded.Content,
+        [QueryAntiPattern.TempTableCacheDefeatedByDdl.RuleId] = QueryAntiPattern.TempTableCacheDefeatedByDdl.Content,
 
         [TriggerCorrectness.MultiRowUnsafeSingleRowAssignment.RuleId] = TriggerCorrectness.MultiRowUnsafeSingleRowAssignment.Content,
         [TriggerCorrectness.MultiRowUnsafeKeyedDml.RuleId] = TriggerCorrectness.MultiRowUnsafeKeyedDml.Content,

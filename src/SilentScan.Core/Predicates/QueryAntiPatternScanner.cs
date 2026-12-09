@@ -240,6 +240,30 @@ public static class QueryAntiPatternScanner
             _tableVariableNames.Clear();
             _tableValuedParameterNames.Clear();
             InspectTableValuedParameters(node.Parameters);
+            if (node is ProcedureStatementBody procedure && !procedure.Options.Any(option => option.OptionKind == ProcedureOptionKind.Recompile))
+            {
+                InspectTempTableCaching(procedure.StatementList);
+            }
+        }
+
+        public void OnEnterTriggerBody(TriggerStatementBody node, ModuleWalker walker) => InspectTempTableCaching(node.StatementList);
+
+        private void InspectTempTableCaching(StatementList? body)
+        {
+            if (body is null)
+            {
+                return;
+            }
+
+            foreach (var hit in TempTableCacheDetector.Detect(body))
+            {
+                Findings.Add(new QueryAntiPatternFinding(
+                    QueryAntiPatternFindingKind.TempTableCacheDefeatedByDdl, sourcePath,
+                    hit.Second.StartLine, hit.Second.StartColumn,
+                    $"'{hit.Name}' is changed by CREATE INDEX or ALTER TABLE after CREATE TABLE, so it is dropped and created again on every execution instead of being cached.",
+                    FindingConfidence.High,
+                    TableQualifiedName: hit.Name));
+            }
         }
 
         public void OnEnterDeclareTableVariableStatement(DeclareTableVariableStatement node, ModuleWalker walker) =>

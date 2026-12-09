@@ -75,6 +75,7 @@ public static class FindingRuleIds
     public const string QueryAntiPatternMergeMissingHoldlockRuleId = "silentscan/query/merge-missing-holdlock";
     public const string QueryAntiPatternMultiRowInsertIgnoreDupKeyDropRuleId = "silentscan/query/multi-row-insert-ignore-dup-key-drop";
     public const string QueryAntiPatternCursorModelDowngradedRuleId = "silentscan/query/cursor-model-downgraded";
+    public const string QueryAntiPatternTempTableCacheDefeatedByDdlRuleId = "silentscan/query/temp-table-cache-defeated-by-ddl";
     public const string IndexCoverageKeyLookupProneIndexRuleId = "silentscan/index/key-lookup-prone";
     public const string TriggerCorrectnessMultiRowUnsafeSingleRowAssignmentRuleId = "silentscan/trigger/multi-row-unsafe-single-row-assignment";
     public const string TriggerCorrectnessMultiRowUnsafeKeyedDmlRuleId = "silentscan/trigger/multi-row-unsafe-keyed-dml";
@@ -372,6 +373,7 @@ public static class FindingRuleIds
         QueryAntiPatternFindingKind.MergeMissingHoldlock => QueryAntiPatternMergeMissingHoldlockRuleId,
         QueryAntiPatternFindingKind.MultiRowInsertIgnoreDupKeyDrop => QueryAntiPatternMultiRowInsertIgnoreDupKeyDropRuleId,
         QueryAntiPatternFindingKind.CursorModelDowngraded => QueryAntiPatternCursorModelDowngradedRuleId,
+        QueryAntiPatternFindingKind.TempTableCacheDefeatedByDdl => QueryAntiPatternTempTableCacheDefeatedByDdlRuleId,
         QueryAntiPatternFindingKind.ChecksumComparison => QueryAntiPatternChecksumComparisonRuleId,
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unhandled QueryAntiPatternFindingKind."),
     };

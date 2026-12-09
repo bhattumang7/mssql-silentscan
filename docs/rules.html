@@ -86,7 +86,7 @@ footer { margin-top: 4rem; color: var(--muted); font-size: 0.85rem; }
 <main>
   <a class="back-link" href="index.html">&larr; SilentScan</a>
   <h1>SilentScan rules</h1>
-  <p class="tagline">210 rules. 175 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own <code>rules</code> block reads &mdash; never hand-edited.</p>
+  <p class="tagline">211 rules. 176 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own <code>rules</code> block reads &mdash; never hand-edited.</p>
 
   <section class="family-section">
     <h2>call-graph</h2>
@@ -338,6 +338,7 @@ footer { margin-top: 4rem; color: var(--muted); font-size: 0.85rem; }
       <li><a class="id" href="rules/query-table-variable-low-compat-estimate.html">Table Variable Low Compat Estimate</a> <code class="rule-key">silentscan/query/table-variable-low-compat-estimate</code><span class="snippet">A table variable is used as a query source while the connected database&#x27;s compatibility level is below 150, or the database has switched DEFERRED_COMPILATION_TV off at any level.</span></li>
       <li><a class="id" href="rules/query-table-variable-psp-skip.html">Table Variable Psp Skip</a> <code class="rule-key">silentscan/query/table-variable-psp-skip</code><span class="snippet">A statement that compares a column to a parameter and reads a table-valued parameter or a declared table variable as a table source (directly, or joined) at compatibility level 160 or later for SELECT and 170 or later for data modification.</span></li>
       <li><a class="id" href="rules/query-table-variable-stale-estimate-in-loop.html">Table Variable Stale Estimate In Loop</a> <code class="rule-key">silentscan/query/table-variable-stale-estimate-in-loop</code><span class="snippet">A table variable is read as a query source inside a WHILE loop that also writes to it.</span></li>
+      <li><a class="id" href="rules/query-temp-table-cache-defeated-by-ddl.html">Temp Table Cache Defeated By Ddl</a> <code class="rule-key">silentscan/query/temp-table-cache-defeated-by-ddl</code><span class="snippet">A local temporary table that a procedure or trigger changes with CREATE INDEX or ALTER TABLE after CREATE TABLE is not cached: it is dropped and created again on every execution (oracle-confirmed on SQL Server 2022 and 2025).</span></li>
       <li><a class="id" href="rules/query-unqualified-table-reference.html">Unqualified Table Reference</a> <code class="rule-key">silentscan/query/unqualified-table-reference</code><span class="snippet">A table reference at a real query site carries no explicit schema qualifier.</span></li>
     </ul>
   </section>

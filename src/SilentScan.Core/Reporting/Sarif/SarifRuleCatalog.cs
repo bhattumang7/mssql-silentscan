@@ -65,6 +65,7 @@ public static class SarifRuleCatalog
     public const string QueryAntiPatternMergeMissingHoldlockRuleId = FindingRuleIds.QueryAntiPatternMergeMissingHoldlockRuleId;
     public const string QueryAntiPatternMultiRowInsertIgnoreDupKeyDropRuleId = FindingRuleIds.QueryAntiPatternMultiRowInsertIgnoreDupKeyDropRuleId;
     public const string QueryAntiPatternCursorModelDowngradedRuleId = FindingRuleIds.QueryAntiPatternCursorModelDowngradedRuleId;
+    public const string QueryAntiPatternTempTableCacheDefeatedByDdlRuleId = FindingRuleIds.QueryAntiPatternTempTableCacheDefeatedByDdlRuleId;
     public const string IndexCoverageKeyLookupProneIndexRuleId = FindingRuleIds.IndexCoverageKeyLookupProneIndexRuleId;
     public const string TriggerCorrectnessMultiRowUnsafeSingleRowAssignmentRuleId = FindingRuleIds.TriggerCorrectnessMultiRowUnsafeSingleRowAssignmentRuleId;
     public const string TriggerCorrectnessMultiRowUnsafeKeyedDmlRuleId = FindingRuleIds.TriggerCorrectnessMultiRowUnsafeKeyedDmlRuleId;
