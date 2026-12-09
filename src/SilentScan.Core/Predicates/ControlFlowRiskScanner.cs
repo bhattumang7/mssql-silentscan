@@ -1544,7 +1544,7 @@ public static partial class ControlFlowRiskScanner
                 typed.Add((branch, type));
             }
 
-            if (typed.Count < 2 || ExpressionTypeInferencer.MergeBranchTypes(typed.Select(t => t.Type)) is not { } merged)
+            if (typed.Count < 2 || ExpressionTypeInferencer.MergeBranchTypes(typed.Select(t => MergedAs(t.Expression, t.Type, typed))) is not { } merged)
             {
                 return;
             }
@@ -1573,6 +1573,11 @@ public static partial class ControlFlowRiskScanner
                 return;
             }
         }
+
+        private static SqlType MergedAs(ScalarExpression expression, SqlType type, IEnumerable<(ScalarExpression Expression, SqlType Type)> branches) =>
+            expression is IntegerLiteral literal && branches.Any(branch => branch.Type.Category == SqlTypeCategory.Decimal)
+                ? new SqlType(SqlTypeCategory.Decimal, Precision: Math.Max(literal.Value.TrimStart('0').Length, 1), Scale: 0)
+                : type;
 
         private bool WhenValuesCoverInputDomain(SimpleCaseExpression simpleCase, ModuleWalker walker)
         {
