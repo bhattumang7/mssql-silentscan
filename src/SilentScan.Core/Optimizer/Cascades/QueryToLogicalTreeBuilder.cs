@@ -772,8 +772,8 @@ public static class QueryToLogicalTreeBuilder
         ExpansionContext ctx,
         out (ILogicalOp Right, JoinKind Kind, List<JoinPredicate> Preds) result)
     {
-        var rightOp = BuildQueryExpression(exists.Subquery.QueryExpression, ctx.Deeper());
         var preds = new List<JoinPredicate>();
+        HashSet<BooleanExpression>? correlatedConjuncts = null;
 
         if (exists.Subquery.QueryExpression is QuerySpecification subSpec
             && subSpec.WhereClause?.SearchCondition is { } subWhere)
@@ -785,12 +785,54 @@ public static class QueryToLogicalTreeBuilder
                     && TryExtractCrossScopeJoinPredicate(cmp, op, outerTables, out var jp))
                 {
                     preds.Add(jp);
+                    correlatedConjuncts ??= [];
+                    correlatedConjuncts.Add(conjunct);
                 }
             }
         }
 
+        ILogicalOp rightOp;
+        if (correlatedConjuncts is { Count: > 0 } && exists.Subquery.QueryExpression is QuerySpecification specWithWhere)
+        {
+            var originalWhere = specWithWhere.WhereClause;
+            var remaining = FlattenAnd(originalWhere!.SearchCondition)
+                .Where(c => !correlatedConjuncts.Contains(c))
+                .ToList();
+            specWithWhere.WhereClause = remaining.Count == 0
+                ? null
+                : new WhereClause { SearchCondition = CombineAnd(remaining) };
+            try
+            {
+                rightOp = BuildQueryExpression(specWithWhere, ctx.Deeper());
+            }
+            finally
+            {
+                specWithWhere.WhereClause = originalWhere;
+            }
+        }
+        else
+        {
+            rightOp = BuildQueryExpression(exists.Subquery.QueryExpression, ctx.Deeper());
+        }
+
         result = (rightOp, isAnti ? JoinKind.LeftAntiSemi : JoinKind.LeftSemi, preds);
         return true;
+    }
+
+    private static BooleanExpression CombineAnd(List<BooleanExpression> conjuncts)
+    {
+        var current = conjuncts[0];
+        for (var i = 1; i < conjuncts.Count; i++)
+        {
+            current = new BooleanBinaryExpression
+            {
+                BinaryExpressionType = BooleanBinaryExpressionType.And,
+                FirstExpression = current,
+                SecondExpression = conjuncts[i],
+            };
+        }
+
+        return current;
     }
 
     private static bool TryExtractCrossScopeJoinPredicate(

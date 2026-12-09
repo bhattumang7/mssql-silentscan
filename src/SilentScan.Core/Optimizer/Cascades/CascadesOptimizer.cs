@@ -192,12 +192,20 @@ public static class CascadesOptimizer
         }
 
         ClearWinners(memo);
-        var allowParallel = costContext.EffectiveDop > 1 && (bestSoFar?.Cost.SubtreeCost ?? double.MaxValue) > costContext.CostThresholdForParallelism;
-        var s2 = new SearchSettings(true, allowCommute, allowParallel, joinHints, ceOptions, disableRowGoal);
-        var props = new PhysicalProperties([], allowParallel, rootRowGoal);
-        var s2Plan = OptimizeGroup(memo, rootGroupId, props, s2, costContext);
-        s2Plan = WrapWithGatherIfParallel(s2Plan, costContext.EffectiveDop);
-        return (PickCheaper(bestSoFar, s2Plan), OptimizationStage.Search2);
+        var s2Serial = new SearchSettings(true, allowCommute, false, joinHints, ceOptions, disableRowGoal);
+        var s2Best = PickCheaper(bestSoFar, OptimizeGroup(memo, rootGroupId, new PhysicalProperties([], false, rootRowGoal), s2Serial, costContext));
+
+        var allowParallel = costContext.EffectiveDop > 1 && (s2Best?.Cost.SubtreeCost ?? double.MaxValue) > costContext.CostThresholdForParallelism;
+        if (allowParallel)
+        {
+            ClearWinners(memo);
+            var s2Parallel = new SearchSettings(true, allowCommute, true, joinHints, ceOptions, disableRowGoal);
+            var s2ParPlan = OptimizeGroup(memo, rootGroupId, new PhysicalProperties([], true, rootRowGoal), s2Parallel, costContext);
+            s2ParPlan = WrapWithGatherIfParallel(s2ParPlan, costContext.EffectiveDop);
+            s2Best = PickCheaper(s2Best, s2ParPlan);
+        }
+
+        return (s2Best, OptimizationStage.Search2);
     }
 
     private static double ExtractFastRowGoal(IList<OptimizerHint> hints)
@@ -228,39 +236,69 @@ public static class CascadesOptimizer
 
     private static void ExploreMemo(CascadesMemo memo, CardinalityModelOptions ceOptions)
     {
-        var initialGroupCount = memo.Groups.Count;
-        for (var g = 0; g < initialGroupCount; g++)
+        for (var pass = 0; pass < 3; pass++)
         {
-            var group = memo.Groups[g];
-            if (group.ExploredFull)
+            var groupCount = memo.Groups.Count;
+            var addedAny = false;
+            for (var g = 0; g < groupCount; g++)
             {
-                continue;
-            }
-
-            var initialCount = group.LogicalExpressions.Count;
-            for (var i = 0; i < initialCount; i++)
-            {
-                var expr = group.LogicalExpressions[i];
-                if (expr.Kind == MemoExprKind.Join
-                    && expr.LogicalOp is LogJoin join
-                    && join.Kind == JoinKind.Inner)
+                var group = memo.Groups[g];
+                if (group.ExploredFull)
                 {
-                    var swappedLeft = join.Right;
-                    var swappedRight = join.Left;
-                    var swappedPreds = join.Predicates.Select(SwapJoinPredicate).ToList();
-                    var swappedJoin = new LogJoin(swappedLeft, swappedRight, JoinKind.Inner, swappedPreds);
-                    memo.AddJoinToExistingOrNewGroup(expr.ChildGroupIds[1], expr.ChildGroupIds[0], swappedJoin, group.GroupId);
+                    continue;
+                }
 
-                    if (group.TableCount <= 5)
+                var initialCount = group.LogicalExpressions.Count;
+                for (var i = 0; i < initialCount; i++)
+                {
+                    var expr = group.LogicalExpressions[i];
+                    if (expr.Kind != MemoExprKind.Join || expr.LogicalOp is not LogJoin join)
                     {
+                        continue;
+                    }
+
+                    var swappedKind = SwapJoinKind(join.Kind);
+                    var swappedPreds = join.Predicates.Select(SwapJoinPredicate).ToList();
+                    var swappedJoin = new LogJoin(join.Right, join.Left, swappedKind, swappedPreds);
+                    var prevExprCount = group.LogicalExpressions.Count;
+                    memo.AddJoinToExistingOrNewGroup(expr.ChildGroupIds[1], expr.ChildGroupIds[0], swappedJoin, group.GroupId);
+                    if (group.LogicalExpressions.Count > prevExprCount)
+                    {
+                        addedAny = true;
+                    }
+
+                    if (join.Kind == JoinKind.Inner && group.TableCount <= 5)
+                    {
+                        var beforeGroups = memo.Groups.Count;
+                        var beforeExprs = group.LogicalExpressions.Count;
                         TryApplyJoinAssociativity(memo, group, expr, join, ceOptions);
+                        if (memo.Groups.Count > beforeGroups || group.LogicalExpressions.Count > beforeExprs)
+                        {
+                            addedAny = true;
+                        }
                     }
                 }
+
+                group.ExploredFull = true;
             }
 
-            group.ExploredFull = true;
+            if (!addedAny)
+            {
+                break;
+            }
         }
     }
+
+    private static JoinKind SwapJoinKind(JoinKind kind) => kind switch
+    {
+        JoinKind.LeftOuter => JoinKind.RightOuter,
+        JoinKind.RightOuter => JoinKind.LeftOuter,
+        JoinKind.LeftSemi => JoinKind.RightSemi,
+        JoinKind.RightSemi => JoinKind.LeftSemi,
+        JoinKind.LeftAntiSemi => JoinKind.RightAntiSemi,
+        JoinKind.RightAntiSemi => JoinKind.LeftAntiSemi,
+        _ => kind,
+    };
 
     private static void TryApplyJoinAssociativity(
         CascadesMemo memo,
@@ -282,34 +320,44 @@ public static class CascadesOptimizer
 
             var bGroupId = leftExpr.ChildGroupIds[1];
             var aGroupId = leftExpr.ChildGroupIds[0];
+            var aGroup = memo.GetGroup(aGroupId);
             var bGroup = memo.GetGroup(bGroupId);
 
-            if (!HasPredicateBetween(parentJoin.Predicates, bGroup, rightGroup))
+            var bcPreds = new List<JoinPredicate>();
+            var acPreds = new List<JoinPredicate>();
+            foreach (var p in parentJoin.Predicates)
+            {
+                var inB = GroupHasColumn(bGroup, p.LeftColumnName);
+                var inA = GroupHasColumn(aGroup, p.LeftColumnName);
+                if (inB && GroupHasColumn(rightGroup, p.RightColumnName))
+                {
+                    bcPreds.Add(p);
+                }
+                else if (inA)
+                {
+                    acPreds.Add(p);
+                }
+                else
+                {
+                    bcPreds.Add(p);
+                }
+            }
+
+            if (bcPreds.Count == 0)
             {
                 continue;
             }
 
-            var bcJoin = new LogJoin(leftJoin.Right, parentJoin.Right, JoinKind.Inner, parentJoin.Predicates);
+            var bcJoin = new LogJoin(leftJoin.Right, parentJoin.Right, JoinKind.Inner, bcPreds);
             var bcGroupId = memo.CreateOrGetJoinGroup(bGroupId, rightGroupId, bcJoin, ceOptions);
-            var reordered = new LogJoin(leftJoin.Left, bcJoin, JoinKind.Inner, leftJoin.Predicates);
+            var outerPreds = acPreds.Count == 0 ? leftJoin.Predicates : [.. leftJoin.Predicates, .. acPreds];
+            var reordered = new LogJoin(leftJoin.Left, bcJoin, JoinKind.Inner, outerPreds);
             memo.AddJoinToExistingOrNewGroup(aGroupId, bcGroupId, reordered, parentGroup.GroupId);
         }
     }
 
-    private static bool HasPredicateBetween(IReadOnlyList<JoinPredicate> predicates, MemoGroup left, MemoGroup right)
-    {
-        if (predicates.Count == 0)
-        {
-            return false;
-        }
-
-        if (left.SingleTable is { } lt && right.SingleTable is { } rt)
-        {
-            return predicates.Any(p => lt.FindColumn(p.LeftColumnName) is not null && rt.FindColumn(p.RightColumnName) is not null);
-        }
-
-        return true;
-    }
+    private static bool GroupHasColumn(MemoGroup group, string columnName) =>
+        group.Tables.Any(t => t.FindColumn(columnName) is not null);
 
     private static JoinPredicate SwapJoinPredicate(JoinPredicate predicate)
     {
@@ -939,7 +987,8 @@ public static class CascadesOptimizer
         var eqPreds = join.Predicates.Where(p => p.Operator == ComparisonOperator.Equal).ToList();
         var args = new JoinImplementArgs(group, join, leftGroupId, rightGroupId, leftGroup, rightGroup, leftPlan, rightPlan, eqPreds, required, settings);
 
-        if (allowAll || settings.JoinHints.ForceLoop)
+        var nlSupported = join.Kind is JoinKind.Inner or JoinKind.LeftOuter or JoinKind.LeftSemi or JoinKind.LeftAntiSemi;
+        if (nlSupported && (allowAll || settings.JoinHints.ForceLoop))
         {
             var outerGoal = PhysicalProperties.CalculateChildRowGoal(leftGroup.EstimatedRows, group.EstimatedRows, required.RowGoal);
             var nlLeftPlan = outerGoal > 0.0

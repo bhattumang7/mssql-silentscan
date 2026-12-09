@@ -633,4 +633,25 @@ public sealed class CascadesOptimizerUnitTests
         Assert.Equal(PhysicalOperatorKind.MergeJoin, mergePlan.Plan!.Kind);
         Assert.True(mergePlan.Plan!.Details.IsManyToMany);
     }
+
+    [Fact]
+    public void LeftOuterJoin_CanSwapToRightOuterForSmallerHashBuild_AndExistsDoesNotDoubleCount()
+    {
+        var catalog = BuildSampleCatalog();
+        var ceOpts = CardinalityModelOptions.New(160);
+        var costCtx = CostModelContext.Serial(160);
+
+        var lojStmt = ParseSelect("SELECT o.OrderId, o.CategoryCode, r.RegionCode FROM dbo.Orders o LEFT OUTER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode OPTION (HASH JOIN);");
+        var lojPlan = CascadesOptimizer.Optimize(lojStmt, catalog, ceOpts, costCtx, lojStmt.OptimizerHints);
+        Assert.Equal(PhysicalOperatorKind.HashJoin, lojPlan.Plan!.Kind);
+        Assert.Equal(JoinKind.RightOuter, lojPlan.Plan!.Details.JoinKind);
+        Assert.Contains("Regions", lojPlan.Plan!.Children[0].Signature(), StringComparison.Ordinal);
+
+        var existsTree = QueryToLogicalTreeBuilder.Build(
+            ParseSelect("SELECT r.RegionCode FROM dbo.Regions r WHERE EXISTS (SELECT 1 FROM dbo.Orders o WHERE o.RegionCode = r.RegionCode);"),
+            catalog);
+        var semiJoin = Assert.IsType<LogJoin>(existsTree);
+        Assert.Equal(JoinKind.LeftSemi, semiJoin.Kind);
+        Assert.IsType<LogGet>(semiJoin.Right);
+    }
 }
