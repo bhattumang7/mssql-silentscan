@@ -1,0 +1,91 @@
+namespace SilentScan.Core.Optimizer.Costing;
+
+public sealed record MemoryGrantEstimate(double RequiredKb, double DesiredKb);
+
+public static class MemoryGrantCalculator
+{
+    public static MemoryGrantEstimate EstimateSortGrant(
+        double estimatedRows,
+        int avgRowBytes,
+        bool isTopNSort = false,
+        long? topN = null)
+    {
+        var safeBytes = Math.Max(8, avgRowBytes);
+        if (isTopNSort && topN is > 0)
+        {
+            var rowsPerPage = safeBytes < 8095 ? Math.Max(1.0, Math.Floor(8096.0 / (safeBytes + 2.0))) : 1.0;
+            var topReqPages = Math.Floor((topN.Value + 204.0) / 204.0) + Math.Floor((topN.Value + rowsPerPage) / rowsPerPage);
+            var topAddPages = Math.Max(1.0, Math.Floor(topReqPages / 20.0));
+            return new MemoryGrantEstimate(
+                RequiredKb: Math.Max(1.0, topReqPages) * 8.0,
+                DesiredKb: Math.Max(1.0, topReqPages + topAddPages) * 8.0);
+        }
+
+        const double requiredPages = 64.0 + 16.0;
+        var safeRows = Math.Max(1.0, estimatedRows);
+        var basePages = Math.Ceiling(safeRows / 204.0)
+            + Math.Ceiling((safeRows * safeBytes) / CostConstants.PageSizeBytes);
+        var multiplier = basePages < 384.0 ? 2.0 : 1.25;
+        var additionalPages = basePages * multiplier;
+
+        return new MemoryGrantEstimate(
+            RequiredKb: requiredPages * 8.0,
+            DesiredKb: (requiredPages + additionalPages) * 8.0);
+    }
+
+    public static MemoryGrantEstimate EstimateHashGrant(double estimatedBuildRows, int buildRowBytes)
+    {
+        const double requiredPages = 128.0;
+        var safeRows = Math.Max(1.0, estimatedBuildRows);
+        var safeBytes = Math.Max(8, buildRowBytes);
+        var rowsPerPage = Math.Max(1.0, Math.Floor(8096.0 / (safeBytes + 2.0)));
+        var buildPages = Math.Ceiling(safeRows / rowsPerPage);
+        var multiplier = buildPages < 384.0 ? 2.0 : 1.25;
+        var preferredPages = Math.Max(requiredPages, buildPages * multiplier);
+
+        return new MemoryGrantEstimate(
+            RequiredKb: requiredPages * 8.0,
+            DesiredKb: preferredPages * 8.0);
+    }
+
+    public static double EstimateSortSpillIo(double actualRows, int avgRowBytes, double grantedMemoryKb)
+    {
+        var safeRows = Math.Max(1.0, actualRows);
+        var safeBytes = Math.Max(8, avgRowBytes);
+        var actualPages = Math.Max(
+            1.0,
+            Math.Ceiling((safeRows * (safeBytes + CostConstants.SortOverheadBytesPerRow)) / CostConstants.PageSizeBytes));
+        var grantedPages = Math.Max(2.0, grantedMemoryKb / 8.0);
+
+        if (actualPages <= grantedPages)
+        {
+            return 0.0;
+        }
+
+        var passes = Math.Max(1.0, Math.Ceiling(Math.Log(actualPages) / Math.Log(grantedPages)));
+        return CostConstants.SortIoPerPage * actualPages * passes;
+    }
+
+    public static double EstimateHashSpillIo(
+        double actualBuildRows,
+        int buildRowBytes,
+        double actualProbeRows,
+        int probeRowBytes,
+        double grantedMemoryKb)
+    {
+        var grantedBytes = Math.Max(CostConstants.PageSizeBytes * 16.0, grantedMemoryKb * 1024.0);
+        var actualBuildBytes = Math.Max(1.0, actualBuildRows) * Math.Max(8, buildRowBytes + 12);
+        if (actualBuildBytes <= grantedBytes)
+        {
+            return 0.0;
+        }
+
+        var availExtents = (grantedBytes / CostConstants.PageSizeBytes) / 8.0;
+        var fanOut = Math.Clamp(Math.Floor(availExtents * 0.6), 2.0, 100.0);
+        var spillLevel = Math.Max(1.0, Math.Ceiling(Math.Log(actualBuildBytes / grantedBytes) / Math.Log(fanOut)));
+
+        var buildPages = actualBuildBytes / CostConstants.PageSizeBytes;
+        var probePages = (Math.Max(0.0, actualProbeRows) * Math.Max(8, probeRowBytes)) / CostConstants.PageSizeBytes;
+        return CostConstants.HashSpillIoPerPage * spillLevel * (buildPages + probePages);
+    }
+}

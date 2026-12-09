@@ -1,0 +1,590 @@
+using SilentScan.Core.Catalog;
+using SilentScan.Core.TypeInference;
+
+namespace SilentScan.Core.Optimizer.Costing;
+
+public sealed record RangeAccessOptions(
+    int Rebinds = 0,
+    int Rewinds = 0,
+    bool IsOrderedRebind = false);
+
+public sealed record NestedLoopsOptions(
+    double InnerRebindIoFactor = 1.0,
+    double InnerRewindIoFactor = 0.0,
+    bool IsCorrelated = false,
+    double DistinctOuterKeys = 1.0,
+    double ResidualPredicateCost = 0.0,
+    double InnerRowsPerExecution = 1.0);
+
+public sealed record JoinChildInput(
+    OperatorCost Cost,
+    double Rows,
+    int RowBytes = 32);
+
+public sealed record HashJoinOptions(
+    int HashKeyColumns = 1,
+    bool IsFullOuter = false,
+    double? MemoryGrantOverrideKb = null,
+    bool BatchMode = false);
+
+public sealed record MergeJoinOptions(
+    bool IsManyToMany = false,
+    double DistinctGroups = 1.0,
+    bool IsFullOuter = false);
+
+public sealed record SortOptions(
+    bool IsTopNSort = false,
+    long? TopN = null,
+    double? MemoryGrantOverrideKb = null,
+    bool BatchMode = false);
+
+public sealed record HashAggregateOptions(
+    int GroupRowBytes = 32,
+    int GroupKeyColumns = 1,
+    bool HasAggregateExpressions = false,
+    double? MemoryGrantOverrideKb = null,
+    bool BatchMode = false);
+
+public sealed record ExchangeOptions(
+    bool IsOrderPreserving = false,
+    int HashKeyBytes = 0,
+    int HashKeyColumns = 0);
+
+public static class OperatorCostModel
+{
+    public static int EstimateAverageRowBytes(CatalogTable table, IReadOnlyList<string>? columnNames = null)
+    {
+        ArgumentNullException.ThrowIfNull(table);
+
+        IEnumerable<CatalogColumn> columns = table.Columns;
+        if (columnNames is { Count: > 0 })
+        {
+            var selected = columnNames
+                .Select(name => table.FindColumn(name))
+                .OfType<CatalogColumn>()
+                .ToList();
+            if (selected.Count > 0)
+            {
+                columns = selected;
+            }
+        }
+
+        var totalBytes = 7;
+        foreach (var col in columns)
+        {
+            totalBytes += EstimateColumnBytes(col.Type);
+        }
+
+        return Math.Max(11, totalBytes);
+    }
+
+    private static int EstimateColumnBytes(SqlType? type)
+    {
+        if (type is null)
+        {
+            return 8;
+        }
+
+        return type.Category switch
+        {
+            SqlTypeCategory.Bit or SqlTypeCategory.TinyInt => 1,
+            SqlTypeCategory.SmallInt => 2,
+            SqlTypeCategory.Int or SqlTypeCategory.Real or SqlTypeCategory.SmallDateTime or SqlTypeCategory.SmallMoney => 4,
+            SqlTypeCategory.Date => 3,
+            SqlTypeCategory.BigInt or SqlTypeCategory.Float or SqlTypeCategory.DateTime or SqlTypeCategory.Money => 8,
+            SqlTypeCategory.DateTime2 or SqlTypeCategory.Time => 8,
+            SqlTypeCategory.DateTimeOffset => 10,
+            SqlTypeCategory.UniqueIdentifier => 16,
+            SqlTypeCategory.Decimal => EstimateDecimalBytes(type.Precision ?? 18),
+            SqlTypeCategory.Char or SqlTypeCategory.Binary => Math.Max(1, type.Length ?? 10),
+            SqlTypeCategory.NChar => Math.Max(2, (type.Length ?? 10) * 2),
+            SqlTypeCategory.VarChar or SqlTypeCategory.VarBinary => EstimateVarBytes(type.Length, type.IsMax, isUnicode: false),
+            SqlTypeCategory.NVarChar => EstimateVarBytes(type.Length, type.IsMax, isUnicode: true),
+            _ => 16,
+        };
+    }
+
+    private static int EstimateDecimalBytes(int precision) => precision switch
+    {
+        <= 9 => 5,
+        <= 19 => 9,
+        <= 28 => 13,
+        _ => 17,
+    };
+
+    private static int EstimateVarBytes(int? length, bool isMax, bool isUnicode)
+    {
+        var multiplier = isUnicode ? 2 : 1;
+        if (isMax || length is null or <= 0)
+        {
+            return 32 * multiplier;
+        }
+
+        var maxBytes = length.Value * multiplier;
+        return Math.Min(maxBytes, Math.Max(16 * multiplier, maxBytes / 2));
+    }
+
+    public static double ComputePhysicalIOs(
+        double totalExecutions,
+        double distinctExecutions,
+        double totalPages,
+        double pagesPerExec,
+        bool isOrdered)
+    {
+        if (totalExecutions <= 0.0 || distinctExecutions <= 0.0 || pagesPerExec <= 0.0)
+        {
+            return 0.0;
+        }
+
+        var safePages = Math.Max(1.0, totalPages);
+        var clampedPerExec = Math.Min(safePages, pagesPerExec);
+        var distinctBound = Math.Min(distinctExecutions, totalExecutions);
+
+        if (isOrdered || clampedPerExec >= safePages)
+        {
+            var hitRatio = 1.0 - Math.Pow(1.0 - (1.0 / safePages), distinctBound);
+            return Math.Min(totalExecutions, Math.Max(1.0, safePages * hitRatio));
+        }
+
+        var pMiss = 1.0 - (clampedPerExec / safePages);
+        if (pMiss <= 0.0)
+        {
+            return Math.Min(totalExecutions, safePages);
+        }
+
+        var thresholdExecs = Math.Log(pMiss) / Math.Log(1.0 - (1.0 / safePages));
+        if (distinctBound <= thresholdExecs)
+        {
+            var expected = safePages * (1.0 - Math.Pow(1.0 - (1.0 / safePages), distinctBound));
+            return Math.Min(totalExecutions, Math.Max(1.0, expected));
+        }
+
+        var tail = (totalExecutions - thresholdExecs) * pMiss;
+        var baseIOs = safePages * (1.0 - Math.Pow(1.0 - (1.0 / safePages), thresholdExecs));
+        return Math.Min(totalExecutions, Math.Max(1.0, baseIOs + tail));
+    }
+
+    public static OperatorCost CostRangeScanOrSeek(
+        double rowsRead,
+        double totalTableRows,
+        double totalPages,
+        bool isSeek,
+        CostModelContext ctx,
+        RangeAccessOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(ctx);
+
+        var opts = options ?? new RangeAccessOptions();
+        var safeRows = Math.Max(1.0, rowsRead);
+        var safeTotalRows = Math.Max(1.0, totalTableRows);
+        var safeTotalPages = Math.Max(1.0, totalPages);
+        var dop = Math.Max(1, ctx.EffectiveDop);
+
+        var pagesTouched = isSeek
+            ? Math.Max(1.0, Math.Ceiling(safeTotalPages * Math.Clamp(safeRows / safeTotalRows, 0.0, 1.0)))
+            : safeTotalPages;
+
+        var singleCpu = (CostConstants.RangeCpuStartup + safeRows * CostConstants.RangeCpuPerRow) / dop;
+        var seqPages = Math.Max(0.0, pagesTouched - 1.0);
+        var singleIo = CostConstants.RandomReadIo + seqPages * CostConstants.SequentialReadIo;
+
+        var totalCpu = singleCpu * (1.0 + opts.Rebinds + opts.Rewinds);
+        var totalIo = singleIo;
+
+        if (opts.Rebinds > 0)
+        {
+            var totalExecs = 1.0 + opts.Rebinds;
+            var physIOs = ComputePhysicalIOs(totalExecs, totalExecs, safeTotalPages, pagesTouched, opts.IsOrderedRebind);
+            totalIo = singleIo * Math.Max(1.0, physIOs);
+        }
+
+        if (opts.Rewinds > 0 && pagesTouched >= CostConstants.MaxCachedPages)
+        {
+            var rewindSeqPages = Math.Max(0.0, seqPages - CostConstants.MaxCachedPages);
+            var rewindIo = CostConstants.RandomReadIo + rewindSeqPages * CostConstants.SequentialReadIo;
+            totalIo += opts.Rewinds * rewindIo;
+        }
+
+        return new OperatorCost(totalIo, totalCpu, totalIo + totalCpu);
+    }
+
+    public static OperatorCost CostKeyOrRidLookup(
+        double outerRows,
+        double totalTablePages,
+        bool isOrdered,
+        CostModelContext ctx)
+    {
+        ArgumentNullException.ThrowIfNull(ctx);
+
+        var safeOuter = Math.Max(1.0, outerRows);
+        var dop = Math.Max(1, ctx.EffectiveDop);
+        var singleCpu = (CostConstants.RangeCpuStartup + CostConstants.RangeCpuPerRow) / dop;
+        var totalCpu = safeOuter * singleCpu;
+        var physIOs = ComputePhysicalIOs(safeOuter, safeOuter, Math.Max(1.0, totalTablePages), 1.0, isOrdered);
+        var totalIo = physIOs * CostConstants.RandomReadIo;
+
+        return new OperatorCost(totalIo, totalCpu, totalIo + totalCpu);
+    }
+
+    public static OperatorCost CostNestedLoopsJoin(
+        JoinChildInput outer,
+        OperatorCost innerSingleExecutionCost,
+        CostModelContext ctx,
+        NestedLoopsOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(outer);
+        ArgumentNullException.ThrowIfNull(innerSingleExecutionCost);
+        ArgumentNullException.ThrowIfNull(ctx);
+
+        var opts = options ?? new NestedLoopsOptions();
+        var safeOuter = Math.Max(1.0, outer.Rows);
+        var dop = Math.Max(1, ctx.EffectiveDop);
+        var localCpu = (safeOuter * CostConstants.NestedLoopsCpuPerOuterRow) / dop;
+        if (opts.ResidualPredicateCost > 0.0)
+        {
+            localCpu += (opts.ResidualPredicateCost * CostConstants.PredicateExprCpuPerUnit * safeOuter * Math.Max(1.0, opts.InnerRowsPerExecution)) / dop;
+        }
+
+        double rebinds;
+        double rewinds;
+        if (!opts.IsCorrelated)
+        {
+            rebinds = 0.0;
+            rewinds = Math.Max(0.0, safeOuter - 1.0);
+        }
+        else
+        {
+            var distinct = Math.Clamp(opts.DistinctOuterKeys, 1.0, safeOuter);
+            rebinds = Math.Max(0.0, distinct - 1.0);
+            rewinds = Math.Max(0.0, safeOuter - distinct);
+        }
+
+        var innerCpu = innerSingleExecutionCost.CpuCost * safeOuter;
+        var innerIo = innerSingleExecutionCost.IoCost
+            + rebinds * innerSingleExecutionCost.IoCost * Math.Clamp(opts.InnerRebindIoFactor, 0.0, 1.0)
+            + rewinds * innerSingleExecutionCost.IoCost * Math.Clamp(opts.InnerRewindIoFactor, 0.0, 1.0);
+
+        var subtree = outer.Cost.SubtreeCost + localCpu + innerCpu + innerIo;
+        var memGrant = Math.Max(outer.Cost.MemoryGrantKb, innerSingleExecutionCost.MemoryGrantKb);
+        return new OperatorCost(0.0, localCpu, subtree, memGrant, outer.Cost.SpillIoCost + innerSingleExecutionCost.SpillIoCost);
+    }
+
+    public static OperatorCost CostHashJoin(
+        JoinChildInput build,
+        JoinChildInput probe,
+        double outputRows,
+        CostModelContext ctx,
+        HashJoinOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(build);
+        ArgumentNullException.ThrowIfNull(probe);
+        ArgumentNullException.ThrowIfNull(ctx);
+
+        var opts = options ?? new HashJoinOptions();
+        var safeBuild = Math.Max(1.0, build.Rows);
+        var safeProbe = Math.Max(1.0, probe.Rows);
+        var safeOut = Math.Max(0.0, outputRows);
+        var dop = Math.Max(1, ctx.EffectiveDop);
+
+        var extraKeys = Math.Max(0, opts.HashKeyColumns - 1);
+        var extraWidthSteps = Math.Ceiling(Math.Max(0, build.RowBytes - extraKeys * 4 - 4) / 4.0);
+        var buildPerRow = CostConstants.HashBuildBaseCpuPerRow
+            + extraKeys * CostConstants.HashExtraKeyColCpu
+            + extraWidthSteps * CostConstants.HashExtraWidthCpu;
+        if (opts.IsFullOuter)
+        {
+            buildPerRow *= 1.001;
+        }
+
+        var rawCpu = CostConstants.HashStartupCpu
+            + (safeBuild * buildPerRow
+               + safeProbe * CostConstants.HashProbeCpuPerRow
+               + safeOut * (CostConstants.HashMatchCpuPerRow + CostConstants.HashOutputCpuPerRow)) / dop;
+
+        var grant = MemoryGrantCalculator.EstimateHashGrant(safeBuild, build.RowBytes);
+        var effectiveGrantKb = opts.MemoryGrantOverrideKb ?? Math.Max(grant.DesiredKb, ctx.AvailableMemoryBytes / 1024.0);
+        var spillIo = MemoryGrantCalculator.EstimateHashSpillIo(safeBuild, build.RowBytes, safeProbe, probe.RowBytes, effectiveGrantKb);
+
+        if (opts.BatchMode)
+        {
+            rawCpu /= CostConstants.BatchModeCpuSpeedup;
+            spillIo /= CostConstants.BatchModeIoSpeedup;
+        }
+
+        var subtree = build.Cost.SubtreeCost + probe.Cost.SubtreeCost + rawCpu + spillIo;
+        var maxGrant = Math.Max(grant.DesiredKb, Math.Max(build.Cost.MemoryGrantKb, probe.Cost.MemoryGrantKb));
+        var totalSpill = build.Cost.SpillIoCost + probe.Cost.SpillIoCost + spillIo;
+        return new OperatorCost(spillIo, rawCpu, subtree, maxGrant, totalSpill);
+    }
+
+    public static OperatorCost CostMergeJoin(
+        JoinChildInput left,
+        JoinChildInput right,
+        double outputRows,
+        CostModelContext ctx,
+        MergeJoinOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(left);
+        ArgumentNullException.ThrowIfNull(right);
+        ArgumentNullException.ThrowIfNull(ctx);
+
+        var opts = options ?? new MergeJoinOptions();
+        var safeLeft = Math.Max(1.0, left.Rows);
+        var safeRight = Math.Max(1.0, right.Rows);
+        var safeOut = Math.Max(0.0, outputRows);
+        var dop = Math.Max(1, ctx.EffectiveDop);
+
+        var processedRows = opts.IsManyToMany
+            ? Math.Max(safeLeft + safeRight, safeOut)
+            : safeLeft + safeRight;
+
+        var perRowCpu = CostConstants.MergeCpuPerRow * (opts.IsFullOuter ? 1.001 : 1.0);
+        var cpu = CostConstants.MergeStartupCpu + (processedRows * perRowCpu) / dop;
+        var io = 0.0;
+
+        if (opts.IsManyToMany)
+        {
+            var groups = Math.Max(1.0, opts.DistinctGroups);
+            var rowsPerGroup = Math.Max(1.0, safeRight / groups);
+            cpu += (safeRight * CostConstants.MergeWorktableWriteCpuPerRow
+                    + safeOut * CostConstants.MergeWorktableReadCpuPerRow) / dop;
+
+            var pagesPerGroup = Math.Ceiling((Math.Max(8, right.RowBytes) * rowsPerGroup) / CostConstants.PageSizeBytes);
+            var groupIo = CostConstants.MergeWorktableBaseIoPerGroup;
+            if (pagesPerGroup > CostConstants.MaxCachedPages)
+            {
+                var excess = pagesPerGroup - CostConstants.MaxCachedPages;
+                groupIo += CostConstants.RandomWriteIo
+                    + CostConstants.RandomReadIo
+                    + Math.Max(0.0, excess - 1.0) * CostConstants.HashSpillIoPerPage;
+            }
+
+            io += groups * groupIo;
+        }
+
+        var subtree = left.Cost.SubtreeCost + right.Cost.SubtreeCost + cpu + io;
+        var maxGrant = Math.Max(left.Cost.MemoryGrantKb, right.Cost.MemoryGrantKb);
+        return new OperatorCost(io, cpu, subtree, maxGrant, left.Cost.SpillIoCost + right.Cost.SpillIoCost);
+    }
+
+    public static OperatorCost CostSort(
+        OperatorCost childCost,
+        double inputRows,
+        int avgRowBytes,
+        CostModelContext ctx,
+        SortOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(childCost);
+        ArgumentNullException.ThrowIfNull(ctx);
+
+        var opts = options ?? new SortOptions();
+        var safeIn = Math.Max(1.0, inputRows);
+        var safeBytes = Math.Max(8, avgRowBytes);
+        var dop = Math.Max(1, ctx.EffectiveDop);
+
+        var overheadBytes = safeIn * CostConstants.SortOverheadBytesPerRow;
+        double cpuPerUnit;
+        if (overheadBytes <= CostConstants.HardwareCacheSizeBytes)
+        {
+            cpuPerUnit = CostConstants.SortBaseCpuPerUnit;
+        }
+        else if (overheadBytes < CostConstants.HardwareCacheSizeBytes * 2.0)
+        {
+            var frac = (overheadBytes - CostConstants.HardwareCacheSizeBytes) / CostConstants.HardwareCacheSizeBytes;
+            cpuPerUnit = CostConstants.SortBaseCpuPerUnit + CostConstants.SortCacheMissPenaltyPerUnit * frac;
+        }
+        else
+        {
+            cpuPerUnit = CostConstants.SortBaseCpuPerUnit + CostConstants.SortCacheMissPenaltyPerUnit;
+        }
+
+        var work = safeIn > 1.0 ? safeIn * Math.Log2(safeIn) : safeIn;
+        var cpu = CostConstants.SortStartupCpu + safeBytes * 1e-9 + (cpuPerUnit * work) / dop;
+
+        var grant = MemoryGrantCalculator.EstimateSortGrant(safeIn, safeBytes, opts.IsTopNSort, opts.TopN);
+        var effectiveGrantKb = opts.MemoryGrantOverrideKb ?? Math.Max(grant.DesiredKb, ctx.AvailableMemoryBytes / 1024.0);
+        var spillIo = MemoryGrantCalculator.EstimateSortSpillIo(safeIn, safeBytes, effectiveGrantKb);
+
+        double io;
+        if (opts.IsTopNSort && spillIo <= 0.0)
+        {
+            io = 0.0;
+        }
+        else
+        {
+            io = spillIo > 0.0 ? spillIo : CostConstants.SortIoPerPage;
+        }
+
+        if (opts.BatchMode)
+        {
+            cpu /= CostConstants.BatchModeCpuSpeedup;
+            io /= CostConstants.BatchModeIoSpeedup;
+        }
+
+        var subtree = childCost.SubtreeCost + cpu + io;
+        var maxGrant = Math.Max(grant.DesiredKb, childCost.MemoryGrantKb);
+        return new OperatorCost(io, cpu, subtree, maxGrant, childCost.SpillIoCost + spillIo);
+    }
+
+    public static OperatorCost CostStreamAggregate(
+        OperatorCost childCost,
+        double inputRows,
+        double outputGroups,
+        bool hasAggregateExpressions,
+        CostModelContext ctx)
+    {
+        ArgumentNullException.ThrowIfNull(childCost);
+        ArgumentNullException.ThrowIfNull(ctx);
+
+        var safeIn = Math.Max(1.0, inputRows);
+        var safeOut = Math.Max(1.0, outputGroups);
+        var dop = Math.Max(1, ctx.EffectiveDop);
+
+        var cpu = (safeIn * CostConstants.StreamAggCpuPerInputRow
+                   + safeOut * CostConstants.StreamAggCpuPerOutputGroup
+                   + (hasAggregateExpressions ? safeIn * CostConstants.AggregateExprCpuPerRow : 0.0)) / dop;
+
+        return new OperatorCost(0.0, cpu, childCost.SubtreeCost + cpu, childCost.MemoryGrantKb, childCost.SpillIoCost);
+    }
+
+    public static OperatorCost CostHashAggregate(
+        OperatorCost childCost,
+        double inputRows,
+        double outputGroups,
+        CostModelContext ctx,
+        HashAggregateOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(childCost);
+        ArgumentNullException.ThrowIfNull(ctx);
+
+        var opts = options ?? new HashAggregateOptions();
+        var safeIn = Math.Max(1.0, inputRows);
+        var safeOut = Math.Max(1.0, outputGroups);
+        var dop = Math.Max(1, ctx.EffectiveDop);
+
+        var extraKeys = Math.Max(0, opts.GroupKeyColumns - 1);
+        var extraWidthSteps = Math.Ceiling(Math.Max(0, opts.GroupRowBytes - extraKeys * 4 - 4) / 4.0);
+        var buildPerRow = CostConstants.HashBuildBaseCpuPerRow
+            + extraKeys * CostConstants.HashExtraKeyColCpu
+            + extraWidthSteps * CostConstants.HashExtraWidthCpu;
+
+        var cpu = CostConstants.HashStartupCpu
+            + (safeOut * buildPerRow
+               + safeIn * CostConstants.HashProbeCpuPerRow
+               + (opts.HasAggregateExpressions ? safeIn * CostConstants.AggregateExprCpuPerRow : 0.0)) / dop;
+
+        var grant = MemoryGrantCalculator.EstimateHashGrant(safeOut, opts.GroupRowBytes);
+        var effectiveGrantKb = opts.MemoryGrantOverrideKb ?? Math.Max(grant.DesiredKb, ctx.AvailableMemoryBytes / 1024.0);
+        var spillIo = MemoryGrantCalculator.EstimateHashSpillIo(safeOut, opts.GroupRowBytes, safeIn, opts.GroupRowBytes, effectiveGrantKb);
+
+        if (opts.BatchMode)
+        {
+            cpu /= CostConstants.BatchModeCpuSpeedup;
+            spillIo /= CostConstants.BatchModeIoSpeedup;
+        }
+
+        var subtree = childCost.SubtreeCost + cpu + spillIo;
+        var maxGrant = Math.Max(grant.DesiredKb, childCost.MemoryGrantKb);
+        return new OperatorCost(spillIo, cpu, subtree, maxGrant, childCost.SpillIoCost + spillIo);
+    }
+
+    public static OperatorCost CostFilter(
+        OperatorCost childCost,
+        double inputRows,
+        CostModelContext ctx,
+        double predicateCostUnits = 3.0)
+    {
+        ArgumentNullException.ThrowIfNull(childCost);
+        ArgumentNullException.ThrowIfNull(ctx);
+
+        var safeIn = Math.Max(1.0, inputRows);
+        var dop = Math.Max(1, ctx.EffectiveDop);
+        var cpu = (safeIn * (CostConstants.FilterBaseCpuPerRow + Math.Max(0.0, predicateCostUnits) * CostConstants.PredicateExprCpuPerUnit)) / dop;
+        return new OperatorCost(0.0, cpu, childCost.SubtreeCost + cpu, childCost.MemoryGrantKb, childCost.SpillIoCost);
+    }
+
+    public static OperatorCost CostTop(
+        OperatorCost childCost,
+        double outputRows,
+        double offsetRows,
+        CostModelContext ctx)
+    {
+        ArgumentNullException.ThrowIfNull(childCost);
+        ArgumentNullException.ThrowIfNull(ctx);
+
+        var dop = Math.Max(1, ctx.EffectiveDop);
+        var cpu = (Math.Max(0.0, outputRows + offsetRows) * CostConstants.TopCpuPerRow) / dop;
+        return new OperatorCost(0.0, cpu, childCost.SubtreeCost + cpu, childCost.MemoryGrantKb, childCost.SpillIoCost);
+    }
+
+    public static OperatorCost CostComputeScalar(
+        OperatorCost childCost,
+        double inputRows,
+        CostModelContext ctx,
+        double scalarExpressionCost = 0.0)
+    {
+        ArgumentNullException.ThrowIfNull(childCost);
+        ArgumentNullException.ThrowIfNull(ctx);
+
+        var safeIn = Math.Max(1.0, inputRows);
+        var dop = Math.Max(1, ctx.EffectiveDop);
+        var cpu = (safeIn * (CostConstants.ComputeScalarCpuPerRow + Math.Max(0.0, scalarExpressionCost))) / dop;
+        return new OperatorCost(0.0, cpu, childCost.SubtreeCost + cpu, childCost.MemoryGrantKb, childCost.SpillIoCost);
+    }
+
+    public static OperatorCost CostTableSpool(
+        OperatorCost childCost,
+        double rows,
+        int avgRowBytes,
+        int numColumns,
+        CostModelContext ctx)
+    {
+        ArgumentNullException.ThrowIfNull(childCost);
+        ArgumentNullException.ThrowIfNull(ctx);
+
+        var safeRows = Math.Max(1.0, rows);
+        var dop = Math.Max(1, ctx.EffectiveDop);
+        var readPerRow = ctx.CompatibilityLevel >= 170
+            ? CostConstants.SpoolReadCpuPerRow170
+            : CostConstants.SpoolReadCpuPerRowLegacy;
+        var cpu = (CostConstants.SpoolStartupCpu
+                   + safeRows * (CostConstants.SpoolWriteCpuPerRow + readPerRow + Math.Max(1, numColumns) * CostConstants.ComputeScalarCpuPerRow)) / dop;
+
+        var totalPages = Math.Ceiling((safeRows * Math.Max(8, avgRowBytes)) / CostConstants.PageSizeBytes);
+        var memPages = ctx.AvailableMemoryBytes / CostConstants.PageSizeBytes;
+        var spillPages = Math.Max(0.0, totalPages - memPages);
+        var io = spillPages > 0.0
+            ? Math.Min(1.0, spillPages) * CostConstants.RandomWriteIo + Math.Max(0.0, spillPages - 1.0) * CostConstants.SequentialWriteIo
+            : 0.0;
+
+        return new OperatorCost(io, cpu, childCost.SubtreeCost + io + cpu, childCost.MemoryGrantKb, childCost.SpillIoCost);
+    }
+
+    public static OperatorCost CostExchange(
+        OperatorCost childCost,
+        double rows,
+        int avgRowBytes,
+        int outputColumns,
+        int effectiveDop,
+        ExchangeOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(childCost);
+
+        var opts = options ?? new ExchangeOptions();
+        var safeRows = Math.Max(1.0, rows);
+        var safeDop = Math.Max(2, effectiveDop);
+        var orderedPerRow = opts.IsOrderPreserving
+            ? Math.Log2(safeDop) * CostConstants.ExchangeOrderPreservingCpuPerRow
+            : 0.0;
+
+        var perRow = CostConstants.ExchangeBaseCpuPerRow
+            + orderedPerRow
+            + Math.Max(0, avgRowBytes) * CostConstants.ExchangeCpuPerRowByte
+            + Math.Max(0, outputColumns) * CostConstants.ExchangeCpuPerOutputCol
+            + Math.Max(0, opts.HashKeyBytes) * CostConstants.ExchangeCpuPerHashKeyByte
+            + Math.Max(0, opts.HashKeyColumns) * CostConstants.ExchangeCpuPerHashKeyCol;
+
+        var cpu = CostConstants.ExchangeStartupCpu + safeRows * perRow;
+        return new OperatorCost(0.0, cpu, childCost.SubtreeCost + cpu, childCost.MemoryGrantKb, childCost.SpillIoCost);
+    }
+}
