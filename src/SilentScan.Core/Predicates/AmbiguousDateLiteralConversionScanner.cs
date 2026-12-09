@@ -27,7 +27,23 @@ public static partial class AmbiguousDateLiteralConversionScanner
         var first = int.Parse(match.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
         var second = int.Parse(match.Groups[3].Value, System.Globalization.CultureInfo.InvariantCulture);
 
-        return first is >= 1 and <= 12 && second is >= 1 and <= 12 && first != second;
+        if (first is < 1 or > 12 || second is < 1 or > 12)
+        {
+            return false;
+        }
+
+        return first != second || IsReadYearFirstAsAnotherDay(match.Groups[4].Value, first);
+    }
+
+    private static bool IsReadYearFirstAsAnotherDay(string year, int monthAndDay)
+    {
+        if (year.Length != 2)
+        {
+            return false;
+        }
+
+        var last = int.Parse(year, System.Globalization.CultureInfo.InvariantCulture);
+        return last is >= 1 and <= 28 && last != monthAndDay;
     }
 
     internal static bool IsAmbiguousYearFirstDateLiteral(string text)
