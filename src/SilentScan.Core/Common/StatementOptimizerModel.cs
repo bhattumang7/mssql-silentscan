@@ -109,9 +109,11 @@ public sealed class StatementOptimizerModel
 
     public Knowledge HotfixSwitch => Decide(assumption => HotfixUnder(assumption));
 
+    private static readonly HashSet<int> GlobalOnlyOrPreCompileTraceFlags = [139, 10223, 11033, 11034, 11041, 11080];
+
     public Knowledge TraceFlagActive(int flag)
     {
-        if (_statementTraceFlags.Contains(flag))
+        if (!GlobalOnlyOrPreCompileTraceFlags.Contains(flag) && _statementTraceFlags.Contains(flag))
         {
             return Knowledge.Yes;
         }

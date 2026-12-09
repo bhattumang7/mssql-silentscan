@@ -192,7 +192,9 @@ public static class LevelSemanticsScanner
             {
                 InspectIntegerNoon(node, operand, detail);
             }
-            else if (source.Category == SqlTypeCategory.DateTime && LevelSemantics.ExactNumericTargetDiffers(target) && HasDataInput(operand))
+            else if (source.Category is SqlTypeCategory.DateTime or SqlTypeCategory.SmallDateTime
+                && LevelSemantics.ExactNumericTargetDiffers(target)
+                && HasDataInput(operand))
             {
                 Emit(LevelSemanticsKind.DatetimeExactNumeric, node, detail, FindingConfidence.Low);
             }
@@ -277,7 +279,7 @@ public static class LevelSemanticsScanner
         private void InspectDbcsSubstring(FunctionCall node, ModuleWalker walker)
         {
             var type = TypeOf(node.Parameters[0], walker.CurrentScopeChain());
-            if (type?.Category != SqlTypeCategory.VarChar)
+            if (type?.Category is not (SqlTypeCategory.VarChar or SqlTypeCategory.Char))
             {
                 return;
             }

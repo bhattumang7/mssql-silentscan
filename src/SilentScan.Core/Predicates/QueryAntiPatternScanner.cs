@@ -509,8 +509,7 @@ public static class QueryAntiPatternScanner
         private (Knowledge Verdict, List<string> Unknowns) JudgeCandidate(PspCandidate candidate, StatementOptimizerModel model)
         {
             var unknowns = new List<string>();
-            if (StatementHints.OptimizesForUnknown(model.EffectiveHints, candidate.ParameterName)
-                || model.EffectiveHints.OfType<OptimizeForOptimizerHint>().Any())
+            if (StatementHints.OptimizesForUnknown(model.EffectiveHints, candidate.ParameterName))
             {
                 return (Knowledge.No, unknowns);
             }
@@ -566,14 +565,15 @@ public static class QueryAntiPatternScanner
 
         private sealed class ConstructWithoutPspFinder(DatabaseCatalog catalog) : TSqlFragmentVisitor
         {
-            private const int MaxStatementCharacters = 15000;
+            private const int MaxStatementCharacters = 15996;
 
             public bool Found { get; private set; }
 
             public override void Visit(TSqlStatement node) => Found |= node.LastTokenIndex - node.FirstTokenIndex > 0
                 && node.ScriptTokenStream.Skip(node.FirstTokenIndex).Take(node.LastTokenIndex - node.FirstTokenIndex + 1).Sum(token => token.Text.Length) > MaxStatementCharacters;
 
-            public override void Visit(NamedTableReference node) => Found |= node.SchemaObject.ServerIdentifier is not null;
+            public override void Visit(NamedTableReference node) =>
+                Found |= node.SchemaObject.ServerIdentifier is not null || node.TemporalClause is not null;
 
             public override void Visit(OpenQueryTableReference node) => Found = true;
 

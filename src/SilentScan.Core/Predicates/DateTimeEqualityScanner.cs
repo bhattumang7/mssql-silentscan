@@ -118,10 +118,18 @@ public static class DateTimeEqualityScanner
 
         private static long? FinerLiteralFraction(Pair pair)
         {
-            var literal = pair.FinerSide switch
+            var side = pair.FinerSide;
+            while (side is ParenthesisExpression paren)
+            {
+                side = paren.Expression;
+            }
+
+            var literal = side switch
             {
                 CastCall { Parameter: StringLiteral text } => text.Value,
+                TryCastCall { Parameter: StringLiteral text } => text.Value,
                 ConvertCall { Parameter: StringLiteral text } => text.Value,
+                TryConvertCall { Parameter: StringLiteral text } => text.Value,
                 _ => null,
             };
             return literal is not null && LevelSemantics.TryFractionWithinTenMilliseconds(literal, pair.FinerType.Scale ?? FinestScale, out var fraction)
