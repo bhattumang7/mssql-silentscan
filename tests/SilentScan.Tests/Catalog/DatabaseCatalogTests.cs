@@ -48,7 +48,7 @@ public sealed class DatabaseCatalogTests
         var catalog = new DatabaseCatalog { CurrentDatabaseName = "SampleDb" };
         catalog.AddOrReplace(new CatalogTable("dbo", "Orders", CatalogTableKind.Table, [], [], "test.sql", 1));
 
-        Assert.NotNull(catalog.Find("SampleDb.dbo.Orders"));
+        Assert.NotNull(catalog.Find("sampledb.dbo.Orders"));
     }
 
     [Fact]

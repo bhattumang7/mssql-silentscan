@@ -10,8 +10,7 @@ item: a fact that can't be re-derived from the code, and a decision that
 would otherwise be re-proposed — both move to `detection-reference.md`'s
 Settled section.
 
-Competitor tools are referred to generically; real identities are in
-`vendor/tool-references.md` (gitignored).
+Competitor tools are referred to generically; their real identities are kept out of the repository.
 
 ---
 
