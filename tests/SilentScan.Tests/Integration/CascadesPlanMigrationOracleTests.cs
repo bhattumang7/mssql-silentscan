@@ -108,7 +108,7 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
         var empirical = new EmpiricalCardinalityContext(
             FilterSelectivityOverrides: new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase)
             {
-                ["dbo.Orders"] = 0.001,
+                [EmpiricalCardinalityContext.FilterKey("dbo.Orders", ["CategoryCode"])] = 0.001,
             });
         var assessment = PlanRegressionAnalyzer.AnalyzeStatement(
             parsedReg,
@@ -161,8 +161,9 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
 
         var empirical = await EmpiricalWorkloadProbeCollector.CollectAsync(connectionString, parsedModules, catalog);
         Assert.NotNull(empirical.FilterSelectivityOverrides);
-        Assert.True(empirical.FilterSelectivityOverrides!.ContainsKey("dbo.CorrelatedOrders"));
-        Assert.InRange(empirical.FilterSelectivityOverrides["dbo.CorrelatedOrders"], 0.19, 0.21);
+        var filterKey = EmpiricalCardinalityContext.FilterKey("dbo.CorrelatedOrders", ["CountryCode", "CurrencyCode"]);
+        Assert.True(empirical.FilterSelectivityOverrides!.ContainsKey(filterKey));
+        Assert.InRange(empirical.FilterSelectivityOverrides[filterKey], 0.19, 0.21);
 
         var liveResult = await LiveScanRunner.RunAsync(
             connectionString,
@@ -171,6 +172,132 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
         Assert.NotNull(liveResult.MigrationAdvisory);
         var rendered = ReadableLiveScanWriter.Write(liveResult, _databaseName, ReadableStyle.Text, ReadableVerbosity.Full);
         Assert.Contains("Compatibility migration advisory", rendered, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task EmpiricalProbes_DoNotCollideAcrossJoinsAndFilters_AndScaleWithGrowth()
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            CREATE TABLE dbo.Customers (
+                CustomerId INT NOT NULL PRIMARY KEY CLUSTERED,
+                CountryCode INT NOT NULL
+            );
+            GO
+            CREATE TABLE dbo.Products (
+                ProductId INT NOT NULL PRIMARY KEY CLUSTERED,
+                CategoryCode INT NOT NULL
+            );
+            GO
+            CREATE TABLE dbo.Sales (
+                SaleId INT NOT NULL PRIMARY KEY CLUSTERED,
+                CustomerId INT NOT NULL,
+                ProductId INT NOT NULL,
+                RegionCode INT NOT NULL,
+                ChannelCode INT NOT NULL,
+                SegmentCode INT NOT NULL,
+                BatchSeq INT NOT NULL,
+                Payload CHAR(100) NOT NULL DEFAULT ('x')
+            );
+            GO
+            CREATE NONCLUSTERED INDEX IX_Sales_Region ON dbo.Sales (RegionCode);
+            CREATE NONCLUSTERED INDEX IX_Sales_BatchSeq ON dbo.Sales (BatchSeq);
+            GO
+            WITH C AS (
+                SELECT TOP (200) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n
+                FROM sys.all_objects
+            )
+            INSERT INTO dbo.Customers (CustomerId, CountryCode)
+            SELECT n, ((n - 1) % 10) + 1 FROM C;
+            GO
+            WITH P AS (
+                SELECT TOP (120) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n
+                FROM sys.all_objects
+            )
+            INSERT INTO dbo.Products (ProductId, CategoryCode)
+            SELECT n, ((n - 1) % 5) + 1 FROM P;
+            GO
+            WITH S AS (
+                SELECT TOP (500) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n
+                FROM sys.all_objects a CROSS JOIN sys.all_objects b
+            )
+            INSERT INTO dbo.Sales (SaleId, CustomerId, ProductId, RegionCode, ChannelCode, SegmentCode, BatchSeq)
+            SELECT n,
+                   ((n - 1) % 200) + 1,
+                   ((n - 1) % 240) + 1,
+                   ((n - 1) % 5) + 1,
+                   ((n - 1) % 5) + 1,
+                   ((n - 1) % 10) + 1,
+                   n
+            FROM S;
+            GO
+            UPDATE STATISTICS dbo.Customers WITH FULLSCAN;
+            UPDATE STATISTICS dbo.Products WITH FULLSCAN;
+            UPDATE STATISTICS dbo.Sales WITH FULLSCAN;
+            GO
+            WITH Extra AS (
+                SELECT TOP (100) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n
+                FROM sys.all_objects
+            )
+            INSERT INTO dbo.Sales (SaleId, CustomerId, ProductId, RegionCode, ChannelCode, SegmentCode, BatchSeq)
+            SELECT 500 + n, 1, 1, 1, 1, 1, 500 + n FROM Extra;
+            GO
+            CREATE PROCEDURE dbo.ProbeIsolationProc
+            AS
+            BEGIN
+                SET NOCOUNT ON;
+                SELECT s.SaleId FROM dbo.Sales s INNER JOIN dbo.Customers c ON s.CustomerId = c.CustomerId;
+                SELECT s.SaleId FROM dbo.Sales s INNER JOIN dbo.Products p ON s.ProductId = p.ProductId;
+                SELECT s.SaleId FROM dbo.Sales s WHERE s.RegionCode = 1 AND s.ChannelCode = 1;
+                SELECT s.SaleId FROM dbo.Sales s WHERE s.RegionCode = 1 AND s.SegmentCode = 1;
+                SELECT s.SaleId FROM dbo.Sales s WHERE s.RegionCode = 2;
+                SELECT s.SaleId FROM dbo.Sales s WHERE s.BatchSeq > 500;
+            END;
+            """,
+            _databaseName);
+
+        var connectionString = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connectionString).ReadAsync();
+        var (modules, _) = await new LiveModuleReader(connectionString).ReadAsync();
+        var parsedModules = modules.Select(m => SqlScriptParser.ParseText(m.QualifiedName, m.Definition)).ToList();
+
+        var empirical = await EmpiricalWorkloadProbeCollector.CollectAsync(connectionString, parsedModules, catalog);
+
+        Assert.NotNull(empirical.JoinRowOverrides);
+        var custJoinKey = EmpiricalCardinalityContext.JoinKey("dbo.Sales", "CustomerId", "dbo.Customers", "CustomerId");
+        var prodJoinKey = EmpiricalCardinalityContext.JoinKey("dbo.Sales", "ProductId", "dbo.Products", "ProductId");
+        Assert.True(empirical.JoinRowOverrides!.ContainsKey(custJoinKey));
+        Assert.True(empirical.JoinRowOverrides!.ContainsKey(prodJoinKey));
+        Assert.NotEqual(empirical.JoinRowOverrides[custJoinKey], empirical.JoinRowOverrides[prodJoinKey]);
+
+        Assert.NotNull(empirical.FilterSelectivityOverrides);
+        var rcKey = EmpiricalCardinalityContext.FilterKey("dbo.Sales", ["RegionCode", "ChannelCode"]);
+        var rsKey = EmpiricalCardinalityContext.FilterKey("dbo.Sales", ["RegionCode", "SegmentCode"]);
+        Assert.True(empirical.FilterSelectivityOverrides!.ContainsKey(rcKey));
+        Assert.True(empirical.FilterSelectivityOverrides!.ContainsKey(rsKey));
+        Assert.NotEqual(empirical.FilterSelectivityOverrides[rcKey], empirical.FilterSelectivityOverrides[rsKey]);
+
+        Assert.NotNull(empirical.AscendingKeyRowOverrides);
+        var ascKey = EmpiricalCardinalityContext.AscendingKey("dbo.Sales", "BatchSeq");
+        Assert.True(empirical.AscendingKeyRowOverrides!.ContainsKey(ascKey));
+        Assert.Equal(100.0, empirical.AscendingKeyRowOverrides[ascKey]);
+
+        var singleRegionStmt = ParseSelect("SELECT s.SaleId FROM dbo.Sales s WHERE s.RegionCode = 2;");
+        var logicalRegion = QueryToLogicalTreeBuilder.BuildFromStatement(singleRegionStmt, catalog);
+        var planRegion = CascadesOptimizer.OptimizeLogical(logicalRegion, CardinalityModelOptions.New(160), CostModelContext.Serial()).Plan!;
+        var recostedRegion = PlanRegressionAnalyzer.RecostPlan(planRegion, empirical, CostModelContext.Serial());
+        Assert.InRange(recostedRegion.EstimatedRows, 115.0, 125.0);
+
+        var scaled10 = PlanRegressionAnalyzer.AnalyzeStatement(
+            ParseSelect("SELECT s.SaleId FROM dbo.Sales s INNER JOIN dbo.Customers c ON s.CustomerId = c.CustomerId;"),
+            catalog,
+            new PlanRegressionRequest("probe.sql", CardinalityModelOptions.Legacy(110), CardinalityModelOptions.New(160), empirical, ScaleFactor: 10.0));
+        var scaled1 = PlanRegressionAnalyzer.AnalyzeStatement(
+            ParseSelect("SELECT s.SaleId FROM dbo.Sales s INNER JOIN dbo.Customers c ON s.CustomerId = c.CustomerId;"),
+            catalog,
+            new PlanRegressionRequest("probe.sql", CardinalityModelOptions.Legacy(110), CardinalityModelOptions.New(160), empirical, ScaleFactor: 1.0));
+        Assert.Equal(10.0, scaled10.ScaleFactor);
+        Assert.True(scaled10.NewTrueCost > scaled1.NewTrueCost * 2.0);
     }
 
     private static Microsoft.SqlServer.TransactSql.ScriptDom.SelectStatement ParseSelect(string sql)

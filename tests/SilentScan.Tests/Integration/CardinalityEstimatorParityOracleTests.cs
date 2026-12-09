@@ -160,6 +160,67 @@ public sealed class CardinalityEstimatorParityOracleTests : IAsyncLifetime
         Assert.InRange(scaledEst, FilterCardinalityEstimator.EstimateRows(orders, eqSkewed, newOpts) * 99.0, FilterCardinalityEstimator.EstimateRows(orders, eqSkewed, newOpts) * 101.0);
     }
 
+    [Fact]
+    public async Task AscendingKeyOutOfBoundsEstimates_MatchSqlServer2025Showplan()
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            CREATE TABLE dbo.Events (
+                EventId INT NOT NULL PRIMARY KEY CLUSTERED,
+                EventSeq INT NOT NULL,
+                Payload CHAR(40) NOT NULL DEFAULT ('x')
+            );
+            GO
+            WITH N AS (
+                SELECT TOP (2000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n
+                FROM sys.all_objects a CROSS JOIN sys.all_objects b
+            )
+            INSERT INTO dbo.Events (EventId, EventSeq)
+            SELECT n, ((n - 1) / 4) + 1 FROM N;
+            GO
+            CREATE STATISTICS ST_Events_Seq ON dbo.Events (EventSeq) WITH FULLSCAN;
+            GO
+            WITH M AS (
+                SELECT TOP (400) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n
+                FROM sys.all_objects
+            )
+            INSERT INTO dbo.Events (EventId, EventSeq)
+            SELECT 2000 + n, 500 + ((n - 1) / 4) + 1 FROM M;
+            """,
+            _databaseName);
+
+        var connectionString = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connectionString).ReadAsync();
+        var events = catalog.Find("dbo.Events")!;
+
+        var newOpts = CardinalityModelOptions.New(160);
+        var legacyOpts = CardinalityModelOptions.Legacy(110);
+
+        var oobEq = new ColumnComparisonPredicate("EventSeq", ComparisonOperator.Equal, 550);
+        await AssertParityAsync(
+            connectionString,
+            "SELECT EventId FROM dbo.Events WHERE EventSeq = 550 OPTION (USE HINT('FORCE_DEFAULT_CARDINALITY_ESTIMATION'));",
+            FilterCardinalityEstimator.EstimateRows(events, oobEq, newOpts),
+            0.05);
+        await AssertParityAsync(
+            connectionString,
+            "SELECT EventId FROM dbo.Events WHERE EventSeq = 550 OPTION (USE HINT('FORCE_LEGACY_CARDINALITY_ESTIMATION'));",
+            FilterCardinalityEstimator.EstimateRows(events, oobEq, legacyOpts),
+            0.05);
+
+        var oobGt = new ColumnComparisonPredicate("EventSeq", ComparisonOperator.GreaterThan, 550);
+        await AssertParityAsync(
+            connectionString,
+            "SELECT EventId FROM dbo.Events WHERE EventSeq > 550 OPTION (USE HINT('FORCE_DEFAULT_CARDINALITY_ESTIMATION'));",
+            FilterCardinalityEstimator.EstimateRows(events, oobGt, newOpts),
+            0.05);
+        await AssertParityAsync(
+            connectionString,
+            "SELECT EventId FROM dbo.Events WHERE EventSeq > 550 OPTION (USE HINT('FORCE_LEGACY_CARDINALITY_ESTIMATION'));",
+            FilterCardinalityEstimator.EstimateRows(events, oobGt, legacyOpts),
+            0.05);
+    }
+
     private static async Task AssertParityAsync(
         string connectionString,
         string sql,

@@ -138,7 +138,7 @@ public sealed class CascadesOptimizerUnitTests
         var empirical = new EmpiricalCardinalityContext(
             FilterSelectivityOverrides: new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase)
             {
-                ["dbo.Orders"] = 0.8,
+                [EmpiricalCardinalityContext.FilterKey("dbo.Orders", ["CategoryCode", "RegionCode"])] = 0.8,
             });
 
         var assessment = PlanRegressionAnalyzer.AnalyzeStatement(

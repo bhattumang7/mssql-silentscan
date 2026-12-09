@@ -22,14 +22,15 @@ public static class EmpiricalWorkloadProbeCollector
         ArgumentNullException.ThrowIfNull(parseResults);
         ArgumentNullException.ThrowIfNull(catalog);
 
-        var (filterTargets, joinTargets) = CollectProbeTargets(parseResults, catalog);
-        if (filterTargets.Count == 0 && joinTargets.Count == 0)
+        var (filterTargets, joinTargets, ascendingTargets) = CollectProbeTargets(parseResults, catalog);
+        if (filterTargets.Count == 0 && joinTargets.Count == 0 && ascendingTargets.Count == 0)
         {
             return EmpiricalCardinalityContext.Empty;
         }
 
         var filterOverrides = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
         var joinOverrides = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+        var ascendingOverrides = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
 
         try
         {
@@ -38,6 +39,7 @@ public static class EmpiricalWorkloadProbeCollector
 
             await ProbeFiltersAsync(connection, filterTargets, filterOverrides, cancellationToken);
             await ProbeJoinsAsync(connection, joinTargets, joinOverrides, cancellationToken);
+            await ProbeAscendingKeysAsync(connection, ascendingTargets, ascendingOverrides, cancellationToken);
         }
         catch (SqlException)
         {
@@ -46,17 +48,23 @@ public static class EmpiricalWorkloadProbeCollector
 
         return new EmpiricalCardinalityContext(
             FilterSelectivityOverrides: filterOverrides.Count > 0 ? filterOverrides : null,
-            JoinRowOverrides: joinOverrides.Count > 0 ? joinOverrides : null);
+            JoinRowOverrides: joinOverrides.Count > 0 ? joinOverrides : null,
+            AscendingKeyRowOverrides: ascendingOverrides.Count > 0 ? ascendingOverrides : null);
     }
 
-    private static (List<(CatalogTable Table, IReadOnlyList<string> Columns)> Filters, List<(CatalogTable Left, string LeftCol, CatalogTable Right, string RightCol)> Joins) CollectProbeTargets(
+    private static (
+        List<(CatalogTable Table, IReadOnlyList<string> Columns)> Filters,
+        List<(CatalogTable Left, string LeftCol, CatalogTable Right, string RightCol)> Joins,
+        List<(CatalogTable Table, string Column)> AscendingKeys) CollectProbeTargets(
         IReadOnlyList<SqlParseResult> parseResults,
         DatabaseCatalog catalog)
     {
-        var filters = new List<(CatalogTable, IReadOnlyList<string>)>();
-        var joins = new List<(CatalogTable, string, CatalogTable, string)>();
+        var filters = new List<(CatalogTable Table, IReadOnlyList<string> Columns)>();
+        var joins = new List<(CatalogTable Left, string LeftCol, CatalogTable Right, string RightCol)>();
+        var ascendingKeys = new List<(CatalogTable Table, string Column)>();
         var seenFilterKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var seenJoinKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seenAscendingKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var parseResult in parseResults)
         {
@@ -70,42 +78,61 @@ public static class EmpiricalWorkloadProbeCollector
             foreach (var stmt in collector.Statements)
             {
                 var logical = QueryToLogicalTreeBuilder.BuildFromStatement(stmt, catalog);
-                CollectFromLogicalOp(logical, filters, joins, seenFilterKeys, seenJoinKeys);
+                CollectFromLogicalOp(logical, filters, joins, ascendingKeys, seenFilterKeys, seenJoinKeys, seenAscendingKeys);
             }
         }
 
-        return (filters, joins);
+        var orderedFilters = filters
+            .OrderByDescending(f => f.Table.RowCount ?? 0)
+            .Take(MaxProbesPerCategory)
+            .ToList();
+        var orderedJoins = joins
+            .OrderByDescending(j => Math.Max(j.Left.RowCount ?? 0, j.Right.RowCount ?? 0))
+            .Take(MaxProbesPerCategory)
+            .ToList();
+        var orderedAscending = ascendingKeys
+            .OrderByDescending(a => a.Table.RowCount ?? 0)
+            .Take(MaxProbesPerCategory)
+            .ToList();
+
+        return (orderedFilters, orderedJoins, orderedAscending);
     }
 
     private static void CollectFromLogicalOp(
         ILogicalOp op,
         List<(CatalogTable, IReadOnlyList<string>)> filters,
         List<(CatalogTable, string, CatalogTable, string)> joins,
+        List<(CatalogTable, string)> ascendingKeys,
         HashSet<string> seenFilterKeys,
-        HashSet<string> seenJoinKeys)
+        HashSet<string> seenJoinKeys,
+        HashSet<string> seenAscendingKeys)
     {
         switch (op)
         {
             case LogSelect { Child: LogGet get } sel when get.Table.RowCount is >= SampleDataStatisticsReader.DefaultMinimumSampleRows:
                 TryAddFilterTarget(get.Table, sel.Predicate, filters, seenFilterKeys);
+                TryAddAscendingTargets(get.Table, sel.Predicate, ascendingKeys, seenAscendingKeys);
+                break;
+            case LogSelect sel:
+                CollectFromLogicalOp(sel.Child, filters, joins, ascendingKeys, seenFilterKeys, seenJoinKeys, seenAscendingKeys);
                 break;
             case LogJoin join:
                 TryAddJoinTargets(join, joins, seenJoinKeys);
-                CollectFromLogicalOp(join.Left, filters, joins, seenFilterKeys, seenJoinKeys);
-                CollectFromLogicalOp(join.Right, filters, joins, seenFilterKeys, seenJoinKeys);
+                CollectFromLogicalOp(join.Left, filters, joins, ascendingKeys, seenFilterKeys, seenJoinKeys, seenAscendingKeys);
+                CollectFromLogicalOp(join.Right, filters, joins, ascendingKeys, seenFilterKeys, seenJoinKeys, seenAscendingKeys);
                 break;
             case LogGroupBy gb:
-                CollectFromLogicalOp(gb.Child, filters, joins, seenFilterKeys, seenJoinKeys);
+                CollectFromLogicalOp(gb.Child, filters, joins, ascendingKeys, seenFilterKeys, seenJoinKeys, seenAscendingKeys);
                 break;
             case LogSort sort:
-                CollectFromLogicalOp(sort.Child, filters, joins, seenFilterKeys, seenJoinKeys);
+                CollectFromLogicalOp(sort.Child, filters, joins, ascendingKeys, seenFilterKeys, seenJoinKeys, seenAscendingKeys);
                 break;
             case LogTop top:
-                CollectFromLogicalOp(top.Child, filters, joins, seenFilterKeys, seenJoinKeys);
+                CollectFromLogicalOp(top.Child, filters, joins, ascendingKeys, seenFilterKeys, seenJoinKeys, seenAscendingKeys);
                 break;
             case LogUnionAll unionAll:
-                CollectFromLogicalOp(unionAll.Left, filters, joins, seenFilterKeys, seenJoinKeys);
-                CollectFromLogicalOp(unionAll.Right, filters, joins, seenFilterKeys, seenJoinKeys);
+                CollectFromLogicalOp(unionAll.Left, filters, joins, ascendingKeys, seenFilterKeys, seenJoinKeys, seenAscendingKeys);
+                CollectFromLogicalOp(unionAll.Right, filters, joins, ascendingKeys, seenFilterKeys, seenJoinKeys, seenAscendingKeys);
                 break;
         }
     }
@@ -116,7 +143,7 @@ public static class EmpiricalWorkloadProbeCollector
         List<(CatalogTable, IReadOnlyList<string>)> filters,
         HashSet<string> seenKeys)
     {
-        if (filters.Count >= MaxProbesPerCategory || predicate is not AndFilterPredicate andPred)
+        if (predicate is not AndFilterPredicate andPred)
         {
             return;
         }
@@ -133,10 +160,37 @@ public static class EmpiricalWorkloadProbeCollector
             return;
         }
 
-        var key = $"{table.QualifiedName}:{string.Join(",", cols.OrderBy(c => c, StringComparer.OrdinalIgnoreCase))}";
+        var key = EmpiricalCardinalityContext.FilterKey(table.QualifiedName, cols);
         if (seenKeys.Add(key))
         {
             filters.Add((table, cols));
+        }
+    }
+
+    private static void TryAddAscendingTargets(
+        CatalogTable table,
+        IFilterPredicate predicate,
+        List<(CatalogTable, string)> ascendingKeys,
+        HashSet<string> seenKeys)
+    {
+        if (predicate is ColumnComparisonPredicate cmp)
+        {
+            var stat = HistogramEvaluator.FindLeadingColumnStatistics(table, cmp.ColumnName);
+            if (stat is not null && (stat.Properties?.ModificationCounter ?? 0) > 0)
+            {
+                var key = EmpiricalCardinalityContext.AscendingKey(table.QualifiedName, cmp.ColumnName);
+                if (seenKeys.Add(key))
+                {
+                    ascendingKeys.Add((table, cmp.ColumnName));
+                }
+            }
+        }
+        else if (predicate is AndFilterPredicate andPred)
+        {
+            foreach (var child in andPred.Children)
+            {
+                TryAddAscendingTargets(table, child, ascendingKeys, seenKeys);
+            }
         }
     }
 
@@ -145,7 +199,7 @@ public static class EmpiricalWorkloadProbeCollector
         List<(CatalogTable, string, CatalogTable, string)> joins,
         HashSet<string> seenKeys)
     {
-        if (joins.Count >= MaxProbesPerCategory || join.Predicates.Count == 0)
+        if (join.Predicates.Count == 0)
         {
             return;
         }
@@ -169,7 +223,7 @@ public static class EmpiricalWorkloadProbeCollector
             return;
         }
 
-        var key = $"{leftGet.Table.QualifiedName}.{eq.LeftColumnName}={rightGet.Table.QualifiedName}.{eq.RightColumnName}";
+        var key = EmpiricalCardinalityContext.JoinKey(leftGet.Table.QualifiedName, eq.LeftColumnName, rightGet.Table.QualifiedName, eq.RightColumnName);
         if (seenKeys.Add(key))
         {
             joins.Add((leftGet.Table, eq.LeftColumnName, rightGet.Table, eq.RightColumnName));
@@ -197,12 +251,12 @@ public static class EmpiricalWorkloadProbeCollector
                     connection, table, cols, cancellationToken: cancellationToken);
                 if (probed is not null)
                 {
-                    filterOverrides[table.QualifiedName] = probed.EmpiricalJointSelectivity;
+                    filterOverrides[EmpiricalCardinalityContext.FilterKey(table.QualifiedName, cols)] = probed.EmpiricalJointSelectivity;
                 }
             }
             catch (SqlException)
             {
-                break;
+                continue;
             }
         }
     }
@@ -221,14 +275,38 @@ public static class EmpiricalWorkloadProbeCollector
                     connection, left, leftCol, right, rightCol, cancellationToken: cancellationToken);
                 if (probed is not null)
                 {
-                    joinOverrides["HashJoin"] = probed.JoinRows;
-                    joinOverrides["MergeJoin"] = probed.JoinRows;
-                    joinOverrides["NestedLoopsJoin"] = probed.JoinRows;
+                    var key = EmpiricalCardinalityContext.JoinKey(left.QualifiedName, leftCol, right.QualifiedName, rightCol);
+                    joinOverrides[key] = probed.JoinRows;
                 }
             }
             catch (SqlException)
             {
-                break;
+                continue;
+            }
+        }
+    }
+
+    private static async Task ProbeAscendingKeysAsync(
+        SqlConnection connection,
+        List<(CatalogTable Table, string Column)> targets,
+        Dictionary<string, double> ascendingOverrides,
+        CancellationToken cancellationToken)
+    {
+        foreach (var (table, column) in targets)
+        {
+            try
+            {
+                var probed = await SampleDataStatisticsReader.ProbeAscendingKeyAsync(
+                    connection, table, column, cancellationToken: cancellationToken);
+                if (probed.ExceedsHistogramMax && probed.RowsAboveHistogramMax is > 0)
+                {
+                    ascendingOverrides[EmpiricalCardinalityContext.AscendingKey(table.QualifiedName, column)] =
+                        probed.RowsAboveHistogramMax.Value;
+                }
+            }
+            catch (SqlException)
+            {
+                continue;
             }
         }
     }

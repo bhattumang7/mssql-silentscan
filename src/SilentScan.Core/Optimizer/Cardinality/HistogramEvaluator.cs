@@ -189,13 +189,19 @@ public static class HistogramEvaluator
             return 0.0;
         }
 
-        if (stat.Properties?.ModificationCounter is > 0)
+        var modRows = stat.Properties?.ModificationCounter ?? 0;
+        if (modRows <= 0)
         {
-            var distinct = DistinctCount(stat, totalRows);
-            return CardinalityConstants.ClampSelectivity(1.0 / distinct);
+            return 0.0;
         }
 
-        return 0.0;
+        var histRows = TotalHistogramRows(stat, totalRows);
+        var denom = Math.Max(1.0, histRows + modRows);
+        var distinct = DistinctCount(stat, histRows);
+        var avgFreq = histRows / distinct;
+        var cappedFreq = Math.Min(avgFreq, modRows);
+        var estRows = Math.Min(cappedFreq, Math.Sqrt(denom));
+        return CardinalityConstants.ClampSelectivity(estRows / denom);
     }
 
     public static double EvaluateRange(
@@ -215,10 +221,10 @@ public static class HistogramEvaluator
         {
             ComparisonOperator.Equal => EvaluateEquality(stat, value, tableRows, options),
             ComparisonOperator.NotEqual => EvaluateNotEqual(stat, value, tableRows, options),
-            ComparisonOperator.LessThan => EvaluateInterval(stat, null, false, value, false, tableRows),
-            ComparisonOperator.LessThanOrEqual => EvaluateInterval(stat, null, false, value, true, tableRows),
-            ComparisonOperator.GreaterThan => EvaluateInterval(stat, value, false, null, false, tableRows),
-            ComparisonOperator.GreaterThanOrEqual => EvaluateInterval(stat, value, true, null, false, tableRows),
+            ComparisonOperator.LessThan => EvaluateInterval(stat, null, false, value, false, tableRows, options),
+            ComparisonOperator.LessThanOrEqual => EvaluateInterval(stat, null, false, value, true, tableRows, options),
+            ComparisonOperator.GreaterThan => EvaluateInterval(stat, value, false, null, false, tableRows, options),
+            ComparisonOperator.GreaterThanOrEqual => EvaluateInterval(stat, value, true, null, false, tableRows, options),
             _ => CardinalityConstants.SelectivityUnknown,
         };
     }
@@ -240,7 +246,8 @@ public static class HistogramEvaluator
         bool lowInclusive,
         object? high,
         bool highInclusive,
-        double tableRows)
+        double tableRows,
+        CardinalityModelOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(stat);
         var total = TotalHistogramRows(stat, tableRows);
@@ -259,6 +266,11 @@ public static class HistogramEvaluator
             }
         }
 
+        if (IsStrictlyOutOfBounds(steps, low, high))
+        {
+            return EvaluateOutOfRangeInterval(stat, total, options);
+        }
+
         var matched = 0.0;
         object? prevKey = null;
         for (var i = 0; i < steps.Count; i++)
@@ -268,6 +280,44 @@ public static class HistogramEvaluator
         }
 
         return CardinalityConstants.ClampSelectivity(matched / total);
+    }
+
+    private static bool IsStrictlyOutOfBounds(List<CatalogHistogramStep> steps, object? low, object? high)
+    {
+        var minKey = steps[0].RangeHighKey;
+        var maxKey = steps[^1].RangeHighKey;
+        if (low is not null && CompareKeys(low, maxKey) > 0)
+        {
+            return true;
+        }
+
+        if (high is not null && CompareKeys(high, minKey) < 0)
+        {
+            return true;
+        }
+
+        return false;
+    }
+
+    private static double EvaluateOutOfRangeInterval(
+        CatalogStatisticsInfo stat,
+        double histRows,
+        CardinalityModelOptions? options)
+    {
+        if (options is null || options.Estimator == CardinalityEstimator.Legacy || options.DisableAscendingKeyLogic)
+        {
+            return 0.0;
+        }
+
+        var modRows = stat.Properties?.ModificationCounter ?? 0;
+        if (modRows <= 0)
+        {
+            return 0.0;
+        }
+
+        var denom = Math.Max(1.0, histRows + modRows);
+        var estRows = modRows * CardinalityConstants.SelectivityGreaterThan;
+        return CardinalityConstants.ClampSelectivity(estRows / denom);
     }
 
     private static double EvaluateStepContribution(

@@ -20,9 +20,28 @@ public enum PlanMigrationVerdict
 public sealed record EmpiricalCardinalityContext(
     IReadOnlyDictionary<string, double>? TableRowOverrides = null,
     IReadOnlyDictionary<string, double>? FilterSelectivityOverrides = null,
-    IReadOnlyDictionary<string, double>? JoinRowOverrides = null)
+    IReadOnlyDictionary<string, double>? JoinRowOverrides = null,
+    IReadOnlyDictionary<string, double>? AscendingKeyRowOverrides = null)
 {
     public static readonly EmpiricalCardinalityContext Empty = new();
+
+    public static string FilterKey(string tableQualifiedName, IReadOnlyList<string> columns)
+    {
+        var sorted = columns.OrderBy(c => c, StringComparer.OrdinalIgnoreCase);
+        return $"{tableQualifiedName}|{string.Join(",", sorted)}";
+    }
+
+    public static string JoinKey(string leftTable, string leftCol, string rightTable, string rightCol)
+    {
+        var left = $"{leftTable}.{leftCol}";
+        var right = $"{rightTable}.{rightCol}";
+        return StringComparer.OrdinalIgnoreCase.Compare(left, right) <= 0
+            ? $"{left}={right}"
+            : $"{right}={left}";
+    }
+
+    public static string AscendingKey(string tableQualifiedName, string columnName) =>
+        $"{tableQualifiedName}|{columnName}";
 }
 
 public sealed record PlanMigrationAssessment(
@@ -126,7 +145,7 @@ public static class PlanRegressionAnalyzer
     {
         var meta = plan.Details;
         var totalPages = Math.Max(1.0, meta.Index?.PageCount ?? meta.Table?.DataPageCount ?? Math.Ceiling(baseRows / 20.0));
-        var rowsRead = isSeek ? Math.Min(baseRows, ResolveEmpiricalFilteredRows(meta.Table, plan.EstimatedRows, baseRows, empirical)) : baseRows;
+        var rowsRead = isSeek ? Math.Min(baseRows, ResolveEmpiricalFilteredRows(meta.Table, meta.Predicate, plan.EstimatedRows, baseRows, empirical)) : baseRows;
         var cost = OperatorCostModel.CostRangeScanOrSeek(rowsRead, baseRows, totalPages, isSeek, ctx);
         return (rowsRead, cost);
     }
@@ -139,7 +158,7 @@ public static class PlanRegressionAnalyzer
     {
         var meta = plan.Details;
         var totalPages = Math.Max(1.0, meta.Table?.DataPageCount ?? Math.Ceiling(baseRows / 20.0));
-        var rows = ResolveEmpiricalFilteredRows(meta.Table, plan.EstimatedRows, baseRows, empirical);
+        var rows = ResolveEmpiricalFilteredRows(meta.Table, meta.Predicate, plan.EstimatedRows, baseRows, empirical);
         var cost = OperatorCostModel.CostKeyOrRidLookup(rows, totalPages, isOrdered: false, ctx);
         return (rows, cost);
     }
@@ -151,7 +170,7 @@ public static class PlanRegressionAnalyzer
         CostModelContext ctx)
     {
         var meta = plan.Details;
-        var outRows = ResolveEmpiricalFilteredRows(meta.Table, plan.EstimatedRows, child.EstimatedRows, empirical);
+        var outRows = ResolveEmpiricalFilteredRows(meta.Table, meta.Predicate, plan.EstimatedRows, child.EstimatedRows, empirical);
         var cost = OperatorCostModel.CostFilter(child.Cost, child.EstimatedRows, ctx);
         return (outRows, cost);
     }
@@ -195,7 +214,7 @@ public static class PlanRegressionAnalyzer
             return (outer.EstimatedRows, combined);
         }
 
-        var outRows = ResolveEmpiricalJoinRows(plan, outer.EstimatedRows, inner.EstimatedRows, empirical);
+        var outRows = ResolveEmpiricalJoinRows(plan, outer, inner, outer.EstimatedRows, inner.EstimatedRows, empirical);
         var nlCost = OperatorCostModel.CostNestedLoopsJoin(
             new JoinChildInput(outer.Cost, outer.EstimatedRows, outer.AverageRowBytes),
             inner.Cost,
@@ -216,7 +235,7 @@ public static class PlanRegressionAnalyzer
     {
         var build = children[0];
         var probe = children[1];
-        var outRows = ResolveEmpiricalJoinRows(plan, build.EstimatedRows, probe.EstimatedRows, empirical);
+        var outRows = ResolveEmpiricalJoinRows(plan, build, probe, build.EstimatedRows, probe.EstimatedRows, empirical);
         var grantKb = plan.Details.CompiledMemoryGrantKb > 0 ? plan.Details.CompiledMemoryGrantKb : (double?)null;
         var cost = OperatorCostModel.CostHashJoin(
             new JoinChildInput(build.Cost, build.EstimatedRows, build.AverageRowBytes),
@@ -235,7 +254,7 @@ public static class PlanRegressionAnalyzer
     {
         var left = children[0];
         var right = children[1];
-        var outRows = ResolveEmpiricalJoinRows(plan, left.EstimatedRows, right.EstimatedRows, empirical);
+        var outRows = ResolveEmpiricalJoinRows(plan, left, right, left.EstimatedRows, right.EstimatedRows, empirical);
         var cost = OperatorCostModel.CostMergeJoin(
             new JoinChildInput(left.Cost, left.EstimatedRows, left.AverageRowBytes),
             new JoinChildInput(right.Cost, right.EstimatedRows, right.AverageRowBytes),
@@ -288,15 +307,52 @@ public static class PlanRegressionAnalyzer
 
     private static double ResolveEmpiricalFilteredRows(
         CatalogTable? table,
+        IFilterPredicate? predicate,
         double estimatedRows,
         double baseRows,
         EmpiricalCardinalityContext empirical)
     {
-        if (table is not null
-            && empirical.FilterSelectivityOverrides is not null
-            && empirical.FilterSelectivityOverrides.TryGetValue(table.QualifiedName, out var sel))
+        if (table is not null)
         {
-            return Math.Max(1.0, baseRows * CardinalityConstants.ClampSelectivity(sel));
+            if (predicate is AndFilterPredicate andPred && empirical.FilterSelectivityOverrides is not null)
+            {
+                var cols = andPred.Children
+                    .OfType<ColumnComparisonPredicate>()
+                    .Where(c => c.Operator == ComparisonOperator.Equal)
+                    .Select(c => c.ColumnName)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                if (cols.Count >= 2
+                    && empirical.FilterSelectivityOverrides.TryGetValue(
+                        EmpiricalCardinalityContext.FilterKey(table.QualifiedName, cols),
+                        out var multiSel))
+                {
+                    return Math.Max(1.0, baseRows * CardinalityConstants.ClampSelectivity(multiSel));
+                }
+            }
+
+            if (predicate is ColumnComparisonPredicate
+                {
+                    Operator: ComparisonOperator.Equal
+                        or ComparisonOperator.GreaterThan
+                        or ComparisonOperator.GreaterThanOrEqual
+                        or ComparisonOperator.LessThan
+                        or ComparisonOperator.LessThanOrEqual,
+                    IsUnknownVariable: false,
+                    ConstantValue: not null,
+                } cmp
+                && empirical.AscendingKeyRowOverrides is not null
+                && empirical.AscendingKeyRowOverrides.TryGetValue(
+                    EmpiricalCardinalityContext.AscendingKey(table.QualifiedName, cmp.ColumnName),
+                    out var ascRows))
+            {
+                var stat = HistogramEvaluator.FindLeadingColumnStatistics(table, cmp.ColumnName);
+                var maxKey = stat?.HistogramSteps.Select(s => s.RangeHighKey).LastOrDefault(k => k is not null);
+                if (maxKey is not null && HistogramEvaluator.CompareKeys(cmp.ConstantValue, maxKey) > 0)
+                {
+                    return Math.Max(1.0, ascRows);
+                }
+            }
         }
 
         return Math.Max(1.0, estimatedRows);
@@ -304,14 +360,30 @@ public static class PlanRegressionAnalyzer
 
     private static double ResolveEmpiricalJoinRows(
         PhysicalPlanNode plan,
+        PhysicalPlanNode left,
+        PhysicalPlanNode right,
         double leftRows,
         double rightRows,
         EmpiricalCardinalityContext empirical)
     {
         if (empirical.JoinRowOverrides is not null
-            && empirical.JoinRowOverrides.TryGetValue(plan.Description, out var joinOverride))
+            && plan.Details.JoinPredicates is { Count: > 0 } preds)
         {
-            return Math.Max(1.0, joinOverride);
+            var leftTable = UnwrapTable(left);
+            var rightTable = UnwrapTable(right);
+            var eq = preds.FirstOrDefault(p => p.Operator == ComparisonOperator.Equal);
+            if (leftTable is not null && rightTable is not null && eq is not null)
+            {
+                var key = EmpiricalCardinalityContext.JoinKey(
+                    leftTable.QualifiedName,
+                    eq.LeftColumnName,
+                    rightTable.QualifiedName,
+                    eq.RightColumnName);
+                if (empirical.JoinRowOverrides.TryGetValue(key, out var joinOverride))
+                {
+                    return Math.Max(1.0, joinOverride);
+                }
+            }
         }
 
         if (plan.EstimatedRows > 0 && leftRows > 0 && rightRows > 0)
@@ -320,6 +392,54 @@ public static class PlanRegressionAnalyzer
         }
 
         return Math.Max(1.0, Math.Max(leftRows, rightRows));
+    }
+
+    private static CatalogTable? UnwrapTable(PhysicalPlanNode node)
+    {
+        if (node.Details.Table is { } table)
+        {
+            return table;
+        }
+
+        foreach (var child in node.Children)
+        {
+            if (UnwrapTable(child) is { } found)
+            {
+                return found;
+            }
+        }
+
+        return null;
+    }
+
+    private static EmpiricalCardinalityContext ScaleEmpirical(EmpiricalCardinalityContext empirical, double scaleFactor)
+    {
+        if (Math.Abs(scaleFactor - 1.0) <= 1e-9)
+        {
+            return empirical;
+        }
+
+        return new EmpiricalCardinalityContext(
+            TableRowOverrides: ScaleDictionary(empirical.TableRowOverrides, scaleFactor),
+            FilterSelectivityOverrides: empirical.FilterSelectivityOverrides,
+            JoinRowOverrides: ScaleDictionary(empirical.JoinRowOverrides, scaleFactor),
+            AscendingKeyRowOverrides: ScaleDictionary(empirical.AscendingKeyRowOverrides, scaleFactor));
+    }
+
+    private static IReadOnlyDictionary<string, double>? ScaleDictionary(IReadOnlyDictionary<string, double>? source, double scaleFactor)
+    {
+        if (source is null || source.Count == 0)
+        {
+            return source;
+        }
+
+        var scaled = new Dictionary<string, double>(source.Count, StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, value) in source)
+        {
+            scaled[key] = value * scaleFactor;
+        }
+
+        return scaled;
     }
 
     public static PlanMigrationAssessment AnalyzeStatement(
@@ -335,7 +455,7 @@ public static class PlanRegressionAnalyzer
             ? CatalogStatisticsScaler.ScaleCatalog(catalog, request.ScaleFactor)
             : catalog;
         var costCtx = CostModelContext.From(scaledCatalog);
-        var empirical = request.Empirical ?? EmpiricalCardinalityContext.Empty;
+        var empirical = ScaleEmpirical(request.Empirical ?? EmpiricalCardinalityContext.Empty, request.ScaleFactor);
         var hints = statement is SelectStatement sel ? sel.OptimizerHints : [];
 
         var logicalTree = QueryToLogicalTreeBuilder.BuildFromStatement(statement, scaledCatalog);

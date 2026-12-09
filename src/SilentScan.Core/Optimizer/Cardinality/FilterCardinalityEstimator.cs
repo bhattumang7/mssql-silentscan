@@ -304,7 +304,7 @@ public static class FilterCardinalityEstimator
         var stat = HistogramEvaluator.FindLeadingColumnStatistics(table, btw.ColumnName);
         if (stat is not null)
         {
-            return HistogramEvaluator.EvaluateInterval(stat, btw.LowValue, true, btw.HighValue, true, tableRows);
+            return HistogramEvaluator.EvaluateInterval(stat, btw.LowValue, true, btw.HighValue, true, tableRows, options);
         }
 
         if (btw.LowValue is not null
