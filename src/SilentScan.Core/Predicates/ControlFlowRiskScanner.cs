@@ -178,8 +178,33 @@ public static class ControlFlowRiskScanner
 
         private readonly HashSet<GlobalVariableExpression> _identityReadsThatCannotDiverge = [];
 
-        public void OnEnterTSqlBatch(TSqlBatch node, ModuleWalker walker) =>
+        public void OnEnterTSqlBatch(TSqlBatch node, ModuleWalker walker)
+        {
+            _batch = node;
             node.Accept(new IdentityReadCollector(catalog, _identityReadsThatCannotDiverge));
+        }
+
+        private TSqlBatch? _batch;
+
+        public void OnEnterLeftFunctionCall(LeftFunctionCall node, ModuleWalker walker) => InspectTrailingSpaceSeparator(node, walker);
+
+        private void InspectTrailingSpaceSeparator(ScalarExpression node, ModuleWalker walker)
+        {
+            if (_batch is null || TrailingSpaceSeparatorDetector.Detect(node, _batch) is not { } hit)
+            {
+                return;
+            }
+
+            var variable = hit.Variable.Name;
+            Findings.Add(new ControlFlowRiskFinding(
+                ControlFlowRiskFindingKind.TrailingSpaceSeparatorCutByLen,
+                CurrentModule(walker), sourcePath, node.StartLine, node.StartColumn,
+                $"LEN does not count the trailing space of the separator appended to '{variable}', so this removes characters of the data as well as the separator.",
+                FindingConfidence.High,
+                RewritableFragmentText: GlobalReadAfterResetDetector.TextOf(hit.Length, hit.Length),
+                FragmentOffsetInModule: walker.OffsetInCurrentModule(hit.Length),
+                ReplacementFragmentText: $"(LEN({variable} + 'x') - 1)"));
+        }
 
         public void OnEnterGlobalVariableExpression(GlobalVariableExpression node, ModuleWalker walker)
         {
@@ -297,6 +322,9 @@ public static class ControlFlowRiskScanner
         {
             switch (node.FunctionName.Value.ToUpperInvariant())
             {
+                case "SUBSTRING":
+                    InspectTrailingSpaceSeparator(node, walker);
+                    break;
                 case "LAG" or "LEAD":
                     InspectLagLead(node, walker);
                     break;
