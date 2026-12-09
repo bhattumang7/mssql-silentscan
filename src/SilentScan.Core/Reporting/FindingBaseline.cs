@@ -105,7 +105,7 @@ public sealed class FindingBaseline
     private static string KeyOf(string scannerKey, IFinding finding)
     {
         var type = finding.GetType();
-        var kind = type.GetProperty("Kind")?.GetValue(finding)?.ToString() ?? string.Empty;
+        var kind = (type.GetProperty("Kind") ?? type.GetProperty("Verdict"))?.GetValue(finding)?.ToString() ?? string.Empty;
         return $"{scannerKey}|{type.Name}|{kind}|{finding.Location.SourcePath}";
     }
 
