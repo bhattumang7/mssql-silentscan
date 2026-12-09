@@ -1477,6 +1477,7 @@ public static class ControlFlowRiskScanner
                 {
                     ColumnReferenceExpression column => ColumnTypeOf(column, walker),
                     Literal literal => LiteralTypeResolver.Resolve(literal),
+                    VariableReference variable => TypeOf(variable, walker),
                     _ => null,
                 };
                 if (type is null)
@@ -1492,7 +1493,7 @@ public static class ControlFlowRiskScanner
                 return;
             }
 
-            foreach (var (expression, type) in typed.Where(t => t.Expression is ColumnReferenceExpression))
+            foreach (var (expression, type) in typed.Where(t => t.Expression is ColumnReferenceExpression or VariableReference))
             {
                 var kind = WriteLossClassifier.Classify(merged, type, expression, isVariableTarget: true);
                 var numeric = kind is WriteLossKind.NumericScaleNarrowing or WriteLossKind.ExactToApproximatePrecisionLoss;

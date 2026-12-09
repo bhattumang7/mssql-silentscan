@@ -25,6 +25,7 @@ public sealed class BranchTypeMergeLossPairedOracleTests : RuleOracle
         new("least-over-a-narrow-and-a-wide-decimal", Module("LEAST(D104, D380)"), Statement),
         new("greatest-over-a-bigint-and-a-float", Module("GREATEST(Big, F)"), Statement),
         new("case-over-a-bigint-and-a-float", Module("CASE WHEN K = 1 THEN Big ELSE F END"), Statement),
+        new("case-over-variables-of-different-decimals", Variables("CASE WHEN 1 = (SELECT MIN(K) FROM dbo.T) THEN @narrow ELSE @wide END"), Statement),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
@@ -34,6 +35,10 @@ public sealed class BranchTypeMergeLossPairedOracleTests : RuleOracle
         new(new("least-over-decimals-that-fit", Module("LEAST(D104, D52)"), Statement), NarrowAndWideDecimal, OwnSetup: true),
         new(new("isnull-over-a-long-varchar-and-an-nvarchar", Module("ISNULL(V8000, N50)"), Statement), NarrowAndWideDecimal, OwnSetup: true),
     ];
+
+    private static string Variables(string expression) =>
+        "CREATE TABLE dbo.T (K INT NOT NULL);\nGO\nINSERT INTO dbo.T (K) VALUES (1);\nGO\n"
+        + $"CREATE PROCEDURE dbo.P AS BEGIN\nDECLARE @narrow DECIMAL(10,4) = 1.2345, @wide DECIMAL(38,0) = 7;\nSELECT {expression} AS V;\nEND\nGO\n";
 
     private static string Module(string expression) =>
         "CREATE TABLE dbo.T (K INT NOT NULL, D104 DECIMAL(10,4) NOT NULL, D380 DECIMAL(38,0) NOT NULL, D52 DECIMAL(5,2) NOT NULL, V8000 VARCHAR(8000) NULL, V4000 VARCHAR(4000) NULL, N50 NVARCHAR(50) NULL, Big BIGINT NOT NULL, F FLOAT NOT NULL);\nGO\n"
