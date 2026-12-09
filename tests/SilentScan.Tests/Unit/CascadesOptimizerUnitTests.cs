@@ -263,4 +263,78 @@ public sealed class CascadesOptimizerUnitTests
         Assert.NotEqual(PhysicalOperatorKind.Concatenation, or150.Plan!.Kind);
         Assert.Equal(PhysicalOperatorKind.Concatenation, or160.Plan!.Kind);
     }
+
+    [Fact]
+    public void PlanRegressionAnalyzer_FallsBackToCompatLevelHint_WhenCeHintsDoNotRestoreCost()
+    {
+        var intType = new SqlType(SqlTypeCategory.Int);
+        var payloadType = new SqlType(SqlTypeCategory.Char, Length: 200);
+        var staleHistA = new CatalogStatisticsInfo(
+            "IX_Events_ColA",
+            false,
+            false,
+            ["ColA"],
+            Properties: new CatalogStatisticsProperties(50000, 50000, 3, 50000, 0),
+            HistogramStepsRaw:
+            [
+                new CatalogHistogramStep(1, "1", 0.0, 1000.0, 0.0, 0.0),
+                new CatalogHistogramStep(50, "50", 48000.0, 1000.0, 48.0, 1000.0),
+            ],
+            DensityVectorRaw: [new CatalogDensityVectorEntry(["ColA"], 0.02, 4.0)]);
+        var staleHistB = new CatalogStatisticsInfo(
+            "IX_Events_ColB",
+            false,
+            false,
+            ["ColB"],
+            Properties: staleHistA.Properties,
+            HistogramStepsRaw: staleHistA.HistogramStepsRaw,
+            DensityVectorRaw: [new CatalogDensityVectorEntry(["ColB"], 0.02, 4.0)]);
+
+        var table = new CatalogTable(
+            SchemaName: "dbo",
+            Name: "Events",
+            Kind: CatalogTableKind.Table,
+            Columns:
+            [
+                new CatalogColumn("EventId", intType, false, false, false, false),
+                new CatalogColumn("ColA", intType, false, false, false, false),
+                new CatalogColumn("ColB", intType, false, false, false, false),
+                new CatalogColumn("Payload", payloadType, false, false, false, false),
+            ],
+            Indexes:
+            [
+                new CatalogIndex("PK_Events", CatalogIndexKind.PrimaryKey, true, ["EventId"], [], IsClustered: true, PageCount: 5000),
+                new CatalogIndex("IX_Events_ColA", CatalogIndexKind.Index, false, ["ColA"], [], PageCount: 40),
+                new CatalogIndex("IX_Events_ColB", CatalogIndexKind.Index, false, ["ColB"], [], PageCount: 40),
+            ],
+            SourcePath: "dbo.Events",
+            SourceLine: 0,
+            Statistics: [staleHistA, staleHistB],
+            RowCount: 50000,
+            DataPageCount: 5000);
+
+        var catalog = new DatabaseCatalog { CompatibilityLevel = 150 };
+        catalog.AddOrReplace(table);
+
+        var arms70 = string.Join(" OR ", Enumerable.Range(51, 70).Select(i => i % 2 == 1 ? $"ColA = {i}" : $"ColB = {i}"));
+        var stmt = ParseSelect($"SELECT EventId, Payload FROM dbo.Events WHERE {arms70};");
+        var empirical = new EmpiricalCardinalityContext(
+            AscendingKeyRowOverrides: new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase)
+            {
+                [EmpiricalCardinalityContext.AscendingKey("dbo.Events", "ColA")] = 200.0,
+                [EmpiricalCardinalityContext.AscendingKey("dbo.Events", "ColB")] = 200.0,
+            });
+
+        var assessment = PlanRegressionAnalyzer.AnalyzeStatement(
+            stmt,
+            catalog,
+            new PlanRegressionRequest(
+                "compat.sql",
+                CardinalityModelOptions.New(150),
+                CardinalityModelOptions.New(160),
+                empirical));
+
+        Assert.Equal(PlanMigrationVerdict.Regression, assessment.Verdict);
+        Assert.Equal("QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_150", assessment.RecommendedFixHint);
+    }
 }

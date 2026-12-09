@@ -109,6 +109,18 @@ public static class ReadableLiveScanWriter
             yield return block;
         }
 
+        if (advisory.PlanCoverage is { TotalStatements: > 0 } cov)
+        {
+            var covText = $"Plan simulation coverage: {cov.ModeledStatements} of {cov.TotalStatements} statement(s) modeled ({cov.UnmodeledStatements} unmodeled).";
+            if (verbosity != ReadableVerbosity.Brief && cov.UnmodeledReasons.Count > 0)
+            {
+                var topReasons = string.Join("; ", cov.UnmodeledReasons.Take(5).Select(r => $"{r.Reason} ({r.Count})"));
+                covText += $" Top unmodeled shapes: {topReasons}.";
+            }
+
+            yield return new ReadableBlock.Paragraph(covText);
+        }
+
         foreach (var block in PlanAssessmentsBlock(advisory.PlanAssessments, verbosity))
         {
             yield return block;

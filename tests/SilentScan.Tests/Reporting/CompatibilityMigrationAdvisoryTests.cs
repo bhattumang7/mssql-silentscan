@@ -182,4 +182,34 @@ public sealed class CompatibilityMigrationAdvisoryTests
         Assert.Contains("Compatibility migration advisory", renderedWith, StringComparison.Ordinal);
         Assert.Contains("150 -> 170", renderedWith, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void Analyzer_TracksPlanCoverage_ModeledVsUnmodeledStatements()
+    {
+        const string sql = """
+            CREATE TABLE dbo.Orders (Id INT NOT NULL PRIMARY KEY, CustomerId INT NOT NULL);
+            GO
+            CREATE PROCEDURE dbo.MixedProc
+            AS
+            BEGIN
+                SELECT Id, CustomerId FROM dbo.Orders WHERE Id = 1;
+                SELECT Id, ROW_NUMBER() OVER (ORDER BY Id) AS Rn FROM dbo.Orders;
+            END;
+            """;
+
+        var (results, catalog, lineage, report) = AnalyzeSql(sql, compatibilityLevel: 120, configureCatalog: c =>
+        {
+            var tbl = c.Find("dbo.Orders")!;
+            c.AddOrReplace(tbl with { RowCount = 1000, DataPageCount = 50 });
+        });
+
+        var advisory = CompatibilityMigrationAnalyzer.Analyze(
+            results, catalog, lineage, report, new CompatibilityMigrationTarget(170, LegacyCardinalityEstimation: false));
+
+        Assert.NotNull(advisory.PlanCoverage);
+        Assert.Equal(2, advisory.PlanCoverage!.TotalStatements);
+        Assert.Equal(1, advisory.PlanCoverage.ModeledStatements);
+        Assert.Equal(1, advisory.PlanCoverage.UnmodeledStatements);
+        Assert.Contains(advisory.PlanCoverage.UnmodeledReasons, r => r.Reason.Contains("Window", StringComparison.OrdinalIgnoreCase) && r.Count == 1);
+    }
 }

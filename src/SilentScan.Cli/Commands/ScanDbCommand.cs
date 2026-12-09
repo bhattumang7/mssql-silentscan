@@ -213,7 +213,7 @@ public static class ScanDbCommand
         {
             content = reportFormat switch
             {
-                ReportFormat.Sarif => SarifReportWriter.Write(result.Report, DescribeCoverageGaps(result)),
+                ReportFormat.Sarif => SarifReportWriter.Write(result.Report, DescribeCoverageGaps(result), result.MigrationAdvisory),
                 ReportFormat.Json => JsonSerializer.Serialize(result, JsonOptions),
                 _ => ReadableLiveScanWriter.Write(result, ReadableLiveScanWriter.DescribeTarget(connectionString), ReportOutput.ToStyle(reportFormat), verbosity),
             };

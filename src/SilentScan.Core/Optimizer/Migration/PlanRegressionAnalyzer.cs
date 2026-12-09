@@ -65,11 +65,25 @@ public sealed record PlanRegressionRequest(
     EmpiricalCardinalityContext? Empirical = null,
     double ScaleFactor = 1.0);
 
+public sealed record UnmodeledReasonCount(string Reason, int Count);
+
+public sealed record PlanMigrationCoverageSummary(
+    int TotalStatements,
+    int ModeledStatements,
+    int UnmodeledStatements,
+    IReadOnlyList<UnmodeledReasonCount> UnmodeledReasons);
+
+public sealed record PlanMigrationBatchResult(
+    IReadOnlyList<PlanMigrationAssessment> Assessments,
+    PlanMigrationCoverageSummary Coverage);
+
 public static class PlanRegressionAnalyzer
 {
     private const double RegressionRatioThreshold = 1.25;
 
     private const double RegressionAbsoluteCostFloor = 0.01;
+
+    private static readonly int[] SupportedCompatLevels = [100, 110, 120, 130, 140, 150, 160, 170];
 
     private static readonly (string HintName, Func<CardinalityModelOptions, CardinalityModelOptions> Apply)[] CandidateFixHints =
     [
@@ -490,7 +504,7 @@ public static class PlanRegressionAnalyzer
 
         if (verdict == PlanMigrationVerdict.Regression)
         {
-            (recommendedHint, fixedCost) = FindBestFixHint(logicalTree, hints, request.TargetOptions, costCtx, empirical, oldTrue);
+            (recommendedHint, fixedCost) = FindBestFixHint(logicalTree, hints, request.CurrentOptions, request.TargetOptions, costCtx, empirical, oldTrue);
         }
 
         var summary = BuildSummary(verdict, oldSig, newSig, oldTrue, newTrue, recommendedHint, fixedCost);
@@ -529,6 +543,7 @@ public static class PlanRegressionAnalyzer
     private static (string? Hint, double? FixedCost) FindBestFixHint(
         ILogicalOp logicalTree,
         IList<OptimizerHint> hints,
+        CardinalityModelOptions currentOptions,
         CardinalityModelOptions targetOptions,
         CostModelContext costCtx,
         EmpiricalCardinalityContext empirical,
@@ -547,6 +562,23 @@ public static class PlanRegressionAnalyzer
             if (candidateTrue <= oldTrueCost * 1.10)
             {
                 return (hintName, candidateTrue);
+            }
+        }
+
+        var curLevel = currentOptions.EffectiveCompatibilityLevel;
+        if (SupportedCompatLevels.Contains(curLevel) && curLevel < targetOptions.EffectiveCompatibilityLevel)
+        {
+            var compatOpts = curLevel < 120
+                ? CardinalityModelOptions.Legacy(curLevel)
+                : targetOptions with { EffectiveCompatibilityLevel = curLevel };
+            var compatResult = CascadesOptimizer.OptimizeLogical(logicalTree, compatOpts, costCtx, hints);
+            if (compatResult.Plan is not null)
+            {
+                var compatTrue = RecostPlan(compatResult.Plan, empirical, costCtx).Cost.SubtreeCost;
+                if (compatTrue <= oldTrueCost * 1.10)
+                {
+                    return ($"QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_{curLevel}", compatTrue);
+                }
             }
         }
 
@@ -582,6 +614,15 @@ public static class PlanRegressionAnalyzer
         CardinalityModelOptions currentOptions,
         CardinalityModelOptions targetOptions,
         EmpiricalCardinalityContext? empirical = null,
+        IReadOnlyList<double>? scaleFactors = null) =>
+        AnalyzeScriptsWithCoverage(parseResults, catalog, currentOptions, targetOptions, empirical, scaleFactors).Assessments;
+
+    public static PlanMigrationBatchResult AnalyzeScriptsWithCoverage(
+        IReadOnlyList<SqlParseResult> parseResults,
+        DatabaseCatalog catalog,
+        CardinalityModelOptions currentOptions,
+        CardinalityModelOptions targetOptions,
+        EmpiricalCardinalityContext? empirical = null,
         IReadOnlyList<double>? scaleFactors = null)
     {
         ArgumentNullException.ThrowIfNull(parseResults);
@@ -589,6 +630,10 @@ public static class PlanRegressionAnalyzer
 
         var effectiveScales = scaleFactors is { Count: > 0 } ? scaleFactors : [1.0];
         var results = new List<PlanMigrationAssessment>();
+        var totalStatements = 0;
+        var modeledStatements = 0;
+        var unmodeledStatements = 0;
+        var reasonCounts = new Dictionary<string, int>(StringComparer.Ordinal);
 
         foreach (var parseResult in parseResults)
         {
@@ -601,17 +646,37 @@ public static class PlanRegressionAnalyzer
             fragment.Accept(collector);
             foreach (var stmt in collector.Statements)
             {
-                if (AnalyzeAcrossScales(stmt, parseResult.SourcePath, catalog, currentOptions, targetOptions, empirical, effectiveScales) is { } assessment)
+                totalStatements++;
+                var (assessment, wasUnmodeled, reason) = AnalyzeAcrossScales(
+                    stmt, parseResult.SourcePath, catalog, currentOptions, targetOptions, empirical, effectiveScales);
+                if (wasUnmodeled)
                 {
-                    results.Add(assessment);
+                    unmodeledStatements++;
+                    var key = reason ?? "Unmodeled query shape.";
+                    reasonCounts[key] = reasonCounts.GetValueOrDefault(key) + 1;
+                }
+                else
+                {
+                    modeledStatements++;
+                    if (assessment is not null)
+                    {
+                        results.Add(assessment);
+                    }
                 }
             }
         }
 
-        return results;
+        var orderedReasons = reasonCounts
+            .OrderByDescending(kv => kv.Value)
+            .ThenBy(kv => kv.Key, StringComparer.Ordinal)
+            .Select(kv => new UnmodeledReasonCount(kv.Key, kv.Value))
+            .ToList();
+
+        var coverage = new PlanMigrationCoverageSummary(totalStatements, modeledStatements, unmodeledStatements, orderedReasons);
+        return new PlanMigrationBatchResult(results, coverage);
     }
 
-    private static PlanMigrationAssessment? AnalyzeAcrossScales(
+    private static (PlanMigrationAssessment? Assessment, bool WasUnmodeled, string? UnmodeledReason) AnalyzeAcrossScales(
         TSqlStatement stmt,
         string sourcePath,
         DatabaseCatalog catalog,
@@ -628,9 +693,14 @@ public static class PlanRegressionAnalyzer
                 catalog,
                 new PlanRegressionRequest(sourcePath, currentOptions, targetOptions, empirical, scale));
 
+            if (assessment.Verdict == PlanMigrationVerdict.Unmodeled)
+            {
+                return (null, true, assessment.Summary);
+            }
+
             if (assessment.Verdict == PlanMigrationVerdict.Regression)
             {
-                return assessment;
+                return (assessment, false, null);
             }
 
             if (improved is null && assessment.Verdict == PlanMigrationVerdict.Improved)
@@ -639,7 +709,7 @@ public static class PlanRegressionAnalyzer
             }
         }
 
-        return improved;
+        return (improved, false, null);
     }
 
     private sealed class SelectStatementCollector : TSqlFragmentVisitor

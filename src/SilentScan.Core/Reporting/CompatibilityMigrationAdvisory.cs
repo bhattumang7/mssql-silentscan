@@ -31,7 +31,8 @@ public sealed record CompatibilityMigrationAdvisory(
     IReadOnlyList<MigrationFindingChange> Introduced,
     IReadOnlyList<PinnedStatementInfo> PinnedStatements,
     EnvironmentPinSummary EnvironmentPins,
-    IReadOnlyList<PlanMigrationAssessment>? PlanAssessmentsRaw = null)
+    IReadOnlyList<PlanMigrationAssessment>? PlanAssessmentsRaw = null,
+    PlanMigrationCoverageSummary? PlanCoverage = null)
 {
     public IReadOnlyList<PlanMigrationAssessment> PlanAssessments => PlanAssessmentsRaw ?? [];
 }

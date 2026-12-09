@@ -817,4 +817,54 @@ public sealed class SarifReportWriterCoverageTests
         Assert.Equal(SarifRuleCatalog.RegexpAccentInsensitiveColumnRuleId, result.GetProperty("ruleId").GetString());
         Assert.Contains("dbo.T.Name", result.GetProperty("message").GetProperty("text").GetString()!, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void Write_WithMigrationAdvisory_EmitsSilentChangesAndPlanRegressions()
+    {
+        var report = TestScanReports.Build();
+        var advisory = new CompatibilityMigrationAdvisory(
+            CurrentCompatibilityLevel: 120,
+            TargetCompatibilityLevel: 170,
+            CurrentLegacyCardinalityEstimation: true,
+            TargetLegacyCardinalityEstimation: false,
+            SilentResultChanges:
+            [
+                new MigrationFindingChange(
+                    SarifRuleCatalog.ConvertNullStyleRuleId,
+                    "dbo.ProcA",
+                    10,
+                    5,
+                    "CONVERT with NULL style",
+                    FindingConfidence.High),
+            ],
+            Resolved: [],
+            BlockedByPin: [],
+            Introduced: [],
+            PinnedStatements: [],
+            EnvironmentPins: new EnvironmentPinSummary([], [], false, false, false),
+            PlanAssessmentsRaw:
+            [
+                new SilentScan.Core.Optimizer.Migration.PlanMigrationAssessment(
+                    "dbo.ProcA",
+                    20,
+                    5,
+                    SilentScan.Core.Optimizer.Migration.PlanMigrationVerdict.Regression,
+                    "IndexSeek",
+                    "ClusteredIndexScan",
+                    0.01,
+                    1.50,
+                    1.0,
+                    "FORCE_LEGACY_CARDINALITY_ESTIMATION",
+                    0.01,
+                    "Plan regression (IndexSeek cost 0.0100 -> ClusteredIndexScan cost 1.5000)"),
+            ]);
+
+        var sarif = SarifReportWriter.Write(report, migrationAdvisory: advisory);
+        using var document = JsonDocument.Parse(sarif);
+        var results = document.RootElement.GetProperty("runs")[0].GetProperty("results");
+
+        Assert.Equal(2, results.GetArrayLength());
+        Assert.Contains(results.EnumerateArray(), r => r.GetProperty("ruleId").GetString() == SarifRuleCatalog.ConvertNullStyleRuleId);
+        Assert.Contains(results.EnumerateArray(), r => r.GetProperty("ruleId").GetString() == "silentscan/migration/plan-regression");
+    }
 }

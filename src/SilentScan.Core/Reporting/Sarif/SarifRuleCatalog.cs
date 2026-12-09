@@ -211,6 +211,8 @@ public static class SarifRuleCatalog
     public static string Tier1RuleId(SargabilityFindingKind kind) => FindingRuleIds.Tier1RuleId(kind);
     public static string VerdictRuleId(Verdict verdict) => FindingRuleIds.VerdictRuleId(verdict);
 
+    public const string MigrationPlanRegressionRuleId = "silentscan/migration/plan-regression";
+
     public static string RuleId(string baseRuleId, FindingConfidence confidence) => confidence switch
     {
         FindingConfidence.High => baseRuleId,
@@ -238,7 +240,7 @@ public static class SarifRuleCatalog
         var lowVariants = baseRules
             .Select(rule => Rule(RuleId(rule.Id, FindingConfidence.Low), $"(Low confidence) {rule.ShortDescription.Text}"));
 
-        return [.. baseRules, .. mediumVariants, .. lowVariants];
+        return [.. baseRules, .. mediumVariants, .. lowVariants, Rule(MigrationPlanRegressionRuleId, "Query plan cost regresses at the target compatibility level or cardinality estimator.")];
     }
 
     private static SarifRule Rule(string id, string description) => new(id, new SarifMessage(description), RuleDocSite.Url(id));

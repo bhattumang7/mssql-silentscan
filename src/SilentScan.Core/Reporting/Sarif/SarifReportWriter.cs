@@ -27,7 +27,10 @@ public static class SarifReportWriter
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
 
-    public static string Write(ScanReport report, IReadOnlyList<string>? coverageGaps = null)
+    public static string Write(
+        ScanReport report,
+        IReadOnlyList<string>? coverageGaps = null,
+        CompatibilityMigrationAdvisory? migrationAdvisory = null)
     {
         var results = new List<SarifResult>();
         results.AddRange(report.Find<SargabilityFinding>("NonSargablePredicateScanner").Select(ToResult));
@@ -110,6 +113,10 @@ public static class SarifReportWriter
         results.AddRange(report.Find<MissingStatisticsFinding>("MissingStatisticsScanner").Select(ToResult));
 
         results = AnnotateDynamicSqlOrigins(results, report);
+        if (migrationAdvisory is not null)
+        {
+            results.AddRange(BuildMigrationAdvisoryResults(migrationAdvisory));
+        }
 
         var notifications = BuildParseHealthNotifications(report.ParseHealth);
         notifications.AddRange((coverageGaps ?? []).Select(gap => new SarifNotification(new SarifMessage(gap), LevelWarning, [])));
@@ -127,6 +134,38 @@ public static class SarifReportWriter
             [new SarifRun(new SarifTool(new SarifDriver(ToolName, ToolVersion, InformationUri: RuleDocSite.IndexUrl, SarifRuleCatalog.AllRules)), results, [invocation])]);
 
         return JsonSerializer.Serialize(log, JsonOptions);
+    }
+
+    private static IEnumerable<SarifResult> BuildMigrationAdvisoryResults(CompatibilityMigrationAdvisory advisory)
+    {
+        foreach (var change in advisory.SilentResultChanges)
+        {
+            var level = change.Confidence == FindingConfidence.High ? LevelError : LevelNote;
+            yield return new SarifResult(
+                SarifRuleCatalog.RuleId(change.RuleId, change.Confidence),
+                level,
+                new SarifMessage($"Migration silent result change ({advisory.CurrentCompatibilityLevel?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "unknown"} -> {advisory.TargetCompatibilityLevel}): {change.Summary}"),
+                [ToLocation(change.SourcePath, change.Line, change.Column)]);
+        }
+
+        foreach (var introduced in advisory.Introduced)
+        {
+            var level = introduced.Confidence == FindingConfidence.High ? LevelWarning : LevelNote;
+            yield return new SarifResult(
+                SarifRuleCatalog.RuleId(introduced.RuleId, introduced.Confidence),
+                level,
+                new SarifMessage($"Introduced at target compatibility level {advisory.TargetCompatibilityLevel}: {introduced.Summary}"),
+                [ToLocation(introduced.SourcePath, introduced.Line, introduced.Column)]);
+        }
+
+        foreach (var regression in advisory.PlanAssessments.Where(a => a.Verdict == SilentScan.Core.Optimizer.Migration.PlanMigrationVerdict.Regression))
+        {
+            yield return new SarifResult(
+                SarifRuleCatalog.MigrationPlanRegressionRuleId,
+                LevelWarning,
+                new SarifMessage(regression.Summary),
+                [ToLocation(regression.SourcePath, regression.Line, regression.Column)]);
+        }
     }
 
     private static List<SarifNotification> BuildParseHealthNotifications(ParseHealthReport parseHealth)

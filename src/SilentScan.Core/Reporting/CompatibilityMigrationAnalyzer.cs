@@ -66,7 +66,7 @@ public static class CompatibilityMigrationAnalyzer
 
         var pinnedStatements = PinnedStatementScanner.Scan(parseResults, catalog, targetLevel, targetLegacyCe);
         var environmentPins = BuildEnvironmentPins(catalog);
-        var planAssessments = ComputePlanAssessments(parseResults, catalog, currentLevel, targetLevel, targetLegacyCe, empirical, growthScaleFactors);
+        var (planAssessments, planCoverage) = ComputePlanAssessments(parseResults, catalog, currentLevel, targetLevel, targetLegacyCe, empirical, growthScaleFactors);
 
         return new CompatibilityMigrationAdvisory(
             CurrentCompatibilityLevel: currentLevel,
@@ -79,10 +79,11 @@ public static class CompatibilityMigrationAnalyzer
             Introduced: SortChanges(introduced),
             PinnedStatements: pinnedStatements,
             EnvironmentPins: environmentPins,
-            PlanAssessmentsRaw: planAssessments);
+            PlanAssessmentsRaw: planAssessments,
+            PlanCoverage: planCoverage);
     }
 
-    private static IReadOnlyList<PlanMigrationAssessment> ComputePlanAssessments(
+    private static (IReadOnlyList<PlanMigrationAssessment> Assessments, PlanMigrationCoverageSummary? Coverage) ComputePlanAssessments(
         IReadOnlyList<SqlParseResult> parseResults,
         DatabaseCatalog catalog,
         int? currentLevel,
@@ -93,19 +94,20 @@ public static class CompatibilityMigrationAnalyzer
     {
         if (!catalog.Tables.Any(t => t.RowCount is > 0))
         {
-            return [];
+            return ([], null);
         }
 
         if (currentLevel == targetLevel && catalog.LegacyCardinalityEstimationEnabled == targetLegacyCe)
         {
-            return [];
+            return ([], null);
         }
 
         var currentOptions = CardinalityModelOptions.From(catalog);
         var targetCatalog = catalog.WithOptimizerEnvironment(
             OptimizerEnvironment.From(catalog).Retarget(targetLevel, targetLegacyCe, ignoreStatementPins: false));
         var targetOptions = CardinalityModelOptions.From(targetCatalog);
-        return PlanRegressionAnalyzer.AnalyzeScripts(parseResults, catalog, currentOptions, targetOptions, empirical, growthScaleFactors);
+        var batch = PlanRegressionAnalyzer.AnalyzeScriptsWithCoverage(parseResults, catalog, currentOptions, targetOptions, empirical, growthScaleFactors);
+        return (batch.Assessments, batch.Coverage);
     }
 
     private static (List<MigrationFindingChange> Resolved, List<MigrationFindingChange> BlockedByPin) ClassifyCurrentItems(
