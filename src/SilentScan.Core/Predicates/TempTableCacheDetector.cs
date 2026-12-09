@@ -1,4 +1,5 @@
 using Microsoft.SqlServer.TransactSql.ScriptDom;
+using SilentScan.Core.Parsing;
 
 namespace SilentScan.Core.Predicates;
 
@@ -17,9 +18,15 @@ internal static class TempTableCacheDetector
                     tables[name] = [create];
                 }
             }
-            else if (ChangedTable(statement) is { } changed && tables.TryGetValue(changed, out var statements))
+            else
             {
-                statements.Add(statement);
+                foreach (var changed in ConstantExecStatements(statement).Prepend(statement).Select(ChangedTable))
+                {
+                    if (changed is not null && tables.TryGetValue(changed, out var statements))
+                    {
+                        statements.Add(statement);
+                    }
+                }
             }
         }
 
@@ -35,6 +42,12 @@ internal static class TempTableCacheDetector
             TryCatchStatement guarded => Unconditional(guarded.TryStatements.Statements),
             _ => [statement],
         });
+
+    private static IEnumerable<TSqlStatement> ConstantExecStatements(TSqlStatement statement) =>
+        statement is ExecuteStatement { ExecuteSpecification.ExecutableEntity: ExecutableStringList { Strings: [StringLiteral text] } }
+        && SqlScriptParser.ParseText("exec", text.Value) is { Errors.Count: 0, Fragment: TSqlScript script }
+            ? Unconditional(script.Batches.SelectMany(batch => batch.Statements))
+            : [];
 
     private static string? ChangedTable(TSqlStatement statement) => statement switch
     {
