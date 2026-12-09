@@ -383,7 +383,34 @@ public static partial class WriteLossClassifier
     private static bool ExceedsDeclaredLength(
         SqlType target, SqlType source, ScalarExpression? expression, bool isVariableTarget, Func<ScalarExpression, SqlType?>? operandType) =>
         (isVariableTarget || TemporalTextLength(source) is not null) && IsLengthTruncationRisk(target, source)
-        || isVariableTarget && IsUtf8ByteOverflowRisk(target, source, expression, operandType);
+        || isVariableTarget && IsUtf8ByteOverflowRisk(target, source, expression, operandType)
+        || isVariableTarget && IsUtf8CharacterSliceRisk(target, expression, operandType);
+
+    private const int LargestUtf8BytesPerCharacter = 4;
+
+    private static bool IsUtf8CharacterSliceRisk(SqlType target, ScalarExpression? expression, Func<ScalarExpression, SqlType?>? operandType)
+    {
+        if (target is not { IsStringFamily: true, IsUnicodeString: false, IsMax: false, Length: { } targetLength })
+        {
+            return false;
+        }
+
+        var (sliced, count) = Unwrap(expression) switch
+        {
+            LeftFunctionCall { Parameters: [var value, IntegerLiteral length] } => (value, length),
+            RightFunctionCall { Parameters: [var value, IntegerLiteral length] } => (value, length),
+            FunctionCall { Parameters: [var value, _, IntegerLiteral length] } call
+                when call.FunctionName.Value.Equals("SUBSTRING", StringComparison.OrdinalIgnoreCase) => (value, length),
+            _ => (null, null),
+        };
+
+        return sliced is not null
+            && int.TryParse(count!.Value, System.Globalization.CultureInfo.InvariantCulture, out var characters)
+            && characters <= targetLength
+            && operandType?.Invoke(sliced) is { IsStringFamily: true, IsUnicodeString: false, Collation.IsUtf8: true } argument
+            && (argument.IsMax || argument.Length > targetLength)
+            && (long)characters * LargestUtf8BytesPerCharacter > targetLength;
+    }
 
     private const int LargestUtf8BytesPerUtf16Unit = 3;
 
