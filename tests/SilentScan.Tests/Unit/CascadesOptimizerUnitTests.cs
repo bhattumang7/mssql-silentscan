@@ -210,4 +210,57 @@ public sealed class CascadesOptimizerUnitTests
         Assert.False(updatePlan.IsUnmodeled);
         Assert.Equal(PhysicalOperatorKind.ClusteredIndexSeek, updatePlan.Plan!.Kind);
     }
+
+    [Fact]
+    public void FilteredIndexAndOrIndexUnion_RespectLiteralMatchingAndArmLimits()
+    {
+        var intType = new SqlType(SqlTypeCategory.Int);
+        var payloadType = new SqlType(SqlTypeCategory.Char, Length: 200);
+        var table = new CatalogTable(
+            SchemaName: "dbo",
+            Name: "Items",
+            Kind: CatalogTableKind.Table,
+            Columns:
+            [
+                new CatalogColumn("ItemId", intType, false, false, false, false),
+                new CatalogColumn("Status", intType, false, false, false, false),
+                new CatalogColumn("ColA", intType, false, false, false, false),
+                new CatalogColumn("ColB", intType, false, false, false, false),
+                new CatalogColumn("Payload", payloadType, false, false, false, false),
+            ],
+            Indexes:
+            [
+                new CatalogIndex("PK_Items", CatalogIndexKind.PrimaryKey, true, ["ItemId"], [], IsClustered: true, PageCount: 5000),
+                new CatalogIndex("IX_Items_Open", CatalogIndexKind.Index, false, ["ColA"], ["Payload"], IsFiltered: true, FilterDefinition: "([Status]=(1))", PageCount: 5),
+                new CatalogIndex("IX_Items_ColA", CatalogIndexKind.Index, true, ["ColA"], [], PageCount: 40),
+                new CatalogIndex("IX_Items_ColB", CatalogIndexKind.Index, true, ["ColB"], [], PageCount: 40),
+            ],
+            SourcePath: "dbo.Items",
+            SourceLine: 0,
+            RowCount: 50000,
+            DataPageCount: 5000);
+
+        var catalog = new DatabaseCatalog { CompatibilityLevel = 160 };
+        catalog.AddOrReplace(table);
+        var costCtx = CostModelContext.Serial();
+
+        var litPlan = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT ItemId, Payload FROM dbo.Items WHERE Status = 1 AND ColA = 10;"),
+            catalog,
+            CardinalityModelOptions.New(160),
+            costCtx);
+        Assert.Contains("IX_Items_Open", litPlan.Plan!.Signature(), StringComparison.Ordinal);
+
+        var paramParsed = SqlScriptParser.ParseText("p.sql", "DECLARE @s INT = 1; SELECT ItemId, Payload FROM dbo.Items WHERE Status = @s AND ColA = 10;");
+        var paramStmt = Assert.IsType<SelectStatement>(((TSqlScript)paramParsed.Fragment!).Batches[0].Statements[1]);
+        var paramPlan = CascadesOptimizer.Optimize(paramStmt, catalog, CardinalityModelOptions.New(160), costCtx);
+        Assert.DoesNotContain("IX_Items_Open", paramPlan.Plan!.Signature(), StringComparison.Ordinal);
+
+        var arms65 = string.Join(" OR ", Enumerable.Range(1, 65).Select(i => i % 2 == 1 ? $"ColA = {i}" : $"ColB = {i}"));
+        var orStmt = ParseSelect($"SELECT ItemId FROM dbo.Items WHERE {arms65};");
+        var or150 = CascadesOptimizer.Optimize(orStmt, catalog, CardinalityModelOptions.New(150), costCtx);
+        var or160 = CascadesOptimizer.Optimize(orStmt, catalog, CardinalityModelOptions.New(160), costCtx);
+        Assert.NotEqual(PhysicalOperatorKind.Concatenation, or150.Plan!.Kind);
+        Assert.Equal(PhysicalOperatorKind.Concatenation, or160.Plan!.Kind);
+    }
 }

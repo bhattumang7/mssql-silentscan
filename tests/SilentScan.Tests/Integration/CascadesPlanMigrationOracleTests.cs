@@ -300,6 +300,138 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
         Assert.True(scaled10.NewTrueCost > scaled1.NewTrueCost * 2.0);
     }
 
+    [Fact]
+    public async Task FilteredIndexAndOrIndexUnion_MatchSqlServer2025Showplan()
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            CREATE TABLE dbo.Tickets (
+                TicketId INT NOT NULL PRIMARY KEY CLUSTERED,
+                Status INT NOT NULL,
+                Priority INT NOT NULL,
+                ColA INT NOT NULL,
+                ColB INT NOT NULL,
+                Title CHAR(800) NOT NULL DEFAULT ('t')
+            );
+            GO
+            CREATE NONCLUSTERED INDEX IX_Tickets_Open ON dbo.Tickets (Priority) INCLUDE (Title) WHERE Status = 1;
+            CREATE NONCLUSTERED INDEX IX_Tickets_ColA ON dbo.Tickets (ColA);
+            CREATE NONCLUSTERED INDEX IX_Tickets_ColB ON dbo.Tickets (ColB);
+            GO
+            WITH N AS (
+                SELECT TOP (15000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n
+                FROM sys.all_objects a CROSS JOIN sys.all_objects b
+            )
+            INSERT INTO dbo.Tickets (TicketId, Status, Priority, ColA, ColB)
+            SELECT n,
+                   CASE WHEN n <= 200 THEN 1 ELSE 2 END,
+                   ((n - 1) % 50) + 1,
+                   n,
+                   n * 2
+            FROM N;
+            GO
+            UPDATE STATISTICS dbo.Tickets WITH FULLSCAN;
+            """,
+            _databaseName);
+
+        var connectionString = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connectionString).ReadAsync();
+        var ceOpts150 = CardinalityModelOptions.New(150);
+        var ceOpts160 = CardinalityModelOptions.New(160);
+        var costCtx = CostModelContext.From(catalog, statementMaxDop: 1);
+
+        var filteredLitSql = "SELECT TicketId, Title FROM dbo.Tickets WHERE Status = 1 AND Priority = 3 OPTION (MAXDOP 1);";
+        var filteredLitPlan = CascadesOptimizer.Optimize(ParseSelect(filteredLitSql), catalog, ceOpts160, costCtx);
+        var serverLitIndex = await GetFirstSeekOrScanIndexAsync(connectionString, filteredLitSql);
+        Assert.Equal("IX_Tickets_Open", serverLitIndex);
+        Assert.Contains("IX_Tickets_Open", filteredLitPlan.Plan!.Signature(), StringComparison.Ordinal);
+
+        var filteredParamSql = "DECLARE @s INT = 1; SELECT TicketId, Title FROM dbo.Tickets WHERE Status = @s AND Priority = 3 OPTION (MAXDOP 1);";
+        var filteredParamPlan = CascadesOptimizer.Optimize(ParseSelectFromBatch(filteredParamSql, 1), catalog, ceOpts160, costCtx);
+        var serverParamIndex = await GetFirstSeekOrScanIndexAsync(connectionString, filteredParamSql);
+        Assert.NotEqual("IX_Tickets_Open", serverParamIndex);
+        Assert.DoesNotContain("IX_Tickets_Open", filteredParamPlan.Plan!.Signature(), StringComparison.Ordinal);
+
+        var orUnionSql = "SELECT TicketId FROM dbo.Tickets WHERE ColA = 1 OR ColB = 2 OPTION (MAXDOP 1);";
+        var orUnionPlan = CascadesOptimizer.Optimize(ParseSelect(orUnionSql), catalog, ceOpts160, costCtx);
+        var hasUnionOp = await HasPhysicalOpAsync(connectionString, orUnionSql, "Concatenation", "Merge Join");
+        Assert.True(hasUnionOp);
+        Assert.Equal(PhysicalOperatorKind.Concatenation, orUnionPlan.Plan!.Kind);
+
+        var arms = string.Join(" OR ", Enumerable.Range(1, 65).Select(i => i % 2 == 1 ? $"ColA = {i}" : $"ColB = {i * 2}"));
+        var or65Sql = $"SELECT TicketId FROM dbo.Tickets WHERE {arms} OPTION (MAXDOP 1);";
+        var or65At150 = CascadesOptimizer.Optimize(ParseSelect(or65Sql), catalog, ceOpts150, costCtx);
+        var or65At160 = CascadesOptimizer.Optimize(ParseSelect(or65Sql), catalog, ceOpts160, costCtx);
+        Assert.NotEqual(PhysicalOperatorKind.Concatenation, or65At150.Plan!.Kind);
+        Assert.Equal(PhysicalOperatorKind.Concatenation, or65At160.Plan!.Kind);
+    }
+
+    private static Microsoft.SqlServer.TransactSql.ScriptDom.SelectStatement ParseSelectFromBatch(string sql, int statementIndex)
+    {
+        var parsed = SqlScriptParser.ParseText("oracle.sql", sql);
+        Assert.False(parsed.HasErrors);
+        return Assert.IsType<Microsoft.SqlServer.TransactSql.ScriptDom.SelectStatement>(
+            ((Microsoft.SqlServer.TransactSql.ScriptDom.TSqlScript)parsed.Fragment!).Batches[0].Statements[statementIndex]);
+    }
+
+    private static async Task<bool> HasPhysicalOpAsync(string connectionString, string sql, params string[] ops)
+    {
+        await using var connection = new SqlConnection(connectionString);
+        await connection.OpenAsync();
+        await using (var onCmd = connection.CreateCommand())
+        {
+            onCmd.CommandText = "SET SHOWPLAN_XML ON;";
+            await onCmd.ExecuteNonQueryAsync();
+        }
+
+        try
+        {
+            await using var cmd = connection.CreateCommand();
+            cmd.CommandText = sql;
+            var xmlText = (string)(await cmd.ExecuteScalarAsync())!;
+            var doc = XDocument.Parse(xmlText);
+            XNamespace ns = "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
+            return doc.Descendants(ns + "RelOp")
+                .Any(e => e.Attribute("PhysicalOp")?.Value is { } op && ops.Contains(op, StringComparer.Ordinal));
+        }
+        finally
+        {
+            await using var offCmd = connection.CreateCommand();
+            offCmd.CommandText = "SET SHOWPLAN_XML OFF;";
+            await offCmd.ExecuteNonQueryAsync();
+        }
+    }
+
+    private static async Task<string?> GetFirstSeekOrScanIndexAsync(string connectionString, string sql)
+    {
+        await using var connection = new SqlConnection(connectionString);
+        await connection.OpenAsync();
+        await using (var onCmd = connection.CreateCommand())
+        {
+            onCmd.CommandText = "SET SHOWPLAN_XML ON;";
+            await onCmd.ExecuteNonQueryAsync();
+        }
+
+        try
+        {
+            await using var cmd = connection.CreateCommand();
+            cmd.CommandText = sql;
+            var xmlText = (string)(await cmd.ExecuteScalarAsync())!;
+            var doc = XDocument.Parse(xmlText);
+            XNamespace ns = "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
+            var obj = doc.Descendants(ns + "IndexScan")
+                .Elements(ns + "Object")
+                .FirstOrDefault(o => o.Attribute("Index") is not null);
+            return obj?.Attribute("Index")?.Value.Trim('[', ']');
+        }
+        finally
+        {
+            await using var offCmd = connection.CreateCommand();
+            offCmd.CommandText = "SET SHOWPLAN_XML OFF;";
+            await offCmd.ExecuteNonQueryAsync();
+        }
+    }
+
     private static Microsoft.SqlServer.TransactSql.ScriptDom.SelectStatement ParseSelect(string sql)
     {
         var parsed = SqlScriptParser.ParseText("oracle.sql", sql);

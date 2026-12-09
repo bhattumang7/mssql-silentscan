@@ -592,6 +592,32 @@ public static class QueryToLogicalTreeBuilder
         };
     }
 
+    internal static IFilterPredicate? ParseFilterDefinition(string filterDefinition, CatalogTable table)
+    {
+        if (string.IsNullOrWhiteSpace(filterDefinition))
+        {
+            return null;
+        }
+
+        var parsed = SqlScriptParser.ParseText("filter.sql", $"SELECT 1 FROM {table.QualifiedName} WHERE {filterDefinition};");
+        if (parsed.HasErrors || parsed.Fragment is not TSqlScript script
+            || script.Batches.Count == 0
+            || script.Batches[0].Statements.Count == 0
+            || script.Batches[0].Statements[0] is not SelectStatement select
+            || select.QueryExpression is not QuerySpecification spec
+            || spec.WhereClause?.SearchCondition is not { } condition)
+        {
+            return null;
+        }
+
+        var tablesByAlias = new Dictionary<string, CatalogTable>(StringComparer.OrdinalIgnoreCase)
+        {
+            [table.Name] = table,
+        };
+        var (predicate, _) = TranslatePredicate(condition, tablesByAlias);
+        return predicate;
+    }
+
     private static (IFilterPredicate Predicate, HashSet<string> Aliases) TranslatePredicate(
         BooleanExpression expr,
         Dictionary<string, CatalogTable> tablesByAlias)
@@ -715,6 +741,7 @@ public static class QueryToLogicalTreeBuilder
     {
         return expr switch
         {
+            ParenthesisExpression paren => ExtractConstantOrVariable(paren.Expression),
             IntegerLiteral intLit when long.TryParse(intLit.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var i) => (i, false),
             NumericLiteral numLit when decimal.TryParse(numLit.Value, NumberStyles.Any, CultureInfo.InvariantCulture, out var d) => (d, false),
             RealLiteral realLit when double.TryParse(realLit.Value, NumberStyles.Any, CultureInfo.InvariantCulture, out var r) => (r, false),
