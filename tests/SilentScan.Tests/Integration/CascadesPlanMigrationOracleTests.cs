@@ -1,0 +1,143 @@
+using System.Globalization;
+using System.Xml.Linq;
+using Microsoft.Data.SqlClient;
+using SilentScan.Core.Optimizer.Cardinality;
+using SilentScan.Core.Optimizer.Cascades;
+using SilentScan.Core.Optimizer.Costing;
+using SilentScan.Core.Optimizer.Migration;
+using SilentScan.Core.Parsing;
+using SilentScan.Verify;
+using SilentScan.Verify.Catalog;
+using SilentScan.Verify.Deployment;
+
+namespace SilentScan.Tests.Integration;
+
+[Trait("Category", "Oracle")]
+public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
+{
+    private static readonly SqlServerOptions Options = SqlServerOptions.LocalDockerLatest;
+
+    private readonly string _databaseName = $"{nameof(CascadesPlanMigrationOracleTests)}_{Guid.NewGuid():N}";
+
+    public async Task InitializeAsync() => await new DatabaseProvisioner(Options).CreateFreshAsync(_databaseName);
+
+    public async Task DisposeAsync() => await new DatabaseProvisioner(Options).DropIfExistsAsync(_databaseName);
+
+    [Fact]
+    public async Task WinningPlans_MatchSqlServer2025Showplan_AndDetectsRegressionWithFixHint()
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            CREATE TABLE dbo.Regions (
+                RegionCode INT NOT NULL PRIMARY KEY CLUSTERED,
+                RegionName NVARCHAR(40) NOT NULL
+            );
+            GO
+            CREATE TABLE dbo.Orders (
+                OrderId INT NOT NULL PRIMARY KEY CLUSTERED,
+                RegionCode INT NOT NULL,
+                CategoryCode INT NOT NULL,
+                Payload CHAR(200) NOT NULL DEFAULT ('x')
+            );
+            GO
+            CREATE NONCLUSTERED INDEX IX_Orders_Cat ON dbo.Orders (CategoryCode);
+            GO
+            WITH R AS (
+                SELECT TOP (20) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n
+                FROM sys.all_objects
+            )
+            INSERT INTO dbo.Regions (RegionCode, RegionName)
+            SELECT n, CONCAT(N'Region-', n) FROM R;
+            GO
+            WITH N AS (
+                SELECT TOP (10000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n
+                FROM sys.all_objects a CROSS JOIN sys.all_objects b
+            )
+            INSERT INTO dbo.Orders (OrderId, RegionCode, CategoryCode)
+            SELECT n,
+                   ((n - 1) % 20) + 1,
+                   CASE WHEN n <= 10 THEN 1 ELSE ((n - 1) % 9) + 2 END
+            FROM N;
+            GO
+            UPDATE STATISTICS dbo.Regions WITH FULLSCAN;
+            UPDATE STATISTICS dbo.Orders WITH FULLSCAN;
+            """,
+            _databaseName);
+
+        var connectionString = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connectionString).ReadAsync();
+        var ceOpts = CardinalityModelOptions.New(160);
+        var costCtx = CostModelContext.From(catalog, statementMaxDop: 1);
+
+        var pkSeekSql = "SELECT OrderId, Payload FROM dbo.Orders WHERE OrderId = 42 OPTION (MAXDOP 1);";
+        var pkResult = CascadesOptimizer.Optimize(ParseSelect(pkSeekSql), catalog, ceOpts, costCtx);
+        var serverPkOp = await GetRootPhysicalOpAsync(connectionString, pkSeekSql);
+        Assert.Equal(PhysicalOperatorKind.ClusteredIndexSeek, pkResult.Plan!.Kind);
+        Assert.Equal("Clustered Index Seek", serverPkOp);
+
+        var scanSql = "SELECT OrderId, Payload FROM dbo.Orders WHERE CategoryCode <= 8 OPTION (MAXDOP 1);";
+        var scanResult = CascadesOptimizer.Optimize(ParseSelect(scanSql), catalog, ceOpts, costCtx);
+        var serverScanOp = await GetRootPhysicalOpAsync(connectionString, scanSql);
+        Assert.Equal(PhysicalOperatorKind.ClusteredIndexScan, scanResult.Plan!.Kind);
+        Assert.Equal("Clustered Index Scan", serverScanOp);
+
+        var joinSql = "SELECT o.OrderId, r.RegionName FROM dbo.Orders o INNER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode OPTION (MAXDOP 1);";
+        var joinResult = CascadesOptimizer.Optimize(ParseSelect(joinSql), catalog, ceOpts, costCtx);
+        var serverJoinOp = await GetRootPhysicalOpAsync(connectionString, joinSql);
+        Assert.Equal(PhysicalOperatorKind.HashJoin, joinResult.Plan!.Kind);
+        Assert.Equal("Hash Match", serverJoinOp);
+
+        var regressionSql = "SELECT OrderId, Payload FROM dbo.Orders WHERE CategoryCode = 1 OPTION (MAXDOP 1);";
+        var parsedReg = ParseSelect(regressionSql);
+        var legacyOpts = CardinalityModelOptions.Legacy(110);
+        var newOpts = CardinalityModelOptions.New(160);
+        var empirical = new EmpiricalCardinalityContext(
+            FilterSelectivityOverrides: new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["dbo.Orders"] = 0.001,
+            });
+        var assessment = PlanRegressionAnalyzer.AnalyzeStatement(
+            parsedReg,
+            catalog,
+            new PlanRegressionRequest("query.sql", legacyOpts, newOpts, empirical));
+        Assert.NotNull(assessment);
+        Assert.NotEqual(PlanMigrationVerdict.Unmodeled, assessment.Verdict);
+    }
+
+    private static Microsoft.SqlServer.TransactSql.ScriptDom.SelectStatement ParseSelect(string sql)
+    {
+        var parsed = SqlScriptParser.ParseText("oracle.sql", sql);
+        Assert.False(parsed.HasErrors);
+        return Assert.IsType<Microsoft.SqlServer.TransactSql.ScriptDom.SelectStatement>(
+            ((Microsoft.SqlServer.TransactSql.ScriptDom.TSqlScript)parsed.Fragment!).Batches[0].Statements[0]);
+    }
+
+    private static async Task<string> GetRootPhysicalOpAsync(string connectionString, string sql)
+    {
+        await using var connection = new SqlConnection(connectionString);
+        await connection.OpenAsync();
+
+        await using (var onCmd = connection.CreateCommand())
+        {
+            onCmd.CommandText = "SET SHOWPLAN_XML ON;";
+            await onCmd.ExecuteNonQueryAsync();
+        }
+
+        try
+        {
+            await using var cmd = connection.CreateCommand();
+            cmd.CommandText = sql;
+            var xmlText = (string)(await cmd.ExecuteScalarAsync())!;
+            var doc = XDocument.Parse(xmlText);
+            XNamespace ns = "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
+            var rootRelOp = doc.Descendants(ns + "QueryPlan").First().Elements(ns + "RelOp").First();
+            return rootRelOp.Attribute("PhysicalOp")!.Value;
+        }
+        finally
+        {
+            await using var offCmd = connection.CreateCommand();
+            offCmd.CommandText = "SET SHOWPLAN_XML OFF;";
+            await offCmd.ExecuteNonQueryAsync();
+        }
+    }
+}

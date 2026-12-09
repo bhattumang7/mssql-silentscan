@@ -1,0 +1,484 @@
+using Microsoft.SqlServer.TransactSql.ScriptDom;
+using SilentScan.Core.Catalog;
+using SilentScan.Core.Common;
+using SilentScan.Core.Optimizer.Cardinality;
+using SilentScan.Core.Optimizer.Cascades;
+using SilentScan.Core.Optimizer.Costing;
+using SilentScan.Core.Parsing;
+
+namespace SilentScan.Core.Optimizer.Migration;
+
+public enum PlanMigrationVerdict
+{
+    Unmodeled,
+    Unchanged,
+    Safe,
+    Improved,
+    Regression,
+}
+
+public sealed record EmpiricalCardinalityContext(
+    IReadOnlyDictionary<string, double>? TableRowOverrides = null,
+    IReadOnlyDictionary<string, double>? FilterSelectivityOverrides = null,
+    IReadOnlyDictionary<string, double>? JoinRowOverrides = null)
+{
+    public static readonly EmpiricalCardinalityContext Empty = new();
+}
+
+public sealed record PlanMigrationAssessment(
+    string SourcePath,
+    int Line,
+    int Column,
+    PlanMigrationVerdict Verdict,
+    string OldPlanSignature,
+    string NewPlanSignature,
+    double OldTrueCost,
+    double NewTrueCost,
+    double ScaleFactor,
+    string? RecommendedFixHint,
+    double? FixedTrueCost,
+    string Summary);
+
+public sealed record PlanRegressionRequest(
+    string SourcePath,
+    CardinalityModelOptions CurrentOptions,
+    CardinalityModelOptions TargetOptions,
+    EmpiricalCardinalityContext? Empirical = null,
+    double ScaleFactor = 1.0);
+
+public static class PlanRegressionAnalyzer
+{
+    private const double RegressionRatioThreshold = 1.25;
+
+    private const double RegressionAbsoluteCostFloor = 0.01;
+
+    private static readonly (string HintName, Func<CardinalityModelOptions, CardinalityModelOptions> Apply)[] CandidateFixHints =
+    [
+        ("ASSUME_FULL_INDEPENDENCE_FOR_FILTER_ESTIMATES", o => o with { FilterStrategy = FilterCombinationStrategy.Independence }),
+        ("ASSUME_MIN_SELECTIVITY_FOR_FILTER_ESTIMATES", o => o with { FilterStrategy = FilterCombinationStrategy.MinSelectivity }),
+        ("ASSUME_JOIN_PREDICATE_DEPENDS_ON_FILTERS", o => o with { AssumeJoinPredicateDependsOnFilters = true }),
+        ("FORCE_LEGACY_CARDINALITY_ESTIMATION", o => CardinalityModelOptions.Legacy(o.EffectiveCompatibilityLevel)),
+    ];
+
+    public static PhysicalPlanNode RecostPlan(
+        PhysicalPlanNode plan,
+        EmpiricalCardinalityContext empirical,
+        CostModelContext ctx)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        ArgumentNullException.ThrowIfNull(empirical);
+        ArgumentNullException.ThrowIfNull(ctx);
+
+        var recostedChildren = plan.Children.Select(c => RecostPlan(c, empirical, ctx)).ToList();
+        var (empRows, newCost) = RecostNode(plan, recostedChildren, empirical, ctx);
+
+        return plan with
+        {
+            EstimatedRows = empRows,
+            Cost = newCost,
+            Children = recostedChildren,
+        };
+    }
+
+    private static (double Rows, OperatorCost Cost) RecostNode(
+        PhysicalPlanNode plan,
+        List<PhysicalPlanNode> children,
+        EmpiricalCardinalityContext empirical,
+        CostModelContext ctx)
+    {
+        var effectiveCtx = plan.IsParallel ? ctx : ctx with { EffectiveDop = 1 };
+        var meta = plan.Details;
+        var baseRows = meta.Table?.RowCount is > 0 ? (double)meta.Table.RowCount.Value : plan.EstimatedRows;
+        if (meta.Table is not null
+            && empirical.TableRowOverrides is not null
+            && empirical.TableRowOverrides.TryGetValue(meta.Table.QualifiedName, out var tableOverride))
+        {
+            baseRows = Math.Max(1.0, tableOverride);
+        }
+
+        return plan.Kind switch
+        {
+            PhysicalOperatorKind.TableScan or PhysicalOperatorKind.ClusteredIndexScan or PhysicalOperatorKind.IndexScan
+                => RecostScanOrSeek(plan, baseRows, isSeek: false, empirical, effectiveCtx),
+            PhysicalOperatorKind.ClusteredIndexSeek or PhysicalOperatorKind.IndexSeek
+                => RecostScanOrSeek(plan, baseRows, isSeek: true, empirical, effectiveCtx),
+            PhysicalOperatorKind.KeyLookup => RecostKeyLookup(plan, baseRows, empirical, effectiveCtx),
+            PhysicalOperatorKind.Filter => RecostFilter(plan, children[0], empirical, effectiveCtx),
+            PhysicalOperatorKind.NestedLoopsJoin => RecostNestedLoops(plan, children, empirical, effectiveCtx),
+            PhysicalOperatorKind.HashJoin => RecostHashJoin(plan, children, empirical, effectiveCtx),
+            PhysicalOperatorKind.MergeJoin => RecostMergeJoin(plan, children, empirical, effectiveCtx),
+            PhysicalOperatorKind.Sort => RecostSort(plan, children[0], effectiveCtx),
+            PhysicalOperatorKind.StreamAggregate => RecostStreamAgg(plan, children[0], effectiveCtx),
+            PhysicalOperatorKind.HashAggregate => RecostHashAgg(plan, children[0], effectiveCtx),
+            PhysicalOperatorKind.Top => (Math.Min(plan.EstimatedRows, children[0].EstimatedRows), OperatorCostModel.CostTop(children[0].Cost, Math.Min(plan.EstimatedRows, children[0].EstimatedRows), meta.Offset ?? 0L, effectiveCtx)),
+            PhysicalOperatorKind.ParallelExchange => (children[0].EstimatedRows, OperatorCostModel.CostExchange(children[0].Cost, children[0].EstimatedRows, children[0].AverageRowBytes, 4, ctx.EffectiveDop)),
+            _ => (plan.EstimatedRows, plan.Cost),
+        };
+    }
+
+    private static (double Rows, OperatorCost Cost) RecostScanOrSeek(
+        PhysicalPlanNode plan,
+        double baseRows,
+        bool isSeek,
+        EmpiricalCardinalityContext empirical,
+        CostModelContext ctx)
+    {
+        var meta = plan.Details;
+        var totalPages = Math.Max(1.0, meta.Index?.PageCount ?? meta.Table?.DataPageCount ?? Math.Ceiling(baseRows / 20.0));
+        var rowsRead = isSeek ? Math.Min(baseRows, ResolveEmpiricalFilteredRows(meta.Table, plan.EstimatedRows, baseRows, empirical)) : baseRows;
+        var cost = OperatorCostModel.CostRangeScanOrSeek(rowsRead, baseRows, totalPages, isSeek, ctx);
+        return (rowsRead, cost);
+    }
+
+    private static (double Rows, OperatorCost Cost) RecostKeyLookup(
+        PhysicalPlanNode plan,
+        double baseRows,
+        EmpiricalCardinalityContext empirical,
+        CostModelContext ctx)
+    {
+        var meta = plan.Details;
+        var totalPages = Math.Max(1.0, meta.Table?.DataPageCount ?? Math.Ceiling(baseRows / 20.0));
+        var rows = ResolveEmpiricalFilteredRows(meta.Table, plan.EstimatedRows, baseRows, empirical);
+        var cost = OperatorCostModel.CostKeyOrRidLookup(rows, totalPages, isOrdered: false, ctx);
+        return (rows, cost);
+    }
+
+    private static (double Rows, OperatorCost Cost) RecostFilter(
+        PhysicalPlanNode plan,
+        PhysicalPlanNode child,
+        EmpiricalCardinalityContext empirical,
+        CostModelContext ctx)
+    {
+        var meta = plan.Details;
+        var outRows = ResolveEmpiricalFilteredRows(meta.Table, plan.EstimatedRows, child.EstimatedRows, empirical);
+        var cost = OperatorCostModel.CostFilter(child.Cost, child.EstimatedRows, ctx);
+        return (outRows, cost);
+    }
+
+    private static (double Rows, OperatorCost Cost) RecostNestedLoops(
+        PhysicalPlanNode plan,
+        List<PhysicalPlanNode> children,
+        EmpiricalCardinalityContext empirical,
+        CostModelContext ctx)
+    {
+        var outer = children[0];
+        var inner = children[1];
+        if (inner.Kind == PhysicalOperatorKind.KeyLookup)
+        {
+            var lookupCost = OperatorCostModel.CostKeyOrRidLookup(
+                outer.EstimatedRows,
+                Math.Max(1.0, inner.Details.Table?.DataPageCount ?? 100.0),
+                isOrdered: false,
+                ctx);
+            var nlLocal = OperatorCostModel.CostNestedLoopsJoin(
+                new JoinChildInput(outer.Cost, outer.EstimatedRows, outer.AverageRowBytes),
+                OperatorCost.Zero,
+                ctx);
+            var combined = new OperatorCost(
+                outer.Cost.IoCost + lookupCost.IoCost,
+                outer.Cost.CpuCost + lookupCost.CpuCost + nlLocal.LocalCost,
+                outer.Cost.SubtreeCost + lookupCost.SubtreeCost + nlLocal.LocalCost);
+            return (outer.EstimatedRows, combined);
+        }
+
+        var outRows = ResolveEmpiricalJoinRows(plan, outer.EstimatedRows, inner.EstimatedRows, empirical);
+        var nlCost = OperatorCostModel.CostNestedLoopsJoin(
+            new JoinChildInput(outer.Cost, outer.EstimatedRows, outer.AverageRowBytes),
+            inner.Cost,
+            ctx,
+            new NestedLoopsOptions(
+                InnerRebindIoFactor: 0.5,
+                InnerRewindIoFactor: 0.0,
+                IsCorrelated: (plan.Details.JoinPredicates?.Count ?? 0) > 0,
+                DistinctOuterKeys: Math.Max(1.0, outer.EstimatedRows * 0.5)));
+        return (outRows, nlCost);
+    }
+
+    private static (double Rows, OperatorCost Cost) RecostHashJoin(
+        PhysicalPlanNode plan,
+        List<PhysicalPlanNode> children,
+        EmpiricalCardinalityContext empirical,
+        CostModelContext ctx)
+    {
+        var build = children[0];
+        var probe = children[1];
+        var outRows = ResolveEmpiricalJoinRows(plan, build.EstimatedRows, probe.EstimatedRows, empirical);
+        var grantKb = plan.Details.CompiledMemoryGrantKb > 0 ? plan.Details.CompiledMemoryGrantKb : (double?)null;
+        var cost = OperatorCostModel.CostHashJoin(
+            new JoinChildInput(build.Cost, build.EstimatedRows, build.AverageRowBytes),
+            new JoinChildInput(probe.Cost, probe.EstimatedRows, probe.AverageRowBytes),
+            outRows,
+            ctx,
+            new HashJoinOptions(plan.Details.KeyColumnCount, plan.Details.JoinKind == JoinKind.FullOuter, grantKb));
+        return (outRows, cost);
+    }
+
+    private static (double Rows, OperatorCost Cost) RecostMergeJoin(
+        PhysicalPlanNode plan,
+        List<PhysicalPlanNode> children,
+        EmpiricalCardinalityContext empirical,
+        CostModelContext ctx)
+    {
+        var left = children[0];
+        var right = children[1];
+        var outRows = ResolveEmpiricalJoinRows(plan, left.EstimatedRows, right.EstimatedRows, empirical);
+        var cost = OperatorCostModel.CostMergeJoin(
+            new JoinChildInput(left.Cost, left.EstimatedRows, left.AverageRowBytes),
+            new JoinChildInput(right.Cost, right.EstimatedRows, right.AverageRowBytes),
+            outRows,
+            ctx,
+            new MergeJoinOptions(plan.Details.IsManyToMany, Math.Max(1.0, Math.Min(left.EstimatedRows, right.EstimatedRows)), plan.Details.JoinKind == JoinKind.FullOuter));
+        return (outRows, cost);
+    }
+
+    private static (double Rows, OperatorCost Cost) RecostSort(
+        PhysicalPlanNode plan,
+        PhysicalPlanNode child,
+        CostModelContext ctx)
+    {
+        var grantKb = plan.Details.CompiledMemoryGrantKb > 0 ? plan.Details.CompiledMemoryGrantKb : (double?)null;
+        var cost = OperatorCostModel.CostSort(
+            child.Cost,
+            child.EstimatedRows,
+            plan.AverageRowBytes,
+            ctx,
+            new SortOptions(plan.Details.IsTopNSort, plan.Details.TopN, grantKb));
+        return (child.EstimatedRows, cost);
+    }
+
+    private static (double Rows, OperatorCost Cost) RecostStreamAgg(
+        PhysicalPlanNode plan,
+        PhysicalPlanNode child,
+        CostModelContext ctx)
+    {
+        var groups = (plan.Details.GroupByColumns?.Count ?? 0) == 0 ? 1.0 : Math.Min(plan.EstimatedRows, child.EstimatedRows);
+        var cost = OperatorCostModel.CostStreamAggregate(child.Cost, child.EstimatedRows, groups, plan.Details.HasAggregateExpressions, ctx);
+        return (groups, cost);
+    }
+
+    private static (double Rows, OperatorCost Cost) RecostHashAgg(
+        PhysicalPlanNode plan,
+        PhysicalPlanNode child,
+        CostModelContext ctx)
+    {
+        var groups = Math.Min(plan.EstimatedRows, child.EstimatedRows);
+        var grantKb = plan.Details.CompiledMemoryGrantKb > 0 ? plan.Details.CompiledMemoryGrantKb : (double?)null;
+        var cost = OperatorCostModel.CostHashAggregate(
+            child.Cost,
+            child.EstimatedRows,
+            groups,
+            ctx,
+            new HashAggregateOptions(plan.AverageRowBytes, plan.Details.KeyColumnCount, plan.Details.HasAggregateExpressions, grantKb));
+        return (groups, cost);
+    }
+
+    private static double ResolveEmpiricalFilteredRows(
+        CatalogTable? table,
+        double estimatedRows,
+        double baseRows,
+        EmpiricalCardinalityContext empirical)
+    {
+        if (table is not null
+            && empirical.FilterSelectivityOverrides is not null
+            && empirical.FilterSelectivityOverrides.TryGetValue(table.QualifiedName, out var sel))
+        {
+            return Math.Max(1.0, baseRows * CardinalityConstants.ClampSelectivity(sel));
+        }
+
+        return Math.Max(1.0, estimatedRows);
+    }
+
+    private static double ResolveEmpiricalJoinRows(
+        PhysicalPlanNode plan,
+        double leftRows,
+        double rightRows,
+        EmpiricalCardinalityContext empirical)
+    {
+        if (empirical.JoinRowOverrides is not null
+            && empirical.JoinRowOverrides.TryGetValue(plan.Description, out var joinOverride))
+        {
+            return Math.Max(1.0, joinOverride);
+        }
+
+        if (plan.EstimatedRows > 0 && leftRows > 0 && rightRows > 0)
+        {
+            return plan.EstimatedRows;
+        }
+
+        return Math.Max(1.0, Math.Max(leftRows, rightRows));
+    }
+
+    public static PlanMigrationAssessment AnalyzeStatement(
+        SelectStatement statement,
+        DatabaseCatalog catalog,
+        PlanRegressionRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(statement);
+        ArgumentNullException.ThrowIfNull(catalog);
+        ArgumentNullException.ThrowIfNull(request);
+
+        var scaledCatalog = Math.Abs(request.ScaleFactor - 1.0) > 1e-9
+            ? CatalogStatisticsScaler.ScaleCatalog(catalog, request.ScaleFactor)
+            : catalog;
+        var costCtx = CostModelContext.From(scaledCatalog);
+        var empirical = request.Empirical ?? EmpiricalCardinalityContext.Empty;
+
+        var oldResult = CascadesOptimizer.Optimize(statement, scaledCatalog, request.CurrentOptions, costCtx, statement.OptimizerHints);
+        var newResult = CascadesOptimizer.Optimize(statement, scaledCatalog, request.TargetOptions, costCtx, statement.OptimizerHints);
+
+        if (oldResult.IsUnmodeled || newResult.IsUnmodeled || oldResult.Plan is null || newResult.Plan is null)
+        {
+            return new PlanMigrationAssessment(
+                request.SourcePath,
+                statement.StartLine,
+                statement.StartColumn,
+                PlanMigrationVerdict.Unmodeled,
+                string.Empty,
+                string.Empty,
+                0.0,
+                0.0,
+                request.ScaleFactor,
+                null,
+                null,
+                oldResult.UnmodeledReason ?? newResult.UnmodeledReason ?? "Unmodeled query shape.");
+        }
+
+        var oldSig = oldResult.Plan.Signature();
+        var newSig = newResult.Plan.Signature();
+        var oldTrue = RecostPlan(oldResult.Plan, empirical, costCtx).Cost.SubtreeCost;
+        var newTrue = RecostPlan(newResult.Plan, empirical, costCtx).Cost.SubtreeCost;
+
+        var verdict = ClassifyVerdict(oldSig, newSig, oldTrue, newTrue);
+        string? recommendedHint = null;
+        double? fixedCost = null;
+
+        if (verdict == PlanMigrationVerdict.Regression)
+        {
+            (recommendedHint, fixedCost) = FindBestFixHint(statement, scaledCatalog, request.TargetOptions, costCtx, empirical, oldTrue);
+        }
+
+        var summary = BuildSummary(verdict, oldSig, newSig, oldTrue, newTrue, recommendedHint, fixedCost);
+        return new PlanMigrationAssessment(
+            request.SourcePath,
+            statement.StartLine,
+            statement.StartColumn,
+            verdict,
+            oldSig,
+            newSig,
+            oldTrue,
+            newTrue,
+            request.ScaleFactor,
+            recommendedHint,
+            fixedCost,
+            summary);
+    }
+
+    private static PlanMigrationVerdict ClassifyVerdict(string oldSig, string newSig, double oldTrue, double newTrue)
+    {
+        if (newTrue > oldTrue * RegressionRatioThreshold && (newTrue - oldTrue) > RegressionAbsoluteCostFloor)
+        {
+            return PlanMigrationVerdict.Regression;
+        }
+
+        if (oldTrue > newTrue * RegressionRatioThreshold && (oldTrue - newTrue) > RegressionAbsoluteCostFloor)
+        {
+            return PlanMigrationVerdict.Improved;
+        }
+
+        return string.Equals(oldSig, newSig, StringComparison.Ordinal)
+            ? PlanMigrationVerdict.Unchanged
+            : PlanMigrationVerdict.Safe;
+    }
+
+    private static (string? Hint, double? FixedCost) FindBestFixHint(
+        SelectStatement statement,
+        DatabaseCatalog catalog,
+        CardinalityModelOptions targetOptions,
+        CostModelContext costCtx,
+        EmpiricalCardinalityContext empirical,
+        double oldTrueCost)
+    {
+        foreach (var (hintName, apply) in CandidateFixHints)
+        {
+            var candidateOpts = apply(targetOptions);
+            var candidateResult = CascadesOptimizer.Optimize(statement, catalog, candidateOpts, costCtx, statement.OptimizerHints);
+            if (candidateResult.Plan is null)
+            {
+                continue;
+            }
+
+            var candidateTrue = RecostPlan(candidateResult.Plan, empirical, costCtx).Cost.SubtreeCost;
+            if (candidateTrue <= oldTrueCost * 1.10)
+            {
+                return (hintName, candidateTrue);
+            }
+        }
+
+        return (null, null);
+    }
+
+    private static string BuildSummary(
+        PlanMigrationVerdict verdict,
+        string oldSig,
+        string newSig,
+        double oldTrue,
+        double newTrue,
+        string? fixHint,
+        double? fixedCost)
+    {
+        return verdict switch
+        {
+            PlanMigrationVerdict.Regression when fixHint is not null
+                => $"Plan regression ({oldSig} cost {oldTrue:F4} -> {newSig} cost {newTrue:F4}); verified fix: OPTION (USE HINT('{fixHint}')) restores cost {fixedCost:F4}.",
+            PlanMigrationVerdict.Regression
+                => $"Plan regression ({oldSig} cost {oldTrue:F4} -> {newSig} cost {newTrue:F4}).",
+            PlanMigrationVerdict.Improved
+                => $"Plan improved ({oldSig} cost {oldTrue:F4} -> {newSig} cost {newTrue:F4}).",
+            PlanMigrationVerdict.Safe
+                => $"Plan changed safely ({oldSig} -> {newSig}, cost {oldTrue:F4} -> {newTrue:F4}).",
+            _ => $"Plan unchanged ({oldSig}, cost {newTrue:F4}).",
+        };
+    }
+
+    public static IReadOnlyList<PlanMigrationAssessment> AnalyzeScripts(
+        IReadOnlyList<SqlParseResult> parseResults,
+        DatabaseCatalog catalog,
+        CardinalityModelOptions currentOptions,
+        CardinalityModelOptions targetOptions)
+    {
+        ArgumentNullException.ThrowIfNull(parseResults);
+        ArgumentNullException.ThrowIfNull(catalog);
+
+        var results = new List<PlanMigrationAssessment>();
+        foreach (var parseResult in parseResults)
+        {
+            if (parseResult.Fragment is not TSqlFragment fragment)
+            {
+                continue;
+            }
+
+            var collector = new SelectStatementCollector();
+            fragment.Accept(collector);
+            foreach (var stmt in collector.Statements)
+            {
+                var assessment = AnalyzeStatement(
+                    stmt,
+                    catalog,
+                    new PlanRegressionRequest(parseResult.SourcePath, currentOptions, targetOptions));
+                if (assessment.Verdict is PlanMigrationVerdict.Regression or PlanMigrationVerdict.Improved)
+                {
+                    results.Add(assessment);
+                }
+            }
+        }
+
+        return results;
+    }
+
+    private sealed class SelectStatementCollector : TSqlFragmentVisitor
+    {
+        public List<SelectStatement> Statements { get; } = [];
+
+        public override void ExplicitVisit(SelectStatement node) => Statements.Add(node);
+    }
+}

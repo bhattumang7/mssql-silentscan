@@ -1,6 +1,8 @@
 using SilentScan.Core.Catalog;
 using SilentScan.Core.Common;
 using SilentScan.Core.Lineage;
+using SilentScan.Core.Optimizer.Cardinality;
+using SilentScan.Core.Optimizer.Migration;
 using SilentScan.Core.Parsing;
 using SilentScan.Core.Predicates;
 using SilentScan.Core.Rules;
@@ -62,6 +64,7 @@ public static class CompatibilityMigrationAnalyzer
 
         var pinnedStatements = PinnedStatementScanner.Scan(parseResults, catalog, targetLevel, targetLegacyCe);
         var environmentPins = BuildEnvironmentPins(catalog);
+        var planAssessments = ComputePlanAssessments(parseResults, catalog, currentLevel, targetLevel, targetLegacyCe);
 
         return new CompatibilityMigrationAdvisory(
             CurrentCompatibilityLevel: currentLevel,
@@ -73,7 +76,32 @@ public static class CompatibilityMigrationAnalyzer
             BlockedByPin: SortChanges(blockedByPin),
             Introduced: SortChanges(introduced),
             PinnedStatements: pinnedStatements,
-            EnvironmentPins: environmentPins);
+            EnvironmentPins: environmentPins,
+            PlanAssessmentsRaw: planAssessments);
+    }
+
+    private static IReadOnlyList<PlanMigrationAssessment> ComputePlanAssessments(
+        IReadOnlyList<SqlParseResult> parseResults,
+        DatabaseCatalog catalog,
+        int? currentLevel,
+        int targetLevel,
+        bool targetLegacyCe)
+    {
+        if (!catalog.Tables.Any(t => t.RowCount is > 0))
+        {
+            return [];
+        }
+
+        if (currentLevel == targetLevel && catalog.LegacyCardinalityEstimationEnabled == targetLegacyCe)
+        {
+            return [];
+        }
+
+        var currentOptions = CardinalityModelOptions.From(catalog);
+        var targetCatalog = catalog.WithOptimizerEnvironment(
+            OptimizerEnvironment.From(catalog).Retarget(targetLevel, targetLegacyCe, ignoreStatementPins: false));
+        var targetOptions = CardinalityModelOptions.From(targetCatalog);
+        return PlanRegressionAnalyzer.AnalyzeScripts(parseResults, catalog, currentOptions, targetOptions);
     }
 
     private static (List<MigrationFindingChange> Resolved, List<MigrationFindingChange> BlockedByPin) ClassifyCurrentItems(

@@ -1,3 +1,4 @@
+using SilentScan.Core.Optimizer.Migration;
 using SilentScan.Core.Predicates;
 
 namespace SilentScan.Core.Reporting;
@@ -29,4 +30,8 @@ public sealed record CompatibilityMigrationAdvisory(
     IReadOnlyList<MigrationFindingChange> BlockedByPin,
     IReadOnlyList<MigrationFindingChange> Introduced,
     IReadOnlyList<PinnedStatementInfo> PinnedStatements,
-    EnvironmentPinSummary EnvironmentPins);
+    EnvironmentPinSummary EnvironmentPins,
+    IReadOnlyList<PlanMigrationAssessment>? PlanAssessmentsRaw = null)
+{
+    public IReadOnlyList<PlanMigrationAssessment> PlanAssessments => PlanAssessmentsRaw ?? [];
+}

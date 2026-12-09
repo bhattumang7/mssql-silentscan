@@ -108,6 +108,40 @@ public static class ReadableLiveScanWriter
         {
             yield return block;
         }
+
+        foreach (var block in PlanAssessmentsBlock(advisory.PlanAssessments, verbosity))
+        {
+            yield return block;
+        }
+    }
+
+    private static IEnumerable<ReadableBlock> PlanAssessmentsBlock(
+        IReadOnlyList<SilentScan.Core.Optimizer.Migration.PlanMigrationAssessment> assessments,
+        ReadableVerbosity verbosity)
+    {
+        if (assessments.Count == 0)
+        {
+            yield break;
+        }
+
+        yield return new ReadableBlock.Heading(3, $"Plan cost and regression assessments ({assessments.Count})");
+        if (verbosity == ReadableVerbosity.Brief && assessments.Count > 20)
+        {
+            yield return BriefPointer(assessments.Count, "plan assessment");
+            yield break;
+        }
+
+        yield return new ReadableBlock.Table(
+            ["Location", "Verdict", "Current plan", "Target plan", "True cost", "Verified fix hint"],
+            [.. assessments.Select(a => new List<string>
+            {
+                $"{a.SourcePath}:{a.Line.ToString(CultureInfo.InvariantCulture)}:{a.Column.ToString(CultureInfo.InvariantCulture)}",
+                a.Verdict.ToString(),
+                a.OldPlanSignature,
+                a.NewPlanSignature,
+                $"{a.OldTrueCost.ToString("F4", CultureInfo.InvariantCulture)} -> {a.NewTrueCost.ToString("F4", CultureInfo.InvariantCulture)}",
+                a.RecommendedFixHint ?? "-",
+            })]);
     }
 
     private static ReadableBlock.Paragraph? EnvironmentPinsBlock(EnvironmentPinSummary env)

@@ -1,0 +1,39 @@
+using SilentScan.Core.Catalog;
+using SilentScan.Core.Common;
+using SilentScan.Core.Optimizer.Cardinality;
+
+namespace SilentScan.Core.Optimizer.Cascades;
+
+public sealed record SortKey(string ColumnName, bool Descending = false);
+
+public interface ILogicalOp;
+
+public sealed record LogGet(
+    CatalogTable Table,
+    string Alias,
+    IReadOnlyList<string> RequiredColumns,
+    TableValuedFunctionKind? TvfKind = null) : ILogicalOp;
+
+public sealed record LogSelect(ILogicalOp Child, IFilterPredicate Predicate) : ILogicalOp;
+
+public sealed record LogJoin(
+    ILogicalOp Left,
+    ILogicalOp Right,
+    JoinKind Kind,
+    IReadOnlyList<JoinPredicate> Predicates) : ILogicalOp;
+
+public sealed record LogGroupBy(
+    ILogicalOp Child,
+    IReadOnlyList<string> GroupByColumns,
+    bool HasAggregateExpressions) : ILogicalOp;
+
+public sealed record LogSort(ILogicalOp Child, IReadOnlyList<SortKey> OrderBy) : ILogicalOp;
+
+public sealed record LogTop(
+    ILogicalOp Child,
+    long? ConstantCount,
+    double? Percent,
+    long? Offset,
+    bool IsVariable) : ILogicalOp;
+
+public sealed record LogUnmodeled(string Reason) : ILogicalOp;
