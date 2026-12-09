@@ -75,6 +75,7 @@ public static class FindingRuleIds
     public const string QueryAntiPatternMergeMissingHoldlockRuleId = "silentscan/query/merge-missing-holdlock";
     public const string QueryAntiPatternMultiRowInsertIgnoreDupKeyDropRuleId = "silentscan/query/multi-row-insert-ignore-dup-key-drop";
     public const string QueryAntiPatternCursorModelDowngradedRuleId = "silentscan/query/cursor-model-downgraded";
+    public const string QueryAntiPatternTableVariableInFunctionEstimateRuleId = "silentscan/query/table-variable-in-table-function-estimate";
     public const string QueryAntiPatternGroupByAllRereadsRuleId = "silentscan/query/group-by-all-rereads";
     public const string QueryAntiPatternTempTableCacheDefeatedByDdlRuleId = "silentscan/query/temp-table-cache-defeated-by-ddl";
     public const string IndexCoverageKeyLookupProneIndexRuleId = "silentscan/index/key-lookup-prone";
@@ -392,6 +393,7 @@ public static class FindingRuleIds
         QueryAntiPatternFindingKind.MergeMissingHoldlock => QueryAntiPatternMergeMissingHoldlockRuleId,
         QueryAntiPatternFindingKind.MultiRowInsertIgnoreDupKeyDrop => QueryAntiPatternMultiRowInsertIgnoreDupKeyDropRuleId,
         QueryAntiPatternFindingKind.CursorModelDowngraded => QueryAntiPatternCursorModelDowngradedRuleId,
+        QueryAntiPatternFindingKind.TableVariableInFunctionEstimate => QueryAntiPatternTableVariableInFunctionEstimateRuleId,
         QueryAntiPatternFindingKind.GroupByAllRereads => QueryAntiPatternGroupByAllRereadsRuleId,
         QueryAntiPatternFindingKind.TempTableCacheDefeatedByDdl => QueryAntiPatternTempTableCacheDefeatedByDdlRuleId,
         QueryAntiPatternFindingKind.ChecksumComparison => QueryAntiPatternChecksumComparisonRuleId,

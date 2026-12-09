@@ -256,6 +256,13 @@ public static class QueryAntiPatternScanner
             _variables.OnEnterProcedureOrFunctionBody(node, walker);
             _tableVariableNames.Clear();
             _tableValuedParameterNames.Clear();
+            _inTableFunction = false;
+            if (node is FunctionStatementBody { ReturnType: TableValuedFunctionReturnType returned })
+            {
+                _inTableFunction = true;
+                _tableVariableNames.Add(returned.DeclareTableVariableBody.VariableName.Value);
+            }
+
             InspectTableValuedParameters(node.Parameters);
             if (node is ProcedureStatementBody procedure && !procedure.Options.Any(option => option.OptionKind == ProcedureOptionKind.Recompile))
             {
@@ -288,12 +295,14 @@ public static class QueryAntiPatternScanner
 
         private readonly Stack<int?> _hintedCompatibilityLevels = new();
 
+        private bool _inTableFunction;
+
         private int? StatementCompatibilityLevel =>
             (_hintedCompatibilityLevels.TryPeek(out var hinted) ? hinted : null) ?? catalog.CompatibilityLevel;
 
         private bool TableVariableEstimateIsFixed(int? level, bool deferredCompilationHintedOff, bool deferredCompilationHintedOn) =>
             level is not null
-            && (DeferredCompilationIsSwitchedOff(deferredCompilationHintedOff) || !deferredCompilationHintedOn && level < 150);
+            && (DeferredCompilationIsSwitchedOff(deferredCompilationHintedOff) || !deferredCompilationHintedOn && (level < 150 || _inTableFunction));
 
         private bool DeferredCompilationIsSwitchedOff(bool deferredCompilationHintedOff) =>
             deferredCompilationHintedOff || catalog.IsScopedConfigurationDisabled("DEFERRED_COMPILATION_TV");
@@ -336,14 +345,21 @@ public static class QueryAntiPatternScanner
                 return;
             }
 
+            var onlyBecauseOfTheFunction = _inTableFunction && level >= 150
+                && _deferredCompilationHintedOffDepth == 0 && !DeferredCompilationIsSwitchedOff(false);
             var switchedOff = _deferredCompilationHintedOffDepth > 0
                 ? "the statement's hint switches deferred compilation of table variables off"
                 : "deferred compilation of table variables is switched off for the database";
             var reason = level < 150 && _deferredCompilationHintedOnDepth == 0 ? $"connected compatibility level {level}, below 150" : switchedOff;
             Findings.Add(new QueryAntiPatternFinding(
-                QueryAntiPatternFindingKind.TableVariableLowCompatEstimate, sourcePath,
+                onlyBecauseOfTheFunction
+                    ? QueryAntiPatternFindingKind.TableVariableInFunctionEstimate
+                    : QueryAntiPatternFindingKind.TableVariableLowCompatEstimate,
+                sourcePath,
                 variableRef.StartLine, variableRef.StartColumn,
-                $"{variableRef.Variable.Name} ({reason})",
+                onlyBecauseOfTheFunction
+                    ? $"{variableRef.Variable.Name} (a table function does not defer compilation of its table variables)"
+                    : $"{variableRef.Variable.Name} ({reason})",
                 FindingConfidence.High));
         }
 

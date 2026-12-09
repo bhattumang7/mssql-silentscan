@@ -36,6 +36,8 @@ public enum QueryAntiPatternFindingKind
     TempTableCacheDefeatedByDdl,
 
     GroupByAllRereads,
+
+    TableVariableInFunctionEstimate,
 }
 
 public sealed record QueryAntiPatternFinding(
