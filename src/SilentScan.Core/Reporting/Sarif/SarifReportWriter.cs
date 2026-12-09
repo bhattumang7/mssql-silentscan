@@ -83,6 +83,7 @@ public static class SarifReportWriter
         results.AddRange(report.Find<ForcedParameterizationFinding>("ForcedParameterizationScanner").Select(ToResult));
         results.AddRange(report.Find<FloatEqualityFinding>("FloatEqualityPredicateScanner").Select(ToResult));
         results.AddRange(report.Find<DateTimeEqualityFinding>("DateTimeEqualityScanner").Select(ToResult));
+        results.AddRange(report.Find<LevelSemanticsFinding>("LevelSemanticsScanner").Select(ToResult));
         results.AddRange(report.Find<ExactApproximateComparisonFinding>("ExactApproximateComparisonScanner").Select(ToResult));
         results.AddRange(report.Find<FloatOrderDependentAggregateFinding>("FloatOrderDependentAggregateScanner").Select(ToResult));
         results.AddRange(report.Find<IsNullReplacementValueTruncationFinding>("IsNullReplacementValueTruncationScanner").Select(ToResult));
@@ -1060,9 +1061,16 @@ public static class SarifReportWriter
     {
         var ruleId = SarifRuleCatalog.RuleId(SarifRuleCatalog.DateTimeEqualityRuleId, finding.Confidence);
         var level = FloorLevelForConfidence(LevelError, finding.Confidence);
-        var message = $"DATETIME '{finding.DateTimeOperand}' is compared for equality with '{finding.FinerOperand}' ({finding.FinerTypeDisplay}) - the DATETIME value is converted exactly, so a value showing the same milliseconds does not compare equal.";
 
-        return BuildResult(ruleId, level, message, finding.SourcePath, finding.Line, startColumn: finding.Column);
+        return BuildResult(ruleId, level, DateTimeEqualityText.Message(finding), finding.SourcePath, finding.Line, startColumn: finding.Column);
+    }
+
+    private static SarifResult ToResult(LevelSemanticsFinding finding)
+    {
+        var ruleId = SarifRuleCatalog.RuleId(finding.RuleId, finding.Confidence);
+        var level = FloorLevelForConfidence(LevelWarning, finding.Confidence);
+
+        return BuildResult(ruleId, level, LevelSemanticsText.Message(finding), finding.SourcePath, finding.Line, startColumn: finding.Column);
     }
 
     private static SarifResult ToResult(ExactApproximateComparisonFinding finding)

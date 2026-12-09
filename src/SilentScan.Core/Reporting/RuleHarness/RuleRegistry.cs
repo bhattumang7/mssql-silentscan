@@ -34,6 +34,7 @@ public static class RuleRegistry
         new FloatEqualityPredicateRule(),
         new ExactApproximateComparisonRule(),
         new DateTimeEqualityRule(),
+        new LevelSemanticsRule(),
         new FloatOrderDependentAggregateRule(),
         new IsNullReplacementValueTruncationRule(),
         new IndexCoverageRule(),

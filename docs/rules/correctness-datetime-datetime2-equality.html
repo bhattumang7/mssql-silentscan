@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Datetime Datetime2 Equality - SilentScan rules</title>
-<meta name="description" content="A DATETIME value is compared for equality with a DATETIME2 or DATETIMEOFFSET value that keeps three or more decimal places - the stored DATETIME is converted exactly, so a value showing the same milliseconds does not compare equal and rows are silently left out.">
+<meta name="description" content="A DATETIME value is compared with a DATETIME2 or DATETIMEOFFSET value that keeps three or more decimal places, with =, &lt;&gt;, &lt;, &lt;=, &gt;, &gt;=, BETWEEN, IN or in a join.">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
 <meta name="theme-color" content="#08090c" media="(prefers-color-scheme: dark)">
 <meta name="theme-color" content="#fbfbfd" media="(prefers-color-scheme: light)">
@@ -274,7 +274,7 @@ footer { margin-top: 4rem; padding-top: 1.4rem; border-top: 1px solid var(--edge
   <p class="rule-key"><code>silentscan/correctness/datetime-datetime2-equality</code></p>
   <p class="tagline">A medium-confidence or low-confidence finding of this same rule links here too - only the finding's certainty differs, not the underlying issue.</p>
   <h2>Why is this an issue?</h2>
-  <p class="rationale">A DATETIME value is compared for equality with a DATETIME2 or DATETIMEOFFSET value that keeps three or more decimal places - the stored DATETIME is converted exactly, so a value showing the same milliseconds does not compare equal and rows are silently left out. Fires when an equality or inequality compares DATETIME with a type that keeps three or more decimal places. Never fires when the finer type keeps fewer than three decimal places; the comparison is a range comparison; the finer operand is converted to DATETIME. Applies only at database compatibility level 130 or higher.</p>
+  <p class="rationale">A DATETIME value is compared with a DATETIME2 or DATETIMEOFFSET value that keeps three or more decimal places, with =, &lt;&gt;, &lt;, &lt;=, &gt;, &gt;=, BETWEEN, IN or in a join. From database compatibility level 130 the DATETIME value is compared exactly, so a value showing .003 or .007 never equals a DATETIME2 value that shows the same milliseconds and the row is silently left out. Below level 130 the DATETIME value is rounded to milliseconds first, so those rows do match and the same comparisons order values inside that tenth of a millisecond differently; the result changes when the database moves to level 130. Fires when a DATETIME value is compared with a type that keeps three or more decimal places. Never fires when the finer type keeps fewer than three decimal places; the finer operand is converted to DATETIME.</p>
   <p class="rationale"><code>DATETIME</code> stores time in steps of one three-hundredth of a second. From compatibility level 130, comparing it with <code>DATETIME2</code> or <code>DATETIMEOFFSET</code> converts the stored value exactly, so a value shown as <code>.013</code> becomes <code>.0133333</code>. A <code>DATETIME2</code> value holding <code>.013</code> is not equal to it, and the row is left out with no error. Neither is a <code>DATETIME2(7)</code> copy of the same value, which holds only seven of the repeating digits.</p>
   <h2>How can I fix it?</h2>
   <p class="rationale">Convert the finer operand to DATETIME, or give both sides the same type.</p>

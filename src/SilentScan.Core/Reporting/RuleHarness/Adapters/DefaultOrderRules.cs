@@ -257,6 +257,15 @@ internal sealed class DateTimeEqualityRule : IPerFileRule
     public IReadOnlyList<IFinding> HarvestFindings(SqlParseResult parseResult, RuleContext context, object? state, IModuleRule moduleRule) => DateTimeEqualityScanner.Harvest((DateTimeEqualityScanner.Rule)moduleRule);
 }
 
+internal sealed class LevelSemanticsRule : IPerFileRule
+{
+    public string Id => "LevelSemanticsScanner";
+    public DynamicSqlApplicability DynamicSql => DynamicSqlApplicability.Always;
+    public IReadOnlyList<IFinding> Scan(SqlParseResult parseResult, RuleContext context, object? state) => LevelSemanticsScanner.Scan(parseResult, context.Catalog);
+    public IModuleRule CreateModuleRule(SqlParseResult parseResult, RuleContext context, object? state) => LevelSemanticsScanner.CreateRule(parseResult.SourcePath, context.Catalog);
+    public IReadOnlyList<IFinding> HarvestFindings(SqlParseResult parseResult, RuleContext context, object? state, IModuleRule moduleRule) => LevelSemanticsScanner.Harvest((LevelSemanticsScanner.Rule)moduleRule);
+}
+
 internal sealed class FloatOrderDependentAggregateRule : IPerFileRule
 {
     public string Id => "FloatOrderDependentAggregateScanner";

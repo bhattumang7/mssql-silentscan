@@ -10,6 +10,11 @@ public sealed class DateTimeEqualityVerifier : RuleVerifier<DateTimeEqualityFind
 
     protected override Perturbation Describe(DateTimeEqualityFinding finding)
     {
+        if (finding.Advisory)
+        {
+            return CompatibilityLevelProbe.Describe(finding.DatabaseLevel, advisory: true, finding.FinerOperand);
+        }
+
         var name = Regex.Escape(finding.FinerOperand);
         var operand = VerifierRegex.Create(
             @"(?<=(?:=|<>|!=)\s*)" + name + @"(?![\w@.(])|(?<![\w@.])" + name + @"(?=\s*(?:=|<>|!=))", RegexOptions.IgnoreCase);

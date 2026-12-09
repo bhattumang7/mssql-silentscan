@@ -51,6 +51,14 @@ public static class SarifRuleCatalog
     public static string DynamicDataMaskingRuleId(DynamicDataMaskingFindingKind kind) => FindingRuleIds.DynamicDataMaskingRuleId(kind);
     public const string FloatEqualityRuleId = FindingRuleIds.FloatEqualityRuleId;
     public const string DateTimeEqualityRuleId = FindingRuleIds.DateTimeEqualityRuleId;
+    public const string ConvertNullStyleRuleId = FindingRuleIds.ConvertNullStyleRuleId;
+    public const string DatetimeSubsecondPartRuleId = FindingRuleIds.DatetimeSubsecondPartRuleId;
+    public const string DatetimeConversionRoundingRuleId = FindingRuleIds.DatetimeConversionRoundingRuleId;
+    public const string FloatToDecimalDigitsRuleId = FindingRuleIds.FloatToDecimalDigitsRuleId;
+    public const string SmallmoneyProductSignRuleId = FindingRuleIds.SmallmoneyProductSignRuleId;
+    public const string BigintRoundLengthRuleId = FindingRuleIds.BigintRoundLengthRuleId;
+    public const string StringBitSignOrSpaceRuleId = FindingRuleIds.StringBitSignOrSpaceRuleId;
+    public static string LevelSemanticsRuleId(LevelSemanticsKind kind) => FindingRuleIds.LevelSemanticsRuleId(kind);
     public const string ExactApproximateComparisonRuleId = FindingRuleIds.ExactApproximateComparisonRuleId;
     public const string FloatOrderDependentAggregateRuleId = FindingRuleIds.FloatOrderDependentAggregateRuleId;
     public const string IsNullReplacementValueTruncationRuleId = FindingRuleIds.IsNullReplacementValueTruncationRuleId;

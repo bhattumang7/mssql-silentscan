@@ -61,6 +61,24 @@ public static class FindingRuleIds
     };
     public const string FloatEqualityRuleId = "silentscan/predicates/float-equality";
     public const string DateTimeEqualityRuleId = "silentscan/correctness/datetime-datetime2-equality";
+    public const string ConvertNullStyleRuleId = "silentscan/correctness/convert-null-style";
+    public const string DatetimeSubsecondPartRuleId = "silentscan/correctness/datetime-subsecond-part";
+    public const string DatetimeConversionRoundingRuleId = "silentscan/correctness/datetime-conversion-rounding";
+    public const string FloatToDecimalDigitsRuleId = "silentscan/correctness/float-to-decimal-digits";
+    public const string SmallmoneyProductSignRuleId = "silentscan/correctness/smallmoney-product-sign";
+    public const string BigintRoundLengthRuleId = "silentscan/correctness/bigint-round-length";
+    public const string StringBitSignOrSpaceRuleId = "silentscan/correctness/string-to-bit-sign-or-space";
+    public static string LevelSemanticsRuleId(LevelSemanticsKind kind) => kind switch
+    {
+        LevelSemanticsKind.ConvertNullStyle => ConvertNullStyleRuleId,
+        LevelSemanticsKind.DatetimeSubsecondPart => DatetimeSubsecondPartRuleId,
+        LevelSemanticsKind.DatetimeIntegerNoon or LevelSemanticsKind.DatetimeExactNumeric or LevelSemanticsKind.TimeToDatetimeCarry => DatetimeConversionRoundingRuleId,
+        LevelSemanticsKind.FloatToDecimalDigits => FloatToDecimalDigitsRuleId,
+        LevelSemanticsKind.SmallmoneyProductSign => SmallmoneyProductSignRuleId,
+        LevelSemanticsKind.BigintRoundLength => BigintRoundLengthRuleId,
+        LevelSemanticsKind.StringBitSignOrSpace => StringBitSignOrSpaceRuleId,
+        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unhandled LevelSemanticsKind."),
+    };
     public const string ExactApproximateComparisonRuleId = "silentscan/predicates/exact-approximate-comparison";
     public const string FloatOrderDependentAggregateRuleId = "silentscan/predicates/float-order-dependent-aggregate";
     public const string IsNullReplacementValueTruncationRuleId = "silentscan/predicates/isnull-replacement-value-truncation";

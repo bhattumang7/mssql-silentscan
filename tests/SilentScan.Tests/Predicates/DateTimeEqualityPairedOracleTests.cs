@@ -7,7 +7,9 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Rule", FindingRuleIds.DateTimeEqualityRuleId)]
 public sealed class DateTimeEqualityPairedOracleTests : RuleOracle
 {
-    private const string Firing = "datetime-equals-finer-type";
+    private const string Firing = "datetime-compared-with-finer-type";
+
+    protected override int? MinimumCompatibilityLevel => 130;
 
     protected override IReadOnlyList<Func<IFinding, IFinding>> ClaimMutations { get; } =
     [
@@ -25,7 +27,6 @@ public sealed class DateTimeEqualityPairedOracleTests : RuleOracle
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
     [
         new(Case("scale-below-milliseconds", "DATETIME2(2)", "At = @at"), Firing, OwnSetup: true),
-        new(Case("range-comparison", "DATETIME2(3)", "At >= @at"), Firing, OwnSetup: true),
         new(Case("converted-to-datetime", "DATETIME2(3)", "At = CAST(@at AS DATETIME)"), Firing, OwnSetup: true),
     ];
 

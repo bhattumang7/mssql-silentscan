@@ -3,7 +3,6 @@ using SilentScan.Core.Catalog;
 using SilentScan.Core.Common;
 using SilentScan.Core.Lineage;
 using SilentScan.Core.Parsing;
-using SilentScan.Core.Rules;
 using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Predicates;
@@ -34,51 +33,152 @@ public static class DateTimeEqualityScanner
                 .ThenBy(f => f.Column),
         ];
 
+    private readonly record struct Pair(ScalarExpression DateTimeSide, ScalarExpression FinerSide, SqlType FinerType, bool DateTimeIsFirst);
+
     internal sealed class Rule(string sourcePath, DatabaseCatalog catalog) : VariableTrackingModuleRule(catalog), IModuleRule
     {
+        private readonly Knowledge _atBoundary = OptimizerEnvironment.From(catalog).LanguageAtLeast(LevelSemantics.BoundaryLevel);
+
         public List<DateTimeEqualityFinding> Findings { get; } = [];
 
         public void OnBooleanComparisonExpression(BooleanComparisonExpression node, ModuleWalker walker)
         {
-            if (OptimizerEnvironment.Compare(Catalog.CompatibilityLevel, WriteLossClassifier.ExactDateTimeConversionCompatibilityLevel) == Knowledge.No
-                || node.ComparisonType is not (BooleanComparisonType.Equals
-                    or BooleanComparisonType.NotEqualToBrackets or BooleanComparisonType.NotEqualToExclamation)
-                || node.FirstExpression is not ColumnReferenceExpression && node.SecondExpression is not ColumnReferenceExpression)
+            if (Kind(node.ComparisonType) is not { } kind)
             {
                 return;
             }
 
-            var scopeChain = walker.CurrentScopeChain();
-            if (Resolve(node.FirstExpression, scopeChain) is not { } first || Resolve(node.SecondExpression, scopeChain) is not { } second)
+            Inspect(node, [(node.FirstExpression, node.SecondExpression, kind)], ComparisonText(kind), walker);
+        }
+
+        public void OnBooleanTernaryExpression(BooleanTernaryExpression node, ModuleWalker walker)
+        {
+            if (node.TernaryExpressionType is not (BooleanTernaryExpressionType.Between or BooleanTernaryExpressionType.NotBetween))
             {
                 return;
             }
 
-            if (first.Type.Category == SqlTypeCategory.DateTime && IsFiner(second.Type))
+            Inspect(
+                node,
+                [
+                    (node.FirstExpression, node.SecondExpression, ComparisonKind.GreaterOrEqual),
+                    (node.FirstExpression, node.ThirdExpression, ComparisonKind.LessOrEqual),
+                ],
+                "BETWEEN",
+                walker);
+        }
+
+        public void OnInPredicate(InPredicate node, ModuleWalker walker) =>
+            Inspect(node, [.. node.Values.Select(value => (node.Expression, value, ComparisonKind.Equal))], "IN", walker);
+
+        private void Inspect(
+            TSqlFragment node, IReadOnlyList<(ScalarExpression First, ScalarExpression Second, ComparisonKind Kind)> comparisons, string text, ModuleWalker walker)
+        {
+            var chain = walker.CurrentScopeChain();
+            foreach (var (first, second, kind) in comparisons)
             {
-                Add(first, second, node);
-            }
-            else if (second.Type.Category == SqlTypeCategory.DateTime && IsFiner(first.Type))
-            {
-                Add(second, first, node);
+                if (_atBoundary != Knowledge.No && kind is not (ComparisonKind.Equal or ComparisonKind.NotEqual))
+                {
+                    continue;
+                }
+
+                if (Classify(first, second, chain) is { } pair && HasColumn(first, second) && Differs(pair, kind))
+                {
+                    Findings.Add(new DateTimeEqualityFinding(
+                        Display(pair.DateTimeSide), Display(pair.FinerSide), pair.FinerType.ToString(), text, Advisory: _atBoundary == Knowledge.No,
+                        Catalog.CompatibilityLevel, sourcePath, node.StartLine, node.StartColumn));
+                    return;
+                }
             }
         }
 
-        private static bool IsFiner(SqlType type) =>
-            type.Category is SqlTypeCategory.DateTime2 or SqlTypeCategory.DateTimeOffset
+        private Pair? Classify(ScalarExpression first, ScalarExpression second, ScopeChain chain)
+        {
+            var firstType = TypeOf(first, chain);
+            var secondType = TypeOf(second, chain);
+            if (firstType?.Category == SqlTypeCategory.DateTime && IsFiner(secondType))
+            {
+                return new Pair(first, second, secondType!, DateTimeIsFirst: true);
+            }
+
+            return secondType?.Category == SqlTypeCategory.DateTime && IsFiner(firstType)
+                ? new Pair(second, first, firstType!, DateTimeIsFirst: false)
+                : null;
+        }
+
+        private static bool IsFiner(SqlType? type) =>
+            type is { Category: SqlTypeCategory.DateTime2 or SqlTypeCategory.DateTimeOffset }
             && (type.Scale ?? FinestScale) >= MillisecondScale;
 
-        private (string Name, SqlType Type)? Resolve(ScalarExpression expression, ScopeChain scopeChain) => expression switch
+        private static bool Differs(Pair pair, ComparisonKind kind)
         {
-            VariableReference variable when VariableTypes.GetValueOrDefault(variable.Name) is { } type => (variable.Name, type),
-            ColumnReferenceExpression column
-                when BaseColumnResolver.ResolveBaseColumn(column, sourcePath, scopeChain, Catalog) is { Type: { } type } =>
-                (string.Join('.', column.MultiPartIdentifier.Identifiers.Select(identifier => identifier.Value)), type),
+            var seenFromDateTime = pair.DateTimeIsFirst ? kind : Mirror(kind);
+            return FinerLiteralFraction(pair) is not { } fraction || LevelSemantics.ComparisonDiffers(seenFromDateTime, fraction);
+        }
+
+        private static long? FinerLiteralFraction(Pair pair)
+        {
+            var literal = pair.FinerSide switch
+            {
+                CastCall { Parameter: StringLiteral text } => text.Value,
+                ConvertCall { Parameter: StringLiteral text } => text.Value,
+                _ => null,
+            };
+            return literal is not null && LevelSemantics.TryFractionWithinTenMilliseconds(literal, pair.FinerType.Scale ?? FinestScale, out var fraction)
+                ? fraction
+                : null;
+        }
+
+        private static ComparisonKind Mirror(ComparisonKind kind) => kind switch
+        {
+            ComparisonKind.Less => ComparisonKind.Greater,
+            ComparisonKind.LessOrEqual => ComparisonKind.GreaterOrEqual,
+            ComparisonKind.Greater => ComparisonKind.Less,
+            ComparisonKind.GreaterOrEqual => ComparisonKind.LessOrEqual,
+            _ => kind,
+        };
+
+        private static ComparisonKind? Kind(BooleanComparisonType type) => type switch
+        {
+            BooleanComparisonType.Equals => ComparisonKind.Equal,
+            BooleanComparisonType.NotEqualToBrackets or BooleanComparisonType.NotEqualToExclamation => ComparisonKind.NotEqual,
+            BooleanComparisonType.LessThan => ComparisonKind.Less,
+            BooleanComparisonType.LessThanOrEqualTo => ComparisonKind.LessOrEqual,
+            BooleanComparisonType.GreaterThan => ComparisonKind.Greater,
+            BooleanComparisonType.GreaterThanOrEqualTo => ComparisonKind.GreaterOrEqual,
             _ => null,
         };
 
-        private void Add((string Name, SqlType Type) dateTime, (string Name, SqlType Type) finer, BooleanComparisonExpression node) =>
-            Findings.Add(new DateTimeEqualityFinding(
-                dateTime.Name, finer.Name, finer.Type.ToString(), sourcePath, node.StartLine, node.StartColumn));
+        private static string ComparisonText(ComparisonKind kind) => kind switch
+        {
+            ComparisonKind.Equal => "=",
+            ComparisonKind.NotEqual => "<>",
+            ComparisonKind.Less => "<",
+            ComparisonKind.LessOrEqual => "<=",
+            ComparisonKind.Greater => ">",
+            _ => ">=",
+        };
+
+        private static bool HasColumn(ScalarExpression first, ScalarExpression second)
+        {
+            var probe = new ColumnProbe();
+            first.Accept(probe);
+            second.Accept(probe);
+            return probe.Found;
+        }
+
+        private static string Display(ScalarExpression expression) =>
+            FragmentTextRenderer.SourceText(expression, expression.LastTokenIndex) ?? FragmentTextRenderer.Render(expression);
+
+        private SqlType? TypeOf(ScalarExpression expression, ScopeChain chain) =>
+            ScalarExpressionResolver.ResolveScalarType(
+                expression, chain, sourcePath, new ScalarExpressionResolver.ScalarTypeContext(Ledger: null, Catalog.TypeAliases, Catalog, VariableTypes));
+
+        private sealed class ColumnProbe : TSqlFragmentVisitor
+        {
+            public bool Found { get; private set; }
+
+            public override void ExplicitVisit(ColumnReferenceExpression node) => Found = true;
+        }
     }
 }

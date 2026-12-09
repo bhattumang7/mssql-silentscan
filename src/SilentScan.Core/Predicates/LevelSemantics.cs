@@ -1,0 +1,211 @@
+using System.Globalization;
+using SilentScan.Core.TypeInference;
+
+namespace SilentScan.Core.Predicates;
+
+internal static class LevelSemantics
+{
+    public const int BoundaryLevel = 130;
+
+    private const int DefaultTemporalScale = 7;
+
+    private const int MillisecondScale = 3;
+
+    private const int MinimumTiePronePrecision = 18;
+
+    private const int MinimumTieProneScale = 4;
+
+    private const long TicksPerMillisecond = 10_000;
+
+    private const long TicksPerTenMilliseconds = 100_000;
+
+    private const long TicksPerSecond = 10_000_000;
+
+    private const int LegacyFirstTickFraction3 = 90_000;
+
+    private const int ExactFirstTickFraction3 = 100_000;
+
+    private const int LegacySecondTickFraction3 = 210_000;
+
+    private const int ExactSecondTickFraction3 = 200_000;
+
+    private static readonly HashSet<SqlTypeCategory> NumericTargets =
+    [
+        SqlTypeCategory.TinyInt, SqlTypeCategory.SmallInt, SqlTypeCategory.Int, SqlTypeCategory.BigInt, SqlTypeCategory.Bit,
+        SqlTypeCategory.Decimal, SqlTypeCategory.Money, SqlTypeCategory.SmallMoney, SqlTypeCategory.Real, SqlTypeCategory.Float,
+    ];
+
+    private static readonly HashSet<SqlTypeCategory> BinaryTargets = [SqlTypeCategory.Binary, SqlTypeCategory.VarBinary];
+
+    private static readonly HashSet<SqlTypeCategory> StringSources =
+        [SqlTypeCategory.Char, SqlTypeCategory.VarChar, SqlTypeCategory.NChar, SqlTypeCategory.NVarChar];
+
+    private static readonly HashSet<SqlTypeCategory> IntegerTargets =
+        [SqlTypeCategory.TinyInt, SqlTypeCategory.SmallInt, SqlTypeCategory.Int, SqlTypeCategory.BigInt];
+
+    private static readonly HashSet<SqlTypeCategory> BinarySourceTargets =
+    [
+        SqlTypeCategory.TinyInt, SqlTypeCategory.SmallInt, SqlTypeCategory.Int, SqlTypeCategory.BigInt, SqlTypeCategory.Bit,
+        SqlTypeCategory.Decimal, SqlTypeCategory.Money, SqlTypeCategory.SmallMoney, SqlTypeCategory.UniqueIdentifier,
+        SqlTypeCategory.Binary, SqlTypeCategory.VarBinary,
+    ];
+
+    public static bool NullStyleGated(SqlType source, SqlType target) => source.Category switch
+    {
+        SqlTypeCategory.DateTime => NumericTargets.Contains(target.Category) || BinaryTargets.Contains(target.Category)
+            || target.Category is SqlTypeCategory.Date or SqlTypeCategory.DateTime,
+        SqlTypeCategory.SmallDateTime => NumericTargets.Contains(target.Category) || BinaryTargets.Contains(target.Category)
+            || target.Category is SqlTypeCategory.Date or SqlTypeCategory.SmallDateTime,
+        SqlTypeCategory.Date => BinaryTargets.Contains(target.Category)
+            || target.Category is SqlTypeCategory.Date or SqlTypeCategory.DateTime or SqlTypeCategory.SmallDateTime,
+        SqlTypeCategory.Time or SqlTypeCategory.DateTime2 or SqlTypeCategory.DateTimeOffset =>
+            BinaryTargets.Contains(target.Category) || IdenticalType(source, target),
+        SqlTypeCategory.UniqueIdentifier => BinaryTargets.Contains(target.Category) || target.Category == SqlTypeCategory.UniqueIdentifier,
+        SqlTypeCategory.Binary or SqlTypeCategory.VarBinary => BinarySourceTargets.Contains(target.Category),
+        var category when StringSources.Contains(category) =>
+            NumericTargets.Contains(target.Category) || target.Category == SqlTypeCategory.UniqueIdentifier || IdenticalType(source, target),
+        var category when NumericTargets.Contains(category) => NumericTargets.Contains(target.Category) || BinaryTargets.Contains(target.Category),
+        _ => false,
+    };
+
+    public static bool IsIntegerTarget(SqlType target) => IntegerTargets.Contains(target.Category);
+
+    public static bool ExactNumericTargetDiffers(SqlType target) => target.Category switch
+    {
+        SqlTypeCategory.Money or SqlTypeCategory.SmallMoney => true,
+        SqlTypeCategory.Decimal => (target.Scale ?? 0) >= MinimumTieProneScale,
+        _ => false,
+    };
+
+    public static bool TimeCarries(SqlType source, SqlType target)
+    {
+        var sourceScale = source.Scale ?? DefaultTemporalScale;
+        return target.Category switch
+        {
+            SqlTypeCategory.SmallDateTime => true,
+            SqlTypeCategory.DateTime => sourceScale >= MillisecondScale,
+            SqlTypeCategory.DateTime2 or SqlTypeCategory.DateTimeOffset => sourceScale > (target.Scale ?? DefaultTemporalScale),
+            _ => false,
+        };
+    }
+
+    public static bool FloatDigitsDiffer(SqlType source, SqlType target) =>
+        source.Category is SqlTypeCategory.Float or SqlTypeCategory.Real
+        && target.Category == SqlTypeCategory.Decimal
+        && (target.Precision ?? MinimumTiePronePrecision) >= MinimumTiePronePrecision;
+
+    public static bool IdenticalType(SqlType first, SqlType second) =>
+        first.Category == second.Category
+        && first.Length == second.Length
+        && first.IsMax == second.IsMax
+        && first.Precision == second.Precision
+        && (first.Scale ?? DefaultScaleOf(first)) == (second.Scale ?? DefaultScaleOf(second));
+
+    private static int DefaultScaleOf(SqlType type) =>
+        type.Category is SqlTypeCategory.Time or SqlTypeCategory.DateTime2 or SqlTypeCategory.DateTimeOffset ? DefaultTemporalScale : 0;
+
+    public static bool SubsecondPartUnit(string unit, out bool millisecond)
+    {
+        millisecond = unit.Equals("millisecond", StringComparison.OrdinalIgnoreCase) || unit.Equals("ms", StringComparison.OrdinalIgnoreCase);
+        return millisecond
+            || unit.Equals("microsecond", StringComparison.OrdinalIgnoreCase) || unit.Equals("mcs", StringComparison.OrdinalIgnoreCase)
+            || unit.Equals("nanosecond", StringComparison.OrdinalIgnoreCase) || unit.Equals("ns", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static bool TryParseDateTimeLiteral(string text, out DateTime value) =>
+        DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out value);
+
+    public static int? TickResidue(DateTime value)
+    {
+        if (value.Ticks % TicksPerMillisecond != 0)
+        {
+            return null;
+        }
+
+        return (value.Millisecond % 10) switch
+        {
+            0 => 0,
+            3 => 1,
+            7 => 2,
+            _ => null,
+        };
+    }
+
+    public static bool IsNoonRoundingWindow(DateTime value) =>
+        value.TimeOfDay == new TimeSpan(0, 11, 59, 59, 997)
+        || (value.Date < new DateTime(1900, 1, 1) && value.TimeOfDay == new TimeSpan(12, 0, 0));
+
+    public static bool TryFractionWithinTenMilliseconds(string text, int scale, out long fraction)
+    {
+        fraction = 0;
+        if (!DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsed))
+        {
+            return false;
+        }
+
+        var unit = (long)Math.Pow(10, DefaultTemporalScale - Math.Min(scale, DefaultTemporalScale));
+        var rounded = (long)Math.Round((double)(parsed.Ticks % TicksPerSecond) / unit, MidpointRounding.AwayFromZero) * unit;
+        fraction = rounded % TicksPerTenMilliseconds;
+        return true;
+    }
+
+    public static bool ComparisonDiffers(ComparisonKind comparison, long fraction)
+    {
+        var literal3 = 3 * fraction;
+        return Differs(comparison, LegacyFirstTickFraction3, ExactFirstTickFraction3, literal3)
+            || Differs(comparison, LegacySecondTickFraction3, ExactSecondTickFraction3, literal3);
+    }
+
+    private static bool Differs(ComparisonKind comparison, long legacy3, long exact3, long literal3) =>
+        Holds(comparison, legacy3, literal3) != Holds(comparison, exact3, literal3);
+
+    private static bool Holds(ComparisonKind comparison, long stored3, long literal3) => comparison switch
+    {
+        ComparisonKind.Equal => stored3 == literal3,
+        ComparisonKind.NotEqual => stored3 != literal3,
+        ComparisonKind.Less => stored3 < literal3,
+        ComparisonKind.LessOrEqual => stored3 <= literal3,
+        ComparisonKind.Greater => stored3 > literal3,
+        ComparisonKind.GreaterOrEqual => stored3 >= literal3,
+        _ => false,
+    };
+
+    public static bool StringToBitDiffers(string text) => ParsesAsBit(text, correctSemantics: true) && !ParsesAsBit(text, correctSemantics: false);
+
+    private static bool ParsesAsBit(string text, bool correctSemantics)
+    {
+        var rest = text.TrimEnd(' ');
+        if (correctSemantics)
+        {
+            rest = rest.TrimStart(' ');
+        }
+
+        if (rest.Equals("true", StringComparison.OrdinalIgnoreCase) || rest.Equals("false", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (correctSemantics && rest.Length > 0 && rest[0] is '+' or '-')
+        {
+            rest = rest[1..].TrimStart(' ');
+        }
+
+        return rest.All(char.IsAsciiDigit);
+    }
+
+    public static bool SmallmoneyProductFlips(long firstRaw, long secondRaw)
+    {
+        var product = firstRaw * secondRaw;
+        return product is >= 5_000 and <= 9_999;
+    }
+}
+
+internal enum ComparisonKind
+{
+    Equal,
+    NotEqual,
+    Less,
+    LessOrEqual,
+    Greater,
+    GreaterOrEqual,
+}
