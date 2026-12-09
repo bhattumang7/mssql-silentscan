@@ -170,4 +170,82 @@ public sealed class CardinalityEstimatorUnitTests
         var subOneDistinct = GroupByAndTopCardinalityEstimator.ScaleDistinctCountForFilter(100.0, 10.0, 0.5);
         Assert.InRange(subOneDistinct, 0.0, 0.5);
     }
+
+    [Fact]
+    public void SameColumnOrMerge_MultiColDensityWithExtraPred_HistogramSemiJoin_AndUniqueGroupBy_MatchEngine()
+    {
+        var intType = new SqlType(SqlTypeCategory.Int);
+        var statK = new CatalogStatisticsInfo(
+            "ST_K",
+            false,
+            false,
+            ["K"],
+            Properties: new CatalogStatisticsProperties(10000, 10000, 2, 10000, 0),
+            HistogramStepsRaw:
+            [
+                new CatalogHistogramStep(1, "1", 0.0, 100.0, 0.0, 0.0),
+                new CatalogHistogramStep(100, "100", 9800.0, 100.0, 98.0, 100.0),
+            ],
+            DensityVectorRaw:
+            [
+                new CatalogDensityVectorEntry(["K"], 0.01, 4.0),
+                new CatalogDensityVectorEntry(["K", "M"], 0.005, 8.0),
+            ]);
+
+        var table = new CatalogTable(
+            "dbo", "T", CatalogTableKind.Table,
+            [
+                new CatalogColumn("Id", intType, false, false, false, false),
+                new CatalogColumn("K", intType, false, false, false, false),
+                new CatalogColumn("M", intType, false, false, false, false),
+                new CatalogColumn("R", intType, false, false, false, false),
+            ],
+            [new CatalogIndex("PK_T", CatalogIndexKind.PrimaryKey, true, ["Id"], [], IsClustered: true)],
+            "dbo.T", 0, Statistics: [statK], RowCount: 10000);
+
+        var opts160 = CardinalityModelOptions.New(160);
+        var orPred = new OrFilterPredicate(
+        [
+            new ColumnComparisonPredicate("K", ComparisonOperator.Equal, 1),
+            new ColumnComparisonPredicate("K", ComparisonOperator.Equal, 100),
+        ]);
+        var orRows = FilterCardinalityEstimator.EstimateRows(table, orPred, opts160);
+        Assert.Equal(200.0, orRows, 1);
+
+        var andWithExtra = new AndFilterPredicate(
+        [
+            new ColumnComparisonPredicate("K", ComparisonOperator.Equal, 1),
+            new ColumnComparisonPredicate("M", ComparisonOperator.Equal, 2),
+            new ColumnComparisonPredicate("R", ComparisonOperator.GreaterThan, 10),
+        ]);
+        var andRows = FilterCardinalityEstimator.EstimateRows(table, andWithExtra, opts160);
+        Assert.InRange(andRows, 10.0, 60.0);
+
+        var disjointStat = new CatalogStatisticsInfo(
+            "ST_K2",
+            false,
+            false,
+            ["K"],
+            Properties: new CatalogStatisticsProperties(1000, 1000, 2, 1000, 0),
+            HistogramStepsRaw:
+            [
+                new CatalogHistogramStep(500, "500", 0.0, 100.0, 0.0, 0.0),
+                new CatalogHistogramStep(600, "600", 800.0, 100.0, 98.0, 8.16),
+            ],
+            DensityVectorRaw: [new CatalogDensityVectorEntry(["K"], 0.01, 4.0)]);
+        var disjointTable = new CatalogTable(
+            "dbo", "U", CatalogTableKind.Table,
+            [new CatalogColumn("K", intType, false, false, false, false)],
+            [], "dbo.U", 0, Statistics: [disjointStat], RowCount: 1000);
+        var disjointSemi = JoinCardinalityEstimator.EstimateRows(
+            new JoinInput(table, 10000, 10000),
+            new JoinInput(disjointTable, 1000, 1000),
+            [new JoinPredicate("K", "K", ComparisonOperator.Equal)],
+            JoinKind.LeftSemi,
+            opts160);
+        Assert.Equal(1.0, disjointSemi, 1);
+
+        var uniqueGroupBy = GroupByAndTopCardinalityEstimator.EstimateGroupBy(table, ["Id"], 10000, 2500, opts160);
+        Assert.Equal(2500.0, uniqueGroupBy, 1);
+    }
 }

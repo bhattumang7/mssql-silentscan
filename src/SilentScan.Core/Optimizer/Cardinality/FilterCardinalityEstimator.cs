@@ -72,7 +72,7 @@ public static class FilterCardinalityEstimator
             ColumnBetweenPredicate btw => EstimateBetween(table, btw, tableRows, options),
             ColumnInListPredicate inList => EstimateInList(table, inList, tableRows, options),
             ColumnNullPredicate nullPred => EstimateNull(table, nullPred, tableRows, options),
-            ColumnLikePredicate likePred => EstimateLike(likePred, options),
+            ColumnLikePredicate likePred => EstimateLike(table, likePred, tableRows, options),
             AndFilterPredicate andPred => EstimateAnd(table, andPred.Children, tableRows, options),
             OrFilterPredicate orPred => EstimateOr(table, orPred.Children, options),
             OpaqueFilterPredicate opaque => CardinalityConstants.ClampSelectivity(opaque.FixedSelectivity ?? CardinalityConstants.SelectivityUnknown),
@@ -411,10 +411,22 @@ public static class FilterCardinalityEstimator
         return HistogramEvaluator.EvaluateNullCheck(stat, nullPred.IsNotNull, tableRows);
     }
 
-    private static double EstimateLike(ColumnLikePredicate likePred, CardinalityModelOptions options)
+    private static double EstimateLike(CatalogTable table, ColumnLikePredicate likePred, double tableRows, CardinalityModelOptions options)
     {
         if (options.Estimator == CardinalityEstimator.New)
         {
+            if (!likePred.IsUnknownPattern
+                && !string.IsNullOrEmpty(likePred.Pattern)
+                && TryExtractLiteralPrefix(likePred.Pattern, out var prefix))
+            {
+                var stat = HistogramEvaluator.FindLeadingColumnStatistics(table, likePred.ColumnName);
+                if (stat is not null)
+                {
+                    var upper = NextPrefix(prefix);
+                    return HistogramEvaluator.EvaluateInterval(stat, prefix, true, upper, false, tableRows, options);
+                }
+            }
+
             return CardinalityConstants.SelectivityLike;
         }
 
@@ -466,6 +478,34 @@ public static class FilterCardinalityEstimator
         }
 
         return (literals, runs);
+    }
+
+    private static bool TryExtractLiteralPrefix(string pattern, out string prefix)
+    {
+        var idx = pattern.IndexOfAny(['%', '_', '[']);
+        if (idx <= 0)
+        {
+            prefix = string.Empty;
+            return false;
+        }
+
+        prefix = pattern[..idx];
+        return true;
+    }
+
+    private static string? NextPrefix(string prefix)
+    {
+        var chars = prefix.ToCharArray();
+        for (var i = chars.Length - 1; i >= 0; i--)
+        {
+            if (chars[i] < char.MaxValue)
+            {
+                chars[i] = (char)(chars[i] + 1);
+                return new string(chars, 0, i + 1);
+            }
+        }
+
+        return null;
     }
 
     private static double EstimateAnd(
@@ -554,6 +594,11 @@ public static class FilterCardinalityEstimator
             return 0.0;
         }
 
+        if (TryMergeSameColumnOrEqualities(children, out var mergedIn))
+        {
+            return EstimateSelectivity(table, mergedIn, options);
+        }
+
         var selectivities = new List<double>(children.Count);
         foreach (var child in children)
         {
@@ -561,6 +606,46 @@ public static class FilterCardinalityEstimator
         }
 
         return CombineOr(selectivities, options);
+    }
+
+    private static bool TryMergeSameColumnOrEqualities(IReadOnlyList<IFilterPredicate> children, out ColumnInListPredicate inList)
+    {
+        inList = null!;
+        if (children.Count < 2)
+        {
+            return false;
+        }
+
+        string? columnName = null;
+        var values = new List<object?>(children.Count);
+        var hasUnknown = false;
+        foreach (var child in children)
+        {
+            if (child is not ColumnComparisonPredicate { Operator: ComparisonOperator.Equal } cmp)
+            {
+                return false;
+            }
+
+            if (columnName is null)
+            {
+                columnName = cmp.ColumnName;
+            }
+            else if (!string.Equals(columnName, cmp.ColumnName, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            values.Add(cmp.ConstantValue);
+            hasUnknown |= cmp.IsUnknownVariable;
+        }
+
+        if (columnName is null)
+        {
+            return false;
+        }
+
+        inList = new ColumnInListPredicate(columnName, values, hasUnknown);
+        return true;
     }
 
     private static List<IFilterPredicate> MergeSameColumnRangeBounds(IReadOnlyList<IFilterPredicate> children)
@@ -673,12 +758,18 @@ public static class FilterCardinalityEstimator
         out double selectivity)
     {
         selectivity = 0.0;
+        if (options.Estimator == CardinalityEstimator.New
+            && options.FilterStrategy != FilterCombinationStrategy.ExponentialBackoff)
+        {
+            return false;
+        }
+
         var eqPreds = predicates
             .OfType<ColumnComparisonPredicate>()
             .Where(p => p.Operator == ComparisonOperator.Equal)
             .ToList();
 
-        if (eqPreds.Count < 2 || eqPreds.Count != predicates.Count)
+        if (eqPreds.Count < 2)
         {
             return false;
         }
@@ -696,20 +787,35 @@ public static class FilterCardinalityEstimator
         }
 
         var individualSels = eqPreds.Select(p => EstimateComparison(table, p, tableRows, options)).ToList();
+        double eqCombined;
         if (options.Estimator == CardinalityEstimator.Legacy)
         {
-            selectivity = Math.Min(multiDensity, individualSels.Min());
-            return true;
+            eqCombined = Math.Min(multiDensity, individualSels.Min());
         }
-
-        if (options.EffectiveCompatibilityLevel >= 140 || options.QueryOptimizerHotfixesEnabled)
+        else if (options.EffectiveCompatibilityLevel >= 140 || options.QueryOptimizerHotfixesEnabled)
         {
             var indep = CombineProduct(individualSels);
-            selectivity = Math.Max(multiDensity, indep);
+            eqCombined = Math.Max(multiDensity, indep);
+        }
+        else
+        {
+            eqCombined = Math.Min(multiDensity, individualSels.Min());
+        }
+
+        var remaining = predicates.Where(p => !eqPreds.Contains(p)).ToList();
+        if (remaining.Count == 0)
+        {
+            selectivity = eqCombined;
             return true;
         }
 
-        selectivity = multiDensity;
+        var allSels = new List<double>(remaining.Count + 1) { eqCombined };
+        foreach (var rem in remaining)
+        {
+            allSels.Add(EstimateSelectivity(table, rem, options));
+        }
+
+        selectivity = CombineAnd(allSels, options);
         return true;
     }
 }

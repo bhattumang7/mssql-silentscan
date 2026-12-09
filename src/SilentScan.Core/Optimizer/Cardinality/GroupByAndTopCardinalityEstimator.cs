@@ -155,6 +155,17 @@ public static class GroupByAndTopCardinalityEstimator
         var safeBase = Math.Max(1.0, baseRows);
         var safeFiltered = Math.Max(1.0, filteredRows);
 
+        var groupSet = new HashSet<string>(groupByColumns, StringComparer.OrdinalIgnoreCase);
+        if (table.Indexes.Any(idx =>
+            idx.IsUnique
+            && !idx.IsDisabled
+            && !idx.IsFiltered
+            && idx.KeyColumns.Count > 0
+            && idx.KeyColumns.All(groupSet.Contains)))
+        {
+            return CardinalityConstants.ApplyRowFloor(safeFiltered, options.DisableOneRowFloor);
+        }
+
         var multiDensity = HistogramEvaluator.FindMultiColumnDensity(table, groupByColumns);
         if (multiDensity is { } density && density > 0)
         {

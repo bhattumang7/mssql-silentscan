@@ -248,6 +248,13 @@ public static class JoinCardinalityEstimator
             var exposedStat = HistogramEvaluator.FindLeadingColumnStatistics(exposed.Table, exposedCol);
             var otherStat = HistogramEvaluator.FindLeadingColumnStatistics(other.Table, otherCol);
 
+            if (exposedStat is not null && otherStat is not null
+                && exposedStat.HistogramSteps.Count > 0 && otherStat.HistogramSteps.Count > 0)
+            {
+                selectivity *= EstimateHistogramSemiJoinSelectivity(exposed, other, exposedStat, otherStat, useSimple);
+                continue;
+            }
+
             var resolvedExposed = ResolveJoinColumnDistinct(exposed, exposedCol, exposedStat, useSimple);
             var resolvedOther = ResolveJoinColumnDistinct(other, otherCol, otherStat, useSimple);
             if (resolvedExposed is null && resolvedOther is null)
@@ -264,6 +271,60 @@ public static class JoinCardinalityEstimator
         }
 
         return CardinalityConstants.ClampSelectivity(selectivity);
+    }
+
+    private static double EstimateHistogramSemiJoinSelectivity(
+        JoinInput exposed,
+        JoinInput other,
+        CatalogStatisticsInfo exposedStat,
+        CatalogStatisticsInfo otherStat,
+        bool useSimpleContainment)
+    {
+        var exposedTotal = Math.Max(1.0, HistogramEvaluator.TotalHistogramRows(exposedStat, exposed.BaseRows));
+        var scaleExposed = exposed.BaseRows > 0 ? Math.Clamp(exposed.FilteredRows / exposed.BaseRows, 0.0, 1.0) : 1.0;
+        var scaleOther = other.BaseRows > 0 ? Math.Clamp(other.FilteredRows / other.BaseRows, 0.0, 1.0) : 1.0;
+
+        var exposedSteps = exposedStat.HistogramSteps.Where(s => s.RangeHighKey is not null).ToList();
+        var otherSteps = otherStat.HistogramSteps.Where(s => s.RangeHighKey is not null).ToList();
+        if (exposedSteps.Count == 0 || otherSteps.Count == 0)
+        {
+            return CardinalityConstants.SelectivityEqual;
+        }
+
+        var boundaries = CollectMergedBoundaries(exposedSteps, otherSteps);
+        var matchedExposedRows = 0.0;
+        object? prevBound = null;
+
+        foreach (var bound in boundaries)
+        {
+            var eInt = SliceStep(exposedSteps, prevBound, bound);
+            var oInt = SliceStep(otherSteps, prevBound, bound);
+
+            if (eInt.RangeDistinct > 0 && oInt.RangeDistinct > 0)
+            {
+                var dE = useSimpleContainment
+                    ? GroupByAndTopCardinalityEstimator.ScaleDistinctCountForFilter(eInt.RangeRows, eInt.RangeDistinct, eInt.RangeRows * scaleExposed)
+                    : eInt.RangeDistinct;
+                var dO = useSimpleContainment
+                    ? GroupByAndTopCardinalityEstimator.ScaleDistinctCountForFilter(oInt.RangeRows, oInt.RangeDistinct, oInt.RangeRows * scaleOther)
+                    : oInt.RangeDistinct;
+                var rowsE = useSimpleContainment ? eInt.RangeRows * scaleExposed : eInt.RangeRows;
+                if (dE > 0.0 && dO > 0.0)
+                {
+                    matchedExposedRows += (Math.Min(dE, dO) / dE) * rowsE;
+                }
+            }
+
+            if (eInt.BoundaryEqualRows > 0 && oInt.BoundaryEqualRows > 0)
+            {
+                matchedExposedRows += useSimpleContainment ? eInt.BoundaryEqualRows * scaleExposed : eInt.BoundaryEqualRows;
+            }
+
+            prevBound = bound;
+        }
+
+        var denom = useSimpleContainment ? Math.Max(1.0, exposedTotal * scaleExposed) : exposedTotal;
+        return CardinalityConstants.ClampSelectivity(matchedExposedRows / denom);
     }
 
     private static double EstimateHistogramEquijoinSelectivity(
