@@ -1,5 +1,6 @@
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 using SilentScan.Core.Parsing;
+using SilentScan.Core.Rules;
 
 namespace SilentScan.Core.TypeInference;
 
@@ -32,13 +33,13 @@ public static class ExpressionTypeInferencer
 
         IdentityFunctionCall identity => SqlTypeReferenceResolver.Resolve(identity.DataType, columnCollation: null, typeAliases),
 
-        CastCall castCall => SqlTypeReferenceResolver.Resolve(castCall.DataType, columnCollation: null, typeAliases, unsizedStringOrBinaryDefaultLength: 30),
+        CastCall castCall => ResolveCast(castCall.DataType, castCall.Parameter, resolveLeaf, typeAliases),
 
-        ConvertCall convertCall => SqlTypeReferenceResolver.Resolve(convertCall.DataType, columnCollation: null, typeAliases, unsizedStringOrBinaryDefaultLength: 30),
+        ConvertCall convertCall => ResolveCast(convertCall.DataType, convertCall.Parameter, resolveLeaf, typeAliases),
 
-        TryCastCall tryCastCall => SqlTypeReferenceResolver.Resolve(tryCastCall.DataType, columnCollation: null, typeAliases, unsizedStringOrBinaryDefaultLength: 30),
+        TryCastCall tryCastCall => ResolveCast(tryCastCall.DataType, tryCastCall.Parameter, resolveLeaf, typeAliases),
 
-        TryConvertCall tryConvertCall => SqlTypeReferenceResolver.Resolve(tryConvertCall.DataType, columnCollation: null, typeAliases, unsizedStringOrBinaryDefaultLength: 30),
+        TryConvertCall tryConvertCall => ResolveCast(tryConvertCall.DataType, tryConvertCall.Parameter, resolveLeaf, typeAliases),
 
         BinaryExpression binary => ResolveBinary(binary, resolveLeaf, typeAliases),
 
@@ -79,6 +80,19 @@ public static class ExpressionTypeInferencer
 
         _ => resolveLeaf(expression),
     };
+
+    private static SqlType? ResolveCast(
+        DataTypeReference dataType, ScalarExpression operandExpression, Func<ScalarExpression, SqlType?> resolveLeaf, IReadOnlyDictionary<string, SqlType>? typeAliases)
+    {
+        var target = SqlTypeReferenceResolver.Resolve(dataType, columnCollation: null, typeAliases, unsizedStringOrBinaryDefaultLength: 30);
+        if (target is { IsStringFamily: true, Collation: null }
+            && Resolve(operandExpression, resolveLeaf, typeAliases) is { IsStringFamily: true, Collation: { } operandCollation })
+        {
+            return target with { Collation = operandCollation };
+        }
+
+        return target;
+    }
 
     private static SqlType? ResolveUnary(UnaryExpression unary, Func<ScalarExpression, SqlType?> resolveLeaf, IReadOnlyDictionary<string, SqlType>? typeAliases)
     {
@@ -451,7 +465,7 @@ public static class ExpressionTypeInferencer
 
     private static SqlType? CombineDifferentCategory(SqlType left, SqlType right)
     {
-        var winner = left.Category > right.Category ? left : right;
+        var winner = ConversionModel.PrecedenceRank(left.Category) >= ConversionModel.PrecedenceRank(right.Category) ? left : right;
         var loser = ReferenceEquals(winner, left) ? right : left;
         var winnerCategory = IsFixedLengthStringOrBinary(winner.Category) && IsVariableLengthStringOrBinary(loser.Category)
             ? VariableLengthCounterpart(winner.Category)

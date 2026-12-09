@@ -32,6 +32,7 @@ internal static class ConversionTables
     internal const int Time = 32;
     internal const int DateTime2 = 33;
     internal const int DateTimeOffset = 34;
+    internal const int Json = 36;
 
     private const string NoTypesRow = "0000000000000000000000000000000000000";
     private const string NumericComparableRow = "0111111110110000000010000000000000000";

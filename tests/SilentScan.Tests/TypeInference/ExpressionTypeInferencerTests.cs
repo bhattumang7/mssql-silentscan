@@ -64,6 +64,42 @@ public sealed class ExpressionTypeInferencerTests
     }
 
     [Fact]
+    public void Resolve_CastAndConvert_PropagateSourceCharacterCollationUnlessExplicitlyOverridden()
+    {
+        var typesByName = new Dictionary<string, SqlType?> { ["VarCharCol"] = VarCharType };
+
+        var castResult = Resolve("CAST(VarCharCol AS VARCHAR(50))", typesByName);
+        Assert.Equal("SQL_Latin1_General_CP1_CI_AS", castResult!.Collation?.Name);
+
+        var convertResult = Resolve("CONVERT(NVARCHAR(50), VarCharCol)", typesByName);
+        Assert.Equal("SQL_Latin1_General_CP1_CI_AS", convertResult!.Collation?.Name);
+
+        var overridden = Resolve("CAST(VarCharCol AS VARCHAR(50)) COLLATE Latin1_General_100_CS_AS", typesByName);
+        Assert.Equal("Latin1_General_100_CS_AS", overridden!.Collation?.Name);
+        Assert.Equal(CollationSource.ExplicitCollateClause, overridden.Collation?.Source);
+    }
+
+    [Theory]
+    [InlineData("XmlCol", SqlTypeCategory.Xml, "SqlVariantCol", SqlTypeCategory.SqlVariant, SqlTypeCategory.Xml)]
+    [InlineData("XmlCol", SqlTypeCategory.Xml, "HierarchyCol", SqlTypeCategory.HierarchyId, SqlTypeCategory.Xml)]
+    [InlineData("JsonCol", SqlTypeCategory.Json, "HierarchyCol", SqlTypeCategory.HierarchyId, SqlTypeCategory.Json)]
+    [InlineData("HierarchyCol", SqlTypeCategory.HierarchyId, "SqlVariantCol", SqlTypeCategory.SqlVariant, SqlTypeCategory.HierarchyId)]
+    public void Resolve_SearchedCase_UsesEnginePrecedenceForSpecialTypes(
+        string leftName, SqlTypeCategory leftCategory, string rightName, SqlTypeCategory rightCategory, SqlTypeCategory expected)
+    {
+        var typesByName = new Dictionary<string, SqlType?>
+        {
+            ["Flag"] = new(SqlTypeCategory.Bit),
+            [leftName] = new(leftCategory),
+            [rightName] = new(rightCategory),
+        };
+
+        var result = Resolve($"CASE WHEN Flag = 1 THEN {leftName} ELSE {rightName} END", typesByName);
+
+        Assert.Equal(expected, result!.Category);
+    }
+
+    [Fact]
     public void Resolve_SearchedCase_OracleVerified_MergesBranchesByPrecedence()
     {
 

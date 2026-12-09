@@ -33,6 +33,11 @@ internal static class ConversionModel
 
     private const int FractionDigitsOfDateTime = 3;
 
+    internal static int PrecedenceRank(SqlTypeCategory category) =>
+        ConversionType.OrdinalOf(category) is { } ordinal
+            ? ConversionTables.Precedence(ordinal)
+            : int.MaxValue;
+
     internal static int RelativePrecedence(int columnOrdinal, int otherOrdinal)
     {
         var column = ConversionTables.Precedence(columnOrdinal);
