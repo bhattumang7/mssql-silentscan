@@ -758,7 +758,7 @@
 <section>
   <div class="wrap">
     <div class="kicker rise">Coverage</div>
-    <h2 class="rise">Eleven families. One finding schema.</h2>
+    <h2 class="rise">223 rules in ten families. One finding schema.</h2>
     <p class="sub rise">
       Some rules are oracle-backed and carry a verdict about what the plan will
       do. Some are pure catalog facts. Some are syntax-only and cheap. All of
@@ -805,10 +805,6 @@
       <div class="fam">
         <h3>Triggers &amp; cross-module</h3>
         <p>Triggers that collapse a multi-row <code>inserted</code> set into one scalar, triggers re-entering their own table, and write ordering across two procedures that only lineage can see.</p>
-      </div>
-      <div class="fam">
-        <h3>Code quality &amp; security</h3>
-        <p>Structural metrics, dataflow-based dead code, duplication, naming, deprecated syntax, hard-coded credentials and weak hash algorithms — same finding schema as everything above.</p>
       </div>
       <a class="fam fam-cta" href="rules.html">
         <h3>All rules &rarr;</h3>
@@ -901,8 +897,7 @@
     </p>
     <pre class="rise"><code>silentscan scan-db &lt;connection-string&gt;                  <span class="c"># readable report</span>
 silentscan scan-db &lt;connection-string&gt; --format json    <span class="c"># for a tool or an assistant</span>
-silentscan scan-db &lt;connection-string&gt; --format sarif   <span class="c"># for CI</span>
-silentscan scan-corpus-live &lt;manifest.json&gt;             <span class="c"># many repositories at once</span></code></pre>
+silentscan scan-db &lt;connection-string&gt; --format sarif   <span class="c"># for CI</span></code></pre>
     <p class="sub rise">
       Types, per-column collations and the indexed flag are facts read from the
       engine, never guessed. Read-only by design: no DDL or DML is ever executed

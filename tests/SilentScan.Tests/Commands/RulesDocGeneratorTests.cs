@@ -57,6 +57,15 @@ public sealed class RulesDocGeneratorTests : IDisposable
     }
 
     [Fact]
+    public void LandingPage_StatesTheCatalogRuleCount()
+    {
+        var repoRoot = FindRepoRoot() ?? throw new InvalidOperationException("Could not locate repo root from test output directory.");
+        var landing = File.ReadAllText(Path.Combine(repoRoot, "docs", "index.html"));
+
+        Assert.Contains($"{SilentScan.Core.Reporting.RuleCatalog.BaseRules.Count} rules in", landing, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void WriteAll_IndexInsideRulesDir_IsNotPruned()
     {
         var repoRoot = FindRepoRoot() ?? throw new InvalidOperationException("Could not locate repo root from test output directory.");
