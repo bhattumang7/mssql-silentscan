@@ -15,7 +15,16 @@ public static class ScanReportBuilder
         DatabaseCatalog catalog,
         LineageCatalog? resolvedLineage = null,
         IScanProgress? progress = null,
-        ILiveRowValueFetcher? rowValueFetcher = null)
+        ILiveRowValueFetcher? rowValueFetcher = null) =>
+        BuildFromParseResults(allParseResults, catalog, resolvedLineage, progress, rowValueFetcher, applyCatalogPasses: true);
+
+    internal static ScanReport BuildFromParseResults(
+        IEnumerable<SqlParseResult> allParseResults,
+        DatabaseCatalog catalog,
+        LineageCatalog? resolvedLineage,
+        IScanProgress? progress,
+        ILiveRowValueFetcher? rowValueFetcher,
+        bool applyCatalogPasses)
     {
         progress ??= NullScanProgress.Instance;
         var fileHealth = new List<FileParseHealth>();
@@ -77,9 +86,12 @@ public static class ScanReportBuilder
             callerScopeByCalleeScope[group.Key] = group.Select(e => e.CallerScopeQualifiedName!).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         }
 
-        catalog.SetCallerScopes(callerScopeByCalleeScope);
-        SelectIntoLineagePass.Apply(catalog, lineage, usableParseResults, callerScopeByCalleeScope);
-        ProcedureResultShapePass.Apply(catalog, lineage, usableParseResults, callerScopeByCalleeScope);
+        if (applyCatalogPasses)
+        {
+            catalog.SetCallerScopes(callerScopeByCalleeScope);
+            SelectIntoLineagePass.Apply(catalog, lineage, usableParseResults, callerScopeByCalleeScope);
+            ProcedureResultShapePass.Apply(catalog, lineage, usableParseResults, callerScopeByCalleeScope);
+        }
 
 
         var ruleContext = new RuleHarness.RuleContext(

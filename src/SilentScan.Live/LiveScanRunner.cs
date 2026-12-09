@@ -18,6 +18,7 @@ public static class LiveScanRunner
         bool includePlanCacheEvidence = false,
         IScanProgress? progress = null,
         bool fetchSqlFromTables = false,
+        CompatibilityMigrationTarget? migrationTarget = null,
         CancellationToken cancellationToken = default)
     {
         progress ??= NullScanProgress.Instance;
@@ -195,9 +196,22 @@ public static class LiveScanRunner
             workloadFindings = await planCacheReader.ReadWorkloadFindingsAsync(catalog, alreadyCovered, cancellationToken: cancellationToken);
         }
 
+        CompatibilityMigrationAdvisory? migrationAdvisory = null;
+        if (migrationTarget is not null)
+        {
+            using var migrationStage = progress.Begin("analyzing compatibility migration target");
+            migrationAdvisory = CompatibilityMigrationAnalyzer.Analyze(parsedForPredicateScan, catalog, lineage, report, migrationTarget);
+            migrationStage.Complete(
+                $"{migrationAdvisory.SilentResultChanges.Count} silent result changes, " +
+                $"{migrationAdvisory.Resolved.Count} resolved, " +
+                $"{migrationAdvisory.BlockedByPin.Count} blocked by pins, " +
+                $"{migrationAdvisory.Introduced.Count} introduced");
+        }
+
         return new LiveScanResult(
             report, LiveCatalogSummary.From(catalog), moduleCount, parity,
-            unanalyzable, planCacheEvidence, rankedFindings, workloadFindings, tempTableExecShape, execResultSetsShape);
+            unanalyzable, planCacheEvidence, rankedFindings, workloadFindings, tempTableExecShape, execResultSetsShape,
+            migrationAdvisory);
     }
 
     private static List<RankedFinding> RankByPlanCacheEvidence(
@@ -226,7 +240,8 @@ public sealed record LiveScanResult(
     IReadOnlyList<RankedFinding> RankedFindings,
     IReadOnlyList<WorkloadFinding> WorkloadFindings,
     TempTableExecShapeReport TempTableExecShape,
-    ExecResultSetsShapeReport ExecResultSetsShape);
+    ExecResultSetsShapeReport ExecResultSetsShape,
+    CompatibilityMigrationAdvisory? MigrationAdvisory = null);
 
 public sealed record RankedFinding(TypedPredicateFinding Finding, bool ObservedInLivePlanCache, long ObservedExecutionCount);
 

@@ -119,4 +119,47 @@ public sealed class ScanDbCommandTests
         Assert.DoesNotContain("unknown --format", stderr.ToString());
         Assert.Equal(string.Empty, stdout.ToString());
     }
+
+    [Theory]
+    [InlineData(90)]
+    [InlineData(125)]
+    [InlineData(180)]
+    public async Task RunAsync_UnsupportedTargetCompat_ReturnsOneAndWritesErrorWithoutConnecting(int targetCompat)
+    {
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        var options = new ReportOptions("text", null, "brief");
+
+        var exitCode = await ScanDbCommand.RunAsync(
+            "Server=nonexistent-host;Database=db",
+            new ScanFlags(false, false, false, TargetCompatibilityLevel: targetCompat),
+            options,
+            stdout,
+            stderr,
+            CancellationToken.None);
+
+        Assert.Equal(1, exitCode);
+        Assert.Contains("unsupported --target-compat", stderr.ToString());
+        Assert.Equal(string.Empty, stdout.ToString());
+    }
+
+    [Fact]
+    public async Task RunAsync_InvalidTargetCe_ReturnsOneAndWritesErrorWithoutConnecting()
+    {
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        var options = new ReportOptions("text", null, "brief");
+
+        var exitCode = await ScanDbCommand.RunAsync(
+            "Server=nonexistent-host;Database=db",
+            new ScanFlags(false, false, false, TargetCardinalityEstimator: "newest"),
+            options,
+            stdout,
+            stderr,
+            CancellationToken.None);
+
+        Assert.Equal(1, exitCode);
+        Assert.Contains("unknown --target-ce", stderr.ToString());
+        Assert.Equal(string.Empty, stdout.ToString());
+    }
 }

@@ -44,16 +44,17 @@ public sealed partial class OptimizerEnvironment
 
     public int? LanguageLevel => DatabaseLevel;
 
-    public static OptimizerEnvironment From(DatabaseCatalog catalog) => new(
-        catalog.CompatibilityLevel,
-        catalog.LegacyCardinalityEstimationEnabled,
-        catalog.QueryOptimizerHotfixesEnabled,
-        catalog.EnabledGlobalTraceFlags,
-        ignoresStatementPins: false,
-        new HintSources(
-            [.. catalog.PlanGuides.Select(guide => new GuideEntry(guide.ScopeObjectQualifiedName, guide.Scope, Normalize(guide.StatementText), guide.HintText))],
-            [.. catalog.QueryStoreHints.Select(hint => new GuideEntry(hint.ObjectQualifiedName, "QUERY_STORE", Normalize(hint.StatementText), hint.HintText))],
-            catalog.PlanGuidesUnreadable || catalog.QueryStoreHintsUnreadable));
+    public static OptimizerEnvironment From(DatabaseCatalog catalog) =>
+        catalog.OptimizerEnvironmentOverride ?? new(
+            catalog.CompatibilityLevel,
+            catalog.LegacyCardinalityEstimationEnabled,
+            catalog.QueryOptimizerHotfixesEnabled,
+            catalog.EnabledGlobalTraceFlags,
+            ignoresStatementPins: false,
+            new HintSources(
+                [.. catalog.PlanGuides.Select(guide => new GuideEntry(guide.ScopeObjectQualifiedName, guide.Scope, Normalize(guide.StatementText), guide.HintText))],
+                [.. catalog.QueryStoreHints.Select(hint => new GuideEntry(hint.ObjectQualifiedName, "QUERY_STORE", Normalize(hint.StatementText), hint.HintText))],
+                catalog.PlanGuidesUnreadable || catalog.QueryStoreHintsUnreadable));
 
     public static OptimizerEnvironment ForLevel(int? databaseLevel) => new(
         databaseLevel,

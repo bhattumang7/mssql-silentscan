@@ -39,10 +39,16 @@ public static class TvfFenceScanner
 
         private readonly HashSet<FromClause> _withoutInterleavedExecution = [];
 
+        private readonly HashSet<FromClause> _unknownLevel = [];
+
+        private readonly OptimizerEnvironment _environment = OptimizerEnvironment.From(catalog);
+
         private bool _insideAStatementWithoutInterleavedExecution;
 
+        private bool _insideUnknownLevelStatement;
+
         public void OnEnterTSqlBatch(TSqlBatch node, ModuleWalker walker) =>
-            node.Accept(new InterleavedExecutionBlockers(_withoutInterleavedExecution));
+            node.Accept(new InterleavedExecutionBlockers(_withoutInterleavedExecution, _unknownLevel, _environment));
 
         public void OnEnterBinaryQueryExpression(BinaryQueryExpression node, ModuleWalker walker) => CollectUnionOperands(node);
 
@@ -113,6 +119,7 @@ public static class TvfFenceScanner
         public void OnEnterFromClause(FromClause node, ModuleWalker walker)
         {
             _insideAStatementWithoutInterleavedExecution = _withoutInterleavedExecution.Contains(node);
+            _insideUnknownLevelStatement = _unknownLevel.Contains(node);
             foreach (var tableReference in node.TableReferences)
             {
                 Flatten(tableReference, isApplySecondSide: false);
@@ -193,9 +200,8 @@ public static class TvfFenceScanner
         }
 
         private bool EstimateIsInheritedFromTheFence =>
-            catalog.CompatibilityLevel is { } level
-            && (level < 140 || _insideAStatementWithoutInterleavedExecution
-                || catalog.IsScopedConfigurationDisabled("INTERLEAVED_EXECUTION_TVF"));
+            _insideAStatementWithoutInterleavedExecution
+            || (!_insideUnknownLevelStatement && catalog.IsScopedConfigurationDisabled("INTERLEAVED_EXECUTION_TVF"));
 
         private bool PassesRowOrSubqueryValueToFunction(string qualifiedName, SchemaObjectFunctionTableReference function, bool isApplySecondSide)
         {

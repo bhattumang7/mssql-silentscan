@@ -33,7 +33,17 @@ public static class SqlScriptParser
 
     private static SqlParseResult Parse(string sourcePath, string sql, bool initialQuotedIdentifiers, int? compatibilityLevel)
     {
-        var parser = CreateParser(compatibilityLevel, initialQuotedIdentifiers);
+        var primary = ParseWithParser(sourcePath, sql, CreateParser(compatibilityLevel, initialQuotedIdentifiers));
+        if (primary.Errors.Count > 0 && compatibilityLevel is not null)
+        {
+            return Better(primary, ParseWithParser(sourcePath, sql, new TSql180Parser(initialQuotedIdentifiers)));
+        }
+
+        return primary;
+    }
+
+    private static SqlParseResult ParseWithParser(string sourcePath, string sql, TSqlParser parser)
+    {
         using var reader = new StringReader(sql);
         var fragment = parser.Parse(reader, out var errors) ?? new TSqlScript();
         var unanalyzedBatches = FindUnanalyzedBatches(sourcePath, sql, fragment);

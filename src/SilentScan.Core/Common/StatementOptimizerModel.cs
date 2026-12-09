@@ -53,6 +53,38 @@ public sealed class StatementOptimizerModel
 
     public bool PinsOptimizerLevel => _levelHint is not null;
 
+    public int? PinnedOptimizerLevel => _levelHint;
+
+    public bool PinsEstimator =>
+        _forceLegacy
+        || _forceDefault
+        || (_statementTraceFlags.Contains(ForceLegacyTraceFlag) ^ _statementTraceFlags.Contains(ForceNewTraceFlag));
+
+    public CardinalityEstimator? PinnedEstimator
+    {
+        get
+        {
+            if (_forceLegacy)
+            {
+                return CardinalityEstimator.Legacy;
+            }
+
+            if (_forceDefault)
+            {
+                return Estimator;
+            }
+
+            var legacyFlag = _statementTraceFlags.Contains(ForceLegacyTraceFlag);
+            var newFlag = _statementTraceFlags.Contains(ForceNewTraceFlag);
+            return (legacyFlag, newFlag) switch
+            {
+                (true, false) => CardinalityEstimator.Legacy,
+                (false, true) => CardinalityEstimator.New,
+                _ => null,
+            };
+        }
+    }
+
     public int? LanguageLevel => _environment.LanguageLevel;
 
     public Knowledge LanguageAtLeast(int level) => _environment.LanguageAtLeast(level);

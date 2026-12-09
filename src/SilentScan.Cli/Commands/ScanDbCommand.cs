@@ -17,7 +17,9 @@ public readonly record struct ScanFlags(
     bool Strict,
     bool CheckConnectivity = false,
     string? BaselinePath = null,
-    string? WriteBaselinePath = null);
+    string? WriteBaselinePath = null,
+    int? TargetCompatibilityLevel = null,
+    string? TargetCardinalityEstimator = null);
 
 public static class ScanDbCommand
 {
@@ -85,6 +87,16 @@ public static class ScanDbCommand
             Description = ReportOutput.WriteBaselineOptionDescription,
         };
 
+        var targetCompatOption = new Option<int?>("--target-compat")
+        {
+            Description = ReportOutput.TargetCompatOptionDescription,
+        };
+
+        var targetCeOption = new Option<string?>("--target-ce")
+        {
+            Description = ReportOutput.TargetCeOptionDescription,
+        };
+
         var description = "Connect to a live SQL Server database, read its catalog from engine metadata, and scan every readable module for performance problems, silent data loss and silently wrong results.\n\nOptions:\n"
             + $"  --format <format> (default: text) - {ReportOutput.FormatOptionDescription}\n"
             + $"  --plan-cache-evidence (default: off) - {ReportOutput.PlanCacheEvidenceOptionDescription}\n"
@@ -94,6 +106,8 @@ public static class ScanDbCommand
             + $"  --check-connectivity (default: off) - {ReportOutput.CheckConnectivityOptionDescription}\n"
             + $"  --baseline <file> - {ReportOutput.BaselineOptionDescription}\n"
             + $"  --write-baseline <file> - {ReportOutput.WriteBaselineOptionDescription}\n"
+            + $"  --target-compat <level> - {ReportOutput.TargetCompatOptionDescription}\n"
+            + $"  --target-ce <default|legacy> - {ReportOutput.TargetCeOptionDescription}\n"
             + $"  --output <output> - {ReportOutput.OutputOptionDescription}";
 
         var command = new Command("scan-db", description)
@@ -107,6 +121,8 @@ public static class ScanDbCommand
             checkConnectivityOption,
             baselineOption,
             writeBaselineOption,
+            targetCompatOption,
+            targetCeOption,
             outputOption,
         };
 
@@ -121,7 +137,21 @@ public static class ScanDbCommand
                 parseResult.GetValue(formatOption)!,
                 parseResult.GetValue(outputOption),
                 parseResult.GetValue(verbosityOption)!);
-            return await RunAsync(connectionString, new ScanFlags(planCacheEvidence, fetchSqlFromTables, strict, checkConnectivity, parseResult.GetValue(baselineOption), parseResult.GetValue(writeBaselineOption)), options, Console.Out, Console.Error, cancellationToken);
+            return await RunAsync(
+                connectionString,
+                new ScanFlags(
+                    planCacheEvidence,
+                    fetchSqlFromTables,
+                    strict,
+                    checkConnectivity,
+                    parseResult.GetValue(baselineOption),
+                    parseResult.GetValue(writeBaselineOption),
+                    parseResult.GetValue(targetCompatOption),
+                    parseResult.GetValue(targetCeOption)),
+                options,
+                Console.Out,
+                Console.Error,
+                cancellationToken);
         });
 
         return command;
@@ -142,14 +172,15 @@ public static class ScanDbCommand
 
         var (reportFormat, verbosity) = parsed;
 
-        FindingBaseline? baseline = null;
-        if (flags.BaselinePath is { } baselinePath)
+        if (!TryBuildMigrationTarget(flags, stderr, out var migrationTarget))
         {
-            baseline = await TryLoadBaselineAsync(baselinePath, stderr, cancellationToken);
-            if (baseline is null)
-            {
-                return 1;
-            }
+            return 1;
+        }
+
+        var (baselineOk, baseline) = await TryLoadBaselineIfRequestedAsync(flags, stderr, cancellationToken);
+        if (!baselineOk)
+        {
+            return 1;
         }
 
         var isInteractive = ReferenceEquals(stderr, Console.Error) && !Console.IsErrorRedirected;
@@ -159,7 +190,7 @@ public static class ScanDbCommand
         LiveScanResult result;
         try
         {
-            result = await LiveScanRunner.RunAsync(connectionString, flags.IncludePlanCacheEvidence, progress, flags.FetchSqlFromTables, cancellationToken);
+            result = await LiveScanRunner.RunAsync(connectionString, flags.IncludePlanCacheEvidence, progress, flags.FetchSqlFromTables, migrationTarget, cancellationToken);
         }
         catch (Exception ex) when (ex is Microsoft.Data.SqlClient.SqlException or InvalidOperationException)
         {
@@ -197,6 +228,56 @@ public static class ScanDbCommand
         progress.Done(overall.Elapsed);
 
         return flags.Strict && (ReportOutput.HasCoverageGaps(result.Report) || DescribeCoverageGaps(result).Count > 0) ? 1 : 0;
+    }
+
+    private static async Task<(bool Ok, FindingBaseline? Baseline)> TryLoadBaselineIfRequestedAsync(
+        ScanFlags flags, TextWriter stderr, CancellationToken cancellationToken)
+    {
+        if (flags.BaselinePath is not { } baselinePath)
+        {
+            return (true, null);
+        }
+
+        var baseline = await TryLoadBaselineAsync(baselinePath, stderr, cancellationToken);
+        return (baseline is not null, baseline);
+    }
+
+    private static readonly int[] SupportedTargetCompatibilityLevels = [100, 110, 120, 130, 140, 150, 160, 170];
+
+    private static bool TryBuildMigrationTarget(ScanFlags flags, TextWriter stderr, out CompatibilityMigrationTarget? target)
+    {
+        target = null;
+        if (flags.TargetCompatibilityLevel is null && flags.TargetCardinalityEstimator is null)
+        {
+            return true;
+        }
+
+        if (flags.TargetCompatibilityLevel is { } level && !SupportedTargetCompatibilityLevels.Contains(level))
+        {
+            stderr.WriteLine($"error: unsupported --target-compat '{level}' (expected one of: 100, 110, 120, 130, 140, 150, 160, 170)");
+            return false;
+        }
+
+        bool? targetLegacyCe = null;
+        if (flags.TargetCardinalityEstimator is { } ce)
+        {
+            if (string.Equals(ce, "default", StringComparison.OrdinalIgnoreCase))
+            {
+                targetLegacyCe = false;
+            }
+            else if (string.Equals(ce, "legacy", StringComparison.OrdinalIgnoreCase))
+            {
+                targetLegacyCe = true;
+            }
+            else
+            {
+                stderr.WriteLine($"error: unknown --target-ce '{ce}' (expected 'default' or 'legacy')");
+                return false;
+            }
+        }
+
+        target = new CompatibilityMigrationTarget(flags.TargetCompatibilityLevel, targetLegacyCe);
+        return true;
     }
 
     private static List<string> DescribeCoverageGaps(LiveScanResult result) =>

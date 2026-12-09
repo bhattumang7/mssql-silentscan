@@ -44,6 +44,12 @@ internal static class ReportOutput
     internal const string CheckConnectivityOptionDescription =
         "Only open a connection to the target and confirm it is reachable (server name, database, product version, edition), then exit without scanning. Ignores every other scan option. Off by default.";
 
+    internal const string TargetCompatOptionDescription =
+        "Evaluate an upgrade to this target compatibility level (100, 110, 120, 130, 140, 150, 160, or 170) and report silent result changes, resolved findings, pinned statements, and newly eligible findings.";
+
+    internal const string TargetCeOptionDescription =
+        "Target cardinality estimator for compatibility migration analysis: default (use the target level's default estimator) or legacy (keep LEGACY_CARDINALITY_ESTIMATION = ON).";
+
     internal static bool HasCoverageGaps(ScanReport report) =>
         report.ParseHealth.Files.Any(f => f.Errors.Count > 0 || f.UnanalyzedBatches.Count > 0)
         || report.SkippedConstructSummary.TotalCount > 0

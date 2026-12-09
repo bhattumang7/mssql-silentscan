@@ -569,6 +569,18 @@ public sealed class DatabaseCatalog
 
     public ISet<string> DisabledScopedConfigurations { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
+    internal OptimizerEnvironment? OptimizerEnvironmentOverride { get; set; }
+
+    public DatabaseCatalog WithOptimizerEnvironment(OptimizerEnvironment environment)
+    {
+        var clone = (DatabaseCatalog)MemberwiseClone();
+        clone.CompatibilityLevel = environment.DatabaseLevel;
+        clone.LegacyCardinalityEstimationEnabled = environment.LegacyCardinalityEstimation;
+        clone.QueryOptimizerHotfixesEnabled = environment.QueryOptimizerHotfixes ?? QueryOptimizerHotfixesEnabled;
+        clone.OptimizerEnvironmentOverride = environment;
+        return clone;
+    }
+
     public bool IsScopedConfigurationDisabled(string name) => DisabledScopedConfigurations.Contains(name);
 
     public int? EngineMajorVersion { get; set; }

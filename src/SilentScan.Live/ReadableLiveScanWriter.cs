@@ -1,4 +1,5 @@
 using System.Globalization;
+using SilentScan.Core.Reporting;
 using SilentScan.Core.Reporting.Readable;
 using SilentScan.Live.Catalog;
 using SilentScan.Verify.Catalog;
@@ -35,6 +36,7 @@ public static class ReadableLiveScanWriter
 
         List<ReadableBlock> blocks = [new ReadableBlock.Heading(1, $"SilentScan live scan - {databaseLabel}")];
         blocks.AddRange(Connection(result));
+        blocks.AddRange(MigrationAdvisorySection(result.MigrationAdvisory, verbosity));
         blocks.AddRange(LineageParity(result, verbosity));
         blocks.AddRange(PlanCacheEvidence(result));
         blocks.AddRange(WorkloadFindings(result));
@@ -43,6 +45,143 @@ public static class ReadableLiveScanWriter
         blocks.AddRange(UnanalyzableModules(result, verbosity));
 
         return ReadableDocumentRenderer.Render(new ReadableDocument(blocks), style);
+    }
+
+    private static IEnumerable<ReadableBlock> MigrationAdvisorySection(CompatibilityMigrationAdvisory? advisory, ReadableVerbosity verbosity)
+    {
+        if (advisory is null)
+        {
+            yield break;
+        }
+
+        var currentLevelText = advisory.CurrentCompatibilityLevel?.ToString(CultureInfo.InvariantCulture) ?? "unknown";
+        var targetLevelText = advisory.TargetCompatibilityLevel.ToString(CultureInfo.InvariantCulture);
+        var currentCeText = advisory.CurrentLegacyCardinalityEstimation switch
+        {
+            true => "legacy",
+            false => "default",
+            null => "unknown",
+        };
+        var targetCeText = advisory.TargetLegacyCardinalityEstimation ? "legacy" : "default";
+
+        yield return new ReadableBlock.Heading(2, "Compatibility migration advisory");
+        yield return new ReadableBlock.Paragraph(
+            $"Target: compatibility level {currentLevelText} -> {targetLevelText}, cardinality estimator {currentCeText} -> {targetCeText}. " +
+            "Statement-level compatibility hints, plan guides and Query Store hints pin optimizer plans, not conversion or date-result semantics.");
+
+        yield return new ReadableBlock.Table(
+            ["Silent result changes", "Resolved by upgrade", "Blocked by statement pins", "Introduced at target", "Pinned statements"],
+            [[
+                advisory.SilentResultChanges.Count.ToString(CultureInfo.InvariantCulture),
+                advisory.Resolved.Count.ToString(CultureInfo.InvariantCulture),
+                advisory.BlockedByPin.Count.ToString(CultureInfo.InvariantCulture),
+                advisory.Introduced.Count.ToString(CultureInfo.InvariantCulture),
+                advisory.PinnedStatements.Count.ToString(CultureInfo.InvariantCulture),
+            ]]);
+
+        if (EnvironmentPinsBlock(advisory.EnvironmentPins) is { } envBlock)
+        {
+            yield return envBlock;
+        }
+
+        foreach (var block in MigrationChangeTable("Silent result changes introduced by raising compatibility level", advisory.SilentResultChanges))
+        {
+            yield return block;
+        }
+
+        foreach (var block in MigrationChangeTable("Findings resolved at target", advisory.Resolved))
+        {
+            yield return block;
+        }
+
+        foreach (var block in MigrationChangeTable("Findings kept in place by statement pins", advisory.BlockedByPin))
+        {
+            yield return block;
+        }
+
+        foreach (var block in MigrationChangeTable("Findings introduced at target", advisory.Introduced))
+        {
+            yield return block;
+        }
+
+        foreach (var block in PinnedStatementsBlock(advisory.PinnedStatements, verbosity))
+        {
+            yield return block;
+        }
+    }
+
+    private static ReadableBlock.Paragraph? EnvironmentPinsBlock(EnvironmentPinSummary env)
+    {
+        var envNotes = new List<string>();
+        if (env.ActiveGlobalTraceFlags.Count > 0)
+        {
+            envNotes.Add($"global trace flags: {string.Join(", ", env.ActiveGlobalTraceFlags)}");
+        }
+
+        if (env.DisabledScopedConfigurations.Count > 0)
+        {
+            envNotes.Add($"disabled scoped configurations: {string.Join(", ", env.DisabledScopedConfigurations)}");
+        }
+
+        if (env.QueryOptimizerHotfixesEnabled)
+        {
+            envNotes.Add("QUERY_OPTIMIZER_HOTFIXES = ON");
+        }
+
+        if (env.PlanGuidesUnreadable)
+        {
+            envNotes.Add("sys.plan_guides unreadable");
+        }
+
+        if (env.QueryStoreHintsUnreadable)
+        {
+            envNotes.Add("sys.query_store_query_hints unreadable");
+        }
+
+        return envNotes.Count == 0 ? null : new ReadableBlock.Paragraph($"Environment pins: {string.Join("; ", envNotes)}.");
+    }
+
+    private static IEnumerable<ReadableBlock> PinnedStatementsBlock(IReadOnlyList<SilentScan.Core.Predicates.PinnedStatementInfo> pinnedStatements, ReadableVerbosity verbosity)
+    {
+        if (pinnedStatements.Count == 0)
+        {
+            yield break;
+        }
+
+        yield return new ReadableBlock.Heading(3, $"Pinned statements ({pinnedStatements.Count})");
+        if (verbosity == ReadableVerbosity.Brief && pinnedStatements.Count > 20)
+        {
+            yield return BriefPointer(pinnedStatements.Count, "pinned statement");
+            yield break;
+        }
+
+        yield return new ReadableBlock.Table(
+            ["Location", "Pin", "Blocks target"],
+            [.. pinnedStatements.Select(p => new List<string>
+            {
+                $"{p.SourcePath}:{p.Line.ToString(CultureInfo.InvariantCulture)}:{p.Column.ToString(CultureInfo.InvariantCulture)}",
+                p.PinDescription,
+                p.WillBlockTarget ? "yes" : "no",
+            })]);
+    }
+
+    private static IEnumerable<ReadableBlock> MigrationChangeTable(string heading, IReadOnlyList<MigrationFindingChange> changes)
+    {
+        if (changes.Count == 0)
+        {
+            yield break;
+        }
+
+        yield return new ReadableBlock.Heading(3, $"{heading} ({changes.Count})");
+        yield return new ReadableBlock.Table(
+            ["Rule", "Location", "Confidence", "Summary"],
+            [.. changes.Select(c => new List<string>
+            {
+                c.RuleId,
+                $"{c.SourcePath}:{c.Line.ToString(CultureInfo.InvariantCulture)}:{c.Column.ToString(CultureInfo.InvariantCulture)}",
+                c.Confidence.ToString(),
+                c.Summary,
+            })]);
     }
 
     private static ReadableBlock.Paragraph BriefPointer(int count, string noun) =>
