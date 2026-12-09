@@ -100,9 +100,9 @@ public static class ForcedSerialScanner
 
         private readonly List<(int First, int Last)> _statementsLimitedToOneDegree = [];
 
-        private readonly List<(int First, int Last, IList<OptimizerHint> Hints)> _statementsWithCompatibilityHint = [];
+        private readonly List<(int First, int Last, IList<OptimizerHint> Hints, TSqlFragment Statement)> _statements = [];
 
-        private readonly OptimizerEnvironment _environment = OptimizerEnvironment.ForLevel(compatibilityLevel);
+        private readonly OptimizerEnvironment _environment = catalog is null ? OptimizerEnvironment.ForLevel(compatibilityLevel) : OptimizerEnvironment.From(catalog);
 
         private int _queryWithFromDepth;
 
@@ -115,8 +115,8 @@ public static class ForcedSerialScanner
         {
             _tableVariableNames.Clear();
             _statementsLimitedToOneDegree.Clear();
-            _statementsWithCompatibilityHint.Clear();
-            node.Accept(new LimitedStatementCollector(_statementsLimitedToOneDegree, _statementsWithCompatibilityHint, databaseLimitsToOneDegree));
+            _statements.Clear();
+            node.Accept(new LimitedStatementCollector(_statementsLimitedToOneDegree, _statements, databaseLimitsToOneDegree));
         }
 
         public void OnEnterDeclareTableVariableStatement(DeclareTableVariableStatement node, ModuleWalker walker) =>
@@ -153,7 +153,7 @@ public static class ForcedSerialScanner
 
             Findings.Add(new ForcedSerialFinding(
                 ForcedSerialFindingKind.InsertBelowParallelInsertLevel, sourcePath, sourcePath,
-                node.StartLine, node.StartColumn, DetailText: table.QualifiedName));
+                node.StartLine, node.StartColumn, DetailText: Annotated(table.QualifiedName, node), Confidence: LevelConfidence(node)));
         }
 
         public void OnEnterUpdateStatementScope(UpdateStatement node, ScopeChain scopeChain, ModuleWalker walker) =>
@@ -170,16 +170,21 @@ public static class ForcedSerialScanner
 
         private StatementOptimizerModel ModelOf(TSqlFragment node)
         {
-            foreach (var (first, last, hints) in _statementsWithCompatibilityHint)
-            {
-                if (first <= node.FirstTokenIndex && node.LastTokenIndex <= last)
-                {
-                    return _environment.ForStatement(hints);
-                }
-            }
-
-            return _environment.ForStatement([]);
+            var enclosing = _statements
+                .Where(span => span.First <= node.FirstTokenIndex && node.LastTokenIndex <= span.Last)
+                .OrderBy(span => span.Last - span.First)
+                .Select(span => ((IList<OptimizerHint> Hints, TSqlFragment Statement)?)(span.Hints, span.Statement))
+                .FirstOrDefault();
+            return enclosing is { } found ? _environment.ForStatement(found.Statement, found.Hints) : _environment.ForStatement([]);
         }
+
+        private FindingConfidence LevelConfidence(TSqlFragment node) =>
+            ModelOf(node).HintsCertain ? FindingConfidence.High : FindingConfidence.Low;
+
+        private string Annotated(string detail, TSqlFragment node) =>
+            LevelConfidence(node) == FindingConfidence.Low
+                ? $"{detail} (a plan guide or Query Store hint that this scan cannot match to the statement may change the compatibility level it is optimized at)"
+                : detail;
 
         private bool IsSerialSessionContext(FunctionCall node) =>
             string.Equals(node.FunctionName.Value, "SESSION_CONTEXT", StringComparison.OrdinalIgnoreCase)
@@ -190,7 +195,7 @@ public static class ForcedSerialScanner
             && !_outermostQueryReadsSystemCatalogView
             && !InStatementLimitedToOneDegree(node);
 
-        private sealed class LimitedStatementCollector(List<(int First, int Last)> spans, List<(int First, int Last, IList<OptimizerHint> Hints)> levelSpans, bool databaseLimitsToOneDegree) : TSqlFragmentVisitor
+        private sealed class LimitedStatementCollector(List<(int First, int Last)> spans, List<(int First, int Last, IList<OptimizerHint> Hints, TSqlFragment Statement)> statements, bool databaseLimitsToOneDegree) : TSqlFragmentVisitor
         {
             public override void Visit(SelectStatement node) => Collect(node, node.OptimizerHints);
 
@@ -209,10 +214,7 @@ public static class ForcedSerialScanner
                     spans.Add((statement.FirstTokenIndex, statement.LastTokenIndex));
                 }
 
-                if (StatementHints.CompatibilityLevelOverride(hints) is not null)
-                {
-                    levelSpans.Add((statement.FirstTokenIndex, statement.LastTokenIndex, hints));
-                }
+                statements.Add((statement.FirstTokenIndex, statement.LastTokenIndex, hints, statement));
             }
         }
 
@@ -286,7 +288,8 @@ public static class ForcedSerialScanner
             {
                 Findings.Add(new ForcedSerialFinding(
                     ForcedSerialFindingKind.NonParallelizableIntrinsic, sourcePath, sourcePath,
-                    node.StartLine, node.StartColumn, DetailText: node.FunctionName.Value));
+                    node.StartLine, node.StartColumn, DetailText: IsSerialSessionContext(node) ? Annotated(node.FunctionName.Value, node) : node.FunctionName.Value,
+                    Confidence: IsSerialSessionContext(node) ? LevelConfidence(node) : FindingConfidence.High));
             }
         }
 

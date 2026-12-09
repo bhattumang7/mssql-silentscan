@@ -66,15 +66,40 @@ public sealed class StatementOptimizerModel
     public Knowledge OptimizerLevelAtLeast(int level) => Decide(assumption => LevelUnder(assumption) is { } actual ? actual >= level : null);
 
     public Knowledge GatedAtLeast(int level) => Decide(assumption =>
-        HotfixUnder(assumption) ? true : LevelUnder(assumption) is { } actual ? actual >= level : null);
+    {
+        if (HotfixUnder(assumption))
+        {
+            return true;
+        }
+
+        return LevelUnder(assumption) is { } actual ? actual >= level : null;
+    });
 
     public Knowledge HotfixSwitch => Decide(assumption => HotfixUnder(assumption));
 
+    public Knowledge TraceFlagActive(int flag)
+    {
+        if (_statementTraceFlags.Contains(flag))
+        {
+            return Knowledge.Yes;
+        }
+
+        if (_environment.GlobalTraceFlags is not { } flags)
+        {
+            return Knowledge.Unknown;
+        }
+
+        return flags.Contains(flag) ? Knowledge.Yes : Knowledge.No;
+    }
+
     public CardinalityEstimator? Estimator => Settle(EstimatorUnder);
 
-    public Knowledge UsesLegacyEstimator => Estimator is { } estimator
-        ? estimator == CardinalityEstimator.Legacy ? Knowledge.Yes : Knowledge.No
-        : Knowledge.Unknown;
+    public Knowledge UsesLegacyEstimator => Estimator switch
+    {
+        CardinalityEstimator.Legacy => Knowledge.Yes,
+        null => Knowledge.Unknown,
+        _ => Knowledge.No,
+    };
 
     public int? CardinalityEstimationModelVersion => Settle(assumption => EstimatorUnder(assumption) switch
     {
@@ -87,28 +112,32 @@ public sealed class StatementOptimizerModel
         _ => (int?)null,
     });
 
-    private readonly record struct Assumption(bool HotfixTraceFlag, bool ForceLegacyTraceFlag, bool ForceNewTraceFlag, bool LevelHintDisabled, bool LegacyScoped, bool HotfixScoped);
+    private readonly record struct Assumption(bool HotfixTraceFlag, bool ForceLegacyFlagOn, bool ForceNewFlagOn, bool LevelHintDisabled, bool LegacyScoped, bool HotfixScoped);
 
     private List<Assumption> BuildAssumptions(bool pins)
     {
-        IEnumerable<bool> Options(bool statementSupplied, bool? known) =>
-            statementSupplied ? [true] : known is { } value ? [value] : [false, true];
+        IEnumerable<bool> Options(bool statementSupplied, bool? known)
+        {
+            if (statementSupplied)
+            {
+                return [true];
+            }
+
+            return known is { } value ? [value] : [false, true];
+        }
 
         IEnumerable<bool> GlobalFlag(int flag, bool statementSupplied) =>
             Options(statementSupplied, _environment.GlobalTraceFlags is { } flags ? flags.Contains(flag) : null);
 
-        var result = new List<Assumption>();
-        foreach (var hotfixTraceFlag in GlobalFlag(GlobalHotfixTraceFlag, _statementTraceFlags.Contains(GlobalHotfixTraceFlag)))
-        foreach (var forceLegacyTraceFlag in GlobalFlag(ForceLegacyTraceFlag, pins && _statementTraceFlags.Contains(ForceLegacyTraceFlag)))
-        foreach (var forceNewTraceFlag in GlobalFlag(ForceNewTraceFlag, pins && _statementTraceFlags.Contains(ForceNewTraceFlag)))
-        foreach (var levelHintDisabled in GlobalFlag(DisableLevelHintTraceFlag, statementSupplied: false))
-        foreach (var legacyScoped in Options(false, _environment.LegacyCardinalityEstimation))
-        foreach (var hotfixScoped in Options(false, _environment.QueryOptimizerHotfixes))
-        {
-            result.Add(new Assumption(hotfixTraceFlag, forceLegacyTraceFlag, forceNewTraceFlag, levelHintDisabled, legacyScoped, hotfixScoped));
-        }
-
-        return result;
+        var combinations =
+            from hotfixTraceFlag in GlobalFlag(GlobalHotfixTraceFlag, _statementTraceFlags.Contains(GlobalHotfixTraceFlag))
+            from forceLegacyFlag in GlobalFlag(ForceLegacyTraceFlag, pins && _statementTraceFlags.Contains(ForceLegacyTraceFlag))
+            from forceNewFlag in GlobalFlag(ForceNewTraceFlag, pins && _statementTraceFlags.Contains(ForceNewTraceFlag))
+            from levelHintDisabled in GlobalFlag(DisableLevelHintTraceFlag, statementSupplied: false)
+            from legacyScoped in Options(false, _environment.LegacyCardinalityEstimation)
+            from hotfixScoped in Options(false, _environment.QueryOptimizerHotfixes)
+            select new Assumption(hotfixTraceFlag, forceLegacyFlag, forceNewFlag, levelHintDisabled, legacyScoped, hotfixScoped);
+        return [.. combinations];
     }
 
     private int? LevelUnder(Assumption assumption) =>
@@ -134,8 +163,8 @@ public sealed class StatementOptimizerModel
             return ByLevel();
         }
 
-        var legacyRequested = assumption.LegacyScoped || assumption.ForceLegacyTraceFlag;
-        if (assumption.ForceNewTraceFlag)
+        var legacyRequested = assumption.LegacyScoped || assumption.ForceLegacyFlagOn;
+        if (assumption.ForceNewFlagOn)
         {
             return legacyRequested ? ByLevel() : CardinalityEstimator.New;
         }

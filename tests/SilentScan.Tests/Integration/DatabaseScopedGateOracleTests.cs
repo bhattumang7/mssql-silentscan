@@ -70,6 +70,51 @@ public sealed class DatabaseScopedGateOracleTests : EngineDivergenceOracleTestBa
         Assert.Equal(!seeks, CatchAllPredicateScanner.Scan(result, catalog).Count > 0);
     }
 
+    private const string Tagged = "CREATE TABLE dbo.Tagged (Id INT IDENTITY PRIMARY KEY, Tag VARCHAR(10) NOT NULL, Pad CHAR(200) NOT NULL DEFAULT 'x', INDEX IX_Tag (Tag));";
+
+    [Theory]
+    [InlineData("@c INT = NULL", "", "CustomerId = @c OR @c IS NULL", true)]
+    [InlineData("@c INT = NULL", "", "@c IS NULL OR CustomerId = @c", true)]
+    [InlineData("@c BIGINT = NULL", "", "CustomerId = @c OR @c IS NULL", true)]
+    [InlineData("@c INT = NULL", "", "CustomerId = ISNULL(@c, CustomerId)", false)]
+    [InlineData("@c INT = NULL", "", "CustomerId = COALESCE(@c, CustomerId)", false)]
+    [InlineData("@x INT = NULL", "DECLARE @c INT = @x;", "CustomerId = @c OR @c IS NULL", false)]
+    [InlineData("@c INT = NULL", "", "CustomerId > @c OR @c IS NULL", true)]
+    [Trait("Rule", FindingRuleIds.CatchAllPredicateRuleId)]
+    public async Task CatchAllPredicate_IsRescuedOnlyForTheShapesTheEngineAccepts(string parameter, string prelude, string predicate, bool seeks)
+    {
+        await SeedOrdersAsync();
+        var procedure = $"CREATE PROCEDURE dbo.Find {parameter} AS BEGIN {prelude} SELECT Pad FROM dbo.Orders WHERE {predicate}; END";
+        await ExecuteAsync(procedure);
+
+        var operators = await ActualRelOpsAsync("EXEC dbo.Find 199999;", "FROM dbo.Orders");
+        Assert.Equal(seeks, operators.Any(o => (string?)o.Attribute("PhysicalOp") == "Index Seek"));
+
+        var (result, catalog) = ParseGated(procedure, await LiveCatalogAsync());
+        var reported = CatchAllPredicateScanner.Scan(result, catalog).Count > 0;
+        Assert.Equal(!seeks && predicate.Contains("@c IS NULL", StringComparison.Ordinal) && prelude.Length == 0, reported);
+    }
+
+    [Theory]
+    [InlineData("VARCHAR(5)", true)]
+    [InlineData("VARCHAR(MAX)", false)]
+    [Trait("Rule", FindingRuleIds.CatchAllPredicateRuleId)]
+    public async Task CatchAllPredicate_IsNotRescuedForALargeObjectParameter(string parameterType, bool seeks)
+    {
+        await SeedOrdersAsync();
+        await ExecuteAsync(Tagged);
+        await ExecuteAsync("INSERT dbo.Tagged (Tag) SELECT CAST(CustomerId AS VARCHAR(10)) FROM dbo.Orders;");
+        await ExecuteAsync("UPDATE STATISTICS dbo.Tagged WITH FULLSCAN;");
+        var procedure = $"CREATE PROCEDURE dbo.Find @t {parameterType} = NULL AS SELECT Pad FROM dbo.Tagged WHERE Tag = @t OR @t IS NULL;";
+        await ExecuteAsync(procedure);
+
+        var operators = await ActualRelOpsAsync("EXEC dbo.Find '199999';", "FROM dbo.Tagged");
+        Assert.Equal(seeks, operators.Any(o => (string?)o.Attribute("PhysicalOp") == "Index Seek"));
+
+        var (result, catalog) = ParseGated($"{Tagged}\nGO\n{procedure}", await LiveCatalogAsync());
+        Assert.Equal(!seeks, CatchAllPredicateScanner.Scan(result, catalog).Count > 0);
+    }
+
     private const string Filter = "FROM dbo.Orders WHERE CustomerId = @c OR @c IS NULL";
 
     [Theory]

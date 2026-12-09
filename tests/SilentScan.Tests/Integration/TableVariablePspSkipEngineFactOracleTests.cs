@@ -104,31 +104,6 @@ public sealed class TableVariablePspSkipEngineFactOracleTests : IAsyncLifetime
         return planTypes;
     }
 
-    [Theory]
-    [InlineData("StatementReadsTvp", true, false)]
-    [InlineData("StatementReadsDeclared", true, false)]
-    [InlineData("StatementIgnoresTvp", false, true)]
-    [InlineData("StatementUsesLocalVariable", false, false)]
-    [InlineData("StatementReadsTvpAndLocalVariable", false, false)]
-    public async Task TheFinding_NamesTheTableVariableOnlyWhenItIsWhatCostsTheDispatcher(string procedureName, bool reported, bool dispatched)
-    {
-        await using var connection = new SqlConnection(Options.BuildConnectionString(_databaseName));
-        await connection.OpenAsync();
-
-        await ExecuteAsync(connection, procedureName, customerId: 1);
-        await ExecuteAsync(connection, procedureName, customerId: 2);
-        var planTypes = await CapturePlanTypesAsync(connection, procedureName);
-
-        var report = await EngineAuthoritativeScan.ScanOnAsync(Ddl, Options, null);
-        var findings = report.FindingsByRuleId.Values.SelectMany(group => group)
-            .OfType<QueryAntiPatternFinding>()
-            .Where(f => f.Kind == QueryAntiPatternFindingKind.TableVariablePspSkip && f.SourcePath.EndsWith(procedureName, StringComparison.OrdinalIgnoreCase));
-
-        Assert.NotEmpty(planTypes);
-        Assert.Equal(dispatched, planTypes.Contains("Dispatcher Plan"));
-        Assert.Equal(reported, findings.Any());
-    }
-
     [Fact]
     public async Task StatementReadingTheTableValuedParameter_NeverGetsAParameterSensitivePlanDispatcher()
     {

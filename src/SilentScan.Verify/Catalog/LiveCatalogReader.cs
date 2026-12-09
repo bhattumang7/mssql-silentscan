@@ -67,6 +67,7 @@ public sealed class LiveCatalogReader
         var columnsByTable = await ReadColumnsAsync(connection, catalog.Skipped, cancellationToken);
         var indexesByTable = await ReadIndexesAsync(connection, cancellationToken);
         var statisticsByTable = await ReadStatisticsAsync(connection, cancellationToken);
+        var rowCountByTable = await ReadTableRowCountsAsync(connection, cancellationToken);
         var filegroupByTable = await ReadTableFilegroupsAsync(connection, cancellationToken);
         var ruleConstraintTables = await ReadRuleConstraintTablesAsync(connection, cancellationToken);
         var cdcPartitionSwitchDisallowedTables = await ReadCdcPartitionSwitchDisallowedTablesAsync(connection, cancellationToken);
@@ -105,7 +106,8 @@ public sealed class LiveCatalogReader
                     ? semanticFullTextColumnsByTable.GetValueOrDefault(objectId, [])
                     : null,
                 FullTextKeyColumnName: fullTextIndexTables.GetValueOrDefault(objectId),
-                PartitioningColumnName: partitioningColumnName));
+                PartitioningColumnName: partitioningColumnName,
+                RowCount: rowCountByTable.TryGetValue(objectId, out var rowCount) ? rowCount : null));
         }
 
         foreach (var (schemaName, functionName, columns) in await ReadClrTableValuedFunctionShapesAsync(connection, catalog.Skipped, cancellationToken))
@@ -899,7 +901,7 @@ public sealed class LiveCatalogReader
         {
             await using var command = connection.CreateReadOnlyCommand(
                 "SELECT CASE WHEN LOWER(CAST(value AS NVARCHAR(60))) IN (N'1', N'on') THEN 1 ELSE 0 END FROM sys.database_scoped_configurations WHERE name = N'LEGACY_CARDINALITY_ESTIMATION';");
-            return await command.ExecuteScalarAsync(cancellationToken) is int on ? on == 1 : false;
+            return await command.ExecuteScalarAsync(cancellationToken) is int on && on == 1;
         }
         catch (SqlException)
         {
@@ -948,9 +950,9 @@ public sealed class LiveCatalogReader
                 catalog.PlanGuides.Add(new CatalogPlanGuide(
                     reader.GetString(0),
                     reader.GetString(1),
-                    reader.IsDBNull(2) ? null : reader.GetString(2),
+                    await reader.IsDBNullAsync(2, cancellationToken) ? null : reader.GetString(2),
                     reader.GetString(3),
-                    reader.IsDBNull(4) ? null : reader.GetString(4)));
+                    await reader.IsDBNullAsync(4, cancellationToken) ? null : reader.GetString(4)));
             }
         }
         catch (SqlException)
@@ -977,7 +979,7 @@ public sealed class LiveCatalogReader
             while (await reader.ReadAsync(cancellationToken))
             {
                 catalog.QueryStoreHints.Add(new CatalogQueryStoreHint(
-                    reader.IsDBNull(0) ? null : reader.GetString(0),
+                    await reader.IsDBNullAsync(0, cancellationToken) ? null : reader.GetString(0),
                     reader.GetString(1),
                     reader.GetString(2)));
             }
@@ -1482,6 +1484,29 @@ public sealed class LiveCatalogReader
         }
 
         return statisticsByTable;
+    }
+
+    private static async Task<Dictionary<int, long>> ReadTableRowCountsAsync(
+        SqlConnection connection, CancellationToken cancellationToken)
+    {
+        const string sql = """
+            SELECT ps.object_id, SUM(ps.row_count)
+            FROM sys.dm_db_partition_stats ps
+            JOIN sys.tables t ON t.object_id = ps.object_id
+            WHERE t.is_ms_shipped = 0 AND ps.index_id IN (0, 1)
+            GROUP BY ps.object_id;
+            """;
+
+        await using var command = connection.CreateReadOnlyCommand(sql);
+
+        var rowCountByTable = new Dictionary<int, long>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            rowCountByTable[reader.GetInt32(0)] = reader.GetInt64(1);
+        }
+
+        return rowCountByTable;
     }
 
     private static async Task<Dictionary<int, (string Name, bool IsReadOnly)>> ReadTableFilegroupsAsync(

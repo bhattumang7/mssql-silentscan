@@ -4,6 +4,7 @@ using SilentScan.Core.Common;
 using SilentScan.Core.Lineage;
 using SilentScan.Core.Parsing;
 using SilentScan.Core.Predicates.Normalization;
+using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Predicates;
 
@@ -44,6 +45,8 @@ public static class CatchAllPredicateScanner
 
         private bool _queryTakesPlanPerBranch;
 
+        private readonly Dictionary<string, SqlType?> _parameterTypes = new(StringComparer.OrdinalIgnoreCase);
+
         private HashSet<string> _previousFormalParameterNames = new(StringComparer.OrdinalIgnoreCase);
 
         public void OnEnterProcedureOrFunctionBody(ProcedureStatementBodyBase node, ModuleWalker walker)
@@ -51,9 +54,11 @@ public static class CatchAllPredicateScanner
             _previousFormalParameterNames = new HashSet<string>(_formalParameterNames, StringComparer.OrdinalIgnoreCase);
 
             _formalParameterNames.Clear();
+            _parameterTypes.Clear();
             foreach (var parameter in node.Parameters)
             {
                 _formalParameterNames.Add(parameter.VariableName.Value);
+                _parameterTypes[parameter.VariableName.Value] = SqlTypeReferenceResolver.Resolve(parameter.DataType, columnCollation: null, catalog.TypeAliases);
             }
         }
 
@@ -159,6 +164,7 @@ public static class CatchAllPredicateScanner
             && (_environment ??= OptimizerEnvironment.From(catalog)).ForStatement(_statementHints).OptimizerLevelAtLeast(OptionalParameterOptimizationMinimumCompatibilityLevel) == Knowledge.Yes
             && !catalog.IsScopedConfigurationDisabled("OPTIONAL_PARAMETER_OPTIMIZATION")
             && !catalog.IsScopedConfigurationDisabled("PARAMETER_SNIFFING")
+            && ParameterSensitivePlanEligibility.ParameterIsEligible(_parameterTypes.GetValueOrDefault(variableName)) != Knowledge.No
             && !StatementHints.UsesHint(_statementHints, "DISABLE_OPTIONAL_PARAMETER_OPTIMIZATION")
             && !StatementHints.OptimizesForUnknown(_statementHints, variableName);
 

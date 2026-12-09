@@ -224,12 +224,31 @@ public static class QueryAntiPatternScanner
         private readonly HashSet<string> _tableVariableNames = new(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> _tableValuedParameterNames = new(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> _scalarParameterNames = new(StringComparer.OrdinalIgnoreCase);
-        private readonly Stack<(bool ComparesAColumnToAParameter, bool IsSelect, bool TakesPlanVariants)> _hintedStatements = new();
+        private readonly Stack<PspStatement> _hintedStatements = new();
+
+        private readonly HashSet<string> _outputParameterNames = new(StringComparer.OrdinalIgnoreCase);
+
+        private bool _inFunctionBody;
+
+        private bool _moduleExcludedFromPlanVariants;
+
+        private sealed class PspStatement(StatementWithCtesAndXmlNamespaces statement, StatementOptimizerModel model, bool takesPlanVariants)
+        {
+            public StatementWithCtesAndXmlNamespaces Statement { get; } = statement;
+
+            public StatementOptimizerModel Model { get; } = model;
+
+            public bool TakesPlanVariants { get; } = takesPlanVariants;
+
+            public List<PspCandidate> Candidates { get; } = [];
+
+            public List<VariableTableReference> TableVariableReads { get; } = [];
+        }
 
         private readonly HashSet<QuerySpecification> _queriesWithoutPlanVariants = [];
 
-        private bool TakesPlanVariants(StatementWithCtesAndXmlNamespaces statement) =>
-            !StatementHints.DisablesParameterSniffing(statement.OptimizerHints)
+        private bool TakesPlanVariants(StatementWithCtesAndXmlNamespaces statement, StatementOptimizerModel model) =>
+            !StatementHints.DisablesParameterSniffing(model.EffectiveHints)
             && !(statement is SelectStatement { QueryExpression: QuerySpecification query } && _queriesWithoutPlanVariants.Contains(query));
 
         private bool IsTableVariable(string name) => _tableVariableNames.Contains(name) || _tableValuedParameterNames.Contains(name);
@@ -257,6 +276,19 @@ public static class QueryAntiPatternScanner
             _tableVariableNames.Clear();
             _tableValuedParameterNames.Clear();
             _inTableFunction = false;
+            _inFunctionBody = node is FunctionStatementBody;
+            _moduleExcludedFromPlanVariants = node switch
+            {
+                ProcedureStatementBody procedureBody => procedureBody.Options.Any(option => option.OptionKind is ProcedureOptionKind.Recompile or ProcedureOptionKind.NativeCompilation),
+                FunctionStatementBody functionBody => functionBody.Options.Any(option => option.OptionKind == FunctionOptionKind.NativeCompilation),
+                _ => false,
+            };
+            _outputParameterNames.Clear();
+            foreach (var parameter in node.Parameters.Where(parameter => parameter.Modifier == ParameterModifier.Output))
+            {
+                _outputParameterNames.Add(parameter.VariableName.Value);
+            }
+
             if (node is FunctionStatementBody { ReturnType: TableValuedFunctionReturnType returned })
             {
                 _inTableFunction = true;
@@ -365,31 +397,204 @@ public static class QueryAntiPatternScanner
                 FindingConfidence.High));
         }
 
-        private const int SelectPspCompatibilityLevel = 160;
-        private const int DataModificationPspCompatibilityLevel = 170;
-
         private void InspectTableVariablePspSkip(VariableTableReference variableRef)
         {
-            if (!IsTableVariable(variableRef.Variable.Name)
-                || !_hintedStatements.TryPeek(out var statement) || !statement.ComparesAColumnToAParameter
-                || !statement.TakesPlanVariants
-                || catalog.IsScopedConfigurationDisabled("PARAMETER_SNIFFING")
-                || catalog.CompatibilityLevel is not { } level
-                || level < (statement.IsSelect ? SelectPspCompatibilityLevel : DataModificationPspCompatibilityLevel)
-                || catalog.IsScopedConfigurationDisabled("PARAMETER_SENSITIVE_PLAN_OPTIMIZATION"))
+            if (IsTableVariable(variableRef.Variable.Name) && _hintedStatements.TryPeek(out var statement))
+            {
+                statement.TableVariableReads.Add(variableRef);
+            }
+        }
+
+        private void CollectPspCandidates(IEnumerable<BooleanExpression> conjuncts, ScopeChain scopeChain, ModuleWalker walker)
+        {
+            if (_hintedStatements.TryPeek(out var statement))
+            {
+                statement.Candidates.AddRange(ParameterSensitivePlanEligibility.CollectCandidates(
+                    conjuncts, scopeChain, walker, name => _variables.Find(name), _scalarParameterNames));
+            }
+        }
+
+        private void ReportTableVariablesThatCostAPlanVariant(PspStatement frame)
+        {
+            if (frame.TableVariableReads.Count == 0 || EvaluatePspEligibility(frame) is not { } unknowns)
             {
                 return;
             }
 
-            Findings.Add(new QueryAntiPatternFinding(
-                QueryAntiPatternFindingKind.TableVariablePspSkip, sourcePath,
-                variableRef.StartLine, variableRef.StartColumn,
-                variableRef.Variable.Name,
-                FindingConfidence.High));
+            foreach (var variableRef in frame.TableVariableReads)
+            {
+                Findings.Add(new QueryAntiPatternFinding(
+                    QueryAntiPatternFindingKind.TableVariablePspSkip, sourcePath,
+                    variableRef.StartLine, variableRef.StartColumn,
+                    DescribePspSkip(variableRef.Variable.Name, unknowns),
+                    FindingConfidence.Low));
+            }
+        }
+
+        private static string DescribePspSkip(string variableName, List<string> unknowns)
+        {
+            var text = $"{variableName}: reading this table variable keeps the statement out of parameter sensitive plan optimization, which would otherwise apply to its equality on a parameter; it only costs a better plan where the column's values are skewed, which a scan cannot see";
+            return unknowns.Count == 0 ? text + "." : $"{text}. Not known to this scan: {string.Join(", ", unknowns)}.";
+        }
+
+        private List<string>? EvaluatePspEligibility(PspStatement frame)
+        {
+            var statement = frame.Statement;
+            var model = frame.Model;
+            var unknowns = new List<string>();
+            if (!frame.TakesPlanVariants || _inFunctionBody || _moduleExcludedFromPlanVariants
+                || !StatementKindIsEligible(statement)
+                || catalog.IsScopedConfigurationDisabled("PARAMETER_SNIFFING")
+                || catalog.IsScopedConfigurationDisabled("PARAMETER_SENSITIVE_PLAN_OPTIMIZATION")
+                || HintsOutOfPsp(model.EffectiveHints)
+                || UsesLocalVariable(statement)
+                || ReferencesOutputParameter(statement)
+                || ContainsConstructWithoutPsp(statement))
+            {
+                return null;
+            }
+
+            switch (model.TraceFlagActive(ParameterSensitivePlanEligibility.DisableParameterSniffingTraceFlag))
+            {
+                case Knowledge.Yes:
+                    return null;
+                case Knowledge.Unknown:
+                    unknowns.Add("whether trace flag 4136 is on");
+                    break;
+            }
+
+            var requiredLevel = statement is SelectStatement ? ParameterSensitivePlanEligibility.SelectLevel : ParameterSensitivePlanEligibility.DataModificationLevel;
+            switch (model.OptimizerLevelAtLeast(requiredLevel))
+            {
+                case Knowledge.No:
+                    return null;
+                case Knowledge.Unknown:
+                    unknowns.Add("the compatibility level the statement is optimized at");
+                    break;
+            }
+
+            if (!model.HintsCertain)
+            {
+                unknowns.Add("the hints of a plan guide or Query Store hint that may apply to the statement");
+            }
+
+            var best = Knowledge.No;
+            var candidateUnknowns = new List<string>();
+            foreach (var candidate in frame.Candidates)
+            {
+                var (verdict, reasons) = JudgeCandidate(candidate, model);
+                if (verdict == Knowledge.Yes)
+                {
+                    best = Knowledge.Yes;
+                    candidateUnknowns = reasons;
+                    break;
+                }
+
+                if (verdict == Knowledge.Unknown && best == Knowledge.No)
+                {
+                    best = Knowledge.Unknown;
+                    candidateUnknowns = reasons;
+                }
+            }
+
+            if (best == Knowledge.No)
+            {
+                return null;
+            }
+
+            unknowns.AddRange(candidateUnknowns);
+            return unknowns;
+        }
+
+        private (Knowledge Verdict, List<string> Unknowns) JudgeCandidate(PspCandidate candidate, StatementOptimizerModel model)
+        {
+            var unknowns = new List<string>();
+            if (StatementHints.OptimizesForUnknown(model.EffectiveHints, candidate.ParameterName)
+                || model.EffectiveHints.OfType<OptimizeForOptimizerHint>().Any())
+            {
+                return (Knowledge.No, unknowns);
+            }
+
+            var table = catalog.Find(candidate.TableQualifiedName);
+            if (table is not { Kind: CatalogTableKind.Table })
+            {
+                return (Knowledge.No, unknowns);
+            }
+
+            var checks = new (Knowledge Result, string Unknown)[]
+            {
+                (ParameterSensitivePlanEligibility.ParameterIsEligible(candidate.ParameterType), $"the type of {candidate.ParameterName}"),
+                (ParameterSensitivePlanEligibility.TypesAreCompatible(candidate.Column.Type, candidate.ParameterType), $"whether {candidate.ParameterName} converts the column"),
+                (ParameterSensitivePlanEligibility.HasStatistics(catalog, table, candidate.Column.Name), $"whether {candidate.Column.Name} has statistics"),
+                (ParameterSensitivePlanEligibility.ReachesTheRowFloor(table), $"the row count of {table.QualifiedName}"),
+            };
+
+            if (checks.Any(check => check.Result == Knowledge.No))
+            {
+                return (Knowledge.No, unknowns);
+            }
+
+            unknowns.AddRange(checks.Where(check => check.Result == Knowledge.Unknown).Select(check => check.Unknown));
+            return (unknowns.Count == 0 ? Knowledge.Yes : Knowledge.Unknown, unknowns);
+        }
+
+        private static bool StatementKindIsEligible(StatementWithCtesAndXmlNamespaces statement) => statement switch
+        {
+            SelectStatement select => select.Into is null,
+            InsertStatement insert => insert.InsertSpecification.InsertSource is not ExecuteInsertSource,
+            _ => true,
+        };
+
+        private static bool HintsOutOfPsp(IList<OptimizerHint> hints) =>
+            hints.Any(hint => hint.HintKind == OptimizerHintKind.Recompile)
+            || StatementHints.UsesHint(hints, "DISABLE_PARAMETER_SENSITIVE_PLAN")
+            || StatementHints.QueryTraceOnFlags(hints).Contains(ParameterSensitivePlanEligibility.DisableParameterSniffingTraceFlag);
+
+        private bool ReferencesOutputParameter(TSqlFragment statement)
+        {
+            var collector = new VariableNameCollector();
+            statement.Accept(collector);
+            return collector.Names.Any(_outputParameterNames.Contains);
+        }
+
+        private bool ContainsConstructWithoutPsp(TSqlFragment statement)
+        {
+            var finder = new ConstructWithoutPspFinder(catalog);
+            statement.Accept(finder);
+            return finder.Found;
+        }
+
+        private sealed class ConstructWithoutPspFinder(DatabaseCatalog catalog) : TSqlFragmentVisitor
+        {
+            private const int MaxStatementCharacters = 15000;
+
+            public bool Found { get; private set; }
+
+            public override void Visit(TSqlStatement node) => Found |= node.LastTokenIndex - node.FirstTokenIndex > 0
+                && node.ScriptTokenStream.Skip(node.FirstTokenIndex).Take(node.LastTokenIndex - node.FirstTokenIndex + 1).Sum(token => token.Text.Length) > MaxStatementCharacters;
+
+            public override void Visit(NamedTableReference node) => Found |= node.SchemaObject.ServerIdentifier is not null;
+
+            public override void Visit(OpenQueryTableReference node) => Found = true;
+
+            public override void Visit(OpenRowsetTableReference node) => Found = true;
+
+            public override void Visit(AdHocTableReference node) => Found = true;
+
+            public override void Visit(BulkOpenRowset node) => Found = true;
+
+            public override void Visit(InternalOpenRowset node) => Found = true;
+
+            public override void Visit(FullTextPredicate node) => Found = true;
+
+            public override void Visit(FullTextTableReference node) => Found = true;
+
+            public override void Visit(SchemaObjectFunctionTableReference node) =>
+                Found |= !(catalog.TryGetTableValuedFunctionKind(SchemaObjectNameHelper.Qualify(node.SchemaObject), out var kind) && kind == TableValuedFunctionKind.Inline);
         }
 
         public void OnEnterSelectStatementScope(SelectStatement node, ModuleWalker walker) =>
-            EnterStatementHints(node);
+            EnterStatementHints(node, walker);
 
         public void OnLeaveSelectStatementScope(SelectStatement node, ModuleWalker walker) =>
             LeaveStatementHints(node);
@@ -463,12 +668,11 @@ public static class QueryAntiPatternScanner
         private static bool HasOptionRecompile(StatementWithCtesAndXmlNamespaces statement) =>
             statement.OptimizerHints.Any(h => h.HintKind == OptimizerHintKind.Recompile);
 
-        private void EnterStatementHints(StatementWithCtesAndXmlNamespaces statement)
+        private void EnterStatementHints(StatementWithCtesAndXmlNamespaces statement, ModuleWalker walker)
         {
-            _statementModels.Push((_environment ??= OptimizerEnvironment.From(catalog)).ForStatement(statement.OptimizerHints));
-            var finder = new ColumnToParameterEqualityFinder(_scalarParameterNames);
-            statement.Accept(finder);
-            _hintedStatements.Push((finder.Found, statement is SelectStatement, TakesPlanVariants(statement) && !UsesLocalVariable(statement)));
+            var model = (_environment ??= OptimizerEnvironment.From(catalog)).ForStatement(statement, statement.OptimizerHints, walker.CurrentProcScope);
+            _statementModels.Push(model);
+            _hintedStatements.Push(new PspStatement(statement, model, TakesPlanVariants(statement, model)));
             if (SeesRealRowCount(statement))
             {
                 _recompileStatementDepth++;
@@ -488,7 +692,7 @@ public static class QueryAntiPatternScanner
         private void LeaveStatementHints(StatementWithCtesAndXmlNamespaces statement)
         {
             _statementModels.Pop();
-            _hintedStatements.Pop();
+            ReportTableVariablesThatCostAPlanVariant(_hintedStatements.Pop());
             if (SeesRealRowCount(statement))
             {
                 _recompileStatementDepth--;
@@ -507,25 +711,34 @@ public static class QueryAntiPatternScanner
 
         public void OnEnterInsertStatementScope(InsertStatement node, ModuleWalker walker)
         {
-            EnterStatementHints(node);
+            EnterStatementHints(node, walker);
             InspectSiteIfNamedTable(node.InsertSpecification.Target);
         }
 
         public void OnEnterUpdateStatementScope(UpdateStatement node, ScopeChain scopeChain, ModuleWalker walker)
         {
-            EnterStatementHints(node);
+            EnterStatementHints(node, walker);
+            CollectPspCandidates(
+                PredicateTreeWalker.FlattenAnd(node.UpdateSpecification.WhereClause?.SearchCondition)
+                    .Concat(ParameterSensitivePlanEligibility.InnerJoinConjuncts(node.UpdateSpecification.FromClause?.TableReferences)),
+                scopeChain, walker);
             InspectSiteIfNamedTable(node.UpdateSpecification.Target);
         }
 
         public void OnEnterDeleteStatementScope(DeleteStatement node, ScopeChain scopeChain, ModuleWalker walker)
         {
-            EnterStatementHints(node);
+            EnterStatementHints(node, walker);
+            CollectPspCandidates(
+                PredicateTreeWalker.FlattenAnd(node.DeleteSpecification.WhereClause?.SearchCondition)
+                    .Concat(ParameterSensitivePlanEligibility.InnerJoinConjuncts(node.DeleteSpecification.FromClause?.TableReferences)),
+                scopeChain, walker);
             InspectSiteIfNamedTable(node.DeleteSpecification.Target);
         }
 
         public void OnEnterMergeStatementScope(MergeStatement node, ScopeChain scopeChain, ModuleWalker walker)
         {
-            EnterStatementHints(node);
+            EnterStatementHints(node, walker);
+            CollectPspCandidates(PredicateTreeWalker.FlattenAnd(node.MergeSpecification.SearchCondition), scopeChain, walker);
             InspectSiteIfNamedTable(node.MergeSpecification.Target);
             InspectSiteIfNamedTable(node.MergeSpecification.TableReference);
             InspectMergeHazards(node.MergeSpecification);
@@ -562,6 +775,10 @@ public static class QueryAntiPatternScanner
         public void OnEnterQuerySpecificationScope(QuerySpecification node, ScopeChain scopeChain, ModuleWalker walker)
         {
             InspectGroupByAll(node);
+            CollectPspCandidates(
+                PredicateTreeWalker.FlattenAnd(node.WhereClause?.SearchCondition)
+                    .Concat(ParameterSensitivePlanEligibility.InnerJoinConjuncts(node.FromClause?.TableReferences)),
+                scopeChain, walker);
 
             var byAlias = scopeChain[0].ByAlias;
 
@@ -581,24 +798,6 @@ public static class QueryAntiPatternScanner
 
                 _tableValuedParameterNames.Add(parameter.VariableName.Value);
             }
-        }
-
-        private sealed class ColumnToParameterEqualityFinder(HashSet<string> parameterNames) : TSqlFragmentVisitor
-        {
-            public bool Found { get; private set; }
-
-            public override void Visit(BooleanComparisonExpression node)
-            {
-                if (node.ComparisonType == BooleanComparisonType.Equals)
-                {
-                    Found |= Compares(node.FirstExpression, node.SecondExpression) || Compares(node.SecondExpression, node.FirstExpression);
-                }
-            }
-
-            private bool Compares(ScalarExpression column, ScalarExpression parameter) =>
-                column is ColumnReferenceExpression
-                && parameter is VariableReference variable
-                && parameterNames.Contains(variable.Name);
         }
 
         internal sealed class ModuleBodyDetector : TSqlFragmentVisitor

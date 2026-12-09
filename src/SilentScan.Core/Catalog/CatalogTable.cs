@@ -32,7 +32,8 @@ public sealed record CatalogTable(
     bool HasFullTextIndex = false,
     IReadOnlyList<string>? SemanticFullTextColumnNames = null,
     string? FullTextKeyColumnName = null,
-    string? PartitioningColumnName = null)
+    string? PartitioningColumnName = null,
+    long? RowCount = null)
 {
 
     public string QualifiedName => SchemaName is null ? Name : $"{SchemaName}.{Name}";

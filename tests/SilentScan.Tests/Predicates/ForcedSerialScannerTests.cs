@@ -1,3 +1,4 @@
+using SilentScan.Core.Catalog;
 using SilentScan.Core.Parsing;
 using SilentScan.Core.Predicates;
 
@@ -12,6 +13,23 @@ public sealed class ForcedSerialScannerTests
         Assert.False(result.HasErrors, string.Join("; ", result.Errors.Select(e => e.Message)));
 
         return ForcedSerialScanner.Scan(result);
+    }
+
+    [Theory]
+    [InlineData(false, FindingConfidence.High)]
+    [InlineData(true, FindingConfidence.Low)]
+    public void SessionContextBelowParallelLevel_IsReportedAtLowConfidenceWhenHintSourcesCannotBeRead(bool hintSourcesUnreadable, FindingConfidence expected)
+    {
+        var result = SqlScriptParser.ParseText(
+            "test.sql",
+            "CREATE TABLE dbo.T (Id INT NOT NULL, Val INT NULL);\nGO\nSELECT t.Id FROM dbo.T AS t WHERE t.Val = CAST(SESSION_CONTEXT(N'k') AS INT);");
+        var catalog = CatalogBuilder.Build([result]);
+        catalog.CompatibilityLevel = 120;
+        catalog.PlanGuidesUnreadable = hintSourcesUnreadable;
+
+        var finding = Assert.Single(ForcedSerialScanner.Scan(result, null, catalog.CompatibilityLevel, false, catalog));
+
+        Assert.Equal(expected, finding.Confidence);
     }
 
     [Theory]

@@ -18,19 +18,19 @@ public sealed partial class OptimizerEnvironment
         bool? queryOptimizerHotfixes,
         IReadOnlySet<int>? globalTraceFlags,
         bool ignoresStatementPins,
-        IReadOnlyList<GuideEntry> planGuides,
-        IReadOnlyList<GuideEntry> queryStoreHints,
-        bool hintSourcesUnreadable)
+        HintSources hintSources)
     {
         DatabaseLevel = databaseLevel;
         LegacyCardinalityEstimation = legacyCardinalityEstimation;
         QueryOptimizerHotfixes = queryOptimizerHotfixes;
         GlobalTraceFlags = globalTraceFlags;
         IgnoresStatementPins = ignoresStatementPins;
-        _planGuides = planGuides;
-        _queryStoreHints = queryStoreHints;
-        _hintSourcesUnreadable = hintSourcesUnreadable;
+        _planGuides = hintSources.PlanGuides;
+        _queryStoreHints = hintSources.QueryStoreHints;
+        _hintSourcesUnreadable = hintSources.Unreadable;
     }
+
+    private readonly record struct HintSources(IReadOnlyList<GuideEntry> PlanGuides, IReadOnlyList<GuideEntry> QueryStoreHints, bool Unreadable);
 
     public int? DatabaseLevel { get; }
 
@@ -50,9 +50,10 @@ public sealed partial class OptimizerEnvironment
         catalog.QueryOptimizerHotfixesEnabled,
         catalog.EnabledGlobalTraceFlags,
         ignoresStatementPins: false,
-        [.. catalog.PlanGuides.Select(guide => new GuideEntry(guide.ScopeObjectQualifiedName, guide.Scope, Normalize(guide.StatementText), guide.HintText))],
-        [.. catalog.QueryStoreHints.Select(hint => new GuideEntry(hint.ObjectQualifiedName, "QUERY_STORE", Normalize(hint.StatementText), hint.HintText))],
-        catalog.PlanGuidesUnreadable || catalog.QueryStoreHintsUnreadable);
+        new HintSources(
+            [.. catalog.PlanGuides.Select(guide => new GuideEntry(guide.ScopeObjectQualifiedName, guide.Scope, Normalize(guide.StatementText), guide.HintText))],
+            [.. catalog.QueryStoreHints.Select(hint => new GuideEntry(hint.ObjectQualifiedName, "QUERY_STORE", Normalize(hint.StatementText), hint.HintText))],
+            catalog.PlanGuidesUnreadable || catalog.QueryStoreHintsUnreadable));
 
     public static OptimizerEnvironment ForLevel(int? databaseLevel) => new(
         databaseLevel,
@@ -60,9 +61,7 @@ public sealed partial class OptimizerEnvironment
         queryOptimizerHotfixes: false,
         globalTraceFlags: new HashSet<int>(),
         ignoresStatementPins: false,
-        [],
-        [],
-        hintSourcesUnreadable: false);
+        new HintSources([], [], Unreadable: false));
 
     public OptimizerEnvironment Retarget(int databaseLevel, bool legacyCardinalityEstimation, bool ignoreStatementPins, bool? queryOptimizerHotfixes = null) => new(
         databaseLevel,
@@ -70,14 +69,14 @@ public sealed partial class OptimizerEnvironment
         queryOptimizerHotfixes ?? QueryOptimizerHotfixes,
         GlobalTraceFlags,
         ignoreStatementPins,
-        _planGuides,
-        _queryStoreHints,
-        _hintSourcesUnreadable);
+        new HintSources(_planGuides, _queryStoreHints, _hintSourcesUnreadable));
 
     public Knowledge LanguageAtLeast(int level) => Compare(LanguageLevel, level);
 
     public static Knowledge Compare(int? actual, int minimum) =>
-        actual is null ? Knowledge.Unknown : actual >= minimum ? Knowledge.Yes : Knowledge.No;
+        actual is not { } known ? Knowledge.Unknown : Verdict(known >= minimum);
+
+    private static Knowledge Verdict(bool holds) => holds ? Knowledge.Yes : Knowledge.No;
 
     public StatementOptimizerModel ForStatement(IList<OptimizerHint> inlineHints, string? moduleName = null, string? statementText = null)
     {

@@ -38,8 +38,8 @@ public sealed class QueryAntiPatternScannerTests
             compatibilityLevel: 170);
 
         var finding = Assert.Single(findings, f => f.Kind == QueryAntiPatternFindingKind.TableVariablePspSkip);
-        Assert.Equal("@ids", finding.DetailText);
-        Assert.Equal(FindingConfidence.High, finding.Confidence);
+        Assert.StartsWith("@ids", finding.DetailText);
+        Assert.Equal(FindingConfidence.Low, finding.Confidence);
     }
 
     [Fact]
@@ -82,12 +82,12 @@ public sealed class QueryAntiPatternScannerTests
         var findings = Scan(
             "CREATE TYPE dbo.IdList AS TABLE (Id INT NOT NULL PRIMARY KEY);\nGO\n"
             + "CREATE PROCEDURE dbo.P @CustomerId INT, @ids dbo.IdList READONLY AS "
-            + "SELECT Id FROM @ids WHERE Id = @CustomerId; "
+            + "SELECT i.Id FROM @ids i JOIN dbo.Big b ON b.Id = i.Id WHERE b.Id = @CustomerId; "
             + "SELECT Id FROM dbo.Big WHERE Id = @CustomerId;",
             compatibilityLevel: 170);
 
         var finding = Assert.Single(findings, f => f.Kind == QueryAntiPatternFindingKind.TableVariablePspSkip);
-        Assert.Equal("@ids", finding.DetailText);
+        Assert.StartsWith("@ids", finding.DetailText);
     }
 
     [Fact]
@@ -1000,7 +1000,7 @@ public sealed class QueryAntiPatternScannerTests
     {
         var findings = Scan(
             "CREATE TYPE dbo.IdList AS TABLE (Id INT NOT NULL PRIMARY KEY);\nGO\n"
-            + "ALTER PROCEDURE dbo.P @id INT, @ids dbo.IdList READONLY AS SELECT Id FROM @ids WHERE Id = @id;",
+            + "ALTER PROCEDURE dbo.P @id INT, @ids dbo.IdList READONLY AS SELECT i.Id FROM @ids i JOIN dbo.Big b ON b.Id = i.Id WHERE b.Id = @id;",
             compatibilityLevel: 170);
 
         Assert.Single(findings, f => f.Kind == QueryAntiPatternFindingKind.TableVariablePspSkip);
@@ -1011,32 +1011,32 @@ public sealed class QueryAntiPatternScannerTests
     {
         var findings = Scan(
             "CREATE TYPE dbo.IdList AS TABLE (Id INT NOT NULL PRIMARY KEY);\nGO\n"
-            + "CREATE OR ALTER PROCEDURE dbo.P @id INT, @ids dbo.IdList READONLY AS SELECT Id FROM @ids WHERE Id = @id;",
+            + "CREATE OR ALTER PROCEDURE dbo.P @id INT, @ids dbo.IdList READONLY AS SELECT i.Id FROM @ids i JOIN dbo.Big b ON b.Id = i.Id WHERE b.Id = @id;",
             compatibilityLevel: 170);
 
         Assert.Single(findings, f => f.Kind == QueryAntiPatternFindingKind.TableVariablePspSkip);
     }
 
     [Fact]
-    public void AlterFunction_TableValuedParameterReadAsTableSource_AtCompat170_FiresTableVariablePspSkip()
+    public void AlterFunction_TableValuedParameterReadAsTableSource_AtCompat170_NeverFiresTableVariablePspSkip()
     {
         var findings = Scan(
             "CREATE TYPE dbo.IdList AS TABLE (Id INT NOT NULL PRIMARY KEY);\nGO\n"
             + "ALTER FUNCTION dbo.F (@id INT, @ids dbo.IdList READONLY) RETURNS TABLE AS RETURN SELECT Id FROM @ids WHERE Id = @id;",
             compatibilityLevel: 170);
 
-        Assert.Single(findings, f => f.Kind == QueryAntiPatternFindingKind.TableVariablePspSkip);
+        Assert.DoesNotContain(findings, f => f.Kind == QueryAntiPatternFindingKind.TableVariablePspSkip);
     }
 
     [Fact]
-    public void CreateOrAlterFunction_TableValuedParameterReadAsTableSource_AtCompat170_FiresTableVariablePspSkip()
+    public void CreateOrAlterFunction_TableValuedParameterReadAsTableSource_AtCompat170_NeverFiresTableVariablePspSkip()
     {
         var findings = Scan(
             "CREATE TYPE dbo.IdList AS TABLE (Id INT NOT NULL PRIMARY KEY);\nGO\n"
             + "CREATE OR ALTER FUNCTION dbo.F (@id INT, @ids dbo.IdList READONLY) RETURNS TABLE AS RETURN SELECT Id FROM @ids WHERE Id = @id;",
             compatibilityLevel: 170);
 
-        Assert.Single(findings, f => f.Kind == QueryAntiPatternFindingKind.TableVariablePspSkip);
+        Assert.DoesNotContain(findings, f => f.Kind == QueryAntiPatternFindingKind.TableVariablePspSkip);
     }
 
     [Fact]
@@ -1089,14 +1089,14 @@ public sealed class QueryAntiPatternScannerTests
     }
 
     [Fact]
-    public void CreateFunction_TableValuedParameterReadAsTableSource_AtCompat170_FiresTableVariablePspSkip()
+    public void CreateFunction_TableValuedParameterReadAsTableSource_AtCompat170_NeverFiresTableVariablePspSkip()
     {
         var findings = Scan(
             "CREATE TYPE dbo.IdList AS TABLE (Id INT NOT NULL PRIMARY KEY);\nGO\n"
             + "CREATE FUNCTION dbo.F (@id INT, @ids dbo.IdList READONLY) RETURNS TABLE AS RETURN SELECT Id FROM @ids WHERE Id = @id;",
             compatibilityLevel: 170);
 
-        Assert.Single(findings, f => f.Kind == QueryAntiPatternFindingKind.TableVariablePspSkip);
+        Assert.DoesNotContain(findings, f => f.Kind == QueryAntiPatternFindingKind.TableVariablePspSkip);
     }
 
     [Fact]
@@ -1351,7 +1351,7 @@ public sealed class QueryAntiPatternScannerTests
     }
 
     [Theory]
-    [InlineData(160, "SELECT Id FROM @ids WHERE Id = @id;", true)]
+    [InlineData(160, "SELECT i.Id FROM @ids i JOIN dbo.Big b ON b.Id = i.Id WHERE b.Id = @id;", true)]
     [InlineData(160, "DELETE FROM dbo.Big WHERE Id = @id AND Id IN (SELECT Id FROM @ids);", false)]
     [InlineData(160, "INSERT INTO dbo.Big (Id) SELECT Id FROM @ids WHERE Id = @id;", false)]
     [InlineData(170, "DELETE FROM dbo.Big WHERE Id = @id AND Id IN (SELECT Id FROM @ids);", true)]

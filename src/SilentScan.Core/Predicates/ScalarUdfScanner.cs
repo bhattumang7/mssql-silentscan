@@ -67,7 +67,7 @@ public static class ScalarUdfScanner
         {
             public bool Disabled => ByHint || OverReferenceLimit;
 
-            public bool Contains(int offset) => offset >= Start && offset < End;
+            public bool Covers(int offset) => offset >= Start && offset < End;
         }
 
         private readonly List<(int Start, int End)> _statementOrderByRegions = [];
@@ -392,7 +392,7 @@ public static class ScalarUdfScanner
                 return;
             }
 
-            var enclosing = _inliningStatements.FindAll(r => r.Contains(node.StartOffset));
+            var enclosing = _inliningStatements.FindAll(r => r.Covers(node.StartOffset));
             var model = enclosing.OrderBy(r => r.End - r.Start).FirstOrDefault()?.Model ?? Optimizer.ForStatement([]);
             var (inlineability, blocker) = ScalarUdfInlineabilityClassifier.Classify(info, model.PreOptimizerLevel, catalog.IsScopedConfigurationDisabled("TSQL_SCALAR_UDF_INLINING"));
             if (inlineability == ScalarUdfInlineability.Inlineable && !enclosing.Exists(r => r.Disabled))
