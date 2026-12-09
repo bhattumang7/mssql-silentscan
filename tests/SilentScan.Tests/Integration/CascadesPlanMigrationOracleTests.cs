@@ -438,6 +438,81 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
         Assert.NotNull(unionDistinctPlan.Plan);
     }
 
+    [Fact]
+    public async Task BatchModeOnRowstore_AndForceOrder_MatchSqlServer2025()
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            CREATE TABLE dbo.BigFact (
+                FactId INT NOT NULL PRIMARY KEY CLUSTERED,
+                Grp INT NOT NULL,
+                Val INT NOT NULL
+            );
+            GO
+            WITH N AS (
+                SELECT TOP (150000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n
+                FROM sys.all_objects a CROSS JOIN sys.all_objects b
+            )
+            INSERT INTO dbo.BigFact (FactId, Grp, Val)
+            SELECT n, ((n - 1) % 100) + 1, n % 1000 FROM N;
+            GO
+            UPDATE STATISTICS dbo.BigFact WITH FULLSCAN;
+            """,
+            _databaseName);
+
+        var connectionString = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connectionString).ReadAsync();
+
+        var bmorSql = "SELECT Grp, SUM(Val) FROM dbo.BigFact GROUP BY Grp OPTION (MAXDOP 4);";
+        var hasBatchAt140 = await HasBatchModeAtCompatAsync(connectionString, bmorSql, 140);
+        var hasBatchAt150 = await HasBatchModeAtCompatAsync(connectionString, bmorSql, 150);
+        Assert.False(hasBatchAt140);
+        Assert.True(hasBatchAt150);
+
+        var migration = PlanRegressionAnalyzer.AnalyzeStatement(
+            ParseSelect(bmorSql),
+            catalog,
+            new PlanRegressionRequest(
+                "bmor-oracle.sql",
+                CardinalityModelOptions.New(140),
+                CardinalityModelOptions.New(150)));
+        Assert.Equal(PlanMigrationVerdict.Improved, migration.Verdict);
+    }
+
+    private static async Task<bool> HasBatchModeAtCompatAsync(string connectionString, string sql, int compatLevel)
+    {
+        await using var connection = new SqlConnection(connectionString);
+        await connection.OpenAsync();
+        await using (var compatCmd = connection.CreateCommand())
+        {
+            compatCmd.CommandText = $"ALTER DATABASE [{connection.Database}] SET COMPATIBILITY_LEVEL = {compatLevel};";
+            await compatCmd.ExecuteNonQueryAsync();
+        }
+
+        await using (var onCmd = connection.CreateCommand())
+        {
+            onCmd.CommandText = "SET SHOWPLAN_XML ON;";
+            await onCmd.ExecuteNonQueryAsync();
+        }
+
+        try
+        {
+            await using var cmd = connection.CreateCommand();
+            cmd.CommandText = sql;
+            var xmlText = (string)(await cmd.ExecuteScalarAsync())!;
+            var doc = XDocument.Parse(xmlText);
+            XNamespace ns = "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
+            return doc.Descendants(ns + "RelOp")
+                .Any(e => string.Equals(e.Attribute("EstimatedExecutionMode")?.Value, "Batch", StringComparison.OrdinalIgnoreCase));
+        }
+        finally
+        {
+            await using var offCmd = connection.CreateCommand();
+            offCmd.CommandText = "SET SHOWPLAN_XML OFF;";
+            await offCmd.ExecuteNonQueryAsync();
+        }
+    }
+
     private static Microsoft.SqlServer.TransactSql.ScriptDom.SelectStatement ParseSelectFromBatch(string sql, int statementIndex)
     {
         var parsed = SqlScriptParser.ParseText("oracle.sql", sql);

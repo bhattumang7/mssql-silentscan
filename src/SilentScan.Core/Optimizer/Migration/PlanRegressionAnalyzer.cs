@@ -256,7 +256,7 @@ public static class PlanRegressionAnalyzer
             new JoinChildInput(probe.Cost, probe.EstimatedRows, probe.AverageRowBytes),
             outRows,
             ctx,
-            new HashJoinOptions(plan.Details.KeyColumnCount, plan.Details.JoinKind == JoinKind.FullOuter, grantKb));
+            new HashJoinOptions(plan.Details.KeyColumnCount, plan.Details.JoinKind == JoinKind.FullOuter, grantKb, plan.IsBatchMode));
         return (outRows, cost);
     }
 
@@ -289,8 +289,11 @@ public static class PlanRegressionAnalyzer
             child.EstimatedRows,
             plan.AverageRowBytes,
             ctx,
-            new SortOptions(plan.Details.IsTopNSort, plan.Details.TopN, grantKb));
-        return (child.EstimatedRows, cost);
+            new SortOptions(plan.Details.IsTopNSort, plan.Details.TopN, grantKb, plan.IsBatchMode));
+        var outRows = plan.Details.IsTopNSort && plan.Details.TopN is > 0
+            ? Math.Min(plan.Details.TopN.Value, child.EstimatedRows)
+            : child.EstimatedRows;
+        return (outRows, cost);
     }
 
     private static (double Rows, OperatorCost Cost) RecostStreamAgg(
@@ -308,14 +311,16 @@ public static class PlanRegressionAnalyzer
         PhysicalPlanNode child,
         CostModelContext ctx)
     {
-        var groups = Math.Min(plan.EstimatedRows, child.EstimatedRows);
+        var compiledChildRows = plan.Children.Count > 0 ? Math.Max(1.0, plan.Children[0].EstimatedRows) : 1.0;
+        var growthRatio = child.EstimatedRows > compiledChildRows ? child.EstimatedRows / compiledChildRows : 1.0;
+        var groups = Math.Min(child.EstimatedRows, Math.Max(1.0, plan.EstimatedRows * growthRatio));
         var grantKb = plan.Details.CompiledMemoryGrantKb > 0 ? plan.Details.CompiledMemoryGrantKb : (double?)null;
         var cost = OperatorCostModel.CostHashAggregate(
             child.Cost,
             child.EstimatedRows,
             groups,
             ctx,
-            new HashAggregateOptions(plan.AverageRowBytes, plan.Details.KeyColumnCount, plan.Details.HasAggregateExpressions, grantKb));
+            new HashAggregateOptions(plan.AverageRowBytes, plan.Details.KeyColumnCount, plan.Details.HasAggregateExpressions, grantKb, plan.IsBatchMode));
         return (groups, cost);
     }
 
@@ -427,7 +432,10 @@ public static class PlanRegressionAnalyzer
 
         if (plan.EstimatedRows > 0 && leftRows > 0 && rightRows > 0)
         {
-            return plan.EstimatedRows;
+            var compiledLeft = plan.Children.Count > 0 ? Math.Max(1.0, plan.Children[0].EstimatedRows) : leftRows;
+            var compiledRight = plan.Children.Count > 1 ? Math.Max(1.0, plan.Children[1].EstimatedRows) : rightRows;
+            var scale = (leftRows / compiledLeft) * (rightRows / compiledRight);
+            return Math.Max(1.0, plan.EstimatedRows * scale);
         }
 
         return Math.Max(1.0, Math.Max(leftRows, rightRows));
@@ -493,13 +501,20 @@ public static class PlanRegressionAnalyzer
         var scaledCatalog = Math.Abs(request.ScaleFactor - 1.0) > 1e-9
             ? CatalogStatisticsScaler.ScaleCatalog(catalog, request.ScaleFactor)
             : catalog;
-        var costCtx = CostModelContext.From(scaledCatalog);
         var empirical = ScaleEmpirical(request.Empirical ?? EmpiricalCardinalityContext.Empty, request.ScaleFactor);
-        var hints = statement is SelectStatement sel ? sel.OptimizerHints : [];
+        var hints = GetStatementHints(statement);
+        var statementMaxDop = StatementHints.MaxDopValue(hints);
+        var batchModeDisabledByHint = StatementHints.UsesHint(hints, "DISALLOW_BATCH_MODE")
+            || StatementHints.UsesHint(hints, "DISABLE_BATCH_MODE_ON_ROWSTORE");
+
+        var currentOptions = ApplyStatementHints(request.CurrentOptions, hints);
+        var targetOptions = ApplyStatementHints(request.TargetOptions, hints);
+        var oldCostCtx = CostModelContext.From(scaledCatalog, statementMaxDop, currentOptions.EffectiveCompatibilityLevel, batchModeDisabledByHint);
+        var newCostCtx = CostModelContext.From(scaledCatalog, statementMaxDop, targetOptions.EffectiveCompatibilityLevel, batchModeDisabledByHint);
 
         var logicalTree = QueryToLogicalTreeBuilder.BuildFromStatement(statement, scaledCatalog);
-        var oldResult = CascadesOptimizer.OptimizeLogical(logicalTree, request.CurrentOptions, costCtx, hints);
-        var newResult = CascadesOptimizer.OptimizeLogical(logicalTree, request.TargetOptions, costCtx, hints);
+        var oldResult = CascadesOptimizer.OptimizeLogical(logicalTree, currentOptions, oldCostCtx, hints);
+        var newResult = CascadesOptimizer.OptimizeLogical(logicalTree, targetOptions, newCostCtx, hints);
 
         if (oldResult.IsUnmodeled || newResult.IsUnmodeled || oldResult.Plan is null || newResult.Plan is null)
         {
@@ -520,8 +535,8 @@ public static class PlanRegressionAnalyzer
 
         var oldSig = oldResult.Plan.Signature();
         var newSig = newResult.Plan.Signature();
-        var oldTrue = RecostPlan(oldResult.Plan, empirical, costCtx).Cost.SubtreeCost;
-        var newTrue = RecostPlan(newResult.Plan, empirical, costCtx).Cost.SubtreeCost;
+        var oldTrue = RecostPlan(oldResult.Plan, empirical, oldCostCtx).Cost.SubtreeCost;
+        var newTrue = RecostPlan(newResult.Plan, empirical, newCostCtx).Cost.SubtreeCost;
 
         var verdict = ClassifyVerdict(oldSig, newSig, oldTrue, newTrue);
         string? recommendedHint = null;
@@ -529,7 +544,17 @@ public static class PlanRegressionAnalyzer
 
         if (verdict == PlanMigrationVerdict.Regression)
         {
-            (recommendedHint, fixedCost) = FindBestFixHint(logicalTree, hints, request.CurrentOptions, request.TargetOptions, costCtx, empirical, oldTrue);
+            (recommendedHint, fixedCost) = FindBestFixHint(
+                logicalTree,
+                hints,
+                scaledCatalog,
+                statementMaxDop,
+                batchModeDisabledByHint,
+                currentOptions,
+                targetOptions,
+                newCostCtx,
+                empirical,
+                oldTrue);
         }
 
         var summary = BuildSummary(verdict, oldSig, newSig, oldTrue, newTrue, recommendedHint, fixedCost);
@@ -565,29 +590,116 @@ public static class PlanRegressionAnalyzer
             : PlanMigrationVerdict.Safe;
     }
 
+    private static IList<OptimizerHint> GetStatementHints(TSqlStatement statement) => statement switch
+    {
+        SelectStatement sel => sel.OptimizerHints,
+        InsertStatement ins => ins.OptimizerHints,
+        UpdateStatement upd => upd.OptimizerHints,
+        DeleteStatement del => del.OptimizerHints,
+        _ => [],
+    };
+
+    private static CardinalityModelOptions ApplyStatementHints(CardinalityModelOptions baseOptions, IList<OptimizerHint> hints)
+    {
+        if (hints.Count == 0)
+        {
+            return baseOptions;
+        }
+
+        var opts = baseOptions;
+        if (StatementHints.CompatibilityLevelOverride(hints) is { } levelOverride)
+        {
+            opts = opts with { EffectiveCompatibilityLevel = levelOverride };
+        }
+
+        if (StatementHints.ForcesLegacyCardinalityEstimation(hints))
+        {
+            opts = CardinalityModelOptions.Legacy(opts.EffectiveCompatibilityLevel);
+        }
+        else if (StatementHints.ForcesDefaultCardinalityEstimation(hints))
+        {
+            opts = opts.EffectiveCompatibilityLevel >= 120
+                ? CardinalityModelOptions.New(opts.EffectiveCompatibilityLevel)
+                : CardinalityModelOptions.Legacy(opts.EffectiveCompatibilityLevel);
+        }
+
+        if (StatementHints.UsesHint(hints, "ASSUME_FULL_INDEPENDENCE_FOR_FILTER_ESTIMATES"))
+        {
+            opts = opts with { FilterStrategy = FilterCombinationStrategy.Independence };
+        }
+        else if (StatementHints.UsesHint(hints, "ASSUME_MIN_SELECTIVITY_FOR_FILTER_ESTIMATES"))
+        {
+            opts = opts with { FilterStrategy = FilterCombinationStrategy.MinSelectivity };
+        }
+
+        if (StatementHints.UsesHint(hints, "ASSUME_JOIN_PREDICATE_DEPENDS_ON_FILTERS"))
+        {
+            opts = opts with { AssumeJoinPredicateDependsOnFilters = true };
+        }
+
+        if (StatementHints.UsesHint(hints, "DISABLE_DEFERRED_COMPILATION_TV"))
+        {
+            opts = opts with { DeferredTableVariableCompilation = false };
+        }
+        else if (StatementHints.UsesHint(hints, "FORCE_DEFERRED_COMPILATION_TV"))
+        {
+            opts = opts with { DeferredTableVariableCompilation = true };
+        }
+
+        return opts;
+    }
+
     private static (string? Hint, double? FixedCost) FindBestFixHint(
         ILogicalOp logicalTree,
         IList<OptimizerHint> hints,
+        DatabaseCatalog scaledCatalog,
+        int? statementMaxDop,
+        bool batchModeDisabledByHint,
         CardinalityModelOptions currentOptions,
         CardinalityModelOptions targetOptions,
-        CostModelContext costCtx,
+        CostModelContext targetCostCtx,
         EmpiricalCardinalityContext empirical,
         double oldTrueCost)
     {
+        string? bestHint = null;
+        double? bestCost = null;
+        var acceptableCeiling = oldTrueCost * 1.10;
+
         foreach (var (hintName, apply) in CandidateFixHints)
         {
             var candidateOpts = apply(targetOptions);
-            var candidateResult = CascadesOptimizer.OptimizeLogical(logicalTree, candidateOpts, costCtx, hints);
+            var candidateResult = CascadesOptimizer.OptimizeLogical(logicalTree, candidateOpts, targetCostCtx, hints);
             if (candidateResult.Plan is null)
             {
                 continue;
             }
 
-            var candidateTrue = RecostPlan(candidateResult.Plan, empirical, costCtx).Cost.SubtreeCost;
-            if (candidateTrue <= oldTrueCost * 1.10)
+            var candidateTrue = RecostPlan(candidateResult.Plan, empirical, targetCostCtx).Cost.SubtreeCost;
+            if (candidateTrue <= acceptableCeiling && (bestCost is null || candidateTrue < bestCost.Value))
             {
-                return (hintName, candidateTrue);
+                bestHint = hintName;
+                bestCost = candidateTrue;
             }
+        }
+
+        if (targetCostCtx.BatchModeEnabled)
+        {
+            var noBatchCtx = targetCostCtx with { BatchModeEnabled = false };
+            var noBatchResult = CascadesOptimizer.OptimizeLogical(logicalTree, targetOptions, noBatchCtx, hints);
+            if (noBatchResult.Plan is not null)
+            {
+                var noBatchTrue = RecostPlan(noBatchResult.Plan, empirical, noBatchCtx).Cost.SubtreeCost;
+                if (noBatchTrue <= acceptableCeiling && (bestCost is null || noBatchTrue < bestCost.Value))
+                {
+                    bestHint = "DISALLOW_BATCH_MODE";
+                    bestCost = noBatchTrue;
+                }
+            }
+        }
+
+        if (bestHint is not null)
+        {
+            return (bestHint, bestCost);
         }
 
         var curLevel = currentOptions.EffectiveCompatibilityLevel;
@@ -596,11 +708,12 @@ public static class PlanRegressionAnalyzer
             var compatOpts = curLevel < 120
                 ? CardinalityModelOptions.Legacy(curLevel)
                 : targetOptions with { EffectiveCompatibilityLevel = curLevel };
-            var compatResult = CascadesOptimizer.OptimizeLogical(logicalTree, compatOpts, costCtx, hints);
+            var compatCostCtx = CostModelContext.From(scaledCatalog, statementMaxDop, curLevel, batchModeDisabledByHint);
+            var compatResult = CascadesOptimizer.OptimizeLogical(logicalTree, compatOpts, compatCostCtx, hints);
             if (compatResult.Plan is not null)
             {
-                var compatTrue = RecostPlan(compatResult.Plan, empirical, costCtx).Cost.SubtreeCost;
-                if (compatTrue <= oldTrueCost * 1.10)
+                var compatTrue = RecostPlan(compatResult.Plan, empirical, compatCostCtx).Cost.SubtreeCost;
+                if (compatTrue <= acceptableCeiling)
                 {
                     return ($"QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_{curLevel}", compatTrue);
                 }

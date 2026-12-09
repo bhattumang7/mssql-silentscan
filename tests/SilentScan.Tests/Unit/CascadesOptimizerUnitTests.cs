@@ -433,4 +433,94 @@ public sealed class CascadesOptimizerUnitTests
         Assert.Equal(6, batch.Coverage.ModeledStatements);
         Assert.Equal(0, batch.Coverage.UnmodeledStatements);
     }
+
+    [Fact]
+    public void BatchModeThreshold_PerTargetCostContext_AndRecostPreservation_MatchSqlServer()
+    {
+        var intType = new SqlType(SqlTypeCategory.Int);
+        var makeTable = (string name, long rows) => new CatalogTable(
+            SchemaName: "dbo",
+            Name: name,
+            Kind: CatalogTableKind.Table,
+            Columns:
+            [
+                new CatalogColumn("Id", intType, false, false, false, false),
+                new CatalogColumn("Grp", intType, false, false, false, false),
+            ],
+            Indexes:
+            [
+                new CatalogIndex($"PK_{name}", CatalogIndexKind.PrimaryKey, true, ["Id"], [], IsClustered: true, PageCount: Math.Max(1, rows / 400)),
+            ],
+            SourcePath: $"dbo.{name}",
+            SourceLine: 0,
+            Statistics:
+            [
+                new CatalogStatisticsInfo(
+                    $"ST_{name}_Grp",
+                    false,
+                    false,
+                    ["Grp"],
+                    Properties: new CatalogStatisticsProperties(rows, rows, 2, rows, 0),
+                    HistogramStepsRaw:
+                    [
+                        new CatalogHistogramStep(1, "1", 0.0, rows / 100.0, 0.0, 0.0),
+                        new CatalogHistogramStep(100, "100", rows * 0.99, rows / 100.0, 99.0, rows / 100.0),
+                    ],
+                    DensityVectorRaw: [new CatalogDensityVectorEntry(["Grp"], 0.01, 4.0)]),
+            ],
+            RowCount: rows,
+            DataPageCount: Math.Max(1, rows / 400));
+
+        var catalog = new DatabaseCatalog { CompatibilityLevel = 140 };
+        catalog.AddOrReplace(makeTable("Medium", 50_000));
+        catalog.AddOrReplace(makeTable("Large", 200_000));
+
+        var ctx160 = CostModelContext.From(catalog, statementMaxDop: 4, compatibilityLevelOverride: 160);
+        var mediumPlan = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT Grp, COUNT(*) FROM dbo.Medium GROUP BY Grp;"),
+            catalog,
+            CardinalityModelOptions.New(160),
+            ctx160);
+        var largePlan = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT Grp, COUNT(*) FROM dbo.Large GROUP BY Grp;"),
+            catalog,
+            CardinalityModelOptions.New(160),
+            ctx160);
+
+        Assert.False(ContainsBatchModeOperator(mediumPlan.Plan!));
+        Assert.True(ContainsBatchModeOperator(largePlan.Plan!));
+
+        var migration = PlanRegressionAnalyzer.AnalyzeStatement(
+            ParseSelect("SELECT Grp, COUNT(*) FROM dbo.Large GROUP BY Grp;"),
+            catalog,
+            new PlanRegressionRequest(
+                "bmor.sql",
+                CardinalityModelOptions.New(140),
+                CardinalityModelOptions.New(170)));
+
+        Assert.Equal(PlanMigrationVerdict.Improved, migration.Verdict);
+        Assert.True(migration.NewTrueCost < migration.OldTrueCost);
+    }
+
+    [Fact]
+    public void ForceOrderHint_PreservesJoinInputOrder()
+    {
+        var catalog = BuildSampleCatalog();
+        var ceOpts = CardinalityModelOptions.New(160);
+        var costCtx = CostModelContext.Serial(160);
+
+        var freeStmt = ParseSelect("SELECT o.OrderId, r.RegionCode FROM dbo.Orders o INNER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode;");
+        var forcedStmt = ParseSelect("SELECT o.OrderId, r.RegionCode FROM dbo.Orders o INNER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode OPTION (FORCE ORDER);");
+
+        var freePlan = CascadesOptimizer.Optimize(freeStmt, catalog, ceOpts, costCtx, freeStmt.OptimizerHints);
+        var forcedPlan = CascadesOptimizer.Optimize(forcedStmt, catalog, ceOpts, costCtx, forcedStmt.OptimizerHints);
+
+        Assert.NotNull(freePlan.Plan);
+        Assert.NotNull(forcedPlan.Plan);
+        Assert.Contains("Regions", freePlan.Plan!.Children[0].Signature(), StringComparison.Ordinal);
+        Assert.Contains("Orders", forcedPlan.Plan!.Children[0].Signature(), StringComparison.Ordinal);
+    }
+
+    private static bool ContainsBatchModeOperator(PhysicalPlanNode node) =>
+        node.IsBatchMode || node.Children.Any(ContainsBatchModeOperator);
 }

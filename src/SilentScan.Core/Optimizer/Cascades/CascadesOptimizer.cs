@@ -89,7 +89,8 @@ public static class CascadesOptimizer
             }
         }
 
-        var commuteInSearch1 = rootGroup.TableCount <= 4;
+        var forceOrder = HasJoinHint(effectiveHints, OptimizerHintKind.ForceOrder);
+        var commuteInSearch1 = !forceOrder && rootGroup.TableCount <= 4;
         if (commuteInSearch1)
         {
             ExploreMemo(memo, ceOptions);
@@ -103,7 +104,7 @@ public static class CascadesOptimizer
 
         if (rootGroup.TableCount >= 5)
         {
-            (bestPlan, completedStage) = RunSearch2(memo, rootGroupId, bestPlan, joinHints, costContext, ceOptions);
+            (bestPlan, completedStage) = RunSearch2(memo, rootGroupId, bestPlan, !forceOrder, joinHints, costContext, ceOptions);
         }
 
         return new OptimizationResult(bestPlan, completedStage, bestPlan is null, bestPlan is null ? "No valid physical plan found." : null);
@@ -170,14 +171,19 @@ public static class CascadesOptimizer
         CascadesMemo memo,
         int rootGroupId,
         PhysicalPlanNode? bestSoFar,
+        bool allowCommute,
         JoinHintFlags joinHints,
         CostModelContext costContext,
         CardinalityModelOptions ceOptions)
     {
-        ExploreMemo(memo, ceOptions);
+        if (allowCommute)
+        {
+            ExploreMemo(memo, ceOptions);
+        }
+
         ClearWinners(memo);
         var allowParallel = costContext.EffectiveDop > 1 && (bestSoFar?.Cost.SubtreeCost ?? double.MaxValue) > costContext.CostThresholdForParallelism;
-        var s2 = new SearchSettings(true, true, allowParallel, joinHints, ceOptions);
+        var s2 = new SearchSettings(true, allowCommute, allowParallel, joinHints, ceOptions);
         var props = allowParallel ? PhysicalProperties.AnyParallel : PhysicalProperties.AnySerial;
         var s2Plan = OptimizeGroup(memo, rootGroupId, props, s2, costContext);
         s2Plan = WrapWithGatherIfParallel(s2Plan, costContext.EffectiveDop);
@@ -284,7 +290,15 @@ public static class CascadesOptimizer
     {
         var rightCol = predicate.RightColumnName;
         var leftCol = predicate.LeftColumnName;
-        return new JoinPredicate(rightCol, leftCol, predicate.Operator);
+        var flippedOp = predicate.Operator switch
+        {
+            ComparisonOperator.LessThan => ComparisonOperator.GreaterThan,
+            ComparisonOperator.LessThanOrEqual => ComparisonOperator.GreaterThanOrEqual,
+            ComparisonOperator.GreaterThan => ComparisonOperator.LessThan,
+            ComparisonOperator.GreaterThanOrEqual => ComparisonOperator.LessThanOrEqual,
+            _ => predicate.Operator,
+        };
+        return new JoinPredicate(rightCol, leftCol, flippedOp);
     }
 
     private static PhysicalPlanNode? OptimizeGroup(
@@ -914,7 +928,7 @@ public static class CascadesOptimizer
         JoinImplementArgs args,
         CostModelContext ctx)
     {
-        var useBatch = ctx.BatchModeEnabled && Math.Max(args.LeftGroup.EstimatedRows, args.RightGroup.EstimatedRows) >= 10_000.0;
+        var useBatch = ctx.BatchModeEnabled && Math.Max(args.LeftGroup.EstimatedRows, args.RightGroup.EstimatedRows) >= CostConstants.BatchModeRowstoreThreshold;
         var hashCost = OperatorCostModel.CostHashJoin(
             new JoinChildInput(args.LeftPlan.Cost, args.LeftGroup.EstimatedRows, args.LeftGroup.AverageRowBytes),
             new JoinChildInput(args.RightPlan.Cost, args.RightGroup.EstimatedRows, args.RightGroup.AverageRowBytes),
@@ -1020,11 +1034,18 @@ public static class CascadesOptimizer
             var rowsPerExec = Math.Max(1.0, rightBaseRows / Math.Max(1.0, distinctRight));
             var idxPages = Math.Max(1.0, index.PageCount ?? rightTablePages);
 
+            var rightRequiredCols = args.RightGroup.LogicalExpressions
+                .Select(e => e.LogicalOp)
+                .OfType<LogGet>()
+                .Select(g => g.RequiredColumns)
+                .FirstOrDefault() ?? [];
+            var isCovering = index.IsClustered || IndexCovers(args.RightTable, index, rightRequiredCols);
+
             var singleSeekCost = OperatorCostModel.CostRangeScanOrSeek(rowsPerExec, rightBaseRows, idxPages, isSeek: true, ctx);
             var seekKind = index.IsClustered ? PhysicalOperatorKind.ClusteredIndexSeek : PhysicalOperatorKind.IndexSeek;
             var seekPrefix = index.IsClustered ? "ClusteredIndexSeek" : "IndexSeek";
 
-            var seekNode = new PhysicalPlanNode(
+            var innerNode = new PhysicalPlanNode(
                 seekKind,
                 $"{seekPrefix}({args.RightTable.QualifiedName}.{index.Name})",
                 rowsPerExec,
@@ -1037,13 +1058,37 @@ public static class CascadesOptimizer
                 IsParallel = args.Parallel,
             };
 
+            var innerSingleExecCost = singleSeekCost;
+            if (!isCovering)
+            {
+                var lookupCost = OperatorCostModel.CostKeyOrRidLookup(rowsPerExec, rightTablePages, isOrdered: false, ctx);
+                innerSingleExecCost = new OperatorCost(
+                    singleSeekCost.IoCost + lookupCost.IoCost,
+                    singleSeekCost.CpuCost + lookupCost.CpuCost,
+                    singleSeekCost.SubtreeCost + lookupCost.SubtreeCost,
+                    Math.Max(singleSeekCost.MemoryGrantKb, lookupCost.MemoryGrantKb),
+                    singleSeekCost.SpillIoCost + lookupCost.SpillIoCost);
+                innerNode = new PhysicalPlanNode(
+                    PhysicalOperatorKind.KeyLookup,
+                    $"KeyLookup({args.RightTable.QualifiedName})",
+                    rowsPerExec,
+                    args.RightGroup.AverageRowBytes,
+                    innerSingleExecCost,
+                    [innerNode],
+                    new PhysicalPlanMetadata(args.RightTable, index))
+                {
+                    DeliveredOrder = innerNode.DeliveredOrder,
+                    IsParallel = args.Parallel,
+                };
+            }
+
             var outerRows = Math.Max(1.0, args.LeftGroup.EstimatedRows);
             var distinctOuter = Math.Min(outerRows, distinctRight);
-            var physIoFactor = OperatorCostModel.ComputePhysicalIOs(outerRows, distinctOuter, idxPages, 1.0, isOrdered: false) / outerRows;
+            var physIoFactor = OperatorCostModel.ComputePhysicalIOs(outerRows, distinctOuter, idxPages, CostConstants.MaxCachedPages, isOrdered: false) / outerRows;
 
             var nlCost = OperatorCostModel.CostNestedLoopsJoin(
                 new JoinChildInput(args.LeftPlan.Cost, outerRows, args.LeftGroup.AverageRowBytes),
-                singleSeekCost,
+                innerSingleExecCost,
                 ctx,
                 new NestedLoopsOptions(
                     InnerRebindIoFactor: physIoFactor,
@@ -1058,7 +1103,7 @@ public static class CascadesOptimizer
                 args.ParentGroup.EstimatedRows,
                 args.ParentGroup.AverageRowBytes,
                 nlCost,
-                [args.LeftPlan, seekNode],
+                [args.LeftPlan, innerNode],
                 new PhysicalPlanMetadata(JoinKind: args.Join.Kind) { JoinPredicates = args.Join.Predicates })
             {
                 DeliveredOrder = args.LeftPlan.DeliveredOrder,
@@ -1108,7 +1153,7 @@ public static class CascadesOptimizer
             var anyChild = OptimizeGroup(memo, childId, new PhysicalProperties([], required.Parallel), settings, ctx);
             if (anyChild is not null)
             {
-                var useBatch = ctx.BatchModeEnabled && childGroup.EstimatedRows >= 10_000.0;
+                var useBatch = ctx.BatchModeEnabled && childGroup.EstimatedRows >= CostConstants.BatchModeRowstoreThreshold;
                 var hashCost = OperatorCostModel.CostHashAggregate(
                     anyChild.Cost,
                     childGroup.EstimatedRows,
@@ -1209,17 +1254,19 @@ public static class CascadesOptimizer
         if (childPlan.Kind == PhysicalOperatorKind.Sort && top.ConstantCount is > 0)
         {
             var grandChild = childPlan.Children[0];
+            var useBatch = ctx.BatchModeEnabled && childGroup.EstimatedRows >= CostConstants.BatchModeRowstoreThreshold;
             var topNSortCost = OperatorCostModel.CostSort(
                 grandChild.Cost,
                 childGroup.EstimatedRows,
                 group.AverageRowBytes,
                 ctx,
-                new SortOptions(IsTopNSort: true, TopN: top.ConstantCount));
+                new SortOptions(IsTopNSort: true, TopN: top.ConstantCount, BatchMode: useBatch));
 
             var topNSort = childPlan with
             {
                 Cost = topNSortCost,
                 Metadata = childPlan.Details with { IsTopNSort = true, TopN = top.ConstantCount, CompiledMemoryGrantKb = topNSortCost.MemoryGrantKb },
+                IsBatchMode = useBatch,
             };
 
             var topCost = OperatorCostModel.CostTop(topNSort.Cost, group.EstimatedRows, top.Offset ?? 0L, ctx);
@@ -1268,7 +1315,8 @@ public static class CascadesOptimizer
             return plan;
         }
 
-        var sortCost = OperatorCostModel.CostSort(plan.Cost, plan.EstimatedRows, plan.AverageRowBytes, ctx);
+        var useBatch = ctx.BatchModeEnabled && plan.EstimatedRows >= CostConstants.BatchModeRowstoreThreshold;
+        var sortCost = OperatorCostModel.CostSort(plan.Cost, plan.EstimatedRows, plan.AverageRowBytes, ctx, new SortOptions(BatchMode: useBatch));
         return new PhysicalPlanNode(
             PhysicalOperatorKind.Sort,
             "Sort",
@@ -1280,6 +1328,7 @@ public static class CascadesOptimizer
         {
             DeliveredOrder = requiredOrder,
             IsParallel = plan.IsParallel,
+            IsBatchMode = useBatch,
         };
     }
 
