@@ -60,30 +60,30 @@ public sealed class StatementOptimizerModel
         || _forceDefault
         || (_statementTraceFlags.Contains(ForceLegacyTraceFlag) ^ _statementTraceFlags.Contains(ForceNewTraceFlag));
 
-    public CardinalityEstimator? PinnedEstimator
+    public CardinalityEstimator? PinnedEstimatorAt(int? targetLevel)
     {
-        get
+        if (_forceLegacy)
         {
-            if (_forceLegacy)
-            {
-                return CardinalityEstimator.Legacy;
-            }
-
-            if (_forceDefault)
-            {
-                return Estimator;
-            }
-
-            var legacyFlag = _statementTraceFlags.Contains(ForceLegacyTraceFlag);
-            var newFlag = _statementTraceFlags.Contains(ForceNewTraceFlag);
-            return (legacyFlag, newFlag) switch
-            {
-                (true, false) => CardinalityEstimator.Legacy,
-                (false, true) => CardinalityEstimator.New,
-                _ => null,
-            };
+            return CardinalityEstimator.Legacy;
         }
+
+        if (_forceDefault)
+        {
+            var effectiveTarget = targetLevel ?? OptimizerLevel;
+            return effectiveTarget is >= 120 ? CardinalityEstimator.New : CardinalityEstimator.Legacy;
+        }
+
+        var legacyFlag = _statementTraceFlags.Contains(ForceLegacyTraceFlag);
+        var newFlag = _statementTraceFlags.Contains(ForceNewTraceFlag);
+        return (legacyFlag, newFlag) switch
+        {
+            (true, false) => CardinalityEstimator.Legacy,
+            (false, true) => CardinalityEstimator.New,
+            _ => null,
+        };
     }
+
+    public CardinalityEstimator? PinnedEstimator => PinnedEstimatorAt(OptimizerLevel);
 
     public int? LanguageLevel => _environment.LanguageLevel;
 

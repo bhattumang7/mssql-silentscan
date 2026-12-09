@@ -95,7 +95,7 @@ public sealed partial class OptimizerEnvironment
         var normalized = statementText is null ? null : Normalize(statementText);
         var certain = !_hintSourcesUnreadable;
 
-        var (storeMatch, storeUnmatched) = Match(_queryStoreHints, moduleName, normalized, includeBatchScoped: false);
+        var (storeMatch, storeUnmatched) = Match(_queryStoreHints, moduleName, normalized, includeBatchScoped: moduleName is null);
         var (guideMatch, guideUnmatched) = Match(_planGuides, moduleName, normalized, includeBatchScoped: moduleName is null);
         certain &= !storeUnmatched && !(guideUnmatched && storeMatch is null);
 

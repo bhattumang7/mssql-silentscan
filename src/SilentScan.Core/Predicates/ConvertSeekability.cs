@@ -69,7 +69,7 @@ internal static class ConvertSeekability
 
     internal static bool CastKeepsSeek(SqlType targetType, SqlType sourceType, CastSite site, SqlType? otherType = null, int? compatibilityLevel = null)
     {
-        if (site.NonLiteralStyle)
+        if (site.BlocksRemoval(compatibilityLevel))
         {
             return false;
         }
@@ -80,7 +80,7 @@ internal static class ConvertSeekability
         }
 
         return ConversionModel.ExplicitCompare(sourceType, targetType, otherType, compatibilityLevel) is { KeepsSeek: true }
-            || (!site.ColumnIsNotNull && !site.BlocksRemoval(compatibilityLevel) && IsSameOutputType(targetType, sourceType));
+            || (!site.ColumnIsNotNull && IsSameOutputType(targetType, sourceType));
     }
 
     private static bool SameFacets(SqlType target, SqlType child) => target.Category switch

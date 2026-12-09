@@ -138,9 +138,14 @@ public static class CompatibilityPerformanceScanner
             }
         }
 
+        private const int NcciWideDmlForceTraceFlag = 10223;
+
+        private int _whereClauseDepth;
+
         public void OnEnterFunctionCall(FunctionCall node, ModuleWalker walker)
         {
-            if (!_statements.TryPeek(out var state)
+            if (_whereClauseDepth <= 0
+                || !_statements.TryPeek(out var state)
                 || node.CallTarget is not MultiPartIdentifierCallTarget target
                 || node.FunctionName?.Value is not { } fn
                 || !SpatialMethods.Contains(fn)
@@ -176,6 +181,7 @@ public static class CompatibilityPerformanceScanner
 
         public void OnEnterWhereClause(WhereClause node, ModuleWalker walker)
         {
+            _whereClauseDepth++;
             if (!_statements.TryPeek(out var state)
                 || node.SearchCondition is null
                 || state.Model.GatedAtLeast(OrIndexUnionLevel) != Knowledge.No
@@ -190,14 +196,16 @@ public static class CompatibilityPerformanceScanner
             }
         }
 
+        public void OnLeaveWhereClause(WhereClause node, ModuleWalker walker)
+        {
+            if (_whereClauseDepth > 0)
+            {
+                _whereClauseDepth--;
+            }
+        }
+
         private void InspectOrConjunct(BooleanExpression conjunct, StatementState state)
         {
-            if (conjunct is InPredicate { NotDefined: false } inPred)
-            {
-                InspectInConjunct(inPred, state);
-                return;
-            }
-
             if (conjunct is not BooleanBinaryExpression { BinaryExpressionType: BooleanBinaryExpressionType.Or } orExpr)
             {
                 return;
@@ -210,13 +218,15 @@ public static class CompatibilityPerformanceScanner
             }
 
             CatalogTable? targetTable = null;
+            var distinctColumns = new HashSet<string>(Catalog.IdentifierComparer);
             foreach (var arm in arms)
             {
-                if (ExtractLeadingIndexedEqualityColumn(arm, state) is not var (armTable, _))
+                if (ExtractLeadingIndexedEqualityColumn(arm, state) is not var (armTable, armCol))
                 {
                     return;
                 }
 
+                distinctColumns.Add(armCol);
                 if (targetTable is null)
                 {
                     targetTable = armTable;
@@ -228,7 +238,9 @@ public static class CompatibilityPerformanceScanner
             }
 
             if (targetTable is null
-                || (targetTable.RowCount is { } tableRows && tableRows < 10L * arms.Count)
+                || distinctColumns.Count < 2
+                || targetTable.RowCount is not { } tableRows
+                || tableRows < 10L * arms.Count
                 || HasForceSeekHint(targetTable, state))
             {
                 return;
@@ -242,29 +254,6 @@ public static class CompatibilityPerformanceScanner
                 sourcePath,
                 conjunct.StartLine,
                 conjunct.StartColumn,
-                FindingConfidence.Medium));
-        }
-
-        private void InspectInConjunct(InPredicate inPred, StatementState state)
-        {
-            if (inPred.Values.Count is <= LowCompatOrArmLimit or > HighCompatOrArmLimit
-                || inPred.Expression is not ColumnReferenceExpression colRef
-                || ResolveTableAndColumn(colRef, state) is not var (inTable, columnName)
-                || !HasLeadingIndexOn(inTable, columnName)
-                || (inTable.RowCount is { } rows && rows < 10L * inPred.Values.Count)
-                || HasForceSeekHint(inTable, state))
-            {
-                return;
-            }
-
-            Findings.Add(new CompatibilityPerformanceFinding(
-                CompatibilityPerformanceKind.OrIndexUnionLimitBelow160,
-                inTable.QualifiedName,
-                $"{inPred.Values.Count} IN arms on {columnName}",
-                state.Model.OptimizerLevel,
-                sourcePath,
-                inPred.StartLine,
-                inPred.StartColumn,
                 FindingConfidence.Medium));
         }
 
@@ -396,7 +385,9 @@ public static class CompatibilityPerformanceScanner
 
         private void InspectDmlTarget(TableReference target, TSqlFragment statement, StatementOptimizerModel model, Dictionary<string, CatalogTable> tablesByAlias)
         {
-            if (model.OptimizerLevelAtLeast(NcciNarrowDmlLevel) != Knowledge.No || target is not NamedTableReference named)
+            if (model.OptimizerLevelAtLeast(NcciNarrowDmlLevel) != Knowledge.No
+                || model.TraceFlagActive(NcciWideDmlForceTraceFlag) == Knowledge.Yes
+                || target is not NamedTableReference named)
             {
                 return;
             }
@@ -412,7 +403,18 @@ public static class CompatibilityPerformanceScanner
                 table = Catalog.Find(Catalog.ResolveSynonymName(rawName));
             }
 
-            if (table is null || !table.Indexes.Any(i => i.IsColumnstore && !i.IsClustered && !i.IsDisabled))
+            if (table is null)
+            {
+                return;
+            }
+
+            var nccis = table.Indexes.Where(i => i.IsColumnstore && !i.IsClustered && !i.IsDisabled).ToList();
+            if (nccis.Count == 0)
+            {
+                return;
+            }
+
+            if (statement is UpdateStatement update && !UpdateTouchesAnyNcciColumn(update, nccis))
             {
                 return;
             }
@@ -426,6 +428,31 @@ public static class CompatibilityPerformanceScanner
                 statement.StartLine,
                 statement.StartColumn,
                 FindingConfidence.High));
+        }
+
+        private bool UpdateTouchesAnyNcciColumn(UpdateStatement update, List<CatalogIndex> nccis)
+        {
+            var modifiedColumns = update.UpdateSpecification.SetClauses
+                .OfType<AssignmentSetClause>()
+                .Select(c => c.Column?.MultiPartIdentifier?.Identifiers.LastOrDefault()?.Value)
+                .OfType<string>()
+                .ToHashSet(Catalog.IdentifierComparer);
+
+            if (modifiedColumns.Count == 0)
+            {
+                return true;
+            }
+
+            foreach (var ncci in nccis)
+            {
+                var ncciCols = ncci.KeyColumns.Concat(ncci.IncludedColumns).ToList();
+                if (ncciCols.Count == 0 || ncciCols.Any(modifiedColumns.Contains))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private (Dictionary<string, CatalogTable> Tables, HashSet<string> ForceSeekTables) CollectTables(TSqlFragment? fragment)

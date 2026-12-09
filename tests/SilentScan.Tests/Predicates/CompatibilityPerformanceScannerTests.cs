@@ -140,4 +140,37 @@ public sealed class CompatibilityPerformanceScannerTests
         catalog.CompatibilityLevel = 140;
         Assert.Empty(CompatibilityPerformanceScanner.Scan(result, catalog));
     }
+
+    [Fact]
+    public void PrecisionGuards_SkipSelectListSpatial_UnknownRowCountOrSingleColIn_AndUntouchedNcciColumns()
+    {
+        var inList70 = string.Join(", ", Enumerable.Range(1, 70));
+        var arms70 = string.Join(" OR ", Enumerable.Range(1, 70).Select(i => i % 2 == 0 ? $"A = {i}" : $"B = {i}"));
+        var sql = $"""
+            CREATE TABLE dbo.Shapes (Id INT NOT NULL PRIMARY KEY, Geo GEOMETRY NOT NULL);
+            GO
+            CREATE TABLE dbo.Items (Id INT NOT NULL PRIMARY KEY, A INT NOT NULL, B INT NOT NULL, INDEX IX_A (A), INDEX IX_B (B));
+            GO
+            CREATE TABLE dbo.Fact (Id INT NOT NULL PRIMARY KEY, Val INT NOT NULL, Other INT NOT NULL);
+            GO
+            CREATE NONCLUSTERED COLUMNSTORE INDEX NCCI_Fact ON dbo.Fact (Val);
+            GO
+            SELECT Geo.STIntersects(GEOMETRY::Point(0, 0, 0)) FROM dbo.Shapes;
+            SELECT Id FROM dbo.Items WHERE A IN ({inList70});
+            SELECT Id FROM dbo.Items WHERE {arms70};
+            UPDATE dbo.Fact SET Other = Other + 1 WHERE Id = 1;
+            """;
+
+        var result = SqlScriptParser.ParseText("precision.sql", sql);
+        Assert.False(result.HasErrors, string.Join("; ", result.Errors.Select(e => e.Message)));
+        var catalog = CatalogBuilder.Build([result]);
+        var shapes = catalog.Find("dbo.Shapes")!;
+        catalog.AddOrReplace(shapes with
+        {
+            Indexes = [.. shapes.Indexes, new CatalogIndex("IX_Geo", CatalogIndexKind.Index, false, ["Geo"], [], IsSpatialIndex: true)],
+        });
+        catalog.CompatibilityLevel = 130;
+
+        Assert.Empty(CompatibilityPerformanceScanner.Scan(result, catalog));
+    }
 }

@@ -153,20 +153,29 @@ public static class CatchAllPredicateScanner
         {
             _candidates.Clear();
             inspectLocations((condition, chain) => InspectSearchCondition(condition, chain, walker));
-            var singleOptionalParameter = _candidates.Select(c => c.ParameterName).Distinct(StringComparer.OrdinalIgnoreCase).Count() == 1;
-            Findings.AddRange(_candidates.Where(c => !(singleOptionalParameter && CompilesAPlanPerBranch(c.ParameterName))));
+            var distinctParamCount = _candidates.Select(c => c.ParameterName).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+            var eligibleParamCount = distinctParamCount is >= 1 and <= 3;
+            Findings.AddRange(_candidates.Where(c => !(eligibleParamCount && CompilesAPlanPerBranch(c.ParameterName, walker.CurrentProcScope))));
         }
 
         private OptimizerEnvironment? _environment;
 
-        private bool CompilesAPlanPerBranch(string variableName) =>
-            _queryTakesPlanPerBranch
-            && (_environment ??= OptimizerEnvironment.From(catalog)).ForStatement(_statementHints).OptimizerLevelAtLeast(OptionalParameterOptimizationMinimumCompatibilityLevel) == Knowledge.Yes
-            && !catalog.IsScopedConfigurationDisabled("OPTIONAL_PARAMETER_OPTIMIZATION")
-            && !catalog.IsScopedConfigurationDisabled("PARAMETER_SNIFFING")
-            && ParameterSensitivePlanEligibility.ParameterIsEligible(_parameterTypes.GetValueOrDefault(variableName)) != Knowledge.No
-            && !StatementHints.UsesHint(_statementHints, "DISABLE_OPTIONAL_PARAMETER_OPTIMIZATION")
-            && !StatementHints.OptimizesForUnknown(_statementHints, variableName);
+        private bool CompilesAPlanPerBranch(string variableName, string? moduleName)
+        {
+            if (!_queryTakesPlanPerBranch)
+            {
+                return false;
+            }
+
+            var model = (_environment ??= OptimizerEnvironment.From(catalog)).ForStatement(_statementHints, moduleName);
+            return model.OptimizerLevelAtLeast(OptionalParameterOptimizationMinimumCompatibilityLevel) == Knowledge.Yes
+                && model.TraceFlagActive(4136) != Knowledge.Yes
+                && !catalog.IsScopedConfigurationDisabled("OPTIONAL_PARAMETER_OPTIMIZATION")
+                && !catalog.IsScopedConfigurationDisabled("PARAMETER_SNIFFING")
+                && ParameterSensitivePlanEligibility.ParameterIsEligible(_parameterTypes.GetValueOrDefault(variableName)) != Knowledge.No
+                && !StatementHints.UsesHint(model.EffectiveHints, "DISABLE_OPTIONAL_PARAMETER_OPTIMIZATION")
+                && !StatementHints.OptimizesForUnknown(model.EffectiveHints, variableName);
+        }
 
         private void InspectSearchCondition(BooleanExpression? searchCondition, ScopeChain scopeChain, ModuleWalker walker)
         {

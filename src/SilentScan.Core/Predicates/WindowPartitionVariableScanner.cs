@@ -33,7 +33,7 @@ public static class WindowPartitionVariableScanner
                 .ThenBy(f => f.Column),
         ];
 
-    private sealed record StatementContext(IList<OptimizerHint> Hints, IReadOnlyDictionary<string, WindowedQuery> Ctes, TableHintMap TableHints);
+    private sealed record StatementContext(SelectStatement Statement, IList<OptimizerHint> Hints, IReadOnlyDictionary<string, WindowedQuery> Ctes, TableHintMap TableHints);
 
     private sealed record WindowedQuery(QuerySpecification Query, IList<Identifier> Columns)
     {
@@ -59,7 +59,7 @@ public static class WindowPartitionVariableScanner
         public List<WindowPartitionVariableFinding> Findings { get; } = [];
 
         public void OnEnterSelectStatementScope(SelectStatement node, ModuleWalker walker) =>
-            _statements.Push(new StatementContext(node.OptimizerHints, CtesOf(node), TableHintMap.Build(node, [])));
+            _statements.Push(new StatementContext(node, node.OptimizerHints, CtesOf(node), TableHintMap.Build(node, [])));
 
         public void OnLeaveSelectStatementScope(SelectStatement node, ModuleWalker walker) => _statements.Pop();
 
@@ -81,10 +81,11 @@ public static class WindowPartitionVariableScanner
                 return;
             }
 
-            var model = (_environment ??= OptimizerEnvironment.From(Catalog)).ForStatement(_statements.Peek().Hints);
+            var ctx = _statements.Peek();
+            var model = (_environment ??= OptimizerEnvironment.From(Catalog)).ForStatement(ctx.Statement, ctx.Hints, walker.CurrentProcScope);
             if (model.OptimizerLevel is { } level
-                && model.GatedAtLeast(FirstCompatibilityLevelThatPushesVariables) != Knowledge.Yes
-                && !PreventsReading(_statements.Peek().Hints))
+                && model.GatedAtLeast(FirstCompatibilityLevelThatPushesVariables) == Knowledge.No
+                && !PreventsReading(model.EffectiveHints))
             {
                 InspectWindowedSource(node, windowed, pushdowns, level, walker);
             }

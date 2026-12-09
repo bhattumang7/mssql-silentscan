@@ -145,7 +145,7 @@ public static class ForcedSerialScanner
                 || node.InsertSpecification.OutputIntoClause is not null
                 || target.SchemaObject.BaseIdentifier.Value.StartsWith('#')
                 || catalog.Find(catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(target.SchemaObject))) is not { Kind: CatalogTableKind.Table } table
-                || table.Indexes.Count != 0
+                || table.Indexes.Any(i => !i.IsDisabled && !(i.IsClustered && i.IsColumnstore))
                 || catalog.TriggerEvents.Any(trigger => catalog.IdentifierComparer.Equals(trigger.TableQualifiedName, table.QualifiedName)))
             {
                 return;
@@ -186,9 +186,17 @@ public static class ForcedSerialScanner
                 ? $"{detail} (a plan guide or Query Store hint that this scan cannot match to the statement may change the compatibility level it is optimized at)"
                 : detail;
 
-        private bool IsSerialSessionContext(FunctionCall node) =>
-            string.Equals(node.FunctionName.Value, "SESSION_CONTEXT", StringComparison.OrdinalIgnoreCase)
-            && ModelOf(node).OptimizerLevelAtLeast(FirstCompatibilityLevelWithParallelSessionContext) == Knowledge.No;
+        private bool IsSerialSessionContext(FunctionCall node)
+        {
+            if (!string.Equals(node.FunctionName.Value, "SESSION_CONTEXT", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            var model = ModelOf(node);
+            return model.OptimizerLevelAtLeast(FirstCompatibilityLevelWithParallelSessionContext) == Knowledge.No
+                || model.TraceFlagActive(11042) == Knowledge.Yes;
+        }
 
         private bool IntrinsicForcesSerial(TSqlFragment node) =>
             _queryWithFromDepth > 0

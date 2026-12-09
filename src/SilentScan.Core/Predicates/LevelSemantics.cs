@@ -46,7 +46,7 @@ internal static class LevelSemantics
     private static readonly HashSet<SqlTypeCategory> BinarySourceTargets =
     [
         SqlTypeCategory.TinyInt, SqlTypeCategory.SmallInt, SqlTypeCategory.Int, SqlTypeCategory.BigInt, SqlTypeCategory.Bit,
-        SqlTypeCategory.Decimal, SqlTypeCategory.Money, SqlTypeCategory.SmallMoney, SqlTypeCategory.UniqueIdentifier,
+        SqlTypeCategory.Decimal, SqlTypeCategory.Money, SqlTypeCategory.UniqueIdentifier,
         SqlTypeCategory.Binary, SqlTypeCategory.VarBinary,
     ];
 
@@ -56,14 +56,16 @@ internal static class LevelSemantics
             || target.Category is SqlTypeCategory.Date or SqlTypeCategory.DateTime,
         SqlTypeCategory.SmallDateTime => NumericTargets.Contains(target.Category) || BinaryTargets.Contains(target.Category)
             || target.Category is SqlTypeCategory.Date or SqlTypeCategory.SmallDateTime,
-        SqlTypeCategory.Date => BinaryTargets.Contains(target.Category)
-            || target.Category is SqlTypeCategory.Date or SqlTypeCategory.DateTime or SqlTypeCategory.SmallDateTime,
-        SqlTypeCategory.Time or SqlTypeCategory.DateTime2 or SqlTypeCategory.DateTimeOffset =>
-            BinaryTargets.Contains(target.Category) || IdenticalType(source, target),
+        SqlTypeCategory.Date => target.Category is SqlTypeCategory.Date or SqlTypeCategory.DateTime or SqlTypeCategory.SmallDateTime,
+        SqlTypeCategory.Time or SqlTypeCategory.DateTime2 or SqlTypeCategory.DateTimeOffset => IdenticalType(source, target),
         SqlTypeCategory.UniqueIdentifier => BinaryTargets.Contains(target.Category) || target.Category == SqlTypeCategory.UniqueIdentifier,
         SqlTypeCategory.Binary or SqlTypeCategory.VarBinary => BinarySourceTargets.Contains(target.Category),
+        SqlTypeCategory.Timestamp => NumericTargets.Contains(target.Category) || BinaryTargets.Contains(target.Category),
         var category when StringSources.Contains(category) =>
-            NumericTargets.Contains(target.Category) || target.Category == SqlTypeCategory.UniqueIdentifier || IdenticalType(source, target),
+            NumericTargets.Contains(target.Category)
+            || target.Category == SqlTypeCategory.UniqueIdentifier
+            || IdenticalType(source, target)
+            || (source.IsMax && target.IsMax && target.Category == SqlTypeCategory.VarBinary),
         var category when NumericTargets.Contains(category) => NumericTargets.Contains(target.Category) || BinaryTargets.Contains(target.Category),
         _ => false,
     };

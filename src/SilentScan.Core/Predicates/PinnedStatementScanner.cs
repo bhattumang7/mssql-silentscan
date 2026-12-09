@@ -111,9 +111,10 @@ public static class PinnedStatementScanner
                 return;
             }
 
+            var pinnedEstimatorAtTarget = model.PinnedEstimatorAt(targetLevel);
             var willBlockTarget =
                 (model.PinnedOptimizerLevel is { } pinnedLevel && targetLevel is { } target && pinnedLevel != target)
-                || (model.PinnedEstimator is { } pinnedEst && targetLegacyCe is { } targetLegacy
+                || (pinnedEstimatorAtTarget is { } pinnedEst && targetLegacyCe is { } targetLegacy
                     && (pinnedEst == CardinalityEstimator.Legacy) != targetLegacy);
 
             findings.Add(new PinnedStatementInfo(

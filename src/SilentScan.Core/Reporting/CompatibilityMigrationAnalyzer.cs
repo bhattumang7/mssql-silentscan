@@ -15,7 +15,7 @@ public static class CompatibilityMigrationAnalyzer
 
     private const int Level130Boundary = 130;
 
-    private static readonly int[] RelevantGlobalTraceFlags = [4199, 9481, 2312, 11041, 11042];
+    private static readonly int[] RelevantGlobalTraceFlags = [4136, 4199, 8727, 9481, 2312, 10223, 11005, 11033, 11034, 11041, 11042, 11080];
 
     private static readonly string[] RelevantScopedConfigurations =
     [
@@ -23,6 +23,7 @@ public static class CompatibilityMigrationAnalyzer
         "DEFERRED_COMPILATION_TV",
         "INTERLEAVED_EXECUTION_TVF",
         "BATCH_MODE_ON_ROWSTORE",
+        "PARAMETER_SNIFFING",
         "PARAMETER_SENSITIVE_PLAN_OPTIMIZATION",
         "OPTIONAL_PARAMETER_OPTIMIZATION",
     ];

@@ -57,6 +57,7 @@ internal sealed class InterleavedExecutionBlockers(
     {
         var model = environment.ForStatement(node, node.OptimizerHints, _moduleName);
         if (node.Into is not null
+            || model.TraceFlagActive(11005) == Knowledge.Yes
             || model.EffectiveHints.Any(DisablesInterleavedExecution)
             || model.OptimizerLevelAtLeast(InterleavedExecutionCompatibilityLevel) == Knowledge.No)
         {
