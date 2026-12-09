@@ -13,12 +13,13 @@ public sealed class LocalVariablePredicateVerifier : RuleVerifier<LocalVariableP
         var statement = VerifierRegex.Create(
             @"(\bWHERE\b(?:(?!OPTION)[^;])*" + Regex.Escape(finding.VariableName) + @"\b(?:(?!OPTION)[^;])*)(;)",
             RegexOptions.IgnoreCase | RegexOptions.Singleline);
+        var forUnknown = VerifierRegex.Create(@",\s*OPTIMIZE\s+FOR\s+UNKNOWN", RegexOptions.IgnoreCase);
         return new Perturbation(
             [],
             Difference.EstimatesChanged,
             static (_, _, _) => Task.FromResult(0),
             (connection, transaction, cancellationToken) => ModuleRecompiler.RecompileAsync(
-                connection, transaction, finding.SourcePath, string.Empty, definition => statement.Replace(definition, "$1 OPTION (RECOMPILE)$2", 1), cancellationToken),
+                connection, transaction, finding.SourcePath, string.Empty, definition => forUnknown.IsMatch(definition) && Regex.IsMatch(definition, Regex.Escape(finding.VariableName) + @"\b(?=[^;]*OPTION)", RegexOptions.IgnoreCase) ? forUnknown.Replace(definition, string.Empty, 1) : statement.Replace(definition, "$1 OPTION (RECOMPILE)$2", 1), cancellationToken),
             static _ => false,
             options: new PerturbationOptions(PlanCompiledInModule: true));
     }

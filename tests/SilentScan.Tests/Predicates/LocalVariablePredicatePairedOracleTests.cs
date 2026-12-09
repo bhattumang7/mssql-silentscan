@@ -20,6 +20,8 @@ public sealed class LocalVariablePredicatePairedOracleTests : RuleOracle
 
     private const string Recompiled = Base + "\nCREATE PROCEDURE dbo.P AS BEGIN DECLARE @v INT = 5000; SELECT Id FROM dbo.T WHERE B = @v OPTION (RECOMPILE); END\nGO\n";
 
+    private const string RecompiledForUnknown = Base + "\nCREATE PROCEDURE dbo.P AS BEGIN DECLARE @v INT = 5000; SELECT Id FROM dbo.T WHERE B = @v OPTION (RECOMPILE, OPTIMIZE FOR UNKNOWN); END\nGO\n";
+
     private const string ProcedureRecompiled = Base + "\nCREATE PROCEDURE dbo.P WITH RECOMPILE AS BEGIN DECLARE @v INT = 5000; SELECT Id FROM dbo.T WHERE B = @v; END\nGO\n";
 
     private const string LocalVariable = "predicate-on-a-local-variable";
@@ -36,6 +38,7 @@ public sealed class LocalVariablePredicatePairedOracleTests : RuleOracle
     [
         new(LocalVariable, Plain, Statement),
         new("procedure-with-recompile", ProcedureRecompiled, Statement),
+        new("option-recompile-with-optimize-for-unknown", RecompiledForUnknown, Statement),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =

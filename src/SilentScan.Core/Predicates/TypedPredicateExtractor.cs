@@ -1368,7 +1368,8 @@ public static class TypedPredicateExtractor
         private (bool, HashSet<string>) BeginStatementOptimizerHints(IList<OptimizerHint> hints)
         {
             var previous = (_statementHasOptionRecompile, _statementOptimizeForVariables);
-            _statementHasOptionRecompile = hints.Any(h => h.HintKind == OptimizerHintKind.Recompile);
+            _statementHasOptionRecompile = hints.Any(h => h.HintKind == OptimizerHintKind.Recompile)
+                && !hints.OfType<OptimizeForOptimizerHint>().Any(h => h.IsForUnknown || h.Pairs.Any(pair => pair.IsForUnknown));
             _statementOptimizeForVariables = new HashSet<string>(
                 hints.OfType<OptimizeForOptimizerHint>()
                     .SelectMany(h => h.Pairs)
