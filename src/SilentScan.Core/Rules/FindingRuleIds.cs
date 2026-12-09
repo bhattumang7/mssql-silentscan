@@ -111,6 +111,7 @@ public static class FindingRuleIds
     public const string ControlFlowRiskIntegerAverageConvertedToFractionRuleId = "silentscan/write-loss/integer-average-converted-to-fraction";
     public const string ControlFlowRiskIntegerDivisionConvertedToFractionRuleId = "silentscan/write-loss/integer-division-converted-to-fraction";    public const string NotInNullableSubqueryRuleId = "silentscan/correctness/not-in-nullable-subquery";
     public const string ControlFlowRiskIntegerQuotientRoundedRuleId = "silentscan/write-loss/integer-quotient-rounded";
+    public const string ControlFlowRiskColonFractionReadAsMillisecondsRuleId = "silentscan/correctness/colon-fraction-read-as-milliseconds";
     public const string ControlFlowRiskToDateTimeOffsetRelabelsRuleId = "silentscan/write-loss/todatetimeoffset-relabels-offset";
     public const string ControlFlowRiskEmptyStringComparedAsZeroRuleId = "silentscan/correctness/empty-string-compared-with-number-or-date";
     public const string ControlFlowRiskHashOfNarrowAndUnicodeTextComparedRuleId = "silentscan/correctness/hash-of-varchar-compared-with-nvarchar";
@@ -354,6 +355,7 @@ public static class FindingRuleIds
         ControlFlowRiskFindingKind.IntegerAverageConvertedToFraction => ControlFlowRiskIntegerAverageConvertedToFractionRuleId,
         ControlFlowRiskFindingKind.IntegerDivisionConvertedToFraction => ControlFlowRiskIntegerDivisionConvertedToFractionRuleId,        ControlFlowRiskFindingKind.InsertTopIgnoresOrderBy => ControlFlowRiskInsertTopIgnoresOrderByRuleId,
         ControlFlowRiskFindingKind.IntegerQuotientRounded => ControlFlowRiskIntegerQuotientRoundedRuleId,
+        ControlFlowRiskFindingKind.ColonFractionReadAsMilliseconds => ControlFlowRiskColonFractionReadAsMillisecondsRuleId,
         ControlFlowRiskFindingKind.ToDateTimeOffsetRelabels => ControlFlowRiskToDateTimeOffsetRelabelsRuleId,
         ControlFlowRiskFindingKind.EmptyStringComparedAsZero => ControlFlowRiskEmptyStringComparedAsZeroRuleId,
         ControlFlowRiskFindingKind.HashOfNarrowAndUnicodeTextCompared => ControlFlowRiskHashOfNarrowAndUnicodeTextComparedRuleId,

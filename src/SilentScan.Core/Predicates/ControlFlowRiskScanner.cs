@@ -9,7 +9,7 @@ using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Predicates;
 
-public static class ControlFlowRiskScanner
+public static partial class ControlFlowRiskScanner
 {
     public static IReadOnlyList<ControlFlowRiskFinding> Scan(SqlParseResult parseResult, DatabaseCatalog catalog)
     {
@@ -32,7 +32,7 @@ public static class ControlFlowRiskScanner
 
     private static readonly IReadOnlyDictionary<string, ResolvedRelation> EmptyResolvedViews = new Dictionary<string, ResolvedRelation>();
 
-    internal sealed class Rule(string sourcePath, DatabaseCatalog catalog) : IModuleRule
+    internal sealed partial class Rule(string sourcePath, DatabaseCatalog catalog) : IModuleRule
     {
         private const int MaxCoveredDomainSpan = 1024;
 
@@ -517,6 +517,7 @@ public static class ControlFlowRiskScanner
         private void InspectConversion(DataTypeReference target, ScalarExpression parameter, ModuleWalker walker)
         {
             InspectIntegerDivision(FractionalTargetType.Holds(target), parameter, walker);
+            InspectColonFraction(target, parameter, walker);
         }
 
         private readonly Dictionary<string, SqlType?> _declaredVariableTypes = new(StringComparer.OrdinalIgnoreCase);
@@ -1073,6 +1074,32 @@ public static class ControlFlowRiskScanner
                 RewritableFragmentText: GlobalReadAfterResetDetector.TextOf(node, node),
                 FragmentOffsetInModule: walker.OffsetInCurrentModule(node),
                 ReplacementFragmentText: $"SWITCHOFFSET({value}, {offset})"));
+        }
+
+        [System.Text.RegularExpressions.GeneratedRegex(@"(\d{1,2}:\d{2}:\d{2}):(\d{1,2})(?![\d:])")]
+        private static partial System.Text.RegularExpressions.Regex ColonFraction { get; }
+
+        private void InspectColonFraction(DataTypeReference target, ScalarExpression source, ModuleWalker walker)
+        {
+            if (source is not StringLiteral literal
+                || !ColonFraction.IsMatch(literal.Value)
+                || SqlTypeReferenceResolver.Resolve(target, columnCollation: null, catalog.TypeAliases) is not
+                {
+                    Category: SqlTypeCategory.Time or SqlTypeCategory.DateTime2 or SqlTypeCategory.DateTimeOffset or SqlTypeCategory.DateTime,
+                })
+            {
+                return;
+            }
+
+            var text = GlobalReadAfterResetDetector.TextOf(literal, literal);
+            Findings.Add(new ControlFlowRiskFinding(
+                ControlFlowRiskFindingKind.ColonFractionReadAsMilliseconds,
+                CurrentModule(walker), sourcePath, literal.StartLine, literal.StartColumn,
+                "The digits after the third colon are read as milliseconds, not as a decimal fraction of a second.",
+                FindingConfidence.High,
+                RewritableFragmentText: text,
+                FragmentOffsetInModule: walker.OffsetInCurrentModule(literal),
+                ReplacementFragmentText: ColonFraction.Replace(text, "$1.$2")));
         }
 
         private void InspectRandSeed(FunctionCall node, ModuleWalker walker)
