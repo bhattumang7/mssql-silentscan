@@ -1,3 +1,4 @@
+using SilentScan.Core.Common;
 using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Rules;
@@ -24,6 +25,8 @@ internal readonly record struct ComparisonOutcome(bool ImplicitConversionFails, 
 
 internal static class ConversionModel
 {
+    internal const int ExactDateTimeConversionCompatibilityLevel = 130;
+
     private const int LargestUnsafeFloatDigits = 16;
 
     private const int LargestUnsafeRealDigits = 8;
@@ -42,7 +45,7 @@ internal static class ConversionModel
         return 0;
     }
 
-    internal static ComparisonOutcome? Compare(SqlType columnType, SqlType otherType, Collation? comparisonCollation)
+    internal static ComparisonOutcome? Compare(SqlType columnType, SqlType otherType, Collation? comparisonCollation, int? compatibilityLevel = null)
     {
         if (ConversionType.From(columnType, unknownLengthIsEmpty: true) is not { } column || ConversionType.From(otherType, unknownLengthIsEmpty: true) is not { } other)
         {
@@ -59,23 +62,60 @@ internal static class ConversionModel
         if (precedence < 0 || recollated)
         {
             var target = column.RetypedAs(precedence < 0 ? other.Ordinal : column.Ordinal, TargetCollation(column, other, comparisonCollation, recollated));
-            return new ComparisonOutcome(false, !BothIntegers(column.Ordinal, target.Ordinal), ThroughConvert(column, target));
+            return new ComparisonOutcome(false, !BothIntegers(column.Ordinal, target.Ordinal), ThroughConvert(column, target, compatibilityLevel));
         }
 
         return new ComparisonOutcome(false, false, WithMismatchedTypes(column, other));
     }
 
-    internal static ConvertSeekDecision? ExplicitConvert(SqlType columnType, SqlType targetType)
+    internal static ConvertSeekDecision? ExplicitConvert(SqlType columnType, SqlType targetType, int? compatibilityLevel = null)
     {
         if (ConversionType.From(columnType) is not { } column || ConversionType.From(targetType) is not { } target)
         {
             return columnType.Category == targetType.Category ? ConvertSeekDecision.Kept : ConvertSeekDecision.Scan;
         }
 
-        return ThroughConvert(column, target with { Collation = target.Collation ?? column.Collation });
+        return ThroughConvert(column, target with { Collation = target.Collation ?? column.Collation }, compatibilityLevel);
     }
 
-    internal static ConvertSeekDecision? ThroughConvert(ConversionType column, ConversionType target)
+    internal static ConvertSeekDecision? ExplicitCompare(SqlType columnType, SqlType targetType, SqlType? otherType, int? compatibilityLevel = null)
+    {
+        if (ConversionType.From(columnType) is not { } column || ConversionType.From(targetType) is not { } target)
+        {
+            return columnType.Category == targetType.Category ? ConvertSeekDecision.Kept : ConvertSeekDecision.Scan;
+        }
+
+        var resolvedTarget = target with { Collation = target.Collation ?? column.Collation };
+        var convertDecision = ThroughConvert(column, resolvedTarget, compatibilityLevel);
+        if (convertDecision is not { KeepsSeek: true }
+            || otherType is null
+            || ConversionType.From(otherType, unknownLengthIsEmpty: true) is not { } other)
+        {
+            return convertDecision;
+        }
+
+        if (AreMismatchedTypes(resolvedTarget, other))
+        {
+            var precedence = RelativePrecedence(resolvedTarget.Ordinal, other.Ordinal);
+            if (precedence < 0)
+            {
+                return ConvertSeekDecision.Scan;
+            }
+
+            if (precedence == 0)
+            {
+                var mismatch = WithMismatchedTypes(resolvedTarget, other);
+                if (!mismatch.KeepsSeek)
+                {
+                    return mismatch;
+                }
+            }
+        }
+
+        return convertDecision;
+    }
+
+    internal static ConvertSeekDecision? ThroughConvert(ConversionType column, ConversionType target, int? compatibilityLevel = null)
     {
         if (column.IsLargeObject)
         {
@@ -84,25 +124,29 @@ internal static class ConversionModel
 
         return IsComparable(column, target) switch
         {
-            true => ComparableThroughConvert(column, target),
+            true => ComparableThroughConvert(column, target, compatibilityLevel),
             false => StringThroughConvert(column, target),
             null => null,
         };
     }
 
-    internal static bool IsSafeConvert(ConversionType from, ConversionType to) => ConversionTables.SafeConvertClass(from.Ordinal, to.Ordinal) switch
-    {
-        1 => true,
-        2 => IsSafeNumericConvert(from, to),
-        6 => IsSafeTemporalConvert(from, to),
-        _ => false,
-    };
+    internal static bool IsSafeConvert(ConversionType from, ConversionType to, int? compatibilityLevel = null) =>
+        ConversionTables.SafeConvertClass(from.Ordinal, to.Ordinal) switch
+        {
+            1 => true,
+            2 => IsSafeNumericConvert(from, to),
+            3 => IsSafeBinaryConvert(from, to),
+            4 => IsSafeStringConvert(from, to),
+            5 => from.Ordinal == to.Ordinal,
+            6 => IsSafeTemporalConvert(from, to, compatibilityLevel),
+            _ => false,
+        };
 
-    internal static bool CouldLosePrecision(ConversionType from, ConversionType to)
+    internal static bool CouldLosePrecision(ConversionType from, ConversionType to, int? compatibilityLevel = null)
     {
         if (ConversionTables.IsApproximate(from.Ordinal) || ConversionTables.IsApproximate(to.Ordinal))
         {
-            return !IsSafeConvert(from, to);
+            return !IsSafeConvert(from, to, compatibilityLevel);
         }
 
         if (ConversionTables.IsNumber(from.Ordinal) && ConversionTables.IsNumber(to.Ordinal))
@@ -115,7 +159,7 @@ internal static class ConversionModel
             return true;
         }
 
-        return ConversionTables.HasTime(from.Ordinal) && TemporalCouldLosePrecision(from, to);
+        return ConversionTables.HasTime(from.Ordinal) && TemporalCouldLosePrecision(from, to, compatibilityLevel);
     }
 
     private static bool BothIntegers(int firstOrdinal, int secondOrdinal) =>
@@ -154,14 +198,20 @@ internal static class ConversionModel
         return other.IsCharacter ? column.Collation : other.Collation;
     }
 
+    private static bool AreMismatchedTypes(ConversionType left, ConversionType right) =>
+        left.Ordinal != right.Ordinal
+        || left.IsLargeObject != right.IsLargeObject
+        || (ConversionTables.IsNumber(left.Ordinal) && (left.Precision != right.Precision || left.Scale != right.Scale))
+        || (ConversionTables.IsVariableTime(left.Ordinal) && left.Scale != right.Scale);
+
     private static ConvertSeekDecision WithMismatchedTypes(ConversionType column, ConversionType other)
     {
-        if (column.IsLargeObject && !other.IsLargeObject)
+        if (column.IsLargeObject)
         {
             return ConvertSeekDecision.Scan;
         }
 
-        return !column.IsLargeObject && other.IsLargeObject ? ConvertSeekDecision.Dynamic(true) : ConvertSeekDecision.Kept;
+        return other.IsLargeObject ? ConvertSeekDecision.Dynamic(true) : ConvertSeekDecision.Kept;
     }
 
     private static bool? IsComparable(ConversionType column, ConversionType target) => ConversionTables.ComparableKind(column.Ordinal, target.Ordinal) switch
@@ -173,11 +223,6 @@ internal static class ConversionModel
 
     private static bool? SameCollation(ConversionType column, ConversionType target)
     {
-        if (column.IsMax || target.IsMax)
-        {
-            return false;
-        }
-
         if (column.Collation is not { } left || target.Collation is not { } right)
         {
             return null;
@@ -186,7 +231,7 @@ internal static class ConversionModel
         return string.Equals(left.Name, right.Name, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static ConvertSeekDecision ComparableThroughConvert(ConversionType column, ConversionType target)
+    private static ConvertSeekDecision ComparableThroughConvert(ConversionType column, ConversionType target, int? compatibilityLevel)
     {
         if (target.IsLargeObject)
         {
@@ -200,7 +245,9 @@ internal static class ConversionModel
             return ConvertSeekDecision.Scan;
         }
 
-        return IsSafeConvert(column, target) ? ConvertSeekDecision.Kept : ConvertSeekDecision.Dynamic(CouldLosePrecision(column, target));
+        return IsSafeConvert(column, target, compatibilityLevel)
+            ? ConvertSeekDecision.Kept
+            : ConvertSeekDecision.Dynamic(CouldLosePrecision(column, target, compatibilityLevel));
     }
 
     private static ConvertSeekDecision? StringThroughConvert(ConversionType column, ConversionType target)
@@ -278,15 +325,59 @@ internal static class ConversionModel
         };
     }
 
-    private static bool IsSafeTemporalConvert(ConversionType from, ConversionType to) => (from.Ordinal, to.Ordinal) switch
-    {
-        (ConversionTables.DateTime, _) => false,
-        (_, ConversionTables.DateTime) => false,
-        (_, ConversionTables.SmallDateTime) => from.Scale == 0,
-        _ => from.Scale is { } fromScale && to.Scale is { } toScale && fromScale <= toScale,
-    };
+    private static bool IsSafeBinaryConvert(ConversionType from, ConversionType to) =>
+        from.CbMax is { } fromBytes && (to.IsMax || ConversionTables.IsLargeObject(to.Ordinal) || to.CbMax is { } toBytes && fromBytes <= toBytes);
 
-    private static bool TemporalCouldLosePrecision(ConversionType from, ConversionType to)
+    private static bool IsSafeStringConvert(ConversionType from, ConversionType to)
+    {
+        if (SameCollation(from, to) != true)
+        {
+            return false;
+        }
+
+        var nonUnicodeToUnicode = ConversionTables.IsString(from.Ordinal) && ConversionTables.IsWideString(to.Ordinal);
+        if (nonUnicodeToUnicode && from.Sort != CollationSort.Windows)
+        {
+            return false;
+        }
+
+        if (to.IsMax || ConversionTables.IsLargeObject(to.Ordinal))
+        {
+            return true;
+        }
+
+        if (from.CbMax is not { } fromBytes || to.CbMax is not { } toBytes)
+        {
+            return false;
+        }
+
+        return nonUnicodeToUnicode ? (long)fromBytes * 2 <= toBytes : fromBytes <= toBytes;
+    }
+
+    private static bool CorrectConversionSemantics(int? compatibilityLevel) =>
+        OptimizerEnvironment.Compare(compatibilityLevel, ExactDateTimeConversionCompatibilityLevel) != Knowledge.No;
+
+    private static bool IsSafeTemporalConvert(ConversionType from, ConversionType to, int? compatibilityLevel)
+    {
+        if (from.Ordinal == ConversionTables.DateTime)
+        {
+            return !CorrectConversionSemantics(compatibilityLevel) && to.Scale >= FractionDigitsOfDateTime;
+        }
+
+        if (to.Ordinal == ConversionTables.SmallDateTime)
+        {
+            return from.Scale == 0;
+        }
+
+        if (to.Ordinal == ConversionTables.DateTime)
+        {
+            return !CorrectConversionSemantics(compatibilityLevel) && from.Scale < FractionDigitsOfDateTime;
+        }
+
+        return from.Scale is { } fromScale && to.Scale is { } toScale && fromScale <= toScale;
+    }
+
+    private static bool TemporalCouldLosePrecision(ConversionType from, ConversionType to, int? compatibilityLevel)
     {
         if (!ConversionTables.HasTime(to.Ordinal))
         {
@@ -295,7 +386,7 @@ internal static class ConversionModel
 
         if (ConversionTables.IsVariableTime(from.Ordinal))
         {
-            return VariableTimeCouldLosePrecision(from, to);
+            return VariableTimeCouldLosePrecision(from, to, compatibilityLevel);
         }
 
         if (!ConversionTables.IsVariableTime(to.Ordinal))
@@ -306,12 +397,12 @@ internal static class ConversionModel
         return from.Ordinal == ConversionTables.DateTime && to.Scale < FractionDigitsOfDateTime;
     }
 
-    private static bool VariableTimeCouldLosePrecision(ConversionType from, ConversionType to)
+    private static bool VariableTimeCouldLosePrecision(ConversionType from, ConversionType to, int? compatibilityLevel)
     {
         return to.Ordinal switch
         {
             ConversionTables.DateTime => from.Scale > 2,
-            ConversionTables.SmallDateTime => true,
+            ConversionTables.SmallDateTime => CorrectConversionSemantics(compatibilityLevel) || from.Scale > 0,
             _ => from.Scale > to.Scale,
         };
     }

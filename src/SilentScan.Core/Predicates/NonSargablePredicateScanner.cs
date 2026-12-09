@@ -243,28 +243,6 @@ public static partial class NonSargablePredicateScanner
                 : FindingConfidence.Medium;
         }
 
-        private bool IsRangedAsMaxConversion(ScalarExpression castOrConvert, SqlType? sourceType, ScopeChain scopeChain)
-        {
-            var target = castOrConvert switch
-            {
-                CastCall { Parameter: ColumnReferenceExpression } cast => cast.DataType,
-                ConvertCall { Parameter: ColumnReferenceExpression, Style: null } convert => convert.DataType,
-                _ => null,
-            };
-            if (target is null || _otherSide is null || UnwrapParentheses(_otherSide) is not VariableReference compared)
-            {
-                return false;
-            }
-
-            var converted = SqlTypeReferenceResolver.Resolve(target, columnCollation: null, catalog.TypeAliases);
-            var context = new ScalarExpressionResolver.ScalarTypeContext(Ledger: null, catalog.TypeAliases, catalog, VariableTypes);
-            return converted is { IsStringFamily: true, IsMax: true }
-                && sourceType is { IsStringFamily: true, IsMax: false }
-                && converted.IsUnicodeString == sourceType.IsUnicodeString
-                && ScalarExpressionResolver.ResolveScalarType(compared, scopeChain, sourcePath, context) is { IsStringFamily: true, IsMax: true } other
-                && (converted.IsUnicodeString || !other.IsUnicodeString);
-        }
-
         private bool IsSuppressedByOtherSide(ColumnReferenceExpression columnRef, ScopeChain scopeChain, ModuleWalker walker) =>
             ClassifyOtherSide(columnRef, scopeChain, walker) is OtherSideKind.SameRow or OtherSideKind.BareIndexedKeyElsewhere;
 
@@ -695,8 +673,15 @@ public static partial class NonSargablePredicateScanner
             }
 
             layers.Reverse();
+            var otherType = _otherSide is null
+                ? null
+                : ScalarExpressionResolver.ResolveScalarType(
+                    _otherSide,
+                    scopeChain,
+                    sourcePath,
+                    new ScalarExpressionResolver.ScalarTypeContext(walker.Ledger, catalog.TypeAliases, catalog, VariableTypes));
             return ReducerFor(scopeChain, walker).Reduce(current) is not null
-                && ConvertSeekability.ChainKeepsSeek(sourceType, IsKnownNotNullColumn(column, scopeChain, walker), layers);
+                && ConvertSeekability.ChainKeepsSeek(sourceType, IsKnownNotNullColumn(column, scopeChain, walker), layers, otherType, catalog.CompatibilityLevel);
         }
 
         internal static bool CoversSide(ScalarExpression expression) => UnwrapParentheses(expression) switch
@@ -801,11 +786,6 @@ public static partial class NonSargablePredicateScanner
             var (tableQualifiedName, _, sourceType) = ResolveIndexInfo(found.Ref, scopeChain, walker);
             sourceType = StoredTypeBehindRecollation(found.Ref, scopeChain, walker) ?? sourceType;
             if (tableQualifiedName is { } table && HasRescuingComputedColumn(table, castOrConvert))
-            {
-                return;
-            }
-
-            if (IsRangedAsMaxConversion(castOrConvert, sourceType, scopeChain))
             {
                 return;
             }

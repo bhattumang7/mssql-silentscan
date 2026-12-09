@@ -1,3 +1,4 @@
+using SilentScan.Core.Common;
 using SilentScan.Core.Rules;
 using SilentScan.Core.TypeInference;
 
@@ -5,11 +6,19 @@ namespace SilentScan.Core.Predicates;
 
 internal static class ConvertSeekability
 {
-    internal readonly record struct CastSite(bool ColumnIsNotNull, bool HasStyle, string? ExplicitCollation, bool NonLiteralStyle = false);
+    internal readonly record struct CastSite(bool ColumnIsNotNull, bool HasStyle, string? ExplicitCollation, bool NonLiteralStyle = false)
+    {
+        public bool BlocksRemoval(int? compatibilityLevel) =>
+            NonLiteralStyle
+            || (HasStyle && OptimizerEnvironment.Compare(compatibilityLevel, ConversionModel.ExactDateTimeConversionCompatibilityLevel) != Knowledge.No);
+    }
 
     internal readonly record struct ConvertLayer(SqlType Target, bool HasStyle, string? ExplicitCollation, bool NonLiteralStyle)
     {
-        public bool BlocksRemoval => HasStyle || ExplicitCollation is not null;
+        public bool BlocksRemoval(SqlType childType, int? compatibilityLevel) =>
+            (ExplicitCollation is not null && !string.Equals(ExplicitCollation, childType.Collation?.Name, StringComparison.OrdinalIgnoreCase))
+            || NonLiteralStyle
+            || (HasStyle && OptimizerEnvironment.Compare(compatibilityLevel, ConversionModel.ExactDateTimeConversionCompatibilityLevel) != Knowledge.No);
     }
 
     internal static bool IsSameOutputType(SqlType target, SqlType child) =>
@@ -19,14 +28,15 @@ internal static class ConvertSeekability
         && SameFacets(target, child)
         && (target.Collation is not { } applied || string.Equals(applied.Name, child.Collation?.Name, StringComparison.OrdinalIgnoreCase));
 
-    internal static IReadOnlyList<ConvertLayer> RemoveRedundantLayers(SqlType columnType, bool columnIsNotNull, IReadOnlyList<ConvertLayer> innermostFirst)
+    internal static IReadOnlyList<ConvertLayer> RemoveRedundantLayers(
+        SqlType columnType, bool columnIsNotNull, IReadOnlyList<ConvertLayer> innermostFirst, int? compatibilityLevel = null)
     {
         var kept = new List<ConvertLayer>();
         var childType = columnType;
         var childIsNotNull = columnIsNotNull;
         foreach (var layer in innermostFirst)
         {
-            if (!layer.BlocksRemoval && !childIsNotNull && IsSameOutputType(layer.Target, childType))
+            if (!layer.BlocksRemoval(childType, compatibilityLevel) && !childIsNotNull && IsSameOutputType(layer.Target, childType))
             {
                 continue;
             }
@@ -39,21 +49,25 @@ internal static class ConvertSeekability
         return kept;
     }
 
-    internal static bool RemainingLayersKeepSeek(SqlType columnType, bool columnIsNotNull, IReadOnlyList<ConvertLayer> remaining) =>
+    internal static bool RemainingLayersKeepSeek(
+        SqlType columnType, bool columnIsNotNull, IReadOnlyList<ConvertLayer> remaining, SqlType? otherType = null, int? compatibilityLevel = null) =>
         remaining.Count switch
         {
             0 => true,
             1 => CastKeepsSeek(
                 remaining[0].Target,
                 columnType,
-                new CastSite(columnIsNotNull, remaining[0].HasStyle, remaining[0].ExplicitCollation, remaining[0].NonLiteralStyle)),
+                new CastSite(columnIsNotNull, remaining[0].HasStyle, remaining[0].ExplicitCollation, remaining[0].NonLiteralStyle),
+                otherType,
+                compatibilityLevel),
             _ => false,
         };
 
-    internal static bool ChainKeepsSeek(SqlType columnType, bool columnIsNotNull, IReadOnlyList<ConvertLayer> innermostFirst) =>
-        RemainingLayersKeepSeek(columnType, columnIsNotNull, RemoveRedundantLayers(columnType, columnIsNotNull, innermostFirst));
+    internal static bool ChainKeepsSeek(
+        SqlType columnType, bool columnIsNotNull, IReadOnlyList<ConvertLayer> innermostFirst, SqlType? otherType = null, int? compatibilityLevel = null) =>
+        RemainingLayersKeepSeek(columnType, columnIsNotNull, RemoveRedundantLayers(columnType, columnIsNotNull, innermostFirst, compatibilityLevel), otherType, compatibilityLevel);
 
-    internal static bool CastKeepsSeek(SqlType targetType, SqlType sourceType, CastSite site)
+    internal static bool CastKeepsSeek(SqlType targetType, SqlType sourceType, CastSite site, SqlType? otherType = null, int? compatibilityLevel = null)
     {
         if (site.NonLiteralStyle)
         {
@@ -65,8 +79,8 @@ internal static class ConvertSeekability
             return false;
         }
 
-        return ConversionModel.ExplicitConvert(sourceType, targetType) is { KeepsSeek: true }
-            || (!site.ColumnIsNotNull && !site.HasStyle && IsSameOutputType(targetType, sourceType));
+        return ConversionModel.ExplicitCompare(sourceType, targetType, otherType, compatibilityLevel) is { KeepsSeek: true }
+            || (!site.ColumnIsNotNull && !site.BlocksRemoval(compatibilityLevel) && IsSameOutputType(targetType, sourceType));
     }
 
     private static bool SameFacets(SqlType target, SqlType child) => target.Category switch

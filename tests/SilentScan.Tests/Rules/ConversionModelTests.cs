@@ -29,13 +29,70 @@ public sealed class ConversionModelTests
     }
 
     [Fact]
-    public void ExplicitWideningToAMaxType_NeverKeepsTheSeek()
+    public void ExplicitWideningToAMaxType_KeepsSeekOnlyWhenComparedToMaxOfTheSameType()
     {
-        var column = Text(SqlTypeCategory.VarChar, 10, Windows);
+        var varcharColumn = Text(SqlTypeCategory.VarChar, 10, Windows);
+        var varcharMax = new SqlType(SqlTypeCategory.VarChar, IsMax: true, Collation: Windows);
+        var nvarcharMax = new SqlType(SqlTypeCategory.NVarChar, IsMax: true, Collation: Windows);
+        var nvarcharColumn = Text(SqlTypeCategory.NVarChar, 10, Windows);
 
-        Assert.Equal(ConvertSeek.Scan, Explicit(column, new SqlType(SqlTypeCategory.NVarChar, IsMax: true)));
-        Assert.Equal(ConvertSeek.Scan, Explicit(column, new SqlType(SqlTypeCategory.VarChar, IsMax: true)));
-        Assert.Equal(ConvertSeek.Scan, Explicit(Text(SqlTypeCategory.NVarChar, 10, Windows), new SqlType(SqlTypeCategory.NVarChar, IsMax: true)));
+        Assert.Equal(ConvertSeek.Dynamic, ConversionModel.ExplicitCompare(varcharColumn, varcharMax, varcharMax)?.Seek);
+        Assert.Equal(ConvertSeek.Scan, ConversionModel.ExplicitCompare(varcharColumn, varcharMax, varcharColumn)?.Seek);
+        Assert.Equal(ConvertSeek.Scan, ConversionModel.ExplicitCompare(varcharColumn, varcharMax, nvarcharMax)?.Seek);
+        Assert.Equal(ConvertSeek.Scan, ConversionModel.ExplicitCompare(varcharColumn, nvarcharMax, nvarcharMax)?.Seek);
+        Assert.Equal(ConvertSeek.Dynamic, ConversionModel.ExplicitCompare(nvarcharColumn, nvarcharMax, nvarcharMax)?.Seek);
+
+        var varbinaryColumn = new SqlType(SqlTypeCategory.VarBinary, Length: 10);
+        var varbinaryMax = new SqlType(SqlTypeCategory.VarBinary, IsMax: true);
+        Assert.Equal(ConvertSeek.Dynamic, ConversionModel.ExplicitCompare(varbinaryColumn, varbinaryMax, varbinaryMax)?.Seek);
+        Assert.Equal(ConvertSeek.Scan, ConversionModel.ExplicitCompare(varbinaryColumn, varbinaryMax, varbinaryColumn)?.Seek);
+    }
+
+    [Theory]
+    [InlineData(120, SqlTypeCategory.DateTime, null, SqlTypeCategory.DateTime2, 3, true)]
+    [InlineData(120, SqlTypeCategory.DateTime, null, SqlTypeCategory.DateTime2, 2, false)]
+    [InlineData(130, SqlTypeCategory.DateTime, null, SqlTypeCategory.DateTime2, 3, false)]
+    [InlineData(120, SqlTypeCategory.Time, 2, SqlTypeCategory.DateTime, null, true)]
+    [InlineData(120, SqlTypeCategory.Time, 3, SqlTypeCategory.DateTime, null, false)]
+    [InlineData(130, SqlTypeCategory.Time, 2, SqlTypeCategory.DateTime, null, false)]
+    public void TemporalSafeConvert_FollowsCompatibilityLevel(
+        int level, SqlTypeCategory fromCategory, int? fromScale, SqlTypeCategory toCategory, int? toScale, bool expectedSafe)
+    {
+        var from = ConversionType.From(new SqlType(fromCategory, Scale: fromScale))!.Value;
+        var to = ConversionType.From(new SqlType(toCategory, Scale: toScale))!.Value;
+
+        Assert.Equal(expectedSafe, ConversionModel.IsSafeConvert(from, to, level));
+    }
+
+    [Theory]
+    [InlineData(120, false)]
+    [InlineData(130, true)]
+    public void VariableTimeToSmallDateTime_CouldLosePrecisionOnlyAt130AndAbove(int level, bool expectedLoss)
+    {
+        var from = ConversionType.From(new SqlType(SqlTypeCategory.DateTime2, Scale: 0))!.Value;
+        var to = ConversionType.From(new SqlType(SqlTypeCategory.SmallDateTime))!.Value;
+
+        Assert.Equal(expectedLoss, ConversionModel.CouldLosePrecision(from, to, level));
+    }
+
+    [Fact]
+    public void SafeConvert_HandlesBinaryAndStringAndUdtClasses()
+    {
+        var bin4 = ConversionType.From(new SqlType(SqlTypeCategory.VarBinary, Length: 4))!.Value;
+        var bin8 = ConversionType.From(new SqlType(SqlTypeCategory.VarBinary, Length: 8))!.Value;
+        Assert.True(ConversionModel.IsSafeConvert(bin4, bin8));
+        Assert.False(ConversionModel.IsSafeConvert(bin8, bin4));
+
+        var vc4 = ConversionType.From(Text(SqlTypeCategory.VarChar, 4, Windows))!.Value;
+        var vc8 = ConversionType.From(Text(SqlTypeCategory.VarChar, 8, Windows))!.Value;
+        var nvc4 = ConversionType.From(Text(SqlTypeCategory.NVarChar, 4, Windows))!.Value;
+        var sqlVc4 = ConversionType.From(Text(SqlTypeCategory.VarChar, 4, new Collation("SQL_Latin1_General_CP1_CI_AS")))!.Value;
+        var sqlNvc4 = ConversionType.From(Text(SqlTypeCategory.NVarChar, 4, new Collation("SQL_Latin1_General_CP1_CI_AS")))!.Value;
+
+        Assert.True(ConversionModel.IsSafeConvert(vc4, vc8));
+        Assert.False(ConversionModel.IsSafeConvert(vc8, vc4));
+        Assert.True(ConversionModel.IsSafeConvert(vc4, nvc4));
+        Assert.False(ConversionModel.IsSafeConvert(sqlVc4, sqlNvc4));
     }
 
     [Fact]

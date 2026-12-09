@@ -83,6 +83,36 @@ public sealed class ConversionSemanticsAndCollationSeekOracleTests
     }
 
     [Theory]
+    [Trait("Rule", FindingRuleIds.Tier1CastOrConvertOnColumnRuleId)]
+    [InlineData(120, "NULL", true)]
+    [InlineData(160, "NULL", false)]
+    [InlineData(120, "NOT NULL", false)]
+    public async Task SameTypeConvertWithStyle_IsReportedOnlyWhereCompatLevelBlocksRemoval(int level, string nullability, bool seeks)
+    {
+        var script = $"""
+            CREATE TABLE dbo.Items (Id INT IDENTITY PRIMARY KEY, Name VARCHAR(20) {nullability}, Filler CHAR(200) NOT NULL DEFAULT 'x');
+            GO
+            CREATE INDEX IX_Name ON dbo.Items (Name);
+            GO
+            INSERT dbo.Items (Name)
+            SELECT TOP (20000) CONCAT('v', ROW_NUMBER() OVER (ORDER BY (SELECT 1))) FROM sys.all_columns AS a CROSS JOIN sys.all_columns AS b;
+            GO
+            CREATE PROCEDURE dbo.P @value VARCHAR(20) AS SELECT Id FROM dbo.Items WHERE CONVERT(VARCHAR(20), Name, 0) = @value;
+            """;
+
+        await OnDatabaseAsync(null, level, script, async (report, connection) =>
+        {
+            var plan = await ActualPlanAsync(connection, "EXEC dbo.P @value = 'v5';");
+            var operators = plan.Descendants().Where(e => e.Name.LocalName == "RelOp").Select(e => (string?)e.Attribute("PhysicalOp")).ToList();
+
+            Assert.Equal(seeks, operators.Contains("Index Seek"));
+            Assert.Equal(!seeks, ReportedRuleIds(report).Any(id =>
+                id.StartsWith("silentscan/tier1/", StringComparison.Ordinal)
+                || id.StartsWith("silentscan/verdict/", StringComparison.Ordinal)));
+        });
+    }
+
+    [Theory]
     [Trait("Rule", FindingRuleIds.WriteLossLengthTruncationRuleId)]
     [InlineData(Utf8Collation, "NVARCHAR(5)", "VARCHAR(5)", "REPLICATE(NCHAR(233), 5)", true)]
     [InlineData(Utf8Collation, "NVARCHAR(5)", "VARCHAR(15)", "REPLICATE(NCHAR(233), 5)", false)]
