@@ -26,6 +26,7 @@ public sealed class LiveCatalogReader
 
         catalog.CurrentDatabaseName = connection.Database;
         catalog.DefaultCollation = await ReadDatabaseDefaultCollationAsync(connection, cancellationToken);
+        catalog.TempdbCollation = await ReadTempdbCollationAsync(connection, cancellationToken);
         catalog.CompatibilityLevel = await ReadCompatibilityLevelAsync(connection, cancellationToken);
         foreach (var name in await ReadDisabledScopedConfigurationsAsync(connection, cancellationToken))
         {
@@ -831,6 +832,14 @@ public sealed class LiveCatalogReader
     private static async Task<Collation?> ReadDatabaseDefaultCollationAsync(SqlConnection connection, CancellationToken cancellationToken)
     {
         await using var command = connection.CreateReadOnlyCommand("SELECT collation_name FROM sys.databases WHERE database_id = DB_ID();");
+        var result = await command.ExecuteScalarAsync(cancellationToken);
+        return result is string name ? new Collation(name, CollationSource.DatabaseDefaultFromDdl) : null;
+    }
+
+    private static async Task<Collation?> ReadTempdbCollationAsync(SqlConnection connection, CancellationToken cancellationToken)
+    {
+        await using var command = connection.CreateReadOnlyCommand(
+            "SELECT collation_name FROM sys.databases WHERE name = N'tempdb' AND EXISTS (SELECT 1 FROM sys.databases WHERE database_id = DB_ID() AND containment = 0);");
         var result = await command.ExecuteScalarAsync(cancellationToken);
         return result is string name ? new Collation(name, CollationSource.DatabaseDefaultFromDdl) : null;
     }
