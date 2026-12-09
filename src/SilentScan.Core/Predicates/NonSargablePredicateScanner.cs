@@ -402,8 +402,19 @@ public static partial class NonSargablePredicateScanner
             }
         }
 
+        private static bool IsRangedByTrailingTrim(LikePredicate node) =>
+            node is { NotDefined: false }
+            && UnwrapParentheses(node.FirstExpression) is FunctionCall { CallTarget: null, Parameters: [ColumnReferenceExpression] } call
+            && call.FunctionName.Value.Equals("RTRIM", StringComparison.OrdinalIgnoreCase)
+            && UnwrapParentheses(node.SecondExpression) is VariableReference;
+
         private void InspectLikePredicate(LikePredicate node, ScopeChain scopeChain, ModuleWalker walker)
         {
+            if (IsRangedByTrailingTrim(node))
+            {
+                return;
+            }
+
             if (node.FirstExpression is FunctionCall or CoalesceExpression or NullIfExpression or LeftFunctionCall or RightFunctionCall)
             {
                 InspectSide(node.FirstExpression, scopeChain, walker);
