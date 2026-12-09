@@ -1,5 +1,6 @@
 using System.Globalization;
 using Microsoft.SqlServer.TransactSql.ScriptDom;
+using SilentScan.Core.Parsing;
 
 namespace SilentScan.Core.Common;
 
@@ -7,15 +8,38 @@ internal static class StatementHints
 {
     private const string CompatibilityLevelPrefix = "QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_";
 
-    private const string QueryOptimizerHotfixesTraceFlag = "4199";
+    private const int QueryOptimizerHotfixesTraceFlag = 4199;
+
+    private static readonly int[] HonouredCompatibilityLevels = [100, 110, 120, 130, 140, 150, 160, 170];
 
     public static bool UsesHint(IList<OptimizerHint> hints, string hintName) =>
         UseHints(hints).Any(hint => string.Equals(hint, hintName, StringComparison.OrdinalIgnoreCase));
 
     public static bool EnablesQueryOptimizerHotfixes(IList<OptimizerHint> hints) =>
         UsesHint(hints, "ENABLE_QUERY_OPTIMIZER_HOTFIXES")
-        || hints.OfType<LiteralOptimizerHint>().Any(hint =>
-            hint.HintKind == OptimizerHintKind.QueryTraceOn && hint.Value?.Value == QueryOptimizerHotfixesTraceFlag);
+        || QueryTraceOnFlags(hints).Contains(QueryOptimizerHotfixesTraceFlag);
+
+    public static bool ForcesLegacyCardinalityEstimation(IList<OptimizerHint> hints) =>
+        UsesHint(hints, "FORCE_LEGACY_CARDINALITY_ESTIMATION");
+
+    public static bool ForcesDefaultCardinalityEstimation(IList<OptimizerHint> hints) =>
+        UsesHint(hints, "FORCE_DEFAULT_CARDINALITY_ESTIMATION");
+
+    public static IReadOnlySet<int> QueryTraceOnFlags(IList<OptimizerHint> hints) =>
+        hints.OfType<LiteralOptimizerHint>()
+            .Where(hint => hint.HintKind == OptimizerHintKind.QueryTraceOn)
+            .Select(hint => int.TryParse(hint.Value?.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var flag) ? flag : -1)
+            .Where(flag => flag >= 0)
+            .ToHashSet();
+
+    public static IList<OptimizerHint>? ParseHintText(string hintText)
+    {
+        var parsed = SqlScriptParser.ParseText("hint-text.sql", "SELECT 1 " + hintText);
+        return !parsed.HasErrors
+            && parsed.Fragment is TSqlScript { Batches: [{ Statements: [SelectStatement select] }] }
+                ? select.OptimizerHints
+                : null;
+    }
 
     public static bool LimitsDegreeOfParallelismToOne(IList<OptimizerHint> hints) =>
         hints.OfType<LiteralOptimizerHint>().Any(hint =>
@@ -39,7 +63,8 @@ internal static class StatementHints
     public static int? CompatibilityLevelOverride(IList<OptimizerHint> hints) =>
         UseHints(hints)
             .Select(ParseCompatibilityLevel)
-            .FirstOrDefault(level => level is not null);
+            .Where(level => level is { } value && HonouredCompatibilityLevels.Contains(value))
+            .Min();
 
     private static IEnumerable<string> UseHints(IList<OptimizerHint> hints) =>
         hints.OfType<UseHintList>().SelectMany(list => list.Hints).Select(hint => hint.Value);

@@ -1,11 +1,10 @@
 using Microsoft.SqlServer.TransactSql.ScriptDom;
+using SilentScan.Core.Common;
 
 namespace SilentScan.Core.Predicates;
 
 internal sealed class InterleavedExecutionBlockers(HashSet<FromClause> blocked) : TSqlFragmentVisitor
 {
-    private const string CompatibilityHintPrefix = "QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_";
-
     private const int InterleavedExecutionCompatibilityLevel = 140;
 
     private const string DisableInterleavedExecutionTraceFlag = "11005";
@@ -26,11 +25,14 @@ internal sealed class InterleavedExecutionBlockers(HashSet<FromClause> blocked) 
 
     public override void Visit(SelectStatement node)
     {
-        if (node.Into is not null || node.OptimizerHints.Any(DisablesInterleavedExecution))
+        if (node.Into is not null || node.OptimizerHints.Any(DisablesInterleavedExecution) || HintsLevelBelowInterleavedExecution(node.OptimizerHints))
         {
             Block(node);
         }
     }
+
+    private static bool HintsLevelBelowInterleavedExecution(IList<OptimizerHint> hints) =>
+        OptimizerEnvironment.Compare(StatementHints.CompatibilityLevelOverride(hints), InterleavedExecutionCompatibilityLevel) == Knowledge.No;
 
     private static bool DisablesInterleavedExecution(OptimizerHint hint) => hint switch
     {
@@ -41,10 +43,7 @@ internal sealed class InterleavedExecutionBlockers(HashSet<FromClause> blocked) 
 
     private static bool DisablesInterleavedExecution(string hint) =>
         string.Equals(hint, "DISABLE_INTERLEAVED_EXECUTION_TVF", StringComparison.OrdinalIgnoreCase)
-        || string.Equals(hint, "DISABLE_PARAMETER_SNIFFING", StringComparison.OrdinalIgnoreCase)
-        || (hint.StartsWith(CompatibilityHintPrefix, StringComparison.OrdinalIgnoreCase)
-            && int.TryParse(hint.AsSpan(CompatibilityHintPrefix.Length), out var level)
-            && level < InterleavedExecutionCompatibilityLevel);
+        || string.Equals(hint, "DISABLE_PARAMETER_SNIFFING", StringComparison.OrdinalIgnoreCase);
 
     private void Block(TSqlFragment fragment) => fragment.Accept(new FromClauseCollector(blocked));
 

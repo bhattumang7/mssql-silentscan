@@ -293,12 +293,14 @@ public static class QueryAntiPatternScanner
         public void OnEnterDeclareTableVariableStatement(DeclareTableVariableStatement node, ModuleWalker walker) =>
             _tableVariableNames.Add(node.Body.VariableName.Value);
 
-        private readonly Stack<int?> _hintedCompatibilityLevels = new();
+        private readonly Stack<StatementOptimizerModel> _statementModels = new();
+
+        private OptimizerEnvironment? _environment;
 
         private bool _inTableFunction;
 
         private int? StatementCompatibilityLevel =>
-            (_hintedCompatibilityLevels.TryPeek(out var hinted) ? hinted : null) ?? catalog.CompatibilityLevel;
+            _statementModels.TryPeek(out var model) ? model.PreOptimizerLevel : catalog.CompatibilityLevel;
 
         private bool TableVariableEstimateIsFixed(int? level, bool deferredCompilationHintedOff, bool deferredCompilationHintedOn) =>
             level is not null
@@ -463,7 +465,7 @@ public static class QueryAntiPatternScanner
 
         private void EnterStatementHints(StatementWithCtesAndXmlNamespaces statement)
         {
-            _hintedCompatibilityLevels.Push(StatementHints.CompatibilityLevelOverride(statement.OptimizerHints));
+            _statementModels.Push((_environment ??= OptimizerEnvironment.From(catalog)).ForStatement(statement.OptimizerHints));
             var finder = new ColumnToParameterEqualityFinder(_scalarParameterNames);
             statement.Accept(finder);
             _hintedStatements.Push((finder.Found, statement is SelectStatement, TakesPlanVariants(statement) && !UsesLocalVariable(statement)));
@@ -485,7 +487,7 @@ public static class QueryAntiPatternScanner
 
         private void LeaveStatementHints(StatementWithCtesAndXmlNamespaces statement)
         {
-            _hintedCompatibilityLevels.Pop();
+            _statementModels.Pop();
             _hintedStatements.Pop();
             if (SeesRealRowCount(statement))
             {

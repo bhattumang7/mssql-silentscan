@@ -100,7 +100,9 @@ public static class ForcedSerialScanner
 
         private readonly List<(int First, int Last)> _statementsLimitedToOneDegree = [];
 
-        private readonly List<(int First, int Last, int Level)> _statementsWithCompatibilityHint = [];
+        private readonly List<(int First, int Last, IList<OptimizerHint> Hints)> _statementsWithCompatibilityHint = [];
+
+        private readonly OptimizerEnvironment _environment = OptimizerEnvironment.ForLevel(compatibilityLevel);
 
         private int _queryWithFromDepth;
 
@@ -137,8 +139,7 @@ public static class ForcedSerialScanner
                     InsertSource: SelectInsertSource { Select: QuerySpecification { FromClause: not null } },
                 }
                 || !hints.Any(hint => hint.HintKind == TableHintKind.TabLock)
-                || EffectiveCompatibilityLevel(node) is not { } level
-                || level >= FirstCompatibilityLevelWithParallelInsert
+                || ModelOf(node).OptimizerLevelAtLeast(FirstCompatibilityLevelWithParallelInsert) != Knowledge.No
                 || InStatementLimitedToOneDegree(node)
                 || node.InsertSpecification.OutputClause is not null
                 || node.InsertSpecification.OutputIntoClause is not null
@@ -167,30 +168,29 @@ public static class ForcedSerialScanner
         private bool InStatementLimitedToOneDegree(TSqlFragment node) =>
             _statementsLimitedToOneDegree.Exists(span => span.First <= node.FirstTokenIndex && node.LastTokenIndex <= span.Last);
 
-        private int? EffectiveCompatibilityLevel(TSqlFragment node)
+        private StatementOptimizerModel ModelOf(TSqlFragment node)
         {
-            foreach (var (first, last, level) in _statementsWithCompatibilityHint)
+            foreach (var (first, last, hints) in _statementsWithCompatibilityHint)
             {
                 if (first <= node.FirstTokenIndex && node.LastTokenIndex <= last)
                 {
-                    return level;
+                    return _environment.ForStatement(hints);
                 }
             }
 
-            return compatibilityLevel;
+            return _environment.ForStatement([]);
         }
 
         private bool IsSerialSessionContext(FunctionCall node) =>
             string.Equals(node.FunctionName.Value, "SESSION_CONTEXT", StringComparison.OrdinalIgnoreCase)
-            && EffectiveCompatibilityLevel(node) is { } level
-            && level < FirstCompatibilityLevelWithParallelSessionContext;
+            && ModelOf(node).OptimizerLevelAtLeast(FirstCompatibilityLevelWithParallelSessionContext) == Knowledge.No;
 
         private bool IntrinsicForcesSerial(TSqlFragment node) =>
             _queryWithFromDepth > 0
             && !_outermostQueryReadsSystemCatalogView
             && !InStatementLimitedToOneDegree(node);
 
-        private sealed class LimitedStatementCollector(List<(int First, int Last)> spans, List<(int First, int Last, int Level)> levelSpans, bool databaseLimitsToOneDegree) : TSqlFragmentVisitor
+        private sealed class LimitedStatementCollector(List<(int First, int Last)> spans, List<(int First, int Last, IList<OptimizerHint> Hints)> levelSpans, bool databaseLimitsToOneDegree) : TSqlFragmentVisitor
         {
             public override void Visit(SelectStatement node) => Collect(node, node.OptimizerHints);
 
@@ -209,9 +209,9 @@ public static class ForcedSerialScanner
                     spans.Add((statement.FirstTokenIndex, statement.LastTokenIndex));
                 }
 
-                if (StatementHints.CompatibilityLevelOverride(hints) is { } level)
+                if (StatementHints.CompatibilityLevelOverride(hints) is not null)
                 {
-                    levelSpans.Add((statement.FirstTokenIndex, statement.LastTokenIndex, level));
+                    levelSpans.Add((statement.FirstTokenIndex, statement.LastTokenIndex, hints));
                 }
             }
         }

@@ -551,6 +551,18 @@ public sealed class DatabaseCatalog
 
     public bool QueryOptimizerHotfixesEnabled { get; set; }
 
+    public bool? LegacyCardinalityEstimationEnabled { get; set; } = false;
+
+    public IReadOnlySet<int>? EnabledGlobalTraceFlags { get; set; } = new HashSet<int>();
+
+    public IList<CatalogPlanGuide> PlanGuides { get; } = [];
+
+    public IList<CatalogQueryStoreHint> QueryStoreHints { get; } = [];
+
+    public bool PlanGuidesUnreadable { get; set; }
+
+    public bool QueryStoreHintsUnreadable { get; set; }
+
     public bool IsParameterizationForced { get; set; }
 
     public IReadOnlyCollection<string>? CallerDefaultSchemas { get; set; }

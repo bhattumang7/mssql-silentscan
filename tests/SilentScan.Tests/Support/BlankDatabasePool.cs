@@ -57,6 +57,9 @@ public sealed class BlankDatabasePool
         BEGIN
             DECLARE drops CURSOR LOCAL STATIC FOR
             SELECT d.statement FROM (
+                SELECT 0 AS step, N'EXEC sys.sp_control_plan_guide N''DROP'', ' + QUOTENAME(name, '''') AS statement
+                FROM sys.plan_guides
+                UNION ALL
                 SELECT 1 AS step, N'DROP TRIGGER ' + QUOTENAME(name) + N' ON DATABASE' AS statement
                 FROM sys.triggers WHERE parent_class = 0 AND is_ms_shipped = 0
                 UNION ALL
@@ -125,6 +128,13 @@ public sealed class BlankDatabasePool
             DEALLOCATE drops;
             SET @pass += 1;
         END
+        """;
+
+    private const string RestoreScopedConfigurations = """
+        IF EXISTS (SELECT 1 FROM sys.database_scoped_configurations WHERE name = N'LEGACY_CARDINALITY_ESTIMATION' AND LOWER(CAST(value AS NVARCHAR(60))) IN (N'1', N'on'))
+            ALTER DATABASE SCOPED CONFIGURATION SET LEGACY_CARDINALITY_ESTIMATION = OFF;
+        IF EXISTS (SELECT 1 FROM sys.database_scoped_configurations WHERE name = N'QUERY_OPTIMIZER_HOTFIXES' AND LOWER(CAST(value AS NVARCHAR(60))) IN (N'1', N'on'))
+            ALTER DATABASE SCOPED CONFIGURATION SET QUERY_OPTIMIZER_HOTFIXES = OFF;
         """;
 
     private static readonly SemaphoreSlim SweepGate = new(1, 1);
@@ -239,6 +249,7 @@ public sealed class BlankDatabasePool
         await using (var connection = await OpenAsync(blank.Options, blank.Name, CancellationToken.None))
         {
             await ExecuteAsync(connection, DropUserObjects, CancellationToken.None);
+            await ExecuteAsync(connection, RestoreScopedConfigurations, CancellationToken.None);
         }
 
         await using (var master = await OpenAsync(blank.Options, null, CancellationToken.None))

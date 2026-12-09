@@ -35,6 +35,10 @@ public sealed class LiveCatalogReader
 
         catalog.ScopedMaxDegreeOfParallelism = await ReadScopedMaxDegreeOfParallelismAsync(connection, cancellationToken);
         catalog.QueryOptimizerHotfixesEnabled = await ReadQueryOptimizerHotfixesEnabledAsync(connection, cancellationToken);
+        catalog.LegacyCardinalityEstimationEnabled = await ReadLegacyCardinalityEstimationAsync(connection, cancellationToken);
+        catalog.EnabledGlobalTraceFlags = await ReadEnabledGlobalTraceFlagsAsync(connection, cancellationToken);
+        await ReadPlanGuidesAsync(connection, catalog, cancellationToken);
+        await ReadQueryStoreHintsAsync(connection, catalog, cancellationToken);
         catalog.EngineMajorVersion = await ReadEngineMajorVersionAsync(connection, cancellationToken);
         catalog.IsParameterizationForced = await ReadIsParameterizationForcedAsync(connection, cancellationToken);
         catalog.IsNestedTriggersEnabled = await ReadIsNestedTriggersEnabledAsync(connection, cancellationToken);
@@ -887,6 +891,101 @@ public sealed class LiveCatalogReader
         await using var command = connection.CreateReadOnlyCommand(
             "SELECT 1 FROM sys.database_scoped_configurations WHERE name = N'QUERY_OPTIMIZER_HOTFIXES' AND LOWER(CAST(value AS NVARCHAR(60))) IN (N'1', N'on');");
         return await command.ExecuteScalarAsync(cancellationToken) is not null;
+    }
+
+    private static async Task<bool?> ReadLegacyCardinalityEstimationAsync(SqlConnection connection, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await using var command = connection.CreateReadOnlyCommand(
+                "SELECT CASE WHEN LOWER(CAST(value AS NVARCHAR(60))) IN (N'1', N'on') THEN 1 ELSE 0 END FROM sys.database_scoped_configurations WHERE name = N'LEGACY_CARDINALITY_ESTIMATION';");
+            return await command.ExecuteScalarAsync(cancellationToken) is int on ? on == 1 : false;
+        }
+        catch (SqlException)
+        {
+            return null;
+        }
+    }
+
+    private static async Task<IReadOnlySet<int>?> ReadEnabledGlobalTraceFlagsAsync(SqlConnection connection, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await using var command = connection.CreateGlobalTraceStatusCommand();
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            var flags = new HashSet<int>();
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                if (Convert.ToInt32(reader["Status"], System.Globalization.CultureInfo.InvariantCulture) == 1
+                    && Convert.ToInt32(reader["Global"], System.Globalization.CultureInfo.InvariantCulture) == 1)
+                {
+                    flags.Add(Convert.ToInt32(reader["TraceFlag"], System.Globalization.CultureInfo.InvariantCulture));
+                }
+            }
+
+            return flags;
+        }
+        catch (SqlException)
+        {
+            return null;
+        }
+    }
+
+    private static async Task ReadPlanGuidesAsync(SqlConnection connection, DatabaseCatalog catalog, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await using var command = connection.CreateReadOnlyCommand("""
+                SELECT g.name, g.scope_type_desc,
+                       CASE WHEN g.scope_object_id IS NULL THEN NULL ELSE OBJECT_SCHEMA_NAME(g.scope_object_id) + N'.' + OBJECT_NAME(g.scope_object_id) END,
+                       g.query_text, g.hints
+                FROM sys.plan_guides AS g
+                WHERE g.is_disabled = 0;
+                """);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                catalog.PlanGuides.Add(new CatalogPlanGuide(
+                    reader.GetString(0),
+                    reader.GetString(1),
+                    reader.IsDBNull(2) ? null : reader.GetString(2),
+                    reader.GetString(3),
+                    reader.IsDBNull(4) ? null : reader.GetString(4)));
+            }
+        }
+        catch (SqlException)
+        {
+            catalog.PlanGuidesUnreadable = true;
+        }
+    }
+
+    private const int InvalidObjectNameErrorNumber = 208;
+
+    private static async Task ReadQueryStoreHintsAsync(SqlConnection connection, DatabaseCatalog catalog, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await using var command = connection.CreateReadOnlyCommand("""
+                SELECT CASE WHEN q.object_id = 0 THEN NULL ELSE OBJECT_SCHEMA_NAME(q.object_id) + N'.' + OBJECT_NAME(q.object_id) END,
+                       t.query_sql_text, h.query_hint_text
+                FROM sys.query_store_query_hints AS h
+                JOIN sys.query_store_query AS q ON q.query_id = h.query_id
+                JOIN sys.query_store_query_text AS t ON t.query_text_id = q.query_text_id
+                WHERE h.query_hint_text IS NOT NULL AND h.query_hint_text <> N'' AND h.last_query_hint_failure_reason = 0;
+                """);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                catalog.QueryStoreHints.Add(new CatalogQueryStoreHint(
+                    reader.IsDBNull(0) ? null : reader.GetString(0),
+                    reader.GetString(1),
+                    reader.GetString(2)));
+            }
+        }
+        catch (SqlException ex)
+        {
+            catalog.QueryStoreHintsUnreadable = ex.Number != InvalidObjectNameErrorNumber;
+        }
     }
 
     private static async Task<int?> ReadEngineMajorVersionAsync(SqlConnection connection, CancellationToken cancellationToken)

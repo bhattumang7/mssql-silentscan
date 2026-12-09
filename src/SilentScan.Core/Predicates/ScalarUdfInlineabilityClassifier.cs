@@ -1,4 +1,5 @@
 using SilentScan.Core.Catalog;
+using SilentScan.Core.Common;
 
 namespace SilentScan.Core.Predicates;
 
@@ -19,9 +20,9 @@ public static class ScalarUdfInlineabilityClassifier
             return (ScalarUdfInlineability.NotInlineable, "the database has switched the TSQL_SCALAR_UDF_INLINING database scoped configuration off");
         }
 
-        if (compatibilityLevel is { } level && level < MinInliningCompatibilityLevel)
+        if (OptimizerEnvironment.Compare(compatibilityLevel, MinInliningCompatibilityLevel) == Knowledge.No)
         {
-            return (ScalarUdfInlineability.NotInlineable, $"database compatibility level {level} is below {MinInliningCompatibilityLevel}");
+            return (ScalarUdfInlineability.NotInlineable, $"database compatibility level {compatibilityLevel} is below {MinInliningCompatibilityLevel}");
         }
 
         if (info.InlineabilityTableReferenceCount is { } tableReferenceCount && tableReferenceCount > MaxInlineableTableReferenceCount)

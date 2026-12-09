@@ -43,6 +43,16 @@ public static class LiveReadOnlyGuard
         return batches.SelectMany(b => b.Statements);
     }
 
+    public const string GlobalTraceStatusCommandText = "DBCC TRACESTATUS(-1) WITH NO_INFOMSGS;";
+
+    public static SqlCommand CreateGlobalTraceStatusCommand(this SqlConnection connection)
+    {
+        var command = connection.CreateCommand();
+        command.CommandText = GlobalTraceStatusCommandText;
+        command.CommandTimeout = DefaultCommandTimeoutSeconds;
+        return command;
+    }
+
     public static SqlCommand CreateReadOnlyCommand(
         this SqlConnection connection,
         string commandText,

@@ -87,6 +87,12 @@ public sealed partial class DatabaseProvisioner
         await ExecuteAsync(connection, $"ALTER DATABASE [{databaseName}] SET COMPATIBILITY_LEVEL = {compatibilityLevel};", cancellationToken);
     }
 
+    public async Task SetEstimatorAsync(string databaseName, bool legacyCardinalityEstimation, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenMasterConnectionAsync(databaseName, cancellationToken);
+        await ExecuteAsync(connection, $"USE [{databaseName}]; ALTER DATABASE SCOPED CONFIGURATION SET LEGACY_CARDINALITY_ESTIMATION = {(legacyCardinalityEstimation ? "ON" : "OFF")};", cancellationToken);
+    }
+
     public async Task SetParameterizationForcedAsync(string databaseName, CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenMasterConnectionAsync(databaseName, cancellationToken);

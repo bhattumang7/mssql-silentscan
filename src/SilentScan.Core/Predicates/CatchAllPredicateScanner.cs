@@ -152,9 +152,11 @@ public static class CatchAllPredicateScanner
             Findings.AddRange(_candidates.Where(c => !(singleOptionalParameter && CompilesAPlanPerBranch(c.ParameterName))));
         }
 
+        private OptimizerEnvironment? _environment;
+
         private bool CompilesAPlanPerBranch(string variableName) =>
             _queryTakesPlanPerBranch
-            && (StatementHints.CompatibilityLevelOverride(_statementHints) ?? catalog.CompatibilityLevel) >= OptionalParameterOptimizationMinimumCompatibilityLevel
+            && (_environment ??= OptimizerEnvironment.From(catalog)).ForStatement(_statementHints).OptimizerLevelAtLeast(OptionalParameterOptimizationMinimumCompatibilityLevel) == Knowledge.Yes
             && !catalog.IsScopedConfigurationDisabled("OPTIONAL_PARAMETER_OPTIMIZATION")
             && !catalog.IsScopedConfigurationDisabled("PARAMETER_SNIFFING")
             && !StatementHints.UsesHint(_statementHints, "DISABLE_OPTIONAL_PARAMETER_OPTIMIZATION")

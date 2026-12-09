@@ -76,7 +76,15 @@ public static class WindowPartitionVariableScanner
                 .Where(pushdown => pushdown.Qualifier is null || Catalog.IdentifierComparer.Equals(pushdown.Qualifier, AliasOf(source)))
                 .Where(pushdown => !IsAlsoBoundByLiterals(node.WhereClause?.SearchCondition, pushdown.OuterColumn))
                 .ToList();
-            if (pushdowns.Count > 0 && EffectiveLevel() is { } level and < FirstCompatibilityLevelThatPushesVariables && !PreventsReading(_statements.Peek().Hints))
+            if (pushdowns.Count == 0)
+            {
+                return;
+            }
+
+            var model = (_environment ??= OptimizerEnvironment.From(Catalog)).ForStatement(_statements.Peek().Hints);
+            if (model.OptimizerLevel is { } level
+                && model.GatedAtLeast(FirstCompatibilityLevelThatPushesVariables) != Knowledge.Yes
+                && !PreventsReading(_statements.Peek().Hints))
             {
                 InspectWindowedSource(node, windowed, pushdowns, level, walker);
             }
@@ -115,12 +123,10 @@ public static class WindowPartitionVariableScanner
             _ => null,
         };
 
-        private int? EffectiveLevel() => StatementHints.CompatibilityLevelOverride(_statements.Peek().Hints) ?? Catalog.CompatibilityLevel;
+        private OptimizerEnvironment? _environment;
 
-        private bool PreventsReading(IList<OptimizerHint> hints) =>
-            Catalog.QueryOptimizerHotfixesEnabled
-            || StatementHints.EnablesQueryOptimizerHotfixes(hints)
-            || hints.Any(h => h.HintKind is OptimizerHintKind.Recompile || h is TableHintsOptimizerHint);
+        private static bool PreventsReading(IList<OptimizerHint> hints) =>
+            hints.Any(h => h.HintKind is OptimizerHintKind.Recompile || h is TableHintsOptimizerHint);
 
         private bool IsAlsoBoundByLiterals(BooleanExpression? condition, string column) =>
             PredicateTreeWalker.FlattenAnd(condition).Any(conjunct => conjunct switch

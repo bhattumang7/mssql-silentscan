@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using Microsoft.SqlServer.TransactSql.ScriptDom;
+using SilentScan.Core.Common;
 using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Rules;
@@ -363,7 +364,7 @@ public static partial class WriteLossClassifier
         || IsDateTimeGridLoss(target, source, compatibilityLevel);
 
     private static int LosslessDateTimeScale(int? compatibilityLevel) =>
-        compatibilityLevel < ExactDateTimeConversionCompatibilityLevel ? DateTimeMillisecondScale : FinestFractionalScale;
+        OptimizerEnvironment.Compare(compatibilityLevel, ExactDateTimeConversionCompatibilityLevel) == Knowledge.No ? DateTimeMillisecondScale : FinestFractionalScale;
 
     private static bool IsDateTimeGridLoss(SqlType target, SqlType source, int? compatibilityLevel) =>
         target.Category == SqlTypeCategory.DateTime

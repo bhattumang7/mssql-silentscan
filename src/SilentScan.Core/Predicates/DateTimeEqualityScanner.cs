@@ -1,5 +1,6 @@
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 using SilentScan.Core.Catalog;
+using SilentScan.Core.Common;
 using SilentScan.Core.Lineage;
 using SilentScan.Core.Parsing;
 using SilentScan.Core.Rules;
@@ -39,7 +40,7 @@ public static class DateTimeEqualityScanner
 
         public void OnBooleanComparisonExpression(BooleanComparisonExpression node, ModuleWalker walker)
         {
-            if (Catalog.CompatibilityLevel < WriteLossClassifier.ExactDateTimeConversionCompatibilityLevel
+            if (OptimizerEnvironment.Compare(Catalog.CompatibilityLevel, WriteLossClassifier.ExactDateTimeConversionCompatibilityLevel) == Knowledge.No
                 || node.ComparisonType is not (BooleanComparisonType.Equals
                     or BooleanComparisonType.NotEqualToBrackets or BooleanComparisonType.NotEqualToExclamation)
                 || node.FirstExpression is not ColumnReferenceExpression && node.SecondExpression is not ColumnReferenceExpression)
