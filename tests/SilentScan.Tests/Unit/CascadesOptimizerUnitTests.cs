@@ -130,7 +130,7 @@ public sealed class CascadesOptimizerUnitTests
             ceOpts,
             costCtx);
         Assert.NotNull(joinResult.Plan);
-        Assert.Equal(PhysicalOperatorKind.MergeJoin, joinResult.Plan!.Kind);
+        Assert.Equal(PhysicalOperatorKind.NestedLoopsJoin, joinResult.Plan!.Kind);
 
         var stmt = ParseSelect("SELECT OrderId, Payload FROM dbo.Orders WHERE CategoryCode = 1 AND RegionCode = 1 ORDER BY Payload;");
         var legacyOpts = CardinalityModelOptions.Legacy(110);
@@ -147,5 +147,67 @@ public sealed class CascadesOptimizerUnitTests
             new PlanRegressionRequest("test.sql", legacyOpts, newOpts, empirical));
 
         Assert.True(assessment.NewTrueCost >= assessment.OldTrueCost);
+    }
+
+    [Fact]
+    public void CorrelatedInnerIndexSeek_CtesDerivedTablesSemiJoinsUnionAllAndDml_AllOptimizeCleanly()
+    {
+        var catalog = BuildSampleCatalog();
+        var ceOpts = CardinalityModelOptions.New(160);
+        var costCtx = CostModelContext.Serial();
+
+        var selectiveNl = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT o.OrderId, r.RegionCode FROM dbo.Orders o INNER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode WHERE o.OrderId = 5;"),
+            catalog,
+            ceOpts,
+            costCtx);
+        Assert.NotNull(selectiveNl.Plan);
+        Assert.Equal(PhysicalOperatorKind.NestedLoopsJoin, selectiveNl.Plan!.Kind);
+        Assert.Contains("ClusteredIndexSeek", selectiveNl.Plan.Signature(), StringComparison.Ordinal);
+
+        var cteResult = CascadesOptimizer.Optimize(
+            ParseSelect("WITH HighOrders AS (SELECT OrderId, RegionCode FROM dbo.Orders WHERE CategoryCode = 1) SELECT h.OrderId FROM HighOrders h INNER JOIN dbo.Regions r ON h.RegionCode = r.RegionCode;"),
+            catalog,
+            ceOpts,
+            costCtx);
+        Assert.False(cteResult.IsUnmodeled);
+        Assert.NotNull(cteResult.Plan);
+
+        var derivedResult = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT d.OrderId FROM (SELECT OrderId, RegionCode FROM dbo.Orders WHERE CategoryCode = 1) d;"),
+            catalog,
+            ceOpts,
+            costCtx);
+        Assert.False(derivedResult.IsUnmodeled);
+
+        var existsResult = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT r.RegionCode FROM dbo.Regions r WHERE EXISTS (SELECT 1 FROM dbo.Orders o WHERE o.RegionCode = r.RegionCode);"),
+            catalog,
+            ceOpts,
+            costCtx);
+        Assert.False(existsResult.IsUnmodeled);
+
+        var notExistsResult = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT r.RegionCode FROM dbo.Regions r WHERE NOT EXISTS (SELECT 1 FROM dbo.Orders o WHERE o.RegionCode = r.RegionCode);"),
+            catalog,
+            ceOpts,
+            costCtx);
+        Assert.False(notExistsResult.IsUnmodeled);
+
+        var unionAllResult = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT RegionCode FROM dbo.Regions UNION ALL SELECT RegionCode FROM dbo.Orders WHERE CategoryCode = 1;"),
+            catalog,
+            ceOpts,
+            costCtx);
+        Assert.False(unionAllResult.IsUnmodeled);
+        Assert.Equal(PhysicalOperatorKind.Concatenation, unionAllResult.Plan!.Kind);
+
+        var updateParsed = SqlScriptParser.ParseText("upd.sql", "UPDATE o SET CategoryCode = 2 FROM dbo.Orders o WHERE o.OrderId = 10;");
+        Assert.False(updateParsed.HasErrors);
+        var updateStmt = Assert.IsType<UpdateStatement>(((TSqlScript)updateParsed.Fragment!).Batches[0].Statements[0]);
+        var updateLogical = QueryToLogicalTreeBuilder.BuildFromStatement(updateStmt, catalog);
+        var updatePlan = CascadesOptimizer.OptimizeLogical(updateLogical, ceOpts, costCtx);
+        Assert.False(updatePlan.IsUnmodeled);
+        Assert.Equal(PhysicalOperatorKind.ClusteredIndexSeek, updatePlan.Plan!.Kind);
     }
 }

@@ -197,6 +197,11 @@ public static class FilterCardinalityEstimator
             return 0.0;
         }
 
+        if (cmp.Operator == ComparisonOperator.Equal && IsSingleColumnUniqueKey(table, cmp.ColumnName))
+        {
+            return CardinalityConstants.ClampSelectivity(1.0 / tableRows);
+        }
+
         if (stat is not null)
         {
             return HistogramEvaluator.EvaluateRange(stat, cmp.Operator, cmp.ConstantValue, tableRows, options);
@@ -535,6 +540,14 @@ public static class FilterCardinalityEstimator
 
         return remaining;
     }
+
+    private static bool IsSingleColumnUniqueKey(CatalogTable table, string columnName) =>
+        table.Indexes.Any(idx =>
+            idx.IsUnique
+            && !idx.IsDisabled
+            && !idx.IsFiltered
+            && idx.KeyColumns.Count == 1
+            && string.Equals(idx.KeyColumns[0], columnName, StringComparison.OrdinalIgnoreCase));
 
     private static bool HasUniqueKeyEquality(CatalogTable table, List<IFilterPredicate> predicates)
     {

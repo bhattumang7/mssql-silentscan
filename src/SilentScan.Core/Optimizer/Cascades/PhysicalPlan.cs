@@ -30,6 +30,7 @@ public enum PhysicalOperatorKind
     StreamAggregate,
     HashAggregate,
     Top,
+    Concatenation,
     ParallelExchange,
 }
 
@@ -134,6 +135,8 @@ public sealed record PhysicalPlanNode(
     public IReadOnlyList<SortKey> DeliveredOrder { get; init; } = [];
 
     public bool IsParallel { get; init; }
+
+    public bool IsBatchMode { get; init; }
 
     public PhysicalPlanMetadata Details => Metadata ?? PhysicalPlanMetadata.Empty;
 

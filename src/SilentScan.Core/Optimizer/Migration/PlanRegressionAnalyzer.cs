@@ -111,6 +111,7 @@ public static class PlanRegressionAnalyzer
             PhysicalOperatorKind.StreamAggregate => RecostStreamAgg(plan, children[0], effectiveCtx),
             PhysicalOperatorKind.HashAggregate => RecostHashAgg(plan, children[0], effectiveCtx),
             PhysicalOperatorKind.Top => (Math.Min(plan.EstimatedRows, children[0].EstimatedRows), OperatorCostModel.CostTop(children[0].Cost, Math.Min(plan.EstimatedRows, children[0].EstimatedRows), meta.Offset ?? 0L, effectiveCtx)),
+            PhysicalOperatorKind.Concatenation => RecostConcatenation(children, effectiveCtx),
             PhysicalOperatorKind.ParallelExchange => (children[0].EstimatedRows, OperatorCostModel.CostExchange(children[0].Cost, children[0].EstimatedRows, children[0].AverageRowBytes, 4, ctx.EffectiveDop)),
             _ => (plan.EstimatedRows, plan.Cost),
         };
@@ -153,6 +154,19 @@ public static class PlanRegressionAnalyzer
         var outRows = ResolveEmpiricalFilteredRows(meta.Table, plan.EstimatedRows, child.EstimatedRows, empirical);
         var cost = OperatorCostModel.CostFilter(child.Cost, child.EstimatedRows, ctx);
         return (outRows, cost);
+    }
+
+    private static (double Rows, OperatorCost Cost) RecostConcatenation(
+        List<PhysicalPlanNode> children,
+        CostModelContext ctx)
+    {
+        var totalRows = children.Sum(c => c.EstimatedRows);
+        var dop = Math.Max(1, ctx.EffectiveDop);
+        var cpu = (Math.Max(1.0, totalRows) * CostConstants.TopCpuPerRow) / dop;
+        var subtree = children.Sum(c => c.Cost.SubtreeCost) + cpu;
+        var maxGrant = children.Max(c => c.Cost.MemoryGrantKb);
+        var spill = children.Sum(c => c.Cost.SpillIoCost);
+        return (totalRows, new OperatorCost(0.0, cpu, subtree, maxGrant, spill));
     }
 
     private static (double Rows, OperatorCost Cost) RecostNestedLoops(
@@ -309,7 +323,7 @@ public static class PlanRegressionAnalyzer
     }
 
     public static PlanMigrationAssessment AnalyzeStatement(
-        SelectStatement statement,
+        TSqlStatement statement,
         DatabaseCatalog catalog,
         PlanRegressionRequest request)
     {
@@ -322,9 +336,11 @@ public static class PlanRegressionAnalyzer
             : catalog;
         var costCtx = CostModelContext.From(scaledCatalog);
         var empirical = request.Empirical ?? EmpiricalCardinalityContext.Empty;
+        var hints = statement is SelectStatement sel ? sel.OptimizerHints : [];
 
-        var oldResult = CascadesOptimizer.Optimize(statement, scaledCatalog, request.CurrentOptions, costCtx, statement.OptimizerHints);
-        var newResult = CascadesOptimizer.Optimize(statement, scaledCatalog, request.TargetOptions, costCtx, statement.OptimizerHints);
+        var logicalTree = QueryToLogicalTreeBuilder.BuildFromStatement(statement, scaledCatalog);
+        var oldResult = CascadesOptimizer.OptimizeLogical(logicalTree, request.CurrentOptions, costCtx, hints);
+        var newResult = CascadesOptimizer.OptimizeLogical(logicalTree, request.TargetOptions, costCtx, hints);
 
         if (oldResult.IsUnmodeled || newResult.IsUnmodeled || oldResult.Plan is null || newResult.Plan is null)
         {
@@ -354,7 +370,7 @@ public static class PlanRegressionAnalyzer
 
         if (verdict == PlanMigrationVerdict.Regression)
         {
-            (recommendedHint, fixedCost) = FindBestFixHint(statement, scaledCatalog, request.TargetOptions, costCtx, empirical, oldTrue);
+            (recommendedHint, fixedCost) = FindBestFixHint(logicalTree, hints, request.TargetOptions, costCtx, empirical, oldTrue);
         }
 
         var summary = BuildSummary(verdict, oldSig, newSig, oldTrue, newTrue, recommendedHint, fixedCost);
@@ -391,8 +407,8 @@ public static class PlanRegressionAnalyzer
     }
 
     private static (string? Hint, double? FixedCost) FindBestFixHint(
-        SelectStatement statement,
-        DatabaseCatalog catalog,
+        ILogicalOp logicalTree,
+        IList<OptimizerHint> hints,
         CardinalityModelOptions targetOptions,
         CostModelContext costCtx,
         EmpiricalCardinalityContext empirical,
@@ -401,7 +417,7 @@ public static class PlanRegressionAnalyzer
         foreach (var (hintName, apply) in CandidateFixHints)
         {
             var candidateOpts = apply(targetOptions);
-            var candidateResult = CascadesOptimizer.Optimize(statement, catalog, candidateOpts, costCtx, statement.OptimizerHints);
+            var candidateResult = CascadesOptimizer.OptimizeLogical(logicalTree, candidateOpts, costCtx, hints);
             if (candidateResult.Plan is null)
             {
                 continue;
@@ -477,8 +493,14 @@ public static class PlanRegressionAnalyzer
 
     private sealed class SelectStatementCollector : TSqlFragmentVisitor
     {
-        public List<SelectStatement> Statements { get; } = [];
+        public List<TSqlStatement> Statements { get; } = [];
 
         public override void ExplicitVisit(SelectStatement node) => Statements.Add(node);
+
+        public override void ExplicitVisit(InsertStatement node) => Statements.Add(node);
+
+        public override void ExplicitVisit(UpdateStatement node) => Statements.Add(node);
+
+        public override void ExplicitVisit(DeleteStatement node) => Statements.Add(node);
     }
 }

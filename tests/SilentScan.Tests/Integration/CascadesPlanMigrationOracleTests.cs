@@ -87,6 +87,17 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
         Assert.Equal(PhysicalOperatorKind.HashJoin, joinResult.Plan!.Kind);
         Assert.Equal("Hash Match", serverJoinOp);
 
+        var selectiveJoinSql = "SELECT o.OrderId, r.RegionName FROM dbo.Orders o INNER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode WHERE o.OrderId = 42 OPTION (MAXDOP 1);";
+        var selectiveJoinResult = CascadesOptimizer.Optimize(ParseSelect(selectiveJoinSql), catalog, ceOpts, costCtx);
+        var serverSelectiveJoinOp = await GetRootPhysicalOpAsync(connectionString, selectiveJoinSql);
+        Assert.Equal(PhysicalOperatorKind.NestedLoopsJoin, selectiveJoinResult.Plan!.Kind);
+        Assert.Equal("Nested Loops", serverSelectiveJoinOp);
+
+        var cteJoinSql = "WITH Filtered AS (SELECT OrderId, RegionCode FROM dbo.Orders WHERE OrderId = 42) SELECT f.OrderId, r.RegionName FROM Filtered f INNER JOIN dbo.Regions r ON f.RegionCode = r.RegionCode OPTION (MAXDOP 1);";
+        var cteJoinResult = CascadesOptimizer.Optimize(ParseSelect(cteJoinSql), catalog, ceOpts, costCtx);
+        Assert.False(cteJoinResult.IsUnmodeled);
+        Assert.Equal(PhysicalOperatorKind.NestedLoopsJoin, cteJoinResult.Plan!.Kind);
+
         var regressionSql = "SELECT OrderId, Payload FROM dbo.Orders WHERE CategoryCode = 1 OPTION (MAXDOP 1);";
         var parsedReg = ParseSelect(regressionSql);
         var legacyOpts = CardinalityModelOptions.Legacy(110);

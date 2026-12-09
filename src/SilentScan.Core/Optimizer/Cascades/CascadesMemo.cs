@@ -13,6 +13,7 @@ public enum MemoExprKind
     GroupBy,
     Sort,
     Top,
+    UnionAll,
 }
 
 public sealed record MemoGroupExpr(
@@ -99,8 +100,62 @@ public sealed class CascadesMemo
             LogGroupBy gb => InsertGroupBy(gb, ceOptions),
             LogSort sort => InsertSort(sort, ceOptions),
             LogTop top => InsertTop(top, ceOptions),
+            LogUnionAll unionAll => InsertUnionAll(unionAll, ceOptions),
             _ => throw new ArgumentException($"Unsupported logical operator '{op.GetType().Name}'.", nameof(op)),
         };
+    }
+
+    public int CreateOrGetJoinGroup(
+        int leftGroupId,
+        int rightGroupId,
+        LogJoin joinOp,
+        CardinalityModelOptions ceOptions)
+    {
+        var key = $"Join({joinOp.Kind}:{leftGroupId},{rightGroupId})";
+        if (_groupByKey.TryGetValue(key, out var existingId))
+        {
+            return existingId;
+        }
+
+        var left = _groups[leftGroupId];
+        var right = _groups[rightGroupId];
+        var estRows = EstimateJoinGroupRows(left, right, joinOp, ceOptions);
+        var aliases = new HashSet<string>(left.TableAliases, StringComparer.OrdinalIgnoreCase);
+        aliases.UnionWith(right.TableAliases);
+
+        var group = CreateGroup(
+            left.TableCount + right.TableCount,
+            estRows,
+            estRows,
+            left.AverageRowBytes + right.AverageRowBytes,
+            singleTable: null,
+            aliases);
+        group.TryAddExpression(new MemoGroupExpr(MemoExprKind.Join, [leftGroupId, rightGroupId], key, joinOp));
+        _groupByKey[key] = group.GroupId;
+        return group.GroupId;
+    }
+
+    private static double EstimateJoinGroupRows(
+        MemoGroup left,
+        MemoGroup right,
+        LogJoin join,
+        CardinalityModelOptions ceOptions)
+    {
+        if (left.SingleTable is { } lt && right.SingleTable is { } rt)
+        {
+            return JoinCardinalityEstimator.EstimateRows(
+                new JoinInput(lt, left.BaseRows, left.EstimatedRows),
+                new JoinInput(rt, right.BaseRows, right.EstimatedRows),
+                join.Predicates,
+                join.Kind,
+                ceOptions);
+        }
+
+        var minCard = Math.Max(1.0, Math.Min(left.EstimatedRows, right.EstimatedRows));
+        var raw = join.Predicates.Count == 0
+            ? left.EstimatedRows * right.EstimatedRows
+            : (left.EstimatedRows * right.EstimatedRows) / minCard;
+        return CardinalityConstants.ApplyRowFloor(raw, ceOptions.DisableOneRowFloor);
     }
 
     public int AddJoinToExistingOrNewGroup(
@@ -164,47 +219,7 @@ public sealed class CascadesMemo
     {
         var leftId = InsertLogicalTree(join.Left, ceOptions);
         var rightId = InsertLogicalTree(join.Right, ceOptions);
-        var left = _groups[leftId];
-        var right = _groups[rightId];
-
-        var key = $"Join({join.Kind}:{leftId},{rightId})";
-        if (_groupByKey.TryGetValue(key, out var existingId))
-        {
-            return existingId;
-        }
-
-        double estRows;
-        if (left.SingleTable is { } lt && right.SingleTable is { } rt)
-        {
-            estRows = JoinCardinalityEstimator.EstimateRows(
-                new JoinInput(lt, left.BaseRows, left.EstimatedRows),
-                new JoinInput(rt, right.BaseRows, right.EstimatedRows),
-                join.Predicates,
-                join.Kind,
-                ceOptions);
-        }
-        else
-        {
-            var minCard = Math.Max(1.0, Math.Min(left.EstimatedRows, right.EstimatedRows));
-            var raw = join.Predicates.Count == 0
-                ? left.EstimatedRows * right.EstimatedRows
-                : (left.EstimatedRows * right.EstimatedRows) / minCard;
-            estRows = CardinalityConstants.ApplyRowFloor(raw, ceOptions.DisableOneRowFloor);
-        }
-
-        var aliases = new HashSet<string>(left.TableAliases, StringComparer.OrdinalIgnoreCase);
-        aliases.UnionWith(right.TableAliases);
-
-        var group = CreateGroup(
-            left.TableCount + right.TableCount,
-            estRows,
-            estRows,
-            left.AverageRowBytes + right.AverageRowBytes,
-            singleTable: null,
-            aliases);
-        group.TryAddExpression(new MemoGroupExpr(MemoExprKind.Join, [leftId, rightId], key, join));
-        _groupByKey[key] = group.GroupId;
-        return group.GroupId;
+        return CreateOrGetJoinGroup(leftId, rightId, join, ceOptions);
     }
 
     private int InsertGroupBy(LogGroupBy gb, CardinalityModelOptions ceOptions)
@@ -272,6 +287,34 @@ public sealed class CascadesMemo
 
         var group = CreateGroup(child.TableCount, child.BaseRows, estRows, child.AverageRowBytes, child.SingleTable, child.TableAliases);
         group.TryAddExpression(new MemoGroupExpr(MemoExprKind.Top, [childId], key, top));
+        _groupByKey[key] = group.GroupId;
+        return group.GroupId;
+    }
+
+    private int InsertUnionAll(LogUnionAll unionAll, CardinalityModelOptions ceOptions)
+    {
+        var leftId = InsertLogicalTree(unionAll.Left, ceOptions);
+        var rightId = InsertLogicalTree(unionAll.Right, ceOptions);
+        var left = _groups[leftId];
+        var right = _groups[rightId];
+
+        var key = $"UnionAll({leftId},{rightId})";
+        if (_groupByKey.TryGetValue(key, out var existingId))
+        {
+            return existingId;
+        }
+
+        var aliases = new HashSet<string>(left.TableAliases, StringComparer.OrdinalIgnoreCase);
+        aliases.UnionWith(right.TableAliases);
+
+        var group = CreateGroup(
+            left.TableCount + right.TableCount,
+            left.BaseRows + right.BaseRows,
+            left.EstimatedRows + right.EstimatedRows,
+            Math.Max(left.AverageRowBytes, right.AverageRowBytes),
+            singleTable: null,
+            aliases);
+        group.TryAddExpression(new MemoGroupExpr(MemoExprKind.UnionAll, [leftId, rightId], key, unionAll));
         _groupByKey[key] = group.GroupId;
         return group.GroupId;
     }

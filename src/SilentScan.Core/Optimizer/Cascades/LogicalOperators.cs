@@ -36,4 +36,6 @@ public sealed record LogTop(
     long? Offset,
     bool IsVariable) : ILogicalOp;
 
+public sealed record LogUnionAll(ILogicalOp Left, ILogicalOp Right) : ILogicalOp;
+
 public sealed record LogUnmodeled(string Reason) : ILogicalOp;
