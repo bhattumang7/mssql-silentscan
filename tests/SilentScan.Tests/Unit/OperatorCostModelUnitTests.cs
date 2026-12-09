@@ -46,7 +46,7 @@ public sealed class OperatorCostModelUnitTests
 
         Assert.Equal(CostConstants.SortIoPerPage, inMemSort.IoCost, 8);
         Assert.True(spilledSort.SpillIoCost > 10.0);
-        Assert.True(spilledSort.SubtreeCost > inMemSort.SubtreeCost * 5.0);
+        Assert.True(spilledSort.SubtreeCost > inMemSort.SubtreeCost * 3.0);
 
         var smallHashGrant = MemoryGrantCalculator.EstimateHashGrant(1.0, 150);
         var inMemHash = OperatorCostModel.CostHashJoin(
@@ -89,5 +89,69 @@ public sealed class OperatorCostModelUnitTests
         var exchange = OperatorCostModel.CostExchange(OperatorCost.Zero, 1000.0, 64, 4, 4);
         Assert.Equal(0.0, exchange.IoCost, 8);
         Assert.True(exchange.CpuCost > CostConstants.ExchangeStartupCpu);
+    }
+
+    [Fact]
+    public void OptimizationTimeSpill_AndMemoryDivision_ReflectAvailableQueryMemory()
+    {
+        var tightCtx = new CostModelContext(
+            EffectiveDop: 1,
+            CostThresholdForParallelism: 5,
+            AvailableMemoryBytes: 1024.0 * 1024.0,
+            CompatibilityLevel: 160,
+            BatchModeEnabled: false);
+
+        var hashSpill = OperatorCostModel.CostHashJoin(
+            new JoinChildInput(OperatorCost.Zero, 200_000.0, 128),
+            new JoinChildInput(OperatorCost.Zero, 200_000.0, 128),
+            200_000.0,
+            tightCtx);
+        Assert.True(hashSpill.SpillIoCost > 0.0);
+
+        var sortSpill = OperatorCostModel.CostSort(OperatorCost.Zero, 200_000.0, 128, tightCtx);
+        Assert.True(sortSpill.SpillIoCost > 0.0);
+
+        var catalog = new SilentScan.Core.Catalog.DatabaseCatalog
+        {
+            CompatibilityLevel = 160,
+            ServerOptimizerConfig = new SilentScan.Core.Catalog.ServerOptimizerConfig(
+                CpuCount: 16,
+                ServerMaxDegreeOfParallelism: 0,
+                CostThresholdForParallelism: 5,
+                MaxServerMemoryMb: 16384),
+        };
+        var ctx = CostModelContext.From(catalog);
+        var expectedBytes = (16384.0 * 0.25 * 1024.0 * 1024.0) / (4.0 * 16.0);
+        Assert.Equal(expectedBytes, ctx.AvailableMemoryBytes, 1);
+    }
+
+    [Fact]
+    public void BatchModeCpuSpeedup_UsesTwoXSerial_AndTenXParallel_WithoutInventedIoDivisor()
+    {
+        var serial = CostModelContext.Serial(160) with { BatchModeEnabled = true };
+        var parallel = serial with { EffectiveDop = 4 };
+        var build = new JoinChildInput(OperatorCost.Zero, 200_000.0, 64);
+        var probe = new JoinChildInput(OperatorCost.Zero, 200_000.0, 64);
+
+        var rowSerial = OperatorCostModel.CostHashJoin(build, probe, 200_000.0, serial, new HashJoinOptions(BatchMode: false));
+        var batchSerial = OperatorCostModel.CostHashJoin(build, probe, 200_000.0, serial, new HashJoinOptions(BatchMode: true));
+        Assert.Equal(rowSerial.CpuCost / 2.0, batchSerial.CpuCost, 8);
+
+        var rowParallel = OperatorCostModel.CostHashJoin(build, probe, 200_000.0, parallel, new HashJoinOptions(BatchMode: false));
+        var batchParallel = OperatorCostModel.CostHashJoin(build, probe, 200_000.0, parallel, new HashJoinOptions(BatchMode: true));
+        Assert.Equal(rowParallel.CpuCost / 10.0, batchParallel.CpuCost, 8);
+    }
+
+    [Fact]
+    public void KeyLookupOnSmallTable_RespectsCacheCapacity_AndSortSpillPassesSubtractedByOne()
+    {
+        var serial = CostModelContext.Serial();
+        var lookup = OperatorCostModel.CostKeyOrRidLookup(100_000.0, 100.0, isOrdered: false, serial);
+        Assert.True(lookup.IoCost <= 100.0 * CostConstants.RandomReadIo + 1e-6);
+
+        var spillIo = MemoryGrantCalculator.EstimateSortSpillIo(10_000.0, 100, 100.0 * 8.0);
+        var actualPages = Math.Ceiling((10_000.0 * (100.0 + CostConstants.SortOverheadBytesPerRow)) / CostConstants.PageSizeBytes);
+        var expectedPasses = Math.Max(1.0, Math.Ceiling(Math.Log(actualPages) / Math.Log(100.0)) - 1.0);
+        Assert.Equal(CostConstants.SortIoPerPage * actualPages * expectedPasses, spillIo, 8);
     }
 }

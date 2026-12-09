@@ -16,7 +16,11 @@ public sealed record CostModelContext(
         CompatibilityLevel: compatibilityLevel,
         BatchModeEnabled: false);
 
-    public static CostModelContext From(DatabaseCatalog catalog, int? statementMaxDop = null)
+    public static CostModelContext From(
+        DatabaseCatalog catalog,
+        int? statementMaxDop = null,
+        int? compatibilityLevelOverride = null,
+        bool batchModeDisabledByHint = false)
     {
         ArgumentNullException.ThrowIfNull(catalog);
 
@@ -43,14 +47,19 @@ public sealed record CostModelContext(
         }
 
         var serverMemMb = Math.Max(256L, serverConfig?.MaxServerMemoryMb ?? 4096L);
-        var availableMemBytes = Math.Max(16.0 * 1024.0 * 1024.0, serverMemMb * 0.25 * 1024.0 * 1024.0);
-        var compat = catalog.CompatibilityLevel ?? 160;
+        var availableMemBytes = Math.Max(
+            16.0 * 1024.0 * 1024.0,
+            (serverMemMb * 0.25 * 1024.0 * 1024.0) / (4.0 * cpuCount));
+        var compat = compatibilityLevelOverride ?? catalog.CompatibilityLevel ?? 160;
+        var batchModeEnabled = compat >= 150
+            && !batchModeDisabledByHint
+            && !catalog.IsScopedConfigurationDisabled("BATCH_MODE_ON_ROWSTORE");
 
         return new CostModelContext(
             EffectiveDop: Math.Max(1, effectiveDop),
             CostThresholdForParallelism: ctp,
             AvailableMemoryBytes: availableMemBytes,
             CompatibilityLevel: compat,
-            BatchModeEnabled: compat >= 150);
+            BatchModeEnabled: batchModeEnabled);
     }
 }

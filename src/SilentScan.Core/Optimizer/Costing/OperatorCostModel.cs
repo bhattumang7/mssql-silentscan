@@ -194,7 +194,9 @@ public static class OperatorCostModel
         if (opts.Rebinds > 0)
         {
             var totalExecs = 1.0 + opts.Rebinds;
-            var physIOs = ComputePhysicalIOs(totalExecs, totalExecs, safeTotalPages, pagesTouched, opts.IsOrderedRebind);
+            var effectiveTableSlots = Math.Max(1.0, safeTotalPages / pagesTouched);
+            var effectiveCacheSlots = Math.Max(1.0, CostConstants.MaxCachedPages / pagesTouched);
+            var physIOs = ComputePhysicalIOs(totalExecs, totalExecs, effectiveTableSlots, effectiveCacheSlots, opts.IsOrderedRebind);
             totalIo = singleIo * Math.Max(1.0, physIOs);
         }
 
@@ -220,7 +222,7 @@ public static class OperatorCostModel
         var dop = Math.Max(1, ctx.EffectiveDop);
         var singleCpu = (CostConstants.RangeCpuStartup + CostConstants.RangeCpuPerRow) / dop;
         var totalCpu = safeOuter * singleCpu;
-        var physIOs = ComputePhysicalIOs(safeOuter, safeOuter, Math.Max(1.0, totalTablePages), 1.0, isOrdered);
+        var physIOs = ComputePhysicalIOs(safeOuter, safeOuter, Math.Max(1.0, totalTablePages), CostConstants.MaxCachedPages, isOrdered);
         var totalIo = physIOs * CostConstants.RandomReadIo;
 
         return new OperatorCost(totalIo, totalCpu, totalIo + totalCpu);
@@ -302,13 +304,13 @@ public static class OperatorCostModel
                + safeOut * (CostConstants.HashMatchCpuPerRow + CostConstants.HashOutputCpuPerRow)) / dop;
 
         var grant = MemoryGrantCalculator.EstimateHashGrant(safeBuild, build.RowBytes);
-        var effectiveGrantKb = opts.MemoryGrantOverrideKb ?? Math.Max(grant.DesiredKb, ctx.AvailableMemoryBytes / 1024.0);
+        var effectiveGrantKb = opts.MemoryGrantOverrideKb ?? Math.Min(grant.DesiredKb, ctx.AvailableMemoryBytes / 1024.0);
         var spillIo = MemoryGrantCalculator.EstimateHashSpillIo(safeBuild, build.RowBytes, safeProbe, probe.RowBytes, effectiveGrantKb);
 
         if (opts.BatchMode)
         {
-            rawCpu /= CostConstants.BatchModeCpuSpeedup;
-            spillIo /= CostConstants.BatchModeIoSpeedup;
+            var speedup = dop > 1 ? CostConstants.BatchModeCpuSpeedup : CostConstants.BatchModeSerialCpuSpeedup;
+            rawCpu /= speedup;
         }
 
         var subtree = build.Cost.SubtreeCost + probe.Cost.SubtreeCost + rawCpu + spillIo;
@@ -399,10 +401,10 @@ public static class OperatorCostModel
         }
 
         var work = safeIn > 1.0 ? safeIn * Math.Log2(safeIn) : safeIn;
-        var cpu = CostConstants.SortStartupCpu + safeBytes * 1e-9 + (cpuPerUnit * work) / dop;
+        var cpu = (CostConstants.SortStartupCpu + safeBytes * 1e-9 + cpuPerUnit * work) / dop;
 
         var grant = MemoryGrantCalculator.EstimateSortGrant(safeIn, safeBytes, opts.IsTopNSort, opts.TopN);
-        var effectiveGrantKb = opts.MemoryGrantOverrideKb ?? Math.Max(grant.DesiredKb, ctx.AvailableMemoryBytes / 1024.0);
+        var effectiveGrantKb = opts.MemoryGrantOverrideKb ?? Math.Min(grant.DesiredKb, ctx.AvailableMemoryBytes / 1024.0);
         var spillIo = MemoryGrantCalculator.EstimateSortSpillIo(safeIn, safeBytes, effectiveGrantKb);
 
         double io;
@@ -412,13 +414,13 @@ public static class OperatorCostModel
         }
         else
         {
-            io = spillIo > 0.0 ? spillIo : CostConstants.SortIoPerPage;
+            io = (spillIo > 0.0 ? spillIo : CostConstants.SortIoPerPage) / dop;
         }
 
         if (opts.BatchMode)
         {
-            cpu /= CostConstants.BatchModeCpuSpeedup;
-            io /= CostConstants.BatchModeIoSpeedup;
+            var speedup = dop > 1 ? CostConstants.BatchModeCpuSpeedup : CostConstants.BatchModeSerialCpuSpeedup;
+            cpu /= speedup;
         }
 
         var subtree = childCost.SubtreeCost + cpu + io;
@@ -474,13 +476,13 @@ public static class OperatorCostModel
                + (opts.HasAggregateExpressions ? safeIn * CostConstants.AggregateExprCpuPerRow : 0.0)) / dop;
 
         var grant = MemoryGrantCalculator.EstimateHashGrant(safeOut, opts.GroupRowBytes);
-        var effectiveGrantKb = opts.MemoryGrantOverrideKb ?? Math.Max(grant.DesiredKb, ctx.AvailableMemoryBytes / 1024.0);
+        var effectiveGrantKb = opts.MemoryGrantOverrideKb ?? Math.Min(grant.DesiredKb, ctx.AvailableMemoryBytes / 1024.0);
         var spillIo = MemoryGrantCalculator.EstimateHashSpillIo(safeOut, opts.GroupRowBytes, safeIn, opts.GroupRowBytes, effectiveGrantKb);
 
         if (opts.BatchMode)
         {
-            cpu /= CostConstants.BatchModeCpuSpeedup;
-            spillIo /= CostConstants.BatchModeIoSpeedup;
+            var speedup = dop > 1 ? CostConstants.BatchModeCpuSpeedup : CostConstants.BatchModeSerialCpuSpeedup;
+            cpu /= speedup;
         }
 
         var subtree = childCost.SubtreeCost + cpu + spillIo;

@@ -62,7 +62,7 @@ public static class MemoryGrantCalculator
             return 0.0;
         }
 
-        var passes = Math.Max(1.0, Math.Ceiling(Math.Log(actualPages) / Math.Log(grantedPages)));
+        var passes = Math.Max(1.0, Math.Ceiling(Math.Log(actualPages) / Math.Log(grantedPages)) - 1.0);
         return CostConstants.SortIoPerPage * actualPages * passes;
     }
 

@@ -98,5 +98,7 @@ public static class CostConstants
 
     public const double BatchModeCpuSpeedup = 10.0;
 
-    public const double BatchModeIoSpeedup = 3.0;
+    public const double BatchModeSerialCpuSpeedup = 2.0;
+
+    public const double BatchModeRowstoreThreshold = 131_072.0;
 }
