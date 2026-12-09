@@ -156,6 +156,10 @@ public interface IModuleRule
     {
     }
 
+    void OnEnterFunctionCallSetClause(FunctionCallSetClause node, ModuleWalker walker)
+    {
+    }
+
     void OnDistinctPredicate(DistinctPredicate node, ModuleWalker walker)
     {
     }

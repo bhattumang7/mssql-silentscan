@@ -594,6 +594,27 @@ public static class TypedPredicateExtractor
             _currentWriteStatement = null;
         }
 
+        public void OnEnterFunctionCallSetClause(FunctionCallSetClause node, ModuleWalker walker)
+        {
+            if (node.MutatorFunction is not
+                {
+                    FunctionName.Value: var name,
+                    CallTarget: MultiPartIdentifierCallTarget target,
+                    Parameters: [var value, _, _],
+                }
+                || !name.Equals("WRITE", StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            var column = new ColumnReferenceExpression { ColumnType = ColumnType.Regular, MultiPartIdentifier = target.MultiPartIdentifier };
+            var scopeChain = walker.CurrentModificationTargetScopeChain() ?? walker.CurrentScopeChain();
+            if (ResolveOperand(column, scopeChain, walker) is PredicateOperand.Column resolved && resolved.Type is { } targetType)
+            {
+                EmitResolvedAssignment(WriteLossTarget.Column, resolved.TableQualifiedName, resolved.ColumnName, targetType, value, walker);
+            }
+        }
+
         public void OnEnterAssignmentSetClause(AssignmentSetClause node, ModuleWalker walker)
         {
             if (node.Column is not { } columnRef)

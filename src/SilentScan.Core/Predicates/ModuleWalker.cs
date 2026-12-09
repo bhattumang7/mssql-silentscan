@@ -372,6 +372,13 @@ public sealed class ModuleWalker : TSqlFragmentVisitor
         base.ExplicitVisit(node);
     }
 
+    public sealed override void ExplicitVisit(FunctionCallSetClause node)
+    {
+        Dispatch(rule => rule.OnEnterFunctionCallSetClause(node, this));
+
+        base.ExplicitVisit(node);
+    }
+
     public sealed override void ExplicitVisit(AssignmentSetClause node)
     {
         Dispatch(rule => rule.OnEnterAssignmentSetClause(node, this));
