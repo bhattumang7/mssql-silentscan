@@ -136,6 +136,7 @@ public static class FindingRuleIds
     public const string ForcedSerialTableVariableModificationRuleId = "silentscan/forced-serial/table-variable-modification";
     public const string ForcedSerialOutputReturnedToClientRuleId = "silentscan/forced-serial/output-returned-to-client";
     public const string ForcedSerialUpdatingWritebackVariableRuleId = "silentscan/forced-serial/updating-writeback-variable";
+    public const string ForcedSerialInsertBelowParallelInsertLevelRuleId = "silentscan/forced-serial/insert-below-parallel-insert-level";
     public const string ForcedSerialIdentityIntoSerialInsertRuleId = "silentscan/forced-serial/identity-into-serial-insert";
     public const string ForcedSerialFastForwardCursorRuleId ="silentscan/forced-serial/fast-forward-cursor";
     public const string ForcedSerialNonParallelizableIntrinsicRuleId = "silentscan/forced-serial/nonparallelizable-intrinsic";
@@ -330,6 +331,7 @@ public static class FindingRuleIds
         ForcedSerialFindingKind.NonParallelizableIntrinsic => ForcedSerialNonParallelizableIntrinsicRuleId,
         ForcedSerialFindingKind.OutputReturnedToClient => ForcedSerialOutputReturnedToClientRuleId,
         ForcedSerialFindingKind.UpdatingWritebackVariable => ForcedSerialUpdatingWritebackVariableRuleId,
+        ForcedSerialFindingKind.InsertBelowParallelInsertLevel => ForcedSerialInsertBelowParallelInsertLevelRuleId,
         ForcedSerialFindingKind.IdentityIntoSerialInsert => ForcedSerialIdentityIntoSerialInsertRuleId,
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unhandled ForcedSerialFindingKind."),
     };

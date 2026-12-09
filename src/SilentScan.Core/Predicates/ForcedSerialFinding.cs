@@ -16,6 +16,8 @@ public enum ForcedSerialFindingKind
     UpdatingWritebackVariable,
 
     IdentityIntoSerialInsert,
+
+    InsertBelowParallelInsertLevel,
 }
 
 public sealed record ForcedSerialFinding(

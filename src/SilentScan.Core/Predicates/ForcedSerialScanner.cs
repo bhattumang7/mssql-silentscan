@@ -25,16 +25,16 @@ public static class ForcedSerialScanner
 
     private static readonly ConditionalWeakTable<IReadOnlyList<ViewDefinition>, HashSet<string>> CatalogReadingViewsByDefinitions = [];
 
-    public static IReadOnlyList<ForcedSerialFinding> Scan(SqlParseResult parseResult, IReadOnlyList<ViewDefinition>? views = null, int? compatibilityLevel = null, bool databaseLimitsToOneDegree = false)
+    public static IReadOnlyList<ForcedSerialFinding> Scan(SqlParseResult parseResult, IReadOnlyList<ViewDefinition>? views = null, int? compatibilityLevel = null, bool databaseLimitsToOneDegree = false, DatabaseCatalog? catalog = null)
     {
-        var rule = CreateRule(parseResult.SourcePath, views, compatibilityLevel, databaseLimitsToOneDegree);
+        var rule = CreateRule(parseResult.SourcePath, views, compatibilityLevel, databaseLimitsToOneDegree, catalog);
         var walker = new ModuleWalker(parseResult.SourcePath, new DatabaseCatalog(), EmptyResolvedViews, rules: [rule]);
         parseResult.Fragment.Accept(walker);
     return Harvest(rule);
     }
 
-    internal static Rule CreateRule(string sourcePath, IReadOnlyList<ViewDefinition>? views = null, int? compatibilityLevel = null, bool databaseLimitsToOneDegree = false) =>
-        new(sourcePath, views is null ? [] : CatalogReadingViewsByDefinitions.GetValue(views, FindCatalogReadingViews), compatibilityLevel, databaseLimitsToOneDegree);
+    internal static Rule CreateRule(string sourcePath, IReadOnlyList<ViewDefinition>? views = null, int? compatibilityLevel = null, bool databaseLimitsToOneDegree = false, DatabaseCatalog? catalog = null) =>
+        new(sourcePath, views is null ? [] : CatalogReadingViewsByDefinitions.GetValue(views, FindCatalogReadingViews), compatibilityLevel, databaseLimitsToOneDegree, catalog);
 
     private static HashSet<string> FindCatalogReadingViews(IReadOnlyList<ViewDefinition> views)
     {
@@ -90,7 +90,7 @@ public static class ForcedSerialScanner
 
     private static readonly IReadOnlyDictionary<string, ResolvedRelation> EmptyResolvedViews = new Dictionary<string, ResolvedRelation>();
 
-    internal sealed class Rule(string sourcePath, HashSet<string> catalogReadingViews, int? compatibilityLevel, bool databaseLimitsToOneDegree) : IModuleRule
+    internal sealed class Rule(string sourcePath, HashSet<string> catalogReadingViews, int? compatibilityLevel, bool databaseLimitsToOneDegree, DatabaseCatalog? catalog) : IModuleRule
     {
         private const int FirstCompatibilityLevelWithParallelSessionContext = 150;
 
@@ -120,8 +120,40 @@ public static class ForcedSerialScanner
         public void OnEnterDeclareTableVariableStatement(DeclareTableVariableStatement node, ModuleWalker walker) =>
             _tableVariableNames.Add(node.Body.VariableName.Value);
 
-        public void OnEnterInsertStatementScope(InsertStatement node, ModuleWalker walker) =>
+        public void OnEnterInsertStatementScope(InsertStatement node, ModuleWalker walker)
+        {
             InspectDataModification(node.InsertSpecification, node.WithCtesAndXmlNamespaces);
+            InspectTablockInsert(node);
+        }
+
+        private const int FirstCompatibilityLevelWithParallelInsert = 130;
+
+        private void InspectTablockInsert(InsertStatement node)
+        {
+            if (catalog is null
+                || node.InsertSpecification is not
+                {
+                    Target: NamedTableReference { TableHints: var hints } target,
+                    InsertSource: SelectInsertSource { Select: QuerySpecification { FromClause: not null } },
+                }
+                || !hints.Any(hint => hint.HintKind == TableHintKind.TabLock)
+                || EffectiveCompatibilityLevel(node) is not { } level
+                || level >= FirstCompatibilityLevelWithParallelInsert
+                || InStatementLimitedToOneDegree(node)
+                || node.InsertSpecification.OutputClause is not null
+                || node.InsertSpecification.OutputIntoClause is not null
+                || target.SchemaObject.BaseIdentifier.Value.StartsWith('#')
+                || catalog.Find(catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(target.SchemaObject))) is not { Kind: CatalogTableKind.Table } table
+                || table.Indexes.Count != 0
+                || catalog.TriggerEvents.Any(trigger => catalog.IdentifierComparer.Equals(trigger.TableQualifiedName, table.QualifiedName)))
+            {
+                return;
+            }
+
+            Findings.Add(new ForcedSerialFinding(
+                ForcedSerialFindingKind.InsertBelowParallelInsertLevel, sourcePath, sourcePath,
+                node.StartLine, node.StartColumn, DetailText: table.QualifiedName));
+        }
 
         public void OnEnterUpdateStatementScope(UpdateStatement node, ScopeChain scopeChain, ModuleWalker walker) =>
             InspectDataModification(node.UpdateSpecification, node.WithCtesAndXmlNamespaces);

@@ -228,6 +228,11 @@ internal static class PlanClaims
             "a table insert that runs in the parallel zone once the identity compute is gone",
             statement);
 
+    public static PlanClaim InsertGainedParallelZone() =>
+        new(
+            (baseline, perturbed) => baseline.InsertsInSerialZone && perturbed.InsertsInParallelZone,
+            "a table insert that runs in the parallel zone once the compatibility level is 130");
+
     public static PlanClaim FewerAggregates(string description) =>
         new((baseline, perturbed) => perturbed.Aggregates < baseline.Aggregates, description);
 

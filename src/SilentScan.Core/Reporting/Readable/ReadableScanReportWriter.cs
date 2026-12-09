@@ -1349,6 +1349,7 @@ public static class ReadableScanReportWriter
         ForcedSerialFindingKind.NonParallelizableIntrinsic => "Non-parallelizable intrinsic",
         ForcedSerialFindingKind.OutputReturnedToClient => "OUTPUT returned to client",
         ForcedSerialFindingKind.UpdatingWritebackVariable => "Variable assigned from itself",
+        ForcedSerialFindingKind.InsertBelowParallelInsertLevel => "Serial INSERT below compatibility level 130",
         ForcedSerialFindingKind.IdentityIntoSerialInsert => "SELECT INTO with IDENTITY()",
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unhandled ForcedSerialFindingKind."),
     };
