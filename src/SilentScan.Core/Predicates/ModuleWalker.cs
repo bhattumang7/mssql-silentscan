@@ -1114,6 +1114,13 @@ public sealed class ModuleWalker : TSqlFragmentVisitor
         base.Visit(node);
     }
 
+    public override void Visit(BulkInsertStatement node)
+    {
+        Dispatch(rule => rule.OnEnterBulkInsertStatement(node, this));
+
+        base.Visit(node);
+    }
+
     public override void Visit(DistinctPredicate node)
     {
         Dispatch(rule => rule.OnDistinctPredicate(node, this));

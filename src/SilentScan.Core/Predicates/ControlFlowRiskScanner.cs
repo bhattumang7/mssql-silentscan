@@ -1131,6 +1131,36 @@ public static partial class ControlFlowRiskScanner
                 ReplacementFragmentText: ColonFraction.Replace(text, "$1.$2")));
         }
 
+        public void OnEnterBulkInsertStatement(BulkInsertStatement node, ModuleWalker walker)
+        {
+            if (node.Options.Any(option => option.OptionKind == BulkInsertOptionKind.FireTriggers))
+            {
+                return;
+            }
+
+            var table = catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(node.To));
+            if (!catalog.TriggerEvents.Any(trigger => !trigger.IsDisabled
+                    && trigger.EventTypeDescription.Equals("INSERT", StringComparison.OrdinalIgnoreCase)
+                    && catalog.IdentifierComparer.Equals(trigger.TableQualifiedName, table)))
+            {
+                return;
+            }
+
+            var text = GlobalReadAfterResetDetector.TextOf(node, node).TrimEnd();
+            var body = text.TrimEnd(';');
+            var loadsWithTriggers = (node.Options.Count == 0
+                ? body + " WITH (FIRE_TRIGGERS)"
+                : body[..body.LastIndexOf(')')] + ", FIRE_TRIGGERS)") + text[body.Length..];
+            Findings.Add(new ControlFlowRiskFinding(
+                ControlFlowRiskFindingKind.BulkInsertSkipsTriggers,
+                CurrentModule(walker), sourcePath, node.StartLine, node.StartColumn,
+                $"'{table}' has an insert trigger, which BULK INSERT without FIRE_TRIGGERS does not run.",
+                FindingConfidence.Medium,
+                RewritableFragmentText: text,
+                FragmentOffsetInModule: walker.OffsetInCurrentModule(node),
+                ReplacementFragmentText: loadsWithTriggers));
+        }
+
         private void InspectRandSeed(FunctionCall node, ModuleWalker walker)
         {
             if (node.CallTarget is not null || node.Parameters is not [var seed] || !FollowsRowOrder(seed, walker))

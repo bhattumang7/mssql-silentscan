@@ -170,6 +170,7 @@ public static class RuleDocCatalog
         [ControlFlow.DynamicSetHasNoEffect.RuleId] = ControlFlow.DynamicSetHasNoEffect.Content,
         [ControlFlow.IntegerRadiansDegrees.RuleId] = ControlFlow.IntegerRadiansDegrees.Content,
         [ControlFlow.IntegerQuotientRounded.RuleId] = ControlFlow.IntegerQuotientRounded.Content,
+        [ControlFlow.BulkInsertSkipsTriggers.RuleId] = ControlFlow.BulkInsertSkipsTriggers.Content,
         [ControlFlow.IsNumericAcceptsNonNumbers.RuleId] = ControlFlow.IsNumericAcceptsNonNumbers.Content,
         [ControlFlow.ColonFractionReadAsMilliseconds.RuleId] = ControlFlow.ColonFractionReadAsMilliseconds.Content,
         [ControlFlow.ToDateTimeOffsetRelabels.RuleId] = ControlFlow.ToDateTimeOffsetRelabels.Content,

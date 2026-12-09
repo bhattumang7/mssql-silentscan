@@ -160,6 +160,10 @@ public interface IModuleRule
     {
     }
 
+    void OnEnterBulkInsertStatement(BulkInsertStatement node, ModuleWalker walker)
+    {
+    }
+
     void OnDistinctPredicate(DistinctPredicate node, ModuleWalker walker)
     {
     }
