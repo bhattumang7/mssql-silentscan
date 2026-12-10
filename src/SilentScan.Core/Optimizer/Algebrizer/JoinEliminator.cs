@@ -51,6 +51,9 @@ public static class JoinEliminator
             case RelTop top:
                 return top with { Child = EliminateWithRequired(top.Child, requiredAbove, colTable, catalog) };
 
+            case RelSpool spool:
+                return spool with { Child = EliminateWithRequired(spool.Child, ColRefSet.From(spool.OutputCols), colTable, catalog) };
+
             case RelGroupBy gb:
             {
                 var req = ColRefSet.From(gb.GroupByCols).Union(ColRefSet.From(gb.OutputCols));

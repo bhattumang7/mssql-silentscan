@@ -200,6 +200,108 @@ public sealed class OptimizerDifferentialOracleTests : IAsyncLifetime
         Assert.NotEqual(PlanMigrationVerdict.Unmodeled, migrationAssessment.Verdict);
     }
 
+    [Fact]
+    public async Task CascadesEngine_MatchesLiveSqlServer2025_ForRecursiveCtePivotUnpivotTvfIndexedViewAndSargability()
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            CREATE TABLE dbo.Sales (
+                SaleId INT NOT NULL PRIMARY KEY CLUSTERED,
+                RegionId INT NOT NULL,
+                CategoryId INT NULL,
+                SaleDate DATETIME2(0) NOT NULL,
+                Code VARCHAR(20) COLLATE Latin1_General_CI_AS NOT NULL,
+                Payload CHAR(120) NOT NULL DEFAULT ('p')
+            );
+            GO
+            CREATE NONCLUSTERED INDEX IX_Sales_Cat ON dbo.Sales (CategoryId, SaleId);
+            CREATE NONCLUSTERED INDEX IX_Sales_Date ON dbo.Sales (SaleDate, SaleId);
+            CREATE NONCLUSTERED INDEX IX_Sales_Code ON dbo.Sales (Code, SaleId);
+            GO
+            CREATE VIEW dbo.vw_SalesByRegion
+            WITH SCHEMABINDING
+            AS
+            SELECT RegionId, COUNT_BIG(*) AS RowCnt
+            FROM dbo.Sales
+            GROUP BY RegionId;
+            GO
+            CREATE UNIQUE CLUSTERED INDEX IX_vw_SalesByRegion ON dbo.vw_SalesByRegion (RegionId);
+            GO
+            CREATE FUNCTION dbo.fn_SalesForRegion (@RegionId INT)
+            RETURNS TABLE
+            AS
+            RETURN (
+                SELECT SaleId, RegionId, CategoryId
+                FROM dbo.Sales
+                WHERE RegionId = @RegionId AND CategoryId = 1
+            );
+            GO
+            WITH N AS (
+                SELECT TOP (5000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n
+                FROM sys.all_objects a CROSS JOIN sys.all_objects b
+            )
+            INSERT INTO dbo.Sales (SaleId, RegionId, CategoryId, SaleDate, Code)
+            SELECT n,
+                   ((n - 1) % 20) + 1,
+                   CASE WHEN n <= 5 THEN NULL WHEN n <= 15 THEN 1 ELSE ((n - 1) % 8) + 2 END,
+                   DATEADD(DAY, n % 365, CAST('2025-01-01' AS DATETIME2(0))),
+                   CONCAT('C', RIGHT('00000' + CAST(n AS VARCHAR(10)), 5))
+            FROM N;
+            GO
+            UPDATE STATISTICS dbo.Sales WITH FULLSCAN;
+            UPDATE STATISTICS dbo.vw_SalesByRegion WITH FULLSCAN;
+            """,
+            _databaseName);
+
+        var connectionString = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connectionString).ReadAsync();
+        var ceOpts = CardinalityModelOptions.New(170);
+        var costCtx = CostModelContext.From(catalog, statementMaxDop: 1);
+        var registry = EngineRuleRegistry.CreateDefault();
+
+        var recSql = "WITH cte AS (SELECT SaleId, RegionId FROM dbo.Sales WHERE SaleId = 1 UNION ALL SELECT s.SaleId, s.RegionId FROM dbo.Sales s INNER JOIN cte c ON s.SaleId = c.RegionId + 10000) SELECT SaleId, RegionId FROM cte OPTION (MAXDOP 1, MAXRECURSION 5);";
+        var recModel = CascadesEngine.Optimize(ParseSelect(recSql), catalog, ceOpts, costCtx, registry);
+        Assert.False(recModel.IsUnmodeled);
+        Assert.Equal(PhysicalOperatorKind.TableSpool, recModel.Plan!.Kind);
+        Assert.Contains("Spool", recModel.Plan!.Signature(), StringComparison.OrdinalIgnoreCase);
+        var recLiveXml = await new PlanXmlCapture(Options).CaptureAsync(_databaseName, recSql);
+        Assert.Contains("Spool", recLiveXml, StringComparison.OrdinalIgnoreCase);
+
+        var isNullSql = "SELECT CategoryId, SaleId FROM dbo.Sales WHERE CategoryId IS NULL OPTION (MAXDOP 1);";
+        var isNullModel = CascadesEngine.Optimize(ParseSelect(isNullSql), catalog, ceOpts, costCtx, registry);
+        Assert.Equal(PhysicalOperatorKind.IndexSeek, isNullModel.Plan!.Kind);
+        Assert.Equal("Index Seek", await GetRootPhysicalOpAsync(isNullSql));
+
+        var orSeekSql = "SELECT CategoryId, SaleId FROM dbo.Sales WHERE CategoryId = 1 OR CategoryId = 2 OPTION (MAXDOP 1);";
+        var orSeekModel = CascadesEngine.Optimize(ParseSelect(orSeekSql), catalog, ceOpts, costCtx, registry);
+        Assert.Equal(PhysicalOperatorKind.IndexSeek, orSeekModel.Plan!.Kind);
+        Assert.Equal("Index Seek", await GetRootPhysicalOpAsync(orSeekSql));
+
+        var dateCastSeekSql = "SELECT SaleDate, SaleId FROM dbo.Sales WHERE CAST(SaleDate AS DATE) = '2025-01-01' OPTION (MAXDOP 1);";
+        var dateCastSeekModel = CascadesEngine.Optimize(ParseSelect(dateCastSeekSql), catalog, ceOpts, costCtx, registry);
+        Assert.Equal(PhysicalOperatorKind.IndexSeek, dateCastSeekModel.Plan!.Kind);
+        var dateCastLiveXml = await new PlanXmlCapture(Options).CaptureAsync(_databaseName, dateCastSeekSql);
+        Assert.Contains("Index Seek", dateCastLiveXml, StringComparison.OrdinalIgnoreCase);
+
+        var badConvertSql = "SELECT Code, SaleId FROM dbo.Sales WHERE Code = 42 OPTION (MAXDOP 1);";
+        var badConvertModel = CascadesEngine.Optimize(ParseSelect(badConvertSql), catalog, ceOpts, costCtx, registry);
+        Assert.NotEqual(PhysicalOperatorKind.IndexSeek, badConvertModel.Plan!.Kind);
+        Assert.Contains("Scan", await GetRootPhysicalOpAsync(badConvertSql), StringComparison.OrdinalIgnoreCase);
+
+        var ivSql = "SELECT RegionId, RowCnt FROM dbo.vw_SalesByRegion WITH (NOEXPAND) WHERE RegionId = 3 OPTION (MAXDOP 1);";
+        var ivModel = CascadesEngine.Optimize(ParseSelect(ivSql), catalog, ceOpts, costCtx, registry);
+        Assert.False(ivModel.IsUnmodeled);
+        Assert.Equal(PhysicalOperatorKind.ClusteredIndexSeek, ivModel.Plan!.Kind);
+        Assert.Equal("Clustered Index Seek", await GetRootPhysicalOpAsync(ivSql));
+
+        var tvfSql = "SELECT SaleId, RegionId FROM dbo.fn_SalesForRegion(3) OPTION (MAXDOP 1);";
+        var tvfModel = CascadesEngine.Optimize(ParseSelect(tvfSql), catalog, ceOpts, costCtx, registry);
+        Assert.False(tvfModel.IsUnmodeled);
+        Assert.Contains("Seek", tvfModel.Plan!.Signature(), StringComparison.OrdinalIgnoreCase);
+        var tvfLiveXml = await new PlanXmlCapture(Options).CaptureAsync(_databaseName, tvfSql);
+        Assert.Contains("Seek", tvfLiveXml, StringComparison.OrdinalIgnoreCase);
+    }
+
     private async Task<string> GetFirstJoinPhysicalOpAsync(string sql)
     {
         var xml = await new PlanXmlCapture(Options).CaptureAsync(_databaseName, sql);

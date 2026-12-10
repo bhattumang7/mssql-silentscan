@@ -1,7 +1,10 @@
 using SilentScan.Core.Catalog;
+using SilentScan.Core.Optimizer.Algebrizer;
 using SilentScan.Core.Optimizer.Cardinality;
 using SilentScan.Core.Optimizer.Cascades;
 using SilentScan.Core.Optimizer.Ir;
+using SilentScan.Core.Rules;
+using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Optimizer.Engine.Rules;
 
@@ -100,7 +103,9 @@ internal static class EngineAccessHelper
     public static (ScalarOp? SeekPred, ScalarOp? ResidualPred, ColRefSet EqualityBound) SplitSargablePredicate(
         CatalogIndex index,
         ScalarOp predicate,
-        IReadOnlyList<ColumnBinding> bindings)
+        IReadOnlyList<ColumnBinding> bindings,
+        ColRefTable? colRefs = null,
+        int? compatibilityLevel = null)
     {
         var conjuncts = FlattenConjuncts(predicate);
         var seekList = new List<ScalarOp>();
@@ -109,9 +114,11 @@ internal static class EngineAccessHelper
         var used = new HashSet<int>();
 
         var colMap = new Dictionary<string, ColRefId>(StringComparer.OrdinalIgnoreCase);
+        var tableCols = ColRefSet.Empty;
         foreach (var b in bindings)
         {
             colMap[b.ColumnName] = b.ColRef;
+            tableCols = tableCols.Add(b.ColRef);
         }
 
         for (var keyPos = 0; keyPos < index.KeyColumns.Count; keyPos++)
@@ -132,10 +139,14 @@ internal static class EngineAccessHelper
                     continue;
                 }
 
-                if (IsEqualityOrInOnCol(conjuncts[i], keyColRef, out var isSingleEq))
+                if (IsEqualityOrInOnCol(conjuncts[i], keyColRef, tableCols, colRefs, compatibilityLevel, out var isSingleEq, out var needsResidual))
                 {
                     seekList.Add(conjuncts[i]);
-                    used.Add(i);
+                    if (!needsResidual)
+                    {
+                        used.Add(i);
+                    }
+
                     if (isSingleEq)
                     {
                         eqBound = eqBound.Add(keyColRef);
@@ -154,10 +165,14 @@ internal static class EngineAccessHelper
                         continue;
                     }
 
-                    if (IsRangeOnCol(conjuncts[i], keyColRef))
+                    if (IsRangeOnCol(conjuncts[i], keyColRef, tableCols, colRefs, compatibilityLevel, out var needsResidual))
                     {
                         seekList.Add(conjuncts[i]);
-                        used.Add(i);
+                        if (!needsResidual)
+                        {
+                            used.Add(i);
+                        }
+
                         matchedRange = true;
                     }
                 }
@@ -185,34 +200,223 @@ internal static class EngineAccessHelper
         return (CombineConjuncts(seekList), CombineConjuncts(residualList), eqBound);
     }
 
-    private static bool IsEqualityOrInOnCol(ScalarOp pred, ColRefId colRef, out bool isSingleEquality)
+    private static bool IsEqualityOrInOnCol(
+        ScalarOp pred,
+        ColRefId colRef,
+        ColRefSet tableCols,
+        ColRefTable? colRefs,
+        int? compatibilityLevel,
+        out bool isSingleEquality,
+        out bool needsResidual)
     {
+        needsResidual = false;
         switch (pred)
         {
-            case ScaComp { Operator: ComparisonOperator.Equal, Left: ScaColRef l, Right: ScaConst } when l.ColRef == colRef:
-            case ScaComp { Operator: ComparisonOperator.Equal, Left: ScaConst, Right: ScaColRef r } when r.ColRef == colRef:
+            case ScaIsNull { IsNotNull: false } isNull when UnwrapColRef(isNull.Child, colRef, colRefs, out _):
                 isSingleEquality = true;
                 return true;
-            case ScaInList { IsNot: false, Column: ScaColRef inCol, Values.Count: >= 1 } inList when inCol.ColRef == colRef:
-                isSingleEquality = inList.Values.Count == 1;
+
+            case ScaComp { Operator: ComparisonOperator.Equal } cmp:
+                if (IsSargableComparisonSides(cmp.Left, cmp.Right, colRef, tableCols, colRefs, compatibilityLevel, out needsResidual)
+                    || IsSargableComparisonSides(cmp.Right, cmp.Left, colRef, tableCols, colRefs, compatibilityLevel, out needsResidual))
+                {
+                    isSingleEquality = !needsResidual;
+                    return true;
+                }
+
+                break;
+
+            case ScaInList { IsNot: false, Values.Count: >= 1 } inList
+                when UnwrapSeekColumn(inList.Column, colRef, colRefs, null, compatibilityLevel, out needsResidual)
+                && inList.Values.All(v => IsExternalValue(v, tableCols)):
+                isSingleEquality = inList.Values.Count == 1 && !needsResidual;
                 return true;
+
+            case ScaLogical { Operator: LogicalBoolOp.Or, Children.Count: >= 2 } orPred:
+            {
+                var allEqOnSameCol = true;
+                var anyResidual = false;
+                foreach (var arm in orPred.Children)
+                {
+                    if (!IsEqualityOrInOnCol(arm, colRef, tableCols, colRefs, compatibilityLevel, out _, out var armResidual))
+                    {
+                        allEqOnSameCol = false;
+                        break;
+                    }
+
+                    anyResidual |= armResidual;
+                }
+
+                if (allEqOnSameCol)
+                {
+                    isSingleEquality = false;
+                    needsResidual = anyResidual;
+                    return true;
+                }
+
+                break;
+            }
+        }
+
+        isSingleEquality = false;
+        return false;
+    }
+
+    private static bool IsRangeOnCol(
+        ScalarOp pred,
+        ColRefId colRef,
+        ColRefSet tableCols,
+        ColRefTable? colRefs,
+        int? compatibilityLevel,
+        out bool needsResidual)
+    {
+        needsResidual = false;
+        switch (pred)
+        {
+            case ScaComp { Operator: not ComparisonOperator.NotEqual } cmp:
+                return IsSargableComparisonSides(cmp.Left, cmp.Right, colRef, tableCols, colRefs, compatibilityLevel, out needsResidual)
+                    || IsSargableComparisonSides(cmp.Right, cmp.Left, colRef, tableCols, colRefs, compatibilityLevel, out needsResidual);
+
+            case ScaBetween { IsNot: false } btw
+                when UnwrapSeekColumn(btw.Column, colRef, colRefs, null, compatibilityLevel, out needsResidual)
+                && IsExternalValue(btw.Low, tableCols)
+                && IsExternalValue(btw.High, tableCols):
+                return true;
+
+            case ScaIsNull { IsNotNull: true } isNotNull when UnwrapColRef(isNotNull.Child, colRef, colRefs, out _):
+                return true;
+
+            case ScaLike { IsNot: false } lk
+                when UnwrapSeekColumn(lk.Column, colRef, colRefs, null, compatibilityLevel, out _)
+                && IsSeekableLikePattern(lk.Pattern):
+                needsResidual = true;
+                return true;
+
             default:
-                isSingleEquality = false;
                 return false;
         }
     }
 
-    private static bool IsRangeOnCol(ScalarOp pred, ColRefId colRef) =>
-        pred switch
+    private static bool IsSargableComparisonSides(
+        ScalarOp colSide,
+        ScalarOp otherSide,
+        ColRefId colRef,
+        ColRefSet tableCols,
+        ColRefTable? colRefs,
+        int? compatibilityLevel,
+        out bool needsResidual)
+    {
+        needsResidual = false;
+        if (!IsExternalValue(otherSide, tableCols))
         {
-            ScaComp { Operator: not ComparisonOperator.NotEqual, Left: ScaColRef l, Right: ScaConst } when l.ColRef == colRef => true,
-            ScaComp { Operator: not ComparisonOperator.NotEqual, Left: ScaConst, Right: ScaColRef r } when r.ColRef == colRef => true,
-            ScaBetween { IsNot: false, Column: ScaColRef b, Low: ScaConst, High: ScaConst } when b.ColRef == colRef => true,
-            ScaIsNull { IsNotNull: true, Child: ScaColRef n } when n.ColRef == colRef => true,
-            ScaLike { IsNot: false, Column: ScaColRef lk, Pattern: ScaConst { Value: string pat } }
-                when lk.ColRef == colRef && !string.IsNullOrEmpty(pat) && pat.IndexOfAny(['%', '_', '[']) != 0 => true,
-            _ => false,
-        };
+            return false;
+        }
+
+        var otherType = colRefs is not null ? ScalarTypeBinder.InferType(otherSide, colRefs) : null;
+        return UnwrapSeekColumn(colSide, colRef, colRefs, otherType, compatibilityLevel, out needsResidual);
+    }
+
+    private static bool UnwrapSeekColumn(
+        ScalarOp expr,
+        ColRefId targetCol,
+        ColRefTable? colRefs,
+        SqlType? otherType,
+        int? compatibilityLevel,
+        out bool needsResidual)
+    {
+        needsResidual = false;
+        if (expr is ScaColRef c)
+        {
+            if (c.ColRef != targetCol)
+            {
+                return false;
+            }
+
+            if (colRefs is not null && otherType is not null)
+            {
+                var colType = colRefs.Get(targetCol).Type;
+                if (colType is not null && colType.Category != otherType.Category)
+                {
+                    var outcome = ConversionModel.Compare(colType, otherType, colType.Collation, compatibilityLevel);
+                    if (outcome is { ColumnConverted: true, Decision.KeepsSeek: false })
+                    {
+                        return false;
+                    }
+                }
+            }
+
+            return true;
+        }
+
+        if (expr is ScaCollate coll)
+        {
+            if (colRefs is not null)
+            {
+                var colType = colRefs.Get(targetCol).Type;
+                if (colType?.Collation is { } colCollation)
+                {
+                    var applied = new Collation(coll.CollationName, CollationSource.ExplicitCollateClause);
+                    if (!colCollation.EqualsForType(applied, colType.IsUnicodeString)
+                        && !colCollation.KeepsSeekWhenComparedUnder(applied))
+                    {
+                        return false;
+                    }
+                }
+            }
+
+            return UnwrapSeekColumn(coll.Child, targetCol, colRefs, otherType, compatibilityLevel, out needsResidual);
+        }
+
+        if (expr is ScaConvert cv && cv.Child is ScaColRef innerCol && innerCol.ColRef == targetCol)
+        {
+            if (colRefs is not null)
+            {
+                var colType = colRefs.Get(targetCol).Type;
+                if (colType is not null)
+                {
+                    if (cv.TargetType.Category == SqlTypeCategory.Date
+                        && colType.Category is SqlTypeCategory.DateTime or SqlTypeCategory.DateTime2 or SqlTypeCategory.SmallDateTime)
+                    {
+                        needsResidual = true;
+                        return true;
+                    }
+
+                    var compareTarget = otherType ?? cv.TargetType;
+                    var outcome = ConversionModel.Compare(colType, compareTarget, colType.Collation, compatibilityLevel);
+                    return outcome is not { ColumnConverted: true, Decision.KeepsSeek: false };
+                }
+            }
+
+            return cv.IsImplicit;
+        }
+
+        return false;
+    }
+
+    private static bool UnwrapColRef(ScalarOp expr, ColRefId targetCol, ColRefTable? colRefs, out bool hadCollate)
+    {
+        hadCollate = false;
+        while (expr is ScaCollate coll)
+        {
+            hadCollate = true;
+            expr = coll.Child;
+        }
+
+        return expr is ScaColRef c && c.ColRef == targetCol;
+    }
+
+    private static bool IsExternalValue(ScalarOp expr, ColRefSet tableCols) =>
+        expr is not ScaUnsupported && !expr.UsedColRefs().Overlaps(tableCols);
+
+    private static bool IsSeekableLikePattern(ScalarOp pattern)
+    {
+        if (pattern is ScaConst { Value: string pat } && !string.IsNullOrEmpty(pat))
+        {
+            return pat.IndexOfAny(['%', '_', '[']) != 0;
+        }
+
+        return false;
+    }
 
     private static List<ScalarOp> FlattenConjuncts(ScalarOp pred)
     {

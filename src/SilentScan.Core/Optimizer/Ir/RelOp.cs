@@ -51,7 +51,8 @@ public sealed record RelGroupBy(
     EquatableList<ColRefId> GroupByCols,
     EquatableList<ColRefId> OutputCols,
     bool HasAggregateExpressions,
-    bool HasGroupingSets = false) : RelOp;
+    bool HasGroupingSets = false,
+    EquatableList<ColRefId>? DistinctAggCols = null) : RelOp;
 
 public sealed record RelSort(RelOp Child, EquatableList<ColRefSortKey> OrderBy) : RelOp;
 
@@ -60,7 +61,9 @@ public sealed record RelSequenceProject(
     EquatableList<ColRefId> PartitionByCols,
     EquatableList<ColRefSortKey> OrderBy,
     EquatableList<ColRefId> OutputCols,
-    bool IsWindowAggregate = false) : RelOp;
+    bool IsWindowAggregate = false,
+    bool HasFramingClause = false,
+    bool IsRowNumber = false) : RelOp;
 
 public sealed record RelTop(
     RelOp Child,
@@ -74,5 +77,15 @@ public sealed record RelUnionAll(
     RelOp Left,
     RelOp Right,
     EquatableList<UnionColumnMap> ColumnMappings) : RelOp;
+
+public sealed record RelSpool(
+    RelOp Child,
+    string SpoolName,
+    bool IsRecursive,
+    EquatableList<ColRefId> OutputCols) : RelOp;
+
+public sealed record RelRecRef(
+    string SpoolName,
+    EquatableList<ColRefId> OutputCols) : RelOp;
 
 public sealed record RelUnmodeled(string Reason) : RelOp;

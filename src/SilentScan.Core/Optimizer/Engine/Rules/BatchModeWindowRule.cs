@@ -17,10 +17,13 @@ public sealed class BatchModeWindowRule : IEngineRule
     public int Promise(EngineGroupExpr expr, EngineRuleContext context) => 12;
 
     public bool Matches(EngineGroupExpr expr, EngineRuleContext context) =>
-        expr.Op is RelSequenceProject
+        expr.Op is RelSequenceProject seq
         && expr.ChildGroupIds.Count == 1
         && context.CostContext.BatchModeEnabled
-        && context.Group.EstimatedRows >= CostConstants.BatchModeRowstoreThreshold;
+        && context.CeOptions.EffectiveCompatibilityLevel >= 150
+        && (!seq.HasFramingClause || seq.IsWindowAggregate)
+        && (context.Group.EstimatedRows >= CostConstants.BatchModeRowstoreThreshold
+            || HasColumnstoreSource(context.Memo.GetGroup(expr.ChildGroupIds[0])));
 
     public IEnumerable<EngineSubstitute> Apply(EngineGroupExpr expr, EngineRuleContext context)
     {
@@ -50,7 +53,7 @@ public sealed class BatchModeWindowRule : IEngineRule
 
         var speedup = ctx.EffectiveDop > 1 ? CostConstants.BatchModeCpuSpeedup : CostConstants.BatchModeSerialCpuSpeedup;
         var baseCost = OperatorCostModel.CostComputeScalar(childPlan.Node.Cost, group.EstimatedRows, ctx);
-        var cpu = (baseCost.CpuCost) / speedup;
+        var cpu = baseCost.CpuCost / speedup;
         var cost = new OperatorCost(0.0, cpu, childPlan.Node.Cost.SubtreeCost + cpu, childPlan.Node.Cost.MemoryGrantKb, childPlan.Node.Cost.SpillIoCost, 0.0, childPlan.Node.Cost.EffectiveSubtreeIoCost);
 
         var node = new PhysicalPlanNode(
@@ -69,4 +72,7 @@ public sealed class BatchModeWindowRule : IEngineRule
         yield return EngineSubstitute.FromPhysical(
             new DeliveredPlan(node, sortOrder, childPlan.EqualityBound, parallel, IsBatchMode: true));
     }
+
+    private static bool HasColumnstoreSource(EngineGroup childGroup) =>
+        childGroup.SingleTable is { Indexes: { } idxs } && idxs.Any(i => i.IsColumnstore && !i.IsDisabled);
 }

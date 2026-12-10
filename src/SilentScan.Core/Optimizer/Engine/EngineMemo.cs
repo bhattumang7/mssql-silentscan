@@ -106,6 +106,8 @@ public sealed class EngineMemo
             RelSequenceProject seq => InsertSequenceProject(seq, ceOptions),
             RelTop top => InsertTop(top, ceOptions),
             RelUnionAll unionAll => InsertUnionAll(unionAll, ceOptions),
+            RelSpool spool => InsertSpool(spool, ceOptions),
+            RelRecRef recRef => InsertRecRef(recRef),
             _ => throw new ArgumentException($"Unsupported RelOp '{op.GetType().Name}'.", nameof(op)),
         };
     }
@@ -158,6 +160,86 @@ public sealed class EngineMemo
             child.Stats, sel.Predicate, ColRefs, ceOptions, child.Properties.EquivalenceClasses);
 
         var group = CreateGroup(child.TableCount, child.BaseRows, estRows, child.AverageRowBytes, child.SingleTable, props, outStats);
+        group.TryAddExpression(expr);
+        _exprToGroup[expr] = group.GroupId;
+        return group.GroupId;
+    }
+
+    public int InsertRelOpWithChild(RelOp op, int childGroupId, CardinalityModelOptions ceOptions)
+    {
+        ArgumentNullException.ThrowIfNull(op);
+        ArgumentNullException.ThrowIfNull(ceOptions);
+
+        var expr = new EngineGroupExpr(op, EquatableList.Of(childGroupId));
+        if (_exprToGroup.TryGetValue(expr, out var existingId))
+        {
+            return existingId;
+        }
+
+        var child = _groups[childGroupId];
+        LogicalProperties props;
+        double estRows;
+        EngineStatsState outStats;
+        int avgBytes = child.AverageRowBytes;
+        CatalogTable? singleTable = child.SingleTable;
+
+        switch (op)
+        {
+            case RelGroupBy gb:
+                props = LogicalPropertyDeriver.DeriveGroupBy(
+                    child.Properties, ColRefSet.From(gb.GroupByCols), ColRefSet.From(gb.OutputCols), gb.HasGroupingSets);
+                (estRows, outStats) = GroupByAndSetOpCeCalculator.EstimateGroupBy(
+                    child.Stats, gb.GroupByCols, gb.HasGroupingSets, ceOptions);
+                singleTable = null;
+                break;
+
+            case RelTop top:
+                props = LogicalPropertyDeriver.DeriveTop(child.Properties, top.ConstantCount, top.WithTies);
+                (estRows, outStats) = GroupByAndSetOpCeCalculator.EstimateTop(child.Stats, top, ceOptions);
+                break;
+
+            case RelProject proj:
+                props = LogicalPropertyDeriver.DeriveProject(
+                    child.Properties,
+                    ColRefSet.From(proj.OutputCols),
+                    proj.Assignments.Select(a => (a.OutputCol, a.Expression)).ToList());
+                estRows = child.EstimatedRows;
+                outStats = child.Stats;
+                avgBytes = Math.Max(11, proj.OutputCols.Count * 8);
+                break;
+
+            default:
+                props = child.Properties;
+                estRows = child.EstimatedRows;
+                outStats = child.Stats;
+                break;
+        }
+
+        var group = CreateGroup(child.TableCount, child.BaseRows, estRows, avgBytes, singleTable, props, outStats);
+        group.TryAddExpression(expr);
+        _exprToGroup[expr] = group.GroupId;
+        return group.GroupId;
+    }
+
+    public int InsertUnionAllGroup(RelUnionAll unionAll, int leftId, int rightId, CardinalityModelOptions ceOptions)
+    {
+        ArgumentNullException.ThrowIfNull(unionAll);
+        ArgumentNullException.ThrowIfNull(ceOptions);
+
+        var expr = new EngineGroupExpr(unionAll, EquatableList.Of(leftId, rightId));
+        if (_exprToGroup.TryGetValue(expr, out var existingId))
+        {
+            return existingId;
+        }
+
+        var left = _groups[leftId];
+        var right = _groups[rightId];
+        var props = LogicalPropertyDeriver.DeriveUnionAll(
+            left.Properties,
+            right.Properties,
+            unionAll.ColumnMappings.Select(m => (m.OutputCol, m.LeftCol, m.RightCol)).ToList());
+        var (estRows, outStats) = GroupByAndSetOpCeCalculator.EstimateUnionAll(left.Stats, right.Stats, unionAll.ColumnMappings, ceOptions);
+        var group = CreateGroup(left.TableCount + right.TableCount, estRows, estRows, Math.Max(left.AverageRowBytes, right.AverageRowBytes), null, props, outStats);
         group.TryAddExpression(expr);
         _exprToGroup[expr] = group.GroupId;
         return group.GroupId;
@@ -328,6 +410,43 @@ public sealed class EngineMemo
             unionAll.ColumnMappings.Select(m => (m.OutputCol, m.LeftCol, m.RightCol)).ToList());
         var (estRows, outStats) = GroupByAndSetOpCeCalculator.EstimateUnionAll(left.Stats, right.Stats, unionAll.ColumnMappings, ceOptions);
         var group = CreateGroup(left.TableCount + right.TableCount, estRows, estRows, Math.Max(left.AverageRowBytes, right.AverageRowBytes), null, props, outStats);
+        group.TryAddExpression(expr);
+        _exprToGroup[expr] = group.GroupId;
+        return group.GroupId;
+    }
+
+    private int InsertSpool(RelSpool spool, CardinalityModelOptions ceOptions)
+    {
+        var childId = InsertRelOp(spool.Child, ceOptions);
+        var expr = new EngineGroupExpr(spool, EquatableList.Of(childId));
+        if (_exprToGroup.TryGetValue(expr, out var existingId))
+        {
+            return existingId;
+        }
+
+        var child = _groups[childId];
+        var props = LogicalPropertyDeriver.DeriveSpool(child.Properties, ColRefSet.From(spool.OutputCols), spool.IsRecursive);
+        var estRows = spool.IsRecursive
+            ? Math.Max(1.0, child.EstimatedRows * 2.0)
+            : child.EstimatedRows;
+        var avgBytes = Math.Max(child.AverageRowBytes, Math.Max(11, spool.OutputCols.Count * 8));
+        var group = CreateGroup(child.TableCount, Math.Max(1.0, estRows), estRows, avgBytes, null, props, child.Stats);
+        group.TryAddExpression(expr);
+        _exprToGroup[expr] = group.GroupId;
+        return group.GroupId;
+    }
+
+    private int InsertRecRef(RelRecRef recRef)
+    {
+        var expr = new EngineGroupExpr(recRef, EquatableList<int>.Empty);
+        if (_exprToGroup.TryGetValue(expr, out var existingId))
+        {
+            return existingId;
+        }
+
+        var props = LogicalPropertyDeriver.Derive(recRef, ColRefs);
+        var stats = EngineStatsState.Empty(10.0);
+        var group = CreateGroup(0, 10.0, 10.0, Math.Max(11, recRef.OutputCols.Count * 8), null, props, stats);
         group.TryAddExpression(expr);
         _exprToGroup[expr] = group.GroupId;
         return group.GroupId;

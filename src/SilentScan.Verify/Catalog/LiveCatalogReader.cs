@@ -227,6 +227,11 @@ public sealed class LiveCatalogReader
             catalog.AddViewDefinitionText(qualifiedName, definitionText);
         }
 
+        foreach (var (qualifiedName, definitionText) in await ReadInlineTvfDefinitionTextAsync(connection, cancellationToken))
+        {
+            catalog.AddTableValuedFunctionDefinitionText(qualifiedName, definitionText);
+        }
+
         foreach (var (schemeName, signature) in await ReadPartitionSchemeFunctionSignaturesAsync(connection, cancellationToken))
         {
             catalog.AddPartitionFunctionSignature(schemeName, signature);
@@ -2366,6 +2371,30 @@ public sealed class LiveCatalogReader
             JOIN sys.schemas s ON s.schema_id = v.schema_id
             JOIN sys.sql_modules m ON m.object_id = v.object_id
             WHERE v.is_ms_shipped = 0 AND m.definition IS NOT NULL;
+            """;
+
+        await using var command = connection.CreateReadOnlyCommand(sql);
+
+        var definitions = new List<(string, string)>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            var qualifiedName = $"{reader.GetString(0)}.{reader.GetString(1)}";
+            definitions.Add((qualifiedName, reader.GetString(2)));
+        }
+
+        return definitions;
+    }
+
+    private static async Task<List<(string QualifiedName, string DefinitionText)>> ReadInlineTvfDefinitionTextAsync(
+        SqlConnection connection, CancellationToken cancellationToken)
+    {
+        const string sql = """
+            SELECT s.name AS schema_name, o.name AS fn_name, m.definition
+            FROM sys.objects o
+            JOIN sys.schemas s ON s.schema_id = o.schema_id
+            JOIN sys.sql_modules m ON m.object_id = o.object_id
+            WHERE o.is_ms_shipped = 0 AND o.type = 'IF' AND m.definition IS NOT NULL;
             """;
 
         await using var command = connection.CreateReadOnlyCommand(sql);

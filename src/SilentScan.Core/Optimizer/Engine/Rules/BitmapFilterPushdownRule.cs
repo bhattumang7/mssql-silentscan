@@ -2,6 +2,7 @@ using SilentScan.Core.Optimizer.Cardinality;
 using SilentScan.Core.Optimizer.Cascades;
 using SilentScan.Core.Optimizer.Costing;
 using SilentScan.Core.Optimizer.Ir;
+using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Optimizer.Engine.Rules;
 
@@ -21,8 +22,10 @@ public sealed class BitmapFilterPushdownRule : IEngineRule
         expr.Op is RelJoin { Kind: JoinKind.Inner or JoinKind.LeftSemi, IsApply: false } join
         && expr.ChildGroupIds.Count == 2
         && join.Predicates.Any(p => p.Operator == ComparisonOperator.Equal)
-        && context.RequiredProperties.Parallel
-        && context.CostContext.EffectiveDop > 1;
+        && !context.ForceLoop
+        && !context.ForceMerge
+        && ((context.RequiredProperties.Parallel && context.CostContext.EffectiveDop > 1)
+            || (context.CostContext.BatchModeEnabled && context.CeOptions.EffectiveCompatibilityLevel >= 130));
 
     public IEnumerable<EngineSubstitute> Apply(EngineGroupExpr expr, EngineRuleContext context)
     {
@@ -37,19 +40,41 @@ public sealed class BitmapFilterPushdownRule : IEngineRule
             yield break;
         }
 
-        var group = context.Group;
-        var ctx = context.CostContext;
+        var parallel = context.RequiredProperties.Parallel && context.CostContext.EffectiveDop > 1;
+        var batchMode = context.CostContext.BatchModeEnabled
+            && (rightGroup.EstimatedRows >= CostConstants.BatchModeRowstoreThreshold || HasColumnstoreAccess(rightGroup));
 
-        var buildPlan = context.OptimizeChild(leftId, RequiredProperties.AnyParallel);
-        var probePlan = context.OptimizeChild(rightId, RequiredProperties.AnyParallel);
+        if (!parallel && !batchMode)
+        {
+            yield break;
+        }
+
+        var eqPreds = join.Predicates.Where(p => p.Operator == ComparisonOperator.Equal).ToList();
+        if (!batchMode && (eqPreds.Count != 1 || !IsRowModeBitmapEligibleType(context.Memo.ColRefs.Get(eqPreds[0].LeftCol).Type)))
+        {
+            yield break;
+        }
+
+        if (!IsProbeBitmapPushable(rightGroup))
+        {
+            yield break;
+        }
+
+        var group = context.Group;
+        var ctx = parallel ? context.CostContext : context.CostContext with { EffectiveDop = 1 };
+        var childReq = new RequiredProperties(EquatableList<ColRefSortKey>.Empty, parallel, PreferBatchMode: batchMode);
+
+        var buildPlan = context.OptimizeChild(leftId, childReq);
+        var probePlan = context.OptimizeChild(rightId, childReq);
         if (buildPlan is null || probePlan is null)
         {
             yield break;
         }
 
-        var bitmapReduction = Math.Clamp(leftGroup.EstimatedRows / Math.Max(1.0, rightGroup.EstimatedRows), 0.05, 0.9);
+        var buildDistinct = EstimateBuildDistinct(leftGroup, eqPreds[0].LeftCol);
+        var probeDistinct = EstimateBuildDistinct(rightGroup, eqPreds[0].RightCol);
+        var bitmapReduction = Math.Clamp(buildDistinct / Math.Max(1.0, probeDistinct), 0.02, 0.95);
         var filteredProbeRows = Math.Max(1.0, rightGroup.EstimatedRows * bitmapReduction);
-        var eqCount = join.Predicates.Count(p => p.Operator == ComparisonOperator.Equal);
 
         var probeReducedCost = probePlan.Node.Cost with
         {
@@ -57,29 +82,67 @@ public sealed class BitmapFilterPushdownRule : IEngineRule
             SubtreeCost = probePlan.Node.Cost.EffectiveSubtreeIoCost + probePlan.Node.Cost.EffectiveSubtreeCpuCost * bitmapReduction,
         };
 
-        var batchMode = ctx.BatchModeEnabled && rightGroup.EstimatedRows >= CostConstants.BatchModeRowstoreThreshold;
         var hashCost = OperatorCostModel.CostHashJoin(
             new JoinChildInput(buildPlan.Node.Cost, leftGroup.EstimatedRows, leftGroup.AverageRowBytes),
             new JoinChildInput(probeReducedCost, filteredProbeRows, rightGroup.AverageRowBytes),
             group.EstimatedRows,
             ctx,
-            new HashJoinOptions(HashKeyColumns: Math.Max(1, eqCount), BatchMode: batchMode));
+            new HashJoinOptions(HashKeyColumns: Math.Max(1, eqPreds.Count), BatchMode: batchMode));
 
         var joinPreds = EngineCardinalityBridge.ToJoinPredicates(join.Predicates, context.Memo.ColRefs);
         var node = new PhysicalPlanNode(
             PhysicalOperatorKind.HashJoin,
-            "Hash Match (Inner Join, Bitmap)",
+            $"Hash Match ({join.Kind}, Bitmap)",
             group.EstimatedRows,
             group.AverageRowBytes,
             hashCost,
             [buildPlan.Node, probePlan.Node],
             new PhysicalPlanMetadata(JoinKind: join.Kind) { JoinPredicates = joinPreds })
         {
-            IsParallel = true,
+            IsParallel = parallel,
             IsBatchMode = batchMode,
         };
 
         yield return EngineSubstitute.FromPhysical(
-            new DeliveredPlan(node, EquatableList<ColRefSortKey>.Empty, ColRefSet.Empty, IsParallel: true, IsBatchMode: batchMode));
+            new DeliveredPlan(node, EquatableList<ColRefSortKey>.Empty, ColRefSet.Empty, parallel, IsBatchMode: batchMode));
+    }
+
+    private static bool IsRowModeBitmapEligibleType(SqlType? type) => type?.Category is
+        SqlTypeCategory.TinyInt
+        or SqlTypeCategory.SmallInt
+        or SqlTypeCategory.Int
+        or SqlTypeCategory.BigInt
+        or SqlTypeCategory.Date
+        or SqlTypeCategory.DateTime
+        or SqlTypeCategory.SmallDateTime
+        or SqlTypeCategory.DateTime2
+        or SqlTypeCategory.Money
+        or SqlTypeCategory.SmallMoney
+        or SqlTypeCategory.Decimal;
+
+    private static bool HasColumnstoreAccess(EngineGroup group) =>
+        group.SingleTable is { Indexes: { } idxs } && idxs.Any(i => i.IsColumnstore && !i.IsDisabled);
+
+    private static bool IsProbeBitmapPushable(EngineGroup rightGroup)
+    {
+        foreach (var e in rightGroup.Expressions)
+        {
+            if (e.Op is RelGet or RelSelect)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static double EstimateBuildDistinct(EngineGroup group, ColRefId colRef)
+    {
+        if (group.Stats.ColumnStats.TryGetValue(colRef, out var colStats) && colStats.DistinctCount > 0.0)
+        {
+            return colStats.DistinctCount;
+        }
+
+        return Math.Max(1.0, group.EstimatedRows);
     }
 }

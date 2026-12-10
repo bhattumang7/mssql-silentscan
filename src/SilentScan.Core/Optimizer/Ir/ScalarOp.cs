@@ -38,6 +38,11 @@ public sealed record ScaConst(object? Value, SqlType? Type, bool IsNull) : Scala
     public override ColRefSet UsedColRefs() => ColRefSet.Empty;
 }
 
+public sealed record ScaParam(string Name, SqlType? Type) : ScalarOp
+{
+    public override ColRefSet UsedColRefs() => ColRefSet.Empty;
+}
+
 public sealed record ScaConvert(ScalarOp Child, SqlType TargetType, bool IsImplicit) : ScalarOp
 {
     public override ColRefSet UsedColRefs() => Child.UsedColRefs();

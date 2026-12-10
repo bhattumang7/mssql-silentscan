@@ -61,7 +61,12 @@ public sealed class SelectToIndexUnionRule : IEngineRule
                     continue;
                 }
 
-                var (seekPred, _, _) = EngineAccessHelper.SplitSargablePredicate(index, arm, get.ColumnBindings);
+                var (seekPred, _, _) = EngineAccessHelper.SplitSargablePredicate(
+                    index,
+                    arm,
+                    get.ColumnBindings,
+                    context.Memo.ColRefs,
+                    context.CeOptions.EffectiveCompatibilityLevel);
                 if (seekPred is null)
                 {
                     continue;

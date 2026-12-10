@@ -52,7 +52,33 @@ public static class QueryNormalizer
                         if (rightCols.Count == 1)
                         {
                             var pred = new JoinColPredicate(leftCol.ColRef, rightCols[0], ComparisonOperator.Equal);
-                            child = new RelJoin(child, sub, JoinKind.LeftSemi, EquatableList.Of(pred));
+                            var isCorr = !subProps.OuterRefs.IsEmpty;
+                            child = new RelJoin(child, sub, JoinKind.LeftSemi, EquatableList.Of(pred), IsApply: isCorr);
+                        }
+                        else
+                        {
+                            remaining.Add(conj);
+                        }
+                    }
+                    else if (conj is ScaSubquery { Kind: SubqueryKind.NotIn, LeftExpr: ScaColRef notInLeftCol } notInSub)
+                    {
+                        var sub = LowerSubqueries(notInSub.Subquery, colTable);
+                        var subProps = LogicalPropertyDeriver.Derive(sub, colTable);
+                        var rightCols = subProps.OutputCols.ToList();
+                        if (rightCols.Count == 1)
+                        {
+                            var childProps = LogicalPropertyDeriver.Derive(child, colTable);
+                            var isNullAware = !childProps.NotNullCols.Contains(notInLeftCol.ColRef)
+                                || !subProps.NotNullCols.Contains(rightCols[0]);
+                            var pred = new JoinColPredicate(notInLeftCol.ColRef, rightCols[0], ComparisonOperator.Equal);
+                            var isCorr = !subProps.OuterRefs.IsEmpty;
+                            child = new RelJoin(
+                                child,
+                                sub,
+                                JoinKind.LeftAntiSemi,
+                                EquatableList.Of(pred),
+                                IsApply: isCorr,
+                                IsNullAware: isNullAware);
                         }
                         else
                         {
@@ -61,7 +87,8 @@ public static class QueryNormalizer
                     }
                     else
                     {
-                        remaining.Add(conj);
+                        var rewritten = RewriteScalarSubqueries(conj, ref child, colTable);
+                        remaining.Add(rewritten);
                     }
                 }
 
@@ -71,7 +98,17 @@ public static class QueryNormalizer
             }
 
             case RelProject proj:
-                return proj with { Child = LowerSubqueries(proj.Child, colTable) };
+            {
+                var child = LowerSubqueries(proj.Child, colTable);
+                var newAssigns = new List<ProjectAssignment>(proj.Assignments.Count);
+                foreach (var a in proj.Assignments)
+                {
+                    var rewrittenExpr = RewriteScalarSubqueries(a.Expression, ref child, colTable);
+                    newAssigns.Add(a with { Expression = rewrittenExpr });
+                }
+
+                return proj with { Child = child, Assignments = EquatableList.From(newAssigns) };
+            }
             case RelJoin join:
                 return join with { Left = LowerSubqueries(join.Left, colTable), Right = LowerSubqueries(join.Right, colTable) };
             case RelGroupBy gb:
@@ -84,6 +121,8 @@ public static class QueryNormalizer
                 return top with { Child = LowerSubqueries(top.Child, colTable) };
             case RelUnionAll union:
                 return union with { Left = LowerSubqueries(union.Left, colTable), Right = LowerSubqueries(union.Right, colTable) };
+            case RelSpool spool:
+                return spool with { Child = LowerSubqueries(spool.Child, colTable) };
             default:
                 return op;
         }
@@ -137,6 +176,8 @@ public static class QueryNormalizer
                 return top with { Child = SimplifyOuterJoins(top.Child, colTable) };
             case RelUnionAll union:
                 return union with { Left = SimplifyOuterJoins(union.Left, colTable), Right = SimplifyOuterJoins(union.Right, colTable) };
+            case RelSpool spool:
+                return spool with { Child = SimplifyOuterJoins(spool.Child, colTable) };
             default:
                 return op;
         }
@@ -228,6 +269,8 @@ public static class QueryNormalizer
                 return top with { Child = PushDownPredicates(top.Child, colTable) };
             case RelUnionAll union:
                 return union with { Left = PushDownPredicates(union.Left, colTable), Right = PushDownPredicates(union.Right, colTable) };
+            case RelSpool spool:
+                return spool with { Child = PushDownPredicates(spool.Child, colTable) };
             default:
                 return op;
         }
@@ -272,6 +315,7 @@ public static class QueryNormalizer
             RelSequenceProject seq => seq with { Child = FoldContradictions(seq.Child, colTable, catalog) },
             RelTop top => top with { Child = FoldContradictions(top.Child, colTable, catalog) },
             RelUnionAll union => union with { Left = FoldContradictions(union.Left, colTable, catalog), Right = FoldContradictions(union.Right, colTable, catalog) },
+            RelSpool spool => spool with { Child = FoldContradictions(spool.Child, colTable, catalog) },
             _ => op,
         };
     }
@@ -381,6 +425,9 @@ public static class QueryNormalizer
                 };
             }
 
+            case RelSpool spool:
+                return spool with { Child = PruneUnusedColumns(spool.Child, ColRefSet.From(spool.OutputCols)) };
+
             default:
                 return op;
         }
@@ -425,4 +472,88 @@ public static class QueryNormalizer
         conjuncts.Count == 1
             ? conjuncts[0]
             : new ScaLogical(LogicalBoolOp.And, EquatableList.From(conjuncts));
+
+    private static ScalarOp RewriteScalarSubqueries(ScalarOp expr, ref RelOp currentChild, ColRefTable colTable)
+    {
+        switch (expr)
+        {
+            case ScaSubquery { Kind: SubqueryKind.Scalar } scalarSub:
+            {
+                var sub = LowerSubqueries(scalarSub.Subquery, colTable);
+                var subProps = LogicalPropertyDeriver.Derive(sub, colTable);
+                var outCols = subProps.OutputCols.ToList();
+                if (outCols.Count == 1)
+                {
+                    currentChild = new RelJoin(
+                        currentChild,
+                        sub,
+                        JoinKind.LeftOuter,
+                        EquatableList<JoinColPredicate>.Empty,
+                        IsApply: true);
+                    return new ScaColRef(outCols[0]);
+                }
+
+                return scalarSub with { Subquery = sub };
+            }
+
+            case ScaComp cmp:
+            {
+                var left = RewriteScalarSubqueries(cmp.Left, ref currentChild, colTable);
+                var right = RewriteScalarSubqueries(cmp.Right, ref currentChild, colTable);
+                return cmp with { Left = left, Right = right };
+            }
+
+            case ScaLogical log:
+            {
+                var list = new List<ScalarOp>(log.Children.Count);
+                foreach (var c in log.Children)
+                {
+                    list.Add(RewriteScalarSubqueries(c, ref currentChild, colTable));
+                }
+
+                return log with { Children = EquatableList.From(list) };
+            }
+
+            case ScaArithmetic ar:
+            {
+                var left = RewriteScalarSubqueries(ar.Left, ref currentChild, colTable);
+                var right = RewriteScalarSubqueries(ar.Right, ref currentChild, colTable);
+                return ar with { Left = left, Right = right };
+            }
+
+            case ScaConvert cv:
+                return cv with { Child = RewriteScalarSubqueries(cv.Child, ref currentChild, colTable) };
+
+            case ScaIsNull isNull:
+                return isNull with { Child = RewriteScalarSubqueries(isNull.Child, ref currentChild, colTable) };
+
+            case ScaCase cs:
+            {
+                var branches = new List<ScaCaseBranch>(cs.Branches.Count);
+                foreach (var b in cs.Branches)
+                {
+                    var w = RewriteScalarSubqueries(b.When, ref currentChild, colTable);
+                    var t = RewriteScalarSubqueries(b.Then, ref currentChild, colTable);
+                    branches.Add(new ScaCaseBranch(w, t));
+                }
+
+                var el = cs.Else is not null ? RewriteScalarSubqueries(cs.Else, ref currentChild, colTable) : null;
+                return new ScaCase(EquatableList.From(branches), el);
+            }
+
+            case ScaIntrinsic fn:
+            {
+                var args = new List<ScalarOp>(fn.Arguments.Count);
+                foreach (var a in fn.Arguments)
+                {
+                    args.Add(RewriteScalarSubqueries(a, ref currentChild, colTable));
+                }
+
+                return fn with { Arguments = EquatableList.From(args) };
+            }
+
+            default:
+                return expr;
+        }
+    }
 }

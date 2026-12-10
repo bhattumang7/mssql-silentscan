@@ -121,6 +121,10 @@ public static class EngineDiagnosticsScanner
                 break;
             }
 
+            case RelSpool spool:
+                WalkRelOp(spool.Child, colRefs, catalog, findings);
+                break;
+
             case RelJoin join:
             {
                 if (join.ResidualPredicate is not null)

@@ -44,6 +44,15 @@ public static class LogicalPropertyDeriver
                 Derive(unionAll.Left, colTable),
                 Derive(unionAll.Right, colTable),
                 unionAll.ColumnMappings.Select(m => (m.OutputCol, m.LeftCol, m.RightCol)).ToList()),
+            RelSpool spool => DeriveSpool(Derive(spool.Child, colTable), ColRefSet.From(spool.OutputCols), spool.IsRecursive),
+            RelRecRef recRef => new LogicalProperties(
+                ColRefSet.From(recRef.OutputCols),
+                ColRefSet.Empty,
+                ColRefSet.Empty,
+                [],
+                ColRefEquivalenceClasses.Empty,
+                null,
+                []),
             _ => new LogicalProperties(
                 ColRefSet.Empty,
                 ColRefSet.Empty,
@@ -64,6 +73,19 @@ public static class LogicalPropertyDeriver
             EquivalenceClasses: ColRefEquivalenceClasses.Empty,
             MaxCardinality: rowCount <= 0 ? 0L : rowCount == 1 ? 1L : null,
             Tables: []);
+
+    public static LogicalProperties DeriveSpool(LogicalProperties child, ColRefSet outputCols, bool isRecursive)
+    {
+        ArgumentNullException.ThrowIfNull(child);
+        return new LogicalProperties(
+            OutputCols: outputCols,
+            OuterRefs: child.OuterRefs,
+            NotNullCols: child.NotNullCols.Intersect(outputCols),
+            UniqueKeys: isRecursive ? [] : child.UniqueKeys.Where(k => k.IsSubsetOf(outputCols)).ToList(),
+            EquivalenceClasses: child.EquivalenceClasses,
+            MaxCardinality: isRecursive ? null : child.MaxCardinality,
+            Tables: child.Tables);
+    }
 
     public static LogicalProperties DeriveGet(
         CatalogTable table,

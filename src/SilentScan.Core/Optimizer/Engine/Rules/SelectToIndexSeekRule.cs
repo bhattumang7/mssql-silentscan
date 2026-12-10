@@ -76,7 +76,12 @@ public sealed class SelectToIndexSeekRule : IEngineRule
                 continue;
             }
 
-            var (seekPred, residualPred, eqBound) = EngineAccessHelper.SplitSargablePredicate(index, sel.Predicate, get.ColumnBindings);
+            var (seekPred, residualPred, eqBound) = EngineAccessHelper.SplitSargablePredicate(
+                index,
+                sel.Predicate,
+                get.ColumnBindings,
+                context.Memo.ColRefs,
+                context.CeOptions.EffectiveCompatibilityLevel);
             if (seekPred is null)
             {
                 continue;
@@ -84,7 +89,7 @@ public sealed class SelectToIndexSeekRule : IEngineRule
 
             var leadingBinding = get.ColumnBindings.FirstOrDefault(b => string.Equals(b.ColumnName, index.KeyColumns[0], StringComparison.OrdinalIgnoreCase));
             if (leadingBinding is not null
-                && ScalarTypeBinder.HasPlanAffectingImplicitConvertOnColumn(seekPred, leadingBinding.ColRef, context.Memo.ColRefs, context.CeOptions.EffectiveCompatibilityLevel))
+                && ScalarTypeBinder.HasPlanAffectingImplicitConvertOnColumn(seekPred, leadingBinding.ColRef, context.Memo.ColRefs, context.CeOptions.EffectiveCompatibilityLevel, context.Memo.Catalog))
             {
                 continue;
             }
@@ -116,16 +121,10 @@ public sealed class SelectToIndexSeekRule : IEngineRule
                 if (residualPred is not null)
                 {
                     var resCost = OperatorCostModel.CostFilter(seekNode.Cost, seekRows, ctx);
-                    seekNode = new PhysicalPlanNode(
-                        PhysicalOperatorKind.Filter,
-                        "Filter",
-                        group.EstimatedRows,
-                        group.AverageRowBytes,
-                        resCost,
-                        [seekNode],
-                        new PhysicalPlanMetadata())
+                    seekNode = seekNode with
                     {
-                        IsParallel = parallel,
+                        EstimatedRows = group.EstimatedRows,
+                        Cost = resCost,
                     };
                 }
 

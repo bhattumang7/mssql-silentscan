@@ -471,6 +471,117 @@ public sealed class OptimizerIrUnitTests
         Assert.True(moduleScan.PrecisionFindingCount >= 1);
     }
 
+    [Fact]
+    public void AlgebrizerAndRules_HandleRecursiveCtePivotUnpivotInlineTvfOrderByAndSargability()
+    {
+        var catalog = BuildSampleCatalog();
+        catalog.AddTableValuedFunctionKind("dbo.fn_OrdersByRegion", TableValuedFunctionKind.Inline);
+        catalog.AddTableValuedFunctionDefinitionText(
+            "dbo.fn_OrdersByRegion",
+            "CREATE FUNCTION dbo.fn_OrdersByRegion (@RegionCode INT) RETURNS TABLE AS RETURN (SELECT OrderId, RegionCode, Payload FROM dbo.Orders WHERE RegionCode = @RegionCode);");
+
+        var ce170 = CardinalityModelOptions.New(170);
+        var costCtx = CostModelContext.From(catalog, statementMaxDop: 4);
+        var registry = EngineRuleRegistry.CreateDefault();
+
+        var recSql = "WITH cte AS (SELECT OrderId, RegionCode FROM dbo.Orders WHERE OrderId = 1 UNION ALL SELECT o.OrderId, o.RegionCode FROM dbo.Orders o INNER JOIN cte c ON o.RegionCode = c.OrderId) SELECT OrderId, RegionCode FROM cte OPTION (MAXDOP 1);";
+        var recBound = SqlAlgebrizer.Bind(ParseSelect(recSql), catalog);
+        Assert.True(ContainsRelSpool(recBound.Root));
+        var recOpt = CascadesEngine.Optimize(ParseSelect(recSql), catalog, ce170, costCtx with { EffectiveDop = 1 }, registry);
+        Assert.False(recOpt.IsUnmodeled);
+        Assert.NotNull(recOpt.Plan);
+        Assert.Equal(PhysicalOperatorKind.TableSpool, recOpt.Plan!.Kind);
+        Assert.Contains("Spool", recOpt.Plan!.Signature(), StringComparison.OrdinalIgnoreCase);
+
+        var pivotSql = "SELECT RegionCode, [1], [2] FROM (SELECT RegionCode, CategoryCode, OrderId FROM dbo.Orders) src PIVOT (COUNT(OrderId) FOR CategoryCode IN ([1], [2])) p OPTION (MAXDOP 1);";
+        var pivotBound = SqlAlgebrizer.Bind(ParseSelect(pivotSql), catalog);
+        Assert.False(pivotBound.Root is RelUnmodeled);
+        var pivotOpt = CascadesEngine.Optimize(ParseSelect(pivotSql), catalog, ce170, costCtx with { EffectiveDop = 1 }, registry);
+        Assert.NotNull(pivotOpt.Plan);
+
+        var unpivotSql = "SELECT OrderId, ColName, ColVal FROM (SELECT OrderId, RegionCode, CategoryCode FROM dbo.Orders) src UNPIVOT (ColVal FOR ColName IN (RegionCode, CategoryCode)) u OPTION (MAXDOP 1);";
+        var unpivotBound = SqlAlgebrizer.Bind(ParseSelect(unpivotSql), catalog);
+        Assert.False(unpivotBound.Root is RelUnmodeled);
+        var unpivotOpt = CascadesEngine.Optimize(ParseSelect(unpivotSql), catalog, ce170, costCtx with { EffectiveDop = 1 }, registry);
+        Assert.NotNull(unpivotOpt.Plan);
+
+        var tvfSql = "SELECT OrderId, Payload FROM dbo.fn_OrdersByRegion(3) OPTION (MAXDOP 1);";
+        var tvfOpt = CascadesEngine.Optimize(ParseSelect(tvfSql), catalog, ce170, costCtx with { EffectiveDop = 1 }, registry);
+        Assert.False(tvfOpt.IsUnmodeled);
+        Assert.NotNull(tvfOpt.Plan);
+        Assert.Contains("Seek", tvfOpt.Plan!.Signature(), StringComparison.OrdinalIgnoreCase);
+
+        var scalarSubqSql = "SELECT r.RegionCode, (SELECT COUNT(*) FROM dbo.Orders o WHERE o.RegionCode = r.RegionCode) AS Cnt FROM dbo.Regions r OPTION (MAXDOP 1);";
+        var scalarSubqBound = SqlAlgebrizer.Bind(ParseSelect(scalarSubqSql), catalog);
+        var scalarSubqNorm = QueryNormalizer.Normalize(scalarSubqBound.Root, scalarSubqBound.ColRefs, catalog);
+        var loweredJoin = FindFirstJoin(scalarSubqNorm);
+        Assert.NotNull(loweredJoin);
+        Assert.Equal(JoinKind.LeftOuter, loweredJoin!.Kind);
+        Assert.True(loweredJoin.IsApply);
+
+        var notInSql = "SELECT r.RegionCode FROM dbo.Regions r WHERE r.RegionCode NOT IN (SELECT o.CategoryCode FROM dbo.Orders o) OPTION (MAXDOP 1);";
+        var notInBound = SqlAlgebrizer.Bind(ParseSelect(notInSql), catalog);
+        var notInNorm = QueryNormalizer.Normalize(notInBound.Root, notInBound.ColRefs, catalog);
+        var antiJoin = FindFirstJoin(notInNorm);
+        Assert.NotNull(antiJoin);
+        Assert.Equal(JoinKind.LeftAntiSemi, antiJoin!.Kind);
+        Assert.True(antiJoin.IsNullAware);
+
+        var ordSql = "SELECT OrderId, Payload FROM dbo.Orders ORDER BY 1 DESC OPTION (MAXDOP 1);";
+        var ordBound = SqlAlgebrizer.Bind(ParseSelect(ordSql), catalog);
+        Assert.IsType<RelSort>(ordBound.Root);
+        var ordSort = (RelSort)ordBound.Root;
+        Assert.Single(ordSort.OrderBy);
+        Assert.True(ordSort.OrderBy[0].Descending);
+
+        var isNullSeekSql = "SELECT CategoryCode, OrderId FROM dbo.Orders WHERE CategoryCode IS NULL OPTION (MAXDOP 1);";
+        var isNullSeekOpt = CascadesEngine.Optimize(ParseSelect(isNullSeekSql), catalog, ce170, costCtx with { EffectiveDop = 1 }, registry);
+        Assert.Equal(PhysicalOperatorKind.IndexSeek, isNullSeekOpt.Plan!.Kind);
+
+        var orSameColSql = "SELECT CategoryCode, OrderId FROM dbo.Orders WHERE CategoryCode = 1 OR CategoryCode = 2 OPTION (MAXDOP 1);";
+        var orSameColOpt = CascadesEngine.Optimize(ParseSelect(orSameColSql), catalog, ce170, costCtx with { EffectiveDop = 1 }, registry);
+        Assert.Equal(PhysicalOperatorKind.IndexSeek, orSameColOpt.Plan!.Kind);
+
+        var distinctAggSql = "SELECT RegionCode, COUNT(DISTINCT CategoryCode) AS DistCat FROM dbo.Orders GROUP BY RegionCode OPTION (MAXDOP 1);";
+        var distinctAggBound = SqlAlgebrizer.Bind(ParseSelect(distinctAggSql), catalog);
+        var gbOp = FindFirstGroupBy(distinctAggBound.Root);
+        Assert.NotNull(gbOp);
+        Assert.NotNull(gbOp!.DistinctAggCols);
+        Assert.Single(gbOp.DistinctAggCols!);
+
+        var topProjSql = "SELECT TOP (10) OrderId, RegionCode + 1 AS NextRegion FROM dbo.Orders ORDER BY OrderId OPTION (MAXDOP 1);";
+        var topProjOpt = CascadesEngine.Optimize(ParseSelect(topProjSql), catalog, ce170, costCtx with { EffectiveDop = 1 }, registry);
+        Assert.NotNull(topProjOpt.Plan);
+
+        var topUnionSql = "SELECT TOP (5) OrderId FROM (SELECT OrderId FROM dbo.Orders UNION ALL SELECT RegionCode FROM dbo.Regions) u OPTION (MAXDOP 1);";
+        var topUnionOpt = CascadesEngine.Optimize(ParseSelect(topUnionSql), catalog, ce170, costCtx with { EffectiveDop = 1 }, registry);
+        Assert.NotNull(topUnionOpt.Plan);
+        Assert.Equal(PhysicalOperatorKind.Top, topUnionOpt.Plan!.Kind);
+    }
+
+    private static bool ContainsRelSpool(RelOp op) => op switch
+    {
+        RelSpool => true,
+        RelSelect s => ContainsRelSpool(s.Child),
+        RelProject p => ContainsRelSpool(p.Child),
+        RelSort so => ContainsRelSpool(so.Child),
+        RelTop t => ContainsRelSpool(t.Child),
+        RelGroupBy g => ContainsRelSpool(g.Child),
+        RelJoin j => ContainsRelSpool(j.Left) || ContainsRelSpool(j.Right),
+        RelUnionAll u => ContainsRelSpool(u.Left) || ContainsRelSpool(u.Right),
+        _ => false,
+    };
+
+    private static RelGroupBy? FindFirstGroupBy(RelOp op) => op switch
+    {
+        RelGroupBy g => g,
+        RelSelect s => FindFirstGroupBy(s.Child),
+        RelProject p => FindFirstGroupBy(p.Child),
+        RelSort so => FindFirstGroupBy(so.Child),
+        RelTop t => FindFirstGroupBy(t.Child),
+        _ => null,
+    };
+
     private static RelJoin? FindFirstJoin(RelOp op) => op switch
     {
         RelJoin j => j,

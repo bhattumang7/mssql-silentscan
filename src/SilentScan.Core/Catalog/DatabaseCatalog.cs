@@ -134,6 +134,8 @@ public sealed class DatabaseCatalog
 
     private Dictionary<string, string> _viewDefinitionTextByQualifiedName;
 
+    private Dictionary<string, string> _tvfDefinitionTextByQualifiedName;
+
     private Dictionary<string, PartitionFunctionSignature> _partitionFunctionSignatureBySchemeName;
 
     private Dictionary<string, bool> _moduleUsesQuotedIdentifierByQualifiedName;
@@ -170,6 +172,7 @@ public sealed class DatabaseCatalog
         _indexedViewsByBaseTableQualifiedName = new(_identifierComparer);
         _viewCompiledColumnsByQualifiedName = new(_identifierComparer);
         _viewDefinitionTextByQualifiedName = new(_identifierComparer);
+        _tvfDefinitionTextByQualifiedName = new(_identifierComparer);
         _partitionFunctionSignatureBySchemeName = new(_identifierComparer);
         _moduleUsesQuotedIdentifierByQualifiedName = new(_identifierComparer);
         _moduleUsesAnsiNullsByQualifiedName = new(_identifierComparer);
@@ -345,6 +348,12 @@ public sealed class DatabaseCatalog
 
     public bool TryGetViewDefinitionText(string qualifiedName, out string definitionText) =>
         _viewDefinitionTextByQualifiedName.TryGetValue(qualifiedName, out definitionText!);
+
+    public void AddTableValuedFunctionDefinitionText(string qualifiedName, string definitionText) =>
+        _tvfDefinitionTextByQualifiedName[qualifiedName] = definitionText;
+
+    public bool TryGetTableValuedFunctionDefinitionText(string qualifiedName, out string definitionText) =>
+        _tvfDefinitionTextByQualifiedName.TryGetValue(qualifiedName, out definitionText!);
 
     public void AddPartitionFunctionSignature(string schemeName, PartitionFunctionSignature signature) =>
         _partitionFunctionSignatureBySchemeName[schemeName] = signature;
@@ -523,6 +532,7 @@ public sealed class DatabaseCatalog
         _msShippedObjectNames = new(_msShippedObjectNames, comparer);
         _clrUserDefinedTypeNames = new(_clrUserDefinedTypeNames, comparer);
         _viewDefinitionTextByQualifiedName = new(_viewDefinitionTextByQualifiedName, comparer);
+        _tvfDefinitionTextByQualifiedName = new(_tvfDefinitionTextByQualifiedName, comparer);
         _partitionFunctionSignatureBySchemeName = new(_partitionFunctionSignatureBySchemeName, comparer);
     }
 

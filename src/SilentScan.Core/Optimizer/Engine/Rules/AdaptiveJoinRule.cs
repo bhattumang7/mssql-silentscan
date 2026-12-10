@@ -34,7 +34,18 @@ public sealed class AdaptiveJoinRule : IEngineRule
         var leftGroup = context.Memo.GetGroup(leftId);
         var rightGroup = context.Memo.GetGroup(rightId);
 
-        if (Math.Max(leftGroup.EstimatedRows, rightGroup.EstimatedRows) < CostConstants.BatchModeRowstoreThreshold)
+        if (leftGroup.EstimatedRows < 1.0 || rightGroup.EstimatedRows < 1.0)
+        {
+            yield break;
+        }
+
+        var hasColumnstore = HasColumnstoreAccess(leftGroup) || HasColumnstoreAccess(rightGroup);
+        if (!hasColumnstore && Math.Max(leftGroup.EstimatedRows, rightGroup.EstimatedRows) < CostConstants.BatchModeRowstoreThreshold)
+        {
+            yield break;
+        }
+
+        if (!HasSeekableProbeIndex(rightGroup, join.Predicates, context.Memo.ColRefs))
         {
             yield break;
         }
@@ -52,20 +63,26 @@ public sealed class AdaptiveJoinRule : IEngineRule
         }
 
         var eqCount = join.Predicates.Count(p => p.Operator == ComparisonOperator.Equal);
-        var cost = OperatorCostModel.CostHashJoin(
+        var hashCost = OperatorCostModel.CostHashJoin(
             new JoinChildInput(buildPlan.Node.Cost, leftGroup.EstimatedRows, leftGroup.AverageRowBytes),
             new JoinChildInput(probePlan.Node.Cost, rightGroup.EstimatedRows, rightGroup.AverageRowBytes),
             group.EstimatedRows,
             ctx,
             new HashJoinOptions(HashKeyColumns: Math.Max(1, eqCount), BatchMode: true));
 
+        var nlCost = OperatorCostModel.CostNestedLoopsJoin(
+            new JoinChildInput(buildPlan.Node.Cost, leftGroup.EstimatedRows, leftGroup.AverageRowBytes),
+            probePlan.Node.Cost,
+            ctx);
+
+        var chosenCost = hashCost.SubtreeCost <= nlCost.SubtreeCost ? hashCost : nlCost;
         var joinPreds = EngineCardinalityBridge.ToJoinPredicates(join.Predicates, context.Memo.ColRefs);
         var node = new PhysicalPlanNode(
             PhysicalOperatorKind.HashJoin,
             $"Adaptive Join ({join.Kind})",
             group.EstimatedRows,
             group.AverageRowBytes,
-            cost,
+            chosenCost,
             [buildPlan.Node, probePlan.Node],
             new PhysicalPlanMetadata(JoinKind: join.Kind) { JoinPredicates = joinPreds })
         {
@@ -75,5 +92,33 @@ public sealed class AdaptiveJoinRule : IEngineRule
 
         yield return EngineSubstitute.FromPhysical(
             new DeliveredPlan(node, EquatableList<ColRefSortKey>.Empty, ColRefSet.Empty, parallel, IsBatchMode: true));
+    }
+
+    private static bool HasColumnstoreAccess(EngineGroup group) =>
+        group.SingleTable is { Indexes: { } idxs } && idxs.Any(i => i.IsColumnstore && !i.IsDisabled);
+
+    private static bool HasSeekableProbeIndex(
+        EngineGroup rightGroup,
+        EquatableList<JoinColPredicate> predicates,
+        ColRefTable colRefs)
+    {
+        if (rightGroup.SingleTable is not { } table)
+        {
+            return false;
+        }
+
+        var probeColNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var p in predicates)
+        {
+            if (p.Operator == ComparisonOperator.Equal && colRefs.Get(p.RightCol).BaseColumnName is { } name)
+            {
+                probeColNames.Add(name);
+            }
+        }
+
+        return table.Indexes.Any(i =>
+            EngineAccessHelper.IsBTreeIndex(i)
+            && i.KeyColumns.Count > 0
+            && probeColNames.Contains(i.KeyColumns[0]));
     }
 }

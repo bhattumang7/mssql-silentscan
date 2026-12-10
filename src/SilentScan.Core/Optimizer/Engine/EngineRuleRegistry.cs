@@ -48,6 +48,10 @@ public sealed class EngineRuleRegistry
         registry.Register(new RedundantDistinctRemovalRule());
         registry.Register(new ApplyDecorrelationRule());
         registry.Register(new IndexedViewSubstitutionRule());
+        registry.Register(new ExpandDistinctGbAggRule());
+        registry.Register(new PullProjectOverTopRule());
+        registry.Register(new PushTopBelowUnionAllRule());
+        registry.Register(new SimplifyJoinWithEmptyRule());
 
         registry.Register(new ConstTableScanRule());
         registry.Register(new GetToScanRule());
@@ -65,7 +69,9 @@ public sealed class EngineRuleRegistry
         registry.Register(new GroupByToAggregateRule());
         registry.Register(new LocalGlobalAggregateRule());
         registry.Register(new SequenceProjectToWindowRule());
+        registry.Register(new WindowSortElisionRule());
         registry.Register(new BatchModeWindowRule());
+        registry.Register(new SpoolToPhysicalSpoolRule());
         registry.Register(new TopOverSortToTopNSortRule());
         registry.Register(new TopToPhysicalTopRule());
         registry.Register(new SortToPhysicalSortRule());

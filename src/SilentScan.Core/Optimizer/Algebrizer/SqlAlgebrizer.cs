@@ -12,9 +12,24 @@ namespace SilentScan.Core.Optimizer.Algebrizer;
 
 public static class SqlAlgebrizer
 {
-    private const int MaxExpansionDepth = 12;
+    internal const int MaxExpansionDepth = 12;
 
-    private sealed class BindScope
+    private static readonly HashSet<string> NullTolerantFunctions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "ISNULL",
+        "COALESCE",
+        "NULLIF",
+        "CONCAT",
+        "CONCAT_WS",
+        "IIF",
+    };
+
+    internal sealed record RecursiveCteInfo(
+        string SpoolName,
+        List<ColRefId> SpoolCols,
+        List<string> ColumnNames);
+
+    internal sealed class BindScope
     {
         private readonly Dictionary<string, Dictionary<string, ColRefId>> _byAlias = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, ColRefId?> _unqualified = new(StringComparer.OrdinalIgnoreCase);
@@ -126,17 +141,45 @@ public static class SqlAlgebrizer
         }
     }
 
-    private sealed class AlgebrizerContext
+    internal sealed class AlgebrizerContext
     {
+        private readonly Stack<Dictionary<string, ScalarOp>> _paramBindings = new();
+
         public DatabaseCatalog Catalog { get; }
         public ColRefTable ColRefs { get; } = new();
         public Dictionary<string, CommonTableExpression> Ctes { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public HashSet<string> ActiveCtes { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public Dictionary<string, RecursiveCteInfo> ActiveRecursiveCtes { get; } = new(StringComparer.OrdinalIgnoreCase);
         public HashSet<string> ActiveViews { get; } = new(StringComparer.OrdinalIgnoreCase);
         public int Depth { get; set; }
 
         public AlgebrizerContext(DatabaseCatalog catalog)
         {
             Catalog = catalog;
+        }
+
+        public void PushParamBindings(Dictionary<string, ScalarOp> bindings) => _paramBindings.Push(bindings);
+
+        public void PopParamBindings()
+        {
+            if (_paramBindings.Count > 0)
+            {
+                _paramBindings.Pop();
+            }
+        }
+
+        public bool TryResolveParam(string name, out ScalarOp value)
+        {
+            foreach (var frame in _paramBindings)
+            {
+                if (frame.TryGetValue(name, out value!))
+                {
+                    return true;
+                }
+            }
+
+            value = null!;
+            return false;
         }
     }
 
@@ -158,6 +201,7 @@ public static class SqlAlgebrizer
                 update.UpdateSpecification.Target,
                 update.UpdateSpecification.WhereClause,
                 update.UpdateSpecification.TopRowFilter,
+                update.UpdateSpecification.SetClauses,
                 update.OptimizerHints,
                 ctx,
                 hints),
@@ -167,6 +211,7 @@ public static class SqlAlgebrizer
                 delete.DeleteSpecification.Target,
                 delete.DeleteSpecification.WhereClause,
                 delete.DeleteSpecification.TopRowFilter,
+                setClauses: null,
                 delete.OptimizerHints,
                 ctx,
                 hints),
@@ -218,7 +263,7 @@ public static class SqlAlgebrizer
         return BindWithCtes(select.WithCtesAndXmlNamespaces, select.QueryExpression, ctx, null, out _);
     }
 
-    private static RelOp BindWithCtes(
+    internal static RelOp BindWithCtes(
         WithCtesAndXmlNamespaces? withClause,
         QueryExpression queryExpr,
         AlgebrizerContext ctx,
@@ -248,7 +293,7 @@ public static class SqlAlgebrizer
         }
     }
 
-    private static RelOp BindQueryExpression(
+    internal static RelOp BindQueryExpression(
         QueryExpression queryExpr,
         AlgebrizerContext ctx,
         BindScope? parentScope,
@@ -260,7 +305,7 @@ public static class SqlAlgebrizer
                 var inner = BindQueryExpression(paren.QueryExpression, ctx, parentScope, out outputScope);
                 if (paren.OrderByClause is not null)
                 {
-                    inner = BindOrderBy(inner, paren.OrderByClause, outputScope);
+                    inner = BindOrderBy(inner, paren.OrderByClause, outputScope, outputScope, outputScope.AllLocalCols(), ctx);
                 }
 
                 return inner;
@@ -313,6 +358,7 @@ public static class SqlAlgebrizer
         {
             var groupByCols = new List<ColRefId>();
             var hasGroupingSets = false;
+            var preAssigns = new List<ProjectAssignment>();
             if (spec.GroupByClause is not null)
             {
                 foreach (var gs in spec.GroupByClause.GroupingSpecifications)
@@ -320,9 +366,17 @@ public static class SqlAlgebrizer
                     switch (gs)
                     {
                         case ExpressionGroupingSpecification exprGs:
-                            if (BindScalar(exprGs.Expression, ctx, scope) is ScaColRef colRef)
+                            var boundGb = BindScalar(exprGs.Expression, ctx, scope);
+                            if (boundGb is ScaColRef colRef)
                             {
                                 groupByCols.Add(colRef.ColRef);
+                            }
+                            else
+                            {
+                                var gbType = ScalarTypeBinder.InferType(boundGb, ctx.ColRefs, ctx.Catalog);
+                                var gbComp = ctx.ColRefs.AllocateComputed($"gb{groupByCols.Count}", gbType, isNullable: true, boundGb);
+                                preAssigns.Add(new ProjectAssignment(gbComp, boundGb));
+                                groupByCols.Add(gbComp);
                             }
 
                             break;
@@ -335,6 +389,18 @@ public static class SqlAlgebrizer
                 }
             }
 
+            if (preAssigns.Count > 0)
+            {
+                var preCols = new List<ColRefId>(scope.AllLocalCols());
+                foreach (var pa in preAssigns)
+                {
+                    preCols.Add(pa.OutputCol);
+                }
+
+                current = new RelProject(current, EquatableList.From(preCols), EquatableList.From(preAssigns));
+            }
+
+            var distinctAggCols = CollectDistinctAggregateCols(spec.SelectElements, ctx, scope);
             var gbOutputs = new List<ColRefId>(groupByCols);
             var aggOutCol = ctx.ColRefs.AllocateComputed("agg", null, true);
             if (hasAggregates)
@@ -347,7 +413,8 @@ public static class SqlAlgebrizer
                 EquatableList.From(groupByCols),
                 EquatableList.From(gbOutputs),
                 hasAggregates,
-                hasGroupingSets);
+                hasGroupingSets,
+                distinctAggCols.Count > 0 ? EquatableList.From(distinctAggCols) : null);
 
             if (spec.HavingClause?.SearchCondition is { } havingExpr)
             {
@@ -385,15 +452,19 @@ public static class SqlAlgebrizer
 
             var winOutCol = ctx.ColRefs.AllocateComputed(winCall.FunctionName.Value, new SqlType(SqlTypeCategory.BigInt), false);
             var outList = new List<ColRefId>(scope.AllLocalCols()) { winOutCol };
+            var hasFrame = winCall.OverClause?.WindowFrameClause is not null;
+            var isRowNumber = winCall.FunctionName.Value.Equals("ROW_NUMBER", StringComparison.OrdinalIgnoreCase);
             current = new RelSequenceProject(
                 current,
                 EquatableList.From(partCols),
                 EquatableList.From(winOrder),
                 EquatableList.From(outList),
-                IsWindowAggregate: !IsRankingWindowFunction(winCall.FunctionName.Value));
+                IsWindowAggregate: !IsRankingWindowFunction(winCall.FunctionName.Value),
+                HasFramingClause: hasFrame,
+                IsRowNumber: isRowNumber);
         }
 
-        var (projectedOp, projScope) = BindProjection(current, spec.SelectElements, ctx, scope);
+        var (projectedOp, projScope, projCols) = BindProjection(current, spec.SelectElements, ctx, scope);
         current = projectedOp;
 
         if (spec.UniqueRowFilter == UniqueRowFilter.Distinct)
@@ -404,7 +475,7 @@ public static class SqlAlgebrizer
 
         if (spec.OrderByClause is not null)
         {
-            current = BindOrderBy(current, spec.OrderByClause, projScope);
+            current = BindOrderBy(current, spec.OrderByClause, projScope, scope, projCols, ctx);
         }
 
         if (spec.TopRowFilter is not null || spec.OffsetClause is not null)
@@ -416,7 +487,7 @@ public static class SqlAlgebrizer
         return current;
     }
 
-    private static (RelOp Op, BindScope OutputScope) BindProjection(
+    private static (RelOp Op, BindScope OutputScope, List<ColRefId> OrderedCols) BindProjection(
         RelOp child,
         IList<SelectElement> selectElements,
         AlgebrizerContext ctx,
@@ -452,7 +523,8 @@ public static class SqlAlgebrizer
                     else
                     {
                         var compName = aliasName ?? $"expr{outCols.Count}";
-                        var compCol = ctx.ColRefs.AllocateComputed(compName, null, true, boundExpr);
+                        var compType = ScalarTypeBinder.InferType(boundExpr, ctx.ColRefs, ctx.Catalog);
+                        var compCol = ctx.ColRefs.AllocateComputed(compName, compType, true, boundExpr);
                         outCols.Add(compCol);
                         assignments.Add(new ProjectAssignment(compCol, boundExpr));
                         outputScope.AddColumn("proj", compName, compCol);
@@ -464,11 +536,11 @@ public static class SqlAlgebrizer
 
         if (assignments.Count == 0 && outCols.Count == inputScope.AllLocalCols().Count)
         {
-            return (child, outputScope);
+            return (child, outputScope, outCols);
         }
 
         var proj = new RelProject(child, EquatableList.From(outCols), EquatableList.From(assignments));
-        return (proj, outputScope);
+        return (proj, outputScope, outCols);
     }
 
     private static RelOp BindBinaryQuery(
@@ -504,7 +576,7 @@ public static class SqlAlgebrizer
             setOp = new RelGroupBy(setOp, gbCols, gbCols, HasAggregateExpressions: false);
             if (bin.OrderByClause is not null)
             {
-                setOp = BindOrderBy(setOp, bin.OrderByClause, outputScope);
+                setOp = BindOrderBy(setOp, bin.OrderByClause, outputScope, outputScope, distinctCols, ctx);
             }
 
             return setOp;
@@ -536,13 +608,13 @@ public static class SqlAlgebrizer
 
         if (bin.OrderByClause is not null)
         {
-            unionOp = BindOrderBy(unionOp, bin.OrderByClause, outputScope);
+            unionOp = BindOrderBy(unionOp, bin.OrderByClause, outputScope, outputScope, outCols, ctx);
         }
 
         return unionOp;
     }
 
-    private static RelOp BindTableReference(
+    internal static RelOp BindTableReference(
         TableReference tableRef,
         AlgebrizerContext ctx,
         BindScope outerScope,
@@ -623,6 +695,12 @@ public static class SqlAlgebrizer
                 return inner;
             }
 
+            case PivotedTableReference pivot:
+                return PivotUnpivotAlgebrizer.BindPivot(pivot, ctx, outerScope, out localScope);
+
+            case UnpivotedTableReference unpivot:
+                return PivotUnpivotAlgebrizer.BindUnpivot(unpivot, ctx, outerScope, out localScope);
+
             case VariableTableReference varTable:
                 return BindCatalogTableByName(
                     varTable.Variable.Name,
@@ -638,6 +716,12 @@ public static class SqlAlgebrizer
                 var tvfName = SchemaObjectNameHelper.Qualify(tvf.SchemaObject);
                 var tvfAlias = tvf.Alias?.Value ?? tvf.SchemaObject.BaseIdentifier.Value;
                 TableValuedFunctionKind? tvfKind = ctx.Catalog.TryGetTableValuedFunctionKind(tvfName, out var k) ? k : null;
+                if (tvfKind != TableValuedFunctionKind.MultiStatement
+                    && InlineTvfExpander.TryExpand(tvf, tvfName, tvfAlias, ctx, outerScope, out var expandedOp, out localScope))
+                {
+                    return expandedOp;
+                }
+
                 return BindCatalogTableByName(tvfName, tvfAlias, hints: null, tvfKind, ctx, outerScope, out localScope);
             }
 
@@ -672,10 +756,33 @@ public static class SqlAlgebrizer
         var baseName = named.SchemaObject.BaseIdentifier.Value;
         var alias = named.Alias?.Value ?? baseName;
 
-        if (named.SchemaObject.SchemaIdentifier is null && ctx.Ctes.TryGetValue(baseName, out var cte))
+        if (named.SchemaObject.SchemaIdentifier is null && ctx.ActiveRecursiveCtes.TryGetValue(baseName, out var recInfo))
         {
+            localScope = new BindScope(outerScope.Parent);
+            var recCols = new List<ColRefId>(recInfo.SpoolCols.Count);
+            for (var i = 0; i < recInfo.SpoolCols.Count; i++)
+            {
+                var srcMeta = ctx.ColRefs.Get(recInfo.SpoolCols[i]);
+                var recCol = ctx.ColRefs.AllocateComputed(recInfo.ColumnNames[i], srcMeta.Type, srcMeta.IsNullable);
+                recCols.Add(recCol);
+                localScope.AddColumn(alias, recInfo.ColumnNames[i], recCol);
+            }
+
+            return new RelRecRef(recInfo.SpoolName, EquatableList.From(recCols));
+        }
+
+        if (named.SchemaObject.SchemaIdentifier is null
+            && ctx.Ctes.TryGetValue(baseName, out var cte)
+            && !ctx.ActiveCtes.Contains(baseName))
+        {
+            if (RecursiveCteAlgebrizer.IsSelfReferential(cte))
+            {
+                return RecursiveCteAlgebrizer.BindRecursiveCte(cte, alias, ctx, outerScope, out localScope);
+            }
+
             if (ctx.Depth < MaxExpansionDepth)
             {
+                ctx.ActiveCtes.Add(baseName);
                 ctx.Depth++;
                 try
                 {
@@ -695,11 +802,16 @@ public static class SqlAlgebrizer
                 finally
                 {
                     ctx.Depth--;
+                    ctx.ActiveCtes.Remove(baseName);
                 }
             }
         }
 
-        if (ctx.Catalog.TryGetViewDefinitionText(qualifiedName, out var viewSql)
+        var hasNoExpand = named.TableHints is { Count: > 0 }
+            && named.TableHints.Any(h => h.HintKind == TableHintKind.NoExpand);
+
+        if (!hasNoExpand
+            && ctx.Catalog.TryGetViewDefinitionText(qualifiedName, out var viewSql)
             && !ctx.ActiveViews.Contains(qualifiedName)
             && ctx.Depth < MaxExpansionDepth)
         {
@@ -845,18 +957,76 @@ public static class SqlAlgebrizer
         _ => op,
     };
 
-    private static RelOp BindOrderBy(RelOp child, OrderByClause orderBy, BindScope scope)
+    private static RelOp BindOrderBy(
+        RelOp child,
+        OrderByClause orderBy,
+        BindScope projScope,
+        BindScope inputScope,
+        List<ColRefId> projCols,
+        AlgebrizerContext ctx)
     {
         var keys = new List<ColRefSortKey>(orderBy.OrderByElements.Count);
+        var extraAssigns = new List<ProjectAssignment>();
+        var current = child;
+
         foreach (var elem in orderBy.OrderByElements)
         {
-            if (elem.Expression is ColumnReferenceExpression colRefExpr && scope.TryResolve(colRefExpr, out var colRef))
+            var desc = elem.SortOrder == SortOrder.Descending;
+            if (elem.Expression is IntegerLiteral intLit
+                && int.TryParse(intLit.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var ordinal)
+                && ordinal >= 1
+                && ordinal <= projCols.Count)
             {
-                keys.Add(new ColRefSortKey(colRef, elem.SortOrder == SortOrder.Descending));
+                keys.Add(new ColRefSortKey(projCols[ordinal - 1], desc));
+                continue;
+            }
+
+            if (elem.Expression is ColumnReferenceExpression colRefExpr)
+            {
+                if (projScope.TryResolve(colRefExpr, out var projCol))
+                {
+                    keys.Add(new ColRefSortKey(projCol, desc));
+                    continue;
+                }
+
+                if (inputScope.TryResolve(colRefExpr, out var inputCol))
+                {
+                    keys.Add(new ColRefSortKey(inputCol, desc));
+                    continue;
+                }
+            }
+
+            var boundExpr = BindScalar(elem.Expression, ctx, projScope);
+            if (boundExpr is ScaUnsupported)
+            {
+                boundExpr = BindScalar(elem.Expression, ctx, inputScope);
+            }
+
+            if (boundExpr is ScaColRef resolvedCol)
+            {
+                keys.Add(new ColRefSortKey(resolvedCol.ColRef, desc));
+            }
+            else if (boundExpr is not ScaUnsupported)
+            {
+                var ordType = ScalarTypeBinder.InferType(boundExpr, ctx.ColRefs, ctx.Catalog);
+                var ordCol = ctx.ColRefs.AllocateComputed($"ord{keys.Count}", ordType, isNullable: true, boundExpr);
+                extraAssigns.Add(new ProjectAssignment(ordCol, boundExpr));
+                keys.Add(new ColRefSortKey(ordCol, desc));
             }
         }
 
-        return keys.Count > 0 ? new RelSort(child, EquatableList.From(keys)) : child;
+        if (extraAssigns.Count > 0)
+        {
+            var outCols = new List<ColRefId>(projCols);
+            foreach (var a in extraAssigns)
+            {
+                outCols.Add(a.OutputCol);
+            }
+
+            current = new RelProject(current, EquatableList.From(outCols), EquatableList.From(extraAssigns));
+        }
+
+        return keys.Count > 0 ? new RelSort(current, EquatableList.From(keys)) : current;
     }
 
     private static RelTop BindTop(RelOp child, TopRowFilter? topFilter, OffsetClause? offsetClause)
@@ -906,140 +1076,173 @@ public static class SqlAlgebrizer
         return new RelTop(child, constantCount, percent, offset, isVariable, withTies);
     }
 
-    private static ScalarOp BindScalar(TSqlFragment? fragment, AlgebrizerContext ctx, BindScope scope)
+    internal static ScalarOp BindScalar(TSqlFragment? fragment, AlgebrizerContext ctx, BindScope scope)
     {
-        switch (fragment)
+        ScalarOp result = fragment switch
         {
-            case null:
-                return new ScaUnsupported("Null expression", ColRefSet.Empty);
-
-            case BooleanParenthesisExpression bParen:
-                return BindScalar(bParen.Expression, ctx, scope);
-
-            case ParenthesisExpression paren:
-                return BindScalar(paren.Expression, ctx, scope);
-
-            case BooleanBinaryExpression bBin:
-            {
-                var op = bBin.BinaryExpressionType == BooleanBinaryExpressionType.And
-                    ? LogicalBoolOp.And
-                    : LogicalBoolOp.Or;
-                var left = BindScalar(bBin.FirstExpression, ctx, scope);
-                var right = BindScalar(bBin.SecondExpression, ctx, scope);
-                return new ScaLogical(op, EquatableList.Of(left, right));
-            }
-
-            case BooleanNotExpression bNot:
-                return new ScaLogical(LogicalBoolOp.Not, EquatableList.Of(BindScalar(bNot.Expression, ctx, scope)));
-
-            case BooleanComparisonExpression cmp:
-            {
-                var op = MapComparison(cmp.ComparisonType);
-                if (op is null)
-                {
-                    return new ScaUnsupported($"Unsupported comparison {cmp.ComparisonType}", ColRefSet.Empty);
-                }
-
-                return new ScaComp(op.Value, BindScalar(cmp.FirstExpression, ctx, scope), BindScalar(cmp.SecondExpression, ctx, scope));
-            }
-
-            case DistinctPredicate dist:
-                return new ScaComp(
-                    ComparisonOperator.Equal,
-                    BindScalar(dist.FirstExpression, ctx, scope),
-                    BindScalar(dist.SecondExpression, ctx, scope),
-                    IsNullSafe: !dist.IsNot);
-
-            case BooleanIsNullExpression isNull:
-                return new ScaIsNull(BindScalar(isNull.Expression, ctx, scope), isNull.IsNot);
-
-            case BooleanTernaryExpression { TernaryExpressionType: BooleanTernaryExpressionType.Between or BooleanTernaryExpressionType.NotBetween } btw:
-                return new ScaBetween(
+            null => new ScaUnsupported("Null expression", ColRefSet.Empty),
+            BooleanParenthesisExpression bParen => BindScalar(bParen.Expression, ctx, scope),
+            ParenthesisExpression paren => BindScalar(paren.Expression, ctx, scope),
+            BooleanBinaryExpression bBin => new ScaLogical(
+                bBin.BinaryExpressionType == BooleanBinaryExpressionType.And ? LogicalBoolOp.And : LogicalBoolOp.Or,
+                EquatableList.Of(BindScalar(bBin.FirstExpression, ctx, scope), BindScalar(bBin.SecondExpression, ctx, scope))),
+            BooleanNotExpression bNot => new ScaLogical(LogicalBoolOp.Not, EquatableList.Of(BindScalar(bNot.Expression, ctx, scope))),
+            BooleanComparisonExpression cmp when MapComparison(cmp.ComparisonType) is { } op =>
+                new ScaComp(op, BindScalar(cmp.FirstExpression, ctx, scope), BindScalar(cmp.SecondExpression, ctx, scope)),
+            BooleanComparisonExpression cmp => new ScaUnsupported($"Unsupported comparison {cmp.ComparisonType}", ColRefSet.Empty),
+            DistinctPredicate dist => new ScaComp(
+                ComparisonOperator.Equal,
+                BindScalar(dist.FirstExpression, ctx, scope),
+                BindScalar(dist.SecondExpression, ctx, scope),
+                IsNullSafe: !dist.IsNot),
+            BooleanIsNullExpression isNull => new ScaIsNull(BindScalar(isNull.Expression, ctx, scope), isNull.IsNot),
+            BooleanTernaryExpression { TernaryExpressionType: BooleanTernaryExpressionType.Between or BooleanTernaryExpressionType.NotBetween } btw =>
+                new ScaBetween(
                     BindScalar(btw.FirstExpression, ctx, scope),
                     BindScalar(btw.SecondExpression, ctx, scope),
                     BindScalar(btw.ThirdExpression, ctx, scope),
-                    btw.TernaryExpressionType == BooleanTernaryExpressionType.NotBetween);
-
-            case InPredicate inPred:
-                if (inPred.Subquery is not null)
-                {
-                    var subOp = BindQueryExpression(inPred.Subquery.QueryExpression, ctx, scope, out _);
-                    return new ScaSubquery(subOp, inPred.NotDefined ? SubqueryKind.NotIn : SubqueryKind.In, BindScalar(inPred.Expression, ctx, scope));
-                }
-
-                return new ScaInList(
-                    BindScalar(inPred.Expression, ctx, scope),
-                    EquatableList.From(inPred.Values.Select(v => BindScalar(v, ctx, scope))),
-                    inPred.NotDefined);
-
-            case LikePredicate like:
-                return new ScaLike(
-                    BindScalar(like.FirstExpression, ctx, scope),
-                    BindScalar(like.SecondExpression, ctx, scope),
-                    like.NotDefined);
-
-            case ExistsPredicate exists:
-                return new ScaSubquery(BindQueryExpression(exists.Subquery.QueryExpression, ctx, scope, out _), SubqueryKind.Exists);
-
-            case ScalarSubquery subq:
-                return new ScaSubquery(BindQueryExpression(subq.QueryExpression, ctx, scope, out _), SubqueryKind.Scalar);
-
-            case ColumnReferenceExpression colRefExpr:
-                if (scope.TryResolve(colRefExpr, out var colRef))
-                {
-                    return new ScaColRef(colRef);
-                }
-
-                return new ScaUnsupported($"Unresolved column '{FragmentTextRenderer.Render(colRefExpr)}'", ColRefSet.Empty);
-
-            case Literal lit:
-                return BindLiteral(lit);
-
-            case UnaryExpression unary when unary.UnaryExpressionType == UnaryExpressionType.Negative && unary.Expression is IntegerLiteral intLit && long.TryParse(intLit.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var negVal):
-                return new ScaConst(-negVal, new SqlType(SqlTypeCategory.Int), false);
-
-            case VariableReference varRef:
-                return new ScaConst(varRef.Name, null, false);
-
-            case BinaryExpression binExpr:
-                return new ScaArithmetic(
-                    binExpr.BinaryExpressionType.ToString(),
-                    BindScalar(binExpr.FirstExpression, ctx, scope),
-                    BindScalar(binExpr.SecondExpression, ctx, scope));
-
-            case CastCall cast:
-                return new ScaConvert(BindScalar(cast.Parameter, ctx, scope), new SqlType(SqlTypeCategory.VarChar), false);
-
-            case ConvertCall convert:
-                return new ScaConvert(BindScalar(convert.Parameter, ctx, scope), new SqlType(SqlTypeCategory.VarChar), false);
-
-            case SearchedCaseExpression searchedCase:
-                return new ScaCase(
-                    EquatableList.From(searchedCase.WhenClauses.Select(w => new ScaCaseBranch(BindScalar(w.WhenExpression, ctx, scope), BindScalar(w.ThenExpression, ctx, scope)))),
-                    searchedCase.ElseExpression is not null ? BindScalar(searchedCase.ElseExpression, ctx, scope) : null);
-
-            case FunctionCall func:
-                return new ScaIntrinsic(
+                    btw.TernaryExpressionType == BooleanTernaryExpressionType.NotBetween),
+            InPredicate inPred when inPred.Subquery is not null =>
+                new ScaSubquery(
+                    BindQueryExpression(inPred.Subquery.QueryExpression, ctx, scope, out _),
+                    inPred.NotDefined ? SubqueryKind.NotIn : SubqueryKind.In,
+                    BindScalar(inPred.Expression, ctx, scope)),
+            InPredicate inPred => new ScaInList(
+                BindScalar(inPred.Expression, ctx, scope),
+                EquatableList.From(inPred.Values.Select(v => BindScalar(v, ctx, scope))),
+                inPred.NotDefined),
+            LikePredicate like => new ScaLike(
+                BindScalar(like.FirstExpression, ctx, scope),
+                BindScalar(like.SecondExpression, ctx, scope),
+                like.NotDefined),
+            ExistsPredicate exists => new ScaSubquery(
+                BindQueryExpression(exists.Subquery.QueryExpression, ctx, scope, out _),
+                SubqueryKind.Exists),
+            ScalarSubquery subq => new ScaSubquery(
+                BindQueryExpression(subq.QueryExpression, ctx, scope, out _),
+                SubqueryKind.Scalar),
+            ColumnReferenceExpression colRefExpr => scope.TryResolve(colRefExpr, out var colRef)
+                ? new ScaColRef(colRef)
+                : new ScaUnsupported($"Unresolved column '{FragmentTextRenderer.Render(colRefExpr)}'", ColRefSet.Empty),
+            Literal lit => BindLiteral(lit),
+            UnaryExpression unary when unary.UnaryExpressionType == UnaryExpressionType.Negative
+                && unary.Expression is IntegerLiteral intLit
+                && long.TryParse(intLit.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var negVal) =>
+                new ScaConst(-negVal, new SqlType(negVal is >= int.MinValue and <= int.MaxValue ? SqlTypeCategory.Int : SqlTypeCategory.BigInt), false),
+            VariableReference varRef => ctx.TryResolveParam(varRef.Name, out var boundParam)
+                ? boundParam
+                : new ScaParam(varRef.Name, null),
+            BinaryExpression binExpr => new ScaArithmetic(
+                binExpr.BinaryExpressionType.ToString(),
+                BindScalar(binExpr.FirstExpression, ctx, scope),
+                BindScalar(binExpr.SecondExpression, ctx, scope)),
+            CastCall cast => new ScaConvert(
+                BindScalar(cast.Parameter, ctx, scope),
+                ResolveTargetType(cast.DataType, ctx),
+                IsImplicit: false),
+            ConvertCall convert => new ScaConvert(
+                BindScalar(convert.Parameter, ctx, scope),
+                ResolveTargetType(convert.DataType, ctx),
+                IsImplicit: false),
+            TryCastCall tryCast => new ScaConvert(
+                BindScalar(tryCast.Parameter, ctx, scope),
+                ResolveTargetType(tryCast.DataType, ctx),
+                IsImplicit: false),
+            TryConvertCall tryConvert => new ScaConvert(
+                BindScalar(tryConvert.Parameter, ctx, scope),
+                ResolveTargetType(tryConvert.DataType, ctx),
+                IsImplicit: false),
+            SearchedCaseExpression searchedCase => new ScaCase(
+                EquatableList.From(searchedCase.WhenClauses.Select(w => new ScaCaseBranch(BindScalar(w.WhenExpression, ctx, scope), BindScalar(w.ThenExpression, ctx, scope)))),
+                searchedCase.ElseExpression is not null ? BindScalar(searchedCase.ElseExpression, ctx, scope) : null),
+            SimpleCaseExpression simpleCase => BindSimpleCase(simpleCase, ctx, scope),
+            CoalesceExpression coalesce => new ScaIntrinsic(
+                "COALESCE",
+                EquatableList.From(coalesce.Expressions.Select(e => BindScalar(e, ctx, scope))),
+                RejectsNullArguments: false),
+            IIfCall iif => new ScaIntrinsic(
+                "IIF",
+                EquatableList.Of(
+                    BindScalar(iif.Predicate, ctx, scope),
+                    BindScalar(iif.ThenExpression, ctx, scope),
+                    BindScalar(iif.ElseExpression, ctx, scope)),
+                RejectsNullArguments: false),
+            NullIfExpression nullIf => new ScaIntrinsic(
+                "NULLIF",
+                EquatableList.Of(
+                    BindScalar(nullIf.FirstExpression, ctx, scope),
+                    BindScalar(nullIf.SecondExpression, ctx, scope)),
+                RejectsNullArguments: false),
+            LeftFunctionCall leftFn => new ScaIntrinsic(
+                "LEFT",
+                EquatableList.From(leftFn.Parameters.Select(p => BindScalar(p, ctx, scope))),
+                RejectsNullArguments: true),
+            RightFunctionCall rightFn => new ScaIntrinsic(
+                "RIGHT",
+                EquatableList.From(rightFn.Parameters.Select(p => BindScalar(p, ctx, scope))),
+                RejectsNullArguments: true),
+            ParameterlessCall paramless => new ScaIntrinsic(
+                paramless.ParameterlessCallType.ToString(),
+                EquatableList<ScalarOp>.Empty,
+                RejectsNullArguments: false),
+            AtTimeZoneCall atTz => new ScaIntrinsic(
+                "AT TIME ZONE",
+                EquatableList.Of(BindScalar(atTz.DateValue, ctx, scope), BindScalar(atTz.TimeZone, ctx, scope)),
+                RejectsNullArguments: true),
+            FunctionCall func when func.OverClause is null && AggregateFunctions.Names.Contains(func.FunctionName.Value) =>
+                new ScaAggFunc(
                     func.FunctionName.Value,
-                    EquatableList.From(func.Parameters.Select(p => BindScalar(p, ctx, scope))),
-                    RejectsNullArguments: false);
+                    func.Parameters.Count > 0 ? BindScalar(func.Parameters[0], ctx, scope) : null,
+                    func.UniqueRowFilter == UniqueRowFilter.Distinct),
+            FunctionCall func => new ScaIntrinsic(
+                func.FunctionName.Value,
+                EquatableList.From(func.Parameters.Select(p => BindScalar(p, ctx, scope))),
+                RejectsNullArguments: !NullTolerantFunctions.Contains(func.FunctionName.Value)),
+            _ => new ScaUnsupported(fragment.GetType().Name, ColRefSet.Empty),
+        };
 
-            default:
-                return new ScaUnsupported(fragment.GetType().Name, ColRefSet.Empty);
+        if (fragment is PrimaryExpression { Collation.Value: { } collationName })
+        {
+            result = new ScaCollate(result, collationName);
         }
+
+        return result;
     }
 
-    private static ScaConst BindLiteral(Literal lit) => lit switch
+    private static ScaCase BindSimpleCase(SimpleCaseExpression simple, AlgebrizerContext ctx, BindScope scope)
     {
-        NullLiteral => new ScaConst(null, null, true),
-        IntegerLiteral i when long.TryParse(i.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var v) =>
-            new ScaConst(v, new SqlType(SqlTypeCategory.Int), false),
-        NumericLiteral n when decimal.TryParse(n.Value, NumberStyles.Number, CultureInfo.InvariantCulture, out var d) =>
-            new ScaConst(d, new SqlType(SqlTypeCategory.Decimal), false),
-        StringLiteral s =>
-            new ScaConst(s.Value, new SqlType(s.IsNational ? SqlTypeCategory.NVarChar : SqlTypeCategory.VarChar, Length: Math.Max(1, s.Value.Length)), false),
-        _ => new ScaConst(lit.Value, null, false),
-    };
+        var input = BindScalar(simple.InputExpression, ctx, scope);
+        var branches = simple.WhenClauses
+            .Select(w => new ScaCaseBranch(
+                new ScaComp(ComparisonOperator.Equal, input, BindScalar(w.WhenExpression, ctx, scope)),
+                BindScalar(w.ThenExpression, ctx, scope)))
+            .ToList();
+        var elseExpr = simple.ElseExpression is not null ? BindScalar(simple.ElseExpression, ctx, scope) : null;
+        return new ScaCase(EquatableList.From(branches), elseExpr);
+    }
+
+    private static SqlType ResolveTargetType(DataTypeReference dataType, AlgebrizerContext ctx) =>
+        SqlTypeReferenceResolver.Resolve(dataType, columnCollation: null, ctx.Catalog.TypeAliases, unsizedStringOrBinaryDefaultLength: 30)
+        ?? new SqlType(SqlTypeCategory.VarChar, Length: 30);
+
+    private static ScaConst BindLiteral(Literal lit)
+    {
+        if (lit is NullLiteral)
+        {
+            return new ScaConst(null, null, true);
+        }
+
+        var resolvedType = LiteralTypeResolver.Resolve(lit);
+        object? value = lit switch
+        {
+            IntegerLiteral i when long.TryParse(i.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var v) => v,
+            NumericLiteral n when decimal.TryParse(n.Value, NumberStyles.Number, CultureInfo.InvariantCulture, out var d) => d,
+            StringLiteral s => s.Value,
+            _ => lit.Value,
+        };
+
+        return new ScaConst(value, resolvedType, false);
+    }
 
     private static ComparisonOperator? MapComparison(BooleanComparisonType type) => type switch
     {
@@ -1075,6 +1278,32 @@ public static class SqlAlgebrizer
         _ => new ScaLogical(LogicalBoolOp.And, EquatableList.From(conjuncts)),
     };
 
+    private static List<ColRefId> CollectDistinctAggregateCols(
+        IList<SelectElement> elements,
+        AlgebrizerContext ctx,
+        BindScope scope)
+    {
+        var collector = new DistinctAggregateCollector();
+        foreach (var elem in elements)
+        {
+            elem.Accept(collector);
+        }
+
+        var result = new List<ColRefId>(collector.Functions.Count);
+        foreach (var fn in collector.Functions)
+        {
+            if (fn.Parameters.Count > 0 && BindScalar(fn.Parameters[0], ctx, scope) is ScaColRef colRef)
+            {
+                if (!result.Contains(colRef.ColRef))
+                {
+                    result.Add(colRef.ColRef);
+                }
+            }
+        }
+
+        return result;
+    }
+
     private static bool ContainsAggregates(IList<SelectElement> elements)
     {
         var finder = new AggregateFinderVisitor();
@@ -1107,6 +1336,7 @@ public static class SqlAlgebrizer
         TableReference? target,
         WhereClause? whereClause,
         TopRowFilter? topRowFilter,
+        IList<SetClause>? setClauses,
         IList<OptimizerHint>? stmtHints,
         AlgebrizerContext ctx,
         List<OptimizerHint> hints)
@@ -1153,6 +1383,33 @@ public static class SqlAlgebrizer
             if (whereClause?.SearchCondition is { } whereExpr)
             {
                 current = new RelSelect(current, BindScalar(whereExpr, ctx, scope));
+            }
+
+            if (setClauses is { Count: > 0 })
+            {
+                var assigns = new List<ProjectAssignment>(setClauses.Count);
+                var outCols = new List<ColRefId>(scope.AllLocalCols());
+                foreach (var sc in setClauses)
+                {
+                    if (sc is AssignmentSetClause asc && asc.NewValue is not null)
+                    {
+                        var val = BindScalar(asc.NewValue, ctx, scope);
+                        var valType = ScalarTypeBinder.InferType(val, ctx.ColRefs, ctx.Catalog);
+                        var targetCol = asc.Column is not null && scope.TryResolve(asc.Column, out var resolvedTarget)
+                            ? resolvedTarget
+                            : ctx.ColRefs.AllocateComputed($"set_{assigns.Count}", valType, isNullable: true, val);
+                        assigns.Add(new ProjectAssignment(targetCol, val));
+                        if (!outCols.Contains(targetCol))
+                        {
+                            outCols.Add(targetCol);
+                        }
+                    }
+                }
+
+                if (assigns.Count > 0)
+                {
+                    current = new RelProject(current, EquatableList.From(outCols), EquatableList.From(assigns));
+                }
             }
 
             if (topRowFilter is not null)
@@ -1260,6 +1517,27 @@ public static class SqlAlgebrizer
             if (node.OverClause is null && AggregateFunctions.Names.Contains(node.FunctionName.Value))
             {
                 Found = true;
+            }
+
+            base.Visit(node);
+        }
+
+        public override void Visit(QuerySpecification node)
+        {
+        }
+    }
+
+    private sealed class DistinctAggregateCollector : TSqlFragmentVisitor
+    {
+        public List<FunctionCall> Functions { get; } = [];
+
+        public override void Visit(FunctionCall node)
+        {
+            if (node.OverClause is null
+                && node.UniqueRowFilter == UniqueRowFilter.Distinct
+                && AggregateFunctions.Names.Contains(node.FunctionName.Value))
+            {
+                Functions.Add(node);
             }
 
             base.Visit(node);
