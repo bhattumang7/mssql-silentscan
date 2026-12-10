@@ -1254,6 +1254,67 @@ public sealed class CascadesOptimizerUnitTests
         Assert.True(topSeek.Plan!.Cost.SubtreeCost < fullSeek.Plan!.Cost.SubtreeCost * 0.5);
     }
 
+    [Fact]
+    public void Commit4_QueryLowering_CteJoinAliases_Apply_Intersect_DistinctFrom_NotBetween_NotInSubquery_BinaryOrderBy()
+    {
+        var intType = new SqlType(SqlTypeCategory.Int);
+        var a = new CatalogTable("dbo", "L4A", CatalogTableKind.Table, [new CatalogColumn("Id", intType, false, false, false, false), new CatalogColumn("Cat", intType, true, false, false, false)], [], "dbo.L4A", 0, RowCount: 1000, DataPageCount: 20);
+        var b = new CatalogTable("dbo", "L4B", CatalogTableKind.Table, [new CatalogColumn("Id", intType, false, false, false, false), new CatalogColumn("AId", intType, true, false, false, false)], [], "dbo.L4B", 0, RowCount: 1000, DataPageCount: 20);
+        var cat = new DatabaseCatalog { CompatibilityLevel = 160 };
+        cat.AddOrReplace(a);
+        cat.AddOrReplace(b);
+
+        var cteJoin = QueryToLogicalTreeBuilder.Build(
+            ParseSelect("WITH C1 AS (SELECT Id, Cat FROM dbo.L4A), C2 AS (SELECT Id, AId FROM dbo.L4B) SELECT c1.Id FROM C1 c1 INNER JOIN C2 c2 ON c1.Id = c2.AId;"),
+            cat);
+        var cteLogJoin = Assert.IsType<LogJoin>(cteJoin);
+        Assert.Single(cteLogJoin.Predicates);
+
+        var applyOp = QueryToLogicalTreeBuilder.Build(
+            ParseSelect("SELECT a.Id, x.Id FROM dbo.L4A a CROSS APPLY (SELECT b.Id FROM dbo.L4B b WHERE b.AId = a.Id) x;"),
+            cat);
+        var applyJoin = Assert.IsType<LogJoin>(applyOp);
+        Assert.Single(applyJoin.Predicates);
+
+        var intersectOp = QueryToLogicalTreeBuilder.Build(
+            ParseSelect("SELECT Id FROM dbo.L4A INTERSECT SELECT AId FROM dbo.L4B;"),
+            cat);
+        var intersectJoin = Assert.IsType<LogJoin>(intersectOp);
+        Assert.Single(intersectJoin.Predicates);
+
+        var unionOrdered = QueryToLogicalTreeBuilder.Build(
+            ParseSelect("SELECT Id FROM dbo.L4A UNION ALL SELECT Id FROM dbo.L4B ORDER BY Id OFFSET 0 ROWS FETCH NEXT 5 ROWS ONLY;"),
+            cat);
+        var topUnion = Assert.IsType<LogTop>(unionOrdered);
+        Assert.IsType<LogSort>(topUnion.Child);
+
+        var notInSub = QueryToLogicalTreeBuilder.Build(
+            ParseSelect("SELECT a.Id FROM dbo.L4A a WHERE NOT (a.Id IN (SELECT b.AId FROM dbo.L4B b));"),
+            cat);
+        var antiJoin = Assert.IsType<LogJoin>(notInSub);
+        Assert.Equal(JoinKind.LeftAntiSemi, antiJoin.Kind);
+
+        var notBetween = QueryToLogicalTreeBuilder.Build(
+            ParseSelect("SELECT a.Id FROM dbo.L4A a WHERE a.Cat NOT BETWEEN 1 AND 5 AND a.Id !< 10;"),
+            cat);
+        var selNotBtw = Assert.IsType<LogSelect>(notBetween);
+        var andPred = Assert.IsType<AndFilterPredicate>(selNotBtw.Predicate);
+        Assert.DoesNotContain(andPred.Children, c => c is OpaqueFilterPredicate);
+
+        var distinctFromJoin = QueryToLogicalTreeBuilder.Build(
+            ParseSelect("SELECT a.Id FROM dbo.L4A a LEFT OUTER JOIN dbo.L4B b ON a.Id = b.AId WHERE b.AId IS NOT DISTINCT FROM @p;"),
+            cat);
+        var outerSel = Assert.IsType<LogSelect>(distinctFromJoin);
+        var outerJoin = Assert.IsType<LogJoin>(outerSel.Child);
+        Assert.Equal(JoinKind.LeftOuter, outerJoin.Kind);
+
+        var splitWhere = QueryToLogicalTreeBuilder.Build(
+            ParseSelect("SELECT s.[value] FROM STRING_SPLIT(N'a,b', N',') s WHERE s.[value] = N'a';"),
+            cat);
+        var splitSel = Assert.IsType<LogSelect>(splitWhere);
+        Assert.IsType<ColumnComparisonPredicate>(splitSel.Predicate);
+    }
+
     private static PhysicalPlanNode? FindNode(PhysicalPlanNode node, PhysicalOperatorKind kind)
     {
         if (node.Kind == kind)

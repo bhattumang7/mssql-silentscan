@@ -882,6 +882,51 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
         Assert.False(sortNode!.IsBatchMode);
     }
 
+    [Fact]
+    public async Task Commit4_CteJoin_AndCrossApply_ChooseNonCartesianJoinPlansMatchingSqlServer2025()
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            ALTER DATABASE CURRENT SET COMPATIBILITY_LEVEL = 160;
+            GO
+            CREATE TABLE dbo.C4Parent (Id INT NOT NULL PRIMARY KEY CLUSTERED, Cat INT NOT NULL);
+            CREATE TABLE dbo.C4Child (Id INT NOT NULL PRIMARY KEY CLUSTERED, ParentId INT NOT NULL, Val INT NOT NULL);
+            CREATE NONCLUSTERED INDEX IX_C4Child_ParentId ON dbo.C4Child (ParentId) INCLUDE (Val);
+            GO
+            WITH N AS (
+                SELECT TOP (500) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n
+                FROM sys.all_objects a CROSS JOIN sys.all_objects b
+            )
+            INSERT INTO dbo.C4Parent (Id, Cat) SELECT n, n % 10 FROM N;
+            WITH N AS (
+                SELECT TOP (5000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n
+                FROM sys.all_objects a CROSS JOIN sys.all_objects b
+            )
+            INSERT INTO dbo.C4Child (Id, ParentId, Val) SELECT n, ((n - 1) % 500) + 1, n FROM N;
+            GO
+            UPDATE STATISTICS dbo.C4Parent WITH FULLSCAN;
+            UPDATE STATISTICS dbo.C4Child WITH FULLSCAN;
+            """,
+            _databaseName);
+
+        var connectionString = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connectionString).ReadAsync();
+        var ceOpts = CardinalityModelOptions.New(160);
+        var costCtx = CostModelContext.From(catalog, statementMaxDop: 1);
+
+        var cteSql = "WITH P AS (SELECT Id FROM dbo.C4Parent WHERE Cat = 1), C AS (SELECT ParentId, Val FROM dbo.C4Child) SELECT p.Id, c.Val FROM P p INNER JOIN C c ON p.Id = c.ParentId OPTION (MAXDOP 1);";
+        Assert.True(await HasPhysicalOpAsync(connectionString, cteSql, "Nested Loops", "Hash Match", "Merge Join"));
+        var ourCte = CascadesOptimizer.Optimize(ParseSelect(cteSql), catalog, ceOpts, costCtx);
+        Assert.False(ourCte.IsUnmodeled);
+        Assert.True(ourCte.Plan!.EstimatedRows < 10_000.0);
+
+        var applySql = "SELECT p.Id, x.Val FROM dbo.C4Parent p CROSS APPLY (SELECT c.Val FROM dbo.C4Child c WHERE c.ParentId = p.Id) x WHERE p.Cat = 1 OPTION (MAXDOP 1);";
+        Assert.True(await HasPhysicalOpAsync(connectionString, applySql, "Nested Loops", "Hash Match", "Merge Join"));
+        var ourApply = CascadesOptimizer.Optimize(ParseSelect(applySql), catalog, ceOpts, costCtx);
+        Assert.False(ourApply.IsUnmodeled);
+        Assert.True(ourApply.Plan!.EstimatedRows < 10_000.0);
+    }
+
     private static async Task<string> GetSortExecutionModeAsync(string connectionString, string sql)
     {
         await using var connection = new SqlConnection(connectionString);
