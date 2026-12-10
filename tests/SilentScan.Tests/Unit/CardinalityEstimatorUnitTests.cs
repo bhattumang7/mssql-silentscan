@@ -895,4 +895,83 @@ public sealed class CardinalityEstimatorUnitTests
             new ColumnComparisonPredicate("A", ComparisonOperator.NotEqual, 5, IsDistinctFrom: true),
             new ColumnComparisonPredicate("A", ComparisonOperator.NotEqual, 5)));
     }
+
+    [Fact]
+    public void Pass7Ce_CoarseInteriorEqualRows_LegacyDistinctScaling_DiscreteIntIntervals_OrRangeMerge_AndNotEqualMerge()
+    {
+        var intType = new SqlType(SqlTypeCategory.Int);
+        var eqSteps = Enumerable.Range(1, 50)
+            .Select(i => new CatalogHistogramStep(i, i.ToString(System.Globalization.CultureInfo.InvariantCulture), 0.0, 200.0, 0.0, 0.0))
+            .ToList();
+        var eqStat = new CatalogStatisticsInfo(
+            "ST_K", false, false, ["K"],
+            Properties: new CatalogStatisticsProperties(10000, 10000, 50, 10000, 0),
+            HistogramStepsRaw: eqSteps,
+            DensityVectorRaw: [new CatalogDensityVectorEntry(["K"], 0.02, 4.0)]);
+        var multiStat = new CatalogStatisticsInfo(
+            "ST_KV", false, false, ["K", "V"],
+            Properties: new CatalogStatisticsProperties(10000, 10000, 50, 10000, 0),
+            HistogramStepsRaw: eqSteps,
+            DensityVectorRaw:
+            [
+                new CatalogDensityVectorEntry(["K"], 0.02, 4.0),
+                new CatalogDensityVectorEntry(["K", "V"], 0.01, 8.0),
+            ]);
+        var t = new CatalogTable(
+            "dbo", "T", CatalogTableKind.Table,
+            [
+                new CatalogColumn("K", intType, false, false, false, false),
+                new CatalogColumn("V", intType, false, false, false, false),
+            ],
+            [], "dbo.T", 0, Statistics: [eqStat, multiStat], RowCount: 10000);
+
+        var new170 = CardinalityModelOptions.New(170);
+        var legacy110 = CardinalityModelOptions.Legacy(110);
+
+        var coarseEqJoin = JoinCardinalityEstimator.EstimateRows(
+            new JoinInput(t, 10000.0, 10000.0),
+            new JoinInput(t, 10000.0, 10000.0),
+            [new JoinPredicate("K", "K", ComparisonOperator.Equal)],
+            JoinKind.Inner,
+            new170);
+        Assert.InRange(coarseEqJoin, 1_990_000.0, 2_010_000.0);
+
+        var legGbFiltered = GroupByAndTopCardinalityEstimator.EstimateGroupBy(t, ["K"], 10000.0, 100.0, legacy110);
+        Assert.Equal(50.0, legGbFiltered, 1);
+
+        var legMultiJoin = JoinCardinalityEstimator.EstimateRows(
+            new JoinInput(t, 10000.0, 10000.0),
+            new JoinInput(t, 10000.0, 10000.0),
+            [new JoinPredicate("K", "K", ComparisonOperator.Equal), new JoinPredicate("V", "V", ComparisonOperator.Equal)],
+            JoinKind.Inner,
+            legacy110);
+        Assert.InRange(legMultiJoin, 990_000.0, 1_010_000.0);
+
+        var discreteStat = new CatalogStatisticsInfo(
+            "ST_X", false, false, ["K"],
+            Properties: new CatalogStatisticsProperties(1000, 1000, 2, 1000, 0),
+            HistogramStepsRaw:
+            [
+                new CatalogHistogramStep(1, "1", 0.0, 100.0, 0.0, 0.0),
+                new CatalogHistogramStep(4, "4", 200.0, 700.0, 2.0, 100.0),
+            ],
+            DensityVectorRaw: [new CatalogDensityVectorEntry(["K"], 0.25, 4.0)]);
+        var td = t with { Statistics = [discreteStat], RowCount = 1000 };
+        Assert.Equal(100.0, FilterCardinalityEstimator.EstimateRows(td, new ColumnBetweenPredicate("K", 3, 3), new170), 1);
+        Assert.Equal(1.0, FilterCardinalityEstimator.EstimateRows(td, new ColumnBetweenPredicate("K", 2, 3, LowInclusive: false, HighInclusive: false), new170), 1);
+
+        var orRange = new OrFilterPredicate(
+        [
+            new ColumnComparisonPredicate("K", ComparisonOperator.LessThan, 10),
+            new ColumnComparisonPredicate("K", ComparisonOperator.GreaterThan, 40),
+        ]);
+        Assert.InRange(FilterCardinalityEstimator.EstimateRows(t, orRange, new170), 3750.0, 3850.0);
+
+        var neqAnd = new AndFilterPredicate(
+        [
+            new ColumnComparisonPredicate("K", ComparisonOperator.NotEqual, 5),
+            new ColumnComparisonPredicate("K", ComparisonOperator.NotEqual, 6),
+        ]);
+        Assert.Equal(9600.0, FilterCardinalityEstimator.EstimateRows(t, neqAnd, new170), 1);
+    }
 }

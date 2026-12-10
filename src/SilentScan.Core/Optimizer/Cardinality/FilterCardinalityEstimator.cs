@@ -860,6 +860,20 @@ public static class FilterCardinalityEstimator
                 return Math.Min(uniqueCap, jointFilteredSel);
             }
 
+            if (options.FilterStrategy == FilterCombinationStrategy.MinSelectivity)
+            {
+                var minSel = jointFilteredSel;
+                foreach (var otherSel in otherConjuncts)
+                {
+                    if (otherSel < minSel)
+                    {
+                        minSel = otherSel;
+                    }
+                }
+
+                return Math.Min(uniqueCap, CardinalityConstants.ClampSelectivity(minSel));
+            }
+
             var adjusted = jointFilteredSel;
             foreach (var otherSel in otherConjuncts)
             {
@@ -956,13 +970,188 @@ public static class FilterCardinalityEstimator
             return EstimateSelectivityWithStat(table, mergedIn, tableRows, options, statOverride);
         }
 
-        var selectivities = new List<double>(children.Count);
+        var intervalsByCol = new Dictionary<string, List<ScalarInterval>>(StringComparer.OrdinalIgnoreCase);
+        var otherSelectivities = new List<double>();
         foreach (var child in children)
         {
-            selectivities.Add(EstimateSelectivityWithStat(table, child, tableRows, options, statOverride));
+            if (TryExtractConstantInterval(child, out var colName, out var interval))
+            {
+                if (!intervalsByCol.TryGetValue(colName, out var list))
+                {
+                    list = [];
+                    intervalsByCol[colName] = list;
+                }
+
+                list.Add(interval);
+            }
+            else
+            {
+                otherSelectivities.Add(EstimateSelectivityWithStat(table, child, tableRows, options, statOverride));
+            }
         }
 
-        return CombineOr(selectivities, options);
+        foreach (var (colName, intervals) in intervalsByCol)
+        {
+            if (intervals.Count == 1)
+            {
+                otherSelectivities.Add(EstimateSelectivityWithStat(table, IntervalToPredicate(colName, intervals[0]), tableRows, options, statOverride));
+                continue;
+            }
+
+            var mergedIntervals = MergeSortedIntervals(intervals);
+            var sumSel = 0.0;
+            foreach (var mergedInterval in mergedIntervals)
+            {
+                sumSel += EstimateSelectivityWithStat(table, IntervalToPredicate(colName, mergedInterval), tableRows, options, statOverride);
+            }
+
+            var colStat = statOverride ?? HistogramEvaluator.FindLeadingColumnStatistics(table, colName);
+            var maxNonNull = colStat is not null ? 1.0 - HistogramEvaluator.NullProbability(colStat, tableRows) : 1.0;
+            otherSelectivities.Add(Math.Min(maxNonNull, CardinalityConstants.ClampSelectivity(sumSel)));
+        }
+
+        return otherSelectivities.Count == 1 ? otherSelectivities[0] : CombineOr(otherSelectivities, options);
+    }
+
+    private readonly record struct ScalarInterval(object? Low, bool LowInclusive, object? High, bool HighInclusive);
+
+    private static bool TryExtractConstantInterval(IFilterPredicate predicate, out string columnName, out ScalarInterval interval)
+    {
+        switch (predicate)
+        {
+            case ColumnComparisonPredicate { IsUnknownVariable: false, ConstantValue: not null, IsDistinctFrom: false } cmp
+                when cmp.Operator != ComparisonOperator.NotEqual:
+                columnName = cmp.ColumnName;
+                interval = cmp.Operator switch
+                {
+                    ComparisonOperator.Equal => new ScalarInterval(cmp.ConstantValue, true, cmp.ConstantValue, true),
+                    ComparisonOperator.GreaterThan => new ScalarInterval(cmp.ConstantValue, false, null, false),
+                    ComparisonOperator.GreaterThanOrEqual => new ScalarInterval(cmp.ConstantValue, true, null, false),
+                    ComparisonOperator.LessThan => new ScalarInterval(null, false, cmp.ConstantValue, false),
+                    ComparisonOperator.LessThanOrEqual => new ScalarInterval(null, false, cmp.ConstantValue, true),
+                    _ => default,
+                };
+                return true;
+            case ColumnBetweenPredicate { IsUnknownVariable: false, LowValue: not null, HighValue: not null } btw:
+                columnName = btw.ColumnName;
+                interval = new ScalarInterval(btw.LowValue, btw.LowInclusive, btw.HighValue, btw.HighInclusive);
+                return true;
+            default:
+                columnName = string.Empty;
+                interval = default;
+                return false;
+        }
+    }
+
+    private static List<ScalarInterval> MergeSortedIntervals(List<ScalarInterval> intervals)
+    {
+        intervals.Sort((a, b) =>
+        {
+            if (a.Low is null && b.Low is null)
+            {
+                return 0;
+            }
+
+            if (a.Low is null)
+            {
+                return -1;
+            }
+
+            if (b.Low is null)
+            {
+                return 1;
+            }
+
+            var cmp = HistogramEvaluator.CompareKeys(a.Low, b.Low);
+            if (cmp != 0)
+            {
+                return cmp;
+            }
+
+            return a.LowInclusive == b.LowInclusive ? 0 : (a.LowInclusive ? -1 : 1);
+        });
+
+        var merged = new List<ScalarInterval>(intervals.Count) { intervals[0] };
+        for (var i = 1; i < intervals.Count; i++)
+        {
+            var prev = merged[^1];
+            var curr = intervals[i];
+            if (IntervalsOverlapOrTouch(prev, curr))
+            {
+                merged[^1] = UnionIntervals(prev, curr);
+            }
+            else
+            {
+                merged.Add(curr);
+            }
+        }
+
+        return merged;
+    }
+
+    private static bool IntervalsOverlapOrTouch(ScalarInterval left, ScalarInterval right)
+    {
+        if (left.High is null || right.Low is null)
+        {
+            return true;
+        }
+
+        var cmp = HistogramEvaluator.CompareKeys(left.High, right.Low);
+        return cmp > 0 || (cmp == 0 && (left.HighInclusive || right.LowInclusive));
+    }
+
+    private static ScalarInterval UnionIntervals(ScalarInterval left, ScalarInterval right)
+    {
+        if (left.High is null || right.High is null)
+        {
+            return new ScalarInterval(left.Low, left.LowInclusive, null, false);
+        }
+
+        var cmp = HistogramEvaluator.CompareKeys(left.High, right.High);
+        if (cmp > 0)
+        {
+            return left;
+        }
+
+        if (cmp < 0)
+        {
+            return new ScalarInterval(left.Low, left.LowInclusive, right.High, right.HighInclusive);
+        }
+
+        return new ScalarInterval(left.Low, left.LowInclusive, left.High, left.HighInclusive || right.HighInclusive);
+    }
+
+    private static IFilterPredicate IntervalToPredicate(string columnName, ScalarInterval interval)
+    {
+        if (interval.Low is null && interval.High is null)
+        {
+            return new ColumnNullPredicate(columnName, IsNotNull: true);
+        }
+
+        if (interval.Low is not null && interval.High is not null)
+        {
+            if (interval.LowInclusive && interval.HighInclusive && HistogramEvaluator.CompareKeys(interval.Low, interval.High) == 0)
+            {
+                return new ColumnComparisonPredicate(columnName, ComparisonOperator.Equal, interval.Low, IsUnknownVariable: false);
+            }
+
+            return new ColumnBetweenPredicate(columnName, interval.Low, interval.High, IsUnknownVariable: false, interval.LowInclusive, interval.HighInclusive);
+        }
+
+        if (interval.Low is not null)
+        {
+            return new ColumnComparisonPredicate(
+                columnName,
+                interval.LowInclusive ? ComparisonOperator.GreaterThanOrEqual : ComparisonOperator.GreaterThan,
+                interval.Low,
+                IsUnknownVariable: false);
+        }
+
+        return new ColumnComparisonPredicate(
+            columnName,
+            interval.HighInclusive ? ComparisonOperator.LessThanOrEqual : ComparisonOperator.LessThan,
+            interval.High,
+            IsUnknownVariable: false);
     }
 
     private static bool TryMergeSameColumnOrEqualities(IReadOnlyList<IFilterPredicate> children, out ColumnInListPredicate inList)
@@ -1235,6 +1424,51 @@ public static class FilterCardinalityEstimator
         foreach (var (col, upper) in upperBounds)
         {
             remaining.Add(new ColumnComparisonPredicate(col, upper.Op, upper.Value, IsUnknownVariable: false));
+        }
+
+        var notEqualByCol = new Dictionary<string, List<object?>>(StringComparer.OrdinalIgnoreCase);
+        var notEqualIndices = new HashSet<int>();
+        for (var i = 0; i < remaining.Count; i++)
+        {
+            if (remaining[i] is ColumnComparisonPredicate { IsUnknownVariable: false, Operator: ComparisonOperator.NotEqual, IsDistinctFrom: false, ConstantValue: not null } neq)
+            {
+                if (!notEqualByCol.TryGetValue(neq.ColumnName, out var vals))
+                {
+                    vals = [];
+                    notEqualByCol[neq.ColumnName] = vals;
+                }
+
+                if (!vals.Any(v => HistogramEvaluator.CompareKeys(v, neq.ConstantValue) == 0))
+                {
+                    vals.Add(neq.ConstantValue);
+                }
+
+                notEqualIndices.Add(i);
+            }
+        }
+
+        var mergedCols = notEqualByCol.Where(kv => kv.Value.Count >= 2).ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase);
+        if (mergedCols.Count > 0)
+        {
+            var compacted = new List<IFilterPredicate>(remaining.Count);
+            for (var i = 0; i < remaining.Count; i++)
+            {
+                if (notEqualIndices.Contains(i)
+                    && remaining[i] is ColumnComparisonPredicate neq
+                    && mergedCols.ContainsKey(neq.ColumnName))
+                {
+                    continue;
+                }
+
+                compacted.Add(remaining[i]);
+            }
+
+            foreach (var (col, vals) in mergedCols)
+            {
+                compacted.Add(new ColumnInListPredicate(col, vals, HasUnknownVariables: false, IsNot: true));
+            }
+
+            remaining = compacted;
         }
 
         normalized = remaining;

@@ -377,6 +377,11 @@ public static class HistogramEvaluator
             {
                 return 0.0;
             }
+
+            if (boundCmp == 0 && lowInclusive && highInclusive)
+            {
+                return EvaluateEquality(stat, low, tableRows, options ?? CardinalityModelOptions.New(160));
+            }
         }
 
         if (IsStrictlyOutOfBounds(steps, low, lowInclusive, high, highInclusive))
@@ -466,30 +471,69 @@ public static class HistogramEvaluator
 
         if (currAboveLow && prevBelowHigh && step.RangeRows > 0)
         {
-            var lowFrac = ComputeLowFraction(prevKey, currKey, low);
-            var highFrac = ComputeHighFraction(prevKey, currKey, high);
-            var spanFrac = Math.Max(0.0, highFrac - lowFrac);
-            var rangeContrib = spanFrac * step.RangeRows;
-
-            var avgRange = step.AverageRangeRows > 0.0
-                ? step.AverageRangeRows
-                : (step.DistinctRangeRows > 0.0 ? step.RangeRows / step.DistinctRangeRows : 0.0);
-            var lowStrictInterior = low is not null && prevKey is not null
-                && CompareKeys(low, prevKey) > 0 && CompareKeys(low, currKey) < 0;
-            var highStrictInterior = high is not null && prevKey is not null
-                && CompareKeys(high, prevKey) > 0 && CompareKeys(high, currKey) < 0;
-
-            if (lowStrictInterior && lowInclusive)
+            if (prevKey is not null
+                && TryGetExactInteger(prevKey, out var prevInt)
+                && TryGetExactInteger(currKey, out var currInt)
+                && (low is null || TryGetExactInteger(low, out _))
+                && (high is null || TryGetExactInteger(high, out _)))
             {
-                rangeContrib += avgRange;
-            }
+                var interiorCount = (currInt - prevInt) - 1;
+                if (interiorCount > 0)
+                {
+                    var effLow = prevInt + 1;
+                    if (low is not null && TryGetExactInteger(low, out var lowInt))
+                    {
+                        var minAllowed = lowInclusive ? lowInt : lowInt + 1;
+                        if (minAllowed > effLow)
+                        {
+                            effLow = minAllowed;
+                        }
+                    }
 
-            if (highStrictInterior && highInclusive)
+                    var effHigh = currInt - 1;
+                    if (high is not null && TryGetExactInteger(high, out var highInt))
+                    {
+                        var maxAllowed = highInclusive ? highInt : highInt - 1;
+                        if (maxAllowed < effHigh)
+                        {
+                            effHigh = maxAllowed;
+                        }
+                    }
+
+                    if (effLow <= effHigh)
+                    {
+                        var discreteFrac = (double)(effHigh - effLow + 1) / interiorCount;
+                        contribution += Math.Clamp(discreteFrac * step.RangeRows, 0.0, step.RangeRows);
+                    }
+                }
+            }
+            else
             {
-                rangeContrib += avgRange;
-            }
+                var lowFrac = ComputeLowFraction(prevKey, currKey, low);
+                var highFrac = ComputeHighFraction(prevKey, currKey, high);
+                var spanFrac = Math.Max(0.0, highFrac - lowFrac);
+                var rangeContrib = spanFrac * step.RangeRows;
 
-            contribution += Math.Clamp(rangeContrib, 0.0, step.RangeRows);
+                var avgRange = step.AverageRangeRows > 0.0
+                    ? step.AverageRangeRows
+                    : (step.DistinctRangeRows > 0.0 ? step.RangeRows / step.DistinctRangeRows : 0.0);
+                var lowStrictInterior = low is not null && prevKey is not null
+                    && CompareKeys(low, prevKey) > 0 && CompareKeys(low, currKey) < 0;
+                var highStrictInterior = high is not null && prevKey is not null
+                    && CompareKeys(high, prevKey) > 0 && CompareKeys(high, currKey) < 0;
+
+                if (lowStrictInterior && lowInclusive)
+                {
+                    rangeContrib += avgRange;
+                }
+
+                if (highStrictInterior && highInclusive)
+                {
+                    rangeContrib += avgRange;
+                }
+
+                contribution += Math.Clamp(rangeContrib, 0.0, step.RangeRows);
+            }
         }
 
         if (IsKeyInBounds(currKey, low, lowInclusive, high, highInclusive))
@@ -498,6 +542,37 @@ public static class HistogramEvaluator
         }
 
         return contribution;
+    }
+
+    private static bool TryGetExactInteger(object value, out long result)
+    {
+        switch (value)
+        {
+            case long l:
+                result = l;
+                return true;
+            case int i:
+                result = i;
+                return true;
+            case short s:
+                result = s;
+                return true;
+            case byte b:
+                result = b;
+                return true;
+            case sbyte sb:
+                result = sb;
+                return true;
+            case ushort us:
+                result = us;
+                return true;
+            case uint ui:
+                result = ui;
+                return true;
+            default:
+                result = 0;
+                return false;
+        }
     }
 
     private static double ComputeLowFraction(object? prevKey, object currKey, object? low)
