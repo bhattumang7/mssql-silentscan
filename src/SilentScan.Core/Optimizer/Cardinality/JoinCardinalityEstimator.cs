@@ -117,6 +117,34 @@ public static class JoinCardinalityEstimator
         var exposed = isLeftExposed ? left : right;
         var other = isLeftExposed ? right : left;
 
+        if (options.Estimator == CardinalityEstimator.New
+            && predicates.Count >= 2
+            && predicates.Any(p => p.Operator != ComparisonOperator.Equal))
+        {
+            if (isAnti)
+            {
+                return applyFloor
+                    ? CardinalityConstants.ApplyRowFloor(exposed.FilteredRows, options.DisableOneRowFloor)
+                    : Math.Max(0.0, exposed.FilteredRows);
+            }
+
+            var eqOnly = predicates.Where(p => p.Operator == ComparisonOperator.Equal).ToList();
+            double semiSimpleSel;
+            if (eqOnly.Count > 0 && (options.EffectiveCompatibilityLevel >= 130 || options.QueryOptimizerHotfixesEnabled))
+            {
+                semiSimpleSel = EstimateSemiJoinSelectivity(left, right, eqOnly, isLeftExposed, options);
+            }
+            else
+            {
+                semiSimpleSel = 1.0;
+            }
+
+            var semiRaw = exposed.FilteredRows * (other.FilteredRows <= 0.0 ? 0.0 : CardinalityConstants.ClampSelectivity(semiSimpleSel));
+            return applyFloor
+                ? CardinalityConstants.ApplyRowFloor(semiRaw, options.DisableOneRowFloor)
+                : Math.Max(0.0, semiRaw);
+        }
+
         var semiSel = EstimateSemiJoinSelectivity(left, right, predicates, isLeftExposed, options);
         var boundedSemi = other.FilteredRows <= 0.0 ? 0.0 : CardinalityConstants.ClampSelectivity(semiSel);
         var effectiveSel = isAnti ? 1.0 - boundedSemi : boundedSemi;
@@ -179,24 +207,39 @@ public static class JoinCardinalityEstimator
             selectivity *= EstimateSinglePredicateInnerSelectivity(left, right, eqPreds[0], options);
         }
 
-        if (options.Estimator == CardinalityEstimator.New && eqPreds.Count > 0 && otherPreds.Count > 0)
+        if (options.Estimator == CardinalityEstimator.New && predicates.Count >= 2 && otherPreds.Count > 0)
         {
+            var cLFilt = Math.Max(1.0, left.FilteredRows);
+            var cRFilt = Math.Max(1.0, right.FilteredRows);
+            var simpleSel = Math.Max(cLFilt, cRFilt) / (cLFilt * cRFilt);
+            if (eqPreds.Count == 0 || (options.EffectiveCompatibilityLevel < 130 && !options.QueryOptimizerHotfixesEnabled))
+            {
+                return CardinalityConstants.ClampSelectivity(simpleSel);
+            }
+
             var useSimple = UseSimpleContainment(options);
             var cL = Math.Max(1.0, useSimple ? left.FilteredRows : left.BaseRows);
             var cR = Math.Max(1.0, useSimple ? right.FilteredRows : right.BaseRows);
-            var upperBoundSel = Math.Max(cL, cR) / (cL * cR);
-            if (options.EffectiveCompatibilityLevel < 130 && !options.QueryOptimizerHotfixesEnabled)
+            double dL;
+            double dR;
+            if (eqPreds.Count == 1)
             {
-                return CardinalityConstants.ClampSelectivity(upperBoundSel);
+                var eq = eqPreds[0];
+                var leftStat = HistogramEvaluator.FindLeadingColumnStatistics(left.Table, eq.LeftColumnName);
+                var rightStat = HistogramEvaluator.FindLeadingColumnStatistics(right.Table, eq.RightColumnName);
+                dL = ResolveJoinColumnDistinct(left, eq.LeftColumnName, leftStat, useSimple, options.Estimator) ?? Math.Sqrt(cL);
+                dR = ResolveJoinColumnDistinct(right, eq.RightColumnName, rightStat, useSimple, options.Estimator) ?? Math.Sqrt(cR);
+            }
+            else
+            {
+                var leftCols = eqPreds.Select(p => p.LeftColumnName).ToList();
+                var rightCols = eqPreds.Select(p => p.RightColumnName).ToList();
+                dL = GroupByAndTopCardinalityEstimator.EstimateGroupBy(left.Table, leftCols, left.BaseRows, cL, options);
+                dR = GroupByAndTopCardinalityEstimator.EstimateGroupBy(right.Table, rightCols, right.BaseRows, cR, options);
             }
 
-            var eq = eqPreds[0];
-            var leftStat = HistogramEvaluator.FindLeadingColumnStatistics(left.Table, eq.LeftColumnName);
-            var rightStat = HistogramEvaluator.FindLeadingColumnStatistics(right.Table, eq.RightColumnName);
-            var dL = ResolveJoinColumnDistinct(left, eq.LeftColumnName, leftStat, useSimple, options.Estimator) ?? Math.Sqrt(cL);
-            var dR = ResolveJoinColumnDistinct(right, eq.RightColumnName, rightStat, useSimple, options.Estimator) ?? Math.Sqrt(cR);
             var distinctSel = 1.0 / Math.Max(1.0, Math.Max(dL, dR));
-            return CardinalityConstants.ClampSelectivity(Math.Min(distinctSel, upperBoundSel));
+            return CardinalityConstants.ClampSelectivity(Math.Min(distinctSel, simpleSel));
         }
 
         foreach (var pred in otherPreds)
@@ -251,10 +294,15 @@ public static class JoinCardinalityEstimator
             {
                 if (predicate.Operator == ComparisonOperator.NotEqual)
                 {
-                    var eqSel = EstimateHistogramEquijoinSelectivity(left, right, leftStat, rightStat, useSimple, options);
                     var nonNullL = 1.0 - HistogramEvaluator.NullProbability(leftStat, left.BaseRows);
                     var nonNullR = 1.0 - HistogramEvaluator.NullProbability(rightStat, right.BaseRows);
-                    return CardinalityConstants.ClampSelectivity(nonNullL * nonNullR - eqSel);
+                    if (options.Estimator == CardinalityEstimator.Legacy)
+                    {
+                        return CardinalityConstants.ClampSelectivity(CardinalityConstants.SelectivityNotEqual * nonNullL * nonNullR);
+                    }
+
+                    var eqSel = EstimateHistogramEquijoinSelectivity(left, right, leftStat, rightStat, useSimple, options);
+                    return CardinalityConstants.ClampSelectivity(nonNullL - eqSel);
                 }
 
                 return EstimateHistogramInequalityJoinSelectivity(left, right, leftStat, rightStat, predicate.Operator, options);

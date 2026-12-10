@@ -284,10 +284,16 @@ public static class FilterCardinalityEstimator
             {
                 if (cmp.IsUnknownVariable)
                 {
-                    return EstimateComparison(table, cmp with { IsDistinctFrom = false }, tableRows, options, statOverride);
+                    return CardinalityConstants.SelectivityNotEqual;
                 }
 
                 var eqSel = EstimateComparison(table, cmp with { Operator = ComparisonOperator.Equal, IsDistinctFrom = false }, tableRows, options, statOverride);
+                if (options.Estimator == CardinalityEstimator.New && options.EffectiveCompatibilityLevel >= 170)
+                {
+                    var nullProb = stat is not null ? HistogramEvaluator.NullProbability(stat, tableRows) : 0.0;
+                    return CardinalityConstants.ClampSelectivity(1.0 - nullProb - eqSel);
+                }
+
                 return CardinalityConstants.ClampSelectivity(1.0 - eqSel);
             }
         }
@@ -671,12 +677,7 @@ public static class FilterCardinalityEstimator
             if (TryExtractLiteralPrefix(likePred.Pattern, out var prefix) && stat is not null)
             {
                 var upper = NextPrefix(prefix);
-                var prefixSel = HistogramEvaluator.EvaluateInterval(stat, prefix, true, upper, false, tableRows, options);
-                var remainder = likePred.Pattern[prefix.Length..];
-                var hasTrailingLiteral = AnalyzeLikePattern(remainder).LiteralChars > 0;
-                return hasTrailingLiteral
-                    ? CardinalityConstants.ClampSelectivity(prefixSel * CardinalityConstants.SelectivityLike)
-                    : prefixSel;
+                return HistogramEvaluator.EvaluateInterval(stat, prefix, true, upper, false, tableRows, options);
             }
         }
 
