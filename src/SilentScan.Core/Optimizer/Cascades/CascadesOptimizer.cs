@@ -422,7 +422,7 @@ public static class CascadesOptimizer
             MemoExprKind.Select => ImplementSelect(memo, group, expr, required, settings, ctx),
             MemoExprKind.Join => ImplementJoin(memo, group, expr, required, settings, ctx),
             MemoExprKind.GroupBy => ImplementGroupBy(memo, group, expr, required, settings, ctx),
-            MemoExprKind.Sort => ImplementSort(memo, expr, settings, ctx),
+            MemoExprKind.Sort => ImplementSort(memo, expr, required, settings, ctx),
             MemoExprKind.Top => ImplementTop(memo, group, expr, required, settings, ctx),
             MemoExprKind.UnionAll => ImplementUnionAll(memo, group, expr, required, settings, ctx),
             _ => [],
@@ -518,7 +518,7 @@ public static class CascadesOptimizer
         }
 
         var childRowGoal = PhysicalProperties.CalculateChildRowGoal(childGroup.EstimatedRows, group.EstimatedRows, required.RowGoal);
-        var childPlan = OptimizeGroup(memo, expr.ChildGroupIds[0], new PhysicalProperties([], required.Parallel, childRowGoal), settings, ctx);
+        var childPlan = OptimizeGroup(memo, expr.ChildGroupIds[0], new PhysicalProperties(required.RequiredOrder, required.Parallel, childRowGoal), settings, ctx);
         if (childPlan is not null)
         {
             var filterInputRows = childRowGoal > 0.0 ? childRowGoal : childGroup.EstimatedRows;
@@ -544,6 +544,7 @@ public static class CascadesOptimizer
                     new PhysicalPlanMetadata(group.SingleTable) { Predicate = sel.Predicate })
                 {
                     DeliveredOrder = childPlan.DeliveredOrder,
+                    EqualityBoundColumns = childPlan.EqualityBoundColumns,
                     IsParallel = required.Parallel,
                 });
             }
@@ -570,6 +571,7 @@ public static class CascadesOptimizer
             AddIndexCandidate(
                 new SeekLookupArgs(table, index, predicate, group, totalRows, filteredRows, ResolveIndexPages(index, totalPages), totalPages, settings.Parallel),
                 get,
+                settings.CeOptions,
                 ctx,
                 results);
         }
@@ -592,13 +594,14 @@ public static class CascadesOptimizer
     private static void AddIndexCandidate(
         SeekLookupArgs args,
         LogGet get,
+        CardinalityModelOptions ceOptions,
         CostModelContext ctx,
         List<PhysicalPlanNode> results)
     {
         var index = args.Index;
         var table = args.Table;
-        var isSargable = IsSargableOnLeadingKey(args.Predicate, index);
-        if (!isSargable)
+        var prefix = ExtractIndexSeekPrefix(args.Predicate, index);
+        if (prefix.SeekConjuncts.Count == 0)
         {
             if (index.IsFiltered && IndexCovers(table, index, get.RequiredColumns))
             {
@@ -620,27 +623,66 @@ public static class CascadesOptimizer
             return;
         }
 
+        var seekPred = CombineConjuncts(prefix.SeekConjuncts)!;
+        var seekRows = Math.Min(args.TotalRows, Math.Max(1.0, FilterCardinalityEstimator.EstimateRows(table, seekPred, ceOptions)));
+        var indexCoveredResiduals = new List<IFilterPredicate>();
+        var tableResiduals = new List<IFilterPredicate>();
+        foreach (var res in prefix.ResidualConjuncts)
+        {
+            if (IsPredicateCoveredByIndex(table, index, res))
+            {
+                indexCoveredResiduals.Add(res);
+            }
+            else
+            {
+                tableResiduals.Add(res);
+            }
+        }
+
+        var fullResidual = CombineConjuncts(prefix.ResidualConjuncts);
         if (index.IsClustered || IndexCovers(table, index, get.RequiredColumns))
         {
             var kind = index.IsClustered ? PhysicalOperatorKind.ClusteredIndexSeek : PhysicalOperatorKind.IndexSeek;
-            var prefix = index.IsClustered ? "ClusteredIndexSeek" : "IndexSeek";
-            var seekCost = OperatorCostModel.CostRangeScanOrSeek(args.FilteredRows, args.TotalRows, args.IndexPages, isSeek: true, ctx);
+            var opPrefix = index.IsClustered ? "ClusteredIndexSeek" : "IndexSeek";
+            var seekCost = OperatorCostModel.CostRangeScanOrSeek(seekRows, args.TotalRows, args.IndexPages, isSeek: true, ctx);
+            if (prefix.ResidualConjuncts.Count > 0)
+            {
+                seekCost = AddFilterCpu(seekCost, seekRows, ctx);
+            }
+
             results.Add(new PhysicalPlanNode(
                 kind,
-                $"{prefix}({table.QualifiedName}.{index.Name})",
+                $"{opPrefix}({table.QualifiedName}.{index.Name})",
                 args.FilteredRows,
                 args.Group.AverageRowBytes,
                 seekCost,
                 [],
-                new PhysicalPlanMetadata(table, index) { IsSeek = true, Predicate = args.Predicate })
+                new PhysicalPlanMetadata(table, index)
+                {
+                    IsSeek = true,
+                    Predicate = args.Predicate,
+                    SeekPredicate = seekPred,
+                    ResidualPredicate = fullResidual,
+                    ResidualCoveredByIndex = true,
+                })
             {
                 DeliveredOrder = BuildIndexOrder(index),
+                EqualityBoundColumns = prefix.EqualityBoundColumns,
                 IsParallel = args.Parallel,
             });
             return;
         }
 
-        results.Add(BuildIndexSeekWithKeyLookupCore(args, ctx));
+        results.Add(BuildIndexSeekWithKeyLookupCore(
+            args,
+            prefix,
+            seekPred,
+            seekRows,
+            indexCoveredResiduals,
+            tableResiduals,
+            fullResidual,
+            ceOptions,
+            ctx));
     }
 
     private static void AddOrIndexUnionCandidates(
@@ -906,23 +948,57 @@ public static class CascadesOptimizer
         double TablePages,
         bool Parallel);
 
-    private static PhysicalPlanNode BuildIndexSeekWithKeyLookupCore(SeekLookupArgs args, CostModelContext ctx)
+    private static PhysicalPlanNode BuildIndexSeekWithKeyLookupCore(
+        SeekLookupArgs args,
+        SeekPrefixResult prefix,
+        IFilterPredicate seekPred,
+        double seekRows,
+        List<IFilterPredicate> indexCoveredResiduals,
+        List<IFilterPredicate> tableResiduals,
+        IFilterPredicate? fullResidual,
+        CardinalityModelOptions ceOptions,
+        CostModelContext ctx)
     {
-        var seekCost = OperatorCostModel.CostRangeScanOrSeek(args.FilteredRows, args.TotalRows, args.IndexPages, isSeek: true, ctx);
+        var seekCost = OperatorCostModel.CostRangeScanOrSeek(seekRows, args.TotalRows, args.IndexPages, isSeek: true, ctx);
+        if (indexCoveredResiduals.Count > 0)
+        {
+            seekCost = AddFilterCpu(seekCost, seekRows, ctx);
+        }
+
+        var lookupInputRows = indexCoveredResiduals.Count > 0
+            ? Math.Min(seekRows, Math.Max(1.0, FilterCardinalityEstimator.EstimateRows(
+                args.Table,
+                CombineConjuncts([.. prefix.SeekConjuncts, .. indexCoveredResiduals])!,
+                ceOptions)))
+            : seekRows;
+
         var seekNode = new PhysicalPlanNode(
             PhysicalOperatorKind.IndexSeek,
             $"IndexSeek({args.Table.QualifiedName}.{args.Index.Name})",
-            args.FilteredRows,
+            lookupInputRows,
             args.Group.AverageRowBytes,
             seekCost,
             [],
-            new PhysicalPlanMetadata(args.Table, args.Index) { IsSeek = true, Predicate = args.Predicate })
+            new PhysicalPlanMetadata(args.Table, args.Index)
+            {
+                IsSeek = true,
+                Predicate = args.Predicate,
+                SeekPredicate = seekPred,
+                ResidualPredicate = CombineConjuncts(indexCoveredResiduals),
+                ResidualCoveredByIndex = true,
+            })
         {
             DeliveredOrder = BuildIndexOrder(args.Index),
+            EqualityBoundColumns = prefix.EqualityBoundColumns,
             IsParallel = args.Parallel,
         };
 
-        var lookupCost = OperatorCostModel.CostKeyOrRidLookup(args.FilteredRows, args.TablePages, isOrdered: false, ctx);
+        var lookupCost = OperatorCostModel.CostKeyOrRidLookup(lookupInputRows, args.TablePages, isOrdered: false, ctx);
+        if (tableResiduals.Count > 0)
+        {
+            lookupCost = AddFilterCpu(lookupCost, lookupInputRows, ctx);
+        }
+
         var lookupNode = new PhysicalPlanNode(
             PhysicalOperatorKind.KeyLookup,
             $"KeyLookup({args.Table.QualifiedName})",
@@ -930,16 +1006,22 @@ public static class CascadesOptimizer
             args.Group.AverageRowBytes,
             lookupCost,
             [],
-            new PhysicalPlanMetadata(args.Table))
+            new PhysicalPlanMetadata(args.Table)
+            {
+                Predicate = args.Predicate,
+                SeekPredicate = seekPred,
+                ResidualPredicate = CombineConjuncts(tableResiduals),
+                ResidualCoveredByIndex = false,
+            })
         {
             IsParallel = args.Parallel,
         };
 
         var nlCost = OperatorCostModel.CostNestedLoopsJoin(
-            new JoinChildInput(seekCost, args.FilteredRows, args.Group.AverageRowBytes),
+            new JoinChildInput(seekCost, lookupInputRows, args.Group.AverageRowBytes),
             new OperatorCost(CostConstants.RandomReadIo, CostConstants.RangeCpuStartup + CostConstants.RangeCpuPerRow, CostConstants.RandomReadIo + CostConstants.RangeCpuStartup + CostConstants.RangeCpuPerRow),
             ctx,
-            new NestedLoopsOptions(InnerRebindIoFactor: 1.0, IsCorrelated: true, DistinctOuterKeys: args.FilteredRows));
+            new NestedLoopsOptions(InnerRebindIoFactor: 1.0, IsCorrelated: true, DistinctOuterKeys: lookupInputRows));
 
         var totalNlCost = new OperatorCost(
             seekCost.IoCost + lookupCost.IoCost,
@@ -953,9 +1035,16 @@ public static class CascadesOptimizer
             args.Group.AverageRowBytes,
             totalNlCost,
             [seekNode, lookupNode],
-            new PhysicalPlanMetadata(args.Table, JoinKind: JoinKind.Inner))
+            new PhysicalPlanMetadata(args.Table, JoinKind: JoinKind.Inner)
+            {
+                Predicate = args.Predicate,
+                SeekPredicate = seekPred,
+                ResidualPredicate = fullResidual,
+                ResidualCoveredByIndex = tableResiduals.Count == 0,
+            })
         {
             DeliveredOrder = seekNode.DeliveredOrder,
+            EqualityBoundColumns = prefix.EqualityBoundColumns,
             IsParallel = args.Parallel,
         };
     }
@@ -991,16 +1080,19 @@ public static class CascadesOptimizer
         if (nlSupported && (allowAll || settings.JoinHints.ForceLoop))
         {
             var outerGoal = PhysicalProperties.CalculateChildRowGoal(leftGroup.EstimatedRows, group.EstimatedRows, required.RowGoal);
-            var nlLeftPlan = outerGoal > 0.0
-                ? OptimizeGroup(memo, leftGroupId, new PhysicalProperties([], required.Parallel, outerGoal), settings, ctx) ?? leftPlan
+            var nlLeftPlan = (outerGoal > 0.0 || required.RequiredOrder.Count > 0)
+                ? OptimizeGroup(memo, leftGroupId, new PhysicalProperties(required.RequiredOrder, required.Parallel, outerGoal), settings, ctx) ?? leftPlan
                 : leftPlan;
             var nlArgs = args with { LeftPlan = nlLeftPlan };
-            AddNestedLoopsCandidates(nlArgs, outerGoal, ctx, results);
+            AddNestedLoopsCandidates(memo, nlArgs, outerGoal, ctx, results);
         }
 
         if (eqPreds.Count > 0 && (allowAll || settings.JoinHints.ForceHash))
         {
-            var probeGoal = PhysicalProperties.CalculateChildRowGoal(rightGroup.EstimatedRows, group.EstimatedRows, required.RowGoal);
+            var canPropagateProbeGoal = join.Kind is JoinKind.Inner or JoinKind.LeftOuter or JoinKind.LeftSemi or JoinKind.LeftAntiSemi;
+            var probeGoal = canPropagateProbeGoal
+                ? PhysicalProperties.CalculateChildRowGoal(rightGroup.EstimatedRows, group.EstimatedRows, required.RowGoal)
+                : 0.0;
             var hashRightPlan = probeGoal > 0.0
                 ? OptimizeGroup(memo, rightGroupId, new PhysicalProperties([], required.Parallel, probeGoal), settings, ctx) ?? rightPlan
                 : rightPlan;
@@ -1029,6 +1121,7 @@ public static class CascadesOptimizer
         SearchSettings Settings);
 
     private static void AddNestedLoopsCandidates(
+        CascadesMemo memo,
         JoinImplementArgs args,
         double outerRowGoal,
         CostModelContext ctx,
@@ -1055,6 +1148,7 @@ public static class CascadesOptimizer
             new PhysicalPlanMetadata(JoinKind: args.Join.Kind) { JoinPredicates = args.Join.Predicates })
         {
             DeliveredOrder = args.LeftPlan.DeliveredOrder,
+            EqualityBoundColumns = args.LeftPlan.EqualityBoundColumns,
             IsParallel = args.Required.Parallel,
         });
 
@@ -1063,7 +1157,8 @@ public static class CascadesOptimizer
             && args.Join.Kind is JoinKind.Inner or JoinKind.LeftOuter or JoinKind.LeftSemi or JoinKind.LeftAntiSemi)
         {
             AddCorrelatedIndexSeekJoinCandidates(
-                new CorrelatedJoinArgs(args.LeftPlan, args.LeftGroup, rightTable, args.RightGroup, args.Group, args.Join, args.EqPreds, args.Required.Parallel, effectiveOuterRows),
+                memo,
+                new CorrelatedJoinArgs(args.LeftPlan, args.LeftGroup, rightTable, args.RightGroup, args.Group, args.Join, args.EqPreds, args.Required.Parallel, effectiveOuterRows, args.Settings.CeOptions),
                 ctx,
                 results);
         }
@@ -1112,8 +1207,10 @@ public static class CascadesOptimizer
     {
         var leftKeys = args.EqPreds.Select(p => new SortKey(p.LeftColumnName)).ToList();
         var rightKeys = args.EqPreds.Select(p => new SortKey(p.RightColumnName)).ToList();
-        var sortedLeft = OptimizeGroup(memo, args.LeftGroupId, new PhysicalProperties(leftKeys, args.Required.Parallel), args.Settings, ctx);
-        var sortedRight = OptimizeGroup(memo, args.RightGroupId, new PhysicalProperties(rightKeys, args.Required.Parallel), args.Settings, ctx);
+        var leftGoal = PhysicalProperties.CalculateChildRowGoal(args.LeftGroup.EstimatedRows, args.Group.EstimatedRows, args.Required.RowGoal);
+        var rightGoal = PhysicalProperties.CalculateChildRowGoal(args.RightGroup.EstimatedRows, args.Group.EstimatedRows, args.Required.RowGoal);
+        var sortedLeft = OptimizeGroup(memo, args.LeftGroupId, new PhysicalProperties(leftKeys, args.Required.Parallel, leftGoal), args.Settings, ctx);
+        var sortedRight = OptimizeGroup(memo, args.RightGroupId, new PhysicalProperties(rightKeys, args.Required.Parallel, rightGoal), args.Settings, ctx);
         if (sortedLeft is null || sortedRight is null)
         {
             return;
@@ -1167,49 +1264,83 @@ public static class CascadesOptimizer
         LogJoin Join,
         IReadOnlyList<JoinPredicate> EqPreds,
         bool Parallel,
-        double EffectiveOuterRows);
+        double EffectiveOuterRows,
+        CardinalityModelOptions CeOptions);
 
     private static void AddCorrelatedIndexSeekJoinCandidates(
+        CascadesMemo memo,
         CorrelatedJoinArgs args,
         CostModelContext ctx,
         List<PhysicalPlanNode> results)
     {
         var rightBaseRows = Math.Max(1.0, args.RightGroup.BaseRows);
         var rightTablePages = Math.Max(1.0, args.RightTable.DataPageCount ?? Math.Ceiling(rightBaseRows / 20.0));
-        var leadingCol = args.EqPreds[0].RightColumnName;
+        var innerPredicate = args.RightGroup.LogicalExpressions
+            .Select(e => e.LogicalOp)
+            .OfType<LogSelect>()
+            .Select(s => s.Predicate)
+            .FirstOrDefault();
+        var rightRequiredCols = ExtractRequiredColumns(memo, args.RightGroup);
+        var eqJoinCols = args.EqPreds.Select(p => p.RightColumnName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var combinedConjuncts = new List<IFilterPredicate>(args.EqPreds.Count + 4);
+        foreach (var eq in args.EqPreds)
+        {
+            combinedConjuncts.Add(new ColumnComparisonPredicate(eq.RightColumnName, ComparisonOperator.Equal, null, IsUnknownVariable: true));
+        }
+
+        if (innerPredicate is not null)
+        {
+            combinedConjuncts.AddRange(FlattenAndConjuncts(innerPredicate));
+        }
+
+        var combinedPredicate = CombineConjuncts(combinedConjuncts)!;
 
         foreach (var index in args.RightTable.Indexes.Where(i =>
-            !i.IsDisabled && !i.IsFiltered && !i.IsColumnstore && !i.IsXmlIndex && !i.IsSpatialIndex && !i.IsJsonIndex
+            !i.IsDisabled && !i.IsColumnstore && !i.IsXmlIndex && !i.IsSpatialIndex && !i.IsJsonIndex
             && i.KeyColumns.Count > 0
-            && string.Equals(i.KeyColumns[0], leadingCol, StringComparison.OrdinalIgnoreCase)))
+            && (!i.IsFiltered || (innerPredicate is not null && MatchesFilteredIndex(innerPredicate, i, args.RightTable)))))
         {
-            var stat = HistogramEvaluator.FindLeadingColumnStatistics(args.RightTable, leadingCol);
-            double distinctRight;
-            if (index.IsUnique && index.KeyColumns.Count == 1)
+            var prefix = ExtractIndexSeekPrefix(combinedPredicate, index);
+            if (prefix.SeekConjuncts.Count == 0 || !prefix.MatchedColumns.Any(eqJoinCols.Contains))
             {
-                distinctRight = rightBaseRows;
+                continue;
             }
-            else if (stat is not null)
+
+            var seekPred = CombineConjuncts(prefix.SeekConjuncts)!;
+            var isFullUniqueSeek = index.IsUnique
+                && index.KeyColumns.Count > 0
+                && index.KeyColumns.All(prefix.EqualityBoundColumns.Contains);
+            double rowsPerExec;
+            double distinctRight;
+            if (isFullUniqueSeek)
             {
-                distinctRight = HistogramEvaluator.DistinctCount(stat, rightBaseRows);
+                rowsPerExec = 1.0;
+                distinctRight = rightBaseRows;
             }
             else
             {
-                distinctRight = Math.Max(1.0, Math.Sqrt(rightBaseRows));
+                var seekSel = FilterCardinalityEstimator.EstimateSelectivity(args.RightTable, seekPred, args.CeOptions);
+                rowsPerExec = Math.Max(1.0, rightBaseRows * seekSel);
+                var stat = HistogramEvaluator.FindLeadingColumnStatistics(args.RightTable, index.KeyColumns[0]);
+                distinctRight = stat is not null
+                    ? HistogramEvaluator.DistinctCount(stat, rightBaseRows)
+                    : Math.Max(1.0, Math.Sqrt(rightBaseRows));
             }
-            var rowsPerExec = Math.Max(1.0, rightBaseRows / Math.Max(1.0, distinctRight));
-            var idxPages = Math.Max(1.0, index.PageCount ?? rightTablePages);
 
-            var rightRequiredCols = args.RightGroup.LogicalExpressions
-                .Select(e => e.LogicalOp)
-                .OfType<LogGet>()
-                .Select(g => g.RequiredColumns)
-                .FirstOrDefault() ?? [];
+            var idxPages = Math.Max(1.0, ResolveIndexPages(index, rightTablePages));
             var isCovering = index.IsClustered || IndexCovers(args.RightTable, index, rightRequiredCols);
 
             var singleSeekCost = OperatorCostModel.CostRangeScanOrSeek(rowsPerExec, rightBaseRows, idxPages, isSeek: true, ctx);
+            if (prefix.ResidualConjuncts.Count > 0 && isCovering)
+            {
+                singleSeekCost = AddFilterCpu(singleSeekCost, rowsPerExec, ctx);
+            }
+
             var seekKind = index.IsClustered ? PhysicalOperatorKind.ClusteredIndexSeek : PhysicalOperatorKind.IndexSeek;
             var seekPrefix = index.IsClustered ? "ClusteredIndexSeek" : "IndexSeek";
+            var outerRows = Math.Max(1.0, args.EffectiveOuterRows);
+            var distinctOuter = Math.Min(outerRows, distinctRight);
 
             var innerNode = new PhysicalPlanNode(
                 seekKind,
@@ -1218,22 +1349,36 @@ public static class CascadesOptimizer
                 args.RightGroup.AverageRowBytes,
                 singleSeekCost,
                 [],
-                new PhysicalPlanMetadata(args.RightTable, index) { IsSeek = true })
+                new PhysicalPlanMetadata(args.RightTable, index)
+                {
+                    IsSeek = true,
+                    SeekPredicate = seekPred,
+                    CorrelatedInnerRowsPerExec = rowsPerExec,
+                    CorrelatedDistinctOuterKeys = distinctOuter,
+                })
             {
                 DeliveredOrder = BuildIndexOrder(index),
+                EqualityBoundColumns = prefix.EqualityBoundColumns,
                 IsParallel = args.Parallel,
             };
 
             var innerSingleExecCost = singleSeekCost;
+            var weightedPages = idxPages;
             if (!isCovering)
             {
                 var lookupCost = OperatorCostModel.CostKeyOrRidLookup(rowsPerExec, rightTablePages, isOrdered: false, ctx);
+                if (prefix.ResidualConjuncts.Count > 0)
+                {
+                    lookupCost = AddFilterCpu(lookupCost, rowsPerExec, ctx);
+                }
+
                 innerSingleExecCost = new OperatorCost(
                     singleSeekCost.IoCost + lookupCost.IoCost,
                     singleSeekCost.CpuCost + lookupCost.CpuCost,
                     singleSeekCost.SubtreeCost + lookupCost.SubtreeCost,
                     Math.Max(singleSeekCost.MemoryGrantKb, lookupCost.MemoryGrantKb),
                     singleSeekCost.SpillIoCost + lookupCost.SpillIoCost);
+                weightedPages = Math.Max(idxPages, rightTablePages);
                 innerNode = new PhysicalPlanNode(
                     PhysicalOperatorKind.KeyLookup,
                     $"KeyLookup({args.RightTable.QualifiedName})",
@@ -1241,17 +1386,20 @@ public static class CascadesOptimizer
                     args.RightGroup.AverageRowBytes,
                     innerSingleExecCost,
                     [innerNode],
-                    new PhysicalPlanMetadata(args.RightTable, index))
+                    new PhysicalPlanMetadata(args.RightTable, index)
+                    {
+                        SeekPredicate = seekPred,
+                        CorrelatedInnerRowsPerExec = rowsPerExec,
+                        CorrelatedDistinctOuterKeys = distinctOuter,
+                    })
                 {
                     DeliveredOrder = innerNode.DeliveredOrder,
+                    EqualityBoundColumns = prefix.EqualityBoundColumns,
                     IsParallel = args.Parallel,
                 };
             }
 
-            var outerRows = Math.Max(1.0, args.EffectiveOuterRows);
-            var distinctOuter = Math.Min(outerRows, distinctRight);
-            var physIoFactor = OperatorCostModel.ComputePhysicalIOs(outerRows, distinctOuter, idxPages, CostConstants.MaxCachedPages, isOrdered: false) / outerRows;
-
+            var physIoFactor = OperatorCostModel.ComputePhysicalIOs(outerRows, distinctOuter, weightedPages, CostConstants.MaxCachedPages, isOrdered: false) / outerRows;
             var nlCost = OperatorCostModel.CostNestedLoopsJoin(
                 new JoinChildInput(args.LeftPlan.Cost, outerRows, args.LeftGroup.AverageRowBytes),
                 innerSingleExecCost,
@@ -1270,12 +1418,40 @@ public static class CascadesOptimizer
                 args.ParentGroup.AverageRowBytes,
                 nlCost,
                 [args.LeftPlan, innerNode],
-                new PhysicalPlanMetadata(JoinKind: args.Join.Kind) { JoinPredicates = args.Join.Predicates })
+                new PhysicalPlanMetadata(JoinKind: args.Join.Kind)
+                {
+                    JoinPredicates = args.Join.Predicates,
+                    CorrelatedInnerRowsPerExec = rowsPerExec,
+                    CorrelatedDistinctOuterKeys = distinctOuter,
+                })
             {
                 DeliveredOrder = args.LeftPlan.DeliveredOrder,
+                EqualityBoundColumns = args.LeftPlan.EqualityBoundColumns,
                 IsParallel = args.Parallel,
             });
         }
+    }
+
+    private static IReadOnlyList<string> ExtractRequiredColumns(CascadesMemo memo, MemoGroup group)
+    {
+        foreach (var expr in group.LogicalExpressions)
+        {
+            if (expr.LogicalOp is LogGet get)
+            {
+                return get.RequiredColumns;
+            }
+
+            if (expr.Kind == MemoExprKind.Select && expr.ChildGroupIds.Count > 0)
+            {
+                var childCols = ExtractRequiredColumns(memo, memo.GetGroup(expr.ChildGroupIds[0]));
+                if (childCols.Count > 0)
+                {
+                    return childCols;
+                }
+            }
+        }
+
+        return [];
     }
 
     private static List<PhysicalPlanNode> ImplementGroupBy(
@@ -1392,11 +1568,12 @@ public static class CascadesOptimizer
     private static List<PhysicalPlanNode> ImplementSort(
         CascadesMemo memo,
         MemoGroupExpr expr,
+        PhysicalProperties required,
         SearchSettings settings,
         CostModelContext ctx)
     {
         var sort = (LogSort)expr.LogicalOp;
-        var sorted = OptimizeGroup(memo, expr.ChildGroupIds[0], new PhysicalProperties(sort.OrderBy, settings.Parallel), settings, ctx);
+        var sorted = OptimizeGroup(memo, expr.ChildGroupIds[0], new PhysicalProperties(sort.OrderBy, settings.Parallel, required.RowGoal), settings, ctx);
         return sorted is null ? [] : [sorted];
     }
 
@@ -1452,6 +1629,7 @@ public static class CascadesOptimizer
                     new PhysicalPlanMetadata(TopN: top.ConstantCount) { Offset = top.Offset })
                 {
                     DeliveredOrder = topNSort.DeliveredOrder,
+                    EqualityBoundColumns = topNSort.EqualityBoundColumns,
                     IsParallel = required.Parallel,
                 },
             ];
@@ -1470,6 +1648,7 @@ public static class CascadesOptimizer
                 new PhysicalPlanMetadata(TopN: top.ConstantCount) { Offset = top.Offset })
             {
                 DeliveredOrder = childPlan.DeliveredOrder,
+                EqualityBoundColumns = childPlan.EqualityBoundColumns,
                 IsParallel = required.Parallel,
             },
         ];
@@ -1480,7 +1659,7 @@ public static class CascadesOptimizer
         IReadOnlyList<SortKey> requiredOrder,
         CostModelContext ctx)
     {
-        if (PhysicalProperties.OrderSatisfies(plan.DeliveredOrder, requiredOrder))
+        if (PhysicalProperties.OrderSatisfies(plan.DeliveredOrder, requiredOrder, plan.EqualityBoundColumns))
         {
             return plan;
         }
@@ -1574,18 +1753,94 @@ public static class CascadesOptimizer
         return requiredColumns.All(c => covered.Contains(c));
     }
 
-    private static bool IsSargableOnLeadingKey(IFilterPredicate predicate, CatalogIndex index)
+    private sealed record SeekPrefixResult(
+        List<IFilterPredicate> SeekConjuncts,
+        List<IFilterPredicate> ResidualConjuncts,
+        HashSet<string> EqualityBoundColumns,
+        HashSet<string> MatchedColumns);
+
+    private static SeekPrefixResult ExtractIndexSeekPrefix(IFilterPredicate predicate, CatalogIndex index)
     {
-        if (index.KeyColumns.Count == 0)
+        var conjuncts = FlattenAndConjuncts(predicate);
+        var seekConjuncts = new List<IFilterPredicate>();
+        var eqBound = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var matchedCols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var usedIndices = new HashSet<int>();
+
+        foreach (var colName in index.KeyColumns)
         {
-            return false;
+            var foundEquality = false;
+            for (var i = 0; i < conjuncts.Count; i++)
+            {
+                if (usedIndices.Contains(i))
+                {
+                    continue;
+                }
+
+                if (IsEqualityOnColumn(conjuncts[i], colName))
+                {
+                    seekConjuncts.Add(conjuncts[i]);
+                    usedIndices.Add(i);
+                    eqBound.Add(colName);
+                    matchedCols.Add(colName);
+                    foundEquality = true;
+                    break;
+                }
+            }
+
+            if (foundEquality)
+            {
+                continue;
+            }
+
+            var foundRange = false;
+            for (var i = 0; i < conjuncts.Count; i++)
+            {
+                if (usedIndices.Contains(i))
+                {
+                    continue;
+                }
+
+                if (IsSargableRangeOrInOnColumn(conjuncts[i], colName))
+                {
+                    seekConjuncts.Add(conjuncts[i]);
+                    usedIndices.Add(i);
+                    matchedCols.Add(colName);
+                    foundRange = true;
+                }
+            }
+
+            if (!foundRange || foundRange)
+            {
+                break;
+            }
         }
 
-        var leadingCol = index.KeyColumns[0];
-        return ContainsSargableColumnPredicate(predicate, leadingCol);
+        var residualConjuncts = new List<IFilterPredicate>();
+        for (var i = 0; i < conjuncts.Count; i++)
+        {
+            if (!usedIndices.Contains(i))
+            {
+                residualConjuncts.Add(conjuncts[i]);
+            }
+        }
+
+        return new SeekPrefixResult(seekConjuncts, residualConjuncts, eqBound, matchedCols);
     }
 
-    private static bool ContainsSargableColumnPredicate(IFilterPredicate predicate, string columnName) =>
+    private static bool IsEqualityOnColumn(IFilterPredicate predicate, string columnName) =>
+        predicate switch
+        {
+            ColumnComparisonPredicate { Operator: ComparisonOperator.Equal } cmp
+                => string.Equals(cmp.ColumnName, columnName, StringComparison.OrdinalIgnoreCase),
+            ColumnNullPredicate { IsNotNull: false } nullPred
+                => string.Equals(nullPred.ColumnName, columnName, StringComparison.OrdinalIgnoreCase),
+            ColumnInListPredicate { IsNot: false, Values.Count: 1 } in1
+                => string.Equals(in1.ColumnName, columnName, StringComparison.OrdinalIgnoreCase),
+            _ => false,
+        };
+
+    private static bool IsSargableRangeOrInOnColumn(IFilterPredicate predicate, string columnName) =>
         predicate switch
         {
             ColumnComparisonPredicate cmp when cmp.Operator != ComparisonOperator.NotEqual
@@ -1594,8 +1849,37 @@ public static class CascadesOptimizer
                 => string.Equals(btw.ColumnName, columnName, StringComparison.OrdinalIgnoreCase),
             ColumnInListPredicate { IsNot: false } inList
                 => string.Equals(inList.ColumnName, columnName, StringComparison.OrdinalIgnoreCase),
-            AndFilterPredicate andPred
-                => andPred.Children.Any(c => ContainsSargableColumnPredicate(c, columnName)),
+            ColumnLikePredicate { IsNot: false, IsUnknownPattern: false } likePred
+                => string.Equals(likePred.ColumnName, columnName, StringComparison.OrdinalIgnoreCase)
+                   && HasLiteralLikePrefix(likePred.Pattern),
             _ => false,
         };
+
+    private static bool HasLiteralLikePrefix(string? pattern) =>
+        !string.IsNullOrEmpty(pattern) && pattern.IndexOfAny(['%', '_', '[']) != 0;
+
+    private static IFilterPredicate? CombineConjuncts(List<IFilterPredicate> conjuncts) =>
+        conjuncts.Count switch
+        {
+            0 => null,
+            1 => conjuncts[0],
+            _ => new AndFilterPredicate(conjuncts),
+        };
+
+    private static bool IsPredicateCoveredByIndex(CatalogTable table, CatalogIndex index, IFilterPredicate pred)
+    {
+        var cols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        CollectPredicateColumns(pred, cols);
+        return cols.Count > 0 && IndexCovers(table, index, cols.ToList());
+    }
+
+    private static OperatorCost AddFilterCpu(OperatorCost baseCost, double rows, CostModelContext ctx)
+    {
+        var filter = OperatorCostModel.CostFilter(baseCost, rows, ctx);
+        return baseCost with
+        {
+            CpuCost = baseCost.CpuCost + filter.CpuCost,
+            SubtreeCost = filter.SubtreeCost,
+        };
+    }
 }

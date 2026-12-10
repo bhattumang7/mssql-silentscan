@@ -615,4 +615,54 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
             await offCmd.ExecuteNonQueryAsync();
         }
     }
+
+    [Fact]
+    public async Task CompositeIndexSeek_EqualityOrderEliminatesSort_AndUncoveredResidualFlipsToScan()
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            CREATE TABLE dbo.SeekItems (
+                Id INT NOT NULL PRIMARY KEY CLUSTERED,
+                Cat INT NOT NULL,
+                SubCat INT NOT NULL,
+                UnindexedFlag INT NOT NULL,
+                Payload CHAR(200) NOT NULL DEFAULT ('x')
+            );
+            GO
+            CREATE NONCLUSTERED INDEX IX_SeekItems_CatSub ON dbo.SeekItems (Cat, SubCat);
+            GO
+            WITH N AS (
+                SELECT TOP (10000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n
+                FROM sys.all_objects a CROSS JOIN sys.all_objects b
+            )
+            INSERT INTO dbo.SeekItems (Id, Cat, SubCat, UnindexedFlag)
+            SELECT n,
+                   CASE WHEN n <= 10 THEN 1 ELSE ((n - 1) % 9) + 2 END,
+                   n % 100,
+                   CASE WHEN n = 5000 THEN 1 ELSE 2 END
+            FROM N;
+            GO
+            UPDATE STATISTICS dbo.SeekItems WITH FULLSCAN;
+            CREATE STATISTICS ST_SeekItems_UnindexedFlag ON dbo.SeekItems (UnindexedFlag) WITH FULLSCAN;
+            """,
+            _databaseName);
+
+        var connectionString = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connectionString).ReadAsync();
+        var ceOpts = CardinalityModelOptions.New(160);
+        var costCtx = CostModelContext.From(catalog, statementMaxDop: 1);
+
+        var orderSql = "SELECT Id, Cat, SubCat FROM dbo.SeekItems WHERE Cat = 1 ORDER BY SubCat OPTION (MAXDOP 1);";
+        var orderPlan = CascadesOptimizer.Optimize(ParseSelect(orderSql), catalog, ceOpts, costCtx);
+        var serverOrderHasSort = await HasPhysicalOpAsync(connectionString, orderSql, "Sort");
+        Assert.False(serverOrderHasSort);
+        Assert.DoesNotContain("Sort", orderPlan.Plan!.Signature(), StringComparison.Ordinal);
+        Assert.Contains("IndexSeek", orderPlan.Plan!.Signature(), StringComparison.Ordinal);
+
+        var residualSql = "SELECT Id, Payload FROM dbo.SeekItems WHERE Cat <= 8 AND UnindexedFlag = 1 OPTION (MAXDOP 1);";
+        var residualPlan = CascadesOptimizer.Optimize(ParseSelect(residualSql), catalog, ceOpts, costCtx);
+        var serverResidualOp = await GetRootPhysicalOpAsync(connectionString, residualSql);
+        Assert.Equal("Clustered Index Scan", serverResidualOp);
+        Assert.Equal(PhysicalOperatorKind.ClusteredIndexScan, residualPlan.Plan!.Kind);
+    }
 }

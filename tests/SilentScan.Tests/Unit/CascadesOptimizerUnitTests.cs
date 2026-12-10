@@ -695,4 +695,127 @@ public sealed class CascadesOptimizerUnitTests
         var unionGb = Assert.IsType<LogGroupBy>(unionTree);
         Assert.Single(unionGb.GroupByColumns);
     }
+
+    [Fact]
+    public void SeekPrefixWalk_ResidualKeyLookupCosting_EqualityOrderDelivery_AndCorrelatedSecondKey()
+    {
+        var intType = new SqlType(SqlTypeCategory.Int);
+        var codeType = new SqlType(SqlTypeCategory.VarChar, Length: 20);
+        var payloadType = new SqlType(SqlTypeCategory.Char, Length: 200);
+
+        var items = new CatalogTable(
+            SchemaName: "dbo",
+            Name: "Items",
+            Kind: CatalogTableKind.Table,
+            Columns:
+            [
+                new CatalogColumn("Id", intType, false, false, false, false),
+                new CatalogColumn("Cat", intType, false, false, false, false),
+                new CatalogColumn("SubCat", intType, false, false, false, false),
+                new CatalogColumn("UnindexedFlag", intType, false, false, false, false),
+                new CatalogColumn("Code", codeType, true, false, false, false),
+                new CatalogColumn("Payload", payloadType, false, false, false, false),
+            ],
+            Indexes:
+            [
+                new CatalogIndex("PK_Items", CatalogIndexKind.PrimaryKey, true, ["Id"], [], IsClustered: true, PageCount: 500),
+                new CatalogIndex("IX_Items_CatSub", CatalogIndexKind.Index, false, ["Cat", "SubCat"], [], PageCount: 40),
+                new CatalogIndex("IX_Items_Code", CatalogIndexKind.Index, false, ["Code"], [], PageCount: 40),
+            ],
+            SourcePath: "dbo.Items",
+            SourceLine: 0,
+            Statistics:
+            [
+                new CatalogStatisticsInfo(
+                    "IX_Items_CatSub",
+                    false,
+                    false,
+                    ["Cat", "SubCat"],
+                    Properties: new CatalogStatisticsProperties(10000, 10000, 3, 10000, 0),
+                    HistogramStepsRaw:
+                    [
+                        new CatalogHistogramStep(1, "1", 0.0, 10.0, 0.0, 0.0),
+                        new CatalogHistogramStep(8, "8", 7990.0, 1000.0, 7.0, 1141.4),
+                        new CatalogHistogramStep(10, "10", 990.0, 10.0, 2.0, 495.0),
+                    ],
+                    DensityVectorRaw: [new CatalogDensityVectorEntry(["Cat"], 0.1, 10.0)]),
+                new CatalogStatisticsInfo(
+                    "ST_UnindexedFlag",
+                    false,
+                    false,
+                    ["UnindexedFlag"],
+                    Properties: new CatalogStatisticsProperties(10000, 10000, 2, 10000, 0),
+                    HistogramStepsRaw:
+                    [
+                        new CatalogHistogramStep(1, "1", 0.0, 1.0, 0.0, 0.0),
+                        new CatalogHistogramStep(2, "2", 9999.0, 0.0, 1.0, 9999.0),
+                    ],
+                    DensityVectorRaw: [new CatalogDensityVectorEntry(["UnindexedFlag"], 0.5, 2.0)]),
+            ],
+            RowCount: 10000,
+            DataPageCount: 500);
+
+        var lookupDrivers = new CatalogTable(
+            SchemaName: "dbo",
+            Name: "Drivers",
+            Kind: CatalogTableKind.Table,
+            Columns:
+            [
+                new CatalogColumn("DriverId", intType, false, false, false, false),
+                new CatalogColumn("OtherCol", intType, false, false, false, false),
+                new CatalogColumn("Cat", intType, false, false, false, false),
+            ],
+            Indexes:
+            [
+                new CatalogIndex("PK_Drivers", CatalogIndexKind.PrimaryKey, true, ["DriverId"], [], IsClustered: true, PageCount: 1),
+            ],
+            SourcePath: "dbo.Drivers",
+            SourceLine: 0,
+            RowCount: 5,
+            DataPageCount: 1);
+
+        var catalog = new DatabaseCatalog { CompatibilityLevel = 160 };
+        catalog.AddOrReplace(items);
+        catalog.AddOrReplace(lookupDrivers);
+
+        var ceOpts = CardinalityModelOptions.New(160);
+        var costCtx = CostModelContext.Serial(160);
+
+        var residualScan = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT Id, Payload FROM dbo.Items WHERE Cat <= 8 AND UnindexedFlag = 1;"),
+            catalog,
+            ceOpts,
+            costCtx);
+        Assert.Equal(PhysicalOperatorKind.ClusteredIndexScan, residualScan.Plan!.Kind);
+
+        var orderBypassSort = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT Id, Cat, SubCat FROM dbo.Items WHERE Cat = 1 ORDER BY SubCat;"),
+            catalog,
+            ceOpts,
+            costCtx);
+        Assert.DoesNotContain("Sort", orderBypassSort.Plan!.Signature(), StringComparison.Ordinal);
+        Assert.Contains("IndexSeek", orderBypassSort.Plan!.Signature(), StringComparison.Ordinal);
+
+        var likeSeek = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT Id FROM dbo.Items WHERE Code LIKE 'abc%';"),
+            catalog,
+            ceOpts,
+            costCtx);
+        Assert.Equal(PhysicalOperatorKind.IndexSeek, likeSeek.Plan!.Kind);
+
+        var nullSeek = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT Id FROM dbo.Items WHERE Code IS NULL;"),
+            catalog,
+            ceOpts,
+            costCtx);
+        Assert.Equal(PhysicalOperatorKind.IndexSeek, nullSeek.Plan!.Kind);
+
+        var secondKeyJoin = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT d.DriverId, i.Id FROM dbo.Drivers d INNER JOIN dbo.Items i ON d.OtherCol = i.SubCat AND d.Cat = i.Cat OPTION (LOOP JOIN);"),
+            catalog,
+            ceOpts,
+            costCtx,
+            ParseSelect("SELECT d.DriverId, i.Id FROM dbo.Drivers d INNER JOIN dbo.Items i ON d.OtherCol = i.SubCat AND d.Cat = i.Cat OPTION (LOOP JOIN);").OptimizerHints);
+        Assert.Contains("IndexSeek(dbo.Items.IX_Items_CatSub)", secondKeyJoin.Plan!.Signature(), StringComparison.Ordinal);
+    }
 }

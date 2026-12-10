@@ -94,21 +94,45 @@ public sealed record PhysicalProperties(IReadOnlyList<SortKey> RequiredOrder, bo
             return true;
         }
 
-        if (delivered.Count < required.Count)
+        if (delivered.Count == 0 && required.Count > 0)
+        {
+            return false;
+        }
+
+        return OrderSatisfies(delivered, required, equalityBoundColumns: null);
+    }
+
+    public static bool OrderSatisfies(
+        IReadOnlyList<SortKey> delivered,
+        IReadOnlyList<SortKey> required,
+        IReadOnlySet<string>? equalityBoundColumns)
+    {
+        var effectiveRequired = equalityBoundColumns is { Count: > 0 }
+            ? required.Where(k => !equalityBoundColumns.Contains(k.ColumnName)).ToList()
+            : required;
+        if (effectiveRequired.Count == 0)
+        {
+            return true;
+        }
+
+        var effectiveDelivered = equalityBoundColumns is { Count: > 0 }
+            ? delivered.Where(k => !equalityBoundColumns.Contains(k.ColumnName)).ToList()
+            : delivered;
+        if (effectiveDelivered.Count < effectiveRequired.Count)
         {
             return false;
         }
 
         var forwardMatch = true;
         var backwardMatch = true;
-        for (var i = 0; i < required.Count; i++)
+        for (var i = 0; i < effectiveRequired.Count; i++)
         {
-            if (!string.Equals(delivered[i].ColumnName, required[i].ColumnName, StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(effectiveDelivered[i].ColumnName, effectiveRequired[i].ColumnName, StringComparison.OrdinalIgnoreCase))
             {
                 return false;
             }
 
-            if (delivered[i].Descending != required[i].Descending)
+            if (effectiveDelivered[i].Descending != effectiveRequired[i].Descending)
             {
                 forwardMatch = false;
             }
@@ -146,6 +170,16 @@ public sealed record PhysicalPlanMetadata(
 
     public IFilterPredicate? Predicate { get; init; }
 
+    public IFilterPredicate? SeekPredicate { get; init; }
+
+    public IFilterPredicate? ResidualPredicate { get; init; }
+
+    public bool ResidualCoveredByIndex { get; init; }
+
+    public double? CorrelatedInnerRowsPerExec { get; init; }
+
+    public double? CorrelatedDistinctOuterKeys { get; init; }
+
     public IReadOnlyList<JoinPredicate>? JoinPredicates { get; init; }
 
     public IReadOnlyList<string>? GroupByColumns { get; init; }
@@ -163,6 +197,8 @@ public sealed record PhysicalPlanNode(
     PhysicalPlanMetadata? Metadata = null)
 {
     public IReadOnlyList<SortKey> DeliveredOrder { get; init; } = [];
+
+    public IReadOnlySet<string>? EqualityBoundColumns { get; init; }
 
     public bool IsParallel { get; init; }
 
