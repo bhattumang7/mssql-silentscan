@@ -282,20 +282,17 @@ public static class QueryToLogicalTreeBuilder
     {
         public override void ExplicitVisit(OverClause node)
         {
-            if (keys.Count == 0)
+            foreach (var part in node.Partitions)
             {
-                foreach (var part in node.Partitions)
+                if (part is ColumnReferenceExpression { MultiPartIdentifier.Identifiers.Count: > 0 } colRef)
                 {
-                    if (part is ColumnReferenceExpression { MultiPartIdentifier.Identifiers.Count: > 0 } colRef)
-                    {
-                        keys.Add(new SortKey(colRef.MultiPartIdentifier.Identifiers[^1].Value, false));
-                    }
+                    keys.Add(new SortKey(colRef.MultiPartIdentifier.Identifiers[^1].Value, false));
                 }
+            }
 
-                if (node.OrderByClause is not null)
-                {
-                    keys.AddRange(ExtractOrderByKeys(node.OrderByClause));
-                }
+            if (node.OrderByClause is not null)
+            {
+                keys.AddRange(ExtractOrderByKeys(node.OrderByClause));
             }
 
             base.ExplicitVisit(node);
@@ -377,6 +374,8 @@ public static class QueryToLogicalTreeBuilder
             UnqualifiedJoin uq => BuildUnqualifiedJoin(uq, ctx, tablesByAlias, columnsByAlias, ref hasWildcard),
             VariableTableReference varTbl => BuildVariableTableReference(varTbl, ctx, tablesByAlias, columnsByAlias),
             SchemaObjectFunctionTableReference tvf => BuildFunctionTableReference(tvf, ctx, tablesByAlias, columnsByAlias),
+            GlobalFunctionTableReference globalTvf => BuildGlobalFunctionTableReference(globalTvf, tablesByAlias, columnsByAlias),
+            OpenJsonTableReference openJson => BuildOpenJsonTableReference(openJson, tablesByAlias, columnsByAlias),
             InlineDerivedTable inline => BuildInlineDerivedTable(inline, tablesByAlias, columnsByAlias),
             JoinParenthesisTableReference paren => BuildTableReference(paren.Join, ctx, tablesByAlias, columnsByAlias, ref hasWildcard),
             _ => new LogUnmodeled($"Unsupported table reference '{tableRef.GetType().Name}'."),
@@ -431,6 +430,62 @@ public static class QueryToLogicalTreeBuilder
         columnsByAlias.TryAdd(alias, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
         return new LogGet(table, alias, []);
     }
+
+    private static LogGet BuildGlobalFunctionTableReference(
+        GlobalFunctionTableReference globalTvf,
+        Dictionary<string, CatalogTable> tablesByAlias,
+        Dictionary<string, HashSet<string>> columnsByAlias)
+    {
+        var baseName = globalTvf.Name?.Value ?? "GlobalTvf";
+        var alias = globalTvf.Alias?.Value ?? baseName;
+        var defaultRows = IsKnownBuiltInTvfName(baseName) ? 50L : 100L;
+        var table = new CatalogTable(
+            SchemaName: string.Empty,
+            Name: baseName,
+            Kind: CatalogTableKind.Table,
+            Columns: [],
+            Indexes: [],
+            SourcePath: baseName,
+            SourceLine: globalTvf.StartLine,
+            RowCount: defaultRows,
+            DataPageCount: 1);
+        tablesByAlias[alias] = table;
+        columnsByAlias.TryAdd(alias, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+        return new LogGet(table, alias, []);
+    }
+
+    private static LogGet BuildOpenJsonTableReference(
+        OpenJsonTableReference openJson,
+        Dictionary<string, CatalogTable> tablesByAlias,
+        Dictionary<string, HashSet<string>> columnsByAlias)
+    {
+        var alias = openJson.Alias?.Value ?? "openjson";
+        var cols = openJson.SchemaDeclarationItems
+            .OfType<SchemaDeclarationItemOpenjson>()
+            .Where(i => i.ColumnDefinition?.ColumnIdentifier?.Value is not null)
+            .Select(i => new CatalogColumn(i.ColumnDefinition.ColumnIdentifier.Value, new SilentScan.Core.TypeInference.SqlType(SilentScan.Core.TypeInference.SqlTypeCategory.NVarChar), true, false, false, false))
+            .ToList();
+        var table = new CatalogTable(
+            SchemaName: string.Empty,
+            Name: "OPENJSON",
+            Kind: CatalogTableKind.Table,
+            Columns: cols,
+            Indexes: [],
+            SourcePath: "OPENJSON",
+            SourceLine: openJson.StartLine,
+            RowCount: 50L,
+            DataPageCount: 1);
+        tablesByAlias[alias] = table;
+        columnsByAlias.TryAdd(alias, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+        return new LogGet(table, alias, []);
+    }
+
+    private static bool IsKnownBuiltInTvfName(string name) =>
+        string.Equals(name, "STRING_SPLIT", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(name, "OPENJSON", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(name, "GENERATE_SERIES", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(name, "REGEXP_MATCHES", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(name, "REGEXP_SPLIT_TO_TABLE", StringComparison.OrdinalIgnoreCase);
 
     private static LogGet BuildInlineDerivedTable(
         InlineDerivedTable inline,
@@ -616,7 +671,7 @@ public static class QueryToLogicalTreeBuilder
 
         var parsed = SqlScriptParser.ParseText(qualifiedName, viewSql);
         if (!parsed.HasErrors
-            && parsed.Fragment is TSqlScript { Batches: [{ Statements: [CreateViewStatement viewStmt] }] })
+            && parsed.Fragment is TSqlScript { Batches: [{ Statements: [ViewStatementBody viewStmt] }] })
         {
             return BuildQueryExpression(viewStmt.SelectStatement.QueryExpression, ctx.Enter(qualifiedName));
         }
@@ -1104,9 +1159,29 @@ public static class QueryToLogicalTreeBuilder
     {
         if (op is LogGet get)
         {
-            if (pushedByAlias.TryGetValue(get.Alias, out var preds) && preds.Count > 0)
+            var matched = new List<IFilterPredicate>();
+            foreach (var (alias, preds) in pushedByAlias)
             {
-                return new LogSelect(get, preds.Count == 1 ? preds[0] : new AndFilterPredicate(preds));
+                if (string.Equals(alias, get.Alias, StringComparison.OrdinalIgnoreCase))
+                {
+                    matched.AddRange(preds);
+                }
+                else if (preds.Count > 0)
+                {
+                    if (residual is not null)
+                    {
+                        residual.AddRange(preds);
+                    }
+                    else
+                    {
+                        matched.AddRange(preds);
+                    }
+                }
+            }
+
+            if (matched.Count > 0)
+            {
+                return new LogSelect(get, matched.Count == 1 ? matched[0] : new AndFilterPredicate(matched));
             }
 
             return get;
@@ -1307,7 +1382,7 @@ public static class QueryToLogicalTreeBuilder
                 if (TryResolveColumnRef(distinctPred.FirstExpression, tablesByAlias, out var distAlias, out var distCol))
                 {
                     aliases.Add(distAlias);
-                    var distinctOp = distinctPred.IsNot ? ComparisonOperator.NotEqual : ComparisonOperator.Equal;
+                    var distinctOp = distinctPred.IsNot ? ComparisonOperator.Equal : ComparisonOperator.NotEqual;
                     if (TryResolveColumnRef(distinctPred.SecondExpression, tablesByAlias, out var rhsDistAlias, out var rhsDistCol))
                     {
                         aliases.Add(rhsDistAlias);
@@ -1316,7 +1391,7 @@ public static class QueryToLogicalTreeBuilder
 
                     var (distVal, distUnknown) = ExtractConstantOrVariable(distinctPred.SecondExpression);
                     return distVal is null && !distUnknown
-                        ? (new ColumnNullPredicate(distCol, distinctPred.IsNot), aliases)
+                        ? (new ColumnNullPredicate(distCol, !distinctPred.IsNot), aliases)
                         : (new ColumnComparisonPredicate(distCol, distinctOp, distVal, distUnknown), aliases);
                 }
 
@@ -1480,6 +1555,11 @@ public static class QueryToLogicalTreeBuilder
                 _ => colCmp.Operator,
             },
         },
+        ColumnBetweenPredicate { IsUnknownVariable: false, LowValue: not null, HighValue: not null } btw => new OrFilterPredicate(
+        [
+            new ColumnComparisonPredicate(btw.ColumnName, btw.LowInclusive ? ComparisonOperator.LessThan : ComparisonOperator.LessThanOrEqual, btw.LowValue),
+            new ColumnComparisonPredicate(btw.ColumnName, btw.HighInclusive ? ComparisonOperator.GreaterThan : ComparisonOperator.GreaterThanOrEqual, btw.HighValue),
+        ]),
         ColumnNullPredicate nullPred => nullPred with { IsNotNull = !nullPred.IsNotNull },
         ColumnInListPredicate inList => inList with { IsNot = !inList.IsNot },
         ColumnLikePredicate likePred => likePred with { IsNot = !likePred.IsNot },

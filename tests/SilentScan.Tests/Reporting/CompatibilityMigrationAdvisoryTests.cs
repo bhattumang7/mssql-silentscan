@@ -193,7 +193,7 @@ public sealed class CompatibilityMigrationAdvisoryTests
             AS
             BEGIN
                 SELECT Id, CustomerId FROM dbo.Orders WHERE Id = 1;
-                SELECT Id, ROW_NUMBER() OVER (ORDER BY Id) AS Rn FROM dbo.Orders;
+                SELECT Id FROM dbo.MissingTable;
             END;
             """;
 
@@ -210,7 +210,7 @@ public sealed class CompatibilityMigrationAdvisoryTests
         Assert.Equal(2, advisory.PlanCoverage!.TotalStatements);
         Assert.Equal(1, advisory.PlanCoverage.ModeledStatements);
         Assert.Equal(1, advisory.PlanCoverage.UnmodeledStatements);
-        Assert.Contains(advisory.PlanCoverage.UnmodeledReasons, r => r.Reason.Contains("Window", StringComparison.OrdinalIgnoreCase) && r.Count == 1);
+        Assert.Contains(advisory.PlanCoverage.UnmodeledReasons, r => r.Reason.Contains("Unresolved table", StringComparison.OrdinalIgnoreCase) && r.Count == 1);
     }
 
     [Fact]

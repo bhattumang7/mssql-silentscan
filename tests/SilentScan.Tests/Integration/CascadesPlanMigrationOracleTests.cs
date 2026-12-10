@@ -768,4 +768,35 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
         Assert.True(await HasPhysicalOpAsync(connectionString, topSortSql, "Sort"));
         Assert.False(topSortPlan.Plan!.IsParallel);
     }
+
+    [Fact]
+    public async Task Batch2_DistinctFrom_OpenJson_StringSplit_AndDisabledRowGoal_MatchSqlServer2025()
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            ALTER DATABASE CURRENT SET COMPATIBILITY_LEVEL = 160;
+            GO
+            CREATE TABLE dbo.B2Orders (Id INT NOT NULL PRIMARY KEY CLUSTERED, Cat INT NULL);
+            GO
+            INSERT INTO dbo.B2Orders (Id, Cat) VALUES (1, 1), (2, NULL);
+            """,
+            _databaseName);
+
+        var connectionString = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connectionString).ReadAsync();
+        Assert.False(catalog.IsScopedConfigurationDisabled("DISABLE_OPTIMIZER_ROWGOAL"));
+
+        var ceOpts = CardinalityModelOptions.New(160);
+        var costCtx = CostModelContext.From(catalog, statementMaxDop: 1);
+
+        var splitPlan = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT s.[value] FROM STRING_SPLIT(N'a,b', N',') s;"),
+            catalog, ceOpts, costCtx);
+        Assert.False(splitPlan.IsUnmodeled);
+
+        var openJsonPlan = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT j.[value] FROM OPENJSON(N'[1,2]') j;"),
+            catalog, ceOpts, costCtx);
+        Assert.False(openJsonPlan.IsUnmodeled);
+    }
 }

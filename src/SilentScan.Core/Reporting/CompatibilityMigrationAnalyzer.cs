@@ -261,6 +261,8 @@ public static class CompatibilityMigrationAnalyzer
         UnparameterizedDynamicSqlFinding f => FindingRuleIds.UnparameterizedDynamicSqlRuleId(f.Kind),
         MaxTypedColumnFinding f => FindingRuleIds.MaxTypedColumnRuleId(f.Kind),
         DynamicDataMaskingFinding f => FindingRuleIds.DynamicDataMaskingRuleId(f.Kind),
+        CompatibilityPerformanceFinding f => FindingRuleIds.CompatibilityPerformanceRuleId(f.Kind),
+        DateTimeEqualityFinding => FindingRuleIds.DateTimeEqualityRuleId,
         _ => finding.GetType().GetProperty("RuleId")?.GetValue(finding) as string ?? fallback,
     };
 

@@ -181,7 +181,7 @@ public static class EmpiricalWorkloadProbeCollector
         HashSet<string> seenKeys)
     {
         if (predicate is ColumnComparisonPredicate { IsUnknownVariable: false, ConstantValue: not null } cmp
-            && cmp.Operator is ComparisonOperator.Equal or ComparisonOperator.GreaterThan or ComparisonOperator.GreaterThanOrEqual
+            && cmp.Operator is ComparisonOperator.GreaterThan or ComparisonOperator.GreaterThanOrEqual
             && IsOrderableColumn(table.FindColumn(cmp.ColumnName)))
         {
             var stat = HistogramEvaluator.FindLeadingColumnStatistics(table, cmp.ColumnName);
@@ -208,7 +208,7 @@ public static class EmpiricalWorkloadProbeCollector
         List<(CatalogTable, string, CatalogTable, string)> joins,
         HashSet<string> seenKeys)
     {
-        if (join.Predicates.Count == 0)
+        if (join.Kind != JoinKind.Inner || join.Predicates.Count == 0)
         {
             return;
         }
@@ -361,7 +361,9 @@ public static class EmpiricalWorkloadProbeCollector
             or SilentScan.Core.TypeInference.SqlTypeCategory.Image
             or SilentScan.Core.TypeInference.SqlTypeCategory.Text
             or SilentScan.Core.TypeInference.SqlTypeCategory.NText
-            or SilentScan.Core.TypeInference.SqlTypeCategory.SqlVariant);
+            or SilentScan.Core.TypeInference.SqlTypeCategory.SqlVariant
+            or SilentScan.Core.TypeInference.SqlTypeCategory.Json
+            or SilentScan.Core.TypeInference.SqlTypeCategory.Vector);
     }
 
     private static bool IsProbeFailure(Exception ex) =>

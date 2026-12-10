@@ -321,8 +321,8 @@ public sealed class CascadesOptimizerUnitTests
         var empirical = new EmpiricalCardinalityContext(
             AscendingKeyRowOverrides: new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase)
             {
-                [EmpiricalCardinalityContext.AscendingKey("dbo.Events", "ColA")] = 200.0,
-                [EmpiricalCardinalityContext.AscendingKey("dbo.Events", "ColB")] = 200.0,
+                [EmpiricalCardinalityContext.AscendingKey("dbo.Events", "ColA")] = 10000.0,
+                [EmpiricalCardinalityContext.AscendingKey("dbo.Events", "ColB")] = 10000.0,
             });
 
         var assessment = PlanRegressionAnalyzer.AnalyzeStatement(
@@ -984,5 +984,49 @@ public sealed class CascadesOptimizerUnitTests
             ParseSelect("SELECT OrderId, Payload FROM dbo.Orders WHERE RegionCode > 0;"),
             catalog, ceOpts, parallelCtx);
         Assert.False(trivialHighCost.Plan!.IsParallel);
+    }
+
+    [Fact]
+    public void Batch2_DistinctFrom_OpenJson_GlobalTvf_OuterWhere_NotBetween_Vector_AndRuleIds()
+    {
+        var catalog = BuildSampleCatalog();
+
+        var isNotDistinctTree = QueryToLogicalTreeBuilder.Build(
+            ParseSelect("SELECT OrderId FROM dbo.Orders WHERE CategoryCode IS NOT DISTINCT FROM 1;"),
+            catalog);
+        var selNotDistinct = Assert.IsType<LogSelect>(isNotDistinctTree);
+        var cmpNotDistinct = Assert.IsType<ColumnComparisonPredicate>(selNotDistinct.Predicate);
+        Assert.Equal(ComparisonOperator.Equal, cmpNotDistinct.Operator);
+
+        var isNotDistinctNullTree = QueryToLogicalTreeBuilder.Build(
+            ParseSelect("SELECT OrderId FROM dbo.Orders WHERE CategoryCode IS NOT DISTINCT FROM NULL;"),
+            catalog);
+        var selNull = Assert.IsType<LogSelect>(isNotDistinctNullTree);
+        var nullPred = Assert.IsType<ColumnNullPredicate>(selNull.Predicate);
+        Assert.False(nullPred.IsNotNull);
+
+        var openJsonTree = QueryToLogicalTreeBuilder.Build(
+            ParseSelect("SELECT j.[value] FROM OPENJSON(N'[1,2]') j;"),
+            catalog);
+        Assert.False(openJsonTree is LogUnmodeled);
+
+        var splitTree = QueryToLogicalTreeBuilder.Build(
+            ParseSelect("SELECT s.[value] FROM STRING_SPLIT(N'a,b', N',') s;"),
+            catalog);
+        Assert.False(splitTree is LogUnmodeled);
+
+        var outerWhereTree = QueryToLogicalTreeBuilder.Build(
+            ParseSelect("SELECT dt.OrderId FROM (SELECT OrderId, CategoryCode FROM dbo.Orders) dt WHERE dt.CategoryCode = 1;"),
+            catalog);
+        Assert.IsType<LogSelect>(outerWhereTree);
+
+        var notBetweenTree = QueryToLogicalTreeBuilder.Build(
+            ParseSelect("SELECT OrderId FROM dbo.Orders WHERE NOT (CategoryCode BETWEEN 1 AND 5);"),
+            catalog);
+        var selNotBtw = Assert.IsType<LogSelect>(notBetweenTree);
+        Assert.IsType<OrFilterPredicate>(selNotBtw.Predicate);
+
+        var vecType = SilentScan.Verify.Catalog.LiveTypeMapper.Map("VECTOR");
+        Assert.Equal(SqlTypeCategory.Vector, vecType);
     }
 }

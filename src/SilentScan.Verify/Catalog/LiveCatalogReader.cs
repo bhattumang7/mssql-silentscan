@@ -880,6 +880,9 @@ public sealed class LiveCatalogReader
         "PARAMETER_SNIFFING",
         "BATCH_MODE_ON_ROWSTORE",
         "DISABLE_OPTIMIZER_ROWGOAL",
+        "CE_FEEDBACK",
+        "MEMORY_GRANT_FEEDBACK_PERCENTILE_GRANT",
+        "MEMORY_GRANT_FEEDBACK_PERSISTENCE",
     ];
 
     private static async Task<List<string>> ReadDisabledScopedConfigurationsAsync(SqlConnection connection, CancellationToken cancellationToken)
@@ -888,7 +891,7 @@ public sealed class LiveCatalogReader
         {
             var names = string.Join(", ", BooleanScopedConfigurations.Select(name => $"N'{name}'"));
             await using var command = connection.CreateReadOnlyCommand(
-                $"SELECT name FROM sys.database_scoped_configurations WHERE name IN ({names}) AND LOWER(CAST(value AS NVARCHAR(60))) IN (N'0', N'off');");
+                $"SELECT name FROM sys.database_scoped_configurations WHERE name IN ({names}) AND ((name <> N'DISABLE_OPTIMIZER_ROWGOAL' AND LOWER(CAST(value AS NVARCHAR(60))) IN (N'0', N'off')) OR (name = N'DISABLE_OPTIMIZER_ROWGOAL' AND LOWER(CAST(value AS NVARCHAR(60))) IN (N'1', N'on')));");
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
             var disabled = new List<string>();
             while (await reader.ReadAsync(cancellationToken))

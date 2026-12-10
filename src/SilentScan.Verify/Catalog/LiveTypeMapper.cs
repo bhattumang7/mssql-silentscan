@@ -38,6 +38,7 @@ public static class LiveTypeMapper
         "DATETIMEOFFSET" => SqlTypeCategory.DateTimeOffset,
         "XML" => SqlTypeCategory.Xml,
         "JSON" => SqlTypeCategory.Json,
+        "VECTOR" => SqlTypeCategory.Vector,
         "HIERARCHYID" => SqlTypeCategory.HierarchyId,
         "GEOMETRY" => SqlTypeCategory.Geometry,
         "GEOGRAPHY" => SqlTypeCategory.Geography,

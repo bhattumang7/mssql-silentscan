@@ -505,7 +505,7 @@ public static class PlanRegressionAnalyzer
         }
 
         if (predicate is ColumnComparisonPredicate { IsUnknownVariable: false, ConstantValue: not null } cmp
-            && cmp.Operator != ComparisonOperator.NotEqual)
+            && cmp.Operator is ComparisonOperator.Equal or ComparisonOperator.GreaterThan or ComparisonOperator.GreaterThanOrEqual)
         {
             return TryResolveSingleAscendingKey(table, cmp, empirical);
         }
@@ -517,7 +517,7 @@ public static class PlanRegressionAnalyzer
             for (var i = 0; i < andPred.Children.Count; i++)
             {
                 if (andPred.Children[i] is ColumnComparisonPredicate { IsUnknownVariable: false, ConstantValue: not null } childCmp
-                    && childCmp.Operator != ComparisonOperator.NotEqual
+                    && childCmp.Operator is ComparisonOperator.Equal or ComparisonOperator.GreaterThan or ComparisonOperator.GreaterThanOrEqual
                     && TryResolveSingleAscendingKey(table, childCmp, empirical) is { } ascRows)
                 {
                     if (andPred.Children.Count == 1)
@@ -561,9 +561,20 @@ public static class PlanRegressionAnalyzer
 
         var stat = HistogramEvaluator.FindLeadingColumnStatistics(table, cmp.ColumnName);
         var maxKey = stat?.HistogramSteps.Select(s => s.RangeHighKey).LastOrDefault(k => k is not null);
-        return maxKey is not null && HistogramEvaluator.CompareKeys(cmp.ConstantValue, maxKey) > 0
-            ? Math.Max(1.0, ascRows)
-            : null;
+        if (maxKey is null || HistogramEvaluator.CompareKeys(cmp.ConstantValue, maxKey) <= 0)
+        {
+            return null;
+        }
+
+        if (cmp.Operator == ComparisonOperator.Equal)
+        {
+            var distinct = stat is not null
+                ? HistogramEvaluator.DistinctCount(stat, Math.Max(1.0, table.RowCount ?? 1.0))
+                : 1.0;
+            return Math.Max(1.0, ascRows / Math.Max(1.0, distinct));
+        }
+
+        return Math.Max(1.0, ascRows);
     }
 
     private static double ResolveEmpiricalJoinRows(
