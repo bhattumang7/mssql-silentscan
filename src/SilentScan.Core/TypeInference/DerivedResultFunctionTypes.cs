@@ -281,20 +281,31 @@ public static class DerivedResultFunctionTypes
         }
 
         var all = separator is null ? parts : [.. parts, separator];
+        Collation? collation = null;
+        foreach (var part in all)
+        {
+            if (ExpressionTypeInferencer.IsAmbiguousCollationConflict(collation, part!.Collation))
+            {
+                return null;
+            }
+
+            collation = ExpressionTypeInferencer.DominantCollation(collation, part.Collation);
+        }
+
         var unicode = all.Any(p => p!.IsUnicodeString);
         var category = unicode ? SqlTypeCategory.NVarChar : SqlTypeCategory.VarChar;
         if (all.Any(p => p!.IsMax))
         {
-            return new SqlType(category, IsMax: true);
+            return new SqlType(category, Collation: collation, IsMax: true);
         }
 
         if (all.Any(p => p!.Length is null))
         {
-            return new SqlType(category, LengthKnown: false);
+            return new SqlType(category, Collation: collation, LengthKnown: false);
         }
 
         var total = parts.Sum(p => (long)p!.Length!.Value) + (separator is null ? 0 : (long)separator.Length!.Value * (parts.Count - 1));
-        return new SqlType(category, Length: (int)Math.Min(total, unicode ? UnicodeCap : NonUnicodeCap));
+        return new SqlType(category, Length: (int)Math.Min(total, unicode ? UnicodeCap : NonUnicodeCap), Collation: collation);
     }
 
     private static bool IsIntegerCategory(SqlType? type) =>

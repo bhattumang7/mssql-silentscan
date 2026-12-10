@@ -670,12 +670,12 @@ public static class ExpressionTypeInferencer
         return new SqlType(winnerCategory, Length: length, LengthKnown: length is not null);
     }
 
-    private static bool IsAmbiguousCollationConflict(Collation? left, Collation? right) =>
+    internal static bool IsAmbiguousCollationConflict(Collation? left, Collation? right) =>
         left is not null && right is not null
         && !string.Equals(left.Name, right.Name, StringComparison.OrdinalIgnoreCase)
         && left.CoercibilityRank == right.CoercibilityRank;
 
-    private static Collation? DominantCollation(Collation? left, Collation? right)
+    internal static Collation? DominantCollation(Collation? left, Collation? right)
     {
         if (left is null)
         {

@@ -133,8 +133,11 @@ public static class OuterJoinPredicateCollapseScanner
 
                 case BooleanTernaryExpression between:
                     InspectOperand(between.FirstExpression, nullSupplyingAliases);
-                    InspectOperand(between.SecondExpression, nullSupplyingAliases);
-                    InspectOperand(between.ThirdExpression, nullSupplyingAliases);
+                    if (between.TernaryExpressionType == BooleanTernaryExpressionType.Between)
+                    {
+                        InspectOperand(between.SecondExpression, nullSupplyingAliases);
+                        InspectOperand(between.ThirdExpression, nullSupplyingAliases);
+                    }
                     break;
 
                 case DistinctPredicate { IsNot: true } distinct when IsNonNullLiteral(distinct.SecondExpression):
@@ -198,8 +201,11 @@ public static class OuterJoinPredicateCollapseScanner
                     break;
                 case BooleanTernaryExpression between:
                     InspectOperand(between.FirstExpression, nullSupplyingAliases);
-                    InspectOperand(between.SecondExpression, nullSupplyingAliases);
-                    InspectOperand(between.ThirdExpression, nullSupplyingAliases);
+                    if (between.TernaryExpressionType == BooleanTernaryExpressionType.NotBetween)
+                    {
+                        InspectOperand(between.SecondExpression, nullSupplyingAliases);
+                        InspectOperand(between.ThirdExpression, nullSupplyingAliases);
+                    }
                     break;
             }
         }

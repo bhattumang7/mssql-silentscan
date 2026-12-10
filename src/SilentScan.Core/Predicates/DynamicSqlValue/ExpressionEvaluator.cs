@@ -57,7 +57,7 @@ public static class ExpressionEvaluator
             case UnaryExpression { UnaryExpressionType: UnaryExpressionType.Positive } unary:
                 return Fold(unary.Expression, state, sourcePath, cap, catalog);
 
-            case BinaryExpression { BinaryExpressionType: BinaryExpressionType.Add } binary:
+            case BinaryExpression { BinaryExpressionType: BinaryExpressionType.Add or BinaryExpressionType.Concat } binary:
                 return FoldConcatenation(binary, state, sourcePath, cap, catalog);
 
             case BinaryExpression:

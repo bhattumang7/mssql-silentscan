@@ -36,13 +36,19 @@ internal static class CursorModelDowngrade
             return (declared, reason, "STATIC read-only snapshot");
         }
 
-        return !isKeyset && OrdersWithoutSupportingIndex(definition.Select, catalog)
-            ? (declared, "an ORDER BY no index supports", "KEYSET cursor")
-            : null;
+        if (!isKeyset && OrdersWithoutSupportingIndex(definition.Select, catalog, out var heapWithoutKeyset))
+        {
+            return heapWithoutKeyset
+                ? (declared, "an ORDER BY no index supports on a table with no unique index", "STATIC read-only snapshot")
+                : (declared, "an ORDER BY no index supports", "KEYSET cursor");
+        }
+
+        return null;
     }
 
-    private static bool OrdersWithoutSupportingIndex(SelectStatement select, DatabaseCatalog catalog)
+    private static bool OrdersWithoutSupportingIndex(SelectStatement select, DatabaseCatalog catalog, out bool heapWithoutKeyset)
     {
+        heapWithoutKeyset = false;
         if (select.WithCtesAndXmlNamespaces is not null
             || select.QueryExpression is not QuerySpecification
             {
@@ -52,8 +58,7 @@ internal static class CursorModelDowngrade
                 OrderByClause: { } order,
                 FromClause.TableReferences: [NamedTableReference named],
             }
-            || catalog.Find(catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(named.SchemaObject))) is not { Kind: CatalogTableKind.Table } table
-            || !table.Indexes.Any(index => index.IsUnique && IsActiveBTreeIndex(index)))
+            || catalog.Find(catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(named.SchemaObject))) is not { Kind: CatalogTableKind.Table } table)
         {
             return false;
         }
@@ -63,8 +68,14 @@ internal static class CursorModelDowngrade
                 ? (Name: (string?)column.Value, Descending: element.SortOrder == SortOrder.Descending)
                 : (Name: (string?)null, Descending: false))
             .ToList();
-        return ordered.All(col => col.Name is not null && table.Columns.Any(known => catalog.IdentifierComparer.Equals(known.Name, col.Name)))
-            && !table.Indexes.Any(index => IndexSupportsOrder(index, ordered, catalog.IdentifierComparer));
+        if (!ordered.All(col => col.Name is not null && table.Columns.Any(known => catalog.IdentifierComparer.Equals(known.Name, col.Name)))
+            || table.Indexes.Any(index => IndexSupportsOrder(index, ordered, catalog.IdentifierComparer)))
+        {
+            return false;
+        }
+
+        heapWithoutKeyset = table.Indexes.All(index => !IsActiveBTreeIndex(index) || (!index.IsUnique && !index.IsClustered));
+        return true;
     }
 
     private static bool IndexSupportsOrder(

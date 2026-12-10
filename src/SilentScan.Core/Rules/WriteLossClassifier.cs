@@ -472,7 +472,7 @@ public static partial class WriteLossClassifier
         SqlType target, SqlType source, ScalarExpression? expression, Func<ScalarExpression, SqlType?>? operandType)
     {
         if (target is not { IsStringFamily: true, IsUnicodeString: false, IsMax: false, Length: { } targetLength, Collation.IsUtf8: true }
-            || !source.IsUnicodeString
+            || !(source.IsUnicodeString || (source.IsNonUnicodeString && source.Collation is not { IsUtf8: true }))
             || !(source.IsMax || source.Length * LargestUtf8BytesPerUtf16Unit > targetLength))
         {
             return false;

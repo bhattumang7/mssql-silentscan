@@ -243,7 +243,7 @@ public static class TypedPredicateExtractor
                 ParenthesisExpression parenthesis => Terms(parenthesis.Expression),
                 StringLiteral literal => [LengthTerm.Of(literal.Value.Length)],
                 VariableReference variable => [LengthTerm.OfVariable(variable.Name)],
-                BinaryExpression { BinaryExpressionType: BinaryExpressionType.Add } addition =>
+                BinaryExpression { BinaryExpressionType: BinaryExpressionType.Add or BinaryExpressionType.Concat } addition =>
                     Joined([addition.FirstExpression, addition.SecondExpression]),
                 FunctionCall { CallTarget: null } call when call.FunctionName.Value.Equals("CONCAT", StringComparison.OrdinalIgnoreCase) =>
                     Joined(call.Parameters),

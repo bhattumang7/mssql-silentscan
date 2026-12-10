@@ -392,7 +392,8 @@ public static class DynamicSqlTransfer
         {
             var existing = state.TryGetValue(name, out var existingValue) ? existingValue : HavocOrTaint("variable-not-in-scope", span, declaredType);
 
-            if (declaredType is { Category: SqlTypeCategory.TinyInt or SqlTypeCategory.SmallInt or SqlTypeCategory.Int or SqlTypeCategory.BigInt }
+            if (kind == AssignmentKind.AddEquals
+                && declaredType is { Category: SqlTypeCategory.TinyInt or SqlTypeCategory.SmallInt or SqlTypeCategory.Int or SqlTypeCategory.BigInt }
                 && ExpressionEvaluator.TryLiteralAsInteger(existing, out var existingInt)
                 && ExpressionEvaluator.FoldInteger(expression, state, context.SourcePath, context.Cap, out var addValue))
             {
