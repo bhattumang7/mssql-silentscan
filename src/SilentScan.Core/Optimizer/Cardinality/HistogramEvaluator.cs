@@ -273,7 +273,7 @@ public static class HistogramEvaluator
 
         if (!anyInRange && anyOutOfRange)
         {
-            return EvaluateOutOfRangeEquality(stat, total, options);
+            return EvaluateOutOfRangeEquality(stat, tableRows, total, options);
         }
 
         return CardinalityConstants.ClampSelectivity(sum);
@@ -326,7 +326,7 @@ public static class HistogramEvaluator
         if (CompareKeys(value, nonNullSteps[0].RangeHighKey) < 0
             || CompareKeys(value, nonNullSteps[^1].RangeHighKey) > 0)
         {
-            return EvaluateOutOfRangeEquality(stat, total, options);
+            return EvaluateOutOfRangeEquality(stat, tableRows, total, options);
         }
 
         foreach (var step in nonNullSteps)
@@ -349,7 +349,8 @@ public static class HistogramEvaluator
 
     private static double EvaluateOutOfRangeEquality(
         CatalogStatisticsInfo stat,
-        double totalRows,
+        double tableRows,
+        double histRows,
         CardinalityModelOptions options)
     {
         if (options.Estimator == CardinalityEstimator.Legacy || options.DisableAscendingKeyLogic)
@@ -363,18 +364,25 @@ public static class HistogramEvaluator
             return 0.0;
         }
 
-        var histRows = TotalHistogramRows(stat, totalRows);
+        var effectiveTableRows = tableRows > 0.0 ? tableRows : histRows;
+        var estimatedAddedRows = Math.Max(0.0, (modRows + (effectiveTableRows - histRows)) * 0.5);
+        if (estimatedAddedRows <= 0.0)
+        {
+            return 0.0;
+        }
+
         var distinct = DistinctCount(stat, histRows);
-        var denom = Math.Max(1.0, histRows + modRows);
+        var denom = Math.Max(1.0, histRows + estimatedAddedRows);
         double estRows;
         if (options.EffectiveCompatibilityLevel >= 170 || options.QueryOptimizerHotfixesEnabled)
         {
-            estRows = Math.Min(modRows / distinct, Math.Sqrt(denom));
+            var netAdded = Math.Max(1.0, effectiveTableRows - histRows);
+            estRows = Math.Min(netAdded / distinct, Math.Sqrt(denom));
         }
         else
         {
             var avgFreq = histRows / distinct;
-            var cappedFreq = Math.Min(avgFreq, modRows);
+            var cappedFreq = Math.Min(avgFreq, estimatedAddedRows);
             estRows = Math.Min(cappedFreq, Math.Sqrt(denom));
         }
 
@@ -458,7 +466,7 @@ public static class HistogramEvaluator
 
         if (IsStrictlyOutOfBounds(steps, low, lowInclusive, high, highInclusive))
         {
-            return EvaluateOutOfRangeInterval(stat, total, isTwoSided: low is not null && high is not null, options);
+            return EvaluateOutOfRangeInterval(stat, tableRows, total, isTwoSided: low is not null && high is not null, options);
         }
 
         var matched = 0.0;
@@ -504,6 +512,7 @@ public static class HistogramEvaluator
 
     private static double EvaluateOutOfRangeInterval(
         CatalogStatisticsInfo stat,
+        double tableRows,
         double histRows,
         bool isTwoSided,
         CardinalityModelOptions? options)
@@ -519,11 +528,18 @@ public static class HistogramEvaluator
             return 0.0;
         }
 
-        var denom = Math.Max(1.0, histRows + modRows);
+        var effectiveTableRows = tableRows > 0.0 ? tableRows : histRows;
+        var estimatedAddedRows = Math.Max(0.0, (modRows + (effectiveTableRows - histRows)) * 0.5);
+        if (estimatedAddedRows <= 0.0)
+        {
+            return 0.0;
+        }
+
+        var denom = Math.Max(1.0, histRows + estimatedAddedRows);
         var factor = isTwoSided
             ? CardinalityConstants.SelectivityGreaterThan * CardinalityConstants.SelectivityGreaterThan
             : CardinalityConstants.SelectivityGreaterThan;
-        var estRows = modRows * factor;
+        var estRows = estimatedAddedRows * factor;
         return CardinalityConstants.ClampSelectivity(estRows / denom);
     }
 

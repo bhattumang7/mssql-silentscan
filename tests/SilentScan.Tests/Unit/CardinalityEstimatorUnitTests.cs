@@ -611,7 +611,7 @@ public sealed class CardinalityEstimatorUnitTests
         var eqUnkLeg = FilterCardinalityEstimator.EstimateRows(t, new ColumnComparisonPredicate("B", ComparisonOperator.Equal, null, IsUnknownVariable: true), legacy110);
         Assert.InRange(eqUnkLeg, 490.0, 510.0);
 
-        var oor170 = HistogramEvaluator.EvaluateEquality(nullStat, 999, 10000.0, new170) * 10500.0;
+        var oor170 = HistogramEvaluator.EvaluateEquality(nullStat, 999, 10500.0, new170) * 10500.0;
         Assert.InRange(oor170, 40.0, 55.0);
     }
 
@@ -678,7 +678,7 @@ public sealed class CardinalityEstimatorUnitTests
         var notInVars = new ColumnInListPredicate("A", [null, null], IsNot: true, HasUnknownVariables: true);
         Assert.InRange(FilterCardinalityEstimator.EstimateRows(t, notInVars, new160), 8_450.0, 8_600.0);
 
-        var oobTwoSided = HistogramEvaluator.EvaluateInterval(statA, 500, true, 600, true, 10_000.0, new160) * 11_000.0;
+        var oobTwoSided = HistogramEvaluator.EvaluateInterval(statA, 500, true, 600, true, 11_000.0, new160) * 11_000.0;
         Assert.InRange(oobTwoSided, 85.0, 95.0);
 
         var t2 = new CatalogTable(

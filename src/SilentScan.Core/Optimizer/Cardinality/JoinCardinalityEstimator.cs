@@ -221,6 +221,11 @@ public static class JoinCardinalityEstimator
                         ? Math.Max(rightMultiDensity.Value, 1.0 / Math.Max(1.0, right.FilteredRows))
                         : 0.0;
                     var multiSel = dL > 0.0 && dR > 0.0 ? Math.Min(dL, dR) : (dL > 0.0 ? dL : dR);
+                    foreach (var eq in eqPreds)
+                    {
+                        multiSel = Math.Min(multiSel, EstimateSinglePredicateInnerSelectivity(left, right, eq, options));
+                    }
+
                     selectivity *= CardinalityConstants.ClampSelectivity(multiSel);
                 }
                 else
@@ -243,17 +248,14 @@ public static class JoinCardinalityEstimator
 
         if (options.Estimator == CardinalityEstimator.New && predicates.Count >= 2 && otherPreds.Count > 0)
         {
-            var cLFilt = Math.Max(1.0, left.FilteredRows);
-            var cRFilt = Math.Max(1.0, right.FilteredRows);
-            var simpleSel = Math.Max(cLFilt, cRFilt) / (cLFilt * cRFilt);
+            var useSimple = UseSimpleContainment(options);
+            var cL = Math.Max(1.0, useSimple ? left.FilteredRows : left.BaseRows);
+            var cR = Math.Max(1.0, useSimple ? right.FilteredRows : right.BaseRows);
+            var simpleSel = Math.Max(cL, cR) / (cL * cR);
             if (eqPreds.Count == 0 || (options.EffectiveCompatibilityLevel < 130 && !options.QueryOptimizerHotfixesEnabled))
             {
                 return CardinalityConstants.ClampSelectivity(simpleSel);
             }
-
-            var useSimple = UseSimpleContainment(options);
-            var cL = Math.Max(1.0, useSimple ? left.FilteredRows : left.BaseRows);
-            var cR = Math.Max(1.0, useSimple ? right.FilteredRows : right.BaseRows);
             double dL;
             double dR;
             if (eqPreds.Count == 1)
@@ -759,7 +761,7 @@ public static class JoinCardinalityEstimator
             var sharedFilterSel = FilterCardinalityEstimator.EstimateSelectivity(left.Table, left.FilterPredicate, options);
             if (sharedFilterSel is > 0.0 and < 1.0)
             {
-                return CardinalityConstants.ClampSelectivity(sel / (sharedFilterSel * sharedFilterSel));
+                return CardinalityConstants.ClampSelectivity(sel / sharedFilterSel);
             }
         }
 
@@ -1044,7 +1046,7 @@ public static class JoinCardinalityEstimator
             ? CollectMergedBoundaries(leftSteps, rightSteps)
             : CollectCoarseBoundaries(leftSteps, rightSteps);
         var matchedPairs = 0.0;
-        var cumLeftRows = HistogramEvaluator.NullRows(lStat);
+        var cumLeftRows = 0.0;
         object? prevBound = null;
 
         foreach (var bound in boundaries)
