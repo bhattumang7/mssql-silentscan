@@ -29,7 +29,7 @@ public static class MemoryGrantCalculator
         var safeRows = Math.Max(1.0, estimatedRows);
         if (isBatchMode)
         {
-            const double batchRequiredKb = 3224.0;
+            const double batchRequiredKb = 152.0;
             const double batchMinFloorKb = 65536.0;
             var dataKb = Math.Ceiling((safeRows * safeBytes) / 1024.0);
             var batchSerialDesKb = batchRequiredKb + Math.Max(batchMinFloorKb, dataKb * 1.5);
@@ -63,7 +63,7 @@ public static class MemoryGrantCalculator
         int dop = 1)
     {
         var safeDop = Math.Max(1, dop);
-        var requiredPages = isBatchMode ? (isHashJoin ? 512.0 : 384.0) : 128.0;
+        var requiredPages = isBatchMode ? (isHashJoin ? 128.0 : 384.0) : 128.0;
         var safeRows = Math.Max(1.0, estimatedBuildRows);
         var safeBytes = Math.Max(8, buildRowBytes);
         var rowsPerPage = Math.Max(1.0, Math.Floor(8096.0 / (safeBytes + 2.0)));
@@ -88,22 +88,23 @@ public static class MemoryGrantCalculator
             DesiredKb: serialDesKb + (safeDop - 1) * serialReqKb);
     }
 
-    public static double EstimateSortSpillIo(double actualRows, int avgRowBytes, double grantedMemoryKb)
+    public static double EstimateSortSpillIo(double actualRows, int avgRowBytes, double grantedMemoryKb, int dop = 1)
     {
-        var safeRows = Math.Max(1.0, actualRows);
+        var safeDop = Math.Max(1, dop);
+        var perThreadRows = Math.Max(1.0, actualRows / safeDop);
         var safeBytes = Math.Max(8, avgRowBytes);
-        var actualPages = Math.Max(
+        var actualPagesPerThread = Math.Max(
             1.0,
-            Math.Ceiling((safeRows * (safeBytes + CostConstants.SortOverheadBytesPerRow)) / CostConstants.PageSizeBytes));
-        var grantedPages = Math.Max(2.0, grantedMemoryKb / 8.0);
+            Math.Ceiling((perThreadRows * (safeBytes + CostConstants.SortOverheadBytesPerRow)) / CostConstants.PageSizeBytes));
+        var grantedPagesPerThread = Math.Max(2.0, (grantedMemoryKb / safeDop) / 8.0);
 
-        if (actualPages <= grantedPages)
+        if (actualPagesPerThread <= grantedPagesPerThread)
         {
             return 0.0;
         }
 
-        var passes = Math.Max(1.0, Math.Ceiling(Math.Log(actualPages) / Math.Log(grantedPages)) - 1.0);
-        return CostConstants.SortIoPerPage * actualPages * passes;
+        var passes = Math.Max(1.0, Math.Ceiling(Math.Log(actualPagesPerThread) / Math.Log(grantedPagesPerThread)) - 1.0);
+        return CostConstants.SortIoPerPage * actualPagesPerThread * passes * safeDop;
     }
 
     public static double EstimateHashSpillIo(
@@ -111,21 +112,23 @@ public static class MemoryGrantCalculator
         int buildRowBytes,
         double actualProbeRows,
         int probeRowBytes,
-        double grantedMemoryKb)
+        double grantedMemoryKb,
+        int dop = 1)
     {
-        var grantedBytes = Math.Max(CostConstants.PageSizeBytes * 16.0, grantedMemoryKb * 1024.0);
-        var actualBuildBytes = Math.Max(1.0, actualBuildRows) * (Math.Max(8, buildRowBytes) + HashEntryOverheadBytes);
-        if (actualBuildBytes <= grantedBytes)
+        var safeDop = Math.Max(1, dop);
+        var grantedBytesPerThread = Math.Max(CostConstants.PageSizeBytes * 16.0, (grantedMemoryKb / safeDop) * 1024.0);
+        var actualBuildBytesPerThread = Math.Max(1.0, actualBuildRows / safeDop) * (Math.Max(8, buildRowBytes) + HashEntryOverheadBytes);
+        if (actualBuildBytesPerThread <= grantedBytesPerThread)
         {
             return 0.0;
         }
 
-        var availExtents = (grantedBytes / CostConstants.PageSizeBytes) / 8.0;
+        var availExtents = (grantedBytesPerThread / CostConstants.PageSizeBytes) / 8.0;
         var fanOut = Math.Clamp(Math.Floor(availExtents * 0.6), 2.0, 100.0);
-        var spillLevel = Math.Max(1.0, Math.Ceiling(Math.Log(actualBuildBytes / grantedBytes) / Math.Log(fanOut)));
+        var spillLevel = Math.Max(1.0, Math.Ceiling(Math.Log(actualBuildBytesPerThread / grantedBytesPerThread) / Math.Log(fanOut)));
 
-        var buildPages = actualBuildBytes / CostConstants.PageSizeBytes;
-        var probePages = (Math.Max(0.0, actualProbeRows) * Math.Max(8, probeRowBytes)) / CostConstants.PageSizeBytes;
-        return CostConstants.HashSpillIoPerPage * spillLevel * (buildPages + probePages);
+        var buildPages = actualBuildBytesPerThread / CostConstants.PageSizeBytes;
+        var probePages = (Math.Max(0.0, actualProbeRows / safeDop) * Math.Max(8, probeRowBytes)) / CostConstants.PageSizeBytes;
+        return CostConstants.HashSpillIoPerPage * spillLevel * (buildPages + probePages) * safeDop;
     }
 }

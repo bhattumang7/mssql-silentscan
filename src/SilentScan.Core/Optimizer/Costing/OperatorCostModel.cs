@@ -341,10 +341,11 @@ public static class OperatorCostModel
 
         var grant = MemoryGrantCalculator.EstimateHashGrant(safeBuild, build.RowBytes, safeProbe, probe.RowBytes, opts.BatchMode, isHashJoin: true, dop: dop);
         var effectiveGrantKb = opts.MemoryGrantOverrideKb ?? (ctx.AvailableMemoryBytes / 1024.0);
-        var spillIo = MemoryGrantCalculator.EstimateHashSpillIo(safeBuild, build.RowBytes, safeProbe, probe.RowBytes, effectiveGrantKb);
+        var spillIo = MemoryGrantCalculator.EstimateHashSpillIo(safeBuild, build.RowBytes, safeProbe, probe.RowBytes, effectiveGrantKb, dop) / dop;
 
         if (opts.BatchMode)
         {
+            spillIo /= 3.0;
             var speedup = dop > 1 ? CostConstants.BatchModeCpuSpeedup : CostConstants.BatchModeSerialCpuSpeedup;
             rawCpu /= speedup;
         }
@@ -449,17 +450,13 @@ public static class OperatorCostModel
 
         var grant = MemoryGrantCalculator.EstimateSortGrant(effectiveSortRows, safeBytes, opts.IsTopNSort, opts.TopN, opts.BatchMode, dop: dop);
         var effectiveGrantKb = opts.MemoryGrantOverrideKb ?? (ctx.AvailableMemoryBytes / 1024.0);
-        var spillIo = MemoryGrantCalculator.EstimateSortSpillIo(effectiveSortRows, safeBytes, effectiveGrantKb);
+        var spillIo = MemoryGrantCalculator.EstimateSortSpillIo(effectiveSortRows, safeBytes, effectiveGrantKb, dop) / dop;
 
         var nonSpillIo = CostConstants.SortIoPerPage / dop;
         var io = spillIo > 0.0 ? spillIo : nonSpillIo;
         if (opts.BatchMode)
         {
             io /= 3.0;
-        }
-
-        if (opts.BatchMode)
-        {
             var speedup = dop > 1 ? CostConstants.BatchModeCpuSpeedup : CostConstants.BatchModeSerialCpuSpeedup;
             cpu /= speedup;
         }
@@ -519,10 +516,11 @@ public static class OperatorCostModel
 
         var grant = MemoryGrantCalculator.EstimateHashGrant(safeOut, opts.GroupRowBytes, isBatchMode: opts.BatchMode, isHashJoin: false, dop: dop);
         var effectiveGrantKb = opts.MemoryGrantOverrideKb ?? (ctx.AvailableMemoryBytes / 1024.0);
-        var spillIo = MemoryGrantCalculator.EstimateHashSpillIo(safeOut, opts.GroupRowBytes, safeIn, opts.GroupRowBytes, effectiveGrantKb);
+        var spillIo = MemoryGrantCalculator.EstimateHashSpillIo(safeOut, opts.GroupRowBytes, safeIn, opts.GroupRowBytes, effectiveGrantKb, dop) / dop;
 
         if (opts.BatchMode)
         {
+            spillIo /= 3.0;
             var speedup = dop > 1 ? CostConstants.BatchModeCpuSpeedup : CostConstants.BatchModeSerialCpuSpeedup;
             cpu /= speedup;
         }

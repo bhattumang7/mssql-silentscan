@@ -1326,7 +1326,7 @@ public static class QueryToLogicalTreeBuilder
             var alias = named.Alias?.Value ?? table.Name;
             tablesByAlias[alias] = table;
             columnsByAlias.TryAdd(alias, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
-            return new LogGet(table, alias, []);
+            return new LogGet(table, alias, [], TableHints: ExtractTableHints(named.TableHints));
         }
 
         if (ctx.Catalog.TryGetViewDefinitionText(resolvedName, out var viewSql)
@@ -1342,6 +1342,48 @@ public static class QueryToLogicalTreeBuilder
         }
 
         return new LogUnmodeled($"Unresolved table '{qualifiedName}'.");
+    }
+
+    private static LogGetTableHints? ExtractTableHints(IList<TableHint>? hints)
+    {
+        if (hints is null || hints.Count == 0)
+        {
+            return null;
+        }
+
+        List<string>? forcedIndexes = null;
+        var forceSeek = false;
+        var forceScan = false;
+        foreach (var hint in hints)
+        {
+            if (hint is IndexTableHint idxHint)
+            {
+                forcedIndexes ??= [];
+                foreach (var val in idxHint.IndexValues)
+                {
+                    if (val.Identifier?.Value is { } idxName)
+                    {
+                        forcedIndexes.Add(idxName);
+                    }
+                    else if (!string.IsNullOrEmpty(val.Value))
+                    {
+                        forcedIndexes.Add(val.Value);
+                    }
+                }
+            }
+            else if (hint.HintKind == TableHintKind.ForceSeek)
+            {
+                forceSeek = true;
+            }
+            else if (hint.HintKind == TableHintKind.ForceScan)
+            {
+                forceScan = true;
+            }
+        }
+
+        return forcedIndexes is not null || forceSeek || forceScan
+            ? new LogGetTableHints(forcedIndexes, forceSeek, forceScan)
+            : null;
     }
 
     private static (ILogicalOp Op, Dictionary<string, string?>? ProjectedColumns, Dictionary<string, HashSet<string>>? ComputedInputs) ExpandView(string qualifiedName, string viewSql, ExpansionContext ctx)

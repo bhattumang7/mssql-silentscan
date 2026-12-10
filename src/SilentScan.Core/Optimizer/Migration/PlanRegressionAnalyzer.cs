@@ -254,7 +254,7 @@ public static class PlanRegressionAnalyzer
             PhysicalOperatorKind.ClusteredIndexSeek or PhysicalOperatorKind.IndexSeek
                 => RecostScanOrSeek(plan, baseRows, isSeek: true, empirical, effectiveCtx, activeRowGoal),
             PhysicalOperatorKind.KeyLookup => RecostKeyLookup(plan, children, baseRows, empirical, effectiveCtx),
-            PhysicalOperatorKind.Filter => RecostFilter(plan, children[0], empirical, effectiveCtx),
+            PhysicalOperatorKind.Filter => RecostFilter(plan, children[0], empirical, effectiveCtx, activeRowGoal),
             PhysicalOperatorKind.NestedLoopsJoin => RecostNestedLoops(plan, children, empirical, effectiveCtx, activeRowGoal),
             PhysicalOperatorKind.HashJoin => RecostHashJoin(plan, children, empirical, effectiveCtx, activeRowGoal),
             PhysicalOperatorKind.MergeJoin => RecostMergeJoin(plan, children, empirical, effectiveCtx, activeRowGoal),
@@ -367,11 +367,16 @@ public static class PlanRegressionAnalyzer
         PhysicalPlanNode plan,
         PhysicalPlanNode child,
         EmpiricalCardinalityContext empirical,
-        CostModelContext ctx)
+        CostModelContext ctx,
+        double activeRowGoal)
     {
         var meta = plan.Details;
         var outRows = ResolveEmpiricalFilteredRows(meta.Table, meta.Predicate, plan.EstimatedRows, child.EstimatedRows, empirical);
-        var cost = OperatorCostModel.CostFilter(child.Cost, child.EstimatedRows, ctx);
+        var childGoal = activeRowGoal > 0.0
+            ? PhysicalProperties.CalculateChildRowGoal(child.EstimatedRows, outRows, activeRowGoal)
+            : 0.0;
+        var effectiveIn = childGoal > 0.0 && childGoal < child.EstimatedRows ? childGoal : child.EstimatedRows;
+        var cost = OperatorCostModel.CostFilter(child.Cost, effectiveIn, ctx);
         return (outRows, cost);
     }
 
@@ -629,7 +634,7 @@ public static class PlanRegressionAnalyzer
             : 0.0;
         var effectiveProbeRows = probeGoal > 0.0 && probeGoal < probe.EstimatedRows ? probeGoal : probe.EstimatedRows;
         var effectiveOutRows = activeRowGoal > 0.0 && activeRowGoal < outRows ? activeRowGoal : outRows;
-        var grantKb = plan.Details.CompiledMemoryGrantKb > 0 ? plan.Details.CompiledMemoryGrantKb : (double?)null;
+        var grantKb = CapCompiledGrantKb(plan.Details.CompiledMemoryGrantKb, ctx);
         var cost = OperatorCostModel.CostHashJoin(
             new JoinChildInput(build.Cost, build.EstimatedRows, build.AverageRowBytes),
             new JoinChildInput(probe.Cost, effectiveProbeRows, probe.AverageRowBytes),
@@ -680,7 +685,7 @@ public static class PlanRegressionAnalyzer
         PhysicalPlanNode child,
         CostModelContext ctx)
     {
-        var grantKb = plan.Details.CompiledMemoryGrantKb > 0 ? plan.Details.CompiledMemoryGrantKb : (double?)null;
+        var grantKb = CapCompiledGrantKb(plan.Details.CompiledMemoryGrantKb, ctx);
         var cost = OperatorCostModel.CostSort(
             child.Cost,
             child.EstimatedRows,
@@ -739,7 +744,7 @@ public static class PlanRegressionAnalyzer
         var compiledChildRows = plan.Children.Count > 0 ? Math.Max(1.0, plan.Children[0].EstimatedRows) : 1.0;
         var growthRatio = child.EstimatedRows > compiledChildRows ? child.EstimatedRows / compiledChildRows : 1.0;
         var groups = Math.Min(child.EstimatedRows, Math.Max(1.0, plan.EstimatedRows * growthRatio));
-        var grantKb = plan.Details.CompiledMemoryGrantKb > 0 ? plan.Details.CompiledMemoryGrantKb : (double?)null;
+        var grantKb = CapCompiledGrantKb(plan.Details.CompiledMemoryGrantKb, ctx);
         var cost = OperatorCostModel.CostHashAggregate(
             child.Cost,
             child.EstimatedRows,
@@ -747,6 +752,17 @@ public static class PlanRegressionAnalyzer
             ctx,
             new HashAggregateOptions(plan.AverageRowBytes, plan.Details.KeyColumnCount, plan.Details.HasAggregateExpressions, grantKb, plan.IsBatchMode));
         return (groups, cost);
+    }
+
+    private static double? CapCompiledGrantKb(double compiledGrantKb, CostModelContext ctx)
+    {
+        if (compiledGrantKb <= 0.0)
+        {
+            return null;
+        }
+
+        var availKb = ctx.AvailableMemoryBytes / 1024.0;
+        return availKb > 0.0 ? Math.Min(compiledGrantKb, availKb) : compiledGrantKb;
     }
 
     private static double ResolveEmpiricalFilteredRows(

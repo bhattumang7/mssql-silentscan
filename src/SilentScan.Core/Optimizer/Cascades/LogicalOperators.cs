@@ -8,11 +8,17 @@ public sealed record SortKey(string ColumnName, bool Descending = false);
 
 public interface ILogicalOp;
 
+public sealed record LogGetTableHints(
+    IReadOnlyList<string>? ForcedIndexes = null,
+    bool ForceSeek = false,
+    bool ForceScan = false);
+
 public sealed record LogGet(
     CatalogTable Table,
     string Alias,
     IReadOnlyList<string> RequiredColumns,
-    TableValuedFunctionKind? TvfKind = null) : ILogicalOp;
+    TableValuedFunctionKind? TvfKind = null,
+    LogGetTableHints? TableHints = null) : ILogicalOp;
 
 public sealed record LogSelect(ILogicalOp Child, IFilterPredicate Predicate) : ILogicalOp;
 

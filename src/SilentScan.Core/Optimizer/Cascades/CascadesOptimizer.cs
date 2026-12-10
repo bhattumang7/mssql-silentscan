@@ -128,7 +128,7 @@ public static class CascadesOptimizer
         var rootGroup = memo.GetGroup(rootGroupId);
         if (rootGroup.TableCount < 2
             && !joinHints.HasAny
-            && rootOp is LogGet or LogSelect or LogSort or LogTop
+            && rootOp is LogGet or LogSelect or LogSort or LogTop or LogGroupBy { GroupByColumns.Count: 0, HasAggregateExpressions: true }
             && !HasMultipleIndexChoices(rootOp))
         {
             var trivialSettings = new SearchSettings(false, false, false, default, ceOptions, disableRowGoal);
@@ -148,9 +148,12 @@ public static class CascadesOptimizer
     {
         return op switch
         {
-            LogSelect { Child: LogGet get } sel => get.Table.Indexes.Count(i => IsEligibleSeekIndex(i, sel.Predicate, get.Table)) >= 2,
+            LogSelect { Child: LogGet get } sel => get.Table.Indexes.Count(i => IsEligibleSeekIndex(i, sel.Predicate, get.Table)) >= 2
+                || (get.Table.Indexes.Any(i => !i.IsClustered && !i.IsDisabled)
+                    && get.Table.Indexes.Any(i => i.IsClustered && !i.IsDisabled)),
             LogSort sort => HasMultipleIndexChoices(sort.Child),
             LogTop top => HasMultipleIndexChoices(top.Child),
+            LogGroupBy gb => HasMultipleIndexChoices(gb.Child),
             _ => false,
         };
     }
@@ -650,8 +653,12 @@ public static class CascadesOptimizer
         var totalPages = Math.Max(1.0, table.DataPageCount ?? Math.Ceiling(totalRows / 20.0));
         var avgBytes = group.AverageRowBytes;
 
+        var hints = get.TableHints;
+        var allowScan = hints is not { ForceSeek: true };
+        var allowSeek = hints is not { ForceScan: true };
+
         var clustered = table.Indexes.FirstOrDefault(i => i.IsClustered && !i.IsDisabled && !i.IsColumnstore);
-        if (clustered is not null)
+        if (allowScan && clustered is not null && MatchesIndexHint(clustered, hints, isHeap: false))
         {
             var scanCost = OperatorCostModel.CostRangeScanOrSeek(rowsToRead, totalRows, totalPages, isSeek: partialScan, ctx);
             results.Add(new PhysicalPlanNode(
@@ -668,7 +675,7 @@ public static class CascadesOptimizer
                 ActiveRowGoal = partialScan ? rowsToRead : 0.0,
             });
         }
-        else
+        else if (allowScan && clustered is null && MatchesIndexHint(null, hints, isHeap: true))
         {
             var scanCost = OperatorCostModel.CostRangeScanOrSeek(rowsToRead, totalRows, totalPages, isSeek: partialScan, ctx);
             results.Add(new PhysicalPlanNode(
@@ -685,7 +692,9 @@ public static class CascadesOptimizer
             });
         }
 
-        foreach (var nci in table.Indexes.Where(i => !i.IsClustered && !i.IsFiltered && IsBTreeIndex(i)))
+        if (allowScan)
+        {
+            foreach (var nci in table.Indexes.Where(i => !i.IsClustered && !i.IsFiltered && IsBTreeIndex(i) && MatchesIndexHint(i, hints, isHeap: false)))
         {
             var nciPages = Math.Max(1.0, nci.PageCount ?? Math.Ceiling(totalPages * 0.4));
             var nciOrder = BuildIndexOrder(nci);
@@ -762,8 +771,31 @@ public static class CascadesOptimizer
                 });
             }
         }
+        }
 
         return results;
+    }
+
+    private static bool MatchesIndexHint(CatalogIndex? index, LogGetTableHints? hints, bool isHeap)
+    {
+        if (hints?.ForcedIndexes is not { Count: > 0 } forced)
+        {
+            return true;
+        }
+
+        if (isHeap)
+        {
+            return forced.Any(f => string.Equals(f, "0", StringComparison.OrdinalIgnoreCase));
+        }
+
+        if (index is null)
+        {
+            return false;
+        }
+
+        return forced.Any(f =>
+            string.Equals(f, index.Name, StringComparison.OrdinalIgnoreCase)
+            || (index.IsClustered && string.Equals(f, "1", StringComparison.OrdinalIgnoreCase)));
     }
 
     private static List<PhysicalPlanNode> ImplementSelect(
@@ -780,8 +812,11 @@ public static class CascadesOptimizer
 
         if (childGroup.SingleTable is { } table && sel.Child is LogGet get)
         {
-            AddSeekCandidates(table, get, sel.Predicate, group, settings, ctx, results, required.RowGoal);
-            AddOrIndexUnionCandidates(table, get, sel.Predicate, group, settings, ctx, results, required.RowGoal);
+            if (get.TableHints is not { ForceScan: true })
+            {
+                AddSeekCandidates(table, get, sel.Predicate, group, settings, ctx, results, required.RowGoal);
+                AddOrIndexUnionCandidates(table, get, sel.Predicate, group, settings, ctx, results, required.RowGoal);
+            }
         }
 
         var childRowGoal = PhysicalProperties.CalculateChildRowGoal(childGroup.EstimatedRows, group.EstimatedRows, required.RowGoal);
@@ -836,7 +871,7 @@ public static class CascadesOptimizer
         var filteredRows = Math.Max(1.0, group.EstimatedRows);
         var totalPages = Math.Max(1.0, table.DataPageCount ?? Math.Ceiling(totalRows / 20.0));
 
-        foreach (var index in table.Indexes.Where(i => IsEligibleSeekIndex(i, predicate, table)))
+        foreach (var index in table.Indexes.Where(i => IsEligibleSeekIndex(i, predicate, table) && MatchesIndexHint(i, get.TableHints, isHeap: false)))
         {
             AddIndexCandidate(
                 new SeekLookupArgs(table, index, predicate, group, totalRows, filteredRows, ResolveIndexPages(index, totalPages), totalPages, settings.Parallel, rowGoal),
@@ -2298,17 +2333,52 @@ public static class CascadesOptimizer
         var top = (LogTop)expr.LogicalOp;
         var childId = expr.ChildGroupIds[0];
         var childGroup = memo.GetGroup(childId);
-        var topRowGoal = !settings.DisableRowGoal
+        var isPercentTop = top.Percent is not null;
+        var topRowGoal = !settings.DisableRowGoal && !isPercentTop
             ? (top.ConstantCount is > 0
                 ? top.ConstantCount.Value + (top.Offset ?? 0L)
                 : (top.IsVariable ? group.EstimatedRows + (top.Offset ?? 0L) : 0.0))
             : 0.0;
-        var effectiveGoal = topRowGoal > 0.0 && topRowGoal < childGroup.EstimatedRows ? topRowGoal : 0.0;
+        var combinedGoal = required.RowGoal > 0.0 && topRowGoal > 0.0
+            ? Math.Min(required.RowGoal, topRowGoal)
+            : (topRowGoal > 0.0 ? topRowGoal : required.RowGoal);
+        var effectiveGoal = !isPercentTop && combinedGoal > 0.0 && combinedGoal < childGroup.EstimatedRows ? combinedGoal : 0.0;
         var candidates = new List<PhysicalPlanNode>();
         var childPlan = OptimizeGroup(memo, childId, new PhysicalProperties([], required.Parallel, effectiveGoal), settings, ctx);
         if (childPlan is not null)
         {
-            if (childPlan.Kind == PhysicalOperatorKind.Sort && top.ConstantCount is > 0 && !top.WithTies)
+            if (isPercentTop)
+            {
+                var spoolCost = OperatorCostModel.CostTableSpool(childPlan.Cost, childGroup.EstimatedRows, group.AverageRowBytes, Math.Max(1, group.AverageRowBytes / 8), ctx);
+                var spooledChild = new PhysicalPlanNode(
+                    PhysicalOperatorKind.TableSpool,
+                    "TableSpool(Eager)",
+                    childGroup.EstimatedRows,
+                    group.AverageRowBytes,
+                    spoolCost,
+                    [childPlan],
+                    new PhysicalPlanMetadata(group.SingleTable))
+                {
+                    DeliveredOrder = childPlan.DeliveredOrder,
+                    EqualityBoundColumns = childPlan.EqualityBoundColumns,
+                    IsParallel = required.Parallel,
+                };
+                var pctTopCost = OperatorCostModel.CostTop(spooledChild.Cost, group.EstimatedRows, top.Offset ?? 0L, ctx);
+                candidates.Add(new PhysicalPlanNode(
+                    PhysicalOperatorKind.Top,
+                    "Top",
+                    group.EstimatedRows,
+                    group.AverageRowBytes,
+                    pctTopCost,
+                    [spooledChild],
+                    new PhysicalPlanMetadata(TopN: top.ConstantCount) { Offset = top.Offset, IsPercentTop = true, IsVariableTop = top.IsVariable })
+                {
+                    DeliveredOrder = spooledChild.DeliveredOrder,
+                    EqualityBoundColumns = spooledChild.EqualityBoundColumns,
+                    IsParallel = required.Parallel,
+                });
+            }
+            else if (childPlan.Kind == PhysicalOperatorKind.Sort && top.ConstantCount is > 0 && !top.WithTies)
             {
                 var grandChild = childPlan.Children[0];
                 var effectiveTopN = top.ConstantCount.Value + (top.Offset ?? 0L);
