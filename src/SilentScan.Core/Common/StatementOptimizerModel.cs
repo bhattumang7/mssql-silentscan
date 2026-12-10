@@ -75,6 +75,12 @@ public sealed class StatementOptimizerModel
 
         var legacyFlag = _statementTraceFlags.Contains(ForceLegacyTraceFlag);
         var newFlag = _statementTraceFlags.Contains(ForceNewTraceFlag);
+        if (legacyFlag && !newFlag && _environment.GlobalTraceFlags?.Contains(ForceNewTraceFlag) == true)
+        {
+            var effectiveTarget = targetLevel ?? OptimizerLevel;
+            return effectiveTarget is >= 120 ? CardinalityEstimator.New : CardinalityEstimator.Legacy;
+        }
+
         return (legacyFlag, newFlag) switch
         {
             (true, false) => CardinalityEstimator.Legacy,

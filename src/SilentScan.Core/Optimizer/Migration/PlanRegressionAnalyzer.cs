@@ -1324,7 +1324,7 @@ public static class PlanRegressionAnalyzer
             }
             else if (has2312 && !has9481)
             {
-                var est = opts.Estimator == CardinalityEstimator.Legacy && catalog.LegacyCardinalityEstimationEnabled == true
+                var est = opts.IsLegacyCeForcedByEnvironment
                     ? (opts.EffectiveCompatibilityLevel >= 120 ? CardinalityEstimator.New : CardinalityEstimator.Legacy)
                     : CardinalityEstimator.New;
                 opts = SwitchEstimatorPreservingEnvironment(opts, est, opts.EffectiveCompatibilityLevel, catalog);

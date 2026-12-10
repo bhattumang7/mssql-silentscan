@@ -221,7 +221,8 @@ public static class PinnedStatementScanner
                 }
                 else
                 {
-                    parts.Add(estimator == CardinalityEstimator.Legacy ? "QUERYTRACEON 9481" : "QUERYTRACEON 2312");
+                    var flags = StatementHints.QueryTraceOnFlags(model.EffectiveHints);
+                    parts.Add(flags.Contains(9481) ? "QUERYTRACEON 9481" : "QUERYTRACEON 2312");
                 }
             }
 

@@ -334,6 +334,111 @@ public sealed class CompatibilityMigrationAdvisoryOracleTests : EngineDivergence
         Assert.Equal("150", (string?)defaultPlanXml.Attribute("CardinalityEstimationModelVersion"));
     }
 
+    [Fact]
+    public async Task MigrationAdvisory_GlobalTf2312AndQueryTraceOn9481_MatchesEnginePrecedence()
+    {
+        await ExecuteAsync("ALTER DATABASE CURRENT SET COMPATIBILITY_LEVEL = 160;");
+        await ExecuteAsync("ALTER DATABASE SCOPED CONFIGURATION SET LEGACY_CARDINALITY_ESTIMATION = OFF;");
+        await ExecuteAsync("CREATE TABLE dbo.TfItems (Id INT NOT NULL PRIMARY KEY);");
+        await ExecuteAsync("""
+            INSERT INTO dbo.TfItems (Id)
+            SELECT TOP (100) ROW_NUMBER() OVER (ORDER BY (SELECT NULL))
+            FROM sys.all_columns;
+            """);
+        await ExecuteAsync("""
+            CREATE PROCEDURE dbo.TfPinnedProc
+            AS
+            BEGIN
+                SELECT COUNT(*) FROM dbo.TfItems OPTION (QUERYTRACEON 9481);
+                SELECT COUNT(*) FROM dbo.TfItems OPTION (USE HINT('FORCE_LEGACY_CARDINALITY_ESTIMATION'));
+            END;
+            """);
+
+        await using (var connection = await OpenConnectionAsync())
+        {
+            await ExecuteAsync(connection, "DBCC TRACEON(2312) WITH NO_INFOMSGS;");
+            await ExecuteAsync(connection, "SET STATISTICS XML ON;");
+            var plans = new List<string>();
+            await using (var command = new Microsoft.Data.SqlClient.SqlCommand("EXEC dbo.TfPinnedProc;", connection) { CommandTimeout = 120 })
+            await using (var reader = await command.ExecuteReaderAsync())
+            {
+                do
+                {
+                    while (await reader.ReadAsync())
+                    {
+                        if (reader.FieldCount == 1 && reader.GetFieldType(0) == typeof(string)
+                            && reader.GetString(0).Contains("ShowPlanXML", StringComparison.Ordinal))
+                        {
+                            plans.Add(reader.GetString(0));
+                        }
+                    }
+                }
+                while (await reader.NextResultAsync());
+            }
+            await ExecuteAsync(connection, "SET STATISTICS XML OFF;");
+            await ExecuteAsync(connection, "DBCC TRACEOFF(2312) WITH NO_INFOMSGS;");
+
+            var stmts = plans
+                .SelectMany(plan => XDocument.Parse(plan).Descendants().Where(e => e.Name.LocalName is "StmtSimple" or "StmtCond"))
+                .Where(s => s.Attribute("StatementText")!.Value.Contains("dbo.TfItems", StringComparison.Ordinal))
+                .ToList();
+            Assert.Equal(2, stmts.Count);
+            Assert.Equal("160", (string?)stmts[0].Attribute("CardinalityEstimationModelVersion"));
+            Assert.Equal("70", (string?)stmts[1].Attribute("CardinalityEstimationModelVersion"));
+        }
+
+        var parsed = SilentScan.Core.Parsing.SqlScriptParser.ParseText(
+            "dbo.TfPinnedProc",
+            """
+            CREATE PROCEDURE dbo.TfPinnedProc
+            AS
+            BEGIN
+                SELECT COUNT(*) FROM dbo.TfItems OPTION (QUERYTRACEON 9481);
+                SELECT COUNT(*) FROM dbo.TfItems OPTION (USE HINT('FORCE_LEGACY_CARDINALITY_ESTIMATION'));
+            END;
+            """);
+        var catalog = SilentScan.Core.Catalog.CatalogBuilder.Build([parsed]);
+        catalog.CompatibilityLevel = 160;
+        catalog.LegacyCardinalityEstimationEnabled = false;
+        catalog.EnabledGlobalTraceFlags = new HashSet<int> { 2312 };
+
+        var pins = PinnedStatementScanner.Scan([parsed], catalog, targetCompatibilityLevel: 160, targetLegacyCardinalityEstimation: false);
+        Assert.Contains(pins, p => p.PinDescription.Contains("QUERYTRACEON 9481", StringComparison.Ordinal) && !p.WillBlockTarget);
+        Assert.Contains(pins, p => p.PinDescription.Contains("FORCE_LEGACY_CARDINALITY_ESTIMATION", StringComparison.Ordinal) && p.WillBlockTarget);
+    }
+
+    [Fact]
+    public async Task MigrationAdvisory_Compat110QueryTraceOn2312_RespectsTargetLegacyCeOffAndGlobalTf9481()
+    {
+        await ExecuteAsync("ALTER DATABASE CURRENT SET COMPATIBILITY_LEVEL = 110;");
+        await ExecuteAsync("CREATE TABLE dbo.Compat110Items (Id INT NOT NULL PRIMARY KEY, A INT NOT NULL, B INT NOT NULL);");
+        await ExecuteAsync("""
+            INSERT INTO dbo.Compat110Items (Id, A, B)
+            SELECT TOP (2000)
+                ROW_NUMBER() OVER (ORDER BY (SELECT NULL)),
+                CASE WHEN ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) <= 100 THEN 1 ELSE 2 END,
+                CASE WHEN ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) <= 100 THEN 1 ELSE 2 END
+            FROM sys.all_columns;
+            CREATE NONCLUSTERED INDEX IX_Compat110_A ON dbo.Compat110Items (A);
+            CREATE NONCLUSTERED INDEX IX_Compat110_B ON dbo.Compat110Items (B);
+            UPDATE STATISTICS dbo.Compat110Items WITH FULLSCAN;
+            """);
+        await ExecuteAsync("""
+            CREATE PROCEDURE dbo.Compat110Hint2312
+            AS
+            BEGIN
+                SELECT COUNT(*) FROM dbo.Compat110Items WHERE A = 1 AND B = 1 OPTION (QUERYTRACEON 2312);
+            END;
+            """);
+
+        var newCeXml = await CaptureStmtXmlAsync("EXEC dbo.Compat110Hint2312;", "FROM dbo.Compat110Items");
+        Assert.Equal("120", (string?)newCeXml.Attribute("CardinalityEstimationModelVersion"));
+
+        await ExecuteAsync("ALTER DATABASE SCOPED CONFIGURATION SET LEGACY_CARDINALITY_ESTIMATION = ON;");
+        var conflictXml = await CaptureStmtXmlAsync("EXEC dbo.Compat110Hint2312;", "FROM dbo.Compat110Items");
+        Assert.Equal("70", (string?)conflictXml.Attribute("CardinalityEstimationModelVersion"));
+    }
+
     private async Task<XElement> CaptureStmtXmlAsync(string batch, string statementTextFragment)
     {
         var plans = new List<string>();

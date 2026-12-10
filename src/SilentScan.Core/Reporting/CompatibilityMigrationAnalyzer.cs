@@ -62,7 +62,8 @@ public static class CompatibilityMigrationAnalyzer
         var targetLevel = target.CompatibilityLevel ?? catalog.CompatibilityLevel ?? DefaultTargetCompatibilityLevel;
         bool? targetScopedLegacyCe = target.LegacyCardinalityEstimation ?? catalog.LegacyCardinalityEstimationEnabled;
         var currentLegacyCe = ResolveEffectiveLegacyCe(catalog.CompatibilityLevel, catalog.LegacyCardinalityEstimationEnabled, catalog.EnabledGlobalTraceFlags);
-        var targetLegacyCe = ResolveEffectiveLegacyCe(targetLevel, targetScopedLegacyCe, catalog.EnabledGlobalTraceFlags) ?? (targetLevel < 120);
+        var targetLegacyCe = ResolveEffectiveLegacyCe(targetLevel, targetScopedLegacyCe, catalog.EnabledGlobalTraceFlags)
+            ?? (targetScopedLegacyCe ?? (targetLevel < 120));
 
         var environment = OptimizerEnvironment.From(catalog);
         var targetEnvWithPins = environment.Retarget(targetLevel, targetScopedLegacyCe == true, ignoreStatementPins: false);
@@ -178,7 +179,7 @@ public static class CompatibilityMigrationAnalyzer
     {
         var remainingWithPins = CountKeys(targetWithPinsItems);
         var remainingWithoutPins = CountKeys(targetWithoutPinsItems);
-        var silentKeys = new HashSet<FindingKey>(silentResultChanges.Select(s => new FindingKey(s.RuleId, s.SourcePath, s.Line, s.Column)));
+        var silentKeys = new HashSet<FindingKey>(silentResultChanges.Select(s => new FindingKey(s.RuleId, s.SourcePath, s.Line, s.Column, s.Summary)));
         var resolved = new List<MigrationFindingChange>();
         var blockedByPin = new List<MigrationFindingChange>();
 
@@ -214,7 +215,7 @@ public static class CompatibilityMigrationAnalyzer
         List<MigrationFindingChange> silentResultChanges)
     {
         var remainingCurrent = CountKeys(currentItems);
-        var silentKeys = new HashSet<FindingKey>(silentResultChanges.Select(s => new FindingKey(s.RuleId, s.SourcePath, s.Line, s.Column)));
+        var silentKeys = new HashSet<FindingKey>(silentResultChanges.Select(s => new FindingKey(s.RuleId, s.SourcePath, s.Line, s.Column, s.Summary)));
         var introduced = new List<MigrationFindingChange>();
 
         foreach (var item in targetWithPinsItems)
@@ -243,7 +244,7 @@ public static class CompatibilityMigrationAnalyzer
         return introduced;
     }
 
-    private readonly record struct FindingKey(string RuleId, string SourcePath, int Line, int Column);
+    private readonly record struct FindingKey(string RuleId, string SourcePath, int Line, int Column, string Summary);
 
     private readonly record struct ExtractedItem(FindingKey Key, MigrationFindingChange Change);
 
@@ -285,7 +286,7 @@ public static class CompatibilityMigrationAnalyzer
                     continue;
                 }
 
-                items.Add(new ExtractedItem(new FindingKey(ruleId, change.SourcePath, change.Line, change.Column), change));
+                items.Add(new ExtractedItem(new FindingKey(ruleId, change.SourcePath, change.Line, change.Column, change.Summary), change));
             }
         }
 

@@ -714,4 +714,143 @@ public sealed class CompatibilityMigrationAdvisoryTests
         Assert.Equal(6, pins.Count);
         Assert.All(pins, p => Assert.True(p.WillBlockTarget));
     }
+
+    [Fact]
+    public void Analyzer_UnknownGlobalTraceFlags_RespectsExplicitLegacyCeTarget()
+    {
+        const string sql = """
+            CREATE PROCEDURE dbo.TestProc
+            AS
+            BEGIN
+                SELECT 1 OPTION (USE HINT('FORCE_DEFAULT_CARDINALITY_ESTIMATION'));
+                SELECT 2 OPTION (USE HINT('FORCE_LEGACY_CARDINALITY_ESTIMATION'));
+            END;
+            """;
+
+        var (results, catalog, lineage, report) = AnalyzeSql(sql, compatibilityLevel: 160, legacyCe: true, c =>
+        {
+            c.EnabledGlobalTraceFlags = null;
+        });
+
+        var advisory = CompatibilityMigrationAnalyzer.Analyze(
+            results, catalog, lineage, report, new CompatibilityMigrationTarget(160, LegacyCardinalityEstimation: true));
+
+        Assert.True(advisory.TargetLegacyCardinalityEstimation);
+        Assert.Contains(advisory.PinnedStatements, p =>
+            p.PinDescription.Contains("FORCE_DEFAULT_CARDINALITY_ESTIMATION", StringComparison.Ordinal) && p.WillBlockTarget);
+        Assert.Contains(advisory.PinnedStatements, p =>
+            p.PinDescription.Contains("FORCE_LEGACY_CARDINALITY_ESTIMATION", StringComparison.Ordinal) && !p.WillBlockTarget);
+    }
+
+    [Fact]
+    public void PlanRegressionAnalyzer_Compat110QueryTraceOn2312_RespectsTargetLegacyCeOffAndGlobalTf9481()
+    {
+        const string schemaSql = """
+            CREATE TABLE dbo.Items (Id INT NOT NULL PRIMARY KEY, A INT NOT NULL, B INT NOT NULL, Payload CHAR(200) NOT NULL);
+            GO
+            CREATE NONCLUSTERED INDEX IX_A ON dbo.Items (A);
+            GO
+            CREATE NONCLUSTERED INDEX IX_B ON dbo.Items (B);
+            GO
+            CREATE TABLE dbo.ItemDim (Id INT NOT NULL PRIMARY KEY, Name CHAR(100) NOT NULL);
+            """;
+
+        var schemaParsed = SqlScriptParser.ParseText("schema.sql", schemaSql);
+        Assert.False(schemaParsed.HasErrors);
+        var catalog = CatalogBuilder.Build([schemaParsed]);
+        catalog.CompatibilityLevel = 110;
+        catalog.LegacyCardinalityEstimationEnabled = true;
+        catalog.EnabledGlobalTraceFlags = new HashSet<int>();
+        catalog.AddOrReplace(catalog.Find("dbo.Items")! with
+        {
+            RowCount = 10_000,
+            DataPageCount = 500,
+            Statistics =
+            [
+                new CatalogStatisticsInfo("IX_A", false, false, ["A"],
+                    Properties: new CatalogStatisticsProperties(10_000, 10_000, 1, 10_000, 0),
+                    HistogramStepsRaw: [new CatalogHistogramStep(1, "1", 0.0, 500.0, 0.0, 0.0)],
+                    DensityVectorRaw: [new CatalogDensityVectorEntry(["A"], 0.05, 4.0)]),
+                new CatalogStatisticsInfo("IX_B", false, false, ["B"],
+                    Properties: new CatalogStatisticsProperties(10_000, 10_000, 1, 10_000, 0),
+                    HistogramStepsRaw: [new CatalogHistogramStep(1, "1", 0.0, 500.0, 0.0, 0.0)],
+                    DensityVectorRaw: [new CatalogDensityVectorEntry(["B"], 0.05, 4.0)]),
+            ],
+        });
+        catalog.AddOrReplace(catalog.Find("dbo.ItemDim")! with { RowCount = 5_000, DataPageCount = 50 });
+
+        var queryParsed = SqlScriptParser.ParseText("dbo.TestProc", """
+            SELECT i.Id, d.Name
+            FROM dbo.Items i
+            INNER JOIN dbo.ItemDim d ON d.Id = i.B
+            WHERE i.A = 1 AND i.B = 1
+            OPTION (QUERYTRACEON 2312);
+            """);
+        Assert.False(queryParsed.HasErrors);
+        var select = ((TSqlScript)queryParsed.Fragment!).Batches[0].Statements[0];
+
+        var currentOptions = CardinalityModelOptions.From(catalog);
+        var targetCatalog = catalog.WithOptimizerEnvironment(
+            OptimizerEnvironment.From(catalog).Retarget(110, legacyCardinalityEstimation: false, ignoreStatementPins: false));
+        var targetOptions = CardinalityModelOptions.From(targetCatalog);
+
+        var assessment = PlanRegressionAnalyzer.AnalyzeStatement(
+            select,
+            catalog,
+            new PlanRegressionRequest("dbo.TestProc", currentOptions, targetOptions));
+
+        Assert.NotEqual(PlanMigrationVerdict.Unchanged, assessment.Verdict);
+
+        catalog.LegacyCardinalityEstimationEnabled = false;
+        catalog.EnabledGlobalTraceFlags = new HashSet<int> { 9481 };
+        var tf9481Current = CardinalityModelOptions.From(catalog);
+        var tf9481TargetCatalog = catalog.WithOptimizerEnvironment(
+            OptimizerEnvironment.From(catalog).Retarget(110, legacyCardinalityEstimation: false, ignoreStatementPins: false));
+        var tf9481Target = CardinalityModelOptions.From(tf9481TargetCatalog);
+        var tf9481Assessment = PlanRegressionAnalyzer.AnalyzeStatement(
+            select,
+            catalog,
+            new PlanRegressionRequest("dbo.TestProc", tf9481Current, tf9481Target));
+        Assert.Equal(PlanMigrationVerdict.Unchanged, tf9481Assessment.Verdict);
+    }
+
+    [Fact]
+    public void Analyzer_LegacyToNewCe_SurfacesMstvfEstimateChangeInResolvedAndIntroduced()
+    {
+        const string sql = """
+            CREATE TABLE dbo.Orders (Id INT NOT NULL PRIMARY KEY);
+            GO
+            CREATE FUNCTION dbo.GetRows()
+            RETURNS @t TABLE (Id INT NOT NULL)
+            AS
+            BEGIN
+                INSERT INTO @t (Id) SELECT Id FROM dbo.Orders;
+                RETURN;
+            END;
+            GO
+            CREATE PROCEDURE dbo.TestProc
+            AS
+            BEGIN
+                SELECT o.Id
+                FROM dbo.Orders o
+                JOIN dbo.GetRows() g ON g.Id = o.Id
+                OPTION (USE HINT('DISABLE_INTERLEAVED_EXECUTION_TVF'));
+            END;
+            """;
+
+        var (results, catalog, lineage, report) = AnalyzeSql(sql, compatibilityLevel: 160, legacyCe: true, c =>
+        {
+            c.EnabledGlobalTraceFlags = new HashSet<int>();
+        });
+
+        var advisory = CompatibilityMigrationAnalyzer.Analyze(
+            results, catalog, lineage, report, new CompatibilityMigrationTarget(160, LegacyCardinalityEstimation: false));
+
+        Assert.Contains(advisory.Resolved, r =>
+            r.RuleId == FindingRuleIds.CompatibilityPerformanceRuleId(CompatibilityPerformanceKind.MstvfFixedEstimate)
+            && r.Summary.Contains("1 row", StringComparison.Ordinal));
+        Assert.Contains(advisory.Introduced, i =>
+            i.RuleId == FindingRuleIds.CompatibilityPerformanceRuleId(CompatibilityPerformanceKind.MstvfFixedEstimate)
+            && i.Summary.Contains("100 rows", StringComparison.Ordinal));
+    }
 }
