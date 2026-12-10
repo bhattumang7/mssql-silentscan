@@ -896,10 +896,139 @@ public static class TypedPredicateExtractor
 
         private void CheckFormatMessage(FunctionCall node, ModuleWalker walker)
         {
+            if (node.Parameters.Count <= 1)
+            {
+                return;
+            }
+
+            if (node.Parameters[0] is StringLiteral formatLit)
+            {
+                var specs = ParseFormatSpecifiers(formatLit.Value);
+                var argIndex = 1;
+                foreach (var spec in specs)
+                {
+                    if (spec.HasStarWidth)
+                    {
+                        argIndex++;
+                    }
+
+                    if (spec.HasStarPrecision)
+                    {
+                        argIndex++;
+                    }
+
+                    if (argIndex >= node.Parameters.Count)
+                    {
+                        break;
+                    }
+
+                    var arg = node.Parameters[argIndex++];
+                    if (spec.IsString && (spec.Precision is null || spec.Precision > FormatMessageCap))
+                    {
+                        CheckLongArgument(arg, WriteLossKind.FormatMessageTruncation, FormatMessageCap, walker);
+                    }
+                }
+
+                return;
+            }
+
             foreach (var argument in node.Parameters.Skip(1))
             {
                 CheckLongArgument(argument, WriteLossKind.FormatMessageTruncation, FormatMessageCap, walker);
             }
+        }
+
+        private readonly record struct FormatSpecifier(bool IsString, bool HasStarWidth, bool HasStarPrecision, int? Precision);
+
+        private static List<FormatSpecifier> ParseFormatSpecifiers(string format)
+        {
+            var specs = new List<FormatSpecifier>();
+            for (var i = 0; i < format.Length; i++)
+            {
+                if (format[i] != '%')
+                {
+                    continue;
+                }
+
+                i++;
+                if (i >= format.Length)
+                {
+                    break;
+                }
+
+                if (format[i] == '%')
+                {
+                    continue;
+                }
+
+                while (i < format.Length && format[i] is '-' or '+' or '0' or ' ' or '#')
+                {
+                    i++;
+                }
+
+                var hasStarWidth = false;
+                if (i < format.Length && format[i] == '*')
+                {
+                    hasStarWidth = true;
+                    i++;
+                }
+                else
+                {
+                    while (i < format.Length && char.IsAsciiDigit(format[i]))
+                    {
+                        i++;
+                    }
+                }
+
+                var hasStarPrecision = false;
+                int? precision = null;
+                if (i < format.Length && format[i] == '.')
+                {
+                    i++;
+                    if (i < format.Length && format[i] == '*')
+                    {
+                        hasStarPrecision = true;
+                        i++;
+                    }
+                    else
+                    {
+                        var start = i;
+                        while (i < format.Length && char.IsAsciiDigit(format[i]))
+                        {
+                            i++;
+                        }
+
+                        if (i > start && int.TryParse(format[start..i], System.Globalization.CultureInfo.InvariantCulture, out var parsed))
+                        {
+                            precision = parsed;
+                        }
+                        else
+                        {
+                            precision = 0;
+                        }
+                    }
+                }
+
+                while (i < format.Length && format[i] is 'h' or 'l' or 'I')
+                {
+                    if (format[i] == 'I' && i + 2 < format.Length && format[i + 1] == '6' && format[i + 2] == '4')
+                    {
+                        i += 3;
+                    }
+                    else
+                    {
+                        i++;
+                    }
+                }
+
+                if (i < format.Length)
+                {
+                    var isString = format[i] is 's' or 'S';
+                    specs.Add(new FormatSpecifier(isString, hasStarWidth, hasStarPrecision, precision));
+                }
+            }
+
+            return specs;
         }
 
         private void CheckJsonValue(FunctionCall node, ModuleWalker walker)
@@ -1052,7 +1181,8 @@ public static class TypedPredicateExtractor
                 return;
             }
 
-            var result = new SqlType(unicode ? SqlTypeCategory.NChar : SqlTypeCategory.Char, Length: 1);
+            var result = (unicode ? SupplementaryCharacters.NcharResult("NCHAR", node.Parameters, catalog.DefaultCollation) : null)
+                ?? new SqlType(unicode ? SqlTypeCategory.NChar : SqlTypeCategory.Char, Length: 1);
             AddFunctionArgumentFinding(text, WriteLossKind.CharacterCodeNull, result, result, node);
         }
 

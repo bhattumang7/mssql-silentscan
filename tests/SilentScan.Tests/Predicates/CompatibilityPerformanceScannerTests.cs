@@ -233,4 +233,22 @@ public sealed class CompatibilityPerformanceScannerTests
         tvCat.EnabledGlobalTraceFlags = new HashSet<int> { 11033 };
         Assert.Contains(QueryAntiPatternScanner.Scan(tvRes, tvCat), f => f.Kind == QueryAntiPatternFindingKind.TableVariableLowCompatEstimate);
     }
+
+    [Fact]
+    public void Commit6B_FormatMessagePlaceholderAndPrecision_AndNcharScCollation()
+    {
+        var sql = """
+            CREATE TABLE dbo.Docs (Id INT NOT NULL PRIMARY KEY, Body NVARCHAR(MAX) NOT NULL);
+            GO
+            SELECT FORMATMESSAGE(N'No placeholder here', Body) FROM dbo.Docs;
+            SELECT FORMATMESSAGE(N'%.10s', Body) FROM dbo.Docs;
+            SELECT FORMATMESSAGE(N'%s', Body) FROM dbo.Docs;
+            """;
+        var res = SqlScriptParser.ParseText("fmt.sql", sql);
+        var cat = CatalogBuilder.Build([res]);
+        var findings = TypedPredicateExtractor.Extract(res, cat, new SilentScan.Core.Lineage.LineageCatalog(new Dictionary<string, SilentScan.Core.Lineage.ResolvedRelation>(), new HashSet<string>(), new SilentScan.Core.Diagnostics.SkipLedger())).WriteLossFindings
+            .Where(f => f.Kind == WriteLossKind.FormatMessageTruncation)
+            .ToList();
+        Assert.Single(findings);
+    }
 }

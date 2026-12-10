@@ -363,4 +363,33 @@ public sealed class DatabaseScopedGateOracleTests : EngineDivergenceOracleTestBa
         var (result, catalog) = ParseGated($"{Tagged}\nGO\n{procedure}", await LiveCatalogAsync());
         Assert.Empty(CatchAllPredicateScanner.Scan(result, catalog));
     }
+
+    [Fact]
+    public async Task Commit6B_FormatMessagePrecisionAndPlaceholder_MatchSqlServer2025()
+    {
+        var longText = new string('x', 3000);
+        await using var conn = new Microsoft.Data.SqlClient.SqlConnection(Options.BuildConnectionString(DatabaseName));
+        await conn.OpenAsync();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT FORMATMESSAGE(N'No placeholder', @s), FORMATMESSAGE(N'%.10s', @s), LEN(FORMATMESSAGE(N'%s', @s));";
+        cmd.Parameters.AddWithValue("@s", longText);
+        await using var reader = await cmd.ExecuteReaderAsync();
+        Assert.True(await reader.ReadAsync());
+        Assert.Equal("No placeholder", reader.GetString(0));
+        Assert.Equal(new string('x', 10), reader.GetString(1));
+        Assert.Equal(2047, reader.GetInt32(2));
+
+        const string proc = """
+            CREATE TABLE dbo.Docs (Id INT NOT NULL PRIMARY KEY, Body NVARCHAR(MAX) NOT NULL);
+            GO
+            SELECT FORMATMESSAGE(N'No placeholder', Body) FROM dbo.Docs;
+            SELECT FORMATMESSAGE(N'%.10s', Body) FROM dbo.Docs;
+            SELECT FORMATMESSAGE(N'%s', Body) FROM dbo.Docs;
+            """;
+        var (result, catalog) = ParseGated(proc, await LiveCatalogAsync());
+        var findings = TypedPredicateExtractor.Extract(result, catalog, new SilentScan.Core.Lineage.LineageCatalog(new Dictionary<string, SilentScan.Core.Lineage.ResolvedRelation>(), new HashSet<string>(), new SilentScan.Core.Diagnostics.SkipLedger())).WriteLossFindings
+            .Where(f => f.Kind == WriteLossKind.FormatMessageTruncation)
+            .ToList();
+        Assert.Single(findings);
+    }
 }
