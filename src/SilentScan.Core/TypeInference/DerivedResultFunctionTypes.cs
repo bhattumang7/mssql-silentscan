@@ -73,7 +73,7 @@ public static class DerivedResultFunctionTypes
             "STR" => ResolveStr(parameters),
             "REPLICATE" when parameters.Count == 2 => ResolveReplicate(resolve(parameters[0]), parameters[1]),
             "CONCAT" when parameters.Count >= 2 => ResolveConcat([.. parameters.Select(p => AsConcatenatedText(resolve(p)))], separator: null),
-            "CONCAT_WS" when parameters.Count >= 3 => ResolveConcat([.. parameters.Skip(1).Select(resolve)], resolve(parameters[0])),
+            "CONCAT_WS" when parameters.Count >= 3 => ResolveConcat([.. parameters.Skip(1).Select(p => AsConcatenatedText(resolve(p)))], AsConcatenatedText(resolve(parameters[0]))),
             "JSON_QUERY" when parameters.Count >= 1 => JsonQueryType(resolve(parameters[0])),
             "JSON_MODIFY" when parameters.Count >= 1 => JsonModifyType(resolve(parameters[0])),
             "DATETRUNC" when parameters.Count == 2 => DateTruncated(resolve(parameters[1])),

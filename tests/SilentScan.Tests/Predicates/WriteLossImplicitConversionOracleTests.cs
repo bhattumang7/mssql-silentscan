@@ -130,7 +130,8 @@ public sealed class WriteLossImplicitConversionOracleTests : OracleTestFixture
     [InlineData("SMALLINT", "30000", "CHAR(4)", true)]
     [InlineData("INT", "305419896", "VARCHAR(5)", true)]
     [InlineData("TINYINT", "250", "VARCHAR(3)", false)]
-    [InlineData("INT", "2147483647", "VARCHAR(10)", false)]
+    [InlineData("INT", "2147483647", "VARCHAR(11)", false)]
+    [InlineData("INT", "-2147483648", "VARCHAR(10)", true)]
     public async Task ValueTooLongForAShortString_IsReportedExactlyWhereTheEngineStoresSomethingElseSilently(
         string sourceType, string value, string targetType, bool loses)
     {
@@ -331,6 +332,7 @@ public sealed class WriteLossImplicitConversionOracleTests : OracleTestFixture
     [InlineData("DECIMAL(14,2)", "123456789012.34", "STR(@s)", true)]
     [InlineData("DECIMAL(8,0)", "12345678", "STR(@s)", false)]
     [InlineData("INT", "123456789", "STR(@s, 12)", false)]
+    [InlineData("INT", "-1234567890", "STR(@s, 10)", true)]
     [Trait("Rule", FindingRuleIds.WriteLossStrOutputRuleId)]
     public async Task Str_IsReportedExactlyWhereTheTextNoLongerHoldsTheInteger(string type, string value, string expression, bool loses)
     {

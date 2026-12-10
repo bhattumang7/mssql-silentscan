@@ -117,7 +117,11 @@ public static class BoundedStringBuiltinTruncationScanner
                 return;
             }
 
-            var cap = input.IsNational ? UnicodeCapBytes : NonUnicodeCapBytes;
+            var isUnicode = input.IsNational
+                || (string.Equals(functionName, "REPLACE", StringComparison.OrdinalIgnoreCase)
+                    && ((node.Parameters[1] is StringLiteral patLit && patLit.IsNational)
+                        || (node.Parameters[2] is StringLiteral repLit && repLit.IsNational)));
+            var cap = isUnicode ? UnicodeCapBytes : NonUnicodeCapBytes;
             if (LengthInCapUnits(input.Value, input.IsNational) > cap)
             {
                 return;

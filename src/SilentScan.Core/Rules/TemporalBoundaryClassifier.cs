@@ -15,6 +15,11 @@ public static partial class TemporalBoundaryClassifier
     public static bool HasInsufficientFractionalPrecision(int columnScale, string upperBoundLiteralText, out int literalFractionalDigits)
     {
         literalFractionalDigits = CountFractionalDigits(upperBoundLiteralText);
+        if (IsDateOnlyLiteral(upperBoundLiteralText))
+        {
+            return true;
+        }
+
         return literalFractionalDigits < columnScale && IsEndOfPeriodShape(upperBoundLiteralText);
     }
 

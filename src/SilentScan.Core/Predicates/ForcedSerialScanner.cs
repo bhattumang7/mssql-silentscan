@@ -321,7 +321,9 @@ public static class ForcedSerialScanner
 
         public void OnEnterQuerySpecificationScope(QuerySpecification node, ScopeChain scopeChain, ModuleWalker walker)
         {
-            if (node.FromClause is { TableReferences: [QualifiedJoin] } && !InStatementLimitedToOneDegree(node))
+            if (node.FromClause is { TableReferences: { Count: > 0 } refs }
+                && (refs.Count > 1 || refs[0] is JoinTableReference or JoinParenthesisTableReference)
+                && !InStatementLimitedToOneDegree(node))
             {
                 var assignments = node.SelectElements.OfType<SelectSetVariable>().ToList();
                 var assigned = assignments.Select(a => a.Variable.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);

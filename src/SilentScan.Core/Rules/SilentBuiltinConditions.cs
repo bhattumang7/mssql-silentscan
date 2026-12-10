@@ -60,7 +60,7 @@ internal static partial class SilentBuiltinConditions
             _ => (0, 0),
         };
         var width = length ?? DefaultStrLength;
-        return integerDigits > width || integerDigits > ExactDigitsThroughFloat && digits > ExactDigitsThroughFloat;
+        return integerDigits + 1 > width || digits > ExactDigitsThroughFloat;
     }
 
     public static bool FormatPrintsMinutesForTheMonth(string format) => MinutesBesideADatePartRegex().IsMatch(format);

@@ -755,12 +755,12 @@ public static class TypedPredicateExtractor
             var scopeChain = walker.CurrentScopeChain();
             if (!consumerIsMax
                 || Rules.ConcatenationLength.Measure(source, leaf => OperandType(ResolveOperand(leaf, scopeChain, walker)))
-                    is not { TruncatedLength: { } truncatedLength, IsUnicode: var isUnicode, DependsOnData: var dependsOnData })
+                    is not { TruncatedLength: { } truncatedLength, IsUnicode: var isUnicode, DependsOnData: var dependsOnData, IsBinary: var isBinary })
             {
                 return;
             }
 
-            var category = isUnicode ? SqlTypeCategory.NVarChar : SqlTypeCategory.VarChar;
+            var category = isBinary ? SqlTypeCategory.VarBinary : (isUnicode ? SqlTypeCategory.NVarChar : SqlTypeCategory.VarChar);
             var variables = new VariableReferenceCollector();
             source.Accept(variables);
             WriteLossFindings.Add(new WriteLossFinding(
