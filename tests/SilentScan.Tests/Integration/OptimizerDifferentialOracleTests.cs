@@ -171,6 +171,16 @@ public sealed class OptimizerDifferentialOracleTests : IAsyncLifetime
         var exceptModel = CascadesEngine.Optimize(ParseSelect(exceptSql), catalog, ceOpts, costCtx, registry);
         Assert.Contains("LeftAntiSemi", exceptModel.Plan!.Signature(), StringComparison.OrdinalIgnoreCase);
         Assert.Equal("Left Anti Semi Join", await GetFirstJoinLogicalOpAsync(exceptSql));
+
+        var skewedCeSql = "SELECT OrderId FROM dbo.Orders WHERE CategoryCode = 1 OPTION (MAXDOP 1, USE HINT('FORCE_DEFAULT_CARDINALITY_ESTIMATION'));";
+        var skewedCeModel = CascadesEngine.Optimize(ParseSelect(skewedCeSql), catalog, ceOpts, costCtx, registry);
+        var skewedServerRows = await GetRootEstimateRowsAsync(skewedCeSql);
+        Assert.InRange(skewedCeModel.Plan!.EstimatedRows, skewedServerRows * 0.5, skewedServerRows * 1.5);
+
+        var legacyCeSql = "SELECT OrderId FROM dbo.Orders WHERE CategoryCode = 5 AND RegionCode = 1 OPTION (MAXDOP 1, USE HINT('FORCE_LEGACY_CARDINALITY_ESTIMATION'));";
+        var legacyCeModel = CascadesEngine.Optimize(ParseSelect(legacyCeSql), catalog, CardinalityModelOptions.Legacy(110), costCtx, registry);
+        var legacyServerRows = await GetRootEstimateRowsAsync(legacyCeSql);
+        Assert.InRange(legacyCeModel.Plan!.EstimatedRows, legacyServerRows * 0.5, legacyServerRows * 2.0);
     }
 
     private static SelectStatement ParseSelect(string sql)
@@ -187,6 +197,15 @@ public sealed class OptimizerDifferentialOracleTests : IAsyncLifetime
         XNamespace ns = "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
         var rootRelOp = doc.Descendants(ns + "RelOp").First();
         return rootRelOp.Attribute("PhysicalOp")!.Value;
+    }
+
+    private async Task<double> GetRootEstimateRowsAsync(string sql)
+    {
+        var xml = await new PlanXmlCapture(Options).CaptureAsync(_databaseName, sql);
+        var doc = XDocument.Parse(xml);
+        XNamespace ns = "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
+        var rootRelOp = doc.Descendants(ns + "RelOp").First();
+        return double.Parse(rootRelOp.Attribute("EstimateRows")!.Value, System.Globalization.CultureInfo.InvariantCulture);
     }
 
     private async Task<string> GetFirstJoinLogicalOpAsync(string sql)

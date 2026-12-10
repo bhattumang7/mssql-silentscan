@@ -1,0 +1,430 @@
+using SilentScan.Core.Catalog;
+using SilentScan.Core.Common;
+using SilentScan.Core.Optimizer.Cardinality;
+using SilentScan.Core.Optimizer.Ir;
+
+namespace SilentScan.Core.Optimizer.Engine.Cardinality;
+
+public static class SingleTableCeCalculator
+{
+    public static (double EstimatedRows, EngineStatsState OutputStats) EstimateSelect(
+        EngineStatsState inputStats,
+        ScalarOp predicate,
+        ColRefTable colRefs,
+        CardinalityModelOptions options,
+        ColRefEquivalenceClasses? equivalences = null)
+    {
+        ArgumentNullException.ThrowIfNull(inputStats);
+        ArgumentNullException.ThrowIfNull(predicate);
+        ArgumentNullException.ThrowIfNull(colRefs);
+        ArgumentNullException.ThrowIfNull(options);
+
+        var normalized = FilterSubsumptionEngine.Normalize(predicate, inputStats.Constraints, equivalences);
+        if (normalized.IsContradiction)
+        {
+            var zeroRows = CardinalityConstants.ApplyRowFloor(0.0, options.DisableOneRowFloor);
+            return (zeroRows, inputStats.ScaleRows(zeroRows, ConstraintProperty.Contradiction));
+        }
+
+        var selectivity = EvaluateConjunctList(inputStats, normalized.Conjuncts, colRefs, options);
+        var estRows = CardinalityConstants.ApplyRowFloor(inputStats.RowCount * selectivity, options.DisableOneRowFloor);
+        var predConstraints = ConstraintProperty.ExtractFromScalar(predicate, equivalences);
+        return (estRows, inputStats.ScaleRows(estRows, predConstraints));
+    }
+
+    public static double EstimateSelectivity(
+        EngineStatsState stats,
+        ScalarOp predicate,
+        ColRefTable colRefs,
+        CardinalityModelOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(stats);
+        ArgumentNullException.ThrowIfNull(predicate);
+        ArgumentNullException.ThrowIfNull(colRefs);
+        ArgumentNullException.ThrowIfNull(options);
+
+        var normalized = FilterSubsumptionEngine.Normalize(predicate, stats.Constraints);
+        if (normalized.IsContradiction)
+        {
+            return 0.0;
+        }
+
+        return EvaluateConjunctList(stats, normalized.Conjuncts, colRefs, options);
+    }
+
+    private static double EvaluateConjunctList(
+        EngineStatsState stats,
+        IReadOnlyList<ScalarOp> conjuncts,
+        ColRefTable colRefs,
+        CardinalityModelOptions options)
+    {
+        if (conjuncts.Count == 0)
+        {
+            return 1.0;
+        }
+
+        if (conjuncts.Count == 1)
+        {
+            return EvaluateSingle(stats, conjuncts[0], colRefs, options);
+        }
+
+        var selectivities = new List<double>(conjuncts.Count);
+        foreach (var conj in conjuncts)
+        {
+            selectivities.Add(EvaluateSingle(stats, conj, colRefs, options));
+        }
+
+        return CombineConjunctSelectivities(selectivities, stats, conjuncts, options);
+    }
+
+    private static double EvaluateSingle(
+        EngineStatsState stats,
+        ScalarOp expr,
+        ColRefTable colRefs,
+        CardinalityModelOptions options)
+    {
+        switch (expr)
+        {
+            case ScaConst { IsNull: false, Value: bool b }:
+                return b ? 1.0 : 0.0;
+
+            case ScaLogical { Operator: LogicalBoolOp.And } andOp:
+                return EvaluateConjunctList(stats, andOp.Children, colRefs, options);
+
+            case ScaLogical { Operator: LogicalBoolOp.Or } orOp:
+                return EvaluateDisjunction(stats, orOp.Children, colRefs, options);
+
+            case ScaLogical { Operator: LogicalBoolOp.Not } notOp when notOp.Children.Count == 1:
+                return CardinalityConstants.ClampSelectivity(1.0 - EvaluateSingle(stats, notOp.Children[0], colRefs, options));
+
+            case ScaIsNull { Child: ScaColRef colRef } isNull:
+                return EvaluateNullPredicate(stats, colRef.ColRef, isNull.IsNotNull);
+
+            case ScaComp { Left: ScaColRef lCol, Right: ScaConst rConst } cmp:
+                return EvaluateComparison(stats, lCol.ColRef, cmp.Operator, rConst.IsNull ? null : rConst.Value, cmp.IsNullSafe, colRefs, options);
+
+            case ScaComp { Left: ScaConst lConst, Right: ScaColRef rCol } cmp:
+                return EvaluateComparison(stats, rCol.ColRef, FlipComparison(cmp.Operator), lConst.IsNull ? null : lConst.Value, cmp.IsNullSafe, colRefs, options);
+
+            case ScaComp { Left: ScaColRef lCol, Right: ScaColRef rCol } cmp:
+                return EvaluateSameTableColComparison(stats, lCol.ColRef, rCol.ColRef, cmp.Operator, cmp.IsNullSafe);
+
+            case ScaBetween { Column: ScaColRef btwCol, Low: ScaConst low, High: ScaConst high } btw:
+                return EvaluateBetween(stats, btwCol.ColRef, low.Value, high.Value, btw.IsNot, options);
+
+            case ScaInList { Column: ScaColRef inCol } inList:
+                return EvaluateInList(stats, inCol.ColRef, inList.Values, inList.IsNot, colRefs, options);
+
+            case ScaLike { Column: ScaColRef likeCol, Pattern: ScaConst { Value: string pat } } like:
+                return EvaluateLike(stats, likeCol.ColRef, pat, like.IsNot, colRefs, options);
+
+            default:
+                return CardinalityConstants.SelectivityUnknown;
+        }
+    }
+
+    private static double EvaluateDisjunction(
+        EngineStatsState stats,
+        EquatableList<ScalarOp> arms,
+        ColRefTable colRefs,
+        CardinalityModelOptions options)
+    {
+        if (arms.Count == 0)
+        {
+            return 0.0;
+        }
+
+        if (arms.Count == 1)
+        {
+            return EvaluateSingle(stats, arms[0], colRefs, options);
+        }
+
+        var armSelectivities = new List<double>(arms.Count);
+        foreach (var arm in arms)
+        {
+            armSelectivities.Add(EvaluateSingle(stats, arm, colRefs, options));
+        }
+
+        if (options.Estimator == CardinalityEstimator.New)
+        {
+            var prodComplement = 1.0;
+            foreach (var s in armSelectivities)
+            {
+                prodComplement *= 1.0 - Math.Clamp(s, 0.0, 1.0);
+            }
+
+            return CardinalityConstants.ClampSelectivity(1.0 - prodComplement);
+        }
+
+        var sum = armSelectivities.Sum();
+        return CardinalityConstants.ClampSelectivity(sum);
+    }
+
+    private static double EvaluateNullPredicate(EngineStatsState stats, ColRefId colRef, bool isNotNull)
+    {
+        if (!stats.ColumnStats.TryGetValue(colRef, out var info))
+        {
+            return isNotNull ? 1.0 : 0.0;
+        }
+
+        if (info.LeadingStats is { } stat)
+        {
+            return EngineHistogramCalculator.EvaluateNullCheck(stat, isNotNull, stats.BaseRowCount);
+        }
+
+        return isNotNull
+            ? CardinalityConstants.ClampSelectivity(1.0 - info.NullFraction)
+            : CardinalityConstants.ClampSelectivity(info.NullFraction);
+    }
+
+    private static double EvaluateComparison(
+        EngineStatsState stats,
+        ColRefId colRef,
+        ComparisonOperator op,
+        object? value,
+        bool isNullSafe,
+        ColRefTable colRefs,
+        CardinalityModelOptions options)
+    {
+        if (value is null)
+        {
+            return isNullSafe && op == ComparisonOperator.Equal
+                ? EvaluateNullPredicate(stats, colRef, isNotNull: false)
+                : 0.0;
+        }
+
+        if (!stats.ColumnStats.TryGetValue(colRef, out var info))
+        {
+            return DefaultSelectivityForOperator(op);
+        }
+
+        if (info.IsUnique && op == ComparisonOperator.Equal)
+        {
+            return CardinalityConstants.ClampSelectivity(1.0 / Math.Max(1.0, stats.BaseRowCount));
+        }
+
+        var filteredStat = FilteredStatsSelector.TrySelectBestFilteredStat(stats, colRef, new ScaComp(op, new ScaColRef(colRef), new ScaConst(value, null, false), isNullSafe), colRefs);
+        if (filteredStat is not null && op is ComparisonOperator.Equal or ComparisonOperator.LessThan or ComparisonOperator.LessThanOrEqual or ComparisonOperator.GreaterThan or ComparisonOperator.GreaterThanOrEqual)
+        {
+            return FilteredStatsSelector.EstimateWithFilteredStat(filteredStat, stats, colRef, op, value, options);
+        }
+
+        if (info.LeadingStats is { } stat)
+        {
+            return op switch
+            {
+                ComparisonOperator.Equal => EngineHistogramCalculator.EvaluateEquality(stat, value, stats.BaseRowCount, options),
+                ComparisonOperator.NotEqual => isNullSafe
+                    ? CardinalityConstants.ClampSelectivity(1.0 - EngineHistogramCalculator.EvaluateEquality(stat, value, stats.BaseRowCount, options))
+                    : CardinalityConstants.ClampSelectivity(1.0 - info.NullFraction - EngineHistogramCalculator.EvaluateEquality(stat, value, stats.BaseRowCount, options)),
+                ComparisonOperator.LessThan => EngineHistogramCalculator.EvaluateInterval(stat, null, false, value, false, stats.BaseRowCount, options),
+                ComparisonOperator.LessThanOrEqual => EngineHistogramCalculator.EvaluateInterval(stat, null, false, value, true, stats.BaseRowCount, options),
+                ComparisonOperator.GreaterThan => EngineHistogramCalculator.EvaluateInterval(stat, value, false, null, false, stats.BaseRowCount, options),
+                ComparisonOperator.GreaterThanOrEqual => EngineHistogramCalculator.EvaluateInterval(stat, value, true, null, false, stats.BaseRowCount, options),
+                _ => DefaultSelectivityForOperator(op),
+            };
+        }
+
+        if (op == ComparisonOperator.Equal)
+        {
+            return CardinalityConstants.ClampSelectivity(1.0 / Math.Max(1.0, info.DistinctCount));
+        }
+
+        if (op == ComparisonOperator.NotEqual)
+        {
+            var eq = 1.0 / Math.Max(1.0, info.DistinctCount);
+            return CardinalityConstants.ClampSelectivity(1.0 - info.NullFraction - eq);
+        }
+
+        return DefaultSelectivityForOperator(op);
+    }
+
+    private static double EvaluateSameTableColComparison(
+        EngineStatsState stats,
+        ColRefId leftCol,
+        ColRefId rightCol,
+        ComparisonOperator op,
+        bool isNullSafe)
+    {
+        if (leftCol == rightCol)
+        {
+            return op is ComparisonOperator.Equal or ComparisonOperator.GreaterThanOrEqual or ComparisonOperator.LessThanOrEqual
+                ? 1.0
+                : 0.0;
+        }
+
+        if (op == ComparisonOperator.Equal)
+        {
+            var dLeft = stats.ColumnStats.TryGetValue(leftCol, out var lInfo) ? lInfo.DistinctCount : 10.0;
+            var dRight = stats.ColumnStats.TryGetValue(rightCol, out var rInfo) ? rInfo.DistinctCount : 10.0;
+            return CardinalityConstants.ClampSelectivity(1.0 / Math.Max(1.0, Math.Max(dLeft, dRight)));
+        }
+
+        return isNullSafe && op == ComparisonOperator.NotEqual ? 0.9 : DefaultSelectivityForOperator(op);
+    }
+
+    private static double EvaluateBetween(
+        EngineStatsState stats,
+        ColRefId colRef,
+        object? low,
+        object? high,
+        bool isNot,
+        CardinalityModelOptions options)
+    {
+        if (low is null || high is null)
+        {
+            return 0.0;
+        }
+
+        double sel;
+        if (stats.ColumnStats.TryGetValue(colRef, out var info) && info.LeadingStats is { } stat)
+        {
+            sel = EngineHistogramCalculator.EvaluateInterval(stat, low, true, high, true, stats.BaseRowCount, options);
+        }
+        else
+        {
+            sel = CardinalityConstants.SelectivityGreaterThan * CardinalityConstants.SelectivityGreaterThan;
+        }
+
+        return isNot ? CardinalityConstants.ClampSelectivity(1.0 - sel) : sel;
+    }
+
+    private static double EvaluateInList(
+        EngineStatsState stats,
+        ColRefId colRef,
+        EquatableList<ScalarOp> values,
+        bool isNot,
+        ColRefTable colRefs,
+        CardinalityModelOptions options)
+    {
+        if (values.Count == 0)
+        {
+            return isNot ? 1.0 : 0.0;
+        }
+
+        var sum = 0.0;
+        var hasNonConst = false;
+        foreach (var v in values)
+        {
+            if (v is ScaConst c)
+            {
+                sum += EvaluateComparison(stats, colRef, ComparisonOperator.Equal, c.IsNull ? null : c.Value, false, colRefs, options);
+            }
+            else
+            {
+                hasNonConst = true;
+                sum += stats.ColumnStats.TryGetValue(colRef, out var info)
+                    ? 1.0 / Math.Max(1.0, info.DistinctCount)
+                    : CardinalityConstants.SelectivityEqual;
+            }
+        }
+
+        _ = hasNonConst;
+        var clamped = CardinalityConstants.ClampSelectivity(sum);
+        return isNot ? CardinalityConstants.ClampSelectivity(1.0 - clamped) : clamped;
+    }
+
+    private static double EvaluateLike(
+        EngineStatsState stats,
+        ColRefId colRef,
+        string pattern,
+        bool isNot,
+        ColRefTable colRefs,
+        CardinalityModelOptions options)
+    {
+        if (string.IsNullOrEmpty(pattern))
+        {
+            return isNot ? 1.0 : 0.0;
+        }
+
+        var wildcardIdx = pattern.IndexOfAny(['%', '_', '[']);
+        double sel;
+        if (wildcardIdx < 0)
+        {
+            sel = EvaluateComparison(stats, colRef, ComparisonOperator.Equal, pattern, false, colRefs, options);
+        }
+        else if (wildcardIdx > 0)
+        {
+            var prefix = pattern[..wildcardIdx];
+            var upper = prefix + "\uFFFF";
+            sel = EvaluateBetween(stats, colRef, prefix, upper, isNot: false, options);
+        }
+        else
+        {
+            sel = CardinalityConstants.SelectivityLike;
+        }
+
+        return isNot ? CardinalityConstants.ClampSelectivity(1.0 - sel) : sel;
+    }
+
+    private static double CombineConjunctSelectivities(
+        List<double> selectivities,
+        EngineStatsState stats,
+        IReadOnlyList<ScalarOp> conjuncts,
+        CardinalityModelOptions options)
+    {
+        if (options.FilterStrategy == FilterCombinationStrategy.MinSelectivity)
+        {
+            return CardinalityConstants.ClampSelectivity(selectivities.Min());
+        }
+
+        if (options.FilterStrategy == FilterCombinationStrategy.Independence
+            || options.Estimator == CardinalityEstimator.Legacy)
+        {
+            var eqCols = new List<ColRefId>();
+            foreach (var c in conjuncts)
+            {
+                if (c is ScaComp { Operator: ComparisonOperator.Equal, Left: ScaColRef l, Right: ScaConst })
+                {
+                    eqCols.Add(l.ColRef);
+                }
+                else if (c is ScaComp { Operator: ComparisonOperator.Equal, Left: ScaConst, Right: ScaColRef r })
+                {
+                    eqCols.Add(r.ColRef);
+                }
+            }
+
+            if (eqCols.Count >= 2 && eqCols.Count == conjuncts.Count && stats.TryFindMultiColDensity(eqCols, out var allDensity))
+            {
+                return CardinalityConstants.ClampSelectivity(allDensity);
+            }
+
+            var prod = 1.0;
+            foreach (var s in selectivities)
+            {
+                prod *= Math.Clamp(s, 0.0, 1.0);
+            }
+
+            return CardinalityConstants.ClampSelectivity(prod);
+        }
+
+        var sorted = selectivities.OrderBy(s => s).ToList();
+        var combined = Math.Clamp(sorted[0], 0.0, 1.0);
+        var exponent = 0.5;
+        for (var i = 1; i < sorted.Count && i < 4; i++)
+        {
+            combined *= Math.Pow(Math.Clamp(sorted[i], 0.0, 1.0), exponent);
+            exponent *= 0.5;
+        }
+
+        return CardinalityConstants.ClampSelectivity(combined);
+    }
+
+    private static double DefaultSelectivityForOperator(ComparisonOperator op) => op switch
+    {
+        ComparisonOperator.Equal => CardinalityConstants.SelectivityEqual,
+        ComparisonOperator.NotEqual => CardinalityConstants.SelectivityNotEqual,
+        ComparisonOperator.GreaterThan or ComparisonOperator.GreaterThanOrEqual
+            or ComparisonOperator.LessThan or ComparisonOperator.LessThanOrEqual => CardinalityConstants.SelectivityGreaterThan,
+        _ => CardinalityConstants.SelectivityUnknown,
+    };
+
+    private static ComparisonOperator FlipComparison(ComparisonOperator op) => op switch
+    {
+        ComparisonOperator.LessThan => ComparisonOperator.GreaterThan,
+        ComparisonOperator.LessThanOrEqual => ComparisonOperator.GreaterThanOrEqual,
+        ComparisonOperator.GreaterThan => ComparisonOperator.LessThan,
+        ComparisonOperator.GreaterThanOrEqual => ComparisonOperator.LessThanOrEqual,
+        _ => op,
+    };
+}

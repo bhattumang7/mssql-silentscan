@@ -31,7 +31,8 @@ public readonly record struct ConstraintBound(
 
     public int CompareTo(ConstraintBound other)
     {
-        if (IsNegativeInfinity && other.IsNegativeInfinity)
+        if ((IsNegativeInfinity && other.IsNegativeInfinity)
+            || (IsPositiveInfinity && other.IsPositiveInfinity))
         {
             return 0;
         }

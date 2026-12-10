@@ -39,7 +39,7 @@ public static class CascadesEngine
 
         var bound = SqlAlgebrizer.Bind(statement, catalog);
         var normalized = QueryNormalizer.Normalize(bound.Root, bound.ColRefs, catalog);
-        return OptimizeRelOp(normalized, bound.ColRefs, ceOptions, costContext, registry, bound.QueryHints);
+        return OptimizeRelOp(normalized, bound.ColRefs, ceOptions, costContext, registry, bound.QueryHints, catalog);
     }
 
     public static OptimizationResult OptimizeRelOp(
@@ -48,7 +48,8 @@ public static class CascadesEngine
         CardinalityModelOptions ceOptions,
         CostModelContext costContext,
         EngineRuleRegistry? registry = null,
-        IReadOnlyList<OptimizerHint>? hints = null)
+        IReadOnlyList<OptimizerHint>? hints = null,
+        DatabaseCatalog? catalog = null)
     {
         ArgumentNullException.ThrowIfNull(rootOp);
         ArgumentNullException.ThrowIfNull(colRefs);
@@ -61,7 +62,7 @@ public static class CascadesEngine
         }
 
         var activeRegistry = registry ?? EngineRuleRegistry.CreateDefault();
-        var memo = new EngineMemo(colRefs);
+        var memo = new EngineMemo(colRefs, catalog);
         var rootGroupId = memo.InsertRelOp(rootOp, ceOptions);
         var rootGroup = memo.GetGroup(rootGroupId);
 

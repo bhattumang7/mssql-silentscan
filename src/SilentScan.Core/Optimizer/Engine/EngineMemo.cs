@@ -1,6 +1,7 @@
 using SilentScan.Core.Catalog;
 using SilentScan.Core.Optimizer.Cardinality;
 using SilentScan.Core.Optimizer.Cascades;
+using SilentScan.Core.Optimizer.Engine.Cardinality;
 using SilentScan.Core.Optimizer.Ir;
 
 namespace SilentScan.Core.Optimizer.Engine;
@@ -16,6 +17,7 @@ public sealed class EngineGroup
     public EngineGroup(
         int groupId,
         LogicalProperties properties,
+        EngineStatsState stats,
         int tableCount,
         double baseRows,
         double estimatedRows,
@@ -24,6 +26,7 @@ public sealed class EngineGroup
     {
         GroupId = groupId;
         Properties = properties;
+        Stats = stats;
         TableCount = tableCount;
         BaseRows = baseRows;
         EstimatedRows = estimatedRows;
@@ -34,6 +37,8 @@ public sealed class EngineGroup
     public int GroupId { get; }
 
     public LogicalProperties Properties { get; }
+
+    public EngineStatsState Stats { get; }
 
     public int TableCount { get; }
 
@@ -67,12 +72,15 @@ public sealed class EngineMemo
     private readonly Dictionary<EngineGroupExpr, int> _exprToGroup = [];
     private readonly HashSet<(int GroupId, EngineGroupExpr Expr, int RuleId, EngineStage Stage)> _firedRules = [];
 
-    public EngineMemo(ColRefTable colRefs)
+    public EngineMemo(ColRefTable colRefs, DatabaseCatalog? catalog = null)
     {
         ColRefs = colRefs;
+        Catalog = catalog;
     }
 
     public ColRefTable ColRefs { get; }
+
+    public DatabaseCatalog? Catalog { get; }
 
     public IReadOnlyList<EngineGroup> Groups => _groups;
 
@@ -115,7 +123,7 @@ public sealed class EngineMemo
         var props = LogicalPropertyDeriver.DeriveJoin(
             left.Properties, right.Properties, join.Kind, join.Predicates, join.ResidualPredicate, join.IsApply);
 
-        var estRows = EstimateJoinRows(left, right, join, ceOptions);
+        var (estRows, outStats) = JoinCeCalculator.EstimateJoin(left.Stats, right.Stats, join, ColRefs, ceOptions);
         var avgBytes = join.Kind switch
         {
             JoinKind.LeftSemi or JoinKind.LeftAntiSemi => left.AverageRowBytes,
@@ -129,7 +137,8 @@ public sealed class EngineMemo
             estRows,
             avgBytes,
             singleTable: null,
-            props);
+            props,
+            outStats);
         group.TryAddExpression(expr);
         _exprToGroup[expr] = group.GroupId;
         return group.GroupId;
@@ -145,12 +154,10 @@ public sealed class EngineMemo
 
         var child = _groups[childId];
         var props = LogicalPropertyDeriver.DeriveSelect(child.Properties, sel.Predicate);
-        var selectivity = child.SingleTable is { } tbl
-            ? EngineCardinalityBridge.EstimateSelectivity(tbl, sel.Predicate, ColRefs, ceOptions)
-            : CardinalityConstants.SelectivityEqual;
-        var estRows = CardinalityConstants.ApplyRowFloor(child.EstimatedRows * selectivity, ceOptions.DisableOneRowFloor);
+        var (estRows, outStats) = SingleTableCeCalculator.EstimateSelect(
+            child.Stats, sel.Predicate, ColRefs, ceOptions, child.Properties.EquivalenceClasses);
 
-        var group = CreateGroup(child.TableCount, child.BaseRows, estRows, child.AverageRowBytes, child.SingleTable, props);
+        var group = CreateGroup(child.TableCount, child.BaseRows, estRows, child.AverageRowBytes, child.SingleTable, props, outStats);
         group.TryAddExpression(expr);
         _exprToGroup[expr] = group.GroupId;
         return group.GroupId;
@@ -165,9 +172,15 @@ public sealed class EngineMemo
         }
 
         var props = LogicalPropertyDeriver.Derive(get, ColRefs);
+        var stats = EngineStatsState.FromTable(get.Table, get.ColumnBindings, ColRefs, Catalog, ceOptions);
         var rows = GroupByAndTopCardinalityEstimator.EstimateTableSource(get.Table, get.TvfKind, ceOptions);
+        if (Math.Abs(rows - stats.RowCount) > 1e-6)
+        {
+            stats = stats.ScaleRows(rows);
+        }
+
         var avgBytes = EngineCardinalityBridge.EstimateRowBytes(get.Table, get.OutputCols, ColRefs);
-        var group = CreateGroup(1, rows, rows, avgBytes, get.Table, props);
+        var group = CreateGroup(1, rows, rows, avgBytes, get.Table, props, stats);
         group.TryAddExpression(expr);
         _exprToGroup[expr] = group.GroupId;
         return group.GroupId;
@@ -183,7 +196,8 @@ public sealed class EngineMemo
 
         var props = LogicalPropertyDeriver.DeriveConstTableGet(c.RowCount, ColRefSet.From(c.OutputCols));
         var rows = Math.Max(0.0, c.RowCount);
-        var group = CreateGroup(0, Math.Max(1.0, rows), rows, Math.Max(11, c.OutputCols.Count * 8), null, props);
+        var stats = EngineStatsState.Empty(rows);
+        var group = CreateGroup(0, Math.Max(1.0, rows), rows, Math.Max(11, c.OutputCols.Count * 8), null, props, stats);
         group.TryAddExpression(expr);
         _exprToGroup[expr] = group.GroupId;
         return group.GroupId;
@@ -210,7 +224,7 @@ public sealed class EngineMemo
             ColRefSet.From(proj.OutputCols),
             proj.Assignments.Select(a => (a.OutputCol, a.Expression)).ToList());
         var avgBytes = Math.Max(11, proj.OutputCols.Count * 8);
-        var group = CreateGroup(child.TableCount, child.BaseRows, child.EstimatedRows, avgBytes, child.SingleTable, props);
+        var group = CreateGroup(child.TableCount, child.BaseRows, child.EstimatedRows, avgBytes, child.SingleTable, props, child.Stats);
         group.TryAddExpression(expr);
         _exprToGroup[expr] = group.GroupId;
         return group.GroupId;
@@ -236,24 +250,10 @@ public sealed class EngineMemo
         var props = LogicalPropertyDeriver.DeriveGroupBy(
             child.Properties, ColRefSet.From(gb.GroupByCols), ColRefSet.From(gb.OutputCols), gb.HasGroupingSets);
 
-        double estRows;
-        if (gb.GroupByCols.Count == 0 && !gb.HasGroupingSets)
-        {
-            estRows = 1.0;
-        }
-        else if (child.SingleTable is { } table)
-        {
-            var colNames = gb.GroupByCols.Select(c => ColRefs.Get(c).BaseColumnName ?? ColRefs.Get(c).DebugName).ToList();
-            estRows = GroupByAndTopCardinalityEstimator.EstimateGroupBy(table, colNames, child.BaseRows, child.EstimatedRows, ceOptions);
-        }
-        else
-        {
-            estRows = CardinalityConstants.ApplyRowFloor(
-                GroupByAndTopCardinalityEstimator.CardGuessedDistinctCount(child.EstimatedRows, gb.GroupByCols.Count),
-                ceOptions.DisableOneRowFloor);
-        }
+        var (estRows, outStats) = GroupByAndSetOpCeCalculator.EstimateGroupBy(
+            child.Stats, gb.GroupByCols, gb.HasGroupingSets, ceOptions);
 
-        var group = CreateGroup(child.TableCount, child.BaseRows, estRows, child.AverageRowBytes, null, props);
+        var group = CreateGroup(child.TableCount, child.BaseRows, estRows, child.AverageRowBytes, null, props, outStats);
         group.TryAddExpression(expr);
         _exprToGroup[expr] = group.GroupId;
         return group.GroupId;
@@ -269,7 +269,7 @@ public sealed class EngineMemo
         }
 
         var child = _groups[childId];
-        var group = CreateGroup(child.TableCount, child.BaseRows, child.EstimatedRows, child.AverageRowBytes, child.SingleTable, child.Properties);
+        var group = CreateGroup(child.TableCount, child.BaseRows, child.EstimatedRows, child.AverageRowBytes, child.SingleTable, child.Properties, child.Stats);
         group.TryAddExpression(expr);
         _exprToGroup[expr] = group.GroupId;
         return group.GroupId;
@@ -286,7 +286,7 @@ public sealed class EngineMemo
 
         var child = _groups[childId];
         var props = LogicalPropertyDeriver.DeriveSequenceProject(child.Properties, ColRefSet.From(seq.OutputCols));
-        var group = CreateGroup(child.TableCount, child.BaseRows, child.EstimatedRows, child.AverageRowBytes + 8, child.SingleTable, props);
+        var group = CreateGroup(child.TableCount, child.BaseRows, child.EstimatedRows, child.AverageRowBytes + 8, child.SingleTable, props, child.Stats);
         group.TryAddExpression(expr);
         _exprToGroup[expr] = group.GroupId;
         return group.GroupId;
@@ -303,9 +303,8 @@ public sealed class EngineMemo
 
         var child = _groups[childId];
         var props = LogicalPropertyDeriver.DeriveTop(child.Properties, top.ConstantCount, top.WithTies);
-        var estRows = GroupByAndTopCardinalityEstimator.EstimateTop(
-            child.EstimatedRows, top.ConstantCount, top.Percent, top.Offset, top.IsVariable, ceOptions);
-        var group = CreateGroup(child.TableCount, child.BaseRows, estRows, child.AverageRowBytes, child.SingleTable, props);
+        var (estRows, outStats) = GroupByAndSetOpCeCalculator.EstimateTop(child.Stats, top, ceOptions);
+        var group = CreateGroup(child.TableCount, child.BaseRows, estRows, child.AverageRowBytes, child.SingleTable, props, outStats);
         group.TryAddExpression(expr);
         _exprToGroup[expr] = group.GroupId;
         return group.GroupId;
@@ -327,53 +326,11 @@ public sealed class EngineMemo
             left.Properties,
             right.Properties,
             unionAll.ColumnMappings.Select(m => (m.OutputCol, m.LeftCol, m.RightCol)).ToList());
-        var estRows = CardinalityConstants.ApplyRowFloor(left.EstimatedRows + right.EstimatedRows, ceOptions.DisableOneRowFloor);
-        var group = CreateGroup(left.TableCount + right.TableCount, estRows, estRows, Math.Max(left.AverageRowBytes, right.AverageRowBytes), null, props);
+        var (estRows, outStats) = GroupByAndSetOpCeCalculator.EstimateUnionAll(left.Stats, right.Stats, unionAll.ColumnMappings, ceOptions);
+        var group = CreateGroup(left.TableCount + right.TableCount, estRows, estRows, Math.Max(left.AverageRowBytes, right.AverageRowBytes), null, props, outStats);
         group.TryAddExpression(expr);
         _exprToGroup[expr] = group.GroupId;
         return group.GroupId;
-    }
-
-    private double EstimateJoinRows(EngineGroup left, EngineGroup right, RelJoin join, CardinalityModelOptions ceOptions)
-    {
-        var joinPreds = EngineCardinalityBridge.ToJoinPredicates(join.Predicates, ColRefs);
-        var leftTable = left.SingleTable ?? (left.Properties.Tables.Count > 0 ? left.Properties.Tables[0] : null);
-        var rightTable = right.SingleTable ?? (right.Properties.Tables.Count > 0 ? right.Properties.Tables[0] : null);
-
-        if (leftTable is not null && rightTable is not null && joinPreds.Count > 0)
-        {
-            return JoinCardinalityEstimator.EstimateRows(
-                new JoinInput(leftTable, left.BaseRows, left.EstimatedRows),
-                new JoinInput(rightTable, right.BaseRows, right.EstimatedRows),
-                joinPreds,
-                join.Kind,
-                ceOptions);
-        }
-
-        if (joinPreds.Count == 0)
-        {
-            var raw = join.Kind switch
-            {
-                JoinKind.LeftOuter => Math.Max(left.EstimatedRows, left.EstimatedRows * right.EstimatedRows),
-                JoinKind.RightOuter => Math.Max(right.EstimatedRows, left.EstimatedRows * right.EstimatedRows),
-                JoinKind.FullOuter => Math.Max(Math.Max(left.EstimatedRows, right.EstimatedRows), left.EstimatedRows * right.EstimatedRows),
-                JoinKind.LeftSemi or JoinKind.LeftAntiSemi => left.EstimatedRows * 0.5,
-                _ => left.EstimatedRows * right.EstimatedRows,
-            };
-            return CardinalityConstants.ApplyRowFloor(raw, ceOptions.DisableOneRowFloor);
-        }
-
-        var minCard = Math.Max(1.0, Math.Min(left.EstimatedRows, right.EstimatedRows));
-        var fallback = join.Kind switch
-        {
-            JoinKind.LeftSemi => left.EstimatedRows * CardinalityConstants.SelectivityEqual,
-            JoinKind.LeftAntiSemi => left.EstimatedRows * (1.0 - CardinalityConstants.SelectivityEqual),
-            JoinKind.LeftOuter => Math.Max(left.EstimatedRows, (left.EstimatedRows * right.EstimatedRows) / minCard),
-            JoinKind.RightOuter => Math.Max(right.EstimatedRows, (left.EstimatedRows * right.EstimatedRows) / minCard),
-            JoinKind.FullOuter => Math.Max(Math.Max(left.EstimatedRows, right.EstimatedRows), (left.EstimatedRows * right.EstimatedRows) / minCard),
-            _ => (left.EstimatedRows * right.EstimatedRows) / minCard,
-        };
-        return CardinalityConstants.ApplyRowFloor(fallback, ceOptions.DisableOneRowFloor);
     }
 
     private EngineGroup CreateGroup(
@@ -382,11 +339,13 @@ public sealed class EngineMemo
         double estimatedRows,
         int averageRowBytes,
         CatalogTable? singleTable,
-        LogicalProperties properties)
+        LogicalProperties properties,
+        EngineStatsState stats)
     {
         var group = new EngineGroup(
             _groups.Count,
             properties,
+            stats,
             tableCount,
             baseRows,
             estimatedRows,

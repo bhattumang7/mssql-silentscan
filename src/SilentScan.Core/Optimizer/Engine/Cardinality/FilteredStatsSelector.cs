@@ -1,0 +1,107 @@
+using SilentScan.Core.Catalog;
+using SilentScan.Core.Optimizer.Cardinality;
+using SilentScan.Core.Optimizer.Ir;
+
+namespace SilentScan.Core.Optimizer.Engine.Cardinality;
+
+public static class FilteredStatsSelector
+{
+    public static CatalogStatisticsInfo? TrySelectBestFilteredStat(
+        EngineStatsState stats,
+        ColRefId targetCol,
+        ScalarOp fullPredicate,
+        ColRefTable colRefs)
+    {
+        ArgumentNullException.ThrowIfNull(stats);
+        ArgumentNullException.ThrowIfNull(fullPredicate);
+        ArgumentNullException.ThrowIfNull(colRefs);
+
+        if (stats.FilteredStats.Count == 0 || !stats.ColumnStats.TryGetValue(targetCol, out var targetInfo))
+        {
+            return null;
+        }
+
+        var targetColName = targetInfo.ColumnName;
+        if (targetColName is null)
+        {
+            return null;
+        }
+
+        var queryConstraint = ConstraintProperty.ExtractFromScalar(fullPredicate).Intersect(stats.Constraints);
+        if (queryConstraint.IsContradiction || queryConstraint.Domains.Count == 0)
+        {
+            return null;
+        }
+
+        var bindings = new List<ColumnBinding>(stats.ColumnStats.Count);
+        foreach (var (cid, info) in stats.ColumnStats)
+        {
+            if (info.ColumnName is not null)
+            {
+                bindings.Add(new ColumnBinding(info.ColumnName, cid));
+            }
+        }
+
+        CatalogStatisticsInfo? best = null;
+        var bestRows = double.PositiveInfinity;
+
+        foreach (var fStat in stats.FilteredStats)
+        {
+            var leadingCol = fStat.KeyColumns.Count > 0 ? fStat.KeyColumns[0] : null;
+            if (leadingCol is null
+                || !string.Equals(leadingCol, targetColName, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (string.IsNullOrWhiteSpace(fStat.FilterDefinition))
+            {
+                continue;
+            }
+
+            var filterConstraint = ConstraintProperty.ExtractFromFilterDefinition(fStat.FilterDefinition, bindings, colRefs);
+            if (filterConstraint.Domains.Count == 0 || !queryConstraint.Implies(filterConstraint))
+            {
+                continue;
+            }
+
+            var fRows = fStat.Properties?.Rows ?? stats.BaseRowCount;
+            if (fRows < bestRows)
+            {
+                best = fStat;
+                bestRows = fRows;
+            }
+        }
+
+        return best;
+    }
+
+    public static double EstimateWithFilteredStat(
+        CatalogStatisticsInfo filteredStat,
+        EngineStatsState stats,
+        ColRefId colRef,
+        ComparisonOperator op,
+        object? value,
+        CardinalityModelOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(filteredStat);
+        ArgumentNullException.ThrowIfNull(stats);
+        ArgumentNullException.ThrowIfNull(options);
+
+        var filteredTotal = filteredStat.Properties?.Rows ?? stats.BaseRowCount;
+        var unfilteredTotal = Math.Max(1.0, stats.BaseRowCount);
+        var filterFraction = Math.Clamp(filteredTotal / unfilteredTotal, 0.0, 1.0);
+
+        var localSel = op switch
+        {
+            ComparisonOperator.Equal => EngineHistogramCalculator.EvaluateEquality(filteredStat, value, filteredTotal, options),
+            ComparisonOperator.LessThan => EngineHistogramCalculator.EvaluateInterval(filteredStat, null, false, value, false, filteredTotal, options),
+            ComparisonOperator.LessThanOrEqual => EngineHistogramCalculator.EvaluateInterval(filteredStat, null, false, value, true, filteredTotal, options),
+            ComparisonOperator.GreaterThan => EngineHistogramCalculator.EvaluateInterval(filteredStat, value, false, null, false, filteredTotal, options),
+            ComparisonOperator.GreaterThanOrEqual => EngineHistogramCalculator.EvaluateInterval(filteredStat, value, true, null, false, filteredTotal, options),
+            _ => CardinalityConstants.SelectivityEqual,
+        };
+
+        return CardinalityConstants.ClampSelectivity(localSel * filterFraction);
+    }
+}

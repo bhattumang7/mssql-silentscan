@@ -1,0 +1,311 @@
+using SilentScan.Core.Catalog;
+using SilentScan.Core.Optimizer.Cardinality;
+using SilentScan.Core.Optimizer.Ir;
+
+namespace SilentScan.Core.Optimizer.Engine.Cardinality;
+
+public sealed record ColRefStatInfo(
+    ColRefId ColRef,
+    CatalogTable? SourceTable,
+    string? ColumnName,
+    CatalogStatisticsInfo? LeadingStats,
+    double DistinctCount,
+    double NullFraction,
+    double AvgLength,
+    bool IsUnique,
+    bool IsAscendingKey);
+
+public sealed record MultiColDensity(
+    EquatableList<ColRefId> Columns,
+    double AllDensity,
+    double AverageLength);
+
+public sealed class EngineStatsState
+{
+    public EngineStatsState(
+        double rowCount,
+        double baseRowCount,
+        IReadOnlyDictionary<ColRefId, ColRefStatInfo> columnStats,
+        IReadOnlyList<MultiColDensity> multiColDensities,
+        IReadOnlyList<CatalogStatisticsInfo> filteredStats,
+        ConstraintProperty constraints)
+    {
+        RowCount = rowCount;
+        BaseRowCount = baseRowCount;
+        ColumnStats = columnStats;
+        MultiColDensities = multiColDensities;
+        FilteredStats = filteredStats;
+        Constraints = constraints;
+    }
+
+    public double RowCount { get; }
+
+    public double BaseRowCount { get; }
+
+    public IReadOnlyDictionary<ColRefId, ColRefStatInfo> ColumnStats { get; }
+
+    public IReadOnlyList<MultiColDensity> MultiColDensities { get; }
+
+    public IReadOnlyList<CatalogStatisticsInfo> FilteredStats { get; }
+
+    public ConstraintProperty Constraints { get; }
+
+    public static EngineStatsState Empty(double rowCount = 0.0) =>
+        new(rowCount, Math.Max(1.0, rowCount), new Dictionary<ColRefId, ColRefStatInfo>(), [], [], ConstraintProperty.Empty);
+
+    public static EngineStatsState FromTable(
+        CatalogTable table,
+        IReadOnlyList<ColumnBinding> bindings,
+        ColRefTable colRefs,
+        DatabaseCatalog? catalog,
+        CardinalityModelOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(table);
+        ArgumentNullException.ThrowIfNull(bindings);
+        ArgumentNullException.ThrowIfNull(colRefs);
+        ArgumentNullException.ThrowIfNull(options);
+
+        var rowCount = GroupByAndTopCardinalityEstimator.EstimateTableSource(table, null, options);
+        var baseRowCount = Math.Max(1.0, table.RowCount is > 0 ? table.RowCount.Value : rowCount);
+        var colStats = new Dictionary<ColRefId, ColRefStatInfo>(bindings.Count);
+        var colMap = new Dictionary<string, ColRefId>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var b in bindings)
+        {
+            colMap[b.ColumnName] = b.ColRef;
+            var stat = HistogramEvaluator.FindLeadingColumnStatistics(table, b.ColumnName);
+            var distinctCount = EstimateColumnDistinctCount(table, b.ColumnName, stat, baseRowCount);
+            var nullFraction = EstimateNullFraction(stat, baseRowCount);
+            var avgLength = stat?.DensityVector is { Count: > 0 } ? stat.DensityVector[0].AverageLength : 8.0;
+            var isUnique = table.Indexes.Any(idx =>
+                idx.IsUnique && !idx.IsFiltered && !idx.IsDisabled
+                && idx.KeyColumns.Count == 1
+                && string.Equals(idx.KeyColumns[0], b.ColumnName, StringComparison.OrdinalIgnoreCase));
+            var isAsc = stat?.Properties?.ModificationCounter is > 0;
+
+            colStats[b.ColRef] = new ColRefStatInfo(
+                b.ColRef,
+                table,
+                b.ColumnName,
+                stat,
+                distinctCount,
+                nullFraction,
+                avgLength,
+                isUnique,
+                isAsc);
+        }
+
+        var multiDensities = new List<MultiColDensity>();
+        var filteredStats = new List<CatalogStatisticsInfo>();
+
+        foreach (var stat in table.EffectiveStatistics)
+        {
+            if (!string.IsNullOrWhiteSpace(stat.FilterDefinition))
+            {
+                filteredStats.Add(stat);
+                continue;
+            }
+
+            foreach (var dv in stat.DensityVector)
+            {
+                if (dv.Columns.Count < 2 || dv.AllDensity <= 0.0)
+                {
+                    continue;
+                }
+
+                var colRefsList = new List<ColRefId>(dv.Columns.Count);
+                var allBound = true;
+                foreach (var cName in dv.Columns)
+                {
+                    if (colMap.TryGetValue(cName, out var cid))
+                    {
+                        colRefsList.Add(cid);
+                    }
+                    else
+                    {
+                        allBound = false;
+                        break;
+                    }
+                }
+
+                if (allBound)
+                {
+                    multiDensities.Add(new MultiColDensity(EquatableList.From(colRefsList), dv.AllDensity, dv.AverageLength));
+                }
+            }
+        }
+
+        var constraints = catalog is not null
+            ? ConstraintProperty.ExtractFromTableConstraints(catalog, table, bindings, colRefs)
+            : ConstraintProperty.Empty;
+
+        return new EngineStatsState(rowCount, baseRowCount, colStats, multiDensities, filteredStats, constraints);
+    }
+
+    public EngineStatsState ScaleRows(double newRowCount, ConstraintProperty? additionalConstraints = null)
+    {
+        var safeNewRows = Math.Max(0.0, newRowCount);
+        var scaledCols = new Dictionary<ColRefId, ColRefStatInfo>(ColumnStats.Count);
+
+        foreach (var (colId, info) in ColumnStats)
+        {
+            var scaledDistinct = ScaleDistinctCount(info.DistinctCount, safeNewRows);
+            scaledCols[colId] = info with { DistinctCount = scaledDistinct };
+        }
+
+        var nextConstraints = additionalConstraints is not null
+            ? Constraints.Intersect(additionalConstraints)
+            : Constraints;
+
+        return new EngineStatsState(
+            safeNewRows,
+            BaseRowCount,
+            scaledCols,
+            MultiColDensities,
+            FilteredStats,
+            nextConstraints);
+    }
+
+    public EngineStatsState CombineForJoin(
+        EngineStatsState right,
+        double joinRowCount,
+        JoinKind kind)
+    {
+        ArgumentNullException.ThrowIfNull(right);
+
+        var safeJoinRows = Math.Max(0.0, joinRowCount);
+        var mergedCols = new Dictionary<ColRefId, ColRefStatInfo>(ColumnStats.Count + right.ColumnStats.Count);
+
+        foreach (var (colId, info) in ColumnStats)
+        {
+            mergedCols[colId] = info with { DistinctCount = ScaleDistinctCount(info.DistinctCount, safeJoinRows) };
+        }
+
+        if (kind is not (JoinKind.LeftSemi or JoinKind.LeftAntiSemi))
+        {
+            foreach (var (colId, info) in right.ColumnStats)
+            {
+                mergedCols[colId] = info with { DistinctCount = ScaleDistinctCount(info.DistinctCount, safeJoinRows) };
+            }
+        }
+
+        var mergedDensities = new List<MultiColDensity>(MultiColDensities.Count + right.MultiColDensities.Count);
+        mergedDensities.AddRange(MultiColDensities);
+        if (kind is not (JoinKind.LeftSemi or JoinKind.LeftAntiSemi))
+        {
+            mergedDensities.AddRange(right.MultiColDensities);
+        }
+
+        var mergedConstraints = kind == JoinKind.Inner
+            ? Constraints.Intersect(right.Constraints)
+            : Constraints;
+
+        return new EngineStatsState(
+            safeJoinRows,
+            Math.Max(BaseRowCount, right.BaseRowCount),
+            mergedCols,
+            mergedDensities,
+            FilteredStats,
+            mergedConstraints);
+    }
+
+    public bool TryFindMultiColDensity(IReadOnlyList<ColRefId> cols, out double allDensity)
+    {
+        if (cols.Count == 0)
+        {
+            allDensity = 0.0;
+            return false;
+        }
+
+        var targetSet = ColRefSet.From(cols);
+        MultiColDensity? best = null;
+        foreach (var dv in MultiColDensities)
+        {
+            if (dv.Columns.Count == cols.Count && ColRefSet.From(dv.Columns).Equals(targetSet))
+            {
+                if (best is null || dv.AllDensity < best.AllDensity)
+                {
+                    best = dv;
+                }
+            }
+        }
+
+        if (best is not null)
+        {
+            allDensity = best.AllDensity;
+            return true;
+        }
+
+        allDensity = 0.0;
+        return false;
+    }
+
+    public static double ScaleDistinctCount(double baseDistinct, double targetRows)
+    {
+        if (targetRows <= 0.0)
+        {
+            return 0.0;
+        }
+
+        var d = Math.Max(1.0, baseDistinct);
+        if (targetRows >= d * 20.0)
+        {
+            return d;
+        }
+
+        var pZero = Math.Pow(1.0 - (1.0 / d), targetRows);
+        var scaled = d * (1.0 - pZero);
+        return Math.Clamp(scaled, 1.0, targetRows);
+    }
+
+    private static double EstimateColumnDistinctCount(
+        CatalogTable table,
+        string columnName,
+        CatalogStatisticsInfo? stat,
+        double baseRows)
+    {
+        if (table.Indexes.Any(i => i.IsUnique && !i.IsFiltered && !i.IsDisabled && i.KeyColumns.Count == 1
+                && string.Equals(i.KeyColumns[0], columnName, StringComparison.OrdinalIgnoreCase)))
+        {
+            return Math.Max(1.0, baseRows);
+        }
+
+        if (stat is not null)
+        {
+            var leadingDensity = stat.DensityVector.FirstOrDefault(d =>
+                d.Columns.Count == 1 && string.Equals(d.Columns[0], columnName, StringComparison.OrdinalIgnoreCase));
+            if (leadingDensity is { AllDensity: > 0.0 })
+            {
+                return Math.Clamp(1.0 / leadingDensity.AllDensity, 1.0, Math.Max(1.0, baseRows));
+            }
+
+            if (stat.HistogramSteps.Count > 0)
+            {
+                var distinct = stat.HistogramSteps.Sum(s => s.DistinctRangeRows + (s.EqualRows > 0 ? 1.0 : 0.0));
+                if (distinct > 0.0)
+                {
+                    return Math.Clamp(distinct, 1.0, Math.Max(1.0, baseRows));
+                }
+            }
+        }
+
+        return Math.Clamp(Math.Sqrt(Math.Max(1.0, baseRows)), 1.0, Math.Max(1.0, baseRows));
+    }
+
+    private static double EstimateNullFraction(CatalogStatisticsInfo? stat, double baseRows)
+    {
+        if (stat is null || stat.HistogramSteps.Count == 0 || baseRows <= 0.0)
+        {
+            return 0.0;
+        }
+
+        var nonNullRows = stat.HistogramSteps.Sum(s => s.EqualRows + s.RangeRows);
+        var totalSampled = stat.Properties?.Rows ?? baseRows;
+        if (totalSampled <= 0.0 || nonNullRows >= totalSampled)
+        {
+            return 0.0;
+        }
+
+        return Math.Clamp((totalSampled - nonNullRows) / totalSampled, 0.0, 1.0);
+    }
+}

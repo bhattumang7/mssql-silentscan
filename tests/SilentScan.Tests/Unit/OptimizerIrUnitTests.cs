@@ -5,6 +5,7 @@ using SilentScan.Core.Optimizer.Cardinality;
 using SilentScan.Core.Optimizer.Cascades;
 using SilentScan.Core.Optimizer.Costing;
 using SilentScan.Core.Optimizer.Engine;
+using SilentScan.Core.Optimizer.Engine.Cardinality;
 using SilentScan.Core.Optimizer.Ir;
 using SilentScan.Core.Parsing;
 using SilentScan.Core.TypeInference;
@@ -53,6 +54,18 @@ public sealed class OptimizerIrUnitTests
                         new CatalogHistogramStep(10, "10", 3000.0, 1000.0, 4.0, 750.0),
                     ],
                     DensityVectorRaw: [new CatalogDensityVectorEntry(["CategoryCode"], 0.1, 4.0)]),
+                new CatalogStatisticsInfo(
+                    "IX_Orders_RegionCov",
+                    false,
+                    false,
+                    ["RegionCode"],
+                    Properties: new CatalogStatisticsProperties(10000, 10000, 1, 10000, 0),
+                    HistogramStepsRaw:
+                    [
+                        new CatalogHistogramStep(1, "1", 0.0, 500.0, 0.0, 0.0),
+                        new CatalogHistogramStep(20, "20", 9000.0, 500.0, 18.0, 500.0),
+                    ],
+                    DensityVectorRaw: [new CatalogDensityVectorEntry(["RegionCode"], 0.05, 4.0)]),
             ],
             RowCount: 10000,
             DataPageCount: 500);
@@ -311,6 +324,56 @@ public sealed class OptimizerIrUnitTests
         Assert.NotNull(topNSort.Plan);
         Assert.Equal(PhysicalOperatorKind.Sort, topNSort.Plan.Kind);
         Assert.True(topNSort.Plan.Details.IsTopNSort);
+    }
+
+    [Fact]
+    public void NativeColRefCardinalityCalculators_HandleSubsumptionScalingJoinsAndGroupBy()
+    {
+        var catalog = BuildSampleCatalog();
+        var orders = catalog.Find("dbo.Orders")!;
+        var regions = catalog.Find("dbo.Regions")!;
+        var newOpts = CardinalityModelOptions.New(170);
+        var legacyOpts = CardinalityModelOptions.Legacy(110);
+
+        var colTable = new ColRefTable();
+        var oBindings = orders.Columns.Select(c => new ColumnBinding(c.Name, colTable.AllocateBaseColumn(orders, c, "o"))).ToList();
+        var rBindings = regions.Columns.Select(c => new ColumnBinding(c.Name, colTable.AllocateBaseColumn(regions, c, "r"))).ToList();
+
+        var oStats = EngineStatsState.FromTable(orders, oBindings, colTable, catalog, newOpts);
+        var rStats = EngineStatsState.FromTable(regions, rBindings, colTable, catalog, newOpts);
+        Assert.Equal(10000.0, oStats.RowCount);
+
+        var catCol = oBindings.First(b => b.ColumnName == "CategoryCode").ColRef;
+        var regCol = oBindings.First(b => b.ColumnName == "RegionCode").ColRef;
+        var rRegCol = rBindings.First(b => b.ColumnName == "RegionCode").ColRef;
+
+        var subsumed = FilterSubsumptionEngine.Normalize(
+            new ScaLogical(
+                LogicalBoolOp.And,
+                EquatableList.Of<ScalarOp>(
+                    new ScaComp(ComparisonOperator.GreaterThan, new ScaColRef(catCol), new ScaConst(2, null, false)),
+                    new ScaComp(ComparisonOperator.GreaterThan, new ScaColRef(catCol), new ScaConst(5, null, false)),
+                    new ScaIsNull(new ScaColRef(catCol), IsNotNull: true))));
+        Assert.False(subsumed.IsContradiction);
+        Assert.Single(subsumed.Conjuncts);
+
+        var eqSkewed = new ScaComp(ComparisonOperator.Equal, new ScaColRef(catCol), new ScaConst(1, null, false));
+        var (skewedRows, scaledStats) = SingleTableCeCalculator.EstimateSelect(oStats, eqSkewed, colTable, newOpts);
+        Assert.Equal(10.0, skewedRows, precision: 2);
+        Assert.True(scaledStats.ColumnStats[regCol].DistinctCount <= 10.0);
+
+        var join = new RelJoin(
+            new RelGet(orders, "o", EquatableList.From(oBindings.Select(b => b.ColRef)), EquatableList.From(oBindings)),
+            new RelGet(regions, "r", EquatableList.From(rBindings.Select(b => b.ColRef)), EquatableList.From(rBindings)),
+            JoinKind.Inner,
+            EquatableList.Of(new JoinColPredicate(regCol, rRegCol, ComparisonOperator.Equal)));
+        var (joinRowsNew, _) = JoinCeCalculator.EstimateJoin(oStats, rStats, join, colTable, newOpts);
+        var (joinRowsLegacy, _) = JoinCeCalculator.EstimateJoin(oStats, rStats, join, colTable, legacyOpts);
+        Assert.InRange(joinRowsNew, 9000.0, 11000.0);
+        Assert.InRange(joinRowsLegacy, 9000.0, 11000.0);
+
+        var (gbRows, _) = GroupByAndSetOpCeCalculator.EstimateGroupBy(oStats, [catCol], hasGroupingSets: false, newOpts);
+        Assert.InRange(gbRows, 5.0, 15.0);
     }
 
     private static RelJoin? FindFirstJoin(RelOp op) => op switch
