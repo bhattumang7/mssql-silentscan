@@ -422,7 +422,11 @@ public static class PlanRegressionAnalyzer
         if (isCorrelatedSeek)
         {
             var outerRows = Math.Max(1.0, effectiveOuterRows);
-            var distinctOuter = Math.Min(outerRows, inner.Details.CorrelatedDistinctOuterKeys ?? outerRows);
+            var compiledOuterRows = Math.Max(1.0, plan.Children[0].EstimatedRows);
+            var outerGrowthRatio = outerRows / compiledOuterRows;
+            var scaledDistinctOuter = inner.Details.CorrelatedDistinctOuterKeys is { } compiledDistinct
+                ? Math.Clamp(compiledDistinct * outerGrowthRatio, 1.0, outerRows)
+                : outerRows;
             var innerTable = inner.Details.Table;
             var idxPages = Math.Max(1.0, inner.Details.Index?.PageCount ?? 1.0);
             var tablePages = Math.Max(1.0, innerTable?.DataPageCount ?? idxPages);
@@ -436,19 +440,46 @@ public static class PlanRegressionAnalyzer
             var isOuterOrdered = eqJoinKeys is { Count: > 0 }
                 && PhysicalProperties.OrderSatisfies(outer.DeliveredOrder, eqJoinKeys, outer.EqualityBoundColumns, allowBackwardScan: true);
             var (rebindFactor, rewindFactor) = OperatorCostModel.ComputeCorrelatedIoFactors(
-                outerRows, distinctOuter, weightedPages, isOrdered: isOuterOrdered, cachedPages: ctx.EstimatedPagesCached);
-            var empiricalInnerPerExec = Math.Abs(outRows - plan.EstimatedRows) > 1e-6 || Math.Abs(outer.EstimatedRows - plan.Children[0].EstimatedRows) > 1e-6
+                outerRows, scaledDistinctOuter, weightedPages, isOrdered: isOuterOrdered, cachedPages: ctx.EstimatedPagesCached);
+            var compiledInnerPerExec = inner.Details.CorrelatedInnerRowsPerExec!.Value;
+            var empiricalInnerPerExec = Math.Abs(outRows - plan.EstimatedRows) > 1e-6 || Math.Abs(outer.EstimatedRows - compiledOuterRows) > 1e-6
                 ? Math.Max(1.0, outRows / Math.Max(1.0, outer.EstimatedRows))
-                : inner.Details.CorrelatedInnerRowsPerExec!.Value;
+                : compiledInnerPerExec;
+            var effectiveInnerCost = inner.Cost;
+            if (Math.Abs(empiricalInnerPerExec - compiledInnerPerExec) > 1e-6 && innerTable is not null)
+            {
+                var innerBaseRows = empirical.TableRowOverrides is not null
+                    && empirical.TableRowOverrides.TryGetValue(innerTable.QualifiedName, out var innerOv)
+                    ? Math.Max(1.0, innerOv)
+                    : Math.Max(1.0, innerTable.RowCount ?? empiricalInnerPerExec);
+                var seekCost = OperatorCostModel.CostRangeScanOrSeek(empiricalInnerPerExec, innerBaseRows, idxPages, isSeek: true, ctx);
+                if (inner.Kind == PhysicalOperatorKind.KeyLookup)
+                {
+                    var lookupCost = OperatorCostModel.CostKeyOrRidLookup(empiricalInnerPerExec, tablePages, isOrdered: false, ctx);
+                    effectiveInnerCost = new OperatorCost(
+                        seekCost.IoCost + lookupCost.IoCost,
+                        seekCost.CpuCost + lookupCost.CpuCost,
+                        seekCost.SubtreeCost + lookupCost.SubtreeCost,
+                        seekCost.MemoryGrantKb + lookupCost.MemoryGrantKb,
+                        seekCost.SpillIoCost + lookupCost.SpillIoCost,
+                        0.0,
+                        seekCost.EffectiveSubtreeIoCost + lookupCost.EffectiveSubtreeIoCost);
+                }
+                else
+                {
+                    effectiveInnerCost = seekCost;
+                }
+            }
+
             var correlatedCost = OperatorCostModel.CostNestedLoopsJoin(
                 new JoinChildInput(outer.Cost, outerRows, outer.AverageRowBytes),
-                inner.Cost,
+                effectiveInnerCost,
                 ctx,
                 new NestedLoopsOptions(
                     InnerRebindIoFactor: rebindFactor,
                     InnerRewindIoFactor: rewindFactor,
                     IsCorrelated: true,
-                    DistinctOuterKeys: distinctOuter,
+                    DistinctOuterKeys: scaledDistinctOuter,
                     InnerRowsPerExecution: empiricalInnerPerExec));
             return (outRows, correlatedCost);
         }
@@ -457,7 +488,7 @@ public static class PlanRegressionAnalyzer
         {
             var outerRows = Math.Max(1.0, effectiveOuterRows);
             var dop = Math.Max(1, ctx.EffectiveDop);
-            var rewindCpuPerRow = ctx.CompatibilityLevel >= 170 ? CostConstants.SpoolReadCpuPerRow170 : CostConstants.SpoolReadCpuPerRowLegacy;
+            var rewindCpuPerRow = CostConstants.SpoolReadCpuPerRowLegacy;
             var numCols = Math.Max(1, inner.AverageRowBytes / 8);
             var perRewindCpu = Math.Max(1.0, inner.EstimatedRows) * (rewindCpuPerRow + numCols * CostConstants.ComputeScalarCpuPerRow);
             var totalRewindCpu = (Math.Max(0.0, outerRows - 1.0) * perRewindCpu) / dop;
@@ -529,7 +560,7 @@ public static class PlanRegressionAnalyzer
         var build = children[0];
         var probe = children[1];
         var outRows = ResolveEmpiricalJoinRows(plan, build, probe, build.EstimatedRows, probe.EstimatedRows, empirical);
-        var probeGoal = activeRowGoal > 0.0
+        var probeGoal = activeRowGoal > 0.0 && plan.Details.JoinKind != JoinKind.LeftAntiSemi
             ? PhysicalProperties.CalculateChildRowGoal(probe.EstimatedRows, outRows, activeRowGoal)
             : 0.0;
         var effectiveProbeRows = probeGoal > 0.0 && probeGoal < probe.EstimatedRows ? probeGoal : probe.EstimatedRows;

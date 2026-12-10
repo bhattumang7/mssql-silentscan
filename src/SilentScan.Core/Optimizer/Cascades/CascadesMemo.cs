@@ -188,6 +188,7 @@ public sealed class CascadesMemo
     {
         var leftTable = left.SingleTable ?? ResolveJoinTable(left, join.Predicates, isLeft: true);
         var rightTable = right.SingleTable ?? ResolveJoinTable(right, join.Predicates, isLeft: false);
+        double baseJoinRows;
         if (leftTable is not null && rightTable is not null)
         {
             var leftBase = left.SingleTable is not null
@@ -198,15 +199,14 @@ public sealed class CascadesMemo
                 : Math.Max(right.EstimatedRows, rightTable.RowCount ?? right.EstimatedRows);
             var leftFilter = left.LogicalExpressions.Select(e => e.LogicalOp).OfType<LogSelect>().Select(s => s.Predicate).FirstOrDefault();
             var rightFilter = right.LogicalExpressions.Select(e => e.LogicalOp).OfType<LogSelect>().Select(s => s.Predicate).FirstOrDefault();
-            return JoinCardinalityEstimator.EstimateRows(
+            baseJoinRows = JoinCardinalityEstimator.EstimateRows(
                 new JoinInput(leftTable, leftBase, left.EstimatedRows, leftFilter),
                 new JoinInput(rightTable, rightBase, right.EstimatedRows, rightFilter),
                 join.Predicates,
                 join.Kind,
                 ceOptions);
         }
-
-        if (join.Predicates.Count == 0)
+        else if (join.Predicates.Count == 0)
         {
             var crossRaw = join.Kind switch
             {
@@ -216,22 +216,45 @@ public sealed class CascadesMemo
                 JoinKind.RightAntiSemi => left.EstimatedRows > 0.0 ? 0.0 : right.EstimatedRows,
                 _ => left.EstimatedRows * right.EstimatedRows,
             };
-            return CardinalityConstants.ApplyRowFloor(crossRaw, ceOptions.DisableOneRowFloor);
+            baseJoinRows = CardinalityConstants.ApplyRowFloor(crossRaw, ceOptions.DisableOneRowFloor);
+        }
+        else
+        {
+            var minCard = Math.Max(1.0, Math.Min(left.EstimatedRows, right.EstimatedRows));
+            var fallbackRaw = join.Kind switch
+            {
+                JoinKind.LeftSemi => left.EstimatedRows * CardinalityConstants.SelectivityEqual,
+                JoinKind.RightSemi => right.EstimatedRows * CardinalityConstants.SelectivityEqual,
+                JoinKind.LeftAntiSemi => left.EstimatedRows * (1.0 - CardinalityConstants.SelectivityEqual),
+                JoinKind.RightAntiSemi => right.EstimatedRows * (1.0 - CardinalityConstants.SelectivityEqual),
+                JoinKind.LeftOuter => Math.Max(left.EstimatedRows, (left.EstimatedRows * right.EstimatedRows) / minCard),
+                JoinKind.RightOuter => Math.Max(right.EstimatedRows, (left.EstimatedRows * right.EstimatedRows) / minCard),
+                JoinKind.FullOuter => Math.Max(Math.Max(left.EstimatedRows, right.EstimatedRows), (left.EstimatedRows * right.EstimatedRows) / minCard),
+                _ => (left.EstimatedRows * right.EstimatedRows) / minCard,
+            };
+            baseJoinRows = CardinalityConstants.ApplyRowFloor(fallbackRaw, ceOptions.DisableOneRowFloor);
         }
 
-        var minCard = Math.Max(1.0, Math.Min(left.EstimatedRows, right.EstimatedRows));
-        var fallbackRaw = join.Kind switch
+        if (join.ResidualPredicates is { Count: > 0 })
         {
-            JoinKind.LeftSemi => left.EstimatedRows * CardinalityConstants.SelectivityEqual,
-            JoinKind.RightSemi => right.EstimatedRows * CardinalityConstants.SelectivityEqual,
-            JoinKind.LeftAntiSemi => left.EstimatedRows * (1.0 - CardinalityConstants.SelectivityEqual),
-            JoinKind.RightAntiSemi => right.EstimatedRows * (1.0 - CardinalityConstants.SelectivityEqual),
-            JoinKind.LeftOuter => Math.Max(left.EstimatedRows, (left.EstimatedRows * right.EstimatedRows) / minCard),
-            JoinKind.RightOuter => Math.Max(right.EstimatedRows, (left.EstimatedRows * right.EstimatedRows) / minCard),
-            JoinKind.FullOuter => Math.Max(Math.Max(left.EstimatedRows, right.EstimatedRows), (left.EstimatedRows * right.EstimatedRows) / minCard),
-            _ => (left.EstimatedRows * right.EstimatedRows) / minCard,
-        };
-        return CardinalityConstants.ApplyRowFloor(fallbackRaw, ceOptions.DisableOneRowFloor);
+            var allTables = new List<CatalogTable>(left.Tables.Count + right.Tables.Count);
+            allTables.AddRange(left.Tables);
+            allTables.AddRange(right.Tables);
+            var residualPred = join.ResidualPredicates.Count == 1
+                ? join.ResidualPredicates[0]
+                : new AndFilterPredicate(join.ResidualPredicates);
+            var residualSel = EstimateMultiTablePredicateSelectivity(allTables, residualPred, ceOptions);
+            var adjusted = join.Kind switch
+            {
+                JoinKind.LeftOuter => Math.Max(left.EstimatedRows, baseJoinRows * residualSel),
+                JoinKind.RightOuter => Math.Max(right.EstimatedRows, baseJoinRows * residualSel),
+                JoinKind.FullOuter => Math.Max(Math.Max(left.EstimatedRows, right.EstimatedRows), baseJoinRows * residualSel),
+                _ => baseJoinRows * residualSel,
+            };
+            return CardinalityConstants.ApplyRowFloor(adjusted, ceOptions.DisableOneRowFloor);
+        }
+
+        return baseJoinRows;
     }
 
     private static CatalogTable? ResolveJoinTable(MemoGroup group, IReadOnlyList<JoinPredicate> predicates, bool isLeft)
@@ -305,17 +328,17 @@ public sealed class CascadesMemo
             return existingId;
         }
 
-        double estRows;
-        var filterTable = child.SingleTable ?? ResolveFilterTable(child.Tables, sel.Predicate);
-        if (filterTable is not null)
+        double selFactor;
+        if (child.SingleTable is { } singleTbl)
         {
-            var selFactor = FilterCardinalityEstimator.EstimateSelectivity(filterTable, sel.Predicate, ceOptions);
-            estRows = CardinalityConstants.ApplyRowFloor(child.EstimatedRows * selFactor, ceOptions.DisableOneRowFloor);
+            selFactor = FilterCardinalityEstimator.EstimateSelectivity(singleTbl, sel.Predicate, ceOptions);
         }
         else
         {
-            estRows = CardinalityConstants.ApplyRowFloor(child.EstimatedRows * CardinalityConstants.SelectivityUnknown, ceOptions.DisableOneRowFloor);
+            selFactor = EstimateMultiTablePredicateSelectivity(child.Tables, sel.Predicate, ceOptions);
         }
+
+        var estRows = CardinalityConstants.ApplyRowFloor(child.EstimatedRows * selFactor, ceOptions.DisableOneRowFloor);
 
         var group = CreateGroup(child.TableCount, child.BaseRows, estRows, child.AverageRowBytes, child.SingleTable, child.TableAliases, child.Tables, child.TablesByAlias);
         group.TryAddExpression(new MemoGroupExpr(MemoExprKind.Select, [childId], key, sel));
@@ -460,6 +483,34 @@ public sealed class CascadesMemo
         var group = new MemoGroup(_groups.Count, tableCount, baseRows, estimatedRows, averageRowBytes, singleTable, tableAliases, tables, tablesByAlias);
         _groups.Add(group);
         return group;
+    }
+
+    private static double EstimateMultiTablePredicateSelectivity(
+        IReadOnlyList<CatalogTable> tables,
+        IFilterPredicate predicate,
+        CardinalityModelOptions ceOptions)
+    {
+        if (predicate is AndFilterPredicate andPred && andPred.Children.Count > 0)
+        {
+            var sels = andPred.Children.Select(c => EstimateMultiTablePredicateSelectivity(tables, c, ceOptions)).ToList();
+            return FilterCardinalityEstimator.CombineAnd(sels, ceOptions);
+        }
+
+        if (predicate is OrFilterPredicate orPred && orPred.Children.Count > 0)
+        {
+            var sels = orPred.Children.Select(c => EstimateMultiTablePredicateSelectivity(tables, c, ceOptions)).ToList();
+            return FilterCardinalityEstimator.CombineOr(sels, ceOptions);
+        }
+
+        var leafTable = ResolveFilterTable(tables, predicate);
+        if (leafTable is not null)
+        {
+            return FilterCardinalityEstimator.EstimateSelectivity(leafTable, predicate, ceOptions);
+        }
+
+        return predicate is OpaqueFilterPredicate { FixedSelectivity: { } fixedSel }
+            ? fixedSel
+            : CardinalityConstants.SelectivityUnknown;
     }
 
     private static CatalogTable? ResolveFilterTable(IReadOnlyList<CatalogTable> tables, IFilterPredicate predicate)

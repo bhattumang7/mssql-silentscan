@@ -51,7 +51,7 @@ public sealed record CostModelContext(
         }
         else
         {
-            effectiveDop = Math.Max(1, Math.Min(cpuCount, 8));
+            effectiveDop = Math.Max(1, Math.Min(cpuCount, 64));
         }
 
         var serverMemMb = Math.Max(256L, serverConfig?.MaxServerMemoryMb ?? 4096L);

@@ -857,7 +857,8 @@ public sealed class CascadesOptimizerUnitTests
 
         var spool160 = OperatorCostModel.CostTableSpool(OperatorCost.Zero, 1000.0, 64, 2, CostModelContext.Serial(160));
         var spool170 = OperatorCostModel.CostTableSpool(OperatorCost.Zero, 1000.0, 64, 2, CostModelContext.Serial(170));
-        Assert.True(spool170.CpuCost > spool160.CpuCost * 2.0);
+        Assert.Equal(CostConstants.RandomWriteIo, spool160.IoCost, 6);
+        Assert.Equal(spool160.CpuCost, spool170.CpuCost, 6);
         Assert.Contains(PhysicalOperatorKind.TableSpool, Enum.GetValues<PhysicalOperatorKind>());
 
         var memo = new CascadesMemo();

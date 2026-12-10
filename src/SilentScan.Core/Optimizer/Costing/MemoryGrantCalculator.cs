@@ -38,9 +38,8 @@ public static class MemoryGrantCalculator
     {
         const double requiredPages = 128.0;
         var safeRows = Math.Max(1.0, estimatedBuildRows);
-        var safeBytes = Math.Max(8, buildRowBytes);
-        var rowsPerPage = Math.Max(1.0, Math.Floor(8096.0 / (safeBytes + 2.0)));
-        var buildPages = Math.Ceiling(safeRows / rowsPerPage);
+        var safeBytes = Math.Max(8, buildRowBytes + 12);
+        var buildPages = Math.Ceiling((safeRows * safeBytes) / CostConstants.PageSizeBytes);
         var multiplier = buildPages < 384.0 ? 2.0 : 1.25;
         var preferredPages = Math.Max(requiredPages, buildPages * multiplier);
 
