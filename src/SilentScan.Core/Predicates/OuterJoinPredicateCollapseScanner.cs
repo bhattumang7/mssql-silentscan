@@ -52,42 +52,68 @@ public static class OuterJoinPredicateCollapseScanner
         public void OnEnterInsertStatementScope(InsertStatement node, ModuleWalker walker) => UpdateCurrentState(node);
 
         public void OnEnterQuerySpecificationScope(QuerySpecification node, ScopeChain scopeChain, ModuleWalker walker) =>
-            Inspect(node.FromClause, node.WhereClause, walker);
+            Inspect(node.FromClause, node.WhereClause, scopeChain, walker);
 
         public void OnEnterUpdateStatementScope(UpdateStatement node, ScopeChain scopeChain, ModuleWalker walker)
         {
             UpdateCurrentState(node);
-            Inspect(node.UpdateSpecification.FromClause, node.UpdateSpecification.WhereClause, walker);
+            Inspect(node.UpdateSpecification.FromClause, node.UpdateSpecification.WhereClause, scopeChain, walker);
         }
 
         public void OnEnterDeleteStatementScope(DeleteStatement node, ScopeChain scopeChain, ModuleWalker walker)
         {
             UpdateCurrentState(node);
-            Inspect(node.DeleteSpecification.FromClause, node.DeleteSpecification.WhereClause, walker);
+            Inspect(node.DeleteSpecification.FromClause, node.DeleteSpecification.WhereClause, scopeChain, walker);
         }
 
         private void UpdateCurrentState(TSqlStatement statement) =>
             _concatNullYieldsNullOff = concatNullYieldsNullOffByStatement.GetValueOrDefault(statement);
 
-        private void Inspect(FromClause? fromClause, WhereClause? whereClause, ModuleWalker walker)
+        private void Inspect(FromClause? fromClause, WhereClause? whereClause, ScopeChain scopeChain, ModuleWalker walker)
         {
             _ansiNullsOff = walker.RunsWithAnsiNullsOff(scriptTurnsAnsiNullsOff);
 
-            if (fromClause is null || whereClause?.SearchCondition is not { } searchCondition)
+            if (fromClause is null)
             {
                 return;
             }
 
-            var nullSupplyingAliases = CollectNullSupplyingAliases(fromClause, catalog.IdentifierComparer);
-            if (nullSupplyingAliases.Count == 0)
+            if (whereClause?.SearchCondition is { } searchCondition)
             {
-                return;
+                var nullSupplyingAliases = CollectNullSupplyingAliases(fromClause.TableReferences, catalog.IdentifierComparer);
+                if (nullSupplyingAliases.Count > 0)
+                {
+                    InspectCondition(searchCondition, nullSupplyingAliases, scopeChain);
+                }
             }
 
+            foreach (var top in fromClause.TableReferences)
+            {
+                foreach (var join in PredicateTreeWalker.FlattenJoinNodes(top))
+                {
+                    if (join.QualifiedJoinType != QualifiedJoinType.Inner || join.SearchCondition is null)
+                    {
+                        continue;
+                    }
+
+                    var innerNullSupplyingAliases = CollectNullSupplyingAliases([join.FirstTableReference, join.SecondTableReference], catalog.IdentifierComparer);
+                    if (innerNullSupplyingAliases.Count > 0)
+                    {
+                        InspectCondition(join.SearchCondition, innerNullSupplyingAliases, scopeChain);
+                    }
+                }
+            }
+        }
+
+        private void InspectCondition(
+            BooleanExpression searchCondition,
+            Dictionary<string, AliasNullSide> nullSupplyingAliases,
+            ScopeChain scopeChain)
+        {
             _hits.Clear();
             foreach (var conjunct in PredicateTreeWalker.FlattenAnd(searchCondition))
             {
-                InspectConjunct(conjunct, nullSupplyingAliases);
+                InspectConjunct(conjunct, nullSupplyingAliases, scopeChain);
             }
 
             var rejectedFullJoinBranches = _hits
@@ -109,7 +135,7 @@ public static class OuterJoinPredicateCollapseScanner
             }
         }
 
-        private void InspectConjunct(BooleanExpression conjunct, Dictionary<string, AliasNullSide> nullSupplyingAliases)
+        private void InspectConjunct(BooleanExpression conjunct, Dictionary<string, AliasNullSide> nullSupplyingAliases, ScopeChain scopeChain)
         {
             var unwrapped = conjunct;
             while (unwrapped is BooleanParenthesisExpression paren)
@@ -123,43 +149,43 @@ public static class OuterJoinPredicateCollapseScanner
                     return;
 
                 case BooleanNotExpression not:
-                    InspectNegatedConjunct(not.Expression, nullSupplyingAliases);
+                    InspectNegatedConjunct(not.Expression, nullSupplyingAliases, scopeChain);
                     return;
 
                 case BooleanComparisonExpression cmp when !CanMatchNull(cmp):
-                    InspectOperand(cmp.FirstExpression, nullSupplyingAliases);
-                    InspectOperand(cmp.SecondExpression, nullSupplyingAliases);
+                    InspectOperand(cmp.FirstExpression, nullSupplyingAliases, scopeChain);
+                    InspectOperand(cmp.SecondExpression, nullSupplyingAliases, scopeChain);
                     break;
 
                 case BooleanTernaryExpression between:
-                    InspectOperand(between.FirstExpression, nullSupplyingAliases);
+                    InspectOperand(between.FirstExpression, nullSupplyingAliases, scopeChain);
                     if (between.TernaryExpressionType == BooleanTernaryExpressionType.Between)
                     {
-                        InspectOperand(between.SecondExpression, nullSupplyingAliases);
-                        InspectOperand(between.ThirdExpression, nullSupplyingAliases);
+                        InspectOperand(between.SecondExpression, nullSupplyingAliases, scopeChain);
+                        InspectOperand(between.ThirdExpression, nullSupplyingAliases, scopeChain);
                     }
                     break;
 
                 case DistinctPredicate distinct:
-                    InspectDistinctPredicate(distinct, negated: false, nullSupplyingAliases);
+                    InspectDistinctPredicate(distinct, negated: false, nullSupplyingAliases, scopeChain);
                     break;
 
                 case InPredicate inPredicate when !KeepsNull(inPredicate, negated: false):
-                    InspectOperand(inPredicate.Expression, nullSupplyingAliases);
+                    InspectOperand(inPredicate.Expression, nullSupplyingAliases, scopeChain);
                     break;
 
                 case LikePredicate like:
-                    InspectOperand(like.FirstExpression, nullSupplyingAliases);
-                    InspectOperand(like.SecondExpression, nullSupplyingAliases);
+                    InspectOperand(like.FirstExpression, nullSupplyingAliases, scopeChain);
+                    InspectOperand(like.SecondExpression, nullSupplyingAliases, scopeChain);
                     break;
 
                 case BooleanIsNullExpression { IsNot: true } isNotNull:
-                    InspectOperand(isNotNull.Expression, nullSupplyingAliases);
+                    InspectOperand(isNotNull.Expression, nullSupplyingAliases, scopeChain);
                     break;
             }
         }
 
-        private void InspectNegatedConjunct(BooleanExpression negated, Dictionary<string, AliasNullSide> nullSupplyingAliases)
+        private void InspectNegatedConjunct(BooleanExpression negated, Dictionary<string, AliasNullSide> nullSupplyingAliases, ScopeChain scopeChain)
         {
             while (negated is BooleanParenthesisExpression paren)
             {
@@ -169,31 +195,31 @@ public static class OuterJoinPredicateCollapseScanner
             switch (negated)
             {
                 case BooleanComparisonExpression cmp when !CanMatchNull(cmp):
-                    InspectOperand(cmp.FirstExpression, nullSupplyingAliases);
-                    InspectOperand(cmp.SecondExpression, nullSupplyingAliases);
+                    InspectOperand(cmp.FirstExpression, nullSupplyingAliases, scopeChain);
+                    InspectOperand(cmp.SecondExpression, nullSupplyingAliases, scopeChain);
                     break;
                 case BooleanIsNullExpression { IsNot: false } isNull:
-                    InspectOperand(isNull.Expression, nullSupplyingAliases);
+                    InspectOperand(isNull.Expression, nullSupplyingAliases, scopeChain);
                     break;
                 case DistinctPredicate distinct:
-                    InspectDistinctPredicate(distinct, negated: true, nullSupplyingAliases);
+                    InspectDistinctPredicate(distinct, negated: true, nullSupplyingAliases, scopeChain);
                     break;
                 case BooleanNotExpression innerNot:
-                    InspectConjunct(innerNot.Expression, nullSupplyingAliases);
+                    InspectConjunct(innerNot.Expression, nullSupplyingAliases, scopeChain);
                     break;
                 case InPredicate inPredicate when !KeepsNull(inPredicate, negated: true):
-                    InspectOperand(inPredicate.Expression, nullSupplyingAliases);
+                    InspectOperand(inPredicate.Expression, nullSupplyingAliases, scopeChain);
                     break;
                 case LikePredicate like:
-                    InspectOperand(like.FirstExpression, nullSupplyingAliases);
-                    InspectOperand(like.SecondExpression, nullSupplyingAliases);
+                    InspectOperand(like.FirstExpression, nullSupplyingAliases, scopeChain);
+                    InspectOperand(like.SecondExpression, nullSupplyingAliases, scopeChain);
                     break;
                 case BooleanTernaryExpression between:
-                    InspectOperand(between.FirstExpression, nullSupplyingAliases);
+                    InspectOperand(between.FirstExpression, nullSupplyingAliases, scopeChain);
                     if (between.TernaryExpressionType == BooleanTernaryExpressionType.NotBetween)
                     {
-                        InspectOperand(between.SecondExpression, nullSupplyingAliases);
-                        InspectOperand(between.ThirdExpression, nullSupplyingAliases);
+                        InspectOperand(between.SecondExpression, nullSupplyingAliases, scopeChain);
+                        InspectOperand(between.ThirdExpression, nullSupplyingAliases, scopeChain);
                     }
                     break;
             }
@@ -202,29 +228,30 @@ public static class OuterJoinPredicateCollapseScanner
         private void InspectDistinctPredicate(
             DistinctPredicate distinct,
             bool negated,
-            Dictionary<string, AliasNullSide> nullSupplyingAliases)
+            Dictionary<string, AliasNullSide> nullSupplyingAliases,
+            ScopeChain scopeChain)
         {
             var effectiveIsNot = distinct.IsNot != negated;
             if (effectiveIsNot)
             {
                 if (IsNonNullLiteral(distinct.SecondExpression))
                 {
-                    InspectOperand(distinct.FirstExpression, nullSupplyingAliases);
+                    InspectOperand(distinct.FirstExpression, nullSupplyingAliases, scopeChain);
                 }
                 else if (IsNonNullLiteral(distinct.FirstExpression))
                 {
-                    InspectOperand(distinct.SecondExpression, nullSupplyingAliases);
+                    InspectOperand(distinct.SecondExpression, nullSupplyingAliases, scopeChain);
                 }
             }
             else
             {
                 if (IsNullLiteral(distinct.SecondExpression))
                 {
-                    InspectOperand(distinct.FirstExpression, nullSupplyingAliases);
+                    InspectOperand(distinct.FirstExpression, nullSupplyingAliases, scopeChain);
                 }
                 else if (IsNullLiteral(distinct.FirstExpression))
                 {
-                    InspectOperand(distinct.SecondExpression, nullSupplyingAliases);
+                    InspectOperand(distinct.SecondExpression, nullSupplyingAliases, scopeChain);
                 }
             }
         }
@@ -265,31 +292,32 @@ public static class OuterJoinPredicateCollapseScanner
             _ => false,
         };
 
-        private void InspectOperand(ScalarExpression operand, Dictionary<string, AliasNullSide> nullSupplyingAliases)
+        private void InspectOperand(ScalarExpression operand, Dictionary<string, AliasNullSide> nullSupplyingAliases, ScopeChain scopeChain)
         {
             switch (operand)
             {
                 case ParenthesisExpression parenthesis:
-                    InspectOperand(parenthesis.Expression, nullSupplyingAliases);
+                    InspectOperand(parenthesis.Expression, nullSupplyingAliases, scopeChain);
                     return;
                 case UnaryExpression { UnaryExpressionType: UnaryExpressionType.Negative } unary:
-                    InspectOperand(unary.Expression, nullSupplyingAliases);
+                    InspectOperand(unary.Expression, nullSupplyingAliases, scopeChain);
                     return;
                 case CastCall cast:
-                    InspectOperand(cast.Parameter, nullSupplyingAliases);
+                    InspectOperand(cast.Parameter, nullSupplyingAliases, scopeChain);
                     return;
                 case ConvertCall convert:
-                    InspectOperand(convert.Parameter, nullSupplyingAliases);
+                    InspectOperand(convert.Parameter, nullSupplyingAliases, scopeChain);
                     return;
                 case BinaryExpression { BinaryExpressionType: BinaryExpressionType.Add } when _concatNullYieldsNullOff:
                     return;
                 case BinaryExpression binary:
-                    InspectOperand(binary.FirstExpression, nullSupplyingAliases);
-                    InspectOperand(binary.SecondExpression, nullSupplyingAliases);
+                    InspectOperand(binary.FirstExpression, nullSupplyingAliases, scopeChain);
+                    InspectOperand(binary.SecondExpression, nullSupplyingAliases, scopeChain);
                     return;
-                case ColumnReferenceExpression { MultiPartIdentifier.Identifiers: { Count: >= 2 } ids } columnRef:
-                    var qualifier = ids[^2].Value;
-                    if (!nullSupplyingAliases.TryGetValue(qualifier, out var side))
+                case ColumnReferenceExpression { MultiPartIdentifier.Identifiers: { Count: > 0 } ids } columnRef:
+                    var columnName = ids[^1].Value;
+                    var qualifier = ids.Count >= 2 ? ids[^2].Value : ResolveUnqualifiedAlias(columnName, scopeChain);
+                    if (qualifier is null || !nullSupplyingAliases.TryGetValue(qualifier, out var side))
                     {
                         return;
                     }
@@ -298,7 +326,7 @@ public static class OuterJoinPredicateCollapseScanner
                         new OuterJoinPredicateCollapseFinding(
                             side.Kind,
                             side.TableQualifiedName,
-                            ids[^1].Value,
+                            columnName,
                             sourcePath,
                             columnRef.StartLine,
                             columnRef.StartColumn),
@@ -307,10 +335,37 @@ public static class OuterJoinPredicateCollapseScanner
             }
         }
 
-        private static Dictionary<string, AliasNullSide> CollectNullSupplyingAliases(FromClause fromClause, StringComparer identifierComparer)
+        private string? ResolveUnqualifiedAlias(string columnName, ScopeChain scopeChain)
+        {
+            if (scopeChain.Count == 0)
+            {
+                return null;
+            }
+
+            var (byAlias, _) = scopeChain[0];
+            string? matchedAlias = null;
+            foreach (var (alias, entry) in byAlias)
+            {
+                if (entry.Relation.FindColumn(columnName, catalog.IdentifierComparer) is null)
+                {
+                    continue;
+                }
+
+                if (matchedAlias is not null)
+                {
+                    return null;
+                }
+
+                matchedAlias = alias;
+            }
+
+            return matchedAlias;
+        }
+
+        private static Dictionary<string, AliasNullSide> CollectNullSupplyingAliases(IEnumerable<TableReference> tableReferences, StringComparer identifierComparer)
         {
             var result = new Dictionary<string, AliasNullSide>(identifierComparer);
-            foreach (var top in fromClause.TableReferences)
+            foreach (var top in tableReferences)
             {
                 foreach (var join in PredicateTreeWalker.FlattenJoinNodes(top))
                 {
@@ -341,13 +396,30 @@ public static class OuterJoinPredicateCollapseScanner
             JoinBranch joinBranch,
             Dictionary<string, AliasNullSide> result)
         {
-            foreach (var named in PredicateTreeWalker.FlattenNamedTables(branch))
+            switch (branch)
             {
-                var alias = AliasKey(named);
-                if (!result.ContainsKey(alias))
-                {
-                    result.Add(alias, new AliasNullSide(kind, SchemaObjectNameHelper.Qualify(named.SchemaObject), joinBranch.FullJoin, joinBranch.IsFirstBranch, joinBranch.OuterJoin));
-                }
+                case NamedTableReference named:
+                    var alias = AliasKey(named);
+                    result.TryAdd(alias, new AliasNullSide(kind, SchemaObjectNameHelper.Qualify(named.SchemaObject), joinBranch.FullJoin, joinBranch.IsFirstBranch, joinBranch.OuterJoin));
+                    break;
+
+                case TableReferenceWithAlias { Alias.Value: { } derivedAlias }:
+                    result.TryAdd(derivedAlias, new AliasNullSide(kind, derivedAlias, joinBranch.FullJoin, joinBranch.IsFirstBranch, joinBranch.OuterJoin));
+                    break;
+
+                case QualifiedJoin join:
+                    AddAliases(join.FirstTableReference, kind, joinBranch, result);
+                    AddAliases(join.SecondTableReference, kind, joinBranch, result);
+                    break;
+
+                case UnqualifiedJoin unqualified:
+                    AddAliases(unqualified.FirstTableReference, kind, joinBranch, result);
+                    AddAliases(unqualified.SecondTableReference, kind, joinBranch, result);
+                    break;
+
+                case JoinParenthesisTableReference parenthesis:
+                    AddAliases(parenthesis.Join, kind, joinBranch, result);
+                    break;
             }
         }
 

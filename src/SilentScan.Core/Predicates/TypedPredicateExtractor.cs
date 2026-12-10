@@ -1353,12 +1353,23 @@ public static class TypedPredicateExtractor
         {
             if (dataType is not SqlDataTypeReference
                 {
-                    SqlDataTypeOption: SqlDataTypeOption.Char or SqlDataTypeOption.VarChar or SqlDataTypeOption.NChar or SqlDataTypeOption.NVarChar,
+                    SqlDataTypeOption: SqlDataTypeOption.Char or SqlDataTypeOption.VarChar or SqlDataTypeOption.NChar or SqlDataTypeOption.NVarChar
+                        or SqlDataTypeOption.Binary or SqlDataTypeOption.VarBinary,
                     Parameters.Count: 0,
                 } target
                 || ReferencedName(source) is null
-                || OperandType(ResolveOperand(source, walker.CurrentScopeChain(), walker)) is not { IsStringFamily: true } sourceType
-                || !(sourceType.IsMax || sourceType.IsLegacyLob || sourceType.Length > UnspecifiedConversionLength))
+                || OperandType(ResolveOperand(source, walker.CurrentScopeChain(), walker)) is not { } sourceType)
+            {
+                return;
+            }
+
+            var isBinaryTarget = target.SqlDataTypeOption is SqlDataTypeOption.Binary or SqlDataTypeOption.VarBinary;
+            if (isBinaryTarget ? !sourceType.IsBinaryFamily : !sourceType.IsStringFamily)
+            {
+                return;
+            }
+
+            if (!(sourceType.IsMax || sourceType.IsLegacyLob || sourceType.Length > UnspecifiedConversionLength))
             {
                 return;
             }
@@ -1368,6 +1379,8 @@ public static class TypedPredicateExtractor
                 SqlDataTypeOption.Char => SqlTypeCategory.Char,
                 SqlDataTypeOption.NChar => SqlTypeCategory.NChar,
                 SqlDataTypeOption.NVarChar => SqlTypeCategory.NVarChar,
+                SqlDataTypeOption.Binary => SqlTypeCategory.Binary,
+                SqlDataTypeOption.VarBinary => SqlTypeCategory.VarBinary,
                 _ => SqlTypeCategory.VarChar,
             };
             AddWhereALongerValueCanArrive(

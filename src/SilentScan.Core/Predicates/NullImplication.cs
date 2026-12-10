@@ -38,13 +38,34 @@ internal static class NullImplication
             case BooleanParenthesisExpression parenthesis:
                 return FalseSet(parenthesis.Expression);
             case BooleanNotExpression not:
-                return TrueSet(not.Expression);
+                return TwoValuedTrueSet(not.Expression);
             case BooleanIsNullExpression { IsNot: false } isNull:
                 return Single(isNull.Expression);
             case BooleanBinaryExpression { BinaryExpressionType: BooleanBinaryExpressionType.Or } or:
                 return Merge(FalseSet(or.FirstExpression), FalseSet(or.SecondExpression));
             case BooleanBinaryExpression { BinaryExpressionType: BooleanBinaryExpressionType.And } and:
                 return Intersect(FalseSet(and.FirstExpression), FalseSet(and.SecondExpression));
+            default:
+                return [];
+        }
+    }
+
+    private static Dictionary<string, ColumnReferenceExpression> TwoValuedTrueSet(BooleanExpression expression)
+    {
+        switch (expression)
+        {
+            case BooleanParenthesisExpression parenthesis:
+                return TwoValuedTrueSet(parenthesis.Expression);
+            case BooleanIsNullExpression { IsNot: true } isNotNull:
+                return Single(isNotNull.Expression);
+            case DistinctPredicate { IsNot: false } distinct when distinct.SecondExpression is NullLiteral:
+                return Single(distinct.FirstExpression);
+            case DistinctPredicate { IsNot: false } distinct when distinct.FirstExpression is NullLiteral:
+                return Single(distinct.SecondExpression);
+            case BooleanBinaryExpression { BinaryExpressionType: BooleanBinaryExpressionType.And } and:
+                return Merge(TwoValuedTrueSet(and.FirstExpression), TwoValuedTrueSet(and.SecondExpression));
+            case BooleanBinaryExpression { BinaryExpressionType: BooleanBinaryExpressionType.Or } or:
+                return Intersect(TwoValuedTrueSet(or.FirstExpression), TwoValuedTrueSet(or.SecondExpression));
             default:
                 return [];
         }

@@ -3,6 +3,7 @@ using SilentScan.Core.Catalog;
 using SilentScan.Core.Common;
 using SilentScan.Core.Lineage;
 using SilentScan.Core.Parsing;
+using SilentScan.Core.Rules;
 using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Predicates;
@@ -229,25 +230,28 @@ public static partial class NonSargablePredicateScanner
                 return NotPartitioned;
             }
 
+            if (_partitionStatementRecompiles)
+            {
+                return NotPartitioned;
+            }
+
             var converted = new List<(ScalarExpression Operand, SqlType Type)>();
             foreach (var other in others.Select(UnwrapParentheses))
             {
-                if (OperandType(other, scopeChain, walker) is not { } operandType || OperandConversion.Compare(columnType.Category, operandType.Category) is not { } order)
-                {
-                    return NotPartitioned;
-                }
-
-                if (order >= 0)
+                if (other is Literal)
                 {
                     continue;
                 }
 
-                if (other is Literal || _partitionStatementRecompiles || others.Count != 1)
+                if (OperandType(other, scopeChain, walker) is not { } operandType)
                 {
                     return NotPartitioned;
                 }
 
-                converted.Add((other, operandType));
+                if (LosesPartitionElimination(columnType, operandType, catalog.CompatibilityLevel))
+                {
+                    converted.Add((other, operandType));
+                }
             }
 
             return converted.Count == 0
@@ -255,6 +259,33 @@ public static partial class NonSargablePredicateScanner
                 : new PartitionLeafClass(
                     PartitionLeafKind.Converted, partition.Table, name, converted[0].Operand,
                     PartitionEliminationDetail.ImplicitConversionPrefix + converted[0].Type.Category.ToString().ToLowerInvariant());
+        }
+
+        private static bool LosesPartitionElimination(SqlType columnType, SqlType operandType, int? compatibilityLevel)
+        {
+            var comparisonCollation = columnType.IsStringFamily && operandType.IsStringFamily
+                ? ExpressionTypeInferencer.DominantCollation(columnType.Collation, operandType.Collation)
+                : null;
+            if (ConversionModel.Compare(columnType, operandType, comparisonCollation, compatibilityLevel) is { } outcome)
+            {
+                if (outcome.ColumnConverted || outcome.Decision is { KeepsSeek: false })
+                {
+                    return true;
+                }
+            }
+            else if (OperandConversion.Compare(columnType.Category, operandType.Category) is < 0)
+            {
+                return true;
+            }
+
+            if (columnType.IsStringFamily && operandType.IsStringFamily
+                && columnType.Collation is { } colCollation && operandType.Collation is { } opCollation
+                && !colCollation.EqualsForType(opCollation, columnType.IsUnicodeString && operandType.IsUnicodeString))
+            {
+                return true;
+            }
+
+            return false;
         }
 
         private SqlType? OperandType(ScalarExpression operand, ScopeChain scopeChain, ModuleWalker walker) =>

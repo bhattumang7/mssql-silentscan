@@ -1,5 +1,6 @@
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 using SilentScan.Core.Catalog;
+using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Predicates;
 
@@ -23,6 +24,56 @@ internal static class JsonIndexPathCoverage
 
         return null;
     }
+
+    public static bool IsPredicateEligible(
+        FunctionCall call,
+        ScalarExpression? otherSide,
+        SqlType? otherSideType,
+        BooleanComparisonType? comparisonType,
+        Func<ScalarExpression, SqlType?> resolveType)
+    {
+        var isContains = call.FunctionName.Value.Equals("JSON_CONTAINS", StringComparison.OrdinalIgnoreCase);
+        if (isContains)
+        {
+            if (comparisonType is not BooleanComparisonType.Equals
+                || otherSide is not IntegerLiteral { Value: "1" })
+            {
+                return false;
+            }
+
+            if (call.Parameters.Count >= 2 && call.Parameters[1] is not Literal)
+            {
+                var argType = resolveType(call.Parameters[1]);
+                if (ExceedsJsonIndexStringParameterLimit(argType))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        if (comparisonType is BooleanComparisonType.NotEqualToBrackets or BooleanComparisonType.NotEqualToExclamation)
+        {
+            return false;
+        }
+
+        var isOtherLiteral = otherSide is Literal;
+        if (call.ReturnType is { Count: > 0 } && !isOtherLiteral)
+        {
+            return false;
+        }
+
+        if (!isOtherLiteral && ExceedsJsonIndexStringParameterLimit(otherSideType))
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    private static bool ExceedsJsonIndexStringParameterLimit(SqlType? type) =>
+        type is { IsStringFamily: true } && (type.IsMax || type.Length is >= 128);
 
     public static CatalogIndex? FindJsonIndex(DatabaseCatalog catalog, string tableQualifiedName, string columnName) =>
         catalog.Find(tableQualifiedName)?.Indexes.FirstOrDefault(

@@ -56,6 +56,8 @@ public static partial class NonSargablePredicateScanner
 
         private ScalarExpression? _otherSide;
 
+        private BooleanComparisonType? _currentComparisonType;
+
         private HashSet<BooleanExpression> _filteringLeaves = [];
 
         private IReadOnlyList<BooleanExpression> _conjuncts = [];
@@ -375,6 +377,7 @@ public static partial class NonSargablePredicateScanner
                 return;
             }
 
+            _currentComparisonType = node.ComparisonType;
             _otherSide = node.SecondExpression;
             if (!TryAddCharindexOrLeftFinding(node.FirstExpression, node.SecondExpression, node.ComparisonType, scopeChain, walker))
             {
@@ -388,6 +391,7 @@ public static partial class NonSargablePredicateScanner
             }
 
             _otherSide = null;
+            _currentComparisonType = null;
         }
 
         private void InspectTernary(BooleanTernaryExpression node, ScopeChain scopeChain, ModuleWalker walker)
@@ -964,6 +968,15 @@ public static partial class NonSargablePredicateScanner
             if (JsonIndexPathCoverage.QueriedPath(functionCall) is not { } path
                 || ResolveIndexInfo(named.Ref, scopeChain, walker).TableQualifiedName is not { } table
                 || JsonIndexPathCoverage.FindJsonIndex(catalog, table, named.Name) is not { } index)
+            {
+                return false;
+            }
+
+            var typeCtx = new ScalarExpressionResolver.ScalarTypeContext(walker.Ledger, catalog.TypeAliases, catalog, VariableTypes);
+            SqlType? ResolveExpr(ScalarExpression expr) => ScalarExpressionResolver.ResolveScalarType(expr, scopeChain, sourcePath, typeCtx);
+            var unwrappedOther = _otherSide is not null ? UnwrapParentheses(_otherSide) : null;
+            var otherType = unwrappedOther is not null ? ResolveExpr(unwrappedOther) : null;
+            if (!JsonIndexPathCoverage.IsPredicateEligible(functionCall, unwrappedOther, otherType, _currentComparisonType, ResolveExpr))
             {
                 return false;
             }

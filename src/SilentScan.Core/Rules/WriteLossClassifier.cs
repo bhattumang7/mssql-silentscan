@@ -73,7 +73,7 @@ public static partial class WriteLossClassifier
         if (IsRowVersionCutToSmallNumber(collated, effectiveSource)
             || IsLongTextCutToGuid(collated, literal)
             || collated.Category == SqlTypeCategory.Bit && effectiveSource.IsBinaryFamily && (effectiveSource.IsMax || effectiveSource.Length > 1) && literal is null
-            || IsBinaryTruncationOfFixedSizeValue(collated, effectiveSource, literal)
+            || IsBinaryTruncationOfFixedSizeValue(collated, effectiveSource, literal, IsNegated(sourceExpression))
             || IsFixedSizeTruncationOfBinaryValue(collated, effectiveSource, literal)
             || IsIntegerTooLongForString(collated, effectiveSource, literal, IsNegated(sourceExpression))
             || ExceedsDeclaredLength(collated, effectiveSource, sourceExpression, isVariableTarget, effectiveOperandType))
@@ -114,11 +114,11 @@ public static partial class WriteLossClassifier
         && Guid.TryParseExact(text[..GuidTextLength], "D", out _)
         && !string.IsNullOrWhiteSpace(text[GuidTextLength..]);
 
-    private static bool IsBinaryTruncationOfFixedSizeValue(SqlType target, SqlType source, Literal? literal) =>
+    private static bool IsBinaryTruncationOfFixedSizeValue(SqlType target, SqlType source, Literal? literal, bool isNegated = false) =>
         target is { IsBinaryFamily: true, IsMax: false, Length: { } targetLength }
         && FixedBinarySize(source) is { } sourceSize
         && sourceSize > targetLength
-        && !IsIntegerLiteralThatFits(literal, targetLength);
+        && !IsIntegerLiteralThatFits(literal, targetLength, isNegated);
 
     private static bool IsFixedSizeTruncationOfBinaryValue(SqlType target, SqlType source, Literal? literal) =>
         source.IsBinaryFamily
@@ -197,11 +197,21 @@ public static partial class WriteLossClassifier
         SqlTypeCategory.Int or SqlTypeCategory.SmallMoney or SqlTypeCategory.SmallDateTime or SqlTypeCategory.Real => 4,
         SqlTypeCategory.BigInt or SqlTypeCategory.Money or SqlTypeCategory.DateTime or SqlTypeCategory.Timestamp or SqlTypeCategory.Float => 8,
         SqlTypeCategory.UniqueIdentifier => 16,
+        SqlTypeCategory.Decimal => DecimalBinarySize(source.Precision ?? 18),
         _ => null,
     };
 
-    private static bool IsIntegerLiteralThatFits(Literal? literal, int targetLength) =>
-        literal is IntegerLiteral
+    private static int DecimalBinarySize(int precision) => precision switch
+    {
+        <= 9 => 9,
+        <= 19 => 13,
+        <= 28 => 17,
+        _ => 21,
+    };
+
+    private static bool IsIntegerLiteralThatFits(Literal? literal, int targetLength, bool isNegated) =>
+        !isNegated
+        && literal is IntegerLiteral
         && long.TryParse(literal.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var value)
         && (targetLength >= sizeof(long) || value < 1L << (targetLength * 8));
 
