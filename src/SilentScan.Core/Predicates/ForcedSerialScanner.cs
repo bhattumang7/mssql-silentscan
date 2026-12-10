@@ -3,6 +3,10 @@ using Microsoft.SqlServer.TransactSql.ScriptDom;
 using SilentScan.Core.Catalog;
 using SilentScan.Core.Common;
 using SilentScan.Core.Lineage;
+using SilentScan.Core.Optimizer.Algebrizer;
+using SilentScan.Core.Optimizer.Costing;
+using SilentScan.Core.Optimizer.Engine.Costing;
+using SilentScan.Core.Optimizer.Ir;
 using SilentScan.Core.Parsing;
 
 namespace SilentScan.Core.Predicates;
@@ -308,6 +312,20 @@ public static class ForcedSerialScanner
 
         public void OnEnterSelectStatementScope(SelectStatement node, ModuleWalker walker)
         {
+            if (catalog is not null)
+            {
+                var bound = SqlAlgebrizer.Bind(node, catalog);
+                if (bound.Root is not RelUnmodeled)
+                {
+                    var normalized = QueryNormalizer.Normalize(bound.Root, bound.ColRefs, catalog);
+                    _ = EngineCostingPipeline.EvaluateParallelEligibility(
+                        normalized,
+                        catalog,
+                        CostModelContext.From(catalog),
+                        bound.QueryHints);
+                }
+            }
+
             if (node is { Into: not null, QueryExpression: QuerySpecification { FromClause.TableReferences: { } references } query }
                 && (references.Count > 1 || references[0] is JoinTableReference)
                 && !InStatementLimitedToOneDegree(node)

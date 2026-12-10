@@ -3,6 +3,8 @@ using SilentScan.Core.Catalog;
 using SilentScan.Core.Common;
 using SilentScan.Core.Diagnostics;
 using SilentScan.Core.Lineage;
+using SilentScan.Core.Optimizer.Algebrizer;
+using SilentScan.Core.Optimizer.Ir;
 using SilentScan.Core.Parsing;
 using SilentScan.Core.Predicates.Normalization;
 using SilentScan.Core.TypeInference;
@@ -89,8 +91,31 @@ public static partial class NonSargablePredicateScanner
             Other,
         }
 
+        private readonly Stack<bool> _contradictorySelects = new();
+
+        public void OnEnterSelectStatementScope(SelectStatement node, ModuleWalker walker)
+        {
+            var bound = SqlAlgebrizer.Bind(node, catalog);
+            _contradictorySelects.Push(
+                bound.Root is not RelUnmodeled
+                && QueryNormalizer.Normalize(bound.Root, bound.ColRefs, catalog) is RelConstTableGet { RowCount: 0 });
+        }
+
+        public void OnLeaveSelectStatementScope(SelectStatement node, ModuleWalker walker)
+        {
+            if (_contradictorySelects.Count > 0)
+            {
+                _contradictorySelects.Pop();
+            }
+        }
+
         public void OnEnterQuerySpecificationScope(QuerySpecification node, ScopeChain scopeChain, ModuleWalker walker)
         {
+            if (_contradictorySelects.Count > 0 && _contradictorySelects.Peek())
+            {
+                return;
+            }
+
             EnterScanScope(node);
             var where = node.WhereClause?.SearchCondition;
             var innerOnConditions = (node.FromClause?.TableReferences ?? [])

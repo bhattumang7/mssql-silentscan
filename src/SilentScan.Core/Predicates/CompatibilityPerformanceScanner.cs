@@ -2,6 +2,9 @@ using Microsoft.SqlServer.TransactSql.ScriptDom;
 using SilentScan.Core.Catalog;
 using SilentScan.Core.Common;
 using SilentScan.Core.Lineage;
+using SilentScan.Core.Optimizer.Algebrizer;
+using SilentScan.Core.Optimizer.Engine.Rules;
+using SilentScan.Core.Optimizer.Ir;
 using SilentScan.Core.Parsing;
 using SilentScan.Core.TypeInference;
 
@@ -19,7 +22,7 @@ public static class CompatibilityPerformanceScanner
 
     private const int LowCompatOrArmLimit = 64;
 
-    private const int HighCompatOrArmLimit = 100;
+    private static readonly int HighCompatOrArmLimit = SelectToIndexUnionRule.MaxOrArms(OrIndexUnionLevel);
 
     private const int OrUnionDisableTraceFlag = 8727;
 
@@ -75,13 +78,34 @@ public static class CompatibilityPerformanceScanner
 
         public void OnEnterSelectStatementScope(SelectStatement node, ModuleWalker walker)
         {
+            var bound = SqlAlgebrizer.Bind(node, Catalog);
+            if (bound.Root is not RelUnmodeled
+                && QueryNormalizer.Normalize(bound.Root, bound.ColRefs, Catalog) is RelConstTableGet { RowCount: 0 })
+            {
+                _contradictoryStatements.Push(true);
+            }
+            else
+            {
+                _contradictoryStatements.Push(false);
+            }
+
             var model = _environment.ForStatement(node, node.OptimizerHints, walker.CurrentProcScope);
             var probe = new SelectShapeProbe(Catalog, walker.CurrentProcScope);
             node.QueryExpression?.Accept(probe);
             _statements.Push(new StatementState(model, node.Into is not null, probe.HasConsumingOperator, probe.TablesByAlias, probe.ForceSeekTables));
         }
 
-        public void OnLeaveSelectStatementScope(SelectStatement node, ModuleWalker walker) => _statements.Pop();
+        private readonly Stack<bool> _contradictoryStatements = new();
+
+        public void OnLeaveSelectStatementScope(SelectStatement node, ModuleWalker walker)
+        {
+            if (_contradictoryStatements.Count > 0)
+            {
+                _contradictoryStatements.Pop();
+            }
+
+            _statements.Pop();
+        }
 
         public void OnEnterInsertStatementScope(InsertStatement node, ModuleWalker walker)
         {
@@ -185,7 +209,8 @@ public static class CompatibilityPerformanceScanner
         {
             _whereClauseDepth++;
             CollectZeroComparedSpatialCalls(node.SearchCondition);
-            if (!_statements.TryPeek(out var state)
+            if ((_contradictoryStatements.Count > 0 && _contradictoryStatements.Peek())
+                || !_statements.TryPeek(out var state)
                 || node.SearchCondition is null
                 || state.Model.GatedAtLeast(OrIndexUnionLevel) != Knowledge.No
                 || state.Model.TraceFlagActive(OrUnionDisableTraceFlag) == Knowledge.Yes)
@@ -215,7 +240,7 @@ public static class CompatibilityPerformanceScanner
             }
 
             var arms = FlattenOr(orExpr);
-            if (arms.Count is <= LowCompatOrArmLimit or > HighCompatOrArmLimit)
+            if (arms.Count <= LowCompatOrArmLimit || arms.Count > HighCompatOrArmLimit)
             {
                 return;
             }
