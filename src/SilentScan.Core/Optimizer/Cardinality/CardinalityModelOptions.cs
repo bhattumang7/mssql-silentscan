@@ -74,8 +74,7 @@ public sealed record CardinalityModelOptions(
         var disableAscendingKey = model.TraceFlagActive(9489) == Knowledge.Yes;
         var disableOneRowFloor = model.TraceFlagActive(9473) == Knowledge.Yes;
         var correlatedDistinct = estimator == CardinalityEstimator.New
-            && (StatementHints.UsesHint(effectiveHints, "ASSUME_CORRELATED_DISTINCT_VALUES")
-                || model.TraceFlagActive(10074) == Knowledge.Yes);
+            && model.TraceFlagActive(10074) == Knowledge.Yes;
 
         var deferredTv = ResolveDeferredTableVariableCompilation(catalog, model, effectiveHints, preLevel);
         var useFineAlignment = estimator == CardinalityEstimator.Legacy || model.TraceFlagActive(9474) == Knowledge.Yes;
@@ -154,8 +153,7 @@ public sealed record CardinalityModelOptions(
             return false;
         }
 
-        if (StatementHints.UsesHint(hints, "FORCE_DEFERRED_COMPILATION_TV")
-            || model.TraceFlagActive(11034) == Knowledge.Yes)
+        if (model.TraceFlagActive(11034) == Knowledge.Yes)
         {
             return true;
         }

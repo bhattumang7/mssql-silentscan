@@ -282,6 +282,11 @@ public static class FilterCardinalityEstimator
 
             if (cmp.Operator == ComparisonOperator.NotEqual)
             {
+                if (cmp.IsUnknownVariable)
+                {
+                    return EstimateComparison(table, cmp with { IsDistinctFrom = false }, tableRows, options, statOverride);
+                }
+
                 var eqSel = EstimateComparison(table, cmp with { Operator = ComparisonOperator.Equal, IsDistinctFrom = false }, tableRows, options, statOverride);
                 return CardinalityConstants.ClampSelectivity(1.0 - eqSel);
             }
@@ -466,6 +471,24 @@ public static class FilterCardinalityEstimator
             return 0.0;
         }
 
+        if (inList.HasUnknownVariables)
+        {
+            if (inList.Values.Count == 0)
+            {
+                return 1.0;
+            }
+
+            var neqTerms = new double[inList.Values.Count];
+            var neqSel = EstimateComparison(
+                table,
+                new ColumnComparisonPredicate(inList.ColumnName, ComparisonOperator.NotEqual, null, IsUnknownVariable: true),
+                tableRows,
+                options,
+                statOverride);
+            Array.Fill(neqTerms, neqSel);
+            return CombineAnd(neqTerms, options);
+        }
+
         var stat = ResolveStatForColumn(table, inList.ColumnName, statOverride);
         var nullProb = stat is not null ? HistogramEvaluator.NullProbability(stat, tableRows) : 0.0;
         var positiveSel = EstimateInList(table, inList, tableRows, options, statOverride);
@@ -544,12 +567,22 @@ public static class FilterCardinalityEstimator
         CardinalityModelOptions options,
         CatalogStatisticsInfo? statOverride = null)
     {
+        if (table.FindColumn(nullPred.ColumnName) is { IsNullable: false })
+        {
+            return nullPred.IsNotNull ? 1.0 : 0.0;
+        }
+
         var stat = ResolveStatForColumn(table, nullPred.ColumnName, statOverride);
         if (stat is null || stat.HistogramSteps.Count == 0)
         {
-            return nullPred.IsNotNull
-                ? CardinalityConstants.SelectivityNotEqual
-                : NoStatsEqualitySelectivity(tableRows, options);
+            if (nullPred.IsNotNull)
+            {
+                return options.Estimator == CardinalityEstimator.Legacy
+                    ? CardinalityConstants.ClampSelectivity(1.0 - NoStatsEqualitySelectivity(tableRows, options))
+                    : CardinalityConstants.SelectivityNotEqual;
+            }
+
+            return NoStatsEqualitySelectivity(tableRows, options);
         }
 
         return HistogramEvaluator.EvaluateNullCheck(stat, nullPred.IsNotNull, tableRows);
@@ -946,6 +979,23 @@ public static class FilterCardinalityEstimator
                 continue;
             }
 
+            if (child is ColumnComparisonPredicate { IsUnknownVariable: false, Operator: ComparisonOperator.NotEqual, IsDistinctFrom: true, ConstantValue: null } distinctNullCmp)
+            {
+                if (nullChecks.TryGetValue(distinctNullCmp.ColumnName, out var prevNullCheck))
+                {
+                    if (!prevNullCheck)
+                    {
+                        return false;
+                    }
+                }
+                else
+                {
+                    nullChecks[distinctNullCmp.ColumnName] = true;
+                }
+
+                continue;
+            }
+
             if (child is ColumnComparisonPredicate { IsUnknownVariable: false, Operator: ComparisonOperator.Equal } eqCmp)
             {
                 if (eqCmp.ConstantValue is null)
@@ -1133,7 +1183,9 @@ public static class FilterCardinalityEstimator
     private static bool IsNullRejectingForColumn(IFilterPredicate predicate, string columnName) => predicate switch
     {
         ColumnComparisonPredicate cmp => string.Equals(cmp.ColumnName, columnName, StringComparison.OrdinalIgnoreCase)
-            && (!cmp.IsDistinctFrom || (cmp.Operator == ComparisonOperator.Equal && !cmp.IsUnknownVariable && cmp.ConstantValue is not null)),
+            && (!cmp.IsDistinctFrom
+                || (cmp.Operator == ComparisonOperator.Equal && !cmp.IsUnknownVariable && cmp.ConstantValue is not null)
+                || (cmp.Operator == ComparisonOperator.NotEqual && !cmp.IsUnknownVariable && cmp.ConstantValue is null)),
         ColumnBetweenPredicate btw => string.Equals(btw.ColumnName, columnName, StringComparison.OrdinalIgnoreCase),
         ColumnInListPredicate inList => string.Equals(inList.ColumnName, columnName, StringComparison.OrdinalIgnoreCase),
         ColumnLikePredicate likePred => string.Equals(likePred.ColumnName, columnName, StringComparison.OrdinalIgnoreCase),
@@ -1246,11 +1298,28 @@ public static class FilterCardinalityEstimator
             return false;
         }
 
+        if (options.Estimator == CardinalityEstimator.New
+            && options.EffectiveCompatibilityLevel < 130
+            && !options.QueryOptimizerHotfixesEnabled)
+        {
+            return false;
+        }
+
         var individualSels = matchedEqPreds.Select(p => EstimateComparison(table, p, tableRows, options)).ToList();
         double eqCombined;
         if (options.Estimator == CardinalityEstimator.Legacy)
         {
-            eqCombined = Math.Min(resolvedDensity, individualSels.Min());
+            var leadCol = matchedEqPreds[0].ColumnName;
+            var leadDensity = HistogramEvaluator.FindMultiColumnDensity(table, [leadCol]);
+            if (leadDensity is > 0.0)
+            {
+                var condFactor = Math.Clamp(resolvedDensity / leadDensity.Value, 0.0, 1.0);
+                eqCombined = Math.Min(individualSels[0] * condFactor, individualSels.Min());
+            }
+            else
+            {
+                eqCombined = Math.Min(resolvedDensity, individualSels.Min());
+            }
         }
         else if (options.EffectiveCompatibilityLevel >= 140 || options.QueryOptimizerHotfixesEnabled)
         {

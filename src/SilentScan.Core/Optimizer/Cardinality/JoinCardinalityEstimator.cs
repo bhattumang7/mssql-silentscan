@@ -190,16 +190,30 @@ public static class JoinCardinalityEstimator
         JoinPredicate predicate,
         CardinalityModelOptions options)
     {
+        var useSimple = UseSimpleContainment(options);
+        var leftStat = HistogramEvaluator.FindLeadingColumnStatistics(left.Table, predicate.LeftColumnName);
+        var rightStat = HistogramEvaluator.FindLeadingColumnStatistics(right.Table, predicate.RightColumnName);
+
         if (predicate.Operator != ComparisonOperator.Equal)
         {
+            if (leftStat is not null && rightStat is not null
+                && leftStat.HistogramSteps.Count > 0 && rightStat.HistogramSteps.Count > 0)
+            {
+                if (predicate.Operator == ComparisonOperator.NotEqual)
+                {
+                    var eqSel = EstimateHistogramEquijoinSelectivity(left, right, leftStat, rightStat, useSimple, options);
+                    var nonNullL = 1.0 - HistogramEvaluator.NullProbability(leftStat, left.BaseRows);
+                    var nonNullR = 1.0 - HistogramEvaluator.NullProbability(rightStat, right.BaseRows);
+                    return CardinalityConstants.ClampSelectivity(nonNullL * nonNullR - eqSel);
+                }
+
+                return EstimateHistogramInequalityJoinSelectivity(left, right, leftStat, rightStat, predicate.Operator);
+            }
+
             return predicate.Operator == ComparisonOperator.NotEqual
                 ? CardinalityConstants.SelectivityNotEqual
                 : CardinalityConstants.SelectivityGreaterThan;
         }
-
-        var useSimple = UseSimpleContainment(options);
-        var leftStat = HistogramEvaluator.FindLeadingColumnStatistics(left.Table, predicate.LeftColumnName);
-        var rightStat = HistogramEvaluator.FindLeadingColumnStatistics(right.Table, predicate.RightColumnName);
 
         if (leftStat is not null && rightStat is not null)
         {
@@ -621,4 +635,61 @@ public static class JoinCardinalityEstimator
 
     private static bool UseSimpleContainment(CardinalityModelOptions options) =>
         options.Estimator == CardinalityEstimator.Legacy || options.AssumeJoinPredicateDependsOnFilters;
+
+    private static double EstimateHistogramInequalityJoinSelectivity(
+        JoinInput left,
+        JoinInput right,
+        CatalogStatisticsInfo leftStat,
+        CatalogStatisticsInfo rightStat,
+        ComparisonOperator op)
+    {
+        var swap = op is ComparisonOperator.GreaterThan or ComparisonOperator.GreaterThanOrEqual;
+        var inclusive = op is ComparisonOperator.LessThanOrEqual or ComparisonOperator.GreaterThanOrEqual;
+        var lInput = swap ? right : left;
+        var rInput = swap ? left : right;
+        var lStat = swap ? rightStat : leftStat;
+        var rStat = swap ? leftStat : rightStat;
+
+        var leftTotal = Math.Max(1.0, HistogramEvaluator.TotalHistogramRows(lStat, lInput.BaseRows));
+        var rightTotal = Math.Max(1.0, HistogramEvaluator.TotalHistogramRows(rStat, rInput.BaseRows));
+        var leftSteps = lStat.HistogramSteps.Where(s => s.RangeHighKey is not null).ToList();
+        var rightSteps = rStat.HistogramSteps.Where(s => s.RangeHighKey is not null).ToList();
+        if (leftSteps.Count == 0 || rightSteps.Count == 0)
+        {
+            return CardinalityConstants.SelectivityGreaterThan;
+        }
+
+        var boundaries = CollectMergedBoundaries(leftSteps, rightSteps);
+        var matchedPairs = 0.0;
+        var cumLeftRows = 0.0;
+        object? prevBound = null;
+
+        foreach (var bound in boundaries)
+        {
+            var lSlice = SliceStep(leftSteps, prevBound, bound);
+            var rSlice = SliceStep(rightSteps, prevBound, bound);
+
+            matchedPairs += cumLeftRows * rSlice.RangeRows;
+            if (lSlice.RangeRows > 0.0 && rSlice.RangeRows > 0.0)
+            {
+                var dMax = Math.Max(1.0, Math.Max(lSlice.RangeDistinct, rSlice.RangeDistinct));
+                var eqInSlice = (lSlice.RangeRows * rSlice.RangeRows) / dMax;
+                var strictInSlice = Math.Max(0.0, (lSlice.RangeRows * rSlice.RangeRows - eqInSlice) * 0.5);
+                matchedPairs += inclusive ? strictInSlice + eqInSlice : strictInSlice;
+            }
+
+            cumLeftRows += lSlice.RangeRows;
+
+            matchedPairs += cumLeftRows * rSlice.BoundaryEqualRows;
+            if (inclusive)
+            {
+                matchedPairs += lSlice.BoundaryEqualRows * rSlice.BoundaryEqualRows;
+            }
+
+            cumLeftRows += lSlice.BoundaryEqualRows;
+            prevBound = bound;
+        }
+
+        return CardinalityConstants.ClampSelectivity(matchedPairs / (leftTotal * rightTotal));
+    }
 }

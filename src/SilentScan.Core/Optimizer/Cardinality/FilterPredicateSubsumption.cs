@@ -113,6 +113,8 @@ public static class FilterPredicateSubsumption
         {
             ColumnComparisonPredicate { IsUnknownVariable: false, ConstantValue: not null } reqCmp =>
                 ComparisonSubsumedBy(queryConjunct, reqCmp),
+            ColumnInListPredicate { IsNot: false, HasUnknownVariables: false } reqIn =>
+                InListSubsumedBy(queryConjunct, reqIn),
             ColumnNullPredicate reqNull when queryConjunct is ColumnNullPredicate qNull
                 && string.Equals(qNull.ColumnName, reqNull.ColumnName, StringComparison.OrdinalIgnoreCase)
                 => qNull.IsNotNull == reqNull.IsNotNull,
@@ -144,6 +146,32 @@ public static class FilterPredicateSubsumption
             && string.Equals(qNull.ColumnName, reqNull.ColumnName, StringComparison.OrdinalIgnoreCase))
         {
             return qNull.IsNotNull == reqNull.IsNotNull;
+        }
+
+        if (queryConjunct is ColumnInListPredicate { IsNot: false, HasUnknownVariables: false } qIn
+            && requiredConjunct is ColumnInListPredicate { IsNot: false, HasUnknownVariables: false } reqIn
+            && string.Equals(qIn.ColumnName, reqIn.ColumnName, StringComparison.OrdinalIgnoreCase))
+        {
+            return qIn.Values.All(qv => qv is not null && reqIn.Values.Any(rv => rv is not null && HistogramEvaluator.CompareKeys(qv, rv) == 0))
+                && reqIn.Values.All(rv => rv is not null && qIn.Values.Any(qv => qv is not null && HistogramEvaluator.CompareKeys(qv, rv) == 0));
+        }
+
+        return false;
+    }
+
+    private static bool InListSubsumedBy(IFilterPredicate queryConjunct, ColumnInListPredicate reqIn)
+    {
+        if (queryConjunct is ColumnComparisonPredicate { Operator: ComparisonOperator.Equal, IsUnknownVariable: false, ConstantValue: not null } qEq
+            && string.Equals(qEq.ColumnName, reqIn.ColumnName, StringComparison.OrdinalIgnoreCase))
+        {
+            return reqIn.Values.Any(v => v is not null && HistogramEvaluator.CompareKeys(qEq.ConstantValue, v) == 0);
+        }
+
+        if (queryConjunct is ColumnInListPredicate { IsNot: false, HasUnknownVariables: false } qIn
+            && string.Equals(qIn.ColumnName, reqIn.ColumnName, StringComparison.OrdinalIgnoreCase)
+            && qIn.Values.Count > 0)
+        {
+            return qIn.Values.All(qv => qv is not null && reqIn.Values.Any(rv => rv is not null && HistogramEvaluator.CompareKeys(qv, rv) == 0));
         }
 
         return false;

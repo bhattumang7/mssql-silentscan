@@ -606,4 +606,126 @@ public sealed class CardinalityEstimatorUnitTests
         var oor170 = HistogramEvaluator.EvaluateEquality(nullStat, 999, 10000.0, new170) * 10500.0;
         Assert.InRange(oor170, 40.0, 55.0);
     }
+
+    [Fact]
+    public void Pass4Ce_MultiColDensity120AndLegacy_NotInVars_OobBounded_NonEquiJoin_LegacyGroupByTopNull_FilteredIn_AndStringInterp()
+    {
+        var intType = new SqlType(SqlTypeCategory.Int);
+        var vcType = new SqlType(SqlTypeCategory.VarChar, 20);
+        var new120 = CardinalityModelOptions.New(120);
+        var new130 = CardinalityModelOptions.New(130);
+        var new160 = CardinalityModelOptions.New(160);
+        var legacy110 = CardinalityModelOptions.Legacy(110);
+
+        var statA = new CatalogStatisticsInfo(
+            "ST_AB", false, false, ["A", "B"],
+            Properties: new CatalogStatisticsProperties(10_000, 10_000, 2, 10_000, 1_000),
+            HistogramStepsRaw:
+            [
+                new CatalogHistogramStep(1, "1", 0.0, 5000.0, 0.0, 1.0),
+                new CatalogHistogramStep(100, "100", 4950.0, 50.0, 98.0, 50.5),
+            ],
+            DensityVectorRaw:
+            [
+                new CatalogDensityVectorEntry(["A"], 1.0 / 100.0, 4.0),
+                new CatalogDensityVectorEntry(["A", "B"], 1.0 / 100.0, 8.0),
+            ]);
+        var statB = new CatalogStatisticsInfo(
+            "ST_B", false, false, ["B"],
+            Properties: new CatalogStatisticsProperties(10_000, 10_000, 2, 10_000, 0),
+            HistogramStepsRaw:
+            [
+                new CatalogHistogramStep(1, "1", 0.0, 5000.0, 0.0, 1.0),
+                new CatalogHistogramStep(100, "100", 4950.0, 50.0, 98.0, 50.5),
+            ],
+            DensityVectorRaw: [new CatalogDensityVectorEntry(["B"], 1.0 / 100.0, 4.0)]);
+        var statS = new CatalogStatisticsInfo(
+            "ST_S", false, false, ["S"],
+            Properties: new CatalogStatisticsProperties(1000, 1000, 2, 1000, 0),
+            HistogramStepsRaw:
+            [
+                new CatalogHistogramStep("0001", "0001", 0.0, 1.0, 0.0, 1.0),
+                new CatalogHistogramStep("1000", "1000", 998.0, 1.0, 998.0, 1.0),
+            ]);
+
+        var t = new CatalogTable(
+            "dbo", "P4Ce", CatalogTableKind.Table,
+            [
+                new CatalogColumn("A", intType, false, false, false, false),
+                new CatalogColumn("B", intType, false, false, false, false),
+                new CatalogColumn("NotNullNoStat", intType, false, false, false, false),
+                new CatalogColumn("NullNoStat", intType, true, false, false, false),
+                new CatalogColumn("S", vcType, false, false, false, false),
+            ],
+            [], "dbo.P4Ce", 0, Statistics: [statA, statB, statS], RowCount: 10_000);
+
+        var andAB = new AndFilterPredicate([
+            new ColumnComparisonPredicate("A", ComparisonOperator.Equal, 1),
+            new ColumnComparisonPredicate("B", ComparisonOperator.Equal, 1),
+        ]);
+        Assert.InRange(FilterCardinalityEstimator.EstimateRows(t, andAB, new120), 3_400.0, 3_650.0);
+        Assert.InRange(FilterCardinalityEstimator.EstimateRows(t, andAB, new130), 90.0, 110.0);
+        Assert.InRange(FilterCardinalityEstimator.EstimateRows(t, andAB, legacy110), 4_900.0, 5_100.0);
+
+        var notInVars = new ColumnInListPredicate("A", [null, null], IsNot: true, HasUnknownVariables: true);
+        Assert.InRange(FilterCardinalityEstimator.EstimateRows(t, notInVars, new160), 8_450.0, 8_600.0);
+
+        var oobTwoSided = HistogramEvaluator.EvaluateInterval(statA, 500, true, 600, true, 10_000.0, new160) * 11_000.0;
+        Assert.InRange(oobTwoSided, 85.0, 95.0);
+
+        var t2 = new CatalogTable(
+            "dbo", "P4Ce2", CatalogTableKind.Table,
+            [new CatalogColumn("A", intType, false, false, false, false)],
+            [], "dbo.P4Ce2", 0,
+            Statistics:
+            [
+                new CatalogStatisticsInfo(
+                    "ST_A2", false, false, ["A"],
+                    Properties: new CatalogStatisticsProperties(5_000, 5_000, 2, 5_000, 0),
+                    HistogramStepsRaw:
+                    [
+                        new CatalogHistogramStep(1, "1", 0.0, 100.0, 0.0, 100.0),
+                        new CatalogHistogramStep(50, "50", 4800.0, 100.0, 48.0, 100.0),
+                    ])
+            ],
+            RowCount: 5_000);
+        var ltJoin = JoinCardinalityEstimator.EstimateRows(
+            new JoinInput(t, 10_000.0, 10_000.0),
+            new JoinInput(t2, 5_000.0, 5_000.0),
+            [new JoinPredicate("A", "A", ComparisonOperator.LessThan)],
+            JoinKind.Inner,
+            new160);
+        Assert.NotEqual(10_000.0 * 5_000.0 * 0.3, ltJoin);
+
+        var legGbNoStat = GroupByAndTopCardinalityEstimator.EstimateGroupBy(t, ["NotNullNoStat"], 10_000.0, 10_000.0, legacy110);
+        Assert.InRange(legGbNoStat, 95.0, 105.0);
+
+        var legTopTies = GroupByAndTopCardinalityEstimator.EstimateTop(10_000.0, 10, null, null, false, legacy110, withTies: true, orderByDistinctCount: 10.0);
+        Assert.Equal(10.0, legTopTies, 1);
+
+        var notNullIsNull = FilterCardinalityEstimator.EstimateRows(t, new ColumnNullPredicate("NotNullNoStat", IsNotNull: false), new160);
+        Assert.Equal(1.0, notNullIsNull, 1);
+        var notNullIsNotNull = FilterCardinalityEstimator.EstimateRows(t, new ColumnNullPredicate("NotNullNoStat", IsNotNull: true), new160);
+        Assert.Equal(10_000.0, notNullIsNotNull, 1);
+
+        var distinctNullContra = FilterCardinalityEstimator.EstimateRows(
+            t,
+            new AndFilterPredicate([
+                new ColumnComparisonPredicate("NullNoStat", ComparisonOperator.NotEqual, null, IsDistinctFrom: true),
+                new ColumnNullPredicate("NullNoStat", IsNotNull: false),
+            ]),
+            new160);
+        Assert.Equal(1.0, distinctNullContra, 1);
+
+        Assert.True(FilterPredicateSubsumption.ConjunctSubsumes(
+            new ColumnComparisonPredicate("A", ComparisonOperator.Equal, 1),
+            new ColumnInListPredicate("A", [1, 2])));
+
+        var strInterp = HistogramEvaluator.InterpolateFraction("0040", "0001", "1000");
+        Assert.InRange(strInterp, 0.01, 0.15);
+
+        var genSeries = GroupByAndTopCardinalityEstimator.EstimateTableSource(
+            t, null, new160, builtInTvfName: "GENERATE_SERIES", generateSeriesConstantRows: 1000.0);
+        Assert.Equal(1000.0, genSeries, 1);
+    }
 }

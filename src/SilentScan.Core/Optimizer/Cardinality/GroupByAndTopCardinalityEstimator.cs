@@ -180,14 +180,20 @@ public static class GroupByAndTopCardinalityEstimator
             return CardinalityConstants.ApplyRowFloor(scaled, options.DisableOneRowFloor);
         }
 
+        var allNoStats = true;
         var columnDistincts = new List<double>(groupByColumns.Count);
         foreach (var col in groupByColumns)
         {
             var stat = HistogramEvaluator.FindLeadingColumnStatistics(table, col);
+            if (stat is not null)
+            {
+                allNoStats = false;
+            }
+
             var baseColDistinct = stat is not null
                 ? HistogramEvaluator.DistinctCount(stat, safeBase)
                 : (options.Estimator == CardinalityEstimator.Legacy
-                    ? Math.Clamp(Math.Pow(safeBase, 0.75), 1.0, safeBase)
+                    ? Math.Clamp(Math.Pow(safeBase, 0.5), 1.0, safeBase)
                     : CardGuessedDistinctCount(safeBase, 1));
             var scaledCol = safeFiltered < safeBase
                 ? ScaleDistinctCountForFilter(safeBase, baseColDistinct, safeFiltered)
@@ -195,7 +201,17 @@ public static class GroupByAndTopCardinalityEstimator
             columnDistincts.Add(Math.Max(1.0, scaledCol));
         }
 
-        var combined = CombineDistinctCounts(safeFiltered, columnDistincts, options);
+        double combined;
+        if (allNoStats && options.Estimator == CardinalityEstimator.Legacy && groupByColumns.Count > 1)
+        {
+            var baseOne = Math.Clamp(Math.Pow(safeFiltered, 0.5), 1.0, safeFiltered);
+            combined = Math.Min(safeFiltered, baseOne * (1.0 + 0.1 * (groupByColumns.Count - 1)));
+        }
+        else
+        {
+            combined = CombineDistinctCounts(safeFiltered, columnDistincts, options);
+        }
+
         return CardinalityConstants.ApplyRowFloor(combined, options.DisableOneRowFloor);
     }
 
@@ -236,7 +252,7 @@ public static class GroupByAndTopCardinalityEstimator
         }
 
         var estimated = Math.Max(0.0, Math.Min(requested, available));
-        if (withTies && estimated > 0.0 && estimated < available)
+        if (withTies && options.Estimator == CardinalityEstimator.New && estimated > 0.0 && estimated < available)
         {
             if (orderByDistinctCount is > 0.0)
             {
@@ -257,7 +273,8 @@ public static class GroupByAndTopCardinalityEstimator
         TableValuedFunctionKind? tvfKind,
         CardinalityModelOptions options,
         string? builtInTvfName = null,
-        double? interleavedActualRows = null)
+        double? interleavedActualRows = null,
+        double? generateSeriesConstantRows = null)
     {
         ArgumentNullException.ThrowIfNull(table);
         ArgumentNullException.ThrowIfNull(options);
@@ -265,6 +282,12 @@ public static class GroupByAndTopCardinalityEstimator
         if (!string.IsNullOrWhiteSpace(builtInTvfName)
             && IsKnownBuiltInTvf(builtInTvfName))
         {
+            if (string.Equals(builtInTvfName, "GENERATE_SERIES", StringComparison.OrdinalIgnoreCase)
+                && generateSeriesConstantRows is { } seriesRows)
+            {
+                return CardinalityConstants.ApplyRowFloor(seriesRows, options.DisableOneRowFloor);
+            }
+
             return CardinalityConstants.ApplyRowFloor(50.0, options.DisableOneRowFloor);
         }
 

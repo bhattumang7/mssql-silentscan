@@ -372,7 +372,7 @@ public static class HistogramEvaluator
 
         if (IsStrictlyOutOfBounds(steps, low, lowInclusive, high, highInclusive))
         {
-            return EvaluateOutOfRangeInterval(stat, total, options);
+            return EvaluateOutOfRangeInterval(stat, total, isTwoSided: low is not null && high is not null, options);
         }
 
         var matched = 0.0;
@@ -419,6 +419,7 @@ public static class HistogramEvaluator
     private static double EvaluateOutOfRangeInterval(
         CatalogStatisticsInfo stat,
         double histRows,
+        bool isTwoSided,
         CardinalityModelOptions? options)
     {
         if (options is null || options.Estimator == CardinalityEstimator.Legacy || options.DisableAscendingKeyLogic)
@@ -433,7 +434,10 @@ public static class HistogramEvaluator
         }
 
         var denom = Math.Max(1.0, histRows + modRows);
-        var estRows = modRows * CardinalityConstants.SelectivityGreaterThan;
+        var factor = isTwoSided
+            ? CardinalityConstants.SelectivityGreaterThan * CardinalityConstants.SelectivityGreaterThan
+            : CardinalityConstants.SelectivityGreaterThan;
+        var estRows = modRows * factor;
         return CardinalityConstants.ClampSelectivity(estRows / denom);
     }
 
@@ -453,8 +457,8 @@ public static class HistogramEvaluator
 
         if (currAboveLow && prevBelowHigh && step.RangeRows > 0)
         {
-            var lowFrac = ComputeLowFraction(prevKey, currKey, low);
-            var highFrac = ComputeHighFraction(prevKey, currKey, high);
+            var lowFrac = ComputeLowFraction(prevKey, currKey, low, lowInclusive);
+            var highFrac = ComputeHighFraction(prevKey, currKey, high, highInclusive);
             var spanFrac = Math.Max(0.0, highFrac - lowFrac);
             contribution += spanFrac * step.RangeRows;
         }
@@ -467,7 +471,7 @@ public static class HistogramEvaluator
         return contribution;
     }
 
-    private static double ComputeLowFraction(object? prevKey, object currKey, object? low)
+    private static double ComputeLowFraction(object? prevKey, object currKey, object? low, bool lowInclusive)
     {
         if (low is null || (prevKey is not null && CompareKeys(low, prevKey) <= 0))
         {
@@ -479,10 +483,16 @@ public static class HistogramEvaluator
             return 1.0;
         }
 
-        return prevKey is null ? 0.5 : InterpolateFraction(low, prevKey, currKey);
+        if (prevKey is null)
+        {
+            return 0.5;
+        }
+
+        var adjustedLow = !lowInclusive && TryOffsetIntegral(low, 1) is { } nextLow ? nextLow : low;
+        return InterpolateFraction(adjustedLow, prevKey, currKey);
     }
 
-    private static double ComputeHighFraction(object? prevKey, object currKey, object? high)
+    private static double ComputeHighFraction(object? prevKey, object currKey, object? high, bool highInclusive)
     {
         if (high is null || CompareKeys(high, currKey) >= 0)
         {
@@ -494,8 +504,23 @@ public static class HistogramEvaluator
             return 0.0;
         }
 
-        return prevKey is null ? 0.5 : InterpolateFraction(high, prevKey, currKey);
+        if (prevKey is null)
+        {
+            return 0.5;
+        }
+
+        var adjustedHigh = !highInclusive && TryOffsetIntegral(high, -1) is { } prevHigh ? prevHigh : high;
+        return InterpolateFraction(adjustedHigh, prevKey, currKey);
     }
+
+    private static object? TryOffsetIntegral(object value, long delta) => value switch
+    {
+        int i => i + delta,
+        long l => l + delta,
+        short s => s + delta,
+        byte b => b + delta,
+        _ => null,
+    };
 
     private static bool IsKeyInBounds(
         object key,
@@ -552,7 +577,79 @@ public static class HistogramEvaluator
             return span > 0 ? Math.Clamp((dto.UtcTicks - dtoLo.UtcTicks) / span, 0.0, 1.0) : 0.5;
         }
 
+        if (value is string sVal && lowKey is string sLo && highKey is string sHi)
+        {
+            return InterpolateStringFraction(sVal, sLo, sHi);
+        }
+
         return 0.5;
+    }
+
+    private static double InterpolateStringFraction(string value, string lowKey, string highKey)
+    {
+        var prefixLen = 0;
+        var minLen = Math.Min(Math.Min(value.Length, lowKey.Length), highKey.Length);
+        while (prefixLen < minLen && char.ToUpperInvariant(lowKey[prefixLen]) == char.ToUpperInvariant(highKey[prefixLen])
+               && char.ToUpperInvariant(value[prefixLen]) == char.ToUpperInvariant(lowKey[prefixLen]))
+        {
+            prefixLen++;
+        }
+
+        var (radix, minChar) = DetectStringAlphabet(value, lowKey, highKey, prefixLen);
+        var lo = EncodeStringSuffix(lowKey, prefixLen, radix, minChar);
+        var hi = EncodeStringSuffix(highKey, prefixLen, radix, minChar);
+        var val = EncodeStringSuffix(value, prefixLen, radix, minChar);
+        return hi > lo ? Math.Clamp((val - lo) / (hi - lo), 0.0, 1.0) : 0.5;
+    }
+
+    private static (double Radix, int MinChar) DetectStringAlphabet(string a, string b, string c, int start)
+    {
+        var allDigits = true;
+        var allLetters = true;
+        foreach (var s in new[] { a, b, c })
+        {
+            var limit = Math.Min(s.Length, start + 8);
+            for (var i = start; i < limit; i++)
+            {
+                var ch = char.ToUpperInvariant(s[i]);
+                if (ch is < '0' or > '9')
+                {
+                    allDigits = false;
+                }
+
+                if (ch is < 'A' or > 'Z')
+                {
+                    allLetters = false;
+                }
+            }
+        }
+
+        if (allDigits)
+        {
+            return (10.0, '0');
+        }
+
+        if (allLetters)
+        {
+            return (26.0, 'A');
+        }
+
+        return (95.0, 32);
+    }
+
+    private static double EncodeStringSuffix(string text, int start, double radix, int minChar)
+    {
+        var acc = 0.0;
+        var weight = 1.0;
+        var limit = Math.Min(text.Length, start + 8);
+        for (var i = start; i < limit; i++)
+        {
+            weight /= radix;
+            var code = Math.Clamp(char.ToUpperInvariant(text[i]) - minChar, 0, (int)radix - 1);
+            acc += code * weight;
+        }
+
+        return acc;
     }
 
     public static int CompareKeys(object? left, object? right)
