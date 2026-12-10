@@ -1,0 +1,405 @@
+using SilentScan.Core.Optimizer.Cardinality;
+using SilentScan.Core.Optimizer.Ir;
+
+namespace SilentScan.Core.Optimizer.Algebrizer;
+
+public static class QueryNormalizer
+{
+    public static RelOp Normalize(RelOp root, ColRefTable colTable)
+    {
+        ArgumentNullException.ThrowIfNull(root);
+        ArgumentNullException.ThrowIfNull(colTable);
+
+        var current = LowerSubqueries(root, colTable);
+        current = SimplifyOuterJoins(current, colTable);
+        current = PushDownPredicates(current, colTable);
+        current = FoldContradictions(current, colTable);
+        current = PruneUnusedColumns(current, ColRefSet.Empty);
+        return current;
+    }
+
+    private static RelOp LowerSubqueries(RelOp op, ColRefTable colTable)
+    {
+        switch (op)
+        {
+            case RelSelect sel:
+            {
+                var child = LowerSubqueries(sel.Child, colTable);
+                var remaining = new List<ScalarOp>();
+                foreach (var conj in SplitConjuncts(sel.Predicate))
+                {
+                    if (conj is ScaSubquery { Kind: SubqueryKind.Exists } existsSub)
+                    {
+                        var sub = LowerSubqueries(existsSub.Subquery, colTable);
+                        var subProps = LogicalPropertyDeriver.Derive(sub, colTable);
+                        var isCorr = !subProps.OuterRefs.IsEmpty;
+                        child = new RelJoin(child, sub, JoinKind.LeftSemi, EquatableList<JoinColPredicate>.Empty, IsApply: isCorr);
+                    }
+                    else if (conj is ScaSubquery { Kind: SubqueryKind.NotExists } notExistsSub)
+                    {
+                        var sub = LowerSubqueries(notExistsSub.Subquery, colTable);
+                        var subProps = LogicalPropertyDeriver.Derive(sub, colTable);
+                        var isCorr = !subProps.OuterRefs.IsEmpty;
+                        child = new RelJoin(child, sub, JoinKind.LeftAntiSemi, EquatableList<JoinColPredicate>.Empty, IsApply: isCorr);
+                    }
+                    else if (conj is ScaSubquery { Kind: SubqueryKind.In, LeftExpr: ScaColRef leftCol } inSub)
+                    {
+                        var sub = LowerSubqueries(inSub.Subquery, colTable);
+                        var subProps = LogicalPropertyDeriver.Derive(sub, colTable);
+                        var rightCols = subProps.OutputCols.ToList();
+                        if (rightCols.Count == 1)
+                        {
+                            var pred = new JoinColPredicate(leftCol.ColRef, rightCols[0], ComparisonOperator.Equal);
+                            child = new RelJoin(child, sub, JoinKind.LeftSemi, EquatableList.Of(pred));
+                        }
+                        else
+                        {
+                            remaining.Add(conj);
+                        }
+                    }
+                    else
+                    {
+                        remaining.Add(conj);
+                    }
+                }
+
+                return remaining.Count == 0
+                    ? child
+                    : new RelSelect(child, CombineConjuncts(remaining));
+            }
+
+            case RelProject proj:
+                return proj with { Child = LowerSubqueries(proj.Child, colTable) };
+            case RelJoin join:
+                return join with { Left = LowerSubqueries(join.Left, colTable), Right = LowerSubqueries(join.Right, colTable) };
+            case RelGroupBy gb:
+                return gb with { Child = LowerSubqueries(gb.Child, colTable) };
+            case RelSort sort:
+                return sort with { Child = LowerSubqueries(sort.Child, colTable) };
+            case RelSequenceProject seq:
+                return seq with { Child = LowerSubqueries(seq.Child, colTable) };
+            case RelTop top:
+                return top with { Child = LowerSubqueries(top.Child, colTable) };
+            case RelUnionAll union:
+                return union with { Left = LowerSubqueries(union.Left, colTable), Right = LowerSubqueries(union.Right, colTable) };
+            default:
+                return op;
+        }
+    }
+
+    private static RelOp SimplifyOuterJoins(RelOp op, ColRefTable colTable)
+    {
+        switch (op)
+        {
+            case RelSelect sel:
+            {
+                var child = SimplifyOuterJoins(sel.Child, colTable);
+                if (child is RelJoin join && join.Kind is JoinKind.LeftOuter or JoinKind.RightOuter or JoinKind.FullOuter)
+                {
+                    var leftProps = LogicalPropertyDeriver.Derive(join.Left, colTable);
+                    var rightProps = LogicalPropertyDeriver.Derive(join.Right, colTable);
+                    var rejectsLeft = RejectsAnyCol(sel.Predicate, leftProps.OutputCols);
+                    var rejectsRight = RejectsAnyCol(sel.Predicate, rightProps.OutputCols);
+
+                    var simplifiedKind = (join.Kind, rejectsLeft, rejectsRight) switch
+                    {
+                        (JoinKind.LeftOuter, _, true) => JoinKind.Inner,
+                        (JoinKind.RightOuter, true, _) => JoinKind.Inner,
+                        (JoinKind.FullOuter, true, true) => JoinKind.Inner,
+                        (JoinKind.FullOuter, true, false) => JoinKind.LeftOuter,
+                        (JoinKind.FullOuter, false, true) => JoinKind.RightOuter,
+                        _ => join.Kind,
+                    };
+
+                    if (simplifiedKind != join.Kind)
+                    {
+                        var updatedJoin = SimplifyOuterJoins(join with { Kind = simplifiedKind }, colTable);
+                        return new RelSelect(updatedJoin, sel.Predicate);
+                    }
+                }
+
+                return sel with { Child = child };
+            }
+
+            case RelProject proj:
+                return proj with { Child = SimplifyOuterJoins(proj.Child, colTable) };
+            case RelJoin join:
+                return join with { Left = SimplifyOuterJoins(join.Left, colTable), Right = SimplifyOuterJoins(join.Right, colTable) };
+            case RelGroupBy gb:
+                return gb with { Child = SimplifyOuterJoins(gb.Child, colTable) };
+            case RelSort sort:
+                return sort with { Child = SimplifyOuterJoins(sort.Child, colTable) };
+            case RelSequenceProject seq:
+                return seq with { Child = SimplifyOuterJoins(seq.Child, colTable) };
+            case RelTop top:
+                return top with { Child = SimplifyOuterJoins(top.Child, colTable) };
+            case RelUnionAll union:
+                return union with { Left = SimplifyOuterJoins(union.Left, colTable), Right = SimplifyOuterJoins(union.Right, colTable) };
+            default:
+                return op;
+        }
+    }
+
+    private static RelOp PushDownPredicates(RelOp op, ColRefTable colTable)
+    {
+        switch (op)
+        {
+            case RelSelect sel:
+            {
+                var child = PushDownPredicates(sel.Child, colTable);
+                var conjuncts = SplitConjuncts(sel.Predicate);
+
+                if (child is RelSelect innerSel)
+                {
+                    var merged = new List<ScalarOp>(SplitConjuncts(innerSel.Predicate));
+                    merged.AddRange(conjuncts);
+                    return PushDownPredicates(new RelSelect(innerSel.Child, CombineConjuncts(merged)), colTable);
+                }
+
+                if (child is RelJoin join)
+                {
+                    var leftProps = LogicalPropertyDeriver.Derive(join.Left, colTable);
+                    var rightProps = LogicalPropertyDeriver.Derive(join.Right, colTable);
+
+                    var leftPush = new List<ScalarOp>();
+                    var rightPush = new List<ScalarOp>();
+                    var keepAbove = new List<ScalarOp>();
+
+                    foreach (var c in conjuncts)
+                    {
+                        var used = c.UsedColRefs();
+                        var inLeft = !used.IsEmpty && used.IsSubsetOf(leftProps.OutputCols);
+                        var inRight = !used.IsEmpty && used.IsSubsetOf(rightProps.OutputCols);
+
+                        if (join.Kind == JoinKind.Inner)
+                        {
+                            if (inLeft && !inRight)
+                            {
+                                leftPush.Add(c);
+                            }
+                            else if (inRight && !inLeft)
+                            {
+                                rightPush.Add(c);
+                            }
+                            else
+                            {
+                                keepAbove.Add(c);
+                            }
+                        }
+                        else if (join.Kind is JoinKind.LeftOuter or JoinKind.LeftSemi or JoinKind.LeftAntiSemi && inLeft && !inRight)
+                        {
+                            leftPush.Add(c);
+                        }
+                        else if (join.Kind is JoinKind.RightOuter or JoinKind.RightSemi or JoinKind.RightAntiSemi && inRight && !inLeft)
+                        {
+                            rightPush.Add(c);
+                        }
+                        else
+                        {
+                            keepAbove.Add(c);
+                        }
+                    }
+
+                    var newLeft = leftPush.Count > 0 ? PushDownPredicates(new RelSelect(join.Left, CombineConjuncts(leftPush)), colTable) : join.Left;
+                    var newRight = rightPush.Count > 0 ? PushDownPredicates(new RelSelect(join.Right, CombineConjuncts(rightPush)), colTable) : join.Right;
+                    var newJoin = join with { Left = newLeft, Right = newRight };
+
+                    return keepAbove.Count == 0
+                        ? newJoin
+                        : new RelSelect(newJoin, CombineConjuncts(keepAbove));
+                }
+
+                return sel with { Child = child };
+            }
+
+            case RelProject proj:
+                return proj with { Child = PushDownPredicates(proj.Child, colTable) };
+            case RelJoin join:
+                return join with { Left = PushDownPredicates(join.Left, colTable), Right = PushDownPredicates(join.Right, colTable) };
+            case RelGroupBy gb:
+                return gb with { Child = PushDownPredicates(gb.Child, colTable) };
+            case RelSort sort:
+                return sort with { Child = PushDownPredicates(sort.Child, colTable) };
+            case RelSequenceProject seq:
+                return seq with { Child = PushDownPredicates(seq.Child, colTable) };
+            case RelTop top:
+                return top with { Child = PushDownPredicates(top.Child, colTable) };
+            case RelUnionAll union:
+                return union with { Left = PushDownPredicates(union.Left, colTable), Right = PushDownPredicates(union.Right, colTable) };
+            default:
+                return op;
+        }
+    }
+
+    private static RelOp FoldContradictions(RelOp op, ColRefTable colTable)
+    {
+        var props = LogicalPropertyDeriver.Derive(op, colTable);
+        if (props.MaxCardinality == 0L && op is not RelConstTableGet)
+        {
+            return new RelConstTableGet(0, EquatableList.From(props.OutputCols.ToList()));
+        }
+
+        return op switch
+        {
+            RelSelect sel => sel with { Child = FoldContradictions(sel.Child, colTable) },
+            RelProject proj => proj with { Child = FoldContradictions(proj.Child, colTable) },
+            RelJoin join => join with { Left = FoldContradictions(join.Left, colTable), Right = FoldContradictions(join.Right, colTable) },
+            RelGroupBy gb => gb with { Child = FoldContradictions(gb.Child, colTable) },
+            RelSort sort => sort with { Child = FoldContradictions(sort.Child, colTable) },
+            RelSequenceProject seq => seq with { Child = FoldContradictions(seq.Child, colTable) },
+            RelTop top => top with { Child = FoldContradictions(top.Child, colTable) },
+            RelUnionAll union => union with { Left = FoldContradictions(union.Left, colTable), Right = FoldContradictions(union.Right, colTable) },
+            _ => op,
+        };
+    }
+
+    private static RelOp PruneUnusedColumns(RelOp op, ColRefSet requiredAbove)
+    {
+        switch (op)
+        {
+            case RelGet get:
+            {
+                if (requiredAbove.IsEmpty)
+                {
+                    return get;
+                }
+
+                var pruned = get.OutputCols.Where(requiredAbove.Contains).ToList();
+                if (pruned.Count == 0 && get.OutputCols.Count > 0)
+                {
+                    pruned.Add(get.OutputCols[0]);
+                }
+
+                return get with { OutputCols = EquatableList.From(pruned) };
+            }
+
+            case RelSelect sel:
+                return sel with { Child = PruneUnusedColumns(sel.Child, requiredAbove.Union(sel.Predicate.UsedColRefs())) };
+
+            case RelProject proj:
+            {
+                var req = ColRefSet.From(proj.OutputCols);
+                foreach (var a in proj.Assignments)
+                {
+                    req = req.Union(a.Expression.UsedColRefs());
+                }
+
+                return proj with { Child = PruneUnusedColumns(proj.Child, req) };
+            }
+
+            case RelJoin join:
+            {
+                var req = requiredAbove;
+                foreach (var p in join.Predicates)
+                {
+                    req = req.Add(p.LeftCol).Add(p.RightCol);
+                }
+
+                if (join.ResidualPredicate is not null)
+                {
+                    req = req.Union(join.ResidualPredicate.UsedColRefs());
+                }
+
+                return join with
+                {
+                    Left = PruneUnusedColumns(join.Left, req),
+                    Right = PruneUnusedColumns(join.Right, req),
+                };
+            }
+
+            case RelGroupBy gb:
+            {
+                var req = ColRefSet.From(gb.GroupByCols).Union(ColRefSet.From(gb.OutputCols));
+                return gb with { Child = PruneUnusedColumns(gb.Child, req) };
+            }
+
+            case RelSort sort:
+            {
+                var req = requiredAbove;
+                foreach (var k in sort.OrderBy)
+                {
+                    req = req.Add(k.ColRef);
+                }
+
+                return sort with { Child = PruneUnusedColumns(sort.Child, req) };
+            }
+
+            case RelSequenceProject seq:
+            {
+                var req = requiredAbove.Union(ColRefSet.From(seq.PartitionByCols));
+                foreach (var k in seq.OrderBy)
+                {
+                    req = req.Add(k.ColRef);
+                }
+
+                return seq with { Child = PruneUnusedColumns(seq.Child, req) };
+            }
+
+            case RelTop top:
+                return top with { Child = PruneUnusedColumns(top.Child, requiredAbove) };
+
+            case RelUnionAll union:
+            {
+                var leftReq = ColRefSet.Empty;
+                var rightReq = ColRefSet.Empty;
+                foreach (var map in union.ColumnMappings)
+                {
+                    if (requiredAbove.IsEmpty || requiredAbove.Contains(map.OutputCol))
+                    {
+                        leftReq = leftReq.Add(map.LeftCol);
+                        rightReq = rightReq.Add(map.RightCol);
+                    }
+                }
+
+                return union with
+                {
+                    Left = PruneUnusedColumns(union.Left, leftReq),
+                    Right = PruneUnusedColumns(union.Right, rightReq),
+                };
+            }
+
+            default:
+                return op;
+        }
+    }
+
+    private static bool RejectsAnyCol(ScalarOp pred, ColRefSet cols)
+    {
+        foreach (var col in cols.ToList())
+        {
+            if (pred.IsNullRejecting(col))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static List<ScalarOp> SplitConjuncts(ScalarOp pred)
+    {
+        var result = new List<ScalarOp>();
+        CollectConjuncts(pred, result);
+        return result;
+    }
+
+    private static void CollectConjuncts(ScalarOp pred, List<ScalarOp> output)
+    {
+        if (pred is ScaLogical { Operator: LogicalBoolOp.And } andOp)
+        {
+            foreach (var c in andOp.Children)
+            {
+                CollectConjuncts(c, output);
+            }
+
+            return;
+        }
+
+        output.Add(pred);
+    }
+
+    private static ScalarOp CombineConjuncts(List<ScalarOp> conjuncts) =>
+        conjuncts.Count == 1
+            ? conjuncts[0]
+            : new ScaLogical(LogicalBoolOp.And, EquatableList.From(conjuncts));
+}

@@ -1,0 +1,63 @@
+using SilentScan.Core.Catalog;
+using SilentScan.Core.TypeInference;
+
+namespace SilentScan.Core.Optimizer.Ir;
+
+public readonly record struct ColRefId(int Value) : IComparable<ColRefId>
+{
+    public int CompareTo(ColRefId other) => Value.CompareTo(other.Value);
+
+    public static bool operator <(ColRefId left, ColRefId right) => left.Value < right.Value;
+
+    public static bool operator <=(ColRefId left, ColRefId right) => left.Value <= right.Value;
+
+    public static bool operator >(ColRefId left, ColRefId right) => left.Value > right.Value;
+
+    public static bool operator >=(ColRefId left, ColRefId right) => left.Value >= right.Value;
+
+    public override string ToString() => $"#{Value}";
+}
+
+public sealed record ColRefMetadata(
+    ColRefId Id,
+    string DebugName,
+    SqlType? Type,
+    bool IsNullable,
+    CatalogTable? BaseTable = null,
+    string? BaseColumnName = null,
+    ScalarOp? DefiningExpression = null);
+
+public sealed class ColRefTable
+{
+    private readonly List<ColRefMetadata> _entries = [];
+
+    public int Count => _entries.Count;
+
+    public IReadOnlyList<ColRefMetadata> All => _entries;
+
+    public ColRefId AllocateBaseColumn(CatalogTable table, CatalogColumn column, string? alias = null)
+    {
+        ArgumentNullException.ThrowIfNull(table);
+        ArgumentNullException.ThrowIfNull(column);
+
+        var id = new ColRefId(_entries.Count);
+        var debugName = string.IsNullOrEmpty(alias)
+            ? $"{table.QualifiedName}.{column.Name}"
+            : $"{alias}.{column.Name}";
+        _entries.Add(new ColRefMetadata(id, debugName, column.Type, column.IsNullable, table, column.Name));
+        return id;
+    }
+
+    public ColRefId AllocateComputed(
+        string debugName,
+        SqlType? type,
+        bool isNullable,
+        ScalarOp? definingExpression = null)
+    {
+        var id = new ColRefId(_entries.Count);
+        _entries.Add(new ColRefMetadata(id, debugName, type, isNullable, DefiningExpression: definingExpression));
+        return id;
+    }
+
+    public ColRefMetadata Get(ColRefId id) => _entries[id.Value];
+}

@@ -1,0 +1,186 @@
+using SilentScan.Core.Optimizer.Cardinality;
+using SilentScan.Core.TypeInference;
+
+namespace SilentScan.Core.Optimizer.Ir;
+
+public enum LogicalBoolOp
+{
+    And,
+    Or,
+    Not,
+}
+
+public enum SubqueryKind
+{
+    Scalar,
+    Exists,
+    NotExists,
+    In,
+    NotIn,
+}
+
+public abstract record ScalarOp
+{
+    public abstract ColRefSet UsedColRefs();
+
+    public virtual bool IsNullRejecting(ColRefId colRef) => false;
+}
+
+public sealed record ScaColRef(ColRefId ColRef) : ScalarOp
+{
+    public override ColRefSet UsedColRefs() => ColRefSet.Singleton(ColRef);
+
+    public override bool IsNullRejecting(ColRefId colRef) => ColRef == colRef;
+}
+
+public sealed record ScaConst(object? Value, SqlType? Type, bool IsNull) : ScalarOp
+{
+    public override ColRefSet UsedColRefs() => ColRefSet.Empty;
+}
+
+public sealed record ScaConvert(ScalarOp Child, SqlType TargetType, bool IsImplicit) : ScalarOp
+{
+    public override ColRefSet UsedColRefs() => Child.UsedColRefs();
+
+    public override bool IsNullRejecting(ColRefId colRef) => Child.IsNullRejecting(colRef);
+}
+
+public sealed record ScaComp(
+    ComparisonOperator Operator,
+    ScalarOp Left,
+    ScalarOp Right,
+    bool IsNullSafe = false) : ScalarOp
+{
+    public override ColRefSet UsedColRefs() => Left.UsedColRefs().Union(Right.UsedColRefs());
+
+    public override bool IsNullRejecting(ColRefId colRef) =>
+        !IsNullSafe && (Left.IsNullRejecting(colRef) || Right.IsNullRejecting(colRef));
+}
+
+public sealed record ScaIsNull(ScalarOp Child, bool IsNotNull) : ScalarOp
+{
+    public override ColRefSet UsedColRefs() => Child.UsedColRefs();
+
+    public override bool IsNullRejecting(ColRefId colRef) => IsNotNull && Child.IsNullRejecting(colRef);
+}
+
+public sealed record ScaLogical(LogicalBoolOp Operator, EquatableList<ScalarOp> Children) : ScalarOp
+{
+    public override ColRefSet UsedColRefs()
+    {
+        var result = ColRefSet.Empty;
+        foreach (var child in Children)
+        {
+            result = result.Union(child.UsedColRefs());
+        }
+
+        return result;
+    }
+
+    public override bool IsNullRejecting(ColRefId colRef) => Operator switch
+    {
+        LogicalBoolOp.And => Children.Any(c => c.IsNullRejecting(colRef)),
+        LogicalBoolOp.Or => Children.Count > 0 && Children.All(c => c.IsNullRejecting(colRef)),
+        _ => false,
+    };
+}
+
+public sealed record ScaArithmetic(string Operator, ScalarOp Left, ScalarOp Right) : ScalarOp
+{
+    public override ColRefSet UsedColRefs() => Left.UsedColRefs().Union(Right.UsedColRefs());
+
+    public override bool IsNullRejecting(ColRefId colRef) =>
+        Left.IsNullRejecting(colRef) || Right.IsNullRejecting(colRef);
+}
+
+public sealed record ScaIntrinsic(
+    string FunctionName,
+    EquatableList<ScalarOp> Arguments,
+    bool RejectsNullArguments = false) : ScalarOp
+{
+    public override ColRefSet UsedColRefs()
+    {
+        var result = ColRefSet.Empty;
+        foreach (var arg in Arguments)
+        {
+            result = result.Union(arg.UsedColRefs());
+        }
+
+        return result;
+    }
+
+    public override bool IsNullRejecting(ColRefId colRef) =>
+        RejectsNullArguments && Arguments.Any(a => a.IsNullRejecting(colRef));
+}
+
+public sealed record ScaCaseBranch(ScalarOp When, ScalarOp Then);
+
+public sealed record ScaCase(EquatableList<ScaCaseBranch> Branches, ScalarOp? Else) : ScalarOp
+{
+    public override ColRefSet UsedColRefs()
+    {
+        var result = Else is not null ? Else.UsedColRefs() : ColRefSet.Empty;
+        foreach (var branch in Branches)
+        {
+            result = result.Union(branch.When.UsedColRefs()).Union(branch.Then.UsedColRefs());
+        }
+
+        return result;
+    }
+}
+
+public sealed record ScaAggFunc(string AggregateName, ScalarOp? Argument, bool IsDistinct) : ScalarOp
+{
+    public override ColRefSet UsedColRefs() => Argument is not null ? Argument.UsedColRefs() : ColRefSet.Empty;
+}
+
+public sealed record ScaCollate(ScalarOp Child, string CollationName) : ScalarOp
+{
+    public override ColRefSet UsedColRefs() => Child.UsedColRefs();
+
+    public override bool IsNullRejecting(ColRefId colRef) => Child.IsNullRejecting(colRef);
+}
+
+public sealed record ScaInList(ScalarOp Column, EquatableList<ScalarOp> Values, bool IsNot) : ScalarOp
+{
+    public override ColRefSet UsedColRefs()
+    {
+        var result = Column.UsedColRefs();
+        foreach (var val in Values)
+        {
+            result = result.Union(val.UsedColRefs());
+        }
+
+        return result;
+    }
+
+    public override bool IsNullRejecting(ColRefId colRef) => !IsNot && Column.IsNullRejecting(colRef);
+}
+
+public sealed record ScaLike(ScalarOp Column, ScalarOp Pattern, bool IsNot) : ScalarOp
+{
+    public override ColRefSet UsedColRefs() => Column.UsedColRefs().Union(Pattern.UsedColRefs());
+
+    public override bool IsNullRejecting(ColRefId colRef) => !IsNot && Column.IsNullRejecting(colRef);
+}
+
+public sealed record ScaBetween(ScalarOp Column, ScalarOp Low, ScalarOp High, bool IsNot) : ScalarOp
+{
+    public override ColRefSet UsedColRefs() =>
+        Column.UsedColRefs().Union(Low.UsedColRefs()).Union(High.UsedColRefs());
+
+    public override bool IsNullRejecting(ColRefId colRef) => !IsNot && Column.IsNullRejecting(colRef);
+}
+
+public sealed record ScaSubquery(RelOp Subquery, SubqueryKind Kind, ScalarOp? LeftExpr = null) : ScalarOp
+{
+    public override ColRefSet UsedColRefs() => LeftExpr is not null ? LeftExpr.UsedColRefs() : ColRefSet.Empty;
+
+    public override bool IsNullRejecting(ColRefId colRef) =>
+        Kind == SubqueryKind.In && LeftExpr is not null && LeftExpr.IsNullRejecting(colRef);
+}
+
+public sealed record ScaUnsupported(string Reason, ColRefSet ReferencedCols) : ScalarOp
+{
+    public override ColRefSet UsedColRefs() => ReferencedCols;
+}

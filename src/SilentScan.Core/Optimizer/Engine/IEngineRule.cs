@@ -1,0 +1,93 @@
+using SilentScan.Core.Optimizer.Cardinality;
+using SilentScan.Core.Optimizer.Costing;
+using SilentScan.Core.Optimizer.Ir;
+
+namespace SilentScan.Core.Optimizer.Engine;
+
+public sealed class EngineRuleContext
+{
+    private readonly Func<int, RequiredProperties, DeliveredPlan?> _optimizeChild;
+
+    public EngineRuleContext(
+        EngineMemo memo,
+        int groupId,
+        EngineStage stage,
+        CardinalityModelOptions ceOptions,
+        CostModelContext costContext,
+        RequiredProperties requiredProperties,
+        bool allowJoinCommute,
+        bool allowBushy,
+        bool allowMergeJoin,
+        bool forceHash,
+        bool forceMerge,
+        bool forceLoop,
+        Func<int, RequiredProperties, DeliveredPlan?> optimizeChild)
+    {
+        Memo = memo;
+        GroupId = groupId;
+        Stage = stage;
+        CeOptions = ceOptions;
+        CostContext = costContext;
+        RequiredProperties = requiredProperties;
+        AllowJoinCommute = allowJoinCommute;
+        AllowBushy = allowBushy;
+        AllowMergeJoin = allowMergeJoin;
+        ForceHash = forceHash;
+        ForceMerge = forceMerge;
+        ForceLoop = forceLoop;
+        _optimizeChild = optimizeChild;
+    }
+
+    public EngineMemo Memo { get; }
+
+    public int GroupId { get; }
+
+    public EngineStage Stage { get; }
+
+    public CardinalityModelOptions CeOptions { get; }
+
+    public CostModelContext CostContext { get; }
+
+    public RequiredProperties RequiredProperties { get; }
+
+    public bool AllowJoinCommute { get; }
+
+    public bool AllowBushy { get; }
+
+    public bool AllowMergeJoin { get; }
+
+    public bool ForceHash { get; }
+
+    public bool ForceMerge { get; }
+
+    public bool ForceLoop { get; }
+
+    public EngineGroup Group => Memo.GetGroup(GroupId);
+
+    public DeliveredPlan? OptimizeChild(int childGroupId, RequiredProperties required) =>
+        _optimizeChild(childGroupId, required);
+}
+
+public readonly record struct EngineSubstitute(EngineGroupExpr? LogicalExpr, DeliveredPlan? PhysicalPlan)
+{
+    public static EngineSubstitute FromLogical(EngineGroupExpr expr) => new(expr, null);
+
+    public static EngineSubstitute FromPhysical(DeliveredPlan plan) => new(null, plan);
+}
+
+public interface IEngineRule
+{
+    int RuleId { get; set; }
+
+    string Name { get; }
+
+    EngineRuleKind Kind { get; }
+
+    EngineStage Stages { get; }
+
+    bool Matches(EngineGroupExpr expr, EngineRuleContext context);
+
+    int Promise(EngineGroupExpr expr, EngineRuleContext context);
+
+    IEnumerable<EngineSubstitute> Apply(EngineGroupExpr expr, EngineRuleContext context);
+}

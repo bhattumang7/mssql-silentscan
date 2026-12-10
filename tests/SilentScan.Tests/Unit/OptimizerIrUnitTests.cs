@@ -1,0 +1,245 @@
+using Microsoft.SqlServer.TransactSql.ScriptDom;
+using SilentScan.Core.Catalog;
+using SilentScan.Core.Optimizer.Algebrizer;
+using SilentScan.Core.Optimizer.Cardinality;
+using SilentScan.Core.Optimizer.Cascades;
+using SilentScan.Core.Optimizer.Costing;
+using SilentScan.Core.Optimizer.Engine;
+using SilentScan.Core.Optimizer.Ir;
+using SilentScan.Core.Parsing;
+using SilentScan.Core.TypeInference;
+
+namespace SilentScan.Tests.Unit;
+
+public sealed class OptimizerIrUnitTests
+{
+    private static DatabaseCatalog BuildSampleCatalog()
+    {
+        var catalog = new DatabaseCatalog { CompatibilityLevel = 170 };
+        var intType = new SqlType(SqlTypeCategory.Int);
+        var payloadType = new SqlType(SqlTypeCategory.Char, Length: 200);
+
+        var orders = new CatalogTable(
+            SchemaName: "dbo",
+            Name: "Orders",
+            Kind: CatalogTableKind.Table,
+            Columns:
+            [
+                new CatalogColumn("OrderId", intType, false, false, false, false),
+                new CatalogColumn("RegionCode", intType, false, false, false, false),
+                new CatalogColumn("CategoryCode", intType, true, false, false, false),
+                new CatalogColumn("Payload", payloadType, false, false, false, false),
+            ],
+            Indexes:
+            [
+                new CatalogIndex("PK_Orders", CatalogIndexKind.PrimaryKey, true, ["OrderId"], [], IsClustered: true, PageCount: 500),
+                new CatalogIndex("IX_Orders_Cat", CatalogIndexKind.Index, false, ["CategoryCode", "OrderId"], [], PageCount: 40),
+                new CatalogIndex("IX_Orders_RegionCov", CatalogIndexKind.Index, false, ["RegionCode"], ["Payload"], PageCount: 300),
+            ],
+            SourcePath: "dbo.Orders",
+            SourceLine: 0,
+            Statistics:
+            [
+                new CatalogStatisticsInfo(
+                    "IX_Orders_Cat",
+                    false,
+                    false,
+                    ["CategoryCode"],
+                    Properties: new CatalogStatisticsProperties(10000, 10000, 3, 10000, 0),
+                    HistogramStepsRaw:
+                    [
+                        new CatalogHistogramStep(1, "1", 0.0, 10.0, 0.0, 0.0),
+                        new CatalogHistogramStep(5, "5", 4990.0, 1000.0, 3.0, 1663.3),
+                        new CatalogHistogramStep(10, "10", 3000.0, 1000.0, 4.0, 750.0),
+                    ],
+                    DensityVectorRaw: [new CatalogDensityVectorEntry(["CategoryCode"], 0.1, 4.0)]),
+            ],
+            RowCount: 10000,
+            DataPageCount: 500);
+
+        var regions = new CatalogTable(
+            SchemaName: "dbo",
+            Name: "Regions",
+            Kind: CatalogTableKind.Table,
+            Columns:
+            [
+                new CatalogColumn("RegionCode", intType, false, false, false, false),
+                new CatalogColumn("CountryCode", intType, false, false, false, false),
+                new CatalogColumn("RegionName", payloadType, true, false, false, false),
+            ],
+            Indexes:
+            [
+                new CatalogIndex("PK_Regions", CatalogIndexKind.PrimaryKey, true, ["RegionCode"], [], IsClustered: true, PageCount: 2),
+            ],
+            SourcePath: "dbo.Regions",
+            SourceLine: 0,
+            RowCount: 20,
+            DataPageCount: 2);
+
+        var countries = new CatalogTable(
+            SchemaName: "dbo",
+            Name: "Countries",
+            Kind: CatalogTableKind.Table,
+            Columns:
+            [
+                new CatalogColumn("CountryCode", intType, false, false, false, false),
+            ],
+            Indexes:
+            [
+                new CatalogIndex("PK_Countries", CatalogIndexKind.PrimaryKey, true, ["CountryCode"], [], IsClustered: true, PageCount: 1),
+            ],
+            SourcePath: "dbo.Countries",
+            SourceLine: 0,
+            RowCount: 5,
+            DataPageCount: 1);
+
+        catalog.AddOrReplace(orders);
+        catalog.AddOrReplace(regions);
+        catalog.AddOrReplace(countries);
+        return catalog;
+    }
+
+    private static SelectStatement ParseSelect(string sql)
+    {
+        var parsed = SqlScriptParser.ParseText("test.sql", sql);
+        Assert.False(parsed.HasErrors);
+        return Assert.IsType<SelectStatement>(((TSqlScript)parsed.Fragment!).Batches[0].Statements[0]);
+    }
+
+    [Fact]
+    public void ColRefSet_And_ScalarValueEquality_WorkForMemoDeduplication()
+    {
+        var a = ColRefSet.Empty
+            .Add(new ColRefId(0))
+            .Add(new ColRefId(63))
+            .Add(new ColRefId(64))
+            .Add(new ColRefId(130));
+        var b = ColRefSet.From([new ColRefId(63), new ColRefId(64), new ColRefId(195)]);
+
+        Assert.Equal(4, a.Count);
+        Assert.Equal(5, a.Union(b).Count);
+        Assert.Equal(2, a.Intersect(b).Count);
+        Assert.Equal(2, a.Except(b).Count);
+
+        var removed = a.Remove(new ColRefId(130)).Remove(new ColRefId(64));
+        var inlineEquivalent = ColRefSet.From([new ColRefId(0), new ColRefId(63)]);
+        Assert.Equal(inlineEquivalent, removed);
+        Assert.Equal(inlineEquivalent.GetHashCode(), removed.GetHashCode());
+
+        var s1 = new ScaLogical(
+            LogicalBoolOp.And,
+            EquatableList.Of<ScalarOp>(
+                new ScaComp(ComparisonOperator.Equal, new ScaColRef(new ColRefId(0)), new ScaConst(1, null, false)),
+                new ScaIsNull(new ScaColRef(new ColRefId(1)), true)));
+        var s2 = new ScaLogical(
+            LogicalBoolOp.And,
+            EquatableList.Of<ScalarOp>(
+                new ScaComp(ComparisonOperator.Equal, new ScaColRef(new ColRefId(0)), new ScaConst(1, null, false)),
+                new ScaIsNull(new ScaColRef(new ColRefId(1)), true)));
+        Assert.Equal(s1, s2);
+        Assert.Equal(s1.GetHashCode(), s2.GetHashCode());
+    }
+
+    [Fact]
+    public void LogicalPropertyDeriver_FixesGetCardinality_GroupingSetsNullability_AndNullSafeJoins()
+    {
+        var catalog = BuildSampleCatalog();
+        var countries = catalog.Find("dbo.Countries")!;
+        var singleRowTable = countries with { RowCount = 1 };
+
+        var colTable = new ColRefTable();
+        var cCode = colTable.AllocateBaseColumn(singleRowTable, singleRowTable.FindColumn("CountryCode")!, "c");
+        var getProps = LogicalPropertyDeriver.DeriveGet(
+            singleRowTable,
+            new Dictionary<string, ColRefId>(StringComparer.OrdinalIgnoreCase) { ["CountryCode"] = cCode },
+            ColRefSet.Singleton(cCode),
+            colTable);
+        Assert.Null(getProps.MaxCardinality);
+
+        var gbRollup = LogicalPropertyDeriver.DeriveGroupBy(getProps, ColRefSet.Singleton(cCode), ColRefSet.Singleton(cCode), hasGroupingSets: true);
+        Assert.False(gbRollup.NotNullCols.Contains(cCode));
+
+        var leftCol = colTable.AllocateComputed("l", new SqlType(SqlTypeCategory.Int), isNullable: true);
+        var rightCol = colTable.AllocateComputed("r", new SqlType(SqlTypeCategory.Int), isNullable: true);
+        var leftProps = new LogicalProperties(ColRefSet.Singleton(leftCol), ColRefSet.Empty, ColRefSet.Empty, [], ColRefEquivalenceClasses.Empty, null, []);
+        var rightProps = new LogicalProperties(ColRefSet.Singleton(rightCol), ColRefSet.Empty, ColRefSet.Empty, [], ColRefEquivalenceClasses.Empty, null, []);
+
+        var nullSafeJoin = LogicalPropertyDeriver.DeriveJoin(
+            leftProps,
+            rightProps,
+            JoinKind.Inner,
+            [new JoinColPredicate(leftCol, rightCol, ComparisonOperator.Equal, IsNullSafeEqual: true)],
+            residual: null,
+            isApply: false);
+        Assert.False(nullSafeJoin.NotNullCols.Contains(leftCol));
+        Assert.False(nullSafeJoin.NotNullCols.Contains(rightCol));
+    }
+
+    [Fact]
+    public void QueryNormalizer_DistinguishesSameNamedColumnsOnLeftOuterJoinByColRefId()
+    {
+        var catalog = BuildSampleCatalog();
+
+        var keepLojStmt = ParseSelect("SELECT o.OrderId, r.RegionName FROM dbo.Orders o LEFT OUTER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode WHERE o.RegionCode = 1;");
+        var keepBound = SqlAlgebrizer.Bind(keepLojStmt, catalog);
+        var keepNorm = QueryNormalizer.Normalize(keepBound.Root, keepBound.ColRefs);
+        var keepJoin = FindFirstJoin(keepNorm);
+        Assert.NotNull(keepJoin);
+        Assert.Equal(JoinKind.LeftOuter, keepJoin!.Kind);
+
+        var collapseStmt = ParseSelect("SELECT o.OrderId, r.RegionName FROM dbo.Orders o LEFT OUTER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode WHERE r.RegionCode = 1;");
+        var collapseBound = SqlAlgebrizer.Bind(collapseStmt, catalog);
+        var collapseNorm = QueryNormalizer.Normalize(collapseBound.Root, collapseBound.ColRefs);
+        var collapseJoin = FindFirstJoin(collapseNorm);
+        Assert.NotNull(collapseJoin);
+        Assert.Equal(JoinKind.Inner, collapseJoin!.Kind);
+    }
+
+    [Fact]
+    public void CascadesEngine_HandlesSeeksJoinsWindowsInPrefixParallelAndFastHint()
+    {
+        var catalog = BuildSampleCatalog();
+        var ceOptions = CardinalityModelOptions.New(170);
+        var costCtx = CostModelContext.From(catalog, statementMaxDop: 4);
+        var registry = EngineRuleRegistry.CreateDefault();
+
+        var pkResult = CascadesEngine.Optimize(ParseSelect("SELECT OrderId, Payload FROM dbo.Orders WHERE OrderId = 42 OPTION (MAXDOP 1);"), catalog, ceOptions, costCtx with { EffectiveDop = 1 }, registry);
+        Assert.NotNull(pkResult.Plan);
+        Assert.Equal(PhysicalOperatorKind.ClusteredIndexSeek, pkResult.Plan.Kind);
+
+        var inCompositeResult = CascadesEngine.Optimize(ParseSelect("SELECT CategoryCode, OrderId FROM dbo.Orders WHERE CategoryCode = 1 AND OrderId IN (1, 2, 3) OPTION (MAXDOP 1);"), catalog, ceOptions, costCtx with { EffectiveDop = 1 }, registry);
+        Assert.NotNull(inCompositeResult.Plan);
+        Assert.Equal(PhysicalOperatorKind.IndexSeek, inCompositeResult.Plan.Kind);
+
+        var windowResult = CascadesEngine.Optimize(ParseSelect("SELECT OrderId, ROW_NUMBER() OVER (PARTITION BY RegionCode ORDER BY OrderId) AS rn FROM dbo.Orders OPTION (MAXDOP 1);"), catalog, ceOptions, costCtx with { EffectiveDop = 1 }, registry);
+        Assert.False(windowResult.IsUnmodeled);
+        Assert.NotNull(windowResult.Plan);
+
+        var join3Result = CascadesEngine.Optimize(
+            ParseSelect("SELECT o.OrderId, c.CountryCode FROM dbo.Orders o INNER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode INNER JOIN dbo.Countries c ON r.CountryCode = c.CountryCode OPTION (MAXDOP 1);"),
+            catalog, ceOptions, costCtx with { EffectiveDop = 1 }, registry);
+        Assert.NotNull(join3Result.Plan);
+
+        var fastResult = CascadesEngine.Optimize(
+            ParseSelect("SELECT o.OrderId, r.RegionName FROM dbo.Orders o INNER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode OPTION (FAST 5, MAXDOP 1);"),
+            catalog, ceOptions, costCtx with { EffectiveDop = 1 }, registry);
+        Assert.NotNull(fastResult.Plan);
+
+        var parallelResult = CascadesEngine.Optimize(
+            ParseSelect("SELECT o.OrderId, r.RegionName FROM dbo.Orders o INNER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode OPTION (USE HINT('ENABLE_PARALLEL_PLAN_PREFERENCE'));"),
+            catalog, ceOptions, costCtx, registry);
+        Assert.NotNull(parallelResult.Plan);
+        Assert.True(parallelResult.Plan.IsParallel);
+    }
+
+    private static RelJoin? FindFirstJoin(RelOp op) => op switch
+    {
+        RelJoin j => j,
+        RelSelect s => FindFirstJoin(s.Child),
+        RelProject p => FindFirstJoin(p.Child),
+        RelSort so => FindFirstJoin(so.Child),
+        RelTop t => FindFirstJoin(t.Child),
+        RelGroupBy g => FindFirstJoin(g.Child),
+        _ => null,
+    };
+}

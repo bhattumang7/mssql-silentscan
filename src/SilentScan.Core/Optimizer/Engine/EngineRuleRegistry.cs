@@ -1,0 +1,57 @@
+using SilentScan.Core.Optimizer.Engine.Rules;
+
+namespace SilentScan.Core.Optimizer.Engine;
+
+public sealed class EngineRuleRegistry
+{
+    private readonly List<IEngineRule> _rules = [];
+
+    public IReadOnlyList<IEngineRule> Rules => _rules;
+
+    public void Register(IEngineRule rule)
+    {
+        ArgumentNullException.ThrowIfNull(rule);
+        rule.RuleId = _rules.Count;
+        _rules.Add(rule);
+    }
+
+    public List<IEngineRule> GetMatchingRules(EngineGroupExpr expr, EngineRuleKind kind, EngineStage stage, EngineRuleContext context)
+    {
+        var list = new List<IEngineRule>();
+        foreach (var rule in _rules)
+        {
+            if (rule.Kind == kind && (rule.Stages & stage) != 0 && rule.Matches(expr, context))
+            {
+                list.Add(rule);
+            }
+        }
+
+        list.Sort((a, b) => b.Promise(expr, context).CompareTo(a.Promise(expr, context)));
+        return list;
+    }
+
+    public static EngineRuleRegistry CreateDefault()
+    {
+        var registry = new EngineRuleRegistry();
+
+        registry.Register(new LeftOuterToInnerRule());
+        registry.Register(new SelectPushThroughJoinRule());
+        registry.Register(new JoinCommuteRule());
+        registry.Register(new JoinAssociativityRule());
+
+        registry.Register(new ConstTableScanRule());
+        registry.Register(new GetToScanRule());
+        registry.Register(new SelectToIndexSeekRule());
+        registry.Register(new ProjectToComputeScalarRule());
+        registry.Register(new JoinToNestedLoopsRule());
+        registry.Register(new JoinToHashJoinRule());
+        registry.Register(new JoinToMergeJoinRule());
+        registry.Register(new GroupByToAggregateRule());
+        registry.Register(new SequenceProjectToWindowRule());
+        registry.Register(new TopToPhysicalTopRule());
+        registry.Register(new SortToPhysicalSortRule());
+        registry.Register(new UnionAllToConcatRule());
+
+        return registry;
+    }
+}
