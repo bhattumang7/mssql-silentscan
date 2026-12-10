@@ -188,6 +188,10 @@ public sealed record PhysicalPlanMetadata(
 
     public long? Offset { get; init; }
 
+    public bool IsPercentTop { get; init; }
+
+    public bool IsVariableTop { get; init; }
+
     public int ExchangeOutputColumns { get; init; } = 4;
 
     public int ExchangeHashKeyColumns { get; init; }

@@ -7,14 +7,18 @@ public sealed record CostModelContext(
     int CostThresholdForParallelism,
     double AvailableMemoryBytes,
     int CompatibilityLevel = 160,
-    bool BatchModeEnabled = false)
+    bool BatchModeEnabled = false,
+    double EstimatedPagesCached = 26214.4)
 {
+    private const double MinCachedMemoryBytes = 10_485_760.0;
+
     public static CostModelContext Serial(int compatibilityLevel = 160) => new(
         EffectiveDop: 1,
         CostThresholdForParallelism: 5,
         AvailableMemoryBytes: 256.0 * 1024.0 * 1024.0,
         CompatibilityLevel: compatibilityLevel,
-        BatchModeEnabled: false);
+        BatchModeEnabled: false,
+        EstimatedPagesCached: Math.Max(MinCachedMemoryBytes, (4096.0 * 1024.0 * 1024.0) / 20.0) / CostConstants.PageSizeBytes);
 
     public static CostModelContext From(
         DatabaseCatalog catalog,
@@ -51,9 +55,11 @@ public sealed record CostModelContext(
         }
 
         var serverMemMb = Math.Max(256L, serverConfig?.MaxServerMemoryMb ?? 4096L);
+        var serverMemBytes = serverMemMb * 1024.0 * 1024.0;
         var availableMemBytes = Math.Max(
             16.0 * 1024.0 * 1024.0,
-            (serverMemMb * 0.25 * 1024.0 * 1024.0) / (4.0 * cpuCount));
+            (serverMemBytes * 0.25) / (4.0 * cpuCount));
+        var estimatedPagesCached = Math.Max(MinCachedMemoryBytes, serverMemBytes / 20.0) / CostConstants.PageSizeBytes;
         var compat = compatibilityLevelOverride ?? catalog.CompatibilityLevel ?? 160;
         var batchModeEnabled = compat >= 150
             && !batchModeDisabledByHint
@@ -64,6 +70,7 @@ public sealed record CostModelContext(
             CostThresholdForParallelism: ctp,
             AvailableMemoryBytes: availableMemBytes,
             CompatibilityLevel: compat,
-            BatchModeEnabled: batchModeEnabled);
+            BatchModeEnabled: batchModeEnabled,
+            EstimatedPagesCached: estimatedPagesCached);
     }
 }

@@ -171,11 +171,12 @@ public static class OperatorCostModel
         double outerRows,
         double distinctOuterKeys,
         double weightedPages,
-        bool isOrdered)
+        bool isOrdered,
+        double cachedPages = 1280.0)
     {
         var safeOuter = Math.Max(1.0, outerRows);
         var distinct = Math.Clamp(distinctOuterKeys, 1.0, safeOuter);
-        var totalPhysIos = ComputePhysicalIOs(safeOuter, distinct, Math.Max(1.0, weightedPages), CostConstants.MaxCachedPages, isOrdered);
+        var totalPhysIos = ComputePhysicalIOs(safeOuter, distinct, Math.Max(1.0, weightedPages), Math.Max(1.0, cachedPages), isOrdered);
         var extraIos = Math.Max(0.0, totalPhysIos - 1.0);
         var rebinds = Math.Max(0.0, distinct - 1.0);
         var rewinds = Math.Max(0.0, safeOuter - distinct);
@@ -224,14 +225,14 @@ public static class OperatorCostModel
         {
             var totalExecs = 1.0 + opts.Rebinds;
             var effectiveTableSlots = Math.Max(1.0, safeTotalPages / pagesTouched);
-            var effectiveCacheSlots = Math.Max(1.0, CostConstants.MaxCachedPages / pagesTouched);
+            var effectiveCacheSlots = Math.Max(1.0, ctx.EstimatedPagesCached / pagesTouched);
             var physIOs = ComputePhysicalIOs(totalExecs, totalExecs, effectiveTableSlots, effectiveCacheSlots, opts.IsOrderedRebind);
             totalIo = singleIo * Math.Max(1.0, physIOs);
         }
 
-        if (opts.Rewinds > 0 && pagesTouched >= CostConstants.MaxCachedPages)
+        if (opts.Rewinds > 0 && pagesTouched >= ctx.EstimatedPagesCached)
         {
-            var rewindSeqPages = Math.Max(0.0, seqPages - CostConstants.MaxCachedPages);
+            var rewindSeqPages = Math.Max(0.0, seqPages - ctx.EstimatedPagesCached);
             var rewindIo = CostConstants.RandomReadIo + rewindSeqPages * CostConstants.SequentialReadIo;
             totalIo += opts.Rewinds * rewindIo;
         }
@@ -251,7 +252,7 @@ public static class OperatorCostModel
         var dop = Math.Max(1, ctx.EffectiveDop);
         var singleCpu = (CostConstants.RangeCpuStartup + CostConstants.RangeCpuPerRow) / dop;
         var totalCpu = safeOuter * singleCpu;
-        var physIOs = ComputePhysicalIOs(safeOuter, safeOuter, Math.Max(1.0, totalTablePages), CostConstants.MaxCachedPages, isOrdered);
+        var physIOs = ComputePhysicalIOs(safeOuter, safeOuter, Math.Max(1.0, totalTablePages), ctx.EstimatedPagesCached, isOrdered);
         var totalIo = physIOs * CostConstants.RandomReadIo;
 
         return new OperatorCost(totalIo, totalCpu, totalIo + totalCpu);
@@ -389,9 +390,9 @@ public static class OperatorCostModel
             {
                 var pagesPerGroup = Math.Ceiling((Math.Max(8, right.RowBytes) * rowsPerGroup) / CostConstants.PageSizeBytes);
                 var groupIo = CostConstants.MergeWorktableBaseIoPerGroup;
-                if (pagesPerGroup > CostConstants.MaxCachedPages)
+                if (pagesPerGroup > ctx.EstimatedPagesCached)
                 {
-                    var excess = pagesPerGroup - CostConstants.MaxCachedPages;
+                    var excess = pagesPerGroup - ctx.EstimatedPagesCached;
                     groupIo += CostConstants.RandomWriteIo
                         + CostConstants.RandomReadIo
                         + Math.Max(0.0, excess - 1.0) * CostConstants.HashSpillIoPerPage;
@@ -438,8 +439,8 @@ public static class OperatorCostModel
             cpuPerUnit = CostConstants.SortBaseCpuPerUnit + CostConstants.SortCacheMissPenaltyPerUnit;
         }
 
-        var isTopN = opts.IsTopNSort && opts.TopN is > 0;
-        var effectiveSortRows = isTopN ? Math.Min(safeIn, Math.Max(1.0, opts.TopN!.Value)) : safeIn;
+        var isInMemoryTopN = opts.IsTopNSort && opts.TopN is > 0 and <= 100;
+        var effectiveSortRows = isInMemoryTopN ? Math.Min(safeIn, Math.Max(1.0, opts.TopN!.Value)) : safeIn;
         var work = safeIn > 1.0 ? safeIn * Math.Log2(safeIn) : safeIn;
         var cpu = (CostConstants.SortStartupCpu + safeBytes * 1e-9 + cpuPerUnit * work) / dop;
 

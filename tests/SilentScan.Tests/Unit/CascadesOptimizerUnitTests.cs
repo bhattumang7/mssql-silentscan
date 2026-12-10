@@ -1913,6 +1913,47 @@ public sealed class CascadesOptimizerUnitTests
         Assert.Equal(1000L, genGet.Table.RowCount);
     }
 
+    [Fact]
+    public void Pass7OptimizerAndCosting_EstimatedPagesCached_TopN100Threshold_FilteredScanRowGoalRecost_AndSemiRowBytes()
+    {
+        var ctx = CostModelContext.Serial(170);
+        Assert.True(ctx.EstimatedPagesCached >= 1280.0);
+
+        var lookup5k = OperatorCostModel.CostKeyOrRidLookup(5000.0, 1350.0, isOrdered: false, ctx);
+        Assert.InRange(lookup5k.IoCost, 1300.0 * CostConstants.RandomReadIo, 1360.0 * CostConstants.RandomReadIo);
+
+        var grant100 = MemoryGrantCalculator.EstimateSortGrant(50000.0, 64, isTopNSort: true, topN: 100);
+        var grant101 = MemoryGrantCalculator.EstimateSortGrant(50000.0, 64, isTopNSort: true, topN: 101);
+        Assert.True(grant100.DesiredKb < 100.0);
+        Assert.True(grant101.DesiredKb > 1000.0);
+
+        var intType = new SqlType(SqlTypeCategory.Int);
+        var t = new CatalogTable(
+            "dbo", "BigT", CatalogTableKind.Table,
+            [new CatalogColumn("Id", intType, false, false, false, false), new CatalogColumn("Val", intType, false, false, false, false)],
+            [new CatalogIndex("PK_BigT", CatalogIndexKind.PrimaryKey, true, ["Id"], [], IsClustered: true, PageCount: 10000)],
+            "dbo.BigT", 0, RowCount: 1_000_000, DataPageCount: 10000);
+        var cat = new DatabaseCatalog { CompatibilityLevel = 170 };
+        cat.AddOrReplace(t);
+        var ce = CardinalityModelOptions.New(170);
+
+        var topFiltered = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT TOP (10) Id FROM dbo.BigT WHERE Val = 42;"),
+            cat, ce, ctx);
+        Assert.NotNull(topFiltered.Plan);
+        var recosted = PlanRegressionAnalyzer.RecostPlan(topFiltered.Plan!, EmpiricalCardinalityContext.Empty, ctx);
+        Assert.InRange(recosted.Cost.SubtreeCost, topFiltered.Plan!.Cost.SubtreeCost * 0.8, topFiltered.Plan.Cost.SubtreeCost * 1.25);
+
+        var memo = new CascadesMemo();
+        var leftGet = new LogGet(t, "a", ["Id"]);
+        var rightGet = new LogGet(t, "b", ["Id", "Val"]);
+        var semiId = memo.InsertLogicalTree(
+            new LogJoin(leftGet, rightGet, JoinKind.LeftSemi, [new JoinPredicate("Id", "Id", ComparisonOperator.Equal, "a", "b")]),
+            ce);
+        var leftId = memo.InsertLogicalTree(leftGet, ce);
+        Assert.Equal(memo.GetGroup(leftId).AverageRowBytes, memo.GetGroup(semiId).AverageRowBytes);
+    }
+
     private static PhysicalPlanNode? FindNode(PhysicalPlanNode node, PhysicalOperatorKind kind)
     {
         if (node.Kind == kind)

@@ -137,9 +137,14 @@ public static class PlanRegressionAnalyzer
     {
         if (plan.Kind == PhysicalOperatorKind.Top)
         {
+            if (plan.Details.IsPercentTop)
+            {
+                return 0.0;
+            }
+
             var topGoal = plan.Details.TopN is > 0
                 ? plan.Details.TopN.Value + (plan.Details.Offset ?? 0L)
-                : (plan.EstimatedRows > 0.0 ? plan.EstimatedRows + (plan.Details.Offset ?? 0L) : 0.0);
+                : (plan.Details.IsVariableTop && plan.EstimatedRows > 0.0 ? plan.EstimatedRows + (plan.Details.Offset ?? 0L) : 0.0);
             if (activeRowGoal > 0.0 && topGoal > 0.0)
             {
                 return Math.Min(activeRowGoal, topGoal);
@@ -157,7 +162,7 @@ public static class PlanRegressionAnalyzer
         return plan.Kind switch
         {
             PhysicalOperatorKind.Sort or PhysicalOperatorKind.HashAggregate or PhysicalOperatorKind.TableSpool => 0.0,
-            PhysicalOperatorKind.HashJoin => childIndex == 0
+            PhysicalOperatorKind.HashJoin => childIndex == 0 || plan.Details.JoinKind == JoinKind.LeftAntiSemi
                 ? 0.0
                 : PhysicalProperties.CalculateChildRowGoal(child.EstimatedRows, plan.EstimatedRows, activeRowGoal),
             PhysicalOperatorKind.NestedLoopsJoin => childIndex == 0
@@ -239,18 +244,31 @@ public static class PlanRegressionAnalyzer
             return (outRows, cost);
         }
 
-        var partialScan = rowGoal > 0.0 && rowGoal < baseRows;
         if (meta.Predicate is not null)
         {
             var filteredOut = Math.Min(baseRows, ResolveEmpiricalFilteredRows(meta.Table, meta.Predicate, plan.EstimatedRows, baseRows, empirical));
-            var scanRowsToRead = partialScan
-                ? Math.Clamp(rowGoal * (Math.Max(1.0, plan.EstimatedRows) / Math.Max(1.0, filteredOut)), 1.0, baseRows)
-                : baseRows;
-            var scanCost = OperatorCostModel.CostRangeScanOrSeek(scanRowsToRead, baseRows, totalPages, isSeek: partialScan && scanRowsToRead < baseRows, ctx);
+            double scanRowsToRead;
+            if (activeRowGoal > 0.0)
+            {
+                var goalRead = PhysicalProperties.CalculateChildRowGoal(baseRows, filteredOut, activeRowGoal);
+                scanRowsToRead = goalRead > 0.0 ? goalRead : baseRows;
+            }
+            else if (plan.ActiveRowGoal > 0.0 && plan.ActiveRowGoal < baseRows)
+            {
+                scanRowsToRead = Math.Clamp(plan.ActiveRowGoal * (Math.Max(1.0, plan.EstimatedRows) / Math.Max(1.0, filteredOut)), 1.0, baseRows);
+            }
+            else
+            {
+                scanRowsToRead = baseRows;
+            }
+
+            var isPartial = scanRowsToRead < baseRows;
+            var scanCost = OperatorCostModel.CostRangeScanOrSeek(scanRowsToRead, baseRows, totalPages, isSeek: isPartial, ctx);
             scanCost = AddFilterCpu(scanCost, scanRowsToRead, ctx);
             return (filteredOut, scanCost);
         }
 
+        var partialScan = rowGoal > 0.0 && rowGoal < baseRows;
         var plainRowsToRead = partialScan ? Math.Max(1.0, rowGoal) : baseRows;
         var plainScanCost = OperatorCostModel.CostRangeScanOrSeek(plainRowsToRead, baseRows, totalPages, isSeek: partialScan, ctx);
         return (baseRows, plainScanCost);
@@ -268,7 +286,12 @@ public static class PlanRegressionAnalyzer
         if (children.Count > 0)
         {
             var seekChild = children[0];
-            var correlatedRows = meta.CorrelatedInnerRowsPerExec ?? seekChild.EstimatedRows;
+            var hasEmpiricalTableOverride = meta.Table is not null
+                && empirical.TableRowOverrides is not null
+                && empirical.TableRowOverrides.ContainsKey(meta.Table.QualifiedName);
+            var correlatedRows = hasEmpiricalTableOverride
+                ? seekChild.EstimatedRows
+                : (meta.CorrelatedInnerRowsPerExec ?? seekChild.EstimatedRows);
             var lookupCost = OperatorCostModel.CostKeyOrRidLookup(correlatedRows, totalPages, isOrdered: false, ctx);
             if (meta.ResidualPredicate is not null && !meta.ResidualCoveredByIndex)
             {
@@ -406,7 +429,17 @@ public static class PlanRegressionAnalyzer
             var weightedPages = inner.Kind == PhysicalOperatorKind.KeyLookup
                 ? Math.Max(idxPages, tablePages)
                 : Math.Max(1.0, inner.Details.Index?.PageCount ?? innerTable?.DataPageCount ?? 100.0);
-            var (rebindFactor, rewindFactor) = OperatorCostModel.ComputeCorrelatedIoFactors(outerRows, distinctOuter, weightedPages, isOrdered: false);
+            var eqJoinKeys = plan.Details.JoinPredicates?
+                .Where(p => p.Operator == ComparisonOperator.Equal)
+                .Select(p => new SortKey(p.LeftColumnName))
+                .ToList();
+            var isOuterOrdered = eqJoinKeys is { Count: > 0 }
+                && PhysicalProperties.OrderSatisfies(outer.DeliveredOrder, eqJoinKeys, outer.EqualityBoundColumns, allowBackwardScan: true);
+            var (rebindFactor, rewindFactor) = OperatorCostModel.ComputeCorrelatedIoFactors(
+                outerRows, distinctOuter, weightedPages, isOrdered: isOuterOrdered, cachedPages: ctx.EstimatedPagesCached);
+            var empiricalInnerPerExec = Math.Abs(outRows - plan.EstimatedRows) > 1e-6 || Math.Abs(outer.EstimatedRows - plan.Children[0].EstimatedRows) > 1e-6
+                ? Math.Max(1.0, outRows / Math.Max(1.0, outer.EstimatedRows))
+                : inner.Details.CorrelatedInnerRowsPerExec!.Value;
             var correlatedCost = OperatorCostModel.CostNestedLoopsJoin(
                 new JoinChildInput(outer.Cost, outerRows, outer.AverageRowBytes),
                 inner.Cost,
@@ -416,7 +449,7 @@ public static class PlanRegressionAnalyzer
                     InnerRewindIoFactor: rewindFactor,
                     IsCorrelated: true,
                     DistinctOuterKeys: distinctOuter,
-                    InnerRowsPerExecution: inner.Details.CorrelatedInnerRowsPerExec!.Value));
+                    InnerRowsPerExecution: empiricalInnerPerExec));
             return (outRows, correlatedCost);
         }
 
@@ -448,8 +481,8 @@ public static class PlanRegressionAnalyzer
             1.0,
             inner.Details.Table?.DataPageCount
             ?? Math.Ceiling((inner.EstimatedRows * Math.Max(8, inner.AverageRowBytes)) / CostConstants.PageSizeBytes));
-        var rewindIoFactor = unindexedInnerPages > CostConstants.MaxCachedPages
-            ? Math.Clamp((unindexedInnerPages - CostConstants.MaxCachedPages) / unindexedInnerPages, 0.0, 1.0)
+        var rewindIoFactor = unindexedInnerPages > ctx.EstimatedPagesCached
+            ? Math.Clamp((unindexedInnerPages - ctx.EstimatedPagesCached) / unindexedInnerPages, 0.0, 1.0)
             : 0.0;
         var nlCost = OperatorCostModel.CostNestedLoopsJoin(
             new JoinChildInput(outer.Cost, effectiveOuterRows, outer.AverageRowBytes),

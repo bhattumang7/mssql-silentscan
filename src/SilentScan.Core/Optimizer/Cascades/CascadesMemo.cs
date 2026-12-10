@@ -137,11 +137,18 @@ public sealed class CascadesMemo
         combinedTables.AddRange(right.Tables);
         var combinedByAlias = MergeTablesByAlias(left.TablesByAlias, right.TablesByAlias);
 
+        var joinRowBytes = joinOp.Kind switch
+        {
+            JoinKind.LeftSemi or JoinKind.LeftAntiSemi => left.AverageRowBytes,
+            JoinKind.RightSemi or JoinKind.RightAntiSemi => right.AverageRowBytes,
+            _ => left.AverageRowBytes + right.AverageRowBytes,
+        };
+
         var group = CreateGroup(
             left.TableCount + right.TableCount,
             estRows,
             estRows,
-            left.AverageRowBytes + right.AverageRowBytes,
+            joinRowBytes,
             singleTable: null,
             aliases,
             combinedTables,

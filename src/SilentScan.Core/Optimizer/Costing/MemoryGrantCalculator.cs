@@ -12,7 +12,7 @@ public static class MemoryGrantCalculator
         bool isBatchMode = false)
     {
         var safeBytes = Math.Max(8, avgRowBytes);
-        if (isTopNSort && topN is > 0)
+        if (isTopNSort && topN is > 0 and <= 100)
         {
             var rowsPerPage = safeBytes < 8095 ? Math.Max(1.0, Math.Floor(8096.0 / (safeBytes + 2.0))) : 1.0;
             var topReqPages = Math.Floor((topN.Value + 204.0) / 204.0) + Math.Floor((topN.Value + rowsPerPage) / rowsPerPage);
