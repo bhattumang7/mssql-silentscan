@@ -20,7 +20,9 @@ public sealed record JoinInput(CatalogTable Table, double BaseRows, double Filte
 public sealed record JoinPredicate(
     string LeftColumnName,
     string RightColumnName,
-    ComparisonOperator Operator = ComparisonOperator.Equal);
+    ComparisonOperator Operator = ComparisonOperator.Equal,
+    string? LeftTableAlias = null,
+    string? RightTableAlias = null);
 
 public static class JoinCardinalityEstimator
 {

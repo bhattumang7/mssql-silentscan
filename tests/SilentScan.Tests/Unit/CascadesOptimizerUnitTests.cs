@@ -1778,6 +1778,83 @@ public sealed class CascadesOptimizerUnitTests
         Assert.False(topPct.IsVariable);
     }
 
+    [Fact]
+    public void OptimizerAndCosting_NestedLoopsInnerRows_RowGoalRecost_OrderedNciLookup_MergeUnique_SargableIsNotNullAndOr()
+    {
+        var ctx = CostModelContext.Serial(170);
+        var nlCost = OperatorCostModel.CostNestedLoopsJoin(
+            new JoinChildInput(OperatorCost.Zero, 1000.0, 16),
+            OperatorCost.Zero,
+            ctx,
+            new NestedLoopsOptions(InnerRowsPerExecution: 50.0));
+        Assert.Equal(1000.0 * 50.0 * CostConstants.NestedLoopsCpuPerOuterRow, nlCost.CpuCost, 6);
+
+        var m2mNoDupIo = OperatorCostModel.CostMergeJoin(
+            new JoinChildInput(OperatorCost.Zero, 1000.0, 16),
+            new JoinChildInput(OperatorCost.Zero, 1000.0, 16),
+            1000.0,
+            ctx,
+            new MergeJoinOptions(IsManyToMany: true, DistinctGroups: 1000.0));
+        Assert.Equal(0.0, m2mNoDupIo.IoCost, 6);
+
+        var m2mWithDupIo = OperatorCostModel.CostMergeJoin(
+            new JoinChildInput(OperatorCost.Zero, 1000.0, 16),
+            new JoinChildInput(OperatorCost.Zero, 1000.0, 16),
+            2000.0,
+            ctx,
+            new MergeJoinOptions(IsManyToMany: true, DistinctGroups: 100.0));
+        Assert.True(m2mWithDupIo.IoCost > 0.0);
+
+        var intType = new SqlType(SqlTypeCategory.Int);
+        var padType = new SqlType(SqlTypeCategory.Char, Length: 200);
+        var orders = new CatalogTable(
+            "dbo", "Orders", CatalogTableKind.Table,
+            [
+                new CatalogColumn("Id", intType, false, false, false, false),
+                new CatalogColumn("CustId", intType, true, false, false, false),
+                new CatalogColumn("CreatedAt", intType, false, false, false, false),
+                new CatalogColumn("Payload", padType, false, false, false, false),
+            ],
+            [
+                new CatalogIndex("PK_Orders", CatalogIndexKind.PrimaryKey, true, ["Id"], [], IsClustered: true, PageCount: 5000),
+                new CatalogIndex("IX_Orders_CreatedAt", CatalogIndexKind.Index, false, ["CreatedAt"], [], PageCount: 500),
+                new CatalogIndex("IX_Orders_CustId", CatalogIndexKind.Index, false, ["CustId"], [], PageCount: 500),
+            ],
+            "dbo.Orders", 0, RowCount: 200_000, DataPageCount: 5000);
+
+        var cat = new DatabaseCatalog { CompatibilityLevel = 170 };
+        cat.AddOrReplace(orders);
+        var ce = CardinalityModelOptions.New(170);
+
+        var topOrdered = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT TOP (5) o.Id, o.Payload FROM dbo.Orders o ORDER BY o.CreatedAt;"),
+            cat, ce, ctx);
+        Assert.NotNull(topOrdered.Plan);
+        var topLookup = FindNode(topOrdered.Plan!, PhysicalOperatorKind.KeyLookup);
+        Assert.NotNull(topLookup);
+
+        var recostedTop = PlanRegressionAnalyzer.RecostPlan(topOrdered.Plan!, EmpiricalCardinalityContext.Empty, ctx);
+        Assert.True(recostedTop.Cost.SubtreeCost < 1.0);
+
+        var isNotNullOpt = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT o.CustId FROM dbo.Orders o WHERE o.CustId IS NOT NULL;"),
+            cat, ce, ctx);
+        Assert.NotNull(isNotNullOpt.Plan);
+        Assert.NotNull(FindNode(isNotNullOpt.Plan!, PhysicalOperatorKind.IndexSeek));
+
+        var sameColOrOpt = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT o.CustId FROM dbo.Orders o WHERE o.CustId = 1 OR o.CustId = 2;"),
+            cat, ce, ctx);
+        Assert.NotNull(sameColOrOpt.Plan);
+        Assert.NotNull(FindNode(sameColOrOpt.Plan!, PhysicalOperatorKind.IndexSeek));
+
+        var varTopOpt = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT TOP (@n) o.Id, o.Payload FROM dbo.Orders o ORDER BY o.CreatedAt;"),
+            cat, ce, ctx);
+        Assert.NotNull(varTopOpt.Plan);
+        Assert.NotNull(FindNode(varTopOpt.Plan!, PhysicalOperatorKind.KeyLookup));
+    }
+
     private static PhysicalPlanNode? FindNode(PhysicalPlanNode node, PhysicalOperatorKind kind)
     {
         if (node.Kind == kind)

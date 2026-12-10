@@ -1344,13 +1344,13 @@ public static class QueryToLogicalTreeBuilder
         {
             if (rightAliases.Contains(firstAlias) && leftAliases.Contains(secondAlias))
             {
-                predicate = new JoinPredicate(secondCol, firstCol, FlipOperator(op));
+                predicate = new JoinPredicate(secondCol, firstCol, FlipOperator(op), secondAlias, firstAlias);
                 return true;
             }
 
             if (leftAliases.Contains(firstAlias) && rightAliases.Contains(secondAlias))
             {
-                predicate = new JoinPredicate(firstCol, secondCol, op);
+                predicate = new JoinPredicate(firstCol, secondCol, op, firstAlias, secondAlias);
                 return true;
             }
         }

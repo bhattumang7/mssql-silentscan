@@ -269,11 +269,12 @@ public static class OperatorCostModel
 
         var opts = options ?? new NestedLoopsOptions();
         var safeOuter = Math.Max(1.0, outer.Rows);
+        var innerRowsPerExec = Math.Max(1.0, opts.InnerRowsPerExecution);
         var dop = Math.Max(1, ctx.EffectiveDop);
-        var localCpu = (safeOuter * CostConstants.NestedLoopsCpuPerOuterRow) / dop;
+        var localCpu = (safeOuter * innerRowsPerExec * CostConstants.NestedLoopsCpuPerOuterRow) / dop;
         if (opts.ResidualPredicateCost > 0.0)
         {
-            localCpu += (opts.ResidualPredicateCost * CostConstants.PredicateExprCpuPerUnit * safeOuter * Math.Max(1.0, opts.InnerRowsPerExecution)) / dop;
+            localCpu += (opts.ResidualPredicateCost * CostConstants.PredicateExprCpuPerUnit * safeOuter * innerRowsPerExec) / dop;
         }
 
         double rebinds;
@@ -380,21 +381,24 @@ public static class OperatorCostModel
         if (opts.IsManyToMany)
         {
             var groups = Math.Max(1.0, opts.DistinctGroups);
-            var rowsPerGroup = Math.Max(1.0, safeRight / groups);
+            var rowsPerGroup = safeRight / groups;
             cpu += (safeRight * CostConstants.MergeWorktableWriteCpuPerRow
                     + safeOut * CostConstants.MergeWorktableReadCpuPerRow) / dop;
 
-            var pagesPerGroup = Math.Ceiling((Math.Max(8, right.RowBytes) * rowsPerGroup) / CostConstants.PageSizeBytes);
-            var groupIo = CostConstants.MergeWorktableBaseIoPerGroup;
-            if (pagesPerGroup > CostConstants.MaxCachedPages)
+            if (rowsPerGroup > 1.0)
             {
-                var excess = pagesPerGroup - CostConstants.MaxCachedPages;
-                groupIo += CostConstants.RandomWriteIo
-                    + CostConstants.RandomReadIo
-                    + Math.Max(0.0, excess - 1.0) * CostConstants.HashSpillIoPerPage;
-            }
+                var pagesPerGroup = Math.Ceiling((Math.Max(8, right.RowBytes) * rowsPerGroup) / CostConstants.PageSizeBytes);
+                var groupIo = CostConstants.MergeWorktableBaseIoPerGroup;
+                if (pagesPerGroup > CostConstants.MaxCachedPages)
+                {
+                    var excess = pagesPerGroup - CostConstants.MaxCachedPages;
+                    groupIo += CostConstants.RandomWriteIo
+                        + CostConstants.RandomReadIo
+                        + Math.Max(0.0, excess - 1.0) * CostConstants.HashSpillIoPerPage;
+                }
 
-            io += groups * groupIo;
+                io += groups * groupIo;
+            }
         }
 
         var subtree = left.Cost.SubtreeCost + right.Cost.SubtreeCost + cpu + io;
