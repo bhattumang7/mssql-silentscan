@@ -114,7 +114,7 @@ internal readonly record struct ConversionType(int Ordinal, int? CbMax, bool IsM
 
         if (collation.IsSqlFamily)
         {
-            return CollationSort.Other;
+            return wide && !collation.IsBinary ? CollationSort.Windows : CollationSort.Other;
         }
 
         if (collation.Name.Contains("_BIN2", StringComparison.OrdinalIgnoreCase))

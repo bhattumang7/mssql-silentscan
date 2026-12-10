@@ -184,4 +184,24 @@ public sealed class ConversionModelTests
         Assert.True(ConversionModel.RelativePrecedence(ConversionTables.VarChar, ConversionTables.NVarChar) < 0);
         Assert.True(ConversionModel.RelativePrecedence(ConversionTables.Int, ConversionTables.VarChar) > 0);
     }
+
+    [Fact]
+    public void UnicodeUtf8Equality_AndWindowsCiAiUnderSqlCollation_KeepSeek()
+    {
+        var utf8 = new Collation("Latin1_General_100_CI_AI_SC_UTF8", CollationSource.ColumnExplicit);
+        var nonUtf8 = new Collation("Latin1_General_100_CI_AI_SC", CollationSource.ExplicitCollateClause);
+        var utf8Outcome = ConversionModel.Compare(
+            Text(SqlTypeCategory.NVarChar, 20, utf8),
+            Text(SqlTypeCategory.NVarChar, 20, nonUtf8),
+            comparisonCollation: nonUtf8);
+        Assert.True(utf8Outcome is { ColumnConverted: false });
+
+        var winCiAi = new Collation("Latin1_General_CI_AI", CollationSource.ColumnExplicit);
+        var sqlCiAs = new Collation("SQL_Latin1_General_CP1_CI_AS", CollationSource.ExplicitCollateClause);
+        var sqlOutcome = ConversionModel.Compare(
+            Text(SqlTypeCategory.NVarChar, 20, winCiAi),
+            Text(SqlTypeCategory.NVarChar, 20, sqlCiAs),
+            comparisonCollation: sqlCiAs);
+        Assert.True(sqlOutcome?.Decision?.KeepsSeek);
+    }
 }

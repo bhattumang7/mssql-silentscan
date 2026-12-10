@@ -38,7 +38,7 @@ internal static class ConversionModel
         SqlTypeCategory.HierarchyId or SqlTypeCategory.Geometry or SqlTypeCategory.Geography => ConversionTables.Precedence(ConversionTables.UserDefined),
         _ => ConversionType.OrdinalOf(category) is { } ordinal
             ? ConversionTables.Precedence(ordinal)
-            : int.MaxValue,
+            : 0,
     };
 
     internal static int RelativePrecedence(int columnOrdinal, int otherOrdinal)
@@ -194,7 +194,7 @@ internal static class ConversionModel
         && column.Collation is { } own
         && column.IsCharacter
         && other.IsCharacter
-        && !string.Equals(own.Name, applied.Name, StringComparison.OrdinalIgnoreCase);
+        && !own.EqualsForType(applied, ConversionTables.IsWideString(column.Ordinal) && ConversionTables.IsWideString(other.Ordinal));
 
     private static Collation? TargetCollation(ConversionType column, ConversionType other, Collation? comparisonCollation, bool recollated)
     {
@@ -236,7 +236,7 @@ internal static class ConversionModel
             return null;
         }
 
-        return string.Equals(left.Name, right.Name, StringComparison.OrdinalIgnoreCase);
+        return left.EqualsForType(right, ConversionTables.IsWideString(column.Ordinal) && ConversionTables.IsWideString(target.Ordinal));
     }
 
     private static ConvertSeekDecision ComparableThroughConvert(ConversionType column, ConversionType target, int? compatibilityLevel)

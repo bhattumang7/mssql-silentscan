@@ -23,10 +23,10 @@ internal static class ConvertSeekability
 
     internal static bool IsSameOutputType(SqlType target, SqlType child) =>
         target.Category == child.Category
-        && !target.IsMax
-        && !child.IsMax
+        && target.IsMax == child.IsMax
         && SameFacets(target, child)
-        && (target.Collation is not { } applied || string.Equals(applied.Name, child.Collation?.Name, StringComparison.OrdinalIgnoreCase));
+        && (target.Collation is not { } applied
+            || (child.Collation is { } childCol && applied.EqualsForType(childCol, target.IsUnicodeString && child.IsUnicodeString)));
 
     internal static IReadOnlyList<ConvertLayer> RemoveRedundantLayers(
         SqlType columnType, bool columnIsNotNull, IReadOnlyList<ConvertLayer> innermostFirst, int? compatibilityLevel = null)
@@ -69,7 +69,7 @@ internal static class ConvertSeekability
 
     internal static bool CastKeepsSeek(SqlType targetType, SqlType sourceType, CastSite site, SqlType? otherType = null, int? compatibilityLevel = null)
     {
-        if (site.BlocksRemoval(compatibilityLevel))
+        if (site.NonLiteralStyle)
         {
             return false;
         }
@@ -80,7 +80,7 @@ internal static class ConvertSeekability
         }
 
         return ConversionModel.ExplicitCompare(sourceType, targetType, otherType, compatibilityLevel) is { KeepsSeek: true }
-            || (!site.ColumnIsNotNull && IsSameOutputType(targetType, sourceType));
+            || (!site.ColumnIsNotNull && !site.BlocksRemoval(compatibilityLevel) && IsSameOutputType(targetType, sourceType));
     }
 
     private static bool SameFacets(SqlType target, SqlType child) => target.Category switch
