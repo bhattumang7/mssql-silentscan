@@ -22,7 +22,8 @@ public sealed record JoinPredicate(
     string RightColumnName,
     ComparisonOperator Operator = ComparisonOperator.Equal,
     string? LeftTableAlias = null,
-    string? RightTableAlias = null);
+    string? RightTableAlias = null,
+    bool IsNullSafeEqual = false);
 
 public static class JoinCardinalityEstimator
 {
@@ -31,30 +32,32 @@ public static class JoinCardinalityEstimator
         JoinInput right,
         IReadOnlyList<JoinPredicate> predicates,
         JoinKind joinKind,
-        CardinalityModelOptions options)
+        CardinalityModelOptions options,
+        double residualSelectivity = 1.0)
     {
         ArgumentNullException.ThrowIfNull(left);
         ArgumentNullException.ThrowIfNull(right);
         ArgumentNullException.ThrowIfNull(predicates);
         ArgumentNullException.ThrowIfNull(options);
 
+        var clampedResidual = Math.Clamp(residualSelectivity, 0.0, 1.0);
         if (predicates.Count == 0)
         {
-            return EstimateCrossOrEmptyPredicateJoin(left, right, joinKind, options);
+            return EstimateCrossOrEmptyPredicateJoin(left, right, joinKind, options, clampedResidual);
         }
 
         if (joinKind is JoinKind.LeftOuter or JoinKind.RightOuter or JoinKind.FullOuter)
         {
-            return EstimateOuterJoin(left, right, predicates, joinKind, options);
+            return EstimateOuterJoin(left, right, predicates, joinKind, options, clampedResidual);
         }
 
         if (joinKind is JoinKind.LeftSemi or JoinKind.RightSemi or JoinKind.LeftAntiSemi or JoinKind.RightAntiSemi)
         {
-            return EstimateFilteringJoin(left, right, predicates, joinKind, options);
+            return EstimateFilteringJoin(left, right, predicates, joinKind, options, applyFloor: true, residualSelectivity: clampedResidual);
         }
 
         var selectivity = EstimateInnerSelectivity(left, right, predicates, options);
-        var raw = left.FilteredRows * right.FilteredRows * selectivity;
+        var raw = left.FilteredRows * right.FilteredRows * selectivity * clampedResidual;
         return CardinalityConstants.ApplyRowFloor(raw, options.DisableOneRowFloor);
     }
 
@@ -62,15 +65,19 @@ public static class JoinCardinalityEstimator
         JoinInput left,
         JoinInput right,
         JoinKind joinKind,
-        CardinalityModelOptions options)
+        CardinalityModelOptions options,
+        double residualSelectivity = 1.0)
     {
         var raw = joinKind switch
         {
-            JoinKind.LeftSemi or JoinKind.LeftOuter => left.FilteredRows,
-            JoinKind.RightSemi or JoinKind.RightOuter => right.FilteredRows,
-            JoinKind.LeftAntiSemi => right.FilteredRows > 0.0 ? 0.0 : left.FilteredRows,
-            JoinKind.RightAntiSemi => left.FilteredRows > 0.0 ? 0.0 : right.FilteredRows,
-            _ => left.FilteredRows * right.FilteredRows,
+            JoinKind.LeftOuter => Math.Max(left.FilteredRows, left.FilteredRows * right.FilteredRows * residualSelectivity),
+            JoinKind.RightOuter => Math.Max(right.FilteredRows, left.FilteredRows * right.FilteredRows * residualSelectivity),
+            JoinKind.FullOuter => Math.Max(Math.Max(left.FilteredRows, right.FilteredRows), left.FilteredRows * right.FilteredRows * residualSelectivity),
+            JoinKind.LeftSemi => left.FilteredRows * residualSelectivity,
+            JoinKind.RightSemi => right.FilteredRows * residualSelectivity,
+            JoinKind.LeftAntiSemi => right.FilteredRows > 0.0 ? left.FilteredRows * (1.0 - residualSelectivity) : left.FilteredRows,
+            JoinKind.RightAntiSemi => left.FilteredRows > 0.0 ? right.FilteredRows * (1.0 - residualSelectivity) : right.FilteredRows,
+            _ => left.FilteredRows * right.FilteredRows * residualSelectivity,
         };
         return CardinalityConstants.ApplyRowFloor(raw, options.DisableOneRowFloor);
     }
@@ -80,17 +87,41 @@ public static class JoinCardinalityEstimator
         JoinInput right,
         IReadOnlyList<JoinPredicate> predicates,
         JoinKind joinKind,
-        CardinalityModelOptions options)
+        CardinalityModelOptions options,
+        double residualSelectivity = 1.0)
     {
         var innerSel = EstimateInnerSelectivity(left, right, predicates, options);
-        var innerRows = left.FilteredRows * right.FilteredRows * innerSel;
+        var innerRows = left.FilteredRows * right.FilteredRows * innerSel * residualSelectivity;
 
-        var leftAntiRows = joinKind is JoinKind.LeftOuter or JoinKind.FullOuter
-            ? EstimateFilteringJoin(left, right, predicates, JoinKind.LeftAntiSemi, options, applyFloor: false)
-            : 0.0;
-        var rightAntiRows = joinKind is JoinKind.RightOuter or JoinKind.FullOuter
-            ? EstimateFilteringJoin(left, right, predicates, JoinKind.RightAntiSemi, options, applyFloor: false)
-            : 0.0;
+        double leftAntiRows = 0.0;
+        if (joinKind is JoinKind.LeftOuter or JoinKind.FullOuter)
+        {
+            if (residualSelectivity < 1.0 || (options.Estimator == CardinalityEstimator.New && predicates.Count >= 2 && predicates.Any(p => p.Operator != ComparisonOperator.Equal)))
+            {
+                var leftSemiRows = EstimateFilteringJoin(left, right, predicates, JoinKind.LeftSemi, options, applyFloor: false, residualSelectivity: 1.0);
+                var leftMatchProb = Math.Clamp((leftSemiRows / Math.Max(1.0, left.FilteredRows)) * residualSelectivity, 0.0, 1.0);
+                leftAntiRows = left.FilteredRows * (1.0 - leftMatchProb);
+            }
+            else
+            {
+                leftAntiRows = EstimateFilteringJoin(left, right, predicates, JoinKind.LeftAntiSemi, options, applyFloor: false);
+            }
+        }
+
+        double rightAntiRows = 0.0;
+        if (joinKind is JoinKind.RightOuter or JoinKind.FullOuter)
+        {
+            if (residualSelectivity < 1.0 || (options.Estimator == CardinalityEstimator.New && predicates.Count >= 2 && predicates.Any(p => p.Operator != ComparisonOperator.Equal)))
+            {
+                var rightSemiRows = EstimateFilteringJoin(left, right, predicates, JoinKind.RightSemi, options, applyFloor: false, residualSelectivity: 1.0);
+                var rightMatchProb = Math.Clamp((rightSemiRows / Math.Max(1.0, right.FilteredRows)) * residualSelectivity, 0.0, 1.0);
+                rightAntiRows = right.FilteredRows * (1.0 - rightMatchProb);
+            }
+            else
+            {
+                rightAntiRows = EstimateFilteringJoin(left, right, predicates, JoinKind.RightAntiSemi, options, applyFloor: false);
+            }
+        }
 
         var combined = innerRows + leftAntiRows + rightAntiRows;
         var floor = joinKind switch
@@ -110,7 +141,8 @@ public static class JoinCardinalityEstimator
         IReadOnlyList<JoinPredicate> predicates,
         JoinKind joinKind,
         CardinalityModelOptions options,
-        bool applyFloor = true)
+        bool applyFloor = true,
+        double residualSelectivity = 1.0)
     {
         var isLeftExposed = joinKind is JoinKind.LeftSemi or JoinKind.LeftAntiSemi;
         var isAnti = joinKind is JoinKind.LeftAntiSemi or JoinKind.RightAntiSemi;
@@ -181,7 +213,20 @@ public static class JoinCardinalityEstimator
         }
 
         var effectiveSel = EstimateSemiJoinSelectivity(left, right, predicates, isLeftExposed, isAnti, options);
-        var boundedSel = other.FilteredRows <= 0.0 ? (isAnti ? 1.0 : 0.0) : CardinalityConstants.ClampSelectivity(effectiveSel);
+        double boundedSel;
+        if (other.FilteredRows <= 0.0)
+        {
+            boundedSel = isAnti ? 1.0 : 0.0;
+        }
+        else if (isAnti)
+        {
+            var matchSel = Math.Clamp((1.0 - effectiveSel) * residualSelectivity, 0.0, 1.0);
+            boundedSel = 1.0 - matchSel;
+        }
+        else
+        {
+            boundedSel = CardinalityConstants.ClampSelectivity(effectiveSel * residualSelectivity);
+        }
 
         var raw = exposed.FilteredRows * boundedSel;
         return applyFloor
@@ -346,15 +391,30 @@ public static class JoinCardinalityEstimator
 
         if (leftStat is not null && rightStat is not null)
         {
-            var eqSel = EstimateHistogramEquijoinSelectivity(left, right, leftStat, rightStat, useSimple, options);
+            var eqSel = EstimateHistogramEquijoinSelectivity(left, right, leftStat, rightStat, useSimple, options, predicate.IsNullSafeEqual);
+            eqSel = AdjustForOverPopulatedDimension(left, right, leftStat, rightStat, eqSel, useSimple, options);
             return AdjustForRedundantJoinKeyFilter(left, right, predicate, eqSel, useSimple, options);
         }
 
-        var leftDistinct = ResolveJoinColumnDistinct(left, predicate.LeftColumnName, leftStat, useSimple, options.Estimator);
-        var rightDistinct = ResolveJoinColumnDistinct(right, predicate.RightColumnName, rightStat, useSimple, options.Estimator);
+        var leftDistinct = ResolveJoinColumnDistinct(left, predicate.LeftColumnName, leftStat, useSimple, options.Estimator, predicate.IsNullSafeEqual);
+        var rightDistinct = ResolveJoinColumnDistinct(right, predicate.RightColumnName, rightStat, useSimple, options.Estimator, predicate.IsNullSafeEqual);
+
+        if (options.Estimator == CardinalityEstimator.New
+            && ((leftStat is null && rightStat is not null && IsUniqueJoinColumn(left, predicate.LeftColumnName, predicate.IsNullSafeEqual))
+                || (rightStat is null && leftStat is not null && IsUniqueJoinColumn(right, predicate.RightColumnName, predicate.IsNullSafeEqual))))
+        {
+            return CardinalityConstants.ClampSelectivity(1.0 / Math.Max(1.0, Math.Min(left.FilteredRows, right.FilteredRows)));
+        }
+
         if (leftDistinct is { } dL && rightDistinct is { } dR)
         {
-            return CardinalityConstants.ClampSelectivity(1.0 / Math.Max(1.0, Math.Max(dL, dR)));
+            var baseEqSel = 1.0 / Math.Max(1.0, Math.Max(dL, dR));
+            if (predicate.IsNullSafeEqual)
+            {
+                baseEqSel += NullFraction(leftStat, left.BaseRows) * NullFraction(rightStat, right.BaseRows);
+            }
+
+            return CardinalityConstants.ClampSelectivity(baseEqSel);
         }
 
         var cL = Math.Max(1.0, useSimple ? left.FilteredRows : left.BaseRows);
@@ -535,7 +595,7 @@ public static class JoinCardinalityEstimator
         if (exposedStat is not null && otherStat is not null
             && exposedStat.HistogramSteps.Count > 0 && otherStat.HistogramSteps.Count > 0)
         {
-            var histSel = EstimateHistogramSemiJoinSelectivity(exposed, other, exposedStat, otherStat, useSimple, options);
+            var histSel = EstimateHistogramSemiJoinSelectivity(exposed, other, exposedStat, otherStat, useSimple, options, pred.IsNullSafeEqual);
             if (!useSimple && other.FilteredRows < other.BaseRows)
             {
                 if (other.FilteredRows <= 0.0)
@@ -551,8 +611,15 @@ public static class JoinCardinalityEstimator
             return histSel;
         }
 
-        var resolvedExposed = ResolveJoinColumnDistinct(exposed, exposedCol, exposedStat, useSimple, options.Estimator);
-        var resolvedOther = ResolveJoinColumnDistinct(other, otherCol, otherStat, useSimple, options.Estimator);
+        if (options.Estimator == CardinalityEstimator.New
+            && ((exposedStat is null && otherStat is not null && IsUniqueJoinColumn(exposed, exposedCol, pred.IsNullSafeEqual))
+                || (otherStat is null && exposedStat is not null && IsUniqueJoinColumn(other, otherCol, pred.IsNullSafeEqual))))
+        {
+            return CardinalityConstants.SelectivityEqual;
+        }
+
+        var resolvedExposed = ResolveJoinColumnDistinct(exposed, exposedCol, exposedStat, useSimple, options.Estimator, pred.IsNullSafeEqual);
+        var resolvedOther = ResolveJoinColumnDistinct(other, otherCol, otherStat, useSimple, options.Estimator, pred.IsNullSafeEqual);
         if (options.Estimator == CardinalityEstimator.Legacy && (resolvedExposed is null || resolvedOther is null))
         {
             return CardinalityConstants.SelectivityEqual;
@@ -585,7 +652,8 @@ public static class JoinCardinalityEstimator
         CatalogStatisticsInfo exposedStat,
         CatalogStatisticsInfo otherStat,
         bool useSimpleContainment,
-        CardinalityModelOptions options)
+        CardinalityModelOptions options,
+        bool isNullSafeEqual = false)
     {
         var exposedTotal = Math.Max(1.0, HistogramEvaluator.TotalHistogramRows(exposedStat, exposed.BaseRows));
         var scaleExposed = exposed.BaseRows > 0 ? Math.Clamp(exposed.FilteredRows / exposed.BaseRows, 0.0, 1.0) : 1.0;
@@ -601,14 +669,15 @@ public static class JoinCardinalityEstimator
         var coarseAlignment = !options.UseFineHistogramJoinAlignment;
         var boundaries = options.UseFineHistogramJoinAlignment
             ? CollectMergedBoundaries(exposedSteps, otherSteps)
-            : CollectCoarseBoundaries(exposedSteps, otherSteps);
+            : CollectCoarseOverlapBoundaries(exposedSteps, otherSteps);
         var matchedExposedRows = 0.0;
         object? prevBound = null;
 
         foreach (var bound in boundaries)
         {
-            var eInt = SliceStep(exposedSteps, prevBound, bound, coarseAlignment);
-            var oInt = SliceStep(otherSteps, prevBound, bound, coarseAlignment);
+            var isCoarseOverlapLower = coarseAlignment && prevBound is null;
+            var eInt = SliceStep(exposedSteps, prevBound, bound, coarseAlignment, isCoarseOverlapLower);
+            var oInt = SliceStep(otherSteps, prevBound, bound, coarseAlignment, isCoarseOverlapLower);
 
             if (eInt.RangeDistinct > 0 && oInt.RangeDistinct > 0)
             {
@@ -641,6 +710,37 @@ public static class JoinCardinalityEstimator
             prevBound = bound;
         }
 
+        if (isNullSafeEqual)
+        {
+            var exposedNulls = NullRows(exposedStat);
+            var otherNulls = NullRows(otherStat);
+            if (exposedNulls > 0.0 && otherNulls > 0.0)
+            {
+                matchedExposedRows += useSimpleContainment ? exposedNulls * scaleExposed : exposedNulls;
+            }
+        }
+
+        if (matchedExposedRows <= 0.0
+            && options.Estimator == CardinalityEstimator.New
+            && !options.DisableAscendingKeyLogic
+            && (exposedStat.Properties?.ModificationCounter > 0 || otherStat.Properties?.ModificationCounter > 0))
+        {
+            var dE = Math.Max(1.0, HistogramEvaluator.DistinctCount(exposedStat, exposed.BaseRows));
+            var dO = Math.Max(1.0, HistogramEvaluator.DistinctCount(otherStat, other.BaseRows));
+            var ascSel = Math.Min(dE, dO) / dE;
+            if ((options.EffectiveCompatibilityLevel >= 170 || options.QueryOptimizerHotfixesEnabled)
+                && exposedStat.Properties?.ModificationCounter is > 0 and var expMod
+                && otherStat.Properties?.ModificationCounter is > 0 and var othMod)
+            {
+                var otherTotal = Math.Max(1.0, HistogramEvaluator.TotalHistogramRows(otherStat, other.BaseRows));
+                var deltaRatio = Math.Clamp(expMod / exposedTotal, 0.0, 1.0)
+                    * Math.Clamp(othMod / otherTotal, 0.0, 1.0);
+                ascSel *= deltaRatio;
+            }
+
+            return CardinalityConstants.ClampSelectivity(ascSel);
+        }
+
         var denom = useSimpleContainment ? Math.Max(1.0, exposedTotal * scaleExposed) : exposedTotal;
         return CardinalityConstants.ClampSelectivity(matchedExposedRows / denom);
     }
@@ -651,7 +751,8 @@ public static class JoinCardinalityEstimator
         CatalogStatisticsInfo leftStat,
         CatalogStatisticsInfo rightStat,
         bool useSimpleContainment,
-        CardinalityModelOptions options)
+        CardinalityModelOptions options,
+        bool isNullSafeEqual = false)
     {
         var leftTotalBase = Math.Max(1.0, HistogramEvaluator.TotalHistogramRows(leftStat, left.BaseRows));
         var rightTotalBase = Math.Max(1.0, HistogramEvaluator.TotalHistogramRows(rightStat, right.BaseRows));
@@ -669,14 +770,15 @@ public static class JoinCardinalityEstimator
         var coarseAlignment = !options.UseFineHistogramJoinAlignment;
         var boundaries = options.UseFineHistogramJoinAlignment
             ? CollectMergedBoundaries(leftSteps, rightSteps)
-            : CollectCoarseBoundaries(leftSteps, rightSteps);
+            : CollectCoarseOverlapBoundaries(leftSteps, rightSteps);
         var joinedRows = 0.0;
         object? prevBound = null;
 
         foreach (var bound in boundaries)
         {
-            var leftInterval = SliceStep(leftSteps, prevBound, bound, coarseAlignment);
-            var rightInterval = SliceStep(rightSteps, prevBound, bound, coarseAlignment);
+            var isCoarseOverlapLower = coarseAlignment && prevBound is null;
+            var leftInterval = SliceStep(leftSteps, prevBound, bound, coarseAlignment, isCoarseOverlapLower);
+            var rightInterval = SliceStep(rightSteps, prevBound, bound, coarseAlignment, isCoarseOverlapLower);
 
             if (leftInterval.RangeDistinct > 0 && rightInterval.RangeDistinct > 0)
             {
@@ -704,11 +806,119 @@ public static class JoinCardinalityEstimator
             prevBound = bound;
         }
 
+        if (isNullSafeEqual)
+        {
+            var leftNulls = NullRows(leftStat);
+            var rightNulls = NullRows(rightStat);
+            if (leftNulls > 0.0 && rightNulls > 0.0)
+            {
+                joinedRows += ComputeBoundaryJoinRows(leftNulls, rightNulls, scaleL, scaleR, useSimpleContainment);
+            }
+        }
+
+        if (joinedRows <= 0.0
+            && options.Estimator == CardinalityEstimator.New
+            && !options.DisableAscendingKeyLogic
+            && (leftStat.Properties?.ModificationCounter > 0 || rightStat.Properties?.ModificationCounter > 0))
+        {
+            var dL = Math.Max(1.0, HistogramEvaluator.DistinctCount(leftStat, left.BaseRows));
+            var dR = Math.Max(1.0, HistogramEvaluator.DistinctCount(rightStat, right.BaseRows));
+            var ascSel = 1.0 / Math.Max(dL, dR);
+            if ((options.EffectiveCompatibilityLevel >= 170 || options.QueryOptimizerHotfixesEnabled)
+                && leftStat.Properties?.ModificationCounter is > 0 and var leftMod
+                && rightStat.Properties?.ModificationCounter is > 0 and var rightMod)
+            {
+                var deltaRatio = Math.Clamp(leftMod / leftTotalBase, 0.0, 1.0)
+                    * Math.Clamp(rightMod / rightTotalBase, 0.0, 1.0);
+                ascSel *= deltaRatio;
+            }
+
+            return CardinalityConstants.ClampSelectivity(ascSel);
+        }
+
         var denom = useSimpleContainment
             ? Math.Max(1.0, leftTotalBase * scaleL) * Math.Max(1.0, rightTotalBase * scaleR)
             : leftTotalBase * rightTotalBase;
 
         return CardinalityConstants.ClampSelectivity(joinedRows / denom);
+    }
+
+    private static double AdjustForOverPopulatedDimension(
+        JoinInput left,
+        JoinInput right,
+        CatalogStatisticsInfo leftStat,
+        CatalogStatisticsInfo rightStat,
+        double sel,
+        bool useSimpleContainment,
+        CardinalityModelOptions options)
+    {
+        if (options.Estimator != CardinalityEstimator.New || useSimpleContainment || sel <= 0.0)
+        {
+            return sel;
+        }
+
+        var adjusted = TryAdjustSingleOverPopulatedSide(left, right, leftStat, rightStat, sel, options.Estimator);
+        if (adjusted is { } leftAdj)
+        {
+            return leftAdj;
+        }
+
+        return TryAdjustSingleOverPopulatedSide(right, left, rightStat, leftStat, sel, options.Estimator) ?? sel;
+    }
+
+    private static double? TryAdjustSingleOverPopulatedSide(
+        JoinInput dimSide,
+        JoinInput otherSide,
+        CatalogStatisticsInfo dimStat,
+        CatalogStatisticsInfo otherStat,
+        double sel,
+        CardinalityEstimator estimator)
+    {
+        if (dimSide.FilteredRows >= dimSide.BaseRows || dimSide.FilteredRows <= 0.0)
+        {
+            return null;
+        }
+
+        var dimTotal = HistogramEvaluator.TotalHistogramRows(dimStat, dimSide.BaseRows);
+        var dimBaseDistinct = HistogramEvaluator.DistinctCount(dimStat, Math.Max(1.0, dimSide.BaseRows));
+        if (dimTotal <= 0.0 || dimBaseDistinct < dimTotal * 0.999)
+        {
+            return null;
+        }
+
+        var otherDistinct = Math.Max(1.0, HistogramEvaluator.DistinctCount(otherStat, Math.Max(1.0, otherSide.BaseRows)));
+        if (dimBaseDistinct <= otherDistinct)
+        {
+            return null;
+        }
+
+        var dimFilteredDistinct = GroupByAndTopCardinalityEstimator.ScaleDistinctCountForFilter(
+            dimSide.BaseRows, dimBaseDistinct, dimSide.FilteredRows, estimator);
+        if (dimFilteredDistinct > otherDistinct)
+        {
+            return null;
+        }
+
+        var scaled = sel * (dimBaseDistinct / otherDistinct);
+        var cap = Math.Min(1.0, 1.0 / Math.Max(1.0, dimSide.FilteredRows));
+        return CardinalityConstants.ClampSelectivity(Math.Min(scaled, cap));
+    }
+
+    private static double NullRows(CatalogStatisticsInfo stat)
+    {
+        var nullStep = stat.HistogramSteps.FirstOrDefault(s => s.RangeHighKey is null);
+        return nullStep?.EqualRows ?? 0.0;
+    }
+
+    private static double NullFraction(CatalogStatisticsInfo? stat, double baseRows)
+    {
+        if (stat is null || baseRows <= 0.0)
+        {
+            return 0.0;
+        }
+
+        var total = Math.Max(1.0, HistogramEvaluator.TotalHistogramRows(stat, baseRows));
+        return Math.Clamp(NullRows(stat) / total, 0.0, 1.0);
     }
 
     private static double AdjustForRedundantJoinKeyFilter(
@@ -868,58 +1078,79 @@ public static class JoinCardinalityEstimator
         return distinct;
     }
 
-    private static List<object> CollectCoarseBoundaries(
+    private static List<object> CollectCoarseOverlapBoundaries(
         List<CatalogHistogramStep> leftSteps,
         List<CatalogHistogramStep> rightSteps)
     {
-        var endpoints = new List<object>(4);
-        if (leftSteps.Count > 0)
+        if (leftSteps.Count == 0 || rightSteps.Count == 0)
         {
-            endpoints.Add(leftSteps[0].RangeHighKey!);
-            if (leftSteps.Count > 1)
-            {
-                endpoints.Add(leftSteps[^1].RangeHighKey!);
-            }
+            return [];
         }
 
-        if (rightSteps.Count > 0)
+        var leftMin = leftSteps[0].RangeHighKey!;
+        var leftMax = leftSteps[^1].RangeHighKey!;
+        var rightMin = rightSteps[0].RangeHighKey!;
+        var rightMax = rightSteps[^1].RangeHighKey!;
+
+        var minOverlap = HistogramEvaluator.CompareKeys(leftMin, rightMin) >= 0 ? leftMin : rightMin;
+        var maxOverlap = HistogramEvaluator.CompareKeys(leftMax, rightMax) <= 0 ? leftMax : rightMax;
+        var cmp = HistogramEvaluator.CompareKeys(minOverlap, maxOverlap);
+        if (cmp > 0)
         {
-            endpoints.Add(rightSteps[0].RangeHighKey!);
-            if (rightSteps.Count > 1)
-            {
-                endpoints.Add(rightSteps[^1].RangeHighKey!);
-            }
+            return [];
         }
 
-        endpoints.Sort(HistogramEvaluator.CompareKeys);
-        var distinct = new List<object>(endpoints.Count);
-        foreach (var key in endpoints)
-        {
-            if (distinct.Count == 0 || HistogramEvaluator.CompareKeys(distinct[^1], key) != 0)
-            {
-                distinct.Add(key);
-            }
-        }
-
-        return distinct;
+        return cmp == 0 ? [minOverlap] : [minOverlap, maxOverlap];
     }
 
     private static (double RangeRows, double RangeDistinct, double BoundaryEqualRows) SliceStep(
         List<CatalogHistogramStep> steps,
         object? prevBound,
         object bound,
-        bool coarseAlignment = false)
+        bool coarseAlignment = false,
+        bool isCoarseOverlapLower = false)
     {
         var boundaryEq = 0.0;
         var rangeRows = 0.0;
         var rangeDistinct = 0.0;
+
+        if (isCoarseOverlapLower)
+        {
+            object? low = null;
+            foreach (var step in steps)
+            {
+                var high = step.RangeHighKey!;
+                var cmp = HistogramEvaluator.CompareKeys(bound, high);
+                if (cmp == 0)
+                {
+                    boundaryEq = step.EqualRows;
+                    break;
+                }
+
+                if (cmp < 0)
+                {
+                    if (low is not null && step.DistinctRangeRows > 0.0 && step.RangeRows > 0.0)
+                    {
+                        boundaryEq = step.AverageRangeRows > 0.0
+                            ? step.AverageRangeRows
+                            : step.RangeRows / Math.Max(1.0, step.DistinctRangeRows);
+                    }
+
+                    break;
+                }
+
+                low = high;
+            }
+
+            return (0.0, 0.0, boundaryEq);
+        }
 
         object? stepLow = null;
         foreach (var step in steps)
         {
             var stepHigh = step.RangeHighKey!;
             var cmpHighToBound = HistogramEvaluator.CompareKeys(stepHigh, bound);
-            var emitStandaloneBoundary = !coarseAlignment || stepLow is null;
+            var emitStandaloneBoundary = !coarseAlignment;
             if (cmpHighToBound == 0 && emitStandaloneBoundary)
             {
                 boundaryEq = step.EqualRows;
@@ -981,22 +1212,51 @@ public static class JoinCardinalityEstimator
         return Math.Max(0.0, fHigh - fLow);
     }
 
+    private static bool IsUniqueJoinColumn(JoinInput input, string columnName, bool isNullSafeEqual = false) =>
+        input.Table.Indexes.Any(i =>
+            i.IsUnique && !i.IsDisabled
+            && i.KeyColumns.Count == 1
+            && string.Equals(i.KeyColumns[0], columnName, StringComparison.OrdinalIgnoreCase)
+            && IsFilteredIndexSatisfiedForJoin(i, input, columnName, isNullSafeEqual));
+
+    private static bool IsFilteredIndexSatisfiedForJoin(CatalogIndex index, JoinInput input, string columnName, bool isNullSafeEqual)
+    {
+        if (!index.IsFiltered)
+        {
+            return true;
+        }
+
+        var notNullPred = new ColumnNullPredicate(columnName, IsNotNull: true);
+        if (!isNullSafeEqual && FilterPredicateSubsumption.MatchesFilterDefinition(notNullPred, index.FilterDefinition, input.Table))
+        {
+            return true;
+        }
+
+        if (input.FilterPredicate is not null)
+        {
+            var combined = isNullSafeEqual
+                ? input.FilterPredicate
+                : new AndFilterPredicate([input.FilterPredicate, notNullPred]);
+            return FilterPredicateSubsumption.MatchesFilterDefinition(combined, index.FilterDefinition, input.Table);
+        }
+
+        return false;
+    }
+
     private static double? ResolveJoinColumnDistinct(
         JoinInput input,
         string columnName,
         CatalogStatisticsInfo? stat,
         bool useSimpleContainment,
-        CardinalityEstimator estimator)
+        CardinalityEstimator estimator,
+        bool isNullSafeEqual = false)
     {
         double? baseDistinct = null;
         if (stat is not null)
         {
             baseDistinct = HistogramEvaluator.DistinctCount(stat, Math.Max(1.0, input.BaseRows));
         }
-        else if (input.Table.Indexes.Any(i =>
-            i.IsUnique && !i.IsDisabled && !i.IsFiltered
-            && i.KeyColumns.Count == 1
-            && string.Equals(i.KeyColumns[0], columnName, StringComparison.OrdinalIgnoreCase)))
+        else if (IsUniqueJoinColumn(input, columnName, isNullSafeEqual))
         {
             baseDistinct = Math.Max(1.0, input.BaseRows);
         }
@@ -1044,7 +1304,7 @@ public static class JoinCardinalityEstimator
         var coarseAlignment = !options.UseFineHistogramJoinAlignment;
         var boundaries = options.UseFineHistogramJoinAlignment
             ? CollectMergedBoundaries(leftSteps, rightSteps)
-            : CollectCoarseBoundaries(leftSteps, rightSteps);
+            : CollectCoarseOverlapBoundaries(leftSteps, rightSteps);
         var matchedPairs = 0.0;
         var cumLeftRows = 0.0;
         object? prevBound = null;

@@ -194,6 +194,18 @@ public sealed class CascadesMemo
     {
         var leftTable = left.SingleTable ?? ResolveJoinTable(left, join.Predicates, isLeft: true);
         var rightTable = right.SingleTable ?? ResolveJoinTable(right, join.Predicates, isLeft: false);
+        var residualSel = 1.0;
+        if (join.ResidualPredicates is { Count: > 0 })
+        {
+            var allTables = new List<CatalogTable>(left.Tables.Count + right.Tables.Count);
+            allTables.AddRange(left.Tables);
+            allTables.AddRange(right.Tables);
+            var residualPred = join.ResidualPredicates.Count == 1
+                ? join.ResidualPredicates[0]
+                : new AndFilterPredicate(join.ResidualPredicates);
+            residualSel = EstimateMultiTablePredicateSelectivity(allTables, residualPred, ceOptions);
+        }
+
         double baseJoinRows;
         if (leftTable is not null && rightTable is not null)
         {
@@ -219,7 +231,8 @@ public sealed class CascadesMemo
                     new JoinInput(rightTable, rightBase, rightUncappedRows, rightUncappedFilter),
                     join.Predicates,
                     JoinKind.Inner,
-                    ceOptions);
+                    ceOptions,
+                    residualSel);
                 var perOuter = Math.Min(topK, uncappedInner / Math.Max(1.0, left.EstimatedRows));
                 var applyInnerRows = left.EstimatedRows * perOuter;
                 baseJoinRows = join.Kind == JoinKind.LeftOuter
@@ -233,18 +246,22 @@ public sealed class CascadesMemo
                     new JoinInput(rightTable, rightBase, right.EstimatedRows, rightFilter),
                     join.Predicates,
                     join.Kind,
-                    ceOptions);
+                    ceOptions,
+                    residualSel);
             }
         }
         else if (join.Predicates.Count == 0)
         {
             var crossRaw = join.Kind switch
             {
-                JoinKind.LeftOuter or JoinKind.LeftSemi => left.EstimatedRows,
-                JoinKind.RightOuter or JoinKind.RightSemi => right.EstimatedRows,
-                JoinKind.LeftAntiSemi => right.EstimatedRows > 0.0 ? 0.0 : left.EstimatedRows,
-                JoinKind.RightAntiSemi => left.EstimatedRows > 0.0 ? 0.0 : right.EstimatedRows,
-                _ => left.EstimatedRows * right.EstimatedRows,
+                JoinKind.LeftOuter => Math.Max(left.EstimatedRows, left.EstimatedRows * right.EstimatedRows * residualSel),
+                JoinKind.RightOuter => Math.Max(right.EstimatedRows, left.EstimatedRows * right.EstimatedRows * residualSel),
+                JoinKind.FullOuter => Math.Max(Math.Max(left.EstimatedRows, right.EstimatedRows), left.EstimatedRows * right.EstimatedRows * residualSel),
+                JoinKind.LeftSemi => left.EstimatedRows * residualSel,
+                JoinKind.RightSemi => right.EstimatedRows * residualSel,
+                JoinKind.LeftAntiSemi => right.EstimatedRows > 0.0 ? left.EstimatedRows * (1.0 - residualSel) : left.EstimatedRows,
+                JoinKind.RightAntiSemi => left.EstimatedRows > 0.0 ? right.EstimatedRows * (1.0 - residualSel) : right.EstimatedRows,
+                _ => left.EstimatedRows * right.EstimatedRows * residualSel,
             };
             baseJoinRows = CardinalityConstants.ApplyRowFloor(crossRaw, ceOptions.DisableOneRowFloor);
         }
@@ -253,35 +270,16 @@ public sealed class CascadesMemo
             var minCard = Math.Max(1.0, Math.Min(left.EstimatedRows, right.EstimatedRows));
             var fallbackRaw = join.Kind switch
             {
-                JoinKind.LeftSemi => left.EstimatedRows * CardinalityConstants.SelectivityEqual,
-                JoinKind.RightSemi => right.EstimatedRows * CardinalityConstants.SelectivityEqual,
-                JoinKind.LeftAntiSemi => left.EstimatedRows * (1.0 - CardinalityConstants.SelectivityEqual),
-                JoinKind.RightAntiSemi => right.EstimatedRows * (1.0 - CardinalityConstants.SelectivityEqual),
-                JoinKind.LeftOuter => Math.Max(left.EstimatedRows, (left.EstimatedRows * right.EstimatedRows) / minCard),
-                JoinKind.RightOuter => Math.Max(right.EstimatedRows, (left.EstimatedRows * right.EstimatedRows) / minCard),
-                JoinKind.FullOuter => Math.Max(Math.Max(left.EstimatedRows, right.EstimatedRows), (left.EstimatedRows * right.EstimatedRows) / minCard),
-                _ => (left.EstimatedRows * right.EstimatedRows) / minCard,
+                JoinKind.LeftSemi => left.EstimatedRows * CardinalityConstants.SelectivityEqual * residualSel,
+                JoinKind.RightSemi => right.EstimatedRows * CardinalityConstants.SelectivityEqual * residualSel,
+                JoinKind.LeftAntiSemi => left.EstimatedRows * (1.0 - (CardinalityConstants.SelectivityEqual * residualSel)),
+                JoinKind.RightAntiSemi => right.EstimatedRows * (1.0 - (CardinalityConstants.SelectivityEqual * residualSel)),
+                JoinKind.LeftOuter => Math.Max(left.EstimatedRows, (left.EstimatedRows * right.EstimatedRows * residualSel) / minCard),
+                JoinKind.RightOuter => Math.Max(right.EstimatedRows, (left.EstimatedRows * right.EstimatedRows * residualSel) / minCard),
+                JoinKind.FullOuter => Math.Max(Math.Max(left.EstimatedRows, right.EstimatedRows), (left.EstimatedRows * right.EstimatedRows * residualSel) / minCard),
+                _ => (left.EstimatedRows * right.EstimatedRows * residualSel) / minCard,
             };
             baseJoinRows = CardinalityConstants.ApplyRowFloor(fallbackRaw, ceOptions.DisableOneRowFloor);
-        }
-
-        if (join.ResidualPredicates is { Count: > 0 })
-        {
-            var allTables = new List<CatalogTable>(left.Tables.Count + right.Tables.Count);
-            allTables.AddRange(left.Tables);
-            allTables.AddRange(right.Tables);
-            var residualPred = join.ResidualPredicates.Count == 1
-                ? join.ResidualPredicates[0]
-                : new AndFilterPredicate(join.ResidualPredicates);
-            var residualSel = EstimateMultiTablePredicateSelectivity(allTables, residualPred, ceOptions);
-            var adjusted = join.Kind switch
-            {
-                JoinKind.LeftOuter => Math.Max(left.EstimatedRows, baseJoinRows * residualSel),
-                JoinKind.RightOuter => Math.Max(right.EstimatedRows, baseJoinRows * residualSel),
-                JoinKind.FullOuter => Math.Max(Math.Max(left.EstimatedRows, right.EstimatedRows), baseJoinRows * residualSel),
-                _ => baseJoinRows * residualSel,
-            };
-            return CardinalityConstants.ApplyRowFloor(adjusted, ceOptions.DisableOneRowFloor);
         }
 
         return baseJoinRows;
