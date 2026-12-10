@@ -76,8 +76,6 @@ public static class CostConstants
 
     public const double SpoolReadCpuPerRowLegacy = 0.18 / 1_000_000.0;
 
-    public const double SpoolReadCpuPerRow170 = 1.89 / 1_000_000.0;
-
     public const double ExchangeStartupCpu = 28500.0 / 1_000_000.0;
 
     public const double ExchangeBaseCpuPerRow = 0.6315 / 1_000_000.0;

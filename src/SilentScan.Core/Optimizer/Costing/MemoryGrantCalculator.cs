@@ -34,14 +34,31 @@ public static class MemoryGrantCalculator
             DesiredKb: (requiredPages + additionalPages) * 8.0);
     }
 
-    public static MemoryGrantEstimate EstimateHashGrant(double estimatedBuildRows, int buildRowBytes)
+    private const double HashEntryOverheadBytes = 120.0;
+
+    public static MemoryGrantEstimate EstimateHashGrant(
+        double estimatedBuildRows,
+        int buildRowBytes,
+        double estimatedProbeRows = 0.0,
+        int probeRowBytes = 0)
     {
         const double requiredPages = 128.0;
         var safeRows = Math.Max(1.0, estimatedBuildRows);
-        var safeBytes = Math.Max(8, buildRowBytes + 12);
-        var buildPages = Math.Ceiling((safeRows * safeBytes) / CostConstants.PageSizeBytes);
-        var multiplier = buildPages < 384.0 ? 2.0 : 1.25;
-        var preferredPages = Math.Max(requiredPages, buildPages * multiplier);
+        var safeBytes = Math.Max(8, buildRowBytes);
+        var rowsPerPage = Math.Max(1.0, Math.Floor(8096.0 / (safeBytes + 2.0)));
+        var buildPages = Math.Ceiling(safeRows / rowsPerPage);
+        var hashOverheadPages = Math.Ceiling((safeRows * HashEntryOverheadBytes) / CostConstants.PageSizeBytes);
+        var probeContribPages = 0.0;
+        if (estimatedProbeRows > 0.0 && probeRowBytes > 0)
+        {
+            var probeRowsPerPage = Math.Max(1.0, Math.Floor(8096.0 / (Math.Max(8, probeRowBytes) + 2.0)));
+            var probePages = Math.Ceiling(estimatedProbeRows / probeRowsPerPage);
+            probeContribPages = Math.Min(buildPages, probePages);
+        }
+
+        var totalBasePages = buildPages + probeContribPages + hashOverheadPages;
+        var multiplier = totalBasePages < 384.0 ? 2.0 : 1.25;
+        var preferredPages = Math.Max(requiredPages, totalBasePages * multiplier);
 
         return new MemoryGrantEstimate(
             RequiredKb: requiredPages * 8.0,
@@ -74,7 +91,7 @@ public static class MemoryGrantCalculator
         double grantedMemoryKb)
     {
         var grantedBytes = Math.Max(CostConstants.PageSizeBytes * 16.0, grantedMemoryKb * 1024.0);
-        var actualBuildBytes = Math.Max(1.0, actualBuildRows) * Math.Max(8, buildRowBytes + 12);
+        var actualBuildBytes = Math.Max(1.0, actualBuildRows) * (Math.Max(8, buildRowBytes) + HashEntryOverheadBytes);
         if (actualBuildBytes <= grantedBytes)
         {
             return 0.0;

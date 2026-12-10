@@ -105,22 +105,39 @@ public static class PlanRegressionAnalyzer
         ArgumentNullException.ThrowIfNull(empirical);
         ArgumentNullException.ThrowIfNull(ctx);
 
-        return RecostPlanWithRowGoal(plan, empirical, ctx, plan.ActiveRowGoal);
+        var empiricalPass = RecostPlanWithRowGoal(plan, empirical, ctx, 0.0, empiricalRowsMap: null);
+        var empiricalRowsMap = new Dictionary<PhysicalPlanNode, double>(ReferenceEqualityComparer.Instance);
+        PopulateEmpiricalRowsMap(plan, empiricalPass, empiricalRowsMap);
+        return RecostPlanWithRowGoal(plan, empirical, ctx, plan.ActiveRowGoal, empiricalRowsMap);
+    }
+
+    private static void PopulateEmpiricalRowsMap(
+        PhysicalPlanNode original,
+        PhysicalPlanNode recosted,
+        Dictionary<PhysicalPlanNode, double> map)
+    {
+        map[original] = recosted.EstimatedRows;
+        var count = Math.Min(original.Children.Count, recosted.Children.Count);
+        for (var i = 0; i < count; i++)
+        {
+            PopulateEmpiricalRowsMap(original.Children[i], recosted.Children[i], map);
+        }
     }
 
     private static PhysicalPlanNode RecostPlanWithRowGoal(
         PhysicalPlanNode plan,
         EmpiricalCardinalityContext empirical,
         CostModelContext ctx,
-        double activeRowGoal)
+        double activeRowGoal,
+        Dictionary<PhysicalPlanNode, double>? empiricalRowsMap)
     {
         var effectiveGoal = activeRowGoal > 0.0 ? activeRowGoal : plan.ActiveRowGoal;
         var recostedChildren = new List<PhysicalPlanNode>(plan.Children.Count);
         for (var i = 0; i < plan.Children.Count; i++)
         {
             var child = plan.Children[i];
-            var childGoal = ComputeRecostChildRowGoal(plan, i, effectiveGoal);
-            recostedChildren.Add(RecostPlanWithRowGoal(child, empirical, ctx, childGoal));
+            var childGoal = ComputeRecostChildRowGoal(plan, i, effectiveGoal, empiricalRowsMap);
+            recostedChildren.Add(RecostPlanWithRowGoal(child, empirical, ctx, childGoal, empiricalRowsMap));
         }
 
         var (empRows, newCost) = RecostNode(plan, recostedChildren, empirical, ctx, effectiveGoal);
@@ -133,7 +150,11 @@ public static class PlanRegressionAnalyzer
         };
     }
 
-    private static double ComputeRecostChildRowGoal(PhysicalPlanNode plan, int childIndex, double activeRowGoal)
+    private static double ComputeRecostChildRowGoal(
+        PhysicalPlanNode plan,
+        int childIndex,
+        double activeRowGoal,
+        Dictionary<PhysicalPlanNode, double>? empiricalRowsMap)
     {
         if (plan.Kind == PhysicalOperatorKind.Top)
         {
@@ -159,17 +180,23 @@ public static class PlanRegressionAnalyzer
         }
 
         var child = plan.Children[childIndex];
+        var childRows = empiricalRowsMap is not null && empiricalRowsMap.TryGetValue(child, out var empChild)
+            ? empChild
+            : child.EstimatedRows;
+        var parentRows = empiricalRowsMap is not null && empiricalRowsMap.TryGetValue(plan, out var empParent)
+            ? empParent
+            : plan.EstimatedRows;
         return plan.Kind switch
         {
             PhysicalOperatorKind.Sort or PhysicalOperatorKind.HashAggregate or PhysicalOperatorKind.TableSpool => 0.0,
             PhysicalOperatorKind.HashJoin => childIndex == 0 || plan.Details.JoinKind == JoinKind.LeftAntiSemi
                 ? 0.0
-                : PhysicalProperties.CalculateChildRowGoal(child.EstimatedRows, plan.EstimatedRows, activeRowGoal),
+                : PhysicalProperties.CalculateChildRowGoal(childRows, parentRows, activeRowGoal),
             PhysicalOperatorKind.NestedLoopsJoin => childIndex == 0
-                ? PhysicalProperties.CalculateChildRowGoal(child.EstimatedRows, plan.EstimatedRows, activeRowGoal)
+                ? PhysicalProperties.CalculateChildRowGoal(childRows, parentRows, activeRowGoal)
                 : 0.0,
             PhysicalOperatorKind.MergeJoin or PhysicalOperatorKind.StreamAggregate or PhysicalOperatorKind.Filter or PhysicalOperatorKind.ParallelExchange or PhysicalOperatorKind.Concatenation
-                => PhysicalProperties.CalculateChildRowGoal(child.EstimatedRows, plan.EstimatedRows, activeRowGoal),
+                => PhysicalProperties.CalculateChildRowGoal(childRows, parentRows, activeRowGoal),
             _ => 0.0,
         };
     }
@@ -292,7 +319,7 @@ public static class PlanRegressionAnalyzer
             var correlatedRows = hasEmpiricalTableOverride
                 ? seekChild.EstimatedRows
                 : (meta.CorrelatedInnerRowsPerExec ?? seekChild.EstimatedRows);
-            var lookupCost = OperatorCostModel.CostKeyOrRidLookup(correlatedRows, totalPages, isOrdered: false, ctx);
+            var lookupCost = OperatorCostModel.CostKeyOrRidLookup(correlatedRows, totalPages, isOrdered: meta.IsOrderedLookup, ctx);
             if (meta.ResidualPredicate is not null && !meta.ResidualCoveredByIndex)
             {
                 lookupCost = AddFilterCpu(lookupCost, correlatedRows, ctx);
@@ -311,7 +338,7 @@ public static class PlanRegressionAnalyzer
 
         var lookupPred = meta.SeekPredicate ?? meta.Predicate;
         var lookupRows = ResolveEmpiricalFilteredRows(meta.Table, lookupPred, plan.EstimatedRows, baseRows, empirical);
-        var cost = OperatorCostModel.CostKeyOrRidLookup(lookupRows, totalPages, isOrdered: false, ctx);
+        var cost = OperatorCostModel.CostKeyOrRidLookup(lookupRows, totalPages, isOrdered: meta.IsOrderedLookup, ctx);
         if (meta.ResidualPredicate is not null && !meta.ResidualCoveredByIndex)
         {
             cost = AddFilterCpu(cost, lookupRows, ctx);
@@ -392,7 +419,7 @@ public static class PlanRegressionAnalyzer
                 ? ov
                 : (innerTable?.RowCount ?? 2000.0);
             var innerPages = Math.Max(1.0, innerTable?.DataPageCount ?? Math.Ceiling(tableRows / 20.0));
-            var lookupCost = OperatorCostModel.CostKeyOrRidLookup(lookupInputRows, innerPages, isOrdered: false, ctx);
+            var lookupCost = OperatorCostModel.CostKeyOrRidLookup(lookupInputRows, innerPages, isOrdered: inner.Details.IsOrderedLookup, ctx);
             if (inner.Details.ResidualPredicate is not null && !inner.Details.ResidualCoveredByIndex)
             {
                 lookupCost = AddFilterCpu(lookupCost, lookupInputRows, ctx);
@@ -455,7 +482,12 @@ public static class PlanRegressionAnalyzer
                 var seekCost = OperatorCostModel.CostRangeScanOrSeek(empiricalInnerPerExec, innerBaseRows, idxPages, isSeek: true, ctx);
                 if (inner.Kind == PhysicalOperatorKind.KeyLookup)
                 {
-                    var lookupCost = OperatorCostModel.CostKeyOrRidLookup(empiricalInnerPerExec, tablePages, isOrdered: false, ctx);
+                    var lookupCost = OperatorCostModel.CostKeyOrRidLookup(empiricalInnerPerExec, tablePages, isOrdered: inner.Details.IsOrderedLookup, ctx);
+                    if (inner.Details.ResidualPredicate is not null && !inner.Details.ResidualCoveredByIndex)
+                    {
+                        lookupCost = AddFilterCpu(lookupCost, empiricalInnerPerExec, ctx);
+                    }
+
                     effectiveInnerCost = new OperatorCost(
                         seekCost.IoCost + lookupCost.IoCost,
                         seekCost.CpuCost + lookupCost.CpuCost,

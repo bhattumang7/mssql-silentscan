@@ -260,8 +260,9 @@ public sealed class CascadesOptimizerUnitTests
         var orStmt = ParseSelect($"SELECT ItemId FROM dbo.Items WHERE {arms65};");
         var or150 = CascadesOptimizer.Optimize(orStmt, catalog, CardinalityModelOptions.New(150), costCtx);
         var or160 = CascadesOptimizer.Optimize(orStmt, catalog, CardinalityModelOptions.New(160), costCtx);
-        Assert.NotEqual(PhysicalOperatorKind.Concatenation, or150.Plan!.Kind);
-        Assert.Equal(PhysicalOperatorKind.Concatenation, or160.Plan!.Kind);
+        Assert.DoesNotContain("Concatenation", or150.Plan!.Signature(), StringComparison.Ordinal);
+        Assert.Contains("Concatenation", or160.Plan!.Signature(), StringComparison.Ordinal);
+        Assert.Contains(or160.Plan!.Kind, new[] { PhysicalOperatorKind.StreamAggregate, PhysicalOperatorKind.Sort });
     }
 
     [Fact]

@@ -356,14 +356,15 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
         var orUnionPlan = CascadesOptimizer.Optimize(ParseSelect(orUnionSql), catalog, ceOpts160, costCtx);
         var hasUnionOp = await HasPhysicalOpAsync(connectionString, orUnionSql, "Concatenation", "Merge Join");
         Assert.True(hasUnionOp);
-        Assert.Equal(PhysicalOperatorKind.Concatenation, orUnionPlan.Plan!.Kind);
+        Assert.Contains("Concatenation", orUnionPlan.Plan!.Signature(), StringComparison.Ordinal);
+        Assert.Contains(orUnionPlan.Plan!.Kind, new[] { PhysicalOperatorKind.StreamAggregate, PhysicalOperatorKind.Sort });
 
         var arms = string.Join(" OR ", Enumerable.Range(1, 65).Select(i => i % 2 == 1 ? $"ColA = {i}" : $"ColB = {i * 2}"));
         var or65Sql = $"SELECT TicketId FROM dbo.Tickets WHERE {arms} OPTION (MAXDOP 1);";
         var or65At150 = CascadesOptimizer.Optimize(ParseSelect(or65Sql), catalog, ceOpts150, costCtx);
         var or65At160 = CascadesOptimizer.Optimize(ParseSelect(or65Sql), catalog, ceOpts160, costCtx);
-        Assert.NotEqual(PhysicalOperatorKind.Concatenation, or65At150.Plan!.Kind);
-        Assert.Equal(PhysicalOperatorKind.Concatenation, or65At160.Plan!.Kind);
+        Assert.DoesNotContain("Concatenation", or65At150.Plan!.Signature(), StringComparison.Ordinal);
+        Assert.Contains("Concatenation", or65At160.Plan!.Signature(), StringComparison.Ordinal);
     }
 
     [Fact]

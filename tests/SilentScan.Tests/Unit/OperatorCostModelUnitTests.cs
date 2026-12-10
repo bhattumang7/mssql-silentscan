@@ -203,7 +203,7 @@ public sealed class OperatorCostModelUnitTests
             parallel);
 
         var expectedSortOwn = MemoryGrantCalculator.EstimateSortGrant(50_000.0, 64).DesiredKb;
-        var expectedHashOwn = MemoryGrantCalculator.EstimateHashGrant(10_000.0, 64).DesiredKb;
+        var expectedHashOwn = MemoryGrantCalculator.EstimateHashGrant(10_000.0, 64, 100_000.0, 64).DesiredKb;
 
         Assert.Equal(expectedSortOwn, childSort.OwnMemoryGrantKb, 4);
         Assert.Equal(expectedHashOwn, hashJoin.OwnMemoryGrantKb, 4);

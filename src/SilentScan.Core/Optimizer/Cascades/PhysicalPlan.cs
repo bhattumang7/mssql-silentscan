@@ -107,7 +107,8 @@ public sealed record PhysicalProperties(IReadOnlyList<SortKey> RequiredOrder, bo
         IReadOnlyList<SortKey> delivered,
         IReadOnlyList<SortKey> required,
         IReadOnlySet<string>? equalityBoundColumns,
-        bool allowBackwardScan = true)
+        bool allowBackwardScan = true,
+        IReadOnlyDictionary<string, HashSet<string>>? equivalentColumns = null)
     {
         var effectiveRequired = equalityBoundColumns is { Count: > 0 }
             ? required.Where(k => !equalityBoundColumns.Contains(k.ColumnName)).ToList()
@@ -129,7 +130,13 @@ public sealed record PhysicalProperties(IReadOnlyList<SortKey> RequiredOrder, bo
         var backwardMatch = allowBackwardScan;
         for (var i = 0; i < effectiveRequired.Count; i++)
         {
-            if (!string.Equals(effectiveDelivered[i].ColumnName, effectiveRequired[i].ColumnName, StringComparison.OrdinalIgnoreCase))
+            var delCol = effectiveDelivered[i].ColumnName;
+            var reqCol = effectiveRequired[i].ColumnName;
+            var colMatches = string.Equals(delCol, reqCol, StringComparison.OrdinalIgnoreCase)
+                || (equivalentColumns is not null
+                    && equivalentColumns.TryGetValue(delCol, out var equivSet)
+                    && equivSet.Contains(reqCol));
+            if (!colMatches)
             {
                 return false;
             }
@@ -192,6 +199,8 @@ public sealed record PhysicalPlanMetadata(
 
     public bool IsVariableTop { get; init; }
 
+    public bool IsOrderedLookup { get; init; }
+
     public int ExchangeOutputColumns { get; init; } = 4;
 
     public int ExchangeHashKeyColumns { get; init; }
@@ -211,6 +220,8 @@ public sealed record PhysicalPlanNode(
     public IReadOnlyList<SortKey> DeliveredOrder { get; init; } = [];
 
     public IReadOnlySet<string>? EqualityBoundColumns { get; init; }
+
+    public IReadOnlyDictionary<string, HashSet<string>>? EquivalentColumns { get; init; }
 
     public bool IsParallel { get; init; }
 

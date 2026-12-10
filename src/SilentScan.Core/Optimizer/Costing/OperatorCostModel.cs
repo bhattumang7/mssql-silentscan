@@ -337,7 +337,7 @@ public static class OperatorCostModel
                + safeProbe * CostConstants.HashProbeCpuPerRow
                + safeOut * (CostConstants.HashMatchCpuPerRow + CostConstants.HashOutputCpuPerRow)) / dop;
 
-        var grant = MemoryGrantCalculator.EstimateHashGrant(safeBuild, build.RowBytes);
+        var grant = MemoryGrantCalculator.EstimateHashGrant(safeBuild, build.RowBytes, safeProbe, probe.RowBytes);
         var effectiveGrantKb = opts.MemoryGrantOverrideKb ?? (ctx.AvailableMemoryBytes / 1024.0);
         var spillIo = MemoryGrantCalculator.EstimateHashSpillIo(safeBuild, build.RowBytes, safeProbe, probe.RowBytes, effectiveGrantKb);
 
