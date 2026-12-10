@@ -9,7 +9,7 @@ namespace SilentScan.Core.Optimizer.Cascades;
 
 public static class QueryToLogicalTreeBuilder
 {
-    private const int MaxExpansionDepth = 4;
+    private const int MaxExpansionDepth = 12;
 
     private sealed record ExpansionContext(
         DatabaseCatalog Catalog,
@@ -41,12 +41,14 @@ public static class QueryToLogicalTreeBuilder
                 update.UpdateSpecification.FromClause,
                 update.UpdateSpecification.Target,
                 update.UpdateSpecification.WhereClause,
+                update.UpdateSpecification.TopRowFilter,
                 catalog),
             DeleteStatement delete => BuildFromUpdateOrDelete(
                 delete.WithCtesAndXmlNamespaces,
                 delete.DeleteSpecification.FromClause,
                 delete.DeleteSpecification.Target,
                 delete.DeleteSpecification.WhereClause,
+                delete.DeleteSpecification.TopRowFilter,
                 catalog),
             _ => new LogUnmodeled($"Statement '{statement.GetType().Name}' is outside the modeled scope."),
         };
@@ -86,6 +88,7 @@ public static class QueryToLogicalTreeBuilder
         FromClause? fromClause,
         TableReference? target,
         WhereClause? whereClause,
+        TopRowFilter? topRowFilter,
         DatabaseCatalog catalog)
     {
         IList<TableReference>? tableRefs = fromClause?.TableReferences;
@@ -122,9 +125,30 @@ public static class QueryToLogicalTreeBuilder
             return op;
         }
 
+        op = PopulateRequiredColumns(op, tablesByAlias, columnsByAlias, hasWildcard);
+
         if (whereClause?.SearchCondition is { } whereExpr)
         {
             op = ApplyWhereClause(op, whereExpr, tablesByAlias, ctx);
+            if (op is LogUnmodeled)
+            {
+                return op;
+            }
+        }
+
+        if (topRowFilter is not null)
+        {
+            var (topVal, isTopVar) = ExtractConstantOrVariable(topRowFilter.Expression);
+            if (topRowFilter.Percent)
+            {
+                double? pct = !isTopVar && topVal is not null ? Convert.ToDouble(topVal, CultureInfo.InvariantCulture) : null;
+                op = new LogTop(op, null, pct, null, isTopVar || pct is null);
+            }
+            else
+            {
+                long? topCount = !isTopVar && topVal is not null ? Convert.ToInt64(topVal, CultureInfo.InvariantCulture) : null;
+                op = new LogTop(op, topCount, null, null, isTopVar || topCount is null);
+            }
         }
 
         return op;
@@ -144,11 +168,6 @@ public static class QueryToLogicalTreeBuilder
 
         if (queryExpr is BinaryQueryExpression bin)
         {
-            if (bin.BinaryQueryExpressionType != BinaryQueryExpressionType.Union)
-            {
-                return new LogUnmodeled("Only UNION and UNION ALL set operations are modeled.");
-            }
-
             var left = BuildQueryExpression(bin.FirstQueryExpression, ctx);
             if (left is LogUnmodeled)
             {
@@ -159,6 +178,16 @@ public static class QueryToLogicalTreeBuilder
             if (right is LogUnmodeled)
             {
                 return right;
+            }
+
+            if (bin.BinaryQueryExpressionType == BinaryQueryExpressionType.Intersect)
+            {
+                return new LogJoin(left, right, JoinKind.LeftSemi, []);
+            }
+
+            if (bin.BinaryQueryExpressionType == BinaryQueryExpressionType.Except)
+            {
+                return new LogJoin(left, right, JoinKind.LeftAntiSemi, []);
             }
 
             var unionAll = new LogUnionAll(left, right);
@@ -179,7 +208,10 @@ public static class QueryToLogicalTreeBuilder
         return BuildQuerySpecification(spec, ctx);
     }
 
-    private static ILogicalOp BuildQuerySpecification(QuerySpecification spec, ExpansionContext ctx)
+    private static ILogicalOp BuildQuerySpecification(
+        QuerySpecification spec,
+        ExpansionContext ctx,
+        HashSet<BooleanExpression>? excludedWhereConjuncts = null)
     {
         if (spec.FromClause is null || spec.FromClause.TableReferences.Count == 0)
         {
@@ -206,7 +238,7 @@ public static class QueryToLogicalTreeBuilder
 
         if (spec.WhereClause?.SearchCondition is { } whereExpr)
         {
-            fromOp = ApplyWhereClause(fromOp, whereExpr, tablesByAlias, ctx);
+            fromOp = ApplyWhereClause(fromOp, whereExpr, tablesByAlias, ctx, excludedWhereConjuncts);
             if (fromOp is LogUnmodeled)
             {
                 return fromOp;
@@ -322,11 +354,11 @@ public static class QueryToLogicalTreeBuilder
         return tableRef switch
         {
             NamedTableReference named => BuildNamedTableReference(named, ctx, tablesByAlias, columnsByAlias),
-            QueryDerivedTable derived => BuildQueryExpression(derived.QueryExpression, ctx.Deeper()),
+            QueryDerivedTable derived => BuildDerivedTableReference(derived, ctx, tablesByAlias, columnsByAlias),
             QualifiedJoin qj => BuildQualifiedJoin(qj, ctx, tablesByAlias, columnsByAlias, ref hasWildcard),
             UnqualifiedJoin uq => BuildUnqualifiedJoin(uq, ctx, tablesByAlias, columnsByAlias, ref hasWildcard),
             VariableTableReference varTbl => BuildVariableTableReference(varTbl, ctx, tablesByAlias, columnsByAlias),
-            SchemaObjectFunctionTableReference tvf => BuildFunctionTableReference(tvf, tablesByAlias, columnsByAlias),
+            SchemaObjectFunctionTableReference tvf => BuildFunctionTableReference(tvf, ctx, tablesByAlias, columnsByAlias),
             JoinParenthesisTableReference paren => BuildTableReference(paren.Join, ctx, tablesByAlias, columnsByAlias, ref hasWildcard),
             _ => new LogUnmodeled($"Unsupported table reference '{tableRef.GetType().Name}'."),
         };
@@ -381,26 +413,83 @@ public static class QueryToLogicalTreeBuilder
         return new LogGet(table, alias, []);
     }
 
+    private static ILogicalOp BuildDerivedTableReference(
+        QueryDerivedTable derived,
+        ExpansionContext ctx,
+        Dictionary<string, CatalogTable> tablesByAlias,
+        Dictionary<string, HashSet<string>> columnsByAlias)
+    {
+        var op = BuildQueryExpression(derived.QueryExpression, ctx.Deeper());
+        if (op is not LogUnmodeled && derived.Alias?.Value is { } alias)
+        {
+            RegisterOpAlias(op, alias, tablesByAlias, columnsByAlias);
+        }
+
+        return op;
+    }
+
+    private static void RegisterOpAlias(
+        ILogicalOp op,
+        string alias,
+        Dictionary<string, CatalogTable> tablesByAlias,
+        Dictionary<string, HashSet<string>> columnsByAlias)
+    {
+        var firstGet = FindFirstGet(op);
+        if (firstGet is not null)
+        {
+            tablesByAlias.TryAdd(alias, firstGet.Table);
+            columnsByAlias.TryAdd(alias, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+        }
+    }
+
+    private static LogGet? FindFirstGet(ILogicalOp op) => op switch
+    {
+        LogGet get => get,
+        LogSelect sel => FindFirstGet(sel.Child),
+        LogGroupBy grp => FindFirstGet(grp.Child),
+        LogSort sort => FindFirstGet(sort.Child),
+        LogTop top => FindFirstGet(top.Child),
+        LogJoin join => FindFirstGet(join.Left) ?? FindFirstGet(join.Right),
+        LogUnionAll union => FindFirstGet(union.Left) ?? FindFirstGet(union.Right),
+        _ => null,
+    };
+
     private static LogGet BuildFunctionTableReference(
         SchemaObjectFunctionTableReference tvf,
+        ExpansionContext ctx,
         Dictionary<string, CatalogTable> tablesByAlias,
         Dictionary<string, HashSet<string>> columnsByAlias)
     {
         var qualifiedName = SchemaObjectNameHelper.Qualify(tvf.SchemaObject);
-        var alias = tvf.Alias?.Value ?? tvf.SchemaObject.BaseIdentifier.Value;
+        var baseName = tvf.SchemaObject.BaseIdentifier.Value;
+        var alias = tvf.Alias?.Value ?? baseName;
+
+        TableValuedFunctionKind? tvfKind = null;
+        double defaultRows = 100.0;
+        if (string.Equals(baseName, "STRING_SPLIT", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(baseName, "OPENJSON", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(baseName, "GENERATE_SERIES", StringComparison.OrdinalIgnoreCase))
+        {
+            defaultRows = 50.0;
+        }
+        else if (ctx.Catalog.TryGetTableValuedFunctionKind(qualifiedName, out var catalogTvfKind))
+        {
+            tvfKind = catalogTvfKind;
+        }
+
         var table = new CatalogTable(
             SchemaName: tvf.SchemaObject.SchemaIdentifier?.Value ?? "dbo",
-            Name: tvf.SchemaObject.BaseIdentifier.Value,
+            Name: baseName,
             Kind: CatalogTableKind.Table,
             Columns: [],
             Indexes: [],
             SourcePath: qualifiedName,
             SourceLine: tvf.StartLine,
-            RowCount: 100,
+            RowCount: (long)defaultRows,
             DataPageCount: 1);
         tablesByAlias[alias] = table;
         columnsByAlias.TryAdd(alias, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
-        return new LogGet(table, alias, []);
+        return new LogGet(table, alias, [], tvfKind);
     }
 
     private static ILogicalOp BuildNamedTableReference(
@@ -436,11 +525,18 @@ public static class QueryToLogicalTreeBuilder
                 return new LogUnmodeled($"Recursive CTE '{rawName}' is outside the modeled scope.");
             }
 
-            return BuildQueryExpression(cteExpr, ctx.Enter(rawName));
+            var cteOp = BuildQueryExpression(cteExpr, ctx.Enter(rawName));
+            if (cteOp is not LogUnmodeled)
+            {
+                RegisterOpAlias(cteOp, named.Alias?.Value ?? rawName, tablesByAlias, columnsByAlias);
+            }
+
+            return cteOp;
         }
 
         var qualifiedName = SchemaObjectNameHelper.Qualify(named.SchemaObject);
-        var table = ctx.Catalog.Find(qualifiedName);
+        var resolvedName = ctx.Catalog.ResolveSynonymName(qualifiedName);
+        var table = ctx.Catalog.Find(resolvedName) ?? ctx.Catalog.Find(qualifiedName);
         if (table is not null)
         {
             var alias = named.Alias?.Value ?? table.Name;
@@ -449,9 +545,16 @@ public static class QueryToLogicalTreeBuilder
             return new LogGet(table, alias, []);
         }
 
-        if (ctx.Catalog.TryGetViewDefinitionText(qualifiedName, out var viewSql))
+        if (ctx.Catalog.TryGetViewDefinitionText(resolvedName, out var viewSql)
+            || ctx.Catalog.TryGetViewDefinitionText(qualifiedName, out viewSql))
         {
-            return ExpandView(qualifiedName, viewSql, ctx);
+            var viewOp = ExpandView(resolvedName, viewSql, ctx);
+            if (viewOp is not LogUnmodeled)
+            {
+                RegisterOpAlias(viewOp, named.Alias?.Value ?? rawName, tablesByAlias, columnsByAlias);
+            }
+
+            return viewOp;
         }
 
         return new LogUnmodeled($"Unresolved table '{qualifiedName}'.");
@@ -512,12 +615,12 @@ public static class QueryToLogicalTreeBuilder
         var (joinPreds, onFiltersByAlias) = ExtractJoinPredicatesAndFilters(qj.SearchCondition, tablesByAlias, leftAliases, rightAliases);
         if (onFiltersByAlias.Count > 0)
         {
-            if (joinKind != JoinKind.LeftOuter && joinKind != JoinKind.FullOuter)
+            if (joinKind is JoinKind.Inner or JoinKind.RightOuter)
             {
                 left = PushPredicatesToGets(left, FilterByAliases(onFiltersByAlias, leftAliases), simplifyOuterToInner: false, residual: null);
             }
 
-            if (joinKind != JoinKind.RightOuter && joinKind != JoinKind.FullOuter)
+            if (joinKind is JoinKind.Inner or JoinKind.LeftOuter)
             {
                 right = PushPredicatesToGets(right, FilterByAliases(onFiltersByAlias, rightAliases), simplifyOuterToInner: false, residual: null);
             }
@@ -678,6 +781,22 @@ public static class QueryToLogicalTreeBuilder
                     ? get.Table.Columns.Select(c => c.Name).ToList()
                     : cols.ToList(),
             },
+            LogSelect sel => sel with
+            {
+                Child = PopulateRequiredColumns(sel.Child, tablesByAlias, columnsByAlias, hasWildcard),
+            },
+            LogGroupBy grp => grp with
+            {
+                Child = PopulateRequiredColumns(grp.Child, tablesByAlias, columnsByAlias, hasWildcard),
+            },
+            LogSort sort => sort with
+            {
+                Child = PopulateRequiredColumns(sort.Child, tablesByAlias, columnsByAlias, hasWildcard),
+            },
+            LogTop top => top with
+            {
+                Child = PopulateRequiredColumns(top.Child, tablesByAlias, columnsByAlias, hasWildcard),
+            },
             LogJoin join => join with
             {
                 Left = PopulateRequiredColumns(join.Left, tablesByAlias, columnsByAlias, hasWildcard),
@@ -696,9 +815,19 @@ public static class QueryToLogicalTreeBuilder
         ILogicalOp root,
         BooleanExpression whereExpr,
         Dictionary<string, CatalogTable> tablesByAlias,
-        ExpansionContext ctx)
+        ExpansionContext ctx,
+        HashSet<BooleanExpression>? excludedWhereConjuncts = null)
     {
         var conjuncts = FlattenAnd(whereExpr);
+        if (excludedWhereConjuncts is { Count: > 0 })
+        {
+            conjuncts = conjuncts.Where(c => !excludedWhereConjuncts.Contains(c)).ToList();
+        }
+
+        if (conjuncts.Count == 0)
+        {
+            return root;
+        }
         var pushedByAlias = new Dictionary<string, List<IFilterPredicate>>(StringComparer.OrdinalIgnoreCase);
         var semiJoins = new List<(ILogicalOp Right, JoinKind Kind, List<JoinPredicate> Preds)>();
 
@@ -854,29 +983,9 @@ public static class QueryToLogicalTreeBuilder
             }
         }
 
-        ILogicalOp rightOp;
-        if (correlatedConjuncts is { Count: > 0 } && exists.Subquery.QueryExpression is QuerySpecification specWithWhere)
-        {
-            var originalWhere = specWithWhere.WhereClause;
-            var remaining = FlattenAnd(originalWhere!.SearchCondition)
-                .Where(c => !correlatedConjuncts.Contains(c))
-                .ToList();
-            specWithWhere.WhereClause = remaining.Count == 0
-                ? null
-                : new WhereClause { SearchCondition = CombineAnd(remaining) };
-            try
-            {
-                rightOp = BuildQueryExpression(specWithWhere, ctx.Deeper());
-            }
-            finally
-            {
-                specWithWhere.WhereClause = originalWhere;
-            }
-        }
-        else
-        {
-            rightOp = BuildQueryExpression(exists.Subquery.QueryExpression, ctx.Deeper());
-        }
+        ILogicalOp rightOp = correlatedConjuncts is { Count: > 0 } && exists.Subquery.QueryExpression is QuerySpecification specWithWhere
+            ? BuildQuerySpecification(specWithWhere, ctx.Deeper(), correlatedConjuncts)
+            : BuildQueryExpression(exists.Subquery.QueryExpression, ctx.Deeper());
 
         result = (rightOp, isAnti ? JoinKind.LeftAntiSemi : JoinKind.LeftSemi, preds);
         return true;
@@ -964,6 +1073,22 @@ public static class QueryToLogicalTreeBuilder
         if (op is LogJoin join)
         {
             return PushPredicatesThroughJoin(join, pushedByAlias, simplifyOuterToInner, residual);
+        }
+
+        if (pushedByAlias.Count > 0)
+        {
+            var unpushed = pushedByAlias.Values.SelectMany(p => p).ToList();
+            if (unpushed.Count > 0)
+            {
+                if (residual is not null)
+                {
+                    residual.AddRange(unpushed);
+                }
+                else
+                {
+                    return new LogSelect(op, unpushed.Count == 1 ? unpushed[0] : new AndFilterPredicate(unpushed));
+                }
+            }
         }
 
         return op;
@@ -1127,12 +1252,38 @@ public static class QueryToLogicalTreeBuilder
 
                 return (new OpaqueFilterPredicate(), aliases);
 
+            case BooleanNotExpression notExpr:
+                var (innerPred, innerAliases) = TranslatePredicate(notExpr.Expression, tablesByAlias);
+                return (NegatePredicate(innerPred), innerAliases);
+
+            case DistinctPredicate distinctPred:
+                if (TryResolveColumnRef(distinctPred.FirstExpression, tablesByAlias, out var distAlias, out var distCol))
+                {
+                    aliases.Add(distAlias);
+                    var distinctOp = distinctPred.IsNot ? ComparisonOperator.NotEqual : ComparisonOperator.Equal;
+                    if (TryResolveColumnRef(distinctPred.SecondExpression, tablesByAlias, out var rhsDistAlias, out var rhsDistCol))
+                    {
+                        aliases.Add(rhsDistAlias);
+                        return (new ColumnToColumnPredicate(distCol, distinctOp, rhsDistCol), aliases);
+                    }
+
+                    var (distVal, distUnknown) = ExtractConstantOrVariable(distinctPred.SecondExpression);
+                    return distVal is null && !distUnknown
+                        ? (new ColumnNullPredicate(distCol, distinctPred.IsNot), aliases)
+                        : (new ColumnComparisonPredicate(distCol, distinctOp, distVal, distUnknown), aliases);
+                }
+
+                return (new OpaqueFilterPredicate(), aliases);
+
             case LikePredicate likePred:
                 if (TryResolveColumnRef(likePred.FirstExpression, tablesByAlias, out var likeAlias, out var likeCol))
                 {
                     aliases.Add(likeAlias);
                     var pattern = likePred.SecondExpression is StringLiteral lit ? lit.Value : null;
-                    return (new ColumnLikePredicate(likeCol, pattern, pattern is null, IsNot: likePred.NotDefined), aliases);
+                    var avgWidth = tablesByAlias.TryGetValue(likeAlias, out var likeTable)
+                        ? likeTable.FindColumn(likeCol)?.Type?.Length ?? 10
+                        : 10;
+                    return (new ColumnLikePredicate(likeCol, pattern, pattern is null, avgWidth > 0 ? avgWidth : 10, IsNot: likePred.NotDefined), aliases);
                 }
 
                 return (new OpaqueFilterPredicate(CardinalityConstants.SelectivityLike), aliases);
@@ -1155,6 +1306,12 @@ public static class QueryToLogicalTreeBuilder
         if (TryResolveColumnRef(cmp.FirstExpression, tablesByAlias, out var alias, out var col))
         {
             aliases.Add(alias);
+            if (TryResolveColumnRef(cmp.SecondExpression, tablesByAlias, out var rhsAlias, out var rhsCol))
+            {
+                aliases.Add(rhsAlias);
+                return (new ColumnToColumnPredicate(col, op, rhsCol), aliases);
+            }
+
             var rhsAliases = CollectReferencedAliases(cmp.SecondExpression, tablesByAlias);
             if (rhsAliases.Count > 0)
             {
@@ -1233,10 +1390,56 @@ public static class QueryToLogicalTreeBuilder
             StringLiteral strLit => (strLit.Value, false),
             NullLiteral => (null, false),
             UnaryExpression { UnaryExpressionType: UnaryExpressionType.Negative } neg
-                when ExtractConstantOrVariable(neg.Expression) is ({ } inner, false) && inner is long l => (-l, false),
+                when ExtractConstantOrVariable(neg.Expression) is ({ } inner, false) => NegateNumeric(inner),
+            UnaryExpression { UnaryExpressionType: UnaryExpressionType.Positive } pos
+                when ExtractConstantOrVariable(pos.Expression) is ({ } innerPos, false) => (innerPos, false),
             _ => (null, true),
         };
     }
+
+    private static (object? Value, bool IsUnknown) NegateNumeric(object value) => value switch
+    {
+        long l => (-l, false),
+        decimal d => (-d, false),
+        double r => (-r, false),
+        _ => (null, true),
+    };
+
+    private static IFilterPredicate NegatePredicate(IFilterPredicate predicate) => predicate switch
+    {
+        ColumnComparisonPredicate cmp => cmp with
+        {
+            Operator = cmp.Operator switch
+            {
+                ComparisonOperator.Equal => ComparisonOperator.NotEqual,
+                ComparisonOperator.NotEqual => ComparisonOperator.Equal,
+                ComparisonOperator.LessThan => ComparisonOperator.GreaterThanOrEqual,
+                ComparisonOperator.LessThanOrEqual => ComparisonOperator.GreaterThan,
+                ComparisonOperator.GreaterThan => ComparisonOperator.LessThanOrEqual,
+                ComparisonOperator.GreaterThanOrEqual => ComparisonOperator.LessThan,
+                _ => cmp.Operator,
+            },
+        },
+        ColumnToColumnPredicate colCmp => colCmp with
+        {
+            Operator = colCmp.Operator switch
+            {
+                ComparisonOperator.Equal => ComparisonOperator.NotEqual,
+                ComparisonOperator.NotEqual => ComparisonOperator.Equal,
+                ComparisonOperator.LessThan => ComparisonOperator.GreaterThanOrEqual,
+                ComparisonOperator.LessThanOrEqual => ComparisonOperator.GreaterThan,
+                ComparisonOperator.GreaterThan => ComparisonOperator.LessThanOrEqual,
+                ComparisonOperator.GreaterThanOrEqual => ComparisonOperator.LessThan,
+                _ => colCmp.Operator,
+            },
+        },
+        ColumnNullPredicate nullPred => nullPred with { IsNotNull = !nullPred.IsNotNull },
+        ColumnInListPredicate inList => inList with { IsNot = !inList.IsNot },
+        ColumnLikePredicate likePred => likePred with { IsNot = !likePred.IsNot },
+        AndFilterPredicate andPred => new OrFilterPredicate(andPred.Children.Select(NegatePredicate).ToList()),
+        OrFilterPredicate orPred => new AndFilterPredicate(orPred.Children.Select(NegatePredicate).ToList()),
+        _ => new OpaqueFilterPredicate(),
+    };
 
     private static ILogicalOp ApplyGroupByIfPresent(
         ILogicalOp op,

@@ -856,4 +856,68 @@ public sealed class CascadesOptimizerUnitTests
         var g2 = memo.InsertLogicalTree(QueryToLogicalTreeBuilder.Build(ParseSelect("SELECT l.Id, r.Id FROM dbo.RightBig r INNER JOIN dbo.LeftBig l ON r.JoinKey = l.JoinKey;"), catalog), ceOpts);
         Assert.Equal(g1, g2);
     }
+
+    [Fact]
+    public void Lowering_RequiredColumnsThroughSelect_Dml_Synonyms_Tvf_Except_Not_AndEmpiricalPartialFilter()
+    {
+        var catalog = BuildSampleCatalog();
+        catalog.AddSynonym("dbo.OrdersSyn", "dbo.Orders");
+        catalog.AddTableValuedFunctionKind("dbo.GetOrdersByCat", TableValuedFunctionKind.Inline);
+
+        var ceOpts = CardinalityModelOptions.New(160);
+        var costCtx = CostModelContext.Serial();
+
+        var filteredCoveringTest = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT OrderId, Payload FROM dbo.Orders WHERE CategoryCode = 5;"),
+            catalog,
+            ceOpts,
+            costCtx);
+        Assert.NotNull(filteredCoveringTest.Plan);
+        Assert.DoesNotContain("IndexScan(dbo.Orders.IX_Orders_Cat)", filteredCoveringTest.Plan!.Signature(), StringComparison.Ordinal);
+
+        var synTree = QueryToLogicalTreeBuilder.Build(ParseSelect("SELECT OrderId FROM dbo.OrdersSyn WHERE CategoryCode = 1;"), catalog);
+        Assert.False(synTree is LogUnmodeled);
+
+        var tvfTree = QueryToLogicalTreeBuilder.Build(ParseSelect("SELECT OrderId FROM dbo.GetOrdersByCat(1);"), catalog);
+        Assert.False(tvfTree is LogUnmodeled);
+
+        var exceptTree = QueryToLogicalTreeBuilder.Build(
+            ParseSelect("SELECT OrderId FROM dbo.Orders WHERE CategoryCode = 1 EXCEPT SELECT OrderId FROM dbo.Orders WHERE RegionCode = 2;"),
+            catalog);
+        Assert.False(exceptTree is LogUnmodeled);
+
+        var notTree = QueryToLogicalTreeBuilder.Build(
+            ParseSelect("SELECT OrderId FROM dbo.Orders WHERE NOT (CategoryCode = 1);"),
+            catalog);
+        var notSel = Assert.IsType<LogSelect>(notTree);
+        Assert.IsType<ColumnComparisonPredicate>(notSel.Predicate);
+        Assert.Equal(ComparisonOperator.NotEqual, ((ColumnComparisonPredicate)notSel.Predicate).Operator);
+
+        var dmlParsed = SqlScriptParser.ParseText("dml.sql", "DELETE TOP (10) FROM dbo.Orders WHERE CategoryCode = 1;");
+        var dmlTree = QueryToLogicalTreeBuilder.BuildFromStatement(((TSqlScript)dmlParsed.Fragment!).Batches[0].Statements[0], catalog);
+        Assert.IsType<LogTop>(dmlTree);
+
+        var empirical = new EmpiricalCardinalityContext(
+            FilterSelectivityOverrides: new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase)
+            {
+                [EmpiricalCardinalityContext.FilterKey("dbo.Orders", ["CategoryCode", "RegionCode"])] = 0.05,
+            });
+        var fullTree = QueryToLogicalTreeBuilder.Build(
+            ParseSelect("SELECT OrderId FROM dbo.Orders WHERE CategoryCode = 5 AND RegionCode = 1 AND OrderId > 5000;"),
+            catalog);
+        var baseRows = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT OrderId FROM dbo.Orders WHERE CategoryCode = 5 AND RegionCode = 1;"),
+            catalog, ceOpts, costCtx).Plan!.EstimatedRows;
+        Assert.True(baseRows > 0);
+        var twoPredOpt = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT OrderId, Payload FROM dbo.Orders WHERE CategoryCode = 5 AND RegionCode = 1;"),
+            catalog, ceOpts, costCtx);
+        var threePredOpt = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT OrderId, Payload FROM dbo.Orders WHERE CategoryCode = 5 AND RegionCode = 1 AND OrderId > 5000;"),
+            catalog, ceOpts, costCtx);
+        var twoPredRecost = PlanRegressionAnalyzer.RecostPlan(twoPredOpt.Plan!, empirical, costCtx);
+        var threePredRecost = PlanRegressionAnalyzer.RecostPlan(threePredOpt.Plan!, empirical, costCtx);
+        Assert.True(fullTree is LogSelect);
+        Assert.True(threePredRecost.EstimatedRows < twoPredRecost.EstimatedRows);
+    }
 }

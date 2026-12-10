@@ -705,4 +705,52 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
         Assert.NotNull(ourPlan.Plan);
         Assert.Contains("RepartitionStreams", ourPlan.Plan!.Signature(), StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task Lowering_RequiredColumnsAndSynonymAndExcept_MatchSqlServer2025()
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            CREATE TABLE dbo.WideOrders (
+                Id INT NOT NULL PRIMARY KEY CLUSTERED,
+                Cat INT NOT NULL,
+                Payload CHAR(200) NOT NULL DEFAULT ('x')
+            );
+            GO
+            CREATE NONCLUSTERED INDEX IX_WideOrders_Cat ON dbo.WideOrders (Cat);
+            GO
+            CREATE SYNONYM dbo.WideOrdersSyn FOR dbo.WideOrders;
+            GO
+            WITH N AS (
+                SELECT TOP (5000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n
+                FROM sys.all_objects a CROSS JOIN sys.all_objects b
+            )
+            INSERT INTO dbo.WideOrders (Id, Cat)
+            SELECT n, ((n - 1) % 10) + 1 FROM N;
+            GO
+            UPDATE STATISTICS dbo.WideOrders WITH FULLSCAN;
+            """,
+            _databaseName);
+
+        var connectionString = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connectionString).ReadAsync();
+        var ceOpts = CardinalityModelOptions.New(160);
+        var costCtx = CostModelContext.From(catalog, statementMaxDop: 1);
+
+        var wideSql = "SELECT Id, Payload FROM dbo.WideOrders WHERE Cat = 1 OPTION (MAXDOP 1);";
+        var serverRoot = await GetRootPhysicalOpAsync(connectionString, wideSql);
+        var ourWidePlan = CascadesOptimizer.Optimize(ParseSelect(wideSql), catalog, ceOpts, costCtx);
+        Assert.Equal("Clustered Index Scan", serverRoot);
+        Assert.Equal(PhysicalOperatorKind.ClusteredIndexScan, ourWidePlan.Plan!.Kind);
+
+        var synPlan = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT Id FROM dbo.WideOrdersSyn WHERE Cat = 1 OPTION (MAXDOP 1);"),
+            catalog, ceOpts, costCtx);
+        Assert.False(synPlan.IsUnmodeled);
+
+        var exceptPlan = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT Id FROM dbo.WideOrders WHERE Cat = 1 EXCEPT SELECT Id FROM dbo.WideOrders WHERE Cat = 2;"),
+            catalog, ceOpts, costCtx);
+        Assert.False(exceptPlan.IsUnmodeled);
+    }
 }

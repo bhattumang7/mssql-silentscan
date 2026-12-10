@@ -257,9 +257,12 @@ public static class PlanRegressionAnalyzer
                 outer.Cost.IoCost + lookupCost.IoCost,
                 outer.Cost.CpuCost + lookupCost.CpuCost + nlLocal.LocalCost,
                 outer.Cost.SubtreeCost + lookupCost.SubtreeCost + nlLocal.LocalCost);
-            var finalRows = plan.Details.Predicate is not null
-                ? ResolveEmpiricalFilteredRows(plan.Details.Table, plan.Details.Predicate, plan.EstimatedRows, lookupInputRows, empirical)
-                : plan.EstimatedRows;
+            var lookupTable = plan.Details.Table ?? inner.Details.Table;
+            var lookupPred = plan.Details.Predicate ?? inner.Details.Predicate;
+            var tableBaseRows = lookupTable?.RowCount is > 0 ? (double)lookupTable.RowCount.Value : lookupInputRows;
+            var finalRows = lookupPred is not null
+                ? ResolveEmpiricalFilteredRows(lookupTable, lookupPred, plan.EstimatedRows, tableBaseRows, empirical)
+                : inner.EstimatedRows;
             return (Math.Max(1.0, finalRows), combined);
         }
 
@@ -416,9 +419,11 @@ public static class PlanRegressionAnalyzer
             return null;
         }
 
-        var cols = andPred.Children
+        var eqPreds = andPred.Children
             .OfType<ColumnComparisonPredicate>()
             .Where(c => c.Operator == ComparisonOperator.Equal)
+            .ToList();
+        var cols = eqPreds
             .Select(c => c.ColumnName)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
@@ -428,9 +433,27 @@ public static class PlanRegressionAnalyzer
         }
 
         var key = EmpiricalCardinalityContext.FilterKey(table.QualifiedName, cols);
-        return empirical.FilterSelectivityOverrides.TryGetValue(key, out var multiSel)
-            ? Math.Max(1.0, baseRows * CardinalityConstants.ClampSelectivity(multiSel))
-            : null;
+        if (!empirical.FilterSelectivityOverrides.TryGetValue(key, out var multiSel))
+        {
+            return null;
+        }
+
+        var clampedMulti = CardinalityConstants.ClampSelectivity(multiSel);
+        var extraPreds = andPred.Children.Where(c => !eqPreds.Contains(c)).ToList();
+        if (extraPreds.Count == 0)
+        {
+            return Math.Max(1.0, baseRows * clampedMulti);
+        }
+
+        var defaultOpts = CardinalityModelOptions.New();
+        var sels = new List<double>(extraPreds.Count + 1) { clampedMulti };
+        foreach (var extra in extraPreds)
+        {
+            sels.Add(FilterCardinalityEstimator.EstimateSelectivity(table, extra, defaultOpts));
+        }
+
+        var combined = FilterCardinalityEstimator.CombineAnd(sels, defaultOpts);
+        return Math.Max(1.0, baseRows * combined);
     }
 
     private static double? TryResolveAscendingKeyRows(
@@ -438,9 +461,56 @@ public static class PlanRegressionAnalyzer
         IFilterPredicate? predicate,
         EmpiricalCardinalityContext empirical)
     {
-        if (predicate is not ColumnComparisonPredicate { IsUnknownVariable: false, ConstantValue: not null } cmp
-            || cmp.Operator == ComparisonOperator.NotEqual
-            || empirical.AscendingKeyRowOverrides is null)
+        if (empirical.AscendingKeyRowOverrides is null)
+        {
+            return null;
+        }
+
+        if (predicate is ColumnComparisonPredicate { IsUnknownVariable: false, ConstantValue: not null } cmp
+            && cmp.Operator != ComparisonOperator.NotEqual)
+        {
+            return TryResolveSingleAscendingKey(table, cmp, empirical);
+        }
+
+        if (predicate is AndFilterPredicate andPred)
+        {
+            var defaultOpts = CardinalityModelOptions.New();
+            var baseTableRows = Math.Max(1.0, table.RowCount ?? 1.0);
+            for (var i = 0; i < andPred.Children.Count; i++)
+            {
+                if (andPred.Children[i] is ColumnComparisonPredicate { IsUnknownVariable: false, ConstantValue: not null } childCmp
+                    && childCmp.Operator != ComparisonOperator.NotEqual
+                    && TryResolveSingleAscendingKey(table, childCmp, empirical) is { } ascRows)
+                {
+                    if (andPred.Children.Count == 1)
+                    {
+                        return ascRows;
+                    }
+
+                    var ascSel = CardinalityConstants.ClampSelectivity(ascRows / baseTableRows);
+                    var sels = new List<double>(andPred.Children.Count) { ascSel };
+                    for (var j = 0; j < andPred.Children.Count; j++)
+                    {
+                        if (j != i)
+                        {
+                            sels.Add(FilterCardinalityEstimator.EstimateSelectivity(table, andPred.Children[j], defaultOpts));
+                        }
+                    }
+
+                    return Math.Max(1.0, baseTableRows * FilterCardinalityEstimator.CombineAnd(sels, defaultOpts));
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static double? TryResolveSingleAscendingKey(
+        CatalogTable table,
+        ColumnComparisonPredicate cmp,
+        EmpiricalCardinalityContext empirical)
+    {
+        if (empirical.AscendingKeyRowOverrides is null)
         {
             return null;
         }

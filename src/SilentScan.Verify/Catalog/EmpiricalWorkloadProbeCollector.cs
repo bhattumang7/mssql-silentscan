@@ -157,7 +157,7 @@ public static class EmpiricalWorkloadProbeCollector
 
         var cols = andPred.Children
             .OfType<ColumnComparisonPredicate>()
-            .Where(c => c.Operator == ComparisonOperator.Equal && table.FindColumn(c.ColumnName) is not null)
+            .Where(c => c.Operator == ComparisonOperator.Equal && IsOrderableColumn(table.FindColumn(c.ColumnName)))
             .Select(c => c.ColumnName)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
@@ -182,7 +182,7 @@ public static class EmpiricalWorkloadProbeCollector
     {
         if (predicate is ColumnComparisonPredicate { IsUnknownVariable: false, ConstantValue: not null } cmp
             && cmp.Operator is ComparisonOperator.Equal or ComparisonOperator.GreaterThan or ComparisonOperator.GreaterThanOrEqual
-            && table.FindColumn(cmp.ColumnName) is not null)
+            && IsOrderableColumn(table.FindColumn(cmp.ColumnName)))
         {
             var stat = HistogramEvaluator.FindLeadingColumnStatistics(table, cmp.ColumnName);
             if (stat is not null && (stat.Properties?.ModificationCounter ?? 0) > 0)
@@ -345,6 +345,24 @@ public static class EmpiricalWorkloadProbeCollector
         LogSelect sel => UnwrapSelectGet(sel.Child),
         _ => null,
     };
+
+    private static bool IsOrderableColumn(CatalogColumn? column)
+    {
+        if (column?.Type is null)
+        {
+            return false;
+        }
+
+        return column.Type.Category is not (
+            SilentScan.Core.TypeInference.SqlTypeCategory.Xml
+            or SilentScan.Core.TypeInference.SqlTypeCategory.Geography
+            or SilentScan.Core.TypeInference.SqlTypeCategory.Geometry
+            or SilentScan.Core.TypeInference.SqlTypeCategory.HierarchyId
+            or SilentScan.Core.TypeInference.SqlTypeCategory.Image
+            or SilentScan.Core.TypeInference.SqlTypeCategory.Text
+            or SilentScan.Core.TypeInference.SqlTypeCategory.NText
+            or SilentScan.Core.TypeInference.SqlTypeCategory.SqlVariant);
+    }
 
     private static bool IsProbeFailure(Exception ex) =>
         ex is SqlException or ArgumentException or System.Data.SqlTypes.SqlTypeException or OverflowException or InvalidCastException;
