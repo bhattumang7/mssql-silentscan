@@ -170,7 +170,7 @@ public static class PlanRegressionAnalyzer
             var cost = OperatorCostModel.CostRangeScanOrSeek(seekRows, baseRows, totalPages, isSeek: true, ctx);
             if (meta.ResidualPredicate is not null)
             {
-                cost = OperatorCostModel.CostFilter(cost, seekRows, ctx);
+                cost = AddFilterCpu(cost, seekRows, ctx);
             }
 
             var outRows = Math.Min(baseRows, ResolveEmpiricalFilteredRows(meta.Table, meta.Predicate, plan.EstimatedRows, baseRows, empirical));
@@ -180,7 +180,7 @@ public static class PlanRegressionAnalyzer
         var scanCost = OperatorCostModel.CostRangeScanOrSeek(baseRows, baseRows, totalPages, isSeek: false, ctx);
         if (meta.Predicate is not null)
         {
-            scanCost = OperatorCostModel.CostFilter(scanCost, baseRows, ctx);
+            scanCost = AddFilterCpu(scanCost, baseRows, ctx);
             var filteredOut = Math.Min(baseRows, ResolveEmpiricalFilteredRows(meta.Table, meta.Predicate, plan.EstimatedRows, baseRows, empirical));
             return (filteredOut, scanCost);
         }
@@ -201,11 +201,22 @@ public static class PlanRegressionAnalyzer
         var cost = OperatorCostModel.CostKeyOrRidLookup(lookupRows, totalPages, isOrdered: false, ctx);
         if (meta.ResidualPredicate is not null && !meta.ResidualCoveredByIndex)
         {
-            cost = OperatorCostModel.CostFilter(cost, lookupRows, ctx);
+            cost = AddFilterCpu(cost, lookupRows, ctx);
         }
 
         var outRows = ResolveEmpiricalFilteredRows(meta.Table, meta.Predicate, plan.EstimatedRows, baseRows, empirical);
         return (outRows, cost);
+    }
+
+    private static OperatorCost AddFilterCpu(OperatorCost baseCost, double rows, CostModelContext ctx)
+    {
+        var filterOnly = OperatorCostModel.CostFilter(OperatorCost.Zero, rows, ctx);
+        return new OperatorCost(
+            baseCost.IoCost,
+            baseCost.CpuCost + filterOnly.CpuCost,
+            baseCost.SubtreeCost + filterOnly.CpuCost,
+            baseCost.MemoryGrantKb,
+            baseCost.SpillIoCost);
     }
 
     private static (double Rows, OperatorCost Cost) RecostFilter(
@@ -244,11 +255,19 @@ public static class PlanRegressionAnalyzer
         if (inner.Kind == PhysicalOperatorKind.KeyLookup && inner.Children.Count == 0)
         {
             var lookupInputRows = outer.EstimatedRows;
-            var lookupCost = OperatorCostModel.CostKeyOrRidLookup(
-                lookupInputRows,
-                Math.Max(1.0, inner.Details.Table?.DataPageCount ?? 100.0),
-                isOrdered: false,
-                ctx);
+            var innerTable = inner.Details.Table;
+            var tableRows = innerTable is not null
+                && empirical.TableRowOverrides is not null
+                && empirical.TableRowOverrides.TryGetValue(innerTable.QualifiedName, out var ov)
+                ? ov
+                : (innerTable?.RowCount ?? 2000.0);
+            var innerPages = Math.Max(1.0, innerTable?.DataPageCount ?? Math.Ceiling(tableRows / 20.0));
+            var lookupCost = OperatorCostModel.CostKeyOrRidLookup(lookupInputRows, innerPages, isOrdered: false, ctx);
+            if (inner.Details.ResidualPredicate is not null && !inner.Details.ResidualCoveredByIndex)
+            {
+                lookupCost = AddFilterCpu(lookupCost, lookupInputRows, ctx);
+            }
+
             var nlLocal = OperatorCostModel.CostNestedLoopsJoin(
                 new JoinChildInput(outer.Cost, lookupInputRows, outer.AverageRowBytes),
                 OperatorCost.Zero,
@@ -286,6 +305,25 @@ public static class PlanRegressionAnalyzer
                     DistinctOuterKeys: distinctOuter,
                     InnerRowsPerExecution: inner.Details.CorrelatedInnerRowsPerExec!.Value));
             return (outRows, correlatedCost);
+        }
+
+        if (inner.Kind == PhysicalOperatorKind.TableSpool)
+        {
+            var outerRows = Math.Max(1.0, outer.EstimatedRows);
+            var rewindCpuPerRow = ctx.CompatibilityLevel >= 170 ? CostConstants.SpoolReadCpuPerRow170 : CostConstants.SpoolReadCpuPerRowLegacy;
+            var perRewindCpu = CostConstants.FilterBaseCpuPerRow + rewindCpuPerRow * Math.Max(1.0, inner.EstimatedRows);
+            var totalRewindCpu = Math.Max(0.0, outerRows - 1.0) * perRewindCpu;
+            var nlLocal = OperatorCostModel.CostNestedLoopsJoin(
+                new JoinChildInput(outer.Cost, outerRows, outer.AverageRowBytes),
+                OperatorCost.Zero,
+                ctx);
+            var spooledCost = new OperatorCost(
+                outer.Cost.IoCost + inner.Cost.IoCost,
+                outer.Cost.CpuCost + inner.Cost.CpuCost + totalRewindCpu + nlLocal.LocalCost,
+                outer.Cost.SubtreeCost + inner.Cost.SubtreeCost + totalRewindCpu + nlLocal.LocalCost,
+                Math.Max(outer.Cost.MemoryGrantKb, inner.Cost.MemoryGrantKb),
+                outer.Cost.SpillIoCost + inner.Cost.SpillIoCost);
+            return (outRows, spooledCost);
         }
 
         var nlCost = OperatorCostModel.CostNestedLoopsJoin(

@@ -762,5 +762,10 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
         var grpExprPlan = CascadesOptimizer.Optimize(ParseSelect(grpExprSql), catalog, ceOpts, costCtx);
         Assert.False(grpExprPlan.IsUnmodeled);
         Assert.True(await HasPhysicalOpAsync(connectionString, grpExprSql, "Hash Match", "Stream Aggregate"));
+
+        var topSortSql = "SELECT TOP (5) Id, Payload FROM dbo.WideOrders ORDER BY Payload;";
+        var topSortPlan = CascadesOptimizer.Optimize(ParseSelect(topSortSql), catalog, ceOpts, CostModelContext.From(catalog));
+        Assert.True(await HasPhysicalOpAsync(connectionString, topSortSql, "Sort"));
+        Assert.False(topSortPlan.Plan!.IsParallel);
     }
 }

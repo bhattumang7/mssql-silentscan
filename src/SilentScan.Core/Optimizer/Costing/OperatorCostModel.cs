@@ -403,12 +403,16 @@ public static class OperatorCostModel
             cpuPerUnit = CostConstants.SortBaseCpuPerUnit + CostConstants.SortCacheMissPenaltyPerUnit;
         }
 
-        var work = safeIn > 1.0 ? safeIn * Math.Log2(safeIn) : safeIn;
+        var isTopN = opts.IsTopNSort && opts.TopN is > 0;
+        var effectiveSortRows = isTopN ? Math.Min(safeIn, Math.Max(1.0, opts.TopN!.Value)) : safeIn;
+        var work = isTopN
+            ? safeIn * Math.Log2(Math.Max(2.0, opts.TopN!.Value))
+            : (safeIn > 1.0 ? safeIn * Math.Log2(safeIn) : safeIn);
         var cpu = (CostConstants.SortStartupCpu + safeBytes * 1e-9 + cpuPerUnit * work) / dop;
 
-        var grant = MemoryGrantCalculator.EstimateSortGrant(safeIn, safeBytes, opts.IsTopNSort, opts.TopN, opts.BatchMode);
+        var grant = MemoryGrantCalculator.EstimateSortGrant(effectiveSortRows, safeBytes, opts.IsTopNSort, opts.TopN, opts.BatchMode);
         var effectiveGrantKb = opts.MemoryGrantOverrideKb ?? Math.Min(grant.DesiredKb, ctx.AvailableMemoryBytes / 1024.0);
-        var spillIo = MemoryGrantCalculator.EstimateSortSpillIo(safeIn, safeBytes, effectiveGrantKb);
+        var spillIo = MemoryGrantCalculator.EstimateSortSpillIo(effectiveSortRows, safeBytes, effectiveGrantKb);
 
         double io;
         if (opts.IsTopNSort && spillIo <= 0.0)
@@ -417,7 +421,7 @@ public static class OperatorCostModel
         }
         else
         {
-            io = (spillIo > 0.0 ? spillIo : CostConstants.SortIoPerPage) / dop;
+            io = spillIo > 0.0 ? spillIo : CostConstants.SortIoPerPage;
         }
 
         if (opts.BatchMode)

@@ -952,4 +952,37 @@ public sealed class CascadesOptimizerUnitTests
         Assert.False(insertedPlan.IsUnmodeled);
         Assert.NotNull(insertedPlan.Plan);
     }
+
+    [Fact]
+    public void Recost_PreservesScanIoWithResidual_SpooledNl_BlockingSortRowGoal_TopNWork_AndTrivialPlan()
+    {
+        var catalog = BuildSampleCatalog();
+        var ceOpts = CardinalityModelOptions.New(160);
+        var costCtx = CostModelContext.Serial();
+
+        var seekWithResidual = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT OrderId FROM dbo.Orders WHERE CategoryCode = 5 AND RegionCode = 1;"),
+            catalog, ceOpts, costCtx);
+        var recostSeek = PlanRegressionAnalyzer.RecostPlan(seekWithResidual.Plan!, EmpiricalCardinalityContext.Empty, costCtx);
+        Assert.True(recostSeek.Cost.IoCost > 0.0);
+
+        var topBlockingSort = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT TOP (5) OrderId, Payload FROM dbo.Orders ORDER BY Payload;"),
+            catalog, ceOpts, costCtx);
+        var fullScanOnly = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT OrderId, Payload FROM dbo.Orders;"),
+            catalog, ceOpts, costCtx);
+        var sortChild = topBlockingSort.Plan!.Children[0].Children[0];
+        Assert.Equal(fullScanOnly.Plan!.Cost.IoCost, sortChild.Cost.IoCost, 4);
+
+        var fullSort = OperatorCostModel.CostSort(OperatorCost.Zero, 100000.0, 64, costCtx, new SortOptions(IsTopNSort: false));
+        var topNSort = OperatorCostModel.CostSort(OperatorCost.Zero, 100000.0, 64, costCtx, new SortOptions(IsTopNSort: true, TopN: 10));
+        Assert.True(topNSort.CpuCost < fullSort.CpuCost);
+
+        var parallelCtx = new CostModelContext(EffectiveDop: 4, CostThresholdForParallelism: 1, AvailableMemoryBytes: 256.0 * 1024.0 * 1024.0, CompatibilityLevel: 160, BatchModeEnabled: false);
+        var trivialHighCost = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT OrderId, Payload FROM dbo.Orders WHERE RegionCode > 0;"),
+            catalog, ceOpts, parallelCtx);
+        Assert.False(trivialHighCost.Plan!.IsParallel);
+    }
 }

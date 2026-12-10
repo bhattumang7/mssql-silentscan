@@ -130,7 +130,7 @@ public static class CascadesOptimizer
         {
             var trivialSettings = new SearchSettings(false, false, false, default, ceOptions, disableRowGoal);
             var trivialPlan = OptimizeGroup(memo, rootGroupId, new PhysicalProperties([], Parallel: false, rootRowGoal), trivialSettings, costContext);
-            if (trivialPlan is not null && (trivialPlan.Cost.SubtreeCost < 0.1 || trivialPlan.Cost.SubtreeCost <= costContext.CostThresholdForParallelism))
+            if (trivialPlan is not null)
             {
                 result = new OptimizationResult(trivialPlan, OptimizationStage.TrivialPlan, false);
                 return true;
@@ -1624,7 +1624,12 @@ public static class CascadesOptimizer
         CostModelContext ctx)
     {
         var sort = (LogSort)expr.LogicalOp;
-        var sorted = OptimizeGroup(memo, expr.ChildGroupIds[0], new PhysicalProperties(sort.OrderBy, settings.Parallel, required.RowGoal), settings, ctx);
+        var childGroup = memo.GetGroup(expr.ChildGroupIds[0]);
+        var childCanDeliverOrder = childGroup.SingleTable is { } tbl && tbl.Indexes.Any(idx =>
+            !idx.IsDisabled && !idx.IsColumnstore && !idx.IsSpatialIndex && !idx.IsXmlIndex && !idx.IsJsonIndex
+            && PhysicalProperties.OrderSatisfies(idx.KeyColumns.Select(k => new SortKey(k, false)).ToList(), sort.OrderBy));
+        var childGoal = childCanDeliverOrder ? required.RowGoal : 0.0;
+        var sorted = OptimizeGroup(memo, expr.ChildGroupIds[0], new PhysicalProperties(sort.OrderBy, required.Parallel, childGoal), settings, ctx);
         return sorted is null ? [] : [sorted];
     }
 
