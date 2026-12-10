@@ -149,7 +149,7 @@ public static class PlanRegressionAnalyzer
             PhysicalOperatorKind.Top => RecostTop(plan, children[0], effectiveCtx),
             PhysicalOperatorKind.TableSpool => (children[0].EstimatedRows, OperatorCostModel.CostTableSpool(children[0].Cost, children[0].EstimatedRows, children[0].AverageRowBytes, Math.Max(1, children[0].AverageRowBytes / 8), effectiveCtx)),
             PhysicalOperatorKind.Concatenation => RecostConcatenation(children, effectiveCtx),
-            PhysicalOperatorKind.ParallelExchange => (children[0].EstimatedRows, OperatorCostModel.CostExchange(children[0].Cost, children[0].EstimatedRows, children[0].AverageRowBytes, meta.ExchangeOutputColumns, plan.IsParallel ? ctx.EffectiveDop : Math.Max(2, ctx.EffectiveDop), new ExchangeOptions(IsOrderPreserving: plan.DeliveredOrder.Count > 0, HashKeyBytes: meta.ExchangeHashKeyBytes, HashKeyColumns: meta.ExchangeHashKeyColumns))),
+            PhysicalOperatorKind.ParallelExchange => RecostParallelExchange(plan, children[0], ctx),
             _ => (plan.EstimatedRows, plan.Cost),
         };
     }
@@ -312,7 +312,11 @@ public static class PlanRegressionAnalyzer
                 outer.Cost.EffectiveSubtreeIoCost + lookupCost.EffectiveSubtreeIoCost);
             var lookupTable = plan.Details.Table ?? inner.Details.Table;
             var lookupPred = plan.Details.Predicate ?? inner.Details.Predicate;
-            var tableBaseRows = lookupTable?.RowCount is > 0 ? (double)lookupTable.RowCount.Value : lookupInputRows;
+            var tableBaseRows = lookupTable is not null
+                && empirical.TableRowOverrides is not null
+                && empirical.TableRowOverrides.TryGetValue(lookupTable.QualifiedName, out var lookupTableOverride)
+                ? Math.Max(1.0, lookupTableOverride)
+                : (lookupTable?.RowCount is > 0 ? (double)lookupTable.RowCount.Value : lookupInputRows);
             var finalRows = lookupPred is not null
                 ? ResolveEmpiricalFilteredRows(lookupTable, lookupPred, plan.EstimatedRows, tableBaseRows, empirical)
                 : outer.EstimatedRows;
@@ -368,16 +372,45 @@ public static class PlanRegressionAnalyzer
             return (outRows, spooledCost);
         }
 
+        var unindexedInnerPages = Math.Max(
+            1.0,
+            inner.Details.Table?.DataPageCount
+            ?? Math.Ceiling((inner.EstimatedRows * Math.Max(8, inner.AverageRowBytes)) / CostConstants.PageSizeBytes));
+        var rewindIoFactor = unindexedInnerPages > CostConstants.MaxCachedPages
+            ? Math.Clamp((unindexedInnerPages - CostConstants.MaxCachedPages) / unindexedInnerPages, 0.0, 1.0)
+            : 0.0;
         var nlCost = OperatorCostModel.CostNestedLoopsJoin(
             new JoinChildInput(outer.Cost, outer.EstimatedRows, outer.AverageRowBytes),
             inner.Cost,
             ctx,
             new NestedLoopsOptions(
-                InnerRebindIoFactor: 0.5,
-                InnerRewindIoFactor: 0.0,
-                IsCorrelated: (plan.Details.JoinPredicates?.Count ?? 0) > 0,
-                DistinctOuterKeys: Math.Max(1.0, outer.EstimatedRows * 0.5)));
+                InnerRebindIoFactor: 0.0,
+                InnerRewindIoFactor: rewindIoFactor,
+                IsCorrelated: false,
+                DistinctOuterKeys: 1.0));
         return (outRows, nlCost);
+    }
+
+    private static (double Rows, OperatorCost Cost) RecostParallelExchange(
+        PhysicalPlanNode plan,
+        PhysicalPlanNode child,
+        CostModelContext ctx)
+    {
+        var meta = plan.Details;
+        var dop = plan.IsParallel ? Math.Max(1, ctx.EffectiveDop) : Math.Max(2, ctx.EffectiveDop);
+        var isBroadcast = string.Equals(plan.Description, "Parallelism(DistributeStreams)", StringComparison.Ordinal);
+        var exchRows = isBroadcast ? child.EstimatedRows * dop : child.EstimatedRows;
+        var cost = OperatorCostModel.CostExchange(
+            child.Cost,
+            exchRows,
+            child.AverageRowBytes,
+            meta.ExchangeOutputColumns,
+            dop,
+            new ExchangeOptions(
+                IsOrderPreserving: plan.DeliveredOrder.Count > 0,
+                HashKeyBytes: meta.ExchangeHashKeyBytes,
+                HashKeyColumns: meta.ExchangeHashKeyColumns));
+        return (exchRows, cost);
     }
 
     private static (double Rows, OperatorCost Cost) RecostHashJoin(
@@ -505,6 +538,13 @@ public static class PlanRegressionAnalyzer
         if (TryResolveAscendingKeyRows(table, predicate, empirical) is { } ascRows)
         {
             return ascRows;
+        }
+
+        if (empirical.TableRowOverrides is not null
+            && empirical.TableRowOverrides.TryGetValue(table.QualifiedName, out var tableOverride)
+            && table.RowCount is > 0)
+        {
+            return Math.Max(1.0, estimatedRows * (Math.Max(1.0, tableOverride) / table.RowCount.Value));
         }
 
         return Math.Max(1.0, estimatedRows);
@@ -806,7 +846,7 @@ public static class PlanRegressionAnalyzer
 
         var oldSig = oldResult.Plan.Signature();
         var newSig = newResult.Plan.Signature();
-        var oldTrue = RecostPlan(oldResult.Plan, scaledEmpirical, oldCostCtx).Cost.SubtreeCost;
+        var oldTrue = RecostPlan(oldResult.Plan, scaledEmpirical, newCostCtx).Cost.SubtreeCost;
         var newTrue = RecostPlan(newResult.Plan, scaledEmpirical, newCostCtx).Cost.SubtreeCost;
 
         var verdict = ClassifyVerdict(oldSig, newSig, oldTrue, newTrue);
@@ -880,7 +920,11 @@ public static class PlanRegressionAnalyzer
         var opts = baseOptions;
         if (StatementHints.CompatibilityLevelOverride(hints) is { } levelOverride)
         {
-            opts = opts with { EffectiveCompatibilityLevel = levelOverride };
+            opts = levelOverride < 120
+                ? CardinalityModelOptions.Legacy(levelOverride) with { QueryOptimizerHotfixesEnabled = opts.QueryOptimizerHotfixesEnabled }
+                : (opts.Estimator == CardinalityEstimator.Legacy
+                    ? CardinalityModelOptions.New(levelOverride) with { QueryOptimizerHotfixesEnabled = opts.QueryOptimizerHotfixesEnabled }
+                    : opts with { EffectiveCompatibilityLevel = levelOverride });
         }
 
         if (StatementHints.ForcesLegacyCardinalityEstimation(hints))
@@ -1007,7 +1051,7 @@ public static class PlanRegressionAnalyzer
             var compatResult = CascadesOptimizer.OptimizeLogical(logicalTree, compatOpts, compatCostCtx, hints);
             if (compatResult.Plan is not null)
             {
-                var compatTrue = RecostPlan(compatResult.Plan, empirical, compatCostCtx).Cost.SubtreeCost;
+                var compatTrue = RecostPlan(compatResult.Plan, empirical, targetCostCtx).Cost.SubtreeCost;
                 if (compatTrue <= acceptableCeiling)
                 {
                     return ($"QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_{curLevel}", compatTrue);

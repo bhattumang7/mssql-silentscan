@@ -931,13 +931,17 @@ public static class CascadesOptimizer
             seekCost = AddFilterCpu(seekCost, seekRows, ctx);
         }
 
+        var rowGoalFraction = args.RowGoal > 0.0 && args.RowGoal < args.FilteredRows
+            ? Math.Clamp(args.RowGoal / args.FilteredRows, 0.0, 1.0)
+            : 1.0;
         var lookupInputRows = indexCoveredResiduals.Count > 0
-            ? Math.Min(seekRows, Math.Max(1.0, FilterCardinalityEstimator.EstimateRows(
+            ? Math.Max(1.0, Math.Min(seekRows, FilterCardinalityEstimator.EstimateRows(
                 args.Table,
                 CombineConjuncts([.. prefix.SeekConjuncts, .. indexCoveredResiduals])!,
-                ceOptions)))
+                ceOptions) * rowGoalFraction))
             : seekRows;
 
+        var indexCoveredPred = CombineConjuncts([.. prefix.SeekConjuncts, .. indexCoveredResiduals]) ?? seekPred;
         var seekNode = new PhysicalPlanNode(
             PhysicalOperatorKind.IndexSeek,
             $"IndexSeek({args.Table.QualifiedName}.{args.Index.Name})",
@@ -948,7 +952,7 @@ public static class CascadesOptimizer
             new PhysicalPlanMetadata(args.Table, args.Index)
             {
                 IsSeek = true,
-                Predicate = args.Predicate,
+                Predicate = indexCoveredPred,
                 SeekPredicate = seekPred,
                 ResidualPredicate = CombineConjuncts(indexCoveredResiduals),
                 ResidualCoveredByIndex = true,
@@ -957,6 +961,7 @@ public static class CascadesOptimizer
             DeliveredOrder = BuildIndexOrder(args.Index),
             EqualityBoundColumns = prefix.EqualityBoundColumns,
             IsParallel = args.Parallel,
+            ActiveRowGoal = args.RowGoal > 0.0 && args.RowGoal < args.FilteredRows ? args.RowGoal : 0.0,
         };
 
         var lookupCost = OperatorCostModel.CostKeyOrRidLookup(lookupInputRows, args.TablePages, isOrdered: false, ctx);
@@ -1050,9 +1055,17 @@ public static class CascadesOptimizer
         if (nlSupported && (allowAll || settings.JoinHints.ForceLoop))
         {
             var outerGoal = PhysicalProperties.CalculateChildRowGoal(leftGroup.EstimatedRows, group.EstimatedRows, required.RowGoal);
-            var nlLeftPlan = (outerGoal > 0.0 || required.RequiredOrder.Count > 0)
-                ? OptimizeGroup(memo, leftGroupId, new PhysicalProperties(required.RequiredOrder, required.Parallel, outerGoal), settings, ctx) ?? leftPlan
+            var canPushOrderToOuter = required.RequiredOrder.Count > 0
+                && required.RequiredOrder.All(k => GroupHasColumn(leftGroup, k.ColumnName));
+            var outerOrder = canPushOrderToOuter ? required.RequiredOrder : [];
+            var nlLeftPlan = (outerGoal > 0.0 || outerOrder.Count > 0)
+                ? OptimizeGroup(memo, leftGroupId, new PhysicalProperties(outerOrder, required.Parallel, outerGoal), settings, ctx) ?? leftPlan
                 : leftPlan;
+            if (nlLeftPlan.Kind == PhysicalOperatorKind.Sort && outerGoal > 0.0)
+            {
+                nlLeftPlan = OptimizeGroup(memo, leftGroupId, new PhysicalProperties(outerOrder, required.Parallel, 0.0), settings, ctx) ?? nlLeftPlan;
+            }
+
             var nlRightPlan = join.Kind is JoinKind.LeftSemi or JoinKind.LeftAntiSemi && !settings.DisableRowGoal
                 ? OptimizeGroup(memo, rightGroupId, new PhysicalProperties([], required.Parallel, 1.0), settings, ctx) ?? rightPlan
                 : rightPlan;
@@ -1113,10 +1126,10 @@ public static class CascadesOptimizer
             args.RightPlan.Cost,
             ctx,
             new NestedLoopsOptions(
-                InnerRebindIoFactor: 0.5,
+                InnerRebindIoFactor: 0.0,
                 InnerRewindIoFactor: rewindIoFactor,
-                IsCorrelated: args.Join.Predicates.Count > 0,
-                DistinctOuterKeys: Math.Max(1.0, effectiveOuterRows * 0.5)));
+                IsCorrelated: false,
+                DistinctOuterKeys: 1.0));
 
         results.Add(new PhysicalPlanNode(
             PhysicalOperatorKind.NestedLoopsJoin,
@@ -1337,7 +1350,16 @@ public static class CascadesOptimizer
         var leftGoal = PhysicalProperties.CalculateChildRowGoal(args.LeftGroup.EstimatedRows, args.Group.EstimatedRows, args.Required.RowGoal);
         var rightGoal = PhysicalProperties.CalculateChildRowGoal(args.RightGroup.EstimatedRows, args.Group.EstimatedRows, args.Required.RowGoal);
         var sortedLeft = OptimizeGroup(memo, args.LeftGroupId, new PhysicalProperties(leftKeys, args.Required.Parallel, leftGoal), args.Settings, ctx);
+        if (sortedLeft is { Kind: PhysicalOperatorKind.Sort } && leftGoal > 0.0)
+        {
+            sortedLeft = OptimizeGroup(memo, args.LeftGroupId, new PhysicalProperties(leftKeys, args.Required.Parallel, 0.0), args.Settings, ctx);
+        }
+
         var sortedRight = OptimizeGroup(memo, args.RightGroupId, new PhysicalProperties(rightKeys, args.Required.Parallel, rightGoal), args.Settings, ctx);
+        if (sortedRight is { Kind: PhysicalOperatorKind.Sort } && rightGoal > 0.0)
+        {
+            sortedRight = OptimizeGroup(memo, args.RightGroupId, new PhysicalProperties(rightKeys, args.Required.Parallel, 0.0), args.Settings, ctx);
+        }
         if (sortedLeft is null || sortedRight is null)
         {
             return;
@@ -1717,12 +1739,7 @@ public static class CascadesOptimizer
         CostModelContext ctx)
     {
         var sort = (LogSort)expr.LogicalOp;
-        var childGroup = memo.GetGroup(expr.ChildGroupIds[0]);
-        var eqCols = ExtractEqualityBoundColumns(childGroup);
-        var childCanDeliverOrder = childGroup.SingleTable is { } tbl && tbl.Indexes.Any(idx =>
-            !idx.IsDisabled && !idx.IsColumnstore && !idx.IsSpatialIndex && !idx.IsXmlIndex && !idx.IsJsonIndex
-            && PhysicalProperties.OrderSatisfies(BuildIndexOrder(idx), sort.OrderBy, eqCols, allowBackwardScan: !required.Parallel));
-        var childGoal = childCanDeliverOrder ? required.RowGoal : 0.0;
+        var childGoal = required.RowGoal;
         var sorted = OptimizeGroup(memo, expr.ChildGroupIds[0], new PhysicalProperties(sort.OrderBy, required.Parallel, childGoal), settings, ctx);
         if (sorted is not null && sorted.Kind == PhysicalOperatorKind.Sort && childGoal > 0.0)
         {
@@ -1730,27 +1747,6 @@ public static class CascadesOptimizer
         }
 
         return sorted is null ? [] : [sorted];
-    }
-
-    private static HashSet<string>? ExtractEqualityBoundColumns(MemoGroup group)
-    {
-        HashSet<string>? cols = null;
-        foreach (var e in group.LogicalExpressions)
-        {
-            if (e.LogicalOp is LogSelect sel)
-            {
-                foreach (var conj in FlattenAndConjuncts(sel.Predicate))
-                {
-                    if (conj is ColumnComparisonPredicate { Operator: ComparisonOperator.Equal } eq)
-                    {
-                        cols ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                        cols.Add(eq.ColumnName);
-                    }
-                }
-            }
-        }
-
-        return cols;
     }
 
     private static List<PhysicalPlanNode> ImplementTop(

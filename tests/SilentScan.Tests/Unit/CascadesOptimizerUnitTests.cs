@@ -1315,6 +1315,42 @@ public sealed class CascadesOptimizerUnitTests
         Assert.IsType<ColumnComparisonPredicate>(splitSel.Predicate);
     }
 
+    [Fact]
+    public void Pass3A_NljRightOrderNotPushedToLeft_MergeSortResetsRowGoal_AndSpoolCompat170NotFalseRegression()
+    {
+        var intType = new SqlType(SqlTypeCategory.Int);
+        var padType = new SqlType(SqlTypeCategory.Char, Length: 200);
+        var a = new CatalogTable("dbo", "P3A", CatalogTableKind.Table, [new CatalogColumn("Id", intType, false, false, false, false)], [], "dbo.P3A", 0, RowCount: 100, DataPageCount: 2);
+        var b = new CatalogTable("dbo", "P3B", CatalogTableKind.Table,
+            [new CatalogColumn("Id", intType, false, false, false, false), new CatalogColumn("AId", intType, false, false, false, false), new CatalogColumn("SortCol", intType, false, false, false, false), new CatalogColumn("Pad", padType, false, false, false, false)],
+            [], "dbo.P3B", 0, RowCount: 50_000, DataPageCount: 2_500);
+        var cat = new DatabaseCatalog { CompatibilityLevel = 160 };
+        cat.AddOrReplace(a);
+        cat.AddOrReplace(b);
+
+        var ce = CardinalityModelOptions.New(160);
+        var ctx = CostModelContext.Serial(160);
+        var orderRight = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT a.Id, b.SortCol FROM dbo.P3A a INNER JOIN dbo.P3B b ON a.Id = b.AId ORDER BY b.SortCol OPTION (LOOP JOIN, FORCE ORDER);"),
+            cat, ce, ctx);
+        Assert.Equal(PhysicalOperatorKind.Sort, orderRight.Plan!.Kind);
+        Assert.NotEqual(PhysicalOperatorKind.Sort, orderRight.Plan.Children[0].Children[0].Kind);
+
+        var mergeTop = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT TOP (10) a.Id, b.Id FROM dbo.P3A a INNER JOIN dbo.P3B b ON a.Id = b.AId OPTION (MERGE JOIN, FORCE ORDER);"),
+            cat, ce, ctx);
+        var mj = FindNode(mergeTop.Plan!, PhysicalOperatorKind.MergeJoin)!;
+        var rightSort = mj.Children[1];
+        Assert.Equal(PhysicalOperatorKind.Sort, rightSort.Kind);
+        Assert.Equal(0.0, rightSort.Children[0].ActiveRowGoal);
+
+        var spoolMigration = PlanRegressionAnalyzer.AnalyzeStatement(
+            ParseSelect("SELECT a.Id, b.Id FROM dbo.P3A a CROSS JOIN dbo.P3B b OPTION (LOOP JOIN, FORCE ORDER);"),
+            cat,
+            new PlanRegressionRequest("p3.sql", CardinalityModelOptions.New(160), CardinalityModelOptions.New(170)));
+        Assert.NotEqual(PlanMigrationVerdict.Regression, spoolMigration.Verdict);
+    }
+
     private static PhysicalPlanNode? FindNode(PhysicalPlanNode node, PhysicalOperatorKind kind)
     {
         if (node.Kind == kind)
