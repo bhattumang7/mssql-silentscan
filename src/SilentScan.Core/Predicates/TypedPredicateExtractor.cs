@@ -2687,9 +2687,9 @@ public static class TypedPredicateExtractor
             }
 
             var columnIsNotNull = catalog.Find(source.TableQualifiedName, walker.CurrentProcScope)?.FindColumn(source.ColumnName, catalog.IdentifierComparer) is not { IsNullable: true };
-            var remaining = ConvertSeekability.RemoveRedundantLayers(sourceType, columnIsNotNull, layers);
+            var remaining = ConvertSeekability.RemoveRedundantLayers(sourceType, columnIsNotNull, layers, catalog.CompatibilityLevel);
             return (remaining.Count == 1 && HasIndexedCastComputedColumn(source, remaining[0]))
-                || ConvertSeekability.RemainingLayersKeepSeek(sourceType, columnIsNotNull, remaining);
+                || ConvertSeekability.RemainingLayersKeepSeek(sourceType, columnIsNotNull, remaining, compatibilityLevel: catalog.CompatibilityLevel);
         }
 
         private bool HasIndexedCastComputedColumn(ColumnProvenance.BaseColumn source, ConvertSeekability.ConvertLayer layer) =>

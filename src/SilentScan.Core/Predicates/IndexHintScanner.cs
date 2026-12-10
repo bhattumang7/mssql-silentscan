@@ -33,8 +33,32 @@ public static class IndexHintScanner
     {
         public List<IndexHintFinding> Findings { get; } = [];
 
-        public void OnEnterQuerySpecificationScope(QuerySpecification node, ScopeChain scopeChain, ModuleWalker walker) =>
-            Inspect(node, node.FromClause, node.WhereClause?.SearchCondition, walker.CurrentCteRelations());
+        private readonly Stack<List<BooleanExpression>> _outerConditions = new();
+
+        public void OnEnterQuerySpecificationScope(QuerySpecification node, ScopeChain scopeChain, ModuleWalker walker)
+        {
+            Inspect(node, node.FromClause, node.WhereClause?.SearchCondition, node.HavingClause?.SearchCondition, walker.CurrentCteRelations());
+            var pushed = new List<BooleanExpression>();
+            if (node.WhereClause?.SearchCondition is { } w)
+            {
+                pushed.Add(w);
+            }
+
+            if (node.HavingClause?.SearchCondition is { } h)
+            {
+                pushed.Add(h);
+            }
+
+            _outerConditions.Push(pushed);
+        }
+
+        public void OnLeaveQuerySpecificationScope(QuerySpecification node, ScopeChain scopeChain, ModuleWalker walker)
+        {
+            if (_outerConditions.Count > 0)
+            {
+                _outerConditions.Pop();
+            }
+        }
 
         public void OnEnterUpdateStatementScope(UpdateStatement node, ScopeChain scopeChain, ModuleWalker walker)
         {
@@ -53,7 +77,12 @@ public static class IndexHintScanner
         private FromScopeResolver.ResolutionContext ResolutionContext(ModuleWalker walker) =>
             new(catalog, EmptyResolvedViews, sourcePath, Ledger: null, walker.CurrentCteRelations(), ProcScope: null);
 
-        private void Inspect(TSqlFragment statement, FromClause? fromClause, BooleanExpression? whereCondition, IReadOnlyDictionary<string, ResolvedRelation> cteRelations)
+        private void Inspect(
+            TSqlFragment statement,
+            FromClause? fromClause,
+            BooleanExpression? whereCondition,
+            BooleanExpression? havingCondition,
+            IReadOnlyDictionary<string, ResolvedRelation> cteRelations)
         {
             if (fromClause is null)
             {
@@ -61,13 +90,14 @@ public static class IndexHintScanner
             }
 
             var (byAlias, ordered) = FromScopeResolver.Resolve(fromClause, catalog, EmptyResolvedViews, sourcePath, ledger: null, cteRelations, procScope: null);
-            InspectResolved(statement, byAlias, ordered, fromClause, whereCondition, target: null);
+            InspectResolved(statement, byAlias, ordered, fromClause, whereCondition, target: null, havingCondition);
         }
 
         private void InspectResolved(
             TSqlFragment statement,
             IReadOnlyDictionary<string, ScopeEntry> byAlias, IReadOnlyList<ScopeEntry> ordered,
-            FromClause? fromClause, BooleanExpression? whereCondition, TableReference? target)
+            FromClause? fromClause, BooleanExpression? whereCondition, TableReference? target,
+            BooleanExpression? havingCondition = null)
         {
             var scopeChain = new List<(IReadOnlyDictionary<string, ScopeEntry> ByAlias, IReadOnlyList<ScopeEntry> Ordered)> { (byAlias, ordered) };
 
@@ -80,10 +110,44 @@ public static class IndexHintScanner
                 new BaseColumnResolver.ColumnReferenceCollector(sourcePath, scopeChain, seekableColumns, catalog));
             foreach (var condition in joinNodes.Select(join => join.SearchCondition)
                 .Append(whereCondition)
+                .Append(havingCondition)
                 .OfType<BooleanExpression>())
             {
                 condition.Accept(referenceVisitor);
                 condition.Accept(seekableVisitor);
+            }
+
+            if (_outerConditions.Count > 0)
+            {
+                var outerColumnNames = new HashSet<string>(catalog.IdentifierComparer);
+                var outerNameVisitor = new SeekableReferenceVisitor(new OuterColumnNameCollector(outerColumnNames));
+                foreach (var outerList in _outerConditions)
+                {
+                    foreach (var outerCond in outerList)
+                    {
+                        outerCond.Accept(outerNameVisitor);
+                    }
+                }
+
+                if (outerColumnNames.Count > 0)
+                {
+                    foreach (var entry in ordered)
+                    {
+                        if (entry.Relation.QualifiedName is not { } relName)
+                        {
+                            continue;
+                        }
+
+                        foreach (var colName in outerColumnNames)
+                        {
+                            if (entry.Relation.FindColumn(colName, catalog.IdentifierComparer) is not null)
+                            {
+                                anyReferencedColumns.Add((relName, colName));
+                                seekableColumns.Add((relName, colName));
+                            }
+                        }
+                    }
+                }
             }
 
             var statementColumns = new HashSet<(string Table, string Column)>(TableColumnKeyComparer.For(catalog));
@@ -100,6 +164,17 @@ public static class IndexHintScanner
                 InspectNamedTable(
                     namedTable, byAlias, new References(anyReferencedColumns, seekableColumns), statementColumns, wildcardDetector.Found,
                     (statement as QuerySpecification)?.OrderByClause);
+            }
+        }
+
+        private sealed class OuterColumnNameCollector(HashSet<string> names) : TSqlFragmentVisitor
+        {
+            public override void ExplicitVisit(ColumnReferenceExpression node)
+            {
+                if (node.MultiPartIdentifier?.Identifiers.Count > 0)
+                {
+                    names.Add(node.MultiPartIdentifier.Identifiers[^1].Value);
+                }
             }
         }
 

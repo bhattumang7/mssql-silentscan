@@ -210,4 +210,20 @@ public sealed class IndexHintScannerTests
 
         Assert.Equal(fires, findings.Any(f => f.Kind == IndexHintFindingKind.HintedIndexNotSeekable));
     }
+
+    [Fact]
+    public void LeadingColumnBoundInHavingOrOuterQueryPushdown_CountsAsSeekable()
+    {
+        var catalog = CatalogWithIndex();
+
+        var havingFindings = Scan(
+            "SELECT Status, COUNT(*) FROM dbo.Orders WITH (INDEX(IX_Orders_Status)) GROUP BY Status HAVING Status = 5;",
+            catalog);
+        Assert.Empty(havingFindings);
+
+        var outerPushdownFindings = Scan(
+            "SELECT d.OrderId FROM (SELECT OrderId, Status FROM dbo.Orders WITH (INDEX(IX_Orders_Status))) d WHERE d.Status = 5;",
+            catalog);
+        Assert.Empty(outerPushdownFindings);
+    }
 }

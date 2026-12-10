@@ -1581,7 +1581,7 @@ public static partial class ControlFlowRiskScanner
 
             foreach (var (expression, type) in typed.Where(t => t.Expression is ColumnReferenceExpression or VariableReference))
             {
-                var kind = WriteLossClassifier.Classify(merged, type, expression, isVariableTarget: true);
+                var kind = WriteLossClassifier.Classify(merged, type, expression, isVariableTarget: true, compatibilityLevel: catalog.CompatibilityLevel);
                 var numeric = kind is WriteLossKind.NumericScaleNarrowing or WriteLossKind.ExactToApproximatePrecisionLoss;
                 var cutByUnicodeCap = kind is WriteLossKind.LengthTruncation && merged.IsUnicodeString && !type.IsUnicodeString && type.IsStringFamily;
                 if (!numeric && !cutByUnicodeCap)

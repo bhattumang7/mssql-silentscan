@@ -107,4 +107,21 @@ public sealed class IndexHintOracleTests : OracleTestFixture
 
         Assert.Contains("PhysicalOp=\"Index Seek\"", planXml);
     }
+
+    [Fact]
+    public async Task HintWithHavingOrOuterQueryPushdown_SeeksOnSqlServer_AndDoesNotFire()
+    {
+        var capture = new PlanXmlCapture(Options);
+        var havingSql = "SELECT Region, COUNT(*) FROM dbo.Orders WITH (INDEX(IX_Orders_Region)) GROUP BY Region HAVING Region = 5;";
+        var pushdownSql = "SELECT d.Id FROM (SELECT Id, Region FROM dbo.Orders WITH (INDEX(IX_Orders_Region))) d WHERE d.Region = 5;";
+
+        var havingPlan = await capture.CaptureAsync(DatabaseName, havingSql);
+        var pushdownPlan = await capture.CaptureAsync(DatabaseName, pushdownSql);
+        Assert.Contains("PhysicalOp=\"Index Seek\"", havingPlan);
+        Assert.Contains("PhysicalOp=\"Index Seek\"", pushdownPlan);
+
+        var catalog = await new SilentScan.Verify.Catalog.LiveCatalogReader(Options.BuildConnectionString(DatabaseName)).ReadAsync();
+        Assert.Empty(SilentScan.Core.Predicates.IndexHintScanner.Scan(SilentScan.Core.Parsing.SqlScriptParser.ParseText("having.sql", havingSql), catalog));
+        Assert.Empty(SilentScan.Core.Predicates.IndexHintScanner.Scan(SilentScan.Core.Parsing.SqlScriptParser.ParseText("pushdown.sql", pushdownSql), catalog));
+    }
 }
