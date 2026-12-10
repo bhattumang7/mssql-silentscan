@@ -953,6 +953,7 @@ public static class FilterCardinalityEstimator
         }
 
         var intervalsByCol = new Dictionary<string, List<ScalarInterval>>(StringComparer.OrdinalIgnoreCase);
+        var isNullByCol = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var otherSelectivities = new List<double>();
         foreach (var child in children)
         {
@@ -966,6 +967,26 @@ public static class FilterCardinalityEstimator
 
                 list.Add(interval);
             }
+            else if (child is ColumnInListPredicate { IsNot: false, HasUnknownVariables: false } inList && inList.Values.Count > 0)
+            {
+                if (!intervalsByCol.TryGetValue(inList.ColumnName, out var list))
+                {
+                    list = [];
+                    intervalsByCol[inList.ColumnName] = list;
+                }
+
+                foreach (var val in inList.Values)
+                {
+                    if (val is not null)
+                    {
+                        list.Add(new ScalarInterval(val, true, val, true));
+                    }
+                }
+            }
+            else if (child is ColumnNullPredicate { IsNotNull: false } isNullPred)
+            {
+                isNullByCol.Add(isNullPred.ColumnName);
+            }
             else
             {
                 otherSelectivities.Add(EstimateSelectivityWithStat(table, child, tableRows, options, statOverride));
@@ -974,22 +995,43 @@ public static class FilterCardinalityEstimator
 
         foreach (var (colName, intervals) in intervalsByCol)
         {
-            if (intervals.Count == 1)
+            double colNonNullSel;
+            if (intervals.Count == 0)
             {
-                otherSelectivities.Add(EstimateSelectivityWithStat(table, IntervalToPredicate(colName, intervals[0]), tableRows, options, statOverride));
-                continue;
+                colNonNullSel = 0.0;
+            }
+            else if (intervals.Count == 1)
+            {
+                colNonNullSel = EstimateSelectivityWithStat(table, IntervalToPredicate(colName, intervals[0]), tableRows, options, statOverride);
+            }
+            else
+            {
+                var mergedIntervals = MergeSortedIntervals(intervals);
+                var sumSel = 0.0;
+                foreach (var mergedInterval in mergedIntervals)
+                {
+                    sumSel += EstimateSelectivityWithStat(table, IntervalToPredicate(colName, mergedInterval), tableRows, options, statOverride);
+                }
+
+                var colStat = statOverride ?? HistogramEvaluator.FindLeadingColumnStatistics(table, colName);
+                var maxNonNull = colStat is not null ? 1.0 - HistogramEvaluator.NullProbability(colStat, tableRows) : 1.0;
+                colNonNullSel = Math.Min(maxNonNull, CardinalityConstants.ClampSelectivity(sumSel));
             }
 
-            var mergedIntervals = MergeSortedIntervals(intervals);
-            var sumSel = 0.0;
-            foreach (var mergedInterval in mergedIntervals)
+            if (isNullByCol.Remove(colName))
             {
-                sumSel += EstimateSelectivityWithStat(table, IntervalToPredicate(colName, mergedInterval), tableRows, options, statOverride);
+                var nullSel = EstimateSelectivityWithStat(table, new ColumnNullPredicate(colName, IsNotNull: false), tableRows, options, statOverride);
+                otherSelectivities.Add(CardinalityConstants.ClampSelectivity(colNonNullSel + nullSel));
             }
+            else
+            {
+                otherSelectivities.Add(colNonNullSel);
+            }
+        }
 
-            var colStat = statOverride ?? HistogramEvaluator.FindLeadingColumnStatistics(table, colName);
-            var maxNonNull = colStat is not null ? 1.0 - HistogramEvaluator.NullProbability(colStat, tableRows) : 1.0;
-            otherSelectivities.Add(Math.Min(maxNonNull, CardinalityConstants.ClampSelectivity(sumSel)));
+        foreach (var colName in isNullByCol)
+        {
+            otherSelectivities.Add(EstimateSelectivityWithStat(table, new ColumnNullPredicate(colName, IsNotNull: false), tableRows, options, statOverride));
         }
 
         return otherSelectivities.Count == 1 ? otherSelectivities[0] : CombineOr(otherSelectivities, options);
