@@ -270,7 +270,7 @@ public static class CascadesOptimizer
 
                     var swappedKind = SwapJoinKind(join.Kind);
                     var swappedPreds = join.Predicates.Select(SwapJoinPredicate).ToList();
-                    var swappedJoin = new LogJoin(join.Right, join.Left, swappedKind, swappedPreds);
+                    var swappedJoin = new LogJoin(join.Right, join.Left, swappedKind, swappedPreds, join.ResidualPredicates);
                     var prevExprCount = group.LogicalExpressions.Count;
                     memo.AddJoinToExistingOrNewGroup(expr.ChildGroupIds[1], expr.ChildGroupIds[0], swappedJoin, group.GroupId);
                     if (group.LogicalExpressions.Count > prevExprCount)

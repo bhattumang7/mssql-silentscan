@@ -1699,6 +1699,85 @@ public sealed class CascadesOptimizerUnitTests
         Assert.Equal(2, ciJoin.Predicates.Count);
     }
 
+    [Fact]
+    public void Lowering_ProjectedAliases_ApplyTopGuard_OuterOnResiduals_WhereOuterSimplification_AndSafeTopConversion()
+    {
+        var intType = new SqlType(SqlTypeCategory.Int);
+        var ord = new CatalogTable(
+            "dbo", "Ord", CatalogTableKind.Table,
+            [
+                new CatalogColumn("Id", intType, false, false, false, false),
+                new CatalogColumn("ParentId", intType, false, false, false, false),
+                new CatalogColumn("Status", intType, false, false, false, false),
+            ],
+            [new CatalogIndex("PK_Ord", CatalogIndexKind.PrimaryKey, true, ["Id"], [], IsClustered: true)],
+            "dbo.Ord", 0, RowCount: 10000, DataPageCount: 100);
+        var cust = new CatalogTable(
+            "dbo", "Cust", CatalogTableKind.Table,
+            [
+                new CatalogColumn("Id", intType, false, false, false, false),
+                new CatalogColumn("RegionId", intType, false, false, false, false),
+            ],
+            [new CatalogIndex("PK_Cust", CatalogIndexKind.PrimaryKey, true, ["Id"], [], IsClustered: true)],
+            "dbo.Cust", 0, RowCount: 5000, DataPageCount: 50);
+
+        var cat = new DatabaseCatalog { CompatibilityLevel = 160 };
+        cat.AddOrReplace(ord);
+        cat.AddOrReplace(cust);
+
+        var cteAliased = QueryToLogicalTreeBuilder.Build(
+            ParseSelect("WITH C (Cid) AS (SELECT o.ParentId FROM dbo.Ord o) SELECT C.Cid FROM C INNER JOIN dbo.Cust cu ON C.Cid = cu.Id;"),
+            cat);
+        var cteJoin = Assert.IsType<LogJoin>(cteAliased);
+        Assert.Single(cteJoin.Predicates);
+        Assert.Equal("ParentId", cteJoin.Predicates[0].LeftColumnName);
+        Assert.Equal("Id", cteJoin.Predicates[0].RightColumnName);
+
+        var derivedAliased = QueryToLogicalTreeBuilder.Build(
+            ParseSelect("SELECT d.Pid FROM (SELECT o.ParentId AS Pid FROM dbo.Ord o) d INNER JOIN dbo.Cust cu ON d.Pid = cu.Id;"),
+            cat);
+        var derivedJoin = Assert.IsType<LogJoin>(derivedAliased);
+        Assert.Single(derivedJoin.Predicates);
+        Assert.Equal("ParentId", derivedJoin.Predicates[0].LeftColumnName);
+
+        var unresolvedColCmp = QueryToLogicalTreeBuilder.Build(
+            ParseSelect("SELECT o.Id FROM dbo.Ord o WHERE o.Status = UnknownAlias.UnknownCol;"),
+            cat);
+        var unresolvedSel = Assert.IsType<LogSelect>(unresolvedColCmp);
+        Assert.IsType<OpaqueFilterPredicate>(unresolvedSel.Predicate);
+
+        var applyTop = QueryToLogicalTreeBuilder.Build(
+            ParseSelect("SELECT o.Id, x.Id FROM dbo.Ord o CROSS APPLY (SELECT TOP (1) c.Id FROM dbo.Cust c WHERE c.Id = o.ParentId ORDER BY c.Id) x;"),
+            cat);
+        var applyJoin = Assert.IsType<LogJoin>(applyTop);
+        Assert.Empty(applyJoin.Predicates);
+        Assert.IsType<LogTop>(applyJoin.Right);
+
+        var leftOuterPreservedOn = QueryToLogicalTreeBuilder.Build(
+            ParseSelect("SELECT o.Id, c.Id FROM dbo.Ord o LEFT OUTER JOIN dbo.Cust c ON o.ParentId = c.Id AND o.Status = 1;"),
+            cat);
+        var preservedJoin = Assert.IsType<LogJoin>(leftOuterPreservedOn);
+        Assert.Equal(JoinKind.LeftOuter, preservedJoin.Kind);
+        Assert.NotNull(preservedJoin.ResidualPredicates);
+        Assert.Single(preservedJoin.ResidualPredicates!);
+        Assert.IsType<LogGet>(preservedJoin.Left);
+
+        var whereSimplifiesOuter = QueryToLogicalTreeBuilder.Build(
+            ParseSelect("SELECT o.Id, c.Id FROM dbo.Ord o LEFT OUTER JOIN dbo.Cust c ON o.ParentId = c.Id WHERE o.Status = c.RegionId;"),
+            cat);
+        var simplifiedJoin = Assert.IsType<LogJoin>(whereSimplifiesOuter);
+        Assert.Equal(JoinKind.Inner, simplifiedJoin.Kind);
+        Assert.Equal(2, simplifiedJoin.Predicates.Count);
+
+        var topPercentFloat = QueryToLogicalTreeBuilder.Build(
+            ParseSelect("SELECT TOP (12.5) PERCENT o.Id FROM dbo.Ord o;"),
+            cat);
+        var topPct = Assert.IsType<LogTop>(topPercentFloat);
+        Assert.Null(topPct.ConstantCount);
+        Assert.Equal(12.5, topPct.Percent);
+        Assert.False(topPct.IsVariable);
+    }
+
     private static PhysicalPlanNode? FindNode(PhysicalPlanNode node, PhysicalOperatorKind kind)
     {
         if (node.Kind == kind)

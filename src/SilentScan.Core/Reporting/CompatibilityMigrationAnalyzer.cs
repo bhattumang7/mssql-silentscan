@@ -36,8 +36,6 @@ public static class CompatibilityMigrationAnalyzer
         "MEMORY_GRANT_FEEDBACK_PERCENTILE_GRANT",
         "MEMORY_GRANT_FEEDBACK_PERSISTENCE",
         "OPTIMIZED_PLAN_FORCING",
-        "OPTIMIZED_SP_EXECUTESQL",
-        "ISOLATE_SECURITY_POLICY_CARDINALITY",
     ];
 
     private static readonly HashSet<string> LiveOnlyScannerKeys = new(StringComparer.Ordinal)

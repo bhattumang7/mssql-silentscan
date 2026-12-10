@@ -942,8 +942,6 @@ public sealed class LiveCatalogReader
         "MEMORY_GRANT_FEEDBACK_PERCENTILE_GRANT",
         "MEMORY_GRANT_FEEDBACK_PERSISTENCE",
         "OPTIMIZED_PLAN_FORCING",
-        "OPTIMIZED_SP_EXECUTESQL",
-        "ISOLATE_SECURITY_POLICY_CARDINALITY",
     ];
 
     private static async Task<List<string>> ReadDisabledScopedConfigurationsAsync(SqlConnection connection, CancellationToken cancellationToken)

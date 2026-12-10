@@ -20,7 +20,8 @@ public sealed record LogJoin(
     ILogicalOp Left,
     ILogicalOp Right,
     JoinKind Kind,
-    IReadOnlyList<JoinPredicate> Predicates) : ILogicalOp;
+    IReadOnlyList<JoinPredicate> Predicates,
+    IReadOnlyList<IFilterPredicate>? ResidualPredicates = null) : ILogicalOp;
 
 public sealed record LogGroupBy(
     ILogicalOp Child,
