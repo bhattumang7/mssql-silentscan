@@ -22,20 +22,23 @@ public sealed record LogJoin(
     JoinKind Kind,
     IReadOnlyList<JoinPredicate> Predicates,
     IReadOnlyList<IFilterPredicate>? ResidualPredicates = null,
-    bool IsApply = false) : ILogicalOp;
+    bool IsApply = false,
+    bool IsNullAware = false) : ILogicalOp;
 
 public sealed record LogGroupBy(
     ILogicalOp Child,
     IReadOnlyList<string> GroupByColumns,
     bool HasAggregateExpressions,
-    bool HasGroupingSets = false) : ILogicalOp;
+    bool HasGroupingSets = false,
+    IReadOnlyList<string>? InputColumns = null) : ILogicalOp;
 
 public sealed record LogSort(ILogicalOp Child, IReadOnlyList<SortKey> OrderBy) : ILogicalOp;
 
 public sealed record LogSequenceProject(
     ILogicalOp Child,
     IReadOnlyList<string> PartitionByColumns,
-    IReadOnlyList<SortKey> OrderBy) : ILogicalOp;
+    IReadOnlyList<SortKey> OrderBy,
+    IReadOnlyList<string>? InputColumns = null) : ILogicalOp;
 
 public sealed record LogTop(
     ILogicalOp Child,

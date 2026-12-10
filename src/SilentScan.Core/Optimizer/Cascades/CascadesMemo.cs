@@ -162,15 +162,19 @@ public sealed class CascadesMemo
 
     private static string BuildCanonicalJoinGroupKey(int leftGroupId, int rightGroupId, LogJoin joinOp)
     {
-        if (joinOp.Kind is JoinKind.Inner or JoinKind.FullOuter && leftGroupId > rightGroupId)
+        var flags = $"{(joinOp.IsApply ? ":A" : "")}{(joinOp.IsNullAware ? ":N" : "")}";
+        var residualKey = joinOp.ResidualPredicates is { Count: > 0 }
+            ? $":R({string.Join("&", joinOp.ResidualPredicates.Select(BuildPredicateKey))})"
+            : string.Empty;
+        if (!joinOp.IsApply && !joinOp.IsNullAware && joinOp.Kind is JoinKind.Inner or JoinKind.FullOuter && leftGroupId > rightGroupId)
         {
             var flippedPreds = joinOp.Predicates
                 .Select(p => new JoinPredicate(p.RightColumnName, p.LeftColumnName, FlipComparison(p.Operator), p.RightTableAlias, p.LeftTableAlias))
                 .ToList();
-            return $"Join({joinOp.Kind}:{rightGroupId},{leftGroupId}:{BuildJoinPredicatesKey(flippedPreds)})";
+            return $"Join({joinOp.Kind}:{rightGroupId},{leftGroupId}:{BuildJoinPredicatesKey(flippedPreds)}{flags}{residualKey})";
         }
 
-        return $"Join({joinOp.Kind}:{leftGroupId},{rightGroupId}:{BuildJoinPredicatesKey(joinOp.Predicates)})";
+        return $"Join({joinOp.Kind}:{leftGroupId},{rightGroupId}:{BuildJoinPredicatesKey(joinOp.Predicates)}{flags}{residualKey})";
     }
 
     private static ComparisonOperator FlipComparison(ComparisonOperator op) => op switch
@@ -182,7 +186,7 @@ public sealed class CascadesMemo
         _ => op,
     };
 
-    private static double EstimateJoinGroupRows(
+    private double EstimateJoinGroupRows(
         MemoGroup left,
         MemoGroup right,
         LogJoin join,
@@ -201,12 +205,36 @@ public sealed class CascadesMemo
                 : Math.Max(right.EstimatedRows, rightTable.RowCount ?? right.EstimatedRows);
             var leftFilter = left.LogicalExpressions.Select(e => e.LogicalOp).OfType<LogSelect>().Select(s => s.Predicate).FirstOrDefault();
             var rightFilter = right.LogicalExpressions.Select(e => e.LogicalOp).OfType<LogSelect>().Select(s => s.Predicate).FirstOrDefault();
-            baseJoinRows = JoinCardinalityEstimator.EstimateRows(
-                new JoinInput(leftTable, leftBase, left.EstimatedRows, leftFilter),
-                new JoinInput(rightTable, rightBase, right.EstimatedRows, rightFilter),
-                join.Predicates,
-                join.Kind,
-                ceOptions);
+
+            var applyTopExpr = join.IsApply
+                ? right.LogicalExpressions.FirstOrDefault(e => e.LogicalOp is LogTop { ConstantCount: > 0 })
+                : null;
+            if (applyTopExpr is { LogicalOp: LogTop { ConstantCount: { } topK }, ChildGroupIds.Count: > 0 } && join.Predicates.Count > 0)
+            {
+                var rightChildGroup = _groups[applyTopExpr.ChildGroupIds[0]];
+                var rightUncappedRows = rightChildGroup.EstimatedRows;
+                var rightUncappedFilter = rightChildGroup.LogicalExpressions.Select(e => e.LogicalOp).OfType<LogSelect>().Select(s => s.Predicate).FirstOrDefault() ?? rightFilter;
+                var uncappedInner = JoinCardinalityEstimator.EstimateRows(
+                    new JoinInput(leftTable, leftBase, left.EstimatedRows, leftFilter),
+                    new JoinInput(rightTable, rightBase, rightUncappedRows, rightUncappedFilter),
+                    join.Predicates,
+                    JoinKind.Inner,
+                    ceOptions);
+                var perOuter = Math.Min(topK, uncappedInner / Math.Max(1.0, left.EstimatedRows));
+                var applyInnerRows = left.EstimatedRows * perOuter;
+                baseJoinRows = join.Kind == JoinKind.LeftOuter
+                    ? Math.Max(left.EstimatedRows, applyInnerRows)
+                    : CardinalityConstants.ApplyRowFloor(applyInnerRows, ceOptions.DisableOneRowFloor);
+            }
+            else
+            {
+                baseJoinRows = JoinCardinalityEstimator.EstimateRows(
+                    new JoinInput(leftTable, leftBase, left.EstimatedRows, leftFilter),
+                    new JoinInput(rightTable, rightBase, right.EstimatedRows, rightFilter),
+                    join.Predicates,
+                    join.Kind,
+                    ceOptions);
+            }
         }
         else if (join.Predicates.Count == 0)
         {
