@@ -36,6 +36,11 @@ public sealed record ColumnLikePredicate(
     int AverageColumnLength = 10,
     bool IsNot = false) : IFilterPredicate;
 
+public sealed record ColumnToColumnPredicate(
+    string LeftColumn,
+    ComparisonOperator Operator,
+    string RightColumn) : IFilterPredicate;
+
 public sealed record AndFilterPredicate(IReadOnlyList<IFilterPredicate> Children) : IFilterPredicate;
 
 public sealed record OrFilterPredicate(IReadOnlyList<IFilterPredicate> Children) : IFilterPredicate;
@@ -68,17 +73,24 @@ public static class FilterCardinalityEstimator
         ArgumentNullException.ThrowIfNull(options);
 
         var tableRows = Math.Max(1.0, table.RowCount ?? 1.0);
+        return EstimateSelectivityWithStat(table, predicate, tableRows, options, statOverride: null);
+    }
+
+    private static double EstimateSelectivityWithStat(
+        CatalogTable table,
+        IFilterPredicate predicate,
+        double tableRows,
+        CardinalityModelOptions options,
+        CatalogStatisticsInfo? statOverride)
+    {
         return predicate switch
         {
-            ColumnComparisonPredicate cmp => EstimateComparison(table, cmp, tableRows, options),
-            ColumnBetweenPredicate btw => EstimateBetween(table, btw, tableRows, options),
-            ColumnInListPredicate inList => inList.IsNot
-                ? CardinalityConstants.ClampSelectivity(1.0 - EstimateInList(table, inList, tableRows, options))
-                : EstimateInList(table, inList, tableRows, options),
-            ColumnNullPredicate nullPred => EstimateNull(table, nullPred, tableRows, options),
-            ColumnLikePredicate likePred => likePred.IsNot
-                ? CardinalityConstants.ClampSelectivity(1.0 - EstimateLike(table, likePred, tableRows, options))
-                : EstimateLike(table, likePred, tableRows, options),
+            ColumnComparisonPredicate cmp => EstimateComparison(table, cmp, tableRows, options, statOverride),
+            ColumnBetweenPredicate btw => EstimateBetween(table, btw, tableRows, options, statOverride),
+            ColumnInListPredicate inList => EstimateInListWithNegation(table, inList, tableRows, options, statOverride),
+            ColumnNullPredicate nullPred => EstimateNull(table, nullPred, tableRows, options, statOverride),
+            ColumnLikePredicate likePred => EstimateLikeWithNegation(table, likePred, tableRows, options, statOverride),
+            ColumnToColumnPredicate colCmp => EstimateColumnToColumn(table, colCmp, tableRows, options),
             AndFilterPredicate andPred => EstimateAnd(table, andPred.Children, tableRows, options),
             OrFilterPredicate orPred => EstimateOr(table, orPred.Children, options),
             OpaqueFilterPredicate opaque => CardinalityConstants.ClampSelectivity(opaque.FixedSelectivity ?? CardinalityConstants.SelectivityUnknown),
@@ -187,19 +199,67 @@ public static class FilterCardinalityEstimator
         return CardinalityConstants.ClampSelectivity(Math.Exp(logSum));
     }
 
+    private static CatalogStatisticsInfo? ResolveStatForColumn(
+        CatalogTable table,
+        string columnName,
+        CatalogStatisticsInfo? statOverride)
+    {
+        if (statOverride is not null
+            && statOverride.KeyColumns.Count > 0
+            && string.Equals(statOverride.KeyColumns[0], columnName, StringComparison.OrdinalIgnoreCase)
+            && statOverride.HistogramSteps.Count > 0)
+        {
+            return statOverride;
+        }
+
+        return HistogramEvaluator.FindLeadingColumnStatistics(table, columnName);
+    }
+
+    private static double EstimateColumnToColumn(
+        CatalogTable table,
+        ColumnToColumnPredicate colCmp,
+        double tableRows,
+        CardinalityModelOptions options)
+    {
+        if (string.Equals(colCmp.LeftColumn, colCmp.RightColumn, StringComparison.OrdinalIgnoreCase))
+        {
+            var stat = HistogramEvaluator.FindLeadingColumnStatistics(table, colCmp.LeftColumn);
+            var nullProb = stat is not null ? HistogramEvaluator.NullProbability(stat, tableRows) : 0.0;
+            return colCmp.Operator is ComparisonOperator.Equal or ComparisonOperator.GreaterThanOrEqual or ComparisonOperator.LessThanOrEqual
+                ? CardinalityConstants.ClampSelectivity(1.0 - nullProb)
+                : 0.0;
+        }
+
+        return colCmp.Operator switch
+        {
+            ComparisonOperator.Equal => CardinalityConstants.SelectivityEqual,
+            ComparisonOperator.NotEqual => CardinalityConstants.SelectivityNotEqual,
+            _ => CardinalityConstants.SelectivityGreaterThan,
+        };
+    }
+
     private static double EstimateComparison(
         CatalogTable table,
         ColumnComparisonPredicate cmp,
         double tableRows,
-        CardinalityModelOptions options)
+        CardinalityModelOptions options,
+        CatalogStatisticsInfo? statOverride = null)
     {
-        var stat = HistogramEvaluator.FindLeadingColumnStatistics(table, cmp.ColumnName);
+        var stat = ResolveStatForColumn(table, cmp.ColumnName, statOverride);
 
         if (cmp.Operator == ComparisonOperator.Equal
             && (cmp.IsUnknownVariable || cmp.ConstantValue is not null)
+            && statOverride is null
             && IsSingleColumnUniqueKey(table, cmp.ColumnName))
         {
-            return CardinalityConstants.ClampSelectivity(1.0 / tableRows);
+            var useUnique = options.EffectiveCompatibilityLevel < 160
+                || cmp.IsUnknownVariable
+                || stat is null
+                || HistogramEvaluator.IsValueInHistogramRange(stat, cmp.ConstantValue);
+            if (useUnique)
+            {
+                return CardinalityConstants.ClampSelectivity(1.0 / tableRows);
+            }
         }
 
         if (cmp.IsUnknownVariable)
@@ -307,7 +367,8 @@ public static class FilterCardinalityEstimator
         CatalogTable table,
         ColumnBetweenPredicate btw,
         double tableRows,
-        CardinalityModelOptions options)
+        CardinalityModelOptions options,
+        CatalogStatisticsInfo? statOverride = null)
     {
         if (btw.IsUnknownVariable)
         {
@@ -319,7 +380,7 @@ public static class FilterCardinalityEstimator
             return CombineAnd([CardinalityConstants.SelectivityGreaterThan, CardinalityConstants.SelectivityGreaterThan], options);
         }
 
-        var stat = HistogramEvaluator.FindLeadingColumnStatistics(table, btw.ColumnName);
+        var stat = ResolveStatForColumn(table, btw.ColumnName, statOverride);
         if (stat is not null)
         {
             return HistogramEvaluator.EvaluateInterval(stat, btw.LowValue, btw.LowInclusive, btw.HighValue, btw.HighInclusive, tableRows, options);
@@ -335,11 +396,35 @@ public static class FilterCardinalityEstimator
         return CardinalityConstants.SelectivityGreaterThan * CardinalityConstants.SelectivityGreaterThan;
     }
 
+    private static double EstimateInListWithNegation(
+        CatalogTable table,
+        ColumnInListPredicate inList,
+        double tableRows,
+        CardinalityModelOptions options,
+        CatalogStatisticsInfo? statOverride = null)
+    {
+        if (!inList.IsNot)
+        {
+            return EstimateInList(table, inList, tableRows, options, statOverride);
+        }
+
+        if (!inList.HasUnknownVariables && inList.Values.Any(v => v is null))
+        {
+            return 0.0;
+        }
+
+        var stat = ResolveStatForColumn(table, inList.ColumnName, statOverride);
+        var nullProb = stat is not null ? HistogramEvaluator.NullProbability(stat, tableRows) : 0.0;
+        var positiveSel = EstimateInList(table, inList, tableRows, options, statOverride);
+        return CardinalityConstants.ClampSelectivity(1.0 - positiveSel - nullProb);
+    }
+
     private static double EstimateInList(
         CatalogTable table,
         ColumnInListPredicate inList,
         double tableRows,
-        CardinalityModelOptions options)
+        CardinalityModelOptions options,
+        CatalogStatisticsInfo? statOverride = null)
     {
         if (inList.Values.Count == 0)
         {
@@ -350,14 +435,14 @@ public static class FilterCardinalityEstimator
         {
             var unknownTerms = new double[inList.Values.Count];
             var unknownEq = EstimateUnknownEquality(
-                HistogramEvaluator.FindLeadingColumnStatistics(table, inList.ColumnName),
+                ResolveStatForColumn(table, inList.ColumnName, statOverride),
                 tableRows,
                 options);
             Array.Fill(unknownTerms, unknownEq);
             return CombineOr(unknownTerms, options);
         }
 
-        var stat = HistogramEvaluator.FindLeadingColumnStatistics(table, inList.ColumnName);
+        var stat = ResolveStatForColumn(table, inList.ColumnName, statOverride);
         if (stat is not null)
         {
             var sum = 0.0;
@@ -403,30 +488,58 @@ public static class FilterCardinalityEstimator
         CatalogTable table,
         ColumnNullPredicate nullPred,
         double tableRows,
-        CardinalityModelOptions options)
+        CardinalityModelOptions options,
+        CatalogStatisticsInfo? statOverride = null)
     {
-        var stat = HistogramEvaluator.FindLeadingColumnStatistics(table, nullPred.ColumnName);
+        var stat = ResolveStatForColumn(table, nullPred.ColumnName, statOverride);
         if (stat is null || stat.HistogramSteps.Count == 0)
         {
-            var isNullGuess = NoStatsEqualitySelectivity(tableRows, options);
             return nullPred.IsNotNull
-                ? CardinalityConstants.ClampSelectivity(1.0 - isNullGuess)
-                : isNullGuess;
+                ? CardinalityConstants.SelectivityNotEqual
+                : NoStatsEqualitySelectivity(tableRows, options);
         }
 
         return HistogramEvaluator.EvaluateNullCheck(stat, nullPred.IsNotNull, tableRows);
     }
 
-    private static double EstimateLike(CatalogTable table, ColumnLikePredicate likePred, double tableRows, CardinalityModelOptions options)
+    private static double EstimateLikeWithNegation(
+        CatalogTable table,
+        ColumnLikePredicate likePred,
+        double tableRows,
+        CardinalityModelOptions options,
+        CatalogStatisticsInfo? statOverride = null)
+    {
+        var positiveSel = EstimateLike(table, likePred, tableRows, options, statOverride);
+        if (!likePred.IsNot)
+        {
+            return positiveSel;
+        }
+
+        var stat = ResolveStatForColumn(table, likePred.ColumnName, statOverride);
+        var nullProb = stat is not null ? HistogramEvaluator.NullProbability(stat, tableRows) : 0.0;
+        return CardinalityConstants.ClampSelectivity(1.0 - positiveSel - nullProb);
+    }
+
+    private static double EstimateLike(
+        CatalogTable table,
+        ColumnLikePredicate likePred,
+        double tableRows,
+        CardinalityModelOptions options,
+        CatalogStatisticsInfo? statOverride = null)
     {
         if (options.Estimator == CardinalityEstimator.New)
         {
-            if (!likePred.IsUnknownPattern
-                && !string.IsNullOrEmpty(likePred.Pattern)
-                && TryExtractLiteralPrefix(likePred.Pattern, out var prefix))
+            if (!likePred.IsUnknownPattern && !string.IsNullOrEmpty(likePred.Pattern))
             {
-                var stat = HistogramEvaluator.FindLeadingColumnStatistics(table, likePred.ColumnName);
-                if (stat is not null)
+                var stat = ResolveStatForColumn(table, likePred.ColumnName, statOverride);
+                if (likePred.Pattern.IndexOfAny(['%', '_', '[']) < 0)
+                {
+                    return stat is not null
+                        ? HistogramEvaluator.EvaluateEquality(stat, likePred.Pattern, tableRows, options)
+                        : NoStatsEqualitySelectivity(tableRows, options);
+                }
+
+                if (TryExtractLiteralPrefix(likePred.Pattern, out var prefix) && stat is not null)
                 {
                     var upper = NextPrefix(prefix);
                     return HistogramEvaluator.EvaluateInterval(stat, prefix, true, upper, false, tableRows, options);
@@ -525,10 +638,50 @@ public static class FilterCardinalityEstimator
             return 1.0;
         }
 
-        var merged = MergeSameColumnRangeBounds(children);
+        if (!TryNormalizeAndConjuncts(children, out var merged))
+        {
+            return 0.0;
+        }
+
+        if (merged.Count == 0)
+        {
+            return 1.0;
+        }
+
         var uniqueCap = HasUniqueKeyEquality(table, merged)
             ? CardinalityConstants.ClampSelectivity(1.0 / tableRows)
             : 1.0;
+
+        if (HistogramEvaluator.TryFindMatchingFilteredStatistics(table, merged, options, out var filteredStat, out var remainingConjuncts)
+            && filteredStat is not null)
+        {
+            var filteredRows = HistogramEvaluator.TotalHistogramRows(filteredStat, tableRows);
+            var filteredBaseSel = CardinalityConstants.ClampSelectivity(filteredRows / tableRows);
+            var keyCol = filteredStat.KeyColumns[0];
+            var keyConjuncts = new List<double>();
+            var otherConjuncts = new List<double>();
+            foreach (var rem in remainingConjuncts)
+            {
+                if (TargetsColumn(rem, keyCol))
+                {
+                    keyConjuncts.Add(EstimateSelectivityWithStat(table, rem, filteredRows, options, filteredStat));
+                }
+                else
+                {
+                    otherConjuncts.Add(EstimateSelectivityWithStat(table, rem, tableRows, options, statOverride: null));
+                }
+            }
+
+            var keyCombined = keyConjuncts.Count == 0 ? 1.0 : CombineAnd(keyConjuncts, options);
+            var jointFilteredSel = CardinalityConstants.ClampSelectivity(filteredBaseSel * keyCombined);
+            if (otherConjuncts.Count == 0)
+            {
+                return Math.Min(uniqueCap, jointFilteredSel);
+            }
+
+            otherConjuncts.Insert(0, jointFilteredSel);
+            return Math.Min(uniqueCap, CombineAnd(otherConjuncts, options));
+        }
 
         if (TryEstimateWithMultiColumnDensity(table, merged, tableRows, options, out var multiDensitySel))
         {
@@ -567,6 +720,16 @@ public static class FilterCardinalityEstimator
 
         return Math.Min(uniqueCap, CombineAnd(selectivities, options));
     }
+
+    private static bool TargetsColumn(IFilterPredicate predicate, string columnName) => predicate switch
+    {
+        ColumnComparisonPredicate cmp => string.Equals(cmp.ColumnName, columnName, StringComparison.OrdinalIgnoreCase),
+        ColumnBetweenPredicate btw => string.Equals(btw.ColumnName, columnName, StringComparison.OrdinalIgnoreCase),
+        ColumnInListPredicate inList => string.Equals(inList.ColumnName, columnName, StringComparison.OrdinalIgnoreCase),
+        ColumnNullPredicate nullPred => string.Equals(nullPred.ColumnName, columnName, StringComparison.OrdinalIgnoreCase),
+        ColumnLikePredicate likePred => string.Equals(likePred.ColumnName, columnName, StringComparison.OrdinalIgnoreCase),
+        _ => false,
+    };
 
     private static bool IsNoStatsEqualityGuess(CatalogTable table, IFilterPredicate predicate) =>
         predicate is ColumnComparisonPredicate { Operator: ComparisonOperator.Equal } cmp
@@ -654,16 +817,64 @@ public static class FilterCardinalityEstimator
         return true;
     }
 
-    private static List<IFilterPredicate> MergeSameColumnRangeBounds(IReadOnlyList<IFilterPredicate> children)
+    private static bool TryNormalizeAndConjuncts(IReadOnlyList<IFilterPredicate> children, out List<IFilterPredicate> normalized)
     {
+        normalized = [];
+        var flat = new List<IFilterPredicate>();
+        foreach (var child in children)
+        {
+            flat.AddRange(FilterPredicateSubsumption.FlattenAndConjuncts(child));
+        }
+
         var remaining = new List<IFilterPredicate>();
         var lowerBounds = new Dictionary<string, (ComparisonOperator Op, object? Value)>(StringComparer.OrdinalIgnoreCase);
         var upperBounds = new Dictionary<string, (ComparisonOperator Op, object? Value)>(StringComparer.OrdinalIgnoreCase);
+        var equalities = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+        var nullChecks = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var child in children)
+        foreach (var child in flat)
         {
+            if (child is ColumnNullPredicate nullPred)
+            {
+                if (nullChecks.TryGetValue(nullPred.ColumnName, out var prevIsNotNull))
+                {
+                    if (prevIsNotNull != nullPred.IsNotNull)
+                    {
+                        return false;
+                    }
+                }
+                else
+                {
+                    nullChecks[nullPred.ColumnName] = nullPred.IsNotNull;
+                }
+
+                continue;
+            }
+
+            if (child is ColumnComparisonPredicate { IsUnknownVariable: false, Operator: ComparisonOperator.Equal } eqCmp)
+            {
+                if (eqCmp.ConstantValue is null)
+                {
+                    return false;
+                }
+
+                if (equalities.TryGetValue(eqCmp.ColumnName, out var prevVal))
+                {
+                    if (HistogramEvaluator.CompareKeys(eqCmp.ConstantValue, prevVal) != 0)
+                    {
+                        return false;
+                    }
+                }
+                else
+                {
+                    equalities[eqCmp.ColumnName] = eqCmp.ConstantValue;
+                }
+
+                continue;
+            }
+
             if (child is ColumnComparisonPredicate { IsUnknownVariable: false, ConstantValue: not null } cmp
-                && (cmp.Operator is ComparisonOperator.GreaterThan or ComparisonOperator.GreaterThanOrEqual))
+                && cmp.Operator is ComparisonOperator.GreaterThan or ComparisonOperator.GreaterThanOrEqual)
             {
                 if (!lowerBounds.TryGetValue(cmp.ColumnName, out var existing)
                     || IsTighterLowerBound(cmp.Operator, cmp.ConstantValue, existing.Op, existing.Value))
@@ -675,7 +886,7 @@ public static class FilterCardinalityEstimator
             }
 
             if (child is ColumnComparisonPredicate { IsUnknownVariable: false, ConstantValue: not null } cmpHi
-                && (cmpHi.Operator is ComparisonOperator.LessThan or ComparisonOperator.LessThanOrEqual))
+                && cmpHi.Operator is ComparisonOperator.LessThan or ComparisonOperator.LessThanOrEqual)
             {
                 if (!upperBounds.TryGetValue(cmpHi.ColumnName, out var existing)
                     || IsTighterUpperBound(cmpHi.Operator, cmpHi.ConstantValue, existing.Op, existing.Value))
@@ -686,13 +897,104 @@ public static class FilterCardinalityEstimator
                 continue;
             }
 
+            if (child is ColumnBetweenPredicate { IsUnknownVariable: false, LowValue: not null, HighValue: not null } btw)
+            {
+                var lowOp = btw.LowInclusive ? ComparisonOperator.GreaterThanOrEqual : ComparisonOperator.GreaterThan;
+                var highOp = btw.HighInclusive ? ComparisonOperator.LessThanOrEqual : ComparisonOperator.LessThan;
+                if (!lowerBounds.TryGetValue(btw.ColumnName, out var existingLow)
+                    || IsTighterLowerBound(lowOp, btw.LowValue, existingLow.Op, existingLow.Value))
+                {
+                    lowerBounds[btw.ColumnName] = (lowOp, btw.LowValue);
+                }
+
+                if (!upperBounds.TryGetValue(btw.ColumnName, out var existingHigh)
+                    || IsTighterUpperBound(highOp, btw.HighValue, existingHigh.Op, existingHigh.Value))
+                {
+                    upperBounds[btw.ColumnName] = (highOp, btw.HighValue);
+                }
+
+                continue;
+            }
+
             remaining.Add(child);
+        }
+
+        foreach (var (col, isNotNull) in nullChecks)
+        {
+            if (!isNotNull)
+            {
+                if (equalities.ContainsKey(col) || lowerBounds.ContainsKey(col) || upperBounds.ContainsKey(col))
+                {
+                    return false;
+                }
+
+                if (remaining.Any(r => IsNullRejectingForColumn(r, col)))
+                {
+                    return false;
+                }
+
+                remaining.Add(new ColumnNullPredicate(col, IsNotNull: false));
+            }
+            else
+            {
+                var alreadyImplied = equalities.ContainsKey(col)
+                    || lowerBounds.ContainsKey(col)
+                    || upperBounds.ContainsKey(col)
+                    || remaining.Any(r => IsNullRejectingForColumn(r, col));
+                if (!alreadyImplied)
+                {
+                    remaining.Add(new ColumnNullPredicate(col, IsNotNull: true));
+                }
+            }
+        }
+
+        foreach (var (col, eqVal) in equalities)
+        {
+            if (lowerBounds.Remove(col, out var lower))
+            {
+                var cmp = HistogramEvaluator.CompareKeys(eqVal, lower.Value);
+                if (cmp < 0 || (cmp == 0 && lower.Op == ComparisonOperator.GreaterThan))
+                {
+                    return false;
+                }
+            }
+
+            if (upperBounds.Remove(col, out var upper))
+            {
+                var cmp = HistogramEvaluator.CompareKeys(eqVal, upper.Value);
+                if (cmp > 0 || (cmp == 0 && upper.Op == ComparisonOperator.LessThan))
+                {
+                    return false;
+                }
+            }
+
+            for (var i = remaining.Count - 1; i >= 0; i--)
+            {
+                if (remaining[i] is ColumnComparisonPredicate { IsUnknownVariable: false, Operator: ComparisonOperator.NotEqual } neq
+                    && string.Equals(neq.ColumnName, col, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (neq.ConstantValue is not null && HistogramEvaluator.CompareKeys(eqVal, neq.ConstantValue) == 0)
+                    {
+                        return false;
+                    }
+
+                    remaining.RemoveAt(i);
+                }
+            }
+
+            remaining.Add(new ColumnComparisonPredicate(col, ComparisonOperator.Equal, eqVal, IsUnknownVariable: false));
         }
 
         foreach (var (col, lower) in lowerBounds)
         {
             if (upperBounds.Remove(col, out var upper))
             {
+                var cmp = HistogramEvaluator.CompareKeys(lower.Value, upper.Value);
+                if (cmp > 0 || (cmp == 0 && (lower.Op == ComparisonOperator.GreaterThan || upper.Op == ComparisonOperator.LessThan)))
+                {
+                    return false;
+                }
+
                 remaining.Add(new ColumnBetweenPredicate(
                     col,
                     lower.Value,
@@ -712,8 +1014,18 @@ public static class FilterCardinalityEstimator
             remaining.Add(new ColumnComparisonPredicate(col, upper.Op, upper.Value, IsUnknownVariable: false));
         }
 
-        return remaining;
+        normalized = remaining;
+        return true;
     }
+
+    private static bool IsNullRejectingForColumn(IFilterPredicate predicate, string columnName) => predicate switch
+    {
+        ColumnComparisonPredicate cmp => string.Equals(cmp.ColumnName, columnName, StringComparison.OrdinalIgnoreCase),
+        ColumnBetweenPredicate btw => string.Equals(btw.ColumnName, columnName, StringComparison.OrdinalIgnoreCase),
+        ColumnInListPredicate inList => string.Equals(inList.ColumnName, columnName, StringComparison.OrdinalIgnoreCase),
+        ColumnLikePredicate likePred => string.Equals(likePred.ColumnName, columnName, StringComparison.OrdinalIgnoreCase),
+        _ => false,
+    };
 
     private static bool IsTighterLowerBound(ComparisonOperator newOp, object? newVal, ComparisonOperator oldOp, object? oldVal)
     {

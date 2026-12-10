@@ -28,6 +28,93 @@ public static class HistogramEvaluator
             .FirstOrDefault();
     }
 
+    public static bool IsValueInHistogramRange(CatalogStatisticsInfo stat, object? value)
+    {
+        ArgumentNullException.ThrowIfNull(stat);
+        if (value is null)
+        {
+            return false;
+        }
+
+        var nonNullSteps = stat.HistogramSteps.Where(s => s.RangeHighKey is not null).ToList();
+        if (nonNullSteps.Count == 0)
+        {
+            return false;
+        }
+
+        return CompareKeys(value, nonNullSteps[0].RangeHighKey) >= 0
+            && CompareKeys(value, nonNullSteps[^1].RangeHighKey) <= 0;
+    }
+
+    public static bool TryFindMatchingFilteredStatistics(
+        CatalogTable table,
+        IReadOnlyList<IFilterPredicate> queryConjuncts,
+        CardinalityModelOptions options,
+        out CatalogStatisticsInfo? matchedStat,
+        out List<IFilterPredicate> remainingConjuncts)
+    {
+        ArgumentNullException.ThrowIfNull(table);
+        ArgumentNullException.ThrowIfNull(queryConjuncts);
+        ArgumentNullException.ThrowIfNull(options);
+
+        matchedStat = null;
+        remainingConjuncts = [];
+
+        if (options.EffectiveCompatibilityLevel < 130 && !options.QueryOptimizerHotfixesEnabled)
+        {
+            return false;
+        }
+
+        CatalogStatisticsInfo? bestStat = null;
+        List<IFilterPredicate>? bestRemaining = null;
+        var bestRows = double.MaxValue;
+
+        foreach (var stat in table.EffectiveStatistics)
+        {
+            if (string.IsNullOrWhiteSpace(stat.FilterDefinition)
+                || stat.HistogramSteps.Count == 0
+                || stat.KeyColumns.Count == 0)
+            {
+                continue;
+            }
+
+            if (!FilterPredicateSubsumption.TryMatchFilteredStatistics(queryConjuncts, stat.FilterDefinition, table, out var remaining))
+            {
+                continue;
+            }
+
+            var hasRemainingOnKey = remaining.Any(r => PredicateTargetsColumn(r, stat.KeyColumns[0]));
+            var statRows = TotalHistogramRows(stat, table.RowCount ?? 1.0);
+            if (bestStat is null
+                || (hasRemainingOnKey && !bestRemaining!.Any(r => PredicateTargetsColumn(r, bestStat.KeyColumns[0])))
+                || statRows < bestRows)
+            {
+                bestStat = stat;
+                bestRemaining = remaining;
+                bestRows = statRows;
+            }
+        }
+
+        if (bestStat is null || bestRemaining is null)
+        {
+            return false;
+        }
+
+        matchedStat = bestStat;
+        remainingConjuncts = bestRemaining;
+        return true;
+    }
+
+    private static bool PredicateTargetsColumn(IFilterPredicate predicate, string columnName) => predicate switch
+    {
+        ColumnComparisonPredicate cmp => string.Equals(cmp.ColumnName, columnName, StringComparison.OrdinalIgnoreCase),
+        ColumnBetweenPredicate btw => string.Equals(btw.ColumnName, columnName, StringComparison.OrdinalIgnoreCase),
+        ColumnInListPredicate inList => string.Equals(inList.ColumnName, columnName, StringComparison.OrdinalIgnoreCase),
+        ColumnNullPredicate nullPred => string.Equals(nullPred.ColumnName, columnName, StringComparison.OrdinalIgnoreCase),
+        ColumnLikePredicate likePred => string.Equals(likePred.ColumnName, columnName, StringComparison.OrdinalIgnoreCase),
+        _ => false,
+    };
+
     public static double? FindMultiColumnDensity(CatalogTable table, IReadOnlyList<string> columns)
     {
         ArgumentNullException.ThrowIfNull(table);

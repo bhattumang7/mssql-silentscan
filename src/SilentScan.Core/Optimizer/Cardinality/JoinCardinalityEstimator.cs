@@ -205,7 +205,7 @@ public static class JoinCardinalityEstimator
 
         if (leftStat is not null && rightStat is not null)
         {
-            return EstimateHistogramEquijoinSelectivity(left, right, leftStat, rightStat, useSimple);
+            return EstimateHistogramEquijoinSelectivity(left, right, leftStat, rightStat, useSimple, options);
         }
 
         var leftDistinct = ResolveJoinColumnDistinct(left, predicate.LeftColumnName, leftStat, useSimple);
@@ -315,9 +315,17 @@ public static class JoinCardinalityEstimator
                 }
             }
 
-            if (eInt.BoundaryEqualRows > 0 && oInt.BoundaryEqualRows > 0)
+            if (eInt.BoundaryEqualRows > 0)
             {
-                matchedExposedRows += useSimpleContainment ? eInt.BoundaryEqualRows * scaleExposed : eInt.BoundaryEqualRows;
+                if (oInt.BoundaryEqualRows > 0 || oInt.RangeDistinct >= 1.0)
+                {
+                    matchedExposedRows += useSimpleContainment ? eInt.BoundaryEqualRows * scaleExposed : eInt.BoundaryEqualRows;
+                }
+                else if (oInt.RangeDistinct > 0.0)
+                {
+                    var prob = Math.Min(1.0, oInt.RangeDistinct);
+                    matchedExposedRows += (useSimpleContainment ? eInt.BoundaryEqualRows * scaleExposed : eInt.BoundaryEqualRows) * prob;
+                }
             }
 
             prevBound = bound;
@@ -332,7 +340,8 @@ public static class JoinCardinalityEstimator
         JoinInput right,
         CatalogStatisticsInfo leftStat,
         CatalogStatisticsInfo rightStat,
-        bool useSimpleContainment)
+        bool useSimpleContainment,
+        CardinalityModelOptions options)
     {
         var leftTotalBase = Math.Max(1.0, HistogramEvaluator.TotalHistogramRows(leftStat, left.BaseRows));
         var rightTotalBase = Math.Max(1.0, HistogramEvaluator.TotalHistogramRows(rightStat, right.BaseRows));
@@ -347,7 +356,9 @@ public static class JoinCardinalityEstimator
             return 1.0 / Math.Max(leftTotalBase, rightTotalBase);
         }
 
-        var boundaries = CollectMergedBoundaries(leftSteps, rightSteps);
+        var boundaries = options.UseFineHistogramJoinAlignment
+            ? CollectMergedBoundaries(leftSteps, rightSteps)
+            : CollectCoarseBoundaries(leftSteps, rightSteps);
         var joinedRows = 0.0;
         object? prevBound = null;
 
@@ -366,6 +377,18 @@ public static class JoinCardinalityEstimator
                 joinedRows += ComputeBoundaryJoinRows(
                     leftInterval.BoundaryEqualRows, rightInterval.BoundaryEqualRows, scaleL, scaleR, useSimpleContainment);
             }
+            else if (leftInterval.BoundaryEqualRows > 0 && rightInterval.BoundaryEqualRows <= 0 && rightInterval.RangeDistinct > 0 && rightInterval.RangeRows > 0)
+            {
+                var rightAvg = rightInterval.RangeRows / Math.Max(1.0, rightInterval.RangeDistinct);
+                joinedRows += ComputeBoundaryJoinRows(
+                    leftInterval.BoundaryEqualRows, rightAvg, scaleL, scaleR, useSimpleContainment);
+            }
+            else if (rightInterval.BoundaryEqualRows > 0 && leftInterval.BoundaryEqualRows <= 0 && leftInterval.RangeDistinct > 0 && leftInterval.RangeRows > 0)
+            {
+                var leftAvg = leftInterval.RangeRows / Math.Max(1.0, leftInterval.RangeDistinct);
+                joinedRows += ComputeBoundaryJoinRows(
+                    leftAvg, rightInterval.BoundaryEqualRows, scaleL, scaleR, useSimpleContainment);
+            }
 
             prevBound = bound;
         }
@@ -374,7 +397,16 @@ public static class JoinCardinalityEstimator
             ? Math.Max(1.0, leftTotalBase * scaleL) * Math.Max(1.0, rightTotalBase * scaleR)
             : leftTotalBase * rightTotalBase;
 
-        return CardinalityConstants.ClampSelectivity(joinedRows / denom);
+        var sel = CardinalityConstants.ClampSelectivity(joinedRows / denom);
+        if (!options.DisableRedundantFilterJoinAdjustment
+            && !useSimpleContainment
+            && joinedRows > 0.0
+            && (scaleL < 1.0 || scaleR < 1.0))
+        {
+            sel = Math.Max(sel, 1.0 / Math.Max(leftTotalBase, rightTotalBase));
+        }
+
+        return sel;
     }
 
     private static double ComputeIntervalJoinRows(
@@ -436,6 +468,24 @@ public static class JoinCardinalityEstimator
             if (distinct.Count == 0 || HistogramEvaluator.CompareKeys(distinct[^1], item) != 0)
             {
                 distinct.Add(item);
+            }
+        }
+
+        return distinct;
+    }
+
+    private static List<object> CollectCoarseBoundaries(
+        List<CatalogHistogramStep> leftSteps,
+        List<CatalogHistogramStep> rightSteps)
+    {
+        var coarser = leftSteps.Count <= rightSteps.Count ? leftSteps : rightSteps;
+        var distinct = new List<object>(coarser.Count);
+        foreach (var step in coarser)
+        {
+            var key = step.RangeHighKey!;
+            if (distinct.Count == 0 || HistogramEvaluator.CompareKeys(distinct[^1], key) != 0)
+            {
+                distinct.Add(key);
             }
         }
 

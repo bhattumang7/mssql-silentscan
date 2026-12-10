@@ -277,6 +277,65 @@ public sealed class CardinalityEstimatorParityOracleTests : IAsyncLifetime
             0.15);
     }
 
+    [Fact]
+    public async Task FilteredStats130_AndNotInNulls_MatchSqlServer2025()
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            $"""
+            ALTER DATABASE [{_databaseName}] SET COMPATIBILITY_LEVEL = 130;
+            GO
+            CREATE TABLE dbo.FiltOrders (
+                Id INT NOT NULL PRIMARY KEY CLUSTERED,
+                Cat INT NOT NULL,
+                Sub INT NOT NULL,
+                Tag INT NULL
+            );
+            GO
+            WITH N AS (
+                SELECT TOP (2000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n
+                FROM sys.all_objects a CROSS JOIN sys.all_objects b
+            )
+            INSERT INTO dbo.FiltOrders (Id, Cat, Sub, Tag)
+            SELECT n,
+                   CASE WHEN n <= 200 THEN 1 ELSE 2 END,
+                   CASE WHEN n <= 200 THEN (n % 2) + 1 ELSE (n % 100) + 1 END,
+                   CASE WHEN n <= 1000 THEN NULL ELSE n % 10 END
+            FROM N;
+            GO
+            CREATE STATISTICS ST_Cat ON dbo.FiltOrders (Cat) WITH FULLSCAN;
+            CREATE STATISTICS ST_Filt_Sub_Cat1 ON dbo.FiltOrders (Sub) WHERE Cat = 1 WITH FULLSCAN;
+            CREATE STATISTICS ST_Tag ON dbo.FiltOrders (Tag) WITH FULLSCAN;
+            """,
+            _databaseName);
+
+        var connectionString = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connectionString).ReadAsync();
+        var table = catalog.Find("dbo.FiltOrders")!;
+        var opts130 = CardinalityModelOptions.New(130);
+
+        await AssertParityAsync(
+            connectionString,
+            "SELECT Id FROM dbo.FiltOrders WHERE Cat = 1 AND Sub = 1;",
+            FilterCardinalityEstimator.EstimateRows(
+                table,
+                new AndFilterPredicate(
+                [
+                    new ColumnComparisonPredicate("Cat", ComparisonOperator.Equal, 1),
+                    new ColumnComparisonPredicate("Sub", ComparisonOperator.Equal, 1)
+                ]),
+                opts130),
+            0.20);
+
+        await AssertParityAsync(
+            connectionString,
+            "SELECT Id FROM dbo.FiltOrders WHERE Tag NOT IN (1, 2);",
+            FilterCardinalityEstimator.EstimateRows(
+                table,
+                new ColumnInListPredicate("Tag", [1, 2], IsNot: true),
+                opts130),
+            0.20);
+    }
+
     private static async Task<double> GetShowplanStatementEstimateRowsAsync(string connectionString, string sql)
     {
         await using var connection = new SqlConnection(connectionString);

@@ -20,7 +20,13 @@ public sealed record CardinalityModelOptions(
     bool DisableAscendingKeyLogic = false,
     bool DisableOneRowFloor = false,
     bool DeferredTableVariableCompilation = true,
-    bool AssumeCorrelatedDistinctValues = false)
+    bool AssumeCorrelatedDistinctValues = false,
+    bool UseFineHistogramJoinAlignment = false,
+    bool DisableRedundantFilterJoinAdjustment = false,
+    bool ForceMstvfOneRow = false,
+    double? MstvfRowOverride = null,
+    bool InterleavedExecutionEnabled = true,
+    bool LikeJoinUsesMinCard = true)
 {
     public static CardinalityModelOptions Legacy(int compatibilityLevel = 110) => new(
         Estimator: CardinalityEstimator.Legacy,
@@ -30,7 +36,10 @@ public sealed record CardinalityModelOptions(
         AssumeJoinPredicateDependsOnFilters: true,
         DisableAscendingKeyLogic: false,
         DisableOneRowFloor: false,
-        DeferredTableVariableCompilation: compatibilityLevel >= 150);
+        DeferredTableVariableCompilation: compatibilityLevel >= 150,
+        UseFineHistogramJoinAlignment: true,
+        InterleavedExecutionEnabled: compatibilityLevel >= 140,
+        LikeJoinUsesMinCard: compatibilityLevel >= 130);
 
     public static CardinalityModelOptions New(int compatibilityLevel = 160) => new(
         Estimator: CardinalityEstimator.New,
@@ -40,7 +49,10 @@ public sealed record CardinalityModelOptions(
         AssumeJoinPredicateDependsOnFilters: false,
         DisableAscendingKeyLogic: false,
         DisableOneRowFloor: false,
-        DeferredTableVariableCompilation: compatibilityLevel >= 150);
+        DeferredTableVariableCompilation: compatibilityLevel >= 150,
+        UseFineHistogramJoinAlignment: false,
+        InterleavedExecutionEnabled: compatibilityLevel >= 140,
+        LikeJoinUsesMinCard: compatibilityLevel >= 130);
 
     public static CardinalityModelOptions From(DatabaseCatalog catalog, IList<OptimizerHint>? hints = null)
     {
@@ -49,6 +61,7 @@ public sealed record CardinalityModelOptions(
         var model = env.ForStatement(hints ?? []);
 
         var level = model.OptimizerLevel ?? catalog.CompatibilityLevel ?? 160;
+        var preLevel = model.PreOptimizerLevel ?? level;
         var estimator = model.Estimator ?? (level >= 120 ? CardinalityEstimator.New : CardinalityEstimator.Legacy);
         var hotfixes = model.HotfixSwitch == Knowledge.Yes;
         var effectiveHints = model.EffectiveHints;
@@ -64,7 +77,20 @@ public sealed record CardinalityModelOptions(
             && (StatementHints.UsesHint(effectiveHints, "ASSUME_CORRELATED_DISTINCT_VALUES")
                 || model.TraceFlagActive(10074) == Knowledge.Yes);
 
-        var deferredTv = ResolveDeferredTableVariableCompilation(catalog, model, effectiveHints, model.PreOptimizerLevel ?? level);
+        var deferredTv = ResolveDeferredTableVariableCompilation(catalog, model, effectiveHints, preLevel);
+        var useFineAlignment = estimator == CardinalityEstimator.Legacy || model.TraceFlagActive(9474) == Knowledge.Yes;
+        var disableRedundantFilterJoinAdj = model.TraceFlagActive(9491) == Knowledge.Yes;
+        var forceMstvfOneRow = model.TraceFlagActive(9488) == Knowledge.Yes;
+        double? mstvfOverride = model.TraceFlagActive(2384) == Knowledge.Yes
+            ? 3.0
+            : (estimator == CardinalityEstimator.Legacy && model.TraceFlagActive(2385) == Knowledge.Yes
+                ? 100.0
+                : (model.TraceFlagActive(2386) == Knowledge.Yes ? 10000.0 : null));
+        var interleavedExecution = preLevel >= 140
+            && !catalog.IsScopedConfigurationDisabled("INTERLEAVED_EXECUTION_TVF")
+            && !StatementHints.UsesHint(effectiveHints, "DISABLE_INTERLEAVED_EXECUTION_TVF")
+            && model.TraceFlagActive(11005) != Knowledge.Yes;
+        var likeJoinMinCard = level >= 130 || model.TraceFlagActive(4131) == Knowledge.Yes;
 
         return new CardinalityModelOptions(
             Estimator: estimator,
@@ -75,7 +101,13 @@ public sealed record CardinalityModelOptions(
             DisableAscendingKeyLogic: disableAscendingKey,
             DisableOneRowFloor: disableOneRowFloor,
             DeferredTableVariableCompilation: deferredTv,
-            AssumeCorrelatedDistinctValues: correlatedDistinct);
+            AssumeCorrelatedDistinctValues: correlatedDistinct,
+            UseFineHistogramJoinAlignment: useFineAlignment,
+            DisableRedundantFilterJoinAdjustment: disableRedundantFilterJoinAdj,
+            ForceMstvfOneRow: forceMstvfOneRow,
+            MstvfRowOverride: mstvfOverride,
+            InterleavedExecutionEnabled: interleavedExecution,
+            LikeJoinUsesMinCard: likeJoinMinCard);
     }
 
     private static FilterCombinationStrategy ResolveFilterStrategy(

@@ -248,4 +248,124 @@ public sealed class CardinalityEstimatorUnitTests
         var uniqueGroupBy = GroupByAndTopCardinalityEstimator.EstimateGroupBy(table, ["Id"], 10000, 2500, opts160);
         Assert.Equal(2500.0, uniqueGroupBy, 1);
     }
+
+    [Fact]
+    public void FilteredStats130_IsNotNullNoStats_NotInNulls_Contradictions_AndJoinBoundaryMatch()
+    {
+        var intType = new SqlType(SqlTypeCategory.Int);
+        var catStat = new CatalogStatisticsInfo(
+            "ST_Cat",
+            false,
+            false,
+            ["Cat"],
+            Properties: new CatalogStatisticsProperties(10000, 10000, 2, 10000, 0),
+            HistogramStepsRaw:
+            [
+                new CatalogHistogramStep(1, "1", 0.0, 1000.0, 0.0, 0.0),
+                new CatalogHistogramStep(2, "2", 0.0, 9000.0, 0.0, 0.0),
+            ],
+            DensityVectorRaw: [new CatalogDensityVectorEntry(["Cat"], 0.5, 2.0)]);
+        var subFilteredStat = new CatalogStatisticsInfo(
+            "ST_Sub_Cat1",
+            false,
+            false,
+            ["SubCat"],
+            FilterDefinition: "([Cat]=(1))",
+            Properties: new CatalogStatisticsProperties(1000, 1000, 2, 10000, 0),
+            HistogramStepsRaw:
+            [
+                new CatalogHistogramStep(5, "5", 0.0, 400.0, 0.0, 0.0),
+                new CatalogHistogramStep(10, "10", 500.0, 100.0, 4.0, 125.0),
+            ],
+            DensityVectorRaw: [new CatalogDensityVectorEntry(["SubCat"], 0.2, 5.0)]);
+        var nullableStat = new CatalogStatisticsInfo(
+            "ST_Tag",
+            false,
+            false,
+            ["Tag"],
+            Properties: new CatalogStatisticsProperties(10000, 10000, 3, 10000, 0),
+            HistogramStepsRaw:
+            [
+                new CatalogHistogramStep(null, null, 0.0, 2000.0, 0.0, 0.0),
+                new CatalogHistogramStep(1, "1", 0.0, 1000.0, 0.0, 0.0),
+                new CatalogHistogramStep(2, "2", 0.0, 7000.0, 0.0, 0.0),
+            ],
+            DensityVectorRaw: [new CatalogDensityVectorEntry(["Tag"], 0.5, 2.0)]);
+
+        var table = new CatalogTable(
+            "dbo", "Filt", CatalogTableKind.Table,
+            [
+                new CatalogColumn("Id", intType, false, false, false, false),
+                new CatalogColumn("Cat", intType, false, false, false, false),
+                new CatalogColumn("SubCat", intType, false, false, false, false),
+                new CatalogColumn("Tag", intType, true, false, false, false),
+                new CatalogColumn("NoStatCol", intType, true, false, false, false),
+            ],
+            [new CatalogIndex("PK_Filt", CatalogIndexKind.PrimaryKey, true, ["Id"], [], IsClustered: true)],
+            "dbo.Filt", 0, Statistics: [catStat, subFilteredStat, nullableStat], RowCount: 10000);
+
+        var opts120 = CardinalityModelOptions.New(120);
+        var opts130 = CardinalityModelOptions.New(130);
+
+        var filtPred = new AndFilterPredicate(
+        [
+            new ColumnComparisonPredicate("Cat", ComparisonOperator.Equal, 1),
+            new ColumnComparisonPredicate("SubCat", ComparisonOperator.Equal, 5),
+        ]);
+        var est130 = FilterCardinalityEstimator.EstimateRows(table, filtPred, opts130);
+        var est120 = FilterCardinalityEstimator.EstimateRows(table, filtPred, opts120);
+        Assert.Equal(400.0, est130, 1);
+        Assert.NotEqual(400.0, Math.Round(est120, 0));
+
+        var isNotNullNoStats = FilterCardinalityEstimator.EstimateRows(table, new ColumnNullPredicate("NoStatCol", IsNotNull: true), opts130);
+        Assert.Equal(9000.0, isNotNullNoStats, 1);
+
+        var notInTag = FilterCardinalityEstimator.EstimateRows(table, new ColumnInListPredicate("Tag", [1], IsNot: true), opts130);
+        Assert.Equal(7000.0, notInTag, 1);
+
+        var notInWithNull = FilterCardinalityEstimator.EstimateRows(table, new ColumnInListPredicate("Tag", [1, null], IsNot: true), opts130);
+        Assert.Equal(1.0, notInWithNull, 1);
+
+        var contradiction = FilterCardinalityEstimator.EstimateRows(
+            table,
+            new AndFilterPredicate(
+            [
+                new ColumnComparisonPredicate("Cat", ComparisonOperator.Equal, 1),
+                new ColumnComparisonPredicate("Cat", ComparisonOperator.Equal, 2),
+            ]),
+            opts130);
+        Assert.Equal(1.0, contradiction, 1);
+
+        var subsumed = FilterCardinalityEstimator.EstimateRows(
+            table,
+            new AndFilterPredicate(
+            [
+                new ColumnComparisonPredicate("Cat", ComparisonOperator.Equal, 1),
+                new ColumnComparisonPredicate("Cat", ComparisonOperator.GreaterThan, 0),
+            ]),
+            opts130);
+        Assert.Equal(1000.0, subsumed, 1);
+
+        var leftBoundaryStat = new CatalogStatisticsInfo(
+            "ST_L", false, false, ["K"],
+            Properties: new CatalogStatisticsProperties(100, 100, 1, 100, 0),
+            HistogramStepsRaw: [new CatalogHistogramStep(50, "50", 0.0, 100.0, 0.0, 0.0)]);
+        var rightRangeStat = new CatalogStatisticsInfo(
+            "ST_R", false, false, ["K"],
+            Properties: new CatalogStatisticsProperties(500, 500, 2, 500, 0),
+            HistogramStepsRaw:
+            [
+                new CatalogHistogramStep(0, "0", 0.0, 0.0, 0.0, 0.0),
+                new CatalogHistogramStep(100, "100", 500.0, 0.0, 10.0, 50.0),
+            ]);
+        var leftTbl = new CatalogTable("dbo", "L", CatalogTableKind.Table, [new CatalogColumn("K", intType, false, false, false, false)], [], "dbo.L", 0, Statistics: [leftBoundaryStat], RowCount: 100);
+        var rightTbl = new CatalogTable("dbo", "R", CatalogTableKind.Table, [new CatalogColumn("K", intType, false, false, false, false)], [], "dbo.R", 0, Statistics: [rightRangeStat], RowCount: 500);
+        var boundaryJoin = JoinCardinalityEstimator.EstimateRows(
+            new JoinInput(leftTbl, 100, 100),
+            new JoinInput(rightTbl, 500, 500),
+            [new JoinPredicate("K", "K", ComparisonOperator.Equal)],
+            JoinKind.Inner,
+            opts130);
+        Assert.Equal(5000.0, boundaryJoin, 1);
+    }
 }

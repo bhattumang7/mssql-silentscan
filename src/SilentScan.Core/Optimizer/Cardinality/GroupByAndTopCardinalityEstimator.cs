@@ -153,7 +153,11 @@ public static class GroupByAndTopCardinalityEstimator
         }
 
         var safeBase = Math.Max(1.0, baseRows);
-        var safeFiltered = Math.Max(1.0, filteredRows);
+        var safeFiltered = options.DisableOneRowFloor ? Math.Max(0.0, filteredRows) : Math.Max(1.0, filteredRows);
+        if (safeFiltered <= 0.0)
+        {
+            return 0.0;
+        }
 
         var groupSet = new HashSet<string>(groupByColumns, StringComparer.OrdinalIgnoreCase);
         if (table.Indexes.Any(idx =>
@@ -182,7 +186,9 @@ public static class GroupByAndTopCardinalityEstimator
             var stat = HistogramEvaluator.FindLeadingColumnStatistics(table, col);
             var baseColDistinct = stat is not null
                 ? HistogramEvaluator.DistinctCount(stat, safeBase)
-                : CardGuessedDistinctCount(safeBase, 1);
+                : (options.Estimator == CardinalityEstimator.Legacy
+                    ? Math.Clamp(Math.Pow(safeBase, 0.75), 1.0, safeBase)
+                    : CardGuessedDistinctCount(safeBase, 1));
             var scaledCol = safeFiltered < safeBase
                 ? ScaleDistinctCountForFilter(safeBase, baseColDistinct, safeFiltered)
                 : Math.Min(baseColDistinct, safeFiltered);
@@ -199,9 +205,16 @@ public static class GroupByAndTopCardinalityEstimator
         double? percentTop,
         long? offsetCount,
         bool isVariableTop,
-        CardinalityModelOptions options)
+        CardinalityModelOptions options,
+        bool withTies = false,
+        bool isNullTop = false)
     {
         ArgumentNullException.ThrowIfNull(options);
+
+        if (isNullTop && options.EffectiveCompatibilityLevel >= 160)
+        {
+            return CardinalityConstants.ApplyRowFloor(0.0, options.DisableOneRowFloor);
+        }
 
         var skip = offsetCount is > 0 ? (double)offsetCount.Value : 0.0;
         var available = Math.Max(0.0, childRows - skip);
@@ -221,19 +234,47 @@ public static class GroupByAndTopCardinalityEstimator
         }
 
         var estimated = Math.Max(0.0, Math.Min(requested, available));
+        if (withTies && estimated > 0.0 && estimated < available)
+        {
+            estimated = Math.Min(available, estimated + Math.Max(1.0, estimated * 0.1));
+        }
+
         return CardinalityConstants.ApplyRowFloor(estimated, options.DisableOneRowFloor);
     }
 
     public static double EstimateTableSource(
         CatalogTable table,
         TableValuedFunctionKind? tvfKind,
-        CardinalityModelOptions options)
+        CardinalityModelOptions options,
+        string? builtInTvfName = null,
+        double? interleavedActualRows = null)
     {
         ArgumentNullException.ThrowIfNull(table);
         ArgumentNullException.ThrowIfNull(options);
 
+        if (!string.IsNullOrWhiteSpace(builtInTvfName)
+            && IsKnownBuiltInTvf(builtInTvfName))
+        {
+            return CardinalityConstants.ApplyRowFloor(50.0, options.DisableOneRowFloor);
+        }
+
         if (tvfKind == TableValuedFunctionKind.MultiStatement)
         {
+            if (options.InterleavedExecutionEnabled && interleavedActualRows is { } actual)
+            {
+                return CardinalityConstants.ApplyRowFloor(actual, options.DisableOneRowFloor);
+            }
+
+            if (options.ForceMstvfOneRow)
+            {
+                return 1.0;
+            }
+
+            if (options.MstvfRowOverride is { } overrideRows)
+            {
+                return CardinalityConstants.ApplyRowFloor(overrideRows, options.DisableOneRowFloor);
+            }
+
             return options.Estimator == CardinalityEstimator.Legacy
                 ? CardinalityConstants.LegacyMstvfRows
                 : CardinalityConstants.NewMstvfRows;
@@ -246,6 +287,11 @@ public static class GroupByAndTopCardinalityEstimator
 
         return CardinalityConstants.ApplyRowFloor(table.RowCount ?? 1.0, options.DisableOneRowFloor);
     }
+
+    private static bool IsKnownBuiltInTvf(string name) =>
+        string.Equals(name, "STRING_SPLIT", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(name, "OPENJSON", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(name, "GENERATE_SERIES", StringComparison.OrdinalIgnoreCase);
 
     private static double NHLogN(double x) => x <= 0.0 ? 0.0 : (x + 0.5) * Math.Log(x);
 }

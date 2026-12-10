@@ -1,0 +1,201 @@
+using SilentScan.Core.Catalog;
+using SilentScan.Core.Common;
+using SilentScan.Core.Optimizer.Cascades;
+
+namespace SilentScan.Core.Optimizer.Cardinality;
+
+public static class FilterPredicateSubsumption
+{
+    public static List<IFilterPredicate> FlattenAndConjuncts(IFilterPredicate predicate)
+    {
+        var conjuncts = new List<IFilterPredicate>();
+        void Collect(IFilterPredicate p)
+        {
+            if (p is AndFilterPredicate andPred)
+            {
+                foreach (var child in andPred.Children)
+                {
+                    Collect(child);
+                }
+            }
+            else
+            {
+                conjuncts.Add(p);
+            }
+        }
+
+        Collect(predicate);
+        return conjuncts;
+    }
+
+    public static bool MatchesFilterDefinition(IFilterPredicate queryPredicate, string? filterDefinition, CatalogTable table)
+    {
+        if (string.IsNullOrWhiteSpace(filterDefinition))
+        {
+            return false;
+        }
+
+        var filterPred = QueryToLogicalTreeBuilder.ParseFilterDefinition(filterDefinition, table);
+        if (filterPred is null)
+        {
+            return false;
+        }
+
+        var requiredConjuncts = FlattenAndConjuncts(filterPred);
+        var queryConjuncts = FlattenAndConjuncts(queryPredicate);
+
+        return requiredConjuncts.All(req => queryConjuncts.Any(q => ConjunctSubsumes(q, req)));
+    }
+
+    public static bool TryMatchFilteredStatistics(
+        IReadOnlyList<IFilterPredicate> queryConjuncts,
+        string? filterDefinition,
+        CatalogTable table,
+        out List<IFilterPredicate> remainingConjuncts)
+    {
+        remainingConjuncts = [];
+        if (string.IsNullOrWhiteSpace(filterDefinition))
+        {
+            return false;
+        }
+
+        var filterPred = QueryToLogicalTreeBuilder.ParseFilterDefinition(filterDefinition, table);
+        if (filterPred is null)
+        {
+            return false;
+        }
+
+        var requiredConjuncts = FlattenAndConjuncts(filterPred);
+        if (requiredConjuncts.Count == 0)
+        {
+            return false;
+        }
+
+        var consumedQueryIndices = new HashSet<int>();
+        foreach (var req in requiredConjuncts)
+        {
+            var matched = false;
+            for (var i = 0; i < queryConjuncts.Count; i++)
+            {
+                var q = queryConjuncts[i];
+                if (ConjunctSubsumes(q, req))
+                {
+                    matched = true;
+                    if (AreEquivalentConjuncts(q, req))
+                    {
+                        consumedQueryIndices.Add(i);
+                    }
+
+                    break;
+                }
+            }
+
+            if (!matched)
+            {
+                return false;
+            }
+        }
+
+        for (var i = 0; i < queryConjuncts.Count; i++)
+        {
+            if (!consumedQueryIndices.Contains(i))
+            {
+                remainingConjuncts.Add(queryConjuncts[i]);
+            }
+        }
+
+        return true;
+    }
+
+    public static bool ConjunctSubsumes(IFilterPredicate queryConjunct, IFilterPredicate requiredConjunct)
+    {
+        return requiredConjunct switch
+        {
+            ColumnComparisonPredicate { IsUnknownVariable: false, ConstantValue: not null } reqCmp =>
+                ComparisonSubsumedBy(queryConjunct, reqCmp),
+            ColumnNullPredicate reqNull when queryConjunct is ColumnNullPredicate qNull
+                && string.Equals(qNull.ColumnName, reqNull.ColumnName, StringComparison.OrdinalIgnoreCase)
+                => qNull.IsNotNull == reqNull.IsNotNull,
+            ColumnNullPredicate { IsNotNull: true } reqNotNull => queryConjunct switch
+            {
+                ColumnComparisonPredicate qCmp => string.Equals(qCmp.ColumnName, reqNotNull.ColumnName, StringComparison.OrdinalIgnoreCase),
+                ColumnBetweenPredicate qBtw => string.Equals(qBtw.ColumnName, reqNotNull.ColumnName, StringComparison.OrdinalIgnoreCase),
+                ColumnInListPredicate qIn => string.Equals(qIn.ColumnName, reqNotNull.ColumnName, StringComparison.OrdinalIgnoreCase) && qIn.Values.All(v => v is not null),
+                ColumnLikePredicate qLike => string.Equals(qLike.ColumnName, reqNotNull.ColumnName, StringComparison.OrdinalIgnoreCase),
+                _ => false,
+            },
+            _ => false,
+        };
+    }
+
+    private static bool AreEquivalentConjuncts(IFilterPredicate queryConjunct, IFilterPredicate requiredConjunct)
+    {
+        if (queryConjunct is ColumnComparisonPredicate { IsUnknownVariable: false, ConstantValue: not null } qCmp
+            && requiredConjunct is ColumnComparisonPredicate { IsUnknownVariable: false, ConstantValue: not null } reqCmp
+            && string.Equals(qCmp.ColumnName, reqCmp.ColumnName, StringComparison.OrdinalIgnoreCase))
+        {
+            return qCmp.Operator == reqCmp.Operator
+                && HistogramEvaluator.CompareKeys(qCmp.ConstantValue, reqCmp.ConstantValue) == 0;
+        }
+
+        if (queryConjunct is ColumnNullPredicate qNull
+            && requiredConjunct is ColumnNullPredicate reqNull
+            && string.Equals(qNull.ColumnName, reqNull.ColumnName, StringComparison.OrdinalIgnoreCase))
+        {
+            return qNull.IsNotNull == reqNull.IsNotNull;
+        }
+
+        return false;
+    }
+
+    private static bool ComparisonSubsumedBy(IFilterPredicate queryConjunct, ColumnComparisonPredicate reqCmp)
+    {
+        if (queryConjunct is ColumnComparisonPredicate { IsUnknownVariable: false, ConstantValue: not null } qCmp
+            && string.Equals(qCmp.ColumnName, reqCmp.ColumnName, StringComparison.OrdinalIgnoreCase))
+        {
+            var cmp = HistogramEvaluator.CompareKeys(qCmp.ConstantValue, reqCmp.ConstantValue);
+            return reqCmp.Operator switch
+            {
+                ComparisonOperator.Equal => qCmp.Operator == ComparisonOperator.Equal && cmp == 0,
+                ComparisonOperator.NotEqual => (qCmp.Operator == ComparisonOperator.NotEqual && cmp == 0)
+                    || (qCmp.Operator == ComparisonOperator.Equal && cmp != 0)
+                    || (qCmp.Operator == ComparisonOperator.GreaterThan && cmp >= 0)
+                    || (qCmp.Operator == ComparisonOperator.GreaterThanOrEqual && cmp > 0)
+                    || (qCmp.Operator == ComparisonOperator.LessThan && cmp <= 0)
+                    || (qCmp.Operator == ComparisonOperator.LessThanOrEqual && cmp < 0),
+                ComparisonOperator.GreaterThan => (qCmp.Operator is ComparisonOperator.Equal or ComparisonOperator.GreaterThanOrEqual && cmp > 0)
+                    || (qCmp.Operator == ComparisonOperator.GreaterThan && cmp >= 0),
+                ComparisonOperator.GreaterThanOrEqual => qCmp.Operator is ComparisonOperator.Equal or ComparisonOperator.GreaterThan or ComparisonOperator.GreaterThanOrEqual && cmp >= 0,
+                ComparisonOperator.LessThan => (qCmp.Operator is ComparisonOperator.Equal or ComparisonOperator.LessThanOrEqual && cmp < 0)
+                    || (qCmp.Operator == ComparisonOperator.LessThan && cmp <= 0),
+                ComparisonOperator.LessThanOrEqual => qCmp.Operator is ComparisonOperator.Equal or ComparisonOperator.LessThan or ComparisonOperator.LessThanOrEqual && cmp <= 0,
+                _ => false,
+            };
+        }
+
+        if (queryConjunct is ColumnBetweenPredicate { IsUnknownVariable: false, LowValue: not null, HighValue: not null } qBtw
+            && string.Equals(qBtw.ColumnName, reqCmp.ColumnName, StringComparison.OrdinalIgnoreCase))
+        {
+            var cmpLow = HistogramEvaluator.CompareKeys(qBtw.LowValue, reqCmp.ConstantValue);
+            var cmpHigh = HistogramEvaluator.CompareKeys(qBtw.HighValue, reqCmp.ConstantValue);
+            return reqCmp.Operator switch
+            {
+                ComparisonOperator.GreaterThan => cmpLow > 0 || (cmpLow == 0 && !qBtw.LowInclusive),
+                ComparisonOperator.GreaterThanOrEqual => cmpLow >= 0,
+                ComparisonOperator.LessThan => cmpHigh < 0 || (cmpHigh == 0 && !qBtw.HighInclusive),
+                ComparisonOperator.LessThanOrEqual => cmpHigh <= 0,
+                ComparisonOperator.NotEqual => cmpLow > 0 || cmpHigh < 0,
+                _ => false,
+            };
+        }
+
+        if (queryConjunct is ColumnInListPredicate { HasUnknownVariables: false, Values.Count: > 0 } qIn
+            && string.Equals(qIn.ColumnName, reqCmp.ColumnName, StringComparison.OrdinalIgnoreCase))
+        {
+            return qIn.Values.All(v => v is not null
+                && ComparisonSubsumedBy(new ColumnComparisonPredicate(qIn.ColumnName, ComparisonOperator.Equal, v), reqCmp));
+        }
+
+        return false;
+    }
+}
