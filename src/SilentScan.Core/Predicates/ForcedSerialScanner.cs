@@ -116,6 +116,7 @@ public static class ForcedSerialScanner
             _tableVariableNames.Clear();
             _statementsLimitedToOneDegree.Clear();
             _statements.Clear();
+            _outermostQueryReadsSystemCatalogView = false;
             node.Accept(new LimitedStatementCollector(_statementsLimitedToOneDegree, _statements, databaseLimitsToOneDegree));
         }
 
@@ -178,6 +179,11 @@ public static class ForcedSerialScanner
 
         public void OnEnterUpdateStatementScope(UpdateStatement node, ScopeChain scopeChain, ModuleWalker walker)
         {
+            if (_queryWithFromDepth == 0)
+            {
+                _outermostQueryReadsSystemCatalogView = false;
+            }
+
             _queryWithFromDepth++;
             InspectDataModification(node.UpdateSpecification, node.WithCtesAndXmlNamespaces);
         }
@@ -192,6 +198,11 @@ public static class ForcedSerialScanner
 
         public void OnEnterDeleteStatementScope(DeleteStatement node, ScopeChain scopeChain, ModuleWalker walker)
         {
+            if (_queryWithFromDepth == 0)
+            {
+                _outermostQueryReadsSystemCatalogView = false;
+            }
+
             _queryWithFromDepth++;
             InspectDataModification(node.DeleteSpecification, node.WithCtesAndXmlNamespaces);
         }
@@ -206,6 +217,11 @@ public static class ForcedSerialScanner
 
         public void OnEnterMergeStatementScope(MergeStatement node, ScopeChain scopeChain, ModuleWalker walker)
         {
+            if (_queryWithFromDepth == 0)
+            {
+                _outermostQueryReadsSystemCatalogView = false;
+            }
+
             _queryWithFromDepth++;
             InspectDataModification(node.MergeSpecification, node.WithCtesAndXmlNamespaces);
         }

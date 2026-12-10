@@ -130,7 +130,7 @@ public static class CascadesOptimizer
         {
             var trivialSettings = new SearchSettings(false, false, false, default, ceOptions, disableRowGoal);
             var trivialPlan = OptimizeGroup(memo, rootGroupId, new PhysicalProperties([], Parallel: false, rootRowGoal), trivialSettings, costContext);
-            if (trivialPlan is not null)
+            if (trivialPlan is not null && (trivialPlan.Cost.SubtreeCost < 0.1 || trivialPlan.Cost.SubtreeCost <= costContext.CostThresholdForParallelism))
             {
                 result = new OptimizationResult(trivialPlan, OptimizationStage.TrivialPlan, false);
                 return true;
@@ -1630,6 +1630,11 @@ public static class CascadesOptimizer
             && PhysicalProperties.OrderSatisfies(idx.KeyColumns.Select(k => new SortKey(k, false)).ToList(), sort.OrderBy));
         var childGoal = childCanDeliverOrder ? required.RowGoal : 0.0;
         var sorted = OptimizeGroup(memo, expr.ChildGroupIds[0], new PhysicalProperties(sort.OrderBy, required.Parallel, childGoal), settings, ctx);
+        if (sorted is not null && sorted.Kind == PhysicalOperatorKind.Sort && childGoal > 0.0)
+        {
+            sorted = OptimizeGroup(memo, expr.ChildGroupIds[0], new PhysicalProperties(sort.OrderBy, required.Parallel, 0.0), settings, ctx);
+        }
+
         return sorted is null ? [] : [sorted];
     }
 

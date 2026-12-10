@@ -9,7 +9,8 @@ public sealed record ColumnComparisonPredicate(
     string ColumnName,
     ComparisonOperator Operator,
     object? ConstantValue,
-    bool IsUnknownVariable = false) : IFilterPredicate;
+    bool IsUnknownVariable = false,
+    bool IsDistinctFrom = false) : IFilterPredicate;
 
 public sealed record ColumnBetweenPredicate(
     string ColumnName,
@@ -39,7 +40,8 @@ public sealed record ColumnLikePredicate(
 public sealed record ColumnToColumnPredicate(
     string LeftColumn,
     ComparisonOperator Operator,
-    string RightColumn) : IFilterPredicate;
+    string RightColumn,
+    bool IsDistinctFrom = false) : IFilterPredicate;
 
 public sealed record AndFilterPredicate(IReadOnlyList<IFilterPredicate> Children) : IFilterPredicate;
 
@@ -325,22 +327,16 @@ public static class FilterCardinalityEstimator
         var total = HistogramEvaluator.TotalHistogramRows(stat, tableRows);
         var distinct = HistogramEvaluator.DistinctCount(stat, total);
         var nullRows = HistogramEvaluator.NullRows(stat);
-        var hasDensityVector = stat.KeyColumns.Count > 0 && stat.DensityVector.Any(d =>
-            d.Columns.Count == 1
-            && string.Equals(d.Columns[0], stat.KeyColumns[0], StringComparison.OrdinalIgnoreCase)
-            && d.AllDensity > 0);
 
         if (options.Estimator == CardinalityEstimator.New
             && (options.EffectiveCompatibilityLevel >= 150 || options.QueryOptimizerHotfixesEnabled))
         {
             var nonNullRows = Math.Max(0.0, total - nullRows);
-            var distinctNonNull = hasDensityVector
-                ? Math.Clamp(distinct, 1.0, total)
-                : Math.Clamp(distinct - (nullRows > 0 ? 1.0 : 0.0), 1.0, total);
+            var distinctNonNull = Math.Clamp(distinct, 1.0, total);
             return CardinalityConstants.ClampSelectivity((nonNullRows / distinctNonNull) / total);
         }
 
-        var distinctAll = hasDensityVector && nullRows > 0
+        var distinctAll = nullRows > 0
             ? Math.Clamp(distinct + 1.0, 1.0, total)
             : distinct;
         return CardinalityConstants.ClampSelectivity(1.0 / distinctAll);

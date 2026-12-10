@@ -42,12 +42,18 @@ internal static class DateAddArithmetic
         }
 
         var distance = Math.Abs(amount) * unit;
+        var roundedNs = unit == 1 ? ((distance + 50) / 100) * 100 : distance;
         return dateType.Category switch
         {
             SqlTypeCategory.DateTime => unit == NanosecondsPerSecond / 1000 && Math.Abs(amount) == 1,
             SqlTypeCategory.SmallDateTime => distance <= 29 * NanosecondsPerSecond || (amount < 0 && distance == 30 * NanosecondsPerSecond),
             SqlTypeCategory.Time or SqlTypeCategory.DateTime2 or SqlTypeCategory.DateTimeOffset =>
-                dateType.Scale is >= 0 and <= 7 && (distance < HalfStep(dateType.Scale.Value) || (amount < 0 && distance == HalfStep(dateType.Scale.Value))),
+                dateType.Scale switch
+                {
+                    7 => roundedNs == 0,
+                    >= 0 and <= 6 => roundedNs < HalfStep(dateType.Scale.Value) || (amount < 0 && roundedNs == HalfStep(dateType.Scale.Value)),
+                    _ => false,
+                },
             _ => false,
         };
     }

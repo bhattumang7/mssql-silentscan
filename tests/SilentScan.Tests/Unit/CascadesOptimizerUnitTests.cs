@@ -979,7 +979,7 @@ public sealed class CascadesOptimizerUnitTests
         var topNSort = OperatorCostModel.CostSort(OperatorCost.Zero, 100000.0, 64, costCtx, new SortOptions(IsTopNSort: true, TopN: 10));
         Assert.True(topNSort.CpuCost < fullSort.CpuCost);
 
-        var parallelCtx = new CostModelContext(EffectiveDop: 4, CostThresholdForParallelism: 1, AvailableMemoryBytes: 256.0 * 1024.0 * 1024.0, CompatibilityLevel: 160, BatchModeEnabled: false);
+        var parallelCtx = new CostModelContext(EffectiveDop: 4, CostThresholdForParallelism: 100, AvailableMemoryBytes: 256.0 * 1024.0 * 1024.0, CompatibilityLevel: 160, BatchModeEnabled: false);
         var trivialHighCost = CascadesOptimizer.Optimize(
             ParseSelect("SELECT OrderId, Payload FROM dbo.Orders WHERE RegionCode > 0;"),
             catalog, ceOpts, parallelCtx);

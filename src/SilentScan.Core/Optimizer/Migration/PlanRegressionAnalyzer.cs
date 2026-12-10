@@ -275,13 +275,15 @@ public static class PlanRegressionAnalyzer
             var combined = new OperatorCost(
                 outer.Cost.IoCost + lookupCost.IoCost,
                 outer.Cost.CpuCost + lookupCost.CpuCost + nlLocal.LocalCost,
-                outer.Cost.SubtreeCost + lookupCost.SubtreeCost + nlLocal.LocalCost);
+                outer.Cost.SubtreeCost + lookupCost.SubtreeCost + nlLocal.LocalCost,
+                outer.Cost.MemoryGrantKb,
+                outer.Cost.SpillIoCost);
             var lookupTable = plan.Details.Table ?? inner.Details.Table;
             var lookupPred = plan.Details.Predicate ?? inner.Details.Predicate;
             var tableBaseRows = lookupTable?.RowCount is > 0 ? (double)lookupTable.RowCount.Value : lookupInputRows;
             var finalRows = lookupPred is not null
                 ? ResolveEmpiricalFilteredRows(lookupTable, lookupPred, plan.EstimatedRows, tableBaseRows, empirical)
-                : inner.EstimatedRows;
+                : outer.EstimatedRows;
             return (Math.Max(1.0, finalRows), combined);
         }
 
@@ -310,9 +312,11 @@ public static class PlanRegressionAnalyzer
         if (inner.Kind == PhysicalOperatorKind.TableSpool)
         {
             var outerRows = Math.Max(1.0, outer.EstimatedRows);
+            var dop = Math.Max(1, ctx.EffectiveDop);
             var rewindCpuPerRow = ctx.CompatibilityLevel >= 170 ? CostConstants.SpoolReadCpuPerRow170 : CostConstants.SpoolReadCpuPerRowLegacy;
-            var perRewindCpu = CostConstants.FilterBaseCpuPerRow + rewindCpuPerRow * Math.Max(1.0, inner.EstimatedRows);
-            var totalRewindCpu = Math.Max(0.0, outerRows - 1.0) * perRewindCpu;
+            var numCols = Math.Max(1, inner.AverageRowBytes / 8);
+            var perRewindCpu = Math.Max(1.0, inner.EstimatedRows) * (rewindCpuPerRow + numCols * CostConstants.ComputeScalarCpuPerRow);
+            var totalRewindCpu = (Math.Max(0.0, outerRows - 1.0) * perRewindCpu) / dop;
             var nlLocal = OperatorCostModel.CostNestedLoopsJoin(
                 new JoinChildInput(outer.Cost, outerRows, outer.AverageRowBytes),
                 OperatorCost.Zero,

@@ -673,7 +673,22 @@ public static class QueryToLogicalTreeBuilder
         if (!parsed.HasErrors
             && parsed.Fragment is TSqlScript { Batches: [{ Statements: [ViewStatementBody viewStmt] }] })
         {
-            return BuildQueryExpression(viewStmt.SelectStatement.QueryExpression, ctx.Enter(qualifiedName));
+            var viewCtx = ctx.Enter(qualifiedName);
+            if (viewStmt.SelectStatement.WithCtesAndXmlNamespaces is { } viewWith)
+            {
+                var mergedCtes = new Dictionary<string, QueryExpression>(viewCtx.CtesByName, StringComparer.OrdinalIgnoreCase);
+                foreach (var cte in viewWith.CommonTableExpressions)
+                {
+                    if (cte.ExpressionName?.Value is { } cteName)
+                    {
+                        mergedCtes[cteName] = cte.QueryExpression;
+                    }
+                }
+
+                viewCtx = viewCtx with { CtesByName = mergedCtes };
+            }
+
+            return BuildQueryExpression(viewStmt.SelectStatement.QueryExpression, viewCtx);
         }
 
         return new LogUnmodeled($"View '{qualifiedName}' could not be expanded.");
@@ -1229,6 +1244,17 @@ public static class QueryToLogicalTreeBuilder
         var leftMap = FilterByAliases(pushedByAlias, leftAliases);
         var rightMap = FilterByAliases(pushedByAlias, rightAliases);
 
+        if (residual is not null)
+        {
+            foreach (var (alias, preds) in pushedByAlias)
+            {
+                if (!leftAliases.Contains(alias) && !rightAliases.Contains(alias) && preds.Count > 0)
+                {
+                    residual.AddRange(preds);
+                }
+            }
+        }
+
         if (simplifyOuterToInner && kind is JoinKind.LeftOuter or JoinKind.FullOuter)
         {
             rightMap = PartitionNullableSidePredicates(rightMap, residual, ref kind, JoinKind.LeftOuter);
@@ -1295,7 +1321,9 @@ public static class QueryToLogicalTreeBuilder
 
     private static bool IsNullRejecting(IFilterPredicate predicate) => predicate switch
     {
-        ColumnComparisonPredicate or ColumnBetweenPredicate or ColumnInListPredicate or ColumnLikePredicate => true,
+        ColumnComparisonPredicate cmp => !cmp.IsDistinctFrom,
+        ColumnToColumnPredicate colCmp => !colCmp.IsDistinctFrom,
+        ColumnBetweenPredicate or ColumnInListPredicate or ColumnLikePredicate => true,
         ColumnNullPredicate nullPred => nullPred.IsNotNull,
         AndFilterPredicate andPred => andPred.Children.Any(IsNullRejecting),
         OrFilterPredicate orPred => orPred.Children.Count > 0 && orPred.Children.All(IsNullRejecting),
@@ -1386,13 +1414,13 @@ public static class QueryToLogicalTreeBuilder
                     if (TryResolveColumnRef(distinctPred.SecondExpression, tablesByAlias, out var rhsDistAlias, out var rhsDistCol))
                     {
                         aliases.Add(rhsDistAlias);
-                        return (new ColumnToColumnPredicate(distCol, distinctOp, rhsDistCol), aliases);
+                        return (new ColumnToColumnPredicate(distCol, distinctOp, rhsDistCol, IsDistinctFrom: !distinctPred.IsNot), aliases);
                     }
 
                     var (distVal, distUnknown) = ExtractConstantOrVariable(distinctPred.SecondExpression);
                     return distVal is null && !distUnknown
                         ? (new ColumnNullPredicate(distCol, !distinctPred.IsNot), aliases)
-                        : (new ColumnComparisonPredicate(distCol, distinctOp, distVal, distUnknown), aliases);
+                        : (new ColumnComparisonPredicate(distCol, distinctOp, distVal, distUnknown, IsDistinctFrom: !distinctPred.IsNot), aliases);
                 }
 
                 return (new OpaqueFilterPredicate(), aliases);
