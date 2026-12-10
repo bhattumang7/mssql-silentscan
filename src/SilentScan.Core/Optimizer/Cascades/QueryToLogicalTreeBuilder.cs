@@ -162,7 +162,13 @@ public static class QueryToLogicalTreeBuilder
             }
 
             var unionAll = new LogUnionAll(left, right);
-            return bin.All ? unionAll : new LogGroupBy(unionAll, [], HasAggregateExpressions: false);
+            if (bin.All)
+            {
+                return unionAll;
+            }
+
+            var unionCols = ExtractOutputColumnNames(bin.FirstQueryExpression);
+            return new LogGroupBy(unionAll, unionCols.Count > 0 ? unionCols : ["UnionCol"], HasAggregateExpressions: false);
         }
 
         if (queryExpr is not QuerySpecification spec)
@@ -213,6 +219,15 @@ public static class QueryToLogicalTreeBuilder
             return fromOp;
         }
 
+        if (spec.UniqueRowFilter == UniqueRowFilter.Distinct && fromOp is not LogGroupBy)
+        {
+            var distinctCols = ExtractOutputColumnNames(spec);
+            if (distinctCols.Count > 0)
+            {
+                fromOp = new LogGroupBy(fromOp, distinctCols, HasAggregateExpressions: false);
+            }
+        }
+
         if (spec.HavingClause?.SearchCondition is { } havingExpr)
         {
             var (havingPred, _) = TranslatePredicate(havingExpr, tablesByAlias);
@@ -222,8 +237,56 @@ public static class QueryToLogicalTreeBuilder
         return ApplyOrderByAndTop(fromOp, spec);
     }
 
-    private static bool HasWindowedSelectElement(QuerySpecification spec) =>
-        spec.SelectElements.OfType<SelectScalarExpression>().Any(s => s.Expression is FunctionCall { OverClause: not null });
+    private static bool HasWindowedSelectElement(QuerySpecification spec)
+    {
+        var finder = new WindowFunctionFinder();
+        foreach (var elem in spec.SelectElements)
+        {
+            elem.Accept(finder);
+            if (finder.Found)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static List<string> ExtractOutputColumnNames(QueryExpression queryExpr)
+    {
+        if (queryExpr is QueryParenthesisExpression paren)
+        {
+            return ExtractOutputColumnNames(paren.QueryExpression);
+        }
+
+        if (queryExpr is BinaryQueryExpression bin)
+        {
+            return ExtractOutputColumnNames(bin.FirstQueryExpression);
+        }
+
+        if (queryExpr is not QuerySpecification spec)
+        {
+            return [];
+        }
+
+        var cols = new List<string>();
+        foreach (var elem in spec.SelectElements)
+        {
+            if (elem is SelectScalarExpression scalar)
+            {
+                if (scalar.Expression is ColumnReferenceExpression { MultiPartIdentifier.Identifiers.Count: > 0 } colRef)
+                {
+                    cols.Add(colRef.MultiPartIdentifier.Identifiers[^1].Value);
+                }
+                else if (scalar.ColumnName?.Value is { } aliasName)
+                {
+                    cols.Add(aliasName);
+                }
+            }
+        }
+
+        return cols;
+    }
 
     private static ILogicalOp BuildFromTree(
         IList<TableReference> tableRefs,
@@ -1033,10 +1096,18 @@ public static class QueryToLogicalTreeBuilder
                 var (rightPred, rightAliases) = TranslatePredicate(bin.SecondExpression, tablesByAlias);
                 aliases.UnionWith(leftAliases);
                 aliases.UnionWith(rightAliases);
-                var combined = bin.BinaryExpressionType == BooleanBinaryExpressionType.And
-                    ? (IFilterPredicate)new AndFilterPredicate([leftPred, rightPred])
-                    : new OrFilterPredicate([leftPred, rightPred]);
-                return (combined, aliases);
+                if (bin.BinaryExpressionType == BooleanBinaryExpressionType.And)
+                {
+                    var flatAnd = new List<IFilterPredicate>();
+                    AddFlattenedAnd(flatAnd, leftPred);
+                    AddFlattenedAnd(flatAnd, rightPred);
+                    return (new AndFilterPredicate(flatAnd), aliases);
+                }
+
+                var flatOr = new List<IFilterPredicate>();
+                AddFlattenedOr(flatOr, leftPred);
+                AddFlattenedOr(flatOr, rightPred);
+                return (new OrFilterPredicate(flatOr), aliases);
 
             case BooleanComparisonExpression cmp:
                 return TranslateComparison(cmp, tablesByAlias);
@@ -1061,7 +1132,7 @@ public static class QueryToLogicalTreeBuilder
                 {
                     aliases.Add(likeAlias);
                     var pattern = likePred.SecondExpression is StringLiteral lit ? lit.Value : null;
-                    return (new ColumnLikePredicate(likeCol, pattern, pattern is null), aliases);
+                    return (new ColumnLikePredicate(likeCol, pattern, pattern is null, IsNot: likePred.NotDefined), aliases);
                 }
 
                 return (new OpaqueFilterPredicate(CardinalityConstants.SelectivityLike), aliases);
@@ -1084,6 +1155,13 @@ public static class QueryToLogicalTreeBuilder
         if (TryResolveColumnRef(cmp.FirstExpression, tablesByAlias, out var alias, out var col))
         {
             aliases.Add(alias);
+            var rhsAliases = CollectReferencedAliases(cmp.SecondExpression, tablesByAlias);
+            if (rhsAliases.Count > 0)
+            {
+                aliases.UnionWith(rhsAliases);
+                return (new OpaqueFilterPredicate(op == ComparisonOperator.Equal ? CardinalityConstants.SelectivityEqual : CardinalityConstants.SelectivityUnknown), aliases);
+            }
+
             var (value, isUnknown) = ExtractConstantOrVariable(cmp.SecondExpression);
             return (new ColumnComparisonPredicate(col, op, value, isUnknown), aliases);
         }
@@ -1091,6 +1169,13 @@ public static class QueryToLogicalTreeBuilder
         if (TryResolveColumnRef(cmp.SecondExpression, tablesByAlias, out alias, out col))
         {
             aliases.Add(alias);
+            var lhsAliases = CollectReferencedAliases(cmp.FirstExpression, tablesByAlias);
+            if (lhsAliases.Count > 0)
+            {
+                aliases.UnionWith(lhsAliases);
+                return (new OpaqueFilterPredicate(op == ComparisonOperator.Equal ? CardinalityConstants.SelectivityEqual : CardinalityConstants.SelectivityUnknown), aliases);
+            }
+
             var (value, isUnknown) = ExtractConstantOrVariable(cmp.FirstExpression);
             return (new ColumnComparisonPredicate(col, FlipOperator(op), value, isUnknown), aliases);
         }
@@ -1134,7 +1219,7 @@ public static class QueryToLogicalTreeBuilder
             hasUnknown |= unknown;
         }
 
-        return (new ColumnInListPredicate(col, values, hasUnknown), aliases);
+        return (new ColumnInListPredicate(col, values, hasUnknown, IsNot: inPred.NotDefined), aliases);
     }
 
     private static (object? Value, bool IsUnknown) ExtractConstantOrVariable(ScalarExpression expr)
@@ -1187,8 +1272,12 @@ public static class QueryToLogicalTreeBuilder
         return new LogGroupBy(op, groupCols, hasAggregates);
     }
 
-    private static bool ContainsAggregateCall(ScalarExpression expr) =>
-        expr is FunctionCall fc && AggregateFunctions.Names.Contains(fc.FunctionName.Value);
+    private static bool ContainsAggregateCall(ScalarExpression expr)
+    {
+        var finder = new AggregateFunctionFinder();
+        expr.Accept(finder);
+        return finder.Found;
+    }
 
     private static ILogicalOp ApplyOrderByAndTop(ILogicalOp op, QuerySpecification spec)
     {
@@ -1199,7 +1288,22 @@ public static class QueryToLogicalTreeBuilder
             current = new LogSort(current, orderKeys);
         }
 
-        if (spec.TopRowFilter is { } topFilter)
+        if (spec.OffsetClause is { } offsetClause)
+        {
+            var (offsetVal, offsetVar) = ExtractConstantOrVariable(offsetClause.OffsetExpression);
+            long? offsetCount = !offsetVar && offsetVal is not null ? Convert.ToInt64(offsetVal, CultureInfo.InvariantCulture) : null;
+            long? fetchCount = null;
+            var fetchVar = false;
+            if (offsetClause.FetchExpression is { } fetchExpr)
+            {
+                var (fetchVal, isFetchVar) = ExtractConstantOrVariable(fetchExpr);
+                fetchVar = isFetchVar;
+                fetchCount = !isFetchVar && fetchVal is not null ? Convert.ToInt64(fetchVal, CultureInfo.InvariantCulture) : null;
+            }
+
+            current = new LogTop(current, fetchCount, null, offsetCount, fetchVar);
+        }
+        else if (spec.TopRowFilter is { } topFilter)
         {
             var (constVal, isVar) = ExtractConstantOrVariable(topFilter.Expression);
             long? constantCount = !isVar && constVal is not null ? Convert.ToInt64(constVal, CultureInfo.InvariantCulture) : null;
@@ -1213,6 +1317,89 @@ public static class QueryToLogicalTreeBuilder
         }
 
         return current;
+    }
+
+    private static void AddFlattenedAnd(List<IFilterPredicate> target, IFilterPredicate pred)
+    {
+        if (pred is AndFilterPredicate andPred)
+        {
+            target.AddRange(andPred.Children);
+        }
+        else
+        {
+            target.Add(pred);
+        }
+    }
+
+    private static void AddFlattenedOr(List<IFilterPredicate> target, IFilterPredicate pred)
+    {
+        if (pred is OrFilterPredicate orPred)
+        {
+            target.AddRange(orPred.Children);
+        }
+        else
+        {
+            target.Add(pred);
+        }
+    }
+
+    private static HashSet<string> CollectReferencedAliases(ScalarExpression expr, Dictionary<string, CatalogTable> tablesByAlias)
+    {
+        var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var collector = new AliasCollector(tablesByAlias, found);
+        expr.Accept(collector);
+        return found;
+    }
+
+    private sealed class AliasCollector(Dictionary<string, CatalogTable> tablesByAlias, HashSet<string> found) : TSqlFragmentVisitor
+    {
+        public override void ExplicitVisit(ColumnReferenceExpression node)
+        {
+            if (TryResolveColumnRef(node, tablesByAlias, out var alias, out _))
+            {
+                found.Add(alias);
+            }
+        }
+    }
+
+    private sealed class AggregateFunctionFinder : TSqlFragmentVisitor
+    {
+        public bool Found { get; private set; }
+
+        public override void ExplicitVisit(FunctionCall node)
+        {
+            if (node.OverClause is null && AggregateFunctions.Names.Contains(node.FunctionName.Value))
+            {
+                Found = true;
+                return;
+            }
+
+            node.AcceptChildren(this);
+        }
+
+        public override void ExplicitVisit(ScalarSubquery node)
+        {
+        }
+    }
+
+    private sealed class WindowFunctionFinder : TSqlFragmentVisitor
+    {
+        public bool Found { get; private set; }
+
+        public override void ExplicitVisit(FunctionCall node)
+        {
+            if (node.OverClause is not null)
+            {
+                Found = true;
+                return;
+            }
+
+            node.AcceptChildren(this);
+        }
+
+        public override void ExplicitVisit(ScalarSubquery node)
+        {
+        }
     }
 
     private static List<SortKey> ExtractOrderByKeys(OrderByClause? orderByClause)

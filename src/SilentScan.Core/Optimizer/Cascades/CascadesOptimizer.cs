@@ -1592,7 +1592,7 @@ public static class CascadesOptimizer
                 => string.Equals(cmp.ColumnName, columnName, StringComparison.OrdinalIgnoreCase),
             ColumnBetweenPredicate btw
                 => string.Equals(btw.ColumnName, columnName, StringComparison.OrdinalIgnoreCase),
-            ColumnInListPredicate inList
+            ColumnInListPredicate { IsNot: false } inList
                 => string.Equals(inList.ColumnName, columnName, StringComparison.OrdinalIgnoreCase),
             AndFilterPredicate andPred
                 => andPred.Children.Any(c => ContainsSargableColumnPredicate(c, columnName)),

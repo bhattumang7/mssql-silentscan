@@ -654,4 +654,45 @@ public sealed class CascadesOptimizerUnitTests
         Assert.Equal(JoinKind.LeftSemi, semiJoin.Kind);
         Assert.IsType<LogGet>(semiJoin.Right);
     }
+
+    [Fact]
+    public void NotIn_Distinct_OffsetFetch_NestedAggregate_AndUnionDistinct_LowerAccurately()
+    {
+        var catalog = BuildSampleCatalog();
+        var ceOpts = CardinalityModelOptions.New(160);
+        var costCtx = CostModelContext.Serial(160);
+
+        var notInPlan = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT OrderId, Payload FROM dbo.Orders WHERE CategoryCode NOT IN (1, 2);"),
+            catalog,
+            ceOpts,
+            costCtx);
+        Assert.Equal(PhysicalOperatorKind.ClusteredIndexScan, notInPlan.Plan!.Kind);
+        Assert.True(notInPlan.Plan!.EstimatedRows > 5000.0);
+
+        var distinctTree = QueryToLogicalTreeBuilder.Build(
+            ParseSelect("SELECT DISTINCT CategoryCode FROM dbo.Orders;"),
+            catalog);
+        var distinctGb = Assert.IsType<LogGroupBy>(distinctTree);
+        Assert.Single(distinctGb.GroupByColumns);
+
+        var offsetTree = QueryToLogicalTreeBuilder.Build(
+            ParseSelect("SELECT OrderId FROM dbo.Orders ORDER BY OrderId OFFSET 10 ROWS FETCH NEXT 5 ROWS ONLY;"),
+            catalog);
+        var topOp = Assert.IsType<LogTop>(offsetTree);
+        Assert.Equal(10L, topOp.Offset);
+        Assert.Equal(5L, topOp.ConstantCount);
+
+        var wrappedAggTree = QueryToLogicalTreeBuilder.Build(
+            ParseSelect("SELECT ISNULL(SUM(CategoryCode), 0) FROM dbo.Orders;"),
+            catalog);
+        var aggGb = Assert.IsType<LogGroupBy>(wrappedAggTree);
+        Assert.True(aggGb.HasAggregateExpressions);
+
+        var unionTree = QueryToLogicalTreeBuilder.Build(
+            ParseSelect("SELECT RegionCode FROM dbo.Regions UNION SELECT RegionCode FROM dbo.Orders;"),
+            catalog);
+        var unionGb = Assert.IsType<LogGroupBy>(unionTree);
+        Assert.Single(unionGb.GroupByColumns);
+    }
 }

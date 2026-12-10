@@ -22,7 +22,8 @@ public sealed record ColumnBetweenPredicate(
 public sealed record ColumnInListPredicate(
     string ColumnName,
     IReadOnlyList<object?> Values,
-    bool HasUnknownVariables = false) : IFilterPredicate;
+    bool HasUnknownVariables = false,
+    bool IsNot = false) : IFilterPredicate;
 
 public sealed record ColumnNullPredicate(
     string ColumnName,
@@ -32,7 +33,8 @@ public sealed record ColumnLikePredicate(
     string ColumnName,
     string? Pattern,
     bool IsUnknownPattern = false,
-    int AverageColumnLength = 10) : IFilterPredicate;
+    int AverageColumnLength = 10,
+    bool IsNot = false) : IFilterPredicate;
 
 public sealed record AndFilterPredicate(IReadOnlyList<IFilterPredicate> Children) : IFilterPredicate;
 
@@ -70,9 +72,13 @@ public static class FilterCardinalityEstimator
         {
             ColumnComparisonPredicate cmp => EstimateComparison(table, cmp, tableRows, options),
             ColumnBetweenPredicate btw => EstimateBetween(table, btw, tableRows, options),
-            ColumnInListPredicate inList => EstimateInList(table, inList, tableRows, options),
+            ColumnInListPredicate inList => inList.IsNot
+                ? CardinalityConstants.ClampSelectivity(1.0 - EstimateInList(table, inList, tableRows, options))
+                : EstimateInList(table, inList, tableRows, options),
             ColumnNullPredicate nullPred => EstimateNull(table, nullPred, tableRows, options),
-            ColumnLikePredicate likePred => EstimateLike(table, likePred, tableRows, options),
+            ColumnLikePredicate likePred => likePred.IsNot
+                ? CardinalityConstants.ClampSelectivity(1.0 - EstimateLike(table, likePred, tableRows, options))
+                : EstimateLike(table, likePred, tableRows, options),
             AndFilterPredicate andPred => EstimateAnd(table, andPred.Children, tableRows, options),
             OrFilterPredicate orPred => EstimateOr(table, orPred.Children, options),
             OpaqueFilterPredicate opaque => CardinalityConstants.ClampSelectivity(opaque.FixedSelectivity ?? CardinalityConstants.SelectivityUnknown),

@@ -420,9 +420,9 @@ public sealed class CascadesMemo
     {
         ColumnComparisonPredicate cmp => $"Cmp({cmp.ColumnName},{cmp.Operator},{cmp.ConstantValue},{cmp.IsUnknownVariable})",
         ColumnBetweenPredicate btw => $"Btw({btw.ColumnName},{btw.LowValue},{btw.LowInclusive},{btw.HighValue},{btw.HighInclusive},{btw.IsUnknownVariable})",
-        ColumnInListPredicate inList => $"In({inList.ColumnName},{inList.HasUnknownVariables}:{string.Join(",", inList.Values)})",
+        ColumnInListPredicate inList => $"In({inList.ColumnName},{inList.IsNot},{inList.HasUnknownVariables}:{string.Join(",", inList.Values)})",
         ColumnNullPredicate n => $"Null({n.ColumnName},{n.IsNotNull})",
-        ColumnLikePredicate lk => $"Like({lk.ColumnName},{lk.Pattern},{lk.IsUnknownPattern})",
+        ColumnLikePredicate lk => $"Like({lk.ColumnName},{lk.IsNot},{lk.Pattern},{lk.IsUnknownPattern})",
         AndFilterPredicate and => $"And({string.Join("&", and.Children.Select(BuildPredicateKey))})",
         OrFilterPredicate or => $"Or({string.Join("|", or.Children.Select(BuildPredicateKey))})",
         OpaqueFilterPredicate op => $"Opaque({op.FixedSelectivity})",
