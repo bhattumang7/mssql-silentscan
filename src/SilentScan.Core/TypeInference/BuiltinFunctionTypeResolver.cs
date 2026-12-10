@@ -319,12 +319,13 @@ public static class BuiltinFunctionTypeResolver
         ["MAX"] = 0,
         ["SUM"] = 0,
         ["AVG"] = 0,
+        ["PRODUCT"] = 0,
         ["DATEADD"] = 2,
         ["TRIM"] = 0,
         [TranslateName] = 0,
     };
 
-    private static readonly HashSet<string> IntegerWideningAggregates = new(StringComparer.OrdinalIgnoreCase) { "SUM", "AVG" };
+    private static readonly HashSet<string> IntegerWideningAggregates = new(StringComparer.OrdinalIgnoreCase) { "SUM", "AVG", "PRODUCT" };
 
     private static readonly HashSet<string> LengthUnknownAfterArgumentType = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -481,7 +482,8 @@ public static class BuiltinFunctionTypeResolver
     };
 
     private static bool IsAverageAggregate(string functionName) =>
-        string.Equals(functionName, "AVG", StringComparison.OrdinalIgnoreCase);
+        string.Equals(functionName, "AVG", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(functionName, "PRODUCT", StringComparison.OrdinalIgnoreCase);
 
     public static SqlType? ResolveGlobalVariable(string name) =>
         GlobalVariableTypes.GetValueOrDefault(name);

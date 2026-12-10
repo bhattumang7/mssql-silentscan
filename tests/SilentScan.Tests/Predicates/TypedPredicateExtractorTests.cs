@@ -4347,5 +4347,10 @@ public sealed class TypedPredicateExtractorOracleTests : OracleTestFixture
 
         var repParsed = SqlScriptParser.ParseText("rep.sql", $"SELECT REPLACE('{new string('a', 5000)}', 'a', N'b');");
         Assert.Single(BoundedStringBuiltinTruncationScanner.Scan(repParsed));
+
+        var prodRes = ExtractAll(
+            "CREATE TABLE dbo.Prod (V DECIMAL(10, 2) NOT NULL);",
+            "DECLARE @out DECIMAL(10, 2); SELECT @out = PRODUCT(V) FROM dbo.Prod;");
+        Assert.Contains(prodRes.WriteLossFindings, f => f.Kind == WriteLossKind.NumericScaleNarrowing);
     }
 }

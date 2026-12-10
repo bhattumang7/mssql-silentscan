@@ -206,7 +206,7 @@ public static class ExpressionTypeInferencer
 
             var leftText = left.IsStringFamily ? left : DerivedResultFunctionTypes.AsConcatenatedText(left);
             var rightText = right.IsStringFamily ? right : DerivedResultFunctionTypes.AsConcatenatedText(right);
-            return leftText is not null && rightText is not null ? CombineStringConcat(leftText, rightText) : null;
+            return leftText is not null && rightText is not null ? CombineStringConcat(leftText, rightText, forceVariableLength: true) : null;
         }
 
         if (binary.BinaryExpressionType == BinaryExpressionType.Add && left is { IsStringFamily: true } && right is { IsStringFamily: true })
@@ -386,7 +386,7 @@ public static class ExpressionTypeInferencer
         _ => null,
     };
 
-    private static SqlType? CombineStringConcat(SqlType left, SqlType right)
+    private static SqlType? CombineStringConcat(SqlType left, SqlType right, bool forceVariableLength = false)
     {
         if (!IsSizedCharacterCategory(left.Category) || !IsSizedCharacterCategory(right.Category))
         {
@@ -395,7 +395,8 @@ public static class ExpressionTypeInferencer
 
         var unicode = left.Category is SqlTypeCategory.NChar or SqlTypeCategory.NVarChar
             || right.Category is SqlTypeCategory.NChar or SqlTypeCategory.NVarChar;
-        var variable = left.Category is SqlTypeCategory.VarChar or SqlTypeCategory.NVarChar
+        var variable = forceVariableLength
+            || left.Category is SqlTypeCategory.VarChar or SqlTypeCategory.NVarChar
             || right.Category is SqlTypeCategory.VarChar or SqlTypeCategory.NVarChar;
         var category = (unicode, variable) switch
         {

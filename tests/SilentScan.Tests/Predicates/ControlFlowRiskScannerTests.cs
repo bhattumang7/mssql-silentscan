@@ -469,13 +469,24 @@ public sealed class ControlFlowRiskScannerTests
     }
 
     [Theory]
-    [InlineData("DECLARE @b BIT = 0; IF @b = '' SELECT 1;")]
-    [InlineData("DECLARE @t TIME = '00:00:00'; IF @t = '' SELECT 1;")]
-    [InlineData("DECLARE @dto DATETIMEOFFSET = '1900-01-01 00:00:00 +00:00'; IF @dto = '' SELECT 1;")]
-    public void EmptyStringComparedAsZero_FiresForBitTimeAndDateTimeOffset(string sql)
+    [InlineData("DECLARE @b BIT = 0; IF @b = '' SELECT 1;", true)]
+    [InlineData("DECLARE @t TIME = '00:00:00'; IF @t = '' SELECT 1;", true)]
+    [InlineData("DECLARE @dto DATETIMEOFFSET = '1900-01-01 00:00:00 +00:00'; IF @dto = '' SELECT 1;", false)]
+    public void EmptyStringComparedAsZero_FiresForBitAndTime_ButNotDateTimeOffset(string sql, bool expected)
     {
         var findings = Scan(sql, new DatabaseCatalog());
 
-        Assert.Contains(findings, f => f.Kind == ControlFlowRiskFindingKind.EmptyStringComparedAsZero);
+        Assert.Equal(expected, findings.Any(f => f.Kind == ControlFlowRiskFindingKind.EmptyStringComparedAsZero));
+    }
+
+    [Theory]
+    [InlineData("DECLARE @d DECIMAL(10, 2) = 1.23; SELECT FORMAT(@d, 'R');")]
+    [InlineData("DECLARE @m MONEY = 1.23; SELECT FORMAT(@m, 'R');")]
+    [InlineData("DECLARE @t TIME = '12:34:56'; SELECT FORMAT(@t, 'H');")]
+    public void FormatReturnsNull_FiresForDecimalMoneyRoundTripAndTimeSingleCharH(string sql)
+    {
+        var findings = Scan(sql, new DatabaseCatalog());
+
+        Assert.Contains(findings, f => f.Kind == ControlFlowRiskFindingKind.FormatReturnsNull);
     }
 }

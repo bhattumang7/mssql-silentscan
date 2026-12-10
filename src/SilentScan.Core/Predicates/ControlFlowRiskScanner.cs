@@ -938,7 +938,9 @@ public static partial class ControlFlowRiskScanner
             return category switch
             {
                 SqlTypeCategory.Time when HasUnescapedTimeSeparator(format) => "c",
-                SqlTypeCategory.Decimal or SqlTypeCategory.Money or SqlTypeCategory.SmallMoney or SqlTypeCategory.Float or SqlTypeCategory.Real
+                SqlTypeCategory.Decimal or SqlTypeCategory.Money or SqlTypeCategory.SmallMoney
+                    when specifier is 'D' or 'X' or 'R' => "N2",
+                SqlTypeCategory.Float or SqlTypeCategory.Real
                     when specifier is 'D' or 'X' => "N2",
                 SqlTypeCategory.TinyInt or SqlTypeCategory.SmallInt or SqlTypeCategory.Int or SqlTypeCategory.BigInt
                     when specifier is 'R' => "D",
@@ -960,7 +962,7 @@ public static partial class ControlFlowRiskScanner
                     var closing = format.IndexOf(current, i + 1);
                     i = closing < 0 ? format.Length : closing;
                 }
-                else if (current is ':' or '.' or ' ' or 'H' && format.Length > 1)
+                else if (current == 'H' || (current is ':' or '.' or ' ' && format.Length > 1))
                 {
                     return true;
                 }
@@ -1043,7 +1045,7 @@ public static partial class ControlFlowRiskScanner
                     Category: SqlTypeCategory.Bit or SqlTypeCategory.TinyInt or SqlTypeCategory.SmallInt or SqlTypeCategory.Int or SqlTypeCategory.BigInt
                         or SqlTypeCategory.Money or SqlTypeCategory.SmallMoney or SqlTypeCategory.Float or SqlTypeCategory.Real
                         or SqlTypeCategory.Date or SqlTypeCategory.DateTime or SqlTypeCategory.SmallDateTime or SqlTypeCategory.DateTime2
-                        or SqlTypeCategory.DateTimeOffset or SqlTypeCategory.Time,
+                        or SqlTypeCategory.Time,
                 })
             {
                 return;
