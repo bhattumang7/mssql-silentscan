@@ -12,6 +12,7 @@ public enum MemoExprKind
     Join,
     GroupBy,
     Sort,
+    SequenceProject,
     Top,
     UnionAll,
 }
@@ -107,6 +108,7 @@ public sealed class CascadesMemo
             LogJoin join => InsertJoin(join, ceOptions),
             LogGroupBy gb => InsertGroupBy(gb, ceOptions),
             LogSort sort => InsertSort(sort, ceOptions),
+            LogSequenceProject seqProj => InsertSequenceProject(seqProj, ceOptions),
             LogTop top => InsertTop(top, ceOptions),
             LogUnionAll unionAll => InsertUnionAll(unionAll, ceOptions),
             _ => throw new ArgumentException($"Unsupported logical operator '{op.GetType().Name}'.", nameof(op)),
@@ -399,6 +401,24 @@ public sealed class CascadesMemo
 
         var group = CreateGroup(child.TableCount, child.BaseRows, child.EstimatedRows, child.AverageRowBytes, child.SingleTable, child.TableAliases, child.Tables, child.TablesByAlias);
         group.TryAddExpression(new MemoGroupExpr(MemoExprKind.Sort, [childId], key, sort));
+        _groupByKey[key] = group.GroupId;
+        return group.GroupId;
+    }
+
+    private int InsertSequenceProject(LogSequenceProject seqProj, CardinalityModelOptions ceOptions)
+    {
+        var childId = InsertLogicalTree(seqProj.Child, ceOptions);
+        var child = _groups[childId];
+        var orderKey = string.Join(",", seqProj.OrderBy.Select(k => $"{k.ColumnName}:{(k.Descending ? "D" : "A")}"));
+        var partKey = string.Join(",", seqProj.PartitionByColumns);
+        var key = $"SeqProj({childId}:{partKey}:{orderKey})";
+        if (_groupByKey.TryGetValue(key, out var existingId))
+        {
+            return existingId;
+        }
+
+        var group = CreateGroup(child.TableCount, child.BaseRows, child.EstimatedRows, child.AverageRowBytes, child.SingleTable, child.TableAliases, child.Tables, child.TablesByAlias);
+        group.TryAddExpression(new MemoGroupExpr(MemoExprKind.SequenceProject, [childId], key, seqProj));
         _groupByKey[key] = group.GroupId;
         return group.GroupId;
     }

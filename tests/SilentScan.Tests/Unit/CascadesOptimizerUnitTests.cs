@@ -1892,8 +1892,7 @@ public sealed class CascadesOptimizerUnitTests
         var existsGb = QueryToLogicalTreeBuilder.Build(
             ParseSelect("SELECT a.Id FROM dbo.A a WHERE EXISTS (SELECT 1 FROM dbo.B b WHERE b.Id = a.Id GROUP BY b.Y HAVING COUNT(*) > 1);"),
             cat);
-        var existsJoin = Assert.IsType<LogJoin>(existsGb);
-        Assert.Empty(existsJoin.Predicates);
+        Assert.IsType<LogUnmodeled>(existsGb);
 
         var projectedOrder = QueryToLogicalTreeBuilder.Build(
             ParseSelect("WITH V AS (SELECT a.X AS AliasX FROM dbo.A a) SELECT DISTINCT V.AliasX FROM V ORDER BY V.AliasX;"),

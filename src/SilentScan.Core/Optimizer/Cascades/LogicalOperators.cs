@@ -31,6 +31,11 @@ public sealed record LogGroupBy(
 
 public sealed record LogSort(ILogicalOp Child, IReadOnlyList<SortKey> OrderBy) : ILogicalOp;
 
+public sealed record LogSequenceProject(
+    ILogicalOp Child,
+    IReadOnlyList<string> PartitionByColumns,
+    IReadOnlyList<SortKey> OrderBy) : ILogicalOp;
+
 public sealed record LogTop(
     ILogicalOp Child,
     long? ConstantCount,

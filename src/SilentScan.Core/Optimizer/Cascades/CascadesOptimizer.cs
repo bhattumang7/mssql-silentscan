@@ -565,10 +565,26 @@ public static class CascadesOptimizer
             MemoExprKind.Join => ImplementJoin(memo, group, expr, required, settings, ctx),
             MemoExprKind.GroupBy => ImplementGroupBy(memo, group, expr, required, settings, ctx),
             MemoExprKind.Sort => ImplementSort(memo, expr, required, settings, ctx),
+            MemoExprKind.SequenceProject => ImplementSequenceProject(memo, expr, required, settings, ctx),
             MemoExprKind.Top => ImplementTop(memo, group, expr, required, settings, ctx),
             MemoExprKind.UnionAll => ImplementUnionAll(memo, group, expr, required, settings, ctx),
             _ => [],
         };
+    }
+
+    private static List<PhysicalPlanNode> ImplementSequenceProject(
+        CascadesMemo memo,
+        MemoGroupExpr expr,
+        PhysicalProperties required,
+        SearchSettings settings,
+        CostModelContext ctx)
+    {
+        var seqProj = (LogSequenceProject)expr.LogicalOp;
+        var childReq = seqProj.OrderBy.Count > 0
+            ? new PhysicalProperties(seqProj.OrderBy, required.Parallel, RowGoal: 0.0)
+            : new PhysicalProperties(required.RequiredOrder, required.Parallel, RowGoal: 0.0);
+        var childPlan = OptimizeGroup(memo, expr.ChildGroupIds[0], childReq, settings, ctx);
+        return childPlan is not null ? [childPlan] : [];
     }
 
     private static List<PhysicalPlanNode> ImplementGet(
