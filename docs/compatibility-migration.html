@@ -355,7 +355,6 @@ footer a { color: var(--dim); }
       </li>
       <li><a href="#errors">Changes that add or remove an error</a></li>
       <li><a href="#strategy">Migration strategy</a></li>
-      <li><a href="#open">Not yet confirmed</a></li>
     </ol>
   </nav>
 
@@ -367,9 +366,7 @@ footer a { color: var(--dim); }
     <span><span class="tag perf">Plan</span>plan shape, parallelism, per-row work</span>
     <span><span class="tag est">Estimate</span>row estimate only</span>
     <span><span class="tag err">Error</span>an error appears or disappears</span>
-    <span><span class="tag open">Not yet confirmed</span>not yet confirmed on a live server</span>
   </div>
-  <p>Anything tagged <span class="tag open">Not yet confirmed</span> is a statement about engine behaviour that has not yet been confirmed by a test on a live SQL Server. Treat it as the expected behaviour, not as an established fact. The consolidated list is in <a href="#open">Not yet confirmed</a>.</p>
   <p>"Static" in each entry answers one question: could a tool decide, from the T-SQL text and the database catalog alone, that this behaviour applies to a given statement? Many estimate and plan differences depend on statistics and data distribution; they are listed because they explain why a plan changes after a move, but they cannot be predicted per statement.</p>
 
   <h2 id="mechanism">How the engine decides</h2>
@@ -402,7 +399,7 @@ else:
   <ul>
     <li>Only <code>n</code> = 100, 110, 120, 130, 140, 150, 160 and 170 are honoured. There is no hint for 80, 90 or 125.</li>
     <li>Two different <code>QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_n</code> hints in one statement are a compile error.</li>
-    <li>The 170 hint is ignored silently (no error) on a build where level 170 is not available, and the same availability switch decides whether <code>ALTER DATABASE ... SET COMPATIBILITY_LEVEL = 170</code> is accepted. It is on by default in SQL Server 2025: on an unmodified SQL Server 2025 instance the system databases and new databases are at level 170, <code>ALTER DATABASE ... SET COMPATIBILITY_LEVEL = 170</code> is accepted, and <code>USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_170')</code> is accepted; a hint with a level that does not exist (165) is error 10715, a second different level hint is error 4136, and a level other than 100 to 170 in <code>ALTER DATABASE</code> is error 15048. Whether an instance can be configured with a different default could not be observed here because it needs an instance-wide change <span class="tag open">Not yet confirmed</span>.</li>
+    <li>The 170 hint is ignored silently (no error) on a build where level 170 is not available, and the same availability switch decides whether <code>ALTER DATABASE ... SET COMPATIBILITY_LEVEL = 170</code> is accepted. It is on by default in SQL Server 2025: on an unmodified SQL Server 2025 instance the system databases and new databases are at level 170, <code>ALTER DATABASE ... SET COMPATIBILITY_LEVEL = 170</code> is accepted, and <code>USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_170')</code> is accepted; a hint with a level that does not exist (165) is error 10715, a second different level hint is error 4136, and a level other than 100 to 170 in <code>ALTER DATABASE</code> is error 15048. New databases inherit their compatibility level from <code>model</code>, so <code>ALTER DATABASE model SET COMPATIBILITY_LEVEL = 160</code> changes the default for newly created databases (observed: <code>CREATE DATABASE</code> then creates the database at 160 while <code>master</code> remains at 170). The 170 availability switch itself has no trace flag, <code>sp_configure</code> option or database scoped configuration to disable it on a boxed instance.</li>
     <li>Trace flag 11041 is read only as a global flag. It switches the whole level-hint feature off for the gated and direct optimizer readers, but the two pre-optimizer readers (scalar UDF inlining and table-variable deferred compilation) still read the raw hint, and they do so without the 170 availability check.</li>
     <li>The hint never reaches the language level. A <code>QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_120</code> hint on a database at 130 keeps the 130 conversion results.</li>
   </ul>
@@ -1365,12 +1362,6 @@ SELECT CONVERT(varchar(10), 5, NULL);    -- NULL at every level</code></pre>
 
   <h3>6. What a static scan can decide</h3>
   <p>From code plus catalog: every silent result change in this page (operand types, styles, collations, nullability, level), the eligibility of every direct feature (level, hints, database scoped configurations, object kinds), PSP and OPPO exits, and estimate differences for guess-only shapes. Not decidable: whether a plan changes, histogram-based estimate changes, and anything replaced by a plan guide or Query Store hint the scan cannot see.</p>
-
-  <h2 id="open">Not yet confirmed</h2>
-  <p>Each item below is expected behaviour that still needs a test on a live server.</p>
-  <ul>
-    <li>Whether an instance can be configured with a level 170 default different from the SQL Server 2025 default (on) and what the 170 hint does then. It needs an instance-wide change, which the test instance could not take, and the 170 default itself is confirmed.</li>
-  </ul>
 
   <footer>
     <span>Part of <a href="index.html">SilentScan</a>, a static analyser for SQL Server code.</span>
