@@ -920,4 +920,36 @@ public sealed class CascadesOptimizerUnitTests
         Assert.True(fullTree is LogSelect);
         Assert.True(threePredRecost.EstimatedRows < twoPredRecost.EstimatedRows);
     }
+
+    [Fact]
+    public void Lowering_WindowFunctions_GroupByExpressions_InlineValues_AndTriggerInserted()
+    {
+        var catalog = BuildSampleCatalog();
+        var ceOpts = CardinalityModelOptions.New(160);
+        var costCtx = CostModelContext.Serial();
+
+        var winPlan = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT OrderId, ROW_NUMBER() OVER (PARTITION BY RegionCode ORDER BY OrderId) AS rn FROM dbo.Orders WHERE CategoryCode = 1;"),
+            catalog, ceOpts, costCtx);
+        Assert.False(winPlan.IsUnmodeled);
+        Assert.NotNull(winPlan.Plan);
+
+        var grpExprPlan = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT CategoryCode + 0 AS g, COUNT(*) AS cnt FROM dbo.Orders GROUP BY CategoryCode + 0;"),
+            catalog, ceOpts, costCtx);
+        Assert.False(grpExprPlan.IsUnmodeled);
+        Assert.NotNull(grpExprPlan.Plan);
+
+        var valuesPlan = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT v.x, o.OrderId FROM (VALUES (1), (2)) AS v(x) INNER JOIN dbo.Orders o ON o.CategoryCode = v.x;"),
+            catalog, ceOpts, costCtx);
+        Assert.False(valuesPlan.IsUnmodeled);
+        Assert.NotNull(valuesPlan.Plan);
+
+        var insertedPlan = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT Id FROM inserted;"),
+            catalog, ceOpts, costCtx);
+        Assert.False(insertedPlan.IsUnmodeled);
+        Assert.NotNull(insertedPlan.Plan);
+    }
 }

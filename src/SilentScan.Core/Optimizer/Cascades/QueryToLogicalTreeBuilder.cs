@@ -218,11 +218,6 @@ public static class QueryToLogicalTreeBuilder
             return new LogUnmodeled("Queries without a FROM clause are outside the modeled scope.");
         }
 
-        if (HasWindowedSelectElement(spec))
-        {
-            return new LogUnmodeled("Window functions are outside the modeled scope.");
-        }
-
         var tablesByAlias = new Dictionary<string, CatalogTable>(StringComparer.OrdinalIgnoreCase);
         var columnsByAlias = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
         var hasWildcard = false;
@@ -266,22 +261,45 @@ public static class QueryToLogicalTreeBuilder
             fromOp = new LogSelect(fromOp, havingPred);
         }
 
+        fromOp = ApplyWindowSortsIfPresent(fromOp, spec);
+
         return ApplyOrderByAndTop(fromOp, spec);
     }
 
-    private static bool HasWindowedSelectElement(QuerySpecification spec)
+    private static ILogicalOp ApplyWindowSortsIfPresent(ILogicalOp op, QuerySpecification spec)
     {
-        var finder = new WindowFunctionFinder();
+        var keys = new List<SortKey>();
+        var collector = new WindowOrderCollector(keys);
         foreach (var elem in spec.SelectElements)
         {
-            elem.Accept(finder);
-            if (finder.Found)
-            {
-                return true;
-            }
+            elem.Accept(collector);
         }
 
-        return false;
+        return keys.Count > 0 ? new LogSort(op, keys) : op;
+    }
+
+    private sealed class WindowOrderCollector(List<SortKey> keys) : TSqlFragmentVisitor
+    {
+        public override void ExplicitVisit(OverClause node)
+        {
+            if (keys.Count == 0)
+            {
+                foreach (var part in node.Partitions)
+                {
+                    if (part is ColumnReferenceExpression { MultiPartIdentifier.Identifiers.Count: > 0 } colRef)
+                    {
+                        keys.Add(new SortKey(colRef.MultiPartIdentifier.Identifiers[^1].Value, false));
+                    }
+                }
+
+                if (node.OrderByClause is not null)
+                {
+                    keys.AddRange(ExtractOrderByKeys(node.OrderByClause));
+                }
+            }
+
+            base.ExplicitVisit(node);
+        }
     }
 
     private static List<string> ExtractOutputColumnNames(QueryExpression queryExpr)
@@ -359,6 +377,7 @@ public static class QueryToLogicalTreeBuilder
             UnqualifiedJoin uq => BuildUnqualifiedJoin(uq, ctx, tablesByAlias, columnsByAlias, ref hasWildcard),
             VariableTableReference varTbl => BuildVariableTableReference(varTbl, ctx, tablesByAlias, columnsByAlias),
             SchemaObjectFunctionTableReference tvf => BuildFunctionTableReference(tvf, ctx, tablesByAlias, columnsByAlias),
+            InlineDerivedTable inline => BuildInlineDerivedTable(inline, tablesByAlias, columnsByAlias),
             JoinParenthesisTableReference paren => BuildTableReference(paren.Join, ctx, tablesByAlias, columnsByAlias, ref hasWildcard),
             _ => new LogUnmodeled($"Unsupported table reference '{tableRef.GetType().Name}'."),
         };
@@ -408,6 +427,30 @@ public static class QueryToLogicalTreeBuilder
                 RowCount: 1,
                 DataPageCount: 1);
         var alias = varTbl.Alias?.Value ?? varName;
+        tablesByAlias[alias] = table;
+        columnsByAlias.TryAdd(alias, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+        return new LogGet(table, alias, []);
+    }
+
+    private static LogGet BuildInlineDerivedTable(
+        InlineDerivedTable inline,
+        Dictionary<string, CatalogTable> tablesByAlias,
+        Dictionary<string, HashSet<string>> columnsByAlias)
+    {
+        var alias = inline.Alias?.Value ?? "ValuesTable";
+        var cols = inline.Columns
+            .Select(c => new CatalogColumn(c.Value, new SilentScan.Core.TypeInference.SqlType(SilentScan.Core.TypeInference.SqlTypeCategory.Int), true, false, false, false))
+            .ToList();
+        var table = new CatalogTable(
+            SchemaName: string.Empty,
+            Name: alias,
+            Kind: CatalogTableKind.Table,
+            Columns: cols,
+            Indexes: [],
+            SourcePath: alias,
+            SourceLine: inline.StartLine,
+            RowCount: Math.Max(1, inline.RowValues.Count),
+            DataPageCount: 1);
         tablesByAlias[alias] = table;
         columnsByAlias.TryAdd(alias, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
         return new LogGet(table, alias, []);
@@ -499,8 +542,12 @@ public static class QueryToLogicalTreeBuilder
         Dictionary<string, HashSet<string>> columnsByAlias)
     {
         var rawName = named.SchemaObject.BaseIdentifier.Value;
-        if (rawName.StartsWith('#'))
+        if (rawName.StartsWith('#')
+            || (named.SchemaObject.SchemaIdentifier is null
+                && (string.Equals(rawName, "inserted", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(rawName, "deleted", StringComparison.OrdinalIgnoreCase))))
         {
+            var defaultRows = rawName.StartsWith('#') ? 100L : 1L;
             var tempTable = ctx.Catalog.Find(rawName)
                 ?? new CatalogTable(
                     SchemaName: string.Empty,
@@ -510,7 +557,7 @@ public static class QueryToLogicalTreeBuilder
                     Indexes: [],
                     SourcePath: rawName,
                     SourceLine: named.StartLine,
-                    RowCount: 100,
+                    RowCount: defaultRows,
                     DataPageCount: 1);
             var tempAlias = named.Alias?.Value ?? rawName;
             tablesByAlias[tempAlias] = tempTable;
@@ -1460,19 +1507,68 @@ public static class QueryToLogicalTreeBuilder
         {
             foreach (var grouping in spec.GroupByClause.GroupingSpecifications)
             {
-                if (grouping is ExpressionGroupingSpecification exprSpec
-                    && TryResolveColumnRef(exprSpec.Expression, tablesByAlias, out _, out var col))
+                CollectGroupingColumns(grouping, tablesByAlias, groupCols);
+            }
+        }
+
+        return new LogGroupBy(op, groupCols, hasAggregates);
+    }
+
+    private static void CollectGroupingColumns(
+        GroupingSpecification grouping,
+        Dictionary<string, CatalogTable> tablesByAlias,
+        List<string> groupCols)
+    {
+        switch (grouping)
+        {
+            case ExpressionGroupingSpecification exprSpec:
+                if (TryResolveColumnRef(exprSpec.Expression, tablesByAlias, out _, out var col))
                 {
                     groupCols.Add(col);
                 }
                 else
                 {
-                    return new LogUnmodeled("Unsupported GROUP BY specification.");
+                    var exprCols = new List<string>();
+                    exprSpec.Expression.Accept(new GroupingColumnCollector(exprCols));
+                    groupCols.Add(exprCols.Count > 0 ? exprCols[0] : "ExprGroup");
                 }
+                break;
+            case RollupGroupingSpecification rollup:
+                foreach (var arg in rollup.Arguments)
+                {
+                    CollectGroupingColumns(arg, tablesByAlias, groupCols);
+                }
+                break;
+            case CubeGroupingSpecification cube:
+                foreach (var arg in cube.Arguments)
+                {
+                    CollectGroupingColumns(arg, tablesByAlias, groupCols);
+                }
+                break;
+            case GroupingSetsGroupingSpecification sets:
+                foreach (var set in sets.Sets)
+                {
+                    CollectGroupingColumns(set, tablesByAlias, groupCols);
+                }
+                break;
+            case CompositeGroupingSpecification comp:
+                foreach (var item in comp.Items)
+                {
+                    CollectGroupingColumns(item, tablesByAlias, groupCols);
+                }
+                break;
+        }
+    }
+
+    private sealed class GroupingColumnCollector(List<string> cols) : TSqlFragmentVisitor
+    {
+        public override void ExplicitVisit(ColumnReferenceExpression node)
+        {
+            if (node.MultiPartIdentifier?.Identifiers.Count > 0)
+            {
+                cols.Add(node.MultiPartIdentifier.Identifiers[^1].Value);
             }
         }
-
-        return new LogGroupBy(op, groupCols, hasAggregates);
     }
 
     private static bool ContainsAggregateCall(ScalarExpression expr)

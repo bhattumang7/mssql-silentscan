@@ -752,5 +752,15 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
             ParseSelect("SELECT Id FROM dbo.WideOrders WHERE Cat = 1 EXCEPT SELECT Id FROM dbo.WideOrders WHERE Cat = 2;"),
             catalog, ceOpts, costCtx);
         Assert.False(exceptPlan.IsUnmodeled);
+
+        var winSql = "SELECT Id, ROW_NUMBER() OVER (PARTITION BY Cat ORDER BY Id) AS rn FROM dbo.WideOrders WHERE Cat = 1 OPTION (MAXDOP 1);";
+        var winPlan = CascadesOptimizer.Optimize(ParseSelect(winSql), catalog, ceOpts, costCtx);
+        Assert.False(winPlan.IsUnmodeled);
+        Assert.True(await HasPhysicalOpAsync(connectionString, winSql, "Index Seek", "Clustered Index Scan"));
+
+        var grpExprSql = "SELECT Cat + 0 AS g, COUNT(*) AS cnt FROM dbo.WideOrders GROUP BY Cat + 0 OPTION (MAXDOP 1);";
+        var grpExprPlan = CascadesOptimizer.Optimize(ParseSelect(grpExprSql), catalog, ceOpts, costCtx);
+        Assert.False(grpExprPlan.IsUnmodeled);
+        Assert.True(await HasPhysicalOpAsync(connectionString, grpExprSql, "Hash Match", "Stream Aggregate"));
     }
 }
