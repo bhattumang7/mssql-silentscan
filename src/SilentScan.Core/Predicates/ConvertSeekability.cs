@@ -75,14 +75,12 @@ internal static class ConvertSeekability
             return false;
         }
 
-        if (site.ExplicitCollation is { } collation
-            && !(sourceType.Collation is { } sourceCol && sourceCol.EqualsForType(new Collation(collation), sourceType.IsUnicodeString)))
-        {
-            return false;
-        }
+        var resolvedTarget = site.ExplicitCollation is { } collation && targetType.IsStringFamily
+            ? targetType with { Collation = new Collation(collation, CollationSource.ExplicitCollateClause) }
+            : targetType;
 
-        return ConversionModel.ExplicitCompare(sourceType, targetType, otherType, compatibilityLevel) is { KeepsSeek: true }
-            || (!site.ColumnIsNotNull && !site.BlocksRemoval(compatibilityLevel) && IsSameOutputType(targetType, sourceType));
+        return ConversionModel.ExplicitCompare(sourceType, resolvedTarget, otherType, compatibilityLevel) is { KeepsSeek: true }
+            || (site.ExplicitCollation is null && !site.ColumnIsNotNull && !site.BlocksRemoval(compatibilityLevel) && IsSameOutputType(targetType, sourceType));
     }
 
     private static bool SameFacets(SqlType target, SqlType child) => target.Category switch

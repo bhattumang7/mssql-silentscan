@@ -2,6 +2,8 @@ namespace SilentScan.Core.TypeInference;
 
 public enum CollationSource
 {
+    CoercibleDefault,
+
     ColumnExplicit,
 
     DatabaseDefaultFromDdl,
@@ -15,10 +17,11 @@ public sealed record Collation(string Name, CollationSource Source = CollationSo
 {
     public int CoercibilityRank => Source switch
     {
-        CollationSource.ExplicitCollateClause => 3,
+        CollationSource.ExplicitCollateClause => 4,
         CollationSource.ColumnExplicit => 2,
         CollationSource.DatabaseDefaultFromDdl => 2,
         CollationSource.DatabaseDefaultFromManifest => 2,
+        CollationSource.CoercibleDefault => 1,
         _ => 2,
     };
 

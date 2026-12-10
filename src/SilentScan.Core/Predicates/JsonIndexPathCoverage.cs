@@ -16,7 +16,6 @@ internal static class JsonIndexPathCoverage
         }
 
         if (call.FunctionName.Value.Equals("JSON_VALUE", StringComparison.OrdinalIgnoreCase)
-            && call.ReturnType is { Count: > 0 }
             && call.Parameters is [_, StringLiteral valuePath, ..])
         {
             return valuePath.Value;

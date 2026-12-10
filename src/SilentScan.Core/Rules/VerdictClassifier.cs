@@ -54,6 +54,8 @@ public static class VerdictClassifier
     public static bool HasGenuineCollationMismatch(SqlType? columnType, SqlType? otherType) =>
         columnType is { IsStringFamily: true } && otherType is { IsStringFamily: true }
         && columnType.Collation is { } columnCollation && otherType.Collation is { } otherCollation
+        && columnCollation.CoercibilityRank == otherCollation.CoercibilityRank
+        && columnCollation.CoercibilityRank >= 2
         && !columnCollation.EqualsForType(otherCollation, columnType.IsUnicodeString && otherType.IsUnicodeString);
 
     private static (Verdict Verdict, string? UnknownReason)? ClassifyOutsideTheModel(SqlType columnType, SqlType otherType)

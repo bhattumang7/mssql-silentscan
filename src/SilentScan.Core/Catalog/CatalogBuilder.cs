@@ -670,7 +670,7 @@ public static partial class CatalogBuilder
                 var resolvedType = SqlTypeReferenceResolver.Resolve(scalarReturn.DataType, columnCollation: null, catalog.TypeAliases);
                 if (resolvedType is { IsStringFamily: true, Collation: null } && catalog.DefaultCollation is not null)
                 {
-                    resolvedType = resolvedType with { Collation = catalog.DefaultCollation };
+                    resolvedType = resolvedType with { Collation = catalog.DefaultCollation with { Source = CollationSource.CoercibleDefault } };
                 }
 
                 var qualifiedName = SchemaObjectNameHelper.Qualify(name);
