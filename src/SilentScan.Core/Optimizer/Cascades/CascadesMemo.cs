@@ -36,7 +36,8 @@ public sealed class MemoGroup
         CatalogTable? singleTable,
         IReadOnlySet<string> tableAliases,
         IReadOnlyList<CatalogTable>? tables = null,
-        IReadOnlyDictionary<string, CatalogTable>? tablesByAlias = null)
+        IReadOnlyDictionary<string, CatalogTable>? tablesByAlias = null,
+        IReadOnlyDictionary<CatalogTable, double>? perTableSurvivingRows = null)
     {
         GroupId = groupId;
         TableCount = tableCount;
@@ -47,6 +48,9 @@ public sealed class MemoGroup
         TableAliases = tableAliases;
         Tables = tables ?? (singleTable is not null ? [singleTable] : []);
         TablesByAlias = tablesByAlias ?? new Dictionary<string, CatalogTable>(StringComparer.OrdinalIgnoreCase);
+        PerTableSurvivingRows = perTableSurvivingRows ?? (singleTable is not null
+            ? new Dictionary<CatalogTable, double> { [singleTable] = estimatedRows }
+            : new Dictionary<CatalogTable, double>());
     }
 
     public int GroupId { get; }
@@ -66,6 +70,8 @@ public sealed class MemoGroup
     public IReadOnlyList<CatalogTable> Tables { get; }
 
     public IReadOnlyDictionary<string, CatalogTable> TablesByAlias { get; }
+
+    public IReadOnlyDictionary<CatalogTable, double> PerTableSurvivingRows { get; }
 
     public List<MemoGroupExpr> LogicalExpressions { get; } = [];
 
@@ -146,6 +152,8 @@ public sealed class CascadesMemo
             _ => left.AverageRowBytes + right.AverageRowBytes,
         };
 
+        var combinedSurviving = MergePerTableSurvivingRows(left.PerTableSurvivingRows, right.PerTableSurvivingRows);
+
         var group = CreateGroup(
             left.TableCount + right.TableCount,
             estRows,
@@ -154,7 +162,8 @@ public sealed class CascadesMemo
             singleTable: null,
             aliases,
             combinedTables,
-            combinedByAlias);
+            combinedByAlias,
+            combinedSurviving);
         group.TryAddExpression(new MemoGroupExpr(MemoExprKind.Join, [leftGroupId, rightGroupId], exprKey, joinOp));
         _groupByKey[canonicalKey] = group.GroupId;
         return group.GroupId;
@@ -386,7 +395,7 @@ public sealed class CascadesMemo
         var childId = InsertLogicalTree(gb.Child, ceOptions);
         var child = _groups[childId];
         var colKey = string.Join(",", gb.GroupByColumns);
-        var key = $"GroupBy({childId}:{colKey}:{gb.HasAggregateExpressions})";
+        var key = $"GroupBy({childId}:{colKey}:{gb.HasAggregateExpressions}:{gb.HasGroupingSets})";
         if (_groupByKey.TryGetValue(key, out var existingId))
         {
             return existingId;
@@ -397,17 +406,22 @@ public sealed class CascadesMemo
         {
             estRows = 1.0;
         }
+        else if (TryEstimateUnionGroupBy(child, gb.GroupByColumns, ceOptions, out var unionDistinctRows))
+        {
+            estRows = unionDistinctRows;
+        }
         else if (child.SingleTable is { } table)
         {
+            var childPred = child.LogicalExpressions.Select(e => e.LogicalOp).OfType<LogSelect>().Select(s => s.Predicate).FirstOrDefault();
             estRows = GroupByAndTopCardinalityEstimator.EstimateGroupBy(
-                table, gb.GroupByColumns, child.BaseRows, child.EstimatedRows, ceOptions);
+                table, gb.GroupByColumns, child.BaseRows, child.EstimatedRows, ceOptions, childPred);
         }
         else
         {
             estRows = EstimateGroupByOverMultiTable(child, gb.GroupByColumns, ceOptions);
         }
 
-        var group = CreateGroup(child.TableCount, child.BaseRows, estRows, child.AverageRowBytes, null, child.TableAliases, child.Tables, child.TablesByAlias);
+        var group = CreateGroup(child.TableCount, child.BaseRows, estRows, child.AverageRowBytes, null, child.TableAliases, child.Tables, child.TablesByAlias, child.PerTableSurvivingRows);
         group.TryAddExpression(new MemoGroupExpr(MemoExprKind.GroupBy, [childId], key, gb));
         _groupByKey[key] = group.GroupId;
         return group.GroupId;
@@ -469,7 +483,10 @@ public sealed class CascadesMemo
         foreach (var (owner, cols) in colsByTable)
         {
             var ownerBase = owner.RowCount is > 0 ? (double)owner.RowCount.Value : Math.Max(1.0, child.EstimatedRows);
-            distinctParts.Add(GroupByAndTopCardinalityEstimator.EstimateGroupBy(owner, cols, ownerBase, child.EstimatedRows, ceOptions));
+            var ownerSurviving = child.PerTableSurvivingRows.TryGetValue(owner, out var sRows)
+                ? Math.Min(sRows, child.EstimatedRows)
+                : child.EstimatedRows;
+            distinctParts.Add(GroupByAndTopCardinalityEstimator.EstimateGroupBy(owner, cols, ownerBase, ownerSurviving, ceOptions));
         }
 
         if (unresolvedCount > 0)
@@ -520,19 +537,98 @@ public sealed class CascadesMemo
     {
         var childId = InsertLogicalTree(top.Child, ceOptions);
         var child = _groups[childId];
-        var key = $"Top({childId}:{top.ConstantCount}:{top.Percent}:{top.Offset}:{top.IsVariable})";
+        var key = $"Top({childId}:{top.ConstantCount}:{top.Percent}:{top.Offset}:{top.IsVariable}:{top.WithTies})";
         if (_groupByKey.TryGetValue(key, out var existingId))
         {
             return existingId;
         }
 
-        var estRows = GroupByAndTopCardinalityEstimator.EstimateTop(
-            child.EstimatedRows, top.ConstantCount, top.Percent, top.Offset, top.IsVariable, ceOptions);
+        double? orderByDistinctCount = null;
+        if (top.WithTies)
+        {
+            var sortOp = child.LogicalExpressions.Select(e => e.LogicalOp).OfType<LogSort>().FirstOrDefault();
+            if (sortOp is { OrderBy.Count: > 0 })
+            {
+                var orderCols = sortOp.OrderBy.Select(k => k.ColumnName).ToList();
+                orderByDistinctCount = child.SingleTable is { } tbl
+                    ? GroupByAndTopCardinalityEstimator.EstimateGroupBy(tbl, orderCols, child.BaseRows, child.EstimatedRows, ceOptions)
+                    : EstimateGroupByOverMultiTable(child, orderCols, ceOptions);
+            }
+        }
 
-        var group = CreateGroup(child.TableCount, child.BaseRows, estRows, child.AverageRowBytes, child.SingleTable, child.TableAliases, child.Tables, child.TablesByAlias);
+        var estRows = GroupByAndTopCardinalityEstimator.EstimateTop(
+            child.EstimatedRows,
+            top.ConstantCount,
+            top.Percent,
+            top.Offset,
+            top.IsVariable,
+            ceOptions,
+            withTies: top.WithTies,
+            orderByDistinctCount: orderByDistinctCount);
+
+        var group = CreateGroup(child.TableCount, child.BaseRows, estRows, child.AverageRowBytes, child.SingleTable, child.TableAliases, child.Tables, child.TablesByAlias, child.PerTableSurvivingRows);
         group.TryAddExpression(new MemoGroupExpr(MemoExprKind.Top, [childId], key, top));
         _groupByKey[key] = group.GroupId;
         return group.GroupId;
+    }
+
+    private bool TryEstimateUnionGroupBy(
+        MemoGroup child,
+        IReadOnlyList<string> groupByColumns,
+        CardinalityModelOptions ceOptions,
+        out double estimatedRows)
+    {
+        estimatedRows = 0.0;
+        var unionExpr = child.LogicalExpressions.FirstOrDefault(e => e.Kind == MemoExprKind.UnionAll);
+        if (unionExpr is null)
+        {
+            return false;
+        }
+
+        var branches = new List<MemoGroup>();
+        CollectUnionBranchGroups(child, branches);
+        if (branches.Count < 2)
+        {
+            return false;
+        }
+
+        var branchDistincts = new List<double>(branches.Count);
+        foreach (var branch in branches)
+        {
+            var d = branch.SingleTable is { } tbl
+                ? GroupByAndTopCardinalityEstimator.EstimateGroupBy(tbl, groupByColumns, branch.BaseRows, branch.EstimatedRows, ceOptions)
+                : EstimateGroupByOverMultiTable(branch, groupByColumns, ceOptions);
+            branchDistincts.Add(d);
+        }
+
+        estimatedRows = GroupByAndTopCardinalityEstimator.EstimateUnionDistinct(branchDistincts, child.EstimatedRows, ceOptions);
+        return true;
+    }
+
+    private void CollectUnionBranchGroups(MemoGroup group, List<MemoGroup> branches)
+    {
+        var unionExpr = group.LogicalExpressions.FirstOrDefault(e => e.Kind == MemoExprKind.UnionAll);
+        if (unionExpr is not null && unionExpr.ChildGroupIds.Count == 2)
+        {
+            CollectUnionBranchGroups(_groups[unionExpr.ChildGroupIds[0]], branches);
+            CollectUnionBranchGroups(_groups[unionExpr.ChildGroupIds[1]], branches);
+            return;
+        }
+
+        branches.Add(group);
+    }
+
+    private static Dictionary<CatalogTable, double> MergePerTableSurvivingRows(
+        IReadOnlyDictionary<CatalogTable, double> left,
+        IReadOnlyDictionary<CatalogTable, double> right)
+    {
+        var merged = new Dictionary<CatalogTable, double>(left);
+        foreach (var (tbl, rows) in right)
+        {
+            merged[tbl] = rows;
+        }
+
+        return merged;
     }
 
     private int InsertUnionAll(LogUnionAll unionAll, CardinalityModelOptions ceOptions)
@@ -591,9 +687,10 @@ public sealed class CascadesMemo
         CatalogTable? singleTable,
         IReadOnlySet<string> tableAliases,
         IReadOnlyList<CatalogTable>? tables = null,
-        IReadOnlyDictionary<string, CatalogTable>? tablesByAlias = null)
+        IReadOnlyDictionary<string, CatalogTable>? tablesByAlias = null,
+        IReadOnlyDictionary<CatalogTable, double>? perTableSurvivingRows = null)
     {
-        var group = new MemoGroup(_groups.Count, tableCount, baseRows, estimatedRows, averageRowBytes, singleTable, tableAliases, tables, tablesByAlias);
+        var group = new MemoGroup(_groups.Count, tableCount, baseRows, estimatedRows, averageRowBytes, singleTable, tableAliases, tables, tablesByAlias, perTableSurvivingRows);
         _groups.Add(group);
         return group;
     }

@@ -937,7 +937,7 @@ public sealed class CardinalityEstimatorUnitTests
         Assert.InRange(coarseEqJoin, 1_990_000.0, 2_010_000.0);
 
         var legGbFiltered = GroupByAndTopCardinalityEstimator.EstimateGroupBy(t, ["K"], 10000.0, 100.0, legacy110);
-        Assert.Equal(50.0, legGbFiltered, 1);
+        Assert.Equal(43.4, legGbFiltered, 1);
 
         var legMultiJoin = JoinCardinalityEstimator.EstimateRows(
             new JoinInput(t, 10000.0, 10000.0),

@@ -1421,6 +1421,93 @@ public static class FilterCardinalityEstimator
             remaining.Add(new ColumnComparisonPredicate(col, ComparisonOperator.Equal, eqVal, IsUnknownVariable: false));
         }
 
+        var notEqualByCol = new Dictionary<string, List<object?>>(StringComparer.OrdinalIgnoreCase);
+        var notEqualIndices = new HashSet<int>();
+        for (var i = 0; i < remaining.Count; i++)
+        {
+            if (remaining[i] is ColumnComparisonPredicate { IsUnknownVariable: false, Operator: ComparisonOperator.NotEqual, IsDistinctFrom: false, ConstantValue: not null } neq)
+            {
+                if (!notEqualByCol.TryGetValue(neq.ColumnName, out var vals))
+                {
+                    vals = [];
+                    notEqualByCol[neq.ColumnName] = vals;
+                }
+
+                if (!vals.Any(v => HistogramEvaluator.CompareKeys(v, neq.ConstantValue) == 0))
+                {
+                    vals.Add(neq.ConstantValue);
+                }
+
+                notEqualIndices.Add(i);
+            }
+            else if (remaining[i] is ColumnInListPredicate { IsNot: true, HasUnknownVariables: false } notIn)
+            {
+                if (!notEqualByCol.TryGetValue(notIn.ColumnName, out var vals))
+                {
+                    vals = [];
+                    notEqualByCol[notIn.ColumnName] = vals;
+                }
+
+                foreach (var v in notIn.Values)
+                {
+                    if (v is not null && !vals.Any(existing => HistogramEvaluator.CompareKeys(existing, v) == 0))
+                    {
+                        vals.Add(v);
+                    }
+                }
+
+                notEqualIndices.Add(i);
+            }
+        }
+
+        foreach (var (col, excluded) in notEqualByCol)
+        {
+            for (var eIdx = excluded.Count - 1; eIdx >= 0; eIdx--)
+            {
+                var exVal = excluded[eIdx];
+                if (lowerBounds.TryGetValue(col, out var lb))
+                {
+                    var cmp = HistogramEvaluator.CompareKeys(exVal, lb.Value);
+                    if (cmp < 0)
+                    {
+                        excluded.RemoveAt(eIdx);
+                        continue;
+                    }
+
+                    if (cmp == 0)
+                    {
+                        if (lb.Op == ComparisonOperator.GreaterThanOrEqual)
+                        {
+                            lowerBounds[col] = (ComparisonOperator.GreaterThan, lb.Value);
+                        }
+
+                        excluded.RemoveAt(eIdx);
+                        continue;
+                    }
+                }
+
+                if (upperBounds.TryGetValue(col, out var ub))
+                {
+                    var cmp = HistogramEvaluator.CompareKeys(exVal, ub.Value);
+                    if (cmp > 0)
+                    {
+                        excluded.RemoveAt(eIdx);
+                        continue;
+                    }
+
+                    if (cmp == 0)
+                    {
+                        if (ub.Op == ComparisonOperator.LessThanOrEqual)
+                        {
+                            upperBounds[col] = (ComparisonOperator.LessThan, ub.Value);
+                        }
+
+                        excluded.RemoveAt(eIdx);
+                    }
+                }
+            }
+        }
+
         foreach (var (col, lower) in lowerBounds)
         {
             if (upperBounds.Remove(col, out var upper))
@@ -1450,46 +1537,27 @@ public static class FilterCardinalityEstimator
             remaining.Add(new ColumnComparisonPredicate(col, upper.Op, upper.Value, IsUnknownVariable: false));
         }
 
-        var notEqualByCol = new Dictionary<string, List<object?>>(StringComparer.OrdinalIgnoreCase);
-        var notEqualIndices = new HashSet<int>();
-        for (var i = 0; i < remaining.Count; i++)
-        {
-            if (remaining[i] is ColumnComparisonPredicate { IsUnknownVariable: false, Operator: ComparisonOperator.NotEqual, IsDistinctFrom: false, ConstantValue: not null } neq)
-            {
-                if (!notEqualByCol.TryGetValue(neq.ColumnName, out var vals))
-                {
-                    vals = [];
-                    notEqualByCol[neq.ColumnName] = vals;
-                }
-
-                if (!vals.Any(v => HistogramEvaluator.CompareKeys(v, neq.ConstantValue) == 0))
-                {
-                    vals.Add(neq.ConstantValue);
-                }
-
-                notEqualIndices.Add(i);
-            }
-        }
-
-        var mergedCols = notEqualByCol.Where(kv => kv.Value.Count >= 2).ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase);
-        if (mergedCols.Count > 0)
+        if (notEqualIndices.Count > 0)
         {
             var compacted = new List<IFilterPredicate>(remaining.Count);
             for (var i = 0; i < remaining.Count; i++)
             {
-                if (notEqualIndices.Contains(i)
-                    && remaining[i] is ColumnComparisonPredicate neq
-                    && mergedCols.ContainsKey(neq.ColumnName))
+                if (!notEqualIndices.Contains(i))
                 {
-                    continue;
+                    compacted.Add(remaining[i]);
                 }
-
-                compacted.Add(remaining[i]);
             }
 
-            foreach (var (col, vals) in mergedCols)
+            foreach (var (col, vals) in notEqualByCol)
             {
-                compacted.Add(new ColumnInListPredicate(col, vals, HasUnknownVariables: false, IsNot: true));
+                if (vals.Count == 1)
+                {
+                    compacted.Add(new ColumnComparisonPredicate(col, ComparisonOperator.NotEqual, vals[0], IsUnknownVariable: false));
+                }
+                else if (vals.Count >= 2)
+                {
+                    compacted.Add(new ColumnInListPredicate(col, vals, HasUnknownVariables: false, IsNot: true));
+                }
             }
 
             remaining = compacted;
@@ -1559,10 +1627,11 @@ public static class FilterCardinalityEstimator
             return false;
         }
 
+        var combined = predicates.Count == 1 ? predicates[0] : new AndFilterPredicate(predicates);
         return table.Indexes.Any(idx =>
             idx.IsUnique
             && !idx.IsDisabled
-            && !idx.IsFiltered
+            && (!idx.IsFiltered || FilterPredicateSubsumption.MatchesFilterDefinition(combined, idx.FilterDefinition, table))
             && idx.KeyColumns.Count > 0
             && idx.KeyColumns.All(k => equalityCols.Contains(k)));
     }

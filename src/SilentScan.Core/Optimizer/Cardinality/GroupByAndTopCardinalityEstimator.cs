@@ -57,9 +57,21 @@ public static class GroupByAndTopCardinalityEstimator
             return 0.0;
         }
 
-        if (estimator == CardinalityEstimator.Legacy || filteredRows >= baseRows)
+        if (filteredRows >= baseRows)
         {
             return Math.Min(baseDistinct, filteredRows);
+        }
+
+        if (estimator == CardinalityEstimator.Legacy)
+        {
+            if (baseDistinct <= 1.0)
+            {
+                return Math.Min(1.0, filteredRows);
+            }
+
+            var missProb = Math.Pow(Math.Max(0.0, 1.0 - (1.0 / baseDistinct)), filteredRows);
+            var legacyEst = baseDistinct * (1.0 - missProb);
+            return Math.Clamp(legacyEst, Math.Min(1.0, filteredRows), Math.Min(baseDistinct, filteredRows));
         }
 
         var groupSize = baseRows / baseDistinct;
@@ -140,12 +152,42 @@ public static class GroupByAndTopCardinalityEstimator
         return Math.Min(rows, Math.Max(maxDistinct, accumulated));
     }
 
+    public static double EstimateUnionDistinct(
+        IReadOnlyList<double> branchDistincts,
+        double totalRows,
+        CardinalityModelOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(branchDistincts);
+        ArgumentNullException.ThrowIfNull(options);
+
+        if (totalRows <= 0.0 || branchDistincts.Count == 0)
+        {
+            return CardinalityConstants.ApplyRowFloor(Math.Max(0.0, totalRows), options.DisableOneRowFloor);
+        }
+
+        var sum = 0.0;
+        var max = 0.0;
+        foreach (var d in branchDistincts)
+        {
+            var safeD = Math.Max(0.0, d);
+            sum += safeD;
+            if (safeD > max)
+            {
+                max = safeD;
+            }
+        }
+
+        var combined = Math.Clamp((sum + max) * 0.5, max, Math.Max(max, totalRows));
+        return CardinalityConstants.ApplyRowFloor(Math.Min(combined, totalRows), options.DisableOneRowFloor);
+    }
+
     public static double EstimateGroupBy(
         CatalogTable table,
         IReadOnlyList<string> groupByColumns,
         double baseRows,
         double filteredRows,
-        CardinalityModelOptions options)
+        CardinalityModelOptions options,
+        IFilterPredicate? filterPredicate = null)
     {
         ArgumentNullException.ThrowIfNull(table);
         ArgumentNullException.ThrowIfNull(groupByColumns);
@@ -167,7 +209,9 @@ public static class GroupByAndTopCardinalityEstimator
         if (table.Indexes.Any(idx =>
             idx.IsUnique
             && !idx.IsDisabled
-            && !idx.IsFiltered
+            && (!idx.IsFiltered
+                || (filterPredicate is not null
+                    && FilterPredicateSubsumption.MatchesFilterDefinition(filterPredicate, idx.FilterDefinition, table)))
             && idx.KeyColumns.Count > 0
             && idx.KeyColumns.All(groupSet.Contains)))
         {
