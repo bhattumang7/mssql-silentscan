@@ -181,7 +181,7 @@ public static class QueryToLogicalTreeBuilder
             return op;
         }
 
-        op = PopulateRequiredColumns(op, tablesByAlias, columnsByAlias, hasWildcard);
+        op = PopulateRequiredColumns(op, tablesByAlias, columnsByAlias, outerAliasMap, hasWildcard);
 
         if (whereClause?.SearchCondition is { } whereExpr)
         {
@@ -323,7 +323,8 @@ public static class QueryToLogicalTreeBuilder
     private static ILogicalOp BuildQuerySpecification(
         QuerySpecification spec,
         ExpansionContext ctx,
-        HashSet<BooleanExpression>? excludedWhereConjuncts = null)
+        HashSet<BooleanExpression>? excludedWhereConjuncts = null,
+        bool ignoreSelectListForRequiredColumns = false)
     {
         if (spec.FromClause is null || spec.FromClause.TableReferences.Count == 0)
         {
@@ -342,8 +343,8 @@ public static class QueryToLogicalTreeBuilder
         }
 
         var wildcardAliases = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        CollectReferencedColumns(spec, tablesByAlias, columnsByAlias, wildcardAliases, ref hasWildcard);
-        fromOp = PopulateRequiredColumns(fromOp, tablesByAlias, columnsByAlias, hasWildcard, wildcardAliases);
+        CollectReferencedColumns(spec, tablesByAlias, columnsByAlias, wildcardAliases, ref hasWildcard, ignoreSelectListForRequiredColumns);
+        fromOp = PopulateRequiredColumns(fromOp, tablesByAlias, columnsByAlias, outerAliasMap, hasWildcard, wildcardAliases);
 
         if (spec.WhereClause?.SearchCondition is { } whereExpr)
         {
@@ -362,8 +363,31 @@ public static class QueryToLogicalTreeBuilder
 
         if (spec.HavingClause?.SearchCondition is { } havingExpr)
         {
-            var (havingPred, _) = TranslatePredicate(havingExpr, tablesByAlias);
-            fromOp = new LogSelect(fromOp, havingPred);
+            var havingPushed = new Dictionary<string, List<IFilterPredicate>>(StringComparer.OrdinalIgnoreCase);
+            var havingResidual = new List<IFilterPredicate>();
+            foreach (var conjunct in FlattenAnd(havingExpr))
+            {
+                if (ContainsAggregateCall(conjunct))
+                {
+                    var (aggPred, _) = TranslatePredicate(conjunct, tablesByAlias);
+                    havingResidual.Add(aggPred);
+                }
+                else
+                {
+                    AddWhereConjunct(conjunct, tablesByAlias, havingPushed, havingResidual);
+                }
+            }
+
+            if (havingPushed.Count > 0)
+            {
+                fromOp = PushPredicatesToGets(fromOp, havingPushed, outerAliasMap, simplifyOuterToInner: false, havingResidual);
+            }
+
+            if (havingResidual.Count > 0)
+            {
+                var combinedHaving = havingResidual.Count == 1 ? havingResidual[0] : new AndFilterPredicate(havingResidual);
+                fromOp = new LogSelect(fromOp, combinedHaving);
+            }
         }
 
         if (spec.UniqueRowFilter == UniqueRowFilter.Distinct)
@@ -622,59 +646,69 @@ public static class QueryToLogicalTreeBuilder
             : JoinKind.Inner;
 
         if (uq.UnqualifiedJoinType is UnqualifiedJoinType.CrossApply or UnqualifiedJoinType.OuterApply
-            && uq.SecondTableReference is QueryDerivedTable derived
-            && derived.QueryExpression is QuerySpecification subSpec
-            && subSpec.TopRowFilter is null
-            && subSpec.OffsetClause is null
-            && subSpec.GroupByClause is null
-            && subSpec.HavingClause is null
-            && subSpec.UniqueRowFilter != UniqueRowFilter.Distinct
-            && !HasAggregates(subSpec)
-            && !ContainsWindowFunction(subSpec)
-            && subSpec.WhereClause?.SearchCondition is { } subWhere)
+            && uq.SecondTableReference is QueryDerivedTable derived)
         {
-            var (innerAliases, innerTables) = CollectFromClauseScope(subSpec.FromClause, ctx.Catalog);
-            var correlatedPreds = new List<JoinPredicate>();
-            HashSet<BooleanExpression>? excluded = null;
-            foreach (var conjunct in FlattenAnd(subWhere))
+            if (derived.QueryExpression is QuerySpecification subSpec
+                && subSpec.GroupByClause is null
+                && subSpec.HavingClause is null
+                && subSpec.UniqueRowFilter != UniqueRowFilter.Distinct
+                && !HasAggregates(subSpec)
+                && !ContainsWindowFunction(subSpec)
+                && subSpec.WhereClause?.SearchCondition is { } subWhere)
             {
-                if (conjunct is BooleanComparisonExpression cmp
-                    && TryMapComparisonOperator(cmp.ComparisonType, out var op)
-                    && TryExtractCrossScopeJoinPredicate(cmp, op, tablesByAlias, innerAliases, innerTables, out var jp))
+                var (innerAliases, innerTables) = CollectFromClauseScope(subSpec.FromClause, ctx.Catalog);
+                var correlatedPreds = new List<JoinPredicate>();
+                HashSet<BooleanExpression>? excluded = null;
+                foreach (var conjunct in FlattenAnd(subWhere))
                 {
-                    correlatedPreds.Add(jp);
-                    excluded ??= [];
-                    excluded.Add(conjunct);
-                }
-            }
-
-            if (correlatedPreds.Count > 0)
-            {
-                var rightCorrelated = BuildQuerySpecification(subSpec, ctx.Deeper(), excluded);
-                if (rightCorrelated is LogUnmodeled)
-                {
-                    return rightCorrelated;
-                }
-
-                if (derived.Alias?.Value is { } derivedAlias)
-                {
-                    var projectedCols = ExtractProjectedColumnMap(derived.QueryExpression, derived.Columns);
-                    rightCorrelated = RegisterOpAlias(rightCorrelated, derivedAlias, tablesByAlias, columnsByAlias, outerAliasMap, projectedCols);
-                }
-
-                if (kind == JoinKind.Inner)
-                {
-                    var nullRejectingLeft = ResolveNullRejectingLeafAliases(
-                        left,
-                        correlatedPreds.Where(cp => cp.LeftTableAlias is not null).Select(cp => (cp.LeftTableAlias!, (string?)cp.LeftColumnName)),
-                        outerAliasMap);
-                    if (nullRejectingLeft.Count > 0)
+                    if (conjunct is BooleanComparisonExpression cmp
+                        && TryMapComparisonOperator(cmp.ComparisonType, out var op)
+                        && TryExtractCrossScopeJoinPredicate(cmp, op, tablesByAlias, innerAliases, innerTables, out var jp))
                     {
-                        left = SimplifyOuterJoinsForNullRejectingAliases(left, nullRejectingLeft, outerAliasMap);
+                        correlatedPreds.Add(jp);
+                        excluded ??= [];
+                        excluded.Add(conjunct);
                     }
                 }
 
-                return new LogJoin(left, rightCorrelated, kind, correlatedPreds);
+                if (ContainsUnextractedOuterReference(subSpec, tablesByAlias, innerAliases, innerTables, excluded))
+                {
+                    return new LogUnmodeled("Correlated APPLY cannot be decorrelated.");
+                }
+
+                if (correlatedPreds.Count > 0)
+                {
+                    var rightCorrelated = BuildQuerySpecification(subSpec, ctx.Deeper(), excluded);
+                    if (rightCorrelated is LogUnmodeled)
+                    {
+                        return rightCorrelated;
+                    }
+
+                    if (derived.Alias?.Value is { } derivedAlias)
+                    {
+                        var projectedCols = ExtractProjectedColumnMap(derived.QueryExpression, derived.Columns);
+                        rightCorrelated = RegisterOpAlias(rightCorrelated, derivedAlias, tablesByAlias, columnsByAlias, outerAliasMap, projectedCols);
+                    }
+
+                    if (kind == JoinKind.Inner)
+                    {
+                        var nullRejectingLeft = ResolveNullRejectingLeafAliases(
+                            left,
+                            correlatedPreds.Where(cp => cp.LeftTableAlias is not null).Select(cp => (cp.LeftTableAlias!, (string?)cp.LeftColumnName)),
+                            outerAliasMap);
+                        if (nullRejectingLeft.Count > 0)
+                        {
+                            left = SimplifyOuterJoinsForNullRejectingAliases(left, nullRejectingLeft, outerAliasMap);
+                        }
+                    }
+
+                    var isApply = subSpec.TopRowFilter is not null || subSpec.OffsetClause is not null;
+                    return new LogJoin(left, rightCorrelated, kind, correlatedPreds, IsApply: isApply);
+                }
+            }
+            else if (ContainsAnyOuterReference(derived.QueryExpression, tablesByAlias, ctx.Catalog))
+            {
+                return new LogUnmodeled("Correlated APPLY cannot be decorrelated.");
             }
         }
 
@@ -942,13 +976,14 @@ public static class QueryToLogicalTreeBuilder
             registeredTable = reAliasedGets[0].Table with { Columns = mergedCols };
         }
 
+        var isUnionRoot = UnwrapToUnionAll(reAliased) is not null;
         if (projectedColumns is { Count: > 0 })
         {
             var existingNames = new HashSet<string>(registeredTable.Columns.Select(c => c.Name), StringComparer.OrdinalIgnoreCase);
             List<CatalogColumn>? extraCols = null;
             foreach (var (projectedName, underlyingName) in projectedColumns)
             {
-                if (tablesByAlias is AliasTableMap aliasMap)
+                if (tablesByAlias is AliasTableMap aliasMap && !isUnionRoot)
                 {
                     if (underlyingName is not null)
                     {
@@ -1471,78 +1506,254 @@ public static class QueryToLogicalTreeBuilder
         return false;
     }
 
+    private static LogUnionAll? UnwrapToUnionAll(ILogicalOp op) => op switch
+    {
+        LogUnionAll u => u,
+        LogSort s => UnwrapToUnionAll(s.Child),
+        LogTop t => UnwrapToUnionAll(t.Child),
+        _ => null,
+    };
+
     private static void CollectReferencedColumns(
         QuerySpecification spec,
         Dictionary<string, CatalogTable> tablesByAlias,
         Dictionary<string, HashSet<string>> columnsByAlias,
         HashSet<string> wildcardAliases,
-        ref bool hasWildcard)
+        ref bool hasWildcard,
+        bool ignoreSelectList = false)
     {
-        foreach (var star in spec.SelectElements.OfType<SelectStarExpression>())
+        if (!ignoreSelectList)
         {
-            if (star.Qualifier?.Identifiers is { Count: > 0 } ids)
+            foreach (var star in spec.SelectElements.OfType<SelectStarExpression>())
             {
-                wildcardAliases.Add(ids[^1].Value);
-            }
-            else
-            {
-                hasWildcard = true;
+                if (star.Qualifier?.Identifiers is { Count: > 0 } ids)
+                {
+                    wildcardAliases.Add(ids[^1].Value);
+                }
+                else
+                {
+                    hasWildcard = true;
+                }
             }
         }
 
         var collector = new ColumnCollector(tablesByAlias, columnsByAlias);
-        spec.Accept(collector);
+        if (ignoreSelectList)
+        {
+            spec.FromClause?.Accept(collector);
+            spec.WhereClause?.Accept(collector);
+            spec.GroupByClause?.Accept(collector);
+            spec.HavingClause?.Accept(collector);
+        }
+        else
+        {
+            spec.Accept(collector);
+        }
     }
 
     private static ILogicalOp PopulateRequiredColumns(
         ILogicalOp op,
         Dictionary<string, CatalogTable> tablesByAlias,
         Dictionary<string, HashSet<string>> columnsByAlias,
+        Dictionary<string, HashSet<string>> outerAliasMap,
         bool hasWildcard,
         HashSet<string>? wildcardAliases = null)
+    {
+        var innerOpCols = CollectInnerOperatorColumns(op);
+        return PopulateRequiredColumnsCore(op, tablesByAlias, columnsByAlias, outerAliasMap, innerOpCols, hasWildcard, wildcardAliases);
+    }
+
+    private static ILogicalOp PopulateRequiredColumnsCore(
+        ILogicalOp op,
+        Dictionary<string, CatalogTable> tablesByAlias,
+        Dictionary<string, HashSet<string>> columnsByAlias,
+        Dictionary<string, HashSet<string>> outerAliasMap,
+        HashSet<string> innerOpCols,
+        bool hasWildcard,
+        HashSet<string>? wildcardAliases)
     {
         return op switch
         {
             LogGet get => get with
             {
-                RequiredColumns = (hasWildcard || (wildcardAliases is not null && wildcardAliases.Contains(get.Alias))) && get.RequiredColumns.Count == 0
-                    ? get.Table.Columns.Select(c => c.Name).ToList()
-                    : (columnsByAlias.TryGetValue(get.Alias, out var cols) && cols.Count > 0
-                        ? MergeRequiredColumns(get.RequiredColumns, cols)
-                        : get.RequiredColumns),
+                RequiredColumns = ResolveGetRequiredColumns(get, columnsByAlias, outerAliasMap, innerOpCols, hasWildcard, wildcardAliases),
             },
             LogSelect sel => sel with
             {
-                Child = PopulateRequiredColumns(sel.Child, tablesByAlias, columnsByAlias, hasWildcard, wildcardAliases),
+                Child = PopulateRequiredColumnsCore(sel.Child, tablesByAlias, columnsByAlias, outerAliasMap, innerOpCols, hasWildcard, wildcardAliases),
             },
             LogGroupBy grp => grp with
             {
-                Child = PopulateRequiredColumns(grp.Child, tablesByAlias, columnsByAlias, hasWildcard, wildcardAliases),
+                Child = PopulateRequiredColumnsCore(grp.Child, tablesByAlias, columnsByAlias, outerAliasMap, innerOpCols, hasWildcard, wildcardAliases),
             },
             LogSort sort => sort with
             {
-                Child = PopulateRequiredColumns(sort.Child, tablesByAlias, columnsByAlias, hasWildcard, wildcardAliases),
+                Child = PopulateRequiredColumnsCore(sort.Child, tablesByAlias, columnsByAlias, outerAliasMap, innerOpCols, hasWildcard, wildcardAliases),
             },
             LogSequenceProject seqProj => seqProj with
             {
-                Child = PopulateRequiredColumns(seqProj.Child, tablesByAlias, columnsByAlias, hasWildcard, wildcardAliases),
+                Child = PopulateRequiredColumnsCore(seqProj.Child, tablesByAlias, columnsByAlias, outerAliasMap, innerOpCols, hasWildcard, wildcardAliases),
             },
             LogTop top => top with
             {
-                Child = PopulateRequiredColumns(top.Child, tablesByAlias, columnsByAlias, hasWildcard, wildcardAliases),
+                Child = PopulateRequiredColumnsCore(top.Child, tablesByAlias, columnsByAlias, outerAliasMap, innerOpCols, hasWildcard, wildcardAliases),
             },
             LogJoin join => join with
             {
-                Left = PopulateRequiredColumns(join.Left, tablesByAlias, columnsByAlias, hasWildcard, wildcardAliases),
-                Right = PopulateRequiredColumns(join.Right, tablesByAlias, columnsByAlias, hasWildcard, wildcardAliases),
+                Left = PopulateRequiredColumnsCore(join.Left, tablesByAlias, columnsByAlias, outerAliasMap, innerOpCols, hasWildcard, wildcardAliases),
+                Right = PopulateRequiredColumnsCore(join.Right, tablesByAlias, columnsByAlias, outerAliasMap, innerOpCols, hasWildcard, wildcardAliases),
             },
             LogUnionAll unionAll => unionAll with
             {
-                Left = PopulateRequiredColumns(unionAll.Left, tablesByAlias, columnsByAlias, hasWildcard, wildcardAliases),
-                Right = PopulateRequiredColumns(unionAll.Right, tablesByAlias, columnsByAlias, hasWildcard, wildcardAliases),
+                Left = PopulateRequiredColumnsCore(unionAll.Left, tablesByAlias, columnsByAlias, outerAliasMap, innerOpCols, hasWildcard, wildcardAliases),
+                Right = PopulateRequiredColumnsCore(unionAll.Right, tablesByAlias, columnsByAlias, outerAliasMap, innerOpCols, hasWildcard, wildcardAliases),
             },
             _ => op,
         };
+    }
+
+    private static List<string> ResolveGetRequiredColumns(
+        LogGet get,
+        Dictionary<string, HashSet<string>> columnsByAlias,
+        Dictionary<string, HashSet<string>> outerAliasMap,
+        HashSet<string> innerOpCols,
+        bool hasWildcard,
+        HashSet<string>? wildcardAliases)
+    {
+        var matchesWildcard = hasWildcard || (wildcardAliases is not null && wildcardAliases.Contains(get.Alias));
+        HashSet<string>? outerCols = null;
+        if (columnsByAlias.TryGetValue(get.Alias, out var directCols) && directCols.Count > 0)
+        {
+            outerCols = directCols;
+        }
+
+        string? matchedOuterAlias = null;
+        foreach (var (outerAlias, innerSet) in outerAliasMap)
+        {
+            if (innerSet.Contains(get.Alias))
+            {
+                matchedOuterAlias = outerAlias;
+                if (wildcardAliases is not null && wildcardAliases.Contains(outerAlias))
+                {
+                    matchesWildcard = true;
+                }
+
+                if (columnsByAlias.TryGetValue(outerAlias, out var parentCols) && parentCols.Count > 0)
+                {
+                    outerCols = outerCols is null
+                        ? parentCols
+                        : new HashSet<string>(outerCols.Concat(parentCols), StringComparer.OrdinalIgnoreCase);
+                }
+            }
+        }
+
+        if (matchesWildcard)
+        {
+            return get.RequiredColumns.Count == 0
+                ? get.Table.Columns.Select(c => c.Name).ToList()
+                : [.. get.RequiredColumns];
+        }
+
+        if (matchedOuterAlias is not null && outerCols is { Count: > 0 })
+        {
+            var pruned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var c in outerCols)
+            {
+                if (get.Table.FindColumn(c) is not null)
+                {
+                    pruned.Add(c);
+                }
+            }
+
+            foreach (var c in innerOpCols)
+            {
+                if (get.Table.FindColumn(c) is not null)
+                {
+                    pruned.Add(c);
+                }
+            }
+
+            if (pruned.Count > 0)
+            {
+                return [.. pruned];
+            }
+        }
+
+        return outerCols is { Count: > 0 }
+            ? MergeRequiredColumns(get.RequiredColumns, outerCols)
+            : [.. get.RequiredColumns];
+    }
+
+    private static HashSet<string> CollectInnerOperatorColumns(ILogicalOp op)
+    {
+        var cols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        void Walk(ILogicalOp current)
+        {
+            switch (current)
+            {
+                case LogSelect sel:
+                    CollectPredicateColumnsInto(sel.Predicate, cols);
+                    Walk(sel.Child);
+                    break;
+                case LogJoin join:
+                    foreach (var jp in join.Predicates)
+                    {
+                        cols.Add(jp.LeftColumnName);
+                        cols.Add(jp.RightColumnName);
+                    }
+
+                    if (join.ResidualPredicates is not null)
+                    {
+                        foreach (var rp in join.ResidualPredicates)
+                        {
+                            CollectPredicateColumnsInto(rp, cols);
+                        }
+                    }
+
+                    Walk(join.Left);
+                    Walk(join.Right);
+                    break;
+                case LogGroupBy gb:
+                    foreach (var c in gb.GroupByColumns)
+                    {
+                        cols.Add(c);
+                    }
+
+                    Walk(gb.Child);
+                    break;
+                case LogSort sort:
+                    foreach (var k in sort.OrderBy)
+                    {
+                        cols.Add(k.ColumnName);
+                    }
+
+                    Walk(sort.Child);
+                    break;
+                case LogSequenceProject sp:
+                    foreach (var c in sp.PartitionByColumns)
+                    {
+                        cols.Add(c);
+                    }
+
+                    foreach (var k in sp.OrderBy)
+                    {
+                        cols.Add(k.ColumnName);
+                    }
+
+                    Walk(sp.Child);
+                    break;
+                case LogTop top:
+                    Walk(top.Child);
+                    break;
+                case LogUnionAll u:
+                    Walk(u.Left);
+                    Walk(u.Right);
+                    break;
+            }
+        }
+
+        Walk(op);
+        return cols;
     }
 
     private static ILogicalOp ApplyWhereClause(
@@ -1828,11 +2039,42 @@ public static class QueryToLogicalTreeBuilder
                 }
             }
 
+            var leftNullRejecting = nullRejectingAliases;
+            var rightNullRejecting = nullRejectingAliases;
+            if (kind != join.Kind && join.Predicates.Count > 0)
+            {
+                if (kind is JoinKind.Inner or JoinKind.RightOuter)
+                {
+                    var extraLeft = ResolveNullRejectingLeafAliases(
+                        join.Left,
+                        join.Predicates.Where(jp => jp.LeftTableAlias is not null).Select(jp => (jp.LeftTableAlias!, (string?)jp.LeftColumnName)),
+                        outerAliasMap);
+                    if (extraLeft.Count > 0)
+                    {
+                        leftNullRejecting = new HashSet<string>(nullRejectingAliases, StringComparer.OrdinalIgnoreCase);
+                        leftNullRejecting.UnionWith(extraLeft);
+                    }
+                }
+
+                if (kind is JoinKind.Inner or JoinKind.LeftOuter)
+                {
+                    var extraRight = ResolveNullRejectingLeafAliases(
+                        join.Right,
+                        join.Predicates.Where(jp => jp.RightTableAlias is not null).Select(jp => (jp.RightTableAlias!, (string?)jp.RightColumnName)),
+                        outerAliasMap);
+                    if (extraRight.Count > 0)
+                    {
+                        rightNullRejecting = new HashSet<string>(nullRejectingAliases, StringComparer.OrdinalIgnoreCase);
+                        rightNullRejecting.UnionWith(extraRight);
+                    }
+                }
+            }
+
             return join with
             {
                 Kind = kind,
-                Left = SimplifyOuterJoinsForNullRejectingAliases(join.Left, nullRejectingAliases, outerAliasMap),
-                Right = SimplifyOuterJoinsForNullRejectingAliases(join.Right, nullRejectingAliases, outerAliasMap),
+                Left = SimplifyOuterJoinsForNullRejectingAliases(join.Left, leftNullRejecting, outerAliasMap),
+                Right = SimplifyOuterJoinsForNullRejectingAliases(join.Right, rightNullRejecting, outerAliasMap),
             };
         }
 
@@ -1990,28 +2232,106 @@ public static class QueryToLogicalTreeBuilder
         return false;
     }
 
-    private static bool HasOuterScopeCorrelation(
-        QuerySpecification subSpec,
+    private static bool ContainsAnyOuterReference(
+        QueryExpression queryExpr,
         Dictionary<string, CatalogTable> outerTables,
         DatabaseCatalog catalog)
     {
-        if (subSpec.WhereClause?.SearchCondition is not { } subWhere)
+        if (outerTables.Count == 0)
         {
             return false;
         }
 
-        var (innerAliases, innerTables) = CollectFromClauseScope(subSpec.FromClause, catalog);
-        foreach (var conjunct in FlattenAnd(subWhere))
+        if (queryExpr is QuerySpecification spec)
         {
-            if (conjunct is BooleanComparisonExpression cmp
-                && TryMapComparisonOperator(cmp.ComparisonType, out var op)
-                && TryExtractCrossScopeJoinPredicate(cmp, op, outerTables, innerAliases, innerTables, out _))
-            {
-                return true;
-            }
+            var (innerAliases, innerTables) = CollectFromClauseScope(spec.FromClause, catalog);
+            return ContainsUnextractedOuterReference(spec, outerTables, innerAliases, innerTables, excludedConjuncts: null);
+        }
+
+        if (queryExpr is QueryParenthesisExpression paren)
+        {
+            return ContainsAnyOuterReference(paren.QueryExpression, outerTables, catalog);
+        }
+
+        if (queryExpr is BinaryQueryExpression bin)
+        {
+            return ContainsAnyOuterReference(bin.FirstQueryExpression, outerTables, catalog)
+                || ContainsAnyOuterReference(bin.SecondQueryExpression, outerTables, catalog);
         }
 
         return false;
+    }
+
+    private static bool ContainsUnextractedOuterReference(
+        QuerySpecification subSpec,
+        Dictionary<string, CatalogTable> outerTables,
+        HashSet<string> innerAliases,
+        Dictionary<string, CatalogTable> innerTables,
+        HashSet<BooleanExpression>? excludedConjuncts)
+    {
+        if (outerTables.Count == 0)
+        {
+            return false;
+        }
+
+        var detector = new OuterReferenceDetector(outerTables, innerAliases, innerTables, excludedConjuncts);
+        subSpec.Accept(detector);
+        return detector.Found;
+    }
+
+    private sealed class OuterReferenceDetector(
+        Dictionary<string, CatalogTable> outerTables,
+        HashSet<string> innerAliases,
+        Dictionary<string, CatalogTable> innerTables,
+        HashSet<BooleanExpression>? excludedConjuncts) : TSqlFragmentVisitor
+    {
+        public bool Found { get; private set; }
+
+        public override void ExplicitVisit(BooleanComparisonExpression node)
+        {
+            if (Found || (excludedConjuncts is not null && excludedConjuncts.Contains(node)))
+            {
+                return;
+            }
+
+            node.AcceptChildren(this);
+        }
+
+        public override void ExplicitVisit(BooleanParenthesisExpression node)
+        {
+            if (Found || (excludedConjuncts is not null && excludedConjuncts.Contains(node)))
+            {
+                return;
+            }
+
+            node.AcceptChildren(this);
+        }
+
+        public override void ExplicitVisit(ColumnReferenceExpression node)
+        {
+            if (Found || node.MultiPartIdentifier?.Identifiers is not { Count: > 0 } ids)
+            {
+                return;
+            }
+
+            var qualifier = ids.Count >= 2 ? ids[^2].Value : null;
+            var colName = ids[^1].Value;
+            if (qualifier is not null)
+            {
+                if (!innerAliases.Contains(qualifier) && outerTables.ContainsKey(qualifier))
+                {
+                    Found = true;
+                }
+
+                return;
+            }
+
+            var inInner = innerTables.Values.Any(t => t.FindColumn(colName) is not null);
+            if (!inInner && outerTables.Values.Any(t => t.FindColumn(colName) is not null))
+            {
+                Found = true;
+            }
+        }
     }
 
     private static ILogicalOp BuildCorrelatedSubquery(
@@ -2025,28 +2345,40 @@ public static class QueryToLogicalTreeBuilder
 
         if (queryExpr is QuerySpecification subSpec)
         {
+            var (innerAliases, innerTables) = CollectFromClauseScope(subSpec.FromClause, ctx.Catalog);
             if (!CanDecorrelateSubquerySpec(subSpec))
             {
-                if (HasOuterScopeCorrelation(subSpec, outerTables, ctx.Catalog))
+                if (ContainsUnextractedOuterReference(subSpec, outerTables, innerAliases, innerTables, excludedConjuncts: null))
                 {
                     return new LogUnmodeled("Correlated subquery cannot be decorrelated.");
                 }
             }
-            else if (subSpec.WhereClause?.SearchCondition is { } subWhere)
+            else
             {
-                var (innerAliases, innerTables) = CollectFromClauseScope(subSpec.FromClause, ctx.Catalog);
-                foreach (var conjunct in FlattenAnd(subWhere))
+                if (subSpec.WhereClause?.SearchCondition is { } subWhere)
                 {
-                    if (conjunct is BooleanComparisonExpression cmp
-                        && TryMapComparisonOperator(cmp.ComparisonType, out var op)
-                        && TryExtractCrossScopeJoinPredicate(cmp, op, outerTables, innerAliases, innerTables, out var jp))
+                    foreach (var conjunct in FlattenAnd(subWhere))
                     {
-                        correlatedPreds.Add(jp);
-                        correlatedConjuncts ??= [];
-                        correlatedConjuncts.Add(conjunct);
+                        if (conjunct is BooleanComparisonExpression cmp
+                            && TryMapComparisonOperator(cmp.ComparisonType, out var op)
+                            && TryExtractCrossScopeJoinPredicate(cmp, op, outerTables, innerAliases, innerTables, out var jp))
+                        {
+                            correlatedPreds.Add(jp);
+                            correlatedConjuncts ??= [];
+                            correlatedConjuncts.Add(conjunct);
+                        }
                     }
                 }
+
+                if (ContainsUnextractedOuterReference(subSpec, outerTables, innerAliases, innerTables, correlatedConjuncts))
+                {
+                    return new LogUnmodeled("Correlated subquery cannot be decorrelated.");
+                }
             }
+        }
+        else if (ContainsAnyOuterReference(queryExpr, outerTables, ctx.Catalog))
+        {
+            return new LogUnmodeled("Correlated subquery cannot be decorrelated.");
         }
 
         return correlatedConjuncts is { Count: > 0 } && queryExpr is QuerySpecification specWithWhere
@@ -2077,9 +2409,10 @@ public static class QueryToLogicalTreeBuilder
 
         if (exists.Subquery.QueryExpression is QuerySpecification subSpec)
         {
+            var (innerAliases, innerTables) = CollectFromClauseScope(subSpec.FromClause, ctx.Catalog);
             if (!CanDecorrelateSubquerySpec(subSpec, allowRedundantPositiveTop: true))
             {
-                if (HasOuterScopeCorrelation(subSpec, outerTables, ctx.Catalog))
+                if (ContainsUnextractedOuterReference(subSpec, outerTables, innerAliases, innerTables, excludedConjuncts: null))
                 {
                     result = (new LogUnmodeled("Correlated EXISTS subquery cannot be decorrelated."), isAnti ? JoinKind.LeftAntiSemi : JoinKind.LeftSemi, []);
                     return true;
@@ -2090,7 +2423,6 @@ public static class QueryToLogicalTreeBuilder
                 stripRedundantTop = subSpec.TopRowFilter is not null;
                 if (subSpec.WhereClause?.SearchCondition is { } subWhere)
                 {
-                    var (innerAliases, innerTables) = CollectFromClauseScope(subSpec.FromClause, ctx.Catalog);
                     foreach (var conjunct in FlattenAnd(subWhere))
                     {
                         if (conjunct is BooleanComparisonExpression cmp
@@ -2103,11 +2435,22 @@ public static class QueryToLogicalTreeBuilder
                         }
                     }
                 }
+
+                if (ContainsUnextractedOuterReference(subSpec, outerTables, innerAliases, innerTables, correlatedConjuncts))
+                {
+                    result = (new LogUnmodeled("Correlated EXISTS subquery cannot be decorrelated."), isAnti ? JoinKind.LeftAntiSemi : JoinKind.LeftSemi, []);
+                    return true;
+                }
             }
         }
+        else if (ContainsAnyOuterReference(exists.Subquery.QueryExpression, outerTables, ctx.Catalog))
+        {
+            result = (new LogUnmodeled("Correlated EXISTS subquery cannot be decorrelated."), isAnti ? JoinKind.LeftAntiSemi : JoinKind.LeftSemi, []);
+            return true;
+        }
 
-        ILogicalOp rightOp = correlatedConjuncts is { Count: > 0 } && exists.Subquery.QueryExpression is QuerySpecification specWithWhere
-            ? BuildQuerySpecification(specWithWhere, ctx.Deeper(), correlatedConjuncts)
+        ILogicalOp rightOp = exists.Subquery.QueryExpression is QuerySpecification existsSpec
+            ? BuildQuerySpecification(existsSpec, ctx.Deeper(), correlatedConjuncts, ignoreSelectListForRequiredColumns: true)
             : BuildQueryExpression(exists.Subquery.QueryExpression, ctx.Deeper());
 
         if (stripRedundantTop)
@@ -2686,6 +3029,8 @@ public static class QueryToLogicalTreeBuilder
             return (null, null);
         }
 
+        var leftIsBinary = UnwrapQueryParens(leftExpr) is BinaryQueryExpression;
+        var rightIsBinary = UnwrapQueryParens(rightExpr) is BinaryQueryExpression;
         var leftMap = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
         var rightMap = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
         for (var i = 0; i < leftItems.Count; i++)
@@ -2695,11 +3040,22 @@ public static class QueryToLogicalTreeBuilder
                 continue;
             }
 
-            leftMap[leftItems[i].OutputName!] = leftItems[i].SourceCol;
-            rightMap[leftItems[i].OutputName!] = rightSources[i];
+            var outName = leftItems[i].OutputName!;
+            leftMap[outName] = leftIsBinary ? outName : leftItems[i].SourceCol;
+            rightMap[outName] = rightIsBinary ? outName : rightSources[i];
         }
 
         return leftMap.Count > 0 ? (leftMap, rightMap) : (null, null);
+    }
+
+    private static QueryExpression UnwrapQueryParens(QueryExpression expr)
+    {
+        while (expr is QueryParenthesisExpression paren)
+        {
+            expr = paren.QueryExpression;
+        }
+
+        return expr;
     }
 
     private static ILogicalOp PushPredicatesThroughUnionAll(

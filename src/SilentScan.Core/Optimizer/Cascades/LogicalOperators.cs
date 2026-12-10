@@ -21,7 +21,8 @@ public sealed record LogJoin(
     ILogicalOp Right,
     JoinKind Kind,
     IReadOnlyList<JoinPredicate> Predicates,
-    IReadOnlyList<IFilterPredicate>? ResidualPredicates = null) : ILogicalOp;
+    IReadOnlyList<IFilterPredicate>? ResidualPredicates = null,
+    bool IsApply = false) : ILogicalOp;
 
 public sealed record LogGroupBy(
     ILogicalOp Child,

@@ -134,6 +134,9 @@ public static class EmpiricalWorkloadProbeCollector
             case LogSort sort:
                 CollectFromLogicalOp(sort.Child, filters, joins, ascendingKeys, seenFilterKeys, seenJoinKeys, seenAscendingKeys);
                 break;
+            case LogSequenceProject seqProj:
+                CollectFromLogicalOp(seqProj.Child, filters, joins, ascendingKeys, seenFilterKeys, seenJoinKeys, seenAscendingKeys);
+                break;
             case LogTop top:
                 CollectFromLogicalOp(top.Child, filters, joins, ascendingKeys, seenFilterKeys, seenJoinKeys, seenAscendingKeys);
                 break;

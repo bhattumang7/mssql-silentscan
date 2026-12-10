@@ -277,7 +277,7 @@ public static class CascadesOptimizer
                 for (var i = 0; i < initialCount; i++)
                 {
                     var expr = group.LogicalExpressions[i];
-                    if (expr.Kind != MemoExprKind.Join || expr.LogicalOp is not LogJoin join)
+                    if (expr.Kind != MemoExprKind.Join || expr.LogicalOp is not LogJoin join || join.IsApply)
                     {
                         continue;
                     }
@@ -1388,7 +1388,7 @@ public static class CascadesOptimizer
             AddNestedLoopsCandidates(memo, nlArgs, outerGoal, ctx, results);
         }
 
-        if (eqPreds.Count > 0 && (allowAll || settings.JoinHints.ForceHash))
+        if (!join.IsApply && eqPreds.Count > 0 && (allowAll || settings.JoinHints.ForceHash))
         {
             var canPropagateProbeGoal = join.Kind != JoinKind.LeftAntiSemi;
             var probeGoal = canPropagateProbeGoal
@@ -1400,7 +1400,7 @@ public static class CascadesOptimizer
             results.Add(BuildHashJoinCandidate(args with { RightPlan = hashRightPlan }, probeGoal, ctx));
         }
 
-        if (eqPreds.Count > 0 && settings.AllowMergeJoin && (allowAll || settings.JoinHints.ForceMerge))
+        if (!join.IsApply && eqPreds.Count > 0 && settings.AllowMergeJoin && (allowAll || settings.JoinHints.ForceMerge))
         {
             AddMergeJoinCandidate(memo, args, ctx, results);
         }

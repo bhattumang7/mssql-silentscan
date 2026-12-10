@@ -1753,7 +1753,8 @@ public sealed class CascadesOptimizerUnitTests
             ParseSelect("SELECT o.Id, x.Id FROM dbo.Ord o CROSS APPLY (SELECT TOP (1) c.Id FROM dbo.Cust c WHERE c.Id = o.ParentId ORDER BY c.Id) x;"),
             cat);
         var applyJoin = Assert.IsType<LogJoin>(applyTop);
-        Assert.Empty(applyJoin.Predicates);
+        Assert.True(applyJoin.IsApply);
+        Assert.Single(applyJoin.Predicates);
         Assert.IsType<LogTop>(applyJoin.Right);
 
         var leftOuterPreservedOn = QueryToLogicalTreeBuilder.Build(

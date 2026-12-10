@@ -190,7 +190,7 @@ public sealed class LiveCatalogReader
             catalog.AddSecurityPredicate(securityPredicate);
         }
 
-        var indexedViews = await ReadIndexedViewsAsync(connection, cancellationToken);
+        var indexedViews = await ReadIndexedViewsAsync(connection, pageCountsByIndex, cancellationToken);
         foreach (var (qualifiedName, indexes) in indexedViews)
         {
             catalog.AddIndexedView(qualifiedName, indexes);
@@ -206,7 +206,10 @@ public sealed class LiveCatalogReader
                 Columns: columnsByTable.GetValueOrDefault(objectId, []),
                 Indexes: indexedViews.GetValueOrDefault(qualifiedName, []),
                 SourcePath: qualifiedName,
-                SourceLine: 0));
+                SourceLine: 0,
+                Statistics: statisticsByTable.GetValueOrDefault(objectId),
+                RowCount: rowCountByTable.TryGetValue(objectId, out var viewRowCount) ? viewRowCount : null,
+                DataPageCount: ResolveTableDataPageCount(pageCountsByIndex, objectId)));
         }
 
         foreach (var (viewQualifiedName, baseTableQualifiedNames) in await ReadIndexedViewBaseTablesAsync(connection, cancellationToken))
@@ -1554,13 +1557,13 @@ public sealed class LiveCatalogReader
     {
         const string sql = """
             SELECT s.object_id, s.stats_id, s.name, s.no_recompute, s.auto_created, c.name AS column_name, s.filter_definition,
-                   sch.name AS schema_name, t.name AS table_name
+                   sch.name AS schema_name, o.name AS table_name
             FROM sys.stats s
-            JOIN sys.tables t ON t.object_id = s.object_id
-            JOIN sys.schemas sch ON sch.schema_id = t.schema_id
+            JOIN sys.objects o ON o.object_id = s.object_id AND o.type IN ('U', 'V')
+            JOIN sys.schemas sch ON sch.schema_id = o.schema_id
             JOIN sys.stats_columns sc ON sc.object_id = s.object_id AND sc.stats_id = s.stats_id
             JOIN sys.columns c ON c.object_id = sc.object_id AND c.column_id = sc.column_id
-            WHERE t.is_ms_shipped = 0
+            WHERE o.is_ms_shipped = 0
             ORDER BY s.object_id, s.stats_id, sc.stats_column_id;
             """;
 
@@ -1634,9 +1637,9 @@ public sealed class LiveCatalogReader
         const string sql = """
             SELECT s.object_id, s.stats_id, sp.rows, sp.rows_sampled, sp.steps, sp.unfiltered_rows, sp.modification_counter
             FROM sys.stats s
-            JOIN sys.tables t ON t.object_id = s.object_id
+            JOIN sys.objects o ON o.object_id = s.object_id AND o.type IN ('U', 'V')
             CROSS APPLY sys.dm_db_stats_properties(s.object_id, s.stats_id) sp
-            WHERE t.is_ms_shipped = 0;
+            WHERE o.is_ms_shipped = 0;
             """;
 
         var result = new Dictionary<(int ObjectId, int StatsId), CatalogStatisticsProperties>();
@@ -1670,9 +1673,9 @@ public sealed class LiveCatalogReader
             SELECT s.object_id, s.stats_id, h.step_number, h.range_high_key,
                    h.range_rows, h.equal_rows, h.distinct_range_rows, h.average_range_rows
             FROM sys.stats s
-            JOIN sys.tables t ON t.object_id = s.object_id
+            JOIN sys.objects o ON o.object_id = s.object_id AND o.type IN ('U', 'V')
             CROSS APPLY sys.dm_db_stats_histogram(s.object_id, s.stats_id) h
-            WHERE t.is_ms_shipped = 0
+            WHERE o.is_ms_shipped = 0
             ORDER BY s.object_id, s.stats_id, h.step_number;
             """;
 
@@ -1772,8 +1775,8 @@ public sealed class LiveCatalogReader
         const string sql = """
             SELECT ps.object_id, ps.index_id, SUM(ps.in_row_data_page_count), SUM(ps.used_page_count)
             FROM sys.dm_db_partition_stats ps
-            JOIN sys.tables t ON t.object_id = ps.object_id
-            WHERE t.is_ms_shipped = 0
+            JOIN sys.objects o ON o.object_id = ps.object_id AND o.type IN ('U', 'V')
+            WHERE o.is_ms_shipped = 0
             GROUP BY ps.object_id, ps.index_id;
             """;
 
@@ -1902,8 +1905,9 @@ public sealed class LiveCatalogReader
         const string sql = """
             SELECT ps.object_id, ps.index_id, SUM(ps.row_count)
             FROM sys.dm_db_partition_stats ps
-            JOIN sys.tables t ON t.object_id = ps.object_id
-            WHERE t.is_ms_shipped = 0 AND (ps.index_id IN (0, 1) OR t.is_memory_optimized = 1)
+            JOIN sys.objects o ON o.object_id = ps.object_id AND o.type IN ('U', 'V')
+            LEFT JOIN sys.tables t ON t.object_id = o.object_id
+            WHERE o.is_ms_shipped = 0 AND (ps.index_id IN (0, 1) OR t.is_memory_optimized = 1)
             GROUP BY ps.object_id, ps.index_id
             ORDER BY ps.object_id, ps.index_id;
             """;
@@ -2170,13 +2174,16 @@ public sealed class LiveCatalogReader
     }
 
     private static async Task<Dictionary<string, IReadOnlyList<CatalogIndex>>> ReadIndexedViewsAsync(
-        SqlConnection connection, CancellationToken cancellationToken)
+        SqlConnection connection,
+        Dictionary<(int ObjectId, int IndexId), (long InRowDataPages, long UsedPages)> pageCountsByIndex,
+        CancellationToken cancellationToken)
     {
         const string sql = """
             SELECT s.name AS schema_name, v.name AS view_name, i.index_id, i.name AS index_name, i.type_desc, i.is_unique,
                    i.is_primary_key, i.is_unique_constraint, i.has_filter, i.is_disabled,
                    ic.key_ordinal, ic.is_included_column, ic.index_column_id, c.name AS column_name,
-                   ps.name AS partition_scheme_name, pc.name AS partitioning_column_name, ic.is_descending_key
+                   ps.name AS partition_scheme_name, pc.name AS partitioning_column_name, ic.is_descending_key,
+                   v.object_id, i.filter_definition
             FROM sys.indexes i
             JOIN sys.views v ON v.object_id = i.object_id
             JOIN sys.schemas s ON s.schema_id = v.schema_id
@@ -2191,7 +2198,7 @@ public sealed class LiveCatalogReader
 
         await using var command = connection.CreateReadOnlyCommand(sql);
 
-        var rowsByIndex = new Dictionary<(string QualifiedName, int IndexId), IndexRow>();
+        var rowsByIndex = new Dictionary<(string QualifiedName, int IndexId), (IndexRow Row, int ObjectId, string? FilterDefinition)>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {
@@ -2199,10 +2206,13 @@ public sealed class LiveCatalogReader
             var indexId = reader.GetInt32(2);
             var key = (qualifiedName, indexId);
 
-            if (!rowsByIndex.TryGetValue(key, out var row))
+            if (!rowsByIndex.TryGetValue(key, out var entry))
             {
-                row = await ReadIndexRowAsync(reader, cancellationToken);
-                rowsByIndex[key] = row;
+                var row = await ReadIndexRowAsync(reader, cancellationToken);
+                var objectId = reader.GetInt32(17);
+                var filterDef = await reader.IsDBNullAsync(18, cancellationToken) ? null : reader.GetString(18);
+                entry = (row, objectId, filterDef);
+                rowsByIndex[key] = entry;
             }
 
             var isIncluded = reader.GetBoolean(11);
@@ -2210,12 +2220,12 @@ public sealed class LiveCatalogReader
             var keyOrdinal = reader.GetByte(10);
             if (isIncluded || keyOrdinal == 0)
             {
-                row.IncludedColumns.Add(columnName);
+                entry.Row.IncludedColumns.Add(columnName);
             }
             else
             {
                 var isDescending = reader.GetBoolean(16);
-                row.KeyColumns.Add((keyOrdinal, columnName, isDescending));
+                entry.Row.KeyColumns.Add((keyOrdinal, columnName, isDescending));
             }
         }
 
@@ -2224,20 +2234,26 @@ public sealed class LiveCatalogReader
         {
             indexesByView[group.Key] = [.. group.Select(kv =>
             {
-                var orderedKeys = kv.Value.KeyColumns.OrderBy(k => k.Ordinal).ToList();
+                var row = kv.Value.Row;
+                var orderedKeys = row.KeyColumns.OrderBy(k => k.Ordinal).ToList();
+                var pageCount = pageCountsByIndex.TryGetValue((kv.Value.ObjectId, kv.Key.IndexId), out var pc)
+                    ? (pc.InRowDataPages > 0 ? pc.InRowDataPages : pc.UsedPages)
+                    : (long?)null;
                 return new CatalogIndex(
-                    Name: kv.Value.Name,
-                    Kind: ClassifyIndexKind(kv.Value),
-                    IsUnique: kv.Value.IsUnique,
+                    Name: row.Name,
+                    Kind: ClassifyIndexKind(row),
+                    IsUnique: row.IsUnique,
                     KeyColumns: [.. orderedKeys.Select(k => k.Name)],
-                    IncludedColumns: kv.Value.IncludedColumns,
-                    IsFiltered: kv.Value.HasFilter,
-                    IsColumnstore: kv.Value.TypeDesc.Contains("COLUMNSTORE", StringComparison.OrdinalIgnoreCase),
-                    IsDisabled: kv.Value.IsDisabled,
-                    IsClustered: kv.Value.TypeDesc.StartsWith("CLUSTERED", StringComparison.OrdinalIgnoreCase),
-                    PartitionSchemeName: kv.Value.PartitionSchemeName,
-                    PartitioningColumnName: kv.Value.PartitioningColumnName,
-                    KeyColumnIsDescendingRaw: [.. orderedKeys.Select(k => k.IsDescending)]);
+                    IncludedColumns: row.IncludedColumns,
+                    IsFiltered: row.HasFilter,
+                    IsColumnstore: row.TypeDesc.Contains("COLUMNSTORE", StringComparison.OrdinalIgnoreCase),
+                    IsDisabled: row.IsDisabled,
+                    IsClustered: row.TypeDesc.StartsWith("CLUSTERED", StringComparison.OrdinalIgnoreCase),
+                    PartitionSchemeName: row.PartitionSchemeName,
+                    PartitioningColumnName: row.PartitioningColumnName,
+                    KeyColumnIsDescendingRaw: [.. orderedKeys.Select(k => k.IsDescending)],
+                    FilterDefinition: kv.Value.FilterDefinition,
+                    PageCount: pageCount);
             })];
         }
 

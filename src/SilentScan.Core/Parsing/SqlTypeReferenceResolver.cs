@@ -60,6 +60,7 @@ public static class SqlTypeReferenceResolver
             SqlDataTypeOption.Float => ResolveFloat(category.Value, sqlDataType),
             SqlDataTypeOption.Vector => ResolveVector(sqlDataType),
             _ when IsStringOrBinaryFamily(category.Value) => ResolveStringOrBinary(category.Value, sqlDataType, collation, unsizedStringOrBinaryDefaultLength),
+            _ when category.Value is SqlTypeCategory.Text or SqlTypeCategory.NText => new SqlType(category.Value, Collation: collation),
             _ when IsFractionalSecondsFamily(category.Value) => ResolveFractionalSeconds(category.Value, sqlDataType),
             _ => new SqlType(category.Value),
         };
