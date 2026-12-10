@@ -213,10 +213,26 @@ public static class JoinCardinalityEstimator
             return CardinalityConstants.ClampSelectivity(1.0 / Math.Max(1.0, Math.Max(dL, dR)));
         }
 
-        var cL = useSimple ? left.FilteredRows : left.BaseRows;
-        var cR = useSimple ? right.FilteredRows : right.BaseRows;
-        var minCard = Math.Min(cL, cR);
-        return minCard < 1.0 ? 1.0 : CardinalityConstants.ClampSelectivity(1.0 / minCard);
+        var cL = Math.Max(1.0, useSimple ? left.FilteredRows : left.BaseRows);
+        var cR = Math.Max(1.0, useSimple ? right.FilteredRows : right.BaseRows);
+        if (options.Estimator == CardinalityEstimator.New)
+        {
+            var effL = leftDistinct ?? Math.Sqrt(cL);
+            var effR = rightDistinct ?? Math.Sqrt(cR);
+            return CardinalityConstants.ClampSelectivity(1.0 / Math.Max(1.0, Math.Max(effL, effR)));
+        }
+
+        if (leftDistinct is { } knownL)
+        {
+            return CardinalityConstants.ClampSelectivity(1.0 / Math.Max(1.0, knownL));
+        }
+
+        if (rightDistinct is { } knownR)
+        {
+            return CardinalityConstants.ClampSelectivity(1.0 / Math.Max(1.0, knownR));
+        }
+
+        return CardinalityConstants.SelectivityEqual;
     }
 
     private static double EstimateSemiJoinSelectivity(
@@ -255,14 +271,16 @@ public static class JoinCardinalityEstimator
 
             var resolvedExposed = ResolveJoinColumnDistinct(exposed, exposedCol, exposedStat, useSimple);
             var resolvedOther = ResolveJoinColumnDistinct(other, otherCol, otherStat, useSimple);
-            if (resolvedExposed is null && resolvedOther is null)
+            if (options.Estimator == CardinalityEstimator.Legacy && (resolvedExposed is null || resolvedOther is null))
             {
                 selectivity *= CardinalityConstants.SelectivityEqual;
                 continue;
             }
 
-            var dExposed = resolvedExposed ?? Math.Max(1.0, exposed.BaseRows);
-            var dOther = resolvedOther ?? Math.Max(1.0, other.BaseRows);
+            var cExposed = Math.Max(1.0, useSimple ? exposed.FilteredRows : exposed.BaseRows);
+            var cOther = Math.Max(1.0, useSimple ? other.FilteredRows : other.BaseRows);
+            var dExposed = resolvedExposed ?? Math.Sqrt(cExposed);
+            var dOther = resolvedOther ?? Math.Sqrt(cOther);
 
             var sel = Math.Min(dExposed, dOther) / Math.Max(1.0, dExposed);
             selectivity *= CardinalityConstants.ClampSelectivity(sel);

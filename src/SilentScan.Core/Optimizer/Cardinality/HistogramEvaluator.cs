@@ -60,11 +60,6 @@ public static class HistogramEvaluator
         matchedStat = null;
         remainingConjuncts = [];
 
-        if (options.EffectiveCompatibilityLevel < 130 && !options.QueryOptimizerHotfixesEnabled)
-        {
-            return false;
-        }
-
         CatalogStatisticsInfo? bestStat = null;
         List<IFilterPredicate>? bestRemaining = null;
         var bestHasRemainingOnKey = false;
@@ -289,10 +284,19 @@ public static class HistogramEvaluator
 
         var histRows = TotalHistogramRows(stat, totalRows);
         var distinct = DistinctCount(stat, histRows);
-        var avgFreq = histRows / distinct;
         var denom = Math.Max(1.0, histRows + modRows);
-        var cappedFreq = Math.Min(avgFreq, modRows);
-        var estRows = Math.Min(cappedFreq, Math.Sqrt(denom));
+        double estRows;
+        if (options.EffectiveCompatibilityLevel >= 170 || options.QueryOptimizerHotfixesEnabled)
+        {
+            estRows = Math.Min(modRows / distinct, Math.Sqrt(denom));
+        }
+        else
+        {
+            var avgFreq = histRows / distinct;
+            var cappedFreq = Math.Min(avgFreq, modRows);
+            estRows = Math.Min(cappedFreq, Math.Sqrt(denom));
+        }
+
         return CardinalityConstants.ClampSelectivity(estRows / denom);
     }
 
