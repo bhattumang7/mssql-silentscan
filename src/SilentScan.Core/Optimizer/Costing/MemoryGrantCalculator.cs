@@ -9,29 +9,46 @@ public static class MemoryGrantCalculator
         int avgRowBytes,
         bool isTopNSort = false,
         long? topN = null,
-        bool isBatchMode = false)
+        bool isBatchMode = false,
+        int dop = 1)
     {
         var safeBytes = Math.Max(8, avgRowBytes);
+        var safeDop = Math.Max(1, dop);
         if (isTopNSort && topN is > 0 and <= 100)
         {
             var rowsPerPage = safeBytes < 8095 ? Math.Max(1.0, Math.Floor(8096.0 / (safeBytes + 2.0))) : 1.0;
             var topReqPages = Math.Floor((topN.Value + 204.0) / 204.0) + Math.Floor((topN.Value + rowsPerPage) / rowsPerPage);
             var topAddPages = Math.Max(1.0, Math.Floor(topReqPages / 20.0));
+            var topSerialReqKb = Math.Max(1.0, topReqPages) * 8.0;
+            var topSerialDesKb = Math.Max(1.0, topReqPages + topAddPages) * 8.0;
             return new MemoryGrantEstimate(
-                RequiredKb: Math.Max(1.0, topReqPages) * 8.0,
-                DesiredKb: Math.Max(1.0, topReqPages + topAddPages) * 8.0);
+                RequiredKb: topSerialReqKb * safeDop,
+                DesiredKb: topSerialDesKb + (safeDop - 1) * topSerialReqKb);
+        }
+
+        var safeRows = Math.Max(1.0, estimatedRows);
+        if (isBatchMode)
+        {
+            const double batchRequiredKb = 3224.0;
+            const double batchMinFloorKb = 65536.0;
+            var dataKb = Math.Ceiling((safeRows * safeBytes) / 1024.0);
+            var batchSerialDesKb = batchRequiredKb + Math.Max(batchMinFloorKb, dataKb * 1.5);
+            return new MemoryGrantEstimate(
+                RequiredKb: batchRequiredKb * safeDop,
+                DesiredKb: batchSerialDesKb + (safeDop - 1) * batchRequiredKb);
         }
 
         const double requiredPages = 64.0;
-        var safeRows = Math.Max(1.0, estimatedRows);
         var basePages = Math.Ceiling(safeRows / 204.0)
             + Math.Ceiling((safeRows * safeBytes) / CostConstants.PageSizeBytes);
-        var multiplier = isBatchMode || basePages >= 384.0 ? 1.25 : 2.0;
+        var multiplier = basePages >= 384.0 ? 1.25 : 2.0;
         var additionalPages = basePages * multiplier;
+        var serialReqKb = requiredPages * 8.0;
+        var serialDesKb = (requiredPages + additionalPages) * 8.0;
 
         return new MemoryGrantEstimate(
-            RequiredKb: requiredPages * 8.0,
-            DesiredKb: (requiredPages + additionalPages) * 8.0);
+            RequiredKb: serialReqKb * safeDop,
+            DesiredKb: serialDesKb + (safeDop - 1) * serialReqKb);
     }
 
     private const double HashEntryOverheadBytes = 120.0;
@@ -40,9 +57,13 @@ public static class MemoryGrantCalculator
         double estimatedBuildRows,
         int buildRowBytes,
         double estimatedProbeRows = 0.0,
-        int probeRowBytes = 0)
+        int probeRowBytes = 0,
+        bool isBatchMode = false,
+        bool isHashJoin = false,
+        int dop = 1)
     {
-        const double requiredPages = 128.0;
+        var safeDop = Math.Max(1, dop);
+        var requiredPages = isBatchMode ? (isHashJoin ? 512.0 : 384.0) : 128.0;
         var safeRows = Math.Max(1.0, estimatedBuildRows);
         var safeBytes = Math.Max(8, buildRowBytes);
         var rowsPerPage = Math.Max(1.0, Math.Floor(8096.0 / (safeBytes + 2.0)));
@@ -59,10 +80,12 @@ public static class MemoryGrantCalculator
         var totalBasePages = buildPages + probeContribPages + hashOverheadPages;
         var multiplier = totalBasePages < 384.0 ? 2.0 : 1.25;
         var preferredPages = Math.Max(requiredPages, totalBasePages * multiplier);
+        var serialReqKb = requiredPages * 8.0;
+        var serialDesKb = preferredPages * 8.0;
 
         return new MemoryGrantEstimate(
-            RequiredKb: requiredPages * 8.0,
-            DesiredKb: preferredPages * 8.0);
+            RequiredKb: serialReqKb * safeDop,
+            DesiredKb: serialDesKb + (safeDop - 1) * serialReqKb);
     }
 
     public static double EstimateSortSpillIo(double actualRows, int avgRowBytes, double grantedMemoryKb)

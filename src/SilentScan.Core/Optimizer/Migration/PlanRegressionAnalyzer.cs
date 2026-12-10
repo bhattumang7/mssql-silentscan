@@ -457,8 +457,8 @@ public static class PlanRegressionAnalyzer
             var innerTable = inner.Details.Table;
             var idxPages = Math.Max(1.0, inner.Details.Index?.PageCount ?? 1.0);
             var tablePages = Math.Max(1.0, innerTable?.DataPageCount ?? idxPages);
-            var weightedPages = inner.Kind == PhysicalOperatorKind.KeyLookup
-                ? Math.Max(idxPages, tablePages)
+            var seekPages = inner.Kind == PhysicalOperatorKind.KeyLookup
+                ? idxPages
                 : Math.Max(1.0, inner.Details.Index?.PageCount ?? innerTable?.DataPageCount ?? 100.0);
             var eqJoinKeys = plan.Details.JoinPredicates?
                 .Where(p => p.Operator == ComparisonOperator.Equal)
@@ -467,12 +467,15 @@ public static class PlanRegressionAnalyzer
             var isOuterOrdered = eqJoinKeys is { Count: > 0 }
                 && PhysicalProperties.OrderSatisfies(outer.DeliveredOrder, eqJoinKeys, outer.EqualityBoundColumns, allowBackwardScan: true);
             var (rebindFactor, rewindFactor) = OperatorCostModel.ComputeCorrelatedIoFactors(
-                outerRows, scaledDistinctOuter, weightedPages, isOrdered: isOuterOrdered, cachedPages: ctx.EstimatedPagesCached);
+                outerRows, scaledDistinctOuter, seekPages, isOrdered: isOuterOrdered, cachedPages: ctx.EstimatedPagesCached);
             var compiledInnerPerExec = inner.Details.CorrelatedInnerRowsPerExec!.Value;
             var empiricalInnerPerExec = Math.Abs(outRows - plan.EstimatedRows) > 1e-6 || Math.Abs(outer.EstimatedRows - compiledOuterRows) > 1e-6
                 ? Math.Max(1.0, outRows / Math.Max(1.0, outer.EstimatedRows))
                 : compiledInnerPerExec;
             var effectiveInnerCost = inner.Cost;
+            var seekSingleIo = inner.Kind == PhysicalOperatorKind.KeyLookup && inner.Children.Count > 0
+                ? inner.Children[0].Cost.EffectiveSubtreeIoCost
+                : inner.Cost.EffectiveSubtreeIoCost;
             if (Math.Abs(empiricalInnerPerExec - compiledInnerPerExec) > 1e-6 && innerTable is not null)
             {
                 var innerBaseRows = empirical.TableRowOverrides is not null
@@ -480,6 +483,7 @@ public static class PlanRegressionAnalyzer
                     ? Math.Max(1.0, innerOv)
                     : Math.Max(1.0, innerTable.RowCount ?? empiricalInnerPerExec);
                 var seekCost = OperatorCostModel.CostRangeScanOrSeek(empiricalInnerPerExec, innerBaseRows, idxPages, isSeek: true, ctx);
+                seekSingleIo = seekCost.EffectiveSubtreeIoCost;
                 if (inner.Kind == PhysicalOperatorKind.KeyLookup)
                 {
                     var lookupCost = OperatorCostModel.CostKeyOrRidLookup(empiricalInnerPerExec, tablePages, isOrdered: inner.Details.IsOrderedLookup, ctx);
@@ -503,6 +507,21 @@ public static class PlanRegressionAnalyzer
                 }
             }
 
+            double? totalInnerIoOverride = null;
+            if (inner.Kind == PhysicalOperatorKind.KeyLookup)
+            {
+                var safeDistinct = Math.Clamp(scaledDistinctOuter, 1.0, outerRows);
+                var rebinds = Math.Max(0.0, safeDistinct - 1.0);
+                var rewinds = Math.Max(0.0, outerRows - safeDistinct);
+                var seekTotalIo = seekSingleIo
+                    + rebinds * seekSingleIo * Math.Clamp(rebindFactor, 0.0, 1.0)
+                    + rewinds * seekSingleIo * Math.Clamp(rewindFactor, 0.0, 1.0);
+                var totalLookups = Math.Max(1.0, outerRows * empiricalInnerPerExec);
+                var distinctLookups = Math.Clamp(safeDistinct * empiricalInnerPerExec, 1.0, totalLookups);
+                var lookupPhysIos = OperatorCostModel.ComputePhysicalIOs(totalLookups, distinctLookups, tablePages, ctx.EstimatedPagesCached, isOrdered: inner.Details.IsOrderedLookup);
+                totalInnerIoOverride = seekTotalIo + lookupPhysIos * CostConstants.RandomReadIo;
+            }
+
             var correlatedCost = OperatorCostModel.CostNestedLoopsJoin(
                 new JoinChildInput(outer.Cost, outerRows, outer.AverageRowBytes),
                 effectiveInnerCost,
@@ -512,7 +531,8 @@ public static class PlanRegressionAnalyzer
                     InnerRewindIoFactor: rewindFactor,
                     IsCorrelated: true,
                     DistinctOuterKeys: scaledDistinctOuter,
-                    InnerRowsPerExecution: empiricalInnerPerExec));
+                    InnerRowsPerExecution: empiricalInnerPerExec,
+                    TotalInnerIoOverride: totalInnerIoOverride));
             return (outRows, correlatedCost);
         }
 
@@ -622,12 +642,24 @@ public static class PlanRegressionAnalyzer
         var effectiveLeft = leftGoal > 0.0 && leftGoal < left.EstimatedRows ? leftGoal : left.EstimatedRows;
         var effectiveRight = rightGoal > 0.0 && rightGoal < right.EstimatedRows ? rightGoal : right.EstimatedRows;
         var effectiveOut = activeRowGoal > 0.0 && activeRowGoal < outRows ? activeRowGoal : outRows;
+        var compiledRightRows = plan.Children.Count > 1 ? Math.Max(1.0, plan.Children[1].EstimatedRows) : 1.0;
+        var rightGrowth = effectiveRight > compiledRightRows ? effectiveRight / compiledRightRows : 1.0;
+        var rightRowsPerGroup = plan.Details.MergeRightRowsPerGroup is { } compiledRpg
+            ? (compiledRpg <= 1.0 ? 1.0 : Math.Max(1.0, compiledRpg * rightGrowth))
+            : (double?)null;
+        var distinctGroups = plan.Details.MergeDistinctGroups is { } compiledDg
+            ? Math.Max(1.0, Math.Min(Math.Min(effectiveLeft, effectiveRight), compiledDg * Math.Max(1.0, effectiveLeft / Math.Max(1.0, plan.Children[0].EstimatedRows))))
+            : Math.Max(1.0, Math.Min(effectiveLeft, effectiveRight) * 0.5);
         var cost = OperatorCostModel.CostMergeJoin(
             new JoinChildInput(left.Cost, effectiveLeft, left.AverageRowBytes),
             new JoinChildInput(right.Cost, effectiveRight, right.AverageRowBytes),
             effectiveOut,
             ctx,
-            new MergeJoinOptions(plan.Details.IsManyToMany, Math.Max(1.0, Math.Min(effectiveLeft, effectiveRight) * 0.5), plan.Details.JoinKind == JoinKind.FullOuter));
+            new MergeJoinOptions(
+                plan.Details.IsManyToMany,
+                distinctGroups,
+                plan.Details.JoinKind == JoinKind.FullOuter,
+                rightRowsPerGroup));
         return (outRows, cost);
     }
 

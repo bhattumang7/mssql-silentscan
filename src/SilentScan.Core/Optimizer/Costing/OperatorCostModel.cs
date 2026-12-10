@@ -14,7 +14,8 @@ public sealed record NestedLoopsOptions(
     bool IsCorrelated = false,
     double DistinctOuterKeys = 1.0,
     double ResidualPredicateCost = 0.0,
-    double InnerRowsPerExecution = 1.0);
+    double InnerRowsPerExecution = 1.0,
+    double? TotalInnerIoOverride = null);
 
 public sealed record JoinChildInput(
     OperatorCost Cost,
@@ -30,7 +31,8 @@ public sealed record HashJoinOptions(
 public sealed record MergeJoinOptions(
     bool IsManyToMany = false,
     double DistinctGroups = 1.0,
-    bool IsFullOuter = false);
+    bool IsFullOuter = false,
+    double? RightRowsPerGroup = null);
 
 public sealed record SortOptions(
     bool IsTopNSort = false,
@@ -295,9 +297,9 @@ public static class OperatorCostModel
         var innerSingleIo = innerSingleExecutionCost.EffectiveSubtreeIoCost;
         var innerSingleCpu = innerSingleExecutionCost.EffectiveSubtreeCpuCost;
         var innerCpu = innerSingleCpu * safeOuter;
-        var innerIo = innerSingleIo
+        var innerIo = opts.TotalInnerIoOverride ?? (innerSingleIo
             + rebinds * innerSingleIo * Math.Clamp(opts.InnerRebindIoFactor, 0.0, 1.0)
-            + rewinds * innerSingleIo * Math.Clamp(opts.InnerRewindIoFactor, 0.0, 1.0);
+            + rewinds * innerSingleIo * Math.Clamp(opts.InnerRewindIoFactor, 0.0, 1.0));
 
         var subtree = outer.Cost.SubtreeCost + localCpu + innerCpu + innerIo;
         var subtreeIo = outer.Cost.EffectiveSubtreeIoCost + innerIo;
@@ -337,7 +339,7 @@ public static class OperatorCostModel
                + safeProbe * CostConstants.HashProbeCpuPerRow
                + safeOut * (CostConstants.HashMatchCpuPerRow + CostConstants.HashOutputCpuPerRow)) / dop;
 
-        var grant = MemoryGrantCalculator.EstimateHashGrant(safeBuild, build.RowBytes, safeProbe, probe.RowBytes);
+        var grant = MemoryGrantCalculator.EstimateHashGrant(safeBuild, build.RowBytes, safeProbe, probe.RowBytes, opts.BatchMode, isHashJoin: true, dop: dop);
         var effectiveGrantKb = opts.MemoryGrantOverrideKb ?? (ctx.AvailableMemoryBytes / 1024.0);
         var spillIo = MemoryGrantCalculator.EstimateHashSpillIo(safeBuild, build.RowBytes, safeProbe, probe.RowBytes, effectiveGrantKb);
 
@@ -382,8 +384,9 @@ public static class OperatorCostModel
         if (opts.IsManyToMany)
         {
             var groups = Math.Max(1.0, opts.DistinctGroups);
-            var rowsPerGroup = safeRight / groups;
-            cpu += (safeRight * CostConstants.MergeWorktableWriteCpuPerRow
+            var rowsPerGroup = opts.RightRowsPerGroup ?? (safeRight / groups);
+            var bufferedRightRows = Math.Min(safeRight, groups * rowsPerGroup);
+            cpu += (bufferedRightRows * CostConstants.MergeWorktableWriteCpuPerRow
                     + safeOut * CostConstants.MergeWorktableReadCpuPerRow) / dop;
 
             if (rowsPerGroup > 1.0)
@@ -444,7 +447,7 @@ public static class OperatorCostModel
         var work = safeIn > 1.0 ? safeIn * Math.Log2(safeIn) : safeIn;
         var cpu = (CostConstants.SortStartupCpu + safeBytes * 1e-9 + cpuPerUnit * work) / dop;
 
-        var grant = MemoryGrantCalculator.EstimateSortGrant(effectiveSortRows, safeBytes, opts.IsTopNSort, opts.TopN, opts.BatchMode);
+        var grant = MemoryGrantCalculator.EstimateSortGrant(effectiveSortRows, safeBytes, opts.IsTopNSort, opts.TopN, opts.BatchMode, dop: dop);
         var effectiveGrantKb = opts.MemoryGrantOverrideKb ?? (ctx.AvailableMemoryBytes / 1024.0);
         var spillIo = MemoryGrantCalculator.EstimateSortSpillIo(effectiveSortRows, safeBytes, effectiveGrantKb);
 
@@ -514,7 +517,7 @@ public static class OperatorCostModel
                + safeIn * CostConstants.HashProbeCpuPerRow
                + (opts.HasAggregateExpressions ? safeIn * CostConstants.AggregateExprCpuPerRow : 0.0)) / dop;
 
-        var grant = MemoryGrantCalculator.EstimateHashGrant(safeOut, opts.GroupRowBytes);
+        var grant = MemoryGrantCalculator.EstimateHashGrant(safeOut, opts.GroupRowBytes, isBatchMode: opts.BatchMode, isHashJoin: false, dop: dop);
         var effectiveGrantKb = opts.MemoryGrantOverrideKb ?? (ctx.AvailableMemoryBytes / 1024.0);
         var spillIo = MemoryGrantCalculator.EstimateHashSpillIo(safeOut, opts.GroupRowBytes, safeIn, opts.GroupRowBytes, effectiveGrantKb);
 

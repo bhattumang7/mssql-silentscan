@@ -103,13 +103,13 @@ public static class CascadesOptimizer
             ExploreMemo(memo, ceOptions, allowBushy: false);
         }
 
-        (bestPlan, completedStage) = RunSearch1(memo, rootGroupId, bestPlan, commuteInSearch1, joinHints, ceOptions, costContext, disableRowGoal, rootRowGoal, preferParallel);
+        (bestPlan, var bestSerialCost, completedStage) = RunSearch1(memo, rootGroupId, bestPlan, commuteInSearch1, joinHints, ceOptions, costContext, disableRowGoal, rootRowGoal, preferParallel);
         if (bestPlan is not null && bestPlan.Cost.SubtreeCost <= Search1StopThreshold)
         {
             return new OptimizationResult(bestPlan, completedStage, false);
         }
 
-        (bestPlan, completedStage) = RunSearch2(memo, rootGroupId, bestPlan, !forceOrder, joinHints, costContext, ceOptions, disableRowGoal, rootRowGoal, preferParallel);
+        (bestPlan, completedStage) = RunSearch2(memo, rootGroupId, bestPlan, bestSerialCost, !forceOrder, joinHints, costContext, ceOptions, disableRowGoal, rootRowGoal, preferParallel);
 
         return new OptimizationResult(bestPlan, completedStage, bestPlan is null, bestPlan is null ? "No valid physical plan found." : null);
     }
@@ -155,7 +155,7 @@ public static class CascadesOptimizer
         };
     }
 
-    private static (PhysicalPlanNode? Plan, OptimizationStage Stage) RunSearch1(
+    private static (PhysicalPlanNode? Plan, double BestSerialCost, OptimizationStage Stage) RunSearch1(
         CascadesMemo memo,
         int rootGroupId,
         PhysicalPlanNode? bestSoFar,
@@ -170,11 +170,12 @@ public static class CascadesOptimizer
         ClearWinners(memo);
         var s1Serial = new SearchSettings(true, allowCommute, false, joinHints, ceOptions, disableRowGoal);
         var bestPlan = PickCheaper(bestSoFar, OptimizeGroup(memo, rootGroupId, new PhysicalProperties([], Parallel: false, rootRowGoal), s1Serial, costContext));
+        var bestSerialCost = bestPlan?.Cost.SubtreeCost ?? double.MaxValue;
         var completedStage = OptimizationStage.Search1Serial;
 
         if (bestPlan is not null
             && costContext.EffectiveDop > 1
-            && (preferParallel || bestPlan.Cost.SubtreeCost > costContext.CostThresholdForParallelism))
+            && (preferParallel || bestSerialCost > costContext.CostThresholdForParallelism))
         {
             ClearWinners(memo);
             var s1Parallel = new SearchSettings(true, allowCommute, true, joinHints, ceOptions, disableRowGoal);
@@ -187,13 +188,14 @@ public static class CascadesOptimizer
             }
         }
 
-        return (bestPlan, completedStage);
+        return (bestPlan, bestSerialCost, completedStage);
     }
 
     private static (PhysicalPlanNode? Plan, OptimizationStage Stage) RunSearch2(
         CascadesMemo memo,
         int rootGroupId,
         PhysicalPlanNode? bestSoFar,
+        double bestSerialCostSoFar,
         bool allowCommute,
         JoinHintFlags joinHints,
         CostModelContext costContext,
@@ -209,9 +211,11 @@ public static class CascadesOptimizer
 
         ClearWinners(memo);
         var s2Serial = new SearchSettings(true, allowCommute, false, joinHints, ceOptions, disableRowGoal);
-        var s2Best = PickCheaper(bestSoFar, OptimizeGroup(memo, rootGroupId, new PhysicalProperties([], false, rootRowGoal), s2Serial, costContext));
+        var s2SerialPlan = OptimizeGroup(memo, rootGroupId, new PhysicalProperties([], false, rootRowGoal), s2Serial, costContext);
+        var bestSerialCost = Math.Min(bestSerialCostSoFar, s2SerialPlan?.Cost.SubtreeCost ?? double.MaxValue);
+        var s2Best = PickCheaper(bestSoFar, s2SerialPlan);
 
-        var allowParallel = costContext.EffectiveDop > 1 && (preferParallel || (s2Best?.Cost.SubtreeCost ?? double.MaxValue) > costContext.CostThresholdForParallelism);
+        var allowParallel = costContext.EffectiveDop > 1 && (preferParallel || bestSerialCost > costContext.CostThresholdForParallelism);
         if (allowParallel)
         {
             ClearWinners(memo);
@@ -1539,11 +1543,13 @@ public static class CascadesOptimizer
         var isManyToMany = !isSemiOrAnti && !IsJoinKeyUnique(args.LeftGroup, leftCols);
         var leftDistinct = EstimateDistinctOnGroup(args.LeftGroup, args.EqPreds[0].LeftColumnName);
         var rightDistinct = EstimateDistinctOnGroup(args.RightGroup, args.EqPreds[0].RightColumnName);
-        var distinctGroups = Math.Max(1.0, Math.Min(leftDistinct, rightDistinct));
-
         var effectiveLeftRows = leftGoal > 0.0 && leftGoal < args.LeftGroup.EstimatedRows ? leftGoal : args.LeftGroup.EstimatedRows;
         var effectiveRightRows = rightGoal > 0.0 && rightGoal < args.RightGroup.EstimatedRows ? rightGoal : args.RightGroup.EstimatedRows;
         var effectiveOutRows = args.Required.RowGoal > 0.0 && args.Required.RowGoal < args.Group.EstimatedRows ? args.Required.RowGoal : args.Group.EstimatedRows;
+
+        var leftRowsPerGroup = Math.Max(1.0, effectiveLeftRows / Math.Max(1.0, leftDistinct));
+        var rightRowsPerGroup = Math.Max(1.0, effectiveRightRows / Math.Max(1.0, rightDistinct));
+        var matchedGroups = Math.Max(1.0, Math.Min(Math.Min(leftDistinct, rightDistinct), Math.Ceiling(effectiveOutRows / Math.Max(1.0, leftRowsPerGroup * rightRowsPerGroup))));
 
         var mergeLeft = args.Required.Parallel && ctx.EffectiveDop > 1
             ? WrapWithRepartitionExchange(sortedLeft, effectiveLeftRows, args.EqPreds.Count, ctx.EffectiveDop, isOrderPreserving: true)
@@ -1557,7 +1563,11 @@ public static class CascadesOptimizer
             new JoinChildInput(mergeRight.Cost, effectiveRightRows, args.RightGroup.AverageRowBytes),
             effectiveOutRows,
             ctx,
-            new MergeJoinOptions(IsManyToMany: isManyToMany, DistinctGroups: distinctGroups, IsFullOuter: args.Join.Kind == JoinKind.FullOuter));
+            new MergeJoinOptions(
+                IsManyToMany: isManyToMany,
+                DistinctGroups: matchedGroups,
+                IsFullOuter: args.Join.Kind == JoinKind.FullOuter,
+                RightRowsPerGroup: rightRowsPerGroup));
 
         IReadOnlyList<SortKey> deliveredOrder = args.Join.Kind switch
         {
@@ -1578,6 +1588,8 @@ public static class CascadesOptimizer
             new PhysicalPlanMetadata(JoinKind: args.Join.Kind, KeyColumnCount: args.EqPreds.Count)
             {
                 IsManyToMany = isManyToMany,
+                MergeDistinctGroups = matchedGroups,
+                MergeRightRowsPerGroup = rightRowsPerGroup,
                 JoinPredicates = args.Join.Predicates,
             })
         {
@@ -1815,7 +1827,23 @@ public static class CascadesOptimizer
             var requiredOuterOrder = args.EqPreds.Select(p => new SortKey(p.LeftColumnName)).ToList();
             var isOuterOrdered = requiredOuterOrder.Count > 0
                 && PhysicalProperties.OrderSatisfies(args.LeftPlan.DeliveredOrder, requiredOuterOrder, args.LeftPlan.EqualityBoundColumns, allowBackwardScan: true);
-            var (rebindFactor, rewindFactor) = OperatorCostModel.ComputeCorrelatedIoFactors(outerRows, distinctOuter, weightedPages, isOrdered: isOuterOrdered, cachedPages: ctx.EstimatedPagesCached);
+            var (rebindFactor, rewindFactor) = OperatorCostModel.ComputeCorrelatedIoFactors(outerRows, distinctOuter, idxPages, isOrdered: isOuterOrdered, cachedPages: ctx.EstimatedPagesCached);
+            double? totalInnerIoOverride = null;
+            if (!isCovering)
+            {
+                var safeDistinct = Math.Clamp(distinctOuter, 1.0, outerRows);
+                var rebinds = Math.Max(0.0, safeDistinct - 1.0);
+                var rewinds = Math.Max(0.0, outerRows - safeDistinct);
+                var seekSingleIo = singleSeekCost.EffectiveSubtreeIoCost;
+                var seekTotalIo = seekSingleIo
+                    + rebinds * seekSingleIo * Math.Clamp(rebindFactor, 0.0, 1.0)
+                    + rewinds * seekSingleIo * Math.Clamp(rewindFactor, 0.0, 1.0);
+                var totalLookups = Math.Max(1.0, outerRows * rowsPerExec);
+                var distinctLookups = Math.Clamp(safeDistinct * rowsPerExec, 1.0, totalLookups);
+                var lookupPhysIos = OperatorCostModel.ComputePhysicalIOs(totalLookups, distinctLookups, rightTablePages, ctx.EstimatedPagesCached, isOrdered: false);
+                totalInnerIoOverride = seekTotalIo + lookupPhysIos * CostConstants.RandomReadIo;
+            }
+
             var nlCost = OperatorCostModel.CostNestedLoopsJoin(
                 new JoinChildInput(args.LeftPlan.Cost, outerRows, args.LeftGroup.AverageRowBytes),
                 innerSingleExecCost,
@@ -1825,7 +1853,8 @@ public static class CascadesOptimizer
                     InnerRewindIoFactor: rewindFactor,
                     IsCorrelated: true,
                     DistinctOuterKeys: distinctOuter,
-                    InnerRowsPerExecution: rowsPerExec));
+                    InnerRowsPerExecution: rowsPerExec,
+                    TotalInnerIoOverride: totalInnerIoOverride));
 
             results.Add(new PhysicalPlanNode(
                 PhysicalOperatorKind.NestedLoopsJoin,

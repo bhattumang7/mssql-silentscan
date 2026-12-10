@@ -163,7 +163,7 @@ public sealed class OperatorCostModelUnitTests
 
         var rowSort = MemoryGrantCalculator.EstimateSortGrant(5_000.0, 100, isBatchMode: false);
         var batchSort = MemoryGrantCalculator.EstimateSortGrant(5_000.0, 100, isBatchMode: true);
-        Assert.True(batchSort.DesiredKb < rowSort.DesiredKb);
+        Assert.True(batchSort.DesiredKb >= 65_536.0 && batchSort.DesiredKb > rowSort.DesiredKb);
 
         var physIos = OperatorCostModel.ComputePhysicalIOs(500.0, 200.0, 1000.0, 128.0, isOrdered: false);
         var pMiss = 1.0 - (128.0 / 1000.0);
@@ -202,8 +202,8 @@ public sealed class OperatorCostModelUnitTests
             10_000.0,
             parallel);
 
-        var expectedSortOwn = MemoryGrantCalculator.EstimateSortGrant(50_000.0, 64).DesiredKb;
-        var expectedHashOwn = MemoryGrantCalculator.EstimateHashGrant(10_000.0, 64, 100_000.0, 64).DesiredKb;
+        var expectedSortOwn = MemoryGrantCalculator.EstimateSortGrant(50_000.0, 64, dop: 4).DesiredKb;
+        var expectedHashOwn = MemoryGrantCalculator.EstimateHashGrant(10_000.0, 64, 100_000.0, 64, isHashJoin: true, dop: 4).DesiredKb;
 
         Assert.Equal(expectedSortOwn, childSort.OwnMemoryGrantKb, 4);
         Assert.Equal(expectedHashOwn, hashJoin.OwnMemoryGrantKb, 4);

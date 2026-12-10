@@ -177,6 +177,10 @@ public sealed record PhysicalPlanMetadata(
 
     public bool IsManyToMany { get; init; }
 
+    public double? MergeDistinctGroups { get; init; }
+
+    public double? MergeRightRowsPerGroup { get; init; }
+
     public IFilterPredicate? Predicate { get; init; }
 
     public IFilterPredicate? SeekPredicate { get; init; }
