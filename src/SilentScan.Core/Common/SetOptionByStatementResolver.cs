@@ -40,6 +40,14 @@ internal static class SetOptionByStatementResolver
                 state = policy.RunScope(batch.Statements, state);
             }
         }
+        else if (fragment is StatementList list)
+        {
+            state = policy.RunScope(list.Statements, state);
+        }
+        else if (fragment is ProcedureStatementBody proc && proc.StatementList is not null)
+        {
+            state = policy.RunScope(proc.StatementList.Statements, state);
+        }
 
         return state;
     }

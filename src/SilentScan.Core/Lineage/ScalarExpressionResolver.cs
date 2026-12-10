@@ -126,7 +126,8 @@ public static class ScalarExpressionResolver
         if (string.Equals(name, "STRING_AGG", StringComparison.OrdinalIgnoreCase) && functionCall.Parameters.Count == 2)
         {
             var valueType = ColumnProvenanceAnalysis.TryGetScalarType(Resolve(functionCall.Parameters[0], context));
-            var aggType = BuiltinFunctionTypeResolver.ResolveStringAggResult(valueType);
+            var separatorType = ColumnProvenanceAnalysis.TryGetScalarType(Resolve(functionCall.Parameters[1], context));
+            var aggType = BuiltinFunctionTypeResolver.ResolveStringAggResult(valueType, separatorType);
             return new ColumnProvenance.Expression(aggType, inputs, context.SourcePath, functionCall.StartLine);
         }
 

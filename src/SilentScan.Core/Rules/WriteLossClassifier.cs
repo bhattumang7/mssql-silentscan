@@ -147,7 +147,7 @@ public static partial class WriteLossClassifier
             or SqlTypeCategory.Money or SqlTypeCategory.SmallMoney or SqlTypeCategory.DateTime;
 
     private static bool IsIntegerTooLongForString(SqlType target, SqlType source, Literal? literal, bool negated) =>
-        target is { IsStringFamily: true, IsUnicodeString: false, IsMax: false, Length: { } targetLength }
+        target is { IsStringFamily: true, IsMax: false, Length: { } targetLength }
         && IntegerTextLength(source) > targetLength
         && !(literal is IntegerLiteral && literal.Value.Length + (negated ? 1 : 0) <= targetLength);
 
@@ -163,6 +163,7 @@ public static partial class WriteLossClassifier
         SqlTypeCategory.TinyInt => TinyIntTextLength,
         SqlTypeCategory.SmallInt => SmallIntTextLength,
         SqlTypeCategory.Int => IntTextLength,
+        SqlTypeCategory.BigInt => BigIntTextLength,
         _ => null,
     };
 
@@ -171,6 +172,8 @@ public static partial class WriteLossClassifier
     private const int SmallIntTextLength = 6;
 
     private const int IntTextLength = 11;
+
+    private const int BigIntTextLength = 20;
 
     private const int HexPrefixLength = 2;
 

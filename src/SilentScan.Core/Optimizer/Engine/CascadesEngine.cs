@@ -83,6 +83,7 @@ public static class CascadesEngine
         var rootSerialReq = new RequiredProperties(EquatableList<ColRefSortKey>.Empty, Parallel: false, RowGoal: rootRowGoal);
 
         if (!forceHash && !forceMerge && !forceLoop && rootGroup.TableCount < 2
+            && !StatementHints.QueryTraceOnFlags(hintList).Contains(8757)
             && IsTrivialPlanEligible(rootOp))
         {
             var trivialCtx = costContext with { EffectiveDop = 1 };

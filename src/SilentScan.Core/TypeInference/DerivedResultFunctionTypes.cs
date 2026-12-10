@@ -78,7 +78,9 @@ public static class DerivedResultFunctionTypes
             "JSON_QUERY" when parameters.Count >= 1 => JsonQueryType(resolve(parameters[0])),
             "JSON_MODIFY" when parameters.Count >= 1 => JsonModifyType(resolve(parameters[0])),
             "DATETRUNC" when parameters.Count == 2 => DateTruncated(resolve(parameters[1])),
-            "DATE_BUCKET" when parameters.Count >= 3 => DateBucketType(resolve(parameters[2])),
+            "DATE_BUCKET" when parameters.Count >= 3 => DateBucketType(
+                resolve(parameters[2]),
+                parameters.Count >= 4 ? resolve(parameters[3]) : null),
             "REGEXP_REPLACE" when parameters.Count >= 1 => ResolveRegexpReplace(parameters, resolve),
             "REGEXP_SUBSTR" or "UNISTR" when parameters.Count >= 1 => DemotedStringType(resolve(parameters[0])),
             "TERTIARY_WEIGHTS" when parameters.Count == 1 => TertiaryWeightsType(resolve(parameters[0])),
@@ -133,14 +135,29 @@ public static class DerivedResultFunctionTypes
     private static SqlType? JsonQueryType(SqlType? input) => input switch
     {
         { Category: SqlTypeCategory.Json } json => json,
-        { IsStringFamily: true } text => new SqlType(SqlTypeCategory.NVarChar, Length: text.IsMax ? null : UnicodeCap, IsMax: text.IsMax),
+        { IsStringFamily: true } text => new SqlType(SqlTypeCategory.NVarChar, Length: text.IsMax ? null : UnicodeCap, IsMax: text.IsMax, Collation: text.Collation),
         _ => null,
     };
 
     private static SqlType JsonModifyType(SqlType? input) =>
-        input is { Category: SqlTypeCategory.Json } modified ? modified : new SqlType(SqlTypeCategory.NVarChar, IsMax: true);
+        input is { Category: SqlTypeCategory.Json } modified
+            ? modified
+            : new SqlType(SqlTypeCategory.NVarChar, IsMax: true, Collation: input is { IsStringFamily: true } text ? text.Collation : null);
 
-    private static SqlType? DateBucketType(SqlType? input) => input is { IsDateTimeFamily: true } bucketed ? bucketed : null;
+    private static SqlType? DateBucketType(SqlType? input, SqlType? origin = null)
+    {
+        if (input is not { IsDateTimeFamily: true } bucketed)
+        {
+            return null;
+        }
+
+        if (bucketed.Scale is { } dateScale && origin is { IsDateTimeFamily: true, Scale: { } originScale } && originScale > dateScale)
+        {
+            return bucketed with { Scale = originScale };
+        }
+
+        return bucketed;
+    }
 
     private static SqlType? DemotedStringType(SqlType? input) =>
         input is { IsStringFamily: true, IsLegacyLob: false } value ? BuiltinFunctionTypeResolver.DemoteFixedWidthCategory(value) : null;

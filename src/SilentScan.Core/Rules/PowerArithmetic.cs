@@ -12,7 +12,7 @@ internal static class PowerArithmetic
     {
         if (ResultScale(baseType) is not { } scale
             || LiteralValue(exponentExpression) is not { } exponent
-            || exponent >= 0 && double.IsInteger(exponent))
+            || (exponent >= 0 && double.IsInteger(exponent) && (scale == 0 || exponent is 0 or 1)))
         {
             return false;
         }
@@ -29,6 +29,8 @@ internal static class PowerArithmetic
     public static string? LiteralText(ScalarExpression expression) => expression switch
     {
         ParenthesisExpression parenthesized => LiteralText(parenthesized.Expression),
+        CastCall cast => LiteralText(cast.Parameter),
+        ConvertCall convert => LiteralText(convert.Parameter),
         IntegerLiteral literal => literal.Value,
         NumericLiteral literal => literal.Value,
         UnaryExpression { UnaryExpressionType: UnaryExpressionType.Negative, Expression: IntegerLiteral or NumericLiteral } negated =>
@@ -40,6 +42,7 @@ internal static class PowerArithmetic
     {
         SqlTypeCategory.TinyInt or SqlTypeCategory.SmallInt or SqlTypeCategory.Int or SqlTypeCategory.BigInt => 0,
         SqlTypeCategory.Decimal => baseType.Scale ?? 0,
+        SqlTypeCategory.Money or SqlTypeCategory.SmallMoney => 4,
         _ => null,
     };
 

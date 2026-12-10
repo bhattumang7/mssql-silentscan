@@ -200,6 +200,8 @@ public sealed class ConversionSemanticsAndCollationSeekOracleTests
     [InlineData("10.0", "-2", true)]
     [InlineData("4.0", "0.5", false)]
     [InlineData("2.0", "0.5", true)]
+    [InlineData("1.23", "2", true)]
+    [InlineData("CAST(1.234 AS MONEY)", "2", true)]
     public async Task PowerOfADecimalLiteral_IsReportedExactlyWhereTheResultLosesDigits(string raised, string exponent, bool loses)
     {
         var script = $"CREATE PROCEDURE dbo.P AS SELECT CASE WHEN ABS(CAST(POWER({raised}, {exponent}) AS FLOAT) - POWER(CAST({raised} AS FLOAT), {exponent})) > 1e-9 THEN 1 ELSE 0 END;";

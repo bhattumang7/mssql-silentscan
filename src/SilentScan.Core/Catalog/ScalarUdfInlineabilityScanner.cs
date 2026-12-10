@@ -6,8 +6,6 @@ namespace SilentScan.Core.Catalog;
 
 public static class ScalarUdfInlineabilityScanner
 {
-    private const int MaxNestingDepth = 32;
-
     private static readonly HashSet<string> TimeDependentIntrinsics = new(StringComparer.OrdinalIgnoreCase)
     {
         "GETDATE", "GETUTCDATE", "SYSDATETIME", "SYSUTCDATETIME", "SYSDATETIMEOFFSET",
@@ -78,7 +76,6 @@ public static class ScalarUdfInlineabilityScanner
     private sealed class Visitor(string ownQualifiedName, DatabaseCatalog catalog) : TSqlFragmentVisitor
     {
         private int _returnStatementCount;
-        private int _nestingDepth;
 
         public string? Blocker { get; private set; }
 
@@ -87,31 +84,13 @@ public static class ScalarUdfInlineabilityScanner
         public override void ExplicitVisit(WhileStatement node)
         {
             Report("WHILE loop");
-            EnterNestedBlock();
             base.ExplicitVisit(node);
-            ExitNestedBlock();
         }
 
         public override void ExplicitVisit(TryCatchStatement node)
         {
             Report("TRY/CATCH");
-            EnterNestedBlock();
             base.ExplicitVisit(node);
-            ExitNestedBlock();
-        }
-
-        public override void ExplicitVisit(BeginEndBlockStatement node)
-        {
-            EnterNestedBlock();
-            base.ExplicitVisit(node);
-            ExitNestedBlock();
-        }
-
-        public override void ExplicitVisit(IfStatement node)
-        {
-            EnterNestedBlock();
-            base.ExplicitVisit(node);
-            ExitNestedBlock();
         }
 
         public override void ExplicitVisit(DeclareTableVariableStatement node)
@@ -158,6 +137,16 @@ public static class ScalarUdfInlineabilityScanner
         public override void ExplicitVisit(NamedTableReference node)
         {
             TableReferenceCount++;
+
+            if (node.SchemaObject.BaseIdentifier.Value.StartsWith('#'))
+            {
+                Report("temporary table reference");
+            }
+
+            if (node.TableSampleClause is not null)
+            {
+                Report("TABLESAMPLE clause");
+            }
 
             if (catalog.IdentifierComparer.Equals(node.SchemaObject.SchemaIdentifier?.Value, "sys"))
             {
@@ -287,17 +276,6 @@ public static class ScalarUdfInlineabilityScanner
 
             base.ExplicitVisit(node);
         }
-
-        private void EnterNestedBlock()
-        {
-            _nestingDepth++;
-            if (_nestingDepth >= MaxNestingDepth)
-            {
-                Report($"statement/block nesting depth reached {MaxNestingDepth}");
-            }
-        }
-
-        private void ExitNestedBlock() => _nestingDepth--;
 
         private static bool ReferencesVariable(ScalarExpression expression, string variableName)
         {

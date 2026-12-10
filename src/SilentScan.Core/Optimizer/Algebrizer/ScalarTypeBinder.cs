@@ -71,20 +71,34 @@ public static class ScalarTypeBinder
                 var col = InsertImplicitConversions(inList.Column, colRefs, compatibilityLevel, catalog);
                 var colType = InferType(col, colRefs, catalog);
                 var newVals = new List<ScalarOp>(inList.Values.Count);
+                SqlType? promotedColType = null;
                 foreach (var v in inList.Values)
                 {
                     var convertedVal = InsertImplicitConversions(v, colRefs, compatibilityLevel, catalog);
                     var valType = InferType(convertedVal, colRefs, catalog);
                     if (colType is not null && valType is not null && colType.Category != valType.Category)
                     {
-                        var rev = ConversionModel.Compare(valType, colType, null, compatibilityLevel);
-                        if (rev is { ColumnConverted: true })
+                        var colOutcome = ConversionModel.Compare(colType, valType, null, compatibilityLevel);
+                        if (colOutcome is { ColumnConverted: true })
                         {
-                            convertedVal = new ScaConvert(convertedVal, colType, IsImplicit: true);
+                            promotedColType ??= valType;
+                        }
+                        else
+                        {
+                            var rev = ConversionModel.Compare(valType, colType, null, compatibilityLevel);
+                            if (rev is { ColumnConverted: true })
+                            {
+                                convertedVal = new ScaConvert(convertedVal, colType, IsImplicit: true);
+                            }
                         }
                     }
 
                     newVals.Add(convertedVal);
+                }
+
+                if (promotedColType is not null)
+                {
+                    col = new ScaConvert(col, promotedColType, IsImplicit: true);
                 }
 
                 return inList with { Column = col, Values = EquatableList.From(newVals) };

@@ -41,7 +41,8 @@ public static class EngineDiagnosticsScanner
         if (targetCompatibilityLevel.HasValue && catalog.CompatibilityLevel != targetCompatibilityLevel.Value)
         {
             var currentCe = CardinalityModelOptions.From(catalog);
-            var targetEnv = OptimizerEnvironment.From(catalog).Retarget(targetCompatibilityLevel.Value, targetCompatibilityLevel.Value < 120, ignoreStatementPins: false);
+            var targetScopedLegacy = catalog.LegacyCardinalityEstimationEnabled ?? (targetCompatibilityLevel.Value < 120);
+            var targetEnv = OptimizerEnvironment.From(catalog).Retarget(targetCompatibilityLevel.Value, targetScopedLegacy, ignoreStatementPins: false);
             var targetCatalog = catalog.WithOptimizerEnvironment(targetEnv);
             var targetCe = CardinalityModelOptions.From(targetCatalog);
             var costCtx = CostModelContext.From(catalog);

@@ -348,13 +348,23 @@ public static class SingleTableCeCalculator
             var prefix = pattern[..wildcardIdx];
             var upper = prefix + "\uFFFF";
             sel = EvaluateBetween(stats, colRef, prefix, upper, isNot: false, options);
+            if (wildcardIdx < pattern.Length - 1 || pattern[wildcardIdx] != '%')
+            {
+                sel = CardinalityConstants.ClampSelectivity(sel * CardinalityConstants.SelectivityLike);
+            }
         }
         else
         {
             sel = CardinalityConstants.SelectivityLike;
         }
 
-        return isNot ? CardinalityConstants.ClampSelectivity(1.0 - sel) : sel;
+        if (!isNot)
+        {
+            return sel;
+        }
+
+        var nullFraction = EvaluateNullPredicate(stats, colRef, isNotNull: false);
+        return CardinalityConstants.ClampSelectivity(1.0 - sel - nullFraction);
     }
 
     private static double CombineConjunctSelectivities(

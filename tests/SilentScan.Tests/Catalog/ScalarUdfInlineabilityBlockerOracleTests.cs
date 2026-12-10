@@ -81,4 +81,41 @@ public sealed class ScalarUdfInlineabilityBlockerOracleTests : OracleTestFixture
 
         Assert.Equal(inlineable, predictedBlocker is null);
     }
+
+    [Fact]
+    public async Task SyntacticBlockNestingOver32_IsInlineableInEngineAndNotBlockedByScanner()
+    {
+        var open = string.Concat(Enumerable.Repeat("BEGIN ", 34));
+        var close = string.Concat(Enumerable.Repeat("END ", 34));
+        var body = $"{open}RETURN @x;{close}";
+        var ddl = $"CREATE FUNCTION dbo.fn_DeepBlock (@x INT) RETURNS INT AS BEGIN {body} END";
+        await ExecuteAsync(ddl);
+        var engineInlineable = await ScalarAsync<int>("SELECT CAST(is_inlineable AS INT) FROM sys.sql_modules WHERE object_id = OBJECT_ID('dbo.fn_DeepBlock');");
+        Assert.Equal(1, engineInlineable);
+
+        var parsed = SqlScriptParser.ParseText("test.sql", Ddl + Environment.NewLine + ddl);
+        Assert.False(parsed.HasErrors, string.Join("; ", parsed.Errors.Select(e => e.Message)));
+        var catalog = CatalogBuilder.Build([parsed]);
+        var predictedBlocker = catalog.TryGetScalarUdfInfo("dbo.fn_DeepBlock", out var info) ? info!.InlineabilityBlocker : null;
+
+        Assert.Null(predictedBlocker);
+    }
+
+    [Theory]
+    [InlineData("RETURN (SELECT TOP (@x) COUNT(*) FROM dbo.Anchor);", true)]
+    [InlineData("RETURN (SELECT Id FROM dbo.Anchor ORDER BY Id OFFSET @x ROWS FETCH NEXT 1 ROWS ONLY);", true)]
+    public async Task VariableTopAndOffset_MatchEngineInlineability(string body, bool inlineable)
+    {
+        var ddl = $"CREATE OR ALTER FUNCTION dbo.fn_ExtraProbe (@x INT) RETURNS INT AS BEGIN {body} END";
+        await ExecuteAsync(ddl);
+        var engineInlineable = await ScalarAsync<int>("SELECT CAST(is_inlineable AS INT) FROM sys.sql_modules WHERE object_id = OBJECT_ID('dbo.fn_ExtraProbe');");
+        Assert.Equal(inlineable, engineInlineable == 1);
+
+        var parsed = SqlScriptParser.ParseText("test.sql", Ddl + Environment.NewLine + ddl);
+        Assert.False(parsed.HasErrors, string.Join("; ", parsed.Errors.Select(e => e.Message)));
+        var catalog = CatalogBuilder.Build([parsed]);
+        var predictedBlocker = catalog.TryGetScalarUdfInfo("dbo.fn_ExtraProbe", out var info) ? info!.InlineabilityBlocker : null;
+
+        Assert.Equal(inlineable, predictedBlocker is null);
+    }
 }

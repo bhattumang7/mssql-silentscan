@@ -524,7 +524,7 @@ public static class BuiltinFunctionTypeResolver
     public static SqlType? ResolveGlobalVariable(string name) =>
         GlobalVariableTypes.GetValueOrDefault(name);
 
-    public static SqlType? ResolveStringAggResult(SqlType? valueType)
+    public static SqlType? ResolveStringAggResult(SqlType? valueType, SqlType? separatorType = null)
     {
         if (valueType is null)
         {
@@ -537,13 +537,20 @@ public static class BuiltinFunctionTypeResolver
         }
 
         var category = DemoteFixedWidthCategory(valueType).Category;
-        if (valueType.IsMax)
+        if (separatorType is { IsUnicodeString: true })
         {
-            return new SqlType(category, IsMax: true, Collation: valueType.Collation);
+            category = SqlTypeCategory.NVarChar;
+        }
+
+        var isMax = valueType.IsMax || separatorType is { IsMax: true };
+        var collation = valueType.Collation ?? separatorType?.Collation;
+        if (isMax)
+        {
+            return new SqlType(category, IsMax: true, Collation: collation);
         }
 
         var cap = category is SqlTypeCategory.NChar or SqlTypeCategory.NVarChar ? UnicodeAggCapChars : NonUnicodeAggCapChars;
-        return new SqlType(category, Length: cap, Collation: valueType.Collation);
+        return new SqlType(category, Length: cap, Collation: collation);
     }
 
     private const int NonUnicodeAggCapChars = 8000;

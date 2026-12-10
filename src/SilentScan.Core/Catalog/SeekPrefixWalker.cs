@@ -18,7 +18,7 @@ internal enum SeekPrefixStop
     PointProductAboveCap,
 }
 
-internal readonly record struct KeyColumnPredicate(KeyPredicateClass Class, int PointCount);
+internal readonly record struct KeyColumnPredicate(KeyPredicateClass Class, int PointCount, bool IsDynamicRange = false);
 
 internal readonly record struct KeyColumnShape(KeyPredicateClass Class, int PointCount, bool Descending);
 
@@ -51,7 +51,9 @@ internal static class SeekPrefixWalker
         }
 
         var walk = Walk(Shapes(index, predicateOf), honourDirection: false);
-        return walk.Accepted.Count == index.KeyColumns.Count && walk.RangeOrdinal is null
+        return walk.Accepted.Count == index.KeyColumns.Count
+            && walk.RangeOrdinal is null
+            && !index.KeyColumns.Any(column => predicateOf(column).IsDynamicRange)
             ? walk
             : new SeekPrefixWalk([], null, SeekPrefixStop.NoSeekablePredicate, 0);
     }

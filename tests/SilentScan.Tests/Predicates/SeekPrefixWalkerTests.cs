@@ -187,4 +187,20 @@ public sealed class SeekPrefixWalkerTests
         Assert.Equal(SeekPrefixStop.KeyColumnsExhausted, walk.Stop);
         Assert.Null(walk.RangeOrdinal);
     }
+
+    [Fact]
+    public void HashIndex_RejectsDynamicRangeEquality()
+    {
+        var index = new CatalogIndex("IX_Hash", CatalogIndexKind.Index, IsUnique: false, ["A", "B"], [], IsHash: true);
+        var predicates = new Dictionary<string, KeyColumnPredicate>
+        {
+            ["A"] = new(KeyPredicateClass.Equality, 1),
+            ["B"] = new(KeyPredicateClass.Equality, 1, IsDynamicRange: true),
+        };
+
+        var walk = SeekPrefixWalker.Walk(index, column => predicates.GetValueOrDefault(column));
+
+        Assert.Empty(walk.Accepted);
+        Assert.Equal(SeekPrefixStop.NoSeekablePredicate, walk.Stop);
+    }
 }

@@ -356,21 +356,29 @@ internal static class EngineAccessHelper
 
         if (expr is ScaCollate coll)
         {
+            var collateNeedsResidual = false;
             if (colRefs is not null)
             {
                 var colType = colRefs.Get(targetCol).Type;
-                if (colType?.Collation is { } colCollation)
+                if (colType?.Collation is not null)
                 {
                     var applied = new Collation(coll.CollationName, CollationSource.ExplicitCollateClause);
-                    if (!colCollation.EqualsForType(applied, colType.IsUnicodeString)
-                        && !colCollation.KeepsSeekWhenComparedUnder(applied))
+                    var outcome = ConversionModel.Compare(colType, otherType ?? colType, applied, compatibilityLevel);
+                    if (outcome is { ImplicitConversionFails: true } or { Decision.KeepsSeek: false })
                     {
                         return false;
+                    }
+
+                    if (outcome is { Decision.Seek: ConvertSeek.Dynamic })
+                    {
+                        collateNeedsResidual = true;
                     }
                 }
             }
 
-            return UnwrapSeekColumn(coll.Child, targetCol, colRefs, otherType, compatibilityLevel, out needsResidual);
+            var unwrapped = UnwrapSeekColumn(coll.Child, targetCol, colRefs, otherType, compatibilityLevel, out var innerResidual);
+            needsResidual = collateNeedsResidual || innerResidual;
+            return unwrapped;
         }
 
         if (expr is ScaConvert cv && cv.Child is ScaColRef innerCol && innerCol.ColRef == targetCol)

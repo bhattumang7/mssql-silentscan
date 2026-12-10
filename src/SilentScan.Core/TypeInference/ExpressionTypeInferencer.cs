@@ -142,7 +142,9 @@ public static class ExpressionTypeInferencer
     {
         if (string.Equals(name, "STRING_AGG", StringComparison.OrdinalIgnoreCase) && parameters.Count == 2)
         {
-            result = BuiltinFunctionTypeResolver.ResolveStringAggResult(Resolve(parameters[0], resolveLeaf, typeAliases));
+            result = BuiltinFunctionTypeResolver.ResolveStringAggResult(
+                Resolve(parameters[0], resolveLeaf, typeAliases),
+                Resolve(parameters[1], resolveLeaf, typeAliases));
             return true;
         }
 
