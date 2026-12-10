@@ -378,14 +378,81 @@ public sealed class CascadesMemo
         }
         else
         {
-            var guessed = GroupByAndTopCardinalityEstimator.CardGuessedDistinctCount(child.EstimatedRows, gb.GroupByColumns.Count);
-            estRows = CardinalityConstants.ApplyRowFloor(guessed, ceOptions.DisableOneRowFloor);
+            estRows = EstimateGroupByOverMultiTable(child, gb.GroupByColumns, ceOptions);
         }
 
         var group = CreateGroup(child.TableCount, child.BaseRows, estRows, child.AverageRowBytes, null, child.TableAliases, child.Tables, child.TablesByAlias);
         group.TryAddExpression(new MemoGroupExpr(MemoExprKind.GroupBy, [childId], key, gb));
         _groupByKey[key] = group.GroupId;
         return group.GroupId;
+    }
+
+    private static double EstimateGroupByOverMultiTable(
+        MemoGroup child,
+        IReadOnlyList<string> groupByColumns,
+        CardinalityModelOptions ceOptions)
+    {
+        var colsByTable = new Dictionary<CatalogTable, List<string>>();
+        var unresolvedCount = 0;
+        foreach (var col in groupByColumns)
+        {
+            var owningTables = child.Tables.Where(t => t.FindColumn(col) is not null).ToList();
+            if (owningTables.Count == 1)
+            {
+                var owner = owningTables[0];
+                if (!colsByTable.TryGetValue(owner, out var list))
+                {
+                    list = [];
+                    colsByTable[owner] = list;
+                }
+
+                list.Add(col);
+            }
+            else if (owningTables.Count > 1)
+            {
+                var ownerWithStats = owningTables.FirstOrDefault(t => HistogramEvaluator.FindLeadingColumnStatistics(t, col) is not null)
+                    ?? owningTables[0];
+                if (!colsByTable.TryGetValue(ownerWithStats, out var list))
+                {
+                    list = [];
+                    colsByTable[ownerWithStats] = list;
+                }
+
+                list.Add(col);
+            }
+            else
+            {
+                unresolvedCount++;
+            }
+        }
+
+        if (colsByTable.Count == 0)
+        {
+            var guessed = GroupByAndTopCardinalityEstimator.CardGuessedDistinctCount(child.EstimatedRows, groupByColumns.Count);
+            return CardinalityConstants.ApplyRowFloor(guessed, ceOptions.DisableOneRowFloor);
+        }
+
+        if (colsByTable.Count == 1 && unresolvedCount == 0)
+        {
+            var (owner, cols) = colsByTable.First();
+            var ownerBase = owner.RowCount is > 0 ? (double)owner.RowCount.Value : Math.Max(1.0, child.EstimatedRows);
+            return GroupByAndTopCardinalityEstimator.EstimateGroupBy(owner, cols, ownerBase, child.EstimatedRows, ceOptions);
+        }
+
+        var distinctParts = new List<double>(colsByTable.Count + (unresolvedCount > 0 ? 1 : 0));
+        foreach (var (owner, cols) in colsByTable)
+        {
+            var ownerBase = owner.RowCount is > 0 ? (double)owner.RowCount.Value : Math.Max(1.0, child.EstimatedRows);
+            distinctParts.Add(GroupByAndTopCardinalityEstimator.EstimateGroupBy(owner, cols, ownerBase, child.EstimatedRows, ceOptions));
+        }
+
+        if (unresolvedCount > 0)
+        {
+            distinctParts.Add(GroupByAndTopCardinalityEstimator.CardGuessedDistinctCount(child.EstimatedRows, unresolvedCount));
+        }
+
+        var combined = GroupByAndTopCardinalityEstimator.CombineDistinctCounts(Math.Max(1.0, child.EstimatedRows), distinctParts, ceOptions);
+        return CardinalityConstants.ApplyRowFloor(combined, ceOptions.DisableOneRowFloor);
     }
 
     private int InsertSort(LogSort sort, CardinalityModelOptions ceOptions)

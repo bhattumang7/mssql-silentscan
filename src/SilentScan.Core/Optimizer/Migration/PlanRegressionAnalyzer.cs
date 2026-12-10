@@ -195,10 +195,39 @@ public static class PlanRegressionAnalyzer
             PhysicalOperatorKind.NestedLoopsJoin => childIndex == 0
                 ? PhysicalProperties.CalculateChildRowGoal(childRows, parentRows, activeRowGoal)
                 : 0.0,
-            PhysicalOperatorKind.MergeJoin or PhysicalOperatorKind.StreamAggregate or PhysicalOperatorKind.Filter or PhysicalOperatorKind.ParallelExchange or PhysicalOperatorKind.Concatenation
+            PhysicalOperatorKind.MergeJoin or PhysicalOperatorKind.StreamAggregate or PhysicalOperatorKind.Filter or PhysicalOperatorKind.ParallelExchange
                 => PhysicalProperties.CalculateChildRowGoal(childRows, parentRows, activeRowGoal),
+            PhysicalOperatorKind.Concatenation => ComputeConcatChildRowGoal(plan, childIndex, activeRowGoal, empiricalRowsMap),
             _ => 0.0,
         };
+    }
+
+    private static double ComputeConcatChildRowGoal(
+        PhysicalPlanNode plan,
+        int childIndex,
+        double activeRowGoal,
+        Dictionary<PhysicalPlanNode, double>? empiricalRowsMap)
+    {
+        var priorRows = 0.0;
+        for (var i = 0; i < childIndex && i < plan.Children.Count; i++)
+        {
+            var prev = plan.Children[i];
+            priorRows += empiricalRowsMap is not null && empiricalRowsMap.TryGetValue(prev, out var empPrev)
+                ? empPrev
+                : prev.EstimatedRows;
+        }
+
+        var remaining = activeRowGoal - priorRows;
+        if (remaining <= 0.0)
+        {
+            return 0.0;
+        }
+
+        var target = plan.Children[childIndex];
+        var targetRows = empiricalRowsMap is not null && empiricalRowsMap.TryGetValue(target, out var empTarget)
+            ? empTarget
+            : target.EstimatedRows;
+        return remaining < targetRows ? Math.Max(1.0, remaining) : 0.0;
     }
 
     private static (double Rows, OperatorCost Cost) RecostNode(
@@ -234,7 +263,7 @@ public static class PlanRegressionAnalyzer
             PhysicalOperatorKind.HashAggregate => RecostHashAgg(plan, children[0], effectiveCtx),
             PhysicalOperatorKind.Top => RecostTop(plan, children[0], effectiveCtx),
             PhysicalOperatorKind.TableSpool => (children[0].EstimatedRows, OperatorCostModel.CostTableSpool(children[0].Cost, children[0].EstimatedRows, children[0].AverageRowBytes, Math.Max(1, children[0].AverageRowBytes / 8), effectiveCtx)),
-            PhysicalOperatorKind.Concatenation => RecostConcatenation(children, effectiveCtx),
+            PhysicalOperatorKind.Concatenation => RecostConcatenation(children, effectiveCtx, activeRowGoal),
             PhysicalOperatorKind.ParallelExchange => RecostParallelExchange(plan, children[0], ctx),
             _ => (plan.EstimatedRows, plan.Cost),
         };
@@ -263,11 +292,6 @@ public static class PlanRegressionAnalyzer
                 ? Math.Max(1.0, rawSeekRows * Math.Clamp(rowGoal / Math.Max(1.0, outRows), 0.0, 1.0))
                 : rawSeekRows;
             var cost = OperatorCostModel.CostRangeScanOrSeek(seekRows, baseRows, totalPages, isSeek: true, ctx);
-            if (meta.ResidualPredicate is not null)
-            {
-                cost = AddFilterCpu(cost, seekRows, ctx);
-            }
-
             return (outRows, cost);
         }
 
@@ -291,7 +315,6 @@ public static class PlanRegressionAnalyzer
 
             var isPartial = scanRowsToRead < baseRows;
             var scanCost = OperatorCostModel.CostRangeScanOrSeek(scanRowsToRead, baseRows, totalPages, isSeek: isPartial, ctx);
-            scanCost = AddFilterCpu(scanCost, scanRowsToRead, ctx);
             return (filteredOut, scanCost);
         }
 
@@ -320,10 +343,6 @@ public static class PlanRegressionAnalyzer
                 ? seekChild.EstimatedRows
                 : (meta.CorrelatedInnerRowsPerExec ?? seekChild.EstimatedRows);
             var lookupCost = OperatorCostModel.CostKeyOrRidLookup(correlatedRows, totalPages, isOrdered: meta.IsOrderedLookup, ctx);
-            if (meta.ResidualPredicate is not null && !meta.ResidualCoveredByIndex)
-            {
-                lookupCost = AddFilterCpu(lookupCost, correlatedRows, ctx);
-            }
 
             var combined = new OperatorCost(
                 seekChild.Cost.IoCost + lookupCost.IoCost,
@@ -339,26 +358,9 @@ public static class PlanRegressionAnalyzer
         var lookupPred = meta.SeekPredicate ?? meta.Predicate;
         var lookupRows = ResolveEmpiricalFilteredRows(meta.Table, lookupPred, plan.EstimatedRows, baseRows, empirical);
         var cost = OperatorCostModel.CostKeyOrRidLookup(lookupRows, totalPages, isOrdered: meta.IsOrderedLookup, ctx);
-        if (meta.ResidualPredicate is not null && !meta.ResidualCoveredByIndex)
-        {
-            cost = AddFilterCpu(cost, lookupRows, ctx);
-        }
 
         var outRows = ResolveEmpiricalFilteredRows(meta.Table, meta.Predicate, plan.EstimatedRows, baseRows, empirical);
         return (outRows, cost);
-    }
-
-    private static OperatorCost AddFilterCpu(OperatorCost baseCost, double rows, CostModelContext ctx)
-    {
-        var filterOnly = OperatorCostModel.CostFilter(OperatorCost.Zero, rows, ctx);
-        return new OperatorCost(
-            baseCost.IoCost,
-            baseCost.CpuCost + filterOnly.CpuCost,
-            baseCost.SubtreeCost + filterOnly.CpuCost,
-            baseCost.MemoryGrantKb,
-            baseCost.SpillIoCost,
-            baseCost.OwnMemoryGrantKb,
-            baseCost.EffectiveSubtreeIoCost);
     }
 
     private static (double Rows, OperatorCost Cost) RecostFilter(
@@ -375,15 +377,33 @@ public static class PlanRegressionAnalyzer
 
     private static (double Rows, OperatorCost Cost) RecostConcatenation(
         List<PhysicalPlanNode> children,
-        CostModelContext ctx)
+        CostModelContext ctx,
+        double activeRowGoal)
     {
         var totalRows = children.Sum(c => c.EstimatedRows);
+        var hasGoal = activeRowGoal > 0.0 && activeRowGoal < totalRows;
+        var effectiveRows = hasGoal ? Math.Max(1.0, activeRowGoal) : Math.Max(1.0, totalRows);
         var dop = Math.Max(1, ctx.EffectiveDop);
-        var cpu = (Math.Max(1.0, totalRows) * CostConstants.TopCpuPerRow) / dop;
-        var subtree = children.Sum(c => c.Cost.SubtreeCost) + cpu;
-        var subtreeIo = children.Sum(c => c.Cost.EffectiveSubtreeIoCost);
-        var maxGrant = children.Max(c => c.Cost.MemoryGrantKb);
-        var spill = children.Sum(c => c.Cost.SpillIoCost);
+        var cpu = (effectiveRows * CostConstants.TopCpuPerRow) / dop;
+        var subtree = cpu;
+        var subtreeIo = 0.0;
+        var maxGrant = 0.0;
+        var spill = 0.0;
+        var cumulative = 0.0;
+        foreach (var child in children)
+        {
+            if (hasGoal && cumulative >= activeRowGoal)
+            {
+                break;
+            }
+
+            subtree += child.Cost.SubtreeCost;
+            subtreeIo += child.Cost.EffectiveSubtreeIoCost;
+            maxGrant = Math.Max(maxGrant, child.Cost.MemoryGrantKb);
+            spill += child.Cost.SpillIoCost;
+            cumulative += child.EstimatedRows;
+        }
+
         return (totalRows, new OperatorCost(0.0, cpu, subtree, maxGrant, spill, 0.0, subtreeIo));
     }
 
@@ -420,10 +440,6 @@ public static class PlanRegressionAnalyzer
                 : (innerTable?.RowCount ?? 2000.0);
             var innerPages = Math.Max(1.0, innerTable?.DataPageCount ?? Math.Ceiling(tableRows / 20.0));
             var lookupCost = OperatorCostModel.CostKeyOrRidLookup(lookupInputRows, innerPages, isOrdered: inner.Details.IsOrderedLookup, ctx);
-            if (inner.Details.ResidualPredicate is not null && !inner.Details.ResidualCoveredByIndex)
-            {
-                lookupCost = AddFilterCpu(lookupCost, lookupInputRows, ctx);
-            }
 
             var nlLocal = OperatorCostModel.CostNestedLoopsJoin(
                 new JoinChildInput(outer.Cost, lookupInputRows, outer.AverageRowBytes),
@@ -487,10 +503,6 @@ public static class PlanRegressionAnalyzer
                 if (inner.Kind == PhysicalOperatorKind.KeyLookup)
                 {
                     var lookupCost = OperatorCostModel.CostKeyOrRidLookup(empiricalInnerPerExec, tablePages, isOrdered: inner.Details.IsOrderedLookup, ctx);
-                    if (inner.Details.ResidualPredicate is not null && !inner.Details.ResidualCoveredByIndex)
-                    {
-                        lookupCost = AddFilterCpu(lookupCost, empiricalInnerPerExec, ctx);
-                    }
 
                     effectiveInnerCost = new OperatorCost(
                         seekCost.IoCost + lookupCost.IoCost,

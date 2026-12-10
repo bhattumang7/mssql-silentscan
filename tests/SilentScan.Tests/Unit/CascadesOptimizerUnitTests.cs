@@ -1489,7 +1489,7 @@ public sealed class CascadesOptimizerUnitTests
         Assert.InRange(exchDop4.CpuCost, 0.0290, 0.0293);
 
         var batchHashPar = CascadesOptimizer.Optimize(
-            ParseSelect("SELECT s.Id, b.Id FROM dbo.P4Small s INNER JOIN dbo.P4Big b ON s.K = b.K OPTION (HASH JOIN, MAXDOP 4, USE HINT('ENABLE_PARALLEL_PLAN_PREFERENCE'));"),
+            ParseSelect("SELECT s.Id, b.Id FROM dbo.P4Small s INNER JOIN dbo.P4Big b ON s.K = b.G OPTION (HASH JOIN, MAXDOP 4, USE HINT('ENABLE_PARALLEL_PLAN_PREFERENCE'));"),
             cat, ce, parBatchCtx);
         Assert.DoesNotContain("RepartitionStreams", batchHashPar.Plan!.Signature(), StringComparison.Ordinal);
         Assert.DoesNotContain("DistributeStreams", batchHashPar.Plan.Signature(), StringComparison.Ordinal);
