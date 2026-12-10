@@ -193,7 +193,7 @@ internal sealed class OrAcrossColumnsAnalyzer(string sourcePath, DatabaseCatalog
         var type = ScalarExpressionResolver.ResolveScalarType(
             operand, chain, sourcePath, new ScalarExpressionResolver.ScalarTypeContext(Ledger: null, catalog.TypeAliases, catalog, variables));
         return VerdictClassifier.ClassifyWithReason(
-            columnType, type, otherIsLiteral: operand is Literal, operatorText, otherIsColumn: operand is ColumnReferenceExpression).Verdict
+            columnType, type, otherIsLiteral: operand is Literal, operatorText, otherIsColumn: operand is ColumnReferenceExpression, compatibilityLevel: catalog.CompatibilityLevel).Verdict
             is Verdict.SeekPreserved or Verdict.RangeSeek;
     }
 

@@ -4301,4 +4301,17 @@ public sealed class TypedPredicateExtractorOracleTests : OracleTestFixture
         var inFinding = Assert.Single(inListResult.TypedFindings);
         Assert.Equal(Verdict.ScanForced, inFinding.Verdict);
     }
+
+    [Fact]
+    public void Extract_DateTimeVsDateTime2UnderCompat120_PreservesDirectSeek()
+    {
+        var ddl = SqlScriptParser.ParseText("ddl.sql", "CREATE TABLE dbo.DtCompat (Id INT NOT NULL, Dt DATETIME NOT NULL);");
+        var query = SqlScriptParser.ParseText("q.sql", "DECLARE @p DATETIME2(7) = SYSDATETIME(); SELECT Id FROM dbo.DtCompat WHERE Dt = @p;");
+        var catalog = CatalogBuilder.Build([ddl]);
+        catalog.CompatibilityLevel = 120;
+
+        var result = TypedPredicateExtractor.Extract(query, catalog, LineageResolver.Resolve(catalog, []));
+        var finding = Assert.Single(result.TypedFindings);
+        Assert.Equal(Verdict.SeekPreserved, finding.Verdict);
+    }
 }

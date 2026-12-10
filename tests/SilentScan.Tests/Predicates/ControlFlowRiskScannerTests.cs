@@ -467,4 +467,15 @@ public sealed class ControlFlowRiskScannerTests
 
         Assert.Equal(expected, findings.Count(f => f.Kind == ControlFlowRiskFindingKind.LegacyIdentityIntrinsic));
     }
+
+    [Theory]
+    [InlineData("DECLARE @b BIT = 0; IF @b = '' SELECT 1;")]
+    [InlineData("DECLARE @t TIME = '00:00:00'; IF @t = '' SELECT 1;")]
+    [InlineData("DECLARE @dto DATETIMEOFFSET = '1900-01-01 00:00:00 +00:00'; IF @dto = '' SELECT 1;")]
+    public void EmptyStringComparedAsZero_FiresForBitTimeAndDateTimeOffset(string sql)
+    {
+        var findings = Scan(sql, new DatabaseCatalog());
+
+        Assert.Contains(findings, f => f.Kind == ControlFlowRiskFindingKind.EmptyStringComparedAsZero);
+    }
 }

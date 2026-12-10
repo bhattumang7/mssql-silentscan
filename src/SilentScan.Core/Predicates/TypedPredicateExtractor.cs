@@ -1946,7 +1946,7 @@ public static class TypedPredicateExtractor
             }
 
             var inOperator = isNotIn ? "NOT IN" : "IN";
-            var verdict = VerdictClassifier.Classify(column.Type, otherType, operatorText: inOperator);
+            var verdict = VerdictClassifier.Classify(column.Type, otherType, operatorText: inOperator, compatibilityLevel: catalog.CompatibilityLevel);
             Findings.Add(new TypedPredicateFinding(verdict, column, new PredicateOperand.Value(otherType), inOperator, sourcePath, node.StartLine, node.StartColumn));
         }
 
@@ -2000,7 +2000,7 @@ public static class TypedPredicateExtractor
                 return;
             }
 
-            var verdict = VerdictClassifier.Classify(column.Type, otherType, operatorText: "IN");
+            var verdict = VerdictClassifier.Classify(column.Type, otherType, operatorText: "IN", compatibilityLevel: catalog.CompatibilityLevel);
             Findings.Add(new TypedPredicateFinding(verdict, column, new PredicateOperand.Value(otherType), "IN", sourcePath, node.StartLine, node.StartColumn));
         }
 
@@ -2167,7 +2167,7 @@ public static class TypedPredicateExtractor
         {
             var otherIsLiteral = other is PredicateOperand.Value { IsLiteral: true };
             var otherType = other is PredicateOperand.Value value ? value.Type : ((PredicateOperand.Column)other).Type;
-            var (verdict, unknownReason) = VerdictClassifier.ClassifyWithReason(column.Type, otherType, otherIsLiteral, operatorText, otherIsColumn: other is PredicateOperand.Column);
+            var (verdict, unknownReason) = VerdictClassifier.ClassifyWithReason(column.Type, otherType, otherIsLiteral, operatorText, otherIsColumn: other is PredicateOperand.Column, compatibilityLevel: catalog.CompatibilityLevel);
 
             Findings.Add(new TypedPredicateFinding(
                 verdict, column, other, operatorText, sourcePath, node.StartLine, node.StartColumn,
@@ -2556,7 +2556,7 @@ public static class TypedPredicateExtractor
                 baseColumn.TableQualifiedName, baseColumn.ColumnName, baseColumn.Type, tableEntry is null ? null : matchedIndex is not null,
                 baseColumn.Depth, baseColumn, IndexName: matchedIndex?.Name);
 
-            var verdict = VerdictClassifier.Classify(innerColumn.Type, outerType, operatorText: "NOT IN");
+            var verdict = VerdictClassifier.Classify(innerColumn.Type, outerType, operatorText: "NOT IN", compatibilityLevel: catalog.CompatibilityLevel);
             Findings.Add(new TypedPredicateFinding(verdict, innerColumn, new PredicateOperand.Value(outerType), "NOT IN", sourcePath, node.StartLine, node.StartColumn));
         }
 

@@ -1040,9 +1040,10 @@ public static partial class ControlFlowRiskScanner
             if (literal is not StringLiteral { Value.Length: 0 }
                 || TypeOf(other, walker) is not
                 {
-                    Category: SqlTypeCategory.TinyInt or SqlTypeCategory.SmallInt or SqlTypeCategory.Int or SqlTypeCategory.BigInt
+                    Category: SqlTypeCategory.Bit or SqlTypeCategory.TinyInt or SqlTypeCategory.SmallInt or SqlTypeCategory.Int or SqlTypeCategory.BigInt
                         or SqlTypeCategory.Money or SqlTypeCategory.SmallMoney or SqlTypeCategory.Float or SqlTypeCategory.Real
-                        or SqlTypeCategory.Date or SqlTypeCategory.DateTime or SqlTypeCategory.SmallDateTime or SqlTypeCategory.DateTime2,
+                        or SqlTypeCategory.Date or SqlTypeCategory.DateTime or SqlTypeCategory.SmallDateTime or SqlTypeCategory.DateTime2
+                        or SqlTypeCategory.DateTimeOffset or SqlTypeCategory.Time,
                 })
             {
                 return;

@@ -36,7 +36,7 @@ public static class VerdictClassifier
             return (columnType.IsStringFamily ? Verdict.SeekPreserved : Verdict.ScanForced, null);
         }
 
-        if (!isLike && ExplicitlyAppliedCollation(columnType, otherType) is { } applied)
+        if (ExplicitlyAppliedCollation(columnType, otherType) is { } applied)
         {
             return ClassifyByModel(columnType, otherType, applied, operatorText, otherIsLiteral, compatibilityLevel);
         }
@@ -54,7 +54,7 @@ public static class VerdictClassifier
     public static bool HasGenuineCollationMismatch(SqlType? columnType, SqlType? otherType) =>
         columnType is { IsStringFamily: true } && otherType is { IsStringFamily: true }
         && columnType.Collation is { } columnCollation && otherType.Collation is { } otherCollation
-        && !string.Equals(columnCollation.Name, otherCollation.Name, StringComparison.OrdinalIgnoreCase);
+        && !columnCollation.EqualsForType(otherCollation, columnType.IsUnicodeString && otherType.IsUnicodeString);
 
     private static (Verdict Verdict, string? UnknownReason)? ClassifyOutsideTheModel(SqlType columnType, SqlType otherType)
     {
@@ -155,10 +155,17 @@ public static class VerdictClassifier
             return columnConverted ? Verdict.ScanForced : Verdict.SeekPreserved;
         }
 
+        if (decision.Seek == ConvertSeek.Dynamic
+            && columnConverted
+            && string.Equals(operatorText, LikeOperator, StringComparison.Ordinal)
+            && !otherIsLiteral)
+        {
+            return Verdict.ScanForced;
+        }
+
         if (decision.NeedsRuntimeRange)
         {
-            var isNonLiteralLike = string.Equals(operatorText, LikeOperator, StringComparison.Ordinal) && !otherIsLiteral;
-            return isNonLiteralLike ? Verdict.ScanForced : Verdict.RangeSeek;
+            return Verdict.RangeSeek;
         }
 
         return columnConverted && operatorText is not null && !OperatorsThatReachTheConversionRewrite.Contains(operatorText)

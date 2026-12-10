@@ -857,4 +857,21 @@ public sealed class VerdictClassifierTests
 
         Assert.Equal(expected, VerdictClassifier.Classify(column, value));
     }
+
+    [Fact]
+    public void Classify_LikeWithExplicitCollation_AndUnicodeUtf8Equivalence_MatchSqlServer()
+    {
+        var ciCol = new SqlType(SqlTypeCategory.VarChar, Length: 50, Collation: new Collation("Latin1_General_CI_AS"));
+        var csExplicit = new SqlType(SqlTypeCategory.VarChar, Length: 50, Collation: new Collation("Latin1_General_CS_AS", CollationSource.ExplicitCollateClause));
+        Assert.Equal(Verdict.ScanForced, VerdictClassifier.Classify(ciCol, csExplicit, otherIsLiteral: false, operatorText: "LIKE"));
+
+        var nCiAi = new SqlType(SqlTypeCategory.NVarChar, Length: 50, Collation: new Collation("Latin1_General_CI_AI"));
+        var nCsExplicit = new SqlType(SqlTypeCategory.NVarChar, Length: 50, Collation: new Collation("Latin1_General_CS_AS", CollationSource.ExplicitCollateClause));
+        Assert.Equal(Verdict.ScanForced, VerdictClassifier.Classify(nCiAi, nCsExplicit, otherIsLiteral: false, operatorText: "LIKE"));
+
+        var nUtf8 = new SqlType(SqlTypeCategory.NVarChar, Length: 50, Collation: new Collation("Latin1_General_100_CI_AS_SC_UTF8"));
+        var nPlain = new SqlType(SqlTypeCategory.NVarChar, Length: 50, Collation: new Collation("Latin1_General_100_CI_AS_SC"));
+        Assert.False(VerdictClassifier.HasGenuineCollationMismatch(nUtf8, nPlain));
+        Assert.Equal(Verdict.SeekPreserved, VerdictClassifier.Classify(nUtf8, nPlain));
+    }
 }
