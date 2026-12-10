@@ -26,7 +26,9 @@ public sealed class SelectToIndexUnionRule : IEngineRule
     {
         var sel = (RelSelect)expr.Op;
         var orPred = (ScaLogical)sel.Predicate;
-        if (orPred.Children.Count < 2 || orPred.Children.Count > 16)
+        var arms = FlattenOrArms(orPred);
+        var maxArms = context.CeOptions.EffectiveCompatibilityLevel >= 160 ? 100 : 16;
+        if (arms.Count < 2 || arms.Count > maxArms)
         {
             yield break;
         }
@@ -45,14 +47,24 @@ public sealed class SelectToIndexUnionRule : IEngineRule
         var totalRows = Math.Max(1.0, group.BaseRows);
         var tablePages = EngineAccessHelper.EstimateTablePages(table, totalRows);
 
-        var armPlans = new List<PhysicalPlanNode>(orPred.Children.Count);
+        var armPlans = new List<PhysicalPlanNode>(arms.Count);
         var armCostSum = 0.0;
         var armIoSum = 0.0;
         var totalArmRows = 0.0;
         var allCovered = true;
 
-        foreach (var arm in orPred.Children)
+        var allArmCols = ColRefSet.Empty;
+        foreach (var arm in arms)
         {
+            allArmCols = allArmCols.Union(arm.UsedColRefs());
+        }
+
+        foreach (var arm in arms)
+        {
+            var armUsed = arm.UsedColRefs();
+            var armRequiredCols = get.OutputCols
+                .Where(c => !allArmCols.Contains(c) || armUsed.Contains(c))
+                .ToList();
             PhysicalPlanNode? bestArm = null;
             foreach (var index in table.Indexes)
             {
@@ -78,8 +90,9 @@ public sealed class SelectToIndexUnionRule : IEngineRule
                 var armCost = OperatorCostModel.CostRangeScanOrSeek(armRows, totalRows, idxPages, isSeek: true, ctx);
                 if (bestArm is null || armCost.SubtreeCost < bestArm.Cost.SubtreeCost)
                 {
-                    allCovered &= EngineAccessHelper.IndexCovers(table, index, get.OutputCols, context.Memo.ColRefs);
+                    allCovered &= EngineAccessHelper.IndexCovers(table, index, armRequiredCols, context.Memo.ColRefs);
                     var kind = index.IsClustered ? PhysicalOperatorKind.ClusteredIndexSeek : PhysicalOperatorKind.IndexSeek;
+                    var filterPred = EngineCardinalityBridge.ToFilterPredicate(seekPred, context.Memo.ColRefs);
                     bestArm = new PhysicalPlanNode(
                         kind,
                         $"{(index.IsClustered ? "Clustered Index Seek" : "Index Seek")} ({index.Name ?? table.QualifiedName})",
@@ -87,7 +100,7 @@ public sealed class SelectToIndexUnionRule : IEngineRule
                         group.AverageRowBytes,
                         armCost,
                         [],
-                        new PhysicalPlanMetadata(table, index) { IsSeek = true });
+                        new PhysicalPlanMetadata(table, index) { IsSeek = true, SeekPredicate = filterPred, Predicate = filterPred });
                 }
             }
 
@@ -162,5 +175,27 @@ public sealed class SelectToIndexUnionRule : IEngineRule
 
         yield return EngineSubstitute.FromPhysical(
             new DeliveredPlan(nlNode, EquatableList<ColRefSortKey>.Empty, ColRefSet.Empty, parallel, IsBatchMode: false));
+    }
+
+    private static List<ScalarOp> FlattenOrArms(ScaLogical orPred)
+    {
+        var arms = new List<ScalarOp>();
+        void Collect(ScalarOp op)
+        {
+            if (op is ScaLogical { Operator: LogicalBoolOp.Or } nested)
+            {
+                foreach (var c in nested.Children)
+                {
+                    Collect(c);
+                }
+
+                return;
+            }
+
+            arms.Add(op);
+        }
+
+        Collect(orPred);
+        return arms;
     }
 }

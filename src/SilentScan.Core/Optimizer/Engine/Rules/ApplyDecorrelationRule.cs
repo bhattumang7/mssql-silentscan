@@ -23,7 +23,21 @@ public sealed class ApplyDecorrelationRule : IEngineRule
         }
 
         var rightGroup = context.Memo.GetGroup(expr.ChildGroupIds[1]);
-        return rightGroup.Expressions.Any(e => e.Op is RelSelect);
+        foreach (var re in rightGroup.Expressions)
+        {
+            if (re.Op is RelSelect)
+            {
+                return true;
+            }
+
+            if (re.Op is RelProject && re.ChildGroupIds.Count == 1
+                && context.Memo.GetGroup(re.ChildGroupIds[0]).Expressions.Any(ce => ce.Op is RelSelect))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public IEnumerable<EngineSubstitute> Apply(EngineGroupExpr expr, EngineRuleContext context)
@@ -36,12 +50,18 @@ public sealed class ApplyDecorrelationRule : IEngineRule
 
         foreach (var rightExpr in rightGroup.Expressions)
         {
-            if (rightExpr.Op is not RelSelect innerSel || rightExpr.ChildGroupIds.Count != 1)
+            EngineGroupExpr? selectExpr = rightExpr.Op is RelSelect
+                ? rightExpr
+                : rightExpr.Op is RelProject && rightExpr.ChildGroupIds.Count == 1
+                    ? context.Memo.GetGroup(rightExpr.ChildGroupIds[0]).Expressions.FirstOrDefault(ce => ce.Op is RelSelect)
+                    : null;
+
+            if (selectExpr?.Op is not RelSelect innerSel || selectExpr.ChildGroupIds.Count != 1)
             {
                 continue;
             }
 
-            var innerChildId = rightExpr.ChildGroupIds[0];
+            var innerChildId = selectExpr.ChildGroupIds[0];
             var innerCols = context.Memo.GetGroup(innerChildId).Properties.OutputCols;
             var pulledPreds = new List<JoinColPredicate>(join.Predicates);
             var remainingInner = new List<ScalarOp>();

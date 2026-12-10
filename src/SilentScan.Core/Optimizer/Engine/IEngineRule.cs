@@ -21,7 +21,10 @@ public sealed class EngineRuleContext
         bool forceHash,
         bool forceMerge,
         bool forceLoop,
-        Func<int, RequiredProperties, DeliveredPlan?> optimizeChild)
+        Func<int, RequiredProperties, DeliveredPlan?> optimizeChild,
+        bool disableRowGoal = false,
+        bool forceOrderGroup = false,
+        bool forceHashGroup = false)
     {
         Memo = memo;
         GroupId = groupId;
@@ -35,6 +38,9 @@ public sealed class EngineRuleContext
         ForceHash = forceHash;
         ForceMerge = forceMerge;
         ForceLoop = forceLoop;
+        DisableRowGoal = disableRowGoal;
+        ForceOrderGroup = forceOrderGroup;
+        ForceHashGroup = forceHashGroup;
         _optimizeChild = optimizeChild;
     }
 
@@ -61,6 +67,12 @@ public sealed class EngineRuleContext
     public bool ForceMerge { get; }
 
     public bool ForceLoop { get; }
+
+    public bool DisableRowGoal { get; }
+
+    public bool ForceOrderGroup { get; }
+
+    public bool ForceHashGroup { get; }
 
     public EngineGroup Group => Memo.GetGroup(GroupId);
 

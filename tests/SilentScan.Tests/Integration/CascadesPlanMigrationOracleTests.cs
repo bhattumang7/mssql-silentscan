@@ -4,6 +4,7 @@ using Microsoft.Data.SqlClient;
 using SilentScan.Core.Optimizer.Cardinality;
 using SilentScan.Core.Optimizer.Cascades;
 using SilentScan.Core.Optimizer.Costing;
+using SilentScan.Core.Optimizer.Engine;
 using SilentScan.Core.Optimizer.Migration;
 using SilentScan.Core.Parsing;
 using SilentScan.Core.Reporting;
@@ -73,31 +74,31 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
         var costCtx = CostModelContext.From(catalog, statementMaxDop: 1);
 
         var pkSeekSql = "SELECT OrderId, Payload FROM dbo.Orders WHERE OrderId = 42 OPTION (MAXDOP 1);";
-        var pkResult = CascadesOptimizer.Optimize(ParseSelect(pkSeekSql), catalog, ceOpts, costCtx);
+        var pkResult = CascadesEngine.Optimize(ParseSelect(pkSeekSql), catalog, ceOpts, costCtx);
         var serverPkOp = await GetRootPhysicalOpAsync(connectionString, pkSeekSql);
         Assert.Equal(PhysicalOperatorKind.ClusteredIndexSeek, pkResult.Plan!.Kind);
         Assert.Equal("Clustered Index Seek", serverPkOp);
 
         var scanSql = "SELECT OrderId, Payload FROM dbo.Orders WHERE CategoryCode <= 8 OPTION (MAXDOP 1);";
-        var scanResult = CascadesOptimizer.Optimize(ParseSelect(scanSql), catalog, ceOpts, costCtx);
+        var scanResult = CascadesEngine.Optimize(ParseSelect(scanSql), catalog, ceOpts, costCtx);
         var serverScanOp = await GetRootPhysicalOpAsync(connectionString, scanSql);
         Assert.Equal(PhysicalOperatorKind.ClusteredIndexScan, scanResult.Plan!.Kind);
         Assert.Equal("Clustered Index Scan", serverScanOp);
 
         var joinSql = "SELECT o.OrderId, r.RegionName FROM dbo.Orders o INNER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode OPTION (MAXDOP 1);";
-        var joinResult = CascadesOptimizer.Optimize(ParseSelect(joinSql), catalog, ceOpts, costCtx);
+        var joinResult = CascadesEngine.Optimize(ParseSelect(joinSql), catalog, ceOpts, costCtx);
         var serverJoinOp = await GetRootPhysicalOpAsync(connectionString, joinSql);
         Assert.Equal(PhysicalOperatorKind.HashJoin, joinResult.Plan!.Kind);
         Assert.Equal("Hash Match", serverJoinOp);
 
         var selectiveJoinSql = "SELECT o.OrderId, r.RegionName FROM dbo.Orders o INNER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode WHERE o.OrderId = 42 OPTION (MAXDOP 1);";
-        var selectiveJoinResult = CascadesOptimizer.Optimize(ParseSelect(selectiveJoinSql), catalog, ceOpts, costCtx);
+        var selectiveJoinResult = CascadesEngine.Optimize(ParseSelect(selectiveJoinSql), catalog, ceOpts, costCtx);
         var serverSelectiveJoinOp = await GetRootPhysicalOpAsync(connectionString, selectiveJoinSql);
         Assert.Equal(PhysicalOperatorKind.NestedLoopsJoin, selectiveJoinResult.Plan!.Kind);
         Assert.Equal("Nested Loops", serverSelectiveJoinOp);
 
         var cteJoinSql = "WITH Filtered AS (SELECT OrderId, RegionCode FROM dbo.Orders WHERE OrderId = 42) SELECT f.OrderId, r.RegionName FROM Filtered f INNER JOIN dbo.Regions r ON f.RegionCode = r.RegionCode OPTION (MAXDOP 1);";
-        var cteJoinResult = CascadesOptimizer.Optimize(ParseSelect(cteJoinSql), catalog, ceOpts, costCtx);
+        var cteJoinResult = CascadesEngine.Optimize(ParseSelect(cteJoinSql), catalog, ceOpts, costCtx);
         Assert.False(cteJoinResult.IsUnmodeled);
         Assert.Equal(PhysicalOperatorKind.NestedLoopsJoin, cteJoinResult.Plan!.Kind);
 
@@ -283,8 +284,7 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
         Assert.Equal(100.0, empirical.AscendingKeyRowOverrides[ascKey]);
 
         var singleRegionStmt = ParseSelect("SELECT s.SaleId FROM dbo.Sales s WHERE s.RegionCode = 2;");
-        var logicalRegion = QueryToLogicalTreeBuilder.BuildFromStatement(singleRegionStmt, catalog);
-        var planRegion = CascadesOptimizer.OptimizeLogical(logicalRegion, CardinalityModelOptions.New(160), CostModelContext.Serial()).Plan!;
+        var planRegion = CascadesEngine.Optimize(singleRegionStmt, catalog, CardinalityModelOptions.New(160), CostModelContext.Serial()).Plan!;
         var recostedRegion = PlanRegressionAnalyzer.RecostPlan(planRegion, empirical, CostModelContext.Serial());
         Assert.InRange(recostedRegion.EstimatedRows, 115.0, 125.0);
 
@@ -341,19 +341,19 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
         var costCtx = CostModelContext.From(catalog, statementMaxDop: 1);
 
         var filteredLitSql = "SELECT TicketId, Title FROM dbo.Tickets WHERE Status = 1 AND Priority = 3 OPTION (MAXDOP 1);";
-        var filteredLitPlan = CascadesOptimizer.Optimize(ParseSelect(filteredLitSql), catalog, ceOpts160, costCtx);
+        var filteredLitPlan = CascadesEngine.Optimize(ParseSelect(filteredLitSql), catalog, ceOpts160, costCtx);
         var serverLitIndex = await GetFirstSeekOrScanIndexAsync(connectionString, filteredLitSql);
         Assert.Equal("IX_Tickets_Open", serverLitIndex);
         Assert.Contains("IX_Tickets_Open", filteredLitPlan.Plan!.Signature(), StringComparison.Ordinal);
 
         var filteredParamSql = "DECLARE @s INT = 1; SELECT TicketId, Title FROM dbo.Tickets WHERE Status = @s AND Priority = 3 OPTION (MAXDOP 1);";
-        var filteredParamPlan = CascadesOptimizer.Optimize(ParseSelectFromBatch(filteredParamSql, 1), catalog, ceOpts160, costCtx);
+        var filteredParamPlan = CascadesEngine.Optimize(ParseSelectFromBatch(filteredParamSql, 1), catalog, ceOpts160, costCtx);
         var serverParamIndex = await GetFirstSeekOrScanIndexAsync(connectionString, filteredParamSql);
         Assert.NotEqual("IX_Tickets_Open", serverParamIndex);
         Assert.DoesNotContain("IX_Tickets_Open", filteredParamPlan.Plan!.Signature(), StringComparison.Ordinal);
 
         var orUnionSql = "SELECT TicketId FROM dbo.Tickets WHERE ColA = 1 OR ColB = 2 OPTION (MAXDOP 1);";
-        var orUnionPlan = CascadesOptimizer.Optimize(ParseSelect(orUnionSql), catalog, ceOpts160, costCtx);
+        var orUnionPlan = CascadesEngine.Optimize(ParseSelect(orUnionSql), catalog, ceOpts160, costCtx);
         var hasUnionOp = await HasPhysicalOpAsync(connectionString, orUnionSql, "Concatenation", "Merge Join");
         Assert.True(hasUnionOp);
         Assert.Contains("Concatenation", orUnionPlan.Plan!.Signature(), StringComparison.Ordinal);
@@ -361,8 +361,8 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
 
         var arms = string.Join(" OR ", Enumerable.Range(1, 65).Select(i => i % 2 == 1 ? $"ColA = {i}" : $"ColB = {i * 2}"));
         var or65Sql = $"SELECT TicketId FROM dbo.Tickets WHERE {arms} OPTION (MAXDOP 1);";
-        var or65At150 = CascadesOptimizer.Optimize(ParseSelect(or65Sql), catalog, ceOpts150, costCtx);
-        var or65At160 = CascadesOptimizer.Optimize(ParseSelect(or65Sql), catalog, ceOpts160, costCtx);
+        var or65At150 = CascadesEngine.Optimize(ParseSelect(or65Sql), catalog, ceOpts150, costCtx);
+        var or65At160 = CascadesEngine.Optimize(ParseSelect(or65Sql), catalog, ceOpts160, costCtx);
         Assert.DoesNotContain("Concatenation", or65At150.Plan!.Signature(), StringComparison.Ordinal);
         Assert.Contains("Concatenation", or65At160.Plan!.Signature(), StringComparison.Ordinal);
     }
@@ -413,26 +413,26 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
         var costCtx = CostModelContext.From(catalog, statementMaxDop: 1);
 
         var reversedJoinSql = "SELECT p.ParentId, c.ChildId FROM dbo.Parents p INNER JOIN dbo.Children c ON c.ParentCode = p.Code WHERE p.ParentId = 1 OPTION (MAXDOP 1);";
-        var reversedPlan = CascadesOptimizer.Optimize(ParseSelect(reversedJoinSql), catalog, ceOpts, costCtx);
+        var reversedPlan = CascadesEngine.Optimize(ParseSelect(reversedJoinSql), catalog, ceOpts, costCtx);
         var serverHasSeek = await HasPhysicalOpAsync(connectionString, reversedJoinSql, "Index Seek");
         Assert.True(serverHasSeek);
-        Assert.Contains("IndexSeek(dbo.Children.IX_Children_ParentCode)", reversedPlan.Plan!.Signature(), StringComparison.Ordinal);
+        Assert.Contains("Index Seek (IX_Children_ParentCode)", reversedPlan.Plan!.Signature(), StringComparison.Ordinal);
 
         var outerNullRejectSql = "SELECT p.ParentId, c.ChildId FROM dbo.Parents p LEFT OUTER JOIN dbo.Children c ON p.Code = c.ParentCode WHERE c.Status = 99 OPTION (MAXDOP 1);";
-        var outerNullRejectPlan = CascadesOptimizer.Optimize(ParseSelect(outerNullRejectSql), catalog, ceOpts, costCtx);
+        var outerNullRejectPlan = CascadesEngine.Optimize(ParseSelect(outerNullRejectSql), catalog, ceOpts, costCtx);
         var serverOuterHasSeek = await HasPhysicalOpAsync(connectionString, outerNullRejectSql, "Index Seek");
         Assert.True(serverOuterHasSeek);
-        Assert.Contains("IndexSeek(dbo.Children.IX_Children_Status)", outerNullRejectPlan.Plan!.Signature(), StringComparison.Ordinal);
+        Assert.Contains("Index Seek (IX_Children_Status)", outerNullRejectPlan.Plan!.Signature(), StringComparison.Ordinal);
 
         var crossApplySql = "SELECT p.ParentId, c.ChildId FROM dbo.Parents p CROSS APPLY (SELECT TOP (1) c2.ChildId FROM dbo.Children c2 WHERE c2.ParentCode = p.Code) c WHERE p.ParentId = 1 OPTION (MAXDOP 1);";
-        var crossApplyPlan = CascadesOptimizer.Optimize(ParseSelect(crossApplySql), catalog, ceOpts, costCtx);
+        var crossApplyPlan = CascadesEngine.Optimize(ParseSelect(crossApplySql), catalog, ceOpts, costCtx);
         var serverApplyHasNl = await HasPhysicalOpAsync(connectionString, crossApplySql, "Nested Loops");
         Assert.True(serverApplyHasNl);
         Assert.False(crossApplyPlan.IsUnmodeled);
         Assert.Equal(PhysicalOperatorKind.NestedLoopsJoin, crossApplyPlan.Plan!.Kind);
 
         var unionDistinctSql = "SELECT Code FROM dbo.Parents UNION SELECT ParentCode FROM dbo.Children OPTION (MAXDOP 1);";
-        var unionDistinctPlan = CascadesOptimizer.Optimize(ParseSelect(unionDistinctSql), catalog, ceOpts, costCtx);
+        var unionDistinctPlan = CascadesEngine.Optimize(ParseSelect(unionDistinctSql), catalog, ceOpts, costCtx);
         var serverUnionHasConcat = await HasPhysicalOpAsync(connectionString, unionDistinctSql, "Concatenation", "Merge Join");
         Assert.True(serverUnionHasConcat);
         Assert.False(unionDistinctPlan.IsUnmodeled);
@@ -654,14 +654,14 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
         var costCtx = CostModelContext.From(catalog, statementMaxDop: 1);
 
         var orderSql = "SELECT Id, Cat, SubCat FROM dbo.SeekItems WHERE Cat = 1 ORDER BY SubCat OPTION (MAXDOP 1);";
-        var orderPlan = CascadesOptimizer.Optimize(ParseSelect(orderSql), catalog, ceOpts, costCtx);
+        var orderPlan = CascadesEngine.Optimize(ParseSelect(orderSql), catalog, ceOpts, costCtx);
         var serverOrderHasSort = await HasPhysicalOpAsync(connectionString, orderSql, "Sort");
         Assert.False(serverOrderHasSort);
         Assert.DoesNotContain("Sort", orderPlan.Plan!.Signature(), StringComparison.Ordinal);
-        Assert.Contains("IndexSeek", orderPlan.Plan!.Signature(), StringComparison.Ordinal);
+        Assert.Contains("Index Seek", orderPlan.Plan!.Signature(), StringComparison.Ordinal);
 
         var residualSql = "SELECT Id, Payload FROM dbo.SeekItems WHERE Cat <= 8 AND UnindexedFlag = 1 OPTION (MAXDOP 1);";
-        var residualPlan = CascadesOptimizer.Optimize(ParseSelect(residualSql), catalog, ceOpts, costCtx);
+        var residualPlan = CascadesEngine.Optimize(ParseSelect(residualSql), catalog, ceOpts, costCtx);
         var serverResidualOp = await GetRootPhysicalOpAsync(connectionString, residualSql);
         Assert.Equal("Clustered Index Scan", serverResidualOp);
         Assert.Equal(PhysicalOperatorKind.ClusteredIndexScan, residualPlan.Plan!.Kind);
@@ -700,11 +700,11 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
 
         var sql = "SELECT l.Id, r.Id FROM dbo.ParLeft l INNER JOIN dbo.ParRight r ON l.JoinKey = r.JoinKey OPTION (HASH JOIN, MAXDOP 4, USE HINT('ENABLE_PARALLEL_PLAN_PREFERENCE'));";
         var serverHasParallelism = await HasPhysicalOpAsync(connectionString, sql, "Parallelism");
-        var ourPlan = CascadesOptimizer.Optimize(ParseSelect(sql), catalog, ceOpts, costCtx, ParseSelect(sql).OptimizerHints);
+        var ourPlan = CascadesEngine.Optimize(ParseSelect(sql), catalog, ceOpts, costCtx);
 
         Assert.True(serverHasParallelism);
         Assert.NotNull(ourPlan.Plan);
-        Assert.Contains("RepartitionStreams", ourPlan.Plan!.Signature(), StringComparison.Ordinal);
+        Assert.Contains("Repartition Streams", ourPlan.Plan!.Signature(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -740,32 +740,32 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
 
         var wideSql = "SELECT Id, Payload FROM dbo.WideOrders WHERE Cat = 1 OPTION (MAXDOP 1);";
         var serverRoot = await GetRootPhysicalOpAsync(connectionString, wideSql);
-        var ourWidePlan = CascadesOptimizer.Optimize(ParseSelect(wideSql), catalog, ceOpts, costCtx);
+        var ourWidePlan = CascadesEngine.Optimize(ParseSelect(wideSql), catalog, ceOpts, costCtx);
         Assert.Equal("Clustered Index Scan", serverRoot);
         Assert.Equal(PhysicalOperatorKind.ClusteredIndexScan, ourWidePlan.Plan!.Kind);
 
-        var synPlan = CascadesOptimizer.Optimize(
+        var synPlan = CascadesEngine.Optimize(
             ParseSelect("SELECT Id FROM dbo.WideOrdersSyn WHERE Cat = 1 OPTION (MAXDOP 1);"),
             catalog, ceOpts, costCtx);
         Assert.False(synPlan.IsUnmodeled);
 
-        var exceptPlan = CascadesOptimizer.Optimize(
+        var exceptPlan = CascadesEngine.Optimize(
             ParseSelect("SELECT Id FROM dbo.WideOrders WHERE Cat = 1 EXCEPT SELECT Id FROM dbo.WideOrders WHERE Cat = 2;"),
             catalog, ceOpts, costCtx);
         Assert.False(exceptPlan.IsUnmodeled);
 
         var winSql = "SELECT Id, ROW_NUMBER() OVER (PARTITION BY Cat ORDER BY Id) AS rn FROM dbo.WideOrders WHERE Cat = 1 OPTION (MAXDOP 1);";
-        var winPlan = CascadesOptimizer.Optimize(ParseSelect(winSql), catalog, ceOpts, costCtx);
+        var winPlan = CascadesEngine.Optimize(ParseSelect(winSql), catalog, ceOpts, costCtx);
         Assert.False(winPlan.IsUnmodeled);
         Assert.True(await HasPhysicalOpAsync(connectionString, winSql, "Index Seek", "Clustered Index Scan"));
 
         var grpExprSql = "SELECT Cat + 0 AS g, COUNT(*) AS cnt FROM dbo.WideOrders GROUP BY Cat + 0 OPTION (MAXDOP 1);";
-        var grpExprPlan = CascadesOptimizer.Optimize(ParseSelect(grpExprSql), catalog, ceOpts, costCtx);
+        var grpExprPlan = CascadesEngine.Optimize(ParseSelect(grpExprSql), catalog, ceOpts, costCtx);
         Assert.False(grpExprPlan.IsUnmodeled);
         Assert.True(await HasPhysicalOpAsync(connectionString, grpExprSql, "Hash Match", "Stream Aggregate"));
 
         var topSortSql = "SELECT TOP (5) Id, Payload FROM dbo.WideOrders ORDER BY Payload;";
-        var topSortPlan = CascadesOptimizer.Optimize(ParseSelect(topSortSql), catalog, ceOpts, CostModelContext.From(catalog, statementMaxDop: 1));
+        var topSortPlan = CascadesEngine.Optimize(ParseSelect(topSortSql), catalog, ceOpts, CostModelContext.From(catalog, statementMaxDop: 1));
         Assert.True(await HasPhysicalOpAsync(connectionString, topSortSql, "Sort"));
         Assert.False(topSortPlan.Plan!.IsParallel);
     }
@@ -790,12 +790,12 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
         var ceOpts = CardinalityModelOptions.New(160);
         var costCtx = CostModelContext.From(catalog, statementMaxDop: 1);
 
-        var splitPlan = CascadesOptimizer.Optimize(
+        var splitPlan = CascadesEngine.Optimize(
             ParseSelect("SELECT s.[value] FROM STRING_SPLIT(N'a,b', N',') s;"),
             catalog, ceOpts, costCtx);
         Assert.False(splitPlan.IsUnmodeled);
 
-        var openJsonPlan = CascadesOptimizer.Optimize(
+        var openJsonPlan = CascadesEngine.Optimize(
             ParseSelect("SELECT j.[value] FROM OPENJSON(N'[1,2]') j;"),
             catalog, ceOpts, costCtx);
         Assert.False(openJsonPlan.IsUnmodeled);
@@ -840,11 +840,13 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
         Assert.True(serverLeftAntiProbeRows >= 4500.0);
         Assert.True(serverRightOuterProbeRows < serverLeftAntiProbeRows * 0.5);
 
-        var ourLeftAnti = CascadesOptimizer.Optimize(ParseSelect(leftAntiSql), catalog, ceOpts, costCtx);
-        var ourRightOuter = CascadesOptimizer.Optimize(ParseSelect(rightOuterSql), catalog, ceOpts, costCtx);
-        var laHash = ourLeftAnti.Plan!.Children.FirstOrDefault(c => c.Kind == PhysicalOperatorKind.HashJoin) ?? ourLeftAnti.Plan;
-        var roHash = ourRightOuter.Plan!.Children.FirstOrDefault(c => c.Kind == PhysicalOperatorKind.HashJoin) ?? ourRightOuter.Plan;
-        Assert.True(laHash.Children[1].Cost.SubtreeCost > roHash.Children[1].Cost.SubtreeCost * 5.0);
+        var ourLeftAnti = CascadesEngine.Optimize(ParseSelect(leftAntiSql), catalog, ceOpts, costCtx);
+        var ourRightOuter = CascadesEngine.Optimize(ParseSelect(rightOuterSql), catalog, ceOpts, costCtx);
+        var laHash = FindNodeByKind(ourLeftAnti.Plan!, PhysicalOperatorKind.HashJoin);
+        var roHash = FindNodeByKind(ourRightOuter.Plan!, PhysicalOperatorKind.HashJoin);
+        Assert.NotNull(laHash);
+        Assert.NotNull(roHash);
+        Assert.True(laHash!.Children[1].Cost.SubtreeCost > roHash!.Children[1].Cost.SubtreeCost * 5.0);
     }
 
     [Fact]
@@ -875,7 +877,7 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
         var serverSortBatchMode = await GetSortExecutionModeAsync(connectionString, sortSql);
         Assert.Equal("Row", serverSortBatchMode);
 
-        var ourSort = CascadesOptimizer.Optimize(ParseSelect(sortSql), catalog, ceOpts, costCtx);
+        var ourSort = CascadesEngine.Optimize(ParseSelect(sortSql), catalog, ceOpts, costCtx);
         var sortNode = ourSort.Plan!.Kind == PhysicalOperatorKind.Sort
             ? ourSort.Plan
             : ourSort.Plan.Children.FirstOrDefault(c => c.Kind == PhysicalOperatorKind.Sort);
@@ -917,13 +919,13 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
 
         var cteSql = "WITH P AS (SELECT Id FROM dbo.C4Parent WHERE Cat = 1), C AS (SELECT ParentId, Val FROM dbo.C4Child) SELECT p.Id, c.Val FROM P p INNER JOIN C c ON p.Id = c.ParentId OPTION (MAXDOP 1);";
         Assert.True(await HasPhysicalOpAsync(connectionString, cteSql, "Nested Loops", "Hash Match", "Merge Join"));
-        var ourCte = CascadesOptimizer.Optimize(ParseSelect(cteSql), catalog, ceOpts, costCtx);
+        var ourCte = CascadesEngine.Optimize(ParseSelect(cteSql), catalog, ceOpts, costCtx);
         Assert.False(ourCte.IsUnmodeled);
         Assert.True(ourCte.Plan!.EstimatedRows < 10_000.0);
 
         var applySql = "SELECT p.Id, x.Val FROM dbo.C4Parent p CROSS APPLY (SELECT c.Val FROM dbo.C4Child c WHERE c.ParentId = p.Id) x WHERE p.Cat = 1 OPTION (MAXDOP 1);";
         Assert.True(await HasPhysicalOpAsync(connectionString, applySql, "Nested Loops", "Hash Match", "Merge Join"));
-        var ourApply = CascadesOptimizer.Optimize(ParseSelect(applySql), catalog, ceOpts, costCtx);
+        var ourApply = CascadesEngine.Optimize(ParseSelect(applySql), catalog, ceOpts, costCtx);
         Assert.False(ourApply.IsUnmodeled);
         Assert.True(ourApply.Plan!.EstimatedRows < 10_000.0);
     }
@@ -1018,14 +1020,32 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
         const string permSql = "SELECT A, B, COUNT(*) AS Cnt FROM dbo.P4OracleComp GROUP BY A, B OPTION (ORDER GROUP);";
         Assert.True(await HasPhysicalOpAsync(connStr, permSql, "Stream Aggregate"));
         Assert.False(await HasPhysicalOpAsync(connStr, permSql, "Sort"));
-        var permPlan = CascadesOptimizer.Optimize(ParseSelect(permSql), catalog, ce, ctx);
+        var permPlan = CascadesEngine.Optimize(ParseSelect(permSql), catalog, ce, ctx);
         Assert.Equal(PhysicalOperatorKind.StreamAggregate, permPlan.Plan!.Kind);
         Assert.DoesNotContain("Sort", permPlan.Plan.Signature(), StringComparison.Ordinal);
 
         const string compInSql = "SELECT A FROM dbo.P4OracleComp WHERE B IN (1, 2, 3) AND A = 42;";
         Assert.True(await HasPhysicalOpAsync(connStr, compInSql, "Clustered Index Seek"));
-        var compInPlan = CascadesOptimizer.Optimize(ParseSelect(compInSql), catalog, ce, ctx);
-        Assert.Contains("ClusteredIndexSeek", compInPlan.Plan!.Signature(), StringComparison.Ordinal);
+        var compInPlan = CascadesEngine.Optimize(ParseSelect(compInSql), catalog, ce, ctx);
+        Assert.Contains("Clustered Index Seek", compInPlan.Plan!.Signature(), StringComparison.Ordinal);
         Assert.Null(compInPlan.Plan.Details.ResidualPredicate);
+    }
+
+    private static PhysicalPlanNode? FindNodeByKind(PhysicalPlanNode node, PhysicalOperatorKind kind)
+    {
+        if (node.Kind == kind)
+        {
+            return node;
+        }
+
+        foreach (var child in node.Children)
+        {
+            if (FindNodeByKind(child, kind) is { } found)
+            {
+                return found;
+            }
+        }
+
+        return null;
     }
 }

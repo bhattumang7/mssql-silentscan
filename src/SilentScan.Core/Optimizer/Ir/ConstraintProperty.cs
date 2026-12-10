@@ -215,11 +215,30 @@ public sealed class ConstraintProperty
 
             var boundScalar = SqlAlgebrizer.BindStandaloneFilter(boolExpr, colMap, colRefs);
             var checkProp = ExtractFromScalar(boundScalar);
+            foreach (var (col, dom) in checkProp.Domains)
+            {
+                if (colRefs.Get(col).IsNullable && !ExplicitlyForbidsNull(boundScalar, col))
+                {
+                    checkProp = new ConstraintProperty(
+                        checkProp.Domains.ToDictionary(
+                            kv => kv.Key,
+                            kv => kv.Key == col ? kv.Value.Union(ConstraintDomain.NullOnly) : kv.Value),
+                        checkProp.IsContradiction);
+                }
+            }
+
             result = result.Intersect(checkProp);
         }
 
         return result;
     }
+
+    private static bool ExplicitlyForbidsNull(ScalarOp pred, ColRefId col) => pred switch
+    {
+        ScaIsNull { IsNotNull: true, Child: ScaColRef c } => c.ColRef == col,
+        ScaLogical { Operator: LogicalBoolOp.And } andOp => andOp.Children.Any(c => ExplicitlyForbidsNull(c, col)),
+        _ => false,
+    };
 
     public static ConstraintProperty ExtractFromFilterDefinition(
         string? filterDefinition,

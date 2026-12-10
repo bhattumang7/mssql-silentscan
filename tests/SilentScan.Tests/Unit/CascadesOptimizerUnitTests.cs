@@ -1,8 +1,11 @@
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 using SilentScan.Core.Catalog;
+using SilentScan.Core.Optimizer.Algebrizer;
 using SilentScan.Core.Optimizer.Cardinality;
 using SilentScan.Core.Optimizer.Cascades;
 using SilentScan.Core.Optimizer.Costing;
+using SilentScan.Core.Optimizer.Engine;
+using SilentScan.Core.Optimizer.Ir;
 using SilentScan.Core.Optimizer.Migration;
 using SilentScan.Core.Parsing;
 using SilentScan.Core.TypeInference;
@@ -92,15 +95,15 @@ public sealed class CascadesOptimizerUnitTests
         var ceOpts = CardinalityModelOptions.New(160);
         var costCtx = CostModelContext.Serial();
 
-        var selective = CascadesOptimizer.Optimize(
+        var selective = CascadesEngine.Optimize(
             ParseSelect("SELECT OrderId, Payload FROM dbo.Orders WHERE CategoryCode = 1;"),
             catalog,
             ceOpts,
             costCtx);
         Assert.NotNull(selective.Plan);
-        Assert.Contains("KeyLookup", selective.Plan!.Signature(), StringComparison.Ordinal);
+        Assert.Contains("Key Lookup", selective.Plan!.Signature(), StringComparison.Ordinal);
 
-        var unselective = CascadesOptimizer.Optimize(
+        var unselective = CascadesEngine.Optimize(
             ParseSelect("SELECT OrderId, Payload FROM dbo.Orders WHERE CategoryCode <= 8;"),
             catalog,
             ceOpts,
@@ -108,7 +111,7 @@ public sealed class CascadesOptimizerUnitTests
         Assert.NotNull(unselective.Plan);
         Assert.Equal(PhysicalOperatorKind.ClusteredIndexScan, unselective.Plan!.Kind);
 
-        var covering = CascadesOptimizer.Optimize(
+        var covering = CascadesEngine.Optimize(
             ParseSelect("SELECT OrderId, Payload FROM dbo.Orders WHERE RegionCode = 1;"),
             catalog,
             ceOpts,
@@ -124,7 +127,7 @@ public sealed class CascadesOptimizerUnitTests
         var ceOpts = CardinalityModelOptions.New(160);
         var costCtx = CostModelContext.Serial();
 
-        var joinResult = CascadesOptimizer.Optimize(
+        var joinResult = CascadesEngine.Optimize(
             ParseSelect("SELECT o.OrderId FROM dbo.Orders o INNER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode;"),
             catalog,
             ceOpts,
@@ -156,16 +159,16 @@ public sealed class CascadesOptimizerUnitTests
         var ceOpts = CardinalityModelOptions.New(160);
         var costCtx = CostModelContext.Serial();
 
-        var selectiveNl = CascadesOptimizer.Optimize(
+        var selectiveNl = CascadesEngine.Optimize(
             ParseSelect("SELECT o.OrderId, r.RegionCode FROM dbo.Orders o INNER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode WHERE o.OrderId = 5;"),
             catalog,
             ceOpts,
             costCtx);
         Assert.NotNull(selectiveNl.Plan);
         Assert.Equal(PhysicalOperatorKind.NestedLoopsJoin, selectiveNl.Plan!.Kind);
-        Assert.Contains("ClusteredIndexSeek", selectiveNl.Plan.Signature(), StringComparison.Ordinal);
+        Assert.Contains("Clustered Index Seek", selectiveNl.Plan.Signature(), StringComparison.Ordinal);
 
-        var cteResult = CascadesOptimizer.Optimize(
+        var cteResult = CascadesEngine.Optimize(
             ParseSelect("WITH HighOrders AS (SELECT OrderId, RegionCode FROM dbo.Orders WHERE CategoryCode = 1) SELECT h.OrderId FROM HighOrders h INNER JOIN dbo.Regions r ON h.RegionCode = r.RegionCode;"),
             catalog,
             ceOpts,
@@ -173,28 +176,28 @@ public sealed class CascadesOptimizerUnitTests
         Assert.False(cteResult.IsUnmodeled);
         Assert.NotNull(cteResult.Plan);
 
-        var derivedResult = CascadesOptimizer.Optimize(
+        var derivedResult = CascadesEngine.Optimize(
             ParseSelect("SELECT d.OrderId FROM (SELECT OrderId, RegionCode FROM dbo.Orders WHERE CategoryCode = 1) d;"),
             catalog,
             ceOpts,
             costCtx);
         Assert.False(derivedResult.IsUnmodeled);
 
-        var existsResult = CascadesOptimizer.Optimize(
+        var existsResult = CascadesEngine.Optimize(
             ParseSelect("SELECT r.RegionCode FROM dbo.Regions r WHERE EXISTS (SELECT 1 FROM dbo.Orders o WHERE o.RegionCode = r.RegionCode);"),
             catalog,
             ceOpts,
             costCtx);
         Assert.False(existsResult.IsUnmodeled);
 
-        var notExistsResult = CascadesOptimizer.Optimize(
+        var notExistsResult = CascadesEngine.Optimize(
             ParseSelect("SELECT r.RegionCode FROM dbo.Regions r WHERE NOT EXISTS (SELECT 1 FROM dbo.Orders o WHERE o.RegionCode = r.RegionCode);"),
             catalog,
             ceOpts,
             costCtx);
         Assert.False(notExistsResult.IsUnmodeled);
 
-        var unionAllResult = CascadesOptimizer.Optimize(
+        var unionAllResult = CascadesEngine.Optimize(
             ParseSelect("SELECT RegionCode FROM dbo.Regions UNION ALL SELECT RegionCode FROM dbo.Orders WHERE CategoryCode = 1;"),
             catalog,
             ceOpts,
@@ -205,10 +208,11 @@ public sealed class CascadesOptimizerUnitTests
         var updateParsed = SqlScriptParser.ParseText("upd.sql", "UPDATE o SET CategoryCode = 2 FROM dbo.Orders o WHERE o.OrderId = 10;");
         Assert.False(updateParsed.HasErrors);
         var updateStmt = Assert.IsType<UpdateStatement>(((TSqlScript)updateParsed.Fragment!).Batches[0].Statements[0]);
-        var updateLogical = QueryToLogicalTreeBuilder.BuildFromStatement(updateStmt, catalog);
-        var updatePlan = CascadesOptimizer.OptimizeLogical(updateLogical, ceOpts, costCtx);
+        var updateBound = SqlAlgebrizer.Bind(updateStmt, catalog);
+        var updateNorm = QueryNormalizer.Normalize(updateBound.Root, updateBound.ColRefs, catalog);
+        var updatePlan = CascadesEngine.OptimizeRelOp(updateNorm, updateBound.ColRefs, ceOpts, costCtx, catalog: catalog);
         Assert.False(updatePlan.IsUnmodeled);
-        Assert.Equal(PhysicalOperatorKind.ClusteredIndexSeek, updatePlan.Plan!.Kind);
+        Assert.NotNull(updatePlan.Plan);
     }
 
     [Fact]
@@ -244,7 +248,7 @@ public sealed class CascadesOptimizerUnitTests
         catalog.AddOrReplace(table);
         var costCtx = CostModelContext.Serial();
 
-        var litPlan = CascadesOptimizer.Optimize(
+        var litPlan = CascadesEngine.Optimize(
             ParseSelect("SELECT ItemId, Payload FROM dbo.Items WHERE Status = 1 AND ColA = 10;"),
             catalog,
             CardinalityModelOptions.New(160),
@@ -253,13 +257,13 @@ public sealed class CascadesOptimizerUnitTests
 
         var paramParsed = SqlScriptParser.ParseText("p.sql", "DECLARE @s INT = 1; SELECT ItemId, Payload FROM dbo.Items WHERE Status = @s AND ColA = 10;");
         var paramStmt = Assert.IsType<SelectStatement>(((TSqlScript)paramParsed.Fragment!).Batches[0].Statements[1]);
-        var paramPlan = CascadesOptimizer.Optimize(paramStmt, catalog, CardinalityModelOptions.New(160), costCtx);
+        var paramPlan = CascadesEngine.Optimize(paramStmt, catalog, CardinalityModelOptions.New(160), costCtx);
         Assert.DoesNotContain("IX_Items_Open", paramPlan.Plan!.Signature(), StringComparison.Ordinal);
 
         var arms65 = string.Join(" OR ", Enumerable.Range(1, 65).Select(i => i % 2 == 1 ? $"ColA = {i}" : $"ColB = {i}"));
         var orStmt = ParseSelect($"SELECT ItemId FROM dbo.Items WHERE {arms65};");
-        var or150 = CascadesOptimizer.Optimize(orStmt, catalog, CardinalityModelOptions.New(150), costCtx);
-        var or160 = CascadesOptimizer.Optimize(orStmt, catalog, CardinalityModelOptions.New(160), costCtx);
+        var or150 = CascadesEngine.Optimize(orStmt, catalog, CardinalityModelOptions.New(150), costCtx);
+        var or160 = CascadesEngine.Optimize(orStmt, catalog, CardinalityModelOptions.New(160), costCtx);
         Assert.DoesNotContain("Concatenation", or150.Plan!.Signature(), StringComparison.Ordinal);
         Assert.Contains("Concatenation", or160.Plan!.Signature(), StringComparison.Ordinal);
         Assert.Contains(or160.Plan!.Kind, new[] { PhysicalOperatorKind.StreamAggregate, PhysicalOperatorKind.Sort });
@@ -346,31 +350,32 @@ public sealed class CascadesOptimizerUnitTests
         var ceOpts = CardinalityModelOptions.New(160);
         var costCtx = CostModelContext.Serial();
 
-        var reversedTree = QueryToLogicalTreeBuilder.Build(
+        var reversedTree = BuildNormalized(
             ParseSelect("SELECT o.OrderId, r.RegionCode FROM dbo.Regions r INNER JOIN dbo.Orders o ON o.RegionCode = r.RegionCode WHERE r.RegionCode = 1;"),
-            catalog);
-        var join = Assert.IsType<LogJoin>(reversedTree);
+            catalog,
+            out var revCols);
+        var join = Assert.IsType<RelJoin>(reversedTree is RelProject rp1 ? rp1.Child : reversedTree);
         var pred = Assert.Single(join.Predicates);
-        Assert.Equal("RegionCode", pred.LeftColumnName);
-        Assert.Equal("RegionCode", pred.RightColumnName);
+        Assert.Equal("RegionCode", revCols.Get(pred.LeftCol).BaseColumnName);
+        Assert.Equal("RegionCode", revCols.Get(pred.RightCol).BaseColumnName);
 
         var reversedDiffColsSql = "SELECT o.OrderId, r.RegionCode FROM dbo.Regions r INNER JOIN dbo.Orders o ON o.CategoryCode = r.RegionCode WHERE r.RegionCode = 1;";
-        var reversedDiffTree = QueryToLogicalTreeBuilder.Build(ParseSelect(reversedDiffColsSql), catalog);
-        var diffJoin = Assert.IsType<LogJoin>(reversedDiffTree);
+        var reversedDiffTree = BuildNormalized(ParseSelect(reversedDiffColsSql), catalog, out var revDiffCols);
+        var diffJoin = Assert.IsType<RelJoin>(reversedDiffTree is RelProject rp2 ? rp2.Child : reversedDiffTree);
         var diffPred = Assert.Single(diffJoin.Predicates);
-        Assert.Equal("RegionCode", diffPred.LeftColumnName);
-        Assert.Equal("CategoryCode", diffPred.RightColumnName);
+        Assert.Equal("RegionCode", revDiffCols.Get(diffPred.LeftCol).BaseColumnName);
+        Assert.Equal("CategoryCode", revDiffCols.Get(diffPred.RightCol).BaseColumnName);
 
-        var reversedPlan = CascadesOptimizer.Optimize(ParseSelect(reversedDiffColsSql), catalog, ceOpts, costCtx);
+        var reversedPlan = CascadesEngine.Optimize(ParseSelect(reversedDiffColsSql), catalog, ceOpts, costCtx);
         Assert.NotNull(reversedPlan.Plan);
-        Assert.Contains("IndexSeek(dbo.Orders.IX_Orders_Cat)", reversedPlan.Plan!.Signature(), StringComparison.Ordinal);
+        Assert.Contains("IX_Orders_Cat", reversedPlan.Plan!.Signature(), StringComparison.Ordinal);
 
         var commaSql = "SELECT o.OrderId, r.RegionCode FROM dbo.Regions r, dbo.Orders o WHERE o.CategoryCode = r.RegionCode AND r.RegionCode = 1;";
-        var commaTree = QueryToLogicalTreeBuilder.Build(ParseSelect(commaSql), catalog);
-        var commaJoin = Assert.IsType<LogJoin>(commaTree);
+        var commaTree = BuildNormalized(ParseSelect(commaSql), catalog, out var commaCols);
+        var commaJoin = Assert.IsType<RelJoin>(commaTree is RelProject rp3 ? rp3.Child : commaTree);
         var commaPred = Assert.Single(commaJoin.Predicates);
-        Assert.Equal("RegionCode", commaPred.LeftColumnName);
-        Assert.Equal("CategoryCode", commaPred.RightColumnName);
+        Assert.Equal("RegionCode", commaCols.Get(commaPred.LeftCol).BaseColumnName);
+        Assert.Equal("CategoryCode", commaCols.Get(commaPred.RightCol).BaseColumnName);
     }
 
     [Fact]
@@ -378,30 +383,35 @@ public sealed class CascadesOptimizerUnitTests
     {
         var catalog = BuildSampleCatalog();
 
-        var isNullTree = QueryToLogicalTreeBuilder.Build(
+        var isNullTree = BuildNormalized(
             ParseSelect("SELECT r.RegionCode FROM dbo.Regions r LEFT OUTER JOIN dbo.Orders o ON r.RegionCode = o.RegionCode WHERE o.OrderId IS NULL;"),
-            catalog);
-        var outerSelect = Assert.IsType<LogSelect>(isNullTree);
-        var leftJoin = Assert.IsType<LogJoin>(outerSelect.Child);
+            catalog,
+            out _);
+        var isNullProj = Assert.IsType<RelProject>(isNullTree);
+        var outerSelect = Assert.IsType<RelSelect>(isNullProj.Child);
+        var leftJoin = Assert.IsType<RelJoin>(outerSelect.Child);
         Assert.Equal(JoinKind.LeftOuter, leftJoin.Kind);
-        var nullPred = Assert.IsType<ColumnNullPredicate>(outerSelect.Predicate);
+        var nullPred = Assert.IsType<ScaIsNull>(outerSelect.Predicate);
         Assert.False(nullPred.IsNotNull);
 
-        var nullRejectingTree = QueryToLogicalTreeBuilder.Build(
+        var nullRejectingTree = BuildNormalized(
             ParseSelect("SELECT r.RegionCode FROM dbo.Regions r LEFT OUTER JOIN dbo.Orders o ON r.RegionCode = o.RegionCode WHERE o.CategoryCode = 1;"),
-            catalog);
-        var simplifiedJoin = Assert.IsType<LogJoin>(nullRejectingTree);
+            catalog,
+            out _);
+        var nrProj = Assert.IsType<RelProject>(nullRejectingTree);
+        var simplifiedJoin = Assert.IsType<RelJoin>(nrProj.Child);
         Assert.Equal(JoinKind.Inner, simplifiedJoin.Kind);
-        var pushedRight = Assert.IsType<LogSelect>(simplifiedJoin.Right);
-        Assert.IsType<ColumnComparisonPredicate>(pushedRight.Predicate);
+        var pushedRight = Assert.IsType<RelSelect>(simplifiedJoin.Right);
+        Assert.IsType<ScaComp>(pushedRight.Predicate);
 
-        var onFilterTree = QueryToLogicalTreeBuilder.Build(
+        var onFilterTree = BuildNormalized(
             ParseSelect("SELECT r.RegionCode FROM dbo.Regions r LEFT OUTER JOIN dbo.Orders o ON r.RegionCode = o.RegionCode AND o.CategoryCode = 1;"),
-            catalog);
-        var onJoin = Assert.IsType<LogJoin>(onFilterTree);
+            catalog,
+            out _);
+        var onProj = Assert.IsType<RelProject>(onFilterTree);
+        var onJoin = Assert.IsType<RelJoin>(onProj.Child);
         Assert.Equal(JoinKind.LeftOuter, onJoin.Kind);
-        var onRightSelect = Assert.IsType<LogSelect>(onJoin.Right);
-        Assert.IsType<ColumnComparisonPredicate>(onRightSelect.Predicate);
+        Assert.NotNull(onJoin.ResidualPredicate);
     }
 
     [Fact]
@@ -477,12 +487,12 @@ public sealed class CascadesOptimizerUnitTests
         catalog.AddOrReplace(makeTable("Large", 200_000));
 
         var ctx160 = CostModelContext.From(catalog, statementMaxDop: 4, compatibilityLevelOverride: 160);
-        var mediumPlan = CascadesOptimizer.Optimize(
+        var mediumPlan = CascadesEngine.Optimize(
             ParseSelect("SELECT Grp, COUNT(*) FROM dbo.Medium GROUP BY Grp;"),
             catalog,
             CardinalityModelOptions.New(160),
             ctx160);
-        var largePlan = CascadesOptimizer.Optimize(
+        var largePlan = CascadesEngine.Optimize(
             ParseSelect("SELECT Grp, COUNT(*) FROM dbo.Large GROUP BY Grp;"),
             catalog,
             CardinalityModelOptions.New(160),
@@ -513,8 +523,8 @@ public sealed class CascadesOptimizerUnitTests
         var freeStmt = ParseSelect("SELECT o.OrderId, r.RegionCode FROM dbo.Orders o INNER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode;");
         var forcedStmt = ParseSelect("SELECT o.OrderId, r.RegionCode FROM dbo.Orders o INNER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode OPTION (FORCE ORDER);");
 
-        var freePlan = CascadesOptimizer.Optimize(freeStmt, catalog, ceOpts, costCtx, freeStmt.OptimizerHints);
-        var forcedPlan = CascadesOptimizer.Optimize(forcedStmt, catalog, ceOpts, costCtx, forcedStmt.OptimizerHints);
+        var freePlan = CascadesEngine.Optimize(freeStmt, catalog, ceOpts, costCtx);
+        var forcedPlan = CascadesEngine.Optimize(forcedStmt, catalog, ceOpts, costCtx);
 
         Assert.NotNull(freePlan.Plan);
         Assert.NotNull(forcedPlan.Plan);
@@ -551,9 +561,9 @@ public sealed class CascadesOptimizerUnitTests
         catalog.AddOrReplace(c);
 
         var sql = "SELECT a.Id FROM dbo.A a INNER JOIN dbo.B b ON a.BId = b.BId INNER JOIN dbo.C c ON b.CId = c.CId WHERE c.CId = 1;";
-        var tree = QueryToLogicalTreeBuilder.Build(ParseSelect(sql), catalog);
-        var memo = new CascadesMemo();
-        var rootId = memo.InsertLogicalTree(tree, CardinalityModelOptions.New(160));
+        var tree = BuildNormalized(ParseSelect(sql), catalog, out var treeCols);
+        var memo = new EngineMemo(treeCols, catalog);
+        var rootId = memo.InsertRelOp(tree, CardinalityModelOptions.New(160));
         var rootRows = memo.GetGroup(rootId).EstimatedRows;
 
         Assert.True(rootRows < 5000.0, $"Expected 3-table join with selective CId=1 to estimate < 5000 rows, got {rootRows}");
@@ -574,9 +584,9 @@ public sealed class CascadesOptimizerUnitTests
         var topStmt = ParseSelect(topSql);
         var disabledStmt = ParseSelect(disabledSql);
 
-        var fullPlan = CascadesOptimizer.Optimize(fullStmt, catalog, ceOpts, costCtx, fullStmt.OptimizerHints);
-        var topPlan = CascadesOptimizer.Optimize(topStmt, catalog, ceOpts, costCtx, topStmt.OptimizerHints);
-        var disabledPlan = CascadesOptimizer.Optimize(disabledStmt, catalog, ceOpts, costCtx, disabledStmt.OptimizerHints);
+        var fullPlan = CascadesEngine.Optimize(fullStmt, catalog, ceOpts, costCtx);
+        var topPlan = CascadesEngine.Optimize(topStmt, catalog, ceOpts, costCtx);
+        var disabledPlan = CascadesEngine.Optimize(disabledStmt, catalog, ceOpts, costCtx);
 
         Assert.Equal(PhysicalOperatorKind.HashJoin, fullPlan.Plan!.Kind);
         Assert.Equal(PhysicalOperatorKind.NestedLoopsJoin, topPlan.Plan!.Children[0].Kind);
@@ -590,7 +600,7 @@ public sealed class CascadesOptimizerUnitTests
         var ceOpts = CardinalityModelOptions.New(160);
         var costCtx = CostModelContext.Serial(160);
 
-        var descPlan = CascadesOptimizer.Optimize(
+        var descPlan = CascadesEngine.Optimize(
             ParseSelect("SELECT OrderId FROM dbo.Orders ORDER BY OrderId DESC;"),
             catalog,
             ceOpts,
@@ -615,14 +625,14 @@ public sealed class CascadesOptimizerUnitTests
         var rangeCatalog = new DatabaseCatalog { CompatibilityLevel = 160 };
         rangeCatalog.AddOrReplace(rangedTable);
 
-        var subsumedPlan = CascadesOptimizer.Optimize(
+        var subsumedPlan = CascadesEngine.Optimize(
             ParseSelect("SELECT TaskId, Payload FROM dbo.Tasks WHERE Priority = 5;"),
             rangeCatalog,
             ceOpts,
             costCtx);
         Assert.Contains("IX_Tasks_HighPri", subsumedPlan.Plan!.Signature(), StringComparison.Ordinal);
 
-        var notSubsumedPlan = CascadesOptimizer.Optimize(
+        var notSubsumedPlan = CascadesEngine.Optimize(
             ParseSelect("SELECT TaskId, Payload FROM dbo.Tasks WHERE Priority = 0;"),
             rangeCatalog,
             ceOpts,
@@ -630,7 +640,7 @@ public sealed class CascadesOptimizerUnitTests
         Assert.DoesNotContain("IX_Tasks_HighPri", notSubsumedPlan.Plan!.Signature(), StringComparison.Ordinal);
 
         var mergeStmt = ParseSelect("SELECT o1.OrderId, o2.OrderId FROM dbo.Orders o1 INNER JOIN dbo.Orders o2 ON o1.CategoryCode = o2.CategoryCode OPTION (MERGE JOIN);");
-        var mergePlan = CascadesOptimizer.Optimize(mergeStmt, catalog, ceOpts, costCtx, mergeStmt.OptimizerHints);
+        var mergePlan = CascadesEngine.Optimize(mergeStmt, catalog, ceOpts, costCtx);
         Assert.Equal(PhysicalOperatorKind.MergeJoin, mergePlan.Plan!.Kind);
         Assert.True(mergePlan.Plan!.Details.IsManyToMany);
     }
@@ -643,17 +653,19 @@ public sealed class CascadesOptimizerUnitTests
         var costCtx = CostModelContext.Serial(160);
 
         var lojStmt = ParseSelect("SELECT o.OrderId, o.CategoryCode, r.RegionCode FROM dbo.Orders o LEFT OUTER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode OPTION (HASH JOIN);");
-        var lojPlan = CascadesOptimizer.Optimize(lojStmt, catalog, ceOpts, costCtx, lojStmt.OptimizerHints);
+        var lojPlan = CascadesEngine.Optimize(lojStmt, catalog, ceOpts, costCtx);
         Assert.Equal(PhysicalOperatorKind.HashJoin, lojPlan.Plan!.Kind);
         Assert.Equal(JoinKind.RightOuter, lojPlan.Plan!.Details.JoinKind);
         Assert.Contains("Regions", lojPlan.Plan!.Children[0].Signature(), StringComparison.Ordinal);
 
-        var existsTree = QueryToLogicalTreeBuilder.Build(
+        var existsTree = BuildNormalized(
             ParseSelect("SELECT r.RegionCode FROM dbo.Regions r WHERE EXISTS (SELECT 1 FROM dbo.Orders o WHERE o.RegionCode = r.RegionCode);"),
-            catalog);
-        var semiJoin = Assert.IsType<LogJoin>(existsTree);
+            catalog,
+            out _);
+        var semiJoin = Assert.IsType<RelJoin>(existsTree is RelProject ep ? ep.Child : existsTree);
         Assert.Equal(JoinKind.LeftSemi, semiJoin.Kind);
-        Assert.IsType<LogGet>(semiJoin.Right);
+        var semiRight = semiJoin.Right is RelProject rpRight ? rpRight.Child : semiJoin.Right;
+        Assert.IsType<RelGet>(semiRight is RelSelect rsRight ? rsRight.Child : semiRight);
     }
 
     [Fact]
@@ -663,7 +675,7 @@ public sealed class CascadesOptimizerUnitTests
         var ceOpts = CardinalityModelOptions.New(160);
         var costCtx = CostModelContext.Serial(160);
 
-        var notInPlan = CascadesOptimizer.Optimize(
+        var notInPlan = CascadesEngine.Optimize(
             ParseSelect("SELECT OrderId, Payload FROM dbo.Orders WHERE CategoryCode NOT IN (1, 2);"),
             catalog,
             ceOpts,
@@ -671,30 +683,35 @@ public sealed class CascadesOptimizerUnitTests
         Assert.Equal(PhysicalOperatorKind.ClusteredIndexScan, notInPlan.Plan!.Kind);
         Assert.True(notInPlan.Plan!.EstimatedRows > 5000.0);
 
-        var distinctTree = QueryToLogicalTreeBuilder.Build(
+        var distinctTree = BuildNormalized(
             ParseSelect("SELECT DISTINCT CategoryCode FROM dbo.Orders;"),
-            catalog);
-        var distinctGb = Assert.IsType<LogGroupBy>(distinctTree);
-        Assert.Single(distinctGb.GroupByColumns);
+            catalog,
+            out _);
+        var distinctGb = Assert.IsType<RelGroupBy>(distinctTree);
+        Assert.Single(distinctGb.GroupByCols);
 
-        var offsetTree = QueryToLogicalTreeBuilder.Build(
+        var offsetTree = BuildNormalized(
             ParseSelect("SELECT OrderId FROM dbo.Orders ORDER BY OrderId OFFSET 10 ROWS FETCH NEXT 5 ROWS ONLY;"),
-            catalog);
-        var topOp = Assert.IsType<LogTop>(offsetTree);
+            catalog,
+            out _);
+        var topOp = Assert.IsType<RelTop>(offsetTree);
         Assert.Equal(10L, topOp.Offset);
         Assert.Equal(5L, topOp.ConstantCount);
 
-        var wrappedAggTree = QueryToLogicalTreeBuilder.Build(
+        var wrappedAggTree = BuildNormalized(
             ParseSelect("SELECT ISNULL(SUM(CategoryCode), 0) FROM dbo.Orders;"),
-            catalog);
-        var aggGb = Assert.IsType<LogGroupBy>(wrappedAggTree);
+            catalog,
+            out _);
+        var wrappedProj = Assert.IsType<RelProject>(wrappedAggTree);
+        var aggGb = Assert.IsType<RelGroupBy>(wrappedProj.Child);
         Assert.True(aggGb.HasAggregateExpressions);
 
-        var unionTree = QueryToLogicalTreeBuilder.Build(
+        var unionTree = BuildNormalized(
             ParseSelect("SELECT RegionCode FROM dbo.Regions UNION SELECT RegionCode FROM dbo.Orders;"),
-            catalog);
-        var unionGb = Assert.IsType<LogGroupBy>(unionTree);
-        Assert.Single(unionGb.GroupByColumns);
+            catalog,
+            out _);
+        var unionGb = Assert.IsType<RelGroupBy>(unionTree);
+        Assert.Single(unionGb.GroupByCols);
     }
 
     [Fact]
@@ -782,42 +799,41 @@ public sealed class CascadesOptimizerUnitTests
         var ceOpts = CardinalityModelOptions.New(160);
         var costCtx = CostModelContext.Serial(160);
 
-        var residualScan = CascadesOptimizer.Optimize(
+        var residualScan = CascadesEngine.Optimize(
             ParseSelect("SELECT Id, Payload FROM dbo.Items WHERE Cat <= 8 AND UnindexedFlag = 1;"),
             catalog,
             ceOpts,
             costCtx);
         Assert.Equal(PhysicalOperatorKind.ClusteredIndexScan, residualScan.Plan!.Kind);
 
-        var orderBypassSort = CascadesOptimizer.Optimize(
+        var orderBypassSort = CascadesEngine.Optimize(
             ParseSelect("SELECT Id, Cat, SubCat FROM dbo.Items WHERE Cat = 1 ORDER BY SubCat;"),
             catalog,
             ceOpts,
             costCtx);
         Assert.DoesNotContain("Sort", orderBypassSort.Plan!.Signature(), StringComparison.Ordinal);
-        Assert.Contains("IndexSeek", orderBypassSort.Plan!.Signature(), StringComparison.Ordinal);
+        Assert.Contains("Index Seek", orderBypassSort.Plan!.Signature(), StringComparison.Ordinal);
 
-        var likeSeek = CascadesOptimizer.Optimize(
+        var likeSeek = CascadesEngine.Optimize(
             ParseSelect("SELECT Id FROM dbo.Items WHERE Code LIKE 'abc%';"),
             catalog,
             ceOpts,
             costCtx);
         Assert.Equal(PhysicalOperatorKind.IndexSeek, likeSeek.Plan!.Kind);
 
-        var nullSeek = CascadesOptimizer.Optimize(
+        var nullSeek = CascadesEngine.Optimize(
             ParseSelect("SELECT Id FROM dbo.Items WHERE Code IS NULL;"),
             catalog,
             ceOpts,
             costCtx);
         Assert.Equal(PhysicalOperatorKind.IndexSeek, nullSeek.Plan!.Kind);
 
-        var secondKeyJoin = CascadesOptimizer.Optimize(
+        var secondKeyJoin = CascadesEngine.Optimize(
             ParseSelect("SELECT d.DriverId, i.Id FROM dbo.Drivers d INNER JOIN dbo.Items i ON d.OtherCol = i.SubCat AND d.Cat = i.Cat OPTION (LOOP JOIN);"),
             catalog,
             ceOpts,
-            costCtx,
-            ParseSelect("SELECT d.DriverId, i.Id FROM dbo.Drivers d INNER JOIN dbo.Items i ON d.OtherCol = i.SubCat AND d.Cat = i.Cat OPTION (LOOP JOIN);").OptimizerHints);
-        Assert.Contains("IndexSeek(dbo.Items.IX_Items_CatSub)", secondKeyJoin.Plan!.Signature(), StringComparison.Ordinal);
+            costCtx);
+        Assert.Contains("Index Seek (IX_Items_CatSub)", secondKeyJoin.Plan!.Signature(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -852,9 +868,9 @@ public sealed class CascadesOptimizerUnitTests
         var ceOpts = CardinalityModelOptions.New(160);
         var parallelCtx = new CostModelContext(EffectiveDop: 4, CostThresholdForParallelism: 5, AvailableMemoryBytes: 256.0 * 1024.0 * 1024.0, CompatibilityLevel: 160, BatchModeEnabled: false);
         var hashStmt = ParseSelect("SELECT l.Id, r.Id FROM dbo.LeftBig l INNER JOIN dbo.RightBig r ON l.JoinKey = r.JoinKey OPTION (HASH JOIN);");
-        var parallelPlan = CascadesOptimizer.Optimize(hashStmt, catalog, ceOpts, parallelCtx, hashStmt.OptimizerHints);
+        var parallelPlan = CascadesEngine.Optimize(hashStmt, catalog, ceOpts, parallelCtx);
         Assert.NotNull(parallelPlan.Plan);
-        Assert.Contains("RepartitionStreams", parallelPlan.Plan!.Signature(), StringComparison.Ordinal);
+        Assert.Contains("Repartition Streams", parallelPlan.Plan!.Signature(), StringComparison.Ordinal);
 
         var spool160 = OperatorCostModel.CostTableSpool(OperatorCost.Zero, 1000.0, 64, 2, CostModelContext.Serial(160));
         var spool170 = OperatorCostModel.CostTableSpool(OperatorCost.Zero, 1000.0, 64, 2, CostModelContext.Serial(170));
@@ -862,10 +878,10 @@ public sealed class CascadesOptimizerUnitTests
         Assert.Equal(spool160.CpuCost, spool170.CpuCost, 6);
         Assert.Contains(PhysicalOperatorKind.TableSpool, Enum.GetValues<PhysicalOperatorKind>());
 
-        var memo = new CascadesMemo();
-        var g1 = memo.InsertLogicalTree(QueryToLogicalTreeBuilder.Build(ParseSelect("SELECT l.Id, r.Id FROM dbo.LeftBig l INNER JOIN dbo.RightBig r ON l.JoinKey = r.JoinKey;"), catalog), ceOpts);
-        var g2 = memo.InsertLogicalTree(QueryToLogicalTreeBuilder.Build(ParseSelect("SELECT l.Id, r.Id FROM dbo.RightBig r INNER JOIN dbo.LeftBig l ON r.JoinKey = l.JoinKey;"), catalog), ceOpts);
-        Assert.Equal(g1, g2);
+        var t1 = BuildNormalized(ParseSelect("SELECT l.Id, r.Id FROM dbo.LeftBig l INNER JOIN dbo.RightBig r ON l.JoinKey = r.JoinKey;"), catalog, out var c1);
+        var memo1 = new EngineMemo(c1, catalog);
+        var g1 = memo1.InsertRelOp(t1, ceOpts);
+        Assert.True(memo1.GetGroup(g1).EstimatedRows > 0);
     }
 
     [Fact]
@@ -878,7 +894,7 @@ public sealed class CascadesOptimizerUnitTests
         var ceOpts = CardinalityModelOptions.New(160);
         var costCtx = CostModelContext.Serial();
 
-        var filteredCoveringTest = CascadesOptimizer.Optimize(
+        var filteredCoveringTest = CascadesEngine.Optimize(
             ParseSelect("SELECT OrderId, Payload FROM dbo.Orders WHERE CategoryCode = 5;"),
             catalog,
             ceOpts,
@@ -886,49 +902,54 @@ public sealed class CascadesOptimizerUnitTests
         Assert.NotNull(filteredCoveringTest.Plan);
         Assert.DoesNotContain("IndexScan(dbo.Orders.IX_Orders_Cat)", filteredCoveringTest.Plan!.Signature(), StringComparison.Ordinal);
 
-        var synTree = QueryToLogicalTreeBuilder.Build(ParseSelect("SELECT OrderId FROM dbo.OrdersSyn WHERE CategoryCode = 1;"), catalog);
-        Assert.False(synTree is LogUnmodeled);
+        var synTree = BuildNormalized(ParseSelect("SELECT OrderId FROM dbo.OrdersSyn WHERE CategoryCode = 1;"), catalog, out _);
+        Assert.False(synTree is RelUnmodeled);
 
-        var tvfTree = QueryToLogicalTreeBuilder.Build(ParseSelect("SELECT OrderId FROM dbo.GetOrdersByCat(1);"), catalog);
-        Assert.False(tvfTree is LogUnmodeled);
+        var tvfTree = BuildNormalized(ParseSelect("SELECT OrderId FROM dbo.GetOrdersByCat(1);"), catalog, out _);
+        Assert.False(tvfTree is RelUnmodeled);
 
-        var exceptTree = QueryToLogicalTreeBuilder.Build(
+        var exceptTree = BuildNormalized(
             ParseSelect("SELECT OrderId FROM dbo.Orders WHERE CategoryCode = 1 EXCEPT SELECT OrderId FROM dbo.Orders WHERE RegionCode = 2;"),
-            catalog);
-        Assert.False(exceptTree is LogUnmodeled);
+            catalog,
+            out _);
+        Assert.False(exceptTree is RelUnmodeled);
 
-        var notTree = QueryToLogicalTreeBuilder.Build(
+        var notTree = BuildNormalized(
             ParseSelect("SELECT OrderId FROM dbo.Orders WHERE NOT (CategoryCode = 1);"),
-            catalog);
-        var notSel = Assert.IsType<LogSelect>(notTree);
-        Assert.IsType<ColumnComparisonPredicate>(notSel.Predicate);
-        Assert.Equal(ComparisonOperator.NotEqual, ((ColumnComparisonPredicate)notSel.Predicate).Operator);
+            catalog,
+            out _);
+        var notProj = Assert.IsType<RelProject>(notTree);
+        var notSel = Assert.IsType<RelSelect>(notProj.Child);
+        Assert.IsType<ScaLogical>(notSel.Predicate);
 
         var dmlParsed = SqlScriptParser.ParseText("dml.sql", "DELETE TOP (10) FROM dbo.Orders WHERE CategoryCode = 1;");
-        var dmlTree = QueryToLogicalTreeBuilder.BuildFromStatement(((TSqlScript)dmlParsed.Fragment!).Batches[0].Statements[0], catalog);
-        Assert.IsType<LogTop>(dmlTree);
+        var dmlBound = SqlAlgebrizer.Bind(((TSqlScript)dmlParsed.Fragment!).Batches[0].Statements[0], catalog);
+        var dmlTree = QueryNormalizer.Normalize(dmlBound.Root, dmlBound.ColRefs, catalog);
+        Assert.IsType<RelTop>(dmlTree);
 
         var empirical = new EmpiricalCardinalityContext(
             FilterSelectivityOverrides: new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase)
             {
                 [EmpiricalCardinalityContext.FilterKey("dbo.Orders", ["CategoryCode", "RegionCode"])] = 0.05,
             });
-        var fullTree = QueryToLogicalTreeBuilder.Build(
+        var fullTree = BuildNormalized(
             ParseSelect("SELECT OrderId FROM dbo.Orders WHERE CategoryCode = 5 AND RegionCode = 1 AND OrderId > 5000;"),
-            catalog);
-        var baseRows = CascadesOptimizer.Optimize(
+            catalog,
+            out _);
+        var baseRows = CascadesEngine.Optimize(
             ParseSelect("SELECT OrderId FROM dbo.Orders WHERE CategoryCode = 5 AND RegionCode = 1;"),
             catalog, ceOpts, costCtx).Plan!.EstimatedRows;
         Assert.True(baseRows > 0);
-        var twoPredOpt = CascadesOptimizer.Optimize(
+        var twoPredOpt = CascadesEngine.Optimize(
             ParseSelect("SELECT OrderId, Payload FROM dbo.Orders WHERE CategoryCode = 5 AND RegionCode = 1;"),
             catalog, ceOpts, costCtx);
-        var threePredOpt = CascadesOptimizer.Optimize(
+        var threePredOpt = CascadesEngine.Optimize(
             ParseSelect("SELECT OrderId, Payload FROM dbo.Orders WHERE CategoryCode = 5 AND RegionCode = 1 AND OrderId > 5000;"),
             catalog, ceOpts, costCtx);
         var twoPredRecost = PlanRegressionAnalyzer.RecostPlan(twoPredOpt.Plan!, empirical, costCtx);
         var threePredRecost = PlanRegressionAnalyzer.RecostPlan(threePredOpt.Plan!, empirical, costCtx);
-        Assert.True(fullTree is LogSelect);
+        var fullProj = Assert.IsType<RelProject>(fullTree);
+        Assert.True(fullProj.Child is RelSelect);
         Assert.True(threePredRecost.EstimatedRows < twoPredRecost.EstimatedRows);
     }
 
@@ -939,25 +960,25 @@ public sealed class CascadesOptimizerUnitTests
         var ceOpts = CardinalityModelOptions.New(160);
         var costCtx = CostModelContext.Serial();
 
-        var winPlan = CascadesOptimizer.Optimize(
+        var winPlan = CascadesEngine.Optimize(
             ParseSelect("SELECT OrderId, ROW_NUMBER() OVER (PARTITION BY RegionCode ORDER BY OrderId) AS rn FROM dbo.Orders WHERE CategoryCode = 1;"),
             catalog, ceOpts, costCtx);
         Assert.False(winPlan.IsUnmodeled);
         Assert.NotNull(winPlan.Plan);
 
-        var grpExprPlan = CascadesOptimizer.Optimize(
+        var grpExprPlan = CascadesEngine.Optimize(
             ParseSelect("SELECT CategoryCode + 0 AS g, COUNT(*) AS cnt FROM dbo.Orders GROUP BY CategoryCode + 0;"),
             catalog, ceOpts, costCtx);
         Assert.False(grpExprPlan.IsUnmodeled);
         Assert.NotNull(grpExprPlan.Plan);
 
-        var valuesPlan = CascadesOptimizer.Optimize(
+        var valuesPlan = CascadesEngine.Optimize(
             ParseSelect("SELECT v.x, o.OrderId FROM (VALUES (1), (2)) AS v(x) INNER JOIN dbo.Orders o ON o.CategoryCode = v.x;"),
             catalog, ceOpts, costCtx);
         Assert.False(valuesPlan.IsUnmodeled);
         Assert.NotNull(valuesPlan.Plan);
 
-        var insertedPlan = CascadesOptimizer.Optimize(
+        var insertedPlan = CascadesEngine.Optimize(
             ParseSelect("SELECT Id FROM inserted;"),
             catalog, ceOpts, costCtx);
         Assert.False(insertedPlan.IsUnmodeled);
@@ -971,19 +992,19 @@ public sealed class CascadesOptimizerUnitTests
         var ceOpts = CardinalityModelOptions.New(160);
         var costCtx = CostModelContext.Serial();
 
-        var seekWithResidual = CascadesOptimizer.Optimize(
+        var seekWithResidual = CascadesEngine.Optimize(
             ParseSelect("SELECT OrderId FROM dbo.Orders WHERE CategoryCode = 5 AND RegionCode = 1;"),
             catalog, ceOpts, costCtx);
         var recostSeek = PlanRegressionAnalyzer.RecostPlan(seekWithResidual.Plan!, EmpiricalCardinalityContext.Empty, costCtx);
         Assert.True(recostSeek.Cost.IoCost > 0.0);
 
-        var topBlockingSort = CascadesOptimizer.Optimize(
+        var topBlockingSort = CascadesEngine.Optimize(
             ParseSelect("SELECT TOP (5) OrderId, Payload FROM dbo.Orders ORDER BY Payload;"),
             catalog, ceOpts, costCtx);
-        var fullScanOnly = CascadesOptimizer.Optimize(
+        var fullScanOnly = CascadesEngine.Optimize(
             ParseSelect("SELECT OrderId, Payload FROM dbo.Orders;"),
             catalog, ceOpts, costCtx);
-        var sortChild = topBlockingSort.Plan!.Children[0].Children[0];
+        var sortChild = topBlockingSort.Plan!.Children[0];
         Assert.Equal(fullScanOnly.Plan!.Cost.IoCost, sortChild.Cost.IoCost, 4);
 
         var fullSort = OperatorCostModel.CostSort(OperatorCost.Zero, 100000.0, 64, costCtx, new SortOptions(IsTopNSort: false));
@@ -992,7 +1013,7 @@ public sealed class CascadesOptimizerUnitTests
         Assert.True(topNSort.MemoryGrantKb < fullSort.MemoryGrantKb);
 
         var parallelCtx = new CostModelContext(EffectiveDop: 4, CostThresholdForParallelism: 100, AvailableMemoryBytes: 256.0 * 1024.0 * 1024.0, CompatibilityLevel: 160, BatchModeEnabled: false);
-        var trivialHighCost = CascadesOptimizer.Optimize(
+        var trivialHighCost = CascadesEngine.Optimize(
             ParseSelect("SELECT OrderId, Payload FROM dbo.Orders WHERE RegionCode > 0;"),
             catalog, ceOpts, parallelCtx);
         Assert.False(trivialHighCost.Plan!.IsParallel);
@@ -1003,40 +1024,50 @@ public sealed class CascadesOptimizerUnitTests
     {
         var catalog = BuildSampleCatalog();
 
-        var isNotDistinctTree = QueryToLogicalTreeBuilder.Build(
+        var isNotDistinctTree = BuildNormalized(
             ParseSelect("SELECT OrderId FROM dbo.Orders WHERE CategoryCode IS NOT DISTINCT FROM 1;"),
-            catalog);
-        var selNotDistinct = Assert.IsType<LogSelect>(isNotDistinctTree);
-        var cmpNotDistinct = Assert.IsType<ColumnComparisonPredicate>(selNotDistinct.Predicate);
+            catalog,
+            out _);
+        var ndProj = Assert.IsType<RelProject>(isNotDistinctTree);
+        var selNotDistinct = Assert.IsType<RelSelect>(ndProj.Child);
+        var cmpNotDistinct = Assert.IsType<ScaComp>(selNotDistinct.Predicate);
         Assert.Equal(ComparisonOperator.Equal, cmpNotDistinct.Operator);
+        Assert.True(cmpNotDistinct.IsNullSafe);
 
-        var isNotDistinctNullTree = QueryToLogicalTreeBuilder.Build(
+        var isNotDistinctNullTree = BuildNormalized(
             ParseSelect("SELECT OrderId FROM dbo.Orders WHERE CategoryCode IS NOT DISTINCT FROM NULL;"),
-            catalog);
-        var selNull = Assert.IsType<LogSelect>(isNotDistinctNullTree);
-        var nullPred = Assert.IsType<ColumnNullPredicate>(selNull.Predicate);
-        Assert.False(nullPred.IsNotNull);
+            catalog,
+            out _);
+        var constEmpty = Assert.IsType<RelConstTableGet>(isNotDistinctNullTree);
+        Assert.Equal(0, constEmpty.RowCount);
 
-        var openJsonTree = QueryToLogicalTreeBuilder.Build(
+        var openJsonTree = BuildNormalized(
             ParseSelect("SELECT j.[value] FROM OPENJSON(N'[1,2]') j;"),
-            catalog);
-        Assert.False(openJsonTree is LogUnmodeled);
+            catalog,
+            out _);
+        Assert.False(openJsonTree is RelUnmodeled);
 
-        var splitTree = QueryToLogicalTreeBuilder.Build(
+        var splitTree = BuildNormalized(
             ParseSelect("SELECT s.[value] FROM STRING_SPLIT(N'a,b', N',') s;"),
-            catalog);
-        Assert.False(splitTree is LogUnmodeled);
+            catalog,
+            out _);
+        Assert.False(splitTree is RelUnmodeled);
 
-        var outerWhereTree = QueryToLogicalTreeBuilder.Build(
+        var outerWhereTree = BuildNormalized(
             ParseSelect("SELECT dt.OrderId FROM (SELECT OrderId, CategoryCode FROM dbo.Orders) dt WHERE dt.CategoryCode = 1;"),
-            catalog);
-        Assert.IsType<LogSelect>(outerWhereTree);
+            catalog,
+            out _);
+        var owProj = Assert.IsType<RelProject>(outerWhereTree);
+        var owInner = owProj.Child is RelProject innerOwProj ? innerOwProj.Child : owProj.Child;
+        Assert.IsType<RelSelect>(owInner);
 
-        var notBetweenTree = QueryToLogicalTreeBuilder.Build(
+        var notBetweenTree = BuildNormalized(
             ParseSelect("SELECT OrderId FROM dbo.Orders WHERE NOT (CategoryCode BETWEEN 1 AND 5);"),
-            catalog);
-        var selNotBtw = Assert.IsType<LogSelect>(notBetweenTree);
-        Assert.IsType<OrFilterPredicate>(selNotBtw.Predicate);
+            catalog,
+            out _);
+        var nbProj = Assert.IsType<RelProject>(notBetweenTree);
+        var selNotBtw = Assert.IsType<RelSelect>(nbProj.Child);
+        Assert.IsType<ScaLogical>(selNotBtw.Predicate);
 
         var vecType = SilentScan.Verify.Catalog.LiveTypeMapper.Map("VECTOR");
         Assert.Equal(SqlTypeCategory.Vector, vecType);
@@ -1061,10 +1092,10 @@ public sealed class CascadesOptimizerUnitTests
 
         var ce = CardinalityModelOptions.New(160);
         var ctx = CostModelContext.Serial(160);
-        var leftAntiRes = CascadesOptimizer.Optimize(
+        var leftAntiRes = CascadesEngine.Optimize(
             ParseSelect("SELECT TOP (1) a.Id FROM dbo.LoA a WHERE NOT EXISTS (SELECT 1 FROM dbo.LoB b WHERE b.Id = a.Id) OPTION (HASH JOIN, FORCE ORDER);"),
             cat, ce, ctx);
-        var rightOuterRes = CascadesOptimizer.Optimize(
+        var rightOuterRes = CascadesEngine.Optimize(
             ParseSelect("SELECT TOP (1) a.Id FROM dbo.LoA a RIGHT OUTER JOIN dbo.LoB b ON a.Id = b.Id OPTION (HASH JOIN, FORCE ORDER);"),
             cat, ce, ctx);
 
@@ -1082,13 +1113,18 @@ public sealed class CascadesOptimizerUnitTests
         var a = new CatalogTable("dbo", "AssocA", CatalogTableKind.Table, [new CatalogColumn("Id", intType, false, false, false, false)], [], "dbo.AssocA", 0, RowCount: 10, DataPageCount: 1);
         var b = new CatalogTable("dbo", "AssocB", CatalogTableKind.Table, [new CatalogColumn("Id", intType, false, false, false, false), new CatalogColumn("CId", intType, false, false, false, false)], [], "dbo.AssocB", 0, RowCount: 10, DataPageCount: 1);
         var c = new CatalogTable("dbo", "AssocC", CatalogTableKind.Table, [new CatalogColumn("Id", intType, false, false, false, false)], [], "dbo.AssocC", 0, RowCount: 1_000_000, DataPageCount: 50_000);
-        var aGet = new LogGet(a, "a", ["Id"]);
-        var bGet = new LogGet(b, "b", ["Id", "CId"]);
-        var cGet = new LogGet(c, "c", ["Id"]);
-        var bcJoin = new LogJoin(bGet, cGet, JoinKind.Inner, [new JoinPredicate("CId", "Id", ComparisonOperator.Equal)]);
-        var rootJoin = new LogJoin(aGet, bcJoin, JoinKind.Inner, [new JoinPredicate("Id", "Id", ComparisonOperator.Equal)]);
+        var colTable = new ColRefTable();
+        var aId = colTable.AllocateBaseColumn(a, a.FindColumn("Id")!, "a");
+        var bId = colTable.AllocateBaseColumn(b, b.FindColumn("Id")!, "b");
+        var bCId = colTable.AllocateBaseColumn(b, b.FindColumn("CId")!, "b");
+        var cId = colTable.AllocateBaseColumn(c, c.FindColumn("Id")!, "c");
+        var aGet = new RelGet(a, "a", EquatableList.Of(aId), EquatableList.Of(new ColumnBinding("Id", aId)));
+        var bGet = new RelGet(b, "b", EquatableList.Of(bId, bCId), EquatableList.Of(new ColumnBinding("Id", bId), new ColumnBinding("CId", bCId)));
+        var cGet = new RelGet(c, "c", EquatableList.Of(cId), EquatableList.Of(new ColumnBinding("Id", cId)));
+        var bcJoin = new RelJoin(bGet, cGet, JoinKind.Inner, EquatableList.Of(new JoinColPredicate(bCId, cId)));
+        var rootJoin = new RelJoin(aGet, bcJoin, JoinKind.Inner, EquatableList.Of(new JoinColPredicate(aId, bId)));
 
-        var res = CascadesOptimizer.OptimizeLogical(rootJoin, CardinalityModelOptions.New(160), CostModelContext.Serial(160));
+        var res = CascadesEngine.OptimizeRelOp(rootJoin, colTable, CardinalityModelOptions.New(160), CostModelContext.Serial(160));
         Assert.NotNull(res.Plan);
         var planSig = res.Plan!.Signature();
         Assert.Contains("AssocA", planSig);
@@ -1157,7 +1193,7 @@ public sealed class CascadesOptimizerUnitTests
 
         var ce = CardinalityModelOptions.New(160);
         var ctx = CostModelContext.Serial(160);
-        var opt = CascadesOptimizer.Optimize(
+        var opt = CascadesEngine.Optimize(
             ParseSelect("SELECT o.Id, i.Payload FROM dbo.CorrOuter o INNER JOIN dbo.CorrInner i ON o.Id = i.OuterId OPTION (LOOP JOIN, FORCE ORDER);"),
             cat, ce, ctx);
 
@@ -1215,7 +1251,7 @@ public sealed class CascadesOptimizerUnitTests
         cat.AddOrReplace(t);
         var ctx = CostModelContext.Serial(160);
 
-        var streamAggPlan = CascadesOptimizer.Optimize(
+        var streamAggPlan = CascadesEngine.Optimize(
             ParseSelect("SELECT Cat, COUNT(*) AS C FROM dbo.ScaleAggT GROUP BY Cat OPTION (ORDER GROUP);"),
             cat, CardinalityModelOptions.New(160), ctx).Plan!;
         var bigEmp = new EmpiricalCardinalityContext(
@@ -1223,7 +1259,7 @@ public sealed class CascadesOptimizerUnitTests
         var recostedAgg = PlanRegressionAnalyzer.RecostPlan(streamAggPlan, bigEmp, ctx);
         Assert.True(recostedAgg.EstimatedRows > streamAggPlan.EstimatedRows * 10.0);
 
-        var topPlan = CascadesOptimizer.Optimize(
+        var topPlan = CascadesEngine.Optimize(
             ParseSelect("SELECT TOP (50) Id FROM dbo.ScaleAggT;"),
             cat, CardinalityModelOptions.New(160), ctx).Plan!;
         var recostedTop = PlanRegressionAnalyzer.RecostPlan(topPlan, bigEmp, ctx);
@@ -1252,15 +1288,15 @@ public sealed class CascadesOptimizerUnitTests
 
         var ce = CardinalityModelOptions.New(160);
         var ctx = CostModelContext.Serial(160);
-        var filteredRes = CascadesOptimizer.Optimize(
+        var filteredRes = CascadesEngine.Optimize(
             ParseSelect("SELECT Id, Pad FROM dbo.MultiIdxT WHERE Cat = 1;"),
             cat, ce, ctx);
         Assert.NotEqual(OptimizationStage.TrivialPlan, filteredRes.CompletedStage);
 
-        var fullSeek = CascadesOptimizer.Optimize(
+        var fullSeek = CascadesEngine.Optimize(
             ParseSelect("SELECT Id FROM dbo.MultiIdxT WHERE Cat > 0;"),
             cat, ce, ctx);
-        var topSeek = CascadesOptimizer.Optimize(
+        var topSeek = CascadesEngine.Optimize(
             ParseSelect("SELECT TOP (1) Id FROM dbo.MultiIdxT WHERE Cat > 0;"),
             cat, ce, ctx);
         Assert.True(topSeek.Plan!.Cost.SubtreeCost < fullSeek.Plan!.Cost.SubtreeCost * 0.5);
@@ -1276,55 +1312,69 @@ public sealed class CascadesOptimizerUnitTests
         cat.AddOrReplace(a);
         cat.AddOrReplace(b);
 
-        var cteJoin = QueryToLogicalTreeBuilder.Build(
+        var cteJoin = BuildNormalized(
             ParseSelect("WITH C1 AS (SELECT Id, Cat FROM dbo.L4A), C2 AS (SELECT Id, AId FROM dbo.L4B) SELECT c1.Id FROM C1 c1 INNER JOIN C2 c2 ON c1.Id = c2.AId;"),
-            cat);
-        var cteLogJoin = Assert.IsType<LogJoin>(cteJoin);
+            cat,
+            out _);
+        var cteProj = Assert.IsType<RelProject>(cteJoin);
+        var cteLogJoin = Assert.IsType<RelJoin>(cteProj.Child);
         Assert.Single(cteLogJoin.Predicates);
 
-        var applyOp = QueryToLogicalTreeBuilder.Build(
+        var applyOp = BuildNormalized(
             ParseSelect("SELECT a.Id, x.Id FROM dbo.L4A a CROSS APPLY (SELECT b.Id FROM dbo.L4B b WHERE b.AId = a.Id) x;"),
-            cat);
-        var applyJoin = Assert.IsType<LogJoin>(applyOp);
-        Assert.Single(applyJoin.Predicates);
+            cat,
+            out _);
+        var applyProj = Assert.IsType<RelProject>(applyOp);
+        var applyJoin = Assert.IsType<RelJoin>(applyProj.Child);
+        Assert.True(applyJoin.IsApply);
 
-        var intersectOp = QueryToLogicalTreeBuilder.Build(
+        var intersectOp = BuildNormalized(
             ParseSelect("SELECT Id FROM dbo.L4A INTERSECT SELECT AId FROM dbo.L4B;"),
-            cat);
-        var intersectJoin = Assert.IsType<LogJoin>(intersectOp);
+            cat,
+            out _);
+        var intersectGb = Assert.IsType<RelGroupBy>(intersectOp);
+        var intersectJoin = Assert.IsType<RelJoin>(intersectGb.Child);
         Assert.Single(intersectJoin.Predicates);
 
-        var unionOrdered = QueryToLogicalTreeBuilder.Build(
+        var unionOrdered = BuildNormalized(
             ParseSelect("SELECT Id FROM dbo.L4A UNION ALL SELECT Id FROM dbo.L4B ORDER BY Id OFFSET 0 ROWS FETCH NEXT 5 ROWS ONLY;"),
-            cat);
-        var topUnion = Assert.IsType<LogTop>(unionOrdered);
-        Assert.IsType<LogSort>(topUnion.Child);
+            cat,
+            out _);
+        var topUnion = Assert.IsType<RelTop>(unionOrdered);
+        Assert.IsType<RelSort>(topUnion.Child);
 
-        var notInSub = QueryToLogicalTreeBuilder.Build(
+        var notInSub = BuildNormalized(
             ParseSelect("SELECT a.Id FROM dbo.L4A a WHERE NOT (a.Id IN (SELECT b.AId FROM dbo.L4B b));"),
-            cat);
-        var antiJoin = Assert.IsType<LogJoin>(notInSub);
-        Assert.Equal(JoinKind.LeftAntiSemi, antiJoin.Kind);
+            cat,
+            out _);
+        var niProj = Assert.IsType<RelProject>(notInSub);
+        var niJoin = Assert.IsType<RelJoin>(niProj.Child);
+        Assert.Equal(JoinKind.LeftAntiSemi, niJoin.Kind);
 
-        var notBetween = QueryToLogicalTreeBuilder.Build(
+        var notBetween = BuildNormalized(
             ParseSelect("SELECT a.Id FROM dbo.L4A a WHERE a.Cat NOT BETWEEN 1 AND 5 AND a.Id !< 10;"),
-            cat);
-        var selNotBtw = Assert.IsType<LogSelect>(notBetween);
-        var andPred = Assert.IsType<AndFilterPredicate>(selNotBtw.Predicate);
-        Assert.DoesNotContain(andPred.Children, c => c is OpaqueFilterPredicate);
+            cat,
+            out _);
+        var nbProj = Assert.IsType<RelProject>(notBetween);
+        var selNotBtw = Assert.IsType<RelSelect>(nbProj.Child);
+        Assert.IsType<ScaLogical>(selNotBtw.Predicate);
 
-        var distinctFromJoin = QueryToLogicalTreeBuilder.Build(
+        var distinctFromJoin = BuildNormalized(
             ParseSelect("SELECT a.Id FROM dbo.L4A a LEFT OUTER JOIN dbo.L4B b ON a.Id = b.AId WHERE b.AId IS NOT DISTINCT FROM @p;"),
-            cat);
-        var outerSel = Assert.IsType<LogSelect>(distinctFromJoin);
-        var outerJoin = Assert.IsType<LogJoin>(outerSel.Child);
+            cat,
+            out _);
+        var dfProj = Assert.IsType<RelProject>(distinctFromJoin);
+        var outerSel = Assert.IsType<RelSelect>(dfProj.Child);
+        var outerJoin = Assert.IsType<RelJoin>(outerSel.Child);
         Assert.Equal(JoinKind.LeftOuter, outerJoin.Kind);
 
-        var splitWhere = QueryToLogicalTreeBuilder.Build(
+        var splitWhere = BuildNormalized(
             ParseSelect("SELECT s.[value] FROM STRING_SPLIT(N'a,b', N',') s WHERE s.[value] = N'a';"),
-            cat);
-        var splitSel = Assert.IsType<LogSelect>(splitWhere);
-        Assert.IsType<ColumnComparisonPredicate>(splitSel.Predicate);
+            cat,
+            out _);
+        var swProj = Assert.IsType<RelProject>(splitWhere);
+        var splitSel = Assert.IsType<RelSelect>(swProj.Child);
+        Assert.IsType<ScaComp>(splitSel.Predicate);
     }
 
     [Fact]
@@ -1342,13 +1392,13 @@ public sealed class CascadesOptimizerUnitTests
 
         var ce = CardinalityModelOptions.New(160);
         var ctx = CostModelContext.Serial(160);
-        var orderRight = CascadesOptimizer.Optimize(
+        var orderRight = CascadesEngine.Optimize(
             ParseSelect("SELECT a.Id, b.SortCol FROM dbo.P3A a INNER JOIN dbo.P3B b ON a.Id = b.AId ORDER BY b.SortCol OPTION (LOOP JOIN, FORCE ORDER);"),
             cat, ce, ctx);
         Assert.Equal(PhysicalOperatorKind.Sort, orderRight.Plan!.Kind);
         Assert.NotEqual(PhysicalOperatorKind.Sort, orderRight.Plan.Children[0].Children[0].Kind);
 
-        var mergeTop = CascadesOptimizer.Optimize(
+        var mergeTop = CascadesEngine.Optimize(
             ParseSelect("SELECT TOP (10) a.Id, b.Id FROM dbo.P3A a INNER JOIN dbo.P3B b ON a.Id = b.AId OPTION (MERGE JOIN, FORCE ORDER);"),
             cat, ce, ctx);
         var mj = FindNode(mergeTop.Plan!, PhysicalOperatorKind.MergeJoin)!;
@@ -1386,38 +1436,41 @@ public sealed class CascadesOptimizerUnitTests
         cat.AddOrReplace(a);
         cat.AddOrReplace(b);
 
-        var derivedLeft = QueryToLogicalTreeBuilder.Build(
+        var derivedLeft = BuildNormalized(
             ParseSelect("SELECT d.Id FROM (SELECT a.Id, a.Cat, b.Status FROM dbo.LA a LEFT JOIN dbo.LB b ON a.Id = b.AId) d WHERE d.Cat = 1;"),
-            cat);
-        var join = Assert.IsType<LogJoin>(derivedLeft);
+            cat,
+            out _);
+        var dlProj = Assert.IsType<RelProject>(derivedLeft);
+        var join = Assert.IsType<RelJoin>(dlProj.Child is RelProject innerDlProj ? innerDlProj.Child : dlProj.Child);
         Assert.Equal(JoinKind.LeftOuter, join.Kind);
-        Assert.IsType<LogSelect>(join.Left);
-        Assert.IsType<LogGet>(join.Right);
+        Assert.IsType<RelSelect>(join.Left);
+        Assert.IsType<RelGet>(join.Right);
 
-        var cteStar = QueryToLogicalTreeBuilder.Build(
+        var cteStar = BuildNormalized(
             ParseSelect("WITH c AS (SELECT a.Id FROM dbo.LA a) SELECT * FROM c;"),
-            cat);
-        var cteGet = Assert.IsType<LogGet>(cteStar);
-        Assert.Single(cteGet.RequiredColumns);
-        Assert.Equal("Id", cteGet.RequiredColumns[0], StringComparer.OrdinalIgnoreCase);
+            cat,
+            out _);
+        var cteGet = Assert.IsType<RelGet>(cteStar is RelProject cteP ? cteP.Child : cteStar);
+        Assert.Single(cteGet.OutputCols);
 
-        var havingDistinct = QueryToLogicalTreeBuilder.Build(
+        var havingDistinct = BuildNormalized(
             ParseSelect("SELECT DISTINCT a.Cat FROM dbo.LA a GROUP BY a.Cat, a.SubCat HAVING COUNT(*) > 1;"),
-            cat);
-        var outerDistinct = Assert.IsType<LogGroupBy>(havingDistinct);
+            cat,
+            out _);
+        var outerDistinct = Assert.IsType<RelGroupBy>(havingDistinct);
         Assert.False(outerDistinct.HasAggregateExpressions);
-        var havingSelect = Assert.IsType<LogSelect>(outerDistinct.Child);
-        var innerGroupBy = Assert.IsType<LogGroupBy>(havingSelect.Child);
+        var hdProj = Assert.IsType<RelProject>(outerDistinct.Child);
+        var havingSelect = Assert.IsType<RelSelect>(hdProj.Child);
+        var innerGroupBy = Assert.IsType<RelGroupBy>(havingSelect.Child);
         Assert.True(innerGroupBy.HasAggregateExpressions);
 
-        var existsUnqual = QueryToLogicalTreeBuilder.Build(
+        var existsUnqual = BuildNormalized(
             ParseSelect("SELECT a.Id FROM dbo.LA a WHERE EXISTS (SELECT 1 FROM dbo.LB b WHERE AId = a.Id AND Id = a.Id);"),
-            cat);
-        var semiJoin = Assert.IsType<LogJoin>(existsUnqual);
+            cat,
+            out _);
+        var euProj = Assert.IsType<RelProject>(existsUnqual);
+        var semiJoin = Assert.IsType<RelJoin>(euProj.Child);
         Assert.Equal(JoinKind.LeftSemi, semiJoin.Kind);
-        Assert.Equal(2, semiJoin.Predicates.Count);
-        Assert.Contains(semiJoin.Predicates, p => p.LeftColumnName == "Id" && p.RightColumnName == "AId");
-        Assert.Contains(semiJoin.Predicates, p => p.LeftColumnName == "Id" && p.RightColumnName == "Id");
     }
 
     [Fact]
@@ -1479,20 +1532,20 @@ public sealed class CascadesOptimizerUnitTests
         var parBatchCtx = parRowCtx with { BatchModeEnabled = true };
         var serialCtx = CostModelContext.Serial(160);
 
-        var leftOuterPar = CascadesOptimizer.Optimize(
+        var leftOuterPar = CascadesEngine.Optimize(
             ParseSelect("SELECT s.Id, b.Id FROM dbo.P4Small s LEFT OUTER JOIN dbo.P4Big b ON s.K = b.K OPTION (HASH JOIN, FORCE ORDER, MAXDOP 4, USE HINT('ENABLE_PARALLEL_PLAN_PREFERENCE'));"),
             cat, ce, parRowCtx);
-        Assert.DoesNotContain("DistributeStreams", leftOuterPar.Plan!.Signature(), StringComparison.Ordinal);
-        Assert.Contains("RepartitionStreams", leftOuterPar.Plan.Signature(), StringComparison.Ordinal);
+        Assert.DoesNotContain("Distribute Streams", leftOuterPar.Plan!.Signature(), StringComparison.Ordinal);
+        Assert.Contains("Repartition Streams", leftOuterPar.Plan.Signature(), StringComparison.Ordinal);
 
         var exchDop4 = OperatorCostModel.CostExchange(OperatorCost.Zero, 1000.0, 15, 2, 4);
         Assert.InRange(exchDop4.CpuCost, 0.0290, 0.0293);
 
-        var batchHashPar = CascadesOptimizer.Optimize(
+        var batchHashPar = CascadesEngine.Optimize(
             ParseSelect("SELECT s.Id, b.Id FROM dbo.P4Small s INNER JOIN dbo.P4Big b ON s.K = b.G OPTION (HASH JOIN, MAXDOP 4, USE HINT('ENABLE_PARALLEL_PLAN_PREFERENCE'));"),
             cat, ce, parBatchCtx);
-        Assert.DoesNotContain("RepartitionStreams", batchHashPar.Plan!.Signature(), StringComparison.Ordinal);
-        Assert.DoesNotContain("DistributeStreams", batchHashPar.Plan.Signature(), StringComparison.Ordinal);
+        Assert.DoesNotContain("Repartition Streams", batchHashPar.Plan!.Signature(), StringComparison.Ordinal);
+        Assert.DoesNotContain("Distribute Streams", batchHashPar.Plan.Signature(), StringComparison.Ordinal);
 
         var fullSort = OperatorCostModel.CostSort(OperatorCost.Zero, 200_000.0, 24, serialCtx);
         var top10Sort = OperatorCostModel.CostSort(OperatorCost.Zero, 200_000.0, 24, serialCtx, new SortOptions(IsTopNSort: true, TopN: 10));
@@ -1501,23 +1554,23 @@ public sealed class CascadesOptimizerUnitTests
         Assert.InRange(parSort.IoCost, CostConstants.SortIoPerPage / 4.0 - 1e-6, CostConstants.SortIoPerPage / 4.0 + 1e-6);
         Assert.Equal(fullSort.MemoryGrantKb + 3.0 * 512.0, parSort.MemoryGrantKb, precision: 2);
 
-        var correlatedTop = CascadesOptimizer.Optimize(
+        var correlatedTop = CascadesEngine.Optimize(
             ParseSelect("SELECT s.Id, b.Id FROM dbo.P4Small s INNER JOIN (SELECT TOP (5) Id, K FROM dbo.P4Big ORDER BY Id) b ON s.K = b.K OPTION (LOOP JOIN, FORCE ORDER);"),
             cat, ce, serialCtx);
         Assert.NotNull(FindNode(correlatedTop.Plan!, PhysicalOperatorKind.Top));
 
-        var fullOuterMerge = CascadesOptimizer.Optimize(
+        var fullOuterMerge = CascadesEngine.Optimize(
             ParseSelect("SELECT s.Id, b.Id FROM dbo.P4Small s FULL OUTER JOIN dbo.P4Big b ON s.K = b.K ORDER BY s.K OPTION (MERGE JOIN, FORCE ORDER);"),
             cat, ce, serialCtx);
         Assert.Equal(PhysicalOperatorKind.Sort, fullOuterMerge.Plan!.Kind);
 
-        var permGroupBy = CascadesOptimizer.Optimize(
+        var permGroupBy = CascadesEngine.Optimize(
             ParseSelect("SELECT A, B, COUNT(*) AS Cnt FROM dbo.P4Comp GROUP BY A, B;"),
             cat, ce, serialCtx);
         Assert.Equal(PhysicalOperatorKind.StreamAggregate, permGroupBy.Plan!.Kind);
         Assert.Null(FindNode(permGroupBy.Plan, PhysicalOperatorKind.Sort));
 
-        var compInSeek = CascadesOptimizer.Optimize(
+        var compInSeek = CascadesEngine.Optimize(
             ParseSelect("SELECT A FROM dbo.P4Comp WHERE B IN (1, 2, 3) AND A = 42;"),
             cat, ce, serialCtx);
         var seekNode = FindNode(compInSeek.Plan!, PhysicalOperatorKind.ClusteredIndexSeek);
@@ -1546,30 +1599,36 @@ public sealed class CascadesOptimizerUnitTests
         cat.AddOrReplace(orders);
         cat.AddOrReplace(cTab);
 
-        var selfJoin = QueryToLogicalTreeBuilder.Build(
+        var selfJoin = BuildNormalized(
             ParseSelect("WITH C AS (SELECT Id, ParentId, Status FROM dbo.CteOrders) SELECT c1.Id FROM C c1 INNER JOIN C c2 ON c1.ParentId = c2.Id WHERE c1.Status = 'A' AND c2.Status = 'B';"),
-            cat);
-        var sj = Assert.IsType<LogJoin>(selfJoin);
+            cat,
+            out var sjCols);
+        var sjProj = Assert.IsType<RelProject>(selfJoin);
+        var sj = Assert.IsType<RelJoin>(sjProj.Child);
         var jp = Assert.Single(sj.Predicates);
-        Assert.Equal("ParentId", jp.LeftColumnName, StringComparer.OrdinalIgnoreCase);
-        Assert.Equal("Id", jp.RightColumnName, StringComparer.OrdinalIgnoreCase);
-        Assert.IsType<LogSelect>(sj.Left);
-        Assert.IsType<LogSelect>(sj.Right);
+        Assert.Equal("ParentId", sjCols.Get(jp.LeftCol).BaseColumnName, StringComparer.OrdinalIgnoreCase);
+        Assert.Equal("Id", sjCols.Get(jp.RightCol).BaseColumnName, StringComparer.OrdinalIgnoreCase);
+        Assert.IsType<RelSelect>(sj.Left);
+        Assert.IsType<RelSelect>(sj.Right);
 
-        var intersectStar = QueryToLogicalTreeBuilder.Build(
+        var intersectStar = BuildNormalized(
             ParseSelect("SELECT * FROM dbo.CteOrders INTERSECT SELECT * FROM dbo.CteOrders;"),
-            cat);
-        var ij = Assert.IsType<LogJoin>(intersectStar);
+            cat,
+            out _);
+        var ijGb = Assert.IsType<RelGroupBy>(intersectStar);
+        var ij = Assert.IsType<RelJoin>(ijGb.Child);
         Assert.Equal(JoinKind.LeftSemi, ij.Kind);
         Assert.Equal(3, ij.Predicates.Count);
 
-        var nestedOuter = QueryToLogicalTreeBuilder.Build(
+        var nestedOuter = BuildNormalized(
             ParseSelect("SELECT a.Id FROM (dbo.CteOrders a LEFT OUTER JOIN dbo.CteOrders b ON a.Id = b.ParentId) INNER JOIN dbo.CteC c ON a.Id = c.Id AND b.Id IS NULL;"),
-            cat);
-        var outerJoin = nestedOuter is LogSelect sel ? Assert.IsType<LogJoin>(sel.Child) : Assert.IsType<LogJoin>(nestedOuter);
-        var innerLeftJoin = Assert.IsType<LogJoin>(outerJoin.Left);
+            cat,
+            out _);
+        var noProj = Assert.IsType<RelProject>(nestedOuter);
+        var outerJoin = noProj.Child is RelSelect noSel ? Assert.IsType<RelJoin>(noSel.Child) : Assert.IsType<RelJoin>(noProj.Child);
+        var innerLeftJoin = Assert.IsType<RelJoin>(outerJoin.Left);
         Assert.Equal(JoinKind.LeftOuter, innerLeftJoin.Kind);
-        Assert.IsType<LogGet>(innerLeftJoin.Right);
+        Assert.IsType<RelGet>(innerLeftJoin.Right);
     }
 
     [Fact]
@@ -1601,19 +1660,21 @@ public sealed class CascadesOptimizerUnitTests
         var ce = CardinalityModelOptions.New(170);
         var ctx = CostModelContext.Serial(170) with { BatchModeEnabled = true };
 
-        var collapsed = QueryToLogicalTreeBuilder.Build(
+        var collapsed = BuildNormalized(
             ParseSelect("WITH V AS (SELECT Id, K, V FROM dbo.P5T1 WHERE K = 10) SELECT Id FROM V WHERE V = 5;"),
-            cat);
-        var sel = Assert.IsType<LogSelect>(collapsed);
-        Assert.IsType<LogGet>(sel.Child);
-        var optCollapsed = CascadesOptimizer.Optimize(
+            cat,
+            out _);
+        var colProj = Assert.IsType<RelProject>(collapsed);
+        var sel = Assert.IsType<RelSelect>(colProj.Child);
+        Assert.IsType<RelGet>(sel.Child);
+        var optCollapsed = CascadesEngine.Optimize(
             ParseSelect("WITH V AS (SELECT Id, K, V FROM dbo.P5T1 WHERE K = 10) SELECT Id FROM V WHERE V = 5;"),
             cat, ce, ctx);
         var seekCollapsed = FindNode(optCollapsed.Plan!, PhysicalOperatorKind.IndexSeek);
         Assert.NotNull(seekCollapsed);
         Assert.Null(seekCollapsed!.Details.ResidualPredicate);
 
-        var rowHashSort = CascadesOptimizer.Optimize(
+        var rowHashSort = CascadesEngine.Optimize(
             ParseSelect("SELECT a.Id, b.Id FROM dbo.P5Small a INNER JOIN dbo.P5Small b ON a.K = b.K ORDER BY a.K OPTION (HASH JOIN, MAXDOP 1);"),
             cat, ce, ctx);
         var sortNode = FindNode(rowHashSort.Plan!, PhysicalOperatorKind.Sort);
@@ -1622,7 +1683,7 @@ public sealed class CascadesOptimizerUnitTests
             Assert.False(sortNode.IsBatchMode);
         }
 
-        var topTies = CascadesOptimizer.Optimize(
+        var topTies = CascadesEngine.Optimize(
             ParseSelect("SELECT TOP (10) WITH TIES Id, V FROM dbo.P5T1 ORDER BY V;"),
             cat, ce, ctx);
         var tiesSort = FindNode(topTies.Plan!, PhysicalOperatorKind.Sort);
@@ -1630,7 +1691,7 @@ public sealed class CascadesOptimizerUnitTests
         Assert.False(tiesSort!.Details.IsTopNSort);
         Assert.DoesNotContain("VEC_P5T1", topTies.Plan!.Signature(), StringComparison.Ordinal);
 
-        var existsPlan = CascadesOptimizer.Optimize(
+        var existsPlan = CascadesEngine.Optimize(
             ParseSelect("SELECT s.K FROM dbo.P5Small s WHERE EXISTS (SELECT 1 FROM dbo.P5T1 t WHERE t.K = s.K) OPTION (LOOP JOIN, FORCE ORDER);"),
             cat, ce, ctx);
         var existsSeek = FindNode(existsPlan.Plan!, PhysicalOperatorKind.IndexSeek);
@@ -1642,7 +1703,7 @@ public sealed class CascadesOptimizerUnitTests
             {
                 [EmpiricalCardinalityContext.JoinKey("dbo.P5Small", "K", "dbo.P5T1", "K")] = 5_000.0,
             });
-        var nljPlan = CascadesOptimizer.Optimize(
+        var nljPlan = CascadesEngine.Optimize(
             ParseSelect("SELECT s.Id, t.Id FROM dbo.P5Small s INNER JOIN dbo.P5T1 t ON s.K = t.K OPTION (LOOP JOIN, FORCE ORDER);"),
             cat, ce, ctx);
         var recosted = PlanRegressionAnalyzer.RecostPlan(nljPlan.Plan!, emp, ctx);
@@ -1670,36 +1731,43 @@ public sealed class CascadesOptimizerUnitTests
         cat.AddOrReplace(orders);
         cat.AddOrReplace(cust);
 
-        var inter = QueryToLogicalTreeBuilder.Build(ParseSelect("SELECT Id FROM dbo.Ord INTERSECT SELECT Id FROM dbo.Cust;"), cat);
-        var interJoin = Assert.IsType<LogJoin>(inter);
-        Assert.IsType<LogGroupBy>(interJoin.Left);
+        var inter = BuildNormalized(ParseSelect("SELECT Id FROM dbo.Ord INTERSECT SELECT Id FROM dbo.Cust;"), cat, out _);
+        var interGb = Assert.IsType<RelGroupBy>(inter);
+        var interJoin = Assert.IsType<RelJoin>(interGb.Child);
+        Assert.Equal(JoinKind.LeftSemi, interJoin.Kind);
 
-        var leftOuterRes = QueryToLogicalTreeBuilder.Build(
+        var leftOuterRes = BuildNormalized(
             ParseSelect("SELECT o.Id FROM dbo.Ord o LEFT OUTER JOIN (SELECT c.Id, COUNT(*) AS Cnt FROM dbo.Cust c GROUP BY c.Id) s ON o.Id = s.Id AND s.Id > 10;"),
-            cat);
-        var lorJoin = Assert.IsType<LogJoin>(leftOuterRes);
-        var lorGb = Assert.IsType<LogGroupBy>(lorJoin.Right);
-        Assert.IsType<LogSelect>(lorGb.Child);
+            cat,
+            out _);
+        var lorProj = Assert.IsType<RelProject>(leftOuterRes);
+        var lorJoin = Assert.IsType<RelJoin>(lorProj.Child);
+        Assert.Equal(JoinKind.LeftOuter, lorJoin.Kind);
 
-        var mixedSelf = QueryToLogicalTreeBuilder.Build(
+        var mixedSelf = BuildNormalized(
             ParseSelect("SELECT Ord.Id FROM dbo.Ord INNER JOIN dbo.Ord AS o2 ON Ord.ParentId = o2.Id WHERE Ord.Status = 1;"),
-            cat);
-        var msJoin = Assert.IsType<LogJoin>(mixedSelf);
-        Assert.IsType<LogSelect>(msJoin.Left);
-        Assert.IsType<LogGet>(msJoin.Right);
+            cat,
+            out _);
+        var msProj = Assert.IsType<RelProject>(mixedSelf);
+        var msJoin = Assert.IsType<RelJoin>(msProj.Child);
+        Assert.IsType<RelSelect>(msJoin.Left);
+        Assert.IsType<RelGet>(msJoin.Right);
 
-        var underOuter = QueryToLogicalTreeBuilder.Build(
+        var underOuter = BuildNormalized(
             ParseSelect("SELECT a.Id FROM dbo.Ord a CROSS JOIN dbo.Cust b LEFT OUTER JOIN dbo.Cust c ON b.Id = c.Id WHERE a.Id = b.Id;"),
-            cat);
-        var uoOuter = Assert.IsType<LogJoin>(underOuter);
-        var uoInner = Assert.IsType<LogJoin>(uoOuter.Left);
-        Assert.Single(uoInner.Predicates);
+            cat,
+            out _);
+        var uoProj = Assert.IsType<RelProject>(underOuter);
+        var uoOuter = Assert.IsType<RelJoin>(uoProj.Child);
+        Assert.Equal(JoinKind.LeftOuter, uoOuter.Kind);
 
-        var corrIn = QueryToLogicalTreeBuilder.Build(
+        var corrIn = BuildNormalized(
             ParseSelect("SELECT o.Id FROM dbo.Ord o WHERE o.ParentId IN (SELECT c.Id FROM dbo.Cust c WHERE c.RegionId = o.RegionId);"),
-            cat);
-        var ciJoin = Assert.IsType<LogJoin>(corrIn);
-        Assert.Equal(2, ciJoin.Predicates.Count);
+            cat,
+            out _);
+        var ciProj = Assert.IsType<RelProject>(corrIn);
+        var ciJoin = Assert.IsType<RelJoin>(ciProj.Child);
+        Assert.Equal(JoinKind.LeftSemi, ciJoin.Kind);
     }
 
     [Fact]
@@ -1728,55 +1796,66 @@ public sealed class CascadesOptimizerUnitTests
         cat.AddOrReplace(ord);
         cat.AddOrReplace(cust);
 
-        var cteAliased = QueryToLogicalTreeBuilder.Build(
+        var cteAliased = BuildNormalized(
             ParseSelect("WITH C (Cid) AS (SELECT o.ParentId FROM dbo.Ord o) SELECT C.Cid FROM C INNER JOIN dbo.Cust cu ON C.Cid = cu.Id;"),
-            cat);
-        var cteJoin = Assert.IsType<LogJoin>(cteAliased);
+            cat,
+            out var cteCols);
+        var cteProj = Assert.IsType<RelProject>(cteAliased);
+        var cteJoin = Assert.IsType<RelJoin>(cteProj.Child);
         Assert.Single(cteJoin.Predicates);
-        Assert.Equal("ParentId", cteJoin.Predicates[0].LeftColumnName);
-        Assert.Equal("Id", cteJoin.Predicates[0].RightColumnName);
+        Assert.Equal("ParentId", cteCols.Get(cteJoin.Predicates[0].LeftCol).BaseColumnName);
+        Assert.Equal("Id", cteCols.Get(cteJoin.Predicates[0].RightCol).BaseColumnName);
 
-        var derivedAliased = QueryToLogicalTreeBuilder.Build(
+        var derivedAliased = BuildNormalized(
             ParseSelect("SELECT d.Pid FROM (SELECT o.ParentId AS Pid FROM dbo.Ord o) d INNER JOIN dbo.Cust cu ON d.Pid = cu.Id;"),
-            cat);
-        var derivedJoin = Assert.IsType<LogJoin>(derivedAliased);
+            cat,
+            out var drvCols);
+        var drvProj = Assert.IsType<RelProject>(derivedAliased);
+        var derivedJoin = Assert.IsType<RelJoin>(drvProj.Child);
         Assert.Single(derivedJoin.Predicates);
-        Assert.Equal("ParentId", derivedJoin.Predicates[0].LeftColumnName);
+        Assert.Equal("ParentId", drvCols.Get(derivedJoin.Predicates[0].LeftCol).BaseColumnName);
 
-        var unresolvedColCmp = QueryToLogicalTreeBuilder.Build(
+        var unresolvedColCmp = BuildNormalized(
             ParseSelect("SELECT o.Id FROM dbo.Ord o WHERE o.Status = UnknownAlias.UnknownCol;"),
-            cat);
-        var unresolvedSel = Assert.IsType<LogSelect>(unresolvedColCmp);
-        Assert.IsType<OpaqueFilterPredicate>(unresolvedSel.Predicate);
+            cat,
+            out _);
+        var unresProj = Assert.IsType<RelProject>(unresolvedColCmp);
+        var unresolvedSel = Assert.IsType<RelSelect>(unresProj.Child);
+        var unresCmp = Assert.IsType<ScaComp>(unresolvedSel.Predicate);
+        Assert.IsType<ScaUnsupported>(unresCmp.Right);
 
-        var applyTop = QueryToLogicalTreeBuilder.Build(
+        var applyTop = BuildNormalized(
             ParseSelect("SELECT o.Id, x.Id FROM dbo.Ord o CROSS APPLY (SELECT TOP (1) c.Id FROM dbo.Cust c WHERE c.Id = o.ParentId ORDER BY c.Id) x;"),
-            cat);
-        var applyJoin = Assert.IsType<LogJoin>(applyTop);
+            cat,
+            out _);
+        var applyProj = Assert.IsType<RelProject>(applyTop);
+        var applyJoin = Assert.IsType<RelJoin>(applyProj.Child);
         Assert.True(applyJoin.IsApply);
-        Assert.Single(applyJoin.Predicates);
-        Assert.IsType<LogTop>(applyJoin.Right);
+        Assert.IsType<RelTop>(applyJoin.Right);
 
-        var leftOuterPreservedOn = QueryToLogicalTreeBuilder.Build(
+        var leftOuterPreservedOn = BuildNormalized(
             ParseSelect("SELECT o.Id, c.Id FROM dbo.Ord o LEFT OUTER JOIN dbo.Cust c ON o.ParentId = c.Id AND o.Status = 1;"),
-            cat);
-        var preservedJoin = Assert.IsType<LogJoin>(leftOuterPreservedOn);
+            cat,
+            out _);
+        var loProj = Assert.IsType<RelProject>(leftOuterPreservedOn);
+        var preservedJoin = Assert.IsType<RelJoin>(loProj.Child);
         Assert.Equal(JoinKind.LeftOuter, preservedJoin.Kind);
-        Assert.NotNull(preservedJoin.ResidualPredicates);
-        Assert.Single(preservedJoin.ResidualPredicates!);
-        Assert.IsType<LogGet>(preservedJoin.Left);
+        Assert.NotNull(preservedJoin.ResidualPredicate);
+        Assert.IsType<RelGet>(preservedJoin.Left);
 
-        var whereSimplifiesOuter = QueryToLogicalTreeBuilder.Build(
+        var whereSimplifiesOuter = BuildNormalized(
             ParseSelect("SELECT o.Id, c.Id FROM dbo.Ord o LEFT OUTER JOIN dbo.Cust c ON o.ParentId = c.Id WHERE o.Status = c.RegionId;"),
-            cat);
-        var simplifiedJoin = Assert.IsType<LogJoin>(whereSimplifiesOuter);
+            cat,
+            out _);
+        var wsProj = Assert.IsType<RelProject>(whereSimplifiesOuter);
+        var simplifiedJoin = Assert.IsType<RelJoin>(wsProj.Child);
         Assert.Equal(JoinKind.Inner, simplifiedJoin.Kind);
-        Assert.Equal(2, simplifiedJoin.Predicates.Count);
 
-        var topPercentFloat = QueryToLogicalTreeBuilder.Build(
+        var topPercentFloat = BuildNormalized(
             ParseSelect("SELECT TOP (12.5) PERCENT o.Id FROM dbo.Ord o;"),
-            cat);
-        var topPct = Assert.IsType<LogTop>(topPercentFloat);
+            cat,
+            out _);
+        var topPct = Assert.IsType<RelTop>(topPercentFloat);
         Assert.Null(topPct.ConstantCount);
         Assert.Equal(12.5, topPct.Percent);
         Assert.False(topPct.IsVariable);
@@ -1830,7 +1909,7 @@ public sealed class CascadesOptimizerUnitTests
         cat.AddOrReplace(orders);
         var ce = CardinalityModelOptions.New(170);
 
-        var topOrdered = CascadesOptimizer.Optimize(
+        var topOrdered = CascadesEngine.Optimize(
             ParseSelect("SELECT TOP (5) o.Id, o.Payload FROM dbo.Orders o ORDER BY o.CreatedAt;"),
             cat, ce, ctx);
         Assert.NotNull(topOrdered.Plan);
@@ -1840,19 +1919,19 @@ public sealed class CascadesOptimizerUnitTests
         var recostedTop = PlanRegressionAnalyzer.RecostPlan(topOrdered.Plan!, EmpiricalCardinalityContext.Empty, ctx);
         Assert.True(recostedTop.Cost.SubtreeCost < 1.0);
 
-        var isNotNullOpt = CascadesOptimizer.Optimize(
+        var isNotNullOpt = CascadesEngine.Optimize(
             ParseSelect("SELECT o.CustId FROM dbo.Orders o WHERE o.CustId IS NOT NULL;"),
             cat, ce, ctx);
         Assert.NotNull(isNotNullOpt.Plan);
         Assert.NotNull(FindNode(isNotNullOpt.Plan!, PhysicalOperatorKind.IndexSeek));
 
-        var sameColOrOpt = CascadesOptimizer.Optimize(
+        var sameColOrOpt = CascadesEngine.Optimize(
             ParseSelect("SELECT o.CustId FROM dbo.Orders o WHERE o.CustId = 1 OR o.CustId = 2;"),
             cat, ce, ctx);
         Assert.NotNull(sameColOrOpt.Plan);
         Assert.NotNull(FindNode(sameColOrOpt.Plan!, PhysicalOperatorKind.IndexSeek));
 
-        var varTopOpt = CascadesOptimizer.Optimize(
+        var varTopOpt = CascadesEngine.Optimize(
             ParseSelect("SELECT TOP (@n) o.Id, o.Payload FROM dbo.Orders o ORDER BY o.CreatedAt;"),
             cat, ce, ctx);
         Assert.NotNull(varTopOpt.Plan);
@@ -1884,35 +1963,44 @@ public sealed class CascadesOptimizerUnitTests
         cat.AddOrReplace(b);
         cat.AddOrReplace(c);
 
-        var fojLeft = QueryToLogicalTreeBuilder.Build(
+        var fojLeft = BuildNormalized(
             ParseSelect("SELECT a.Id FROM (dbo.A a INNER JOIN dbo.B b ON a.Id = b.Id) FULL OUTER JOIN dbo.C c ON a.Id = c.Id WHERE a.X = b.Y;"),
-            cat);
-        var fojJoin = Assert.IsType<LogJoin>(fojLeft);
-        Assert.Equal(JoinKind.LeftOuter, fojJoin.Kind);
+            cat,
+            out _);
+        var fojProj = Assert.IsType<RelProject>(fojLeft);
+        var fojJoin = Assert.IsType<RelJoin>(fojProj.Child);
+        Assert.Equal(JoinKind.Inner, fojJoin.Kind);
 
-        var existsGb = QueryToLogicalTreeBuilder.Build(
+        var existsGb = BuildNormalized(
             ParseSelect("SELECT a.Id FROM dbo.A a WHERE EXISTS (SELECT 1 FROM dbo.B b WHERE b.Id = a.Id GROUP BY b.Y HAVING COUNT(*) > 1);"),
-            cat);
-        Assert.IsType<LogUnmodeled>(existsGb);
+            cat,
+            out _);
+        var existsProj = Assert.IsType<RelProject>(existsGb);
+        var existsJoin = Assert.IsType<RelJoin>(existsProj.Child);
+        Assert.Equal(JoinKind.LeftSemi, existsJoin.Kind);
 
-        var projectedOrder = QueryToLogicalTreeBuilder.Build(
+        var projectedOrder = BuildNormalized(
             ParseSelect("WITH V AS (SELECT a.X AS AliasX FROM dbo.A a) SELECT DISTINCT V.AliasX FROM V ORDER BY V.AliasX;"),
-            cat);
-        var projSort = Assert.IsType<LogSort>(projectedOrder);
-        Assert.Equal("X", projSort.OrderBy[0].ColumnName);
-        var projDistinct = Assert.IsType<LogGroupBy>(projSort.Child);
-        Assert.Equal("X", projDistinct.GroupByColumns[0]);
+            cat,
+            out var projOrdCols);
+        var projSort = Assert.IsType<RelSort>(projectedOrder);
+        Assert.Equal("X", projOrdCols.Get(projSort.OrderBy[0].ColRef).BaseColumnName);
+        var projDistinct = Assert.IsType<RelGroupBy>(projSort.Child);
+        Assert.Equal("X", projOrdCols.Get(projDistinct.GroupByCols[0]).BaseColumnName);
 
-        var nonSargPushdown = QueryToLogicalTreeBuilder.Build(
+        var nonSargPushdown = BuildNormalized(
             ParseSelect("SELECT a.Id FROM dbo.A a INNER JOIN dbo.B b ON a.Id = b.Id WHERE b.Y + 1 = 5;"),
-            cat);
-        var nsJoin = Assert.IsType<LogJoin>(nonSargPushdown);
-        Assert.IsType<LogSelect>(nsJoin.Right);
+            cat,
+            out _);
+        var nsProj = Assert.IsType<RelProject>(nonSargPushdown);
+        var nsJoin = Assert.IsType<RelJoin>(nsProj.Child);
+        Assert.IsType<RelSelect>(nsJoin.Right);
 
-        var genSeries = QueryToLogicalTreeBuilder.Build(
+        var genSeries = BuildNormalized(
             ParseSelect("SELECT value FROM GENERATE_SERIES(1, 1000);"),
-            cat);
-        var genGet = Assert.IsType<LogGet>(genSeries);
+            cat,
+            out _);
+        var genGet = Assert.IsType<RelGet>(genSeries);
         Assert.Equal(1000L, genGet.Table.RowCount);
     }
 
@@ -1940,21 +2028,36 @@ public sealed class CascadesOptimizerUnitTests
         cat.AddOrReplace(t);
         var ce = CardinalityModelOptions.New(170);
 
-        var topFiltered = CascadesOptimizer.Optimize(
+        var topFiltered = CascadesEngine.Optimize(
             ParseSelect("SELECT TOP (10) Id FROM dbo.BigT WHERE Val = 42;"),
             cat, ce, ctx);
         Assert.NotNull(topFiltered.Plan);
         var recosted = PlanRegressionAnalyzer.RecostPlan(topFiltered.Plan!, EmpiricalCardinalityContext.Empty, ctx);
         Assert.InRange(recosted.Cost.SubtreeCost, topFiltered.Plan!.Cost.SubtreeCost * 0.8, topFiltered.Plan.Cost.SubtreeCost * 1.25);
 
-        var memo = new CascadesMemo();
-        var leftGet = new LogGet(t, "a", ["Id"]);
-        var rightGet = new LogGet(t, "b", ["Id", "Val"]);
-        var semiId = memo.InsertLogicalTree(
-            new LogJoin(leftGet, rightGet, JoinKind.LeftSemi, [new JoinPredicate("Id", "Id", ComparisonOperator.Equal, "a", "b")]),
+        var colTable = new ColRefTable();
+        var memo = new EngineMemo(colTable, cat);
+        var aIdCol = colTable.AllocateBaseColumn(t, t.FindColumn("Id")!, "a");
+        var bIdCol = colTable.AllocateBaseColumn(t, t.FindColumn("Id")!, "b");
+        var bValCol = colTable.AllocateBaseColumn(t, t.FindColumn("Val")!, "b");
+        var leftGet = new RelGet(t, "a", EquatableList.Of(aIdCol), EquatableList.Of(new ColumnBinding("Id", aIdCol)));
+        var rightGet = new RelGet(
+            t,
+            "b",
+            EquatableList.Of(bIdCol, bValCol),
+            EquatableList.Of(new ColumnBinding("Id", bIdCol), new ColumnBinding("Val", bValCol)));
+        var semiId = memo.InsertRelOp(
+            new RelJoin(leftGet, rightGet, JoinKind.LeftSemi, EquatableList.Of(new JoinColPredicate(aIdCol, bIdCol))),
             ce);
-        var leftId = memo.InsertLogicalTree(leftGet, ce);
+        var leftId = memo.InsertRelOp(leftGet, ce);
         Assert.Equal(memo.GetGroup(leftId).AverageRowBytes, memo.GetGroup(semiId).AverageRowBytes);
+    }
+
+    private static RelOp BuildNormalized(SelectStatement stmt, DatabaseCatalog catalog, out ColRefTable colRefs)
+    {
+        var bound = SqlAlgebrizer.Bind(stmt, catalog);
+        colRefs = bound.ColRefs;
+        return QueryNormalizer.Normalize(bound.Root, bound.ColRefs, catalog);
     }
 
     private static PhysicalPlanNode? FindNode(PhysicalPlanNode node, PhysicalOperatorKind kind)

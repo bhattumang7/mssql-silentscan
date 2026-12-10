@@ -6,6 +6,7 @@ using SilentScan.Core.Optimizer.Cardinality;
 using SilentScan.Core.Optimizer.Cascades;
 using SilentScan.Core.Optimizer.Costing;
 using SilentScan.Core.Optimizer.Ir;
+using SilentScan.Core.Predicates;
 
 namespace SilentScan.Core.Optimizer.Engine.Costing;
 
@@ -15,6 +16,7 @@ public enum EngineNonParallelReason
     MaxDopOne,
     TableVariableModification,
     NonInlineableScalarUdf,
+    NonParallelIntrinsic,
     FastForwardCursor,
     TraceFlag8687,
     CostBelowThreshold,
@@ -69,8 +71,44 @@ public static class EngineCostingPipeline
             return EngineNonParallelReason.NonInlineableScalarUdf;
         }
 
+        if (TreeContainsNonParallelIntrinsic(root))
+        {
+            return EngineNonParallelReason.NonParallelIntrinsic;
+        }
+
         return EngineNonParallelReason.None;
     }
+
+    private static bool TreeContainsNonParallelIntrinsic(RelOp op) => op switch
+    {
+        RelSelect sel => ScalarContainsNonParallelIntrinsic(sel.Predicate) || TreeContainsNonParallelIntrinsic(sel.Child),
+        RelProject proj => proj.Assignments.Any(a => ScalarContainsNonParallelIntrinsic(a.Expression)) || TreeContainsNonParallelIntrinsic(proj.Child),
+        RelJoin join => (join.ResidualPredicate is not null && ScalarContainsNonParallelIntrinsic(join.ResidualPredicate))
+            || TreeContainsNonParallelIntrinsic(join.Left)
+            || TreeContainsNonParallelIntrinsic(join.Right),
+        RelGroupBy gb => TreeContainsNonParallelIntrinsic(gb.Child),
+        RelSort sort => TreeContainsNonParallelIntrinsic(sort.Child),
+        RelSequenceProject seq => TreeContainsNonParallelIntrinsic(seq.Child),
+        RelTop top => TreeContainsNonParallelIntrinsic(top.Child),
+        RelSpool sp => TreeContainsNonParallelIntrinsic(sp.Child),
+        RelUnionAll u => TreeContainsNonParallelIntrinsic(u.Left) || TreeContainsNonParallelIntrinsic(u.Right),
+        _ => false,
+    };
+
+    private static bool ScalarContainsNonParallelIntrinsic(ScalarOp expr) => expr switch
+    {
+        ScaIntrinsic fn => ForcedSerialScanner.NonParallelizableIntrinsicFunctionNames.Contains(fn.FunctionName)
+            || fn.Arguments.Any(ScalarContainsNonParallelIntrinsic),
+        ScaComp cmp => ScalarContainsNonParallelIntrinsic(cmp.Left) || ScalarContainsNonParallelIntrinsic(cmp.Right),
+        ScaLogical log => log.Children.Any(ScalarContainsNonParallelIntrinsic),
+        ScaArithmetic ar => ScalarContainsNonParallelIntrinsic(ar.Left) || ScalarContainsNonParallelIntrinsic(ar.Right),
+        ScaConvert cv => ScalarContainsNonParallelIntrinsic(cv.Child),
+        ScaCollate cl => ScalarContainsNonParallelIntrinsic(cl.Child),
+        ScaIsNull isNull => ScalarContainsNonParallelIntrinsic(isNull.Child),
+        ScaCase cs => cs.Branches.Any(b => ScalarContainsNonParallelIntrinsic(b.When) || ScalarContainsNonParallelIntrinsic(b.Then))
+            || (cs.Else is not null && ScalarContainsNonParallelIntrinsic(cs.Else)),
+        _ => false,
+    };
 
     public static PhysicalPlanNode ApplyRowGoal(
         PhysicalPlanNode plan,

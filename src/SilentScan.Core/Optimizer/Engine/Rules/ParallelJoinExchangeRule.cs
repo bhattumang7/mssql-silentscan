@@ -98,7 +98,8 @@ public sealed class ParallelJoinExchangeRule : IEngineRule
         yield return EngineSubstitute.FromPhysical(
             new DeliveredPlan(repartHashNode, EquatableList<ColRefSortKey>.Empty, ColRefSet.Empty, IsParallel: true, IsBatchMode: false));
 
-        if (leftGroup.EstimatedRows * 10.0 < rightGroup.EstimatedRows)
+        if (join.Kind is JoinKind.Inner or JoinKind.RightOuter
+            && leftGroup.EstimatedRows * 10.0 < rightGroup.EstimatedRows)
         {
             var broadcastCost = OperatorCostModel.CostExchange(
                 buildPlan.Node.Cost, leftGroup.EstimatedRows * ctx.EffectiveDop, leftGroup.AverageRowBytes,

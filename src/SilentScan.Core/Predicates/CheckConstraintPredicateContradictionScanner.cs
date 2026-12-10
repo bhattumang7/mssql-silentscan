@@ -1,6 +1,8 @@
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 using SilentScan.Core.Catalog;
 using SilentScan.Core.Lineage;
+using SilentScan.Core.Optimizer.Algebrizer;
+using SilentScan.Core.Optimizer.Ir;
 using SilentScan.Core.Parsing;
 using SilentScan.Core.Predicates.Normalization;
 using SilentScan.Core.TypeInference;
@@ -32,12 +34,14 @@ public static class CheckConstraintPredicateContradictionScanner
     internal sealed class Rule : IModuleRule
     {
         private readonly Dictionary<(string Table, string Column), List<(string ConstraintName, NumericValueRangeSet Domain)>> _domains;
+        private readonly DatabaseCatalog _catalog;
 
         public List<CheckConstraintPredicateContradictionFinding> Findings { get; } = [];
 
         public Rule(string sourcePath, DatabaseCatalog catalog)
         {
             SourcePath = sourcePath;
+            _catalog = catalog;
             _domains = BuildDomains(catalog);
         }
 
@@ -66,22 +70,22 @@ public static class CheckConstraintPredicateContradictionScanner
         public void OnLeaveCreateOrAlterViewStatement(CreateOrAlterViewStatement node, ModuleWalker walker) => _moduleDepth--;
 
         public void OnEnterQuerySpecificationScope(QuerySpecification node, ScopeChain scopeChain, ModuleWalker walker) =>
-            Inspect(node.WhereClause?.SearchCondition, scopeChain, walker);
+            Inspect(node.WhereClause?.SearchCondition, scopeChain, walker, node);
 
         public void OnEnterUpdateStatementScope(UpdateStatement node, ScopeChain scopeChain, ModuleWalker walker) =>
-            Inspect(node.UpdateSpecification.WhereClause?.SearchCondition, scopeChain, walker);
+            Inspect(node.UpdateSpecification.WhereClause?.SearchCondition, scopeChain, walker, querySpec: null);
 
         public void OnEnterDeleteStatementScope(DeleteStatement node, ScopeChain scopeChain, ModuleWalker walker) =>
-            Inspect(node.DeleteSpecification.WhereClause?.SearchCondition, scopeChain, walker);
+            Inspect(node.DeleteSpecification.WhereClause?.SearchCondition, scopeChain, walker, querySpec: null);
 
-        private void Inspect(BooleanExpression? searchCondition, ScopeChain scopeChain, ModuleWalker walker)
+        private void Inspect(BooleanExpression? searchCondition, ScopeChain scopeChain, ModuleWalker walker, QuerySpecification? querySpec)
         {
             if (searchCondition is null)
             {
                 return;
             }
 
-            if (Classify(searchCondition, scopeChain, walker) is not { } evidence)
+            if ((Classify(searchCondition, scopeChain, walker) ?? TryClassifyViaConstraintProperty(searchCondition, scopeChain, walker, querySpec)) is not { } evidence)
             {
                 return;
             }
@@ -94,6 +98,150 @@ public static class CheckConstraintPredicateContradictionScanner
             Findings.Add(new CheckConstraintPredicateContradictionFinding(
                 evidence.Kind, evidence.TableQualifiedName, evidence.ColumnName, evidence.ConstraintName,
                 SourcePath, evidence.Node.StartLine, evidence.Node.StartColumn));
+        }
+
+        private Evidence? TryClassifyViaConstraintProperty(
+            BooleanExpression searchCondition,
+            ScopeChain scopeChain,
+            ModuleWalker walker,
+            QuerySpecification? querySpec)
+        {
+            if (_moduleDepth == 0 || _catalog.CheckConstraints.Count == 0)
+            {
+                return null;
+            }
+
+            if (querySpec is not null && (HasOuterJoin(querySpec.FromClause) || HasGroupingSets(querySpec.GroupByClause)))
+            {
+                return null;
+            }
+
+            var baseTableNames = querySpec is not null ? CollectDirectBaseTableNames(querySpec.FromClause) : null;
+
+            var refs = new ColumnReferenceCollector();
+            searchCondition.Accept(refs);
+            CatalogTable? targetTable = null;
+            var colTable = new ColRefTable();
+            var colMap = new Dictionary<string, ColRefId>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var colExpr in refs.Columns)
+            {
+                if (walker.ResolveCatalogColumn(colExpr, scopeChain) is not { } resolved)
+                {
+                    continue;
+                }
+
+                if (baseTableNames is not null && !baseTableNames.Contains(resolved.TableQualifiedName))
+                {
+                    return null;
+                }
+
+                var table = _catalog.Find(resolved.TableQualifiedName);
+                if (table is null)
+                {
+                    continue;
+                }
+
+                targetTable ??= table;
+                if (!string.Equals(targetTable.QualifiedName, table.QualifiedName, StringComparison.OrdinalIgnoreCase))
+                {
+                    return null;
+                }
+
+                if (!colMap.ContainsKey(resolved.Column.Name))
+                {
+                    colMap[resolved.Column.Name] = colTable.AllocateBaseColumn(targetTable, resolved.Column, targetTable.Name);
+                }
+            }
+
+            if (targetTable is null || colMap.Count == 0)
+            {
+                return null;
+            }
+
+            var bindings = colMap.Select(kv => new ColumnBinding(kv.Key, kv.Value)).ToList();
+            var tableProp = ConstraintProperty.ExtractFromTableConstraints(_catalog, targetTable, bindings, colTable);
+            if (tableProp.Domains.Count == 0)
+            {
+                return null;
+            }
+
+            var pred = SqlAlgebrizer.BindStandaloneFilter(searchCondition, colMap, colTable);
+            var predProp = ConstraintProperty.ExtractFromScalar(pred, ColRefEquivalenceClasses.Empty);
+            if (!tableProp.Intersect(predProp).IsContradiction)
+            {
+                return null;
+            }
+
+            var firstCol = colMap.Keys.First();
+            var constraintName = _catalog.CheckConstraints
+                .FirstOrDefault(c => !c.IsDisabled && !c.IsNotTrusted && string.Equals(c.TableQualifiedName, targetTable.QualifiedName, StringComparison.OrdinalIgnoreCase))
+                ?.ConstraintName ?? "CK_Constraint";
+            return new Evidence(
+                targetTable.QualifiedName,
+                firstCol,
+                constraintName,
+                CheckConstraintPredicateContradictionKind.CheckConstraintInterval,
+                searchCondition);
+        }
+
+        private static bool HasOuterJoin(FromClause? from) =>
+            from?.TableReferences.Any(HasOuterJoinInRef) == true;
+
+        private static bool HasOuterJoinInRef(TableReference tr) => tr switch
+        {
+            QualifiedJoin qj => qj.QualifiedJoinType is QualifiedJoinType.LeftOuter or QualifiedJoinType.RightOuter or QualifiedJoinType.FullOuter
+                || HasOuterJoinInRef(qj.FirstTableReference)
+                || HasOuterJoinInRef(qj.SecondTableReference),
+            JoinParenthesisTableReference p => HasOuterJoinInRef(p.Join),
+            _ => false,
+        };
+
+        private static bool HasGroupingSets(GroupByClause? gb) =>
+            gb?.GroupingSpecifications.Any(gs => gs is GroupingSetsGroupingSpecification or RollupGroupingSpecification or CubeGroupingSpecification) == true;
+
+        private static HashSet<string> CollectDirectBaseTableNames(FromClause? from)
+        {
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (from is null)
+            {
+                return names;
+            }
+
+            foreach (var tr in from.TableReferences)
+            {
+                CollectTableNames(tr, names);
+            }
+
+            return names;
+        }
+
+        private static void CollectTableNames(TableReference tr, HashSet<string> names)
+        {
+            switch (tr)
+            {
+                case NamedTableReference n:
+                    names.Add(SilentScan.Core.Common.SchemaObjectNameHelper.Qualify(n.SchemaObject));
+                    break;
+                case QualifiedJoin qj:
+                    CollectTableNames(qj.FirstTableReference, names);
+                    CollectTableNames(qj.SecondTableReference, names);
+                    break;
+                case JoinParenthesisTableReference p:
+                    CollectTableNames(p.Join, names);
+                    break;
+            }
+        }
+
+        private sealed class ColumnReferenceCollector : TSqlFragmentVisitor
+        {
+            public List<ColumnReferenceExpression> Columns { get; } = [];
+
+            public override void ExplicitVisit(ColumnReferenceExpression node)
+            {
+                Columns.Add(node);
+                base.ExplicitVisit(node);
+            }
         }
 
         private Evidence? Classify(BooleanExpression node, ScopeChain scopeChain, ModuleWalker walker)

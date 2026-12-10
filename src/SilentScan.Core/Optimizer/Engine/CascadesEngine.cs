@@ -56,9 +56,9 @@ public static class CascadesEngine
         ArgumentNullException.ThrowIfNull(ceOptions);
         ArgumentNullException.ThrowIfNull(costContext);
 
-        if (rootOp is RelUnmodeled unmodeled)
+        if (FindUnmodeledReason(rootOp) is { } unmodeledReason)
         {
-            return new OptimizationResult(null, OptimizationStage.Unmodeled, true, unmodeled.Reason);
+            return new OptimizationResult(null, OptimizationStage.Unmodeled, true, unmodeledReason);
         }
 
         var activeRegistry = registry ?? EngineRuleRegistry.CreateDefault();
@@ -72,6 +72,8 @@ public static class CascadesEngine
         var forceMerge = HasJoinHint(effectiveHints, OptimizerHintKind.MergeJoin);
         var forceLoop = HasJoinHint(effectiveHints, OptimizerHintKind.LoopJoin);
         var forceOrder = HasJoinHint(effectiveHints, OptimizerHintKind.ForceOrder);
+        var forceOrderGroup = HasJoinHint(effectiveHints, OptimizerHintKind.OrderGroup);
+        var forceHashGroup = HasJoinHint(effectiveHints, OptimizerHintKind.HashGroup);
         var disableRowGoal = StatementHints.UsesHint(hintList, "DISABLE_OPTIMIZER_ROWGOAL")
             || StatementHints.QueryTraceOnFlags(hintList).Contains(4138);
         var preferParallel = StatementHints.UsesHint(hintList, "ENABLE_PARALLEL_PLAN_PREFERENCE")
@@ -87,7 +89,8 @@ public static class CascadesEngine
             var trivialPlan = RunOptimizeTasks(
                 memo, rootGroupId, rootSerialReq, EngineStage.TrivialPlan, ceOptions, trivialCtx,
                 activeRegistry, allowJoinCommute: false, allowBushy: false, allowMergeJoin: false,
-                forceHash: false, forceMerge: false, forceLoop: false);
+                forceHash: false, forceMerge: false, forceLoop: false, disableRowGoal: disableRowGoal,
+                forceOrderGroup: forceOrderGroup, forceHashGroup: forceHashGroup);
             if (trivialPlan is not null && (trivialPlan.Node.Cost.SubtreeCost < 0.1 || trivialPlan.Node.Cost.SubtreeCost <= costContext.CostThresholdForParallelism))
             {
                 return new OptimizationResult(trivialPlan.Node, OptimizationStage.TrivialPlan, false);
@@ -103,7 +106,8 @@ public static class CascadesEngine
             bestPlan = RunOptimizeTasks(
                 memo, rootGroupId, rootSerialReq, EngineStage.Search0, ceOptions, costContext with { EffectiveDop = 1 },
                 activeRegistry, allowJoinCommute: false, allowBushy: false, allowMergeJoin: false,
-                forceHash, forceMerge, forceLoop);
+                forceHash, forceMerge, forceLoop, disableRowGoal: disableRowGoal,
+                forceOrderGroup: forceOrderGroup, forceHashGroup: forceHashGroup);
             completedStage = OptimizationStage.Search0;
             if (bestPlan is not null && bestPlan.Node.Cost.SubtreeCost <= Search0StopThreshold)
             {
@@ -117,7 +121,8 @@ public static class CascadesEngine
         var search1Serial = RunOptimizeTasks(
             memo, rootGroupId, rootSerialReq, EngineStage.Search1, ceOptions, costContext with { EffectiveDop = 1 },
             activeRegistry, allowJoinCommute: commute, allowBushy: false, allowMergeJoin: true,
-            forceHash, forceMerge, forceLoop);
+            forceHash, forceMerge, forceLoop, disableRowGoal: disableRowGoal,
+            forceOrderGroup: forceOrderGroup, forceHashGroup: forceHashGroup);
         if (search1Serial is not null && (bestPlan is null || search1Serial.Node.Cost.SubtreeCost < bestPlan.Node.Cost.SubtreeCost))
         {
             bestPlan = search1Serial;
@@ -131,7 +136,8 @@ public static class CascadesEngine
             var search1Parallel = RunOptimizeTasks(
                 memo, rootGroupId, rootParallelReq, EngineStage.Search1, ceOptions, costContext,
                 activeRegistry, allowJoinCommute: commute, allowBushy: false, allowMergeJoin: true,
-                forceHash, forceMerge, forceLoop);
+                forceHash, forceMerge, forceLoop, disableRowGoal: disableRowGoal,
+                forceOrderGroup: forceOrderGroup, forceHashGroup: forceHashGroup);
             if (search1Parallel is not null && (bestPlan is null || search1Parallel.Node.Cost.SubtreeCost < bestPlan.Node.Cost.SubtreeCost))
             {
                 bestPlan = search1Parallel;
@@ -148,7 +154,8 @@ public static class CascadesEngine
         var search2Serial = RunOptimizeTasks(
             memo, rootGroupId, rootSerialReq, EngineStage.Search2, ceOptions, costContext with { EffectiveDop = 1 },
             activeRegistry, allowJoinCommute: commute, allowBushy: commute, allowMergeJoin: true,
-            forceHash, forceMerge, forceLoop);
+            forceHash, forceMerge, forceLoop, disableRowGoal: disableRowGoal,
+            forceOrderGroup: forceOrderGroup, forceHashGroup: forceHashGroup);
         if (search2Serial is not null && (bestPlan is null || search2Serial.Node.Cost.SubtreeCost < bestPlan.Node.Cost.SubtreeCost))
         {
             bestPlan = search2Serial;
@@ -162,7 +169,8 @@ public static class CascadesEngine
             var search2Parallel = RunOptimizeTasks(
                 memo, rootGroupId, rootParallelReq, EngineStage.Search2, ceOptions, costContext,
                 activeRegistry, allowJoinCommute: commute, allowBushy: commute, allowMergeJoin: true,
-                forceHash, forceMerge, forceLoop);
+                forceHash, forceMerge, forceLoop, disableRowGoal: disableRowGoal,
+                forceOrderGroup: forceOrderGroup, forceHashGroup: forceHashGroup);
             if (search2Parallel is not null && (bestPlan is null || search2Parallel.Node.Cost.SubtreeCost < bestPlan.Node.Cost.SubtreeCost))
             {
                 bestPlan = search2Parallel;
@@ -268,7 +276,10 @@ public static class CascadesEngine
         bool allowMergeJoin,
         bool forceHash,
         bool forceMerge,
-        bool forceLoop)
+        bool forceLoop,
+        bool disableRowGoal = false,
+        bool forceOrderGroup = false,
+        bool forceHashGroup = false)
     {
         var active = new HashSet<(int GroupId, RequiredProperties Required, EngineStage Stage)>();
         var taskBudget = 0;
@@ -321,7 +332,10 @@ public static class CascadesEngine
                         forceHash,
                         forceMerge,
                         forceLoop,
-                        (childId, childReq) => OptimizeGroup(childId, childReq, bestCost));
+                        (childId, childReq) => OptimizeGroup(childId, childReq, bestCost),
+                        disableRowGoal,
+                        forceOrderGroup,
+                        forceHashGroup);
 
                     foreach (var rule in registry.GetMatchingRules(expr, EngineRuleKind.Implementation, stage, ruleCtx))
                     {
@@ -355,9 +369,24 @@ public static class CascadesEngine
         return OptimizeGroup(rootGroupId, rootRequired, double.PositiveInfinity);
     }
 
+    private static string? FindUnmodeledReason(RelOp op) => op switch
+    {
+        RelUnmodeled u => u.Reason,
+        RelSelect s => FindUnmodeledReason(s.Child),
+        RelProject p => FindUnmodeledReason(p.Child),
+        RelSort so => FindUnmodeledReason(so.Child),
+        RelTop t => FindUnmodeledReason(t.Child),
+        RelGroupBy g => FindUnmodeledReason(g.Child),
+        RelSequenceProject sq => FindUnmodeledReason(sq.Child),
+        RelSpool sp => FindUnmodeledReason(sp.Child),
+        RelJoin j => FindUnmodeledReason(j.Left) ?? FindUnmodeledReason(j.Right),
+        RelUnionAll ua => FindUnmodeledReason(ua.Left) ?? FindUnmodeledReason(ua.Right),
+        _ => null,
+    };
+
     private static bool IsTrivialPlanEligible(RelOp op) => op switch
     {
-        RelGet => true,
+        RelGet get => get.Table.Indexes.Count(i => !i.IsDisabled) <= 1,
         RelConstTableGet => true,
         RelSelect sel => IsTrivialPlanEligible(sel.Child),
         RelProject proj => IsTrivialPlanEligible(proj.Child),

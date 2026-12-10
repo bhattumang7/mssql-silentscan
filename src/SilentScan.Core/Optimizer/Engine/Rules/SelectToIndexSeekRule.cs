@@ -35,21 +35,48 @@ public sealed class SelectToIndexSeekRule : IEngineRule
 
         if (!forceSeek)
         {
-            var childPlan = context.OptimizeChild(childId, new RequiredProperties(EquatableList<ColRefSortKey>.Empty, parallel));
+            var childGoal = context.RequiredProperties.RowGoal > 0.0
+                ? PhysicalProperties.CalculateChildRowGoal(childGroup.EstimatedRows, group.EstimatedRows, context.RequiredProperties.RowGoal)
+                : 0.0;
+            var childPlan = context.OptimizeChild(
+                childId,
+                new RequiredProperties(context.RequiredProperties.RequiredOrder, parallel, childGoal));
             if (childPlan is not null)
             {
-                var filterCost = OperatorCostModel.CostFilter(childPlan.Node.Cost, childGroup.EstimatedRows, ctx);
-                var filterNode = new PhysicalPlanNode(
-                    PhysicalOperatorKind.Filter,
-                    "Filter",
-                    group.EstimatedRows,
-                    group.AverageRowBytes,
-                    filterCost,
-                    [childPlan.Node],
-                    new PhysicalPlanMetadata())
-                {
-                    IsParallel = parallel,
-                };
+                var filterInRows = childGoal > 0.0 && childGoal < childGroup.EstimatedRows
+                    ? childGoal
+                    : childGroup.EstimatedRows;
+                var filterCost = OperatorCostModel.CostFilter(childPlan.Node.Cost, filterInRows, ctx);
+                var filterPred = EngineCardinalityBridge.ToFilterPredicate(sel.Predicate, context.Memo.ColRefs);
+                var filterNode = childPlan.Node.Kind is PhysicalOperatorKind.ClusteredIndexScan
+                    or PhysicalOperatorKind.TableScan
+                    or PhysicalOperatorKind.IndexScan
+                    ? new PhysicalPlanNode(
+                        childPlan.Node.Kind,
+                        childPlan.Node.Description,
+                        group.EstimatedRows,
+                        childPlan.Node.AverageRowBytes,
+                        filterCost,
+                        childPlan.Node.Children,
+                        childPlan.Node.Details with { Predicate = filterPred })
+                    {
+                        IsParallel = childPlan.Node.IsParallel,
+                        IsBatchMode = childPlan.Node.IsBatchMode,
+                        ActiveRowGoal = childPlan.Node.ActiveRowGoal,
+                        DeliveredOrder = childPlan.Node.DeliveredOrder,
+                        EqualityBoundColumns = childPlan.Node.EqualityBoundColumns,
+                    }
+                    : new PhysicalPlanNode(
+                        PhysicalOperatorKind.Filter,
+                        "Filter",
+                        group.EstimatedRows,
+                        group.AverageRowBytes,
+                        filterCost,
+                        [childPlan.Node],
+                        new PhysicalPlanMetadata() { Predicate = filterPred })
+                    {
+                        IsParallel = parallel,
+                    };
                 yield return EngineSubstitute.FromPhysical(
                     childPlan with { Node = filterNode });
             }

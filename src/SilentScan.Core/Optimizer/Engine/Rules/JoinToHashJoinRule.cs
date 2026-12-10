@@ -42,11 +42,20 @@ public sealed class JoinToHashJoinRule : IEngineRule
         var rightGroup = context.Memo.GetGroup(rightId);
         var group = context.Group;
         var parallel = context.RequiredProperties.Parallel && context.CostContext.EffectiveDop > 1;
+        if (parallel && join.Predicates.Any(p => p.Operator == ComparisonOperator.Equal))
+        {
+            yield break;
+        }
+
         var ctx = parallel ? context.CostContext : context.CostContext with { EffectiveDop = 1 };
 
-        var childReq = new RequiredProperties(EquatableList<ColRefSortKey>.Empty, parallel);
-        var buildPlan = context.OptimizeChild(leftId, childReq);
-        var probePlan = context.OptimizeChild(rightId, childReq);
+        var buildReq = new RequiredProperties(EquatableList<ColRefSortKey>.Empty, parallel);
+        var probeRowGoal = join.Kind is JoinKind.RightOuter or JoinKind.RightSemi or JoinKind.RightAntiSemi or JoinKind.FullOuter
+            ? context.RequiredProperties.RowGoal
+            : 0.0;
+        var probeReq = new RequiredProperties(EquatableList<ColRefSortKey>.Empty, parallel, probeRowGoal);
+        var buildPlan = context.OptimizeChild(leftId, buildReq);
+        var probePlan = context.OptimizeChild(rightId, probeReq);
         if (buildPlan is null || probePlan is null)
         {
             yield break;

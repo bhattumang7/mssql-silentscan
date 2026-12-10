@@ -23,7 +23,7 @@ public sealed class TopOverSortToTopNSortRule : IEngineRule
             return false;
         }
 
-        if (top.WithTies || top.Percent.HasValue || top.ConstantCount is not > 0)
+        if (top.WithTies || top.Percent.HasValue || (top.ConstantCount is not > 0 && !top.IsVariable))
         {
             return false;
         }
@@ -48,12 +48,13 @@ public sealed class TopOverSortToTopNSortRule : IEngineRule
 
             var innerChildId = sortExpr.ChildGroupIds[0];
             var innerGroup = context.Memo.GetGroup(innerChildId);
-            var childGoal = top.ConstantCount!.Value + (top.Offset ?? 0L);
+            var childGoal = (top.ConstantCount ?? (long)Math.Max(1.0, group.EstimatedRows)) + (top.Offset ?? 0L);
 
             var innerOrderedPlan = context.OptimizeChild(
                 innerChildId,
                 new RequiredProperties(sort.OrderBy, Parallel: false, RowGoal: childGoal));
             if (innerOrderedPlan is not null
+                && innerOrderedPlan.Node.Kind != PhysicalOperatorKind.Sort
                 && RequiredProperties.OrderSatisfies(
                     innerOrderedPlan.DeliveredOrder,
                     sort.OrderBy,

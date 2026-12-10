@@ -24,7 +24,7 @@ public sealed class SortToPhysicalSortRule : IEngineRule
         var required = new RequiredProperties(
             sort.OrderBy,
             context.RequiredProperties.Parallel,
-            context.RequiredProperties.RowGoal);
+            RowGoal: 0.0);
 
         var childPlan = context.OptimizeChild(childId, required);
         if (childPlan is not null)

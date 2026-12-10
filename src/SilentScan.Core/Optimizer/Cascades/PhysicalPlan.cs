@@ -4,6 +4,13 @@ using SilentScan.Core.Optimizer.Costing;
 
 namespace SilentScan.Core.Optimizer.Cascades;
 
+public sealed record SortKey(string ColumnName, bool Descending = false);
+
+public sealed record LogGetTableHints(
+    IReadOnlyList<string>? ForcedIndexes = null,
+    bool ForceSeek = false,
+    bool ForceScan = false);
+
 public enum OptimizationStage
 {
     TrivialPlan,

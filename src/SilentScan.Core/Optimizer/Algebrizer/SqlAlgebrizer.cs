@@ -151,11 +151,49 @@ public static class SqlAlgebrizer
         public HashSet<string> ActiveCtes { get; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, RecursiveCteInfo> ActiveRecursiveCtes { get; } = new(StringComparer.OrdinalIgnoreCase);
         public HashSet<string> ActiveViews { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public Dictionary<string, HashSet<string>> ReferencedColsByQualifier { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public HashSet<string> UnqualifiedReferencedCols { get; } = new(StringComparer.OrdinalIgnoreCase);
         public int Depth { get; set; }
 
-        public AlgebrizerContext(DatabaseCatalog catalog)
+        public AlgebrizerContext(DatabaseCatalog catalog, TSqlFragment? rootFragment = null)
         {
             Catalog = catalog;
+            if (rootFragment is not null)
+            {
+                var colCollector = new ColumnRefCollector(ReferencedColsByQualifier, UnqualifiedReferencedCols);
+                rootFragment.Accept(colCollector);
+            }
+        }
+
+        private sealed class ColumnRefCollector(
+            Dictionary<string, HashSet<string>> byQualifier,
+            HashSet<string> unqualified) : TSqlFragmentVisitor
+        {
+            public override void ExplicitVisit(ColumnReferenceExpression node)
+            {
+                var ids = node.MultiPartIdentifier?.Identifiers;
+                if (ids is null || ids.Count == 0)
+                {
+                    return;
+                }
+
+                var colName = ids[^1].Value;
+                if (ids.Count >= 2)
+                {
+                    var qual = ids[^2].Value;
+                    if (!byQualifier.TryGetValue(qual, out var set))
+                    {
+                        set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        byQualifier[qual] = set;
+                    }
+
+                    set.Add(colName);
+                }
+                else
+                {
+                    unqualified.Add(colName);
+                }
+            }
         }
 
         public void PushParamBindings(Dictionary<string, ScalarOp> bindings) => _paramBindings.Push(bindings);
@@ -188,7 +226,7 @@ public static class SqlAlgebrizer
         ArgumentNullException.ThrowIfNull(statement);
         ArgumentNullException.ThrowIfNull(catalog);
 
-        var ctx = new AlgebrizerContext(catalog);
+        var ctx = new AlgebrizerContext(catalog, statement);
         var hints = new List<OptimizerHint>();
         RelOp root = statement switch
         {
@@ -247,7 +285,7 @@ public static class SqlAlgebrizer
         ArgumentNullException.ThrowIfNull(statement);
         ArgumentNullException.ThrowIfNull(catalog);
 
-        var ctx = new AlgebrizerContext(catalog);
+        var ctx = new AlgebrizerContext(catalog, statement);
         var hints = new List<OptimizerHint>();
         var root = BindSelect(statement, ctx, hints);
         return new BoundQuery(root, ctx.ColRefs, hints);
@@ -579,6 +617,11 @@ public static class SqlAlgebrizer
                 setOp = BindOrderBy(setOp, bin.OrderByClause, outputScope, outputScope, distinctCols, ctx);
             }
 
+            if (bin.OffsetClause is not null)
+            {
+                setOp = BindTop(setOp, null, bin.OffsetClause);
+            }
+
             return setOp;
         }
 
@@ -609,6 +652,11 @@ public static class SqlAlgebrizer
         if (bin.OrderByClause is not null)
         {
             unionOp = BindOrderBy(unionOp, bin.OrderByClause, outputScope, outputScope, outCols, ctx);
+        }
+
+        if (bin.OffsetClause is not null)
+        {
+            unionOp = BindTop(unionOp, null, bin.OffsetClause);
         }
 
         return unionOp;
@@ -702,19 +750,22 @@ public static class SqlAlgebrizer
                 return PivotUnpivotAlgebrizer.BindUnpivot(unpivot, ctx, outerScope, out localScope);
 
             case VariableTableReference varTable:
-                return BindCatalogTableByName(
-                    varTable.Variable.Name,
-                    varTable.Alias?.Value ?? varTable.Variable.Name,
-                    hints: null,
-                    tvfKind: null,
-                    ctx,
-                    outerScope,
-                    out localScope);
+            {
+                var varName = varTable.Variable.Name;
+                var varAlias = varTable.Alias?.Value ?? varName;
+                if (ctx.Catalog.Find(varName) is not null)
+                {
+                    return BindCatalogTableByName(varName, varAlias, hints: null, tvfKind: null, ctx, outerScope, out localScope);
+                }
+
+                return BindSyntheticTable(varName, varAlias, rowCount: 1L, CatalogTableKind.TableVariable, tvfKind: null, hints: null, ctx, outerScope, out localScope);
+            }
 
             case SchemaObjectFunctionTableReference tvf:
             {
                 var tvfName = SchemaObjectNameHelper.Qualify(tvf.SchemaObject);
-                var tvfAlias = tvf.Alias?.Value ?? tvf.SchemaObject.BaseIdentifier.Value;
+                var tvfBaseName = tvf.SchemaObject.BaseIdentifier.Value;
+                var tvfAlias = tvf.Alias?.Value ?? tvfBaseName;
                 TableValuedFunctionKind? tvfKind = ctx.Catalog.TryGetTableValuedFunctionKind(tvfName, out var k) ? k : null;
                 if (tvfKind != TableValuedFunctionKind.MultiStatement
                     && InlineTvfExpander.TryExpand(tvf, tvfName, tvfAlias, ctx, outerScope, out var expandedOp, out localScope))
@@ -722,8 +773,43 @@ public static class SqlAlgebrizer
                     return expandedOp;
                 }
 
+                if (ctx.Catalog.Find(tvfName) is null)
+                {
+                    if (TryBindBuiltInTvf(tvfBaseName, tvf.Parameters, tvfAlias, ctx, outerScope, out var builtInOp, out localScope))
+                    {
+                        return builtInOp;
+                    }
+
+                    return BindSyntheticTable(
+                        tvfName,
+                        tvfAlias,
+                        rowCount: 100L,
+                        CatalogTableKind.Table,
+                        tvfKind ?? TableValuedFunctionKind.MultiStatement,
+                        hints: null,
+                        ctx,
+                        outerScope,
+                        out localScope);
+                }
+
                 return BindCatalogTableByName(tvfName, tvfAlias, hints: null, tvfKind, ctx, outerScope, out localScope);
             }
+
+            case GlobalFunctionTableReference gtvf:
+            {
+                var gName = gtvf.Name.Value;
+                var gAlias = gtvf.Alias?.Value ?? gName;
+                if (TryBindBuiltInTvf(gName, gtvf.Parameters, gAlias, ctx, outerScope, out var builtInOp, out localScope))
+                {
+                    return builtInOp;
+                }
+
+                localScope = new BindScope(outerScope.Parent);
+                return new RelUnmodeled($"Unsupported global TVF '{gName}'.");
+            }
+
+            case OpenJsonTableReference openJson:
+                return BindOpenJson(openJson, ctx, outerScope, out localScope);
 
             case InlineDerivedTable inlineTbl:
             {
@@ -753,6 +839,7 @@ public static class SqlAlgebrizer
         out BindScope localScope)
     {
         var qualifiedName = SchemaObjectNameHelper.Qualify(named.SchemaObject);
+        var resolvedQualifiedName = ctx.Catalog.ResolveSynonymName(qualifiedName);
         var baseName = named.SchemaObject.BaseIdentifier.Value;
         var alias = named.Alias?.Value ?? baseName;
 
@@ -811,15 +898,15 @@ public static class SqlAlgebrizer
             && named.TableHints.Any(h => h.HintKind == TableHintKind.NoExpand);
 
         if (!hasNoExpand
-            && ctx.Catalog.TryGetViewDefinitionText(qualifiedName, out var viewSql)
-            && !ctx.ActiveViews.Contains(qualifiedName)
+            && ctx.Catalog.TryGetViewDefinitionText(resolvedQualifiedName, out var viewSql)
+            && !ctx.ActiveViews.Contains(resolvedQualifiedName)
             && ctx.Depth < MaxExpansionDepth)
         {
-            var parsedView = SqlScriptParser.ParseText(qualifiedName, viewSql);
+            var parsedView = SqlScriptParser.ParseText(resolvedQualifiedName, viewSql);
             if (!parsedView.HasErrors
                 && parsedView.Fragment is TSqlScript { Batches: [{ Statements: [SelectStatement viewSelect] }] })
             {
-                ctx.ActiveViews.Add(qualifiedName);
+                ctx.ActiveViews.Add(resolvedQualifiedName);
                 ctx.Depth++;
                 try
                 {
@@ -835,14 +922,32 @@ public static class SqlAlgebrizer
                 finally
                 {
                     ctx.Depth--;
-                    ctx.ActiveViews.Remove(qualifiedName);
+                    ctx.ActiveViews.Remove(resolvedQualifiedName);
                 }
             }
         }
 
-        var table = ctx.Catalog.Find(qualifiedName) ?? ctx.Catalog.Find(baseName);
+        var table = ctx.Catalog.Find(resolvedQualifiedName) ?? ctx.Catalog.Find(qualifiedName) ?? ctx.Catalog.Find(baseName);
         if (table is null)
         {
+            var isTemp = baseName.StartsWith('#');
+            var isTriggerPseudo = named.SchemaObject.SchemaIdentifier is null
+                && (baseName.Equals("inserted", StringComparison.OrdinalIgnoreCase)
+                    || baseName.Equals("deleted", StringComparison.OrdinalIgnoreCase));
+            if (isTemp || isTriggerPseudo)
+            {
+                return BindSyntheticTable(
+                    qualifiedName,
+                    alias,
+                    rowCount: isTriggerPseudo ? 1L : 100L,
+                    isTemp ? CatalogTableKind.TemporaryTable : CatalogTableKind.Table,
+                    tvfKind: null,
+                    hints: ExtractTableHints(named.TableHints),
+                    ctx,
+                    outerScope,
+                    out localScope);
+            }
+
             localScope = new BindScope(outerScope.Parent);
             return new RelUnmodeled($"Unresolved table '{qualifiedName}'.");
         }
@@ -1041,7 +1146,7 @@ public static class SqlAlgebrizer
         {
             if (topFilter.Percent)
             {
-                if (TryEvalLong(topFilter.Expression, out var pct))
+                if (TryEvalDouble(topFilter.Expression, out var pct))
                 {
                     percent = pct;
                 }
@@ -1086,15 +1191,11 @@ public static class SqlAlgebrizer
             BooleanBinaryExpression bBin => new ScaLogical(
                 bBin.BinaryExpressionType == BooleanBinaryExpressionType.And ? LogicalBoolOp.And : LogicalBoolOp.Or,
                 EquatableList.Of(BindScalar(bBin.FirstExpression, ctx, scope), BindScalar(bBin.SecondExpression, ctx, scope))),
-            BooleanNotExpression bNot => new ScaLogical(LogicalBoolOp.Not, EquatableList.Of(BindScalar(bNot.Expression, ctx, scope))),
+            BooleanNotExpression bNot => BindNotExpression(bNot, ctx, scope),
             BooleanComparisonExpression cmp when MapComparison(cmp.ComparisonType) is { } op =>
                 new ScaComp(op, BindScalar(cmp.FirstExpression, ctx, scope), BindScalar(cmp.SecondExpression, ctx, scope)),
             BooleanComparisonExpression cmp => new ScaUnsupported($"Unsupported comparison {cmp.ComparisonType}", ColRefSet.Empty),
-            DistinctPredicate dist => new ScaComp(
-                ComparisonOperator.Equal,
-                BindScalar(dist.FirstExpression, ctx, scope),
-                BindScalar(dist.SecondExpression, ctx, scope),
-                IsNullSafe: !dist.IsNot),
+            DistinctPredicate dist => BindDistinctPredicate(dist, ctx, scope),
             BooleanIsNullExpression isNull => new ScaIsNull(BindScalar(isNull.Expression, ctx, scope), isNull.IsNot),
             BooleanTernaryExpression { TernaryExpressionType: BooleanTernaryExpressionType.Between or BooleanTernaryExpressionType.NotBetween } btw =>
                 new ScaBetween(
@@ -1221,6 +1322,41 @@ public static class SqlAlgebrizer
         return new ScaCase(EquatableList.From(branches), elseExpr);
     }
 
+    private static ScalarOp BindNotExpression(BooleanNotExpression bNot, AlgebrizerContext ctx, BindScope scope)
+    {
+        var inner = bNot.Expression;
+        while (inner is BooleanParenthesisExpression p)
+        {
+            inner = p.Expression;
+        }
+
+        if (inner is ExistsPredicate exists)
+        {
+            return new ScaSubquery(
+                BindQueryExpression(exists.Subquery.QueryExpression, ctx, scope, out _),
+                SubqueryKind.NotExists);
+        }
+
+        if (inner is InPredicate inPred)
+        {
+            if (inPred.Subquery is not null)
+            {
+                var subOp = BindQueryExpression(inPred.Subquery.QueryExpression, ctx, scope, out _);
+                return new ScaSubquery(
+                    subOp,
+                    inPred.NotDefined ? SubqueryKind.In : SubqueryKind.NotIn,
+                    BindScalar(inPred.Expression, ctx, scope));
+            }
+
+            return new ScaInList(
+                BindScalar(inPred.Expression, ctx, scope),
+                EquatableList.From(inPred.Values.Select(v => BindScalar(v, ctx, scope))),
+                !inPred.NotDefined);
+        }
+
+        return new ScaLogical(LogicalBoolOp.Not, EquatableList.Of(BindScalar(bNot.Expression, ctx, scope)));
+    }
+
     private static SqlType ResolveTargetType(DataTypeReference dataType, AlgebrizerContext ctx) =>
         SqlTypeReferenceResolver.Resolve(dataType, columnCollation: null, ctx.Catalog.TypeAliases, unsizedStringOrBinaryDefaultLength: 30)
         ?? new SqlType(SqlTypeCategory.VarChar, Length: 30);
@@ -1254,6 +1390,24 @@ public static class SqlAlgebrizer
         BooleanComparisonType.GreaterThanOrEqualTo => ComparisonOperator.GreaterThanOrEqual,
         _ => null,
     };
+
+    private static bool TryEvalDouble(ScalarExpression? expr, out double value)
+    {
+        switch (expr)
+        {
+            case ParenthesisExpression paren:
+                return TryEvalDouble(paren.Expression, out value);
+            case IntegerLiteral intLit when double.TryParse(intLit.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed):
+                value = parsed;
+                return true;
+            case NumericLiteral numLit when double.TryParse(numLit.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed):
+                value = parsed;
+                return true;
+            default:
+                value = 0.0;
+                return false;
+        }
+    }
 
     private static bool TryEvalLong(ScalarExpression? expr, out long value)
     {
@@ -1463,6 +1617,225 @@ public static class SqlAlgebrizer
             EquatableList.From(bindings),
             tvfKind,
             hints);
+    }
+
+    private static RelGet BindSyntheticTable(
+        string name,
+        string alias,
+        long rowCount,
+        CatalogTableKind kind,
+        TableValuedFunctionKind? tvfKind,
+        LogGetTableHints? hints,
+        AlgebrizerContext ctx,
+        BindScope outerScope,
+        out BindScope localScope)
+    {
+        var colNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (ctx.ReferencedColsByQualifier.TryGetValue(alias, out var qualifiedCols))
+        {
+            colNames.UnionWith(qualifiedCols);
+        }
+
+        if (ctx.ReferencedColsByQualifier.TryGetValue(name, out var namedCols))
+        {
+            colNames.UnionWith(namedCols);
+        }
+
+        colNames.UnionWith(ctx.UnqualifiedReferencedCols);
+        var defaultType = new SqlType(SqlTypeCategory.Int);
+        var cols = colNames
+            .Select(c => new CatalogColumn(c, defaultType, IsNullable: true, IsIdentity: false, IsComputed: false, IsPersisted: false))
+            .ToList();
+
+        var schemaName = string.Empty;
+        var tableName = name;
+        var dot = name.LastIndexOf('.');
+        if (dot > 0)
+        {
+            schemaName = name[..dot];
+            tableName = name[(dot + 1)..];
+        }
+
+        var synthTable = new CatalogTable(
+            schemaName,
+            tableName,
+            kind,
+            cols,
+            [],
+            name,
+            0,
+            RowCount: rowCount,
+            DataPageCount: 1);
+
+        localScope = new BindScope(outerScope.Parent);
+        var outputCols = new List<ColRefId>(cols.Count);
+        var bindings = new List<ColumnBinding>(cols.Count);
+        foreach (var col in cols)
+        {
+            var colRef = ctx.ColRefs.AllocateBaseColumn(synthTable, col, alias);
+            outputCols.Add(colRef);
+            bindings.Add(new ColumnBinding(col.Name, colRef));
+            localScope.AddColumn(alias, col.Name, colRef);
+        }
+
+        return new RelGet(
+            synthTable,
+            alias,
+            EquatableList.From(outputCols),
+            EquatableList.From(bindings),
+            tvfKind,
+            hints);
+    }
+
+    private static ScalarOp BindDistinctPredicate(DistinctPredicate dist, AlgebrizerContext ctx, BindScope scope)
+    {
+        var eq = new ScaComp(
+            ComparisonOperator.Equal,
+            BindScalar(dist.FirstExpression, ctx, scope),
+            BindScalar(dist.SecondExpression, ctx, scope),
+            IsNullSafe: true);
+        return dist.IsNot
+            ? eq
+            : new ScaLogical(LogicalBoolOp.Not, EquatableList.Of<ScalarOp>(eq));
+    }
+
+    private static bool TryBindBuiltInTvf(
+        string name,
+        IList<ScalarExpression> parameters,
+        string alias,
+        AlgebrizerContext ctx,
+        BindScope outerScope,
+        out RelOp op,
+        out BindScope localScope)
+    {
+        List<CatalogColumn> cols;
+        long rowCount = 50;
+
+        if (name.Equals("GENERATE_SERIES", StringComparison.OrdinalIgnoreCase))
+        {
+            cols = [new CatalogColumn("value", new SqlType(SqlTypeCategory.Int), false, false, false, false)];
+            if (parameters.Count >= 2
+                && TryEvalLong(parameters[0], out var start)
+                && TryEvalLong(parameters[1], out var stop))
+            {
+                var step = parameters.Count >= 3 && TryEvalLong(parameters[2], out var s) && s != 0 ? s : 1;
+                if ((step > 0 && stop >= start) || (step < 0 && stop <= start))
+                {
+                    rowCount = Math.Max(1, Math.Abs(stop - start) / Math.Abs(step) + 1);
+                }
+                else
+                {
+                    rowCount = 0;
+                }
+            }
+        }
+        else if (name.Equals("STRING_SPLIT", StringComparison.OrdinalIgnoreCase))
+        {
+            cols =
+            [
+                new CatalogColumn("value", new SqlType(SqlTypeCategory.NVarChar, Length: 4000), false, false, false, false),
+                new CatalogColumn("ordinal", new SqlType(SqlTypeCategory.BigInt), false, false, false, false),
+            ];
+        }
+        else if (name.Equals("REGEXP_MATCHES", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("REGEXP_SPLIT_TO_TABLE", StringComparison.OrdinalIgnoreCase))
+        {
+            cols =
+            [
+                new CatalogColumn("match_id", new SqlType(SqlTypeCategory.Int), false, false, false, false),
+                new CatalogColumn("match_value", new SqlType(SqlTypeCategory.NVarChar, Length: 4000), true, false, false, false),
+            ];
+        }
+        else
+        {
+            op = null!;
+            localScope = null!;
+            return false;
+        }
+
+        var table = new CatalogTable(
+            SchemaName: "sys",
+            Name: name.ToUpperInvariant(),
+            Kind: CatalogTableKind.Table,
+            Columns: cols,
+            Indexes: [],
+            SourcePath: name,
+            SourceLine: 0,
+            RowCount: rowCount);
+
+        op = BindSyntheticTable(table, alias, ctx, outerScope, out localScope);
+        return true;
+    }
+
+    private static RelGet BindOpenJson(
+        OpenJsonTableReference openJson,
+        AlgebrizerContext ctx,
+        BindScope outerScope,
+        out BindScope localScope)
+    {
+        var alias = openJson.Alias?.Value ?? "openjson";
+        var cols = new List<CatalogColumn>();
+        if (openJson.SchemaDeclarationItems is { Count: > 0 } schemaItems)
+        {
+            foreach (var item in schemaItems)
+            {
+                if (item.ColumnDefinition is ColumnDefinition colDef)
+                {
+                    var colType = colDef.DataType is not null
+                        ? SqlTypeReferenceResolver.Resolve(colDef.DataType, null, ctx.Catalog.TypeAliases, 4000)
+                        : new SqlType(SqlTypeCategory.NVarChar, Length: 4000);
+                    cols.Add(new CatalogColumn(colDef.ColumnIdentifier.Value, colType, true, false, false, false));
+                }
+                else if (item.ColumnDefinition?.ColumnIdentifier is { } colId)
+                {
+                    cols.Add(new CatalogColumn(colId.Value, new SqlType(SqlTypeCategory.NVarChar, Length: 4000), true, false, false, false));
+                }
+            }
+        }
+        else
+        {
+            cols.Add(new CatalogColumn("key", new SqlType(SqlTypeCategory.NVarChar, Length: 4000), false, false, false, false));
+            cols.Add(new CatalogColumn("value", new SqlType(SqlTypeCategory.NVarChar, IsMax: true), true, false, false, false));
+            cols.Add(new CatalogColumn("type", new SqlType(SqlTypeCategory.TinyInt), false, false, false, false));
+        }
+
+        var table = new CatalogTable(
+            SchemaName: "sys",
+            Name: "OPENJSON",
+            Kind: CatalogTableKind.Table,
+            Columns: cols,
+            Indexes: [],
+            SourcePath: "OPENJSON",
+            SourceLine: 0,
+            RowCount: 50);
+
+        return BindSyntheticTable(table, alias, ctx, outerScope, out localScope);
+    }
+
+    private static RelGet BindSyntheticTable(
+        CatalogTable table,
+        string alias,
+        AlgebrizerContext ctx,
+        BindScope outerScope,
+        out BindScope localScope)
+    {
+        localScope = new BindScope(outerScope.Parent);
+        var outputCols = new List<ColRefId>(table.Columns.Count);
+        var bindings = new List<ColumnBinding>(table.Columns.Count);
+        foreach (var col in table.Columns)
+        {
+            var colRef = ctx.ColRefs.AllocateBaseColumn(table, col, alias);
+            outputCols.Add(colRef);
+            bindings.Add(new ColumnBinding(col.Name, colRef));
+            localScope.AddColumn(alias, col.Name, colRef);
+        }
+
+        return new RelGet(
+            table,
+            alias,
+            EquatableList.From(outputCols),
+            EquatableList.From(bindings),
+            TableValuedFunctionKind.Inline);
     }
 
     private static ScalarOp BindScalarWithColTable(

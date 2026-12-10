@@ -9,7 +9,7 @@ namespace SilentScan.Core.Predicates;
 
 public static class ForcedSerialScanner
 {
-    private static readonly HashSet<string> NonParallelizableIntrinsicFunctionNames = new(StringComparer.OrdinalIgnoreCase)
+    internal static readonly HashSet<string> NonParallelizableIntrinsicFunctionNames = new(StringComparer.OrdinalIgnoreCase)
     {
         "OBJECT_ID", "IDENT_CURRENT", "OBJECT_NAME", "SCHEMA_NAME", "OBJECTPROPERTY", "COLUMNPROPERTY",
         "XACT_STATE", "SCHEMA_ID", "COL_LENGTH", "USER_ID", "IS_MEMBER", "OBJECTPROPERTYEX", "CURRENT_TRANSACTION_ID",

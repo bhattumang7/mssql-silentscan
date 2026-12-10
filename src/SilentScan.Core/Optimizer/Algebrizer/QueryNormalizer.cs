@@ -199,6 +199,19 @@ public static class QueryNormalizer
                     return PushDownPredicates(new RelSelect(innerSel.Child, CombineConjuncts(merged)), colTable);
                 }
 
+                if (child is RelProject proj)
+                {
+                    var assignMap = new Dictionary<ColRefId, ScalarOp>();
+                    foreach (var a in proj.Assignments)
+                    {
+                        assignMap[a.OutputCol] = a.Expression;
+                    }
+
+                    var rewrittenPred = assignMap.Count > 0 ? RewriteColRefs(sel.Predicate, assignMap) : sel.Predicate;
+                    var pushedChild = PushDownPredicates(new RelSelect(proj.Child, rewrittenPred), colTable);
+                    return proj with { Child = pushedChild };
+                }
+
                 if (child is RelJoin join)
                 {
                     var leftProps = LogicalPropertyDeriver.Derive(join.Left, colTable);
@@ -207,6 +220,7 @@ public static class QueryNormalizer
                     var leftPush = new List<ScalarOp>();
                     var rightPush = new List<ScalarOp>();
                     var keepAbove = new List<ScalarOp>();
+                    var promotedJoinPreds = new List<JoinColPredicate>(join.Predicates);
 
                     foreach (var c in conjuncts)
                     {
@@ -223,6 +237,21 @@ public static class QueryNormalizer
                             else if (inRight && !inLeft)
                             {
                                 rightPush.Add(c);
+                            }
+                            else if (c is ScaComp { Operator: ComparisonOperator.Equal, IsNullSafe: false, Left: ScaColRef lCol, Right: ScaColRef rCol })
+                            {
+                                if (leftProps.OutputCols.Contains(lCol.ColRef) && rightProps.OutputCols.Contains(rCol.ColRef))
+                                {
+                                    promotedJoinPreds.Add(new JoinColPredicate(lCol.ColRef, rCol.ColRef, ComparisonOperator.Equal));
+                                }
+                                else if (leftProps.OutputCols.Contains(rCol.ColRef) && rightProps.OutputCols.Contains(lCol.ColRef))
+                                {
+                                    promotedJoinPreds.Add(new JoinColPredicate(rCol.ColRef, lCol.ColRef, ComparisonOperator.Equal));
+                                }
+                                else
+                                {
+                                    keepAbove.Add(c);
+                                }
                             }
                             else
                             {
@@ -245,7 +274,12 @@ public static class QueryNormalizer
 
                     var newLeft = leftPush.Count > 0 ? PushDownPredicates(new RelSelect(join.Left, CombineConjuncts(leftPush)), colTable) : join.Left;
                     var newRight = rightPush.Count > 0 ? PushDownPredicates(new RelSelect(join.Right, CombineConjuncts(rightPush)), colTable) : join.Right;
-                    var newJoin = join with { Left = newLeft, Right = newRight };
+                    var newJoin = join with
+                    {
+                        Left = newLeft,
+                        Right = newRight,
+                        Predicates = EquatableList.From(promotedJoinPreds),
+                    };
 
                     return keepAbove.Count == 0
                         ? newJoin
@@ -467,6 +501,34 @@ public static class QueryNormalizer
 
         output.Add(pred);
     }
+
+    private static ScalarOp RewriteColRefs(ScalarOp expr, IReadOnlyDictionary<ColRefId, ScalarOp> map) => expr switch
+    {
+        ScaColRef cr when map.TryGetValue(cr.ColRef, out var mapped) => mapped,
+        ScaConvert cv => cv with { Child = RewriteColRefs(cv.Child, map) },
+        ScaComp cmp => cmp with { Left = RewriteColRefs(cmp.Left, map), Right = RewriteColRefs(cmp.Right, map) },
+        ScaIsNull isNull => isNull with { Child = RewriteColRefs(isNull.Child, map) },
+        ScaLogical log => log with { Children = EquatableList.From(log.Children.Select(c => RewriteColRefs(c, map))) },
+        ScaArithmetic ar => ar with { Left = RewriteColRefs(ar.Left, map), Right = RewriteColRefs(ar.Right, map) },
+        ScaBetween btw => btw with
+        {
+            Column = RewriteColRefs(btw.Column, map),
+            Low = RewriteColRefs(btw.Low, map),
+            High = RewriteColRefs(btw.High, map),
+        },
+        ScaInList inl => inl with
+        {
+            Column = RewriteColRefs(inl.Column, map),
+            Values = EquatableList.From(inl.Values.Select(v => RewriteColRefs(v, map))),
+        },
+        ScaLike lk => lk with { Column = RewriteColRefs(lk.Column, map), Pattern = RewriteColRefs(lk.Pattern, map) },
+        ScaIntrinsic fn => fn with { Arguments = EquatableList.From(fn.Arguments.Select(a => RewriteColRefs(a, map))) },
+        ScaCollate col => col with { Child = RewriteColRefs(col.Child, map) },
+        ScaCase cs => new ScaCase(
+            EquatableList.From(cs.Branches.Select(b => new ScaCaseBranch(RewriteColRefs(b.When, map), RewriteColRefs(b.Then, map)))),
+            cs.Else is not null ? RewriteColRefs(cs.Else, map) : null),
+        _ => expr,
+    };
 
     private static ScalarOp CombineConjuncts(List<ScalarOp> conjuncts) =>
         conjuncts.Count == 1

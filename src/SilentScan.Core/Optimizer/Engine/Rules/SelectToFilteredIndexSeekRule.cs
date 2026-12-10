@@ -57,7 +57,12 @@ public sealed class SelectToFilteredIndexSeekRule : IEngineRule
                 continue;
             }
 
-            var (seekPred, residualPred, eqBound) = EngineAccessHelper.SplitSargablePredicate(index, sel.Predicate, get.ColumnBindings);
+            var (seekPred, residualPred, eqBound) = EngineAccessHelper.SplitSargablePredicate(
+                index,
+                sel.Predicate,
+                get.ColumnBindings,
+                context.Memo.ColRefs,
+                context.CeOptions.EffectiveCompatibilityLevel);
             if (seekPred is null)
             {
                 continue;
@@ -68,7 +73,9 @@ public sealed class SelectToFilteredIndexSeekRule : IEngineRule
             var idxPages = EngineAccessHelper.EstimateIndexPages(table, index, tablePages);
             var seekCost = OperatorCostModel.CostRangeScanOrSeek(seekRows, totalRows, idxPages, isSeek: true, ctx);
             var order = EngineAccessHelper.GetIndexOrder(index, get.ColumnBindings);
-            var covers = EngineAccessHelper.IndexCovers(table, index, get.OutputCols, context.Memo.ColRefs);
+            var filteredCols = new HashSet<ColRefId>(filterConstraint.Domains.Keys);
+            var requiredCols = get.OutputCols.Where(c => !filteredCols.Contains(c)).ToList();
+            var covers = EngineAccessHelper.IndexCovers(table, index, requiredCols, context.Memo.ColRefs);
 
             var seekNode = new PhysicalPlanNode(
                 PhysicalOperatorKind.IndexSeek,

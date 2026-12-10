@@ -76,12 +76,15 @@ public sealed class JoinToMergeJoinRule : IEngineRule
             group.AverageRowBytes,
             cost,
             [leftPlan.Node, rightPlan.Node],
-            new PhysicalPlanMetadata(JoinKind: join.Kind) { JoinPredicates = joinPreds })
+            new PhysicalPlanMetadata(JoinKind: join.Kind) { IsManyToMany = isManyToMany, JoinPredicates = joinPreds })
         {
             IsParallel = parallel,
         };
 
+        var deliveredOrder = join.Kind is JoinKind.Inner or JoinKind.LeftOuter or JoinKind.LeftSemi or JoinKind.LeftAntiSemi
+            ? leftKeys
+            : EquatableList<ColRefSortKey>.Empty;
         yield return EngineSubstitute.FromPhysical(
-            new DeliveredPlan(node, leftKeys, ColRefSet.Empty, parallel, IsBatchMode: false));
+            new DeliveredPlan(node, deliveredOrder, ColRefSet.Empty, parallel, IsBatchMode: false));
     }
 }

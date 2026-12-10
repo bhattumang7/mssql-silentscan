@@ -801,7 +801,7 @@ public static class FilterCardinalityEstimator
             var filteredRows = HistogramEvaluator.TotalHistogramRows(filteredStat, tableRows);
             var filteredBaseSel = CardinalityConstants.ClampSelectivity(filteredRows / tableRows);
             var statFilterPred = filteredStat.FilterDefinition is not null
-                ? Cascades.QueryToLogicalTreeBuilder.ParseFilterDefinition(filteredStat.FilterDefinition, table)
+                ? FilterDefinitionParser.ParseFilterDefinition(filteredStat.FilterDefinition, table)
                 : null;
             IReadOnlyList<IFilterPredicate> statFilterConjuncts = statFilterPred switch
             {

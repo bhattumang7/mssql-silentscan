@@ -1,8 +1,10 @@
 using Microsoft.Data.SqlClient;
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 using SilentScan.Core.Catalog;
+using SilentScan.Core.Optimizer.Algebrizer;
 using SilentScan.Core.Optimizer.Cardinality;
-using SilentScan.Core.Optimizer.Cascades;
+using SilentScan.Core.Optimizer.Engine;
+using SilentScan.Core.Optimizer.Ir;
 using SilentScan.Core.Optimizer.Migration;
 using SilentScan.Core.Parsing;
 
@@ -77,8 +79,9 @@ public static class EmpiricalWorkloadProbeCollector
             fragment.Accept(collector);
             foreach (var stmt in collector.Statements)
             {
-                var logical = QueryToLogicalTreeBuilder.BuildFromStatement(stmt, catalog);
-                CollectFromLogicalOp(logical, filters, joins, ascendingKeys, seenFilterKeys, seenJoinKeys, seenAscendingKeys);
+                var bound = SqlAlgebrizer.Bind(stmt, catalog);
+                var normalized = QueryNormalizer.Normalize(bound.Root, bound.ColRefs, catalog);
+                CollectFromRelOp(normalized, bound.ColRefs, filters, joins, ascendingKeys, seenFilterKeys, seenJoinKeys, seenAscendingKeys);
             }
         }
 
@@ -98,8 +101,9 @@ public static class EmpiricalWorkloadProbeCollector
         return (orderedFilters, orderedJoins, orderedAscending);
     }
 
-    private static void CollectFromLogicalOp(
-        ILogicalOp op,
+    private static void CollectFromRelOp(
+        RelOp op,
+        ColRefTable colRefs,
         List<(CatalogTable, IReadOnlyList<string>)> filters,
         List<(CatalogTable, string, CatalogTable, string)> joins,
         List<(CatalogTable, string)> ascendingKeys,
@@ -109,40 +113,47 @@ public static class EmpiricalWorkloadProbeCollector
     {
         switch (op)
         {
-            case LogSelect sel:
-                if (UnwrapSelectGet(sel.Child) is { } selectGet
-                    && selectGet.Table.RowCount is >= SampleDataStatisticsReader.DefaultMinimumSampleRows)
+            case RelSelect sel:
+                if (UnwrapGet(sel.Child) is { } selectGet
+                    && selectGet.Table.RowCount is >= SampleDataStatisticsReader.DefaultMinimumSampleRows
+                    && EngineCardinalityBridge.ToFilterPredicate(sel.Predicate, colRefs) is { } filterPred)
                 {
-                    TryAddFilterTarget(selectGet.Table, sel.Predicate, filters, seenFilterKeys);
-                    TryAddAscendingTargets(selectGet.Table, sel.Predicate, ascendingKeys, seenAscendingKeys);
+                    TryAddFilterTarget(selectGet.Table, filterPred, filters, seenFilterKeys);
+                    TryAddAscendingTargets(selectGet.Table, filterPred, ascendingKeys, seenAscendingKeys);
                 }
 
-                if (sel.Child is not LogGet)
+                if (sel.Child is not RelGet)
                 {
-                    CollectFromLogicalOp(sel.Child, filters, joins, ascendingKeys, seenFilterKeys, seenJoinKeys, seenAscendingKeys);
+                    CollectFromRelOp(sel.Child, colRefs, filters, joins, ascendingKeys, seenFilterKeys, seenJoinKeys, seenAscendingKeys);
                 }
 
                 break;
-            case LogJoin join:
-                TryAddJoinTargets(join, joins, seenJoinKeys);
-                CollectFromLogicalOp(join.Left, filters, joins, ascendingKeys, seenFilterKeys, seenJoinKeys, seenAscendingKeys);
-                CollectFromLogicalOp(join.Right, filters, joins, ascendingKeys, seenFilterKeys, seenJoinKeys, seenAscendingKeys);
+            case RelJoin join:
+                TryAddJoinTargets(join, colRefs, joins, seenJoinKeys);
+                CollectFromRelOp(join.Left, colRefs, filters, joins, ascendingKeys, seenFilterKeys, seenJoinKeys, seenAscendingKeys);
+                CollectFromRelOp(join.Right, colRefs, filters, joins, ascendingKeys, seenFilterKeys, seenJoinKeys, seenAscendingKeys);
                 break;
-            case LogGroupBy gb:
-                CollectFromLogicalOp(gb.Child, filters, joins, ascendingKeys, seenFilterKeys, seenJoinKeys, seenAscendingKeys);
+            case RelProject proj:
+                CollectFromRelOp(proj.Child, colRefs, filters, joins, ascendingKeys, seenFilterKeys, seenJoinKeys, seenAscendingKeys);
                 break;
-            case LogSort sort:
-                CollectFromLogicalOp(sort.Child, filters, joins, ascendingKeys, seenFilterKeys, seenJoinKeys, seenAscendingKeys);
+            case RelGroupBy gb:
+                CollectFromRelOp(gb.Child, colRefs, filters, joins, ascendingKeys, seenFilterKeys, seenJoinKeys, seenAscendingKeys);
                 break;
-            case LogSequenceProject seqProj:
-                CollectFromLogicalOp(seqProj.Child, filters, joins, ascendingKeys, seenFilterKeys, seenJoinKeys, seenAscendingKeys);
+            case RelSort sort:
+                CollectFromRelOp(sort.Child, colRefs, filters, joins, ascendingKeys, seenFilterKeys, seenJoinKeys, seenAscendingKeys);
                 break;
-            case LogTop top:
-                CollectFromLogicalOp(top.Child, filters, joins, ascendingKeys, seenFilterKeys, seenJoinKeys, seenAscendingKeys);
+            case RelSequenceProject seqProj:
+                CollectFromRelOp(seqProj.Child, colRefs, filters, joins, ascendingKeys, seenFilterKeys, seenJoinKeys, seenAscendingKeys);
                 break;
-            case LogUnionAll unionAll:
-                CollectFromLogicalOp(unionAll.Left, filters, joins, ascendingKeys, seenFilterKeys, seenJoinKeys, seenAscendingKeys);
-                CollectFromLogicalOp(unionAll.Right, filters, joins, ascendingKeys, seenFilterKeys, seenJoinKeys, seenAscendingKeys);
+            case RelTop top:
+                CollectFromRelOp(top.Child, colRefs, filters, joins, ascendingKeys, seenFilterKeys, seenJoinKeys, seenAscendingKeys);
+                break;
+            case RelSpool spool:
+                CollectFromRelOp(spool.Child, colRefs, filters, joins, ascendingKeys, seenFilterKeys, seenJoinKeys, seenAscendingKeys);
+                break;
+            case RelUnionAll unionAll:
+                CollectFromRelOp(unionAll.Left, colRefs, filters, joins, ascendingKeys, seenFilterKeys, seenJoinKeys, seenAscendingKeys);
+                CollectFromRelOp(unionAll.Right, colRefs, filters, joins, ascendingKeys, seenFilterKeys, seenJoinKeys, seenAscendingKeys);
                 break;
         }
     }
@@ -209,7 +220,8 @@ public static class EmpiricalWorkloadProbeCollector
     }
 
     private static void TryAddJoinTargets(
-        LogJoin join,
+        RelJoin join,
+        ColRefTable colRefs,
         List<(CatalogTable, string, CatalogTable, string)> joins,
         HashSet<string> seenKeys)
     {
@@ -231,7 +243,8 @@ public static class EmpiricalWorkloadProbeCollector
             return;
         }
 
-        var eq = join.Predicates.FirstOrDefault(p => p.Operator == ComparisonOperator.Equal);
+        var preds = EngineCardinalityBridge.ToJoinPredicates(join.Predicates, colRefs);
+        var eq = preds.FirstOrDefault(p => p.Operator == ComparisonOperator.Equal);
         if (eq is null)
         {
             return;
@@ -263,10 +276,10 @@ public static class EmpiricalWorkloadProbeCollector
         }
     }
 
-    private static LogGet? UnwrapGet(ILogicalOp op) => op switch
+    private static RelGet? UnwrapGet(RelOp op) => op switch
     {
-        LogGet get => get,
-        LogSelect { Child: var child } => UnwrapGet(child),
+        RelGet get => get,
+        RelSelect { Child: var child } => UnwrapGet(child),
         _ => null,
     };
 
@@ -348,13 +361,6 @@ public static class EmpiricalWorkloadProbeCollector
             }
         }
     }
-
-    private static LogGet? UnwrapSelectGet(ILogicalOp op) => op switch
-    {
-        LogGet get => get,
-        LogSelect sel => UnwrapSelectGet(sel.Child),
-        _ => null,
-    };
 
     private static bool IsOrderableColumn(CatalogColumn? column)
     {

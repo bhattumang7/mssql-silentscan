@@ -1,6 +1,5 @@
 using SilentScan.Core.Catalog;
 using SilentScan.Core.Common;
-using SilentScan.Core.Optimizer.Cascades;
 
 namespace SilentScan.Core.Optimizer.Cardinality;
 
@@ -35,7 +34,7 @@ public static class FilterPredicateSubsumption
             return false;
         }
 
-        var filterPred = QueryToLogicalTreeBuilder.ParseFilterDefinition(filterDefinition, table);
+        var filterPred = FilterDefinitionParser.ParseFilterDefinition(filterDefinition, table);
         if (filterPred is null)
         {
             return false;
@@ -59,7 +58,7 @@ public static class FilterPredicateSubsumption
             return false;
         }
 
-        var filterPred = QueryToLogicalTreeBuilder.ParseFilterDefinition(filterDefinition, table);
+        var filterPred = FilterDefinitionParser.ParseFilterDefinition(filterDefinition, table);
         if (filterPred is null)
         {
             return false;
