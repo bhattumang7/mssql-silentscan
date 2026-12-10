@@ -1,6 +1,8 @@
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 using SilentScan.Core.Catalog;
 using SilentScan.Core.Lineage;
+using SilentScan.Core.Optimizer.Algebrizer;
+using SilentScan.Core.Optimizer.Ir;
 using SilentScan.Core.Parsing;
 using SilentScan.Core.Common;
 
@@ -136,6 +138,78 @@ public static class OuterJoinPredicateCollapseScanner
         }
 
         private void InspectConjunct(BooleanExpression conjunct, Dictionary<string, AliasNullSide> nullSupplyingAliases, ScopeChain scopeChain)
+        {
+            if (_ansiNullsOff || _concatNullYieldsNullOff)
+            {
+                InspectConjunctLegacySetOptions(conjunct, nullSupplyingAliases, scopeChain);
+                return;
+            }
+
+            var colRefs = new ColRefTable();
+            var bindings = new List<(string Alias, string Column, ColRefId ColRef)>();
+            var colRefNodes = new List<(ColumnReferenceExpression Node, string Alias, string ColumnName, AliasNullSide Side, ColRefId ColRef)>();
+            var collector = new ColumnAliasHelpers.RawColumnReferenceCollector();
+            conjunct.Accept(collector);
+            var seen = new Dictionary<(string Alias, string Column), ColRefId>();
+            foreach (var colNode in collector.References)
+            {
+                var ids = colNode.MultiPartIdentifier?.Identifiers;
+                if (ids is null || ids.Count == 0)
+                {
+                    continue;
+                }
+
+                var colName = ids[^1].Value;
+                var qualifier = ids.Count >= 2 ? ids[^2].Value : ResolveUnqualifiedAlias(colName, scopeChain);
+                if (qualifier is null)
+                {
+                    continue;
+                }
+
+                var key = (qualifier.ToUpperInvariant(), colName.ToUpperInvariant());
+                if (!seen.TryGetValue(key, out var cid))
+                {
+                    var catTable = nullSupplyingAliases.TryGetValue(qualifier, out var s)
+                        ? catalog.Find(s.TableQualifiedName)
+                        : null;
+                    var catCol = catTable?.FindColumn(colName, catalog.IdentifierComparer);
+                    cid = catTable is not null && catCol is not null
+                        ? colRefs.AllocateBaseColumn(catTable, catCol, qualifier)
+                        : colRefs.AllocateComputed($"{qualifier}.{colName}", null, isNullable: true);
+                    seen[key] = cid;
+                    bindings.Add((qualifier, colName, cid));
+                }
+
+                if (nullSupplyingAliases.TryGetValue(qualifier, out var side))
+                {
+                    colRefNodes.Add((colNode, qualifier, colName, side, cid));
+                }
+            }
+
+            if (colRefNodes.Count == 0)
+            {
+                return;
+            }
+
+            var bound = SqlAlgebrizer.BindStandaloneFilter(conjunct, bindings, colRefs, catalog);
+            foreach (var (colNode, _, colName, side, cid) in colRefNodes)
+            {
+                if (bound.IsNullRejecting(cid))
+                {
+                    _hits.Add((
+                        new OuterJoinPredicateCollapseFinding(
+                            side.Kind,
+                            side.TableQualifiedName,
+                            colName,
+                            sourcePath,
+                            colNode.StartLine,
+                            colNode.StartColumn),
+                        side));
+                }
+            }
+        }
+
+        private void InspectConjunctLegacySetOptions(BooleanExpression conjunct, Dictionary<string, AliasNullSide> nullSupplyingAliases, ScopeChain scopeChain)
         {
             var unwrapped = conjunct;
             while (unwrapped is BooleanParenthesisExpression paren)

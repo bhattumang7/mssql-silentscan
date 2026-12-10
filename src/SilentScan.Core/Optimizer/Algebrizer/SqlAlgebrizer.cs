@@ -280,6 +280,26 @@ public static class SqlAlgebrizer
         return BindScalarWithColTable(boolExpr, ctx, scope, colRefs);
     }
 
+    public static ScalarOp BindStandaloneFilter(
+        BooleanExpression boolExpr,
+        IEnumerable<(string Alias, string Column, ColRefId ColRef)> columnBindings,
+        ColRefTable colRefs,
+        DatabaseCatalog? catalog = null)
+    {
+        ArgumentNullException.ThrowIfNull(boolExpr);
+        ArgumentNullException.ThrowIfNull(columnBindings);
+        ArgumentNullException.ThrowIfNull(colRefs);
+
+        var scope = new BindScope();
+        foreach (var (alias, colName, colRef) in columnBindings)
+        {
+            scope.AddColumn(alias, colName, colRef);
+        }
+
+        var ctx = new AlgebrizerContext(catalog ?? new DatabaseCatalog());
+        return BindScalarWithColTable(boolExpr, ctx, scope, colRefs);
+    }
+
     public static BoundQuery Bind(SelectStatement statement, DatabaseCatalog catalog)
     {
         ArgumentNullException.ThrowIfNull(statement);
@@ -1230,6 +1250,13 @@ public static class SqlAlgebrizer
                 && unary.Expression is IntegerLiteral intLit
                 && long.TryParse(intLit.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var negVal) =>
                 new ScaConst(-negVal, new SqlType(negVal is >= int.MinValue and <= int.MaxValue ? SqlTypeCategory.Int : SqlTypeCategory.BigInt), false),
+            UnaryExpression unary when unary.UnaryExpressionType == UnaryExpressionType.Negative =>
+                new ScaArithmetic(
+                    "Subtract",
+                    new ScaConst(0, new SqlType(SqlTypeCategory.Int), false),
+                    BindScalar(unary.Expression, ctx, scope)),
+            UnaryExpression unary when unary.UnaryExpressionType == UnaryExpressionType.Positive =>
+                BindScalar(unary.Expression, ctx, scope),
             VariableReference varRef => ctx.TryResolveParam(varRef.Name, out var boundParam)
                 ? boundParam
                 : new ScaParam(varRef.Name, null),
@@ -1298,7 +1325,7 @@ public static class SqlAlgebrizer
             FunctionCall func => new ScaIntrinsic(
                 func.FunctionName.Value,
                 EquatableList.From(func.Parameters.Select(p => BindScalar(p, ctx, scope))),
-                RejectsNullArguments: !NullTolerantFunctions.Contains(func.FunctionName.Value)),
+                RejectsNullArguments: false),
             _ => new ScaUnsupported(fragment.GetType().Name, ColRefSet.Empty),
         };
 

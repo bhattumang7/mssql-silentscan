@@ -1,6 +1,8 @@
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 using SilentScan.Core.Catalog;
 using SilentScan.Core.Lineage;
+using SilentScan.Core.Optimizer.Algebrizer;
+using SilentScan.Core.Optimizer.Ir;
 using SilentScan.Core.Parsing;
 using SilentScan.Core.Common;
 using SilentScan.Core.Predicates.Normalization;
@@ -39,8 +41,31 @@ public static class CartesianJoinScanner
 
         public List<CartesianJoinFinding> Findings { get; } = [];
 
+        public void OnEnterSelectStatementScope(SelectStatement node, ModuleWalker walker)
+        {
+            var bound = SqlAlgebrizer.Bind(node, catalog);
+            if (bound.Root is not RelUnmodeled)
+            {
+                var normalized = QueryNormalizer.Normalize(bound.Root, bound.ColRefs, catalog);
+                _currentStatementContradictory = normalized is RelConstTableGet { RowCount: 0 };
+                return;
+            }
+
+            _currentStatementContradictory = false;
+        }
+
+        public void OnLeaveSelectStatementScope(SelectStatement node, ModuleWalker walker) =>
+            _currentStatementContradictory = false;
+
+        private bool _currentStatementContradictory;
+
         public void OnEnterQuerySpecificationScope(QuerySpecification node, ScopeChain scopeChain, ModuleWalker walker)
         {
+            if (_currentStatementContradictory)
+            {
+                return;
+            }
+
             if (node.FromClause is { } from)
             {
                 AnalyzeFromClause(from, node.WhereClause, scopeChain, walker);

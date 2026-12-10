@@ -58,8 +58,28 @@ public sealed record ScaComp(
 {
     public override ColRefSet UsedColRefs() => Left.UsedColRefs().Union(Right.UsedColRefs());
 
-    public override bool IsNullRejecting(ColRefId colRef) =>
-        !IsNullSafe && (Left.IsNullRejecting(colRef) || Right.IsNullRejecting(colRef));
+    public override bool IsNullRejecting(ColRefId colRef)
+    {
+        if (!IsNullSafe)
+        {
+            return Left.IsNullRejecting(colRef) || Right.IsNullRejecting(colRef);
+        }
+
+        if (Operator == ComparisonOperator.Equal)
+        {
+            if (Left.IsNullRejecting(colRef) && Right is ScaConst { IsNull: false })
+            {
+                return true;
+            }
+
+            if (Right.IsNullRejecting(colRef) && Left is ScaConst { IsNull: false })
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 }
 
 public sealed record ScaIsNull(ScalarOp Child, bool IsNotNull) : ScalarOp
@@ -86,6 +106,24 @@ public sealed record ScaLogical(LogicalBoolOp Operator, EquatableList<ScalarOp> 
     {
         LogicalBoolOp.And => Children.Any(c => c.IsNullRejecting(colRef)),
         LogicalBoolOp.Or => Children.Count > 0 && Children.All(c => c.IsNullRejecting(colRef)),
+        LogicalBoolOp.Not when Children.Count == 1 => IsNegatedNullRejecting(Children[0], colRef),
+        _ => false,
+    };
+
+    private static bool IsNegatedNullRejecting(ScalarOp inner, ColRefId colRef) => inner switch
+    {
+        ScaIsNull { IsNotNull: false } isNull => isNull.Child.IsNullRejecting(colRef),
+        ScaComp { IsNullSafe: false } cmp => cmp.Left.IsNullRejecting(colRef) || cmp.Right.IsNullRejecting(colRef),
+        ScaComp { IsNullSafe: true, Operator: ComparisonOperator.Equal } cmp =>
+            (cmp.Left.IsNullRejecting(colRef) && cmp.Right is ScaConst { IsNull: true })
+            || (cmp.Right.IsNullRejecting(colRef) && cmp.Left is ScaConst { IsNull: true }),
+        ScaInList inList => inList.IsNullRejecting(colRef),
+        ScaSubquery { Kind: SubqueryKind.NotIn, LeftExpr: { } le } => le.IsNullRejecting(colRef),
+        ScaLike like => like.IsNullRejecting(colRef),
+        ScaBetween btw => btw.IsNullRejecting(colRef),
+        ScaLogical { Operator: LogicalBoolOp.Not, Children: [var inner2] } => inner2.IsNullRejecting(colRef),
+        ScaLogical { Operator: LogicalBoolOp.Or } orOp => orOp.Children.Any(c => IsNegatedNullRejecting(c, colRef)),
+        ScaLogical { Operator: LogicalBoolOp.And } andOp => andOp.Children.Count > 0 && andOp.Children.All(c => IsNegatedNullRejecting(c, colRef)),
         _ => false,
     };
 }
@@ -159,14 +197,15 @@ public sealed record ScaInList(ScalarOp Column, EquatableList<ScalarOp> Values, 
         return result;
     }
 
-    public override bool IsNullRejecting(ColRefId colRef) => !IsNot && Column.IsNullRejecting(colRef);
+    public override bool IsNullRejecting(ColRefId colRef) =>
+        Values.Count > 0 && Column.IsNullRejecting(colRef);
 }
 
 public sealed record ScaLike(ScalarOp Column, ScalarOp Pattern, bool IsNot) : ScalarOp
 {
     public override ColRefSet UsedColRefs() => Column.UsedColRefs().Union(Pattern.UsedColRefs());
 
-    public override bool IsNullRejecting(ColRefId colRef) => !IsNot && Column.IsNullRejecting(colRef);
+    public override bool IsNullRejecting(ColRefId colRef) => Column.IsNullRejecting(colRef);
 }
 
 public sealed record ScaBetween(ScalarOp Column, ScalarOp Low, ScalarOp High, bool IsNot) : ScalarOp
@@ -174,7 +213,8 @@ public sealed record ScaBetween(ScalarOp Column, ScalarOp Low, ScalarOp High, bo
     public override ColRefSet UsedColRefs() =>
         Column.UsedColRefs().Union(Low.UsedColRefs()).Union(High.UsedColRefs());
 
-    public override bool IsNullRejecting(ColRefId colRef) => !IsNot && Column.IsNullRejecting(colRef);
+    public override bool IsNullRejecting(ColRefId colRef) =>
+        Column.IsNullRejecting(colRef) || (!IsNot && (Low.IsNullRejecting(colRef) || High.IsNullRejecting(colRef)));
 }
 
 public sealed record ScaSubquery(RelOp Subquery, SubqueryKind Kind, ScalarOp? LeftExpr = null) : ScalarOp
