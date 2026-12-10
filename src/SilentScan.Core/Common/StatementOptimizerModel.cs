@@ -51,6 +51,8 @@ public sealed class StatementOptimizerModel
 
     public bool HintsCertain { get; }
 
+    public bool IgnoresStatementPins => _environment.IgnoresStatementPins;
+
     public bool PinsOptimizerLevel => _levelHint is not null;
 
     public int? PinnedOptimizerLevel => _levelHint;
@@ -75,7 +77,8 @@ public sealed class StatementOptimizerModel
 
         var legacyFlag = _statementTraceFlags.Contains(ForceLegacyTraceFlag);
         var newFlag = _statementTraceFlags.Contains(ForceNewTraceFlag);
-        if (legacyFlag && !newFlag && _environment.GlobalTraceFlags?.Contains(ForceNewTraceFlag) == true)
+        if ((legacyFlag && !newFlag && _environment.GlobalTraceFlags?.Contains(ForceNewTraceFlag) == true)
+            || (newFlag && !legacyFlag && _environment.GlobalTraceFlags?.Contains(ForceLegacyTraceFlag) == true))
         {
             var effectiveTarget = targetLevel ?? OptimizerLevel;
             return effectiveTarget is >= 120 ? CardinalityEstimator.New : CardinalityEstimator.Legacy;
@@ -117,9 +120,15 @@ public sealed class StatementOptimizerModel
 
     private static readonly HashSet<int> GlobalOnlyOrPreCompileTraceFlags = [139, 10223, 11033, 11034, 11041, 11080];
 
-    public Knowledge TraceFlagActive(int flag)
+    public Knowledge TraceFlagActive(int flag) => TraceFlagActiveCore(flag, includeStatementFlags: true);
+
+    public Knowledge PinTraceFlagActive(int flag) => TraceFlagActiveCore(flag, includeStatementFlags: !_environment.IgnoresStatementPins);
+
+    public bool PinHintActive(string hintName) => !_environment.IgnoresStatementPins && StatementHints.UsesHint(EffectiveHints, hintName);
+
+    private Knowledge TraceFlagActiveCore(int flag, bool includeStatementFlags)
     {
-        if (!GlobalOnlyOrPreCompileTraceFlags.Contains(flag) && _statementTraceFlags.Contains(flag))
+        if (includeStatementFlags && !GlobalOnlyOrPreCompileTraceFlags.Contains(flag) && _statementTraceFlags.Contains(flag))
         {
             return Knowledge.Yes;
         }

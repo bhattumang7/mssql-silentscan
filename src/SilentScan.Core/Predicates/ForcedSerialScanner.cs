@@ -268,7 +268,7 @@ public static class ForcedSerialScanner
 
             var model = ModelOf(node, procScope);
             return model.OptimizerLevelAtLeast(FirstCompatibilityLevelWithParallelSessionContext) == Knowledge.No
-                || model.TraceFlagActive(11042) == Knowledge.Yes;
+                || model.PinTraceFlagActive(11042) == Knowledge.Yes;
         }
 
         private bool IntrinsicForcesSerial(TSqlFragment node) =>

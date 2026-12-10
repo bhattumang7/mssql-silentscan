@@ -11,8 +11,6 @@ internal sealed class InterleavedExecutionBlockers(
 {
     private const int InterleavedExecutionCompatibilityLevel = 140;
 
-    private const string DisableInterleavedExecutionTraceFlag = "11005";
-
     private string? _moduleName;
 
     public override void ExplicitVisit(CreateProcedureStatement node) => VisitModule(node.ProcedureReference.Name, () => node.AcceptChildren(this));
@@ -57,8 +55,9 @@ internal sealed class InterleavedExecutionBlockers(
     {
         var model = environment.ForStatement(node, node.OptimizerHints, _moduleName);
         if (node.Into is not null
-            || model.TraceFlagActive(11005) == Knowledge.Yes
-            || model.EffectiveHints.Any(DisablesInterleavedExecution)
+            || model.PinTraceFlagActive(11005) == Knowledge.Yes
+            || model.PinHintActive("DISABLE_INTERLEAVED_EXECUTION_TVF")
+            || model.PinHintActive("DISABLE_PARAMETER_SNIFFING")
             || model.OptimizerLevelAtLeast(InterleavedExecutionCompatibilityLevel) == Knowledge.No)
         {
             Block(node);
@@ -82,17 +81,6 @@ internal sealed class InterleavedExecutionBlockers(
             _moduleName = previous;
         }
     }
-
-    private static bool DisablesInterleavedExecution(OptimizerHint hint) => hint switch
-    {
-        UseHintList list => list.Hints.Any(value => DisablesInterleavedExecution(value.Value)),
-        LiteralOptimizerHint { HintKind: OptimizerHintKind.QueryTraceOn, Value.Value: DisableInterleavedExecutionTraceFlag } => true,
-        _ => false,
-    };
-
-    private static bool DisablesInterleavedExecution(string hint) =>
-        string.Equals(hint, "DISABLE_INTERLEAVED_EXECUTION_TVF", StringComparison.OrdinalIgnoreCase)
-        || string.Equals(hint, "DISABLE_PARAMETER_SNIFFING", StringComparison.OrdinalIgnoreCase);
 
     private void Block(TSqlFragment fragment) => fragment.Accept(new FromClauseCollector(blocked));
 

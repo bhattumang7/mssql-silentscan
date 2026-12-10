@@ -356,12 +356,12 @@ public static class QueryAntiPatternScanner
 
             if (_statementModels.TryPeek(out var model))
             {
-                if (model.TraceFlagActive(11033) == Knowledge.Yes)
+                if (model.PinTraceFlagActive(11033) == Knowledge.Yes)
                 {
                     return true;
                 }
 
-                if (model.TraceFlagActive(11034) == Knowledge.Yes)
+                if (model.PinTraceFlagActive(11034) == Knowledge.Yes)
                 {
                     return false;
                 }
@@ -369,12 +369,12 @@ public static class QueryAntiPatternScanner
             else
             {
                 var envModel = (_environment ??= OptimizerEnvironment.From(catalog)).ForStatement([]);
-                if (envModel.TraceFlagActive(11033) == Knowledge.Yes)
+                if (envModel.PinTraceFlagActive(11033) == Knowledge.Yes)
                 {
                     return true;
                 }
 
-                if (envModel.TraceFlagActive(11034) == Knowledge.Yes)
+                if (envModel.PinTraceFlagActive(11034) == Knowledge.Yes)
                 {
                     return false;
                 }
@@ -391,8 +391,8 @@ public static class QueryAntiPatternScanner
 
         private int _deferredCompilationHintedOnDepth;
 
-        private static bool HintsDeferredCompilationOff(StatementWithCtesAndXmlNamespaces statement) =>
-            StatementHints.UsesHint(statement.OptimizerHints, "DISABLE_DEFERRED_COMPILATION_TV");
+        private static bool HintsDeferredCompilationOff(StatementOptimizerModel model) =>
+            model.PinHintActive("DISABLE_DEFERRED_COMPILATION_TV");
 
         private static bool HintsDeferredCompilationOn(StatementWithCtesAndXmlNamespaces statement) =>
             StatementHints.UsesHint(statement.OptimizerHints, "FORCE_DEFERRED_COMPILATION_TV");
@@ -492,7 +492,7 @@ public static class QueryAntiPatternScanner
                 || !StatementKindIsEligible(statement)
                 || catalog.IsScopedConfigurationDisabled("PARAMETER_SNIFFING")
                 || catalog.IsScopedConfigurationDisabled("PARAMETER_SENSITIVE_PLAN_OPTIMIZATION")
-                || HintsOutOfPsp(model.EffectiveHints)
+                || HintsOutOfPsp(model)
                 || UsesLocalVariable(statement)
                 || ReferencesOutputParameter(statement)
                 || ContainsConstructWithoutPsp(statement))
@@ -500,7 +500,7 @@ public static class QueryAntiPatternScanner
                 return null;
             }
 
-            switch (model.TraceFlagActive(ParameterSensitivePlanEligibility.DisableParameterSniffingTraceFlag))
+            switch (model.PinTraceFlagActive(ParameterSensitivePlanEligibility.DisableParameterSniffingTraceFlag))
             {
                 case Knowledge.Yes:
                     return null;
@@ -590,10 +590,10 @@ public static class QueryAntiPatternScanner
             _ => true,
         };
 
-        private static bool HintsOutOfPsp(IList<OptimizerHint> hints) =>
-            hints.Any(hint => hint.HintKind == OptimizerHintKind.Recompile)
-            || StatementHints.UsesHint(hints, "DISABLE_PARAMETER_SENSITIVE_PLAN")
-            || StatementHints.QueryTraceOnFlags(hints).Contains(ParameterSensitivePlanEligibility.DisableParameterSniffingTraceFlag);
+        private static bool HintsOutOfPsp(StatementOptimizerModel model) =>
+            model.EffectiveHints.Any(hint => hint.HintKind == OptimizerHintKind.Recompile)
+            || model.PinHintActive("DISABLE_PARAMETER_SENSITIVE_PLAN")
+            || model.PinTraceFlagActive(ParameterSensitivePlanEligibility.DisableParameterSniffingTraceFlag) == Knowledge.Yes;
 
         private bool ReferencesOutputParameter(TSqlFragment statement)
         {
@@ -724,7 +724,7 @@ public static class QueryAntiPatternScanner
                 _recompileStatementDepth++;
             }
 
-            if (HintsDeferredCompilationOff(statement))
+            if (HintsDeferredCompilationOff(model))
             {
                 _deferredCompilationHintedOffDepth++;
             }
@@ -737,14 +737,14 @@ public static class QueryAntiPatternScanner
 
         private void LeaveStatementHints(StatementWithCtesAndXmlNamespaces statement)
         {
-            _statementModels.Pop();
+            var model = _statementModels.Pop();
             ReportTableVariablesThatCostAPlanVariant(_hintedStatements.Pop());
             if (SeesRealRowCount(statement))
             {
                 _recompileStatementDepth--;
             }
 
-            if (HintsDeferredCompilationOff(statement))
+            if (HintsDeferredCompilationOff(model))
             {
                 _deferredCompilationHintedOffDepth--;
             }
@@ -1284,7 +1284,7 @@ public static class QueryAntiPatternScanner
                 var enclosingOff = _hintedOff;
                 var enclosingOn = _hintedOn;
                 _hintedLevel = StatementHints.CompatibilityLevelOverride(statement.OptimizerHints) ?? enclosingLevel;
-                _hintedOff = enclosingOff || HintsDeferredCompilationOff(statement);
+                _hintedOff = enclosingOff || StatementHints.UsesHint(statement.OptimizerHints, "DISABLE_DEFERRED_COMPILATION_TV");
                 _hintedOn = enclosingOn || HintsDeferredCompilationOn(statement);
                 visit();
                 _hintedLevel = enclosingLevel;

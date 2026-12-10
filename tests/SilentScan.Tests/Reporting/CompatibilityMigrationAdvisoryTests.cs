@@ -917,4 +917,139 @@ public sealed class CompatibilityMigrationAdvisoryTests
         Assert.DoesNotContain(advisory.Introduced, i =>
             i.RuleId == FindingRuleIds.CompatibilityPerformanceRuleId(CompatibilityPerformanceKind.MstvfFixedEstimate));
     }
+
+    [Fact]
+    public void Analyzer_DisableScalarUdfInliningHint_InlineAndPlanGuide_ReportsBlockedByPinAndNotResolved()
+    {
+        const string sql = """
+            CREATE TABLE dbo.Orders (Id INT NOT NULL PRIMARY KEY);
+            GO
+            CREATE FUNCTION dbo.DoubleIt(@x INT)
+            RETURNS INT
+            AS
+            BEGIN
+                RETURN @x * 2;
+            END;
+            GO
+            CREATE PROCEDURE dbo.TestProc
+            AS
+            BEGIN
+                SELECT dbo.DoubleIt(Id) FROM dbo.Orders OPTION (USE HINT('DISABLE_TSQL_SCALAR_UDF_INLINING'));
+                SELECT dbo.DoubleIt(Id) FROM dbo.Orders;
+            END;
+            """;
+
+        var (results, catalog, lineage, report) = AnalyzeSql(sql, compatibilityLevel: 120, legacyCe: true, c =>
+        {
+            if (c.TryGetScalarUdfInfo("dbo.DoubleIt", out var info) && info is not null)
+            {
+                c.AddScalarUdfInfo("dbo.DoubleIt", info with { EngineIsInlineable = true });
+            }
+
+            c.PlanGuides.Add(new CatalogPlanGuide(
+                "PG_NoInline",
+                "OBJECT",
+                "dbo.TestProc",
+                "SELECT dbo.DoubleIt(Id) FROM dbo.Orders",
+                "OPTION (USE HINT('DISABLE_TSQL_SCALAR_UDF_INLINING'))"));
+        });
+
+        var advisory = CompatibilityMigrationAnalyzer.Analyze(
+            results, catalog, lineage, report, new CompatibilityMigrationTarget(170, LegacyCardinalityEstimation: false));
+
+        Assert.Equal(2, advisory.BlockedByPin.Count(b => b.RuleId == FindingRuleIds.ScalarUdfProjectionInvocationRuleId));
+        Assert.DoesNotContain(advisory.Resolved, r => r.RuleId == FindingRuleIds.ScalarUdfProjectionInvocationRuleId);
+    }
+
+    [Fact]
+    public void Analyzer_DisableInterleavedExecutionHint_ReportsBlockedByPin()
+    {
+        const string sql = """
+            CREATE TABLE dbo.Orders (Id INT NOT NULL PRIMARY KEY);
+            GO
+            CREATE FUNCTION dbo.GetRows()
+            RETURNS @t TABLE (Id INT NOT NULL)
+            AS
+            BEGIN
+                INSERT INTO @t (Id) SELECT Id FROM dbo.Orders;
+                RETURN;
+            END;
+            GO
+            CREATE PROCEDURE dbo.TestProc
+            AS
+            BEGIN
+                SELECT o.Id FROM dbo.Orders o JOIN dbo.GetRows() g ON g.Id = o.Id
+                OPTION (USE HINT('DISABLE_INTERLEAVED_EXECUTION_TVF'));
+                SELECT o.Id FROM dbo.Orders o JOIN dbo.GetRows() g ON g.Id = o.Id
+                OPTION (QUERYTRACEON 11005);
+            END;
+            """;
+
+        var (results, catalog, lineage, report) = AnalyzeSql(sql, compatibilityLevel: 120, legacyCe: false);
+
+        var advisory = CompatibilityMigrationAnalyzer.Analyze(
+            results, catalog, lineage, report, new CompatibilityMigrationTarget(170, LegacyCardinalityEstimation: false));
+
+        var mstvfRuleId = FindingRuleIds.CompatibilityPerformanceRuleId(CompatibilityPerformanceKind.MstvfFixedEstimate);
+        Assert.Equal(2, advisory.BlockedByPin.Count(b => b.RuleId == mstvfRuleId));
+        Assert.DoesNotContain(advisory.Resolved, r => r.RuleId == mstvfRuleId);
+    }
+
+    [Fact]
+    public void PinnedStatementScanner_GlobalTf9481AndQueryTraceOn2312_AtCompat110_DoesNotBlockLegacyTarget()
+    {
+        const string sql = """
+            CREATE TABLE dbo.Orders (Id INT NOT NULL PRIMARY KEY);
+            GO
+            CREATE PROCEDURE dbo.TestProc
+            AS
+            BEGIN
+                SELECT COUNT(*) FROM dbo.Orders OPTION (QUERYTRACEON 2312);
+            END;
+            """;
+
+        var parsed = SqlScriptParser.ParseText("dbo.TestProc", sql);
+        Assert.False(parsed.HasErrors);
+        var catalog = CatalogBuilder.Build([parsed]);
+        catalog.CompatibilityLevel = 110;
+        catalog.LegacyCardinalityEstimationEnabled = false;
+        catalog.EnabledGlobalTraceFlags = new HashSet<int> { 9481 };
+
+        var pins = PinnedStatementScanner.Scan([parsed], catalog, targetCompatibilityLevel: 110, targetLegacyCardinalityEstimation: true);
+        var pin = Assert.Single(pins);
+        Assert.Equal(CardinalityEstimator.Legacy, pin.PinnedEstimator);
+        Assert.False(pin.WillBlockTarget);
+    }
+
+    [Fact]
+    public void Analyzer_DeferredTvAndSessionContextAndOptionalParamPins_ReportBlockedByPin()
+    {
+        const string sql = """
+            CREATE TABLE dbo.Orders (Id INT NOT NULL PRIMARY KEY, CustomerId INT NOT NULL);
+            GO
+            CREATE PROCEDURE dbo.TestProc @c INT = NULL
+            AS
+            BEGIN
+                DECLARE @t TABLE (Id INT NOT NULL);
+                SELECT COUNT(*) FROM @t t JOIN dbo.Orders o ON o.Id = t.Id
+                OPTION (USE HINT('DISABLE_DEFERRED_COMPILATION_TV'));
+
+                SELECT COUNT(*) FROM dbo.Orders WHERE SESSION_CONTEXT(N'k') = 1
+                OPTION (QUERYTRACEON 11042);
+
+                SELECT Id FROM dbo.Orders WHERE (@c IS NULL OR CustomerId = @c)
+                OPTION (USE HINT('DISABLE_OPTIONAL_PARAMETER_OPTIMIZATION'));
+            END;
+            """;
+
+        var (results, catalog, lineage, report) = AnalyzeSql(sql, compatibilityLevel: 120, legacyCe: false);
+
+        var advisory = CompatibilityMigrationAnalyzer.Analyze(
+            results, catalog, lineage, report, new CompatibilityMigrationTarget(170, LegacyCardinalityEstimation: false));
+
+        Assert.Contains(advisory.BlockedByPin, b => b.RuleId == FindingRuleIds.QueryAntiPatternTableVariableLowCompatEstimateRuleId);
+        Assert.Contains(advisory.BlockedByPin, b => b.RuleId == FindingRuleIds.ForcedSerialRuleId(ForcedSerialFindingKind.NonParallelizableIntrinsic));
+        Assert.Contains(advisory.PinnedStatements, p => p.PinDescription.Contains("DISABLE_OPTIONAL_PARAMETER_OPTIMIZATION", StringComparison.Ordinal) && p.WillBlockTarget);
+        Assert.Contains(advisory.PinnedStatements, p => p.PinDescription.Contains("QUERYTRACEON 11042", StringComparison.Ordinal) && p.WillBlockTarget);
+    }
 }

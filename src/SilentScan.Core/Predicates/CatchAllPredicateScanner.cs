@@ -202,11 +202,11 @@ public static class CatchAllPredicateScanner
                 ? env.ForStatement(_statementFragment, _statementHints, moduleName)
                 : env.ForStatement(_statementHints, moduleName);
             return model.OptimizerLevelAtLeast(OptionalParameterOptimizationMinimumCompatibilityLevel) == Knowledge.Yes
-                && model.TraceFlagActive(4136) != Knowledge.Yes
+                && model.PinTraceFlagActive(4136) != Knowledge.Yes
                 && !catalog.IsScopedConfigurationDisabled("OPTIONAL_PARAMETER_OPTIMIZATION")
                 && !catalog.IsScopedConfigurationDisabled("PARAMETER_SNIFFING")
                 && ParameterSensitivePlanEligibility.ParameterIsEligible(_parameterTypes.GetValueOrDefault(variableName)) != Knowledge.No
-                && !StatementHints.UsesHint(model.EffectiveHints, "DISABLE_OPTIONAL_PARAMETER_OPTIMIZATION")
+                && !model.PinHintActive("DISABLE_OPTIONAL_PARAMETER_OPTIMIZATION")
                 && !StatementHints.OptimizesForUnknown(model.EffectiveHints, variableName);
         }
 

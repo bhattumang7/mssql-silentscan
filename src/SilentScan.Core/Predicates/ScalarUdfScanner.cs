@@ -87,7 +87,8 @@ public static class ScalarUdfScanner
         private void RecordInliningHints(TSqlFragment statement, IList<OptimizerHint> hints, ModuleWalker walker)
         {
             var model = Optimizer.ForStatement(statement, hints, walker.CurrentProcScope);
-            var byHint = hints.OfType<UseHintList>().SelectMany(list => list.Hints).Any(hint => DisablesInlining(hint.Value));
+            var byHint = !model.IgnoresStatementPins
+                && model.EffectiveHints.OfType<UseHintList>().SelectMany(list => list.Hints).Any(hint => DisablesInlining(hint.Value));
             var overLimit = InlineableReferenceCount(statement, model) > MaxInlinedReferencesPerStatement;
             _inliningStatements.Add(new InliningStatement(statement.StartOffset, statement.StartOffset + statement.FragmentLength, model, byHint, overLimit));
         }

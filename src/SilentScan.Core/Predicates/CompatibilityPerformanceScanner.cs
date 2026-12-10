@@ -213,7 +213,7 @@ public static class CompatibilityPerformanceScanner
                 || !_statements.TryPeek(out var state)
                 || node.SearchCondition is null
                 || state.Model.GatedAtLeast(OrIndexUnionLevel) != Knowledge.No
-                || state.Model.TraceFlagActive(OrUnionDisableTraceFlag) == Knowledge.Yes)
+                || state.Model.PinTraceFlagActive(OrUnionDisableTraceFlag) == Knowledge.Yes)
             {
                 return;
             }
@@ -420,9 +420,9 @@ public static class CompatibilityPerformanceScanner
         {
             if (state.IsDmlOrInto
                 || Catalog.IsScopedConfigurationDisabled("INTERLEAVED_EXECUTION_TVF")
-                || state.Model.TraceFlagActive(InterleavedDisableTraceFlag) == Knowledge.Yes
-                || StatementHints.UsesHint(state.Model.EffectiveHints, "DISABLE_INTERLEAVED_EXECUTION_TVF")
-                || StatementHints.UsesHint(state.Model.EffectiveHints, "DISABLE_PARAMETER_SNIFFING"))
+                || state.Model.PinTraceFlagActive(InterleavedDisableTraceFlag) == Knowledge.Yes
+                || state.Model.PinHintActive("DISABLE_INTERLEAVED_EXECUTION_TVF")
+                || state.Model.PinHintActive("DISABLE_PARAMETER_SNIFFING"))
             {
                 return true;
             }

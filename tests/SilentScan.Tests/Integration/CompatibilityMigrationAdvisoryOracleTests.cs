@@ -579,6 +579,119 @@ public sealed class CompatibilityMigrationAdvisoryOracleTests : EngineDivergence
         Assert.NotEqual(SilentScan.Core.Optimizer.Migration.PlanMigrationVerdict.Unchanged, assessment.Verdict);
     }
 
+    [Fact]
+    public async Task MigrationAdvisory_FeaturePinsAndConflictingTraceFlags_MatchEngineBehavior()
+    {
+        await ExecuteAsync("ALTER DATABASE CURRENT SET COMPATIBILITY_LEVEL = 120;");
+        await ExecuteAsync("ALTER DATABASE SCOPED CONFIGURATION SET LEGACY_CARDINALITY_ESTIMATION = OFF;");
+        await ExecuteAsync("CREATE TABLE dbo.FeatureItems (Id INT NOT NULL PRIMARY KEY);");
+        await ExecuteAsync("""
+            INSERT INTO dbo.FeatureItems (Id)
+            SELECT TOP (200) ROW_NUMBER() OVER (ORDER BY (SELECT NULL))
+            FROM sys.all_columns;
+            """);
+        await ExecuteAsync("""
+            CREATE FUNCTION dbo.DoubleFeature(@x INT)
+            RETURNS INT
+            AS
+            BEGIN
+                RETURN @x * 2;
+            END;
+            """);
+        await ExecuteAsync("""
+            CREATE FUNCTION dbo.GetFeatureRows()
+            RETURNS @t TABLE (Id INT NOT NULL)
+            AS
+            BEGIN
+                INSERT INTO @t (Id) SELECT Id FROM dbo.FeatureItems;
+                RETURN;
+            END;
+            """);
+        await ExecuteAsync("""
+            CREATE PROCEDURE dbo.FeaturePinsProc
+            AS
+            BEGIN
+                SELECT dbo.DoubleFeature(Id) FROM dbo.FeatureItems OPTION (USE HINT('DISABLE_TSQL_SCALAR_UDF_INLINING'));
+                SELECT o.Id FROM dbo.FeatureItems o JOIN dbo.GetFeatureRows() g ON g.Id = o.Id OPTION (USE HINT('DISABLE_INTERLEAVED_EXECUTION_TVF'));
+            END;
+            """);
+
+        var result = await LiveScanRunner.RunAsync(
+            Options.BuildConnectionString(DatabaseName),
+            migrationTarget: new CompatibilityMigrationTarget(170, LegacyCardinalityEstimation: false));
+
+        var advisory = result.MigrationAdvisory;
+        Assert.NotNull(advisory);
+        Assert.Contains(advisory.BlockedByPin, b =>
+            b.RuleId == FindingRuleIds.ScalarUdfProjectionInvocationRuleId
+            && b.SourcePath == "dbo.FeaturePinsProc");
+        Assert.Contains(advisory.BlockedByPin, b =>
+            b.RuleId == FindingRuleIds.CompatibilityPerformanceRuleId(CompatibilityPerformanceKind.MstvfFixedEstimate)
+            && b.SourcePath == "dbo.FeaturePinsProc");
+
+        await ExecuteAsync("ALTER DATABASE CURRENT SET COMPATIBILITY_LEVEL = 170;");
+        var udfXml = await CaptureStmtXmlAsync("EXEC dbo.FeaturePinsProc;", "DoubleFeature");
+        Assert.Contains(udfXml.Descendants(ShowPlan.Ns + "UserDefinedFunction"), e =>
+            ((string?)e.Attribute("FunctionName"))?.EndsWith(".[dbo].[DoubleFeature]", StringComparison.OrdinalIgnoreCase) == true);
+        var mstvfXml = await CaptureStmtXmlAsync("EXEC dbo.FeaturePinsProc;", "GetFeatureRows");
+        var tvfScanOp = mstvfXml.Descendants(ShowPlan.Ns + "RelOp")
+            .First(op => string.Equals((string?)op.Attribute("LogicalOp"), "Table-valued function", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(100, ShowPlan.EstimatedRows(tvfScanOp));
+
+        await ExecuteAsync("ALTER DATABASE CURRENT SET COMPATIBILITY_LEVEL = 110;");
+        await ExecuteAsync("""
+            CREATE PROCEDURE dbo.Conflict110Proc
+            AS
+            BEGIN
+                SELECT COUNT(*) FROM dbo.FeatureItems OPTION (QUERYTRACEON 2312);
+            END;
+            """);
+
+        await using (var connection = await OpenConnectionAsync())
+        {
+            await ExecuteAsync(connection, "DBCC TRACEON(9481) WITH NO_INFOMSGS;");
+            await ExecuteAsync(connection, "SET STATISTICS XML ON;");
+            string? planXml = null;
+            await using (var command = new Microsoft.Data.SqlClient.SqlCommand("EXEC dbo.Conflict110Proc;", connection) { CommandTimeout = 120 })
+            await using (var reader = await command.ExecuteReaderAsync())
+            {
+                do
+                {
+                    while (await reader.ReadAsync())
+                    {
+                        if (reader.FieldCount == 1 && reader.GetFieldType(0) == typeof(string)
+                            && reader.GetString(0).Contains("ShowPlanXML", StringComparison.Ordinal))
+                        {
+                            planXml = reader.GetString(0);
+                        }
+                    }
+                }
+                while (await reader.NextResultAsync());
+            }
+            await ExecuteAsync(connection, "SET STATISTICS XML OFF;");
+            await ExecuteAsync(connection, "DBCC TRACEOFF(9481) WITH NO_INFOMSGS;");
+
+            Assert.NotNull(planXml);
+            var stmtXml = XDocument.Parse(planXml!).Descendants()
+                .Where(e => e.Name.LocalName is "StmtSimple" or "StmtCond")
+                .First(s => s.Attribute("StatementText")!.Value.Contains("dbo.FeatureItems", StringComparison.Ordinal));
+            Assert.Equal("70", (string?)stmtXml.Attribute("CardinalityEstimationModelVersion"));
+        }
+
+        var parsed = SilentScan.Core.Parsing.SqlScriptParser.ParseText(
+            "dbo.Conflict110Proc",
+            "CREATE PROCEDURE dbo.Conflict110Proc AS BEGIN SELECT COUNT(*) FROM dbo.FeatureItems OPTION (QUERYTRACEON 2312); END;");
+        var catalog = SilentScan.Core.Catalog.CatalogBuilder.Build([parsed]);
+        catalog.CompatibilityLevel = 110;
+        catalog.LegacyCardinalityEstimationEnabled = false;
+        catalog.EnabledGlobalTraceFlags = new HashSet<int> { 9481 };
+
+        var pins = PinnedStatementScanner.Scan([parsed], catalog, targetCompatibilityLevel: 110, targetLegacyCardinalityEstimation: true);
+        var pin = Assert.Single(pins);
+        Assert.Equal(CardinalityEstimator.Legacy, pin.PinnedEstimator);
+        Assert.False(pin.WillBlockTarget);
+    }
+
     private async Task<XElement> CaptureStmtXmlAsync(string batch, string statementTextFragment)
     {
         var plans = new List<string>();
