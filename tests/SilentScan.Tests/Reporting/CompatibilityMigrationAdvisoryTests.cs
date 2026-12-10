@@ -278,4 +278,22 @@ public sealed class CompatibilityMigrationAdvisoryTests
         Assert.Contains(4137, advisory.EnvironmentPins.ActiveGlobalTraceFlags);
         Assert.Contains(9489, advisory.EnvironmentPins.ActiveGlobalTraceFlags);
     }
+
+    [Fact]
+    public void DowngradeAcross130_DoesNotDoubleReportSilentResultChangeInResolved()
+    {
+        const string sql = """
+            CREATE TABLE dbo.Evt (Id INT NOT NULL PRIMARY KEY, Dt DATETIME NOT NULL, Dt2 DATETIME2(7) NOT NULL);
+            GO
+            SELECT Id FROM dbo.Evt WHERE Dt = Dt2;
+            """;
+
+        var (results, catalog, lineage, current) = AnalyzeSql(sql, compatibilityLevel: 160);
+        var advisory = CompatibilityMigrationAnalyzer.Analyze(
+            results, catalog, lineage, current, new CompatibilityMigrationTarget(120, LegacyCardinalityEstimation: true));
+
+        Assert.NotEmpty(advisory.SilentResultChanges);
+        Assert.DoesNotContain(advisory.Resolved, r => advisory.SilentResultChanges.Any(s =>
+            s.RuleId == r.RuleId && s.SourcePath == r.SourcePath && s.Line == r.Line && s.Column == r.Column));
+    }
 }

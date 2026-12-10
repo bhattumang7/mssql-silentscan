@@ -182,7 +182,9 @@ public static class EmpiricalWorkloadProbeCollector
     {
         if (predicate is ColumnComparisonPredicate { IsUnknownVariable: false, ConstantValue: not null } cmp
             && cmp.Operator is ComparisonOperator.GreaterThan or ComparisonOperator.GreaterThanOrEqual or ComparisonOperator.Equal
-            && IsOrderableColumn(table.FindColumn(cmp.ColumnName)))
+            && table.FindColumn(cmp.ColumnName) is { } ascCol
+            && IsOrderableColumn(ascCol)
+            && ascCol.Type?.Category != SilentScan.Core.TypeInference.SqlTypeCategory.Bit)
         {
             var stat = HistogramEvaluator.FindLeadingColumnStatistics(table, cmp.ColumnName);
             if (stat is not null && (stat.Properties?.ModificationCounter ?? 0) > 0)
@@ -208,7 +210,7 @@ public static class EmpiricalWorkloadProbeCollector
         List<(CatalogTable, string, CatalogTable, string)> joins,
         HashSet<string> seenKeys)
     {
-        if (join.Kind != JoinKind.Inner || join.Predicates.Count == 0)
+        if (join.Kind != JoinKind.Inner || join.Predicates.Count != 1)
         {
             return;
         }

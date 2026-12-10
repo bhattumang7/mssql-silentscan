@@ -1523,6 +1523,53 @@ public sealed class CascadesOptimizerUnitTests
         Assert.Null(seekNode!.Details.ResidualPredicate);
     }
 
+    [Fact]
+    public void Pass4Lowering_CteSelfJoin_OuterJoinOnPushdown_AndIntersectSelectStar_PreserveSemantics()
+    {
+        var intType = new SqlType(SqlTypeCategory.Int);
+        var vcType = new SqlType(SqlTypeCategory.VarChar, 10);
+        var orders = new CatalogTable(
+            "dbo", "CteOrders", CatalogTableKind.Table,
+            [
+                new CatalogColumn("Id", intType, false, false, false, false),
+                new CatalogColumn("ParentId", intType, false, false, false, false),
+                new CatalogColumn("Status", vcType, false, false, false, false),
+            ],
+            [], "dbo.CteOrders", 0, RowCount: 1000, DataPageCount: 10);
+        var cTab = new CatalogTable(
+            "dbo", "CteC", CatalogTableKind.Table,
+            [new CatalogColumn("Id", intType, false, false, false, false)],
+            [], "dbo.CteC", 0, RowCount: 1000, DataPageCount: 10);
+        var cat = new DatabaseCatalog { CompatibilityLevel = 160 };
+        cat.AddOrReplace(orders);
+        cat.AddOrReplace(cTab);
+
+        var selfJoin = QueryToLogicalTreeBuilder.Build(
+            ParseSelect("WITH C AS (SELECT Id, ParentId, Status FROM dbo.CteOrders) SELECT c1.Id FROM C c1 INNER JOIN C c2 ON c1.ParentId = c2.Id WHERE c1.Status = 'A' AND c2.Status = 'B';"),
+            cat);
+        var sj = Assert.IsType<LogJoin>(selfJoin);
+        var jp = Assert.Single(sj.Predicates);
+        Assert.Equal("ParentId", jp.LeftColumnName, StringComparer.OrdinalIgnoreCase);
+        Assert.Equal("Id", jp.RightColumnName, StringComparer.OrdinalIgnoreCase);
+        Assert.IsType<LogSelect>(sj.Left);
+        Assert.IsType<LogSelect>(sj.Right);
+
+        var intersectStar = QueryToLogicalTreeBuilder.Build(
+            ParseSelect("SELECT * FROM dbo.CteOrders INTERSECT SELECT * FROM dbo.CteOrders;"),
+            cat);
+        var ij = Assert.IsType<LogJoin>(intersectStar);
+        Assert.Equal(JoinKind.LeftSemi, ij.Kind);
+        Assert.Equal(3, ij.Predicates.Count);
+
+        var nestedOuter = QueryToLogicalTreeBuilder.Build(
+            ParseSelect("SELECT a.Id FROM (dbo.CteOrders a LEFT OUTER JOIN dbo.CteOrders b ON a.Id = b.ParentId) INNER JOIN dbo.CteC c ON a.Id = c.Id AND b.Id IS NULL;"),
+            cat);
+        var outerJoin = nestedOuter is LogSelect sel ? Assert.IsType<LogJoin>(sel.Child) : Assert.IsType<LogJoin>(nestedOuter);
+        var innerLeftJoin = Assert.IsType<LogJoin>(outerJoin.Left);
+        Assert.Equal(JoinKind.LeftOuter, innerLeftJoin.Kind);
+        Assert.IsType<LogGet>(innerLeftJoin.Right);
+    }
+
     private static PhysicalPlanNode? FindNode(PhysicalPlanNode node, PhysicalOperatorKind kind)
     {
         if (node.Kind == kind)

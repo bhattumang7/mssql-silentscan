@@ -13,8 +13,8 @@ public static class SqlScriptParser
     public static SqlParseResult ParseText(string sourcePath, string sql, bool initialQuotedIdentifiers) =>
         Parse(sourcePath, sql, initialQuotedIdentifiers, compatibilityLevel: null);
 
-    public static SqlParseResult ParseText(string sourcePath, string sql, bool initialQuotedIdentifiers, int? compatibilityLevel) =>
-        Parse(sourcePath, sql, initialQuotedIdentifiers, compatibilityLevel);
+    public static SqlParseResult ParseText(string sourcePath, string sql, bool initialQuotedIdentifiers, int? compatibilityLevel, bool allowEngineDialectFallback = false) =>
+        Parse(sourcePath, sql, initialQuotedIdentifiers, compatibilityLevel, allowEngineDialectFallback);
 
     public static SqlParseResult ParseFile(string path)
     {
@@ -31,12 +31,12 @@ public static class SqlScriptParser
 
     public static string DecodeFile(string path) => DecodeText(File.ReadAllBytes(path));
 
-    private static SqlParseResult Parse(string sourcePath, string sql, bool initialQuotedIdentifiers, int? compatibilityLevel)
+    private static SqlParseResult Parse(string sourcePath, string sql, bool initialQuotedIdentifiers, int? compatibilityLevel, bool allowEngineDialectFallback = false)
     {
         var result = ParseWithParser(sourcePath, sql, CreateParser(compatibilityLevel, initialQuotedIdentifiers));
         if (result.Errors.Count > 0
-            && compatibilityLevel is < 180
-            && sql.Contains("USE HINT", StringComparison.OrdinalIgnoreCase))
+            && allowEngineDialectFallback
+            && compatibilityLevel is < 180)
         {
             result = Better(result, ParseWithParser(sourcePath, sql, new TSql180Parser(initialQuotedIdentifiers)));
         }

@@ -716,11 +716,12 @@ public static class PlanRegressionAnalyzer
         EmpiricalCardinalityContext empirical)
     {
         if (empirical.JoinRowOverrides is not null
-            && plan.Details.JoinPredicates is { Count: > 0 } preds)
+            && plan.Details.JoinKind == JoinKind.Inner
+            && plan.Details.JoinPredicates is { Count: 1 } preds)
         {
-            var leftTable = UnwrapTable(left);
-            var rightTable = UnwrapTable(right);
-            var eq = preds.FirstOrDefault(p => p.Operator == ComparisonOperator.Equal);
+            var leftTable = UnwrapSingleTable(left);
+            var rightTable = UnwrapSingleTable(right);
+            var eq = preds[0].Operator == ComparisonOperator.Equal ? preds[0] : null;
             if (leftTable is not null && rightTable is not null && eq is not null)
             {
                 var key = EmpiricalCardinalityContext.JoinKey(
@@ -749,22 +750,22 @@ public static class PlanRegressionAnalyzer
         return Math.Max(1.0, Math.Max(leftRows, rightRows));
     }
 
-    private static CatalogTable? UnwrapTable(PhysicalPlanNode node)
+    private static CatalogTable? UnwrapSingleTable(PhysicalPlanNode node)
     {
+        if (node.Kind is PhysicalOperatorKind.NestedLoopsJoin
+            or PhysicalOperatorKind.HashJoin
+            or PhysicalOperatorKind.MergeJoin
+            or PhysicalOperatorKind.Concatenation)
+        {
+            return null;
+        }
+
         if (node.Details.Table is { } table)
         {
             return table;
         }
 
-        foreach (var child in node.Children)
-        {
-            if (UnwrapTable(child) is { } found)
-            {
-                return found;
-            }
-        }
-
-        return null;
+        return node.Children.Count == 1 ? UnwrapSingleTable(node.Children[0]) : null;
     }
 
     private static EmpiricalCardinalityContext ScaleEmpirical(EmpiricalCardinalityContext empirical, double scaleFactor)

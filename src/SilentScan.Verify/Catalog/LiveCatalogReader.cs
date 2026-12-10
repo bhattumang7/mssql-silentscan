@@ -1426,7 +1426,18 @@ public sealed class LiveCatalogReader
         var isIncluded = reader.GetBoolean(12);
         var columnName = reader.GetString(14);
         var keyOrdinal = reader.GetByte(11);
-        if (isIncluded || keyOrdinal == 0)
+        var isSpecialKeyIndex = !isIncluded
+            && keyOrdinal == 0
+            && (string.Equals(row.TypeDesc, "JSON", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(row.TypeDesc, "XML", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(row.TypeDesc, "SPATIAL", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(row.TypeDesc, "VECTOR", StringComparison.OrdinalIgnoreCase));
+        if (isSpecialKeyIndex)
+        {
+            var isDescending = reader.GetBoolean(15);
+            row.KeyColumns.Add(((byte)Math.Clamp(reader.GetInt32(13), 1, 255), columnName, isDescending));
+        }
+        else if (isIncluded || keyOrdinal == 0)
         {
             row.IncludedColumns.Add(columnName);
         }

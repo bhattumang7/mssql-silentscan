@@ -92,7 +92,7 @@ public static class CompatibilityMigrationAnalyzer
                     .Select(item => item.Change));
         }
 
-        var (resolved, blockedByPin) = ClassifyCurrentItems(currentItems, targetWithPinsItems, targetWithoutPinsItems);
+        var (resolved, blockedByPin) = ClassifyCurrentItems(currentItems, targetWithPinsItems, targetWithoutPinsItems, silentResultChanges);
         var introduced = CollectIntroduced(currentItems, targetWithPinsItems, crossing130, silentResultChanges);
 
         var pinnedStatements = PinnedStatementScanner.Scan(parseResults, catalog, targetLevel, targetLegacyCe);
@@ -144,10 +144,12 @@ public static class CompatibilityMigrationAnalyzer
     private static (List<MigrationFindingChange> Resolved, List<MigrationFindingChange> BlockedByPin) ClassifyCurrentItems(
         List<ExtractedItem> currentItems,
         List<ExtractedItem> targetWithPinsItems,
-        List<ExtractedItem> targetWithoutPinsItems)
+        List<ExtractedItem> targetWithoutPinsItems,
+        List<MigrationFindingChange> silentResultChanges)
     {
         var remainingWithPins = CountKeys(targetWithPinsItems);
         var remainingWithoutPins = CountKeys(targetWithoutPinsItems);
+        var silentKeys = new HashSet<FindingKey>(silentResultChanges.Select(s => new FindingKey(s.RuleId, s.SourcePath, s.Line, s.Column)));
         var resolved = new List<MigrationFindingChange>();
         var blockedByPin = new List<MigrationFindingChange>();
 
@@ -160,7 +162,7 @@ public static class CompatibilityMigrationAnalyzer
                     blockedByPin.Add(item.Change);
                 }
             }
-            else
+            else if (!silentKeys.Contains(item.Key))
             {
                 resolved.Add(item.Change);
             }

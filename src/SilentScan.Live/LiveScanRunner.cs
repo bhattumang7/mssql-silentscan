@@ -57,7 +57,7 @@ public static class LiveScanRunner
                 .Select(m =>
                 {
                     parseStage?.Advance(currentItem: m.QualifiedName);
-                    var parsed = SqlScriptParser.ParseText(m.QualifiedName, m.Definition, m.UsesQuotedIdentifier, catalog.CompatibilityLevel);
+                    var parsed = SqlScriptParser.ParseText(m.QualifiedName, m.Definition, m.UsesQuotedIdentifier, catalog.CompatibilityLevel, allowEngineDialectFallback: true);
                     ModuleSchemaNameBinding.Bind(parsed, name => ModuleSchemaNameBinding.ObjectExists(catalog, moduleNames, name), catalog.IdentifierComparer);
                     ModuleSchemaNameBinding.BindProcedureCalls(parsed, procedureNames, catalog.IdentifierComparer, defaultSchemas);
                     return parsed;
