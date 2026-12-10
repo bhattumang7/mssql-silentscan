@@ -986,7 +986,8 @@ public sealed class CascadesOptimizerUnitTests
 
         var fullSort = OperatorCostModel.CostSort(OperatorCost.Zero, 100000.0, 64, costCtx, new SortOptions(IsTopNSort: false));
         var topNSort = OperatorCostModel.CostSort(OperatorCost.Zero, 100000.0, 64, costCtx, new SortOptions(IsTopNSort: true, TopN: 10));
-        Assert.True(topNSort.CpuCost < fullSort.CpuCost);
+        Assert.Equal(fullSort.CpuCost, topNSort.CpuCost, 6);
+        Assert.True(topNSort.MemoryGrantKb < fullSort.MemoryGrantKb);
 
         var parallelCtx = new CostModelContext(EffectiveDop: 4, CostThresholdForParallelism: 100, AvailableMemoryBytes: 256.0 * 1024.0 * 1024.0, CompatibilityLevel: 160, BatchModeEnabled: false);
         var trivialHighCost = CascadesOptimizer.Optimize(
@@ -1415,6 +1416,111 @@ public sealed class CascadesOptimizerUnitTests
         Assert.Equal(2, semiJoin.Predicates.Count);
         Assert.Contains(semiJoin.Predicates, p => p.LeftColumnName == "Id" && p.RightColumnName == "AId");
         Assert.Contains(semiJoin.Predicates, p => p.LeftColumnName == "Id" && p.RightColumnName == "Id");
+    }
+
+    [Fact]
+    public void Pass4OptimizerAndCosting_BroadcastExchangeDopBatchExchangesTopNSortCorrelatedTopAndCompositeIn_MatchEngine()
+    {
+        var intType = new SqlType(SqlTypeCategory.Int);
+        var padType = new SqlType(SqlTypeCategory.Char, Length: 200);
+        var smallStat = new CatalogStatisticsInfo(
+            "ST_SmallK", false, false, ["K"],
+            Properties: new CatalogStatisticsProperties(200, 200, 2, 200, 0),
+            HistogramStepsRaw: [new CatalogHistogramStep(1, "1", 0.0, 1.0, 0.0, 1.0), new CatalogHistogramStep(200, "200", 198.0, 1.0, 198.0, 1.0)],
+            DensityVectorRaw: [new CatalogDensityVectorEntry(["K"], 1.0 / 200.0, 4.0)]);
+        var bigStat = new CatalogStatisticsInfo(
+            "ST_BigK", false, false, ["K"],
+            Properties: new CatalogStatisticsProperties(200_000, 200_000, 2, 200_000, 0),
+            HistogramStepsRaw: [new CatalogHistogramStep(1, "1", 0.0, 1.0, 0.0, 1.0), new CatalogHistogramStep(200_000, "200000", 199_998.0, 1.0, 199_998.0, 1.0)],
+            DensityVectorRaw: [new CatalogDensityVectorEntry(["K"], 1.0 / 200_000.0, 4.0)]);
+        var grpStat = new CatalogStatisticsInfo(
+            "ST_BigG", false, false, ["G"],
+            Properties: new CatalogStatisticsProperties(200_000, 200_000, 2, 200_000, 0),
+            HistogramStepsRaw: [new CatalogHistogramStep(1, "1", 0.0, 200.0, 0.0, 200.0), new CatalogHistogramStep(1000, "1000", 199_600.0, 200.0, 998.0, 200.0)],
+            DensityVectorRaw: [new CatalogDensityVectorEntry(["G"], 1.0 / 1000.0, 4.0)]);
+
+        var small = new CatalogTable(
+            "dbo", "P4Small", CatalogTableKind.Table,
+            [new CatalogColumn("Id", intType, false, false, false, false), new CatalogColumn("K", intType, false, false, false, false)],
+            [new CatalogIndex("PK_P4Small", CatalogIndexKind.PrimaryKey, true, ["Id"], [], IsClustered: true, PageCount: 2)],
+            "dbo.P4Small", 0, RowCount: 200, DataPageCount: 2, Statistics: [smallStat]);
+        var big = new CatalogTable(
+            "dbo", "P4Big", CatalogTableKind.Table,
+            [
+                new CatalogColumn("Id", intType, false, false, false, false),
+                new CatalogColumn("K", intType, false, false, false, false),
+                new CatalogColumn("G", intType, false, false, false, false),
+                new CatalogColumn("Pad", padType, false, false, false, false),
+            ],
+            [
+                new CatalogIndex("PK_P4Big", CatalogIndexKind.PrimaryKey, true, ["Id"], [], IsClustered: true, PageCount: 5000),
+                new CatalogIndex("IX_P4Big_K", CatalogIndexKind.Index, false, ["K"], [], IsClustered: false, PageCount: 500),
+            ],
+            "dbo.P4Big", 0, RowCount: 200_000, DataPageCount: 5000, Statistics: [bigStat, grpStat]);
+        var comp = new CatalogTable(
+            "dbo", "P4Comp", CatalogTableKind.Table,
+            [
+                new CatalogColumn("A", intType, false, false, false, false),
+                new CatalogColumn("B", intType, false, false, false, false),
+                new CatalogColumn("V", intType, false, false, false, false),
+            ],
+            [new CatalogIndex("PK_P4Comp", CatalogIndexKind.PrimaryKey, true, ["B", "A"], [], IsClustered: true, PageCount: 200)],
+            "dbo.P4Comp", 0, RowCount: 50_000, DataPageCount: 200);
+
+        var cat = new DatabaseCatalog { CompatibilityLevel = 160 };
+        cat.AddOrReplace(small);
+        cat.AddOrReplace(big);
+        cat.AddOrReplace(comp);
+
+        var ce = CardinalityModelOptions.New(160);
+        var parRowCtx = new CostModelContext(EffectiveDop: 4, CostThresholdForParallelism: 1, AvailableMemoryBytes: 256.0 * 1024 * 1024, CompatibilityLevel: 160, BatchModeEnabled: false);
+        var parBatchCtx = parRowCtx with { BatchModeEnabled = true };
+        var serialCtx = CostModelContext.Serial(160);
+
+        var leftOuterPar = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT s.Id, b.Id FROM dbo.P4Small s LEFT OUTER JOIN dbo.P4Big b ON s.K = b.K OPTION (HASH JOIN, FORCE ORDER, MAXDOP 4, USE HINT('ENABLE_PARALLEL_PLAN_PREFERENCE'));"),
+            cat, ce, parRowCtx);
+        Assert.DoesNotContain("DistributeStreams", leftOuterPar.Plan!.Signature(), StringComparison.Ordinal);
+        Assert.Contains("RepartitionStreams", leftOuterPar.Plan.Signature(), StringComparison.Ordinal);
+
+        var exchDop4 = OperatorCostModel.CostExchange(OperatorCost.Zero, 1000.0, 15, 2, 4);
+        Assert.InRange(exchDop4.CpuCost, 0.0290, 0.0293);
+
+        var batchHashPar = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT s.Id, b.Id FROM dbo.P4Small s INNER JOIN dbo.P4Big b ON s.K = b.K OPTION (HASH JOIN, MAXDOP 4, USE HINT('ENABLE_PARALLEL_PLAN_PREFERENCE'));"),
+            cat, ce, parBatchCtx);
+        Assert.DoesNotContain("RepartitionStreams", batchHashPar.Plan!.Signature(), StringComparison.Ordinal);
+        Assert.DoesNotContain("DistributeStreams", batchHashPar.Plan.Signature(), StringComparison.Ordinal);
+
+        var fullSort = OperatorCostModel.CostSort(OperatorCost.Zero, 200_000.0, 24, serialCtx);
+        var top10Sort = OperatorCostModel.CostSort(OperatorCost.Zero, 200_000.0, 24, serialCtx, new SortOptions(IsTopNSort: true, TopN: 10));
+        Assert.Equal(fullSort.CpuCost, top10Sort.CpuCost, precision: 6);
+        var parSort = OperatorCostModel.CostSort(OperatorCost.Zero, 200_000.0, 24, parRowCtx);
+        Assert.InRange(parSort.IoCost, CostConstants.SortIoPerPage / 4.0 - 1e-6, CostConstants.SortIoPerPage / 4.0 + 1e-6);
+        Assert.Equal(fullSort.MemoryGrantKb, parSort.MemoryGrantKb, precision: 2);
+
+        var correlatedTop = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT s.Id, b.Id FROM dbo.P4Small s INNER JOIN (SELECT TOP (5) Id, K FROM dbo.P4Big ORDER BY Id) b ON s.K = b.K OPTION (LOOP JOIN, FORCE ORDER);"),
+            cat, ce, serialCtx);
+        Assert.NotNull(FindNode(correlatedTop.Plan!, PhysicalOperatorKind.Top));
+
+        var fullOuterMerge = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT s.Id, b.Id FROM dbo.P4Small s FULL OUTER JOIN dbo.P4Big b ON s.K = b.K ORDER BY s.K OPTION (MERGE JOIN, FORCE ORDER);"),
+            cat, ce, serialCtx);
+        Assert.Equal(PhysicalOperatorKind.Sort, fullOuterMerge.Plan!.Kind);
+
+        var permGroupBy = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT A, B, COUNT(*) AS Cnt FROM dbo.P4Comp GROUP BY A, B;"),
+            cat, ce, serialCtx);
+        Assert.Equal(PhysicalOperatorKind.StreamAggregate, permGroupBy.Plan!.Kind);
+        Assert.Null(FindNode(permGroupBy.Plan, PhysicalOperatorKind.Sort));
+
+        var compInSeek = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT A FROM dbo.P4Comp WHERE B IN (1, 2, 3) AND A = 42;"),
+            cat, ce, serialCtx);
+        var seekNode = FindNode(compInSeek.Plan!, PhysicalOperatorKind.ClusteredIndexSeek);
+        Assert.NotNull(seekNode);
+        Assert.Null(seekNode!.Details.ResidualPredicate);
     }
 
     private static PhysicalPlanNode? FindNode(PhysicalPlanNode node, PhysicalOperatorKind kind)

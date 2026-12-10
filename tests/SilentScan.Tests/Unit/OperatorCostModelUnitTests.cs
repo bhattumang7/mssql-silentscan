@@ -126,7 +126,7 @@ public sealed class OperatorCostModelUnitTests
     }
 
     [Fact]
-    public void BatchModeCpuSpeedup_UsesTwoXSerial_AndTenXParallel_WithoutInventedIoDivisor()
+    public void BatchModeCpuSpeedup_UsesTenXHashJoinSpeedup_WithoutInventedIoDivisor()
     {
         var serial = CostModelContext.Serial(160) with { BatchModeEnabled = true };
         var parallel = serial with { EffectiveDop = 4 };
@@ -135,7 +135,7 @@ public sealed class OperatorCostModelUnitTests
 
         var rowSerial = OperatorCostModel.CostHashJoin(build, probe, 200_000.0, serial, new HashJoinOptions(BatchMode: false));
         var batchSerial = OperatorCostModel.CostHashJoin(build, probe, 200_000.0, serial, new HashJoinOptions(BatchMode: true));
-        Assert.Equal(rowSerial.CpuCost / 2.0, batchSerial.CpuCost, 8);
+        Assert.Equal(rowSerial.CpuCost / 10.0, batchSerial.CpuCost, 8);
 
         var rowParallel = OperatorCostModel.CostHashJoin(build, probe, 200_000.0, parallel, new HashJoinOptions(BatchMode: false));
         var batchParallel = OperatorCostModel.CostHashJoin(build, probe, 200_000.0, parallel, new HashJoinOptions(BatchMode: true));
@@ -207,7 +207,7 @@ public sealed class OperatorCostModelUnitTests
 
         Assert.Equal(expectedSortOwn, childSort.OwnMemoryGrantKb, 4);
         Assert.Equal(expectedHashOwn, hashJoin.OwnMemoryGrantKb, 4);
-        Assert.Equal(expectedHashOwn * 4.0 + childSort.MemoryGrantKb, hashJoin.MemoryGrantKb, 4);
+        Assert.Equal(expectedHashOwn + childSort.MemoryGrantKb, hashJoin.MemoryGrantKb, 4);
     }
 
     [Fact]

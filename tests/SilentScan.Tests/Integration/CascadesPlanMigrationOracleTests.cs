@@ -985,4 +985,46 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
             await offCmd.ExecuteNonQueryAsync();
         }
     }
+
+    [Fact]
+    public async Task Pass4Optimizer_FullOuterMergeOrderPermutedStreamAggAndCompositeInSeek_MatchSqlServer2025()
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            CREATE TABLE dbo.P4OracleA (Id INT NOT NULL PRIMARY KEY CLUSTERED, K INT NOT NULL);
+            CREATE TABLE dbo.P4OracleB (Id INT NOT NULL PRIMARY KEY CLUSTERED, K INT NOT NULL);
+            CREATE TABLE dbo.P4OracleComp (A INT NOT NULL, B INT NOT NULL, V INT NOT NULL);
+            CREATE CLUSTERED INDEX CX_P4OracleComp ON dbo.P4OracleComp (B, A);
+            GO
+            WITH N AS (SELECT TOP (500) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+            INSERT INTO dbo.P4OracleA (Id, K) SELECT n, n FROM N;
+            WITH N AS (SELECT TOP (500) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+            INSERT INTO dbo.P4OracleB (Id, K) SELECT n, n FROM N;
+            WITH N AS (SELECT TOP (5000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+            INSERT INTO dbo.P4OracleComp (A, B, V) SELECT n % 50, n % 25, n FROM N;
+            GO
+            UPDATE STATISTICS dbo.P4OracleA WITH FULLSCAN;
+            UPDATE STATISTICS dbo.P4OracleB WITH FULLSCAN;
+            UPDATE STATISTICS dbo.P4OracleComp WITH FULLSCAN;
+            """,
+            _databaseName);
+
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var ce = CardinalityModelOptions.New(160);
+        var ctx = CostModelContext.Serial(160);
+
+        const string permSql = "SELECT A, B, COUNT(*) AS Cnt FROM dbo.P4OracleComp GROUP BY A, B OPTION (ORDER GROUP);";
+        Assert.True(await HasPhysicalOpAsync(connStr, permSql, "Stream Aggregate"));
+        Assert.False(await HasPhysicalOpAsync(connStr, permSql, "Sort"));
+        var permPlan = CascadesOptimizer.Optimize(ParseSelect(permSql), catalog, ce, ctx);
+        Assert.Equal(PhysicalOperatorKind.StreamAggregate, permPlan.Plan!.Kind);
+        Assert.DoesNotContain("Sort", permPlan.Plan.Signature(), StringComparison.Ordinal);
+
+        const string compInSql = "SELECT A FROM dbo.P4OracleComp WHERE B IN (1, 2, 3) AND A = 42;";
+        Assert.True(await HasPhysicalOpAsync(connStr, compInSql, "Clustered Index Seek"));
+        var compInPlan = CascadesOptimizer.Optimize(ParseSelect(compInSql), catalog, ce, ctx);
+        Assert.Contains("ClusteredIndexSeek", compInPlan.Plan!.Signature(), StringComparison.Ordinal);
+        Assert.Null(compInPlan.Plan.Details.ResidualPredicate);
+    }
 }

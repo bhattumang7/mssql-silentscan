@@ -166,7 +166,10 @@ public static class PlanRegressionAnalyzer
         if (isSeek)
         {
             var seekPred = meta.SeekPredicate ?? meta.Predicate;
-            var rawSeekRows = Math.Min(baseRows, ResolveEmpiricalFilteredRows(meta.Table, seekPred, plan.EstimatedRows, baseRows, empirical));
+            var fallbackSeekRows = meta.SeekPredicate is not null && meta.ResidualPredicate is not null && meta.Table is not null
+                ? FilterCardinalityEstimator.EstimateRows(meta.Table, meta.SeekPredicate, CardinalityModelOptions.New(ctx.CompatibilityLevel))
+                : plan.EstimatedRows;
+            var rawSeekRows = Math.Min(baseRows, ResolveEmpiricalFilteredRows(meta.Table, seekPred, fallbackSeekRows, baseRows, empirical));
             var outRows = Math.Min(baseRows, ResolveEmpiricalFilteredRows(meta.Table, meta.Predicate, plan.EstimatedRows, baseRows, empirical));
             var seekRows = plan.ActiveRowGoal > 0.0 && plan.ActiveRowGoal < outRows
                 ? Math.Max(1.0, rawSeekRows * Math.Clamp(plan.ActiveRowGoal / Math.Max(1.0, outRows), 0.0, 1.0))
@@ -181,16 +184,20 @@ public static class PlanRegressionAnalyzer
         }
 
         var partialScan = plan.ActiveRowGoal > 0.0 && plan.ActiveRowGoal < baseRows;
-        var scanRowsToRead = partialScan ? Math.Max(1.0, plan.ActiveRowGoal) : baseRows;
-        var scanCost = OperatorCostModel.CostRangeScanOrSeek(scanRowsToRead, baseRows, totalPages, isSeek: partialScan, ctx);
         if (meta.Predicate is not null)
         {
-            scanCost = AddFilterCpu(scanCost, scanRowsToRead, ctx);
             var filteredOut = Math.Min(baseRows, ResolveEmpiricalFilteredRows(meta.Table, meta.Predicate, plan.EstimatedRows, baseRows, empirical));
+            var scanRowsToRead = partialScan
+                ? Math.Clamp(plan.ActiveRowGoal * (Math.Max(1.0, plan.EstimatedRows) / Math.Max(1.0, filteredOut)), 1.0, baseRows)
+                : baseRows;
+            var scanCost = OperatorCostModel.CostRangeScanOrSeek(scanRowsToRead, baseRows, totalPages, isSeek: partialScan && scanRowsToRead < baseRows, ctx);
+            scanCost = AddFilterCpu(scanCost, scanRowsToRead, ctx);
             return (filteredOut, scanCost);
         }
 
-        return (baseRows, scanCost);
+        var plainRowsToRead = partialScan ? Math.Max(1.0, plan.ActiveRowGoal) : baseRows;
+        var plainScanCost = OperatorCostModel.CostRangeScanOrSeek(plainRowsToRead, baseRows, totalPages, isSeek: partialScan, ctx);
+        return (baseRows, plainScanCost);
     }
 
     private static (double Rows, OperatorCost Cost) RecostKeyLookup(

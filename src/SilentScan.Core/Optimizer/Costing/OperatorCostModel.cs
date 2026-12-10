@@ -341,13 +341,12 @@ public static class OperatorCostModel
 
         if (opts.BatchMode)
         {
-            var speedup = dop > 1 ? CostConstants.BatchModeCpuSpeedup : CostConstants.BatchModeSerialCpuSpeedup;
-            rawCpu /= speedup;
+            rawCpu /= CostConstants.BatchModeCpuSpeedup;
         }
 
         var subtree = build.Cost.SubtreeCost + probe.Cost.SubtreeCost + rawCpu + spillIo;
         var subtreeIo = build.Cost.EffectiveSubtreeIoCost + probe.Cost.EffectiveSubtreeIoCost + spillIo;
-        var totalGrant = grant.DesiredKb * dop + Math.Max(build.Cost.MemoryGrantKb, probe.Cost.MemoryGrantKb);
+        var totalGrant = grant.DesiredKb + Math.Max(build.Cost.MemoryGrantKb, probe.Cost.MemoryGrantKb);
         var totalSpill = build.Cost.SpillIoCost + probe.Cost.SpillIoCost + spillIo;
         return new OperatorCost(spillIo, rawCpu, subtree, totalGrant, totalSpill, grant.DesiredKb, subtreeIo);
     }
@@ -436,24 +435,20 @@ public static class OperatorCostModel
 
         var isTopN = opts.IsTopNSort && opts.TopN is > 0;
         var effectiveSortRows = isTopN ? Math.Min(safeIn, Math.Max(1.0, opts.TopN!.Value)) : safeIn;
-        var work = isTopN
-            ? safeIn * Math.Log2(Math.Max(2.0, opts.TopN!.Value))
-            : (safeIn > 1.0 ? safeIn * Math.Log2(safeIn) : safeIn);
+        var work = safeIn > 1.0 ? safeIn * Math.Log2(safeIn) : safeIn;
         var cpu = (CostConstants.SortStartupCpu + safeBytes * 1e-9 + cpuPerUnit * work) / dop;
 
         var grant = MemoryGrantCalculator.EstimateSortGrant(effectiveSortRows, safeBytes, opts.IsTopNSort, opts.TopN, opts.BatchMode);
         var effectiveGrantKb = opts.MemoryGrantOverrideKb ?? Math.Min(grant.DesiredKb, ctx.AvailableMemoryBytes / 1024.0);
         var spillIo = MemoryGrantCalculator.EstimateSortSpillIo(effectiveSortRows, safeBytes, effectiveGrantKb);
 
-        double io;
-        if (opts.IsTopNSort && spillIo <= 0.0)
+        var nonSpillIo = CostConstants.SortIoPerPage / dop;
+        if (opts.BatchMode)
         {
-            io = 0.0;
+            nonSpillIo /= 3.0;
         }
-        else
-        {
-            io = spillIo > 0.0 ? spillIo : CostConstants.SortIoPerPage;
-        }
+
+        var io = spillIo > 0.0 ? spillIo : nonSpillIo;
 
         if (opts.BatchMode)
         {
@@ -463,7 +458,7 @@ public static class OperatorCostModel
 
         var subtree = childCost.SubtreeCost + cpu + io;
         var subtreeIo = childCost.EffectiveSubtreeIoCost + io;
-        var totalGrant = grant.DesiredKb * dop + childCost.MemoryGrantKb;
+        var totalGrant = grant.DesiredKb + childCost.MemoryGrantKb;
         return new OperatorCost(io, cpu, subtree, totalGrant, childCost.SpillIoCost + spillIo, grant.DesiredKb, subtreeIo);
     }
 
@@ -526,7 +521,7 @@ public static class OperatorCostModel
 
         var subtree = childCost.SubtreeCost + cpu + spillIo;
         var subtreeIo = childCost.EffectiveSubtreeIoCost + spillIo;
-        var totalGrant = grant.DesiredKb * dop + childCost.MemoryGrantKb;
+        var totalGrant = grant.DesiredKb + childCost.MemoryGrantKb;
         return new OperatorCost(spillIo, cpu, subtree, totalGrant, childCost.SpillIoCost + spillIo, grant.DesiredKb, subtreeIo);
     }
 
@@ -626,7 +621,7 @@ public static class OperatorCostModel
             + Math.Max(0, opts.HashKeyBytes) * CostConstants.ExchangeCpuPerHashKeyByte
             + Math.Max(0, opts.HashKeyColumns) * CostConstants.ExchangeCpuPerHashKeyCol;
 
-        var cpu = CostConstants.ExchangeStartupCpu + safeRows * perRow;
+        var cpu = CostConstants.ExchangeStartupCpu + (safeRows * perRow) / safeDop;
         return new OperatorCost(0.0, cpu, childCost.SubtreeCost + cpu, childCost.MemoryGrantKb, childCost.SpillIoCost, 0.0, childCost.EffectiveSubtreeIoCost);
     }
 }
