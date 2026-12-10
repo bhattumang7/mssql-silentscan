@@ -853,4 +853,68 @@ public sealed class CompatibilityMigrationAdvisoryTests
             i.RuleId == FindingRuleIds.CompatibilityPerformanceRuleId(CompatibilityPerformanceKind.MstvfFixedEstimate)
             && i.Summary.Contains("100 rows", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public void Analyzer_Compat120To140_TableVariableLowCompatEstimate_NotFalselyResolvedAndIntroduced()
+    {
+        const string sql = """
+            CREATE TABLE dbo.Orders (Id INT NOT NULL PRIMARY KEY);
+            GO
+            CREATE PROCEDURE dbo.TestProc
+            AS
+            BEGIN
+                DECLARE @t TABLE (Id INT NOT NULL);
+                SELECT COUNT(*)
+                FROM @t t
+                JOIN dbo.Orders o ON o.Id = t.Id;
+            END;
+            """;
+
+        var (results, catalog, lineage, report) = AnalyzeSql(sql, compatibilityLevel: 120, legacyCe: false);
+
+        var advisory = CompatibilityMigrationAnalyzer.Analyze(
+            results, catalog, lineage, report, new CompatibilityMigrationTarget(140, LegacyCardinalityEstimation: false));
+
+        Assert.DoesNotContain(advisory.Resolved, r =>
+            r.RuleId == FindingRuleIds.QueryAntiPatternTableVariableLowCompatEstimateRuleId);
+        Assert.DoesNotContain(advisory.Introduced, i =>
+            i.RuleId == FindingRuleIds.QueryAntiPatternTableVariableLowCompatEstimateRuleId);
+    }
+
+    [Fact]
+    public void Analyzer_UnknownScopedLegacyCe_PreservesUnknownInTargetEnvironment()
+    {
+        const string sql = """
+            CREATE TABLE dbo.Orders (Id INT NOT NULL PRIMARY KEY);
+            GO
+            CREATE FUNCTION dbo.GetRows()
+            RETURNS @t TABLE (Id INT NOT NULL)
+            AS
+            BEGIN
+                INSERT INTO @t (Id) SELECT Id FROM dbo.Orders;
+                RETURN;
+            END;
+            GO
+            CREATE PROCEDURE dbo.TestProc
+            AS
+            BEGIN
+                SELECT o.Id
+                FROM dbo.Orders o
+                JOIN dbo.GetRows() g ON g.Id = o.Id
+                OPTION (USE HINT('DISABLE_INTERLEAVED_EXECUTION_TVF'));
+            END;
+            """;
+
+        var (results, catalog, lineage, report) = AnalyzeSql(sql, compatibilityLevel: 150, legacyCe: false, c =>
+        {
+            c.EnabledGlobalTraceFlags = new HashSet<int>();
+            c.LegacyCardinalityEstimationEnabled = null;
+        });
+
+        var advisory = CompatibilityMigrationAnalyzer.Analyze(
+            results, catalog, lineage, report, new CompatibilityMigrationTarget(170, LegacyCardinalityEstimation: null));
+
+        Assert.DoesNotContain(advisory.Introduced, i =>
+            i.RuleId == FindingRuleIds.CompatibilityPerformanceRuleId(CompatibilityPerformanceKind.MstvfFixedEstimate));
+    }
 }

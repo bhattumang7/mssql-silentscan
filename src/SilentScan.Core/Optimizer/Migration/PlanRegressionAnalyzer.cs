@@ -1297,7 +1297,8 @@ public static class PlanRegressionAnalyzer
         var opts = baseOptions;
         var traceFlags = StatementHints.QueryTraceOnFlags(hints);
 
-        if (StatementHints.CompatibilityLevelOverride(hints) is { } levelOverride)
+        var levelHintDisabled = catalog.EnabledGlobalTraceFlags?.Contains(11041) == true;
+        if (!levelHintDisabled && StatementHints.CompatibilityLevelOverride(hints) is { } levelOverride)
         {
             var newEstimator = levelOverride < 120 || opts.IsLegacyCeForcedByEnvironment
                 ? CardinalityEstimator.Legacy
@@ -1314,10 +1315,10 @@ public static class PlanRegressionAnalyzer
             var defaultEst = opts.EffectiveCompatibilityLevel >= 120 ? CardinalityEstimator.New : CardinalityEstimator.Legacy;
             opts = SwitchEstimatorPreservingEnvironment(opts, defaultEst, opts.EffectiveCompatibilityLevel, catalog);
         }
-        else
+        else if (traceFlags.Contains(9481) || traceFlags.Contains(2312))
         {
-            var has9481 = traceFlags.Contains(9481);
-            var has2312 = traceFlags.Contains(2312);
+            var has9481 = traceFlags.Contains(9481) || catalog.EnabledGlobalTraceFlags?.Contains(9481) == true;
+            var has2312 = traceFlags.Contains(2312) || catalog.EnabledGlobalTraceFlags?.Contains(2312) == true;
             if (has9481 && !has2312)
             {
                 opts = SwitchEstimatorPreservingEnvironment(opts, CardinalityEstimator.Legacy, opts.EffectiveCompatibilityLevel, catalog);

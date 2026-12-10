@@ -439,6 +439,146 @@ public sealed class CompatibilityMigrationAdvisoryOracleTests : EngineDivergence
         Assert.Equal("70", (string?)conflictXml.Attribute("CardinalityEstimationModelVersion"));
     }
 
+    [Fact]
+    public async Task PlanRegressionAnalyzer_GlobalTf2312AndQueryTraceOn9481_Compat110To160_ChangesFromLegacyToNewCe()
+    {
+        await ExecuteAsync("ALTER DATABASE CURRENT SET COMPATIBILITY_LEVEL = 110;");
+        await ExecuteAsync("ALTER DATABASE SCOPED CONFIGURATION SET LEGACY_CARDINALITY_ESTIMATION = OFF;");
+        await ExecuteAsync("""
+            CREATE TABLE dbo.Tf2312Items (
+                Id INT NOT NULL PRIMARY KEY,
+                ColA INT NOT NULL,
+                ColB INT NOT NULL,
+                Payload CHAR(200) NOT NULL DEFAULT ''
+            );
+            CREATE TABLE dbo.Tf2312Dim (
+                Id INT NOT NULL PRIMARY KEY,
+                Name CHAR(100) NOT NULL DEFAULT ''
+            );
+            INSERT INTO dbo.Tf2312Items (Id, ColA, ColB)
+            SELECT TOP (2000)
+                ROW_NUMBER() OVER (ORDER BY (SELECT NULL)),
+                CASE WHEN ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) <= 100 THEN 1 ELSE (ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) % 20) + 2 END,
+                CASE WHEN ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) <= 100 THEN 1 ELSE (ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) % 20) + 2 END
+            FROM sys.all_columns;
+            INSERT INTO dbo.Tf2312Dim (Id)
+            SELECT TOP (1000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL))
+            FROM sys.all_columns;
+            CREATE NONCLUSTERED INDEX IX_Tf2312_A ON dbo.Tf2312Items (ColA);
+            CREATE NONCLUSTERED INDEX IX_Tf2312_B ON dbo.Tf2312Items (ColB);
+            UPDATE STATISTICS dbo.Tf2312Items WITH FULLSCAN;
+            UPDATE STATISTICS dbo.Tf2312Dim WITH FULLSCAN;
+            """);
+
+        const string querySql = """
+            SELECT i.Id, d.Name
+            FROM dbo.Tf2312Items i
+            INNER JOIN dbo.Tf2312Dim d ON d.Id = i.ColB
+            WHERE i.ColA = 1 AND i.ColB = 1
+            OPTION (QUERYTRACEON 9481);
+            """;
+
+        await using (var connection = await OpenConnectionAsync())
+        {
+            await ExecuteAsync(connection, "DBCC TRACEON(2312) WITH NO_INFOMSGS;");
+            await ExecuteAsync(connection, "SET STATISTICS XML ON;");
+            var plans110 = new List<string>();
+            await using (var cmd = new Microsoft.Data.SqlClient.SqlCommand(querySql, connection) { CommandTimeout = 120 })
+            await using (var reader = await cmd.ExecuteReaderAsync())
+            {
+                do
+                {
+                    while (await reader.ReadAsync())
+                    {
+                        if (reader.FieldCount == 1 && reader.GetFieldType(0) == typeof(string)
+                            && reader.GetString(0).Contains("ShowPlanXML", StringComparison.Ordinal))
+                        {
+                            plans110.Add(reader.GetString(0));
+                        }
+                    }
+                }
+                while (await reader.NextResultAsync());
+            }
+            await ExecuteAsync(connection, "SET STATISTICS XML OFF;");
+            var xml110 = plans110
+                .SelectMany(p => XDocument.Parse(p).Descendants().Where(e => e.Name.LocalName is "StmtSimple" or "StmtCond"))
+                .First(s => s.Attribute("StatementText")!.Value.Contains("dbo.Tf2312Items", StringComparison.Ordinal));
+            Assert.Equal("70", (string?)xml110.Attribute("CardinalityEstimationModelVersion"));
+
+            await ExecuteAsync(connection, "ALTER DATABASE CURRENT SET COMPATIBILITY_LEVEL = 160;");
+            await ExecuteAsync(connection, "SET STATISTICS XML ON;");
+            var plans160 = new List<string>();
+            await using (var cmd = new Microsoft.Data.SqlClient.SqlCommand(querySql, connection) { CommandTimeout = 120 })
+            await using (var reader = await cmd.ExecuteReaderAsync())
+            {
+                do
+                {
+                    while (await reader.ReadAsync())
+                    {
+                        if (reader.FieldCount == 1 && reader.GetFieldType(0) == typeof(string)
+                            && reader.GetString(0).Contains("ShowPlanXML", StringComparison.Ordinal))
+                        {
+                            plans160.Add(reader.GetString(0));
+                        }
+                    }
+                }
+                while (await reader.NextResultAsync());
+            }
+            await ExecuteAsync(connection, "SET STATISTICS XML OFF;");
+            await ExecuteAsync(connection, "DBCC TRACEOFF(2312) WITH NO_INFOMSGS;");
+            var xml160 = plans160
+                .SelectMany(p => XDocument.Parse(p).Descendants().Where(e => e.Name.LocalName is "StmtSimple" or "StmtCond"))
+                .First(s => s.Attribute("StatementText")!.Value.Contains("dbo.Tf2312Items", StringComparison.Ordinal));
+            Assert.Equal("160", (string?)xml160.Attribute("CardinalityEstimationModelVersion"));
+        }
+
+        var schemaParsed = SilentScan.Core.Parsing.SqlScriptParser.ParseText("schema.sql", """
+            CREATE TABLE dbo.Tf2312Items (Id INT NOT NULL PRIMARY KEY, ColA INT NOT NULL, ColB INT NOT NULL, Payload CHAR(200) NOT NULL);
+            GO
+            CREATE NONCLUSTERED INDEX IX_Tf2312_A ON dbo.Tf2312Items (ColA);
+            GO
+            CREATE NONCLUSTERED INDEX IX_Tf2312_B ON dbo.Tf2312Items (ColB);
+            GO
+            CREATE TABLE dbo.Tf2312Dim (Id INT NOT NULL PRIMARY KEY, Name CHAR(100) NOT NULL);
+            """);
+        var catalog = SilentScan.Core.Catalog.CatalogBuilder.Build([schemaParsed]);
+        catalog.CompatibilityLevel = 110;
+        catalog.LegacyCardinalityEstimationEnabled = false;
+        catalog.EnabledGlobalTraceFlags = new HashSet<int> { 2312 };
+        catalog.AddOrReplace(catalog.Find("dbo.Tf2312Items")! with
+        {
+            RowCount = 10_000,
+            DataPageCount = 500,
+            Statistics =
+            [
+                new SilentScan.Core.Catalog.CatalogStatisticsInfo("IX_Tf2312_A", false, false, ["ColA"],
+                    Properties: new SilentScan.Core.Catalog.CatalogStatisticsProperties(10_000, 10_000, 1, 10_000, 0),
+                    HistogramStepsRaw: [new SilentScan.Core.Catalog.CatalogHistogramStep(1, "1", 0.0, 500.0, 0.0, 0.0)],
+                    DensityVectorRaw: [new SilentScan.Core.Catalog.CatalogDensityVectorEntry(["ColA"], 0.05, 4.0)]),
+                new SilentScan.Core.Catalog.CatalogStatisticsInfo("IX_Tf2312_B", false, false, ["ColB"],
+                    Properties: new SilentScan.Core.Catalog.CatalogStatisticsProperties(10_000, 10_000, 1, 10_000, 0),
+                    HistogramStepsRaw: [new SilentScan.Core.Catalog.CatalogHistogramStep(1, "1", 0.0, 500.0, 0.0, 0.0)],
+                    DensityVectorRaw: [new SilentScan.Core.Catalog.CatalogDensityVectorEntry(["ColB"], 0.05, 4.0)]),
+            ],
+        });
+        catalog.AddOrReplace(catalog.Find("dbo.Tf2312Dim")! with { RowCount = 5_000, DataPageCount = 50 });
+
+        var queryParsed = SilentScan.Core.Parsing.SqlScriptParser.ParseText("dbo.TestProc", querySql);
+        var stmt = ((Microsoft.SqlServer.TransactSql.ScriptDom.TSqlScript)queryParsed.Fragment!).Batches[0].Statements[0];
+
+        var currentOptions = SilentScan.Core.Optimizer.Cardinality.CardinalityModelOptions.From(catalog);
+        var targetCatalog = catalog.WithOptimizerEnvironment(
+            OptimizerEnvironment.From(catalog).Retarget(160, legacyCardinalityEstimation: false, ignoreStatementPins: false));
+        var targetOptions = SilentScan.Core.Optimizer.Cardinality.CardinalityModelOptions.From(targetCatalog);
+
+        var assessment = SilentScan.Core.Optimizer.Migration.PlanRegressionAnalyzer.AnalyzeStatement(
+            stmt,
+            catalog,
+            new SilentScan.Core.Optimizer.Migration.PlanRegressionRequest("dbo.TestProc", currentOptions, targetOptions));
+
+        Assert.NotEqual(SilentScan.Core.Optimizer.Migration.PlanMigrationVerdict.Unchanged, assessment.Verdict);
+    }
+
     private async Task<XElement> CaptureStmtXmlAsync(string batch, string statementTextFragment)
     {
         var plans = new List<string>();

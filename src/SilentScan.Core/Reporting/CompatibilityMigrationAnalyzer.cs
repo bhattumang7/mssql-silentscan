@@ -66,8 +66,8 @@ public static class CompatibilityMigrationAnalyzer
             ?? (targetScopedLegacyCe ?? (targetLevel < 120));
 
         var environment = OptimizerEnvironment.From(catalog);
-        var targetEnvWithPins = environment.Retarget(targetLevel, targetScopedLegacyCe == true, ignoreStatementPins: false);
-        var targetEnvWithoutPins = environment.Retarget(targetLevel, targetScopedLegacyCe == true, ignoreStatementPins: true);
+        var targetEnvWithPins = environment.Retarget(targetLevel, targetScopedLegacyCe, ignoreStatementPins: false);
+        var targetEnvWithoutPins = environment.Retarget(targetLevel, targetScopedLegacyCe, ignoreStatementPins: true);
 
         var targetReportWithPins = ScanReportBuilder.BuildFromParseResults(
             parseResults, catalog.WithOptimizerEnvironment(targetEnvWithPins), resolvedLineage: lineage, progress: null, rowValueFetcher: rowValueFetcher, applyCatalogPasses: false);
@@ -164,7 +164,7 @@ public static class CompatibilityMigrationAnalyzer
 
         var currentOptions = CardinalityModelOptions.From(catalog);
         var targetCatalog = catalog.WithOptimizerEnvironment(
-            OptimizerEnvironment.From(catalog).Retarget(targetLevel, targetScopedLegacyCe == true, ignoreStatementPins: false));
+            OptimizerEnvironment.From(catalog).Retarget(targetLevel, targetScopedLegacyCe, ignoreStatementPins: false));
         var targetOptions = CardinalityModelOptions.From(targetCatalog);
         var batch = PlanRegressionAnalyzer.AnalyzeScriptsWithCoverage(parseResults, catalog, currentOptions, targetOptions, empirical, growthScaleFactors, dynamicSqlUnits);
         return (batch.Assessments, batch.Coverage);
@@ -286,7 +286,7 @@ public static class CompatibilityMigrationAnalyzer
                     continue;
                 }
 
-                items.Add(new ExtractedItem(new FindingKey(ruleId, change.SourcePath, change.Line, change.Column, change.Summary), change));
+                items.Add(new ExtractedItem(new FindingKey(ruleId, change.SourcePath, change.Line, change.Column, KeySummary(finding, ruleId, change.Summary)), change));
             }
         }
 
@@ -333,6 +333,17 @@ public static class CompatibilityMigrationAnalyzer
         DateTimeEqualityFinding => FindingRuleIds.DateTimeEqualityRuleId,
         _ => finding.GetType().GetProperty("RuleId")?.GetValue(finding) as string ?? fallback,
     };
+
+    private static string KeySummary(IFinding finding, string ruleId, string summary)
+    {
+        if (finding is QueryAntiPatternFinding { Kind: QueryAntiPatternFindingKind.TableVariableLowCompatEstimate })
+        {
+            var paren = summary.IndexOf(" (", StringComparison.Ordinal);
+            return paren > 0 ? summary[..paren] : summary;
+        }
+
+        return summary;
+    }
 
     private static string Summarize(IFinding finding, string ruleId) => finding switch
     {

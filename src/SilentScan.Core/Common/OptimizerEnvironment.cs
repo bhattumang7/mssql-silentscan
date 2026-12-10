@@ -64,7 +64,7 @@ public sealed partial class OptimizerEnvironment
         ignoresStatementPins: false,
         new HintSources([], [], Unreadable: false));
 
-    public OptimizerEnvironment Retarget(int databaseLevel, bool legacyCardinalityEstimation, bool ignoreStatementPins, bool? queryOptimizerHotfixes = null) => new(
+    public OptimizerEnvironment Retarget(int databaseLevel, bool? legacyCardinalityEstimation, bool ignoreStatementPins, bool? queryOptimizerHotfixes = null) => new(
         databaseLevel,
         legacyCardinalityEstimation,
         queryOptimizerHotfixes ?? QueryOptimizerHotfixes,
