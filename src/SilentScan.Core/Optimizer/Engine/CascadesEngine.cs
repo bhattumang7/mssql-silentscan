@@ -38,7 +38,7 @@ public static class CascadesEngine
         ArgumentNullException.ThrowIfNull(costContext);
 
         var bound = SqlAlgebrizer.Bind(statement, catalog);
-        var normalized = QueryNormalizer.Normalize(bound.Root, bound.ColRefs);
+        var normalized = QueryNormalizer.Normalize(bound.Root, bound.ColRefs, catalog);
         return OptimizeRelOp(normalized, bound.ColRefs, ceOptions, costContext, registry, bound.QueryHints);
     }
 

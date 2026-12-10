@@ -1,3 +1,4 @@
+using SilentScan.Core.Catalog;
 using SilentScan.Core.Optimizer.Cardinality;
 using SilentScan.Core.Optimizer.Ir;
 
@@ -5,7 +6,7 @@ namespace SilentScan.Core.Optimizer.Algebrizer;
 
 public static class QueryNormalizer
 {
-    public static RelOp Normalize(RelOp root, ColRefTable colTable)
+    public static RelOp Normalize(RelOp root, ColRefTable colTable, DatabaseCatalog? catalog = null)
     {
         ArgumentNullException.ThrowIfNull(root);
         ArgumentNullException.ThrowIfNull(colTable);
@@ -13,7 +14,8 @@ public static class QueryNormalizer
         var current = LowerSubqueries(root, colTable);
         current = SimplifyOuterJoins(current, colTable);
         current = PushDownPredicates(current, colTable);
-        current = FoldContradictions(current, colTable);
+        current = FoldContradictions(current, colTable, catalog);
+        current = JoinEliminator.Eliminate(current, colTable, catalog);
         current = PruneUnusedColumns(current, ColRefSet.Empty);
         return current;
     }
@@ -231,7 +233,7 @@ public static class QueryNormalizer
         }
     }
 
-    private static RelOp FoldContradictions(RelOp op, ColRefTable colTable)
+    private static RelOp FoldContradictions(RelOp op, ColRefTable colTable, DatabaseCatalog? catalog)
     {
         var props = LogicalPropertyDeriver.Derive(op, colTable);
         if (props.MaxCardinality == 0L && op is not RelConstTableGet)
@@ -239,16 +241,37 @@ public static class QueryNormalizer
             return new RelConstTableGet(0, EquatableList.From(props.OutputCols.ToList()));
         }
 
+        if (op is RelSelect sel)
+        {
+            var child = FoldContradictions(sel.Child, colTable, catalog);
+            var childProps = LogicalPropertyDeriver.Derive(child, colTable);
+            var predProp = ConstraintProperty.ExtractFromScalar(sel.Predicate, childProps.EquivalenceClasses);
+            if (predProp.IsContradiction)
+            {
+                return new RelConstTableGet(0, EquatableList.From(props.OutputCols.ToList()));
+            }
+
+            if (catalog is not null && child is RelGet get)
+            {
+                var tableConstraintProp = ConstraintProperty.ExtractFromTableConstraints(catalog, get.Table, get.ColumnBindings, colTable);
+                if (tableConstraintProp.Intersect(predProp).IsContradiction)
+                {
+                    return new RelConstTableGet(0, EquatableList.From(props.OutputCols.ToList()));
+                }
+            }
+
+            return sel with { Child = child };
+        }
+
         return op switch
         {
-            RelSelect sel => sel with { Child = FoldContradictions(sel.Child, colTable) },
-            RelProject proj => proj with { Child = FoldContradictions(proj.Child, colTable) },
-            RelJoin join => join with { Left = FoldContradictions(join.Left, colTable), Right = FoldContradictions(join.Right, colTable) },
-            RelGroupBy gb => gb with { Child = FoldContradictions(gb.Child, colTable) },
-            RelSort sort => sort with { Child = FoldContradictions(sort.Child, colTable) },
-            RelSequenceProject seq => seq with { Child = FoldContradictions(seq.Child, colTable) },
-            RelTop top => top with { Child = FoldContradictions(top.Child, colTable) },
-            RelUnionAll union => union with { Left = FoldContradictions(union.Left, colTable), Right = FoldContradictions(union.Right, colTable) },
+            RelProject proj => proj with { Child = FoldContradictions(proj.Child, colTable, catalog) },
+            RelJoin join => join with { Left = FoldContradictions(join.Left, colTable, catalog), Right = FoldContradictions(join.Right, colTable, catalog) },
+            RelGroupBy gb => gb with { Child = FoldContradictions(gb.Child, colTable, catalog) },
+            RelSort sort => sort with { Child = FoldContradictions(sort.Child, colTable, catalog) },
+            RelSequenceProject seq => seq with { Child = FoldContradictions(seq.Child, colTable, catalog) },
+            RelTop top => top with { Child = FoldContradictions(top.Child, colTable, catalog) },
+            RelUnionAll union => union with { Left = FoldContradictions(union.Left, colTable, catalog), Right = FoldContradictions(union.Right, colTable, catalog) },
             _ => op,
         };
     }

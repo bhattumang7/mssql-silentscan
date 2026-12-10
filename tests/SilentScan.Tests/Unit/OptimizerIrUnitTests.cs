@@ -232,6 +232,87 @@ public sealed class OptimizerIrUnitTests
         Assert.True(parallelResult.Plan.IsParallel);
     }
 
+    [Fact]
+    public void ConstraintDomain_And_ConstraintProperty_DeriveIntervalsContradictionsAndImplication()
+    {
+        var gt5 = ConstraintDomain.FromComparison(ComparisonOperator.GreaterThan, 5);
+        var lt10 = ConstraintDomain.FromComparison(ComparisonOperator.LessThan, 10);
+        var btw = ConstraintDomain.FromBetween(5, 10, isNot: false);
+        var intersected = gt5.Intersect(lt10);
+        Assert.True(intersected.Implies(btw));
+        Assert.False(btw.Implies(ConstraintDomain.FromEquals(99)));
+
+        var contradiction = gt5.Intersect(ConstraintDomain.FromComparison(ComparisonOperator.LessThanOrEqual, 5));
+        Assert.True(contradiction.IsContradiction);
+        Assert.True(contradiction.Implies(btw));
+
+        var colA = new ColRefId(0);
+        var colB = new ColRefId(1);
+        var eq = ColRefEquivalenceClasses.Empty.AddEquality(colA, colB);
+        var pred = new ScaLogical(
+            LogicalBoolOp.And,
+            EquatableList.Of<ScalarOp>(
+                new ScaComp(ComparisonOperator.Equal, new ScaColRef(colA), new ScaConst(1, null, false)),
+                new ScaComp(ComparisonOperator.Equal, new ScaColRef(colB), new ScaConst(2, null, false))));
+        var prop = ConstraintProperty.ExtractFromScalar(pred, eq);
+        Assert.True(prop.IsContradiction);
+    }
+
+    [Fact]
+    public void JoinEliminator_EliminatesRedundantLeftJoinAndTrustedFkJoinAndRedundantDistinct()
+    {
+        var catalog = BuildSampleCatalog();
+        catalog.AddForeignKey(new ForeignKeyRelationship(
+            "FK_Orders_Regions",
+            "dbo.Orders",
+            "RegionCode",
+            "dbo.Regions",
+            "RegionCode",
+            IsNotTrusted: false,
+            IsDisabled: false));
+        catalog.AddCheckConstraint(new CatalogCheckConstraint(
+            "CK_Orders_Cat",
+            "dbo.Orders",
+            IsNotTrusted: false,
+            IsDisabled: false,
+            DefinitionText: "([CategoryCode] IN ((1), (2), (5)))"));
+
+        var ceOptions = CardinalityModelOptions.New(170);
+        var costCtx = CostModelContext.From(catalog, statementMaxDop: 1);
+        var registry = EngineRuleRegistry.CreateDefault();
+
+        var redundantLoj = CascadesEngine.Optimize(
+            ParseSelect("SELECT o.OrderId FROM dbo.Orders o LEFT OUTER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode OPTION (MAXDOP 1);"),
+            catalog, ceOptions, costCtx, registry);
+        Assert.NotNull(redundantLoj.Plan);
+        Assert.DoesNotContain("Join", redundantLoj.Plan.Signature(), StringComparison.OrdinalIgnoreCase);
+
+        var trustedFkInner = CascadesEngine.Optimize(
+            ParseSelect("SELECT o.OrderId FROM dbo.Orders o INNER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode OPTION (MAXDOP 1);"),
+            catalog, ceOptions, costCtx, registry);
+        Assert.NotNull(trustedFkInner.Plan);
+        Assert.DoesNotContain("Join", trustedFkInner.Plan.Signature(), StringComparison.OrdinalIgnoreCase);
+
+        var distinctPk = CascadesEngine.Optimize(
+            ParseSelect("SELECT DISTINCT OrderId FROM dbo.Orders OPTION (MAXDOP 1);"),
+            catalog, ceOptions, costCtx, registry);
+        Assert.NotNull(distinctPk.Plan);
+        Assert.DoesNotContain("Aggregate", distinctPk.Plan.Signature(), StringComparison.OrdinalIgnoreCase);
+
+        var ckContradiction = CascadesEngine.Optimize(
+            ParseSelect("SELECT OrderId FROM dbo.Orders WHERE CategoryCode = 99 OPTION (MAXDOP 1);"),
+            catalog, ceOptions, costCtx, registry);
+        Assert.NotNull(ckContradiction.Plan);
+        Assert.Equal("Constant Scan", ckContradiction.Plan.Description);
+
+        var topNSort = CascadesEngine.Optimize(
+            ParseSelect("SELECT TOP (10) OrderId, Payload FROM dbo.Orders ORDER BY Payload OPTION (MAXDOP 1);"),
+            catalog, ceOptions, costCtx, registry);
+        Assert.NotNull(topNSort.Plan);
+        Assert.Equal(PhysicalOperatorKind.Sort, topNSort.Plan.Kind);
+        Assert.True(topNSort.Plan.Details.IsTopNSort);
+    }
+
     private static RelJoin? FindFirstJoin(RelOp op) => op switch
     {
         RelJoin j => j,

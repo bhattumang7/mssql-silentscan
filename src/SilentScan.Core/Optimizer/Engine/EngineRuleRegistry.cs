@@ -38,16 +38,25 @@ public sealed class EngineRuleRegistry
         registry.Register(new SelectPushThroughJoinRule());
         registry.Register(new JoinCommuteRule());
         registry.Register(new JoinAssociativityRule());
+        registry.Register(new GbAggBeforeJoinRule());
+        registry.Register(new GbAggOnEmptyRule());
+        registry.Register(new RedundantDistinctRemovalRule());
+        registry.Register(new ApplyDecorrelationRule());
 
         registry.Register(new ConstTableScanRule());
         registry.Register(new GetToScanRule());
+        registry.Register(new SelectToFilteredIndexSeekRule());
         registry.Register(new SelectToIndexSeekRule());
+        registry.Register(new SelectToIndexUnionRule());
         registry.Register(new ProjectToComputeScalarRule());
         registry.Register(new JoinToNestedLoopsRule());
+        registry.Register(new SpoolForCorrelatedInnerRule());
         registry.Register(new JoinToHashJoinRule());
         registry.Register(new JoinToMergeJoinRule());
         registry.Register(new GroupByToAggregateRule());
+        registry.Register(new LocalGlobalAggregateRule());
         registry.Register(new SequenceProjectToWindowRule());
+        registry.Register(new TopOverSortToTopNSortRule());
         registry.Register(new TopToPhysicalTopRule());
         registry.Register(new SortToPhysicalSortRule());
         registry.Register(new UnionAllToConcatRule());

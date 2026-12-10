@@ -1,0 +1,133 @@
+using SilentScan.Core.Optimizer.Cardinality;
+using SilentScan.Core.Optimizer.Ir;
+
+namespace SilentScan.Core.Optimizer.Engine.Rules;
+
+public sealed class ApplyDecorrelationRule : IEngineRule
+{
+    public int RuleId { get; set; }
+
+    public string Name => "ApplyDecorrelation";
+
+    public EngineRuleKind Kind => EngineRuleKind.Exploration;
+
+    public EngineStage Stages => EngineStage.AllSearch;
+
+    public int Promise(EngineGroupExpr expr, EngineRuleContext context) => 14;
+
+    public bool Matches(EngineGroupExpr expr, EngineRuleContext context)
+    {
+        if (expr.Op is not RelJoin { IsApply: true } || expr.ChildGroupIds.Count != 2)
+        {
+            return false;
+        }
+
+        var rightGroup = context.Memo.GetGroup(expr.ChildGroupIds[1]);
+        return rightGroup.Expressions.Any(e => e.Op is RelSelect);
+    }
+
+    public IEnumerable<EngineSubstitute> Apply(EngineGroupExpr expr, EngineRuleContext context)
+    {
+        var join = (RelJoin)expr.Op;
+        var leftId = expr.ChildGroupIds[0];
+        var rightId = expr.ChildGroupIds[1];
+        var leftCols = context.Memo.GetGroup(leftId).Properties.OutputCols;
+        var rightGroup = context.Memo.GetGroup(rightId);
+
+        foreach (var rightExpr in rightGroup.Expressions)
+        {
+            if (rightExpr.Op is not RelSelect innerSel || rightExpr.ChildGroupIds.Count != 1)
+            {
+                continue;
+            }
+
+            var innerChildId = rightExpr.ChildGroupIds[0];
+            var innerCols = context.Memo.GetGroup(innerChildId).Properties.OutputCols;
+            var pulledPreds = new List<JoinColPredicate>(join.Predicates);
+            var remainingInner = new List<ScalarOp>();
+
+            foreach (var conj in SplitConjuncts(innerSel.Predicate))
+            {
+                if (conj is ScaComp { Left: ScaColRef lCol, Right: ScaColRef rCol } cmp)
+                {
+                    if (leftCols.Contains(lCol.ColRef) && innerCols.Contains(rCol.ColRef))
+                    {
+                        pulledPreds.Add(new JoinColPredicate(lCol.ColRef, rCol.ColRef, cmp.Operator, cmp.IsNullSafe));
+                        continue;
+                    }
+
+                    if (leftCols.Contains(rCol.ColRef) && innerCols.Contains(lCol.ColRef))
+                    {
+                        pulledPreds.Add(new JoinColPredicate(rCol.ColRef, lCol.ColRef, FlipComparison(cmp.Operator), cmp.IsNullSafe));
+                        continue;
+                    }
+                }
+
+                remainingInner.Add(conj);
+            }
+
+            if (pulledPreds.Count == join.Predicates.Count)
+            {
+                continue;
+            }
+
+            RelOp newRightOp;
+            int newRightGroupId;
+            if (remainingInner.Count == 0)
+            {
+                newRightOp = innerSel.Child;
+                newRightGroupId = innerChildId;
+            }
+            else
+            {
+                var remPred = remainingInner.Count == 1
+                    ? remainingInner[0]
+                    : new ScaLogical(LogicalBoolOp.And, EquatableList.From(remainingInner));
+                newRightOp = new RelSelect(innerSel.Child, remPred);
+                newRightGroupId = context.Memo.CreateOrGetSelectGroup(innerChildId, (RelSelect)newRightOp, context.CeOptions);
+            }
+
+            var rightOuterRefs = context.Memo.GetGroup(newRightGroupId).Properties.OuterRefs;
+            var stillCorrelated = rightOuterRefs.Overlaps(leftCols);
+
+            var decorrelatedJoin = new RelJoin(
+                join.Left,
+                newRightOp,
+                join.Kind,
+                EquatableList.From(pulledPreds),
+                join.ResidualPredicate,
+                IsApply: stillCorrelated,
+                join.IsNullAware);
+
+            yield return EngineSubstitute.FromLogical(
+                new EngineGroupExpr(decorrelatedJoin, EquatableList.Of(leftId, newRightGroupId)));
+        }
+    }
+
+    private static IEnumerable<ScalarOp> SplitConjuncts(ScalarOp pred)
+    {
+        if (pred is ScaLogical { Operator: LogicalBoolOp.And } andOp)
+        {
+            foreach (var c in andOp.Children)
+            {
+                foreach (var leaf in SplitConjuncts(c))
+                {
+                    yield return leaf;
+                }
+            }
+
+            yield break;
+        }
+
+        yield return pred;
+    }
+
+    private static ComparisonOperator FlipComparison(ComparisonOperator op) => op switch
+    {
+        ComparisonOperator.LessThan => ComparisonOperator.GreaterThan,
+        ComparisonOperator.LessThanOrEqual => ComparisonOperator.GreaterThanOrEqual,
+        ComparisonOperator.GreaterThan => ComparisonOperator.LessThan,
+        ComparisonOperator.GreaterThanOrEqual => ComparisonOperator.LessThanOrEqual,
+        _ => op,
+    };
+}

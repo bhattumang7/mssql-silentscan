@@ -152,10 +152,48 @@ public static class SqlAlgebrizer
             SelectStatement select => BindSelect(select, ctx, hints),
             InsertStatement { InsertSpecification.InsertSource: SelectInsertSource selSource } insert =>
                 BindWithCtes(insert.WithCtesAndXmlNamespaces, selSource.Select, ctx, null, out _),
+            UpdateStatement update => BindUpdateOrDelete(
+                update.WithCtesAndXmlNamespaces,
+                update.UpdateSpecification.FromClause,
+                update.UpdateSpecification.Target,
+                update.UpdateSpecification.WhereClause,
+                update.UpdateSpecification.TopRowFilter,
+                update.OptimizerHints,
+                ctx,
+                hints),
+            DeleteStatement delete => BindUpdateOrDelete(
+                delete.WithCtesAndXmlNamespaces,
+                delete.DeleteSpecification.FromClause,
+                delete.DeleteSpecification.Target,
+                delete.DeleteSpecification.WhereClause,
+                delete.DeleteSpecification.TopRowFilter,
+                delete.OptimizerHints,
+                ctx,
+                hints),
             _ => new RelUnmodeled($"Statement '{statement.GetType().Name}' is outside algebrizer scope."),
         };
 
         return new BoundQuery(root, ctx.ColRefs, hints);
+    }
+
+    public static ScalarOp BindStandaloneFilter(
+        BooleanExpression boolExpr,
+        IReadOnlyDictionary<string, ColRefId> columnMap,
+        ColRefTable colRefs)
+    {
+        ArgumentNullException.ThrowIfNull(boolExpr);
+        ArgumentNullException.ThrowIfNull(columnMap);
+        ArgumentNullException.ThrowIfNull(colRefs);
+
+        var scope = new BindScope();
+        foreach (var (colName, colRef) in columnMap)
+        {
+            scope.AddColumn("t", colName, colRef);
+        }
+
+        var dummyCatalog = new DatabaseCatalog();
+        var ctx = new AlgebrizerContext(dummyCatalog);
+        return BindScalarWithColTable(boolExpr, ctx, scope, colRefs);
     }
 
     public static BoundQuery Bind(SelectStatement statement, DatabaseCatalog catalog)
@@ -444,6 +482,33 @@ public static class SqlAlgebrizer
         var leftCols = leftScope.AllLocalCols();
         var rightCols = rightScope.AllLocalCols();
         var count = Math.Min(leftCols.Count, rightCols.Count);
+        if (bin.BinaryQueryExpressionType is BinaryQueryExpressionType.Intersect or BinaryQueryExpressionType.Except)
+        {
+            outputScope = new BindScope(parentScope);
+            var joinPreds = new List<JoinColPredicate>(count);
+            var distinctCols = new List<ColRefId>(count);
+            for (var i = 0; i < count; i++)
+            {
+                joinPreds.Add(new JoinColPredicate(leftCols[i], rightCols[i], ComparisonOperator.Equal, IsNullSafeEqual: true));
+                var lMeta = ctx.ColRefs.Get(leftCols[i]);
+                distinctCols.Add(leftCols[i]);
+                outputScope.AddColumn("setop", lMeta.BaseColumnName ?? $"set_col_{i}", leftCols[i]);
+            }
+
+            var joinKind = bin.BinaryQueryExpressionType == BinaryQueryExpressionType.Intersect
+                ? JoinKind.LeftSemi
+                : JoinKind.LeftAntiSemi;
+            RelOp setOp = new RelJoin(left, right, joinKind, EquatableList.From(joinPreds));
+            var gbCols = EquatableList.From(distinctCols);
+            setOp = new RelGroupBy(setOp, gbCols, gbCols, HasAggregateExpressions: false);
+            if (bin.OrderByClause is not null)
+            {
+                setOp = BindOrderBy(setOp, bin.OrderByClause, outputScope);
+            }
+
+            return setOp;
+        }
+
         var maps = new List<UnionColumnMap>(count);
         outputScope = new BindScope(parentScope);
         var outCols = new List<ColRefId>(count);
@@ -555,6 +620,24 @@ public static class SqlAlgebrizer
                 }
 
                 return inner;
+            }
+
+            case VariableTableReference varTable:
+                return BindCatalogTableByName(
+                    varTable.Variable.Name,
+                    varTable.Alias?.Value ?? varTable.Variable.Name,
+                    hints: null,
+                    tvfKind: null,
+                    ctx,
+                    outerScope,
+                    out localScope);
+
+            case SchemaObjectFunctionTableReference tvf:
+            {
+                var tvfName = SchemaObjectNameHelper.Qualify(tvf.SchemaObject);
+                var tvfAlias = tvf.Alias?.Value ?? tvf.SchemaObject.BaseIdentifier.Value;
+                TableValuedFunctionKind? tvfKind = ctx.Catalog.TryGetTableValuedFunctionKind(tvfName, out var k) ? k : null;
+                return BindCatalogTableByName(tvfName, tvfAlias, hints: null, tvfKind, ctx, outerScope, out localScope);
             }
 
             default:
@@ -1000,6 +1083,150 @@ public static class SqlAlgebrizer
         }
 
         return collector.Functions;
+    }
+
+    private static RelOp BindUpdateOrDelete(
+        WithCtesAndXmlNamespaces? withClause,
+        FromClause? fromClause,
+        TableReference? target,
+        WhereClause? whereClause,
+        TopRowFilter? topRowFilter,
+        IList<OptimizerHint>? stmtHints,
+        AlgebrizerContext ctx,
+        List<OptimizerHint> hints)
+    {
+        if (stmtHints is { Count: > 0 })
+        {
+            hints.AddRange(stmtHints);
+        }
+
+        var savedCtes = new Dictionary<string, CommonTableExpression>(ctx.Ctes, StringComparer.OrdinalIgnoreCase);
+        if (withClause?.CommonTableExpressions is { Count: > 0 } ctes)
+        {
+            foreach (var cte in ctes)
+            {
+                ctx.Ctes[cte.ExpressionName.Value] = cte;
+            }
+        }
+
+        try
+        {
+            var scope = new BindScope();
+            RelOp current;
+            if (fromClause is { TableReferences.Count: > 0 })
+            {
+                current = BindTableReference(fromClause.TableReferences[0], ctx, scope, out var firstScope);
+                scope.MergeFrom(firstScope);
+                for (var i = 1; i < fromClause.TableReferences.Count; i++)
+                {
+                    var right = BindTableReference(fromClause.TableReferences[i], ctx, scope, out var rightScope);
+                    scope.MergeFrom(rightScope);
+                    current = new RelJoin(current, right, JoinKind.Inner, EquatableList<JoinColPredicate>.Empty);
+                }
+            }
+            else if (target is not null)
+            {
+                current = BindTableReference(target, ctx, scope, out var targetScope);
+                scope.MergeFrom(targetScope);
+            }
+            else
+            {
+                return new RelUnmodeled("DML statement has no target or FROM clause.");
+            }
+
+            if (whereClause?.SearchCondition is { } whereExpr)
+            {
+                current = new RelSelect(current, BindScalar(whereExpr, ctx, scope));
+            }
+
+            if (topRowFilter is not null)
+            {
+                current = BindTop(current, topRowFilter, null);
+            }
+
+            return current;
+        }
+        finally
+        {
+            ctx.Ctes.Clear();
+            foreach (var kv in savedCtes)
+            {
+                ctx.Ctes[kv.Key] = kv.Value;
+            }
+        }
+    }
+
+    private static RelOp BindCatalogTableByName(
+        string name,
+        string alias,
+        LogGetTableHints? hints,
+        TableValuedFunctionKind? tvfKind,
+        AlgebrizerContext ctx,
+        BindScope outerScope,
+        out BindScope localScope)
+    {
+        var table = ctx.Catalog.Find(name);
+        if (table is null)
+        {
+            localScope = new BindScope(outerScope.Parent);
+            return new RelUnmodeled($"Unresolved table '{name}'.");
+        }
+
+        localScope = new BindScope(outerScope.Parent);
+        var outputCols = new List<ColRefId>(table.Columns.Count);
+        var bindings = new List<ColumnBinding>(table.Columns.Count);
+        foreach (var col in table.Columns)
+        {
+            var colRef = ctx.ColRefs.AllocateBaseColumn(table, col, alias);
+            outputCols.Add(colRef);
+            bindings.Add(new ColumnBinding(col.Name, colRef));
+            localScope.AddColumn(alias, col.Name, colRef);
+        }
+
+        return new RelGet(
+            table,
+            alias,
+            EquatableList.From(outputCols),
+            EquatableList.From(bindings),
+            tvfKind,
+            hints);
+    }
+
+    private static ScalarOp BindScalarWithColTable(
+        TSqlFragment fragment,
+        AlgebrizerContext ctx,
+        BindScope scope,
+        ColRefTable colRefs)
+    {
+        if (fragment is ColumnReferenceExpression colRefExpr && scope.TryResolve(colRefExpr, out var resolved))
+        {
+            return new ScaColRef(resolved);
+        }
+
+        return fragment switch
+        {
+            BooleanParenthesisExpression bp => BindScalarWithColTable(bp.Expression, ctx, scope, colRefs),
+            BooleanBinaryExpression bb => new ScaLogical(
+                bb.BinaryExpressionType == BooleanBinaryExpressionType.And ? LogicalBoolOp.And : LogicalBoolOp.Or,
+                EquatableList.Of(
+                    BindScalarWithColTable(bb.FirstExpression, ctx, scope, colRefs),
+                    BindScalarWithColTable(bb.SecondExpression, ctx, scope, colRefs))),
+            BooleanIsNullExpression isNull => new ScaIsNull(BindScalarWithColTable(isNull.Expression, ctx, scope, colRefs), isNull.IsNot),
+            BooleanComparisonExpression cmp when MapComparison(cmp.ComparisonType) is { } op =>
+                new ScaComp(op, BindScalarWithColTable(cmp.FirstExpression, ctx, scope, colRefs), BindScalarWithColTable(cmp.SecondExpression, ctx, scope, colRefs)),
+            BooleanTernaryExpression { TernaryExpressionType: BooleanTernaryExpressionType.Between or BooleanTernaryExpressionType.NotBetween } btw =>
+                new ScaBetween(
+                    BindScalarWithColTable(btw.FirstExpression, ctx, scope, colRefs),
+                    BindScalarWithColTable(btw.SecondExpression, ctx, scope, colRefs),
+                    BindScalarWithColTable(btw.ThirdExpression, ctx, scope, colRefs),
+                    btw.TernaryExpressionType == BooleanTernaryExpressionType.NotBetween),
+            InPredicate inPred when inPred.Subquery is null =>
+                new ScaInList(
+                    BindScalarWithColTable(inPred.Expression, ctx, scope, colRefs),
+                    EquatableList.From(inPred.Values.Select(v => BindScalarWithColTable(v, ctx, scope, colRefs))),
+                    inPred.NotDefined),
+            _ => BindScalar(fragment, ctx, scope),
+        };
     }
 
     private static bool IsRankingWindowFunction(string name) =>

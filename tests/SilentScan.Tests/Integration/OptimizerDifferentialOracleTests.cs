@@ -43,11 +43,13 @@ public sealed class OptimizerDifferentialOracleTests : IAsyncLifetime
                 OrderId INT NOT NULL PRIMARY KEY CLUSTERED,
                 RegionCode INT NOT NULL,
                 CategoryCode INT NULL,
-                Payload CHAR(200) NOT NULL DEFAULT ('x')
+                Payload CHAR(200) NOT NULL DEFAULT ('x'),
+                CONSTRAINT CK_Orders_Category CHECK (CategoryCode IS NULL OR CategoryCode BETWEEN 1 AND 10)
             );
             GO
             CREATE NONCLUSTERED INDEX IX_Orders_Cat ON dbo.Orders (CategoryCode, OrderId);
             CREATE NONCLUSTERED INDEX IX_Orders_RegionCov ON dbo.Orders (RegionCode) INCLUDE (Payload);
+            CREATE NONCLUSTERED INDEX IX_Orders_Active ON dbo.Orders (RegionCode) WHERE CategoryCode = 1;
             GO
             WITH C AS (
                 SELECT TOP (5) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n
@@ -139,6 +141,36 @@ public sealed class OptimizerDifferentialOracleTests : IAsyncLifetime
         var winModel = CascadesEngine.Optimize(ParseSelect(winSql), catalog, ceOpts, costCtx, registry);
         Assert.False(winModel.IsUnmodeled);
         Assert.NotNull(winModel.Plan);
+
+        var ckContradictionSql = "SELECT OrderId FROM dbo.Orders WHERE CategoryCode = 99 OPTION (MAXDOP 1);";
+        var ckContradictionModel = CascadesEngine.Optimize(ParseSelect(ckContradictionSql), catalog, ceOpts, costCtx, registry);
+        Assert.Equal("Constant Scan", ckContradictionModel.Plan!.Description);
+        Assert.Equal("Constant Scan", await GetRootPhysicalOpAsync(ckContradictionSql));
+
+        var redundantLojSql = "SELECT o.OrderId FROM dbo.Orders o LEFT OUTER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode OPTION (MAXDOP 1);";
+        var redundantLojModel = CascadesEngine.Optimize(ParseSelect(redundantLojSql), catalog, ceOpts, costCtx, registry);
+        Assert.DoesNotContain("Join", redundantLojModel.Plan!.Signature(), StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Join", await GetRootPhysicalOpAsync(redundantLojSql), StringComparison.OrdinalIgnoreCase);
+
+        var distinctPkSql = "SELECT DISTINCT OrderId FROM dbo.Orders OPTION (MAXDOP 1);";
+        var distinctPkModel = CascadesEngine.Optimize(ParseSelect(distinctPkSql), catalog, ceOpts, costCtx, registry);
+        Assert.DoesNotContain("Aggregate", distinctPkModel.Plan!.Signature(), StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Aggregate", await GetRootPhysicalOpAsync(distinctPkSql), StringComparison.OrdinalIgnoreCase);
+
+        var topNSortSql = "SELECT TOP (10) OrderId, Payload FROM dbo.Orders ORDER BY Payload OPTION (MAXDOP 1);";
+        var topNSortModel = CascadesEngine.Optimize(ParseSelect(topNSortSql), catalog, ceOpts, costCtx, registry);
+        Assert.Equal(PhysicalOperatorKind.Sort, topNSortModel.Plan!.Kind);
+        Assert.Equal("Sort", await GetRootPhysicalOpAsync(topNSortSql));
+
+        var intersectSql = "SELECT RegionCode FROM dbo.Orders INTERSECT SELECT RegionCode FROM dbo.Regions OPTION (MAXDOP 1);";
+        var intersectModel = CascadesEngine.Optimize(ParseSelect(intersectSql), catalog, ceOpts, costCtx, registry);
+        Assert.Contains("LeftSemi", intersectModel.Plan!.Signature(), StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("Left Semi Join", await GetFirstJoinLogicalOpAsync(intersectSql));
+
+        var exceptSql = "SELECT RegionCode FROM dbo.Regions EXCEPT SELECT RegionCode FROM dbo.Orders OPTION (MAXDOP 1);";
+        var exceptModel = CascadesEngine.Optimize(ParseSelect(exceptSql), catalog, ceOpts, costCtx, registry);
+        Assert.Contains("LeftAntiSemi", exceptModel.Plan!.Signature(), StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("Left Anti Semi Join", await GetFirstJoinLogicalOpAsync(exceptSql));
     }
 
     private static SelectStatement ParseSelect(string sql)
