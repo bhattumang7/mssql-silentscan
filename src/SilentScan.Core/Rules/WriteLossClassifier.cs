@@ -178,8 +178,9 @@ public static partial class WriteLossClassifier
     {
         SqlTypeCategory.TinyInt => 1,
         SqlTypeCategory.SmallInt => 2,
-        SqlTypeCategory.Int or SqlTypeCategory.SmallMoney => 4,
-        SqlTypeCategory.BigInt or SqlTypeCategory.Money => 8,
+        SqlTypeCategory.Date => 3,
+        SqlTypeCategory.Int or SqlTypeCategory.SmallMoney or SqlTypeCategory.SmallDateTime or SqlTypeCategory.Real => 4,
+        SqlTypeCategory.BigInt or SqlTypeCategory.Money or SqlTypeCategory.DateTime or SqlTypeCategory.Timestamp or SqlTypeCategory.Float => 8,
         SqlTypeCategory.UniqueIdentifier => 16,
         _ => null,
     };
@@ -282,7 +283,10 @@ public static partial class WriteLossClassifier
             || source.IsStringFamily);
 
     private static bool IsUnicodeReplacementRisk(SqlType target, SqlType source, Literal? literal) =>
-        source.IsUnicodeString && target.IsNonUnicodeString && target.Collation is not { IsUtf8: true } && !IsRepresentableInTargetCodePage(target, literal);
+        (source.IsUnicodeString || source.Collation is { IsUtf8: true })
+        && target.IsNonUnicodeString
+        && target.Collation is not { IsUtf8: true }
+        && !IsRepresentableInTargetCodePage(target, literal);
 
     private static Predicates.WriteLossKind? NumericNarrowingKind(SqlType target, SqlType source, Literal? literal)
     {
@@ -329,8 +333,23 @@ public static partial class WriteLossClassifier
         _ => 0,
     };
 
-    private static int SignificantDigits(Literal literal) =>
-        string.Concat(literal.Value.Where(char.IsAsciiDigit)).Trim('0').Length;
+    private static int SignificantDigits(Literal literal)
+    {
+        var text = literal.Value;
+        var expIdx = text.IndexOfAny(['e', 'E']);
+        var mantissa = expIdx >= 0 ? text.AsSpan(0, expIdx) : text.AsSpan();
+        var digits = new char[mantissa.Length];
+        var count = 0;
+        foreach (var ch in mantissa)
+        {
+            if (char.IsAsciiDigit(ch))
+            {
+                digits[count++] = ch;
+            }
+        }
+
+        return digits.AsSpan(0, count).Trim('0').Length;
+    }
 
     private static bool IsTemporalPrecisionLossRisk(SqlType target, SqlType source, Literal? literal) =>
         target.Category == SqlTypeCategory.Date && (IsWiderTemporal(source.Category) || source.IsStringFamily) && !IsDateOnlyLiteral(literal);

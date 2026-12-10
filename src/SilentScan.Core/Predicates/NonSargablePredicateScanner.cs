@@ -340,7 +340,9 @@ public static partial class NonSargablePredicateScanner
                     break;
 
                 case InPredicate inPredicate:
-                    _otherSide = inPredicate is { NotDefined: false, Values: [VariableReference only] } ? only : null;
+                    _otherSide = inPredicate is { NotDefined: false, Values.Count: > 0 }
+                        ? HighestPrecedenceExpression(inPredicate.Values, scopeChain, walker)
+                        : null;
                     InspectSide(inPredicate.Expression, scopeChain, walker);
                     _otherSide = null;
                     break;
@@ -393,7 +395,11 @@ public static partial class NonSargablePredicateScanner
             if (node.TernaryExpressionType == BooleanTernaryExpressionType.Between
                 || node.TernaryExpressionType == BooleanTernaryExpressionType.NotBetween)
             {
+                _otherSide = node.TernaryExpressionType == BooleanTernaryExpressionType.Between
+                    ? HighestPrecedenceExpression([node.SecondExpression, node.ThirdExpression], scopeChain, walker)
+                    : null;
                 InspectSide(node.FirstExpression, scopeChain, walker);
+                _otherSide = null;
                 InspectSide(node.SecondExpression, scopeChain, walker);
                 InspectSide(node.ThirdExpression, scopeChain, walker);
             }
@@ -427,7 +433,15 @@ public static partial class NonSargablePredicateScanner
             {
                 if (IsSeekablePattern(node))
                 {
-                    InspectSide(node.FirstExpression, scopeChain, walker);
+                    _inLikePredicate = true;
+                    try
+                    {
+                        InspectSide(node.FirstExpression, scopeChain, walker);
+                    }
+                    finally
+                    {
+                        _inLikePredicate = false;
+                    }
                 }
 
                 return;
@@ -687,8 +701,39 @@ public static partial class NonSargablePredicateScanner
                     scopeChain,
                     sourcePath,
                     new ScalarExpressionResolver.ScalarTypeContext(walker.Ledger, catalog.TypeAliases, catalog, VariableTypes));
-            return ReducerFor(scopeChain, walker).Reduce(current) is not null
-                && ConvertSeekability.ChainKeepsSeek(sourceType, IsKnownNotNullColumn(column, scopeChain, walker), layers, otherType, catalog.CompatibilityLevel);
+            if (ReducerFor(scopeChain, walker).Reduce(current) is null)
+            {
+                return false;
+            }
+
+            var isNotNull = IsKnownNotNullColumn(column, scopeChain, walker);
+            if (_inLikePredicate)
+            {
+                return ConvertSeekability.RemoveRedundantLayers(sourceType, isNotNull, layers, catalog.CompatibilityLevel).Count == 0;
+            }
+
+            return ConvertSeekability.ChainKeepsSeek(sourceType, isNotNull, layers, otherType, catalog.CompatibilityLevel);
+        }
+
+        private bool _inLikePredicate;
+
+        private ScalarExpression? HighestPrecedenceExpression(IList<ScalarExpression> expressions, ScopeChain scopeChain, ModuleWalker walker)
+        {
+            ScalarExpression? best = null;
+            var bestRank = -1;
+            var typeContext = new ScalarExpressionResolver.ScalarTypeContext(walker.Ledger, catalog.TypeAliases, catalog, VariableTypes);
+            foreach (var expr in expressions)
+            {
+                var type = ScalarExpressionResolver.ResolveScalarType(expr, scopeChain, sourcePath, typeContext);
+                var rank = type is null ? -1 : Rules.ConversionModel.PrecedenceRank(type.Category);
+                if (best is null || rank > bestRank)
+                {
+                    best = expr;
+                    bestRank = rank;
+                }
+            }
+
+            return best;
         }
 
         internal static bool CoversSide(ScalarExpression expression) => UnwrapParentheses(expression) switch

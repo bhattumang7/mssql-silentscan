@@ -88,4 +88,16 @@ public sealed class NonSargableSameTypeCastTests
         var catalogLiteral = CatalogBuilder.Build([parsedLiteral]);
         Assert.Empty(NonSargablePredicateScanner.Scan(parsedLiteral, catalogLiteral, LineageResolver.Resolve(catalogLiteral, [parsedLiteral])));
     }
+
+    [Fact]
+    public void CastOnLikeLhs_AndBetweenTwoLayerImplicitConvert_AreFlagged()
+    {
+        Assert.Contains(
+            Scan("VARCHAR(20) NOT NULL", "CAST(c AS VARCHAR(30)) LIKE 'abc%'"),
+            f => f.Kind == SargabilityFindingKind.CastOrConvertOnColumn);
+
+        Assert.Contains(
+            Scan("SMALLINT NOT NULL", "CAST(c AS INT) BETWEEN @p AND @p", "BIGINT"),
+            f => f.Kind == SargabilityFindingKind.CastOrConvertOnColumn);
+    }
 }

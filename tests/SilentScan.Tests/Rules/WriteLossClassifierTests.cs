@@ -314,4 +314,24 @@ public sealed class WriteLossClassifierTests
 
         Assert.Equal(expected, kind);
     }
+
+    [Fact]
+    public void FixedBinarySizes_Utf8ToNonUtf8Varchar_AndScientificNotationMantissa_ClassifyAccurately()
+    {
+        Assert.Equal(
+            WriteLossKind.LengthTruncation,
+            WriteLossClassifier.Classify(new SqlType(SqlTypeCategory.Binary, Length: 4), new SqlType(SqlTypeCategory.DateTime), sourceExpression: null, isVariableTarget: true));
+        Assert.Equal(
+            WriteLossKind.LengthTruncation,
+            WriteLossClassifier.Classify(new SqlType(SqlTypeCategory.Binary, Length: 4), new SqlType(SqlTypeCategory.Timestamp), sourceExpression: null, isVariableTarget: true));
+
+        var utf8Source = new SqlType(SqlTypeCategory.VarChar, Length: 20, Collation: new Collation("Latin1_General_100_CI_AS_SC_UTF8"));
+        var nonUtf8Target = new SqlType(SqlTypeCategory.VarChar, Length: 20, Collation: new Collation("SQL_Latin1_General_CP1_CI_AS"));
+        Assert.Equal(
+            WriteLossKind.UnicodeToNonUnicodeReplacement,
+            WriteLossClassifier.Classify(nonUtf8Target, utf8Source, sourceExpression: null, isVariableTarget: true));
+
+        var sciExpr = ParseExpression("1.2345e102");
+        Assert.Null(WriteLossClassifier.Classify(new SqlType(SqlTypeCategory.VarChar, Length: 30), new SqlType(SqlTypeCategory.Float), sciExpr, isVariableTarget: true));
+    }
 }
