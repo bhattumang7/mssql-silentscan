@@ -1163,6 +1163,97 @@ public sealed class CascadesOptimizerUnitTests
         Assert.InRange(recostedNl.Cost.SubtreeCost, nl.Cost.SubtreeCost * 0.8, nl.Cost.SubtreeCost * 1.25);
     }
 
+    [Fact]
+    public void CostModelContext_MaxDopZero_OverridesServerAndScopedMaxDop()
+    {
+        var catalog = new DatabaseCatalog
+        {
+            CompatibilityLevel = 160,
+            ScopedMaxDegreeOfParallelism = 2,
+            ServerOptimizerConfig = new ServerOptimizerConfig(
+                CpuCount: 16,
+                ServerMaxDegreeOfParallelism: 4,
+                CostThresholdForParallelism: 5,
+                MaxServerMemoryMb: 16384),
+        };
+
+        var defaultCtx = CostModelContext.From(catalog);
+        var maxDopZeroCtx = CostModelContext.From(catalog, statementMaxDop: 0);
+
+        Assert.Equal(2, defaultCtx.EffectiveDop);
+        Assert.Equal(16, maxDopZeroCtx.EffectiveDop);
+    }
+
+    [Fact]
+    public void OrderSatisfies_DisallowsBackwardScanWhenNotAllowed_AndRecostTopAndStreamAggScaleProperly()
+    {
+        var delivered = new List<SortKey> { new("Id", Descending: false) };
+        var requiredDesc = new List<SortKey> { new("Id", Descending: true) };
+
+        Assert.True(PhysicalProperties.OrderSatisfies(delivered, requiredDesc, equalityBoundColumns: null, allowBackwardScan: true));
+        Assert.False(PhysicalProperties.OrderSatisfies(delivered, requiredDesc, equalityBoundColumns: null, allowBackwardScan: false));
+
+        var intType = new SqlType(SqlTypeCategory.Int);
+        var t = new CatalogTable(
+            "dbo", "ScaleAggT", CatalogTableKind.Table,
+            [new CatalogColumn("Id", intType, false, false, false, false), new CatalogColumn("Cat", intType, false, false, false, false)],
+            [new CatalogIndex("IX_Cat", CatalogIndexKind.Index, false, ["Cat"], [], PageCount: 50)],
+            "dbo.ScaleAggT", 0, RowCount: 1_000, DataPageCount: 50);
+        var cat = new DatabaseCatalog { CompatibilityLevel = 160 };
+        cat.AddOrReplace(t);
+        var ctx = CostModelContext.Serial(160);
+
+        var streamAggPlan = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT Cat, COUNT(*) AS C FROM dbo.ScaleAggT GROUP BY Cat OPTION (ORDER GROUP);"),
+            cat, CardinalityModelOptions.New(160), ctx).Plan!;
+        var bigEmp = new EmpiricalCardinalityContext(
+            TableRowOverrides: new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase) { [t.QualifiedName] = 100_000.0 });
+        var recostedAgg = PlanRegressionAnalyzer.RecostPlan(streamAggPlan, bigEmp, ctx);
+        Assert.True(recostedAgg.EstimatedRows > streamAggPlan.EstimatedRows * 10.0);
+
+        var topPlan = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT TOP (50) Id FROM dbo.ScaleAggT;"),
+            cat, CardinalityModelOptions.New(160), ctx).Plan!;
+        var recostedTop = PlanRegressionAnalyzer.RecostPlan(topPlan, bigEmp, ctx);
+        Assert.Equal(50.0, recostedTop.EstimatedRows);
+    }
+
+    [Fact]
+    public void TryRunTrivialPlan_DisqualifiesMultiIndexChoice_AndRowGoalReducesSeekCost()
+    {
+        var intType = new SqlType(SqlTypeCategory.Int);
+        var padType = new SqlType(SqlTypeCategory.Char, Length: 200);
+        var t = new CatalogTable(
+            "dbo", "MultiIdxT", CatalogTableKind.Table,
+            [
+                new CatalogColumn("Id", intType, false, false, false, false),
+                new CatalogColumn("Cat", intType, false, false, false, false),
+                new CatalogColumn("Pad", padType, false, false, false, false),
+            ],
+            [
+                new CatalogIndex("PK_MultiIdxT", CatalogIndexKind.PrimaryKey, true, ["Id"], [], IsClustered: true, PageCount: 500),
+                new CatalogIndex("IX_MultiIdxT_Cat", CatalogIndexKind.Index, false, ["Cat"], [], PageCount: 50),
+            ],
+            "dbo.MultiIdxT", 0, RowCount: 10_000, DataPageCount: 500);
+        var cat = new DatabaseCatalog { CompatibilityLevel = 160 };
+        cat.AddOrReplace(t);
+
+        var ce = CardinalityModelOptions.New(160);
+        var ctx = CostModelContext.Serial(160);
+        var filteredRes = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT Id, Pad FROM dbo.MultiIdxT WHERE Cat = 1;"),
+            cat, ce, ctx);
+        Assert.NotEqual(OptimizationStage.TrivialPlan, filteredRes.CompletedStage);
+
+        var fullSeek = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT Id FROM dbo.MultiIdxT WHERE Cat > 0;"),
+            cat, ce, ctx);
+        var topSeek = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT TOP (1) Id FROM dbo.MultiIdxT WHERE Cat > 0;"),
+            cat, ce, ctx);
+        Assert.True(topSeek.Plan!.Cost.SubtreeCost < fullSeek.Plan!.Cost.SubtreeCost * 0.5);
+    }
+
     private static PhysicalPlanNode? FindNode(PhysicalPlanNode node, PhysicalOperatorKind kind)
     {
         if (node.Kind == kind)

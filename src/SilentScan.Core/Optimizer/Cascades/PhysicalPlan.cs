@@ -106,7 +106,8 @@ public sealed record PhysicalProperties(IReadOnlyList<SortKey> RequiredOrder, bo
     public static bool OrderSatisfies(
         IReadOnlyList<SortKey> delivered,
         IReadOnlyList<SortKey> required,
-        IReadOnlySet<string>? equalityBoundColumns)
+        IReadOnlySet<string>? equalityBoundColumns,
+        bool allowBackwardScan = true)
     {
         var effectiveRequired = equalityBoundColumns is { Count: > 0 }
             ? required.Where(k => !equalityBoundColumns.Contains(k.ColumnName)).ToList()
@@ -125,7 +126,7 @@ public sealed record PhysicalProperties(IReadOnlyList<SortKey> RequiredOrder, bo
         }
 
         var forwardMatch = true;
-        var backwardMatch = true;
+        var backwardMatch = allowBackwardScan;
         for (var i = 0; i < effectiveRequired.Count; i++)
         {
             if (!string.Equals(effectiveDelivered[i].ColumnName, effectiveRequired[i].ColumnName, StringComparison.OrdinalIgnoreCase))
@@ -210,6 +211,8 @@ public sealed record PhysicalPlanNode(
     public bool IsParallel { get; init; }
 
     public bool IsBatchMode { get; init; }
+
+    public double ActiveRowGoal { get; init; }
 
     public PhysicalPlanMetadata Details => Metadata ?? PhysicalPlanMetadata.Empty;
 

@@ -846,6 +846,71 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
         Assert.True(laHash.Children[1].Cost.SubtreeCost > roHash.Children[1].Cost.SubtreeCost * 5.0);
     }
 
+    [Fact]
+    public async Task Commit2_SingleTableRowstoreSortDoesNotUseBatchMode_AndMatchesSqlServer2025()
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            ALTER DATABASE CURRENT SET COMPATIBILITY_LEVEL = 160;
+            GO
+            CREATE TABLE dbo.SortBmorT (Id INT NOT NULL PRIMARY KEY CLUSTERED, Val INT NOT NULL, Pad CHAR(200) NOT NULL DEFAULT ('x'));
+            GO
+            WITH N AS (
+                SELECT TOP (20000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n
+                FROM sys.all_objects a CROSS JOIN sys.all_objects b
+            )
+            INSERT INTO dbo.SortBmorT (Id, Val) SELECT n, (n * 37) % 10000 FROM N;
+            GO
+            UPDATE STATISTICS dbo.SortBmorT WITH FULLSCAN;
+            """,
+            _databaseName);
+
+        var connectionString = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connectionString).ReadAsync();
+        var ceOpts = CardinalityModelOptions.New(160);
+        var costCtx = CostModelContext.From(catalog, statementMaxDop: 1);
+
+        var sortSql = "SELECT Id, Val, Pad FROM dbo.SortBmorT ORDER BY Val OPTION (MAXDOP 1);";
+        var serverSortBatchMode = await GetSortExecutionModeAsync(connectionString, sortSql);
+        Assert.Equal("Row", serverSortBatchMode);
+
+        var ourSort = CascadesOptimizer.Optimize(ParseSelect(sortSql), catalog, ceOpts, costCtx);
+        var sortNode = ourSort.Plan!.Kind == PhysicalOperatorKind.Sort
+            ? ourSort.Plan
+            : ourSort.Plan.Children.FirstOrDefault(c => c.Kind == PhysicalOperatorKind.Sort);
+        Assert.NotNull(sortNode);
+        Assert.False(sortNode!.IsBatchMode);
+    }
+
+    private static async Task<string> GetSortExecutionModeAsync(string connectionString, string sql)
+    {
+        await using var connection = new SqlConnection(connectionString);
+        await connection.OpenAsync();
+        await using (var onCmd = connection.CreateCommand())
+        {
+            onCmd.CommandText = "SET SHOWPLAN_XML ON;";
+            await onCmd.ExecuteNonQueryAsync();
+        }
+
+        try
+        {
+            await using var cmd = connection.CreateCommand();
+            cmd.CommandText = sql;
+            var xmlText = (string)(await cmd.ExecuteScalarAsync())!;
+            var doc = XDocument.Parse(xmlText);
+            XNamespace ns = "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
+            var sortRelOp = doc.Descendants(ns + "RelOp")
+                .First(e => e.Attribute("PhysicalOp")?.Value == "Sort");
+            return sortRelOp.Attribute("EstimatedExecutionMode")?.Value ?? "Row";
+        }
+        finally
+        {
+            await using var offCmd = connection.CreateCommand();
+            offCmd.CommandText = "SET SHOWPLAN_XML OFF;";
+            await offCmd.ExecuteNonQueryAsync();
+        }
+    }
+
     private static async Task<double> GetHashProbeEstimatedRowsAsync(string connectionString, string sql)
     {
         await using var connection = new SqlConnection(connectionString);

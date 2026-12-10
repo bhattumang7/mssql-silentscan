@@ -146,7 +146,7 @@ public static class PlanRegressionAnalyzer
             PhysicalOperatorKind.Sort => RecostSort(plan, children[0], effectiveCtx),
             PhysicalOperatorKind.StreamAggregate => RecostStreamAgg(plan, children[0], effectiveCtx),
             PhysicalOperatorKind.HashAggregate => RecostHashAgg(plan, children[0], effectiveCtx),
-            PhysicalOperatorKind.Top => (Math.Min(plan.EstimatedRows, children[0].EstimatedRows), OperatorCostModel.CostTop(children[0].Cost, Math.Min(plan.EstimatedRows, children[0].EstimatedRows), meta.Offset ?? 0L, effectiveCtx)),
+            PhysicalOperatorKind.Top => RecostTop(plan, children[0], effectiveCtx),
             PhysicalOperatorKind.TableSpool => (children[0].EstimatedRows, OperatorCostModel.CostTableSpool(children[0].Cost, children[0].EstimatedRows, children[0].AverageRowBytes, Math.Max(1, children[0].AverageRowBytes / 8), effectiveCtx)),
             PhysicalOperatorKind.Concatenation => RecostConcatenation(children, effectiveCtx),
             PhysicalOperatorKind.ParallelExchange => (children[0].EstimatedRows, OperatorCostModel.CostExchange(children[0].Cost, children[0].EstimatedRows, children[0].AverageRowBytes, meta.ExchangeOutputColumns, plan.IsParallel ? ctx.EffectiveDop : Math.Max(2, ctx.EffectiveDop), new ExchangeOptions(IsOrderPreserving: plan.DeliveredOrder.Count > 0, HashKeyBytes: meta.ExchangeHashKeyBytes, HashKeyColumns: meta.ExchangeHashKeyColumns))),
@@ -166,21 +166,26 @@ public static class PlanRegressionAnalyzer
         if (isSeek)
         {
             var seekPred = meta.SeekPredicate ?? meta.Predicate;
-            var seekRows = Math.Min(baseRows, ResolveEmpiricalFilteredRows(meta.Table, seekPred, plan.EstimatedRows, baseRows, empirical));
+            var rawSeekRows = Math.Min(baseRows, ResolveEmpiricalFilteredRows(meta.Table, seekPred, plan.EstimatedRows, baseRows, empirical));
+            var outRows = Math.Min(baseRows, ResolveEmpiricalFilteredRows(meta.Table, meta.Predicate, plan.EstimatedRows, baseRows, empirical));
+            var seekRows = plan.ActiveRowGoal > 0.0 && plan.ActiveRowGoal < outRows
+                ? Math.Max(1.0, rawSeekRows * Math.Clamp(plan.ActiveRowGoal / Math.Max(1.0, outRows), 0.0, 1.0))
+                : rawSeekRows;
             var cost = OperatorCostModel.CostRangeScanOrSeek(seekRows, baseRows, totalPages, isSeek: true, ctx);
             if (meta.ResidualPredicate is not null)
             {
                 cost = AddFilterCpu(cost, seekRows, ctx);
             }
 
-            var outRows = Math.Min(baseRows, ResolveEmpiricalFilteredRows(meta.Table, meta.Predicate, plan.EstimatedRows, baseRows, empirical));
             return (outRows, cost);
         }
 
-        var scanCost = OperatorCostModel.CostRangeScanOrSeek(baseRows, baseRows, totalPages, isSeek: false, ctx);
+        var partialScan = plan.ActiveRowGoal > 0.0 && plan.ActiveRowGoal < baseRows;
+        var scanRowsToRead = partialScan ? Math.Max(1.0, plan.ActiveRowGoal) : baseRows;
+        var scanCost = OperatorCostModel.CostRangeScanOrSeek(scanRowsToRead, baseRows, totalPages, isSeek: partialScan, ctx);
         if (meta.Predicate is not null)
         {
-            scanCost = AddFilterCpu(scanCost, baseRows, ctx);
+            scanCost = AddFilterCpu(scanCost, scanRowsToRead, ctx);
             var filteredOut = Math.Min(baseRows, ResolveEmpiricalFilteredRows(meta.Table, meta.Predicate, plan.EstimatedRows, baseRows, empirical));
             return (filteredOut, scanCost);
         }
@@ -430,12 +435,34 @@ public static class PlanRegressionAnalyzer
         return (outRows, cost);
     }
 
+    private static (double Rows, OperatorCost Cost) RecostTop(
+        PhysicalPlanNode plan,
+        PhysicalPlanNode child,
+        CostModelContext ctx)
+    {
+        var meta = plan.Details;
+        var cap = meta.TopN is > 0 ? Math.Min(meta.TopN.Value, child.EstimatedRows) : Math.Min(plan.EstimatedRows, child.EstimatedRows);
+        var cost = OperatorCostModel.CostTop(child.Cost, cap, meta.Offset ?? 0L, ctx);
+        return (cap, cost);
+    }
+
     private static (double Rows, OperatorCost Cost) RecostStreamAgg(
         PhysicalPlanNode plan,
         PhysicalPlanNode child,
         CostModelContext ctx)
     {
-        var groups = (plan.Details.GroupByColumns?.Count ?? 0) == 0 ? 1.0 : Math.Min(plan.EstimatedRows, child.EstimatedRows);
+        double groups;
+        if ((plan.Details.GroupByColumns?.Count ?? 0) == 0)
+        {
+            groups = 1.0;
+        }
+        else
+        {
+            var compiledChildRows = plan.Children.Count > 0 ? Math.Max(1.0, plan.Children[0].EstimatedRows) : 1.0;
+            var growthRatio = child.EstimatedRows > compiledChildRows ? child.EstimatedRows / compiledChildRows : 1.0;
+            groups = Math.Min(child.EstimatedRows, Math.Max(1.0, plan.EstimatedRows * growthRatio));
+        }
+
         var cost = OperatorCostModel.CostStreamAggregate(child.Cost, child.EstimatedRows, groups, plan.Details.HasAggregateExpressions, ctx);
         return (groups, cost);
     }
@@ -857,6 +884,15 @@ public static class PlanRegressionAnalyzer
         else if (StatementHints.UsesHint(hints, "ASSUME_MIN_SELECTIVITY_FOR_FILTER_ESTIMATES"))
         {
             opts = opts with { FilterStrategy = FilterCombinationStrategy.MinSelectivity };
+        }
+        else if (StatementHints.UsesHint(hints, "ASSUME_PARTIAL_CORRELATION_FOR_FILTER_ESTIMATES"))
+        {
+            opts = opts with { FilterStrategy = FilterCombinationStrategy.ExponentialBackoff };
+        }
+
+        if (StatementHints.UsesHint(hints, "ENABLE_QUERY_OPTIMIZER_HOTFIXES"))
+        {
+            opts = opts with { QueryOptimizerHotfixesEnabled = true };
         }
 
         if (StatementHints.UsesHint(hints, "ASSUME_JOIN_PREDICATE_DEPENDS_ON_FILTERS"))

@@ -29,7 +29,11 @@ public sealed record CostModelContext(
         var ctp = Math.Max(0, serverConfig?.CostThresholdForParallelism ?? 5);
 
         int effectiveDop;
-        if (statementMaxDop is > 0)
+        if (statementMaxDop == 0)
+        {
+            effectiveDop = Math.Min(cpuCount, 64);
+        }
+        else if (statementMaxDop is > 0)
         {
             effectiveDop = Math.Min(statementMaxDop.Value, cpuCount);
         }
