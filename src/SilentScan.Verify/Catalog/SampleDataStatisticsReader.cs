@@ -202,7 +202,7 @@ public static class SampleDataStatisticsReader
         }
 
         await using var aboveCommand = connection.CreateReadOnlyCommand($"SELECT COUNT_BIG(*) FROM {tableRef} WHERE {quotedCol} > @histMax;");
-        aboveCommand.Parameters.AddWithValue("@histMax", histogramMax);
+        AddTypedParameter(aboveCommand, "@histMax", histogramMax, table.FindColumn(columnName)?.Type);
         var rawAbove = await aboveCommand.ExecuteScalarAsync(cancellationToken);
         var rowsAbove = Convert.ToInt64(rawAbove, CultureInfo.InvariantCulture);
 
@@ -258,8 +258,48 @@ public static class SampleDataStatisticsReader
     private static string QuoteIdentifier(string identifier) =>
         $"[{identifier.Replace("]", "]]", StringComparison.Ordinal)}]";
 
+    private static void AddTypedParameter(SqlCommand command, string name, object value, SilentScan.Core.TypeInference.SqlType? columnType)
+    {
+        var dbType = columnType?.Category switch
+        {
+            SilentScan.Core.TypeInference.SqlTypeCategory.Date => System.Data.SqlDbType.Date,
+            SilentScan.Core.TypeInference.SqlTypeCategory.DateTime2 => System.Data.SqlDbType.DateTime2,
+            SilentScan.Core.TypeInference.SqlTypeCategory.DateTimeOffset => System.Data.SqlDbType.DateTimeOffset,
+            SilentScan.Core.TypeInference.SqlTypeCategory.Time => System.Data.SqlDbType.Time,
+            SilentScan.Core.TypeInference.SqlTypeCategory.VarChar => System.Data.SqlDbType.VarChar,
+            SilentScan.Core.TypeInference.SqlTypeCategory.Char => System.Data.SqlDbType.Char,
+            SilentScan.Core.TypeInference.SqlTypeCategory.VarBinary => System.Data.SqlDbType.VarBinary,
+            SilentScan.Core.TypeInference.SqlTypeCategory.Binary or SilentScan.Core.TypeInference.SqlTypeCategory.Timestamp => System.Data.SqlDbType.Binary,
+            _ => (System.Data.SqlDbType?)null,
+        };
+
+        if (dbType is { } explicitType)
+        {
+            var param = command.Parameters.Add(name, explicitType);
+            param.Value = value;
+            return;
+        }
+
+        command.Parameters.AddWithValue(name, value);
+    }
+
     private static int CompareValues(object left, object right)
     {
+        if (left is byte[] leftBytes && right is byte[] rightBytes)
+        {
+            var minLen = Math.Min(leftBytes.Length, rightBytes.Length);
+            for (var i = 0; i < minLen; i++)
+            {
+                var diff = leftBytes[i].CompareTo(rightBytes[i]);
+                if (diff != 0)
+                {
+                    return diff;
+                }
+            }
+
+            return leftBytes.Length.CompareTo(rightBytes.Length);
+        }
+
         if (left.GetType() == right.GetType() && left is IComparable comparable)
         {
             return comparable.CompareTo(right);
@@ -267,8 +307,16 @@ public static class SampleDataStatisticsReader
 
         if (IsNumeric(left) && IsNumeric(right))
         {
-            return Convert.ToDecimal(left, CultureInfo.InvariantCulture)
-                .CompareTo(Convert.ToDecimal(right, CultureInfo.InvariantCulture));
+            try
+            {
+                return Convert.ToDecimal(left, CultureInfo.InvariantCulture)
+                    .CompareTo(Convert.ToDecimal(right, CultureInfo.InvariantCulture));
+            }
+            catch (OverflowException)
+            {
+                return Convert.ToDouble(left, CultureInfo.InvariantCulture)
+                    .CompareTo(Convert.ToDouble(right, CultureInfo.InvariantCulture));
+            }
         }
 
         if (left is DateTime leftDt && right is DateTime rightDt)

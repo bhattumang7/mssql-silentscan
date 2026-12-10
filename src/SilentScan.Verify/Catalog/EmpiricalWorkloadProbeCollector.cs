@@ -109,12 +109,19 @@ public static class EmpiricalWorkloadProbeCollector
     {
         switch (op)
         {
-            case LogSelect { Child: LogGet get } sel when get.Table.RowCount is >= SampleDataStatisticsReader.DefaultMinimumSampleRows:
-                TryAddFilterTarget(get.Table, sel.Predicate, filters, seenFilterKeys);
-                TryAddAscendingTargets(get.Table, sel.Predicate, ascendingKeys, seenAscendingKeys);
-                break;
             case LogSelect sel:
-                CollectFromLogicalOp(sel.Child, filters, joins, ascendingKeys, seenFilterKeys, seenJoinKeys, seenAscendingKeys);
+                if (UnwrapSelectGet(sel.Child) is { } selectGet
+                    && selectGet.Table.RowCount is >= SampleDataStatisticsReader.DefaultMinimumSampleRows)
+                {
+                    TryAddFilterTarget(selectGet.Table, sel.Predicate, filters, seenFilterKeys);
+                    TryAddAscendingTargets(selectGet.Table, sel.Predicate, ascendingKeys, seenAscendingKeys);
+                }
+
+                if (sel.Child is not LogGet)
+                {
+                    CollectFromLogicalOp(sel.Child, filters, joins, ascendingKeys, seenFilterKeys, seenJoinKeys, seenAscendingKeys);
+                }
+
                 break;
             case LogJoin join:
                 TryAddJoinTargets(join, joins, seenJoinKeys);
@@ -173,7 +180,9 @@ public static class EmpiricalWorkloadProbeCollector
         List<(CatalogTable, string)> ascendingKeys,
         HashSet<string> seenKeys)
     {
-        if (predicate is ColumnComparisonPredicate cmp && table.FindColumn(cmp.ColumnName) is not null)
+        if (predicate is ColumnComparisonPredicate { IsUnknownVariable: false, ConstantValue: not null } cmp
+            && cmp.Operator is ComparisonOperator.Equal or ComparisonOperator.GreaterThan or ComparisonOperator.GreaterThanOrEqual
+            && table.FindColumn(cmp.ColumnName) is not null)
         {
             var stat = HistogramEvaluator.FindLeadingColumnStatistics(table, cmp.ColumnName);
             if (stat is not null && (stat.Properties?.ModificationCounter ?? 0) > 0)
@@ -273,7 +282,7 @@ public static class EmpiricalWorkloadProbeCollector
                     filterOverrides[EmpiricalCardinalityContext.FilterKey(table.QualifiedName, cols)] = probed.EmpiricalJointSelectivity;
                 }
             }
-            catch (Exception ex) when (ex is SqlException or ArgumentException)
+            catch (Exception ex) when (IsProbeFailure(ex))
             {
                 continue;
             }
@@ -298,7 +307,7 @@ public static class EmpiricalWorkloadProbeCollector
                     joinOverrides[key] = probed.JoinRows;
                 }
             }
-            catch (Exception ex) when (ex is SqlException or ArgumentException)
+            catch (Exception ex) when (IsProbeFailure(ex))
             {
                 continue;
             }
@@ -323,12 +332,22 @@ public static class EmpiricalWorkloadProbeCollector
                         probed.RowsAboveHistogramMax.Value;
                 }
             }
-            catch (Exception ex) when (ex is SqlException or ArgumentException)
+            catch (Exception ex) when (IsProbeFailure(ex))
             {
                 continue;
             }
         }
     }
+
+    private static LogGet? UnwrapSelectGet(ILogicalOp op) => op switch
+    {
+        LogGet get => get,
+        LogSelect sel => UnwrapSelectGet(sel.Child),
+        _ => null,
+    };
+
+    private static bool IsProbeFailure(Exception ex) =>
+        ex is SqlException or ArgumentException or System.Data.SqlTypes.SqlTypeException or OverflowException or InvalidCastException;
 
     private sealed class StatementCollector : TSqlFragmentVisitor
     {
