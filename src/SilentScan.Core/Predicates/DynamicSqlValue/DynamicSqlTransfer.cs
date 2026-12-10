@@ -376,7 +376,7 @@ public static class DynamicSqlTransfer
         var declaredType = context.DeclaredTypes.GetValueOrDefault(name);
         var span = context.Span(site);
 
-        if (functionCallExists || kind is not (AssignmentKind.Equals or AssignmentKind.AddEquals))
+        if (functionCallExists || kind is not (AssignmentKind.Equals or AssignmentKind.AddEquals or AssignmentKind.ConcatEquals))
         {
             state[name] = HavocOrTaint("unsupported-assignment", span, declaredType);
             return;
@@ -388,7 +388,7 @@ public static class DynamicSqlTransfer
             return;
         }
 
-        if (kind == AssignmentKind.AddEquals)
+        if (kind is AssignmentKind.AddEquals or AssignmentKind.ConcatEquals)
         {
             var existing = state.TryGetValue(name, out var existingValue) ? existingValue : HavocOrTaint("variable-not-in-scope", span, declaredType);
 

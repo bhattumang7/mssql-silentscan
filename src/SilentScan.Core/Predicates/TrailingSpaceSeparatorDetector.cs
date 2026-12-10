@@ -55,7 +55,7 @@ internal static class TrailingSpaceSeparatorDetector
             }
 
             var terms = Terms(value).ToList();
-            var appending = kind == AssignmentKind.AddEquals
+            var appending = kind is AssignmentKind.AddEquals or AssignmentKind.ConcatEquals
                 || kind == AssignmentKind.Equals && terms.Count > 1 && terms.Exists(term => term is VariableReference reference && SameName(reference.Name, variable));
             if (appending && terms[^1] is StringLiteral separator)
             {
@@ -70,7 +70,7 @@ internal static class TrailingSpaceSeparatorDetector
         private static IEnumerable<ScalarExpression> Terms(ScalarExpression? expression) => expression switch
         {
             null => [],
-            BinaryExpression { BinaryExpressionType: BinaryExpressionType.Add } addition => Terms(addition.FirstExpression).Concat(Terms(addition.SecondExpression)),
+            BinaryExpression { BinaryExpressionType: BinaryExpressionType.Add or BinaryExpressionType.Concat } addition => Terms(addition.FirstExpression).Concat(Terms(addition.SecondExpression)),
             ParenthesisExpression parenthesis => Terms(parenthesis.Expression),
             _ => [expression],
         };

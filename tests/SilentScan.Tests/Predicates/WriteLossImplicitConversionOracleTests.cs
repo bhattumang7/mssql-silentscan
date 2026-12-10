@@ -192,7 +192,8 @@ public sealed class WriteLossImplicitConversionOracleTests : OracleTestFixture
     [InlineData("VARCHAR(200)", "CAST(@source AS VARCHAR(200))", false)]
     public async Task ConversionToAStringWithoutALength_IsReportedExactlyWhereItCutsALongerSource(string sourceType, string expression, bool loses)
     {
-        var script = $"DECLARE @source {sourceType} = REPLICATE('a', 200); SELECT CAST(DATALENGTH({expression}) AS INT) - CAST(DATALENGTH(@source) AS INT);";
+        var initLength = sourceType == "VARCHAR(30)" ? 30 : 200;
+        var script = $"DECLARE @source {sourceType} = REPLICATE('a', {initLength}); SELECT CAST(DATALENGTH({expression}) AS INT) - CAST(DATALENGTH(@source) AS INT);";
 
         var difference = await ScalarAsync<int>(script);
 

@@ -510,7 +510,7 @@ public static partial class NonSargablePredicateScanner
         private static StringLiteral? LeadingPatternLiteral(ScalarExpression pattern) => UnwrapParentheses(pattern) switch
         {
             StringLiteral literal => literal,
-            BinaryExpression { BinaryExpressionType: BinaryExpressionType.Add, FirstExpression: var first } => LeadingPatternLiteral(first),
+            BinaryExpression { BinaryExpressionType: BinaryExpressionType.Add or BinaryExpressionType.Concat, FirstExpression: var first } => LeadingPatternLiteral(first),
             FunctionCall { CallTarget: null, Parameters: [var first, _, ..] } concat when concat.FunctionName.Value.Equals("CONCAT", StringComparison.OrdinalIgnoreCase) => LeadingPatternLiteral(first),
             _ => null,
         };

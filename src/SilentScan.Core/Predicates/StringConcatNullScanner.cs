@@ -198,10 +198,17 @@ public static class StringConcatNullScanner
             FlattenAddChain(value, scopeChain, leaves);
             _accumulator = null;
 
-            var accumulates = assignment.AssignmentKind == AssignmentKind.AddEquals
+            var accumulates = assignment.AssignmentKind is AssignmentKind.AddEquals or AssignmentKind.ConcatEquals
                 || (assignment.AssignmentKind == AssignmentKind.Equals && leaves.Exists(leaf => leaf.IsAccumulator));
             if (accumulates)
             {
+                if (_concatNullYieldsNullOff
+                    && assignment.AssignmentKind != AssignmentKind.ConcatEquals
+                    && !ContainsConcatOperator(value))
+                {
+                    return;
+                }
+
                 InspectLeaves(leaves, value, nullRejected, []);
             }
         }

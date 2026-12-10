@@ -1348,8 +1348,10 @@ public static partial class ControlFlowRiskScanner
                     return fraction.Length > valueScale && fraction[valueScale..].Any(digit => digit != '0') && (valueType.Precision ?? 18) <= 26
                         ? "DECIMAL(38, 12)"
                         : null;
-                case StringLiteral { IsNational: false } text when valueType is { Category: SqlTypeCategory.Char or SqlTypeCategory.VarChar or SqlTypeCategory.NChar or SqlTypeCategory.NVarChar, IsMax: false, Length: { } length }:
-                    return text.Value.TrimEnd().Length > length ? "VARCHAR(100)" : null;
+                case StringLiteral text when valueType is { Category: SqlTypeCategory.Char or SqlTypeCategory.VarChar or SqlTypeCategory.NChar or SqlTypeCategory.NVarChar, IsMax: false, Length: { } length }:
+                    return text.Value.TrimEnd().Length > length
+                        ? (valueType.IsUnicodeString || text.IsNational ? "NVARCHAR(100)" : "VARCHAR(100)")
+                        : null;
                 default:
                     return null;
             }

@@ -755,7 +755,7 @@ public sealed class DynamicSqlCfg
         public override void ExplicitVisit(SetVariableStatement node)
         {
             var name = node.Variable.Name;
-            if (node.AssignmentKind == AssignmentKind.AddEquals || (node.AssignmentKind == AssignmentKind.Equals && ReferencesVariable(node.Expression, name)))
+            if (node.AssignmentKind is AssignmentKind.AddEquals or AssignmentKind.ConcatEquals || (node.AssignmentKind == AssignmentKind.Equals && ReferencesVariable(node.Expression, name)))
             {
                 Names.Add(name);
             }

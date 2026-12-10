@@ -96,6 +96,20 @@ public static class ExpressionTypeInferencer
 
     private static SqlType? ResolveUnary(UnaryExpression unary, Func<ScalarExpression, SqlType?> resolveLeaf, IReadOnlyDictionary<string, SqlType>? typeAliases)
     {
+        if (unary.UnaryExpressionType == UnaryExpressionType.Negative)
+        {
+            var inner = unary.Expression;
+            while (inner is ParenthesisExpression paren)
+            {
+                inner = paren.Expression;
+            }
+
+            if (inner is IntegerLiteral { Value: "2147483648" } or NumericLiteral { Value: "2147483648" })
+            {
+                return new SqlType(SqlTypeCategory.Int);
+            }
+        }
+
         var operand = Resolve(unary.Expression, resolveLeaf, typeAliases);
         return unary.UnaryExpressionType == UnaryExpressionType.Negative && operand is { Category: SqlTypeCategory.TinyInt }
             ? new SqlType(SqlTypeCategory.SmallInt)

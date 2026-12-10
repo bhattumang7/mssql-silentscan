@@ -24,54 +24,69 @@ public static partial class WriteLossClassifier
 
         var literal = Unwrap(sourceExpression) as Literal;
 
-        var collated = target.Collation is null ? target with { Collation = defaultCollation } : target;
-        if (IsUnicodeReplacementRisk(collated, source, literal) && !IsProvablyRepresentable(collated, sourceExpression, operandType))
+        var collated = target.IsStringFamily && target.Collation is null && defaultCollation is not null
+            ? target with { Collation = defaultCollation }
+            : target;
+        var effectiveSource = source.IsStringFamily && source.Collation is null && defaultCollation is not null
+            ? source with { Collation = defaultCollation }
+            : source;
+        Func<ScalarExpression, SqlType?>? effectiveOperandType = operandType is not null && defaultCollation is not null
+            ? expr =>
+            {
+                var resolved = operandType(expr);
+                return resolved is { IsStringFamily: true, Collation: null }
+                    ? resolved with { Collation = defaultCollation }
+                    : resolved;
+            }
+            : operandType;
+
+        if (IsUnicodeReplacementRisk(collated, effectiveSource, literal) && !IsProvablyRepresentable(collated, sourceExpression, effectiveOperandType))
         {
             return Predicates.WriteLossKind.UnicodeToNonUnicodeReplacement;
         }
 
-        if (NumericNarrowingKind(target, source, literal) is { } numericKind)
+        if (NumericNarrowingKind(collated, effectiveSource, literal) is { } numericKind)
         {
             return numericKind;
         }
 
-        if (IsExactToApproximatePrecisionRisk(target, source, literal))
+        if (IsExactToApproximatePrecisionRisk(collated, effectiveSource, literal))
         {
             return Predicates.WriteLossKind.ExactToApproximatePrecisionLoss;
         }
 
-        if (IsNumericStringLiteralRounded(target, literal))
+        if (IsNumericStringLiteralRounded(collated, literal))
         {
             return Predicates.WriteLossKind.NumericScaleNarrowing;
         }
 
-        if (IsLiteralOffsetDropped(target, literal))
+        if (IsLiteralOffsetDropped(collated, literal))
         {
             return Predicates.WriteLossKind.TemporalOffsetDropped;
         }
 
-        if (TemporalKind(target, source, sourceExpression, literal, operandType, compatibilityLevel) is { } temporalKind)
+        if (TemporalKind(collated, effectiveSource, sourceExpression, literal, effectiveOperandType, compatibilityLevel) is { } temporalKind)
         {
             return temporalKind;
         }
 
-        if (IsRowVersionCutToSmallNumber(target, source)
-            || IsLongTextCutToGuid(target, literal)
-            || target.Category == SqlTypeCategory.Bit && source.IsBinaryFamily && (source.IsMax || source.Length > 1) && literal is null
-            || IsBinaryTruncationOfFixedSizeValue(target, source, literal)
-            || IsFixedSizeTruncationOfBinaryValue(target, source, literal)
-            || IsIntegerTooLongForString(target, source, literal, IsNegated(sourceExpression))
-            || ExceedsDeclaredLength(collated, source, sourceExpression, isVariableTarget, operandType))
+        if (IsRowVersionCutToSmallNumber(collated, effectiveSource)
+            || IsLongTextCutToGuid(collated, literal)
+            || collated.Category == SqlTypeCategory.Bit && effectiveSource.IsBinaryFamily && (effectiveSource.IsMax || effectiveSource.Length > 1) && literal is null
+            || IsBinaryTruncationOfFixedSizeValue(collated, effectiveSource, literal)
+            || IsFixedSizeTruncationOfBinaryValue(collated, effectiveSource, literal)
+            || IsIntegerTooLongForString(collated, effectiveSource, literal, IsNegated(sourceExpression))
+            || ExceedsDeclaredLength(collated, effectiveSource, sourceExpression, isVariableTarget, effectiveOperandType))
         {
             return Predicates.WriteLossKind.LengthTruncation;
         }
 
-        if (IsNumberToBitRisk(target, source, sourceExpression, operandType))
+        if (IsNumberToBitRisk(collated, effectiveSource, sourceExpression, effectiveOperandType))
         {
             return Predicates.WriteLossKind.NumericToBit;
         }
 
-        return IsTextConversionRisk(target, source, sourceExpression, literal, operandType)
+        return IsTextConversionRisk(collated, effectiveSource, sourceExpression, literal, effectiveOperandType)
             ? Predicates.WriteLossKind.TextConversionPrecisionLoss
             : null;
     }
@@ -282,11 +297,23 @@ public static partial class WriteLossClassifier
         && (source.Category is SqlTypeCategory.Decimal or SqlTypeCategory.Money or SqlTypeCategory.SmallMoney
             || source.IsStringFamily);
 
-    private static bool IsUnicodeReplacementRisk(SqlType target, SqlType source, Literal? literal) =>
-        (source.IsUnicodeString || source.Collation is { IsUtf8: true })
-        && target.IsNonUnicodeString
-        && target.Collation is not { IsUtf8: true }
-        && !IsRepresentableInTargetCodePage(target, literal);
+    private static bool IsUnicodeReplacementRisk(SqlType target, SqlType source, Literal? literal)
+    {
+        if (!target.IsNonUnicodeString || target.Collation is { IsUtf8: true })
+        {
+            return false;
+        }
+
+        var sourceCanExceedTargetCodePage = source.IsUnicodeString
+            || source.Collation is { IsUtf8: true }
+            || (source.IsNonUnicodeString && HasDifferentCodePage(source, target));
+        return sourceCanExceedTargetCodePage && !IsRepresentableInTargetCodePage(target, literal);
+    }
+
+    private static bool HasDifferentCodePage(SqlType source, SqlType target) =>
+        CollationCodePageCatalog.TryGetCodePage(source.Collation?.Name) is { } sourcePage
+        && CollationCodePageCatalog.TryGetCodePage(target.Collation?.Name) is { } targetPage
+        && sourcePage != targetPage;
 
     private static Predicates.WriteLossKind? NumericNarrowingKind(SqlType target, SqlType source, Literal? literal)
     {

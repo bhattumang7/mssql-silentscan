@@ -170,6 +170,22 @@ public static class OuterJoinPredicateCollapseScanner
                     InspectOperand(cmp.FirstExpression, nullSupplyingAliases);
                     InspectOperand(cmp.SecondExpression, nullSupplyingAliases);
                     break;
+                case BooleanIsNullExpression { IsNot: false } isNull:
+                    InspectOperand(isNull.Expression, nullSupplyingAliases);
+                    break;
+                case DistinctPredicate { IsNot: false } distinct:
+                    if (IsNonNullLiteral(distinct.SecondExpression))
+                    {
+                        InspectOperand(distinct.FirstExpression, nullSupplyingAliases);
+                    }
+                    else if (IsNonNullLiteral(distinct.FirstExpression))
+                    {
+                        InspectOperand(distinct.SecondExpression, nullSupplyingAliases);
+                    }
+                    break;
+                case BooleanNotExpression innerNot:
+                    InspectConjunct(innerNot.Expression, nullSupplyingAliases);
+                    break;
                 case InPredicate inPredicate when !KeepsNull(inPredicate, negated: true):
                     InspectOperand(inPredicate.Expression, nullSupplyingAliases);
                     break;
@@ -213,58 +229,43 @@ public static class OuterJoinPredicateCollapseScanner
 
         private void InspectOperand(ScalarExpression operand, Dictionary<string, AliasNullSide> nullSupplyingAliases)
         {
-            operand = UnwrapNullPropagating(operand);
-            if (operand is not ColumnReferenceExpression { MultiPartIdentifier.Identifiers: { Count: >= 2 } ids } columnRef)
+            switch (operand)
             {
-                return;
-            }
+                case ParenthesisExpression parenthesis:
+                    InspectOperand(parenthesis.Expression, nullSupplyingAliases);
+                    return;
+                case UnaryExpression { UnaryExpressionType: UnaryExpressionType.Negative } unary:
+                    InspectOperand(unary.Expression, nullSupplyingAliases);
+                    return;
+                case CastCall cast:
+                    InspectOperand(cast.Parameter, nullSupplyingAliases);
+                    return;
+                case ConvertCall convert:
+                    InspectOperand(convert.Parameter, nullSupplyingAliases);
+                    return;
+                case BinaryExpression { BinaryExpressionType: BinaryExpressionType.Add } when _concatNullYieldsNullOff:
+                    return;
+                case BinaryExpression binary:
+                    InspectOperand(binary.FirstExpression, nullSupplyingAliases);
+                    InspectOperand(binary.SecondExpression, nullSupplyingAliases);
+                    return;
+                case ColumnReferenceExpression { MultiPartIdentifier.Identifiers: { Count: >= 2 } ids } columnRef:
+                    var qualifier = ids[^2].Value;
+                    if (!nullSupplyingAliases.TryGetValue(qualifier, out var side))
+                    {
+                        return;
+                    }
 
-            var qualifier = ids[^2].Value;
-            if (!nullSupplyingAliases.TryGetValue(qualifier, out var side))
-            {
-                return;
-            }
-
-            _hits.Add((
-                new OuterJoinPredicateCollapseFinding(
-                    side.Kind,
-                    side.TableQualifiedName,
-                    ids[^1].Value,
-                    sourcePath,
-                    columnRef.StartLine,
-                    columnRef.StartColumn),
-                side));
-        }
-
-        private ScalarExpression UnwrapNullPropagating(ScalarExpression operand)
-        {
-            while (true)
-            {
-                switch (operand)
-                {
-                    case ParenthesisExpression parenthesis:
-                        operand = parenthesis.Expression;
-                        break;
-                    case UnaryExpression { UnaryExpressionType: UnaryExpressionType.Negative } unary:
-                        operand = unary.Expression;
-                        break;
-                    case CastCall cast:
-                        operand = cast.Parameter;
-                        break;
-                    case ConvertCall convert:
-                        operand = convert.Parameter;
-                        break;
-                    case BinaryExpression { BinaryExpressionType: BinaryExpressionType.Add } when _concatNullYieldsNullOff:
-                        return operand;
-                    case BinaryExpression binary when binary.FirstExpression is ColumnReferenceExpression:
-                        operand = binary.FirstExpression;
-                        break;
-                    case BinaryExpression binary when binary.SecondExpression is ColumnReferenceExpression:
-                        operand = binary.SecondExpression;
-                        break;
-                    default:
-                        return operand;
-                }
+                    _hits.Add((
+                        new OuterJoinPredicateCollapseFinding(
+                            side.Kind,
+                            side.TableQualifiedName,
+                            ids[^1].Value,
+                            sourcePath,
+                            columnRef.StartLine,
+                            columnRef.StartColumn),
+                        side));
+                    return;
             }
         }
 
