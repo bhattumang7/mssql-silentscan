@@ -4276,4 +4276,29 @@ public sealed class TypedPredicateExtractorOracleTests : OracleTestFixture
         Assert.Empty(result.TypedFindings);
         Assert.DoesNotContain(result.SkippedConstructs, s => s.ConstructKind == "non-seekable operator");
     }
+
+    [Fact]
+    public void Extract_DeleteOutputIntoNarrowTarget_AndConcatAndInListPrecedence_ResolveAccurately()
+    {
+        var deleteResult = ExtractAll(
+            "CREATE TABLE dbo.DelSrc (Id INT NOT NULL, Amt DECIMAL(10, 4) NOT NULL);",
+            "CREATE TABLE dbo.DelDst (RoundedAmt DECIMAL(10, 2) NOT NULL);",
+            "DELETE FROM dbo.DelSrc OUTPUT deleted.Amt INTO dbo.DelDst (RoundedAmt) WHERE Id = 1;");
+
+        Assert.Contains(deleteResult.WriteLossFindings, f => f.ColumnName == "RoundedAmt" && f.Kind == WriteLossKind.NumericScaleNarrowing);
+
+        var concatResult = ExtractAll(
+            "CREATE TABLE dbo.TConcat (Code VARCHAR(20) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL);",
+            "SELECT 1 FROM dbo.TConcat WHERE Code = CONCAT(N'a', N'b');");
+
+        var concatFinding = Assert.Single(concatResult.TypedFindings);
+        Assert.Equal(Verdict.ScanForced, concatFinding.Verdict);
+
+        var inListResult = ExtractAll(
+            "CREATE TABLE dbo.TIn (D VARCHAR(20) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL);",
+            "SELECT 1 FROM dbo.TIn WHERE D IN ('2025-01-01', CAST('2025-01-02' AS DATETIME2(0)));");
+
+        var inFinding = Assert.Single(inListResult.TypedFindings);
+        Assert.Equal(Verdict.ScanForced, inFinding.Verdict);
+    }
 }

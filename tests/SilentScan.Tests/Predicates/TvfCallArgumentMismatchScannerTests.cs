@@ -69,12 +69,24 @@ public sealed class TvfCallArgumentMismatchScannerTests
     }
 
     [Fact]
-    public void ColumnReferenceArgument_UnresolvedType_NeverGuesses()
+    public void ColumnReferenceArgument_CrossApplyWiderThanFormalParameter_Fires()
     {
         var findings = Scan(
             "CREATE TABLE dbo.T (Col VARCHAR(200) NULL);",
             "CREATE FUNCTION dbo.fn_ByCode (@Code VARCHAR(10)) RETURNS TABLE AS RETURN (SELECT @Code AS Code);",
             "SELECT * FROM dbo.T CROSS APPLY dbo.fn_ByCode(dbo.T.Col);");
+
+        var finding = Assert.Single(findings);
+        Assert.Equal("dbo.fn_ByCode", finding.CalleeQualifiedName);
+        Assert.Equal(WriteLossKind.LengthTruncation, finding.Kind);
+    }
+
+    [Fact]
+    public void ColumnReferenceArgument_UnknownTable_NeverGuesses()
+    {
+        var findings = Scan(
+            "CREATE FUNCTION dbo.fn_ByCode (@Code VARCHAR(10)) RETURNS TABLE AS RETURN (SELECT @Code AS Code);",
+            "SELECT * FROM dbo.UnknownTable CROSS APPLY dbo.fn_ByCode(dbo.UnknownTable.Col);");
 
         Assert.Empty(findings);
     }

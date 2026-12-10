@@ -527,7 +527,11 @@ public static class TypedPredicateExtractor
             AnalyzeInsertWriteLoss(node.InsertSpecification, walker);
         }
 
-        public void OnLeaveInsertStatementScope(InsertStatement node, ModuleWalker walker) => EndStatementOptimizerHints();
+        public void OnLeaveInsertStatementScope(InsertStatement node, ModuleWalker walker)
+        {
+            EndStatementOptimizerHints();
+            _currentWriteStatement = null;
+        }
 
         public void OnEnterOutputIntoClause(OutputIntoClause node, ModuleWalker walker)
         {
@@ -576,11 +580,17 @@ public static class TypedPredicateExtractor
             AnalyzeValuesInsertSource(node.Source, ResolveInsertTargetColumns(node.Columns, table), table.QualifiedName, walker);
         }
 
-        public void OnEnterDeleteStatementScope(DeleteStatement node, ScopeChain scopeChain, ModuleWalker walker) =>
+        public void OnEnterDeleteStatementScope(DeleteStatement node, ScopeChain scopeChain, ModuleWalker walker)
+        {
+            _currentWriteStatement = node;
             _statementRecompileStack.Push(BeginStatementOptimizerHints(node.OptimizerHints));
+        }
 
-        public void OnLeaveDeleteStatementScope(DeleteStatement node, ScopeChain scopeChain, ModuleWalker walker) =>
+        public void OnLeaveDeleteStatementScope(DeleteStatement node, ScopeChain scopeChain, ModuleWalker walker)
+        {
             EndStatementOptimizerHints();
+            _currentWriteStatement = null;
+        }
 
         public void OnEnterMergeStatementScope(MergeStatement node, ScopeChain scopeChain, ModuleWalker walker)
         {
@@ -2465,40 +2475,15 @@ public static class TypedPredicateExtractor
                 return new PredicateOperand.Value(methodCall.ResultType);
             }
 
-            if (TypeInference.BuiltinFunctionTypeResolver.TryGetArgumentTypeIndex(name) is { } argumentIndex && functionCall.Parameters.Count > argumentIndex)
+            if (SupplementaryCharacters.NcharResult(name, functionCall.Parameters, catalog.DefaultCollation) is { } ncharType)
             {
-                var argumentType = OperandType(ResolveOperand(functionCall.Parameters[argumentIndex], scopeChain, walker));
-                argumentType = TypeInference.BuiltinFunctionTypeResolver.PromoteForUnicodeOperand(
-                    name, functionCall.Parameters, TypeInference.BuiltinFunctionTypeResolver.AdjustArgumentTypeFunctionResult(name, argumentType),
-                    parameter => OperandType(ResolveOperand(parameter, scopeChain, walker)));
-                return new PredicateOperand.Value(argumentType);
+                return new PredicateOperand.Value(ncharType);
             }
 
-            if (TypeInference.BuiltinFunctionTypeResolver.TryGetMaxWidenedArgumentIndex(name) is { } maxWidenedIndex)
+            if (functionCall.CallTarget is null
+                && ExpressionTypeInferencer.Resolve(functionCall, e => OperandType(ResolveOperand(e, scopeChain, walker)), catalog.TypeAliases) is { } builtinType)
             {
-                var decidingType = functionCall.Parameters.Count > maxWidenedIndex
-                    ? OperandType(ResolveOperand(functionCall.Parameters[maxWidenedIndex], scopeChain, walker))
-                    : null;
-                return new PredicateOperand.Value(TypeInference.BuiltinFunctionTypeResolver.ResolveMaxWidenedReturnType(decidingType));
-            }
-
-            if (TypeInference.ArgumentShapedFunctionTypes.IsArgumentShaped(name) && functionCall.Parameters.Count > 0)
-            {
-                var shapingType = OperandType(ResolveOperand(functionCall.Parameters[0], scopeChain, walker));
-                return new PredicateOperand.Value(TypeInference.ArgumentShapedFunctionTypes.Resolve(name, shapingType));
-            }
-
-            var fixedType = SupplementaryCharacters.NcharResult(name, functionCall.Parameters, catalog.DefaultCollation)
-                ?? TypeInference.BuiltinFunctionTypeResolver.ResolveFixedReturnType(name);
-            if (fixedType is not null)
-            {
-                return new PredicateOperand.Value(fixedType);
-            }
-
-            if (string.Equals(name, "BASE64_ENCODE", StringComparison.OrdinalIgnoreCase))
-            {
-                return new PredicateOperand.Value(
-                    ExpressionTypeInferencer.Resolve(functionCall, e => OperandType(ResolveOperand(e, scopeChain, walker)), catalog.TypeAliases));
+                return new PredicateOperand.Value(builtinType);
             }
 
             var qualifiedName = SchemaObjectNameHelper.QualifyFunctionCall(functionCall);
@@ -2547,26 +2532,8 @@ public static class TypedPredicateExtractor
             return new PredicateOperand.Value(type);
         }
 
-        private SqlType? CombineListElementTypes(IList<ScalarExpression> values, ScopeChain scopeChain, ModuleWalker walker)
-        {
-            SqlType? best = null;
-            foreach (var value in values)
-            {
-                var type = OperandType(ResolveOperand(value, scopeChain, walker));
-
-                if (type is null)
-                {
-                    return null;
-                }
-
-                if (best is null || type.Category > best.Category)
-                {
-                    best = type;
-                }
-            }
-
-            return best;
-        }
+        private SqlType? CombineListElementTypes(IList<ScalarExpression> values, ScopeChain scopeChain, ModuleWalker walker) =>
+            ExpressionTypeInferencer.MergeBranchTypes(values.Select(v => OperandType(ResolveOperand(v, scopeChain, walker))));
 
         private void AnalyzeNotInSubquery(InPredicate node, ScopeChain scopeChain, ModuleWalker walker)
         {

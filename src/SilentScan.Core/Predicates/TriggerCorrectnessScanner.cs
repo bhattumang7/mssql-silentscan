@@ -632,6 +632,17 @@ public static class TriggerCorrectnessScanner
                 base.ExplicitVisit(node);
             }
 
+            public override void ExplicitVisit(DistinctPredicate node)
+            {
+                if (IsColumnNamed(node.FirstExpression, columnName) && IsColumnNamed(node.SecondExpression, columnName)
+                    && !(IsBaseTableColumn(node.FirstExpression) && IsBaseTableColumn(node.SecondExpression)))
+                {
+                    Found = true;
+                }
+
+                base.ExplicitVisit(node);
+            }
+
             private void VisitWithin(FromClause? fromClause, Action visit)
             {
                 var aliases = (fromClause?.TableReferences ?? [])

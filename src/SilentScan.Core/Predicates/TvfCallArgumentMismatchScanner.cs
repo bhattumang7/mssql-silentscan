@@ -70,7 +70,7 @@ public static class TvfCallArgumentMismatchScanner
                 return;
             }
 
-            InspectArguments(qualifiedName, function, function.Parameters, formalParameters, [], walker, false);
+            InspectArguments(qualifiedName, function, function.Parameters, formalParameters, walker.CurrentScopeChain(), walker, false);
         }
 
         public void OnEnterFunctionCall(FunctionCall node, ModuleWalker walker)
@@ -103,11 +103,14 @@ public static class TvfCallArgumentMismatchScanner
                 }
 
                 var argumentExpression = arguments[i];
+                var scalarContext = new ScalarExpressionResolver.ScalarTypeContext(null, Catalog.TypeAliases, Catalog, VariableTypes);
                 var argumentType = ScalarExpressionResolver.ResolveScalarType(
-                    argumentExpression, scopeChain, sourcePath,
-                    new ScalarExpressionResolver.ScalarTypeContext(null, Catalog.TypeAliases, Catalog, VariableTypes));
+                    argumentExpression, scopeChain, sourcePath, scalarContext);
 
-                if (WriteLossClassifier.Classify(formalType, argumentType, argumentExpression, isVariableTarget: true, defaultCollation: Catalog.DefaultCollation, compatibilityLevel: Catalog.CompatibilityLevel) is not { } kindResult
+                if (WriteLossClassifier.Classify(
+                        formalType, argumentType, argumentExpression, isVariableTarget: true,
+                        defaultCollation: Catalog.DefaultCollation, compatibilityLevel: Catalog.CompatibilityLevel,
+                        operandType: expr => ScalarExpressionResolver.ResolveScalarType(expr, scopeChain, sourcePath, scalarContext)) is not { } kindResult
                     || argumentType is null
                     || (InNumericRoundAbortStatement(site) && WriteLossClassifier.RaisesUnderNumericRoundAbort(kindResult, formalType, argumentType)))
                 {

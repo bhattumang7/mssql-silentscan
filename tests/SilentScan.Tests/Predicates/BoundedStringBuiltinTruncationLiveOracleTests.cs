@@ -241,4 +241,23 @@ public sealed class BoundedStringBuiltinTruncationLiveOracleTests
 
         Assert.Equal(8000, Convert.ToInt32(await command.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture));
     }
+
+    [Fact]
+    public async Task Engine_AndScanner_AgreeOnReplaceNonUnicodeInputOver4000WithUnicodeReplacement()
+    {
+        var input = new string('x', 4100);
+        var expr = $"REPLACE('{input}', 'x', N'yy')";
+
+        await using var connection = new SqlConnection(SqlServerOptions.LocalDockerLatest.BuildConnectionString("tempdb"));
+        await connection.OpenAsync();
+        await using var command = new SqlCommand($"SELECT LEN({expr});", connection);
+        Assert.Equal(4000, Convert.ToInt32(await command.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture));
+
+        var parsed = SqlScriptParser.ParseText("test.sql", $"SELECT {expr};");
+        var finding = Assert.Single(BoundedStringBuiltinTruncationScanner.Scan(parsed));
+        Assert.Equal(BoundedStringBuiltinTruncationFindingKind.ReplaceResultTruncated, finding.Kind);
+        Assert.Equal("REPLACE", finding.FunctionName);
+        Assert.Equal(8200, finding.ComputedLength);
+        Assert.Equal(4000, finding.CapBytes);
+    }
 }

@@ -121,20 +121,21 @@ public static class BoundedStringBuiltinTruncationScanner
                 || (string.Equals(functionName, "REPLACE", StringComparison.OrdinalIgnoreCase)
                     && ((node.Parameters[1] is StringLiteral patLit && patLit.IsNational)
                         || (node.Parameters[2] is StringLiteral repLit && repLit.IsNational)));
-            var cap = isUnicode ? UnicodeCapBytes : NonUnicodeCapBytes;
-            if (LengthInCapUnits(input.Value, input.IsNational) > cap)
+            var inputOwnCap = input.IsNational ? UnicodeCapBytes : NonUnicodeCapBytes;
+            if (LengthInCapUnits(input.Value, input.IsNational) > inputOwnCap)
             {
                 return;
             }
 
+            var cap = isUnicode ? UnicodeCapBytes : NonUnicodeCapBytes;
             if (LiteralComparisonFolder.TryFoldToString(node.Parameters[1]) is not { Length: > 0 } from
                 || LiteralComparisonFolder.TryFoldToString(node.Parameters[2]) is not { } to
-                || LengthInCapUnits(to, input.IsNational) <= LengthInCapUnits(from, input.IsNational))
+                || LengthInCapUnits(to, isUnicode) <= LengthInCapUnits(from, isUnicode))
             {
                 return;
             }
 
-            var replaced = LengthInCapUnits(input.Value.Replace(from, to, comparison()), input.IsNational);
+            var replaced = LengthInCapUnits(input.Value.Replace(from, to, comparison()), isUnicode);
             if (replaced <= cap)
             {
                 return;
