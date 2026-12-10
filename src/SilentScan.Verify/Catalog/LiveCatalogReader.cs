@@ -878,6 +878,7 @@ public sealed class LiveCatalogReader
         "INTERLEAVED_EXECUTION_TVF",
         "TSQL_SCALAR_UDF_INLINING",
         "PARAMETER_SNIFFING",
+        "BATCH_MODE_ON_ROWSTORE",
     ];
 
     private static async Task<List<string>> ReadDisabledScopedConfigurationsAsync(SqlConnection connection, CancellationToken cancellationToken)
@@ -1178,7 +1179,8 @@ public sealed class LiveCatalogReader
                    CONVERT(decimal(38,0), idc.seed_value), CONVERT(decimal(38,0), idc.increment_value),
                    CONVERT(decimal(38,0), idc.last_value), c.encryption_type,
                    c.is_masked, mc.masking_function, c.generated_always_type, c.is_hidden,
-                   CONVERT(bit, ISNULL(COLUMNPROPERTY(c.object_id, c.name, 'IsDeterministic'), 0))
+                   CONVERT(bit, ISNULL(COLUMNPROPERTY(c.object_id, c.name, 'IsDeterministic'), 0)),
+                   c.is_sparse
             FROM sys.columns c
             JOIN sys.types ty ON ty.user_type_id = c.user_type_id
             LEFT JOIN sys.types bt ON bt.user_type_id = ty.system_type_id AND ty.is_user_defined = 1 AND ty.is_assembly_type = 0 AND ty.is_table_type = 0
@@ -1248,7 +1250,8 @@ public sealed class LiveCatalogReader
             MaskingFunctionName: maskingFunctionName,
             IsGeneratedAlwaysPeriod: generatedAlwaysType is 1 or 2,
             IsHidden: reader.GetBoolean(21),
-            IsDeterministic: reader.GetBoolean(22));
+            IsDeterministic: reader.GetBoolean(22),
+            IsSparse: reader.GetBoolean(23));
         return (objectId, column);
     }
 
@@ -1385,15 +1388,15 @@ public sealed class LiveCatalogReader
 
         var isIncluded = reader.GetBoolean(12);
         var columnName = reader.GetString(14);
-        if (isIncluded)
+        var keyOrdinal = reader.GetByte(11);
+        if (isIncluded || keyOrdinal == 0)
         {
             row.IncludedColumns.Add(columnName);
         }
         else
         {
-
             var isDescending = reader.GetBoolean(15);
-            row.KeyColumns.Add((reader.GetByte(11), columnName, isDescending));
+            row.KeyColumns.Add((keyOrdinal, columnName, isDescending));
         }
     }
 
@@ -1659,7 +1662,7 @@ public sealed class LiveCatalogReader
             }
             catch (SqlException)
             {
-                break;
+                continue;
             }
         }
 
@@ -1714,7 +1717,8 @@ public sealed class LiveCatalogReader
                 MAX(CASE WHEN c.name = N'cost threshold for parallelism' THEN CAST(c.value_in_use AS int) END),
                 MAX(CASE WHEN c.name = N'max degree of parallelism' THEN CAST(c.value_in_use AS int) END),
                 MAX(CASE WHEN c.name = N'max server memory (MB)' THEN CAST(c.value_in_use AS bigint) END),
-                MAX(osi.cpu_count)
+                MAX(osi.cpu_count),
+                MAX(osi.physical_memory_kb) / 1024
             FROM sys.configurations c
             CROSS JOIN sys.dm_os_sys_info osi
             WHERE c.name IN (
@@ -1740,11 +1744,15 @@ public sealed class LiveCatalogReader
                 return null;
             }
 
+            var configuredMaxMemMb = reader.GetInt64(2);
+            var physicalMemMb = await reader.IsDBNullAsync(4, cancellationToken) ? configuredMaxMemMb : reader.GetInt64(4);
+            var effectiveMaxMemMb = physicalMemMb > 0 ? Math.Min(configuredMaxMemMb, physicalMemMb) : configuredMaxMemMb;
+
             return new ServerOptimizerConfig(
                 CostThresholdForParallelism: reader.GetInt32(0),
                 ServerMaxDegreeOfParallelism: reader.GetInt32(1),
                 CpuCount: reader.GetInt32(3),
-                MaxServerMemoryMb: reader.GetInt64(2));
+                MaxServerMemoryMb: effectiveMaxMemMb);
         }
         catch (SqlException)
         {
@@ -2013,7 +2021,7 @@ public sealed class LiveCatalogReader
             SELECT s.name AS schema_name, v.name AS view_name, i.index_id, i.name AS index_name, i.type_desc, i.is_unique,
                    i.is_primary_key, i.is_unique_constraint, i.has_filter, i.is_disabled,
                    ic.key_ordinal, ic.is_included_column, ic.index_column_id, c.name AS column_name,
-                   ps.name AS partition_scheme_name, pc.name AS partitioning_column_name
+                   ps.name AS partition_scheme_name, pc.name AS partitioning_column_name, ic.is_descending_key
             FROM sys.indexes i
             JOIN sys.views v ON v.object_id = i.object_id
             JOIN sys.schemas s ON s.schema_id = v.schema_id
@@ -2044,32 +2052,38 @@ public sealed class LiveCatalogReader
 
             var isIncluded = reader.GetBoolean(11);
             var columnName = reader.GetString(13);
-            if (isIncluded)
+            var keyOrdinal = reader.GetByte(10);
+            if (isIncluded || keyOrdinal == 0)
             {
                 row.IncludedColumns.Add(columnName);
             }
             else
             {
-
-                row.KeyColumns.Add((reader.GetByte(10), columnName, false));
+                var isDescending = reader.GetBoolean(16);
+                row.KeyColumns.Add((keyOrdinal, columnName, isDescending));
             }
         }
 
         var indexesByView = new Dictionary<string, IReadOnlyList<CatalogIndex>>(StringComparer.OrdinalIgnoreCase);
         foreach (var group in rowsByIndex.GroupBy(kv => kv.Key.QualifiedName, StringComparer.OrdinalIgnoreCase))
         {
-            indexesByView[group.Key] = [.. group.Select(kv => new CatalogIndex(
-                Name: kv.Value.Name,
-                Kind: ClassifyIndexKind(kv.Value),
-                IsUnique: kv.Value.IsUnique,
-                KeyColumns: [.. kv.Value.KeyColumns.OrderBy(k => k.Ordinal).Select(k => k.Name)],
-                IncludedColumns: kv.Value.IncludedColumns,
-                IsFiltered: kv.Value.HasFilter,
-                IsColumnstore: kv.Value.TypeDesc.Contains("COLUMNSTORE", StringComparison.OrdinalIgnoreCase),
-                IsDisabled: kv.Value.IsDisabled,
-                IsClustered: kv.Value.TypeDesc.StartsWith("CLUSTERED", StringComparison.OrdinalIgnoreCase),
-                PartitionSchemeName: kv.Value.PartitionSchemeName,
-                PartitioningColumnName: kv.Value.PartitioningColumnName))];
+            indexesByView[group.Key] = [.. group.Select(kv =>
+            {
+                var orderedKeys = kv.Value.KeyColumns.OrderBy(k => k.Ordinal).ToList();
+                return new CatalogIndex(
+                    Name: kv.Value.Name,
+                    Kind: ClassifyIndexKind(kv.Value),
+                    IsUnique: kv.Value.IsUnique,
+                    KeyColumns: [.. orderedKeys.Select(k => k.Name)],
+                    IncludedColumns: kv.Value.IncludedColumns,
+                    IsFiltered: kv.Value.HasFilter,
+                    IsColumnstore: kv.Value.TypeDesc.Contains("COLUMNSTORE", StringComparison.OrdinalIgnoreCase),
+                    IsDisabled: kv.Value.IsDisabled,
+                    IsClustered: kv.Value.TypeDesc.StartsWith("CLUSTERED", StringComparison.OrdinalIgnoreCase),
+                    PartitionSchemeName: kv.Value.PartitionSchemeName,
+                    PartitioningColumnName: kv.Value.PartitioningColumnName,
+                    KeyColumnIsDescendingRaw: [.. orderedKeys.Select(k => k.IsDescending)]);
+            })];
         }
 
         return indexesByView;
