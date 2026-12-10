@@ -200,4 +200,105 @@ public sealed class LiveCatalogStatisticsAndProbesOracleTests : IAsyncLifetime
         Assert.NotNull(probe);
         Assert.InRange(probe!.EmpiricalJointSelectivity, 0.09, 0.11);
     }
+
+    [Fact]
+    public async Task ProbeSampledTable_RepeatableSampleClauseAndExtrapolationWorkOnLiveSqlServer()
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            CREATE TABLE dbo.SampleL (
+                Id INT NOT NULL PRIMARY KEY CLUSTERED,
+                K INT NOT NULL,
+                G INT NOT NULL
+            );
+            CREATE TABLE dbo.SampleR (
+                Id INT NOT NULL PRIMARY KEY CLUSTERED,
+                K INT NOT NULL
+            );
+            GO
+            WITH N AS (
+                SELECT TOP (500) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n
+                FROM sys.all_objects a CROSS JOIN sys.all_objects b
+            )
+            INSERT INTO dbo.SampleL (Id, K, G)
+            SELECT n, n % 50, n % 50 FROM N;
+            WITH N AS (
+                SELECT TOP (500) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n
+                FROM sys.all_objects a CROSS JOIN sys.all_objects b
+            )
+            INSERT INTO dbo.SampleR (Id, K)
+            SELECT n, n % 50 FROM N;
+            """,
+            _databaseName);
+
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var leftOrig = catalog.Find("dbo.SampleL")!;
+        var rightOrig = catalog.Find("dbo.SampleR")!;
+        var leftLarge = leftOrig with { RowCount = 200_000 };
+        var rightLarge = rightOrig with { RowCount = 200_000 };
+
+        await using var conn = new SqlConnection(connStr);
+        await conn.OpenAsync();
+
+        var corr = await SampleDataStatisticsReader.ProbeColumnCorrelationAsync(conn, leftLarge, ["K", "G"]);
+        Assert.NotNull(corr);
+        Assert.True(corr!.TotalRows > 0);
+
+        var join = await SampleDataStatisticsReader.ProbeJoinContainmentAsync(conn, leftLarge, "K", rightLarge, "K");
+        Assert.NotNull(join);
+        Assert.True(join!.JoinRows > 0);
+
+        var largeCatalog = new SilentScan.Core.Catalog.DatabaseCatalog { CompatibilityLevel = catalog.CompatibilityLevel };
+        largeCatalog.AddOrReplace(leftLarge);
+        largeCatalog.AddOrReplace(rightLarge);
+        var parsed = SilentScan.Core.Parsing.SqlScriptParser.ParseText(
+            "probe.sql",
+            "SELECT l.Id FROM dbo.SampleL l INNER JOIN dbo.SampleR r ON l.K = r.K;");
+        var empirical = await EmpiricalWorkloadProbeCollector.CollectAsync(connStr, [parsed], largeCatalog);
+        var joinKey = SilentScan.Core.Optimizer.Migration.EmpiricalCardinalityContext.JoinKey("dbo.SampleL", "K", "dbo.SampleR", "K");
+        Assert.NotNull(empirical.JoinRowOverrides);
+        Assert.True(empirical.JoinRowOverrides!.TryGetValue(joinKey, out var extrapolatedJoinRows));
+        Assert.True(extrapolatedJoinRows > join.JoinRows * 10);
+    }
+
+    [Fact]
+    public async Task ReadAsync_AliasTypedSequencePartitionAndMultiPredicateSecurityPolicy_ResolveAccurately()
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            CREATE TYPE dbo.AliasBigId FROM BIGINT NOT NULL;
+            GO
+            CREATE SEQUENCE dbo.SeqAlias AS dbo.AliasBigId START WITH 1 INCREMENT BY 1;
+            GO
+            CREATE PARTITION FUNCTION PF_Alias (BIGINT) AS RANGE RIGHT FOR VALUES (100, 200);
+            CREATE PARTITION SCHEME PS_Alias AS PARTITION PF_Alias ALL TO ([PRIMARY]);
+            GO
+            CREATE TABLE dbo.SecA (Id INT NOT NULL PRIMARY KEY, TenantId INT NOT NULL);
+            CREATE TABLE dbo.SecB (Id INT NOT NULL PRIMARY KEY, OrgId INT NOT NULL);
+            GO
+            CREATE FUNCTION dbo.fn_FilterSecA (@TenantId INT) RETURNS TABLE WITH SCHEMABINDING AS RETURN SELECT 1 AS ok WHERE @TenantId = 1;
+            GO
+            CREATE FUNCTION dbo.fn_FilterSecB (@OrgId INT) RETURNS TABLE WITH SCHEMABINDING AS RETURN SELECT 1 AS ok WHERE @OrgId = 2;
+            GO
+            CREATE SECURITY POLICY dbo.MultiPredicatePolicy
+                ADD FILTER PREDICATE dbo.fn_FilterSecA(TenantId) ON dbo.SecA,
+                ADD FILTER PREDICATE dbo.fn_FilterSecB(OrgId) ON dbo.SecB
+            WITH (STATE = ON);
+            """,
+            _databaseName);
+
+        var catalog = await new LiveCatalogReader(Options.BuildConnectionString(_databaseName)).ReadAsync();
+
+        Assert.True(catalog.TryGetSequenceType("dbo.SeqAlias", out var seqType));
+        Assert.Equal(SilentScan.Core.TypeInference.SqlTypeCategory.BigInt, seqType.Category);
+
+        Assert.True(catalog.TryGetPartitionFunctionSignature("PS_Alias", out var pfSig));
+        Assert.Equal("bigint", pfSig.ParameterTypeName, ignoreCase: true);
+
+        var secA = Assert.Single(catalog.SecurityPredicates, p => p.TargetTableQualifiedName == "dbo.SecA");
+        var secB = Assert.Single(catalog.SecurityPredicates, p => p.TargetTableQualifiedName == "dbo.SecB");
+        Assert.Contains("fn_FilterSecA", secA.PredicateFunctionDefinition, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("fn_FilterSecB", secB.PredicateFunctionDefinition, StringComparison.OrdinalIgnoreCase);
+    }
 }

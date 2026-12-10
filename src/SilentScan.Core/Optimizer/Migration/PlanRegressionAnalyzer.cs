@@ -612,7 +612,9 @@ public static class PlanRegressionAnalyzer
             or SilentScan.Core.TypeInference.SqlTypeCategory.Json
             or SilentScan.Core.TypeInference.SqlTypeCategory.Vector
             or SilentScan.Core.TypeInference.SqlTypeCategory.Geometry
-            or SilentScan.Core.TypeInference.SqlTypeCategory.Geography);
+            or SilentScan.Core.TypeInference.SqlTypeCategory.Geography
+            or SilentScan.Core.TypeInference.SqlTypeCategory.HierarchyId
+            or SilentScan.Core.TypeInference.SqlTypeCategory.SqlVariant);
     }
 
     private static double? TryResolveAscendingKeyRows(

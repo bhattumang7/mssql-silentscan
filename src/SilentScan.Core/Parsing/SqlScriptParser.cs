@@ -34,7 +34,9 @@ public static class SqlScriptParser
     private static SqlParseResult Parse(string sourcePath, string sql, bool initialQuotedIdentifiers, int? compatibilityLevel)
     {
         var result = ParseWithParser(sourcePath, sql, CreateParser(compatibilityLevel, initialQuotedIdentifiers));
-        if (result.Errors.Count > 0 && compatibilityLevel is < 180)
+        if (result.Errors.Count > 0
+            && compatibilityLevel is < 180
+            && sql.Contains("USE HINT", StringComparison.OrdinalIgnoreCase))
         {
             result = Better(result, ParseWithParser(sourcePath, sql, new TSql180Parser(initialQuotedIdentifiers)));
         }
@@ -46,7 +48,7 @@ public static class SqlScriptParser
     {
         using var reader = new StringReader(sql);
         var fragment = parser.Parse(reader, out var errors) ?? new TSqlScript();
-        var unanalyzedBatches = FindUnanalyzedBatches(sourcePath, sql, fragment);
+        var unanalyzedBatches = errors.Count > 0 ? FindUnanalyzedBatches(sourcePath, sql, fragment) : [];
         return new SqlParseResult(sourcePath, fragment, errors.ToList(), unanalyzedBatches);
     }
 

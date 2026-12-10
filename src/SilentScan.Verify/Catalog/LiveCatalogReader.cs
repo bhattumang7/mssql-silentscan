@@ -598,8 +598,12 @@ public sealed class LiveCatalogReader
                    (SELECT TOP (1) m.definition
                     FROM sys.sql_expression_dependencies d
                     JOIN sys.objects fo ON fo.object_id = d.referenced_id AND fo.type = 'IF'
+                    JOIN sys.schemas fs ON fs.schema_id = fo.schema_id
                     JOIN sys.sql_modules m ON m.object_id = fo.object_id
-                    WHERE d.referencing_id = pol.object_id) AS function_definition
+                    WHERE d.referencing_id = pol.object_id
+                      AND (CHARINDEX(QUOTENAME(fs.name) + N'.' + QUOTENAME(fo.name), sp.predicate_definition) > 0
+                           OR CHARINDEX(fo.name, sp.predicate_definition) > 0)
+                    ORDER BY CASE WHEN CHARINDEX(QUOTENAME(fs.name) + N'.' + QUOTENAME(fo.name), sp.predicate_definition) > 0 THEN 0 ELSE 1 END) AS function_definition
             FROM sys.security_predicates sp
             JOIN sys.security_policies pol ON pol.object_id = sp.object_id
             JOIN sys.schemas ps ON ps.schema_id = pol.schema_id
@@ -784,10 +788,11 @@ public sealed class LiveCatalogReader
     private static async Task<List<(string QualifiedName, SqlType Type)>> ReadSequenceTypesAsync(SqlConnection connection, CancellationToken cancellationToken)
     {
         const string sql = """
-            SELECT s.name AS schema_name, q.name AS sequence_name, ty.name AS type_name, q.precision, q.scale
+            SELECT s.name AS schema_name, q.name AS sequence_name, COALESCE(bt.name, ty.name) AS type_name, q.precision, q.scale
             FROM sys.sequences q
             JOIN sys.schemas s ON s.schema_id = q.schema_id
             JOIN sys.types ty ON ty.user_type_id = q.user_type_id
+            LEFT JOIN sys.types bt ON bt.user_type_id = ty.system_type_id AND ty.is_user_defined = 1
             WHERE q.is_ms_shipped = 0;
             """;
 
@@ -1745,6 +1750,22 @@ public sealed class LiveCatalogReader
             return heap.InRowDataPages > 0 ? heap.InRowDataPages : heap.UsedPages;
         }
 
+        var lowestIndexId = int.MaxValue;
+        (long InRowDataPages, long UsedPages)? fallback = null;
+        foreach (var ((objId, idxId), counts) in pageCountsByIndex)
+        {
+            if (objId == objectId && idxId < lowestIndexId)
+            {
+                lowestIndexId = idxId;
+                fallback = counts;
+            }
+        }
+
+        if (fallback is { } fb)
+        {
+            return fb.InRowDataPages > 0 ? fb.InRowDataPages : fb.UsedPages;
+        }
+
         return null;
     }
 
@@ -1820,11 +1841,12 @@ public sealed class LiveCatalogReader
         SqlConnection connection, CancellationToken cancellationToken)
     {
         const string sql = """
-            SELECT ps.object_id, SUM(ps.row_count)
+            SELECT ps.object_id, ps.index_id, SUM(ps.row_count)
             FROM sys.dm_db_partition_stats ps
             JOIN sys.tables t ON t.object_id = ps.object_id
-            WHERE t.is_ms_shipped = 0 AND ps.index_id IN (0, 1)
-            GROUP BY ps.object_id;
+            WHERE t.is_ms_shipped = 0 AND (ps.index_id IN (0, 1) OR t.is_memory_optimized = 1)
+            GROUP BY ps.object_id, ps.index_id
+            ORDER BY ps.object_id, ps.index_id;
             """;
 
         var rowCountByTable = new Dictionary<int, long>();
@@ -1834,7 +1856,7 @@ public sealed class LiveCatalogReader
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
             {
-                rowCountByTable[reader.GetInt32(0)] = reader.GetInt64(1);
+                rowCountByTable.TryAdd(reader.GetInt32(0), reader.GetInt64(2));
             }
         }
         catch (SqlException)
@@ -2283,9 +2305,10 @@ public sealed class LiveCatalogReader
             FROM sys.partition_schemes ps
             JOIN sys.partition_functions pf ON pf.function_id = ps.function_id
             OUTER APPLY (
-                SELECT TOP (1) ty.name
+                SELECT TOP (1) COALESCE(bt.name, ty.name) AS name
                 FROM sys.partition_parameters pp
                 JOIN sys.types ty ON ty.user_type_id = pp.user_type_id
+                LEFT JOIN sys.types bt ON bt.user_type_id = ty.system_type_id AND ty.is_user_defined = 1
                 WHERE pp.function_id = pf.function_id
                 ORDER BY pp.parameter_id
             ) t;

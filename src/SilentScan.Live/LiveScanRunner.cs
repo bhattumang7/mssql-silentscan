@@ -205,8 +205,19 @@ public static class LiveScanRunner
                 ? await EmpiricalWorkloadProbeCollector.CollectAsync(connectionString, parsedForPredicateScan, catalog, cancellationToken)
                 : SilentScan.Core.Optimizer.Migration.EmpiricalCardinalityContext.Empty;
             var growthScales = hasSampleData ? new[] { 1.0, 10.0 } : null;
-            migrationAdvisory = CompatibilityMigrationAnalyzer.Analyze(
-                parsedForPredicateScan, catalog, lineage, report, migrationTarget, empirical, growthScales);
+            if (fetchSqlFromTables)
+            {
+                await using var migrationFetchConnection = new SqlConnection(connectionString);
+                await migrationFetchConnection.OpenAsync(cancellationToken);
+                var migrationRowValueFetcher = new LiveTableRowValueFetcher(migrationFetchConnection);
+                migrationAdvisory = CompatibilityMigrationAnalyzer.Analyze(
+                    parsedForPredicateScan, catalog, lineage, report, migrationTarget, empirical, growthScales, migrationRowValueFetcher);
+            }
+            else
+            {
+                migrationAdvisory = CompatibilityMigrationAnalyzer.Analyze(
+                    parsedForPredicateScan, catalog, lineage, report, migrationTarget, empirical, growthScales);
+            }
             migrationStage.Complete(
                 $"{migrationAdvisory.SilentResultChanges.Count} silent result changes, " +
                 $"{migrationAdvisory.Resolved.Count} resolved, " +

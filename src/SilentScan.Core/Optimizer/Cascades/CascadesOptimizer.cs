@@ -71,9 +71,12 @@ public static class CascadesOptimizer
             HasJoinHint(effectiveHints, OptimizerHintKind.LoopJoin));
         var disableRowGoal = StatementHints.UsesHint(effectiveHints, "DISABLE_OPTIMIZER_ROWGOAL")
             || StatementHints.QueryTraceOnFlags(effectiveHints).Contains(4138);
+        var preferParallel = StatementHints.UsesHint(effectiveHints, "ENABLE_PARALLEL_PLAN_PREFERENCE")
+            || StatementHints.QueryTraceOnFlags(effectiveHints).Contains(8649);
         var rootRowGoal = disableRowGoal ? 0.0 : ExtractFastRowGoal(effectiveHints);
 
-        if (TryRunTrivialPlan(memo, rootGroupId, rootOp, joinHints, ceOptions, costContext, disableRowGoal, rootRowGoal, out var trivialResult))
+        if (!(preferParallel && costContext.EffectiveDop > 1)
+            && TryRunTrivialPlan(memo, rootGroupId, rootOp, joinHints, ceOptions, costContext, disableRowGoal, rootRowGoal, out var trivialResult))
         {
             return trivialResult;
         }
@@ -100,13 +103,13 @@ public static class CascadesOptimizer
             ExploreMemo(memo, ceOptions);
         }
 
-        (bestPlan, completedStage) = RunSearch1(memo, rootGroupId, bestPlan, commuteInSearch1, joinHints, ceOptions, costContext, disableRowGoal, rootRowGoal);
+        (bestPlan, completedStage) = RunSearch1(memo, rootGroupId, bestPlan, commuteInSearch1, joinHints, ceOptions, costContext, disableRowGoal, rootRowGoal, preferParallel);
         if (bestPlan is not null && bestPlan.Cost.SubtreeCost <= Search1StopThreshold)
         {
             return new OptimizationResult(bestPlan, completedStage, false);
         }
 
-        (bestPlan, completedStage) = RunSearch2(memo, rootGroupId, bestPlan, !forceOrder, joinHints, costContext, ceOptions, disableRowGoal, rootRowGoal);
+        (bestPlan, completedStage) = RunSearch2(memo, rootGroupId, bestPlan, !forceOrder, joinHints, costContext, ceOptions, disableRowGoal, rootRowGoal, preferParallel);
 
         return new OptimizationResult(bestPlan, completedStage, bestPlan is null, bestPlan is null ? "No valid physical plan found." : null);
     }
@@ -161,7 +164,8 @@ public static class CascadesOptimizer
         CardinalityModelOptions ceOptions,
         CostModelContext costContext,
         bool disableRowGoal,
-        double rootRowGoal)
+        double rootRowGoal,
+        bool preferParallel)
     {
         ClearWinners(memo);
         var s1Serial = new SearchSettings(true, allowCommute, false, joinHints, ceOptions, disableRowGoal);
@@ -170,13 +174,13 @@ public static class CascadesOptimizer
 
         if (bestPlan is not null
             && costContext.EffectiveDop > 1
-            && bestPlan.Cost.SubtreeCost > costContext.CostThresholdForParallelism)
+            && (preferParallel || bestPlan.Cost.SubtreeCost > costContext.CostThresholdForParallelism))
         {
             ClearWinners(memo);
             var s1Parallel = new SearchSettings(true, allowCommute, true, joinHints, ceOptions, disableRowGoal);
             var parallelChild = OptimizeGroup(memo, rootGroupId, new PhysicalProperties([], Parallel: true, rootRowGoal), s1Parallel, costContext);
             var gathered = WrapWithGatherIfParallel(parallelChild, costContext.EffectiveDop);
-            if (gathered is not null && gathered.Cost.SubtreeCost < bestPlan.Cost.SubtreeCost)
+            if (gathered is not null && (preferParallel || gathered.Cost.SubtreeCost < bestPlan.Cost.SubtreeCost))
             {
                 bestPlan = gathered;
                 completedStage = OptimizationStage.Search1Parallel;
@@ -195,7 +199,8 @@ public static class CascadesOptimizer
         CostModelContext costContext,
         CardinalityModelOptions ceOptions,
         bool disableRowGoal,
-        double rootRowGoal)
+        double rootRowGoal,
+        bool preferParallel)
     {
         if (allowCommute)
         {
@@ -206,14 +211,14 @@ public static class CascadesOptimizer
         var s2Serial = new SearchSettings(true, allowCommute, false, joinHints, ceOptions, disableRowGoal);
         var s2Best = PickCheaper(bestSoFar, OptimizeGroup(memo, rootGroupId, new PhysicalProperties([], false, rootRowGoal), s2Serial, costContext));
 
-        var allowParallel = costContext.EffectiveDop > 1 && (s2Best?.Cost.SubtreeCost ?? double.MaxValue) > costContext.CostThresholdForParallelism;
+        var allowParallel = costContext.EffectiveDop > 1 && (preferParallel || (s2Best?.Cost.SubtreeCost ?? double.MaxValue) > costContext.CostThresholdForParallelism);
         if (allowParallel)
         {
             ClearWinners(memo);
             var s2Parallel = new SearchSettings(true, allowCommute, true, joinHints, ceOptions, disableRowGoal);
             var s2ParPlan = OptimizeGroup(memo, rootGroupId, new PhysicalProperties([], true, rootRowGoal), s2Parallel, costContext);
             s2ParPlan = WrapWithGatherIfParallel(s2ParPlan, costContext.EffectiveDop);
-            s2Best = PickCheaper(s2Best, s2ParPlan);
+            s2Best = preferParallel && s2ParPlan is not null ? s2ParPlan : PickCheaper(s2Best, s2ParPlan);
         }
 
         return (s2Best, OptimizationStage.Search2);

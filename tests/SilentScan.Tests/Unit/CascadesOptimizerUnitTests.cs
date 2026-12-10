@@ -824,16 +824,25 @@ public sealed class CascadesOptimizerUnitTests
     {
         var intType = new SqlType(SqlTypeCategory.Int);
         var padType = new SqlType(SqlTypeCategory.Char, Length: 200);
+        var joinStat = new CatalogStatisticsInfo(
+            "ST_JoinKey", false, false, ["JoinKey"],
+            Properties: new CatalogStatisticsProperties(200000, 200000, 2, 200000, 0),
+            HistogramStepsRaw:
+            [
+                new CatalogHistogramStep(1, "1", 0.0, 1.0, 0.0, 1.0),
+                new CatalogHistogramStep(200000, "200000", 199998.0, 1.0, 199998.0, 1.0),
+            ],
+            DensityVectorRaw: [new CatalogDensityVectorEntry(["JoinKey"], 1.0 / 200000.0, 4.0)]);
         var left = new CatalogTable(
             "dbo", "LeftBig", CatalogTableKind.Table,
             [new CatalogColumn("Id", intType, false, false, false, false), new CatalogColumn("JoinKey", intType, false, false, false, false), new CatalogColumn("Pad", padType, false, false, false, false)],
             [new CatalogIndex("PK_LeftBig", CatalogIndexKind.PrimaryKey, true, ["Id"], [], IsClustered: true, PageCount: 5000)],
-            "dbo.LeftBig", 0, RowCount: 200000, DataPageCount: 5000);
+            "dbo.LeftBig", 0, RowCount: 200000, DataPageCount: 5000, Statistics: [joinStat]);
         var right = new CatalogTable(
             "dbo", "RightBig", CatalogTableKind.Table,
             [new CatalogColumn("Id", intType, false, false, false, false), new CatalogColumn("JoinKey", intType, false, false, false, false), new CatalogColumn("Pad", padType, false, false, false, false)],
             [new CatalogIndex("PK_RightBig", CatalogIndexKind.PrimaryKey, true, ["Id"], [], IsClustered: true, PageCount: 5000)],
-            "dbo.RightBig", 0, RowCount: 200000, DataPageCount: 5000);
+            "dbo.RightBig", 0, RowCount: 200000, DataPageCount: 5000, Statistics: [joinStat]);
 
         var catalog = new DatabaseCatalog { CompatibilityLevel = 160 };
         catalog.AddOrReplace(left);
@@ -1349,6 +1358,63 @@ public sealed class CascadesOptimizerUnitTests
             cat,
             new PlanRegressionRequest("p3.sql", CardinalityModelOptions.New(160), CardinalityModelOptions.New(170)));
         Assert.NotEqual(PlanMigrationVerdict.Regression, spoolMigration.Verdict);
+    }
+
+    [Fact]
+    public void QueryLowering_OuterAliasPushdownRequiredColumnsHavingDistinctAndCorrelatedExists_MatchSqlServerSemantics()
+    {
+        var intType = new SqlType(SqlTypeCategory.Int);
+        var a = new CatalogTable("dbo", "LA", CatalogTableKind.Table,
+            [
+                new CatalogColumn("Id", intType, false, false, false, false),
+                new CatalogColumn("Cat", intType, false, false, false, false),
+                new CatalogColumn("SubCat", intType, false, false, false, false),
+                new CatalogColumn("Extra", intType, false, false, false, false),
+            ],
+            [], "dbo.LA", 0, RowCount: 1000, DataPageCount: 10);
+        var b = new CatalogTable("dbo", "LB", CatalogTableKind.Table,
+            [
+                new CatalogColumn("Id", intType, false, false, false, false),
+                new CatalogColumn("AId", intType, false, false, false, false),
+                new CatalogColumn("Status", intType, false, false, false, false),
+            ],
+            [], "dbo.LB", 0, RowCount: 1000, DataPageCount: 10);
+        var cat = new DatabaseCatalog { CompatibilityLevel = 160 };
+        cat.AddOrReplace(a);
+        cat.AddOrReplace(b);
+
+        var derivedLeft = QueryToLogicalTreeBuilder.Build(
+            ParseSelect("SELECT d.Id FROM (SELECT a.Id, a.Cat, b.Status FROM dbo.LA a LEFT JOIN dbo.LB b ON a.Id = b.AId) d WHERE d.Cat = 1;"),
+            cat);
+        var join = Assert.IsType<LogJoin>(derivedLeft);
+        Assert.Equal(JoinKind.LeftOuter, join.Kind);
+        Assert.IsType<LogSelect>(join.Left);
+        Assert.IsType<LogGet>(join.Right);
+
+        var cteStar = QueryToLogicalTreeBuilder.Build(
+            ParseSelect("WITH c AS (SELECT a.Id FROM dbo.LA a) SELECT * FROM c;"),
+            cat);
+        var cteGet = Assert.IsType<LogGet>(cteStar);
+        Assert.Single(cteGet.RequiredColumns);
+        Assert.Equal("Id", cteGet.RequiredColumns[0], StringComparer.OrdinalIgnoreCase);
+
+        var havingDistinct = QueryToLogicalTreeBuilder.Build(
+            ParseSelect("SELECT DISTINCT a.Cat FROM dbo.LA a GROUP BY a.Cat, a.SubCat HAVING COUNT(*) > 1;"),
+            cat);
+        var outerDistinct = Assert.IsType<LogGroupBy>(havingDistinct);
+        Assert.False(outerDistinct.HasAggregateExpressions);
+        var havingSelect = Assert.IsType<LogSelect>(outerDistinct.Child);
+        var innerGroupBy = Assert.IsType<LogGroupBy>(havingSelect.Child);
+        Assert.True(innerGroupBy.HasAggregateExpressions);
+
+        var existsUnqual = QueryToLogicalTreeBuilder.Build(
+            ParseSelect("SELECT a.Id FROM dbo.LA a WHERE EXISTS (SELECT 1 FROM dbo.LB b WHERE AId = a.Id AND Id = a.Id);"),
+            cat);
+        var semiJoin = Assert.IsType<LogJoin>(existsUnqual);
+        Assert.Equal(JoinKind.LeftSemi, semiJoin.Kind);
+        Assert.Equal(2, semiJoin.Predicates.Count);
+        Assert.Contains(semiJoin.Predicates, p => p.LeftColumnName == "Id" && p.RightColumnName == "AId");
+        Assert.Contains(semiJoin.Predicates, p => p.LeftColumnName == "Id" && p.RightColumnName == "Id");
     }
 
     private static PhysicalPlanNode? FindNode(PhysicalPlanNode node, PhysicalOperatorKind kind)

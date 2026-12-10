@@ -51,14 +51,14 @@ public static class SampleDataStatisticsReader
 
         var validatedColumns = ValidateColumns(table, columnNames);
         var tableRef = FormatTableReference(table);
-        var sampleClause = table.RowCount is > 100_000 ? " TABLESAMPLE (100000 ROWS)" : string.Empty;
+        var sampleClause = table.RowCount is > 100_000 ? " TABLESAMPLE (100000 ROWS) REPEATABLE (42)" : string.Empty;
         var quotedColumns = string.Join(", ", validatedColumns.Select(QuoteIdentifier));
         var nonNullPredicate = string.Join(" AND ", validatedColumns.Select(c => $"{QuoteIdentifier(c)} IS NOT NULL"));
 
         var distinctExpressions = string.Join(
             ", ",
             validatedColumns.Select(c => $"COUNT_BIG(DISTINCT {QuoteIdentifier(c)})"));
-        var summarySql = $"SELECT COUNT_BIG(*), SUM(CASE WHEN {nonNullPredicate} THEN CAST(1 AS BIGINT) ELSE CAST(0 AS BIGINT) END), {distinctExpressions} FROM {tableRef} WITH (NOLOCK){sampleClause} OPTION (MAXDOP 1);";
+        var summarySql = $"SELECT COUNT_BIG(*), SUM(CASE WHEN {nonNullPredicate} THEN CAST(1 AS BIGINT) ELSE CAST(0 AS BIGINT) END), {distinctExpressions} FROM {tableRef}{sampleClause} WITH (NOLOCK) OPTION (MAXDOP 1);";
 
         long totalRows;
         long nonNullRows;
@@ -84,7 +84,7 @@ public static class SampleDataStatisticsReader
             }
         }
 
-        var jointSql = $"SELECT COUNT_BIG(*) FROM (SELECT DISTINCT {quotedColumns} FROM {tableRef} WITH (NOLOCK){sampleClause} WHERE {nonNullPredicate}) AS d OPTION (MAXDOP 1);";
+        var jointSql = $"SELECT COUNT_BIG(*) FROM (SELECT DISTINCT {quotedColumns} FROM {tableRef}{sampleClause} WITH (NOLOCK) WHERE {nonNullPredicate}) AS d OPTION (MAXDOP 1);";
 
         long jointDistinctCount;
         await using (var jointCommand = connection.CreateReadOnlyCommand(jointSql))
@@ -140,16 +140,16 @@ public static class SampleDataStatisticsReader
         var leftRef = FormatTableReference(leftTable);
         var rightRef = FormatTableReference(rightTable);
 
-        var leftSample = leftTable.RowCount is > 100_000 ? " TABLESAMPLE (100000 ROWS)" : string.Empty;
-        var rightSample = rightTable.RowCount is > 100_000 ? " TABLESAMPLE (100000 ROWS)" : string.Empty;
-        var leftRows = await ExecuteCountAsync(connection, $"SELECT COUNT_BIG(*) FROM {leftRef} WITH (NOLOCK){leftSample} OPTION (MAXDOP 1);", cancellationToken);
-        var rightRows = await ExecuteCountAsync(connection, $"SELECT COUNT_BIG(*) FROM {rightRef} WITH (NOLOCK){rightSample} OPTION (MAXDOP 1);", cancellationToken);
+        var leftSample = leftTable.RowCount is > 100_000 ? " TABLESAMPLE (100000 ROWS) REPEATABLE (42)" : string.Empty;
+        var rightSample = rightTable.RowCount is > 100_000 ? " TABLESAMPLE (100000 ROWS) REPEATABLE (42)" : string.Empty;
+        var leftRows = await ExecuteCountAsync(connection, $"SELECT COUNT_BIG(*) FROM {leftRef}{leftSample} WITH (NOLOCK) OPTION (MAXDOP 1);", cancellationToken);
+        var rightRows = await ExecuteCountAsync(connection, $"SELECT COUNT_BIG(*) FROM {rightRef}{rightSample} WITH (NOLOCK) OPTION (MAXDOP 1);", cancellationToken);
         if (leftRows < minimumSampleRows || rightRows < minimumSampleRows)
         {
             return null;
         }
 
-        var joinSql = $"SELECT COUNT_BIG(*) FROM {leftRef} AS l WITH (NOLOCK){leftSample} INNER JOIN {rightRef} AS r WITH (NOLOCK){rightSample} ON l.{QuoteIdentifier(leftCol)} = r.{QuoteIdentifier(rightCol)} OPTION (MAXDOP 1);";
+        var joinSql = $"SELECT COUNT_BIG(*) FROM {leftRef} AS l{leftSample} WITH (NOLOCK) INNER JOIN {rightRef} AS r{rightSample} WITH (NOLOCK) ON l.{QuoteIdentifier(leftCol)} = r.{QuoteIdentifier(rightCol)} OPTION (MAXDOP 1);";
         var joinRows = await ExecuteCountAsync(connection, joinSql, cancellationToken);
 
         var product = (double)leftRows * rightRows;

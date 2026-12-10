@@ -304,7 +304,10 @@ public static class EmpiricalWorkloadProbeCollector
                 if (probed is not null)
                 {
                     var key = EmpiricalCardinalityContext.JoinKey(left.QualifiedName, leftCol, right.QualifiedName, rightCol);
-                    joinOverrides[key] = probed.JoinRows;
+                    var wasSampled = left.RowCount is > 100_000 || right.RowCount is > 100_000;
+                    joinOverrides[key] = wasSampled
+                        ? probed.EmpiricalSelectivity * (left.RowCount ?? probed.LeftRows) * (right.RowCount ?? probed.RightRows)
+                        : probed.JoinRows;
                 }
             }
             catch (Exception ex) when (IsProbeFailure(ex))
@@ -348,7 +351,7 @@ public static class EmpiricalWorkloadProbeCollector
 
     private static bool IsOrderableColumn(CatalogColumn? column)
     {
-        if (column?.Type is null)
+        if (column?.Type is null || column.Type.IsMax)
         {
             return false;
         }

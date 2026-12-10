@@ -5,6 +5,7 @@ using SilentScan.Core.Optimizer.Cardinality;
 using SilentScan.Core.Optimizer.Migration;
 using SilentScan.Core.Parsing;
 using SilentScan.Core.Predicates;
+using SilentScan.Core.Predicates.DynamicSqlValue;
 using SilentScan.Core.Rules;
 
 namespace SilentScan.Core.Reporting;
@@ -57,7 +58,8 @@ public static class CompatibilityMigrationAnalyzer
         ScanReport currentReport,
         CompatibilityMigrationTarget target,
         EmpiricalCardinalityContext? empirical = null,
-        IReadOnlyList<double>? growthScaleFactors = null)
+        IReadOnlyList<double>? growthScaleFactors = null,
+        ILiveRowValueFetcher? rowValueFetcher = null)
     {
         var targetLevel = target.CompatibilityLevel ?? catalog.CompatibilityLevel ?? DefaultTargetCompatibilityLevel;
         var targetLegacyCe = targetLevel < 120 || (target.LegacyCardinalityEstimation ?? (catalog.LegacyCardinalityEstimationEnabled == true));
@@ -67,9 +69,9 @@ public static class CompatibilityMigrationAnalyzer
         var targetEnvWithoutPins = environment.Retarget(targetLevel, targetLegacyCe, ignoreStatementPins: true);
 
         var targetReportWithPins = ScanReportBuilder.BuildFromParseResults(
-            parseResults, catalog.WithOptimizerEnvironment(targetEnvWithPins), resolvedLineage: lineage, progress: null, rowValueFetcher: null, applyCatalogPasses: false);
+            parseResults, catalog.WithOptimizerEnvironment(targetEnvWithPins), resolvedLineage: lineage, progress: null, rowValueFetcher: rowValueFetcher, applyCatalogPasses: false);
         var targetReportWithoutPins = ScanReportBuilder.BuildFromParseResults(
-            parseResults, catalog.WithOptimizerEnvironment(targetEnvWithoutPins), resolvedLineage: lineage, progress: null, rowValueFetcher: null, applyCatalogPasses: false);
+            parseResults, catalog.WithOptimizerEnvironment(targetEnvWithoutPins), resolvedLineage: lineage, progress: null, rowValueFetcher: rowValueFetcher, applyCatalogPasses: false);
 
         var currentLevel = catalog.CompatibilityLevel;
         var crossing130 = currentLevel is { } cur && cur < Level130Boundary && targetLevel >= Level130Boundary;

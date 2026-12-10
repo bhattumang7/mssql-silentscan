@@ -52,4 +52,15 @@ public sealed class SqlScriptParserUnanalyzedBatchTests
         Assert.Equal("dbo.usp_Broken", unanalyzed.ObjectName);
         Assert.Equal(1, unanalyzed.StartLine);
     }
+
+    [Fact]
+    public void ParseText_CommentOnlyBatchWithNoSyntaxErrors_ReportsNoUnanalyzedBatches()
+    {
+        var script = "-- header comment\nGO\nCREATE VIEW dbo.vw_Ok AS SELECT 1 AS X;\nGO\n/* trailing comment */";
+
+        var result = SqlScriptParser.ParseText("test.sql", script);
+
+        Assert.False(result.HasErrors);
+        Assert.Empty(result.UnanalyzedBatches);
+    }
 }
