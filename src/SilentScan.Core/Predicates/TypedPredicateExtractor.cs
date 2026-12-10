@@ -1783,12 +1783,15 @@ public static class TypedPredicateExtractor
                 ? null
                 : leaf => OperandType(ResolveOperand(leaf, site.Scope, site.Walker));
             var targetType = WithDeclaredDefaultLength(site.TargetType);
-            if (targetType is { IsMax: true, IsStringFamily: true } && site.Source is ScalarExpression concatenation && operandType is not null
-                && Rules.ConcatenationLength.Measure(concatenation, operandType) is { TruncatedLength: { } truncatedLength, IsUnicode: var isUnicode, DependsOnData: var dependsOnData })
+            if (targetType is { IsMax: true } && (targetType.IsStringFamily || targetType.IsBinaryFamily) && site.Source is ScalarExpression concatenation && operandType is not null
+                && Rules.ConcatenationLength.Measure(concatenation, operandType) is { TruncatedLength: { } truncatedLength, IsUnicode: var isUnicode, IsBinary: var isBinary, DependsOnData: var dependsOnData })
             {
+                var truncatedCategory = isBinary
+                    ? SqlTypeCategory.VarBinary
+                    : (isUnicode ? SqlTypeCategory.NVarChar : SqlTypeCategory.VarChar);
                 WriteLossFindings.Add(new WriteLossFinding(
                     site.TableQualifiedName, site.Name, WriteLossKind.ConcatenationTruncation, targetType,
-                    new SqlType(isUnicode ? SqlTypeCategory.NVarChar : SqlTypeCategory.VarChar, truncatedLength),
+                    new SqlType(truncatedCategory, truncatedLength),
                     sourcePath, site.Source.StartLine, site.Source.StartColumn,
                     Confidence: dependsOnData ? FindingConfidence.Low : FindingConfidence.High, Site: site.Target));
                 return true;
@@ -2422,7 +2425,9 @@ public static class TypedPredicateExtractor
 
                 case ParenthesisExpression or UnaryExpression or BinaryExpression or LeftFunctionCall or RightFunctionCall
                     or CoalesceExpression or NullIfExpression or IIfCall
-                    or SearchedCaseExpression or SimpleCaseExpression:
+                    or SearchedCaseExpression or SimpleCaseExpression
+                    or AtTimeZoneCall or ParseCall or TryParseCall
+                    or OdbcFunctionCall or PartitionFunctionCall or IdentityFunctionCall:
                     return new PredicateOperand.Value(
                         ExpressionTypeInferencer.Resolve(expression, e => OperandType(ResolveOperand(e, scopeChain, walker)), catalog.TypeAliases),
                         IsDerivedType: true);
@@ -2603,6 +2608,11 @@ public static class TypedPredicateExtractor
                 if (ReferenceEquals(columnRef, _directPredicateOperand))
                 {
                     RecordExpressionDerivedFinding(columnName, columnRef, provenance, scopeChain, walker);
+                }
+
+                if (ColumnProvenanceAnalysis.TryGetScalarType(provenance) is { } derivedType)
+                {
+                    return new PredicateOperand.Value(derivedType, IsDerivedType: true);
                 }
             }
             else if (provenance is ColumnProvenance.Union union)

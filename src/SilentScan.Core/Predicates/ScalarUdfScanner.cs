@@ -256,9 +256,8 @@ public static class ScalarUdfScanner
             if (node.CallTarget is MultiPartIdentifierCallTarget)
             {
                 var qualifiedName = catalog.ResolveSynonymName(SchemaObjectNameHelper.QualifyFunctionCall(node));
-                if (catalog.TryGetScalarUdfInfo(qualifiedName, out var info) && info is not null)
+                if (catalog.TryGetScalarUdfInfo(qualifiedName, out var info) && info is not null && Emit(node, qualifiedName, info))
                 {
-                    Emit(node, qualifiedName, info);
                     ClaimNestedFunctionCalls(node);
                 }
             }
@@ -383,13 +382,13 @@ public static class ScalarUdfScanner
                 ReferenceFragmentText: fragmentText));
         }
 
-        private void Emit(FunctionCall node, string qualifiedName, ScalarUdfInfo info)
+        private bool Emit(FunctionCall node, string qualifiedName, ScalarUdfInfo info)
         {
             var context = ResolveContext(node);
             var kind = ScalarUdfClassifier.ClassifyInvocationKind(context);
             if (!IsEvaluatedPerRow(node) || IsFoldedToOneEvaluation(node, info, context))
             {
-                return;
+                return false;
             }
 
             var enclosing = _inliningStatements.FindAll(r => r.Covers(node.StartOffset));
@@ -399,7 +398,7 @@ public static class ScalarUdfScanner
             {
                 if (!_statementOrderByRegions.Exists(region => node.StartOffset >= region.Start && node.StartOffset < region.End))
                 {
-                    return;
+                    return false;
                 }
 
                 (inlineability, blocker) = (ScalarUdfInlineability.NotInlineable, "a scalar UDF call in the query's ORDER BY is not inlined");
@@ -439,6 +438,7 @@ public static class ScalarUdfScanner
                 Column: node.StartColumn,
                 ReferenceFragmentText: FragmentTextRenderer.Render(node),
                 Confidence: hintsUncertain ? FindingConfidence.Low : FindingConfidence.High));
+            return true;
         }
 
         private ScalarUdfContext ResolveContext(FunctionCall node) =>

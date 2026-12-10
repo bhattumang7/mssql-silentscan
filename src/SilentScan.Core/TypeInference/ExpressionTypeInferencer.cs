@@ -157,6 +157,13 @@ public static class ExpressionTypeInferencer
             return derived;
         }
 
+        if (string.Equals(name, "ISNULL", StringComparison.OrdinalIgnoreCase) && parameters.Count == 2 && parameters[0] is NullLiteral)
+        {
+            return parameters[1] is NullLiteral
+                ? new SqlType(SqlTypeCategory.Int)
+                : Resolve(parameters[1], resolveLeaf, typeAliases);
+        }
+
         if (BuiltinFunctionTypeResolver.TryGetArgumentTypeIndex(name) is { } argumentIndex && parameters.Count > argumentIndex)
         {
             var argumentType = Resolve(parameters[argumentIndex], resolveLeaf, typeAliases);
@@ -184,6 +191,23 @@ public static class ExpressionTypeInferencer
     {
         var left = Resolve(binary.FirstExpression, resolveLeaf, typeAliases);
         var right = Resolve(binary.SecondExpression, resolveLeaf, typeAliases);
+
+        if (binary.BinaryExpressionType == BinaryExpressionType.Concat)
+        {
+            if (left is null || right is null)
+            {
+                return null;
+            }
+
+            if (IsBinaryOrRowVersion(left) && IsBinaryOrRowVersion(right))
+            {
+                return ConcatenateBinary(AsConcatenationOperand(left), AsConcatenationOperand(right));
+            }
+
+            var leftText = left.IsStringFamily ? left : DerivedResultFunctionTypes.AsConcatenatedText(left);
+            var rightText = right.IsStringFamily ? right : DerivedResultFunctionTypes.AsConcatenatedText(right);
+            return leftText is not null && rightText is not null ? CombineStringConcat(leftText, rightText) : null;
+        }
 
         if (binary.BinaryExpressionType == BinaryExpressionType.Add && left is { IsStringFamily: true } && right is { IsStringFamily: true })
         {

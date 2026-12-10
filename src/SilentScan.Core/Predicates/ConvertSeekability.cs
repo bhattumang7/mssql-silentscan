@@ -16,7 +16,8 @@ internal static class ConvertSeekability
     internal readonly record struct ConvertLayer(SqlType Target, bool HasStyle, string? ExplicitCollation, bool NonLiteralStyle)
     {
         public bool BlocksRemoval(SqlType childType, int? compatibilityLevel) =>
-            (ExplicitCollation is not null && !string.Equals(ExplicitCollation, childType.Collation?.Name, StringComparison.OrdinalIgnoreCase))
+            (ExplicitCollation is not null
+                && !(childType.Collation is { } childCol && childCol.EqualsForType(new Collation(ExplicitCollation), childType.IsUnicodeString)))
             || NonLiteralStyle
             || (HasStyle && OptimizerEnvironment.Compare(compatibilityLevel, ConversionModel.ExactDateTimeConversionCompatibilityLevel) != Knowledge.No);
     }
@@ -74,7 +75,8 @@ internal static class ConvertSeekability
             return false;
         }
 
-        if (site.ExplicitCollation is { } collation && !string.Equals(collation, sourceType.Collation?.Name, StringComparison.OrdinalIgnoreCase))
+        if (site.ExplicitCollation is { } collation
+            && !(sourceType.Collation is { } sourceCol && sourceCol.EqualsForType(new Collation(collation), sourceType.IsUnicodeString)))
         {
             return false;
         }

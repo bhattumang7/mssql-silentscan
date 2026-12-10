@@ -42,7 +42,7 @@ public static class KeyEqualityPreservation
     private static bool StringsShareCollation(SqlType keyColumn, SqlType otherOperand) =>
         keyColumn is { IsStringFamily: true, IsLegacyLob: false, Collation: { } keyCollation }
         && otherOperand is { IsStringFamily: true, IsLegacyLob: false, Collation: { } otherCollation }
-        && string.Equals(keyCollation.Name, otherCollation.Name, StringComparison.OrdinalIgnoreCase)
+        && keyCollation.EqualsForType(otherCollation, keyColumn.IsUnicodeString && otherOperand.IsUnicodeString)
         && (!keyColumn.IsNonUnicodeString || !otherOperand.IsUnicodeString || !IsSqlCollation(keyCollation));
 
     public static bool UnicodeOperandMergesKeys(SqlType keyColumn) =>
@@ -84,7 +84,7 @@ public static class KeyEqualityPreservation
     private static Family FamilyOf(SqlTypeCategory category) => category switch
     {
         SqlTypeCategory.TinyInt or SqlTypeCategory.SmallInt or SqlTypeCategory.Int or SqlTypeCategory.BigInt => Family.Integer,
-        SqlTypeCategory.Decimal => Family.Decimal,
+        SqlTypeCategory.Decimal or SqlTypeCategory.Money or SqlTypeCategory.SmallMoney => Family.Decimal,
         SqlTypeCategory.Real or SqlTypeCategory.Float => Family.Approximate,
         SqlTypeCategory.Date or SqlTypeCategory.SmallDateTime or SqlTypeCategory.DateTime
             or SqlTypeCategory.DateTime2 or SqlTypeCategory.DateTimeOffset => Family.Temporal,

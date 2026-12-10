@@ -158,7 +158,7 @@ public static class StringConcatNullScanner
             nullRejected.UnionWith((node.FromClause?.TableReferences ?? []).SelectMany(KeysFilteredByDefiningQuery));
             _enclosingQueries.Push(new QueryScope(nullRejected, DeclaredAliases(node.FromClause)));
 
-            if (_concatNullYieldsNullOff || nullReplacedSubqueries.Contains(node))
+            if (nullReplacedSubqueries.Contains(node))
             {
                 return;
             }
@@ -291,11 +291,6 @@ public static class StringConcatNullScanner
 
             _enclosingQueries.Push(new QueryScope(nullRejected, aliases));
 
-            if (_concatNullYieldsNullOff)
-            {
-                return;
-            }
-
             foreach (var setClause in spec.SetClauses.OfType<AssignmentSetClause>())
             {
                 if (setClause.NewValue is ScalarExpression newValue)
@@ -339,9 +334,26 @@ public static class StringConcatNullScanner
             IReadOnlySet<string> nullRejected,
             List<(string Table, string Column)> provenNonNull)
         {
+            if (_concatNullYieldsNullOff && !ContainsConcatOperator(chainRoot))
+            {
+                return;
+            }
+
             var leaves = new List<Leaf>();
             FlattenAddChain(chainRoot, scopeChain, leaves);
             InspectLeaves(leaves, chainRoot, nullRejected, provenNonNull);
+        }
+
+        private static bool ContainsConcatOperator(ScalarExpression expression)
+        {
+            var unwrapped = Unwrap(expression);
+            if (unwrapped is BinaryExpression { BinaryExpressionType: BinaryExpressionType.Concat })
+            {
+                return true;
+            }
+
+            return unwrapped is BinaryExpression { BinaryExpressionType: BinaryExpressionType.Add } add
+                && (ContainsConcatOperator(add.FirstExpression) || ContainsConcatOperator(add.SecondExpression));
         }
 
         private void InspectLeaves(List<Leaf> leaves, ScalarExpression site, IReadOnlySet<string> nullRejected, List<(string Table, string Column)> provenNonNull)
@@ -376,7 +388,7 @@ public static class StringConcatNullScanner
             List<Leaf> sink)
         {
             var unwrapped = Unwrap(expression);
-            if (unwrapped is BinaryExpression { BinaryExpressionType: BinaryExpressionType.Add } add)
+            if (unwrapped is BinaryExpression { BinaryExpressionType: BinaryExpressionType.Add or BinaryExpressionType.Concat } add)
             {
                 FlattenAddChain(add.FirstExpression, scopeChain, sink);
                 FlattenAddChain(add.SecondExpression, scopeChain, sink);
@@ -477,7 +489,7 @@ public static class StringConcatNullScanner
 
             public override void ExplicitVisit(BinaryExpression node)
             {
-                if (node.BinaryExpressionType == BinaryExpressionType.Add)
+                if (node.BinaryExpressionType is BinaryExpressionType.Add or BinaryExpressionType.Concat)
                 {
                     Roots.Add((node, [.. _nonNull]));
 

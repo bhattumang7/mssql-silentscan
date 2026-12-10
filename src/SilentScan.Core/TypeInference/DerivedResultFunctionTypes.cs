@@ -72,13 +72,13 @@ public static class DerivedResultFunctionTypes
         {
             "STR" => ResolveStr(parameters),
             "REPLICATE" when parameters.Count == 2 => ResolveReplicate(resolve(parameters[0]), parameters[1]),
-            "CONCAT" when parameters.Count >= 2 => ResolveConcat([.. parameters.Select(p => AsConcatenatedText(resolve(p)))], separator: null),
-            "CONCAT_WS" when parameters.Count >= 3 => ResolveConcat([.. parameters.Skip(1).Select(p => AsConcatenatedText(resolve(p)))], AsConcatenatedText(resolve(parameters[0]))),
+            "CONCAT" when parameters.Count >= 2 => ResolveConcat([.. parameters.Select(p => ResolveConcatArg(p, resolve))], separator: null),
+            "CONCAT_WS" when parameters.Count >= 3 => ResolveConcat([.. parameters.Skip(1).Select(p => ResolveConcatArg(p, resolve))], ResolveConcatArg(parameters[0], resolve)),
             "JSON_QUERY" when parameters.Count >= 1 => JsonQueryType(resolve(parameters[0])),
             "JSON_MODIFY" when parameters.Count >= 1 => JsonModifyType(resolve(parameters[0])),
             "DATETRUNC" when parameters.Count == 2 => DateTruncated(resolve(parameters[1])),
             "DATE_BUCKET" when parameters.Count >= 3 => DateBucketType(resolve(parameters[2])),
-            "REGEXP_REPLACE" when parameters.Count >= 1 => CappedString(resolve(parameters[0])),
+            "REGEXP_REPLACE" when parameters.Count >= 1 => ResolveRegexpReplace(parameters, resolve),
             "REGEXP_SUBSTR" or "UNISTR" when parameters.Count >= 1 => DemotedStringType(resolve(parameters[0])),
             "TERTIARY_WEIGHTS" when parameters.Count == 1 => TertiaryWeightsType(resolve(parameters[0])),
             "BASE64_ENCODE" when parameters.Count >= 1 => Base64EncodedType(resolve(parameters[0])),
@@ -239,7 +239,7 @@ public static class DerivedResultFunctionTypes
             : new SqlType(category, LengthKnown: false, Collation: value.Collation);
     }
 
-    private static SqlType? AsConcatenatedText(SqlType? part) => part is null or { IsStringFamily: true }
+    internal static SqlType? AsConcatenatedText(SqlType? part) => part is null or { IsStringFamily: true }
         ? part
         : part.Category switch
         {
@@ -255,6 +255,20 @@ public static class DerivedResultFunctionTypes
                 or SqlTypeCategory.DateTime2 or SqlTypeCategory.DateTimeOffset or SqlTypeCategory.UniqueIdentifier => TextOfWidth(40),
             _ => null,
         };
+
+    private static SqlType? ResolveConcatArg(ScalarExpression arg, Func<ScalarExpression, SqlType?> resolve) =>
+        arg is NullLiteral ? new SqlType(SqlTypeCategory.VarChar, Length: 0) : AsConcatenatedText(resolve(arg));
+
+    private static SqlType? ResolveRegexpReplace(IList<ScalarExpression> parameters, Func<ScalarExpression, SqlType?> resolve)
+    {
+        var baseResult = CappedString(resolve(parameters[0]));
+        if (baseResult is not null && parameters.Count >= 3 && resolve(parameters[2]) is { IsMax: true })
+        {
+            return baseResult with { IsMax = true, Length = null };
+        }
+
+        return baseResult;
+    }
 
     private static SqlType TextOfWidth(int characters) => new(SqlTypeCategory.VarChar, Length: characters);
 

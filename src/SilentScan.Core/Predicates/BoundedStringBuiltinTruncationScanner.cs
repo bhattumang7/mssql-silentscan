@@ -130,7 +130,7 @@ public static class BoundedStringBuiltinTruncationScanner
             var cap = isUnicode ? UnicodeCapBytes : NonUnicodeCapBytes;
             if (LiteralComparisonFolder.TryFoldToString(node.Parameters[1]) is not { Length: > 0 } from
                 || LiteralComparisonFolder.TryFoldToString(node.Parameters[2]) is not { } to
-                || LengthInCapUnits(to, isUnicode) <= LengthInCapUnits(from, isUnicode))
+                || ((!isUnicode || input.IsNational) && LengthInCapUnits(to, isUnicode) <= LengthInCapUnits(from, isUnicode)))
             {
                 return;
             }

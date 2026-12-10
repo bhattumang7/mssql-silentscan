@@ -470,7 +470,7 @@ public static class ScalarExpressionResolver
         }
 
         if (ColumnProvenanceAnalysis.TryGetScalarType(provenance) is not { IsStringFamily: true, Collation: { } realCollation } type
-            || string.Equals(explicitCollationName, realCollation.Name, StringComparison.OrdinalIgnoreCase))
+            || realCollation.EqualsForType(new Collation(explicitCollationName), type.IsUnicodeString))
         {
             return provenance;
         }

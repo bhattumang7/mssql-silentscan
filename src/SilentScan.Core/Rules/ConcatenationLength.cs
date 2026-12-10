@@ -13,7 +13,7 @@ internal readonly record struct ConcatenationLength(int Length, bool IsUnicode, 
     public static ConcatenationLength? Measure(ScalarExpression expression, Func<ScalarExpression, SqlType?> operandType) => expression switch
     {
         ParenthesisExpression parenthesis => Measure(parenthesis.Expression, operandType),
-        BinaryExpression { BinaryExpressionType: BinaryExpressionType.Add } addition =>
+        BinaryExpression { BinaryExpressionType: BinaryExpressionType.Add or BinaryExpressionType.Concat } addition =>
             Combine([addition.FirstExpression, addition.SecondExpression], operandType),
         FunctionCall { CallTarget: null, Parameters.Count: > 1 } call when IsNamed(call, "CONCAT") => Combine(call.Parameters, operandType),
         FunctionCall { CallTarget: null, Parameters.Count: > 2 } call when IsNamed(call, "CONCAT_WS") =>
@@ -24,7 +24,7 @@ internal readonly record struct ConcatenationLength(int Length, bool IsUnicode, 
             when IsNamed(call, "REPLICATE") && IsRepeatCount(count) =>
             Replicated(repeated, LiteralComparisonFolder.TryFoldToNumeric(count), operandType),
         FunctionCall { CallTarget: null, Parameters: [not Literal and var searched, StringLiteral pattern, StringLiteral replacement] } call
-            when IsNamed(call, "REPLACE") && pattern.Value.Length > 0 && replacement.Value.Length > pattern.Value.Length =>
+            when IsNamed(call, "REPLACE") && pattern.Value.Length > 0 && (replacement.Value.Length > pattern.Value.Length || pattern.IsNational || replacement.IsNational) =>
             Replaced(searched, pattern.Value.Length, replacement.Value.Length, pattern.IsNational || replacement.IsNational, operandType),
         FunctionCall { CallTarget: null, Parameters: [var count] } call
             when IsNamed(call, "SPACE") && LiteralComparisonFolder.TryFoldToNumeric(count) is (>= 0 and var spaces) =>
@@ -72,7 +72,9 @@ internal readonly record struct ConcatenationLength(int Length, bool IsUnicode, 
         }
 
         var matches = part.Length / patternLength;
-        var grown = (int)Math.Min(part.Length + ((long)matches * (replacementLength - patternLength)), int.MaxValue);
+        var grown = replacementLength > patternLength
+            ? (int)Math.Min(part.Length + ((long)matches * (replacementLength - patternLength)), int.MaxValue)
+            : part.Length;
         return Capped(grown, part.IsUnicode || promotedToUnicode, part.IsMax, part.TruncatedLength, part.IsBinary) with { DependsOnData = true };
     }
 

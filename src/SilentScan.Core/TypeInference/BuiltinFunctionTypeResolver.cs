@@ -402,12 +402,30 @@ public static class BuiltinFunctionTypeResolver
     };
 
     public static SqlType? PromoteForUnicodeOperand(
-        string functionName, IList<ScalarExpression> parameters, SqlType? result, Func<ScalarExpression, SqlType?> resolve) =>
-        result is { Category: SqlTypeCategory.VarChar }
-        && ReplacementStringArguments.TryGetValue(functionName, out var indexes)
-        && indexes.Any(index => index < parameters.Count && resolve(parameters[index]) is { IsUnicodeString: true })
-            ? result with { Category = SqlTypeCategory.NVarChar }
-            : result;
+        string functionName, IList<ScalarExpression> parameters, SqlType? result, Func<ScalarExpression, SqlType?> resolve)
+    {
+        if (result is null || !ReplacementStringArguments.TryGetValue(functionName, out var indexes))
+        {
+            return result;
+        }
+
+        var updated = result;
+        if (updated.Category == SqlTypeCategory.VarChar
+            && indexes.Any(index => index < parameters.Count && resolve(parameters[index]) is { IsUnicodeString: true }))
+        {
+            updated = updated with { Category = SqlTypeCategory.NVarChar };
+        }
+
+        if (string.Equals(functionName, StuffName, StringComparison.OrdinalIgnoreCase)
+            && parameters.Count > 3
+            && resolve(parameters[3]) is { IsMax: true }
+            && (updated.IsStringFamily || updated.IsBinaryFamily))
+        {
+            updated = updated with { IsMax = true, Length = null };
+        }
+
+        return updated;
+    }
 
     public static SqlType ResolveLengthResult(SqlType? argumentType) =>
         argumentType is { IsMax: true }
@@ -470,9 +488,14 @@ public static class BuiltinFunctionTypeResolver
 
     public static SqlType? ResolveStringAggResult(SqlType? valueType)
     {
-        if (valueType is not { IsStringFamily: true })
+        if (valueType is null)
         {
             return null;
+        }
+
+        if (!valueType.IsStringFamily)
+        {
+            return new SqlType(SqlTypeCategory.NVarChar, Length: UnicodeAggCapChars);
         }
 
         var category = DemoteFixedWidthCategory(valueType).Category;

@@ -4314,4 +4314,38 @@ public sealed class TypedPredicateExtractorOracleTests : OracleTestFixture
         var finding = Assert.Single(result.TypedFindings);
         Assert.Equal(Verdict.SeekPreserved, finding.Verdict);
     }
+
+    [Fact]
+    public void Pass5Rules_UnicodeUtf8Collate_ConcatOperator_AtTimeZone_VarBinaryMaxConcat_ReplaceUnicodeCap_Builtins_AndCollateColumn()
+    {
+        var utf8Res = ExtractAll(
+            "CREATE TABLE dbo.U8 (Nv NVARCHAR(50) COLLATE Latin1_General_100_CI_AS_SC_UTF8 NOT NULL, NvNull NVARCHAR(50) COLLATE Latin1_General_100_CI_AS_SC_UTF8 NULL);",
+            "SELECT 1 FROM dbo.U8 WHERE Nv COLLATE Latin1_General_100_CI_AS_SC = N'10' AND CAST(NvNull AS NVARCHAR(50)) COLLATE Latin1_General_100_CI_AS_SC = N'10';");
+        Assert.Empty(utf8Res.ExpressionDerivedFindings);
+
+        var atTzRes = ExtractAll(
+            "CREATE TABLE dbo.Tz (Id INT NOT NULL);",
+            "DECLARE @dt DATETIME2 = SYSDATETIME(); DECLARE @d DATETIME2 = @dt AT TIME ZONE 'UTC';");
+        Assert.Contains(atTzRes.WriteLossFindings, f => f.Kind == WriteLossKind.TemporalOffsetDropped);
+
+        var varBinConcat = ExtractAll(
+            "CREATE TABLE dbo.Vb (Id INT NOT NULL);",
+            "DECLARE @b1 VARBINARY(5000), @b2 VARBINARY(5000); DECLARE @out VARBINARY(MAX) = @b1 + @b2;");
+        Assert.Contains(varBinConcat.WriteLossFindings, f => f.Kind == WriteLossKind.ConcatenationTruncation);
+
+        var concatOpRes = ExtractAll(
+            "CREATE TABLE dbo.Cc (Id INT NOT NULL);",
+            "DECLARE @s1 VARCHAR(5000), @s2 VARCHAR(5000); DECLARE @out VARCHAR(MAX) = @s1 || @s2;");
+        Assert.Contains(concatOpRes.WriteLossFindings, f => f.Kind == WriteLossKind.ConcatenationTruncation);
+
+        var colCollateJoin = ExtractAll(
+            "CREATE TABLE dbo.CA (Code VARCHAR(20) COLLATE Latin1_General_CI_AS NOT NULL);",
+            "CREATE TABLE dbo.CB (Code VARCHAR(20) COLLATE Latin1_General_CI_AS NOT NULL);",
+            "SELECT 1 FROM dbo.CA a INNER JOIN dbo.CB b ON a.Code = b.Code COLLATE Latin1_General_CS_AS;");
+        var caFinding = Assert.Single(colCollateJoin.TypedFindings, f => f.Column.TableQualifiedName == "dbo.CA");
+        Assert.Equal(Verdict.ScanForced, caFinding.Verdict);
+
+        var repParsed = SqlScriptParser.ParseText("rep.sql", $"SELECT REPLACE('{new string('a', 5000)}', 'a', N'b');");
+        Assert.Single(BoundedStringBuiltinTruncationScanner.Scan(repParsed));
+    }
 }

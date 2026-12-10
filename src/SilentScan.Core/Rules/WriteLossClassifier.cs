@@ -535,7 +535,7 @@ public static partial class WriteLossClassifier
                 return nullHandling.Parameters.All(parameter => IsProvablyRepresentable(target, parameter, operandType));
             case CoalesceExpression coalesce:
                 return coalesce.Expressions.All(item => IsProvablyRepresentable(target, item, operandType));
-            case BinaryExpression { BinaryExpressionType: BinaryExpressionType.Add } add:
+            case BinaryExpression { BinaryExpressionType: BinaryExpressionType.Add or BinaryExpressionType.Concat } add:
                 return IsProvablyRepresentable(target, add.FirstExpression, operandType)
                     && IsProvablyRepresentable(target, add.SecondExpression, operandType);
             case FunctionCall { Parameters.Count: >= 1 and <= 2 } call
