@@ -26,7 +26,8 @@ public sealed record LogJoin(
 public sealed record LogGroupBy(
     ILogicalOp Child,
     IReadOnlyList<string> GroupByColumns,
-    bool HasAggregateExpressions) : ILogicalOp;
+    bool HasAggregateExpressions,
+    bool HasGroupingSets = false) : ILogicalOp;
 
 public sealed record LogSort(ILogicalOp Child, IReadOnlyList<SortKey> OrderBy) : ILogicalOp;
 
@@ -38,6 +39,10 @@ public sealed record LogTop(
     bool IsVariable,
     bool WithTies = false) : ILogicalOp;
 
-public sealed record LogUnionAll(ILogicalOp Left, ILogicalOp Right) : ILogicalOp;
+public sealed record LogUnionAll(
+    ILogicalOp Left,
+    ILogicalOp Right,
+    IReadOnlyDictionary<string, string?>? LeftColumnMap = null,
+    IReadOnlyDictionary<string, string?>? RightColumnMap = null) : ILogicalOp;
 
 public sealed record LogUnmodeled(string Reason) : ILogicalOp;

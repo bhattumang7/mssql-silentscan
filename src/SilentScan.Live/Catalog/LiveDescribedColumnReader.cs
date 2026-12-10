@@ -11,12 +11,13 @@ public static class LiveDescribedColumnReader
         const string sql = """
             SELECT s.name AS schema_name, o.name AS object_name,
                    r.error_number, r.error_message,
-                   r.name AS column_name, ty.name AS type_name, r.max_length, r.precision, r.scale, r.collation_name
+                   r.name AS column_name, COALESCE(bt.name, ut.name) AS type_name, r.max_length, r.precision, r.scale, r.collation_name
             FROM sys.objects o
             JOIN sys.schemas s ON s.schema_id = o.schema_id
             CROSS APPLY sys.dm_exec_describe_first_result_set(
                 N'SELECT * FROM ' + QUOTENAME(s.name) + N'.' + QUOTENAME(o.name), NULL, 0) r
-            LEFT JOIN sys.types ty ON ty.user_type_id = r.system_type_id
+            LEFT JOIN sys.types ut ON ut.user_type_id = COALESCE(r.user_type_id, r.system_type_id)
+            LEFT JOIN sys.types bt ON bt.user_type_id = ut.system_type_id AND ut.is_user_defined = 1 AND ut.is_assembly_type = 0 AND ut.is_table_type = 0
             WHERE o.type = 'V' AND o.is_ms_shipped = 0
             ORDER BY o.object_id, r.column_ordinal;
             """;
@@ -40,9 +41,10 @@ public static class LiveDescribedColumnReader
 
         const string sql = """
             SELECT r.error_number, r.error_message,
-                   r.name AS column_name, ty.name AS type_name, r.max_length, r.precision, r.scale, r.collation_name
+                   r.name AS column_name, COALESCE(bt.name, ut.name) AS type_name, r.max_length, r.precision, r.scale, r.collation_name
             FROM sys.dm_exec_describe_first_result_set(@probeText, NULL, 0) r
-            LEFT JOIN sys.types ty ON ty.user_type_id = r.system_type_id
+            LEFT JOIN sys.types ut ON ut.user_type_id = COALESCE(r.user_type_id, r.system_type_id)
+            LEFT JOIN sys.types bt ON bt.user_type_id = ut.system_type_id AND ut.is_user_defined = 1 AND ut.is_assembly_type = 0 AND ut.is_table_type = 0
             ORDER BY r.column_ordinal;
             """;
 
@@ -59,6 +61,11 @@ public static class LiveDescribedColumnReader
             {
                 errorNumber = reader.GetInt32(0);
                 errorMessage = await reader.IsDBNullAsync(1, cancellationToken) ? "" : reader.GetString(1);
+                continue;
+            }
+
+            if (await reader.IsDBNullAsync(3, cancellationToken))
+            {
                 continue;
             }
 
@@ -81,9 +88,10 @@ public static class LiveDescribedColumnReader
     {
         const string sql = """
             SELECT r.error_number, r.error_message,
-                   r.name AS column_name, ty.name AS type_name, r.max_length, r.precision, r.scale, r.collation_name
+                   r.name AS column_name, COALESCE(bt.name, ut.name) AS type_name, r.max_length, r.precision, r.scale, r.collation_name
             FROM sys.dm_exec_describe_first_result_set(@probeText, NULL, 0) r
-            LEFT JOIN sys.types ty ON ty.user_type_id = r.system_type_id
+            LEFT JOIN sys.types ut ON ut.user_type_id = COALESCE(r.user_type_id, r.system_type_id)
+            LEFT JOIN sys.types bt ON bt.user_type_id = ut.system_type_id AND ut.is_user_defined = 1 AND ut.is_assembly_type = 0 AND ut.is_table_type = 0
             ORDER BY r.column_ordinal;
             """;
 
@@ -151,12 +159,12 @@ public static class LiveDescribedColumnReader
     {
         const string sql = """
             SELECT s.name AS schema_name, o.name AS object_name, p.name AS parameter_name,
-                   ty.name AS type_name, p.max_length, p.precision, p.scale, ut.is_table_type
+                   COALESCE(bt.name, ut.name) AS type_name, p.max_length, p.precision, p.scale, ut.is_table_type
             FROM sys.parameters p
             JOIN sys.objects o ON o.object_id = p.object_id
             JOIN sys.schemas s ON s.schema_id = o.schema_id
             JOIN sys.types ut ON ut.user_type_id = p.user_type_id
-            LEFT JOIN sys.types ty ON ty.user_type_id = ut.system_type_id
+            LEFT JOIN sys.types bt ON bt.user_type_id = ut.system_type_id AND ut.is_user_defined = 1 AND ut.is_assembly_type = 0 AND ut.is_table_type = 0
             WHERE o.is_ms_shipped = 0 AND o.type = 'IF' AND p.parameter_id > 0
             ORDER BY o.object_id, p.parameter_id;
             """;
@@ -170,7 +178,7 @@ public static class LiveDescribedColumnReader
             var qualifiedName = $"{reader.GetString(0)}.{reader.GetString(1)}";
             var parameterName = reader.GetString(2);
             var isTableType = reader.GetBoolean(7);
-            var type = isTableType
+            var type = isTableType || await reader.IsDBNullAsync(3, cancellationToken)
                 ? null
                 : LiveTypeMapper.BuildType(
                     reader.GetString(3), reader.GetInt16(4), reader.GetByte(5), reader.GetByte(6), collationName: null);

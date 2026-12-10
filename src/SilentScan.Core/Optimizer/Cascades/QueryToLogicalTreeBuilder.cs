@@ -296,7 +296,8 @@ public static class QueryToLogicalTreeBuilder
             }
             else
             {
-                var unionAll = new LogUnionAll(left, right);
+                var (leftColMap, rightColMap) = BuildUnionBranchColumnMaps(bin.FirstQueryExpression, bin.SecondQueryExpression);
+                var unionAll = new LogUnionAll(left, right, leftColMap, rightColMap);
                 if (bin.All)
                 {
                     binOp = unionAll;
@@ -661,6 +662,23 @@ public static class QueryToLogicalTreeBuilder
                 {
                     var projectedCols = ExtractProjectedColumnMap(derived.QueryExpression, derived.Columns);
                     rightCorrelated = RegisterOpAlias(rightCorrelated, derivedAlias, tablesByAlias, columnsByAlias, outerAliasMap, projectedCols);
+                }
+
+                if (kind == JoinKind.Inner)
+                {
+                    var nullRejectingLeft = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var cp in correlatedPreds)
+                    {
+                        if (cp.LeftTableAlias is not null)
+                        {
+                            nullRejectingLeft.Add(cp.LeftTableAlias);
+                        }
+                    }
+
+                    if (nullRejectingLeft.Count > 0)
+                    {
+                        left = SimplifyOuterJoinsForNullRejectingAliases(left, nullRejectingLeft, outerAliasMap);
+                    }
                 }
 
                 return new LogJoin(left, rightCorrelated, kind, correlatedPreds);
@@ -1259,6 +1277,43 @@ public static class QueryToLogicalTreeBuilder
         if (joinKind != JoinKind.Inner && residualOnPreds.Count > 0)
         {
             joinResiduals.AddRange(residualOnPreds);
+        }
+
+        if (joinPreds.Count > 0)
+        {
+            if (joinKind is JoinKind.Inner or JoinKind.RightOuter)
+            {
+                var leftNullRejecting = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var jp in joinPreds)
+                {
+                    if (jp.LeftTableAlias is not null)
+                    {
+                        leftNullRejecting.Add(jp.LeftTableAlias);
+                    }
+                }
+
+                if (leftNullRejecting.Count > 0)
+                {
+                    left = SimplifyOuterJoinsForNullRejectingAliases(left, leftNullRejecting, outerAliasMap);
+                }
+            }
+
+            if (joinKind is JoinKind.Inner or JoinKind.LeftOuter)
+            {
+                var rightNullRejecting = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var jp in joinPreds)
+                {
+                    if (jp.RightTableAlias is not null)
+                    {
+                        rightNullRejecting.Add(jp.RightTableAlias);
+                    }
+                }
+
+                if (rightNullRejecting.Count > 0)
+                {
+                    right = SimplifyOuterJoinsForNullRejectingAliases(right, rightNullRejecting, outerAliasMap);
+                }
+            }
         }
 
         ILogicalOp joinOp = new LogJoin(
@@ -2004,22 +2059,47 @@ public static class QueryToLogicalTreeBuilder
 
         var firstCol = string.Empty;
         var secondCol = string.Empty;
-        var firstIsOuter = !firstIsInner && TryResolveColumnRef(first, outerTables, out _, out firstCol);
-        var secondIsOuter = !secondIsInner && TryResolveColumnRef(second, outerTables, out _, out secondCol);
+        var firstOuterAlias = string.Empty;
+        var secondOuterAlias = string.Empty;
+        var firstIsOuter = !firstIsInner && TryResolveColumnRef(first, outerTables, out firstOuterAlias, out firstCol);
+        var secondIsOuter = !secondIsInner && TryResolveColumnRef(second, outerTables, out secondOuterAlias, out secondCol);
 
         if (firstIsOuter && secondIsInner)
         {
-            predicate = new JoinPredicate(firstCol, secondName, op);
+            var innerAlias = ResolveInnerAlias(secondQualifier, secondName, innerTables);
+            predicate = new JoinPredicate(firstCol, secondName, op, firstOuterAlias, innerAlias);
             return true;
         }
 
         if (firstIsInner && secondIsOuter)
         {
-            predicate = new JoinPredicate(secondCol, firstName, FlipOperator(op));
+            var innerAlias = ResolveInnerAlias(firstQualifier, firstName, innerTables);
+            predicate = new JoinPredicate(secondCol, firstName, FlipOperator(op), secondOuterAlias, innerAlias);
             return true;
         }
 
         return false;
+    }
+
+    private static string? ResolveInnerAlias(
+        string? qualifier,
+        string columnName,
+        Dictionary<string, CatalogTable> innerTables)
+    {
+        if (qualifier is not null)
+        {
+            return qualifier;
+        }
+
+        foreach (var (alias, table) in innerTables)
+        {
+            if (table.FindColumn(columnName) is not null)
+            {
+                return alias;
+            }
+        }
+
+        return null;
     }
 
     private static string? ExtractFirstSelectColumnName(QueryExpression queryExpr)
@@ -2105,14 +2185,10 @@ public static class QueryToLogicalTreeBuilder
 
         if (op is LogUnionAll unionAll)
         {
-            return unionAll with
-            {
-                Left = PushPredicatesToGets(unionAll.Left, pushedByAlias, outerAliasMap, simplifyOuterToInner, residual),
-                Right = PushPredicatesToGets(unionAll.Right, pushedByAlias, outerAliasMap, simplifyOuterToInner, residual),
-            };
+            return PushPredicatesThroughUnionAll(unionAll, pushedByAlias, outerAliasMap, simplifyOuterToInner, residual);
         }
 
-        if (op is LogGroupBy gb && gb.GroupByColumns.Count > 0 && pushedByAlias.Count > 0)
+        if (op is LogGroupBy gb && !gb.HasGroupingSets && gb.GroupByColumns.Count > 0 && pushedByAlias.Count > 0)
         {
             var gbSet = new HashSet<string>(gb.GroupByColumns, StringComparer.OrdinalIgnoreCase);
             var pushable = new Dictionary<string, List<IFilterPredicate>>(StringComparer.OrdinalIgnoreCase);
@@ -2377,6 +2453,231 @@ public static class QueryToLogicalTreeBuilder
                     CollectPredicateColumnsInto(child, cols);
                 }
                 break;
+        }
+    }
+
+    private static (IReadOnlyDictionary<string, string?>? LeftMap, IReadOnlyDictionary<string, string?>? RightMap) BuildUnionBranchColumnMaps(
+        QueryExpression leftExpr,
+        QueryExpression rightExpr)
+    {
+        var leftSpec = UnwrapLeadingQuerySpecification(leftExpr);
+        var rightSpec = UnwrapLeadingQuerySpecification(rightExpr);
+        if (leftSpec is null || rightSpec is null || leftSpec.SelectElements.Count == 0 || rightSpec.SelectElements.Count == 0)
+        {
+            return (null, null);
+        }
+
+        var leftItems = new List<(string? OutputName, string? SourceCol)>();
+        foreach (var elem in leftSpec.SelectElements)
+        {
+            if (elem is not SelectScalarExpression scalar)
+            {
+                return (null, null);
+            }
+
+            var srcCol = scalar.Expression is ColumnReferenceExpression { MultiPartIdentifier.Identifiers.Count: > 0 } srcRef
+                ? srcRef.MultiPartIdentifier.Identifiers[^1].Value
+                : null;
+            var outName = scalar.ColumnName?.Value ?? srcCol;
+            leftItems.Add((outName, srcCol));
+        }
+
+        var rightSources = new List<string?>();
+        foreach (var elem in rightSpec.SelectElements)
+        {
+            if (elem is not SelectScalarExpression scalar)
+            {
+                return (null, null);
+            }
+
+            var srcCol = scalar.Expression is ColumnReferenceExpression { MultiPartIdentifier.Identifiers.Count: > 0 } srcRef
+                ? srcRef.MultiPartIdentifier.Identifiers[^1].Value
+                : null;
+            rightSources.Add(srcCol);
+        }
+
+        if (leftItems.Count != rightSources.Count)
+        {
+            return (null, null);
+        }
+
+        var leftMap = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        var rightMap = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < leftItems.Count; i++)
+        {
+            if (string.IsNullOrEmpty(leftItems[i].OutputName))
+            {
+                continue;
+            }
+
+            leftMap[leftItems[i].OutputName!] = leftItems[i].SourceCol;
+            rightMap[leftItems[i].OutputName!] = rightSources[i];
+        }
+
+        return leftMap.Count > 0 ? (leftMap, rightMap) : (null, null);
+    }
+
+    private static ILogicalOp PushPredicatesThroughUnionAll(
+        LogUnionAll unionAll,
+        Dictionary<string, List<IFilterPredicate>> pushedByAlias,
+        Dictionary<string, HashSet<string>> outerAliasMap,
+        bool simplifyOuterToInner,
+        List<IFilterPredicate>? residual)
+    {
+        if (pushedByAlias.Count == 0)
+        {
+            return unionAll;
+        }
+
+        var currentLeft = unionAll.Left;
+        var currentRight = unionAll.Right;
+        var unpushed = new List<IFilterPredicate>();
+
+        foreach (var (alias, preds) in pushedByAlias)
+        {
+            foreach (var pred in preds)
+            {
+                var leftPred = pred;
+                var rightPred = pred;
+                if (unionAll.LeftColumnMap is not null && unionAll.RightColumnMap is not null)
+                {
+                    if (!TryRemapPredicate(pred, unionAll.LeftColumnMap, out leftPred)
+                        || !TryRemapPredicate(pred, unionAll.RightColumnMap, out rightPred))
+                    {
+                        unpushed.Add(pred);
+                        continue;
+                    }
+                }
+
+                var leftMap = new Dictionary<string, List<IFilterPredicate>>(StringComparer.OrdinalIgnoreCase) { [alias] = [leftPred] };
+                var rightMap = new Dictionary<string, List<IFilterPredicate>>(StringComparer.OrdinalIgnoreCase) { [alias] = [rightPred] };
+                var leftResidual = new List<IFilterPredicate>();
+                var rightResidual = new List<IFilterPredicate>();
+                var nextLeft = PushPredicatesToGets(currentLeft, leftMap, outerAliasMap, simplifyOuterToInner, leftResidual);
+                var nextRight = PushPredicatesToGets(currentRight, rightMap, outerAliasMap, simplifyOuterToInner, rightResidual);
+                if (leftResidual.Count == 0 && rightResidual.Count == 0)
+                {
+                    currentLeft = nextLeft;
+                    currentRight = nextRight;
+                }
+                else
+                {
+                    unpushed.Add(pred);
+                }
+            }
+        }
+
+        ILogicalOp result = unionAll with { Left = currentLeft, Right = currentRight };
+        if (unpushed.Count > 0)
+        {
+            if (residual is not null)
+            {
+                residual.AddRange(unpushed);
+            }
+            else
+            {
+                result = new LogSelect(result, unpushed.Count == 1 ? unpushed[0] : new AndFilterPredicate(unpushed));
+            }
+        }
+
+        return result;
+    }
+
+    private static bool TryRemapPredicate(
+        IFilterPredicate predicate,
+        IReadOnlyDictionary<string, string?> columnMap,
+        out IFilterPredicate remapped)
+    {
+        switch (predicate)
+        {
+            case ColumnComparisonPredicate cmp:
+                if (columnMap.TryGetValue(cmp.ColumnName, out var cmpTarget) && !string.IsNullOrEmpty(cmpTarget))
+                {
+                    remapped = cmp with { ColumnName = cmpTarget };
+                    return true;
+                }
+
+                remapped = predicate;
+                return false;
+            case ColumnToColumnPredicate colCmp:
+                if (columnMap.TryGetValue(colCmp.LeftColumn, out var leftTarget) && !string.IsNullOrEmpty(leftTarget)
+                    && columnMap.TryGetValue(colCmp.RightColumn, out var rightTarget) && !string.IsNullOrEmpty(rightTarget))
+                {
+                    remapped = colCmp with { LeftColumn = leftTarget, RightColumn = rightTarget };
+                    return true;
+                }
+
+                remapped = predicate;
+                return false;
+            case ColumnBetweenPredicate between:
+                if (columnMap.TryGetValue(between.ColumnName, out var btwTarget) && !string.IsNullOrEmpty(btwTarget))
+                {
+                    remapped = between with { ColumnName = btwTarget };
+                    return true;
+                }
+
+                remapped = predicate;
+                return false;
+            case ColumnInListPredicate inList:
+                if (columnMap.TryGetValue(inList.ColumnName, out var inTarget) && !string.IsNullOrEmpty(inTarget))
+                {
+                    remapped = inList with { ColumnName = inTarget };
+                    return true;
+                }
+
+                remapped = predicate;
+                return false;
+            case ColumnLikePredicate like:
+                if (columnMap.TryGetValue(like.ColumnName, out var likeTarget) && !string.IsNullOrEmpty(likeTarget))
+                {
+                    remapped = like with { ColumnName = likeTarget };
+                    return true;
+                }
+
+                remapped = predicate;
+                return false;
+            case ColumnNullPredicate nullPred:
+                if (columnMap.TryGetValue(nullPred.ColumnName, out var nullTarget) && !string.IsNullOrEmpty(nullTarget))
+                {
+                    remapped = nullPred with { ColumnName = nullTarget };
+                    return true;
+                }
+
+                remapped = predicate;
+                return false;
+            case AndFilterPredicate andPred:
+                var andChildren = new List<IFilterPredicate>(andPred.Children.Count);
+                foreach (var child in andPred.Children)
+                {
+                    if (!TryRemapPredicate(child, columnMap, out var remappedChild))
+                    {
+                        remapped = predicate;
+                        return false;
+                    }
+
+                    andChildren.Add(remappedChild);
+                }
+
+                remapped = new AndFilterPredicate(andChildren);
+                return true;
+            case OrFilterPredicate orPred:
+                var orChildren = new List<IFilterPredicate>(orPred.Children.Count);
+                foreach (var child in orPred.Children)
+                {
+                    if (!TryRemapPredicate(child, columnMap, out var remappedChild))
+                    {
+                        remapped = predicate;
+                        return false;
+                    }
+
+                    orChildren.Add(remappedChild);
+                }
+
+                remapped = new OrFilterPredicate(orChildren);
+                return true;
+            default:
+                remapped = predicate;
+                return false;
         }
     }
 
@@ -2790,21 +3091,23 @@ public static class QueryToLogicalTreeBuilder
         }
 
         var groupCols = new List<string>();
+        var hasGroupingSets = false;
         if (spec.GroupByClause is not null)
         {
             foreach (var grouping in spec.GroupByClause.GroupingSpecifications)
             {
-                CollectGroupingColumns(grouping, tablesByAlias, groupCols);
+                CollectGroupingColumns(grouping, tablesByAlias, groupCols, ref hasGroupingSets);
             }
         }
 
-        return new LogGroupBy(op, groupCols, hasAggregates);
+        return new LogGroupBy(op, groupCols, hasAggregates, hasGroupingSets);
     }
 
     private static void CollectGroupingColumns(
         GroupingSpecification grouping,
         Dictionary<string, CatalogTable> tablesByAlias,
-        List<string> groupCols)
+        List<string> groupCols,
+        ref bool hasGroupingSets)
     {
         switch (grouping)
         {
@@ -2821,27 +3124,34 @@ public static class QueryToLogicalTreeBuilder
                 }
                 break;
             case RollupGroupingSpecification rollup:
+                hasGroupingSets = true;
                 foreach (var arg in rollup.Arguments)
                 {
-                    CollectGroupingColumns(arg, tablesByAlias, groupCols);
+                    CollectGroupingColumns(arg, tablesByAlias, groupCols, ref hasGroupingSets);
                 }
                 break;
             case CubeGroupingSpecification cube:
+                hasGroupingSets = true;
                 foreach (var arg in cube.Arguments)
                 {
-                    CollectGroupingColumns(arg, tablesByAlias, groupCols);
+                    CollectGroupingColumns(arg, tablesByAlias, groupCols, ref hasGroupingSets);
                 }
                 break;
             case GroupingSetsGroupingSpecification sets:
+                if (sets.Sets.Count > 1)
+                {
+                    hasGroupingSets = true;
+                }
+
                 foreach (var set in sets.Sets)
                 {
-                    CollectGroupingColumns(set, tablesByAlias, groupCols);
+                    CollectGroupingColumns(set, tablesByAlias, groupCols, ref hasGroupingSets);
                 }
                 break;
             case CompositeGroupingSpecification comp:
                 foreach (var item in comp.Items)
                 {
-                    CollectGroupingColumns(item, tablesByAlias, groupCols);
+                    CollectGroupingColumns(item, tablesByAlias, groupCols, ref hasGroupingSets);
                 }
                 break;
         }

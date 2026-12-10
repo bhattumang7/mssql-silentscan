@@ -195,11 +195,12 @@ public sealed class LiveLineageParityChecker
     {
         const string sql = """
             SELECT s.name AS schema_name, o.name AS object_name, o.type AS object_type,
-                   c.name AS column_name, ty.name AS type_name, c.max_length, c.precision, c.scale, c.collation_name
+                   c.name AS column_name, COALESCE(bt.name, ty.name) AS type_name, c.max_length, c.precision, c.scale, c.collation_name
             FROM sys.columns c
             JOIN sys.objects o ON o.object_id = c.object_id
             JOIN sys.schemas s ON s.schema_id = o.schema_id
             JOIN sys.types ty ON ty.user_type_id = c.user_type_id
+            LEFT JOIN sys.types bt ON bt.user_type_id = ty.system_type_id AND ty.is_user_defined = 1 AND ty.is_assembly_type = 0 AND ty.is_table_type = 0
             WHERE o.is_ms_shipped = 0
             ORDER BY o.object_id, c.column_id;
             """;
