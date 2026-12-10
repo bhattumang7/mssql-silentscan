@@ -167,6 +167,32 @@ public static class OperatorCostModel
         return Math.Min(totalExecutions, Math.Max(1.0, baseIOs + tail));
     }
 
+    public static (double RebindIoFactor, double RewindIoFactor) ComputeCorrelatedIoFactors(
+        double outerRows,
+        double distinctOuterKeys,
+        double weightedPages,
+        bool isOrdered)
+    {
+        var safeOuter = Math.Max(1.0, outerRows);
+        var distinct = Math.Clamp(distinctOuterKeys, 1.0, safeOuter);
+        var totalPhysIos = ComputePhysicalIOs(safeOuter, distinct, Math.Max(1.0, weightedPages), CostConstants.MaxCachedPages, isOrdered);
+        var extraIos = Math.Max(0.0, totalPhysIos - 1.0);
+        var rebinds = Math.Max(0.0, distinct - 1.0);
+        var rewinds = Math.Max(0.0, safeOuter - distinct);
+
+        if (rebinds <= 0.0)
+        {
+            var rewindOnly = rewinds > 0.0 ? Math.Clamp(extraIos / rewinds, 0.0, 1.0) : 0.0;
+            return (0.0, rewindOnly);
+        }
+
+        var rebindExtra = Math.Min(rebinds, extraIos);
+        var rebindFactor = Math.Clamp(rebindExtra / rebinds, 0.0, 1.0);
+        var rewindExtra = Math.Max(0.0, extraIos - rebindExtra);
+        var rewindFactor = rewinds > 0.0 ? Math.Clamp(rewindExtra / rewinds, 0.0, 1.0) : 0.0;
+        return (rebindFactor, rewindFactor);
+    }
+
     public static OperatorCost CostRangeScanOrSeek(
         double rowsRead,
         double totalTableRows,
@@ -264,14 +290,17 @@ public static class OperatorCostModel
             rewinds = Math.Max(0.0, safeOuter - distinct);
         }
 
-        var innerCpu = innerSingleExecutionCost.CpuCost * safeOuter;
-        var innerIo = innerSingleExecutionCost.IoCost
-            + rebinds * innerSingleExecutionCost.IoCost * Math.Clamp(opts.InnerRebindIoFactor, 0.0, 1.0)
-            + rewinds * innerSingleExecutionCost.IoCost * Math.Clamp(opts.InnerRewindIoFactor, 0.0, 1.0);
+        var innerSingleIo = innerSingleExecutionCost.EffectiveSubtreeIoCost;
+        var innerSingleCpu = innerSingleExecutionCost.EffectiveSubtreeCpuCost;
+        var innerCpu = innerSingleCpu * safeOuter;
+        var innerIo = innerSingleIo
+            + rebinds * innerSingleIo * Math.Clamp(opts.InnerRebindIoFactor, 0.0, 1.0)
+            + rewinds * innerSingleIo * Math.Clamp(opts.InnerRewindIoFactor, 0.0, 1.0);
 
         var subtree = outer.Cost.SubtreeCost + localCpu + innerCpu + innerIo;
-        var memGrant = Math.Max(outer.Cost.MemoryGrantKb, innerSingleExecutionCost.MemoryGrantKb);
-        return new OperatorCost(0.0, localCpu, subtree, memGrant, outer.Cost.SpillIoCost + innerSingleExecutionCost.SpillIoCost);
+        var subtreeIo = outer.Cost.EffectiveSubtreeIoCost + innerIo;
+        var memGrant = outer.Cost.MemoryGrantKb + innerSingleExecutionCost.MemoryGrantKb;
+        return new OperatorCost(0.0, localCpu, subtree, memGrant, outer.Cost.SpillIoCost + innerSingleExecutionCost.SpillIoCost, 0.0, subtreeIo);
     }
 
     public static OperatorCost CostHashJoin(
@@ -317,9 +346,10 @@ public static class OperatorCostModel
         }
 
         var subtree = build.Cost.SubtreeCost + probe.Cost.SubtreeCost + rawCpu + spillIo;
-        var maxGrant = Math.Max(grant.DesiredKb * dop, Math.Max(build.Cost.MemoryGrantKb, probe.Cost.MemoryGrantKb));
+        var subtreeIo = build.Cost.EffectiveSubtreeIoCost + probe.Cost.EffectiveSubtreeIoCost + spillIo;
+        var totalGrant = grant.DesiredKb * dop + Math.Max(build.Cost.MemoryGrantKb, probe.Cost.MemoryGrantKb);
         var totalSpill = build.Cost.SpillIoCost + probe.Cost.SpillIoCost + spillIo;
-        return new OperatorCost(spillIo, rawCpu, subtree, maxGrant, totalSpill);
+        return new OperatorCost(spillIo, rawCpu, subtree, totalGrant, totalSpill, grant.DesiredKb, subtreeIo);
     }
 
     public static OperatorCost CostMergeJoin(
@@ -368,8 +398,9 @@ public static class OperatorCostModel
         }
 
         var subtree = left.Cost.SubtreeCost + right.Cost.SubtreeCost + cpu + io;
-        var maxGrant = Math.Max(left.Cost.MemoryGrantKb, right.Cost.MemoryGrantKb);
-        return new OperatorCost(io, cpu, subtree, maxGrant, left.Cost.SpillIoCost + right.Cost.SpillIoCost);
+        var subtreeIo = left.Cost.EffectiveSubtreeIoCost + right.Cost.EffectiveSubtreeIoCost + io;
+        var maxGrant = left.Cost.MemoryGrantKb + right.Cost.MemoryGrantKb;
+        return new OperatorCost(io, cpu, subtree, maxGrant, left.Cost.SpillIoCost + right.Cost.SpillIoCost, 0.0, subtreeIo);
     }
 
     public static OperatorCost CostSort(
@@ -431,8 +462,9 @@ public static class OperatorCostModel
         }
 
         var subtree = childCost.SubtreeCost + cpu + io;
-        var maxGrant = Math.Max(grant.DesiredKb * dop, childCost.MemoryGrantKb);
-        return new OperatorCost(io, cpu, subtree, maxGrant, childCost.SpillIoCost + spillIo);
+        var subtreeIo = childCost.EffectiveSubtreeIoCost + io;
+        var totalGrant = grant.DesiredKb * dop + childCost.MemoryGrantKb;
+        return new OperatorCost(io, cpu, subtree, totalGrant, childCost.SpillIoCost + spillIo, grant.DesiredKb, subtreeIo);
     }
 
     public static OperatorCost CostStreamAggregate(
@@ -453,7 +485,7 @@ public static class OperatorCostModel
                    + safeOut * CostConstants.StreamAggCpuPerOutputGroup
                    + (hasAggregateExpressions ? safeIn * CostConstants.AggregateExprCpuPerRow : 0.0)) / dop;
 
-        return new OperatorCost(0.0, cpu, childCost.SubtreeCost + cpu, childCost.MemoryGrantKb, childCost.SpillIoCost);
+        return new OperatorCost(0.0, cpu, childCost.SubtreeCost + cpu, childCost.MemoryGrantKb, childCost.SpillIoCost, 0.0, childCost.EffectiveSubtreeIoCost);
     }
 
     public static OperatorCost CostHashAggregate(
@@ -493,8 +525,9 @@ public static class OperatorCostModel
         }
 
         var subtree = childCost.SubtreeCost + cpu + spillIo;
-        var maxGrant = Math.Max(grant.DesiredKb * dop, childCost.MemoryGrantKb);
-        return new OperatorCost(spillIo, cpu, subtree, maxGrant, childCost.SpillIoCost + spillIo);
+        var subtreeIo = childCost.EffectiveSubtreeIoCost + spillIo;
+        var totalGrant = grant.DesiredKb * dop + childCost.MemoryGrantKb;
+        return new OperatorCost(spillIo, cpu, subtree, totalGrant, childCost.SpillIoCost + spillIo, grant.DesiredKb, subtreeIo);
     }
 
     public static OperatorCost CostFilter(
@@ -509,7 +542,7 @@ public static class OperatorCostModel
         var safeIn = Math.Max(1.0, inputRows);
         var dop = Math.Max(1, ctx.EffectiveDop);
         var cpu = (safeIn * (CostConstants.FilterBaseCpuPerRow + Math.Max(0.0, predicateCostUnits) * CostConstants.PredicateExprCpuPerUnit)) / dop;
-        return new OperatorCost(0.0, cpu, childCost.SubtreeCost + cpu, childCost.MemoryGrantKb, childCost.SpillIoCost);
+        return new OperatorCost(0.0, cpu, childCost.SubtreeCost + cpu, childCost.MemoryGrantKb, childCost.SpillIoCost, 0.0, childCost.EffectiveSubtreeIoCost);
     }
 
     public static OperatorCost CostTop(
@@ -523,7 +556,7 @@ public static class OperatorCostModel
 
         var dop = Math.Max(1, ctx.EffectiveDop);
         var cpu = (Math.Max(0.0, outputRows + offsetRows) * CostConstants.TopCpuPerRow) / dop;
-        return new OperatorCost(0.0, cpu, childCost.SubtreeCost + cpu, childCost.MemoryGrantKb, childCost.SpillIoCost);
+        return new OperatorCost(0.0, cpu, childCost.SubtreeCost + cpu, childCost.MemoryGrantKb, childCost.SpillIoCost, 0.0, childCost.EffectiveSubtreeIoCost);
     }
 
     public static OperatorCost CostComputeScalar(
@@ -538,7 +571,7 @@ public static class OperatorCostModel
         var safeIn = Math.Max(1.0, inputRows);
         var dop = Math.Max(1, ctx.EffectiveDop);
         var cpu = (safeIn * (CostConstants.ComputeScalarCpuPerRow + Math.Max(0.0, scalarExpressionCost))) / dop;
-        return new OperatorCost(0.0, cpu, childCost.SubtreeCost + cpu, childCost.MemoryGrantKb, childCost.SpillIoCost);
+        return new OperatorCost(0.0, cpu, childCost.SubtreeCost + cpu, childCost.MemoryGrantKb, childCost.SpillIoCost, 0.0, childCost.EffectiveSubtreeIoCost);
     }
 
     public static OperatorCost CostTableSpool(
@@ -566,7 +599,7 @@ public static class OperatorCostModel
             ? Math.Min(1.0, spillPages) * CostConstants.RandomWriteIo + Math.Max(0.0, spillPages - 1.0) * CostConstants.SequentialWriteIo
             : 0.0;
 
-        return new OperatorCost(io, cpu, childCost.SubtreeCost + io + cpu, childCost.MemoryGrantKb, childCost.SpillIoCost);
+        return new OperatorCost(io, cpu, childCost.SubtreeCost + io + cpu, childCost.MemoryGrantKb, childCost.SpillIoCost, 0.0, childCost.EffectiveSubtreeIoCost + io);
     }
 
     public static OperatorCost CostExchange(
@@ -594,6 +627,6 @@ public static class OperatorCostModel
             + Math.Max(0, opts.HashKeyColumns) * CostConstants.ExchangeCpuPerHashKeyCol;
 
         var cpu = CostConstants.ExchangeStartupCpu + safeRows * perRow;
-        return new OperatorCost(0.0, cpu, childCost.SubtreeCost + cpu, childCost.MemoryGrantKb, childCost.SpillIoCost);
+        return new OperatorCost(0.0, cpu, childCost.SubtreeCost + cpu, childCost.MemoryGrantKb, childCost.SpillIoCost, 0.0, childCost.EffectiveSubtreeIoCost);
     }
 }

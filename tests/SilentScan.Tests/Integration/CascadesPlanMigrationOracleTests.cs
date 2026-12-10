@@ -799,4 +799,80 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
             catalog, ceOpts, costCtx);
         Assert.False(openJsonPlan.IsUnmodeled);
     }
+
+    [Fact]
+    public async Task Commit1_LeftAntiSemiHashProbeDoesNotApplyRowGoal_AndMatchesSqlServer2025()
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            ALTER DATABASE CURRENT SET COMPATIBILITY_LEVEL = 160;
+            GO
+            CREATE TABLE dbo.LoProbeA (Id INT NOT NULL PRIMARY KEY CLUSTERED, Pad CHAR(100) NOT NULL DEFAULT ('a'));
+            CREATE TABLE dbo.LoProbeB (Id INT NOT NULL PRIMARY KEY CLUSTERED, Pad CHAR(100) NOT NULL DEFAULT ('b'));
+            GO
+            WITH N AS (
+                SELECT TOP (500) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n
+                FROM sys.all_objects a CROSS JOIN sys.all_objects b
+            )
+            INSERT INTO dbo.LoProbeA (Id) SELECT n FROM N;
+            WITH N AS (
+                SELECT TOP (5000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n
+                FROM sys.all_objects a CROSS JOIN sys.all_objects b
+            )
+            INSERT INTO dbo.LoProbeB (Id) SELECT n FROM N;
+            GO
+            UPDATE STATISTICS dbo.LoProbeA WITH FULLSCAN;
+            UPDATE STATISTICS dbo.LoProbeB WITH FULLSCAN;
+            """,
+            _databaseName);
+
+        var connectionString = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connectionString).ReadAsync();
+        var ceOpts = CardinalityModelOptions.New(160);
+        var costCtx = CostModelContext.From(catalog, statementMaxDop: 1);
+
+        var leftAntiSql = "SELECT TOP (1) a.Id FROM dbo.LoProbeA a WHERE NOT EXISTS (SELECT 1 FROM dbo.LoProbeB b WHERE b.Id = a.Id) OPTION (HASH JOIN, FORCE ORDER, MAXDOP 1);";
+        var rightOuterSql = "SELECT TOP (1) a.Id, b.Pad FROM dbo.LoProbeA a RIGHT OUTER JOIN dbo.LoProbeB b ON a.Id = b.Id OPTION (HASH JOIN, FORCE ORDER, MAXDOP 1);";
+
+        var serverLeftAntiProbeRows = await GetHashProbeEstimatedRowsAsync(connectionString, leftAntiSql);
+        var serverRightOuterProbeRows = await GetHashProbeEstimatedRowsAsync(connectionString, rightOuterSql);
+        Assert.True(serverLeftAntiProbeRows >= 4500.0);
+        Assert.True(serverRightOuterProbeRows < serverLeftAntiProbeRows * 0.5);
+
+        var ourLeftAnti = CascadesOptimizer.Optimize(ParseSelect(leftAntiSql), catalog, ceOpts, costCtx);
+        var ourRightOuter = CascadesOptimizer.Optimize(ParseSelect(rightOuterSql), catalog, ceOpts, costCtx);
+        var laHash = ourLeftAnti.Plan!.Children.FirstOrDefault(c => c.Kind == PhysicalOperatorKind.HashJoin) ?? ourLeftAnti.Plan;
+        var roHash = ourRightOuter.Plan!.Children.FirstOrDefault(c => c.Kind == PhysicalOperatorKind.HashJoin) ?? ourRightOuter.Plan;
+        Assert.True(laHash.Children[1].Cost.SubtreeCost > roHash.Children[1].Cost.SubtreeCost * 5.0);
+    }
+
+    private static async Task<double> GetHashProbeEstimatedRowsAsync(string connectionString, string sql)
+    {
+        await using var connection = new SqlConnection(connectionString);
+        await connection.OpenAsync();
+        await using (var onCmd = connection.CreateCommand())
+        {
+            onCmd.CommandText = "SET SHOWPLAN_XML ON;";
+            await onCmd.ExecuteNonQueryAsync();
+        }
+
+        try
+        {
+            await using var cmd = connection.CreateCommand();
+            cmd.CommandText = sql;
+            var xmlText = (string)(await cmd.ExecuteScalarAsync())!;
+            var doc = XDocument.Parse(xmlText);
+            XNamespace ns = "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
+            var hashRelOp = doc.Descendants(ns + "RelOp")
+                .First(e => e.Attribute("PhysicalOp")?.Value == "Hash Match");
+            var probeRelOp = hashRelOp.Element(ns + "Hash")!.Elements(ns + "RelOp").ElementAt(1);
+            return double.Parse(probeRelOp.Attribute("EstimateRows")!.Value, System.Globalization.CultureInfo.InvariantCulture);
+        }
+        finally
+        {
+            await using var offCmd = connection.CreateCommand();
+            offCmd.CommandText = "SET SHOWPLAN_XML OFF;";
+            await offCmd.ExecuteNonQueryAsync();
+        }
+    }
 }

@@ -1029,4 +1029,156 @@ public sealed class CascadesOptimizerUnitTests
         var vecType = SilentScan.Verify.Catalog.LiveTypeMapper.Map("VECTOR");
         Assert.Equal(SqlTypeCategory.Vector, vecType);
     }
+
+    [Fact]
+    public void HashJoin_LeftAntiSemi_DoesNotPropagateProbeRowGoal_WhileRightOuterDoes()
+    {
+        var intType = new SqlType(SqlTypeCategory.Int);
+        var padType = new SqlType(SqlTypeCategory.Char, Length: 200);
+        var a = new CatalogTable(
+            "dbo", "LoA", CatalogTableKind.Table,
+            [new CatalogColumn("Id", intType, false, false, false, false), new CatalogColumn("Pad", padType, false, false, false, false)],
+            [], "dbo.LoA", 0, RowCount: 1_000, DataPageCount: 50);
+        var b = new CatalogTable(
+            "dbo", "LoB", CatalogTableKind.Table,
+            [new CatalogColumn("Id", intType, false, false, false, false), new CatalogColumn("Pad", padType, false, false, false, false)],
+            [], "dbo.LoB", 0, RowCount: 100_000, DataPageCount: 5_000);
+        var cat = new DatabaseCatalog { CompatibilityLevel = 160 };
+        cat.AddOrReplace(a);
+        cat.AddOrReplace(b);
+
+        var ce = CardinalityModelOptions.New(160);
+        var ctx = CostModelContext.Serial(160);
+        var leftAntiRes = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT TOP (1) a.Id FROM dbo.LoA a WHERE NOT EXISTS (SELECT 1 FROM dbo.LoB b WHERE b.Id = a.Id) OPTION (HASH JOIN, FORCE ORDER);"),
+            cat, ce, ctx);
+        var rightOuterRes = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT TOP (1) a.Id FROM dbo.LoA a RIGHT OUTER JOIN dbo.LoB b ON a.Id = b.Id OPTION (HASH JOIN, FORCE ORDER);"),
+            cat, ce, ctx);
+
+        var leftAntiHash = FindNode(leftAntiRes.Plan!, PhysicalOperatorKind.HashJoin);
+        var rightOuterHash = FindNode(rightOuterRes.Plan!, PhysicalOperatorKind.HashJoin);
+        Assert.NotNull(leftAntiHash);
+        Assert.NotNull(rightOuterHash);
+        Assert.True(leftAntiHash!.Children[1].Cost.SubtreeCost > rightOuterHash!.Children[1].Cost.SubtreeCost * 10.0);
+    }
+
+    [Fact]
+    public void ExploreMemo_ExploresLeftAssociativeJoinOrder()
+    {
+        var intType = new SqlType(SqlTypeCategory.Int);
+        var a = new CatalogTable("dbo", "AssocA", CatalogTableKind.Table, [new CatalogColumn("Id", intType, false, false, false, false)], [], "dbo.AssocA", 0, RowCount: 10, DataPageCount: 1);
+        var b = new CatalogTable("dbo", "AssocB", CatalogTableKind.Table, [new CatalogColumn("Id", intType, false, false, false, false), new CatalogColumn("CId", intType, false, false, false, false)], [], "dbo.AssocB", 0, RowCount: 10, DataPageCount: 1);
+        var c = new CatalogTable("dbo", "AssocC", CatalogTableKind.Table, [new CatalogColumn("Id", intType, false, false, false, false)], [], "dbo.AssocC", 0, RowCount: 1_000_000, DataPageCount: 50_000);
+        var aGet = new LogGet(a, "a", ["Id"]);
+        var bGet = new LogGet(b, "b", ["Id", "CId"]);
+        var cGet = new LogGet(c, "c", ["Id"]);
+        var bcJoin = new LogJoin(bGet, cGet, JoinKind.Inner, [new JoinPredicate("CId", "Id", ComparisonOperator.Equal)]);
+        var rootJoin = new LogJoin(aGet, bcJoin, JoinKind.Inner, [new JoinPredicate("Id", "Id", ComparisonOperator.Equal)]);
+
+        var res = CascadesOptimizer.OptimizeLogical(rootJoin, CardinalityModelOptions.New(160), CostModelContext.Serial(160));
+        Assert.NotNull(res.Plan);
+        var planSig = res.Plan!.Signature();
+        Assert.Contains("AssocA", planSig);
+        Assert.Contains("AssocB", planSig);
+        Assert.Contains("AssocC", planSig);
+        var innerJoin = res.Plan.Children.FirstOrDefault(c => c.Kind is PhysicalOperatorKind.HashJoin or PhysicalOperatorKind.NestedLoopsJoin or PhysicalOperatorKind.MergeJoin);
+        Assert.NotNull(innerJoin);
+        var innerSig = innerJoin!.Signature();
+        Assert.Contains("AssocA", innerSig);
+        Assert.Contains("AssocB", innerSig);
+        Assert.DoesNotContain("AssocC", innerSig);
+    }
+
+    [Fact]
+    public void AnalyzeStatement_AppliesScaleFactorToEmpiricalOverrides()
+    {
+        var intType = new SqlType(SqlTypeCategory.Int);
+        var t = new CatalogTable(
+            "dbo", "EmpScaleT", CatalogTableKind.Table,
+            [new CatalogColumn("Id", intType, false, false, false, false), new CatalogColumn("Cat", intType, false, false, false, false)],
+            [], "dbo.EmpScaleT", 0, RowCount: 1_000, DataPageCount: 50);
+        var cat = new DatabaseCatalog { CompatibilityLevel = 160 };
+        cat.AddOrReplace(t);
+
+        var stmt = ParseSelect("SELECT Id FROM dbo.EmpScaleT WHERE Cat = 1;");
+        var empirical = new EmpiricalCardinalityContext(
+            TableRowOverrides: new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase)
+            {
+                [t.QualifiedName] = 2_000.0,
+            });
+
+        var unscaled = PlanRegressionAnalyzer.AnalyzeStatement(
+            stmt,
+            cat,
+            new PlanRegressionRequest("test.sql", CardinalityModelOptions.Legacy(110), CardinalityModelOptions.New(160), ScaleFactor: 1.0, Empirical: empirical));
+        var scaled = PlanRegressionAnalyzer.AnalyzeStatement(
+            stmt,
+            cat,
+            new PlanRegressionRequest("test.sql", CardinalityModelOptions.Legacy(110), CardinalityModelOptions.New(160), ScaleFactor: 10.0, Empirical: empirical));
+
+        Assert.True(scaled.NewTrueCost > unscaled.NewTrueCost * 5.0);
+    }
+
+    [Fact]
+    public void RecostNestedLoops_PreservesCorrelatedKeyLookupAndSeekChildCost()
+    {
+        var intType = new SqlType(SqlTypeCategory.Int);
+        var padType = new SqlType(SqlTypeCategory.Char, Length: 200);
+        var outerTable = new CatalogTable(
+            "dbo", "CorrOuter", CatalogTableKind.Table,
+            [new CatalogColumn("Id", intType, false, false, false, false)],
+            [], "dbo.CorrOuter", 0, RowCount: 50, DataPageCount: 2);
+        var ncIndex = new CatalogIndex("IX_CorrInner_OuterId", CatalogIndexKind.Index, false, ["OuterId"], [], PageCount: 200);
+        var innerTable = new CatalogTable(
+            "dbo", "CorrInner", CatalogTableKind.Table,
+            [
+                new CatalogColumn("Id", intType, false, false, false, false),
+                new CatalogColumn("OuterId", intType, false, false, false, false),
+                new CatalogColumn("Payload", padType, false, false, false, false),
+            ],
+            [ncIndex], "dbo.CorrInner", 0, RowCount: 100_000, DataPageCount: 5_000);
+
+        var cat = new DatabaseCatalog { CompatibilityLevel = 160 };
+        cat.AddOrReplace(outerTable);
+        cat.AddOrReplace(innerTable);
+
+        var ce = CardinalityModelOptions.New(160);
+        var ctx = CostModelContext.Serial(160);
+        var opt = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT o.Id, i.Payload FROM dbo.CorrOuter o INNER JOIN dbo.CorrInner i ON o.Id = i.OuterId OPTION (LOOP JOIN, FORCE ORDER);"),
+            cat, ce, ctx);
+
+        var nl = FindNode(opt.Plan!, PhysicalOperatorKind.NestedLoopsJoin);
+        Assert.NotNull(nl);
+        Assert.Equal(PhysicalOperatorKind.KeyLookup, nl!.Children[1].Kind);
+        Assert.Single(nl.Children[1].Children);
+
+        var recosted = PlanRegressionAnalyzer.RecostPlan(opt.Plan!, EmpiricalCardinalityContext.Empty, ctx);
+        var recostedNl = FindNode(recosted, PhysicalOperatorKind.NestedLoopsJoin)!;
+        var recostedLookup = recostedNl.Children[1];
+        var recostedSeek = recostedLookup.Children[0];
+
+        Assert.True(recostedLookup.Cost.SubtreeCost > recostedSeek.Cost.SubtreeCost);
+        Assert.InRange(recostedNl.Cost.SubtreeCost, nl.Cost.SubtreeCost * 0.8, nl.Cost.SubtreeCost * 1.25);
+    }
+
+    private static PhysicalPlanNode? FindNode(PhysicalPlanNode node, PhysicalOperatorKind kind)
+    {
+        if (node.Kind == kind)
+        {
+            return node;
+        }
+
+        foreach (var child in node.Children)
+        {
+            var found = FindNode(child, kind);
+            if (found is not null)
+            {
+                return found;
+            }
+        }
+
+        return null;
+    }
 }

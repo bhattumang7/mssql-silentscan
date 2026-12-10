@@ -173,4 +173,67 @@ public sealed class OperatorCostModelUnitTests
         var expected = Math.Min(500.0, Math.Max(1.0, cachePages + Math.Max(0.0, 500.0 - execsToFill) * pMiss));
         Assert.Equal(expected, physIos, 6);
     }
+
+    [Fact]
+    public void NestedLoopsJoin_PropagatesNonLeafInnerSubtreeCost()
+    {
+        var serial = CostModelContext.Serial();
+        var scanCost = OperatorCostModel.CostRangeScanOrSeek(10_000.0, 10_000.0, 500.0, isSeek: false, serial);
+        var filterCost = OperatorCostModel.CostFilter(scanCost, 10_000.0, serial);
+
+        var nlCost = OperatorCostModel.CostNestedLoopsJoin(
+            new JoinChildInput(OperatorCost.Zero, 100.0, 32),
+            filterCost,
+            serial,
+            new NestedLoopsOptions(InnerRebindIoFactor: 0.5, InnerRewindIoFactor: 0.0, IsCorrelated: true, DistinctOuterKeys: 50.0));
+
+        Assert.True(nlCost.SubtreeCost > filterCost.SubtreeCost * 10.0);
+        Assert.True(nlCost.SubtreeCost >= scanCost.CpuCost * 100.0 + filterCost.CpuCost * 100.0 + scanCost.IoCost);
+    }
+
+    [Fact]
+    public void MemoryGrant_TracksOwnGrantSeparately_AndSumsConcurrentGrants()
+    {
+        var parallel = CostModelContext.Serial(160) with { EffectiveDop = 4 };
+        var childSort = OperatorCostModel.CostSort(OperatorCost.Zero, 50_000.0, 64, parallel);
+        var hashJoin = OperatorCostModel.CostHashJoin(
+            new JoinChildInput(childSort, 10_000.0, 64),
+            new JoinChildInput(OperatorCost.Zero, 100_000.0, 64),
+            10_000.0,
+            parallel);
+
+        var expectedSortOwn = MemoryGrantCalculator.EstimateSortGrant(50_000.0, 64).DesiredKb;
+        var expectedHashOwn = MemoryGrantCalculator.EstimateHashGrant(10_000.0, 64).DesiredKb;
+
+        Assert.Equal(expectedSortOwn, childSort.OwnMemoryGrantKb, 4);
+        Assert.Equal(expectedHashOwn, hashJoin.OwnMemoryGrantKb, 4);
+        Assert.Equal(expectedHashOwn * 4.0 + childSort.MemoryGrantKb, hashJoin.MemoryGrantKb, 4);
+    }
+
+    [Fact]
+    public void CorrelatedIoFactors_MatchTotalPhysicalIosWithoutDoubleScaling()
+    {
+        var serial = CostModelContext.Serial();
+        var outerRows = 10_000.0;
+        var distinctOuter = 100.0;
+        var weightedPages = 500.0;
+        var singleSeek = OperatorCostModel.CostRangeScanOrSeek(1.0, 100_000.0, weightedPages, isSeek: true, serial);
+        var expectedPhysIos = OperatorCostModel.ComputePhysicalIOs(outerRows, distinctOuter, weightedPages, CostConstants.MaxCachedPages, isOrdered: false);
+        var (rebindFactor, rewindFactor) = OperatorCostModel.ComputeCorrelatedIoFactors(outerRows, distinctOuter, weightedPages, isOrdered: false);
+
+        var nlCost = OperatorCostModel.CostNestedLoopsJoin(
+            new JoinChildInput(OperatorCost.Zero, outerRows, 32),
+            singleSeek,
+            serial,
+            new NestedLoopsOptions(
+                InnerRebindIoFactor: rebindFactor,
+                InnerRewindIoFactor: rewindFactor,
+                IsCorrelated: true,
+                DistinctOuterKeys: distinctOuter,
+                InnerRowsPerExecution: 1.0));
+
+        var expectedInnerIo = singleSeek.IoCost * expectedPhysIos;
+        var actualInnerIo = nlCost.SubtreeCost - nlCost.CpuCost - singleSeek.CpuCost * outerRows;
+        Assert.Equal(expectedInnerIo, actualInnerIo, 6);
+    }
 }

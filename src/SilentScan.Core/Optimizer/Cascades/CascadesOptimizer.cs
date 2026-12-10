@@ -42,7 +42,7 @@ public static class CascadesOptimizer
         ArgumentNullException.ThrowIfNull(costContext);
 
         var logicalTree = QueryToLogicalTreeBuilder.Build(statement, catalog);
-        return OptimizeLogical(logicalTree, ceOptions, costContext, hints);
+        return OptimizeLogical(logicalTree, ceOptions, costContext, hints ?? statement.OptimizerHints);
     }
 
     public static OptimizationResult OptimizeLogical(
@@ -243,11 +243,6 @@ public static class CascadesOptimizer
             for (var g = 0; g < groupCount; g++)
             {
                 var group = memo.Groups[g];
-                if (group.ExploredFull)
-                {
-                    continue;
-                }
-
                 var initialCount = group.LogicalExpressions.Count;
                 for (var i = 0; i < initialCount; i++)
                 {
@@ -272,14 +267,13 @@ public static class CascadesOptimizer
                         var beforeGroups = memo.Groups.Count;
                         var beforeExprs = group.LogicalExpressions.Count;
                         TryApplyJoinAssociativity(memo, group, expr, join, ceOptions);
+                        TryApplyLeftJoinAssociativity(memo, group, expr, join, ceOptions);
                         if (memo.Groups.Count > beforeGroups || group.LogicalExpressions.Count > beforeExprs)
                         {
                             addedAny = true;
                         }
                     }
                 }
-
-                group.ExploredFull = true;
             }
 
             if (!addedAny)
@@ -353,6 +347,62 @@ public static class CascadesOptimizer
             var outerPreds = acPreds.Count == 0 ? leftJoin.Predicates : [.. leftJoin.Predicates, .. acPreds];
             var reordered = new LogJoin(leftJoin.Left, bcJoin, JoinKind.Inner, outerPreds);
             memo.AddJoinToExistingOrNewGroup(aGroupId, bcGroupId, reordered, parentGroup.GroupId);
+        }
+    }
+
+    private static void TryApplyLeftJoinAssociativity(
+        CascadesMemo memo,
+        MemoGroup parentGroup,
+        MemoGroupExpr parentExpr,
+        LogJoin parentJoin,
+        CardinalityModelOptions ceOptions)
+    {
+        var leftGroupId = parentExpr.ChildGroupIds[0];
+        var leftGroup = memo.GetGroup(leftGroupId);
+        var rightGroup = memo.GetGroup(parentExpr.ChildGroupIds[1]);
+
+        foreach (var rightExpr in rightGroup.LogicalExpressions.ToList())
+        {
+            if (rightExpr.Kind != MemoExprKind.Join || rightExpr.LogicalOp is not LogJoin { Kind: JoinKind.Inner } rightJoin)
+            {
+                continue;
+            }
+
+            var bGroupId = rightExpr.ChildGroupIds[0];
+            var cGroupId = rightExpr.ChildGroupIds[1];
+            var bGroup = memo.GetGroup(bGroupId);
+            var cGroup = memo.GetGroup(cGroupId);
+
+            var abPreds = new List<JoinPredicate>();
+            var acPreds = new List<JoinPredicate>();
+            foreach (var p in parentJoin.Predicates)
+            {
+                var inB = GroupHasColumn(bGroup, p.RightColumnName);
+                var inC = GroupHasColumn(cGroup, p.RightColumnName);
+                if (inB && GroupHasColumn(leftGroup, p.LeftColumnName))
+                {
+                    abPreds.Add(p);
+                }
+                else if (inC)
+                {
+                    acPreds.Add(p);
+                }
+                else
+                {
+                    abPreds.Add(p);
+                }
+            }
+
+            if (abPreds.Count == 0)
+            {
+                continue;
+            }
+
+            var abJoin = new LogJoin(parentJoin.Left, rightJoin.Left, JoinKind.Inner, abPreds);
+            var abGroupId = memo.CreateOrGetJoinGroup(leftGroupId, bGroupId, abJoin, ceOptions);
+            var outerPreds = acPreds.Count == 0 ? rightJoin.Predicates : [.. rightJoin.Predicates, .. acPreds];
+            var reordered = new LogJoin(abJoin, rightJoin.Right, JoinKind.Inner, outerPreds);
+            memo.AddJoinToExistingOrNewGroup(abGroupId, cGroupId, reordered, parentGroup.GroupId);
         }
     }
 
@@ -749,7 +799,7 @@ public static class CascadesOptimizer
         var dedupCost = otherArmCols.Count >= 2
             ? OperatorCostModel.CostStreamAggregate(OperatorCost.Zero, Math.Max(filteredRows, armPlans.Sum(a => a.EstimatedRows)), filteredRows, false, ctx)
             : OperatorCost.Zero;
-        var totalIo = armPlans.Sum(a => a.Cost.IoCost) + dedupCost.IoCost;
+        var totalIo = armPlans.Sum(a => a.Cost.EffectiveSubtreeIoCost) + dedupCost.EffectiveSubtreeIoCost;
         var totalCpu = armPlans.Sum(a => a.Cost.CpuCost) + concatCpu + dedupCost.CpuCost;
         var totalSubtree = armPlans.Sum(a => a.Cost.SubtreeCost) + concatCpu + dedupCost.SubtreeCost;
         var maxGrant = Math.Max(armPlans.Max(a => a.Cost.MemoryGrantKb), dedupCost.MemoryGrantKb);
@@ -760,7 +810,7 @@ public static class CascadesOptimizer
             "Concatenation",
             filteredRows,
             group.AverageRowBytes,
-            new OperatorCost(totalIo, totalCpu, totalSubtree, maxGrant, totalSpill),
+            new OperatorCost(totalIo, totalCpu, totalSubtree, maxGrant, totalSpill, 0.0, totalIo),
             armPlans,
             new PhysicalPlanMetadata(table) { Predicate = predicate })
         {
@@ -919,7 +969,11 @@ public static class CascadesOptimizer
         var totalNlCost = new OperatorCost(
             seekCost.IoCost + lookupCost.IoCost,
             nlCost.LocalCost + seekCost.CpuCost + lookupCost.CpuCost,
-            seekCost.SubtreeCost + lookupCost.SubtreeCost + nlCost.LocalCost);
+            seekCost.SubtreeCost + lookupCost.SubtreeCost + nlCost.LocalCost,
+            seekCost.MemoryGrantKb + lookupCost.MemoryGrantKb,
+            seekCost.SpillIoCost + lookupCost.SpillIoCost,
+            0.0,
+            seekCost.EffectiveSubtreeIoCost + lookupCost.EffectiveSubtreeIoCost);
 
         return new PhysicalPlanNode(
             PhysicalOperatorKind.NestedLoopsJoin,
@@ -982,7 +1036,7 @@ public static class CascadesOptimizer
 
         if (eqPreds.Count > 0 && (allowAll || settings.JoinHints.ForceHash))
         {
-            var canPropagateProbeGoal = join.Kind is JoinKind.Inner or JoinKind.LeftOuter or JoinKind.LeftSemi or JoinKind.LeftAntiSemi;
+            var canPropagateProbeGoal = join.Kind != JoinKind.LeftAntiSemi;
             var probeGoal = canPropagateProbeGoal
                 ? PhysicalProperties.CalculateChildRowGoal(rightGroup.EstimatedRows, group.EstimatedRows, required.RowGoal)
                 : 0.0;
@@ -1021,13 +1075,20 @@ public static class CascadesOptimizer
         List<PhysicalPlanNode> results)
     {
         var effectiveOuterRows = outerRowGoal > 0.0 ? outerRowGoal : args.LeftGroup.EstimatedRows;
+        var innerPages = Math.Max(
+            1.0,
+            args.RightGroup.SingleTable?.DataPageCount
+            ?? Math.Ceiling((args.RightGroup.EstimatedRows * Math.Max(8, args.RightGroup.AverageRowBytes)) / CostConstants.PageSizeBytes));
+        var rewindIoFactor = innerPages > CostConstants.MaxCachedPages
+            ? Math.Clamp((innerPages - CostConstants.MaxCachedPages) / innerPages, 0.0, 1.0)
+            : 0.0;
         var nlCost = OperatorCostModel.CostNestedLoopsJoin(
             new JoinChildInput(args.LeftPlan.Cost, effectiveOuterRows, args.LeftGroup.AverageRowBytes),
             args.RightPlan.Cost,
             ctx,
             new NestedLoopsOptions(
                 InnerRebindIoFactor: 0.5,
-                InnerRewindIoFactor: 0.0,
+                InnerRewindIoFactor: rewindIoFactor,
                 IsCorrelated: args.Join.Predicates.Count > 0,
                 DistinctOuterKeys: Math.Max(1.0, effectiveOuterRows * 0.5)));
 
@@ -1047,7 +1108,7 @@ public static class CascadesOptimizer
 
         if (effectiveOuterRows > 1.0
             && args.RightGroup.EstimatedRows > 0.0
-            && args.RightPlan.Cost.IoCost > 0.0
+            && args.RightPlan.Cost.EffectiveSubtreeIoCost > 0.0
             && (args.EqPreds.Count == 0 || args.RightGroup.EstimatedRows <= 500.0))
         {
             var numCols = Math.Max(1, args.RightGroup.AverageRowBytes / 8);
@@ -1080,8 +1141,10 @@ public static class CascadesOptimizer
                 spoolCost.IoCost,
                 nlLocalCpu + spoolCost.CpuCost + totalRewindCpu,
                 args.LeftPlan.Cost.SubtreeCost + nlLocalCpu + spoolCost.SubtreeCost + totalRewindCpu,
-                Math.Max(args.LeftPlan.Cost.MemoryGrantKb, spoolCost.MemoryGrantKb),
-                args.LeftPlan.Cost.SpillIoCost + spoolCost.SpillIoCost);
+                args.LeftPlan.Cost.MemoryGrantKb + spoolCost.MemoryGrantKb,
+                args.LeftPlan.Cost.SpillIoCost + spoolCost.SpillIoCost,
+                0.0,
+                args.LeftPlan.Cost.EffectiveSubtreeIoCost + spoolCost.EffectiveSubtreeIoCost);
             results.Add(new PhysicalPlanNode(
                 PhysicalOperatorKind.NestedLoopsJoin,
                 "NestedLoopsJoin",
@@ -1168,7 +1231,7 @@ public static class CascadesOptimizer
             [leftChild, rightChild],
             new PhysicalPlanMetadata(JoinKind: args.Join.Kind, KeyColumnCount: args.EqPreds.Count)
             {
-                CompiledMemoryGrantKb = hashCost.MemoryGrantKb,
+                CompiledMemoryGrantKb = hashCost.OwnMemoryGrantKb,
                 JoinPredicates = args.Join.Predicates,
             })
         {
@@ -1421,8 +1484,10 @@ public static class CascadesOptimizer
                     singleSeekCost.IoCost + lookupCost.IoCost,
                     singleSeekCost.CpuCost + lookupCost.CpuCost,
                     singleSeekCost.SubtreeCost + lookupCost.SubtreeCost,
-                    Math.Max(singleSeekCost.MemoryGrantKb, lookupCost.MemoryGrantKb),
-                    singleSeekCost.SpillIoCost + lookupCost.SpillIoCost);
+                    singleSeekCost.MemoryGrantKb + lookupCost.MemoryGrantKb,
+                    singleSeekCost.SpillIoCost + lookupCost.SpillIoCost,
+                    0.0,
+                    singleSeekCost.EffectiveSubtreeIoCost + lookupCost.EffectiveSubtreeIoCost);
                 weightedPages = Math.Max(idxPages, rightTablePages);
                 innerNode = new PhysicalPlanNode(
                     PhysicalOperatorKind.KeyLookup,
@@ -1444,14 +1509,14 @@ public static class CascadesOptimizer
                 };
             }
 
-            var physIoFactor = OperatorCostModel.ComputePhysicalIOs(outerRows, distinctOuter, weightedPages, CostConstants.MaxCachedPages, isOrdered: false) / outerRows;
+            var (rebindFactor, rewindFactor) = OperatorCostModel.ComputeCorrelatedIoFactors(outerRows, distinctOuter, weightedPages, isOrdered: false);
             var nlCost = OperatorCostModel.CostNestedLoopsJoin(
                 new JoinChildInput(args.LeftPlan.Cost, outerRows, args.LeftGroup.AverageRowBytes),
                 innerSingleExecCost,
                 ctx,
                 new NestedLoopsOptions(
-                    InnerRebindIoFactor: physIoFactor,
-                    InnerRewindIoFactor: 0.0,
+                    InnerRebindIoFactor: rebindFactor,
+                    InnerRewindIoFactor: rewindFactor,
                     IsCorrelated: true,
                     DistinctOuterKeys: distinctOuter,
                     InnerRowsPerExecution: rowsPerExec));
@@ -1563,7 +1628,7 @@ public static class CascadesOptimizer
                     [hashInput],
                     new PhysicalPlanMetadata(KeyColumnCount: gb.GroupByColumns.Count, HasAggregateExpressions: gb.HasAggregateExpressions)
                     {
-                        CompiledMemoryGrantKb = hashCost.MemoryGrantKb,
+                        CompiledMemoryGrantKb = hashCost.OwnMemoryGrantKb,
                         GroupByColumns = gb.GroupByColumns,
                     })
                 {
@@ -1599,7 +1664,9 @@ public static class CascadesOptimizer
             cpu,
             leftPlan.Cost.SubtreeCost + rightPlan.Cost.SubtreeCost + cpu,
             Math.Max(leftPlan.Cost.MemoryGrantKb, rightPlan.Cost.MemoryGrantKb),
-            leftPlan.Cost.SpillIoCost + rightPlan.Cost.SpillIoCost);
+            leftPlan.Cost.SpillIoCost + rightPlan.Cost.SpillIoCost,
+            0.0,
+            leftPlan.Cost.EffectiveSubtreeIoCost + rightPlan.Cost.EffectiveSubtreeIoCost);
 
         return
         [
@@ -1673,7 +1740,7 @@ public static class CascadesOptimizer
             var topNSort = childPlan with
             {
                 Cost = topNSortCost,
-                Metadata = childPlan.Details with { IsTopNSort = true, TopN = top.ConstantCount, CompiledMemoryGrantKb = topNSortCost.MemoryGrantKb },
+                Metadata = childPlan.Details with { IsTopNSort = true, TopN = top.ConstantCount, CompiledMemoryGrantKb = topNSortCost.OwnMemoryGrantKb },
                 IsBatchMode = useBatch,
             };
 
@@ -1734,7 +1801,7 @@ public static class CascadesOptimizer
             plan.AverageRowBytes,
             sortCost,
             [plan],
-            new PhysicalPlanMetadata { CompiledMemoryGrantKb = sortCost.MemoryGrantKb })
+            new PhysicalPlanMetadata { CompiledMemoryGrantKb = sortCost.OwnMemoryGrantKb })
         {
             DeliveredOrder = requiredOrder,
             IsParallel = plan.IsParallel,
