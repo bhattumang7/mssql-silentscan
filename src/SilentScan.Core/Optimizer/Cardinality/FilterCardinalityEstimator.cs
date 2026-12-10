@@ -673,8 +673,8 @@ public static class FilterCardinalityEstimator
                 var upper = NextPrefix(prefix);
                 var prefixSel = HistogramEvaluator.EvaluateInterval(stat, prefix, true, upper, false, tableRows, options);
                 var remainder = likePred.Pattern[prefix.Length..];
-                var hasTrailingPattern = remainder.Length > 1 || remainder[0] != '%';
-                return hasTrailingPattern
+                var hasTrailingLiteral = AnalyzeLikePattern(remainder).LiteralChars > 0;
+                return hasTrailingLiteral
                     ? CardinalityConstants.ClampSelectivity(prefixSel * CardinalityConstants.SelectivityLike)
                     : prefixSel;
             }

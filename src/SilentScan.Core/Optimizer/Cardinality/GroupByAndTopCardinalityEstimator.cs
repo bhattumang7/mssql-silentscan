@@ -192,32 +192,38 @@ public static class GroupByAndTopCardinalityEstimator
             if (stat is null)
             {
                 noStatsCount++;
+                if (options.Estimator == CardinalityEstimator.Legacy)
+                {
+                    var legacyGuess = groupByColumns.Count > 1
+                        ? (noStatsCount == 1
+                            ? Math.Clamp(Math.Pow(safeFiltered, 0.25) * 1.1, 1.0, safeFiltered)
+                            : Math.Clamp(Math.Pow(safeFiltered, 0.25), 1.0, safeFiltered))
+                        : Math.Clamp(Math.Pow(safeFiltered, 0.5), 1.0, safeFiltered);
+                    columnDistincts.Add(Math.Max(1.0, legacyGuess));
+                }
+
+                continue;
             }
 
-            var baseColDistinct = stat is not null
-                ? HistogramEvaluator.DistinctCount(stat, safeBase)
-                : (options.Estimator == CardinalityEstimator.Legacy
-                    ? (groupByColumns.Count > 1
-                        ? Math.Clamp(Math.Pow(safeBase, 0.25) * 1.1, 1.0, safeBase)
-                        : Math.Clamp(Math.Pow(safeBase, 0.5), 1.0, safeBase))
-                    : CardGuessedDistinctCount(safeBase, 1));
+            var baseColDistinct = HistogramEvaluator.DistinctCount(stat, safeBase);
             var scaledCol = safeFiltered < safeBase
                 ? ScaleDistinctCountForFilter(safeBase, baseColDistinct, safeFiltered, options.Estimator)
                 : Math.Min(baseColDistinct, safeFiltered);
             columnDistincts.Add(Math.Max(1.0, scaledCol));
         }
 
-        double combined;
-        if (noStatsCount == groupByColumns.Count && options.Estimator == CardinalityEstimator.Legacy && groupByColumns.Count > 1)
+        if (options.Estimator == CardinalityEstimator.New && noStatsCount > 0)
         {
-            var baseOne = Math.Clamp(Math.Pow(safeFiltered, 0.5), 1.0, safeFiltered);
-            combined = Math.Min(safeFiltered, baseOne * (1.0 + 0.1 * (groupByColumns.Count - 1)));
-        }
-        else
-        {
-            combined = CombineDistinctCounts(safeFiltered, columnDistincts, options);
+            var guessed = CardGuessedDistinctCount(safeFiltered, noStatsCount);
+            if (columnDistincts.Count == 0)
+            {
+                return CardinalityConstants.ApplyRowFloor(guessed, options.DisableOneRowFloor);
+            }
+
+            columnDistincts.Add(Math.Max(1.0, guessed));
         }
 
+        var combined = CombineDistinctCounts(safeFiltered, columnDistincts, options);
         return CardinalityConstants.ApplyRowFloor(combined, options.DisableOneRowFloor);
     }
 
@@ -260,15 +266,11 @@ public static class GroupByAndTopCardinalityEstimator
         var estimated = Math.Max(0.0, Math.Min(requested, available));
         if (withTies && options.Estimator == CardinalityEstimator.New && estimated > 0.0 && estimated < available)
         {
-            if (orderByDistinctCount is > 0.0)
-            {
-                var avgGroupSize = Math.Max(1.0, available / orderByDistinctCount.Value);
-                estimated = Math.Min(available, Math.Ceiling(estimated / avgGroupSize) * avgGroupSize);
-            }
-            else
-            {
-                estimated = Math.Min(available, estimated + Math.Max(1.0, estimated * 0.1));
-            }
+            var effectiveDistinct = orderByDistinctCount is > 0.0
+                ? orderByDistinctCount.Value
+                : Math.Max(1.0, CardGuessedDistinctCount(available, 1));
+            var avgGroupSize = Math.Max(1.0, available / effectiveDistinct);
+            estimated = Math.Min(available, Math.Ceiling(estimated / avgGroupSize) * avgGroupSize);
         }
 
         return CardinalityConstants.ApplyRowFloor(estimated, options.DisableOneRowFloor);

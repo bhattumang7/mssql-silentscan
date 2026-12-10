@@ -121,7 +121,9 @@ public static class FilterPredicateSubsumption
             ColumnNullPredicate { IsNotNull: true } reqNotNull => queryConjunct switch
             {
                 ColumnComparisonPredicate qCmp => string.Equals(qCmp.ColumnName, reqNotNull.ColumnName, StringComparison.OrdinalIgnoreCase)
-                    && (!qCmp.IsDistinctFrom || (qCmp.Operator == ComparisonOperator.Equal && qCmp.ConstantValue is not null)),
+                    && (!qCmp.IsDistinctFrom
+                        || (qCmp.Operator == ComparisonOperator.Equal && qCmp.ConstantValue is not null)
+                        || (qCmp.Operator == ComparisonOperator.NotEqual && !qCmp.IsUnknownVariable && qCmp.ConstantValue is null)),
                 ColumnBetweenPredicate qBtw => string.Equals(qBtw.ColumnName, reqNotNull.ColumnName, StringComparison.OrdinalIgnoreCase),
                 ColumnInListPredicate qIn => string.Equals(qIn.ColumnName, reqNotNull.ColumnName, StringComparison.OrdinalIgnoreCase) && qIn.Values.All(v => v is not null),
                 ColumnLikePredicate qLike => string.Equals(qLike.ColumnName, reqNotNull.ColumnName, StringComparison.OrdinalIgnoreCase),
