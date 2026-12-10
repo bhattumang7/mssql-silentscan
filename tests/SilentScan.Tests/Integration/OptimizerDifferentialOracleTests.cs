@@ -4,6 +4,8 @@ using SilentScan.Core.Optimizer.Cardinality;
 using SilentScan.Core.Optimizer.Cascades;
 using SilentScan.Core.Optimizer.Costing;
 using SilentScan.Core.Optimizer.Engine;
+using SilentScan.Core.Optimizer.Engine.Migration;
+using SilentScan.Core.Optimizer.Migration;
 using SilentScan.Core.Parsing;
 using SilentScan.Verify;
 using SilentScan.Verify.Catalog;
@@ -187,6 +189,15 @@ public sealed class OptimizerDifferentialOracleTests : IAsyncLifetime
         Assert.False(applyModel.IsUnmodeled);
         Assert.NotNull(applyModel.Plan);
         Assert.Equal("Nested Loops", await GetFirstJoinPhysicalOpAsync(applySql));
+
+        var migrationStmt = ParseSelect("SELECT o.OrderId, r.RegionName FROM dbo.Orders o INNER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode WHERE o.CategoryCode = 5 OPTION (MAXDOP 1);");
+        var migrationAssessment = EngineMigrationEvaluator.EvaluateStatement(
+            migrationStmt,
+            catalog,
+            "oracle_migration.sql",
+            CardinalityModelOptions.Legacy(110),
+            CardinalityModelOptions.New(170));
+        Assert.NotEqual(PlanMigrationVerdict.Unmodeled, migrationAssessment.Verdict);
     }
 
     private async Task<string> GetFirstJoinPhysicalOpAsync(string sql)

@@ -6,7 +6,10 @@ using SilentScan.Core.Optimizer.Cascades;
 using SilentScan.Core.Optimizer.Costing;
 using SilentScan.Core.Optimizer.Engine;
 using SilentScan.Core.Optimizer.Engine.Cardinality;
+using SilentScan.Core.Optimizer.Engine.Costing;
+using SilentScan.Core.Optimizer.Engine.Migration;
 using SilentScan.Core.Optimizer.Ir;
+using SilentScan.Core.Optimizer.Migration;
 using SilentScan.Core.Parsing;
 using SilentScan.Core.TypeInference;
 
@@ -409,6 +412,63 @@ public sealed class OptimizerIrUnitTests
         var mergeBound = SqlAlgebrizer.Bind(mergeStmt, catalog);
         Assert.IsType<RelJoin>(mergeBound.Root);
         _ = orders;
+    }
+
+    [Fact]
+    public void EngineCostingPipeline_Recoster_MigrationEvaluator_And_ParityDiagnostics_WorkEndToEnd()
+    {
+        var catalog = BuildSampleCatalog();
+        var costCtx = CostModelContext.From(catalog, statementMaxDop: 4);
+        var ce110 = CardinalityModelOptions.Legacy(110);
+        var ce170 = CardinalityModelOptions.New(170);
+
+        var scanStmt = ParseSelect("SELECT OrderId, Payload FROM dbo.Orders ORDER BY Payload;");
+        var bound = SqlAlgebrizer.Bind(scanStmt, catalog);
+        Assert.Equal(EngineNonParallelReason.MaxDopOne, EngineCostingPipeline.EvaluateParallelEligibility(bound.Root, catalog, costCtx with { EffectiveDop = 1 }));
+
+        var tf8687Stmt = ParseSelect("SELECT OrderId, Payload FROM dbo.Orders OPTION (QUERYTRACEON 8687);");
+        var tfBound = SqlAlgebrizer.Bind(tf8687Stmt, catalog);
+        Assert.Equal(EngineNonParallelReason.TraceFlag8687, EngineCostingPipeline.EvaluateParallelEligibility(tfBound.Root, catalog, costCtx, tfBound.QueryHints));
+
+        var optResult = CascadesEngine.Optimize(scanStmt, catalog, ce170, costCtx with { EffectiveDop = 1 });
+        Assert.NotNull(optResult.Plan);
+        var rowGoalPlan = EngineCostingPipeline.ApplyRowGoal(optResult.Plan!, 10.0, costCtx with { EffectiveDop = 1 });
+        Assert.True(rowGoalPlan.Cost.SubtreeCost <= optResult.Plan.Cost.SubtreeCost);
+
+        var resSummary = EngineCostingPipeline.ComputeResourceSummary(optResult.Plan, costCtx with { EffectiveDop = 1 });
+        Assert.True(resSummary.CompiledMemoryGrantKb > 0.0);
+        var grantSpec = EngineMemoryGrantModel.ComputeTreeGrant(optResult.Plan, costCtx with { EffectiveDop = 1 });
+        Assert.True(grantSpec.DesiredMemoryKb <= grantSpec.MaxGrantKb);
+
+        var audit = EngineOperatorCostVerifier.AuditPlan(optResult.Plan, costCtx with { EffectiveDop = 1 });
+        Assert.True(audit.IsConsistent);
+
+        var inflated = new EmpiricalCardinalityContext(
+            TableRowOverrides: new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase) { ["dbo.Orders"] = 500_000.0 });
+        var recosted = EnginePlanRecoster.Recost(optResult.Plan, inflated, costCtx with { EffectiveDop = 1 });
+        Assert.True(recosted.Cost.SubtreeCost > optResult.Plan.Cost.SubtreeCost);
+
+        var cat110 = catalog.WithOptimizerEnvironment(
+            SilentScan.Core.Common.OptimizerEnvironment.From(catalog).Retarget(110, true, ignoreStatementPins: false));
+        var upgradeReport = CompatibilityUpgradeAdvisor.AnalyzeUpgrade(
+            [("q1.sql", ParseSelect("SELECT OrderId FROM dbo.Orders WHERE CategoryCode = 5 AND RegionCode = 1;"))],
+            cat110,
+            targetCompatibilityLevel: 170);
+        Assert.Equal(1, upgradeReport.PlanMigrations.Coverage.ModeledStatements);
+
+        var cand170 = CascadesEngine.Optimize(ParseSelect("SELECT OrderId FROM dbo.Orders WHERE CategoryCode = 5;"), catalog, ce170, costCtx with { EffectiveDop = 1 });
+        var cand110 = CascadesEngine.Optimize(ParseSelect("SELECT OrderId FROM dbo.Orders WHERE CategoryCode = 5;"), catalog, ce110, costCtx with { EffectiveDop = 1 });
+        var entry = EngineParityDiagnostics.ComparePlans("q1", cand110, cand170, costCtx with { EffectiveDop = 1 });
+        var report = EngineParityDiagnostics.BuildReport([entry]);
+        Assert.Contains("Plan Comparison:", EngineParityDiagnostics.RenderSummary(report));
+
+        var moduleScan = ModuleUpgradeScanner.ScanScript(
+            "dbo.usp_Sample.sql",
+            "SELECT TOP (5) OrderId FROM dbo.Orders; SELECT OrderId, Payload FROM dbo.Orders WHERE CategoryCode = 5;",
+            cat110,
+            targetCompatibilityLevel: 170);
+        Assert.Equal(2, moduleScan.Statements.Count);
+        Assert.True(moduleScan.PrecisionFindingCount >= 1);
     }
 
     private static RelJoin? FindFirstJoin(RelOp op) => op switch
