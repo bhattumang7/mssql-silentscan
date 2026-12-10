@@ -141,8 +141,8 @@ public static class SampleDataStatisticsReader
         var leftRef = FormatTableReference(leftTable);
         var rightRef = FormatTableReference(rightTable);
 
-        var leftSample = FormatSampleClause(leftTable);
-        var rightSample = FormatSampleClause(rightTable);
+        var leftSample = FormatSampleClause(leftTable, seed: 42);
+        var rightSample = FormatSampleClause(rightTable, seed: 43);
         var leftHint = FormatReadHint(leftTable);
         var rightHint = FormatReadHint(rightTable);
         var leftRows = await ExecuteCountAsync(connection, $"SELECT COUNT_BIG(*) FROM {leftRef}{leftSample} {leftHint} OPTION (MAXDOP 1);", cancellationToken);
@@ -201,16 +201,6 @@ public static class SampleDataStatisticsReader
                 RowsAboveHistogramMax: null);
         }
 
-        var exceeds = CompareValues(actualMax, histogramMax) > 0;
-        if (!exceeds)
-        {
-            return new AscendingKeyProbeResult(
-                ActualMaxValue: actualMax,
-                HistogramMaxValue: histogramMax,
-                ExceedsHistogramMax: false,
-                RowsAboveHistogramMax: 0);
-        }
-
         await using var aboveCommand = connection.CreateReadOnlyCommand($"SELECT COUNT_BIG(*) FROM {tableRef} {readHint} WHERE {quotedCol} > @histMax OPTION (MAXDOP 1);");
         AddTypedParameter(aboveCommand, "@histMax", histogramMax, table.FindColumn(columnName)?.Type);
         var rawAbove = await aboveCommand.ExecuteScalarAsync(cancellationToken);
@@ -219,13 +209,13 @@ public static class SampleDataStatisticsReader
         return new AscendingKeyProbeResult(
             ActualMaxValue: actualMax,
             HistogramMaxValue: histogramMax,
-            ExceedsHistogramMax: true,
+            ExceedsHistogramMax: rowsAbove > 0,
             RowsAboveHistogramMax: rowsAbove);
     }
 
-    private static string FormatSampleClause(CatalogTable table) =>
+    private static string FormatSampleClause(CatalogTable table, int seed = 42) =>
         !table.IsMemoryOptimized && table.RowCount is > 100_000
-            ? " TABLESAMPLE (100000 ROWS) REPEATABLE (42)"
+            ? $" TABLESAMPLE (100000 ROWS) REPEATABLE ({seed})"
             : string.Empty;
 
     private static string FormatReadHint(CatalogTable table) =>

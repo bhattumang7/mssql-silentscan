@@ -548,7 +548,8 @@ public sealed class LiveCatalogReader
     {
         "decimal" or "numeric" => $"{typeName}({precision},{scale})",
         "nvarchar" or "nchar" => maxLength < 0 ? $"{typeName}(max)" : $"{typeName}({maxLength / 2})",
-        "varchar" or "char" => maxLength < 0 ? $"{typeName}(max)" : $"{typeName}({maxLength})",
+        "varchar" or "char" or "binary" or "varbinary" => maxLength < 0 ? $"{typeName}(max)" : $"{typeName}({maxLength})",
+        "time" or "datetime2" or "datetimeoffset" => $"{typeName}({scale})",
         _ => typeName,
     };
 

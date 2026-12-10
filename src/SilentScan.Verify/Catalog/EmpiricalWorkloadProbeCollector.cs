@@ -279,7 +279,8 @@ public static class EmpiricalWorkloadProbeCollector
             {
                 var probed = await SampleDataStatisticsReader.ProbeColumnCorrelationAsync(
                     connection, table, cols, cancellationToken: cancellationToken);
-                if (probed is not null)
+                var wasSampled = !table.IsMemoryOptimized && table.RowCount is > 100_000;
+                if (probed is not null && (!wasSampled || probed.JointDistinctCount < probed.TotalRows * 0.5))
                 {
                     filterOverrides[EmpiricalCardinalityContext.FilterKey(table.QualifiedName, cols)] = probed.EmpiricalJointSelectivity;
                 }
