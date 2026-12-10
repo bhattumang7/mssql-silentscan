@@ -1677,7 +1677,8 @@ public sealed class CascadesOptimizerUnitTests
             ParseSelect("SELECT o.Id FROM dbo.Ord o LEFT OUTER JOIN (SELECT c.Id, COUNT(*) AS Cnt FROM dbo.Cust c GROUP BY c.Id) s ON o.Id = s.Id AND s.Id > 10;"),
             cat);
         var lorJoin = Assert.IsType<LogJoin>(leftOuterRes);
-        Assert.IsType<LogSelect>(lorJoin.Right);
+        var lorGb = Assert.IsType<LogGroupBy>(lorJoin.Right);
+        Assert.IsType<LogSelect>(lorGb.Child);
 
         var mixedSelf = QueryToLogicalTreeBuilder.Build(
             ParseSelect("SELECT Ord.Id FROM dbo.Ord INNER JOIN dbo.Ord AS o2 ON Ord.ParentId = o2.Id WHERE Ord.Status = 1;"),

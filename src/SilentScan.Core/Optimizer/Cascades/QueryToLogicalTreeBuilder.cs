@@ -340,8 +340,9 @@ public static class QueryToLogicalTreeBuilder
             return fromOp;
         }
 
-        CollectReferencedColumns(spec, tablesByAlias, columnsByAlias, ref hasWildcard);
-        fromOp = PopulateRequiredColumns(fromOp, tablesByAlias, columnsByAlias, hasWildcard);
+        var wildcardAliases = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        CollectReferencedColumns(spec, tablesByAlias, columnsByAlias, wildcardAliases, ref hasWildcard);
+        fromOp = PopulateRequiredColumns(fromOp, tablesByAlias, columnsByAlias, hasWildcard, wildcardAliases);
 
         if (spec.WhereClause?.SearchCondition is { } whereExpr)
         {
@@ -1418,11 +1419,19 @@ public static class QueryToLogicalTreeBuilder
         QuerySpecification spec,
         Dictionary<string, CatalogTable> tablesByAlias,
         Dictionary<string, HashSet<string>> columnsByAlias,
+        HashSet<string> wildcardAliases,
         ref bool hasWildcard)
     {
-        if (spec.SelectElements.OfType<SelectStarExpression>().Any())
+        foreach (var star in spec.SelectElements.OfType<SelectStarExpression>())
         {
-            hasWildcard = true;
+            if (star.Qualifier?.Identifiers is { Count: > 0 } ids)
+            {
+                wildcardAliases.Add(ids[^1].Value);
+            }
+            else
+            {
+                hasWildcard = true;
+            }
         }
 
         var collector = new ColumnCollector(tablesByAlias, columnsByAlias);
@@ -1433,45 +1442,44 @@ public static class QueryToLogicalTreeBuilder
         ILogicalOp op,
         Dictionary<string, CatalogTable> tablesByAlias,
         Dictionary<string, HashSet<string>> columnsByAlias,
-        bool hasWildcard)
+        bool hasWildcard,
+        HashSet<string>? wildcardAliases = null)
     {
         return op switch
         {
             LogGet get => get with
             {
-                RequiredColumns = columnsByAlias.TryGetValue(get.Alias, out var cols) && cols.Count > 0
-                    ? (hasWildcard
-                        ? get.Table.Columns.Select(c => c.Name).ToList()
-                        : MergeRequiredColumns(get.RequiredColumns, cols))
-                    : (get.RequiredColumns.Count > 0
-                        ? get.RequiredColumns
-                        : get.Table.Columns.Select(c => c.Name).ToList()),
+                RequiredColumns = (hasWildcard || (wildcardAliases is not null && wildcardAliases.Contains(get.Alias))) && get.RequiredColumns.Count == 0
+                    ? get.Table.Columns.Select(c => c.Name).ToList()
+                    : (columnsByAlias.TryGetValue(get.Alias, out var cols) && cols.Count > 0
+                        ? MergeRequiredColumns(get.RequiredColumns, cols)
+                        : get.RequiredColumns),
             },
             LogSelect sel => sel with
             {
-                Child = PopulateRequiredColumns(sel.Child, tablesByAlias, columnsByAlias, hasWildcard),
+                Child = PopulateRequiredColumns(sel.Child, tablesByAlias, columnsByAlias, hasWildcard, wildcardAliases),
             },
             LogGroupBy grp => grp with
             {
-                Child = PopulateRequiredColumns(grp.Child, tablesByAlias, columnsByAlias, hasWildcard),
+                Child = PopulateRequiredColumns(grp.Child, tablesByAlias, columnsByAlias, hasWildcard, wildcardAliases),
             },
             LogSort sort => sort with
             {
-                Child = PopulateRequiredColumns(sort.Child, tablesByAlias, columnsByAlias, hasWildcard),
+                Child = PopulateRequiredColumns(sort.Child, tablesByAlias, columnsByAlias, hasWildcard, wildcardAliases),
             },
             LogTop top => top with
             {
-                Child = PopulateRequiredColumns(top.Child, tablesByAlias, columnsByAlias, hasWildcard),
+                Child = PopulateRequiredColumns(top.Child, tablesByAlias, columnsByAlias, hasWildcard, wildcardAliases),
             },
             LogJoin join => join with
             {
-                Left = PopulateRequiredColumns(join.Left, tablesByAlias, columnsByAlias, hasWildcard),
-                Right = PopulateRequiredColumns(join.Right, tablesByAlias, columnsByAlias, hasWildcard),
+                Left = PopulateRequiredColumns(join.Left, tablesByAlias, columnsByAlias, hasWildcard, wildcardAliases),
+                Right = PopulateRequiredColumns(join.Right, tablesByAlias, columnsByAlias, hasWildcard, wildcardAliases),
             },
             LogUnionAll unionAll => unionAll with
             {
-                Left = PopulateRequiredColumns(unionAll.Left, tablesByAlias, columnsByAlias, hasWildcard),
-                Right = PopulateRequiredColumns(unionAll.Right, tablesByAlias, columnsByAlias, hasWildcard),
+                Left = PopulateRequiredColumns(unionAll.Left, tablesByAlias, columnsByAlias, hasWildcard, wildcardAliases),
+                Right = PopulateRequiredColumns(unionAll.Right, tablesByAlias, columnsByAlias, hasWildcard, wildcardAliases),
             },
             _ => op,
         };
@@ -1525,6 +1533,23 @@ public static class QueryToLogicalTreeBuilder
         current = PushPredicatesToGets(current, pushedByAlias, outerAliasMap, simplifyOuterToInner: true, remainingResidual);
         foreach (var (right, kind, preds) in semiJoins)
         {
+            if (kind == JoinKind.LeftSemi && preds.Count > 0)
+            {
+                var semiNullRejecting = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var p in preds)
+                {
+                    if (p.LeftTableAlias is not null)
+                    {
+                        semiNullRejecting.Add(p.LeftTableAlias);
+                    }
+                }
+
+                if (semiNullRejecting.Count > 0)
+                {
+                    current = SimplifyOuterJoinsForNullRejectingAliases(current, semiNullRejecting, outerAliasMap);
+                }
+            }
+
             current = new LogJoin(current, right, kind, preds);
         }
 
@@ -1742,14 +1767,20 @@ public static class QueryToLogicalTreeBuilder
             }
 
             if (inner is InPredicate { Subquery: not null } notInPred
-                && TryResolveColumnRef(notInPred.Expression, outerTables, out _, out var notLeftCol))
+                && TryResolveColumnRef(notInPred.Expression, outerTables, out var notLeftAlias, out var notLeftCol))
             {
                 var rightOp = BuildCorrelatedSubquery(notInPred.Subquery.QueryExpression, outerTables, ctx, out var corrPreds);
                 var rightCol = ExtractFirstSelectColumnName(notInPred.Subquery.QueryExpression) ?? notLeftCol;
                 var kind = notInPred.NotDefined ? JoinKind.LeftSemi : JoinKind.LeftAntiSemi;
+                if (kind == JoinKind.LeftAntiSemi && IsNotInSubqueryNullable(outerTables, notLeftAlias, notLeftCol, rightOp, rightCol))
+                {
+                    result = (rightOp, kind, []);
+                    return true;
+                }
+
                 var allPreds = new List<JoinPredicate>(corrPreds.Count + 1)
                 {
-                    new(notLeftCol, rightCol, ComparisonOperator.Equal),
+                    new(notLeftCol, rightCol, ComparisonOperator.Equal, notLeftAlias),
                 };
                 allPreds.AddRange(corrPreds);
                 result = (rightOp, kind, allPreds);
@@ -1763,18 +1794,48 @@ public static class QueryToLogicalTreeBuilder
         }
 
         if (expr is InPredicate { Subquery: not null } inPred
-            && TryResolveColumnRef(inPred.Expression, outerTables, out _, out var leftCol))
+            && TryResolveColumnRef(inPred.Expression, outerTables, out var leftAlias, out var leftCol))
         {
             var rightOp = BuildCorrelatedSubquery(inPred.Subquery.QueryExpression, outerTables, ctx, out var corrPreds);
             var rightCol = ExtractFirstSelectColumnName(inPred.Subquery.QueryExpression) ?? leftCol;
             var kind = inPred.NotDefined ? JoinKind.LeftAntiSemi : JoinKind.LeftSemi;
+            if (kind == JoinKind.LeftAntiSemi && IsNotInSubqueryNullable(outerTables, leftAlias, leftCol, rightOp, rightCol))
+            {
+                result = (rightOp, kind, []);
+                return true;
+            }
+
             var allPreds = new List<JoinPredicate>(corrPreds.Count + 1)
             {
-                new(leftCol, rightCol, ComparisonOperator.Equal),
+                new(leftCol, rightCol, ComparisonOperator.Equal, leftAlias),
             };
             allPreds.AddRange(corrPreds);
             result = (rightOp, kind, allPreds);
             return true;
+        }
+
+        return false;
+    }
+
+    private static bool IsNotInSubqueryNullable(
+        Dictionary<string, CatalogTable> outerTables,
+        string leftAlias,
+        string leftCol,
+        ILogicalOp rightOp,
+        string rightCol)
+    {
+        if (outerTables.TryGetValue(leftAlias, out var leftTbl)
+            && leftTbl.FindColumn(leftCol) is { IsNullable: true })
+        {
+            return true;
+        }
+
+        foreach (var g in CollectGets(rightOp))
+        {
+            if (g.Table.FindColumn(rightCol) is { IsNullable: true })
+            {
+                return true;
+            }
         }
 
         return false;
@@ -2037,6 +2098,60 @@ public static class QueryToLogicalTreeBuilder
             return PushPredicatesThroughJoin(join, pushedByAlias, outerAliasMap, simplifyOuterToInner, residual);
         }
 
+        if (op is LogSort sort)
+        {
+            return sort with { Child = PushPredicatesToGets(sort.Child, pushedByAlias, outerAliasMap, simplifyOuterToInner, residual) };
+        }
+
+        if (op is LogUnionAll unionAll)
+        {
+            return unionAll with
+            {
+                Left = PushPredicatesToGets(unionAll.Left, pushedByAlias, outerAliasMap, simplifyOuterToInner, residual),
+                Right = PushPredicatesToGets(unionAll.Right, pushedByAlias, outerAliasMap, simplifyOuterToInner, residual),
+            };
+        }
+
+        if (op is LogGroupBy gb && gb.GroupByColumns.Count > 0 && pushedByAlias.Count > 0)
+        {
+            var gbSet = new HashSet<string>(gb.GroupByColumns, StringComparer.OrdinalIgnoreCase);
+            var pushable = new Dictionary<string, List<IFilterPredicate>>(StringComparer.OrdinalIgnoreCase);
+            var nonPushable = new List<IFilterPredicate>();
+            foreach (var (alias, preds) in pushedByAlias)
+            {
+                foreach (var pred in preds)
+                {
+                    var predCols = CollectPredicateColumns(pred);
+                    if (predCols.Count > 0 && predCols.All(gbSet.Contains))
+                    {
+                        AddPredicateToMap(pushable, alias, pred);
+                    }
+                    else
+                    {
+                        nonPushable.Add(pred);
+                    }
+                }
+            }
+
+            if (pushable.Count > 0)
+            {
+                var pushedGb = gb with { Child = PushPredicatesToGets(gb.Child, pushable, outerAliasMap, simplifyOuterToInner, residual) };
+                if (nonPushable.Count > 0)
+                {
+                    if (residual is not null)
+                    {
+                        residual.AddRange(nonPushable);
+                    }
+                    else
+                    {
+                        return new LogSelect(pushedGb, nonPushable.Count == 1 ? nonPushable[0] : new AndFilterPredicate(nonPushable));
+                    }
+                }
+
+                return pushedGb;
+            }
+        }
+
         if (pushedByAlias.Count > 0)
         {
             var unpushed = pushedByAlias.Values.SelectMany(p => p).ToList();
@@ -2129,11 +2244,36 @@ public static class QueryToLogicalTreeBuilder
             leftMap = PartitionNullableSidePredicates(leftMap, residual, ref kind, JoinKind.RightOuter);
         }
 
+        var leftChild = PushPredicatesToGets(join.Left, leftMap, outerAliasMap, simplifyOuterToInner, residual);
+        var rightChild = PushPredicatesToGets(join.Right, rightMap, outerAliasMap, simplifyOuterToInner, residual);
+        if (kind != join.Kind && kind == JoinKind.Inner && join.Predicates.Count > 0)
+        {
+            var cascadeAliases = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var jp in join.Predicates)
+            {
+                if (jp.LeftTableAlias is not null)
+                {
+                    cascadeAliases.Add(jp.LeftTableAlias);
+                }
+
+                if (jp.RightTableAlias is not null)
+                {
+                    cascadeAliases.Add(jp.RightTableAlias);
+                }
+            }
+
+            if (cascadeAliases.Count > 0)
+            {
+                leftChild = SimplifyOuterJoinsForNullRejectingAliases(leftChild, cascadeAliases, outerAliasMap);
+                rightChild = SimplifyOuterJoinsForNullRejectingAliases(rightChild, cascadeAliases, outerAliasMap);
+            }
+        }
+
         return join with
         {
             Kind = kind,
-            Left = PushPredicatesToGets(join.Left, leftMap, outerAliasMap, simplifyOuterToInner, residual),
-            Right = PushPredicatesToGets(join.Right, rightMap, outerAliasMap, simplifyOuterToInner, residual),
+            Left = leftChild,
+            Right = rightChild,
         };
     }
 
@@ -2304,7 +2444,7 @@ public static class QueryToLogicalTreeBuilder
             return null;
         }
 
-        var parsed = SqlScriptParser.ParseText("filter.sql", $"SELECT 1 FROM {table.QualifiedName} WHERE {filterDefinition};");
+        var parsed = SqlScriptParser.ParseText("filter.sql", $"SELECT 1 FROM [__filter_target] WHERE {filterDefinition};");
         if (parsed.HasErrors || parsed.Fragment is not TSqlScript script
             || script.Batches.Count == 0
             || script.Batches[0].Statements.Count == 0
@@ -2317,7 +2457,7 @@ public static class QueryToLogicalTreeBuilder
 
         var tablesByAlias = new Dictionary<string, CatalogTable>(StringComparer.OrdinalIgnoreCase)
         {
-            [table.Name] = table,
+            ["__filter_target"] = table,
         };
         var (predicate, _) = TranslatePredicate(condition, tablesByAlias);
         return predicate;
@@ -2620,10 +2760,10 @@ public static class QueryToLogicalTreeBuilder
                 _ => colCmp.Operator,
             },
         },
-        ColumnBetweenPredicate { IsUnknownVariable: false, LowValue: not null, HighValue: not null } btw => new OrFilterPredicate(
+        ColumnBetweenPredicate btw => new OrFilterPredicate(
         [
-            new ColumnComparisonPredicate(btw.ColumnName, btw.LowInclusive ? ComparisonOperator.LessThan : ComparisonOperator.LessThanOrEqual, btw.LowValue),
-            new ColumnComparisonPredicate(btw.ColumnName, btw.HighInclusive ? ComparisonOperator.GreaterThan : ComparisonOperator.GreaterThanOrEqual, btw.HighValue),
+            new ColumnComparisonPredicate(btw.ColumnName, btw.LowInclusive ? ComparisonOperator.LessThan : ComparisonOperator.LessThanOrEqual, btw.LowValue, btw.IsUnknownVariable || btw.LowValue is null),
+            new ColumnComparisonPredicate(btw.ColumnName, btw.HighInclusive ? ComparisonOperator.GreaterThan : ComparisonOperator.GreaterThanOrEqual, btw.HighValue, btw.IsUnknownVariable || btw.HighValue is null),
         ]),
         ColumnNullPredicate nullPred => nullPred with { IsNotNull = !nullPred.IsNotNull },
         ColumnInListPredicate inList => inList with { IsNot = !inList.IsNot },
@@ -3211,6 +3351,14 @@ public static class QueryToLogicalTreeBuilder
         Dictionary<string, CatalogTable> tablesByAlias,
         Dictionary<string, HashSet<string>> columnsByAlias) : TSqlFragmentVisitor
     {
+        public override void ExplicitVisit(ScalarSubquery node)
+        {
+        }
+
+        public override void ExplicitVisit(QueryDerivedTable node)
+        {
+        }
+
         public override void ExplicitVisit(ColumnReferenceExpression node)
         {
             if (TryResolveColumnRef(node, tablesByAlias, out var alias, out var colName))

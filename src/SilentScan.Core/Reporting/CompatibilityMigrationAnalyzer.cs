@@ -60,11 +60,12 @@ public static class CompatibilityMigrationAnalyzer
         ILiveRowValueFetcher? rowValueFetcher = null)
     {
         var targetLevel = target.CompatibilityLevel ?? catalog.CompatibilityLevel ?? DefaultTargetCompatibilityLevel;
-        var targetLegacyCe = targetLevel < 120 || (target.LegacyCardinalityEstimation ?? (catalog.LegacyCardinalityEstimationEnabled == true));
+        var targetScopedLegacyCe = target.LegacyCardinalityEstimation ?? (catalog.LegacyCardinalityEstimationEnabled == true);
+        var targetLegacyCe = targetLevel < 120 || targetScopedLegacyCe;
 
         var environment = OptimizerEnvironment.From(catalog);
-        var targetEnvWithPins = environment.Retarget(targetLevel, targetLegacyCe, ignoreStatementPins: false);
-        var targetEnvWithoutPins = environment.Retarget(targetLevel, targetLegacyCe, ignoreStatementPins: true);
+        var targetEnvWithPins = environment.Retarget(targetLevel, targetScopedLegacyCe, ignoreStatementPins: false);
+        var targetEnvWithoutPins = environment.Retarget(targetLevel, targetScopedLegacyCe, ignoreStatementPins: true);
 
         var targetReportWithPins = ScanReportBuilder.BuildFromParseResults(
             parseResults, catalog.WithOptimizerEnvironment(targetEnvWithPins), resolvedLineage: lineage, progress: null, rowValueFetcher: rowValueFetcher, applyCatalogPasses: false);
