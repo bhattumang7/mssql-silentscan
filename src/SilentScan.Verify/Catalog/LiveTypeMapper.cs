@@ -70,6 +70,16 @@ public static class LiveTypeMapper
             return new SqlType(category.Value, Scale: scale);
         }
 
+        if (category is SqlTypeCategory.Text or SqlTypeCategory.NText)
+        {
+            return new SqlType(category.Value, Collation: collation);
+        }
+
+        if (category is SqlTypeCategory.Vector)
+        {
+            return new SqlType(SqlTypeCategory.Vector, Length: maxLength >= 12 ? (maxLength - 8) / 4 : null);
+        }
+
         if (!IsStringOrBinaryFamily(category.Value))
         {
             return new SqlType(category.Value);

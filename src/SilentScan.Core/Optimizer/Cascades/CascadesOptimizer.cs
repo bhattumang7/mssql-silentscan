@@ -648,6 +648,7 @@ public static class CascadesOptimizer
         && !index.IsXmlIndex
         && !index.IsSpatialIndex
         && !index.IsJsonIndex
+        && !index.IsVectorIndex
         && (!index.IsFiltered || MatchesFilteredIndex(predicate, index, table));
 
     private static double ResolveIndexPages(CatalogIndex index, double totalPages)

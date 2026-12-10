@@ -547,8 +547,8 @@ public sealed class LiveCatalogReader
     private static string SelectiveXmlTypeText(string typeName, short maxLength, byte precision, byte scale) => typeName switch
     {
         "decimal" or "numeric" => $"{typeName}({precision},{scale})",
-        "nvarchar" or "nchar" => $"{typeName}({maxLength / 2})",
-        "varchar" or "char" => $"{typeName}({maxLength})",
+        "nvarchar" or "nchar" => maxLength < 0 ? $"{typeName}(max)" : $"{typeName}({maxLength / 2})",
+        "varchar" or "char" => maxLength < 0 ? $"{typeName}(max)" : $"{typeName}({maxLength})",
         _ => typeName,
     };
 
@@ -879,10 +879,17 @@ public sealed class LiveCatalogReader
         "TSQL_SCALAR_UDF_INLINING",
         "PARAMETER_SNIFFING",
         "BATCH_MODE_ON_ROWSTORE",
-        "DISABLE_OPTIMIZER_ROWGOAL",
+        "BATCH_MODE_ADAPTIVE_JOINS",
+        "BATCH_MODE_MEMORY_GRANT_FEEDBACK",
+        "ROW_MODE_MEMORY_GRANT_FEEDBACK",
         "CE_FEEDBACK",
+        "CE_FEEDBACK_FOR_EXPRESSIONS",
+        "DOP_FEEDBACK",
         "MEMORY_GRANT_FEEDBACK_PERCENTILE_GRANT",
         "MEMORY_GRANT_FEEDBACK_PERSISTENCE",
+        "OPTIMIZED_PLAN_FORCING",
+        "OPTIMIZED_SP_EXECUTESQL",
+        "ISOLATE_SECURITY_POLICY_CARDINALITY",
     ];
 
     private static async Task<List<string>> ReadDisabledScopedConfigurationsAsync(SqlConnection connection, CancellationToken cancellationToken)
@@ -891,7 +898,7 @@ public sealed class LiveCatalogReader
         {
             var names = string.Join(", ", BooleanScopedConfigurations.Select(name => $"N'{name}'"));
             await using var command = connection.CreateReadOnlyCommand(
-                $"SELECT name FROM sys.database_scoped_configurations WHERE name IN ({names}) AND ((name <> N'DISABLE_OPTIMIZER_ROWGOAL' AND LOWER(CAST(value AS NVARCHAR(60))) IN (N'0', N'off')) OR (name = N'DISABLE_OPTIMIZER_ROWGOAL' AND LOWER(CAST(value AS NVARCHAR(60))) IN (N'1', N'on')));");
+                $"SELECT name FROM sys.database_scoped_configurations WHERE name IN ({names}) AND LOWER(CAST(value AS NVARCHAR(60))) IN (N'0', N'off');");
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
             var disabled = new List<string>();
             while (await reader.ReadAsync(cancellationToken))
@@ -1462,6 +1469,7 @@ public sealed class LiveCatalogReader
                 IsHash: string.Equals(row.TypeDesc, "NONCLUSTERED HASH", StringComparison.OrdinalIgnoreCase),
                 IndexId: indexId,
                 IsJsonIndex: IsJsonIndexType(row.TypeDesc),
+                IsVectorIndex: string.Equals(row.TypeDesc, "VECTOR", StringComparison.OrdinalIgnoreCase),
                 JsonPaths: jsonPaths.GetValueOrDefault((objectId, indexId)),
                 PageCount: pageCountsByIndex.TryGetValue((objectId, indexId), out var pageCount) ? pageCount.UsedPages : null);
 
@@ -1705,13 +1713,19 @@ public sealed class LiveCatalogReader
             GROUP BY ps.object_id, ps.index_id;
             """;
 
-        await using var command = connection.CreateReadOnlyCommand(sql);
-
         var pageCounts = new Dictionary<(int ObjectId, int IndexId), (long InRowDataPages, long UsedPages)>();
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
+        try
         {
-            pageCounts[(reader.GetInt32(0), reader.GetInt32(1))] = (reader.GetInt64(2), reader.GetInt64(3));
+            await using var command = connection.CreateReadOnlyCommand(sql);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                pageCounts[(reader.GetInt32(0), reader.GetInt32(1))] = (reader.GetInt64(2), reader.GetInt64(3));
+            }
+        }
+        catch (SqlException)
+        {
+            return pageCounts;
         }
 
         return pageCounts;
@@ -1737,15 +1751,12 @@ public sealed class LiveCatalogReader
     private static async Task<ServerOptimizerConfig?> ReadServerOptimizerConfigAsync(
         SqlConnection connection, CancellationToken cancellationToken)
     {
-        const string sql = """
+        const string configSql = """
             SELECT
                 MAX(CASE WHEN c.name = N'cost threshold for parallelism' THEN CAST(c.value_in_use AS int) END),
                 MAX(CASE WHEN c.name = N'max degree of parallelism' THEN CAST(c.value_in_use AS int) END),
-                MAX(CASE WHEN c.name = N'max server memory (MB)' THEN CAST(c.value_in_use AS bigint) END),
-                MAX(osi.cpu_count),
-                MAX(osi.physical_memory_kb) / 1024
+                MAX(CASE WHEN c.name = N'max server memory (MB)' THEN CAST(c.value_in_use AS bigint) END)
             FROM sys.configurations c
-            CROSS JOIN sys.dm_os_sys_info osi
             WHERE c.name IN (
                 N'cost threshold for parallelism',
                 N'max degree of parallelism',
@@ -1754,29 +1765,49 @@ public sealed class LiveCatalogReader
 
         try
         {
-            await using var command = connection.CreateReadOnlyCommand(sql);
-            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-            if (!await reader.ReadAsync(cancellationToken))
+            int ctp;
+            int maxDop;
+            long configuredMaxMemMb;
+            await using (var command = connection.CreateReadOnlyCommand(configSql))
+            await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
             {
-                return null;
+                if (!await reader.ReadAsync(cancellationToken)
+                    || await reader.IsDBNullAsync(0, cancellationToken)
+                    || await reader.IsDBNullAsync(1, cancellationToken)
+                    || await reader.IsDBNullAsync(2, cancellationToken))
+                {
+                    return null;
+                }
+
+                ctp = reader.GetInt32(0);
+                maxDop = reader.GetInt32(1);
+                configuredMaxMemMb = reader.GetInt64(2);
             }
 
-            if (await reader.IsDBNullAsync(0, cancellationToken)
-                || await reader.IsDBNullAsync(1, cancellationToken)
-                || await reader.IsDBNullAsync(2, cancellationToken)
-                || await reader.IsDBNullAsync(3, cancellationToken))
+            var cpuCount = 4;
+            var physicalMemMb = configuredMaxMemMb;
+            try
             {
-                return null;
+                await using var sysInfoCmd = connection.CreateReadOnlyCommand("SELECT cpu_count, physical_memory_kb / 1024 FROM sys.dm_os_sys_info;");
+                await using var sysInfoReader = await sysInfoCmd.ExecuteReaderAsync(cancellationToken);
+                if (await sysInfoReader.ReadAsync(cancellationToken) && !await sysInfoReader.IsDBNullAsync(0, cancellationToken))
+                {
+                    cpuCount = sysInfoReader.GetInt32(0);
+                    if (!await sysInfoReader.IsDBNullAsync(1, cancellationToken))
+                    {
+                        physicalMemMb = sysInfoReader.GetInt64(1);
+                    }
+                }
+            }
+            catch (SqlException)
+            {
             }
 
-            var configuredMaxMemMb = reader.GetInt64(2);
-            var physicalMemMb = await reader.IsDBNullAsync(4, cancellationToken) ? configuredMaxMemMb : reader.GetInt64(4);
             var effectiveMaxMemMb = physicalMemMb > 0 ? Math.Min(configuredMaxMemMb, physicalMemMb) : configuredMaxMemMb;
-
             return new ServerOptimizerConfig(
-                CostThresholdForParallelism: reader.GetInt32(0),
-                ServerMaxDegreeOfParallelism: reader.GetInt32(1),
-                CpuCount: reader.GetInt32(3),
+                CostThresholdForParallelism: ctp,
+                ServerMaxDegreeOfParallelism: maxDop,
+                CpuCount: cpuCount,
                 MaxServerMemoryMb: effectiveMaxMemMb);
         }
         catch (SqlException)
@@ -1796,13 +1827,19 @@ public sealed class LiveCatalogReader
             GROUP BY ps.object_id;
             """;
 
-        await using var command = connection.CreateReadOnlyCommand(sql);
-
         var rowCountByTable = new Dictionary<int, long>();
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
+        try
         {
-            rowCountByTable[reader.GetInt32(0)] = reader.GetInt64(1);
+            await using var command = connection.CreateReadOnlyCommand(sql);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                rowCountByTable[reader.GetInt32(0)] = reader.GetInt64(1);
+            }
+        }
+        catch (SqlException)
+        {
+            return rowCountByTable;
         }
 
         return rowCountByTable;
@@ -1888,13 +1925,19 @@ public sealed class LiveCatalogReader
             WHERE t.is_ms_shipped = 0 AND c.rule_object_id <> 0;
             """;
 
-        await using var command = connection.CreateReadOnlyCommand(sql);
-
         var tables = new HashSet<int>();
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
+        try
         {
-            tables.Add(reader.GetInt32(0));
+            await using var command = connection.CreateReadOnlyCommand(sql);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                tables.Add(reader.GetInt32(0));
+            }
+        }
+        catch (SqlException)
+        {
+            return tables;
         }
 
         return tables;
@@ -1971,13 +2014,19 @@ public sealed class LiveCatalogReader
             WHERE partition_switch = 0;
             """;
 
-        await using var command = connection.CreateReadOnlyCommand(sql);
-
         var tables = new HashSet<int>();
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
+        try
         {
-            tables.Add(reader.GetInt32(0));
+            await using var command = connection.CreateReadOnlyCommand(sql);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                tables.Add(reader.GetInt32(0));
+            }
+        }
+        catch (SqlException)
+        {
+            return tables;
         }
 
         return tables;

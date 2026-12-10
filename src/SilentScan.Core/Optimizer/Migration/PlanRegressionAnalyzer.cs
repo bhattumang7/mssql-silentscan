@@ -523,7 +523,7 @@ public static class PlanRegressionAnalyzer
 
         var eqPreds = andPred.Children
             .OfType<ColumnComparisonPredicate>()
-            .Where(c => c.Operator == ComparisonOperator.Equal)
+            .Where(c => c.Operator == ComparisonOperator.Equal && IsOrderableEmpiricalColumn(table.FindColumn(c.ColumnName)))
             .ToList();
         var cols = eqPreds
             .Select(c => c.ColumnName)
@@ -556,6 +556,23 @@ public static class PlanRegressionAnalyzer
 
         var combined = FilterCardinalityEstimator.CombineAnd(sels, defaultOpts);
         return Math.Max(1.0, baseRows * combined);
+    }
+
+    private static bool IsOrderableEmpiricalColumn(CatalogColumn? column)
+    {
+        if (column?.Type is null || column.Type.IsMax)
+        {
+            return false;
+        }
+
+        return column.Type.Category is not (SilentScan.Core.TypeInference.SqlTypeCategory.Text
+            or SilentScan.Core.TypeInference.SqlTypeCategory.NText
+            or SilentScan.Core.TypeInference.SqlTypeCategory.Image
+            or SilentScan.Core.TypeInference.SqlTypeCategory.Xml
+            or SilentScan.Core.TypeInference.SqlTypeCategory.Json
+            or SilentScan.Core.TypeInference.SqlTypeCategory.Vector
+            or SilentScan.Core.TypeInference.SqlTypeCategory.Geometry
+            or SilentScan.Core.TypeInference.SqlTypeCategory.Geography);
     }
 
     private static double? TryResolveAscendingKeyRows(

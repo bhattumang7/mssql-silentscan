@@ -33,7 +33,13 @@ public static class SqlScriptParser
 
     private static SqlParseResult Parse(string sourcePath, string sql, bool initialQuotedIdentifiers, int? compatibilityLevel)
     {
-        return ParseWithParser(sourcePath, sql, CreateParser(compatibilityLevel, initialQuotedIdentifiers));
+        var result = ParseWithParser(sourcePath, sql, CreateParser(compatibilityLevel, initialQuotedIdentifiers));
+        if (result.Errors.Count > 0 && compatibilityLevel is < 180)
+        {
+            result = Better(result, ParseWithParser(sourcePath, sql, new TSql180Parser(initialQuotedIdentifiers)));
+        }
+
+        return result;
     }
 
     private static SqlParseResult ParseWithParser(string sourcePath, string sql, TSqlParser parser)

@@ -51,13 +51,17 @@ public static class SampleDataStatisticsReader
 
         var validatedColumns = ValidateColumns(table, columnNames);
         var tableRef = FormatTableReference(table);
+        var sampleClause = table.RowCount is > 100_000 ? " TABLESAMPLE (100000 ROWS)" : string.Empty;
+        var quotedColumns = string.Join(", ", validatedColumns.Select(QuoteIdentifier));
+        var nonNullPredicate = string.Join(" AND ", validatedColumns.Select(c => $"{QuoteIdentifier(c)} IS NOT NULL"));
 
         var distinctExpressions = string.Join(
             ", ",
             validatedColumns.Select(c => $"COUNT_BIG(DISTINCT {QuoteIdentifier(c)})"));
-        var summarySql = $"SELECT COUNT_BIG(*), {distinctExpressions} FROM {tableRef};";
+        var summarySql = $"SELECT COUNT_BIG(*), SUM(CASE WHEN {nonNullPredicate} THEN CAST(1 AS BIGINT) ELSE CAST(0 AS BIGINT) END), {distinctExpressions} FROM {tableRef} WITH (NOLOCK){sampleClause} OPTION (MAXDOP 1);";
 
         long totalRows;
+        long nonNullRows;
         var distinctByColumn = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
         await using (var command = connection.CreateReadOnlyCommand(summarySql))
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
@@ -73,15 +77,14 @@ public static class SampleDataStatisticsReader
                 return null;
             }
 
+            nonNullRows = await reader.IsDBNullAsync(1, cancellationToken) ? 0L : reader.GetInt64(1);
             for (var i = 0; i < validatedColumns.Count; i++)
             {
-                distinctByColumn[validatedColumns[i]] = reader.GetInt64(i + 1);
+                distinctByColumn[validatedColumns[i]] = reader.GetInt64(i + 2);
             }
         }
 
-        var quotedColumns = string.Join(", ", validatedColumns.Select(QuoteIdentifier));
-        var nonNullPredicate = string.Join(" AND ", validatedColumns.Select(c => $"{QuoteIdentifier(c)} IS NOT NULL"));
-        var jointSql = $"SELECT COUNT_BIG(*) FROM (SELECT DISTINCT {quotedColumns} FROM {tableRef} WHERE {nonNullPredicate}) AS d;";
+        var jointSql = $"SELECT COUNT_BIG(*) FROM (SELECT DISTINCT {quotedColumns} FROM {tableRef} WITH (NOLOCK){sampleClause} WHERE {nonNullPredicate}) AS d OPTION (MAXDOP 1);";
 
         long jointDistinctCount;
         await using (var jointCommand = connection.CreateReadOnlyCommand(jointSql))
@@ -97,7 +100,8 @@ public static class SampleDataStatisticsReader
             independenceSelectivity *= 1.0 / distinct;
         }
 
-        var empiricalJointSelectivity = jointDistinctCount > 0 ? 1.0 / jointDistinctCount : 0.0;
+        var nonNullFraction = totalRows > 0 ? Math.Clamp((double)nonNullRows / totalRows, 0.0, 1.0) : 0.0;
+        var empiricalJointSelectivity = jointDistinctCount > 0 ? nonNullFraction / jointDistinctCount : 0.0;
         var correlationRatio = independenceSelectivity > 0
             ? empiricalJointSelectivity / independenceSelectivity
             : 1.0;
@@ -136,14 +140,16 @@ public static class SampleDataStatisticsReader
         var leftRef = FormatTableReference(leftTable);
         var rightRef = FormatTableReference(rightTable);
 
-        var leftRows = await ExecuteCountAsync(connection, $"SELECT COUNT_BIG(*) FROM {leftRef};", cancellationToken);
-        var rightRows = await ExecuteCountAsync(connection, $"SELECT COUNT_BIG(*) FROM {rightRef};", cancellationToken);
+        var leftSample = leftTable.RowCount is > 100_000 ? " TABLESAMPLE (100000 ROWS)" : string.Empty;
+        var rightSample = rightTable.RowCount is > 100_000 ? " TABLESAMPLE (100000 ROWS)" : string.Empty;
+        var leftRows = await ExecuteCountAsync(connection, $"SELECT COUNT_BIG(*) FROM {leftRef} WITH (NOLOCK){leftSample} OPTION (MAXDOP 1);", cancellationToken);
+        var rightRows = await ExecuteCountAsync(connection, $"SELECT COUNT_BIG(*) FROM {rightRef} WITH (NOLOCK){rightSample} OPTION (MAXDOP 1);", cancellationToken);
         if (leftRows < minimumSampleRows || rightRows < minimumSampleRows)
         {
             return null;
         }
 
-        var joinSql = $"SELECT COUNT_BIG(*) FROM {leftRef} AS l INNER JOIN {rightRef} AS r ON l.{QuoteIdentifier(leftCol)} = r.{QuoteIdentifier(rightCol)};";
+        var joinSql = $"SELECT COUNT_BIG(*) FROM {leftRef} AS l WITH (NOLOCK){leftSample} INNER JOIN {rightRef} AS r WITH (NOLOCK){rightSample} ON l.{QuoteIdentifier(leftCol)} = r.{QuoteIdentifier(rightCol)} OPTION (MAXDOP 1);";
         var joinRows = await ExecuteCountAsync(connection, joinSql, cancellationToken);
 
         var product = (double)leftRows * rightRows;
@@ -176,7 +182,7 @@ public static class SampleDataStatisticsReader
         var quotedCol = QuoteIdentifier(col);
 
         object? actualMax;
-        await using (var maxCommand = connection.CreateReadOnlyCommand($"SELECT MAX({quotedCol}) FROM {tableRef};"))
+        await using (var maxCommand = connection.CreateReadOnlyCommand($"SELECT MAX({quotedCol}) FROM {tableRef} WITH (NOLOCK) OPTION (MAXDOP 1);"))
         {
             var raw = await maxCommand.ExecuteScalarAsync(cancellationToken);
             actualMax = raw is DBNull ? null : raw;
@@ -201,7 +207,7 @@ public static class SampleDataStatisticsReader
                 RowsAboveHistogramMax: 0);
         }
 
-        await using var aboveCommand = connection.CreateReadOnlyCommand($"SELECT COUNT_BIG(*) FROM {tableRef} WHERE {quotedCol} > @histMax;");
+        await using var aboveCommand = connection.CreateReadOnlyCommand($"SELECT COUNT_BIG(*) FROM {tableRef} WITH (NOLOCK) WHERE {quotedCol} > @histMax OPTION (MAXDOP 1);");
         AddTypedParameter(aboveCommand, "@histMax", histogramMax, table.FindColumn(columnName)?.Type);
         var rawAbove = await aboveCommand.ExecuteScalarAsync(cancellationToken);
         var rowsAbove = Convert.ToInt64(rawAbove, CultureInfo.InvariantCulture);

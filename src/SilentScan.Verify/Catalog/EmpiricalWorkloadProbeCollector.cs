@@ -181,7 +181,7 @@ public static class EmpiricalWorkloadProbeCollector
         HashSet<string> seenKeys)
     {
         if (predicate is ColumnComparisonPredicate { IsUnknownVariable: false, ConstantValue: not null } cmp
-            && cmp.Operator is ComparisonOperator.GreaterThan or ComparisonOperator.GreaterThanOrEqual
+            && cmp.Operator is ComparisonOperator.GreaterThan or ComparisonOperator.GreaterThanOrEqual or ComparisonOperator.Equal
             && IsOrderableColumn(table.FindColumn(cmp.ColumnName)))
         {
             var stat = HistogramEvaluator.FindLeadingColumnStatistics(table, cmp.ColumnName);

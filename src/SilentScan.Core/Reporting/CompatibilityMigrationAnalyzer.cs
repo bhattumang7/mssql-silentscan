@@ -15,7 +15,7 @@ public static class CompatibilityMigrationAnalyzer
 
     private const int Level130Boundary = 130;
 
-    private static readonly int[] RelevantGlobalTraceFlags = [2301, 2312, 2389, 2390, 2453, 4136, 4138, 4139, 4199, 8727, 9471, 9472, 9474, 9476, 9481, 9488, 9491, 10223, 11005, 11033, 11034, 11041, 11042, 11080];
+    private static readonly int[] RelevantGlobalTraceFlags = [139, 2301, 2312, 2384, 2385, 2386, 2389, 2390, 2453, 4131, 4136, 4137, 4138, 4139, 4199, 8727, 9471, 9472, 9473, 9474, 9476, 9481, 9488, 9489, 9491, 10074, 10223, 11005, 11033, 11034, 11041, 11042, 11080];
 
     private static readonly string[] RelevantScopedConfigurations =
     [
@@ -23,13 +23,20 @@ public static class CompatibilityMigrationAnalyzer
         "DEFERRED_COMPILATION_TV",
         "INTERLEAVED_EXECUTION_TVF",
         "BATCH_MODE_ON_ROWSTORE",
+        "BATCH_MODE_ADAPTIVE_JOINS",
+        "BATCH_MODE_MEMORY_GRANT_FEEDBACK",
+        "ROW_MODE_MEMORY_GRANT_FEEDBACK",
         "PARAMETER_SNIFFING",
         "PARAMETER_SENSITIVE_PLAN_OPTIMIZATION",
         "OPTIONAL_PARAMETER_OPTIMIZATION",
-        "DISABLE_OPTIMIZER_ROWGOAL",
         "CE_FEEDBACK",
+        "CE_FEEDBACK_FOR_EXPRESSIONS",
+        "DOP_FEEDBACK",
         "MEMORY_GRANT_FEEDBACK_PERCENTILE_GRANT",
         "MEMORY_GRANT_FEEDBACK_PERSISTENCE",
+        "OPTIMIZED_PLAN_FORCING",
+        "OPTIMIZED_SP_EXECUTESQL",
+        "ISOLATE_SECURITY_POLICY_CARDINALITY",
     ];
 
     private static readonly HashSet<string> LiveOnlyScannerKeys = new(StringComparer.Ordinal)
@@ -68,13 +75,21 @@ public static class CompatibilityMigrationAnalyzer
         var crossing130 = currentLevel is { } cur && cur < Level130Boundary && targetLevel >= Level130Boundary;
 
         var currentItems = ExtractItems(currentReport, includeAdvisorySilentChanges: true, out var currentAdvisorySilent);
-        var targetWithPinsItems = ExtractItems(targetReportWithPins, includeAdvisorySilentChanges: false, out _);
+        var targetWithPinsItems = ExtractItems(targetReportWithPins, includeAdvisorySilentChanges: true, out var targetAdvisorySilent);
         var targetWithoutPinsItems = ExtractItems(targetReportWithoutPins, includeAdvisorySilentChanges: false, out _);
 
         var silentResultChanges = currentAdvisorySilent
             .Where(item => currentLevel is { } curLevel && curLevel < item.BoundaryLevel && targetLevel >= item.BoundaryLevel)
             .Select(item => item.Change)
             .ToList();
+        if (currentLevel is { } curDown)
+        {
+            silentResultChanges.AddRange(
+                targetAdvisorySilent
+                    .Where(item => curDown >= item.BoundaryLevel && targetLevel < item.BoundaryLevel)
+                    .Select(item => item.Change));
+        }
+
         var (resolved, blockedByPin) = ClassifyCurrentItems(currentItems, targetWithPinsItems, targetWithoutPinsItems);
         var introduced = CollectIntroduced(currentItems, targetWithPinsItems, crossing130, silentResultChanges);
 
@@ -159,10 +174,22 @@ public static class CompatibilityMigrationAnalyzer
         List<MigrationFindingChange> silentResultChanges)
     {
         var remainingCurrent = CountKeys(currentItems);
+        var silentKeys = new HashSet<FindingKey>(silentResultChanges.Select(s => new FindingKey(s.RuleId, s.SourcePath, s.Line, s.Column)));
         var introduced = new List<MigrationFindingChange>();
 
-        foreach (var change in targetWithPinsItems.Where(item => !TryConsume(remainingCurrent, item.Key)).Select(item => item.Change))
+        foreach (var item in targetWithPinsItems)
         {
+            if (TryConsume(remainingCurrent, item.Key))
+            {
+                continue;
+            }
+
+            if (silentKeys.Contains(item.Key))
+            {
+                continue;
+            }
+
+            var change = item.Change;
             if (crossing130 && change.RuleId is FindingRuleIds.WriteLossTemporalPrecisionLossRuleId or FindingRuleIds.WriteLossTemporalScaleNarrowingRuleId)
             {
                 silentResultChanges.Add(change);

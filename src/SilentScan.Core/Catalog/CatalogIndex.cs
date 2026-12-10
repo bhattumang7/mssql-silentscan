@@ -19,6 +19,7 @@ public sealed record CatalogIndex(
     bool IsXmlIndex = false,
     bool IsSpatialIndex = false,
     bool IsJsonIndex = false,
+    bool IsVectorIndex = false,
     bool AllowRowLocks = true,
     bool AllowPageLocks = true,
     bool IsHash = false,

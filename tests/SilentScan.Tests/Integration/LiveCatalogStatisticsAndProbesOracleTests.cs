@@ -156,4 +156,48 @@ public sealed class LiveCatalogStatisticsAndProbesOracleTests : IAsyncLifetime
         Assert.Equal(200, Convert.ToInt32(ascending.HistogramMaxValue, CultureInfo.InvariantCulture));
         Assert.Equal(50L, ascending.RowsAboveHistogramMax);
     }
+
+    [Fact]
+    public async Task LiveCatalogReader_ReadsVectorDimension_TextCollation_AndCorrelationNullFraction()
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            CREATE TABLE dbo.Commit5Types (
+                Id INT NOT NULL PRIMARY KEY,
+                LegacyTxt TEXT COLLATE Latin1_General_BIN2 NULL,
+                Emb VECTOR(4) NULL,
+                CatA INT NULL,
+                CatB INT NULL
+            );
+            GO
+            WITH N AS (
+                SELECT TOP (200) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n
+                FROM sys.all_objects
+            )
+            INSERT INTO dbo.Commit5Types (Id, CatA, CatB)
+            SELECT n,
+                   CASE WHEN n <= 100 THEN NULL ELSE ((n - 1) % 5) + 1 END,
+                   CASE WHEN n <= 100 THEN NULL ELSE ((n - 1) % 5) + 1 END
+            FROM N;
+            """,
+            _databaseName);
+
+        var connectionString = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connectionString).ReadAsync();
+        var tbl = catalog.Find("dbo.Commit5Types")!;
+
+        var txtCol = tbl.FindColumn("LegacyTxt")!;
+        Assert.NotNull(txtCol.Type?.Collation);
+        Assert.Equal("Latin1_General_BIN2", txtCol.Type!.Collation!.Name);
+
+        var embCol = tbl.FindColumn("Emb")!;
+        Assert.Equal(SilentScan.Core.TypeInference.SqlTypeCategory.Vector, embCol.Type?.Category);
+        Assert.Equal(4, embCol.Type?.Length);
+
+        await using var connection = new SqlConnection(connectionString);
+        await connection.OpenAsync();
+        var probe = await SampleDataStatisticsReader.ProbeColumnCorrelationAsync(connection, tbl, ["CatA", "CatB"]);
+        Assert.NotNull(probe);
+        Assert.InRange(probe!.EmpiricalJointSelectivity, 0.09, 0.11);
+    }
 }

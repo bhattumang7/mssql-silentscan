@@ -243,4 +243,39 @@ public sealed class CompatibilityMigrationAdvisoryTests
 
         Assert.DoesNotContain(advisory.Resolved, r => r.RuleId.Contains("duplicate-index", StringComparison.Ordinal) || r.RuleId == "IndexDesignScanner");
     }
+
+    [Fact]
+    public void BoundaryCrossingLevelSemantics_ReportedOnlyInSilentResultChanges_NotDuplicatedInIntroduced()
+    {
+        const string sql = """
+            CREATE TABLE dbo.Evt (Id INT NOT NULL PRIMARY KEY, Dt DATETIME NOT NULL, Dt2 DATETIME2(7) NOT NULL);
+            GO
+            SELECT Id FROM dbo.Evt WHERE Dt = Dt2;
+            """;
+
+        var (results, catalog, lineage, current) = AnalyzeSql(sql, compatibilityLevel: 120);
+        var advisory = CompatibilityMigrationAnalyzer.Analyze(
+            results, catalog, lineage, current, new CompatibilityMigrationTarget(160, LegacyCardinalityEstimation: false));
+
+        Assert.NotEmpty(advisory.SilentResultChanges);
+        Assert.DoesNotContain(advisory.Introduced, i => advisory.SilentResultChanges.Any(s =>
+            s.RuleId == i.RuleId && s.SourcePath == i.SourcePath && s.Line == i.Line && s.Column == i.Column));
+    }
+
+    [Fact]
+    public void EnvironmentPins_IncludeAddedGlobalTraceFlags()
+    {
+        var (results, catalog, lineage, current) = AnalyzeSql(
+            "SELECT 1;",
+            compatibilityLevel: 160,
+            configureCatalog: cat => cat.EnabledGlobalTraceFlags = new HashSet<int> { 139, 2384, 4137, 9489 });
+
+        var advisory = CompatibilityMigrationAnalyzer.Analyze(
+            results, catalog, lineage, current, new CompatibilityMigrationTarget(170, LegacyCardinalityEstimation: false));
+
+        Assert.Contains(139, advisory.EnvironmentPins.ActiveGlobalTraceFlags);
+        Assert.Contains(2384, advisory.EnvironmentPins.ActiveGlobalTraceFlags);
+        Assert.Contains(4137, advisory.EnvironmentPins.ActiveGlobalTraceFlags);
+        Assert.Contains(9489, advisory.EnvironmentPins.ActiveGlobalTraceFlags);
+    }
 }
