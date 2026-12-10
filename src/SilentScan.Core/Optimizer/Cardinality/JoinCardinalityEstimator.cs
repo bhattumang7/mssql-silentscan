@@ -132,7 +132,7 @@ public static class JoinCardinalityEstimator
             double semiSimpleSel;
             if (eqOnly.Count > 0 && (options.EffectiveCompatibilityLevel >= 130 || options.QueryOptimizerHotfixesEnabled))
             {
-                semiSimpleSel = EstimateSemiJoinSelectivity(left, right, eqOnly, isLeftExposed, options);
+                semiSimpleSel = EstimateSemiJoinSelectivity(left, right, eqOnly, isLeftExposed, isAnti: false, options);
             }
             else
             {
@@ -145,11 +145,10 @@ public static class JoinCardinalityEstimator
                 : Math.Max(0.0, semiRaw);
         }
 
-        var semiSel = EstimateSemiJoinSelectivity(left, right, predicates, isLeftExposed, options);
-        var boundedSemi = other.FilteredRows <= 0.0 ? 0.0 : CardinalityConstants.ClampSelectivity(semiSel);
-        var effectiveSel = isAnti ? 1.0 - boundedSemi : boundedSemi;
+        var effectiveSel = EstimateSemiJoinSelectivity(left, right, predicates, isLeftExposed, isAnti, options);
+        var boundedSel = other.FilteredRows <= 0.0 ? (isAnti ? 1.0 : 0.0) : CardinalityConstants.ClampSelectivity(effectiveSel);
 
-        var raw = exposed.FilteredRows * CardinalityConstants.ClampSelectivity(effectiveSel);
+        var raw = exposed.FilteredRows * boundedSel;
         return applyFloor
             ? CardinalityConstants.ApplyRowFloor(raw, options.DisableOneRowFloor)
             : Math.Max(0.0, raw);
@@ -269,11 +268,6 @@ public static class JoinCardinalityEstimator
             right.Table, rightCols, right.BaseRows, rightRows, options);
 
         var sel = 1.0 / Math.Max(1.0, Math.Max(leftDistinct, rightDistinct));
-        foreach (var pred in eqPreds)
-        {
-            sel = Math.Min(sel, EstimateSinglePredicateInnerSelectivity(left, right, pred, options));
-        }
-
         return CardinalityConstants.ClampSelectivity(sel);
     }
 
@@ -353,6 +347,7 @@ public static class JoinCardinalityEstimator
         JoinInput right,
         IReadOnlyList<JoinPredicate> predicates,
         bool isLeftExposed,
+        bool isAnti,
         CardinalityModelOptions options)
     {
         var useSimple = UseSimpleContainment(options);
@@ -363,6 +358,7 @@ public static class JoinCardinalityEstimator
         var otherPreds = predicates.Where(p => p.Operator != ComparisonOperator.Equal).ToList();
 
         var selectivity = 1.0;
+        double? distinctCountFloorDExposed = null;
         if (eqPreds.Count > 1)
         {
             var exposedCols = eqPreds.Select(p => isLeftExposed ? p.LeftColumnName : p.RightColumnName).ToList();
@@ -385,16 +381,23 @@ public static class JoinCardinalityEstimator
                 }
             }
 
-            foreach (var eq in eqPreds)
+            if (options.Estimator == CardinalityEstimator.Legacy)
             {
-                multiSel = Math.Min(multiSel, EstimateSingleSemiJoinEqualitySelectivity(exposed, other, eq, isLeftExposed, useSimple, options));
+                foreach (var eq in eqPreds)
+                {
+                    multiSel = Math.Min(multiSel, EstimateSingleSemiJoinEqualitySelectivity(exposed, other, eq, isLeftExposed, useSimple, options, out _));
+                }
+            }
+            else
+            {
+                distinctCountFloorDExposed = dExposed;
             }
 
             selectivity *= multiSel;
         }
         else if (eqPreds.Count == 1)
         {
-            selectivity *= EstimateSingleSemiJoinEqualitySelectivity(exposed, other, eqPreds[0], isLeftExposed, useSimple, options);
+            selectivity *= EstimateSingleSemiJoinEqualitySelectivity(exposed, other, eqPreds[0], isLeftExposed, useSimple, options, out distinctCountFloorDExposed);
         }
 
         foreach (var pred in otherPreds)
@@ -402,7 +405,21 @@ public static class JoinCardinalityEstimator
             selectivity *= EstimateSingleSemiJoinNonEqualitySelectivity(exposed, other, pred, isLeftExposed, options);
         }
 
-        return CardinalityConstants.ClampSelectivity(selectivity);
+        var boundedSemi = CardinalityConstants.ClampSelectivity(selectivity);
+        if (!isAnti)
+        {
+            return boundedSemi;
+        }
+
+        if (distinctCountFloorDExposed is > 0.0 && otherPreds.Count == 0 && options.Estimator == CardinalityEstimator.New)
+        {
+            var dExp = distinctCountFloorDExposed.Value;
+            var matchedDistinct = dExp * boundedSemi;
+            var unmatchedDistinct = Math.Max(Math.Min(dExp, 1.0), dExp - matchedDistinct);
+            return CardinalityConstants.ClampSelectivity(unmatchedDistinct / Math.Max(1.0, dExp));
+        }
+
+        return CardinalityConstants.ClampSelectivity(1.0 - boundedSemi);
     }
 
     private static double EstimateSingleSemiJoinNonEqualitySelectivity(
@@ -469,8 +486,10 @@ public static class JoinCardinalityEstimator
         JoinPredicate pred,
         bool isLeftExposed,
         bool useSimple,
-        CardinalityModelOptions options)
+        CardinalityModelOptions options,
+        out double? distinctCountDExposed)
     {
+        distinctCountDExposed = null;
         var exposedCol = isLeftExposed ? pred.LeftColumnName : pred.RightColumnName;
         var otherCol = isLeftExposed ? pred.RightColumnName : pred.LeftColumnName;
         var exposedStat = HistogramEvaluator.FindLeadingColumnStatistics(exposed.Table, exposedCol);
@@ -506,6 +525,7 @@ public static class JoinCardinalityEstimator
         var cOther = Math.Max(1.0, useSimple ? other.FilteredRows : other.BaseRows);
         var dExposed = resolvedExposed ?? Math.Sqrt(cExposed);
         var dOther = resolvedOther ?? Math.Sqrt(cOther);
+        distinctCountDExposed = dExposed;
 
         var baseSel = CardinalityConstants.ClampSelectivity(Math.Min(dExposed, dOther) / Math.Max(1.0, dExposed));
         if (!useSimple && other.FilteredRows < other.BaseRows)
@@ -541,6 +561,7 @@ public static class JoinCardinalityEstimator
             return CardinalityConstants.SelectivityEqual;
         }
 
+        var coarseAlignment = !options.UseFineHistogramJoinAlignment;
         var boundaries = options.UseFineHistogramJoinAlignment
             ? CollectMergedBoundaries(exposedSteps, otherSteps)
             : CollectCoarseBoundaries(exposedSteps, otherSteps);
@@ -549,8 +570,8 @@ public static class JoinCardinalityEstimator
 
         foreach (var bound in boundaries)
         {
-            var eInt = SliceStep(exposedSteps, prevBound, bound);
-            var oInt = SliceStep(otherSteps, prevBound, bound);
+            var eInt = SliceStep(exposedSteps, prevBound, bound, coarseAlignment);
+            var oInt = SliceStep(otherSteps, prevBound, bound, coarseAlignment);
 
             if (eInt.RangeDistinct > 0 && oInt.RangeDistinct > 0)
             {
@@ -608,6 +629,7 @@ public static class JoinCardinalityEstimator
             return 1.0 / Math.Max(leftTotalBase, rightTotalBase);
         }
 
+        var coarseAlignment = !options.UseFineHistogramJoinAlignment;
         var boundaries = options.UseFineHistogramJoinAlignment
             ? CollectMergedBoundaries(leftSteps, rightSteps)
             : CollectCoarseBoundaries(leftSteps, rightSteps);
@@ -616,8 +638,8 @@ public static class JoinCardinalityEstimator
 
         foreach (var bound in boundaries)
         {
-            var leftInterval = SliceStep(leftSteps, prevBound, bound);
-            var rightInterval = SliceStep(rightSteps, prevBound, bound);
+            var leftInterval = SliceStep(leftSteps, prevBound, bound, coarseAlignment);
+            var rightInterval = SliceStep(rightSteps, prevBound, bound, coarseAlignment);
 
             if (leftInterval.RangeDistinct > 0 && rightInterval.RangeDistinct > 0)
             {
@@ -826,7 +848,8 @@ public static class JoinCardinalityEstimator
     private static (double RangeRows, double RangeDistinct, double BoundaryEqualRows) SliceStep(
         List<CatalogHistogramStep> steps,
         object? prevBound,
-        object bound)
+        object bound,
+        bool coarseAlignment = false)
     {
         var boundaryEq = 0.0;
         var rangeRows = 0.0;
@@ -837,7 +860,8 @@ public static class JoinCardinalityEstimator
         {
             var stepHigh = step.RangeHighKey!;
             var cmpHighToBound = HistogramEvaluator.CompareKeys(stepHigh, bound);
-            if (cmpHighToBound == 0)
+            var emitStandaloneBoundary = !coarseAlignment || stepLow is null;
+            if (cmpHighToBound == 0 && emitStandaloneBoundary)
             {
                 boundaryEq = step.EqualRows;
             }
@@ -857,7 +881,7 @@ public static class JoinCardinalityEstimator
             rangeRows += step.RangeRows * frac;
             rangeDistinct += step.DistinctRangeRows * frac;
 
-            if (cmpHighToBound < 0 && step.EqualRows > 0.0)
+            if ((cmpHighToBound < 0 || (cmpHighToBound == 0 && !emitStandaloneBoundary)) && step.EqualRows > 0.0)
             {
                 rangeRows += step.EqualRows;
                 rangeDistinct += 1.0;

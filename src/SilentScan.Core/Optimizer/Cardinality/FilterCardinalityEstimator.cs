@@ -288,12 +288,6 @@ public static class FilterCardinalityEstimator
                 }
 
                 var eqSel = EstimateComparison(table, cmp with { Operator = ComparisonOperator.Equal, IsDistinctFrom = false }, tableRows, options, statOverride);
-                if (options.Estimator == CardinalityEstimator.New && options.EffectiveCompatibilityLevel >= 170)
-                {
-                    var nullProb = stat is not null ? HistogramEvaluator.NullProbability(stat, tableRows) : 0.0;
-                    return CardinalityConstants.ClampSelectivity(1.0 - nullProb - eqSel);
-                }
-
                 return CardinalityConstants.ClampSelectivity(1.0 - eqSel);
             }
         }
@@ -563,20 +557,7 @@ public static class FilterCardinalityEstimator
         var stat = ResolveStatForColumn(table, inList.ColumnName, statOverride);
         if (stat is not null)
         {
-            var sum = 0.0;
-            var seen = new List<object?>();
-            foreach (var val in inList.Values)
-            {
-                if (val is null || seen.Any(existing => HistogramEvaluator.CompareKeys(existing, val) == 0))
-                {
-                    continue;
-                }
-
-                seen.Add(val);
-                sum += HistogramEvaluator.EvaluateEquality(stat, val, tableRows, options);
-            }
-
-            return CardinalityConstants.ClampSelectivity(sum);
+            return HistogramEvaluator.EvaluateInList(stat, inList.Values, tableRows, options);
         }
 
         var distinctCount = CountDistinctConstants(inList.Values);

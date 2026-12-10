@@ -184,9 +184,58 @@ public static class GroupByAndTopCardinalityEstimator
             return CardinalityConstants.ApplyRowFloor(scaled, options.DisableOneRowFloor);
         }
 
+        var remainingCols = new HashSet<string>(groupByColumns, StringComparer.OrdinalIgnoreCase);
         var noStatsCount = 0;
         var columnDistincts = new List<double>(groupByColumns.Count);
-        foreach (var col in groupByColumns)
+
+        while (remainingCols.Count >= 2)
+        {
+            CatalogDensityVectorEntry? bestEntry = null;
+            foreach (var stat in table.EffectiveStatistics)
+            {
+                if (stat.FilterDefinition is not null)
+                {
+                    continue;
+                }
+
+                foreach (var entry in stat.DensityVector)
+                {
+                    if (entry.Columns.Count < 2 || entry.AllDensity <= 0.0 || entry.Columns.Count > remainingCols.Count)
+                    {
+                        continue;
+                    }
+
+                    if (!entry.Columns.All(remainingCols.Contains))
+                    {
+                        continue;
+                    }
+
+                    if (bestEntry is null
+                        || entry.Columns.Count > bestEntry.Columns.Count
+                        || (entry.Columns.Count == bestEntry.Columns.Count && entry.AllDensity < bestEntry.AllDensity))
+                    {
+                        bestEntry = entry;
+                    }
+                }
+            }
+
+            if (bestEntry is null)
+            {
+                break;
+            }
+
+            var subsetBaseDistinct = Math.Clamp(1.0 / bestEntry.AllDensity, 1.0, safeBase);
+            var subsetScaled = safeFiltered < safeBase
+                ? ScaleDistinctCountForFilter(safeBase, subsetBaseDistinct, safeFiltered, options.Estimator)
+                : Math.Min(subsetBaseDistinct, safeFiltered);
+            columnDistincts.Add(Math.Max(1.0, subsetScaled));
+            foreach (var col in bestEntry.Columns)
+            {
+                remainingCols.Remove(col);
+            }
+        }
+
+        foreach (var col in remainingCols)
         {
             var stat = HistogramEvaluator.FindLeadingColumnStatistics(table, col);
             if (stat is null)

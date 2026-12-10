@@ -232,6 +232,78 @@ public static class HistogramEvaluator
         return isNotNull ? CardinalityConstants.ClampSelectivity(1.0 - nullProb) : nullProb;
     }
 
+    public static double EvaluateInList(
+        CatalogStatisticsInfo stat,
+        IReadOnlyList<object?> values,
+        double tableRows,
+        CardinalityModelOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(stat);
+        var total = TotalHistogramRows(stat, tableRows);
+        var nonNullSteps = stat.HistogramSteps.Where(s => s.RangeHighKey is not null).ToList();
+        if (nonNullSteps.Count == 0 || total <= 0)
+        {
+            return 0.0;
+        }
+
+        var minKey = nonNullSteps[0].RangeHighKey;
+        var maxKey = nonNullSteps[^1].RangeHighKey;
+        var seen = new List<object?>();
+        var sum = 0.0;
+        var anyInRange = false;
+        var anyOutOfRange = false;
+
+        foreach (var val in values)
+        {
+            if (val is null || seen.Any(existing => CompareKeys(existing, val) == 0))
+            {
+                continue;
+            }
+
+            seen.Add(val);
+            if (CompareKeys(val, minKey) < 0 || CompareKeys(val, maxKey) > 0)
+            {
+                anyOutOfRange = true;
+                continue;
+            }
+
+            anyInRange = true;
+            sum += EvaluateInRangeEquality(nonNullSteps, val, total);
+        }
+
+        if (!anyInRange && anyOutOfRange)
+        {
+            return EvaluateOutOfRangeEquality(stat, total, options);
+        }
+
+        return CardinalityConstants.ClampSelectivity(sum);
+    }
+
+    private static double EvaluateInRangeEquality(
+        List<CatalogHistogramStep> nonNullSteps,
+        object value,
+        double total)
+    {
+        foreach (var step in nonNullSteps)
+        {
+            var cmp = CompareKeys(value, step.RangeHighKey);
+            if (cmp == 0)
+            {
+                return CardinalityConstants.ClampSelectivity(step.EqualRows / total);
+            }
+
+            if (cmp < 0)
+            {
+                var avg = step.AverageRangeRows > 0
+                    ? step.AverageRangeRows
+                    : (step.DistinctRangeRows > 0 ? step.RangeRows / step.DistinctRangeRows : 0.0);
+                return CardinalityConstants.ClampSelectivity(avg / total);
+            }
+        }
+
+        return 0.0;
+    }
+
     public static double EvaluateEquality(
         CatalogStatisticsInfo stat,
         object? value,
@@ -471,7 +543,26 @@ public static class HistogramEvaluator
 
         if (currAboveLow && prevBelowHigh && step.RangeRows > 0)
         {
-            if (prevKey is not null
+            var lowStrictInterior = low is not null && prevKey is not null
+                && CompareKeys(low, prevKey) > 0 && CompareKeys(low, currKey) < 0;
+            var highStrictInterior = high is not null && prevKey is not null
+                && CompareKeys(high, prevKey) > 0 && CompareKeys(high, currKey) < 0;
+            var sameInteriorPoint = lowStrictInterior && highStrictInterior && CompareKeys(low, high) == 0;
+            var interiorEndpoints = sameInteriorPoint
+                ? 1
+                : (lowStrictInterior ? 1 : 0) + (highStrictInterior ? 1 : 0);
+            var includedEndpoints = sameInteriorPoint
+                ? (lowInclusive && highInclusive ? 1 : 0)
+                : (lowStrictInterior && lowInclusive ? 1 : 0) + (highStrictInterior && highInclusive ? 1 : 0);
+
+            if (interiorEndpoints > 0 && step.DistinctRangeRows <= interiorEndpoints)
+            {
+                if (includedEndpoints > 0)
+                {
+                    contribution += Math.Clamp(includedEndpoints * (step.RangeRows / interiorEndpoints), 0.0, step.RangeRows);
+                }
+            }
+            else if (prevKey is not null
                 && TryGetExactInteger(prevKey, out var prevInt)
                 && TryGetExactInteger(currKey, out var currInt)
                 && (low is null || TryGetExactInteger(low, out _))
@@ -480,30 +571,58 @@ public static class HistogramEvaluator
                 var interiorCount = (currInt - prevInt) - 1;
                 if (interiorCount > 0)
                 {
-                    var effLow = prevInt + 1;
-                    if (low is not null && TryGetExactInteger(low, out var lowInt))
+                    if (interiorEndpoints > 0)
                     {
-                        var minAllowed = lowInclusive ? lowInt : lowInt + 1;
-                        if (minAllowed > effLow)
+                        var avgRange = step.AverageRangeRows > 0.0
+                            ? step.AverageRangeRows
+                            : (step.DistinctRangeRows > 0.0 ? step.RangeRows / step.DistinctRangeRows : 0.0);
+                        var endpointContrib = includedEndpoints * avgRange;
+                        var remainingPool = Math.Max(0.0, step.RangeRows - interiorEndpoints * avgRange);
+                        var openTotalSlots = interiorCount - interiorEndpoints;
+                        var openContrib = 0.0;
+                        if (openTotalSlots > 0 && remainingPool > 0.0 && !sameInteriorPoint)
                         {
-                            effLow = minAllowed;
+                            var openLow = lowStrictInterior && TryGetExactInteger(low!, out var lowIntVal)
+                                ? lowIntVal + 1
+                                : prevInt + 1;
+                            var openHigh = highStrictInterior && TryGetExactInteger(high!, out var highIntVal)
+                                ? highIntVal - 1
+                                : currInt - 1;
+                            if (openLow <= openHigh)
+                            {
+                                openContrib = ((double)(openHigh - openLow + 1) / openTotalSlots) * remainingPool;
+                            }
                         }
-                    }
 
-                    var effHigh = currInt - 1;
-                    if (high is not null && TryGetExactInteger(high, out var highInt))
+                        contribution += Math.Clamp(endpointContrib + openContrib, 0.0, step.RangeRows);
+                    }
+                    else
                     {
-                        var maxAllowed = highInclusive ? highInt : highInt - 1;
-                        if (maxAllowed < effHigh)
+                        var effLow = prevInt + 1;
+                        if (low is not null && TryGetExactInteger(low, out var lowInt))
                         {
-                            effHigh = maxAllowed;
+                            var minAllowed = lowInclusive ? lowInt : lowInt + 1;
+                            if (minAllowed > effLow)
+                            {
+                                effLow = minAllowed;
+                            }
                         }
-                    }
 
-                    if (effLow <= effHigh)
-                    {
-                        var discreteFrac = (double)(effHigh - effLow + 1) / interiorCount;
-                        contribution += Math.Clamp(discreteFrac * step.RangeRows, 0.0, step.RangeRows);
+                        var effHigh = currInt - 1;
+                        if (high is not null && TryGetExactInteger(high, out var highInt))
+                        {
+                            var maxAllowed = highInclusive ? highInt : highInt - 1;
+                            if (maxAllowed < effHigh)
+                            {
+                                effHigh = maxAllowed;
+                            }
+                        }
+
+                        if (effLow <= effHigh)
+                        {
+                            var discreteFrac = (double)(effHigh - effLow + 1) / interiorCount;
+                            contribution += Math.Clamp(discreteFrac * step.RangeRows, 0.0, step.RangeRows);
+                        }
                     }
                 }
             }
@@ -512,27 +631,21 @@ public static class HistogramEvaluator
                 var lowFrac = ComputeLowFraction(prevKey, currKey, low);
                 var highFrac = ComputeHighFraction(prevKey, currKey, high);
                 var spanFrac = Math.Max(0.0, highFrac - lowFrac);
-                var rangeContrib = spanFrac * step.RangeRows;
 
-                var avgRange = step.AverageRangeRows > 0.0
-                    ? step.AverageRangeRows
-                    : (step.DistinctRangeRows > 0.0 ? step.RangeRows / step.DistinctRangeRows : 0.0);
-                var lowStrictInterior = low is not null && prevKey is not null
-                    && CompareKeys(low, prevKey) > 0 && CompareKeys(low, currKey) < 0;
-                var highStrictInterior = high is not null && prevKey is not null
-                    && CompareKeys(high, prevKey) > 0 && CompareKeys(high, currKey) < 0;
-
-                if (lowStrictInterior && lowInclusive)
+                if (interiorEndpoints > 0)
                 {
-                    rangeContrib += avgRange;
+                    var avgRange = step.AverageRangeRows > 0.0
+                        ? step.AverageRangeRows
+                        : (step.DistinctRangeRows > 0.0 ? step.RangeRows / step.DistinctRangeRows : 0.0);
+                    var endpointContrib = includedEndpoints * avgRange;
+                    var remainingPool = Math.Max(0.0, step.RangeRows - interiorEndpoints * avgRange);
+                    var openContrib = sameInteriorPoint ? 0.0 : spanFrac * remainingPool;
+                    contribution += Math.Clamp(endpointContrib + openContrib, 0.0, step.RangeRows);
                 }
-
-                if (highStrictInterior && highInclusive)
+                else
                 {
-                    rangeContrib += avgRange;
+                    contribution += Math.Clamp(spanFrac * step.RangeRows, 0.0, step.RangeRows);
                 }
-
-                contribution += Math.Clamp(rangeContrib, 0.0, step.RangeRows);
             }
         }
 
