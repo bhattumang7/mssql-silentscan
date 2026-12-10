@@ -138,14 +138,14 @@ public sealed class LiveCatalogReader
             catalog.AddSequenceType(qualifiedName, sequenceType);
         }
 
-        foreach (var (schemaName, typeName, columns) in await ReadTableTypesAsync(connection, catalog.Skipped, cancellationToken))
+        foreach (var (schemaName, typeName, columns, typeIndexes) in await ReadTableTypesAsync(connection, catalog.Skipped, cancellationToken))
         {
             catalog.AddOrReplace(new CatalogTable(
                 SchemaName: schemaName,
                 Name: typeName,
                 Kind: CatalogTableKind.TableType,
                 Columns: columns,
-                Indexes: [],
+                Indexes: typeIndexes,
                 SourcePath: $"{schemaName}.{typeName}",
                 SourceLine: 0));
         }
@@ -732,57 +732,106 @@ public sealed class LiveCatalogReader
         return [.. byFunction.Values];
     }
 
-    private static async Task<List<(string SchemaName, string TypeName, List<CatalogColumn> Columns)>> ReadTableTypesAsync(
+    private static async Task<List<(string SchemaName, string TypeName, List<CatalogColumn> Columns, List<CatalogIndex> Indexes)>> ReadTableTypesAsync(
         SqlConnection connection, SkipLedger skipLedger, CancellationToken cancellationToken)
     {
         const string sql = """
-            SELECT tt.user_type_id, s.name AS schema_name, tt.name AS type_name, c.name AS column_name,
-                   COALESCE(bt.name, ty.name) AS column_type_name, c.max_length, c.precision, c.scale, c.collation_name, c.is_nullable
+            SELECT tt.user_type_id, tt.type_table_object_id, s.name AS schema_name, tt.name AS type_name, c.name AS column_name,
+                   COALESCE(bt.name, ty.name) AS column_type_name, c.max_length, c.precision, c.scale, c.collation_name, c.is_nullable,
+                   c.is_identity, c.is_computed, COALESCE(cc.is_persisted, CAST(0 AS bit)) AS is_persisted, c.is_ansi_padded
             FROM sys.table_types tt
             JOIN sys.schemas s ON s.schema_id = tt.schema_id
             JOIN sys.columns c ON c.object_id = tt.type_table_object_id
             JOIN sys.types ty ON ty.user_type_id = c.user_type_id
             LEFT JOIN sys.types bt ON bt.user_type_id = ty.system_type_id AND ty.is_user_defined = 1 AND ty.is_assembly_type = 0 AND ty.is_table_type = 0
+            LEFT JOIN sys.computed_columns cc ON cc.object_id = c.object_id AND cc.column_id = c.column_id
             WHERE tt.is_user_defined = 1
             ORDER BY tt.user_type_id, c.column_id;
             """;
 
-        await using var command = connection.CreateReadOnlyCommand(sql);
+        var byType = new Dictionary<int, (int TypeTableObjectId, string SchemaName, string TypeName, List<CatalogColumn> Columns)>();
+        await using (var command = connection.CreateReadOnlyCommand(sql))
+        await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
+        {
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                var userTypeId = reader.GetInt32(0);
+                var typeTableObjectId = reader.GetInt32(1);
+                var schemaName = reader.GetString(2);
+                var typeName = reader.GetString(3);
+                var columnName = reader.GetString(4);
+                var columnTypeName = reader.GetString(5);
+                var maxLength = reader.GetInt16(6);
+                var precision = reader.GetByte(7);
+                var scale = reader.GetByte(8);
+                var collationName = await reader.IsDBNullAsync(9, cancellationToken) ? null : reader.GetString(9);
+                var isNullable = reader.GetBoolean(10);
+                var isIdentity = reader.GetBoolean(11);
+                var isComputed = reader.GetBoolean(12);
+                var isPersisted = reader.GetBoolean(13);
+                var isAnsiPadded = reader.GetBoolean(14);
 
-        var byType = new Dictionary<int, (string SchemaName, string TypeName, List<CatalogColumn> Columns)>();
+                var type = LiveTypeMapper.BuildType(columnTypeName, maxLength, precision, scale, collationName);
+                if (type is null)
+                {
+                    skipLedger.Record(
+                        AnalysisPass.Catalog, $"{schemaName}.{typeName}", 0, 0,
+                        "live column type",
+                        $"'{columnName}' has sys.types name '{columnTypeName}', which this pass does not map to a scalar comparison type (CLR UDT, geography/geometry, hierarchyid, or similar) - type left UNKNOWN.");
+                }
+
+                if (!byType.TryGetValue(userTypeId, out var entry))
+                {
+                    entry = (typeTableObjectId, schemaName, typeName, []);
+                    byType[userTypeId] = entry;
+                }
+
+                entry.Columns.Add(new CatalogColumn(columnName, type, isNullable, isIdentity, isComputed, isPersisted, IsAnsiPadded: isAnsiPadded));
+            }
+        }
+
+        var indexesByObject = byType.Count > 0
+            ? await ReadTableTypeIndexesAsync(connection, cancellationToken)
+            : [];
+
+        return byType.Values
+            .Select(v => (
+                v.SchemaName,
+                v.TypeName,
+                v.Columns,
+                indexesByObject.TryGetValue(v.TypeTableObjectId, out var idxs) ? idxs : []))
+            .ToList();
+    }
+
+    private static async Task<Dictionary<int, List<CatalogIndex>>> ReadTableTypeIndexesAsync(
+        SqlConnection connection, CancellationToken cancellationToken)
+    {
+        const string sql = """
+            SELECT i.object_id, i.index_id, i.name AS index_name, i.type_desc, i.is_unique,
+                   i.is_primary_key, i.is_unique_constraint, i.has_filter, i.is_disabled,
+                   i.filter_definition, i.optimize_for_sequential_key,
+                   ic.key_ordinal, ic.is_included_column, ic.index_column_id, c.name AS column_name,
+                   ic.is_descending_key,
+                   CAST(NULL AS sysname) AS partition_scheme_name,
+                   CAST(NULL AS sysname) AS partitioning_column_name,
+                   i.ignore_dup_key, i.allow_row_locks, i.allow_page_locks
+            FROM sys.table_types tt
+            JOIN sys.indexes i ON i.object_id = tt.type_table_object_id
+            LEFT JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
+            LEFT JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+            WHERE tt.is_user_defined = 1 AND i.type_desc <> 'HEAP' AND i.is_hypothetical = 0
+            ORDER BY i.object_id, i.index_id, ic.index_column_id;
+            """;
+
+        var rowsByIndex = new Dictionary<(int ObjectId, int IndexId), IndexRow>();
+        await using var command = connection.CreateReadOnlyCommand(sql);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {
-            var userTypeId = reader.GetInt32(0);
-            var schemaName = reader.GetString(1);
-            var typeName = reader.GetString(2);
-            var columnName = reader.GetString(3);
-            var columnTypeName = reader.GetString(4);
-            var maxLength = reader.GetInt16(5);
-            var precision = reader.GetByte(6);
-            var scale = reader.GetByte(7);
-            var collationName = await reader.IsDBNullAsync(8, cancellationToken) ? null : reader.GetString(8);
-            var isNullable = reader.GetBoolean(9);
-
-            var type = LiveTypeMapper.BuildType(columnTypeName, maxLength, precision, scale, collationName);
-            if (type is null)
-            {
-                skipLedger.Record(
-                    AnalysisPass.Catalog, $"{schemaName}.{typeName}", 0, 0,
-                    "live column type",
-                    $"'{columnName}' has sys.types name '{columnTypeName}', which this pass does not map to a scalar comparison type (CLR UDT, geography/geometry, hierarchyid, or similar) - type left UNKNOWN.");
-            }
-
-            if (!byType.TryGetValue(userTypeId, out var entry))
-            {
-                entry = (schemaName, typeName, []);
-                byType[userTypeId] = entry;
-            }
-
-            entry.Columns.Add(new CatalogColumn(columnName, type, isNullable, IsIdentity: false, IsComputed: false, IsPersisted: false));
+            await AccumulateIndexRowAsync(reader, rowsByIndex, cancellationToken);
         }
 
-        return [.. byType.Values];
+        return BuildIndexesByTable(rowsByIndex, [], []);
     }
 
     private static async Task<List<(string QualifiedName, SqlType Type)>> ReadSequenceTypesAsync(SqlConnection connection, CancellationToken cancellationToken)

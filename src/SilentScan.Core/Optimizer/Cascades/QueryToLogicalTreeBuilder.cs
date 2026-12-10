@@ -231,12 +231,16 @@ public static class QueryToLogicalTreeBuilder
             if (bin.BinaryQueryExpressionType == BinaryQueryExpressionType.Intersect)
             {
                 var setPreds = BuildSetOperationJoinPredicates(bin.FirstQueryExpression, bin.SecondQueryExpression, left, right);
-                binOp = new LogJoin(left, right, JoinKind.LeftSemi, setPreds);
+                var leftCols = setPreds.Count > 0 ? setPreds.Select(p => p.LeftColumnName).ToList() : CollectOpColumnNamesInOrder(left);
+                var leftDistinct = leftCols.Count > 0 ? new LogGroupBy(left, leftCols, HasAggregateExpressions: false) : left;
+                binOp = new LogJoin(leftDistinct, right, JoinKind.LeftSemi, setPreds);
             }
             else if (bin.BinaryQueryExpressionType == BinaryQueryExpressionType.Except)
             {
                 var setPreds = BuildSetOperationJoinPredicates(bin.FirstQueryExpression, bin.SecondQueryExpression, left, right);
-                binOp = new LogJoin(left, right, JoinKind.LeftAntiSemi, setPreds);
+                var leftCols = setPreds.Count > 0 ? setPreds.Select(p => p.LeftColumnName).ToList() : CollectOpColumnNamesInOrder(left);
+                var leftDistinct = leftCols.Count > 0 ? new LogGroupBy(left, leftCols, HasAggregateExpressions: false) : left;
+                binOp = new LogJoin(leftDistinct, right, JoinKind.LeftAntiSemi, setPreds);
             }
             else
             {
@@ -1058,11 +1062,19 @@ public static class QueryToLogicalTreeBuilder
             {
                 var leftResidual = new List<IFilterPredicate>();
                 left = PushPredicatesToGets(left, FilterByAliases(onFiltersByAlias, leftAliases), outerAliasMap, simplifyOuterToInner: true, residual: leftResidual);
+                if (leftResidual.Count > 0)
+                {
+                    left = CombineSelect(left, leftResidual.Count == 1 ? leftResidual[0] : new AndFilterPredicate(leftResidual));
+                }
             }
             else if (joinKind == JoinKind.LeftOuter)
             {
                 var rightResidual = new List<IFilterPredicate>();
                 right = PushPredicatesToGets(right, FilterByAliases(onFiltersByAlias, rightAliases), outerAliasMap, simplifyOuterToInner: true, residual: rightResidual);
+                if (rightResidual.Count > 0)
+                {
+                    right = CombineSelect(right, rightResidual.Count == 1 ? rightResidual[0] : new AndFilterPredicate(rightResidual));
+                }
             }
         }
 
@@ -1103,8 +1115,6 @@ public static class QueryToLogicalTreeBuilder
                 case LogGet get:
                     leafAliases.Add(get.Alias);
                     set.Add(get.Alias);
-                    set.Add(get.Table.Name);
-                    set.Add(get.Table.QualifiedName);
                     break;
                 case LogSelect sel:
                     Walk(sel.Child);
@@ -1368,31 +1378,118 @@ public static class QueryToLogicalTreeBuilder
         Dictionary<string, HashSet<string>> outerAliasMap,
         out ILogicalOp updated)
     {
-        if (op is LogJoin { Kind: JoinKind.Inner } join)
+        if (op is LogSelect sel)
         {
-            var leftAliases = CollectOpAliases(join.Left, outerAliasMap);
-            var rightAliases = CollectOpAliases(join.Right, outerAliasMap);
-            if (TryExtractOrientedJoinPredicate(conjunct, tablesByAlias, leftAliases, rightAliases, out var joinPred))
+            if (TryAttachWhereJoinPredicate(sel.Child, conjunct, tablesByAlias, outerAliasMap, out var updatedChild))
             {
-                updated = join with { Predicates = [.. join.Predicates, joinPred] };
+                updated = sel with { Child = updatedChild };
                 return true;
             }
 
-            if (TryAttachWhereJoinPredicate(join.Left, conjunct, tablesByAlias, outerAliasMap, out var updatedLeft))
+            updated = op;
+            return false;
+        }
+
+        if (op is LogJoin join)
+        {
+            if (join.Kind == JoinKind.Inner)
             {
-                updated = join with { Left = updatedLeft };
+                var leftAliases = CollectOpAliases(join.Left, outerAliasMap);
+                var rightAliases = CollectOpAliases(join.Right, outerAliasMap);
+                if (TryExtractOrientedJoinPredicate(conjunct, tablesByAlias, leftAliases, rightAliases, out var joinPred))
+                {
+                    var (_, refAliases) = TranslatePredicate(conjunct, tablesByAlias);
+                    var simplifiedLeft = SimplifyOuterJoinsForNullRejectingAliases(join.Left, refAliases, outerAliasMap);
+                    var simplifiedRight = SimplifyOuterJoinsForNullRejectingAliases(join.Right, refAliases, outerAliasMap);
+                    updated = join with { Left = simplifiedLeft, Right = simplifiedRight, Predicates = [.. join.Predicates, joinPred] };
+                    return true;
+                }
+
+                if (TryAttachWhereJoinPredicate(join.Left, conjunct, tablesByAlias, outerAliasMap, out var updatedLeft))
+                {
+                    updated = join with { Left = updatedLeft };
+                    return true;
+                }
+
+                if (TryAttachWhereJoinPredicate(join.Right, conjunct, tablesByAlias, outerAliasMap, out var updatedRight))
+                {
+                    updated = join with { Right = updatedRight };
+                    return true;
+                }
+            }
+            else if (join.Kind == JoinKind.LeftOuter
+                && TryAttachWhereJoinPredicate(join.Left, conjunct, tablesByAlias, outerAliasMap, out var updatedLeftOuter))
+            {
+                updated = join with { Left = updatedLeftOuter };
                 return true;
             }
-
-            if (TryAttachWhereJoinPredicate(join.Right, conjunct, tablesByAlias, outerAliasMap, out var updatedRight))
+            else if (join.Kind == JoinKind.RightOuter
+                && TryAttachWhereJoinPredicate(join.Right, conjunct, tablesByAlias, outerAliasMap, out var updatedRightOuter))
             {
-                updated = join with { Right = updatedRight };
+                updated = join with { Right = updatedRightOuter };
                 return true;
             }
         }
 
         updated = op;
         return false;
+    }
+
+    private static ILogicalOp SimplifyOuterJoinsForNullRejectingAliases(
+        ILogicalOp op,
+        HashSet<string> nullRejectingAliases,
+        Dictionary<string, HashSet<string>> outerAliasMap)
+    {
+        if (nullRejectingAliases.Count == 0)
+        {
+            return op;
+        }
+
+        if (op is LogSelect sel)
+        {
+            return sel with { Child = SimplifyOuterJoinsForNullRejectingAliases(sel.Child, nullRejectingAliases, outerAliasMap) };
+        }
+
+        if (op is LogJoin join)
+        {
+            var kind = join.Kind;
+            var leftAliases = CollectOpAliases(join.Left, outerAliasMap);
+            var rightAliases = CollectOpAliases(join.Right, outerAliasMap);
+            var hitsRight = rightAliases.Overlaps(nullRejectingAliases);
+            var hitsLeft = leftAliases.Overlaps(nullRejectingAliases);
+            if (kind == JoinKind.LeftOuter && hitsRight)
+            {
+                kind = JoinKind.Inner;
+            }
+            else if (kind == JoinKind.RightOuter && hitsLeft)
+            {
+                kind = JoinKind.Inner;
+            }
+            else if (kind == JoinKind.FullOuter)
+            {
+                if (hitsLeft && hitsRight)
+                {
+                    kind = JoinKind.Inner;
+                }
+                else if (hitsRight)
+                {
+                    kind = JoinKind.RightOuter;
+                }
+                else if (hitsLeft)
+                {
+                    kind = JoinKind.LeftOuter;
+                }
+            }
+
+            return join with
+            {
+                Kind = kind,
+                Left = SimplifyOuterJoinsForNullRejectingAliases(join.Left, nullRejectingAliases, outerAliasMap),
+                Right = SimplifyOuterJoinsForNullRejectingAliases(join.Right, nullRejectingAliases, outerAliasMap),
+            };
+        }
+
+        return op;
     }
 
     private static bool TryTranslateSubqueryConjunct(
@@ -1419,10 +1516,15 @@ public static class QueryToLogicalTreeBuilder
             if (inner is InPredicate { Subquery: not null } notInPred
                 && TryResolveColumnRef(notInPred.Expression, outerTables, out _, out var notLeftCol))
             {
-                var rightOp = BuildQueryExpression(notInPred.Subquery.QueryExpression, ctx.Deeper());
+                var rightOp = BuildCorrelatedSubquery(notInPred.Subquery.QueryExpression, outerTables, ctx, out var corrPreds);
                 var rightCol = ExtractFirstSelectColumnName(notInPred.Subquery.QueryExpression) ?? notLeftCol;
                 var kind = notInPred.NotDefined ? JoinKind.LeftSemi : JoinKind.LeftAntiSemi;
-                result = (rightOp, kind, [new JoinPredicate(notLeftCol, rightCol, ComparisonOperator.Equal)]);
+                var allPreds = new List<JoinPredicate>(corrPreds.Count + 1)
+                {
+                    new(notLeftCol, rightCol, ComparisonOperator.Equal),
+                };
+                allPreds.AddRange(corrPreds);
+                result = (rightOp, kind, allPreds);
                 return true;
             }
         }
@@ -1435,14 +1537,50 @@ public static class QueryToLogicalTreeBuilder
         if (expr is InPredicate { Subquery: not null } inPred
             && TryResolveColumnRef(inPred.Expression, outerTables, out _, out var leftCol))
         {
-            var rightOp = BuildQueryExpression(inPred.Subquery.QueryExpression, ctx.Deeper());
+            var rightOp = BuildCorrelatedSubquery(inPred.Subquery.QueryExpression, outerTables, ctx, out var corrPreds);
             var rightCol = ExtractFirstSelectColumnName(inPred.Subquery.QueryExpression) ?? leftCol;
             var kind = inPred.NotDefined ? JoinKind.LeftAntiSemi : JoinKind.LeftSemi;
-            result = (rightOp, kind, [new JoinPredicate(leftCol, rightCol, ComparisonOperator.Equal)]);
+            var allPreds = new List<JoinPredicate>(corrPreds.Count + 1)
+            {
+                new(leftCol, rightCol, ComparisonOperator.Equal),
+            };
+            allPreds.AddRange(corrPreds);
+            result = (rightOp, kind, allPreds);
             return true;
         }
 
         return false;
+    }
+
+    private static ILogicalOp BuildCorrelatedSubquery(
+        QueryExpression queryExpr,
+        Dictionary<string, CatalogTable> outerTables,
+        ExpansionContext ctx,
+        out List<JoinPredicate> correlatedPreds)
+    {
+        correlatedPreds = [];
+        HashSet<BooleanExpression>? correlatedConjuncts = null;
+
+        if (queryExpr is QuerySpecification subSpec
+            && subSpec.WhereClause?.SearchCondition is { } subWhere)
+        {
+            var (innerAliases, innerTables) = CollectFromClauseScope(subSpec.FromClause, ctx.Catalog);
+            foreach (var conjunct in FlattenAnd(subWhere))
+            {
+                if (conjunct is BooleanComparisonExpression cmp
+                    && TryMapComparisonOperator(cmp.ComparisonType, out var op)
+                    && TryExtractCrossScopeJoinPredicate(cmp, op, outerTables, innerAliases, innerTables, out var jp))
+                {
+                    correlatedPreds.Add(jp);
+                    correlatedConjuncts ??= [];
+                    correlatedConjuncts.Add(conjunct);
+                }
+            }
+        }
+
+        return correlatedConjuncts is { Count: > 0 } && queryExpr is QuerySpecification specWithWhere
+            ? BuildQuerySpecification(specWithWhere, ctx.Deeper(), correlatedConjuncts)
+            : BuildQueryExpression(queryExpr, ctx.Deeper());
     }
 
     private static BooleanExpression UnwrapParens(BooleanExpression expr)

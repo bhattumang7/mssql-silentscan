@@ -1647,6 +1647,58 @@ public sealed class CascadesOptimizerUnitTests
         Assert.InRange(recosted.EstimatedRows, 4_900.0, 5_100.0);
     }
 
+    [Fact]
+    public void Pass5Lowering_IntersectDistinct_OuterOnResidual_MixedSelfJoin_WhereUnderOuter_AndCorrelatedIn()
+    {
+        var intType = new SqlType(SqlTypeCategory.Int);
+        var orders = new CatalogTable(
+            "dbo", "Ord", CatalogTableKind.Table,
+            [
+                new CatalogColumn("Id", intType, false, false, false, false),
+                new CatalogColumn("ParentId", intType, false, false, false, false),
+                new CatalogColumn("RegionId", intType, false, false, false, false),
+                new CatalogColumn("Status", intType, false, false, false, false),
+            ],
+            [], "dbo.Ord", 0, RowCount: 1000, DataPageCount: 10);
+        var cust = new CatalogTable(
+            "dbo", "Cust", CatalogTableKind.Table,
+            [new CatalogColumn("Id", intType, false, false, false, false), new CatalogColumn("RegionId", intType, false, false, false, false)],
+            [], "dbo.Cust", 0, RowCount: 1000, DataPageCount: 10);
+        var cat = new DatabaseCatalog { CompatibilityLevel = 160 };
+        cat.AddOrReplace(orders);
+        cat.AddOrReplace(cust);
+
+        var inter = QueryToLogicalTreeBuilder.Build(ParseSelect("SELECT Id FROM dbo.Ord INTERSECT SELECT Id FROM dbo.Cust;"), cat);
+        var interJoin = Assert.IsType<LogJoin>(inter);
+        Assert.IsType<LogGroupBy>(interJoin.Left);
+
+        var leftOuterRes = QueryToLogicalTreeBuilder.Build(
+            ParseSelect("SELECT o.Id FROM dbo.Ord o LEFT OUTER JOIN (SELECT c.Id, COUNT(*) AS Cnt FROM dbo.Cust c GROUP BY c.Id) s ON o.Id = s.Id AND s.Id > 10;"),
+            cat);
+        var lorJoin = Assert.IsType<LogJoin>(leftOuterRes);
+        Assert.IsType<LogSelect>(lorJoin.Right);
+
+        var mixedSelf = QueryToLogicalTreeBuilder.Build(
+            ParseSelect("SELECT Ord.Id FROM dbo.Ord INNER JOIN dbo.Ord AS o2 ON Ord.ParentId = o2.Id WHERE Ord.Status = 1;"),
+            cat);
+        var msJoin = Assert.IsType<LogJoin>(mixedSelf);
+        Assert.IsType<LogSelect>(msJoin.Left);
+        Assert.IsType<LogGet>(msJoin.Right);
+
+        var underOuter = QueryToLogicalTreeBuilder.Build(
+            ParseSelect("SELECT a.Id FROM dbo.Ord a CROSS JOIN dbo.Cust b LEFT OUTER JOIN dbo.Cust c ON b.Id = c.Id WHERE a.Id = b.Id;"),
+            cat);
+        var uoOuter = Assert.IsType<LogJoin>(underOuter);
+        var uoInner = Assert.IsType<LogJoin>(uoOuter.Left);
+        Assert.Single(uoInner.Predicates);
+
+        var corrIn = QueryToLogicalTreeBuilder.Build(
+            ParseSelect("SELECT o.Id FROM dbo.Ord o WHERE o.ParentId IN (SELECT c.Id FROM dbo.Cust c WHERE c.RegionId = o.RegionId);"),
+            cat);
+        var ciJoin = Assert.IsType<LogJoin>(corrIn);
+        Assert.Equal(2, ciJoin.Predicates.Count);
+    }
+
     private static PhysicalPlanNode? FindNode(PhysicalPlanNode node, PhysicalOperatorKind kind)
     {
         if (node.Kind == kind)

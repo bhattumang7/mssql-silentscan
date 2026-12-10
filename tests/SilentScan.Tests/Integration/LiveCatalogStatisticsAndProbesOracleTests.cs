@@ -301,4 +301,30 @@ public sealed class LiveCatalogStatisticsAndProbesOracleTests : IAsyncLifetime
         Assert.Contains("fn_FilterSecA", secA.PredicateFunctionDefinition, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("fn_FilterSecB", secB.PredicateFunctionDefinition, StringComparison.OrdinalIgnoreCase);
     }
+
+    [Fact]
+    public async Task ReadAsync_TableTypeIndexesAndColumnFlags_ArePopulatedFromLiveSqlServer()
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            CREATE TYPE dbo.TvpWithIndexes AS TABLE (
+                Id INT IDENTITY(1, 1) PRIMARY KEY CLUSTERED,
+                Code VARCHAR(20) NOT NULL,
+                Qty INT NOT NULL,
+                Total AS (Qty * 2) PERSISTED,
+                INDEX IX_TvpCode (Code)
+            );
+            """,
+            _databaseName);
+
+        var catalog = await new LiveCatalogReader(Options.BuildConnectionString(_databaseName)).ReadAsync();
+        var tvp = catalog.Find("dbo.TvpWithIndexes");
+        Assert.NotNull(tvp);
+        Assert.Equal(2, tvp!.Indexes.Count);
+        Assert.Contains(tvp.Indexes, i => i.Kind == SilentScan.Core.Catalog.CatalogIndexKind.PrimaryKey && i.KeyColumns.SequenceEqual(["Id"]));
+        Assert.Contains(tvp.Indexes, i => i.Name == "IX_TvpCode" && i.KeyColumns.SequenceEqual(["Code"]));
+        Assert.True(tvp.FindColumn("Id")!.IsIdentity);
+        Assert.True(tvp.FindColumn("Total")!.IsComputed);
+        Assert.True(tvp.FindColumn("Total")!.IsPersisted);
+    }
 }
