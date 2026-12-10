@@ -34,6 +34,25 @@ public static class LiveDescribedColumnReader
         return DescribeAsync(connection, probeText, cancellationToken);
     }
 
+    public static async Task<DescribedResultSet> DescribeProcedureByObjectAsync(
+        SqlConnection connection, string qualifiedProcName, CancellationToken cancellationToken)
+    {
+        const string sql = """
+            SELECT r.error_number, r.error_message,
+                   r.name AS column_name, COALESCE(bt.name, ut.name) AS type_name, r.max_length, r.precision, r.scale, r.collation_name
+            FROM sys.dm_exec_describe_first_result_set_for_object(OBJECT_ID(@qualifiedProcName), 0) r
+            LEFT JOIN sys.types ut ON ut.user_type_id = COALESCE(r.user_type_id, r.system_type_id)
+            LEFT JOIN sys.types bt ON bt.user_type_id = ut.system_type_id AND ut.is_user_defined = 1 AND ut.is_assembly_type = 0 AND ut.is_table_type = 0
+            ORDER BY r.column_ordinal;
+            """;
+
+        await using var command = connection.CreateReadOnlyCommand(sql);
+        command.Parameters.AddWithValue("@qualifiedProcName", qualifiedProcName);
+
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        return await ReadDescribedResultSetAsync(reader, cancellationToken);
+    }
+
     public static async Task<DescribedResultSet> DescribeProcedureOrderedAsync(
         SqlConnection connection, string probeText, CancellationToken cancellationToken)
     {
@@ -52,6 +71,12 @@ public static class LiveDescribedColumnReader
         command.Parameters.AddWithValue("@probeText", probeText);
 
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        return await ReadDescribedResultSetAsync(reader, cancellationToken);
+    }
+
+    private static async Task<DescribedResultSet> ReadDescribedResultSetAsync(
+        SqlDataReader reader, CancellationToken cancellationToken)
+    {
         var errorNumber = -1;
         var errorMessage = "";
         var columns = new List<DescribedResultColumn>();

@@ -560,13 +560,13 @@ public sealed class LiveCatalogReader
         SqlConnection connection, CancellationToken cancellationToken)
     {
         const string sql = """
-            SELECT s.name AS schema_name, t.name AS table_name, tr.name AS trigger_name,
+            SELECT s.name AS schema_name, o.name AS table_name, tr.name AS trigger_name,
                    te.type_desc, tr.is_instead_of_trigger, tr.is_disabled, te.is_first, te.is_last
             FROM sys.triggers tr
             JOIN sys.trigger_events te ON te.object_id = tr.object_id
-            JOIN sys.tables t ON t.object_id = tr.parent_id
-            JOIN sys.schemas s ON s.schema_id = t.schema_id
-            WHERE tr.parent_class = 1 AND t.is_ms_shipped = 0;
+            JOIN sys.objects o ON o.object_id = tr.parent_id AND o.type IN ('U', 'V')
+            JOIN sys.schemas s ON s.schema_id = o.schema_id
+            WHERE tr.parent_class = 1 AND o.is_ms_shipped = 0;
             """;
 
         await using var command = connection.CreateReadOnlyCommand(sql);
@@ -1264,8 +1264,8 @@ public sealed class LiveCatalogReader
             SELECT c.object_id, s.name AS schema_name, t.name AS table_name, c.name AS column_name,
                    COALESCE(bt.name, ty.name) AS type_name, c.max_length, c.precision, c.scale, c.collation_name,
                    c.is_nullable, c.is_identity, c.is_computed, cc.is_persisted, c.is_ansi_padded,
-                   CONVERT(decimal(38,0), idc.seed_value), CONVERT(decimal(38,0), idc.increment_value),
-                   CONVERT(decimal(38,0), idc.last_value), c.encryption_type,
+                   CONVERT(nvarchar(40), CONVERT(decimal(38,0), idc.seed_value)), CONVERT(nvarchar(40), CONVERT(decimal(38,0), idc.increment_value)),
+                   CONVERT(nvarchar(40), CONVERT(decimal(38,0), idc.last_value)), c.encryption_type,
                    c.is_masked, mc.masking_function, c.generated_always_type, c.is_hidden,
                    CONVERT(bit, ISNULL(COLUMNPROPERTY(c.object_id, c.name, 'IsDeterministic'), 0)),
                    c.is_sparse
@@ -1346,8 +1346,18 @@ public sealed class LiveCatalogReader
     private static async Task<string?> ReadNullableStringAsync(SqlDataReader reader, int ordinal, CancellationToken cancellationToken) =>
         await reader.IsDBNullAsync(ordinal, cancellationToken) ? null : reader.GetString(ordinal);
 
-    private static async Task<decimal?> ReadNullableDecimalAsync(SqlDataReader reader, int ordinal, CancellationToken cancellationToken) =>
-        await reader.IsDBNullAsync(ordinal, cancellationToken) ? null : reader.GetDecimal(ordinal);
+    private static async Task<decimal?> ReadNullableDecimalAsync(SqlDataReader reader, int ordinal, CancellationToken cancellationToken)
+    {
+        if (await reader.IsDBNullAsync(ordinal, cancellationToken))
+        {
+            return null;
+        }
+
+        var text = reader.GetString(ordinal);
+        return decimal.TryParse(text, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var parsed)
+            ? parsed
+            : null;
+    }
 
     private static async Task<SilentScan.Core.Catalog.ColumnEncryptionType> ReadEncryptionTypeAsync(
         SqlDataReader reader, CancellationToken cancellationToken)

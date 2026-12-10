@@ -60,12 +60,12 @@ public static class CompatibilityMigrationAnalyzer
         ILiveRowValueFetcher? rowValueFetcher = null)
     {
         var targetLevel = target.CompatibilityLevel ?? catalog.CompatibilityLevel ?? DefaultTargetCompatibilityLevel;
-        var targetScopedLegacyCe = target.LegacyCardinalityEstimation ?? (catalog.LegacyCardinalityEstimationEnabled == true);
-        var targetLegacyCe = targetLevel < 120 || targetScopedLegacyCe;
+        bool? targetScopedLegacyCe = target.LegacyCardinalityEstimation ?? catalog.LegacyCardinalityEstimationEnabled;
+        var targetLegacyCe = targetLevel < 120 || targetScopedLegacyCe == true;
 
         var environment = OptimizerEnvironment.From(catalog);
-        var targetEnvWithPins = environment.Retarget(targetLevel, targetScopedLegacyCe, ignoreStatementPins: false);
-        var targetEnvWithoutPins = environment.Retarget(targetLevel, targetScopedLegacyCe, ignoreStatementPins: true);
+        var targetEnvWithPins = environment.Retarget(targetLevel, targetScopedLegacyCe == true, ignoreStatementPins: false);
+        var targetEnvWithoutPins = environment.Retarget(targetLevel, targetScopedLegacyCe == true, ignoreStatementPins: true);
 
         var targetReportWithPins = ScanReportBuilder.BuildFromParseResults(
             parseResults, catalog.WithOptimizerEnvironment(targetEnvWithPins), resolvedLineage: lineage, progress: null, rowValueFetcher: rowValueFetcher, applyCatalogPasses: false);
@@ -73,7 +73,9 @@ public static class CompatibilityMigrationAnalyzer
             parseResults, catalog.WithOptimizerEnvironment(targetEnvWithoutPins), resolvedLineage: lineage, progress: null, rowValueFetcher: rowValueFetcher, applyCatalogPasses: false);
 
         var currentLevel = catalog.CompatibilityLevel;
-        var crossing130 = currentLevel is { } cur && cur < Level130Boundary && targetLevel >= Level130Boundary;
+        var crossing130 = currentLevel is { } cur
+            && ((cur < Level130Boundary && targetLevel >= Level130Boundary)
+                || (cur >= Level130Boundary && targetLevel < Level130Boundary));
 
         var currentItems = ExtractItems(currentReport, includeAdvisorySilentChanges: true, out var currentAdvisorySilent);
         var targetWithPinsItems = ExtractItems(targetReportWithPins, includeAdvisorySilentChanges: true, out var targetAdvisorySilent);
@@ -91,12 +93,12 @@ public static class CompatibilityMigrationAnalyzer
                     .Select(item => item.Change));
         }
 
-        var (resolved, blockedByPin) = ClassifyCurrentItems(currentItems, targetWithPinsItems, targetWithoutPinsItems, silentResultChanges);
+        var (resolved, blockedByPin) = ClassifyCurrentItems(currentItems, targetWithPinsItems, targetWithoutPinsItems, crossing130, silentResultChanges);
         var introduced = CollectIntroduced(currentItems, targetWithPinsItems, crossing130, silentResultChanges);
 
         var pinnedStatements = PinnedStatementScanner.Scan(parseResults, catalog, targetLevel, targetLegacyCe);
         var environmentPins = BuildEnvironmentPins(catalog);
-        var (planAssessments, planCoverage) = ComputePlanAssessments(parseResults, catalog, currentLevel, targetLevel, targetLegacyCe, empirical, growthScaleFactors);
+        var (planAssessments, planCoverage) = ComputePlanAssessments(parseResults, catalog, currentLevel, targetLevel, targetScopedLegacyCe, empirical, growthScaleFactors);
 
         return new CompatibilityMigrationAdvisory(
             CurrentCompatibilityLevel: currentLevel,
@@ -118,7 +120,7 @@ public static class CompatibilityMigrationAnalyzer
         DatabaseCatalog catalog,
         int? currentLevel,
         int targetLevel,
-        bool targetLegacyCe,
+        bool? targetScopedLegacyCe,
         EmpiricalCardinalityContext? empirical,
         IReadOnlyList<double>? growthScaleFactors)
     {
@@ -127,14 +129,14 @@ public static class CompatibilityMigrationAnalyzer
             return ([], null);
         }
 
-        if (currentLevel == targetLevel && catalog.LegacyCardinalityEstimationEnabled == targetLegacyCe)
+        if (currentLevel == targetLevel && catalog.LegacyCardinalityEstimationEnabled == targetScopedLegacyCe)
         {
             return ([], null);
         }
 
         var currentOptions = CardinalityModelOptions.From(catalog);
         var targetCatalog = catalog.WithOptimizerEnvironment(
-            OptimizerEnvironment.From(catalog).Retarget(targetLevel, targetLegacyCe, ignoreStatementPins: false));
+            OptimizerEnvironment.From(catalog).Retarget(targetLevel, targetScopedLegacyCe == true, ignoreStatementPins: false));
         var targetOptions = CardinalityModelOptions.From(targetCatalog);
         var batch = PlanRegressionAnalyzer.AnalyzeScriptsWithCoverage(parseResults, catalog, currentOptions, targetOptions, empirical, growthScaleFactors);
         return (batch.Assessments, batch.Coverage);
@@ -144,6 +146,7 @@ public static class CompatibilityMigrationAnalyzer
         List<ExtractedItem> currentItems,
         List<ExtractedItem> targetWithPinsItems,
         List<ExtractedItem> targetWithoutPinsItems,
+        bool crossing130,
         List<MigrationFindingChange> silentResultChanges)
     {
         var remainingWithPins = CountKeys(targetWithPinsItems);
@@ -163,7 +166,14 @@ public static class CompatibilityMigrationAnalyzer
             }
             else if (!silentKeys.Contains(item.Key))
             {
-                resolved.Add(item.Change);
+                if (crossing130 && item.Change.RuleId is FindingRuleIds.WriteLossTemporalPrecisionLossRuleId or FindingRuleIds.WriteLossTemporalScaleNarrowingRuleId)
+                {
+                    silentResultChanges.Add(item.Change);
+                }
+                else
+                {
+                    resolved.Add(item.Change);
+                }
             }
         }
 

@@ -27,8 +27,6 @@ public sealed class TempTableExecShapeChecker
         await using var connection = new SqlConnection(_connectionString);
         await connection.OpenAsync(cancellationToken);
 
-        var parametersByProc = await LiveDescribedColumnReader.ReadProcedureParametersAsync(connection, cancellationToken);
-
         var findings = new List<TempTableExecShapeFinding>();
         var unanalyzed = new List<UnanalyzedTempTableExecSite>();
 
@@ -45,21 +43,8 @@ public sealed class TempTableExecShapeChecker
                 continue;
             }
 
-            var parameters = parametersByProc.TryGetValue(candidate.ExecutedProcQualifiedName, out var found)
-                ? found
-                : [];
-
-            var (probe, unrenderableReason) = LiveDescribeProbeBuilder.BuildProcedureProbe(candidate.ExecutedProcQualifiedName, parameters);
-            if (probe is null)
-            {
-                unanalyzed.Add(new UnanalyzedTempTableExecSite(
-                    candidate.TempTableQualifiedName, candidate.ExecutedProcQualifiedName,
-                    $"executed proc's own parameter list could not be probed: {unrenderableReason}",
-                    candidate.SourcePath, candidate.Line, candidate.Column));
-                continue;
-            }
-
-            var described = await LiveDescribedColumnReader.DescribeProcedureOrderedAsync(connection, probe, cancellationToken);
+            var described = await LiveDescribedColumnReader.DescribeProcedureByObjectAsync(
+                connection, candidate.ExecutedProcQualifiedName, cancellationToken);
             if (described.IsError)
             {
                 unanalyzed.Add(new UnanalyzedTempTableExecSite(
@@ -83,7 +68,7 @@ public sealed class TempTableExecShapeChecker
         IReadOnlyList<DescribedResultColumn> describedColumns,
         List<TempTableExecShapeFinding> findings)
     {
-        var effectiveColumns = tempColumns;
+        List<CatalogColumn> effectiveColumns;
         if (candidate.ExplicitColumnNames is { } explicitColumnNames)
         {
             var resolved = new List<CatalogColumn>(explicitColumnNames.Count);
@@ -99,6 +84,10 @@ public sealed class TempTableExecShapeChecker
             }
 
             effectiveColumns = resolved;
+        }
+        else
+        {
+            effectiveColumns = tempColumns.Where(c => !c.IsIdentity && !c.IsComputed && !c.IsGeneratedAlwaysPeriod).ToList();
         }
 
         if (effectiveColumns.Count != describedColumns.Count)
@@ -122,7 +111,7 @@ public sealed class TempTableExecShapeChecker
             findings.Add(new TempTableExecShapeFinding(
                 TempTableExecShapeFindingKind.ColumnTypeMismatch,
                 candidate.TempTableQualifiedName, candidate.ExecutedProcQualifiedName,
-                tempColumns.Count, describedColumns.Count,
+                effectiveColumns.Count, describedColumns.Count,
                 ColumnName: tempColumn.Name, ColumnPosition: i + 1,
                 TempColumnTypeDisplay: tempColumn.Type?.ToString(), DescribedColumnTypeDisplay: describedType?.ToString(), WriteLoss: kind,
                 candidate.CallerScopeQualifiedName, candidate.SourcePath, candidate.Line, candidate.Column));

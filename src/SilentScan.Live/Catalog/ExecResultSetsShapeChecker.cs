@@ -26,8 +26,6 @@ public sealed class ExecResultSetsShapeChecker
         await using var connection = new SqlConnection(_connectionString);
         await connection.OpenAsync(cancellationToken);
 
-        var parametersByProc = await LiveDescribedColumnReader.ReadProcedureParametersAsync(connection, cancellationToken);
-
         var findings = new List<ExecResultSetsShapeFinding>();
         var unanalyzed = new List<UnanalyzedExecResultSetsSite>();
 
@@ -35,21 +33,8 @@ public sealed class ExecResultSetsShapeChecker
         {
             stage?.Advance(currentItem: candidate.ExecutedProcQualifiedName);
 
-            var parameters = parametersByProc.TryGetValue(candidate.ExecutedProcQualifiedName, out var found)
-                ? found
-                : [];
-
-            var (probe, unrenderableReason) = LiveDescribeProbeBuilder.BuildProcedureProbe(candidate.ExecutedProcQualifiedName, parameters);
-            if (probe is null)
-            {
-                unanalyzed.Add(new UnanalyzedExecResultSetsSite(
-                    candidate.ExecutedProcQualifiedName,
-                    $"executed proc's own parameter list could not be probed: {unrenderableReason}",
-                    candidate.SourcePath, candidate.Line, candidate.Column));
-                continue;
-            }
-
-            var described = await LiveDescribedColumnReader.DescribeProcedureOrderedAsync(connection, probe, cancellationToken);
+            var described = await LiveDescribedColumnReader.DescribeProcedureByObjectAsync(
+                connection, candidate.ExecutedProcQualifiedName, cancellationToken);
             if (described.IsError)
             {
                 unanalyzed.Add(new UnanalyzedExecResultSetsSite(

@@ -11,14 +11,16 @@ public sealed class LivePlanCacheReader
 
     private const string Sql = """
         WITH FilteredPlans AS (
-            SELECT DISTINCT qs.plan_handle, qs.execution_count
+            SELECT qs.plan_handle, qs.statement_start_offset, qs.statement_end_offset,
+                   SUM(qs.execution_count) AS execution_count
             FROM sys.dm_exec_query_stats qs
             CROSS APPLY sys.dm_exec_plan_attributes(qs.plan_handle) epa
             WHERE epa.attribute = 'dbid' AND CONVERT(int, epa.value) = DB_ID()
+            GROUP BY qs.plan_handle, qs.statement_start_offset, qs.statement_end_offset
         )
         SELECT TOP (@maxPlans) fp.execution_count, qp.query_plan
         FROM FilteredPlans fp
-        CROSS APPLY sys.dm_exec_query_plan(fp.plan_handle) qp
+        CROSS APPLY sys.dm_exec_text_query_plan(fp.plan_handle, fp.statement_start_offset, fp.statement_end_offset) qp
         WHERE qp.query_plan IS NOT NULL
         ORDER BY fp.execution_count DESC;
         """;
@@ -113,7 +115,7 @@ public sealed class LivePlanCacheReader
         int maxPlansToInspect, CancellationToken cancellationToken)
     {
 
-        var byColumn = new Dictionary<(string Table, string Column), ColumnAccumulation>();
+        var byColumn = new Dictionary<(string Table, string Column), ColumnAccumulation>(TupleOrdinalIgnoreCaseComparer.Instance);
 
         await using var connection = new SqlConnection(_connectionString);
         await connection.OpenAsync(cancellationToken);

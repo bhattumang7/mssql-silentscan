@@ -155,7 +155,7 @@ public sealed class TempTableExecShapePipelineTests
     }
 
     [Fact]
-    public async Task OutputParameter_ReportsUnanalyzedNotAFinding()
+    public async Task OutputParameter_IsDescribedAndCleanWhenShapeMatches()
     {
         const string sql = """
             CREATE PROCEDURE dbo.usp_Callee @Total INT OUTPUT AS
@@ -174,7 +174,6 @@ public sealed class TempTableExecShapePipelineTests
         var result = await EngineAuthoritativeScan.RunAsync(sql);
 
         Assert.Empty(result.Report.Find<TempTableExecShapeFinding>("TempTableExecShapeScanner"));
-        var unanalyzed = Assert.Single(result.TempTableExecShape.Unanalyzed);
-        Assert.Contains("OUTPUT", unanalyzed.Reason, StringComparison.Ordinal);
+        Assert.Empty(result.TempTableExecShape.Unanalyzed);
     }
 }
