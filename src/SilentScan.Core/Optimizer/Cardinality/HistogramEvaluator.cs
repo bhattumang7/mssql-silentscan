@@ -112,7 +112,10 @@ public static class HistogramEvaluator
         _ => false,
     };
 
-    public static double? FindMultiColumnDensity(CatalogTable table, IReadOnlyList<string> columns)
+    public static double? FindMultiColumnDensity(CatalogTable table, IReadOnlyList<string> columns) =>
+        FindMultiColumnDensityWithLead(table, columns)?.Density;
+
+    public static (double Density, string LeadingColumn)? FindMultiColumnDensityWithLead(CatalogTable table, IReadOnlyList<string> columns)
     {
         ArgumentNullException.ThrowIfNull(table);
         if (columns.Count == 0)
@@ -125,7 +128,8 @@ public static class HistogramEvaluator
             var match = FindDensityEntry(stat, columns);
             if (match is not null && match.AllDensity > 0)
             {
-                return match.AllDensity;
+                var lead = stat.KeyColumns.Count > 0 ? stat.KeyColumns[0] : match.Columns[0];
+                return (match.AllDensity, lead);
             }
         }
 
@@ -457,10 +461,30 @@ public static class HistogramEvaluator
 
         if (currAboveLow && prevBelowHigh && step.RangeRows > 0)
         {
-            var lowFrac = ComputeLowFraction(prevKey, currKey, low, lowInclusive);
-            var highFrac = ComputeHighFraction(prevKey, currKey, high, highInclusive);
+            var lowFrac = ComputeLowFraction(prevKey, currKey, low);
+            var highFrac = ComputeHighFraction(prevKey, currKey, high);
             var spanFrac = Math.Max(0.0, highFrac - lowFrac);
-            contribution += spanFrac * step.RangeRows;
+            var rangeContrib = spanFrac * step.RangeRows;
+
+            var avgRange = step.AverageRangeRows > 0.0
+                ? step.AverageRangeRows
+                : (step.DistinctRangeRows > 0.0 ? step.RangeRows / step.DistinctRangeRows : 0.0);
+            var lowStrictInterior = low is not null && prevKey is not null
+                && CompareKeys(low, prevKey) > 0 && CompareKeys(low, currKey) < 0;
+            var highStrictInterior = high is not null && prevKey is not null
+                && CompareKeys(high, prevKey) > 0 && CompareKeys(high, currKey) < 0;
+
+            if (lowStrictInterior && lowInclusive)
+            {
+                rangeContrib += avgRange;
+            }
+
+            if (highStrictInterior && highInclusive)
+            {
+                rangeContrib += avgRange;
+            }
+
+            contribution += Math.Clamp(rangeContrib, 0.0, step.RangeRows);
         }
 
         if (IsKeyInBounds(currKey, low, lowInclusive, high, highInclusive))
@@ -471,7 +495,7 @@ public static class HistogramEvaluator
         return contribution;
     }
 
-    private static double ComputeLowFraction(object? prevKey, object currKey, object? low, bool lowInclusive)
+    private static double ComputeLowFraction(object? prevKey, object currKey, object? low)
     {
         if (low is null || (prevKey is not null && CompareKeys(low, prevKey) <= 0))
         {
@@ -483,16 +507,10 @@ public static class HistogramEvaluator
             return 1.0;
         }
 
-        if (prevKey is null)
-        {
-            return 0.5;
-        }
-
-        var adjustedLow = !lowInclusive && TryOffsetIntegral(low, 1) is { } nextLow ? nextLow : low;
-        return InterpolateFraction(adjustedLow, prevKey, currKey);
+        return prevKey is null ? 0.5 : InterpolateFraction(low, prevKey, currKey);
     }
 
-    private static double ComputeHighFraction(object? prevKey, object currKey, object? high, bool highInclusive)
+    private static double ComputeHighFraction(object? prevKey, object currKey, object? high)
     {
         if (high is null || CompareKeys(high, currKey) >= 0)
         {
@@ -504,23 +522,8 @@ public static class HistogramEvaluator
             return 0.0;
         }
 
-        if (prevKey is null)
-        {
-            return 0.5;
-        }
-
-        var adjustedHigh = !highInclusive && TryOffsetIntegral(high, -1) is { } prevHigh ? prevHigh : high;
-        return InterpolateFraction(adjustedHigh, prevKey, currKey);
+        return prevKey is null ? 0.5 : InterpolateFraction(high, prevKey, currKey);
     }
-
-    private static object? TryOffsetIntegral(object value, long delta) => value switch
-    {
-        int i => i + delta,
-        long l => l + delta,
-        short s => s + delta,
-        byte b => b + delta,
-        _ => null,
-    };
 
     private static bool IsKeyInBounds(
         object key,

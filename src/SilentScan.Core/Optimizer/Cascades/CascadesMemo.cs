@@ -183,9 +183,11 @@ public sealed class CascadesMemo
             var rightBase = right.SingleTable is not null
                 ? right.BaseRows
                 : Math.Max(right.EstimatedRows, rightTable.RowCount ?? right.EstimatedRows);
+            var leftFilter = left.LogicalExpressions.Select(e => e.LogicalOp).OfType<LogSelect>().Select(s => s.Predicate).FirstOrDefault();
+            var rightFilter = right.LogicalExpressions.Select(e => e.LogicalOp).OfType<LogSelect>().Select(s => s.Predicate).FirstOrDefault();
             return JoinCardinalityEstimator.EstimateRows(
-                new JoinInput(leftTable, leftBase, left.EstimatedRows),
-                new JoinInput(rightTable, rightBase, right.EstimatedRows),
+                new JoinInput(leftTable, leftBase, left.EstimatedRows, leftFilter),
+                new JoinInput(rightTable, rightBase, right.EstimatedRows, rightFilter),
                 join.Predicates,
                 join.Kind,
                 ceOptions);

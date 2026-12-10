@@ -322,7 +322,7 @@ public static class FilterCardinalityEstimator
             return HistogramEvaluator.EvaluateRange(stat, cmp.Operator, cmp.ConstantValue, tableRows, options);
         }
 
-        return EstimateNoStatsComparison(cmp.Operator, tableRows, options);
+        return EstimateNoStatsComparison(table, cmp.ColumnName, cmp.Operator, tableRows, options);
     }
 
     private static double EstimateUnknownVariableComparison(
@@ -388,16 +388,30 @@ public static class FilterCardinalityEstimator
     }
 
     private static double EstimateNoStatsComparison(
+        CatalogTable table,
+        string columnName,
         ComparisonOperator op,
         double tableRows,
         CardinalityModelOptions options)
     {
+        if (options.Estimator == CardinalityEstimator.Legacy
+            && table.FindColumn(columnName) is { Type.Category: SilentScan.Core.TypeInference.SqlTypeCategory.Bit } bitCol)
+        {
+            var bitEq = bitCol.IsNullable ? CardinalityConstants.NullableBitEqual : CardinalityConstants.BitEqual;
+            return op switch
+            {
+                ComparisonOperator.Equal => bitEq,
+                ComparisonOperator.NotEqual => CardinalityConstants.ClampSelectivity(1.0 - bitEq),
+                _ => CardinalityConstants.SelectivityGreaterThan,
+            };
+        }
+
         return op switch
         {
             ComparisonOperator.Equal => NoStatsEqualitySelectivity(tableRows, options),
             ComparisonOperator.NotEqual => options.Estimator == CardinalityEstimator.Legacy
                 ? CardinalityConstants.ClampSelectivity(1.0 - NoStatsEqualitySelectivity(tableRows, options))
-                : 0.51,
+                : 1.0 - 0.7 * 0.7,
             _ => CardinalityConstants.SelectivityGreaterThan,
         };
     }
@@ -490,7 +504,29 @@ public static class FilterCardinalityEstimator
         }
 
         var stat = ResolveStatForColumn(table, inList.ColumnName, statOverride);
-        var nullProb = stat is not null ? HistogramEvaluator.NullProbability(stat, tableRows) : 0.0;
+        if (stat is null)
+        {
+            var distinctCount = CountDistinctConstants(inList.Values);
+            if (distinctCount == 0)
+            {
+                return 1.0;
+            }
+
+            if (options.Estimator == CardinalityEstimator.New)
+            {
+                return CardinalityConstants.ClampSelectivity(1.0 - 0.7 * 0.7 * Math.Pow(0.91, distinctCount - 1));
+            }
+
+            if (distinctCount == 1)
+            {
+                return EstimateNoStatsComparison(table, inList.ColumnName, ComparisonOperator.NotEqual, tableRows, options);
+            }
+
+            var exponent = (1.0 - Math.Pow(0.25, distinctCount)) / 3.0;
+            return CardinalityConstants.ClampSelectivity(Math.Pow(Math.Max(1.0, tableRows), -exponent));
+        }
+
+        var nullProb = HistogramEvaluator.NullProbability(stat, tableRows);
         var positiveSel = EstimateInList(table, inList, tableRows, options, statOverride);
         return CardinalityConstants.ClampSelectivity(1.0 - positiveSel - nullProb);
     }
@@ -614,9 +650,9 @@ public static class FilterCardinalityEstimator
         CatalogStatisticsInfo? statOverride = null)
     {
         var stat = ResolveStatForColumn(table, likePred.ColumnName, statOverride);
-        if (!likePred.IsUnknownPattern && !string.IsNullOrEmpty(likePred.Pattern))
+        if (!likePred.IsUnknownPattern && likePred.Pattern is not null)
         {
-            if (likePred.Pattern.All(c => c == '%'))
+            if (likePred.Pattern.Length > 0 && likePred.Pattern.All(c => c == '%'))
             {
                 var nullProb = stat is not null ? HistogramEvaluator.NullProbability(stat, tableRows) : 0.0;
                 return CardinalityConstants.ClampSelectivity(1.0 - nullProb);
@@ -782,6 +818,15 @@ public static class FilterCardinalityEstimator
         {
             var filteredRows = HistogramEvaluator.TotalHistogramRows(filteredStat, tableRows);
             var filteredBaseSel = CardinalityConstants.ClampSelectivity(filteredRows / tableRows);
+            var statFilterPred = filteredStat.FilterDefinition is not null
+                ? Cascades.QueryToLogicalTreeBuilder.ParseFilterDefinition(filteredStat.FilterDefinition, table)
+                : null;
+            IReadOnlyList<IFilterPredicate> statFilterConjuncts = statFilterPred switch
+            {
+                AndFilterPredicate af => af.Children,
+                not null => [statFilterPred],
+                null => [],
+            };
             var keyCol = filteredStat.KeyColumns[0];
             var keyConjuncts = new List<double>();
             var otherConjuncts = new List<double>();
@@ -793,7 +838,18 @@ public static class FilterCardinalityEstimator
                 }
                 else
                 {
-                    otherConjuncts.Add(EstimateSelectivityWithStat(table, rem, tableRows, options, statOverride: null));
+                    var remSel = EstimateSelectivityWithStat(table, rem, tableRows, options, statOverride: null);
+                    var subsumedStatConj = statFilterConjuncts.FirstOrDefault(sc => FilterPredicateSubsumption.ConjunctSubsumes(rem, sc));
+                    if (subsumedStatConj is not null)
+                    {
+                        var statConjSel = EstimateSelectivityWithStat(table, subsumedStatConj, tableRows, options, statOverride: null);
+                        if (statConjSel > 0.0)
+                        {
+                            remSel = Math.Clamp(remSel / statConjSel, 0.0, 1.0);
+                        }
+                    }
+
+                    otherConjuncts.Add(remSel);
                 }
             }
 
@@ -802,6 +858,17 @@ public static class FilterCardinalityEstimator
             if (otherConjuncts.Count == 0)
             {
                 return Math.Min(uniqueCap, jointFilteredSel);
+            }
+
+            if (statFilterConjuncts.Count > 0 && remainingConjuncts.Any(rem => !TargetsColumn(rem, keyCol) && statFilterConjuncts.Any(sc => FilterPredicateSubsumption.ConjunctSubsumes(rem, sc))))
+            {
+                var adjusted = jointFilteredSel;
+                foreach (var otherSel in otherConjuncts)
+                {
+                    adjusted *= otherSel;
+                }
+
+                return Math.Min(uniqueCap, CardinalityConstants.ClampSelectivity(adjusted));
             }
 
             otherConjuncts.Insert(0, jointFilteredSel);
@@ -1273,9 +1340,9 @@ public static class FilterCardinalityEstimator
             return false;
         }
 
-        var density = HistogramEvaluator.FindMultiColumnDensity(table, cols);
+        var densityMatch = HistogramEvaluator.FindMultiColumnDensityWithLead(table, cols);
         var matchedEqPreds = eqPreds;
-        if ((density is not { } multiDensity || multiDensity <= 0) && cols.Count > 2)
+        if ((densityMatch is null || densityMatch.Value.Density <= 0) && cols.Count > 2)
         {
             var foundSubset = false;
             for (var i = 0; i < cols.Count && !foundSubset; i++)
@@ -1283,9 +1350,9 @@ public static class FilterCardinalityEstimator
                 for (var j = i + 1; j < cols.Count && !foundSubset; j++)
                 {
                     var pair = new List<string> { cols[i], cols[j] };
-                    if (HistogramEvaluator.FindMultiColumnDensity(table, pair) is { } pairDensity && pairDensity > 0)
+                    if (HistogramEvaluator.FindMultiColumnDensityWithLead(table, pair) is { Density: > 0 } pairMatch)
                     {
-                        density = pairDensity;
+                        densityMatch = pairMatch;
                         matchedEqPreds = eqPreds.Where(p => pair.Contains(p.ColumnName, StringComparer.OrdinalIgnoreCase)).ToList();
                         foundSubset = true;
                     }
@@ -1293,10 +1360,12 @@ public static class FilterCardinalityEstimator
             }
         }
 
-        if (density is not { } resolvedDensity || resolvedDensity <= 0)
+        if (densityMatch is not { Density: > 0 } resolvedMatch)
         {
             return false;
         }
+
+        var resolvedDensity = resolvedMatch.Density;
 
         if (options.Estimator == CardinalityEstimator.New
             && options.EffectiveCompatibilityLevel < 130
@@ -1309,12 +1378,18 @@ public static class FilterCardinalityEstimator
         double eqCombined;
         if (options.Estimator == CardinalityEstimator.Legacy)
         {
-            var leadCol = matchedEqPreds[0].ColumnName;
+            var leadIndex = matchedEqPreds.FindIndex(p => string.Equals(p.ColumnName, resolvedMatch.LeadingColumn, StringComparison.OrdinalIgnoreCase));
+            if (leadIndex < 0)
+            {
+                leadIndex = 0;
+            }
+
+            var leadCol = matchedEqPreds[leadIndex].ColumnName;
             var leadDensity = HistogramEvaluator.FindMultiColumnDensity(table, [leadCol]);
             if (leadDensity is > 0.0)
             {
                 var condFactor = Math.Clamp(resolvedDensity / leadDensity.Value, 0.0, 1.0);
-                eqCombined = Math.Min(individualSels[0] * condFactor, individualSels.Min());
+                eqCombined = Math.Min(individualSels[leadIndex] * condFactor, individualSels.Min());
             }
             else
             {

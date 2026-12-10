@@ -25,8 +25,7 @@ public sealed record CardinalityModelOptions(
     bool DisableRedundantFilterJoinAdjustment = false,
     bool ForceMstvfOneRow = false,
     double? MstvfRowOverride = null,
-    bool InterleavedExecutionEnabled = true,
-    bool LikeJoinUsesMinCard = true)
+    bool InterleavedExecutionEnabled = true)
 {
     public static CardinalityModelOptions Legacy(int compatibilityLevel = 110) => new(
         Estimator: CardinalityEstimator.Legacy,
@@ -38,8 +37,7 @@ public sealed record CardinalityModelOptions(
         DisableOneRowFloor: false,
         DeferredTableVariableCompilation: compatibilityLevel >= 150,
         UseFineHistogramJoinAlignment: true,
-        InterleavedExecutionEnabled: compatibilityLevel >= 140,
-        LikeJoinUsesMinCard: compatibilityLevel >= 130);
+        InterleavedExecutionEnabled: compatibilityLevel >= 140);
 
     public static CardinalityModelOptions New(int compatibilityLevel = 160) => new(
         Estimator: CardinalityEstimator.New,
@@ -51,8 +49,7 @@ public sealed record CardinalityModelOptions(
         DisableOneRowFloor: false,
         DeferredTableVariableCompilation: compatibilityLevel >= 150,
         UseFineHistogramJoinAlignment: false,
-        InterleavedExecutionEnabled: compatibilityLevel >= 140,
-        LikeJoinUsesMinCard: compatibilityLevel >= 130);
+        InterleavedExecutionEnabled: compatibilityLevel >= 140);
 
     public static CardinalityModelOptions From(DatabaseCatalog catalog, IList<OptimizerHint>? hints = null)
     {
@@ -89,7 +86,6 @@ public sealed record CardinalityModelOptions(
             && !catalog.IsScopedConfigurationDisabled("INTERLEAVED_EXECUTION_TVF")
             && !StatementHints.UsesHint(effectiveHints, "DISABLE_INTERLEAVED_EXECUTION_TVF")
             && model.TraceFlagActive(11005) != Knowledge.Yes;
-        var likeJoinMinCard = level >= 130 || model.TraceFlagActive(4131) == Knowledge.Yes;
 
         return new CardinalityModelOptions(
             Estimator: estimator,
@@ -105,8 +101,7 @@ public sealed record CardinalityModelOptions(
             DisableRedundantFilterJoinAdjustment: disableRedundantFilterJoinAdj,
             ForceMstvfOneRow: forceMstvfOneRow,
             MstvfRowOverride: mstvfOverride,
-            InterleavedExecutionEnabled: interleavedExecution,
-            LikeJoinUsesMinCard: likeJoinMinCard);
+            InterleavedExecutionEnabled: interleavedExecution);
     }
 
     private static FilterCombinationStrategy ResolveFilterStrategy(

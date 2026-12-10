@@ -180,20 +180,22 @@ public static class GroupByAndTopCardinalityEstimator
             return CardinalityConstants.ApplyRowFloor(scaled, options.DisableOneRowFloor);
         }
 
-        var allNoStats = true;
+        var noStatsCount = 0;
         var columnDistincts = new List<double>(groupByColumns.Count);
         foreach (var col in groupByColumns)
         {
             var stat = HistogramEvaluator.FindLeadingColumnStatistics(table, col);
-            if (stat is not null)
+            if (stat is null)
             {
-                allNoStats = false;
+                noStatsCount++;
             }
 
             var baseColDistinct = stat is not null
                 ? HistogramEvaluator.DistinctCount(stat, safeBase)
                 : (options.Estimator == CardinalityEstimator.Legacy
-                    ? Math.Clamp(Math.Pow(safeBase, 0.5), 1.0, safeBase)
+                    ? (groupByColumns.Count > 1
+                        ? Math.Clamp(Math.Pow(safeBase, 0.25) * 1.1, 1.0, safeBase)
+                        : Math.Clamp(Math.Pow(safeBase, 0.5), 1.0, safeBase))
                     : CardGuessedDistinctCount(safeBase, 1));
             var scaledCol = safeFiltered < safeBase
                 ? ScaleDistinctCountForFilter(safeBase, baseColDistinct, safeFiltered)
@@ -202,7 +204,7 @@ public static class GroupByAndTopCardinalityEstimator
         }
 
         double combined;
-        if (allNoStats && options.Estimator == CardinalityEstimator.Legacy && groupByColumns.Count > 1)
+        if (noStatsCount == groupByColumns.Count && options.Estimator == CardinalityEstimator.Legacy && groupByColumns.Count > 1)
         {
             var baseOne = Math.Clamp(Math.Pow(safeFiltered, 0.5), 1.0, safeFiltered);
             combined = Math.Min(safeFiltered, baseOne * (1.0 + 0.1 * (groupByColumns.Count - 1)));

@@ -728,4 +728,90 @@ public sealed class CardinalityEstimatorUnitTests
             t, null, new160, builtInTvfName: "GENERATE_SERIES", generateSeriesConstantRows: 1000.0);
         Assert.Equal(1000.0, genSeries, 1);
     }
+
+    [Fact]
+    public void Pass5Ce_MixedJoinUpperBound_RedundantFilter_MultiColSemi_LegacyOrderInvariance_NotInNoStat_Bit_LikeEmpty_AndAvgRangeRows()
+    {
+        var intType = new SqlType(SqlTypeCategory.Int);
+        var bitType = new SqlType(SqlTypeCategory.Bit);
+        var vcType = new SqlType(SqlTypeCategory.VarChar, 20);
+        var new160 = CardinalityModelOptions.New(160);
+        var legacy110 = CardinalityModelOptions.Legacy(110);
+
+        var statA = new CatalogStatisticsInfo(
+            "ST_A", false, false, ["A"],
+            Properties: new CatalogStatisticsProperties(10_000, 10_000, 2, 10_000, 0),
+            HistogramStepsRaw: [new CatalogHistogramStep(1, "1", 0.0, 100.0, 0.0, 100.0), new CatalogHistogramStep(100, "100", 9800.0, 100.0, 98.0, 100.0)],
+            DensityVectorRaw: [new CatalogDensityVectorEntry(["A"], 0.01, 4.0)]);
+        var statB = new CatalogStatisticsInfo(
+            "ST_B", false, false, ["B"],
+            Properties: new CatalogStatisticsProperties(10_000, 10_000, 2, 10_000, 0),
+            HistogramStepsRaw: [new CatalogHistogramStep(1, "1", 0.0, 200.0, 0.0, 200.0), new CatalogHistogramStep(50, "50", 9600.0, 200.0, 48.0, 200.0)],
+            DensityVectorRaw: [new CatalogDensityVectorEntry(["B"], 0.02, 4.0)]);
+        var statS = new CatalogStatisticsInfo(
+            "ST_S", false, false, ["S"],
+            Properties: new CatalogStatisticsProperties(10_000, 10_000, 2, 10_000, 0),
+            HistogramStepsRaw: [new CatalogHistogramStep("aaa", "aaa", 0.0, 5000.0, 0.0, 5000.0), new CatalogHistogramStep("zzz", "zzz", 0.0, 5000.0, 0.0, 5000.0)]);
+        var t1 = new CatalogTable(
+            "dbo", "P5J1", CatalogTableKind.Table,
+            [
+                new CatalogColumn("A", intType, false, false, false, false),
+                new CatalogColumn("B", intType, false, false, false, false),
+                new CatalogColumn("BitNN", bitType, false, false, false, false),
+                new CatalogColumn("BitN", bitType, true, false, false, false),
+                new CatalogColumn("NoStat", intType, false, false, false, false),
+                new CatalogColumn("S", vcType, false, false, false, false),
+            ],
+            [], "dbo.P5J1", 0, Statistics: [statA, statB, statS], RowCount: 10_000);
+
+        var t2 = new CatalogTable(
+            "dbo", "P5J2", CatalogTableKind.Table,
+            [new CatalogColumn("A", intType, false, false, false, false), new CatalogColumn("B", intType, false, false, false, false)],
+            [], "dbo.P5J2", 0,
+            Statistics:
+            [
+                new CatalogStatisticsInfo("ST_2A", false, false, ["A"], Properties: new CatalogStatisticsProperties(5_000, 5_000, 2, 5_000, 0),
+                    HistogramStepsRaw: [new CatalogHistogramStep(1, "1", 0.0, 50.0, 0.0, 50.0), new CatalogHistogramStep(100, "100", 4900.0, 50.0, 98.0, 50.0)],
+                    DensityVectorRaw: [new CatalogDensityVectorEntry(["A"], 0.01, 4.0)]),
+                new CatalogStatisticsInfo("ST_2B", false, false, ["B"], Properties: new CatalogStatisticsProperties(5_000, 5_000, 2, 5_000, 0),
+                    HistogramStepsRaw: [new CatalogHistogramStep(1, "1", 0.0, 100.0, 0.0, 100.0), new CatalogHistogramStep(50, "50", 4800.0, 100.0, 48.0, 100.0)],
+                    DensityVectorRaw: [new CatalogDensityVectorEntry(["B"], 0.02, 4.0)]),
+            ],
+            RowCount: 5_000);
+
+        var mixedNew = JoinCardinalityEstimator.EstimateRows(
+            new JoinInput(t1, 10_000.0, 10_000.0),
+            new JoinInput(t2, 5_000.0, 5_000.0),
+            [new JoinPredicate("A", "A", ComparisonOperator.Equal), new JoinPredicate("B", "B", ComparisonOperator.LessThan)],
+            JoinKind.Inner,
+            new160);
+        Assert.Equal(10_000.0, mixedNew, 1);
+
+        var redundantTwoTable = JoinCardinalityEstimator.EstimateRows(
+            new JoinInput(t1, 10_000.0, 4_900.0, new ColumnComparisonPredicate("A", ComparisonOperator.GreaterThan, 50)),
+            new JoinInput(t2, 5_000.0, 2_450.0, new ColumnComparisonPredicate("A", ComparisonOperator.GreaterThan, 50)),
+            [new JoinPredicate("A", "A", ComparisonOperator.Equal)],
+            JoinKind.Inner,
+            new160);
+        Assert.InRange(redundantTwoTable, 235_000.0, 255_000.0);
+
+        var multiSemi = JoinCardinalityEstimator.EstimateRows(
+            new JoinInput(t1, 10_000.0, 10_000.0),
+            new JoinInput(t2, 5_000.0, 5_000.0),
+            [new JoinPredicate("A", "A", ComparisonOperator.Equal), new JoinPredicate("B", "B", ComparisonOperator.Equal)],
+            JoinKind.LeftSemi,
+            new160);
+        Assert.InRange(multiSemi, 7_000.0, 7_800.0);
+
+        Assert.InRange(FilterCardinalityEstimator.EstimateRows(t1, new ColumnInListPredicate("NoStat", [1, 2, 3], IsNot: true), new160), 5_900.0, 5_980.0);
+        Assert.InRange(FilterCardinalityEstimator.EstimateRows(t1, new ColumnInListPredicate("NoStat", [1, 2, 3], IsNot: true), legacy110), 480.0, 495.0);
+
+        Assert.Equal(5_000.0, FilterCardinalityEstimator.EstimateRows(t1, new ColumnComparisonPredicate("BitNN", ComparisonOperator.Equal, 1), legacy110), 1);
+        Assert.Equal(3_300.0, FilterCardinalityEstimator.EstimateRows(t1, new ColumnComparisonPredicate("BitN", ComparisonOperator.Equal, 1), legacy110), 1);
+
+        Assert.Equal(1.0, FilterCardinalityEstimator.EstimateRows(t1, new ColumnLikePredicate("S", ""), new160), 1);
+
+        var mixedGb = GroupByAndTopCardinalityEstimator.EstimateGroupBy(t1, ["A", "NoStat"], 10_000.0, 10_000.0, legacy110);
+        Assert.InRange(mixedGb, 900.0, 1_150.0);
+    }
 }
