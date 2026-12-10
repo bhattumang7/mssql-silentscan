@@ -334,6 +334,15 @@ public sealed class CardinalityEstimatorParityOracleTests : IAsyncLifetime
                 new ColumnInListPredicate("Tag", [1, 2], IsNot: true),
                 opts130),
             0.20);
+
+        await AssertParityAsync(
+            connectionString,
+            "DECLARE @t INT = 1; SELECT Id FROM dbo.FiltOrders WHERE Tag = @t;",
+            FilterCardinalityEstimator.EstimateRows(
+                table,
+                new ColumnComparisonPredicate("Tag", ComparisonOperator.Equal, null, IsUnknownVariable: true),
+                opts130),
+            0.20);
     }
 
     private static async Task<double> GetShowplanStatementEstimateRowsAsync(string connectionString, string sql)

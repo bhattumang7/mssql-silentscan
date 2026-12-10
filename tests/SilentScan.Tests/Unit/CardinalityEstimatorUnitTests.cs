@@ -368,4 +368,50 @@ public sealed class CardinalityEstimatorUnitTests
             opts130);
         Assert.Equal(5000.0, boundaryJoin, 1);
     }
+
+    [Fact]
+    public void Batch3_UniqueKeyHotfixOob_NewLikeNoStats_UnknownEqDensity_MultiDensitySubset_AndMstvfPrecedence()
+    {
+        var intType = new SqlType(SqlTypeCategory.Int);
+        var varcharType = new SqlType(SqlTypeCategory.VarChar, Length: 20);
+        var stat = new CatalogStatisticsInfo(
+            "ST_Id", false, false, ["Id"],
+            Properties: new CatalogStatisticsProperties(1000, 1000, 1, 1000, 0),
+            HistogramStepsRaw: [new CatalogHistogramStep(1000, "1000", 999.0, 1.0, 999.0, 1.0)]);
+        var tagStat = new CatalogStatisticsInfo(
+            "ST_Tag", false, false, ["Tag"],
+            Properties: new CatalogStatisticsProperties(1000, 1000, 2, 1000, 0),
+            HistogramStepsRaw:
+            [
+                new CatalogHistogramStep(null, null, 0.0, 500.0, 0.0, 0.0),
+                new CatalogHistogramStep(10, "10", 450.0, 50.0, 9.0, 50.0),
+            ],
+            DensityVectorRaw: [new CatalogDensityVectorEntry(["Tag"], 0.1, 50.0)]);
+        var tbl = new CatalogTable(
+            "dbo", "T", CatalogTableKind.Table,
+            [
+                new CatalogColumn("Id", intType, false, false, false, false),
+                new CatalogColumn("Tag", intType, true, false, false, false),
+                new CatalogColumn("Txt", varcharType, true, false, false, false),
+            ],
+            [new CatalogIndex("PK_T", CatalogIndexKind.PrimaryKey, true, ["Id"], [], IsClustered: true, PageCount: 10)],
+            "dbo.T", 0, Statistics: [stat, tagStat], RowCount: 1000);
+
+        var hotfix150 = CardinalityModelOptions.New(150) with { QueryOptimizerHotfixesEnabled = true };
+        var oobRows = FilterCardinalityEstimator.EstimateRows(tbl, new ColumnComparisonPredicate("Id", ComparisonOperator.Equal, 9999), hotfix150);
+        Assert.Equal(1.0, oobRows, 1);
+
+        var new160 = CardinalityModelOptions.New(160);
+        var likeNoStats = FilterCardinalityEstimator.EstimateSelectivity(tbl, new ColumnLikePredicate("Txt", "abc"), new160);
+        Assert.Equal(0.09, likeNoStats, 4);
+
+        var unknownEq = FilterCardinalityEstimator.EstimateRows(tbl, new ColumnComparisonPredicate("Tag", ComparisonOperator.Equal, null, IsUnknownVariable: true), new160);
+        Assert.Equal(50.0, unknownEq, 1);
+
+        var cat = new DatabaseCatalog { CompatibilityLevel = 160, EnabledGlobalTraceFlags = new HashSet<int> { 9488, 2384, 2386 } };
+        var fromOpts = CardinalityModelOptions.From(cat);
+        Assert.Equal(10000.0, GroupByAndTopCardinalityEstimator.EstimateTableSource(tbl, TableValuedFunctionKind.MultiStatement, fromOpts), 1);
+
+        Assert.Equal(50.0, GroupByAndTopCardinalityEstimator.EstimateTableSource(tbl, null, new160, builtInTvfName: "REGEXP_MATCHES"), 1);
+    }
 }

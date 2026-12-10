@@ -252,7 +252,7 @@ public static class FilterCardinalityEstimator
             && statOverride is null
             && IsSingleColumnUniqueKey(table, cmp.ColumnName))
         {
-            var useUnique = options.EffectiveCompatibilityLevel < 160
+            var useUnique = (options.EffectiveCompatibilityLevel < 160 && !options.QueryOptimizerHotfixesEnabled)
                 || cmp.IsUnknownVariable
                 || stat is null
                 || HistogramEvaluator.IsValueInHistogramRange(stat, cmp.ConstantValue);
@@ -324,16 +324,26 @@ public static class FilterCardinalityEstimator
 
         var total = HistogramEvaluator.TotalHistogramRows(stat, tableRows);
         var distinct = HistogramEvaluator.DistinctCount(stat, total);
+        var nullRows = HistogramEvaluator.NullRows(stat);
+        var hasDensityVector = stat.KeyColumns.Count > 0 && stat.DensityVector.Any(d =>
+            d.Columns.Count == 1
+            && string.Equals(d.Columns[0], stat.KeyColumns[0], StringComparison.OrdinalIgnoreCase)
+            && d.AllDensity > 0);
+
         if (options.Estimator == CardinalityEstimator.New
             && (options.EffectiveCompatibilityLevel >= 150 || options.QueryOptimizerHotfixesEnabled))
         {
-            var nullRows = HistogramEvaluator.NullRows(stat);
             var nonNullRows = Math.Max(0.0, total - nullRows);
-            var distinctNonNull = Math.Clamp(distinct - (nullRows > 0 ? 1.0 : 0.0), 1.0, total);
+            var distinctNonNull = hasDensityVector
+                ? Math.Clamp(distinct, 1.0, total)
+                : Math.Clamp(distinct - (nullRows > 0 ? 1.0 : 0.0), 1.0, total);
             return CardinalityConstants.ClampSelectivity((nonNullRows / distinctNonNull) / total);
         }
 
-        return CardinalityConstants.ClampSelectivity(1.0 / distinct);
+        var distinctAll = hasDensityVector && nullRows > 0
+            ? Math.Clamp(distinct + 1.0, 1.0, total)
+            : distinct;
+        return CardinalityConstants.ClampSelectivity(1.0 / distinctAll);
     }
 
     private static double EstimateNoStatsComparison(
@@ -536,7 +546,7 @@ public static class FilterCardinalityEstimator
                 {
                     return stat is not null
                         ? HistogramEvaluator.EvaluateEquality(stat, likePred.Pattern, tableRows, options)
-                        : NoStatsEqualitySelectivity(tableRows, options);
+                        : CardinalityConstants.SelectivityLike;
                 }
 
                 if (TryExtractLiteralPrefix(likePred.Pattern, out var prefix) && stat is not null)
@@ -1099,28 +1109,47 @@ public static class FilterCardinalityEstimator
         }
 
         var density = HistogramEvaluator.FindMultiColumnDensity(table, cols);
-        if (density is not { } multiDensity || multiDensity <= 0)
+        var matchedEqPreds = eqPreds;
+        if ((density is not { } multiDensity || multiDensity <= 0) && cols.Count > 2)
+        {
+            var foundSubset = false;
+            for (var i = 0; i < cols.Count && !foundSubset; i++)
+            {
+                for (var j = i + 1; j < cols.Count && !foundSubset; j++)
+                {
+                    var pair = new List<string> { cols[i], cols[j] };
+                    if (HistogramEvaluator.FindMultiColumnDensity(table, pair) is { } pairDensity && pairDensity > 0)
+                    {
+                        density = pairDensity;
+                        matchedEqPreds = eqPreds.Where(p => pair.Contains(p.ColumnName, StringComparer.OrdinalIgnoreCase)).ToList();
+                        foundSubset = true;
+                    }
+                }
+            }
+        }
+
+        if (density is not { } resolvedDensity || resolvedDensity <= 0)
         {
             return false;
         }
 
-        var individualSels = eqPreds.Select(p => EstimateComparison(table, p, tableRows, options)).ToList();
+        var individualSels = matchedEqPreds.Select(p => EstimateComparison(table, p, tableRows, options)).ToList();
         double eqCombined;
         if (options.Estimator == CardinalityEstimator.Legacy)
         {
-            eqCombined = Math.Min(multiDensity, individualSels.Min());
+            eqCombined = Math.Min(resolvedDensity, individualSels.Min());
         }
         else if (options.EffectiveCompatibilityLevel >= 140 || options.QueryOptimizerHotfixesEnabled)
         {
             var indep = CombineProduct(individualSels);
-            eqCombined = Math.Max(multiDensity, indep);
+            eqCombined = Math.Max(resolvedDensity, indep);
         }
         else
         {
-            eqCombined = Math.Min(multiDensity, individualSels.Min());
+            eqCombined = Math.Min(resolvedDensity, individualSels.Min());
         }
 
-        var remaining = predicates.Where(p => !eqPreds.Contains(p)).ToList();
+        var remaining = predicates.Where(p => !matchedEqPreds.Contains(p)).ToList();
         if (remaining.Count == 0)
         {
             selectivity = eqCombined;

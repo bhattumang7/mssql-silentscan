@@ -265,14 +265,14 @@ public static class GroupByAndTopCardinalityEstimator
                 return CardinalityConstants.ApplyRowFloor(actual, options.DisableOneRowFloor);
             }
 
-            if (options.ForceMstvfOneRow)
-            {
-                return 1.0;
-            }
-
             if (options.MstvfRowOverride is { } overrideRows)
             {
                 return CardinalityConstants.ApplyRowFloor(overrideRows, options.DisableOneRowFloor);
+            }
+
+            if (options.ForceMstvfOneRow)
+            {
+                return 1.0;
             }
 
             return options.Estimator == CardinalityEstimator.Legacy
@@ -291,7 +291,9 @@ public static class GroupByAndTopCardinalityEstimator
     private static bool IsKnownBuiltInTvf(string name) =>
         string.Equals(name, "STRING_SPLIT", StringComparison.OrdinalIgnoreCase)
         || string.Equals(name, "OPENJSON", StringComparison.OrdinalIgnoreCase)
-        || string.Equals(name, "GENERATE_SERIES", StringComparison.OrdinalIgnoreCase);
+        || string.Equals(name, "GENERATE_SERIES", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(name, "REGEXP_MATCHES", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(name, "REGEXP_SPLIT_TO_TABLE", StringComparison.OrdinalIgnoreCase);
 
     private static double NHLogN(double x) => x <= 0.0 ? 0.0 : (x + 0.5) * Math.Log(x);
 }
