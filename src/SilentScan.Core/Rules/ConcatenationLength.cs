@@ -29,7 +29,7 @@ internal readonly record struct ConcatenationLength(int Length, bool IsUnicode, 
         FunctionCall { CallTarget: null, Parameters: [var count] } call
             when IsNamed(call, "SPACE") && LiteralComparisonFolder.TryFoldToNumeric(count) is (>= 0 and var spaces) =>
             new ConcatenationLength((int)Math.Min(spaces, NonUnicodeCap), false, false, null),
-        _ => operandType(expression) is { IsStringFamily: true } type && (type.IsMax || type.Length is not null)
+        _ => operandType(expression) is { } type && (type.IsStringFamily || type.Category is SqlTypeCategory.Binary or SqlTypeCategory.VarBinary) && (type.IsMax || type.Length is not null)
             ? new ConcatenationLength(type.Length ?? 0, type.IsUnicodeString, type.IsMax, null)
             : null,
     };

@@ -46,6 +46,8 @@ public static class RegexpDefaultCaseSensitiveOnCiColumnScanner
                 _ when string.Equals(name, "REGEXP_COUNT", StringComparison.OrdinalIgnoreCase) && node.Parameters.Count is >= 2 and < 4 => -1,
                 _ when string.Equals(name, "REGEXP_SUBSTR", StringComparison.OrdinalIgnoreCase) && node.Parameters.Count is 5 or 6 => 4,
                 _ when string.Equals(name, "REGEXP_SUBSTR", StringComparison.OrdinalIgnoreCase) && node.Parameters.Count is >= 2 and < 5 => -1,
+                _ when string.Equals(name, "REGEXP_INSTR", StringComparison.OrdinalIgnoreCase) && node.Parameters.Count is 6 or 7 => 5,
+                _ when string.Equals(name, "REGEXP_INSTR", StringComparison.OrdinalIgnoreCase) && node.Parameters.Count is >= 2 and < 6 => -1,
                 _ => (int?)null,
             };
 

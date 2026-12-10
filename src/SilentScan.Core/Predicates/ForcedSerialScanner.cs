@@ -122,6 +122,26 @@ public static class ForcedSerialScanner
         public void OnEnterDeclareTableVariableStatement(DeclareTableVariableStatement node, ModuleWalker walker) =>
             _tableVariableNames.Add(node.Body.VariableName.Value);
 
+        public void OnEnterDeclareVariableStatement(DeclareVariableStatement node, ModuleWalker walker)
+        {
+            if (catalog is null)
+            {
+                return;
+            }
+
+            foreach (var decl in node.Declarations)
+            {
+                if (decl.DataType is UserDataTypeReference udt)
+                {
+                    var qualified = catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(udt.Name));
+                    if (catalog.Find(qualified) is { Kind: CatalogTableKind.TableType })
+                    {
+                        _tableVariableNames.Add(decl.VariableName.Value);
+                    }
+                }
+            }
+        }
+
         public void OnEnterInsertStatementScope(InsertStatement node, ModuleWalker walker)
         {
             InspectDataModification(node.InsertSpecification, node.WithCtesAndXmlNamespaces);
@@ -156,14 +176,47 @@ public static class ForcedSerialScanner
                 node.StartLine, node.StartColumn, DetailText: Annotated(table.QualifiedName, node, procScope), Confidence: LevelConfidence(node, procScope)));
         }
 
-        public void OnEnterUpdateStatementScope(UpdateStatement node, ScopeChain scopeChain, ModuleWalker walker) =>
+        public void OnEnterUpdateStatementScope(UpdateStatement node, ScopeChain scopeChain, ModuleWalker walker)
+        {
+            _queryWithFromDepth++;
             InspectDataModification(node.UpdateSpecification, node.WithCtesAndXmlNamespaces);
+        }
 
-        public void OnEnterDeleteStatementScope(DeleteStatement node, ScopeChain scopeChain, ModuleWalker walker) =>
+        public void OnLeaveUpdateStatementScope(UpdateStatement node, ScopeChain scopeChain, ModuleWalker walker)
+        {
+            if (_queryWithFromDepth > 0)
+            {
+                _queryWithFromDepth--;
+            }
+        }
+
+        public void OnEnterDeleteStatementScope(DeleteStatement node, ScopeChain scopeChain, ModuleWalker walker)
+        {
+            _queryWithFromDepth++;
             InspectDataModification(node.DeleteSpecification, node.WithCtesAndXmlNamespaces);
+        }
 
-        public void OnEnterMergeStatementScope(MergeStatement node, ScopeChain scopeChain, ModuleWalker walker) =>
+        public void OnLeaveDeleteStatementScope(DeleteStatement node, ScopeChain scopeChain, ModuleWalker walker)
+        {
+            if (_queryWithFromDepth > 0)
+            {
+                _queryWithFromDepth--;
+            }
+        }
+
+        public void OnEnterMergeStatementScope(MergeStatement node, ScopeChain scopeChain, ModuleWalker walker)
+        {
+            _queryWithFromDepth++;
             InspectDataModification(node.MergeSpecification, node.WithCtesAndXmlNamespaces);
+        }
+
+        public void OnLeaveMergeStatementScope(MergeStatement node, ScopeChain scopeChain, ModuleWalker walker)
+        {
+            if (_queryWithFromDepth > 0)
+            {
+                _queryWithFromDepth--;
+            }
+        }
 
         private bool InStatementLimitedToOneDegree(TSqlFragment node) =>
             _statementsLimitedToOneDegree.Exists(span => span.First <= node.FirstTokenIndex && node.LastTokenIndex <= span.Last);

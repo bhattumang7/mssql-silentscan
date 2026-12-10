@@ -251,4 +251,37 @@ public sealed class CompatibilityPerformanceScannerTests
             .ToList();
         Assert.Single(findings);
     }
+
+    [Fact]
+    public void Batch4_ForcedSerialDmlAndTableType_ScalarUdfLimit_DateAddHalfStep_VarBinaryConcat_AndAnsiPaddingBlank()
+    {
+        var sql = """
+            CREATE TYPE dbo.IdList AS TABLE (Id INT NOT NULL);
+            GO
+            CREATE TABLE dbo.T (Id INT NOT NULL PRIMARY KEY, S VARCHAR(20) NOT NULL, D SMALLDATETIME NOT NULL, B1 VARBINARY(5000) NOT NULL, B2 VARBINARY(5000) NOT NULL);
+            GO
+            CREATE PROCEDURE dbo.P AS
+            BEGIN
+                UPDATE dbo.T SET S = CAST(OBJECT_ID(N'dbo.T') AS VARCHAR(20)) WHERE Id = 1;
+                DECLARE @tt dbo.IdList;
+                DELETE FROM @tt;
+                SELECT Id FROM dbo.T WHERE S LIKE ' ';
+                SELECT Id FROM dbo.T WHERE S LIKE '% ';
+                SELECT DATEADD(SECOND, -30, D) FROM dbo.T;
+                SELECT B1 + B2 FROM dbo.T;
+            END
+            """;
+        var res = SqlScriptParser.ParseText("b4.sql", sql);
+        var cat = CatalogBuilder.Build([res]);
+
+        var serial = ForcedSerialScanner.Scan(res, catalog: cat);
+        Assert.Contains(serial, f => f.Kind == ForcedSerialFindingKind.NonParallelizableIntrinsic);
+        Assert.Contains(serial, f => f.Kind == ForcedSerialFindingKind.TableVariableModification);
+
+        var extracted = TypedPredicateExtractor.Extract(res, cat, new SilentScan.Core.Lineage.LineageCatalog(new Dictionary<string, SilentScan.Core.Lineage.ResolvedRelation>(), new HashSet<string>(), new SilentScan.Core.Diagnostics.SkipLedger()));
+        Assert.Empty(extracted.AnsiPaddingMismatchFindings);
+        Assert.Contains(extracted.WriteLossFindings, f => f.Kind == WriteLossKind.DateAddNoEffect);
+
+        Assert.True(SilentScan.Core.Rules.DateAddArithmetic.LeavesTheValueUnchanged("SECOND", -30, new SilentScan.Core.TypeInference.SqlType(SilentScan.Core.TypeInference.SqlTypeCategory.SmallDateTime)));
+    }
 }

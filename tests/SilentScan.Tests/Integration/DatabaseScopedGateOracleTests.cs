@@ -392,4 +392,27 @@ public sealed class DatabaseScopedGateOracleTests : EngineDivergenceOracleTestBa
             .ToList();
         Assert.Single(findings);
     }
+
+    [Fact]
+    public async Task Batch4_DateAddHalfStepNegative_AndAnsiPaddingLikeSpace_MatchSqlServer2025()
+    {
+        await using var conn = new Microsoft.Data.SqlClient.SqlConnection(Options.BuildConnectionString(DatabaseName));
+        await conn.OpenAsync();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SET ANSI_PADDING OFF;
+            CREATE TABLE dbo.PadTest (S VARCHAR(10) NULL);
+            INSERT INTO dbo.PadTest VALUES ('   ');
+            SELECT COUNT(*) FROM dbo.PadTest WHERE S LIKE ' ';
+            SELECT CASE WHEN DATEADD(SECOND, -30, CAST('2025-01-01 00:01:00' AS SMALLDATETIME)) = CAST('2025-01-01 00:01:00' AS SMALLDATETIME) THEN 1 ELSE 0 END;
+            """;
+        await using var reader = await cmd.ExecuteReaderAsync();
+        Assert.True(await reader.ReadAsync());
+        Assert.Equal(1, reader.GetInt32(0));
+        Assert.True(await reader.NextResultAsync());
+        Assert.True(await reader.ReadAsync());
+        Assert.Equal(1, reader.GetInt32(0));
+
+        Assert.True(SilentScan.Core.Rules.DateAddArithmetic.LeavesTheValueUnchanged("SECOND", -30, new SilentScan.Core.TypeInference.SqlType(SilentScan.Core.TypeInference.SqlTypeCategory.SmallDateTime)));
+    }
 }

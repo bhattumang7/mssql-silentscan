@@ -409,6 +409,10 @@ public static class ScalarUdfScanner
             {
                 (inlineability, blocker) = (ScalarUdfInlineability.NotInlineable, "scalar UDF inlining is switched off by a statement hint");
             }
+            else if (inlineability != ScalarUdfInlineability.NotInlineable && enclosing.Exists(r => r.OverReferenceLimit))
+            {
+                (inlineability, blocker) = (ScalarUdfInlineability.NotInlineable, "statement exceeds the scalar UDF inlining reference limit");
+            }
 
             var hintsUncertain = !model.HintsCertain;
             if (hintsUncertain)

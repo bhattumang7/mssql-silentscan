@@ -30,7 +30,7 @@ public static class RegexpAccentInsensitiveColumnScanner
 
     private static readonly HashSet<string> ScalarFunctionNames = new(StringComparer.OrdinalIgnoreCase)
     {
-        "REGEXP_REPLACE", "REGEXP_COUNT", "REGEXP_SUBSTR",
+        "REGEXP_REPLACE", "REGEXP_COUNT", "REGEXP_SUBSTR", "REGEXP_INSTR",
     };
 
     private static readonly HashSet<string> TvfNames = new(StringComparer.OrdinalIgnoreCase)

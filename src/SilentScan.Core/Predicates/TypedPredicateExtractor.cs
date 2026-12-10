@@ -2340,7 +2340,13 @@ public static class TypedPredicateExtractor
             }
 
             var content = literalText[(firstQuote + 1)..lastQuote];
-            return content.Length > 0 && content[^1] == ' ';
+            if (content.Length == 0 || content[^1] != ' ')
+            {
+                return false;
+            }
+
+            var trimmedLeadingPercent = content.TrimStart('%');
+            return !trimmedLeadingPercent.All(c => c == ' ');
         }
 
         private PredicateOperand ResolvePredicateOperand(ScalarExpression expression, ScopeChain scopeChain, ModuleWalker walker)

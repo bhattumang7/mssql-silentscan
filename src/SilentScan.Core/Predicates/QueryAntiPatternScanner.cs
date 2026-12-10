@@ -170,8 +170,21 @@ public static class QueryAntiPatternScanner
             return (walker.ResolveCatalogColumn(column, scopeChain)?.Column.Type, walker.ResolveColumnFacts(column, scopeChain).IsNotNull == true);
         }
 
-        public void OnEnterDeclareVariableStatement(DeclareVariableStatement node, ModuleWalker walker) =>
+        public void OnEnterDeclareVariableStatement(DeclareVariableStatement node, ModuleWalker walker)
+        {
             _variables.OnEnterDeclareVariableStatement(node, walker);
+            foreach (var decl in node.Declarations)
+            {
+                if (decl.DataType is UserDataTypeReference udt)
+                {
+                    var qualified = catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(udt.Name));
+                    if (catalog.Find(qualified) is { Kind: CatalogTableKind.TableType })
+                    {
+                        _tableVariableNames.Add(decl.VariableName.Value);
+                    }
+                }
+            }
+        }
 
         public void OnLeaveProcedureOrFunctionBody(ProcedureStatementBodyBase node, ModuleWalker walker) =>
             _variables.OnLeaveProcedureOrFunctionBody(node, walker);
