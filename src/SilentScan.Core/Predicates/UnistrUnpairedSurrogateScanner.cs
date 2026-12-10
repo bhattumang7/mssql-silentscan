@@ -35,13 +35,24 @@ public static class UnistrUnpairedSurrogateScanner
         public void OnEnterFunctionCall(FunctionCall node, ModuleWalker walker)
         {
             if (!string.Equals(node.FunctionName?.Value, "UNISTR", StringComparison.OrdinalIgnoreCase)
-                || node.Parameters.Count != 1
+                || node.Parameters.Count is < 1 or > 2
                 || node.Parameters[0] is not StringLiteral literal)
             {
                 return;
             }
 
-            foreach (var unpaired in FindUnpairedSurrogates(literal.Value))
+            var escapeChar = '\\';
+            if (node.Parameters.Count == 2)
+            {
+                if (node.Parameters[1] is not StringLiteral { Value.Length: 1 } escapeLiteral)
+                {
+                    return;
+                }
+
+                escapeChar = escapeLiteral.Value[0];
+            }
+
+            foreach (var unpaired in FindUnpairedSurrogates(literal.Value, escapeChar))
             {
                 Findings.Add(new UnistrUnpairedSurrogateFinding(sourcePath, node.StartLine, node.StartColumn, unpaired.Text));
             }
@@ -52,9 +63,9 @@ public static class UnistrUnpairedSurrogateScanner
                 ? escape.EndIndex < value.Length && char.IsLowSurrogate(value[escape.EndIndex])
                 : escape.StartIndex > 0 && char.IsHighSurrogate(value[escape.StartIndex - 1]);
 
-        private static List<UnistrEscapeParser.UnicodeEscape> FindUnpairedSurrogates(string value)
+        private static List<UnistrEscapeParser.UnicodeEscape> FindUnpairedSurrogates(string value, char escapeChar)
         {
-            var escapes = UnistrEscapeParser.ParseEscapes(value);
+            var escapes = UnistrEscapeParser.ParseEscapes(value, escapeChar);
             var result = new List<UnistrEscapeParser.UnicodeEscape>();
 
             var index = 0;

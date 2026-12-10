@@ -51,10 +51,34 @@ public static class WindowFrameScanner
                 return;
             }
 
-            var unframed = definitions
-                .Where(d => d is { RefWindowName: null, OrderByClause: not null, WindowFrameClause: null })
-                .Select(d => d.WindowName.Value)
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var byName = new Dictionary<string, WindowDefinition>(StringComparer.OrdinalIgnoreCase);
+            foreach (var def in definitions)
+            {
+                byName[def.WindowName.Value] = def;
+            }
+
+            var unframed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var def in definitions)
+            {
+                var hasOrderBy = false;
+                var hasFrame = false;
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                WindowDefinition? current = def;
+                while (current is not null && seen.Add(current.WindowName.Value))
+                {
+                    hasOrderBy |= current.OrderByClause is not null;
+                    hasFrame |= current.WindowFrameClause is not null;
+                    current = current.RefWindowName is { Value: var refName } && byName.TryGetValue(refName, out var parent)
+                        ? parent
+                        : null;
+                }
+
+                if (hasOrderBy && !hasFrame)
+                {
+                    unframed.Add(def.WindowName.Value);
+                }
+            }
+
             if (unframed.Count == 0)
             {
                 return;
@@ -65,6 +89,8 @@ public static class WindowFrameScanner
             {
                 element.Accept(collector);
             }
+
+            node.OrderByClause?.Accept(collector);
 
             foreach (var call in collector.Calls)
             {

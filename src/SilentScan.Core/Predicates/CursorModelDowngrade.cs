@@ -6,10 +6,14 @@ namespace SilentScan.Core.Predicates;
 
 internal static class CursorModelDowngrade
 {
-    private static readonly HashSet<string> AggregateNames = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "COUNT", "COUNT_BIG", "SUM", "AVG", "MIN", "MAX", "STDEV", "STDEVP", "VAR", "VARP", "STRING_AGG", "CHECKSUM_AGG",
-    };
+    private static bool IsActiveBTreeIndex(CatalogIndex index) =>
+        !index.IsDisabled
+        && !index.IsFiltered
+        && !index.IsColumnstore
+        && !index.IsXmlIndex
+        && !index.IsSpatialIndex
+        && !index.IsJsonIndex
+        && !index.IsVectorIndex;
 
     public static (string Declared, string Reason, string Becomes)? Find(CursorDefinition definition, DatabaseCatalog catalog)
     {
@@ -49,19 +53,52 @@ internal static class CursorModelDowngrade
                 FromClause.TableReferences: [NamedTableReference named],
             }
             || catalog.Find(catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(named.SchemaObject))) is not { Kind: CatalogTableKind.Table } table
-            || !table.Indexes.Any(index => index.IsUnique))
+            || !table.Indexes.Any(index => index.IsUnique && IsActiveBTreeIndex(index)))
         {
             return false;
         }
 
         var ordered = order.OrderByElements
             .Select(element => element.Expression is ColumnReferenceExpression { MultiPartIdentifier.Identifiers: [.., var column] }
-                ? column.Value
-                : null)
+                ? (Name: (string?)column.Value, Descending: element.SortOrder == SortOrder.Descending)
+                : (Name: (string?)null, Descending: false))
             .ToList();
-        return ordered.All(column => column is not null && table.Columns.Any(known => catalog.IdentifierComparer.Equals(known.Name, column)))
-            && !table.Indexes.Any(index => index.KeyColumns.Count >= ordered.Count
-                && ordered.Select((column, position) => catalog.IdentifierComparer.Equals(index.KeyColumns[position], column)).All(matches => matches));
+        return ordered.All(col => col.Name is not null && table.Columns.Any(known => catalog.IdentifierComparer.Equals(known.Name, col.Name)))
+            && !table.Indexes.Any(index => IndexSupportsOrder(index, ordered, catalog.IdentifierComparer));
+    }
+
+    private static bool IndexSupportsOrder(
+        CatalogIndex index,
+        List<(string? Name, bool Descending)> ordered,
+        StringComparer comparer)
+    {
+        if (!IsActiveBTreeIndex(index) || index.KeyColumns.Count < ordered.Count)
+        {
+            return false;
+        }
+
+        var forwardMatches = true;
+        var backwardMatches = true;
+        for (var i = 0; i < ordered.Count; i++)
+        {
+            if (!comparer.Equals(index.KeyColumns[i], ordered[i].Name))
+            {
+                return false;
+            }
+
+            var keyDesc = i < index.KeyColumnIsDescending.Count && index.KeyColumnIsDescending[i];
+            if (keyDesc != ordered[i].Descending)
+            {
+                forwardMatches = false;
+            }
+
+            if (keyDesc == ordered[i].Descending)
+            {
+                backwardMatches = false;
+            }
+        }
+
+        return forwardMatches || backwardMatches;
     }
 
     private static string? ReasonForStatic(SelectStatement select, DatabaseCatalog catalog, bool isKeyset)
@@ -116,7 +153,7 @@ internal static class CursorModelDowngrade
     private static bool IsHeapWithoutUniqueIndex(QuerySpecification specification, DatabaseCatalog catalog) =>
         specification.FromClause is { } from && from.TableReferences.SelectMany(JoinedTables).Any(named =>
             catalog.Find(catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(named.SchemaObject))) is { Kind: CatalogTableKind.Table } table
-            && table.Indexes.All(index => !index.IsUnique && !index.IsClustered));
+            && table.Indexes.All(index => !IsActiveBTreeIndex(index) || (!index.IsUnique && !index.IsClustered)));
 
     private static IEnumerable<NamedTableReference> JoinedTables(TableReference reference) => reference switch
     {
@@ -142,7 +179,7 @@ internal static class CursorModelDowngrade
 
         public override void ExplicitVisit(FunctionCall node)
         {
-            Found |= _subqueryDepth == 0 && (node.OverClause is not null || AggregateNames.Contains(node.FunctionName.Value));
+            Found |= _subqueryDepth == 0 && (node.OverClause is not null || AggregateFunctions.Names.Contains(node.FunctionName.Value));
             base.ExplicitVisit(node);
         }
     }

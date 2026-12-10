@@ -34,7 +34,6 @@ public static class CompatibilityPerformanceScanner
         "STWithin",
         "STEquals",
         "STTouches",
-        "STCrosses",
         "STOverlaps",
         "STDistance",
         "Filter",

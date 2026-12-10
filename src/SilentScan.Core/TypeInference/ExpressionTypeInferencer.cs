@@ -64,6 +64,10 @@ public static class ExpressionTypeInferencer
 
         FunctionCall { CallTarget: MultiPartIdentifierCallTarget } => null,
 
+        FunctionCall { ReturnType: [var returnTypeRef] } jsonReturning
+            when IsJsonReturningFunction(jsonReturning.FunctionName.Value) =>
+            SqlTypeReferenceResolver.Resolve(returnTypeRef, columnCollation: null, typeAliases, unsizedStringOrBinaryDefaultLength: 30),
+
         FunctionCall functionCall => ResolveBuiltinCall(functionCall.FunctionName.Value, functionCall.Parameters, resolveLeaf, typeAliases),
 
         LeftFunctionCall left => ResolveBuiltinCall("LEFT", left.Parameters, resolveLeaf, typeAliases),
@@ -80,6 +84,13 @@ public static class ExpressionTypeInferencer
 
         _ => resolveLeaf(expression),
     };
+
+    private static bool IsJsonReturningFunction(string name) =>
+        string.Equals(name, "JSON_VALUE", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(name, "JSON_OBJECT", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(name, "JSON_ARRAY", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(name, "JSON_OBJECTAGG", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(name, "JSON_ARRAYAGG", StringComparison.OrdinalIgnoreCase);
 
     private static SqlType? ResolveCast(
         DataTypeReference dataType, ScalarExpression operandExpression, Func<ScalarExpression, SqlType?> resolveLeaf, IReadOnlyDictionary<string, SqlType>? typeAliases)

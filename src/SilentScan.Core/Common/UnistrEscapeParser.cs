@@ -4,20 +4,20 @@ internal static class UnistrEscapeParser
 {
     public readonly record struct UnicodeEscape(int CodePoint, int StartIndex, int EndIndex, string Text);
 
-    public static List<UnicodeEscape> ParseEscapes(string value)
+    public static List<UnicodeEscape> ParseEscapes(string value, char escapeChar = '\\')
     {
         var escapes = new List<UnicodeEscape>();
         var i = 0;
 
         while (i < value.Length)
         {
-            if (value[i] != '\\')
+            if (value[i] != escapeChar)
             {
                 i++;
                 continue;
             }
 
-            if (i + 1 < value.Length && value[i + 1] == '\\')
+            if (i + 1 < value.Length && value[i + 1] == escapeChar)
             {
                 i += 2;
                 continue;

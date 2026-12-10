@@ -20,6 +20,7 @@ public static partial class NonSargablePredicateScanner
         ["STContains"] = "STWithin",
         ["STWithin"] = "STContains",
         [SpatialDistanceMethod] = SpatialDistanceMethod,
+        ["Filter"] = "Filter",
     };
 
     private sealed record SpatialComparison(
