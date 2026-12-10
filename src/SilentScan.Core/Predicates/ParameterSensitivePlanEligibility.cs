@@ -69,6 +69,13 @@ internal static class ParameterSensitivePlanEligibility
             return Knowledge.Unknown;
         }
 
+        if (columnType.IsStringFamily && parameterType.IsStringFamily
+            && columnType.Length is { } colLen && parameterType.Length is { } paramLen
+            && paramLen > colLen)
+        {
+            return Knowledge.No;
+        }
+
         switch (VerdictClassifier.Classify(columnType, parameterType, otherIsLiteral: false, operatorText: "="))
         {
             case Verdict.SeekPreserved or Verdict.RangeSeek when columnType.Category != parameterType.Category:
@@ -79,10 +86,17 @@ internal static class ParameterSensitivePlanEligibility
                     _ => Knowledge.Yes,
                 };
             case Verdict.SeekPreserved or Verdict.RangeSeek:
-                return columnType.IsStringFamily && parameterType.IsStringFamily
-                    && (columnType.Length is null || parameterType.Length is null || parameterType.Length > columnType.Length)
-                    ? Knowledge.Unknown
-                    : Knowledge.Yes;
+                if (columnType.IsStringFamily && parameterType.IsStringFamily)
+                {
+                    if (columnType.Length is null || parameterType.Length is null)
+                    {
+                        return Knowledge.Unknown;
+                    }
+
+                    return parameterType.Length > columnType.Length ? Knowledge.No : Knowledge.Yes;
+                }
+
+                return Knowledge.Yes;
             case Verdict.ScanForced or Verdict.OperandClash:
                 return Knowledge.No;
             default:

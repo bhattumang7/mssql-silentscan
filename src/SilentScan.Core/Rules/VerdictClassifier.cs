@@ -14,11 +14,11 @@ public static class VerdictClassifier
         "=", "<", ">", "<=", ">=", "<>", "!<", "!>", "IN",
     };
 
-    public static Verdict Classify(SqlType? columnType, SqlType? otherType, bool otherIsLiteral = false, string? operatorText = null) =>
-        ClassifyWithReason(columnType, otherType, otherIsLiteral, operatorText).Verdict;
+    public static Verdict Classify(SqlType? columnType, SqlType? otherType, bool otherIsLiteral = false, string? operatorText = null, int? compatibilityLevel = null) =>
+        ClassifyWithReason(columnType, otherType, otherIsLiteral, operatorText, otherIsColumn: false, compatibilityLevel: compatibilityLevel).Verdict;
 
     public static (Verdict Verdict, string? UnknownReason) ClassifyWithReason(
-        SqlType? columnType, SqlType? otherType, bool otherIsLiteral = false, string? operatorText = null, bool otherIsColumn = false)
+        SqlType? columnType, SqlType? otherType, bool otherIsLiteral = false, string? operatorText = null, bool otherIsColumn = false, int? compatibilityLevel = null)
     {
         if (columnType is null || otherType is null)
         {
@@ -38,7 +38,7 @@ public static class VerdictClassifier
 
         if (!isLike && ExplicitlyAppliedCollation(columnType, otherType) is { } applied)
         {
-            return ClassifyByModel(columnType, otherType, applied, operatorText, otherIsLiteral);
+            return ClassifyByModel(columnType, otherType, applied, operatorText, otherIsLiteral, compatibilityLevel);
         }
 
         if (!otherIsLiteral && HasGenuineCollationMismatch(columnType, otherType))
@@ -47,8 +47,8 @@ public static class VerdictClassifier
         }
 
         return columnType.Category == otherType.Category
-            ? ClassifySameCategory(columnType, otherType, operatorText, otherIsLiteral, otherIsColumn)
-            : ClassifyByModel(columnType, otherType, null, operatorText, otherIsLiteral);
+            ? ClassifySameCategory(columnType, otherType, operatorText, otherIsLiteral, otherIsColumn, compatibilityLevel)
+            : ClassifyByModel(columnType, otherType, null, operatorText, otherIsLiteral, compatibilityLevel);
     }
 
     public static bool HasGenuineCollationMismatch(SqlType? columnType, SqlType? otherType) =>
@@ -100,11 +100,11 @@ public static class VerdictClassifier
             or SqlTypeCategory.Vector or SqlTypeCategory.Geometry or SqlTypeCategory.Geography;
 
     private static (Verdict Verdict, string? UnknownReason) ClassifySameCategory(
-        SqlType columnType, SqlType otherType, string? operatorText, bool otherIsLiteral, bool otherIsColumn)
+        SqlType columnType, SqlType otherType, string? operatorText, bool otherIsLiteral, bool otherIsColumn, int? compatibilityLevel = null)
     {
         if (!columnType.IsStringFamily)
         {
-            return ClassifyByModel(columnType, otherType, null, operatorText, otherIsLiteral);
+            return ClassifyByModel(columnType, otherType, null, operatorText, otherIsLiteral, compatibilityLevel);
         }
 
         if (columnType.IsMax != otherType.IsMax)
@@ -122,13 +122,13 @@ public static class VerdictClassifier
             return (Verdict.Unknown, "collation-unresolved");
         }
 
-        return ClassifyByModel(columnType, otherType, otherType.Collation, operatorText, otherIsLiteral);
+        return ClassifyByModel(columnType, otherType, otherType.Collation, operatorText, otherIsLiteral, compatibilityLevel);
     }
 
     private static (Verdict Verdict, string? UnknownReason) ClassifyByModel(
-        SqlType columnType, SqlType otherType, Collation? comparisonCollation, string? operatorText, bool otherIsLiteral)
+        SqlType columnType, SqlType otherType, Collation? comparisonCollation, string? operatorText, bool otherIsLiteral, int? compatibilityLevel = null)
     {
-        if (ConversionModel.Compare(columnType, otherType, comparisonCollation) is not { } outcome)
+        if (ConversionModel.Compare(columnType, otherType, comparisonCollation, compatibilityLevel) is not { } outcome)
         {
             return (Verdict.Unknown, NoModelledOutcome);
         }

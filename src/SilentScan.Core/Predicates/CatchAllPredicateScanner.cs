@@ -35,7 +35,7 @@ public static class CatchAllPredicateScanner
 
         private readonly HashSet<string> _formalParameterNames = new(StringComparer.OrdinalIgnoreCase);
 
-        private readonly Stack<bool> _statementRecompileStack = new();
+        private readonly Stack<(bool Recompile, IList<OptimizerHint> Hints, TSqlFragment? Fragment)> _statementRecompileStack = new();
 
         private bool _statementHasOptionRecompile;
 
@@ -79,12 +79,15 @@ public static class CatchAllPredicateScanner
 
         public void OnEnterSelectStatementScope(SelectStatement node, ModuleWalker walker)
         {
-            _statementRecompileStack.Push(BeginStatementOptimizerHints(node.OptimizerHints));
+            _statementRecompileStack.Push(BeginStatementOptimizerHints(node, node.OptimizerHints));
         }
 
         public void OnLeaveSelectStatementScope(SelectStatement node, ModuleWalker walker)
         {
-            _statementHasOptionRecompile = _statementRecompileStack.Pop();
+            var prev = _statementRecompileStack.Pop();
+            _statementHasOptionRecompile = prev.Recompile;
+            _statementHints = prev.Hints;
+            _statementFragment = prev.Fragment;
         }
 
         private readonly HashSet<QuerySpecification> _queriesWithoutAPlanPerBranch = [];
@@ -104,14 +107,19 @@ public static class CatchAllPredicateScanner
         }
 
         public void OnEnterInsertStatementScope(InsertStatement node, ModuleWalker walker) =>
-            _statementRecompileStack.Push(BeginStatementOptimizerHints(node.OptimizerHints));
+            _statementRecompileStack.Push(BeginStatementOptimizerHints(node, node.OptimizerHints));
 
-        public void OnLeaveInsertStatementScope(InsertStatement node, ModuleWalker walker) =>
-            _statementHasOptionRecompile = _statementRecompileStack.Pop();
+        public void OnLeaveInsertStatementScope(InsertStatement node, ModuleWalker walker)
+        {
+            var prev = _statementRecompileStack.Pop();
+            _statementHasOptionRecompile = prev.Recompile;
+            _statementHints = prev.Hints;
+            _statementFragment = prev.Fragment;
+        }
 
         public void OnEnterUpdateStatementScope(UpdateStatement node, ScopeChain scopeChain, ModuleWalker walker)
         {
-            _statementRecompileStack.Push(BeginStatementOptimizerHints(node.OptimizerHints));
+            _statementRecompileStack.Push(BeginStatementOptimizerHints(node, node.OptimizerHints));
             if (!_statementHasOptionRecompile)
             {
                 _queryTakesPlanPerBranch = true;
@@ -121,12 +129,17 @@ public static class CatchAllPredicateScanner
             }
         }
 
-        public void OnLeaveUpdateStatementScope(UpdateStatement node, ScopeChain scopeChain, ModuleWalker walker) =>
-            _statementHasOptionRecompile = _statementRecompileStack.Pop();
+        public void OnLeaveUpdateStatementScope(UpdateStatement node, ScopeChain scopeChain, ModuleWalker walker)
+        {
+            var prev = _statementRecompileStack.Pop();
+            _statementHasOptionRecompile = prev.Recompile;
+            _statementHints = prev.Hints;
+            _statementFragment = prev.Fragment;
+        }
 
         public void OnEnterDeleteStatementScope(DeleteStatement node, ScopeChain scopeChain, ModuleWalker walker)
         {
-            _statementRecompileStack.Push(BeginStatementOptimizerHints(node.OptimizerHints));
+            _statementRecompileStack.Push(BeginStatementOptimizerHints(node, node.OptimizerHints));
             if (!_statementHasOptionRecompile)
             {
                 _queryTakesPlanPerBranch = true;
@@ -136,18 +149,31 @@ public static class CatchAllPredicateScanner
             }
         }
 
-        public void OnLeaveDeleteStatementScope(DeleteStatement node, ScopeChain scopeChain, ModuleWalker walker) =>
-            _statementHasOptionRecompile = _statementRecompileStack.Pop();
+        public void OnLeaveDeleteStatementScope(DeleteStatement node, ScopeChain scopeChain, ModuleWalker walker)
+        {
+            var prev = _statementRecompileStack.Pop();
+            _statementHasOptionRecompile = prev.Recompile;
+            _statementHints = prev.Hints;
+            _statementFragment = prev.Fragment;
+        }
 
         public void OnEnterMergeStatementScope(MergeStatement node, ScopeChain scopeChain, ModuleWalker walker) =>
-            _statementRecompileStack.Push(BeginStatementOptimizerHints(node.OptimizerHints));
+            _statementRecompileStack.Push(BeginStatementOptimizerHints(node, node.OptimizerHints));
 
-        public void OnLeaveMergeStatementScope(MergeStatement node, ScopeChain scopeChain, ModuleWalker walker) =>
-            _statementHasOptionRecompile = _statementRecompileStack.Pop();
-
-        private bool BeginStatementOptimizerHints(IList<OptimizerHint> hints)
+        public void OnLeaveMergeStatementScope(MergeStatement node, ScopeChain scopeChain, ModuleWalker walker)
         {
-            var previous = _statementHasOptionRecompile;
+            var prev = _statementRecompileStack.Pop();
+            _statementHasOptionRecompile = prev.Recompile;
+            _statementHints = prev.Hints;
+            _statementFragment = prev.Fragment;
+        }
+
+        private TSqlFragment? _statementFragment;
+
+        private (bool Recompile, IList<OptimizerHint> Hints, TSqlFragment? Fragment) BeginStatementOptimizerHints(TSqlFragment statement, IList<OptimizerHint> hints)
+        {
+            var previous = (_statementHasOptionRecompile, _statementHints, _statementFragment);
+            _statementFragment = statement;
             _statementHints = hints;
             _statementHasOptionRecompile = hints.Any(h => h.HintKind == OptimizerHintKind.Recompile);
             return previous;
@@ -158,7 +184,7 @@ public static class CatchAllPredicateScanner
         private void FlushStatementPredicates(ModuleWalker walker)
         {
             var distinctParamCount = _candidates.Select(c => c.ParameterName).Distinct(StringComparer.OrdinalIgnoreCase).Count();
-            var eligibleParamCount = distinctParamCount is >= 1 and <= 3;
+            var eligibleParamCount = distinctParamCount == 1;
             Findings.AddRange(_candidates.Where(c => !(eligibleParamCount && CompilesAPlanPerBranch(c.ParameterName, walker.CurrentProcScope))));
         }
 
@@ -171,7 +197,10 @@ public static class CatchAllPredicateScanner
                 return false;
             }
 
-            var model = (_environment ??= OptimizerEnvironment.From(catalog)).ForStatement(_statementHints, moduleName);
+            var env = _environment ??= OptimizerEnvironment.From(catalog);
+            var model = _statementFragment is not null
+                ? env.ForStatement(_statementFragment, _statementHints, moduleName)
+                : env.ForStatement(_statementHints, moduleName);
             return model.OptimizerLevelAtLeast(OptionalParameterOptimizationMinimumCompatibilityLevel) == Knowledge.Yes
                 && model.TraceFlagActive(4136) != Knowledge.Yes
                 && !catalog.IsScopedConfigurationDisabled("OPTIONAL_PARAMETER_OPTIMIZATION")

@@ -142,9 +142,12 @@ public static class CompatibilityPerformanceScanner
 
         private int _whereClauseDepth;
 
+        private readonly HashSet<FunctionCall> _zeroComparedSpatialCalls = [];
+
         public void OnEnterFunctionCall(FunctionCall node, ModuleWalker walker)
         {
             if (_whereClauseDepth <= 0
+                || _zeroComparedSpatialCalls.Contains(node)
                 || !_statements.TryPeek(out var state)
                 || node.CallTarget is not MultiPartIdentifierCallTarget target
                 || node.FunctionName?.Value is not { } fn
@@ -182,6 +185,7 @@ public static class CompatibilityPerformanceScanner
         public void OnEnterWhereClause(WhereClause node, ModuleWalker walker)
         {
             _whereClauseDepth++;
+            CollectZeroComparedSpatialCalls(node.SearchCondition);
             if (!_statements.TryPeek(out var state)
                 || node.SearchCondition is null
                 || state.Model.GatedAtLeast(OrIndexUnionLevel) != Knowledge.No
@@ -257,15 +261,45 @@ public static class CompatibilityPerformanceScanner
                 FindingConfidence.Medium));
         }
 
+        private void CollectZeroComparedSpatialCalls(BooleanExpression? searchCondition)
+        {
+            if (searchCondition is null)
+            {
+                return;
+            }
+
+            foreach (var conjunct in FlattenAnd(searchCondition))
+            {
+                if (conjunct is BooleanComparisonExpression { ComparisonType: BooleanComparisonType.Equals } cmp)
+                {
+                    if (cmp.FirstExpression is FunctionCall fn1 && IsZeroLiteral(cmp.SecondExpression))
+                    {
+                        _zeroComparedSpatialCalls.Add(fn1);
+                    }
+                    else if (cmp.SecondExpression is FunctionCall fn2 && IsZeroLiteral(cmp.FirstExpression))
+                    {
+                        _zeroComparedSpatialCalls.Add(fn2);
+                    }
+                }
+            }
+        }
+
+        private static bool IsZeroLiteral(ScalarExpression expr) =>
+            expr is IntegerLiteral { Value: "0" };
+
         private (CatalogTable Table, string ColumnName)? ExtractLeadingIndexedEqualityColumn(BooleanExpression arm, StatementState state)
         {
             var inner = UnwrapParens(arm);
-            if (inner is not BooleanComparisonExpression { ComparisonType: BooleanComparisonType.Equals } cmp)
+            ColumnReferenceExpression? colRef = null;
+            if (inner is BooleanComparisonExpression { ComparisonType: BooleanComparisonType.Equals } cmp)
             {
-                return null;
+                colRef = cmp.FirstExpression as ColumnReferenceExpression ?? cmp.SecondExpression as ColumnReferenceExpression;
+            }
+            else if (inner is InPredicate { NotDefined: false } inPred)
+            {
+                colRef = inPred.Expression as ColumnReferenceExpression;
             }
 
-            var colRef = cmp.FirstExpression as ColumnReferenceExpression ?? cmp.SecondExpression as ColumnReferenceExpression;
             if (colRef is null
                 || ResolveTableAndColumn(colRef, state) is not var (table, columnName)
                 || !HasLeadingIndexOn(table, columnName))
@@ -385,8 +419,8 @@ public static class CompatibilityPerformanceScanner
 
         private void InspectDmlTarget(TableReference target, TSqlFragment statement, StatementOptimizerModel model, Dictionary<string, CatalogTable> tablesByAlias)
         {
-            if (model.OptimizerLevelAtLeast(NcciNarrowDmlLevel) != Knowledge.No
-                || model.TraceFlagActive(NcciWideDmlForceTraceFlag) == Knowledge.Yes
+            var forcedByTf = model.TraceFlagActive(NcciWideDmlForceTraceFlag) == Knowledge.Yes;
+            if ((!forcedByTf && model.OptimizerLevelAtLeast(NcciNarrowDmlLevel) != Knowledge.No)
                 || target is not NamedTableReference named)
             {
                 return;
@@ -533,7 +567,11 @@ public static class CompatibilityPerformanceScanner
 
             public HashSet<string> ForceSeekTables { get; } = new(catalog.IdentifierComparer);
 
-            public override void ExplicitVisit(BinaryQueryExpression node) => HasConsumingOperator = true;
+            public override void ExplicitVisit(BinaryQueryExpression node)
+            {
+                HasConsumingOperator = true;
+                base.ExplicitVisit(node);
+            }
 
             public override void ExplicitVisit(QualifiedJoin node)
             {

@@ -345,4 +345,22 @@ public sealed class DatabaseScopedGateOracleTests : EngineDivergenceOracleTestBa
         var finding = Assert.Single(ScalarUdfScanner.Scan(result, catalog, SilentScan.Core.Lineage.ScalarUdfMap.Build(views, catalog)));
         Assert.Equal(inlined, finding.Inlineability != ScalarUdfInlineability.NotInlineable);
     }
+
+    [Fact]
+    public async Task Commit6A_StringLengthExceedsColumn_AndSpatialZero_MatchSqlServer2025()
+    {
+        await SeedOrdersAsync();
+        await ExecuteAsync(Tagged);
+        await ExecuteAsync("INSERT dbo.Tagged (Tag) SELECT CAST(CustomerId AS VARCHAR(10)) FROM dbo.Orders;");
+        await ExecuteAsync("UPDATE STATISTICS dbo.Tagged WITH FULLSCAN;");
+        const string procedure = "CREATE PROCEDURE dbo.FindWide @t VARCHAR(20) = NULL AS SELECT Pad FROM dbo.Tagged WHERE Tag = @t OR @t IS NULL;";
+        await ExecuteAsync(procedure);
+
+        var ops = await ActualRelOpsAsync("EXEC dbo.FindWide '199999';", "FROM dbo.Tagged");
+        var seeks = ops.Any(o => (string?)o.Attribute("PhysicalOp") == "Index Seek");
+        Assert.True(seeks);
+
+        var (result, catalog) = ParseGated($"{Tagged}\nGO\n{procedure}", await LiveCatalogAsync());
+        Assert.Empty(CatchAllPredicateScanner.Scan(result, catalog));
+    }
 }

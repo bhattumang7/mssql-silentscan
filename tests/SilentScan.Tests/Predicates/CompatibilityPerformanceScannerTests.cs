@@ -173,4 +173,64 @@ public sealed class CompatibilityPerformanceScannerTests
 
         Assert.Empty(CompatibilityPerformanceScanner.Scan(result, catalog));
     }
+
+    [Fact]
+    public void Commit6A_Tf10223_SpatialZero_InOrUnion_UnionProbe_Tf11033_ParamLen_ForcedSerialScope_AndVerdictCompat()
+    {
+        var inList5 = string.Join(", ", Enumerable.Range(1, 5));
+        var arms65 = string.Join(" OR ", Enumerable.Range(1, 65).Select(i => i % 2 == 0 ? $"A = {i}" : $"B IN ({i}, {i + 100})"));
+        var sql = $"""
+            CREATE TABLE dbo.Shapes (Id INT NOT NULL PRIMARY KEY, Geo GEOMETRY NOT NULL);
+            GO
+            CREATE TABLE dbo.Items (Id INT NOT NULL PRIMARY KEY, A INT NOT NULL, B INT NOT NULL, Tag VARCHAR(10) NOT NULL, INDEX IX_A (A), INDEX IX_B (B), INDEX IX_Tag (Tag));
+            GO
+            CREATE TABLE dbo.Fact (Id INT NOT NULL PRIMARY KEY, Val INT NOT NULL);
+            GO
+            CREATE NONCLUSTERED COLUMNSTORE INDEX NCCI_Fact ON dbo.Fact (Val);
+            GO
+            SELECT Id FROM dbo.Shapes WHERE Geo.STIntersects(GEOMETRY::Point(0, 0, 0)) = 0;
+            SELECT Id FROM dbo.Items WHERE A = 1 OR B IN ({inList5}) OR {arms65};
+            DELETE FROM dbo.Fact WHERE Id = 1;
+            GO
+            CREATE PROCEDURE dbo.FindTag @t VARCHAR(20) = NULL AS SELECT Id FROM dbo.Items WHERE Tag = @t OR @t IS NULL;
+            """;
+
+        var result = SqlScriptParser.ParseText("commit6a.sql", sql);
+        Assert.False(result.HasErrors, string.Join("; ", result.Errors.Select(e => e.Message)));
+        var catalog = CatalogBuilder.Build([result]);
+        var shapes = catalog.Find("dbo.Shapes")!;
+        catalog.AddOrReplace(shapes with
+        {
+            Indexes = [.. shapes.Indexes, new CatalogIndex("IX_Geo", CatalogIndexKind.Index, false, ["Geo"], [], IsSpatialIndex: true)],
+        });
+        var items = catalog.Find("dbo.Items")!;
+        catalog.AddOrReplace(items with { RowCount = 100000 });
+
+        catalog.CompatibilityLevel = 160;
+        catalog.EnabledGlobalTraceFlags = new HashSet<int> { 10223 };
+        var perf160Tf10223 = CompatibilityPerformanceScanner.Scan(result, catalog);
+        Assert.Contains(perf160Tf10223, f => f.Kind == CompatibilityPerformanceKind.NcciWideDmlBelow140);
+
+        catalog.CompatibilityLevel = 130;
+        catalog.EnabledGlobalTraceFlags = new HashSet<int>();
+        var perf130 = CompatibilityPerformanceScanner.Scan(result, catalog);
+        Assert.DoesNotContain(perf130, f => f.Kind == CompatibilityPerformanceKind.SpatialSridFilterConversion);
+        Assert.Contains(perf130, f => f.Kind == CompatibilityPerformanceKind.OrIndexUnionLimitBelow160);
+
+        var dtType = new SilentScan.Core.TypeInference.SqlType(SilentScan.Core.TypeInference.SqlTypeCategory.DateTime);
+        var dt2Type = new SilentScan.Core.TypeInference.SqlType(SilentScan.Core.TypeInference.SqlTypeCategory.DateTime2, Scale: 7);
+        Assert.NotEqual(SilentScan.Core.Rules.Verdict.Unknown, SilentScan.Core.Rules.VerdictClassifier.Classify(dtType, dt2Type, compatibilityLevel: 120));
+
+        var paramCompat = ParameterSensitivePlanEligibility.TypesAreCompatible(
+            new SilentScan.Core.TypeInference.SqlType(SilentScan.Core.TypeInference.SqlTypeCategory.VarChar, Length: 10),
+            new SilentScan.Core.TypeInference.SqlType(SilentScan.Core.TypeInference.SqlTypeCategory.VarChar, Length: 20));
+        Assert.Equal(SilentScan.Core.Common.Knowledge.No, paramCompat);
+
+        var tvSql = "DECLARE @tv TABLE (Id INT NOT NULL); SELECT a.Id FROM @tv a INNER JOIN @tv b ON a.Id = b.Id;";
+        var tvRes = SqlScriptParser.ParseText("tv.sql", tvSql);
+        var tvCat = CatalogBuilder.Build([tvRes]);
+        tvCat.CompatibilityLevel = 150;
+        tvCat.EnabledGlobalTraceFlags = new HashSet<int> { 11033 };
+        Assert.Contains(QueryAntiPatternScanner.Scan(tvRes, tvCat), f => f.Kind == QueryAntiPatternFindingKind.TableVariableLowCompatEstimate);
+    }
 }

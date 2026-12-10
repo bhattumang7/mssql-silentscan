@@ -334,9 +334,42 @@ public static class QueryAntiPatternScanner
         private int? StatementCompatibilityLevel =>
             _statementModels.TryPeek(out var model) ? model.PreOptimizerLevel : catalog.CompatibilityLevel;
 
-        private bool TableVariableEstimateIsFixed(int? level, bool deferredCompilationHintedOff, bool deferredCompilationHintedOn) =>
-            level is not null
-            && (DeferredCompilationIsSwitchedOff(deferredCompilationHintedOff) || !deferredCompilationHintedOn && (level < 150 || _inTableFunction));
+        private bool TableVariableEstimateIsFixed(int? level, bool deferredCompilationHintedOff, bool deferredCompilationHintedOn)
+        {
+            if (level is null)
+            {
+                return false;
+            }
+
+            if (_statementModels.TryPeek(out var model))
+            {
+                if (model.TraceFlagActive(11033) == Knowledge.Yes)
+                {
+                    return true;
+                }
+
+                if (model.TraceFlagActive(11034) == Knowledge.Yes)
+                {
+                    return false;
+                }
+            }
+            else
+            {
+                var envModel = (_environment ??= OptimizerEnvironment.From(catalog)).ForStatement([]);
+                if (envModel.TraceFlagActive(11033) == Knowledge.Yes)
+                {
+                    return true;
+                }
+
+                if (envModel.TraceFlagActive(11034) == Knowledge.Yes)
+                {
+                    return false;
+                }
+            }
+
+            return DeferredCompilationIsSwitchedOff(deferredCompilationHintedOff)
+                || (!deferredCompilationHintedOn && (level < 150 || _inTableFunction));
+        }
 
         private bool DeferredCompilationIsSwitchedOff(bool deferredCompilationHintedOff) =>
             deferredCompilationHintedOff || catalog.IsScopedConfigurationDisabled("DEFERRED_COMPILATION_TV");

@@ -125,12 +125,12 @@ public static class ForcedSerialScanner
         public void OnEnterInsertStatementScope(InsertStatement node, ModuleWalker walker)
         {
             InspectDataModification(node.InsertSpecification, node.WithCtesAndXmlNamespaces);
-            InspectTablockInsert(node);
+            InspectTablockInsert(node, walker.CurrentProcScope);
         }
 
         private const int FirstCompatibilityLevelWithParallelInsert = 130;
 
-        private void InspectTablockInsert(InsertStatement node)
+        private void InspectTablockInsert(InsertStatement node, string? procScope)
         {
             if (catalog is null
                 || node.InsertSpecification is not
@@ -139,7 +139,7 @@ public static class ForcedSerialScanner
                     InsertSource: SelectInsertSource { Select: QuerySpecification { FromClause: not null } },
                 }
                 || !hints.Any(hint => hint.HintKind == TableHintKind.TabLock)
-                || ModelOf(node).OptimizerLevelAtLeast(FirstCompatibilityLevelWithParallelInsert) != Knowledge.No
+                || ModelOf(node, procScope).OptimizerLevelAtLeast(FirstCompatibilityLevelWithParallelInsert) != Knowledge.No
                 || InStatementLimitedToOneDegree(node)
                 || node.InsertSpecification.OutputClause is not null
                 || node.InsertSpecification.OutputIntoClause is not null
@@ -153,7 +153,7 @@ public static class ForcedSerialScanner
 
             Findings.Add(new ForcedSerialFinding(
                 ForcedSerialFindingKind.InsertBelowParallelInsertLevel, sourcePath, sourcePath,
-                node.StartLine, node.StartColumn, DetailText: Annotated(table.QualifiedName, node), Confidence: LevelConfidence(node)));
+                node.StartLine, node.StartColumn, DetailText: Annotated(table.QualifiedName, node, procScope), Confidence: LevelConfidence(node, procScope)));
         }
 
         public void OnEnterUpdateStatementScope(UpdateStatement node, ScopeChain scopeChain, ModuleWalker walker) =>
@@ -168,32 +168,32 @@ public static class ForcedSerialScanner
         private bool InStatementLimitedToOneDegree(TSqlFragment node) =>
             _statementsLimitedToOneDegree.Exists(span => span.First <= node.FirstTokenIndex && node.LastTokenIndex <= span.Last);
 
-        private StatementOptimizerModel ModelOf(TSqlFragment node)
+        private StatementOptimizerModel ModelOf(TSqlFragment node, string? procScope = null)
         {
             var enclosing = _statements
                 .Where(span => span.First <= node.FirstTokenIndex && node.LastTokenIndex <= span.Last)
                 .OrderBy(span => span.Last - span.First)
                 .Select(span => ((IList<OptimizerHint> Hints, TSqlFragment Statement)?)(span.Hints, span.Statement))
                 .FirstOrDefault();
-            return enclosing is { } found ? _environment.ForStatement(found.Statement, found.Hints) : _environment.ForStatement([]);
+            return enclosing is { } found ? _environment.ForStatement(found.Statement, found.Hints, procScope) : _environment.ForStatement([], procScope);
         }
 
-        private FindingConfidence LevelConfidence(TSqlFragment node) =>
-            ModelOf(node).HintsCertain ? FindingConfidence.High : FindingConfidence.Low;
+        private FindingConfidence LevelConfidence(TSqlFragment node, string? procScope = null) =>
+            ModelOf(node, procScope).HintsCertain ? FindingConfidence.High : FindingConfidence.Low;
 
-        private string Annotated(string detail, TSqlFragment node) =>
-            LevelConfidence(node) == FindingConfidence.Low
+        private string Annotated(string detail, TSqlFragment node, string? procScope = null) =>
+            LevelConfidence(node, procScope) == FindingConfidence.Low
                 ? $"{detail} (a plan guide or Query Store hint that this scan cannot match to the statement may change the compatibility level it is optimized at)"
                 : detail;
 
-        private bool IsSerialSessionContext(FunctionCall node)
+        private bool IsSerialSessionContext(FunctionCall node, string? procScope = null)
         {
             if (!string.Equals(node.FunctionName.Value, "SESSION_CONTEXT", StringComparison.OrdinalIgnoreCase))
             {
                 return false;
             }
 
-            var model = ModelOf(node);
+            var model = ModelOf(node, procScope);
             return model.OptimizerLevelAtLeast(FirstCompatibilityLevelWithParallelSessionContext) == Knowledge.No
                 || model.TraceFlagActive(11042) == Knowledge.Yes;
         }
@@ -292,12 +292,12 @@ public static class ForcedSerialScanner
 
         public void OnEnterFunctionCall(FunctionCall node, ModuleWalker walker)
         {
-            if (IntrinsicForcesSerial(node) && (NonParallelizableIntrinsicFunctionNames.Contains(node.FunctionName.Value) || IsSerialSessionContext(node)))
+            if (IntrinsicForcesSerial(node) && (NonParallelizableIntrinsicFunctionNames.Contains(node.FunctionName.Value) || IsSerialSessionContext(node, walker.CurrentProcScope)))
             {
                 Findings.Add(new ForcedSerialFinding(
                     ForcedSerialFindingKind.NonParallelizableIntrinsic, sourcePath, sourcePath,
-                    node.StartLine, node.StartColumn, DetailText: IsSerialSessionContext(node) ? Annotated(node.FunctionName.Value, node) : node.FunctionName.Value,
-                    Confidence: IsSerialSessionContext(node) ? LevelConfidence(node) : FindingConfidence.High));
+                    node.StartLine, node.StartColumn, DetailText: IsSerialSessionContext(node, walker.CurrentProcScope) ? Annotated(node.FunctionName.Value, node, walker.CurrentProcScope) : node.FunctionName.Value,
+                    Confidence: IsSerialSessionContext(node, walker.CurrentProcScope) ? LevelConfidence(node, walker.CurrentProcScope) : FindingConfidence.High));
             }
         }
 
