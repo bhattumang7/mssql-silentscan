@@ -1299,7 +1299,9 @@ public static class PlanRegressionAnalyzer
 
         if (StatementHints.CompatibilityLevelOverride(hints) is { } levelOverride)
         {
-            var newEstimator = levelOverride < 120 ? CardinalityEstimator.Legacy : CardinalityEstimator.New;
+            var newEstimator = levelOverride < 120 || opts.IsLegacyCeForcedByEnvironment
+                ? CardinalityEstimator.Legacy
+                : CardinalityEstimator.New;
             opts = SwitchEstimatorPreservingEnvironment(opts, newEstimator, levelOverride, catalog);
         }
 
@@ -1807,6 +1809,8 @@ public static class PlanRegressionAnalyzer
         public override void ExplicitVisit(UpdateStatement node) => Statements.Add((node, _moduleName));
 
         public override void ExplicitVisit(DeleteStatement node) => Statements.Add((node, _moduleName));
+
+        public override void ExplicitVisit(MergeStatement node) => Statements.Add((node, _moduleName));
 
         private void VisitModule(SchemaObjectName? name, Action visitChildren)
         {

@@ -272,4 +272,93 @@ public sealed class CompatibilityMigrationAdvisoryOracleTests : EngineDivergence
         var ops = await ActualRelOpsAsync("EXEC dbo.DynPinnedProc @c = 1;", "SELECT COUNT(*)");
         Assert.Equal(1, TableVariableEstimatedRows(ops));
     }
+
+    [Fact]
+    public async Task MigrationAdvisory_CompatLevelHintUnderLegacyCe_PreservesLegacyCeOnEngineAndInPlanSimulation()
+    {
+        await ExecuteAsync("ALTER DATABASE CURRENT SET COMPATIBILITY_LEVEL = 130;");
+        await ExecuteAsync("ALTER DATABASE SCOPED CONFIGURATION SET LEGACY_CARDINALITY_ESTIMATION = ON;");
+        await ExecuteAsync("""
+            CREATE TABLE dbo.CorrelatedItems (
+                Id INT NOT NULL PRIMARY KEY,
+                ColA INT NOT NULL,
+                ColB INT NOT NULL,
+                Payload CHAR(200) NOT NULL DEFAULT ''
+            );
+            CREATE TABLE dbo.CorrelatedDim (
+                Id INT NOT NULL PRIMARY KEY,
+                Name CHAR(100) NOT NULL DEFAULT ''
+            );
+            INSERT INTO dbo.CorrelatedItems (Id, ColA, ColB)
+            SELECT TOP (10000)
+                ROW_NUMBER() OVER (ORDER BY (SELECT NULL)),
+                CASE WHEN ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) <= 500 THEN 1 ELSE (ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) % 20) + 2 END,
+                CASE WHEN ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) <= 500 THEN 1 ELSE (ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) % 20) + 2 END
+            FROM sys.all_columns a CROSS JOIN sys.all_columns b;
+            INSERT INTO dbo.CorrelatedDim (Id)
+            SELECT TOP (5000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL))
+            FROM sys.all_columns a CROSS JOIN sys.all_columns b;
+            CREATE NONCLUSTERED INDEX IX_CorrelatedItems_ColA ON dbo.CorrelatedItems (ColA);
+            CREATE NONCLUSTERED INDEX IX_CorrelatedItems_ColB ON dbo.CorrelatedItems (ColB);
+            UPDATE STATISTICS dbo.CorrelatedItems WITH FULLSCAN;
+            UPDATE STATISTICS dbo.CorrelatedDim WITH FULLSCAN;
+            """);
+        await ExecuteAsync("""
+            CREATE PROCEDURE dbo.CompatHintUnderLegacyCe
+            AS
+            BEGIN
+                SET NOCOUNT ON;
+                SELECT e.Id, d.Name
+                FROM dbo.CorrelatedItems e
+                INNER JOIN dbo.CorrelatedDim d ON d.Id = e.ColB
+                WHERE e.ColA = 1 AND e.ColB = 1
+                OPTION (USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_150'));
+            END;
+            """);
+
+        var legacyPlanXml = await CaptureStmtXmlAsync("EXEC dbo.CompatHintUnderLegacyCe;", "FROM dbo.CorrelatedItems");
+        Assert.Equal("70", (string?)legacyPlanXml.Attribute("CardinalityEstimationModelVersion"));
+
+        var result = await LiveScanRunner.RunAsync(
+            Options.BuildConnectionString(DatabaseName),
+            migrationTarget: new CompatibilityMigrationTarget(170, LegacyCardinalityEstimation: false));
+
+        var advisory = result.MigrationAdvisory;
+        Assert.NotNull(advisory);
+        Assert.Contains(advisory.PlanAssessments, a =>
+            a.SourcePath == "dbo.CompatHintUnderLegacyCe"
+            && a.Verdict != SilentScan.Core.Optimizer.Migration.PlanMigrationVerdict.Unchanged);
+
+        await ExecuteAsync("ALTER DATABASE SCOPED CONFIGURATION SET LEGACY_CARDINALITY_ESTIMATION = OFF;");
+        var defaultPlanXml = await CaptureStmtXmlAsync("EXEC dbo.CompatHintUnderLegacyCe;", "FROM dbo.CorrelatedItems");
+        Assert.Equal("150", (string?)defaultPlanXml.Attribute("CardinalityEstimationModelVersion"));
+    }
+
+    private async Task<XElement> CaptureStmtXmlAsync(string batch, string statementTextFragment)
+    {
+        var plans = new List<string>();
+        await using var connection = await OpenConnectionAsync();
+        await ExecuteAsync(connection, "SET STATISTICS XML ON;");
+        await using (var command = new Microsoft.Data.SqlClient.SqlCommand(batch, connection) { CommandTimeout = 120 })
+        await using (var reader = await command.ExecuteReaderAsync())
+        {
+            do
+            {
+                while (await reader.ReadAsync())
+                {
+                    if (reader.FieldCount == 1 && reader.GetFieldType(0) == typeof(string)
+                        && reader.GetString(0).Contains("ShowPlanXML", StringComparison.Ordinal))
+                    {
+                        plans.Add(reader.GetString(0));
+                    }
+                }
+            }
+            while (await reader.NextResultAsync());
+        }
+
+        await ExecuteAsync(connection, "SET STATISTICS XML OFF;");
+        return plans
+            .SelectMany(plan => XDocument.Parse(plan).Descendants().Where(e => e.Name.LocalName is "StmtSimple" or "StmtCond"))
+            .First(statement => statement.Attribute("StatementText")!.Value.Contains(statementTextFragment, StringComparison.Ordinal));
+    }
 }

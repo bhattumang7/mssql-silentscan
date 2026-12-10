@@ -142,9 +142,14 @@ public static class PinnedStatementScanner
             "ASSUME_FULL_INDEPENDENCE_FOR_FILTER_ESTIMATES",
             "ASSUME_MIN_SELECTIVITY_FOR_FILTER_ESTIMATES",
             "ASSUME_JOIN_PREDICATE_DEPENDS_ON_FILTERS",
+            "DISABLE_CE_FEEDBACK",
+            "DISABLE_DOP_FEEDBACK",
+            "DISABLE_BATCH_MODE_MEMORY_GRANT_FEEDBACK",
+            "DISABLE_ROW_MODE_MEMORY_GRANT_FEEDBACK",
+            "DISABLE_MEMORY_GRANT_FEEDBACK_PERSISTENCE",
         ];
 
-        private static readonly int[] BlockingFeatureTraceFlags = [9471, 9472, 9476, 11005, 11033];
+        private static readonly int[] BlockingFeatureTraceFlags = [9471, 9472, 9476, 11005, 11033, 11041];
 
         private void InspectStatement(TSqlFragment node, IList<OptimizerHint> inlineHints)
         {

@@ -118,8 +118,13 @@ public static class CompatibilityMigrationAnalyzer
 
     private static bool? ResolveEffectiveLegacyCe(int? level, bool? scopedLegacyCe, IReadOnlySet<int>? globalTraceFlags)
     {
-        var has9481 = globalTraceFlags?.Contains(9481) == true;
-        var has2312 = globalTraceFlags?.Contains(2312) == true;
+        if (globalTraceFlags is null)
+        {
+            return null;
+        }
+
+        var has9481 = globalTraceFlags.Contains(9481);
+        var has2312 = globalTraceFlags.Contains(2312);
         var legacyRequested = scopedLegacyCe == true || has9481;
         if (has2312)
         {

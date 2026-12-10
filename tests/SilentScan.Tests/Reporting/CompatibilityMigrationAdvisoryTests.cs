@@ -568,4 +568,150 @@ public sealed class CompatibilityMigrationAdvisoryTests
         Assert.Equal(2, advisory.PlanCoverage!.TotalStatements);
         Assert.Equal(2, advisory.PlanCoverage.ModeledStatements);
     }
+
+    [Fact]
+    public void Analyzer_UnreadableGlobalTraceFlagsAndScopedLegacyCe_ReportsUnknownInsteadOfFalse()
+    {
+        const string sql = """
+            CREATE TABLE dbo.Orders (Id INT NOT NULL PRIMARY KEY);
+            GO
+            CREATE PROCEDURE dbo.TestProc AS SELECT Id FROM dbo.Orders;
+            """;
+
+        var (results, catalog, lineage, report) = AnalyzeSql(sql, compatibilityLevel: 150, legacyCe: false, c =>
+        {
+            c.EnabledGlobalTraceFlags = null;
+            c.LegacyCardinalityEstimationEnabled = null;
+        });
+
+        var advisory = CompatibilityMigrationAnalyzer.Analyze(
+            results, catalog, lineage, report, new CompatibilityMigrationTarget(170, LegacyCardinalityEstimation: null));
+
+        Assert.Null(advisory.CurrentLegacyCardinalityEstimation);
+    }
+
+    [Fact]
+    public void PlanRegressionAnalyzer_CompatLevelHintWithLegacyCeScopedOn_PreservesLegacyCeInCurrentEnvironment()
+    {
+        const string sql = """
+            CREATE TABLE dbo.Events (
+                Id INT NOT NULL PRIMARY KEY,
+                ColA INT NOT NULL,
+                ColB INT NOT NULL,
+                Payload CHAR(200) NOT NULL
+            );
+            GO
+            CREATE NONCLUSTERED INDEX IX_Events_ColA ON dbo.Events (ColA);
+            GO
+            CREATE NONCLUSTERED INDEX IX_Events_ColB ON dbo.Events (ColB);
+            GO
+            CREATE TABLE dbo.Dim (
+                Id INT NOT NULL PRIMARY KEY,
+                Name CHAR(100) NOT NULL
+            );
+            """;
+
+        var parsed = SqlScriptParser.ParseText("schema.sql", sql);
+        Assert.False(parsed.HasErrors);
+        var catalog = CatalogBuilder.Build([parsed]);
+        catalog.CompatibilityLevel = 130;
+        catalog.LegacyCardinalityEstimationEnabled = true;
+        var events = catalog.Find("dbo.Events")!;
+        catalog.AddOrReplace(events with
+        {
+            RowCount = 10_000,
+            DataPageCount = 500,
+            Statistics =
+            [
+                new CatalogStatisticsInfo("IX_Events_ColA", false, false, ["ColA"],
+                    Properties: new CatalogStatisticsProperties(10_000, 10_000, 1, 10_000, 0),
+                    HistogramStepsRaw: [new CatalogHistogramStep(1, "1", 0.0, 500.0, 0.0, 0.0)],
+                    DensityVectorRaw: [new CatalogDensityVectorEntry(["ColA"], 0.05, 4.0)]),
+                new CatalogStatisticsInfo("IX_Events_ColB", false, false, ["ColB"],
+                    Properties: new CatalogStatisticsProperties(10_000, 10_000, 1, 10_000, 0),
+                    HistogramStepsRaw: [new CatalogHistogramStep(1, "1", 0.0, 500.0, 0.0, 0.0)],
+                    DensityVectorRaw: [new CatalogDensityVectorEntry(["ColB"], 0.05, 4.0)]),
+            ],
+        });
+        catalog.AddOrReplace(catalog.Find("dbo.Dim")! with { RowCount = 5_000, DataPageCount = 50 });
+
+        var queryParsed = SqlScriptParser.ParseText("dbo.TestProc", """
+            SELECT e.Id, d.Name
+            FROM dbo.Events e
+            INNER JOIN dbo.Dim d ON d.Id = e.ColB
+            WHERE e.ColA = 1 AND e.ColB = 1
+            OPTION (USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_150'));
+            """);
+        Assert.False(queryParsed.HasErrors);
+        var stmt = ((TSqlScript)queryParsed.Fragment!).Batches[0].Statements[0];
+
+        var currentOptions = CardinalityModelOptions.From(catalog);
+        var targetCatalog = catalog.WithOptimizerEnvironment(
+            OptimizerEnvironment.From(catalog).Retarget(170, legacyCardinalityEstimation: false, ignoreStatementPins: false));
+        var targetOptions = CardinalityModelOptions.From(targetCatalog);
+
+        var assessment = PlanRegressionAnalyzer.AnalyzeStatement(
+            stmt,
+            catalog,
+            new PlanRegressionRequest("dbo.TestProc", currentOptions, targetOptions));
+
+        Assert.NotEqual(PlanMigrationVerdict.Unchanged, assessment.Verdict);
+    }
+
+    [Fact]
+    public void Analyzer_IncludesMergeStatementsInPlanCoverage()
+    {
+        const string sql = """
+            CREATE TABLE dbo.Target (Id INT NOT NULL PRIMARY KEY, Val INT NOT NULL);
+            GO
+            CREATE TABLE dbo.Source (Id INT NOT NULL PRIMARY KEY, Val INT NOT NULL);
+            GO
+            CREATE PROCEDURE dbo.MergeProc
+            AS
+            BEGIN
+                MERGE INTO dbo.Target AS t
+                USING dbo.Source AS s ON t.Id = s.Id
+                WHEN MATCHED THEN UPDATE SET t.Val = s.Val;
+            END;
+            """;
+
+        var (results, catalog, lineage, report) = AnalyzeSql(sql, compatibilityLevel: 120, legacyCe: true, c =>
+        {
+            c.AddOrReplace(c.Find("dbo.Target")! with { RowCount = 1_000, DataPageCount = 20 });
+            c.AddOrReplace(c.Find("dbo.Source")! with { RowCount = 500, DataPageCount = 10 });
+        });
+
+        var advisory = CompatibilityMigrationAnalyzer.Analyze(
+            results, catalog, lineage, report, new CompatibilityMigrationTarget(170, LegacyCardinalityEstimation: false));
+
+        Assert.NotNull(advisory.PlanCoverage);
+        Assert.Equal(1, advisory.PlanCoverage!.TotalStatements);
+    }
+
+    [Fact]
+    public void PinnedStatementScanner_DetectsFeedbackAndPreCompilePins()
+    {
+        const string sql = """
+            CREATE PROCEDURE dbo.TestProc
+            AS
+            BEGIN
+                SELECT 1 OPTION (USE HINT('DISABLE_CE_FEEDBACK'));
+                SELECT 2 OPTION (USE HINT('DISABLE_DOP_FEEDBACK'));
+                SELECT 3 OPTION (USE HINT('DISABLE_BATCH_MODE_MEMORY_GRANT_FEEDBACK'));
+                SELECT 4 OPTION (USE HINT('DISABLE_ROW_MODE_MEMORY_GRANT_FEEDBACK'));
+                SELECT 5 OPTION (USE HINT('DISABLE_MEMORY_GRANT_FEEDBACK_PERSISTENCE'));
+                SELECT 6 OPTION (QUERYTRACEON 11041);
+            END;
+            """;
+
+        var parsed = SqlScriptParser.ParseText("dbo.TestProc", sql);
+        Assert.False(parsed.HasErrors);
+        var catalog = CatalogBuilder.Build([parsed]);
+        catalog.CompatibilityLevel = 160;
+
+        var pins = PinnedStatementScanner.Scan([parsed], catalog, targetCompatibilityLevel: 170, targetLegacyCardinalityEstimation: false);
+
+        Assert.Equal(6, pins.Count);
+        Assert.All(pins, p => Assert.True(p.WillBlockTarget));
+    }
 }
