@@ -212,4 +212,35 @@ public sealed class CompatibilityMigrationAdvisoryTests
         Assert.Equal(1, advisory.PlanCoverage.UnmodeledStatements);
         Assert.Contains(advisory.PlanCoverage.UnmodeledReasons, r => r.Reason.Contains("Window", StringComparison.OrdinalIgnoreCase) && r.Count == 1);
     }
+
+    [Fact]
+    public void Analyzer_ExcludesLiveOnlyScannersFromResolved_AndResolvesRealRuleIds()
+    {
+        const string sql = """
+            CREATE TABLE dbo.T (Id INT NOT NULL PRIMARY KEY, Code VARCHAR(10) NOT NULL);
+            GO
+            CREATE PROCEDURE dbo.P @c NVARCHAR(10)
+            AS
+            BEGIN
+                SELECT Id FROM dbo.T WHERE Code = @c;
+            END;
+            """;
+
+        var (results, catalog, lineage, baseReport) = AnalyzeSql(sql, compatibilityLevel: 120);
+        var augmented = baseReport.WithFindings("IndexDesignScanner",
+        [
+            new IndexDesignFinding(
+                IndexDesignFindingKind.DuplicateIndex,
+                "dbo.T",
+                "IX_Dup",
+                "Duplicate index",
+                "dbo.T",
+                1),
+        ]);
+
+        var advisory = CompatibilityMigrationAnalyzer.Analyze(
+            results, catalog, lineage, augmented, new CompatibilityMigrationTarget(170, LegacyCardinalityEstimation: false));
+
+        Assert.DoesNotContain(advisory.Resolved, r => r.RuleId.Contains("duplicate-index", StringComparison.Ordinal) || r.RuleId == "IndexDesignScanner");
+    }
 }

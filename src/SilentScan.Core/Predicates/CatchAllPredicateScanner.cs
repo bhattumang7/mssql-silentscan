@@ -97,7 +97,9 @@ public static class CatchAllPredicateScanner
             if (!_statementHasOptionRecompile)
             {
                 _queryTakesPlanPerBranch = !_queriesWithoutAPlanPerBranch.Contains(node);
-                InspectStatementPredicates(inspect => ModuleWalker.InspectAllPredicateLocations(node, scopeChain, inspect), walker);
+                _candidates.Clear();
+                ModuleWalker.InspectAllPredicateLocations(node, scopeChain, (condition, chain) => InspectSearchCondition(condition, chain, walker));
+                FlushStatementPredicates(walker);
             }
         }
 
@@ -113,7 +115,9 @@ public static class CatchAllPredicateScanner
             if (!_statementHasOptionRecompile)
             {
                 _queryTakesPlanPerBranch = true;
-                InspectStatementPredicates(inspect => ModuleWalker.InspectAllPredicateLocations(node, scopeChain, inspect), walker);
+                _candidates.Clear();
+                ModuleWalker.InspectAllPredicateLocations(node, scopeChain, (condition, chain) => InspectSearchCondition(condition, chain, walker));
+                FlushStatementPredicates(walker);
             }
         }
 
@@ -126,7 +130,9 @@ public static class CatchAllPredicateScanner
             if (!_statementHasOptionRecompile)
             {
                 _queryTakesPlanPerBranch = true;
-                InspectStatementPredicates(inspect => ModuleWalker.InspectAllPredicateLocations(node, scopeChain, inspect), walker);
+                _candidates.Clear();
+                ModuleWalker.InspectAllPredicateLocations(node, scopeChain, (condition, chain) => InspectSearchCondition(condition, chain, walker));
+                FlushStatementPredicates(walker);
             }
         }
 
@@ -149,10 +155,8 @@ public static class CatchAllPredicateScanner
 
         private readonly List<CatchAllPredicateFinding> _candidates = [];
 
-        private void InspectStatementPredicates(Action<Action<BooleanExpression, ScopeChain>> inspectLocations, ModuleWalker walker)
+        private void FlushStatementPredicates(ModuleWalker walker)
         {
-            _candidates.Clear();
-            inspectLocations((condition, chain) => InspectSearchCondition(condition, chain, walker));
             var distinctParamCount = _candidates.Select(c => c.ParameterName).Distinct(StringComparer.OrdinalIgnoreCase).Count();
             var eligibleParamCount = distinctParamCount is >= 1 and <= 3;
             Findings.AddRange(_candidates.Where(c => !(eligibleParamCount && CompilesAPlanPerBranch(c.ParameterName, walker.CurrentProcScope))));

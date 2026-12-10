@@ -20,13 +20,13 @@ internal static class OrIndexUnionLimitBelow160
                 NoncompliantSql: """
                     ALTER DATABASE CURRENT SET COMPATIBILITY_LEVEL = 150;
                     GO
-                    SELECT Id FROM dbo.Orders WHERE A = 1 OR B = 2 OR ...;
+                    SELECT Id FROM dbo.Orders WHERE A = 1 OR B = 2 OR A = 3;
                     """,
                 NoncompliantExplanation: "Exceeds the 64-arm index-union limit and falls back to a scan.",
                 CompliantSql: """
                     ALTER DATABASE CURRENT SET COMPATIBILITY_LEVEL = 160;
                     GO
-                    SELECT Id FROM dbo.Orders WHERE A = 1 OR B = 2 OR ...;
+                    SELECT Id FROM dbo.Orders WHERE A = 1 OR B = 2 OR A = 3;
                     """,
                 CompliantExplanation: "Eligible for index union up to 100 arms."),
         ]);

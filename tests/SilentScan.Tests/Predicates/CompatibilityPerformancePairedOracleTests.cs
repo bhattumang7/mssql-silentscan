@@ -39,7 +39,7 @@ public sealed class MstvfFixedEstimatePairedOracleTests : RuleOracle
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
     [
-        new(new("interleaved-execution-active", $"{Setup}CREATE PROCEDURE dbo.P AS BEGIN SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds() g ON g.Id = o.Id OPTION (USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_140')); END;", "EXEC dbo.P;", Condition), "dbo.GetIds"),
+        new(new("interleaved-execution-active", $"{Setup}CREATE PROCEDURE dbo.P AS BEGIN SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds() g ON g.Id = o.Id OPTION (USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_140')); END;", "EXEC dbo.P;"), Condition),
     ];
 }
 
@@ -74,7 +74,7 @@ public sealed class SpatialSridFilterBelow140PairedOracleTests : RuleOracle
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
     [
-        new(new("spatial-srid-at-140-or-hotfix", $"{Setup}CREATE PROCEDURE dbo.P AS BEGIN SELECT Id FROM dbo.Shapes WITH (INDEX(IX_Shapes_Geo)) WHERE Geo.STIntersects(GEOMETRY::Point(10, 10, 0)) = 1 OPTION (USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_140')); END;", "EXEC dbo.P;", Condition), "dbo.Shapes.Geo"),
+        new(new("spatial-srid-at-140-or-hotfix", $"{Setup}CREATE PROCEDURE dbo.P AS BEGIN SELECT Id FROM dbo.Shapes WITH (INDEX(IX_Shapes_Geo)) WHERE Geo.STIntersects(GEOMETRY::Point(10, 10, 0)) = 1 OPTION (USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_140')); END;", "EXEC dbo.P;"), Condition),
     ];
 }
 
@@ -111,7 +111,7 @@ public sealed class OrIndexUnionLimitBelow160PairedOracleTests : RuleOracle
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
     [
-        new(new("or-arms-within-64", $"{Setup}CREATE PROCEDURE dbo.P AS BEGIN SELECT Id FROM dbo.Items WHERE {Arms64}; END;", "EXEC dbo.P;", Condition), "dbo.Items"),
+        new(new("or-arms-within-64", $"{Setup}CREATE PROCEDURE dbo.P AS BEGIN SELECT Id FROM dbo.Items WHERE {Arms64}; END;", "EXEC dbo.P;"), Condition),
     ];
 }
 
@@ -146,6 +146,6 @@ public sealed class NcciWideDmlBelow140PairedOracleTests : RuleOracle
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
     [
-        new(new("ncci-dml-at-140", $"{Setup}CREATE PROCEDURE dbo.P AS BEGIN UPDATE dbo.Fact SET Val = Val + 1 WHERE Id = 1 OPTION (USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_140')); END;", "EXEC dbo.P;", Condition), "dbo.Fact"),
+        new(new("ncci-dml-at-140", $"{Setup}CREATE PROCEDURE dbo.P AS BEGIN UPDATE dbo.Fact SET Val = Val + 1 WHERE Id = 1 OPTION (USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_140')); END;", "EXEC dbo.P;"), Condition),
     ];
 }

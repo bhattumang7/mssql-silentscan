@@ -89,7 +89,10 @@ public static class PlanRegressionAnalyzer
     [
         ("ASSUME_FULL_INDEPENDENCE_FOR_FILTER_ESTIMATES", o => o with { FilterStrategy = FilterCombinationStrategy.Independence }),
         ("ASSUME_MIN_SELECTIVITY_FOR_FILTER_ESTIMATES", o => o with { FilterStrategy = FilterCombinationStrategy.MinSelectivity }),
+        ("ASSUME_PARTIAL_CORRELATION_FOR_FILTER_ESTIMATES", o => o with { FilterStrategy = FilterCombinationStrategy.ExponentialBackoff }),
         ("ASSUME_JOIN_PREDICATE_DEPENDS_ON_FILTERS", o => o with { AssumeJoinPredicateDependsOnFilters = true }),
+        ("DISABLE_DEFERRED_COMPILATION_TV", o => o with { DeferredTableVariableCompilation = false }),
+        ("ENABLE_QUERY_OPTIMIZER_HOTFIXES", o => o with { QueryOptimizerHotfixesEnabled = true }),
         ("FORCE_LEGACY_CARDINALITY_ESTIMATION", o => CardinalityModelOptions.Legacy(o.EffectiveCompatibilityLevel)),
     ];
 
@@ -556,14 +559,26 @@ public static class PlanRegressionAnalyzer
         var scaledCatalog = Math.Abs(request.ScaleFactor - 1.0) > 1e-9
             ? CatalogStatisticsScaler.ScaleCatalog(catalog, request.ScaleFactor)
             : catalog;
-        var empirical = ScaleEmpirical(request.Empirical ?? EmpiricalCardinalityContext.Empty, request.ScaleFactor);
+        var baseEmpirical = request.Empirical ?? EmpiricalCardinalityContext.Empty;
+        return AnalyzePreparedStatement(statement, scaledCatalog, baseEmpirical, request.SourcePath, request.CurrentOptions, request.TargetOptions, request.ScaleFactor);
+    }
+
+    private static PlanMigrationAssessment AnalyzePreparedStatement(
+        TSqlStatement statement,
+        DatabaseCatalog scaledCatalog,
+        EmpiricalCardinalityContext scaledEmpirical,
+        string sourcePath,
+        CardinalityModelOptions baseCurrentOptions,
+        CardinalityModelOptions baseTargetOptions,
+        double scaleFactor)
+    {
         var hints = GetStatementHints(statement);
         var statementMaxDop = StatementHints.MaxDopValue(hints);
         var batchModeDisabledByHint = StatementHints.UsesHint(hints, "DISALLOW_BATCH_MODE")
             || StatementHints.UsesHint(hints, "DISABLE_BATCH_MODE_ON_ROWSTORE");
 
-        var currentOptions = ApplyStatementHints(request.CurrentOptions, hints);
-        var targetOptions = ApplyStatementHints(request.TargetOptions, hints);
+        var currentOptions = ApplyStatementHints(baseCurrentOptions, hints);
+        var targetOptions = ApplyStatementHints(baseTargetOptions, hints);
         var oldCostCtx = CostModelContext.From(scaledCatalog, statementMaxDop, currentOptions.EffectiveCompatibilityLevel, batchModeDisabledByHint);
         var newCostCtx = CostModelContext.From(scaledCatalog, statementMaxDop, targetOptions.EffectiveCompatibilityLevel, batchModeDisabledByHint);
 
@@ -574,7 +589,7 @@ public static class PlanRegressionAnalyzer
         if (oldResult.IsUnmodeled || newResult.IsUnmodeled || oldResult.Plan is null || newResult.Plan is null)
         {
             return new PlanMigrationAssessment(
-                request.SourcePath,
+                sourcePath,
                 statement.StartLine,
                 statement.StartColumn,
                 PlanMigrationVerdict.Unmodeled,
@@ -582,7 +597,7 @@ public static class PlanRegressionAnalyzer
                 string.Empty,
                 0.0,
                 0.0,
-                request.ScaleFactor,
+                scaleFactor,
                 null,
                 null,
                 oldResult.UnmodeledReason ?? newResult.UnmodeledReason ?? "Unmodeled query shape.");
@@ -590,8 +605,8 @@ public static class PlanRegressionAnalyzer
 
         var oldSig = oldResult.Plan.Signature();
         var newSig = newResult.Plan.Signature();
-        var oldTrue = RecostPlan(oldResult.Plan, empirical, oldCostCtx).Cost.SubtreeCost;
-        var newTrue = RecostPlan(newResult.Plan, empirical, newCostCtx).Cost.SubtreeCost;
+        var oldTrue = RecostPlan(oldResult.Plan, scaledEmpirical, oldCostCtx).Cost.SubtreeCost;
+        var newTrue = RecostPlan(newResult.Plan, scaledEmpirical, newCostCtx).Cost.SubtreeCost;
 
         var verdict = ClassifyVerdict(oldSig, newSig, oldTrue, newTrue);
         string? recommendedHint = null;
@@ -608,13 +623,13 @@ public static class PlanRegressionAnalyzer
                 currentOptions,
                 targetOptions,
                 newCostCtx,
-                empirical,
+                scaledEmpirical,
                 oldTrue);
         }
 
         var summary = BuildSummary(verdict, oldSig, newSig, oldTrue, newTrue, recommendedHint, fixedCost);
         return new PlanMigrationAssessment(
-            request.SourcePath,
+            sourcePath,
             statement.StartLine,
             statement.StartColumn,
             verdict,
@@ -622,7 +637,7 @@ public static class PlanRegressionAnalyzer
             newSig,
             oldTrue,
             newTrue,
-            request.ScaleFactor,
+            scaleFactor,
             recommendedHint,
             fixedCost,
             summary);
@@ -757,6 +772,21 @@ public static class PlanRegressionAnalyzer
             return (bestHint, bestCost);
         }
 
+        List<OptimizerHint> rowGoalHints =
+        [
+            .. hints,
+            new UseHintList { Hints = { new StringLiteral { Value = "DISABLE_OPTIMIZER_ROWGOAL" } } },
+        ];
+        var noRowGoalResult = CascadesOptimizer.OptimizeLogical(logicalTree, targetOptions, targetCostCtx, rowGoalHints);
+        if (noRowGoalResult.Plan is not null)
+        {
+            var noRowGoalTrue = RecostPlan(noRowGoalResult.Plan, empirical, targetCostCtx).Cost.SubtreeCost;
+            if (noRowGoalTrue <= acceptableCeiling)
+            {
+                return ("DISABLE_OPTIMIZER_ROWGOAL", noRowGoalTrue);
+            }
+        }
+
         var curLevel = currentOptions.EffectiveCompatibilityLevel;
         if (SupportedCompatLevels.Contains(curLevel) && curLevel < targetOptions.EffectiveCompatibilityLevel)
         {
@@ -822,6 +852,13 @@ public static class PlanRegressionAnalyzer
         ArgumentNullException.ThrowIfNull(catalog);
 
         var effectiveScales = scaleFactors is { Count: > 0 } ? scaleFactors : [1.0];
+        var baseEmpirical = empirical ?? EmpiricalCardinalityContext.Empty;
+        var preparedScales = effectiveScales
+            .Select(scale => (
+                Scale: scale,
+                Catalog: Math.Abs(scale - 1.0) > 1e-9 ? CatalogStatisticsScaler.ScaleCatalog(catalog, scale) : catalog,
+                Empirical: ScaleEmpirical(baseEmpirical, scale)))
+            .ToList();
         var results = new List<PlanMigrationAssessment>();
         var totalStatements = 0;
         var modeledStatements = 0;
@@ -841,7 +878,7 @@ public static class PlanRegressionAnalyzer
             {
                 totalStatements++;
                 var (assessment, wasUnmodeled, reason) = AnalyzeAcrossScales(
-                    stmt, parseResult.SourcePath, catalog, currentOptions, targetOptions, empirical, effectiveScales);
+                    stmt, parseResult.SourcePath, currentOptions, targetOptions, preparedScales);
                 if (wasUnmodeled)
                 {
                     unmodeledStatements++;
@@ -872,19 +909,21 @@ public static class PlanRegressionAnalyzer
     private static (PlanMigrationAssessment? Assessment, bool WasUnmodeled, string? UnmodeledReason) AnalyzeAcrossScales(
         TSqlStatement stmt,
         string sourcePath,
-        DatabaseCatalog catalog,
         CardinalityModelOptions currentOptions,
         CardinalityModelOptions targetOptions,
-        EmpiricalCardinalityContext? empirical,
-        IReadOnlyList<double> scaleFactors)
+        IReadOnlyList<(double Scale, DatabaseCatalog Catalog, EmpiricalCardinalityContext Empirical)> preparedScales)
     {
         PlanMigrationAssessment? improved = null;
-        foreach (var scale in scaleFactors)
+        foreach (var (scale, scaledCatalog, scaledEmpirical) in preparedScales)
         {
-            var assessment = AnalyzeStatement(
+            var assessment = AnalyzePreparedStatement(
                 stmt,
-                catalog,
-                new PlanRegressionRequest(sourcePath, currentOptions, targetOptions, empirical, scale));
+                scaledCatalog,
+                scaledEmpirical,
+                sourcePath,
+                currentOptions,
+                targetOptions,
+                scale);
 
             if (assessment.Verdict == PlanMigrationVerdict.Unmodeled)
             {

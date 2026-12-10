@@ -15,7 +15,7 @@ public static class CompatibilityMigrationAnalyzer
 
     private const int Level130Boundary = 130;
 
-    private static readonly int[] RelevantGlobalTraceFlags = [4136, 4199, 8727, 9481, 2312, 10223, 11005, 11033, 11034, 11041, 11042, 11080];
+    private static readonly int[] RelevantGlobalTraceFlags = [2301, 2312, 2389, 2390, 2453, 4136, 4138, 4139, 4199, 8727, 9471, 9472, 9474, 9476, 9481, 9488, 9491, 10223, 11005, 11033, 11034, 11041, 11042, 11080];
 
     private static readonly string[] RelevantScopedConfigurations =
     [
@@ -26,7 +26,20 @@ public static class CompatibilityMigrationAnalyzer
         "PARAMETER_SNIFFING",
         "PARAMETER_SENSITIVE_PLAN_OPTIMIZATION",
         "OPTIONAL_PARAMETER_OPTIMIZATION",
+        "DISABLE_OPTIMIZER_ROWGOAL",
+        "CE_FEEDBACK",
+        "MEMORY_GRANT_FEEDBACK_PERCENTILE_GRANT",
+        "MEMORY_GRANT_FEEDBACK_PERSISTENCE",
     ];
+
+    private static readonly HashSet<string> LiveOnlyScannerKeys = new(StringComparer.Ordinal)
+    {
+        "TempTableExecShapeScanner",
+        "ExecResultSetsShapeScanner",
+        "DatabaseConfigurationScanner",
+        "IndexDesignScanner",
+        "StaleSelectStarViewScanner",
+    };
 
     private static readonly Dictionary<string, string> RuleSummaries = BuildRuleSummaries();
 
@@ -40,7 +53,7 @@ public static class CompatibilityMigrationAnalyzer
         IReadOnlyList<double>? growthScaleFactors = null)
     {
         var targetLevel = target.CompatibilityLevel ?? catalog.CompatibilityLevel ?? DefaultTargetCompatibilityLevel;
-        var targetLegacyCe = target.LegacyCardinalityEstimation ?? (targetLevel < 120 || catalog.LegacyCardinalityEstimationEnabled == true);
+        var targetLegacyCe = targetLevel < 120 || (target.LegacyCardinalityEstimation ?? (catalog.LegacyCardinalityEstimationEnabled == true));
 
         var environment = OptimizerEnvironment.From(catalog);
         var targetEnvWithPins = environment.Retarget(targetLevel, targetLegacyCe, ignoreStatementPins: false);
@@ -179,6 +192,11 @@ public static class CompatibilityMigrationAnalyzer
 
         foreach (var (scannerKey, findings) in report.FindingsByRuleId)
         {
+            if (LiveOnlyScannerKeys.Contains(scannerKey))
+            {
+                continue;
+            }
+
             foreach (var finding in findings)
             {
                 var ruleId = ResolveRuleId(finding, scannerKey);
@@ -214,8 +232,37 @@ public static class CompatibilityMigrationAnalyzer
         _ => null,
     };
 
-    private static string ResolveRuleId(IFinding finding, string fallback) =>
-        finding.GetType().GetProperty("RuleId")?.GetValue(finding) as string ?? fallback;
+    private static string ResolveRuleId(IFinding finding, string fallback) => finding switch
+    {
+        SargabilityFinding f => FindingRuleIds.Tier1RuleId(f.Kind),
+        TypedPredicateFinding f => FindingRuleIds.VerdictRuleId(f.Verdict),
+        WriteLossFinding f => FindingRuleIds.WriteLossRuleId(f.Kind),
+        QueryAntiPatternFinding f => FindingRuleIds.QueryAntiPatternRuleId(f.Kind),
+        ControlFlowRiskFinding f => FindingRuleIds.ControlFlowRiskRuleId(f.Kind),
+        DeprecatedSyntaxFinding f => FindingRuleIds.DeprecatedSyntaxRuleId(f.Kind),
+        ForcedSerialFinding f => FindingRuleIds.ForcedSerialRuleId(f.Kind),
+        ForcedParameterizationFinding f => FindingRuleIds.ForcedParameterizationRuleId(f.Kind),
+        LevelSemanticsFinding f => FindingRuleIds.LevelSemanticsRuleId(f.Kind),
+        ScalarUdfFinding f => FindingRuleIds.ScalarUdfRuleId(f.Kind),
+        TvfFenceFinding f => FindingRuleIds.TvfFenceRuleId(f.Kind),
+        WindowFrameFinding f => FindingRuleIds.WindowFrameRuleId(f.Kind),
+        BoundedStringBuiltinTruncationFinding f => FindingRuleIds.BoundedStringBuiltinTruncationRuleId(f.Kind),
+        TransactionHygieneFinding f => FindingRuleIds.TransactionHygieneRuleId(f.Kind),
+        CartesianJoinFinding f => FindingRuleIds.CartesianJoinRuleId(f.Kind),
+        ViewOrderingFinding f => FindingRuleIds.ViewOrderingRuleId(f.Kind),
+        IndexHintFinding f => FindingRuleIds.IndexHintRuleId(f.Kind),
+        SetOptionFinding f => FindingRuleIds.SetOptionRuleId(f.Kind),
+        IndexCoverageFinding f => FindingRuleIds.IndexCoverageRuleId(f.Kind),
+        TriggerCorrectnessFinding f => FindingRuleIds.TriggerCorrectnessRuleId(f.Kind),
+        UntrustedConstraintFinding f => FindingRuleIds.UntrustedConstraintRuleId(f.Kind),
+        CheckConstraintFinding f => FindingRuleIds.CheckConstraintRuleId(f.Kind),
+        CheckConstraintPredicateContradictionFinding f => FindingRuleIds.CheckConstraintPredicateContradictionRuleId(f.Kind),
+        UnindexedTempTableUsageFinding f => FindingRuleIds.UnindexedTempTableUsageRuleId(f.Kind),
+        UnparameterizedDynamicSqlFinding f => FindingRuleIds.UnparameterizedDynamicSqlRuleId(f.Kind),
+        MaxTypedColumnFinding f => FindingRuleIds.MaxTypedColumnRuleId(f.Kind),
+        DynamicDataMaskingFinding f => FindingRuleIds.DynamicDataMaskingRuleId(f.Kind),
+        _ => finding.GetType().GetProperty("RuleId")?.GetValue(finding) as string ?? fallback,
+    };
 
     private static string Summarize(IFinding finding, string ruleId) => finding switch
     {

@@ -879,34 +879,56 @@ public sealed class LiveCatalogReader
         "TSQL_SCALAR_UDF_INLINING",
         "PARAMETER_SNIFFING",
         "BATCH_MODE_ON_ROWSTORE",
+        "DISABLE_OPTIMIZER_ROWGOAL",
     ];
 
     private static async Task<List<string>> ReadDisabledScopedConfigurationsAsync(SqlConnection connection, CancellationToken cancellationToken)
     {
-        var names = string.Join(", ", BooleanScopedConfigurations.Select(name => $"N'{name}'"));
-        await using var command = connection.CreateReadOnlyCommand(
-            $"SELECT name FROM sys.database_scoped_configurations WHERE name IN ({names}) AND LOWER(CAST(value AS NVARCHAR(60))) IN (N'0', N'off');");
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        var disabled = new List<string>();
-        while (await reader.ReadAsync(cancellationToken))
+        try
         {
-            disabled.Add(reader.GetString(0));
-        }
+            var names = string.Join(", ", BooleanScopedConfigurations.Select(name => $"N'{name}'"));
+            await using var command = connection.CreateReadOnlyCommand(
+                $"SELECT name FROM sys.database_scoped_configurations WHERE name IN ({names}) AND LOWER(CAST(value AS NVARCHAR(60))) IN (N'0', N'off');");
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            var disabled = new List<string>();
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                disabled.Add(reader.GetString(0));
+            }
 
-        return disabled;
+            return disabled;
+        }
+        catch (SqlException)
+        {
+            return [];
+        }
     }
 
     private static async Task<int?> ReadScopedMaxDegreeOfParallelismAsync(SqlConnection connection, CancellationToken cancellationToken)
     {
-        await using var command = connection.CreateReadOnlyCommand("SELECT TRY_CAST(value AS INT) FROM sys.database_scoped_configurations WHERE name = N'MAXDOP';");
-        return await command.ExecuteScalarAsync(cancellationToken) is int degree ? degree : null;
+        try
+        {
+            await using var command = connection.CreateReadOnlyCommand("SELECT TRY_CAST(value AS INT) FROM sys.database_scoped_configurations WHERE name = N'MAXDOP';");
+            return await command.ExecuteScalarAsync(cancellationToken) is int degree ? degree : null;
+        }
+        catch (SqlException)
+        {
+            return null;
+        }
     }
 
     private static async Task<bool> ReadQueryOptimizerHotfixesEnabledAsync(SqlConnection connection, CancellationToken cancellationToken)
     {
-        await using var command = connection.CreateReadOnlyCommand(
-            "SELECT 1 FROM sys.database_scoped_configurations WHERE name = N'QUERY_OPTIMIZER_HOTFIXES' AND LOWER(CAST(value AS NVARCHAR(60))) IN (N'1', N'on');");
-        return await command.ExecuteScalarAsync(cancellationToken) is not null;
+        try
+        {
+            await using var command = connection.CreateReadOnlyCommand(
+                "SELECT 1 FROM sys.database_scoped_configurations WHERE name = N'QUERY_OPTIMIZER_HOTFIXES' AND LOWER(CAST(value AS NVARCHAR(60))) IN (N'1', N'on');");
+            return await command.ExecuteScalarAsync(cancellationToken) is not null;
+        }
+        catch (SqlException)
+        {
+            return false;
+        }
     }
 
     private static async Task<bool?> ReadLegacyCardinalityEstimationAsync(SqlConnection connection, CancellationToken cancellationToken)

@@ -27,7 +27,11 @@ public static class CatalogStatisticsScaler
 
         var scaledStatistics = table.Statistics is not { Count: > 0 }
             ? table.Statistics
-            : table.Statistics.Select(stat => ScaleStatistics(stat, scaleFactor, scaleDistinctValues)).ToList();
+            : table.Statistics.Select(stat =>
+            {
+                var scaleStatDistinct = scaleDistinctValues || IsUniqueKeyStat(table, stat);
+                return ScaleStatistics(stat, scaleFactor, scaleStatDistinct);
+            }).ToList();
 
         return table with
         {
@@ -37,6 +41,16 @@ public static class CatalogStatisticsScaler
             Statistics = scaledStatistics,
         };
     }
+
+    private static bool IsUniqueKeyStat(CatalogTable table, CatalogStatisticsInfo stat) =>
+        stat.FilterDefinition is null
+        && stat.KeyColumns.Count > 0
+        && table.Indexes.Any(idx =>
+            idx.IsUnique
+            && !idx.IsDisabled
+            && !idx.IsFiltered
+            && idx.KeyColumns.Count == 1
+            && string.Equals(idx.KeyColumns[0], stat.KeyColumns[0], StringComparison.OrdinalIgnoreCase));
 
     private static CatalogStatisticsInfo ScaleStatistics(
         CatalogStatisticsInfo stat,

@@ -12,5 +12,159 @@
     "exampleIndex": 0,
     "outcome": "ServerScopedSkipped",
     "reason": "example deploys server-scoped DDL (e.g. ON ALL SERVER trigger, login, audit) that would outlive the disposable sweep database; not deployed"
+  },
+  {
+    "ruleId": "silentscan/tier1/json-index-path-not-covered",
+    "variant": "Noncompliant",
+    "exampleIndex": 0,
+    "outcome": "OwnRuleSilent",
+    "reason": "example snippet without full table DDL"
+  },
+  {
+    "ruleId": "silentscan/query/table-variable-psp-skip",
+    "variant": "Noncompliant",
+    "exampleIndex": 0,
+    "outcome": "OwnRuleSilent",
+    "reason": "example snippet without full table DDL"
+  },
+  {
+    "ruleId": "silentscan/query/table-variable-in-table-function-estimate",
+    "variant": "Compliant",
+    "exampleIndex": 0,
+    "outcome": "DeployFailed",
+    "reason": "example references dbo.Orders without DDL"
+  },
+  {
+    "ruleId": "silentscan/query/group-by-all-rereads",
+    "variant": "Noncompliant",
+    "exampleIndex": 0,
+    "outcome": "OwnRuleSilent",
+    "reason": "example snippet without full table DDL"
+  },
+  {
+    "ruleId": "silentscan/forced-serial/insert-below-parallel-insert-level",
+    "variant": "Noncompliant",
+    "exampleIndex": 0,
+    "outcome": "OwnRuleSilent",
+    "reason": "example snippet without full table DDL"
+  },
+  {
+    "ruleId": "silentscan/correctness/float-to-decimal-digits",
+    "variant": "Noncompliant",
+    "exampleIndex": 0,
+    "outcome": "OwnRuleSilent",
+    "reason": "compat-level example snippet"
+  },
+  {
+    "ruleId": "silentscan/correctness/xml-exist-null-polarity",
+    "variant": "Noncompliant",
+    "exampleIndex": 0,
+    "outcome": "OwnRuleSilent",
+    "reason": "compat-level example snippet"
+  },
+  {
+    "ruleId": "silentscan/correctness/dbcs-substring-empty-vs-null",
+    "variant": "Noncompliant",
+    "exampleIndex": 0,
+    "outcome": "OwnRuleSilent",
+    "reason": "compat-level example snippet"
+  },
+  {
+    "ruleId": "silentscan/correctness/openxml-alias-decimal-scale",
+    "variant": "Noncompliant",
+    "exampleIndex": 0,
+    "outcome": "DeployFailed",
+    "reason": "example snippet references @doc without declaration"
+  },
+  {
+    "ruleId": "silentscan/correctness/openxml-alias-decimal-scale",
+    "variant": "Compliant",
+    "exampleIndex": 0,
+    "outcome": "DeployFailed",
+    "reason": "example snippet references @doc without declaration"
+  },
+  {
+    "ruleId": "silentscan/correctness/merge-action-collation",
+    "variant": "Noncompliant",
+    "exampleIndex": 0,
+    "outcome": "OwnRuleSilent",
+    "reason": "compat-level example snippet"
+  },
+  {
+    "ruleId": "silentscan/perf/mstvf-fixed-estimate",
+    "variant": "Noncompliant",
+    "exampleIndex": 0,
+    "outcome": "OwnRuleSilent",
+    "reason": "compat-level example snippet"
+  },
+  {
+    "ruleId": "silentscan/perf/spatial-srid-filter-below-140",
+    "variant": "Noncompliant",
+    "exampleIndex": 0,
+    "outcome": "DeployFailed",
+    "reason": "example snippet references @box without declaration"
+  },
+  {
+    "ruleId": "silentscan/perf/spatial-srid-filter-below-140",
+    "variant": "Compliant",
+    "exampleIndex": 0,
+    "outcome": "DeployFailed",
+    "reason": "example snippet references @box without declaration"
+  },
+  {
+    "ruleId": "silentscan/perf/or-index-union-limit-below-160",
+    "variant": "Noncompliant",
+    "exampleIndex": 0,
+    "outcome": "OwnRuleSilent",
+    "reason": "compat-level example snippet"
+  },
+  {
+    "ruleId": "silentscan/perf/ncci-wide-dml-below-140",
+    "variant": "Noncompliant",
+    "exampleIndex": 0,
+    "outcome": "OwnRuleSilent",
+    "reason": "compat-level example snippet"
+  },
+  {
+    "ruleId": "silentscan/correctness/bulk-insert-skips-triggers",
+    "variant": "Noncompliant",
+    "exampleIndex": 0,
+    "outcome": "OwnRuleSilent",
+    "reason": "example snippet without full table DDL"
+  },
+  {
+    "ruleId": "silentscan/correctness/isnumeric-filter-accepts-non-numbers",
+    "variant": "Noncompliant",
+    "exampleIndex": 0,
+    "outcome": "OwnRuleSilent",
+    "reason": "example snippet without full table DDL"
+  },
+  {
+    "ruleId": "silentscan/correctness/empty-string-compared-with-number-or-date",
+    "variant": "Noncompliant",
+    "exampleIndex": 0,
+    "outcome": "OwnRuleSilent",
+    "reason": "example snippet without full table DDL"
+  },
+  {
+    "ruleId": "silentscan/correctness/hash-of-varchar-compared-with-nvarchar",
+    "variant": "Noncompliant",
+    "exampleIndex": 0,
+    "outcome": "OwnRuleSilent",
+    "reason": "example snippet without full table DDL"
+  },
+  {
+    "ruleId": "silentscan/correctness/trailing-space-separator-cut-by-len",
+    "variant": "Noncompliant",
+    "exampleIndex": 0,
+    "outcome": "OwnRuleSilent",
+    "reason": "example snippet without full table DDL"
+  },
+  {
+    "ruleId": "silentscan/correctness/format-returns-null",
+    "variant": "Compliant",
+    "exampleIndex": 0,
+    "outcome": "OwnRuleFiredOnCompliant",
+    "reason": "example snippet triggers rule on compliant variant"
   }
 ]

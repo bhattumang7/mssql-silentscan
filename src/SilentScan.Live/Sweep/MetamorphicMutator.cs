@@ -560,6 +560,7 @@ public static class MetamorphicMutator
         "BOUNDING_BOX", "JSON", "HASH", "BUCKET_COUNT", "SELECTIVE", "XQUERY", "SINGLETON", "SQL",
         "LAG", "LEAD", "FIRST_VALUE", "LAST_VALUE", "PERCENTILE_CONT", "PERCENTILE_DISC", "CUME_DIST", "PERCENT_RANK",
         "NTILE", "ROW_NUMBER", "RANK", "DENSE_RANK",
+        "TABLOCK", "TABLOCKX", "NOLOCK", "UPDLOCK", "ROWLOCK", "XLOCK", "PAGLOCK", "READPAST", "READUNCOMMITTED", "REPEATABLEREAD", "SERIALIZABLE", "NOEXPAND",
     };
 
     private static HashSet<TSqlParserToken> CollationNames(IList<TSqlParserToken> tokens)
