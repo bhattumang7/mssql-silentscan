@@ -8,6 +8,7 @@ using SilentScan.Core.Optimizer.Costing;
 using SilentScan.Core.Optimizer.Engine;
 using SilentScan.Core.Optimizer.Ir;
 using SilentScan.Core.Parsing;
+using SilentScan.Core.Predicates;
 
 namespace SilentScan.Core.Optimizer.Migration;
 
@@ -18,6 +19,7 @@ public enum PlanMigrationVerdict
     Safe,
     Improved,
     Regression,
+    DataDependent,
 }
 
 public sealed record EmpiricalCardinalityContext(
@@ -96,7 +98,13 @@ public static class PlanRegressionAnalyzer
         ("ASSUME_JOIN_PREDICATE_DEPENDS_ON_FILTERS", o => o with { AssumeJoinPredicateDependsOnFilters = true }),
         ("DISABLE_DEFERRED_COMPILATION_TV", o => o with { DeferredTableVariableCompilation = false }),
         ("ENABLE_QUERY_OPTIMIZER_HOTFIXES", o => o with { QueryOptimizerHotfixesEnabled = true }),
-        ("FORCE_LEGACY_CARDINALITY_ESTIMATION", o => CardinalityModelOptions.Legacy(o.EffectiveCompatibilityLevel)),
+        ("FORCE_LEGACY_CARDINALITY_ESTIMATION", o => o with
+        {
+            Estimator = CardinalityEstimator.Legacy,
+            FilterStrategy = FilterCombinationStrategy.Independence,
+            AssumeJoinPredicateDependsOnFilters = true,
+            UseFineHistogramJoinAlignment = true,
+        }),
     ];
 
     public static PhysicalPlanNode RecostPlan(
@@ -1063,7 +1071,7 @@ public static class PlanRegressionAnalyzer
             ? CatalogStatisticsScaler.ScaleCatalog(catalog, request.ScaleFactor)
             : catalog;
         var baseEmpirical = ScaleEmpirical(request.Empirical ?? EmpiricalCardinalityContext.Empty, request.ScaleFactor);
-        return AnalyzePreparedStatement(statement, scaledCatalog, baseEmpirical, request.SourcePath, request.CurrentOptions, request.TargetOptions, request.ScaleFactor);
+        return AnalyzePreparedStatement(statement, scaledCatalog, baseEmpirical, request.SourcePath, request.CurrentOptions, request.TargetOptions, request.ScaleFactor, moduleName: null);
     }
 
     private static PlanMigrationAssessment AnalyzePreparedStatement(
@@ -1073,15 +1081,17 @@ public static class PlanRegressionAnalyzer
         string sourcePath,
         CardinalityModelOptions baseCurrentOptions,
         CardinalityModelOptions baseTargetOptions,
-        double scaleFactor)
+        double scaleFactor,
+        string? moduleName)
     {
-        var hints = GetStatementHints(statement);
+        var envModel = OptimizerEnvironment.From(scaledCatalog).ForStatement(statement, GetStatementHints(statement), moduleName);
+        var hints = envModel.EffectiveHints;
         var statementMaxDop = StatementHints.MaxDopValue(hints);
         var batchModeDisabledByHint = StatementHints.UsesHint(hints, "DISALLOW_BATCH_MODE")
             || StatementHints.UsesHint(hints, "DISABLE_BATCH_MODE_ON_ROWSTORE");
 
-        var currentOptions = ApplyStatementHints(baseCurrentOptions, hints);
-        var targetOptions = ApplyStatementHints(baseTargetOptions, hints);
+        var currentOptions = ApplyStatementHints(baseCurrentOptions, hints, scaledCatalog);
+        var targetOptions = ApplyStatementHints(baseTargetOptions, hints, scaledCatalog);
         var oldCostCtx = CostModelContext.From(scaledCatalog, statementMaxDop, currentOptions.EffectiveCompatibilityLevel, batchModeDisabledByHint);
         var newCostCtx = CostModelContext.From(scaledCatalog, statementMaxDop, targetOptions.EffectiveCompatibilityLevel, batchModeDisabledByHint);
 
@@ -1128,10 +1138,15 @@ public static class PlanRegressionAnalyzer
 
         var oldSig = oldResult.Plan.Signature();
         var newSig = newResult.Plan.Signature();
-        var oldTrue = RecostPlan(oldResult.Plan, scaledEmpirical, newCostCtx).Cost.SubtreeCost;
-        var newTrue = RecostPlan(newResult.Plan, scaledEmpirical, newCostCtx).Cost.SubtreeCost;
+        var oldRecosted = RecostPlan(oldResult.Plan, scaledEmpirical, newCostCtx);
+        var newRecosted = RecostPlan(newResult.Plan, scaledEmpirical, newCostCtx);
+        var oldTrue = oldRecosted.Cost.SubtreeCost;
+        var newTrue = newRecosted.Cost.SubtreeCost;
 
-        var verdict = ClassifyVerdict(oldSig, newSig, oldTrue, newTrue);
+        var sameShapeAndMode = PlansHaveSameShapeAndMode(oldResult.Plan, newResult.Plan);
+        var hasUnbackedCeDivergence = !sameShapeAndMode && HasUnbackedCardinalityDivergence(
+            currentOptions, targetOptions, oldResult.Plan, oldRecosted, newResult.Plan, newRecosted, scaledEmpirical);
+        var verdict = ClassifyVerdict(sameShapeAndMode, hasUnbackedCeDivergence, oldTrue, newTrue);
         string? recommendedHint = null;
         double? fixedCost = null;
 
@@ -1168,8 +1183,87 @@ public static class PlanRegressionAnalyzer
             summary);
     }
 
-    private static PlanMigrationVerdict ClassifyVerdict(string oldSig, string newSig, double oldTrue, double newTrue)
+    private static bool PlansHaveSameShapeAndMode(PhysicalPlanNode left, PhysicalPlanNode right)
     {
+        if (!string.Equals(left.Description, right.Description, StringComparison.Ordinal)
+            || left.IsBatchMode != right.IsBatchMode
+            || left.IsParallel != right.IsParallel
+            || left.Children.Count != right.Children.Count)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < left.Children.Count; i++)
+        {
+            if (!PlansHaveSameShapeAndMode(left.Children[i], right.Children[i]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool HasUnbackedCardinalityDivergence(
+        CardinalityModelOptions currentOptions,
+        CardinalityModelOptions targetOptions,
+        PhysicalPlanNode oldPlan,
+        PhysicalPlanNode oldRecosted,
+        PhysicalPlanNode newPlan,
+        PhysicalPlanNode newRecosted,
+        EmpiricalCardinalityContext empirical)
+    {
+        if (currentOptions.Estimator == targetOptions.Estimator
+            && currentOptions.FilterStrategy == targetOptions.FilterStrategy
+            && currentOptions.AssumeJoinPredicateDependsOnFilters == targetOptions.AssumeJoinPredicateDependsOnFilters
+            && currentOptions.DeferredTableVariableCompilation == targetOptions.DeferredTableVariableCompilation
+            && currentOptions.InterleavedExecutionEnabled == targetOptions.InterleavedExecutionEnabled
+            && currentOptions.DisableAscendingKeyLogic == targetOptions.DisableAscendingKeyLogic
+            && currentOptions.DisableOneRowFloor == targetOptions.DisableOneRowFloor
+            && currentOptions.AssumeCorrelatedDistinctValues == targetOptions.AssumeCorrelatedDistinctValues
+            && currentOptions.UseFineHistogramJoinAlignment == targetOptions.UseFineHistogramJoinAlignment
+            && currentOptions.DisableRedundantFilterJoinAdjustment == targetOptions.DisableRedundantFilterJoinAdjustment
+            && currentOptions.ForceMstvfOneRow == targetOptions.ForceMstvfOneRow
+            && currentOptions.MstvfRowOverride == targetOptions.MstvfRowOverride)
+        {
+            return false;
+        }
+
+        var compiledRowsDiffer = RowsDifferSignificantly(oldPlan.EstimatedRows, newPlan.EstimatedRows);
+        var recostedRowsDiffer = RowsDifferSignificantly(oldRecosted.EstimatedRows, newRecosted.EstimatedRows);
+        if (!compiledRowsDiffer && !recostedRowsDiffer)
+        {
+            return false;
+        }
+
+        var hasAnyEmpiricalOverrides =
+            empirical.TableRowOverrides is { Count: > 0 }
+            || empirical.FilterSelectivityOverrides is { Count: > 0 }
+            || empirical.JoinRowOverrides is { Count: > 0 }
+            || empirical.AscendingKeyRowOverrides is { Count: > 0 };
+
+        return !hasAnyEmpiricalOverrides || recostedRowsDiffer;
+    }
+
+    private static bool RowsDifferSignificantly(double left, double right)
+    {
+        var min = Math.Max(1.0, Math.Min(left, right));
+        var max = Math.Max(1.0, Math.Max(left, right));
+        return max / min > 1.05;
+    }
+
+    private static PlanMigrationVerdict ClassifyVerdict(bool sameShapeAndMode, bool hasUnbackedCeDivergence, double oldTrue, double newTrue)
+    {
+        if (sameShapeAndMode)
+        {
+            return PlanMigrationVerdict.Unchanged;
+        }
+
+        if (hasUnbackedCeDivergence)
+        {
+            return PlanMigrationVerdict.DataDependent;
+        }
+
         if (newTrue > oldTrue * RegressionRatioThreshold && (newTrue - oldTrue) > RegressionAbsoluteCostFloor)
         {
             return PlanMigrationVerdict.Regression;
@@ -1180,9 +1274,7 @@ public static class PlanRegressionAnalyzer
             return PlanMigrationVerdict.Improved;
         }
 
-        return string.Equals(oldSig, newSig, StringComparison.Ordinal)
-            ? PlanMigrationVerdict.Unchanged
-            : PlanMigrationVerdict.Safe;
+        return PlanMigrationVerdict.Safe;
     }
 
     private static IList<OptimizerHint> GetStatementHints(TSqlStatement statement) => statement switch
@@ -1191,10 +1283,11 @@ public static class PlanRegressionAnalyzer
         InsertStatement ins => ins.OptimizerHints,
         UpdateStatement upd => upd.OptimizerHints,
         DeleteStatement del => del.OptimizerHints,
+        MergeStatement merge => merge.OptimizerHints,
         _ => [],
     };
 
-    private static CardinalityModelOptions ApplyStatementHints(CardinalityModelOptions baseOptions, IList<OptimizerHint> hints)
+    private static CardinalityModelOptions ApplyStatementHints(CardinalityModelOptions baseOptions, IList<OptimizerHint> hints, DatabaseCatalog catalog)
     {
         if (hints.Count == 0)
         {
@@ -1202,31 +1295,53 @@ public static class PlanRegressionAnalyzer
         }
 
         var opts = baseOptions;
+        var traceFlags = StatementHints.QueryTraceOnFlags(hints);
+
         if (StatementHints.CompatibilityLevelOverride(hints) is { } levelOverride)
         {
-            opts = levelOverride < 120
-                ? CardinalityModelOptions.Legacy(levelOverride) with { QueryOptimizerHotfixesEnabled = opts.QueryOptimizerHotfixesEnabled }
-                : (opts.Estimator == CardinalityEstimator.Legacy
-                    ? CardinalityModelOptions.New(levelOverride) with { QueryOptimizerHotfixesEnabled = opts.QueryOptimizerHotfixesEnabled }
-                    : opts with { EffectiveCompatibilityLevel = levelOverride });
+            var newEstimator = levelOverride < 120 ? CardinalityEstimator.Legacy : CardinalityEstimator.New;
+            opts = SwitchEstimatorPreservingEnvironment(opts, newEstimator, levelOverride, catalog);
         }
 
         if (StatementHints.ForcesLegacyCardinalityEstimation(hints))
         {
-            opts = CardinalityModelOptions.Legacy(opts.EffectiveCompatibilityLevel);
+            opts = SwitchEstimatorPreservingEnvironment(opts, CardinalityEstimator.Legacy, opts.EffectiveCompatibilityLevel, catalog);
         }
         else if (StatementHints.ForcesDefaultCardinalityEstimation(hints))
         {
-            opts = opts.EffectiveCompatibilityLevel >= 120
-                ? CardinalityModelOptions.New(opts.EffectiveCompatibilityLevel)
-                : CardinalityModelOptions.Legacy(opts.EffectiveCompatibilityLevel);
+            var defaultEst = opts.EffectiveCompatibilityLevel >= 120 ? CardinalityEstimator.New : CardinalityEstimator.Legacy;
+            opts = SwitchEstimatorPreservingEnvironment(opts, defaultEst, opts.EffectiveCompatibilityLevel, catalog);
+        }
+        else
+        {
+            var has9481 = traceFlags.Contains(9481);
+            var has2312 = traceFlags.Contains(2312);
+            if (has9481 && !has2312)
+            {
+                opts = SwitchEstimatorPreservingEnvironment(opts, CardinalityEstimator.Legacy, opts.EffectiveCompatibilityLevel, catalog);
+            }
+            else if (has2312 && !has9481)
+            {
+                var est = opts.Estimator == CardinalityEstimator.Legacy && catalog.LegacyCardinalityEstimationEnabled == true
+                    ? (opts.EffectiveCompatibilityLevel >= 120 ? CardinalityEstimator.New : CardinalityEstimator.Legacy)
+                    : CardinalityEstimator.New;
+                opts = SwitchEstimatorPreservingEnvironment(opts, est, opts.EffectiveCompatibilityLevel, catalog);
+            }
+            else if (has9481 && has2312)
+            {
+                var defaultEst = opts.EffectiveCompatibilityLevel >= 120 ? CardinalityEstimator.New : CardinalityEstimator.Legacy;
+                opts = SwitchEstimatorPreservingEnvironment(opts, defaultEst, opts.EffectiveCompatibilityLevel, catalog);
+            }
         }
 
-        if (StatementHints.UsesHint(hints, "ASSUME_FULL_INDEPENDENCE_FOR_FILTER_ESTIMATES"))
+        if (StatementHints.UsesHint(hints, "ASSUME_FULL_INDEPENDENCE_FOR_FILTER_ESTIMATES")
+            || (opts.Estimator == CardinalityEstimator.New && traceFlags.Contains(9472)))
         {
             opts = opts with { FilterStrategy = FilterCombinationStrategy.Independence };
         }
-        else if (StatementHints.UsesHint(hints, "ASSUME_MIN_SELECTIVITY_FOR_FILTER_ESTIMATES"))
+        else if (StatementHints.UsesHint(hints, "ASSUME_MIN_SELECTIVITY_FOR_FILTER_ESTIMATES")
+            || (opts.Estimator == CardinalityEstimator.New && traceFlags.Contains(9471))
+            || (opts.Estimator == CardinalityEstimator.Legacy && traceFlags.Contains(4137)))
         {
             opts = opts with { FilterStrategy = FilterCombinationStrategy.MinSelectivity };
         }
@@ -1235,17 +1350,18 @@ public static class PlanRegressionAnalyzer
             opts = opts with { FilterStrategy = FilterCombinationStrategy.ExponentialBackoff };
         }
 
-        if (StatementHints.UsesHint(hints, "ENABLE_QUERY_OPTIMIZER_HOTFIXES"))
+        if (StatementHints.UsesHint(hints, "ENABLE_QUERY_OPTIMIZER_HOTFIXES") || traceFlags.Contains(4199))
         {
             opts = opts with { QueryOptimizerHotfixesEnabled = true };
         }
 
-        if (StatementHints.UsesHint(hints, "ASSUME_JOIN_PREDICATE_DEPENDS_ON_FILTERS"))
+        if (StatementHints.UsesHint(hints, "ASSUME_JOIN_PREDICATE_DEPENDS_ON_FILTERS") || traceFlags.Contains(9476))
         {
             opts = opts with { AssumeJoinPredicateDependsOnFilters = true };
         }
 
-        if (StatementHints.UsesHint(hints, "DISABLE_DEFERRED_COMPILATION_TV"))
+        if (StatementHints.UsesHint(hints, "DISABLE_DEFERRED_COMPILATION_TV")
+            || catalog.IsScopedConfigurationDisabled("DEFERRED_COMPILATION_TV"))
         {
             opts = opts with { DeferredTableVariableCompilation = false };
         }
@@ -1254,7 +1370,91 @@ public static class PlanRegressionAnalyzer
             opts = opts with { DeferredTableVariableCompilation = true };
         }
 
+        if (StatementHints.UsesHint(hints, "DISABLE_INTERLEAVED_EXECUTION_TVF") || traceFlags.Contains(11005))
+        {
+            opts = opts with { InterleavedExecutionEnabled = false };
+        }
+
+        if (traceFlags.Contains(9489))
+        {
+            opts = opts with { DisableAscendingKeyLogic = true };
+        }
+
+        if (traceFlags.Contains(9473))
+        {
+            opts = opts with { DisableOneRowFloor = true };
+        }
+
+        if (opts.Estimator == CardinalityEstimator.New && traceFlags.Contains(10074))
+        {
+            opts = opts with { AssumeCorrelatedDistinctValues = true };
+        }
+
+        if (traceFlags.Contains(9474))
+        {
+            opts = opts with { UseFineHistogramJoinAlignment = true };
+        }
+
+        if (traceFlags.Contains(9491))
+        {
+            opts = opts with { DisableRedundantFilterJoinAdjustment = true };
+        }
+
+        if (opts.Estimator == CardinalityEstimator.New && traceFlags.Contains(9488))
+        {
+            opts = opts with { ForceMstvfOneRow = true };
+        }
+
+        if (traceFlags.Contains(2386))
+        {
+            opts = opts with { MstvfRowOverride = 10000.0 };
+        }
+        else if (opts.Estimator == CardinalityEstimator.Legacy && traceFlags.Contains(2385))
+        {
+            opts = opts with { MstvfRowOverride = 100.0 };
+        }
+        else if (traceFlags.Contains(2384))
+        {
+            opts = opts with { MstvfRowOverride = 3.0 };
+        }
+
         return opts;
+    }
+
+    private static CardinalityModelOptions SwitchEstimatorPreservingEnvironment(
+        CardinalityModelOptions opts,
+        CardinalityEstimator estimator,
+        int effectiveCompatibilityLevel,
+        DatabaseCatalog catalog)
+    {
+        var deferredTv = !catalog.IsScopedConfigurationDisabled("DEFERRED_COMPILATION_TV")
+            && (opts.DeferredTableVariableCompilation || effectiveCompatibilityLevel >= 150)
+            && effectiveCompatibilityLevel >= 150;
+        var interleaved = effectiveCompatibilityLevel >= 140
+            && !catalog.IsScopedConfigurationDisabled("INTERLEAVED_EXECUTION_TVF")
+            && opts.InterleavedExecutionEnabled;
+
+        return estimator == CardinalityEstimator.Legacy
+            ? opts with
+            {
+                Estimator = CardinalityEstimator.Legacy,
+                EffectiveCompatibilityLevel = effectiveCompatibilityLevel,
+                FilterStrategy = FilterCombinationStrategy.Independence,
+                AssumeJoinPredicateDependsOnFilters = true,
+                UseFineHistogramJoinAlignment = true,
+                DeferredTableVariableCompilation = deferredTv,
+                InterleavedExecutionEnabled = interleaved,
+            }
+            : opts with
+            {
+                Estimator = CardinalityEstimator.New,
+                EffectiveCompatibilityLevel = effectiveCompatibilityLevel,
+                FilterStrategy = FilterCombinationStrategy.ExponentialBackoff,
+                AssumeJoinPredicateDependsOnFilters = false,
+                UseFineHistogramJoinAlignment = false,
+                DeferredTableVariableCompilation = deferredTv,
+                InterleavedExecutionEnabled = interleaved,
+            };
     }
 
     private static OptimizationResult OptimizeCandidate(
@@ -1343,9 +1543,8 @@ public static class PlanRegressionAnalyzer
         var curLevel = currentOptions.EffectiveCompatibilityLevel;
         if (SupportedCompatLevels.Contains(curLevel) && curLevel < targetOptions.EffectiveCompatibilityLevel)
         {
-            var compatOpts = curLevel < 120
-                ? CardinalityModelOptions.Legacy(curLevel)
-                : targetOptions with { EffectiveCompatibilityLevel = curLevel };
+            var compatEst = curLevel < 120 ? CardinalityEstimator.Legacy : targetOptions.Estimator;
+            var compatOpts = SwitchEstimatorPreservingEnvironment(targetOptions, compatEst, curLevel, scaledCatalog);
             var compatCostCtx = CostModelContext.From(scaledCatalog, statementMaxDop, curLevel, batchModeDisabledByHint);
             var compatResult = OptimizeCandidate(normalized, colRefs, registry, scaledCatalog, compatOpts, compatCostCtx, hints);
             if (compatResult.Plan is not null)
@@ -1378,6 +1577,8 @@ public static class PlanRegressionAnalyzer
                 => $"Plan regression ({oldSig} cost {oldTrue:F4} -> {newSig} cost {newTrue:F4}).",
             PlanMigrationVerdict.Improved
                 => $"Plan improved ({oldSig} cost {oldTrue:F4} -> {newSig} cost {newTrue:F4}).",
+            PlanMigrationVerdict.DataDependent
+                => $"Plan shape changes ({oldSig} -> {newSig}); impact is data-dependent because CE row estimates differ without empirical row-count data.",
             PlanMigrationVerdict.Safe
                 => $"Plan changed safely ({oldSig} -> {newSig}, cost {oldTrue:F4} -> {newTrue:F4}).",
             _ => $"Plan unchanged ({oldSig}, cost {newTrue:F4}).",
@@ -1399,7 +1600,8 @@ public static class PlanRegressionAnalyzer
         CardinalityModelOptions currentOptions,
         CardinalityModelOptions targetOptions,
         EmpiricalCardinalityContext? empirical = null,
-        IReadOnlyList<double>? scaleFactors = null)
+        IReadOnlyList<double>? scaleFactors = null,
+        IReadOnlyList<ParsedDynamicSqlUnit>? dynamicSqlUnits = null)
     {
         ArgumentNullException.ThrowIfNull(parseResults);
         ArgumentNullException.ThrowIfNull(catalog);
@@ -1427,11 +1629,11 @@ public static class PlanRegressionAnalyzer
 
             var collector = new SelectStatementCollector();
             fragment.Accept(collector);
-            foreach (var stmt in collector.Statements)
+            foreach (var (stmt, moduleName) in collector.Statements)
             {
                 totalStatements++;
                 var (assessment, wasUnmodeled, reason) = AnalyzeAcrossScales(
-                    stmt, parseResult.SourcePath, currentOptions, targetOptions, preparedScales);
+                    stmt, moduleName, parseResult.SourcePath, currentOptions, targetOptions, preparedScales);
                 if (wasUnmodeled)
                 {
                     unmodeledStatements++;
@@ -1449,6 +1651,61 @@ public static class PlanRegressionAnalyzer
             }
         }
 
+        if (dynamicSqlUnits is { Count: > 0 })
+        {
+            var seenLocations = new HashSet<(string SourcePath, int Line, int Column)>();
+            foreach (var unit in dynamicSqlUnits)
+            {
+                if (unit.ParseResult.Fragment is not TSqlFragment fragment)
+                {
+                    continue;
+                }
+
+                var unitScales = ReferenceEquals(unit.Catalog, catalog)
+                    ? preparedScales
+                    : effectiveScales
+                        .Select(scale => (
+                            Scale: scale,
+                            Catalog: Math.Abs(scale - 1.0) > 1e-9 ? CatalogStatisticsScaler.ScaleCatalog(unit.Catalog, scale) : unit.Catalog,
+                            Empirical: ScaleEmpirical(baseEmpirical, scale)))
+                        .ToList();
+
+                var collector = new SelectStatementCollector();
+                fragment.Accept(collector);
+                foreach (var (stmt, moduleName) in collector.Statements)
+                {
+                    var mapped = unit.MapSpan(stmt.StartLine, stmt.StartColumn);
+                    if (!seenLocations.Add((mapped.SourcePath, mapped.Line, mapped.Column)))
+                    {
+                        continue;
+                    }
+
+                    totalStatements++;
+                    var (assessment, wasUnmodeled, reason) = AnalyzeAcrossScales(
+                        stmt, moduleName ?? unit.ModuleName, unit.ParseResult.SourcePath, currentOptions, targetOptions, unitScales);
+                    if (wasUnmodeled)
+                    {
+                        unmodeledStatements++;
+                        var key = reason ?? "Unmodeled query shape.";
+                        reasonCounts[key] = reasonCounts.GetValueOrDefault(key) + 1;
+                    }
+                    else
+                    {
+                        modeledStatements++;
+                        if (assessment is not null)
+                        {
+                            results.Add(assessment with
+                            {
+                                SourcePath = mapped.SourcePath,
+                                Line = mapped.Line,
+                                Column = mapped.Column,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
         var orderedReasons = reasonCounts
             .OrderByDescending(kv => kv.Value)
             .ThenBy(kv => kv.Key, StringComparer.Ordinal)
@@ -1461,12 +1718,13 @@ public static class PlanRegressionAnalyzer
 
     private static (PlanMigrationAssessment? Assessment, bool WasUnmodeled, string? UnmodeledReason) AnalyzeAcrossScales(
         TSqlStatement stmt,
+        string? moduleName,
         string sourcePath,
         CardinalityModelOptions currentOptions,
         CardinalityModelOptions targetOptions,
         IReadOnlyList<(double Scale, DatabaseCatalog Catalog, EmpiricalCardinalityContext Empirical)> preparedScales)
     {
-        PlanMigrationAssessment? improved = null;
+        PlanMigrationAssessment? improvedOrDataDependent = null;
         foreach (var (scale, scaledCatalog, scaledEmpirical) in preparedScales)
         {
             var assessment = AnalyzePreparedStatement(
@@ -1476,7 +1734,8 @@ public static class PlanRegressionAnalyzer
                 sourcePath,
                 currentOptions,
                 targetOptions,
-                scale);
+                scale,
+                moduleName);
 
             if (assessment.Verdict == PlanMigrationVerdict.Unmodeled)
             {
@@ -1488,18 +1747,44 @@ public static class PlanRegressionAnalyzer
                 return (assessment, false, null);
             }
 
-            if (improved is null && assessment.Verdict == PlanMigrationVerdict.Improved)
+            if (improvedOrDataDependent is null && assessment.Verdict is PlanMigrationVerdict.Improved or PlanMigrationVerdict.DataDependent)
             {
-                improved = assessment;
+                improvedOrDataDependent = assessment;
             }
         }
 
-        return (improved, false, null);
+        return (improvedOrDataDependent, false, null);
     }
 
     private sealed class SelectStatementCollector : TSqlFragmentVisitor
     {
-        public List<TSqlStatement> Statements { get; } = [];
+        private string? _moduleName;
+
+        public List<(TSqlStatement Statement, string? ModuleName)> Statements { get; } = [];
+
+        public override void ExplicitVisit(CreateProcedureStatement node) => VisitModule(node.ProcedureReference.Name, () => node.AcceptChildren(this));
+
+        public override void ExplicitVisit(AlterProcedureStatement node) => VisitModule(node.ProcedureReference.Name, () => node.AcceptChildren(this));
+
+        public override void ExplicitVisit(CreateOrAlterProcedureStatement node) => VisitModule(node.ProcedureReference.Name, () => node.AcceptChildren(this));
+
+        public override void ExplicitVisit(CreateFunctionStatement node) => VisitModule(node.Name, () => node.AcceptChildren(this));
+
+        public override void ExplicitVisit(AlterFunctionStatement node) => VisitModule(node.Name, () => node.AcceptChildren(this));
+
+        public override void ExplicitVisit(CreateOrAlterFunctionStatement node) => VisitModule(node.Name, () => node.AcceptChildren(this));
+
+        public override void ExplicitVisit(CreateViewStatement node) => VisitModule(node.SchemaObjectName, () => node.AcceptChildren(this));
+
+        public override void ExplicitVisit(AlterViewStatement node) => VisitModule(node.SchemaObjectName, () => node.AcceptChildren(this));
+
+        public override void ExplicitVisit(CreateOrAlterViewStatement node) => VisitModule(node.SchemaObjectName, () => node.AcceptChildren(this));
+
+        public override void ExplicitVisit(CreateTriggerStatement node) => VisitModule(node.Name, () => node.AcceptChildren(this));
+
+        public override void ExplicitVisit(AlterTriggerStatement node) => VisitModule(node.Name, () => node.AcceptChildren(this));
+
+        public override void ExplicitVisit(CreateOrAlterTriggerStatement node) => VisitModule(node.Name, () => node.AcceptChildren(this));
 
         public override void ExplicitVisit(SelectStatement node)
         {
@@ -1508,19 +1793,33 @@ public static class PlanRegressionAnalyzer
                 return;
             }
 
-            Statements.Add(node);
+            Statements.Add((node, _moduleName));
         }
 
         public override void ExplicitVisit(InsertStatement node)
         {
             if (node.InsertSpecification?.InsertSource is SelectInsertSource)
             {
-                Statements.Add(node);
+                Statements.Add((node, _moduleName));
             }
         }
 
-        public override void ExplicitVisit(UpdateStatement node) => Statements.Add(node);
+        public override void ExplicitVisit(UpdateStatement node) => Statements.Add((node, _moduleName));
 
-        public override void ExplicitVisit(DeleteStatement node) => Statements.Add(node);
+        public override void ExplicitVisit(DeleteStatement node) => Statements.Add((node, _moduleName));
+
+        private void VisitModule(SchemaObjectName? name, Action visitChildren)
+        {
+            var previous = _moduleName;
+            _moduleName = name is null ? null : SchemaObjectNameHelper.Qualify(name);
+            try
+            {
+                visitChildren();
+            }
+            finally
+            {
+                _moduleName = previous;
+            }
+        }
     }
 }

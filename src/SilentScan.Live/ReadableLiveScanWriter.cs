@@ -84,7 +84,7 @@ public static class ReadableLiveScanWriter
             yield return envBlock;
         }
 
-        foreach (var block in MigrationChangeTable("Silent result changes introduced by raising compatibility level", advisory.SilentResultChanges))
+        foreach (var block in MigrationChangeTable("Silent result changes across compatibility level change", advisory.SilentResultChanges))
         {
             yield return block;
         }
@@ -153,7 +153,9 @@ public static class ReadableLiveScanWriter
                     : a.Verdict.ToString(),
                 a.OldPlanSignature,
                 a.NewPlanSignature,
-                $"{a.OldTrueCost.ToString("F4", CultureInfo.InvariantCulture)} -> {a.NewTrueCost.ToString("F4", CultureInfo.InvariantCulture)}",
+                a.Verdict == SilentScan.Core.Optimizer.Migration.PlanMigrationVerdict.DataDependent
+                    ? "data-dependent"
+                    : $"{a.OldTrueCost.ToString("F4", CultureInfo.InvariantCulture)} -> {a.NewTrueCost.ToString("F4", CultureInfo.InvariantCulture)}",
                 a.RecommendedFixHint ?? "-",
             })]);
     }

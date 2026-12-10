@@ -959,7 +959,7 @@ public sealed class LiveCatalogReader
         {
             var names = string.Join(", ", BooleanScopedConfigurations.Select(name => $"N'{name}'"));
             await using var command = connection.CreateReadOnlyCommand(
-                $"SELECT name FROM sys.database_scoped_configurations WHERE name IN ({names}) AND LOWER(CAST(value AS NVARCHAR(60))) IN (N'0', N'off');");
+                $"SELECT name FROM sys.database_scoped_configurations WHERE name IN ({names}) AND is_value_default = 0 AND LOWER(CAST(value AS NVARCHAR(60))) IN (N'0', N'off');");
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
             var disabled = new List<string>();
             while (await reader.ReadAsync(cancellationToken))

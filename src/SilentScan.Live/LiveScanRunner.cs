@@ -202,7 +202,7 @@ public static class LiveScanRunner
             using var migrationStage = progress.Begin("analyzing compatibility migration target");
             var hasSampleData = catalog.Tables.Any(t => t.RowCount is >= SampleDataStatisticsReader.DefaultMinimumSampleRows);
             var empirical = hasSampleData
-                ? await EmpiricalWorkloadProbeCollector.CollectAsync(connectionString, parsedForPredicateScan, catalog, cancellationToken)
+                ? await EmpiricalWorkloadProbeCollector.CollectAsync(connectionString, parsedForPredicateScan, catalog, report.DynamicSqlUnits, cancellationToken)
                 : SilentScan.Core.Optimizer.Migration.EmpiricalCardinalityContext.Empty;
             var growthScales = hasSampleData ? new[] { 1.0, 10.0 } : null;
             if (fetchSqlFromTables)

@@ -61,7 +61,8 @@ public static class CompatibilityMigrationAnalyzer
     {
         var targetLevel = target.CompatibilityLevel ?? catalog.CompatibilityLevel ?? DefaultTargetCompatibilityLevel;
         bool? targetScopedLegacyCe = target.LegacyCardinalityEstimation ?? catalog.LegacyCardinalityEstimationEnabled;
-        var targetLegacyCe = targetLevel < 120 || targetScopedLegacyCe == true;
+        var currentLegacyCe = ResolveEffectiveLegacyCe(catalog.CompatibilityLevel, catalog.LegacyCardinalityEstimationEnabled, catalog.EnabledGlobalTraceFlags);
+        var targetLegacyCe = ResolveEffectiveLegacyCe(targetLevel, targetScopedLegacyCe, catalog.EnabledGlobalTraceFlags) ?? (targetLevel < 120);
 
         var environment = OptimizerEnvironment.From(catalog);
         var targetEnvWithPins = environment.Retarget(targetLevel, targetScopedLegacyCe == true, ignoreStatementPins: false);
@@ -96,14 +97,14 @@ public static class CompatibilityMigrationAnalyzer
         var (resolved, blockedByPin) = ClassifyCurrentItems(currentItems, targetWithPinsItems, targetWithoutPinsItems, crossing130, silentResultChanges);
         var introduced = CollectIntroduced(currentItems, targetWithPinsItems, crossing130, silentResultChanges);
 
-        var pinnedStatements = PinnedStatementScanner.Scan(parseResults, catalog, targetLevel, targetLegacyCe);
+        var pinnedStatements = PinnedStatementScanner.Scan(parseResults, catalog, targetLevel, targetLegacyCe, currentReport.DynamicSqlUnits);
         var environmentPins = BuildEnvironmentPins(catalog);
-        var (planAssessments, planCoverage) = ComputePlanAssessments(parseResults, catalog, currentLevel, targetLevel, targetScopedLegacyCe, empirical, growthScaleFactors);
+        var (planAssessments, planCoverage) = ComputePlanAssessments(parseResults, catalog, currentLevel, targetLevel, currentLegacyCe, targetScopedLegacyCe, targetLegacyCe, empirical, growthScaleFactors, currentReport.DynamicSqlUnits);
 
         return new CompatibilityMigrationAdvisory(
             CurrentCompatibilityLevel: currentLevel,
             TargetCompatibilityLevel: targetLevel,
-            CurrentLegacyCardinalityEstimation: catalog.LegacyCardinalityEstimationEnabled,
+            CurrentLegacyCardinalityEstimation: currentLegacyCe,
             TargetLegacyCardinalityEstimation: targetLegacyCe,
             SilentResultChanges: SortChanges(silentResultChanges),
             Resolved: SortChanges(resolved),
@@ -115,21 +116,42 @@ public static class CompatibilityMigrationAnalyzer
             PlanCoverage: planCoverage);
     }
 
+    private static bool? ResolveEffectiveLegacyCe(int? level, bool? scopedLegacyCe, IReadOnlySet<int>? globalTraceFlags)
+    {
+        var has9481 = globalTraceFlags?.Contains(9481) == true;
+        var has2312 = globalTraceFlags?.Contains(2312) == true;
+        var legacyRequested = scopedLegacyCe == true || has9481;
+        if (has2312)
+        {
+            return legacyRequested ? (level is { } lvl ? lvl < 120 : null) : false;
+        }
+
+        if (legacyRequested)
+        {
+            return true;
+        }
+
+        return level is { } known ? known < 120 : (scopedLegacyCe is false ? false : null);
+    }
+
     private static (IReadOnlyList<PlanMigrationAssessment> Assessments, PlanMigrationCoverageSummary? Coverage) ComputePlanAssessments(
         IReadOnlyList<SqlParseResult> parseResults,
         DatabaseCatalog catalog,
         int? currentLevel,
         int targetLevel,
+        bool? currentLegacyCe,
         bool? targetScopedLegacyCe,
+        bool targetLegacyCe,
         EmpiricalCardinalityContext? empirical,
-        IReadOnlyList<double>? growthScaleFactors)
+        IReadOnlyList<double>? growthScaleFactors,
+        IReadOnlyList<ParsedDynamicSqlUnit>? dynamicSqlUnits)
     {
         if (!catalog.Tables.Any(t => t.RowCount is > 0))
         {
             return ([], null);
         }
 
-        if (currentLevel == targetLevel && catalog.LegacyCardinalityEstimationEnabled == targetScopedLegacyCe)
+        if (currentLevel == targetLevel && currentLegacyCe == targetLegacyCe)
         {
             return ([], null);
         }
@@ -138,7 +160,7 @@ public static class CompatibilityMigrationAnalyzer
         var targetCatalog = catalog.WithOptimizerEnvironment(
             OptimizerEnvironment.From(catalog).Retarget(targetLevel, targetScopedLegacyCe == true, ignoreStatementPins: false));
         var targetOptions = CardinalityModelOptions.From(targetCatalog);
-        var batch = PlanRegressionAnalyzer.AnalyzeScriptsWithCoverage(parseResults, catalog, currentOptions, targetOptions, empirical, growthScaleFactors);
+        var batch = PlanRegressionAnalyzer.AnalyzeScriptsWithCoverage(parseResults, catalog, currentOptions, targetOptions, empirical, growthScaleFactors, dynamicSqlUnits);
         return (batch.Assessments, batch.Coverage);
     }
 

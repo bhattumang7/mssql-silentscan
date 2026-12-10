@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using SilentScan.Core.Diagnostics;
 using SilentScan.Core.Predicates;
 
@@ -11,7 +12,8 @@ public sealed record ScanReport(
     TypedPredicateSummary TypedPredicateSummary,
     DynamicSqlSummary DynamicSqlSummary,
     IReadOnlyList<DynamicSqlFinding> DynamicSqlCallSites,
-    int SchemaVersion = ScanReport.CurrentSchemaVersion)
+    int SchemaVersion = ScanReport.CurrentSchemaVersion,
+    [property: JsonIgnore] IReadOnlyList<ParsedDynamicSqlUnit>? DynamicSqlUnits = null)
 {
     public const int CurrentSchemaVersion = 82;
 

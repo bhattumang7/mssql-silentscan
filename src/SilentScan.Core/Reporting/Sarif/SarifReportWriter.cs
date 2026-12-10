@@ -151,10 +151,13 @@ public static class SarifReportWriter
         foreach (var introduced in advisory.Introduced)
         {
             var level = introduced.Confidence == FindingConfidence.High ? LevelWarning : LevelNote;
+            var targetLabel = advisory.CurrentCompatibilityLevel == advisory.TargetCompatibilityLevel
+                ? $"target (compat {advisory.TargetCompatibilityLevel}, {(advisory.TargetLegacyCardinalityEstimation ? "legacy CE" : "default CE")})"
+                : $"target compatibility level {advisory.TargetCompatibilityLevel}";
             yield return new SarifResult(
                 SarifRuleCatalog.RuleId(introduced.RuleId, introduced.Confidence),
                 level,
-                new SarifMessage($"Introduced at target compatibility level {advisory.TargetCompatibilityLevel}: {introduced.Summary}"),
+                new SarifMessage($"Introduced at {targetLabel}: {introduced.Summary}"),
                 [ToLocation(introduced.SourcePath, introduced.Line, introduced.Column)]);
         }
 

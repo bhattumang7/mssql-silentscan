@@ -21,7 +21,8 @@ public static class PinnedStatementScanner
         IEnumerable<SqlParseResult> parseResults,
         DatabaseCatalog catalog,
         int? targetCompatibilityLevel,
-        bool? targetLegacyCardinalityEstimation)
+        bool? targetLegacyCardinalityEstimation,
+        IReadOnlyList<ParsedDynamicSqlUnit>? dynamicSqlUnits = null)
     {
         var environment = OptimizerEnvironment.From(catalog);
         var findings = new List<PinnedStatementInfo>();
@@ -31,9 +32,36 @@ public static class PinnedStatementScanner
             parseResult.Fragment.Accept(visitor);
         }
 
+        if (dynamicSqlUnits is { Count: > 0 })
+        {
+            foreach (var unit in dynamicSqlUnits)
+            {
+                if (unit.ParseResult.Fragment is not TSqlFragment fragment)
+                {
+                    continue;
+                }
+
+                var unitFindings = new List<PinnedStatementInfo>();
+                var visitor = new StatementPinVisitor(
+                    unit.ParseResult.SourcePath,
+                    environment,
+                    targetCompatibilityLevel,
+                    targetLegacyCardinalityEstimation,
+                    unitFindings,
+                    unit.ModuleName);
+                fragment.Accept(visitor);
+                foreach (var finding in unitFindings)
+                {
+                    var mapped = unit.MapSpan(finding.Line, finding.Column);
+                    findings.Add(finding with { SourcePath = mapped.SourcePath, Line = mapped.Line, Column = mapped.Column });
+                }
+            }
+        }
+
         return
         [
             .. findings
+                .Distinct()
                 .OrderBy(f => f.SourcePath, StringComparer.Ordinal)
                 .ThenBy(f => f.Line)
                 .ThenBy(f => f.Column),
@@ -45,9 +73,10 @@ public static class PinnedStatementScanner
         OptimizerEnvironment environment,
         int? targetLevel,
         bool? targetLegacyCe,
-        List<PinnedStatementInfo> findings) : TSqlFragmentVisitor
+        List<PinnedStatementInfo> findings,
+        string? initialModuleName = null) : TSqlFragmentVisitor
     {
-        private string? _moduleName;
+        private string? _moduleName = initialModuleName;
 
         public override void ExplicitVisit(CreateProcedureStatement node) => VisitModule(node.ProcedureReference.Name, () => node.AcceptChildren(this));
 
@@ -103,10 +132,25 @@ public static class PinnedStatementScanner
             node.AcceptChildren(this);
         }
 
+        private static readonly string[] BlockingFeatureUseHints =
+        [
+            "DISABLE_TSQL_SCALAR_UDF_INLINING",
+            "DISABLE_DEFERRED_COMPILATION_TV",
+            "DISABLE_INTERLEAVED_EXECUTION_TVF",
+            "DISALLOW_BATCH_MODE",
+            "DISABLE_BATCH_MODE_ON_ROWSTORE",
+            "ASSUME_FULL_INDEPENDENCE_FOR_FILTER_ESTIMATES",
+            "ASSUME_MIN_SELECTIVITY_FOR_FILTER_ESTIMATES",
+            "ASSUME_JOIN_PREDICATE_DEPENDS_ON_FILTERS",
+        ];
+
+        private static readonly int[] BlockingFeatureTraceFlags = [9471, 9472, 9476, 11005, 11033];
+
         private void InspectStatement(TSqlFragment node, IList<OptimizerHint> inlineHints)
         {
             var model = environment.ForStatement(node, inlineHints, _moduleName);
-            if (!model.PinsOptimizerLevel && !model.PinsEstimator && model.Source is HintSource.Inline)
+            var featurePinDescriptions = CollectFeaturePinDescriptions(model);
+            if (!model.PinsOptimizerLevel && !model.PinsEstimator && featurePinDescriptions.Count == 0 && model.Source is HintSource.Inline)
             {
                 return;
             }
@@ -115,7 +159,8 @@ public static class PinnedStatementScanner
             var willBlockTarget =
                 (model.PinnedOptimizerLevel is { } pinnedLevel && targetLevel is { } target && pinnedLevel != target)
                 || (pinnedEstimatorAtTarget is { } pinnedEst && targetLegacyCe is { } targetLegacy
-                    && (pinnedEst == CardinalityEstimator.Legacy) != targetLegacy);
+                    && (pinnedEst == CardinalityEstimator.Legacy) != targetLegacy)
+                || featurePinDescriptions.Count > 0;
 
             findings.Add(new PinnedStatementInfo(
                 sourcePath,
@@ -125,10 +170,33 @@ public static class PinnedStatementScanner
                 model.PinnedOptimizerLevel,
                 model.PinnedEstimator,
                 willBlockTarget,
-                DescribePin(model)));
+                DescribePin(model, featurePinDescriptions)));
         }
 
-        private static string DescribePin(StatementOptimizerModel model)
+        private static List<string> CollectFeaturePinDescriptions(StatementOptimizerModel model)
+        {
+            var descriptions = new List<string>();
+            foreach (var hint in BlockingFeatureUseHints)
+            {
+                if (StatementHints.UsesHint(model.EffectiveHints, hint))
+                {
+                    descriptions.Add(hint);
+                }
+            }
+
+            var flags = StatementHints.QueryTraceOnFlags(model.EffectiveHints);
+            foreach (var flag in BlockingFeatureTraceFlags)
+            {
+                if (flags.Contains(flag))
+                {
+                    descriptions.Add($"QUERYTRACEON {flag}");
+                }
+            }
+
+            return descriptions;
+        }
+
+        private static string DescribePin(StatementOptimizerModel model, List<string> featurePinDescriptions)
         {
             var parts = new List<string>();
             if (model.PinnedOptimizerLevel is { } level)
@@ -151,6 +219,8 @@ public static class PinnedStatementScanner
                     parts.Add(estimator == CardinalityEstimator.Legacy ? "QUERYTRACEON 9481" : "QUERYTRACEON 2312");
                 }
             }
+
+            parts.AddRange(featurePinDescriptions);
 
             if (parts.Count == 0)
             {

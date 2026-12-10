@@ -281,7 +281,8 @@ public static class ScanReportBuilder
 
         return new ScanReport(
             new ParseHealthReport(fileHealth), findingsByRuleId,
-            orderedSkippedConstructs, SkippedConstructSummary.From(orderedSkippedConstructs), typedPredicateSummary, dynamicSqlSummary, dynamicSqlFindings);
+            orderedSkippedConstructs, SkippedConstructSummary.From(orderedSkippedConstructs), typedPredicateSummary, dynamicSqlSummary, dynamicSqlFindings,
+            DynamicSqlUnits: dynamicSqlResult.ParsedUnits);
     }
 
     private static void AppendSchemaFindings<TFinding>(

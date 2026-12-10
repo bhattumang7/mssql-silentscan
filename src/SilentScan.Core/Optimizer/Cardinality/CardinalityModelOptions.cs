@@ -148,7 +148,8 @@ public sealed record CardinalityModelOptions(
             return false;
         }
 
-        if (model.TraceFlagActive(11034) == Knowledge.Yes)
+        if (model.TraceFlagActive(11034) == Knowledge.Yes
+            || StatementHints.UsesHint(hints, "FORCE_DEFERRED_COMPILATION_TV"))
         {
             return true;
         }

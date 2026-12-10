@@ -1,5 +1,6 @@
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 using SilentScan.Core.Catalog;
+using SilentScan.Core.Common;
 using SilentScan.Core.Optimizer.Algebrizer;
 using SilentScan.Core.Optimizer.Cardinality;
 using SilentScan.Core.Optimizer.Cascades;
@@ -23,7 +24,13 @@ public sealed class EngineMigrationEvaluator
         ("ASSUME_JOIN_PREDICATE_DEPENDS_ON_FILTERS", o => o with { AssumeJoinPredicateDependsOnFilters = true }),
         ("DISABLE_DEFERRED_COMPILATION_TV", o => o with { DeferredTableVariableCompilation = false }),
         ("ENABLE_QUERY_OPTIMIZER_HOTFIXES", o => o with { QueryOptimizerHotfixesEnabled = true }),
-        ("FORCE_LEGACY_CARDINALITY_ESTIMATION", o => CardinalityModelOptions.Legacy(o.EffectiveCompatibilityLevel)),
+        ("FORCE_LEGACY_CARDINALITY_ESTIMATION", o => o with
+        {
+            Estimator = CardinalityEstimator.Legacy,
+            FilterStrategy = FilterCombinationStrategy.Independence,
+            AssumeJoinPredicateDependsOnFilters = true,
+            UseFineHistogramJoinAlignment = true,
+        }),
     ];
 
     public static PlanMigrationAssessment EvaluateStatement(
@@ -57,13 +64,20 @@ public sealed class EngineMigrationEvaluator
 
         var activeRegistry = registry ?? EngineRuleRegistry.CreateDefault();
         var emp = empirical ?? EmpiricalCardinalityContext.Empty;
-        var baseCostCtx = CostModelContext.From(scaledCatalog);
-        var nonParallel = EngineCostingPipeline.EvaluateParallelEligibility(normalized, scaledCatalog, baseCostCtx, bound.QueryHints);
+        var queryHints = bound.QueryHints as IList<OptimizerHint> ?? [.. bound.QueryHints];
+        var statementMaxDop = StatementHints.MaxDopValue(queryHints);
+        var batchModeDisabledByHint = StatementHints.UsesHint(queryHints, "DISALLOW_BATCH_MODE")
+            || StatementHints.UsesHint(queryHints, "DISABLE_BATCH_MODE_ON_ROWSTORE");
+        var baseOldCostCtx = CostModelContext.From(scaledCatalog, statementMaxDop, currentOptions.EffectiveCompatibilityLevel, batchModeDisabledByHint);
+        var baseNewCostCtx = CostModelContext.From(scaledCatalog, statementMaxDop, targetOptions.EffectiveCompatibilityLevel, batchModeDisabledByHint);
+        var nonParallel = EngineCostingPipeline.EvaluateParallelEligibility(normalized, scaledCatalog, baseOldCostCtx, bound.QueryHints);
 
         var oldCostCtx = nonParallel != EngineNonParallelReason.None
-            ? baseCostCtx with { EffectiveDop = 1 }
-            : baseCostCtx;
-        var newCostCtx = oldCostCtx with { BatchModeEnabled = targetOptions.EffectiveCompatibilityLevel >= 150 && baseCostCtx.BatchModeEnabled };
+            ? baseOldCostCtx with { EffectiveDop = 1 }
+            : baseOldCostCtx;
+        var newCostCtx = nonParallel != EngineNonParallelReason.None
+            ? baseNewCostCtx with { EffectiveDop = 1 }
+            : baseNewCostCtx;
 
         var oldResult = CascadesEngine.OptimizeRelOp(normalized, bound.ColRefs, currentOptions, oldCostCtx, activeRegistry, bound.QueryHints, scaledCatalog);
         var newResult = CascadesEngine.OptimizeRelOp(normalized, bound.ColRefs, targetOptions, newCostCtx, activeRegistry, bound.QueryHints, scaledCatalog);

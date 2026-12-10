@@ -86,6 +86,7 @@ public static partial class DynamicSqlPipeline
             accumulator.TvfFence.AddRange(DedupeTvfFence(PreferBestConfidencePerKey(perCallSite.TvfFence, TvfFenceKey, f => f.Confidence)));
             accumulator.ScalarUdf.AddRange(DedupeScalarUdf(PreferBestConfidencePerKey(perCallSite.ScalarUdf, ScalarUdfKey, f => f.Confidence)));
             accumulator.ForcedParameterization.AddRange(perCallSite.ForcedParameterization.Distinct());
+            accumulator.ParsedUnits.AddRange(perCallSite.ParsedUnits);
             MergeHarness(accumulator.Harness, perCallSite.Harness);
         }
 
@@ -226,11 +227,13 @@ public static partial class DynamicSqlPipeline
 
         public Dictionary<string, List<IFinding>> Harness { get; } = new(StringComparer.Ordinal);
 
+        public List<ParsedDynamicSqlUnit> ParsedUnits { get; } = [];
+
         public DynamicSqlPipelineResult ToResult() =>
             new(
                 Findings, Tier1, Typed, ExpressionDerived, WriteLoss, TvfFence, ScalarUdf, Unparameterized, Skipped,
                 Harness.Count == 0 ? null : Harness.ToDictionary(kv => kv.Key, kv => (IReadOnlyList<IFinding>)kv.Value, StringComparer.Ordinal),
-                TemporalBoundary, ForcedParameterization);
+                TemporalBoundary, ForcedParameterization, ParsedUnits);
     }
 
     private readonly record struct DynamicSqlParseOptions(bool InitialQuotedIdentifiers, int? CompatibilityLevel, DatabaseCatalog? Catalog = null)
@@ -262,7 +265,7 @@ public static partial class DynamicSqlPipeline
         }
 
         var virtualPath = $"{script.CallSite.SourcePath}::dynamic-sql@{script.CallSite.Line}";
-        var parseResult = SqlScriptParser.ParseText(virtualPath, script.InnerText, parseOptions.InitialQuotedIdentifiers, parseOptions.CompatibilityLevel);
+        var parseResult = SqlScriptParser.ParseText(virtualPath, script.InnerText, parseOptions.InitialQuotedIdentifiers, parseOptions.CompatibilityLevel, allowEngineDialectFallback: true);
         parseOptions.BindCallerSchemas(parseResult);
 
         if (parseResult.HasErrors)
@@ -511,6 +514,7 @@ public static partial class DynamicSqlPipeline
         }
 
         var map = elisionMap ?? script.SegmentMap.Map;
+        accumulator.ParsedUnits.Add(new ParsedDynamicSqlUnit(innerParseResult, context.Catalog, script.Scope.ProcScope, map));
         var (outcome, reason) = ClassifyOutcome(script, elisionMap);
         accumulator.Findings.Add(new DynamicSqlFinding(
             script.CallSite.SourcePath, script.CallSite.Line, script.CallSite.Column, outcome, reason));
@@ -572,6 +576,10 @@ public static partial class DynamicSqlPipeline
             ? RefuseNestedCandidates(innerParseResult, script, map)
             : AnalyzeNested(innerParseResult, script, declaredParameters, context, depth);
         accumulator.Findings.AddRange(nested.Findings);
+        if (nested.ParsedUnits is { Count: > 0 } nestedUnits)
+        {
+            accumulator.ParsedUnits.AddRange(nestedUnits);
+        }
         accumulator.Tier1.AddRange(nested.Tier1Findings);
         accumulator.TemporalBoundary.AddRange(nested.TemporalBoundaryFindings ?? []);
         accumulator.Typed.AddRange(nested.TypedFindings);
@@ -982,4 +990,11 @@ public sealed record DynamicSqlPipelineResult(
     IReadOnlyList<SkippedConstruct> SkippedConstructs,
     IReadOnlyDictionary<string, IReadOnlyList<IFinding>>? HarnessFindings = null,
     IReadOnlyList<TemporalBoundaryPrecisionFinding>? TemporalBoundaryFindings = null,
-    IReadOnlyList<ForcedParameterizationFinding>? ForcedParameterizationFindings = null);
+    IReadOnlyList<ForcedParameterizationFinding>? ForcedParameterizationFindings = null,
+    IReadOnlyList<ParsedDynamicSqlUnit>? ParsedUnits = null);
+
+public sealed record ParsedDynamicSqlUnit(
+    SqlParseResult ParseResult,
+    DatabaseCatalog Catalog,
+    string? ModuleName,
+    Func<int, int, SourceSpan> MapSpan);

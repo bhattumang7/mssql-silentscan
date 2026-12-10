@@ -1,11 +1,15 @@
+using Microsoft.SqlServer.TransactSql.ScriptDom;
 using SilentScan.Core.Catalog;
 using SilentScan.Core.Common;
 using SilentScan.Core.Lineage;
+using SilentScan.Core.Optimizer.Cardinality;
+using SilentScan.Core.Optimizer.Migration;
 using SilentScan.Core.Parsing;
 using SilentScan.Core.Predicates;
 using SilentScan.Core.Reporting;
 using SilentScan.Core.Reporting.Readable;
 using SilentScan.Core.Rules;
+using SilentScan.Core.TypeInference;
 using SilentScan.Live;
 using SilentScan.Live.Catalog;
 using SilentScan.Verify.Catalog;
@@ -295,5 +299,273 @@ public sealed class CompatibilityMigrationAdvisoryTests
         Assert.NotEmpty(advisory.SilentResultChanges);
         Assert.DoesNotContain(advisory.Resolved, r => advisory.SilentResultChanges.Any(s =>
             s.RuleId == r.RuleId && s.SourcePath == r.SourcePath && s.Line == r.Line && s.Column == r.Column));
+    }
+
+    [Fact]
+    public void Analyzer_Compat110WithoutScopedLegacyCe_ReportsCurrentLegacyCe_AndGlobalTraceFlag9481KeepsTargetLegacy()
+    {
+        var (results, catalog, lineage, current) = AnalyzeSql(
+            "CREATE PROCEDURE dbo.P AS BEGIN SELECT 1; END;",
+            compatibilityLevel: 110,
+            legacyCe: false,
+            configureCatalog: c => c.EnabledGlobalTraceFlags = new HashSet<int>());
+
+        var advisory110To160 = CompatibilityMigrationAnalyzer.Analyze(
+            results, catalog, lineage, current, new CompatibilityMigrationTarget(160, LegacyCardinalityEstimation: false));
+
+        Assert.True(advisory110To160.CurrentLegacyCardinalityEstimation);
+        Assert.False(advisory110To160.TargetLegacyCardinalityEstimation);
+
+        var summary = new LiveCatalogSummary("SQL_Latin1_General_CP1_CI_AS", 0, 0, 0, 0, []);
+        var parity = new LiveLineageParityReport([], [], [], []);
+        var tempTable = new TempTableExecShapeReport([], []);
+        var execResult = new ExecResultSetsShapeReport([], []);
+        var liveResult = new LiveScanResult(current, summary, 1, parity, [], null, [], [], tempTable, execResult, advisory110To160);
+        var rendered = ReadableLiveScanWriter.Write(liveResult, "db", ReadableStyle.Text);
+        Assert.Contains("cardinality estimator legacy -> default", rendered, StringComparison.Ordinal);
+
+        catalog.EnabledGlobalTraceFlags = new HashSet<int> { 9481 };
+        var advisoryWithTf9481 = CompatibilityMigrationAnalyzer.Analyze(
+            results, catalog, lineage, current, new CompatibilityMigrationTarget(170, LegacyCardinalityEstimation: false));
+
+        Assert.True(advisoryWithTf9481.TargetLegacyCardinalityEstimation);
+    }
+
+    [Fact]
+    public void PlanRegressionAnalyzer_IdenticalPlanShapeWithoutEmpiricalOverrides_IsUnchangedNotRegression()
+    {
+        var intType = new SqlType(SqlTypeCategory.Int);
+        var table = new CatalogTable(
+            SchemaName: "dbo",
+            Name: "Events",
+            Kind: CatalogTableKind.Table,
+            Columns:
+            [
+                new CatalogColumn("Id", intType, false, false, false, false),
+                new CatalogColumn("ColA", intType, false, false, false, false),
+                new CatalogColumn("ColB", intType, false, false, false, false),
+            ],
+            Indexes:
+            [
+                new CatalogIndex("PK_Events", CatalogIndexKind.PrimaryKey, true, ["Id"], [], IsClustered: true, PageCount: 100),
+            ],
+            SourcePath: "dbo.Events",
+            SourceLine: 0,
+            Statistics:
+            [
+                new CatalogStatisticsInfo("ST_A", false, false, ["ColA"],
+                    Properties: new CatalogStatisticsProperties(10_000, 10_000, 1, 10_000, 0),
+                    HistogramStepsRaw: [new CatalogHistogramStep(1, "1", 0.0, 1000.0, 0.0, 0.0)],
+                    DensityVectorRaw: [new CatalogDensityVectorEntry(["ColA"], 0.1, 4.0)]),
+                new CatalogStatisticsInfo("ST_B", false, false, ["ColB"],
+                    Properties: new CatalogStatisticsProperties(10_000, 10_000, 1, 10_000, 0),
+                    HistogramStepsRaw: [new CatalogHistogramStep(1, "1", 0.0, 1000.0, 0.0, 0.0)],
+                    DensityVectorRaw: [new CatalogDensityVectorEntry(["ColB"], 0.1, 4.0)]),
+            ],
+            RowCount: 10_000,
+            DataPageCount: 100);
+
+        var catalog = new DatabaseCatalog { CompatibilityLevel = 110 };
+        catalog.AddOrReplace(table);
+
+        var parsed = SqlScriptParser.ParseText("dbo.EventsProc", "SELECT Id FROM dbo.Events WHERE ColA = 1 AND ColB = 1;");
+        Assert.False(parsed.HasErrors);
+        var stmt = ((TSqlScript)parsed.Fragment!).Batches[0].Statements[0];
+
+        var assessment = PlanRegressionAnalyzer.AnalyzeStatement(
+            stmt,
+            catalog,
+            new PlanRegressionRequest(
+                "dbo.EventsProc",
+                CardinalityModelOptions.Legacy(110),
+                CardinalityModelOptions.New(160),
+                EmpiricalCardinalityContext.Empty));
+
+        Assert.Equal(assessment.OldPlanSignature, assessment.NewPlanSignature);
+        Assert.Equal(PlanMigrationVerdict.Unchanged, assessment.Verdict);
+        Assert.Null(assessment.RecommendedFixHint);
+    }
+
+    [Fact]
+    public void PlanRegressionAnalyzer_RespectsPlanGuides_AndQueryTraceOn9481()
+    {
+        var intType = new SqlType(SqlTypeCategory.Int);
+        var table = new CatalogTable(
+            SchemaName: "dbo",
+            Name: "Events",
+            Kind: CatalogTableKind.Table,
+            Columns:
+            [
+                new CatalogColumn("Id", intType, false, false, false, false),
+                new CatalogColumn("ColA", intType, false, false, false, false),
+                new CatalogColumn("ColB", intType, false, false, false, false),
+            ],
+            Indexes:
+            [
+                new CatalogIndex("PK_Events", CatalogIndexKind.PrimaryKey, true, ["Id"], [], IsClustered: true, PageCount: 20),
+                new CatalogIndex("IX_ColA", CatalogIndexKind.Index, false, ["ColA"], [], IsClustered: false, PageCount: 5),
+            ],
+            SourcePath: "dbo.Events",
+            SourceLine: 0,
+            Statistics:
+            [
+                new CatalogStatisticsInfo("ST_A", false, false, ["ColA"],
+                    Properties: new CatalogStatisticsProperties(10_000, 10_000, 1, 10_000, 0),
+                    HistogramStepsRaw: [new CatalogHistogramStep(1, "1", 0.0, 200.0, 0.0, 0.0)],
+                    DensityVectorRaw: [new CatalogDensityVectorEntry(["ColA"], 0.02, 4.0)]),
+                new CatalogStatisticsInfo("ST_B", false, false, ["ColB"],
+                    Properties: new CatalogStatisticsProperties(10_000, 10_000, 1, 10_000, 0),
+                    HistogramStepsRaw: [new CatalogHistogramStep(1, "1", 0.0, 500.0, 0.0, 0.0)],
+                    DensityVectorRaw: [new CatalogDensityVectorEntry(["ColB"], 0.05, 4.0)]),
+            ],
+            RowCount: 10_000,
+            DataPageCount: 20);
+
+        var catalog = new DatabaseCatalog { CompatibilityLevel = 110 };
+        catalog.AddOrReplace(table);
+        catalog.PlanGuides.Add(new CatalogPlanGuide(
+            "PG_KeepLegacy",
+            "OBJECT",
+            "dbo.GuidedProc",
+            "SELECT Id, ColB FROM dbo.Events WHERE ColA = 1 AND ColB = 1",
+            "OPTION (QUERYTRACEON 9481)"));
+
+        const string sql = """
+            CREATE PROCEDURE dbo.GuidedProc
+            AS
+            BEGIN
+                SELECT Id, ColB FROM dbo.Events WHERE ColA = 1 AND ColB = 1;
+            END;
+            """;
+        var parsed = SqlScriptParser.ParseText("dbo.GuidedProc", sql);
+        Assert.False(parsed.HasErrors);
+
+        var empirical = new EmpiricalCardinalityContext(
+            FilterSelectivityOverrides: new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase)
+            {
+                [EmpiricalCardinalityContext.FilterKey("dbo.Events", ["ColA", "ColB"])] = 0.01,
+            });
+
+        var batch = PlanRegressionAnalyzer.AnalyzeScriptsWithCoverage(
+            [parsed],
+            catalog,
+            CardinalityModelOptions.Legacy(110),
+            CardinalityModelOptions.New(160),
+            empirical);
+
+        Assert.Empty(batch.Assessments);
+    }
+
+    [Fact]
+    public void PlanRegressionAnalyzer_DifferentPlanShapeWithoutEmpiricalOverrides_IsDataDependentNotRegression()
+    {
+        var intType = new SqlType(SqlTypeCategory.Int);
+        var table = new CatalogTable(
+            SchemaName: "dbo",
+            Name: "Events",
+            Kind: CatalogTableKind.Table,
+            Columns:
+            [
+                new CatalogColumn("Id", intType, false, false, false, false),
+                new CatalogColumn("ColA", intType, false, false, false, false),
+                new CatalogColumn("ColB", intType, false, false, false, false),
+            ],
+            Indexes:
+            [
+                new CatalogIndex("PK_Events", CatalogIndexKind.PrimaryKey, true, ["Id"], [], IsClustered: true, PageCount: 500),
+            ],
+            SourcePath: "dbo.Events",
+            SourceLine: 0,
+            Statistics:
+            [
+                new CatalogStatisticsInfo("ST_A", false, false, ["ColA"],
+                    Properties: new CatalogStatisticsProperties(10_000, 10_000, 1, 10_000, 0),
+                    HistogramStepsRaw: [new CatalogHistogramStep(1, "1", 0.0, 500.0, 0.0, 0.0)],
+                    DensityVectorRaw: [new CatalogDensityVectorEntry(["ColA"], 0.05, 4.0)]),
+                new CatalogStatisticsInfo("ST_B", false, false, ["ColB"],
+                    Properties: new CatalogStatisticsProperties(10_000, 10_000, 1, 10_000, 0),
+                    HistogramStepsRaw: [new CatalogHistogramStep(1, "1", 0.0, 500.0, 0.0, 0.0)],
+                    DensityVectorRaw: [new CatalogDensityVectorEntry(["ColB"], 0.05, 4.0)]),
+            ],
+            RowCount: 10_000,
+            DataPageCount: 500);
+
+        var dim = new CatalogTable(
+            SchemaName: "dbo",
+            Name: "Dim",
+            Kind: CatalogTableKind.Table,
+            Columns:
+            [
+                new CatalogColumn("Id", intType, false, false, false, false),
+                new CatalogColumn("Name", intType, false, false, false, false),
+            ],
+            Indexes:
+            [
+                new CatalogIndex("PK_Dim", CatalogIndexKind.PrimaryKey, true, ["Id"], [], IsClustered: true, PageCount: 50),
+            ],
+            SourcePath: "dbo.Dim",
+            SourceLine: 0,
+            Statistics: [],
+            RowCount: 5_000,
+            DataPageCount: 50);
+
+        var catalog = new DatabaseCatalog { CompatibilityLevel = 110 };
+        catalog.AddOrReplace(table);
+        catalog.AddOrReplace(dim);
+
+        var parsed = SqlScriptParser.ParseText("dbo.DivergentProc", "SELECT e.Id, d.Name FROM dbo.Events e INNER JOIN dbo.Dim d ON d.Id = e.ColB WHERE e.ColA = 1 AND e.ColB = 1;");
+        Assert.False(parsed.HasErrors);
+        var stmt = ((TSqlScript)parsed.Fragment!).Batches[0].Statements[0];
+
+        var assessment = PlanRegressionAnalyzer.AnalyzeStatement(
+            stmt,
+            catalog,
+            new PlanRegressionRequest(
+                "dbo.DivergentProc",
+                CardinalityModelOptions.Legacy(110),
+                CardinalityModelOptions.New(160),
+                EmpiricalCardinalityContext.Empty));
+
+        Assert.NotEqual(assessment.OldPlanSignature, assessment.NewPlanSignature);
+        Assert.Equal(PlanMigrationVerdict.DataDependent, assessment.Verdict);
+        Assert.Null(assessment.RecommendedFixHint);
+    }
+
+    [Fact]
+    public void Analyzer_DynamicSql_DetectsPinnedStatements_AndIncludesStatementsInPlanCoverage()
+    {
+        const string sql = """
+            CREATE TABLE dbo.Orders (Id INT NOT NULL PRIMARY KEY, CustomerId INT NOT NULL);
+            GO
+            CREATE PROCEDURE dbo.DynProc @p INT
+            AS
+            BEGIN
+                EXEC sp_executesql
+                    N'SELECT Id FROM dbo.Orders WHERE CustomerId = @c OPTION (USE HINT(''QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_120''));',
+                    N'@c INT',
+                    @c = @p;
+                EXEC sp_executesql
+                    N'SELECT Id, CustomerId FROM dbo.Orders WHERE Id = @c;',
+                    N'@c INT',
+                    @c = @p;
+            END;
+            """;
+
+        var (results, catalog, lineage, report) = AnalyzeSql(sql, compatibilityLevel: 120, configureCatalog: c =>
+        {
+            var orders = c.Find("dbo.Orders")!;
+            c.AddOrReplace(orders with { RowCount = 10_000, DataPageCount = 100 });
+        });
+
+        var advisory = CompatibilityMigrationAnalyzer.Analyze(
+            results, catalog, lineage, report, new CompatibilityMigrationTarget(170, LegacyCardinalityEstimation: false));
+
+        Assert.Contains(advisory.PinnedStatements, p =>
+            p.SourcePath == "dbo.TestProc"
+            && p.PinnedLevel == 120
+            && p.WillBlockTarget);
+        Assert.NotNull(advisory.PlanCoverage);
+        Assert.Equal(2, advisory.PlanCoverage!.TotalStatements);
+        Assert.Equal(2, advisory.PlanCoverage.ModeledStatements);
     }
 }

@@ -84,9 +84,10 @@ public static class ModuleUpgradeScanner
 
         var currentLevel = catalog.CompatibilityLevel ?? 160;
         var currentOptions = CardinalityModelOptions.From(catalog);
+        var targetScopedLegacy = targetLegacyCe ?? catalog.LegacyCardinalityEstimationEnabled ?? (targetCompatibilityLevel < 120);
         var targetEnv = OptimizerEnvironment.From(catalog).Retarget(
             targetCompatibilityLevel,
-            targetLegacyCe ?? (targetCompatibilityLevel < 120),
+            targetScopedLegacy,
             ignoreStatementPins: false);
         var targetCatalog = catalog.WithOptimizerEnvironment(targetEnv);
         var targetOptions = CardinalityModelOptions.From(targetCatalog);

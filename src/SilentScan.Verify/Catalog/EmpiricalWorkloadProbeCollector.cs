@@ -7,6 +7,7 @@ using SilentScan.Core.Optimizer.Engine;
 using SilentScan.Core.Optimizer.Ir;
 using SilentScan.Core.Optimizer.Migration;
 using SilentScan.Core.Parsing;
+using SilentScan.Core.Predicates;
 
 namespace SilentScan.Verify.Catalog;
 
@@ -18,13 +19,14 @@ public static class EmpiricalWorkloadProbeCollector
         string connectionString,
         IReadOnlyList<SqlParseResult> parseResults,
         DatabaseCatalog catalog,
+        IReadOnlyList<ParsedDynamicSqlUnit>? dynamicSqlUnits = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(connectionString);
         ArgumentNullException.ThrowIfNull(parseResults);
         ArgumentNullException.ThrowIfNull(catalog);
 
-        var (filterTargets, joinTargets, ascendingTargets) = CollectProbeTargets(parseResults, catalog);
+        var (filterTargets, joinTargets, ascendingTargets) = CollectProbeTargets(parseResults, catalog, dynamicSqlUnits);
         if (filterTargets.Count == 0 && joinTargets.Count == 0 && ascendingTargets.Count == 0)
         {
             return EmpiricalCardinalityContext.Empty;
@@ -59,7 +61,8 @@ public static class EmpiricalWorkloadProbeCollector
         List<(CatalogTable Left, string LeftCol, CatalogTable Right, string RightCol)> Joins,
         List<(CatalogTable Table, string Column)> AscendingKeys) CollectProbeTargets(
         IReadOnlyList<SqlParseResult> parseResults,
-        DatabaseCatalog catalog)
+        DatabaseCatalog catalog,
+        IReadOnlyList<ParsedDynamicSqlUnit>? dynamicSqlUnits)
     {
         var filters = new List<(CatalogTable Table, IReadOnlyList<string> Columns)>();
         var joins = new List<(CatalogTable Left, string LeftCol, CatalogTable Right, string RightCol)>();
@@ -82,6 +85,26 @@ public static class EmpiricalWorkloadProbeCollector
                 var bound = SqlAlgebrizer.Bind(stmt, catalog);
                 var normalized = QueryNormalizer.Normalize(bound.Root, bound.ColRefs, catalog);
                 CollectFromRelOp(normalized, bound.ColRefs, filters, joins, ascendingKeys, seenFilterKeys, seenJoinKeys, seenAscendingKeys);
+            }
+        }
+
+        if (dynamicSqlUnits is { Count: > 0 })
+        {
+            foreach (var unit in dynamicSqlUnits)
+            {
+                if (unit.ParseResult.Fragment is not TSqlFragment fragment)
+                {
+                    continue;
+                }
+
+                var collector = new StatementCollector();
+                fragment.Accept(collector);
+                foreach (var stmt in collector.Statements)
+                {
+                    var bound = SqlAlgebrizer.Bind(stmt, unit.Catalog);
+                    var normalized = QueryNormalizer.Normalize(bound.Root, bound.ColRefs, unit.Catalog);
+                    CollectFromRelOp(normalized, bound.ColRefs, filters, joins, ascendingKeys, seenFilterKeys, seenJoinKeys, seenAscendingKeys);
+                }
             }
         }
 

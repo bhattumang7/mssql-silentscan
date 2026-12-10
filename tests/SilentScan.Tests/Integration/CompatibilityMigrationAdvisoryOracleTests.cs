@@ -137,4 +137,139 @@ public sealed class CompatibilityMigrationAdvisoryOracleTests : EngineDivergence
         Assert.Equal(100, TableVariableEstimatedRows(unpinnedOps));
         Assert.Equal(1, TableVariableEstimatedRows(pinnedOps));
     }
+
+    [Fact]
+    public async Task MigrationAdvisory_Compat110To170_EffectiveCe_UnprobedSamePlan_AndForceDeferredTvWithScopedOff()
+    {
+        await ExecuteAsync("ALTER DATABASE CURRENT SET COMPATIBILITY_LEVEL = 110;");
+        await ExecuteAsync("ALTER DATABASE SCOPED CONFIGURATION SET LEGACY_CARDINALITY_ESTIMATION = OFF;");
+        await ExecuteAsync("ALTER DATABASE SCOPED CONFIGURATION SET DEFERRED_COMPILATION_TV = OFF;");
+        await ExecuteAsync("""
+            CREATE TABLE dbo.ProbeEvents (
+                Id INT NOT NULL PRIMARY KEY CLUSTERED,
+                ValA INT NOT NULL,
+                ValB INT NOT NULL,
+                Payload CHAR(120) NOT NULL DEFAULT ('x')
+            );
+            """);
+        await ExecuteAsync("""
+            WITH N AS (
+                SELECT TOP (200) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n
+                FROM sys.all_columns
+            )
+            INSERT INTO dbo.ProbeEvents (Id, ValA, ValB)
+            SELECT n, ((n - 1) % 10) + 1, ((n - 1) % 10) + 1
+            FROM N;
+            """);
+        await ExecuteAsync("UPDATE STATISTICS dbo.ProbeEvents WITH FULLSCAN;");
+        await ExecuteAsync("""
+            CREATE PROCEDURE dbo.UnprobedRangeProc
+            AS
+            BEGIN
+                SET NOCOUNT ON;
+                SELECT Id, Payload
+                FROM dbo.ProbeEvents
+                WHERE ValA > 1 AND ValB > 1;
+            END;
+            """);
+        await ExecuteAsync("""
+            CREATE PROCEDURE dbo.ForceDeferredTvProc
+            AS
+            BEGIN
+                SET NOCOUNT ON;
+                DECLARE @t TABLE (Id INT NOT NULL);
+                INSERT INTO @t (Id)
+                SELECT TOP (100) Id FROM dbo.ProbeEvents;
+                SELECT COUNT(*)
+                FROM @t t
+                JOIN dbo.ProbeEvents o ON o.Id = t.Id
+                OPTION (USE HINT('FORCE_DEFERRED_COMPILATION_TV'));
+            END;
+            """);
+
+        var ops110 = await ActualRelOpsAsync("EXEC dbo.UnprobedRangeProc;", "SELECT Id, Payload");
+        var physicalOp110 = (string?)ops110.First().Attribute("PhysicalOp");
+        var tvOpsOff = await ActualRelOpsAsync("EXEC dbo.ForceDeferredTvProc;", "SELECT COUNT(*)");
+        Assert.Equal(1, TableVariableEstimatedRows(tvOpsOff));
+
+        var resultOff = await LiveScanRunner.RunAsync(
+            Options.BuildConnectionString(DatabaseName),
+            migrationTarget: new CompatibilityMigrationTarget(170, LegacyCardinalityEstimation: false));
+
+        var advisoryOff = resultOff.MigrationAdvisory;
+        Assert.NotNull(advisoryOff);
+        Assert.Equal(110, advisoryOff.CurrentCompatibilityLevel);
+        Assert.Equal(170, advisoryOff.TargetCompatibilityLevel);
+        Assert.True(advisoryOff.CurrentLegacyCardinalityEstimation);
+        Assert.False(advisoryOff.TargetLegacyCardinalityEstimation);
+        Assert.DoesNotContain(advisoryOff.PlanAssessments, a =>
+            a.SourcePath == "dbo.UnprobedRangeProc" && a.Verdict == SilentScan.Core.Optimizer.Migration.PlanMigrationVerdict.Regression);
+        Assert.Contains(resultOff.Report.Find<QueryAntiPatternFinding>("QueryAntiPatternScanner"), f =>
+            f.Kind == QueryAntiPatternFindingKind.TableVariableLowCompatEstimate
+            && f.SourcePath == "dbo.ForceDeferredTvProc");
+
+        await ExecuteAsync("ALTER DATABASE SCOPED CONFIGURATION SET DEFERRED_COMPILATION_TV = ON;");
+        await ExecuteAsync("DBCC FREEPROCCACHE;");
+        var tvOpsOn = await ActualRelOpsAsync("EXEC dbo.ForceDeferredTvProc;", "SELECT COUNT(*)");
+        Assert.Equal(100, TableVariableEstimatedRows(tvOpsOn));
+
+        var resultOn = await LiveScanRunner.RunAsync(
+            Options.BuildConnectionString(DatabaseName),
+            migrationTarget: new CompatibilityMigrationTarget(170, LegacyCardinalityEstimation: false));
+
+        Assert.DoesNotContain(resultOn.Report.Find<QueryAntiPatternFinding>("QueryAntiPatternScanner"), f =>
+            f.Kind == QueryAntiPatternFindingKind.TableVariableLowCompatEstimate
+            && f.SourcePath == "dbo.ForceDeferredTvProc");
+
+        await ExecuteAsync("ALTER DATABASE CURRENT SET COMPATIBILITY_LEVEL = 170;");
+        var ops170 = await ActualRelOpsAsync("EXEC dbo.UnprobedRangeProc;", "SELECT Id, Payload");
+        var physicalOp170 = (string?)ops170.First().Attribute("PhysicalOp");
+        Assert.Equal(physicalOp110, physicalOp170);
+    }
+
+    [Fact]
+    public async Task MigrationAdvisory_DynamicSql_DetectsPinnedStatements_AndIncludesStatementsInPlanCoverage()
+    {
+        await ExecuteAsync("ALTER DATABASE CURRENT SET COMPATIBILITY_LEVEL = 120;");
+        await ExecuteAsync("CREATE TABLE dbo.DynOrders (Id INT NOT NULL PRIMARY KEY, CustomerId INT NOT NULL);");
+        await ExecuteAsync("""
+            INSERT INTO dbo.DynOrders (Id, CustomerId)
+            SELECT TOP (200) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)), 1
+            FROM sys.all_columns;
+            """);
+        await ExecuteAsync("""
+            CREATE PROCEDURE dbo.DynPinnedProc @c INT
+            AS
+            BEGIN
+                SET NOCOUNT ON;
+                EXEC sp_executesql
+                    N'DECLARE @t TABLE (Id INT NOT NULL);
+                      INSERT INTO @t (Id) SELECT TOP (100) Id FROM dbo.DynOrders;
+                      SELECT COUNT(*) FROM @t t JOIN dbo.DynOrders o ON o.Id = t.Id
+                      OPTION (USE HINT(''QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_120''));',
+                    N'@c INT',
+                    @c = @c;
+            END;
+            """);
+
+        var result = await LiveScanRunner.RunAsync(
+            Options.BuildConnectionString(DatabaseName),
+            migrationTarget: new CompatibilityMigrationTarget(170, LegacyCardinalityEstimation: false));
+
+        var advisory = result.MigrationAdvisory;
+        Assert.NotNull(advisory);
+        Assert.Contains(advisory.PinnedStatements, p =>
+            p.SourcePath == "dbo.DynPinnedProc"
+            && p.PinnedLevel == 120
+            && p.WillBlockTarget);
+        Assert.Contains(advisory.BlockedByPin, b =>
+            b.RuleId == FindingRuleIds.QueryAntiPatternTableVariableLowCompatEstimateRuleId
+            && b.SourcePath == "dbo.DynPinnedProc");
+        Assert.NotNull(advisory.PlanCoverage);
+        Assert.True(advisory.PlanCoverage!.TotalStatements >= 1);
+
+        await ExecuteAsync("ALTER DATABASE CURRENT SET COMPATIBILITY_LEVEL = 170;");
+        var ops = await ActualRelOpsAsync("EXEC dbo.DynPinnedProc @c = 1;", "SELECT COUNT(*)");
+        Assert.Equal(1, TableVariableEstimatedRows(ops));
+    }
 }
