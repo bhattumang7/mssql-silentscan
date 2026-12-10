@@ -273,7 +273,7 @@ public sealed class VerdictClassifierTests
     {
 
         var column = new SqlType(SqlTypeCategory.VarChar, Length: 20, Collation: SqlCollation);
-        var value = new SqlType(SqlTypeCategory.VarChar, Length: 20, Collation: WindowsCollation);
+        var value = new SqlType(SqlTypeCategory.VarChar, Length: 20, Collation: WindowsCollation with { Source = CollationSource.ExplicitCollateClause });
 
         Assert.Equal(Verdict.ScanForced, VerdictClassifier.Classify(column, value, otherIsLiteral: true));
     }

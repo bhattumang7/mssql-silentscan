@@ -372,9 +372,20 @@ public static class BuiltinFunctionTypeResolver
         if (WidensIntegerAggregateArgument(functionName))
         {
             var widened = WidenIntegerAggregateResult(argumentType);
-            return IsAverageAggregate(functionName) && widened is { Category: SqlTypeCategory.Decimal, Scale: { } avgScale }
-                ? widened with { Scale = Math.Max(avgScale, 6) }
-                : widened;
+            if (widened is { Category: SqlTypeCategory.Decimal, Scale: { } decScale })
+            {
+                if (IsProductAggregate(functionName))
+                {
+                    return widened with { Scale = decScale == 0 ? 0 : 6 };
+                }
+
+                if (IsAverageAggregate(functionName))
+                {
+                    return widened with { Scale = Math.Max(decScale, 6) };
+                }
+            }
+
+            return widened;
         }
 
         if (RequiresDateAddResultAdjustment(functionName))
@@ -505,8 +516,10 @@ public static class BuiltinFunctionTypeResolver
     };
 
     private static bool IsAverageAggregate(string functionName) =>
-        string.Equals(functionName, "AVG", StringComparison.OrdinalIgnoreCase)
-        || string.Equals(functionName, "PRODUCT", StringComparison.OrdinalIgnoreCase);
+        string.Equals(functionName, "AVG", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsProductAggregate(string functionName) =>
+        string.Equals(functionName, "PRODUCT", StringComparison.OrdinalIgnoreCase);
 
     public static SqlType? ResolveGlobalVariable(string name) =>
         GlobalVariableTypes.GetValueOrDefault(name);

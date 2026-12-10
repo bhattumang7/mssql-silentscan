@@ -36,14 +36,14 @@ public static class VerdictClassifier
             return (columnType.IsStringFamily ? Verdict.SeekPreserved : Verdict.ScanForced, null);
         }
 
-        if (ExplicitlyAppliedCollation(columnType, otherType) is { } applied)
-        {
-            return ClassifyByModel(columnType, otherType, applied, operatorText, otherIsLiteral, compatibilityLevel);
-        }
-
         if (!otherIsLiteral && HasGenuineCollationMismatch(columnType, otherType))
         {
             return (Verdict.OperandClash, null);
+        }
+
+        if (ExplicitlyAppliedCollation(columnType, otherType) is { } applied)
+        {
+            return ClassifyByModel(columnType, otherType, applied, operatorText, otherIsLiteral, compatibilityLevel);
         }
 
         return columnType.Category == otherType.Category
@@ -88,7 +88,8 @@ public static class VerdictClassifier
         if (!columnType.IsStringFamily || !otherType.IsStringFamily || columnType.IsLegacyLob || otherType.IsLegacyLob
             || columnType.Collation is not { } columnCollation
             || otherType.Collation is not { Source: CollationSource.ExplicitCollateClause } applied
-            || string.Equals(columnCollation.Name, applied.Name, StringComparison.OrdinalIgnoreCase))
+            || columnCollation.Source == CollationSource.ExplicitCollateClause
+            || columnCollation.EqualsForType(applied, columnType.IsUnicodeString && otherType.IsUnicodeString))
         {
             return null;
         }
@@ -124,7 +125,8 @@ public static class VerdictClassifier
             return (Verdict.Unknown, "collation-unresolved");
         }
 
-        return ClassifyByModel(columnType, otherType, otherType.Collation, operatorText, otherIsLiteral, compatibilityLevel);
+        var comparisonCollation = ExpressionTypeInferencer.DominantCollation(columnType.Collation, otherType.Collation);
+        return ClassifyByModel(columnType, otherType, comparisonCollation, operatorText, otherIsLiteral, compatibilityLevel);
     }
 
     private static (Verdict Verdict, string? UnknownReason) ClassifyByModel(

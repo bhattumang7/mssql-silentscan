@@ -52,9 +52,17 @@ public static class ScalarUdfInlineabilityScanner
             }
         }
 
-        if (options is not null && options.Any(option => option.OptionKind == FunctionOptionKind.ExecuteAs))
+        if (options is not null)
         {
-            return ("EXECUTE AS clause", 0);
+            if (options.Any(option => option.OptionKind == FunctionOptionKind.ExecuteAs))
+            {
+                return ("EXECUTE AS clause", 0);
+            }
+
+            if (options.OfType<InlineFunctionOption>().Any(option => option.OptionState == OptionState.Off))
+            {
+                return ("WITH INLINE = OFF", 0);
+            }
         }
 
         if (body is null)
@@ -176,7 +184,8 @@ public static class ScalarUdfInlineabilityScanner
                 foreach (var element in node.SelectElements)
                 {
                     if (element is SelectSetVariable { Expression: { } expression } setVariable
-                        && ReferencesVariable(expression, setVariable.Variable.Name))
+                        && (setVariable.AssignmentKind != AssignmentKind.Equals
+                            || ReferencesVariable(expression, setVariable.Variable.Name)))
                     {
                         Report("SELECT accumulator assignment reading its own variable");
                         break;
@@ -184,7 +193,7 @@ public static class ScalarUdfInlineabilityScanner
                 }
             }
 
-            if (node.OrderByClause is not null && node.TopRowFilter is null)
+            if (node.OrderByClause is not null && node.TopRowFilter is null && node.OffsetClause is null)
             {
                 Report("ORDER BY without TOP");
             }

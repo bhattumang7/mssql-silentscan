@@ -680,17 +680,31 @@ public static partial class NonSargablePredicateScanner
                     return false;
                 }
 
+                var explicitCollation = (current as PrimaryExpression)?.Collation?.Value;
+                if (explicitCollation is not null && target.IsStringFamily)
+                {
+                    layers.Add(new ConvertSeekability.ConvertLayer(
+                        target,
+                        HasStyle: false,
+                        ExplicitCollation: explicitCollation,
+                        NonLiteralStyle: false));
+                }
+
                 layers.Add(new ConvertSeekability.ConvertLayer(
                     target,
                     HasStyle: current is ConvertCall { Style: not null } or TryConvertCall { Style: not null },
-                    ExplicitCollation: (current as PrimaryExpression)?.Collation?.Value,
+                    ExplicitCollation: null,
                     NonLiteralStyle: StyleOf(current) is { } style && ReadsVariableOrColumn(style)));
                 current = UnwrapParentheses(parts.Parameter);
             }
 
-            if (layers is [.., { ExplicitCollation: null } innermost] && column.Collation?.Value is { } columnCollate)
+            if (column.Collation?.Value is { } columnCollate && sourceType.IsStringFamily)
             {
-                layers[^1] = innermost with { ExplicitCollation = columnCollate };
+                layers.Add(new ConvertSeekability.ConvertLayer(
+                    sourceType,
+                    HasStyle: false,
+                    ExplicitCollation: columnCollate,
+                    NonLiteralStyle: false));
             }
 
             layers.Reverse();
@@ -709,7 +723,13 @@ public static partial class NonSargablePredicateScanner
             var isNotNull = IsKnownNotNullColumn(column, scopeChain, walker);
             if (_inLikePredicate)
             {
-                return ConvertSeekability.RemoveRedundantLayers(sourceType, isNotNull, layers, catalog.CompatibilityLevel).Count == 0;
+                if (ConvertSeekability.RemoveRedundantLayers(sourceType, isNotNull, layers, catalog.CompatibilityLevel).Count == 0)
+                {
+                    return true;
+                }
+
+                var isLiteralPattern = _otherSide is not null && UnwrapParentheses(_otherSide) is StringLiteral;
+                return isLiteralPattern && ConvertSeekability.ChainKeepsSeek(sourceType, isNotNull, layers, otherType, catalog.CompatibilityLevel);
             }
 
             return ConvertSeekability.ChainKeepsSeek(sourceType, isNotNull, layers, otherType, catalog.CompatibilityLevel);

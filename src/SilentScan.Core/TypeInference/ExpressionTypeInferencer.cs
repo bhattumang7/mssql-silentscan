@@ -454,7 +454,8 @@ public static class ExpressionTypeInferencer
 
     private static SqlType? ConcatenateSameCategory(SqlType left, SqlType right, SqlTypeCategory category)
     {
-        if (IsAmbiguousCollationConflict(left.Collation, right.Collation))
+        var isUnicode = IsUnicodeCategory(category);
+        if (IsAmbiguousCollationConflict(left.Collation, right.Collation, isUnicode))
         {
             return null;
         }
@@ -670,9 +671,9 @@ public static class ExpressionTypeInferencer
         return new SqlType(winnerCategory, Length: length, LengthKnown: length is not null);
     }
 
-    internal static bool IsAmbiguousCollationConflict(Collation? left, Collation? right) =>
+    internal static bool IsAmbiguousCollationConflict(Collation? left, Collation? right, bool isUnicode = false) =>
         left is not null && right is not null
-        && !string.Equals(left.Name, right.Name, StringComparison.OrdinalIgnoreCase)
+        && !left.EqualsForType(right, isUnicode)
         && left.CoercibilityRank == right.CoercibilityRank;
 
     internal static Collation? DominantCollation(Collation? left, Collation? right)
@@ -687,11 +688,11 @@ public static class ExpressionTypeInferencer
             return left;
         }
 
-        if (string.Equals(left.Name, right.Name, StringComparison.OrdinalIgnoreCase))
+        if (left.CoercibilityRank != right.CoercibilityRank)
         {
-            return left;
+            return left.CoercibilityRank > right.CoercibilityRank ? left : right;
         }
 
-        return left.CoercibilityRank >= right.CoercibilityRank ? left : right;
+        return left;
     }
 }
