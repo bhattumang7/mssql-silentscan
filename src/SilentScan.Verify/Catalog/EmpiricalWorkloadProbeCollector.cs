@@ -306,7 +306,8 @@ public static class EmpiricalWorkloadProbeCollector
                 if (probed is not null)
                 {
                     var key = EmpiricalCardinalityContext.JoinKey(left.QualifiedName, leftCol, right.QualifiedName, rightCol);
-                    var wasSampled = left.RowCount is > 100_000 || right.RowCount is > 100_000;
+                    var wasSampled = (!left.IsMemoryOptimized && left.RowCount is > 100_000)
+                        || (!right.IsMemoryOptimized && right.RowCount is > 100_000);
                     joinOverrides[key] = wasSampled
                         ? probed.EmpiricalSelectivity * (left.RowCount ?? probed.LeftRows) * (right.RowCount ?? probed.RightRows)
                         : probed.JoinRows;

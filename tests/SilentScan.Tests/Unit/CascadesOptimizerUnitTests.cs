@@ -1855,6 +1855,64 @@ public sealed class CascadesOptimizerUnitTests
         Assert.NotNull(FindNode(varTopOpt.Plan!, PhysicalOperatorKind.KeyLookup));
     }
 
+    [Fact]
+    public void Pass7Lowering_FullOuterSimplification_SubqueryDecorrelationGuard_ProjectedOrderBy_NonSargablePushdown_AndGenerateSeries()
+    {
+        var intType = new SqlType(SqlTypeCategory.Int);
+        var a = new CatalogTable(
+            "dbo", "A", CatalogTableKind.Table,
+            [new CatalogColumn("Id", intType, false, false, false, false), new CatalogColumn("X", intType, false, false, false, false)],
+            [new CatalogIndex("PK_A", CatalogIndexKind.PrimaryKey, true, ["Id"], [], IsClustered: true)],
+            "dbo.A", 0, RowCount: 1000, DataPageCount: 10);
+        var b = new CatalogTable(
+            "dbo", "B", CatalogTableKind.Table,
+            [new CatalogColumn("Id", intType, false, false, false, false), new CatalogColumn("Y", intType, false, false, false, false)],
+            [new CatalogIndex("PK_B", CatalogIndexKind.PrimaryKey, true, ["Id"], [], IsClustered: true)],
+            "dbo.B", 0, RowCount: 1000, DataPageCount: 10);
+        var c = new CatalogTable(
+            "dbo", "C", CatalogTableKind.Table,
+            [new CatalogColumn("Id", intType, false, false, false, false), new CatalogColumn("Z", intType, false, false, false, false)],
+            [new CatalogIndex("PK_C", CatalogIndexKind.PrimaryKey, true, ["Id"], [], IsClustered: true)],
+            "dbo.C", 0, RowCount: 1000, DataPageCount: 10);
+
+        var cat = new DatabaseCatalog { CompatibilityLevel = 170 };
+        cat.AddOrReplace(a);
+        cat.AddOrReplace(b);
+        cat.AddOrReplace(c);
+
+        var fojLeft = QueryToLogicalTreeBuilder.Build(
+            ParseSelect("SELECT a.Id FROM (dbo.A a INNER JOIN dbo.B b ON a.Id = b.Id) FULL OUTER JOIN dbo.C c ON a.Id = c.Id WHERE a.X = b.Y;"),
+            cat);
+        var fojJoin = Assert.IsType<LogJoin>(fojLeft);
+        Assert.Equal(JoinKind.LeftOuter, fojJoin.Kind);
+
+        var existsGb = QueryToLogicalTreeBuilder.Build(
+            ParseSelect("SELECT a.Id FROM dbo.A a WHERE EXISTS (SELECT 1 FROM dbo.B b WHERE b.Id = a.Id GROUP BY b.Y HAVING COUNT(*) > 1);"),
+            cat);
+        var existsJoin = Assert.IsType<LogJoin>(existsGb);
+        Assert.Empty(existsJoin.Predicates);
+
+        var projectedOrder = QueryToLogicalTreeBuilder.Build(
+            ParseSelect("WITH V AS (SELECT a.X AS AliasX FROM dbo.A a) SELECT DISTINCT V.AliasX FROM V ORDER BY V.AliasX;"),
+            cat);
+        var projSort = Assert.IsType<LogSort>(projectedOrder);
+        Assert.Equal("X", projSort.OrderBy[0].ColumnName);
+        var projDistinct = Assert.IsType<LogGroupBy>(projSort.Child);
+        Assert.Equal("X", projDistinct.GroupByColumns[0]);
+
+        var nonSargPushdown = QueryToLogicalTreeBuilder.Build(
+            ParseSelect("SELECT a.Id FROM dbo.A a INNER JOIN dbo.B b ON a.Id = b.Id WHERE b.Y + 1 = 5;"),
+            cat);
+        var nsJoin = Assert.IsType<LogJoin>(nonSargPushdown);
+        Assert.IsType<LogSelect>(nsJoin.Right);
+
+        var genSeries = QueryToLogicalTreeBuilder.Build(
+            ParseSelect("SELECT value FROM GENERATE_SERIES(1, 1000);"),
+            cat);
+        var genGet = Assert.IsType<LogGet>(genSeries);
+        Assert.Equal(1000L, genGet.Table.RowCount);
+    }
+
     private static PhysicalPlanNode? FindNode(PhysicalPlanNode node, PhysicalOperatorKind kind)
     {
         if (node.Kind == kind)
