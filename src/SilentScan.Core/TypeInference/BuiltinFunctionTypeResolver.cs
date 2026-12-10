@@ -400,12 +400,28 @@ public static class BuiltinFunctionTypeResolver
         [ReplaceName] = [1, 2],
         [TranslateName] = [1, 2],
         [StuffName] = [3],
+        ["LTRIM"] = [1],
+        ["RTRIM"] = [1],
     };
 
     public static SqlType? PromoteForUnicodeOperand(
         string functionName, IList<ScalarExpression> parameters, SqlType? result, Func<ScalarExpression, SqlType?> resolve)
     {
-        if (result is null || !ReplacementStringArguments.TryGetValue(functionName, out var indexes))
+        if (result is null)
+        {
+            return null;
+        }
+
+        if (string.Equals(functionName, "TRIM", StringComparison.OrdinalIgnoreCase))
+        {
+            return parameters.Count >= 2
+                && result.Category == SqlTypeCategory.VarChar
+                && resolve(parameters[0]) is { IsUnicodeString: true }
+                ? result with { Category = SqlTypeCategory.NVarChar }
+                : result;
+        }
+
+        if (!ReplacementStringArguments.TryGetValue(functionName, out var indexes))
         {
             return result;
         }
@@ -466,8 +482,15 @@ public static class BuiltinFunctionTypeResolver
     public static SqlType? ResolveParameterlessCall(ParameterlessCallType callType) =>
         ParameterlessCallTypes.GetValueOrDefault(callType);
 
-    public static int? TryGetArgumentTypeIndex(string functionName) =>
-        ArgumentTypeFunctions.TryGetValue(functionName, out var index) ? index : null;
+    public static int? TryGetArgumentTypeIndex(string functionName, int parameterCount = 1)
+    {
+        if (string.Equals(functionName, "TRIM", StringComparison.OrdinalIgnoreCase))
+        {
+            return parameterCount >= 2 ? parameterCount - 1 : 0;
+        }
+
+        return ArgumentTypeFunctions.TryGetValue(functionName, out var index) ? index : null;
+    }
 
     public static bool WidensIntegerAggregateArgument(string functionName) =>
         IntegerWideningAggregates.Contains(functionName);

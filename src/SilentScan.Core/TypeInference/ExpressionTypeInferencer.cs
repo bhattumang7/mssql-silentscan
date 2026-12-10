@@ -189,7 +189,7 @@ public static class ExpressionTypeInferencer
                 : Resolve(parameters[1], resolveLeaf, typeAliases);
         }
 
-        if (BuiltinFunctionTypeResolver.TryGetArgumentTypeIndex(name) is { } argumentIndex && parameters.Count > argumentIndex)
+        if (BuiltinFunctionTypeResolver.TryGetArgumentTypeIndex(name, parameters.Count) is { } argumentIndex && parameters.Count > argumentIndex)
         {
             var argumentType = Resolve(parameters[argumentIndex], resolveLeaf, typeAliases);
             var narrowed = DerivedResultFunctionTypes.NarrowToLiteralLength(

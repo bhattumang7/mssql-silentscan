@@ -140,12 +140,8 @@ public static class OuterJoinPredicateCollapseScanner
                     }
                     break;
 
-                case DistinctPredicate { IsNot: true } distinct when IsNonNullLiteral(distinct.SecondExpression):
-                    InspectOperand(distinct.FirstExpression, nullSupplyingAliases);
-                    break;
-
-                case DistinctPredicate { IsNot: true } distinct when IsNonNullLiteral(distinct.FirstExpression):
-                    InspectOperand(distinct.SecondExpression, nullSupplyingAliases);
+                case DistinctPredicate distinct:
+                    InspectDistinctPredicate(distinct, negated: false, nullSupplyingAliases);
                     break;
 
                 case InPredicate inPredicate when !KeepsNull(inPredicate, negated: false):
@@ -179,15 +175,8 @@ public static class OuterJoinPredicateCollapseScanner
                 case BooleanIsNullExpression { IsNot: false } isNull:
                     InspectOperand(isNull.Expression, nullSupplyingAliases);
                     break;
-                case DistinctPredicate { IsNot: false } distinct:
-                    if (IsNonNullLiteral(distinct.SecondExpression))
-                    {
-                        InspectOperand(distinct.FirstExpression, nullSupplyingAliases);
-                    }
-                    else if (IsNonNullLiteral(distinct.FirstExpression))
-                    {
-                        InspectOperand(distinct.SecondExpression, nullSupplyingAliases);
-                    }
+                case DistinctPredicate distinct:
+                    InspectDistinctPredicate(distinct, negated: true, nullSupplyingAliases);
                     break;
                 case BooleanNotExpression innerNot:
                     InspectConjunct(innerNot.Expression, nullSupplyingAliases);
@@ -209,6 +198,43 @@ public static class OuterJoinPredicateCollapseScanner
                     break;
             }
         }
+
+        private void InspectDistinctPredicate(
+            DistinctPredicate distinct,
+            bool negated,
+            Dictionary<string, AliasNullSide> nullSupplyingAliases)
+        {
+            var effectiveIsNot = distinct.IsNot != negated;
+            if (effectiveIsNot)
+            {
+                if (IsNonNullLiteral(distinct.SecondExpression))
+                {
+                    InspectOperand(distinct.FirstExpression, nullSupplyingAliases);
+                }
+                else if (IsNonNullLiteral(distinct.FirstExpression))
+                {
+                    InspectOperand(distinct.SecondExpression, nullSupplyingAliases);
+                }
+            }
+            else
+            {
+                if (IsNullLiteral(distinct.SecondExpression))
+                {
+                    InspectOperand(distinct.FirstExpression, nullSupplyingAliases);
+                }
+                else if (IsNullLiteral(distinct.FirstExpression))
+                {
+                    InspectOperand(distinct.SecondExpression, nullSupplyingAliases);
+                }
+            }
+        }
+
+        private static bool IsNullLiteral(ScalarExpression expression) => expression switch
+        {
+            NullLiteral => true,
+            ParenthesisExpression parenthesis => IsNullLiteral(parenthesis.Expression),
+            _ => false,
+        };
 
         private bool KeepsNull(InPredicate predicate, bool negated)
         {

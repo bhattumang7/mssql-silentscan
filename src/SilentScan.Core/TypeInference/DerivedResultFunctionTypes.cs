@@ -63,6 +63,7 @@ public static class DerivedResultFunctionTypes
     public static SqlType? BoundComparisonResult(SqlType? combined) => combined switch
     {
         { IsMax: true, IsStringFamily: true } => combined with { IsMax = false, Length = combined.IsUnicodeString ? UnicodeCap : NonUnicodeCap },
+        { IsMax: true, IsBinaryFamily: true } => combined with { IsMax = false, Length = NonUnicodeCap },
         { IsLegacyLob: true } => null,
         _ => combined,
     };
@@ -253,6 +254,8 @@ public static class DerivedResultFunctionTypes
             SqlTypeCategory.Float or SqlTypeCategory.Real => TextOfWidth(23),
             SqlTypeCategory.Date or SqlTypeCategory.Time or SqlTypeCategory.DateTime or SqlTypeCategory.SmallDateTime
                 or SqlTypeCategory.DateTime2 or SqlTypeCategory.DateTimeOffset or SqlTypeCategory.UniqueIdentifier => TextOfWidth(40),
+            SqlTypeCategory.Binary or SqlTypeCategory.VarBinary => new SqlType(
+                SqlTypeCategory.VarChar, Length: part.Length, IsMax: part.IsMax, LengthKnown: part.LengthKnown),
             _ => null,
         };
 

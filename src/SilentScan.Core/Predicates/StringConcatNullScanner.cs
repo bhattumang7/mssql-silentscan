@@ -341,14 +341,63 @@ public static class StringConcatNullScanner
             IReadOnlySet<string> nullRejected,
             List<(string Table, string Column)> provenNonNull)
         {
-            if (_concatNullYieldsNullOff && !ContainsConcatOperator(chainRoot))
+            if (_concatNullYieldsNullOff)
             {
+                if (!ContainsConcatOperator(chainRoot))
+                {
+                    return;
+                }
+
+                var eval = EvaluateNullPropagation(chainRoot, scopeChain, nullRejected, provenNonNull);
+                if (!eval.HasUnknown && eval.HasString && eval.PropagatingNullableLeaf is { TableQualifiedName: not null } culprit)
+                {
+                    Findings.Add(new StringConcatNullFinding(
+                        culprit.TableQualifiedName, culprit.ColumnName!, sourcePath, chainRoot.StartLine, chainRoot.StartColumn));
+                }
+
                 return;
             }
 
             var leaves = new List<Leaf>();
             FlattenAddChain(chainRoot, scopeChain, leaves);
             InspectLeaves(leaves, chainRoot, nullRejected, provenNonNull);
+        }
+
+        private (bool HasUnknown, bool HasString, Leaf? PropagatingNullableLeaf) EvaluateNullPropagation(
+            ScalarExpression expression,
+            IReadOnlyList<(IReadOnlyDictionary<string, ScopeEntry> ByAlias, IReadOnlyList<ScopeEntry> Ordered)> scopeChain,
+            IReadOnlySet<string> nullRejected,
+            List<(string Table, string Column)> provenNonNull)
+        {
+            var unwrapped = Unwrap(expression);
+            if (unwrapped is BinaryExpression { BinaryExpressionType: BinaryExpressionType.Add or BinaryExpressionType.Concat } bin)
+            {
+                var left = EvaluateNullPropagation(bin.FirstExpression, scopeChain, nullRejected, provenNonNull);
+                var right = EvaluateNullPropagation(bin.SecondExpression, scopeChain, nullRejected, provenNonNull);
+                var hasUnknown = left.HasUnknown || right.HasUnknown;
+                var hasString = left.HasString || right.HasString;
+                if (bin.BinaryExpressionType == BinaryExpressionType.Concat)
+                {
+                    return (hasUnknown, hasString, left.PropagatingNullableLeaf ?? right.PropagatingNullableLeaf);
+                }
+
+                var propagated = left.PropagatingNullableLeaf is not null && right.PropagatingNullableLeaf is not null
+                    ? left.PropagatingNullableLeaf
+                    : null;
+                return (hasUnknown, hasString, propagated);
+            }
+
+            var leaf = ClassifyLeaf(unwrapped, scopeChain);
+            if (leaf.Kind == LeafKind.Unknown)
+            {
+                return (true, false, null);
+            }
+
+            var isString = leaf.Kind == LeafKind.String;
+            var isNullable = isString && leaf.IsNullableColumn
+                && !IsProvenNonNull(leaf, provenNonNull)
+                && !KeysOf(leaf).Any(key => nullRejected.Contains(key) || IsRejectedByAnEnclosingQuery(key));
+            return (false, isString, isNullable ? leaf : null);
         }
 
         private static bool ContainsConcatOperator(ScalarExpression expression)
