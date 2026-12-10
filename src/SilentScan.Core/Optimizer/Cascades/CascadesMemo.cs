@@ -390,9 +390,11 @@ public sealed class CascadesMemo
         return CreateOrGetJoinGroup(leftId, rightId, join, ceOptions);
     }
 
-    private int InsertGroupBy(LogGroupBy gb, CardinalityModelOptions ceOptions)
+    public int CreateOrGetGroupByGroup(
+        int childId,
+        LogGroupBy gb,
+        CardinalityModelOptions ceOptions)
     {
-        var childId = InsertLogicalTree(gb.Child, ceOptions);
         var child = _groups[childId];
         var colKey = string.Join(",", gb.GroupByColumns);
         var key = $"GroupBy({childId}:{colKey}:{gb.HasAggregateExpressions}:{gb.HasGroupingSets})";
@@ -425,6 +427,12 @@ public sealed class CascadesMemo
         group.TryAddExpression(new MemoGroupExpr(MemoExprKind.GroupBy, [childId], key, gb));
         _groupByKey[key] = group.GroupId;
         return group.GroupId;
+    }
+
+    private int InsertGroupBy(LogGroupBy gb, CardinalityModelOptions ceOptions)
+    {
+        var childId = InsertLogicalTree(gb.Child, ceOptions);
+        return CreateOrGetGroupByGroup(childId, gb, ceOptions);
     }
 
     private static double EstimateGroupByOverMultiTable(
@@ -631,10 +639,11 @@ public sealed class CascadesMemo
         return merged;
     }
 
-    private int InsertUnionAll(LogUnionAll unionAll, CardinalityModelOptions ceOptions)
+    public int CreateOrGetUnionAllGroup(
+        int leftId,
+        int rightId,
+        LogUnionAll unionAll)
     {
-        var leftId = InsertLogicalTree(unionAll.Left, ceOptions);
-        var rightId = InsertLogicalTree(unionAll.Right, ceOptions);
         var left = _groups[leftId];
         var right = _groups[rightId];
 
@@ -664,6 +673,13 @@ public sealed class CascadesMemo
         group.TryAddExpression(new MemoGroupExpr(MemoExprKind.UnionAll, [leftId, rightId], key, unionAll));
         _groupByKey[key] = group.GroupId;
         return group.GroupId;
+    }
+
+    private int InsertUnionAll(LogUnionAll unionAll, CardinalityModelOptions ceOptions)
+    {
+        var leftId = InsertLogicalTree(unionAll.Left, ceOptions);
+        var rightId = InsertLogicalTree(unionAll.Right, ceOptions);
+        return CreateOrGetUnionAllGroup(leftId, rightId, unionAll);
     }
 
     private static Dictionary<string, CatalogTable> MergeTablesByAlias(

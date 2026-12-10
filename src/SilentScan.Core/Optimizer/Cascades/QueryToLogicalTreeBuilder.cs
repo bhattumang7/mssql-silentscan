@@ -459,7 +459,7 @@ public static class QueryToLogicalTreeBuilder
         QuerySpecification spec,
         Dictionary<string, CatalogTable> tablesByAlias)
     {
-        var windows = new List<(List<string> PartitionCols, List<SortKey> OrderKeys, List<string> InputCols)>();
+        var windows = new List<(List<string> PartitionCols, List<SortKey> OrderKeys, List<string> InputCols, bool IsWindowAggregate)>();
         var collector = new WindowOrderCollector(windows, tablesByAlias);
         foreach (var elem in spec.SelectElements)
         {
@@ -473,12 +473,12 @@ public static class QueryToLogicalTreeBuilder
 
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var current = op;
-        foreach (var (partCols, orderKeys, inputCols) in windows)
+        foreach (var (partCols, orderKeys, inputCols, isWindowAgg) in windows)
         {
-            var sig = $"{string.Join(",", partCols)}|{string.Join(",", orderKeys.Select(k => $"{k.ColumnName}:{(k.Descending ? "D" : "A")}"))}";
+            var sig = $"{string.Join(",", partCols)}|{string.Join(",", orderKeys.Select(k => $"{k.ColumnName}:{(k.Descending ? "D" : "A")}"))}|{isWindowAgg}";
             if (seen.Add(sig))
             {
-                current = new LogSequenceProject(current, partCols, orderKeys, inputCols.Count > 0 ? inputCols : null);
+                current = new LogSequenceProject(current, partCols, orderKeys, inputCols.Count > 0 ? inputCols : null, isWindowAgg);
             }
         }
 
@@ -486,10 +486,11 @@ public static class QueryToLogicalTreeBuilder
     }
 
     private sealed class WindowOrderCollector(
-        List<(List<string> PartitionCols, List<SortKey> OrderKeys, List<string> InputCols)> windows,
+        List<(List<string> PartitionCols, List<SortKey> OrderKeys, List<string> InputCols, bool IsWindowAggregate)> windows,
         Dictionary<string, CatalogTable> tablesByAlias) : TSqlFragmentVisitor
     {
         private List<string>? _currentFunctionInputs;
+        private bool _currentIsWindowAggregate;
 
         public override void ExplicitVisit(ScalarSubquery node)
         {
@@ -500,7 +501,9 @@ public static class QueryToLogicalTreeBuilder
             if (node.OverClause is not null)
             {
                 var prev = _currentFunctionInputs;
+                var prevAgg = _currentIsWindowAggregate;
                 _currentFunctionInputs = [];
+                _currentIsWindowAggregate = AggregateFunctions.Names.Contains(node.FunctionName.Value);
                 foreach (var param in node.Parameters)
                 {
                     param.Accept(new GroupingColumnCollector(_currentFunctionInputs));
@@ -508,6 +511,7 @@ public static class QueryToLogicalTreeBuilder
 
                 node.OverClause.Accept(this);
                 _currentFunctionInputs = prev;
+                _currentIsWindowAggregate = prevAgg;
                 return;
             }
 
@@ -542,7 +546,7 @@ public static class QueryToLogicalTreeBuilder
                 keys.AddRange(ExtractOrderByKeys(node.OrderByClause, tablesByAlias));
             }
 
-            windows.Add((partCols, keys, _currentFunctionInputs is { Count: > 0 } ? [.. _currentFunctionInputs] : []));
+            windows.Add((partCols, keys, _currentFunctionInputs is { Count: > 0 } ? [.. _currentFunctionInputs] : [], _currentIsWindowAggregate));
             base.ExplicitVisit(node);
         }
     }
@@ -2074,7 +2078,239 @@ public static class QueryToLogicalTreeBuilder
             current = CombineSelect(current, combined);
         }
 
+        current = PropagateTransitiveEquivalencePredicates(current);
         return current;
+    }
+
+    private static ILogicalOp PropagateTransitiveEquivalencePredicates(ILogicalOp root)
+    {
+        var edges = new List<(string LeftAlias, string LeftCol, string RightAlias, string RightCol)>();
+        var predsByAlias = new Dictionary<string, List<IFilterPredicate>>(StringComparer.OrdinalIgnoreCase);
+        CollectEquivalenceInputs(root, edges, predsByAlias);
+        if (edges.Count == 0 || predsByAlias.Count == 0)
+        {
+            return root;
+        }
+
+        var parent = new Dictionary<(string Alias, string Col), (string Alias, string Col)>(EqMemberComparer.Instance);
+        (string Alias, string Col) Find((string Alias, string Col) x)
+        {
+            if (!parent.TryGetValue(x, out var p))
+            {
+                parent[x] = x;
+                return x;
+            }
+
+            if (!EqMemberComparer.Instance.Equals(p, x))
+            {
+                parent[x] = Find(p);
+            }
+
+            return parent[x];
+        }
+
+        void Union((string Alias, string Col) a, (string Alias, string Col) b)
+        {
+            var ra = Find(a);
+            var rb = Find(b);
+            if (!EqMemberComparer.Instance.Equals(ra, rb))
+            {
+                parent[rb] = ra;
+            }
+        }
+
+        foreach (var (la, lc, ra, rc) in edges)
+        {
+            Union((la, lc), (ra, rc));
+        }
+
+        var classes = new Dictionary<(string Alias, string Col), List<(string Alias, string Col)>>(EqMemberComparer.Instance);
+        foreach (var member in parent.Keys.ToList())
+        {
+            var r = Find(member);
+            if (!classes.TryGetValue(r, out var list))
+            {
+                list = [];
+                classes[r] = list;
+            }
+
+            list.Add(member);
+        }
+
+        var inferredByAlias = new Dictionary<string, List<IFilterPredicate>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var members in classes.Values)
+        {
+            if (members.Count < 2)
+            {
+                continue;
+            }
+
+            var classPreds = new List<IFilterPredicate>();
+            foreach (var (alias, col) in members)
+            {
+                if (!predsByAlias.TryGetValue(alias, out var aliasPreds))
+                {
+                    continue;
+                }
+
+                foreach (var p in aliasPreds)
+                {
+                    foreach (var conjunct in FilterPredicateSubsumption.FlattenAndConjuncts(p))
+                    {
+                        if (TryRebindConstantSargablePredicate(conjunct, col, out var template))
+                        {
+                            classPreds.Add(template);
+                        }
+                    }
+                }
+            }
+
+            if (classPreds.Count == 0)
+            {
+                continue;
+            }
+
+            foreach (var (alias, col) in members)
+            {
+                foreach (var template in classPreds)
+                {
+                    if (TryRebindConstantSargablePredicate(template, null, out var rebound, col)
+                        && !AlreadyHasPredicate(predsByAlias, inferredByAlias, alias, rebound))
+                    {
+                        AddPredicateToMap(inferredByAlias, alias, rebound);
+                    }
+                }
+            }
+        }
+
+        return inferredByAlias.Count == 0 ? root : AttachInferredPredicatesToGets(root, inferredByAlias);
+    }
+
+    private static void CollectEquivalenceInputs(
+        ILogicalOp op,
+        List<(string LeftAlias, string LeftCol, string RightAlias, string RightCol)> edges,
+        Dictionary<string, List<IFilterPredicate>> predsByAlias)
+    {
+        switch (op)
+        {
+            case LogSelect sel when sel.Child is LogGet get:
+                if (!predsByAlias.TryGetValue(get.Alias, out var list))
+                {
+                    list = [];
+                    predsByAlias[get.Alias] = list;
+                }
+
+                list.Add(sel.Predicate);
+                break;
+            case LogSelect sel:
+                CollectEquivalenceInputs(sel.Child, edges, predsByAlias);
+                break;
+            case LogJoin join:
+                if (join.Kind == JoinKind.Inner)
+                {
+                    foreach (var jp in join.Predicates)
+                    {
+                        if (jp.Operator == ComparisonOperator.Equal
+                            && !jp.IsNullSafeEqual
+                            && jp.LeftTableAlias is not null
+                            && jp.RightTableAlias is not null)
+                        {
+                            edges.Add((jp.LeftTableAlias, jp.LeftColumnName, jp.RightTableAlias, jp.RightColumnName));
+                        }
+                    }
+                }
+
+                CollectEquivalenceInputs(join.Left, edges, predsByAlias);
+                CollectEquivalenceInputs(join.Right, edges, predsByAlias);
+                break;
+            case LogSort sort:
+                CollectEquivalenceInputs(sort.Child, edges, predsByAlias);
+                break;
+            case LogSequenceProject sp:
+                CollectEquivalenceInputs(sp.Child, edges, predsByAlias);
+                break;
+            case LogTop top:
+                CollectEquivalenceInputs(top.Child, edges, predsByAlias);
+                break;
+            case LogGroupBy gb:
+                CollectEquivalenceInputs(gb.Child, edges, predsByAlias);
+                break;
+        }
+    }
+
+    private static bool TryRebindConstantSargablePredicate(
+        IFilterPredicate pred,
+        string? requiredColumn,
+        out IFilterPredicate rebound,
+        string? targetColumn = null)
+    {
+        switch (pred)
+        {
+            case ColumnComparisonPredicate { IsUnknownVariable: false, ConstantValue: not null } cmp
+                when cmp.Operator is ComparisonOperator.Equal or ComparisonOperator.LessThan or ComparisonOperator.LessThanOrEqual or ComparisonOperator.GreaterThan or ComparisonOperator.GreaterThanOrEqual
+                && (requiredColumn is null || string.Equals(cmp.ColumnName, requiredColumn, StringComparison.OrdinalIgnoreCase)):
+                rebound = targetColumn is null ? cmp : cmp with { ColumnName = targetColumn };
+                return true;
+            case ColumnBetweenPredicate { IsUnknownVariable: false } btw
+                when requiredColumn is null || string.Equals(btw.ColumnName, requiredColumn, StringComparison.OrdinalIgnoreCase):
+                rebound = targetColumn is null ? btw : btw with { ColumnName = targetColumn };
+                return true;
+            case ColumnInListPredicate { IsNot: false, HasUnknownVariables: false } inList
+                when requiredColumn is null || string.Equals(inList.ColumnName, requiredColumn, StringComparison.OrdinalIgnoreCase):
+                rebound = targetColumn is null ? inList : inList with { ColumnName = targetColumn };
+                return true;
+            default:
+                rebound = null!;
+                return false;
+        }
+    }
+
+    private static bool AlreadyHasPredicate(
+        Dictionary<string, List<IFilterPredicate>> existing,
+        Dictionary<string, List<IFilterPredicate>> inferred,
+        string alias,
+        IFilterPredicate candidate)
+    {
+        if (existing.TryGetValue(alias, out var exList)
+            && exList.Any(p => FilterPredicateSubsumption.FlattenAndConjuncts(p).Any(c => Equals(c, candidate))))
+        {
+            return true;
+        }
+
+        return inferred.TryGetValue(alias, out var infList) && infList.Any(c => Equals(c, candidate));
+    }
+
+    private static ILogicalOp AttachInferredPredicatesToGets(
+        ILogicalOp op,
+        Dictionary<string, List<IFilterPredicate>> inferredByAlias) => op switch
+        {
+            LogGet get when inferredByAlias.TryGetValue(get.Alias, out var preds) =>
+                CombineSelect(get, preds.Count == 1 ? preds[0] : new AndFilterPredicate(preds)),
+            LogSelect sel => sel with { Child = AttachInferredPredicatesToGets(sel.Child, inferredByAlias) },
+            LogJoin join => join with
+            {
+                Left = AttachInferredPredicatesToGets(join.Left, inferredByAlias),
+                Right = AttachInferredPredicatesToGets(join.Right, inferredByAlias),
+            },
+            LogSort sort => sort with { Child = AttachInferredPredicatesToGets(sort.Child, inferredByAlias) },
+            LogSequenceProject sp => sp with { Child = AttachInferredPredicatesToGets(sp.Child, inferredByAlias) },
+            LogTop top => top with { Child = AttachInferredPredicatesToGets(top.Child, inferredByAlias) },
+            LogGroupBy gb => gb with { Child = AttachInferredPredicatesToGets(gb.Child, inferredByAlias) },
+            _ => op,
+        };
+
+    private sealed class EqMemberComparer : IEqualityComparer<(string Alias, string Col)>
+    {
+        public static readonly EqMemberComparer Instance = new();
+
+        public bool Equals((string Alias, string Col) x, (string Alias, string Col) y) =>
+            string.Equals(x.Alias, y.Alias, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(x.Col, y.Col, StringComparison.OrdinalIgnoreCase);
+
+        public int GetHashCode((string Alias, string Col) obj) =>
+            HashCode.Combine(
+                StringComparer.OrdinalIgnoreCase.GetHashCode(obj.Alias),
+                StringComparer.OrdinalIgnoreCase.GetHashCode(obj.Col));
     }
 
     private static void AddWhereConjunct(

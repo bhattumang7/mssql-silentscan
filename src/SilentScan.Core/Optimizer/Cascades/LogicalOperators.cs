@@ -44,7 +44,8 @@ public sealed record LogSequenceProject(
     ILogicalOp Child,
     IReadOnlyList<string> PartitionByColumns,
     IReadOnlyList<SortKey> OrderBy,
-    IReadOnlyList<string>? InputColumns = null) : ILogicalOp;
+    IReadOnlyList<string>? InputColumns = null,
+    bool IsWindowAggregate = false) : ILogicalOp;
 
 public sealed record LogTop(
     ILogicalOp Child,
