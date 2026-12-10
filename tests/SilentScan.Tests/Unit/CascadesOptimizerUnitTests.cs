@@ -818,4 +818,42 @@ public sealed class CascadesOptimizerUnitTests
             ParseSelect("SELECT d.DriverId, i.Id FROM dbo.Drivers d INNER JOIN dbo.Items i ON d.OtherCol = i.SubCat AND d.Cat = i.Cat OPTION (LOOP JOIN);").OptimizerHints);
         Assert.Contains("IndexSeek(dbo.Items.IX_Items_CatSub)", secondKeyJoin.Plan!.Signature(), StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void ParallelExchange_RepartitionStreams_TableSpoolCompat170_AndMemoMerging()
+    {
+        var intType = new SqlType(SqlTypeCategory.Int);
+        var padType = new SqlType(SqlTypeCategory.Char, Length: 200);
+        var left = new CatalogTable(
+            "dbo", "LeftBig", CatalogTableKind.Table,
+            [new CatalogColumn("Id", intType, false, false, false, false), new CatalogColumn("JoinKey", intType, false, false, false, false), new CatalogColumn("Pad", padType, false, false, false, false)],
+            [new CatalogIndex("PK_LeftBig", CatalogIndexKind.PrimaryKey, true, ["Id"], [], IsClustered: true, PageCount: 5000)],
+            "dbo.LeftBig", 0, RowCount: 200000, DataPageCount: 5000);
+        var right = new CatalogTable(
+            "dbo", "RightBig", CatalogTableKind.Table,
+            [new CatalogColumn("Id", intType, false, false, false, false), new CatalogColumn("JoinKey", intType, false, false, false, false), new CatalogColumn("Pad", padType, false, false, false, false)],
+            [new CatalogIndex("PK_RightBig", CatalogIndexKind.PrimaryKey, true, ["Id"], [], IsClustered: true, PageCount: 5000)],
+            "dbo.RightBig", 0, RowCount: 200000, DataPageCount: 5000);
+
+        var catalog = new DatabaseCatalog { CompatibilityLevel = 160 };
+        catalog.AddOrReplace(left);
+        catalog.AddOrReplace(right);
+
+        var ceOpts = CardinalityModelOptions.New(160);
+        var parallelCtx = new CostModelContext(EffectiveDop: 4, CostThresholdForParallelism: 5, AvailableMemoryBytes: 256.0 * 1024.0 * 1024.0, CompatibilityLevel: 160, BatchModeEnabled: false);
+        var hashStmt = ParseSelect("SELECT l.Id, r.Id FROM dbo.LeftBig l INNER JOIN dbo.RightBig r ON l.JoinKey = r.JoinKey OPTION (HASH JOIN);");
+        var parallelPlan = CascadesOptimizer.Optimize(hashStmt, catalog, ceOpts, parallelCtx, hashStmt.OptimizerHints);
+        Assert.NotNull(parallelPlan.Plan);
+        Assert.Contains("RepartitionStreams", parallelPlan.Plan!.Signature(), StringComparison.Ordinal);
+
+        var spool160 = OperatorCostModel.CostTableSpool(OperatorCost.Zero, 1000.0, 64, 2, CostModelContext.Serial(160));
+        var spool170 = OperatorCostModel.CostTableSpool(OperatorCost.Zero, 1000.0, 64, 2, CostModelContext.Serial(170));
+        Assert.True(spool170.CpuCost > spool160.CpuCost * 2.0);
+        Assert.Contains(PhysicalOperatorKind.TableSpool, Enum.GetValues<PhysicalOperatorKind>());
+
+        var memo = new CascadesMemo();
+        var g1 = memo.InsertLogicalTree(QueryToLogicalTreeBuilder.Build(ParseSelect("SELECT l.Id, r.Id FROM dbo.LeftBig l INNER JOIN dbo.RightBig r ON l.JoinKey = r.JoinKey;"), catalog), ceOpts);
+        var g2 = memo.InsertLogicalTree(QueryToLogicalTreeBuilder.Build(ParseSelect("SELECT l.Id, r.Id FROM dbo.RightBig r INNER JOIN dbo.LeftBig l ON r.JoinKey = l.JoinKey;"), catalog), ceOpts);
+        Assert.Equal(g1, g2);
+    }
 }

@@ -8,7 +8,8 @@ public static class MemoryGrantCalculator
         double estimatedRows,
         int avgRowBytes,
         bool isTopNSort = false,
-        long? topN = null)
+        long? topN = null,
+        bool isBatchMode = false)
     {
         var safeBytes = Math.Max(8, avgRowBytes);
         if (isTopNSort && topN is > 0)
@@ -21,11 +22,11 @@ public static class MemoryGrantCalculator
                 DesiredKb: Math.Max(1.0, topReqPages + topAddPages) * 8.0);
         }
 
-        const double requiredPages = 64.0 + 16.0;
+        const double requiredPages = 64.0;
         var safeRows = Math.Max(1.0, estimatedRows);
         var basePages = Math.Ceiling(safeRows / 204.0)
             + Math.Ceiling((safeRows * safeBytes) / CostConstants.PageSizeBytes);
-        var multiplier = basePages < 384.0 ? 2.0 : 1.25;
+        var multiplier = isBatchMode || basePages >= 384.0 ? 1.25 : 2.0;
         var additionalPages = basePages * multiplier;
 
         return new MemoryGrantEstimate(

@@ -159,7 +159,10 @@ public static class OperatorCostModel
             return Math.Min(totalExecutions, Math.Max(1.0, expected));
         }
 
-        var tail = (totalExecutions - thresholdExecs) * pMiss;
+        var execsToFill = distinctBound > 1.0 && thresholdExecs < distinctBound
+            ? Math.Max(thresholdExecs, Math.Log(1.0 - (thresholdExecs / distinctBound)) / Math.Log(1.0 - (1.0 / distinctBound)))
+            : thresholdExecs;
+        var tail = Math.Max(0.0, totalExecutions - execsToFill) * pMiss;
         var baseIOs = safePages * (1.0 - Math.Pow(1.0 - (1.0 / safePages), thresholdExecs));
         return Math.Min(totalExecutions, Math.Max(1.0, baseIOs + tail));
     }
@@ -314,7 +317,7 @@ public static class OperatorCostModel
         }
 
         var subtree = build.Cost.SubtreeCost + probe.Cost.SubtreeCost + rawCpu + spillIo;
-        var maxGrant = Math.Max(grant.DesiredKb, Math.Max(build.Cost.MemoryGrantKb, probe.Cost.MemoryGrantKb));
+        var maxGrant = Math.Max(grant.DesiredKb * dop, Math.Max(build.Cost.MemoryGrantKb, probe.Cost.MemoryGrantKb));
         var totalSpill = build.Cost.SpillIoCost + probe.Cost.SpillIoCost + spillIo;
         return new OperatorCost(spillIo, rawCpu, subtree, maxGrant, totalSpill);
     }
@@ -403,7 +406,7 @@ public static class OperatorCostModel
         var work = safeIn > 1.0 ? safeIn * Math.Log2(safeIn) : safeIn;
         var cpu = (CostConstants.SortStartupCpu + safeBytes * 1e-9 + cpuPerUnit * work) / dop;
 
-        var grant = MemoryGrantCalculator.EstimateSortGrant(safeIn, safeBytes, opts.IsTopNSort, opts.TopN);
+        var grant = MemoryGrantCalculator.EstimateSortGrant(safeIn, safeBytes, opts.IsTopNSort, opts.TopN, opts.BatchMode);
         var effectiveGrantKb = opts.MemoryGrantOverrideKb ?? Math.Min(grant.DesiredKb, ctx.AvailableMemoryBytes / 1024.0);
         var spillIo = MemoryGrantCalculator.EstimateSortSpillIo(safeIn, safeBytes, effectiveGrantKb);
 
@@ -424,7 +427,7 @@ public static class OperatorCostModel
         }
 
         var subtree = childCost.SubtreeCost + cpu + io;
-        var maxGrant = Math.Max(grant.DesiredKb, childCost.MemoryGrantKb);
+        var maxGrant = Math.Max(grant.DesiredKb * dop, childCost.MemoryGrantKb);
         return new OperatorCost(io, cpu, subtree, maxGrant, childCost.SpillIoCost + spillIo);
     }
 
@@ -486,7 +489,7 @@ public static class OperatorCostModel
         }
 
         var subtree = childCost.SubtreeCost + cpu + spillIo;
-        var maxGrant = Math.Max(grant.DesiredKb, childCost.MemoryGrantKb);
+        var maxGrant = Math.Max(grant.DesiredKb * dop, childCost.MemoryGrantKb);
         return new OperatorCost(spillIo, cpu, subtree, maxGrant, childCost.SpillIoCost + spillIo);
     }
 

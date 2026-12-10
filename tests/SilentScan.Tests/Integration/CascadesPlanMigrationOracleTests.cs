@@ -665,4 +665,44 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
         Assert.Equal("Clustered Index Scan", serverResidualOp);
         Assert.Equal(PhysicalOperatorKind.ClusteredIndexScan, residualPlan.Plan!.Kind);
     }
+
+    [Fact]
+    public async Task ParallelHashJoin_IncludesRepartitionOrDistributeExchange_MatchingSqlServerShowplan()
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            CREATE TABLE dbo.ParLeft (Id INT NOT NULL PRIMARY KEY CLUSTERED, JoinKey INT NOT NULL, Pad CHAR(200) NOT NULL DEFAULT ('x'));
+            GO
+            CREATE TABLE dbo.ParRight (Id INT NOT NULL PRIMARY KEY CLUSTERED, JoinKey INT NOT NULL, Pad CHAR(200) NOT NULL DEFAULT ('y'));
+            GO
+            WITH N AS (
+                SELECT TOP (20000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n
+                FROM sys.all_objects a CROSS JOIN sys.all_objects b
+            )
+            INSERT INTO dbo.ParLeft (Id, JoinKey) SELECT n, n % 500 FROM N;
+            GO
+            WITH N AS (
+                SELECT TOP (20000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n
+                FROM sys.all_objects a CROSS JOIN sys.all_objects b
+            )
+            INSERT INTO dbo.ParRight (Id, JoinKey) SELECT n, n % 500 FROM N;
+            GO
+            UPDATE STATISTICS dbo.ParLeft WITH FULLSCAN;
+            UPDATE STATISTICS dbo.ParRight WITH FULLSCAN;
+            """,
+            _databaseName);
+
+        var connectionString = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connectionString).ReadAsync();
+        var ceOpts = CardinalityModelOptions.New(160);
+        var costCtx = CostModelContext.From(catalog, statementMaxDop: 4) with { CostThresholdForParallelism = 1 };
+
+        var sql = "SELECT l.Id, r.Id FROM dbo.ParLeft l INNER JOIN dbo.ParRight r ON l.JoinKey = r.JoinKey OPTION (HASH JOIN, MAXDOP 4, USE HINT('ENABLE_PARALLEL_PLAN_PREFERENCE'));";
+        var serverHasParallelism = await HasPhysicalOpAsync(connectionString, sql, "Parallelism");
+        var ourPlan = CascadesOptimizer.Optimize(ParseSelect(sql), catalog, ceOpts, costCtx, ParseSelect(sql).OptimizerHints);
+
+        Assert.True(serverHasParallelism);
+        Assert.NotNull(ourPlan.Plan);
+        Assert.Contains("RepartitionStreams", ourPlan.Plan!.Signature(), StringComparison.Ordinal);
+    }
 }

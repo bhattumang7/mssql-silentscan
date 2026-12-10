@@ -30,6 +30,7 @@ public enum PhysicalOperatorKind
     StreamAggregate,
     HashAggregate,
     Top,
+    TableSpool,
     Concatenation,
     ParallelExchange,
 }
@@ -185,6 +186,12 @@ public sealed record PhysicalPlanMetadata(
     public IReadOnlyList<string>? GroupByColumns { get; init; }
 
     public long? Offset { get; init; }
+
+    public int ExchangeOutputColumns { get; init; } = 4;
+
+    public int ExchangeHashKeyColumns { get; init; }
+
+    public int ExchangeHashKeyBytes { get; init; }
 }
 
 public sealed record PhysicalPlanNode(

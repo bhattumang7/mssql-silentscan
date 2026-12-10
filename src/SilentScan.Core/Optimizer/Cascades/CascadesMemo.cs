@@ -115,9 +115,11 @@ public sealed class CascadesMemo
         LogJoin joinOp,
         CardinalityModelOptions ceOptions)
     {
-        var key = $"Join({joinOp.Kind}:{leftGroupId},{rightGroupId}:{BuildJoinPredicatesKey(joinOp.Predicates)})";
-        if (_groupByKey.TryGetValue(key, out var existingId))
+        var canonicalKey = BuildCanonicalJoinGroupKey(leftGroupId, rightGroupId, joinOp);
+        var exprKey = $"Join({joinOp.Kind}:{leftGroupId},{rightGroupId}:{BuildJoinPredicatesKey(joinOp.Predicates)})";
+        if (_groupByKey.TryGetValue(canonicalKey, out var existingId))
         {
+            _groups[existingId].TryAddExpression(new MemoGroupExpr(MemoExprKind.Join, [leftGroupId, rightGroupId], exprKey, joinOp));
             return existingId;
         }
 
@@ -138,10 +140,32 @@ public sealed class CascadesMemo
             singleTable: null,
             aliases,
             combinedTables);
-        group.TryAddExpression(new MemoGroupExpr(MemoExprKind.Join, [leftGroupId, rightGroupId], key, joinOp));
-        _groupByKey[key] = group.GroupId;
+        group.TryAddExpression(new MemoGroupExpr(MemoExprKind.Join, [leftGroupId, rightGroupId], exprKey, joinOp));
+        _groupByKey[canonicalKey] = group.GroupId;
         return group.GroupId;
     }
+
+    private static string BuildCanonicalJoinGroupKey(int leftGroupId, int rightGroupId, LogJoin joinOp)
+    {
+        if (joinOp.Kind is JoinKind.Inner or JoinKind.FullOuter && leftGroupId > rightGroupId)
+        {
+            var flippedPreds = joinOp.Predicates
+                .Select(p => new JoinPredicate(p.RightColumnName, p.LeftColumnName, FlipComparison(p.Operator)))
+                .ToList();
+            return $"Join({joinOp.Kind}:{rightGroupId},{leftGroupId}:{BuildJoinPredicatesKey(flippedPreds)})";
+        }
+
+        return $"Join({joinOp.Kind}:{leftGroupId},{rightGroupId}:{BuildJoinPredicatesKey(joinOp.Predicates)})";
+    }
+
+    private static ComparisonOperator FlipComparison(ComparisonOperator op) => op switch
+    {
+        ComparisonOperator.LessThan => ComparisonOperator.GreaterThan,
+        ComparisonOperator.LessThanOrEqual => ComparisonOperator.GreaterThanOrEqual,
+        ComparisonOperator.GreaterThan => ComparisonOperator.LessThan,
+        ComparisonOperator.GreaterThanOrEqual => ComparisonOperator.LessThanOrEqual,
+        _ => op,
+    };
 
     private static double EstimateJoinGroupRows(
         MemoGroup left,

@@ -1152,6 +1152,58 @@ public static class CascadesOptimizer
             IsParallel = args.Required.Parallel,
         });
 
+        if (effectiveOuterRows > 1.0
+            && args.RightGroup.EstimatedRows > 0.0
+            && args.RightPlan.Cost.IoCost > 0.0
+            && (args.EqPreds.Count == 0 || args.RightGroup.EstimatedRows <= 500.0))
+        {
+            var numCols = Math.Max(1, args.RightGroup.AverageRowBytes / 8);
+            var spoolCost = OperatorCostModel.CostTableSpool(
+                args.RightPlan.Cost,
+                args.RightGroup.EstimatedRows,
+                args.RightGroup.AverageRowBytes,
+                numCols,
+                ctx);
+            var spoolNode = new PhysicalPlanNode(
+                PhysicalOperatorKind.TableSpool,
+                "TableSpool",
+                args.RightGroup.EstimatedRows,
+                args.RightGroup.AverageRowBytes,
+                spoolCost,
+                [args.RightPlan])
+            {
+                DeliveredOrder = args.RightPlan.DeliveredOrder,
+                EqualityBoundColumns = args.RightPlan.EqualityBoundColumns,
+                IsParallel = args.Required.Parallel,
+            };
+            var dop = Math.Max(1, ctx.EffectiveDop);
+            var readPerRow = ctx.CompatibilityLevel >= 170
+                ? CostConstants.SpoolReadCpuPerRow170
+                : CostConstants.SpoolReadCpuPerRowLegacy;
+            var perRewindCpu = (args.RightGroup.EstimatedRows * (readPerRow + numCols * CostConstants.ComputeScalarCpuPerRow)) / dop;
+            var nlLocalCpu = (effectiveOuterRows * CostConstants.NestedLoopsCpuPerOuterRow) / dop;
+            var totalRewindCpu = Math.Max(0.0, effectiveOuterRows - 1.0) * perRewindCpu;
+            var spooledNlCost = new OperatorCost(
+                spoolCost.IoCost,
+                nlLocalCpu + spoolCost.CpuCost + totalRewindCpu,
+                args.LeftPlan.Cost.SubtreeCost + nlLocalCpu + spoolCost.SubtreeCost + totalRewindCpu,
+                Math.Max(args.LeftPlan.Cost.MemoryGrantKb, spoolCost.MemoryGrantKb),
+                args.LeftPlan.Cost.SpillIoCost + spoolCost.SpillIoCost);
+            results.Add(new PhysicalPlanNode(
+                PhysicalOperatorKind.NestedLoopsJoin,
+                "NestedLoopsJoin",
+                args.Group.EstimatedRows,
+                args.Group.AverageRowBytes,
+                spooledNlCost,
+                [args.LeftPlan, spoolNode],
+                new PhysicalPlanMetadata(JoinKind: args.Join.Kind) { JoinPredicates = args.Join.Predicates })
+            {
+                DeliveredOrder = args.LeftPlan.DeliveredOrder,
+                EqualityBoundColumns = args.LeftPlan.EqualityBoundColumns,
+                IsParallel = args.Required.Parallel,
+            });
+        }
+
         if (args.EqPreds.Count > 0
             && args.RightGroup.SingleTable is { } rightTable
             && args.Join.Kind is JoinKind.Inner or JoinKind.LeftOuter or JoinKind.LeftSemi or JoinKind.LeftAntiSemi)
@@ -1174,9 +1226,42 @@ public static class CascadesOptimizer
             ? args.Required.RowGoal
             : args.Group.EstimatedRows;
         var useBatch = ctx.BatchModeEnabled && Math.Max(args.LeftGroup.EstimatedRows, effectiveProbeRows) >= CostConstants.BatchModeRowstoreThreshold;
+
+        var leftChild = args.LeftPlan;
+        var rightChild = args.RightPlan;
+        if (args.Required.Parallel && ctx.EffectiveDop > 1)
+        {
+            var repartLeft = WrapWithRepartitionExchange(args.LeftPlan, args.LeftGroup.EstimatedRows, args.EqPreds.Count, ctx.EffectiveDop, isOrderPreserving: false);
+            var repartRight = WrapWithRepartitionExchange(args.RightPlan, effectiveProbeRows, args.EqPreds.Count, ctx.EffectiveDop, isOrderPreserving: false);
+            var repartPlan = BuildHashJoinNode(args, repartLeft, repartRight, args.LeftGroup.EstimatedRows, effectiveProbeRows, effectiveOutRows, useBatch, ctx);
+
+            if (args.LeftGroup.EstimatedRows < effectiveProbeRows && args.Join.Kind is JoinKind.Inner or JoinKind.LeftOuter or JoinKind.LeftSemi or JoinKind.LeftAntiSemi)
+            {
+                var broadcastRows = args.LeftGroup.EstimatedRows * ctx.EffectiveDop;
+                var broadcastLeft = WrapWithBroadcastExchange(args.LeftPlan, broadcastRows, ctx.EffectiveDop);
+                var broadcastPlan = BuildHashJoinNode(args, broadcastLeft, rightChild, broadcastRows, effectiveProbeRows, effectiveOutRows, useBatch, ctx);
+                return broadcastPlan.Cost.SubtreeCost < repartPlan.Cost.SubtreeCost ? broadcastPlan : repartPlan;
+            }
+
+            return repartPlan;
+        }
+
+        return BuildHashJoinNode(args, leftChild, rightChild, args.LeftGroup.EstimatedRows, effectiveProbeRows, effectiveOutRows, useBatch, ctx);
+    }
+
+    private static PhysicalPlanNode BuildHashJoinNode(
+        JoinImplementArgs args,
+        PhysicalPlanNode leftChild,
+        PhysicalPlanNode rightChild,
+        double buildRows,
+        double probeRows,
+        double effectiveOutRows,
+        bool useBatch,
+        CostModelContext ctx)
+    {
         var hashCost = OperatorCostModel.CostHashJoin(
-            new JoinChildInput(args.LeftPlan.Cost, args.LeftGroup.EstimatedRows, args.LeftGroup.AverageRowBytes),
-            new JoinChildInput(args.RightPlan.Cost, effectiveProbeRows, args.RightGroup.AverageRowBytes),
+            new JoinChildInput(leftChild.Cost, buildRows, args.LeftGroup.AverageRowBytes),
+            new JoinChildInput(rightChild.Cost, probeRows, args.RightGroup.AverageRowBytes),
             effectiveOutRows,
             ctx,
             new HashJoinOptions(HashKeyColumns: args.EqPreds.Count, IsFullOuter: args.Join.Kind == JoinKind.FullOuter, BatchMode: useBatch));
@@ -1187,7 +1272,7 @@ public static class CascadesOptimizer
             args.Group.EstimatedRows,
             args.Group.AverageRowBytes,
             hashCost,
-            [args.LeftPlan, args.RightPlan],
+            [leftChild, rightChild],
             new PhysicalPlanMetadata(JoinKind: args.Join.Kind, KeyColumnCount: args.EqPreds.Count)
             {
                 CompiledMemoryGrantKb = hashCost.MemoryGrantKb,
@@ -1196,6 +1281,66 @@ public static class CascadesOptimizer
         {
             IsParallel = args.Required.Parallel,
             IsBatchMode = useBatch,
+        };
+    }
+
+    private static PhysicalPlanNode WrapWithRepartitionExchange(
+        PhysicalPlanNode child,
+        double rows,
+        int hashKeyColumns,
+        int dop,
+        bool isOrderPreserving)
+    {
+        var hashKeyBytes = hashKeyColumns * 8;
+        var exchCost = OperatorCostModel.CostExchange(
+            child.Cost,
+            rows,
+            child.AverageRowBytes,
+            4,
+            dop,
+            new ExchangeOptions(IsOrderPreserving: isOrderPreserving, HashKeyBytes: hashKeyBytes, HashKeyColumns: hashKeyColumns));
+        return new PhysicalPlanNode(
+            PhysicalOperatorKind.ParallelExchange,
+            "Parallelism(RepartitionStreams)",
+            rows,
+            child.AverageRowBytes,
+            exchCost,
+            [child],
+            new PhysicalPlanMetadata
+            {
+                ExchangeOutputColumns = 4,
+                ExchangeHashKeyColumns = hashKeyColumns,
+                ExchangeHashKeyBytes = hashKeyBytes,
+            })
+        {
+            DeliveredOrder = isOrderPreserving ? child.DeliveredOrder : [],
+            EqualityBoundColumns = isOrderPreserving ? child.EqualityBoundColumns : null,
+            IsParallel = true,
+        };
+    }
+
+    private static PhysicalPlanNode WrapWithBroadcastExchange(
+        PhysicalPlanNode child,
+        double broadcastRows,
+        int dop)
+    {
+        var exchCost = OperatorCostModel.CostExchange(
+            child.Cost,
+            broadcastRows,
+            child.AverageRowBytes,
+            4,
+            dop,
+            new ExchangeOptions(IsOrderPreserving: false));
+        return new PhysicalPlanNode(
+            PhysicalOperatorKind.ParallelExchange,
+            "Parallelism(DistributeStreams)",
+            broadcastRows,
+            child.AverageRowBytes,
+            exchCost,
+            [child],
+            new PhysicalPlanMetadata { ExchangeOutputColumns = 4 })
+        {
+            IsParallel = true,
         };
     }
 
@@ -1221,9 +1366,16 @@ public static class CascadesOptimizer
         var isManyToMany = !IsJoinKeyUnique(args.LeftGroup, leftCols) && !IsJoinKeyUnique(args.RightGroup, rightCols);
         var distinctGroups = Math.Max(1.0, Math.Min(args.LeftGroup.EstimatedRows, args.RightGroup.EstimatedRows) * 0.5);
 
+        var mergeLeft = args.Required.Parallel && ctx.EffectiveDop > 1
+            ? WrapWithRepartitionExchange(sortedLeft, args.LeftGroup.EstimatedRows, args.EqPreds.Count, ctx.EffectiveDop, isOrderPreserving: true)
+            : sortedLeft;
+        var mergeRight = args.Required.Parallel && ctx.EffectiveDop > 1
+            ? WrapWithRepartitionExchange(sortedRight, args.RightGroup.EstimatedRows, args.EqPreds.Count, ctx.EffectiveDop, isOrderPreserving: true)
+            : sortedRight;
+
         var mergeCost = OperatorCostModel.CostMergeJoin(
-            new JoinChildInput(sortedLeft.Cost, args.LeftGroup.EstimatedRows, args.LeftGroup.AverageRowBytes),
-            new JoinChildInput(sortedRight.Cost, args.RightGroup.EstimatedRows, args.RightGroup.AverageRowBytes),
+            new JoinChildInput(mergeLeft.Cost, args.LeftGroup.EstimatedRows, args.LeftGroup.AverageRowBytes),
+            new JoinChildInput(mergeRight.Cost, args.RightGroup.EstimatedRows, args.RightGroup.AverageRowBytes),
             args.Group.EstimatedRows,
             ctx,
             new MergeJoinOptions(IsManyToMany: isManyToMany, DistinctGroups: distinctGroups, IsFullOuter: args.Join.Kind == JoinKind.FullOuter));
@@ -1234,7 +1386,7 @@ public static class CascadesOptimizer
             args.Group.EstimatedRows,
             args.Group.AverageRowBytes,
             mergeCost,
-            [sortedLeft, sortedRight],
+            [mergeLeft, mergeRight],
             new PhysicalPlanMetadata(JoinKind: args.Join.Kind, KeyColumnCount: args.EqPreds.Count)
             {
                 IsManyToMany = isManyToMany,
@@ -1471,15 +1623,18 @@ public static class CascadesOptimizer
         var sortedChild = OptimizeGroup(memo, childId, new PhysicalProperties(orderKeys, required.Parallel), settings, ctx);
         if (sortedChild is not null)
         {
+            var streamInput = gb.GroupByColumns.Count > 0 && required.Parallel && ctx.EffectiveDop > 1
+                ? WrapWithRepartitionExchange(sortedChild, childGroup.EstimatedRows, gb.GroupByColumns.Count, ctx.EffectiveDop, isOrderPreserving: true)
+                : sortedChild;
             var streamCost = OperatorCostModel.CostStreamAggregate(
-                sortedChild.Cost, childGroup.EstimatedRows, group.EstimatedRows, gb.HasAggregateExpressions, ctx);
+                streamInput.Cost, childGroup.EstimatedRows, group.EstimatedRows, gb.HasAggregateExpressions, ctx);
             results.Add(new PhysicalPlanNode(
                 PhysicalOperatorKind.StreamAggregate,
                 "StreamAggregate",
                 group.EstimatedRows,
                 group.AverageRowBytes,
                 streamCost,
-                [sortedChild],
+                [streamInput],
                 new PhysicalPlanMetadata(HasAggregateExpressions: gb.HasAggregateExpressions)
                 {
                     GroupByColumns = gb.GroupByColumns,
@@ -1495,9 +1650,12 @@ public static class CascadesOptimizer
             var anyChild = OptimizeGroup(memo, childId, new PhysicalProperties([], required.Parallel), settings, ctx);
             if (anyChild is not null)
             {
+                var hashInput = required.Parallel && ctx.EffectiveDop > 1
+                    ? WrapWithRepartitionExchange(anyChild, childGroup.EstimatedRows, gb.GroupByColumns.Count, ctx.EffectiveDop, isOrderPreserving: false)
+                    : anyChild;
                 var useBatch = ctx.BatchModeEnabled && childGroup.EstimatedRows >= CostConstants.BatchModeRowstoreThreshold;
                 var hashCost = OperatorCostModel.CostHashAggregate(
-                    anyChild.Cost,
+                    hashInput.Cost,
                     childGroup.EstimatedRows,
                     group.EstimatedRows,
                     ctx,
@@ -1509,7 +1667,7 @@ public static class CascadesOptimizer
                     group.EstimatedRows,
                     group.AverageRowBytes,
                     hashCost,
-                    [anyChild],
+                    [hashInput],
                     new PhysicalPlanMetadata(KeyColumnCount: gb.GroupByColumns.Count, HasAggregateExpressions: gb.HasAggregateExpressions)
                     {
                         CompiledMemoryGrantKb = hashCost.MemoryGrantKb,

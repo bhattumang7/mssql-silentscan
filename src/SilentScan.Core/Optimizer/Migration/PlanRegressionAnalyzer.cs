@@ -147,8 +147,9 @@ public static class PlanRegressionAnalyzer
             PhysicalOperatorKind.StreamAggregate => RecostStreamAgg(plan, children[0], effectiveCtx),
             PhysicalOperatorKind.HashAggregate => RecostHashAgg(plan, children[0], effectiveCtx),
             PhysicalOperatorKind.Top => (Math.Min(plan.EstimatedRows, children[0].EstimatedRows), OperatorCostModel.CostTop(children[0].Cost, Math.Min(plan.EstimatedRows, children[0].EstimatedRows), meta.Offset ?? 0L, effectiveCtx)),
+            PhysicalOperatorKind.TableSpool => (children[0].EstimatedRows, OperatorCostModel.CostTableSpool(children[0].Cost, children[0].EstimatedRows, children[0].AverageRowBytes, Math.Max(1, children[0].AverageRowBytes / 8), effectiveCtx)),
             PhysicalOperatorKind.Concatenation => RecostConcatenation(children, effectiveCtx),
-            PhysicalOperatorKind.ParallelExchange => (children[0].EstimatedRows, OperatorCostModel.CostExchange(children[0].Cost, children[0].EstimatedRows, children[0].AverageRowBytes, 4, plan.IsParallel ? ctx.EffectiveDop : Math.Max(2, ctx.EffectiveDop), new ExchangeOptions(IsOrderPreserving: plan.DeliveredOrder.Count > 0))),
+            PhysicalOperatorKind.ParallelExchange => (children[0].EstimatedRows, OperatorCostModel.CostExchange(children[0].Cost, children[0].EstimatedRows, children[0].AverageRowBytes, meta.ExchangeOutputColumns, plan.IsParallel ? ctx.EffectiveDop : Math.Max(2, ctx.EffectiveDop), new ExchangeOptions(IsOrderPreserving: plan.DeliveredOrder.Count > 0, HashKeyBytes: meta.ExchangeHashKeyBytes, HashKeyColumns: meta.ExchangeHashKeyColumns))),
             _ => (plan.EstimatedRows, plan.Cost),
         };
     }

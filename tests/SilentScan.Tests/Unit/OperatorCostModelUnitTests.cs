@@ -154,4 +154,23 @@ public sealed class OperatorCostModelUnitTests
         var expectedPasses = Math.Max(1.0, Math.Ceiling(Math.Log(actualPages) / Math.Log(100.0)) - 1.0);
         Assert.Equal(CostConstants.SortIoPerPage * actualPages * expectedPasses, spillIo, 8);
     }
+
+    [Fact]
+    public void SortGrantRequires64Pages_BatchGrantDiffers_AndPhysicalIosUseCacheFillSampling()
+    {
+        var singleSort = MemoryGrantCalculator.EstimateSortGrant(1.0, 100);
+        Assert.Equal(64.0 * 8.0, singleSort.RequiredKb, 6);
+
+        var rowSort = MemoryGrantCalculator.EstimateSortGrant(5_000.0, 100, isBatchMode: false);
+        var batchSort = MemoryGrantCalculator.EstimateSortGrant(5_000.0, 100, isBatchMode: true);
+        Assert.True(batchSort.DesiredKb < rowSort.DesiredKb);
+
+        var physIos = OperatorCostModel.ComputePhysicalIOs(500.0, 200.0, 1000.0, 128.0, isOrdered: false);
+        var pMiss = 1.0 - (128.0 / 1000.0);
+        var thresholdExecs = Math.Log(pMiss) / Math.Log(1.0 - (1.0 / 1000.0));
+        var execsToFill = Math.Max(thresholdExecs, Math.Log(1.0 - thresholdExecs / 200.0) / Math.Log(1.0 - 1.0 / 200.0));
+        var cachePages = 1000.0 * (1.0 - Math.Pow(1.0 - 1.0 / 1000.0, thresholdExecs));
+        var expected = Math.Min(500.0, Math.Max(1.0, cachePages + Math.Max(0.0, 500.0 - execsToFill) * pMiss));
+        Assert.Equal(expected, physIos, 6);
+    }
 }
