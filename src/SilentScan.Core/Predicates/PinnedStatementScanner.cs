@@ -166,9 +166,10 @@ public static class PinnedStatementScanner
                 return;
             }
 
+            var levelHintDisabled = model.TraceFlagActive(11041) == Knowledge.Yes;
             var pinnedEstimatorAtTarget = model.PinnedEstimatorAt(targetLevel);
             var willBlockTarget =
-                (model.PinnedOptimizerLevel is { } pinnedLevel && targetLevel is { } target && pinnedLevel != target)
+                (!levelHintDisabled && model.PinnedOptimizerLevel is { } pinnedLevel && targetLevel is { } target && pinnedLevel != target)
                 || (pinnedEstimatorAtTarget is { } pinnedEst && targetLegacyCe is { } targetLegacy
                     && (pinnedEst == CardinalityEstimator.Legacy) != targetLegacy)
                 || featurePinDescriptions.Count > 0;

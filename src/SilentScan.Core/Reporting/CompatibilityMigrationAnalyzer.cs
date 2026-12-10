@@ -129,7 +129,17 @@ public static class CompatibilityMigrationAnalyzer
         var legacyRequested = scopedLegacyCe == true || has9481;
         if (has2312)
         {
-            return legacyRequested ? (level is { } lvl ? lvl < 120 : null) : false;
+            if (legacyRequested)
+            {
+                return level is { } lvl ? lvl < 120 : null;
+            }
+
+            if (scopedLegacyCe is false || level is >= 120)
+            {
+                return false;
+            }
+
+            return null;
         }
 
         if (legacyRequested)
@@ -137,7 +147,12 @@ public static class CompatibilityMigrationAnalyzer
             return true;
         }
 
-        return level is { } known ? known < 120 : (scopedLegacyCe is false ? false : null);
+        if (level is < 120)
+        {
+            return true;
+        }
+
+        return level is not null && scopedLegacyCe is false ? false : null;
     }
 
     private static (IReadOnlyList<PlanMigrationAssessment> Assessments, PlanMigrationCoverageSummary? Coverage) ComputePlanAssessments(

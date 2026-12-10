@@ -1052,4 +1052,92 @@ public sealed class CompatibilityMigrationAdvisoryTests
         Assert.Contains(advisory.PinnedStatements, p => p.PinDescription.Contains("DISABLE_OPTIONAL_PARAMETER_OPTIMIZATION", StringComparison.Ordinal) && p.WillBlockTarget);
         Assert.Contains(advisory.PinnedStatements, p => p.PinDescription.Contains("QUERYTRACEON 11042", StringComparison.Ordinal) && p.WillBlockTarget);
     }
+
+    [Fact]
+    public void Analyzer_UnknownScopedLegacyCeAtCompat160_ReportsUnknownCurrentCe_UnlessGlobalTf2312()
+    {
+        const string sql = """
+            CREATE TABLE dbo.Orders (Id INT NOT NULL PRIMARY KEY);
+            """;
+
+        var parsed = SqlScriptParser.ParseText("dbo.Orders", sql);
+        Assert.False(parsed.HasErrors);
+        var catalogUnknown = CatalogBuilder.Build([parsed]);
+        catalogUnknown.CompatibilityLevel = 160;
+        catalogUnknown.LegacyCardinalityEstimationEnabled = null;
+        catalogUnknown.EnabledGlobalTraceFlags = new HashSet<int>();
+        var lineage = LineageResolver.Resolve(catalogUnknown, [parsed]);
+        var reportUnknown = ScanReportBuilder.BuildFromParseResults([parsed], catalogUnknown, lineage);
+
+        var advisoryUnknown = CompatibilityMigrationAnalyzer.Analyze(
+            [parsed], catalogUnknown, lineage, reportUnknown, new CompatibilityMigrationTarget(170, LegacyCardinalityEstimation: false));
+        Assert.Null(advisoryUnknown.CurrentLegacyCardinalityEstimation);
+
+        var catalogTf2312 = CatalogBuilder.Build([parsed]);
+        catalogTf2312.CompatibilityLevel = 160;
+        catalogTf2312.LegacyCardinalityEstimationEnabled = null;
+        catalogTf2312.EnabledGlobalTraceFlags = new HashSet<int> { 2312 };
+        var reportTf2312 = ScanReportBuilder.BuildFromParseResults([parsed], catalogTf2312, lineage);
+
+        var advisoryTf2312 = CompatibilityMigrationAnalyzer.Analyze(
+            [parsed], catalogTf2312, lineage, reportTf2312, new CompatibilityMigrationTarget(170, LegacyCardinalityEstimation: false));
+        Assert.False(advisoryTf2312.CurrentLegacyCardinalityEstimation);
+    }
+
+    [Fact]
+    public void Analyzer_TableVariableStaleEstimateInLoopWithLevelPin_ReportsBlockedByPin()
+    {
+        const string sql = """
+            CREATE TABLE dbo.Orders (Id INT NOT NULL PRIMARY KEY);
+            GO
+            CREATE PROCEDURE dbo.LoopPinProc
+            AS
+            BEGIN
+                DECLARE @t TABLE (Id INT NOT NULL);
+                DECLARE @i INT = 0;
+                WHILE @i < 5
+                BEGIN
+                    INSERT INTO @t (Id) VALUES (@i);
+                    SELECT COUNT(*) FROM @t t JOIN dbo.Orders o ON o.Id = t.Id
+                    OPTION (USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_120'));
+                    SET @i += 1;
+                END;
+            END;
+            """;
+
+        var (results, catalog, lineage, report) = AnalyzeSql(sql.Replace("QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_120", "QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_150", StringComparison.Ordinal), compatibilityLevel: 150, legacyCe: false);
+        var advisory = CompatibilityMigrationAnalyzer.Analyze(
+            results, catalog, lineage, report, new CompatibilityMigrationTarget(120, LegacyCardinalityEstimation: false));
+
+        var loopRuleId = FindingRuleIds.QueryAntiPatternRuleId(QueryAntiPatternFindingKind.TableVariableStaleEstimateInLoop);
+        Assert.Contains(advisory.BlockedByPin, b => b.RuleId == loopRuleId);
+        Assert.DoesNotContain(advisory.Resolved, r => r.RuleId == loopRuleId);
+    }
+
+    [Fact]
+    public void PinnedStatementScanner_GlobalTf11041_LevelHintDoesNotBlockTarget()
+    {
+        const string sql = """
+            CREATE TABLE dbo.Orders (Id INT NOT NULL PRIMARY KEY);
+            GO
+            CREATE PROCEDURE dbo.TestProc
+            AS
+            BEGIN
+                SELECT COUNT(*) FROM dbo.Orders
+                OPTION (USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_120'));
+            END;
+            """;
+
+        var parsed = SqlScriptParser.ParseText("dbo.TestProc", sql);
+        Assert.False(parsed.HasErrors);
+        var catalog = CatalogBuilder.Build([parsed]);
+        catalog.CompatibilityLevel = 120;
+        catalog.LegacyCardinalityEstimationEnabled = false;
+        catalog.EnabledGlobalTraceFlags = new HashSet<int> { 11041 };
+
+        var pins = PinnedStatementScanner.Scan([parsed], catalog, targetCompatibilityLevel: 170, targetLegacyCardinalityEstimation: false);
+        var pin = Assert.Single(pins);
+        Assert.Equal(120, pin.PinnedLevel);
+        Assert.False(pin.WillBlockTarget);
+    }
 }

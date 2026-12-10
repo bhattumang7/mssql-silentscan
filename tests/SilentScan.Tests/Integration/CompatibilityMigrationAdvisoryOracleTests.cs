@@ -692,6 +692,149 @@ public sealed class CompatibilityMigrationAdvisoryOracleTests : EngineDivergence
         Assert.False(pin.WillBlockTarget);
     }
 
+    [Fact]
+    public async Task MigrationAdvisory_GlobalTf2312WithCompatLevel110Hint_UsesNewCeInEngineAndPlanAnalyzer()
+    {
+        await ExecuteAsync("ALTER DATABASE CURRENT SET COMPATIBILITY_LEVEL = 160;");
+        await ExecuteAsync("ALTER DATABASE SCOPED CONFIGURATION SET LEGACY_CARDINALITY_ESTIMATION = OFF;");
+        await ExecuteAsync("""
+            CREATE TABLE dbo.CeHintEvents (
+                Id INT NOT NULL PRIMARY KEY,
+                CategoryId INT NOT NULL,
+                StatusId INT NOT NULL,
+                Payload CHAR(100) NOT NULL DEFAULT ''
+            );
+            CREATE NONCLUSTERED INDEX IX_Cat ON dbo.CeHintEvents (CategoryId);
+            CREATE NONCLUSTERED INDEX IX_Stat ON dbo.CeHintEvents (StatusId);
+            """);
+        await ExecuteAsync("""
+            INSERT INTO dbo.CeHintEvents (Id, CategoryId, StatusId)
+            SELECT TOP (1000)
+                ROW_NUMBER() OVER (ORDER BY (SELECT NULL)),
+                (ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) - 1) % 10,
+                (ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) - 1) % 10
+            FROM sys.all_columns;
+            UPDATE STATISTICS dbo.CeHintEvents WITH FULLSCAN;
+            """);
+        await ExecuteAsync("""
+            CREATE PROCEDURE dbo.Compat110HintedProc
+            AS
+            BEGIN
+                SELECT COUNT(*)
+                FROM dbo.CeHintEvents
+                WHERE CategoryId = 1 AND StatusId = 1
+                OPTION (USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_110'));
+            END;
+            """);
+
+        var xmlWithout2312 = await CaptureStmtXmlAsync("EXEC dbo.Compat110HintedProc;", "dbo.CeHintEvents");
+        Assert.Equal("70", (string?)xmlWithout2312.Attribute("CardinalityEstimationModelVersion"));
+
+        await using (var connection = await OpenConnectionAsync())
+        {
+            await ExecuteAsync(connection, "DBCC TRACEON(2312) WITH NO_INFOMSGS;");
+            await ExecuteAsync(connection, "SET STATISTICS XML ON;");
+            string? planXml = null;
+            await using (var command = new Microsoft.Data.SqlClient.SqlCommand("EXEC dbo.Compat110HintedProc WITH RECOMPILE;", connection) { CommandTimeout = 120 })
+            await using (var reader = await command.ExecuteReaderAsync())
+            {
+                do
+                {
+                    while (await reader.ReadAsync())
+                    {
+                        if (reader.FieldCount == 1 && reader.GetFieldType(0) == typeof(string)
+                            && reader.GetString(0).Contains("ShowPlanXML", StringComparison.Ordinal))
+                        {
+                            planXml = reader.GetString(0);
+                        }
+                    }
+                }
+                while (await reader.NextResultAsync());
+            }
+            await ExecuteAsync(connection, "SET STATISTICS XML OFF;");
+            await ExecuteAsync(connection, "DBCC TRACEOFF(2312) WITH NO_INFOMSGS;");
+
+            Assert.NotNull(planXml);
+            var stmtXml = XDocument.Parse(planXml!).Descendants()
+                .Where(e => e.Name.LocalName is "StmtSimple" or "StmtCond")
+                .First(s => s.Attribute("StatementText")!.Value.Contains("dbo.CeHintEvents", StringComparison.Ordinal));
+            Assert.Equal("120", (string?)stmtXml.Attribute("CardinalityEstimationModelVersion"));
+        }
+
+        const string procSql = """
+            CREATE TABLE dbo.CeHintEvents (
+                Id INT NOT NULL PRIMARY KEY,
+                CategoryId INT NOT NULL,
+                StatusId INT NOT NULL,
+                Payload CHAR(100) NOT NULL DEFAULT '',
+                INDEX IX_Cat (CategoryId),
+                INDEX IX_Stat (StatusId)
+            );
+            GO
+            CREATE TABLE dbo.CeDim (
+                Id INT NOT NULL PRIMARY KEY,
+                Label INT NOT NULL
+            );
+            GO
+            CREATE PROCEDURE dbo.Compat110HintedProc
+            AS
+            BEGIN
+                SELECT e.Id, d.Label
+                FROM dbo.CeHintEvents e
+                INNER JOIN dbo.CeDim d ON d.Id = e.StatusId
+                WHERE e.CategoryId = 1 AND e.StatusId = 1
+                OPTION (USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_110'));
+            END;
+            """;
+        var parsed = SilentScan.Core.Parsing.SqlScriptParser.ParseText("dbo.Compat110HintedProc", procSql);
+        Assert.False(parsed.HasErrors);
+        var catalog = SilentScan.Core.Catalog.CatalogBuilder.Build([parsed]);
+        catalog.CompatibilityLevel = 110;
+        catalog.LegacyCardinalityEstimationEnabled = true;
+        catalog.EnabledGlobalTraceFlags = new HashSet<int> { 2312 };
+        var tbl = catalog.Find("dbo.CeHintEvents")!;
+        catalog.AddOrReplace(tbl with
+        {
+            RowCount = 10_000,
+            DataPageCount = 500,
+            Indexes =
+            [
+                new SilentScan.Core.Catalog.CatalogIndex("PK_CeHintEvents", SilentScan.Core.Catalog.CatalogIndexKind.PrimaryKey, true, ["Id"], [], IsClustered: true, PageCount: 500),
+            ],
+            Statistics =
+            [
+                new SilentScan.Core.Catalog.CatalogStatisticsInfo("ST_Cat", false, false, ["CategoryId"],
+                    Properties: new SilentScan.Core.Catalog.CatalogStatisticsProperties(10_000, 10_000, 1, 10_000, 0),
+                    HistogramStepsRaw: [new SilentScan.Core.Catalog.CatalogHistogramStep(1, "1", 0.0, 500.0, 0.0, 0.0)],
+                    DensityVectorRaw: [new SilentScan.Core.Catalog.CatalogDensityVectorEntry(["CategoryId"], 0.05, 4.0)]),
+                new SilentScan.Core.Catalog.CatalogStatisticsInfo("ST_Stat", false, false, ["StatusId"],
+                    Properties: new SilentScan.Core.Catalog.CatalogStatisticsProperties(10_000, 10_000, 1, 10_000, 0),
+                    HistogramStepsRaw: [new SilentScan.Core.Catalog.CatalogHistogramStep(1, "1", 0.0, 500.0, 0.0, 0.0)],
+                    DensityVectorRaw: [new SilentScan.Core.Catalog.CatalogDensityVectorEntry(["StatusId"], 0.05, 4.0)]),
+            ],
+        });
+        var dim = catalog.Find("dbo.CeDim")!;
+        catalog.AddOrReplace(dim with
+        {
+            RowCount = 5_000,
+            DataPageCount = 50,
+            Indexes =
+            [
+                new SilentScan.Core.Catalog.CatalogIndex("PK_CeDim", SilentScan.Core.Catalog.CatalogIndexKind.PrimaryKey, true, ["Id"], [], IsClustered: true, PageCount: 50),
+            ],
+        });
+
+        var currentOptions = SilentScan.Core.Optimizer.Cardinality.CardinalityModelOptions.From(catalog);
+        var targetCatalog = catalog.WithOptimizerEnvironment(
+            OptimizerEnvironment.From(catalog).Retarget(170, legacyCardinalityEstimation: false, ignoreStatementPins: false));
+        var targetOptions = SilentScan.Core.Optimizer.Cardinality.CardinalityModelOptions.From(targetCatalog);
+
+        var batch = SilentScan.Core.Optimizer.Migration.PlanRegressionAnalyzer.AnalyzeScriptsWithCoverage(
+            [parsed], catalog, currentOptions, targetOptions);
+        var assessment = Assert.Single(batch.Assessments);
+        Assert.Equal(SilentScan.Core.Optimizer.Migration.PlanMigrationVerdict.DataDependent, assessment.Verdict);
+    }
+
     private async Task<XElement> CaptureStmtXmlAsync(string batch, string statementTextFragment)
     {
         var plans = new List<string>();

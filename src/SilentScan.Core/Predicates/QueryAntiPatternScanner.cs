@@ -1149,9 +1149,16 @@ public static class QueryAntiPatternScanner
             var writtenVariables = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var readSites = new List<(VariableTableReference Reference, int? HintedLevel, bool HintedOff, bool HintedOn)>();
 
+            var env = _environment ??= OptimizerEnvironment.From(catalog);
             var temps = new TempTableUseCollector();
             node.Statement.Accept(temps);
-            var collector = new LoopWriteAndReadCollector(readSites, writtenVariables, _tableVariableNames, temps.Written);
+            var collector = new LoopWriteAndReadCollector(
+                readSites,
+                writtenVariables,
+                _tableVariableNames,
+                temps.Written,
+                env.IgnoresStatementPins,
+                env.GlobalTraceFlags?.Contains(11041) == true);
             node.Statement.Accept(collector);
 
             foreach (var read in readSites
@@ -1215,7 +1222,9 @@ public static class QueryAntiPatternScanner
             List<(VariableTableReference Reference, int? HintedLevel, bool HintedOff, bool HintedOn)> readSites,
             HashSet<string> writtenVariables,
             HashSet<string> knownTableVariables,
-            HashSet<string> writtenTempTables) : TSqlFragmentVisitor
+            HashSet<string> writtenTempTables,
+            bool ignoresStatementPins,
+            bool levelHintDisabled) : TSqlFragmentVisitor
         {
             private int _recompileDepth;
             private int? _hintedLevel;
@@ -1283,9 +1292,12 @@ public static class QueryAntiPatternScanner
                 var enclosingLevel = _hintedLevel;
                 var enclosingOff = _hintedOff;
                 var enclosingOn = _hintedOn;
-                _hintedLevel = StatementHints.CompatibilityLevelOverride(statement.OptimizerHints) ?? enclosingLevel;
-                _hintedOff = enclosingOff || StatementHints.UsesHint(statement.OptimizerHints, "DISABLE_DEFERRED_COMPILATION_TV");
-                _hintedOn = enclosingOn || HintsDeferredCompilationOn(statement);
+                if (!ignoresStatementPins)
+                {
+                    _hintedLevel = (!levelHintDisabled ? StatementHints.CompatibilityLevelOverride(statement.OptimizerHints) : null) ?? enclosingLevel;
+                    _hintedOff = enclosingOff || StatementHints.UsesHint(statement.OptimizerHints, "DISABLE_DEFERRED_COMPILATION_TV");
+                    _hintedOn = enclosingOn || HintsDeferredCompilationOn(statement);
+                }
                 visit();
                 _hintedLevel = enclosingLevel;
                 _hintedOff = enclosingOff;

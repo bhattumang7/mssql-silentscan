@@ -1297,44 +1297,16 @@ public static class PlanRegressionAnalyzer
         var opts = baseOptions;
         var traceFlags = StatementHints.QueryTraceOnFlags(hints);
 
-        var levelHintDisabled = catalog.EnabledGlobalTraceFlags?.Contains(11041) == true;
-        if (!levelHintDisabled && StatementHints.CompatibilityLevelOverride(hints) is { } levelOverride)
+        var env = OptimizerEnvironment.From(catalog).Retarget(
+            baseOptions.EffectiveCompatibilityLevel,
+            baseOptions.ScopedLegacyCardinalityEstimation ?? baseOptions.IsLegacyCeForcedByEnvironment,
+            ignoreStatementPins: false);
+        var envModel = env.ForStatement(hints);
+        var effectiveLevel = envModel.OptimizerLevel ?? envModel.PreOptimizerLevel ?? baseOptions.EffectiveCompatibilityLevel;
+        var effectiveEstimator = envModel.Estimator ?? (effectiveLevel >= 120 ? CardinalityEstimator.New : CardinalityEstimator.Legacy);
+        if (effectiveLevel != opts.EffectiveCompatibilityLevel || effectiveEstimator != opts.Estimator)
         {
-            var newEstimator = levelOverride < 120 || opts.IsLegacyCeForcedByEnvironment
-                ? CardinalityEstimator.Legacy
-                : CardinalityEstimator.New;
-            opts = SwitchEstimatorPreservingEnvironment(opts, newEstimator, levelOverride, catalog);
-        }
-
-        if (StatementHints.ForcesLegacyCardinalityEstimation(hints))
-        {
-            opts = SwitchEstimatorPreservingEnvironment(opts, CardinalityEstimator.Legacy, opts.EffectiveCompatibilityLevel, catalog);
-        }
-        else if (StatementHints.ForcesDefaultCardinalityEstimation(hints))
-        {
-            var defaultEst = opts.EffectiveCompatibilityLevel >= 120 ? CardinalityEstimator.New : CardinalityEstimator.Legacy;
-            opts = SwitchEstimatorPreservingEnvironment(opts, defaultEst, opts.EffectiveCompatibilityLevel, catalog);
-        }
-        else if (traceFlags.Contains(9481) || traceFlags.Contains(2312))
-        {
-            var has9481 = traceFlags.Contains(9481) || catalog.EnabledGlobalTraceFlags?.Contains(9481) == true;
-            var has2312 = traceFlags.Contains(2312) || catalog.EnabledGlobalTraceFlags?.Contains(2312) == true;
-            if (has9481 && !has2312)
-            {
-                opts = SwitchEstimatorPreservingEnvironment(opts, CardinalityEstimator.Legacy, opts.EffectiveCompatibilityLevel, catalog);
-            }
-            else if (has2312 && !has9481)
-            {
-                var est = opts.IsLegacyCeForcedByEnvironment
-                    ? (opts.EffectiveCompatibilityLevel >= 120 ? CardinalityEstimator.New : CardinalityEstimator.Legacy)
-                    : CardinalityEstimator.New;
-                opts = SwitchEstimatorPreservingEnvironment(opts, est, opts.EffectiveCompatibilityLevel, catalog);
-            }
-            else if (has9481 && has2312)
-            {
-                var defaultEst = opts.EffectiveCompatibilityLevel >= 120 ? CardinalityEstimator.New : CardinalityEstimator.Legacy;
-                opts = SwitchEstimatorPreservingEnvironment(opts, defaultEst, opts.EffectiveCompatibilityLevel, catalog);
-            }
+            opts = SwitchEstimatorPreservingEnvironment(opts, effectiveEstimator, effectiveLevel, catalog);
         }
 
         if (StatementHints.UsesHint(hints, "ASSUME_FULL_INDEPENDENCE_FOR_FILTER_ESTIMATES")
@@ -1491,8 +1463,15 @@ public static class PlanRegressionAnalyzer
         double? bestCost = null;
         var acceptableCeiling = oldTrueCost * 1.10;
 
+        var statementTraceFlags = StatementHints.QueryTraceOnFlags(hints);
         foreach (var (hintName, apply) in CandidateFixHints)
         {
+            if (string.Equals(hintName, "FORCE_LEGACY_CARDINALITY_ESTIMATION", StringComparison.Ordinal)
+                && statementTraceFlags.Contains(2312))
+            {
+                continue;
+            }
+
             var candidateOpts = apply(targetOptions);
             var candidateResult = OptimizeCandidate(normalized, colRefs, registry, scaledCatalog, candidateOpts, targetCostCtx, hints);
             if (candidateResult.Plan is null)
@@ -1544,9 +1523,16 @@ public static class PlanRegressionAnalyzer
         }
 
         var curLevel = currentOptions.EffectiveCompatibilityLevel;
-        if (SupportedCompatLevels.Contains(curLevel) && curLevel < targetOptions.EffectiveCompatibilityLevel)
+        if (SupportedCompatLevels.Contains(curLevel)
+            && curLevel < targetOptions.EffectiveCompatibilityLevel
+            && scaledCatalog.EnabledGlobalTraceFlags?.Contains(11041) != true)
         {
-            var compatEst = curLevel < 120 ? CardinalityEstimator.Legacy : targetOptions.Estimator;
+            var compatEnv = OptimizerEnvironment.From(scaledCatalog).Retarget(
+                curLevel,
+                targetOptions.ScopedLegacyCardinalityEstimation ?? targetOptions.IsLegacyCeForcedByEnvironment,
+                ignoreStatementPins: false);
+            var compatEst = compatEnv.ForStatement(hints).Estimator
+                ?? (curLevel < 120 ? CardinalityEstimator.Legacy : targetOptions.Estimator);
             var compatOpts = SwitchEstimatorPreservingEnvironment(targetOptions, compatEst, curLevel, scaledCatalog);
             var compatCostCtx = CostModelContext.From(scaledCatalog, statementMaxDop, curLevel, batchModeDisabledByHint);
             var compatResult = OptimizeCandidate(normalized, colRefs, registry, scaledCatalog, compatOpts, compatCostCtx, hints);

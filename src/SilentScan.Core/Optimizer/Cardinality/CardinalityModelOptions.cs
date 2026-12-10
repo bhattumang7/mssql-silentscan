@@ -26,7 +26,8 @@ public sealed record CardinalityModelOptions(
     bool ForceMstvfOneRow = false,
     double? MstvfRowOverride = null,
     bool InterleavedExecutionEnabled = true,
-    bool IsLegacyCeForcedByEnvironment = false)
+    bool IsLegacyCeForcedByEnvironment = false,
+    bool? ScopedLegacyCardinalityEstimation = null)
 {
     public static CardinalityModelOptions Legacy(int compatibilityLevel = 110) => new(
         Estimator: CardinalityEstimator.Legacy,
@@ -104,7 +105,8 @@ public sealed record CardinalityModelOptions(
             MstvfRowOverride: mstvfOverride,
             InterleavedExecutionEnabled: interleavedExecution,
             IsLegacyCeForcedByEnvironment: (catalog.LegacyCardinalityEstimationEnabled == true || model.TraceFlagActive(9481) == Knowledge.Yes)
-                && model.TraceFlagActive(2312) != Knowledge.Yes);
+                && model.TraceFlagActive(2312) != Knowledge.Yes,
+            ScopedLegacyCardinalityEstimation: catalog.LegacyCardinalityEstimationEnabled);
     }
 
     private static FilterCombinationStrategy ResolveFilterStrategy(
