@@ -557,6 +557,32 @@ public sealed class OptimizerIrUnitTests
         var topUnionOpt = CascadesEngine.Optimize(ParseSelect(topUnionSql), catalog, ce170, costCtx with { EffectiveDop = 1 }, registry);
         Assert.NotNull(topUnionOpt.Plan);
         Assert.Equal(PhysicalOperatorKind.Top, topUnionOpt.Plan!.Kind);
+
+        var safeLeftExpr = ParseScalarExpression("LEFT(N'abcdef', 3)");
+        var targetVarchar5 = new SqlType(SqlTypeCategory.VarChar, Length: 5, Collation: new Collation("SQL_Latin1_General_CP1_CI_AS"));
+        var sourceNVarChar50 = new SqlType(SqlTypeCategory.NVarChar, Length: 50, Collation: new Collation("SQL_Latin1_General_CP1_CI_AS"));
+        Assert.Null(SilentScan.Core.Rules.WriteLossClassifier.Classify(targetVarchar5, sourceNVarChar50, safeLeftExpr, isVariableTarget: false));
+
+        var unsafeUnicodeExpr = ParseScalarExpression("N'αβγ'");
+        Assert.Equal(
+            SilentScan.Core.Predicates.WriteLossKind.UnicodeToNonUnicodeReplacement,
+            SilentScan.Core.Rules.WriteLossClassifier.Classify(targetVarchar5, sourceNVarChar50, unsafeUnicodeExpr, isVariableTarget: false));
+
+        var praResult = PlanRegressionAnalyzer.AnalyzeStatement(
+            ParseSelect("SELECT OrderId, Payload FROM dbo.Orders WHERE CategoryCode = 5 OPTION (MAXDOP 1);"),
+            catalog,
+            new PlanRegressionRequest("pra.sql", ce170, ce170));
+        Assert.NotEqual(PlanMigrationVerdict.Unmodeled, praResult.Verdict);
+    }
+
+    private static ScalarExpression ParseScalarExpression(string exprSql)
+    {
+        var parsed = SqlScriptParser.ParseText("expr.sql", $"SELECT {exprSql};");
+        Assert.False(parsed.HasErrors);
+        var select = Assert.IsType<SelectStatement>(((TSqlScript)parsed.Fragment!).Batches[0].Statements[0]);
+        var spec = Assert.IsType<QuerySpecification>(select.QueryExpression);
+        var elem = Assert.IsType<SelectScalarExpression>(spec.SelectElements[0]);
+        return elem.Expression;
     }
 
     private static bool ContainsRelSpool(RelOp op) => op switch

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 using SilentScan.Core.Common;
+using SilentScan.Core.Optimizer.Engine.Migration;
 using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Rules;
@@ -40,7 +41,9 @@ public static partial class WriteLossClassifier
             }
             : operandType;
 
-        if (IsUnicodeReplacementRisk(collated, effectiveSource, literal) && !IsProvablyRepresentable(collated, sourceExpression, effectiveOperandType))
+        if (IsUnicodeReplacementRisk(collated, effectiveSource, literal)
+            && !IsProvablyRepresentable(collated, sourceExpression, effectiveOperandType)
+            && !WriteLossDomainBridge.IsProvablySafeFromUnicodeLoss(sourceExpression, collated))
         {
             return Predicates.WriteLossKind.UnicodeToNonUnicodeReplacement;
         }
@@ -76,7 +79,8 @@ public static partial class WriteLossClassifier
             || IsBinaryTruncationOfFixedSizeValue(collated, effectiveSource, literal, IsNegated(sourceExpression))
             || IsFixedSizeTruncationOfBinaryValue(collated, effectiveSource, literal)
             || IsIntegerTooLongForString(collated, effectiveSource, literal, IsNegated(sourceExpression))
-            || ExceedsDeclaredLength(collated, effectiveSource, sourceExpression, isVariableTarget, effectiveOperandType))
+            || (ExceedsDeclaredLength(collated, effectiveSource, sourceExpression, isVariableTarget, effectiveOperandType)
+                && !WriteLossDomainBridge.IsProvablyWithinStringLength(sourceExpression, collated)))
         {
             return Predicates.WriteLossKind.LengthTruncation;
         }

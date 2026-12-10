@@ -1,9 +1,12 @@
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 using SilentScan.Core.Catalog;
 using SilentScan.Core.Common;
+using SilentScan.Core.Optimizer.Algebrizer;
 using SilentScan.Core.Optimizer.Cardinality;
 using SilentScan.Core.Optimizer.Cascades;
 using SilentScan.Core.Optimizer.Costing;
+using SilentScan.Core.Optimizer.Engine;
+using SilentScan.Core.Optimizer.Ir;
 using SilentScan.Core.Parsing;
 
 namespace SilentScan.Core.Optimizer.Migration;
@@ -1076,9 +1079,37 @@ public static class PlanRegressionAnalyzer
         var oldCostCtx = CostModelContext.From(scaledCatalog, statementMaxDop, currentOptions.EffectiveCompatibilityLevel, batchModeDisabledByHint);
         var newCostCtx = CostModelContext.From(scaledCatalog, statementMaxDop, targetOptions.EffectiveCompatibilityLevel, batchModeDisabledByHint);
 
-        var logicalTree = QueryToLogicalTreeBuilder.BuildFromStatement(statement, scaledCatalog);
-        var oldResult = CascadesOptimizer.OptimizeLogical(logicalTree, currentOptions, oldCostCtx, hints);
-        var newResult = CascadesOptimizer.OptimizeLogical(logicalTree, targetOptions, newCostCtx, hints);
+        var bound = SqlAlgebrizer.Bind(statement, scaledCatalog);
+        var normalized = QueryNormalizer.Normalize(bound.Root, bound.ColRefs, scaledCatalog);
+        var registry = EngineRuleRegistry.CreateDefault();
+        var hintList = hints as IReadOnlyList<OptimizerHint> ?? [.. hints];
+
+        OptimizationResult oldResult;
+        OptimizationResult newResult;
+        ILogicalOp? fallbackTree = null;
+        var usedNewEngine = false;
+
+        if (normalized is not RelUnmodeled)
+        {
+            oldResult = CascadesEngine.OptimizeRelOp(normalized, bound.ColRefs, currentOptions, oldCostCtx, registry, hintList, scaledCatalog);
+            newResult = CascadesEngine.OptimizeRelOp(normalized, bound.ColRefs, targetOptions, newCostCtx, registry, hintList, scaledCatalog);
+            if (!oldResult.IsUnmodeled && !newResult.IsUnmodeled && oldResult.Plan is not null && newResult.Plan is not null)
+            {
+                usedNewEngine = true;
+            }
+            else
+            {
+                fallbackTree = QueryToLogicalTreeBuilder.BuildFromStatement(statement, scaledCatalog);
+                oldResult = CascadesOptimizer.OptimizeLogical(fallbackTree, currentOptions, oldCostCtx, hints);
+                newResult = CascadesOptimizer.OptimizeLogical(fallbackTree, targetOptions, newCostCtx, hints);
+            }
+        }
+        else
+        {
+            fallbackTree = QueryToLogicalTreeBuilder.BuildFromStatement(statement, scaledCatalog);
+            oldResult = CascadesOptimizer.OptimizeLogical(fallbackTree, currentOptions, oldCostCtx, hints);
+            newResult = CascadesOptimizer.OptimizeLogical(fallbackTree, targetOptions, newCostCtx, hints);
+        }
 
         if (oldResult.IsUnmodeled || newResult.IsUnmodeled || oldResult.Plan is null || newResult.Plan is null)
         {
@@ -1109,7 +1140,10 @@ public static class PlanRegressionAnalyzer
         if (verdict == PlanMigrationVerdict.Regression)
         {
             (recommendedHint, fixedCost) = FindBestFixHint(
-                logicalTree,
+                usedNewEngine ? normalized : null,
+                usedNewEngine ? bound.ColRefs : null,
+                usedNewEngine ? registry : null,
+                fallbackTree,
                 hints,
                 scaledCatalog,
                 statementMaxDop,
@@ -1226,8 +1260,30 @@ public static class PlanRegressionAnalyzer
         return opts;
     }
 
+    private static OptimizationResult OptimizeCandidate(
+        RelOp? normalized,
+        ColRefTable? colRefs,
+        EngineRuleRegistry? registry,
+        ILogicalOp? fallbackTree,
+        DatabaseCatalog scaledCatalog,
+        CardinalityModelOptions opts,
+        CostModelContext costCtx,
+        IList<OptimizerHint> hints)
+    {
+        if (normalized is not null && colRefs is not null && registry is not null)
+        {
+            var hintList = hints as IReadOnlyList<OptimizerHint> ?? [.. hints];
+            return CascadesEngine.OptimizeRelOp(normalized, colRefs, opts, costCtx, registry, hintList, scaledCatalog);
+        }
+
+        return CascadesOptimizer.OptimizeLogical(fallbackTree!, opts, costCtx, hints);
+    }
+
     private static (string? Hint, double? FixedCost) FindBestFixHint(
-        ILogicalOp logicalTree,
+        RelOp? normalized,
+        ColRefTable? colRefs,
+        EngineRuleRegistry? registry,
+        ILogicalOp? logicalTree,
         IList<OptimizerHint> hints,
         DatabaseCatalog scaledCatalog,
         int? statementMaxDop,
@@ -1245,7 +1301,7 @@ public static class PlanRegressionAnalyzer
         foreach (var (hintName, apply) in CandidateFixHints)
         {
             var candidateOpts = apply(targetOptions);
-            var candidateResult = CascadesOptimizer.OptimizeLogical(logicalTree, candidateOpts, targetCostCtx, hints);
+            var candidateResult = OptimizeCandidate(normalized, colRefs, registry, logicalTree, scaledCatalog, candidateOpts, targetCostCtx, hints);
             if (candidateResult.Plan is null)
             {
                 continue;
@@ -1262,7 +1318,7 @@ public static class PlanRegressionAnalyzer
         if (targetCostCtx.BatchModeEnabled)
         {
             var noBatchCtx = targetCostCtx with { BatchModeEnabled = false };
-            var noBatchResult = CascadesOptimizer.OptimizeLogical(logicalTree, targetOptions, noBatchCtx, hints);
+            var noBatchResult = OptimizeCandidate(normalized, colRefs, registry, logicalTree, scaledCatalog, targetOptions, noBatchCtx, hints);
             if (noBatchResult.Plan is not null)
             {
                 var noBatchTrue = RecostPlan(noBatchResult.Plan, empirical, noBatchCtx).Cost.SubtreeCost;
@@ -1284,7 +1340,7 @@ public static class PlanRegressionAnalyzer
             .. hints,
             new UseHintList { Hints = { new StringLiteral { Value = "DISABLE_OPTIMIZER_ROWGOAL" } } },
         ];
-        var noRowGoalResult = CascadesOptimizer.OptimizeLogical(logicalTree, targetOptions, targetCostCtx, rowGoalHints);
+        var noRowGoalResult = OptimizeCandidate(normalized, colRefs, registry, logicalTree, scaledCatalog, targetOptions, targetCostCtx, rowGoalHints);
         if (noRowGoalResult.Plan is not null)
         {
             var noRowGoalTrue = RecostPlan(noRowGoalResult.Plan, empirical, targetCostCtx).Cost.SubtreeCost;
@@ -1301,7 +1357,7 @@ public static class PlanRegressionAnalyzer
                 ? CardinalityModelOptions.Legacy(curLevel)
                 : targetOptions with { EffectiveCompatibilityLevel = curLevel };
             var compatCostCtx = CostModelContext.From(scaledCatalog, statementMaxDop, curLevel, batchModeDisabledByHint);
-            var compatResult = CascadesOptimizer.OptimizeLogical(logicalTree, compatOpts, compatCostCtx, hints);
+            var compatResult = OptimizeCandidate(normalized, colRefs, registry, logicalTree, scaledCatalog, compatOpts, compatCostCtx, hints);
             if (compatResult.Plan is not null)
             {
                 var compatTrue = RecostPlan(compatResult.Plan, empirical, targetCostCtx).Cost.SubtreeCost;
