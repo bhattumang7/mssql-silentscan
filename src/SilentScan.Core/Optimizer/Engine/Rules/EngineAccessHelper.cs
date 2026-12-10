@@ -66,13 +66,8 @@ internal static class EngineAccessHelper
         return EquatableList.From(keys);
     }
 
-    public static bool IndexCovers(CatalogTable table, CatalogIndex index, IReadOnlyList<ColRefId> requiredCols, ColRefTable colRefs)
+    public static HashSet<string> GetAvailableColumns(CatalogTable table, CatalogIndex index)
     {
-        if (requiredCols.Count == 0 || index.IsClustered)
-        {
-            return true;
-        }
-
         var available = new HashSet<string>(index.KeyColumns, StringComparer.OrdinalIgnoreCase);
         foreach (var inc in index.IncludedColumns)
         {
@@ -88,6 +83,17 @@ internal static class EngineAccessHelper
             }
         }
 
+        return available;
+    }
+
+    public static bool IndexCovers(CatalogTable table, CatalogIndex index, IReadOnlyList<ColRefId> requiredCols, ColRefTable colRefs)
+    {
+        if (requiredCols.Count == 0 || index.IsClustered)
+        {
+            return true;
+        }
+
+        var available = GetAvailableColumns(table, index);
         foreach (var colId in requiredCols)
         {
             var name = colRefs.Get(colId).BaseColumnName;

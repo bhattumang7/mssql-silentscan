@@ -1,6 +1,7 @@
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 using SilentScan.Core.Catalog;
 using SilentScan.Core.Lineage;
+using SilentScan.Core.Optimizer.Engine.Rules;
 using SilentScan.Core.Parsing;
 using SilentScan.Core.Predicates.Normalization;
 using SilentScan.Core.TypeInference;
@@ -261,10 +262,7 @@ public static class IndexCoverageScanner
                 return;
             }
 
-            var indexColumns = index.KeyColumns
-                .Concat(index.IncludedColumns)
-                .Concat(clusteringKeyColumns)
-                .ToHashSet(Catalog.IdentifierComparer);
+            var indexColumns = EngineAccessHelper.GetAvailableColumns(table, index);
 
             var uncoveredColumns = allReferencedColumns
                 .Where(c => Catalog.IdentifierComparer.Equals(c.Table, table.QualifiedName))

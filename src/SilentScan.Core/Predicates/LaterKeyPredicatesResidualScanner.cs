@@ -1,6 +1,8 @@
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 using SilentScan.Core.Catalog;
 using SilentScan.Core.Lineage;
+using SilentScan.Core.Optimizer.Algebrizer;
+using SilentScan.Core.Optimizer.Ir;
 using SilentScan.Core.Parsing;
 
 namespace SilentScan.Core.Predicates;
@@ -49,6 +51,16 @@ public static class LaterKeyPredicatesResidualScanner
             if (statement.WhereConditionIsUnsatisfiable() || hints.OfType<TableHintsOptimizerHint>().Any())
             {
                 return;
+            }
+
+            if (statement.Node is TSqlStatement tsqlStmt)
+            {
+                var bound = SqlAlgebrizer.Bind(tsqlStmt, Catalog);
+                if (bound.Root is not RelUnmodeled
+                    && QueryNormalizer.Normalize(bound.Root, bound.ColRefs, Catalog) is RelConstTableGet { RowCount: 0 })
+                {
+                    return;
+                }
             }
 
             var recompiles = hints.Any(hint => hint.HintKind == OptimizerHintKind.Recompile);
