@@ -860,19 +860,13 @@ public static class FilterCardinalityEstimator
                 return Math.Min(uniqueCap, jointFilteredSel);
             }
 
-            if (statFilterConjuncts.Count > 0 && remainingConjuncts.Any(rem => !TargetsColumn(rem, keyCol) && statFilterConjuncts.Any(sc => FilterPredicateSubsumption.ConjunctSubsumes(rem, sc))))
+            var adjusted = jointFilteredSel;
+            foreach (var otherSel in otherConjuncts)
             {
-                var adjusted = jointFilteredSel;
-                foreach (var otherSel in otherConjuncts)
-                {
-                    adjusted *= otherSel;
-                }
-
-                return Math.Min(uniqueCap, CardinalityConstants.ClampSelectivity(adjusted));
+                adjusted *= otherSel;
             }
 
-            otherConjuncts.Insert(0, jointFilteredSel);
-            return Math.Min(uniqueCap, CombineAnd(otherConjuncts, options));
+            return Math.Min(uniqueCap, CardinalityConstants.ClampSelectivity(adjusted));
         }
 
         if (TryEstimateWithMultiColumnDensity(table, merged, tableRows, options, out var multiDensitySel))
@@ -1340,9 +1334,16 @@ public static class FilterCardinalityEstimator
             return false;
         }
 
+        if (options.Estimator == CardinalityEstimator.New && eqPreds.Count != predicates.Count)
+        {
+            return false;
+        }
+
         var densityMatch = HistogramEvaluator.FindMultiColumnDensityWithLead(table, cols);
         var matchedEqPreds = eqPreds;
-        if ((densityMatch is null || densityMatch.Value.Density <= 0) && cols.Count > 2)
+        if (options.Estimator == CardinalityEstimator.Legacy
+            && (densityMatch is null || densityMatch.Value.Density <= 0)
+            && cols.Count > 2)
         {
             var foundSubset = false;
             for (var i = 0; i < cols.Count && !foundSubset; i++)

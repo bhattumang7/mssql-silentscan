@@ -212,6 +212,14 @@ public sealed class CardinalityEstimatorUnitTests
         var orRows = FilterCardinalityEstimator.EstimateRows(table, orPred, opts160);
         Assert.Equal(200.0, orRows, 1);
 
+        var andCovered = new AndFilterPredicate(
+        [
+            new ColumnComparisonPredicate("K", ComparisonOperator.Equal, 1),
+            new ColumnComparisonPredicate("M", ComparisonOperator.Equal, 2),
+        ]);
+        var andCoveredRows = FilterCardinalityEstimator.EstimateRows(table, andCovered, opts160);
+        Assert.Equal(50.0, andCoveredRows, 1);
+
         var andWithExtra = new AndFilterPredicate(
         [
             new ColumnComparisonPredicate("K", ComparisonOperator.Equal, 1),
@@ -219,7 +227,7 @@ public sealed class CardinalityEstimatorUnitTests
             new ColumnComparisonPredicate("R", ComparisonOperator.GreaterThan, 10),
         ]);
         var andRows = FilterCardinalityEstimator.EstimateRows(table, andWithExtra, opts160);
-        Assert.InRange(andRows, 10.0, 60.0);
+        Assert.InRange(andRows, 6.0, 9.0);
 
         var disjointStat = new CatalogStatisticsInfo(
             "ST_K2",
@@ -813,5 +821,78 @@ public sealed class CardinalityEstimatorUnitTests
 
         var mixedGb = GroupByAndTopCardinalityEstimator.EstimateGroupBy(t1, ["A", "NoStat"], 10_000.0, 10_000.0, legacy110);
         Assert.InRange(mixedGb, 900.0, 1_150.0);
+    }
+
+    [Fact]
+    public void Pass6Ce_BaseContainmentSemiScaling_LegacyMultiColEquijoin_CiStringKeys_AndSubsumptionGuards()
+    {
+        var intType = new SqlType(SqlTypeCategory.Int);
+        var vcType = new SqlType(SqlTypeCategory.VarChar, 20);
+        var new170 = CardinalityModelOptions.New(170);
+        var legacy110 = CardinalityModelOptions.Legacy(110);
+
+        var t1 = new CatalogTable(
+            "dbo", "P6T1", CatalogTableKind.Table,
+            [new CatalogColumn("A", intType, false, false, false, false), new CatalogColumn("B", intType, false, false, false, false), new CatalogColumn("S", vcType, false, false, false, false)],
+            [], "dbo.P6T1", 0,
+            Statistics:
+            [
+                new CatalogStatisticsInfo("ST_1A", false, false, ["A"], Properties: new CatalogStatisticsProperties(1000, 1000, 2, 1000, 0),
+                    HistogramStepsRaw: [new CatalogHistogramStep(1, "1", 0.0, 10.0, 0.0, 10.0), new CatalogHistogramStep(100, "100", 980.0, 10.0, 98.0, 10.0)],
+                    DensityVectorRaw: [new CatalogDensityVectorEntry(["A"], 0.01, 4.0)]),
+                new CatalogStatisticsInfo("ST_1B", false, false, ["B"], Properties: new CatalogStatisticsProperties(1000, 1000, 2, 1000, 0),
+                    HistogramStepsRaw: [new CatalogHistogramStep(1, "1", 0.0, 20.0, 0.0, 20.0), new CatalogHistogramStep(50, "50", 960.0, 20.0, 48.0, 20.0)],
+                    DensityVectorRaw: [new CatalogDensityVectorEntry(["B"], 0.02, 4.0)]),
+                new CatalogStatisticsInfo("ST_1S", false, false, ["S"], Properties: new CatalogStatisticsProperties(1000, 1000, 2, 1000, 0),
+                    HistogramStepsRaw: [new CatalogHistogramStep("apple", "apple", 0.0, 200.0, 0.0, 200.0), new CatalogHistogramStep("zebra", "zebra", 0.0, 800.0, 0.0, 800.0)]),
+            ],
+            RowCount: 1000);
+        var t2 = new CatalogTable(
+            "dbo", "P6T2", CatalogTableKind.Table,
+            [new CatalogColumn("A", intType, false, false, false, false), new CatalogColumn("B", intType, false, false, false, false)],
+            [], "dbo.P6T2", 0,
+            Statistics:
+            [
+                new CatalogStatisticsInfo("ST_2A", false, false, ["A"], Properties: new CatalogStatisticsProperties(500, 500, 2, 500, 0),
+                    HistogramStepsRaw: [new CatalogHistogramStep(1, "1", 0.0, 5.0, 0.0, 5.0), new CatalogHistogramStep(100, "100", 490.0, 5.0, 98.0, 5.0)],
+                    DensityVectorRaw: [new CatalogDensityVectorEntry(["A"], 0.01, 4.0)]),
+                new CatalogStatisticsInfo("ST_2B", false, false, ["B"], Properties: new CatalogStatisticsProperties(500, 500, 2, 500, 0),
+                    HistogramStepsRaw: [new CatalogHistogramStep(1, "1", 0.0, 10.0, 0.0, 10.0), new CatalogHistogramStep(50, "50", 480.0, 10.0, 48.0, 10.0)],
+                    DensityVectorRaw: [new CatalogDensityVectorEntry(["B"], 0.02, 4.0)]),
+            ],
+            RowCount: 500);
+
+        var existsFiltered = JoinCardinalityEstimator.EstimateRows(
+            new JoinInput(t1, 1000.0, 1000.0),
+            new JoinInput(t2, 500.0, 10.0),
+            [new JoinPredicate("A", "A", ComparisonOperator.Equal)],
+            JoinKind.LeftSemi,
+            new170);
+        Assert.InRange(existsFiltered, 90.0, 105.0);
+
+        var notExistsFiltered = JoinCardinalityEstimator.EstimateRows(
+            new JoinInput(t1, 1000.0, 1000.0),
+            new JoinInput(t2, 500.0, 10.0),
+            [new JoinPredicate("A", "A", ComparisonOperator.Equal)],
+            JoinKind.LeftAntiSemi,
+            new170);
+        Assert.InRange(notExistsFiltered, 895.0, 910.0);
+
+        var legMulti = JoinCardinalityEstimator.EstimateRows(
+            new JoinInput(t1, 1000.0, 1000.0),
+            new JoinInput(t2, 500.0, 500.0),
+            [new JoinPredicate("A", "A", ComparisonOperator.Equal), new JoinPredicate("B", "B", ComparisonOperator.Equal)],
+            JoinKind.Inner,
+            legacy110);
+        Assert.InRange(legMulti, 95.0, 105.0);
+
+        Assert.Equal(200.0, FilterCardinalityEstimator.EstimateRows(t1, new ColumnComparisonPredicate("S", ComparisonOperator.Equal, "APPLE"), new170), 1);
+
+        Assert.False(FilterPredicateSubsumption.ConjunctSubsumes(
+            new ColumnInListPredicate("A", [10], IsNot: true),
+            new ColumnComparisonPredicate("A", ComparisonOperator.GreaterThan, 5)));
+        Assert.False(FilterPredicateSubsumption.ConjunctSubsumes(
+            new ColumnComparisonPredicate("A", ComparisonOperator.NotEqual, 5, IsDistinctFrom: true),
+            new ColumnComparisonPredicate("A", ComparisonOperator.NotEqual, 5)));
     }
 }

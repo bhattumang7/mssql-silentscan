@@ -80,6 +80,11 @@ public static class HistogramEvaluator
             }
 
             var hasRemainingOnKey = remaining.Any(r => PredicateTargetsColumn(r, stat.KeyColumns[0]));
+            if (!hasRemainingOnKey && remaining.Count > 0)
+            {
+                continue;
+            }
+
             var statRows = TotalHistogramRows(stat, table.RowCount ?? 1.0);
             if (bestStat is null
                 || (hasRemainingOnKey && !bestHasRemainingOnKey)
@@ -670,6 +675,11 @@ public static class HistogramEvaluator
         if (right is null)
         {
             return 1;
+        }
+
+        if (left is string ls && right is string rs)
+        {
+            return string.Compare(ls, rs, StringComparison.OrdinalIgnoreCase);
         }
 
         if (left.GetType() == right.GetType() && left is IComparable comparable)

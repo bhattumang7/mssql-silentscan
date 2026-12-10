@@ -180,6 +180,7 @@ public static class FilterPredicateSubsumption
     private static bool ComparisonSubsumedBy(IFilterPredicate queryConjunct, ColumnComparisonPredicate reqCmp)
     {
         if (queryConjunct is ColumnComparisonPredicate { IsUnknownVariable: false, ConstantValue: not null } qCmp
+            && !(qCmp.IsDistinctFrom && qCmp.Operator == ComparisonOperator.NotEqual)
             && string.Equals(qCmp.ColumnName, reqCmp.ColumnName, StringComparison.OrdinalIgnoreCase))
         {
             var cmp = HistogramEvaluator.CompareKeys(qCmp.ConstantValue, reqCmp.ConstantValue);
@@ -218,7 +219,7 @@ public static class FilterPredicateSubsumption
             };
         }
 
-        if (queryConjunct is ColumnInListPredicate { HasUnknownVariables: false, Values.Count: > 0 } qIn
+        if (queryConjunct is ColumnInListPredicate { IsNot: false, HasUnknownVariables: false, Values.Count: > 0 } qIn
             && string.Equals(qIn.ColumnName, reqCmp.ColumnName, StringComparison.OrdinalIgnoreCase))
         {
             return qIn.Values.All(v => v is not null

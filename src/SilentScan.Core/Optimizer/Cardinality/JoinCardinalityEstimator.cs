@@ -142,7 +142,17 @@ public static class JoinCardinalityEstimator
         var selectivity = 1.0;
         if (eqPreds.Count > 1)
         {
-            selectivity *= EstimateMultiColumnEquijoinSelectivity(left, right, eqPreds, options);
+            if (options.Estimator == CardinalityEstimator.Legacy)
+            {
+                foreach (var eq in eqPreds)
+                {
+                    selectivity *= EstimateSinglePredicateInnerSelectivity(left, right, eq, options);
+                }
+            }
+            else
+            {
+                selectivity *= EstimateMultiColumnEquijoinSelectivity(left, right, eqPreds, options);
+            }
         }
         else if (eqPreds.Count == 1)
         {
@@ -281,8 +291,21 @@ public static class JoinCardinalityEstimator
             var exposedRows = useSimple ? exposed.FilteredRows : exposed.BaseRows;
             var otherRows = useSimple ? other.FilteredRows : other.BaseRows;
             var dExposed = GroupByAndTopCardinalityEstimator.EstimateGroupBy(exposed.Table, exposedCols, exposed.BaseRows, exposedRows, options);
-            var dOther = GroupByAndTopCardinalityEstimator.EstimateGroupBy(other.Table, otherCols, other.BaseRows, otherRows, options);
-            var multiSel = CardinalityConstants.ClampSelectivity(Math.Min(dExposed, dOther) / Math.Max(1.0, dExposed));
+            var dOtherBase = GroupByAndTopCardinalityEstimator.EstimateGroupBy(other.Table, otherCols, other.BaseRows, otherRows, options);
+            var multiSel = CardinalityConstants.ClampSelectivity(Math.Min(dExposed, dOtherBase) / Math.Max(1.0, dExposed));
+            if (!useSimple && other.FilteredRows < other.BaseRows)
+            {
+                if (other.FilteredRows <= 0.0)
+                {
+                    multiSel = 0.0;
+                }
+                else
+                {
+                    var dOtherFilt = GroupByAndTopCardinalityEstimator.ScaleDistinctCountForFilter(other.BaseRows, dOtherBase, other.FilteredRows);
+                    multiSel = CardinalityConstants.ClampSelectivity(multiSel * Math.Clamp(dOtherFilt / Math.Max(1.0, dOtherBase), 0.0, 1.0));
+                }
+            }
+
             foreach (var eq in eqPreds)
             {
                 multiSel = Math.Min(multiSel, EstimateSingleSemiJoinEqualitySelectivity(exposed, other, eq, isLeftExposed, useSimple, options));
@@ -321,7 +344,20 @@ public static class JoinCardinalityEstimator
         if (exposedStat is not null && otherStat is not null
             && exposedStat.HistogramSteps.Count > 0 && otherStat.HistogramSteps.Count > 0)
         {
-            return EstimateHistogramSemiJoinSelectivity(exposed, other, exposedStat, otherStat, useSimple);
+            var histSel = EstimateHistogramSemiJoinSelectivity(exposed, other, exposedStat, otherStat, useSimple);
+            if (!useSimple && other.FilteredRows < other.BaseRows)
+            {
+                if (other.FilteredRows <= 0.0)
+                {
+                    return 0.0;
+                }
+
+                var dOtherBase = Math.Max(1.0, HistogramEvaluator.DistinctCount(otherStat, Math.Max(1.0, other.BaseRows)));
+                var dOtherFilt = GroupByAndTopCardinalityEstimator.ScaleDistinctCountForFilter(other.BaseRows, dOtherBase, other.FilteredRows);
+                return CardinalityConstants.ClampSelectivity(histSel * Math.Clamp(dOtherFilt / dOtherBase, 0.0, 1.0));
+            }
+
+            return histSel;
         }
 
         var resolvedExposed = ResolveJoinColumnDistinct(exposed, exposedCol, exposedStat, useSimple);
@@ -336,7 +372,19 @@ public static class JoinCardinalityEstimator
         var dExposed = resolvedExposed ?? Math.Sqrt(cExposed);
         var dOther = resolvedOther ?? Math.Sqrt(cOther);
 
-        return CardinalityConstants.ClampSelectivity(Math.Min(dExposed, dOther) / Math.Max(1.0, dExposed));
+        var baseSel = CardinalityConstants.ClampSelectivity(Math.Min(dExposed, dOther) / Math.Max(1.0, dExposed));
+        if (!useSimple && other.FilteredRows < other.BaseRows)
+        {
+            if (other.FilteredRows <= 0.0)
+            {
+                return 0.0;
+            }
+
+            var dOtherFilt = GroupByAndTopCardinalityEstimator.ScaleDistinctCountForFilter(other.BaseRows, dOther, other.FilteredRows);
+            return CardinalityConstants.ClampSelectivity(baseSel * Math.Clamp(dOtherFilt / Math.Max(1.0, dOther), 0.0, 1.0));
+        }
+
+        return baseSel;
     }
 
     private static double EstimateHistogramSemiJoinSelectivity(
@@ -604,24 +652,32 @@ public static class JoinCardinalityEstimator
         List<CatalogHistogramStep> leftSteps,
         List<CatalogHistogramStep> rightSteps)
     {
-        var coarser = leftSteps.Count <= rightSteps.Count ? leftSteps : rightSteps;
-        var finer = leftSteps.Count <= rightSteps.Count ? rightSteps : leftSteps;
-        var distinct = new List<object>(coarser.Count + 1);
-        foreach (var step in coarser)
+        var endpoints = new List<object>(4);
+        if (leftSteps.Count > 0)
         {
-            var key = step.RangeHighKey!;
-            if (distinct.Count == 0 || HistogramEvaluator.CompareKeys(distinct[^1], key) != 0)
+            endpoints.Add(leftSteps[0].RangeHighKey!);
+            if (leftSteps.Count > 1)
             {
-                distinct.Add(key);
+                endpoints.Add(leftSteps[^1].RangeHighKey!);
             }
         }
 
-        if (finer.Count > 0 && distinct.Count > 0)
+        if (rightSteps.Count > 0)
         {
-            var finerMax = finer[^1].RangeHighKey!;
-            if (HistogramEvaluator.CompareKeys(finerMax, distinct[^1]) > 0)
+            endpoints.Add(rightSteps[0].RangeHighKey!);
+            if (rightSteps.Count > 1)
             {
-                distinct.Add(finerMax);
+                endpoints.Add(rightSteps[^1].RangeHighKey!);
+            }
+        }
+
+        endpoints.Sort(HistogramEvaluator.CompareKeys);
+        var distinct = new List<object>(endpoints.Count);
+        foreach (var key in endpoints)
+        {
+            if (distinct.Count == 0 || HistogramEvaluator.CompareKeys(distinct[^1], key) != 0)
+            {
+                distinct.Add(key);
             }
         }
 
