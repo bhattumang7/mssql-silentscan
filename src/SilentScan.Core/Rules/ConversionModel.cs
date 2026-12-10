@@ -308,7 +308,7 @@ internal static class ConversionModel
         {
             (CollationSort.Binary1, CollationSort.Binary1) => true,
             (CollationSort.Binary2, CollationSort.Binary2) => true,
-            (CollationSort.Windows, CollationSort.Windows) => string.Equals(column.Collation!.Name, target.Collation!.Name, StringComparison.OrdinalIgnoreCase),
+            (CollationSort.Windows, CollationSort.Windows) => column.Collation!.EqualsForType(target.Collation!, isUnicode: true),
             _ => false,
         };
 

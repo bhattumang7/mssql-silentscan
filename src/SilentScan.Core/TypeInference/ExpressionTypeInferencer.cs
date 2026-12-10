@@ -250,7 +250,7 @@ public static class ExpressionTypeInferencer
             return ConcatenateBinary(AsConcatenationOperand(left), AsConcatenationOperand(right));
         }
 
-        return ResolveExactArithmetic(binary.BinaryExpressionType, left, right) ?? Combine(left, right);
+        return ResolveExactArithmetic(binary.BinaryExpressionType, left, right, binary.FirstExpression, binary.SecondExpression) ?? Combine(left, right);
     }
 
     private const int MaxSizedBinaryLength = 8000;
@@ -279,7 +279,12 @@ public static class ExpressionTypeInferencer
             : new SqlType(category, LengthKnown: false);
     }
 
-    private static SqlType? ResolveExactArithmetic(BinaryExpressionType op, SqlType? left, SqlType? right)
+    private static SqlType? ResolveExactArithmetic(
+        BinaryExpressionType op,
+        SqlType? left,
+        SqlType? right,
+        ScalarExpression? leftExpr = null,
+        ScalarExpression? rightExpr = null)
     {
         if (op is not (BinaryExpressionType.Add or BinaryExpressionType.Subtract or BinaryExpressionType.Multiply or BinaryExpressionType.Divide or BinaryExpressionType.Modulo))
         {
@@ -298,6 +303,16 @@ public static class ExpressionTypeInferencer
         else if (right?.Category == SqlTypeCategory.Decimal && TakesDecimalOperandShape(left))
         {
             left = right;
+        }
+
+        if (left?.Category == SqlTypeCategory.Decimal && TryNarrowIntegerLiteralToDecimal(rightExpr) is { } narrowedRight)
+        {
+            right = narrowedRight;
+        }
+
+        if (right?.Category == SqlTypeCategory.Decimal && TryNarrowIntegerLiteralToDecimal(leftExpr) is { } narrowedLeft)
+        {
+            left = narrowedLeft;
         }
 
         if (ExactNumericPrecisionScale(left) is not { } l || ExactNumericPrecisionScale(right) is not { } r)
@@ -471,9 +486,57 @@ public static class ExpressionTypeInferencer
         return CombineBranches(branches, resolveLeaf, typeAliases);
     }
 
+    private static SqlType? TryNarrowIntegerLiteralToDecimal(ScalarExpression? expression)
+    {
+        var current = expression;
+        while (current is not null)
+        {
+            switch (current)
+            {
+                case ParenthesisExpression paren:
+                    current = paren.Expression;
+                    break;
+                case UnaryExpression { UnaryExpressionType: UnaryExpressionType.Positive or UnaryExpressionType.Negative } unary:
+                    current = unary.Expression;
+                    break;
+                case IntegerLiteral literal:
+                    return new SqlType(SqlTypeCategory.Decimal, Precision: Math.Max(literal.Value.TrimStart('0').Length, 1), Scale: 0);
+                default:
+                    return null;
+            }
+        }
+
+        return null;
+    }
+
     private static SqlType? CombineBranches(
-        IEnumerable<ScalarExpression> branches, Func<ScalarExpression, SqlType?> resolveLeaf, IReadOnlyDictionary<string, SqlType>? typeAliases) =>
-        CombineAll(branches.Where(e => e is not NullLiteral).Select(e => Resolve(e, resolveLeaf, typeAliases)));
+        IEnumerable<ScalarExpression> branches, Func<ScalarExpression, SqlType?> resolveLeaf, IReadOnlyDictionary<string, SqlType>? typeAliases)
+    {
+        var resolved = new List<(ScalarExpression Expression, SqlType? Type)>();
+        foreach (var branch in branches)
+        {
+            if (branch is NullLiteral)
+            {
+                continue;
+            }
+
+            resolved.Add((branch, Resolve(branch, resolveLeaf, typeAliases)));
+        }
+
+        return MergeBranchTypes(resolved);
+    }
+
+    public static SqlType? MergeBranchTypes(IEnumerable<(ScalarExpression Expression, SqlType? Type)> branches)
+    {
+        var list = branches as IList<(ScalarExpression Expression, SqlType? Type)> ?? branches.ToList();
+        var hasDecimal = list.Any(b => b.Type is { Category: SqlTypeCategory.Decimal });
+        if (!hasDecimal)
+        {
+            return CombineAll(list.Select(b => b.Type));
+        }
+
+        return CombineAll(list.Select(b => TryNarrowIntegerLiteralToDecimal(b.Expression) ?? b.Type));
+    }
 
     public static SqlType? MergeBranchTypes(IEnumerable<SqlType?> branchTypes) => CombineAll(branchTypes);
 
