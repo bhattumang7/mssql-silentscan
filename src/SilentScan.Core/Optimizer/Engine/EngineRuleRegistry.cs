@@ -36,12 +36,18 @@ public sealed class EngineRuleRegistry
 
         registry.Register(new LeftOuterToInnerRule());
         registry.Register(new SelectPushThroughJoinRule());
+        registry.Register(new SelectOnSequenceProjectRule());
+        registry.Register(new MergeStackedSelectsRule());
         registry.Register(new JoinCommuteRule());
         registry.Register(new JoinAssociativityRule());
+        registry.Register(new FojToLojUnionLasjRule());
         registry.Register(new GbAggBeforeJoinRule());
+        registry.Register(new GbAggBelowUnionAllRule());
+        registry.Register(new GbAggJoinToSemiJoinRule());
         registry.Register(new GbAggOnEmptyRule());
         registry.Register(new RedundantDistinctRemovalRule());
         registry.Register(new ApplyDecorrelationRule());
+        registry.Register(new IndexedViewSubstitutionRule());
 
         registry.Register(new ConstTableScanRule());
         registry.Register(new GetToScanRule());
@@ -52,10 +58,14 @@ public sealed class EngineRuleRegistry
         registry.Register(new JoinToNestedLoopsRule());
         registry.Register(new SpoolForCorrelatedInnerRule());
         registry.Register(new JoinToHashJoinRule());
+        registry.Register(new ParallelJoinExchangeRule());
+        registry.Register(new BitmapFilterPushdownRule());
+        registry.Register(new AdaptiveJoinRule());
         registry.Register(new JoinToMergeJoinRule());
         registry.Register(new GroupByToAggregateRule());
         registry.Register(new LocalGlobalAggregateRule());
         registry.Register(new SequenceProjectToWindowRule());
+        registry.Register(new BatchModeWindowRule());
         registry.Register(new TopOverSortToTopNSortRule());
         registry.Register(new TopToPhysicalTopRule());
         registry.Register(new SortToPhysicalSortRule());

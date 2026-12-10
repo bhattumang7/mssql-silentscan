@@ -1,0 +1,79 @@
+using SilentScan.Core.Optimizer.Cardinality;
+using SilentScan.Core.Optimizer.Cascades;
+using SilentScan.Core.Optimizer.Costing;
+using SilentScan.Core.Optimizer.Ir;
+
+namespace SilentScan.Core.Optimizer.Engine.Rules;
+
+public sealed class AdaptiveJoinRule : IEngineRule
+{
+    public int RuleId { get; set; }
+
+    public string Name => "AdaptiveJoin";
+
+    public EngineRuleKind Kind => EngineRuleKind.Implementation;
+
+    public EngineStage Stages => EngineStage.Search1 | EngineStage.Search2;
+
+    public int Promise(EngineGroupExpr expr, EngineRuleContext context) => 11;
+
+    public bool Matches(EngineGroupExpr expr, EngineRuleContext context) =>
+        expr.Op is RelJoin { Kind: JoinKind.Inner or JoinKind.LeftOuter, IsApply: false } join
+        && expr.ChildGroupIds.Count == 2
+        && join.Predicates.Any(p => p.Operator == ComparisonOperator.Equal)
+        && context.CeOptions.EffectiveCompatibilityLevel >= 140
+        && context.CostContext.BatchModeEnabled
+        && !context.ForceLoop
+        && !context.ForceMerge;
+
+    public IEnumerable<EngineSubstitute> Apply(EngineGroupExpr expr, EngineRuleContext context)
+    {
+        var join = (RelJoin)expr.Op;
+        var leftId = expr.ChildGroupIds[0];
+        var rightId = expr.ChildGroupIds[1];
+        var leftGroup = context.Memo.GetGroup(leftId);
+        var rightGroup = context.Memo.GetGroup(rightId);
+
+        if (Math.Max(leftGroup.EstimatedRows, rightGroup.EstimatedRows) < CostConstants.BatchModeRowstoreThreshold)
+        {
+            yield break;
+        }
+
+        var group = context.Group;
+        var parallel = context.RequiredProperties.Parallel && context.CostContext.EffectiveDop > 1;
+        var ctx = parallel ? context.CostContext : context.CostContext with { EffectiveDop = 1 };
+
+        var childReq = new RequiredProperties(EquatableList<ColRefSortKey>.Empty, parallel, PreferBatchMode: true);
+        var buildPlan = context.OptimizeChild(leftId, childReq);
+        var probePlan = context.OptimizeChild(rightId, childReq);
+        if (buildPlan is null || probePlan is null)
+        {
+            yield break;
+        }
+
+        var eqCount = join.Predicates.Count(p => p.Operator == ComparisonOperator.Equal);
+        var cost = OperatorCostModel.CostHashJoin(
+            new JoinChildInput(buildPlan.Node.Cost, leftGroup.EstimatedRows, leftGroup.AverageRowBytes),
+            new JoinChildInput(probePlan.Node.Cost, rightGroup.EstimatedRows, rightGroup.AverageRowBytes),
+            group.EstimatedRows,
+            ctx,
+            new HashJoinOptions(HashKeyColumns: Math.Max(1, eqCount), BatchMode: true));
+
+        var joinPreds = EngineCardinalityBridge.ToJoinPredicates(join.Predicates, context.Memo.ColRefs);
+        var node = new PhysicalPlanNode(
+            PhysicalOperatorKind.HashJoin,
+            $"Adaptive Join ({join.Kind})",
+            group.EstimatedRows,
+            group.AverageRowBytes,
+            cost,
+            [buildPlan.Node, probePlan.Node],
+            new PhysicalPlanMetadata(JoinKind: join.Kind) { JoinPredicates = joinPreds })
+        {
+            IsParallel = parallel,
+            IsBatchMode = true,
+        };
+
+        yield return EngineSubstitute.FromPhysical(
+            new DeliveredPlan(node, EquatableList<ColRefSortKey>.Empty, ColRefSet.Empty, parallel, IsBatchMode: true));
+    }
+}

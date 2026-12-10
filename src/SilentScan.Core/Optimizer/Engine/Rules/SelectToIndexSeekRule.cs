@@ -1,3 +1,4 @@
+using SilentScan.Core.Optimizer.Algebrizer;
 using SilentScan.Core.Optimizer.Cardinality;
 using SilentScan.Core.Optimizer.Cascades;
 using SilentScan.Core.Optimizer.Costing;
@@ -77,6 +78,13 @@ public sealed class SelectToIndexSeekRule : IEngineRule
 
             var (seekPred, residualPred, eqBound) = EngineAccessHelper.SplitSargablePredicate(index, sel.Predicate, get.ColumnBindings);
             if (seekPred is null)
+            {
+                continue;
+            }
+
+            var leadingBinding = get.ColumnBindings.FirstOrDefault(b => string.Equals(b.ColumnName, index.KeyColumns[0], StringComparison.OrdinalIgnoreCase));
+            if (leadingBinding is not null
+                && ScalarTypeBinder.HasPlanAffectingImplicitConvertOnColumn(seekPred, leadingBinding.ColRef, context.Memo.ColRefs, context.CeOptions.EffectiveCompatibilityLevel))
             {
                 continue;
             }

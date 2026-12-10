@@ -376,6 +376,41 @@ public sealed class OptimizerIrUnitTests
         Assert.InRange(gbRows, 5.0, 15.0);
     }
 
+    [Fact]
+    public void ScalarTypeBinder_ValueDomainAnalyzer_And_DiagnosticsScanner_DetectLostSeeksAndPrecisionLoss()
+    {
+        var catalog = BuildSampleCatalog();
+        var orders = catalog.Find("dbo.Orders")!;
+        var colTable = new ColRefTable();
+        var vcCol = colTable.AllocateComputed("vc", new SqlType(SqlTypeCategory.VarChar, Length: 20), isNullable: false);
+        var nvcCol = colTable.AllocateComputed("nvc", new SqlType(SqlTypeCategory.NVarChar, Length: 50), isNullable: false);
+        var decCol = colTable.AllocateComputed("dec", new SqlType(SqlTypeCategory.Decimal, Precision: 18, Scale: 4), isNullable: false);
+        var dtoCol = colTable.AllocateComputed("dto", new SqlType(SqlTypeCategory.DateTimeOffset, Scale: 7), isNullable: false);
+        var intCol = colTable.AllocateComputed("i", new SqlType(SqlTypeCategory.Int), isNullable: false);
+
+        var badComp = new ScaComp(ComparisonOperator.Equal, new ScaColRef(vcCol), new ScaConst(123, new SqlType(SqlTypeCategory.Int), false));
+        Assert.True(ScalarTypeBinder.HasPlanAffectingImplicitConvertOnColumn(badComp, vcCol, colTable, 170));
+        var dynamicSeekComp = new ScaComp(ComparisonOperator.Equal, new ScaColRef(vcCol), new ScaConst("abc", new SqlType(SqlTypeCategory.NVarChar, Length: 10), false));
+        Assert.False(ScalarTypeBinder.HasPlanAffectingImplicitConvertOnColumn(dynamicSeekComp, vcCol, colTable, 170));
+
+        var left10 = new ScaIntrinsic("LEFT", EquatableList.Of<ScalarOp>(new ScaColRef(vcCol), new ScaConst(10, new SqlType(SqlTypeCategory.Int), false)));
+        Assert.Equal(ValueLossVerdict.Safe, ValueDomainAnalyzer.EvaluateAssignment(ValueDomainAnalyzer.Analyze(left10, colTable), new SqlType(SqlTypeCategory.VarChar, Length: 10)));
+        Assert.Equal(ValueLossVerdict.Safe, ValueDomainAnalyzer.EvaluateAssignment(ValueDomainAnalyzer.Analyze(new ScaColRef(intCol), colTable), new SqlType(SqlTypeCategory.VarChar, Length: 11)));
+        Assert.Equal(ValueLossVerdict.UnicodeReplacement, ValueDomainAnalyzer.EvaluateAssignment(ValueDomainAnalyzer.Analyze(new ScaColRef(nvcCol), colTable), new SqlType(SqlTypeCategory.VarChar, Length: 50)));
+        Assert.Equal(ValueLossVerdict.ScaleOrPrecisionLoss, ValueDomainAnalyzer.EvaluateAssignment(ValueDomainAnalyzer.Analyze(new ScaColRef(decCol), colTable), new SqlType(SqlTypeCategory.Decimal, Precision: 18, Scale: 2)));
+        Assert.Equal(ValueLossVerdict.OffsetDropped, ValueDomainAnalyzer.EvaluateAssignment(ValueDomainAnalyzer.Analyze(new ScaColRef(dtoCol), colTable), new SqlType(SqlTypeCategory.DateTime2, Scale: 7)));
+
+        var topNoOrderFindings = EngineDiagnosticsScanner.AnalyzeStatement(ParseSelect("SELECT TOP (5) OrderId FROM dbo.Orders;"), catalog);
+        Assert.Contains(topNoOrderFindings, f => f.RuleCode == "top-without-order-by");
+
+        var mergeStmt = (MergeStatement)((TSqlScript)SqlScriptParser.ParseText(
+            "merge.sql",
+            "MERGE dbo.Orders AS t USING dbo.Regions AS s ON t.RegionCode = s.RegionCode WHEN MATCHED THEN UPDATE SET t.CategoryCode = 1 WHEN NOT MATCHED THEN INSERT (OrderId, RegionCode, Payload) VALUES (99999, s.RegionCode, 'x');").Fragment!).Batches[0].Statements[0];
+        var mergeBound = SqlAlgebrizer.Bind(mergeStmt, catalog);
+        Assert.IsType<RelJoin>(mergeBound.Root);
+        _ = orders;
+    }
+
     private static RelJoin? FindFirstJoin(RelOp op) => op switch
     {
         RelJoin j => j,

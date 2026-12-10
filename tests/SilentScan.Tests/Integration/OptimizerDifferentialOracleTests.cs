@@ -181,6 +181,22 @@ public sealed class OptimizerDifferentialOracleTests : IAsyncLifetime
         var legacyCeModel = CascadesEngine.Optimize(ParseSelect(legacyCeSql), catalog, CardinalityModelOptions.Legacy(110), costCtx, registry);
         var legacyServerRows = await GetRootEstimateRowsAsync(legacyCeSql);
         Assert.InRange(legacyCeModel.Plan!.EstimatedRows, legacyServerRows * 0.5, legacyServerRows * 2.0);
+
+        var applySql = "SELECT r.RegionCode, x.OrderId FROM dbo.Regions r CROSS APPLY (SELECT TOP (1) o.OrderId FROM dbo.Orders o WHERE o.RegionCode = r.RegionCode ORDER BY o.OrderId) x OPTION (MAXDOP 1);";
+        var applyModel = CascadesEngine.Optimize(ParseSelect(applySql), catalog, ceOpts, costCtx, registry);
+        Assert.False(applyModel.IsUnmodeled);
+        Assert.NotNull(applyModel.Plan);
+        Assert.Equal("Nested Loops", await GetFirstJoinPhysicalOpAsync(applySql));
+    }
+
+    private async Task<string> GetFirstJoinPhysicalOpAsync(string sql)
+    {
+        var xml = await new PlanXmlCapture(Options).CaptureAsync(_databaseName, sql);
+        var doc = XDocument.Parse(xml);
+        XNamespace ns = "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
+        var joinRelOp = doc.Descendants(ns + "RelOp")
+            .First(e => e.Attribute("LogicalOp")!.Value.Contains("Join", StringComparison.OrdinalIgnoreCase));
+        return joinRelOp.Attribute("PhysicalOp")!.Value;
     }
 
     private static SelectStatement ParseSelect(string sql)

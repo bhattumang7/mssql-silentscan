@@ -170,6 +170,7 @@ public static class SqlAlgebrizer
                 delete.OptimizerHints,
                 ctx,
                 hints),
+            MergeStatement merge => MergeAndApplyAlgebrizer.BindMerge(merge, catalog, ctx.ColRefs),
             _ => new RelUnmodeled($"Statement '{statement.GetType().Name}' is outside algebrizer scope."),
         };
 
@@ -638,6 +639,21 @@ public static class SqlAlgebrizer
                 var tvfAlias = tvf.Alias?.Value ?? tvf.SchemaObject.BaseIdentifier.Value;
                 TableValuedFunctionKind? tvfKind = ctx.Catalog.TryGetTableValuedFunctionKind(tvfName, out var k) ? k : null;
                 return BindCatalogTableByName(tvfName, tvfAlias, hints: null, tvfKind, ctx, outerScope, out localScope);
+            }
+
+            case InlineDerivedTable inlineTbl:
+            {
+                var alias = inlineTbl.Alias?.Value ?? $"values_{ctx.ColRefs.Count}";
+                localScope = new BindScope(outerScope.Parent);
+                var outCols = new List<ColRefId>(inlineTbl.Columns.Count);
+                foreach (var col in inlineTbl.Columns)
+                {
+                    var cid = ctx.ColRefs.AllocateComputed($"{alias}.{col.Value}", null, true);
+                    outCols.Add(cid);
+                    localScope.AddColumn(alias, col.Value, cid);
+                }
+
+                return new RelConstTableGet(inlineTbl.RowValues.Count, EquatableList.From(outCols));
             }
 
             default:
