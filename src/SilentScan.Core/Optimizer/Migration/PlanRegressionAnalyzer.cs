@@ -733,8 +733,11 @@ public static class PlanRegressionAnalyzer
                 {
                     var leftBase = Math.Max(1.0, leftTable.RowCount ?? leftRows);
                     var rightBase = Math.Max(1.0, rightTable.RowCount ?? rightRows);
-                    var filterScale = Math.Clamp(leftRows / leftBase, 0.0, 1.0) * Math.Clamp(rightRows / rightBase, 0.0, 1.0);
-                    return Math.Max(1.0, joinOverride * filterScale);
+                    var leftScale = Math.Clamp(leftRows / leftBase, 0.0, 1.0);
+                    var rightScale = right.Details.CorrelatedInnerRowsPerExec is not null
+                        ? 1.0
+                        : Math.Clamp(rightRows / rightBase, 0.0, 1.0);
+                    return Math.Max(1.0, joinOverride * leftScale * rightScale);
                 }
             }
         }

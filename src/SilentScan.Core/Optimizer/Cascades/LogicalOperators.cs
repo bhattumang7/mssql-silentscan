@@ -34,7 +34,8 @@ public sealed record LogTop(
     long? ConstantCount,
     double? Percent,
     long? Offset,
-    bool IsVariable) : ILogicalOp;
+    bool IsVariable,
+    bool WithTies = false) : ILogicalOp;
 
 public sealed record LogUnionAll(ILogicalOp Left, ILogicalOp Right) : ILogicalOp;
 

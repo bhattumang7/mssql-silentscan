@@ -135,7 +135,7 @@ public sealed class OperatorCostModelUnitTests
 
         var rowSerial = OperatorCostModel.CostHashJoin(build, probe, 200_000.0, serial, new HashJoinOptions(BatchMode: false));
         var batchSerial = OperatorCostModel.CostHashJoin(build, probe, 200_000.0, serial, new HashJoinOptions(BatchMode: true));
-        Assert.Equal(rowSerial.CpuCost / 10.0, batchSerial.CpuCost, 8);
+        Assert.Equal(rowSerial.CpuCost / 2.0, batchSerial.CpuCost, 8);
 
         var rowParallel = OperatorCostModel.CostHashJoin(build, probe, 200_000.0, parallel, new HashJoinOptions(BatchMode: false));
         var batchParallel = OperatorCostModel.CostHashJoin(build, probe, 200_000.0, parallel, new HashJoinOptions(BatchMode: true));

@@ -341,7 +341,8 @@ public static class OperatorCostModel
 
         if (opts.BatchMode)
         {
-            rawCpu /= CostConstants.BatchModeCpuSpeedup;
+            var speedup = dop > 1 ? CostConstants.BatchModeCpuSpeedup : CostConstants.BatchModeSerialCpuSpeedup;
+            rawCpu /= speedup;
         }
 
         var subtree = build.Cost.SubtreeCost + probe.Cost.SubtreeCost + rawCpu + spillIo;

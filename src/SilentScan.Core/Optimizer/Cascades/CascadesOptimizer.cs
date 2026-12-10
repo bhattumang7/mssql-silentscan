@@ -566,7 +566,7 @@ public static class CascadesOptimizer
         }
 
         foreach (var nci in table.Indexes.Where(i =>
-            !i.IsClustered && !i.IsDisabled && !i.IsFiltered && !i.IsColumnstore && !i.IsXmlIndex && !i.IsSpatialIndex && !i.IsJsonIndex
+            !i.IsClustered && !i.IsFiltered && IsBTreeIndex(i)
             && IndexCovers(table, i, get.RequiredColumns)))
         {
             var nciPages = Math.Max(1.0, nci.PageCount ?? Math.Ceiling(totalPages * 0.4));
@@ -1232,7 +1232,7 @@ public static class CascadesOptimizer
         {
             AddCorrelatedIndexSeekJoinCandidates(
                 memo,
-                new CorrelatedJoinArgs(args.LeftPlan, args.LeftGroup, rightTable, args.RightGroup, args.Group, args.Join, args.EqPreds, args.Required.Parallel, effectiveOuterRows, args.Settings.CeOptions),
+                new CorrelatedJoinArgs(args.LeftPlan, args.LeftGroup, rightTable, args.RightGroup, args.Group, args.Join, args.EqPreds, args.Required.Parallel, effectiveOuterRows, args.Settings.CeOptions, args.Settings.DisableRowGoal),
                 ctx,
                 results);
         }
@@ -1450,7 +1450,8 @@ public static class CascadesOptimizer
         IReadOnlyList<JoinPredicate> EqPreds,
         bool Parallel,
         double EffectiveOuterRows,
-        CardinalityModelOptions CeOptions);
+        CardinalityModelOptions CeOptions,
+        bool DisableRowGoal);
 
     private static void AddCorrelatedIndexSeekJoinCandidates(
         CascadesMemo memo,
@@ -1482,7 +1483,7 @@ public static class CascadesOptimizer
         var combinedPredicate = CombineConjuncts(combinedConjuncts)!;
 
         foreach (var index in args.RightTable.Indexes.Where(i =>
-            !i.IsDisabled && !i.IsColumnstore && !i.IsXmlIndex && !i.IsSpatialIndex && !i.IsJsonIndex
+            IsBTreeIndex(i)
             && i.KeyColumns.Count > 0
             && (!i.IsFiltered || (innerPredicate is not null && MatchesFilteredIndex(innerPredicate, i, args.RightTable)))))
         {
@@ -1511,6 +1512,11 @@ public static class CascadesOptimizer
                 distinctRight = stat is not null
                     ? HistogramEvaluator.DistinctCount(stat, rightBaseRows)
                     : Math.Max(1.0, Math.Sqrt(rightBaseRows));
+            }
+
+            if (!args.DisableRowGoal && args.Join.Kind is JoinKind.LeftSemi or JoinKind.LeftAntiSemi)
+            {
+                rowsPerExec = 1.0;
             }
 
             var idxPages = Math.Max(1.0, ResolveIndexPages(index, rightTablePages));
@@ -1818,7 +1824,7 @@ public static class CascadesOptimizer
             return [];
         }
 
-        if (childPlan.Kind == PhysicalOperatorKind.Sort && top.ConstantCount is > 0)
+        if (childPlan.Kind == PhysicalOperatorKind.Sort && top.ConstantCount is > 0 && !top.WithTies)
         {
             var grandChild = childPlan.Children[0];
             var effectiveTopN = top.ConstantCount.Value + (top.Offset ?? 0L);
@@ -1913,7 +1919,7 @@ public static class CascadesOptimizer
 
     private static bool HasBatchModeDriver(PhysicalPlanNode plan)
     {
-        if (plan.IsBatchMode || plan.Kind is PhysicalOperatorKind.HashJoin or PhysicalOperatorKind.HashAggregate)
+        if (plan.IsBatchMode)
         {
             return true;
         }
@@ -2090,8 +2096,7 @@ public static class CascadesOptimizer
         var gbSet = groupByColumns.ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var index in table.Indexes)
         {
-            if (index.IsDisabled || index.IsColumnstore || index.IsXmlIndex || index.IsSpatialIndex || index.IsJsonIndex
-                || index.KeyColumns.Count < gbSet.Count)
+            if (!IsBTreeIndex(index) || index.KeyColumns.Count < gbSet.Count)
             {
                 continue;
             }
@@ -2121,6 +2126,14 @@ public static class CascadesOptimizer
 
         return null;
     }
+
+    private static bool IsBTreeIndex(CatalogIndex index) =>
+        !index.IsDisabled
+        && !index.IsColumnstore
+        && !index.IsXmlIndex
+        && !index.IsSpatialIndex
+        && !index.IsJsonIndex
+        && !index.IsVectorIndex;
 
     private static bool IsEqualityOrInOnColumn(IFilterPredicate predicate, string columnName, out bool isSingleEquality)
     {

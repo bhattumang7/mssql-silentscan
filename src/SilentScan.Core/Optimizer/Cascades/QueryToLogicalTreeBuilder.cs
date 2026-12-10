@@ -1332,7 +1332,7 @@ public static class QueryToLogicalTreeBuilder
         if (remainingResidual.Count > 0)
         {
             var combined = remainingResidual.Count == 1 ? remainingResidual[0] : new AndFilterPredicate(remainingResidual);
-            current = new LogSelect(current, combined);
+            current = CombineSelect(current, combined);
         }
 
         return current;
@@ -1653,7 +1653,8 @@ public static class QueryToLogicalTreeBuilder
 
         if (op is LogSelect sel)
         {
-            return sel with { Child = PushPredicatesToGets(sel.Child, pushedByAlias, outerAliasMap, simplifyOuterToInner, residual) };
+            var pushedChild = PushPredicatesToGets(sel.Child, pushedByAlias, outerAliasMap, simplifyOuterToInner, residual);
+            return CombineSelect(pushedChild, sel.Predicate);
         }
 
         if (op is LogJoin join)
@@ -2337,10 +2338,23 @@ public static class QueryToLogicalTreeBuilder
                 constantCount = null;
             }
 
-            current = new LogTop(current, constantCount, percent, null, isVar);
+            current = new LogTop(current, constantCount, percent, null, isVar, topFilter.WithTies);
         }
 
         return current;
+    }
+
+    private static LogSelect CombineSelect(ILogicalOp child, IFilterPredicate predicate)
+    {
+        if (child is LogSelect inner)
+        {
+            var merged = new List<IFilterPredicate>();
+            AddFlattenedAnd(merged, inner.Predicate);
+            AddFlattenedAnd(merged, predicate);
+            return new LogSelect(inner.Child, merged.Count == 1 ? merged[0] : new AndFilterPredicate(merged));
+        }
+
+        return new LogSelect(child, predicate);
     }
 
     private static void AddFlattenedAnd(List<IFilterPredicate> target, IFilterPredicate pred)

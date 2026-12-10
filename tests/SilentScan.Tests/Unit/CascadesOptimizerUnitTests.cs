@@ -1570,6 +1570,83 @@ public sealed class CascadesOptimizerUnitTests
         Assert.IsType<LogGet>(innerLeftJoin.Right);
     }
 
+    [Fact]
+    public void Pass5Optimizer_CollapseSelects_CorrelatedNljEmpirical_RowModeSort_ExistsRowGoal_TopWithTies_AndVectorExclusion()
+    {
+        var intType = new SqlType(SqlTypeCategory.Int);
+        var t1 = new CatalogTable(
+            "dbo", "P5T1", CatalogTableKind.Table,
+            [
+                new CatalogColumn("Id", intType, false, false, false, false),
+                new CatalogColumn("K", intType, false, false, false, false),
+                new CatalogColumn("V", intType, false, false, false, false),
+            ],
+            [
+                new CatalogIndex("PK_P5T1", CatalogIndexKind.PrimaryKey, true, ["Id"], [], IsClustered: true, PageCount: 500),
+                new CatalogIndex("IX_P5T1_KV", CatalogIndexKind.Index, false, ["K", "V"], [], PageCount: 100),
+                new CatalogIndex("VEC_P5T1", CatalogIndexKind.Index, false, ["V"], [], PageCount: 10, IsVectorIndex: true),
+            ],
+            "dbo.P5T1", 0, RowCount: 50_000, DataPageCount: 500);
+        var small = new CatalogTable(
+            "dbo", "P5Small", CatalogTableKind.Table,
+            [new CatalogColumn("Id", intType, false, false, false, false), new CatalogColumn("K", intType, false, false, false, false)],
+            [new CatalogIndex("PK_P5Small", CatalogIndexKind.PrimaryKey, true, ["Id"], [], IsClustered: true, PageCount: 5)],
+            "dbo.P5Small", 0, RowCount: 1_000, DataPageCount: 5);
+        var cat = new DatabaseCatalog { CompatibilityLevel = 170 };
+        cat.AddOrReplace(t1);
+        cat.AddOrReplace(small);
+
+        var ce = CardinalityModelOptions.New(170);
+        var ctx = CostModelContext.Serial(170) with { BatchModeEnabled = true };
+
+        var collapsed = QueryToLogicalTreeBuilder.Build(
+            ParseSelect("WITH V AS (SELECT Id, K, V FROM dbo.P5T1 WHERE K = 10) SELECT Id FROM V WHERE V = 5;"),
+            cat);
+        var sel = Assert.IsType<LogSelect>(collapsed);
+        Assert.IsType<LogGet>(sel.Child);
+        var optCollapsed = CascadesOptimizer.Optimize(
+            ParseSelect("WITH V AS (SELECT Id, K, V FROM dbo.P5T1 WHERE K = 10) SELECT Id FROM V WHERE V = 5;"),
+            cat, ce, ctx);
+        var seekCollapsed = FindNode(optCollapsed.Plan!, PhysicalOperatorKind.IndexSeek);
+        Assert.NotNull(seekCollapsed);
+        Assert.Null(seekCollapsed!.Details.ResidualPredicate);
+
+        var rowHashSort = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT a.Id, b.Id FROM dbo.P5Small a INNER JOIN dbo.P5Small b ON a.K = b.K ORDER BY a.K OPTION (HASH JOIN, MAXDOP 1);"),
+            cat, ce, ctx);
+        var sortNode = FindNode(rowHashSort.Plan!, PhysicalOperatorKind.Sort);
+        if (sortNode is not null)
+        {
+            Assert.False(sortNode.IsBatchMode);
+        }
+
+        var topTies = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT TOP (10) WITH TIES Id, V FROM dbo.P5T1 ORDER BY V;"),
+            cat, ce, ctx);
+        var tiesSort = FindNode(topTies.Plan!, PhysicalOperatorKind.Sort);
+        Assert.NotNull(tiesSort);
+        Assert.False(tiesSort!.Details.IsTopNSort);
+        Assert.DoesNotContain("VEC_P5T1", topTies.Plan!.Signature(), StringComparison.Ordinal);
+
+        var existsPlan = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT s.K FROM dbo.P5Small s WHERE EXISTS (SELECT 1 FROM dbo.P5T1 t WHERE t.K = s.K) OPTION (LOOP JOIN, FORCE ORDER);"),
+            cat, ce, ctx);
+        var existsSeek = FindNode(existsPlan.Plan!, PhysicalOperatorKind.IndexSeek);
+        Assert.NotNull(existsSeek);
+        Assert.Equal(1.0, existsSeek!.EstimatedRows, 1);
+
+        var emp = new EmpiricalCardinalityContext(
+            JoinRowOverrides: new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase)
+            {
+                [EmpiricalCardinalityContext.JoinKey("dbo.P5Small", "K", "dbo.P5T1", "K")] = 5_000.0,
+            });
+        var nljPlan = CascadesOptimizer.Optimize(
+            ParseSelect("SELECT s.Id, t.Id FROM dbo.P5Small s INNER JOIN dbo.P5T1 t ON s.K = t.K OPTION (LOOP JOIN, FORCE ORDER);"),
+            cat, ce, ctx);
+        var recosted = PlanRegressionAnalyzer.RecostPlan(nljPlan.Plan!, emp, ctx);
+        Assert.InRange(recosted.EstimatedRows, 4_900.0, 5_100.0);
+    }
+
     private static PhysicalPlanNode? FindNode(PhysicalPlanNode node, PhysicalOperatorKind kind)
     {
         if (node.Kind == kind)
