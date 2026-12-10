@@ -116,10 +116,8 @@ public static class JoinCardinalityEstimator
         var other = isLeftExposed ? right : left;
 
         var semiSel = EstimateSemiJoinSelectivity(left, right, predicates, isLeftExposed, options);
-        var boundedSemi = Math.Min(semiSel, other.FilteredRows);
-        var effectiveSel = isAnti
-            ? Math.Max(1.0 - boundedSemi, 1.0 - other.FilteredRows)
-            : boundedSemi;
+        var boundedSemi = other.FilteredRows <= 0.0 ? 0.0 : CardinalityConstants.ClampSelectivity(semiSel);
+        var effectiveSel = isAnti ? 1.0 - boundedSemi : boundedSemi;
 
         var raw = exposed.FilteredRows * CardinalityConstants.ClampSelectivity(effectiveSel);
         return applyFloor
@@ -401,7 +399,8 @@ public static class JoinCardinalityEstimator
         if (!options.DisableRedundantFilterJoinAdjustment
             && !useSimpleContainment
             && joinedRows > 0.0
-            && (scaleL < 1.0 || scaleR < 1.0))
+            && (scaleL < 1.0 || scaleR < 1.0)
+            && string.Equals(left.Table.QualifiedName, right.Table.QualifiedName, StringComparison.OrdinalIgnoreCase))
         {
             sel = Math.Max(sel, 1.0 / Math.Max(leftTotalBase, rightTotalBase));
         }
@@ -479,13 +478,23 @@ public static class JoinCardinalityEstimator
         List<CatalogHistogramStep> rightSteps)
     {
         var coarser = leftSteps.Count <= rightSteps.Count ? leftSteps : rightSteps;
-        var distinct = new List<object>(coarser.Count);
+        var finer = leftSteps.Count <= rightSteps.Count ? rightSteps : leftSteps;
+        var distinct = new List<object>(coarser.Count + 1);
         foreach (var step in coarser)
         {
             var key = step.RangeHighKey!;
             if (distinct.Count == 0 || HistogramEvaluator.CompareKeys(distinct[^1], key) != 0)
             {
                 distinct.Add(key);
+            }
+        }
+
+        if (finer.Count > 0 && distinct.Count > 0)
+        {
+            var finerMax = finer[^1].RangeHighKey!;
+            if (HistogramEvaluator.CompareKeys(finerMax, distinct[^1]) > 0)
+            {
+                distinct.Add(finerMax);
             }
         }
 

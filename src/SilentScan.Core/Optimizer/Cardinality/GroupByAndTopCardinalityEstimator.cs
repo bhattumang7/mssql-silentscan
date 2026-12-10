@@ -207,11 +207,13 @@ public static class GroupByAndTopCardinalityEstimator
         bool isVariableTop,
         CardinalityModelOptions options,
         bool withTies = false,
-        bool isNullTop = false)
+        bool isNullTop = false,
+        bool isNullOffset = false,
+        double? orderByDistinctCount = null)
     {
         ArgumentNullException.ThrowIfNull(options);
 
-        if (isNullTop && options.EffectiveCompatibilityLevel >= 160)
+        if (isNullOffset && (options.EffectiveCompatibilityLevel >= 160 || options.QueryOptimizerHotfixesEnabled))
         {
             return CardinalityConstants.ApplyRowFloor(0.0, options.DisableOneRowFloor);
         }
@@ -220,7 +222,7 @@ public static class GroupByAndTopCardinalityEstimator
         var available = Math.Max(0.0, childRows - skip);
 
         double requested;
-        if (isVariableTop)
+        if (isVariableTop || isNullTop)
         {
             requested = CardinalityConstants.DefaultTopVariableRows;
         }
@@ -236,7 +238,15 @@ public static class GroupByAndTopCardinalityEstimator
         var estimated = Math.Max(0.0, Math.Min(requested, available));
         if (withTies && estimated > 0.0 && estimated < available)
         {
-            estimated = Math.Min(available, estimated + Math.Max(1.0, estimated * 0.1));
+            if (orderByDistinctCount is > 0.0)
+            {
+                var avgGroupSize = Math.Max(1.0, available / orderByDistinctCount.Value);
+                estimated = Math.Min(available, Math.Ceiling(estimated / avgGroupSize) * avgGroupSize);
+            }
+            else
+            {
+                estimated = Math.Min(available, estimated + Math.Max(1.0, estimated * 0.1));
+            }
         }
 
         return CardinalityConstants.ApplyRowFloor(estimated, options.DisableOneRowFloor);

@@ -343,6 +343,25 @@ public sealed class CardinalityEstimatorParityOracleTests : IAsyncLifetime
                 new ColumnComparisonPredicate("Tag", ComparisonOperator.Equal, null, IsUnknownVariable: true),
                 opts130),
             0.20);
+
+        var opts160 = CardinalityModelOptions.New(160);
+        await AssertParityAsync(
+            connectionString,
+            "DECLARE @t INT = 1; SELECT Id FROM dbo.FiltOrders WHERE Tag = @t OPTION (USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_160'));",
+            FilterCardinalityEstimator.EstimateRows(
+                table,
+                new ColumnComparisonPredicate("Tag", ComparisonOperator.Equal, null, IsUnknownVariable: true),
+                opts160),
+            0.20);
+
+        await AssertParityAsync(
+            connectionString,
+            "SELECT Id FROM dbo.FiltOrders WHERE Tag IS DISTINCT FROM 1 OPTION (USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_160'));",
+            FilterCardinalityEstimator.EstimateRows(
+                table,
+                new ColumnComparisonPredicate("Tag", ComparisonOperator.NotEqual, 1, IsDistinctFrom: true),
+                opts160),
+            0.20);
     }
 
     private static async Task<double> GetShowplanStatementEstimateRowsAsync(string connectionString, string sql)

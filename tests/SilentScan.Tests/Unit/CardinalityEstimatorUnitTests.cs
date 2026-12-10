@@ -386,7 +386,7 @@ public sealed class CardinalityEstimatorUnitTests
                 new CatalogHistogramStep(null, null, 0.0, 500.0, 0.0, 0.0),
                 new CatalogHistogramStep(10, "10", 450.0, 50.0, 9.0, 50.0),
             ],
-            DensityVectorRaw: [new CatalogDensityVectorEntry(["Tag"], 0.1, 50.0)]);
+            DensityVectorRaw: [new CatalogDensityVectorEntry(["Tag"], 1.0 / 11.0, 50.0)]);
         var tbl = new CatalogTable(
             "dbo", "T", CatalogTableKind.Table,
             [
@@ -413,5 +413,115 @@ public sealed class CardinalityEstimatorUnitTests
         Assert.Equal(10000.0, GroupByAndTopCardinalityEstimator.EstimateTableSource(tbl, TableValuedFunctionKind.MultiStatement, fromOpts), 1);
 
         Assert.Equal(50.0, GroupByAndTopCardinalityEstimator.EstimateTableSource(tbl, null, new160, builtInTvfName: "REGEXP_MATCHES"), 1);
+    }
+
+    [Fact]
+    public void Commit3_MultiColDensityMonotonicity_UnknownEqDensityNull_IsDistinctFrom_AndFilteredStatTieBreak()
+    {
+        var intType = new SqlType(SqlTypeCategory.Int);
+        var char5Type = new SqlType(SqlTypeCategory.Char, Length: 5);
+        var statA = new CatalogStatisticsInfo(
+            "ST_A", false, false, ["A"],
+            Properties: new CatalogStatisticsProperties(1000, 1000, 2, 1000, 0),
+            HistogramStepsRaw:
+            [
+                new CatalogHistogramStep(1, "1", 0.0, 5.0, 0.0, 0.0),
+                new CatalogHistogramStep(10, "10", 900.0, 95.0, 8.0, 112.5),
+            ],
+            DensityVectorRaw:
+            [
+                new CatalogDensityVectorEntry(["A"], 0.1, 4.0),
+                new CatalogDensityVectorEntry(["A", "B"], 0.05, 8.0),
+            ]);
+        var statB = new CatalogStatisticsInfo(
+            "ST_B", false, false, ["B"],
+            Properties: new CatalogStatisticsProperties(1000, 1000, 2, 1000, 0),
+            HistogramStepsRaw:
+            [
+                new CatalogHistogramStep(1, "1", 0.0, 500.0, 0.0, 0.0),
+                new CatalogHistogramStep(2, "2", 0.0, 500.0, 0.0, 0.0),
+            ],
+            DensityVectorRaw: [new CatalogDensityVectorEntry(["B"], 0.5, 4.0)]);
+        var statNullable = new CatalogStatisticsInfo(
+            "ST_N", false, false, ["N"],
+            Properties: new CatalogStatisticsProperties(1000, 1000, 2, 1000, 0),
+            HistogramStepsRaw:
+            [
+                new CatalogHistogramStep(null, null, 0.0, 500.0, 0.0, 0.0),
+                new CatalogHistogramStep(10, "10", 450.0, 50.0, 9.0, 50.0),
+            ],
+            DensityVectorRaw: [new CatalogDensityVectorEntry(["N"], 1.0 / 11.0, 4.0)]);
+        var filtKeyStat = new CatalogStatisticsInfo(
+            "ST_FiltKey", false, false, ["B"],
+            FilterDefinition: "([A]=(2))",
+            Properties: new CatalogStatisticsProperties(200, 200, 1, 200, 0),
+            HistogramStepsRaw: [new CatalogHistogramStep(1, "1", 0.0, 200.0, 0.0, 0.0)]);
+        var filtSmallNonKeyStat = new CatalogStatisticsInfo(
+            "ST_FiltNonKey", false, false, ["A"],
+            FilterDefinition: "([A]=(2))",
+            Properties: new CatalogStatisticsProperties(50, 50, 1, 50, 0),
+            HistogramStepsRaw: [new CatalogHistogramStep(2, "2", 0.0, 50.0, 0.0, 0.0)]);
+        var tbl = new CatalogTable(
+            "dbo", "C3T", CatalogTableKind.Table,
+            [
+                new CatalogColumn("A", intType, false, false, false, false),
+                new CatalogColumn("B", intType, false, false, false, false),
+                new CatalogColumn("N", intType, true, false, false, false),
+                new CatalogColumn("Code", char5Type, false, false, false, false),
+            ],
+            [], "dbo.C3T", 0,
+            Statistics: [statA, statB, statNullable, filtKeyStat, filtSmallNonKeyStat],
+            RowCount: 1000);
+
+        var opts160 = CardinalityModelOptions.New(160);
+        var opts130 = CardinalityModelOptions.New(130);
+        var legacy = CardinalityModelOptions.Legacy(110);
+
+        var selA = FilterCardinalityEstimator.EstimateSelectivity(tbl, new ColumnComparisonPredicate("A", ComparisonOperator.Equal, 1), opts160);
+        var selAB = FilterCardinalityEstimator.EstimateSelectivity(
+            tbl,
+            new AndFilterPredicate(
+            [
+                new ColumnComparisonPredicate("A", ComparisonOperator.Equal, 1),
+                new ColumnComparisonPredicate("B", ComparisonOperator.Equal, 1),
+            ]),
+            opts160);
+        Assert.True(selAB <= selA + 1e-9);
+
+        var unk130 = FilterCardinalityEstimator.EstimateRows(tbl, new ColumnComparisonPredicate("N", ComparisonOperator.Equal, null, IsUnknownVariable: true), opts130);
+        var unk160 = FilterCardinalityEstimator.EstimateRows(tbl, new ColumnComparisonPredicate("N", ComparisonOperator.Equal, null, IsUnknownVariable: true), opts160);
+        Assert.InRange(unk130, 89.0, 92.0);
+        Assert.InRange(unk160, 49.0, 51.0);
+
+        var isNotDistinctNull = FilterCardinalityEstimator.EstimateRows(tbl, new ColumnComparisonPredicate("N", ComparisonOperator.Equal, null, IsDistinctFrom: true), opts160);
+        var isDistinctConst = FilterCardinalityEstimator.EstimateRows(tbl, new ColumnComparisonPredicate("N", ComparisonOperator.NotEqual, 10, IsDistinctFrom: true), opts160);
+        Assert.Equal(500.0, isNotDistinctNull, 1);
+        Assert.Equal(950.0, isDistinctConst, 1);
+        Assert.False(FilterPredicateSubsumption.ConjunctSubsumes(
+            new ColumnComparisonPredicate("N", ComparisonOperator.NotEqual, 10, IsDistinctFrom: true),
+            new ColumnNullPredicate("N", IsNotNull: true)));
+
+        var topNullRows = GroupByAndTopCardinalityEstimator.EstimateTop(1000.0, null, null, null, isVariableTop: false, opts160, isNullTop: true);
+        Assert.Equal(100.0, topNullRows, 1);
+        var tiesRows = GroupByAndTopCardinalityEstimator.EstimateTop(1000.0, 5, null, null, isVariableTop: false, opts160, withTies: true, orderByDistinctCount: 10.0);
+        Assert.Equal(100.0, tiesRows, 1);
+
+        var betweenContradiction = FilterCardinalityEstimator.EstimateSelectivity(tbl, new ColumnBetweenPredicate("Code", "z", "a"), opts160);
+        Assert.Equal(0.0, betweenContradiction, 6);
+
+        var legacyLikeTooLong = FilterCardinalityEstimator.EstimateSelectivity(tbl, new ColumnLikePredicate("Code", "abcdef%"), legacy);
+        Assert.Equal(0.0, legacyLikeTooLong, 6);
+
+        var hasMatch = HistogramEvaluator.TryFindMatchingFilteredStatistics(
+            tbl,
+            [
+                new ColumnComparisonPredicate("A", ComparisonOperator.Equal, 2),
+                new ColumnComparisonPredicate("B", ComparisonOperator.Equal, 1),
+            ],
+            opts160,
+            out var matched,
+            out _);
+        Assert.True(hasMatch);
+        Assert.Equal("ST_FiltKey", matched!.Name);
     }
 }

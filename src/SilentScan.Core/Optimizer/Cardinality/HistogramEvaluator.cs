@@ -67,6 +67,7 @@ public static class HistogramEvaluator
 
         CatalogStatisticsInfo? bestStat = null;
         List<IFilterPredicate>? bestRemaining = null;
+        var bestHasRemainingOnKey = false;
         var bestRows = double.MaxValue;
 
         foreach (var stat in table.EffectiveStatistics)
@@ -86,11 +87,12 @@ public static class HistogramEvaluator
             var hasRemainingOnKey = remaining.Any(r => PredicateTargetsColumn(r, stat.KeyColumns[0]));
             var statRows = TotalHistogramRows(stat, table.RowCount ?? 1.0);
             if (bestStat is null
-                || (hasRemainingOnKey && !bestRemaining!.Any(r => PredicateTargetsColumn(r, bestStat.KeyColumns[0])))
-                || statRows < bestRows)
+                || (hasRemainingOnKey && !bestHasRemainingOnKey)
+                || (hasRemainingOnKey == bestHasRemainingOnKey && statRows < bestRows))
             {
                 bestStat = stat;
                 bestRemaining = remaining;
+                bestHasRemainingOnKey = hasRemainingOnKey;
                 bestRows = statRows;
             }
         }
@@ -186,7 +188,10 @@ public static class HistogramEvaluator
         return total > 0 ? CardinalityConstants.ClampSelectivity(NullRows(stat) / total) : 0.0;
     }
 
-    public static double DistinctCount(CatalogStatisticsInfo stat, double tableRows)
+    public static double DistinctCount(CatalogStatisticsInfo stat, double tableRows) =>
+        DistinctCountWithSource(stat, tableRows).Distinct;
+
+    public static (double Distinct, bool FromAllDensity) DistinctCountWithSource(CatalogStatisticsInfo stat, double tableRows)
     {
         ArgumentNullException.ThrowIfNull(stat);
         var total = TotalHistogramRows(stat, tableRows);
@@ -199,7 +204,7 @@ public static class HistogramEvaluator
                 && d.AllDensity > 0);
             if (singleColDensity is not null)
             {
-                return Math.Clamp(1.0 / singleColDensity.AllDensity, 1.0, Math.Max(1.0, total));
+                return (Math.Clamp(1.0 / singleColDensity.AllDensity, 1.0, Math.Max(1.0, total)), true);
             }
         }
 
@@ -209,7 +214,7 @@ public static class HistogramEvaluator
             sumDistinct += step.DistinctRangeRows + (step.EqualRows > 0 ? 1.0 : 0.0);
         }
 
-        return Math.Clamp(sumDistinct, 1.0, Math.Max(1.0, total));
+        return (Math.Clamp(sumDistinct, 1.0, Math.Max(1.0, total)), false);
     }
 
     public static double EvaluateNullCheck(CatalogStatisticsInfo? stat, bool isNotNull, double tableRows)
