@@ -672,7 +672,7 @@ public static partial class CatalogBuilder
         {
             if (phase == BuildPhase.ApplyEverythingElse && returnType is ScalarFunctionReturnType scalarReturn)
             {
-                var resolvedType = SqlTypeReferenceResolver.Resolve(scalarReturn.DataType, columnCollation: null, catalog.TypeAliases);
+                var resolvedType = SqlTypeReferenceResolver.Resolve(scalarReturn.DataType, columnCollation: null, catalog.TypeAliases, unsizedStringOrBinaryDefaultLength: 1);
                 if (resolvedType is { IsStringFamily: true, Collation: null } && catalog.DefaultCollation is not null)
                 {
                     resolvedType = resolvedType with { Collation = catalog.DefaultCollation with { Source = CollationSource.CoercibleDefault } };

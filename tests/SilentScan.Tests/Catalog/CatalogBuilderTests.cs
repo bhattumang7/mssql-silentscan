@@ -2165,4 +2165,44 @@ public sealed class CatalogBuilderTests
         Assert.False(index.AllowPageLocks);
     }
 
+    [Fact]
+    public void Build_ScalarFunctionWithUnsizedVarCharReturn_DefaultsToLengthOne()
+    {
+        var catalog = BuildFrom("""
+            CREATE FUNCTION dbo.F_Unsized()
+            RETURNS VARCHAR
+            AS
+            BEGIN
+                RETURN 'a';
+            END
+            """);
+
+        Assert.True(catalog.TryGetScalarFunctionReturnType("dbo.F_Unsized", out var returnType));
+        Assert.Equal(1, returnType!.Length);
+    }
+
+    [Fact]
+    public void SetOptionByStatementResolver_TracksSetOptionInsideFunctionBody()
+    {
+        var parsed = SqlScriptParser.ParseText("fn.sql", """
+            CREATE FUNCTION dbo.F_Opt()
+            RETURNS INT
+            AS
+            BEGIN
+                SET ARITHABORT OFF;
+                RETURN 1;
+            END
+            """);
+        Assert.False(parsed.HasErrors);
+        var fn = (Microsoft.SqlServer.TransactSql.ScriptDom.CreateFunctionStatement)((Microsoft.SqlServer.TransactSql.ScriptDom.TSqlScript)parsed.Fragment).Batches[0].Statements[0];
+        var body = (Microsoft.SqlServer.TransactSql.ScriptDom.BeginEndBlockStatement)fn.StatementList.Statements[0];
+        var ret = body.StatementList.Statements[1];
+
+        var states = SilentScan.Core.Common.SetOptionByStatementResolver.Resolve(
+            parsed.Fragment,
+            Microsoft.SqlServer.TransactSql.ScriptDom.SetOptions.ArithAbort,
+            setting: false);
+
+        Assert.True(states[ret]);
+    }
 }
