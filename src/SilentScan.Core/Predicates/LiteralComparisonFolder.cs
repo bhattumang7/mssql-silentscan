@@ -29,36 +29,8 @@ public static class LiteralComparisonFolder
         _ => null,
     };
 
-    public static decimal? TryFoldToNumeric(ScalarExpression expression) => expression switch
-    {
-        NullLiteral => null,
-        IntegerLiteral integer when decimal.TryParse(integer.Value, out var value) => value,
-        NumericLiteral numeric when decimal.TryParse(numeric.Value, out var value) => value,
-        ParenthesisExpression parenthesis => TryFoldToNumeric(parenthesis.Expression),
-        BinaryExpression binary => TryFoldArithmetic(binary),
-        UnaryExpression { UnaryExpressionType: UnaryExpressionType.Negative } unary =>
-            TryFoldToNumeric(unary.Expression) is { } negated ? -negated : null,
-        UnaryExpression { UnaryExpressionType: UnaryExpressionType.Positive } unary =>
-            TryFoldToNumeric(unary.Expression),
-        _ => null,
-    };
-
-    private static decimal? TryFoldArithmetic(BinaryExpression binary)
-    {
-        if (TryFoldToNumeric(binary.FirstExpression) is not { } a || TryFoldToNumeric(binary.SecondExpression) is not { } b)
-        {
-            return null;
-        }
-
-        return binary.BinaryExpressionType switch
-        {
-            BinaryExpressionType.Add => a + b,
-            BinaryExpressionType.Subtract => a - b,
-            BinaryExpressionType.Multiply => a * b,
-            BinaryExpressionType.Divide when b != 0 => a / b,
-            _ => null,
-        };
-    }
+    public static decimal? TryFoldToNumeric(ScalarExpression expression) =>
+        Common.TopPercentLiteralHelper.TryFoldNumeric(expression);
 
     private static bool? EvaluateNumericComparison(BooleanComparisonType op, decimal a, decimal b) => op switch
     {

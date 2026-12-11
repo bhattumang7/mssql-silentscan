@@ -7,6 +7,9 @@ internal static class TopPercentLiteralHelper
 {
     private readonly record struct Folded(decimal Value, bool IsInteger);
 
+    public static decimal? TryFoldNumeric(ScalarExpression expression) =>
+        Fold(expression)?.Value;
+
     public static bool IsHundredPercentLiteral(ScalarExpression expression) =>
         AstUnwrap.Scalar(expression) is Literal and (IntegerLiteral or NumericLiteral or RealLiteral) and { Value: var text }
             ? double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var percent) && percent.Equals(100d)
@@ -34,7 +37,7 @@ internal static class TopPercentLiteralHelper
             BinaryExpressionType.Add => new Folded(left.Value + right.Value, integer),
             BinaryExpressionType.Subtract => new Folded(left.Value - right.Value, integer),
             BinaryExpressionType.Multiply => new Folded(left.Value * right.Value, integer),
-            BinaryExpressionType.Divide when integer && right.Value != 0 => new Folded(decimal.Truncate(left.Value / right.Value), true),
+            BinaryExpressionType.Divide when right.Value != 0 => new Folded(integer ? decimal.Truncate(left.Value / right.Value) : left.Value / right.Value, integer),
             _ => null,
         };
     }
