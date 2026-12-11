@@ -1155,6 +1155,120 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
         Assert.Equal(10.0, Math.Round(lojResPlan.Plan!.EstimatedRows), 1);
     }
 
+    [Fact]
+    public async Task Unit4c_GroupingSetsWindowTypesUnionDominantTypeAndUpdateTarget_MatchSqlServer2025()
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            CREATE TABLE dbo.U4cInt (Id INT NOT NULL PRIMARY KEY CLUSTERED, V INT NOT NULL);
+            CREATE TABLE dbo.U4cBig (Id BIGINT NOT NULL PRIMARY KEY CLUSTERED, V BIGINT NOT NULL);
+            CREATE TABLE dbo.U4cOrd (Id INT NOT NULL PRIMARY KEY CLUSTERED, Cat INT NOT NULL);
+            GO
+            INSERT INTO dbo.U4cInt VALUES (1, 10);
+            INSERT INTO dbo.U4cBig VALUES (2, 20);
+            INSERT INTO dbo.U4cOrd VALUES (1, 1), (2, 1);
+            GO
+            """,
+            _databaseName);
+
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+
+        await using var conn = new SqlConnection(connStr);
+        await conn.OpenAsync();
+
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = "SELECT V FROM dbo.U4cInt UNION ALL SELECT V FROM dbo.U4cBig;";
+            await using var reader = await cmd.ExecuteReaderAsync(System.Data.CommandBehavior.SchemaOnly);
+            var schema = await reader.GetColumnSchemaAsync();
+            Assert.Equal("bigint", schema[0].DataTypeName);
+        }
+
+        var unionBound = SilentScan.Core.Optimizer.Algebrizer.SqlAlgebrizer.Bind(ParseSelect("SELECT V FROM dbo.U4cInt UNION ALL SELECT V FROM dbo.U4cBig;"), catalog);
+        var unionNode = Assert.IsType<SilentScan.Core.Optimizer.Ir.RelUnionAll>(unionBound.Root);
+        Assert.Equal(SilentScan.Core.TypeInference.SqlTypeCategory.BigInt, unionBound.ColRefs.Get(unionNode.ColumnMappings[0].OutputCol).Type?.Category);
+
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = "SELECT SUM(V) OVER (PARTITION BY Id) FROM dbo.U4cInt;";
+            await using var reader = await cmd.ExecuteReaderAsync(System.Data.CommandBehavior.SchemaOnly);
+            var schema = await reader.GetColumnSchemaAsync();
+            Assert.Equal("int", schema[0].DataTypeName);
+        }
+
+        var winBound = SilentScan.Core.Optimizer.Algebrizer.SqlAlgebrizer.Bind(ParseSelect("SELECT SUM(V) OVER (PARTITION BY Id) AS s FROM dbo.U4cInt;"), catalog);
+        var winProj = Assert.IsType<SilentScan.Core.Optimizer.Ir.RelProject>(winBound.Root);
+        Assert.Equal(SilentScan.Core.TypeInference.SqlTypeCategory.Int, winBound.ColRefs.Get(winProj.OutputCols[0]).Type?.Category);
+
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = "SELECT COUNT(*) FROM dbo.U4cOrd GROUP BY ROLLUP (Cat);";
+            Assert.Equal(2, await CountRowsAsync(connStr, cmd.CommandText));
+        }
+
+        var rollupBound = SilentScan.Core.Optimizer.Algebrizer.SqlAlgebrizer.Bind(ParseSelect("SELECT Cat, COUNT(*) AS C FROM dbo.U4cOrd GROUP BY ROLLUP (Cat);"), catalog);
+        Assert.Single(FindGroupBys(rollupBound.Root).Single().GroupByCols);
+
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = "UPDATE dbo.U4cOrd SET Cat = 9 FROM dbo.U4cInt i WHERE dbo.U4cOrd.Id = i.Id;";
+            var affected = await cmd.ExecuteNonQueryAsync();
+            Assert.Equal(1, affected);
+        }
+
+        var updStmt = (Microsoft.SqlServer.TransactSql.ScriptDom.UpdateStatement)((Microsoft.SqlServer.TransactSql.ScriptDom.TSqlScript)SqlScriptParser.ParseText(
+            "u4c.sql",
+            "UPDATE dbo.U4cOrd SET Cat = 9 FROM dbo.U4cInt i WHERE dbo.U4cOrd.Id = i.Id;").Fragment!).Batches[0].Statements[0];
+        var updBound = SilentScan.Core.Optimizer.Algebrizer.SqlAlgebrizer.Bind(updStmt, catalog);
+        var updProps = SilentScan.Core.Optimizer.Ir.LogicalPropertyDeriver.Derive(updBound.Root, updBound.ColRefs);
+        Assert.Equal(2, updProps.Tables.Count);
+    }
+
+    private static List<SilentScan.Core.Optimizer.Ir.RelGroupBy> FindGroupBys(SilentScan.Core.Optimizer.Ir.RelOp op)
+    {
+        var result = new List<SilentScan.Core.Optimizer.Ir.RelGroupBy>();
+        void Visit(SilentScan.Core.Optimizer.Ir.RelOp n)
+        {
+            switch (n)
+            {
+                case SilentScan.Core.Optimizer.Ir.RelGroupBy gb:
+                    result.Add(gb);
+                    Visit(gb.Child);
+                    break;
+                case SilentScan.Core.Optimizer.Ir.RelSelect s:
+                    Visit(s.Child);
+                    break;
+                case SilentScan.Core.Optimizer.Ir.RelProject p:
+                    Visit(p.Child);
+                    break;
+                case SilentScan.Core.Optimizer.Ir.RelJoin j:
+                    Visit(j.Left);
+                    Visit(j.Right);
+                    break;
+                case SilentScan.Core.Optimizer.Ir.RelSort so:
+                    Visit(so.Child);
+                    break;
+                case SilentScan.Core.Optimizer.Ir.RelSequenceProject sq:
+                    Visit(sq.Child);
+                    break;
+                case SilentScan.Core.Optimizer.Ir.RelTop t:
+                    Visit(t.Child);
+                    break;
+                case SilentScan.Core.Optimizer.Ir.RelUnionAll u:
+                    Visit(u.Left);
+                    Visit(u.Right);
+                    break;
+                case SilentScan.Core.Optimizer.Ir.RelSpool sp:
+                    Visit(sp.Child);
+                    break;
+            }
+        }
+
+        Visit(op);
+        return result;
+    }
+
     private static List<SilentScan.Core.Optimizer.Ir.RelSelect> FindSelects(SilentScan.Core.Optimizer.Ir.RelOp op)
     {
         var result = new List<SilentScan.Core.Optimizer.Ir.RelSelect>();

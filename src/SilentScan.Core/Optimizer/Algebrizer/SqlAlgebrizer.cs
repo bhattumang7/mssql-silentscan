@@ -33,6 +33,8 @@ public static class SqlAlgebrizer
     {
         private readonly Dictionary<string, Dictionary<string, ColRefId>> _byAlias = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, ColRefId?> _unqualified = new(StringComparer.OrdinalIgnoreCase);
+        private readonly List<ColRefId> _orderedCols = [];
+        private readonly List<(string Alias, string ColName, ColRefId ColRef)> _orderedAliasCols = [];
 
         public BindScope? Parent { get; }
 
@@ -50,6 +52,8 @@ public static class SqlAlgebrizer
             }
 
             aliasMap[colName] = colRef;
+            _orderedCols.Add(colRef);
+            _orderedAliasCols.Add((alias, colName, colRef));
 
             if (_unqualified.ContainsKey(colName))
             {
@@ -63,44 +67,22 @@ public static class SqlAlgebrizer
 
         public void MergeFrom(BindScope child)
         {
-            foreach (var (alias, cols) in child._byAlias)
+            foreach (var (alias, colName, colRef) in child._orderedAliasCols)
             {
-                foreach (var (colName, colRef) in cols)
-                {
-                    AddColumn(alias, colName, colRef);
-                }
+                AddColumn(alias, colName, colRef);
             }
         }
 
-        public List<ColRefId> AllLocalCols()
-        {
-            var result = new List<ColRefId>();
-            foreach (var cols in _byAlias.Values)
-            {
-                result.AddRange(cols.Values);
-            }
-
-            return result;
-        }
+        public List<ColRefId> AllLocalCols() => [.. _orderedCols];
 
         public List<(string ColName, ColRefId ColRef)> AllAliasColumns(string? aliasFilter = null)
         {
-            var result = new List<(string, ColRefId)>();
-            if (aliasFilter is not null && _byAlias.TryGetValue(aliasFilter, out var specific))
+            var result = new List<(string, ColRefId)>(_orderedAliasCols.Count);
+            foreach (var (alias, colName, colRef) in _orderedAliasCols)
             {
-                foreach (var (k, v) in specific)
+                if (aliasFilter is null || string.Equals(alias, aliasFilter, StringComparison.OrdinalIgnoreCase))
                 {
-                    result.Add((k, v));
-                }
-
-                return result;
-            }
-
-            foreach (var cols in _byAlias.Values)
-            {
-                foreach (var (k, v) in cols)
-                {
-                    result.Add((k, v));
+                    result.Add((colName, colRef));
                 }
             }
 
@@ -125,10 +107,16 @@ public static class SqlAlgebrizer
                     return true;
                 }
             }
-            else if (_unqualified.TryGetValue(colName, out var found) && found.HasValue)
+            else if (_unqualified.TryGetValue(colName, out var found))
             {
-                colRef = found.Value;
-                return true;
+                if (found.HasValue)
+                {
+                    colRef = found.Value;
+                    return true;
+                }
+
+                colRef = default;
+                return false;
             }
 
             if (Parent is not null)
@@ -153,6 +141,8 @@ public static class SqlAlgebrizer
         public HashSet<string> ActiveViews { get; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, HashSet<string>> ReferencedColsByQualifier { get; } = new(StringComparer.OrdinalIgnoreCase);
         public HashSet<string> UnqualifiedReferencedCols { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public HashSet<string> CatalogColumnNames { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public Dictionary<FunctionCall, ColRefId> WindowOutputs { get; } = new(ReferenceEqualityComparer.Instance);
         public int Depth { get; set; }
 
         public AlgebrizerContext(DatabaseCatalog catalog, TSqlFragment? rootFragment = null)
@@ -419,31 +409,10 @@ public static class SqlAlgebrizer
             var preAssigns = new List<ProjectAssignment>();
             if (spec.GroupByClause is not null)
             {
+                var seenGb = new HashSet<ColRefId>();
                 foreach (var gs in spec.GroupByClause.GroupingSpecifications)
                 {
-                    switch (gs)
-                    {
-                        case ExpressionGroupingSpecification exprGs:
-                            var boundGb = BindScalar(exprGs.Expression, ctx, scope);
-                            if (boundGb is ScaColRef colRef)
-                            {
-                                groupByCols.Add(colRef.ColRef);
-                            }
-                            else
-                            {
-                                var gbType = ScalarTypeBinder.InferType(boundGb, ctx.ColRefs, ctx.Catalog);
-                                var gbComp = ctx.ColRefs.AllocateComputed($"gb{groupByCols.Count}", gbType, isNullable: true, boundGb);
-                                preAssigns.Add(new ProjectAssignment(gbComp, boundGb));
-                                groupByCols.Add(gbComp);
-                            }
-
-                            break;
-                        case RollupGroupingSpecification:
-                        case CubeGroupingSpecification:
-                        case GroupingSetsGroupingSpecification:
-                            hasGroupingSets = true;
-                            break;
-                    }
+                    BindGroupingSpecification(gs, ctx, scope, groupByCols, seenGb, preAssigns, ref hasGroupingSets);
                 }
             }
 
@@ -484,16 +453,26 @@ public static class SqlAlgebrizer
         }
 
         var windowExprs = CollectWindowFunctions(spec.SelectElements);
+        var allocatedWinCols = new List<ColRefId>();
         foreach (var winCall in windowExprs)
         {
+            var preWinAssigns = new List<ProjectAssignment>();
             var partCols = new List<ColRefId>();
             if (winCall.OverClause?.Partitions is { Count: > 0 } partitions)
             {
                 foreach (var partExpr in partitions)
                 {
-                    if (BindScalar(partExpr, ctx, scope) is ScaColRef partCol)
+                    var boundPart = BindScalar(partExpr, ctx, scope);
+                    if (boundPart is ScaColRef partCol)
                     {
                         partCols.Add(partCol.ColRef);
+                    }
+                    else if (boundPart is not ScaUnsupported)
+                    {
+                        var partType = ScalarTypeBinder.InferType(boundPart, ctx.ColRefs, ctx.Catalog);
+                        var compPart = ctx.ColRefs.AllocateComputed($"wpart{preWinAssigns.Count}", partType, isNullable: true, boundPart);
+                        preWinAssigns.Add(new ProjectAssignment(compPart, boundPart));
+                        partCols.Add(compPart);
                     }
                 }
             }
@@ -503,15 +482,38 @@ public static class SqlAlgebrizer
             {
                 foreach (var elem in winOrderBy.OrderByElements)
                 {
-                    if (BindScalar(elem.Expression, ctx, scope) is ScaColRef ordCol)
+                    var desc = elem.SortOrder == SortOrder.Descending;
+                    var boundOrd = BindScalar(elem.Expression, ctx, scope);
+                    if (boundOrd is ScaColRef ordCol)
                     {
-                        winOrder.Add(new ColRefSortKey(ordCol.ColRef, elem.SortOrder == SortOrder.Descending));
+                        winOrder.Add(new ColRefSortKey(ordCol.ColRef, desc));
+                    }
+                    else if (boundOrd is not ScaUnsupported)
+                    {
+                        var ordType = ScalarTypeBinder.InferType(boundOrd, ctx.ColRefs, ctx.Catalog);
+                        var compOrd = ctx.ColRefs.AllocateComputed($"word{preWinAssigns.Count}", ordType, isNullable: true, boundOrd);
+                        preWinAssigns.Add(new ProjectAssignment(compOrd, boundOrd));
+                        winOrder.Add(new ColRefSortKey(compOrd, desc));
                     }
                 }
             }
 
-            var winOutCol = ctx.ColRefs.AllocateComputed(winCall.FunctionName.Value, new SqlType(SqlTypeCategory.BigInt), false);
-            var outList = new List<ColRefId>(scope.AllLocalCols()) { winOutCol };
+            if (preWinAssigns.Count > 0)
+            {
+                var preCols = new List<ColRefId>(scope.AllLocalCols());
+                preCols.AddRange(allocatedWinCols);
+                preCols.AddRange(preWinAssigns.Select(a => a.OutputCol));
+                current = new RelProject(current, EquatableList.From(preCols), EquatableList.From(preWinAssigns));
+            }
+
+            var winType = InferWindowOutputType(winCall, ctx, scope);
+            var isRanking = IsRankingWindowFunction(winCall.FunctionName.Value);
+            var winOutCol = ctx.ColRefs.AllocateComputed(winCall.FunctionName.Value, winType, !isRanking);
+            ctx.WindowOutputs[winCall] = winOutCol;
+            allocatedWinCols.Add(winOutCol);
+
+            var outList = new List<ColRefId>(scope.AllLocalCols());
+            outList.AddRange(allocatedWinCols);
             var hasFrame = winCall.OverClause?.WindowFrameClause is not null;
             var isRowNumber = winCall.FunctionName.Value.Equals("ROW_NUMBER", StringComparison.OrdinalIgnoreCase);
             current = new RelSequenceProject(
@@ -519,7 +521,7 @@ public static class SqlAlgebrizer
                 EquatableList.From(partCols),
                 EquatableList.From(winOrder),
                 EquatableList.From(outList),
-                IsWindowAggregate: !IsRankingWindowFunction(winCall.FunctionName.Value),
+                IsWindowAggregate: !isRanking,
                 HasFramingClause: hasFrame,
                 IsRowNumber: isRowNumber);
         }
@@ -655,13 +657,15 @@ public static class SqlAlgebrizer
         {
             var lMeta = ctx.ColRefs.Get(leftCols[i]);
             var rMeta = ctx.ColRefs.Get(rightCols[i]);
+            var dominantType = ExpressionTypeInferencer.MergeBranchTypes([lMeta.Type, rMeta.Type]) ?? lMeta.Type ?? rMeta.Type;
+            var colName = lMeta.BaseColumnName ?? $"union_col_{i}";
             var outCol = ctx.ColRefs.AllocateComputed(
-                lMeta.BaseColumnName ?? $"union_col_{i}",
-                lMeta.Type ?? rMeta.Type,
+                colName,
+                dominantType,
                 lMeta.IsNullable || rMeta.IsNullable);
             maps.Add(new UnionColumnMap(outCol, leftCols[i], rightCols[i]));
             outCols.Add(outCol);
-            outputScope.AddColumn("union", lMeta.BaseColumnName ?? $"union_col_{i}", outCol);
+            outputScope.AddColumn("union", colName, outCol);
         }
 
         RelOp unionOp = new RelUnionAll(left, right, EquatableList.From(maps));
@@ -984,6 +988,7 @@ public static class SqlAlgebrizer
             outputCols.Add(colRef);
             bindings.Add(new ColumnBinding(col.Name, colRef));
             localScope.AddColumn(alias, col.Name, colRef);
+            ctx.CatalogColumnNames.Add(col.Name);
         }
 
         var hints = ExtractTableHints(named.TableHints);
@@ -1115,7 +1120,7 @@ public static class SqlAlgebrizer
             }
 
             var boundExpr = BindScalar(elem.Expression, ctx, projScope);
-            if (boundExpr is ScaUnsupported)
+            if (ContainsUnsupported(boundExpr))
             {
                 boundExpr = BindScalar(elem.Expression, ctx, inputScope);
             }
@@ -1310,6 +1315,8 @@ public static class SqlAlgebrizer
                 "AT TIME ZONE",
                 EquatableList.Of(BindScalar(atTz.DateValue, ctx, scope), BindScalar(atTz.TimeZone, ctx, scope)),
                 RejectsNullArguments: true),
+            FunctionCall func when func.OverClause is not null && ctx.WindowOutputs.TryGetValue(func, out var winOutCol) =>
+                new ScaColRef(winOutCol),
             FunctionCall func when func.OverClause is null && AggregateFunctions.Names.Contains(func.FunctionName.Value) =>
                 new ScaAggFunc(
                     func.FunctionName.Value,
@@ -1578,6 +1585,13 @@ public static class SqlAlgebrizer
                     scope.MergeFrom(rightScope);
                     current = new RelJoin(current, right, JoinKind.Inner, EquatableList<JoinColPredicate>.Empty);
                 }
+
+                if (target is not null && !FromClauseContainsTarget(fromClause, target))
+                {
+                    var targetOp = BindTableReference(target, ctx, scope, out var targetScope);
+                    scope.MergeFrom(targetScope);
+                    current = new RelJoin(current, targetOp, JoinKind.Inner, EquatableList<JoinColPredicate>.Empty);
+                }
             }
             else if (target is not null)
             {
@@ -1663,6 +1677,7 @@ public static class SqlAlgebrizer
             outputCols.Add(colRef);
             bindings.Add(new ColumnBinding(col.Name, colRef));
             localScope.AddColumn(alias, col.Name, colRef);
+            ctx.CatalogColumnNames.Add(col.Name);
         }
 
         return new RelGet(
@@ -1696,7 +1711,13 @@ public static class SqlAlgebrizer
             colNames.UnionWith(namedCols);
         }
 
-        colNames.UnionWith(ctx.UnqualifiedReferencedCols);
+        foreach (var colName in ctx.UnqualifiedReferencedCols)
+        {
+            if (!ctx.CatalogColumnNames.Contains(colName))
+            {
+                colNames.Add(colName);
+            }
+        }
         var defaultType = new SqlType(SqlTypeCategory.Int);
         var cols = colNames
             .Select(c => new CatalogColumn(c, defaultType, IsNullable: true, IsIdentity: false, IsComputed: false, IsPersisted: false))
@@ -1900,6 +1921,7 @@ public static class SqlAlgebrizer
             outputCols.Add(colRef);
             bindings.Add(new ColumnBinding(col.Name, colRef));
             localScope.AddColumn(alias, col.Name, colRef);
+            ctx.CatalogColumnNames.Add(col.Name);
         }
 
         return new RelGet(
@@ -2011,4 +2033,194 @@ public static class SqlAlgebrizer
         {
         }
     }
+
+    private static void BindGroupingSpecification(
+        GroupingSpecification gs,
+        AlgebrizerContext ctx,
+        BindScope scope,
+        List<ColRefId> groupByCols,
+        HashSet<ColRefId> seenGb,
+        List<ProjectAssignment> preAssigns,
+        ref bool hasGroupingSets)
+    {
+        switch (gs)
+        {
+            case ExpressionGroupingSpecification exprGs:
+            {
+                var boundGb = BindScalar(exprGs.Expression, ctx, scope);
+                ColRefId gbCol;
+                if (boundGb is ScaColRef colRef)
+                {
+                    gbCol = colRef.ColRef;
+                }
+                else
+                {
+                    var gbType = ScalarTypeBinder.InferType(boundGb, ctx.ColRefs, ctx.Catalog);
+                    gbCol = ctx.ColRefs.AllocateComputed($"gb{groupByCols.Count}", gbType, isNullable: true, boundGb);
+                    preAssigns.Add(new ProjectAssignment(gbCol, boundGb));
+                }
+
+                if (seenGb.Add(gbCol))
+                {
+                    groupByCols.Add(gbCol);
+                }
+
+                break;
+            }
+            case RollupGroupingSpecification rollup:
+                hasGroupingSets = true;
+                foreach (var arg in rollup.Arguments)
+                {
+                    BindGroupingSpecification(arg, ctx, scope, groupByCols, seenGb, preAssigns, ref hasGroupingSets);
+                }
+
+                break;
+            case CubeGroupingSpecification cube:
+                hasGroupingSets = true;
+                foreach (var arg in cube.Arguments)
+                {
+                    BindGroupingSpecification(arg, ctx, scope, groupByCols, seenGb, preAssigns, ref hasGroupingSets);
+                }
+
+                break;
+            case GroupingSetsGroupingSpecification sets:
+                hasGroupingSets = true;
+                foreach (var item in sets.Sets)
+                {
+                    BindGroupingSpecification(item, ctx, scope, groupByCols, seenGb, preAssigns, ref hasGroupingSets);
+                }
+
+                break;
+            case CompositeGroupingSpecification comp:
+                foreach (var item in comp.Items)
+                {
+                    BindGroupingSpecification(item, ctx, scope, groupByCols, seenGb, preAssigns, ref hasGroupingSets);
+                }
+
+                break;
+        }
+    }
+
+    private static SqlType? InferWindowOutputType(FunctionCall winCall, AlgebrizerContext ctx, BindScope scope)
+    {
+        var name = winCall.FunctionName.Value;
+        if (IsRankingWindowFunction(name))
+        {
+            return name.Equals("PERCENT_RANK", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("CUME_DIST", StringComparison.OrdinalIgnoreCase)
+                ? new SqlType(SqlTypeCategory.Float)
+                : new SqlType(SqlTypeCategory.BigInt);
+        }
+
+        if (AggregateFunctions.Names.Contains(name))
+        {
+            var arg = winCall.Parameters.Count > 0 ? BindScalar(winCall.Parameters[0], ctx, scope) : null;
+            return ScalarTypeBinder.InferType(new ScaAggFunc(name, arg, winCall.UniqueRowFilter == UniqueRowFilter.Distinct), ctx.ColRefs, ctx.Catalog);
+        }
+
+        if ((name.Equals("LAG", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("LEAD", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("FIRST_VALUE", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("LAST_VALUE", StringComparison.OrdinalIgnoreCase))
+            && winCall.Parameters.Count > 0)
+        {
+            var valType = ScalarTypeBinder.InferType(BindScalar(winCall.Parameters[0], ctx, scope), ctx.ColRefs, ctx.Catalog);
+            if (winCall.Parameters.Count >= 3 && (name.Equals("LAG", StringComparison.OrdinalIgnoreCase) || name.Equals("LEAD", StringComparison.OrdinalIgnoreCase)))
+            {
+                var defType = ScalarTypeBinder.InferType(BindScalar(winCall.Parameters[2], ctx, scope), ctx.ColRefs, ctx.Catalog);
+                return ExpressionTypeInferencer.MergeBranchTypes([valType, defType]) ?? valType ?? defType;
+            }
+
+            return valType;
+        }
+
+        return new SqlType(SqlTypeCategory.BigInt);
+    }
+
+    private static bool ContainsUnsupported(ScalarOp expr) => expr switch
+    {
+        ScaUnsupported => true,
+        ScaConvert cv => ContainsUnsupported(cv.Child),
+        ScaCollate col => ContainsUnsupported(col.Child),
+        ScaIsNull isNull => ContainsUnsupported(isNull.Child),
+        ScaComp cmp => ContainsUnsupported(cmp.Left) || ContainsUnsupported(cmp.Right),
+        ScaArithmetic ar => ContainsUnsupported(ar.Left) || ContainsUnsupported(ar.Right),
+        ScaLogical log => log.Children.Any(ContainsUnsupported),
+        ScaIntrinsic fn => fn.Arguments.Any(ContainsUnsupported),
+        ScaCase cs => cs.Branches.Any(b => ContainsUnsupported(b.When) || ContainsUnsupported(b.Then))
+            || (cs.Else is not null && ContainsUnsupported(cs.Else)),
+        ScaAggFunc agg => agg.Argument is not null && ContainsUnsupported(agg.Argument),
+        ScaInList inl => ContainsUnsupported(inl.Column) || inl.Values.Any(ContainsUnsupported),
+        ScaLike lk => ContainsUnsupported(lk.Column) || ContainsUnsupported(lk.Pattern),
+        ScaBetween btw => ContainsUnsupported(btw.Column) || ContainsUnsupported(btw.Low) || ContainsUnsupported(btw.High),
+        _ => false,
+    };
+
+    private static bool FromClauseContainsTarget(FromClause fromClause, TableReference target)
+    {
+        var (targetAlias, targetName) = ExtractTargetIdentifiers(target);
+        foreach (var tr in fromClause.TableReferences)
+        {
+            if (TableRefMatchesTarget(tr, targetAlias, targetName))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool TableRefMatchesTarget(TableReference tr, string? targetAlias, string? targetName) => tr switch
+    {
+        JoinParenthesisTableReference p => TableRefMatchesTarget(p.Join, targetAlias, targetName),
+        QualifiedJoin qj => TableRefMatchesTarget(qj.FirstTableReference, targetAlias, targetName)
+            || TableRefMatchesTarget(qj.SecondTableReference, targetAlias, targetName),
+        NamedTableReference n => MatchesTableNames(
+            n.Alias?.Value,
+            SchemaObjectNameHelper.Qualify(n.SchemaObject),
+            n.SchemaObject.BaseIdentifier.Value,
+            targetAlias,
+            targetName),
+        VariableTableReference v => MatchesTableNames(v.Alias?.Value, v.Variable?.Name, v.Variable?.Name, targetAlias, targetName),
+        _ => false,
+    };
+
+    private static bool MatchesTableNames(
+        string? alias,
+        string? qualified,
+        string? baseName,
+        string? targetAlias,
+        string? targetName)
+    {
+        if (targetAlias is not null)
+        {
+            if (string.Equals(alias, targetAlias, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(qualified, targetAlias, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(baseName, targetAlias, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        if (targetName is not null)
+        {
+            if (string.Equals(alias, targetName, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(qualified, targetName, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(baseName, targetName, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static (string? Alias, string? Name) ExtractTargetIdentifiers(TableReference target) => target switch
+    {
+        NamedTableReference n => (
+            SchemaObjectNameHelper.AliasOf(n),
+            n.SchemaObject.SchemaIdentifier is not null ? SchemaObjectNameHelper.Qualify(n.SchemaObject) : n.SchemaObject.BaseIdentifier.Value),
+        VariableTableReference v => (v.Alias?.Value ?? v.Variable?.Name, v.Variable?.Name),
+        _ => (null, null),
+    };
 }

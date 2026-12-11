@@ -1245,6 +1245,74 @@ public sealed class OptimizerIrUnitTests
         Assert.IsType<RelJoin>(keptSemiProj.Child);
     }
 
+    [Fact]
+    public void Unit4c_SqlAlgebrizer_PreservesDuplicateColsAmbiguityGroupingSetsWindowsOrderByAndUpdateTarget()
+    {
+        var catalog = BuildSampleCatalog();
+
+        var ambigSql = """
+            SELECT r.RegionCode
+            FROM dbo.Regions r
+            WHERE EXISTS (
+                SELECT 1
+                FROM dbo.Orders o1
+                INNER JOIN dbo.Orders o2 ON o1.OrderId = o2.OrderId
+                WHERE RegionCode = 1);
+            """;
+        var ambigBound = SqlAlgebrizer.Bind(ParseSelect(ambigSql), catalog);
+        var ambigProps = LogicalPropertyDeriver.Derive(ambigBound.Root, ambigBound.ColRefs);
+        Assert.Empty(ambigProps.OuterRefs.ToList());
+
+        var dupUnionSql = "SELECT a.OrderId, b.OrderId FROM dbo.Orders a INNER JOIN dbo.Orders b ON a.OrderId = b.OrderId UNION ALL SELECT c.RegionCode, d.RegionCode FROM dbo.Regions c INNER JOIN dbo.Regions d ON c.RegionCode = d.RegionCode;";
+        var dupUnionBound = SqlAlgebrizer.Bind(ParseSelect(dupUnionSql), catalog);
+        var dupUnionNode = Assert.IsType<RelUnionAll>(dupUnionBound.Root);
+        Assert.Equal(2, dupUnionNode.ColumnMappings.Count);
+
+        var rollupSql = "SELECT RegionCode, CategoryCode, COUNT(*) AS Cnt FROM dbo.Orders GROUP BY ROLLUP (RegionCode, CategoryCode);";
+        var rollupBound = SqlAlgebrizer.Bind(ParseSelect(rollupSql), catalog);
+        var rollupGb = FindFirstGroupBy(rollupBound.Root);
+        Assert.NotNull(rollupGb);
+        Assert.Equal(2, rollupGb!.GroupByCols.Count);
+        Assert.True(rollupGb.HasGroupingSets);
+
+        var winSql = "SELECT ROW_NUMBER() OVER (PARTITION BY RegionCode + 1 ORDER BY OrderId) AS rn FROM dbo.Orders ORDER BY rn;";
+        var winBound = SqlAlgebrizer.Bind(ParseSelect(winSql), catalog);
+        var winSort = Assert.IsType<RelSort>(winBound.Root);
+        var winProj = Assert.IsType<RelProject>(winSort.Child);
+        Assert.Equal(winProj.OutputCols[0], winSort.OrderBy[0].ColRef);
+        Assert.Empty(winProj.Assignments);
+
+        var winSumSql = "SELECT SUM(OrderId) OVER (PARTITION BY RegionCode) AS s FROM dbo.Orders;";
+        var winSumBound = SqlAlgebrizer.Bind(ParseSelect(winSumSql), catalog);
+        var winSumProj = Assert.IsType<RelProject>(winSumBound.Root);
+        Assert.Equal(SqlTypeCategory.Int, winSumBound.ColRefs.Get(winSumProj.OutputCols[0]).Type?.Category);
+
+        var ordExprSql = "SELECT RegionCode FROM dbo.Orders ORDER BY OrderId + 1;";
+        var ordExprBound = SqlAlgebrizer.Bind(ParseSelect(ordExprSql), catalog);
+        var ordSort = Assert.IsType<RelSort>(ordExprBound.Root);
+        var ordAssignProj = Assert.IsType<RelProject>(ordSort.Child);
+        Assert.DoesNotContain(ordAssignProj.Assignments, a => a.Expression is ScaUnsupported || (a.Expression is ScaArithmetic ar && ar.Left is ScaUnsupported));
+
+        var typeCatalog = CatalogBuilder.Build([SqlScriptParser.ParseText("t4c.sql", """
+            CREATE TABLE dbo.TInt (X INT NOT NULL);
+            CREATE TABLE dbo.TBig (Y BIGINT NOT NULL);
+            """)]);
+        var typeUnionBound = SqlAlgebrizer.Bind(ParseSelect("SELECT X FROM dbo.TInt UNION ALL SELECT Y FROM dbo.TBig;"), typeCatalog);
+        var typeUnion = Assert.IsType<RelUnionAll>(typeUnionBound.Root);
+        Assert.Equal(SqlTypeCategory.BigInt, typeUnionBound.ColRefs.Get(typeUnion.ColumnMappings[0].OutputCol).Type?.Category);
+
+        var updStmt = (UpdateStatement)((TSqlScript)SqlScriptParser.ParseText("upd4c.sql", """
+            UPDATE dbo.Orders
+            SET CategoryCode = 7
+            FROM dbo.Regions r
+            WHERE dbo.Orders.RegionCode = r.RegionCode AND dbo.Orders.OrderId = 1;
+            """).Fragment!).Batches[0].Statements[0];
+        var updBound = SqlAlgebrizer.Bind(updStmt, catalog);
+        var updProps = LogicalPropertyDeriver.Derive(updBound.Root, updBound.ColRefs);
+        Assert.Contains(updProps.Tables, t => t.QualifiedName == "dbo.Orders");
+        Assert.Contains(updProps.Tables, t => t.QualifiedName == "dbo.Regions");
+    }
+
     private static List<RelGet> FindAllGets(RelOp op)
     {
         var result = new List<RelGet>();
