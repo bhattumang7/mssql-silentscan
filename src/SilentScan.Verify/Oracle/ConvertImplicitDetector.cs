@@ -6,7 +6,7 @@ public static class ConvertImplicitDetector
 {
     private const string ColumnLiteral = "Column";
 
-    private static readonly XNamespace ShowPlanNs = "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
+    private static readonly XNamespace ShowPlanNs = ShowPlanXml.Namespace;
 
     private const string TableAttributeName = "Table";
 
@@ -34,9 +34,9 @@ public static class ConvertImplicitDetector
             })
             .Where(x => x.ColumnRef is not null)
             .Select(x => new ConvertImplicitFinding(
-                Database: TrimBrackets((string?)x.ColumnRef!.Attribute("Database")),
-                Schema: TrimBrackets((string?)x.ColumnRef.Attribute("Schema")),
-                Table: TrimBrackets((string?)x.ColumnRef.Attribute(TableAttributeName)),
+                Database: ShowPlanXml.TrimBrackets((string?)x.ColumnRef!.Attribute("Database")),
+                Schema: ShowPlanXml.TrimBrackets((string?)x.ColumnRef.Attribute("Schema")),
+                Table: ShowPlanXml.TrimBrackets((string?)x.ColumnRef.Attribute(TableAttributeName)),
                 Column: (string?)x.ColumnRef.Attribute(ColumnLiteral),
                 ConvertedToDataType: (string?)x.Convert.Attribute("DataType") ?? "unknown",
                 RangeSeekBound: IsRangeSeekBound(x.Convert, x.ColumnRef),
@@ -57,9 +57,6 @@ public static class ConvertImplicitDetector
         var name = (string?)columnRef.Attribute(ColumnLiteral);
         return !string.IsNullOrEmpty(name) && name[0] != '@' && !name.StartsWith("Expr", StringComparison.Ordinal);
     }
-
-    private static string? TrimBrackets(string? bracketedIdentifier) =>
-        bracketedIdentifier?.Trim('[', ']');
 
     private static bool IsRangeSeekBound(XElement convert, XElement columnRef)
     {

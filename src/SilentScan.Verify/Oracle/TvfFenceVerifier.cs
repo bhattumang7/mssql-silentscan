@@ -7,7 +7,7 @@ namespace SilentScan.Verify.Oracle;
 
 public sealed class TvfFenceVerifier
 {
-    private static readonly XNamespace ShowPlanNs = "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
+    private static readonly XNamespace ShowPlanNs = ShowPlanXml.Namespace;
 
     private readonly PlanXmlCapture _planXmlCapture;
     private readonly FunctionParameterReader _functionParameterReader;
@@ -64,8 +64,8 @@ public sealed class TvfFenceVerifier
 
     private static bool NamesSameFunction(XElement objectElement, string qualifiedName)
     {
-        var schema = TrimBrackets((string?)objectElement.Attribute("Schema"));
-        var table = TrimBrackets((string?)objectElement.Attribute("Table"));
+        var schema = ShowPlanXml.TrimBrackets((string?)objectElement.Attribute("Schema"));
+        var table = ShowPlanXml.TrimBrackets((string?)objectElement.Attribute("Table"));
         if (schema is null || table is null)
         {
             return false;
@@ -73,6 +73,4 @@ public sealed class TvfFenceVerifier
 
         return string.Equals($"{schema}.{table}", qualifiedName, StringComparison.OrdinalIgnoreCase);
     }
-
-    private static string? TrimBrackets(string? bracketedIdentifier) => bracketedIdentifier?.Trim('[', ']');
 }

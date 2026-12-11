@@ -8,7 +8,7 @@ namespace SilentScan.Verify.Oracle;
 public sealed class ScalarUdfVerifier
 {
     private const string InlinedMarker = "ContainsInlineScalarTsqlUdfs=\"1\"";
-    private static readonly XNamespace ShowPlanNs = "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
+    private static readonly XNamespace ShowPlanNs = ShowPlanXml.Namespace;
 
     private readonly PlanXmlCapture _planXmlCapture;
     private readonly FunctionParameterReader _functionParameterReader;

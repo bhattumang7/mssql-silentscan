@@ -9,7 +9,7 @@ namespace SilentScan.Verify.Oracle;
 [VerifierSupport]
 public abstract class CompatibilityPerformanceVerifier : RuleVerifier<CompatibilityPerformanceFinding>
 {
-    protected static readonly XNamespace ShowPlanNs = "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
+    protected static readonly XNamespace ShowPlanNs = ShowPlanXml.Namespace;
 
     protected static Perturbation AppendOptionPerturbation(
         string sourcePath,

@@ -4,7 +4,7 @@ namespace SilentScan.Verify.Oracle;
 
 public static class PlanAffectingConvertDetector
 {
-    private static readonly XNamespace ShowPlanNs = "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
+    private static readonly XNamespace ShowPlanNs = ShowPlanXml.Namespace;
 
     public static IReadOnlyList<PlanAffectingConvertFinding> FindWarnings(string planXml)
     {
