@@ -82,5 +82,6 @@ public sealed class LaterKeyPredicatesResidualPairedOracleTests : RuleOracle
         new(new("equality-before-range-column", Ascending, "SELECT Id FROM dbo.T WHERE A = 1 AND B > 5;"), AfterRange),
         new(new("is-null-equality-extends-the-prefix", DenseNulls, "SELECT Id FROM dbo.T WHERE A IS NULL AND C = 5;", "equality-before-range-column"), AfterRange, OwnSetup: true),
         new(new("equality-on-text-extends-the-prefix", Text, "SELECT Id FROM dbo.T WHERE S = 'k12' AND B = 5;", "equality-before-range-column"), AfterRange, OwnSetup: true),
+        new(new("collation-mismatched-in-list-recollates-column", Text, "SELECT Id FROM dbo.T WHERE S IN ('k1' COLLATE Latin1_General_100_CI_AS, 'k2' COLLATE Latin1_General_100_CI_AS) AND B = 5;"), AfterRange, OwnSetup: true),
     ];
 }

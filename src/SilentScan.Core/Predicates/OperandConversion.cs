@@ -1,3 +1,4 @@
+using SilentScan.Core.Rules;
 using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Predicates;
@@ -6,43 +7,17 @@ internal static class OperandConversion
 {
     private const int HighestTiedFamilyPrecedence = 11;
 
-    private static readonly Dictionary<SqlTypeCategory, int> Precedence = new()
-    {
-        [SqlTypeCategory.VarBinary] = 1,
-        [SqlTypeCategory.Binary] = 2,
-        [SqlTypeCategory.VarChar] = 3,
-        [SqlTypeCategory.Char] = 4,
-        [SqlTypeCategory.NVarChar] = 5,
-        [SqlTypeCategory.NChar] = 6,
-        [SqlTypeCategory.UniqueIdentifier] = 7,
-        [SqlTypeCategory.Timestamp] = 8,
-        [SqlTypeCategory.Bit] = 12,
-        [SqlTypeCategory.TinyInt] = 13,
-        [SqlTypeCategory.SmallInt] = 14,
-        [SqlTypeCategory.Int] = 15,
-        [SqlTypeCategory.BigInt] = 16,
-        [SqlTypeCategory.SmallMoney] = 17,
-        [SqlTypeCategory.Money] = 18,
-        [SqlTypeCategory.Decimal] = 19,
-        [SqlTypeCategory.Real] = 20,
-        [SqlTypeCategory.Float] = 21,
-        [SqlTypeCategory.Time] = 22,
-        [SqlTypeCategory.Date] = 23,
-        [SqlTypeCategory.SmallDateTime] = 24,
-        [SqlTypeCategory.DateTime] = 25,
-        [SqlTypeCategory.DateTime2] = 26,
-        [SqlTypeCategory.DateTimeOffset] = 27,
-    };
+    private static readonly HashSet<SqlTypeCategory> NarrowStrings = [SqlTypeCategory.VarChar, SqlTypeCategory.Char, SqlTypeCategory.Text];
 
-    private static readonly HashSet<SqlTypeCategory> NarrowStrings = [SqlTypeCategory.VarChar, SqlTypeCategory.Char];
+    private static readonly HashSet<SqlTypeCategory> WideStrings = [SqlTypeCategory.NVarChar, SqlTypeCategory.NChar, SqlTypeCategory.NText];
 
-    private static readonly HashSet<SqlTypeCategory> WideStrings = [SqlTypeCategory.NVarChar, SqlTypeCategory.NChar];
-
-    private static readonly HashSet<SqlTypeCategory> Binaries = [SqlTypeCategory.VarBinary, SqlTypeCategory.Binary];
+    private static readonly HashSet<SqlTypeCategory> Binaries = [SqlTypeCategory.VarBinary, SqlTypeCategory.Binary, SqlTypeCategory.Image];
 
     public static int? Compare(SqlTypeCategory column, SqlTypeCategory operand)
     {
-        if (!Precedence.TryGetValue(column, out var columnRank) || !Precedence.TryGetValue(operand, out var operandRank))
+        var columnRank = ConversionModel.PrecedenceRank(column);
+        var operandRank = ConversionModel.PrecedenceRank(operand);
+        if (columnRank == 0 || operandRank == 0)
         {
             return null;
         }

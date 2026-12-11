@@ -391,4 +391,14 @@ public sealed class LaterKeyPredicatesResidualScannerTests
         Assert.Equal([true, false], table.Indexes.Single(i => i.Name == "IX_Inline").KeyColumnIsDescending);
         Assert.Equal([false, true, false], table.Indexes.Single(i => i.Name == "IX_Created").KeyColumnIsDescending);
     }
+
+    [Fact]
+    public void CollationMismatchedInList_IsLeftSilentBecauseColumnMustRecollate()
+    {
+        const string TableDdl = "CREATE TABLE dbo.TC (Id INT NOT NULL PRIMARY KEY, V VARCHAR(20) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL, B INT NOT NULL);";
+        const string IndexDdl = "CREATE INDEX IX ON dbo.TC (V ASC, B DESC);";
+        const string Query = "SELECT Id FROM dbo.TC WHERE V IN ('a' COLLATE Latin1_General_100_CI_AS, 'b' COLLATE Latin1_General_100_CI_AS) AND B > 5;";
+
+        Assert.Empty(Scan(TableDdl, IndexDdl, Query));
+    }
 }
