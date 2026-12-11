@@ -315,7 +315,7 @@ public static class ForcedSerialScanner
         public void OnEnterSelectStatementScope(SelectStatement node, ModuleWalker walker)
         {
             if (node is { Into: not null, QueryExpression: QuerySpecification { FromClause.TableReferences: { } references } query }
-                && (references.Count > 1 || references[0] is JoinTableReference)
+                && (references.Count > 1 || references[0] is JoinTableReference or JoinParenthesisTableReference)
                 && !InStatementLimitedToOneDegree(node)
                 && query.SelectElements.OfType<SelectScalarExpression>().Select(element => element.Expression).OfType<IdentityFunctionCall>().FirstOrDefault() is { } identity)
             {

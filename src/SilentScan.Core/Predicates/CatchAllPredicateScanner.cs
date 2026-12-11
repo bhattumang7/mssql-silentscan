@@ -122,7 +122,7 @@ public static class CatchAllPredicateScanner
             _statementRecompileStack.Push(BeginStatementOptimizerHints(node, node.OptimizerHints));
             if (!_statementHasOptionRecompile)
             {
-                _queryTakesPlanPerBranch = true;
+                _queryTakesPlanPerBranch = !PlanPerBranchExclusions.TargetsTableVariable(node);
                 _candidates.Clear();
                 ModuleWalker.InspectAllPredicateLocations(node, scopeChain, (condition, chain) => InspectSearchCondition(condition, chain, walker));
                 FlushStatementPredicates(walker);
@@ -142,7 +142,7 @@ public static class CatchAllPredicateScanner
             _statementRecompileStack.Push(BeginStatementOptimizerHints(node, node.OptimizerHints));
             if (!_statementHasOptionRecompile)
             {
-                _queryTakesPlanPerBranch = true;
+                _queryTakesPlanPerBranch = !PlanPerBranchExclusions.TargetsTableVariable(node);
                 _candidates.Clear();
                 ModuleWalker.InspectAllPredicateLocations(node, scopeChain, (condition, chain) => InspectSearchCondition(condition, chain, walker));
                 FlushStatementPredicates(walker);

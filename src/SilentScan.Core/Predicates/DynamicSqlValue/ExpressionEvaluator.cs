@@ -66,10 +66,14 @@ public static class ExpressionEvaluator
             case FunctionCall { FunctionName.Value: var functionName } isNullCall
                 when string.Equals(functionName, FnIsNull, StringComparison.OrdinalIgnoreCase) && isNullCall.Parameters.Count == 2:
 
-                return Fold(isNullCall.Parameters[0], state, sourcePath, cap, catalog);
+                return Fold(
+                    AstUnwrap.Scalar(isNullCall.Parameters[0]) is NullLiteral ? isNullCall.Parameters[1] : isNullCall.Parameters[0],
+                    state, sourcePath, cap, catalog);
 
             case CoalesceExpression { Expressions.Count: > 0 } coalesce:
-                return Fold(coalesce.Expressions[0], state, sourcePath, cap, catalog);
+                return Fold(
+                    coalesce.Expressions.FirstOrDefault(e => AstUnwrap.Scalar(e) is not NullLiteral) ?? coalesce.Expressions[0],
+                    state, sourcePath, cap, catalog);
 
             case FunctionCall
             {

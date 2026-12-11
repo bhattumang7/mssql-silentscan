@@ -518,6 +518,9 @@ public sealed class CatchAllPredicateScannerTests
     [InlineData("IF EXISTS (SELECT 1 FROM dbo.Customers WHERE Code = @p OR @p IS NULL) SELECT 1;", true)]
     [InlineData("DECLARE c CURSOR LOCAL FOR SELECT Id FROM dbo.Customers WHERE Code = @p OR @p IS NULL;", true)]
     [InlineData("DECLARE @t TABLE (Id INT); INSERT INTO @t SELECT Id FROM dbo.Customers WHERE Code = @p OR @p IS NULL;", true)]
+    [InlineData("DECLARE @t TABLE (Id INT); UPDATE @t SET Id = c.Id FROM @t AS t JOIN dbo.Customers AS c ON t.Id = c.Id WHERE c.Code = @p OR @p IS NULL;", true)]
+    [InlineData("DECLARE @t TABLE (Id INT); DELETE t FROM @t AS t JOIN dbo.Customers AS c ON t.Id = c.Id WHERE c.Code = @p OR @p IS NULL;", true)]
+    [InlineData("WHILE EXISTS (SELECT 1 FROM dbo.Customers WHERE Code = @p OR @p IS NULL) BREAK;", true)]
     public void AtCompat170_StatementsWithoutAPlanPerBranch_StillFire(string statement, bool fires)
     {
         var findings = Scan($"CREATE PROCEDURE dbo.usp_Find @p VARCHAR(20) AS BEGIN {statement} END", compatibilityLevel: 170);

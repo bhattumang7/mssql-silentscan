@@ -1249,6 +1249,7 @@ public static partial class NonSargablePredicateScanner
             bool dateOnly;
             string boundText;
             string boundSql;
+            upperBound = AstUnwrap.Scalar(upperBound);
             if (upperBound is StringLiteral { Value: { } literalText })
             {
                 dateOnly = holdsTimeOfDayAfterADate && Rules.TemporalBoundaryClassifier.IsDateOnlyLiteral(literalText);

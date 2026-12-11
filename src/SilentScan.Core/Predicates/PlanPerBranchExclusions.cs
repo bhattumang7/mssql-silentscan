@@ -12,12 +12,57 @@ internal sealed class PlanPerBranchExclusions(HashSet<QuerySpecification> exclud
 
     public override void Visit(IfStatement node) => Exclude(node.Predicate);
 
+    public override void Visit(WhileStatement node) => Exclude(node.Predicate);
+
     public override void Visit(InsertStatement node)
     {
         if (node.InsertSpecification.Target is VariableTableReference)
         {
             Exclude(node);
         }
+    }
+
+    public static bool TargetsTableVariable(UpdateStatement node) =>
+        node.UpdateSpecification.Target is VariableTableReference
+        || HasVariableTableReference(node.UpdateSpecification.FromClause);
+
+    public static bool TargetsTableVariable(DeleteStatement node) =>
+        node.DeleteSpecification.Target is VariableTableReference
+        || HasVariableTableReference(node.DeleteSpecification.FromClause);
+
+    public override void Visit(UpdateStatement node)
+    {
+        if (TargetsTableVariable(node))
+        {
+            Exclude(node);
+        }
+    }
+
+    public override void Visit(DeleteStatement node)
+    {
+        if (TargetsTableVariable(node))
+        {
+            Exclude(node);
+        }
+    }
+
+    private static bool HasVariableTableReference(FromClause? fromClause)
+    {
+        if (fromClause is null)
+        {
+            return false;
+        }
+
+        var finder = new VariableTableFinder();
+        fromClause.Accept(finder);
+        return finder.Found;
+    }
+
+    private sealed class VariableTableFinder : TSqlFragmentVisitor
+    {
+        public bool Found { get; private set; }
+
+        public override void Visit(VariableTableReference node) => Found = true;
     }
 
     public override void Visit(SelectStatement node)

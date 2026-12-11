@@ -16,6 +16,7 @@ public abstract class IdentityIntoSerialInsertEngineAgreementTests : OracleTestF
     private static readonly Case[] Cases =
     [
         new("identity over a join", $"SELECT IDENTITY(INT, 1, 1) AS Rid, a.Grp INTO #X FROM dbo.Big AS a JOIN dbo.Big AS b ON a.Id = b.Id + 0 {Prefer};", true, true),
+        new("identity over parenthesized join", $"SELECT IDENTITY(INT, 1, 1) AS Rid, a.Grp INTO #X FROM (dbo.Big AS a JOIN dbo.Big AS b ON a.Id = b.Id + 0) {Prefer};", true, true),
         new("identity over one table", $"SELECT IDENTITY(INT, 1, 1) AS Rid, a.Grp INTO #X FROM dbo.Big AS a {Prefer};", false, false),
         new("identity into a permanent table", $"SELECT IDENTITY(BIGINT, 1, 1) AS Rid, a.Grp INTO dbo.Copy FROM dbo.Big AS a JOIN dbo.Big AS b ON a.Id = b.Id + 0 {Prefer};", true, true),
         new("plain select into", $"SELECT a.Id, a.Grp INTO #X FROM dbo.Big AS a JOIN dbo.Big AS b ON a.Id = b.Id + 0 {Prefer};", false, false),

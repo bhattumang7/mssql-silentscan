@@ -30,7 +30,9 @@ public static class ExactApproximateComparisonScanner
 
     internal static bool ExceedsApproximateType(SqlType exact, SqlType approximate)
     {
-        var digits = approximate.Category == SqlTypeCategory.Real ? SqlType.RealPrecisionDigits : SqlType.FloatPrecisionDigits;
+        var digits = approximate.Category == SqlTypeCategory.Real || approximate.Precision is <= 24
+            ? SqlType.RealPrecisionDigits
+            : SqlType.FloatPrecisionDigits;
         return exact.ExactNumericDigits() > digits;
     }
 

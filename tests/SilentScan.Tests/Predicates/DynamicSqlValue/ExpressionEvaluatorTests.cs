@@ -299,4 +299,11 @@ public sealed class ExpressionEvaluatorTests
 
         Assert.Equal("one", LitText(result));
     }
+
+    [Fact]
+    public void IsNullAndCoalesce_LeadingNullLiteral_FoldsToFallback()
+    {
+        Assert.Equal("SELECT 1", LitText(Fold("ISNULL(NULL, 'SELECT 1')")));
+        Assert.Equal("SELECT 1", LitText(Fold("COALESCE(NULL, NULL, 'SELECT 1')")));
+    }
 }

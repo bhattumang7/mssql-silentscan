@@ -55,4 +55,12 @@ public sealed class ExactApproximateComparisonScannerTests
     {
         Assert.Single(Scan("UPDATE a SET Small = 1 FROM dbo.A AS a JOIN dbo.B AS b ON 1 = 1 WHERE a.Big = b.F;"));
     }
+
+    [Fact]
+    public void Float24_UsesRealPrecisionThreshold()
+    {
+        Assert.True(ExactApproximateComparisonScanner.ExceedsApproximateType(
+            new SilentScan.Core.TypeInference.SqlType(SilentScan.Core.TypeInference.SqlTypeCategory.Int),
+            new SilentScan.Core.TypeInference.SqlType(SilentScan.Core.TypeInference.SqlTypeCategory.Float, Precision: 24)));
+    }
 }

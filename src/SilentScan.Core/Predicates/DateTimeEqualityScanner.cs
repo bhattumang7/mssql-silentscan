@@ -71,6 +71,13 @@ public static class DateTimeEqualityScanner
         public void OnInPredicate(InPredicate node, ModuleWalker walker) =>
             Inspect(node, [.. node.Values.Select(value => (node.Expression, value, ComparisonKind.Equal))], "IN", walker);
 
+        public void OnDistinctPredicate(DistinctPredicate node, ModuleWalker walker)
+        {
+            var kind = node.IsNot ? ComparisonKind.Equal : ComparisonKind.NotEqual;
+            var text = node.IsNot ? "IS NOT DISTINCT FROM" : "IS DISTINCT FROM";
+            Inspect(node, [(node.FirstExpression, node.SecondExpression, kind)], text, walker);
+        }
+
         private void Inspect(
             TSqlFragment node, IReadOnlyList<(ScalarExpression First, ScalarExpression Second, ComparisonKind Kind)> comparisons, string text, ModuleWalker walker)
         {
@@ -148,8 +155,8 @@ public static class DateTimeEqualityScanner
 
         private static ComparisonKind? Kind(BooleanComparisonType type) => type switch
         {
-            BooleanComparisonType.Equals => ComparisonKind.Equal,
-            BooleanComparisonType.NotEqualToBrackets or BooleanComparisonType.NotEqualToExclamation => ComparisonKind.NotEqual,
+            BooleanComparisonType.Equals or BooleanComparisonType.IsNotDistinctFrom => ComparisonKind.Equal,
+            BooleanComparisonType.NotEqualToBrackets or BooleanComparisonType.NotEqualToExclamation or BooleanComparisonType.IsDistinctFrom => ComparisonKind.NotEqual,
             BooleanComparisonType.LessThan => ComparisonKind.Less,
             BooleanComparisonType.LessThanOrEqualTo => ComparisonKind.LessOrEqual,
             BooleanComparisonType.GreaterThan => ComparisonKind.Greater,

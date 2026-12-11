@@ -154,4 +154,20 @@ public sealed class TemporalBoundaryPrecisionTests
         var finding = Assert.Single(NonSargablePredicateScanner.ScanFull(parseResult, catalog, lineage).TemporalBoundaryFindings);
         Assert.Equal(7, finding.ColumnScale);
     }
+
+    [Fact]
+    public void ParenthesizedUpperBoundLiteral_StillFires()
+    {
+        const string sql = """
+            CREATE TABLE dbo.Events (Id INT NOT NULL PRIMARY KEY, OccurredAt DATETIME2(3) NOT NULL);
+            SELECT Id FROM dbo.Events WHERE OccurredAt >= '2024-01-01' AND OccurredAt <= ('2024-12-31');
+            """;
+        var parseResult = SqlScriptParser.ParseText("paren_bound.sql", sql);
+        Assert.False(parseResult.HasErrors);
+        var catalog = CatalogBuilder.Build([parseResult]);
+        var lineage = LineageResolver.Resolve(catalog, [parseResult]);
+
+        var finding = Assert.Single(NonSargablePredicateScanner.ScanFull(parseResult, catalog, lineage).TemporalBoundaryFindings);
+        Assert.Equal("2024-12-31", finding.BoundaryLiteralText);
+    }
 }
