@@ -73,8 +73,13 @@ public sealed class SelectToFilteredIndexSeekRule : IEngineRule
             var idxPages = EngineAccessHelper.EstimateIndexPages(table, index, tablePages);
             var seekCost = OperatorCostModel.CostRangeScanOrSeek(seekRows, totalRows, idxPages, isSeek: true, ctx);
             var order = EngineAccessHelper.GetIndexOrder(index, get.ColumnBindings);
-            var filteredCols = new HashSet<ColRefId>(filterConstraint.Domains.Keys);
-            var requiredCols = get.OutputCols.Where(c => !filteredCols.Contains(c)).ToList();
+            var singlePointFilteredCols = filterConstraint.Domains
+                .Where(kv => !kv.Value.AllowsNull
+                    && kv.Value.Intervals is [{ Low: var low, High: var high }]
+                    && low.IsInclusive && high.IsInclusive && low.CompareTo(high) == 0)
+                .Select(kv => kv.Key)
+                .ToHashSet();
+            var requiredCols = get.OutputCols.Where(c => !singlePointFilteredCols.Contains(c)).ToList();
             var covers = EngineAccessHelper.IndexCovers(table, index, requiredCols, context.Memo.ColRefs);
 
             var seekNode = new PhysicalPlanNode(

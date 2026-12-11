@@ -28,12 +28,17 @@ public static class EnginePropertyEnforcer
 
         var current = plan;
 
+        var supportsBackwardScan = current.Node.Kind is PhysicalOperatorKind.IndexScan
+            or PhysicalOperatorKind.IndexSeek
+            or PhysicalOperatorKind.ClusteredIndexScan
+            or PhysicalOperatorKind.ClusteredIndexSeek;
         if (required.RequiredOrder.Count > 0
             && !RequiredProperties.OrderSatisfies(
                 current.DeliveredOrder,
                 required.RequiredOrder,
                 current.EqualityBound,
-                equivalences))
+                equivalences,
+                allowBackwardScan: supportsBackwardScan))
         {
             var sortCost = OperatorCostModel.CostSort(
                 current.Node.Cost,

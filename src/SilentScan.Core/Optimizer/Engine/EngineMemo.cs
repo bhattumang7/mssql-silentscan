@@ -8,7 +8,12 @@ namespace SilentScan.Core.Optimizer.Engine;
 
 public sealed record EngineGroupExpr(RelOp Op, EquatableList<int> ChildGroupIds);
 
-public sealed record EngineWinner(PhysicalPlanNode? Plan, double CostBound, bool IsComplete);
+public sealed record EngineWinner(
+    PhysicalPlanNode? Plan,
+    double CostBound,
+    bool IsComplete,
+    EquatableList<ColRefSortKey>? DeliveredOrder = null,
+    ColRefSet? EqualityBound = null);
 
 public sealed class EngineGroup
 {

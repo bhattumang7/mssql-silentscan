@@ -43,13 +43,28 @@ public sealed class GbAggBeforeJoinRule : IEngineRule
 
             var leftId = joinExpr.ChildGroupIds[0];
             var rightId = joinExpr.ChildGroupIds[1];
-            var leftCols = context.Memo.GetGroup(leftId).Properties.OutputCols;
+            var leftProps = context.Memo.GetGroup(leftId).Properties;
+            var leftCols = leftProps.OutputCols;
             var rightCols = context.Memo.GetGroup(rightId).Properties.OutputCols;
 
             var rightJoinCols = ColRefSet.From(join.Predicates.Select(p => p.RightCol));
             if (rightJoinCols.IsEmpty || !rightJoinCols.IsSubsetOf(rightCols))
             {
                 continue;
+            }
+
+            if (gb.HasAggregateExpressions)
+            {
+                var leftJoinCols = ColRefSet.From(join.Predicates.Select(p => p.LeftCol));
+                if (!leftProps.HasUniqueKey(leftJoinCols))
+                {
+                    continue;
+                }
+
+                if (gb.AggInputCols is { Count: > 0 } aggInputs && !ColRefSet.From(aggInputs).IsSubsetOf(rightCols))
+                {
+                    continue;
+                }
             }
 
             var pushedGbCols = gbSet.Intersect(rightCols).Union(rightJoinCols);
@@ -60,7 +75,7 @@ public sealed class GbAggBeforeJoinRule : IEngineRule
 
             var pushedList = EquatableList.From(pushedGbCols.ToList());
             var pushedGb = new RelGroupBy(join.Right, pushedList, pushedList, gb.HasAggregateExpressions);
-            var pushedGroupId = context.Memo.InsertRelOp(pushedGb, context.CeOptions);
+            var pushedGroupId = context.Memo.InsertRelOpWithChild(pushedGb, rightId, context.CeOptions);
             var newJoin = join with { Right = pushedGb };
             var newJoinGroupId = context.Memo.CreateOrGetJoinGroup(leftId, pushedGroupId, newJoin, context.CeOptions);
 

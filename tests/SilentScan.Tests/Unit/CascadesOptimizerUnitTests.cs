@@ -2096,6 +2096,69 @@ public sealed class CascadesOptimizerUnitTests
         Assert.True(csPlan.Plan!.IsBatchMode);
     }
 
+    [Fact]
+    public void EnginePropertyEnforcer_AllowsBackwardScanOnlyOnIndexScansAndSeeks()
+    {
+        var colRefs = new ColRefTable();
+        var col = colRefs.AllocateComputed("c", new SqlType(SqlTypeCategory.Int), false);
+        var required = new RequiredProperties(EquatableList.Of(new ColRefSortKey(col, Descending: false)), Parallel: false);
+        var descOrder = EquatableList.Of(new ColRefSortKey(col, Descending: true));
+        var ctx = new CostModelContext(EffectiveDop: 1, CostThresholdForParallelism: 5, AvailableMemoryBytes: 256.0 * 1024.0 * 1024.0, CompatibilityLevel: 160);
+
+        var sortNode = new PhysicalPlanNode(PhysicalOperatorKind.Sort, "Sort", 10, 16, new OperatorCost(0.01, 0, 0.01), []);
+        var sortDelivered = new DeliveredPlan(sortNode, descOrder, ColRefSet.Empty, IsParallel: false, IsBatchMode: false);
+        var enforcedSort = EnginePropertyEnforcer.Enforce(sortDelivered, required, ColRefEquivalenceClasses.Empty, colRefs, ctx);
+        Assert.Equal(PhysicalOperatorKind.Sort, enforcedSort.Node.Kind);
+        Assert.Single(enforcedSort.Node.Children);
+
+        var scanNode = new PhysicalPlanNode(PhysicalOperatorKind.IndexScan, "Index Scan", 10, 16, new OperatorCost(0.01, 0, 0.01), []);
+        var scanDelivered = new DeliveredPlan(scanNode, descOrder, ColRefSet.Empty, IsParallel: false, IsBatchMode: false);
+        var enforcedScan = EnginePropertyEnforcer.Enforce(scanDelivered, required, ColRefEquivalenceClasses.Empty, colRefs, ctx);
+        Assert.Equal(PhysicalOperatorKind.IndexScan, enforcedScan.Node.Kind);
+    }
+
+    [Fact]
+    public void FilteredIndexSeek_DoesNotTreatNonEqualityFilteredColumnAsCovered()
+    {
+        var cat = CatalogBuilder.Build([SqlScriptParser.ParseText("filt.sql", """
+            CREATE TABLE dbo.T (Id INT NOT NULL PRIMARY KEY, A INT NOT NULL, B INT NOT NULL, Pad CHAR(50) NOT NULL);
+            CREATE INDEX IX_F ON dbo.T (A) WHERE B > 0;
+            """)]);
+        var t = cat.Find("dbo.T")!;
+        cat.AddOrReplace(t with { RowCount = 100_000, DataPageCount = 1_000 });
+        var ctx = new CostModelContext(EffectiveDop: 1, CostThresholdForParallelism: 5, AvailableMemoryBytes: 256.0 * 1024.0 * 1024.0, CompatibilityLevel: 160);
+
+        var plan = CascadesEngine.Optimize(
+            ParseSelect("SELECT A, B FROM dbo.T WITH (INDEX(IX_F)) WHERE A = 1 AND B > 0;"),
+            cat,
+            CardinalityModelOptions.New(160),
+            ctx);
+
+        Assert.NotNull(plan.Plan);
+        Assert.NotNull(FindNode(plan.Plan!, PhysicalOperatorKind.KeyLookup));
+    }
+
+    [Fact]
+    public void ParallelJoinExchange_RespectsForceLoopAndForceMergeHints()
+    {
+        var cat = CatalogBuilder.Build([SqlScriptParser.ParseText("pj.sql", """
+            CREATE TABLE dbo.L (Id INT NOT NULL);
+            CREATE TABLE dbo.R (Id INT NOT NULL);
+            """)]);
+        cat.AddOrReplace(cat.Find("dbo.L")! with { RowCount = 200_000, DataPageCount = 2_000 });
+        cat.AddOrReplace(cat.Find("dbo.R")! with { RowCount = 200_000, DataPageCount = 2_000 });
+        var ctx = new CostModelContext(EffectiveDop: 4, CostThresholdForParallelism: 0, AvailableMemoryBytes: 256.0 * 1024.0 * 1024.0, CompatibilityLevel: 160, BatchModeEnabled: true);
+
+        var loopPlan = CascadesEngine.Optimize(
+            ParseSelect("SELECT l.Id FROM dbo.L l INNER JOIN dbo.R r ON l.Id = r.Id OPTION (LOOP JOIN, USE HINT('ENABLE_PARALLEL_PLAN_PREFERENCE'));"),
+            cat,
+            CardinalityModelOptions.New(160),
+            ctx);
+
+        Assert.NotNull(loopPlan.Plan);
+        Assert.Null(FindNode(loopPlan.Plan!, PhysicalOperatorKind.HashJoin));
+    }
+
     private static RelOp BuildNormalized(SelectStatement stmt, DatabaseCatalog catalog, out ColRefTable colRefs)
     {
         var bound = SqlAlgebrizer.Bind(stmt, catalog);

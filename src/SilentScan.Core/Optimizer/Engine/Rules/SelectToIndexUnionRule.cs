@@ -70,7 +70,8 @@ public sealed class SelectToIndexUnionRule : IEngineRule
             PhysicalPlanNode? bestArm = null;
             foreach (var index in table.Indexes)
             {
-                if (index.IsFiltered || !EngineAccessHelper.IsBTreeIndex(index) || index.KeyColumns.Count == 0)
+                if (index.IsFiltered || !EngineAccessHelper.IsBTreeIndex(index) || index.KeyColumns.Count == 0
+                    || !EngineAccessHelper.IsIndexAllowedByHints(index, get.TableHints))
                 {
                     continue;
                 }

@@ -302,8 +302,8 @@ public static class CascadesEngine
                 return cached.Plan is not null
                     ? new DeliveredPlan(
                         cached.Plan,
-                        required.RequiredOrder,
-                        ColRefSet.Empty,
+                        cached.DeliveredOrder ?? required.RequiredOrder,
+                        cached.EqualityBound ?? ColRefSet.Empty,
                         cached.Plan.IsParallel,
                         cached.Plan.IsBatchMode)
                     : null;
@@ -366,7 +366,16 @@ public static class CascadesEngine
                 active.Remove(cycleKey);
             }
 
-            group.Winners[winnerKey] = new EngineWinner(best?.Node, bestCost, IsComplete: true);
+            if (best is not null)
+            {
+                group.Winners[winnerKey] = new EngineWinner(
+                    best.Node,
+                    bestCost,
+                    IsComplete: true,
+                    DeliveredOrder: best.DeliveredOrder,
+                    EqualityBound: best.EqualityBound);
+            }
+
             return best;
         }
 

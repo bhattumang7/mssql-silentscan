@@ -343,7 +343,10 @@ internal static class EngineAccessHelper
                 var colType = colRefs.Get(targetCol).Type;
                 if (colType is not null && colType.Category != otherType.Category)
                 {
-                    var outcome = ConversionModel.Compare(colType, otherType, colType.Collation, compatibilityLevel);
+                    var dominantCollation = colType.IsStringFamily && otherType.IsStringFamily
+                        ? TypeInference.ExpressionTypeInferencer.DominantCollation(colType.Collation, otherType.Collation)
+                        : colType.Collation;
+                    var outcome = ConversionModel.Compare(colType, otherType, dominantCollation, compatibilityLevel);
                     if (outcome is { ColumnConverted: true, Decision.KeepsSeek: false })
                     {
                         return false;

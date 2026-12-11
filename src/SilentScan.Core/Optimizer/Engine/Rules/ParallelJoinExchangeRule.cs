@@ -21,6 +21,8 @@ public sealed class ParallelJoinExchangeRule : IEngineRule
         expr.Op is RelJoin join
         && expr.ChildGroupIds.Count == 2
         && !join.IsApply
+        && !context.ForceLoop
+        && !context.ForceMerge
         && join.Predicates.Any(p => p.Operator == ComparisonOperator.Equal)
         && context.RequiredProperties.Parallel
         && context.CostContext.EffectiveDop > 1;

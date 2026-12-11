@@ -173,7 +173,7 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
         }
 
         var rightGet = FindBaseGet(rightGroup);
-        if (rightGet is null)
+        if (rightGet is null || rightGet.TableHints?.ForceScan == true)
         {
             yield break;
         }
@@ -194,7 +194,8 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
 
         foreach (var index in rightTable.Indexes)
         {
-            if (index.IsFiltered || !EngineAccessHelper.IsBTreeIndex(index) || index.KeyColumns.Count == 0)
+            if (index.IsFiltered || !EngineAccessHelper.IsBTreeIndex(index) || index.KeyColumns.Count == 0
+                || !EngineAccessHelper.IsIndexAllowedByHints(index, rightGet.TableHints))
             {
                 continue;
             }
