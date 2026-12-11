@@ -1021,5 +1021,17 @@ public sealed class CardinalityEstimatorUnitTests
         var cOut = new ColRefId(2);
         var (_, unionStats) = GroupByAndSetOpCeCalculator.EstimateUnionAll(leftUnion, rightUnion, [new UnionColumnMap(cOut, c1, c2)], opts);
         Assert.Equal(0.1, unionStats.ColumnStats[cOut].NullFraction, 4);
+
+        var ascStat = new CatalogStatisticsInfo(
+            "ST_Asc", true, false, ["K"],
+            Properties: new CatalogStatisticsProperties(1000, 1000, 2, 1000, 500),
+            HistogramStepsRaw:
+            [
+                new CatalogHistogramStep(10, "10", 0.0, 100.0, 0.0, 1.0),
+                new CatalogHistogramStep(100, "100", 800.0, 100.0, 89.0, 10.0),
+            ],
+            DensityVectorRaw: [new CatalogDensityVectorEntry(["K"], 0.01, 4.0)]);
+        Assert.Equal(0.0, HistogramEvaluator.EvaluateEquality(ascStat, 5, 1500.0, opts), 6);
+        Assert.True(HistogramEvaluator.EvaluateEquality(ascStat, 150, 1500.0, opts) > 0.0);
     }
 }

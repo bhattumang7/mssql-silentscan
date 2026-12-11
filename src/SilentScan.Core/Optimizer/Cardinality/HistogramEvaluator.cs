@@ -64,6 +64,7 @@ public static class HistogramEvaluator
         List<IFilterPredicate>? bestRemaining = null;
         var bestHasRemainingOnKey = false;
         var bestRows = double.MaxValue;
+        var bestMatchedCount = -1;
 
         foreach (var stat in table.EffectiveStatistics)
         {
@@ -86,14 +87,18 @@ public static class HistogramEvaluator
             }
 
             var statRows = TotalHistogramRows(stat, table.RowCount ?? 1.0);
+            var matchedCount = queryConjuncts.Count - remaining.Count;
             if (bestStat is null
                 || (hasRemainingOnKey && !bestHasRemainingOnKey)
-                || (hasRemainingOnKey == bestHasRemainingOnKey && statRows < bestRows))
+                || (hasRemainingOnKey == bestHasRemainingOnKey
+                    && (statRows < bestRows - 1e-6
+                        || (Math.Abs(statRows - bestRows) <= 1e-6 && matchedCount > bestMatchedCount))))
             {
                 bestStat = stat;
                 bestRemaining = remaining;
                 bestHasRemainingOnKey = hasRemainingOnKey;
                 bestRows = statRows;
+                bestMatchedCount = matchedCount;
             }
         }
 
@@ -261,7 +266,12 @@ public static class HistogramEvaluator
             }
 
             seen.Add(val);
-            if (CompareKeys(val, minKey) < 0 || CompareKeys(val, maxKey) > 0)
+            if (CompareKeys(val, minKey) < 0)
+            {
+                continue;
+            }
+
+            if (CompareKeys(val, maxKey) > 0)
             {
                 anyOutOfRange = true;
                 continue;
@@ -323,8 +333,12 @@ public static class HistogramEvaluator
             return 0.0;
         }
 
-        if (CompareKeys(value, nonNullSteps[0].RangeHighKey) < 0
-            || CompareKeys(value, nonNullSteps[^1].RangeHighKey) > 0)
+        if (CompareKeys(value, nonNullSteps[0].RangeHighKey) < 0)
+        {
+            return 0.0;
+        }
+
+        if (CompareKeys(value, nonNullSteps[^1].RangeHighKey) > 0)
         {
             return EvaluateOutOfRangeEquality(stat, tableRows, total, options);
         }
