@@ -43,6 +43,12 @@ public static partial class CatalogBuilder
         foreach (var result in results)
         {
             stage?.Advance(currentItem: result.SourcePath);
+            Walk(result, new Visitor(catalog, result.SourcePath, BuildPhase.CollectScalarFunctions, result.Fragment, pendingDrops));
+        }
+
+        foreach (var result in results)
+        {
+            stage?.Advance(currentItem: result.SourcePath);
             Walk(result, new Visitor(catalog, result.SourcePath, BuildPhase.CollectTables, result.Fragment, pendingDrops));
         }
 
@@ -141,6 +147,7 @@ public static partial class CatalogBuilder
     private enum BuildPhase
     {
         CollectTypeAliases,
+        CollectScalarFunctions,
         CollectTables,
         ApplyEverythingElse,
     }
@@ -670,7 +677,7 @@ public static partial class CatalogBuilder
 
         private void VisitFunctionBody(FunctionStatementBody node, SchemaObjectName name, FunctionReturnType returnType)
         {
-            if (phase == BuildPhase.ApplyEverythingElse && returnType is ScalarFunctionReturnType scalarReturn)
+            if (phase is BuildPhase.CollectScalarFunctions or BuildPhase.ApplyEverythingElse && returnType is ScalarFunctionReturnType scalarReturn)
             {
                 var resolvedType = SqlTypeReferenceResolver.Resolve(scalarReturn.DataType, columnCollation: null, catalog.TypeAliases, unsizedStringOrBinaryDefaultLength: 1);
                 if (resolvedType is { IsStringFamily: true, Collation: null } && catalog.DefaultCollation is not null)
@@ -680,7 +687,10 @@ public static partial class CatalogBuilder
 
                 var qualifiedName = SchemaObjectNameHelper.Qualify(name);
                 catalog.AddScalarFunctionReturnType(qualifiedName, resolvedType);
-                RegisterScalarUdfInfo(node, qualifiedName);
+                if (phase == BuildPhase.ApplyEverythingElse)
+                {
+                    RegisterScalarUdfInfo(node, qualifiedName);
+                }
             }
 
             if (phase == BuildPhase.ApplyEverythingElse && returnType is not ScalarFunctionReturnType)
@@ -1110,7 +1120,10 @@ public static partial class CatalogBuilder
             var isTemp = schema is null;
             var kind = isTemp ? CatalogTableKind.TemporaryTable : CatalogTableKind.Table;
 
-            var (columns, indexesFromColumns) = BuildColumns(createTable.Definition, isTemp ? catalog.EffectiveTempdbCollation : catalog.DefaultCollation, catalog.TypeAliases, catalog.Skipped, sourcePath, catalog, ResolveDefaultNullable(createTable, isTemp));
+            var (columns, indexesFromColumns) = BuildColumns(
+                createTable.Definition, isTemp ? catalog.EffectiveTempdbCollation : catalog.DefaultCollation,
+                catalog.TypeAliases, catalog.Skipped, sourcePath, catalog, ResolveDefaultNullable(createTable, isTemp),
+                allowScalarUdfResolution: true);
             var indexesFromConstraints = BuildIndexesFromTableConstraints(createTable.Definition.TableConstraints);
             var allIndexes = (List<CatalogIndex>)[.. indexesFromColumns, .. indexesFromConstraints];
             columns = ApplyPrimaryKeyNotNull(columns, allIndexes);
@@ -1149,7 +1162,9 @@ public static partial class CatalogBuilder
                 return;
             }
 
-            var (newColumns, indexesFromColumns) = BuildColumns(alterTable.Definition, CollationFor(existing), catalog.TypeAliases, catalog.Skipped, sourcePath, catalog, defaultNullable: true);
+            var (newColumns, indexesFromColumns) = BuildColumns(
+                alterTable.Definition, CollationFor(existing), catalog.TypeAliases, catalog.Skipped, sourcePath, catalog,
+                defaultNullable: true, existingColumns: existing.Columns, allowScalarUdfResolution: existing.Kind == CatalogTableKind.Table);
             var newIndexes = BuildIndexesFromTableConstraints(alterTable.Definition.TableConstraints);
             var mergedColumns = (List<CatalogColumn>)[.. existing.Columns, .. newColumns];
             var mergedIndexes = (List<CatalogIndex>)[.. existing.Indexes, .. indexesFromColumns, .. newIndexes];
@@ -1467,13 +1482,13 @@ public static partial class CatalogBuilder
 
     private static (List<CatalogColumn> Columns, List<CatalogIndex> InlineIndexes) BuildColumns(
         TableDefinition definition, Collation? defaultCollation, IReadOnlyDictionary<string, SqlType>? typeAliases, SkipLedger? ledger, string? sourcePath,
-        DatabaseCatalog? catalog, bool defaultNullable)
+        DatabaseCatalog? catalog, bool defaultNullable, IReadOnlyList<CatalogColumn>? existingColumns = null, bool allowScalarUdfResolution = false)
     {
         var columns = new List<CatalogColumn>();
         var inlineIndexes = new List<CatalogIndex>();
         var computedExpressions = new Dictionary<string, ScalarExpression>(StringComparer.OrdinalIgnoreCase);
         var computedColumnLines = new Dictionary<string, (int Line, int Column)>(StringComparer.OrdinalIgnoreCase);
-        var context = new ColumnBuildContext(defaultCollation, typeAliases, ledger, sourcePath, catalog, defaultNullable);
+        var context = new ColumnBuildContext(defaultCollation, typeAliases, ledger, sourcePath, catalog, defaultNullable, existingColumns, allowScalarUdfResolution);
 
         foreach (var columnDefinition in definition.ColumnDefinitions)
         {
@@ -1489,7 +1504,7 @@ public static partial class CatalogBuilder
 
     private readonly record struct ColumnBuildContext(
         Collation? DefaultCollation, IReadOnlyDictionary<string, SqlType>? TypeAliases, SkipLedger? Ledger, string? SourcePath,
-        DatabaseCatalog? Catalog, bool DefaultNullable);
+        DatabaseCatalog? Catalog, bool DefaultNullable, IReadOnlyList<CatalogColumn>? ExistingColumns = null, bool AllowScalarUdfResolution = false);
 
     private static CatalogColumn BuildColumn(
         ColumnDefinition columnDefinition, ColumnBuildContext context,
@@ -1564,7 +1579,8 @@ public static partial class CatalogBuilder
         List<CatalogColumn> columns, Dictionary<string, ScalarExpression> computedExpressions, Dictionary<string, (int Line, int Column)> computedColumnLines, ColumnBuildContext context)
     {
         columns = ComputedColumnTypeResolver.ResolveAll(
-            columns, computedExpressions, context.TypeAliases, Collation.IdentifierComparer(context.DefaultCollation));
+            columns, computedExpressions, context.TypeAliases, Collation.IdentifierComparer(context.DefaultCollation),
+            context.AllowScalarUdfResolution ? context.Catalog : null, context.ExistingColumns);
         columns = [.. columns.Select(c => c.Type is { IsStringFamily: true, Collation: null } && context.DefaultCollation is not null
             ? c with { Type = c.Type with { Collation = context.DefaultCollation } }
             : c)];

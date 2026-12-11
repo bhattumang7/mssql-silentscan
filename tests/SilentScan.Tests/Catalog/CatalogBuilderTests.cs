@@ -379,6 +379,73 @@ public sealed class CatalogBuilderTests
     }
 
     [Fact]
+    public void Build_ComputedColumnCallingScalarUdf_InfersUdfReturnTypeAcrossOrderingAndAlterTable()
+    {
+        var catalog = BuildFrom("""
+            CREATE TYPE dbo.CodeStr FROM VARCHAR(15);
+            GO
+            CREATE TABLE dbo.EarlyTable
+            (
+                Id INT NOT NULL,
+                Label AS (dbo.fn_Code(Id)),
+                ShortLabel AS (LEFT(dbo.fn_Code(Id), 4))
+            );
+            GO
+            CREATE TABLE dbo.LateAlterTable
+            (
+                Id INT NOT NULL
+            );
+            GO
+            ALTER TABLE dbo.LateAlterTable
+                ADD DerivedDec AS (dbo.fn_Amount(Id)),
+                    CopiedId AS (Id + 1);
+            GO
+            CREATE FUNCTION dbo.fn_Code(@id INT)
+            RETURNS dbo.CodeStr
+            AS
+            BEGIN
+                RETURN CAST(@id AS VARCHAR(15));
+            END;
+            GO
+            CREATE FUNCTION dbo.fn_Amount(@id INT)
+            RETURNS DECIMAL(12, 3)
+            AS
+            BEGIN
+                RETURN CAST(@id AS DECIMAL(12, 3));
+            END;
+            GO
+            DECLARE @tv TABLE
+            (
+                Id INT NOT NULL,
+                InvalidUdfCol AS (dbo.fn_Code(Id))
+            );
+            """);
+
+        var label = catalog.Find("dbo.EarlyTable")!.FindColumn("Label")!;
+        Assert.NotNull(label.Type);
+        Assert.Equal(SqlTypeCategory.VarChar, label.Type!.Category);
+        Assert.Equal(15, label.Type.Length);
+
+        var shortLabel = catalog.Find("dbo.EarlyTable")!.FindColumn("ShortLabel")!;
+        Assert.NotNull(shortLabel.Type);
+        Assert.Equal(SqlTypeCategory.VarChar, shortLabel.Type!.Category);
+        Assert.Equal(4, shortLabel.Type.Length);
+
+        var derivedDec = catalog.Find("dbo.LateAlterTable")!.FindColumn("DerivedDec")!;
+        Assert.NotNull(derivedDec.Type);
+        Assert.Equal(SqlTypeCategory.Decimal, derivedDec.Type!.Category);
+        Assert.Equal(12, derivedDec.Type.Precision);
+        Assert.Equal(3, derivedDec.Type.Scale);
+
+        var copiedId = catalog.Find("dbo.LateAlterTable")!.FindColumn("CopiedId")!;
+        Assert.NotNull(copiedId.Type);
+        Assert.Equal(SqlTypeCategory.Int, copiedId.Type!.Category);
+
+        var tvCol = catalog.Find("@tv")!.FindColumn("InvalidUdfCol")!;
+        Assert.Null(tvCol.Type);
+    }
+
+    [Fact]
     public void Build_IdentityColumn_IsFlagged()
     {
         var catalog = BuildFrom("CREATE TABLE dbo.T (Id INT IDENTITY(1,1) NOT NULL PRIMARY KEY);");

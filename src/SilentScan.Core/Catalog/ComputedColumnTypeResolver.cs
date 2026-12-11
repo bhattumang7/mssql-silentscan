@@ -1,4 +1,5 @@
 using Microsoft.SqlServer.TransactSql.ScriptDom;
+using SilentScan.Core.Common;
 using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Catalog;
@@ -7,20 +8,37 @@ internal static class ComputedColumnTypeResolver
 {
     public static List<CatalogColumn> ResolveAll(
         List<CatalogColumn> columns, IReadOnlyDictionary<string, ScalarExpression> computedExpressions, IReadOnlyDictionary<string, SqlType>? typeAliases,
-        StringComparer? identifierComparer = null)
+        StringComparer? identifierComparer = null, DatabaseCatalog? catalog = null, IReadOnlyList<CatalogColumn>? existingColumns = null)
     {
         if (computedExpressions.Count == 0)
         {
             return columns;
         }
 
+        var comparer = identifierComparer ?? StringComparer.OrdinalIgnoreCase;
         for (var iteration = 0; iteration < computedExpressions.Count; iteration++)
         {
-            var typesByName = columns
-                .Where(c => c.Type is not null)
-                .ToDictionary(c => c.Name, c => c.Type, identifierComparer ?? StringComparer.OrdinalIgnoreCase);
+            var typesByName = new Dictionary<string, SqlType?>(comparer);
+            if (existingColumns is not null)
+            {
+                foreach (var c in existingColumns)
+                {
+                    if (c.Type is not null)
+                    {
+                        typesByName[c.Name] = c.Type;
+                    }
+                }
+            }
 
-            if (!TryResolveOnePass(columns, computedExpressions, typesByName, typeAliases, out var next))
+            foreach (var c in columns)
+            {
+                if (c.Type is not null)
+                {
+                    typesByName[c.Name] = c.Type;
+                }
+            }
+
+            if (!TryResolveOnePass(columns, computedExpressions, typesByName, typeAliases, catalog, out var next))
             {
                 break;
             }
@@ -33,7 +51,7 @@ internal static class ComputedColumnTypeResolver
 
     private static bool TryResolveOnePass(
         List<CatalogColumn> columns, IReadOnlyDictionary<string, ScalarExpression> computedExpressions,
-        Dictionary<string, SqlType?> typesByName, IReadOnlyDictionary<string, SqlType>? typeAliases, out List<CatalogColumn> result)
+        Dictionary<string, SqlType?> typesByName, IReadOnlyDictionary<string, SqlType>? typeAliases, DatabaseCatalog? catalog, out List<CatalogColumn> result)
     {
         var progressed = false;
         var next = new List<CatalogColumn>(columns.Count);
@@ -46,7 +64,7 @@ internal static class ComputedColumnTypeResolver
                 continue;
             }
 
-            var resolved = Resolve(expression, typesByName, typeAliases);
+            var resolved = Resolve(expression, typesByName, typeAliases, catalog);
             if (resolved is null)
             {
                 next.Add(column);
@@ -62,13 +80,19 @@ internal static class ComputedColumnTypeResolver
     }
 
     private static SqlType? Resolve(
-        ScalarExpression expression, IReadOnlyDictionary<string, SqlType?> columnTypes, IReadOnlyDictionary<string, SqlType>? typeAliases) =>
-        TypeInference.ExpressionTypeInferencer.Resolve(expression, e => ResolveLeaf(e, columnTypes), typeAliases);
+        ScalarExpression expression, IReadOnlyDictionary<string, SqlType?> columnTypes, IReadOnlyDictionary<string, SqlType>? typeAliases, DatabaseCatalog? catalog) =>
+        TypeInference.ExpressionTypeInferencer.Resolve(expression, e => ResolveLeaf(e, columnTypes, catalog), typeAliases);
 
-    private static SqlType? ResolveLeaf(ScalarExpression expression, IReadOnlyDictionary<string, SqlType?> columnTypes) => expression switch
+    private static SqlType? ResolveLeaf(
+        ScalarExpression expression, IReadOnlyDictionary<string, SqlType?> columnTypes, DatabaseCatalog? catalog) => expression switch
     {
         ColumnReferenceExpression { MultiPartIdentifier.Identifiers: [.., { } last] } =>
             columnTypes.GetValueOrDefault(last.Value),
+
+        FunctionCall call when catalog is not null =>
+            catalog.TryGetScalarFunctionReturnType(SchemaObjectNameHelper.QualifyFunctionCall(call), out var udfType)
+                ? udfType
+                : null,
 
         _ => null,
     };

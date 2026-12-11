@@ -39,7 +39,23 @@ public sealed class ComputedColumnPipelineTests : OracleTestFixture
         SELECT 1 FROM dbo.Accounts WHERE Code = ISNULL(NullableCode, N'x');
         """;
 
-    protected override string Ddl => ConcatSql + "\nGO\n" + BuiltinFunctionSql + "\nGO\n" + IsNullParitySql;
+    private const string UdfComputedSql = """
+        CREATE FUNCTION dbo.fn_GetComputedCode(@id int)
+        RETURNS varchar(10)
+        AS
+        BEGIN
+            RETURN CAST(@id AS varchar(10));
+        END;
+        GO
+        CREATE TABLE dbo.UdfComputed (
+            Id int NOT NULL,
+            Code AS (dbo.fn_GetComputedCode(Id)));
+        GO
+        SELECT 1 FROM dbo.UdfComputed WHERE Code = N'abc';
+        SELECT 1 FROM dbo.UdfComputed WHERE Code = 'abc';
+        """;
+
+    protected override string Ddl => ConcatSql + "\nGO\n" + BuiltinFunctionSql + "\nGO\n" + IsNullParitySql + "\nGO\n" + UdfComputedSql;
 
     [Fact]
     public async Task StringConcatenationComputedColumn_AgainstNvarcharLiteral_ClassifiesScanForced_OracleConfirmed()
@@ -88,5 +104,39 @@ public sealed class ComputedColumnPipelineTests : OracleTestFixture
 
         var results = await PipelineOracleVerification.VerifyAsync(Options, DatabaseName, [finding]);
         PipelineOracleVerification.AssertAllConfirmed(results);
+    }
+
+    [Fact]
+    public async Task UdfComputedColumn_AgainstNvarcharLiteral_ClassifiesScanForced_OracleConfirmed()
+    {
+        var parseResult = SqlScriptParser.ParseText("udf_computed.sql", UdfComputedSql);
+        Assert.False(parseResult.HasErrors);
+        var catalog = CatalogBuilder.Build([parseResult], manifestDeclaredCollation: "SQL_Latin1_General_CP1_CI_AS");
+        var lineage = Core.Lineage.LineageResolver.Resolve(catalog, [parseResult]);
+        var extracted = TypedPredicateExtractor.Extract(parseResult, catalog, lineage);
+
+        var fileFinding = Assert.Single(extracted.TypedFindings, f => f.Column.ColumnName == "Code" && f.Verdict == Verdict.ScanForced);
+        Assert.Equal(SqlTypeCategory.VarChar, fileFinding.Column.Type!.Category);
+        Assert.Equal(10, fileFinding.Column.Type.Length);
+        var fileControl = Assert.Single(extracted.TypedFindings, f => f.Column.ColumnName == "Code" && f.Verdict == Verdict.SeekPreserved);
+        Assert.Equal(fileFinding.Line + 1, fileControl.Line);
+
+        var report = await EngineAuthoritativeScan.ScanAsync(UdfComputedSql, "SQL_Latin1_General_CP1_CI_AS");
+        var liveFinding = Assert.Single(report.Find<TypedPredicateFinding>("TypedPredicateExtractor"), f => f.Column.ColumnName == "Code");
+        Assert.Equal(Verdict.ScanForced, liveFinding.Verdict);
+        Assert.Equal(1, report.TypedPredicateSummary.SeekPreservedCount);
+
+        var capture = new SilentScan.Verify.Oracle.PlanXmlCapture(Options);
+        var planMismatch = await capture.CaptureAsync(DatabaseName, "SELECT 1 FROM dbo.UdfComputed WHERE Code = N'abc';");
+        var conversionsMismatch = SilentScan.Verify.Oracle.ConvertImplicitDetector.FindColumnConversions(planMismatch);
+        Assert.Contains(conversionsMismatch, c =>
+            string.Equals(c.Table, "UdfComputed", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(c.Column, "Code", StringComparison.OrdinalIgnoreCase));
+
+        var planMatch = await capture.CaptureAsync(DatabaseName, "SELECT 1 FROM dbo.UdfComputed WHERE Code = 'abc';");
+        var conversionsMatch = SilentScan.Verify.Oracle.ConvertImplicitDetector.FindColumnConversions(planMatch);
+        Assert.DoesNotContain(conversionsMatch, c =>
+            string.Equals(c.Table, "UdfComputed", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(c.Column, "Code", StringComparison.OrdinalIgnoreCase));
     }
 }
