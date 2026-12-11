@@ -27,10 +27,39 @@ public static class SarifReportWriter
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
 
+    public static IReadOnlySet<string> CollectRuleIds(ScanReport report) =>
+        BuildResults(report).Select(r => r.RuleId).ToHashSet(StringComparer.Ordinal);
+
     public static string Write(
         ScanReport report,
         IReadOnlyList<string>? coverageGaps = null,
         CompatibilityMigrationAdvisory? migrationAdvisory = null)
+    {
+        var results = BuildResults(report);
+        if (migrationAdvisory is not null)
+        {
+            results.AddRange(BuildMigrationAdvisoryResults(migrationAdvisory));
+        }
+
+        var notifications = BuildParseHealthNotifications(report.ParseHealth);
+        notifications.AddRange((coverageGaps ?? []).Select(gap => new SarifNotification(new SarifMessage(gap), LevelWarning, [])));
+        notifications.AddRange(BuildSkippedConstructNotifications(report.SkippedConstructSummary));
+        notifications.AddRange(BuildDynamicSqlNotifications(report.DynamicSqlSummary));
+        notifications.AddRange(BuildTypedPredicateNotifications(report.TypedPredicateSummary));
+
+        var hasParseIssues = report.ParseHealth.Files.Any(f => f.Errors.Count > 0 || f.UnanalyzedBatches.Count > 0);
+        var executionSuccessful = !hasParseIssues && report.SkippedConstructSummary.TotalCount == 0 && coverageGaps is not { Count: > 0 };
+        var invocation = new SarifInvocation(executionSuccessful, notifications);
+
+        var log = new SarifLog(
+            "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json",
+            "2.1.0",
+            [new SarifRun(new SarifTool(new SarifDriver(ToolName, ToolVersion, InformationUri: RuleDocSite.IndexUrl, SarifRuleCatalog.AllRules)), results, [invocation])]);
+
+        return JsonSerializer.Serialize(log, JsonOptions);
+    }
+
+    private static List<SarifResult> BuildResults(ScanReport report)
     {
         var results = new List<SarifResult>();
         results.AddRange(report.Find<SargabilityFinding>("NonSargablePredicateScanner").Select(ToResult));
@@ -112,28 +141,7 @@ public static class SarifReportWriter
         results.AddRange(report.Find<SecurityPredicateIndexFinding>("SecurityPredicateIndexScanner").Select(ToResult));
         results.AddRange(report.Find<MissingStatisticsFinding>("MissingStatisticsScanner").Select(ToResult));
 
-        results = AnnotateDynamicSqlOrigins(results, report);
-        if (migrationAdvisory is not null)
-        {
-            results.AddRange(BuildMigrationAdvisoryResults(migrationAdvisory));
-        }
-
-        var notifications = BuildParseHealthNotifications(report.ParseHealth);
-        notifications.AddRange((coverageGaps ?? []).Select(gap => new SarifNotification(new SarifMessage(gap), LevelWarning, [])));
-        notifications.AddRange(BuildSkippedConstructNotifications(report.SkippedConstructSummary));
-        notifications.AddRange(BuildDynamicSqlNotifications(report.DynamicSqlSummary));
-        notifications.AddRange(BuildTypedPredicateNotifications(report.TypedPredicateSummary));
-
-        var hasParseIssues = report.ParseHealth.Files.Any(f => f.Errors.Count > 0 || f.UnanalyzedBatches.Count > 0);
-        var executionSuccessful = !hasParseIssues && report.SkippedConstructSummary.TotalCount == 0 && coverageGaps is not { Count: > 0 };
-        var invocation = new SarifInvocation(executionSuccessful, notifications);
-
-        var log = new SarifLog(
-            "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json",
-            "2.1.0",
-            [new SarifRun(new SarifTool(new SarifDriver(ToolName, ToolVersion, InformationUri: RuleDocSite.IndexUrl, SarifRuleCatalog.AllRules)), results, [invocation])]);
-
-        return JsonSerializer.Serialize(log, JsonOptions);
+        return AnnotateDynamicSqlOrigins(results, report);
     }
 
     private static IEnumerable<SarifResult> BuildMigrationAdvisoryResults(CompatibilityMigrationAdvisory advisory)

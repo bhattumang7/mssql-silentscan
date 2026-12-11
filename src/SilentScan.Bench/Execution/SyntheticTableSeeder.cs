@@ -1,19 +1,16 @@
 using System.Globalization;
-using System.Text.RegularExpressions;
 using Microsoft.Data.SqlClient;
 using SilentScan.Bench.Scenarios;
+using SilentScan.Core.Common;
 
 namespace SilentScan.Bench.Execution;
 
-public static partial class SyntheticTableSeeder
+public static class SyntheticTableSeeder
 {
-    [GeneratedRegex(@"^[A-Za-z_][A-Za-z0-9_]{0,127}$")]
-    private static partial Regex ValidIdentifier();
-
     public static async Task SeedAsync(SqlConnection connection, TypePairScenario scenario, string tableName, int rowCount, CancellationToken cancellationToken = default)
     {
 
-        if (!ValidIdentifier().IsMatch(tableName))
+        if (!SqlIdentifier.IsValidSimpleIdentifier(tableName))
         {
             throw new ArgumentException($"'{tableName}' is not a safe SQL identifier for a synthetic table name.", nameof(tableName));
         }

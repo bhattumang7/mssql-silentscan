@@ -16,9 +16,6 @@ public sealed partial class DatabaseProvisioner
         _options = options;
     }
 
-    [GeneratedRegex(@"^[A-Za-z_][A-Za-z0-9_]{0,127}$")]
-    private static partial Regex ValidIdentifier();
-
     [GeneratedRegex(@"^[A-Za-z][A-Za-z0-9_]{2,127}$")]
     private static partial Regex ValidCollationName();
 
@@ -128,7 +125,7 @@ public sealed partial class DatabaseProvisioner
     private async Task<SqlConnection> OpenMasterConnectionAsync(string databaseName, CancellationToken cancellationToken)
     {
 
-        if (!ValidIdentifier().IsMatch(databaseName))
+        if (!SilentScan.Core.Common.SqlIdentifier.IsValidSimpleIdentifier(databaseName))
         {
             throw new ArgumentException($"'{databaseName}' is not a safe SQL identifier for a disposable database name.", nameof(databaseName));
         }

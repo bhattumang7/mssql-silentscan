@@ -229,7 +229,7 @@ public static class LiveScanRunner
         return new LiveScanResult(
             report, LiveCatalogSummary.From(catalog), moduleCount, parity,
             unanalyzable, planCacheEvidence, rankedFindings, workloadFindings, tempTableExecShape, execResultSetsShape,
-            migrationAdvisory);
+            migrationAdvisory, modules);
     }
 
     private static List<RankedFinding> RankByPlanCacheEvidence(
@@ -259,7 +259,8 @@ public sealed record LiveScanResult(
     IReadOnlyList<WorkloadFinding> WorkloadFindings,
     TempTableExecShapeReport TempTableExecShape,
     ExecResultSetsShapeReport ExecResultSetsShape,
-    CompatibilityMigrationAdvisory? MigrationAdvisory = null);
+    CompatibilityMigrationAdvisory? MigrationAdvisory = null,
+    IReadOnlyList<LiveModule>? Modules = null);
 
 public sealed record RankedFinding(TypedPredicateFinding Finding, bool ObservedInLivePlanCache, long ObservedExecutionCount);
 

@@ -104,8 +104,9 @@ public static class VerifyCorpusCommand
         var findings = typedFindings.Where(f => f.Verdict is Verdict.ScanForced or Verdict.RangeSeek).ToList();
         await stderr.WriteLineAsync($"verifying {findings.Count} findings (scratch index {(allowScratchIndex ? "allowed" : "not allowed")})");
 
-        var modules = (await new LiveModuleReader(connectionString).ReadAsync(cancellationToken: cancellationToken))
-            .Modules.ToDictionary(m => m.QualifiedName, StringComparer.OrdinalIgnoreCase);
+        var moduleList = scan.Modules
+            ?? (await new LiveModuleReader(connectionString).ReadAsync(cancellationToken: cancellationToken)).Modules;
+        var modules = moduleList.ToDictionary(m => m.QualifiedName, StringComparer.OrdinalIgnoreCase);
         var moduleVerifier = new ModuleCorpusVerifier(options);
         var rows = new ConcurrentBag<ModuleComparisonRow>();
         var groups = typedFindings.GroupBy(f => f.SourcePath, StringComparer.OrdinalIgnoreCase).ToList();
