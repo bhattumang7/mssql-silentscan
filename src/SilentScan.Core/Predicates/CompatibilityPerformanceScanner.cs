@@ -218,7 +218,7 @@ public static class CompatibilityPerformanceScanner
                 return;
             }
 
-            foreach (var conjunct in FlattenAnd(node.SearchCondition))
+            foreach (var conjunct in PredicateTreeWalker.FlattenAnd(node.SearchCondition))
             {
                 InspectOrConjunct(conjunct, state);
             }
@@ -239,7 +239,7 @@ public static class CompatibilityPerformanceScanner
                 return;
             }
 
-            var arms = FlattenOr(orExpr);
+            var arms = PredicateTreeWalker.FlattenOr(orExpr).ToList();
             if (arms.Count <= LowCompatOrArmLimit || arms.Count > HighCompatOrArmLimit)
             {
                 return;
@@ -292,7 +292,7 @@ public static class CompatibilityPerformanceScanner
                 return;
             }
 
-            foreach (var conjunct in FlattenAnd(searchCondition))
+            foreach (var conjunct in PredicateTreeWalker.FlattenAnd(searchCondition))
             {
                 if (conjunct is BooleanComparisonExpression { ComparisonType: BooleanComparisonType.Equals } cmp)
                 {
@@ -525,48 +525,6 @@ public static class CompatibilityPerformanceScanner
             var collector = new NamedTableCollector(Catalog, tables, forceSeekTables);
             fragment.Accept(collector);
             return (tables, forceSeekTables);
-        }
-
-        private static IEnumerable<BooleanExpression> FlattenAnd(BooleanExpression expr)
-        {
-            var unwrapped = UnwrapParens(expr);
-            if (unwrapped is BooleanBinaryExpression { BinaryExpressionType: BooleanBinaryExpressionType.And } andExpr)
-            {
-                foreach (var left in FlattenAnd(andExpr.FirstExpression))
-                {
-                    yield return left;
-                }
-
-                foreach (var right in FlattenAnd(andExpr.SecondExpression))
-                {
-                    yield return right;
-                }
-
-                yield break;
-            }
-
-            yield return unwrapped;
-        }
-
-        private static List<BooleanExpression> FlattenOr(BooleanBinaryExpression orExpr)
-        {
-            var arms = new List<BooleanExpression>();
-            Collect(orExpr, arms);
-            return arms;
-
-            static void Collect(BooleanExpression current, List<BooleanExpression> list)
-            {
-                var unwrapped = UnwrapParens(current);
-                if (unwrapped is BooleanBinaryExpression { BinaryExpressionType: BooleanBinaryExpressionType.Or } nested)
-                {
-                    Collect(nested.FirstExpression, list);
-                    Collect(nested.SecondExpression, list);
-                }
-                else
-                {
-                    list.Add(unwrapped);
-                }
-            }
         }
 
         private static BooleanExpression UnwrapParens(BooleanExpression expr) =>

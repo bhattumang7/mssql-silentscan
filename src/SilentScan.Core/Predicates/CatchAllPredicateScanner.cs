@@ -230,7 +230,7 @@ public static class CatchAllPredicateScanner
         private HashSet<string> FindTablesDrivenBySargableConjunct(BooleanExpression searchCondition, ScopeChain scopeChain)
         {
             var tables = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var conjunct in FlattenAnd(searchCondition))
+            foreach (var conjunct in PredicateTreeWalker.FlattenAnd(searchCondition))
             {
                 if (conjunct is not BooleanComparisonExpression comparison
                     || comparison.ComparisonType is not (BooleanComparisonType.Equals or BooleanComparisonType.LessThan
@@ -262,32 +262,6 @@ public static class CatchAllPredicateScanner
             }
 
             return tables;
-        }
-
-        private static IEnumerable<BooleanExpression> FlattenAnd(BooleanExpression expression)
-        {
-            switch (expression)
-            {
-                case BooleanBinaryExpression { BinaryExpressionType: BooleanBinaryExpressionType.And } and:
-                    foreach (var leaf in FlattenAnd(and.FirstExpression).Concat(FlattenAnd(and.SecondExpression)))
-                    {
-                        yield return leaf;
-                    }
-
-                    break;
-
-                case BooleanParenthesisExpression paren:
-                    foreach (var leaf in FlattenAnd(paren.Expression))
-                    {
-                        yield return leaf;
-                    }
-
-                    break;
-
-                default:
-                    yield return expression;
-                    break;
-            }
         }
 
         private static IEnumerable<IReadOnlyList<BooleanExpression>> FlattenOr(BooleanExpression expression)

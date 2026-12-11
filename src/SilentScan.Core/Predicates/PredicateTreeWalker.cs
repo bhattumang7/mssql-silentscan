@@ -45,20 +45,26 @@ internal static class PredicateTreeWalker
         }
     }
 
-    public static IEnumerable<BooleanExpression> FlattenAnd(BooleanExpression? expression)
+    public static IEnumerable<BooleanExpression> FlattenAnd(BooleanExpression? expression) =>
+        FlattenBinary(expression, BooleanBinaryExpressionType.And);
+
+    public static IEnumerable<BooleanExpression> FlattenOr(BooleanExpression? expression) =>
+        FlattenBinary(expression, BooleanBinaryExpressionType.Or);
+
+    private static IEnumerable<BooleanExpression> FlattenBinary(BooleanExpression? expression, BooleanBinaryExpressionType binaryType)
     {
         switch (expression)
         {
             case null:
                 yield break;
 
-            case BooleanBinaryExpression { BinaryExpressionType: BooleanBinaryExpressionType.And } and:
-                foreach (var e in FlattenAnd(and.FirstExpression))
+            case BooleanBinaryExpression binary when binary.BinaryExpressionType == binaryType:
+                foreach (var e in FlattenBinary(binary.FirstExpression, binaryType))
                 {
                     yield return e;
                 }
 
-                foreach (var e in FlattenAnd(and.SecondExpression))
+                foreach (var e in FlattenBinary(binary.SecondExpression, binaryType))
                 {
                     yield return e;
                 }
@@ -66,7 +72,7 @@ internal static class PredicateTreeWalker
                 break;
 
             case BooleanParenthesisExpression paren:
-                foreach (var e in FlattenAnd(paren.Expression))
+                foreach (var e in FlattenBinary(paren.Expression, binaryType))
                 {
                     yield return e;
                 }

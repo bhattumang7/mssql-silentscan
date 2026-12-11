@@ -131,7 +131,7 @@ public static class IndexCoverageScanner
                     return IsTrue(and.FirstExpression, columnIsNotNull, singleColumn, facts) && IsTrue(and.SecondExpression, columnIsNotNull, singleColumn, facts);
 
                 case BooleanBinaryExpression { BinaryExpressionType: BooleanBinaryExpressionType.Or }:
-                    var disjuncts = FlattenOr(expression).ToList();
+                    var disjuncts = PredicateTreeWalker.FlattenOr(expression).ToList();
                     if (disjuncts.Any(d => IsTrue(d, columnIsNotNull, singleColumn, facts)))
                     {
                         return true;
@@ -149,26 +149,6 @@ public static class IndexCoverageScanner
                 default:
                     return IsNullTest(expression, isNot: true) ? columnIsNotNull : PredicateSurvivalAnalyzer.IsAlwaysTrue(expression, facts);
             }
-        }
-
-        private static IEnumerable<BooleanExpression> FlattenOr(BooleanExpression expression)
-        {
-            while (expression is BooleanParenthesisExpression parenthesized)
-            {
-                expression = parenthesized.Expression;
-            }
-
-            if (expression is BooleanBinaryExpression { BinaryExpressionType: BooleanBinaryExpressionType.Or } or)
-            {
-                foreach (var member in FlattenOr(or.FirstExpression).Concat(FlattenOr(or.SecondExpression)))
-                {
-                    yield return member;
-                }
-
-                yield break;
-            }
-
-            yield return expression;
         }
 
         private static bool IsNullTest(BooleanExpression expression, bool isNot)

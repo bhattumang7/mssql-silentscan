@@ -27,13 +27,8 @@ internal sealed class OrAcrossColumnsAnalyzer(string sourcePath, DatabaseCatalog
 
     private sealed record ResolvedArm(string Column, bool ReadsOuter, SourceColumn? Source);
 
-    public static IEnumerable<BooleanExpression> FlattenOr(BooleanExpression expression) => expression switch
-    {
-        BooleanBinaryExpression { BinaryExpressionType: BooleanBinaryExpressionType.Or } or =>
-            FlattenOr(or.FirstExpression).Concat(FlattenOr(or.SecondExpression)),
-        BooleanParenthesisExpression parenthesis => FlattenOr(parenthesis.Expression),
-        _ => [expression],
-    };
+    public static IEnumerable<BooleanExpression> FlattenOr(BooleanExpression expression) =>
+        PredicateTreeWalker.FlattenOr(expression);
 
     public static string AliasOf(NamedTableReference reference) => reference.Alias?.Value ?? reference.SchemaObject.BaseIdentifier.Value;
 

@@ -36,30 +36,13 @@ internal static class CheckConstraintNullability
 
         if (expression is BooleanBinaryExpression { BinaryExpressionType: BooleanBinaryExpressionType.Or })
         {
-            var live = DisjunctsOf(expression).Where(member => !IsConstantFalse(member)).ToList();
+            var live = PredicateTreeWalker.FlattenOr(expression).Where(member => !IsConstantFalse(member)).ToList();
             return live.Count == 1 ? WithoutFalseDisjuncts(live[0]) : expression;
         }
 
         return expression is BooleanNotExpression { Expression: var inner }
             ? new BooleanNotExpression { Expression = WithoutFalseDisjuncts(inner) }
             : expression;
-    }
-
-    private static IEnumerable<BooleanExpression> DisjunctsOf(BooleanExpression expression)
-    {
-        expression = SilentScan.Core.Common.AstUnwrap.Boolean(expression);
-
-        if (expression is BooleanBinaryExpression { BinaryExpressionType: BooleanBinaryExpressionType.Or } or)
-        {
-            foreach (var member in DisjunctsOf(or.FirstExpression).Concat(DisjunctsOf(or.SecondExpression)))
-            {
-                yield return member;
-            }
-
-            yield break;
-        }
-
-        yield return expression;
     }
 
     private static bool IsConstantFalse(BooleanExpression expression)

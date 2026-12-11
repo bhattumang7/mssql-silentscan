@@ -149,7 +149,7 @@ public static partial class NonSargablePredicateScanner
 
         private void AcceptPartitionOrGroup(BooleanBinaryExpression disjunction, ScopeChain scopeChain, ModuleWalker walker)
         {
-            var leaves = FlattenOr(disjunction).ToList();
+            var leaves = PredicateTreeWalker.FlattenOr(disjunction).ToList();
             var classes = leaves.Select(leaf => ClassifyPartitionLeaf(leaf, scopeChain, walker)).ToList();
             var causes = classes.Where(c => c.Kind is PartitionLeafKind.Wrapped or PartitionLeafKind.Converted).ToList();
             if (leaves.Count < 2
@@ -166,14 +166,6 @@ public static partial class NonSargablePredicateScanner
             var column = classes[0].Column!;
             _partitionOrBareReferences[column] = _partitionOrBareReferences.GetValueOrDefault(column) + classes.Count(c => c.Kind == PartitionLeafKind.Bare);
         }
-
-        private static IEnumerable<BooleanExpression> FlattenOr(BooleanExpression expression) => expression switch
-        {
-            BooleanBinaryExpression { BinaryExpressionType: BooleanBinaryExpressionType.Or } or =>
-                FlattenOr(or.FirstExpression).Concat(FlattenOr(or.SecondExpression)),
-            BooleanParenthesisExpression parenthesis => FlattenOr(parenthesis.Expression),
-            _ => [expression],
-        };
 
         private PartitionLeafClass ClassifyPartitionLeaf(BooleanExpression leaf, ScopeChain scopeChain, ModuleWalker walker) => leaf switch
         {
