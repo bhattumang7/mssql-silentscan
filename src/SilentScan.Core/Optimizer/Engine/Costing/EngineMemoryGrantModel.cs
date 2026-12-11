@@ -13,7 +13,6 @@ public sealed record EngineGrantSpec(
 public static class EngineMemoryGrantModel
 {
     private const double BytesPerKb = 1024.0;
-    private const double DefaultGrantCapFraction = 0.25;
 
     public static EngineGrantSpec ComputeGrantForNode(
         PhysicalPlanNode node,
@@ -23,7 +22,7 @@ public static class EngineMemoryGrantModel
         ArgumentNullException.ThrowIfNull(node);
         ArgumentNullException.ThrowIfNull(ctx);
 
-        var maxServerGrantKb = Math.Max(1024.0, (ctx.AvailableMemoryBytes / BytesPerKb) * DefaultGrantCapFraction);
+        var maxServerGrantKb = Math.Max(1024.0, ctx.AvailableMemoryBytes / BytesPerKb);
         var dop = node.IsParallel ? Math.Max(1, ctx.EffectiveDop) : 1;
 
         switch (node.Kind)
@@ -92,7 +91,7 @@ public static class EngineMemoryGrantModel
         ArgumentNullException.ThrowIfNull(root);
         ArgumentNullException.ThrowIfNull(ctx);
 
-        var maxServerGrantKb = Math.Max(1024.0, (ctx.AvailableMemoryBytes / BytesPerKb) * DefaultGrantCapFraction);
+        var maxServerGrantKb = Math.Max(1024.0, ctx.AvailableMemoryBytes / BytesPerKb);
         var (req, des, spill) = AccumulateGrant(root, ctx);
         var cappedReq = Math.Min(maxServerGrantKb, req);
         var cappedDes = Math.Min(maxServerGrantKb, des);

@@ -1,4 +1,8 @@
+using SilentScan.Core.Catalog;
+using SilentScan.Core.Optimizer.Cascades;
 using SilentScan.Core.Optimizer.Costing;
+using SilentScan.Core.Optimizer.Engine.Costing;
+using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Tests.Unit;
 
@@ -235,5 +239,41 @@ public sealed class OperatorCostModelUnitTests
         var expectedInnerIo = singleSeek.IoCost * expectedPhysIos;
         var actualInnerIo = nlCost.SubtreeCost - nlCost.CpuCost - singleSeek.CpuCost * outerRows;
         Assert.Equal(expectedInnerIo, actualInnerIo, 6);
+    }
+
+    [Fact]
+    public void Grant_DoesNotDoubleApplyQuarterCap()
+    {
+        var ctx = new CostModelContext(EffectiveDop: 1, CostThresholdForParallelism: 5, AvailableMemoryBytes: 100.0 * 1024.0 * 1024.0, CompatibilityLevel: 160);
+        var hashNode = new PhysicalPlanNode(
+            PhysicalOperatorKind.HashAggregate, "Hash Match", 500_000.0, 64,
+            new OperatorCost(0, 0.1, 0.1), []);
+        var grant = EngineMemoryGrantModel.ComputeGrantForNode(hashNode, ctx);
+        Assert.Equal(100.0 * 1024.0, grant.MaxGrantKb, 4);
+    }
+
+    [Fact]
+    public void ApplyRowGoal_DoesNotDoubleScaleSeekPages_AndPropagatesThroughStreamingAndHashProbe()
+    {
+        var ctx = new CostModelContext(EffectiveDop: 1, CostThresholdForParallelism: 5, AvailableMemoryBytes: 256.0 * 1024.0 * 1024.0, CompatibilityLevel: 160);
+        var table = new CatalogTable(
+            "dbo", "T", CatalogTableKind.Table,
+            [new CatalogColumn("Id", new SqlType(SqlTypeCategory.Int), false, false, false, false)],
+            [new CatalogIndex("PK_T", CatalogIndexKind.PrimaryKey, true, ["Id"], [], IsClustered: true, PageCount: 1000)],
+            "t.sql", 1, RowCount: 10_000, DataPageCount: 1000);
+        var seekNode = new PhysicalPlanNode(
+            PhysicalOperatorKind.ClusteredIndexSeek, "Seek", 1000.0, 16,
+            OperatorCostModel.CostRangeScanOrSeek(1000.0, 10_000.0, 1000.0, isSeek: true, ctx),
+            [],
+            new PhysicalPlanMetadata(table, table.Indexes[0]) { IsSeek = true });
+        var streamAgg = new PhysicalPlanNode(
+            PhysicalOperatorKind.StreamAggregate, "Stream Aggregate", 1000.0, 16,
+            OperatorCostModel.CostStreamAggregate(seekNode.Cost, 1000.0, 1000.0, hasAggregateExpressions: false, ctx),
+            [seekNode]);
+
+        var goaled = EngineCostingPipeline.ApplyRowGoal(streamAgg, 10.0, ctx);
+        var expectedSeekCost = OperatorCostModel.CostRangeScanOrSeek(10.0, 10_000.0, 1000.0, isSeek: true, ctx);
+        Assert.Equal(expectedSeekCost.IoCost, goaled.Children[0].Cost.IoCost, 6);
+        Assert.Equal(10.0, goaled.Children[0].ActiveRowGoal, 4);
     }
 }

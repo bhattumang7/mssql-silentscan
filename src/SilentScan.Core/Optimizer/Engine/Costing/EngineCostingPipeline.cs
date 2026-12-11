@@ -205,17 +205,42 @@ public static class EngineCostingPipeline
 
                 var frac = Math.Clamp(activeGoal / Math.Max(1.0, node.EstimatedRows), 0.0, 1.0);
                 var scaledRows = Math.Max(1.0, node.EstimatedRows * frac);
-                var scaledPages = Math.Max(1.0, Math.Ceiling(totalPages * frac));
+                var pagesForCost = node.Details.IsSeek ? totalPages : Math.Max(1.0, Math.Ceiling(totalPages * frac));
                 var newCost = OperatorCostModel.CostRangeScanOrSeek(
                     scaledRows,
                     totalRows,
-                    scaledPages,
+                    pagesForCost,
                     node.Details.IsSeek,
                     effCtx);
                 return node with
                 {
                     EstimatedRows = scaledRows,
                     Cost = newCost,
+                    ActiveRowGoal = activeGoal,
+                };
+            }
+
+            case PhysicalOperatorKind.StreamAggregate or PhysicalOperatorKind.ParallelExchange when node.Children.Count == 1:
+            {
+                var child = node.Children[0];
+                var childGoal = PhysicalProperties.CalculateChildRowGoal(child.EstimatedRows, node.EstimatedRows, activeGoal);
+                var newChild = childGoal > 0.0 ? ApplyRowGoalCore(child, childGoal, ctx) : child;
+                return node with
+                {
+                    Children = [newChild],
+                    ActiveRowGoal = activeGoal,
+                };
+            }
+
+            case PhysicalOperatorKind.HashJoin when node.Children.Count == 2:
+            {
+                var build = node.Children[0];
+                var probe = node.Children[1];
+                var probeGoal = PhysicalProperties.CalculateChildRowGoal(probe.EstimatedRows, node.EstimatedRows, activeGoal);
+                var newProbe = probeGoal > 0.0 ? ApplyRowGoalCore(probe, probeGoal, ctx) : probe;
+                return node with
+                {
+                    Children = [build, newProbe],
                     ActiveRowGoal = activeGoal,
                 };
             }
