@@ -17,6 +17,7 @@ public sealed class ScalarUdfInOrderByOracleTests : OracleTestFixture
 
     [Theory]
     [InlineData("SELECT Id FROM dbo.T ORDER BY dbo.F(V)", true)]
+    [InlineData("SELECT dbo.F(V) AS D, COUNT(*) AS C FROM dbo.T GROUP BY dbo.F(V)", true)]
     [InlineData("SELECT dbo.F(V) AS D FROM dbo.T", false)]
     [InlineData("SELECT Id, ROW_NUMBER() OVER (ORDER BY dbo.F(V)) AS R FROM dbo.T", false)]
     public async Task InlineableFunction_IsReportedOnlyWhereTheEngineKeepsTheCall(string query, bool kept)

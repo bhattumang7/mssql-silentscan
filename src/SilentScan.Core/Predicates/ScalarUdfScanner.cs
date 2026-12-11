@@ -397,12 +397,18 @@ public static class ScalarUdfScanner
             var (inlineability, blocker) = ScalarUdfInlineabilityClassifier.Classify(info, model.PreOptimizerLevel, catalog.IsScopedConfigurationDisabled("TSQL_SCALAR_UDF_INLINING"));
             if (inlineability == ScalarUdfInlineability.Inlineable && !enclosing.Exists(r => r.Disabled))
             {
-                if (!_statementOrderByRegions.Exists(region => node.StartOffset >= region.Start && node.StartOffset < region.End))
+                if (context == ScalarUdfContext.GroupBy)
+                {
+                    (inlineability, blocker) = (ScalarUdfInlineability.NotInlineable, "a scalar UDF call in GROUP BY is not inlined");
+                }
+                else if (_statementOrderByRegions.Exists(region => node.StartOffset >= region.Start && node.StartOffset < region.End))
+                {
+                    (inlineability, blocker) = (ScalarUdfInlineability.NotInlineable, "a scalar UDF call in the query's ORDER BY is not inlined");
+                }
+                else
                 {
                     return false;
                 }
-
-                (inlineability, blocker) = (ScalarUdfInlineability.NotInlineable, "a scalar UDF call in the query's ORDER BY is not inlined");
             }
 
             if (inlineability != ScalarUdfInlineability.NotInlineable && enclosing.Exists(r => r.ByHint))
