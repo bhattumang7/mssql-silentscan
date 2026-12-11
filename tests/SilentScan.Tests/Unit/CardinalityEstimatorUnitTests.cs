@@ -1034,4 +1034,88 @@ public sealed class CardinalityEstimatorUnitTests
         Assert.Equal(0.0, HistogramEvaluator.EvaluateEquality(ascStat, 5, 1500.0, opts), 6);
         Assert.True(HistogramEvaluator.EvaluateEquality(ascStat, 150, 1500.0, opts) > 0.0);
     }
+
+    [Fact]
+    public void EngineStatsAndSingleTableCe_HandleNullStepNullFractionNotInNullEmptyLikeAndMultiColScaling()
+    {
+        var opts = CardinalityModelOptions.New(160);
+        var intType = new SqlType(SqlTypeCategory.Int);
+        var strType = new SqlType(SqlTypeCategory.VarChar, Length: 20);
+        var statA = new CatalogStatisticsInfo(
+            "ST_A", false, false, ["A"],
+            Properties: new CatalogStatisticsProperties(1000, 1000, 3, 1000, 800),
+            HistogramStepsRaw:
+            [
+                new CatalogHistogramStep(null, null, 0.0, 200.0, 0.0, 1.0),
+                new CatalogHistogramStep(1, "1", 0.0, 400.0, 0.0, 1.0),
+                new CatalogHistogramStep(10, "10", 390.0, 10.0, 39.0, 0.0),
+            ],
+            DensityVectorRaw: [new CatalogDensityVectorEntry(["A"], 0.1, 4.0)]);
+        var table = new CatalogTable(
+            "dbo", "T", CatalogTableKind.Table,
+            [
+                new CatalogColumn("A", intType, true, false, false, false),
+                new CatalogColumn("B", intType, true, false, false, false),
+                new CatalogColumn("S", strType, true, false, false, false),
+            ],
+            [], "ce.sql", 1, RowCount: 1000, Statistics: [statA]);
+
+        var colRefs = new ColRefTable();
+        var aRef = colRefs.AllocateBaseColumn(table, table.Columns[0], "t");
+        var bRef = colRefs.AllocateBaseColumn(table, table.Columns[1], "t");
+        var sRef = colRefs.AllocateBaseColumn(table, table.Columns[2], "t");
+        var bindings = EquatableList.Of(new ColumnBinding("A", aRef), new ColumnBinding("B", bRef), new ColumnBinding("S", sRef));
+        var stats = EngineStatsState.FromTable(table, bindings, colRefs, catalog: null, opts);
+
+        Assert.Equal(0.2, stats.ColumnStats[aRef].NullFraction, 4);
+
+        var avgFallback = HistogramEvaluator.EvaluateEquality(statA, 5, 1000.0, opts);
+        Assert.Equal(10.0 / 1000.0, avgFallback, 6);
+
+        var notInNull = new ScaInList(new ScaColRef(aRef),
+            EquatableList.Of<ScalarOp>(
+                new ScaConst(1, intType, false),
+                new ScaConst(null, intType, true)),
+            IsNot: true);
+        Assert.Equal(0.0, SingleTableCeCalculator.EstimateSelectivity(stats, notInNull, colRefs, opts), 6);
+
+        var dupIn = new ScaInList(new ScaColRef(aRef),
+            EquatableList.Of<ScalarOp>(
+                new ScaConst(1, intType, false),
+                new ScaConst(1, intType, false)),
+            IsNot: false);
+        var singleIn = new ScaInList(new ScaColRef(aRef),
+            EquatableList.Of<ScalarOp>(new ScaConst(1, intType, false)),
+            IsNot: false);
+        Assert.Equal(
+            SingleTableCeCalculator.EstimateSelectivity(stats, singleIn, colRefs, opts),
+            SingleTableCeCalculator.EstimateSelectivity(stats, dupIn, colRefs, opts),
+            6);
+
+        var nonConstBetween = new ScaBetween(
+            new ScaColRef(aRef),
+            new ScaParam("@lo", intType),
+            new ScaParam("@hi", intType),
+            IsNot: false);
+        var expectedBetween = FilterCardinalityEstimator.CombineAnd(
+            [CardinalityConstants.SelectivityGreaterThan, CardinalityConstants.SelectivityGreaterThan], opts);
+        Assert.Equal(expectedBetween, SingleTableCeCalculator.EstimateSelectivity(stats, nonConstBetween, colRefs, opts), 6);
+
+        var likeEmpty = new ScaLike(new ScaColRef(sRef), new ScaConst(string.Empty, strType, false), IsNot: false);
+        Assert.True(SingleTableCeCalculator.EstimateSelectivity(stats, likeEmpty, colRefs, opts) > 0.0);
+
+        var multiColStats = new EngineStatsState(
+            100.0, 10_000.0,
+            new Dictionary<ColRefId, ColRefStatInfo>
+            {
+                [aRef] = new(aRef, null, "A", null, 100.0, 0.0, 4.0, false, false),
+                [bRef] = new(bRef, null, "B", null, 100.0, 0.0, 4.0, false, false),
+            },
+            [new MultiColDensity(EquatableList.Of(aRef, bRef), 0.001, 8.0)],
+            [],
+            ConstraintProperty.Empty);
+        var gbResult = GroupByAndSetOpCeCalculator.EstimateGroupBy(multiColStats, [aRef, bRef], false, opts);
+        var expectedScaled = GroupByAndTopCardinalityEstimator.ScaleDistinctCountForFilter(10_000.0, 1000.0, 100.0, opts.Estimator);
+        Assert.Equal(Math.Min(100.0, expectedScaled), gbResult.EstimatedRows, 4);
+    }
 }

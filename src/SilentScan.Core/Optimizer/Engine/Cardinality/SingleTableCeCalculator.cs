@@ -112,6 +112,13 @@ public static class SingleTableCeCalculator
             case ScaBetween { Column: ScaColRef btwCol, Low: ScaConst low, High: ScaConst high } btw:
                 return EvaluateBetween(stats, btwCol.ColRef, low.Value, high.Value, btw.IsNot, options);
 
+            case ScaBetween btw:
+            {
+                var betweenSel = FilterCardinalityEstimator.CombineAnd(
+                    [CardinalityConstants.SelectivityGreaterThan, CardinalityConstants.SelectivityGreaterThan], options);
+                return btw.IsNot ? CardinalityConstants.ClampSelectivity(1.0 - betweenSel) : betweenSel;
+            }
+
             case ScaInList { Column: ScaColRef inCol } inList:
                 return EvaluateInList(stats, inCol.ColRef, inList.Values, inList.IsNot, colRefs, options);
 
@@ -277,7 +284,13 @@ public static class SingleTableCeCalculator
             sel = CardinalityConstants.SelectivityGreaterThan * CardinalityConstants.SelectivityGreaterThan;
         }
 
-        return isNot ? CardinalityConstants.ClampSelectivity(1.0 - sel) : sel;
+        if (!isNot)
+        {
+            return sel;
+        }
+
+        var nullFraction = EvaluateNullPredicate(stats, colRef, isNotNull: false);
+        return CardinalityConstants.ClampSelectivity(1.0 - sel - nullFraction);
     }
 
     private static double EvaluateInList(
@@ -293,26 +306,45 @@ public static class SingleTableCeCalculator
             return isNot ? 1.0 : 0.0;
         }
 
+        var seenConsts = new HashSet<object?>();
         var sum = 0.0;
-        var hasNonConst = false;
         foreach (var v in values)
         {
             if (v is ScaConst c)
             {
-                sum += EvaluateComparison(stats, colRef, ComparisonOperator.Equal, c.IsNull ? null : c.Value, false, colRefs, options);
+                if (c.IsNull)
+                {
+                    if (isNot)
+                    {
+                        return 0.0;
+                    }
+
+                    continue;
+                }
+
+                if (!seenConsts.Add(c.Value))
+                {
+                    continue;
+                }
+
+                sum += EvaluateComparison(stats, colRef, ComparisonOperator.Equal, c.Value, false, colRefs, options);
             }
             else
             {
-                hasNonConst = true;
                 sum += stats.ColumnStats.TryGetValue(colRef, out var info)
                     ? 1.0 / Math.Max(1.0, info.DistinctCount)
                     : CardinalityConstants.SelectivityEqual;
             }
         }
 
-        _ = hasNonConst;
         var clamped = CardinalityConstants.ClampSelectivity(sum);
-        return isNot ? CardinalityConstants.ClampSelectivity(1.0 - clamped) : clamped;
+        if (!isNot)
+        {
+            return clamped;
+        }
+
+        var nullFraction = EvaluateNullPredicate(stats, colRef, isNotNull: false);
+        return CardinalityConstants.ClampSelectivity(1.0 - clamped - nullFraction);
     }
 
     private static double EvaluateLike(
@@ -323,11 +355,6 @@ public static class SingleTableCeCalculator
         ColRefTable colRefs,
         CardinalityModelOptions options)
     {
-        if (string.IsNullOrEmpty(pattern))
-        {
-            return isNot ? 1.0 : 0.0;
-        }
-
         var wildcardIdx = pattern.IndexOfAny(['%', '_', '[']);
         double sel;
         if (wildcardIdx < 0)

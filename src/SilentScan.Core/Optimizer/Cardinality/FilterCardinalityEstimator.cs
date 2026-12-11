@@ -860,10 +860,18 @@ public static class FilterCardinalityEstimator
                 return Math.Min(uniqueCap, CardinalityConstants.ClampSelectivity(minSel));
             }
 
-            var adjusted = jointFilteredSel;
-            foreach (var otherSel in otherConjuncts)
+            double adjusted;
+            if (options.FilterStrategy == FilterCombinationStrategy.ExponentialBackoff)
             {
-                adjusted *= otherSel;
+                adjusted = CombineAnd([jointFilteredSel, .. otherConjuncts], options);
+            }
+            else
+            {
+                adjusted = jointFilteredSel;
+                foreach (var otherSel in otherConjuncts)
+                {
+                    adjusted *= otherSel;
+                }
             }
 
             return Math.Min(uniqueCap, CardinalityConstants.ClampSelectivity(adjusted));

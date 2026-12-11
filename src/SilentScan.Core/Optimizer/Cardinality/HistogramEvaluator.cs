@@ -353,7 +353,9 @@ public static class HistogramEvaluator
 
             if (cmp < 0)
             {
-                var avgRows = step.DistinctRangeRows > 0 ? step.AverageRangeRows : 0.0;
+                var avgRows = step.DistinctRangeRows > 0
+                    ? (step.AverageRangeRows > 0.0 ? step.AverageRangeRows : step.RangeRows / step.DistinctRangeRows)
+                    : 0.0;
                 return CardinalityConstants.ClampSelectivity(avgRows / total);
             }
         }

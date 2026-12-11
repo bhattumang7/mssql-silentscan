@@ -309,7 +309,7 @@ public sealed class EngineStatsState
             return 0.0;
         }
 
-        var nonNullRows = stat.HistogramSteps.Sum(s => s.EqualRows + s.RangeRows);
+        var nonNullRows = stat.HistogramSteps.Where(s => s.RangeHighKey is not null).Sum(s => s.EqualRows + s.RangeRows);
         var totalSampled = stat.Properties?.Rows ?? baseRows;
         if (totalSampled <= 0.0 || nonNullRows >= totalSampled)
         {

@@ -24,7 +24,9 @@ public static class GroupByAndSetOpCeCalculator
         else if (groupByCols.Count >= 2 && childStats.TryFindMultiColDensity(groupByCols, out var allDensity))
         {
             var rawGroups = 1.0 / Math.Max(1e-12, allDensity);
-            estGroups = Math.Min(Math.Max(1.0, childStats.RowCount), rawGroups);
+            var scaled = GroupByAndTopCardinalityEstimator.ScaleDistinctCountForFilter(
+                childStats.BaseRowCount, rawGroups, childStats.RowCount, options.Estimator);
+            estGroups = Math.Min(Math.Max(1.0, childStats.RowCount), scaled);
         }
         else if (groupByCols.Count == 1 && childStats.ColumnStats.TryGetValue(groupByCols[0], out var singleInfo))
         {
