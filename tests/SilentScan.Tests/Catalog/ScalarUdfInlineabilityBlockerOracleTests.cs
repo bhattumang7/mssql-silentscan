@@ -104,6 +104,7 @@ public sealed class ScalarUdfInlineabilityBlockerOracleTests : OracleTestFixture
     [Theory]
     [InlineData("RETURN (SELECT TOP (@x) COUNT(*) FROM dbo.Anchor);", true)]
     [InlineData("RETURN (SELECT Id FROM dbo.Anchor ORDER BY Id OFFSET @x ROWS FETCH NEXT 1 ROWS ONLY);", true)]
+    [InlineData("IF @x > 0 BEGIN SET @x += 1; SET @x += 1; SET @x += 1; SET @x += 1; SET @x += 1; SET @x += 1; SET @x += 1; SET @x += 1; SET @x += 1; SET @x += 1; SET @x += 1; END RETURN @x;", false)]
     public async Task VariableTopAndOffset_MatchEngineInlineability(string body, bool inlineable)
     {
         var ddl = $"CREATE OR ALTER FUNCTION dbo.fn_ExtraProbe (@x INT) RETURNS INT AS BEGIN {body} END";

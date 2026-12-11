@@ -75,11 +75,32 @@ public static class ScalarUdfInlineabilityScanner
 
     private sealed class Visitor(string ownQualifiedName, DatabaseCatalog catalog) : TSqlFragmentVisitor
     {
+        private const int MaxConditionalReEvaluations = 10;
+
+        private readonly Dictionary<string, int> _conditionalReEvalCounts = new(StringComparer.OrdinalIgnoreCase);
+
         private int _returnStatementCount;
+
+        private int _conditionalDepth;
 
         public string? Blocker { get; private set; }
 
         public int TableReferenceCount { get; private set; }
+
+        public override void ExplicitVisit(IfStatement node)
+        {
+            node.Predicate?.Accept(this);
+            _conditionalDepth++;
+            try
+            {
+                node.ThenStatement?.Accept(this);
+                node.ElseStatement?.Accept(this);
+            }
+            finally
+            {
+                _conditionalDepth--;
+            }
+        }
 
         public override void ExplicitVisit(WhileStatement node)
         {
@@ -262,6 +283,16 @@ public static class ScalarUdfInlineabilityScanner
             if (node.FunctionCallExists && string.Equals(node.Identifier?.Value, "modify", StringComparison.OrdinalIgnoreCase))
             {
                 Report("XML data-type method .modify()");
+            }
+
+            if (_conditionalDepth > 0 && node.Variable?.Name is { } varName)
+            {
+                var count = _conditionalReEvalCounts.GetValueOrDefault(varName) + 1;
+                _conditionalReEvalCounts[varName] = count;
+                if (count > MaxConditionalReEvaluations)
+                {
+                    Report($"conditional variable re-evaluation threshold exceeded on {varName}");
+                }
             }
 
             base.ExplicitVisit(node);

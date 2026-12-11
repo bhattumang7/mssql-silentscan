@@ -43,14 +43,14 @@ internal static class SeekPrefixWalker
             return new KeyColumnShape(predicate.Class, predicate.PointCount, ordinal < index.KeyColumnIsDescending.Count && index.KeyColumnIsDescending[ordinal]);
         })];
 
-    public static SeekPrefixWalk Walk(CatalogIndex index, Func<string, KeyColumnPredicate> predicateOf, bool honourDirection = true)
+    public static SeekPrefixWalk Walk(CatalogIndex index, Func<string, KeyColumnPredicate> predicateOf, bool honourDirection = true, int pointProductCap = PointProductCap)
     {
         if (!index.IsHash)
         {
-            return Walk(Shapes(index, predicateOf), honourDirection);
+            return Walk(Shapes(index, predicateOf), honourDirection, pointProductCap);
         }
 
-        var walk = Walk(Shapes(index, predicateOf), honourDirection: false);
+        var walk = Walk(Shapes(index, predicateOf), honourDirection: false, pointProductCap);
         return walk.Accepted.Count == index.KeyColumns.Count
             && walk.RangeOrdinal is null
             && !index.KeyColumns.Any(column => predicateOf(column).IsDynamicRange)
@@ -58,7 +58,7 @@ internal static class SeekPrefixWalker
             : new SeekPrefixWalk([], null, SeekPrefixStop.NoSeekablePredicate, 0);
     }
 
-    public static SeekPrefixWalk Walk(IReadOnlyList<KeyColumnShape> keys, bool honourDirection = true)
+    public static SeekPrefixWalk Walk(IReadOnlyList<KeyColumnShape> keys, bool honourDirection = true, int pointProductCap = PointProductCap)
     {
         var accepted = new List<int>();
         var product = 1;
@@ -75,7 +75,7 @@ internal static class SeekPrefixWalker
             if (key.Class == KeyPredicateClass.Points)
             {
                 product *= key.PointCount;
-                if (product > PointProductCap)
+                if (product > pointProductCap)
                 {
                     return new SeekPrefixWalk(accepted, null, SeekPrefixStop.PointProductAboveCap, ordinal);
                 }
