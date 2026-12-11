@@ -309,6 +309,12 @@ public sealed class OptimizerIrUnitTests
         Assert.NotNull(trustedFkInner.Plan);
         Assert.DoesNotContain("Join", trustedFkInner.Plan.Signature(), StringComparison.OrdinalIgnoreCase);
 
+        var trustedFkWithChildFilter = CascadesEngine.Optimize(
+            ParseSelect("SELECT o.OrderId FROM dbo.Orders o INNER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode WHERE o.CategoryCode = 1 OPTION (MAXDOP 1);"),
+            catalog, ceOptions, costCtx, registry);
+        Assert.NotNull(trustedFkWithChildFilter.Plan);
+        Assert.DoesNotContain("Join", trustedFkWithChildFilter.Plan.Signature(), StringComparison.OrdinalIgnoreCase);
+
         var distinctPk = CascadesEngine.Optimize(
             ParseSelect("SELECT DISTINCT OrderId FROM dbo.Orders OPTION (MAXDOP 1);"),
             catalog, ceOptions, costCtx, registry);
@@ -327,6 +333,15 @@ public sealed class OptimizerIrUnitTests
         Assert.NotNull(topNSort.Plan);
         Assert.Equal(PhysicalOperatorKind.Sort, topNSort.Plan.Kind);
         Assert.True(topNSort.Plan.Details.IsTopNSort);
+
+        var betweenBound = SqlAlgebrizer.Bind(
+            ParseSelect("SELECT OrderId FROM dbo.Orders WHERE CategoryCode BETWEEN 1.5 AND 2.5;"),
+            catalog);
+        var betweenProject = Assert.IsType<RelProject>(betweenBound.Root);
+        var betweenSelect = Assert.IsType<RelSelect>(betweenProject.Child);
+        var betweenConverted = Assert.IsType<ScaBetween>(
+            ScalarTypeBinder.InsertImplicitConversions(betweenSelect.Predicate, betweenBound.ColRefs, catalog.CompatibilityLevel, catalog));
+        Assert.IsType<ScaConvert>(betweenConverted.Column);
     }
 
     [Fact]

@@ -112,8 +112,19 @@ public static class ScalarTypeBinder
                 var colType = InferType(col, colRefs, catalog);
                 if (colType is not null)
                 {
-                    low = MaybeWrapBound(low, colType, colRefs, compatibilityLevel, catalog);
-                    high = MaybeWrapBound(high, colType, colRefs, compatibilityLevel, catalog);
+                    var targetType = HigherPrecedenceType(
+                        colType,
+                        InferType(low, colRefs, catalog),
+                        InferType(high, colRefs, catalog),
+                        compatibilityLevel);
+                    if (targetType is not null)
+                    {
+                        col = new ScaConvert(col, targetType, IsImplicit: true);
+                    }
+
+                    var boundTarget = targetType ?? colType;
+                    low = MaybeWrapBound(low, boundTarget, colRefs, compatibilityLevel, catalog);
+                    high = MaybeWrapBound(high, boundTarget, colRefs, compatibilityLevel, catalog);
                 }
 
                 return btw with { Column = col, Low = low, High = high };
@@ -225,8 +236,35 @@ public static class ScalarTypeBinder
             return false;
         }
 
-        var outcome = ConversionModel.Compare(colType, otherType, colType.Collation, compatibilityLevel);
+        var comparisonCollation = colType.Collation is not null && otherType.Collation is not null
+            ? TypeInference.ExpressionTypeInferencer.DominantCollation(colType.Collation, otherType.Collation)
+            : colType.Collation;
+        var outcome = ConversionModel.Compare(colType, otherType, comparisonCollation, compatibilityLevel);
         return outcome is { ColumnConverted: true, Decision.KeepsSeek: false };
+    }
+
+    private static SqlType? HigherPrecedenceType(
+        SqlType colType,
+        SqlType? lowType,
+        SqlType? highType,
+        int? compatibilityLevel)
+    {
+        SqlType? winner = null;
+        foreach (var boundType in new[] { lowType, highType })
+        {
+            if (boundType is null || boundType.Category == colType.Category)
+            {
+                continue;
+            }
+
+            if (ConversionModel.Compare(colType, boundType, null, compatibilityLevel) is { ColumnConverted: true }
+                && (winner is null || ConversionModel.Compare(winner, boundType, null, compatibilityLevel) is { ColumnConverted: true }))
+            {
+                winner = boundType;
+            }
+        }
+
+        return winner;
     }
 
     private static SqlType InferConvertType(ScaConvert cv, ColRefTable colRefs, DatabaseCatalog? catalog)

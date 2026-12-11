@@ -145,19 +145,13 @@ public static class SingleTableCeCalculator
             armSelectivities.Add(EvaluateSingle(stats, arm, colRefs, options));
         }
 
-        if (options.Estimator == CardinalityEstimator.New)
+        var prodComplement = 1.0;
+        foreach (var s in armSelectivities)
         {
-            var prodComplement = 1.0;
-            foreach (var s in armSelectivities)
-            {
-                prodComplement *= 1.0 - Math.Clamp(s, 0.0, 1.0);
-            }
-
-            return CardinalityConstants.ClampSelectivity(1.0 - prodComplement);
+            prodComplement *= 1.0 - Math.Clamp(s, 0.0, 1.0);
         }
 
-        var sum = armSelectivities.Sum();
-        return CardinalityConstants.ClampSelectivity(sum);
+        return CardinalityConstants.ClampSelectivity(1.0 - prodComplement);
     }
 
     private static double EvaluateNullPredicate(EngineStatsState stats, ColRefId colRef, bool isNotNull)

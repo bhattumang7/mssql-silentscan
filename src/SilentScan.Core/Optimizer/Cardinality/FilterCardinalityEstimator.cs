@@ -658,7 +658,11 @@ public static class FilterCardinalityEstimator
             if (TryExtractLiteralPrefix(likePred.Pattern, out var prefix) && stat is not null)
             {
                 var upper = NextPrefix(prefix);
-                return HistogramEvaluator.EvaluateInterval(stat, prefix, true, upper, false, tableRows, options);
+                var intervalSel = HistogramEvaluator.EvaluateInterval(stat, prefix, true, upper, false, tableRows, options);
+                var hasTrailingResidual = prefix.Length + 1 < likePred.Pattern.Length || likePred.Pattern[prefix.Length] != '%';
+                return hasTrailingResidual
+                    ? CardinalityConstants.ClampSelectivity(intervalSel * CardinalityConstants.SelectivityLike)
+                    : intervalSel;
             }
         }
 

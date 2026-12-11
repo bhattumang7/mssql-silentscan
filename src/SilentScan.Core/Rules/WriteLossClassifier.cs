@@ -312,6 +312,7 @@ public static partial class WriteLossClassifier
         kind == Predicates.WriteLossKind.NumericScaleNarrowing
         && target.Category == SqlTypeCategory.Decimal
         && (source.Category is SqlTypeCategory.Decimal or SqlTypeCategory.Money or SqlTypeCategory.SmallMoney
+            or SqlTypeCategory.Binary or SqlTypeCategory.VarBinary
             || source.IsStringFamily);
 
     private static bool IsUnicodeReplacementRisk(SqlType target, SqlType source, Literal? literal)

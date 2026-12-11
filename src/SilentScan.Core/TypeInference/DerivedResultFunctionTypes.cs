@@ -77,6 +77,8 @@ public static class DerivedResultFunctionTypes
             "CONCAT_WS" when parameters.Count >= 3 => ResolveConcat([.. parameters.Skip(1).Select(p => ResolveConcatArg(p, resolve))], ResolveConcatArg(parameters[0], resolve)),
             "JSON_QUERY" when parameters.Count >= 1 => JsonQueryType(resolve(parameters[0])),
             "JSON_MODIFY" when parameters.Count >= 1 => JsonModifyType(resolve(parameters[0])),
+            "JSON_VALUE" when parameters.Count >= 1 => JsonValueType(resolve(parameters[0])),
+            "SOUNDEX" when parameters.Count == 1 => SoundexType(resolve(parameters[0])),
             "DATETRUNC" when parameters.Count == 2 => DateTruncated(resolve(parameters[1])),
             "DATE_BUCKET" when parameters.Count >= 3 => DateBucketType(
                 resolve(parameters[2]),
@@ -143,6 +145,12 @@ public static class DerivedResultFunctionTypes
         input is { Category: SqlTypeCategory.Json } modified
             ? modified
             : new SqlType(SqlTypeCategory.NVarChar, IsMax: true, Collation: input is { IsStringFamily: true } text ? text.Collation : null);
+
+    private static SqlType JsonValueType(SqlType? input) =>
+        new(SqlTypeCategory.NVarChar, Length: UnicodeCap, Collation: input is { IsStringFamily: true } text ? text.Collation : null);
+
+    private static SqlType SoundexType(SqlType? input) =>
+        new(SqlTypeCategory.VarChar, Length: 5, Collation: input is { IsStringFamily: true } text ? text.Collation : null);
 
     private static SqlType? DateBucketType(SqlType? input, SqlType? origin = null)
     {

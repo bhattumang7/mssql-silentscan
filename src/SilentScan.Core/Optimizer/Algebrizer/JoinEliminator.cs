@@ -208,7 +208,7 @@ public static class JoinEliminator
         DatabaseCatalog catalog,
         ColRefTable colTable)
     {
-        if (childSide is not RelGet childGet || parentSide is not RelGet parentGet)
+        if (UnwrapChildGet(childSide) is not { } childGet || UnwrapParentGet(parentSide) is not { } parentGet)
         {
             return false;
         }
@@ -274,4 +274,19 @@ public static class JoinEliminator
 
         return false;
     }
+
+    private static RelGet? UnwrapChildGet(RelOp op) => op switch
+    {
+        RelGet get => get,
+        RelSelect sel => UnwrapChildGet(sel.Child),
+        RelProject proj => UnwrapChildGet(proj.Child),
+        _ => null,
+    };
+
+    private static RelGet? UnwrapParentGet(RelOp op) => op switch
+    {
+        RelGet get => get,
+        RelProject proj => UnwrapParentGet(proj.Child),
+        _ => null,
+    };
 }
