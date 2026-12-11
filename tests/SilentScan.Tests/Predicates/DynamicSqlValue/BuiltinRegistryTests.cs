@@ -77,6 +77,50 @@ public sealed class BuiltinRegistryTests
     }
 
     [Theory]
+    [InlineData("  abc  ", "abc")]
+    [InlineData("\tabc\t", "\tabc\t")]
+    public void TrimBuiltin_SingleArg_OnlyTrimsSpaces(string input, string expected)
+    {
+        var result = BuiltinRegistry.Fold(Call("TRIM", new BuiltinArgument.Text(input)));
+
+        Assert.Equal(expected, OkText(result));
+    }
+
+    [Fact]
+    public void TrimBuiltin_TwoArgs_TrimsSpecifiedCharacters()
+    {
+        var result = BuiltinRegistry.Fold(Call("TRIM", new BuiltinArgument.Text("., "), new BuiltinArgument.Text(".. abc ,.")));
+
+        Assert.Equal("abc", OkText(result));
+    }
+
+    [Fact]
+    public void Translate_ReplacesCharactersOneToOne()
+    {
+        var result = BuiltinRegistry.Fold(Call("TRANSLATE", new BuiltinArgument.Text("2*[3+4]"), new BuiltinArgument.Text("[]"), new BuiltinArgument.Text("()")));
+
+        Assert.Equal("2*(3+4)", OkText(result));
+    }
+
+    [Theory]
+    [InlineData(0, "")]
+    [InlineData(4, "    ")]
+    public void Space_NonNegativeCount_ReturnsSpaces(int count, string expected)
+    {
+        var result = BuiltinRegistry.Fold(Call("SPACE", new BuiltinArgument.Number(count)));
+
+        Assert.Equal(expected, OkText(result));
+    }
+
+    [Fact]
+    public void Space_NegativeCount_Declines()
+    {
+        var result = BuiltinRegistry.Fold(Call("SPACE", new BuiltinArgument.Number(-1)));
+
+        Assert.Equal("non-literal-expression:negative-length", FailReason(result));
+    }
+
+    [Theory]
     [InlineData("LEFT", "abcdef", 3, "abc")]
     [InlineData("LEFT", "ab", 5, "ab")]
     [InlineData("RIGHT", "abcdef", 3, "def")]

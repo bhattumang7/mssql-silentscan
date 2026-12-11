@@ -12,25 +12,50 @@ internal static class GlobalFunctionRowsets
         new("type", new ColumnProvenance.Declared(new SqlType(SqlTypeCategory.TinyInt))),
     ];
 
-    public static ResolvedRelation? TryResolve(GlobalFunctionTableReference reference, Func<ScalarExpression, SqlType?> resolveArgument)
+    public static ResolvedRelation? TryResolve(GlobalFunctionTableReference reference, Func<ScalarExpression, SqlType?> resolveArgument) =>
+        TryResolveByName(reference.Name.Value, reference.Parameters, resolveArgument);
+
+    public static ResolvedRelation? TryResolveByName(string name, IList<ScalarExpression> parameters, Func<ScalarExpression, SqlType?> resolveArgument)
     {
-        var name = reference.Name.Value;
-        var firstArgument = reference.Parameters.Count > 0
-            ? resolveArgument(reference.Parameters[0])
+        var firstArgument = parameters.Count > 0
+            ? resolveArgument(parameters[0])
             : null;
         List<ResolvedColumn>? columns = null;
-        if (string.Equals(name, "STRING_SPLIT", StringComparison.OrdinalIgnoreCase) && reference.Parameters.Count is 2 or 3)
+        if (string.Equals(name, "STRING_SPLIT", StringComparison.OrdinalIgnoreCase) && parameters.Count is 2 or 3)
         {
             columns = [new("value", ProvenanceOf(firstArgument is { IsStringFamily: true } text ? SplitValue(text) : null, "STRING_SPLIT input type"))];
-            if (reference.Parameters.Count == 3 && Common.IntegerLiterals.ValueOf(reference.Parameters[2]) is not 0)
+            if (parameters.Count == 3 && Common.IntegerLiterals.ValueOf(parameters[2]) is not 0)
             {
                 columns.Add(new("ordinal", new ColumnProvenance.Declared(new SqlType(SqlTypeCategory.BigInt))));
             }
         }
-        else if (string.Equals(name, "GENERATE_SERIES", StringComparison.OrdinalIgnoreCase) && reference.Parameters.Count is 2 or 3)
+        else if (string.Equals(name, "GENERATE_SERIES", StringComparison.OrdinalIgnoreCase) && parameters.Count is 2 or 3)
         {
-            var seriesType = firstArgument ?? resolveArgument(reference.Parameters[1]);
+            var seriesType = firstArgument ?? resolveArgument(parameters[1]);
             columns = [new("value", ProvenanceOf(seriesType, "GENERATE_SERIES start type"))];
+        }
+        else if (string.Equals(name, "REGEXP_MATCHES", StringComparison.OrdinalIgnoreCase) && parameters.Count is >= 2 and <= 5)
+        {
+            columns =
+            [
+                new("match_id", new ColumnProvenance.Declared(new SqlType(SqlTypeCategory.BigInt))),
+                new("start_position", new ColumnProvenance.Declared(new SqlType(SqlTypeCategory.Int))),
+                new("end_position", new ColumnProvenance.Declared(new SqlType(SqlTypeCategory.Int))),
+                new("match_value", ProvenanceOf(firstArgument is { IsStringFamily: true } text ? text : null, "REGEXP_MATCHES input type")),
+                new("substring_matches", new ColumnProvenance.Declared(new SqlType(SqlTypeCategory.Json))),
+            ];
+        }
+        else if (string.Equals(name, "REGEXP_SPLIT_TO_TABLE", StringComparison.OrdinalIgnoreCase) && parameters.Count is >= 2 and <= 4)
+        {
+            columns =
+            [
+                new("value", ProvenanceOf(firstArgument is { IsStringFamily: true } text ? text : null, "REGEXP_SPLIT_TO_TABLE input type")),
+                new("ordinal", new ColumnProvenance.Declared(new SqlType(SqlTypeCategory.BigInt))),
+            ];
+        }
+        else if (string.Equals(name, "UNPACK_INT", StringComparison.OrdinalIgnoreCase) && parameters.Count == 1)
+        {
+            columns = [new("value", new ColumnProvenance.Declared(new SqlType(SqlTypeCategory.Int)))];
         }
 
         return columns is null ? null : new ResolvedRelation(QualifiedName: null, columns);

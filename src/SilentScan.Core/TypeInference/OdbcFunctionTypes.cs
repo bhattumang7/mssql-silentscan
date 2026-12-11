@@ -40,11 +40,19 @@ public static class OdbcFunctionTypes
         ["LOG"] = new(SqlTypeCategory.Float),
         ["EXP"] = new(SqlTypeCategory.Float),
         ["SIN"] = new(SqlTypeCategory.Float),
+        ["COS"] = new(SqlTypeCategory.Float),
+        ["TAN"] = new(SqlTypeCategory.Float),
+        ["COT"] = new(SqlTypeCategory.Float),
+        ["ASIN"] = new(SqlTypeCategory.Float),
+        ["ACOS"] = new(SqlTypeCategory.Float),
+        ["ATAN"] = new(SqlTypeCategory.Float),
+        ["ATAN2"] = new(SqlTypeCategory.Float),
+        ["ROWCOUNT_BIG"] = new(SqlTypeCategory.BigInt),
     };
 
     private static readonly HashSet<string> ValueOfFirstArgument = new(StringComparer.OrdinalIgnoreCase)
     {
-        "UCASE", "LCASE", "LTRIM", "RTRIM", "IFNULL",
+        "IFNULL",
     };
 
     private static readonly Dictionary<string, string> BuiltinEquivalents = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
@@ -58,6 +66,49 @@ public static class OdbcFunctionTypes
         ["CHAR"] = "CHAR",
         ["SOUNDEX"] = "SOUNDEX",
         ["REPEAT"] = "REPLICATE",
+        ["UCASE"] = "UPPER",
+        ["LCASE"] = "LOWER",
+        ["LTRIM"] = "LTRIM",
+        ["RTRIM"] = "RTRIM",
+        ["ABS"] = "ABS",
+        ["CEILING"] = "CEILING",
+        ["FLOOR"] = "FLOOR",
+        ["LOG10"] = "LOG10",
+        ["POWER"] = "POWER",
+        ["ROUND"] = "ROUND",
+        ["SIGN"] = "SIGN",
+        ["DEGREES"] = "DEGREES",
+        ["RADIANS"] = "RADIANS",
+    };
+
+    private static readonly Dictionary<string, SqlType> OdbcConvertTypes = new Dictionary<string, SqlType>(StringComparer.OrdinalIgnoreCase)
+    {
+        ["SQL_CHAR"] = new(SqlTypeCategory.Char, Length: 8000),
+        ["SQL_VARCHAR"] = new(SqlTypeCategory.VarChar, Length: 8000),
+        ["SQL_LONGVARCHAR"] = new(SqlTypeCategory.VarChar, IsMax: true),
+        ["SQL_WCHAR"] = new(SqlTypeCategory.NChar, Length: 4000),
+        ["SQL_WVARCHAR"] = new(SqlTypeCategory.NVarChar, Length: 4000),
+        ["SQL_WLONGVARCHAR"] = new(SqlTypeCategory.NVarChar, IsMax: true),
+        ["SQL_BINARY"] = new(SqlTypeCategory.Binary, Length: 8000),
+        ["SQL_VARBINARY"] = new(SqlTypeCategory.VarBinary, Length: 8000),
+        ["SQL_LONGVARBINARY"] = new(SqlTypeCategory.VarBinary, IsMax: true),
+        ["SQL_BIT"] = new(SqlTypeCategory.Bit),
+        ["SQL_TINYINT"] = new(SqlTypeCategory.TinyInt),
+        ["SQL_SMALLINT"] = new(SqlTypeCategory.SmallInt),
+        ["SQL_INTEGER"] = new(SqlTypeCategory.Int),
+        ["SQL_BIGINT"] = new(SqlTypeCategory.BigInt),
+        ["SQL_REAL"] = new(SqlTypeCategory.Real),
+        ["SQL_FLOAT"] = new(SqlTypeCategory.Float),
+        ["SQL_DOUBLE"] = new(SqlTypeCategory.Float),
+        ["SQL_DECIMAL"] = new(SqlTypeCategory.Decimal, Precision: 18, Scale: 0),
+        ["SQL_NUMERIC"] = new(SqlTypeCategory.Decimal, Precision: 18, Scale: 0),
+        ["SQL_DATE"] = new(SqlTypeCategory.DateTime),
+        ["SQL_TIME"] = new(SqlTypeCategory.DateTime),
+        ["SQL_TIMESTAMP"] = new(SqlTypeCategory.DateTime),
+        ["SQL_TYPE_DATE"] = new(SqlTypeCategory.Date),
+        ["SQL_TYPE_TIME"] = new(SqlTypeCategory.Time, Scale: 7),
+        ["SQL_TYPE_TIMESTAMP"] = new(SqlTypeCategory.DateTime),
+        ["SQL_GUID"] = new(SqlTypeCategory.UniqueIdentifier),
     };
 
     public static SqlType? Resolve(OdbcFunctionCall call, Func<ScalarExpression, SqlType?> resolveArgument, Func<string, IList<ScalarExpression>, SqlType?> resolveBuiltin)
@@ -66,6 +117,22 @@ public static class OdbcFunctionTypes
         if (name is null)
         {
             return null;
+        }
+
+        if (string.Equals(name, "MOD", StringComparison.OrdinalIgnoreCase) && call.Parameters.Count == 2)
+        {
+            return resolveArgument(new BinaryExpression
+            {
+                BinaryExpressionType = BinaryExpressionType.Modulo,
+                FirstExpression = call.Parameters[0],
+                SecondExpression = call.Parameters[1],
+            });
+        }
+
+        if (string.Equals(name, "CONVERT", StringComparison.OrdinalIgnoreCase)
+            && call.Parameters is [_, OdbcConvertSpecification { Identifier.Value: { } sqlTypeName }])
+        {
+            return OdbcConvertTypes.GetValueOrDefault(sqlTypeName);
         }
 
         if (Fixed.TryGetValue(name, out var fixedType))

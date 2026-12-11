@@ -239,6 +239,10 @@ public static class BuiltinFunctionTypeResolver
         ["VECTOR_DISTANCE"] = new SqlType(SqlTypeCategory.Float),
         ["VECTOR_NORM"] = new SqlType(SqlTypeCategory.Float),
         ["VECTORPROPERTY"] = new SqlType(SqlTypeCategory.SqlVariant),
+        ["GETPATHLOCATOR"] = new SqlType(SqlTypeCategory.HierarchyId),
+        ["COLLATIONPROPERTYFROMID"] = new SqlType(SqlTypeCategory.SqlVariant),
+        ["AI_GENERATE_EMBEDDINGS"] = new SqlType(SqlTypeCategory.Vector),
+        ["JSON_MERGE_PATCH"] = new SqlType(SqlTypeCategory.NVarChar, IsMax: true),
     };
 
     private static readonly Dictionary<string, SqlType> GlobalVariableTypes = new(StringComparer.OrdinalIgnoreCase)

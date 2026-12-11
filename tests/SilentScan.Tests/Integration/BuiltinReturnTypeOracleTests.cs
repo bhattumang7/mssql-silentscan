@@ -306,7 +306,7 @@ public sealed class BuiltinReturnTypeOracleTests : OracleTestFixture
             var alias = elem.ColumnName!.Value;
             var resolved = ExpressionTypeInferencer.Resolve(
                 elem.Expression,
-                e => e is ColumnReferenceExpression { MultiPartIdentifier.Identifiers: [.., { } col] } ? types[col.Value] : null,
+                e => e is ColumnReferenceExpression { MultiPartIdentifier.Identifiers: [.., { } col] } ? types.GetValueOrDefault(col.Value) : null,
                 typeAliases: null);
             var (engineType, engineCollation) = engineByName[alias];
             Assert.Equal(engineType, Ours(resolved));
@@ -315,5 +315,181 @@ public sealed class BuiltinReturnTypeOracleTests : OracleTestFixture
                 Assert.Equal(engineCollation, resolved?.Collation?.Name);
             }
         }
+    }
+
+    [Fact]
+    public async Task OdbcScalarSpatialMethodAndScalarCatalogBuiltins_MatchEngine()
+    {
+        await using var connection = await OpenConnectionAsync();
+        await using (var createCmd = new SqlCommand(
+            """
+            CREATE TABLE dbo.ExtendedBuiltinsSrc (
+                C CHAR(10) NULL,
+                NC NCHAR(10) NULL,
+                DecVal DECIMAL(5,1) NULL,
+                Geom GEOMETRY NULL,
+                Geog GEOGRAPHY NULL
+            );
+            """,
+            connection))
+        {
+            await createCmd.ExecuteNonQueryAsync();
+        }
+
+        const string query = """
+            SELECT { fn ACOS(1) } AS OdbcAcos,
+                   { fn ASIN(0.5) } AS OdbcAsin,
+                   { fn ATAN(1) } AS OdbcAtan,
+                   { fn ATAN2(1, 2) } AS OdbcAtan2,
+                   { fn COS(1) } AS OdbcCos,
+                   { fn COT(1) } AS OdbcCot,
+                   { fn TAN(1) } AS OdbcTan,
+                   { fn ABS(-1) } AS OdbcAbs,
+                   { fn CEILING(1.5) } AS OdbcCeiling,
+                   { fn FLOOR(1.5) } AS OdbcFloor,
+                   { fn POWER(2, 3) } AS OdbcPower,
+                   { fn ROUND(1.5, 0) } AS OdbcRound,
+                   { fn SIGN(-5) } AS OdbcSign,
+                   { fn LOG10(10) } AS OdbcLog10,
+                   { fn DEGREES(45) } AS OdbcDegrees,
+                   { fn RADIANS(45) } AS OdbcRadians,
+                   { fn MOD(10, 3) } AS OdbcModInt,
+                   { fn MOD(s.DecVal, 3) } AS OdbcModDec,
+                   { fn ROWCOUNT_BIG() } AS OdbcRowcountBig,
+                   { fn UCASE(s.C) } AS OdbcUcaseChar,
+                   { fn LCASE(s.NC) } AS OdbcLcaseNChar,
+                   { fn LTRIM(s.C) } AS OdbcLtrimChar,
+                   { fn RTRIM(s.C) } AS OdbcRtrimChar,
+                   { fn CONVERT(123, SQL_VARCHAR) } AS OdbcConvertVarchar,
+                   s.Geom.STArea() AS GeomArea,
+                   s.Geom.STBuffer(1) AS GeomBuffer,
+                   s.Geom.STAsText() AS GeomAsText,
+                   s.Geom.STAsBinary() AS GeomAsBinary,
+                   s.Geom.AsGml() AS GeomAsGml,
+                   s.Geom.IsValidDetailed() AS GeomIsValidDet,
+                   s.Geom.STDimension() AS GeomDim,
+                   s.Geog.STIntersects(s.Geog) AS GeogIntersects,
+                   s.Geog.MakeValid() AS GeogMakeValid,
+                   s.Geog.STDimension() AS GeogDim,
+                   GetPathLocator(N'\\a\b\c') AS PathLoc,
+                   COLLATIONPROPERTYFROMID(1, 'CodePage') AS CollPropId
+            FROM dbo.ExtendedBuiltinsSrc AS s
+            """;
+
+        await using var describeCmd = new SqlCommand(
+            "SELECT name, system_type_name, max_length, precision, scale FROM sys.dm_exec_describe_first_result_set(@sql, NULL, 0);",
+            connection);
+        describeCmd.Parameters.AddWithValue("@sql", query);
+
+        var engineByName = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        await using (var reader = await describeCmd.ExecuteReaderAsync())
+        {
+            while (await reader.ReadAsync())
+            {
+                var name = reader.GetString(0);
+                var typeName = reader.GetString(1).Split('(')[0];
+                engineByName[name] = LiveTypeMapper.BuildType(typeName, reader.GetInt16(2), reader.GetByte(3), reader.GetByte(4), collationName: null)?.ToString();
+            }
+        }
+
+        var types = new Dictionary<string, SqlType?>
+        {
+            ["C"] = new SqlType(SqlTypeCategory.Char, Length: 10),
+            ["NC"] = new SqlType(SqlTypeCategory.NChar, Length: 10),
+            ["DecVal"] = new SqlType(SqlTypeCategory.Decimal, Precision: 5, Scale: 1),
+            ["Geom"] = new SqlType(SqlTypeCategory.Geometry),
+            ["Geog"] = new SqlType(SqlTypeCategory.Geography),
+        };
+        var parser = new TSql170Parser(initialQuotedIdentifiers: true);
+        var fragment = parser.Parse(new StringReader(query), out var errors);
+        Assert.Empty(errors);
+        var spec = (QuerySpecification)((SelectStatement)((TSqlScript)fragment).Batches[0].Statements[0]).QueryExpression;
+        var mismatches = new List<string>();
+        foreach (SelectScalarExpression elem in spec.SelectElements)
+        {
+            var alias = elem.ColumnName!.Value;
+            var resolved = ExpressionTypeInferencer.Resolve(
+                elem.Expression,
+                e => e is ColumnReferenceExpression { MultiPartIdentifier.Identifiers: [.., { } col] } ? types.GetValueOrDefault(col.Value) : null,
+                typeAliases: null);
+            var ours = Ours(resolved);
+            if (engineByName[alias] != ours)
+            {
+                mismatches.Add($"{alias}: engine {engineByName[alias]}, ours {ours}");
+            }
+        }
+
+        Assert.Empty(mismatches);
+    }
+
+    [Fact]
+    public async Task Sql2025BuiltinTvfs_MatchEngine()
+    {
+        const string tvfScript = """
+            CREATE TABLE dbo.TvfSrc (V VARCHAR(20) NULL, C CHAR(10) NULL, NV NVARCHAR(20) NULL, B VARBINARY(16) NULL);
+            GO
+            CREATE VIEW dbo.vw_Sql2025Tvfs AS
+            SELECT rm.match_id AS RmId,
+                   rm.start_position AS RmStart,
+                   rm.end_position AS RmEnd,
+                   rm.match_value AS RmVal,
+                   rm.substring_matches AS RmSub,
+                   rmc.match_value AS RmcVal,
+                   rs.value AS RsVal,
+                   rs.ordinal AS RsOrd,
+                   rsc.value AS RscVal,
+                   ui.value AS UnpackVal
+            FROM dbo.TvfSrc AS s
+            CROSS APPLY REGEXP_MATCHES(s.V, 'a') AS rm
+            CROSS APPLY REGEXP_MATCHES(s.C, 'a') AS rmc
+            CROSS APPLY REGEXP_SPLIT_TO_TABLE(s.NV, N',') AS rs
+            CROSS APPLY REGEXP_SPLIT_TO_TABLE(s.C, ',') AS rsc
+            CROSS APPLY UNPACK_INT(s.B) AS ui;
+            """;
+
+        await using var connection = await OpenConnectionAsync();
+        await using (var compatCmd = new SqlCommand("ALTER DATABASE CURRENT SET COMPATIBILITY_LEVEL = 170;", connection))
+        {
+            await compatCmd.ExecuteNonQueryAsync();
+        }
+        foreach (var batch in tvfScript.Split(["\r\nGO\r\n", "\nGO\n"], StringSplitOptions.RemoveEmptyEntries))
+        {
+            await using var cmd = new SqlCommand(batch, connection);
+            await cmd.ExecuteNonQueryAsync();
+        }
+
+        await using var describeCmd = new SqlCommand(
+            "SELECT name, system_type_name, max_length, precision, scale FROM sys.dm_exec_describe_first_result_set(N'SELECT * FROM dbo.vw_Sql2025Tvfs', NULL, 0);",
+            connection);
+
+        var engineByName = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        await using (var reader = await describeCmd.ExecuteReaderAsync())
+        {
+            while (await reader.ReadAsync())
+            {
+                var name = reader.GetString(0);
+                var typeName = reader.GetString(1).Split('(')[0];
+                engineByName[name] = LiveTypeMapper.BuildType(typeName, reader.GetInt16(2), reader.GetByte(3), reader.GetByte(4), collationName: null)?.ToString();
+            }
+        }
+
+        var parsed = SqlScriptParser.ParseText("tvfs.sql", tvfScript);
+        Assert.False(parsed.HasErrors, string.Join("; ", parsed.Errors.Select(e => e.Message)));
+        var lineage = LineageResolver.Resolve(CatalogBuilder.Build([parsed]), [parsed]);
+        var relation = lineage.Find("dbo.vw_Sql2025Tvfs");
+        Assert.NotNull(relation);
+
+        var mismatches = new List<string>();
+        foreach (var (name, engineType) in engineByName)
+        {
+            var col = relation.FindColumn(name);
+            var actual = col is null ? "missing" : Ours(ColumnProvenanceAnalysis.TryGetScalarType(col.Provenance));
+            if (engineType != actual)
+            {
+                mismatches.Add($"{name}: engine {engineType}, ours {actual}");
+            }
+        }
+
+        Assert.Empty(mismatches);
     }
 }

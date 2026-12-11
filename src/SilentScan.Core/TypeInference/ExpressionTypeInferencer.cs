@@ -62,7 +62,17 @@ public static class ExpressionTypeInferencer
         FunctionCall { FunctionName.Value: var groupingIdName } when string.Equals(groupingIdName, "GROUPING_ID", StringComparison.OrdinalIgnoreCase) =>
             new SqlType(SqlTypeCategory.Int),
 
-        FunctionCall { CallTarget: MultiPartIdentifierCallTarget } => null,
+        FunctionCall { CallTarget: MultiPartIdentifierCallTarget mpTarget } mpMethodCall => MethodCallTypeResolver.Resolve(
+            resolveLeaf(new ColumnReferenceExpression { MultiPartIdentifier = mpTarget.MultiPartIdentifier }),
+            mpMethodCall.FunctionName.Value,
+            mpMethodCall.Parameters,
+            typeAliases),
+
+        FunctionCall { CallTarget: ExpressionCallTarget exprTarget } methodCall => MethodCallTypeResolver.Resolve(
+            Resolve(exprTarget.Expression, resolveLeaf, typeAliases),
+            methodCall.FunctionName.Value,
+            methodCall.Parameters,
+            typeAliases),
 
         FunctionCall { ReturnType: [var returnTypeRef] } jsonReturning
             when IsJsonReturningFunction(jsonReturning.FunctionName.Value) =>

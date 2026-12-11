@@ -88,10 +88,13 @@ public static class BuiltinRegistry
         yield return CaseConversionSpec("LOWER", s => s.ToLowerInvariant());
         yield return TrimSpec("LTRIM", s => s.TrimStart(' '));
         yield return TrimSpec("RTRIM", s => s.TrimEnd(' '));
+        yield return Trim();
         yield return Left();
         yield return Right();
         yield return Substring();
         yield return Replace();
+        yield return Translate();
+        yield return Space();
         yield return Replicate();
         yield return Reverse();
         yield return QuoteName();
@@ -253,6 +256,79 @@ public static class BuiltinRegistry
         HoleTransfer: call => call.Arguments[1] is BuiltinArgument.Number { Value: < 0 }
             ? new BuiltinFoldResult.Fail("non-literal-expression:replicate-negative-count")
             : PassThroughSourceType(call, call.Arguments[1]),
+        ReturnType: null,
+        ReturnKind: default,
+        UnconditionalFailReason: null);
+
+    private static BuiltinSpec Trim() => new(
+        "TRIM",
+        Evaluate: call => call.Arguments switch
+        {
+            [BuiltinArgument.Text input] => BuiltinFoldResult.OkText(input.Value.Trim(' '), call.Site),
+            [BuiltinArgument.Text chars, BuiltinArgument.Text input] => BuiltinFoldResult.OkText(input.Value.Trim(chars.Value.ToCharArray()), call.Site),
+            _ => new BuiltinFoldResult.Fail(NonLiteralFunctionCall),
+        },
+        HoleTransfer: call => call.Arguments.Count switch
+        {
+            1 => PassThroughSingleArgumentType(call),
+            2 => call.Arguments[1] switch
+            {
+                BuiltinArgument.Hole hole => BuiltinFoldResult.OkHole(hole.Type, call.Site, hole.Kind),
+                BuiltinArgument.Unresolved { Type: { } declaredType } => BuiltinFoldResult.OkHole(declaredType, call.Site, HoleKind.ArgumentIndependentReturnType),
+                _ => UnresolvedOrGeneric(call.Arguments),
+            },
+            _ => new BuiltinFoldResult.Fail(NonLiteralFunctionCall),
+        },
+        ReturnType: null,
+        ReturnKind: default,
+        UnconditionalFailReason: null);
+
+    private static BuiltinSpec Translate() => new(
+        "TRANSLATE",
+        Evaluate: call =>
+        {
+            if (call.Arguments is not [BuiltinArgument.Text input, BuiltinArgument.Text from, BuiltinArgument.Text to]
+                || from.Value.Length != to.Value.Length)
+            {
+                return new BuiltinFoldResult.Fail(NonLiteralFunctionCall);
+            }
+
+            var map = new Dictionary<char, char>();
+            for (var i = 0; i < from.Value.Length; i++)
+            {
+                map.TryAdd(from.Value[i], to.Value[i]);
+            }
+
+            var chars = input.Value.ToCharArray();
+            for (var i = 0; i < chars.Length; i++)
+            {
+                if (map.TryGetValue(chars[i], out var replacement))
+                {
+                    chars[i] = replacement;
+                }
+            }
+
+            return BuiltinFoldResult.OkText(new string(chars), call.Site);
+        },
+        HoleTransfer: call => call.Arguments.Count == 3
+            ? PassThroughSourceType(call, call.Arguments[1], call.Arguments[2])
+            : new BuiltinFoldResult.Fail(NonLiteralFunctionCall),
+        ReturnType: null,
+        ReturnKind: default,
+        UnconditionalFailReason: null);
+
+    private static BuiltinSpec Space() => new(
+        "SPACE",
+        Evaluate: call =>
+        {
+            var count = ((BuiltinArgument.Number)call.Arguments[0]).Value;
+            return count < 0
+                ? new BuiltinFoldResult.Fail(NegativeLength)
+                : BuiltinFoldResult.OkText(new string(' ', count), call.Site);
+        },
+        HoleTransfer: call => call.Arguments is [BuiltinArgument.Number { Value: < 0 }]
+            ? new BuiltinFoldResult.Fail(NegativeLength)
+            : BuiltinFoldResult.OkHole(new SqlType(SqlTypeCategory.VarChar, LengthKnown: false), call.Site, HoleKind.ArgumentIndependentReturnType),
         ReturnType: null,
         ReturnKind: default,
         UnconditionalFailReason: null);

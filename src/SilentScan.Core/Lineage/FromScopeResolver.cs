@@ -450,6 +450,17 @@ public static class FromScopeResolver
             return (tvf.Alias?.Value, new ScopeEntry(ResolvedRelation.Empty, IsViewLayer: false));
         }
 
+        if (tvf.SchemaObject.ServerIdentifier is null
+            && tvf.SchemaObject.DatabaseIdentifier is null
+            && tvf.SchemaObject.SchemaIdentifier is null
+            && GlobalFunctionRowsets.TryResolveByName(
+                tvf.SchemaObject.BaseIdentifier.Value,
+                tvf.Parameters,
+                argument => ScalarExpressionResolver.ResolveScalarType(argument, context.OuterScopes ?? [], context.SourcePath, new ScalarExpressionResolver.ScalarTypeContext(null, context.Catalog.TypeAliases, context.Catalog))) is { } builtinRowset)
+        {
+            return (tvf.Alias?.Value, new ScopeEntry(builtinRowset, IsViewLayer: false));
+        }
+
         var tvfQualifiedName = catalog.StripSelfReferencingDatabasePrefix(catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(tvf.SchemaObject)));
         if (!resolvedViews.TryGetValue(tvfQualifiedName, out var tvfRelation))
         {
