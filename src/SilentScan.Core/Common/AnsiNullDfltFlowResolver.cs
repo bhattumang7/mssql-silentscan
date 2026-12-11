@@ -2,31 +2,43 @@ using Microsoft.SqlServer.TransactSql.ScriptDom;
 
 namespace SilentScan.Core.Common;
 
+internal enum AnsiNullDfltSetting
+{
+    Unknown,
+    SessionOn,
+    SessionOff,
+    DatabaseDefault,
+}
+
 internal static class AnsiNullDfltFlowResolver
 {
-    public static Dictionary<TSqlStatement, bool?> Resolve(TSqlFragment fragment)
+    public static Dictionary<TSqlStatement, bool?> Resolve(TSqlFragment fragment) =>
+        ResolveSettings(fragment).ToDictionary(
+            e => e.Key,
+            e => e.Value switch
+            {
+                AnsiNullDfltSetting.SessionOn => (bool?)true,
+                AnsiNullDfltSetting.SessionOff => false,
+                _ => null,
+            },
+            (IEqualityComparer<TSqlStatement>)ReferenceEqualityComparer.Instance);
+
+    public static Dictionary<TSqlStatement, AnsiNullDfltSetting> ResolveSettings(TSqlFragment fragment)
     {
         var map = new Dictionary<TSqlStatement, FlowState>(ReferenceEqualityComparer.Instance);
-        if (fragment is TSqlScript script)
-        {
-            var policy = new Policy(map);
-            var state = new FlowState(Reachable: true, Override: null);
-            foreach (var batch in script.Batches)
-            {
-                state = policy.RunScope(batch.Statements, state);
-            }
-        }
+        var policy = new Policy(map);
+        SetOptionByStatementResolver.WalkFragment(fragment, policy, new FlowState(Reachable: true, Setting: AnsiNullDfltSetting.SessionOn));
 
-        return map.ToDictionary(e => e.Key, e => e.Value.Override, (IEqualityComparer<TSqlStatement>)ReferenceEqualityComparer.Instance);
+        return map.ToDictionary(e => e.Key, e => e.Value.Setting, (IEqualityComparer<TSqlStatement>)ReferenceEqualityComparer.Instance);
     }
 
-    private readonly record struct FlowState(bool Reachable, bool? Override);
+    private readonly record struct FlowState(bool Reachable, AnsiNullDfltSetting Setting);
 
     private sealed class Policy(Dictionary<TSqlStatement, FlowState> map) : JumpingFlowPolicy<FlowState>
     {
         protected override FlowState Unreachable => default;
 
-        protected override FlowState ModuleEntry => new(Reachable: true, Override: null);
+        protected override FlowState ModuleEntry => new(Reachable: true, Setting: AnsiNullDfltSetting.SessionOn);
 
         protected override FlowState Union(FlowState a, FlowState b)
         {
@@ -35,7 +47,7 @@ internal static class AnsiNullDfltFlowResolver
                 return b;
             }
 
-            return !b.Reachable || a == b ? a : new FlowState(Reachable: true, Override: null);
+            return !b.Reachable || a == b ? a : new FlowState(Reachable: true, Setting: AnsiNullDfltSetting.Unknown);
         }
 
         protected override bool IsReachable(FlowState state) => state.Reachable;
@@ -52,10 +64,29 @@ internal static class AnsiNullDfltFlowResolver
 
             if ((options & (SetOptions.AnsiNullDfltOn | SetOptions.AnsiDefaults)) != 0)
             {
-                return state with { Override = isOn };
+                if (isOn)
+                {
+                    return state with { Setting = AnsiNullDfltSetting.SessionOn };
+                }
+
+                return state.Setting is AnsiNullDfltSetting.SessionOn or AnsiNullDfltSetting.DatabaseDefault
+                    ? state with { Setting = AnsiNullDfltSetting.DatabaseDefault }
+                    : state;
             }
 
-            return (options & SetOptions.AnsiNullDfltOff) != 0 && isOn ? state with { Override = false } : state;
+            if ((options & SetOptions.AnsiNullDfltOff) != 0)
+            {
+                if (isOn)
+                {
+                    return state with { Setting = AnsiNullDfltSetting.SessionOff };
+                }
+
+                return state.Setting is AnsiNullDfltSetting.SessionOff or AnsiNullDfltSetting.DatabaseDefault
+                    ? state with { Setting = AnsiNullDfltSetting.DatabaseDefault }
+                    : state;
+            }
+
+            return state;
         }
     }
 }

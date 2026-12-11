@@ -149,12 +149,17 @@ public static partial class CatalogBuilder
         DatabaseCatalog catalog, string sourcePath, BuildPhase phase, TSqlFragment fragment,
         List<PendingDrop> pendingDrops, IReadOnlyDictionary<DropTableStatement, IReadOnlyList<PendingDrop>>? pendingDropsByNode = null) : TSqlFragmentVisitor
     {
-        private readonly Dictionary<TSqlStatement, bool?> _ansiNullDfltByStatement = AnsiNullDfltFlowResolver.Resolve(fragment);
+        private readonly Dictionary<TSqlStatement, AnsiNullDfltSetting> _ansiNullDfltByStatement = AnsiNullDfltFlowResolver.ResolveSettings(fragment);
 
         private string? _currentScope;
 
-        private bool ResolveDefaultNullable(TSqlStatement node) =>
-            (_ansiNullDfltByStatement.TryGetValue(node, out var value) ? value : null) ?? true;
+        private bool ResolveDefaultNullable(TSqlStatement node, bool isTempTable) =>
+            _ansiNullDfltByStatement.TryGetValue(node, out var setting) switch
+            {
+                true when setting == AnsiNullDfltSetting.SessionOff => false,
+                true when setting == AnsiNullDfltSetting.DatabaseDefault => isTempTable ? false : catalog.IsAnsiNullDefaultOn ?? false,
+                _ => true,
+            };
 
         public override void ExplicitVisit(CreateTypeUddtStatement node)
         {
@@ -1105,7 +1110,7 @@ public static partial class CatalogBuilder
             var isTemp = schema is null;
             var kind = isTemp ? CatalogTableKind.TemporaryTable : CatalogTableKind.Table;
 
-            var (columns, indexesFromColumns) = BuildColumns(createTable.Definition, isTemp ? catalog.EffectiveTempdbCollation : catalog.DefaultCollation, catalog.TypeAliases, catalog.Skipped, sourcePath, catalog, ResolveDefaultNullable(createTable));
+            var (columns, indexesFromColumns) = BuildColumns(createTable.Definition, isTemp ? catalog.EffectiveTempdbCollation : catalog.DefaultCollation, catalog.TypeAliases, catalog.Skipped, sourcePath, catalog, ResolveDefaultNullable(createTable, isTemp));
             var indexesFromConstraints = BuildIndexesFromTableConstraints(createTable.Definition.TableConstraints);
             var allIndexes = (List<CatalogIndex>)[.. indexesFromColumns, .. indexesFromConstraints];
             columns = ApplyPrimaryKeyNotNull(columns, allIndexes);

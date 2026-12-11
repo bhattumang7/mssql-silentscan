@@ -30,9 +30,13 @@ internal static class SetOptionByStatementResolver
         return map;
     }
 
-    private static FlowState Walk(TSqlFragment fragment, Policy policy)
+    private static FlowState Walk(TSqlFragment fragment, Policy policy) =>
+        WalkFragment(fragment, policy, new FlowState(MayBeSet: false, MayBeUnset: true));
+
+    internal static TState WalkFragment<TState>(TSqlFragment fragment, JumpingFlowPolicy<TState> policy, TState initialState)
+        where TState : struct, IEquatable<TState>
     {
-        var state = new FlowState(MayBeSet: false, MayBeUnset: true);
+        var state = initialState;
         if (fragment is TSqlScript script)
         {
             foreach (var batch in script.Batches)

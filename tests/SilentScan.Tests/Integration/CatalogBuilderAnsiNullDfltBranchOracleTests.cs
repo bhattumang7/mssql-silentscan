@@ -377,6 +377,48 @@ public sealed class CatalogBuilderAnsiNullDfltBranchOracleTests
         }
     }
 
+    [Theory]
+    [InlineData("SET ANSI_NULL_DFLT_ON ON;\nSET ANSI_NULL_DFLT_ON OFF;")]
+    [InlineData("SET ANSI_DEFAULTS OFF;")]
+    [InlineData("SET ANSI_NULL_DFLT_OFF ON;\nSET ANSI_NULL_DFLT_OFF OFF;")]
+    public async Task Build_TurningOffAnsiNullDfltOverrideInAnsiNullDefaultOnDatabase_RevertsToDatabaseNullableDefault(string setStatements)
+    {
+        var deploymentSql = $"""
+            {setStatements}
+            CREATE TABLE dbo.RevertedTable (Col INT);
+            """;
+
+        var databaseName = $"SilentScanTest_{Guid.NewGuid():N}";
+        var provisioner = new DatabaseProvisioner(Options);
+        await provisioner.CreateFreshAsync(databaseName);
+        try
+        {
+            await new ScriptDeployer(Options).DeployAsync($"ALTER DATABASE [{databaseName}] SET ANSI_NULL_DEFAULT ON;", "master");
+            await new ScriptDeployer(Options).DeployAsync(deploymentSql, databaseName);
+            var connectionString = Options.BuildConnectionString(databaseName);
+
+            bool realIsNullable;
+            await using (var connection = new SqlConnection(connectionString))
+            {
+                await connection.OpenAsync();
+                await using var command = connection.CreateCommand();
+                command.CommandText = "SELECT is_nullable FROM sys.columns WHERE object_id = OBJECT_ID('dbo.RevertedTable') AND name = 'Col';";
+                realIsNullable = (bool)(await command.ExecuteScalarAsync())!;
+            }
+
+            var parsed = SqlScriptParser.ParseText("deploy.sql", deploymentSql);
+            var catalog = CatalogBuilder.Build([parsed], manifestAnsiNullDefaultOn: true);
+            var staticIsNullable = catalog.Find("dbo.RevertedTable")!.FindColumn("Col")!.IsNullable;
+
+            Assert.True(realIsNullable);
+            Assert.Equal(realIsNullable, staticIsNullable);
+        }
+        finally
+        {
+            await provisioner.DropIfExistsAsync(databaseName);
+        }
+    }
+
     private static async Task AssertModuleBodyStaticAnalysisMatchesRealEngineAsync(string procedureSql, string procedureQualifiedName)
     {
         var databaseName = $"SilentScanTest_{Guid.NewGuid():N}";
