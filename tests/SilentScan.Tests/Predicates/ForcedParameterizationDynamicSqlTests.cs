@@ -46,6 +46,7 @@ public sealed class ForcedParameterizationDynamicSqlTests
     [InlineData("N'SELECT Val FROM dbo.T GROUP BY Val HAVING COUNT(*) > ' + CAST(@n AS NVARCHAR(10))", ForcedParameterizationFindingKind.HavingLiteral)]
     [InlineData("N'SELECT ' + CONVERT(NVARCHAR(10), @n) + N' AS Tag, Id FROM dbo.T'", ForcedParameterizationFindingKind.SelectListLiteral)]
     [InlineData("N'UPDATE dbo.T SET Val = 1 OUTPUT ' + CAST(@n AS NVARCHAR(10)) + N' AS Tag'", ForcedParameterizationFindingKind.DmlOutputListLiteral)]
+    [InlineData("N'UPDATE dbo.T SET Val = 1 OUTPUT inserted.Id + ' + CAST(@n AS NVARCHAR(10)) + N' AS Tag'", ForcedParameterizationFindingKind.DmlOutputListLiteral)]
     public async Task ChangingValueInASkippedPosition_FiresThatKind(string inner, ForcedParameterizationFindingKind expected)
     {
         var report = await ScanAsync(Forced, inner);

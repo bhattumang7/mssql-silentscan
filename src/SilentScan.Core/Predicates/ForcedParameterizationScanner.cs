@@ -148,9 +148,12 @@ public static class ForcedParameterizationScanner
 
         public void OnEnterOutputClause(OutputClause node, ModuleWalker walker)
         {
-            foreach (var column in node.SelectColumns.OfType<SelectScalarExpression>().Where(c => values.IsValue(c.Expression)))
+            foreach (var column in node.SelectColumns.OfType<SelectScalarExpression>())
             {
-                Add(ForcedParameterizationFindingKind.DmlOutputListLiteral, column.Expression, "OUTPUT clause value");
+                if (values.FindValue(column.Expression, anyBareToken: false) is { } value)
+                {
+                    Add(ForcedParameterizationFindingKind.DmlOutputListLiteral, value, "OUTPUT clause value");
+                }
             }
         }
 
