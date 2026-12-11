@@ -306,4 +306,12 @@ public sealed class ExpressionEvaluatorTests
         Assert.Equal("SELECT 1", LitText(Fold("ISNULL(NULL, 'SELECT 1')")));
         Assert.Equal("SELECT 1", LitText(Fold("COALESCE(NULL, NULL, 'SELECT 1')")));
     }
+
+    [Fact]
+    public void NullIf_DistinctLiteralsOrNullSecond_FoldsFirstExpression()
+    {
+        Assert.Equal("SELECT 1", LitText(Fold("NULLIF('SELECT 1', 'OTHER')")));
+        Assert.Equal("SELECT 1", LitText(Fold("NULLIF('SELECT 1', NULL)")));
+        Assert.IsType<SqlTextValue.Tainted>(Fold("NULLIF('SELECT 1', 'SELECT 1')"));
+    }
 }

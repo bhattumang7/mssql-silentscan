@@ -75,6 +75,17 @@ public static class ExpressionEvaluator
                     coalesce.Expressions.FirstOrDefault(e => AstUnwrap.Scalar(e) is not NullLiteral) ?? coalesce.Expressions[0],
                     state, sourcePath, cap, catalog);
 
+            case NullIfExpression nullIf:
+                if (AstUnwrap.Scalar(nullIf.SecondExpression) is NullLiteral
+                    || (TryFoldToKnownLiteralText(nullIf.FirstExpression, state, sourcePath, cap, catalog) is { } leftText
+                        && TryFoldToKnownLiteralText(nullIf.SecondExpression, state, sourcePath, cap, catalog) is { } rightText
+                        && !string.Equals(leftText, rightText, StringComparison.OrdinalIgnoreCase)))
+                {
+                    return Fold(nullIf.FirstExpression, state, sourcePath, cap, catalog);
+                }
+
+                return new SqlTextValue.Tainted(NonLiteralOther, Span(sourcePath, nullIf));
+
             case FunctionCall
             {
                 FunctionName.Value: var substringName,
