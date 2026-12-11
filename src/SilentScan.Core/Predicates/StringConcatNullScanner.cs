@@ -293,7 +293,7 @@ public static class StringConcatNullScanner
             var aliases = DeclaredAliases(spec.FromClause);
             if (spec.Target is NamedTableReference target)
             {
-                aliases.Add(target.Alias?.Value ?? target.SchemaObject.BaseIdentifier.Value);
+                aliases.Add(Common.SchemaObjectNameHelper.AliasOf(target));
             }
 
             _enclosingQueries.Push(new QueryScope(nullRejected, aliases));
@@ -526,7 +526,7 @@ public static class StringConcatNullScanner
             public HashSet<string> Aliases { get; } = new(comparer);
 
             public override void ExplicitVisit(NamedTableReference node) =>
-                Aliases.Add(node.Alias?.Value ?? node.SchemaObject.BaseIdentifier.Value);
+                Aliases.Add(Common.SchemaObjectNameHelper.AliasOf(node));
 
             public override void ExplicitVisit(QueryDerivedTable node)
             {

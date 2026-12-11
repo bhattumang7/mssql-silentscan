@@ -82,7 +82,7 @@ public static class ViewDependencyGraph
         public override void Visit(NamedTableReference node)
         {
 
-            if (node.SchemaObject.SchemaIdentifier is null && cteNames.Contains(node.SchemaObject.BaseIdentifier.Value))
+            if (Common.CteNameHelper.IsCteReference(node.SchemaObject, cteNames))
             {
                 return;
             }

@@ -199,7 +199,7 @@ public static class TriggerCorrectnessScanner
 
         private static bool VariesByRow(ScalarExpression expression, NamedTableReference source)
         {
-            var finder = new RowColumnFinder(source.Alias?.Value ?? source.SchemaObject.BaseIdentifier.Value);
+            var finder = new RowColumnFinder(Common.SchemaObjectNameHelper.AliasOf(source));
             expression.Accept(finder);
             return finder.Found;
         }
@@ -649,7 +649,7 @@ public static class TriggerCorrectnessScanner
                     .SelectMany(PredicateTreeWalker.FlattenNamedTables)
                     .Where(named => catalog.Find(catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(named.SchemaObject)))
                         is { Kind: CatalogTableKind.Table })
-                    .Select(named => named.Alias?.Value ?? named.SchemaObject.BaseIdentifier.Value)
+                    .Select(Common.SchemaObjectNameHelper.AliasOf)
                     .ToHashSet(catalog.IdentifierComparer);
                 _baseTableAliases.Push(aliases);
                 visit();

@@ -161,7 +161,7 @@ internal abstract class ConstrainedColumnStatementVisitor(string sourcePath, Dat
 
         var preservedAliases = preservedBranches
             .SelectMany(PredicateTreeWalker.FlattenNamedTables)
-            .Select(n => n.Alias?.Value ?? n.SchemaObject.BaseIdentifier.Value)
+            .Select(Common.SchemaObjectNameHelper.AliasOf)
             .ToHashSet(Catalog.IdentifierComparer);
 
         return collector.References.All(r =>

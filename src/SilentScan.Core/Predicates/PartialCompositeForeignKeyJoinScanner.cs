@@ -190,7 +190,7 @@ public static class PartialCompositeForeignKeyJoinScanner
                     .Concat(BaseTablesUnder(nested.SecondTableReference, byAlias)),
                 JoinParenthesisTableReference parenthesis => BaseTablesUnder(parenthesis.Join, byAlias),
                 NamedTableReference named when ResolveDirectBaseTable(named, byAlias) is { } table =>
-                    [(named.Alias?.Value ?? named.SchemaObject.BaseIdentifier.Value, table)],
+                    [(Common.SchemaObjectNameHelper.AliasOf(named), table)],
                 _ => [],
             };
 
@@ -408,7 +408,7 @@ public static class PartialCompositeForeignKeyJoinScanner
                 return null;
             }
 
-            var alias = named.Alias?.Value ?? named.SchemaObject.BaseIdentifier.Value;
+            var alias = Common.SchemaObjectNameHelper.AliasOf(named);
             return byAlias.TryGetValue(alias, out var entry)
                 && !entry.IsViewLayer
                 && entry.Relation.QualifiedName is { } qualifiedName

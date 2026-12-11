@@ -123,7 +123,7 @@ internal static class SingleRowKeyPinning
     }
 
     public static string AliasOf(NamedTableReference reference) =>
-        reference.Alias?.Value ?? reference.SchemaObject.BaseIdentifier.Value;
+        Common.SchemaObjectNameHelper.AliasOf(reference);
 
     private static Dictionary<string, CatalogTable>? ResolveTables(IReadOnlyList<NamedTableReference> tables, HashSet<string> cteNames, DatabaseCatalog catalog)
     {
@@ -135,7 +135,7 @@ internal static class SingleRowKeyPinning
         var entries = new Dictionary<string, CatalogTable>(catalog.IdentifierComparer);
         foreach (var reference in tables)
         {
-            var isCte = reference.SchemaObject.SchemaIdentifier is null && cteNames.Contains(reference.SchemaObject.BaseIdentifier.Value);
+            var isCte = Common.CteNameHelper.IsCteReference(reference.SchemaObject, cteNames);
             var table = isCte ? null : catalog.Find(catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(reference.SchemaObject)));
             var alias = AliasOf(reference);
             if (table is not { Kind: CatalogTableKind.Table or CatalogTableKind.TemporaryTable } || !entries.TryAdd(alias, table))
@@ -256,7 +256,7 @@ internal static class SingleRowKeyPinning
         public bool Unsupported { get; private set; }
 
         public override void ExplicitVisit(NamedTableReference node) =>
-            Aliases.Add(node.Alias?.Value ?? node.SchemaObject.BaseIdentifier.Value);
+            Aliases.Add(Common.SchemaObjectNameHelper.AliasOf(node));
 
         public override void ExplicitVisit(QueryDerivedTable node) => Unsupported = true;
 

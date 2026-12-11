@@ -78,7 +78,7 @@ internal static class SelectIntoColumnResolver
                     continue;
                 }
 
-                if (named.SchemaObject.SchemaIdentifier is null && cteNames.Contains(named.SchemaObject.BaseIdentifier.Value))
+                if (Common.CteNameHelper.IsCteReference(named.SchemaObject, cteNames))
                 {
                     ordered.Add(null);
                     continue;

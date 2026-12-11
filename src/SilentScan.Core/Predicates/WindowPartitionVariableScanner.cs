@@ -108,7 +108,7 @@ public static class WindowPartitionVariableScanner
         private static string? AliasOf(TableReference source) => source switch
         {
             QueryDerivedTable derived => derived.Alias?.Value,
-            NamedTableReference named => named.Alias?.Value ?? named.SchemaObject.BaseIdentifier.Value,
+            NamedTableReference named => Common.SchemaObjectNameHelper.AliasOf(named),
             _ => null,
         };
 

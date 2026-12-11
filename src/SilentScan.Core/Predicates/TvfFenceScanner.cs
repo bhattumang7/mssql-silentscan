@@ -298,7 +298,7 @@ public static class TvfFenceScanner
             public List<string> Aliases { get; } = [];
 
             public override void ExplicitVisit(NamedTableReference node) =>
-                Aliases.Add(node.Alias?.Value ?? node.SchemaObject.BaseIdentifier.Value);
+                Aliases.Add(Common.SchemaObjectNameHelper.AliasOf(node));
         }
     }
 }

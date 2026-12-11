@@ -20,6 +20,9 @@ public static class SchemaObjectNameHelper
 
     public static bool IsLocalTempName(string name) => name.StartsWith('#') && !name.StartsWith("##", StringComparison.Ordinal);
 
+    public static string AliasOf(NamedTableReference reference) =>
+        reference.Alias?.Value ?? reference.SchemaObject.BaseIdentifier.Value;
+
     public static string Qualify(SchemaObjectName name)
     {
         var (schema, tableName) = Resolve(name);

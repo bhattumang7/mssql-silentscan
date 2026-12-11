@@ -281,7 +281,7 @@ public static class QueryAntiPatternScanner
         }
 
         private static string? AliasOf(TableReference reference) =>
-            reference is NamedTableReference named ? named.Alias?.Value ?? named.SchemaObject.BaseIdentifier.Value : null;
+            reference is NamedTableReference named ? Common.SchemaObjectNameHelper.AliasOf(named) : null;
 
         public void OnEnterProcedureOrFunctionBody(ProcedureStatementBodyBase node, ModuleWalker walker)
         {

@@ -505,7 +505,7 @@ public static class OuterJoinPredicateCollapseScanner
         private readonly record struct JoinBranch(QualifiedJoin? OuterJoin, QualifiedJoin? FullJoin, bool IsFirstBranch);
 
         private static string AliasKey(NamedTableReference named) =>
-            named.Alias?.Value ?? named.SchemaObject.BaseIdentifier.Value;
+            Common.SchemaObjectNameHelper.AliasOf(named);
 
         private readonly record struct AliasNullSide(OuterJoinPredicateCollapseKind Kind, string TableQualifiedName, QualifiedJoin? FullJoin, bool IsFirstBranch, QualifiedJoin? OuterJoin);
     }

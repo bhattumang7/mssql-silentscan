@@ -125,7 +125,7 @@ public static class CteResolver
 
         public override void Visit(NamedTableReference node)
         {
-            if (node.SchemaObject.SchemaIdentifier is null && identifierComparer.Equals(node.SchemaObject.BaseIdentifier.Value, cteName))
+            if (Common.CteNameHelper.IsCteReference(node.SchemaObject, cteName, identifierComparer))
             {
                 Found = true;
             }

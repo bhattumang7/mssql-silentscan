@@ -174,7 +174,7 @@ public static partial class NonSargablePredicateScanner
                 : null;
 
         private bool QualifierNamesTable(string qualifier, NamedTableReference table) =>
-            catalog.IdentifierComparer.Equals(qualifier, table.Alias?.Value ?? table.SchemaObject.BaseIdentifier.Value);
+            catalog.IdentifierComparer.Equals(qualifier, Common.SchemaObjectNameHelper.AliasOf(table));
 
         private static bool BareFormEliminatesMembers(PartitionedViewColumn view, BooleanExpression leaf, ScalarExpression wrapper)
         {

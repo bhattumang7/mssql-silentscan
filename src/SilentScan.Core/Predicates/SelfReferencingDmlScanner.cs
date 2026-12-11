@@ -168,7 +168,7 @@ public static class SelfReferencingDmlScanner
                 return null;
             }
 
-            var targetAlias = target is NamedTableReference named ? named.Alias?.Value ?? named.SchemaObject.BaseIdentifier.Value : null;
+            var targetAlias = target is NamedTableReference named ? Common.SchemaObjectNameHelper.AliasOf(named) : null;
 
             var collector = new NamedTableReferenceCollector();
             fromClause.Accept(collector);
@@ -176,7 +176,7 @@ public static class SelfReferencingDmlScanner
             var skippedTargetEntry = false;
             foreach (var reference in collector.References)
             {
-                var alias = reference.Alias?.Value ?? reference.SchemaObject.BaseIdentifier.Value;
+                var alias = Common.SchemaObjectNameHelper.AliasOf(reference);
                 if (!skippedTargetEntry && catalog.IdentifierComparer.Equals(alias, targetAlias))
                 {
                     skippedTargetEntry = true;
@@ -209,7 +209,7 @@ public static class SelfReferencingDmlScanner
 
         private SelfReferencingDmlFinding? TryClassify(NamedTableReference reference, string targetQualifiedName, HashSet<string> cteNames)
         {
-            if (reference.SchemaObject.SchemaIdentifier is null && cteNames.Contains(reference.SchemaObject.BaseIdentifier.Value))
+            if (Common.CteNameHelper.IsCteReference(reference.SchemaObject, cteNames))
             {
                 return null;
             }

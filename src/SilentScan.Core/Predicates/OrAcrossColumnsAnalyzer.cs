@@ -30,7 +30,7 @@ internal sealed class OrAcrossColumnsAnalyzer(string sourcePath, DatabaseCatalog
     public static IEnumerable<BooleanExpression> FlattenOr(BooleanExpression expression) =>
         PredicateTreeWalker.FlattenOr(expression);
 
-    public static string AliasOf(NamedTableReference reference) => reference.Alias?.Value ?? reference.SchemaObject.BaseIdentifier.Value;
+    public static string AliasOf(NamedTableReference reference) => Common.SchemaObjectNameHelper.AliasOf(reference);
 
     public OrAcrossColumnsFinding? Analyze(OrSite site)
     {
@@ -90,7 +90,7 @@ internal sealed class OrAcrossColumnsAnalyzer(string sourcePath, DatabaseCatalog
         if (candidate.TemporalClause is not null
             || candidate.TableSampleClause is not null
             || candidate.SchemaObject.ServerIdentifier is not null
-            || (candidate.SchemaObject.SchemaIdentifier is null && site.Walker.CurrentCteRelations().ContainsKey(candidate.SchemaObject.BaseIdentifier.Value))
+            || Common.CteNameHelper.IsCteReference(candidate.SchemaObject, site.Walker.CurrentCteRelations())
             || !site.Chain[0].ByAlias.TryGetValue(alias, out var entry)
             || entry.IsViewLayer
             || entry.Relation.QualifiedName is not { } name)

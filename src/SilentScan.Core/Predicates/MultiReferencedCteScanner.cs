@@ -160,7 +160,7 @@ public static class MultiReferencedCteScanner
             && from.TableReferences
                 .SelectMany(SelectIntoColumnResolver.FlattenJoins)
                 .OfType<NamedTableReference>()
-                .Any(source => identifierComparer.Equals(source.Alias?.Value ?? source.SchemaObject.BaseIdentifier.Value, cteName))
+                .Any(source => identifierComparer.Equals(Common.SchemaObjectNameHelper.AliasOf(source), cteName))
                 ? reference.StartLine
                 : null;
 
@@ -193,7 +193,7 @@ public static class MultiReferencedCteScanner
                     FromClause.TableReferences: [NamedTableReference { SchemaObject: var source }],
                 } specification
                 || cte.QueryExpression.OrderByClause is not null
-                || (source.SchemaIdentifier is null && ctes.Any(c => identifierComparer.Equals(c.ExpressionName.Value, source.BaseIdentifier.Value))))
+                || Common.CteNameHelper.IsCteReference(source, ctes, identifierComparer))
             {
                 return false;
             }
@@ -237,7 +237,7 @@ public static class MultiReferencedCteScanner
 
             public override void ExplicitVisit(NamedTableReference node)
             {
-                if (node.SchemaObject.SchemaIdentifier is null && identifierComparer.Equals(node.SchemaObject.BaseIdentifier.Value, cteName))
+                if (Common.CteNameHelper.IsCteReference(node.SchemaObject, cteName, identifierComparer))
                 {
                     Lines.Add(node.StartLine);
                 }

@@ -306,7 +306,7 @@ public static class CartesianJoinScanner
 
         private SqlType? ViewColumnType(NamedTableReference table, string column, ModuleWalker walker)
         {
-            if (table.SchemaObject.SchemaIdentifier is null && walker.CurrentCteRelations().ContainsKey(table.SchemaObject.BaseIdentifier.Value))
+            if (Common.CteNameHelper.IsCteReference(table.SchemaObject, walker.CurrentCteRelations()))
             {
                 return null;
             }
@@ -409,7 +409,7 @@ public static class CartesianJoinScanner
         }
 
         private static string AliasKey(NamedTableReference named) =>
-            named.Alias?.Value ?? named.SchemaObject.BaseIdentifier.Value;
+            Common.SchemaObjectNameHelper.AliasOf(named);
 
         private static bool HasUnqualifiedColumnReference(BooleanExpression leaf) =>
 

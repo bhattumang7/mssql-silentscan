@@ -27,7 +27,7 @@ public static class MergeAndApplyAlgebrizer
             return new RelUnmodeled($"Unresolved MERGE target '{targetName}'.");
         }
 
-        var targetAlias = targetNamed.Alias?.Value ?? targetNamed.SchemaObject.BaseIdentifier.Value;
+        var targetAlias = Common.SchemaObjectNameHelper.AliasOf(targetNamed);
         var targetCols = new List<ColRefId>(targetTable.Columns.Count);
         var targetBindings = new List<ColumnBinding>(targetTable.Columns.Count);
         var targetColMap = new Dictionary<string, ColRefId>(StringComparer.OrdinalIgnoreCase);
@@ -56,7 +56,7 @@ public static class MergeAndApplyAlgebrizer
                 return new RelUnmodeled($"Unresolved MERGE source '{srcName}'.");
             }
 
-            var srcAlias = srcNamed.Alias?.Value ?? srcNamed.SchemaObject.BaseIdentifier.Value;
+            var srcAlias = Common.SchemaObjectNameHelper.AliasOf(srcNamed);
             var srcCols = new List<ColRefId>(srcTable.Columns.Count);
             var srcBindings = new List<ColumnBinding>(srcTable.Columns.Count);
             foreach (var col in srcTable.Columns)

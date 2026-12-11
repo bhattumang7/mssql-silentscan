@@ -40,7 +40,7 @@ internal static class ForeignKeyJoinGuarantee
             && columns.All(key => catalog.Find(preservedName)?.FindColumn(key.ParentColumnName, comparer) is { IsNullable: false });
     }
 
-    private static string AliasOf(NamedTableReference named) => named.Alias?.Value ?? named.SchemaObject.BaseIdentifier.Value;
+    private static string AliasOf(NamedTableReference named) => Common.SchemaObjectNameHelper.AliasOf(named);
 
     private static List<(string Preserved, string Supplied)>? OnPairs(BooleanExpression? condition, string preservedAlias, string suppliedAlias, StringComparer comparer)
     {

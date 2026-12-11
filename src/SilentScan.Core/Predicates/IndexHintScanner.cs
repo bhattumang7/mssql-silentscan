@@ -192,7 +192,7 @@ public static class IndexHintScanner
                 return;
             }
 
-            var alias = namedTable.Alias?.Value ?? namedTable.SchemaObject.BaseIdentifier.Value;
+            var alias = Common.SchemaObjectNameHelper.AliasOf(namedTable);
             if (!byAlias.TryGetValue(alias, out var entry) || entry.IsViewLayer || entry.Relation.QualifiedName is not { } qualifiedName)
             {
                 return;

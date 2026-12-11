@@ -144,7 +144,7 @@ public static class FromScopeResolver
     };
 
     private static string? CatalogObjectName(NamedTableReference named, ResolutionContext context) =>
-        named.SchemaObject.SchemaIdentifier is null && context.CteRelations.ContainsKey(named.SchemaObject.BaseIdentifier.Value)
+        Common.CteNameHelper.IsCteReference(named.SchemaObject, context.CteRelations)
             ? null
             : context.Catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(named.SchemaObject));
 
@@ -330,7 +330,7 @@ public static class FromScopeResolver
             && cteRelations is not null
             && cteRelations.TryGetValue(named.SchemaObject.BaseIdentifier.Value, out var cteRelation))
         {
-            var cteAlias = named.Alias?.Value ?? named.SchemaObject.BaseIdentifier.Value;
+            var cteAlias = Common.SchemaObjectNameHelper.AliasOf(named);
             return (cteAlias, new ScopeEntry(cteRelation, IsViewLayer: false));
         }
 
@@ -339,7 +339,7 @@ public static class FromScopeResolver
             ledger?.Record(
                 AnalysisPass.Lineage, sourcePath, named.StartLine, named.StartColumn,
                 FromTableReferenceConstructKind, $"'{SchemaObjectNameHelper.Qualify(named.SchemaObject)}': names a linked server - four-part cross-server table references are not modeled");
-            return (named.Alias?.Value ?? named.SchemaObject.BaseIdentifier.Value, new ScopeEntry(ResolvedRelation.Empty, IsViewLayer: false));
+            return (Common.SchemaObjectNameHelper.AliasOf(named), new ScopeEntry(ResolvedRelation.Empty, IsViewLayer: false));
         }
 
         var qualifiedName = catalog.StripSelfReferencingDatabasePrefix(catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(named.SchemaObject)));

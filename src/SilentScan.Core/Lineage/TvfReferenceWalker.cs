@@ -50,7 +50,7 @@ internal static class TvfReferenceWalker
                     break;
 
                 case NamedTableReference named:
-                    if (named.SchemaObject.SchemaIdentifier is null && cteNames.Contains(named.SchemaObject.BaseIdentifier.Value))
+                    if (Common.CteNameHelper.IsCteReference(named.SchemaObject, cteNames))
                     {
                         break;
                     }

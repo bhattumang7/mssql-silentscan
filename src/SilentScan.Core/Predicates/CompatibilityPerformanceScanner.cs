@@ -573,7 +573,7 @@ public static class CompatibilityPerformanceScanner
                 var qualified = catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(node.SchemaObject));
                 if (catalog.Find(qualified, procScope) is { } table)
                 {
-                    var key = node.Alias?.Value ?? node.SchemaObject.BaseIdentifier.Value;
+                    var key = Common.SchemaObjectNameHelper.AliasOf(node);
                     TablesByAlias[key] = table;
                     if (node.TableHints.Any(h => h.HintKind == TableHintKind.ForceSeek))
                     {
@@ -593,7 +593,7 @@ public static class CompatibilityPerformanceScanner
                 var qualified = catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(node.SchemaObject));
                 if (catalog.Find(qualified) is { } table)
                 {
-                    var key = node.Alias?.Value ?? node.SchemaObject.BaseIdentifier.Value;
+                    var key = Common.SchemaObjectNameHelper.AliasOf(node);
                     tables[key] = table;
                     if (node.TableHints.Any(h => h.HintKind == TableHintKind.ForceSeek))
                     {

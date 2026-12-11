@@ -84,7 +84,7 @@ public static class NonUniqueUpdateSourceScanner
                 return;
             }
 
-            var targetAlias = targetRef.Alias?.Value ?? targetRef.SchemaObject.BaseIdentifier.Value;
+            var targetAlias = Common.SchemaObjectNameHelper.AliasOf(targetRef);
 
             var (byAlias, ordered) = FromScopeResolver.ResolveForDataModification(spec.Target, spec.FromClause, walker.CurrentResolutionContext());
             if (!byAlias.TryGetValue(targetAlias, out var targetEntry) || targetEntry.Relation.QualifiedName is not { } targetQualifiedName)
@@ -109,7 +109,7 @@ public static class NonUniqueUpdateSourceScanner
         }
 
         private static string? AliasOf(TableReference reference) =>
-            reference is NamedTableReference named ? named.Alias?.Value ?? named.SchemaObject.BaseIdentifier.Value : null;
+            reference is NamedTableReference named ? Common.SchemaObjectNameHelper.AliasOf(named) : null;
 
         private void InspectJoin(
             QualifiedJoin join, string targetAlias, string targetQualifiedName,
@@ -232,7 +232,7 @@ public static class NonUniqueUpdateSourceScanner
                 return null;
             }
 
-            var innerAlias = inner.Alias?.Value ?? inner.SchemaObject.BaseIdentifier.Value;
+            var innerAlias = Common.SchemaObjectNameHelper.AliasOf(inner);
             var outputToBase = new Dictionary<string, string>(catalog.IdentifierComparer);
             foreach (var element in body.SelectElements)
             {

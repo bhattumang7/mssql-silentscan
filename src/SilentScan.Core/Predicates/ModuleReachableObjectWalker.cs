@@ -264,7 +264,7 @@ public static class ModuleReachableObjectWalker
             {
                 tables.Add(new StatementTable(
                     catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(named.SchemaObject)),
-                    named.Alias?.Value ?? named.SchemaObject.BaseIdentifier.Value,
+                    Common.SchemaObjectNameHelper.AliasOf(named),
                     [.. named.TableHints.OfType<IndexTableHint>().SelectMany(hint => hint.IndexValues)
                         .Select(value => value.Identifier?.Value).OfType<string>()]));
             }
