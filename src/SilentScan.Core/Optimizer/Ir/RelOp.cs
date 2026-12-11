@@ -72,7 +72,10 @@ public sealed record RelTop(
     double? Percent,
     long? Offset,
     bool IsVariable,
-    bool WithTies = false) : RelOp;
+    bool WithTies = false,
+    bool IsNullTop = false,
+    bool IsNullOffset = false,
+    double? OrderByDistinctCount = null) : RelOp;
 
 public sealed record RelUnionAll(
     RelOp Left,

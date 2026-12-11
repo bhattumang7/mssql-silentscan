@@ -66,7 +66,19 @@ public static class JoinCeCalculator
         }
         else if (options.Estimator == CardinalityEstimator.New)
         {
-            innerSel = FilterCardinalityEstimator.CombineAnd(predSelectivities, options);
+            var leftCols = join.Predicates.Select(p => p.LeftCol).ToList();
+            var rightCols = join.Predicates.Select(p => p.RightCol).ToList();
+            if (leftStats.TryFindMultiColDensity(leftCols, out var lDens)
+                && rightStats.TryFindMultiColDensity(rightCols, out var rDens))
+            {
+                var dLeft = 1.0 / Math.Max(1e-12, lDens);
+                var dRight = 1.0 / Math.Max(1e-12, rDens);
+                innerSel = CardinalityConstants.ClampSelectivity(1.0 / Math.Max(1.0, Math.Max(dLeft, dRight)));
+            }
+            else
+            {
+                innerSel = FilterCardinalityEstimator.CombineAnd(predSelectivities, options);
+            }
         }
         else
         {

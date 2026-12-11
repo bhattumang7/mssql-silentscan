@@ -393,6 +393,8 @@ public sealed class DynamicSqlTransferTests
     [InlineData("DECLARE @s NVARCHAR(50) = REPLACE('abc', '', 'x');", "abc")]
     [InlineData("DECLARE @s NVARCHAR(50) = STUFF('abc', 2, 1, NULL);", "ac")]
     [InlineData("DECLARE @s NVARCHAR(50) = CONCAT('SELECT ', 1, NULL);", "SELECT 1")]
+    [InlineData("DECLARE @s NVARCHAR(50) = UNISTR(N'\\0041\\+01F600');", "A\U0001F600")]
+    [InlineData("DECLARE @s NVARCHAR(50) = UNISTR(N'#0041#+01F600', '#');", "A\U0001F600")]
     public void BuiltinFolding_MatchesSqlServerSemantics(string sql, string expected)
     {
         var result = Run(sql);

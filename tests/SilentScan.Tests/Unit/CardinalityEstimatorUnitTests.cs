@@ -1194,4 +1194,106 @@ public sealed class CardinalityEstimatorUnitTests
         var expectedSingleColGb = GroupByAndTopCardinalityEstimator.ScaleDistinctCountForFilter(1000.0, baseDistinct, 100.0, opts.Estimator);
         Assert.Equal(Math.Min(100.0, expectedSingleColGb), singleColGb.EstimatedRows, 4);
     }
+
+    [Fact]
+    public void HistogramEvaluator_GuidAndByteArray_CompareAndInterpolateUsingSqlServerOrder()
+    {
+        var guidLow = new Guid("00000002-0000-0000-0000-000000000000");
+        var guidMid = new Guid("00000001-0000-0000-0000-000000000001");
+        var guidHigh = new Guid("00000000-0000-0000-0000-000000000003");
+        Assert.True(HistogramEvaluator.CompareKeys(guidLow, guidHigh) < 0);
+        var guidFrac = HistogramEvaluator.InterpolateFraction(guidMid, guidLow, guidHigh);
+        Assert.InRange(guidFrac, 0.3, 0.36);
+
+        var bytesLow = new byte[] { 0x10, 0x00 };
+        var bytesMid = new byte[] { 0x18, 0x00 };
+        var bytesHigh = new byte[] { 0x30, 0x00 };
+        Assert.True(HistogramEvaluator.CompareKeys(bytesLow, bytesHigh) < 0);
+        Assert.Equal(0.25, HistogramEvaluator.InterpolateFraction(bytesMid, bytesLow, bytesHigh), 6);
+    }
+
+    [Fact]
+    public void SingleTableCe_FilteredStatsAndRelTopNullFlagsAndMultiColJoin_MatchEngine()
+    {
+        var opts = CardinalityModelOptions.New(160);
+        var intType = new SqlType(SqlTypeCategory.Int);
+        var filteredStat = new CatalogStatisticsInfo(
+            "ST_Filtered", false, false, ["OrderDate"],
+            Properties: new CatalogStatisticsProperties(100, 100, 1, 100, 100),
+            HistogramStepsRaw: [new CatalogHistogramStep(10, "10", 0.0, 100.0, 0.0, 1.0)],
+            DensityVectorRaw: [new CatalogDensityVectorEntry(["OrderDate"], 0.01, 4.0)],
+            FilterDefinition: "([Status]=(1))");
+        var baseStatStatus = new CatalogStatisticsInfo(
+            "ST_Status", false, false, ["Status"],
+            Properties: new CatalogStatisticsProperties(1000, 1000, 2, 1000, 1000),
+            HistogramStepsRaw:
+            [
+                new CatalogHistogramStep(1, "1", 0.0, 100.0, 0.0, 1.0),
+                new CatalogHistogramStep(2, "2", 0.0, 900.0, 0.0, 1.0),
+            ],
+            DensityVectorRaw: [new CatalogDensityVectorEntry(["Status"], 0.1, 4.0)]);
+        var baseStatDate = new CatalogStatisticsInfo(
+            "ST_Date", false, false, ["OrderDate"],
+            Properties: new CatalogStatisticsProperties(1000, 1000, 1, 1000, 1000),
+            HistogramStepsRaw: [new CatalogHistogramStep(10, "10", 0.0, 500.0, 0.0, 1.0)],
+            DensityVectorRaw: [new CatalogDensityVectorEntry(["OrderDate"], 0.01, 4.0)]);
+        var table = new CatalogTable(
+            "dbo", "OrdersF", CatalogTableKind.Table,
+            [
+                new CatalogColumn("Status", intType, false, false, false, false),
+                new CatalogColumn("OrderDate", intType, false, false, false, false),
+            ],
+            [], "ce.sql", 1, RowCount: 1000, Statistics: [baseStatStatus, baseStatDate, filteredStat]);
+
+        var colRefs = new ColRefTable();
+        var statusRef = colRefs.AllocateBaseColumn(table, table.Columns[0], "o");
+        var dateRef = colRefs.AllocateBaseColumn(table, table.Columns[1], "o");
+        var bindings = EquatableList.Of(new ColumnBinding("Status", statusRef), new ColumnBinding("OrderDate", dateRef));
+        var stats = EngineStatsState.FromTable(table, bindings, colRefs, catalog: null, opts);
+
+        var andPred = new ScaLogical(
+            LogicalBoolOp.And,
+            EquatableList.Of<ScalarOp>(
+                new ScaComp(ComparisonOperator.Equal, new ScaColRef(statusRef), new ScaConst(1, intType, false), false),
+                new ScaComp(ComparisonOperator.Equal, new ScaColRef(dateRef), new ScaConst(10, intType, false), false)));
+        var filteredOnlySel = FilteredStatsSelector.EstimateWithFilteredStat(filteredStat, stats, dateRef, ComparisonOperator.Equal, 10, opts);
+        var fullSel = SingleTableCeCalculator.EstimateSelectivity(stats, andPred, colRefs, opts);
+        Assert.Equal(FilterCardinalityEstimator.CombineAnd([0.1, filteredOnlySel], opts), fullSel, 6);
+
+        var relTopNull = new RelTop(new RelGet(table, "o", EquatableList.Of(statusRef, dateRef), bindings), null, null, null, IsVariable: false, WithTies: false, IsNullTop: true);
+        var (nullTopRows, _) = GroupByAndSetOpCeCalculator.EstimateTop(stats, relTopNull, opts);
+        Assert.Equal(CardinalityConstants.DefaultTopVariableRows, nullTopRows, 6);
+
+        var leftJoinStats = new EngineStatsState(
+            1000.0, 1000.0,
+            new Dictionary<ColRefId, ColRefStatInfo>
+            {
+                [statusRef] = new(statusRef, null, "Status", null, 10.0, 0.0, 4.0, false, false),
+                [dateRef] = new(dateRef, null, "OrderDate", null, 100.0, 0.0, 4.0, false, false),
+            },
+            [new MultiColDensity(EquatableList.Of(statusRef, dateRef), 0.002, 8.0)],
+            [],
+            ConstraintProperty.Empty);
+        var r1 = colRefs.AllocateBaseColumn(table, table.Columns[0], "r");
+        var r2 = colRefs.AllocateBaseColumn(table, table.Columns[1], "r");
+        var rightJoinStats = new EngineStatsState(
+            500.0, 500.0,
+            new Dictionary<ColRefId, ColRefStatInfo>
+            {
+                [r1] = new(r1, null, "Status", null, 10.0, 0.0, 4.0, false, false),
+                [r2] = new(r2, null, "OrderDate", null, 50.0, 0.0, 4.0, false, false),
+            },
+            [new MultiColDensity(EquatableList.Of(r1, r2), 0.004, 8.0)],
+            [],
+            ConstraintProperty.Empty);
+        var join = new RelJoin(
+            new RelGet(table, "o", EquatableList.Of(statusRef, dateRef), bindings),
+            new RelGet(table, "r", EquatableList.Of(r1, r2), EquatableList.Of(new ColumnBinding("Status", r1), new ColumnBinding("OrderDate", r2))),
+            JoinKind.Inner,
+            EquatableList.Of(
+                new JoinColPredicate(statusRef, r1, ComparisonOperator.Equal),
+                new JoinColPredicate(dateRef, r2, ComparisonOperator.Equal)));
+        var (joinRows, _) = JoinCeCalculator.EstimateJoin(leftJoinStats, rightJoinStats, join, colRefs, opts);
+        Assert.Equal(1000.0 * 500.0 * 0.002, joinRows, 4);
+    }
 }

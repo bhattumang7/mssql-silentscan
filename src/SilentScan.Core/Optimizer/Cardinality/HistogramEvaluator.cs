@@ -816,7 +816,59 @@ public static class HistogramEvaluator
             return InterpolateStringFraction(sVal, sLo, sHi);
         }
 
+        if (value is Guid gVal && lowKey is Guid gLo && highKey is Guid gHi)
+        {
+            return InterpolateBytesFraction(ToSqlGuidSortBytes(gVal), ToSqlGuidSortBytes(gLo), ToSqlGuidSortBytes(gHi));
+        }
+
+        if (value is byte[] bVal && lowKey is byte[] bLo && highKey is byte[] bHi)
+        {
+            return InterpolateBytesFraction(bVal, bLo, bHi);
+        }
+
         return 0.5;
+    }
+
+    private static byte[] ToSqlGuidSortBytes(Guid guid)
+    {
+        var raw = guid.ToByteArray();
+        return
+        [
+            raw[10], raw[11], raw[12], raw[13], raw[14], raw[15],
+            raw[8], raw[9],
+            raw[6], raw[7],
+            raw[4], raw[5],
+            raw[0], raw[1], raw[2], raw[3],
+        ];
+    }
+
+    private static double InterpolateBytesFraction(byte[] value, byte[] lowKey, byte[] highKey)
+    {
+        var prefixLen = 0;
+        var minLen = Math.Min(Math.Min(value.Length, lowKey.Length), highKey.Length);
+        while (prefixLen < minLen && lowKey[prefixLen] == highKey[prefixLen] && value[prefixLen] == lowKey[prefixLen])
+        {
+            prefixLen++;
+        }
+
+        var lo = EncodeBytesSuffix(lowKey, prefixLen);
+        var hi = EncodeBytesSuffix(highKey, prefixLen);
+        var val = EncodeBytesSuffix(value, prefixLen);
+        return hi > lo ? Math.Clamp((val - lo) / (hi - lo), 0.0, 1.0) : (val >= lo ? 1.0 : 0.0);
+    }
+
+    private static double EncodeBytesSuffix(byte[] bytes, int start)
+    {
+        var acc = 0.0;
+        var weight = 1.0;
+        var limit = Math.Min(bytes.Length, start + 8);
+        for (var i = start; i < limit; i++)
+        {
+            weight /= 256.0;
+            acc += bytes[i] * weight;
+        }
+
+        return acc;
     }
 
     private static double InterpolateStringFraction(string value, string lowKey, string highKey)
@@ -906,6 +958,16 @@ public static class HistogramEvaluator
         if (left is string ls && right is string rs)
         {
             return string.Compare(ls, rs, StringComparison.OrdinalIgnoreCase);
+        }
+
+        if (left is Guid lg && right is Guid rg)
+        {
+            return new System.Data.SqlTypes.SqlGuid(lg).CompareTo(new System.Data.SqlTypes.SqlGuid(rg));
+        }
+
+        if (left is byte[] lb && right is byte[] rb)
+        {
+            return lb.AsSpan().SequenceCompareTo(rb);
         }
 
         if (left.GetType() == right.GetType() && left is IComparable comparable)

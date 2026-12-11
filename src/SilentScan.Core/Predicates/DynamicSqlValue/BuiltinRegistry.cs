@@ -449,30 +449,46 @@ public static class BuiltinRegistry
         "UNISTR",
         Evaluate: call =>
         {
-            if (call.Arguments is not [BuiltinArgument.Text input])
+            if (call.Arguments.Count is not (1 or 2) || call.Arguments[0] is not BuiltinArgument.Text input)
             {
                 return new BuiltinFoldResult.Fail(NonLiteralFunctionCall);
             }
 
+            var escapeChar = '\\';
+            if (call.Arguments.Count == 2)
+            {
+                if (call.Arguments[1] is not BuiltinArgument.Text { Value.Length: 1 } escapeArg)
+                {
+                    return new BuiltinFoldResult.Fail(NonLiteralFunctionCall);
+                }
+
+                escapeChar = escapeArg.Value[0];
+            }
+
             var s = input.Value;
+            var escapes = SilentScan.Core.Common.UnistrEscapeParser.ParseEscapes(s, escapeChar);
             var sb = new System.Text.StringBuilder(s.Length);
+            var escapeIdx = 0;
             for (var i = 0; i < s.Length; i++)
             {
-                if (s[i] == '\\' && i + 1 < s.Length)
+                if (escapeIdx < escapes.Count && escapes[escapeIdx].StartIndex == i)
                 {
-                    if (s[i + 1] == '\\')
+                    var esc = escapes[escapeIdx++];
+                    if (esc.CodePoint is < 0 or > 0x10FFFF || esc.CodePoint is >= 0xD800 and <= 0xDFFF)
                     {
-                        sb.Append('\\');
-                        i++;
-                        continue;
+                        return new BuiltinFoldResult.Fail("non-literal-expression:unistr-invalid-codepoint");
                     }
 
-                    if (i + 4 < s.Length && int.TryParse(s.AsSpan(i + 1, 4), System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out var cp))
-                    {
-                        sb.Append((char)cp);
-                        i += 4;
-                        continue;
-                    }
+                    sb.Append(char.ConvertFromUtf32(esc.CodePoint));
+                    i = esc.EndIndex - 1;
+                    continue;
+                }
+
+                if (s[i] == escapeChar && i + 1 < s.Length && s[i + 1] == escapeChar)
+                {
+                    sb.Append(escapeChar);
+                    i++;
+                    continue;
                 }
 
                 sb.Append(s[i]);

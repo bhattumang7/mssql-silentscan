@@ -63,15 +63,19 @@ public static class SingleTableCeCalculator
             return 1.0;
         }
 
+        var fullPredicate = conjuncts.Count == 1
+            ? conjuncts[0]
+            : new ScaLogical(LogicalBoolOp.And, EquatableList.From(conjuncts));
+
         if (conjuncts.Count == 1)
         {
-            return EvaluateSingle(stats, conjuncts[0], colRefs, options);
+            return EvaluateSingle(stats, conjuncts[0], colRefs, options, fullPredicate);
         }
 
         var selectivities = new List<double>(conjuncts.Count);
         foreach (var conj in conjuncts)
         {
-            selectivities.Add(EvaluateSingle(stats, conj, colRefs, options));
+            selectivities.Add(EvaluateSingle(stats, conj, colRefs, options, fullPredicate));
         }
 
         return CombineConjunctSelectivities(selectivities, stats, conjuncts, options);
@@ -81,7 +85,8 @@ public static class SingleTableCeCalculator
         EngineStatsState stats,
         ScalarOp expr,
         ColRefTable colRefs,
-        CardinalityModelOptions options)
+        CardinalityModelOptions options,
+        ScalarOp? fullPredicate = null)
     {
         switch (expr)
         {
@@ -107,10 +112,10 @@ public static class SingleTableCeCalculator
                 return EvaluateNullPredicate(stats, colRef.ColRef, isNull.IsNotNull);
 
             case ScaComp { Left: ScaColRef lCol, Right: ScaConst rConst } cmp:
-                return EvaluateComparison(stats, lCol.ColRef, cmp.Operator, rConst.IsNull ? null : rConst.Value, cmp.IsNullSafe, colRefs, options);
+                return EvaluateComparison(stats, lCol.ColRef, cmp.Operator, rConst.IsNull ? null : rConst.Value, cmp.IsNullSafe, colRefs, options, fullPredicate ?? cmp);
 
             case ScaComp { Left: ScaConst lConst, Right: ScaColRef rCol } cmp:
-                return EvaluateComparison(stats, rCol.ColRef, ScalarOp.FlipComparison(cmp.Operator), lConst.IsNull ? null : lConst.Value, cmp.IsNullSafe, colRefs, options);
+                return EvaluateComparison(stats, rCol.ColRef, ScalarOp.FlipComparison(cmp.Operator), lConst.IsNull ? null : lConst.Value, cmp.IsNullSafe, colRefs, options, fullPredicate ?? cmp);
 
             case ScaComp { Left: ScaColRef lCol, Right: ScaColRef rCol } cmp:
                 return EvaluateSameTableColComparison(stats, lCol.ColRef, rCol.ColRef, cmp.Operator, cmp.IsNullSafe);
@@ -185,7 +190,8 @@ public static class SingleTableCeCalculator
         object? value,
         bool isNullSafe,
         ColRefTable colRefs,
-        CardinalityModelOptions options)
+        CardinalityModelOptions options,
+        ScalarOp? fullPredicate = null)
     {
         if (value is null)
         {
@@ -213,7 +219,8 @@ public static class SingleTableCeCalculator
             }
         }
 
-        var filteredStat = FilteredStatsSelector.TrySelectBestFilteredStat(stats, colRef, new ScaComp(op, new ScaColRef(colRef), new ScaConst(value, null, false), isNullSafe), colRefs);
+        var filteredStat = FilteredStatsSelector.TrySelectBestFilteredStat(
+            stats, colRef, fullPredicate ?? new ScaComp(op, new ScaColRef(colRef), new ScaConst(value, null, false), isNullSafe), colRefs);
         if (filteredStat is not null && op is ComparisonOperator.Equal or ComparisonOperator.LessThan or ComparisonOperator.LessThanOrEqual or ComparisonOperator.GreaterThan or ComparisonOperator.GreaterThanOrEqual)
         {
             return FilteredStatsSelector.EstimateWithFilteredStat(filteredStat, stats, colRef, op, value, options);

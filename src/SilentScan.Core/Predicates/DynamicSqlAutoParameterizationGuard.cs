@@ -29,9 +29,21 @@ internal static class DynamicSqlAutoParameterizationGuard
 
         public override void Visit(ExistsPredicate node) => Found = true;
 
-        public override void Visit(InPredicate node)
+        public override void Visit(InPredicate node) => Found = true;
+
+        public override void Visit(LikePredicate node) => Found = true;
+
+        public override void Visit(BooleanBinaryExpression node)
         {
-            if (node.Subquery is not null)
+            if (node.BinaryExpressionType == BooleanBinaryExpressionType.Or)
+            {
+                Found = true;
+            }
+        }
+
+        public override void Visit(BooleanComparisonExpression node)
+        {
+            if (node.ComparisonType is BooleanComparisonType.NotEqualToBrackets or BooleanComparisonType.NotEqualToExclamation)
             {
                 Found = true;
             }

@@ -75,7 +75,10 @@ public static class GroupByAndSetOpCeCalculator
             top.Offset,
             top.IsVariable,
             options,
-            withTies: top.WithTies);
+            withTies: top.WithTies,
+            isNullTop: top.IsNullTop,
+            isNullOffset: top.IsNullOffset,
+            orderByDistinctCount: top.OrderByDistinctCount);
 
         return (estRows, childStats.ScaleRows(estRows));
     }

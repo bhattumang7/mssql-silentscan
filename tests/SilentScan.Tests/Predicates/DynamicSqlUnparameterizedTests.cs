@@ -95,6 +95,10 @@ public sealed class DynamicSqlUnparameterizedTests
     [InlineData("SELECT TOP (5) * FROM dbo.T WHERE Code = ''' + @Code + '''")]
     [InlineData("SELECT DISTINCT Name FROM dbo.T WHERE Code = ''' + @Code + '''")]
     [InlineData("SELECT * FROM dbo.T WHERE Name IN (SELECT Name FROM dbo.T WHERE Code = ''' + @Code + ''')")]
+    [InlineData("SELECT * FROM dbo.T WHERE Code = ''' + @Code + ''' OR Name = ''x''")]
+    [InlineData("SELECT * FROM dbo.T WHERE Code IN (''' + @Code + ''', ''x'')")]
+    [InlineData("SELECT * FROM dbo.T WHERE Code LIKE ''' + @Code + '''")]
+    [InlineData("SELECT * FROM dbo.T WHERE Code <> ''' + @Code + '''")]
     public void ConcatenatedValueInAStatementTheEngineCannotAutoParameterize_Fires(string dynamicSql)
     {
         var appSql =
