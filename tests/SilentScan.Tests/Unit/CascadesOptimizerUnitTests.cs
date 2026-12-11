@@ -2081,6 +2081,19 @@ public sealed class CascadesOptimizerUnitTests
         Assert.NotNull(hashNode);
         Assert.True(hashNode!.IsParallel);
         Assert.True(hashNode.IsBatchMode);
+
+        var csTable = new CatalogTable("dbo", "CsFact", CatalogTableKind.Table,
+            [new CatalogColumn("Id", new SqlType(SqlTypeCategory.Int), false, false, false, false),
+             new CatalogColumn("Val", new SqlType(SqlTypeCategory.Int), false, false, false, false)],
+            [new CatalogIndex("CCI_CsFact", CatalogIndexKind.Index, false, [], [], IsColumnstore: true, IsClustered: true)],
+            "test.sql", 1, RowCount: 100_000);
+        var csCatalog = new DatabaseCatalog { CompatibilityLevel = 160 };
+        csCatalog.AddOrReplace(csTable);
+        var csPlan = CascadesEngine.Optimize(
+            ParseSelect("SELECT Id, Val FROM dbo.CsFact;"),
+            csCatalog, ce, new CostModelContext(EffectiveDop: 1, CostThresholdForParallelism: 5, AvailableMemoryBytes: 256.0 * 1024.0 * 1024.0, CompatibilityLevel: 160, BatchModeEnabled: true));
+        Assert.NotNull(csPlan.Plan);
+        Assert.True(csPlan.Plan!.IsBatchMode);
     }
 
     private static RelOp BuildNormalized(SelectStatement stmt, DatabaseCatalog catalog, out ColRefTable colRefs)

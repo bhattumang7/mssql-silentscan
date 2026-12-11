@@ -36,6 +36,7 @@ public sealed class GetToScanRule : IEngineRule
         var rowGoalScale = hasRowGoal ? effectiveRows / rows : 1.0;
 
         var clustered = table.Indexes.FirstOrDefault(i => i.IsClustered && EngineAccessHelper.IsBTreeIndex(i));
+        var clusteredColumnstore = table.Indexes.FirstOrDefault(i => i.IsClustered && i.IsColumnstore && !i.IsDisabled);
         if (clustered is not null && EngineAccessHelper.IsIndexAllowedByHints(clustered, get.TableHints))
         {
             var cPages = Math.Max(1.0, EngineAccessHelper.EstimateIndexPages(table, clustered, totalPages));
@@ -56,7 +57,7 @@ public sealed class GetToScanRule : IEngineRule
             yield return EngineSubstitute.FromPhysical(
                 new DeliveredPlan(node, order, ColRefSet.Empty, parallel, IsBatchMode: false));
         }
-        else if (clustered is null && get.TableHints?.ForcedIndexes is not { Count: > 0 })
+        else if (clustered is null && clusteredColumnstore is null && get.TableHints?.ForcedIndexes is not { Count: > 0 })
         {
             var cost = OperatorCostModel.CostRangeScanOrSeek(effectiveRows, totalRows, totalPages, isSeek: hasRowGoal, ctx);
             var node = new PhysicalPlanNode(
@@ -73,6 +74,44 @@ public sealed class GetToScanRule : IEngineRule
             };
             yield return EngineSubstitute.FromPhysical(
                 new DeliveredPlan(node, EquatableList<ColRefSortKey>.Empty, ColRefSet.Empty, parallel, IsBatchMode: false));
+        }
+
+        foreach (var cs in table.Indexes)
+        {
+            if (!cs.IsColumnstore || cs.IsDisabled || cs.IsFiltered || !EngineAccessHelper.IsIndexAllowedByHints(cs, get.TableHints))
+            {
+                continue;
+            }
+
+            if (!cs.IsClustered && !EngineAccessHelper.IndexCovers(table, cs, get.OutputCols, context.Memo.ColRefs))
+            {
+                continue;
+            }
+
+            var csPages = Math.Max(1.0, EngineAccessHelper.EstimateIndexPages(table, cs, totalPages) * 0.25);
+            var baseCost = OperatorCostModel.CostRangeScanOrSeek(effectiveRows, totalRows, csPages, isSeek: hasRowGoal, ctx);
+            var batchMode = ctx.BatchModeEnabled;
+            var batchCpu = baseCost.CpuCost / (parallel ? CostConstants.BatchModeCpuSpeedup : CostConstants.BatchModeSerialCpuSpeedup);
+            var csCost = batchMode
+                ? baseCost with { CpuCost = batchCpu, SubtreeCost = baseCost.IoCost + batchCpu }
+                : baseCost;
+            var csKind = cs.IsClustered ? PhysicalOperatorKind.ClusteredIndexScan : PhysicalOperatorKind.IndexScan;
+            var csLabel = cs.IsClustered ? "Clustered Columnstore Index Scan" : "Nonclustered Columnstore Index Scan";
+            var csNode = new PhysicalPlanNode(
+                csKind,
+                $"{csLabel} ({cs.Name ?? table.QualifiedName})",
+                rows,
+                group.AverageRowBytes,
+                csCost,
+                [],
+                new PhysicalPlanMetadata(table, cs))
+            {
+                IsParallel = parallel,
+                IsBatchMode = batchMode,
+                ActiveRowGoal = hasRowGoal ? rowGoal : 0.0,
+            };
+            yield return EngineSubstitute.FromPhysical(
+                new DeliveredPlan(csNode, EquatableList<ColRefSortKey>.Empty, ColRefSet.Empty, parallel, batchMode));
         }
 
         foreach (var nci in table.Indexes)
