@@ -31,6 +31,16 @@ public static class SqlScriptParser
 
     public static string DecodeFile(string path) => DecodeText(File.ReadAllBytes(path));
 
+    public static IList<TSqlParserToken> Tokenize(
+        string sql,
+        bool initialQuotedIdentifiers,
+        int? compatibilityLevel,
+        out IList<ParseError> errors)
+    {
+        using var reader = new StringReader(sql);
+        return CreateParser(compatibilityLevel, initialQuotedIdentifiers).GetTokenStream(reader, out errors);
+    }
+
     private static SqlParseResult Parse(string sourcePath, string sql, bool initialQuotedIdentifiers, int? compatibilityLevel, bool allowEngineDialectFallback = false)
     {
         var result = ParseWithParser(sourcePath, sql, CreateParser(compatibilityLevel, initialQuotedIdentifiers));

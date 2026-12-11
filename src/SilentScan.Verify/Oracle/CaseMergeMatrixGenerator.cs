@@ -218,15 +218,17 @@ public sealed class CaseMergeMatrixGenerator
     private static SqlType? PredictMerge(SqlType left, SqlType right)
     {
         var typesByName = new Dictionary<string, SqlType?> { ["L"] = left, ["R"] = right };
-        var parser = new TSql160Parser(true);
-        using var reader = new StringReader("SELECT CASE WHEN L IS NOT NULL THEN L ELSE R END;");
-        var fragment = parser.Parse(reader, out var errors);
-        if (errors.Count > 0)
+        var parsed = SilentScan.Core.Parsing.SqlScriptParser.ParseText(
+            string.Empty,
+            "SELECT CASE WHEN L IS NOT NULL THEN L ELSE R END;",
+            initialQuotedIdentifiers: true,
+            compatibilityLevel: 160);
+        if (parsed.HasErrors)
         {
             return null;
         }
 
-        var script = (TSqlScript)fragment;
+        var script = (TSqlScript)parsed.Fragment;
         var select = (SelectStatement)script.Batches[0].Statements[0];
         var spec = (QuerySpecification)select.QueryExpression;
         var expression = ((SelectScalarExpression)spec.SelectElements[0]).Expression;

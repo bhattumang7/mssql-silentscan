@@ -25,4 +25,26 @@ internal static class CmpOpHelper
         CmpOp.Ge => CmpOp.Le,
         _ => op,
     };
+
+    public static BooleanComparisonType Flip(BooleanComparisonType type) => type switch
+    {
+        BooleanComparisonType.GreaterThan => BooleanComparisonType.LessThan,
+        BooleanComparisonType.LessThan => BooleanComparisonType.GreaterThan,
+        BooleanComparisonType.GreaterThanOrEqualTo => BooleanComparisonType.LessThanOrEqualTo,
+        BooleanComparisonType.LessThanOrEqualTo => BooleanComparisonType.GreaterThanOrEqualTo,
+        _ => type,
+    };
+
+    public static string? ToOperatorText(BooleanComparisonType comparisonType, bool includeNegatedAliases = true) => comparisonType switch
+    {
+        BooleanComparisonType.Equals => "=",
+        BooleanComparisonType.GreaterThan => ">",
+        BooleanComparisonType.NotGreaterThan when includeNegatedAliases => "!>",
+        BooleanComparisonType.LessThan => "<",
+        BooleanComparisonType.NotLessThan when includeNegatedAliases => "!<",
+        BooleanComparisonType.GreaterThanOrEqualTo => ">=",
+        BooleanComparisonType.LessThanOrEqualTo => "<=",
+        BooleanComparisonType.NotEqualToBrackets or BooleanComparisonType.NotEqualToExclamation => "<>",
+        _ => null,
+    };
 }

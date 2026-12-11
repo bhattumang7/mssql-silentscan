@@ -20,7 +20,7 @@ internal static class StatementParallelism
 
     public static string? Normalize(string text)
     {
-        var tokens = new TSql160Parser(true).GetTokenStream(new StringReader(text), out var errors);
+        var tokens = SilentScan.Core.Parsing.SqlScriptParser.Tokenize(text, initialQuotedIdentifiers: true, compatibilityLevel: 160, out var errors);
         if (errors.Count > 0)
         {
             return null;

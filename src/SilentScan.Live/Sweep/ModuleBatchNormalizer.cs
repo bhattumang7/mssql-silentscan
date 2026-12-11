@@ -19,9 +19,7 @@ public static class ModuleBatchNormalizer
 
     private static List<string> SplitBeforeModuleDefinitions(string batch)
     {
-        var parser = new TSql180Parser(initialQuotedIdentifiers: true);
-        using var reader = new StringReader(batch);
-        var significant = parser.GetTokenStream(reader, out _)
+        var significant = SqlScriptParser.Tokenize(batch, initialQuotedIdentifiers: true, compatibilityLevel: null, out _)
             .Where(token => token.TokenType is not (TSqlTokenType.WhiteSpace or TSqlTokenType.SingleLineComment or TSqlTokenType.MultilineComment))
             .ToList();
 

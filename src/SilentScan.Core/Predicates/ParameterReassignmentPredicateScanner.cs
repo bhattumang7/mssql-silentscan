@@ -437,17 +437,8 @@ public static class ParameterReassignmentPredicateScanner
                 sourcePath, comparison.StartLine, comparison.StartColumn));
         }
 
-        private static string? ToOperatorText(BooleanComparisonType comparisonType) => comparisonType switch
-        {
-            BooleanComparisonType.Equals => "=",
-            BooleanComparisonType.GreaterThan => ">",
-            BooleanComparisonType.LessThan => "<",
-            BooleanComparisonType.GreaterThanOrEqualTo => ">=",
-            BooleanComparisonType.LessThanOrEqualTo => "<=",
-            BooleanComparisonType.NotEqualToBrackets => "<>",
-            BooleanComparisonType.NotEqualToExclamation => "<>",
-            _ => null,
-        };
+        private static string? ToOperatorText(BooleanComparisonType comparisonType) =>
+            Normalization.CmpOpHelper.ToOperatorText(comparisonType, includeNegatedAliases: false);
 
         private static FlowState CloneState(FlowState state) => state.Declined
             ? state

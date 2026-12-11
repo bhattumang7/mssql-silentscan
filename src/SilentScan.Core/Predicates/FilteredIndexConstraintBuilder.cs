@@ -54,14 +54,8 @@ internal sealed class FilteredIndexConstraintBuilder(IFilterColumnResolver colum
     private static ConjunctConstraint Informative(ConjunctConstraint first, ConjunctConstraint second) =>
         first.Kind == ConjunctKind.Nothing ? second : first;
 
-    private static BooleanComparisonType Reverse(BooleanComparisonType type) => type switch
-    {
-        BooleanComparisonType.GreaterThan => BooleanComparisonType.LessThan,
-        BooleanComparisonType.LessThan => BooleanComparisonType.GreaterThan,
-        BooleanComparisonType.GreaterThanOrEqualTo => BooleanComparisonType.LessThanOrEqualTo,
-        BooleanComparisonType.LessThanOrEqualTo => BooleanComparisonType.GreaterThanOrEqualTo,
-        _ => type,
-    };
+    private static BooleanComparisonType Reverse(BooleanComparisonType type) =>
+        Normalization.CmpOpHelper.Flip(type);
 
     private static ValueSet? Range(BooleanComparisonType type, IFilterValue value) => type switch
     {

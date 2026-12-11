@@ -2022,19 +2022,8 @@ public static class TypedPredicateExtractor
             Findings.Add(new TypedPredicateFinding(verdict, column, new PredicateOperand.Value(otherType), "IN", sourcePath, node.StartLine, node.StartColumn));
         }
 
-        private static string? ToOperatorText(BooleanComparisonType comparisonType) => comparisonType switch
-        {
-            BooleanComparisonType.Equals => "=",
-            BooleanComparisonType.GreaterThan => ">",
-            BooleanComparisonType.NotGreaterThan => "!>",
-            BooleanComparisonType.LessThan => "<",
-            BooleanComparisonType.NotLessThan => "!<",
-            BooleanComparisonType.GreaterThanOrEqualTo => ">=",
-            BooleanComparisonType.LessThanOrEqualTo => "<=",
-            BooleanComparisonType.NotEqualToBrackets => "<>",
-            BooleanComparisonType.NotEqualToExclamation => "<>",
-            _ => null,
-        };
+        private static string? ToOperatorText(BooleanComparisonType comparisonType) =>
+            Normalization.CmpOpHelper.ToOperatorText(comparisonType);
 
         private static string Negate(string operatorText) => operatorText switch
         {
