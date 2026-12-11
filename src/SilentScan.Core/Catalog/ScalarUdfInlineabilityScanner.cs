@@ -8,7 +8,7 @@ public static class ScalarUdfInlineabilityScanner
 {
     private static readonly HashSet<string> TimeDependentIntrinsics = new(StringComparer.OrdinalIgnoreCase)
     {
-        "GETDATE", "GETUTCDATE", "SYSDATETIME", "SYSUTCDATETIME", "SYSDATETIMEOFFSET",
+        "GETDATE", "GETUTCDATE", "SYSDATETIME", "SYSUTCDATETIME", "SYSDATETIMEOFFSET", "GET_TRANSMISSION_STATUS",
     };
 
     private static readonly HashSet<string> TimeDependentOdbcFunctions = new(StringComparer.OrdinalIgnoreCase)

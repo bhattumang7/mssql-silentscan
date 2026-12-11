@@ -27,8 +27,17 @@ internal sealed class BareColumnReducer(Func<ColumnReferenceExpression, bool> is
         CoalesceExpression { Expressions.Count: > 1 } coalesce => ReduceToSameColumn(coalesce.Expressions),
         NullIfExpression { SecondExpression: var second } nullIf when Unwrap(second) is NullLiteral => Reduce(nullIf.FirstExpression),
         FunctionCall call => ReduceFunction(call),
+        OdbcFunctionCall odbc => ReduceOdbcFunction(odbc),
         _ => null,
     };
+
+    private ColumnReferenceExpression? ReduceOdbcFunction(OdbcFunctionCall call) =>
+        string.Equals(call.Name?.Value, "IFNULL", StringComparison.OrdinalIgnoreCase)
+        && call.Parameters.Count == 2
+        && Reduce(call.Parameters[0]) is { } column
+        && isKnownNotNull(column)
+            ? column
+            : null;
 
     private ColumnReferenceExpression? ReduceFunction(FunctionCall call)
     {

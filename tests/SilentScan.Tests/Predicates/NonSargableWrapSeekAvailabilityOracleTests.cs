@@ -97,6 +97,15 @@ public sealed class NonSargableWrapSeekAvailabilityOracleTests : OracleTestFixtu
     }
 
     [Fact]
+    public async Task WrappingNotNullIndexedColumnInOdbcIfNull_PlanStillSeeks_ScannerDoesNotReportIt()
+    {
+        const string Query = "SELECT Id FROM dbo.Wrap WHERE { fn IFNULL(Idx, 0) } = 5;";
+
+        Assert.True(await SeeksAsync(Query));
+        Assert.Empty(Scan(Query));
+    }
+
+    [Fact]
     public async Task WrappedPredicateBesideBareRangeOnSameColumn_PlanStillSeeks_ScannerDoesNotReportIt()
     {
         const string Query =
