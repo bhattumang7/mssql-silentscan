@@ -76,7 +76,10 @@ public sealed class EngineStatsState
             colMap[b.ColumnName] = b.ColRef;
             var stat = HistogramEvaluator.FindLeadingColumnStatistics(table, b.ColumnName);
             var distinctCount = EstimateColumnDistinctCount(table, b.ColumnName, stat, baseRowCount);
-            var nullFraction = EstimateNullFraction(stat, baseRowCount);
+            var colSchema = table.Columns.FirstOrDefault(c => string.Equals(c.Name, b.ColumnName, StringComparison.OrdinalIgnoreCase));
+            var nullFraction = colSchema is { IsNullable: false } || stat is null || stat.HistogramSteps.Count == 0 || baseRowCount <= 0.0
+                ? 0.0
+                : HistogramEvaluator.NullProbability(stat, baseRowCount);
             var avgLength = stat?.DensityVector is { Count: > 0 } ? stat.DensityVector[0].AverageLength : 8.0;
             var isUnique = table.Indexes.Any(idx =>
                 idx.IsUnique && !idx.IsFiltered && !idx.IsDisabled
@@ -336,22 +339,5 @@ public sealed class EngineStatsState
         }
 
         return Math.Clamp(Math.Sqrt(Math.Max(1.0, baseRows)), 1.0, Math.Max(1.0, baseRows));
-    }
-
-    private static double EstimateNullFraction(CatalogStatisticsInfo? stat, double baseRows)
-    {
-        if (stat is null || stat.HistogramSteps.Count == 0 || baseRows <= 0.0)
-        {
-            return 0.0;
-        }
-
-        var nonNullRows = stat.HistogramSteps.Where(s => s.RangeHighKey is not null).Sum(s => s.EqualRows + s.RangeRows);
-        var totalSampled = stat.Properties?.Rows ?? baseRows;
-        if (totalSampled <= 0.0 || nonNullRows >= totalSampled)
-        {
-            return 0.0;
-        }
-
-        return Math.Clamp((totalSampled - nonNullRows) / totalSampled, 0.0, 1.0);
     }
 }

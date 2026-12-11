@@ -170,15 +170,15 @@ public static class HistogramEvaluator
     public static double TotalHistogramRows(CatalogStatisticsInfo stat, double fallbackTableRows)
     {
         ArgumentNullException.ThrowIfNull(stat);
+        if (stat.Properties?.Rows is long propRows && propRows > 0)
+        {
+            return propRows;
+        }
+
         var stepSum = stat.HistogramSteps.Sum(s => s.RangeRows + s.EqualRows);
         if (stepSum > 0)
         {
             return stepSum;
-        }
-
-        if (stat.Properties?.Rows is long propRows && propRows > 0)
-        {
-            return propRows;
         }
 
         return Math.Max(1.0, fallbackTableRows);

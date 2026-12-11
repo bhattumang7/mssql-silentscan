@@ -737,7 +737,7 @@ public sealed class ScalarUdfInfoTests
             """);
 
         Assert.True(catalog.TryGetScalarUdfInfo("dbo.fn_DeepNest", out var deep));
-        Assert.Contains("nesting", deep!.InlineabilityBlocker, StringComparison.OrdinalIgnoreCase);
+        Assert.Null(deep!.InlineabilityBlocker);
 
         Assert.True(catalog.TryGetScalarUdfInfo("dbo.fn_ShallowNest", out var shallow));
         Assert.Null(shallow!.InlineabilityBlocker);

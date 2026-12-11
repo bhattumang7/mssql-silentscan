@@ -550,6 +550,11 @@ public static class ExpressionTypeInferencer
 
     public static SqlType? MergeBranchTypes(IEnumerable<SqlType?> branchTypes) => CombineAll(branchTypes);
 
+    internal static SqlType? MergeCompatibleBranchTypes(SqlType left, SqlType right) =>
+        Rules.ConversionModel.Compare(left, right, null) is { ImplicitConversionFails: true }
+            ? null
+            : Combine(left, right);
+
     private static SqlType? CombineAll(IEnumerable<SqlType?> branchTypes)
     {
         SqlType? result = null;
