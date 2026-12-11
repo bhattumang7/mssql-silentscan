@@ -20,6 +20,8 @@ public sealed class ScalarUdfInOrderByOracleTests : OracleTestFixture
     [InlineData("SELECT dbo.F(V) AS D, COUNT(*) AS C FROM dbo.T GROUP BY dbo.F(V)", true)]
     [InlineData("SELECT dbo.F(V) AS D FROM dbo.T", false)]
     [InlineData("SELECT Id, ROW_NUMBER() OVER (ORDER BY dbo.F(V)) AS R FROM dbo.T", false)]
+    [InlineData("SELECT V, dbo.F(V) AS D FROM dbo.T GROUP BY GROUPING SETS ((V), ())", true)]
+    [InlineData("SELECT V, dbo.F(MAX(Id)) AS D FROM dbo.T GROUP BY V", true)]
     public async Task InlineableFunction_IsReportedOnlyWhereTheEngineKeepsTheCall(string query, bool kept)
     {
         var report = await EngineAuthoritativeScan.ScanOnAsync(

@@ -285,7 +285,8 @@ public static class ScalarUdfInlineabilityScanner
                 Report("XML data-type method .modify()");
             }
 
-            if (_conditionalDepth > 0 && node.Variable?.Name is { } varName)
+            if (_conditionalDepth > 0 && node.Variable?.Name is { } varName && node.Expression is { } expr
+                && (node.AssignmentKind != AssignmentKind.Equals || ReferencesVariable(expr, varName)))
             {
                 var count = _conditionalReEvalCounts.GetValueOrDefault(varName) + 1;
                 _conditionalReEvalCounts[varName] = count;

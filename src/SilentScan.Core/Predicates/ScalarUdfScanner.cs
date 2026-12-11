@@ -72,6 +72,8 @@ public static class ScalarUdfScanner
 
         private readonly List<(int Start, int End)> _statementOrderByRegions = [];
 
+        private readonly List<(int Start, int End)> _multipleGroupingQueryRegions = [];
+
         public void OnEnterSelectStatementScope(SelectStatement node, ModuleWalker walker)
         {
             RecordInliningHints(node, node.OptimizerHints, walker);
@@ -218,6 +220,12 @@ public static class ScalarUdfScanner
             if (node.FromClause is not null)
             {
                 RecordRowSource(node);
+            }
+
+            if (node.GroupByClause?.GroupingSpecifications.Any(g =>
+                g is GroupingSetsGroupingSpecification or RollupGroupingSpecification or CubeGroupingSpecification) == true)
+            {
+                _multipleGroupingQueryRegions.Add((node.StartOffset, node.StartOffset + node.FragmentLength));
             }
         }
 
@@ -383,6 +391,43 @@ public static class ScalarUdfScanner
                 ReferenceFragmentText: fragmentText));
         }
 
+        private static bool ContainsAggregateWindowOrSubqueryArgument(IList<ScalarExpression> parameters)
+        {
+            if (parameters.Count == 0)
+            {
+                return false;
+            }
+
+            var detector = new NonInlinableArgumentDetector();
+            foreach (var parameter in parameters)
+            {
+                parameter.Accept(detector);
+                if (detector.Found)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private sealed class NonInlinableArgumentDetector : TSqlFragmentVisitor
+        {
+            public bool Found { get; private set; }
+
+            public override void Visit(ScalarSubquery node) => Found = true;
+
+            public override void Visit(OverClause node) => Found = true;
+
+            public override void Visit(FunctionCall node)
+            {
+                if (node.CallTarget is null && node.FunctionName?.Value is { } name && AggregateFunctions.Names.Contains(name))
+                {
+                    Found = true;
+                }
+            }
+        }
+
         private bool Emit(FunctionCall node, string qualifiedName, ScalarUdfInfo info)
         {
             var context = ResolveContext(node);
@@ -404,6 +449,14 @@ public static class ScalarUdfScanner
                 else if (_statementOrderByRegions.Exists(region => node.StartOffset >= region.Start && node.StartOffset < region.End))
                 {
                     (inlineability, blocker) = (ScalarUdfInlineability.NotInlineable, "a scalar UDF call in the query's ORDER BY is not inlined");
+                }
+                else if (_multipleGroupingQueryRegions.Exists(region => node.StartOffset >= region.Start && node.StartOffset < region.End))
+                {
+                    (inlineability, blocker) = (ScalarUdfInlineability.NotInlineable, "a scalar UDF call in a GROUPING SETS, ROLLUP, or CUBE query is not inlined");
+                }
+                else if (ContainsAggregateWindowOrSubqueryArgument(node.Parameters))
+                {
+                    (inlineability, blocker) = (ScalarUdfInlineability.NotInlineable, "a scalar UDF call with an aggregate, window, or subquery argument is not inlined");
                 }
                 else
                 {
