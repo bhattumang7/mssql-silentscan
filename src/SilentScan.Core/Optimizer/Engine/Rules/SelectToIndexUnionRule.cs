@@ -50,8 +50,6 @@ public sealed class SelectToIndexUnionRule : IEngineRule
         var tablePages = EngineAccessHelper.EstimateTablePages(table, totalRows);
 
         var armPlans = new List<PhysicalPlanNode>(arms.Count);
-        var armCostSum = 0.0;
-        var armIoSum = 0.0;
         var totalArmRows = 0.0;
         var allCovered = true;
 
@@ -68,6 +66,7 @@ public sealed class SelectToIndexUnionRule : IEngineRule
                 .Where(c => !allArmCols.Contains(c) || armUsed.Contains(c))
                 .ToList();
             PhysicalPlanNode? bestArm = null;
+            var bestArmCovered = false;
             foreach (var index in table.Indexes)
             {
                 if (index.IsFiltered || !EngineAccessHelper.IsBTreeIndex(index) || index.KeyColumns.Count == 0
@@ -76,34 +75,60 @@ public sealed class SelectToIndexUnionRule : IEngineRule
                     continue;
                 }
 
-                var (seekPred, _, _) = EngineAccessHelper.SplitSargablePredicate(
+                var (seekPred, residualPred, _) = EngineAccessHelper.SplitSargablePredicate(
                     index,
                     arm,
                     get.ColumnBindings,
                     context.Memo.ColRefs,
                     context.CeOptions.EffectiveCompatibilityLevel);
-                if (seekPred is null)
+                if (seekPred is null
+                    || EngineAccessHelper.HasPlanAffectingImplicitConvertOnSeekKeys(
+                        index,
+                        seekPred,
+                        get.ColumnBindings,
+                        context.Memo.ColRefs,
+                        context.CeOptions.EffectiveCompatibilityLevel,
+                        context.Memo.Catalog))
                 {
                     continue;
                 }
 
                 var armSel = EngineCardinalityBridge.EstimateSelectivity(table, seekPred, context.Memo.ColRefs, context.CeOptions);
-                var armRows = CardinalityConstants.ApplyRowFloor(totalRows * armSel, context.CeOptions.DisableOneRowFloor);
+                var armSeekRows = CardinalityConstants.ApplyRowFloor(totalRows * armSel, context.CeOptions.DisableOneRowFloor);
                 var idxPages = EngineAccessHelper.EstimateIndexPages(table, index, tablePages);
-                var armCost = OperatorCostModel.CostRangeScanOrSeek(armRows, totalRows, idxPages, isSeek: true, ctx);
+                var armCost = OperatorCostModel.CostRangeScanOrSeek(armSeekRows, totalRows, idxPages, isSeek: true, ctx);
+                var armOutRows = armSeekRows;
+                if (residualPred is not null)
+                {
+                    armCost = OperatorCostModel.CostFilter(armCost, armSeekRows, ctx);
+                    var fullSel = EngineCardinalityBridge.EstimateSelectivity(table, arm, context.Memo.ColRefs, context.CeOptions);
+                    armOutRows = CardinalityConstants.ApplyRowFloor(totalRows * fullSel, context.CeOptions.DisableOneRowFloor);
+                }
+
                 if (bestArm is null || armCost.SubtreeCost < bestArm.Cost.SubtreeCost)
                 {
-                    allCovered &= EngineAccessHelper.IndexCovers(table, index, armRequiredCols, context.Memo.ColRefs);
+                    bestArmCovered = EngineAccessHelper.IndexCovers(table, index, armRequiredCols, context.Memo.ColRefs);
                     var kind = index.IsClustered ? PhysicalOperatorKind.ClusteredIndexSeek : PhysicalOperatorKind.IndexSeek;
-                    var filterPred = EngineCardinalityBridge.ToFilterPredicate(seekPred, context.Memo.ColRefs);
+                    var armFilterPred = EngineCardinalityBridge.ToFilterPredicate(arm, context.Memo.ColRefs);
+                    var seekFilterPred = EngineCardinalityBridge.ToFilterPredicate(seekPred, context.Memo.ColRefs);
+                    var resFilterPred = residualPred is not null
+                        ? EngineCardinalityBridge.ToFilterPredicate(residualPred, context.Memo.ColRefs)
+                        : null;
                     bestArm = new PhysicalPlanNode(
                         kind,
                         $"{(index.IsClustered ? "Clustered Index Seek" : "Index Seek")} ({index.Name ?? table.QualifiedName})",
-                        armRows,
+                        armOutRows,
                         group.AverageRowBytes,
                         armCost,
                         [],
-                        new PhysicalPlanMetadata(table, index) { IsSeek = true, SeekPredicate = filterPred, Predicate = filterPred });
+                        new PhysicalPlanMetadata(table, index)
+                        {
+                            IsSeek = true,
+                            Predicate = armFilterPred,
+                            SeekPredicate = seekFilterPred,
+                            ResidualPredicate = resFilterPred,
+                            ResidualCoveredByIndex = bestArmCovered,
+                        });
                 }
             }
 
@@ -112,13 +137,12 @@ public sealed class SelectToIndexUnionRule : IEngineRule
                 yield break;
             }
 
+            allCovered &= bestArmCovered;
             armPlans.Add(bestArm);
-            armCostSum += bestArm.Cost.SubtreeCost;
-            armIoSum += bestArm.Cost.EffectiveSubtreeIoCost;
             totalArmRows += bestArm.EstimatedRows;
         }
 
-        var concatCost = new OperatorCost(0.0, CostConstants.ComputeScalarCpuPerRow, armCostSum + CostConstants.ComputeScalarCpuPerRow, 0.0, 0.0, 0.0, armIoSum);
+        var concatCost = EngineAccessHelper.CombineConcatCosts(armPlans, isMergeConcat: false, totalArmRows);
         var concatNode = new PhysicalPlanNode(
             PhysicalOperatorKind.Concatenation,
             "Concatenation",

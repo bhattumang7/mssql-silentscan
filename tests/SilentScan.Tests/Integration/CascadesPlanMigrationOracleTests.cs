@@ -1316,6 +1316,48 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
         Assert.False(neOpt.IsUnmodeled);
     }
 
+    [Fact]
+    public async Task Unit5c_UnionAllMergeOrderAndAliasSortElision_MatchSqlServer2025()
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            CREATE TABLE dbo.U5cLeft (Id INT NOT NULL PRIMARY KEY CLUSTERED, V INT NOT NULL, Pad CHAR(120) NOT NULL DEFAULT 'x');
+            CREATE TABLE dbo.U5cRight (Id INT NOT NULL PRIMARY KEY CLUSTERED, V INT NOT NULL, Pad CHAR(120) NOT NULL DEFAULT 'y');
+            GO
+            WITH N AS (SELECT TOP (500) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+            INSERT INTO dbo.U5cLeft (Id, V) SELECT n * 2, n FROM N;
+            WITH N AS (SELECT TOP (500) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+            INSERT INTO dbo.U5cRight (Id, V) SELECT n * 2 + 1, n FROM N;
+            GO
+            UPDATE STATISTICS dbo.U5cLeft WITH FULLSCAN;
+            UPDATE STATISTICS dbo.U5cRight WITH FULLSCAN;
+            """,
+            _databaseName);
+
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var ce = CardinalityModelOptions.New(170);
+        var ctx = CostModelContext.Serial(170);
+
+        const string unionOrderSql = """
+            SELECT Id, Pad FROM (
+                SELECT Id, Pad FROM dbo.U5cLeft
+                UNION ALL
+                SELECT Id, Pad FROM dbo.U5cRight
+            ) u
+            ORDER BY u.Id
+            OPTION (MAXDOP 1);
+            """;
+        Assert.False(await HasPhysicalOpAsync(connStr, unionOrderSql, "Sort"));
+        var ourUnion = CascadesEngine.Optimize(ParseSelect(unionOrderSql), catalog, ce, ctx);
+        Assert.DoesNotContain("Sort", ourUnion.Plan!.Signature(), StringComparison.Ordinal);
+
+        const string aliasSortSql = "SELECT Id AS AliasedId, Pad FROM dbo.U5cLeft ORDER BY AliasedId OPTION (MAXDOP 1);";
+        Assert.False(await HasPhysicalOpAsync(connStr, aliasSortSql, "Sort"));
+        var ourAlias = CascadesEngine.Optimize(ParseSelect(aliasSortSql), catalog, ce, ctx);
+        Assert.DoesNotContain("Sort", ourAlias.Plan!.Signature(), StringComparison.Ordinal);
+    }
+
     private static async Task<int> CountScalarIntAsync(string connectionString, string sql)
     {
         await using var conn = new SqlConnection(connectionString);

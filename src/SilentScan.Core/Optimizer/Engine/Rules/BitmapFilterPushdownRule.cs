@@ -25,7 +25,7 @@ public sealed class BitmapFilterPushdownRule : IEngineRule
         && !context.ForceLoop
         && !context.ForceMerge
         && ((context.RequiredProperties.Parallel && context.CostContext.EffectiveDop > 1)
-            || (context.CostContext.BatchModeEnabled && context.CeOptions.EffectiveCompatibilityLevel >= 130));
+            || ((context.CostContext.BatchModeEnabled || context.CostContext.ColumnstoreBatchModeEnabled) && context.CeOptions.EffectiveCompatibilityLevel >= 130));
 
     public IEnumerable<EngineSubstitute> Apply(EngineGroupExpr expr, EngineRuleContext context)
     {
@@ -41,8 +41,9 @@ public sealed class BitmapFilterPushdownRule : IEngineRule
         }
 
         var parallel = context.RequiredProperties.Parallel && context.CostContext.EffectiveDop > 1;
-        var batchMode = context.CostContext.BatchModeEnabled
-            && (rightGroup.EstimatedRows >= CostConstants.BatchModeRowstoreThreshold || HasColumnstoreAccess(rightGroup));
+        var hasCs = EngineAccessHelper.HasColumnstoreAccess(rightGroup);
+        var batchMode = (hasCs && context.CostContext.ColumnstoreBatchModeEnabled)
+            || (!hasCs && context.CostContext.BatchModeEnabled && rightGroup.EstimatedRows >= CostConstants.BatchModeRowstoreThreshold);
 
         if (!parallel && !batchMode)
         {
@@ -50,7 +51,9 @@ public sealed class BitmapFilterPushdownRule : IEngineRule
         }
 
         var eqPreds = join.Predicates.Where(p => p.Operator == ComparisonOperator.Equal).ToList();
-        if (!batchMode && (eqPreds.Count != 1 || !IsRowModeBitmapEligibleType(context.Memo.ColRefs.Get(eqPreds[0].LeftCol).Type)))
+        if (!batchMode && (eqPreds.Count != 1
+            || !IsRowModeBitmapEligibleType(context.Memo.ColRefs.Get(eqPreds[0].LeftCol).Type)
+            || !IsRowModeBitmapEligibleType(context.Memo.ColRefs.Get(eqPreds[0].RightCol).Type)))
         {
             yield break;
         }
@@ -62,10 +65,12 @@ public sealed class BitmapFilterPushdownRule : IEngineRule
 
         var group = context.Group;
         var ctx = parallel ? context.CostContext : context.CostContext with { EffectiveDop = 1 };
-        var childReq = new RequiredProperties(EquatableList<ColRefSortKey>.Empty, parallel, PreferBatchMode: batchMode);
+        var buildReq = new RequiredProperties(EquatableList<ColRefSortKey>.Empty, parallel, PreferBatchMode: batchMode);
+        var probeRowGoal = EngineAccessHelper.ResolveHashJoinProbeRowGoal(join.Kind, context.RequiredProperties.RowGoal);
+        var probeReq = new RequiredProperties(EquatableList<ColRefSortKey>.Empty, parallel, probeRowGoal, PreferBatchMode: batchMode);
 
-        var buildPlan = context.OptimizeChild(leftId, childReq);
-        var probePlan = context.OptimizeChild(rightId, childReq);
+        var buildPlan = context.OptimizeChild(leftId, buildReq);
+        var probePlan = context.OptimizeChild(rightId, probeReq);
         if (buildPlan is null || probePlan is null)
         {
             yield break;
@@ -117,11 +122,7 @@ public sealed class BitmapFilterPushdownRule : IEngineRule
         or SqlTypeCategory.SmallDateTime
         or SqlTypeCategory.DateTime2
         or SqlTypeCategory.Money
-        or SqlTypeCategory.SmallMoney
-        or SqlTypeCategory.Decimal;
-
-    private static bool HasColumnstoreAccess(EngineGroup group) =>
-        group.SingleTable is { Indexes: { } idxs } && idxs.Any(i => i.IsColumnstore && !i.IsDisabled);
+        or SqlTypeCategory.SmallMoney;
 
     private static bool IsProbeBitmapPushable(EngineGroup rightGroup)
     {

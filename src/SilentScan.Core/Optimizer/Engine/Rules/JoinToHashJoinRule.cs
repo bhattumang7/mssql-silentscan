@@ -50,9 +50,7 @@ public sealed class JoinToHashJoinRule : IEngineRule
         var ctx = parallel ? context.CostContext : context.CostContext with { EffectiveDop = 1 };
 
         var buildReq = new RequiredProperties(EquatableList<ColRefSortKey>.Empty, parallel);
-        var probeRowGoal = join.Kind is JoinKind.RightOuter or JoinKind.RightSemi or JoinKind.RightAntiSemi or JoinKind.FullOuter
-            ? context.RequiredProperties.RowGoal
-            : 0.0;
+        var probeRowGoal = EngineAccessHelper.ResolveHashJoinProbeRowGoal(join.Kind, context.RequiredProperties.RowGoal);
         var probeReq = new RequiredProperties(EquatableList<ColRefSortKey>.Empty, parallel, probeRowGoal);
         var buildPlan = context.OptimizeChild(leftId, buildReq);
         var probePlan = context.OptimizeChild(rightId, probeReq);

@@ -1540,6 +1540,138 @@ public sealed class OptimizerIrUnitTests
         Assert.NotNull(bcJoin.ResidualPredicate);
     }
 
+    [Fact]
+    public void Unit5c_ImplementationRules_EnforceResidualCostMergeOrderAdaptiveCompatAndProjectRemap()
+    {
+        var catalog = BuildSampleCatalog();
+        var orders = catalog.Find("dbo.Orders")!;
+        var regions = catalog.Find("dbo.Regions")!;
+        var colTable = new ColRefTable();
+        var oId = colTable.AllocateBaseColumn(orders, orders.Columns[0], "o");
+        var oReg = colTable.AllocateBaseColumn(orders, orders.Columns[1], "o");
+        var oCat = colTable.AllocateBaseColumn(orders, orders.Columns[2], "o");
+        var oPay = colTable.AllocateBaseColumn(orders, orders.Columns[3], "o");
+        var rCode = colTable.AllocateBaseColumn(regions, regions.Columns[0], "r");
+        var rName = colTable.AllocateBaseColumn(regions, regions.Columns[2], "r");
+        var intType = new SqlType(SqlTypeCategory.Int);
+        var ce170 = CardinalityModelOptions.New(170);
+        var costCtx = CostModelContext.From(catalog, statementMaxDop: 4);
+
+        var oGet = new RelGet(orders, "o", EquatableList.Of(oId, oReg, oCat, oPay),
+            EquatableList.Of(
+                new ColumnBinding("OrderId", oId),
+                new ColumnBinding("RegionCode", oReg),
+                new ColumnBinding("CategoryCode", oCat),
+                new ColumnBinding("Payload", oPay)));
+        var rGet = new RelGet(regions, "r", EquatableList.Of(rCode, rName),
+            EquatableList.Of(new ColumnBinding("RegionCode", rCode), new ColumnBinding("RegionName", rName)));
+
+        var orPred = new ScaLogical(LogicalBoolOp.Or, EquatableList.Of<ScalarOp>(
+            new ScaLogical(LogicalBoolOp.And, EquatableList.Of<ScalarOp>(
+                new ScaComp(ComparisonOperator.Equal, new ScaColRef(oCat), new ScaConst(1, intType, false)),
+                new ScaComp(ComparisonOperator.GreaterThan, new ScaColRef(oReg), new ScaConst(5, intType, false)))),
+            new ScaComp(ComparisonOperator.Equal, new ScaColRef(oReg), new ScaConst(2, intType, false))));
+        var memo = new EngineMemo(colTable, catalog);
+        var orSelId = memo.CreateOrGetSelectGroup(memo.InsertRelOp(oGet, ce170), new RelSelect(oGet, orPred), ce170);
+        var unionSub = Assert.Single(new SelectToIndexUnionRule().Apply(
+            memo.GetGroup(orSelId).Expressions[0],
+            new EngineRuleContext(memo, orSelId, EngineStage.Search1, ce170, costCtx, RequiredProperties.AnySerial, true, true, true, false, false, false, (_, _) => null)));
+        var nlRoot = unionSub.PhysicalPlan!.Node;
+        var dedupNode = nlRoot.Kind == PhysicalOperatorKind.NestedLoopsJoin ? nlRoot.Children[0] : nlRoot;
+        var concatNode = dedupNode.Children[0];
+        Assert.NotNull(concatNode.Children[0].Details.Predicate);
+
+        var innerJoin = new RelJoin(oGet, rGet, JoinKind.Inner, EquatableList.Of(new JoinColPredicate(oReg, rCode, ComparisonOperator.Equal)));
+        var joinId = memo.InsertRelOp(innerJoin, ce170);
+        var mergeSubs = new JoinToMergeJoinRule().Apply(
+            memo.GetGroup(joinId).Expressions[0],
+            new EngineRuleContext(memo, joinId, EngineStage.Search1, ce170, costCtx,
+                new RequiredProperties(EquatableList.Of(new ColRefSortKey(oReg, Descending: true)), Parallel: false),
+                true, true, true, false, false, false,
+                (_, req) => new DeliveredPlan(
+                    new PhysicalPlanNode(PhysicalOperatorKind.IndexScan, "Scan", 100, 16, new OperatorCost(0.1, 0.1, 0.2, 0, 0), [], new PhysicalPlanMetadata()),
+                    req.RequiredOrder, ColRefSet.Empty, false, false))).ToList();
+        Assert.Contains(mergeSubs, s => s.PhysicalPlan!.DeliveredOrder.Count == 1 && s.PhysicalPlan.DeliveredOrder[0].Descending && !s.PhysicalPlan.Node.Details.IsManyToMany);
+
+        double? observedProbeGoal = null;
+        var hashRule = new JoinToHashJoinRule();
+        _ = hashRule.Apply(
+            memo.GetGroup(joinId).Expressions[0],
+            new EngineRuleContext(memo, joinId, EngineStage.Search1, ce170, CostModelContext.Serial(170),
+                new RequiredProperties(EquatableList<ColRefSortKey>.Empty, false, RowGoal: 10.0),
+                true, true, true, false, false, false,
+                (gid, req) =>
+                {
+                    if (gid == memo.GetGroup(joinId).Expressions[0].ChildGroupIds[1])
+                    {
+                        observedProbeGoal = req.RowGoal;
+                    }
+
+                    return new DeliveredPlan(
+                        new PhysicalPlanNode(PhysicalOperatorKind.TableScan, "Scan", 100, 16, new OperatorCost(0.1, 0.1, 0.2, 0, 0), [], new PhysicalPlanMetadata()),
+                        EquatableList<ColRefSortKey>.Empty, ColRefSet.Empty, false, false);
+                })).ToList();
+        Assert.Equal(10.0, observedProbeGoal);
+
+        var rowstoreJoinId = memo.InsertRelOp(new RelJoin(oGet, rGet, JoinKind.Inner, EquatableList.Of(new JoinColPredicate(oReg, rCode, ComparisonOperator.Equal))), CardinalityModelOptions.New(140));
+        var adapt140Ctx = new EngineRuleContext(
+            memo,
+            rowstoreJoinId,
+            EngineStage.Search1,
+            CardinalityModelOptions.New(140),
+            new CostModelContext(4, 5, 1024 * 1024 * 1024, CompatibilityLevel: 140, BatchModeEnabled: true),
+            RequiredProperties.AnySerial, true, true, true, false, false, false, (_, _) => null);
+        Assert.Empty(new AdaptiveJoinRule().Apply(memo.GetGroup(rowstoreJoinId).Expressions[0], adapt140Ctx));
+
+        var decCol = colTable.AllocateComputed("decCol", new SqlType(SqlTypeCategory.Decimal, Precision: 18, Scale: 2), false);
+        var decGet = new RelGet(orders, "od", EquatableList.Of(decCol), EquatableList.Of(new ColumnBinding("D", decCol)));
+        var decJoin = new RelJoin(decGet, rGet, JoinKind.Inner, EquatableList.Of(new JoinColPredicate(decCol, rCode, ComparisonOperator.Equal)));
+        var decJoinId = memo.InsertRelOp(decJoin, ce170);
+        Assert.Empty(new BitmapFilterPushdownRule().Apply(
+            memo.GetGroup(decJoinId).Expressions[0],
+            new EngineRuleContext(memo, decJoinId, EngineStage.Search1, ce170,
+                new CostModelContext(4, 5, 1024 * 1024 * 1024, CompatibilityLevel: 170, BatchModeEnabled: false),
+                RequiredProperties.AnyParallel, true, true, true, false, false, false, (_, _) => null)));
+
+        var uOut = colTable.AllocateComputed("uId", intType, false);
+        var unionAll = new RelUnionAll(oGet, rGet, EquatableList.Of(new UnionColumnMap(uOut, oId, rCode)));
+        var unionId = memo.InsertRelOp(unionAll, ce170);
+        var unionMergeSubs = new UnionAllToConcatRule().Apply(
+            memo.GetGroup(unionId).Expressions[0],
+            new EngineRuleContext(memo, unionId, EngineStage.Search1, ce170, CostModelContext.Serial(170),
+                new RequiredProperties(EquatableList.Of(new ColRefSortKey(uOut)), false),
+                true, true, true, false, false, false,
+                (_, req) => new DeliveredPlan(
+                    new PhysicalPlanNode(PhysicalOperatorKind.IndexScan, "Scan", 100, 16, new OperatorCost(0.1, 0.1, 0.2, 0, 0), [], new PhysicalPlanMetadata()),
+                    req.RequiredOrder, ColRefSet.Empty, false, false))).ToList();
+        Assert.Contains(unionMergeSubs, s => s.PhysicalPlan!.DeliveredOrder.Count == 1 && s.PhysicalPlan.DeliveredOrder[0].ColRef == uOut);
+
+        var aliasReg = colTable.AllocateComputed("aliasReg", intType, false);
+        var redefId = colTable.AllocateComputed("oIdPlus", intType, false);
+        var aliasProj = new RelProject(
+            oGet,
+            EquatableList.Of(aliasReg, redefId),
+            EquatableList.Of(
+                new ProjectAssignment(aliasReg, new ScaColRef(oReg)),
+                new ProjectAssignment(redefId, new ScaArithmetic("Add", new ScaColRef(oId), new ScaConst(1, intType, false)))));
+        var aliasProjId = memo.InsertRelOp(aliasProj, ce170);
+        EquatableList<ColRefSortKey>? reqPassedToChild = null;
+        var projSub = Assert.Single(new ProjectToComputeScalarRule().Apply(
+            memo.GetGroup(aliasProjId).Expressions[0],
+            new EngineRuleContext(memo, aliasProjId, EngineStage.Search1, ce170, CostModelContext.Serial(170),
+                new RequiredProperties(EquatableList.Of(new ColRefSortKey(aliasReg)), false),
+                true, true, true, false, false, false,
+                (_, req) =>
+                {
+                    reqPassedToChild = req.RequiredOrder;
+                    return new DeliveredPlan(
+                        new PhysicalPlanNode(PhysicalOperatorKind.IndexScan, "Scan", 100, 16, new OperatorCost(0.1, 0.1, 0.2, 0, 0), [], new PhysicalPlanMetadata()),
+                        EquatableList.Of(new ColRefSortKey(oReg)), ColRefSet.Empty, false, false);
+                })));
+        Assert.NotNull(reqPassedToChild);
+        Assert.Equal(oReg, reqPassedToChild![0].ColRef);
+    }
+
     private static List<RelGet> FindAllGets(RelOp op)
     {
         var result = new List<RelGet>();

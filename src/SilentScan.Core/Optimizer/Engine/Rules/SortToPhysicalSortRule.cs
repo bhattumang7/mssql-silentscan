@@ -1,3 +1,4 @@
+using SilentScan.Core.Optimizer.Cascades;
 using SilentScan.Core.Optimizer.Ir;
 
 namespace SilentScan.Core.Optimizer.Engine.Rules;
@@ -21,12 +22,28 @@ public sealed class SortToPhysicalSortRule : IEngineRule
     {
         var sort = (RelSort)expr.Op;
         var childId = expr.ChildGroupIds[0];
-        var required = new RequiredProperties(
-            sort.OrderBy,
-            context.RequiredProperties.Parallel,
-            RowGoal: 0.0);
 
-        var childPlan = context.OptimizeChild(childId, required);
+        if (context.RequiredProperties.RowGoal > 0.0)
+        {
+            var streamingPlan = context.OptimizeChild(
+                childId,
+                new RequiredProperties(
+                    sort.OrderBy,
+                    context.RequiredProperties.Parallel,
+                    context.RequiredProperties.RowGoal));
+            if (streamingPlan is not null && streamingPlan.Node.Kind != PhysicalOperatorKind.Sort)
+            {
+                yield return EngineSubstitute.FromPhysical(streamingPlan);
+                yield break;
+            }
+        }
+
+        var childPlan = context.OptimizeChild(
+            childId,
+            new RequiredProperties(
+                sort.OrderBy,
+                context.RequiredProperties.Parallel,
+                RowGoal: 0.0));
         if (childPlan is not null)
         {
             yield return EngineSubstitute.FromPhysical(childPlan);

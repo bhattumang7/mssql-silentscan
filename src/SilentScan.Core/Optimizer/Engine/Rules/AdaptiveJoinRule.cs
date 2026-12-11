@@ -22,7 +22,7 @@ public sealed class AdaptiveJoinRule : IEngineRule
         && expr.ChildGroupIds.Count == 2
         && join.Predicates.Any(p => p.Operator == ComparisonOperator.Equal)
         && context.CeOptions.EffectiveCompatibilityLevel >= 140
-        && context.CostContext.BatchModeEnabled
+        && (context.CostContext.BatchModeEnabled || context.CostContext.ColumnstoreBatchModeEnabled)
         && !context.ForceLoop
         && !context.ForceMerge;
 
@@ -39,13 +39,22 @@ public sealed class AdaptiveJoinRule : IEngineRule
             yield break;
         }
 
-        var hasColumnstore = HasColumnstoreAccess(leftGroup) || HasColumnstoreAccess(rightGroup);
-        if (!hasColumnstore && Math.Max(leftGroup.EstimatedRows, rightGroup.EstimatedRows) < CostConstants.BatchModeRowstoreThreshold)
+        var hasColumnstore = EngineAccessHelper.HasColumnstoreAccess(leftGroup) || EngineAccessHelper.HasColumnstoreAccess(rightGroup);
+        if (hasColumnstore)
+        {
+            if (!context.CostContext.ColumnstoreBatchModeEnabled)
+            {
+                yield break;
+            }
+        }
+        else if (!context.CostContext.BatchModeEnabled
+            || context.CeOptions.EffectiveCompatibilityLevel < 150
+            || Math.Max(leftGroup.EstimatedRows, rightGroup.EstimatedRows) < CostConstants.BatchModeRowstoreThreshold)
         {
             yield break;
         }
 
-        if (!HasSeekableProbeIndex(rightGroup, join.Predicates, context.Memo.ColRefs))
+        if (!HasSeekableProbeIndex(rightGroup, join.Predicates, context.Memo.ColRefs, context.CeOptions.EffectiveCompatibilityLevel))
         {
             yield break;
         }
@@ -70,10 +79,25 @@ public sealed class AdaptiveJoinRule : IEngineRule
             ctx,
             new HashJoinOptions(HashKeyColumns: Math.Max(1, eqCount), BatchMode: true));
 
+        var innerRowsPerExec = Math.Max(1.0, group.EstimatedRows / Math.Max(1.0, leftGroup.EstimatedRows));
+        var distinctOuter = Math.Max(1.0, Math.Min(leftGroup.EstimatedRows, rightGroup.EstimatedRows));
+        var probeTablePages = rightGroup.SingleTable is { } probeTable
+            ? EngineAccessHelper.EstimateTablePages(probeTable, Math.Max(1.0, rightGroup.BaseRows))
+            : Math.Max(1.0, rightGroup.BaseRows / 100.0);
+        var singleProbeCost = OperatorCostModel.CostRangeScanOrSeek(
+            innerRowsPerExec,
+            Math.Max(1.0, rightGroup.BaseRows),
+            Math.Max(1.0, Math.Ceiling(probeTablePages * 0.25)),
+            isSeek: true,
+            ctx);
         var nlCost = OperatorCostModel.CostNestedLoopsJoin(
             new JoinChildInput(buildPlan.Node.Cost, leftGroup.EstimatedRows, leftGroup.AverageRowBytes),
-            probePlan.Node.Cost,
-            ctx);
+            singleProbeCost,
+            ctx,
+            new NestedLoopsOptions(
+                IsCorrelated: true,
+                DistinctOuterKeys: distinctOuter,
+                InnerRowsPerExecution: innerRowsPerExec));
 
         var chosenCost = hashCost.SubtreeCost <= nlCost.SubtreeCost ? hashCost : nlCost;
         var joinPreds = EngineCardinalityBridge.ToJoinPredicates(join.Predicates, context.Memo.ColRefs);
@@ -94,31 +118,39 @@ public sealed class AdaptiveJoinRule : IEngineRule
             new DeliveredPlan(node, EquatableList<ColRefSortKey>.Empty, ColRefSet.Empty, parallel, IsBatchMode: true));
     }
 
-    private static bool HasColumnstoreAccess(EngineGroup group) =>
-        group.SingleTable is { Indexes: { } idxs } && idxs.Any(i => i.IsColumnstore && !i.IsDisabled);
-
     private static bool HasSeekableProbeIndex(
         EngineGroup rightGroup,
         EquatableList<JoinColPredicate> predicates,
-        ColRefTable colRefs)
+        ColRefTable colRefs,
+        int compatibilityLevel)
     {
         if (rightGroup.SingleTable is not { } table)
         {
             return false;
         }
 
-        var probeColNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var rightGet = EngineAccessHelper.FindBaseGet(rightGroup);
+        if (rightGet?.TableHints?.ForceScan == true)
+        {
+            return false;
+        }
+
+        var probeCols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var p in predicates)
         {
-            if (p.Operator == ComparisonOperator.Equal && colRefs.Get(p.RightCol).BaseColumnName is { } name)
+            if (p.Operator == ComparisonOperator.Equal
+                && colRefs.Get(p.RightCol).BaseColumnName is { } name
+                && EngineAccessHelper.CanJoinColumnsSeek(p.RightCol, p.LeftCol, colRefs, compatibilityLevel))
             {
-                probeColNames.Add(name);
+                probeCols.Add(name);
             }
         }
 
         return table.Indexes.Any(i =>
-            EngineAccessHelper.IsBTreeIndex(i)
+            !i.IsFiltered
+            && EngineAccessHelper.IsBTreeIndex(i)
+            && EngineAccessHelper.IsIndexAllowedByHints(i, rightGet?.TableHints)
             && i.KeyColumns.Count > 0
-            && probeColNames.Contains(i.KeyColumns[0]));
+            && probeCols.Contains(i.KeyColumns[0]));
     }
 }

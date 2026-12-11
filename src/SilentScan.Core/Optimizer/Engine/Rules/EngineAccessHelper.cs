@@ -2,6 +2,7 @@ using SilentScan.Core.Catalog;
 using SilentScan.Core.Optimizer.Algebrizer;
 using SilentScan.Core.Optimizer.Cardinality;
 using SilentScan.Core.Optimizer.Cascades;
+using SilentScan.Core.Optimizer.Costing;
 using SilentScan.Core.Optimizer.Ir;
 using SilentScan.Core.Rules;
 using SilentScan.Core.TypeInference;
@@ -105,6 +106,209 @@ internal static class EngineAccessHelper
 
         return true;
     }
+
+    public static bool HasPlanAffectingImplicitConvertOnSeekKeys(
+        CatalogIndex index,
+        ScalarOp seekPred,
+        IReadOnlyList<ColumnBinding> bindings,
+        ColRefTable colRefs,
+        int? compatibilityLevel,
+        DatabaseCatalog? catalog)
+    {
+        foreach (var keyColName in index.KeyColumns)
+        {
+            foreach (var b in bindings)
+            {
+                if (string.Equals(b.ColumnName, keyColName, StringComparison.OrdinalIgnoreCase)
+                    && ScalarTypeBinder.HasPlanAffectingImplicitConvertOnColumn(seekPred, b.ColRef, colRefs, compatibilityLevel, catalog))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    public static ColRefSet ExtractEqualityBoundColumns(ScalarOp predicate, ColRefSet validCols)
+    {
+        var bound = ColRefSet.Empty;
+        foreach (var conjunct in FlattenConjuncts(predicate))
+        {
+            switch (conjunct)
+            {
+                case ScaIsNull { IsNotNull: false, Child: ScaColRef isNullCol } when validCols.Contains(isNullCol.ColRef):
+                    bound = bound.Add(isNullCol.ColRef);
+                    break;
+                case ScaComp { Operator: ComparisonOperator.Equal, Left: ScaColRef lCol, Right: var r }
+                    when validCols.Contains(lCol.ColRef) && IsExternalValue(r, validCols):
+                    bound = bound.Add(lCol.ColRef);
+                    break;
+                case ScaComp { Operator: ComparisonOperator.Equal, Left: var l, Right: ScaColRef rCol }
+                    when validCols.Contains(rCol.ColRef) && IsExternalValue(l, validCols):
+                    bound = bound.Add(rCol.ColRef);
+                    break;
+            }
+        }
+
+        return bound;
+    }
+
+    public static RelGet? FindBaseGet(EngineGroup group)
+    {
+        foreach (var expr in group.Expressions)
+        {
+            RelOp? cur = expr.Op;
+            while (cur is not null)
+            {
+                if (cur is RelGet g)
+                {
+                    return g;
+                }
+
+                cur = cur switch
+                {
+                    RelSelect s => s.Child,
+                    RelProject p => p.Child,
+                    _ => null,
+                };
+            }
+        }
+
+        return null;
+    }
+
+    public static PhysicalPlanNode BuildIndexSeekPlan(
+        CatalogTable table,
+        CatalogIndex index,
+        IReadOnlyList<ColRefId> requiredCols,
+        ScalarOp seekPred,
+        ScalarOp? residualPred,
+        double totalRows,
+        double seekRows,
+        double outRows,
+        int avgRowBytes,
+        double tablePages,
+        bool parallel,
+        CostModelContext ctx,
+        ColRefTable colRefs)
+    {
+        var idxPages = EstimateIndexPages(table, index, tablePages);
+        var seekCost = OperatorCostModel.CostRangeScanOrSeek(seekRows, totalRows, idxPages, isSeek: true, ctx);
+        var covers = IndexCovers(table, index, requiredCols, colRefs);
+        var seekKind = index.IsClustered ? PhysicalOperatorKind.ClusteredIndexSeek : PhysicalOperatorKind.IndexSeek;
+        var seekDesc = $"{(index.IsClustered ? "Clustered Index Seek" : "Index Seek")} ({index.Name ?? table.QualifiedName})";
+        var seekFilterPred = EngineCardinalityBridge.ToFilterPredicate(seekPred, colRefs);
+        var resFilterPred = residualPred is not null ? EngineCardinalityBridge.ToFilterPredicate(residualPred, colRefs) : null;
+
+        var seekNode = new PhysicalPlanNode(
+            seekKind,
+            seekDesc,
+            residualPred is null ? outRows : seekRows,
+            avgRowBytes,
+            seekCost,
+            [],
+            new PhysicalPlanMetadata(table, index)
+            {
+                IsSeek = true,
+                SeekPredicate = seekFilterPred,
+                ResidualPredicate = covers ? resFilterPred : null,
+                ResidualCoveredByIndex = covers,
+            })
+        {
+            IsParallel = parallel,
+        };
+
+        if (covers)
+        {
+            if (residualPred is not null)
+            {
+                var resCost = OperatorCostModel.CostFilter(seekNode.Cost, seekRows, ctx);
+                seekNode = seekNode with
+                {
+                    EstimatedRows = outRows,
+                    Cost = resCost,
+                };
+            }
+
+            return seekNode;
+        }
+
+        var lookupCost = OperatorCostModel.CostKeyOrRidLookup(seekRows, tablePages, isOrdered: false, ctx);
+        var lookupNode = new PhysicalPlanNode(
+            PhysicalOperatorKind.KeyLookup,
+            $"Key Lookup ({table.QualifiedName})",
+            seekRows,
+            avgRowBytes,
+            lookupCost,
+            [],
+            new PhysicalPlanMetadata(table));
+
+        var nlCost = OperatorCostModel.CostNestedLoopsJoin(
+            new JoinChildInput(seekNode.Cost, seekRows, avgRowBytes),
+            lookupCost,
+            ctx);
+        if (residualPred is not null)
+        {
+            nlCost = OperatorCostModel.CostFilter(nlCost, seekRows, ctx);
+        }
+
+        return new PhysicalPlanNode(
+            PhysicalOperatorKind.NestedLoopsJoin,
+            "Nested Loops (Inner Join)",
+            outRows,
+            avgRowBytes,
+            nlCost,
+            [seekNode, lookupNode],
+            new PhysicalPlanMetadata(table, index, JoinKind.Inner) { ResidualPredicate = resFilterPred })
+        {
+            IsParallel = parallel,
+        };
+    }
+
+    public static OperatorCost CombineConcatCosts(IReadOnlyList<PhysicalPlanNode> children, bool isMergeConcat, double estimatedRows)
+    {
+        var subtreeSum = 0.0;
+        var ioSum = 0.0;
+        var grantMax = 0.0;
+        var spillSum = 0.0;
+        foreach (var c in children)
+        {
+            subtreeSum += c.Cost.SubtreeCost;
+            ioSum += c.Cost.EffectiveSubtreeIoCost;
+            grantMax = Math.Max(grantMax, c.Cost.MemoryGrantKb);
+            spillSum += c.Cost.SpillIoCost;
+        }
+
+        var localCpu = CostConstants.ComputeScalarCpuPerRow + (isMergeConcat ? Math.Max(1.0, estimatedRows) * 1e-7 : 0.0);
+        return new OperatorCost(0.0, localCpu, subtreeSum + localCpu, grantMax, spillSum, 0.0, ioSum);
+    }
+
+    public static bool CanJoinColumnsSeek(
+        ColRefId innerCol,
+        ColRefId outerCol,
+        ColRefTable colRefs,
+        int compatibilityLevel)
+    {
+        var innerType = colRefs.Get(innerCol).Type;
+        var outerType = colRefs.Get(outerCol).Type;
+        if (innerType is null || outerType is null)
+        {
+            return true;
+        }
+
+        var outcome = ConversionModel.Compare(innerType, outerType, innerType.Collation, compatibilityLevel);
+        return outcome is not { ImplicitConversionFails: true }
+            and not { ColumnConverted: true, Decision.KeepsSeek: false };
+    }
+
+    public static double ResolveHashJoinProbeRowGoal(JoinKind kind, double rowGoal) =>
+        kind is JoinKind.Inner or JoinKind.RightOuter or JoinKind.RightSemi or JoinKind.RightAntiSemi or JoinKind.FullOuter
+            ? rowGoal
+            : 0.0;
+
+    public static bool HasColumnstoreAccess(EngineGroup group) =>
+        group.SingleTable is { Indexes: { } idxs } && idxs.Any(i => i.IsColumnstore && !i.IsDisabled);
 
     public static (ScalarOp? SeekPred, ScalarOp? ResidualPred, ColRefSet EqualityBound) SplitSargablePredicate(
         CatalogIndex index,

@@ -68,10 +68,19 @@ public sealed class SelectToFilteredIndexSeekRule : IEngineRule
                 continue;
             }
 
+            if (EngineAccessHelper.HasPlanAffectingImplicitConvertOnSeekKeys(
+                index,
+                seekPred,
+                get.ColumnBindings,
+                context.Memo.ColRefs,
+                context.CeOptions.EffectiveCompatibilityLevel,
+                context.Memo.Catalog))
+            {
+                continue;
+            }
+
             var seekSel = EngineCardinalityBridge.EstimateSelectivity(table, seekPred, context.Memo.ColRefs, context.CeOptions);
             var seekRows = CardinalityConstants.ApplyRowFloor(totalRows * seekSel, context.CeOptions.DisableOneRowFloor);
-            var idxPages = EngineAccessHelper.EstimateIndexPages(table, index, tablePages);
-            var seekCost = OperatorCostModel.CostRangeScanOrSeek(seekRows, totalRows, idxPages, isSeek: true, ctx);
             var order = EngineAccessHelper.GetIndexOrder(index, get.ColumnBindings);
             var singlePointFilteredCols = filterConstraint.Domains
                 .Where(kv => !kv.Value.AllowsNull
@@ -80,54 +89,23 @@ public sealed class SelectToFilteredIndexSeekRule : IEngineRule
                 .Select(kv => kv.Key)
                 .ToHashSet();
             var requiredCols = get.OutputCols.Where(c => !singlePointFilteredCols.Contains(c)).ToList();
-            var covers = EngineAccessHelper.IndexCovers(table, index, requiredCols, context.Memo.ColRefs);
-
-            var seekNode = new PhysicalPlanNode(
-                PhysicalOperatorKind.IndexSeek,
-                $"Index Seek ({index.Name ?? table.QualifiedName})",
-                residualPred is null ? group.EstimatedRows : seekRows,
-                group.AverageRowBytes,
-                seekCost,
-                [],
-                new PhysicalPlanMetadata(table, index) { IsSeek = true, ResidualCoveredByIndex = covers })
-            {
-                IsParallel = parallel,
-            };
-
-            if (covers)
-            {
-                yield return EngineSubstitute.FromPhysical(
-                    new DeliveredPlan(seekNode, order, eqBound, parallel, IsBatchMode: false));
-                continue;
-            }
-
-            var lookupCost = OperatorCostModel.CostKeyOrRidLookup(seekRows, tablePages, isOrdered: false, ctx);
-            var lookupNode = new PhysicalPlanNode(
-                PhysicalOperatorKind.KeyLookup,
-                $"Key Lookup ({table.QualifiedName})",
+            var planNode = EngineAccessHelper.BuildIndexSeekPlan(
+                table,
+                index,
+                requiredCols,
+                seekPred,
+                residualPred,
+                totalRows,
                 seekRows,
-                group.AverageRowBytes,
-                lookupCost,
-                [],
-                new PhysicalPlanMetadata(table));
-            var nlCost = OperatorCostModel.CostNestedLoopsJoin(
-                new JoinChildInput(seekNode.Cost, seekRows, group.AverageRowBytes),
-                lookupCost,
-                ctx);
-            var nlNode = new PhysicalPlanNode(
-                PhysicalOperatorKind.NestedLoopsJoin,
-                "Nested Loops (Inner Join)",
                 group.EstimatedRows,
                 group.AverageRowBytes,
-                nlCost,
-                [seekNode, lookupNode],
-                new PhysicalPlanMetadata(table, index, JoinKind.Inner))
-            {
-                IsParallel = parallel,
-            };
+                tablePages,
+                parallel,
+                ctx,
+                context.Memo.ColRefs);
 
             yield return EngineSubstitute.FromPhysical(
-                new DeliveredPlan(nlNode, order, eqBound, parallel, IsBatchMode: false));
+                new DeliveredPlan(planNode, order, eqBound, parallel, IsBatchMode: false));
         }
     }
 }

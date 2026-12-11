@@ -37,9 +37,6 @@ public sealed class JoinToMergeJoinRule : IEngineRule
     {
         var join = (RelJoin)expr.Op;
         var eqPreds = join.Predicates.Where(p => p.Operator == ComparisonOperator.Equal).ToList();
-        var leftKeys = EquatableList.From(eqPreds.Select(p => new ColRefSortKey(p.LeftCol)));
-        var rightKeys = EquatableList.From(eqPreds.Select(p => new ColRefSortKey(p.RightCol)));
-
         var leftId = expr.ChildGroupIds[0];
         var rightId = expr.ChildGroupIds[1];
         var leftGroup = context.Memo.GetGroup(leftId);
@@ -48,43 +45,109 @@ public sealed class JoinToMergeJoinRule : IEngineRule
         var parallel = context.RequiredProperties.Parallel && context.CostContext.EffectiveDop > 1;
         var ctx = parallel ? context.CostContext : context.CostContext with { EffectiveDop = 1 };
 
-        var leftPlan = context.OptimizeChild(leftId, new RequiredProperties(leftKeys, parallel));
-        var rightPlan = context.OptimizeChild(rightId, new RequiredProperties(rightKeys, parallel));
-        if (leftPlan is null || rightPlan is null)
-        {
-            yield break;
-        }
-
-        var isManyToMany = group.EstimatedRows > Math.Max(leftGroup.EstimatedRows, rightGroup.EstimatedRows);
+        var leftEqCols = ColRefSet.From(eqPreds.Select(p => p.LeftCol));
+        var rightEqCols = ColRefSet.From(eqPreds.Select(p => p.RightCol));
+        var isManyToMany = !leftGroup.Properties.HasUniqueKey(leftEqCols) && !rightGroup.Properties.HasUniqueKey(rightEqCols);
         var mergeOpts = new MergeJoinOptions(
             IsManyToMany: isManyToMany,
             DistinctGroups: Math.Max(1.0, Math.Min(leftGroup.EstimatedRows, rightGroup.EstimatedRows)),
             IsFullOuter: join.Kind == JoinKind.FullOuter);
-
-        var cost = OperatorCostModel.CostMergeJoin(
-            new JoinChildInput(leftPlan.Node.Cost, leftGroup.EstimatedRows, leftGroup.AverageRowBytes),
-            new JoinChildInput(rightPlan.Node.Cost, rightGroup.EstimatedRows, rightGroup.AverageRowBytes),
-            group.EstimatedRows,
-            ctx,
-            mergeOpts);
-
         var joinPreds = EngineCardinalityBridge.ToJoinPredicates(join.Predicates, context.Memo.ColRefs);
-        var node = new PhysicalPlanNode(
-            PhysicalOperatorKind.MergeJoin,
-            $"Merge Join ({join.Kind})",
-            group.EstimatedRows,
-            group.AverageRowBytes,
-            cost,
-            [leftPlan.Node, rightPlan.Node],
-            new PhysicalPlanMetadata(JoinKind: join.Kind) { IsManyToMany = isManyToMany, JoinPredicates = joinPreds })
-        {
-            IsParallel = parallel,
-        };
 
-        var deliveredOrder = join.Kind is JoinKind.Inner or JoinKind.LeftOuter or JoinKind.LeftSemi or JoinKind.LeftAntiSemi
-            ? leftKeys
-            : EquatableList<ColRefSortKey>.Empty;
-        yield return EngineSubstitute.FromPhysical(
-            new DeliveredPlan(node, deliveredOrder, ColRefSet.Empty, parallel, IsBatchMode: false));
+        foreach (var (leftKeys, rightKeys) in BuildCandidateOrders(eqPreds, context.RequiredProperties.RequiredOrder, group.Properties.EquivalenceClasses))
+        {
+            var leftPlan = context.OptimizeChild(leftId, new RequiredProperties(leftKeys, parallel));
+            var rightPlan = context.OptimizeChild(rightId, new RequiredProperties(rightKeys, parallel));
+            if (leftPlan is null || rightPlan is null)
+            {
+                continue;
+            }
+
+            var cost = OperatorCostModel.CostMergeJoin(
+                new JoinChildInput(leftPlan.Node.Cost, leftGroup.EstimatedRows, leftGroup.AverageRowBytes),
+                new JoinChildInput(rightPlan.Node.Cost, rightGroup.EstimatedRows, rightGroup.AverageRowBytes),
+                group.EstimatedRows,
+                ctx,
+                mergeOpts);
+
+            var node = new PhysicalPlanNode(
+                PhysicalOperatorKind.MergeJoin,
+                $"Merge Join ({join.Kind})",
+                group.EstimatedRows,
+                group.AverageRowBytes,
+                cost,
+                [leftPlan.Node, rightPlan.Node],
+                new PhysicalPlanMetadata(JoinKind: join.Kind) { IsManyToMany = isManyToMany, JoinPredicates = joinPreds })
+            {
+                IsParallel = parallel,
+            };
+
+            var deliveredOrder = join.Kind switch
+            {
+                JoinKind.Inner or JoinKind.LeftOuter or JoinKind.LeftSemi or JoinKind.LeftAntiSemi =>
+                    leftPlan.DeliveredOrder.Count >= leftKeys.Count ? leftPlan.DeliveredOrder : leftKeys,
+                JoinKind.RightOuter or JoinKind.RightSemi or JoinKind.RightAntiSemi =>
+                    rightPlan.DeliveredOrder.Count >= rightKeys.Count ? rightPlan.DeliveredOrder : rightKeys,
+                _ => EquatableList<ColRefSortKey>.Empty,
+            };
+            var eqBound = join.Kind switch
+            {
+                JoinKind.Inner => leftPlan.EqualityBound.Union(rightPlan.EqualityBound),
+                JoinKind.LeftOuter or JoinKind.LeftSemi or JoinKind.LeftAntiSemi => leftPlan.EqualityBound,
+                JoinKind.RightOuter or JoinKind.RightSemi or JoinKind.RightAntiSemi => rightPlan.EqualityBound,
+                _ => ColRefSet.Empty,
+            };
+            yield return EngineSubstitute.FromPhysical(
+                new DeliveredPlan(node, deliveredOrder, eqBound, parallel, IsBatchMode: false));
+        }
+    }
+
+    private static IEnumerable<(EquatableList<ColRefSortKey> LeftKeys, EquatableList<ColRefSortKey> RightKeys)> BuildCandidateOrders(
+        List<JoinColPredicate> eqPreds,
+        EquatableList<ColRefSortKey> requiredOrder,
+        ColRefEquivalenceClasses eqClasses)
+    {
+        var aligned = new List<(JoinColPredicate Pred, bool Desc)>(eqPreds.Count);
+        var used = new bool[eqPreds.Count];
+        foreach (var rk in requiredOrder)
+        {
+            var matched = false;
+            for (var i = 0; i < eqPreds.Count; i++)
+            {
+                if (!used[i]
+                    && (eqClasses.AreEquivalent(eqPreds[i].LeftCol, rk.ColRef)
+                        || eqClasses.AreEquivalent(eqPreds[i].RightCol, rk.ColRef)))
+                {
+                    used[i] = true;
+                    aligned.Add((eqPreds[i], rk.Descending));
+                    matched = true;
+                    break;
+                }
+            }
+
+            if (!matched)
+            {
+                break;
+            }
+        }
+
+        for (var i = 0; i < eqPreds.Count; i++)
+        {
+            if (!used[i])
+            {
+                aligned.Add((eqPreds[i], false));
+            }
+        }
+
+        yield return (
+            EquatableList.From(aligned.Select(a => new ColRefSortKey(a.Pred.LeftCol, a.Desc))),
+            EquatableList.From(aligned.Select(a => new ColRefSortKey(a.Pred.RightCol, a.Desc))));
+
+        if (requiredOrder.Count == 0)
+        {
+            yield return (
+                EquatableList.From(aligned.Select(a => new ColRefSortKey(a.Pred.LeftCol, true))),
+                EquatableList.From(aligned.Select(a => new ColRefSortKey(a.Pred.RightCol, true))));
+        }
     }
 }
