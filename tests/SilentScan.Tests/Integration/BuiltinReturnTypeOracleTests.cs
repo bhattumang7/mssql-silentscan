@@ -613,4 +613,67 @@ public sealed class BuiltinReturnTypeOracleTests : OracleTestFixture
 
         Assert.Empty(mismatches);
     }
+
+    [Fact]
+    public async Task AiGenerateChunks_MatchEngine()
+    {
+        const string chunkScript = """
+            CREATE TABLE dbo.ChunkSrc (V VARCHAR(20) NULL, C CHAR(10) NULL);
+            GO
+            CREATE VIEW dbo.vw_AiChunks AS
+            SELECT cv.chunk AS ChunkV,
+                   cv.chunk_order AS OrderV,
+                   cv.chunk_offset AS OffsetV,
+                   cv.chunk_length AS LenV,
+                   cc.chunk AS ChunkC
+            FROM dbo.ChunkSrc AS s
+            CROSS APPLY AI_GENERATE_CHUNKS(SOURCE = s.V, CHUNK_TYPE = FIXED, CHUNK_SIZE = 5) AS cv
+            CROSS APPLY AI_GENERATE_CHUNKS(SOURCE = s.C, CHUNK_TYPE = FIXED, CHUNK_SIZE = 5) AS cc;
+            """;
+
+        await using var connection = await OpenConnectionAsync();
+        await using (var compatCmd = new SqlCommand("ALTER DATABASE CURRENT SET COMPATIBILITY_LEVEL = 170;", connection))
+        {
+            await compatCmd.ExecuteNonQueryAsync();
+        }
+        foreach (var batch in chunkScript.Split(["\r\nGO\r\n", "\nGO\n"], StringSplitOptions.RemoveEmptyEntries))
+        {
+            await using var cmd = new SqlCommand(batch, connection);
+            await cmd.ExecuteNonQueryAsync();
+        }
+
+        await using var describeCmd = new SqlCommand(
+            "SELECT name, system_type_name, max_length, precision, scale FROM sys.dm_exec_describe_first_result_set(N'SELECT * FROM dbo.vw_AiChunks', NULL, 0);",
+            connection);
+
+        var engineByName = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        await using (var reader = await describeCmd.ExecuteReaderAsync())
+        {
+            while (await reader.ReadAsync())
+            {
+                var name = reader.GetString(0);
+                var typeName = reader.GetString(1).Split('(')[0];
+                engineByName[name] = LiveTypeMapper.BuildType(typeName, reader.GetInt16(2), reader.GetByte(3), reader.GetByte(4), collationName: null)?.ToString();
+            }
+        }
+
+        var parsed = SqlScriptParser.ParseText("aichunks.sql", chunkScript);
+        Assert.False(parsed.HasErrors, string.Join("; ", parsed.Errors.Select(e => e.Message)));
+        var lineage = LineageResolver.Resolve(CatalogBuilder.Build([parsed]), [parsed]);
+        var relation = lineage.Find("dbo.vw_AiChunks");
+        Assert.NotNull(relation);
+
+        var mismatches = new List<string>();
+        foreach (var (name, engineType) in engineByName)
+        {
+            var col = relation.FindColumn(name);
+            var actual = col is null ? "missing" : Ours(ColumnProvenanceAnalysis.TryGetScalarType(col.Provenance));
+            if (engineType != actual)
+            {
+                mismatches.Add($"{name}: engine {engineType}, ours {actual}");
+            }
+        }
+
+        Assert.Empty(mismatches);
+    }
 }

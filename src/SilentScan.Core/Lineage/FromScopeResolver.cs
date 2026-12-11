@@ -309,6 +309,12 @@ public static class FromScopeResolver
         OpenXmlTableReference openXml => ResolveOpenXmlTableReference(openXml, context),
         ChangeTableChangesTableReference ctChanges => ResolveChangeTableReference(ctChanges.Target, isChanges: true, ctChanges.Alias?.Value, context),
         ChangeTableVersionTableReference ctVersion => ResolveChangeTableReference(ctVersion.Target, isChanges: false, ctVersion.Alias?.Value, context),
+        AIGenerateChunksTableReference aiChunks => (
+            aiChunks.Alias?.Value,
+            new ScopeEntry(
+                GlobalFunctionRowsets.ResolveAiGenerateChunks(
+                    ScalarExpressionResolver.ResolveScalarType(aiChunks.Source, context.OuterScopes ?? [], context.SourcePath, new ScalarExpressionResolver.ScalarTypeContext(null, context.Catalog.TypeAliases, context.Catalog))),
+                IsViewLayer: false)),
         InlineDerivedTable inline => ResolveInlineDerivedTable(inline),
         OpenJsonTableReference openJson => ResolveOpenJsonTableReference(openJson, context),
         GlobalFunctionTableReference globalFunction when GlobalFunctionRowsets.TryResolve(globalFunction, argument => ScalarExpressionResolver.ResolveScalarType(argument, context.OuterScopes ?? [], context.SourcePath, new ScalarExpressionResolver.ScalarTypeContext(null, context.Catalog.TypeAliases, context.Catalog))) is { } rowset =>

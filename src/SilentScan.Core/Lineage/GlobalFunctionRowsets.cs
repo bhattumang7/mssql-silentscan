@@ -15,6 +15,19 @@ internal static class GlobalFunctionRowsets
     public static ResolvedRelation? TryResolve(GlobalFunctionTableReference reference, Func<ScalarExpression, SqlType?> resolveArgument) =>
         TryResolveByName(reference.Name.Value, reference.Parameters, resolveArgument);
 
+    public static ResolvedRelation ResolveAiGenerateChunks(SqlType? sourceType)
+    {
+        var chunkType = sourceType is { IsStringFamily: true } text ? SplitValue(text) : null;
+        return new ResolvedRelation(
+            QualifiedName: null,
+            [
+                new("chunk", ProvenanceOf(chunkType, "AI_GENERATE_CHUNKS source type")),
+                new("chunk_order", new ColumnProvenance.Declared(new SqlType(SqlTypeCategory.BigInt))),
+                new("chunk_offset", new ColumnProvenance.Declared(new SqlType(SqlTypeCategory.BigInt))),
+                new("chunk_length", new ColumnProvenance.Declared(new SqlType(SqlTypeCategory.Int))),
+            ]);
+    }
+
     public static ResolvedRelation? TryResolveByName(string name, IList<ScalarExpression> parameters, Func<ScalarExpression, SqlType?> resolveArgument)
     {
         var firstArgument = parameters.Count > 0
