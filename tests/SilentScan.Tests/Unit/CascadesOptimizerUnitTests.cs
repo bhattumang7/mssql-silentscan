@@ -411,7 +411,8 @@ public sealed class CascadesOptimizerUnitTests
         var onProj = Assert.IsType<RelProject>(onFilterTree);
         var onJoin = Assert.IsType<RelJoin>(onProj.Child);
         Assert.Equal(JoinKind.LeftOuter, onJoin.Kind);
-        Assert.NotNull(onJoin.ResidualPredicate);
+        var pushedOnRight = Assert.IsType<RelSelect>(onJoin.Right);
+        Assert.IsType<ScaComp>(pushedOnRight.Predicate);
     }
 
     [Fact]
@@ -1626,7 +1627,8 @@ public sealed class CascadesOptimizerUnitTests
             out _);
         var noProj = Assert.IsType<RelProject>(nestedOuter);
         var outerJoin = noProj.Child is RelSelect noSel ? Assert.IsType<RelJoin>(noSel.Child) : Assert.IsType<RelJoin>(noProj.Child);
-        var innerLeftJoin = Assert.IsType<RelJoin>(outerJoin.Left);
+        var pushedInnerSel = Assert.IsType<RelSelect>(outerJoin.Left);
+        var innerLeftJoin = Assert.IsType<RelJoin>(pushedInnerSel.Child);
         Assert.Equal(JoinKind.LeftOuter, innerLeftJoin.Kind);
         Assert.IsType<RelGet>(innerLeftJoin.Right);
     }

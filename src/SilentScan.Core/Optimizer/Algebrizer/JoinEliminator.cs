@@ -1,5 +1,6 @@
 using SilentScan.Core.Catalog;
 using SilentScan.Core.Optimizer.Cardinality;
+using SilentScan.Core.Optimizer.Cascades;
 using SilentScan.Core.Optimizer.Ir;
 
 namespace SilentScan.Core.Optimizer.Algebrizer;
@@ -11,7 +12,8 @@ public static class JoinEliminator
         ArgumentNullException.ThrowIfNull(root);
         ArgumentNullException.ThrowIfNull(colTable);
 
-        return EliminateWithRequired(root, ColRefSet.Empty, colTable, catalog);
+        var rootReq = LogicalPropertyDeriver.Derive(root, colTable).OutputCols;
+        return EliminateWithRequired(root, rootReq, colTable, catalog);
     }
 
     private static RelOp EliminateWithRequired(RelOp op, ColRefSet requiredAbove, ColRefTable colTable, DatabaseCatalog? catalog)
@@ -74,7 +76,10 @@ public static class JoinEliminator
                     var childProps = LogicalPropertyDeriver.Derive(child, colTable);
                     if (childProps.HasUniqueKey(ColRefSet.From(gb.GroupByCols)))
                     {
-                        return child;
+                        var gbOutputs = ColRefSet.From(gb.OutputCols);
+                        return childProps.OutputCols.IsSubsetOf(gbOutputs)
+                            ? child
+                            : new RelProject(child, gb.OutputCols, EquatableList<ProjectAssignment>.Empty);
                     }
                 }
 
@@ -173,27 +178,35 @@ public static class JoinEliminator
             }
         }
 
-        var childReq = requiredAbove;
+        var leftReq = requiredAbove;
         foreach (var p in join.Predicates)
         {
-            childReq = childReq.Add(p.LeftCol).Add(p.RightCol);
+            leftReq = leftReq.Add(p.LeftCol).Add(p.RightCol);
         }
 
         if (join.ResidualPredicate is not null)
         {
-            childReq = childReq.Union(join.ResidualPredicate.UsedColRefs());
+            leftReq = leftReq.Union(join.ResidualPredicate.UsedColRefs());
         }
 
-        var newLeft = EliminateWithRequired(join.Left, childReq, colTable, catalog);
-        var newRight = EliminateWithRequired(join.Right, childReq, colTable, catalog);
+        var rightReq = leftReq;
+        if (join.IsApply)
+        {
+            leftReq = leftReq.Union(rightProps.OuterRefs);
+        }
+
+        var newLeft = EliminateWithRequired(join.Left, leftReq, colTable, catalog);
+        var newRight = EliminateWithRequired(join.Right, rightReq, colTable, catalog);
 
         if (newLeft is RelConstTableGet { RowCount: 0 })
         {
             return join.Kind switch
             {
-                JoinKind.Inner or JoinKind.LeftOuter or JoinKind.LeftSemi or JoinKind.LeftAntiSemi =>
+                JoinKind.Inner or JoinKind.LeftOuter or JoinKind.LeftSemi or JoinKind.LeftAntiSemi or JoinKind.RightSemi =>
                     new RelConstTableGet(0, EquatableList.From(LogicalPropertyDeriver.Derive(join, colTable).OutputCols.ToList())),
-                JoinKind.RightOuter => ProjectNullsForEmptyOuterSide(newRight, newLeft, requiredAbove, colTable),
+                JoinKind.RightOuter or JoinKind.FullOuter =>
+                    ProjectNullsForEmptyOuterSide(newRight, newLeft, requiredAbove, colTable),
+                JoinKind.RightAntiSemi => newRight,
                 _ => join with { Left = newLeft, Right = newRight },
             };
         }
@@ -204,7 +217,8 @@ public static class JoinEliminator
             {
                 JoinKind.Inner or JoinKind.RightOuter or JoinKind.LeftSemi or JoinKind.RightSemi or JoinKind.RightAntiSemi =>
                     new RelConstTableGet(0, EquatableList.From(LogicalPropertyDeriver.Derive(join, colTable).OutputCols.ToList())),
-                JoinKind.LeftOuter => ProjectNullsForEmptyOuterSide(newLeft, newRight, requiredAbove, colTable),
+                JoinKind.LeftOuter or JoinKind.FullOuter =>
+                    ProjectNullsForEmptyOuterSide(newLeft, newRight, requiredAbove, colTable),
                 JoinKind.LeftAntiSemi => newLeft,
                 _ => join with { Left = newLeft, Right = newRight },
             };
@@ -245,7 +259,14 @@ public static class JoinEliminator
         DatabaseCatalog catalog,
         ColRefTable colTable)
     {
-        if (UnwrapChildGet(childSide) is not { } childGet || UnwrapParentGet(parentSide) is not { } parentGet)
+        if (UnwrapChildGet(childSide) is not { } childGet
+            || UnwrapParentGet(parentSide) is not { } parentGet
+            || childGet.TvfKind is not null
+            || parentGet.TvfKind is not null
+            || childGet.Table.Kind != CatalogTableKind.Table
+            || parentGet.Table.Kind != CatalogTableKind.Table
+            || HasRestrictiveHint(childGet.TableHints)
+            || HasRestrictiveHint(parentGet.TableHints))
         {
             return false;
         }
@@ -268,9 +289,16 @@ public static class JoinEliminator
                 return false;
             }
 
-            var childName = colTable.Get(childRef).BaseColumnName;
-            var parentName = colTable.Get(parentRef).BaseColumnName;
-            if (childName is null || parentName is null)
+            var childMeta = colTable.Get(childRef);
+            var parentMeta = colTable.Get(parentRef);
+            if (childMeta.BaseColumnName is not { } childName
+                || parentMeta.BaseColumnName is not { } parentName
+                || childMeta.DefiningExpression is not null
+                || parentMeta.DefiningExpression is not null
+                || childMeta.BaseTable is null
+                || parentMeta.BaseTable is null
+                || !string.Equals(childMeta.BaseTable.QualifiedName, childGet.Table.QualifiedName, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(parentMeta.BaseTable.QualifiedName, parentGet.Table.QualifiedName, StringComparison.OrdinalIgnoreCase))
             {
                 return false;
             }
@@ -311,6 +339,10 @@ public static class JoinEliminator
 
         return false;
     }
+
+    private static bool HasRestrictiveHint(LogGetTableHints? hints) =>
+        hints is { ForceSeek: true } or { ForceScan: true }
+        || hints?.ForcedIndexes is { Count: > 0 };
 
     private static RelGet? UnwrapChildGet(RelOp op) => op switch
     {

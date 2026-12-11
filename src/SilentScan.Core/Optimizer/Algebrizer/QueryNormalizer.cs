@@ -337,57 +337,31 @@ public static class QueryNormalizer
 
                 if (child is RelJoin join)
                 {
-                    var leftProps = LogicalPropertyDeriver.Derive(join.Left, colTable);
-                    var rightProps = LogicalPropertyDeriver.Derive(join.Right, colTable);
+                    return PushDownJoinWithPredicates(join, conjuncts, colTable);
+                }
+
+                if (child is RelUnionAll union)
+                {
+                    var leftMap = new Dictionary<ColRefId, ScalarOp>(union.ColumnMappings.Count);
+                    var rightMap = new Dictionary<ColRefId, ScalarOp>(union.ColumnMappings.Count);
+                    foreach (var m in union.ColumnMappings)
+                    {
+                        leftMap[m.OutputCol] = new ScaColRef(m.LeftCol);
+                        rightMap[m.OutputCol] = new ScaColRef(m.RightCol);
+                    }
 
                     var leftPush = new List<ScalarOp>();
                     var rightPush = new List<ScalarOp>();
                     var keepAbove = new List<ScalarOp>();
-                    var promotedJoinPreds = new List<JoinColPredicate>(join.Predicates);
-
                     foreach (var c in conjuncts)
                     {
                         var used = c.UsedColRefs();
-                        var inLeft = !used.IsEmpty && used.IsSubsetOf(leftProps.OutputCols);
-                        var inRight = !used.IsEmpty && used.IsSubsetOf(rightProps.OutputCols);
-
-                        if (join.Kind == JoinKind.Inner)
+                        if (IsSafeProjectExpressionForPushdown(c)
+                            && !used.IsEmpty
+                            && used.ToList().All(leftMap.ContainsKey))
                         {
-                            if (inLeft && !inRight)
-                            {
-                                leftPush.Add(c);
-                            }
-                            else if (inRight && !inLeft)
-                            {
-                                rightPush.Add(c);
-                            }
-                            else if (c is ScaComp { Operator: ComparisonOperator.Equal, IsNullSafe: false, Left: ScaColRef lCol, Right: ScaColRef rCol })
-                            {
-                                if (leftProps.OutputCols.Contains(lCol.ColRef) && rightProps.OutputCols.Contains(rCol.ColRef))
-                                {
-                                    promotedJoinPreds.Add(new JoinColPredicate(lCol.ColRef, rCol.ColRef, ComparisonOperator.Equal));
-                                }
-                                else if (leftProps.OutputCols.Contains(rCol.ColRef) && rightProps.OutputCols.Contains(lCol.ColRef))
-                                {
-                                    promotedJoinPreds.Add(new JoinColPredicate(rCol.ColRef, lCol.ColRef, ComparisonOperator.Equal));
-                                }
-                                else
-                                {
-                                    keepAbove.Add(c);
-                                }
-                            }
-                            else
-                            {
-                                keepAbove.Add(c);
-                            }
-                        }
-                        else if (join.Kind is JoinKind.LeftOuter or JoinKind.LeftSemi or JoinKind.LeftAntiSemi && inLeft && !inRight)
-                        {
-                            leftPush.Add(c);
-                        }
-                        else if (join.Kind is JoinKind.RightOuter or JoinKind.RightSemi or JoinKind.RightAntiSemi && inRight && !inLeft)
-                        {
-                            rightPush.Add(c);
+                            leftPush.Add(RewriteColRefs(c, leftMap));
+                            rightPush.Add(RewriteColRefs(c, rightMap));
                         }
                         else
                         {
@@ -395,18 +369,17 @@ public static class QueryNormalizer
                         }
                     }
 
-                    var newLeft = leftPush.Count > 0 ? PushDownPredicates(new RelSelect(join.Left, CombineConjuncts(leftPush)), colTable) : join.Left;
-                    var newRight = rightPush.Count > 0 ? PushDownPredicates(new RelSelect(join.Right, CombineConjuncts(rightPush)), colTable) : join.Right;
-                    var newJoin = join with
-                    {
-                        Left = newLeft,
-                        Right = newRight,
-                        Predicates = EquatableList.From(promotedJoinPreds),
-                    };
+                    RelOp updatedUnion = leftPush.Count > 0
+                        ? union with
+                        {
+                            Left = PushDownPredicates(new RelSelect(union.Left, CombineConjuncts(leftPush)), colTable),
+                            Right = PushDownPredicates(new RelSelect(union.Right, CombineConjuncts(rightPush)), colTable),
+                        }
+                        : union;
 
                     return keepAbove.Count == 0
-                        ? newJoin
-                        : new RelSelect(newJoin, CombineConjuncts(keepAbove));
+                        ? updatedUnion
+                        : new RelSelect(updatedUnion, CombineConjuncts(keepAbove));
                 }
 
                 if (child is RelGroupBy gb && gb.GroupByCols.Count > 0 && !gb.HasGroupingSets)
@@ -414,10 +387,10 @@ public static class QueryNormalizer
                     var gbSet = ColRefSet.From(gb.GroupByCols);
                     var push = new List<ScalarOp>();
                     var keep = new List<ScalarOp>();
-                    foreach (var c in ScalarOp.FlattenConjuncts(sel.Predicate))
+                    foreach (var c in conjuncts)
                     {
                         var used = c.UsedColRefs();
-                        if (!used.IsEmpty && used.IsSubsetOf(gbSet) && CanPushConjunctThroughProject(c, new Dictionary<ColRefId, ScalarOp>()))
+                        if (!used.IsEmpty && used.IsSubsetOf(gbSet) && IsSafeProjectExpressionForPushdown(c))
                         {
                             push.Add(c);
                         }
@@ -443,7 +416,12 @@ public static class QueryNormalizer
             case RelProject proj:
                 return proj with { Child = PushDownPredicates(proj.Child, colTable) };
             case RelJoin join:
-                return join with { Left = PushDownPredicates(join.Left, colTable), Right = PushDownPredicates(join.Right, colTable) };
+            {
+                var recJoin = join with { Left = PushDownPredicates(join.Left, colTable), Right = PushDownPredicates(join.Right, colTable) };
+                return recJoin.ResidualPredicate is not null && !recJoin.IsApply
+                    ? PushDownJoinWithPredicates(recJoin, [], colTable)
+                    : recJoin;
+            }
             case RelGroupBy gb:
                 return gb with { Child = PushDownPredicates(gb.Child, colTable) };
             case RelSort sort:
@@ -556,27 +534,36 @@ public static class QueryNormalizer
 
             case RelJoin join:
             {
-                var req = requiredAbove;
+                var leftReq = requiredAbove;
                 foreach (var p in join.Predicates)
                 {
-                    req = req.Add(p.LeftCol).Add(p.RightCol);
+                    leftReq = leftReq.Add(p.LeftCol).Add(p.RightCol);
                 }
 
                 if (join.ResidualPredicate is not null)
                 {
-                    req = req.Union(join.ResidualPredicate.UsedColRefs());
+                    leftReq = leftReq.Union(join.ResidualPredicate.UsedColRefs());
+                }
+
+                var rightReq = leftReq;
+                if (join.IsApply)
+                {
+                    leftReq = leftReq.Union(ScalarOp.CollectRelOuterRefs(join.Right));
                 }
 
                 return join with
                 {
-                    Left = PruneUnusedColumns(join.Left, req),
-                    Right = PruneUnusedColumns(join.Right, req),
+                    Left = PruneUnusedColumns(join.Left, leftReq),
+                    Right = PruneUnusedColumns(join.Right, rightReq),
                 };
             }
 
             case RelGroupBy gb:
             {
-                var req = ColRefSet.From(gb.GroupByCols).Union(ColRefSet.From(gb.OutputCols));
+                var keptOutputs = requiredAbove.IsEmpty
+                    ? ColRefSet.From(gb.OutputCols)
+                    : ColRefSet.From(gb.OutputCols).Intersect(requiredAbove);
+                var req = ColRefSet.From(gb.GroupByCols).Union(keptOutputs);
                 if (gb.AggInputCols is { Count: > 0 } aggInputs)
                 {
                     req = req.Union(ColRefSet.From(aggInputs));
@@ -645,8 +632,140 @@ public static class QueryNormalizer
         return result;
     }
 
+    private static RelOp PushDownJoinWithPredicates(RelJoin join, IReadOnlyList<ScalarOp> aboveConjuncts, ColRefTable colTable)
+    {
+        var leftProps = LogicalPropertyDeriver.Derive(join.Left, colTable);
+        var rightProps = LogicalPropertyDeriver.Derive(join.Right, colTable);
+
+        var leftPush = new List<ScalarOp>();
+        var rightPush = new List<ScalarOp>();
+        var keepAbove = new List<ScalarOp>();
+        var keepResidual = new List<ScalarOp>();
+        var promotedJoinPreds = new List<JoinColPredicate>(join.Predicates);
+
+        foreach (var c in aboveConjuncts)
+        {
+            var used = c.UsedColRefs();
+            var inLeft = !used.IsEmpty && used.IsSubsetOf(leftProps.OutputCols);
+            var inRight = !used.IsEmpty && used.IsSubsetOf(rightProps.OutputCols);
+
+            if (join.Kind == JoinKind.Inner)
+            {
+                if (!RouteInnerJoinConjunct(c, inLeft, inRight, leftProps.OutputCols, rightProps.OutputCols, leftPush, rightPush, promotedJoinPreds))
+                {
+                    keepAbove.Add(c);
+                }
+            }
+            else if (join.Kind is JoinKind.LeftOuter or JoinKind.LeftSemi or JoinKind.LeftAntiSemi && inLeft && !inRight)
+            {
+                leftPush.Add(c);
+            }
+            else if (join.Kind is JoinKind.RightOuter or JoinKind.RightSemi or JoinKind.RightAntiSemi && inRight && !inLeft)
+            {
+                rightPush.Add(c);
+            }
+            else
+            {
+                keepAbove.Add(c);
+            }
+        }
+
+        if (join.ResidualPredicate is not null && !join.IsApply)
+        {
+            foreach (var r in SplitConjuncts(join.ResidualPredicate))
+            {
+                var used = r.UsedColRefs();
+                var inLeft = !used.IsEmpty && used.IsSubsetOf(leftProps.OutputCols);
+                var inRight = !used.IsEmpty && used.IsSubsetOf(rightProps.OutputCols);
+
+                if (join.Kind == JoinKind.Inner)
+                {
+                    if (!RouteInnerJoinConjunct(r, inLeft, inRight, leftProps.OutputCols, rightProps.OutputCols, leftPush, rightPush, promotedJoinPreds))
+                    {
+                        keepResidual.Add(r);
+                    }
+                }
+                else if (join.Kind == JoinKind.LeftOuter && inRight && !inLeft && IsSafeProjectExpressionForPushdown(r))
+                {
+                    rightPush.Add(r);
+                }
+                else if (join.Kind == JoinKind.RightOuter && inLeft && !inRight && IsSafeProjectExpressionForPushdown(r))
+                {
+                    leftPush.Add(r);
+                }
+                else
+                {
+                    keepResidual.Add(r);
+                }
+            }
+        }
+        else if (join.ResidualPredicate is not null)
+        {
+            keepResidual.Add(join.ResidualPredicate);
+        }
+
+        var newLeft = leftPush.Count > 0 ? PushDownPredicates(new RelSelect(join.Left, CombineConjuncts(leftPush)), colTable) : join.Left;
+        var newRight = rightPush.Count > 0 ? PushDownPredicates(new RelSelect(join.Right, CombineConjuncts(rightPush)), colTable) : join.Right;
+        var newJoin = join with
+        {
+            Left = newLeft,
+            Right = newRight,
+            Predicates = EquatableList.From(promotedJoinPreds),
+            ResidualPredicate = keepResidual.Count > 0 ? CombineConjuncts(keepResidual) : null,
+        };
+
+        return keepAbove.Count == 0
+            ? newJoin
+            : new RelSelect(newJoin, CombineConjuncts(keepAbove));
+    }
+
+    private static bool RouteInnerJoinConjunct(
+        ScalarOp c,
+        bool inLeft,
+        bool inRight,
+        ColRefSet leftOutputs,
+        ColRefSet rightOutputs,
+        List<ScalarOp> leftPush,
+        List<ScalarOp> rightPush,
+        List<JoinColPredicate> promotedJoinPreds)
+    {
+        if (inLeft && !inRight)
+        {
+            leftPush.Add(c);
+            return true;
+        }
+
+        if (inRight && !inLeft)
+        {
+            rightPush.Add(c);
+            return true;
+        }
+
+        if (c is ScaComp { Operator: ComparisonOperator.Equal, IsNullSafe: false, Left: ScaColRef lCol, Right: ScaColRef rCol })
+        {
+            if (leftOutputs.Contains(lCol.ColRef) && rightOutputs.Contains(rCol.ColRef))
+            {
+                promotedJoinPreds.Add(new JoinColPredicate(lCol.ColRef, rCol.ColRef, ComparisonOperator.Equal));
+                return true;
+            }
+
+            if (leftOutputs.Contains(rCol.ColRef) && rightOutputs.Contains(lCol.ColRef))
+            {
+                promotedJoinPreds.Add(new JoinColPredicate(rCol.ColRef, lCol.ColRef, ComparisonOperator.Equal));
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static bool CanPushConjunctThroughProject(ScalarOp conjunct, IReadOnlyDictionary<ColRefId, ScalarOp> assignMap)
     {
+        if (!IsSafeProjectExpressionForPushdown(conjunct))
+        {
+            return false;
+        }
+
         var used = conjunct.UsedColRefs();
         foreach (var (colRef, expr) in assignMap)
         {
@@ -661,10 +780,18 @@ public static class QueryNormalizer
 
     private static bool IsSafeProjectExpressionForPushdown(ScalarOp expr) => expr switch
     {
-        ScaSubquery or ScaUnsupported => false,
+        ScaSubquery or ScaAggFunc or ScaUnsupported => false,
         ScaIntrinsic fn when fn.FunctionName.Equals("RAND", StringComparison.OrdinalIgnoreCase)
             || fn.FunctionName.Equals("NEWID", StringComparison.OrdinalIgnoreCase)
-            || fn.FunctionName.Equals("NEWSEQUENTIALID", StringComparison.OrdinalIgnoreCase) => false,
+            || fn.FunctionName.Equals("NEWSEQUENTIALID", StringComparison.OrdinalIgnoreCase)
+            || fn.FunctionName.Equals("GETDATE", StringComparison.OrdinalIgnoreCase)
+            || fn.FunctionName.Equals("SYSDATETIME", StringComparison.OrdinalIgnoreCase)
+            || fn.FunctionName.Equals("GETUTCDATE", StringComparison.OrdinalIgnoreCase)
+            || fn.FunctionName.Equals("SYSUTCDATETIME", StringComparison.OrdinalIgnoreCase)
+            || fn.FunctionName.Equals("CURRENT_TIMESTAMP", StringComparison.OrdinalIgnoreCase)
+            || fn.FunctionName.Equals("ROWCOUNT_BIG", StringComparison.OrdinalIgnoreCase)
+            || fn.FunctionName.Equals("SCOPE_IDENTITY", StringComparison.OrdinalIgnoreCase)
+            || fn.FunctionName.Equals("IDENTITY", StringComparison.OrdinalIgnoreCase) => false,
         ScaIntrinsic fn => fn.Arguments.All(IsSafeProjectExpressionForPushdown),
         ScaConvert cv => IsSafeProjectExpressionForPushdown(cv.Child),
         ScaCollate col => IsSafeProjectExpressionForPushdown(col.Child),
@@ -708,6 +835,10 @@ public static class QueryNormalizer
         ScaCase cs => new ScaCase(
             EquatableList.From(cs.Branches.Select(b => new ScaCaseBranch(RewriteColRefs(b.When, map), RewriteColRefs(b.Then, map)))),
             cs.Else is not null ? RewriteColRefs(cs.Else, map) : null),
+        ScaSubquery sub => sub with
+        {
+            LeftExpr = sub.LeftExpr is not null ? RewriteColRefs(sub.LeftExpr, map) : null,
+        },
         _ => expr,
     };
 
@@ -793,6 +924,36 @@ public static class QueryNormalizer
                 }
 
                 return fn with { Arguments = EquatableList.From(args) };
+            }
+
+            case ScaCollate col:
+                return col with { Child = RewriteScalarSubqueries(col.Child, ref currentChild, colTable) };
+
+            case ScaLike lk:
+            {
+                var c = RewriteScalarSubqueries(lk.Column, ref currentChild, colTable);
+                var p = RewriteScalarSubqueries(lk.Pattern, ref currentChild, colTable);
+                return lk with { Column = c, Pattern = p };
+            }
+
+            case ScaBetween btw:
+            {
+                var c = RewriteScalarSubqueries(btw.Column, ref currentChild, colTable);
+                var l = RewriteScalarSubqueries(btw.Low, ref currentChild, colTable);
+                var h = RewriteScalarSubqueries(btw.High, ref currentChild, colTable);
+                return btw with { Column = c, Low = l, High = h };
+            }
+
+            case ScaInList inl:
+            {
+                var col = RewriteScalarSubqueries(inl.Column, ref currentChild, colTable);
+                var vals = new List<ScalarOp>(inl.Values.Count);
+                foreach (var v in inl.Values)
+                {
+                    vals.Add(RewriteScalarSubqueries(v, ref currentChild, colTable));
+                }
+
+                return inl with { Column = col, Values = EquatableList.From(vals) };
             }
 
             default:

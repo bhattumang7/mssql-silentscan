@@ -1145,4 +1145,149 @@ public sealed class OptimizerIrUnitTests
         var boundProps = LogicalPropertyDeriver.Derive(bound.Root, bound.ColRefs);
         Assert.True(boundProps.OuterRefs.IsEmpty);
     }
+
+    [Fact]
+    public void Unit4b_NormalizerJoinEliminatorAndUnpivot_PreserveSemanticsAndPushSafely()
+    {
+        var catalog = BuildSampleCatalog();
+        var orders = catalog.Find("dbo.Orders")!;
+        var regions = catalog.Find("dbo.Regions")!;
+        var colTable = new ColRefTable();
+        var oId = colTable.AllocateBaseColumn(orders, orders.Columns[0], "o");
+        var oReg = colTable.AllocateBaseColumn(orders, orders.Columns[1], "o");
+        var oCat = colTable.AllocateBaseColumn(orders, orders.Columns[2], "o");
+        var rCode = colTable.AllocateBaseColumn(regions, regions.Columns[0], "r");
+        var rName = colTable.AllocateBaseColumn(regions, regions.Columns[2], "r");
+        var intType = new SqlType(SqlTypeCategory.Int);
+
+        var oGet = new RelGet(orders, "o", EquatableList.Of(oId, oReg, oCat),
+            EquatableList.Of(new ColumnBinding("OrderId", oId), new ColumnBinding("RegionCode", oReg), new ColumnBinding("CategoryCode", oCat)));
+        var rGet = new RelGet(regions, "r", EquatableList.Of(rCode, rName),
+            EquatableList.Of(new ColumnBinding("RegionCode", rCode), new ColumnBinding("RegionName", rName)));
+
+        var aggOut = colTable.AllocateComputed("maxReg", intType, true);
+        var gbBad = new RelGroupBy(oGet, EquatableList.Of(oReg), EquatableList.Of(oReg, aggOut), HasAggregateExpressions: true);
+        var havingAggOnGbCol = new RelSelect(gbBad, new ScaComp(
+            ComparisonOperator.GreaterThan,
+            new ScaAggFunc("MAX", new ScaColRef(oReg), IsDistinct: false),
+            new ScaConst(5, intType, false)));
+        var normHavingAgg = QueryNormalizer.Normalize(havingAggOnGbCol, colTable, catalog);
+        var outerSel = Assert.IsType<RelSelect>(normHavingAgg);
+        Assert.IsType<RelGroupBy>(outerSel.Child);
+
+        var unpivotSql = "SELECT OrderId, ColName, ColVal FROM (SELECT OrderId, RegionCode, CategoryCode FROM dbo.Orders) src UNPIVOT (ColVal FOR ColName IN (RegionCode, CategoryCode)) u;";
+        var unpivotBound = SqlAlgebrizer.Bind(ParseSelect(unpivotSql), catalog);
+        var unpivotNorm = QueryNormalizer.Normalize(unpivotBound.Root, unpivotBound.ColRefs, catalog);
+        var unpivotGet = FindAllGets(unpivotNorm).Single();
+        Assert.Contains(unpivotGet.ColumnBindings.Single(b => b.ColumnName == "RegionCode").ColRef, unpivotGet.OutputCols);
+        Assert.Contains(unpivotGet.ColumnBindings.Single(b => b.ColumnName == "CategoryCode").ColRef, unpivotGet.OutputCols);
+
+        var unionMap1 = colTable.AllocateComputed("u1", intType, false);
+        var unionAll = new RelUnionAll(
+            new RelGet(orders, "o1", EquatableList.Of(oId), EquatableList.Of(new ColumnBinding("OrderId", oId))),
+            new RelGet(regions, "r1", EquatableList.Of(rCode), EquatableList.Of(new ColumnBinding("RegionCode", rCode))),
+            EquatableList.Of(new UnionColumnMap(unionMap1, oId, rCode)));
+        var unionSel = new RelSelect(unionAll, new ScaComp(ComparisonOperator.Equal, new ScaColRef(unionMap1), new ScaConst(5, intType, false)));
+        var unionNorm = QueryNormalizer.Normalize(unionSel, colTable, catalog);
+        var pushedUnion = Assert.IsType<RelUnionAll>(unionNorm);
+        Assert.IsType<RelSelect>(pushedUnion.Left);
+        Assert.IsType<RelSelect>(pushedUnion.Right);
+
+        var lojResidual = new RelJoin(oGet, rGet, JoinKind.LeftOuter,
+            EquatableList.Of(new JoinColPredicate(oReg, rCode, ComparisonOperator.Equal)),
+            ResidualPredicate: new ScaComp(ComparisonOperator.GreaterThan, new ScaColRef(rName), new ScaConst("A", new SqlType(SqlTypeCategory.VarChar), false)));
+        var lojProj = new RelProject(lojResidual, EquatableList.Of(oId, rName), EquatableList<ProjectAssignment>.Empty);
+        var lojNorm = QueryNormalizer.Normalize(lojProj, colTable, catalog);
+        var lojNormJoin = Assert.IsType<RelJoin>(Assert.IsType<RelProject>(lojNorm).Child);
+        Assert.IsType<RelSelect>(lojNormJoin.Right);
+
+        var distinctWithExtra = new RelGroupBy(oGet, EquatableList.Of(oId), EquatableList.Of(oId), HasAggregateExpressions: false);
+        var elimDistinct = JoinEliminator.Eliminate(distinctWithExtra, colTable, catalog);
+        Assert.Equal(ColRefSet.Singleton(oId), LogicalPropertyDeriver.Derive(elimDistinct, colTable).OutputCols);
+
+        var rightAntiEmptyLeft = new RelJoin(new RelConstTableGet(0, EquatableList.Of(oReg)), rGet, JoinKind.RightAntiSemi, EquatableList<JoinColPredicate>.Empty);
+        Assert.IsType<RelGet>(JoinEliminator.Eliminate(rightAntiEmptyLeft, colTable, catalog));
+
+        var rightSemiEmptyLeft = new RelJoin(new RelConstTableGet(0, EquatableList.Of(oReg)), rGet, JoinKind.RightSemi, EquatableList<JoinColPredicate>.Empty);
+        var emptyRightSemi = Assert.IsType<RelConstTableGet>(JoinEliminator.Eliminate(rightSemiEmptyLeft, colTable, catalog));
+        Assert.Equal(0, emptyRightSemi.RowCount);
+
+        var fullOuterEmptyLeft = new RelJoin(new RelConstTableGet(0, EquatableList.Of(oReg)), rGet, JoinKind.FullOuter, EquatableList<JoinColPredicate>.Empty);
+        var fojReq = new RelProject(fullOuterEmptyLeft, EquatableList.Of(oReg, rCode), EquatableList<ProjectAssignment>.Empty);
+        var fojElim = JoinEliminator.Eliminate(fojReq, colTable, catalog);
+        Assert.IsType<RelProject>(Assert.IsType<RelProject>(fojElim).Child);
+
+        var fkCatalog = CatalogBuilder.Build([SqlScriptParser.ParseText("fk4b.sql", """
+            CREATE TABLE dbo.P4 (Id INT NOT NULL PRIMARY KEY);
+            CREATE TABLE dbo.C4 (Id INT NOT NULL PRIMARY KEY, ParentId INT NOT NULL);
+            CREATE TABLE dbo.Other4 (ParentId INT NOT NULL);
+            """)]);
+        fkCatalog.AddForeignKey(new ForeignKeyRelationship("FK_C4_P4", "dbo.C4", "ParentId", "dbo.P4", "Id"));
+        var p4 = fkCatalog.Find("dbo.P4")!;
+        var c4 = fkCatalog.Find("dbo.C4")!;
+        var other4 = fkCatalog.Find("dbo.Other4")!;
+        var p4Id = colTable.AllocateBaseColumn(p4, p4.Columns[0], "p4");
+        var c4Id = colTable.AllocateBaseColumn(c4, c4.Columns[0], "c4");
+        var o4Pid = colTable.AllocateBaseColumn(other4, other4.Columns[0], "other4");
+        var badProjChild = new RelProject(
+            new RelGet(c4, "c4", EquatableList.Of(c4Id), EquatableList.Of(new ColumnBinding("Id", c4Id))),
+            EquatableList.Of(c4Id, o4Pid),
+            EquatableList.Of(new ProjectAssignment(o4Pid, new ScaColRef(o4Pid))));
+        var badSemi = new RelJoin(
+            badProjChild,
+            new RelGet(p4, "p4", EquatableList.Of(p4Id), EquatableList.Of(new ColumnBinding("Id", p4Id))),
+            JoinKind.LeftSemi,
+            EquatableList.Of(new JoinColPredicate(o4Pid, p4Id, ComparisonOperator.Equal)));
+        var keptSemiProj = Assert.IsType<RelProject>(JoinEliminator.Eliminate(
+            new RelProject(badSemi, EquatableList.Of(c4Id), EquatableList<ProjectAssignment>.Empty),
+            colTable,
+            fkCatalog));
+        Assert.IsType<RelJoin>(keptSemiProj.Child);
+    }
+
+    private static List<RelGet> FindAllGets(RelOp op)
+    {
+        var result = new List<RelGet>();
+        void Visit(RelOp n)
+        {
+            switch (n)
+            {
+                case RelGet g:
+                    result.Add(g);
+                    break;
+                case RelSelect s:
+                    Visit(s.Child);
+                    break;
+                case RelProject p:
+                    Visit(p.Child);
+                    break;
+                case RelJoin j:
+                    Visit(j.Left);
+                    Visit(j.Right);
+                    break;
+                case RelGroupBy gb:
+                    Visit(gb.Child);
+                    break;
+                case RelSort so:
+                    Visit(so.Child);
+                    break;
+                case RelSequenceProject sq:
+                    Visit(sq.Child);
+                    break;
+                case RelTop t:
+                    Visit(t.Child);
+                    break;
+                case RelUnionAll u:
+                    Visit(u.Left);
+                    Visit(u.Right);
+                    break;
+                case RelSpool sp:
+                    Visit(sp.Child);
+                    break;
+            }
+        }
+
+        Visit(op);
+        return result;
+    }
 }

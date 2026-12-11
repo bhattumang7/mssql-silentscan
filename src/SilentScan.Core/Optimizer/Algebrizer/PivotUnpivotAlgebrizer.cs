@@ -76,6 +76,7 @@ internal static class PivotUnpivotAlgebrizer
         var alias = unpivot.Alias?.Value ?? $"unpivot_{ctx.ColRefs.Count}";
         localScope = new SqlAlgebrizer.BindScope(outerScope.Parent);
 
+        var unpivotedList = new List<(string Name, ColRefId ColRef)>();
         var unpivotedRefs = new HashSet<ColRefId>();
         SqlType? valueType = null;
         foreach (var inCol in unpivot.InColumns)
@@ -83,6 +84,8 @@ internal static class PivotUnpivotAlgebrizer
             if (inputScope.TryResolve(inCol, out var resolved))
             {
                 unpivotedRefs.Add(resolved);
+                var name = inCol.MultiPartIdentifier?.Identifiers.LastOrDefault()?.Value ?? string.Empty;
+                unpivotedList.Add((name, resolved));
                 valueType ??= ctx.ColRefs.Get(resolved).Type;
             }
         }
@@ -100,28 +103,45 @@ internal static class PivotUnpivotAlgebrizer
         var pivotColName = unpivot.PivotColumn?.Value ?? "PivotCol";
         var valColName = unpivot.ValueColumn?.Value ?? "ValueCol";
 
-        var pivotColRef = ctx.ColRefs.AllocateComputed(
-            pivotColName,
-            new SqlType(SqlTypeCategory.NVarChar, Length: 128),
-            isNullable: false);
-        var valColRef = ctx.ColRefs.AllocateComputed(
-            valColName,
-            valueType,
-            isNullable: true);
+        var pivotColType = new SqlType(SqlTypeCategory.NVarChar, Length: 128);
+        var pivotColRef = ctx.ColRefs.AllocateComputed(pivotColName, pivotColType, isNullable: false);
+        var valColRef = ctx.ColRefs.AllocateComputed(valColName, valueType, isNullable: true);
 
         localScope.AddColumn(alias, pivotColName, pivotColRef);
         localScope.AddColumn(alias, valColName, valColRef);
 
         var constRowCount = Math.Max(1, unpivot.InColumns.Count);
-        var constTable = new RelConstTableGet(constRowCount, EquatableList.Of(pivotColRef, valColRef));
-        var apply = new RelJoin(
+        RelOp rightBranch;
+        if (unpivotedList.Count > 0)
+        {
+            var branches = new List<ScaCaseBranch>(unpivotedList.Count);
+            foreach (var (name, colRef) in unpivotedList)
+            {
+                branches.Add(new ScaCaseBranch(
+                    new ScaComp(ComparisonOperator.Equal, new ScaColRef(pivotColRef), new ScaConst(name, pivotColType, false)),
+                    new ScaColRef(colRef)));
+            }
+
+            var valCase = new ScaCase(EquatableList.From(branches), Else: null);
+            var constTable = new RelConstTableGet(constRowCount, EquatableList.Of(pivotColRef));
+            var innerProj = new RelProject(
+                constTable,
+                EquatableList.Of(pivotColRef, valColRef),
+                EquatableList.Of(new ProjectAssignment(valColRef, valCase)));
+            rightBranch = new RelSelect(innerProj, new ScaIsNull(new ScaColRef(valColRef), IsNotNull: true));
+        }
+        else
+        {
+            var constTable = new RelConstTableGet(constRowCount, EquatableList.Of(pivotColRef, valColRef));
+            rightBranch = new RelSelect(constTable, new ScaIsNull(new ScaColRef(valColRef), IsNotNull: true));
+        }
+
+        return new RelJoin(
             inputOp,
-            constTable,
+            rightBranch,
             JoinKind.Inner,
             EquatableList<JoinColPredicate>.Empty,
             IsApply: true);
-
-        return new RelSelect(apply, new ScaIsNull(new ScaColRef(valColRef), IsNotNull: true));
     }
 
     private static SqlType? InferPivotAggType(string aggName, SqlType? valueType)

@@ -1097,6 +1097,108 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
         Assert.IsNotType<SilentScan.Core.Optimizer.Ir.RelConstTableGet>(notDistinctNorm);
     }
 
+    [Fact]
+    public async Task Unit4b_HavingAggUnionAllAndLojResidualPushdown_MatchSqlServer2025()
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            CREATE TABLE dbo.U4bOrders (Id INT NOT NULL PRIMARY KEY CLUSTERED, RegionCode INT NOT NULL, Pad CHAR(100) NOT NULL DEFAULT 'x');
+            CREATE TABLE dbo.U4bArchive (Id INT NOT NULL PRIMARY KEY CLUSTERED, RegionCode INT NOT NULL, Pad CHAR(100) NOT NULL DEFAULT 'x');
+            CREATE INDEX IX_U4bOrders_Reg ON dbo.U4bOrders (RegionCode);
+            CREATE INDEX IX_U4bArchive_Reg ON dbo.U4bArchive (RegionCode);
+            GO
+            WITH N AS (SELECT TOP (500) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+            INSERT INTO dbo.U4bOrders (Id, RegionCode) SELECT n, n % 50 FROM N;
+            WITH N AS (SELECT TOP (500) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+            INSERT INTO dbo.U4bArchive (Id, RegionCode) SELECT n + 1000, n % 50 FROM N;
+            GO
+            UPDATE STATISTICS dbo.U4bOrders WITH FULLSCAN;
+            UPDATE STATISTICS dbo.U4bArchive WITH FULLSCAN;
+            """,
+            _databaseName);
+
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var ce = CardinalityModelOptions.New(170);
+        var ctx = CostModelContext.Serial(170);
+
+        const string havingAggSql = "SELECT RegionCode, MAX(RegionCode) AS MaxR FROM dbo.U4bOrders GROUP BY RegionCode HAVING MAX(RegionCode) > 10 OPTION (MAXDOP 1);";
+        Assert.True(await CountRowsAsync(connStr, havingAggSql) > 0);
+        var boundHaving = SilentScan.Core.Optimizer.Algebrizer.SqlAlgebrizer.Bind(ParseSelect(havingAggSql), catalog);
+        var normHaving = SilentScan.Core.Optimizer.Algebrizer.QueryNormalizer.Normalize(boundHaving.Root, boundHaving.ColRefs, catalog);
+        var selAboveGb = FindSelects(normHaving).Single();
+        Assert.IsType<SilentScan.Core.Optimizer.Ir.RelGroupBy>(selAboveGb.Child);
+
+        const string unionSeekSql = """
+            SELECT Id FROM (
+                SELECT Id, RegionCode FROM dbo.U4bOrders
+                UNION ALL
+                SELECT Id, RegionCode FROM dbo.U4bArchive
+            ) u
+            WHERE u.RegionCode = 7
+            OPTION (MAXDOP 1);
+            """;
+        Assert.Equal(20, await CountRowsAsync(connStr, unionSeekSql));
+        Assert.True(await HasPhysicalOpAsync(connStr, unionSeekSql, "Index Seek"));
+        var unionPlan = CascadesEngine.Optimize(ParseSelect(unionSeekSql), catalog, ce, ctx);
+        Assert.Contains("Index Seek", unionPlan.Plan!.Signature(), StringComparison.Ordinal);
+
+        const string lojResSeekSql = """
+            SELECT o.Id, a.RegionCode
+            FROM dbo.U4bOrders o
+            LEFT JOIN dbo.U4bArchive a ON o.Id = a.Id AND a.RegionCode = 7
+            WHERE o.Id <= 10
+            OPTION (MAXDOP 1);
+            """;
+        Assert.Equal(10, await CountRowsAsync(connStr, lojResSeekSql));
+        var lojResPlan = CascadesEngine.Optimize(ParseSelect(lojResSeekSql), catalog, ce, ctx);
+        Assert.Equal(10.0, Math.Round(lojResPlan.Plan!.EstimatedRows), 1);
+    }
+
+    private static List<SilentScan.Core.Optimizer.Ir.RelSelect> FindSelects(SilentScan.Core.Optimizer.Ir.RelOp op)
+    {
+        var result = new List<SilentScan.Core.Optimizer.Ir.RelSelect>();
+        void Visit(SilentScan.Core.Optimizer.Ir.RelOp n)
+        {
+            switch (n)
+            {
+                case SilentScan.Core.Optimizer.Ir.RelSelect s:
+                    result.Add(s);
+                    Visit(s.Child);
+                    break;
+                case SilentScan.Core.Optimizer.Ir.RelProject p:
+                    Visit(p.Child);
+                    break;
+                case SilentScan.Core.Optimizer.Ir.RelJoin j:
+                    Visit(j.Left);
+                    Visit(j.Right);
+                    break;
+                case SilentScan.Core.Optimizer.Ir.RelGroupBy gb:
+                    Visit(gb.Child);
+                    break;
+                case SilentScan.Core.Optimizer.Ir.RelSort so:
+                    Visit(so.Child);
+                    break;
+                case SilentScan.Core.Optimizer.Ir.RelSequenceProject sq:
+                    Visit(sq.Child);
+                    break;
+                case SilentScan.Core.Optimizer.Ir.RelTop t:
+                    Visit(t.Child);
+                    break;
+                case SilentScan.Core.Optimizer.Ir.RelUnionAll u:
+                    Visit(u.Left);
+                    Visit(u.Right);
+                    break;
+                case SilentScan.Core.Optimizer.Ir.RelSpool sp:
+                    Visit(sp.Child);
+                    break;
+            }
+        }
+
+        Visit(op);
+        return result;
+    }
+
     private static async Task<bool> HasAnyLogicalOpAsync(string connectionString, string sql, params string[] logicalOps)
     {
         await using var conn = new SqlConnection(connectionString);
