@@ -12,8 +12,6 @@ public sealed class SetOptionMatrix
 {
     public static SetOptionMatrix Instance { get; } = LoadEmbedded();
 
-    private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
-
     private readonly Dictionary<string, SetOptionCell> _byId;
 
     internal SetOptionMatrix(string serverVersion, string probedAtUtc, IReadOnlyList<SetOptionCell> entries)
@@ -37,14 +35,7 @@ public sealed class SetOptionMatrix
 
     private static SetOptionMatrix LoadEmbedded()
     {
-        var assembly = typeof(SetOptionMatrix).Assembly;
-        var resourceName = $"{assembly.GetName().Name}.Rules.SetOptionMatrix.json";
-        using var stream = assembly.GetManifestResourceStream(resourceName)
-            ?? throw new InvalidOperationException($"Embedded resource '{resourceName}' not found - the matrix data is missing from the build.");
-
-        var document = JsonSerializer.Deserialize<MatrixDocument>(stream, JsonOptions)
-            ?? throw new InvalidOperationException("SetOptionMatrix.json deserialized to null.");
-
+        var document = EmbeddedMatrixLoader.Load<MatrixDocument>("SetOptionMatrix.json");
         return new SetOptionMatrix(document.ServerVersion, document.ProbedAtUtc, document.Entries);
     }
 

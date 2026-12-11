@@ -25,8 +25,6 @@ public sealed class BuiltinMatrix
 
     public static BuiltinMatrix Latest { get; } = LoadEmbedded("BuiltinMatrixLatest.json");
 
-    private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
-
     private readonly ILookup<string, BuiltinCell> _byFunction;
 
     internal BuiltinMatrix(string serverVersion, string probedAtUtc, IReadOnlyList<BuiltinCell> entries)
@@ -50,14 +48,7 @@ public sealed class BuiltinMatrix
 
     private static BuiltinMatrix LoadEmbedded(string fileName)
     {
-        var assembly = typeof(BuiltinMatrix).Assembly;
-        var resourceName = $"{assembly.GetName().Name}.Rules.{fileName}";
-        using var stream = assembly.GetManifestResourceStream(resourceName)
-            ?? throw new InvalidOperationException($"Embedded resource '{resourceName}' not found - the matrix data is missing from the build.");
-
-        var document = JsonSerializer.Deserialize<MatrixDocument>(stream, JsonOptions)
-            ?? throw new InvalidOperationException($"{fileName} deserialized to null.");
-
+        var document = EmbeddedMatrixLoader.Load<MatrixDocument>(fileName);
         return new BuiltinMatrix(document.ServerVersion, document.ProbedAtUtc, document.Entries);
     }
 

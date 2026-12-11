@@ -44,8 +44,6 @@ public sealed class AssignMatrix
 {
     public static AssignMatrix Instance { get; } = LoadEmbedded();
 
-    private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
-
     private readonly Dictionary<(string Source, string Target), AssignCellOutcome> _byKey;
 
     internal AssignMatrix(string serverVersion, string probedAtUtc, IReadOnlyList<AssignCellOutcome> entries)
@@ -67,14 +65,7 @@ public sealed class AssignMatrix
 
     private static AssignMatrix LoadEmbedded()
     {
-        var assembly = typeof(AssignMatrix).Assembly;
-        var resourceName = $"{assembly.GetName().Name}.Rules.AssignMatrix.json";
-        using var stream = assembly.GetManifestResourceStream(resourceName)
-            ?? throw new InvalidOperationException($"Embedded resource '{resourceName}' not found - the matrix data is missing from the build.");
-
-        var document = JsonSerializer.Deserialize<MatrixDocument>(stream, JsonOptions)
-            ?? throw new InvalidOperationException("AssignMatrix.json deserialized to null.");
-
+        var document = EmbeddedMatrixLoader.Load<MatrixDocument>("AssignMatrix.json");
         var entries = document.Entries
             .Select(e => new AssignCellOutcome(e.Source, e.Target, e.Variable, e.ColumnAnsiWarningsOn, e.ColumnAnsiWarningsOff))
             .ToList();

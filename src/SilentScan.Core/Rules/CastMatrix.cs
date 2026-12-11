@@ -40,8 +40,6 @@ public sealed class CastMatrix
 {
     public static CastMatrix Instance { get; } = LoadEmbedded();
 
-    private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
-
     private readonly Dictionary<(string Source, string Target), CastCellOutcome> _byKey;
     private readonly Dictionary<string, CastResultType> _resultByTarget;
 
@@ -71,14 +69,7 @@ public sealed class CastMatrix
 
     private static CastMatrix LoadEmbedded()
     {
-        var assembly = typeof(CastMatrix).Assembly;
-        var resourceName = $"{assembly.GetName().Name}.Rules.CastMatrix.json";
-        using var stream = assembly.GetManifestResourceStream(resourceName)
-            ?? throw new InvalidOperationException($"Embedded resource '{resourceName}' not found - the matrix data is missing from the build.");
-
-        var document = JsonSerializer.Deserialize<MatrixDocument>(stream, JsonOptions)
-            ?? throw new InvalidOperationException("CastMatrix.json deserialized to null.");
-
+        var document = EmbeddedMatrixLoader.Load<MatrixDocument>("CastMatrix.json");
         return new CastMatrix(document.ServerVersion, document.ProbedAtUtc, document.Entries, document.ResultTypes);
     }
 

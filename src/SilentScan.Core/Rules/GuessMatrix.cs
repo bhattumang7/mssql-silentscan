@@ -14,8 +14,6 @@ public sealed class GuessMatrix
 
     public static GuessMatrix Instance { get; } = LoadEmbedded();
 
-    private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
-
     private readonly Dictionary<(string Shape, string ColumnType, string Operand, string Estimator), GuessCell> _byKey;
 
     internal GuessMatrix(string serverVersion, string probedAtUtc, long tableRows, IReadOnlyList<GuessCell> entries)
@@ -43,14 +41,7 @@ public sealed class GuessMatrix
 
     private static GuessMatrix LoadEmbedded()
     {
-        var assembly = typeof(GuessMatrix).Assembly;
-        var resourceName = $"{assembly.GetName().Name}.Rules.GuessMatrix.json";
-        using var stream = assembly.GetManifestResourceStream(resourceName)
-            ?? throw new InvalidOperationException($"Embedded resource '{resourceName}' not found - the matrix data is missing from the build.");
-
-        var document = JsonSerializer.Deserialize<MatrixDocument>(stream, JsonOptions)
-            ?? throw new InvalidOperationException("GuessMatrix.json deserialized to null.");
-
+        var document = EmbeddedMatrixLoader.Load<MatrixDocument>("GuessMatrix.json");
         return new GuessMatrix(document.ServerVersion, document.ProbedAtUtc, document.TableRows, document.Entries);
     }
 

@@ -11,8 +11,6 @@ public sealed class OperatorMatrix
 
     public static OperatorMatrix Instance { get; } = LoadEmbedded();
 
-    private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
-
     private readonly Dictionary<(string Left, string Right), OperatorCell> _byKey;
     private readonly Dictionary<string, int> _operatorIndex;
 
@@ -47,14 +45,7 @@ public sealed class OperatorMatrix
 
     private static OperatorMatrix LoadEmbedded()
     {
-        var assembly = typeof(OperatorMatrix).Assembly;
-        var resourceName = $"{assembly.GetName().Name}.Rules.OperatorMatrix.json";
-        using var stream = assembly.GetManifestResourceStream(resourceName)
-            ?? throw new InvalidOperationException($"Embedded resource '{resourceName}' not found - the matrix data is missing from the build.");
-
-        var document = JsonSerializer.Deserialize<MatrixDocument>(stream, JsonOptions)
-            ?? throw new InvalidOperationException("OperatorMatrix.json deserialized to null.");
-
+        var document = EmbeddedMatrixLoader.Load<MatrixDocument>("OperatorMatrix.json");
         return new OperatorMatrix(document.ServerVersion, document.ProbedAtUtc, document.Operators, document.Entries);
     }
 

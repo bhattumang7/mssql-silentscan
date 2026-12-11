@@ -15,8 +15,6 @@ public sealed class SargShapeMatrix
 
     public static SargShapeMatrix Instance { get; } = LoadEmbedded();
 
-    private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
-
     private readonly Dictionary<(string Shape, string ColumnType), SargShapeCell> _byKey;
 
     internal SargShapeMatrix(string serverVersion, string probedAtUtc, IReadOnlyList<SargShapeCell> entries)
@@ -43,14 +41,7 @@ public sealed class SargShapeMatrix
 
     private static SargShapeMatrix LoadEmbedded()
     {
-        var assembly = typeof(SargShapeMatrix).Assembly;
-        var resourceName = $"{assembly.GetName().Name}.Rules.SargShapeMatrix.json";
-        using var stream = assembly.GetManifestResourceStream(resourceName)
-            ?? throw new InvalidOperationException($"Embedded resource '{resourceName}' not found - the matrix data is missing from the build.");
-
-        var document = JsonSerializer.Deserialize<MatrixDocument>(stream, JsonOptions)
-            ?? throw new InvalidOperationException("SargShapeMatrix.json deserialized to null.");
-
+        var document = EmbeddedMatrixLoader.Load<MatrixDocument>("SargShapeMatrix.json");
         return new SargShapeMatrix(document.ServerVersion, document.ProbedAtUtc, document.Entries);
     }
 
