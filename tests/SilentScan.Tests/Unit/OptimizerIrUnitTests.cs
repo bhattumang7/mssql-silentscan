@@ -718,4 +718,55 @@ public sealed class OptimizerIrUnitTests
         Assert.False(colEq.GetDomain(a).AllowsNull);
         Assert.False(colEq.GetDomain(b).AllowsNull);
     }
+
+    [Fact]
+    public void QueryNormalizer_GuardsUnsafeProjectPushdown_AndSimplifiesOuterJoinAfterPushdown()
+    {
+        var catalog = BuildSampleCatalog();
+        var orders = catalog.Find("dbo.Orders")!;
+        var regions = catalog.Find("dbo.Regions")!;
+        var colTable = new ColRefTable();
+
+        var oIdCol = orders.FindColumn("OrderId")!;
+        var oRegCol = orders.FindColumn("RegionCode")!;
+        var rCodeCol = regions.FindColumn("RegionCode")!;
+        var rNameCol = regions.FindColumn("RegionName")!;
+
+        var oId = colTable.AllocateBaseColumn(orders, oIdCol, "o");
+        var oReg = colTable.AllocateBaseColumn(orders, oRegCol, "o");
+        var rCode = colTable.AllocateBaseColumn(regions, rCodeCol, "r");
+        var rName = colTable.AllocateBaseColumn(regions, rNameCol, "r");
+        var randCol = colTable.AllocateComputed("randVal", new SqlType(SqlTypeCategory.Float), false);
+
+        var oGet = new RelGet(orders, "o", EquatableList.Of(oId, oReg),
+            EquatableList.Of(new ColumnBinding("OrderId", oId), new ColumnBinding("RegionCode", oReg)));
+        var rGet = new RelGet(regions, "r", EquatableList.Of(rCode, rName),
+            EquatableList.Of(new ColumnBinding("RegionCode", rCode), new ColumnBinding("RegionName", rName)));
+
+        var projWithRand = new RelProject(
+            oGet,
+            EquatableList.Of(randCol, oId),
+            EquatableList.Of(new ProjectAssignment(randCol, new ScaIntrinsic("RAND", EquatableList<ScalarOp>.Empty))));
+        var unsafeSelect = new RelSelect(
+            projWithRand,
+            new ScaComp(ComparisonOperator.GreaterThan, new ScaColRef(randCol), new ScaConst(0.5, new SqlType(SqlTypeCategory.Float), false)));
+
+        var normalizedUnsafe = QueryNormalizer.Normalize(unsafeSelect, colTable, catalog);
+        Assert.IsType<RelSelect>(normalizedUnsafe);
+        Assert.IsType<RelProject>(((RelSelect)normalizedUnsafe).Child);
+
+        var loj = new RelJoin(oGet, rGet, JoinKind.LeftOuter, EquatableList.Of(new JoinColPredicate(oReg, rCode, ComparisonOperator.Equal)));
+        var projOverLoj = new RelProject(
+            loj,
+            EquatableList.Of(oId, rName),
+            EquatableList<ProjectAssignment>.Empty);
+        var filterOverProj = new RelSelect(
+            projOverLoj,
+            new ScaComp(ComparisonOperator.Equal, new ScaColRef(rName), new ScaConst("East", new SqlType(SqlTypeCategory.VarChar, Length: 50), false)));
+
+        var normalizedLoj = QueryNormalizer.Normalize(filterOverProj, colTable, catalog);
+        var projResult = Assert.IsType<RelProject>(normalizedLoj);
+        var simplifiedJoin = Assert.IsType<RelJoin>(projResult.Child);
+        Assert.Equal(JoinKind.Inner, simplifiedJoin.Kind);
+    }
 }

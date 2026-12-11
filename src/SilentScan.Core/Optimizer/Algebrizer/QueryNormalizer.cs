@@ -14,6 +14,8 @@ public static class QueryNormalizer
         var current = LowerSubqueries(root, colTable);
         current = SimplifyOuterJoins(current, colTable);
         current = PushDownPredicates(current, colTable);
+        current = SimplifyOuterJoins(current, colTable);
+        current = PushDownPredicates(current, colTable);
         current = FoldContradictions(current, colTable, catalog);
         current = JoinEliminator.Eliminate(current, colTable, catalog);
         current = PruneUnusedColumns(current, ColRefSet.Empty);
@@ -207,9 +209,30 @@ public static class QueryNormalizer
                         assignMap[a.OutputCol] = a.Expression;
                     }
 
-                    var rewrittenPred = assignMap.Count > 0 ? RewriteColRefs(sel.Predicate, assignMap) : sel.Predicate;
-                    var pushedChild = PushDownPredicates(new RelSelect(proj.Child, rewrittenPred), colTable);
-                    return proj with { Child = pushedChild };
+                    var pushable = new List<ScalarOp>();
+                    var keepAbove = new List<ScalarOp>();
+                    foreach (var c in conjuncts)
+                    {
+                        if (CanPushConjunctThroughProject(c, assignMap))
+                        {
+                            pushable.Add(assignMap.Count > 0 ? RewriteColRefs(c, assignMap) : c);
+                        }
+                        else
+                        {
+                            keepAbove.Add(c);
+                        }
+                    }
+
+                    RelOp result = proj;
+                    if (pushable.Count > 0)
+                    {
+                        var pushedChild = PushDownPredicates(new RelSelect(proj.Child, CombineConjuncts(pushable)), colTable);
+                        result = proj with { Child = pushedChild };
+                    }
+
+                    return keepAbove.Count > 0
+                        ? new RelSelect(result, CombineConjuncts(keepAbove))
+                        : result;
                 }
 
                 if (child is RelJoin join)
@@ -486,6 +509,44 @@ public static class QueryNormalizer
         ScalarOp.CollectConjuncts(pred, result);
         return result;
     }
+
+    private static bool CanPushConjunctThroughProject(ScalarOp conjunct, IReadOnlyDictionary<ColRefId, ScalarOp> assignMap)
+    {
+        var used = conjunct.UsedColRefs();
+        foreach (var (colRef, expr) in assignMap)
+        {
+            if (used.Contains(colRef) && !IsSafeProjectExpressionForPushdown(expr))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool IsSafeProjectExpressionForPushdown(ScalarOp expr) => expr switch
+    {
+        ScaSubquery or ScaUnsupported => false,
+        ScaIntrinsic fn when fn.FunctionName.Equals("RAND", StringComparison.OrdinalIgnoreCase)
+            || fn.FunctionName.Equals("NEWID", StringComparison.OrdinalIgnoreCase)
+            || fn.FunctionName.Equals("NEWSEQUENTIALID", StringComparison.OrdinalIgnoreCase) => false,
+        ScaIntrinsic fn => fn.Arguments.All(IsSafeProjectExpressionForPushdown),
+        ScaConvert cv => IsSafeProjectExpressionForPushdown(cv.Child),
+        ScaCollate col => IsSafeProjectExpressionForPushdown(col.Child),
+        ScaIsNull isNull => IsSafeProjectExpressionForPushdown(isNull.Child),
+        ScaArithmetic ar => IsSafeProjectExpressionForPushdown(ar.Left) && IsSafeProjectExpressionForPushdown(ar.Right),
+        ScaComp cmp => IsSafeProjectExpressionForPushdown(cmp.Left) && IsSafeProjectExpressionForPushdown(cmp.Right),
+        ScaLogical log => log.Children.All(IsSafeProjectExpressionForPushdown),
+        ScaBetween btw => IsSafeProjectExpressionForPushdown(btw.Column)
+            && IsSafeProjectExpressionForPushdown(btw.Low)
+            && IsSafeProjectExpressionForPushdown(btw.High),
+        ScaInList inl => IsSafeProjectExpressionForPushdown(inl.Column)
+            && inl.Values.All(IsSafeProjectExpressionForPushdown),
+        ScaLike lk => IsSafeProjectExpressionForPushdown(lk.Column) && IsSafeProjectExpressionForPushdown(lk.Pattern),
+        ScaCase cs => cs.Branches.All(b => IsSafeProjectExpressionForPushdown(b.When) && IsSafeProjectExpressionForPushdown(b.Then))
+            && (cs.Else is null || IsSafeProjectExpressionForPushdown(cs.Else)),
+        _ => true,
+    };
 
     private static ScalarOp RewriteColRefs(ScalarOp expr, IReadOnlyDictionary<ColRefId, ScalarOp> map) => expr switch
     {
