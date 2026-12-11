@@ -1230,6 +1230,8 @@ public sealed class TypedPredicateExtractorTests
             "SELECT Col FROM dbo.T WHERE Col NOT BETWEEN N'a' AND N'z';");
 
         Assert.Equal(2, result.TypedFindings.Count);
+        Assert.Contains(result.TypedFindings, f => f.Operator == "<");
+        Assert.Contains(result.TypedFindings, f => f.Operator == ">");
         Assert.DoesNotContain(result.SkippedConstructs, s => s.ConstructKind == "non-seekable operator");
     }
 
@@ -1242,6 +1244,8 @@ public sealed class TypedPredicateExtractorTests
             "SELECT Col FROM dbo.T WHERE NOT (Col BETWEEN N'a' AND N'z');");
 
         Assert.Equal(2, result.TypedFindings.Count);
+        Assert.Contains(result.TypedFindings, f => f.Operator == "<");
+        Assert.Contains(result.TypedFindings, f => f.Operator == ">");
         Assert.DoesNotContain(result.SkippedConstructs, s => s.ConstructKind == "non-seekable operator");
     }
 
@@ -1254,6 +1258,8 @@ public sealed class TypedPredicateExtractorTests
             "SELECT Col FROM dbo.T WHERE NOT (NOT (Col BETWEEN N'a' AND N'z'));");
 
         Assert.Equal(2, result.TypedFindings.Count);
+        Assert.Contains(result.TypedFindings, f => f.Operator == ">=");
+        Assert.Contains(result.TypedFindings, f => f.Operator == "<=");
         Assert.All(result.TypedFindings, f => Assert.Equal(Verdict.ScanForced, f.Verdict));
     }
 
@@ -2938,12 +2944,26 @@ public sealed class TypedPredicateExtractorTests
 
         var result = ExtractAll(
             "CREATE TABLE dbo.Recent (Id INT NOT NULL);",
-            "CREATE TABLE dbo.Archive (Id VARCHAR(20) NOT NULL);",
+            "CREATE TABLE dbo.Archive (Id UNIQUEIDENTIFIER NOT NULL);",
             "CREATE VIEW dbo.vw_Combined AS SELECT Id FROM dbo.Recent UNION ALL SELECT Id FROM dbo.Archive;",
             "SELECT 1 FROM dbo.vw_Combined WHERE Id = 5;");
 
         Assert.Empty(result.TypedFindings);
         Assert.Contains(result.SkippedConstructs, s => s.ConstructKind == "predicate operand" && s.Reason.Contains("UNION view whose branches disagree", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Extract_UnionViewIntAndVarCharBranches_MergesToDominantInt()
+    {
+        var result = ExtractAll(
+            "CREATE TABLE dbo.Recent (Id INT NOT NULL);",
+            "CREATE TABLE dbo.Archive (Id VARCHAR(20) NOT NULL);",
+            "CREATE VIEW dbo.vw_Combined AS SELECT Id FROM dbo.Recent UNION ALL SELECT Id FROM dbo.Archive;",
+            "SELECT 1 FROM dbo.vw_Combined WHERE Id = 5;");
+
+        var finding = Assert.Single(result.TypedFindings);
+        Assert.Equal(Verdict.SeekPreserved, finding.Verdict);
+        Assert.Equal(SqlTypeCategory.Int, finding.Column.Type!.Category);
     }
 
     [Fact]

@@ -97,7 +97,7 @@ public static class ExpressionTypeInferencer
         _ => resolveLeaf(expression),
     };
 
-    private static bool IsJsonReturningFunction(string name) =>
+    internal static bool IsJsonReturningFunction(string name) =>
         string.Equals(name, "JSON_VALUE", StringComparison.OrdinalIgnoreCase)
         || string.Equals(name, "JSON_OBJECT", StringComparison.OrdinalIgnoreCase)
         || string.Equals(name, "JSON_ARRAY", StringComparison.OrdinalIgnoreCase)

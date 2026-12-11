@@ -1865,8 +1865,9 @@ public static class TypedPredicateExtractor
                 return;
             }
 
-            TryAddFinding(node.FirstExpression, node.SecondExpression, ">=", node, walker);
-            TryAddFinding(node.FirstExpression, node.ThirdExpression, "<=", node, walker);
+            var isNotBetween = (node.TernaryExpressionType == BooleanTernaryExpressionType.NotBetween) ^ _negated;
+            TryAddFinding(node.FirstExpression, node.SecondExpression, isNotBetween ? "<" : ">=", node, walker);
+            TryAddFinding(node.FirstExpression, node.ThirdExpression, isNotBetween ? ">" : "<=", node, walker);
         }
 
         public void OnDistinctPredicate(DistinctPredicate node, ModuleWalker walker)

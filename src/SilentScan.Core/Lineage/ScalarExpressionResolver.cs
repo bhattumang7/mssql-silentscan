@@ -123,6 +123,18 @@ public static class ScalarExpressionResolver
             return new ColumnProvenance.Expression(methodType, inputs, context.SourcePath, functionCall.StartLine);
         }
 
+        if (functionCall.ReturnType is [var returnTypeRef] && ExpressionTypeInferencer.IsJsonReturningFunction(name))
+        {
+            var returningType = SqlTypeReferenceResolver.Resolve(
+                returnTypeRef, columnCollation: null, context.TypeAliases, unsizedStringOrBinaryDefaultLength: 30);
+            if (returningType is { IsStringFamily: true, Collation: null } && context.Catalog?.DefaultCollation is { } defaultCollation)
+            {
+                returningType = returningType with { Collation = defaultCollation with { Source = CollationSource.CoercibleDefault } };
+            }
+
+            return new ColumnProvenance.Expression(returningType, inputs, context.SourcePath, functionCall.StartLine);
+        }
+
         if (string.Equals(name, "STRING_AGG", StringComparison.OrdinalIgnoreCase) && functionCall.Parameters.Count == 2)
         {
             var valueType = ColumnProvenanceAnalysis.TryGetScalarType(Resolve(functionCall.Parameters[0], context));
@@ -166,7 +178,9 @@ public static class ScalarExpressionResolver
         }
 
         var derivedType = ExpressionTypeInferencer.Resolve(
-            functionCall, sub => ColumnProvenanceAnalysis.TryGetScalarType(Resolve(sub, context)), context.TypeAliases);
+            functionCall,
+            sub => ReferenceEquals(sub, functionCall) ? null : ColumnProvenanceAnalysis.TryGetScalarType(Resolve(sub, context)),
+            context.TypeAliases);
         return new ColumnProvenance.Expression(derivedType, inputs, context.SourcePath, functionCall.StartLine);
     }
 

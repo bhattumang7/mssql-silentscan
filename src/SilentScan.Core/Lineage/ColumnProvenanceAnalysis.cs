@@ -62,7 +62,8 @@ public static class ColumnProvenanceAnalysis
             }
             else if (agreedType.Category != branchType.Category)
             {
-                if (ExpressionTypeInferencer.MergeBranchTypes([agreedType, branchType]) is not { } merged)
+                if (Rules.ConversionModel.Compare(agreedType, branchType, null) is { ImplicitConversionFails: true }
+                    || ExpressionTypeInferencer.MergeBranchTypes([agreedType, branchType]) is not { } merged)
                 {
                     return false;
                 }

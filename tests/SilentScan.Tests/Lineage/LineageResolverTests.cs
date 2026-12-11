@@ -895,4 +895,59 @@ public sealed class LineageResolverTests
         Assert.Equal(SqlTypeCategory.Int, ColumnProvenanceAnalysis.TryGetScalarType(vecView.FindColumn("DocId")!.Provenance)?.Category);
         Assert.Equal(SqlTypeCategory.Float, ColumnProvenanceAnalysis.TryGetScalarType(vecView.FindColumn("distance")!.Provenance)?.Category);
     }
+
+    [Fact]
+    public void Resolve_JsonReturningAndInlineValuesMergedTypes_FollowEngineTypeRules()
+    {
+        var (_, lineage) = Build(
+            string.Empty,
+            """
+            CREATE VIEW dbo.vw_JsonRet AS
+            SELECT
+                JSON_VALUE(CAST('{"a":1}' AS json), '$.a' RETURNING INT) AS JvInt,
+                JSON_VALUE(CAST('{"a":"hi"}' AS json), '$.a' RETURNING VARCHAR(10)) AS JvVc,
+                JSON_OBJECT('a': 1 RETURNING JSON) AS JoJson;
+            GO
+            CREATE VIEW dbo.vw_Values AS
+            SELECT
+                vs.x AS StrVal,
+                vn.n AS NumVal,
+                vnulls.x AS NullMixedStr,
+                vcast.n AS CastIntVal,
+                vallnull.x AS AllNullVal
+            FROM (VALUES ('a'), ('abc')) AS vs(x)
+            CROSS JOIN (VALUES (1), (1.5)) AS vn(n)
+            CROSS JOIN (VALUES ('abc'), (NULL)) AS vnulls(x)
+            CROSS JOIN (VALUES (CAST(1 AS TINYINT)), (CAST(2 AS BIGINT))) AS vcast(n)
+            CROSS JOIN (VALUES (NULL), (NULL)) AS vallnull(x);
+            """);
+
+        var jsonView = lineage.Find("dbo.vw_JsonRet")!;
+        Assert.Equal(SqlTypeCategory.Int, ColumnProvenanceAnalysis.TryGetScalarType(jsonView.FindColumn("JvInt")!.Provenance)?.Category);
+        var jvVc = ColumnProvenanceAnalysis.TryGetScalarType(jsonView.FindColumn("JvVc")!.Provenance);
+        Assert.NotNull(jvVc);
+        Assert.Equal(SqlTypeCategory.VarChar, jvVc!.Category);
+        Assert.Equal(10, jvVc.Length);
+        Assert.Equal(SqlTypeCategory.Json, ColumnProvenanceAnalysis.TryGetScalarType(jsonView.FindColumn("JoJson")!.Provenance)?.Category);
+
+        var valuesView = lineage.Find("dbo.vw_Values")!;
+        var strVal = ColumnProvenanceAnalysis.TryGetScalarType(valuesView.FindColumn("StrVal")!.Provenance);
+        Assert.NotNull(strVal);
+        Assert.Equal(SqlTypeCategory.VarChar, strVal!.Category);
+        Assert.Equal(3, strVal.Length);
+
+        var numVal = ColumnProvenanceAnalysis.TryGetScalarType(valuesView.FindColumn("NumVal")!.Provenance);
+        Assert.NotNull(numVal);
+        Assert.Equal(SqlTypeCategory.Decimal, numVal!.Category);
+        Assert.Equal(2, numVal.Precision);
+        Assert.Equal(1, numVal.Scale);
+
+        var nullMixedStr = ColumnProvenanceAnalysis.TryGetScalarType(valuesView.FindColumn("NullMixedStr")!.Provenance);
+        Assert.NotNull(nullMixedStr);
+        Assert.Equal(SqlTypeCategory.VarChar, nullMixedStr!.Category);
+        Assert.Equal(3, nullMixedStr.Length);
+
+        Assert.Equal(SqlTypeCategory.BigInt, ColumnProvenanceAnalysis.TryGetScalarType(valuesView.FindColumn("CastIntVal")!.Provenance)?.Category);
+        Assert.Equal(SqlTypeCategory.Int, ColumnProvenanceAnalysis.TryGetScalarType(valuesView.FindColumn("AllNullVal")!.Provenance)?.Category);
+    }
 }

@@ -317,7 +317,7 @@ public static class FromScopeResolver
                 IsViewLayer: false)),
         PredictTableReference predict => ResolvePredictTableReference(predict, context),
         VectorSearchTableReference vectorSearch => ResolveVectorSearchTableReference(vectorSearch, context),
-        InlineDerivedTable inline => ResolveInlineDerivedTable(inline),
+        InlineDerivedTable inline => ResolveInlineDerivedTable(inline, context),
         OpenJsonTableReference openJson => ResolveOpenJsonTableReference(openJson, context),
         GlobalFunctionTableReference globalFunction when GlobalFunctionRowsets.TryResolve(globalFunction, argument => ScalarExpressionResolver.ResolveScalarType(argument, context.OuterScopes ?? [], context.SourcePath, new ScalarExpressionResolver.ScalarTypeContext(null, context.Catalog.TypeAliases, context.Catalog))) is { } rowset =>
             (globalFunction.Alias?.Value ?? globalFunction.Name.Value, new ScopeEntry(rowset, IsViewLayer: false)),
@@ -746,21 +746,76 @@ public static class FromScopeResolver
         return (openJson.Alias?.Value, new ScopeEntry(new ResolvedRelation(QualifiedName: null, columns), IsViewLayer: false));
     }
 
-    private static (string? Alias, ScopeEntry Entry) ResolveInlineDerivedTable(InlineDerivedTable inline)
+    private static (string? Alias, ScopeEntry Entry) ResolveInlineDerivedTable(InlineDerivedTable inline, ResolutionContext context)
     {
+        var typeContext = new ScalarExpressionResolver.ScalarTypeContext(
+            Ledger: null, context.Catalog.TypeAliases, context.Catalog);
+        var scopeChain = context.OuterScopes ?? [];
         var columns = new List<ResolvedColumn>(inline.Columns.Count);
         for (var index = 0; index < inline.Columns.Count; index++)
         {
-            var literalTypes = inline.RowValues
-                .Select(row => index < row.ColumnValues.Count && row.ColumnValues[index] is Literal literal ? LiteralTypeResolver.Resolve(literal) : null)
-                .ToList();
-            var uniformType = literalTypes.Count > 0 && literalTypes.All(t => t is not null && t.Equals(literalTypes[0])) ? literalTypes[0] : null;
+            var mergedType = ResolveInlineValuesColumnType(
+                inline.RowValues, index, scopeChain, context.SourcePath, typeContext, context.Catalog.DefaultCollation);
             columns.Add(new ResolvedColumn(
                 inline.Columns[index].Value,
-                uniformType is not null ? new ColumnProvenance.Declared(uniformType) : new ColumnProvenance.Unknown("VALUES column without a uniform literal type")));
+                mergedType is not null
+                    ? new ColumnProvenance.Declared(mergedType)
+                    : new ColumnProvenance.Unknown("VALUES column without a uniform literal type")));
         }
 
         return (inline.Alias?.Value, new ScopeEntry(new ResolvedRelation(QualifiedName: null, columns), IsViewLayer: false));
+    }
+
+    private static SqlType? ResolveInlineValuesColumnType(
+        IList<RowValue> rows,
+        int columnIndex,
+        IReadOnlyList<(IReadOnlyDictionary<string, ScopeEntry> ByAlias, IReadOnlyList<ScopeEntry> Ordered)> scopeChain,
+        string sourcePath,
+        ScalarExpressionResolver.ScalarTypeContext typeContext,
+        Collation? defaultCollation)
+    {
+        if (rows.Count == 0)
+        {
+            return null;
+        }
+
+        var branches = new List<(ScalarExpression Expression, SqlType? Type)>(rows.Count);
+        var allNullLiterals = true;
+        foreach (var row in rows)
+        {
+            if (columnIndex >= row.ColumnValues.Count)
+            {
+                return null;
+            }
+
+            var cell = row.ColumnValues[columnIndex];
+            if (cell is NullLiteral)
+            {
+                continue;
+            }
+
+            allNullLiterals = false;
+            var cellType = ScalarExpressionResolver.ResolveScalarType(cell, scopeChain, sourcePath, typeContext);
+            if (cellType is null)
+            {
+                return null;
+            }
+
+            branches.Add((cell, cellType));
+        }
+
+        if (allNullLiterals)
+        {
+            return new SqlType(SqlTypeCategory.Int);
+        }
+
+        var merged = ExpressionTypeInferencer.MergeBranchTypes(branches);
+        if (merged is { IsStringFamily: true, Collation: null } && defaultCollation is not null)
+        {
+            merged = merged with { Collation = defaultCollation with { Source = CollationSource.CoercibleDefault } };
+        }
+
+        return merged;
     }
 
     private static (string? Alias, ScopeEntry Entry) ResolveUnsupportedTableReference(TableReference tableReference, ResolutionContext context)
