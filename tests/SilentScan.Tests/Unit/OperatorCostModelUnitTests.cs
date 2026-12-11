@@ -1,7 +1,9 @@
 using SilentScan.Core.Catalog;
+using SilentScan.Core.Optimizer.Cardinality;
 using SilentScan.Core.Optimizer.Cascades;
 using SilentScan.Core.Optimizer.Costing;
 using SilentScan.Core.Optimizer.Engine.Costing;
+using SilentScan.Core.Optimizer.Ir;
 using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Tests.Unit;
@@ -275,5 +277,78 @@ public sealed class OperatorCostModelUnitTests
         var expectedSeekCost = OperatorCostModel.CostRangeScanOrSeek(10.0, 10_000.0, 1000.0, isSeek: true, ctx);
         Assert.Equal(expectedSeekCost.IoCost, goaled.Children[0].Cost.IoCost, 6);
         Assert.Equal(10.0, goaled.Children[0].ActiveRowGoal, 4);
+    }
+
+    [Fact]
+    public void Unit6a_MemoryGrantSortDopScaling_HashAggProbeWidth_RowGoalHashMergeSort_AndSpill()
+    {
+        var parSort = MemoryGrantCalculator.EstimateSortGrant(50_000.0, 64, dop: 4);
+        Assert.Equal((64.0 + 16.0 * 4.0) * 8.0, parSort.RequiredKb, 6);
+
+        var batchTopSort = MemoryGrantCalculator.EstimateSortGrant(500.0, 64, isTopNSort: true, topN: 10, isBatchMode: true, dop: 1);
+        Assert.Equal(152.0, batchTopSort.RequiredKb, 6);
+        Assert.True(batchTopSort.DesiredKb >= 65_536.0);
+
+        var tightCtx = new CostModelContext(
+            EffectiveDop: 4,
+            CostThresholdForParallelism: 5,
+            AvailableMemoryBytes: 512.0 * 1024.0 * 1024.0,
+            CompatibilityLevel: 170);
+        var wideChild = new PhysicalPlanNode(
+            PhysicalOperatorKind.TableScan, "Scan", 500_000.0, 400,
+            new OperatorCost(1.0, 0.5, 1.5), []) { IsParallel = true };
+        var narrowHashAgg = new PhysicalPlanNode(
+            PhysicalOperatorKind.HashAggregate, "Hash Match (Aggregate)", 5_000.0, 16,
+            new OperatorCost(0.0, 0.2, 1.7), [wideChild]) { IsParallel = true };
+        var expectedHashSpill = MemoryGrantCalculator.EstimateHashSpillIo(5_000.0, 16, 500_000.0, 400, 1024.0, dop: 4) / 4.0;
+        var aggGrant = EngineMemoryGrantModel.ComputeGrantForNode(narrowHashAgg, tightCtx, availableGrantOverrideKb: 1024.0);
+        Assert.Equal(expectedHashSpill, aggGrant.EstimatedSpillIoCost, 6);
+
+        var table = new CatalogTable(
+            "dbo", "T6a", CatalogTableKind.Table,
+            [new CatalogColumn("Id", new SqlType(SqlTypeCategory.Int), false, false, false, false)],
+            [new CatalogIndex("PK_T6a", CatalogIndexKind.PrimaryKey, true, ["Id"], [], IsClustered: true, PageCount: 500)],
+            "t6a.sql", 1, RowCount: 10_000, DataPageCount: 500);
+        var scanLeft = new PhysicalPlanNode(
+            PhysicalOperatorKind.ClusteredIndexScan, "ScanL", 10_000.0, 16,
+            OperatorCostModel.CostRangeScanOrSeek(10_000.0, 10_000.0, 500.0, isSeek: false, CostModelContext.Serial(170)),
+            [], new PhysicalPlanMetadata(table, table.Indexes[0]));
+        var scanRight = new PhysicalPlanNode(
+            PhysicalOperatorKind.ClusteredIndexScan, "ScanR", 10_000.0, 16,
+            OperatorCostModel.CostRangeScanOrSeek(10_000.0, 10_000.0, 500.0, isSeek: false, CostModelContext.Serial(170)),
+            [], new PhysicalPlanMetadata(table, table.Indexes[0]));
+        var hashJoin = new PhysicalPlanNode(
+            PhysicalOperatorKind.HashJoin, "Hash Match (Inner Join)", 10_000.0, 32,
+            OperatorCostModel.CostHashJoin(
+                new JoinChildInput(scanLeft.Cost, 10_000.0, 16),
+                new JoinChildInput(scanRight.Cost, 10_000.0, 16),
+                10_000.0, CostModelContext.Serial(170)),
+            [scanLeft, scanRight],
+            new PhysicalPlanMetadata(JoinKind: JoinKind.Inner));
+        var goaledHash = EngineCostingPipeline.ApplyRowGoal(hashJoin, 10.0, CostModelContext.Serial(170));
+        Assert.Equal(10.0, goaledHash.EstimatedRows, 4);
+        Assert.True(goaledHash.Children[1].ActiveRowGoal > 0.0 && goaledHash.Children[1].Cost.SubtreeCost < scanRight.Cost.SubtreeCost);
+        Assert.True(goaledHash.Cost.SubtreeCost < hashJoin.Cost.SubtreeCost);
+
+        var mergeJoin = new PhysicalPlanNode(
+            PhysicalOperatorKind.MergeJoin, "Merge Join (Inner Join)", 10_000.0, 32,
+            OperatorCostModel.CostMergeJoin(
+                new JoinChildInput(scanLeft.Cost, 10_000.0, 16),
+                new JoinChildInput(scanRight.Cost, 10_000.0, 16),
+                10_000.0, CostModelContext.Serial(170)),
+            [scanLeft, scanRight],
+            new PhysicalPlanMetadata(JoinKind: JoinKind.Inner));
+        var goaledMerge = EngineCostingPipeline.ApplyRowGoal(mergeJoin, 10.0, CostModelContext.Serial(170));
+        Assert.Equal(10.0, goaledMerge.EstimatedRows, 4);
+        Assert.True(goaledMerge.Children[0].ActiveRowGoal > 0.0 && goaledMerge.Children[1].ActiveRowGoal > 0.0);
+        Assert.True(goaledMerge.Cost.SubtreeCost < mergeJoin.Cost.SubtreeCost);
+
+        var blockingSort = new PhysicalPlanNode(
+            PhysicalOperatorKind.Sort, "Sort", 10_000.0, 16,
+            OperatorCostModel.CostSort(scanLeft.Cost, 10_000.0, 16, CostModelContext.Serial(170)),
+            [scanLeft]);
+        var goaledSort = EngineCostingPipeline.ApplyRowGoal(blockingSort, 10.0, CostModelContext.Serial(170));
+        Assert.Equal(0.0, goaledSort.Children[0].ActiveRowGoal, 4);
+        Assert.Equal(scanLeft.Cost.SubtreeCost, goaledSort.Children[0].Cost.SubtreeCost, 6);
     }
 }

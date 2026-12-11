@@ -1,10 +1,12 @@
 using System.Globalization;
 using System.Xml.Linq;
 using Microsoft.Data.SqlClient;
+using SilentScan.Core.Optimizer.Algebrizer;
 using SilentScan.Core.Optimizer.Cardinality;
 using SilentScan.Core.Optimizer.Cascades;
 using SilentScan.Core.Optimizer.Costing;
 using SilentScan.Core.Optimizer.Engine;
+using SilentScan.Core.Optimizer.Engine.Costing;
 using SilentScan.Core.Optimizer.Migration;
 using SilentScan.Core.Parsing;
 using SilentScan.Core.Reporting;
@@ -1358,6 +1360,63 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
         Assert.DoesNotContain("Sort", ourAlias.Plan!.Signature(), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Unit6a_ParallelismInhibitionAndSortMemoryGrant_MatchSqlServer2025()
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            CREATE TABLE dbo.U6aItems (Id INT NOT NULL PRIMARY KEY CLUSTERED, V INT NOT NULL, Pad CHAR(200) NOT NULL DEFAULT 'x');
+            GO
+            WITH N AS (SELECT TOP (5000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+            INSERT INTO dbo.U6aItems (Id, V) SELECT n, (n * 37) % 1000 FROM N;
+            GO
+            UPDATE STATISTICS dbo.U6aItems WITH FULLSCAN;
+            """,
+            _databaseName);
+
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var parCtx = new CostModelContext(4, 5, 1024.0 * 1024.0 * 1024.0, CompatibilityLevel: 170);
+
+        foreach (var serialSql in new[]
+        {
+            "SELECT MAX(OBJECT_NAME(Id)) FROM dbo.U6aItems OPTION (QUERYTRACEON 8649);",
+            "SELECT COUNT(*) FROM dbo.U6aItems WHERE OBJECT_NAME(Id) LIKE 'a%' OPTION (QUERYTRACEON 8649);",
+            "SELECT COUNT(*) FROM dbo.U6aItems WHERE OBJECT_NAME(Id) BETWEEN 'a' AND 'z' OPTION (QUERYTRACEON 8649);",
+            "SELECT COUNT(*) FROM dbo.U6aItems WHERE CAST(SESSION_CONTEXT(N'k') AS INT) = 1 OPTION (QUERYTRACEON 8649, QUERYTRACEON 11042);",
+            "SELECT COUNT(*) FROM dbo.U6aItems WHERE CAST(SESSION_CONTEXT(N'k') AS INT) = 1 OPTION (QUERYTRACEON 8649, USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_140'));",
+        })
+        {
+            var xml = await CaptureShowplanAsync(connStr, serialSql);
+            Assert.Contains("NonParallelPlanReason=\"NonParallelizableIntrinsicFunction\"", xml, StringComparison.Ordinal);
+            var bound = SqlAlgebrizer.Bind(ParseSelect(serialSql), catalog);
+            Assert.Equal(
+                EngineNonParallelReason.NonParallelIntrinsic,
+                EngineCostingPipeline.EvaluateParallelEligibility(bound.Root, catalog, parCtx, bound.QueryHints));
+        }
+
+        const string parallelSessionCtxSql = "SELECT COUNT(*) FROM dbo.U6aItems WHERE CAST(SESSION_CONTEXT(N'k') AS INT) = 1 OPTION (QUERYTRACEON 8649);";
+        var parXml = await CaptureShowplanAsync(connStr, parallelSessionCtxSql);
+        Assert.DoesNotContain("NonParallelPlanReason=", parXml, StringComparison.Ordinal);
+        var parBound = SqlAlgebrizer.Bind(ParseSelect(parallelSessionCtxSql), catalog);
+        Assert.Equal(
+            EngineNonParallelReason.None,
+            EngineCostingPipeline.EvaluateParallelEligibility(parBound.Root, catalog, parCtx, parBound.QueryHints));
+
+        const string sortGrantSql = "SELECT V, COUNT(*) AS c FROM dbo.U6aItems GROUP BY V OPTION (ORDER GROUP, MAXDOP 4, QUERYTRACEON 8649, USE HINT('ENABLE_PARALLEL_PLAN_PREFERENCE'));";
+        var sortXml = await CaptureShowplanAsync(connStr, sortGrantSql, actualExecutionPlan: true);
+        var doc = XDocument.Parse(sortXml);
+        var grantInfo = doc.Descendants().First(e => e.Name.LocalName == "MemoryGrantInfo");
+        var serialReqKb = double.Parse(grantInfo.Attribute("SerialRequiredMemory")!.Value, CultureInfo.InvariantCulture);
+        var serialDesKb = double.Parse(grantInfo.Attribute("SerialDesiredMemory")!.Value, CultureInfo.InvariantCulture);
+        var parReqKb = double.Parse(grantInfo.Attribute("RequiredMemory")!.Value, CultureInfo.InvariantCulture);
+        var parDesKb = double.Parse(grantInfo.Attribute("DesiredMemory")!.Value, CultureInfo.InvariantCulture);
+        Assert.Equal(512.0, serialReqKb, 1);
+        Assert.Equal(serialDesKb - serialReqKb, parDesKb - parReqKb, 1);
+        var sortGrant = MemoryGrantCalculator.EstimateSortGrant(5000.0, 11, dop: 4);
+        Assert.Equal((64.0 + 16.0 * 4.0) * 8.0, sortGrant.RequiredKb, 4);
+    }
+
     private static async Task<int> CountScalarIntAsync(string connectionString, string sql)
     {
         await using var conn = new SqlConnection(connectionString);
@@ -1367,13 +1426,14 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
         return Convert.ToInt32(await cmd.ExecuteScalarAsync(), CultureInfo.InvariantCulture);
     }
 
-    private static async Task<string> CaptureShowplanAsync(string connectionString, string sql)
+    private static async Task<string> CaptureShowplanAsync(string connectionString, string sql, bool actualExecutionPlan = false)
     {
+        var setKeyword = actualExecutionPlan ? "STATISTICS XML" : "SHOWPLAN_XML";
         await using var conn = new SqlConnection(connectionString);
         await conn.OpenAsync();
         await using (var onCmd = conn.CreateCommand())
         {
-            onCmd.CommandText = "SET SHOWPLAN_XML ON;";
+            onCmd.CommandText = $"SET {setKeyword} ON;";
             await onCmd.ExecuteNonQueryAsync();
         }
 
@@ -1381,12 +1441,24 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
         {
             await using var cmd = conn.CreateCommand();
             cmd.CommandText = sql;
-            return (string)(await cmd.ExecuteScalarAsync())!;
+            if (!actualExecutionPlan)
+            {
+                return (string)(await cmd.ExecuteScalarAsync())!;
+            }
+
+            await using var reader = await cmd.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+            {
+            }
+
+            Assert.True(await reader.NextResultAsync());
+            Assert.True(await reader.ReadAsync());
+            return reader.GetString(0);
         }
         finally
         {
             await using var offCmd = conn.CreateCommand();
-            offCmd.CommandText = "SET SHOWPLAN_XML OFF;";
+            offCmd.CommandText = $"SET {setKeyword} OFF;";
             await offCmd.ExecuteNonQueryAsync();
         }
     }

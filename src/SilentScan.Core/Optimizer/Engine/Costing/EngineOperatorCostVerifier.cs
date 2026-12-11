@@ -38,20 +38,31 @@ public static class EngineOperatorCostVerifier
         ArgumentNullException.ThrowIfNull(node);
         ArgumentNullException.ThrowIfNull(ctx);
 
-        if (!ctx.BatchModeEnabled || compatibilityLevel < 150)
+        if (node.Kind is not (PhysicalOperatorKind.HashJoin or PhysicalOperatorKind.HashAggregate or PhysicalOperatorKind.Sort))
         {
             return false;
         }
 
-        if (node.EstimatedRows < CostConstants.BatchModeRowstoreThreshold)
+        if (node.Kind == PhysicalOperatorKind.HashJoin
+            && node.Details.JoinPredicates is { Count: > 0 } preds
+            && !preds.Any(p => p.Operator == SilentScan.Core.Optimizer.Cardinality.ComparisonOperator.Equal))
         {
             return false;
         }
 
-        return node.Kind is PhysicalOperatorKind.HashJoin
-            or PhysicalOperatorKind.HashAggregate
-            or PhysicalOperatorKind.Sort;
+        if (HasColumnstoreDescendant(node) && ctx.ColumnstoreBatchModeEnabled && compatibilityLevel >= 110)
+        {
+            return true;
+        }
+
+        return ctx.BatchModeEnabled
+            && compatibilityLevel >= 150
+            && node.EstimatedRows >= CostConstants.BatchModeRowstoreThreshold;
     }
+
+    private static bool HasColumnstoreDescendant(PhysicalPlanNode node) =>
+        node.Details.Index is { IsColumnstore: true, IsDisabled: false }
+        || node.Children.Any(HasColumnstoreDescendant);
 
     private static double ComputeBottomUp(
         PhysicalPlanNode node,

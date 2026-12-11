@@ -1553,7 +1553,7 @@ public sealed class CascadesOptimizerUnitTests
         Assert.Equal(fullSort.CpuCost, top10Sort.CpuCost, precision: 6);
         var parSort = OperatorCostModel.CostSort(OperatorCost.Zero, 200_000.0, 24, parRowCtx);
         Assert.InRange(parSort.IoCost, CostConstants.SortIoPerPage / 4.0 - 1e-6, CostConstants.SortIoPerPage / 4.0 + 1e-6);
-        Assert.Equal(fullSort.MemoryGrantKb + 3.0 * 512.0, parSort.MemoryGrantKb, precision: 2);
+        Assert.Equal(fullSort.MemoryGrantKb + 512.0, parSort.MemoryGrantKb, precision: 2);
 
         var correlatedTop = CascadesEngine.Optimize(
             ParseSelect("SELECT s.Id, b.Id FROM dbo.P4Small s INNER JOIN (SELECT TOP (5) Id, K FROM dbo.P4Big ORDER BY Id) b ON s.K = b.K OPTION (LOOP JOIN, FORCE ORDER);"),

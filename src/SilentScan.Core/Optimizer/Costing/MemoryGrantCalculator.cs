@@ -14,6 +14,26 @@ public static class MemoryGrantCalculator
     {
         var safeBytes = Math.Max(8, avgRowBytes);
         var safeDop = Math.Max(1, dop);
+        var safeRows = Math.Max(1.0, estimatedRows);
+
+        if (isBatchMode)
+        {
+            const double batchRequiredPages = 19.0;
+            const double batchMinFloorKb = 65536.0;
+            var adjRows = Math.Clamp(safeRows, 100_000.0, 35_184_372_088_832.0);
+            if (isTopNSort && topN is > 0)
+            {
+                adjRows = Math.Min(adjRows, topN.Value);
+            }
+
+            var dataKb = Math.Ceiling((adjRows * safeBytes) / 1024.0);
+            var batchSerialReqKb = batchRequiredPages * 8.0;
+            var batchSerialDesKb = batchSerialReqKb + Math.Max(batchMinFloorKb, dataKb * 1.5);
+            return new MemoryGrantEstimate(
+                RequiredKb: batchSerialReqKb * safeDop,
+                DesiredKb: batchSerialDesKb + (safeDop - 1) * batchSerialReqKb);
+        }
+
         if (isTopNSort && topN is > 0 and <= 100)
         {
             var rowsPerPage = safeBytes < 8095 ? Math.Max(1.0, Math.Floor(8096.0 / (safeBytes + 2.0))) : 1.0;
@@ -21,34 +41,25 @@ public static class MemoryGrantCalculator
             var topAddPages = Math.Max(1.0, Math.Floor(topReqPages / 20.0));
             var topSerialReqKb = Math.Max(1.0, topReqPages) * 8.0;
             var topSerialDesKb = Math.Max(1.0, topReqPages + topAddPages) * 8.0;
+            var totalTopReqKb = safeDop == 1 ? topSerialReqKb : topSerialReqKb * (safeDop + 1);
             return new MemoryGrantEstimate(
-                RequiredKb: topSerialReqKb * safeDop,
-                DesiredKb: topSerialDesKb + (safeDop - 1) * topSerialReqKb);
+                RequiredKb: totalTopReqKb,
+                DesiredKb: safeDop == 1 ? topSerialDesKb : totalTopReqKb + topAddPages * 8.0 * (safeDop + 1));
         }
 
-        var safeRows = Math.Max(1.0, estimatedRows);
-        if (isBatchMode)
-        {
-            const double batchRequiredKb = 152.0;
-            const double batchMinFloorKb = 65536.0;
-            var dataKb = Math.Ceiling((safeRows * safeBytes) / 1024.0);
-            var batchSerialDesKb = batchRequiredKb + Math.Max(batchMinFloorKb, dataKb * 1.5);
-            return new MemoryGrantEstimate(
-                RequiredKb: batchRequiredKb * safeDop,
-                DesiredKb: batchSerialDesKb + (safeDop - 1) * batchRequiredKb);
-        }
-
-        const double requiredPages = 64.0;
+        const double reqSerialPages = 64.0;
+        const double reqPerDopPages = 16.0;
         var basePages = Math.Ceiling(safeRows / 204.0)
             + Math.Ceiling((safeRows * safeBytes) / CostConstants.PageSizeBytes);
         var multiplier = basePages >= 384.0 ? 1.25 : 2.0;
         var additionalPages = basePages * multiplier;
-        var serialReqKb = requiredPages * 8.0;
-        var serialDesKb = (requiredPages + additionalPages) * 8.0;
+        var totalReqPages = safeDop == 1 ? reqSerialPages : reqSerialPages + safeDop * reqPerDopPages;
+        var requiredKb = totalReqPages * 8.0;
+        var desiredKb = (totalReqPages + additionalPages) * 8.0;
 
         return new MemoryGrantEstimate(
-            RequiredKb: serialReqKb * safeDop,
-            DesiredKb: serialDesKb + (safeDop - 1) * serialReqKb);
+            RequiredKb: requiredKb,
+            DesiredKb: desiredKb);
     }
 
     private const double HashEntryOverheadBytes = 120.0;

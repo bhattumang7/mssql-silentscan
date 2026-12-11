@@ -52,8 +52,9 @@ public static class EngineMemoryGrantModel
                 var cappedDesired = Math.Min(maxServerGrantKb, grant.DesiredKb);
                 var effAvail = availableGrantOverrideKb ?? maxServerGrantKb;
                 var childRows = node.Children.Count > 0 ? node.Children[0].EstimatedRows : node.EstimatedRows;
+                var childRowBytes = node.Children.Count > 0 ? node.Children[0].AverageRowBytes : node.AverageRowBytes;
                 var spill = MemoryGrantCalculator.EstimateHashSpillIo(
-                    node.EstimatedRows, node.AverageRowBytes, childRows, node.AverageRowBytes, effAvail, dop) / dop;
+                    node.EstimatedRows, node.AverageRowBytes, childRows, childRowBytes, effAvail, dop) / dop;
                 if (node.IsBatchMode)
                 {
                     spill /= 3.0;

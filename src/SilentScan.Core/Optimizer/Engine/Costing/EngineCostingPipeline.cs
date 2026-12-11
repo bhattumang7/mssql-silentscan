@@ -61,7 +61,8 @@ public static class EngineCostingPipeline
         }
 
         var hintList = hints as IList<OptimizerHint> ?? (hints is null ? [] : [.. hints]);
-        if (StatementHints.QueryTraceOnFlags(hintList).Contains(8687))
+        var traceFlags = StatementHints.QueryTraceOnFlags(hintList);
+        if (traceFlags.Contains(8687) || (catalog.EnabledGlobalTraceFlags?.Contains(8687) ?? false))
         {
             return EngineNonParallelReason.TraceFlag8687;
         }
@@ -71,7 +72,9 @@ public static class EngineCostingPipeline
             return EngineNonParallelReason.NonInlineableScalarUdf;
         }
 
-        if (TreeContainsNonParallelIntrinsic(root, catalog))
+        var effectiveCompatLevel = StatementHints.CompatibilityLevelOverride(hintList) ?? ctx.CompatibilityLevel;
+        var hasTf11042 = traceFlags.Contains(11042) || (catalog.EnabledGlobalTraceFlags?.Contains(11042) ?? false);
+        if (TreeContainsNonParallelIntrinsic(root, catalog, effectiveCompatLevel, hasTf11042))
         {
             return EngineNonParallelReason.NonParallelIntrinsic;
         }
@@ -79,46 +82,58 @@ public static class EngineCostingPipeline
         return EngineNonParallelReason.None;
     }
 
-    private static bool TreeContainsNonParallelIntrinsic(RelOp op, DatabaseCatalog? catalog) => op switch
+    private static bool TreeContainsNonParallelIntrinsic(RelOp op, DatabaseCatalog? catalog, int effectiveCompatLevel, bool hasTf11042) => op switch
     {
-        RelSelect sel => ScalarContainsNonParallelIntrinsic(sel.Predicate, catalog) || TreeContainsNonParallelIntrinsic(sel.Child, catalog),
-        RelProject proj => proj.Assignments.Any(a => ScalarContainsNonParallelIntrinsic(a.Expression, catalog)) || TreeContainsNonParallelIntrinsic(proj.Child, catalog),
-        RelJoin join => (join.ResidualPredicate is not null && ScalarContainsNonParallelIntrinsic(join.ResidualPredicate, catalog))
-            || TreeContainsNonParallelIntrinsic(join.Left, catalog)
-            || TreeContainsNonParallelIntrinsic(join.Right, catalog),
-        RelGroupBy gb => TreeContainsNonParallelIntrinsic(gb.Child, catalog),
-        RelSort sort => TreeContainsNonParallelIntrinsic(sort.Child, catalog),
-        RelSequenceProject seq => TreeContainsNonParallelIntrinsic(seq.Child, catalog),
-        RelTop top => TreeContainsNonParallelIntrinsic(top.Child, catalog),
-        RelSpool sp => TreeContainsNonParallelIntrinsic(sp.Child, catalog),
-        RelUnionAll u => TreeContainsNonParallelIntrinsic(u.Left, catalog) || TreeContainsNonParallelIntrinsic(u.Right, catalog),
+        RelSelect sel => ScalarContainsNonParallelIntrinsic(sel.Predicate, catalog, effectiveCompatLevel, hasTf11042)
+            || TreeContainsNonParallelIntrinsic(sel.Child, catalog, effectiveCompatLevel, hasTf11042),
+        RelProject proj => proj.Assignments.Any(a => ScalarContainsNonParallelIntrinsic(a.Expression, catalog, effectiveCompatLevel, hasTf11042))
+            || TreeContainsNonParallelIntrinsic(proj.Child, catalog, effectiveCompatLevel, hasTf11042),
+        RelJoin join => (join.ResidualPredicate is not null && ScalarContainsNonParallelIntrinsic(join.ResidualPredicate, catalog, effectiveCompatLevel, hasTf11042))
+            || TreeContainsNonParallelIntrinsic(join.Left, catalog, effectiveCompatLevel, hasTf11042)
+            || TreeContainsNonParallelIntrinsic(join.Right, catalog, effectiveCompatLevel, hasTf11042),
+        RelGroupBy gb => TreeContainsNonParallelIntrinsic(gb.Child, catalog, effectiveCompatLevel, hasTf11042),
+        RelSort sort => TreeContainsNonParallelIntrinsic(sort.Child, catalog, effectiveCompatLevel, hasTf11042),
+        RelSequenceProject seq => TreeContainsNonParallelIntrinsic(seq.Child, catalog, effectiveCompatLevel, hasTf11042),
+        RelTop top => TreeContainsNonParallelIntrinsic(top.Child, catalog, effectiveCompatLevel, hasTf11042),
+        RelSpool sp => TreeContainsNonParallelIntrinsic(sp.Child, catalog, effectiveCompatLevel, hasTf11042),
+        RelUnionAll u => TreeContainsNonParallelIntrinsic(u.Left, catalog, effectiveCompatLevel, hasTf11042)
+            || TreeContainsNonParallelIntrinsic(u.Right, catalog, effectiveCompatLevel, hasTf11042),
         _ => false,
     };
 
-    private static bool ScalarContainsNonParallelIntrinsic(ScalarOp expr, DatabaseCatalog? catalog) => expr switch
+    private static bool ScalarContainsNonParallelIntrinsic(ScalarOp expr, DatabaseCatalog? catalog, int effectiveCompatLevel, bool hasTf11042) => expr switch
     {
-        ScaIntrinsic fn => IsNonParallelIntrinsic(fn.FunctionName, catalog)
-            || fn.Arguments.Any(a => ScalarContainsNonParallelIntrinsic(a, catalog)),
-        ScaComp cmp => ScalarContainsNonParallelIntrinsic(cmp.Left, catalog) || ScalarContainsNonParallelIntrinsic(cmp.Right, catalog),
-        ScaLogical log => log.Children.Any(c => ScalarContainsNonParallelIntrinsic(c, catalog)),
-        ScaArithmetic ar => ScalarContainsNonParallelIntrinsic(ar.Left, catalog) || ScalarContainsNonParallelIntrinsic(ar.Right, catalog),
-        ScaConvert cv => ScalarContainsNonParallelIntrinsic(cv.Child, catalog),
-        ScaCollate cl => ScalarContainsNonParallelIntrinsic(cl.Child, catalog),
-        ScaIsNull isNull => ScalarContainsNonParallelIntrinsic(isNull.Child, catalog),
-        ScaInList inList => ScalarContainsNonParallelIntrinsic(inList.Column, catalog)
-            || inList.Values.Any(v => ScalarContainsNonParallelIntrinsic(v, catalog)),
-        ScaSubquery sub => (sub.LeftExpr is not null && ScalarContainsNonParallelIntrinsic(sub.LeftExpr, catalog))
-            || TreeContainsNonParallelIntrinsic(sub.Subquery, catalog),
-        ScaCase cs => cs.Branches.Any(b => ScalarContainsNonParallelIntrinsic(b.When, catalog) || ScalarContainsNonParallelIntrinsic(b.Then, catalog))
-            || (cs.Else is not null && ScalarContainsNonParallelIntrinsic(cs.Else, catalog)),
+        ScaIntrinsic fn => IsNonParallelIntrinsic(fn.FunctionName, effectiveCompatLevel, hasTf11042)
+            || fn.Arguments.Any(a => ScalarContainsNonParallelIntrinsic(a, catalog, effectiveCompatLevel, hasTf11042)),
+        ScaComp cmp => ScalarContainsNonParallelIntrinsic(cmp.Left, catalog, effectiveCompatLevel, hasTf11042)
+            || ScalarContainsNonParallelIntrinsic(cmp.Right, catalog, effectiveCompatLevel, hasTf11042),
+        ScaLogical log => log.Children.Any(c => ScalarContainsNonParallelIntrinsic(c, catalog, effectiveCompatLevel, hasTf11042)),
+        ScaArithmetic ar => ScalarContainsNonParallelIntrinsic(ar.Left, catalog, effectiveCompatLevel, hasTf11042)
+            || ScalarContainsNonParallelIntrinsic(ar.Right, catalog, effectiveCompatLevel, hasTf11042),
+        ScaConvert cv => ScalarContainsNonParallelIntrinsic(cv.Child, catalog, effectiveCompatLevel, hasTf11042),
+        ScaCollate cl => ScalarContainsNonParallelIntrinsic(cl.Child, catalog, effectiveCompatLevel, hasTf11042),
+        ScaIsNull isNull => ScalarContainsNonParallelIntrinsic(isNull.Child, catalog, effectiveCompatLevel, hasTf11042),
+        ScaAggFunc agg => agg.Argument is not null && ScalarContainsNonParallelIntrinsic(agg.Argument, catalog, effectiveCompatLevel, hasTf11042),
+        ScaLike like => ScalarContainsNonParallelIntrinsic(like.Column, catalog, effectiveCompatLevel, hasTf11042)
+            || ScalarContainsNonParallelIntrinsic(like.Pattern, catalog, effectiveCompatLevel, hasTf11042),
+        ScaBetween btw => ScalarContainsNonParallelIntrinsic(btw.Column, catalog, effectiveCompatLevel, hasTf11042)
+            || ScalarContainsNonParallelIntrinsic(btw.Low, catalog, effectiveCompatLevel, hasTf11042)
+            || ScalarContainsNonParallelIntrinsic(btw.High, catalog, effectiveCompatLevel, hasTf11042),
+        ScaInList inList => ScalarContainsNonParallelIntrinsic(inList.Column, catalog, effectiveCompatLevel, hasTf11042)
+            || inList.Values.Any(v => ScalarContainsNonParallelIntrinsic(v, catalog, effectiveCompatLevel, hasTf11042)),
+        ScaSubquery sub => (sub.LeftExpr is not null && ScalarContainsNonParallelIntrinsic(sub.LeftExpr, catalog, effectiveCompatLevel, hasTf11042))
+            || TreeContainsNonParallelIntrinsic(sub.Subquery, catalog, effectiveCompatLevel, hasTf11042),
+        ScaCase cs => cs.Branches.Any(b => ScalarContainsNonParallelIntrinsic(b.When, catalog, effectiveCompatLevel, hasTf11042)
+                || ScalarContainsNonParallelIntrinsic(b.Then, catalog, effectiveCompatLevel, hasTf11042))
+            || (cs.Else is not null && ScalarContainsNonParallelIntrinsic(cs.Else, catalog, effectiveCompatLevel, hasTf11042)),
         _ => false,
     };
 
-    private static bool IsNonParallelIntrinsic(string functionName, DatabaseCatalog? catalog) =>
+    private static bool IsNonParallelIntrinsic(string functionName, int effectiveCompatLevel, bool hasTf11042) =>
         ForcedSerialScanner.NonParallelizableIntrinsicFunctionNames.Contains(functionName)
         || string.Equals(functionName, "@@TRANCOUNT", StringComparison.OrdinalIgnoreCase)
         || (string.Equals(functionName, "SESSION_CONTEXT", StringComparison.OrdinalIgnoreCase)
-            && ((catalog?.CompatibilityLevel ?? int.MaxValue) < 150 || (catalog?.EnabledGlobalTraceFlags?.Contains(11042) ?? false)));
+            && (effectiveCompatLevel < 150 || hasTf11042));
 
     public static PhysicalPlanNode ApplyRowGoal(
         PhysicalPlanNode plan,
@@ -220,13 +235,47 @@ public static class EngineCostingPipeline
                 };
             }
 
-            case PhysicalOperatorKind.StreamAggregate or PhysicalOperatorKind.ParallelExchange when node.Children.Count == 1:
+            case PhysicalOperatorKind.StreamAggregate when node.Children.Count == 1:
             {
                 var child = node.Children[0];
                 var childGoal = PhysicalProperties.CalculateChildRowGoal(child.EstimatedRows, node.EstimatedRows, activeGoal);
                 var newChild = childGoal > 0.0 ? ApplyRowGoalCore(child, childGoal, ctx) : child;
+                var outRows = Math.Min(node.EstimatedRows, activeGoal);
+                var newCost = OperatorCostModel.CostStreamAggregate(
+                    newChild.Cost,
+                    newChild.EstimatedRows,
+                    outRows,
+                    node.Details.HasAggregateExpressions,
+                    effCtx);
                 return node with
                 {
+                    EstimatedRows = outRows,
+                    Cost = newCost,
+                    Children = [newChild],
+                    ActiveRowGoal = activeGoal,
+                };
+            }
+
+            case PhysicalOperatorKind.ParallelExchange when node.Children.Count == 1:
+            {
+                var child = node.Children[0];
+                var childGoal = PhysicalProperties.CalculateChildRowGoal(child.EstimatedRows, node.EstimatedRows, activeGoal);
+                var newChild = childGoal > 0.0 ? ApplyRowGoalCore(child, childGoal, ctx) : child;
+                var outRows = Math.Min(node.EstimatedRows, activeGoal);
+                var newCost = OperatorCostModel.CostExchange(
+                    newChild.Cost,
+                    outRows,
+                    node.AverageRowBytes,
+                    node.Details.ExchangeOutputColumns,
+                    Math.Max(2, ctx.EffectiveDop),
+                    new ExchangeOptions(
+                        IsOrderPreserving: node.DeliveredOrder.Count > 0,
+                        HashKeyColumns: node.Details.ExchangeHashKeyColumns,
+                        HashKeyBytes: node.Details.ExchangeHashKeyBytes));
+                return node with
+                {
+                    EstimatedRows = outRows,
+                    Cost = newCost,
                     Children = [newChild],
                     ActiveRowGoal = activeGoal,
                 };
@@ -236,11 +285,55 @@ public static class EngineCostingPipeline
             {
                 var build = node.Children[0];
                 var probe = node.Children[1];
-                var probeGoal = PhysicalProperties.CalculateChildRowGoal(probe.EstimatedRows, node.EstimatedRows, activeGoal);
+                var joinKind = node.Details.JoinKind ?? JoinKind.Inner;
+                var probeGoal = Rules.EngineAccessHelper.ResolveHashJoinProbeRowGoal(joinKind, activeGoal) > 0.0
+                    ? PhysicalProperties.CalculateChildRowGoal(probe.EstimatedRows, node.EstimatedRows, activeGoal)
+                    : 0.0;
                 var newProbe = probeGoal > 0.0 ? ApplyRowGoalCore(probe, probeGoal, ctx) : probe;
+                var outRows = Math.Min(node.EstimatedRows, activeGoal);
+                var newCost = OperatorCostModel.CostHashJoin(
+                    new JoinChildInput(build.Cost, build.EstimatedRows, build.AverageRowBytes),
+                    new JoinChildInput(newProbe.Cost, newProbe.EstimatedRows, newProbe.AverageRowBytes),
+                    outRows,
+                    effCtx,
+                    new HashJoinOptions(
+                        HashKeyColumns: Math.Max(1, node.Details.JoinPredicates?.Count ?? node.Details.KeyColumnCount),
+                        IsFullOuter: joinKind == JoinKind.FullOuter,
+                        BatchMode: node.IsBatchMode));
                 return node with
                 {
+                    EstimatedRows = outRows,
+                    Cost = newCost,
                     Children = [build, newProbe],
+                    ActiveRowGoal = activeGoal,
+                };
+            }
+
+            case PhysicalOperatorKind.MergeJoin when node.Children.Count == 2:
+            {
+                var left = node.Children[0];
+                var right = node.Children[1];
+                var leftGoal = PhysicalProperties.CalculateChildRowGoal(left.EstimatedRows, node.EstimatedRows, activeGoal);
+                var rightGoal = PhysicalProperties.CalculateChildRowGoal(right.EstimatedRows, node.EstimatedRows, activeGoal);
+                var newLeft = leftGoal > 0.0 ? ApplyRowGoalCore(left, leftGoal, ctx) : left;
+                var newRight = rightGoal > 0.0 ? ApplyRowGoalCore(right, rightGoal, ctx) : right;
+                var outRows = Math.Min(node.EstimatedRows, activeGoal);
+                var joinKind = node.Details.JoinKind ?? JoinKind.Inner;
+                var newCost = OperatorCostModel.CostMergeJoin(
+                    new JoinChildInput(newLeft.Cost, newLeft.EstimatedRows, newLeft.AverageRowBytes),
+                    new JoinChildInput(newRight.Cost, newRight.EstimatedRows, newRight.AverageRowBytes),
+                    outRows,
+                    effCtx,
+                    new MergeJoinOptions(
+                        IsManyToMany: node.Details.IsManyToMany,
+                        DistinctGroups: node.Details.MergeDistinctGroups ?? Math.Max(1.0, Math.Min(newLeft.EstimatedRows, newRight.EstimatedRows)),
+                        RightRowsPerGroup: node.Details.MergeRightRowsPerGroup,
+                        IsFullOuter: joinKind == JoinKind.FullOuter));
+                return node with
+                {
+                    EstimatedRows = outRows,
+                    Cost = newCost,
+                    Children = [newLeft, newRight],
                     ActiveRowGoal = activeGoal,
                 };
             }
@@ -253,7 +346,7 @@ public static class EngineCostingPipeline
                 var newOuter = outerGoal > 0.0 ? ApplyRowGoalCore(outer, outerGoal, ctx) : outer;
 
                 var isSemi = node.Details.JoinKind is JoinKind.LeftSemi or JoinKind.LeftAntiSemi;
-                var newInner = isSemi ? ApplyRowGoalCore(inner, 1.0, ctx) : inner;
+                var newInner = isSemi && inner.EstimatedRows > 1.0 ? ApplyRowGoalCore(inner, 1.0, ctx) : inner;
 
                 var innerRowsPerExec = Math.Max(1.0, activeGoal / Math.Max(1.0, newOuter.EstimatedRows));
                 var newCost = OperatorCostModel.CostNestedLoopsJoin(
@@ -333,6 +426,15 @@ public static class EngineCostingPipeline
                     ActiveRowGoal = topGoal,
                 };
             }
+
+            case PhysicalOperatorKind.Sort:
+            case PhysicalOperatorKind.HashAggregate:
+            case PhysicalOperatorKind.TableSpool:
+                return node with
+                {
+                    EstimatedRows = Math.Min(node.EstimatedRows, activeGoal),
+                    ActiveRowGoal = activeGoal,
+                };
 
             default:
                 return node with { ActiveRowGoal = activeGoal };
