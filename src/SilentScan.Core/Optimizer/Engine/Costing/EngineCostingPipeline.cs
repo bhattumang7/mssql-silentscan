@@ -170,61 +170,7 @@ public static class EngineCostingPipeline
         ArgumentNullException.ThrowIfNull(plan);
         ArgumentNullException.ThrowIfNull(ctx);
 
-        var localGrant = EstimateLocalOperatorGrantKb(plan, ctx);
-        if (plan.Children.Count == 0)
-        {
-            return localGrant;
-        }
-
-        if (plan.Kind is PhysicalOperatorKind.HashJoin or PhysicalOperatorKind.MergeJoin or PhysicalOperatorKind.NestedLoopsJoin)
-        {
-            var leftGrant = ComputeCompiledMemoryGrantKb(plan.Children[0], ctx);
-            var rightGrant = plan.Children.Count > 1 ? ComputeCompiledMemoryGrantKb(plan.Children[1], ctx) : 0.0;
-            return localGrant + Math.Max(leftGrant, rightGrant);
-        }
-
-        var childMax = 0.0;
-        foreach (var child in plan.Children)
-        {
-            childMax = Math.Max(childMax, ComputeCompiledMemoryGrantKb(child, ctx));
-        }
-
-        return localGrant + childMax;
-    }
-
-    private static double EstimateLocalOperatorGrantKb(PhysicalPlanNode plan, CostModelContext ctx)
-    {
-        var dop = plan.IsParallel ? Math.Max(1, ctx.EffectiveDop) : 1;
-        return plan.Kind switch
-        {
-            PhysicalOperatorKind.Sort => MemoryGrantCalculator.EstimateSortGrant(
-                plan.Details.IsTopNSort && plan.Details.TopN is > 0 and <= 100
-                    ? Math.Min(plan.EstimatedRows, plan.Details.TopN.Value)
-                    : plan.EstimatedRows,
-                plan.AverageRowBytes,
-                plan.Details.IsTopNSort,
-                plan.Details.TopN,
-                plan.IsBatchMode,
-                dop).DesiredKb,
-
-            PhysicalOperatorKind.HashAggregate => MemoryGrantCalculator.EstimateHashGrant(
-                plan.EstimatedRows,
-                plan.AverageRowBytes,
-                isBatchMode: plan.IsBatchMode,
-                isHashJoin: false,
-                dop: dop).DesiredKb,
-
-            PhysicalOperatorKind.HashJoin when plan.Children.Count >= 2 => MemoryGrantCalculator.EstimateHashGrant(
-                plan.Children[0].EstimatedRows,
-                plan.Children[0].AverageRowBytes,
-                plan.Children[1].EstimatedRows,
-                plan.Children[1].AverageRowBytes,
-                plan.IsBatchMode,
-                isHashJoin: true,
-                dop: dop).DesiredKb,
-
-            _ => 0.0,
-        };
+        return EngineMemoryGrantModel.ComputeTreeGrant(plan, ctx).DesiredMemoryKb;
     }
 
     private static PhysicalPlanNode ApplyRowGoalCore(
