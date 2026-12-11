@@ -1313,6 +1313,131 @@ public sealed class OptimizerIrUnitTests
         Assert.Contains(updProps.Tables, t => t.QualifiedName == "dbo.Regions");
     }
 
+    [Fact]
+    public void Unit5a_FojLasjNullProjWindowOrderPermAndEnforcerPhysics_MatchEngine()
+    {
+        var catalog = BuildSampleCatalog();
+        var orders = catalog.Find("dbo.Orders")!;
+        var regions = catalog.Find("dbo.Regions")!;
+        var colTable = new ColRefTable();
+        var oId = colTable.AllocateBaseColumn(orders, orders.Columns[0], "o");
+        var oReg = colTable.AllocateBaseColumn(orders, orders.Columns[1], "o");
+        var rCode = colTable.AllocateBaseColumn(regions, regions.Columns[0], "r");
+        var rName = colTable.AllocateBaseColumn(regions, regions.Columns[2], "r");
+        var oGet = new RelGet(orders, "o", EquatableList.Of(oId, oReg),
+            EquatableList.Of(new ColumnBinding("OrderId", oId), new ColumnBinding("RegionCode", oReg)));
+        var rGet = new RelGet(regions, "r", EquatableList.Of(rCode, rName),
+            EquatableList.Of(new ColumnBinding("RegionCode", rCode), new ColumnBinding("RegionName", rName)));
+
+        var foj = new RelJoin(oGet, rGet, JoinKind.FullOuter, EquatableList.Of(new JoinColPredicate(oReg, rCode, ComparisonOperator.Equal)));
+        var ce170 = CardinalityModelOptions.New(170);
+        var costCtx = CostModelContext.From(catalog, statementMaxDop: 4);
+        var memo = new EngineMemo(colTable, catalog);
+        var fojGroupId = memo.InsertRelOp(foj, ce170);
+        var fojGroup = memo.GetGroup(fojGroupId);
+        var ruleCtx = new EngineRuleContext(
+            memo, fojGroupId, EngineStage.Search2, ce170, costCtx,
+            RequiredProperties.AnySerial, true, true, true,
+            false, false, false, (_, _) => null);
+        var fojSub = Assert.Single(new FojToLojUnionLasjRule().Apply(fojGroup.Expressions[0], ruleCtx));
+        var unionOp = Assert.IsType<RelUnionAll>(fojSub.LogicalExpr!.Op);
+        var lasjGroup = memo.GetGroup(fojSub.LogicalExpr.ChildGroupIds[1]);
+        Assert.IsType<RelProject>(lasjGroup.Expressions[0].Op);
+        Assert.True(ColRefSet.From(unionOp.ColumnMappings.Select(m => m.RightCol)).IsSubsetOf(lasjGroup.Properties.OutputCols));
+        Assert.Empty(LogicalPropertyDeriver.Derive(unionOp, colTable).OuterRefs.ToList());
+        var lojGroup = memo.GetGroup(fojSub.LogicalExpr.ChildGroupIds[0]);
+        Assert.IsType<RelSpool>(memo.GetGroup(lojGroup.Expressions[0].ChildGroupIds[0]).Expressions[0].Op);
+
+        var scanPlan = new DeliveredPlan(
+            new PhysicalPlanNode(PhysicalOperatorKind.IndexScan, "Index Scan (IX)", 1000, 16, new OperatorCost(0.1, 0.1, 0.2, 0, 0), [], new PhysicalPlanMetadata())
+            {
+                IsParallel = true,
+                DeliveredOrder = [new SortKey("A", false)],
+            },
+            EquatableList.Of(new ColRefSortKey(oId, false)),
+            ColRefSet.Empty,
+            IsParallel: true,
+            IsBatchMode: false);
+        var enforcedParallelBack = EnginePropertyEnforcer.Enforce(
+            scanPlan,
+            new RequiredProperties(EquatableList.Of(new ColRefSortKey(oId, true)), Parallel: true),
+            ColRefEquivalenceClasses.Empty,
+            colTable,
+            costCtx);
+        Assert.Equal(PhysicalOperatorKind.Sort, enforcedParallelBack.Node.Kind);
+
+        var serialFilterOverScan = new DeliveredPlan(
+            new PhysicalPlanNode(PhysicalOperatorKind.Filter, "Filter", 1000, 16, new OperatorCost(0.1, 0.1, 0.2, 0, 0),
+                [new PhysicalPlanNode(PhysicalOperatorKind.IndexScan, "Index Scan (IX)", 1000, 16, new OperatorCost(0.1, 0.1, 0.2, 0, 0), [], new PhysicalPlanMetadata())],
+                new PhysicalPlanMetadata())
+            {
+                IsParallel = false,
+            },
+            EquatableList.Of(new ColRefSortKey(oId, false)),
+            ColRefSet.Empty,
+            IsParallel: false,
+            IsBatchMode: false);
+        var enforcedSerialFilterBack = EnginePropertyEnforcer.Enforce(
+            serialFilterOverScan,
+            new RequiredProperties(EquatableList.Of(new ColRefSortKey(oId, true)), Parallel: false),
+            ColRefEquivalenceClasses.Empty,
+            colTable,
+            costCtx);
+        Assert.Equal(PhysicalOperatorKind.Filter, enforcedSerialFilterBack.Node.Kind);
+
+        var serialUnordered = new DeliveredPlan(
+            new PhysicalPlanNode(PhysicalOperatorKind.TableScan, "Table Scan", 1000, 16, new OperatorCost(0.1, 0.1, 0.2, 0, 0), [], new PhysicalPlanMetadata()),
+            EquatableList<ColRefSortKey>.Empty,
+            ColRefSet.Empty,
+            IsParallel: false,
+            IsBatchMode: false);
+        var enforcedDistSort = EnginePropertyEnforcer.Enforce(
+            serialUnordered,
+            new RequiredProperties(EquatableList.Of(new ColRefSortKey(oId, false)), Parallel: true),
+            ColRefEquivalenceClasses.Empty,
+            colTable,
+            costCtx);
+        Assert.Equal(PhysicalOperatorKind.Sort, enforcedDistSort.Node.Kind);
+        Assert.Equal(PhysicalOperatorKind.ParallelExchange, enforcedDistSort.Node.Children[0].Kind);
+        Assert.True(enforcedDistSort.Node.IsParallel);
+
+        var winCatalog = CatalogBuilder.Build([SqlScriptParser.ParseText("w5a.sql", """
+            CREATE TABLE dbo.W5a (Id INT NOT NULL PRIMARY KEY CLUSTERED, A INT NOT NULL, B INT NOT NULL, C INT NOT NULL, Pad CHAR(200) NOT NULL DEFAULT 'x');
+            CREATE INDEX IX_W5a ON dbo.W5a (B DESC, A DESC, C ASC);
+            """)]);
+        var wRes = CascadesEngine.Optimize(
+            ParseSelect("SELECT Id, ROW_NUMBER() OVER (PARTITION BY A, B ORDER BY C DESC) AS rn FROM dbo.W5a ORDER BY B, A OPTION (MAXDOP 1);"),
+            winCatalog,
+            ce170,
+            CostModelContext.Serial(170));
+        Assert.False(wRes.IsUnmodeled);
+        Assert.DoesNotContain("Sort", wRes.Plan!.Signature(), StringComparison.Ordinal);
+
+        var cciCatalog = new DatabaseCatalog { CompatibilityLevel = 130 };
+        var intType = new SqlType(SqlTypeCategory.Int);
+        var cciTable = new CatalogTable(
+            "dbo",
+            "Cci5a",
+            CatalogTableKind.Table,
+            [
+                new CatalogColumn("Id", intType, false, false, false, false),
+                new CatalogColumn("K", intType, false, false, false, false),
+                new CatalogColumn("V", intType, false, false, false, false),
+            ],
+            [new CatalogIndex("CCI_Cci5a", CatalogIndexKind.Index, false, [], [], IsClustered: true, IsColumnstore: true, PageCount: 500)],
+            "dbo.Cci5a",
+            0,
+            RowCount: 50000,
+            DataPageCount: 500);
+        cciCatalog.AddOrReplace(cciTable);
+        var cciRes = CascadesEngine.Optimize(
+            ParseSelect("SELECT SUM(V) OVER (PARTITION BY K) AS S FROM dbo.Cci5a OPTION (MAXDOP 1);"),
+            cciCatalog,
+            CardinalityModelOptions.New(130),
+            CostModelContext.From(cciCatalog, statementMaxDop: 1));
+        Assert.Contains("Batch", cciRes.Plan!.Signature(), StringComparison.Ordinal);
+    }
+
     private static List<RelGet> FindAllGets(RelOp op)
     {
         var result = new List<RelGet>();

@@ -1225,6 +1225,95 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
         Assert.Equal(2, updProps.Tables.Count);
     }
 
+    [Fact]
+    public async Task Unit5a_WindowSortElisionPermutedBackwards_AndBatchWindowCompat130_MatchSqlServer2025()
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            CREATE TABLE dbo.U5aWin (Id INT NOT NULL PRIMARY KEY CLUSTERED, A INT NOT NULL, B INT NOT NULL, C INT NOT NULL, Pad CHAR(200) NOT NULL DEFAULT 'x');
+            CREATE INDEX IX_U5aWin ON dbo.U5aWin (B DESC, A DESC, C ASC);
+            CREATE TABLE dbo.U5aCci (Id INT NOT NULL, K INT NOT NULL, V INT NOT NULL);
+            CREATE CLUSTERED COLUMNSTORE INDEX CCI_U5aCci ON dbo.U5aCci;
+            GO
+            WITH N AS (SELECT TOP (2000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+            INSERT INTO dbo.U5aWin (Id, A, B, C) SELECT n, n % 10, n % 5, n FROM N;
+            WITH N AS (SELECT TOP (5000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+            INSERT INTO dbo.U5aCci (Id, K, V) SELECT n, n % 20, n FROM N;
+            GO
+            UPDATE STATISTICS dbo.U5aWin WITH FULLSCAN;
+            UPDATE STATISTICS dbo.U5aCci WITH FULLSCAN;
+            """,
+            _databaseName);
+
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+
+        const string winSql = "SELECT Id, ROW_NUMBER() OVER (PARTITION BY A, B ORDER BY C DESC) AS rn FROM dbo.U5aWin ORDER BY B, A OPTION (MAXDOP 1);";
+        Assert.False(await HasPhysicalOpAsync(connStr, winSql, "Sort"));
+        var ourWin = CascadesEngine.Optimize(ParseSelect(winSql), catalog, CardinalityModelOptions.New(170), CostModelContext.Serial(170));
+        Assert.DoesNotContain("Sort", ourWin.Plan!.Signature(), StringComparison.Ordinal);
+
+        const string parallelBackSql = "SELECT Id, Pad FROM dbo.U5aWin ORDER BY B ASC, A ASC, C DESC OPTION (QUERYTRACEON 8649);";
+        var serverXml = await CaptureShowplanAsync(connStr, parallelBackSql);
+        var serverDoc = XDocument.Parse(serverXml);
+        XNamespace ns = "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
+        var hasParallelBackwardScan = serverDoc.Descendants(ns + "RelOp")
+            .Any(e => (string?)e.Attribute("Parallel") is "1" or "true"
+                && e.Elements(ns + "IndexScan").Any(s => (string?)s.Attribute("ScanDirection") == "BACKWARD"));
+        Assert.False(hasParallelBackwardScan);
+
+        await ExecuteSqlAsync(connStr, "ALTER DATABASE CURRENT SET COMPATIBILITY_LEVEL = 130;");
+        var cat130 = await new LiveCatalogReader(connStr).ReadAsync();
+        const string cciSql = "SELECT SUM(V) OVER (PARTITION BY K) AS s FROM dbo.U5aCci OPTION (MAXDOP 1);";
+        var winMode130 = await GetOperatorExecutionModeAsync(connStr, cciSql, "Window Aggregate");
+        Assert.Equal("Batch", winMode130);
+        var ourCci130 = CascadesEngine.Optimize(ParseSelect(cciSql), cat130, CardinalityModelOptions.New(130), CostModelContext.From(cat130, statementMaxDop: 1));
+        Assert.Contains("Batch", ourCci130.Plan!.Signature(), StringComparison.Ordinal);
+    }
+
+    private static async Task<string> CaptureShowplanAsync(string connectionString, string sql)
+    {
+        await using var conn = new SqlConnection(connectionString);
+        await conn.OpenAsync();
+        await using (var onCmd = conn.CreateCommand())
+        {
+            onCmd.CommandText = "SET SHOWPLAN_XML ON;";
+            await onCmd.ExecuteNonQueryAsync();
+        }
+
+        try
+        {
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = sql;
+            return (string)(await cmd.ExecuteScalarAsync())!;
+        }
+        finally
+        {
+            await using var offCmd = conn.CreateCommand();
+            offCmd.CommandText = "SET SHOWPLAN_XML OFF;";
+            await offCmd.ExecuteNonQueryAsync();
+        }
+    }
+
+    private static async Task<string?> GetOperatorExecutionModeAsync(string connectionString, string sql, string physicalOp)
+    {
+        var xml = await CaptureShowplanAsync(connectionString, sql);
+        var doc = XDocument.Parse(xml);
+        XNamespace ns = "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
+        return doc.Descendants(ns + "RelOp")
+            .FirstOrDefault(e => (string?)e.Attribute("PhysicalOp") == physicalOp)
+            ?.Attribute("EstimatedExecutionMode")?.Value;
+    }
+
+    private static async Task ExecuteSqlAsync(string connectionString, string sql)
+    {
+        await using var conn = new SqlConnection(connectionString);
+        await conn.OpenAsync();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = sql;
+        await cmd.ExecuteNonQueryAsync();
+    }
+
     private static List<SilentScan.Core.Optimizer.Ir.RelGroupBy> FindGroupBys(SilentScan.Core.Optimizer.Ir.RelOp op)
     {
         var result = new List<SilentScan.Core.Optimizer.Ir.RelGroupBy>();

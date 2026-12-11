@@ -255,6 +255,14 @@ public static class CascadesEngine
                             {
                                 if (group.TryAddExpression(newExpr))
                                 {
+                                    foreach (var newChildId in newExpr.ChildGroupIds)
+                                    {
+                                        if (!exploredGroups.Contains(newChildId))
+                                        {
+                                            stack.Push(new ExploreGroupTask(newChildId, ee.Stage));
+                                        }
+                                    }
+
                                     stack.Push(new ExploreExprTask(ee.GroupId, newExpr, ee.Stage));
                                 }
                             }

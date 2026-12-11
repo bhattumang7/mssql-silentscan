@@ -22,15 +22,45 @@ public sealed class WindowSortElisionRule : IEngineRule
     public IEnumerable<EngineSubstitute> Apply(EngineGroupExpr expr, EngineRuleContext context)
     {
         var seq = (RelSequenceProject)expr.Op;
-        var childId = expr.ChildGroupIds[0];
-        var group = context.Group;
-        var parallel = context.RequiredProperties.Parallel && context.CostContext.EffectiveDop > 1;
-        var ctx = parallel ? context.CostContext : context.CostContext with { EffectiveDop = 1 };
+        return WindowSortHelper.ApplyRowMode(
+            seq,
+            expr.ChildGroupIds[0],
+            context,
+            seq.IsWindowAggregate ? "Window Spool" : "Sequence Project");
+    }
+}
 
+internal static class WindowSortHelper
+{
+    public static EquatableList<ColRefSortKey> BuildRequiredOrder(RelSequenceProject seq, RequiredProperties parentReq)
+    {
         var reqKeys = new List<ColRefSortKey>(seq.PartitionByCols.Count + seq.OrderBy.Count);
+        var addedPart = new HashSet<ColRefId>();
+        var partSet = seq.PartitionByCols.ToHashSet();
+
+        if (partSet.Count > 0 && parentReq.RequiredOrder.Count > 0)
+        {
+            var prefixLimit = Math.Min(parentReq.RequiredOrder.Count, partSet.Count);
+            for (var i = 0; i < prefixLimit; i++)
+            {
+                var reqKey = parentReq.RequiredOrder[i];
+                if (partSet.Contains(reqKey.ColRef) && addedPart.Add(reqKey.ColRef))
+                {
+                    reqKeys.Add(reqKey);
+                }
+                else
+                {
+                    break;
+                }
+            }
+        }
+
         foreach (var p in seq.PartitionByCols)
         {
-            reqKeys.Add(new ColRefSortKey(p));
+            if (addedPart.Add(p))
+            {
+                reqKeys.Add(new ColRefSortKey(p));
+            }
         }
 
         foreach (var o in seq.OrderBy)
@@ -38,8 +68,37 @@ public sealed class WindowSortElisionRule : IEngineRule
             reqKeys.Add(o);
         }
 
-        var sortOrder = EquatableList.From(reqKeys);
-        var rowGoal = context.RequiredProperties.RowGoal > 0.0 && seq.IsRowNumber
+        return EquatableList.From(reqKeys);
+    }
+
+    public static EquatableList<ColRefSortKey> ComputeDeliveredOrder(
+        EquatableList<ColRefSortKey> childDelivered,
+        EquatableList<ColRefSortKey> sortOrder,
+        EquatableList<ColRefSortKey> parentReqOrder)
+    {
+        if (parentReqOrder.Count > 0
+            && childDelivered.Count >= parentReqOrder.Count
+            && RequiredProperties.OrderSatisfies(childDelivered, parentReqOrder, ColRefSet.Empty, ColRefEquivalenceClasses.Empty, allowBackwardScan: true))
+        {
+            return childDelivered;
+        }
+
+        return childDelivered.Count > sortOrder.Count ? childDelivered : sortOrder;
+    }
+
+    public static IEnumerable<EngineSubstitute> ApplyRowMode(
+        RelSequenceProject seq,
+        int childId,
+        EngineRuleContext context,
+        string description)
+    {
+        var group = context.Group;
+        var parallel = context.RequiredProperties.Parallel && context.CostContext.EffectiveDop > 1;
+        var ctx = parallel ? context.CostContext : context.CostContext with { EffectiveDop = 1 };
+
+        var sortOrder = BuildRequiredOrder(seq, context.RequiredProperties);
+        var supportsRowGoal = !seq.IsWindowAggregate || (seq.PartitionByCols.Count == 0 && !seq.HasFramingClause);
+        var rowGoal = context.RequiredProperties.RowGoal > 0.0 && supportsRowGoal
             ? context.RequiredProperties.RowGoal
             : 0.0;
 
@@ -53,7 +112,7 @@ public sealed class WindowSortElisionRule : IEngineRule
         var cost = OperatorCostModel.CostComputeScalar(childPlan.Node.Cost, effectiveRows, ctx);
         var node = new PhysicalPlanNode(
             PhysicalOperatorKind.Filter,
-            seq.IsWindowAggregate ? "Window Spool" : "Sequence Project",
+            description,
             effectiveRows,
             group.AverageRowBytes,
             cost,
@@ -63,7 +122,8 @@ public sealed class WindowSortElisionRule : IEngineRule
             IsParallel = parallel,
         };
 
+        var delivered = ComputeDeliveredOrder(childPlan.DeliveredOrder, sortOrder, context.RequiredProperties.RequiredOrder);
         yield return EngineSubstitute.FromPhysical(
-            new DeliveredPlan(node, sortOrder, childPlan.EqualityBound, parallel, IsBatchMode: false));
+            new DeliveredPlan(node, delivered, childPlan.EqualityBound, parallel, IsBatchMode: false));
     }
 }

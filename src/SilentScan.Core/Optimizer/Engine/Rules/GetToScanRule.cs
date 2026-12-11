@@ -90,7 +90,7 @@ public sealed class GetToScanRule : IEngineRule
 
             var csPages = Math.Max(1.0, EngineAccessHelper.EstimateIndexPages(table, cs, totalPages) * 0.25);
             var baseCost = OperatorCostModel.CostRangeScanOrSeek(effectiveRows, totalRows, csPages, isSeek: hasRowGoal, ctx);
-            var batchMode = ctx.BatchModeEnabled;
+            var batchMode = ctx.BatchModeEnabled || ctx.ColumnstoreBatchModeEnabled;
             var batchCpu = baseCost.CpuCost / (parallel ? CostConstants.BatchModeCpuSpeedup : CostConstants.BatchModeSerialCpuSpeedup);
             var csCost = batchMode
                 ? baseCost with { CpuCost = batchCpu, SubtreeCost = baseCost.IoCost + batchCpu }
@@ -137,7 +137,8 @@ public sealed class GetToScanRule : IEngineRule
                         order,
                         context.RequiredProperties.RequiredOrder,
                         ColRefSet.Empty,
-                        group.Properties.EquivalenceClasses))
+                        group.Properties.EquivalenceClasses,
+                        allowBackwardScan: !parallel))
                 {
                     continue;
                 }

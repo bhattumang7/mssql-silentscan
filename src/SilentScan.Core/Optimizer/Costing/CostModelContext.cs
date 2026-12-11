@@ -8,7 +8,8 @@ public sealed record CostModelContext(
     double AvailableMemoryBytes,
     int CompatibilityLevel = 160,
     bool BatchModeEnabled = false,
-    double EstimatedPagesCached = 26214.4)
+    double EstimatedPagesCached = 26214.4,
+    bool ColumnstoreBatchModeEnabled = true)
 {
     private const double MinCachedMemoryBytes = 10_485_760.0;
 
@@ -64,6 +65,7 @@ public sealed record CostModelContext(
         var batchModeEnabled = compat >= 150
             && !batchModeDisabledByHint
             && !catalog.IsScopedConfigurationDisabled("BATCH_MODE_ON_ROWSTORE");
+        var columnstoreBatchModeEnabled = compat >= 110 && !batchModeDisabledByHint;
 
         return new CostModelContext(
             EffectiveDop: Math.Max(1, effectiveDop),
@@ -71,6 +73,7 @@ public sealed record CostModelContext(
             AvailableMemoryBytes: availableMemBytes,
             CompatibilityLevel: compat,
             BatchModeEnabled: batchModeEnabled,
-            EstimatedPagesCached: estimatedPagesCached);
+            EstimatedPagesCached: estimatedPagesCached,
+            ColumnstoreBatchModeEnabled: columnstoreBatchModeEnabled);
     }
 }
