@@ -216,13 +216,27 @@ public static class LogicalPropertyDeriver
 
         var outerRefs = child.OuterRefs;
         var notNull = child.NotNullCols.Intersect(outputCols);
+        var eqClasses = child.EquivalenceClasses;
 
         foreach (var (outCol, expr) in computed)
         {
             outerRefs = outerRefs.Union(expr.UsedColRefs().Except(child.OutputCols));
-            if (outputCols.Contains(outCol) && expr is ScaConst { IsNull: false })
+            if (!outputCols.Contains(outCol))
+            {
+                continue;
+            }
+
+            if (expr is ScaConst { IsNull: false })
             {
                 notNull = notNull.Add(outCol);
+            }
+            else if (expr is ScaColRef colRef)
+            {
+                eqClasses = eqClasses.AddEquality(outCol, colRef.ColRef);
+                if (child.NotNullCols.Contains(colRef.ColRef))
+                {
+                    notNull = notNull.Add(outCol);
+                }
             }
         }
 
@@ -233,7 +247,7 @@ public static class LogicalPropertyDeriver
             OuterRefs: outerRefs,
             NotNullCols: notNull,
             UniqueKeys: keys,
-            EquivalenceClasses: child.EquivalenceClasses,
+            EquivalenceClasses: eqClasses,
             MaxCardinality: child.MaxCardinality,
             Tables: child.Tables);
     }
@@ -303,7 +317,7 @@ public static class LogicalPropertyDeriver
         };
 
         var eqClasses = kind == JoinKind.Inner
-            ? DeriveInnerJoinEquivalence(left, right, predicates)
+            ? DeriveInnerJoinEquivalence(left, right, predicates, residual)
             : left.EquivalenceClasses.Merge(right.EquivalenceClasses);
 
         var keys = DeriveJoinKeys(left, right, kind, predicates, outputCols);
@@ -450,7 +464,8 @@ public static class LogicalPropertyDeriver
     private static ColRefEquivalenceClasses DeriveInnerJoinEquivalence(
         LogicalProperties left,
         LogicalProperties right,
-        IReadOnlyList<JoinColPredicate> predicates)
+        IReadOnlyList<JoinColPredicate> predicates,
+        ScalarOp? residual)
     {
         var eq = left.EquivalenceClasses.Merge(right.EquivalenceClasses);
         foreach (var pred in predicates)
@@ -458,6 +473,17 @@ public static class LogicalPropertyDeriver
             if (pred.Operator == ComparisonOperator.Equal && !pred.IsNullSafeEqual)
             {
                 eq = eq.AddEquality(pred.LeftCol, pred.RightCol);
+            }
+        }
+
+        if (residual is not null)
+        {
+            foreach (var conj in ScalarOp.FlattenConjuncts(residual))
+            {
+                if (conj is ScaComp { Operator: ComparisonOperator.Equal, IsNullSafe: false, Left: ScaColRef lCol, Right: ScaColRef rCol })
+                {
+                    eq = eq.AddEquality(lCol.ColRef, rCol.ColRef);
+                }
             }
         }
 

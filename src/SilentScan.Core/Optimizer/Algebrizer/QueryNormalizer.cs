@@ -18,7 +18,7 @@ public static class QueryNormalizer
         current = PushDownPredicates(current, colTable);
         current = FoldContradictions(current, colTable, catalog);
         current = JoinEliminator.Eliminate(current, colTable, catalog);
-        current = PruneUnusedColumns(current, ColRefSet.Empty);
+        current = PruneUnusedColumns(current, LogicalPropertyDeriver.Derive(current, colTable).OutputCols);
         return current;
     }
 
@@ -309,6 +309,34 @@ public static class QueryNormalizer
                         : new RelSelect(newJoin, CombineConjuncts(keepAbove));
                 }
 
+                if (child is RelGroupBy gb && gb.GroupByCols.Count > 0 && !gb.HasGroupingSets)
+                {
+                    var gbSet = ColRefSet.From(gb.GroupByCols);
+                    var push = new List<ScalarOp>();
+                    var keep = new List<ScalarOp>();
+                    foreach (var c in ScalarOp.FlattenConjuncts(sel.Predicate))
+                    {
+                        var used = c.UsedColRefs();
+                        if (!used.IsEmpty && used.IsSubsetOf(gbSet) && CanPushConjunctThroughProject(c, new Dictionary<ColRefId, ScalarOp>()))
+                        {
+                            push.Add(c);
+                        }
+                        else
+                        {
+                            keep.Add(c);
+                        }
+                    }
+
+                    if (push.Count > 0)
+                    {
+                        var pushedChild = PushDownPredicates(new RelSelect(gb.Child, CombineConjuncts(push)), colTable);
+                        var newGb = gb with { Child = pushedChild };
+                        return keep.Count == 0
+                            ? newGb
+                            : new RelSelect(newGb, CombineConjuncts(keep));
+                    }
+                }
+
                 return sel with { Child = child };
             }
 
@@ -402,13 +430,28 @@ public static class QueryNormalizer
 
             case RelProject proj:
             {
-                var req = ColRefSet.From(proj.OutputCols);
-                foreach (var a in proj.Assignments)
+                var keptOutputs = requiredAbove.IsEmpty
+                    ? [.. proj.OutputCols]
+                    : proj.OutputCols.Where(requiredAbove.Contains).ToList();
+                if (keptOutputs.Count == 0 && proj.OutputCols.Count > 0)
+                {
+                    keptOutputs.Add(proj.OutputCols[0]);
+                }
+
+                var keptOutputSet = ColRefSet.From(keptOutputs);
+                var keptAssignments = proj.Assignments.Where(a => keptOutputSet.Contains(a.OutputCol)).ToList();
+                var req = keptOutputSet;
+                foreach (var a in keptAssignments)
                 {
                     req = req.Union(a.Expression.UsedColRefs());
                 }
 
-                return proj with { Child = PruneUnusedColumns(proj.Child, req) };
+                return proj with
+                {
+                    Child = PruneUnusedColumns(proj.Child, req),
+                    OutputCols = EquatableList.From(keptOutputs),
+                    Assignments = EquatableList.From(keptAssignments),
+                };
             }
 
             case RelJoin join:

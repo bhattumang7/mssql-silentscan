@@ -878,4 +878,45 @@ public sealed class OptimizerIrUnitTests
         var substitutes = new GbAggBeforeJoinRule().Apply(rootExpr, ctx).ToList();
         Assert.Empty(substitutes);
     }
+
+    [Fact]
+    public void LogicalPropertyDeriver_AndQueryNormalizer_PropagateResidualAndProjectEquivalence_PushGroupByFilter_AndPruneUnusedAssignments()
+    {
+        var catalog = BuildSampleCatalog();
+        var orders = catalog.Find("dbo.Orders")!;
+        var regions = catalog.Find("dbo.Regions")!;
+        var colTable = new ColRefTable();
+        var oId = colTable.AllocateBaseColumn(orders, orders.Columns[0], "o");
+        var oReg = colTable.AllocateBaseColumn(orders, orders.Columns[2], "o");
+        var rCode = colTable.AllocateBaseColumn(regions, regions.Columns[0], "r");
+        var unusedComp = colTable.AllocateComputed("unused", new SqlType(SqlTypeCategory.Int), false);
+        var aliasReg = colTable.AllocateComputed("aliasReg", new SqlType(SqlTypeCategory.Int), false);
+
+        var oGet = new RelGet(orders, "o", EquatableList.Of(oId, oReg),
+            EquatableList.Of(new ColumnBinding("OrderId", oId), new ColumnBinding("RegionCode", oReg)));
+        var rGet = new RelGet(regions, "r", EquatableList.Of(rCode),
+            EquatableList.Of(new ColumnBinding("RegionCode", rCode)));
+
+        var joinWithResidualEq = new RelJoin(oGet, rGet, JoinKind.Inner, EquatableList<JoinColPredicate>.Empty,
+            ResidualPredicate: new ScaComp(ComparisonOperator.Equal, new ScaColRef(oReg), new ScaColRef(rCode)));
+        var joinProps = LogicalPropertyDeriver.Derive(joinWithResidualEq, colTable);
+        Assert.True(joinProps.EquivalenceClasses.AreEquivalent(oReg, rCode));
+
+        var projEq = new RelProject(oGet, EquatableList.Of(oId, aliasReg, unusedComp),
+            EquatableList.Of(
+                new ProjectAssignment(aliasReg, new ScaColRef(oReg)),
+                new ProjectAssignment(unusedComp, new ScaConst(42, new SqlType(SqlTypeCategory.Int), false))));
+        var projProps = LogicalPropertyDeriver.Derive(projEq, colTable);
+        Assert.True(projProps.EquivalenceClasses.AreEquivalent(aliasReg, oReg));
+
+        var gb = new RelGroupBy(oGet, EquatableList.Of(oReg), EquatableList.Of(oReg), HasAggregateExpressions: true);
+        var having = new RelSelect(gb, new ScaComp(ComparisonOperator.Equal, new ScaColRef(oReg), new ScaConst(5, new SqlType(SqlTypeCategory.Int), false)));
+        var pushedGb = Assert.IsType<RelGroupBy>(QueryNormalizer.Normalize(having, colTable, catalog));
+        Assert.IsType<RelSelect>(pushedGb.Child);
+
+        var topProj = new RelProject(projEq, EquatableList.Of(oId), EquatableList<ProjectAssignment>.Empty);
+        var pruned = Assert.IsType<RelProject>(QueryNormalizer.Normalize(topProj, colTable, catalog));
+        var prunedInner = Assert.IsType<RelProject>(pruned.Child);
+        Assert.DoesNotContain(prunedInner.Assignments, a => a.OutputCol == unusedComp);
+    }
 }
