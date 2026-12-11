@@ -37,18 +37,55 @@ public sealed class LivePlanCacheReader
     public async Task<PlanCacheEvidenceResult> ReadObservedConversionsAsync(
         int maxPlansToInspect = 1000, CancellationToken cancellationToken = default)
     {
+        var (accumulated, error) = await AccumulateWithRetryAsync(maxPlansToInspect, cancellationToken);
+        if (accumulated is not { } result)
+        {
+            return new PlanCacheEvidenceResult([], 0, error);
+        }
+
+        var evidence = result.ByColumn
+            .Select(kvp => new PlanCacheColumnEvidence(kvp.Key.Table, kvp.Key.Column, kvp.Value.ExecutionCount))
+            .OrderByDescending(e => e.ExecutionCount)
+            .ThenBy(e => e.TableQualifiedName, StringComparer.Ordinal)
+            .ThenBy(e => e.ColumnName, StringComparer.Ordinal)
+            .ToList();
+
+        return new PlanCacheEvidenceResult(evidence, result.PlansInspected, UnavailableReason: null);
+    }
+
+    public async Task<IReadOnlyList<WorkloadFinding>> ReadWorkloadFindingsAsync(
+        DatabaseCatalog catalog, IReadOnlySet<(string TableQualifiedName, string ColumnName)> alreadyCoveredColumns,
+        int maxPlansToInspect = 1000, CancellationToken cancellationToken = default)
+    {
+        var (accumulated, _) = await AccumulateWithRetryAsync(maxPlansToInspect, cancellationToken);
+        if (accumulated is not { } result)
+        {
+            return [];
+        }
+
+        return result.ByColumn
+            .Where(kvp => !alreadyCoveredColumns.Contains(kvp.Key))
+            .Select(kvp => ToWorkloadFinding(kvp.Key.Table, kvp.Key.Column, kvp.Value, catalog))
+            .OrderByDescending(f => f.ExecutionCount)
+            .ThenBy(f => f.TableQualifiedName, StringComparer.Ordinal)
+            .ThenBy(f => f.ColumnName, StringComparer.Ordinal)
+            .ToList();
+    }
+
+    private async Task<((Dictionary<(string Table, string Column), ColumnAccumulation> ByColumn, int PlansInspected)? Result, string? ErrorMessage)> AccumulateWithRetryAsync(
+        int maxPlansToInspect, CancellationToken cancellationToken)
+    {
         for (var attempt = 1; attempt <= MaxAttempts; attempt++)
         {
             try
             {
-                return await ReadOnceAsync(maxPlansToInspect, cancellationToken);
+                return (await AccumulateAsync(maxPlansToInspect, cancellationToken), null);
             }
             catch (SqlException ex)
             {
                 if (attempt == MaxAttempts)
                 {
-
-                    return new PlanCacheEvidenceResult([], 0, ex.Message);
+                    return (null, ex.Message);
                 }
 
                 await Task.Delay(TimeSpan.FromMilliseconds(200 * attempt), cancellationToken);
@@ -56,52 +93,6 @@ public sealed class LivePlanCacheReader
         }
 
         throw new UnreachableException("The loop above always returns or throws within its final iteration.");
-    }
-
-    private async Task<PlanCacheEvidenceResult> ReadOnceAsync(int maxPlansToInspect, CancellationToken cancellationToken)
-    {
-        var accumulated = await AccumulateAsync(maxPlansToInspect, cancellationToken);
-
-        var evidence = accumulated.ByColumn
-            .Select(kvp => new PlanCacheColumnEvidence(kvp.Key.Table, kvp.Key.Column, kvp.Value.ExecutionCount))
-            .OrderByDescending(e => e.ExecutionCount)
-            .ThenBy(e => e.TableQualifiedName, StringComparer.Ordinal)
-            .ThenBy(e => e.ColumnName, StringComparer.Ordinal)
-            .ToList();
-
-        return new PlanCacheEvidenceResult(evidence, accumulated.PlansInspected, UnavailableReason: null);
-    }
-
-    public async Task<IReadOnlyList<WorkloadFinding>> ReadWorkloadFindingsAsync(
-        DatabaseCatalog catalog, IReadOnlySet<(string TableQualifiedName, string ColumnName)> alreadyCoveredColumns,
-        int maxPlansToInspect = 1000, CancellationToken cancellationToken = default)
-    {
-        for (var attempt = 1; attempt <= MaxAttempts; attempt++)
-        {
-            try
-            {
-                var accumulated = await AccumulateAsync(maxPlansToInspect, cancellationToken);
-                return accumulated.ByColumn
-                    .Where(kvp => !alreadyCoveredColumns.Contains(kvp.Key))
-                    .Select(kvp => ToWorkloadFinding(kvp.Key.Table, kvp.Key.Column, kvp.Value, catalog))
-                    .OrderByDescending(f => f.ExecutionCount)
-                    .ThenBy(f => f.TableQualifiedName, StringComparer.Ordinal)
-                    .ThenBy(f => f.ColumnName, StringComparer.Ordinal)
-                    .ToList();
-            }
-            catch (SqlException)
-            {
-
-                if (attempt == MaxAttempts)
-                {
-                    return [];
-                }
-
-                await Task.Delay(TimeSpan.FromMilliseconds(200 * attempt), cancellationToken);
-            }
-        }
-
-        throw new UnreachableException("The loop above always returns within its final iteration.");
     }
 
     private static WorkloadFinding ToWorkloadFinding(string table, string column, ColumnAccumulation accumulation, DatabaseCatalog catalog)

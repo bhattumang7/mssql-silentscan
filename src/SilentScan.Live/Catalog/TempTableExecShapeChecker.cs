@@ -90,31 +90,18 @@ public sealed class TempTableExecShapeChecker
             effectiveColumns = tempColumns.Where(c => !c.IsIdentity && !c.IsComputed && !c.IsGeneratedAlwaysPeriod).ToList();
         }
 
-        if (effectiveColumns.Count != describedColumns.Count)
-        {
-            return;
-        }
-
-        for (var i = 0; i < effectiveColumns.Count; i++)
-        {
-            var tempColumn = effectiveColumns[i];
-            var describedType = LiveTypeMapper.BuildType(
-                describedColumns[i].Column.TypeName, describedColumns[i].Column.MaxLength,
-                describedColumns[i].Column.Precision, describedColumns[i].Column.Scale, describedColumns[i].Column.CollationName);
-
-            var kind = WriteLossClassifier.Classify(tempColumn.Type, describedType, sourceExpression: null, isVariableTarget: candidate.AnsiWarningsOff);
-            if (kind is null)
-            {
-                continue;
-            }
-
-            findings.Add(new TempTableExecShapeFinding(
+        var targetColumns = effectiveColumns.Select(c => (c.Name, c.Type)).ToList();
+        DescribedShapeComparer.CompareColumns(
+            targetColumns,
+            describedColumns,
+            isVariableTarget: candidate.AnsiWarningsOff,
+            (columnName, targetType, position, describedType, kind) => new TempTableExecShapeFinding(
                 TempTableExecShapeFindingKind.ColumnTypeMismatch,
                 candidate.TempTableQualifiedName, candidate.ExecutedProcQualifiedName,
                 effectiveColumns.Count, describedColumns.Count,
-                ColumnName: tempColumn.Name, ColumnPosition: i + 1,
-                TempColumnTypeDisplay: tempColumn.Type?.ToString(), DescribedColumnTypeDisplay: describedType?.ToString(), WriteLoss: kind,
-                candidate.CallerScopeQualifiedName, candidate.SourcePath, candidate.Line, candidate.Column));
-        }
+                ColumnName: columnName, ColumnPosition: position,
+                TempColumnTypeDisplay: targetType?.ToString(), DescribedColumnTypeDisplay: describedType?.ToString(), WriteLoss: kind,
+                candidate.CallerScopeQualifiedName, candidate.SourcePath, candidate.Line, candidate.Column),
+            findings);
     }
 }

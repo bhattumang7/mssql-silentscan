@@ -57,31 +57,18 @@ public sealed class ExecResultSetsShapeChecker
         IReadOnlyList<DescribedResultColumn> describedColumns,
         List<ExecResultSetsShapeFinding> findings)
     {
-        if (candidate.DeclaredColumns.Count != describedColumns.Count)
-        {
-            return;
-        }
-
-        for (var i = 0; i < candidate.DeclaredColumns.Count; i++)
-        {
-            var declaredColumn = candidate.DeclaredColumns[i];
-            var describedType = LiveTypeMapper.BuildType(
-                describedColumns[i].Column.TypeName, describedColumns[i].Column.MaxLength,
-                describedColumns[i].Column.Precision, describedColumns[i].Column.Scale, describedColumns[i].Column.CollationName);
-
-            var kind = WriteLossClassifier.Classify(declaredColumn.Type, describedType, sourceExpression: null, isVariableTarget: true);
-            if (kind is null)
-            {
-                continue;
-            }
-
-            findings.Add(new ExecResultSetsShapeFinding(
+        var targetColumns = candidate.DeclaredColumns.Select(c => (c.Name, (SilentScan.Core.TypeInference.SqlType?)c.Type)).ToList();
+        DescribedShapeComparer.CompareColumns(
+            targetColumns,
+            describedColumns,
+            isVariableTarget: true,
+            (columnName, targetType, position, describedType, kind) => new ExecResultSetsShapeFinding(
                 ExecResultSetsShapeFindingKind.ColumnTypeMismatch,
                 candidate.ExecutedProcQualifiedName,
                 candidate.DeclaredColumns.Count, describedColumns.Count,
-                ColumnName: declaredColumn.Name, ColumnPosition: i + 1,
-                DeclaredColumnTypeDisplay: declaredColumn.Type.ToString(), DescribedColumnTypeDisplay: describedType?.ToString(), WriteLoss: kind,
-                candidate.CallerScopeQualifiedName, candidate.SourcePath, candidate.Line, candidate.Column));
-        }
+                ColumnName: columnName, ColumnPosition: position,
+                DeclaredColumnTypeDisplay: targetType?.ToString(), DescribedColumnTypeDisplay: describedType?.ToString(), WriteLoss: kind,
+                candidate.CallerScopeQualifiedName, candidate.SourcePath, candidate.Line, candidate.Column),
+            findings);
     }
 }
