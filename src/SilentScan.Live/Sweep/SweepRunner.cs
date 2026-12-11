@@ -7,39 +7,28 @@ namespace SilentScan.Live.Sweep;
 
 public static class SweepRunner
 {
-    private const int LatestEngineCompatibilityLevel = 170;
-
     public static async Task<IReadOnlyList<SweepResult>> RunAsync(
         IReadOnlyList<RuleExampleCase> cases,
         SqlServerOptions options,
         SqlServerOptions? latestEngineOptions = null,
         int maxParallelism = 6,
-        CancellationToken cancellationToken = default)
-    {
-        var results = new SweepResult[cases.Count];
-        using var throttle = new SemaphoreSlim(maxParallelism);
-
-        var work = cases.Select(async (@case, index) =>
-        {
-            await throttle.WaitAsync(cancellationToken);
-            try
+        CancellationToken cancellationToken = default) =>
+        await SweepDatabaseHarness.RunParallelAsync(
+            cases,
+            maxParallelism,
+            async @case =>
             {
-                var target = @case.RequiresLatestEngine && latestEngineOptions is not null ? latestEngineOptions : options;
-                results[index] = await RunOneAsync(@case, target, cancellationToken);
-            }
-            catch (Exception ex) when (ex is SqlException or InvalidOperationException)
-            {
-                results[index] = new SweepResult(@case, SweepOutcome.HarnessError, ex.Message, []);
-            }
-            finally
-            {
-                throttle.Release();
-            }
-        });
-
-        await Task.WhenAll(work);
-        return results;
-    }
+                try
+                {
+                    var target = @case.RequiresLatestEngine && latestEngineOptions is not null ? latestEngineOptions : options;
+                    return await RunOneAsync(@case, target, cancellationToken);
+                }
+                catch (Exception ex) when (ex is SqlException or InvalidOperationException)
+                {
+                    return new SweepResult(@case, SweepOutcome.HarnessError, ex.Message, []);
+                }
+            },
+            cancellationToken);
 
     private static async Task<SweepResult> RunOneAsync(RuleExampleCase @case, SqlServerOptions options, CancellationToken cancellationToken)
     {
@@ -53,26 +42,11 @@ public static class SweepRunner
             return new SweepResult(@case, SweepOutcome.ServerScopedSkipped, "example deploys server-scoped DDL (e.g. ON ALL SERVER trigger, login, audit) that would outlive the disposable sweep database; not deployed", []);
         }
 
-        var databaseName = $"SilentScanSweep_{Guid.NewGuid():N}";
         var provisioner = new DatabaseProvisioner(options);
-        await provisioner.CreateFreshAsync(databaseName, cancellationToken: cancellationToken);
+        var databaseName = await SweepDatabaseHarness.CreateConfiguredDatabaseAsync(
+            "SilentScanSweep", @case.DeployableSql, @case.RuleId, @case.RequiresLatestEngine, provisioner, cancellationToken);
         try
         {
-            if (@case.DeployableSql.Contains("MEMORY_OPTIMIZED", StringComparison.OrdinalIgnoreCase))
-            {
-                await provisioner.AddMemoryOptimizedFilegroupAsync(databaseName, cancellationToken);
-            }
-
-            if (@case.RequiresLatestEngine)
-            {
-                await provisioner.SetCompatibilityLevelAsync(databaseName, LatestEngineCompatibilityLevel, cancellationToken);
-            }
-
-            if (@case.RuleId.StartsWith("silentscan/forced-parameterization/", StringComparison.Ordinal))
-            {
-                await provisioner.SetParameterizationForcedAsync(databaseName, cancellationToken);
-            }
-
             var wrapped = BareStatementHarness.WrapBareStatementsInProcedures(@case.DeployableSql);
             try
             {
@@ -87,8 +61,7 @@ public static class SweepRunner
                 options.BuildConnectionString(databaseName),
                 cancellationToken: cancellationToken);
             var firedRuleIds = ScanReportRuleIds.Extract(scanResult.Report);
-            var ownRuleFired = firedRuleIds.Any(id => IsSameRule(id, @case.RuleId));
-            var foreignRuleIds = firedRuleIds.Where(id => !IsSameRule(id, @case.RuleId)).ToList();
+            var (ownRuleFired, foreignRuleIds) = SweepDatabaseHarness.PartitionRuleIds(firedRuleIds, @case.RuleId);
 
             var outcome = @case.Variant switch
             {
@@ -104,9 +77,4 @@ public static class SweepRunner
             await provisioner.DropIfExistsAsync(databaseName, cancellationToken);
         }
     }
-
-    private static bool IsSameRule(string firedRuleId, string caseRuleId) =>
-        firedRuleId == caseRuleId
-        || firedRuleId == $"{caseRuleId}/medium-confidence"
-        || firedRuleId == $"{caseRuleId}/low-confidence";
 }

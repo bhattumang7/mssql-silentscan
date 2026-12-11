@@ -18,23 +18,11 @@ public static class MetamorphicSweepRunner
             .Where(c => !ServerScopedStatementGuard.ContainsServerScopedDdl(c.DeployableSql))
             .ToList();
 
-        var results = new List<MetamorphicResult>[baseCases.Count];
-        using var throttle = new SemaphoreSlim(maxParallelism);
-
-        var work = baseCases.Select(async (baseCase, index) =>
-        {
-            await throttle.WaitAsync(cancellationToken);
-            try
-            {
-                results[index] = await RunOneAsync(baseCase, options, cancellationToken);
-            }
-            finally
-            {
-                throttle.Release();
-            }
-        });
-
-        await Task.WhenAll(work);
+        var results = await SweepDatabaseHarness.RunParallelAsync(
+            baseCases,
+            maxParallelism,
+            baseCase => RunOneAsync(baseCase, options, cancellationToken),
+            cancellationToken);
         return [.. results.SelectMany(r => r)];
     }
 
@@ -42,7 +30,7 @@ public static class MetamorphicSweepRunner
     {
         var results = new List<MetamorphicResult>();
 
-        var (baselineDeployed, baselineFiredRuleIds) = await DeployAndScanAsync(baseCase.DeployableSql, options, cancellationToken);
+        var (baselineDeployed, baselineFiredRuleIds) = await DeployAndScanAsync(baseCase.DeployableSql, baseCase, options, cancellationToken);
         if (!baselineDeployed)
         {
             return results;
@@ -55,7 +43,7 @@ public static class MetamorphicSweepRunner
                 continue;
             }
 
-            var (mutatedDeployed, mutatedFiredRuleIds) = await DeployAndScanAsync(mutation.MutatedSql, options, cancellationToken);
+            var (mutatedDeployed, mutatedFiredRuleIds) = await DeployAndScanAsync(mutation.MutatedSql, baseCase, options, cancellationToken);
             if (!mutatedDeployed)
             {
                 continue;
@@ -86,11 +74,12 @@ public static class MetamorphicSweepRunner
         return ruleIds.Where(id => !prefixes.Any(p => id == p || id.StartsWith(p + "/", StringComparison.Ordinal))).ToHashSet();
     }
 
-    private static async Task<(bool Deployed, IReadOnlySet<string> FiredRuleIds)> DeployAndScanAsync(string sql, SqlServerOptions options, CancellationToken cancellationToken)
+    private static async Task<(bool Deployed, IReadOnlySet<string> FiredRuleIds)> DeployAndScanAsync(
+        string sql, RuleExampleCase baseCase, SqlServerOptions options, CancellationToken cancellationToken)
     {
-        var databaseName = $"SilentScanMetamorphic_{Guid.NewGuid():N}";
         var provisioner = new DatabaseProvisioner(options);
-        await provisioner.CreateFreshAsync(databaseName, cancellationToken: cancellationToken);
+        var databaseName = await SweepDatabaseHarness.CreateConfiguredDatabaseAsync(
+            "SilentScanMetamorphic", sql, baseCase.RuleId, baseCase.RequiresLatestEngine, provisioner, cancellationToken);
         try
         {
             var wrapped = BareStatementHarness.WrapBareStatementsInProcedures(sql);
