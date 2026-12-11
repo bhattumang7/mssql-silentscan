@@ -26,10 +26,11 @@ public sealed class LiveCatalogReader
         await connection.OpenAsync(cancellationToken);
 
         catalog.CurrentDatabaseName = connection.Database;
-        catalog.DefaultCollation = await ReadDatabaseDefaultCollationAsync(connection, cancellationToken);
+        var dbSettings = await ReadDatabaseSettingsAsync(connection, cancellationToken);
+        catalog.DefaultCollation = dbSettings.DefaultCollation;
         catalog.CatalogCollation = await ReadCatalogCollationAsync(connection, cancellationToken);
         catalog.TempdbCollation = await ReadTempdbCollationAsync(connection, cancellationToken);
-        catalog.CompatibilityLevel = await ReadCompatibilityLevelAsync(connection, cancellationToken);
+        catalog.CompatibilityLevel = dbSettings.CompatibilityLevel;
         foreach (var name in await ReadDisabledScopedConfigurationsAsync(connection, cancellationToken))
         {
             catalog.DisabledScopedConfigurations.Add(name);
@@ -42,13 +43,13 @@ public sealed class LiveCatalogReader
         await ReadPlanGuidesAsync(connection, catalog, cancellationToken);
         await ReadQueryStoreHintsAsync(connection, catalog, cancellationToken);
         catalog.EngineMajorVersion = await ReadEngineMajorVersionAsync(connection, cancellationToken);
-        catalog.IsParameterizationForced = await ReadIsParameterizationForcedAsync(connection, cancellationToken);
+        catalog.IsParameterizationForced = dbSettings.IsParameterizationForced;
         catalog.IsNestedTriggersEnabled = await ReadIsNestedTriggersEnabledAsync(connection, cancellationToken);
         catalog.IsDisallowResultsFromTriggersEnabled = await ReadIsDisallowResultsFromTriggersEnabledAsync(connection, cancellationToken);
-        catalog.IsAutoCreateStatsOn = await ReadIsAutoCreateStatsOnAsync(connection, cancellationToken);
-        catalog.IsAnsiNullDefaultOn = await ReadIsAnsiNullDefaultOnAsync(connection, cancellationToken);
-        catalog.IsLocalCursorDefault = await ReadIsLocalCursorDefaultAsync(connection, cancellationToken);
-        catalog.IsReadCommittedSnapshotOn = await ReadIsReadCommittedSnapshotOnAsync(connection, cancellationToken);
+        catalog.IsAutoCreateStatsOn = dbSettings.IsAutoCreateStatsOn;
+        catalog.IsAnsiNullDefaultOn = dbSettings.IsAnsiNullDefaultOn;
+        catalog.IsLocalCursorDefault = dbSettings.IsLocalCursorDefault;
+        catalog.IsReadCommittedSnapshotOn = dbSettings.IsReadCommittedSnapshotOn;
         catalog.ServerOptimizerConfig = await ReadServerOptimizerConfigAsync(connection, cancellationToken);
 
         foreach (var (qualifiedName, underlyingType) in await ReadTypeAliasesAsync(connection, cancellationToken))
@@ -74,7 +75,7 @@ public sealed class LiveCatalogReader
         var rowCountByTable = await ReadTableRowCountsAsync(connection, cancellationToken);
         var filegroupByTable = await ReadTableFilegroupsAsync(connection, cancellationToken);
         var ruleConstraintTables = await ReadRuleConstraintTablesAsync(connection, cancellationToken);
-        var cdcPartitionSwitchDisallowedTables = await ReadCdcPartitionSwitchDisallowedTablesAsync(connection, cancellationToken);
+        var cdcPartitionSwitchDisallowedTables = await ReadCdcPartitionSwitchDisallowedTablesAsync(connection, dbSettings.IsCdcEnabled, cancellationToken);
         var partitionSchemeByTable = await ReadTablePartitionSchemesAsync(connection, cancellationToken);
         var fullTextIndexTables = await ReadFullTextIndexTablesAsync(connection, cancellationToken);
         var semanticFullTextColumnsByTable = await ReadSemanticFullTextColumnsAsync(connection, cancellationToken);
@@ -903,11 +904,49 @@ public sealed class LiveCatalogReader
         return returnTypes;
     }
 
-    private static async Task<Collation?> ReadDatabaseDefaultCollationAsync(SqlConnection connection, CancellationToken cancellationToken)
+    private readonly record struct DatabaseSettings(
+        Collation? DefaultCollation,
+        int? CompatibilityLevel,
+        bool IsParameterizationForced,
+        bool? IsAutoCreateStatsOn,
+        bool? IsAnsiNullDefaultOn,
+        bool? IsLocalCursorDefault,
+        bool? IsReadCommittedSnapshotOn,
+        bool IsCdcEnabled);
+
+    private static async Task<DatabaseSettings> ReadDatabaseSettingsAsync(SqlConnection connection, CancellationToken cancellationToken)
     {
-        await using var command = connection.CreateReadOnlyCommand("SELECT collation_name FROM sys.databases WHERE database_id = DB_ID();");
-        var result = await command.ExecuteScalarAsync(cancellationToken);
-        return result is string name ? new Collation(name, CollationSource.DatabaseDefaultFromDdl) : null;
+        const string sql = """
+            SELECT
+                collation_name,
+                compatibility_level,
+                is_parameterization_forced,
+                is_auto_create_stats_on,
+                is_ansi_null_default_on,
+                is_local_cursor_default,
+                is_read_committed_snapshot_on,
+                is_cdc_enabled
+            FROM sys.databases
+            WHERE database_id = DB_ID();
+            """;
+        await using var command = connection.CreateReadOnlyCommand(sql);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken))
+        {
+            return default;
+        }
+
+        var collation = await reader.IsDBNullAsync(0, cancellationToken)
+            ? null
+            : new Collation(reader.GetString(0), CollationSource.DatabaseDefaultFromDdl);
+        int? compatLevel = await reader.IsDBNullAsync(1, cancellationToken) ? null : reader.GetByte(1);
+        var isParamForced = !await reader.IsDBNullAsync(2, cancellationToken) && reader.GetBoolean(2);
+        bool? autoCreateStats = await reader.IsDBNullAsync(3, cancellationToken) ? null : reader.GetBoolean(3);
+        bool? ansiNullDefault = await reader.IsDBNullAsync(4, cancellationToken) ? null : reader.GetBoolean(4);
+        bool? localCursorDefault = await reader.IsDBNullAsync(5, cancellationToken) ? null : reader.GetBoolean(5);
+        bool? rcsi = await reader.IsDBNullAsync(6, cancellationToken) ? null : reader.GetBoolean(6);
+        var isCdcEnabled = !await reader.IsDBNullAsync(7, cancellationToken) && reader.GetBoolean(7);
+        return new DatabaseSettings(collation, compatLevel, isParamForced, autoCreateStats, ansiNullDefault, localCursorDefault, rcsi, isCdcEnabled);
     }
 
     private static async Task<Collation?> ReadCatalogCollationAsync(SqlConnection connection, CancellationToken cancellationToken)
@@ -924,13 +963,6 @@ public sealed class LiveCatalogReader
             "SELECT collation_name FROM sys.databases WHERE name = N'tempdb' AND EXISTS (SELECT 1 FROM sys.databases WHERE database_id = DB_ID() AND containment = 0);");
         var result = await command.ExecuteScalarAsync(cancellationToken);
         return result is string name ? new Collation(name, CollationSource.DatabaseDefaultFromDdl) : null;
-    }
-
-    private static async Task<int?> ReadCompatibilityLevelAsync(SqlConnection connection, CancellationToken cancellationToken)
-    {
-        await using var command = connection.CreateReadOnlyCommand("SELECT compatibility_level FROM sys.databases WHERE database_id = DB_ID();");
-        var result = await command.ExecuteScalarAsync(cancellationToken);
-        return result is byte level ? level : null;
     }
 
     private static readonly string[] BooleanScopedConfigurations =
@@ -1102,40 +1134,6 @@ public sealed class LiveCatalogReader
         await using var command = connection.CreateReadOnlyCommand("SELECT CAST(SERVERPROPERTY('ProductMajorVersion') AS INT);");
         var result = await command.ExecuteScalarAsync(cancellationToken);
         return result is int version ? version : null;
-    }
-
-    private static async Task<bool> ReadIsParameterizationForcedAsync(SqlConnection connection, CancellationToken cancellationToken)
-    {
-        await using var command = connection.CreateReadOnlyCommand("SELECT is_parameterization_forced FROM sys.databases WHERE database_id = DB_ID();");
-        return await command.ExecuteScalarAsync(cancellationToken) is true;
-    }
-
-    private static async Task<bool?> ReadIsAutoCreateStatsOnAsync(SqlConnection connection, CancellationToken cancellationToken)
-    {
-        await using var command = connection.CreateReadOnlyCommand("SELECT is_auto_create_stats_on FROM sys.databases WHERE database_id = DB_ID();");
-        var result = await command.ExecuteScalarAsync(cancellationToken);
-        return result is bool isOn ? isOn : null;
-    }
-
-    private static async Task<bool?> ReadIsAnsiNullDefaultOnAsync(SqlConnection connection, CancellationToken cancellationToken)
-    {
-        await using var command = connection.CreateReadOnlyCommand("SELECT is_ansi_null_default_on FROM sys.databases WHERE database_id = DB_ID();");
-        var result = await command.ExecuteScalarAsync(cancellationToken);
-        return result is bool isOn ? isOn : null;
-    }
-
-    private static async Task<bool?> ReadIsLocalCursorDefaultAsync(SqlConnection connection, CancellationToken cancellationToken)
-    {
-        await using var command = connection.CreateReadOnlyCommand("SELECT is_local_cursor_default FROM sys.databases WHERE database_id = DB_ID();");
-        var result = await command.ExecuteScalarAsync(cancellationToken);
-        return result is bool isOn ? isOn : null;
-    }
-
-    private static async Task<bool?> ReadIsReadCommittedSnapshotOnAsync(SqlConnection connection, CancellationToken cancellationToken)
-    {
-        await using var command = connection.CreateReadOnlyCommand("SELECT is_read_committed_snapshot_on FROM sys.databases WHERE database_id = DB_ID();");
-        var result = await command.ExecuteScalarAsync(cancellationToken);
-        return result is bool isOn ? isOn : null;
     }
 
     private static async Task<bool?> ReadIsNestedTriggersEnabledAsync(SqlConnection connection, CancellationToken cancellationToken)
@@ -2096,16 +2094,11 @@ public sealed class LiveCatalogReader
     }
 
     private static async Task<HashSet<int>> ReadCdcPartitionSwitchDisallowedTablesAsync(
-        SqlConnection connection, CancellationToken cancellationToken)
+        SqlConnection connection, bool isCdcEnabled, CancellationToken cancellationToken)
     {
-        const string isCdcEnabledSql = "SELECT is_cdc_enabled FROM sys.databases WHERE database_id = DB_ID();";
-        await using (var probeCommand = connection.CreateReadOnlyCommand(isCdcEnabledSql))
+        if (!isCdcEnabled)
         {
-            var isCdcEnabled = await probeCommand.ExecuteScalarAsync(cancellationToken);
-            if (isCdcEnabled is not true)
-            {
-                return [];
-            }
+            return [];
         }
 
         const string sql = """

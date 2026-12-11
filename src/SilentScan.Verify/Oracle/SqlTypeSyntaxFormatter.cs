@@ -19,6 +19,26 @@ public static class SqlTypeSyntaxFormatter
     public static string FormatCollateClause(SqlType type) =>
         type.Collation is { } c ? $" COLLATE {c.Name}" : string.Empty;
 
+    public static string? FormatNullArgument(SqlType type) =>
+        Format(type) is { } syntax ? $"CAST(NULL AS {syntax})" : null;
+
+    public static IReadOnlyList<string>? FormatNullArguments(IReadOnlyList<SqlType> parameterTypes)
+    {
+        var arguments = new List<string>(parameterTypes.Count);
+        foreach (var type in parameterTypes)
+        {
+            var argument = FormatNullArgument(type);
+            if (argument is null)
+            {
+                return null;
+            }
+
+            arguments.Add(argument);
+        }
+
+        return arguments;
+    }
+
     private static string FormatFacet(SqlType type) => type.Category switch
     {
         SqlTypeCategory.Char or SqlTypeCategory.NChar => $"({type.Length ?? 1})",

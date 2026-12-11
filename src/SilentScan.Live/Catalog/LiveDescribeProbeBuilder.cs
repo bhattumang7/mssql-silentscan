@@ -22,13 +22,13 @@ public static class LiveDescribeProbeBuilder
                 return (null, $"parameter '{parameter.Name}' is a table-valued parameter, which cannot be supplied as a typed NULL");
             }
 
-            var typeSyntax = parameter.Type is { } type ? SqlTypeSyntaxFormatter.Format(type) : null;
-            if (typeSyntax is null)
+            var argument = parameter.Type is { } type ? SqlTypeSyntaxFormatter.FormatNullArgument(type) : null;
+            if (argument is null)
             {
                 return (null, $"parameter '{parameter.Name}' has a type this tool cannot render as T-SQL syntax");
             }
 
-            arguments.Add($"CAST(NULL AS {typeSyntax})");
+            arguments.Add(argument);
         }
 
         return ($"SELECT * FROM {SqlIdentifier.BracketQualifiedName(qualifiedName)}({string.Join(", ", arguments)});", null);

@@ -9,21 +9,11 @@ public static class ScalarUdfProbeBuilder
 {
     public static string? BuildInvocationProbe(ScalarUdfFinding finding, IReadOnlyList<SqlType>? parameterTypes, bool pinInlining)
     {
-        if (finding.Kind == ScalarUdfFindingKind.SchemaDependency || parameterTypes is null)
+        if (finding.Kind == ScalarUdfFindingKind.SchemaDependency
+            || parameterTypes is null
+            || SqlTypeSyntaxFormatter.FormatNullArguments(parameterTypes) is not { } arguments)
         {
             return null;
-        }
-
-        var arguments = new List<string>(parameterTypes.Count);
-        foreach (var type in parameterTypes)
-        {
-            var typeSyntax = SqlTypeSyntaxFormatter.Format(type);
-            if (typeSyntax is null)
-            {
-                return null;
-            }
-
-            arguments.Add($"CAST(NULL AS {typeSyntax})");
         }
 
         var hint = pinInlining ? " OPTION (USE HINT('DISABLE_TSQL_SCALAR_UDF_INLINING'))" : string.Empty;

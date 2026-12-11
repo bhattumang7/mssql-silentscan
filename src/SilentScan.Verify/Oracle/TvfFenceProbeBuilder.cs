@@ -9,21 +9,11 @@ public static class TvfFenceProbeBuilder
 {
     public static string? BuildFunctionProbe(TvfFenceFinding finding, IReadOnlyList<SqlType>? parameterTypes)
     {
-        if (finding.FunctionQualifiedName is not { } qualifiedName || parameterTypes is null)
+        if (finding.FunctionQualifiedName is not { } qualifiedName
+            || parameterTypes is null
+            || SqlTypeSyntaxFormatter.FormatNullArguments(parameterTypes) is not { } arguments)
         {
             return null;
-        }
-
-        var arguments = new List<string>(parameterTypes.Count);
-        foreach (var type in parameterTypes)
-        {
-            var typeSyntax = SqlTypeSyntaxFormatter.Format(type);
-            if (typeSyntax is null)
-            {
-                return null;
-            }
-
-            arguments.Add($"CAST(NULL AS {typeSyntax})");
         }
 
         return $"SELECT * FROM {SqlIdentifier.BracketQualifiedName(qualifiedName)}({string.Join(", ", arguments)});";
