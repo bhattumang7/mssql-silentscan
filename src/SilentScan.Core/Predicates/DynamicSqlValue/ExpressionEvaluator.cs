@@ -577,6 +577,11 @@ public static class ExpressionEvaluator
 
     private static BuiltinArgument FoldArgument(string functionName, int index, ScalarExpression parameter, Dictionary<string, SqlTextValue> state, string sourcePath, int cap, DatabaseCatalog? catalog)
     {
+        if (AstUnwrap.Scalar(parameter) is NullLiteral)
+        {
+            return new BuiltinArgument.Null();
+        }
+
         if (IntegerArgumentPositions.Contains((functionName.ToUpperInvariant(), index)))
         {
             return FoldInteger(parameter, state, sourcePath, cap, out var value)
@@ -584,27 +589,67 @@ public static class ExpressionEvaluator
                 : new BuiltinArgument.Unresolved("non-literal-expression:function-call-argument-diverges", Span(sourcePath, parameter));
         }
 
-        if (AstUnwrap.Scalar(parameter) is NullLiteral)
-        {
-            return new BuiltinArgument.Null();
-        }
-
         if (AstUnwrap.Scalar(parameter) is IntegerLiteral && FoldInteger(parameter, state, sourcePath, cap, out var intValue))
         {
             return new BuiltinArgument.Number(intValue);
         }
 
-        return ToBuiltinArgument(Fold(parameter, state, sourcePath, cap, catalog));
+        if (TryFoldNumericLiteral(AstUnwrap.Scalar(parameter), out var numericArg))
+        {
+            return numericArg;
+        }
+
+        return ToBuiltinArgument(Fold(parameter, state, sourcePath, cap, catalog), catalog);
     }
 
-    private static BuiltinArgument ToBuiltinArgument(SqlTextValue value) => value switch
+    private static bool TryFoldNumericLiteral(ScalarExpression expr, out BuiltinArgument argument)
+    {
+        var sign = 1;
+        while (expr is UnaryExpression { UnaryExpressionType: UnaryExpressionType.Positive or UnaryExpressionType.Negative } unary)
+        {
+            if (unary.UnaryExpressionType == UnaryExpressionType.Negative)
+            {
+                sign = -sign;
+            }
+
+            expr = AstUnwrap.Scalar(unary.Expression);
+        }
+
+        switch (expr)
+        {
+            case IntegerLiteral intLit when int.TryParse(intLit.Value, System.Globalization.CultureInfo.InvariantCulture, out var i):
+                argument = new BuiltinArgument.Number(sign * i);
+                return true;
+            case NumericLiteral numLit when decimal.TryParse(numLit.Value, System.Globalization.CultureInfo.InvariantCulture, out var d):
+                argument = new BuiltinArgument.DecimalValue(sign * d);
+                return true;
+            case RealLiteral realLit when double.TryParse(realLit.Value, System.Globalization.CultureInfo.InvariantCulture, out var r):
+                argument = new BuiltinArgument.RealValue(sign * r);
+                return true;
+            default:
+                argument = null!;
+                return false;
+        }
+    }
+
+    private static BuiltinArgument ToBuiltinArgument(SqlTextValue value, DatabaseCatalog? catalog = null) => value switch
     {
         SqlTextValue.Tainted tainted => new BuiltinArgument.Unresolved(tainted.Reason, tainted.Location, tainted.DeclaredType),
         SqlTextValue.Template { Pieces: [TemplatePiece.Hole hole] } => new BuiltinArgument.Hole(hole.Type, hole.Kind),
         SqlTextValue.Template { Pieces.Count: > 0 } template when template.Pieces.All(p => p is TemplatePiece.Lit)
-            => new BuiltinArgument.Text(string.Concat(template.Pieces.Cast<TemplatePiece.Lit>().Select(l => l.Text))),
+            => BuildTypedTextArgument(template, catalog),
         _ => new BuiltinArgument.Unresolved("symbolic-value-in-function-argument", default, value.DeclaredType),
     };
+
+    private static BuiltinArgument.Text BuildTypedTextArgument(SqlTextValue.Template template, DatabaseCatalog? catalog)
+    {
+        var text = string.Concat(template.Pieces.Cast<TemplatePiece.Lit>().Select(l => l.Text));
+        var isNational = template.Pieces.OfType<TemplatePiece.Lit>().Any(l => l.PrefixLength == 2);
+        var type = template.DeclaredType ?? (isNational
+            ? new SqlType(SqlTypeCategory.NVarChar, Length: text.Length, Collation: catalog?.DefaultCollation)
+            : new SqlType(SqlTypeCategory.VarChar, Length: text.Length, Collation: catalog?.DefaultCollation));
+        return new BuiltinArgument.Text(text, type);
+    }
 
     private static SqlTextValue ToSqlTextValue(BuiltinFoldResult result, SourceSpan site) => result switch
     {

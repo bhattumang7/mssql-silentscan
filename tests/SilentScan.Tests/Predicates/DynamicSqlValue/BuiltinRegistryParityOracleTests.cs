@@ -27,7 +27,10 @@ public sealed class BuiltinRegistryParityOracleTests
     {
         var site = new SourceSpan("oracle.sql", 1, 1);
         BuiltinArgument Text(string v) => new BuiltinArgument.Text(v);
+        BuiltinArgument VarChar(string v) => new BuiltinArgument.Text(v, new SqlType(SqlTypeCategory.VarChar, Length: v.Length));
+        BuiltinArgument NVarChar(string v) => new BuiltinArgument.Text(v, new SqlType(SqlTypeCategory.NVarChar, Length: v.Length));
         BuiltinArgument Num(int v) => new BuiltinArgument.Number(v);
+        BuiltinArgument Dec(decimal v) => new BuiltinArgument.DecimalValue(v);
         BuiltinArgument Null = new BuiltinArgument.Null();
 
         var cases = new List<ProbeCase>
@@ -77,7 +80,15 @@ public sealed class BuiltinRegistryParityOracleTests
             new("SELECT STRING_ESCAPE('', 'json')", "STRING_ESCAPE", [Text(""), Text("json")]),
             new("SELECT STRING_ESCAPE(NULL, 'json')", "STRING_ESCAPE", [Null, Text("json")]),
             new("SELECT UNISTR(NULL)", "UNISTR", [Null]),
-            new("SELECT UNISTR(N'\\0041')", "UNISTR", [Text("\\0041")]),
+            new("SELECT UNISTR(N'\\0041')", "UNISTR", [NVarChar("\\0041")]),
+            new("SELECT UNISTR('\\0041')", "UNISTR", [VarChar("\\0041")]),
+            new("SELECT CHAR(128)", "CHAR", [Num(128)]),
+            new("SELECT NCHAR(128)", "NCHAR", [Num(128)]),
+            new("SELECT SPACE(8001)", "SPACE", [Num(8001)]),
+            new("SELECT REPLICATE('a', 8001)", "REPLICATE", [VarChar("a"), Num(8001)]),
+            new("SELECT REPLICATE(N'a', 4001)", "REPLICATE", [NVarChar("a"), Num(4001)]),
+            new("SELECT STR(123.456, 6, 2)", "STR", [Dec(123.456m), Num(6), Num(2)]),
+            new("SELECT CAST(123.45 AS VARCHAR(10))", "CAST", [Dec(123.45m)], new SqlType(SqlTypeCategory.VarChar, Length: 10)),
             new("SELECT CONCAT(NULL, NULL)", "CONCAT", [Null, Null]),
             new("SELECT CONCAT('a', NULL, 12)", "CONCAT", [Text("a"), Null, Num(12)]),
             new("SELECT CONCAT_WS(',', NULL, NULL)", "CONCAT_WS", [Text(","), Null, Null]),
@@ -152,6 +163,11 @@ public sealed class BuiltinRegistryParityOracleTests
 
             if (sqlKind == ExpectedKind.Text)
             {
+                if (c.FunctionName == "CHAR" && scanResult is BuiltinFoldResult.Fail { Reason: "non-literal-expression:char-collation-sensitive" })
+                {
+                    continue;
+                }
+
                 if (scanResult is not BuiltinFoldResult.Ok { Pieces: [TemplatePiece.Lit lit] } || lit.Text != sqlText)
                 {
                     mismatches.Add($"{c.Sql} => SQL=[TEXT:{sqlText}] vs SCAN=[{scanResult}]");

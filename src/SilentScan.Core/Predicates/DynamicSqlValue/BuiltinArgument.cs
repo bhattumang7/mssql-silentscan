@@ -6,9 +6,13 @@ namespace SilentScan.Core.Predicates.DynamicSqlValue;
 
 public abstract record BuiltinArgument
 {
-    public sealed record Text(string Value) : BuiltinArgument;
+    public sealed record Text(string Value, SqlType? Type = null) : BuiltinArgument;
 
     public sealed record Number(int Value) : BuiltinArgument;
+
+    public sealed record DecimalValue(decimal Value) : BuiltinArgument;
+
+    public sealed record RealValue(double Value) : BuiltinArgument;
 
     public sealed record Null : BuiltinArgument;
 

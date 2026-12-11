@@ -26,7 +26,7 @@ public static class BuiltinRegistry
             return new BuiltinFoldResult.Fail(reason);
         }
 
-        var allConcrete = call.Arguments.All(a => a is BuiltinArgument.Text or BuiltinArgument.Number or BuiltinArgument.Null);
+        var allConcrete = call.Arguments.All(a => a is BuiltinArgument.Text or BuiltinArgument.Number or BuiltinArgument.DecimalValue or BuiltinArgument.RealValue or BuiltinArgument.Null);
         if (allConcrete && spec.Evaluate is not null)
         {
             return spec.Evaluate(call);
@@ -311,9 +311,26 @@ public static class BuiltinRegistry
                 return NullOrNonLiteral(call.Arguments);
             }
 
-            return count < 0
-                ? new BuiltinFoldResult.Fail("non-literal-expression:replicate-negative-count")
-                : BuiltinFoldResult.OkText(string.Concat(Enumerable.Repeat(input, count)), call.Site);
+            if (count < 0)
+            {
+                return new BuiltinFoldResult.Fail("non-literal-expression:replicate-negative-count");
+            }
+
+            var repeated = string.Concat(Enumerable.Repeat(input, count));
+            var sourceType = (call.Arguments[0] as BuiltinArgument.Text)?.Type;
+            var maxLength = sourceType switch
+            {
+                { IsMax: true } => int.MaxValue,
+                { Category: SqlTypeCategory.NVarChar or SqlTypeCategory.NChar } => 4000,
+                { Category: SqlTypeCategory.VarChar or SqlTypeCategory.Char } => 8000,
+                _ => int.MaxValue,
+            };
+            if (repeated.Length > maxLength)
+            {
+                repeated = repeated[..maxLength];
+            }
+
+            return BuiltinFoldResult.OkText(repeated, call.Site);
         },
 
         HoleTransfer: call => call.Arguments[1] is BuiltinArgument.Number { Value: < 0 }
@@ -401,7 +418,7 @@ public static class BuiltinRegistry
 
             return count < 0
                 ? new BuiltinFoldResult.Fail(NegativeLength)
-                : BuiltinFoldResult.OkText(new string(' ', count), call.Site);
+                : BuiltinFoldResult.OkText(new string(' ', Math.Min(count, 8000)), call.Site);
         },
         HoleTransfer: call => call.Arguments is [BuiltinArgument.Number { Value: < 0 }]
             ? new BuiltinFoldResult.Fail(NegativeLength)
@@ -490,7 +507,13 @@ public static class BuiltinRegistry
         {
             if (call.Arguments.Count is not (1 or 2) || call.Arguments[0] is not BuiltinArgument.Text input)
             {
-                return new BuiltinFoldResult.Fail(NonLiteralFunctionCall);
+                return NullOrNonLiteral(call.Arguments);
+            }
+
+            if (input.Type is { Category: SqlTypeCategory.VarChar or SqlTypeCategory.Char } varCharType
+                && varCharType.Collation?.IsUtf8 != true)
+            {
+                return new BuiltinFoldResult.Fail("non-literal-expression:unistr-non-utf8-varchar");
             }
 
             var escapeChar = '\\';
@@ -640,6 +663,12 @@ public static class BuiltinRegistry
                 return true;
             case BuiltinArgument.Number n:
                 text = n.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                return true;
+            case BuiltinArgument.DecimalValue d:
+                text = d.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                return true;
+            case BuiltinArgument.RealValue r:
+                text = r.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
                 return true;
             default:
                 text = string.Empty;
@@ -971,9 +1000,17 @@ public static class BuiltinRegistry
                 return NullOrNonLiteral(call.Arguments);
             }
 
-            return codePoint is < 0 || codePoint > maxCodePoint
-                ? new BuiltinFoldResult.Fail("non-literal-expression:char-out-of-range")
-                : BuiltinFoldResult.OkText(((char)codePoint).ToString(), call.Site);
+            if (codePoint is < 0 || codePoint > maxCodePoint)
+            {
+                return new BuiltinFoldResult.Fail("non-literal-expression:char-out-of-range");
+            }
+
+            if (category == SqlTypeCategory.Char && codePoint > 127)
+            {
+                return new BuiltinFoldResult.Fail("non-literal-expression:char-collation-sensitive");
+            }
+
+            return BuiltinFoldResult.OkText(((char)codePoint).ToString(), call.Site);
         },
 
         HoleTransfer: call => BuiltinFoldResult.OkHole(new SqlType(category, Length: 1), call.Site, HoleKind.ArgumentIndependentReturnType),
@@ -985,9 +1022,25 @@ public static class BuiltinRegistry
         "STR",
         Evaluate: call =>
         {
-            if (call.Arguments.Count is < 1 or > 3 || call.Arguments[0] is not BuiltinArgument.Number { Value: var value })
+            if (call.Arguments.Count is < 1 or > 3)
             {
-                return NullOrNonLiteral(call.Arguments);
+                return new BuiltinFoldResult.Fail(NonLiteralFunctionCall);
+            }
+
+            double numericValue;
+            switch (call.Arguments[0])
+            {
+                case BuiltinArgument.Number n:
+                    numericValue = n.Value;
+                    break;
+                case BuiltinArgument.DecimalValue d:
+                    numericValue = (double)d.Value;
+                    break;
+                case BuiltinArgument.RealValue r:
+                    numericValue = r.Value;
+                    break;
+                default:
+                    return NullOrNonLiteral(call.Arguments);
             }
 
             var length = 10;
@@ -1017,7 +1070,7 @@ public static class BuiltinRegistry
                 return new BuiltinFoldResult.Fail("non-literal-expression:str-length-out-of-range");
             }
 
-            var formatted = Math.Round((double)value, decimals, MidpointRounding.AwayFromZero)
+            var formatted = Math.Round(numericValue, decimals, MidpointRounding.AwayFromZero)
                 .ToString($"F{decimals}", System.Globalization.CultureInfo.InvariantCulture);
             var text = formatted.Length > length ? new string('*', length) : formatted.PadLeft(length);
             return BuiltinFoldResult.OkText(text, call.Site);
