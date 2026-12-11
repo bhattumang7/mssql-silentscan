@@ -38,6 +38,8 @@ public sealed class WriteLossImplicitConversionOracleTests : OracleTestFixture
     [InlineData("VARBINARY(20)", "0x0102030405060708090A0B0C0D0E0F101112", "UNIQUEIDENTIFIER", true)]
     [InlineData("BINARY(4)", "0x01020304", "INT", false)]
     [InlineData("VARBINARY(8)", "0x0102030405060708", "BIGINT", false)]
+    [InlineData("DECIMAL(9,2)", "123456.78", "BINARY(8)", false)]
+    [InlineData("DATETIME2", "'2024-03-15T13:45:31.1234567'", "DATETIME2(3)", true)]
     [InlineData("DECIMAL(9,4)", "45000.1234", "SMALLDATETIME", true)]
     [InlineData("FLOAT", "45000.1234", "SMALLDATETIME", true)]
     [InlineData("MONEY", "45000.1234", "SMALLDATETIME", true)]
@@ -334,12 +336,16 @@ public sealed class WriteLossImplicitConversionOracleTests : OracleTestFixture
     [InlineData("DECIMAL(8,0)", "12345678", "STR(@s)", false)]
     [InlineData("INT", "123456789", "STR(@s, 12)", false)]
     [InlineData("INT", "-1234567890", "STR(@s, 10)", true)]
+    [InlineData("SMALLINT", "-12345", "STR(@s, 5)", true)]
+    [InlineData("MONEY", "123456789012.34", "STR(@s)", true)]
+    [InlineData("DECIMAL(10,2)", "1234.56", "STR(@s, 12)", true)]
+    [InlineData("DECIMAL(10,2)", "1234.56", "STR(@s, 12, 2)", false)]
     [Trait("Rule", FindingRuleIds.WriteLossStrOutputRuleId)]
     public async Task Str_IsReportedExactlyWhereTheTextNoLongerHoldsTheInteger(string type, string value, string expression, bool loses)
     {
         var script = $"DECLARE @s {type} = {value}; SELECT {expression};";
         var held = await ScalarAsync<int>(
-            $"DECLARE @s {type} = {value}; SELECT CASE WHEN TRY_CAST({expression} AS DECIMAL(38,0)) = ROUND(@s, 0) THEN 1 ELSE 0 END;");
+            $"DECLARE @s {type} = {value}; SELECT CASE WHEN TRY_CAST({expression} AS DECIMAL(38,4)) = @s THEN 1 ELSE 0 END;");
 
         Assert.Equal(loses, held == 0);
         Assert.Equal(loses, Extract(script).Count > 0);
@@ -362,6 +368,20 @@ public sealed class WriteLossImplicitConversionOracleTests : OracleTestFixture
 
         Assert.Equal(monthMissing, printed == 0);
         Assert.Equal(monthMissing, Extract(script).Count > 0);
+    }
+
+    [Fact]
+    public async Task TimeOnlySmallDateTimeAndUnscaledDateAdd_MatchEngine()
+    {
+        var sdtRounded = await ScalarAsync<int>(
+            "DECLARE @t SMALLDATETIME = '12:30:45'; SELECT CASE WHEN DATEPART(SECOND, @t) = 0 AND DATEPART(MINUTE, @t) = 31 THEN 1 ELSE 0 END;");
+        Assert.Equal(1, sdtRounded);
+        Assert.Contains(Extract("DECLARE @t SMALLDATETIME; SET @t = '12:30:45';"), f => f.Kind == WriteLossKind.SmallDateTimeRounding);
+
+        var unchanged = await ScalarAsync<int>(
+            "DECLARE @d DATETIME2 = '2024-01-01'; SELECT CASE WHEN DATEADD(nanosecond, 40, @d) = @d THEN 1 ELSE 0 END;");
+        Assert.Equal(1, unchanged);
+        Assert.Contains(Extract("DECLARE @d DATETIME2 = '2024-01-01'; SELECT DATEADD(nanosecond, 40, @d);"), f => f.Kind == WriteLossKind.DateAddNoEffect);
     }
 
     [Theory]

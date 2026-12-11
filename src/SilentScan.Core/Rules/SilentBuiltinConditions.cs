@@ -9,11 +9,27 @@ internal static partial class SilentBuiltinConditions
 {
     private const int DefaultStrLength = 10;
 
+    private const int MaxStrDecimal = 16;
+
     private const int ExactDigitsThroughFloat = 15;
+
+    private const int TinyIntDigits = 3;
+
+    private const int SmallIntDigits = 5;
 
     private const int IntDigits = 10;
 
     private const int BigIntDigits = 19;
+
+    private const int SmallMoneyIntegerDigits = 6;
+
+    private const int SmallMoneyDigits = 10;
+
+    private const int MoneyIntegerDigits = 15;
+
+    private const int MoneyDigits = 19;
+
+    private const int MoneyScale = 4;
 
     private const string EbcdicCollationPrefix = "SQL_EBCDIC";
 
@@ -50,17 +66,40 @@ internal static partial class SilentBuiltinConditions
     private static bool SpellsOneLetterCase(LikeSet set) =>
         set.Ranges.Contains(new LikeRange('a', 'z')) != set.Ranges.Contains(new LikeRange('A', 'Z'));
 
-    public static bool StrCanLoseDigits(SqlType source, int? length)
+    public static bool StrCanLoseDigits(SqlType source, int? length, int? decimalDigits = null)
     {
-        var (integerDigits, digits) = source.Category switch
+        var (integerDigits, digits, scale, isUnsigned) = source.Category switch
         {
-            SqlTypeCategory.Int => (IntDigits, IntDigits),
-            SqlTypeCategory.BigInt => (BigIntDigits, BigIntDigits),
-            SqlTypeCategory.Decimal => ((source.Precision ?? 18) - (source.Scale ?? 0), source.Precision ?? 18),
-            _ => (0, 0),
+            SqlTypeCategory.TinyInt => (TinyIntDigits, TinyIntDigits, 0, true),
+            SqlTypeCategory.SmallInt => (SmallIntDigits, SmallIntDigits, 0, false),
+            SqlTypeCategory.Int => (IntDigits, IntDigits, 0, false),
+            SqlTypeCategory.BigInt => (BigIntDigits, BigIntDigits, 0, false),
+            SqlTypeCategory.SmallMoney => (SmallMoneyIntegerDigits, SmallMoneyDigits, MoneyScale, false),
+            SqlTypeCategory.Money => (MoneyIntegerDigits, MoneyDigits, MoneyScale, false),
+            SqlTypeCategory.Decimal => ((source.Precision ?? 18) - (source.Scale ?? 0), source.Precision ?? 18, source.Scale ?? 0, false),
+            _ => (0, 0, 0, false),
         };
+        if (digits == 0)
+        {
+            return false;
+        }
+
         var width = length ?? DefaultStrLength;
-        return integerDigits + 1 > width || digits > ExactDigitsThroughFloat;
+        var minWidthForInteger = integerDigits + (isUnsigned ? 0 : 1);
+        if (minWidthForInteger > width || digits > ExactDigitsThroughFloat)
+        {
+            return true;
+        }
+
+        if (scale <= 0)
+        {
+            return false;
+        }
+
+        var requestedDecimals = Math.Clamp(decimalDigits ?? 0, 0, MaxStrDecimal);
+        var availableDecimals = Math.Max(0, width - minWidthForInteger - 1);
+        var keptDecimals = Math.Min(requestedDecimals, availableDecimals);
+        return keptDecimals < scale;
     }
 
     public static bool FormatPrintsMinutesForTheMonth(string format) => MinutesBesideADatePartRegex().IsMatch(format);

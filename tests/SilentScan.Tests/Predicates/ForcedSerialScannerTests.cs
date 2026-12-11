@@ -372,6 +372,17 @@ public sealed class ForcedSerialScannerTests
     }
 
     [Theory]
+    [InlineData("SELECT Id FROM dbo.T WHERE TYPEPROPERTYEX('INT', 'Precision') IS NOT NULL;")]
+    [InlineData("SELECT Id FROM dbo.T WHERE HAS_PERMS_BY_ID(1, 'OBJECT', 'SELECT') = 1;")]
+    [InlineData("SELECT Id FROM dbo.T WHERE ENGINEEDITION() = 3;")]
+    public void Intrinsic_AdditionalNonParallelizableBuiltins_Fire(string sql)
+    {
+        var findings = Scan(sql);
+
+        Assert.Contains(findings, f => f.Kind == ForcedSerialFindingKind.NonParallelizableIntrinsic);
+    }
+
+    [Theory]
     [InlineData("DECLARE c CURSOR LOCAL READ_ONLY FOR SELECT Id FROM dbo.T;", true)]
     [InlineData("DECLARE c CURSOR FOR SELECT Id FROM dbo.T FOR READ ONLY;", true)]
     [InlineData("DECLARE c CURSOR LOCAL SCROLL READ_ONLY FOR SELECT Id FROM dbo.T;", false)]

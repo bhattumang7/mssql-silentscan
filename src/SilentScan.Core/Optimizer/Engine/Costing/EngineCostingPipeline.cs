@@ -71,7 +71,7 @@ public static class EngineCostingPipeline
             return EngineNonParallelReason.NonInlineableScalarUdf;
         }
 
-        if (TreeContainsNonParallelIntrinsic(root))
+        if (TreeContainsNonParallelIntrinsic(root, catalog))
         {
             return EngineNonParallelReason.NonParallelIntrinsic;
         }
@@ -79,36 +79,46 @@ public static class EngineCostingPipeline
         return EngineNonParallelReason.None;
     }
 
-    private static bool TreeContainsNonParallelIntrinsic(RelOp op) => op switch
+    private static bool TreeContainsNonParallelIntrinsic(RelOp op, DatabaseCatalog? catalog) => op switch
     {
-        RelSelect sel => ScalarContainsNonParallelIntrinsic(sel.Predicate) || TreeContainsNonParallelIntrinsic(sel.Child),
-        RelProject proj => proj.Assignments.Any(a => ScalarContainsNonParallelIntrinsic(a.Expression)) || TreeContainsNonParallelIntrinsic(proj.Child),
-        RelJoin join => (join.ResidualPredicate is not null && ScalarContainsNonParallelIntrinsic(join.ResidualPredicate))
-            || TreeContainsNonParallelIntrinsic(join.Left)
-            || TreeContainsNonParallelIntrinsic(join.Right),
-        RelGroupBy gb => TreeContainsNonParallelIntrinsic(gb.Child),
-        RelSort sort => TreeContainsNonParallelIntrinsic(sort.Child),
-        RelSequenceProject seq => TreeContainsNonParallelIntrinsic(seq.Child),
-        RelTop top => TreeContainsNonParallelIntrinsic(top.Child),
-        RelSpool sp => TreeContainsNonParallelIntrinsic(sp.Child),
-        RelUnionAll u => TreeContainsNonParallelIntrinsic(u.Left) || TreeContainsNonParallelIntrinsic(u.Right),
+        RelSelect sel => ScalarContainsNonParallelIntrinsic(sel.Predicate, catalog) || TreeContainsNonParallelIntrinsic(sel.Child, catalog),
+        RelProject proj => proj.Assignments.Any(a => ScalarContainsNonParallelIntrinsic(a.Expression, catalog)) || TreeContainsNonParallelIntrinsic(proj.Child, catalog),
+        RelJoin join => (join.ResidualPredicate is not null && ScalarContainsNonParallelIntrinsic(join.ResidualPredicate, catalog))
+            || TreeContainsNonParallelIntrinsic(join.Left, catalog)
+            || TreeContainsNonParallelIntrinsic(join.Right, catalog),
+        RelGroupBy gb => TreeContainsNonParallelIntrinsic(gb.Child, catalog),
+        RelSort sort => TreeContainsNonParallelIntrinsic(sort.Child, catalog),
+        RelSequenceProject seq => TreeContainsNonParallelIntrinsic(seq.Child, catalog),
+        RelTop top => TreeContainsNonParallelIntrinsic(top.Child, catalog),
+        RelSpool sp => TreeContainsNonParallelIntrinsic(sp.Child, catalog),
+        RelUnionAll u => TreeContainsNonParallelIntrinsic(u.Left, catalog) || TreeContainsNonParallelIntrinsic(u.Right, catalog),
         _ => false,
     };
 
-    private static bool ScalarContainsNonParallelIntrinsic(ScalarOp expr) => expr switch
+    private static bool ScalarContainsNonParallelIntrinsic(ScalarOp expr, DatabaseCatalog? catalog) => expr switch
     {
-        ScaIntrinsic fn => ForcedSerialScanner.NonParallelizableIntrinsicFunctionNames.Contains(fn.FunctionName)
-            || fn.Arguments.Any(ScalarContainsNonParallelIntrinsic),
-        ScaComp cmp => ScalarContainsNonParallelIntrinsic(cmp.Left) || ScalarContainsNonParallelIntrinsic(cmp.Right),
-        ScaLogical log => log.Children.Any(ScalarContainsNonParallelIntrinsic),
-        ScaArithmetic ar => ScalarContainsNonParallelIntrinsic(ar.Left) || ScalarContainsNonParallelIntrinsic(ar.Right),
-        ScaConvert cv => ScalarContainsNonParallelIntrinsic(cv.Child),
-        ScaCollate cl => ScalarContainsNonParallelIntrinsic(cl.Child),
-        ScaIsNull isNull => ScalarContainsNonParallelIntrinsic(isNull.Child),
-        ScaCase cs => cs.Branches.Any(b => ScalarContainsNonParallelIntrinsic(b.When) || ScalarContainsNonParallelIntrinsic(b.Then))
-            || (cs.Else is not null && ScalarContainsNonParallelIntrinsic(cs.Else)),
+        ScaIntrinsic fn => IsNonParallelIntrinsic(fn.FunctionName, catalog)
+            || fn.Arguments.Any(a => ScalarContainsNonParallelIntrinsic(a, catalog)),
+        ScaComp cmp => ScalarContainsNonParallelIntrinsic(cmp.Left, catalog) || ScalarContainsNonParallelIntrinsic(cmp.Right, catalog),
+        ScaLogical log => log.Children.Any(c => ScalarContainsNonParallelIntrinsic(c, catalog)),
+        ScaArithmetic ar => ScalarContainsNonParallelIntrinsic(ar.Left, catalog) || ScalarContainsNonParallelIntrinsic(ar.Right, catalog),
+        ScaConvert cv => ScalarContainsNonParallelIntrinsic(cv.Child, catalog),
+        ScaCollate cl => ScalarContainsNonParallelIntrinsic(cl.Child, catalog),
+        ScaIsNull isNull => ScalarContainsNonParallelIntrinsic(isNull.Child, catalog),
+        ScaInList inList => ScalarContainsNonParallelIntrinsic(inList.Column, catalog)
+            || inList.Values.Any(v => ScalarContainsNonParallelIntrinsic(v, catalog)),
+        ScaSubquery sub => (sub.LeftExpr is not null && ScalarContainsNonParallelIntrinsic(sub.LeftExpr, catalog))
+            || TreeContainsNonParallelIntrinsic(sub.Subquery, catalog),
+        ScaCase cs => cs.Branches.Any(b => ScalarContainsNonParallelIntrinsic(b.When, catalog) || ScalarContainsNonParallelIntrinsic(b.Then, catalog))
+            || (cs.Else is not null && ScalarContainsNonParallelIntrinsic(cs.Else, catalog)),
         _ => false,
     };
+
+    private static bool IsNonParallelIntrinsic(string functionName, DatabaseCatalog? catalog) =>
+        ForcedSerialScanner.NonParallelizableIntrinsicFunctionNames.Contains(functionName)
+        || string.Equals(functionName, "@@TRANCOUNT", StringComparison.OrdinalIgnoreCase)
+        || (string.Equals(functionName, "SESSION_CONTEXT", StringComparison.OrdinalIgnoreCase)
+            && ((catalog?.CompatibilityLevel ?? int.MaxValue) < 150 || (catalog?.EnabledGlobalTraceFlags?.Contains(11042) ?? false)));
 
     public static PhysicalPlanNode ApplyRowGoal(
         PhysicalPlanNode plan,

@@ -1234,18 +1234,28 @@ public static class TypedPredicateExtractor
             int? length = null;
             if (node.Parameters.Count > 1)
             {
-                if (node.Parameters[1] is not IntegerLiteral literal
-                    || !int.TryParse(literal.Value, System.Globalization.CultureInfo.InvariantCulture, out var parsed))
+                if (IntegerLiterals.ValueOf(node.Parameters[1]) is not { } parsed || parsed > int.MaxValue || parsed < int.MinValue)
                 {
                     return;
                 }
 
-                length = parsed;
+                length = (int)parsed;
+            }
+
+            int? decimalDigits = null;
+            if (node.Parameters.Count > 2)
+            {
+                if (IntegerLiterals.ValueOf(node.Parameters[2]) is not { } parsedDecimal || parsedDecimal > int.MaxValue || parsedDecimal < int.MinValue)
+                {
+                    return;
+                }
+
+                decimalDigits = (int)parsedDecimal;
             }
 
             if (ReferencedName(source) is { } name
                 && OperandType(ResolveOperand(source, walker.CurrentScopeChain(), walker)) is { } sourceType
-                && Rules.SilentBuiltinConditions.StrCanLoseDigits(sourceType, length))
+                && Rules.SilentBuiltinConditions.StrCanLoseDigits(sourceType, length, decimalDigits))
             {
                 AddFunctionArgumentFinding(name, WriteLossKind.StrOutputLoss, new SqlType(SqlTypeCategory.VarChar, length ?? 10), sourceType, node);
             }

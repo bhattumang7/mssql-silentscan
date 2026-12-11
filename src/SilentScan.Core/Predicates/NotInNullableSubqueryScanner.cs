@@ -19,7 +19,7 @@ public static class NotInNullableSubqueryScanner
     return Harvest(rule);
     }
     internal static Rule CreateRule(string sourcePath, DatabaseCatalog catalog, TSqlFragment fragment) =>
-        new(sourcePath, catalog, SetOptionByStatementResolver.ResolveFinal(fragment, SetOptions.AnsiNulls, setting: false).MaySet);
+        new(sourcePath, catalog, SetOptionByStatementResolver.Resolve(fragment, SetOptions.AnsiNulls, setting: false));
 
     internal static IReadOnlyList<NotInNullableSubqueryFinding> Harvest(Rule rule) =>
             [
@@ -30,22 +30,36 @@ public static class NotInNullableSubqueryScanner
         ];
 
 
-    internal sealed class Rule(string sourcePath, DatabaseCatalog catalog, bool scriptTurnsAnsiNullsOff) : IModuleRule
+    internal sealed class Rule(
+        string sourcePath,
+        DatabaseCatalog catalog,
+        IReadOnlyDictionary<TSqlStatement, bool> ansiNullsOffByStatement) : IModuleRule
     {
+        private bool _statementAnsiNullsOff;
+
         public List<NotInNullableSubqueryFinding> Findings { get; } = [];
+
+        public void OnEnterSelectStatementScope(SelectStatement node, ModuleWalker walker) =>
+            _statementAnsiNullsOff = ansiNullsOffByStatement.GetValueOrDefault(node);
 
         public void OnEnterQuerySpecificationScope(QuerySpecification node, ScopeChain scopeChain, ModuleWalker walker) =>
             ModuleWalker.InspectAllPredicateLocations(node, scopeChain, (condition, _) => InspectSearchCondition(condition, walker));
 
-        public void OnEnterUpdateStatementScope(UpdateStatement node, ScopeChain scopeChain, ModuleWalker walker) =>
+        public void OnEnterUpdateStatementScope(UpdateStatement node, ScopeChain scopeChain, ModuleWalker walker)
+        {
+            _statementAnsiNullsOff = ansiNullsOffByStatement.GetValueOrDefault(node);
             ModuleWalker.InspectAllPredicateLocations(node, scopeChain, (condition, _) => InspectSearchCondition(condition, walker));
+        }
 
-        public void OnEnterDeleteStatementScope(DeleteStatement node, ScopeChain scopeChain, ModuleWalker walker) =>
+        public void OnEnterDeleteStatementScope(DeleteStatement node, ScopeChain scopeChain, ModuleWalker walker)
+        {
+            _statementAnsiNullsOff = ansiNullsOffByStatement.GetValueOrDefault(node);
             ModuleWalker.InspectAllPredicateLocations(node, scopeChain, (condition, _) => InspectSearchCondition(condition, walker));
+        }
 
         private void InspectSearchCondition(BooleanExpression? searchCondition, ModuleWalker walker)
         {
-            if (searchCondition is null || walker.RunsWithAnsiNullsOff(scriptTurnsAnsiNullsOff))
+            if (searchCondition is null || walker.RunsWithAnsiNullsOff(_statementAnsiNullsOff))
             {
                 return;
             }

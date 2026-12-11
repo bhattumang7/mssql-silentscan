@@ -633,4 +633,89 @@ public sealed class OptimizerIrUnitTests
         RelGroupBy g => FindFirstJoin(g.Child),
         _ => null,
     };
+
+    [Fact]
+    public void EngineCardinalityBridge_PreservesNullSafeAndIsNotFlags()
+    {
+        var strType = new SqlType(SqlTypeCategory.VarChar, Length: 20);
+        var intType = new SqlType(SqlTypeCategory.Int);
+        var table = new CatalogTable(
+            SchemaName: "dbo",
+            Name: "T",
+            Kind: CatalogTableKind.Table,
+            Columns:
+            [
+                new CatalogColumn("c", strType, true, false, false, false),
+                new CatalogColumn("n", intType, true, false, false, false),
+            ],
+            Indexes: [],
+            SourcePath: "dbo.T",
+            SourceLine: 0);
+        var colRefs = new ColRefTable();
+        var col = colRefs.AllocateBaseColumn(table, table.FindColumn("c")!, "c");
+
+        var cmp = (ColumnComparisonPredicate)EngineCardinalityBridge.ToFilterPredicate(
+            new ScaComp(ComparisonOperator.Equal, new ScaColRef(col), new ScaConst("a", strType, false), IsNullSafe: true),
+            colRefs)!;
+        Assert.False(cmp.IsUnknownVariable);
+        Assert.True(cmp.IsDistinctFrom);
+
+        var inList = (ColumnInListPredicate)EngineCardinalityBridge.ToFilterPredicate(
+            new ScaInList(new ScaColRef(col), EquatableList.Of<ScalarOp>(new ScaConst("a", strType, false)), IsNot: true),
+            colRefs)!;
+        Assert.False(inList.HasUnknownVariables);
+        Assert.True(inList.IsNot);
+
+        var like = (ColumnLikePredicate)EngineCardinalityBridge.ToFilterPredicate(
+            new ScaLike(new ScaColRef(col), new ScaConst("%a%", strType, false), IsNot: true),
+            colRefs)!;
+        Assert.False(like.IsUnknownPattern);
+        Assert.True(like.IsNot);
+
+        var nCol = colRefs.AllocateBaseColumn(table, table.FindColumn("n")!, "n");
+        var notBtw = EngineCardinalityBridge.ToFilterPredicate(
+            new ScaBetween(new ScaColRef(nCol), new ScaConst(1, intType, false), new ScaConst(10, intType, false), IsNot: true),
+            colRefs)!;
+        var orBtw = Assert.IsType<OrFilterPredicate>(notBtw);
+        Assert.Equal(2, orBtw.Children.Count);
+    }
+
+    [Fact]
+    public void FilterSubsumptionEngine_DoesNotDeleteUnmodeledPredicateAlongsideEquality()
+    {
+        var strType = new SqlType(SqlTypeCategory.VarChar, Length: 20);
+        var col = new ColRefId(0);
+        var eq = new ScaComp(ComparisonOperator.Equal, new ScaColRef(col), new ScaConst("abc", strType, false));
+        var like = new ScaLike(new ScaColRef(col), new ScaConst("%b%", strType, false), IsNot: false);
+
+        var normalized = FilterSubsumptionEngine.Normalize(
+            new ScaLogical(LogicalBoolOp.And, EquatableList.Of<ScalarOp>(eq, like)));
+
+        Assert.False(normalized.IsContradiction);
+        Assert.Equal(2, normalized.Conjuncts.Count);
+        Assert.Contains(eq, normalized.Conjuncts);
+        Assert.Contains(like, normalized.Conjuncts);
+    }
+
+    [Fact]
+    public void ConstraintProperty_ExtractsNegatedAndColumnToColumnConstraints()
+    {
+        var intType = new SqlType(SqlTypeCategory.Int);
+        var a = new ColRefId(0);
+        var b = new ColRefId(1);
+
+        var notNull = ConstraintProperty.ExtractFromScalar(
+            new ScaLogical(LogicalBoolOp.Not, EquatableList.Of<ScalarOp>(new ScaIsNull(new ScaColRef(a), IsNotNull: false))));
+        Assert.False(notNull.GetDomain(a).AllowsNull);
+
+        var notLt = ConstraintProperty.ExtractFromScalar(
+            new ScaLogical(LogicalBoolOp.Not, EquatableList.Of<ScalarOp>(new ScaComp(ComparisonOperator.LessThan, new ScaColRef(a), new ScaConst(5, intType, false)))));
+        var ge = ConstraintProperty.ExtractFromScalar(new ScaComp(ComparisonOperator.GreaterThanOrEqual, new ScaColRef(a), new ScaConst(5, intType, false)));
+        Assert.True(notLt.Implies(ge));
+        Assert.True(ge.Implies(notLt));
+
+        var colEq = ConstraintProperty.ExtractFromScalar(new ScaComp(ComparisonOperator.Equal, new ScaColRef(a), new ScaColRef(b)));
+        Assert.False(colEq.GetDomain(a).AllowsNull);
+        Assert.False(colEq.GetDomain(b).AllowsNull);
+    }
 }

@@ -48,6 +48,14 @@ internal static class SetOptionByStatementResolver
         {
             state = policy.RunScope(proc.StatementList.Statements, state);
         }
+        else if (fragment is TriggerStatementBody trigger && trigger.StatementList is not null)
+        {
+            state = policy.RunScope(trigger.StatementList.Statements, state);
+        }
+        else if (fragment is FunctionStatementBody func && func.StatementList is not null)
+        {
+            state = policy.RunScope(func.StatementList.Statements, state);
+        }
 
         return state;
     }
@@ -75,9 +83,25 @@ internal static class SetOptionByStatementResolver
         protected override void Observe(TSqlStatement statement, FlowState state) =>
             map[statement] = state.Union(map.GetValueOrDefault(statement));
 
-        protected override FlowState Apply(TSqlStatement statement, FlowState state) =>
-            statement is PredicateSetStatement { Options: var options, IsOn: var isOn } && (OptionsSetBy(options) & flag) != 0
-                ? new FlowState(MayBeSet: isOn == setting, MayBeUnset: isOn != setting)
-                : state;
+        protected override FlowState Apply(TSqlStatement statement, FlowState state)
+        {
+            if (statement is not PredicateSetStatement { Options: var options, IsOn: var isOn })
+            {
+                return state;
+            }
+
+            if ((OptionsSetBy(options) & flag) != 0)
+            {
+                return new FlowState(MayBeSet: isOn == setting, MayBeUnset: isOn != setting);
+            }
+
+            if ((flag == SetOptions.AnsiNullDfltOn && (options & SetOptions.AnsiNullDfltOff) != 0)
+                || (flag == SetOptions.AnsiNullDfltOff && (options & SetOptions.AnsiNullDfltOn) != 0))
+            {
+                return new FlowState(MayBeSet: !isOn == setting, MayBeUnset: !isOn != setting);
+            }
+
+            return state;
+        }
     }
 }

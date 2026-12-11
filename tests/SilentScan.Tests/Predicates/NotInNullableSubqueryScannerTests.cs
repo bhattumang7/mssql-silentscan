@@ -331,4 +331,13 @@ public sealed class NotInNullableSubqueryScannerTests
 
         Assert.Single(findings);
     }
+
+    [Fact]
+    public void AdHocAnsiNullsOffThenRestoredOn_DoesNotFireOnGuardedStatement()
+    {
+        var findings = Scan(
+            "SET ANSI_NULLS OFF;\nSELECT Id FROM dbo.Parent WHERE Id NOT IN (SELECT RefId FROM dbo.ChildNullable);\nSET ANSI_NULLS ON;");
+
+        Assert.Empty(findings);
+    }
 }

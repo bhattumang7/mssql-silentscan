@@ -236,8 +236,8 @@ public static class DerivedResultFunctionTypes
             return new SqlType(SqlTypeCategory.VarChar, Length: DefaultStrLength);
         }
 
-        return PositiveIntegerLiteral(parameters[1]) is { } length
-            ? new SqlType(SqlTypeCategory.VarChar, Length: Math.Min(length, NonUnicodeCap))
+        return SignedIntegerLiteral(parameters[1]) is { } length
+            ? new SqlType(SqlTypeCategory.VarChar, Length: Math.Clamp(length, 0, NonUnicodeCap))
             : new SqlType(SqlTypeCategory.VarChar, LengthKnown: false);
     }
 
@@ -353,4 +353,13 @@ public static class DerivedResultFunctionTypes
         && value >= 1
             ? value
             : null;
+
+    private static int? SignedIntegerLiteral(ScalarExpression expression) => expression switch
+    {
+        ParenthesisExpression parenthesized => SignedIntegerLiteral(parenthesized.Expression),
+        UnaryExpression { UnaryExpressionType: UnaryExpressionType.Negative } negated => -SignedIntegerLiteral(negated.Expression),
+        UnaryExpression { UnaryExpressionType: UnaryExpressionType.Positive } positive => SignedIntegerLiteral(positive.Expression),
+        IntegerLiteral literal when int.TryParse(literal.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var value) => value,
+        _ => null,
+    };
 }

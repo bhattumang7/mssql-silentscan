@@ -163,7 +163,6 @@ public static partial class WriteLossClassifier
         SqlTypeCategory.TinyInt => TinyIntTextLength,
         SqlTypeCategory.SmallInt => SmallIntTextLength,
         SqlTypeCategory.Int => IntTextLength,
-        SqlTypeCategory.BigInt => BigIntTextLength,
         _ => null,
     };
 
@@ -172,8 +171,6 @@ public static partial class WriteLossClassifier
     private const int SmallIntTextLength = 6;
 
     private const int IntTextLength = 11;
-
-    private const int BigIntTextLength = 20;
 
     private const int HexPrefixLength = 2;
 
@@ -210,10 +207,10 @@ public static partial class WriteLossClassifier
 
     private static int DecimalBinarySize(int precision) => precision switch
     {
-        <= 9 => 9,
-        <= 19 => 13,
-        <= 28 => 17,
-        _ => 21,
+        <= 9 => 8,
+        <= 19 => 12,
+        <= 28 => 16,
+        _ => 20,
     };
 
     private static bool IsIntegerLiteralThatFits(Literal? literal, int targetLength, bool isNegated) =>
@@ -424,7 +421,7 @@ public static partial class WriteLossClassifier
 
     public static bool IsTemporalScaleNarrowingRisk(SqlType target, SqlType source, int? compatibilityLevel = null) =>
         target.IsFractionalSecondsFamily && source.IsFractionalSecondsFamily
-        && target.Scale is { } targetScale && source.Scale is { } sourceScale && targetScale < sourceScale
+        && (target.Scale ?? FinestFractionalScale) < (source.Scale ?? FinestFractionalScale)
         || IsDateTimeGridLoss(target, source, compatibilityLevel);
 
     private static int LosslessDateTimeScale(int? compatibilityLevel) =>
@@ -433,13 +430,13 @@ public static partial class WriteLossClassifier
     private static bool IsDateTimeGridLoss(SqlType target, SqlType source, int? compatibilityLevel) =>
         target.Category == SqlTypeCategory.DateTime
             && source.Category is SqlTypeCategory.DateTime2 or SqlTypeCategory.DateTimeOffset
-            && source.Scale is >= 3
+            && (source.Scale ?? FinestFractionalScale) >= 3
         || target.Category == SqlTypeCategory.DateTime
             && source.Category == SqlTypeCategory.Time
-            && source.Scale is >= 3
+            && (source.Scale ?? FinestFractionalScale) >= 3
         || source.Category == SqlTypeCategory.DateTime
             && target.Category is SqlTypeCategory.DateTime2 or SqlTypeCategory.DateTimeOffset
-            && target.Scale < LosslessDateTimeScale(compatibilityLevel);
+            && (target.Scale ?? FinestFractionalScale) < LosslessDateTimeScale(compatibilityLevel);
 
     private static bool IsSmallDateTimeRoundingRisk(SqlType target, SqlType source, Literal? literal) =>
         target.Category == SqlTypeCategory.SmallDateTime
@@ -469,10 +466,10 @@ public static partial class WriteLossClassifier
 
         var (sliced, count) = Unwrap(expression) switch
         {
-            LeftFunctionCall { Parameters: [var value, IntegerLiteral length] } => (value, length),
-            RightFunctionCall { Parameters: [var value, IntegerLiteral length] } => (value, length),
-            FunctionCall { Parameters: [var value, _, IntegerLiteral length] } call
-                when call.FunctionName.Value.Equals("SUBSTRING", StringComparison.OrdinalIgnoreCase) => (value, length),
+            LeftFunctionCall { Parameters: [var value, var length] } when Unwrap(length) is IntegerLiteral countLiteral => (value, countLiteral),
+            RightFunctionCall { Parameters: [var value, var length] } when Unwrap(length) is IntegerLiteral countLiteral => (value, countLiteral),
+            FunctionCall { Parameters: [var value, _, var length] } call
+                when call.FunctionName.Value.Equals("SUBSTRING", StringComparison.OrdinalIgnoreCase) && Unwrap(length) is IntegerLiteral countLiteral => (value, countLiteral),
             _ => (null, null),
         };
 
@@ -688,7 +685,7 @@ public static partial class WriteLossClassifier
     private static partial System.Text.RegularExpressions.Regex FractionalDigitsRegex();
 
     [System.Text.RegularExpressions.GeneratedRegex(
-        @"[T ]\d{1,2}:\d{2}:(?:0[1-9]|[1-9]\d|00\.\d*[1-9])", System.Text.RegularExpressions.RegexOptions.None, matchTimeoutMilliseconds: 100)]
+        @"(?:^|[T ])\d{1,2}:\d{2}:(?:0[1-9]|[1-9]\d|00\.\d*[1-9])", System.Text.RegularExpressions.RegexOptions.None, matchTimeoutMilliseconds: 100)]
     private static partial System.Text.RegularExpressions.Regex SecondsComponentRegex();
 
     private static readonly HashSet<string> WholeDateDatePartNames = new(StringComparer.OrdinalIgnoreCase)

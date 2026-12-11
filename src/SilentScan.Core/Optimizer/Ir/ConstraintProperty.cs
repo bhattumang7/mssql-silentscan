@@ -305,8 +305,28 @@ public sealed class ConstraintProperty
                 return acc;
             }
 
+            case ScaLogical { Operator: LogicalBoolOp.Not, Children: [var child] }:
+            {
+                if (child is ScaIsNull { Child: ScaColRef isNullCol } isNullInner)
+                {
+                    return Empty.Constrain(isNullCol.ColRef, isNullInner.IsNotNull ? ConstraintDomain.NullOnly : ConstraintDomain.NotNull);
+                }
+
+                var inner = ExtractCore(child);
+                if (!inner.IsContradiction && inner._domains.Count == 1)
+                {
+                    var (col, dom) = inner._domains.First();
+                    return Empty.Constrain(col, dom.ComplementWithoutNull());
+                }
+
+                return Empty;
+            }
+
             case ScaIsNull { Child: ScaColRef colRef } isNull:
                 return Empty.Constrain(colRef.ColRef, isNull.IsNotNull ? ConstraintDomain.NotNull : ConstraintDomain.NullOnly);
+
+            case ScaComp { Left: ScaColRef lCol, Right: ScaColRef rCol, IsNullSafe: false }:
+                return Empty.Constrain(lCol.ColRef, ConstraintDomain.NotNull).Constrain(rCol.ColRef, ConstraintDomain.NotNull);
 
             case ScaComp { Left: ScaColRef lCol, Right: ScaConst rConst } cmp:
                 return Empty.Constrain(lCol.ColRef, ConstraintDomain.FromComparison(cmp.Operator, rConst.IsNull ? null : rConst.Value, cmp.IsNullSafe));

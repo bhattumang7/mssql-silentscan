@@ -23,7 +23,7 @@ public static class OuterJoinPredicateCollapseScanner
             sourcePath,
             catalog ?? new DatabaseCatalog(),
             SetOptionByStatementResolver.Resolve(fragment, SetOptions.ConcatNullYieldsNull, setting: false),
-            SetOptionByStatementResolver.ResolveFinal(fragment, SetOptions.AnsiNulls, setting: false).MaySet);
+            SetOptionByStatementResolver.Resolve(fragment, SetOptions.AnsiNulls, setting: false));
 
     internal static IReadOnlyList<OuterJoinPredicateCollapseFinding> Harvest(Rule rule) =>
         [
@@ -39,9 +39,11 @@ public static class OuterJoinPredicateCollapseScanner
         string sourcePath,
         DatabaseCatalog catalog,
         IReadOnlyDictionary<TSqlStatement, bool> concatNullYieldsNullOffByStatement,
-        bool scriptTurnsAnsiNullsOff) : IModuleRule
+        IReadOnlyDictionary<TSqlStatement, bool> ansiNullsOffByStatement) : IModuleRule
     {
         private bool _concatNullYieldsNullOff;
+
+        private bool _statementAnsiNullsOff;
 
         private bool _ansiNullsOff;
 
@@ -68,12 +70,15 @@ public static class OuterJoinPredicateCollapseScanner
             Inspect(node.DeleteSpecification.FromClause, node.DeleteSpecification.WhereClause, scopeChain, walker);
         }
 
-        private void UpdateCurrentState(TSqlStatement statement) =>
+        private void UpdateCurrentState(TSqlStatement statement)
+        {
             _concatNullYieldsNullOff = concatNullYieldsNullOffByStatement.GetValueOrDefault(statement);
+            _statementAnsiNullsOff = ansiNullsOffByStatement.GetValueOrDefault(statement);
+        }
 
         private void Inspect(FromClause? fromClause, WhereClause? whereClause, ScopeChain scopeChain, ModuleWalker walker)
         {
-            _ansiNullsOff = walker.RunsWithAnsiNullsOff(scriptTurnsAnsiNullsOff);
+            _ansiNullsOff = walker.RunsWithAnsiNullsOff(_statementAnsiNullsOff);
 
             if (fromClause is null)
             {

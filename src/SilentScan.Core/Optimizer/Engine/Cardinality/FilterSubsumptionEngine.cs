@@ -104,7 +104,7 @@ public static class FilterSubsumptionEngine
                 }
 
                 var pDom = ConstraintProperty.ExtractFromScalar(p);
-                if (!eqDom.Implies(pDom))
+                if (pDom.Domains.Count == 0 || !eqDom.Implies(pDom))
                 {
                     kept.Add(p);
                 }

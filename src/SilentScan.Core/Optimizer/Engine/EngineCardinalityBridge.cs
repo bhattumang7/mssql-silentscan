@@ -14,7 +14,7 @@ public static class EngineCardinalityBridge
             case ScaComp { Left: ScaColRef lCol, Right: ScaConst rConst } cmp:
                 if (colRefs.Get(lCol.ColRef).BaseColumnName is { } lName)
                 {
-                    return new ColumnComparisonPredicate(lName, cmp.Operator, rConst.IsNull ? null : rConst.Value, cmp.IsNullSafe);
+                    return new ColumnComparisonPredicate(lName, cmp.Operator, rConst.IsNull ? null : rConst.Value, IsDistinctFrom: cmp.IsNullSafe);
                 }
 
                 break;
@@ -22,7 +22,7 @@ public static class EngineCardinalityBridge
             case ScaComp { Left: ScaConst lConst, Right: ScaColRef rCol } cmp:
                 if (colRefs.Get(rCol.ColRef).BaseColumnName is { } rName)
                 {
-                    return new ColumnComparisonPredicate(rName, FlipComparison(cmp.Operator), lConst.IsNull ? null : lConst.Value, cmp.IsNullSafe);
+                    return new ColumnComparisonPredicate(rName, FlipComparison(cmp.Operator), lConst.IsNull ? null : lConst.Value, IsDistinctFrom: cmp.IsNullSafe);
                 }
 
                 break;
@@ -39,7 +39,7 @@ public static class EngineCardinalityBridge
                 if (colRefs.Get(inCol.ColRef).BaseColumnName is { } inName)
                 {
                     var values = inList.Values.OfType<ScaConst>().Select(c => c.IsNull ? null : c.Value).ToList();
-                    return new ColumnInListPredicate(inName, values, inList.IsNot);
+                    return new ColumnInListPredicate(inName, values, IsNot: inList.IsNot);
                 }
 
                 break;
@@ -47,7 +47,16 @@ public static class EngineCardinalityBridge
             case ScaBetween { Column: ScaColRef btwCol, Low: ScaConst low, High: ScaConst high } btw:
                 if (colRefs.Get(btwCol.ColRef).BaseColumnName is { } btwName)
                 {
-                    return new ColumnBetweenPredicate(btwName, low.Value, high.Value, btw.IsNot);
+                    if (btw.IsNot)
+                    {
+                        return new OrFilterPredicate(
+                        [
+                            new ColumnComparisonPredicate(btwName, ComparisonOperator.LessThan, low.IsNull ? null : low.Value),
+                            new ColumnComparisonPredicate(btwName, ComparisonOperator.GreaterThan, high.IsNull ? null : high.Value),
+                        ]);
+                    }
+
+                    return new ColumnBetweenPredicate(btwName, low.IsNull ? null : low.Value, high.IsNull ? null : high.Value);
                 }
 
                 break;
@@ -55,7 +64,7 @@ public static class EngineCardinalityBridge
             case ScaLike { Column: ScaColRef likeCol, Pattern: ScaConst { Value: string pat } } like:
                 if (colRefs.Get(likeCol.ColRef).BaseColumnName is { } likeName)
                 {
-                    return new ColumnLikePredicate(likeName, pat, like.IsNot);
+                    return new ColumnLikePredicate(likeName, pat, IsNot: like.IsNot);
                 }
 
                 break;

@@ -25,6 +25,8 @@ public static class ForcedSerialScanner
         "CHANGE_TRACKING_CURRENT_VERSION", "HAS_DBACCESS", "CERTPROPERTY", "ASYMKEYPROPERTY", "USER_SID", "INDEXKEY_PROPERTY", "CERTENCODED",
         "COLUMNPROPERTYEX", "CERTPRIVATEKEY", "DEFAULT_DOMAIN", "ENCRYPTBYASYMKEY", "ENCRYPTBYCERT", "ENCRYPTBYKEY", "EVENTDATA",
         "GET_FILESTREAM_TRANSACTION_CONTEXT", "GET_TRANSMISSION_STATUS", "IS_OBJECTSIGNED", "TEXTVALID", "USER_OID", "COLUMNS_UPDATED",
+        "TYPEPROPERTYEX", "CERTPFX", "UPDATE", "GETFILENAMESPACEPATH", "HAS_PERMS_BY_ID", "FILEPROPERTYBYID", "FILEPROPERTYEXBYID",
+        "ENGINEEDITION", "ENTITY_NAME",
     };
 
     private static readonly ConditionalWeakTable<IReadOnlyList<ViewDefinition>, HashSet<string>> CatalogReadingViewsByDefinitions = [];
@@ -312,20 +314,6 @@ public static class ForcedSerialScanner
 
         public void OnEnterSelectStatementScope(SelectStatement node, ModuleWalker walker)
         {
-            if (catalog is not null)
-            {
-                var bound = SqlAlgebrizer.Bind(node, catalog);
-                if (bound.Root is not RelUnmodeled)
-                {
-                    var normalized = QueryNormalizer.Normalize(bound.Root, bound.ColRefs, catalog);
-                    _ = EngineCostingPipeline.EvaluateParallelEligibility(
-                        normalized,
-                        catalog,
-                        CostModelContext.From(catalog),
-                        bound.QueryHints);
-                }
-            }
-
             if (node is { Into: not null, QueryExpression: QuerySpecification { FromClause.TableReferences: { } references } query }
                 && (references.Count > 1 || references[0] is JoinTableReference)
                 && !InStatementLimitedToOneDegree(node)

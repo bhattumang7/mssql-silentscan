@@ -48,10 +48,10 @@ internal static class DateAddArithmetic
             SqlTypeCategory.DateTime => unit == NanosecondsPerSecond / 1000 && Math.Abs(amount) == 1,
             SqlTypeCategory.SmallDateTime => distance < 30 * NanosecondsPerSecond || (amount < 0 && distance == 30 * NanosecondsPerSecond),
             SqlTypeCategory.Time or SqlTypeCategory.DateTime2 or SqlTypeCategory.DateTimeOffset =>
-                dateType.Scale switch
+                (dateType.Scale ?? 7) switch
                 {
                     7 => roundedNs == 0,
-                    >= 0 and <= 6 => roundedNs < HalfStep(dateType.Scale.Value) || (amount < 0 && roundedNs == HalfStep(dateType.Scale.Value)),
+                    var scale and >= 0 and <= 6 => roundedNs < HalfStep(scale) || (amount < 0 && roundedNs == HalfStep(scale)),
                     _ => false,
                 },
             _ => false,

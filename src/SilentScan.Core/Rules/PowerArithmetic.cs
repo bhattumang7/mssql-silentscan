@@ -12,7 +12,7 @@ internal static class PowerArithmetic
     {
         if (ResultScale(baseType) is not { } scale
             || LiteralValue(exponentExpression) is not { } exponent
-            || (exponent >= 0 && double.IsInteger(exponent) && (scale == 0 || exponent is 0 or 1)))
+            || (exponent >= 0 && double.IsInteger(exponent) && (exponent == 0 || ((exponent == 1 || scale == 0) && !ExceedsFloatPrecision(baseType)))))
         {
             return false;
         }
@@ -46,9 +46,15 @@ internal static class PowerArithmetic
         _ => null,
     };
 
+    private static bool ExceedsFloatPrecision(SqlType baseType) =>
+        baseType.Category is SqlTypeCategory.BigInt or SqlTypeCategory.Money
+        || (baseType.Category == SqlTypeCategory.Decimal && (baseType.Precision ?? 18) > 15);
+
     private static double? LiteralValue(ScalarExpression expression) => expression switch
     {
         ParenthesisExpression parenthesized => LiteralValue(parenthesized.Expression),
+        CastCall cast => LiteralValue(cast.Parameter),
+        ConvertCall convert => LiteralValue(convert.Parameter),
         UnaryExpression { UnaryExpressionType: UnaryExpressionType.Negative } negated => -LiteralValue(negated.Expression),
         UnaryExpression { UnaryExpressionType: UnaryExpressionType.Positive } positive => LiteralValue(positive.Expression),
         IntegerLiteral or NumericLiteral or RealLiteral =>
