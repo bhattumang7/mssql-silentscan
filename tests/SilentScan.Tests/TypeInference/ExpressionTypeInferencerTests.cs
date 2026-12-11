@@ -980,4 +980,22 @@ public sealed class ExpressionTypeInferencerTests
 
         Assert.Equal(SqlTypeCategory.TinyInt, result!.Category);
     }
+
+    [Theory]
+    [InlineData("ABS", 5, 5, 6, 5)]
+    [InlineData("ABS", 38, 38, 38, 37)]
+    [InlineData("ABS", 10, 4, 10, 4)]
+    [InlineData("RADIANS", 38, 25, 38, 25)]
+    [InlineData("DEGREES", 38, 25, 38, 25)]
+    [InlineData("RADIANS", 10, 2, 38, 18)]
+    public void Resolve_ArgumentShapedNumeric_PreservesEnginePrecisionAndScale(string functionName, int precision, int scale, int expectedPrecision, int expectedScale)
+    {
+        var typesByName = new Dictionary<string, SqlType?> { ["A"] = new SqlType(SqlTypeCategory.Decimal, Precision: precision, Scale: scale) };
+
+        var result = Resolve($"{functionName}(A)", typesByName);
+
+        Assert.Equal(SqlTypeCategory.Decimal, result!.Category);
+        Assert.Equal(expectedPrecision, result.Precision);
+        Assert.Equal(expectedScale, result.Scale);
+    }
 }

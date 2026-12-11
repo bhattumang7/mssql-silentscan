@@ -14,7 +14,21 @@ internal static class DecimalArithmetic
     };
 
     public static bool CutsScale(SqlType first, SqlType second, SqlType result) =>
-        (first.Category == SqlTypeCategory.Decimal || second.Category == SqlTypeCategory.Decimal)
-        && result is { Category: SqlTypeCategory.Decimal, Precision: 38, Scale: { } scale }
-        && scale < Math.Max(first.Scale ?? 0, second.Scale ?? 0);
+        CutsScale(BinaryExpressionType.Add, first, second, result);
+
+    public static bool CutsScale(BinaryExpressionType operation, SqlType first, SqlType second, SqlType result)
+    {
+        if ((first.Category != SqlTypeCategory.Decimal && second.Category != SqlTypeCategory.Decimal)
+            || result is not { Category: SqlTypeCategory.Decimal, Precision: 38, Scale: { } scale })
+        {
+            return false;
+        }
+
+        var firstScale = first.Scale ?? 0;
+        var secondScale = second.Scale ?? 0;
+        var expectedScale = operation == BinaryExpressionType.Multiply
+            ? firstScale + secondScale
+            : Math.Max(firstScale, secondScale);
+        return scale < expectedScale;
+    }
 }

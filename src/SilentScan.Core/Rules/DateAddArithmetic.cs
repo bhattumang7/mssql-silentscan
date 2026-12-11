@@ -46,7 +46,8 @@ internal static class DateAddArithmetic
         return dateType.Category switch
         {
             SqlTypeCategory.DateTime => unit == NanosecondsPerSecond / 1000 && Math.Abs(amount) == 1,
-            SqlTypeCategory.SmallDateTime => distance < 30 * NanosecondsPerSecond || (amount < 0 && distance == 30 * NanosecondsPerSecond),
+            SqlTypeCategory.SmallDateTime => unit >= NanosecondsPerSecond / 1000
+                && (distance < 30 * NanosecondsPerSecond || (amount < 0 && distance == 30 * NanosecondsPerSecond)),
             SqlTypeCategory.Time or SqlTypeCategory.DateTime2 or SqlTypeCategory.DateTimeOffset =>
                 (dateType.Scale ?? 7) switch
                 {

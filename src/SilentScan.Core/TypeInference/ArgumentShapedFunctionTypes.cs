@@ -5,6 +5,7 @@ public static class ArgumentShapedFunctionTypes
     private enum Shape
     {
         Preserving,
+        AbsDecimal,
         IntegralDecimal,
         PowerDecimal,
         AngleDecimal,
@@ -13,7 +14,7 @@ public static class ArgumentShapedFunctionTypes
 
     private static readonly Dictionary<string, Shape> Shapes = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["ABS"] = Shape.Preserving,
+        ["ABS"] = Shape.AbsDecimal,
         ["SIGN"] = Shape.Preserving,
         ["ROUND"] = Shape.Preserving,
         ["CEILING"] = Shape.IntegralDecimal,
@@ -62,9 +63,11 @@ public static class ArgumentShapedFunctionTypes
             case SqlTypeCategory.Decimal when argument is { Precision: { } precision, Scale: { } scale }:
                 return shape switch
                 {
+                    Shape.AbsDecimal when precision == 38 && scale == 38 => new SqlType(SqlTypeCategory.Decimal, Precision: 38, Scale: 37),
+                    Shape.AbsDecimal when precision == scale => new SqlType(SqlTypeCategory.Decimal, Precision: precision + 1, Scale: scale),
                     Shape.IntegralDecimal => new SqlType(SqlTypeCategory.Decimal, Precision: precision, Scale: 0),
                     Shape.PowerDecimal => new SqlType(SqlTypeCategory.Decimal, Precision: 38, Scale: scale),
-                    Shape.AngleDecimal => new SqlType(SqlTypeCategory.Decimal, Precision: 38, Scale: 18),
+                    Shape.AngleDecimal => new SqlType(SqlTypeCategory.Decimal, Precision: 38, Scale: Math.Max(18, scale)),
                     _ => new SqlType(SqlTypeCategory.Decimal, Precision: precision, Scale: scale),
                 };
 

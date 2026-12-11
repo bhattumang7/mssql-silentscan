@@ -28,4 +28,22 @@ public sealed class SummedDecimalScaleCutOracleTests : OracleTestFixture
             .OfType<WriteLossFinding>()
             .Any(finding => finding.Kind == WriteLossKind.DecimalScaleCut));
     }
+
+    [Fact]
+    public async Task ProductOfEqualScaleHighPrecisionDecimals_ReportsDecimalScaleCutWhenProductScaleIsTruncated()
+    {
+        var sql = """
+            CREATE TABLE dbo.HighScale (A DECIMAL(38,6) NOT NULL, B DECIMAL(38,6) NOT NULL);
+            INSERT INTO dbo.HighScale VALUES (0.000100, 0.000100);
+            """;
+        var productScale = await ScalarAsync<int>(
+            sql + "\nSELECT CAST(SQL_VARIANT_PROPERTY(A * B, 'Scale') AS INT) FROM dbo.HighScale;");
+        Assert.Equal(6, productScale);
+
+        var report = await EngineAuthoritativeScan.ScanOnAsync(
+            sql + "\nGO\nCREATE PROCEDURE dbo.P2 AS BEGIN SELECT A * B AS V FROM dbo.HighScale; END\nGO\n", Options, null);
+
+        Assert.Contains(report.FindingsByRuleId.Values.SelectMany(group => group).OfType<WriteLossFinding>(),
+            finding => finding.Kind == WriteLossKind.DecimalScaleCut);
+    }
 }

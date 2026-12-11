@@ -1208,7 +1208,7 @@ public static class TypedPredicateExtractor
             var second = OperandType(ResolveOperand(node.SecondExpression, scopeChain, walker));
             if (first is null || second is null
                 || OperandType(ResolveOperand(node, scopeChain, walker)) is not { } result
-                || !DecimalArithmetic.CutsScale(first, second, result))
+                || !DecimalArithmetic.CutsScale(node.BinaryExpressionType, first, second, result))
             {
                 return;
             }

@@ -283,5 +283,7 @@ public sealed class CompatibilityPerformanceScannerTests
         Assert.Contains(extracted.WriteLossFindings, f => f.Kind == WriteLossKind.DateAddNoEffect);
 
         Assert.True(SilentScan.Core.Rules.DateAddArithmetic.LeavesTheValueUnchanged("SECOND", -30, new SilentScan.Core.TypeInference.SqlType(SilentScan.Core.TypeInference.SqlTypeCategory.SmallDateTime)));
+        Assert.False(SilentScan.Core.Rules.DateAddArithmetic.LeavesTheValueUnchanged("NANOSECOND", 100, new SilentScan.Core.TypeInference.SqlType(SilentScan.Core.TypeInference.SqlTypeCategory.SmallDateTime)));
+        Assert.False(SilentScan.Core.Rules.DateAddArithmetic.LeavesTheValueUnchanged("MICROSECOND", 100, new SilentScan.Core.TypeInference.SqlType(SilentScan.Core.TypeInference.SqlTypeCategory.SmallDateTime)));
     }
 }
