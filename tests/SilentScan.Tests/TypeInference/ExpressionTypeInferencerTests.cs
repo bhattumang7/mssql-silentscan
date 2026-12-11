@@ -1013,4 +1013,23 @@ public sealed class ExpressionTypeInferencerTests
         Assert.Equal(SqlTypeCategory.VarChar, result!.Category);
         Assert.False(result.IsMax);
     }
+
+    [Theory]
+    [InlineData(SqlTypeCategory.Text, "SUBSTRING(A, 1, 10)", SqlTypeCategory.VarChar, 10)]
+    [InlineData(SqlTypeCategory.Text, "SUBSTRING(A, 1, N)", SqlTypeCategory.VarChar, 8000)]
+    [InlineData(SqlTypeCategory.NText, "SUBSTRING(A, 1, N)", SqlTypeCategory.NVarChar, 4000)]
+    public void Resolve_SubstringOnLegacyLob_ClampsToEngineVarCharCap(SqlTypeCategory inputCategory, string expr, SqlTypeCategory expectedCategory, int expectedLength)
+    {
+        var typesByName = new Dictionary<string, SqlType?>
+        {
+            ["A"] = new SqlType(inputCategory),
+            ["N"] = new SqlType(SqlTypeCategory.Int),
+        };
+
+        var result = Resolve(expr, typesByName);
+
+        Assert.Equal(expectedCategory, result!.Category);
+        Assert.Equal(expectedLength, result.Length);
+        Assert.True(result.LengthKnown);
+    }
 }

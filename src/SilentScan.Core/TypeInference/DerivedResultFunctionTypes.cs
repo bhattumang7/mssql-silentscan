@@ -106,8 +106,23 @@ public static class DerivedResultFunctionTypes
             return TextOfWidth(Math.Min(count, width));
         }
 
-        if (lengthIndex < 0 || parameters.Count <= lengthIndex || result is not { IsStringFamily: true, IsMax: false }
-            || argument is not { IsMax: false, Length: { } argumentLength })
+        if (lengthIndex < 0 || parameters.Count <= lengthIndex || result is not { IsStringFamily: true, IsMax: false })
+        {
+            return result;
+        }
+
+        if (argument is { IsLegacyLob: true, IsStringFamily: true })
+        {
+            var lobCap = argument.IsUnicodeString ? UnicodeCap : NonUnicodeCap;
+            var lobCategory = argument.IsUnicodeString ? SqlTypeCategory.NVarChar : SqlTypeCategory.VarChar;
+            var requestedLen = PositiveIntegerLiteral(parameters[lengthIndex]);
+            return new SqlType(
+                lobCategory,
+                Length: requestedLen is { } chars ? Math.Min(chars, lobCap) : lobCap,
+                Collation: result.Collation);
+        }
+
+        if (argument is not { IsMax: false, Length: { } argumentLength })
         {
             return result;
         }
