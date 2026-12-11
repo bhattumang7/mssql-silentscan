@@ -236,22 +236,8 @@ public sealed class LiveLineageParityChecker
         return byObject;
     }
 
-    private static (string Facet, string InferredValue, string ActualValue)? CompareFacets(SqlType inferredType, ActualColumn actual)
-    {
-        var mappedCategory = LiveTypeMapper.Map(actual.TypeName);
-        if (mappedCategory != inferredType.Category)
-        {
-            return ("category", inferredType.Category.ToString(), actual.TypeName);
-        }
-
-        if (inferredType.IsStringFamily && inferredType.Collation is not null
-            && !string.Equals(inferredType.Collation.Name, actual.CollationName, StringComparison.OrdinalIgnoreCase))
-        {
-            return ("collation", inferredType.Collation.Name, actual.CollationName ?? "(null)");
-        }
-
-        return null;
-    }
+    private static (string Facet, string InferredValue, string ActualValue)? CompareFacets(SqlType inferredType, ActualColumn actual) =>
+        SilentScan.Verify.Oracle.LineageParityChecker.CompareCategoryAndCollation(inferredType, actual.TypeName, actual.CollationName);
 
     private static string Describe(SqlType type) => type.Category.ToString();
 

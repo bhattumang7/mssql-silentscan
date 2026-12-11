@@ -19,9 +19,10 @@ public sealed class FunctionParameterReader
     {
 
         const string sql = """
-            SELECT ty.name AS type_name, p.max_length, p.precision, p.scale
+            SELECT COALESCE(bt.name, ty.name) AS type_name, p.max_length, p.precision, p.scale
             FROM sys.parameters p
             JOIN sys.types ty ON ty.user_type_id = p.user_type_id
+            LEFT JOIN sys.types bt ON bt.user_type_id = ty.system_type_id AND ty.is_user_defined = 1 AND ty.is_assembly_type = 0 AND ty.is_table_type = 0
             WHERE p.object_id = OBJECT_ID(@objectName)
               AND p.parameter_id > 0
             ORDER BY p.parameter_id;

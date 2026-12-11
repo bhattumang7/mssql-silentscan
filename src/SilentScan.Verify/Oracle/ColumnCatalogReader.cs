@@ -17,7 +17,7 @@ public sealed class ColumnCatalogReader
         const string sql = """
             SELECT
                 c.name          AS column_name,
-                t.name          AS type_name,
+                COALESCE(bt.name, t.name) AS type_name,
                 c.max_length,
                 c.precision,
                 c.scale,
@@ -25,6 +25,7 @@ public sealed class ColumnCatalogReader
                 c.is_nullable
             FROM sys.columns c
             JOIN sys.types t ON t.user_type_id = c.user_type_id
+            LEFT JOIN sys.types bt ON bt.user_type_id = t.system_type_id AND t.is_user_defined = 1 AND t.is_assembly_type = 0 AND t.is_table_type = 0
             WHERE c.object_id = OBJECT_ID(@objectName)
             ORDER BY c.column_id;
             """;

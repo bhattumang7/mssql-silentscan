@@ -62,18 +62,33 @@ public sealed class LineageParityChecker
         return mismatches;
     }
 
-    private static void CheckColumn(string qualifiedName, string columnName, SqlType type, CatalogColumnInfo oracleColumn, List<LineageParityMismatch> mismatches)
+    public static (string Facet, string InferredValue, string ActualValue)? CompareCategoryAndCollation(
+        SqlType inferredType, string actualTypeName, string? actualCollationName)
     {
-        if (!string.Equals(oracleColumn.TypeName, CategoryTypeName(type.Category), StringComparison.OrdinalIgnoreCase))
+        var mappedCategory = SilentScan.Verify.Catalog.LiveTypeMapper.Map(actualTypeName);
+        if (mappedCategory != inferredType.Category)
         {
-            mismatches.Add(new LineageParityMismatch(qualifiedName, columnName, "category", type.Category.ToString(), oracleColumn.TypeName));
-            return;
+            return ("category", inferredType.Category.ToString(), actualTypeName);
         }
 
-        if (type.IsStringFamily && type.Collation is not null
-            && !string.Equals(type.Collation.Name, oracleColumn.CollationName, StringComparison.OrdinalIgnoreCase))
+        if (inferredType.IsStringFamily && inferredType.Collation is not null
+            && !string.Equals(inferredType.Collation.Name, actualCollationName, StringComparison.OrdinalIgnoreCase))
         {
-            mismatches.Add(new LineageParityMismatch(qualifiedName, columnName, "collation", type.Collation.Name, oracleColumn.CollationName ?? "(null)"));
+            return ("collation", inferredType.Collation.Name, actualCollationName ?? "(null)");
+        }
+
+        return null;
+    }
+
+    private static void CheckColumn(string qualifiedName, string columnName, SqlType type, CatalogColumnInfo oracleColumn, List<LineageParityMismatch> mismatches)
+    {
+        if (CompareCategoryAndCollation(type, oracleColumn.TypeName, oracleColumn.CollationName) is { } catOrCollation)
+        {
+            mismatches.Add(new LineageParityMismatch(qualifiedName, columnName, catOrCollation.Facet, catOrCollation.InferredValue, catOrCollation.ActualValue));
+            if (catOrCollation.Facet == "category")
+            {
+                return;
+            }
         }
 
         if (IsStringOrBinaryFamily(type.Category) && !LengthMatches(type, oracleColumn, out var inferredLength, out var actualLength))
@@ -91,9 +106,6 @@ public sealed class LineageParityChecker
             mismatches.Add(new LineageParityMismatch(qualifiedName, columnName, "scale", scale.ToString(System.Globalization.CultureInfo.InvariantCulture), oracleColumn.Scale.ToString(System.Globalization.CultureInfo.InvariantCulture)));
         }
     }
-
-    private static string CategoryTypeName(SqlTypeCategory category) =>
-        category == SqlTypeCategory.SqlVariant ? "sql_variant" : category.ToString();
 
     private static bool IsStringOrBinaryFamily(SqlTypeCategory category) =>
         category is SqlTypeCategory.Char or SqlTypeCategory.VarChar or SqlTypeCategory.NChar or SqlTypeCategory.NVarChar
