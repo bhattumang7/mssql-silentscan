@@ -77,12 +77,17 @@ public sealed class ParallelJoinExchangeRule : IEngineRule
             IsParallel = true,
         };
 
+        var batchMode = ctx.BatchModeEnabled
+            && (buildPlan.IsBatchMode
+                || probePlan.IsBatchMode
+                || Math.Max(leftGroup.EstimatedRows, rightGroup.EstimatedRows) >= CostConstants.BatchModeRowstoreThreshold);
+
         var hashCost = OperatorCostModel.CostHashJoin(
             new JoinChildInput(leftRepartCost, leftGroup.EstimatedRows, leftGroup.AverageRowBytes),
             new JoinChildInput(rightRepartCost, rightGroup.EstimatedRows, rightGroup.AverageRowBytes),
             group.EstimatedRows,
             ctx,
-            new HashJoinOptions(HashKeyColumns: eqCount, IsFullOuter: join.Kind == JoinKind.FullOuter));
+            new HashJoinOptions(HashKeyColumns: eqCount, IsFullOuter: join.Kind == JoinKind.FullOuter, BatchMode: batchMode));
         var repartHashNode = new PhysicalPlanNode(
             PhysicalOperatorKind.HashJoin,
             $"Hash Match ({join.Kind})",
@@ -93,10 +98,11 @@ public sealed class ParallelJoinExchangeRule : IEngineRule
             new PhysicalPlanMetadata(JoinKind: join.Kind) { JoinPredicates = joinPreds })
         {
             IsParallel = true,
+            IsBatchMode = batchMode,
         };
 
         yield return EngineSubstitute.FromPhysical(
-            new DeliveredPlan(repartHashNode, EquatableList<ColRefSortKey>.Empty, ColRefSet.Empty, IsParallel: true, IsBatchMode: false));
+            new DeliveredPlan(repartHashNode, EquatableList<ColRefSortKey>.Empty, ColRefSet.Empty, IsParallel: true, IsBatchMode: batchMode));
 
         if (join.Kind is JoinKind.Inner or JoinKind.RightOuter
             && leftGroup.EstimatedRows * 10.0 < rightGroup.EstimatedRows)
@@ -121,7 +127,7 @@ public sealed class ParallelJoinExchangeRule : IEngineRule
                 new JoinChildInput(probePlan.Node.Cost, rightGroup.EstimatedRows, rightGroup.AverageRowBytes),
                 group.EstimatedRows,
                 ctx,
-                new HashJoinOptions(HashKeyColumns: eqCount, IsFullOuter: join.Kind == JoinKind.FullOuter));
+                new HashJoinOptions(HashKeyColumns: eqCount, IsFullOuter: join.Kind == JoinKind.FullOuter, BatchMode: batchMode));
             var bHashNode = new PhysicalPlanNode(
                 PhysicalOperatorKind.HashJoin,
                 $"Hash Match ({join.Kind})",
@@ -132,10 +138,11 @@ public sealed class ParallelJoinExchangeRule : IEngineRule
                 new PhysicalPlanMetadata(JoinKind: join.Kind) { JoinPredicates = joinPreds })
             {
                 IsParallel = true,
+                IsBatchMode = batchMode,
             };
 
             yield return EngineSubstitute.FromPhysical(
-                new DeliveredPlan(bHashNode, EquatableList<ColRefSortKey>.Empty, ColRefSet.Empty, IsParallel: true, IsBatchMode: false));
+                new DeliveredPlan(bHashNode, EquatableList<ColRefSortKey>.Empty, ColRefSet.Empty, IsParallel: true, IsBatchMode: batchMode));
         }
     }
 }

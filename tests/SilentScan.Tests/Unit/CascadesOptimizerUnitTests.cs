@@ -2070,6 +2070,17 @@ public sealed class CascadesOptimizerUnitTests
             ParseSelect("SELECT o.OrderId, r.RegionCode FROM dbo.Orders o INNER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode OPTION (QUERYTRACEON 8687, USE HINT('ENABLE_PARALLEL_PLAN_PREFERENCE'));"),
             catalog, ce, parallelCtx);
         Assert.False(serialByTf.Plan!.IsParallel);
+
+        var bigCatalog = new DatabaseCatalog { CompatibilityLevel = 160 };
+        bigCatalog.AddOrReplace(catalog.Find("dbo.Orders")! with { RowCount = 200_000 });
+        var batchParallelCtx = new CostModelContext(EffectiveDop: 4, CostThresholdForParallelism: 0, AvailableMemoryBytes: 256.0 * 1024.0 * 1024.0, CompatibilityLevel: 160, BatchModeEnabled: true);
+        var parallelBatchPlan = CascadesEngine.Optimize(
+            ParseSelect("SELECT o.OrderId, r.RegionCode FROM dbo.Orders o INNER JOIN dbo.Orders r ON o.RegionCode = r.RegionCode OPTION (HASH JOIN, USE HINT('ENABLE_PARALLEL_PLAN_PREFERENCE'));"),
+            bigCatalog, ce, batchParallelCtx);
+        var hashNode = FindNode(parallelBatchPlan.Plan!, PhysicalOperatorKind.HashJoin);
+        Assert.NotNull(hashNode);
+        Assert.True(hashNode!.IsParallel);
+        Assert.True(hashNode.IsBatchMode);
     }
 
     private static RelOp BuildNormalized(SelectStatement stmt, DatabaseCatalog catalog, out ColRefTable colRefs)

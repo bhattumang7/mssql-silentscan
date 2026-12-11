@@ -340,7 +340,7 @@ public static class OperatorCostModel
                + safeOut * (CostConstants.HashMatchCpuPerRow + CostConstants.HashOutputCpuPerRow)) / dop;
 
         var grant = MemoryGrantCalculator.EstimateHashGrant(safeBuild, build.RowBytes, safeProbe, probe.RowBytes, opts.BatchMode, isHashJoin: true, dop: dop);
-        var effectiveGrantKb = opts.MemoryGrantOverrideKb ?? (ctx.AvailableMemoryBytes / 1024.0);
+        var effectiveGrantKb = opts.MemoryGrantOverrideKb ?? ((ctx.AvailableMemoryBytes / 1024.0) * 0.25);
         var spillIo = MemoryGrantCalculator.EstimateHashSpillIo(safeBuild, build.RowBytes, safeProbe, probe.RowBytes, effectiveGrantKb, dop) / dop;
 
         if (opts.BatchMode)
@@ -449,7 +449,7 @@ public static class OperatorCostModel
         var cpu = (CostConstants.SortStartupCpu + safeBytes * 1e-9 + cpuPerUnit * work) / dop;
 
         var grant = MemoryGrantCalculator.EstimateSortGrant(effectiveSortRows, safeBytes, opts.IsTopNSort, opts.TopN, opts.BatchMode, dop: dop);
-        var effectiveGrantKb = opts.MemoryGrantOverrideKb ?? (ctx.AvailableMemoryBytes / 1024.0);
+        var effectiveGrantKb = opts.MemoryGrantOverrideKb ?? ((ctx.AvailableMemoryBytes / 1024.0) * 0.25);
         var spillIo = MemoryGrantCalculator.EstimateSortSpillIo(effectiveSortRows, safeBytes, effectiveGrantKb, dop) / dop;
 
         var nonSpillIo = CostConstants.SortIoPerPage / dop;
@@ -515,7 +515,7 @@ public static class OperatorCostModel
                + (opts.HasAggregateExpressions ? safeIn * CostConstants.AggregateExprCpuPerRow : 0.0)) / dop;
 
         var grant = MemoryGrantCalculator.EstimateHashGrant(safeOut, opts.GroupRowBytes, isBatchMode: opts.BatchMode, isHashJoin: false, dop: dop);
-        var effectiveGrantKb = opts.MemoryGrantOverrideKb ?? (ctx.AvailableMemoryBytes / 1024.0);
+        var effectiveGrantKb = opts.MemoryGrantOverrideKb ?? ((ctx.AvailableMemoryBytes / 1024.0) * 0.25);
         var spillIo = MemoryGrantCalculator.EstimateHashSpillIo(safeOut, opts.GroupRowBytes, safeIn, opts.GroupRowBytes, effectiveGrantKb, dop) / dop;
 
         if (opts.BatchMode)
