@@ -329,43 +329,21 @@ public static class ScalarTypeBinder
 
     private static SqlType InferDecimalArithmetic(string op, SqlType left, SqlType right)
     {
-        var p1 = left.Precision ?? 18;
-        var s1 = left.Scale ?? 0;
-        var p2 = right.Precision ?? 18;
-        var s2 = right.Scale ?? 0;
+        var binaryOp = op.ToUpperInvariant() switch
+        {
+            "MULTIPLY" or "*" => Microsoft.SqlServer.TransactSql.ScriptDom.BinaryExpressionType.Multiply,
+            "DIVIDE" or "/" => Microsoft.SqlServer.TransactSql.ScriptDom.BinaryExpressionType.Divide,
+            "MODULO" or "%" => Microsoft.SqlServer.TransactSql.ScriptDom.BinaryExpressionType.Modulo,
+            "SUBTRACT" or "-" => Microsoft.SqlServer.TransactSql.ScriptDom.BinaryExpressionType.Subtract,
+            _ => Microsoft.SqlServer.TransactSql.ScriptDom.BinaryExpressionType.Add,
+        };
 
-        int precision;
-        int scale;
-        if (op.Equals("Multiply", StringComparison.OrdinalIgnoreCase) || op.Equals("*", StringComparison.OrdinalIgnoreCase))
-        {
-            precision = p1 + p2 + 1;
-            scale = s1 + s2;
-        }
-        else if (op.Equals("Divide", StringComparison.OrdinalIgnoreCase) || op.Equals("/", StringComparison.OrdinalIgnoreCase))
-        {
-            precision = p1 - s1 + s2 + Math.Max(6, s1 + p2 + 1);
-            scale = Math.Max(6, s1 + p2 + 1);
-        }
-        else if (op.Equals("Modulo", StringComparison.OrdinalIgnoreCase) || op.Equals("%", StringComparison.OrdinalIgnoreCase))
-        {
-            precision = Math.Min(p1 - s1, p2 - s2) + Math.Max(s1, s2);
-            scale = Math.Max(s1, s2);
-        }
-        else
-        {
-            scale = Math.Max(s1, s2);
-            precision = Math.Max(p1 - s1, p2 - s2) + scale + 1;
-        }
-
-        if (precision > 38)
-        {
-            var reduction = precision - 38;
-            scale = Math.Max(6, scale - reduction);
-            precision = 38;
-        }
-
-        scale = Math.Clamp(scale, 0, precision);
-        return new SqlType(SqlTypeCategory.Decimal, Precision: precision, Scale: scale);
+        return ExpressionTypeInferencer.CombineDecimalFacets(
+            binaryOp,
+            left.Precision ?? SqlType.DefaultDecimalPrecision,
+            left.Scale ?? 0,
+            right.Precision ?? SqlType.DefaultDecimalPrecision,
+            right.Scale ?? 0);
     }
 
     private static SqlType? InferCaseType(ScaCase cs, ColRefTable colRefs, DatabaseCatalog? catalog)

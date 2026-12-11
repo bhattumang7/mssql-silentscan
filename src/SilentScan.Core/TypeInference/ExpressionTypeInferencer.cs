@@ -324,7 +324,11 @@ public static class ExpressionTypeInferencer
 
         var (p1, s1) = l;
         var (p2, s2) = r;
+        return CombineDecimalFacets(op, p1, s1, p2, s2);
+    }
 
+    internal static SqlType CombineDecimalFacets(BinaryExpressionType op, int p1, int s1, int p2, int s2)
+    {
         int unboundedPrecision;
         int unboundedScale;
         switch (op)
