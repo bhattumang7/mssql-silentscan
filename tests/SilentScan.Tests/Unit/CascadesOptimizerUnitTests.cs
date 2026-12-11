@@ -2053,6 +2053,25 @@ public sealed class CascadesOptimizerUnitTests
         Assert.Equal(memo.GetGroup(leftId).AverageRowBytes, memo.GetGroup(semiId).AverageRowBytes);
     }
 
+    [Fact]
+    public void CascadesEngine_RejectsTrivialPlanAboveCtp_AndRespectsTraceFlag8687ForParallelism()
+    {
+        var catalog = BuildSampleCatalog();
+        var ce = CardinalityModelOptions.New(160);
+        var zeroCtpCtx = new CostModelContext(EffectiveDop: 4, CostThresholdForParallelism: 0, AvailableMemoryBytes: 256.0 * 1024.0 * 1024.0, CompatibilityLevel: 160, BatchModeEnabled: false);
+
+        var trivialCandidate = CascadesEngine.Optimize(
+            ParseSelect("SELECT OrderId FROM dbo.Orders WHERE OrderId = 1;"),
+            catalog, ce, zeroCtpCtx);
+        Assert.NotEqual(OptimizationStage.TrivialPlan, trivialCandidate.CompletedStage);
+
+        var parallelCtx = new CostModelContext(EffectiveDop: 4, CostThresholdForParallelism: 0, AvailableMemoryBytes: 256.0 * 1024.0 * 1024.0, CompatibilityLevel: 160, BatchModeEnabled: false);
+        var serialByTf = CascadesEngine.Optimize(
+            ParseSelect("SELECT o.OrderId, r.RegionCode FROM dbo.Orders o INNER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode OPTION (QUERYTRACEON 8687, USE HINT('ENABLE_PARALLEL_PLAN_PREFERENCE'));"),
+            catalog, ce, parallelCtx);
+        Assert.False(serialByTf.Plan!.IsParallel);
+    }
+
     private static RelOp BuildNormalized(SelectStatement stmt, DatabaseCatalog catalog, out ColRefTable colRefs)
     {
         var bound = SqlAlgebrizer.Bind(stmt, catalog);

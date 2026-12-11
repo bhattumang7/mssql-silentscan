@@ -92,7 +92,7 @@ public static class CascadesEngine
                 activeRegistry, allowJoinCommute: false, allowBushy: false, allowMergeJoin: false,
                 forceHash: false, forceMerge: false, forceLoop: false, disableRowGoal: disableRowGoal,
                 forceOrderGroup: forceOrderGroup, forceHashGroup: forceHashGroup);
-            if (trivialPlan is not null && (trivialPlan.Node.Cost.SubtreeCost < 0.1 || trivialPlan.Node.Cost.SubtreeCost <= costContext.CostThresholdForParallelism))
+            if (trivialPlan is not null && trivialPlan.Node.Cost.SubtreeCost < 0.1 && trivialPlan.Node.Cost.SubtreeCost <= costContext.CostThresholdForParallelism)
             {
                 return new OptimizationResult(trivialPlan.Node, OptimizationStage.TrivialPlan, false);
             }
@@ -130,7 +130,10 @@ public static class CascadesEngine
             completedStage = OptimizationStage.Search1Serial;
         }
 
-        if (costContext.EffectiveDop > 1
+        var parallelAllowed = costContext.EffectiveDop > 1
+            && Costing.EngineCostingPipeline.EvaluateParallelEligibility(rootOp, catalog ?? new Catalog.DatabaseCatalog(), costContext, effectiveHints) == Costing.EngineNonParallelReason.None;
+
+        if (parallelAllowed
             && (preferParallel || (bestPlan is not null && bestPlan.Node.Cost.SubtreeCost > costContext.CostThresholdForParallelism)))
         {
             var rootParallelReq = rootSerialReq with { Parallel = true };
@@ -163,7 +166,7 @@ public static class CascadesEngine
             completedStage = OptimizationStage.Search2;
         }
 
-        if (costContext.EffectiveDop > 1
+        if (parallelAllowed
             && (preferParallel || (bestPlan is not null && bestPlan.Node.Cost.SubtreeCost > costContext.CostThresholdForParallelism)))
         {
             var rootParallelReq = rootSerialReq with { Parallel = true };
