@@ -5,7 +5,7 @@ namespace SilentScan.Core.Predicates;
 internal static class NullRejection
 {
     public static IEnumerable<ColumnReferenceExpression> Columns(BooleanExpression conjunct) =>
-        Operands(conjunct).Select(Unwrap).OfType<ColumnReferenceExpression>();
+        Operands(conjunct).Select(SilentScan.Core.Common.AstUnwrap.Scalar).OfType<ColumnReferenceExpression>();
 
     public static IEnumerable<BooleanExpression?> PreservedInnerJoinConditions(FromClause? fromClause) =>
         fromClause is null ? [] : fromClause.TableReferences.SelectMany(PreservedInnerJoinConditions);
@@ -53,12 +53,12 @@ internal static class NullRejection
             return [];
         }
 
-        if (Unwrap(distinct.SecondExpression) is NullLiteral)
+        if (SilentScan.Core.Common.AstUnwrap.Scalar(distinct.SecondExpression) is NullLiteral)
         {
             return [distinct.FirstExpression];
         }
 
-        if (Unwrap(distinct.FirstExpression) is NullLiteral)
+        if (SilentScan.Core.Common.AstUnwrap.Scalar(distinct.FirstExpression) is NullLiteral)
         {
             return [distinct.SecondExpression];
         }
@@ -67,8 +67,5 @@ internal static class NullRejection
     }
 
     private static bool IsNonNullLiteral(ScalarExpression expression) =>
-        Unwrap(expression) is Literal and not NullLiteral;
-
-    private static ScalarExpression Unwrap(ScalarExpression expression) =>
-        expression is ParenthesisExpression parenthesis ? Unwrap(parenthesis.Expression) : expression;
+        SilentScan.Core.Common.AstUnwrap.Scalar(expression) is Literal and not NullLiteral;
 }

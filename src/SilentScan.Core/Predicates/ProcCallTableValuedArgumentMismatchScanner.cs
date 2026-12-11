@@ -174,7 +174,7 @@ public static class ProcCallTableValuedArgumentMismatchScanner
         }
 
         private static QueryExpression UnwrapParentheses(QueryExpression expression) =>
-            expression is QueryParenthesisExpression parenthesis ? UnwrapParentheses(parenthesis.QueryExpression) : expression;
+            SilentScan.Core.Common.AstUnwrap.Query(expression);
 
         public void OnEnterQuerySpecificationScope(QuerySpecification node, ScopeChain scopeChain, ModuleWalker walker)
         {

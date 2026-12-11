@@ -517,7 +517,7 @@ public static class StringConcatNullScanner
             [.. filters.SelectMany(PredicateTreeWalker.FlattenAnd).SelectMany(NullRejection.Columns).Select(ReferenceKeyOf)];
 
         private static ScalarExpression Unwrap(ScalarExpression expression) =>
-            expression is ParenthesisExpression parenthesis ? Unwrap(parenthesis.Expression) : expression;
+            SilentScan.Core.Common.AstUnwrap.Scalar(expression);
 
         private sealed record QueryScope(HashSet<string> NullRejected, HashSet<string> Aliases);
 

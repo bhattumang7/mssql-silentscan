@@ -50,15 +50,8 @@ internal static class FilteredIndexLiterals
         };
     }
 
-    public static ScalarExpression Unwrap(ScalarExpression expression)
-    {
-        while (expression is ParenthesisExpression wrapped)
-        {
-            expression = wrapped.Expression;
-        }
-
-        return expression;
-    }
+    public static ScalarExpression Unwrap(ScalarExpression expression) =>
+        SilentScan.Core.Common.AstUnwrap.Scalar(expression);
 
     private static LiteralResult Number(string? text, bool negative, Literal literal, SqlType? columnType)
     {

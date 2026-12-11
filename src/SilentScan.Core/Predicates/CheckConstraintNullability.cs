@@ -32,10 +32,7 @@ internal static class CheckConstraintNullability
 
     private static BooleanExpression WithoutFalseDisjuncts(BooleanExpression expression)
     {
-        while (expression is BooleanParenthesisExpression parenthesized)
-        {
-            expression = parenthesized.Expression;
-        }
+        expression = SilentScan.Core.Common.AstUnwrap.Boolean(expression);
 
         if (expression is BooleanBinaryExpression { BinaryExpressionType: BooleanBinaryExpressionType.Or })
         {
@@ -50,10 +47,7 @@ internal static class CheckConstraintNullability
 
     private static IEnumerable<BooleanExpression> DisjunctsOf(BooleanExpression expression)
     {
-        while (expression is BooleanParenthesisExpression parenthesized)
-        {
-            expression = parenthesized.Expression;
-        }
+        expression = SilentScan.Core.Common.AstUnwrap.Boolean(expression);
 
         if (expression is BooleanBinaryExpression { BinaryExpressionType: BooleanBinaryExpressionType.Or } or)
         {
@@ -70,10 +64,7 @@ internal static class CheckConstraintNullability
 
     private static bool IsConstantFalse(BooleanExpression expression)
     {
-        while (expression is BooleanParenthesisExpression parenthesized)
-        {
-            expression = parenthesized.Expression;
-        }
+        expression = SilentScan.Core.Common.AstUnwrap.Boolean(expression);
 
         if (expression is not BooleanComparisonExpression comparison
             || Literal(comparison.FirstExpression) is not { } left
@@ -102,10 +93,7 @@ internal static class CheckConstraintNullability
 
     private static object? Literal(ScalarExpression expression)
     {
-        while (expression is ParenthesisExpression parenthesized)
-        {
-            expression = parenthesized.Expression;
-        }
+        expression = SilentScan.Core.Common.AstUnwrap.Scalar(expression);
 
         return expression switch
         {
@@ -140,22 +128,12 @@ internal static class CheckConstraintNullability
         _ => false,
     };
 
-    private static BooleanExpression Unwrap(BooleanExpression expression)
-    {
-        while (expression is BooleanParenthesisExpression parenthesized)
-        {
-            expression = parenthesized.Expression;
-        }
-
-        return expression;
-    }
+    private static BooleanExpression Unwrap(BooleanExpression expression) =>
+        SilentScan.Core.Common.AstUnwrap.Boolean(expression);
 
     private static bool IsColumn(ScalarExpression operand, string columnName, StringComparer comparer)
     {
-        while (operand is ParenthesisExpression parenthesized)
-        {
-            operand = parenthesized.Expression;
-        }
+        operand = SilentScan.Core.Common.AstUnwrap.Scalar(operand);
 
         return operand is ColumnReferenceExpression { MultiPartIdentifier.Identifiers: { Count: > 0 } identifiers }
             && comparer.Equals(identifiers[^1].Value, columnName);

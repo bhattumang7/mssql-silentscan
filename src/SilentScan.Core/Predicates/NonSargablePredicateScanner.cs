@@ -654,25 +654,11 @@ public static partial class NonSargablePredicateScanner
                 && check.DefinitionText.Contains(baseColumn.ColumnName, StringComparison.OrdinalIgnoreCase));
         }
 
-        private static BooleanExpression UnwrapBooleanParentheses(BooleanExpression expression)
-        {
-            while (expression is BooleanParenthesisExpression parenthesized)
-            {
-                expression = parenthesized.Expression;
-            }
+        private static BooleanExpression UnwrapBooleanParentheses(BooleanExpression expression) =>
+            SilentScan.Core.Common.AstUnwrap.Boolean(expression);
 
-            return expression;
-        }
-
-        private static ScalarExpression UnwrapParentheses(ScalarExpression expression)
-        {
-            while (expression is ParenthesisExpression parenthesized)
-            {
-                expression = parenthesized.Expression;
-            }
-
-            return expression;
-        }
+        private static ScalarExpression UnwrapParentheses(ScalarExpression expression) =>
+            SilentScan.Core.Common.AstUnwrap.Scalar(expression);
 
         private readonly record struct ConvertParts(ScalarExpression Parameter, DataTypeReference DataType);
 

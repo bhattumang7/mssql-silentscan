@@ -84,28 +84,15 @@ public static class VariableWriteSites
     }
 
     private static bool IsTopZero(TopRowFilter? filter) =>
-        filter is { Expression: var expression } && Unwrap(expression) is IntegerLiteral { Value: var value } && decimal.TryParse(value, System.Globalization.CultureInfo.InvariantCulture, out var count) && count == 0;
-
-    private static ScalarExpression Unwrap(ScalarExpression expression)
-    {
-        while (expression is ParenthesisExpression parenthesized)
-        {
-            expression = parenthesized.Expression;
-        }
-
-        return expression;
-    }
+        filter is { Expression: var expression } && SilentScan.Core.Common.AstUnwrap.Scalar(expression) is IntegerLiteral { Value: var value } && decimal.TryParse(value, System.Globalization.CultureInfo.InvariantCulture, out var count) && count == 0;
 
     private static bool IsConstantTrue(BooleanExpression condition)
     {
-        while (condition is BooleanParenthesisExpression parenthesized)
-        {
-            condition = parenthesized.Expression;
-        }
+        condition = SilentScan.Core.Common.AstUnwrap.Boolean(condition);
 
         if (condition is not BooleanComparisonExpression comparison
-            || Unwrap(comparison.FirstExpression) is not IntegerLiteral { Value: var left }
-            || Unwrap(comparison.SecondExpression) is not IntegerLiteral { Value: var right }
+            || SilentScan.Core.Common.AstUnwrap.Scalar(comparison.FirstExpression) is not IntegerLiteral { Value: var left }
+            || SilentScan.Core.Common.AstUnwrap.Scalar(comparison.SecondExpression) is not IntegerLiteral { Value: var right }
             || !decimal.TryParse(left, System.Globalization.CultureInfo.InvariantCulture, out var leftValue)
             || !decimal.TryParse(right, System.Globalization.CultureInfo.InvariantCulture, out var rightValue))
         {
@@ -126,10 +113,7 @@ public static class VariableWriteSites
 
     public static bool ProducesAtMostOneRow(QueryExpression query)
     {
-        while (query is QueryParenthesisExpression parenthesized)
-        {
-            query = parenthesized.QueryExpression;
-        }
+        query = SilentScan.Core.Common.AstUnwrap.Query(query);
 
         return query is QuerySpecification spec
             && (spec.FromClause is null

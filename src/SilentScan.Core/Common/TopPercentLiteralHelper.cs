@@ -8,12 +8,12 @@ internal static class TopPercentLiteralHelper
     private readonly record struct Folded(decimal Value, bool IsInteger);
 
     public static bool IsHundredPercentLiteral(ScalarExpression expression) =>
-        Unwrap(expression) is Literal and (IntegerLiteral or NumericLiteral or RealLiteral) and { Value: var text }
+        AstUnwrap.Scalar(expression) is Literal and (IntegerLiteral or NumericLiteral or RealLiteral) and { Value: var text }
             ? double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var percent) && percent.Equals(100d)
             : Fold(expression) is { Value: 100m };
 
     public static bool ReturnsAtMostOneRow(TopRowFilter? topRowFilter) =>
-        topRowFilter is { Percent: false, WithTies: false } filter && Unwrap(filter.Expression) is IntegerLiteral { Value: "1" };
+        topRowFilter is { Percent: false, WithTies: false } filter && AstUnwrap.Scalar(filter.Expression) is IntegerLiteral { Value: "1" };
 
     private static Folded? Fold(ScalarExpression expression) => expression switch
     {
@@ -38,7 +38,4 @@ internal static class TopPercentLiteralHelper
             _ => null,
         };
     }
-
-    private static ScalarExpression Unwrap(ScalarExpression expression) =>
-        expression is ParenthesisExpression parenthesis ? Unwrap(parenthesis.Expression) : expression;
 }

@@ -34,7 +34,7 @@ internal static class SingleSourceQuery
     }
 
     private static QueryExpression Unwrap(QueryExpression expression) =>
-        expression is QueryParenthesisExpression parenthesis ? Unwrap(parenthesis.QueryExpression) : expression;
+        SilentScan.Core.Common.AstUnwrap.Query(expression);
 
     private sealed class PlainShapeInspector : TSqlFragmentVisitor
     {

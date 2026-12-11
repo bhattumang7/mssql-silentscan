@@ -569,15 +569,8 @@ public static class CompatibilityPerformanceScanner
             }
         }
 
-        private static BooleanExpression UnwrapParens(BooleanExpression expr)
-        {
-            while (expr is BooleanParenthesisExpression p)
-            {
-                expr = p.Expression;
-            }
-
-            return expr;
-        }
+        private static BooleanExpression UnwrapParens(BooleanExpression expr) =>
+            SilentScan.Core.Common.AstUnwrap.Boolean(expr);
 
         private SqlType? TypeOf(ScalarExpression expression, ScopeChain chain) =>
             ScalarExpressionResolver.ResolveScalarType(

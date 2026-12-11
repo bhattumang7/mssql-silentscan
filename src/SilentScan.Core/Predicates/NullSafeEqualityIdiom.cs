@@ -59,13 +59,6 @@ internal static class NullSafeEqualityIdiom
     private static string NameOf(ColumnReferenceExpression column) =>
         string.Join('.', column.MultiPartIdentifier.Identifiers.Select(i => i.Value));
 
-    private static BooleanExpression Unwrap(BooleanExpression expression)
-    {
-        while (expression is BooleanParenthesisExpression parenthesis)
-        {
-            expression = parenthesis.Expression;
-        }
-
-        return expression;
-    }
+    private static BooleanExpression Unwrap(BooleanExpression expression) =>
+        SilentScan.Core.Common.AstUnwrap.Boolean(expression);
 }

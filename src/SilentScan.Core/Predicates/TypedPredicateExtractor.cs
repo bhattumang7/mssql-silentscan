@@ -2066,15 +2066,8 @@ public static class TypedPredicateExtractor
             }
         }
 
-        private static ScalarExpression UnwrapParentheses(ScalarExpression expression)
-        {
-            while (expression is ParenthesisExpression parenthesis)
-            {
-                expression = parenthesis.Expression;
-            }
-
-            return expression;
-        }
+        private static ScalarExpression UnwrapParentheses(ScalarExpression expression) =>
+            SilentScan.Core.Common.AstUnwrap.Scalar(expression);
 
         private void RecordOutsideFromScope(TSqlFragment node, params ScalarExpression[] operands)
         {

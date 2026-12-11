@@ -110,7 +110,7 @@ public static class CteResolver
     }
 
     private static QueryExpression UnwrapParentheses(QueryExpression queryExpression) =>
-        queryExpression is QueryParenthesisExpression parenthesis ? UnwrapParentheses(parenthesis.QueryExpression) : queryExpression;
+        SilentScan.Core.Common.AstUnwrap.Query(queryExpression);
 
     internal static bool ReferencesSelf(QueryExpression queryExpression, string cteName, StringComparer? identifierComparer = null)
     {

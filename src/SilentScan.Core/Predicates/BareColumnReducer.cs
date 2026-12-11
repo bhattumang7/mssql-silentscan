@@ -190,13 +190,6 @@ internal sealed class BareColumnReducer(Func<ColumnReferenceExpression, bool> is
             ? value
             : null;
 
-    private static ScalarExpression Unwrap(ScalarExpression expression)
-    {
-        while (expression is ParenthesisExpression parenthesized)
-        {
-            expression = parenthesized.Expression;
-        }
-
-        return expression;
-    }
+    private static ScalarExpression Unwrap(ScalarExpression expression) =>
+        SilentScan.Core.Common.AstUnwrap.Scalar(expression);
 }
