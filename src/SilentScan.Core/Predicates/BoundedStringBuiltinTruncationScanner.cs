@@ -76,7 +76,7 @@ public static class BoundedStringBuiltinTruncationScanner
             }
 
             var cap = source.IsNational ? UnicodeCapBytes : NonUnicodeCapBytes;
-            var length = LengthInCapUnits(source.Value, source.IsNational);
+            var length = LengthInCapUnits(source.Value, source.IsNational, ExplicitCollation(source));
             if (length > cap)
             {
                 return;
@@ -138,7 +138,7 @@ public static class BoundedStringBuiltinTruncationScanner
 
         private bool IsMaxLiteral(ScalarExpression expression) =>
             expression is StringLiteral literal
-            && LengthInCapUnits(literal.Value, literal.IsNational) > (literal.IsNational ? UnicodeCapBytes : NonUnicodeCapBytes);
+            && LengthInCapUnits(literal.Value, literal.IsNational, ExplicitCollation(literal)) > (literal.IsNational ? UnicodeCapBytes : NonUnicodeCapBytes);
 
         private void CheckSubstitution(FunctionCall node, string functionName, Func<StringComparison> comparison)
         {
@@ -152,7 +152,8 @@ public static class BoundedStringBuiltinTruncationScanner
                     && ((node.Parameters[1] is StringLiteral patLit && patLit.IsNational)
                         || (node.Parameters[2] is StringLiteral repLit && repLit.IsNational)));
             var inputOwnCap = input.IsNational ? UnicodeCapBytes : NonUnicodeCapBytes;
-            if (LengthInCapUnits(input.Value, input.IsNational) > inputOwnCap)
+            var inputCollation = ExplicitCollation(input);
+            if (LengthInCapUnits(input.Value, input.IsNational, inputCollation) > inputOwnCap)
             {
                 return;
             }
@@ -160,12 +161,12 @@ public static class BoundedStringBuiltinTruncationScanner
             var cap = isUnicode ? UnicodeCapBytes : NonUnicodeCapBytes;
             if (LiteralComparisonFolder.TryFoldToString(node.Parameters[1]) is not { Length: > 0 } from
                 || LiteralComparisonFolder.TryFoldToString(node.Parameters[2]) is not { } to
-                || ((!isUnicode || input.IsNational) && LengthInCapUnits(to, isUnicode) <= LengthInCapUnits(from, isUnicode)))
+                || ((!isUnicode || input.IsNational) && LengthInCapUnits(to, isUnicode, inputCollation) <= LengthInCapUnits(from, isUnicode, inputCollation)))
             {
                 return;
             }
 
-            var replaced = LengthInCapUnits(input.Value.Replace(from, to, comparison()), isUnicode);
+            var replaced = LengthInCapUnits(input.Value.Replace(from, to, comparison()), isUnicode, inputCollation);
             if (replaced <= cap)
             {
                 return;
@@ -174,8 +175,11 @@ public static class BoundedStringBuiltinTruncationScanner
             Add(BoundedStringBuiltinTruncationFindingKind.ReplaceResultTruncated, functionName, replaced, cap, node);
         }
 
-        private long LengthInCapUnits(string value, bool isNational) =>
-            !isNational && databaseCollation is { IsUtf8: true } ? Encoding.UTF8.GetByteCount(value) : value.Length;
+        private static Collation? ExplicitCollation(StringLiteral literal) =>
+            literal.Collation?.Value is { } name ? new Collation(name) : null;
+
+        private long LengthInCapUnits(string value, bool isNational, Collation? explicitCollation = null) =>
+            !isNational && (explicitCollation ?? databaseCollation) is { IsUtf8: true } ? Encoding.UTF8.GetByteCount(value) : value.Length;
 
         private StringComparison ReplaceComparison(FunctionCall node)
         {

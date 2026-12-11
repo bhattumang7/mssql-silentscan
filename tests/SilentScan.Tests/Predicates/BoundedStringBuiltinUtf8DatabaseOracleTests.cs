@@ -23,6 +23,7 @@ public sealed class BoundedStringBuiltinUtf8DatabaseOracleTests : OracleTestFixt
 
     [Theory]
     [InlineData("REPLICATE('é', 5000)", true, 8000)]
+    [InlineData("REPLICATE('é' COLLATE Latin1_General_CI_AS, 5000)", false, 5000)]
     [InlineData("REPLICATE('e', 5000)", false, 5000)]
     [InlineData("REPLACE('{0}', 'x', 'yy')", true, 8000)]
     public async Task NonUnicodeCapCountsUtf8Bytes(string expression, bool truncates, int expectedBytes)

@@ -21,7 +21,7 @@ internal static class NumericLiteralFolding
         {
             IntegerLiteral lit => ParseDecimal(lit.Value),
             NumericLiteral lit => ParseDecimal(lit.Value),
-            MoneyLiteral lit => ParseDecimal(lit.Value),
+            MoneyLiteral lit => ParseDecimal(StripCurrencySymbol(lit.Value)),
 
             UnaryExpression { UnaryExpressionType: UnaryExpressionType.Negative } unary =>
                 TryGetNumericLiteral(unary.Expression, skipParentheses) is { } v ? -v : null,
@@ -59,6 +59,9 @@ internal static class NumericLiteralFolding
         CmpOp.Ge => NumericValueRangeSet.ForGreaterThanOrEqual(value),
         _ => NumericValueRangeSet.Universal,
     };
+
+    private static string StripCurrencySymbol(string value) =>
+        string.Concat(value.Where(c => CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.CurrencySymbol));
 
     private static decimal? ParseDecimal(string value) =>
         HoldsExactly(value) && decimal.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : null;

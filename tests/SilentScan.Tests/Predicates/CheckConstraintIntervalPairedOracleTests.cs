@@ -30,6 +30,26 @@ public sealed class CheckConstraintIntervalPairedOracleTests : RuleOracle
     protected override IReadOnlyList<OracleCase> FiringCases { get; } =
     [
         new(Disjoint, Setup, "SELECT Id FROM dbo.T WHERE Qty > 100;"),
+        new(
+            "money-literal-disjoint-from-check",
+            "CREATE TABLE dbo.M (Id INT NOT NULL, Price MONEY NOT NULL CONSTRAINT CK_Price CHECK (Price > $10.00));",
+            "SELECT Id FROM dbo.M WHERE Price = $5.00;",
+            Disjoint),
+        new(
+            "not-between-check-disjoint",
+            "CREATE TABLE dbo.NB (Id INT NOT NULL, Qty INT NOT NULL CONSTRAINT CK_NB CHECK (Qty NOT BETWEEN 1 AND 10));",
+            "SELECT Id FROM dbo.NB WHERE Qty = 5;",
+            Disjoint),
+        new(
+            "in-list-check-disjoint",
+            "CREATE TABLE dbo.IL (Id INT NOT NULL, Qty INT NOT NULL CONSTRAINT CK_IL CHECK (Qty IN (1, 2, 3)));",
+            "SELECT Id FROM dbo.IL WHERE Qty = 5;",
+            Disjoint),
+        new(
+            "not-predicate-check-disjoint",
+            "CREATE TABLE dbo.NP (Id INT NOT NULL, Qty INT NOT NULL CONSTRAINT CK_NP CHECK (NOT (Qty = 5)));",
+            "SELECT Id FROM dbo.NP WHERE Qty = 5;",
+            Disjoint),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =

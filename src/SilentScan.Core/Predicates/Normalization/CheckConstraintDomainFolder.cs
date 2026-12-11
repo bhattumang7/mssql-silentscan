@@ -16,6 +16,13 @@ internal static class CheckConstraintDomainFolder
 
         BooleanTernaryExpression { TernaryExpressionType: BooleanTernaryExpressionType.Between } between => TryBetweenRangeSet(between, columnName, comparer),
 
+        BooleanTernaryExpression { TernaryExpressionType: BooleanTernaryExpressionType.NotBetween } notBetween =>
+            TryBetweenRangeSet(notBetween, columnName, comparer)?.ComplementNonNull(),
+
+        BooleanNotExpression not => TryBuildRangeSet(not.Expression, columnName, comparer)?.ComplementNonNull(),
+
+        InPredicate inPred => TryInRangeSet(inPred, columnName, comparer),
+
         BooleanComparisonExpression cmp => TryFoldLeaf(cmp, columnName, comparer),
 
         _ => null,
@@ -34,6 +41,44 @@ internal static class CheckConstraintDomainFolder
         }
 
         return NumericValueRangeSet.ForGreaterThanOrEqual(lower).Intersect(NumericValueRangeSet.ForLessThanOrEqual(upper));
+    }
+
+    private static NumericValueRangeSet? TryInRangeSet(InPredicate inPred, string columnName, StringComparer comparer)
+    {
+        if (inPred.Subquery is not null || inPred.Values.Count == 0 || !IsColumnReference(inPred.Expression, columnName, comparer))
+        {
+            return null;
+        }
+
+        var values = new List<decimal>(inPred.Values.Count);
+        foreach (var valueExpr in inPred.Values)
+        {
+            if (TryGetNumericLiteral(valueExpr) is not { } value)
+            {
+                return null;
+            }
+
+            values.Add(value);
+        }
+
+        if (!inPred.NotDefined)
+        {
+            var union = NumericValueRangeSet.ForEquals(values[0]);
+            for (var i = 1; i < values.Count; i++)
+            {
+                union = union.Union(NumericValueRangeSet.ForEquals(values[i]));
+            }
+
+            return union;
+        }
+
+        var intersection = NumericValueRangeSet.ForNotEquals(values[0]);
+        for (var i = 1; i < values.Count; i++)
+        {
+            intersection = intersection.Intersect(NumericValueRangeSet.ForNotEquals(values[i]));
+        }
+
+        return intersection;
     }
 
     private static NumericValueRangeSet? Combine(NumericValueRangeSet? left, NumericValueRangeSet? right, Func<NumericValueRangeSet, NumericValueRangeSet, NumericValueRangeSet> combine) =>

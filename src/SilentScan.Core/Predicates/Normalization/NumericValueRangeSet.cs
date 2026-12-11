@@ -94,6 +94,36 @@ internal sealed class NumericValueRangeSet
         return true;
     }
 
+    public NumericValueRangeSet ComplementNonNull()
+    {
+        if (_ranges.Count == 0)
+        {
+            return ForIsNotNull();
+        }
+
+        var result = new List<Range>();
+        decimal? cursor = null;
+        var cursorInclusive = true;
+        foreach (var range in _ranges)
+        {
+            if (range.Lower is { } lower && (cursor is null || lower > cursor.Value || (lower == cursor.Value && cursorInclusive && !range.LowerInclusive)))
+            {
+                result.Add(new Range(cursor, cursorInclusive, lower, !range.LowerInclusive));
+            }
+
+            if (range.Upper is null)
+            {
+                return new NumericValueRangeSet(result, nullPossible: false);
+            }
+
+            cursor = range.Upper;
+            cursorInclusive = !range.UpperInclusive;
+        }
+
+        result.Add(new Range(cursor, cursorInclusive, null, true));
+        return new NumericValueRangeSet(result, nullPossible: false);
+    }
+
     public bool IsSubsetOf(NumericValueRangeSet other)
     {
         if (NullPossible && !other.NullPossible)
