@@ -837,7 +837,7 @@ public sealed class ExpressionTypeInferencerTests
         Assert.Equal(5, Resolve("SUBSTRING(A, 1, 5)", typesByName)!.Length);
         Assert.Equal(20, Resolve("SUBSTRING(A, 1, 50)", typesByName)!.Length);
         Assert.Equal(20, Resolve("SUBSTRING(A, 1, B)", new Dictionary<string, SqlType?> { ["A"] = VarCharType, ["B"] = new SqlType(SqlTypeCategory.Int) })!.Length);
-        Assert.False(Resolve("SUBSTRING(A, 1, 0)", typesByName)!.LengthKnown);
+        Assert.Equal(1, Resolve("SUBSTRING(A, 1, 0)", typesByName)!.Length);
     }
 
     [Fact]
@@ -1030,6 +1030,29 @@ public sealed class ExpressionTypeInferencerTests
 
         Assert.Equal(expectedCategory, result!.Category);
         Assert.Equal(expectedLength, result.Length);
+        Assert.True(result.LengthKnown);
+    }
+
+    [Theory]
+    [InlineData(SqlTypeCategory.NVarChar, 100, "Latin1_General_100_CI_AS_SC", "LEFT(A, 5)", 10)]
+    [InlineData(SqlTypeCategory.NVarChar, 100, "Japanese_Bushu_Kakusu_140_CI_AI_VSS", "LEFT(A, 5)", 20)]
+    [InlineData(SqlTypeCategory.VarChar, 100, "Latin1_General_100_CI_AS_SC_UTF8", "RIGHT(A, 5)", 40)]
+    [InlineData(SqlTypeCategory.VarChar, 100, "Japanese_CI_AS", "SUBSTRING(A, 1, 5)", 10)]
+    [InlineData(SqlTypeCategory.VarChar, 100, "SQL_Latin1_General_CP1_CI_AS", "LEFT(A, 0)", 1)]
+    [InlineData(SqlTypeCategory.NVarChar, 100, "SQL_Latin1_General_CP1_CI_AS", "SUBSTRING(A, 1, 0)", 1)]
+    [InlineData(SqlTypeCategory.VarChar, 500, "Japanese_CI_AS", "UPPER(A)", 1000)]
+    [InlineData(SqlTypeCategory.VarChar, 500, "Latin1_General_100_CI_AS_SC_UTF8", "LOWER(A)", 4000)]
+    public void Resolve_CollationAwareLengthAndCaseMapping_MatchesEngineMultiplier(
+        SqlTypeCategory category, int length, string collationName, string expr, int expectedLength)
+    {
+        var typesByName = new Dictionary<string, SqlType?>
+        {
+            ["A"] = new SqlType(category, Length: length, Collation: new Collation(collationName)),
+        };
+
+        var result = Resolve(expr, typesByName);
+
+        Assert.Equal(expectedLength, result!.Length);
         Assert.True(result.LengthKnown);
     }
 }

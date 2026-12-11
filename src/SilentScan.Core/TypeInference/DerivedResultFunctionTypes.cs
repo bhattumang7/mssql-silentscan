@@ -10,7 +10,6 @@ public static class DerivedResultFunctionTypes
 
     private const int NonUnicodeCap = 8000;
     private const int UnicodeCap = 4000;
-    private const int Utf8CaseMappingFactor = 8;
     private const int DefaultStrLength = 10;
     private const int MaxFractionalScale = 7;
 
@@ -101,9 +100,9 @@ public static class DerivedResultFunctionTypes
             _ => -1,
         };
         if (lengthIndex == 1 && parameters.Count > 1 && IsIntegerCategory(argument)
-            && PositiveIntegerLiteral(parameters[1]) is { } count && AsConcatenatedText(argument) is { Length: { } width })
+            && NonNegativeIntegerLiteral(parameters[1]) is { } count && AsConcatenatedText(argument) is { Length: { } width })
         {
-            return TextOfWidth(Math.Min(count, width));
+            return TextOfWidth(Math.Max(1, Math.Min(count, width)));
         }
 
         if (lengthIndex < 0 || parameters.Count <= lengthIndex || result is not { IsStringFamily: true, IsMax: false })
@@ -115,10 +114,10 @@ public static class DerivedResultFunctionTypes
         {
             var lobCap = argument.IsUnicodeString ? UnicodeCap : NonUnicodeCap;
             var lobCategory = argument.IsUnicodeString ? SqlTypeCategory.NVarChar : SqlTypeCategory.VarChar;
-            var requestedLen = PositiveIntegerLiteral(parameters[lengthIndex]);
+            var requestedLen = NonNegativeIntegerLiteral(parameters[lengthIndex]);
             return new SqlType(
                 lobCategory,
-                Length: requestedLen is { } chars ? Math.Min(chars, lobCap) : lobCap,
+                Length: requestedLen is { } chars ? ScaledSliceLength(chars, argument, lobCap) : lobCap,
                 Collation: result.Collation);
         }
 
@@ -128,9 +127,9 @@ public static class DerivedResultFunctionTypes
         }
 
         var requested = parameters[lengthIndex];
-        if (PositiveIntegerLiteral(requested) is { } characters)
+        if (NonNegativeIntegerLiteral(requested) is { } characters)
         {
-            return result with { Length = Math.Min(characters, argumentLength), LengthKnown = true };
+            return result with { Length = ScaledSliceLength(characters, argument, argumentLength), LengthKnown = true };
         }
 
         return IsConstant(requested) ? result : result with { Length = argumentLength, LengthKnown = true };
@@ -138,9 +137,23 @@ public static class DerivedResultFunctionTypes
 
     public static SqlType? AdjustCaseMapping(string functionName, SqlType? result) =>
         Utf8CaseMapping.Contains(functionName)
-        && result is { IsNonUnicodeString: true, IsMax: false, IsLegacyLob: false, Length: { } length, Collation.IsUtf8: true }
-            ? result with { Category = SqlTypeCategory.VarChar, Length = Math.Min(length * Utf8CaseMappingFactor, NonUnicodeCap) }
+        && result is { IsNonUnicodeString: true, IsMax: false, IsLegacyLob: false, Length: { } length, Collation: { } collation }
+        && collation.NonUnicodeSliceOrCaseFactor is > 1 and var factor
+            ? result with { Category = SqlTypeCategory.VarChar, Length = Math.Min(length * factor, NonUnicodeCap) }
             : result;
+
+    private static int ScaledSliceLength(int characters, SqlType argument, int maxLength)
+    {
+        if (characters == 0)
+        {
+            return 1;
+        }
+
+        var factor = argument.Collation is { } collation
+            ? (argument.IsUnicodeString ? collation.UnicodeSliceFactor : collation.NonUnicodeSliceOrCaseFactor)
+            : 1;
+        return (int)Math.Min((long)characters * factor, maxLength);
+    }
 
     private static SqlType? CappedString(SqlType? value) => value switch
     {
@@ -270,7 +283,7 @@ public static class DerivedResultFunctionTypes
         }
 
         var cap = value.IsUnicodeString ? UnicodeCap : NonUnicodeCap;
-        if (PositiveIntegerLiteral(count) is not { } times)
+        if (NonNegativeIntegerLiteral(count) is not (> 0 and var times))
         {
             return new SqlType(category, Length: cap, Collation: value.Collation);
         }
@@ -362,10 +375,10 @@ public static class DerivedResultFunctionTypes
         _ => false,
     };
 
-    private static int? PositiveIntegerLiteral(ScalarExpression expression) =>
+    private static int? NonNegativeIntegerLiteral(ScalarExpression expression) =>
         expression is IntegerLiteral literal
         && int.TryParse(literal.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var value)
-        && value >= 1
+        && value >= 0
             ? value
             : null;
 

@@ -61,6 +61,16 @@ public sealed record Collation(string Name, CollationSource Source = CollationSo
         Name.EndsWith("_SC", StringComparison.OrdinalIgnoreCase)
         || Name.Contains("_SC_", StringComparison.OrdinalIgnoreCase);
 
+    public bool IsVariationSelectorAware =>
+        Name.EndsWith("_VSS", StringComparison.OrdinalIgnoreCase)
+        || Name.Contains("_VSS_", StringComparison.OrdinalIgnoreCase);
+
+    public int NonUnicodeSliceOrCaseFactor =>
+        IsUtf8 ? 8 : CollationCodePageCatalog.TryGetCodePage(Name) is 932 or 936 or 949 or 950 ? 2 : 1;
+
+    public int UnicodeSliceFactor =>
+        IsVariationSelectorAware ? 4 : IsSupplementaryCharacterAware ? 2 : 1;
+
     public bool EqualsForType(Collation other, bool isUnicode)
     {
         if (!isUnicode)

@@ -195,4 +195,62 @@ public sealed class BuiltinReturnTypeOracleTests : OracleTestFixture
         Assert.Equal(18, compared);
         Assert.Empty(mismatches);
     }
+
+    [Fact]
+    public async Task CollationAwareStringSliceAndCaseMapping_MatchesEngineDescribeResult()
+    {
+        var cases = new (string Name, string Expr, string ArgCol, SqlType ArgType)[]
+        {
+            ("LeftSc", "LEFT(c.NSc, 5)", "NSc", new SqlType(SqlTypeCategory.NVarChar, Length: 100, Collation: new Collation("Latin1_General_100_CI_AS_SC"))),
+            ("LeftVss", "LEFT(c.NVss, 5)", "NVss", new SqlType(SqlTypeCategory.NVarChar, Length: 100, Collation: new Collation("Japanese_Bushu_Kakusu_140_CI_AI_VSS"))),
+            ("RightUtf8", "RIGHT(c.VUtf8, 5)", "VUtf8", new SqlType(SqlTypeCategory.VarChar, Length: 100, Collation: new Collation("Latin1_General_100_CI_AS_SC_UTF8"))),
+            ("SubstrDbcs", "SUBSTRING(c.VDbcs, 1, 5)", "VDbcs", new SqlType(SqlTypeCategory.VarChar, Length: 100, Collation: new Collation("Japanese_CI_AS"))),
+            ("LeftZero", "LEFT(c.VSbcs, 0)", "VSbcs", new SqlType(SqlTypeCategory.VarChar, Length: 100, Collation: new Collation("SQL_Latin1_General_CP1_CI_AS"))),
+            ("UpperDbcs", "UPPER(c.VDbcs500)", "VDbcs500", new SqlType(SqlTypeCategory.VarChar, Length: 500, Collation: new Collation("Japanese_CI_AS"))),
+            ("LowerUtf8", "LOWER(c.VUtf8500)", "VUtf8500", new SqlType(SqlTypeCategory.VarChar, Length: 500, Collation: new Collation("Latin1_General_100_CI_AS_SC_UTF8"))),
+        };
+
+        var tableCols = string.Join(", ", cases.Select(c =>
+            $"{c.ArgCol} {(c.ArgType.IsUnicodeString ? "NVARCHAR" : "VARCHAR")}({c.ArgType.Length}) COLLATE {c.ArgType.Collation!.Name} NULL"));
+        var selectCols = string.Join(", ", cases.Select(c => $"{c.Expr} AS {c.Name}"));
+
+        await using var connection = await OpenConnectionAsync();
+        await using (var createCmd = new SqlCommand($"CREATE TABLE dbo.CollationSliceSrc ({tableCols});", connection))
+        {
+            await createCmd.ExecuteNonQueryAsync();
+        }
+
+        await using var describeCmd = new SqlCommand(
+            "SELECT name, system_type_name, max_length, precision, scale FROM sys.dm_exec_describe_first_result_set(@sql, NULL, 0);",
+            connection);
+        describeCmd.Parameters.AddWithValue("@sql", $"SELECT {selectCols} FROM dbo.CollationSliceSrc AS c");
+
+        var engineByName = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        await using (var reader = await describeCmd.ExecuteReaderAsync())
+        {
+            while (await reader.ReadAsync())
+            {
+                var name = reader.GetString(0);
+                var typeName = reader.GetString(1).Split('(')[0];
+                engineByName[name] = LiveTypeMapper.BuildType(typeName, reader.GetInt16(2), reader.GetByte(3), reader.GetByte(4), collationName: null)?.ToString();
+            }
+        }
+
+        var mismatches = new List<string>();
+        foreach (var c in cases)
+        {
+            var parser = new TSql170Parser(initialQuotedIdentifiers: true);
+            var fragment = parser.Parse(new StringReader($"SELECT {c.Expr};"), out var errors);
+            Assert.Empty(errors);
+            var select = (SelectStatement)((TSqlScript)fragment).Batches[0].Statements[0];
+            var expr = ((SelectScalarExpression)((QuerySpecification)select.QueryExpression).SelectElements[0]).Expression;
+            var ours = Ours(ExpressionTypeInferencer.Resolve(expr, e => e is ColumnReferenceExpression ? c.ArgType : null, typeAliases: null));
+            if (engineByName[c.Name] != ours)
+            {
+                mismatches.Add($"{c.Name}: engine {engineByName[c.Name]}, ours {ours}");
+            }
+        }
+
+        Assert.Empty(mismatches);
+    }
 }
