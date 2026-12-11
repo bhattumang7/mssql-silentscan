@@ -1,4 +1,5 @@
 using Microsoft.Data.SqlClient;
+using SilentScan.Core.TypeInference;
 using SilentScan.Verify;
 
 namespace SilentScan.Tests.Integration;
@@ -59,5 +60,18 @@ public sealed class StringAggResultTypeCapOracleTests
         var exception = await Assert.ThrowsAsync<SqlException>(() => command.ExecuteScalarAsync());
 
         Assert.Equal(8734, exception.Number);
+    }
+
+    [Fact]
+    public async Task IntValueOperand_ImplicitlyConvertsToNvarchar4000()
+    {
+        var systemTypeName = await DescribeSystemTypeName(
+            "SELECT STRING_AGG(CAST(x AS int), ',') AS X FROM (VALUES (1), (2)) AS t(x)");
+        var resolved = BuiltinFunctionTypeResolver.ResolveStringAggResult(new SqlType(SqlTypeCategory.Int));
+
+        Assert.Equal("nvarchar(4000)", systemTypeName);
+        Assert.Equal(SqlTypeCategory.NVarChar, resolved!.Category);
+        Assert.Equal(4000, resolved.Length);
+        Assert.False(resolved.IsMax);
     }
 }

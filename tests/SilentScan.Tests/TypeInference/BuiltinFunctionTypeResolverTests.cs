@@ -125,11 +125,13 @@ public sealed class BuiltinFunctionTypeResolverTests
     }
 
     [Fact]
-    public void ResolveStringAggResult_NonStringValue_ReturnsNull()
+    public void ResolveStringAggResult_ConvertibleNonStringValue_ReturnsNVarChar4000()
     {
         var result = BuiltinFunctionTypeResolver.ResolveStringAggResult(new SqlType(SqlTypeCategory.Int));
 
-        Assert.Null(result);
+        Assert.Equal(SqlTypeCategory.NVarChar, result!.Category);
+        Assert.Equal(4000, result.Length);
+        Assert.False(result.IsMax);
     }
 
     [Theory]
