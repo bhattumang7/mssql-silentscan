@@ -48,6 +48,17 @@ public static class OdbcFunctionTypes
         ["ATAN"] = new(SqlTypeCategory.Float),
         ["ATAN2"] = new(SqlTypeCategory.Float),
         ["ROWCOUNT_BIG"] = new(SqlTypeCategory.BigInt),
+        ["GEOGRAPHYSTDISTANCE"] = new(SqlTypeCategory.Float),
+        ["GEOMETRYSTDISTANCE"] = new(SqlTypeCategory.Float),
+        ["GEOMETRYSTBOUNDARY"] = new(SqlTypeCategory.Geometry),
+        ["GEOMETRYMAKEVALID"] = new(SqlTypeCategory.Geometry),
+        ["GEOGRAPHYMAKEVALID"] = new(SqlTypeCategory.Geography),
+        ["GEOGRAPHYSTCONTAINS"] = new(SqlTypeCategory.Bit),
+        ["GEOMETRYSTCONTAINS"] = new(SqlTypeCategory.Bit),
+        ["GEOGRAPHYSTINTERSECTS"] = new(SqlTypeCategory.Bit),
+        ["GEOMETRYSTINTERSECTS"] = new(SqlTypeCategory.Bit),
+        ["GEOGRAPHYSTWITHIN"] = new(SqlTypeCategory.Bit),
+        ["GEOMETRYSTWITHIN"] = new(SqlTypeCategory.Bit),
     };
 
     private static readonly HashSet<string> ValueOfFirstArgument = new(StringComparer.OrdinalIgnoreCase)

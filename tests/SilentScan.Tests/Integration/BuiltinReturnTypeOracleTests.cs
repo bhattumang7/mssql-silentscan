@@ -676,4 +676,81 @@ public sealed class BuiltinReturnTypeOracleTests : OracleTestFixture
 
         Assert.Empty(mismatches);
     }
+
+    [Fact]
+    public async Task InternalCatalogAndOdbcSpatialBuiltins_MatchEngine()
+    {
+        await using var connection = await OpenConnectionAsync();
+        await using (var createCmd = new SqlCommand(
+            "CREATE TABLE dbo.OdbcSpatialSrc (Geom GEOMETRY NULL, Geog GEOGRAPHY NULL);",
+            connection))
+        {
+            await createCmd.ExecuteNonQueryAsync();
+        }
+
+        const string query = """
+            SELECT collationname(1) AS CollName,
+                   odbcscale(1, 2) AS OdbcScale,
+                   platform() AS PlatformVal,
+                   nt_client() AS NtClient,
+                   xtypetotds(56, 4) AS XtypeTds,
+                   IsFipsAlgorithmModeEnabled() AS FipsMode,
+                   showplanxmldecompress(0x01) AS ShowplanDecomp,
+                   uncompress(0x01) AS UncompressVal,
+                   { fn GeographySTDistance(s.Geog, s.Geog) } AS GeogDist,
+                   { fn GeometrySTDistance(s.Geom, s.Geom) } AS GeomDist,
+                   { fn GeometrySTBoundary(s.Geom) } AS GeomBound,
+                   { fn GeographySTContains(s.Geog, s.Geog) } AS GeogCont,
+                   { fn GeometrySTContains(s.Geom, s.Geom) } AS GeomCont,
+                   { fn GeographySTIntersects(s.Geog, s.Geog) } AS GeogInter,
+                   { fn GeometrySTIntersects(s.Geom, s.Geom) } AS GeomInter,
+                   { fn GeographySTWithin(s.Geog, s.Geog) } AS GeogWithin,
+                   { fn GeometrySTWithin(s.Geom, s.Geom) } AS GeomWithin,
+                   { fn GeographyMakeValid(s.Geog) } AS GeogValid,
+                   { fn GeometryMakeValid(s.Geom) } AS GeomValid
+            FROM dbo.OdbcSpatialSrc AS s
+            """;
+
+        await using var describeCmd = new SqlCommand(
+            "SELECT name, system_type_name, max_length, precision, scale FROM sys.dm_exec_describe_first_result_set(@sql, NULL, 0);",
+            connection);
+        describeCmd.Parameters.AddWithValue("@sql", query);
+
+        var engineByName = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        await using (var reader = await describeCmd.ExecuteReaderAsync())
+        {
+            while (await reader.ReadAsync())
+            {
+                var name = reader.GetString(0);
+                var typeName = reader.GetString(1).Split('(')[0];
+                engineByName[name] = LiveTypeMapper.BuildType(typeName, reader.GetInt16(2), reader.GetByte(3), reader.GetByte(4), collationName: null)?.ToString();
+            }
+        }
+
+        var types = new Dictionary<string, SqlType?>
+        {
+            ["Geom"] = new SqlType(SqlTypeCategory.Geometry),
+            ["Geog"] = new SqlType(SqlTypeCategory.Geography),
+        };
+        var parser = new TSql170Parser(initialQuotedIdentifiers: true);
+        var fragment = parser.Parse(new StringReader(query), out var errors);
+        Assert.Empty(errors);
+        var spec = (QuerySpecification)((SelectStatement)((TSqlScript)fragment).Batches[0].Statements[0]).QueryExpression;
+        var mismatches = new List<string>();
+        foreach (SelectScalarExpression elem in spec.SelectElements)
+        {
+            var alias = elem.ColumnName!.Value;
+            var resolved = ExpressionTypeInferencer.Resolve(
+                elem.Expression,
+                e => e is ColumnReferenceExpression { MultiPartIdentifier.Identifiers: [.., { } col] } ? types.GetValueOrDefault(col.Value) : null,
+                typeAliases: null);
+            var ours = Ours(resolved);
+            if (engineByName[alias] != ours)
+            {
+                mismatches.Add($"{alias}: engine {engineByName[alias]}, ours {ours}");
+            }
+        }
+
+        Assert.Empty(mismatches);
+    }
 }
