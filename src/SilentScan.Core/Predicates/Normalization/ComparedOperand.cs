@@ -24,13 +24,16 @@ internal static class ComparedOperand
 
     private static readonly HashSet<string> ExactFunctions = new(StringComparer.OrdinalIgnoreCase)
     {
-        "ASCII", "BINARY_CHECKSUM", "CHARINDEX", "CHECKSUM", "DATALENGTH", "DATEDIFF", "DATEDIFF_BIG", "DATEPART",
-        "DAY", "ISNUMERIC", "LEN", "MONTH", "PATINDEX", "UNICODE", "YEAR",
+        "ASCII", "BINARY_CHECKSUM", "BIT_COUNT", "CHARINDEX", "CHECKSUM", "DATALENGTH", "DATEDIFF", "DATEDIFF_BIG",
+        "DATEPART", "DAY", "DIFFERENCE", "EDIT_DISTANCE", "EDIT_DISTANCE_SIMILARITY", "ISDATE", "ISJSON",
+        "ISNUMERIC", "JARO_WINKLER_SIMILARITY", "JSON_CONTAINS", "JSON_PATH_EXISTS", "LEN", "MONTH", "PATINDEX",
+        "REGEXP_COUNT", "REGEXP_INSTR", "UNICODE", "YEAR",
     };
 
     private static readonly HashSet<string> ApproximateFunctions = new(StringComparer.OrdinalIgnoreCase)
     {
-        "ACOS", "ASIN", "ATAN", "ATN2", "COS", "COT", "EXP", "LOG", "LOG10", "PI", "RAND", "SIN", "SQRT", "SQUARE", "TAN",
+        "ACOS", "ASIN", "ATAN", "ATN2", "COS", "COT", "EXP", "JARO_WINKLER_DISTANCE", "LOG", "LOG10", "PI", "RAND",
+        "SIN", "SQRT", "SQUARE", "TAN", "VECTOR_DISTANCE", "VECTOR_NORM",
     };
 
     private static readonly HashSet<string> FirstArgumentNumberFunctions = new(StringComparer.OrdinalIgnoreCase)
@@ -40,14 +43,20 @@ internal static class ComparedOperand
 
     private static readonly HashSet<string> NullKeepingFunctions = new(StringComparer.OrdinalIgnoreCase)
     {
-        "ABS", "BINARY_CHECKSUM", "CEILING", "CHARINDEX", "CHECKSUM", "DATALENGTH", "DAY", "DEGREES", "EXP", "FLOOR",
-        "ISNULL", "ISNUMERIC", "LEN", "LOG", "LOG10", "LOWER", "LTRIM", "MONTH", "PI", "POWER", "RADIANS", "REPLACE",
-        "REVERSE", "ROUND", "RTRIM", "SIGN", "SQRT", "SQUARE", "SUBSTRING", "TRIM", "UPPER", "YEAR",
+        "ABS", "ASCII", "BASE64_DECODE", "BASE64_ENCODE", "BINARY_CHECKSUM", "BIT_COUNT", "CEILING", "CHAR",
+        "CHARINDEX", "CHECKSUM", "COMPRESS", "DATALENGTH", "DATEADD", "DATENAME", "DATEPART", "DATETRUNC", "DAY",
+        "DECOMPRESS", "DEGREES", "EOMONTH", "EXP", "FLOOR", "FORMAT", "GET_BIT", "HASHBYTES", "ISNULL", "ISNUMERIC",
+        "JSON_MODIFY", "JSON_PATH_EXISTS", "JSON_QUERY", "JSON_VALUE", "LEFT", "LEFT_SHIFT", "LEN", "LOG", "LOG10",
+        "LOWER", "LTRIM", "MONTH", "NCHAR", "PARSENAME", "PATINDEX", "PI", "POWER", "QUOTENAME", "RADIANS",
+        "REGEXP_COUNT", "REGEXP_INSTR", "REGEXP_LIKE", "REGEXP_REPLACE", "REGEXP_SUBSTR", "REPLACE", "REPLICATE",
+        "REVERSE", "RIGHT", "RIGHT_SHIFT", "ROUND", "RTRIM", "SET_BIT", "SIGN", "SOUNDEX", "SPACE", "SQRT",
+        "SQUARE", "STRING_ESCAPE", "STUFF", "SUBSTRING", "TRANSLATE", "TRIM", "UNICODE", "UNISTR", "UPPER", "YEAR",
     };
 
     private static readonly HashSet<string> TextKeepingFunctions = new(StringComparer.OrdinalIgnoreCase)
     {
-        "ISNULL", "LOWER", "LTRIM", "REPLACE", "REVERSE", "RTRIM", "SUBSTRING", "TRIM", "UPPER",
+        "ISNULL", "LOWER", "LTRIM", "REGEXP_REPLACE", "REGEXP_SUBSTR", "REPLACE", "REPLICATE",
+        "REVERSE", "RTRIM", "STUFF", "SUBSTRING", "TRANSLATE", "TRIM", "UNISTR", "UPPER",
     };
 
     public static bool ComparesNumbersByConversion(SqlType? type) =>

@@ -1792,13 +1792,30 @@ public static class SqlAlgebrizer
                 new CatalogColumn("ordinal", new SqlType(SqlTypeCategory.BigInt), false, false, false, false),
             ];
         }
-        else if (name.Equals("REGEXP_MATCHES", StringComparison.OrdinalIgnoreCase)
-            || name.Equals("REGEXP_SPLIT_TO_TABLE", StringComparison.OrdinalIgnoreCase))
+        else if (name.Equals("REGEXP_MATCHES", StringComparison.OrdinalIgnoreCase))
         {
             cols =
             [
-                new CatalogColumn("match_id", new SqlType(SqlTypeCategory.Int), false, false, false, false),
+                new CatalogColumn("match_id", new SqlType(SqlTypeCategory.BigInt), false, false, false, false),
+                new CatalogColumn("start_position", new SqlType(SqlTypeCategory.Int), false, false, false, false),
+                new CatalogColumn("end_position", new SqlType(SqlTypeCategory.Int), false, false, false, false),
                 new CatalogColumn("match_value", new SqlType(SqlTypeCategory.NVarChar, Length: 4000), true, false, false, false),
+                new CatalogColumn("substring_matches", new SqlType(SqlTypeCategory.Json), true, false, false, false),
+            ];
+        }
+        else if (name.Equals("REGEXP_SPLIT_TO_TABLE", StringComparison.OrdinalIgnoreCase))
+        {
+            cols =
+            [
+                new CatalogColumn("value", new SqlType(SqlTypeCategory.NVarChar, Length: 4000), true, false, false, false),
+                new CatalogColumn("ordinal", new SqlType(SqlTypeCategory.BigInt), false, false, false, false),
+            ];
+        }
+        else if (name.Equals("UNPACK_INT", StringComparison.OrdinalIgnoreCase))
+        {
+            cols =
+            [
+                new CatalogColumn("value", new SqlType(SqlTypeCategory.Int), false, false, false, false),
             ];
         }
         else

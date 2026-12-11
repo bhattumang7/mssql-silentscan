@@ -452,7 +452,7 @@ public static partial class NonSargablePredicateScanner
                 return;
             }
 
-            if (node.FirstExpression is FunctionCall or ParseCall or TryParseCall or CoalesceExpression or NullIfExpression or LeftFunctionCall or RightFunctionCall)
+            if (node.FirstExpression is FunctionCall or OdbcFunctionCall or ParseCall or TryParseCall or CoalesceExpression or NullIfExpression or LeftFunctionCall or RightFunctionCall)
             {
                 InspectSide(node.FirstExpression, scopeChain, walker);
                 return;
@@ -784,6 +784,7 @@ public static partial class NonSargablePredicateScanner
             TryParseCall tryParse => FindAnyColumn(tryParse.StringValue) is not null,
             LeftFunctionCall { Parameters.Count: > 0 } leftCall => FindAnyColumn(leftCall.Parameters[0]) is not null,
             RightFunctionCall { Parameters.Count: > 0 } rightCall => FindAnyColumn(rightCall.Parameters[0]) is not null,
+            OdbcFunctionCall { Parameters.Count: > 0 } odbcCall => odbcCall.Parameters.Select(FindAnyColumn).FirstOrDefault(r => r is not null) is not null,
             BinaryExpression binary => FindAnyColumn(binary.FirstExpression) is not null || FindAnyColumn(binary.SecondExpression) is not null,
             UnaryExpression { UnaryExpressionType: not UnaryExpressionType.Positive } unary => FindAnyColumn(unary.Expression) is not null,
             CoalesceExpression or NullIfExpression or IIfCall or SearchedCaseExpression or SimpleCaseExpression => FindAnyColumn(UnwrapParentheses(expression)) is not null,
@@ -842,6 +843,11 @@ public static partial class NonSargablePredicateScanner
 
                 case RightFunctionCall { Parameters.Count: > 0 } rightCall when FindAnyColumn(rightCall.Parameters[0]) is { } rightColumn:
                     InspectWrappedColumn(rightCall, rightColumn, scopeChain, walker);
+                    break;
+
+                case OdbcFunctionCall { Parameters.Count: > 0 } odbcCall
+                    when odbcCall.Parameters.Select(FindAnyColumn).FirstOrDefault(r => r is not null) is { } odbcColumn:
+                    InspectWrappedColumn(odbcCall, odbcColumn, scopeChain, walker);
                     break;
 
                 case BinaryExpression binary:
@@ -1058,6 +1064,7 @@ public static partial class NonSargablePredicateScanner
             RightFunctionCall { Parameters.Count: > 0 } rightCall => FindAnyColumn(rightCall.Parameters[0]),
             BinaryExpression binary => FindAnyColumn(binary.FirstExpression) ?? FindAnyColumn(binary.SecondExpression),
             FunctionCall functionCall => functionCall.Parameters.Select(FindAnyColumn).FirstOrDefault(r => r is not null),
+            OdbcFunctionCall odbcCall => odbcCall.Parameters.Select(FindAnyColumn).FirstOrDefault(r => r is not null),
             CoalesceExpression coalesce => coalesce.Expressions.Select(FindAnyColumn).FirstOrDefault(r => r is not null),
             NullIfExpression nullIf => FindAnyColumn(nullIf.FirstExpression) ?? FindAnyColumn(nullIf.SecondExpression),
 

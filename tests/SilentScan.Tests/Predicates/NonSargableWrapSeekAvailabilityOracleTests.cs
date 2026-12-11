@@ -86,6 +86,17 @@ public sealed class NonSargableWrapSeekAvailabilityOracleTests : OracleTestFixtu
     }
 
     [Fact]
+    public async Task WrappingIndexedDateColumnInOdbcFunction_WrapLosesTheSeek_ScannerReportsItAtHighConfidence()
+    {
+        const string Bare = "SELECT Id FROM dbo.Wrap WHERE D = '20200101';";
+        const string Wrapped = "SELECT Id FROM dbo.Wrap WHERE { fn YEAR(D) } = 2020;";
+
+        Assert.True(await SeeksAsync(Bare));
+        Assert.False(await SeeksAsync(Wrapped));
+        Assert.Single(Scan(Wrapped), f => f.Confidence == FindingConfidence.High);
+    }
+
+    [Fact]
     public async Task WrappedPredicateBesideBareRangeOnSameColumn_PlanStillSeeks_ScannerDoesNotReportIt()
     {
         const string Query =
