@@ -542,7 +542,7 @@ public static class BuiltinFunctionTypeResolver
             category = SqlTypeCategory.NVarChar;
         }
 
-        var isMax = valueType.IsMax || separatorType is { IsMax: true };
+        var isMax = valueType.IsMax;
         var collation = valueType.Collation ?? separatorType?.Collation;
         if (isMax)
         {

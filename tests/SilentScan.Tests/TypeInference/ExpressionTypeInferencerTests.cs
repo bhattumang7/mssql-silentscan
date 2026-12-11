@@ -998,4 +998,19 @@ public sealed class ExpressionTypeInferencerTests
         Assert.Equal(expectedPrecision, result.Precision);
         Assert.Equal(expectedScale, result.Scale);
     }
+
+    [Fact]
+    public void Resolve_StringAgg_MaxSeparatorDoesNotPromoteResultToMax()
+    {
+        var typesByName = new Dictionary<string, SqlType?>
+        {
+            ["A"] = new SqlType(SqlTypeCategory.VarChar, Length: 10),
+            ["Sep"] = new SqlType(SqlTypeCategory.VarChar, IsMax: true),
+        };
+
+        var result = Resolve("STRING_AGG(A, Sep)", typesByName);
+
+        Assert.Equal(SqlTypeCategory.VarChar, result!.Category);
+        Assert.False(result.IsMax);
+    }
 }

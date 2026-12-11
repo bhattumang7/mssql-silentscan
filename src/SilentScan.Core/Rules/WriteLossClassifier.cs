@@ -163,6 +163,7 @@ public static partial class WriteLossClassifier
         SqlTypeCategory.TinyInt => TinyIntTextLength,
         SqlTypeCategory.SmallInt => SmallIntTextLength,
         SqlTypeCategory.Int => IntTextLength,
+        SqlTypeCategory.BigInt => BigIntTextLength,
         _ => null,
     };
 
@@ -171,6 +172,8 @@ public static partial class WriteLossClassifier
     private const int SmallIntTextLength = 6;
 
     private const int IntTextLength = 11;
+
+    private const int BigIntTextLength = 20;
 
     private const int HexPrefixLength = 2;
 
@@ -200,9 +203,19 @@ public static partial class WriteLossClassifier
         SqlTypeCategory.Date => 3,
         SqlTypeCategory.Int or SqlTypeCategory.SmallMoney or SqlTypeCategory.SmallDateTime or SqlTypeCategory.Real => 4,
         SqlTypeCategory.BigInt or SqlTypeCategory.Money or SqlTypeCategory.DateTime or SqlTypeCategory.Timestamp or SqlTypeCategory.Float => 8,
+        SqlTypeCategory.Time => VariableScaleBinarySize(source.Scale ?? 7, baseBytes: 3),
+        SqlTypeCategory.DateTime2 => VariableScaleBinarySize(source.Scale ?? 7, baseBytes: 6),
+        SqlTypeCategory.DateTimeOffset => VariableScaleBinarySize(source.Scale ?? 7, baseBytes: 8),
         SqlTypeCategory.UniqueIdentifier => 16,
         SqlTypeCategory.Decimal => DecimalBinarySize(source.Precision ?? 18),
         _ => null,
+    };
+
+    private static int VariableScaleBinarySize(int scale, int baseBytes) => scale switch
+    {
+        <= 2 => baseBytes,
+        <= 4 => baseBytes + 1,
+        _ => baseBytes + 2,
     };
 
     private static int DecimalBinarySize(int precision) => precision switch

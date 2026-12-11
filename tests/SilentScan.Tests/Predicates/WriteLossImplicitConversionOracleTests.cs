@@ -436,6 +436,19 @@ public sealed class WriteLossImplicitConversionOracleTests : OracleTestFixture
     [InlineData("CREATE TABLE dbo.T (C VARBINARY(1) NULL);\nGO\nINSERT dbo.T (C) VALUES (200);")]
     public void IntegerLiteralThatFitsTheBinaryTarget_IsNotReported(string script) => Assert.Empty(Extract(script));
 
+    [Fact]
+    public async Task BigIntAndHighPrecisionTemporalToShortStringOrBinary_ReportsWriteLoss()
+    {
+        var binLen = await ScalarAsync<int>("DECLARE @d DATETIME2(7) = SYSUTCDATETIME(); SELECT DATALENGTH(CONVERT(VARBINARY(MAX), @d));");
+        Assert.True(binLen > 4);
+
+        var bigIntFindings = Extract("DECLARE @b BIGINT = 123456789012345; DECLARE @s VARCHAR(10) = @b;");
+        Assert.Contains(bigIntFindings, f => f.Kind == WriteLossKind.LengthTruncation);
+
+        var dt2Findings = Extract("DECLARE @d DATETIME2(7) = SYSUTCDATETIME(); DECLARE @bin VARBINARY(4) = @d;");
+        Assert.Contains(dt2Findings, f => f.Kind == WriteLossKind.LengthTruncation);
+    }
+
     private static IReadOnlyList<WriteLossFinding> Extract(string script)
     {
         var result = SqlScriptParser.ParseText("test.sql", script);
