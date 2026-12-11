@@ -12,7 +12,10 @@ internal static class PowerArithmetic
     {
         if (ResultScale(baseType) is not { } scale
             || LiteralValue(exponentExpression) is not { } exponent
-            || (exponent >= 0 && double.IsInteger(exponent) && (exponent == 0 || ((exponent == 1 || scale == 0) && !ExceedsFloatPrecision(baseType)))))
+            || (exponent >= 0
+                && double.IsInteger(exponent)
+                && (Math.Abs(exponent) < ResultTolerance
+                    || ((Math.Abs(exponent - 1.0) < ResultTolerance || scale == 0) && !ExceedsFloatPrecision(baseType)))))
         {
             return false;
         }

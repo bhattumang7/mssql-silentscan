@@ -646,4 +646,113 @@ internal static class EngineAccessHelper
         1 => list[0],
         _ => new ScaLogical(LogicalBoolOp.And, EquatableList.From(list)),
     };
+
+    public static bool TryBuildSeekRuleContext(
+        EngineGroupExpr expr,
+        EngineRuleContext context,
+        out SeekRuleContext seekCtx)
+    {
+        var sel = (RelSelect)expr.Op;
+        var childGroup = context.Memo.GetGroup(expr.ChildGroupIds[0]);
+        var getExpr = childGroup.Expressions.FirstOrDefault(e => e.Op is RelGet);
+        var parallel = context.RequiredProperties.Parallel && context.CostContext.EffectiveDop > 1;
+        var ctx = parallel ? context.CostContext : context.CostContext with { EffectiveDop = 1 };
+        if (getExpr?.Op is not RelGet get || get.TableHints?.ForceScan == true)
+        {
+            seekCtx = default;
+            return false;
+        }
+
+        var totalRows = Math.Max(1.0, context.Group.BaseRows);
+        var tablePages = EstimateTablePages(get.Table, totalRows);
+        seekCtx = new SeekRuleContext(sel, get, ctx, totalRows, tablePages, parallel);
+        return true;
+    }
+
+    public static DeliveredPlan? TryBuildIndexSeekDeliveredPlan(
+        CatalogIndex index,
+        in SeekRuleContext seekCtx,
+        IReadOnlyList<ColRefId> requiredCols,
+        EngineRuleContext context)
+    {
+        var (seekPred, residualPred, eqBound) = SplitSargablePredicate(
+            index,
+            seekCtx.Select.Predicate,
+            seekCtx.Get.ColumnBindings,
+            context.Memo.ColRefs,
+            context.CeOptions.EffectiveCompatibilityLevel);
+        if (seekPred is null)
+        {
+            return null;
+        }
+
+        if (HasPlanAffectingImplicitConvertOnSeekKeys(
+            index,
+            seekPred,
+            seekCtx.Get.ColumnBindings,
+            context.Memo.ColRefs,
+            context.CeOptions.EffectiveCompatibilityLevel,
+            context.Memo.Catalog))
+        {
+            return null;
+        }
+
+        var table = seekCtx.Get.Table;
+        var seekSel = EngineCardinalityBridge.EstimateSelectivity(table, seekPred, context.Memo.ColRefs, context.CeOptions);
+        var seekRows = CardinalityConstants.ApplyRowFloor(seekCtx.TotalRows * seekSel, context.CeOptions.DisableOneRowFloor);
+        var order = GetIndexOrder(index, seekCtx.Get.ColumnBindings);
+        var planNode = BuildIndexSeekPlan(
+            table,
+            index,
+            requiredCols,
+            seekPred,
+            residualPred,
+            seekCtx.TotalRows,
+            seekRows,
+            context.Group.EstimatedRows,
+            context.Group.AverageRowBytes,
+            seekCtx.TablePages,
+            seekCtx.Parallel,
+            seekCtx.CostContext,
+            context.Memo.ColRefs);
+
+        return new DeliveredPlan(planNode, order, eqBound, seekCtx.Parallel, IsBatchMode: false);
+    }
+
+    internal readonly record struct SeekRuleContext(
+        RelSelect Select,
+        RelGet Get,
+        CostModelContext CostContext,
+        double TotalRows,
+        double TablePages,
+        bool Parallel);
+}
+
+public abstract class SelectExplorationRuleBase : IEngineRule
+{
+    public int RuleId { get; set; }
+
+    public abstract string Name { get; }
+
+    public EngineRuleKind Kind => EngineRuleKind.Exploration;
+
+    public EngineStage Stages => EngineStage.AllSearch;
+
+    public abstract int Promise(EngineGroupExpr expr, EngineRuleContext context);
+
+    public bool Matches(EngineGroupExpr expr, EngineRuleContext context)
+    {
+        if (expr.Op is not RelSelect sel || expr.ChildGroupIds.Count != 1)
+        {
+            return false;
+        }
+
+        var childGroup = context.Memo.GetGroup(expr.ChildGroupIds[0]);
+        var used = sel.Predicate.UsedColRefs();
+        return !used.IsEmpty && childGroup.Expressions.Any(e => MatchesChildExpression(e, used));
+    }
+
+    protected abstract bool MatchesChildExpression(EngineGroupExpr childExpr, ColRefSet used);
+
+    public abstract IEnumerable<EngineSubstitute> Apply(EngineGroupExpr expr, EngineRuleContext context);
 }

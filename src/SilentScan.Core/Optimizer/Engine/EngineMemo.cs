@@ -420,23 +420,7 @@ public sealed class EngineMemo
     {
         var leftId = InsertRelOp(unionAll.Left, ceOptions);
         var rightId = InsertRelOp(unionAll.Right, ceOptions);
-        var expr = new EngineGroupExpr(unionAll, EquatableList.Of(leftId, rightId));
-        if (_exprToGroup.TryGetValue(expr, out var existingId))
-        {
-            return existingId;
-        }
-
-        var left = _groups[leftId];
-        var right = _groups[rightId];
-        var props = LogicalPropertyDeriver.DeriveUnionAll(
-            left.Properties,
-            right.Properties,
-            unionAll.ColumnMappings.Select(m => (m.OutputCol, m.LeftCol, m.RightCol)).ToList());
-        var (estRows, outStats) = GroupByAndSetOpCeCalculator.EstimateUnionAll(left.Stats, right.Stats, unionAll.ColumnMappings, ceOptions);
-        var group = CreateGroup(left.TableCount + right.TableCount, estRows, estRows, Math.Max(left.AverageRowBytes, right.AverageRowBytes), null, props, outStats);
-        group.TryAddExpression(expr);
-        _exprToGroup[expr] = group.GroupId;
-        return group.GroupId;
+        return InsertUnionAllGroup(unionAll, leftId, rightId, ceOptions);
     }
 
     private int InsertSpool(RelSpool spool, CardinalityModelOptions ceOptions)

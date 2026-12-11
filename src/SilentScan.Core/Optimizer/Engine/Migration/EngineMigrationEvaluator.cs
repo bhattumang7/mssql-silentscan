@@ -16,23 +16,6 @@ public sealed class EngineMigrationEvaluator
     private const double RegressionRatioThreshold = 1.25;
     private const double RegressionAbsoluteCostFloor = 0.01;
 
-    private static readonly (string HintName, Func<CardinalityModelOptions, CardinalityModelOptions> Apply)[] CandidateFixHints =
-    [
-        ("ASSUME_FULL_INDEPENDENCE_FOR_FILTER_ESTIMATES", o => o with { FilterStrategy = FilterCombinationStrategy.Independence }),
-        ("ASSUME_MIN_SELECTIVITY_FOR_FILTER_ESTIMATES", o => o with { FilterStrategy = FilterCombinationStrategy.MinSelectivity }),
-        ("ASSUME_PARTIAL_CORRELATION_FOR_FILTER_ESTIMATES", o => o with { FilterStrategy = FilterCombinationStrategy.ExponentialBackoff }),
-        ("ASSUME_JOIN_PREDICATE_DEPENDS_ON_FILTERS", o => o with { AssumeJoinPredicateDependsOnFilters = true }),
-        ("DISABLE_DEFERRED_COMPILATION_TV", o => o with { DeferredTableVariableCompilation = false }),
-        ("ENABLE_QUERY_OPTIMIZER_HOTFIXES", o => o with { QueryOptimizerHotfixesEnabled = true }),
-        ("FORCE_LEGACY_CARDINALITY_ESTIMATION", o => o with
-        {
-            Estimator = CardinalityEstimator.Legacy,
-            FilterStrategy = FilterCombinationStrategy.Independence,
-            AssumeJoinPredicateDependsOnFilters = true,
-            UseFineHistogramJoinAlignment = true,
-        }),
-    ];
-
     public static PlanMigrationAssessment EvaluateStatement(
         SelectStatement statement,
         DatabaseCatalog catalog,
@@ -202,7 +185,7 @@ public sealed class EngineMigrationEvaluator
         string? bestHint = null;
         var bestCost = regressedCost;
 
-        foreach (var (hintName, apply) in CandidateFixHints)
+        foreach (var (hintName, apply) in PlanRegressionAnalyzer.CandidateFixHints)
         {
             var candidateOpts = apply(targetOptions);
             var candidateResult = CascadesEngine.OptimizeRelOp(

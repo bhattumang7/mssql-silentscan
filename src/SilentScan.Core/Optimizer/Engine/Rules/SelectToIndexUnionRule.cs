@@ -35,19 +35,18 @@ public sealed class SelectToIndexUnionRule : IEngineRule
             yield break;
         }
 
-        var childGroup = context.Memo.GetGroup(expr.ChildGroupIds[0]);
-        var getExpr = childGroup.Expressions.FirstOrDefault(e => e.Op is RelGet);
-        if (getExpr?.Op is not RelGet get || get.TableHints?.ForceScan == true)
+        if (!EngineAccessHelper.TryBuildSeekRuleContext(expr, context, out var seekCtx))
         {
             yield break;
         }
 
+        var get = seekCtx.Get;
         var table = get.Table;
         var group = context.Group;
-        var parallel = context.RequiredProperties.Parallel && context.CostContext.EffectiveDop > 1;
-        var ctx = parallel ? context.CostContext : context.CostContext with { EffectiveDop = 1 };
-        var totalRows = Math.Max(1.0, group.BaseRows);
-        var tablePages = EngineAccessHelper.EstimateTablePages(table, totalRows);
+        var parallel = seekCtx.Parallel;
+        var ctx = seekCtx.CostContext;
+        var totalRows = seekCtx.TotalRows;
+        var tablePages = seekCtx.TablePages;
 
         var armPlans = new List<PhysicalPlanNode>(arms.Count);
         var totalArmRows = 0.0;

@@ -2366,17 +2366,7 @@ public sealed class LiveCatalogReader
             WHERE v.is_ms_shipped = 0 AND m.definition IS NOT NULL;
             """;
 
-        await using var command = connection.CreateReadOnlyCommand(sql);
-
-        var definitions = new List<(string, string)>();
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            var qualifiedName = $"{reader.GetString(0)}.{reader.GetString(1)}";
-            definitions.Add((qualifiedName, reader.GetString(2)));
-        }
-
-        return definitions;
+        return await ReadModuleDefinitionsAsync(connection, sql, cancellationToken);
     }
 
     private static async Task<List<(string QualifiedName, string DefinitionText)>> ReadInlineTvfDefinitionTextAsync(
@@ -2390,6 +2380,12 @@ public sealed class LiveCatalogReader
             WHERE o.is_ms_shipped = 0 AND o.type = 'IF' AND m.definition IS NOT NULL;
             """;
 
+        return await ReadModuleDefinitionsAsync(connection, sql, cancellationToken);
+    }
+
+    private static async Task<List<(string QualifiedName, string DefinitionText)>> ReadModuleDefinitionsAsync(
+        SqlConnection connection, string sql, CancellationToken cancellationToken)
+    {
         await using var command = connection.CreateReadOnlyCommand(sql);
 
         var definitions = new List<(string, string)>();

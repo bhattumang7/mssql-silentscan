@@ -3,33 +3,17 @@ using SilentScan.Core.Optimizer.Ir;
 
 namespace SilentScan.Core.Optimizer.Engine.Rules;
 
-public sealed class SelectPushThroughJoinRule : IEngineRule
+public sealed class SelectPushThroughJoinRule : SelectExplorationRuleBase
 {
-    public int RuleId { get; set; }
+    public override string Name => "SelectPushThroughJoin";
 
-    public string Name => "SelectPushThroughJoin";
+    public override int Promise(EngineGroupExpr expr, EngineRuleContext context) => 11;
 
-    public EngineRuleKind Kind => EngineRuleKind.Exploration;
+    protected override bool MatchesChildExpression(EngineGroupExpr childExpr, ColRefSet used) =>
+        childExpr.Op is RelJoin { Kind: JoinKind.Inner or JoinKind.LeftOuter or JoinKind.RightOuter or JoinKind.LeftSemi or JoinKind.LeftAntiSemi }
+        && childExpr.ChildGroupIds.Count == 2;
 
-    public EngineStage Stages => EngineStage.AllSearch;
-
-    public int Promise(EngineGroupExpr expr, EngineRuleContext context) => 11;
-
-    public bool Matches(EngineGroupExpr expr, EngineRuleContext context)
-    {
-        if (expr.Op is not RelSelect sel || expr.ChildGroupIds.Count != 1)
-        {
-            return false;
-        }
-
-        var childGroup = context.Memo.GetGroup(expr.ChildGroupIds[0]);
-        var used = sel.Predicate.UsedColRefs();
-        return !used.IsEmpty && childGroup.Expressions.Any(e =>
-            e.Op is RelJoin { Kind: JoinKind.Inner or JoinKind.LeftOuter or JoinKind.RightOuter or JoinKind.LeftSemi or JoinKind.LeftAntiSemi }
-            && e.ChildGroupIds.Count == 2);
-    }
-
-    public IEnumerable<EngineSubstitute> Apply(EngineGroupExpr expr, EngineRuleContext context)
+    public override IEnumerable<EngineSubstitute> Apply(EngineGroupExpr expr, EngineRuleContext context)
     {
         var sel = (RelSelect)expr.Op;
         var conjuncts = new List<ScalarOp>();

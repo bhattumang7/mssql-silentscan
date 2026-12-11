@@ -96,69 +96,26 @@ public sealed class SelectToIndexSeekRule : IEngineRule
             }
         }
 
-        if (getExpr?.Op is not RelGet get || get.TableHints?.ForceScan == true)
+        if (!EngineAccessHelper.TryBuildSeekRuleContext(expr, context, out var seekCtx))
         {
             yield break;
         }
 
-        var table = get.Table;
-        var totalRows = Math.Max(1.0, group.BaseRows);
-        var tablePages = EngineAccessHelper.EstimateTablePages(table, totalRows);
-
-        foreach (var index in table.Indexes)
+        var get = seekCtx.Get;
+        foreach (var index in get.Table.Indexes)
         {
-            if (index.IsFiltered || !EngineAccessHelper.IsBTreeIndex(index) || index.KeyColumns.Count == 0)
+            if (index.IsFiltered
+                || !EngineAccessHelper.IsBTreeIndex(index)
+                || index.KeyColumns.Count == 0
+                || !EngineAccessHelper.IsIndexAllowedByHints(index, get.TableHints))
             {
                 continue;
             }
 
-            if (!EngineAccessHelper.IsIndexAllowedByHints(index, get.TableHints))
+            if (EngineAccessHelper.TryBuildIndexSeekDeliveredPlan(index, seekCtx, get.OutputCols, context) is { } delivered)
             {
-                continue;
+                yield return EngineSubstitute.FromPhysical(delivered);
             }
-
-            var (seekPred, residualPred, eqBound) = EngineAccessHelper.SplitSargablePredicate(
-                index,
-                sel.Predicate,
-                get.ColumnBindings,
-                context.Memo.ColRefs,
-                context.CeOptions.EffectiveCompatibilityLevel);
-            if (seekPred is null)
-            {
-                continue;
-            }
-
-            if (EngineAccessHelper.HasPlanAffectingImplicitConvertOnSeekKeys(
-                index,
-                seekPred,
-                get.ColumnBindings,
-                context.Memo.ColRefs,
-                context.CeOptions.EffectiveCompatibilityLevel,
-                context.Memo.Catalog))
-            {
-                continue;
-            }
-
-            var seekSel = EngineCardinalityBridge.EstimateSelectivity(table, seekPred, context.Memo.ColRefs, context.CeOptions);
-            var seekRows = CardinalityConstants.ApplyRowFloor(totalRows * seekSel, context.CeOptions.DisableOneRowFloor);
-            var order = EngineAccessHelper.GetIndexOrder(index, get.ColumnBindings);
-            var planNode = EngineAccessHelper.BuildIndexSeekPlan(
-                table,
-                index,
-                get.OutputCols,
-                seekPred,
-                residualPred,
-                totalRows,
-                seekRows,
-                group.EstimatedRows,
-                group.AverageRowBytes,
-                tablePages,
-                parallel,
-                ctx,
-                context.Memo.ColRefs);
-
-            yield return EngineSubstitute.FromPhysical(
-                new DeliveredPlan(planNode, order, eqBound, parallel, IsBatchMode: false));
         }
     }
 }

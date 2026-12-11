@@ -978,26 +978,7 @@ public static class SqlAlgebrizer
             return new RelUnmodeled($"Unresolved table '{qualifiedName}'.");
         }
 
-        localScope = new BindScope(outerScope.Parent);
-        var outputCols = new List<ColRefId>(table.Columns.Count);
-        var bindings = new List<ColumnBinding>(table.Columns.Count);
-
-        foreach (var col in table.Columns)
-        {
-            var colRef = ctx.ColRefs.AllocateBaseColumn(table, col, alias);
-            outputCols.Add(colRef);
-            bindings.Add(new ColumnBinding(col.Name, colRef));
-            localScope.AddColumn(alias, col.Name, colRef);
-            ctx.CatalogColumnNames.Add(col.Name);
-        }
-
-        var hints = ExtractTableHints(named.TableHints);
-        return new RelGet(
-            table,
-            alias,
-            EquatableList.From(outputCols),
-            EquatableList.From(bindings),
-            TableHints: hints);
+        return BindCatalogTable(table, alias, tvfKind: null, ExtractTableHints(named.TableHints), ctx, outerScope, out localScope);
     }
 
     private static LogGetTableHints? ExtractTableHints(IList<TableHint>? hints)
@@ -1668,25 +1649,7 @@ public static class SqlAlgebrizer
             return new RelUnmodeled($"Unresolved table '{name}'.");
         }
 
-        localScope = new BindScope(outerScope.Parent);
-        var outputCols = new List<ColRefId>(table.Columns.Count);
-        var bindings = new List<ColumnBinding>(table.Columns.Count);
-        foreach (var col in table.Columns)
-        {
-            var colRef = ctx.ColRefs.AllocateBaseColumn(table, col, alias);
-            outputCols.Add(colRef);
-            bindings.Add(new ColumnBinding(col.Name, colRef));
-            localScope.AddColumn(alias, col.Name, colRef);
-            ctx.CatalogColumnNames.Add(col.Name);
-        }
-
-        return new RelGet(
-            table,
-            alias,
-            EquatableList.From(outputCols),
-            EquatableList.From(bindings),
-            tvfKind,
-            hints);
+        return BindCatalogTable(table, alias, tvfKind, hints, ctx, outerScope, out localScope);
     }
 
     private static RelGet BindSyntheticTable(
@@ -1910,6 +1873,16 @@ public static class SqlAlgebrizer
         string alias,
         AlgebrizerContext ctx,
         BindScope outerScope,
+        out BindScope localScope) =>
+        BindCatalogTable(table, alias, TableValuedFunctionKind.Inline, hints: null, ctx, outerScope, out localScope);
+
+    private static RelGet BindCatalogTable(
+        CatalogTable table,
+        string alias,
+        TableValuedFunctionKind? tvfKind,
+        LogGetTableHints? hints,
+        AlgebrizerContext ctx,
+        BindScope outerScope,
         out BindScope localScope)
     {
         localScope = new BindScope(outerScope.Parent);
@@ -1929,7 +1902,8 @@ public static class SqlAlgebrizer
             alias,
             EquatableList.From(outputCols),
             EquatableList.From(bindings),
-            TableValuedFunctionKind.Inline);
+            tvfKind,
+            hints);
     }
 
     private static ScalarOp BindScalarWithColTable(

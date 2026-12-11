@@ -22,31 +22,21 @@ public sealed class SelectToFilteredIndexSeekRule : IEngineRule
 
     public IEnumerable<EngineSubstitute> Apply(EngineGroupExpr expr, EngineRuleContext context)
     {
-        var sel = (RelSelect)expr.Op;
-        var childGroup = context.Memo.GetGroup(expr.ChildGroupIds[0]);
-        var getExpr = childGroup.Expressions.FirstOrDefault(e => e.Op is RelGet);
-        if (getExpr?.Op is not RelGet get || get.TableHints?.ForceScan == true)
+        if (!EngineAccessHelper.TryBuildSeekRuleContext(expr, context, out var seekCtx))
         {
             yield break;
         }
 
+        var get = seekCtx.Get;
         var table = get.Table;
-        var group = context.Group;
-        var parallel = context.RequiredProperties.Parallel && context.CostContext.EffectiveDop > 1;
-        var ctx = parallel ? context.CostContext : context.CostContext with { EffectiveDop = 1 };
-        var totalRows = Math.Max(1.0, group.BaseRows);
-        var tablePages = EngineAccessHelper.EstimateTablePages(table, totalRows);
-
-        var queryConstraint = ConstraintProperty.ExtractFromScalar(sel.Predicate, group.Properties.EquivalenceClasses);
+        var queryConstraint = ConstraintProperty.ExtractFromScalar(seekCtx.Select.Predicate, context.Group.Properties.EquivalenceClasses);
 
         foreach (var index in table.Indexes)
         {
-            if (!index.IsFiltered || !EngineAccessHelper.IsBTreeIndex(index) || index.KeyColumns.Count == 0)
-            {
-                continue;
-            }
-
-            if (!EngineAccessHelper.IsIndexAllowedByHints(index, get.TableHints))
+            if (!index.IsFiltered
+                || !EngineAccessHelper.IsBTreeIndex(index)
+                || index.KeyColumns.Count == 0
+                || !EngineAccessHelper.IsIndexAllowedByHints(index, get.TableHints))
             {
                 continue;
             }
@@ -57,31 +47,6 @@ public sealed class SelectToFilteredIndexSeekRule : IEngineRule
                 continue;
             }
 
-            var (seekPred, residualPred, eqBound) = EngineAccessHelper.SplitSargablePredicate(
-                index,
-                sel.Predicate,
-                get.ColumnBindings,
-                context.Memo.ColRefs,
-                context.CeOptions.EffectiveCompatibilityLevel);
-            if (seekPred is null)
-            {
-                continue;
-            }
-
-            if (EngineAccessHelper.HasPlanAffectingImplicitConvertOnSeekKeys(
-                index,
-                seekPred,
-                get.ColumnBindings,
-                context.Memo.ColRefs,
-                context.CeOptions.EffectiveCompatibilityLevel,
-                context.Memo.Catalog))
-            {
-                continue;
-            }
-
-            var seekSel = EngineCardinalityBridge.EstimateSelectivity(table, seekPred, context.Memo.ColRefs, context.CeOptions);
-            var seekRows = CardinalityConstants.ApplyRowFloor(totalRows * seekSel, context.CeOptions.DisableOneRowFloor);
-            var order = EngineAccessHelper.GetIndexOrder(index, get.ColumnBindings);
             var singlePointFilteredCols = filterConstraint.Domains
                 .Where(kv => !kv.Value.AllowsNull
                     && kv.Value.Intervals is [{ Low: var low, High: var high }]
@@ -89,23 +54,10 @@ public sealed class SelectToFilteredIndexSeekRule : IEngineRule
                 .Select(kv => kv.Key)
                 .ToHashSet();
             var requiredCols = get.OutputCols.Where(c => !singlePointFilteredCols.Contains(c)).ToList();
-            var planNode = EngineAccessHelper.BuildIndexSeekPlan(
-                table,
-                index,
-                requiredCols,
-                seekPred,
-                residualPred,
-                totalRows,
-                seekRows,
-                group.EstimatedRows,
-                group.AverageRowBytes,
-                tablePages,
-                parallel,
-                ctx,
-                context.Memo.ColRefs);
-
-            yield return EngineSubstitute.FromPhysical(
-                new DeliveredPlan(planNode, order, eqBound, parallel, IsBatchMode: false));
+            if (EngineAccessHelper.TryBuildIndexSeekDeliveredPlan(index, seekCtx, requiredCols, context) is { } delivered)
+            {
+                yield return EngineSubstitute.FromPhysical(delivered);
+            }
         }
     }
 }

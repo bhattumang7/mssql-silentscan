@@ -2,34 +2,18 @@ using SilentScan.Core.Optimizer.Ir;
 
 namespace SilentScan.Core.Optimizer.Engine.Rules;
 
-public sealed class SelectOnSequenceProjectRule : IEngineRule
+public sealed class SelectOnSequenceProjectRule : SelectExplorationRuleBase
 {
-    public int RuleId { get; set; }
+    public override string Name => "SelectOnSequenceProject";
 
-    public string Name => "SelectOnSequenceProject";
+    public override int Promise(EngineGroupExpr expr, EngineRuleContext context) => 12;
 
-    public EngineRuleKind Kind => EngineRuleKind.Exploration;
+    protected override bool MatchesChildExpression(EngineGroupExpr childExpr, ColRefSet used) =>
+        childExpr.Op is RelSequenceProject seq
+        && seq.PartitionByCols.Count > 0
+        && used.IsSubsetOf(ColRefSet.From(seq.PartitionByCols));
 
-    public EngineStage Stages => EngineStage.AllSearch;
-
-    public int Promise(EngineGroupExpr expr, EngineRuleContext context) => 12;
-
-    public bool Matches(EngineGroupExpr expr, EngineRuleContext context)
-    {
-        if (expr.Op is not RelSelect sel || expr.ChildGroupIds.Count != 1)
-        {
-            return false;
-        }
-
-        var childGroup = context.Memo.GetGroup(expr.ChildGroupIds[0]);
-        var used = sel.Predicate.UsedColRefs();
-        return !used.IsEmpty && childGroup.Expressions.Any(e =>
-            e.Op is RelSequenceProject seq
-            && seq.PartitionByCols.Count > 0
-            && used.IsSubsetOf(ColRefSet.From(seq.PartitionByCols)));
-    }
-
-    public IEnumerable<EngineSubstitute> Apply(EngineGroupExpr expr, EngineRuleContext context)
+    public override IEnumerable<EngineSubstitute> Apply(EngineGroupExpr expr, EngineRuleContext context)
     {
         var sel = (RelSelect)expr.Op;
         var used = sel.Predicate.UsedColRefs();
