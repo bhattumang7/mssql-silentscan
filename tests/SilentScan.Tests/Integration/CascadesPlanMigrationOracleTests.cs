@@ -1031,6 +1031,163 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
         Assert.Null(compInPlan.Plan.Details.ResidualPredicate);
     }
 
+    [Fact]
+    public async Task Unit4a_OuterJoinNullRejectionAndDistinctFromConstraints_MatchSqlServer2025()
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            CREATE TABLE dbo.U4Left (Id INT NOT NULL PRIMARY KEY CLUSTERED, K INT NOT NULL);
+            CREATE TABLE dbo.U4Mid (Id INT NOT NULL PRIMARY KEY CLUSTERED, K2 INT NULL);
+            CREATE TABLE dbo.U4Right (Id INT NOT NULL PRIMARY KEY CLUSTERED, Val INT NULL);
+            GO
+            INSERT INTO dbo.U4Left (Id, K) VALUES (1, 10), (2, 20), (3, 999);
+            INSERT INTO dbo.U4Mid (Id, K2) VALUES (10, 100), (20, 999);
+            INSERT INTO dbo.U4Right (Id, Val) VALUES (100, 1), (101, NULL);
+            GO
+            UPDATE STATISTICS dbo.U4Left WITH FULLSCAN;
+            UPDATE STATISTICS dbo.U4Mid WITH FULLSCAN;
+            UPDATE STATISTICS dbo.U4Right WITH FULLSCAN;
+            """,
+            _databaseName);
+
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+
+        const string notBetweenSql = "SELECT l.Id, r.Val FROM dbo.U4Left l LEFT JOIN dbo.U4Right r ON l.K = r.Id WHERE NOT (5 BETWEEN 10 AND r.Val);";
+        Assert.Equal(3, await CountRowsAsync(connStr, notBetweenSql));
+        Assert.True(await HasAnyLogicalOpAsync(connStr, notBetweenSql, "Left Outer Join", "Right Outer Join"));
+        var notBetweenBound = SilentScan.Core.Optimizer.Algebrizer.SqlAlgebrizer.Bind(ParseSelect(notBetweenSql), catalog);
+        var notBetweenNorm = SilentScan.Core.Optimizer.Algebrizer.QueryNormalizer.Normalize(notBetweenBound.Root, notBetweenBound.ColRefs, catalog);
+        var notBetweenJoin = FindFirstJoin(notBetweenNorm);
+        Assert.NotNull(notBetweenJoin);
+        Assert.Equal(JoinKind.LeftOuter, notBetweenJoin!.Kind);
+
+        const string nestedLojSql = "SELECT l.Id, r.Val FROM dbo.U4Left l LEFT JOIN (dbo.U4Mid m LEFT JOIN dbo.U4Right r ON m.K2 = r.Id) ON l.K = m.Id WHERE r.Val = 1;";
+        Assert.Equal(1, await CountRowsAsync(connStr, nestedLojSql));
+        Assert.False(await HasAnyLogicalOpAsync(connStr, nestedLojSql, "Left Outer Join", "Right Outer Join", "Full Outer Join"));
+        var nestedBound = SilentScan.Core.Optimizer.Algebrizer.SqlAlgebrizer.Bind(ParseSelect(nestedLojSql), catalog);
+        var nestedNorm = SilentScan.Core.Optimizer.Algebrizer.QueryNormalizer.Normalize(nestedBound.Root, nestedBound.ColRefs, catalog);
+        Assert.All(CollectJoins(nestedNorm), j => Assert.Equal(JoinKind.Inner, j.Kind));
+
+        const string caseKeepLojSql = "SELECT l.Id, r.Val FROM dbo.U4Left l LEFT JOIN dbo.U4Right r ON l.K = r.Id WHERE CASE WHEN r.Val = 1 THEN 1 ELSE 1 END = 1;";
+        Assert.Equal(3, await CountRowsAsync(connStr, caseKeepLojSql));
+        Assert.True(await HasAnyLogicalOpAsync(connStr, caseKeepLojSql, "Left Outer Join", "Right Outer Join"));
+        var caseKeepBound = SilentScan.Core.Optimizer.Algebrizer.SqlAlgebrizer.Bind(ParseSelect(caseKeepLojSql), catalog);
+        var caseKeepNorm = SilentScan.Core.Optimizer.Algebrizer.QueryNormalizer.Normalize(caseKeepBound.Root, caseKeepBound.ColRefs, catalog);
+        Assert.Equal(JoinKind.LeftOuter, FindFirstJoin(caseKeepNorm)!.Kind);
+
+        const string caseInnerSql = "SELECT l.Id, r.Val FROM dbo.U4Left l LEFT JOIN dbo.U4Right r ON l.K = r.Id WHERE CASE WHEN r.Val = 1 THEN 1 ELSE r.Val END = 1;";
+        Assert.Equal(0, await CountRowsAsync(connStr, caseInnerSql));
+        var caseInnerBound = SilentScan.Core.Optimizer.Algebrizer.SqlAlgebrizer.Bind(ParseSelect(caseInnerSql), catalog);
+        var caseInnerNorm = SilentScan.Core.Optimizer.Algebrizer.QueryNormalizer.Normalize(caseInnerBound.Root, caseInnerBound.ColRefs, catalog);
+        Assert.Equal(JoinKind.Inner, FindFirstJoin(caseInnerNorm)!.Kind);
+
+        const string distinctSql = "SELECT r.Id FROM dbo.U4Right r WHERE r.Val IS DISTINCT FROM 5 AND r.Val IS NULL;";
+        var distinctRows = await CountRowsAsync(connStr, distinctSql);
+        Assert.Equal(1, distinctRows);
+        var distinctBound = SilentScan.Core.Optimizer.Algebrizer.SqlAlgebrizer.Bind(ParseSelect(distinctSql), catalog);
+        var distinctNorm = SilentScan.Core.Optimizer.Algebrizer.QueryNormalizer.Normalize(distinctBound.Root, distinctBound.ColRefs, catalog);
+        Assert.IsNotType<SilentScan.Core.Optimizer.Ir.RelConstTableGet>(distinctNorm);
+
+        const string notDistinctNullSql = "SELECT r.Id FROM dbo.U4Right r WHERE NOT (r.Val IS DISTINCT FROM NULL);";
+        var notDistinctNullRows = await CountRowsAsync(connStr, notDistinctNullSql);
+        Assert.Equal(1, notDistinctNullRows);
+        var notDistinctBound = SilentScan.Core.Optimizer.Algebrizer.SqlAlgebrizer.Bind(ParseSelect(notDistinctNullSql), catalog);
+        var notDistinctNorm = SilentScan.Core.Optimizer.Algebrizer.QueryNormalizer.Normalize(notDistinctBound.Root, notDistinctBound.ColRefs, catalog);
+        Assert.IsNotType<SilentScan.Core.Optimizer.Ir.RelConstTableGet>(notDistinctNorm);
+    }
+
+    private static async Task<bool> HasAnyLogicalOpAsync(string connectionString, string sql, params string[] logicalOps)
+    {
+        await using var conn = new SqlConnection(connectionString);
+        await conn.OpenAsync();
+        await using (var onCmd = conn.CreateCommand())
+        {
+            onCmd.CommandText = "SET SHOWPLAN_XML ON;";
+            await onCmd.ExecuteNonQueryAsync();
+        }
+
+        try
+        {
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = sql;
+            var planXml = (string?)await cmd.ExecuteScalarAsync() ?? string.Empty;
+            var doc = XDocument.Parse(planXml);
+            XNamespace ns = "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
+            return doc.Descendants(ns + "RelOp")
+                .Any(e => e.Attribute("LogicalOp")?.Value is { } op && logicalOps.Contains(op, StringComparer.Ordinal));
+        }
+        finally
+        {
+            await using var offCmd = conn.CreateCommand();
+            offCmd.CommandText = "SET SHOWPLAN_XML OFF;";
+            await offCmd.ExecuteNonQueryAsync();
+        }
+    }
+
+    private static async Task<int> CountRowsAsync(string connectionString, string sql)
+    {
+        await using var conn = new SqlConnection(connectionString);
+        await conn.OpenAsync();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = sql;
+        var count = 0;
+        await using var reader = await cmd.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            count++;
+        }
+
+        return count;
+    }
+
+    private static SilentScan.Core.Optimizer.Ir.RelJoin? FindFirstJoin(SilentScan.Core.Optimizer.Ir.RelOp op) =>
+        CollectJoins(op).FirstOrDefault();
+
+    private static List<SilentScan.Core.Optimizer.Ir.RelJoin> CollectJoins(SilentScan.Core.Optimizer.Ir.RelOp op)
+    {
+        var result = new List<SilentScan.Core.Optimizer.Ir.RelJoin>();
+        void Visit(SilentScan.Core.Optimizer.Ir.RelOp node)
+        {
+            switch (node)
+            {
+                case SilentScan.Core.Optimizer.Ir.RelJoin j:
+                    result.Add(j);
+                    Visit(j.Left);
+                    Visit(j.Right);
+                    break;
+                case SilentScan.Core.Optimizer.Ir.RelSelect s:
+                    Visit(s.Child);
+                    break;
+                case SilentScan.Core.Optimizer.Ir.RelProject p:
+                    Visit(p.Child);
+                    break;
+                case SilentScan.Core.Optimizer.Ir.RelGroupBy g:
+                    Visit(g.Child);
+                    break;
+                case SilentScan.Core.Optimizer.Ir.RelSort so:
+                    Visit(so.Child);
+                    break;
+                case SilentScan.Core.Optimizer.Ir.RelSequenceProject sq:
+                    Visit(sq.Child);
+                    break;
+                case SilentScan.Core.Optimizer.Ir.RelTop t:
+                    Visit(t.Child);
+                    break;
+                case SilentScan.Core.Optimizer.Ir.RelUnionAll u:
+                    Visit(u.Left);
+                    Visit(u.Right);
+                    break;
+                case SilentScan.Core.Optimizer.Ir.RelSpool sp:
+                    Visit(sp.Child);
+                    break;
+            }
+        }
+
+        Visit(op);
+        return result;
+    }
+
     private static PhysicalPlanNode? FindNodeByKind(PhysicalPlanNode node, PhysicalOperatorKind kind)
     {
         if (node.Kind == kind)

@@ -1045,4 +1045,104 @@ public sealed class OptimizerIrUnitTests
         var eliminatedSemi = Assert.IsType<RelProject>(JoinEliminator.Eliminate(semiProj, colTable, fkCatalog));
         Assert.IsType<RelGet>(eliminatedSemi.Child);
     }
+
+    [Fact]
+    public void Unit4a_OuterRefsNullRejectionConstraintsSeqProjAndTop_MirrorEngineModel()
+    {
+        var catalog = BuildSampleCatalog();
+        var orders = catalog.Find("dbo.Orders")!;
+        var regions = catalog.Find("dbo.Regions")!;
+        var colTable = new ColRefTable();
+        var oId = colTable.AllocateBaseColumn(orders, orders.Columns[0], "o");
+        var oReg = colTable.AllocateBaseColumn(orders, orders.Columns[1], "o");
+        var oCat = colTable.AllocateBaseColumn(orders, orders.Columns[2], "o");
+        var rCode = colTable.AllocateBaseColumn(regions, regions.Columns[0], "r");
+        var rName = colTable.AllocateBaseColumn(regions, regions.Columns[2], "r");
+        var intType = new SqlType(SqlTypeCategory.Int);
+
+        var oGet = new RelGet(orders, "o", EquatableList.Of(oId, oReg, oCat),
+            EquatableList.Of(new ColumnBinding("OrderId", oId), new ColumnBinding("RegionCode", oReg), new ColumnBinding("CategoryCode", oCat)));
+        var rGet = new RelGet(regions, "r", EquatableList.Of(rCode, rName),
+            EquatableList.Of(new ColumnBinding("RegionCode", rCode), new ColumnBinding("RegionName", rName)));
+
+        var corrSub = new RelSelect(rGet, new ScaComp(ComparisonOperator.Equal, new ScaColRef(rCode), new ScaColRef(oReg)));
+        var existsSub = new ScaSubquery(corrSub, SubqueryKind.Exists);
+        Assert.True(existsSub.UsedColRefs().Contains(oReg));
+        var orSel = new RelSelect(oGet, new ScaLogical(LogicalBoolOp.Or, EquatableList.Of<ScalarOp>(
+            existsSub,
+            new ScaComp(ComparisonOperator.Equal, new ScaColRef(oId), new ScaConst(1, intType, false)))));
+        var outerJoin = new RelJoin(oGet, rGet, JoinKind.Inner, EquatableList.Of(new JoinColPredicate(oReg, rCode)));
+        var joinCorrProps = LogicalPropertyDeriver.Derive(
+            new RelSelect(outerJoin, existsSub),
+            colTable);
+        Assert.False(joinCorrProps.OuterRefs.Contains(oReg));
+        Assert.True(LogicalPropertyDeriver.Derive(corrSub, colTable).OuterRefs.Contains(oReg));
+        var unboundExists = new ScaSubquery(new RelSelect(rGet, new ScaComp(ComparisonOperator.Equal, new ScaColRef(rCode), new ScaColRef(oReg))), SubqueryKind.Exists);
+        Assert.True(LogicalPropertyDeriver.DeriveSelect(LogicalPropertyDeriver.Derive(rGet, colTable), unboundExists).OuterRefs.Contains(oReg));
+
+        var rnCol = colTable.AllocateComputed("rn", new SqlType(SqlTypeCategory.BigInt), false);
+        var seqOp = new RelSequenceProject(oGet, EquatableList.Of(oReg), EquatableList.Of(new ColRefSortKey(oId)), EquatableList.Of(oId, rnCol), IsRowNumber: true);
+        var seqProps = LogicalPropertyDeriver.Derive(seqOp, colTable);
+        Assert.True(seqProps.NotNullCols.Contains(rnCol));
+        Assert.False(seqProps.NotNullCols.Contains(oReg));
+
+        var zeroPctTop = new RelTop(oGet, ConstantCount: null, Percent: 0.0, Offset: null, IsVariable: false);
+        Assert.Equal(0L, LogicalPropertyDeriver.Derive(zeroPctTop, colTable).MaxCardinality);
+
+        var nullTop = new RelTop(oGet, ConstantCount: 0, Percent: null, Offset: null, IsVariable: false, IsNullTop: true);
+        Assert.Null(LogicalPropertyDeriver.Derive(nullTop, colTable).MaxCardinality);
+
+        var fiveBetween = new ScaBetween(
+            new ScaConst(5, intType, false),
+            new ScaConst(10, intType, false),
+            new ScaColRef(rCode),
+            IsNot: false);
+        var notFiveBetween = new ScaLogical(LogicalBoolOp.Not, EquatableList.Of<ScalarOp>(fiveBetween));
+        Assert.False(notFiveBetween.IsNullRejecting(rCode));
+        var lojNotBetween = new RelSelect(
+            new RelJoin(oGet, rGet, JoinKind.LeftOuter, EquatableList.Of(new JoinColPredicate(oReg, rCode))),
+            notFiveBetween);
+        var normalizedNotBetween = QueryNormalizer.Normalize(lojNotBetween, colTable, catalog);
+        var preservedJoin = Assert.IsType<RelJoin>(Assert.IsType<RelSelect>(normalizedNotBetween).Child);
+        Assert.Equal(JoinKind.LeftOuter, preservedJoin.Kind);
+
+        var colNotBetween = new ScaBetween(new ScaColRef(rCode), new ScaConst(1, intType, false), new ScaConst(2, intType, false), IsNot: false);
+        var notColBetween = new ScaLogical(LogicalBoolOp.Not, EquatableList.Of<ScalarOp>(colNotBetween));
+        Assert.True(notColBetween.IsNullRejecting(rCode));
+
+        var caseNonReject = new ScaCase(
+            EquatableList.Of(new ScaCaseBranch(
+                new ScaComp(ComparisonOperator.Equal, new ScaColRef(rCode), new ScaConst(1, intType, false)),
+                new ScaConst(1, intType, false))),
+            new ScaConst(1, intType, false));
+        Assert.False(caseNonReject.IsNullRejecting(rCode));
+
+        var caseReject = new ScaCase(
+            EquatableList.Of(new ScaCaseBranch(
+                new ScaComp(ComparisonOperator.Equal, new ScaColRef(rCode), new ScaConst(1, intType, false)),
+                new ScaConst(1, intType, false))),
+            new ScaColRef(rCode));
+        Assert.True(caseReject.IsNullRejecting(rCode));
+
+        var isDistinctFrom5 = new ScaLogical(
+            LogicalBoolOp.Not,
+            EquatableList.Of<ScalarOp>(new ScaComp(ComparisonOperator.Equal, new ScaColRef(oCat), new ScaConst(5, intType, false), IsNullSafe: true)));
+        var distinct5Prop = ConstraintProperty.ExtractFromScalar(isDistinctFrom5);
+        Assert.True(distinct5Prop.GetDomain(oCat).AllowsNull);
+
+        var notDistinctNull = new ScaLogical(
+            LogicalBoolOp.Not,
+            EquatableList.Of<ScalarOp>(new ScaLogical(
+                LogicalBoolOp.Not,
+                EquatableList.Of<ScalarOp>(new ScaComp(ComparisonOperator.Equal, new ScaColRef(oCat), new ScaConst(null, intType, true), IsNullSafe: true)))));
+        var notDistinctNullProp = ConstraintProperty.ExtractFromScalar(notDistinctNull);
+        Assert.False(notDistinctNullProp.IsContradiction);
+        Assert.True(notDistinctNullProp.GetDomain(oCat).AllowsNull);
+        Assert.Empty(notDistinctNullProp.GetDomain(oCat).Intervals);
+
+        var stmt = ParseSelect("SELECT o.RegionCode, MAX(o.OrderId) AS MaxOrd FROM dbo.Orders o GROUP BY o.RegionCode HAVING MIN(o.CategoryCode) > 0;");
+        var bound = SqlAlgebrizer.Bind(stmt, catalog);
+        var boundProps = LogicalPropertyDeriver.Derive(bound.Root, bound.ColRefs);
+        Assert.True(boundProps.OuterRefs.IsEmpty);
+    }
 }

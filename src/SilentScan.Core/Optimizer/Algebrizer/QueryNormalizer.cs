@@ -130,59 +130,159 @@ public static class QueryNormalizer
         }
     }
 
-    private static RelOp SimplifyOuterJoins(RelOp op, ColRefTable colTable)
+    private static RelOp SimplifyOuterJoins(RelOp op, ColRefTable colTable) =>
+        SimplifyOuterJoins(op, colTable, ColRefSet.Empty);
+
+    private static RelOp SimplifyOuterJoins(RelOp op, ColRefTable colTable, ColRefSet rejectedAbove)
     {
         switch (op)
         {
             case RelSelect sel:
             {
-                var child = SimplifyOuterJoins(sel.Child, colTable);
-                if (child is RelJoin join && join.Kind is JoinKind.LeftOuter or JoinKind.RightOuter or JoinKind.FullOuter)
+                var nextRejected = rejectedAbove;
+                var childProps = LogicalPropertyDeriver.Derive(sel.Child, colTable);
+                foreach (var col in childProps.OutputCols.ToList())
                 {
-                    var leftProps = LogicalPropertyDeriver.Derive(join.Left, colTable);
-                    var rightProps = LogicalPropertyDeriver.Derive(join.Right, colTable);
-                    var rejectsLeft = RejectsAnyCol(sel.Predicate, leftProps.OutputCols);
-                    var rejectsRight = RejectsAnyCol(sel.Predicate, rightProps.OutputCols);
-
-                    var simplifiedKind = (join.Kind, rejectsLeft, rejectsRight) switch
+                    if (sel.Predicate.IsNullRejecting(col))
                     {
-                        (JoinKind.LeftOuter, _, true) => JoinKind.Inner,
-                        (JoinKind.RightOuter, true, _) => JoinKind.Inner,
-                        (JoinKind.FullOuter, true, true) => JoinKind.Inner,
-                        (JoinKind.FullOuter, true, false) => JoinKind.LeftOuter,
-                        (JoinKind.FullOuter, false, true) => JoinKind.RightOuter,
-                        _ => join.Kind,
-                    };
-
-                    if (simplifiedKind != join.Kind)
-                    {
-                        var updatedJoin = SimplifyOuterJoins(join with { Kind = simplifiedKind }, colTable);
-                        return new RelSelect(updatedJoin, sel.Predicate);
+                        nextRejected = nextRejected.Add(col);
                     }
                 }
 
-                return sel with { Child = child };
+                return sel with { Child = SimplifyOuterJoins(sel.Child, colTable, nextRejected) };
             }
 
             case RelProject proj:
-                return proj with { Child = SimplifyOuterJoins(proj.Child, colTable) };
+            {
+                var childProps = LogicalPropertyDeriver.Derive(proj.Child, colTable);
+                var assignMap = new Dictionary<ColRefId, ScalarOp>(proj.Assignments.Count);
+                foreach (var a in proj.Assignments)
+                {
+                    assignMap[a.OutputCol] = a.Expression;
+                }
+
+                var childRejected = ColRefSet.Empty;
+                foreach (var col in rejectedAbove.ToList())
+                {
+                    if (assignMap.TryGetValue(col, out var expr))
+                    {
+                        foreach (var childCol in childProps.OutputCols.ToList())
+                        {
+                            if (expr.IsNullRejecting(childCol))
+                            {
+                                childRejected = childRejected.Add(childCol);
+                            }
+                        }
+                    }
+                    else if (childProps.OutputCols.Contains(col))
+                    {
+                        childRejected = childRejected.Add(col);
+                    }
+                }
+
+                return proj with { Child = SimplifyOuterJoins(proj.Child, colTable, childRejected) };
+            }
+
             case RelJoin join:
-                return join with { Left = SimplifyOuterJoins(join.Left, colTable), Right = SimplifyOuterJoins(join.Right, colTable) };
+            {
+                var leftProps = LogicalPropertyDeriver.Derive(join.Left, colTable);
+                var rightProps = LogicalPropertyDeriver.Derive(join.Right, colTable);
+                var rejectsLeft = rejectedAbove.Overlaps(leftProps.OutputCols);
+                var rejectsRight = rejectedAbove.Overlaps(rightProps.OutputCols);
+
+                var simplifiedKind = (join.Kind, rejectsLeft, rejectsRight) switch
+                {
+                    (JoinKind.LeftOuter, _, true) => JoinKind.Inner,
+                    (JoinKind.RightOuter, true, _) => JoinKind.Inner,
+                    (JoinKind.FullOuter, true, true) => JoinKind.Inner,
+                    (JoinKind.FullOuter, true, false) => JoinKind.LeftOuter,
+                    (JoinKind.FullOuter, false, true) => JoinKind.RightOuter,
+                    _ => join.Kind,
+                };
+
+                var leftRejected = simplifiedKind is JoinKind.Inner or JoinKind.LeftOuter or JoinKind.LeftSemi or JoinKind.LeftAntiSemi
+                    ? rejectedAbove.Intersect(leftProps.OutputCols)
+                    : ColRefSet.Empty;
+                var rightRejected = simplifiedKind is JoinKind.Inner or JoinKind.RightOuter or JoinKind.RightSemi or JoinKind.RightAntiSemi
+                    ? rejectedAbove.Intersect(rightProps.OutputCols)
+                    : ColRefSet.Empty;
+
+                if (simplifiedKind is JoinKind.Inner or JoinKind.RightOuter)
+                {
+                    leftRejected = leftRejected.Union(CollectJoinConditionRejected(join, leftProps.OutputCols, isLeft: true));
+                }
+
+                if (simplifiedKind is JoinKind.Inner or JoinKind.LeftOuter)
+                {
+                    rightRejected = rightRejected.Union(CollectJoinConditionRejected(join, rightProps.OutputCols, isLeft: false));
+                }
+
+                return join with
+                {
+                    Kind = simplifiedKind,
+                    Left = SimplifyOuterJoins(join.Left, colTable, leftRejected),
+                    Right = SimplifyOuterJoins(join.Right, colTable, rightRejected),
+                };
+            }
+
             case RelGroupBy gb:
-                return gb with { Child = SimplifyOuterJoins(gb.Child, colTable) };
+                return gb with { Child = SimplifyOuterJoins(gb.Child, colTable, rejectedAbove.Intersect(ColRefSet.From(gb.GroupByCols))) };
             case RelSort sort:
-                return sort with { Child = SimplifyOuterJoins(sort.Child, colTable) };
+                return sort with { Child = SimplifyOuterJoins(sort.Child, colTable, rejectedAbove) };
             case RelSequenceProject seq:
-                return seq with { Child = SimplifyOuterJoins(seq.Child, colTable) };
+                return seq with { Child = SimplifyOuterJoins(seq.Child, colTable, rejectedAbove) };
             case RelTop top:
-                return top with { Child = SimplifyOuterJoins(top.Child, colTable) };
+                return top with { Child = SimplifyOuterJoins(top.Child, colTable, rejectedAbove) };
             case RelUnionAll union:
-                return union with { Left = SimplifyOuterJoins(union.Left, colTable), Right = SimplifyOuterJoins(union.Right, colTable) };
+            {
+                var leftRejected = ColRefSet.Empty;
+                var rightRejected = ColRefSet.Empty;
+                foreach (var map in union.ColumnMappings)
+                {
+                    if (rejectedAbove.Contains(map.OutputCol))
+                    {
+                        leftRejected = leftRejected.Add(map.LeftCol);
+                        rightRejected = rightRejected.Add(map.RightCol);
+                    }
+                }
+
+                return union with
+                {
+                    Left = SimplifyOuterJoins(union.Left, colTable, leftRejected),
+                    Right = SimplifyOuterJoins(union.Right, colTable, rightRejected),
+                };
+            }
+
             case RelSpool spool:
-                return spool with { Child = SimplifyOuterJoins(spool.Child, colTable) };
+                return spool with { Child = SimplifyOuterJoins(spool.Child, colTable, rejectedAbove) };
             default:
                 return op;
         }
+    }
+
+    private static ColRefSet CollectJoinConditionRejected(RelJoin join, ColRefSet sideCols, bool isLeft)
+    {
+        var result = ColRefSet.Empty;
+        foreach (var pred in join.Predicates)
+        {
+            if (!pred.IsNullSafeEqual)
+            {
+                result = result.Add(isLeft ? pred.LeftCol : pred.RightCol);
+            }
+        }
+
+        if (join.ResidualPredicate is not null)
+        {
+            foreach (var c in sideCols.ToList())
+            {
+                if (join.ResidualPredicate.IsNullRejecting(c))
+                {
+                    result = result.Add(c);
+                }
+            }
+        }
+
+        return result;
     }
 
     private static RelOp PushDownPredicates(RelOp op, ColRefTable colTable)
@@ -373,7 +473,7 @@ public static class QueryNormalizer
         {
             var child = FoldContradictions(sel.Child, colTable, catalog);
             var childProps = LogicalPropertyDeriver.Derive(child, colTable);
-            var predProp = ConstraintProperty.ExtractFromScalar(sel.Predicate, childProps.EquivalenceClasses);
+            var predProp = ConstraintProperty.ExtractFromScalar(sel.Predicate, childProps.EquivalenceClasses, colTable);
             if (predProp.IsContradiction)
             {
                 return new RelConstTableGet(0, EquatableList.From(props.OutputCols.ToList()));
@@ -536,19 +636,6 @@ public static class QueryNormalizer
             default:
                 return op;
         }
-    }
-
-    private static bool RejectsAnyCol(ScalarOp pred, ColRefSet cols)
-    {
-        foreach (var col in cols.ToList())
-        {
-            if (pred.IsNullRejecting(col))
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     private static List<ScalarOp> SplitConjuncts(ScalarOp pred)

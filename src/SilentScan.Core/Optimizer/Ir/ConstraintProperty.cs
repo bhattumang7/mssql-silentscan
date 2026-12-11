@@ -130,11 +130,14 @@ public sealed class ConstraintProperty
         return true;
     }
 
-    public static ConstraintProperty ExtractFromScalar(ScalarOp pred, ColRefEquivalenceClasses? equivalences = null)
+    public static ConstraintProperty ExtractFromScalar(
+        ScalarOp pred,
+        ColRefEquivalenceClasses? equivalences = null,
+        ColRefTable? colRefs = null)
     {
         ArgumentNullException.ThrowIfNull(pred);
 
-        var prop = ExtractCore(pred);
+        var prop = ExtractCore(pred, colRefs);
         if (prop.IsContradiction || equivalences is null || equivalences.Classes.Count == 0)
         {
             return prop;
@@ -215,7 +218,7 @@ public sealed class ConstraintProperty
             }
 
             var boundScalar = SqlAlgebrizer.BindStandaloneFilter(boolExpr, colMap, colRefs);
-            var checkProp = ExtractFromScalar(boundScalar);
+            var checkProp = ExtractFromScalar(boundScalar, colRefs: colRefs);
             foreach (var (col, dom) in checkProp.Domains)
             {
                 if (colRefs.Get(col).IsNullable && !ExplicitlyForbidsNull(boundScalar, col))
@@ -237,6 +240,12 @@ public sealed class ConstraintProperty
     private static bool ExplicitlyForbidsNull(ScalarOp pred, ColRefId col) => pred switch
     {
         ScaIsNull { IsNotNull: true, Child: ScaColRef c } => c.ColRef == col,
+        ScaLogical { Operator: LogicalBoolOp.Not, Children: [ScaIsNull { IsNotNull: false, Child: ScaColRef c }] } => c.ColRef == col,
+        ScaLogical { Operator: LogicalBoolOp.Not, Children: [ScaComp { Operator: ComparisonOperator.Equal, IsNullSafe: true } cmp] } =>
+            (cmp.Left is ScaColRef lc && lc.ColRef == col && cmp.Right is ScaConst { IsNull: true })
+            || (cmp.Right is ScaColRef rc && rc.ColRef == col && cmp.Left is ScaConst { IsNull: true }),
+        ScaLogical { Operator: LogicalBoolOp.Not, Children: [ScaLogical { Operator: LogicalBoolOp.Not, Children: [var doubleInner] }] } =>
+            ExplicitlyForbidsNull(doubleInner, col),
         ScaLogical { Operator: LogicalBoolOp.And } andOp => andOp.Children.Any(c => ExplicitlyForbidsNull(c, col)),
         _ => false,
     };
@@ -265,10 +274,10 @@ public sealed class ConstraintProperty
         }
 
         var boundScalar = SqlAlgebrizer.BindStandaloneFilter(boolExpr, colMap, colRefs);
-        return ExtractFromScalar(boundScalar);
+        return ExtractFromScalar(boundScalar, colRefs: colRefs);
     }
 
-    private static ConstraintProperty ExtractCore(ScalarOp pred)
+    private static ConstraintProperty ExtractCore(ScalarOp pred, ColRefTable? colRefs)
     {
         switch (pred)
         {
@@ -280,7 +289,7 @@ public sealed class ConstraintProperty
                 var acc = Empty;
                 foreach (var child in andOp.Children)
                 {
-                    acc = acc.Intersect(ExtractCore(child));
+                    acc = acc.Intersect(ExtractCore(child, colRefs));
                     if (acc.IsContradiction)
                     {
                         return Contradiction;
@@ -297,10 +306,10 @@ public sealed class ConstraintProperty
                     return Empty;
                 }
 
-                var acc = ExtractCore(orOp.Children[0]);
+                var acc = ExtractCore(orOp.Children[0], colRefs);
                 for (var i = 1; i < orOp.Children.Count; i++)
                 {
-                    acc = acc.Union(ExtractCore(orOp.Children[i]));
+                    acc = acc.Union(ExtractCore(orOp.Children[i], colRefs));
                 }
 
                 return acc;
@@ -313,11 +322,17 @@ public sealed class ConstraintProperty
                     return Empty.Constrain(isNullCol.ColRef, isNullInner.IsNotNull ? ConstraintDomain.NullOnly : ConstraintDomain.NotNull);
                 }
 
-                var inner = ExtractCore(child);
+                var twoValued = IsTwoValuedPredicate(child);
+                var inner = ExtractCore(child, colRefs);
                 if (!inner.IsContradiction && inner._domains.Count == 1)
                 {
                     var (col, dom) = inner._domains.First();
-                    return Empty.Constrain(col, dom.ComplementWithoutNull());
+                    return Empty.Constrain(col, twoValued ? dom.ComplementTwoValued() : dom.ComplementWithoutNull());
+                }
+
+                if (twoValued && inner.IsContradiction)
+                {
+                    return Empty;
                 }
 
                 return Empty;
@@ -330,30 +345,111 @@ public sealed class ConstraintProperty
                 return Empty.Constrain(lCol.ColRef, ConstraintDomain.NotNull).Constrain(rCol.ColRef, ConstraintDomain.NotNull);
 
             case ScaComp { Left: ScaColRef lCol, Right: ScaConst rConst } cmp:
-                return Empty.Constrain(lCol.ColRef, ConstraintDomain.FromComparison(cmp.Operator, rConst.IsNull ? null : rConst.Value, cmp.IsNullSafe));
+            {
+                var rVal = rConst.IsNull ? null : rConst.Value;
+                if (!CanExtractExactDomain(lCol.ColRef, rVal, colRefs))
+                {
+                    return Empty;
+                }
+
+                return Empty.Constrain(lCol.ColRef, ConstraintDomain.FromComparison(cmp.Operator, rVal, cmp.IsNullSafe));
+            }
 
             case ScaComp { Left: ScaConst lConst, Right: ScaColRef rCol } cmp:
-                return Empty.Constrain(rCol.ColRef, ConstraintDomain.FromComparison(ScalarOp.FlipComparison(cmp.Operator), lConst.IsNull ? null : lConst.Value, cmp.IsNullSafe));
+            {
+                var lVal = lConst.IsNull ? null : lConst.Value;
+                if (!CanExtractExactDomain(rCol.ColRef, lVal, colRefs))
+                {
+                    return Empty;
+                }
+
+                return Empty.Constrain(rCol.ColRef, ConstraintDomain.FromComparison(ScalarOp.FlipComparison(cmp.Operator), lVal, cmp.IsNullSafe));
+            }
 
             case ScaComp { Left: ScaConst lConst, Right: ScaConst rConst } cmp:
                 return EvaluateConstComparison(cmp.Operator, lConst, rConst, cmp.IsNullSafe) ? Empty : Contradiction;
 
             case ScaLike { Column: ScaColRef likeCol, Pattern: ScaConst { IsNull: false, Value: string pat }, IsNot: false }
                 when ExtractLikePrefix(pat) is { Length: > 0 } prefix:
+            {
+                if (!CanExtractExactDomain(likeCol.ColRef, prefix, colRefs))
+                {
+                    return Empty;
+                }
+
                 return Empty.Constrain(likeCol.ColRef, ConstraintDomain.FromComparison(ComparisonOperator.GreaterThanOrEqual, prefix, isNullSafe: false));
+            }
 
             case ScaBetween { Column: ScaColRef btwCol, Low: ScaConst low, High: ScaConst high } btw:
-                return Empty.Constrain(btwCol.ColRef, ConstraintDomain.FromBetween(low.IsNull ? null : low.Value, high.IsNull ? null : high.Value, btw.IsNot));
+            {
+                var lowVal = low.IsNull ? null : low.Value;
+                var highVal = high.IsNull ? null : high.Value;
+                if (!CanExtractExactDomain(btwCol.ColRef, lowVal, colRefs)
+                    || !CanExtractExactDomain(btwCol.ColRef, highVal, colRefs))
+                {
+                    return Empty;
+                }
+
+                return Empty.Constrain(btwCol.ColRef, ConstraintDomain.FromBetween(lowVal, highVal, btw.IsNot));
+            }
 
             case ScaInList { Column: ScaColRef inCol } inList when inList.Values.All(v => v is ScaConst):
-                return Empty.Constrain(
-                    inCol.ColRef,
-                    ConstraintDomain.FromInList(inList.Values.Cast<ScaConst>().Select(c => c.IsNull ? null : c.Value), inList.IsNot));
+            {
+                var values = inList.Values.Cast<ScaConst>().Select(c => c.IsNull ? null : c.Value).ToList();
+                if (values.Any(v => !CanExtractExactDomain(inCol.ColRef, v, colRefs)))
+                {
+                    return Empty;
+                }
+
+                return Empty.Constrain(inCol.ColRef, ConstraintDomain.FromInList(values, inList.IsNot));
+            }
 
             default:
                 return Empty;
         }
     }
+
+    private static bool CanExtractExactDomain(ColRefId col, object? value, ColRefTable? colRefs)
+    {
+        if (value is null || colRefs is null)
+        {
+            return true;
+        }
+
+        var colType = colRefs.Get(col).Type;
+        if (colType is null)
+        {
+            return true;
+        }
+
+        if (colType.Category is TypeInference.SqlTypeCategory.Real or TypeInference.SqlTypeCategory.Float)
+        {
+            return false;
+        }
+
+        if (colType.IsStringFamily && value is not string)
+        {
+            return false;
+        }
+
+        if (colType.IsNumericFamily && value is string)
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    private static bool IsTwoValuedPredicate(ScalarOp op) => op switch
+    {
+        ScaIsNull => true,
+        ScaComp { IsNullSafe: true } => true,
+        ScaConst { Value: bool } => true,
+        ScaLogical { Operator: LogicalBoolOp.Not, Children: [var inner] } => IsTwoValuedPredicate(inner),
+        ScaLogical { Operator: LogicalBoolOp.And or LogicalBoolOp.Or } logical =>
+            logical.Children.Count > 0 && logical.Children.All(IsTwoValuedPredicate),
+        _ => false,
+    };
 
     private static bool EvaluateConstComparison(ComparisonOperator op, ScaConst left, ScaConst right, bool isNullSafe)
     {

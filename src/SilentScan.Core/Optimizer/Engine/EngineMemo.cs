@@ -192,14 +192,24 @@ public sealed class EngineMemo
         {
             case RelGroupBy gb:
                 props = LogicalPropertyDeriver.DeriveGroupBy(
-                    child.Properties, ColRefSet.From(gb.GroupByCols), ColRefSet.From(gb.OutputCols), gb.HasGroupingSets);
+                    child.Properties,
+                    ColRefSet.From(gb.GroupByCols),
+                    ColRefSet.From(gb.OutputCols),
+                    gb.HasGroupingSets,
+                    gb.AggInputCols is not null ? ColRefSet.From(gb.AggInputCols) : ColRefSet.Empty);
                 (estRows, outStats) = GroupByAndSetOpCeCalculator.EstimateGroupBy(
                     child.Stats, gb.GroupByCols, gb.HasGroupingSets, ceOptions);
                 singleTable = null;
                 break;
 
             case RelTop top:
-                props = LogicalPropertyDeriver.DeriveTop(child.Properties, top.ConstantCount, top.WithTies);
+                props = LogicalPropertyDeriver.DeriveTop(
+                    child.Properties,
+                    top.ConstantCount,
+                    top.WithTies,
+                    top.Percent,
+                    top.IsNullTop,
+                    top.IsNullOffset);
                 (estRows, outStats) = GroupByAndSetOpCeCalculator.EstimateTop(child.Stats, top, ceOptions);
                 break;
 
@@ -372,7 +382,10 @@ public sealed class EngineMemo
         }
 
         var child = _groups[childId];
-        var props = LogicalPropertyDeriver.DeriveSequenceProject(child.Properties, ColRefSet.From(seq.OutputCols));
+        var props = LogicalPropertyDeriver.DeriveSequenceProject(
+            child.Properties,
+            ColRefSet.From(seq.OutputCols),
+            seq.IsRowNumber);
         var group = CreateGroup(child.TableCount, child.BaseRows, child.EstimatedRows, child.AverageRowBytes + 8, child.SingleTable, props, child.Stats);
         group.TryAddExpression(expr);
         _exprToGroup[expr] = group.GroupId;
@@ -389,7 +402,13 @@ public sealed class EngineMemo
         }
 
         var child = _groups[childId];
-        var props = LogicalPropertyDeriver.DeriveTop(child.Properties, top.ConstantCount, top.WithTies);
+        var props = LogicalPropertyDeriver.DeriveTop(
+            child.Properties,
+            top.ConstantCount,
+            top.WithTies,
+            top.Percent,
+            top.IsNullTop,
+            top.IsNullOffset);
         var (estRows, outStats) = GroupByAndSetOpCeCalculator.EstimateTop(child.Stats, top, ceOptions);
         var group = CreateGroup(child.TableCount, child.BaseRows, estRows, child.AverageRowBytes, child.SingleTable, props, outStats);
         group.TryAddExpression(expr);

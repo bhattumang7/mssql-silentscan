@@ -167,7 +167,7 @@ public static class CheckConstraintPredicateContradictionScanner
             }
 
             var pred = SqlAlgebrizer.BindStandaloneFilter(searchCondition, colMap, colTable);
-            var predProp = ConstraintProperty.ExtractFromScalar(pred, ColRefEquivalenceClasses.Empty);
+            var predProp = ConstraintProperty.ExtractFromScalar(pred, ColRefEquivalenceClasses.Empty, colTable);
             if (!tableProp.Intersect(predProp).IsContradiction)
             {
                 return null;

@@ -10,58 +10,123 @@ public static class LogicalPropertyDeriver
         ArgumentNullException.ThrowIfNull(op);
         ArgumentNullException.ThrowIfNull(colTable);
 
-        return op switch
+        return DeriveCore(op, colTable).Props;
+    }
+
+    private static (LogicalProperties Props, ColRefSet AggChildCols) DeriveCore(RelOp op, ColRefTable colTable)
+    {
+        switch (op)
         {
-            RelGet get => DeriveGet(
-                get.Table,
-                get.ColumnBindings.ToDictionary(b => b.ColumnName, b => b.ColRef, StringComparer.OrdinalIgnoreCase),
-                ColRefSet.From(get.OutputCols),
-                colTable),
-            RelConstTableGet c => DeriveConstTableGet(c.RowCount, ColRefSet.From(c.OutputCols)),
-            RelSelect sel => DeriveSelect(Derive(sel.Child, colTable), sel.Predicate),
-            RelProject proj => DeriveProject(
-                Derive(proj.Child, colTable),
-                ColRefSet.From(proj.OutputCols),
-                proj.Assignments.Select(a => (a.OutputCol, a.Expression)).ToList()),
-            RelJoin join => DeriveJoin(
-                Derive(join.Left, colTable),
-                Derive(join.Right, colTable),
-                join.Kind,
-                join.Predicates,
-                join.ResidualPredicate,
-                join.IsApply),
-            RelGroupBy gb => DeriveGroupBy(
-                Derive(gb.Child, colTable),
-                ColRefSet.From(gb.GroupByCols),
-                ColRefSet.From(gb.OutputCols),
-                gb.HasGroupingSets),
-            RelSort sort => Derive(sort.Child, colTable),
-            RelSequenceProject seq => DeriveSequenceProject(
-                Derive(seq.Child, colTable),
-                ColRefSet.From(seq.OutputCols)),
-            RelTop top => DeriveTop(Derive(top.Child, colTable), top.ConstantCount, top.WithTies),
-            RelUnionAll unionAll => DeriveUnionAll(
-                Derive(unionAll.Left, colTable),
-                Derive(unionAll.Right, colTable),
-                unionAll.ColumnMappings.Select(m => (m.OutputCol, m.LeftCol, m.RightCol)).ToList()),
-            RelSpool spool => DeriveSpool(Derive(spool.Child, colTable), ColRefSet.From(spool.OutputCols), spool.IsRecursive),
-            RelRecRef recRef => new LogicalProperties(
-                ColRefSet.From(recRef.OutputCols),
-                ColRefSet.Empty,
-                ColRefSet.Empty,
-                [],
-                ColRefEquivalenceClasses.Empty,
-                null,
-                []),
-            _ => new LogicalProperties(
-                ColRefSet.Empty,
-                ColRefSet.Empty,
-                ColRefSet.Empty,
-                [],
-                ColRefEquivalenceClasses.Empty,
-                null,
-                []),
-        };
+            case RelGet get:
+                return (
+                    DeriveGet(
+                        get.Table,
+                        get.ColumnBindings.ToDictionary(b => b.ColumnName, b => b.ColRef, StringComparer.OrdinalIgnoreCase),
+                        ColRefSet.From(get.OutputCols),
+                        colTable),
+                    ColRefSet.Empty);
+            case RelConstTableGet c:
+                return (DeriveConstTableGet(c.RowCount, ColRefSet.From(c.OutputCols)), ColRefSet.Empty);
+            case RelSelect sel:
+            {
+                var (childProps, aggChildCols) = DeriveCore(sel.Child, colTable);
+                return (DeriveSelect(childProps, sel.Predicate, aggChildCols), aggChildCols);
+            }
+            case RelProject proj:
+            {
+                var (childProps, aggChildCols) = DeriveCore(proj.Child, colTable);
+                var props = DeriveProject(
+                    childProps,
+                    ColRefSet.From(proj.OutputCols),
+                    proj.Assignments.Select(a => (a.OutputCol, a.Expression)).ToList(),
+                    aggChildCols);
+                return (props, aggChildCols);
+            }
+            case RelJoin join:
+                return (
+                    DeriveJoin(
+                        Derive(join.Left, colTable),
+                        Derive(join.Right, colTable),
+                        join.Kind,
+                        join.Predicates,
+                        join.ResidualPredicate,
+                        join.IsApply),
+                    ColRefSet.Empty);
+            case RelGroupBy gb:
+            {
+                var childProps = Derive(gb.Child, colTable);
+                var aggInputs = gb.AggInputCols is not null ? ColRefSet.From(gb.AggInputCols) : ColRefSet.Empty;
+                var props = DeriveGroupBy(
+                    childProps,
+                    ColRefSet.From(gb.GroupByCols),
+                    ColRefSet.From(gb.OutputCols),
+                    gb.HasGroupingSets,
+                    aggInputs);
+                return (props, childProps.OutputCols);
+            }
+            case RelSort sort:
+            {
+                var (childProps, aggChildCols) = DeriveCore(sort.Child, colTable);
+                var outer = childProps.OuterRefs;
+                foreach (var k in sort.OrderBy)
+                {
+                    if (!childProps.OutputCols.Contains(k.ColRef) && !aggChildCols.Contains(k.ColRef))
+                    {
+                        outer = outer.Add(k.ColRef);
+                    }
+                }
+
+                return (outer == childProps.OuterRefs ? childProps : childProps with { OuterRefs = outer }, aggChildCols);
+            }
+            case RelSequenceProject seq:
+            {
+                var (childProps, aggChildCols) = DeriveCore(seq.Child, colTable);
+                var props = DeriveSequenceProject(
+                    childProps,
+                    ColRefSet.From(seq.OutputCols),
+                    seq.IsRowNumber,
+                    seq.PartitionByCols,
+                    seq.OrderBy,
+                    aggChildCols);
+                return (props, aggChildCols);
+            }
+            case RelTop top:
+            {
+                var (childProps, aggChildCols) = DeriveCore(top.Child, colTable);
+                return (DeriveTop(childProps, top.ConstantCount, top.WithTies, top.Percent, top.IsNullTop, top.IsNullOffset), aggChildCols);
+            }
+            case RelUnionAll unionAll:
+                return (
+                    DeriveUnionAll(
+                        Derive(unionAll.Left, colTable),
+                        Derive(unionAll.Right, colTable),
+                        unionAll.ColumnMappings.Select(m => (m.OutputCol, m.LeftCol, m.RightCol)).ToList()),
+                    ColRefSet.Empty);
+            case RelSpool spool:
+                return (DeriveSpool(Derive(spool.Child, colTable), ColRefSet.From(spool.OutputCols), spool.IsRecursive), ColRefSet.Empty);
+            case RelRecRef recRef:
+                return (
+                    new LogicalProperties(
+                        ColRefSet.From(recRef.OutputCols),
+                        ColRefSet.Empty,
+                        ColRefSet.Empty,
+                        [],
+                        ColRefEquivalenceClasses.Empty,
+                        null,
+                        []),
+                    ColRefSet.Empty);
+            default:
+                return (
+                    new LogicalProperties(
+                        ColRefSet.Empty,
+                        ColRefSet.Empty,
+                        ColRefSet.Empty,
+                        [],
+                        ColRefEquivalenceClasses.Empty,
+                        null,
+                        []),
+                    ColRefSet.Empty);
+        }
     }
 
     public static LogicalProperties DeriveConstTableGet(long rowCount, ColRefSet outputCols) =>
@@ -145,12 +210,15 @@ public static class LogicalPropertyDeriver
             Tables: [table]);
     }
 
-    public static LogicalProperties DeriveSelect(LogicalProperties child, ScalarOp predicate)
+    public static LogicalProperties DeriveSelect(LogicalProperties child, ScalarOp predicate) =>
+        DeriveSelect(child, predicate, ColRefSet.Empty);
+
+    private static LogicalProperties DeriveSelect(LogicalProperties child, ScalarOp predicate, ColRefSet aggChildCols)
     {
         ArgumentNullException.ThrowIfNull(child);
         ArgumentNullException.ThrowIfNull(predicate);
 
-        var outerRefs = child.OuterRefs.Union(predicate.UsedColRefs().Except(child.OutputCols));
+        var outerRefs = child.OuterRefs.Union(predicate.UsedOuterColRefs(child.OutputCols, aggChildCols));
         var notNull = child.NotNullCols;
         foreach (var colId in child.OutputCols.ToList())
         {
@@ -212,7 +280,14 @@ public static class LogicalPropertyDeriver
     public static LogicalProperties DeriveProject(
         LogicalProperties child,
         ColRefSet outputCols,
-        IReadOnlyList<(ColRefId Output, ScalarOp Expr)> computed)
+        IReadOnlyList<(ColRefId Output, ScalarOp Expr)> computed) =>
+        DeriveProject(child, outputCols, computed, ColRefSet.Empty);
+
+    private static LogicalProperties DeriveProject(
+        LogicalProperties child,
+        ColRefSet outputCols,
+        IReadOnlyList<(ColRefId Output, ScalarOp Expr)> computed,
+        ColRefSet aggChildCols)
     {
         ArgumentNullException.ThrowIfNull(child);
         ArgumentNullException.ThrowIfNull(computed);
@@ -223,7 +298,7 @@ public static class LogicalPropertyDeriver
 
         foreach (var (outCol, expr) in computed)
         {
-            outerRefs = outerRefs.Union(expr.UsedColRefs().Except(child.OutputCols));
+            outerRefs = outerRefs.Union(expr.UsedOuterColRefs(child.OutputCols, aggChildCols));
             if (!outputCols.Contains(outCol))
             {
                 continue;
@@ -344,13 +419,24 @@ public static class LogicalPropertyDeriver
         LogicalProperties child,
         ColRefSet groupByCols,
         ColRefSet outputCols,
-        bool hasGroupingSets)
+        bool hasGroupingSets) =>
+        DeriveGroupBy(child, groupByCols, outputCols, hasGroupingSets, ColRefSet.Empty);
+
+    public static LogicalProperties DeriveGroupBy(
+        LogicalProperties child,
+        ColRefSet groupByCols,
+        ColRefSet outputCols,
+        bool hasGroupingSets,
+        ColRefSet aggInputCols)
     {
         ArgumentNullException.ThrowIfNull(child);
 
         var keys = new List<ColRefSet>();
         long? maxCard = child.MaxCardinality;
         var notNull = child.NotNullCols.Intersect(outputCols);
+        var outerRefs = child.OuterRefs
+            .Union(groupByCols.Except(child.OutputCols))
+            .Union(aggInputCols.Except(child.OutputCols));
 
         if (hasGroupingSets)
         {
@@ -367,7 +453,7 @@ public static class LogicalPropertyDeriver
 
         return new LogicalProperties(
             OutputCols: outputCols,
-            OuterRefs: child.OuterRefs,
+            OuterRefs: outerRefs,
             NotNullCols: notNull,
             UniqueKeys: keys,
             EquivalenceClasses: child.EquivalenceClasses,
@@ -375,27 +461,81 @@ public static class LogicalPropertyDeriver
             Tables: child.Tables);
     }
 
-    public static LogicalProperties DeriveSequenceProject(LogicalProperties child, ColRefSet outputCols)
+    public static LogicalProperties DeriveSequenceProject(
+        LogicalProperties child,
+        ColRefSet outputCols,
+        bool isRowNumber = false) =>
+        DeriveSequenceProject(child, outputCols, isRowNumber, [], [], ColRefSet.Empty);
+
+    private static LogicalProperties DeriveSequenceProject(
+        LogicalProperties child,
+        ColRefSet outputCols,
+        bool isRowNumber,
+        IReadOnlyList<ColRefId> partitionByCols,
+        IReadOnlyList<ColRefSortKey> orderBy,
+        ColRefSet aggChildCols)
     {
         ArgumentNullException.ThrowIfNull(child);
+
+        var notNull = child.NotNullCols.Intersect(outputCols);
+        if (isRowNumber)
+        {
+            notNull = notNull.Union(outputCols.Except(child.OutputCols));
+        }
+
+        var outerRefs = child.OuterRefs;
+        foreach (var col in partitionByCols)
+        {
+            if (!child.OutputCols.Contains(col) && !aggChildCols.Contains(col))
+            {
+                outerRefs = outerRefs.Add(col);
+            }
+        }
+
+        foreach (var key in orderBy)
+        {
+            if (!child.OutputCols.Contains(key.ColRef) && !aggChildCols.Contains(key.ColRef))
+            {
+                outerRefs = outerRefs.Add(key.ColRef);
+            }
+        }
 
         return child with
         {
             OutputCols = outputCols,
+            OuterRefs = outerRefs,
+            NotNullCols = notNull,
             UniqueKeys = child.UniqueKeys.Where(k => k.IsSubsetOf(outputCols)).ToList(),
         };
     }
 
-    public static LogicalProperties DeriveTop(LogicalProperties child, long? constantCount, bool withTies)
+    public static LogicalProperties DeriveTop(
+        LogicalProperties child,
+        long? constantCount,
+        bool withTies,
+        double? percent = null,
+        bool isNullTop = false,
+        bool isNullOffset = false)
     {
         ArgumentNullException.ThrowIfNull(child);
 
-        var maxCard = constantCount switch
+        long? maxCard;
+        if (isNullTop || isNullOffset)
         {
-            0L => 0L,
-            1L when !withTies => child.MaxCardinality == 0L ? 0L : 1L,
-            _ => child.MaxCardinality,
-        };
+            maxCard = child.MaxCardinality;
+        }
+        else if (constantCount == 0L || (percent is <= 0.0))
+        {
+            maxCard = 0L;
+        }
+        else if (constantCount == 1L && !withTies)
+        {
+            maxCard = child.MaxCardinality == 0L ? 0L : 1L;
+        }
+        else
+        {
+            maxCard = child.MaxCardinality;
+        }
 
         return child with { MaxCardinality = maxCard };
     }

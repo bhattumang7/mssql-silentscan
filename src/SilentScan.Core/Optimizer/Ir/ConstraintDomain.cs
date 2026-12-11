@@ -291,11 +291,17 @@ public sealed class ConstraintDomain
         return new ConstraintDomain(combined, AllowsNull || other.AllowsNull);
     }
 
-    public ConstraintDomain ComplementWithoutNull()
+    public ConstraintDomain ComplementWithoutNull() =>
+        new(ComplementIntervals(), allowsNull: false);
+
+    public ConstraintDomain ComplementTwoValued() =>
+        new(ComplementIntervals(), allowsNull: !AllowsNull);
+
+    private List<ConstraintInterval> ComplementIntervals()
     {
         if (_intervals.Count == 0)
         {
-            return NotNull;
+            return [ConstraintInterval.All];
         }
 
         var result = new List<ConstraintInterval>();
@@ -315,7 +321,7 @@ public sealed class ConstraintDomain
 
             if (iv.High.IsPositiveInfinity)
             {
-                return new ConstraintDomain(result, allowsNull: false);
+                return result;
             }
 
             cursor = iv.High with { IsInclusive = !iv.High.IsInclusive };
@@ -327,7 +333,7 @@ public sealed class ConstraintDomain
             result.Add(tail);
         }
 
-        return new ConstraintDomain(result, allowsNull: false);
+        return result;
     }
 
     public bool Implies(ConstraintDomain target)
