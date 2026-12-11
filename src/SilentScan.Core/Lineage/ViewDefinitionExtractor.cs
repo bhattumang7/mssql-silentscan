@@ -112,8 +112,13 @@ public static class ViewDefinitionExtractor
     private static void AddTvf(
         Dictionary<string, MultiStatementTvfDefinition> tvfsByName, SchemaObjectName name, TableValuedFunctionReturnType tableReturn, int startLine, string sourcePath, TvfContext context)
     {
+        if (tableReturn.DeclareTableVariableBody?.Definition is not { } definition)
+        {
+            return;
+        }
+
         var columns = CatalogBuilder.BuildColumnsForExternalUse(
-            tableReturn.DeclareTableVariableBody.Definition, context.DefaultCollation, context.TypeAliases, context.Ledger, sourcePath);
+            definition, context.DefaultCollation, context.TypeAliases, context.Ledger, sourcePath);
         var qualifiedName = SchemaObjectNameHelper.Qualify(name);
         tvfsByName[qualifiedName] = new MultiStatementTvfDefinition(qualifiedName, columns, sourcePath, startLine);
     }

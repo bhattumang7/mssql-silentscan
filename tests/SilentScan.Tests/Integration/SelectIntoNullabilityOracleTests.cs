@@ -61,6 +61,7 @@ public sealed class SelectIntoNullabilityOracleTests : EngineDivergenceOracleTes
     [InlineData("SELECT CEILING(Id) AS A, FLOOR(Id) AS B, RADIANS(Id) AS C, SIGN(Id) AS D, ROUND(Id, 1) AS E, GREATEST(Id, I) AS F, LEAST(Id, I) AS G, DATEFROMPARTS(2000, 1, Id) AS H INTO dbo.T FROM dbo.A")]
     [InlineData("SELECT CEILING(N) AS A, FLOOR(N) AS B, RADIANS(N) AS C, SIGN(N) AS D, ROUND(N, 1) AS E, GREATEST(N, Id) AS F, LEAST(Id, N) AS G, DATEFROMPARTS(2000, 1, N) AS H INTO dbo.T FROM dbo.A")]
     [InlineData("SELECT -1 AS A, +Id AS B, ~Id AS C, -Id AS D INTO dbo.T FROM dbo.A")]
+    [InlineData("SELECT IDENTITY(INT, 1, 1) AS IdCol, Id INTO dbo.T FROM dbo.A")]
     public async Task SelectInto_ColumnNullability_MatchesTheEngine(string statement)
     {
         await DeploySourcesAsync();

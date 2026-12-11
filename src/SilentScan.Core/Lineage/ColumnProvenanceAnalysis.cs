@@ -29,7 +29,9 @@ public static class ColumnProvenanceAnalysis
     {
         ColumnProvenance.BaseColumn baseColumn => baseColumn.Type,
         ColumnProvenance.Declared declared => declared.Type,
-        ColumnProvenance.Cast cast => cast.ExplicitType,
+        ColumnProvenance.Cast cast => cast.ExplicitCollation is { } explicitCollation && cast.ExplicitType.IsStringFamily
+            ? cast.ExplicitType with { Collation = new Collation(explicitCollation, CollationSource.ExplicitCollateClause) }
+            : cast.ExplicitType,
         ColumnProvenance.Expression expression => expression.InferredType,
         ColumnProvenance.Union union => AllBranchesAgree(union.Branches, out var agreedType) ? agreedType : null,
 
@@ -60,7 +62,12 @@ public static class ColumnProvenanceAnalysis
             }
             else if (agreedType.Category != branchType.Category)
             {
-                return false;
+                if (ExpressionTypeInferencer.MergeBranchTypes([agreedType, branchType]) is not { } merged)
+                {
+                    return false;
+                }
+
+                agreedType = merged;
             }
             else if (agreedType.IsStringFamily
                 && !string.Equals(agreedType.Collation?.Name, branchType.Collation?.Name, StringComparison.OrdinalIgnoreCase))

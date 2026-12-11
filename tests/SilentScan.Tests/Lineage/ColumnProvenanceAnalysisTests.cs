@@ -214,4 +214,28 @@ public sealed class ColumnProvenanceAnalysisTests
 
         Assert.Equal(20, ColumnProvenanceAnalysis.TryGetScalarType(union)!.Length);
     }
+
+    [Fact]
+    public void TryGetScalarType_CastWithExplicitCollation_UsesExplicitCollation()
+    {
+        var cast = new ColumnProvenance.Cast(
+            new SqlType(SqlTypeCategory.VarChar, Length: 20, Collation: new Collation("SQL_Latin1_General_CP1_CI_AS")),
+            Base,
+            ExplicitCollation: "Latin1_General_100_CS_AS");
+
+        var type = ColumnProvenanceAnalysis.TryGetScalarType(cast);
+
+        Assert.Equal("Latin1_General_100_CS_AS", type!.Collation?.Name);
+        Assert.Equal(CollationSource.ExplicitCollateClause, type.Collation?.Source);
+    }
+
+    [Fact]
+    public void TryGetScalarType_UnionOfDifferentNumericCategories_UsesTypePrecedence()
+    {
+        var intCol = new ColumnProvenance.BaseColumn("dbo.A", "Col", new SqlType(SqlTypeCategory.Int));
+        var bigCol = new ColumnProvenance.BaseColumn("dbo.B", "Col", new SqlType(SqlTypeCategory.BigInt));
+        var union = new ColumnProvenance.Union([intCol, bigCol]);
+
+        Assert.Equal(SqlTypeCategory.BigInt, ColumnProvenanceAnalysis.TryGetScalarType(union)!.Category);
+    }
 }

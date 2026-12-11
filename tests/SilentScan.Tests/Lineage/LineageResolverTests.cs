@@ -849,4 +849,22 @@ public sealed class LineageResolverTests
         var view = lineage.Find("dbo.vw_Tree")!;
         Assert.NotNull(view.FindColumn("CategoryCode"));
     }
+
+    [Fact]
+    public void Resolve_StringSplitWithEnableOrdinalZero_OmitsOrdinalAndGenerateSeriesWithNullStartUsesStopType()
+    {
+        var (_, lineage) = Build(
+            string.Empty,
+            """
+            CREATE VIEW dbo.vw_SplitZero AS SELECT value FROM STRING_SPLIT('a,b', ',', 0);
+            GO
+            CREATE VIEW dbo.vw_SeriesNull AS SELECT value FROM GENERATE_SERIES(NULL, 10);
+            """);
+
+        var splitView = lineage.Find("dbo.vw_SplitZero")!;
+        Assert.Null(splitView.FindColumn("ordinal"));
+
+        var seriesView = lineage.Find("dbo.vw_SeriesNull")!;
+        Assert.Equal(SqlTypeCategory.Int, ColumnProvenanceAnalysis.TryGetScalarType(seriesView.FindColumn("value")!.Provenance)?.Category);
+    }
 }

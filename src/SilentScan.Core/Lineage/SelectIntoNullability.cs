@@ -71,6 +71,7 @@ internal sealed class SelectIntoNullability(
     {
         NullLiteral => false,
         Literal => true,
+        IdentityFunctionCall => true,
         ParenthesisExpression parenthesis => IsNeverNull(parenthesis.Expression, source),
         ColumnReferenceExpression column => IsNeverNullColumn(column, source),
         GlobalVariableExpression variable => NeverNullGlobalVariables.Contains(variable.Name),

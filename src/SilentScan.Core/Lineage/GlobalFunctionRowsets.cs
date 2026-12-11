@@ -22,14 +22,15 @@ internal static class GlobalFunctionRowsets
         if (string.Equals(name, "STRING_SPLIT", StringComparison.OrdinalIgnoreCase) && reference.Parameters.Count is 2 or 3)
         {
             columns = [new("value", ProvenanceOf(firstArgument is { IsStringFamily: true } text ? SplitValue(text) : null, "STRING_SPLIT input type"))];
-            if (reference.Parameters.Count == 3)
+            if (reference.Parameters.Count == 3 && Common.IntegerLiterals.ValueOf(reference.Parameters[2]) is not 0)
             {
                 columns.Add(new("ordinal", new ColumnProvenance.Declared(new SqlType(SqlTypeCategory.BigInt))));
             }
         }
         else if (string.Equals(name, "GENERATE_SERIES", StringComparison.OrdinalIgnoreCase) && reference.Parameters.Count is 2 or 3)
         {
-            columns = [new("value", ProvenanceOf(firstArgument, "GENERATE_SERIES start type"))];
+            var seriesType = firstArgument ?? resolveArgument(reference.Parameters[1]);
+            columns = [new("value", ProvenanceOf(seriesType, "GENERATE_SERIES start type"))];
         }
 
         return columns is null ? null : new ResolvedRelation(QualifiedName: null, columns);
