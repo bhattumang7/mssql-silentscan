@@ -1737,7 +1737,7 @@ public sealed class CascadesOptimizerUnitTests
         Assert.Equal(JoinKind.LeftSemi, interJoin.Kind);
 
         var leftOuterRes = BuildNormalized(
-            ParseSelect("SELECT o.Id FROM dbo.Ord o LEFT OUTER JOIN (SELECT c.Id, COUNT(*) AS Cnt FROM dbo.Cust c GROUP BY c.Id) s ON o.Id = s.Id AND s.Id > 10;"),
+            ParseSelect("SELECT o.Id, s.Cnt FROM dbo.Ord o LEFT OUTER JOIN (SELECT c.Id, COUNT(*) AS Cnt FROM dbo.Cust c GROUP BY c.Id) s ON o.Id = s.Id AND s.Id > 10;"),
             cat,
             out _);
         var lorProj = Assert.IsType<RelProject>(leftOuterRes);

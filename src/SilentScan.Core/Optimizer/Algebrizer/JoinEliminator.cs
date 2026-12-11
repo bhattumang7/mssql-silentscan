@@ -64,7 +64,7 @@ public static class JoinEliminator
 
                 var child = EliminateWithRequired(gb.Child, req, colTable, catalog);
 
-                if (child is RelConstTableGet { RowCount: 0 } && gb.GroupByCols.Count > 0)
+                if (child is RelConstTableGet { RowCount: 0 } && gb.GroupByCols.Count > 0 && !gb.HasGroupingSets)
                 {
                     return new RelConstTableGet(0, gb.OutputCols);
                 }
@@ -125,7 +125,7 @@ public static class JoinEliminator
         var leftProps = LogicalPropertyDeriver.Derive(join.Left, colTable);
         var rightProps = LogicalPropertyDeriver.Derive(join.Right, colTable);
 
-        if (!requiredAbove.IsEmpty && !join.IsApply && join.ResidualPredicate is null)
+        if (!requiredAbove.IsEmpty && !join.IsApply)
         {
             var rightNeeded = requiredAbove.Overlaps(rightProps.OutputCols);
             var leftNeeded = requiredAbove.Overlaps(leftProps.OutputCols);
@@ -150,16 +150,25 @@ public static class JoinEliminator
                 }
             }
 
-            if (join.Kind == JoinKind.Inner && catalog is not null && join.Predicates.Count > 0)
+            if (join.ResidualPredicate is null && catalog is not null && join.Predicates.Count > 0)
             {
-                if (!rightNeeded && CanEliminateByTrustedFk(join.Left, join.Right, leftProps, rightProps, join.Predicates, isRightParent: true, catalog, colTable))
+                if (join.Kind == JoinKind.LeftSemi
+                    && CanEliminateByTrustedFk(join.Left, join.Right, leftProps, rightProps, join.Predicates, isRightParent: true, catalog, colTable))
                 {
                     return EliminateWithRequired(join.Left, requiredAbove, colTable, catalog);
                 }
 
-                if (!leftNeeded && CanEliminateByTrustedFk(join.Right, join.Left, rightProps, leftProps, join.Predicates, isRightParent: false, catalog, colTable))
+                if (join.Kind == JoinKind.Inner)
                 {
-                    return EliminateWithRequired(join.Right, requiredAbove, colTable, catalog);
+                    if (!rightNeeded && CanEliminateByTrustedFk(join.Left, join.Right, leftProps, rightProps, join.Predicates, isRightParent: true, catalog, colTable))
+                    {
+                        return EliminateWithRequired(join.Left, requiredAbove, colTable, catalog);
+                    }
+
+                    if (!leftNeeded && CanEliminateByTrustedFk(join.Right, join.Left, rightProps, leftProps, join.Predicates, isRightParent: false, catalog, colTable))
+                    {
+                        return EliminateWithRequired(join.Right, requiredAbove, colTable, catalog);
+                    }
                 }
             }
         }

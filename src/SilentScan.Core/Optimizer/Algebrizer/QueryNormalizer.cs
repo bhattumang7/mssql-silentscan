@@ -477,6 +477,11 @@ public static class QueryNormalizer
             case RelGroupBy gb:
             {
                 var req = ColRefSet.From(gb.GroupByCols).Union(ColRefSet.From(gb.OutputCols));
+                if (gb.AggInputCols is { Count: > 0 } aggInputs)
+                {
+                    req = req.Union(ColRefSet.From(aggInputs));
+                }
+
                 return gb with { Child = PruneUnusedColumns(gb.Child, req) };
             }
 

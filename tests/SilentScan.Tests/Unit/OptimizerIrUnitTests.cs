@@ -991,4 +991,58 @@ public sealed class OptimizerIrUnitTests
         var oneRowJoin = new RelJoin(paramSel, rGet, JoinKind.LeftOuter, EquatableList.Of(new JoinColPredicate(oReg, rCode, ComparisonOperator.Equal)));
         Assert.Equal(1L, LogicalPropertyDeriver.Derive(oneRowJoin, colTable).MaxCardinality);
     }
+
+    [Fact]
+    public void QueryNormalizerAndJoinEliminator_PreserveAggInputsAndGroupingSetsAndEliminateResidualLojAndLeftSemiFk()
+    {
+        var catalog = BuildSampleCatalog();
+        var orders = catalog.Find("dbo.Orders")!;
+        var regions = catalog.Find("dbo.Regions")!;
+        var colTable = new ColRefTable();
+        var oId = colTable.AllocateBaseColumn(orders, orders.Columns[0], "o");
+        var oAmt = colTable.AllocateBaseColumn(orders, orders.Columns[3], "o");
+        var oReg = colTable.AllocateBaseColumn(orders, orders.Columns[2], "o");
+        var rCode = colTable.AllocateBaseColumn(regions, regions.Columns[0], "r");
+        var rName = colTable.AllocateBaseColumn(regions, regions.Columns[1], "r");
+        var sumOut = colTable.AllocateComputed("sumAmt", new SqlType(SqlTypeCategory.Decimal, Precision: 18, Scale: 2), false);
+
+        var oGet = new RelGet(orders, "o", EquatableList.Of(oId, oReg, oAmt),
+            EquatableList.Of(new ColumnBinding("OrderId", oId), new ColumnBinding("RegionCode", oReg), new ColumnBinding("Amount", oAmt)));
+        var rGet = new RelGet(regions, "r", EquatableList.Of(rCode, rName),
+            EquatableList.Of(new ColumnBinding("RegionCode", rCode), new ColumnBinding("RegionName", rName)));
+
+        var gb = new RelGroupBy(oGet, EquatableList.Of(oReg), EquatableList.Of(oReg, sumOut), HasAggregateExpressions: true,
+            AggInputCols: EquatableList.Of(oAmt));
+        var normalizedGb = Assert.IsType<RelGroupBy>(QueryNormalizer.Normalize(gb, colTable, catalog));
+        var innerGet = Assert.IsType<RelGet>(normalizedGb.Child);
+        Assert.Contains(oAmt, innerGet.OutputCols);
+
+        var emptyGroupingSets = new RelGroupBy(new RelConstTableGet(0, EquatableList.Of(oReg)), EquatableList.Of(oReg), EquatableList.Of(oReg),
+            HasAggregateExpressions: true, HasGroupingSets: true);
+        Assert.IsType<RelGroupBy>(JoinEliminator.Eliminate(emptyGroupingSets, colTable, catalog));
+
+        var lojWithResidual = new RelJoin(oGet, rGet, JoinKind.LeftOuter,
+            EquatableList.Of(new JoinColPredicate(oReg, rCode, ComparisonOperator.Equal)),
+            ResidualPredicate: new ScaComp(ComparisonOperator.GreaterThan, new ScaColRef(rName), new ScaConst("A", new SqlType(SqlTypeCategory.VarChar), false)));
+        var topProj = new RelProject(lojWithResidual, EquatableList.Of(oId), EquatableList<ProjectAssignment>.Empty);
+        var eliminatedLoj = Assert.IsType<RelProject>(JoinEliminator.Eliminate(topProj, colTable, catalog));
+        Assert.IsType<RelGet>(eliminatedLoj.Child);
+
+        var fkCatalog = CatalogBuilder.Build([SqlScriptParser.ParseText("fk.sql", """
+            CREATE TABLE dbo.Parent (Id INT NOT NULL PRIMARY KEY);
+            CREATE TABLE dbo.Child (Id INT NOT NULL PRIMARY KEY, ParentId INT NOT NULL);
+            """)]);
+        fkCatalog.AddForeignKey(new ForeignKeyRelationship("FK_Child_Parent", "dbo.Child", "ParentId", "dbo.Parent", "Id"));
+        var parent = fkCatalog.Find("dbo.Parent")!;
+        var child = fkCatalog.Find("dbo.Child")!;
+        var cId = colTable.AllocateBaseColumn(child, child.Columns[0], "c");
+        var cParent = colTable.AllocateBaseColumn(child, child.Columns[1], "c");
+        var pId = colTable.AllocateBaseColumn(parent, parent.Columns[0], "p");
+        var cGet = new RelGet(child, "c", EquatableList.Of(cId, cParent), EquatableList.Of(new ColumnBinding("Id", cId), new ColumnBinding("ParentId", cParent)));
+        var pGet = new RelGet(parent, "p", EquatableList.Of(pId), EquatableList.Of(new ColumnBinding("Id", pId)));
+        var semiFk = new RelJoin(cGet, pGet, JoinKind.LeftSemi, EquatableList.Of(new JoinColPredicate(cParent, pId, ComparisonOperator.Equal)));
+        var semiProj = new RelProject(semiFk, EquatableList.Of(cId), EquatableList<ProjectAssignment>.Empty);
+        var eliminatedSemi = Assert.IsType<RelProject>(JoinEliminator.Eliminate(semiProj, colTable, fkCatalog));
+        Assert.IsType<RelGet>(eliminatedSemi.Child);
+    }
 }

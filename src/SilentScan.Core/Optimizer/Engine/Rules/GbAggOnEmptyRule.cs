@@ -16,7 +16,7 @@ public sealed class GbAggOnEmptyRule : IEngineRule
 
     public bool Matches(EngineGroupExpr expr, EngineRuleContext context)
     {
-        if (expr.Op is not RelGroupBy { GroupByCols.Count: > 0 } || expr.ChildGroupIds.Count != 1)
+        if (expr.Op is not RelGroupBy { GroupByCols.Count: > 0, HasGroupingSets: false } || expr.ChildGroupIds.Count != 1)
         {
             return false;
         }
