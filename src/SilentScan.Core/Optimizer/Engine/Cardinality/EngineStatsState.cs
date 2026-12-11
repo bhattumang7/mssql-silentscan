@@ -1,4 +1,5 @@
 using SilentScan.Core.Catalog;
+using SilentScan.Core.Common;
 using SilentScan.Core.Optimizer.Cardinality;
 using SilentScan.Core.Optimizer.Ir;
 
@@ -149,7 +150,7 @@ public sealed class EngineStatsState
 
         foreach (var (colId, info) in ColumnStats)
         {
-            var scaledDistinct = ScaleDistinctCount(info.DistinctCount, safeNewRows);
+            var scaledDistinct = ScaleDistinctCount(info.DistinctCount, safeNewRows, RowCount);
             scaledCols[colId] = info with { DistinctCount = scaledDistinct };
         }
 
@@ -178,14 +179,14 @@ public sealed class EngineStatsState
 
         foreach (var (colId, info) in ColumnStats)
         {
-            mergedCols[colId] = info with { DistinctCount = ScaleDistinctCount(info.DistinctCount, safeJoinRows) };
+            mergedCols[colId] = info with { DistinctCount = ScaleDistinctCount(info.DistinctCount, safeJoinRows, RowCount) };
         }
 
         if (kind is not (JoinKind.LeftSemi or JoinKind.LeftAntiSemi))
         {
             foreach (var (colId, info) in right.ColumnStats)
             {
-                mergedCols[colId] = info with { DistinctCount = ScaleDistinctCount(info.DistinctCount, safeJoinRows) };
+                mergedCols[colId] = info with { DistinctCount = ScaleDistinctCount(info.DistinctCount, safeJoinRows, right.RowCount) };
             }
         }
 
@@ -240,11 +241,20 @@ public sealed class EngineStatsState
         return false;
     }
 
-    public static double ScaleDistinctCount(double baseDistinct, double targetRows)
+    public static double ScaleDistinctCount(double baseDistinct, double targetRows, double baseRows = 0.0, CardinalityModelOptions? options = null)
     {
         if (targetRows <= 0.0)
         {
             return 0.0;
+        }
+
+        if (baseRows > 0.0)
+        {
+            return GroupByAndTopCardinalityEstimator.ScaleDistinctCountForFilter(
+                baseRows,
+                Math.Max(1.0, baseDistinct),
+                targetRows,
+                options?.Estimator ?? CardinalityEstimator.New);
         }
 
         var d = Math.Max(1.0, baseDistinct);

@@ -1185,7 +1185,7 @@ public static class FilterCardinalityEstimator
     private static bool TryMergeSameColumnOrEqualities(IReadOnlyList<IFilterPredicate> children, out ColumnInListPredicate inList)
     {
         inList = null!;
-        if (children.Count < 2)
+        if (children.Count < 20)
         {
             return false;
         }

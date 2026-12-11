@@ -1007,5 +1007,19 @@ public sealed class CardinalityEstimatorUnitTests
         var (topRows, _) = GroupByAndSetOpCeCalculator.EstimateTop(stats, top, opts);
         var expectedTop = GroupByAndTopCardinalityEstimator.EstimateTop(10_000.0, 10, null, null, false, opts, withTies: true);
         Assert.Equal(expectedTop, topRows, 6);
+
+        var scaled = stats.ScaleRows(1_000.0);
+        var expectedDistinct = GroupByAndTopCardinalityEstimator.ScaleDistinctCountForFilter(10_000.0, 100.0, 1_000.0, opts.Estimator);
+        Assert.Equal(expectedDistinct, scaled.ColumnStats[c1].DistinctCount, 4);
+
+        var leftUnion = new EngineStatsState(9_000.0, 9_000.0,
+            new Dictionary<ColRefId, ColRefStatInfo> { [c1] = new(c1, null, "A", null, 100.0, 0.0, 4.0, false, false) },
+            [], [], ConstraintProperty.Empty);
+        var rightUnion = new EngineStatsState(1_000.0, 1_000.0,
+            new Dictionary<ColRefId, ColRefStatInfo> { [c2] = new(c2, null, "A", null, 50.0, 1.0, 4.0, false, false) },
+            [], [], ConstraintProperty.Empty);
+        var cOut = new ColRefId(2);
+        var (_, unionStats) = GroupByAndSetOpCeCalculator.EstimateUnionAll(leftUnion, rightUnion, [new UnionColumnMap(cOut, c1, c2)], opts);
+        Assert.Equal(0.1, unionStats.ColumnStats[cOut].NullFraction, 4);
     }
 }

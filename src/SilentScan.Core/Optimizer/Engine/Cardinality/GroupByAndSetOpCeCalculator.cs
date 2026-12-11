@@ -100,7 +100,8 @@ public static class GroupByAndSetOpCeCalculator
                 (lInfo?.DistinctCount ?? 1.0) + (rInfo?.DistinctCount ?? 1.0),
                 1.0,
                 Math.Max(1.0, totalRows));
-            var nullFrac = ((lInfo?.NullFraction ?? 0.0) + (rInfo?.NullFraction ?? 0.0)) * 0.5;
+            var total = Math.Max(1.0, leftStats.RowCount + rightStats.RowCount);
+            var nullFrac = ((lInfo?.NullFraction ?? 0.0) * leftStats.RowCount + (rInfo?.NullFraction ?? 0.0) * rightStats.RowCount) / total;
             cols[map.OutputCol] = new ColRefStatInfo(
                 map.OutputCol,
                 lInfo?.SourceTable ?? rInfo?.SourceTable,
