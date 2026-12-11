@@ -145,13 +145,7 @@ public static class SingleTableCeCalculator
             armSelectivities.Add(EvaluateSingle(stats, arm, colRefs, options));
         }
 
-        var prodComplement = 1.0;
-        foreach (var s in armSelectivities)
-        {
-            prodComplement *= 1.0 - Math.Clamp(s, 0.0, 1.0);
-        }
-
-        return CardinalityConstants.ClampSelectivity(1.0 - prodComplement);
+        return FilterCardinalityEstimator.CombineOr(armSelectivities, options);
     }
 
     private static double EvaluateNullPredicate(EngineStatsState stats, ColRefId colRef, bool isNotNull)
@@ -242,9 +236,12 @@ public static class SingleTableCeCalculator
     {
         if (leftCol == rightCol)
         {
-            return op is ComparisonOperator.Equal or ComparisonOperator.GreaterThanOrEqual or ComparisonOperator.LessThanOrEqual
-                ? 1.0
-                : 0.0;
+            if (op is ComparisonOperator.Equal or ComparisonOperator.GreaterThanOrEqual or ComparisonOperator.LessThanOrEqual)
+            {
+                return isNullSafe ? 1.0 : CardinalityConstants.ClampSelectivity(1.0 - EvaluateNullPredicate(stats, leftCol, isNotNull: false));
+            }
+
+            return 0.0;
         }
 
         if (op == ComparisonOperator.Equal)
@@ -367,11 +364,6 @@ public static class SingleTableCeCalculator
         IReadOnlyList<ScalarOp> conjuncts,
         CardinalityModelOptions options)
     {
-        if (options.FilterStrategy == FilterCombinationStrategy.MinSelectivity)
-        {
-            return CardinalityConstants.ClampSelectivity(selectivities.Min());
-        }
-
         if (options.FilterStrategy == FilterCombinationStrategy.Independence
             || options.Estimator == CardinalityEstimator.Legacy)
         {
@@ -392,26 +384,9 @@ public static class SingleTableCeCalculator
             {
                 return CardinalityConstants.ClampSelectivity(allDensity);
             }
-
-            var prod = 1.0;
-            foreach (var s in selectivities)
-            {
-                prod *= Math.Clamp(s, 0.0, 1.0);
-            }
-
-            return CardinalityConstants.ClampSelectivity(prod);
         }
 
-        var sorted = selectivities.OrderBy(s => s).ToList();
-        var combined = Math.Clamp(sorted[0], 0.0, 1.0);
-        var exponent = 0.5;
-        for (var i = 1; i < sorted.Count && i < 4; i++)
-        {
-            combined *= Math.Pow(Math.Clamp(sorted[i], 0.0, 1.0), exponent);
-            exponent *= 0.5;
-        }
-
-        return CardinalityConstants.ClampSelectivity(combined);
+        return FilterCardinalityEstimator.CombineAnd(selectivities, options);
     }
 
     private static double DefaultSelectivityForOperator(ComparisonOperator op) => op switch
