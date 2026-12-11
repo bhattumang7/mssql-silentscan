@@ -294,7 +294,7 @@ internal static class EngineAccessHelper
 
             case ScaLike { IsNot: false } lk
                 when UnwrapSeekColumn(lk.Column, colRef, colRefs, null, compatibilityLevel, out _)
-                && IsSeekableLikePattern(lk.Pattern):
+                && IsSeekableLikePattern(lk.Pattern, colRefs?.Get(colRef).Type):
                 needsResidual = true;
                 return true;
 
@@ -422,15 +422,9 @@ internal static class EngineAccessHelper
     private static bool IsExternalValue(ScalarOp expr, ColRefSet tableCols) =>
         expr is not ScaUnsupported && !expr.UsedColRefs().Overlaps(tableCols);
 
-    private static bool IsSeekableLikePattern(ScalarOp pattern)
-    {
-        if (pattern is ScaConst { Value: string pat } && !string.IsNullOrEmpty(pat))
-        {
-            return pat.IndexOfAny(['%', '_', '[']) != 0;
-        }
-
-        return false;
-    }
+    private static bool IsSeekableLikePattern(ScalarOp pattern, SqlType? columnType) =>
+        pattern is ScaConst { Value: string pat }
+        && LikePrefixExtraction.Extract(pat, complete: true, escape: null, LikePrefixExtraction.RegularityOf(columnType)) == LikeRangeOutcome.Range;
 
     private static List<ScalarOp> FlattenConjuncts(ScalarOp pred)
     {
