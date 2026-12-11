@@ -8,6 +8,7 @@ using SilentScan.Core.Optimizer.Engine;
 using SilentScan.Core.Optimizer.Engine.Cardinality;
 using SilentScan.Core.Optimizer.Engine.Costing;
 using SilentScan.Core.Optimizer.Engine.Migration;
+using SilentScan.Core.Optimizer.Engine.Rules;
 using SilentScan.Core.Optimizer.Ir;
 using SilentScan.Core.Optimizer.Migration;
 using SilentScan.Core.Parsing;
@@ -768,5 +769,113 @@ public sealed class OptimizerIrUnitTests
         var projResult = Assert.IsType<RelProject>(normalizedLoj);
         var simplifiedJoin = Assert.IsType<RelJoin>(projResult.Child);
         Assert.Equal(JoinKind.Inner, simplifiedJoin.Kind);
+    }
+
+    [Fact]
+    public void JoinEliminator_EmptyOuterRightSide_PreservesRequiredRightColumnsAsNullProjections()
+    {
+        var catalog = new DatabaseCatalog();
+        var tLeft = new CatalogTable("dbo", "L", CatalogTableKind.Table,
+            [new CatalogColumn("Id", new SqlType(SqlTypeCategory.Int), false, false, false, false)], [], "test.sql", 1);
+        var tRight = new CatalogTable("dbo", "R", CatalogTableKind.Table,
+            [new CatalogColumn("Id", new SqlType(SqlTypeCategory.Int), false, false, false, false),
+             new CatalogColumn("Val", new SqlType(SqlTypeCategory.VarChar, Length: 20), true, false, false, false)], [], "test.sql", 1);
+        catalog.AddOrReplace(tLeft);
+        catalog.AddOrReplace(tRight);
+
+        var colTable = new ColRefTable();
+        var lId = colTable.AllocateBaseColumn(tLeft, tLeft.Columns[0], "l");
+        var rId = colTable.AllocateBaseColumn(tRight, tRight.Columns[0], "r");
+        var rVal = colTable.AllocateBaseColumn(tRight, tRight.Columns[1], "r");
+
+        var lGet = new RelGet(tLeft, "l", EquatableList.Of(lId), EquatableList.Of(new ColumnBinding("Id", lId)));
+        var emptyRight = new RelConstTableGet(0, EquatableList.Of(rId, rVal));
+        var loj = new RelJoin(lGet, emptyRight, JoinKind.LeftOuter, EquatableList.Of(new JoinColPredicate(lId, rId, ComparisonOperator.Equal)));
+        var proj = new RelProject(loj, EquatableList.Of(lId, rVal), EquatableList<ProjectAssignment>.Empty);
+
+        var eliminated = JoinEliminator.Eliminate(proj, colTable, catalog);
+        var innerChild = ((RelProject)eliminated).Child;
+        var innerProps = LogicalPropertyDeriver.Derive(innerChild, colTable);
+        Assert.True(innerProps.OutputCols.Contains(lId));
+        Assert.True(innerProps.OutputCols.Contains(rVal));
+    }
+
+    [Fact]
+    public void ApplyDecorrelationRule_PreservesOuterRelProject()
+    {
+        var catalog = new DatabaseCatalog();
+        var tLeft = new CatalogTable("dbo", "L", CatalogTableKind.Table,
+            [new CatalogColumn("Id", new SqlType(SqlTypeCategory.Int), false, false, false, false)], [], "test.sql", 1);
+        var tRight = new CatalogTable("dbo", "R", CatalogTableKind.Table,
+            [new CatalogColumn("Id", new SqlType(SqlTypeCategory.Int), false, false, false, false),
+             new CatalogColumn("Flag", new SqlType(SqlTypeCategory.Int), false, false, false, false)], [], "test.sql", 1);
+        catalog.AddOrReplace(tLeft);
+        catalog.AddOrReplace(tRight);
+
+        var colTable = new ColRefTable();
+        var lId = colTable.AllocateBaseColumn(tLeft, tLeft.Columns[0], "l");
+        var rId = colTable.AllocateBaseColumn(tRight, tRight.Columns[0], "r");
+        var rFlag = colTable.AllocateBaseColumn(tRight, tRight.Columns[1], "r");
+        var computed = colTable.AllocateComputed("c", new SqlType(SqlTypeCategory.Int), false);
+
+        var lGet = new RelGet(tLeft, "l", EquatableList.Of(lId), EquatableList.Of(new ColumnBinding("Id", lId)));
+        var rGet = new RelGet(tRight, "r", EquatableList.Of(rId, rFlag),
+            EquatableList.Of(new ColumnBinding("Id", rId), new ColumnBinding("Flag", rFlag)));
+        var rSel = new RelSelect(rGet, new ScaComp(ComparisonOperator.Equal, new ScaColRef(lId), new ScaColRef(rId)));
+        var rProj = new RelProject(rSel, EquatableList.Of(computed),
+            EquatableList.Of(new ProjectAssignment(computed, new ScaColRef(rFlag))));
+        var apply = new RelJoin(lGet, rProj, JoinKind.LeftOuter, EquatableList<JoinColPredicate>.Empty, IsApply: true);
+
+        var ceOpts = CardinalityModelOptions.New(160);
+        var memo = new EngineMemo(colTable, catalog);
+        var rootGroupId = memo.InsertRelOp(apply, ceOpts);
+        var rootExpr = memo.GetGroup(rootGroupId).Expressions[0];
+        var ctx = new EngineRuleContext(memo, rootGroupId, EngineStage.Search1, ceOpts, CostModelContext.Serial(160),
+            new RequiredProperties(EquatableList<ColRefSortKey>.Empty, false), true, true, false, true, true, true, (_, _) => null);
+
+        var substitutes = new ApplyDecorrelationRule().Apply(rootExpr, ctx).ToList();
+        Assert.NotEmpty(substitutes);
+        foreach (var sub in substitutes)
+        {
+            var newRightId = sub.LogicalExpr!.ChildGroupIds[1];
+            var newRightProps = memo.GetGroup(newRightId).Properties;
+            Assert.True(newRightProps.OutputCols.Contains(computed));
+        }
+    }
+
+    [Fact]
+    public void GbAggBeforeJoinRule_SkipsJoinWithResidualPredicate()
+    {
+        var catalog = new DatabaseCatalog();
+        var tLeft = new CatalogTable("dbo", "L", CatalogTableKind.Table,
+            [new CatalogColumn("Id", new SqlType(SqlTypeCategory.Int), false, false, false, false)], [], "test.sql", 1);
+        var tRight = new CatalogTable("dbo", "R", CatalogTableKind.Table,
+            [new CatalogColumn("Id", new SqlType(SqlTypeCategory.Int), false, false, false, false),
+             new CatalogColumn("Extra", new SqlType(SqlTypeCategory.Int), false, false, false, false)], [], "test.sql", 1);
+        catalog.AddOrReplace(tLeft);
+        catalog.AddOrReplace(tRight);
+
+        var colTable = new ColRefTable();
+        var lId = colTable.AllocateBaseColumn(tLeft, tLeft.Columns[0], "l");
+        var rId = colTable.AllocateBaseColumn(tRight, tRight.Columns[0], "r");
+        var rExtra = colTable.AllocateBaseColumn(tRight, tRight.Columns[1], "r");
+
+        var lGet = new RelGet(tLeft, "l", EquatableList.Of(lId), EquatableList.Of(new ColumnBinding("Id", lId)));
+        var rGet = new RelGet(tRight, "r", EquatableList.Of(rId, rExtra),
+            EquatableList.Of(new ColumnBinding("Id", rId), new ColumnBinding("Extra", rExtra)));
+        var join = new RelJoin(lGet, rGet, JoinKind.Inner,
+            EquatableList.Of(new JoinColPredicate(lId, rId, ComparisonOperator.Equal)),
+            ResidualPredicate: new ScaComp(ComparisonOperator.GreaterThan, new ScaColRef(rExtra), new ScaColRef(lId)));
+        var gb = new RelGroupBy(join, EquatableList.Of(lId), EquatableList.Of(lId), HasAggregateExpressions: true);
+
+        var ceOpts = CardinalityModelOptions.New(160);
+        var memo = new EngineMemo(colTable, catalog);
+        var rootGroupId = memo.InsertRelOp(gb, ceOpts);
+        var rootExpr = memo.GetGroup(rootGroupId).Expressions[0];
+        var ctx = new EngineRuleContext(memo, rootGroupId, EngineStage.Search1, ceOpts, CostModelContext.Serial(160),
+            new RequiredProperties(EquatableList<ColRefSortKey>.Empty, false), true, true, false, true, true, true, (_, _) => null);
+
+        var substitutes = new GbAggBeforeJoinRule().Apply(rootExpr, ctx).ToList();
+        Assert.Empty(substitutes);
     }
 }

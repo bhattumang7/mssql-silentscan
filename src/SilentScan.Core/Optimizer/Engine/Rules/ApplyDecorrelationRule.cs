@@ -107,6 +107,12 @@ public sealed class ApplyDecorrelationRule : IEngineRule
                 newRightGroupId = context.Memo.CreateOrGetSelectGroup(innerChildId, (RelSelect)newRightOp, context.CeOptions);
             }
 
+            if (rightExpr.Op is RelProject outerProj && join.Kind is not (JoinKind.LeftSemi or JoinKind.LeftAntiSemi))
+            {
+                newRightOp = outerProj with { Child = newRightOp };
+                newRightGroupId = context.Memo.InsertRelOp(newRightOp, context.CeOptions);
+            }
+
             var rightOuterRefs = context.Memo.GetGroup(newRightGroupId).Properties.OuterRefs;
             var stillCorrelated = rightOuterRefs.Overlaps(leftCols);
 

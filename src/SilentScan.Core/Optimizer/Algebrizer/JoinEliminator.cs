@@ -179,7 +179,7 @@ public static class JoinEliminator
             {
                 JoinKind.Inner or JoinKind.LeftOuter or JoinKind.LeftSemi or JoinKind.LeftAntiSemi =>
                     new RelConstTableGet(0, EquatableList.From(LogicalPropertyDeriver.Derive(join, colTable).OutputCols.ToList())),
-                JoinKind.RightOuter => newRight,
+                JoinKind.RightOuter => ProjectNullsForEmptyOuterSide(newRight, newLeft, requiredAbove, colTable),
                 _ => join with { Left = newLeft, Right = newRight },
             };
         }
@@ -190,12 +190,35 @@ public static class JoinEliminator
             {
                 JoinKind.Inner or JoinKind.RightOuter or JoinKind.LeftSemi or JoinKind.RightSemi or JoinKind.RightAntiSemi =>
                     new RelConstTableGet(0, EquatableList.From(LogicalPropertyDeriver.Derive(join, colTable).OutputCols.ToList())),
-                JoinKind.LeftOuter or JoinKind.LeftAntiSemi => newLeft,
+                JoinKind.LeftOuter => ProjectNullsForEmptyOuterSide(newLeft, newRight, requiredAbove, colTable),
+                JoinKind.LeftAntiSemi => newLeft,
                 _ => join with { Left = newLeft, Right = newRight },
             };
         }
 
         return join with { Left = newLeft, Right = newRight };
+    }
+
+    private static RelOp ProjectNullsForEmptyOuterSide(RelOp surviving, RelOp emptySide, ColRefSet requiredAbove, ColRefTable colTable)
+    {
+        var survivingCols = LogicalPropertyDeriver.Derive(surviving, colTable).OutputCols;
+        var neededFromEmpty = LogicalPropertyDeriver.Derive(emptySide, colTable).OutputCols
+            .Intersect(requiredAbove)
+            .ToList()
+            .Where(c => !survivingCols.Contains(c))
+            .ToList();
+
+        if (neededFromEmpty.Count == 0)
+        {
+            return surviving;
+        }
+
+        var outputCols = new List<ColRefId>(survivingCols.ToList());
+        outputCols.AddRange(neededFromEmpty);
+        var assignments = neededFromEmpty
+            .Select(c => new ProjectAssignment(c, new ScaConst(null, colTable.Get(c).Type, true)))
+            .ToList();
+        return new RelProject(surviving, EquatableList.From(outputCols), EquatableList.From(assignments));
     }
 
     private static bool CanEliminateByTrustedFk(

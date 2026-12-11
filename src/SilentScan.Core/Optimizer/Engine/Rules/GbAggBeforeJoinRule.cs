@@ -35,7 +35,7 @@ public sealed class GbAggBeforeJoinRule : IEngineRule
 
         foreach (var joinExpr in childGroup.Expressions)
         {
-            if (joinExpr.Op is not RelJoin { Kind: JoinKind.Inner or JoinKind.LeftOuter, IsApply: false } join
+            if (joinExpr.Op is not RelJoin { Kind: JoinKind.Inner or JoinKind.LeftOuter, IsApply: false, ResidualPredicate: null } join
                 || joinExpr.ChildGroupIds.Count != 2)
             {
                 continue;
