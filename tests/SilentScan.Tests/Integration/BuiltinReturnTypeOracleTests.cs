@@ -548,4 +548,69 @@ public sealed class BuiltinReturnTypeOracleTests : OracleTestFixture
 
         Assert.Empty(mismatches);
     }
+
+    [Fact]
+    public async Task ChangeTableChangesAndVersion_MatchEngine()
+    {
+        const string ctSetup = """
+            ALTER DATABASE CURRENT SET CHANGE_TRACKING = ON (CHANGE_RETENTION = 2 DAYS, AUTO_CLEANUP = ON);
+            GO
+            CREATE TABLE dbo.CtSrc (Id INT NOT NULL PRIMARY KEY, Name NVARCHAR(20) NULL);
+            GO
+            ALTER TABLE dbo.CtSrc ENABLE CHANGE_TRACKING;
+            GO
+            CREATE VIEW dbo.vw_ChangeTable AS
+            SELECT c.SYS_CHANGE_VERSION AS ChgVer,
+                   c.SYS_CHANGE_CREATION_VERSION AS ChgCreateVer,
+                   c.SYS_CHANGE_OPERATION AS ChgOp,
+                   c.SYS_CHANGE_COLUMNS AS ChgCols,
+                   c.SYS_CHANGE_CONTEXT AS ChgCtx,
+                   c.Id AS ChgId,
+                   v.SYS_CHANGE_VERSION AS VerVer,
+                   v.SYS_CHANGE_CONTEXT AS VerCtx
+            FROM CHANGETABLE(CHANGES dbo.CtSrc, 0) AS c
+            CROSS APPLY CHANGETABLE(VERSION dbo.CtSrc, (Id), (1)) AS v;
+            """;
+
+        await using var connection = await OpenConnectionAsync();
+        foreach (var batch in ctSetup.Split(["\r\nGO\r\n", "\nGO\n"], StringSplitOptions.RemoveEmptyEntries))
+        {
+            await using var cmd = new SqlCommand(batch, connection);
+            await cmd.ExecuteNonQueryAsync();
+        }
+
+        await using var describeCmd = new SqlCommand(
+            "SELECT name, system_type_name, max_length, precision, scale FROM sys.dm_exec_describe_first_result_set(N'SELECT * FROM dbo.vw_ChangeTable', NULL, 0);",
+            connection);
+
+        var engineByName = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        await using (var reader = await describeCmd.ExecuteReaderAsync())
+        {
+            while (await reader.ReadAsync())
+            {
+                var name = reader.GetString(0);
+                var typeName = reader.GetString(1).Split('(')[0];
+                engineByName[name] = LiveTypeMapper.BuildType(typeName, reader.GetInt16(2), reader.GetByte(3), reader.GetByte(4), collationName: null)?.ToString();
+            }
+        }
+
+        var parsed = SqlScriptParser.ParseText("changetable.sql", ctSetup);
+        Assert.False(parsed.HasErrors, string.Join("; ", parsed.Errors.Select(e => e.Message)));
+        var lineage = LineageResolver.Resolve(CatalogBuilder.Build([parsed]), [parsed]);
+        var relation = lineage.Find("dbo.vw_ChangeTable");
+        Assert.NotNull(relation);
+
+        var mismatches = new List<string>();
+        foreach (var (name, engineType) in engineByName)
+        {
+            var col = relation.FindColumn(name);
+            var actual = col is null ? "missing" : Ours(ColumnProvenanceAnalysis.TryGetScalarType(col.Provenance));
+            if (engineType != actual)
+            {
+                mismatches.Add($"{name}: engine {engineType}, ours {actual}");
+            }
+        }
+
+        Assert.Empty(mismatches);
+    }
 }

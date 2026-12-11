@@ -162,6 +162,36 @@ public sealed class BuiltinRegistryTests
         Assert.Equal("helloA", OkText(result));
     }
 
+    [Fact]
+    public void Concat_ConcreteAndHoleArguments_FoldsTemplatePieces()
+    {
+        Assert.Equal("SELECT 1", OkText(BuiltinRegistry.Fold(Call("CONCAT", new BuiltinArgument.Text("SELECT "), new BuiltinArgument.Number(1)))));
+
+        var ok = Assert.IsType<BuiltinFoldResult.Ok>(
+            BuiltinRegistry.Fold(Call("CONCAT", new BuiltinArgument.Text("SELECT * FROM "), new BuiltinArgument.Hole(NVarChar50, HoleKind.UntypedParameter))));
+        Assert.Equal(2, ok.Pieces.Count);
+        Assert.Equal("SELECT * FROM ", Assert.IsType<TemplatePiece.Lit>(ok.Pieces[0]).Text);
+        Assert.Equal(NVarChar50, Assert.IsType<TemplatePiece.Hole>(ok.Pieces[1]).Type);
+    }
+
+    [Fact]
+    public void ConcatWs_ConcreteArguments_JoinsWithSeparator()
+    {
+        var result = BuiltinRegistry.Fold(Call("CONCAT_WS", new BuiltinArgument.Text(", "), new BuiltinArgument.Text("a"), new BuiltinArgument.Number(2)));
+
+        Assert.Equal("a, 2", OkText(result));
+    }
+
+    [Theory]
+    [InlineData("BASE64_ENCODE", SqlTypeCategory.VarChar)]
+    [InlineData("BASE64_DECODE", SqlTypeCategory.VarBinary)]
+    public void Base64_HoleArgument_ReturnsExpectedType(string function, SqlTypeCategory expectedCategory)
+    {
+        var hole = OkHole(BuiltinRegistry.Fold(Call(function, new BuiltinArgument.Hole(new SqlType(SqlTypeCategory.VarBinary, IsMax: true), HoleKind.UntypedParameter))));
+
+        Assert.Equal(expectedCategory, hole.Type.Category);
+    }
+
     [Theory]
     [InlineData("LEFT", "abcdef", 3, "abc")]
     [InlineData("LEFT", "ab", 5, "ab")]

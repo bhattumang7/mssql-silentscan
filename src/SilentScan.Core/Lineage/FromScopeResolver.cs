@@ -307,6 +307,8 @@ public static class FromScopeResolver
         UnpivotedTableReference unpivot => ResolveUnpivotedTableReference(unpivot, context),
         FullTextTableReference fullText => ResolveFullTextTableReference(fullText, context),
         OpenXmlTableReference openXml => ResolveOpenXmlTableReference(openXml, context),
+        ChangeTableChangesTableReference ctChanges => ResolveChangeTableReference(ctChanges.Target, isChanges: true, ctChanges.Alias?.Value, context),
+        ChangeTableVersionTableReference ctVersion => ResolveChangeTableReference(ctVersion.Target, isChanges: false, ctVersion.Alias?.Value, context),
         InlineDerivedTable inline => ResolveInlineDerivedTable(inline),
         OpenJsonTableReference openJson => ResolveOpenJsonTableReference(openJson, context),
         GlobalFunctionTableReference globalFunction when GlobalFunctionRowsets.TryResolve(globalFunction, argument => ScalarExpressionResolver.ResolveScalarType(argument, context.OuterScopes ?? [], context.SourcePath, new ScalarExpressionResolver.ScalarTypeContext(null, context.Catalog.TypeAliases, context.Catalog))) is { } rowset =>
@@ -628,6 +630,38 @@ public static class FromScopeResolver
             new("RANK", new ColumnProvenance.Declared(new SqlType(SqlTypeCategory.Int))),
         };
         return (fullText.Alias?.Value, new ScopeEntry(new ResolvedRelation(QualifiedName: null, columns), IsViewLayer: false));
+    }
+
+    private static (string? Alias, ScopeEntry Entry) ResolveChangeTableReference(
+        SchemaObjectName target, bool isChanges, string? alias, ResolutionContext context)
+    {
+        var columns = new List<ResolvedColumn>
+        {
+            new("SYS_CHANGE_VERSION", new ColumnProvenance.Declared(new SqlType(SqlTypeCategory.BigInt))),
+        };
+        if (isChanges)
+        {
+            columns.Add(new("SYS_CHANGE_CREATION_VERSION", new ColumnProvenance.Declared(new SqlType(SqlTypeCategory.BigInt))));
+            columns.Add(new("SYS_CHANGE_OPERATION", new ColumnProvenance.Declared(new SqlType(SqlTypeCategory.NChar, Length: 1))));
+            columns.Add(new("SYS_CHANGE_COLUMNS", new ColumnProvenance.Declared(new SqlType(SqlTypeCategory.VarBinary, Length: 4100))));
+        }
+
+        columns.Add(new("SYS_CHANGE_CONTEXT", new ColumnProvenance.Declared(new SqlType(SqlTypeCategory.VarBinary, Length: 128))));
+
+        var qualifiedTarget = context.Catalog.StripSelfReferencingDatabasePrefix(context.Catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(target)));
+        if (context.Catalog.Find(qualifiedTarget) is { } table
+            && table.Indexes.FirstOrDefault(i => i.Kind == CatalogIndexKind.PrimaryKey) is { } pk)
+        {
+            foreach (var keyCol in pk.KeyColumns)
+            {
+                if (table.FindColumn(keyCol, context.Catalog.IdentifierComparer) is { Type: { } colType } catalogCol)
+                {
+                    columns.Add(new(catalogCol.Name, new ColumnProvenance.Declared(colType, qualifiedTarget)));
+                }
+            }
+        }
+
+        return (alias, new ScopeEntry(new ResolvedRelation(QualifiedName: null, columns), IsViewLayer: false));
     }
 
     private static (string? Alias, ScopeEntry Entry) ResolveOpenXmlTableReference(OpenXmlTableReference openXml, ResolutionContext context)

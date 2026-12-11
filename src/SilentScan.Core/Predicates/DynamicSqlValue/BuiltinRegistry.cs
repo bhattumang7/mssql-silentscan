@@ -100,6 +100,10 @@ public static class BuiltinRegistry
         yield return ParseName();
         yield return StringEscape();
         yield return Unistr();
+        yield return Concat();
+        yield return ConcatWs();
+        yield return Base64Spec("BASE64_ENCODE", new SqlType(SqlTypeCategory.VarChar, IsMax: true));
+        yield return Base64Spec("BASE64_DECODE", new SqlType(SqlTypeCategory.VarBinary, IsMax: true));
         yield return Replicate();
         yield return Reverse();
         yield return QuoteName();
@@ -445,6 +449,100 @@ public static class BuiltinRegistry
         HoleTransfer: PassThroughSingleArgumentType,
         ReturnType: null,
         ReturnKind: default,
+        UnconditionalFailReason: null);
+
+    private static BuiltinSpec Concat() => new(
+        "CONCAT",
+        Evaluate: call => FoldConcatPieces(separator: null, call.Arguments, call.Site),
+        HoleTransfer: call => FoldConcatPieces(separator: null, call.Arguments, call.Site),
+        ReturnType: null,
+        ReturnKind: default,
+        UnconditionalFailReason: null);
+
+    private static BuiltinSpec ConcatWs() => new(
+        "CONCAT_WS",
+        Evaluate: call => FoldConcatWs(call),
+        HoleTransfer: FoldConcatWs,
+        ReturnType: null,
+        ReturnKind: default,
+        UnconditionalFailReason: null);
+
+    private static BuiltinFoldResult FoldConcatWs(BuiltinCall call) =>
+        call.Arguments.Count >= 3 && TryConcreteText(call.Arguments[0], out var separator)
+            ? FoldConcatPieces(separator, [.. call.Arguments.Skip(1)], call.Site)
+            : new BuiltinFoldResult.Fail(NonLiteralFunctionCall);
+
+    private static BuiltinFoldResult FoldConcatPieces(string? separator, IReadOnlyList<BuiltinArgument> arguments, SourceSpan site)
+    {
+        if (arguments.Count < 2)
+        {
+            return new BuiltinFoldResult.Fail(NonLiteralFunctionCall);
+        }
+
+        var pieces = new List<TemplatePiece>();
+        var pendingText = new System.Text.StringBuilder();
+        for (var i = 0; i < arguments.Count; i++)
+        {
+            if (i > 0 && separator is { Length: > 0 })
+            {
+                pendingText.Append(separator);
+            }
+
+            if (TryConcreteText(arguments[i], out var text))
+            {
+                pendingText.Append(text);
+                continue;
+            }
+
+            if (pendingText.Length > 0)
+            {
+                pieces.Add(new TemplatePiece.Lit(pendingText.ToString(), site, PrefixLength: 0));
+                pendingText.Clear();
+            }
+
+            switch (arguments[i])
+            {
+                case BuiltinArgument.Hole hole:
+                    pieces.Add(new TemplatePiece.Hole(hole.Type, site, hole.Kind));
+                    break;
+                case BuiltinArgument.Unresolved { Type: { } declaredType }:
+                    pieces.Add(new TemplatePiece.Hole(declaredType, site, HoleKind.ArgumentIndependentReturnType));
+                    break;
+                default:
+                    return UnresolvedOrGeneric([arguments[i]]);
+            }
+        }
+
+        if (pendingText.Length > 0 || pieces.Count == 0)
+        {
+            pieces.Add(new TemplatePiece.Lit(pendingText.ToString(), site, PrefixLength: 0));
+        }
+
+        return new BuiltinFoldResult.Ok(pieces);
+    }
+
+    private static bool TryConcreteText(BuiltinArgument argument, out string text)
+    {
+        switch (argument)
+        {
+            case BuiltinArgument.Text t:
+                text = t.Value;
+                return true;
+            case BuiltinArgument.Number n:
+                text = n.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                return true;
+            default:
+                text = string.Empty;
+                return false;
+        }
+    }
+
+    private static BuiltinSpec Base64Spec(string name, SqlType returnType) => new(
+        name,
+        Evaluate: null,
+        HoleTransfer: call => BuiltinFoldResult.OkHole(returnType, call.Site, HoleKind.ArgumentIndependentReturnType),
+        ReturnType: returnType,
+        ReturnKind: HoleKind.ArgumentIndependentReturnType,
         UnconditionalFailReason: null);
 
     private static BuiltinSpec Reverse() => new(
