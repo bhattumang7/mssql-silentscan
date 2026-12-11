@@ -260,4 +260,24 @@ public sealed class BoundedStringBuiltinTruncationLiveOracleTests
         Assert.Equal(8200, finding.ComputedLength);
         Assert.Equal(4000, finding.CapBytes);
     }
+
+    [Fact]
+    public async Task Engine_AndScanner_AgreeOnRegexpReplaceWithStartOccurrenceFlags()
+    {
+        var input = new string('x', 100);
+        var replacement = new string('y', 90);
+        var expr = $"REGEXP_REPLACE('{input}', 'X', '{replacement}', 1, 0, 'i')";
+
+        await using var connection = new SqlConnection(SqlServerOptions.LocalDockerLatest.BuildConnectionString("tempdb"));
+        await connection.OpenAsync();
+        await using var command = new SqlCommand($"SELECT DATALENGTH({expr});", connection);
+        Assert.Equal(8000, Convert.ToInt32(await command.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture));
+
+        var parsed = SqlScriptParser.ParseText("test.sql", $"SELECT {expr};");
+        var finding = Assert.Single(BoundedStringBuiltinTruncationScanner.Scan(parsed));
+        Assert.Equal(BoundedStringBuiltinTruncationFindingKind.ReplaceResultTruncated, finding.Kind);
+        Assert.Equal("REGEXP_REPLACE", finding.FunctionName);
+        Assert.Equal(9000, finding.ComputedLength);
+        Assert.Equal(8000, finding.CapBytes);
+    }
 }

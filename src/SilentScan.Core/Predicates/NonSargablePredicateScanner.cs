@@ -1236,7 +1236,7 @@ public static partial class NonSargablePredicateScanner
             {
                 { Category: SqlTypeCategory.DateTime } => 3,
                 { Category: SqlTypeCategory.SmallDateTime } => 0,
-                { Category: SqlTypeCategory.DateTime2 or SqlTypeCategory.DateTimeOffset or SqlTypeCategory.Time, Scale: { } declared } => declared,
+                { Category: SqlTypeCategory.DateTime2 or SqlTypeCategory.DateTimeOffset or SqlTypeCategory.Time } => type.Scale ?? 7,
                 _ => null,
             };
             if (tableQualifiedName is not { } table || scale is not { } columnScale)

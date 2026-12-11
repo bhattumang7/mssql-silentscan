@@ -138,4 +138,20 @@ public sealed class TemporalBoundaryPrecisionTests
 
         Assert.Empty(findings);
     }
+
+    [Fact]
+    public void UnscaledDateTime2_DefaultsToScale7AndFires()
+    {
+        const string sql = """
+            CREATE TABLE dbo.Events (Id INT NOT NULL PRIMARY KEY, OccurredAt DATETIME2 NOT NULL);
+            SELECT Id FROM dbo.Events WHERE OccurredAt BETWEEN '2024-01-01' AND '2024-12-31 23:59:59.997';
+            """;
+        var parseResult = SqlScriptParser.ParseText("unscaled_dt2.sql", sql);
+        Assert.False(parseResult.HasErrors);
+        var catalog = CatalogBuilder.Build([parseResult]);
+        var lineage = LineageResolver.Resolve(catalog, [parseResult]);
+
+        var finding = Assert.Single(NonSargablePredicateScanner.ScanFull(parseResult, catalog, lineage).TemporalBoundaryFindings);
+        Assert.Equal(7, finding.ColumnScale);
+    }
 }

@@ -52,7 +52,7 @@ public static class BoundedStringBuiltinTruncationScanner
             {
                 CheckReplace(node);
             }
-            else if (string.Equals(name, "REGEXP_REPLACE", StringComparison.OrdinalIgnoreCase) && node.Parameters.Count == 3)
+            else if (string.Equals(name, "REGEXP_REPLACE", StringComparison.OrdinalIgnoreCase) && node.Parameters.Count is >= 3 and <= 6)
             {
                 CheckRegexpReplace(node);
             }
@@ -97,12 +97,42 @@ public static class BoundedStringBuiltinTruncationScanner
 
         private void CheckRegexpReplace(FunctionCall node)
         {
+            if (node.Parameters.Count >= 4
+                && (LiteralComparisonFolder.TryFoldToNumeric(node.Parameters[3]) is not { } start || start != 1m))
+            {
+                return;
+            }
+
+            if (node.Parameters.Count >= 5
+                && (LiteralComparisonFolder.TryFoldToNumeric(node.Parameters[4]) is not { } occurrence || occurrence != 0m))
+            {
+                return;
+            }
+
+            var comparison = StringComparison.Ordinal;
+            if (node.Parameters.Count >= 6)
+            {
+                if (LiteralComparisonFolder.TryFoldToString(node.Parameters[5]) is not { } flags)
+                {
+                    return;
+                }
+
+                if (flags.Contains('i', StringComparison.Ordinal))
+                {
+                    comparison = StringComparison.OrdinalIgnoreCase;
+                }
+                else if (flags != "c")
+                {
+                    return;
+                }
+            }
+
             if (LiteralComparisonFolder.TryFoldToString(node.Parameters[1]) is { } pattern
                 && !pattern.AsSpan().ContainsAny(RegexMetacharacters)
                 && LiteralComparisonFolder.TryFoldToString(node.Parameters[2])?.Contains('\\') == false
                 && !IsMaxLiteral(node.Parameters[2]))
             {
-                CheckSubstitution(node, "REGEXP_REPLACE", () => StringComparison.Ordinal);
+                CheckSubstitution(node, "REGEXP_REPLACE", () => comparison);
             }
         }
 
