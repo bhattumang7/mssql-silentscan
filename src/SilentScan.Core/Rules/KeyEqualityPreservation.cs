@@ -37,20 +37,14 @@ public static class KeyEqualityPreservation
             || (key, other) is (Family.Integer, Family.Decimal) or (Family.Decimal, Family.Integer)
                 or (Family.Approximate, Family.Integer) or (Family.Approximate, Family.Decimal));
 
-    private const string SqlCollationPrefix = "SQL_";
-
     private static bool StringsShareCollation(SqlType keyColumn, SqlType otherOperand) =>
         keyColumn is { IsStringFamily: true, IsLegacyLob: false, Collation: { } keyCollation }
         && otherOperand is { IsStringFamily: true, IsLegacyLob: false, Collation: { } otherCollation }
         && keyCollation.EqualsForType(otherCollation, keyColumn.IsUnicodeString && otherOperand.IsUnicodeString)
-        && (!keyColumn.IsNonUnicodeString || !otherOperand.IsUnicodeString || !IsSqlCollation(keyCollation));
+        && (!keyColumn.IsNonUnicodeString || !otherOperand.IsUnicodeString || !keyCollation.IsSqlFamily);
 
     public static bool UnicodeOperandMergesKeys(SqlType keyColumn) =>
-        keyColumn is { IsNonUnicodeString: true, Collation: { } collation } && IsSqlCollation(collation);
-
-    private const int ExactDigitsInFloat = 15;
-
-    private const int ExactDigitsInReal = 7;
+        keyColumn is { IsNonUnicodeString: true, Collation.IsSqlFamily: true };
 
     public static bool ComparisonMergesKeys(SqlType keyColumn, SqlType otherOperand)
     {
@@ -58,28 +52,16 @@ public static class KeyEqualityPreservation
         {
             return otherOperand.IsStringFamily
                 ? otherOperand.IsUnicodeString && UnicodeOperandMergesKeys(keyColumn)
-                : FamilyOf(otherOperand.Category) != Family.None || ExactDigits(otherOperand) is not null;
+                : FamilyOf(otherOperand.Category) != Family.None || otherOperand.ExactNumericDigits() is not null;
         }
 
         return otherOperand.Category switch
         {
-            SqlTypeCategory.Float => ExactDigits(keyColumn) > ExactDigitsInFloat,
-            SqlTypeCategory.Real => ExactDigits(keyColumn) > ExactDigitsInReal,
+            SqlTypeCategory.Float => keyColumn.ExactNumericDigits() > SqlType.FloatPrecisionDigits,
+            SqlTypeCategory.Real => keyColumn.ExactNumericDigits() > SqlType.RealPrecisionDigits,
             _ => false,
         };
     }
-
-    private static int? ExactDigits(SqlType type) => type.Category switch
-    {
-        SqlTypeCategory.Int => 10,
-        SqlTypeCategory.BigInt or SqlTypeCategory.Money => 19,
-        SqlTypeCategory.SmallMoney => 10,
-        SqlTypeCategory.Decimal => type.Precision,
-        _ => null,
-    };
-
-    private static bool IsSqlCollation(Collation collation) =>
-        collation.Name.StartsWith(SqlCollationPrefix, StringComparison.OrdinalIgnoreCase);
 
     private static Family FamilyOf(SqlTypeCategory category) => category switch
     {

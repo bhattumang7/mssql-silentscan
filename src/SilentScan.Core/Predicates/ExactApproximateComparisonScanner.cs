@@ -10,10 +10,6 @@ public static class ExactApproximateComparisonScanner
 {
     private static readonly IReadOnlyDictionary<string, ResolvedRelation> EmptyResolvedViews = new Dictionary<string, ResolvedRelation>();
 
-    private const int DoubleExactDigits = 15;
-
-    private const int SingleExactDigits = 7;
-
     public static IReadOnlyList<ExactApproximateComparisonFinding> Scan(SqlParseResult parseResult, DatabaseCatalog catalog)
     {
         var rule = CreateRule(parseResult.SourcePath, catalog);
@@ -34,18 +30,8 @@ public static class ExactApproximateComparisonScanner
 
     internal static bool ExceedsApproximateType(SqlType exact, SqlType approximate)
     {
-        var digits = approximate.Category == SqlTypeCategory.Real ? SingleExactDigits : DoubleExactDigits;
-        var exactDigits = exact.Category switch
-        {
-            SqlTypeCategory.Int => 10,
-            SqlTypeCategory.BigInt => 19,
-            SqlTypeCategory.SmallMoney => 10,
-            SqlTypeCategory.Money => 19,
-            SqlTypeCategory.Decimal => exact.Precision,
-            _ => null,
-        };
-
-        return exactDigits > digits;
+        var digits = approximate.Category == SqlTypeCategory.Real ? SqlType.RealPrecisionDigits : SqlType.FloatPrecisionDigits;
+        return exact.ExactNumericDigits() > digits;
     }
 
     internal sealed class Rule(string sourcePath, DatabaseCatalog catalog) : IModuleRule

@@ -393,17 +393,8 @@ public static class ExpressionTypeInferencer
         return new SqlType(SqlTypeCategory.Decimal, Precision: 38, Scale: finalScale);
     }
 
-    private static (int Precision, int Scale)? ExactNumericPrecisionScale(SqlType? type) => type?.Category switch
-    {
-        SqlTypeCategory.TinyInt => (3, 0),
-        SqlTypeCategory.SmallInt => (5, 0),
-        SqlTypeCategory.Int => (10, 0),
-        SqlTypeCategory.BigInt => (19, 0),
-        SqlTypeCategory.SmallMoney => (10, 4),
-        SqlTypeCategory.Money => (19, 4),
-        SqlTypeCategory.Decimal when type.Precision is { } p && type.Scale is { } s => (p, s),
-        _ => null,
-    };
+    private static (int Precision, int Scale)? ExactNumericPrecisionScale(SqlType? type) =>
+        type?.ExactNumericFacets();
 
     private static SqlType? MergeTemporalScale(SqlTypeCategory winnerCategory, SqlType left, SqlType right)
     {
