@@ -253,4 +253,67 @@ public sealed class BuiltinReturnTypeOracleTests : OracleTestFixture
 
         Assert.Empty(mismatches);
     }
+
+    [Fact]
+    public async Task JsonValueSoundexCollationConcatLobAndOversizedBinaryLiteral_MatchEngine()
+    {
+        await using var connection = await OpenConnectionAsync();
+        await using (var createCmd = new SqlCommand(
+            "CREATE TABLE dbo.DerivedMiscSrc (V VARCHAR(100) COLLATE Latin1_General_100_CS_AS NULL, T TEXT NULL);",
+            connection))
+        {
+            await createCmd.ExecuteNonQueryAsync();
+        }
+
+        var bigHex = "0x" + string.Concat(Enumerable.Repeat("41", 8001));
+        var query = $"""
+            SELECT JSON_VALUE(s.V, N'$.a') AS Jv,
+                   SOUNDEX(s.V) AS Sx,
+                   CONCAT(s.T, 'b') AS ConcatText,
+                   {bigHex} AS BigBin
+            FROM dbo.DerivedMiscSrc AS s
+            """;
+
+        await using var describeCmd = new SqlCommand(
+            "SELECT name, system_type_name, max_length, precision, scale, collation_name FROM sys.dm_exec_describe_first_result_set(@sql, NULL, 0);",
+            connection);
+        describeCmd.Parameters.AddWithValue("@sql", query);
+
+        var engineByName = new Dictionary<string, (string? Type, string? Collation)>(StringComparer.OrdinalIgnoreCase);
+        await using (var reader = await describeCmd.ExecuteReaderAsync())
+        {
+            while (await reader.ReadAsync())
+            {
+                var name = reader.GetString(0);
+                var typeName = reader.GetString(1).Split('(')[0];
+                var type = LiveTypeMapper.BuildType(typeName, reader.GetInt16(2), reader.GetByte(3), reader.GetByte(4), collationName: null)?.ToString();
+                var coll = reader.IsDBNull(5) ? null : reader.GetString(5);
+                engineByName[name] = (type, coll);
+            }
+        }
+
+        var types = new Dictionary<string, SqlType?>
+        {
+            ["V"] = new SqlType(SqlTypeCategory.VarChar, Length: 100, Collation: new Collation("Latin1_General_100_CS_AS")),
+            ["T"] = new SqlType(SqlTypeCategory.Text, Collation: new Collation("SQL_Latin1_General_CP1_CI_AS")),
+        };
+        var parser = new TSql170Parser(initialQuotedIdentifiers: true);
+        var fragment = parser.Parse(new StringReader(query), out var errors);
+        Assert.Empty(errors);
+        var spec = (QuerySpecification)((SelectStatement)((TSqlScript)fragment).Batches[0].Statements[0]).QueryExpression;
+        foreach (SelectScalarExpression elem in spec.SelectElements)
+        {
+            var alias = elem.ColumnName!.Value;
+            var resolved = ExpressionTypeInferencer.Resolve(
+                elem.Expression,
+                e => e is ColumnReferenceExpression { MultiPartIdentifier.Identifiers: [.., { } col] } ? types[col.Value] : null,
+                typeAliases: null);
+            var (engineType, engineCollation) = engineByName[alias];
+            Assert.Equal(engineType, Ours(resolved));
+            if (engineCollation is not null)
+            {
+                Assert.Equal(engineCollation, resolved?.Collation?.Name);
+            }
+        }
+    }
 }

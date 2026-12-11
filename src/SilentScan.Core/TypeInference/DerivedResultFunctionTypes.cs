@@ -42,7 +42,7 @@ public static class DerivedResultFunctionTypes
 
     private static readonly HashSet<string> Names = new(StringComparer.OrdinalIgnoreCase)
     {
-        "LAG", "LEAD", "FIRST_VALUE", "LAST_VALUE", "GREATEST", "LEAST", "STR", "REPLICATE", "CONCAT", "CONCAT_WS", "JSON_QUERY", "JSON_MODIFY", "DATETRUNC", "DATE_BUCKET",
+        "LAG", "LEAD", "FIRST_VALUE", "LAST_VALUE", "GREATEST", "LEAST", "STR", "REPLICATE", "CONCAT", "CONCAT_WS", "JSON_QUERY", "JSON_MODIFY", "JSON_VALUE", "SOUNDEX", "DATETRUNC", "DATE_BUCKET",
         "REGEXP_REPLACE", "REGEXP_SUBSTR", "UNISTR", "TERTIARY_WEIGHTS", "BASE64_ENCODE", "BASE64_DECODE",
         DateTime2FromParts, DateTimeOffsetFromParts, "TIMEFROMPARTS",
     };
@@ -330,8 +330,8 @@ public static class DerivedResultFunctionTypes
 
     private static SqlType? ResolveConcat(IReadOnlyList<SqlType?> parts, SqlType? separator)
     {
-        if (parts.Any(p => p is not { IsStringFamily: true, IsLegacyLob: false })
-            || separator is not null and not { IsStringFamily: true, IsLegacyLob: false })
+        if (parts.Any(p => p is not { IsStringFamily: true })
+            || separator is not null and not { IsStringFamily: true })
         {
             return null;
         }
@@ -350,7 +350,7 @@ public static class DerivedResultFunctionTypes
 
         var unicode = all.Any(p => p!.IsUnicodeString);
         var category = unicode ? SqlTypeCategory.NVarChar : SqlTypeCategory.VarChar;
-        if (all.Any(p => p!.IsMax))
+        if (all.Any(p => p!.IsMax || p.IsLegacyLob))
         {
             return new SqlType(category, Collation: collation, IsMax: true);
         }

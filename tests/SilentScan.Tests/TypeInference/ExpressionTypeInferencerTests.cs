@@ -1055,4 +1055,50 @@ public sealed class ExpressionTypeInferencerTests
         Assert.Equal(expectedLength, result!.Length);
         Assert.True(result.LengthKnown);
     }
+
+    [Fact]
+    public void Resolve_JsonValueAndSoundex_PreserveInputCollation()
+    {
+        var typesByName = new Dictionary<string, SqlType?>
+        {
+            ["A"] = new SqlType(SqlTypeCategory.VarChar, Length: 100, Collation: new Collation("Latin1_General_100_CS_AS")),
+        };
+
+        var jsonValue = Resolve("JSON_VALUE(A, '$.a')", typesByName);
+        var soundex = Resolve("SOUNDEX(A)", typesByName);
+
+        Assert.Equal("Latin1_General_100_CS_AS", jsonValue!.Collation?.Name);
+        Assert.Equal("Latin1_General_100_CS_AS", soundex!.Collation?.Name);
+    }
+
+    [Fact]
+    public void Resolve_ConcatWithLegacyLob_PromotesToMaxAndStringAggRejectsLegacyLob()
+    {
+        var typesByName = new Dictionary<string, SqlType?>
+        {
+            ["T"] = new SqlType(SqlTypeCategory.Text),
+            ["NT"] = new SqlType(SqlTypeCategory.NText),
+        };
+
+        var concatText = Resolve("CONCAT(T, 'b')", typesByName);
+        var concatNText = Resolve("CONCAT(NT, 'b')", typesByName);
+        var aggText = Resolve("STRING_AGG(T, ',')", typesByName);
+
+        Assert.Equal(SqlTypeCategory.VarChar, concatText!.Category);
+        Assert.True(concatText.IsMax);
+        Assert.Equal(SqlTypeCategory.NVarChar, concatNText!.Category);
+        Assert.True(concatNText.IsMax);
+        Assert.Null(aggText);
+    }
+
+    [Fact]
+    public void Resolve_OversizedBinaryLiteral_PromotesToVarBinaryMax()
+    {
+        var hex = "0x" + new string('4', 16002);
+        var result = Resolve(hex, new Dictionary<string, SqlType?>());
+
+        Assert.Equal(SqlTypeCategory.VarBinary, result!.Category);
+        Assert.True(result.IsMax);
+        Assert.Null(result.Length);
+    }
 }

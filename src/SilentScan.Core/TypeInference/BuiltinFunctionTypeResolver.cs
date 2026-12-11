@@ -526,7 +526,7 @@ public static class BuiltinFunctionTypeResolver
 
     public static SqlType? ResolveStringAggResult(SqlType? valueType, SqlType? separatorType = null)
     {
-        if (valueType is null)
+        if (valueType is null || valueType.IsLegacyLob || separatorType is { IsLegacyLob: true })
         {
             return null;
         }

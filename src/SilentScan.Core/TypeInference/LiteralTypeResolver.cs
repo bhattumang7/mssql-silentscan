@@ -21,7 +21,7 @@ public static class LiteralTypeResolver
 
         MoneyLiteral => new SqlType(SqlTypeCategory.Money),
 
-        BinaryLiteral b => new SqlType(SqlTypeCategory.VarBinary, Length: Math.Max(1, (b.Value.Length - 1) / 2)),
+        BinaryLiteral b => BinaryType(b),
 
         _ => null,
     };
@@ -29,6 +29,14 @@ public static class LiteralTypeResolver
     private const int MaxNonLobLength = 8000;
 
     private const int MaxNonLobNationalLength = 4000;
+
+    private static SqlType BinaryType(BinaryLiteral literal)
+    {
+        var byteLength = Math.Max(1, (literal.Value.Length - 1) / 2);
+        return byteLength > MaxNonLobLength
+            ? new SqlType(SqlTypeCategory.VarBinary, IsMax: true)
+            : new SqlType(SqlTypeCategory.VarBinary, Length: byteLength);
+    }
 
     private static SqlType StringType(SqlTypeCategory category, StringLiteral literal, int longestSized) =>
         literal.Value.Length > longestSized
