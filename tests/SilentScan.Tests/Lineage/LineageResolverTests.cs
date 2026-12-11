@@ -827,7 +827,7 @@ public sealed class LineageResolverTests
         var view = lineage.Find("dbo.vw_Shapes")!;
         var expr = Assert.IsType<ColumnProvenance.Expression>(view.FindColumn("GeomText")!.Provenance);
 
-        Assert.Null(expr.InferredType);
+        Assert.Equal(new SqlType(SqlTypeCategory.NVarChar, IsMax: true), expr.InferredType);
     }
 
     [Fact]
@@ -866,5 +866,33 @@ public sealed class LineageResolverTests
 
         var seriesView = lineage.Find("dbo.vw_SeriesNull")!;
         Assert.Equal(SqlTypeCategory.Int, ColumnProvenanceAnalysis.TryGetScalarType(seriesView.FindColumn("value")!.Provenance)?.Category);
+    }
+
+    [Fact]
+    public void Resolve_PredictAndVectorSearch_ExposeSourceColumnsAndOutputColumns()
+    {
+        var (_, lineage) = Build(
+            """
+            CREATE TABLE dbo.MlInput (Id INT NOT NULL, Feature REAL NOT NULL);
+            GO
+            CREATE TABLE dbo.VecDocs (DocId INT NOT NULL, Embedding VECTOR(3) NOT NULL);
+            """,
+            """
+            CREATE VIEW dbo.vw_Predict AS
+            SELECT p.Id, p.Score
+            FROM PREDICT(MODEL = @m, DATA = dbo.MlInput AS d) WITH (Score FLOAT) AS p;
+            GO
+            CREATE VIEW dbo.vw_VectorSearch AS
+            SELECT s.DocId, s.distance
+            FROM VECTOR_SEARCH(TABLE = dbo.VecDocs AS d, COLUMN = Embedding, SIMILAR_TO = @v, METRIC = 'cosine', TOP_N = 5) AS s;
+            """);
+
+        var predictView = lineage.Find("dbo.vw_Predict")!;
+        Assert.Equal(SqlTypeCategory.Int, ColumnProvenanceAnalysis.TryGetScalarType(predictView.FindColumn("Id")!.Provenance)?.Category);
+        Assert.Equal(SqlTypeCategory.Float, ColumnProvenanceAnalysis.TryGetScalarType(predictView.FindColumn("Score")!.Provenance)?.Category);
+
+        var vecView = lineage.Find("dbo.vw_VectorSearch")!;
+        Assert.Equal(SqlTypeCategory.Int, ColumnProvenanceAnalysis.TryGetScalarType(vecView.FindColumn("DocId")!.Provenance)?.Category);
+        Assert.Equal(SqlTypeCategory.Float, ColumnProvenanceAnalysis.TryGetScalarType(vecView.FindColumn("distance")!.Provenance)?.Category);
     }
 }

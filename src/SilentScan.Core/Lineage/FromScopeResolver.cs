@@ -315,6 +315,8 @@ public static class FromScopeResolver
                 GlobalFunctionRowsets.ResolveAiGenerateChunks(
                     ScalarExpressionResolver.ResolveScalarType(aiChunks.Source, context.OuterScopes ?? [], context.SourcePath, new ScalarExpressionResolver.ScalarTypeContext(null, context.Catalog.TypeAliases, context.Catalog))),
                 IsViewLayer: false)),
+        PredictTableReference predict => ResolvePredictTableReference(predict, context),
+        VectorSearchTableReference vectorSearch => ResolveVectorSearchTableReference(vectorSearch, context),
         InlineDerivedTable inline => ResolveInlineDerivedTable(inline),
         OpenJsonTableReference openJson => ResolveOpenJsonTableReference(openJson, context),
         GlobalFunctionTableReference globalFunction when GlobalFunctionRowsets.TryResolve(globalFunction, argument => ScalarExpressionResolver.ResolveScalarType(argument, context.OuterScopes ?? [], context.SourcePath, new ScalarExpressionResolver.ScalarTypeContext(null, context.Catalog.TypeAliases, context.Catalog))) is { } rowset =>
@@ -636,6 +638,35 @@ public static class FromScopeResolver
             new("RANK", new ColumnProvenance.Declared(new SqlType(SqlTypeCategory.Int))),
         };
         return (fullText.Alias?.Value, new ScopeEntry(new ResolvedRelation(QualifiedName: null, columns), IsViewLayer: false));
+    }
+
+    private static (string? Alias, ScopeEntry Entry) ResolvePredictTableReference(PredictTableReference predict, ResolutionContext context)
+    {
+        var extra = predict.SchemaDeclarationItems
+            .Where(item => item.ColumnDefinition?.ColumnIdentifier is not null)
+            .Select(item => new ResolvedColumn(
+                item.ColumnDefinition.ColumnIdentifier.Value,
+                SqlTypeReferenceResolver.Resolve(item.ColumnDefinition.DataType, columnCollation: null, context.Catalog.TypeAliases) is { } declared
+                    ? new ColumnProvenance.Declared(declared)
+                    : new ColumnProvenance.Unknown("PREDICT WITH column type could not be resolved")));
+        return ResolveAugmentedTableReference(predict.DataSource, extra, predict.Alias?.Value, context);
+    }
+
+    private static (string? Alias, ScopeEntry Entry) ResolveVectorSearchTableReference(VectorSearchTableReference vectorSearch, ResolutionContext context) =>
+        ResolveAugmentedTableReference(
+            vectorSearch.Table,
+            [new("distance", new ColumnProvenance.Declared(new SqlType(SqlTypeCategory.Float)))],
+            vectorSearch.Alias?.Value,
+            context);
+
+    private static (string? Alias, ScopeEntry Entry) ResolveAugmentedTableReference(
+        TableReference? source, IEnumerable<ResolvedColumn> extraColumns, string? alias, ResolutionContext context)
+    {
+        var columns = source is null
+            ? new List<ResolvedColumn>()
+            : [.. ResolveTableReference(source, context, aliasOverride: null).Entry.Relation.Columns];
+        columns.AddRange(extraColumns);
+        return (alias, new ScopeEntry(new ResolvedRelation(QualifiedName: null, columns), IsViewLayer: false));
     }
 
     private static (string? Alias, ScopeEntry Entry) ResolveChangeTableReference(
