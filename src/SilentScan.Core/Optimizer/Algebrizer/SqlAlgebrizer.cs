@@ -459,6 +459,7 @@ public static class SqlAlgebrizer
             }
 
             var distinctAggCols = CollectDistinctAggregateCols(spec.SelectElements, ctx, scope);
+            var aggInputCols = CollectAggregateInputCols(spec.SelectElements, spec.HavingClause?.SearchCondition, ctx, scope);
             var gbOutputs = new List<ColRefId>(groupByCols);
             var aggOutCol = ctx.ColRefs.AllocateComputed("agg", null, true);
             if (hasAggregates)
@@ -472,7 +473,8 @@ public static class SqlAlgebrizer
                 EquatableList.From(gbOutputs),
                 hasAggregates,
                 hasGroupingSets,
-                distinctAggCols.Count > 0 ? EquatableList.From(distinctAggCols) : null);
+                distinctAggCols.Count > 0 ? EquatableList.From(distinctAggCols) : null,
+                aggInputCols.Count > 0 ? EquatableList.From(aggInputCols) : null);
 
             if (spec.HavingClause?.SearchCondition is { } havingExpr)
             {
@@ -1455,7 +1457,7 @@ public static class SqlAlgebrizer
         AlgebrizerContext ctx,
         BindScope scope)
     {
-        var collector = new DistinctAggregateCollector();
+        var collector = new AggregateCollector(distinctOnly: true);
         foreach (var elem in elements)
         {
             elem.Accept(collector);
@@ -1469,6 +1471,41 @@ public static class SqlAlgebrizer
                 if (!result.Contains(colRef.ColRef))
                 {
                     result.Add(colRef.ColRef);
+                }
+            }
+        }
+
+        return result;
+    }
+
+    private static List<ColRefId> CollectAggregateInputCols(
+        IList<SelectElement> elements,
+        BooleanExpression? havingExpr,
+        AlgebrizerContext ctx,
+        BindScope scope)
+    {
+        var collector = new AggregateCollector(distinctOnly: false);
+        foreach (var elem in elements)
+        {
+            elem.Accept(collector);
+        }
+
+        havingExpr?.Accept(collector);
+
+        var result = new List<ColRefId>();
+        var seen = ColRefSet.Empty;
+        foreach (var fn in collector.Functions)
+        {
+            foreach (var param in fn.Parameters)
+            {
+                var bound = BindScalar(param, ctx, scope);
+                foreach (var colRef in bound.UsedColRefs().ToList())
+                {
+                    if (!seen.Contains(colRef))
+                    {
+                        seen = seen.Add(colRef);
+                        result.Add(colRef);
+                    }
                 }
             }
         }
@@ -1918,14 +1955,14 @@ public static class SqlAlgebrizer
         }
     }
 
-    private sealed class DistinctAggregateCollector : TSqlFragmentVisitor
+    private sealed class AggregateCollector(bool distinctOnly) : TSqlFragmentVisitor
     {
         public List<FunctionCall> Functions { get; } = [];
 
         public override void Visit(FunctionCall node)
         {
             if (node.OverClause is null
-                && node.UniqueRowFilter == UniqueRowFilter.Distinct
+                && (!distinctOnly || node.UniqueRowFilter == UniqueRowFilter.Distinct)
                 && AggregateFunctions.Names.Contains(node.FunctionName.Value))
             {
                 Functions.Add(node);

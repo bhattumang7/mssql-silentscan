@@ -919,4 +919,16 @@ public sealed class OptimizerIrUnitTests
         var prunedInner = Assert.IsType<RelProject>(pruned.Child);
         Assert.DoesNotContain(prunedInner.Assignments, a => a.OutputCol == unusedComp);
     }
+
+    [Fact]
+    public void JoinEliminator_DoesNotEliminateLeftJoinWhenRightColumnIsUsedInAggregate()
+    {
+        var catalog = BuildSampleCatalog();
+        var stmt = ParseSelect("SELECT o.OrderId, COUNT(r.RegionName) AS C FROM dbo.Orders o LEFT JOIN dbo.Regions r ON o.RegionCode = r.RegionCode GROUP BY o.OrderId;");
+        var bound = SqlAlgebrizer.Bind(stmt, catalog);
+        var normalized = QueryNormalizer.Normalize(bound.Root, bound.ColRefs, catalog);
+
+        var props = LogicalPropertyDeriver.Derive(normalized, bound.ColRefs);
+        Assert.Contains(props.Tables, t => t.QualifiedName == "dbo.Regions");
+    }
 }

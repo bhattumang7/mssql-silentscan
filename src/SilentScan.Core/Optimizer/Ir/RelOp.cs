@@ -52,7 +52,8 @@ public sealed record RelGroupBy(
     EquatableList<ColRefId> OutputCols,
     bool HasAggregateExpressions,
     bool HasGroupingSets = false,
-    EquatableList<ColRefId>? DistinctAggCols = null) : RelOp;
+    EquatableList<ColRefId>? DistinctAggCols = null,
+    EquatableList<ColRefId>? AggInputCols = null) : RelOp;
 
 public sealed record RelSort(RelOp Child, EquatableList<ColRefSortKey> OrderBy) : RelOp;
 

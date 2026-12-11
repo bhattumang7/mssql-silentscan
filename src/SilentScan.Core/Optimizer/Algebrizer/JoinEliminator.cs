@@ -57,6 +57,11 @@ public static class JoinEliminator
             case RelGroupBy gb:
             {
                 var req = ColRefSet.From(gb.GroupByCols).Union(ColRefSet.From(gb.OutputCols));
+                if (gb.AggInputCols is { Count: > 0 } aggInputs)
+                {
+                    req = req.Union(ColRefSet.From(aggInputs));
+                }
+
                 var child = EliminateWithRequired(gb.Child, req, colTable, catalog);
 
                 if (child is RelConstTableGet { RowCount: 0 } && gb.GroupByCols.Count > 0)
