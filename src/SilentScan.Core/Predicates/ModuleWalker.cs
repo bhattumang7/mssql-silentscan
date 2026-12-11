@@ -804,6 +804,13 @@ public sealed class ModuleWalker : TSqlFragmentVisitor
         base.ExplicitVisit(node);
     }
 
+    public sealed override void ExplicitVisit(OdbcFunctionCall node)
+    {
+        Dispatch(rule => rule.OnEnterOdbcFunctionCall(node, this));
+
+        base.ExplicitVisit(node);
+    }
+
     public sealed override void ExplicitVisit(RightFunctionCall node)
     {
         Dispatch(rule => rule.OnEnterRightFunctionCall(node, this));

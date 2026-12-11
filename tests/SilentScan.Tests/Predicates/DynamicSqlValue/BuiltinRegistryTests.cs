@@ -121,6 +121,48 @@ public sealed class BuiltinRegistryTests
     }
 
     [Theory]
+    [InlineData("ASCII")]
+    [InlineData("UNICODE")]
+    public void AsciiAndUnicode_ReturnsIntHole(string function)
+    {
+        var holeResult = BuiltinRegistry.Fold(Call(function, new BuiltinArgument.Hole(NVarChar50, HoleKind.UntypedParameter)));
+        Assert.Equal(SqlTypeCategory.Int, OkHole(holeResult).Type.Category);
+    }
+
+    [Theory]
+    [InlineData("a.b.c.d", 2, "c")]
+    [InlineData("dbo.tbl", 1, "tbl")]
+    [InlineData("a.b.c.d", 5, null)]
+    public void ParseName_ExtractsObjectPart(string input, int part, string? expected)
+    {
+        var result = BuiltinRegistry.Fold(Call("PARSENAME", new BuiltinArgument.Text(input), new BuiltinArgument.Number(part)));
+        if (expected is null)
+        {
+            Assert.Equal(SqlTypeCategory.NVarChar, OkHole(result).Type.Category);
+        }
+        else
+        {
+            Assert.Equal(expected, OkText(result));
+        }
+    }
+
+    [Fact]
+    public void StringEscape_Json_EscapesControlAndQuotes()
+    {
+        var result = BuiltinRegistry.Fold(Call("STRING_ESCAPE", new BuiltinArgument.Text("a\"b\\c\n"), new BuiltinArgument.Text("json")));
+
+        Assert.Equal("a\\\"b\\\\c\\n", OkText(result));
+    }
+
+    [Fact]
+    public void Unistr_AsciiText_ReturnsUnescapedText()
+    {
+        var result = BuiltinRegistry.Fold(Call("UNISTR", new BuiltinArgument.Text("hello\\0041")));
+
+        Assert.Equal("helloA", OkText(result));
+    }
+
+    [Theory]
     [InlineData("LEFT", "abcdef", 3, "abc")]
     [InlineData("LEFT", "ab", 5, "ab")]
     [InlineData("RIGHT", "abcdef", 3, "def")]

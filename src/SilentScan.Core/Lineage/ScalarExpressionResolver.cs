@@ -314,6 +314,23 @@ public static class ScalarExpressionResolver
                     : ApplyExplicitCollate(columnRef, BumpDepthIfViewLayer(column.Provenance, entry.IsViewLayer), sourcePath);
             }
 
+            if (identifiers.Count >= 3)
+            {
+                var prefixIdentifiers = new MultiPartIdentifier();
+                for (var i = 0; i < identifiers.Count - 1; i++)
+                {
+                    prefixIdentifiers.Identifiers.Add(identifiers[i]);
+                }
+
+                var prefixProvenance = ResolveColumnReference(
+                    new ColumnReferenceExpression { ColumnType = ColumnType.Regular, MultiPartIdentifier = prefixIdentifiers },
+                    scopeChain, sourcePath, ledger: null, catalog);
+                if (MethodCallTypeResolver.ResolveProperty(ColumnProvenanceAnalysis.TryGetScalarType(prefixProvenance), columnName) is { } propertyType)
+                {
+                    return new ColumnProvenance.Expression(propertyType, [prefixProvenance], sourcePath, columnRef.StartLine);
+                }
+            }
+
             return Unresolved($"unknown table alias '{qualifier}'");
         }
 

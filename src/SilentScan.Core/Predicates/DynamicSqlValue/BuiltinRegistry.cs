@@ -95,6 +95,11 @@ public static class BuiltinRegistry
         yield return Replace();
         yield return Translate();
         yield return Space();
+        yield return FixedTypeSpec("ASCII", HoleKind.ArgumentIndependentReturnType);
+        yield return FixedTypeSpec("UNICODE", HoleKind.ArgumentIndependentReturnType);
+        yield return ParseName();
+        yield return StringEscape();
+        yield return Unistr();
         yield return Replicate();
         yield return Reverse();
         yield return QuoteName();
@@ -329,6 +334,115 @@ public static class BuiltinRegistry
         HoleTransfer: call => call.Arguments is [BuiltinArgument.Number { Value: < 0 }]
             ? new BuiltinFoldResult.Fail(NegativeLength)
             : BuiltinFoldResult.OkHole(new SqlType(SqlTypeCategory.VarChar, LengthKnown: false), call.Site, HoleKind.ArgumentIndependentReturnType),
+        ReturnType: null,
+        ReturnKind: default,
+        UnconditionalFailReason: null);
+
+    private static BuiltinSpec ParseName() => new(
+        "PARSENAME",
+        Evaluate: call =>
+        {
+            if (call.Arguments is not [BuiltinArgument.Text input, BuiltinArgument.Number { Value: >= 1 and <= 4 } part])
+            {
+                return call.Arguments is [BuiltinArgument.Text, BuiltinArgument.Number]
+                    ? BuiltinFoldResult.OkHole(new SqlType(SqlTypeCategory.NVarChar, Length: 128), call.Site, HoleKind.ArgumentIndependentReturnType)
+                    : new BuiltinFoldResult.Fail(NonLiteralFunctionCall);
+            }
+
+            var segments = input.Value.Split('.');
+            if (segments.Length > 4)
+            {
+                return BuiltinFoldResult.OkHole(new SqlType(SqlTypeCategory.NVarChar, Length: 128), call.Site, HoleKind.ArgumentIndependentReturnType);
+            }
+
+            var index = segments.Length - part.Value;
+            return index >= 0 && index < segments.Length
+                ? BuiltinFoldResult.OkText(segments[index], call.Site)
+                : BuiltinFoldResult.OkHole(new SqlType(SqlTypeCategory.NVarChar, Length: 128), call.Site, HoleKind.ArgumentIndependentReturnType);
+        },
+        HoleTransfer: null,
+        ReturnType: new SqlType(SqlTypeCategory.NVarChar, Length: 128),
+        ReturnKind: HoleKind.ArgumentIndependentReturnType,
+        UnconditionalFailReason: null);
+
+    private static BuiltinSpec StringEscape() => new(
+        "STRING_ESCAPE",
+        Evaluate: call =>
+        {
+            if (call.Arguments is not [BuiltinArgument.Text input, BuiltinArgument.Text type]
+                || !string.Equals(type.Value, "json", StringComparison.OrdinalIgnoreCase))
+            {
+                return new BuiltinFoldResult.Fail(NonLiteralFunctionCall);
+            }
+
+            var sb = new System.Text.StringBuilder(input.Value.Length);
+            foreach (var ch in input.Value)
+            {
+                switch (ch)
+                {
+                    case '"': sb.Append("\\\""); break;
+                    case '\\': sb.Append("\\\\"); break;
+                    case '\b': sb.Append("\\b"); break;
+                    case '\f': sb.Append("\\f"); break;
+                    case '\n': sb.Append("\\n"); break;
+                    case '\r': sb.Append("\\r"); break;
+                    case '\t': sb.Append("\\t"); break;
+                    default:
+                        if (ch < ' ')
+                        {
+                            sb.Append(System.Globalization.CultureInfo.InvariantCulture, $"\\u{(int)ch:x4}");
+                        }
+                        else
+                        {
+                            sb.Append(ch);
+                        }
+                        break;
+                }
+            }
+
+            return BuiltinFoldResult.OkText(sb.ToString(), call.Site);
+        },
+        HoleTransfer: null,
+        ReturnType: new SqlType(SqlTypeCategory.NVarChar, IsMax: true),
+        ReturnKind: HoleKind.ArgumentIndependentReturnType,
+        UnconditionalFailReason: null);
+
+    private static BuiltinSpec Unistr() => new(
+        "UNISTR",
+        Evaluate: call =>
+        {
+            if (call.Arguments is not [BuiltinArgument.Text input])
+            {
+                return new BuiltinFoldResult.Fail(NonLiteralFunctionCall);
+            }
+
+            var s = input.Value;
+            var sb = new System.Text.StringBuilder(s.Length);
+            for (var i = 0; i < s.Length; i++)
+            {
+                if (s[i] == '\\' && i + 1 < s.Length)
+                {
+                    if (s[i + 1] == '\\')
+                    {
+                        sb.Append('\\');
+                        i++;
+                        continue;
+                    }
+
+                    if (i + 4 < s.Length && int.TryParse(s.AsSpan(i + 1, 4), System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out var cp))
+                    {
+                        sb.Append((char)cp);
+                        i += 4;
+                        continue;
+                    }
+                }
+
+                sb.Append(s[i]);
+            }
+
+            return BuiltinFoldResult.OkText(sb.ToString(), call.Site);
+        },
+        HoleTransfer: PassThroughSingleArgumentType,
         ReturnType: null,
         ReturnKind: default,
         UnconditionalFailReason: null);

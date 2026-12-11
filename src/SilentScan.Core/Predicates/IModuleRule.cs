@@ -348,6 +348,10 @@ public interface IModuleRule
     {
     }
 
+    void OnEnterOdbcFunctionCall(OdbcFunctionCall node, ModuleWalker walker)
+    {
+    }
+
     void OnEnterRightFunctionCall(RightFunctionCall node, ModuleWalker walker)
     {
     }

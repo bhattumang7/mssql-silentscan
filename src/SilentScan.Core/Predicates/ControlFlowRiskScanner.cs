@@ -412,13 +412,13 @@ public static partial class ControlFlowRiskScanner
                     InspectLagLead(node, walker);
                     break;
                 case "RADIANS" or "DEGREES":
-                    InspectIntegerAngle(node, walker);
+                    InspectIntegerAngle(node, node.FunctionName.Value, node.Parameters, walker);
                     break;
                 case "CHOOSE":
                     InspectChoose(node, walker);
                     break;
-                case "SPACE" or "REPLICATE" or "STUFF":
-                    InspectNullForLiteral(node, walker);
+                case "SPACE" or "REPLICATE" or "STUFF" when node.CallTarget is null:
+                    InspectNullForLiteral(node, node.FunctionName.Value, node.Parameters, walker);
                     break;
                 case "ISNULL":
                     _nullReplaced.UnionWith(node.Parameters);
@@ -432,8 +432,8 @@ public static partial class ControlFlowRiskScanner
                 case "TODATETIMEOFFSET" when node.Parameters.Count == 2:
                     InspectOffsetRelabel(node, walker);
                     break;
-                case "RAND":
-                    InspectRandSeed(node, walker);
+                case "RAND" when node.CallTarget is null:
+                    InspectRandSeed(node, node.Parameters, walker);
                     break;
                 case "HASHBYTES":
                     InspectHashAlgorithm(node, walker);
@@ -442,7 +442,34 @@ public static partial class ControlFlowRiskScanner
                     InspectDayNumberAdded(node, walker);
                     break;
                 case "CEILING" or "ROUND":
-                    InspectRoundedQuotient(node, walker);
+                    InspectRoundedQuotient(node, node.FunctionName.Value, node.Parameters, walker);
+                    break;
+            }
+        }
+
+        public void OnEnterOdbcFunctionCall(OdbcFunctionCall node, ModuleWalker walker)
+        {
+            if (node.Name?.Value is not { } name)
+            {
+                return;
+            }
+
+            switch (name.ToUpperInvariant())
+            {
+                case "RADIANS" or "DEGREES":
+                    InspectIntegerAngle(node, name, node.Parameters, walker);
+                    break;
+                case "SPACE":
+                    InspectNullForLiteral(node, name, node.Parameters, walker);
+                    break;
+                case "REPEAT":
+                    InspectNullForLiteral(node, "REPLICATE", node.Parameters, walker);
+                    break;
+                case "RAND":
+                    InspectRandSeed(node, node.Parameters, walker);
+                    break;
+                case "CEILING" or "ROUND":
+                    InspectRoundedQuotient(node, name, node.Parameters, walker);
                     break;
             }
         }
@@ -597,23 +624,23 @@ public static partial class ControlFlowRiskScanner
                 walker);
         }
 
-        private void InspectRoundedQuotient(FunctionCall node, ModuleWalker walker)
+        private void InspectRoundedQuotient(TSqlFragment node, string functionName, IList<ScalarExpression> parameters, ModuleWalker walker)
         {
-            var isRound = string.Equals(node.FunctionName.Value, "ROUND", StringComparison.OrdinalIgnoreCase);
-            if (node.Parameters.Count != (isRound ? 2 : 1) || (isRound && node.Parameters[1] is not IntegerLiteral))
+            var isRound = string.Equals(functionName, "ROUND", StringComparison.OrdinalIgnoreCase);
+            if (parameters.Count != (isRound ? 2 : 1) || (isRound && parameters[1] is not IntegerLiteral))
             {
                 return;
             }
 
             var context = new ScalarExpressionResolver.ScalarTypeContext(Ledger: null, catalog.TypeAliases, catalog, _declaredVariableTypes);
-            if (IntegerDivisionDetector.Detect(node.Parameters[0], targetHoldsFraction: true, operand => ScalarExpressionResolver.ResolveScalarType(operand, walker.CurrentScopeChain(), sourcePath, context)) is not { } division
+            if (IntegerDivisionDetector.Detect(parameters[0], targetHoldsFraction: true, operand => ScalarExpressionResolver.ResolveScalarType(operand, walker.CurrentScopeChain(), sourcePath, context)) is not { } division
                 || IntegerDivisionDetector.RoundsUpBeforeDividing(division))
             {
                 return;
             }
 
             ReportIntegerQuotient(ControlFlowRiskFindingKind.IntegerQuotientRounded, division,
-                $"Both operands of this division are integers, so the fraction is already cut when {node.FunctionName.Value.ToUpperInvariant()} sees the quotient and it has nothing left to round.",
+                $"Both operands of this division are integers, so the fraction is already cut when {functionName.ToUpperInvariant()} sees the quotient and it has nothing left to round.",
                 walker);
         }
 
@@ -723,9 +750,9 @@ public static partial class ControlFlowRiskScanner
 
         private readonly HashSet<ScalarExpression> _nullReplaced = [];
 
-        private void InspectNullForLiteral(FunctionCall node, ModuleWalker walker)
+        private void InspectNullForLiteral(TSqlFragment node, string functionName, IList<ScalarExpression> parameters, ModuleWalker walker)
         {
-            var offending = (node.FunctionName.Value.ToUpperInvariant(), node.Parameters) switch
+            var offending = (functionName.ToUpperInvariant(), parameters) switch
             {
                 ("SPACE", [var count]) when IsNegativeLiteral(count) => (count, "0"),
                 ("REPLICATE", [_, var count]) when IsNegativeLiteral(count) => (count, "1"),
@@ -734,7 +761,7 @@ public static partial class ControlFlowRiskScanner
                 _ => ((ScalarExpression?)null, ""),
             };
 
-            if (node.CallTarget is not null || offending.Item1 is not { } literal || _nullReplaced.Contains(node))
+            if (offending.Item1 is not { } literal || _nullReplaced.Contains(node))
             {
                 return;
             }
@@ -742,7 +769,7 @@ public static partial class ControlFlowRiskScanner
             Findings.Add(new ControlFlowRiskFinding(
                 ControlFlowRiskFindingKind.StringBuiltinNullForLiteral,
                 CurrentModule(walker), sourcePath, node.StartLine, node.StartColumn,
-                $"{node.FunctionName.Value.ToUpperInvariant()} returns NULL for the argument {GlobalReadAfterResetDetector.TextOf(literal, literal)}.",
+                $"{functionName.ToUpperInvariant()} returns NULL for the argument {GlobalReadAfterResetDetector.TextOf(literal, literal)}.",
                 FindingConfidence.High,
                 RewritableFragmentText: GlobalReadAfterResetDetector.TextOf(literal, literal),
                 FragmentOffsetInModule: walker.OffsetInCurrentModule(literal),
@@ -1164,9 +1191,9 @@ public static partial class ControlFlowRiskScanner
                 ReplacementFragmentText: loadsWithTriggers));
         }
 
-        private void InspectRandSeed(FunctionCall node, ModuleWalker walker)
+        private void InspectRandSeed(TSqlFragment node, IList<ScalarExpression> parameters, ModuleWalker walker)
         {
-            if (node.CallTarget is not null || node.Parameters is not [var seed] || !FollowsRowOrder(seed, walker))
+            if (parameters is not [var seed] || !FollowsRowOrder(seed, walker))
             {
                 return;
             }
@@ -1240,9 +1267,9 @@ public static partial class ControlFlowRiskScanner
                 FragmentOffsetInModule: walker.OffsetInCurrentModule(outer),
                 ReplacementFragmentText: replacement));
 
-        private void InspectIntegerAngle(FunctionCall node, ModuleWalker walker)
+        private void InspectIntegerAngle(TSqlFragment node, string functionName, IList<ScalarExpression> parameters, ModuleWalker walker)
         {
-            if (node.Parameters is not [var argument]
+            if (parameters is not [var argument]
                 || argument is IntegerLiteral { Value: "0" }
                 || !(argument is IntegerLiteral
                     || argument is ColumnReferenceExpression column
@@ -1259,7 +1286,7 @@ public static partial class ControlFlowRiskScanner
             Findings.Add(new ControlFlowRiskFinding(
                 ControlFlowRiskFindingKind.IntegerRadiansDegrees,
                 CurrentModule(walker), sourcePath, node.StartLine, node.StartColumn,
-                $"{node.FunctionName.Value.ToUpperInvariant()} of an integer returns an integer, so the fractional part of the result is dropped.",
+                $"{functionName.ToUpperInvariant()} of an integer returns an integer, so the fractional part of the result is dropped.",
                 FindingConfidence.High,
                 RewritableFragmentText: call,
                 FragmentOffsetInModule: walker.OffsetInCurrentModule(node),

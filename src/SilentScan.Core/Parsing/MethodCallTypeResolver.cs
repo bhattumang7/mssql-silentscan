@@ -112,6 +112,17 @@ public static class MethodCallTypeResolver
             _ => null,
         };
 
+    public static SqlType? ResolveProperty(SqlType? targetType, string propertyName) =>
+        targetType?.Category is SqlTypeCategory.Geometry or SqlTypeCategory.Geography
+            ? propertyName.ToUpperInvariant() switch
+            {
+                "LAT" or "LONG" or "Z" or "M" or "STX" or "STY" or "ENVELOPEANGLE" => SpatialFloat,
+                "HASZ" or "HASM" => SpatialBit,
+                "STSRID" => SpatialInt,
+                _ => null,
+            }
+            : null;
+
     private static SqlType? ResolveSpatialMethod(SqlType selfType, string methodName) =>
         SpatialSelfReturningMethods.Contains(methodName)
             ? selfType

@@ -489,4 +489,16 @@ public sealed class ControlFlowRiskScannerTests
 
         Assert.Contains(findings, f => f.Kind == ControlFlowRiskFindingKind.FormatReturnsNull);
     }
+
+    [Theory]
+    [InlineData("SELECT { fn SPACE(-1) };", ControlFlowRiskFindingKind.StringBuiltinNullForLiteral)]
+    [InlineData("SELECT { fn REPEAT('a', -1) };", ControlFlowRiskFindingKind.StringBuiltinNullForLiteral)]
+    [InlineData("DECLARE @a INT = 1, @b INT = 2; SELECT { fn ROUND(@a / @b, 0) };", ControlFlowRiskFindingKind.IntegerQuotientRounded)]
+    [InlineData("SELECT { fn RADIANS(45) };", ControlFlowRiskFindingKind.IntegerRadiansDegrees)]
+    public void OdbcFunctionCall_EnforcesControlFlowRiskRules(string sql, ControlFlowRiskFindingKind expected)
+    {
+        var findings = Scan(sql, new DatabaseCatalog());
+
+        Assert.Contains(findings, f => f.Kind == expected);
+    }
 }

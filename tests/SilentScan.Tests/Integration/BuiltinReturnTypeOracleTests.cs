@@ -492,4 +492,60 @@ public sealed class BuiltinReturnTypeOracleTests : OracleTestFixture
 
         Assert.Empty(mismatches);
     }
+
+    [Fact]
+    public async Task SpatialProperties_MatchEngine()
+    {
+        const string propScript = """
+            CREATE TABLE dbo.SpatialPropSrc (Geom GEOMETRY NULL, Geog GEOGRAPHY NULL);
+            GO
+            CREATE VIEW dbo.vw_SpatialProps AS
+            SELECT s.Geom.STSrid AS GeomSrid,
+                   s.Geog.Lat AS GeogLat,
+                   s.Geog.Long AS GeogLong,
+                   s.Geog.STSrid AS GeogSrid
+            FROM dbo.SpatialPropSrc AS s;
+            """;
+
+        await using var connection = await OpenConnectionAsync();
+        foreach (var batch in propScript.Split(["\r\nGO\r\n", "\nGO\n"], StringSplitOptions.RemoveEmptyEntries))
+        {
+            await using var cmd = new SqlCommand(batch, connection);
+            await cmd.ExecuteNonQueryAsync();
+        }
+
+        await using var describeCmd = new SqlCommand(
+            "SELECT name, system_type_name, max_length, precision, scale FROM sys.dm_exec_describe_first_result_set(N'SELECT * FROM dbo.vw_SpatialProps', NULL, 0);",
+            connection);
+
+        var engineByName = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        await using (var reader = await describeCmd.ExecuteReaderAsync())
+        {
+            while (await reader.ReadAsync())
+            {
+                var name = reader.GetString(0);
+                var typeName = reader.GetString(1).Split('(')[0];
+                engineByName[name] = LiveTypeMapper.BuildType(typeName, reader.GetInt16(2), reader.GetByte(3), reader.GetByte(4), collationName: null)?.ToString();
+            }
+        }
+
+        var parsed = SqlScriptParser.ParseText("spatialprops.sql", propScript);
+        Assert.False(parsed.HasErrors, string.Join("; ", parsed.Errors.Select(e => e.Message)));
+        var lineage = LineageResolver.Resolve(CatalogBuilder.Build([parsed]), [parsed]);
+        var relation = lineage.Find("dbo.vw_SpatialProps");
+        Assert.NotNull(relation);
+
+        var mismatches = new List<string>();
+        foreach (var (name, engineType) in engineByName)
+        {
+            var col = relation.FindColumn(name);
+            var actual = col is null ? "missing" : Ours(ColumnProvenanceAnalysis.TryGetScalarType(col.Provenance));
+            if (engineType != actual)
+            {
+                mismatches.Add($"{name}: engine {engineType}, ours {actual}");
+            }
+        }
+
+        Assert.Empty(mismatches);
+    }
 }
