@@ -32,7 +32,7 @@ public static class JoinCeCalculator
         double estRows;
         if (join.Predicates.Count == 0)
         {
-            estRows = EstimateCrossJoinRows(leftRows, rightRows, join.Kind, residualSel, options);
+            estRows = JoinCardinalityEstimator.EstimateCrossOrEmptyPredicateJoin(leftRows, rightRows, join.Kind, options, residualSel);
         }
         else
         {
@@ -41,27 +41,6 @@ public static class JoinCeCalculator
 
         var outStats = leftStats.CombineForJoin(rightStats, estRows, join.Kind);
         return (estRows, outStats);
-    }
-
-    private static double EstimateCrossJoinRows(
-        double leftRows,
-        double rightRows,
-        JoinKind kind,
-        double residualSel,
-        CardinalityModelOptions options)
-    {
-        var raw = kind switch
-        {
-            JoinKind.LeftOuter => Math.Max(leftRows, leftRows * rightRows * residualSel),
-            JoinKind.RightOuter => Math.Max(rightRows, leftRows * rightRows * residualSel),
-            JoinKind.FullOuter => Math.Max(Math.Max(leftRows, rightRows), leftRows * rightRows * residualSel),
-            JoinKind.LeftSemi => leftRows * residualSel,
-            JoinKind.RightSemi => rightRows * residualSel,
-            JoinKind.LeftAntiSemi => rightRows > 0.0 ? leftRows * (1.0 - residualSel) : leftRows,
-            JoinKind.RightAntiSemi => leftRows > 0.0 ? rightRows * (1.0 - residualSel) : rightRows,
-            _ => leftRows * rightRows * residualSel,
-        };
-        return CardinalityConstants.ApplyRowFloor(raw, options.DisableOneRowFloor);
     }
 
     private static double EstimatePredicateJoinRows(
@@ -87,14 +66,7 @@ public static class JoinCeCalculator
         }
         else if (options.Estimator == CardinalityEstimator.New)
         {
-            var sorted = predSelectivities.OrderBy(s => s).ToList();
-            innerSel = sorted[0];
-            var exp = 0.5;
-            for (var i = 1; i < sorted.Count && i < 4; i++)
-            {
-                innerSel *= Math.Pow(sorted[i], exp);
-                exp *= 0.5;
-            }
+            innerSel = FilterCardinalityEstimator.CombineAnd(predSelectivities, options);
         }
         else
         {
@@ -115,19 +87,100 @@ public static class JoinCeCalculator
         var innerRows = leftRows * rightRows * innerSel;
         innerRows = ApplyOverPopulatedDimensionAndSelfJoinAdjustments(leftStats, rightStats, join, innerRows, options);
 
-        var raw = join.Kind switch
+        if (join.Kind is JoinKind.LeftSemi or JoinKind.RightSemi or JoinKind.LeftAntiSemi or JoinKind.RightAntiSemi)
         {
-            JoinKind.LeftOuter => Math.Max(leftRows, innerRows),
-            JoinKind.RightOuter => Math.Max(rightRows, innerRows),
-            JoinKind.FullOuter => Math.Max(Math.Max(leftRows, rightRows), innerRows),
-            JoinKind.LeftSemi => Math.Min(leftRows, Math.Max(1.0, innerRows)),
-            JoinKind.RightSemi => Math.Min(rightRows, Math.Max(1.0, innerRows)),
-            JoinKind.LeftAntiSemi => Math.Max(0.0, leftRows - Math.Min(leftRows, innerRows)),
-            JoinKind.RightAntiSemi => Math.Max(0.0, rightRows - Math.Min(rightRows, innerRows)),
-            _ => innerRows,
-        };
+            var filteringRows = EstimateFilteringJoinRows(leftStats, rightStats, join.Predicates, join.Kind, residualSel, options);
+            return CardinalityConstants.ApplyRowFloor(filteringRows, options.DisableOneRowFloor);
+        }
 
-        return CardinalityConstants.ApplyRowFloor(raw, options.DisableOneRowFloor);
+        if (join.Kind is JoinKind.LeftOuter or JoinKind.RightOuter or JoinKind.FullOuter)
+        {
+            var leftAnti = join.Kind is JoinKind.LeftOuter or JoinKind.FullOuter
+                ? EstimateOuterUnmatchedRows(leftStats, rightStats, join.Predicates, isLeftExposed: true, residualSel, options)
+                : 0.0;
+            var rightAnti = join.Kind is JoinKind.RightOuter or JoinKind.FullOuter
+                ? EstimateOuterUnmatchedRows(leftStats, rightStats, join.Predicates, isLeftExposed: false, residualSel, options)
+                : 0.0;
+            var floor = join.Kind switch
+            {
+                JoinKind.LeftOuter => leftRows,
+                JoinKind.RightOuter => rightRows,
+                _ => Math.Max(leftRows, rightRows),
+            };
+            var outerRows = Math.Max(innerRows + leftAnti + rightAnti, floor);
+            return CardinalityConstants.ApplyRowFloor(outerRows, options.DisableOneRowFloor);
+        }
+
+        return CardinalityConstants.ApplyRowFloor(innerRows, options.DisableOneRowFloor);
+    }
+
+    private static double EstimateOuterUnmatchedRows(
+        EngineStatsState leftStats,
+        EngineStatsState rightStats,
+        EquatableList<JoinColPredicate> predicates,
+        bool isLeftExposed,
+        double residualSel,
+        CardinalityModelOptions options)
+    {
+        var exposedRows = isLeftExposed ? Math.Max(1.0, leftStats.RowCount) : Math.Max(1.0, rightStats.RowCount);
+        if (residualSel < 1.0)
+        {
+            var semiKind = isLeftExposed ? JoinKind.LeftSemi : JoinKind.RightSemi;
+            var semiRows = EstimateFilteringJoinRows(leftStats, rightStats, predicates, semiKind, 1.0, options);
+            var matchProb = Math.Clamp((semiRows / exposedRows) * residualSel, 0.0, 1.0);
+            return exposedRows * (1.0 - matchProb);
+        }
+
+        var antiKind = isLeftExposed ? JoinKind.LeftAntiSemi : JoinKind.RightAntiSemi;
+        return EstimateFilteringJoinRows(leftStats, rightStats, predicates, antiKind, 1.0, options);
+    }
+
+    private static double EstimateFilteringJoinRows(
+        EngineStatsState leftStats,
+        EngineStatsState rightStats,
+        EquatableList<JoinColPredicate> predicates,
+        JoinKind joinKind,
+        double residualSel,
+        CardinalityModelOptions options)
+    {
+        var isLeftExposed = joinKind is JoinKind.LeftSemi or JoinKind.LeftAntiSemi;
+        var isAnti = joinKind is JoinKind.LeftAntiSemi or JoinKind.RightAntiSemi;
+        var exposedStats = isLeftExposed ? leftStats : rightStats;
+        var otherStats = isLeftExposed ? rightStats : leftStats;
+        var exposedRows = Math.Max(0.0, exposedStats.RowCount);
+        var otherRows = Math.Max(0.0, otherStats.RowCount);
+        if (otherRows <= 0.0)
+        {
+            return isAnti ? exposedRows : 0.0;
+        }
+
+        var eqPreds = predicates.Where(p => p.Operator == ComparisonOperator.Equal).ToList();
+        double semiSel;
+        if (eqPreds.Count == 0)
+        {
+            semiSel = 1.0;
+        }
+        else
+        {
+            var first = eqPreds[0];
+            var exposedCol = isLeftExposed ? first.LeftCol : first.RightCol;
+            var otherCol = isLeftExposed ? first.RightCol : first.LeftCol;
+            var dExposed = exposedStats.ColumnStats.TryGetValue(exposedCol, out var eInfo)
+                ? Math.Max(1.0, eInfo.DistinctCount)
+                : Math.Max(1.0, Math.Sqrt(Math.Max(1.0, exposedRows)));
+            var dOtherBase = otherStats.ColumnStats.TryGetValue(otherCol, out var oInfo)
+                ? Math.Max(1.0, oInfo.DistinctCount)
+                : Math.Max(1.0, Math.Sqrt(Math.Max(1.0, otherStats.BaseRowCount)));
+            var dOther = otherRows < otherStats.BaseRowCount
+                ? GroupByAndTopCardinalityEstimator.ScaleDistinctCountForFilter(otherStats.BaseRowCount, dOtherBase, otherRows)
+                : dOtherBase;
+            semiSel = CardinalityConstants.ClampSelectivity(Math.Min(dExposed, dOther) / dExposed);
+        }
+
+        semiSel = CardinalityConstants.ClampSelectivity(semiSel * residualSel);
+        return isAnti
+            ? Math.Max(0.0, exposedRows * (1.0 - semiSel))
+            : exposedRows * semiSel;
     }
 
     private static double EstimateSingleJoinPredicateSelectivity(

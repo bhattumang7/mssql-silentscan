@@ -43,7 +43,7 @@ public static class JoinCardinalityEstimator
         var clampedResidual = Math.Clamp(residualSelectivity, 0.0, 1.0);
         if (predicates.Count == 0)
         {
-            return EstimateCrossOrEmptyPredicateJoin(left, right, joinKind, options, clampedResidual);
+            return EstimateCrossOrEmptyPredicateJoin(left.FilteredRows, right.FilteredRows, joinKind, options, clampedResidual);
         }
 
         if (joinKind is JoinKind.LeftOuter or JoinKind.RightOuter or JoinKind.FullOuter)
@@ -61,23 +61,23 @@ public static class JoinCardinalityEstimator
         return CardinalityConstants.ApplyRowFloor(raw, options.DisableOneRowFloor);
     }
 
-    private static double EstimateCrossOrEmptyPredicateJoin(
-        JoinInput left,
-        JoinInput right,
+    internal static double EstimateCrossOrEmptyPredicateJoin(
+        double leftRows,
+        double rightRows,
         JoinKind joinKind,
         CardinalityModelOptions options,
         double residualSelectivity = 1.0)
     {
         var raw = joinKind switch
         {
-            JoinKind.LeftOuter => Math.Max(left.FilteredRows, left.FilteredRows * right.FilteredRows * residualSelectivity),
-            JoinKind.RightOuter => Math.Max(right.FilteredRows, left.FilteredRows * right.FilteredRows * residualSelectivity),
-            JoinKind.FullOuter => Math.Max(Math.Max(left.FilteredRows, right.FilteredRows), left.FilteredRows * right.FilteredRows * residualSelectivity),
-            JoinKind.LeftSemi => left.FilteredRows * residualSelectivity,
-            JoinKind.RightSemi => right.FilteredRows * residualSelectivity,
-            JoinKind.LeftAntiSemi => right.FilteredRows > 0.0 ? left.FilteredRows * (1.0 - residualSelectivity) : left.FilteredRows,
-            JoinKind.RightAntiSemi => left.FilteredRows > 0.0 ? right.FilteredRows * (1.0 - residualSelectivity) : right.FilteredRows,
-            _ => left.FilteredRows * right.FilteredRows * residualSelectivity,
+            JoinKind.LeftOuter => Math.Max(leftRows, leftRows * rightRows * residualSelectivity),
+            JoinKind.RightOuter => Math.Max(rightRows, leftRows * rightRows * residualSelectivity),
+            JoinKind.FullOuter => Math.Max(Math.Max(leftRows, rightRows), leftRows * rightRows * residualSelectivity),
+            JoinKind.LeftSemi => leftRows * residualSelectivity,
+            JoinKind.RightSemi => rightRows * residualSelectivity,
+            JoinKind.LeftAntiSemi => rightRows > 0.0 ? leftRows * (1.0 - residualSelectivity) : leftRows,
+            JoinKind.RightAntiSemi => leftRows > 0.0 ? rightRows * (1.0 - residualSelectivity) : rightRows,
+            _ => leftRows * rightRows * residualSelectivity,
         };
         return CardinalityConstants.ApplyRowFloor(raw, options.DisableOneRowFloor);
     }
