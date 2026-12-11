@@ -41,24 +41,7 @@ public static class GroupByAndSetOpCeCalculator
                 distincts.Add(d);
             }
 
-            if (options.Estimator == CardinalityEstimator.New)
-            {
-                var sorted = distincts.OrderByDescending(d => d).ToList();
-                var combined = sorted[0];
-                var exp = 0.5;
-                for (var i = 1; i < sorted.Count && i < 4; i++)
-                {
-                    combined *= Math.Pow(sorted[i], exp);
-                    exp *= 0.5;
-                }
-
-                estGroups = Math.Min(Math.Max(1.0, childStats.RowCount), combined);
-            }
-            else
-            {
-                var prod = distincts.Aggregate(1.0, (acc, d) => acc * d);
-                estGroups = Math.Min(Math.Max(1.0, childStats.RowCount), prod);
-            }
+            estGroups = GroupByAndTopCardinalityEstimator.CombineDistinctCounts(childStats.RowCount, distincts, options);
         }
         else
         {
@@ -89,11 +72,8 @@ public static class GroupByAndSetOpCeCalculator
             top.Percent,
             top.Offset,
             top.IsVariable,
-            options);
-        if (top.WithTies && estRows > 0.0 && estRows < childStats.RowCount)
-        {
-            estRows = Math.Min(childStats.RowCount, estRows * 1.1);
-        }
+            options,
+            withTies: top.WithTies);
 
         return (estRows, childStats.ScaleRows(estRows));
     }

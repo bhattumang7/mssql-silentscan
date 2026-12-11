@@ -774,19 +774,25 @@ public static class HistogramEvaluator
             var v = Convert.ToDouble(value, CultureInfo.InvariantCulture);
             var lo = Convert.ToDouble(lowKey, CultureInfo.InvariantCulture);
             var hi = Convert.ToDouble(highKey, CultureInfo.InvariantCulture);
-            return hi > lo ? Math.Clamp((v - lo) / (hi - lo), 0.0, 1.0) : 0.5;
+            return hi > lo ? Math.Clamp((v - lo) / (hi - lo), 0.0, 1.0) : (v >= lo ? 1.0 : 0.0);
         }
 
         if (value is DateTime dt && lowKey is DateTime dtLo && highKey is DateTime dtHi)
         {
             var span = (double)(dtHi.Ticks - dtLo.Ticks);
-            return span > 0 ? Math.Clamp((dt.Ticks - dtLo.Ticks) / span, 0.0, 1.0) : 0.5;
+            return span > 0 ? Math.Clamp((dt.Ticks - dtLo.Ticks) / span, 0.0, 1.0) : (dt.Ticks >= dtLo.Ticks ? 1.0 : 0.0);
         }
 
         if (value is DateTimeOffset dto && lowKey is DateTimeOffset dtoLo && highKey is DateTimeOffset dtoHi)
         {
             var span = (double)(dtoHi.UtcTicks - dtoLo.UtcTicks);
-            return span > 0 ? Math.Clamp((dto.UtcTicks - dtoLo.UtcTicks) / span, 0.0, 1.0) : 0.5;
+            return span > 0 ? Math.Clamp((dto.UtcTicks - dtoLo.UtcTicks) / span, 0.0, 1.0) : (dto.UtcTicks >= dtoLo.UtcTicks ? 1.0 : 0.0);
+        }
+
+        if (value is TimeSpan ts && lowKey is TimeSpan tsLo && highKey is TimeSpan tsHi)
+        {
+            var span = (double)(tsHi.Ticks - tsLo.Ticks);
+            return span > 0 ? Math.Clamp((ts.Ticks - tsLo.Ticks) / span, 0.0, 1.0) : (ts.Ticks >= tsLo.Ticks ? 1.0 : 0.0);
         }
 
         if (value is string sVal && lowKey is string sLo && highKey is string sHi)

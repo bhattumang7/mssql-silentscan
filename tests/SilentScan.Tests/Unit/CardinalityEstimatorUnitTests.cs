@@ -1,6 +1,8 @@
 using SilentScan.Core.Catalog;
 using SilentScan.Core.Common;
 using SilentScan.Core.Optimizer.Cardinality;
+using SilentScan.Core.Optimizer.Engine.Cardinality;
+using SilentScan.Core.Optimizer.Ir;
 using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Tests.Unit;
@@ -973,5 +975,37 @@ public sealed class CardinalityEstimatorUnitTests
             new ColumnComparisonPredicate("K", ComparisonOperator.NotEqual, 6),
         ]);
         Assert.Equal(9600.0, FilterCardinalityEstimator.EstimateRows(t, neqAnd, new170), 1);
+    }
+
+    [Fact]
+    public void HistogramInterpolate_EqualBoundsAndTimeSpan_AndGroupBySetOpAlignment()
+    {
+        Assert.Equal(1.0, HistogramEvaluator.InterpolateFraction(10, 10, 10));
+        Assert.Equal(0.0, HistogramEvaluator.InterpolateFraction(5, 10, 10));
+        Assert.Equal(0.25, HistogramEvaluator.InterpolateFraction(TimeSpan.FromHours(3), TimeSpan.FromHours(0), TimeSpan.FromHours(12)), 4);
+
+        var opts = CardinalityModelOptions.New(160);
+        var c1 = new ColRefId(0);
+        var c2 = new ColRefId(1);
+        var stats = new EngineStatsState(
+            rowCount: 10_000.0,
+            baseRowCount: 10_000.0,
+            columnStats: new Dictionary<ColRefId, ColRefStatInfo>
+            {
+                [c1] = new(c1, null, "A", null, 100.0, 0.0, 4.0, false, false),
+                [c2] = new(c2, null, "B", null, 50.0, 0.0, 4.0, false, false),
+            },
+            multiColDensities: [],
+            filteredStats: [],
+            constraints: ConstraintProperty.Empty);
+
+        var (gbRows, _) = GroupByAndSetOpCeCalculator.EstimateGroupBy(stats, [c1, c2], hasGroupingSets: false, opts);
+        var expectedGb = GroupByAndTopCardinalityEstimator.CombineDistinctCounts(10_000.0, [100.0, 50.0], opts);
+        Assert.Equal(expectedGb, gbRows, 6);
+
+        var top = new RelTop(new RelConstTableGet(10_000, EquatableList<ColRefId>.Empty), ConstantCount: 10, Percent: null, Offset: null, IsVariable: false, WithTies: true);
+        var (topRows, _) = GroupByAndSetOpCeCalculator.EstimateTop(stats, top, opts);
+        var expectedTop = GroupByAndTopCardinalityEstimator.EstimateTop(10_000.0, 10, null, null, false, opts, withTies: true);
+        Assert.Equal(expectedTop, topRows, 6);
     }
 }
