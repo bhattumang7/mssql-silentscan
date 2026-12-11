@@ -18,15 +18,15 @@ public static class ExpressionEvaluator
     private const string FnSubstring = "SUBSTRING";
     private const string NonLiteralOther = "non-literal-expression:other";
 
-    private static readonly Dictionary<string, SqlType> GlobalVariableTypes = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly HashSet<string> EnvironmentGlobalVariables = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["@@TRANCOUNT"] = new SqlType(SqlTypeCategory.Int),
-        ["@@ROWCOUNT"] = new SqlType(SqlTypeCategory.Int),
-        ["@@ERROR"] = new SqlType(SqlTypeCategory.Int),
-        ["@@IDENTITY"] = new SqlType(SqlTypeCategory.Decimal, Precision: 38, Scale: 0),
-        ["@@NESTLEVEL"] = new SqlType(SqlTypeCategory.Int),
-        ["@@SPID"] = new SqlType(SqlTypeCategory.SmallInt),
-        ["@@FETCH_STATUS"] = new SqlType(SqlTypeCategory.Int),
+        "@@TRANCOUNT",
+        "@@ROWCOUNT",
+        "@@ERROR",
+        "@@IDENTITY",
+        "@@NESTLEVEL",
+        "@@SPID",
+        "@@FETCH_STATUS",
     };
 
     private static readonly ConditionalWeakTable<ScalarExpression, object> ConditionalGuardIds = [];
@@ -50,7 +50,7 @@ public static class ExpressionEvaluator
             case ParenthesisExpression paren:
                 return Fold(paren.Expression, state, sourcePath, cap, catalog);
 
-            case GlobalVariableExpression { Name: { } globalName } when GlobalVariableTypes.TryGetValue(globalName, out var globalType):
+            case GlobalVariableExpression { Name: { } globalName } when EnvironmentGlobalVariables.Contains(globalName) && BuiltinFunctionTypeResolver.ResolveGlobalVariable(globalName) is { } globalType:
 
                 return new SqlTextValue.Template([new TemplatePiece.Hole(globalType, Span(sourcePath, expression), HoleKind.EnvironmentDependent)]);
 

@@ -61,13 +61,10 @@ public static class SqlTypeReferenceResolver
             SqlDataTypeOption.Vector => ResolveVector(sqlDataType),
             _ when IsStringOrBinaryFamily(category.Value) => ResolveStringOrBinary(category.Value, sqlDataType, collation, unsizedStringOrBinaryDefaultLength),
             _ when category.Value is SqlTypeCategory.Text or SqlTypeCategory.NText => new SqlType(category.Value, Collation: collation),
-            _ when IsFractionalSecondsFamily(category.Value) => ResolveFractionalSeconds(category.Value, sqlDataType),
+            _ when SqlType.IsFractionalSecondsCategory(category.Value) => ResolveFractionalSeconds(category.Value, sqlDataType),
             _ => new SqlType(category.Value),
         };
     }
-
-    private static bool IsFractionalSecondsFamily(SqlTypeCategory category) => category is
-        SqlTypeCategory.Time or SqlTypeCategory.DateTime2 or SqlTypeCategory.DateTimeOffset;
 
     private static SqlType ResolveFractionalSeconds(SqlTypeCategory category, SqlDataTypeReference sqlDataType)
     {

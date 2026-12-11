@@ -596,7 +596,7 @@ public static partial class WriteLossClassifier
     }
 
     private static bool IsStringCast(DataTypeReference dataType) =>
-        dataType is SqlDataTypeReference { SqlDataTypeOption: SqlDataTypeOption.NVarChar or SqlDataTypeOption.NChar or SqlDataTypeOption.VarChar or SqlDataTypeOption.Char };
+        dataType is SqlDataTypeReference sqlType && IsStringTarget(sqlType);
 
     private static bool IsAsciiOnlyTextRendering(ScalarExpression operand, Func<ScalarExpression, SqlType?>? operandType) =>
         Unwrap(operand) is { } inner

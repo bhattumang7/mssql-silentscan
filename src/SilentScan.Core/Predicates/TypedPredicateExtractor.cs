@@ -1384,15 +1384,7 @@ public static class TypedPredicateExtractor
                 return;
             }
 
-            var category = target.SqlDataTypeOption switch
-            {
-                SqlDataTypeOption.Char => SqlTypeCategory.Char,
-                SqlDataTypeOption.NChar => SqlTypeCategory.NChar,
-                SqlDataTypeOption.NVarChar => SqlTypeCategory.NVarChar,
-                SqlDataTypeOption.Binary => SqlTypeCategory.Binary,
-                SqlDataTypeOption.VarBinary => SqlTypeCategory.VarBinary,
-                _ => SqlTypeCategory.VarChar,
-            };
+            var category = Parsing.SqlDataTypeMapper.Map(target.SqlDataTypeOption) ?? SqlTypeCategory.VarChar;
             AddWhereALongerValueCanArrive(
                 new WriteLossFinding(
                     null, conversion, WriteLossKind.LengthTruncation, new SqlType(category, UnspecifiedConversionLength), sourceType,

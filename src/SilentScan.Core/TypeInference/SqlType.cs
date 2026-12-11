@@ -38,8 +38,10 @@ public sealed record SqlType(
     public bool IsLegalLegacyLobConversionTarget =>
         !IsLegacyLob || Collation is not { } collation || (!collation.IsUtf8 && !collation.IsSupplementaryCharacterAware);
 
-    public bool IsFractionalSecondsFamily => Category is SqlTypeCategory.Time
+    public static bool IsFractionalSecondsCategory(SqlTypeCategory category) => category is SqlTypeCategory.Time
         or SqlTypeCategory.DateTime2 or SqlTypeCategory.DateTimeOffset;
+
+    public bool IsFractionalSecondsFamily => IsFractionalSecondsCategory(Category);
 
     public bool IsDateTimeFamily => Category is SqlTypeCategory.Date or SqlTypeCategory.Time
         or SqlTypeCategory.SmallDateTime or SqlTypeCategory.DateTime or SqlTypeCategory.DateTime2
