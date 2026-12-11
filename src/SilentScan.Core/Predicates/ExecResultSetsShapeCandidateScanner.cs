@@ -40,13 +40,19 @@ public static class ExecResultSetsShapeCandidateScanner
             if (resultSetsOption is not
                 {
                     ResultSetsOptionKind: ResultSetsOptionKind.ResultSetsDefined,
-                    Definitions: [InlineResultSetDefinition inlineDefinition, ..],
+                    Definitions: [var firstDefinition, ..],
                 })
             {
                 return;
             }
 
-            if (TryResolveDeclaredColumns(inlineDefinition, catalog) is not { } declaredColumns)
+            var declaredColumns = firstDefinition switch
+            {
+                InlineResultSetDefinition inlineDefinition => TryResolveDeclaredColumns(inlineDefinition, catalog),
+                SchemaObjectResultSetDefinition schemaObjDefinition => TryResolveSchemaObjectColumns(schemaObjDefinition, catalog),
+                _ => null,
+            };
+            if (declaredColumns is null)
             {
                 return;
             }
@@ -78,6 +84,28 @@ public static class ExecResultSetsShapeCandidateScanner
                 }
 
                 declaredColumns.Add(new ExecResultSetsDeclaredColumn(identifier.Value, type));
+            }
+
+            return declaredColumns;
+        }
+
+        private static List<ExecResultSetsDeclaredColumn>? TryResolveSchemaObjectColumns(
+            SchemaObjectResultSetDefinition schemaObjDefinition, DatabaseCatalog catalog)
+        {
+            if (catalog.Find(SchemaObjectNameHelper.Qualify(schemaObjDefinition.Name)) is not { Columns.Count: > 0 } tableOrType)
+            {
+                return null;
+            }
+
+            var declaredColumns = new List<ExecResultSetsDeclaredColumn>(tableOrType.Columns.Count);
+            foreach (var column in tableOrType.Columns)
+            {
+                if (column.Type is null)
+                {
+                    return null;
+                }
+
+                declaredColumns.Add(new ExecResultSetsDeclaredColumn(column.Name, column.Type));
             }
 
             return declaredColumns;

@@ -172,7 +172,7 @@ public static class JoinCeCalculator
         {
             semiSel = 1.0;
         }
-        else
+        else if (eqPreds.Count == 1)
         {
             var first = eqPreds[0];
             var exposedCol = isLeftExposed ? first.LeftCol : first.RightCol;
@@ -185,6 +185,37 @@ public static class JoinCeCalculator
                 : Math.Max(1.0, Math.Sqrt(Math.Max(1.0, otherStats.BaseRowCount)));
             var dOther = otherRows < otherStats.BaseRowCount
                 ? GroupByAndTopCardinalityEstimator.ScaleDistinctCountForFilter(otherStats.BaseRowCount, dOtherBase, otherRows)
+                : dOtherBase;
+            semiSel = CardinalityConstants.ClampSelectivity(Math.Min(dExposed, dOther) / dExposed);
+        }
+        else
+        {
+            var exposedCols = eqPreds.Select(p => isLeftExposed ? p.LeftCol : p.RightCol).ToList();
+            var otherCols = eqPreds.Select(p => isLeftExposed ? p.RightCol : p.LeftCol).ToList();
+            double dExposed;
+            if (exposedStats.TryFindMultiColDensity(exposedCols, out var eDens))
+            {
+                dExposed = Math.Max(1.0, 1.0 / Math.Max(1e-12, eDens));
+            }
+            else
+            {
+                var exposedDistincts = exposedCols.Select(c => exposedStats.ColumnStats.TryGetValue(c, out var info) ? Math.Max(1.0, info.DistinctCount) : Math.Sqrt(Math.Max(1.0, exposedRows))).ToList();
+                dExposed = GroupByAndTopCardinalityEstimator.CombineDistinctCounts(exposedRows, exposedDistincts, options);
+            }
+
+            double dOtherBase;
+            if (otherStats.TryFindMultiColDensity(otherCols, out var oDens))
+            {
+                dOtherBase = Math.Max(1.0, 1.0 / Math.Max(1e-12, oDens));
+            }
+            else
+            {
+                var otherDistincts = otherCols.Select(c => otherStats.ColumnStats.TryGetValue(c, out var info) ? Math.Max(1.0, info.DistinctCount) : Math.Sqrt(Math.Max(1.0, otherStats.BaseRowCount))).ToList();
+                dOtherBase = GroupByAndTopCardinalityEstimator.CombineDistinctCounts(otherStats.BaseRowCount, otherDistincts, options);
+            }
+
+            var dOther = otherRows < otherStats.BaseRowCount
+                ? GroupByAndTopCardinalityEstimator.ScaleDistinctCountForFilter(otherStats.BaseRowCount, dOtherBase, otherRows, options.Estimator)
                 : dOtherBase;
             semiSel = CardinalityConstants.ClampSelectivity(Math.Min(dExposed, dOther) / dExposed);
         }

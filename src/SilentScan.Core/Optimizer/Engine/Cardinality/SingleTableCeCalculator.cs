@@ -329,7 +329,8 @@ public static class SingleTableCeCalculator
         }
 
         var seenConsts = new HashSet<object?>();
-        var sum = 0.0;
+        var itemSels = new List<double>(values.Count);
+        var hasNonConst = false;
         foreach (var v in values)
         {
             if (v is ScaConst c)
@@ -349,24 +350,49 @@ public static class SingleTableCeCalculator
                     continue;
                 }
 
-                sum += EvaluateComparison(stats, colRef, ComparisonOperator.Equal, c.Value, false, colRefs, options);
+                itemSels.Add(EvaluateComparison(stats, colRef, ComparisonOperator.Equal, c.Value, false, colRefs, options));
             }
             else
             {
-                sum += stats.ColumnStats.TryGetValue(colRef, out var info)
+                hasNonConst = true;
+                itemSels.Add(stats.ColumnStats.TryGetValue(colRef, out var info)
                     ? 1.0 / Math.Max(1.0, info.DistinctCount)
-                    : CardinalityConstants.SelectivityEqual;
+                    : CardinalityConstants.SelectivityEqual);
             }
         }
 
-        var clamped = CardinalityConstants.ClampSelectivity(sum);
-        if (!isNot)
+        if (itemSels.Count == 0)
         {
-            return clamped;
+            return 0.0;
         }
 
         var nullFraction = EvaluateNullPredicate(stats, colRef, isNotNull: false);
-        return CardinalityConstants.ClampSelectivity(1.0 - clamped - nullFraction);
+        if (hasNonConst)
+        {
+            if (!isNot)
+            {
+                return FilterCardinalityEstimator.CombineOr(itemSels, options);
+            }
+
+            var notItemSels = new List<double>(itemSels.Count);
+            foreach (var s in itemSels)
+            {
+                notItemSels.Add(CardinalityConstants.ClampSelectivity(1.0 - nullFraction - s));
+            }
+
+            return FilterCardinalityEstimator.CombineAnd(notItemSels, options);
+        }
+
+        var sum = 0.0;
+        foreach (var s in itemSels)
+        {
+            sum += s;
+        }
+
+        var clamped = CardinalityConstants.ClampSelectivity(sum);
+        return isNot
+            ? CardinalityConstants.ClampSelectivity(1.0 - clamped - nullFraction)
+            : clamped;
     }
 
     private static double EvaluateLike(

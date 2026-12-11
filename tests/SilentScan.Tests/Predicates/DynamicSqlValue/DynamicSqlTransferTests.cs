@@ -413,4 +413,17 @@ public sealed class DynamicSqlTransferTests
         Assert.NotNull(script.ArgumentBindings);
         Assert.Equal("@v", script.ArgumentBindings["@p"]);
     }
+
+    [Theory]
+    [InlineData("EXEC sp_executesql 'SELECT 1';")]
+    [InlineData("DECLARE @s VARCHAR(50) = 'SELECT 1'; EXEC sp_executesql @s;")]
+    [InlineData("EXEC sp_executesql N'SELECT 1', '@x INT';")]
+    public void SpExecuteSql_NonUnicodeStatementOrParams_ReportsUnanalyzable(string sql)
+    {
+        Run(sql, out var findings, out var scripts);
+
+        Assert.Empty(scripts);
+        var finding = Assert.Single(findings);
+        Assert.Equal("sp-executesql-non-unicode-argument", finding.Reason);
+    }
 }

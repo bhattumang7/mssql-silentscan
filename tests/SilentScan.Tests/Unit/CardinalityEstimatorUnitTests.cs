@@ -1295,5 +1295,23 @@ public sealed class CardinalityEstimatorUnitTests
                 new JoinColPredicate(dateRef, r2, ComparisonOperator.Equal)));
         var (joinRows, _) = JoinCeCalculator.EstimateJoin(leftJoinStats, rightJoinStats, join, colRefs, opts);
         Assert.Equal(1000.0 * 500.0 * 0.002, joinRows, 4);
+
+        var nonConstIn = new ScaInList(
+            new ScaColRef(statusRef),
+            EquatableList.Of<ScalarOp>(new ScaParam("@p1", intType), new ScaParam("@p2", intType)),
+            IsNot: false);
+        var singleParamSel = 1.0 / stats.ColumnStats[statusRef].DistinctCount;
+        var expectedInOr = FilterCardinalityEstimator.CombineOr([singleParamSel, singleParamSel], opts);
+        Assert.Equal(expectedInOr, SingleTableCeCalculator.EstimateSelectivity(stats, nonConstIn, colRefs, opts), 6);
+
+        var multiColSemiJoin = new RelJoin(
+            new RelGet(table, "o", EquatableList.Of(statusRef, dateRef), bindings),
+            new RelGet(table, "r", EquatableList.Of(r1, r2), EquatableList.Of(new ColumnBinding("Status", r1), new ColumnBinding("OrderDate", r2))),
+            JoinKind.LeftSemi,
+            EquatableList.Of(
+                new JoinColPredicate(statusRef, r1, ComparisonOperator.Equal),
+                new JoinColPredicate(dateRef, r2, ComparisonOperator.Equal)));
+        var (semiRows, _) = JoinCeCalculator.EstimateJoin(leftJoinStats, rightJoinStats, multiColSemiJoin, colRefs, opts);
+        Assert.Equal(1000.0 * (250.0 / 500.0), semiRows, 4);
     }
 }

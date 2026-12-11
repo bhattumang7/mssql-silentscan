@@ -676,12 +676,45 @@ public static class DynamicSqlTransfer
             return;
         }
 
+        var paramsArg = ResolveNamedOrPositionalArgument(procRef.Parameters, index: 1, "@params");
+        if (IsNonUnicodeArgument(statementArg, state, context)
+            || (paramsArg is not null && IsNonUnicodeArgument(paramsArg, state, context)))
+        {
+            context.Findings.Add(Unanalyzable(node, context, "sp-executesql-non-unicode-argument"));
+            return;
+        }
+
         var query = ExpressionEvaluator.Fold(statementArg, state, context.SourcePath, context.Cap, context.Catalog);
         var parameterDeclarationText = ResolveParameterDeclarationText(procRef, state, context);
         var argumentBindings = ResolveArgumentBindings(procRef, parameterDeclarationText, context);
         EmitScriptsOrFinding(query, node, activeGuards, context, parameterDeclarationText, argumentBindings, isExecString: false);
 
         TaintReferencedVariables(node, context, state);
+    }
+
+    private static bool IsNonUnicodeArgument(
+        ScalarExpression expression, Dictionary<string, SqlTextValue> state, TransferContext context)
+    {
+        var scalar = AstUnwrap.Scalar(expression);
+        if (scalar is StringLiteral { IsNational: false })
+        {
+            return true;
+        }
+
+        if (scalar is VariableReference variableRef)
+        {
+            if (state.TryGetValue(variableRef.Name, out var val) && val.DeclaredType is { IsNonUnicodeString: true })
+            {
+                return true;
+            }
+
+            if (context.DeclaredTypes.TryGetValue(variableRef.Name, out var declType) && declType.IsNonUnicodeString)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static Dictionary<string, string>? ResolveArgumentBindings(
