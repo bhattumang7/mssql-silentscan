@@ -210,6 +210,15 @@ public sealed class BuiltinRegistryTests
         Assert.Equal(NVarChar50, hole.Type);
     }
 
+    [Fact]
+    public void Format_ReturnsNVarChar4000Hole()
+    {
+        var hole = OkHole(BuiltinRegistry.Fold(Call("FORMAT", new BuiltinArgument.Number(42), new BuiltinArgument.Text("N0"))));
+
+        Assert.Equal(SqlTypeCategory.NVarChar, hole.Type.Category);
+        Assert.Equal(4000, hole.Type.Length);
+    }
+
     [Theory]
     [InlineData("LEFT", "abcdef", 3, "abc")]
     [InlineData("LEFT", "ab", 5, "ab")]

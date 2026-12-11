@@ -106,6 +106,7 @@ public static class BuiltinRegistry
         yield return Base64Spec("BASE64_DECODE", new SqlType(SqlTypeCategory.VarBinary, IsMax: true));
         yield return IsNullSpec();
         yield return ChooseSpec();
+        yield return FixedTypeSpec("FORMAT", HoleKind.ArgumentIndependentReturnType);
         yield return Replicate();
         yield return Reverse();
         yield return QuoteName();
