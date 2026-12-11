@@ -90,7 +90,7 @@ public static class PlanRegressionAnalyzer
 
     private static readonly int[] SupportedCompatLevels = [100, 110, 120, 130, 140, 150, 160, 170];
 
-    private static readonly (string HintName, Func<CardinalityModelOptions, CardinalityModelOptions> Apply)[] CandidateFixHints =
+    internal static readonly (string HintName, Func<CardinalityModelOptions, CardinalityModelOptions> Apply)[] CandidateFixHints =
     [
         ("ASSUME_FULL_INDEPENDENCE_FOR_FILTER_ESTIMATES", o => o with { FilterStrategy = FilterCombinationStrategy.Independence }),
         ("ASSUME_MIN_SELECTIVITY_FOR_FILTER_ESTIMATES", o => o with { FilterStrategy = FilterCombinationStrategy.MinSelectivity }),
@@ -732,17 +732,9 @@ public static class PlanRegressionAnalyzer
         CostModelContext ctx,
         double activeRowGoal)
     {
-        double groups;
-        if ((plan.Details.GroupByColumns?.Count ?? 0) == 0)
-        {
-            groups = 1.0;
-        }
-        else
-        {
-            var compiledChildRows = plan.Children.Count > 0 ? Math.Max(1.0, plan.Children[0].EstimatedRows) : 1.0;
-            var growthRatio = child.EstimatedRows > compiledChildRows ? child.EstimatedRows / compiledChildRows : 1.0;
-            groups = Math.Min(child.EstimatedRows, Math.Max(1.0, plan.EstimatedRows * growthRatio));
-        }
+        var groups = (plan.Details.GroupByColumns?.Count ?? 0) == 0
+            ? 1.0
+            : EstimateGroupCount(plan, child);
 
         var childGoal = activeRowGoal > 0.0
             ? PhysicalProperties.CalculateChildRowGoal(child.EstimatedRows, groups, activeRowGoal)
@@ -758,9 +750,7 @@ public static class PlanRegressionAnalyzer
         PhysicalPlanNode child,
         CostModelContext ctx)
     {
-        var compiledChildRows = plan.Children.Count > 0 ? Math.Max(1.0, plan.Children[0].EstimatedRows) : 1.0;
-        var growthRatio = child.EstimatedRows > compiledChildRows ? child.EstimatedRows / compiledChildRows : 1.0;
-        var groups = Math.Min(child.EstimatedRows, Math.Max(1.0, plan.EstimatedRows * growthRatio));
+        var groups = EstimateGroupCount(plan, child);
         var grantKb = CapCompiledGrantKb(plan.Details.CompiledMemoryGrantKb, ctx);
         var cost = OperatorCostModel.CostHashAggregate(
             child.Cost,
@@ -769,6 +759,13 @@ public static class PlanRegressionAnalyzer
             ctx,
             new HashAggregateOptions(plan.AverageRowBytes, plan.Details.KeyColumnCount, plan.Details.HasAggregateExpressions, grantKb, plan.IsBatchMode));
         return (groups, cost);
+    }
+
+    private static double EstimateGroupCount(PhysicalPlanNode plan, PhysicalPlanNode child)
+    {
+        var compiledChildRows = plan.Children.Count > 0 ? Math.Max(1.0, plan.Children[0].EstimatedRows) : 1.0;
+        var growthRatio = child.EstimatedRows > compiledChildRows ? child.EstimatedRows / compiledChildRows : 1.0;
+        return Math.Min(child.EstimatedRows, Math.Max(1.0, plan.EstimatedRows * growthRatio));
     }
 
     private static double? CapCompiledGrantKb(double compiledGrantKb, CostModelContext ctx)
@@ -955,9 +952,7 @@ public static class PlanRegressionAnalyzer
 
         if (cmp.Operator == ComparisonOperator.Equal)
         {
-            var distinct = stat is not null
-                ? HistogramEvaluator.DistinctCount(stat, Math.Max(1.0, table.RowCount ?? 1.0))
-                : 1.0;
+            var distinct = HistogramEvaluator.DistinctCount(stat!, Math.Max(1.0, table.RowCount ?? 1.0));
             return Math.Max(1.0, ascRows / Math.Max(1.0, distinct));
         }
 
@@ -1224,7 +1219,7 @@ public static class PlanRegressionAnalyzer
             && currentOptions.UseFineHistogramJoinAlignment == targetOptions.UseFineHistogramJoinAlignment
             && currentOptions.DisableRedundantFilterJoinAdjustment == targetOptions.DisableRedundantFilterJoinAdjustment
             && currentOptions.ForceMstvfOneRow == targetOptions.ForceMstvfOneRow
-            && currentOptions.MstvfRowOverride == targetOptions.MstvfRowOverride)
+            && NullableDoubleEquals(currentOptions.MstvfRowOverride, targetOptions.MstvfRowOverride))
         {
             return false;
         }
@@ -1745,35 +1740,9 @@ public static class PlanRegressionAnalyzer
         return (improvedOrDataDependent, false, null);
     }
 
-    private sealed class SelectStatementCollector : TSqlFragmentVisitor
+    private sealed class SelectStatementCollector : ModuleScopedVisitor
     {
-        private string? _moduleName;
-
         public List<(TSqlStatement Statement, string? ModuleName)> Statements { get; } = [];
-
-        public override void ExplicitVisit(CreateProcedureStatement node) => VisitModule(node.ProcedureReference.Name, () => node.AcceptChildren(this));
-
-        public override void ExplicitVisit(AlterProcedureStatement node) => VisitModule(node.ProcedureReference.Name, () => node.AcceptChildren(this));
-
-        public override void ExplicitVisit(CreateOrAlterProcedureStatement node) => VisitModule(node.ProcedureReference.Name, () => node.AcceptChildren(this));
-
-        public override void ExplicitVisit(CreateFunctionStatement node) => VisitModule(node.Name, () => node.AcceptChildren(this));
-
-        public override void ExplicitVisit(AlterFunctionStatement node) => VisitModule(node.Name, () => node.AcceptChildren(this));
-
-        public override void ExplicitVisit(CreateOrAlterFunctionStatement node) => VisitModule(node.Name, () => node.AcceptChildren(this));
-
-        public override void ExplicitVisit(CreateViewStatement node) => VisitModule(node.SchemaObjectName, () => node.AcceptChildren(this));
-
-        public override void ExplicitVisit(AlterViewStatement node) => VisitModule(node.SchemaObjectName, () => node.AcceptChildren(this));
-
-        public override void ExplicitVisit(CreateOrAlterViewStatement node) => VisitModule(node.SchemaObjectName, () => node.AcceptChildren(this));
-
-        public override void ExplicitVisit(CreateTriggerStatement node) => VisitModule(node.Name, () => node.AcceptChildren(this));
-
-        public override void ExplicitVisit(AlterTriggerStatement node) => VisitModule(node.Name, () => node.AcceptChildren(this));
-
-        public override void ExplicitVisit(CreateOrAlterTriggerStatement node) => VisitModule(node.Name, () => node.AcceptChildren(this));
 
         public override void ExplicitVisit(SelectStatement node)
         {
@@ -1782,35 +1751,25 @@ public static class PlanRegressionAnalyzer
                 return;
             }
 
-            Statements.Add((node, _moduleName));
+            Statements.Add((node, CurrentModuleName));
         }
 
         public override void ExplicitVisit(InsertStatement node)
         {
             if (node.InsertSpecification?.InsertSource is SelectInsertSource)
             {
-                Statements.Add((node, _moduleName));
+                Statements.Add((node, CurrentModuleName));
             }
         }
 
-        public override void ExplicitVisit(UpdateStatement node) => Statements.Add((node, _moduleName));
+        public override void ExplicitVisit(UpdateStatement node) => Statements.Add((node, CurrentModuleName));
 
-        public override void ExplicitVisit(DeleteStatement node) => Statements.Add((node, _moduleName));
+        public override void ExplicitVisit(DeleteStatement node) => Statements.Add((node, CurrentModuleName));
 
-        public override void ExplicitVisit(MergeStatement node) => Statements.Add((node, _moduleName));
-
-        private void VisitModule(SchemaObjectName? name, Action visitChildren)
-        {
-            var previous = _moduleName;
-            _moduleName = name is null ? null : SchemaObjectNameHelper.Qualify(name);
-            try
-            {
-                visitChildren();
-            }
-            finally
-            {
-                _moduleName = previous;
-            }
-        }
+        public override void ExplicitVisit(MergeStatement node) => Statements.Add((node, CurrentModuleName));
     }
+
+    private static bool NullableDoubleEquals(double? left, double? right) =>
+        (left is null && right is null)
+        || (left is { } l && right is { } r && Math.Abs(l - r) < 1e-9);
 }

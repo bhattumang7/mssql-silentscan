@@ -183,8 +183,11 @@ public static partial class ControlFlowRiskScanner
 
         private static string CurrentModule(ModuleWalker walker) => walker.CurrentProcScope ?? "(batch)";
 
+        private const string CryptGenRandomName = "CRYPT_GEN_RANDOM";
+        private const string HashBytesName = "HASHBYTES";
+
         private static readonly HashSet<string> NonDeterministicFunctionNames =
-            new(StringComparer.OrdinalIgnoreCase) { "NEWID", "RAND", "CRYPT_GEN_RANDOM" };
+            new(StringComparer.OrdinalIgnoreCase) { "NEWID", "RAND", CryptGenRandomName };
 
         private NamedTableReference? _currentTable;
 
@@ -435,7 +438,7 @@ public static partial class ControlFlowRiskScanner
                 case "RAND" when node.CallTarget is null:
                     InspectRandSeed(node, node.Parameters, walker);
                     break;
-                case "HASHBYTES":
+                case HashBytesName:
                     InspectHashAlgorithm(node, walker);
                     break;
                 case "DATEADD":
@@ -869,7 +872,7 @@ public static partial class ControlFlowRiskScanner
 
         private static readonly HashSet<string> OpaqueByteFunctions = new(StringComparer.OrdinalIgnoreCase)
         {
-            "HASHBYTES", "CRYPT_GEN_RANDOM", "COMPRESS", "ENCRYPTBYKEY", "ENCRYPTBYPASSPHRASE", "ENCRYPTBYCERT", "ENCRYPTBYASYMKEY",
+            HashBytesName, CryptGenRandomName, "COMPRESS", "ENCRYPTBYKEY", "ENCRYPTBYPASSPHRASE", "ENCRYPTBYCERT", "ENCRYPTBYASYMKEY",
             "MIN_ACTIVE_ROWVERSION",
         };
 
@@ -925,7 +928,7 @@ public static partial class ControlFlowRiskScanner
         private int? ByteLength(ScalarExpression source, ModuleWalker walker)
         {
             if (source is FunctionCall { CallTarget: null, Parameters: [StringLiteral algorithm, _] } call
-                && call.FunctionName.Value.Equals("HASHBYTES", StringComparison.OrdinalIgnoreCase))
+                && call.FunctionName.Value.Equals(HashBytesName, StringComparison.OrdinalIgnoreCase))
             {
                 return algorithm.Value.ToUpperInvariant() switch
                 {
@@ -977,22 +980,29 @@ public static partial class ControlFlowRiskScanner
 
         private static bool HasUnescapedTimeSeparator(string format)
         {
-            for (var i = 0; i < format.Length; i++)
+            var i = 0;
+            while (i < format.Length)
             {
                 var current = format[i];
                 if (current == '\\')
                 {
-                    i++;
+                    i += 2;
+                    continue;
                 }
-                else if (current is '\'' or '"')
+
+                if (current is '\'' or '"')
                 {
                     var closing = format.IndexOf(current, i + 1);
-                    i = closing < 0 ? format.Length : closing;
+                    i = closing < 0 ? format.Length : closing + 1;
+                    continue;
                 }
-                else if (current == 'H' || (current is ':' or '.' or ' ' && format.Length > 1))
+
+                if (current == 'H' || (current is ':' or '.' or ' ' && format.Length > 1))
                 {
                     return true;
                 }
+
+                i++;
             }
 
             return false;
@@ -1060,7 +1070,7 @@ public static partial class ControlFlowRiskScanner
 
         private static (string Algorithm, ScalarExpression Input)? HashCall(ScalarExpression expression) =>
             expression is FunctionCall { Parameters: [StringLiteral algorithm, var input] } call
-                && call.FunctionName.Value.Equals("HASHBYTES", StringComparison.OrdinalIgnoreCase)
+                && call.FunctionName.Value.Equals(HashBytesName, StringComparison.OrdinalIgnoreCase)
                     ? (algorithm.Value, input)
                     : null;
 
@@ -1329,7 +1339,7 @@ public static partial class ControlFlowRiskScanner
             public override void Visit(FunctionCall node)
             {
                 Found |= node.FunctionName.Value.Equals("NEWID", StringComparison.OrdinalIgnoreCase)
-                    || node.FunctionName.Value.Equals("CRYPT_GEN_RANDOM", StringComparison.OrdinalIgnoreCase);
+                    || node.FunctionName.Value.Equals(CryptGenRandomName, StringComparison.OrdinalIgnoreCase);
             }
         }
 
@@ -1475,7 +1485,7 @@ public static partial class ControlFlowRiskScanner
             public override void Visit(FunctionCall node)
             {
                 random |= node.FunctionName.Value.Equals("NEWID", StringComparison.OrdinalIgnoreCase)
-                    || node.FunctionName.Value.Equals("CRYPT_GEN_RANDOM", StringComparison.OrdinalIgnoreCase);
+                    || node.FunctionName.Value.Equals(CryptGenRandomName, StringComparison.OrdinalIgnoreCase);
             }
 
             public override void Visit(ColumnReferenceExpression node) => column = true;
@@ -1549,13 +1559,14 @@ public static partial class ControlFlowRiskScanner
                 case IIfCall iif:
                     InspectBranchMerge(iif, [iif.ThenExpression, iif.ElseExpression], walker);
                     return;
+                case SimpleCaseExpression simpleCase:
+                    InspectSimpleCase(simpleCase, walker);
+                    return;
             }
+        }
 
-            if (node is not SimpleCaseExpression simpleCase)
-            {
-                return;
-            }
-
+        private void InspectSimpleCase(SimpleCaseExpression simpleCase, ModuleWalker walker)
+        {
             InspectBranchMerge(simpleCase, [.. simpleCase.WhenClauses.Select(clause => clause.ThenExpression), .. simpleCase.ElseExpression is { } other ? [other] : Array.Empty<ScalarExpression>()], walker);
 
             if (simpleCase.ElseExpression is null && !WhenValuesCoverInputDomain(simpleCase, walker))

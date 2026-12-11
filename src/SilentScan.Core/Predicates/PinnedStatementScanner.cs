@@ -74,34 +74,8 @@ public static class PinnedStatementScanner
         int? targetLevel,
         bool? targetLegacyCe,
         List<PinnedStatementInfo> findings,
-        string? initialModuleName = null) : TSqlFragmentVisitor
+        string? initialModuleName = null) : ModuleScopedVisitor(initialModuleName)
     {
-        private string? _moduleName = initialModuleName;
-
-        public override void ExplicitVisit(CreateProcedureStatement node) => VisitModule(node.ProcedureReference.Name, () => node.AcceptChildren(this));
-
-        public override void ExplicitVisit(AlterProcedureStatement node) => VisitModule(node.ProcedureReference.Name, () => node.AcceptChildren(this));
-
-        public override void ExplicitVisit(CreateOrAlterProcedureStatement node) => VisitModule(node.ProcedureReference.Name, () => node.AcceptChildren(this));
-
-        public override void ExplicitVisit(CreateFunctionStatement node) => VisitModule(node.Name, () => node.AcceptChildren(this));
-
-        public override void ExplicitVisit(AlterFunctionStatement node) => VisitModule(node.Name, () => node.AcceptChildren(this));
-
-        public override void ExplicitVisit(CreateOrAlterFunctionStatement node) => VisitModule(node.Name, () => node.AcceptChildren(this));
-
-        public override void ExplicitVisit(CreateViewStatement node) => VisitModule(node.SchemaObjectName, () => node.AcceptChildren(this));
-
-        public override void ExplicitVisit(AlterViewStatement node) => VisitModule(node.SchemaObjectName, () => node.AcceptChildren(this));
-
-        public override void ExplicitVisit(CreateOrAlterViewStatement node) => VisitModule(node.SchemaObjectName, () => node.AcceptChildren(this));
-
-        public override void ExplicitVisit(CreateTriggerStatement node) => VisitModule(node.Name, () => node.AcceptChildren(this));
-
-        public override void ExplicitVisit(AlterTriggerStatement node) => VisitModule(node.Name, () => node.AcceptChildren(this));
-
-        public override void ExplicitVisit(CreateOrAlterTriggerStatement node) => VisitModule(node.Name, () => node.AcceptChildren(this));
-
         public override void ExplicitVisit(SelectStatement node)
         {
             InspectStatement(node, node.OptimizerHints);
@@ -159,7 +133,7 @@ public static class PinnedStatementScanner
 
         private void InspectStatement(TSqlFragment node, IList<OptimizerHint> inlineHints)
         {
-            var model = environment.ForStatement(node, inlineHints, _moduleName);
+            var model = environment.ForStatement(node, inlineHints, CurrentModuleName);
             var featurePinDescriptions = CollectFeaturePinDescriptions(model);
             if (!model.PinsOptimizerLevel && !model.PinsEstimator && featurePinDescriptions.Count == 0 && model.Source is HintSource.Inline)
             {
@@ -247,20 +221,6 @@ public static class PinnedStatementScanner
                 _ => "inline",
             };
             return $"{string.Join(", ", parts)} ({sourceLabel})";
-        }
-
-        private void VisitModule(SchemaObjectName? name, Action visitChildren)
-        {
-            var previous = _moduleName;
-            _moduleName = name is null ? null : SchemaObjectNameHelper.Qualify(name);
-            try
-            {
-                visitChildren();
-            }
-            finally
-            {
-                _moduleName = previous;
-            }
         }
     }
 }

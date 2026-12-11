@@ -25,21 +25,9 @@ public static partial class WriteLossClassifier
 
         var literal = Unwrap(sourceExpression) as Literal;
 
-        var collated = target.IsStringFamily && target.Collation is null && defaultCollation is not null
-            ? target with { Collation = defaultCollation }
-            : target;
-        var effectiveSource = source.IsStringFamily && source.Collation is null && defaultCollation is not null
-            ? source with { Collation = defaultCollation }
-            : source;
-        Func<ScalarExpression, SqlType?>? effectiveOperandType = operandType is not null && defaultCollation is not null
-            ? expr =>
-            {
-                var resolved = operandType(expr);
-                return resolved is { IsStringFamily: true, Collation: null }
-                    ? resolved with { Collation = defaultCollation }
-                    : resolved;
-            }
-            : operandType;
+        var collated = ApplyDefaultCollation(target, defaultCollation);
+        var effectiveSource = ApplyDefaultCollation(source, defaultCollation);
+        var effectiveOperandType = WrapOperandTypeWithDefaultCollation(operandType, defaultCollation);
 
         if (IsUnicodeReplacementRisk(collated, effectiveSource, literal)
             && !IsProvablyRepresentable(collated, sourceExpression, effectiveOperandType)
@@ -94,6 +82,18 @@ public static partial class WriteLossClassifier
             ? Predicates.WriteLossKind.TextConversionPrecisionLoss
             : null;
     }
+
+    private static SqlType ApplyDefaultCollation(SqlType type, Collation? defaultCollation) =>
+        type.IsStringFamily && type.Collation is null && defaultCollation is not null
+            ? type with { Collation = defaultCollation }
+            : type;
+
+    private static Func<ScalarExpression, SqlType?>? WrapOperandTypeWithDefaultCollation(
+        Func<ScalarExpression, SqlType?>? operandType,
+        Collation? defaultCollation) =>
+        operandType is not null && defaultCollation is not null
+            ? expr => operandType(expr) is { } resolved ? ApplyDefaultCollation(resolved, defaultCollation) : null
+            : operandType;
 
     [System.Text.RegularExpressions.GeneratedRegex(
         @"\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?\s*[+-](?!00:00)(?:0\d|1[0-4]):[0-5]\d\s*$", System.Text.RegularExpressions.RegexOptions.None, matchTimeoutMilliseconds: 100)]

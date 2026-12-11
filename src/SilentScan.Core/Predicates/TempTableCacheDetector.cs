@@ -20,19 +20,24 @@ internal static class TempTableCacheDetector
             }
             else
             {
-                foreach (var changed in ConstantExecStatements(statement).Prepend(statement).Select(ChangedTable))
-                {
-                    if (changed is not null && tables.TryGetValue(changed, out var statements))
-                    {
-                        statements.Add(statement);
-                    }
-                }
+                RecordChangedTable(statement, tables);
             }
         }
 
         return tables
             .Where(table => table.Value.Count > 1)
             .Select(table => (table.Value[1], table.Key));
+    }
+
+    private static void RecordChangedTable(TSqlStatement statement, Dictionary<string, List<TSqlStatement>> tables)
+    {
+        foreach (var changed in ConstantExecStatements(statement).Prepend(statement).Select(ChangedTable))
+        {
+            if (changed is not null && tables.TryGetValue(changed, out var statements))
+            {
+                statements.Add(statement);
+            }
+        }
     }
 
     private static IEnumerable<TSqlStatement> Unconditional(IEnumerable<TSqlStatement> statements) =>

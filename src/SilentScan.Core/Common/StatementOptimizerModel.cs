@@ -175,8 +175,11 @@ public sealed class StatementOptimizerModel
             return known is { } value ? [value] : [false, true];
         }
 
-        IEnumerable<bool> GlobalFlag(int flag, bool statementSupplied) =>
-            Options(statementSupplied, _environment.GlobalTraceFlags is { } flags ? flags.Contains(flag) : null);
+        IEnumerable<bool> GlobalFlag(int flag, bool statementSupplied)
+        {
+            bool? globalFlag = _environment.GlobalTraceFlags is { } flags ? flags.Contains(flag) : null;
+            return Options(statementSupplied, globalFlag);
+        }
 
         var combinations =
             from hotfixTraceFlag in GlobalFlag(GlobalHotfixTraceFlag, _statementTraceFlags.Contains(GlobalHotfixTraceFlag))

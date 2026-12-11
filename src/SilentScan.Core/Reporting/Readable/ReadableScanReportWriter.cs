@@ -1042,55 +1042,71 @@ public static class ReadableScanReportWriter
             })]);
     }
 
-    private static IEnumerable<ReadableBlock> LevelSemantics(ScanReport report, int level, string? pathBase)
+    private static IEnumerable<ReadableBlock> LevelSemantics(ScanReport report, int level, string? pathBase) =>
+        RuleSummarySection<LevelSemanticsFinding>(
+            report,
+            nameof(LevelSemanticsScanner),
+            level,
+            pathBase,
+            "Conversions and arithmetic whose result depends on the database compatibility level",
+            "Each expression returns a different value, or NULL, or an error, depending on whether the database compatibility level is below 130. The level is a database setting, so the result changes without any code change when the database level is raised.",
+            "Expression",
+            f => f.RuleId,
+            f => f.SourcePath,
+            f => f.Line,
+            f => f.Expression,
+            LevelSemanticsText.Message);
+
+    private static IEnumerable<ReadableBlock> CompatibilityPerformance(ScanReport report, int level, string? pathBase) =>
+        RuleSummarySection<CompatibilityPerformanceFinding>(
+            report,
+            nameof(CompatibilityPerformanceScanner),
+            level,
+            pathBase,
+            "Plan-shape and estimate behaviours gated by compatibility level",
+            "These plan-shape and fixed-estimate rules change deterministically at the named compatibility level.",
+            "Target",
+            f => f.RuleId,
+            f => f.SourcePath,
+            f => f.Line,
+            f => f.TargetName,
+            CompatibilityPerformanceText.Message);
+
+    private static IEnumerable<ReadableBlock> RuleSummarySection<TFinding>(
+        ScanReport report,
+        string scannerName,
+        int level,
+        string? pathBase,
+        string headingPrefix,
+        string intro,
+        string subjectHeader,
+        Func<TFinding, string> ruleIdOf,
+        Func<TFinding, string> sourcePathOf,
+        Func<TFinding, int> lineOf,
+        Func<TFinding, string> subjectOf,
+        Func<TFinding, string> messageOf)
+        where TFinding : IFinding
     {
-        var findings = report.Find<LevelSemanticsFinding>(nameof(LevelSemanticsScanner));
+        var findings = report.Find<TFinding>(scannerName);
         if (findings.Count == 0)
         {
             yield break;
         }
 
-        yield return new ReadableBlock.Heading(level, $"Conversions and arithmetic whose result depends on the database compatibility level ({findings.Count})");
-        yield return new ReadableBlock.Paragraph(
-            "Each expression returns a different value, or NULL, or an error, depending on whether the database compatibility level is below 130. The level is a database setting, so the result changes without any code change when the database level is raised.");
-        foreach (var ruleId in findings.Select(f => f.RuleId).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
+        yield return new ReadableBlock.Heading(level, $"{headingPrefix} ({findings.Count})");
+        yield return new ReadableBlock.Paragraph(intro);
+        foreach (var ruleId in findings.Select(ruleIdOf).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
         {
             yield return new ReadableBlock.Paragraph(RuleDocSite.Url(ruleId));
         }
 
         yield return new ReadableBlock.Table(
-            [WhereHeader, "Expression", DetailHeader],
+            [WhereHeader, subjectHeader, DetailHeader],
             [.. findings.Select(f => new List<string>
             {
-                Where(f.SourcePath, f.Line, dynamicSqlCallSite: DynamicSqlCallSiteOf(f), pathBase, f.Confidence),
-                f.Expression,
-                LevelSemanticsText.Message(f),
-            })]);
-    }
-
-    private static IEnumerable<ReadableBlock> CompatibilityPerformance(ScanReport report, int level, string? pathBase)
-    {
-        var findings = report.Find<CompatibilityPerformanceFinding>(nameof(CompatibilityPerformanceScanner));
-        if (findings.Count == 0)
-        {
-            yield break;
-        }
-
-        yield return new ReadableBlock.Heading(level, $"Plan-shape and estimate behaviours gated by compatibility level ({findings.Count})");
-        yield return new ReadableBlock.Paragraph(
-            "These plan-shape and fixed-estimate rules change deterministically at the named compatibility level.");
-        foreach (var ruleId in findings.Select(f => f.RuleId).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
-        {
-            yield return new ReadableBlock.Paragraph(RuleDocSite.Url(ruleId));
-        }
-
-        yield return new ReadableBlock.Table(
-            [WhereHeader, "Target", DetailHeader],
-            [.. findings.Select(f => new List<string>
-            {
-                Where(f.SourcePath, f.Line, dynamicSqlCallSite: DynamicSqlCallSiteOf(f), pathBase, f.Confidence),
-                f.TargetName,
-                CompatibilityPerformanceText.Message(f),
+                Where(sourcePathOf(f), lineOf(f), dynamicSqlCallSite: DynamicSqlCallSiteOf(f), pathBase, f.Confidence),
+                subjectOf(f),
+                messageOf(f),
             })]);
     }
 

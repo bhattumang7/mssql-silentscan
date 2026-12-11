@@ -236,11 +236,11 @@ public static partial class AmbiguousDateLiteralConversionScanner
             }
 
             var columns = DmlWriteTargetResolver.InsertColumns(specification.Columns, table, Catalog.IdentifierComparer);
-            foreach (var row in values.RowValues)
+            foreach (var columnValues in values.RowValues.Select(row => row.ColumnValues))
             {
-                for (var i = 0; i < Math.Min(row.ColumnValues.Count, columns.Count); i++)
+                for (var i = 0; i < Math.Min(columnValues.Count, columns.Count); i++)
                 {
-                    Inspect(columns[i]?.Type, row.ColumnValues[i]);
+                    Inspect(columns[i]?.Type, columnValues[i]);
                 }
             }
         }

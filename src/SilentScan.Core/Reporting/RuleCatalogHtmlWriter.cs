@@ -19,7 +19,7 @@ public static class RuleCatalogHtmlWriter
               var query = input.value.trim().toLowerCase();
               var shown = 0;
               items.forEach(function (li) {
-                var hit = !query || li.textContent.toLowerCase().indexOf(query) >= 0;
+                var hit = !query || li.textContent.toLowerCase().includes(query);
                 li.hidden = !hit;
                 if (hit) { shown++; }
               });

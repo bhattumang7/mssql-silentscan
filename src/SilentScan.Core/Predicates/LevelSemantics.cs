@@ -135,7 +135,7 @@ internal static class LevelSemantics
 
     public static bool IsNoonRoundingWindow(DateTime value) =>
         value.TimeOfDay == new TimeSpan(0, 11, 59, 59, 997)
-        || (value.Date < new DateTime(1900, 1, 1) && value.TimeOfDay == new TimeSpan(12, 0, 0));
+        || (value.Date < new DateTime(1900, 1, 1, 0, 0, 0, DateTimeKind.Unspecified) && value.TimeOfDay == new TimeSpan(12, 0, 0));
 
     public static bool TryFractionWithinTenMilliseconds(string text, int scale, out long fraction)
     {
