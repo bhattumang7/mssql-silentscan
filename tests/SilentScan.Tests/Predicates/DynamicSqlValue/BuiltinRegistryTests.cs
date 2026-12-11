@@ -192,6 +192,24 @@ public sealed class BuiltinRegistryTests
         Assert.Equal(expectedCategory, hole.Type.Category);
     }
 
+    [Fact]
+    public void IsNull_ConcreteFirstArg_ReturnsFirstArg_HoleFirstArg_ReturnsHole()
+    {
+        Assert.Equal("SELECT 1", OkText(BuiltinRegistry.Fold(Call("ISNULL", new BuiltinArgument.Text("SELECT 1"), new BuiltinArgument.Text("SELECT 2")))));
+
+        var hole = OkHole(BuiltinRegistry.Fold(Call("ISNULL", new BuiltinArgument.Hole(NVarChar50, HoleKind.UntypedParameter), new BuiltinArgument.Text("fallback"))));
+        Assert.Equal(NVarChar50, hole.Type);
+    }
+
+    [Fact]
+    public void Choose_ConcreteIndex_SelectsMatchingBranch()
+    {
+        Assert.Equal("b", OkText(BuiltinRegistry.Fold(Call("CHOOSE", new BuiltinArgument.Number(2), new BuiltinArgument.Text("a"), new BuiltinArgument.Text("b"), new BuiltinArgument.Text("c")))));
+
+        var hole = OkHole(BuiltinRegistry.Fold(Call("CHOOSE", new BuiltinArgument.Number(1), new BuiltinArgument.Hole(NVarChar50, HoleKind.UntypedParameter), new BuiltinArgument.Text("b"))));
+        Assert.Equal(NVarChar50, hole.Type);
+    }
+
     [Theory]
     [InlineData("LEFT", "abcdef", 3, "abc")]
     [InlineData("LEFT", "ab", 5, "ab")]

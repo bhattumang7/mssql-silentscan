@@ -104,6 +104,8 @@ public static class BuiltinRegistry
         yield return ConcatWs();
         yield return Base64Spec("BASE64_ENCODE", new SqlType(SqlTypeCategory.VarChar, IsMax: true));
         yield return Base64Spec("BASE64_DECODE", new SqlType(SqlTypeCategory.VarBinary, IsMax: true));
+        yield return IsNullSpec();
+        yield return ChooseSpec();
         yield return Replicate();
         yield return Reverse();
         yield return QuoteName();
@@ -536,6 +538,46 @@ public static class BuiltinRegistry
                 return false;
         }
     }
+
+    private static BuiltinSpec IsNullSpec() => new(
+        "ISNULL",
+        Evaluate: call => call.Arguments.Count == 2 && TryConcreteText(call.Arguments[0], out var text)
+            ? BuiltinFoldResult.OkText(text, call.Site)
+            : new BuiltinFoldResult.Fail(NonLiteralFunctionCall),
+        HoleTransfer: call => call.Arguments.Count == 2
+            ? FoldSelectedArgument(call.Arguments[0], call.Site)
+            : new BuiltinFoldResult.Fail(NonLiteralFunctionCall),
+        ReturnType: null,
+        ReturnKind: default,
+        UnconditionalFailReason: null);
+
+    private static BuiltinSpec ChooseSpec() => new(
+        "CHOOSE",
+        Evaluate: FoldChoose,
+        HoleTransfer: FoldChoose,
+        ReturnType: null,
+        ReturnKind: default,
+        UnconditionalFailReason: null);
+
+    private static BuiltinFoldResult FoldChoose(BuiltinCall call)
+    {
+        if (call.Arguments.Count < 2 || call.Arguments[0] is not BuiltinArgument.Number { Value: var index })
+        {
+            return UnresolvedOrGeneric(call.Arguments);
+        }
+
+        return index >= 1 && index < call.Arguments.Count
+            ? FoldSelectedArgument(call.Arguments[index], call.Site)
+            : new BuiltinFoldResult.Fail(NonLiteralFunctionCall);
+    }
+
+    private static BuiltinFoldResult FoldSelectedArgument(BuiltinArgument argument, SourceSpan site) => argument switch
+    {
+        _ when TryConcreteText(argument, out var text) => BuiltinFoldResult.OkText(text, site),
+        BuiltinArgument.Hole hole => BuiltinFoldResult.OkHole(hole.Type, site, hole.Kind),
+        BuiltinArgument.Unresolved { Type: { } declaredType } => BuiltinFoldResult.OkHole(declaredType, site, HoleKind.ArgumentIndependentReturnType),
+        _ => UnresolvedOrGeneric([argument]),
+    };
 
     private static BuiltinSpec Base64Spec(string name, SqlType returnType) => new(
         name,
