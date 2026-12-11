@@ -452,20 +452,21 @@ public static partial class NonSargablePredicateScanner
                 return;
             }
 
-            if (node.FirstExpression is FunctionCall or OdbcFunctionCall or ParseCall or TryParseCall or CoalesceExpression or NullIfExpression or LeftFunctionCall or RightFunctionCall)
+            var firstExpression = UnwrapParentheses(node.FirstExpression);
+            if (firstExpression is FunctionCall or OdbcFunctionCall or ParseCall or TryParseCall or CoalesceExpression or NullIfExpression or LeftFunctionCall or RightFunctionCall)
             {
-                InspectSide(node.FirstExpression, scopeChain, walker);
+                InspectSide(firstExpression, scopeChain, walker);
                 return;
             }
 
-            if (UnwrapParentheses(node.FirstExpression) is CastCall or ConvertCall or TryCastCall or TryConvertCall)
+            if (firstExpression is CastCall or ConvertCall or TryCastCall or TryConvertCall)
             {
                 if (IsSeekablePattern(node))
                 {
                     _inLikePredicate = true;
                     try
                     {
-                        InspectSide(node.FirstExpression, scopeChain, walker);
+                        InspectSide(firstExpression, scopeChain, walker);
                     }
                     finally
                     {
@@ -476,7 +477,7 @@ public static partial class NonSargablePredicateScanner
                 return;
             }
 
-            if (node.FirstExpression is ColumnReferenceExpression columnRef && ColumnName(columnRef) is { } columnName)
+            if (firstExpression is ColumnReferenceExpression columnRef && ColumnName(columnRef) is { } columnName)
             {
                 InspectColumnLike(node, columnRef, columnName, scopeChain, walker);
             }

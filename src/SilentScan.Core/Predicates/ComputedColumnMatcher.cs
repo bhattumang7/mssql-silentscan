@@ -75,7 +75,7 @@ internal static class ComputedColumnMatcher
             var (parameter, dataType) = definitionExpression switch
             {
                 CastCall cast => (cast.Parameter, cast.DataType),
-                ConvertCall { Style: null } convert => (convert.Parameter, convert.DataType),
+                ConvertCall { Style: var style } convert when HasNoEffectiveStyle(style) => (convert.Parameter, convert.DataType),
                 _ => (null, null),
             };
 
@@ -83,7 +83,7 @@ internal static class ComputedColumnMatcher
                 && catalog.IdentifierComparer.Equals(LastIdentifier(columnRef), baseColumnName)
                 && dataType is not null
                 && SqlTypeReferenceResolver.Resolve(dataType, columnCollation: null, unsizedStringOrBinaryDefaultLength: 30) is { } resolvedType
-                && resolvedType == explicitType)
+                && resolvedType with { Collation = explicitType.Collation } == explicitType)
             {
                 return true;
             }
@@ -130,12 +130,20 @@ internal static class ComputedColumnMatcher
 
     private static ScalarExpression Unwrap(ScalarExpression expression)
     {
-        while (expression is ParenthesisExpression parenthesized)
+        while (true)
         {
-            expression = parenthesized.Expression;
+            switch (expression)
+            {
+                case ParenthesisExpression parenthesized:
+                    expression = parenthesized.Expression;
+                    break;
+                case UnaryExpression { UnaryExpressionType: UnaryExpressionType.Positive } positive:
+                    expression = positive.Expression;
+                    break;
+                default:
+                    return expression;
+            }
         }
-
-        return expression;
     }
 
     private static bool StructurallyEqual(ScalarExpression? a, ScalarExpression? b, StringComparer identifierComparer)
@@ -185,7 +193,8 @@ internal static class ComputedColumnMatcher
     {
         return (a, b) switch
         {
-            (FunctionCall fa, FunctionCall fb) => string.Equals(fa.FunctionName.Value, fb.FunctionName.Value, StringComparison.OrdinalIgnoreCase)
+            (FunctionCall fa, FunctionCall fb) => CallTargetsEqual(fa.CallTarget, fb.CallTarget, identifierComparer)
+                && string.Equals(fa.FunctionName.Value, fb.FunctionName.Value, StringComparison.OrdinalIgnoreCase)
                 && fa.Parameters.Count == fb.Parameters.Count
                 && fa.Parameters.Zip(fb.Parameters, (x, y) => StructurallyEqual(x, y, identifierComparer)).All(equal => equal),
 
@@ -218,6 +227,10 @@ internal static class ComputedColumnMatcher
             (UnaryExpression ua, UnaryExpression ub) => ua.UnaryExpressionType == ub.UnaryExpressionType
                 && StructurallyEqual(ua.Expression, ub.Expression, identifierComparer),
             (NumericLiteral numa, NumericLiteral numb) => string.Equals(numa.Value, numb.Value, StringComparison.Ordinal),
+            (RealLiteral ra, RealLiteral rb) => string.Equals(ra.Value, rb.Value, StringComparison.OrdinalIgnoreCase),
+            (MoneyLiteral ma, MoneyLiteral mb) => string.Equals(ma.Value, mb.Value, StringComparison.Ordinal),
+            (BinaryLiteral ba, BinaryLiteral bb) => string.Equals(ba.Value, bb.Value, StringComparison.OrdinalIgnoreCase),
+            (NullLiteral, NullLiteral) => true,
             (IIfCall or SearchedCaseExpression or SimpleCaseExpression, IIfCall or SearchedCaseExpression or SimpleCaseExpression) =>
                 CaseShapesEqual(AsCaseShape(a!), AsCaseShape(b!), identifierComparer),
             (BinaryExpression ba, BinaryExpression bb) => ba.BinaryExpressionType == bb.BinaryExpressionType
@@ -317,6 +330,16 @@ internal static class ComputedColumnMatcher
         SqlTypeReferenceResolver.Resolve(a, columnCollation: null, unsizedStringOrBinaryDefaultLength: 30) is { } resolvedA
         && SqlTypeReferenceResolver.Resolve(b, columnCollation: null, unsizedStringOrBinaryDefaultLength: 30) is { } resolvedB
         && resolvedA == resolvedB;
+
+    private static bool CallTargetsEqual(CallTarget? a, CallTarget? b, StringComparer identifierComparer) => (a, b) switch
+    {
+        (null, null) => true,
+        (MultiPartIdentifierCallTarget ma, MultiPartIdentifierCallTarget mb) =>
+            ma.MultiPartIdentifier.Identifiers.Count == mb.MultiPartIdentifier.Identifiers.Count
+            && ma.MultiPartIdentifier.Identifiers.Zip(mb.MultiPartIdentifier.Identifiers, (x, y) => identifierComparer.Equals(x.Value, y.Value)).All(equal => equal),
+        (ExpressionCallTarget ea, ExpressionCallTarget eb) => StructurallyEqual(ea.Expression, eb.Expression, identifierComparer),
+        _ => false,
+    };
 
     private static string? LastIdentifier(ColumnReferenceExpression columnRef) =>
         columnRef.MultiPartIdentifier?.Identifiers is { Count: > 0 } identifiers ? identifiers[^1].Value : null;

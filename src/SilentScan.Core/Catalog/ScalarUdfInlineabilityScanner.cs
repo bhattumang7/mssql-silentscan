@@ -9,6 +9,7 @@ public static class ScalarUdfInlineabilityScanner
     private static readonly HashSet<string> TimeDependentIntrinsics = new(StringComparer.OrdinalIgnoreCase)
     {
         "GETDATE", "GETUTCDATE", "SYSDATETIME", "SYSUTCDATETIME", "SYSDATETIMEOFFSET", "GET_TRANSMISSION_STATUS",
+        "ROWCOUNT_BIG", "SCOPE_IDENTITY",
     };
 
     private static readonly HashSet<string> TimeDependentOdbcFunctions = new(StringComparer.OrdinalIgnoreCase)
@@ -77,7 +78,11 @@ public static class ScalarUdfInlineabilityScanner
     {
         private const int MaxConditionalReEvaluations = 10;
 
-        private readonly Dictionary<string, int> _conditionalReEvalCounts = new(StringComparer.OrdinalIgnoreCase);
+        private const long MaxCumulativeConditionalReEvalScore = 1024;
+
+        private readonly Stack<Dictionary<string, int>> _conditionalBlockCounts = new();
+
+        private long _totalConditionalReEvalScore;
 
         private int _returnStatementCount;
 
@@ -90,15 +95,36 @@ public static class ScalarUdfInlineabilityScanner
         public override void ExplicitVisit(IfStatement node)
         {
             node.Predicate?.Accept(this);
+            VisitConditionalBranch(node.ThenStatement);
+            VisitConditionalBranch(node.ElseStatement);
+        }
+
+        private void VisitConditionalBranch(TSqlStatement? branch)
+        {
+            if (branch is null)
+            {
+                return;
+            }
+
             _conditionalDepth++;
+            _conditionalBlockCounts.Push(new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase));
             try
             {
-                node.ThenStatement?.Accept(this);
-                node.ElseStatement?.Accept(this);
+                branch.Accept(this);
             }
             finally
             {
+                var blockCounts = _conditionalBlockCounts.Pop();
                 _conditionalDepth--;
+                foreach (var count in blockCounts.Values)
+                {
+                    _totalConditionalReEvalScore += (1L << Math.Min(count, MaxConditionalReEvaluations + 1)) - 1;
+                }
+
+                if (_totalConditionalReEvalScore > MaxCumulativeConditionalReEvalScore)
+                {
+                    Report("conditional variable re-evaluation threshold exceeded");
+                }
             }
         }
 
@@ -202,6 +228,16 @@ public static class ScalarUdfInlineabilityScanner
                     }
                 }
             }
+            else if (_conditionalDepth > 0)
+            {
+                foreach (var element in node.SelectElements)
+                {
+                    if (element is SelectSetVariable { Expression: { } expression } setVariable)
+                    {
+                        CountConditionalVariableReEvaluation(setVariable.Variable?.Name, expression, setVariable.AssignmentKind);
+                    }
+                }
+            }
 
             if (node.OrderByClause is not null && node.TopRowFilter is null && node.OffsetClause is null)
             {
@@ -213,16 +249,21 @@ public static class ScalarUdfInlineabilityScanner
 
         public override void ExplicitVisit(FunctionCall node)
         {
-            if (node.CallTarget is MultiPartIdentifierCallTarget)
+            if (IsXmlMethodCall(node, catalog))
+            {
+                Report($"XML data-type method .{node.FunctionName.Value}()");
+            }
+            else if (node.CallTarget is MultiPartIdentifierCallTarget)
             {
                 var qualifiedName = SchemaObjectNameHelper.QualifyFunctionCall(node);
                 if (catalog.IdentifierComparer.Equals(qualifiedName, ownQualifiedName))
                 {
                     Report("recursive self-reference");
                 }
-                else if (catalog.TryGetScalarUdfInfo(qualifiedName, out var calleeInfo))
+                else
                 {
-                    if (calleeInfo is { InlineabilityBlocker: { Length: > 0 } } or { EngineIsInlineable: false })
+                    if (catalog.TryGetScalarUdfInfo(qualifiedName, out var calleeInfo)
+                        && (calleeInfo is { InlineabilityBlocker: { Length: > 0 } } or { EngineIsInlineable: false }))
                     {
                         Report($"references non-inlineable UDF {qualifiedName}");
                     }
@@ -234,17 +275,46 @@ public static class ScalarUdfInlineabilityScanner
             {
                 Report("STRING_AGG()");
             }
-            else if (node.CallTarget is ExpressionCallTarget
-                && node.FunctionName is { Value: { } xmlMethodName } && XmlInstanceMethods.Contains(xmlMethodName))
-            {
-                Report($"XML data-type method .{xmlMethodName}()");
-            }
             else if (node.FunctionName is { Value: { } functionName } && TimeDependentIntrinsics.Contains(functionName))
             {
                 Report($"time-dependent intrinsic {functionName.ToUpperInvariant()}()");
             }
 
             base.ExplicitVisit(node);
+        }
+
+        public override void ExplicitVisit(AtTimeZoneCall node)
+        {
+            Report("time-dependent intrinsic AT TIME ZONE");
+            base.ExplicitVisit(node);
+        }
+
+        private bool IsXmlMethodCall(FunctionCall node, DatabaseCatalog currentCatalog)
+        {
+            if (node.FunctionName is not { Value: { } methodName } || !XmlInstanceMethods.Contains(methodName))
+            {
+                return false;
+            }
+
+            if (node.CallTarget is ExpressionCallTarget)
+            {
+                return true;
+            }
+
+            if (node.CallTarget is MultiPartIdentifierCallTarget mp)
+            {
+                var qualifiedName = SchemaObjectNameHelper.QualifyFunctionCall(node);
+                if (currentCatalog.IdentifierComparer.Equals(qualifiedName, ownQualifiedName)
+                    || currentCatalog.TryGetScalarUdfInfo(qualifiedName, out _))
+                {
+                    return false;
+                }
+
+                return mp.MultiPartIdentifier.Identifiers.Count >= 2
+                    || (node.Parameters.Count is 1 or 2 && node.Parameters.All(p => p is StringLiteral));
+            }
+
+            return false;
         }
 
         public override void ExplicitVisit(OdbcFunctionCall node)
@@ -285,18 +355,29 @@ public static class ScalarUdfInlineabilityScanner
                 Report("XML data-type method .modify()");
             }
 
-            if (_conditionalDepth > 0 && node.Variable?.Name is { } varName && node.Expression is { } expr
-                && (node.AssignmentKind != AssignmentKind.Equals || ReferencesVariable(expr, varName)))
+            if (_conditionalDepth > 0)
             {
-                var count = _conditionalReEvalCounts.GetValueOrDefault(varName) + 1;
-                _conditionalReEvalCounts[varName] = count;
-                if (count > MaxConditionalReEvaluations)
-                {
-                    Report($"conditional variable re-evaluation threshold exceeded on {varName}");
-                }
+                CountConditionalVariableReEvaluation(node.Variable?.Name, node.Expression, node.AssignmentKind);
             }
 
             base.ExplicitVisit(node);
+        }
+
+        private void CountConditionalVariableReEvaluation(string? varName, ScalarExpression? expr, AssignmentKind assignmentKind)
+        {
+            if (varName is null || expr is null || _conditionalBlockCounts.Count == 0
+                || (assignmentKind == AssignmentKind.Equals && !ReferencesVariable(expr, varName)))
+            {
+                return;
+            }
+
+            var blockCounts = _conditionalBlockCounts.Peek();
+            var count = blockCounts.GetValueOrDefault(varName) + 1;
+            blockCounts[varName] = count;
+            if (count > MaxConditionalReEvaluations)
+            {
+                Report($"conditional variable re-evaluation threshold exceeded on {varName}");
+            }
         }
 
         public override void ExplicitVisit(GlobalVariableExpression node)
@@ -370,4 +451,7 @@ public static class ScalarUdfInlineabilityScanner
 
         private void Report(string reason) => Blocker ??= reason;
     }
+
+    internal static IReadOnlyList<(string Caller, string Callee)> GetCallEdges(DatabaseCatalog catalog) =>
+        CallGraphsByCatalog.TryGetValue(catalog, out var edges) ? [.. edges] : [];
 }

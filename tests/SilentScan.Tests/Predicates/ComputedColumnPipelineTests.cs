@@ -139,4 +139,73 @@ public sealed class ComputedColumnPipelineTests : OracleTestFixture
             string.Equals(c.Table, "UdfComputed", StringComparison.OrdinalIgnoreCase)
             && string.Equals(c.Column, "Code", StringComparison.OrdinalIgnoreCase));
     }
+
+    [Fact]
+    public async Task CastConvertZeroStyleAndQualifiedUdfAndParenthesizedLike_MatchEngine_OracleConfirmed()
+    {
+        const string sql = """
+            CREATE SCHEMA s1;
+            GO
+            CREATE SCHEMA s2;
+            GO
+            CREATE FUNCTION s1.fn_Tag (@v INT) RETURNS INT WITH SCHEMABINDING AS BEGIN RETURN @v + 1; END;
+            GO
+            CREATE FUNCTION s2.fn_Tag (@v INT) RETURNS INT WITH SCHEMABINDING AS BEGIN RETURN @v + 2; END;
+            GO
+            CREATE TABLE dbo.MatcherCases
+            (
+                Id INT NOT NULL PRIMARY KEY,
+                Num INT NOT NULL,
+                Label VARCHAR(20) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
+                CreatedAt DATETIME NOT NULL,
+                NumText AS CONVERT(VARCHAR(10), Num, 0) PERSISTED,
+                LabelPrefix AS CONVERT(VARCHAR(10), Label, 0) PERSISTED,
+                TagS2 AS s2.fn_Tag(Id),
+                CreatedYear AS YEAR(CreatedAt)
+            );
+            GO
+            CREATE INDEX IX_Label ON dbo.MatcherCases (Label);
+            CREATE INDEX IX_NumText ON dbo.MatcherCases (NumText);
+            CREATE INDEX IX_LabelPrefix ON dbo.MatcherCases (LabelPrefix);
+            CREATE INDEX IX_TagS2 ON dbo.MatcherCases (TagS2);
+            CREATE INDEX IX_CreatedYear ON dbo.MatcherCases (CreatedYear);
+            GO
+            SELECT Id FROM dbo.MatcherCases WHERE CAST(Num AS VARCHAR(10)) = '5';
+            SELECT Id FROM dbo.MatcherCases WHERE s1.fn_Tag(Id) = 5;
+            SELECT Id FROM dbo.MatcherCases WHERE (+YEAR(CreatedAt)) = 2024;
+            SELECT Id FROM dbo.MatcherCases WHERE ((UPPER(Label))) LIKE 'A%';
+            SELECT Id FROM dbo.MatcherCases WHERE CAST(Label AS VARCHAR(10)) = 'a';
+            """;
+
+        await new SilentScan.Verify.Deployment.ScriptDeployer(Options).DeployAsync(sql, DatabaseName);
+
+        var parseResult = SqlScriptParser.ParseText("matcher.sql", sql);
+        Assert.False(parseResult.HasErrors);
+        var catalog = CatalogBuilder.Build([parseResult], manifestDeclaredCollation: "SQL_Latin1_General_CP1_CI_AS");
+        var lineage = Core.Lineage.LineageResolver.Resolve(catalog, [parseResult]);
+
+        var extracted = TypedPredicateExtractor.Extract(parseResult, catalog, lineage);
+        var sargability = NonSargablePredicateScanner.Scan(parseResult, catalog, lineage);
+
+        Assert.DoesNotContain(extracted.ExpressionDerivedFindings, f => f.ColumnName == "Num");
+        Assert.DoesNotContain(extracted.ExpressionDerivedFindings, f => f.ColumnName == "Label");
+        Assert.Contains(sargability, f => f.ColumnName == "Label" && f.Kind == SargabilityFindingKind.CaseFoldOnColumn);
+        Assert.DoesNotContain(sargability, f => f.ColumnName == "CreatedAt");
+        Assert.DoesNotContain(sargability, f => f.ColumnName == "Label" && f.Kind == SargabilityFindingKind.CastOrConvertOnColumn);
+        var castStmts = parseResult.Fragment is Microsoft.SqlServer.TransactSql.ScriptDom.TSqlScript ts
+            ? ts.Batches[^1].Statements.OfType<Microsoft.SqlServer.TransactSql.ScriptDom.SelectStatement>().ToList()
+            : throw new InvalidOperationException();
+        var plusYearExpr = ((Microsoft.SqlServer.TransactSql.ScriptDom.BooleanComparisonExpression)((Microsoft.SqlServer.TransactSql.ScriptDom.QuerySpecification)castStmts[2].QueryExpression).WhereClause.SearchCondition).FirstExpression;
+        var s1TagExpr = ((Microsoft.SqlServer.TransactSql.ScriptDom.BooleanComparisonExpression)((Microsoft.SqlServer.TransactSql.ScriptDom.QuerySpecification)castStmts[1].QueryExpression).WhereClause.SearchCondition).FirstExpression;
+        Assert.True(ComputedColumnMatcher.HasIndexedMatchingComputedColumn(catalog, "dbo.MatcherCases", plusYearExpr));
+        Assert.False(ComputedColumnMatcher.HasIndexedMatchingComputedColumn(catalog, "dbo.MatcherCases", s1TagExpr));
+
+        var capture = new SilentScan.Verify.Oracle.PlanXmlCapture(Options);
+        var castPlan = await capture.CaptureAsync(DatabaseName, "SELECT Id FROM dbo.MatcherCases WHERE CAST(Label AS VARCHAR(10)) = 'a';");
+        Assert.Contains("Index Seek", castPlan, StringComparison.OrdinalIgnoreCase);
+
+        var likePlan = await capture.CaptureAsync(DatabaseName, "SELECT Id FROM dbo.MatcherCases WHERE ((UPPER(Label))) LIKE 'A%';");
+        Assert.Contains("Scan", likePlan, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Index Seek", likePlan, StringComparison.OrdinalIgnoreCase);
+    }
 }

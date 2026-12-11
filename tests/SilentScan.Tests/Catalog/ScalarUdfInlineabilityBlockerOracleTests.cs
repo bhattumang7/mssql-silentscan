@@ -120,4 +120,68 @@ public sealed class ScalarUdfInlineabilityBlockerOracleTests : OracleTestFixture
 
         Assert.Equal(inlineable, predictedBlocker is null);
     }
+
+    [Theory]
+    [InlineData("RETURN CAST(ROWCOUNT_BIG() AS INT);", false)]
+    [InlineData("RETURN CAST(ISNULL(SCOPE_IDENTITY(), 0) AS INT);", false)]
+    [InlineData("RETURN DATEPART(HOUR, CAST('2024-01-01' AS DATETIME2) AT TIME ZONE 'UTC');", false)]
+    [InlineData("DECLARE @v INT; SELECT @v = t.Doc.value('(/a)[1]', 'int') FROM dbo.XmlAnchor t WHERE t.Id = @x; RETURN @v;", false)]
+    [InlineData("IF @x > 0 BEGIN SELECT @x = @x + 1; SELECT @x = @x + 1; SELECT @x = @x + 1; SELECT @x = @x + 1; SELECT @x = @x + 1; SELECT @x = @x + 1; SELECT @x = @x + 1; SELECT @x = @x + 1; SELECT @x = @x + 1; SELECT @x = @x + 1; SELECT @x = @x + 1; END RETURN @x;", false)]
+    [InlineData("DECLARE @y INT = 0; IF @x > 0 BEGIN SET @x += 1; SET @x += 1; SET @x += 1; SET @x += 1; SET @x += 1; SET @x += 1; SET @x += 1; SET @x += 1; SET @x += 1; SET @x += 1; END IF @x > 1 BEGIN SET @y += 1; SET @y += 1; END RETURN @x + @y;", false)]
+    [InlineData("IF @x > 0 BEGIN SET @x += 1; SET @x += 1; SET @x += 1; SET @x += 1; SET @x += 1; SET @x += 1; SET @x += 1; SET @x += 1; SET @x += 1; SET @x += 1; END ELSE BEGIN SET @x += 1; SET @x += 1; END RETURN @x;", false)]
+    [InlineData("IF @x > 0 BEGIN SET @x += 1; SET @x += 1; SET @x += 1; SET @x += 1; SET @x += 1; SET @x += 1; END IF @x > 1 BEGIN SET @x += 1; SET @x += 1; SET @x += 1; SET @x += 1; SET @x += 1; END RETURN @x;", true)]
+    public async Task AdditionalInlineabilityCases_MatchEngineAndScannerExact(string body, bool inlineable)
+    {
+        const string extraDdl = "IF OBJECT_ID('dbo.XmlAnchor') IS NULL CREATE TABLE dbo.XmlAnchor (Id INT NOT NULL, Doc XML NOT NULL);";
+        await ExecuteAsync(extraDdl);
+        var ddl = $"CREATE OR ALTER FUNCTION dbo.fn_ExactProbe (@x INT) RETURNS INT AS BEGIN {body} END";
+        await ExecuteAsync(ddl);
+        var engineInlineable = await ScalarAsync<int>("SELECT CAST(is_inlineable AS INT) FROM sys.sql_modules WHERE object_id = OBJECT_ID('dbo.fn_ExactProbe');");
+        Assert.Equal(inlineable, engineInlineable == 1);
+
+        var parsed = SqlScriptParser.ParseText("test.sql", Ddl + "\nGO\n" + extraDdl + "\nGO\n" + ddl);
+        Assert.False(parsed.HasErrors, string.Join("; ", parsed.Errors.Select(e => e.Message)));
+        var catalog = CatalogBuilder.Build([parsed]);
+        var predictedBlocker = catalog.TryGetScalarUdfInfo("dbo.fn_ExactProbe", out var info) ? info!.InlineabilityBlocker : null;
+
+        Assert.Equal(inlineable, predictedBlocker is null);
+    }
+
+    [Fact]
+    public async Task CallerBeforeNonInlineableCalleeAndNonDeterministicUdfs_AreNotInlineableOrFolded()
+    {
+        await ExecuteAsync("DROP FUNCTION IF EXISTS dbo.fn_NonInlineCaller; DROP FUNCTION IF EXISTS dbo.fn_NonInlineCallee;");
+        await ExecuteAsync("CREATE FUNCTION dbo.fn_NonInlineCallee (@x INT) RETURNS INT WITH SCHEMABINDING AS BEGIN RETURN CAST(ROWCOUNT_BIG() AS INT) + @x; END;");
+        await ExecuteAsync("CREATE FUNCTION dbo.fn_NonInlineCaller (@x INT) RETURNS INT AS BEGIN RETURN dbo.fn_NonInlineCallee(@x); END;");
+
+        var calleeEngineInlineable = await ScalarAsync<int>("SELECT CAST(is_inlineable AS INT) FROM sys.sql_modules WHERE object_id = OBJECT_ID('dbo.fn_NonInlineCallee');");
+        Assert.Equal(0, calleeEngineInlineable);
+        var callerPlan = await CaptureActualPlanAsync("SELECT dbo.fn_NonInlineCaller(Id) FROM dbo.Anchor;");
+        Assert.Contains("UserDefinedFunction", callerPlan, StringComparison.Ordinal);
+
+        var callerFirstSql = """
+            CREATE FUNCTION dbo.fn_NonInlineCaller (@x INT)
+            RETURNS INT
+            AS
+            BEGIN
+                RETURN dbo.fn_NonInlineCallee(@x);
+            END;
+            GO
+            CREATE FUNCTION dbo.fn_NonInlineCallee (@x INT)
+            RETURNS INT
+            WITH SCHEMABINDING
+            AS
+            BEGIN
+                RETURN CAST(ROWCOUNT_BIG() AS INT) + @x;
+            END;
+            """;
+        var parsed = SqlScriptParser.ParseText("caller_first.sql", callerFirstSql);
+        var catalog = CatalogBuilder.Build([parsed]);
+
+        Assert.True(catalog.TryGetScalarUdfInfo("dbo.fn_NonInlineCaller", out var callerInfo));
+        Assert.NotNull(callerInfo!.InlineabilityBlocker);
+        Assert.True(catalog.TryGetScalarUdfInfo("dbo.fn_NonInlineCallee", out var calleeInfo));
+        Assert.NotNull(calleeInfo!.InlineabilityBlocker);
+        Assert.True(Core.Rules.ScalarUdfClassifier.CannotBeFoldedToOneEvaluation(calleeInfo));
+    }
 }

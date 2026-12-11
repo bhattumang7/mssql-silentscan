@@ -80,7 +80,41 @@ public static partial class CatalogBuilder
             Walk(result, new Visitor(catalog, result.SourcePath, BuildPhase.ApplyEverythingElse, result.Fragment, pendingDrops, pendingByNode));
         }
 
+        PropagateScalarUdfInlineability(catalog);
+
         return catalog;
+    }
+
+    private static void PropagateScalarUdfInlineability(DatabaseCatalog catalog)
+    {
+        var edges = ScalarUdfInlineabilityScanner.GetCallEdges(catalog);
+        if (edges.Count == 0)
+        {
+            return;
+        }
+
+        var changed = true;
+        while (changed)
+        {
+            changed = false;
+            foreach (var (caller, callee) in edges)
+            {
+                if (!catalog.TryGetScalarUdfInfo(caller, out var callerInfo) || callerInfo is null
+                    || callerInfo.InlineabilityBlocker is not null
+                    || !catalog.TryGetScalarUdfInfo(callee, out var calleeInfo) || calleeInfo is null)
+                {
+                    continue;
+                }
+
+                if (calleeInfo is { InlineabilityBlocker: { Length: > 0 } } or { EngineIsInlineable: false })
+                {
+                    catalog.AddScalarUdfInfo(
+                        caller,
+                        callerInfo with { InlineabilityBlocker = $"references non-inlineable UDF {callee}" });
+                    changed = true;
+                }
+            }
+        }
     }
 
     private readonly record struct PendingDrop(DropTableStatement Node, string QualifiedName, string? Scope, string SourcePath);
