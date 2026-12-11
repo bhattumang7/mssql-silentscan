@@ -26,7 +26,7 @@ public static class BuiltinRegistry
             return new BuiltinFoldResult.Fail(reason);
         }
 
-        var allConcrete = call.Arguments.All(a => a is BuiltinArgument.Text or BuiltinArgument.Number);
+        var allConcrete = call.Arguments.All(a => a is BuiltinArgument.Text or BuiltinArgument.Number or BuiltinArgument.Null);
         if (allConcrete && spec.Evaluate is not null)
         {
             return spec.Evaluate(call);
@@ -168,11 +168,42 @@ public static class BuiltinRegistry
 
     private static BuiltinSpec StuffSpec() => new(
         "STUFF",
-        Evaluate: null,
+        Evaluate: StuffEvaluate,
         HoleTransfer: PassThroughSingleArgumentType,
         ReturnType: null,
         ReturnKind: default,
         UnconditionalFailReason: null);
+
+    private static BuiltinFoldResult StuffEvaluate(BuiltinCall call)
+    {
+        if (call.Arguments.Count != 4
+            || call.Arguments[0] is not BuiltinArgument.Text { Value: var source }
+            || call.Arguments[1] is not BuiltinArgument.Number { Value: var start }
+            || call.Arguments[2] is not BuiltinArgument.Number { Value: var length })
+        {
+            return new BuiltinFoldResult.Fail(NonLiteralFunctionCall);
+        }
+
+        if (start < 1 || length < 0 || start > source.Length)
+        {
+            return new BuiltinFoldResult.Fail("non-literal-expression:stuff-null-result");
+        }
+
+        var replacement = call.Arguments[3] switch
+        {
+            BuiltinArgument.Text t => t.Value,
+            BuiltinArgument.Null => string.Empty,
+            _ => null,
+        };
+        if (replacement is null)
+        {
+            return new BuiltinFoldResult.Fail(NonLiteralFunctionCall);
+        }
+
+        var startIndex = start - 1;
+        var endIndex = Math.Min(source.Length, startIndex + length);
+        return BuiltinFoldResult.OkText(string.Concat(source[..startIndex], replacement, source[endIndex..]), call.Site);
+    }
 
     private static BuiltinSpec EnvironmentNameSpec(string name) =>
         FixedTypeSpec(name, HoleKind.EnvironmentDependent);
@@ -497,6 +528,11 @@ public static class BuiltinRegistry
                 continue;
             }
 
+            if (separator is null && arguments[i] is BuiltinArgument.Null)
+            {
+                continue;
+            }
+
             if (pendingText.Length > 0)
             {
                 pieces.Add(new TemplatePiece.Lit(pendingText.ToString(), site, PrefixLength: 0));
@@ -640,17 +676,19 @@ public static class BuiltinRegistry
                 return BuiltinFoldResult.OkText(string.Empty, call.Site);
             }
 
-            var clampedLength = Math.Min(length, input.Length - (start - 1));
-            return BuiltinFoldResult.OkText(input.Substring(start - 1, clampedLength), call.Site);
+            var effectiveLength = start < 1 ? length - (1 - start) : length;
+            if (effectiveLength <= 0)
+            {
+                return BuiltinFoldResult.OkText(string.Empty, call.Site);
+            }
+
+            var startIndex = Math.Max(0, start - 1);
+            var clampedLength = Math.Min(effectiveLength, input.Length - startIndex);
+            return BuiltinFoldResult.OkText(input.Substring(startIndex, clampedLength), call.Site);
         },
 
         HoleTransfer: call =>
         {
-            if (call.Arguments[1] is BuiltinArgument.Number { Value: < 1 })
-            {
-                return new BuiltinFoldResult.Fail("non-literal-expression:substring-start-below-one");
-            }
-
             return call.Arguments[2] is BuiltinArgument.Number { Value: < 0 }
                 ? new BuiltinFoldResult.Fail(NegativeLength)
                 : PassThroughSourceType(call, call.Arguments[1], call.Arguments[2]);
@@ -666,11 +704,6 @@ public static class BuiltinRegistry
         if (length < 0)
         {
             return (start, length, new BuiltinFoldResult.Fail(NegativeLength));
-        }
-
-        if (start < 1)
-        {
-            return (start, length, new BuiltinFoldResult.Fail("non-literal-expression:substring-start-below-one"));
         }
 
         return (start, length, null);
@@ -696,7 +729,7 @@ public static class BuiltinRegistry
         var replacement = ((BuiltinArgument.Text)call.Arguments[2]).Value;
         if (pattern.Length == 0)
         {
-            return new BuiltinFoldResult.Fail("non-literal-expression:replace-empty-pattern");
+            return BuiltinFoldResult.OkText(source, call.Site);
         }
 
         var ordinal = source.Replace(pattern, replacement, StringComparison.Ordinal);
@@ -803,19 +836,21 @@ public static class BuiltinRegistry
 
     private static string? QuoteNameValue(string input, string? delimiter)
     {
-        if (input.Length > 128)
+        if (input.Length > 128 || input.Contains('\0', StringComparison.Ordinal))
         {
             return null;
         }
 
-        var (open, close) = delimiter switch
+        var quoteChar = delimiter is { Length: > 0 } ? delimiter[0] : '[';
+        var (open, close) = quoteChar switch
         {
-            null or "" or "[" or "]" => ('[', ']'),
-            "(" or ")" => ('(', ')'),
-            "<" or ">" => ('<', '>'),
-            "{" or "}" => ('{', '}'),
-            "'" => ('\'', '\''),
-            "\"" => ('"', '"'),
+            '[' or ']' => ('[', ']'),
+            '(' or ')' => ('(', ')'),
+            '<' or '>' => ('<', '>'),
+            '{' or '}' => ('{', '}'),
+            '\'' => ('\'', '\''),
+            '"' => ('"', '"'),
+            '`' => ('`', '`'),
             _ => (default(char), default(char)),
         };
 

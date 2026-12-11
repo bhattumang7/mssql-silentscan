@@ -154,6 +154,14 @@ public sealed class CardinalityEstimatorParityOracleTests : IAsyncLifetime
             topEst,
             0.01);
 
+        var nullOffsetTopEst = GroupByAndTopCardinalityEstimator.EstimateTop(
+            orders.RowCount!.Value, 10, null, null, false, newOpts, isNullOffset: true);
+        await AssertParityAsync(
+            connectionString,
+            "DECLARE @off INT = NULL; SELECT OrderId FROM dbo.Orders ORDER BY OrderId OFFSET @off ROWS FETCH NEXT 10 ROWS ONLY OPTION (USE HINT('FORCE_DEFAULT_CARDINALITY_ESTIMATION'));",
+            nullOffsetTopEst,
+            0.01);
+
         var scaledCatalog = CatalogStatisticsScaler.ScaleCatalog(catalog, 100.0);
         var scaledOrders = scaledCatalog.Find("dbo.Orders")!;
         var scaledEst = FilterCardinalityEstimator.EstimateRows(scaledOrders, eqSkewed, newOpts);

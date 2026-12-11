@@ -102,7 +102,7 @@ public static class DynamicSqlTransfer
     private static SqlTextValue SeedSymbolicOrTaint(ProcedureParameter formal, string taintReasonIfUnresolvable, TransferContext context)
     {
         var location = context.Span(formal);
-        var type = SqlTypeReferenceResolver.Resolve(formal.DataType, columnCollation: null);
+        var type = SqlTypeReferenceResolver.Resolve(formal.DataType, columnCollation: null, unsizedStringOrBinaryDefaultLength: 1);
         return type is null
             ? new SqlTextValue.Tainted(taintReasonIfUnresolvable, location)
             : new SqlTextValue.Template([new TemplatePiece.Hole(type, location, HoleKind.UntypedParameter)]) { DeclaredType = type };
@@ -119,7 +119,7 @@ public static class DynamicSqlTransfer
             if (argument is null)
             {
 
-                var declaredType = SqlTypeReferenceResolver.Resolve(formal.DataType, columnCollation: null);
+                var declaredType = SqlTypeReferenceResolver.Resolve(formal.DataType, columnCollation: null, unsizedStringOrBinaryDefaultLength: 1);
                 seed[paramName] = formal.Value is { } defaultExpression
                     ? WidenForPossibleExternalCallers(
                         ExpressionEvaluator.Fold(defaultExpression, seed, context.SourcePath, context.Cap, context.Catalog) with { DeclaredType = declaredType },
@@ -155,7 +155,7 @@ public static class DynamicSqlTransfer
     private static SqlTextValue SeedFromMultipleEdges(IReadOnlyList<ProcCallEdge> edges, ProcedureParameter formal, TransferContext context)
     {
         var paramName = formal.VariableName.Value;
-        var declaredType = SqlTypeReferenceResolver.Resolve(formal.DataType, columnCollation: null);
+        var declaredType = SqlTypeReferenceResolver.Resolve(formal.DataType, columnCollation: null, unsizedStringOrBinaryDefaultLength: 1);
         var at = context.Span(formal);
         SqlTextValue combined = new SqlTextValue.Tainted("parameter-not-seeded:cardinality-cap", at) { DeclaredType = declaredType };
         var first = true;
@@ -205,7 +205,7 @@ public static class DynamicSqlTransfer
 
         foreach (var (name, element) in collector.Declarations)
         {
-            var declaredType = SqlTypeReferenceResolver.Resolve(element.DataType, columnCollation: null);
+            var declaredType = SqlTypeReferenceResolver.Resolve(element.DataType, columnCollation: null, unsizedStringOrBinaryDefaultLength: 1);
             if (declaredType is null)
             {
                 continue;
@@ -284,7 +284,7 @@ public static class DynamicSqlTransfer
         foreach (var element in declare.Declarations)
         {
             var name = element.VariableName.Value;
-            var declaredType = SqlTypeReferenceResolver.Resolve(element.DataType, columnCollation: null);
+            var declaredType = SqlTypeReferenceResolver.Resolve(element.DataType, columnCollation: null, unsizedStringOrBinaryDefaultLength: 1);
             if (declaredType is not null)
             {
                 context.DeclaredTypes[name] = declaredType;
@@ -658,7 +658,7 @@ public static class DynamicSqlTransfer
 
     private static readonly HashSet<string> ReservedArgumentNames = new(StringComparer.OrdinalIgnoreCase)
     {
-        "@stmt", "@statement", "@params", "@parameters",
+        "@stmt", "@params",
     };
 
     private static void CompileSpExecuteSql(ExecutableProcedureReference procRef, ExecuteStatement node, IReadOnlyList<int> activeGuards, TransferContext context, Dictionary<string, SqlTextValue> state)
@@ -669,7 +669,7 @@ public static class DynamicSqlTransfer
             return;
         }
 
-        var statementArg = ResolveNamedOrPositionalArgument(procRef.Parameters, index: 0, "@stmt", "@statement");
+        var statementArg = ResolveNamedOrPositionalArgument(procRef.Parameters, index: 0, "@stmt");
         if (statementArg is null)
         {
             context.Findings.Add(Unanalyzable(node, context, "non-literal-argument"));
@@ -678,26 +678,50 @@ public static class DynamicSqlTransfer
 
         var query = ExpressionEvaluator.Fold(statementArg, state, context.SourcePath, context.Cap, context.Catalog);
         var parameterDeclarationText = ResolveParameterDeclarationText(procRef, state, context);
-        var argumentBindings = ResolveArgumentBindings(procRef);
+        var argumentBindings = ResolveArgumentBindings(procRef, parameterDeclarationText, context);
         EmitScriptsOrFinding(query, node, activeGuards, context, parameterDeclarationText, argumentBindings, isExecString: false);
 
         TaintReferencedVariables(node, context, state);
     }
 
-    private static Dictionary<string, string>? ResolveArgumentBindings(ExecutableProcedureReference procRef)
+    private static Dictionary<string, string>? ResolveArgumentBindings(
+        ExecutableProcedureReference procRef, string? parameterDeclarationText, TransferContext context)
     {
         Dictionary<string, string>? bindings = null;
-        foreach (var parameter in procRef.Parameters)
+        List<string>? formalNames = null;
+        var positionalCursor = 0;
+
+        for (var i = 0; i < procRef.Parameters.Count; i++)
         {
-            if (parameter.Variable is not { } formalName
-                || ReservedArgumentNames.Contains(formalName.Name)
-                || parameter.ParameterValue is not VariableReference valueVariable)
+            var parameter = procRef.Parameters[i];
+            if (parameter.Variable is { } formalName)
+            {
+                if (ReservedArgumentNames.Contains(formalName.Name) || parameter.ParameterValue is not VariableReference namedValue)
+                {
+                    continue;
+                }
+
+                bindings ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                bindings[formalName.Name] = namedValue.Name;
+                continue;
+            }
+
+            if (i < 2)
+            {
+                continue;
+            }
+
+            formalNames ??= parameterDeclarationText is { Length: > 0 }
+                ? DynamicSqlParameterDeclarations.TryParse(parameterDeclarationText, context.Catalog?.TypeAliases, context.Catalog?.CompatibilityLevel)?.Keys.ToList()
+                : null;
+            if (formalNames is null || positionalCursor >= formalNames.Count || parameter.ParameterValue is not VariableReference positionalValue)
             {
                 continue;
             }
 
             bindings ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            bindings[formalName.Name] = valueVariable.Name;
+            bindings[formalNames[positionalCursor]] = positionalValue.Name;
+            positionalCursor++;
         }
 
         return bindings;
@@ -705,7 +729,7 @@ public static class DynamicSqlTransfer
 
     private static string? ResolveParameterDeclarationText(ExecutableProcedureReference procRef, Dictionary<string, SqlTextValue> state, TransferContext context)
     {
-        var paramsArg = ResolveNamedOrPositionalArgument(procRef.Parameters, index: 1, "@params", "@parameters");
+        var paramsArg = ResolveNamedOrPositionalArgument(procRef.Parameters, index: 1, "@params");
         if (paramsArg is null)
         {
             return null;

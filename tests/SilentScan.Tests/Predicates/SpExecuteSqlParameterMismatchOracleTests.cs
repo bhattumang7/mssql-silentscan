@@ -206,6 +206,41 @@ public sealed class SpExecuteSqlParameterMismatchOracleTests : OracleTestFixture
         Assert.False(finding.IsOutputWriteback);
     }
 
+    [Fact]
+    public async Task NamedAndReorderedParams_AndUnsizedNvarchar_TruncateOnSqlServerAndAreFlagged()
+    {
+        await using var connection = new SqlConnection(Options.BuildConnectionString(DatabaseName));
+        await connection.OpenAsync();
+
+        await using var cmd = new SqlCommand(
+            """
+            DECLARE @sql NVARCHAR(MAX) = N'SELECT @SkuCode';
+            DECLARE @sku VARCHAR(20) = 'WIDGET-CLEARANCE-24';
+            EXEC sp_executesql @stmt = @sql, @params = N'@SkuCode VARCHAR(10)', @SkuCode = @sku;
+            """,
+            connection);
+        var truncated = (string)(await cmd.ExecuteScalarAsync())!;
+        Assert.Equal("WIDGET-CLE", truncated);
+
+        var findings = ScanSpExecuteSqlMismatch("""
+            DECLARE @sql NVARCHAR(MAX) = N'SELECT @SkuCode';
+            DECLARE @sku VARCHAR(20) = 'WIDGET-CLEARANCE-24';
+            EXEC sp_executesql @stmt = @sql, @params = N'@SkuCode VARCHAR(10)', @SkuCode = @sku;
+            """);
+        var finding = Assert.Single(findings);
+        Assert.Equal(WriteLossKind.LengthTruncation, finding.Kind);
+
+        await using var unsizedCmd = new SqlCommand(
+            "EXEC sp_executesql N'SELECT @x', N'@x NVARCHAR', @x = N'hello';",
+            connection);
+        var unsizedResult = (string)(await unsizedCmd.ExecuteScalarAsync())!;
+        Assert.Equal("h", unsizedResult);
+
+        var declared = DynamicSqlParameterDeclarations.TryParse("@x NVARCHAR");
+        Assert.NotNull(declared);
+        Assert.Equal(1, declared["@x"]!.Length);
+    }
+
     private static IReadOnlyList<SpExecuteSqlParameterMismatchFinding> ScanSpExecuteSqlMismatch(string sql)
     {
         var parsed = SqlScriptParser.ParseText("test.sql", sql);

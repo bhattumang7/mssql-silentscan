@@ -52,4 +52,20 @@ public sealed class DynamicSqlParameterDeclarationsTests
         Assert.NotNull(declared);
         Assert.Empty(declared);
     }
+
+    [Theory]
+    [InlineData("@x nvarchar", SqlTypeCategory.NVarChar)]
+    [InlineData("@x varchar", SqlTypeCategory.VarChar)]
+    [InlineData("@x varbinary", SqlTypeCategory.VarBinary)]
+    public void TryParse_UnsizedStringOrBinaryParameter_DefaultsLengthToOne(string declaration, SqlTypeCategory expectedCategory)
+    {
+        var declared = DynamicSqlParameterDeclarations.TryParse(declaration);
+
+        Assert.NotNull(declared);
+        var type = declared["@x"];
+        Assert.NotNull(type);
+        Assert.Equal(expectedCategory, type.Category);
+        Assert.Equal(1, type.Length);
+        Assert.True(type.LengthKnown);
+    }
 }

@@ -28,7 +28,8 @@ public static class DynamicSqlParameterDeclarations
         var declared = new Dictionary<string, SqlType?>(identifierComparer ?? StringComparer.OrdinalIgnoreCase);
         foreach (var parameter in createProcedure.Parameters)
         {
-            declared[parameter.VariableName.Value] = SqlTypeReferenceResolver.Resolve(parameter.DataType, columnCollation: null, typeAliases);
+            declared[parameter.VariableName.Value] = SqlTypeReferenceResolver.Resolve(
+                parameter.DataType, columnCollation: null, typeAliases, unsizedStringOrBinaryDefaultLength: 1);
         }
 
         return declared;

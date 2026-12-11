@@ -340,10 +340,16 @@ public static class ExpressionEvaluator
 
         var foldContext = new FunctionCallFoldContext(functionName, parameters, Span(sourcePath, site), state, sourcePath, cap, catalog);
 
+        var isConcat = string.Equals(functionName, "CONCAT", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(functionName, "CONCAT_WS", StringComparison.OrdinalIgnoreCase);
+
         var foldedArguments = new SqlTextValue?[parameters.Count];
         for (var i = 0; i < parameters.Count; i++)
         {
-            if (!IntegerArgumentPositions.Contains((functionName.ToUpperInvariant(), i)))
+            var scalar = AstUnwrap.Scalar(parameters[i]);
+            if (!IntegerArgumentPositions.Contains((functionName.ToUpperInvariant(), i))
+                && scalar is not NullLiteral
+                && !(isConcat && scalar is IntegerLiteral))
             {
                 foldedArguments[i] = Fold(parameters[i], state, sourcePath, cap, catalog);
             }
@@ -562,6 +568,8 @@ public static class ExpressionEvaluator
     [
         (FnLeft, 1), (FnRight, 1),
         (FnSubstring, 1), (FnSubstring, 2),
+        ("STUFF", 1), ("STUFF", 2),
+        ("SPACE", 0),
         ("STR", 1), ("STR", 2),
         ("CHAR", 0), ("NCHAR", 0),
         ("REPLICATE", 1),
@@ -574,6 +582,16 @@ public static class ExpressionEvaluator
             return FoldInteger(parameter, state, sourcePath, cap, out var value)
                 ? new BuiltinArgument.Number(value)
                 : new BuiltinArgument.Unresolved("non-literal-expression:function-call-argument-diverges", Span(sourcePath, parameter));
+        }
+
+        if (AstUnwrap.Scalar(parameter) is NullLiteral)
+        {
+            return new BuiltinArgument.Null();
+        }
+
+        if (AstUnwrap.Scalar(parameter) is IntegerLiteral && FoldInteger(parameter, state, sourcePath, cap, out var intValue))
+        {
+            return new BuiltinArgument.Number(intValue);
         }
 
         return ToBuiltinArgument(Fold(parameter, state, sourcePath, cap, catalog));

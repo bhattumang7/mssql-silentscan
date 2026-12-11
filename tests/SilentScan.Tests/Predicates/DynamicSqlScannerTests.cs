@@ -2497,13 +2497,13 @@ public sealed class DynamicSqlScannerTests
     }
 
     [Fact]
-    public void Scan_SubstringWithStartBelowOne_Declines()
+    public void Scan_SubstringWithStartBelowOne_MatchesSqlServerEffectiveLength()
     {
-
         var result = Scan("DECLARE @sql NVARCHAR(MAX) = SUBSTRING(N'abcdef', -2, 5); EXEC(@sql);");
 
-        var finding = Assert.Single(result.Findings);
-        Assert.Equal("non-literal-expression:substring-start-below-one", finding.Reason);
+        Assert.Empty(result.Findings);
+        var script = Assert.Single(result.AnalyzableScripts);
+        Assert.Equal("ab", script.InnerText);
     }
 
     [Fact]
@@ -2587,12 +2587,13 @@ public sealed class DynamicSqlScannerTests
     }
 
     [Fact]
-    public void Scan_ReplaceWithEmptyPattern_Declines()
+    public void Scan_ReplaceWithEmptyPattern_ReturnsSourceUnchanged()
     {
         var result = Scan("DECLARE @sql NVARCHAR(MAX) = REPLACE(N'abc', N'', N'x'); EXEC(@sql);");
 
-        var finding = Assert.Single(result.Findings);
-        Assert.Equal("non-literal-expression:replace-empty-pattern", finding.Reason);
+        Assert.Empty(result.Findings);
+        var script = Assert.Single(result.AnalyzableScripts);
+        Assert.Equal("abc", script.InnerText);
     }
 
     [Fact]

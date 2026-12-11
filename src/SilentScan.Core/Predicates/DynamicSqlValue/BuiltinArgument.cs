@@ -10,6 +10,8 @@ public abstract record BuiltinArgument
 
     public sealed record Number(int Value) : BuiltinArgument;
 
+    public sealed record Null : BuiltinArgument;
+
     public sealed record Hole(SqlType Type, HoleKind Kind) : BuiltinArgument;
 
     public sealed record Unresolved(string Reason, SourceSpan Location, SqlType? Type = null) : BuiltinArgument;

@@ -387,17 +387,16 @@ public static class FilterCardinalityEstimator
         return CardinalityConstants.ClampSelectivity(1.0 / distinctAll);
     }
 
-    private static double EstimateNoStatsComparison(
-        CatalogTable table,
-        string columnName,
+    internal static double NoStatsComparisonSelectivity(
+        bool isBit,
+        bool isNullable,
         ComparisonOperator op,
         double tableRows,
         CardinalityModelOptions options)
     {
-        if (options.Estimator == CardinalityEstimator.Legacy
-            && table.FindColumn(columnName) is { Type.Category: SilentScan.Core.TypeInference.SqlTypeCategory.Bit } bitCol)
+        if (options.Estimator == CardinalityEstimator.Legacy && isBit)
         {
-            var bitEq = bitCol.IsNullable ? CardinalityConstants.NullableBitEqual : CardinalityConstants.BitEqual;
+            var bitEq = isNullable ? CardinalityConstants.NullableBitEqual : CardinalityConstants.BitEqual;
             return op switch
             {
                 ComparisonOperator.Equal => bitEq,
@@ -414,6 +413,18 @@ public static class FilterCardinalityEstimator
                 : 1.0 - 0.7 * 0.7,
             _ => CardinalityConstants.SelectivityGreaterThan,
         };
+    }
+
+    private static double EstimateNoStatsComparison(
+        CatalogTable table,
+        string columnName,
+        ComparisonOperator op,
+        double tableRows,
+        CardinalityModelOptions options)
+    {
+        var col = table.FindColumn(columnName);
+        var isBit = col is { Type.Category: SilentScan.Core.TypeInference.SqlTypeCategory.Bit };
+        return NoStatsComparisonSelectivity(isBit, col?.IsNullable ?? false, op, tableRows, options);
     }
 
     private static double NoStatsEqualitySelectivity(double tableRows, CardinalityModelOptions options)
@@ -759,7 +770,7 @@ public static class FilterCardinalityEstimator
         return true;
     }
 
-    private static string? NextPrefix(string prefix)
+    internal static string? NextPrefix(string prefix)
     {
         var chars = prefix.ToCharArray();
         for (var i = chars.Length - 1; i >= 0; i--)

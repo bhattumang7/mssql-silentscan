@@ -334,12 +334,7 @@ public static class GroupByAndTopCardinalityEstimator
     {
         ArgumentNullException.ThrowIfNull(options);
 
-        if (isNullOffset && (options.EffectiveCompatibilityLevel >= 160 || options.QueryOptimizerHotfixesEnabled))
-        {
-            return CardinalityConstants.ApplyRowFloor(0.0, options.DisableOneRowFloor);
-        }
-
-        var skip = offsetCount is > 0 ? (double)offsetCount.Value : 0.0;
+        var skip = !isNullOffset && offsetCount is > 0 ? (double)offsetCount.Value : 0.0;
         var available = Math.Max(0.0, childRows - skip);
 
         double requested;

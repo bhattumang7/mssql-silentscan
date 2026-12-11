@@ -874,4 +874,18 @@ public sealed class VerdictClassifierTests
         Assert.False(VerdictClassifier.HasGenuineCollationMismatch(nUtf8, nPlain));
         Assert.Equal(Verdict.SeekPreserved, VerdictClassifier.Classify(nUtf8, nPlain));
     }
+
+    [Theory]
+    [InlineData(SqlTypeCategory.VarChar, true)]
+    [InlineData(SqlTypeCategory.NVarChar, true)]
+    [InlineData(SqlTypeCategory.VarBinary, true)]
+    [InlineData(SqlTypeCategory.Timestamp, false)]
+    public void Classify_SqlVariantWithLargeObjectOrTimestamp_OperandClash(SqlTypeCategory otherCategory, bool isMax)
+    {
+        var variant = new SqlType(SqlTypeCategory.SqlVariant);
+        var other = new SqlType(otherCategory, IsMax: isMax);
+
+        Assert.Equal(Verdict.OperandClash, VerdictClassifier.Classify(variant, other));
+        Assert.Equal(Verdict.OperandClash, VerdictClassifier.Classify(other, variant));
+    }
 }

@@ -277,11 +277,12 @@ public sealed class BuiltinRegistryTests
     }
 
     [Fact]
-    public void Substring_StartBelowOne_Declines()
+    public void Substring_StartBelowOne_MatchesSqlServerEffectiveLength()
     {
         var result = BuiltinRegistry.Fold(Call("SUBSTRING", new BuiltinArgument.Text("abc"), new BuiltinArgument.Number(0), new BuiltinArgument.Number(2)));
 
-        Assert.Equal("non-literal-expression:substring-start-below-one", FailReason(result));
+        var ok = Assert.IsType<BuiltinFoldResult.Ok>(result);
+        Assert.Equal("a", Assert.IsType<TemplatePiece.Lit>(Assert.Single(ok.Pieces)).Text);
     }
 
     [Fact]
@@ -312,12 +313,13 @@ public sealed class BuiltinRegistryTests
     }
 
     [Fact]
-    public void Replace_EmptyPattern_Declines()
+    public void Replace_EmptyPattern_ReturnsSourceUnchanged()
     {
         var result = BuiltinRegistry.Fold(Call(
             "REPLACE", new BuiltinArgument.Text("abc"), new BuiltinArgument.Text(string.Empty), new BuiltinArgument.Text("x")));
 
-        Assert.Equal("non-literal-expression:replace-empty-pattern", FailReason(result));
+        var ok = Assert.IsType<BuiltinFoldResult.Ok>(result);
+        Assert.Equal("abc", Assert.IsType<TemplatePiece.Lit>(Assert.Single(ok.Pieces)).Text);
     }
 
     [Fact]

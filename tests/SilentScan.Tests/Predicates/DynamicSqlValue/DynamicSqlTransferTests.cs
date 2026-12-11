@@ -385,4 +385,30 @@ public sealed class DynamicSqlTransferTests
         Assert.Equal(HoleKind.HavocWrite, hole.Kind);
         Assert.Equal(new SqlType(SqlTypeCategory.NVarChar, Length: 50), hole.Type);
     }
+
+    [Theory]
+    [InlineData("DECLARE @s NVARCHAR(50) = QUOTENAME('a', '[]');", "[a]")]
+    [InlineData("DECLARE @s NVARCHAR(50) = QUOTENAME('a', '`');", "`a`")]
+    [InlineData("DECLARE @s NVARCHAR(50) = SUBSTRING('abc', 0, 2);", "a")]
+    [InlineData("DECLARE @s NVARCHAR(50) = REPLACE('abc', '', 'x');", "abc")]
+    [InlineData("DECLARE @s NVARCHAR(50) = STUFF('abc', 2, 1, NULL);", "ac")]
+    [InlineData("DECLARE @s NVARCHAR(50) = CONCAT('SELECT ', 1, NULL);", "SELECT 1")]
+    public void BuiltinFolding_MatchesSqlServerSemantics(string sql, string expected)
+    {
+        var result = Run(sql);
+
+        Assert.Equal(expected, FlattenLitText(result["@s"]));
+    }
+
+    [Fact]
+    public void SpExecuteSql_PositionalArgumentBinding_MapsToDeclaredFormalParameter()
+    {
+        Run(
+            "DECLARE @v INT = 42; EXEC sp_executesql N'SELECT @p', N'@p INT', @v;",
+            out _, out var scripts);
+
+        var script = Assert.Single(scripts);
+        Assert.NotNull(script.ArgumentBindings);
+        Assert.Equal("@v", script.ArgumentBindings["@p"]);
+    }
 }

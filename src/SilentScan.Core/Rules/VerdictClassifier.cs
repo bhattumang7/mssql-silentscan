@@ -60,6 +60,12 @@ public static class VerdictClassifier
 
     private static (Verdict Verdict, string? UnknownReason)? ClassifyOutsideTheModel(SqlType columnType, SqlType otherType)
     {
+        if (columnType.Category == SqlTypeCategory.SqlVariant && IsIncompatibleWithSqlVariant(otherType)
+            || otherType.Category == SqlTypeCategory.SqlVariant && IsIncompatibleWithSqlVariant(columnType))
+        {
+            return (Verdict.OperandClash, null);
+        }
+
         if (columnType.Category == SqlTypeCategory.SqlVariant && !IsOutOfModelCategory(otherType.Category))
         {
             return (Verdict.SeekPreserved, null);
@@ -82,6 +88,9 @@ public static class VerdictClassifier
 
         return null;
     }
+
+    private static bool IsIncompatibleWithSqlVariant(SqlType type) =>
+        type.IsMax || type.Category == SqlTypeCategory.Timestamp;
 
     private static Collation? ExplicitlyAppliedCollation(SqlType columnType, SqlType otherType)
     {

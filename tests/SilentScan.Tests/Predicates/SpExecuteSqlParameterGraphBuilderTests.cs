@@ -105,4 +105,34 @@ public sealed class SpExecuteSqlParameterGraphBuilderTests
         var findings = SpExecuteSqlParameterMismatchScanner.Scan(graph);
         Assert.Empty(findings);
     }
+
+    [Fact]
+    public void Build_NamedAndReorderedParamsArgument_ResolvesDeclaredTypeAndCallerType()
+    {
+        var (graph, ledger) = BuildFrom("""
+            CREATE PROCEDURE dbo.Caller AS
+                DECLARE @sql NVARCHAR(MAX) = N'SELECT @SkuCode';
+                DECLARE @sku VARCHAR(20) = 'WIDGET-2024-CLEARANCE';
+                EXEC sp_executesql @stmt = @sql, @params = N'@SkuCode VARCHAR(10)', @SkuCode = @sku;
+            """);
+
+        Assert.DoesNotContain(ledger.Entries, e => e.ConstructKind == "sp_executesql inline parameter type");
+        var callSite = Assert.Single(graph.SpExecuteSqlCallSites);
+        var binding = Assert.Single(callSite.Bindings);
+        Assert.Equal("@SkuCode", binding.ParameterName);
+        Assert.Equal(10, binding.DeclaredType!.Length);
+        Assert.Equal(20, binding.CallerArgumentType!.Length);
+    }
+
+    [Fact]
+    public void Build_EmptyParameterDefinitions_DoesNotRecordSkip()
+    {
+        var (graph, ledger) = BuildFrom("""
+            CREATE PROCEDURE dbo.Caller AS
+                EXEC sp_executesql N'SELECT 1', N'';
+            """);
+
+        Assert.Empty(graph.SpExecuteSqlCallSites);
+        Assert.DoesNotContain(ledger.Entries, e => e.ConstructKind == "sp_executesql inline parameter type");
+    }
 }

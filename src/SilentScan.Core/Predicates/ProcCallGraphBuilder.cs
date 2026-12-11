@@ -278,6 +278,11 @@ public static class ProcCallGraphBuilder
         private bool TryParseParameterDefinitions(string definitionText, out List<ProcedureParameterInfo> parameters)
         {
             parameters = [];
+            if (string.IsNullOrWhiteSpace(definitionText))
+            {
+                return true;
+            }
+
             var syntheticText = $"CREATE PROCEDURE {SpExecuteSqlSyntheticParameterListName} ({definitionText}) AS SELECT 1;";
             var parseResult = SqlScriptParser.ParseText(sourcePath, syntheticText, initialQuotedIdentifiers: true, catalog.CompatibilityLevel);
             if (parseResult.Errors.Count > 0 || parseResult.Fragment is not TSqlScript { Batches: [{ Statements: [CreateProcedureStatement createStatement] }] })

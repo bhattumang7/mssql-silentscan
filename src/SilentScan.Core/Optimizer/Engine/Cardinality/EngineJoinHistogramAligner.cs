@@ -43,30 +43,34 @@ public static class EngineJoinHistogramAligner
 
         var lTotal = Math.Max(1.0, EngineHistogramCalculator.TotalHistogramRows(lStat, leftBaseRows));
         var rTotal = Math.Max(1.0, EngineHistogramCalculator.TotalHistogramRows(rStat, rightBaseRows));
-        var lScale = Math.Clamp(leftFilteredRows / lTotal, 0.0, 1.0);
-        var rScale = Math.Clamp(rightFilteredRows / rTotal, 0.0, 1.0);
+        var lScale = options.AssumeJoinPredicateDependsOnFilters
+            ? Math.Clamp(leftFilteredRows / lTotal, 0.0, 1.0)
+            : 1.0;
+        var rScale = options.AssumeJoinPredicateDependsOnFilters
+            ? Math.Clamp(rightFilteredRows / rTotal, 0.0, 1.0)
+            : 1.0;
+        var denomLeft = options.AssumeJoinPredicateDependsOnFilters ? leftFilteredRows : lTotal;
+        var denomRight = options.AssumeJoinPredicateDependsOnFilters ? rightFilteredRows : rTotal;
 
         if (!options.UseFineHistogramJoinAlignment)
         {
             return EstimateCoarseAlignedSelectivity(
-                lSteps, lScale, leftFilteredRows,
-                rSteps, rScale, rightFilteredRows,
-                options);
+                lSteps, lScale, denomLeft,
+                rSteps, rScale, denomRight);
         }
 
         return EstimateFineAlignedSelectivity(
-            lSteps, lScale, leftFilteredRows,
-            rSteps, rScale, rightFilteredRows);
+            lSteps, lScale, denomLeft,
+            rSteps, rScale, denomRight);
     }
 
     private static double EstimateCoarseAlignedSelectivity(
         List<CatalogHistogramStep> lSteps,
         double lScale,
-        double leftFilteredRows,
+        double leftDenomRows,
         List<CatalogHistogramStep> rSteps,
         double rScale,
-        double rightFilteredRows,
-        CardinalityModelOptions options)
+        double rightDenomRows)
     {
         var minLow = EngineHistogramCalculator.CompareKeys(lSteps[0].RangeHighKey, rSteps[0].RangeHighKey) >= 0
             ? lSteps[0].RangeHighKey
@@ -99,15 +103,8 @@ public static class EngineJoinHistogramAligner
             totalJoinRows += bucketJoin;
         }
 
-        var denom = Math.Max(1.0, leftFilteredRows * rightFilteredRows);
-        var sel = CardinalityConstants.ClampSelectivity(totalJoinRows / denom);
-
-        if (options.AssumeJoinPredicateDependsOnFilters)
-        {
-            return sel;
-        }
-
-        return sel;
+        var denom = Math.Max(1.0, leftDenomRows * rightDenomRows);
+        return CardinalityConstants.ClampSelectivity(totalJoinRows / denom);
     }
 
     private static double EstimateFineAlignedSelectivity(
