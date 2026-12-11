@@ -22,7 +22,9 @@ public sealed class PullProjectOverTopRule : IEngineRule
         }
 
         var childGroup = context.Memo.GetGroup(expr.ChildGroupIds[0]);
-        return childGroup.Expressions.Any(e => e.Op is RelProject && e.ChildGroupIds.Count == 1);
+        return childGroup.Expressions.Any(e => e.Op is RelProject proj
+            && e.ChildGroupIds.Count == 1
+            && IsPurePassThroughProjection(proj));
     }
 
     public IEnumerable<EngineSubstitute> Apply(EngineGroupExpr expr, EngineRuleContext context)
@@ -32,7 +34,9 @@ public sealed class PullProjectOverTopRule : IEngineRule
 
         foreach (var childExpr in childGroup.Expressions)
         {
-            if (childExpr.Op is not RelProject proj || childExpr.ChildGroupIds.Count != 1)
+            if (childExpr.Op is not RelProject proj
+                || childExpr.ChildGroupIds.Count != 1
+                || !IsPurePassThroughProjection(proj))
             {
                 continue;
             }
@@ -43,4 +47,7 @@ public sealed class PullProjectOverTopRule : IEngineRule
                 new EngineGroupExpr(proj, EquatableList.Of(newTopGroupId)));
         }
     }
+
+    private static bool IsPurePassThroughProjection(RelProject proj) =>
+        proj.Assignments.All(a => a.Expression is ScaColRef);
 }

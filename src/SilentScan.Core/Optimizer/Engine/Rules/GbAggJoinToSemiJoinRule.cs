@@ -56,9 +56,18 @@ public sealed class GbAggJoinToSemiJoinRule : IEngineRule
             }
 
             var semiJoin = join with { Kind = JoinKind.LeftSemi };
-            var semiGroupId = context.Memo.CreateOrGetJoinGroup(leftId, rightId, semiJoin, context.CeOptions);
-            yield return EngineSubstitute.FromLogical(
-                new EngineGroupExpr(gb with { Child = semiJoin }, EquatableList.Of(semiGroupId)));
+            if (leftProps.OutputCols.IsSubsetOf(ColRefSet.From(gb.OutputCols)))
+            {
+                yield return EngineSubstitute.FromLogical(
+                    new EngineGroupExpr(semiJoin, EquatableList.Of(leftId, rightId)));
+            }
+            else
+            {
+                var semiGroupId = context.Memo.CreateOrGetJoinGroup(leftId, rightId, semiJoin, context.CeOptions);
+                var proj = new RelProject(semiJoin, gb.OutputCols, EquatableList<ProjectAssignment>.Empty);
+                yield return EngineSubstitute.FromLogical(
+                    new EngineGroupExpr(proj, EquatableList.Of(semiGroupId)));
+            }
         }
     }
 }

@@ -109,8 +109,22 @@ public sealed class ApplyDecorrelationRule : IEngineRule
 
             if (rightExpr.Op is RelProject outerProj && join.Kind is not (JoinKind.LeftSemi or JoinKind.LeftAntiSemi))
             {
-                newRightOp = outerProj with { Child = newRightOp };
-                newRightGroupId = context.Memo.InsertRelOp(newRightOp, context.CeOptions);
+                var updatedOutCols = new List<ColRefId>(outerProj.OutputCols);
+                foreach (var pulledPred in pulledPreds)
+                {
+                    if (innerCols.Contains(pulledPred.RightCol) && !updatedOutCols.Contains(pulledPred.RightCol))
+                    {
+                        updatedOutCols.Add(pulledPred.RightCol);
+                    }
+                }
+
+                var updatedProj = outerProj with
+                {
+                    Child = newRightOp,
+                    OutputCols = EquatableList.From(updatedOutCols),
+                };
+                newRightOp = updatedProj;
+                newRightGroupId = context.Memo.InsertRelOpWithChild(updatedProj, newRightGroupId, context.CeOptions);
             }
 
             var rightOuterRefs = context.Memo.GetGroup(newRightGroupId).Properties.OuterRefs;

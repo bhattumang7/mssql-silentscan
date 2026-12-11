@@ -24,9 +24,9 @@ public sealed class LeftOuterToInnerRule : IEngineRule
 
         var childGroup = context.Memo.GetGroup(expr.ChildGroupIds[0]);
         return childGroup.Expressions.Any(e =>
-            e.Op is RelJoin { Kind: JoinKind.LeftOuter }
+            e.Op is RelJoin { Kind: JoinKind.LeftOuter or JoinKind.RightOuter or JoinKind.FullOuter } join
             && e.ChildGroupIds.Count == 2
-            && RejectsAnyRightCol(sel.Predicate, context.Memo.GetGroup(e.ChildGroupIds[1]).Properties.OutputCols));
+            && ComputeSimplifiedKind(join.Kind, sel.Predicate, context, e) != join.Kind);
     }
 
     public IEnumerable<EngineSubstitute> Apply(EngineGroupExpr expr, EngineRuleContext context)
@@ -36,29 +36,48 @@ public sealed class LeftOuterToInnerRule : IEngineRule
 
         foreach (var joinExpr in childGroup.Expressions)
         {
-            if (joinExpr.Op is not RelJoin { Kind: JoinKind.LeftOuter } join || joinExpr.ChildGroupIds.Count != 2)
+            if (joinExpr.Op is not RelJoin { Kind: JoinKind.LeftOuter or JoinKind.RightOuter or JoinKind.FullOuter } join
+                || joinExpr.ChildGroupIds.Count != 2)
+            {
+                continue;
+            }
+
+            var simplifiedKind = ComputeSimplifiedKind(join.Kind, sel.Predicate, context, joinExpr);
+            if (simplifiedKind == join.Kind)
             {
                 continue;
             }
 
             var leftId = joinExpr.ChildGroupIds[0];
             var rightId = joinExpr.ChildGroupIds[1];
-            var rightCols = context.Memo.GetGroup(rightId).Properties.OutputCols;
-            if (!RejectsAnyRightCol(sel.Predicate, rightCols))
-            {
-                continue;
-            }
-
-            var innerJoin = join with { Kind = JoinKind.Inner };
-            var innerGroupId = context.Memo.CreateOrGetJoinGroup(leftId, rightId, innerJoin, context.CeOptions);
+            var simplifiedJoin = join with { Kind = simplifiedKind };
+            var simplifiedGroupId = context.Memo.CreateOrGetJoinGroup(leftId, rightId, simplifiedJoin, context.CeOptions);
             yield return EngineSubstitute.FromLogical(
-                new EngineGroupExpr(new RelSelect(innerJoin, sel.Predicate), EquatableList.Of(innerGroupId)));
+                new EngineGroupExpr(new RelSelect(simplifiedJoin, sel.Predicate), EquatableList.Of(simplifiedGroupId)));
         }
     }
 
-    private static bool RejectsAnyRightCol(ScalarOp pred, ColRefSet rightCols)
+    private static JoinKind ComputeSimplifiedKind(JoinKind kind, ScalarOp pred, EngineRuleContext context, EngineGroupExpr joinExpr)
     {
-        foreach (var col in rightCols.ToList())
+        var leftCols = context.Memo.GetGroup(joinExpr.ChildGroupIds[0]).Properties.OutputCols;
+        var rightCols = context.Memo.GetGroup(joinExpr.ChildGroupIds[1]).Properties.OutputCols;
+        var rejectsLeft = RejectsAnyCol(pred, leftCols);
+        var rejectsRight = RejectsAnyCol(pred, rightCols);
+
+        return (kind, rejectsLeft, rejectsRight) switch
+        {
+            (JoinKind.LeftOuter, _, true) => JoinKind.Inner,
+            (JoinKind.RightOuter, true, _) => JoinKind.Inner,
+            (JoinKind.FullOuter, true, true) => JoinKind.Inner,
+            (JoinKind.FullOuter, true, false) => JoinKind.LeftOuter,
+            (JoinKind.FullOuter, false, true) => JoinKind.RightOuter,
+            _ => kind,
+        };
+    }
+
+    private static bool RejectsAnyCol(ScalarOp pred, ColRefSet cols)
+    {
+        foreach (var col in cols.ToList())
         {
             if (pred.IsNullRejecting(col))
             {

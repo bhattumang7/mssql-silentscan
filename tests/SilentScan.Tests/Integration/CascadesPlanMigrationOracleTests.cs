@@ -1271,6 +1271,60 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
         Assert.Contains("Batch", ourCci130.Plan!.Signature(), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Unit5b_DistinctSemiJoinCountDistinctAndUnrelatedIndexedView_MatchSqlServer2025()
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            CREATE TABLE dbo.U5bOrders (Id INT NOT NULL PRIMARY KEY CLUSTERED, Reg INT NOT NULL, Cat INT NOT NULL);
+            CREATE TABLE dbo.U5bRegions (Id INT NOT NULL PRIMARY KEY CLUSTERED, RegName NVARCHAR(20) NOT NULL);
+            CREATE TABLE dbo.U5bOther (Id INT NOT NULL PRIMARY KEY CLUSTERED, Reg INT NOT NULL);
+            GO
+            CREATE VIEW dbo.vw_U5bOther WITH SCHEMABINDING AS
+            SELECT o.Id, COUNT_BIG(*) AS Cnt FROM dbo.U5bOther o GROUP BY o.Id;
+            GO
+            CREATE UNIQUE CLUSTERED INDEX IX_vw_U5bOther ON dbo.vw_U5bOther (Id);
+            GO
+            WITH N AS (SELECT TOP (500) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+            INSERT INTO dbo.U5bOrders (Id, Reg, Cat) SELECT n, (n % 10) + 1, n % 5 FROM N;
+            WITH N AS (SELECT TOP (10) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+            INSERT INTO dbo.U5bRegions (Id, RegName) SELECT n, CONCAT(N'R', n) FROM N;
+            GO
+            UPDATE STATISTICS dbo.U5bOrders WITH FULLSCAN;
+            UPDATE STATISTICS dbo.U5bRegions WITH FULLSCAN;
+            """,
+            _databaseName);
+
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var ce = CardinalityModelOptions.New(170);
+
+        const string distinctJoinSql = "SELECT DISTINCT o.Id FROM dbo.U5bOrders o INNER JOIN dbo.U5bRegions r ON o.Reg = r.Id OPTION (MAXDOP 1);";
+        Assert.Equal(500, await CountRowsAsync(connStr, distinctJoinSql));
+        var djOpt = CascadesEngine.Optimize(ParseSelect(distinctJoinSql), catalog, ce, CostModelContext.Serial(170));
+        Assert.DoesNotContain("vw_U5bOther", djOpt.Plan!.Signature(), StringComparison.OrdinalIgnoreCase);
+
+        const string countDistSql = "SELECT COUNT(DISTINCT Cat) FROM dbo.U5bOrders OPTION (QUERYTRACEON 8649);";
+        Assert.Equal(5, await CountScalarIntAsync(connStr, countDistSql));
+        var cdOpt = CascadesEngine.Optimize(ParseSelect(countDistSql), catalog, ce, CostModelContext.From(catalog, statementMaxDop: 4));
+        Assert.False(cdOpt.IsUnmodeled);
+        Assert.DoesNotContain("Partial Aggregate", cdOpt.Plan!.Signature(), StringComparison.OrdinalIgnoreCase);
+
+        const string nonEquiGbSql = "SELECT o.Id, COUNT(r.Id) AS Cnt FROM dbo.U5bOrders o INNER JOIN dbo.U5bRegions r ON o.Reg < r.Id WHERE o.Id <= 5 GROUP BY o.Id OPTION (MAXDOP 1);";
+        Assert.Equal(5, await CountRowsAsync(connStr, nonEquiGbSql));
+        var neOpt = CascadesEngine.Optimize(ParseSelect(nonEquiGbSql), catalog, ce, CostModelContext.Serial(170));
+        Assert.False(neOpt.IsUnmodeled);
+    }
+
+    private static async Task<int> CountScalarIntAsync(string connectionString, string sql)
+    {
+        await using var conn = new SqlConnection(connectionString);
+        await conn.OpenAsync();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = sql;
+        return Convert.ToInt32(await cmd.ExecuteScalarAsync(), CultureInfo.InvariantCulture);
+    }
+
     private static async Task<string> CaptureShowplanAsync(string connectionString, string sql)
     {
         await using var conn = new SqlConnection(connectionString);

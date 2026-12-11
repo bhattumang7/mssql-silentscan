@@ -15,8 +15,20 @@ public sealed class ExpandDistinctGbAggRule : IEngineRule
     public int Promise(EngineGroupExpr expr, EngineRuleContext context) => 10;
 
     public bool Matches(EngineGroupExpr expr, EngineRuleContext context) =>
-        expr.Op is RelGroupBy { HasAggregateExpressions: true, HasGroupingSets: false, DistinctAggCols.Count: > 0 }
-        && expr.ChildGroupIds.Count == 1;
+        expr.Op is RelGroupBy { HasAggregateExpressions: true, HasGroupingSets: false, DistinctAggCols.Count: 1 } gb
+        && expr.ChildGroupIds.Count == 1
+        && CanExpandSingleDistinct(gb);
+
+    private static bool CanExpandSingleDistinct(RelGroupBy gb)
+    {
+        if (gb.AggInputCols is not { Count: > 0 } aggInputs)
+        {
+            return true;
+        }
+
+        var allowed = ColRefSet.From(gb.GroupByCols).Union(ColRefSet.From(gb.DistinctAggCols!));
+        return ColRefSet.From(aggInputs).IsSubsetOf(allowed);
+    }
 
     public IEnumerable<EngineSubstitute> Apply(EngineGroupExpr expr, EngineRuleContext context)
     {

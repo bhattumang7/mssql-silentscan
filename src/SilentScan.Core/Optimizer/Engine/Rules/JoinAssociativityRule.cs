@@ -116,16 +116,19 @@ public sealed class JoinAssociativityRule : IEngineRule
         }
     }
 
-    private static IEnumerable<ScalarOp> SplitResiduals(ScalarOp? first, ScalarOp? second)
+    private static List<ScalarOp> SplitResiduals(ScalarOp? first, ScalarOp? second)
     {
+        var list = new List<ScalarOp>();
         if (first is not null)
         {
-            yield return first;
+            ScalarOp.CollectConjuncts(first, list);
         }
 
         if (second is not null)
         {
-            yield return second;
+            ScalarOp.CollectConjuncts(second, list);
         }
+
+        return list;
     }
 }

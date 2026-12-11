@@ -1,6 +1,9 @@
+using Microsoft.SqlServer.TransactSql.ScriptDom;
 using SilentScan.Core.Catalog;
+using SilentScan.Core.Common;
 using SilentScan.Core.Optimizer.Algebrizer;
 using SilentScan.Core.Optimizer.Ir;
+using SilentScan.Core.Parsing;
 
 namespace SilentScan.Core.Optimizer.Engine.Rules;
 
@@ -42,12 +45,9 @@ public sealed class IndexedViewSubstitutionRule : IEngineRule
             }
         }
 
-        foreach (var table in catalog.Tables)
+        if (candidateViewNames.Count == 0)
         {
-            if (table.Kind == CatalogTableKind.IndexedView && table.Indexes.Count > 0)
-            {
-                candidateViewNames.Add(table.QualifiedName);
-            }
+            yield break;
         }
 
         var outputCols = context.Group.Properties.OutputCols.ToList();
@@ -81,7 +81,7 @@ public sealed class IndexedViewSubstitutionRule : IEngineRule
                 continue;
             }
 
-            if (!CheckViewPredicateSubsumption(expr.Op, viewTable, context))
+            if (!CheckViewMatchAndSubsumption(expr.Op, viewTable, queryTableNames, outputCols, context))
             {
                 continue;
             }
@@ -98,7 +98,7 @@ public sealed class IndexedViewSubstitutionRule : IEngineRule
                 }
             }
 
-            if (viewCols.Count == 0)
+            if (viewCols.Count != outputCols.Count || viewCols.Count == 0)
             {
                 continue;
             }
@@ -113,33 +113,134 @@ public sealed class IndexedViewSubstitutionRule : IEngineRule
         }
     }
 
-    private static bool CheckViewPredicateSubsumption(RelOp op, CatalogTable viewTable, EngineRuleContext context)
+    private static bool CheckViewMatchAndSubsumption(
+        RelOp op,
+        CatalogTable viewTable,
+        HashSet<string> queryTableNames,
+        IReadOnlyList<ColRefId> outputCols,
+        EngineRuleContext context)
     {
-        if (op is not RelSelect sel)
-        {
-            return true;
-        }
-
-        var queryProp = ConstraintProperty.ExtractFromScalar(sel.Predicate, context.Group.Properties.EquivalenceClasses);
-        if (queryProp.IsContradiction)
+        var catalog = context.Memo.Catalog;
+        if (catalog is null)
         {
             return false;
         }
 
-        var catalog = context.Memo.Catalog;
-        if (catalog is null || !catalog.TryGetViewDefinitionText(viewTable.QualifiedName, out _))
+        QuerySpecification? viewSpec = null;
+        if (catalog.TryGetViewDefinitionText(viewTable.QualifiedName, out var viewSql))
         {
-            return true;
+            viewSpec = TryExtractViewQuerySpecification(viewTable.QualifiedName, viewSql);
+            if (viewSpec is null)
+            {
+                return false;
+            }
+
+            var viewTables = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (viewSpec.FromClause is not null)
+            {
+                foreach (var tr in viewSpec.FromClause.TableReferences)
+                {
+                    CollectFromTables(tr, viewTables);
+                }
+            }
+
+            if (!viewTables.SetEquals(queryTableNames))
+            {
+                return false;
+            }
+
+            var viewIsGrouped = viewSpec.GroupByClause is not null;
+            if (viewIsGrouped != (op is RelGroupBy))
+            {
+                return false;
+            }
         }
 
-        foreach (var idx in viewTable.Indexes)
+        if (viewSpec?.WhereClause?.SearchCondition is { } viewWhere)
         {
-            if (idx.IsFiltered && idx.FilterDefinition is not null)
+            if (op is not RelSelect sel)
             {
-                return queryProp.Domains.Count > 0;
+                return false;
+            }
+
+            var colMap = new Dictionary<string, ColRefId>(StringComparer.OrdinalIgnoreCase);
+            foreach (var colId in outputCols)
+            {
+                if (context.Memo.ColRefs.Get(colId).BaseColumnName is { } name)
+                {
+                    colMap[name] = colId;
+                }
+            }
+
+            foreach (var col in viewTable.Columns)
+            {
+                if (!colMap.ContainsKey(col.Name))
+                {
+                    colMap[col.Name] = context.Memo.ColRefs.AllocateBaseColumn(viewTable, col, viewTable.Name);
+                }
+            }
+
+            var viewPred = SqlAlgebrizer.BindStandaloneFilter(viewWhere, colMap, context.Memo.ColRefs);
+            var viewProp = ConstraintProperty.ExtractFromScalar(viewPred, ColRefEquivalenceClasses.Empty, context.Memo.ColRefs);
+            var queryProp = ConstraintProperty.ExtractFromScalar(sel.Predicate, context.Group.Properties.EquivalenceClasses, context.Memo.ColRefs);
+            if (queryProp.IsContradiction || !queryProp.Implies(viewProp))
+            {
+                return false;
+            }
+        }
+        else if (op is RelSelect sel)
+        {
+            var queryProp = ConstraintProperty.ExtractFromScalar(sel.Predicate, context.Group.Properties.EquivalenceClasses, context.Memo.ColRefs);
+            if (queryProp.IsContradiction)
+            {
+                return false;
             }
         }
 
         return true;
+    }
+
+    private static QuerySpecification? TryExtractViewQuerySpecification(string viewName, string viewSql)
+    {
+        var parsed = SqlScriptParser.ParseText(viewName, viewSql);
+        if (parsed.HasErrors || parsed.Fragment is not TSqlScript { Batches.Count: > 0 } script)
+        {
+            return null;
+        }
+
+        foreach (var batch in script.Batches)
+        {
+            foreach (var stmt in batch.Statements)
+            {
+                if (stmt is CreateViewStatement { SelectStatement.QueryExpression: QuerySpecification qs1 })
+                {
+                    return qs1;
+                }
+
+                if (stmt is SelectStatement { QueryExpression: QuerySpecification qs2 })
+                {
+                    return qs2;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static void CollectFromTables(TableReference tr, HashSet<string> tables)
+    {
+        switch (tr)
+        {
+            case NamedTableReference n:
+                tables.Add(SchemaObjectNameHelper.Qualify(n.SchemaObject));
+                break;
+            case QualifiedJoin qj:
+                CollectFromTables(qj.FirstTableReference, tables);
+                CollectFromTables(qj.SecondTableReference, tables);
+                break;
+            case JoinParenthesisTableReference p:
+                CollectFromTables(p.Join, tables);
+                break;
+        }
     }
 }

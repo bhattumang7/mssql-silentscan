@@ -16,7 +16,9 @@ public sealed class GbAggBelowUnionAllRule : IEngineRule
 
     public bool Matches(EngineGroupExpr expr, EngineRuleContext context)
     {
-        if (expr.Op is not RelGroupBy { HasGroupingSets: false } || expr.ChildGroupIds.Count != 1)
+        if (expr.Op is not RelGroupBy { HasGroupingSets: false, HasAggregateExpressions: false, GroupByCols.Count: > 0 } gb
+            || gb.DistinctAggCols is { Count: > 0 }
+            || expr.ChildGroupIds.Count != 1)
         {
             return false;
         }
@@ -28,6 +30,11 @@ public sealed class GbAggBelowUnionAllRule : IEngineRule
     public IEnumerable<EngineSubstitute> Apply(EngineGroupExpr expr, EngineRuleContext context)
     {
         var gb = (RelGroupBy)expr.Op;
+        if (gb.HasAggregateExpressions || gb.GroupByCols.Count == 0 || gb.DistinctAggCols is { Count: > 0 })
+        {
+            yield break;
+        }
+
         var childGroup = context.Memo.GetGroup(expr.ChildGroupIds[0]);
 
         foreach (var unionExpr in childGroup.Expressions)
@@ -42,6 +49,7 @@ public sealed class GbAggBelowUnionAllRule : IEngineRule
 
             var leftGbCols = new List<ColRefId>(gb.GroupByCols.Count);
             var rightGbCols = new List<ColRefId>(gb.GroupByCols.Count);
+            var newMappings = new List<UnionColumnMap>(gb.GroupByCols.Count);
             foreach (var gbCol in gb.GroupByCols)
             {
                 var map = union.ColumnMappings.FirstOrDefault(m => m.OutputCol == gbCol);
@@ -53,6 +61,7 @@ public sealed class GbAggBelowUnionAllRule : IEngineRule
 
                 leftGbCols.Add(map.LeftCol);
                 rightGbCols.Add(map.RightCol);
+                newMappings.Add(map);
             }
 
             if (leftGbCols.Count != gb.GroupByCols.Count)
@@ -60,19 +69,18 @@ public sealed class GbAggBelowUnionAllRule : IEngineRule
                 continue;
             }
 
-            var leftGb = new RelGroupBy(union.Left, EquatableList.From(leftGbCols), EquatableList.From(leftGbCols), gb.HasAggregateExpressions);
-            var rightGb = new RelGroupBy(union.Right, EquatableList.From(rightGbCols), EquatableList.From(rightGbCols), gb.HasAggregateExpressions);
-            var newLeftId = context.Memo.InsertRelOp(leftGb, context.CeOptions);
-            var newRightId = context.Memo.InsertRelOp(rightGb, context.CeOptions);
+            var leftDummy = new RelConstTableGet(0, EquatableList.From(leftGbCols));
+            var rightDummy = new RelConstTableGet(0, EquatableList.From(rightGbCols));
+            var leftGb = new RelGroupBy(leftDummy, EquatableList.From(leftGbCols), EquatableList.From(leftGbCols), HasAggregateExpressions: false);
+            var rightGb = new RelGroupBy(rightDummy, EquatableList.From(rightGbCols), EquatableList.From(rightGbCols), HasAggregateExpressions: false);
+            var newLeftId = context.Memo.InsertRelOpWithChild(leftGb, leftId, context.CeOptions);
+            var newRightId = context.Memo.InsertRelOpWithChild(rightGb, rightId, context.CeOptions);
 
-            var newUnion = new RelUnionAll(leftGb, rightGb, union.ColumnMappings);
-            var newUnionGroupId = context.Memo.InsertRelOp(newUnion, context.CeOptions);
+            var newUnion = new RelUnionAll(leftGb, rightGb, EquatableList.From(newMappings));
+            var newUnionGroupId = context.Memo.InsertUnionAllGroup(newUnion, newLeftId, newRightId, context.CeOptions);
             var topGb = gb with { Child = newUnion };
             yield return EngineSubstitute.FromLogical(
                 new EngineGroupExpr(topGb, EquatableList.Of(newUnionGroupId)));
-
-            _ = newLeftId;
-            _ = newRightId;
         }
     }
 }

@@ -17,7 +17,8 @@ public sealed class LocalGlobalAggregateRule : IEngineRule
     public int Promise(EngineGroupExpr expr, EngineRuleContext context) => 11;
 
     public bool Matches(EngineGroupExpr expr, EngineRuleContext context) =>
-        expr.Op is RelGroupBy { HasGroupingSets: false }
+        expr.Op is RelGroupBy { HasGroupingSets: false, GroupByCols.Count: > 0 } gb
+        && gb.DistinctAggCols is not { Count: > 0 }
         && expr.ChildGroupIds.Count == 1
         && context.RequiredProperties.Parallel
         && context.CostContext.EffectiveDop > 1;

@@ -1438,6 +1438,108 @@ public sealed class OptimizerIrUnitTests
         Assert.Contains("Batch", cciRes.Plan!.Signature(), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void Unit5b_ExplorationAndAggregationRules_EnforceEngineSoundnessGuards()
+    {
+        var catalog = BuildSampleCatalog();
+        var orders = catalog.Find("dbo.Orders")!;
+        var regions = catalog.Find("dbo.Regions")!;
+        var colTable = new ColRefTable();
+        var oId = colTable.AllocateBaseColumn(orders, orders.Columns[0], "o");
+        var oReg = colTable.AllocateBaseColumn(orders, orders.Columns[1], "o");
+        var oCat = colTable.AllocateBaseColumn(orders, orders.Columns[2], "o");
+        var rCode = colTable.AllocateBaseColumn(regions, regions.Columns[0], "r");
+        var rName = colTable.AllocateBaseColumn(regions, regions.Columns[2], "r");
+        var intType = new SqlType(SqlTypeCategory.Int);
+
+        var oGet = new RelGet(orders, "o", EquatableList.Of(oId, oReg, oCat),
+            EquatableList.Of(new ColumnBinding("OrderId", oId), new ColumnBinding("RegionCode", oReg), new ColumnBinding("CategoryCode", oCat)));
+        var rGet = new RelGet(regions, "r", EquatableList.Of(rCode, rName),
+            EquatableList.Of(new ColumnBinding("RegionCode", rCode), new ColumnBinding("RegionName", rName)));
+
+        var unrelatedView = new CatalogTable(
+            "dbo", "vw_Countries", CatalogTableKind.IndexedView,
+            [new CatalogColumn("CountryCode", intType, false, false, false, false), new CatalogColumn("OrderId", intType, false, false, false, false)],
+            [new CatalogIndex("IX_vw_Countries", CatalogIndexKind.PrimaryKey, true, ["CountryCode"], [], IsClustered: true, PageCount: 5)],
+            "dbo.vw_Countries", 0, RowCount: 10);
+        catalog.AddOrReplace(unrelatedView);
+        catalog.AddIndexedView("dbo.vw_Countries", [.. unrelatedView.Indexes]);
+        catalog.AddViewDefinitionText("dbo.vw_Countries", "SELECT CountryCode, CountryCode AS OrderId FROM dbo.Countries;");
+
+        var ce170 = CardinalityModelOptions.New(170);
+        var costCtx = CostModelContext.From(catalog, statementMaxDop: 4);
+        var memo = new EngineMemo(colTable, catalog);
+        EngineRuleContext MakeCtx(int gid, RequiredProperties? req = null) =>
+            new(memo, gid, EngineStage.Search1, ce170, costCtx, req ?? RequiredProperties.AnySerial, true, true, true, false, false, false, (_, _) => null);
+
+        var selOrdersId = memo.CreateOrGetSelectGroup(
+            memo.InsertRelOp(oGet, ce170),
+            new RelSelect(oGet, new ScaComp(ComparisonOperator.Equal, new ScaColRef(oId), new ScaConst(5, intType, false))),
+            ce170);
+        var ivRule = new IndexedViewSubstitutionRule();
+        Assert.Empty(ivRule.Apply(memo.GetGroup(selOrdersId).Expressions[0], MakeCtx(selOrdersId)));
+
+        var nonEquiJoin = new RelJoin(oGet, rGet, JoinKind.Inner, EquatableList.Of(new JoinColPredicate(oReg, rCode, ComparisonOperator.LessThan)));
+        var gbNonEqui = new RelGroupBy(nonEquiJoin, EquatableList.Of(oId), EquatableList.Of(oId), HasAggregateExpressions: false);
+        var gbNonEquiId = memo.InsertRelOp(gbNonEqui, ce170);
+        Assert.Empty(new GbAggBeforeJoinRule().Apply(memo.GetGroup(gbNonEquiId).Expressions[0], MakeCtx(gbNonEquiId)));
+
+        var compCol = colTable.AllocateComputed("c", intType, true);
+        var compProj = new RelProject(oGet, EquatableList.Of(oId, compCol),
+            EquatableList.Of(new ProjectAssignment(compCol, new ScaArithmetic("Divide", new ScaConst(100, intType, false), new ScaColRef(oReg)))));
+        var topOverComp = new RelTop(compProj, ConstantCount: 1, Percent: null, Offset: null, IsVariable: false);
+        var topId = memo.InsertRelOp(topOverComp, ce170);
+        Assert.Empty(new PullProjectOverTopRule().Apply(memo.GetGroup(topId).Expressions[0], MakeCtx(topId)));
+
+        var rProjOnlyFlag = new RelProject(
+            new RelSelect(rGet, new ScaComp(ComparisonOperator.Equal, new ScaColRef(oReg), new ScaColRef(rCode))),
+            EquatableList.Of(compCol),
+            EquatableList.Of(new ProjectAssignment(compCol, new ScaColRef(rName))));
+        var applyProj = new RelJoin(oGet, rProjOnlyFlag, JoinKind.LeftOuter, EquatableList<JoinColPredicate>.Empty, IsApply: true);
+        var applyProjId = memo.InsertRelOp(applyProj, ce170);
+        var applySub = Assert.Single(new ApplyDecorrelationRule().Apply(memo.GetGroup(applyProjId).Expressions[0], MakeCtx(applyProjId)));
+        var decorrProps = LogicalPropertyDeriver.Derive(applySub.LogicalExpr!.Op, colTable);
+        Assert.Empty(decorrProps.OuterRefs.ToList());
+
+        var distinctGb = new RelGroupBy(oGet, EquatableList.Of(oReg), EquatableList.Of(oReg), HasAggregateExpressions: true,
+            DistinctAggCols: EquatableList.Of(oCat), AggInputCols: EquatableList.Of(oCat));
+        var lgRule = new LocalGlobalAggregateRule();
+        Assert.False(lgRule.Matches(new EngineGroupExpr(distinctGb, EquatableList.Of(memo.InsertRelOp(oGet, ce170))),
+            MakeCtx(0, RequiredProperties.AnyParallel)));
+
+        var multiDistGb = new RelGroupBy(oGet, EquatableList.Of(oReg), EquatableList.Of(oReg), HasAggregateExpressions: true,
+            DistinctAggCols: EquatableList.Of(oId, oCat), AggInputCols: EquatableList.Of(oId, oCat));
+        Assert.False(new ExpandDistinctGbAggRule().Matches(new EngineGroupExpr(multiDistGb, EquatableList.Of(0)), MakeCtx(0)));
+
+        var distinctJoin = new RelJoin(oGet, rGet, JoinKind.Inner, EquatableList.Of(new JoinColPredicate(oReg, rCode, ComparisonOperator.Equal)));
+        var gbSemi = new RelGroupBy(distinctJoin, EquatableList.Of(oId), EquatableList.Of(oId), HasAggregateExpressions: false);
+        var gbSemiId = memo.InsertRelOp(gbSemi, ce170);
+        var semiSub = Assert.Single(new GbAggJoinToSemiJoinRule().Apply(memo.GetGroup(gbSemiId).Expressions[0], MakeCtx(gbSemiId)));
+        Assert.IsNotType<RelGroupBy>(semiSub.LogicalExpr!.Op);
+
+        var rojSel = new RelSelect(
+            new RelJoin(oGet, rGet, JoinKind.RightOuter, EquatableList.Of(new JoinColPredicate(oReg, rCode, ComparisonOperator.Equal))),
+            new ScaComp(ComparisonOperator.Equal, new ScaColRef(oId), new ScaConst(1, intType, false)));
+        var rojSelId = memo.InsertRelOp(rojSel, ce170);
+        var rojSub = Assert.Single(new LeftOuterToInnerRule().Apply(memo.GetGroup(rojSelId).Expressions[0], MakeCtx(rojSelId)));
+        var rojInner = Assert.IsType<RelJoin>(memo.GetGroup(rojSub.LogicalExpr!.ChildGroupIds[0]).Expressions[0].Op);
+        Assert.Equal(JoinKind.Inner, rojInner.Kind);
+
+        var abJoin = new RelJoin(oGet, rGet, JoinKind.Inner, EquatableList.Of(new JoinColPredicate(oReg, rCode, ComparisonOperator.Equal)));
+        var countries = catalog.Find("dbo.Countries")!;
+        var cCode = colTable.AllocateBaseColumn(countries, countries.Columns[0], "c");
+        var cGet = new RelGet(countries, "c", EquatableList.Of(cCode), EquatableList.Of(new ColumnBinding("CountryCode", cCode)));
+        var topRes = new ScaLogical(LogicalBoolOp.And, EquatableList.Of<ScalarOp>(
+            new ScaComp(ComparisonOperator.GreaterThan, new ScaColRef(rName), new ScaConst("A", new SqlType(SqlTypeCategory.VarChar), false)),
+            new ScaComp(ComparisonOperator.GreaterThan, new ScaColRef(oId), new ScaConst(0, intType, false))));
+        var abcJoin = new RelJoin(abJoin, cGet, JoinKind.Inner, EquatableList.Of(new JoinColPredicate(rCode, cCode, ComparisonOperator.Equal)), ResidualPredicate: topRes);
+        var abcId = memo.InsertRelOp(abcJoin, ce170);
+        var assocSub = new JoinAssociativityRule().Apply(memo.GetGroup(abcId).Expressions[0], MakeCtx(abcId)).First();
+        var bcGroup = memo.GetGroup(assocSub.LogicalExpr!.ChildGroupIds[1]);
+        var bcJoin = Assert.IsType<RelJoin>(bcGroup.Expressions[0].Op);
+        Assert.NotNull(bcJoin.ResidualPredicate);
+    }
+
     private static List<RelGet> FindAllGets(RelOp op)
     {
         var result = new List<RelGet>();
