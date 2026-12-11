@@ -1,4 +1,5 @@
 using SilentScan.Core.Catalog;
+using SilentScan.Core.Common;
 using SilentScan.Core.Predicates;
 
 namespace SilentScan.Verify.Oracle;
@@ -13,7 +14,7 @@ public static class Tier1ProbeBuilder
             return null;
         }
 
-        var table = BracketQualifiedName(tableQualifiedName);
+        var table = SqlIdentifier.BracketQualifiedName(tableQualifiedName);
 
         if (finding.Kind is SargabilityFindingKind.LeadingWildcardLike or SargabilityFindingKind.RegexpPatternNoLiteralPrefix)
         {
@@ -39,12 +40,4 @@ public static class Tier1ProbeBuilder
             SELECT 1 FROM {table} WHERE {fragmentText} = @p{collateClause};
             """;
     }
-
-    private static string BracketQualifiedName(string qualifiedName)
-    {
-        var parts = qualifiedName.Split('.', 2);
-        return parts.Length == 2 ? $"{Bracket(parts[0])}.{Bracket(parts[1])}" : Bracket(parts[0]);
-    }
-
-    private static string Bracket(string identifier) => $"[{identifier.Replace("]", "]]", StringComparison.Ordinal)}]";
 }

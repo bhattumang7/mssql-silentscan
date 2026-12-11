@@ -125,6 +125,6 @@ public sealed class ModulePlanCapture
         var bare = identifier.Length > 1 && identifier[0] == '[' && identifier[^1] == ']'
             ? identifier[1..^1].Replace("]]", "]", StringComparison.Ordinal)
             : identifier;
-        return $"[{bare.Replace("]", "]]", StringComparison.Ordinal)}]";
+        return SilentScan.Core.Common.SqlIdentifier.Bracket(bare);
     }
 }

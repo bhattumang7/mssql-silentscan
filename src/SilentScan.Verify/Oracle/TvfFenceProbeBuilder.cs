@@ -1,4 +1,5 @@
 using SilentScan.Core.Catalog;
+using SilentScan.Core.Common;
 using SilentScan.Core.Predicates;
 using SilentScan.Core.TypeInference;
 
@@ -25,14 +26,6 @@ public static class TvfFenceProbeBuilder
             arguments.Add($"CAST(NULL AS {typeSyntax})");
         }
 
-        return $"SELECT * FROM {BracketQualifiedName(qualifiedName)}({string.Join(", ", arguments)});";
+        return $"SELECT * FROM {SqlIdentifier.BracketQualifiedName(qualifiedName)}({string.Join(", ", arguments)});";
     }
-
-    private static string BracketQualifiedName(string qualifiedName)
-    {
-        var parts = qualifiedName.Split('.', 2);
-        return parts.Length == 2 ? $"{Bracket(parts[0])}.{Bracket(parts[1])}" : Bracket(parts[0]);
-    }
-
-    private static string Bracket(string identifier) => $"[{identifier.Replace("]", "]]", StringComparison.Ordinal)}]";
 }

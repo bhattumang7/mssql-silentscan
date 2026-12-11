@@ -1067,7 +1067,7 @@ public static partial class CatalogBuilder
             var parts = SplitNameParts(name);
             return parts.Count < 2
                 ? (name, parts[0])
-                : (string.Join('.', parts.Take(parts.Count - 1).Select(part => $"[{part.Replace("]", "]]", StringComparison.Ordinal)}]")), parts[^1]);
+                : (string.Join('.', parts.Take(parts.Count - 1).Select(SqlIdentifier.Bracket)), parts[^1]);
         }
 
         [System.Text.RegularExpressions.GeneratedRegex(

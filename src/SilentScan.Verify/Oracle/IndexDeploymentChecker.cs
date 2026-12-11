@@ -73,7 +73,7 @@ public sealed class IndexDeploymentChecker
         await connection.OpenAsync(cancellationToken);
 
         await using var command = connection.CreateCommand();
-        command.CommandText = $"CREATE INDEX {Bracket(indexName)} ON {BracketQualified(schemaQualifiedTable)} ({Bracket(columnName)});";
+        command.CommandText = $"CREATE INDEX {SilentScan.Core.Common.SqlIdentifier.Bracket(indexName)} ON {SilentScan.Core.Common.SqlIdentifier.BracketQualifiedName(schemaQualifiedTable)} ({SilentScan.Core.Common.SqlIdentifier.Bracket(columnName)});";
 
         try
         {
@@ -95,7 +95,7 @@ public sealed class IndexDeploymentChecker
         await using var command = connection.CreateCommand();
         command.CommandText =
             $"IF EXISTS (SELECT 1 FROM sys.indexes WHERE name = @indexName AND object_id = OBJECT_ID(@objectName)) " +
-            $"DROP INDEX {Bracket(indexName)} ON {BracketQualified(schemaQualifiedTable)};";
+            $"DROP INDEX {SilentScan.Core.Common.SqlIdentifier.Bracket(indexName)} ON {SilentScan.Core.Common.SqlIdentifier.BracketQualifiedName(schemaQualifiedTable)};";
         command.Parameters.AddWithValue("@indexName", indexName);
         command.Parameters.AddWithValue("@objectName", schemaQualifiedTable);
 
@@ -109,12 +109,4 @@ public sealed class IndexDeploymentChecker
             return false;
         }
     }
-
-    private static string BracketQualified(string qualifiedName)
-    {
-        var parts = qualifiedName.Split('.', 2);
-        return parts.Length == 2 ? $"{Bracket(parts[0])}.{Bracket(parts[1])}" : Bracket(parts[0]);
-    }
-
-    private static string Bracket(string identifier) => $"[{identifier.Replace("]", "]]", StringComparison.Ordinal)}]";
 }

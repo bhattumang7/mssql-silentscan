@@ -107,20 +107,17 @@ public static class DynamicSqlTempTableDiscovery
             return null;
         }
 
-        var schema = Bracket(scope[..dotIndex]);
-        var name = Bracket(scope[(dotIndex + 1)..]);
+        var qualifiedName = SqlIdentifier.BracketQualifiedName(scope);
         var ansiNullDfltPrefix = ansiNullDfltOverride switch
         {
             true => "SET ANSI_NULL_DFLT_ON ON; ",
             false => "SET ANSI_NULL_DFLT_OFF ON; ",
             null => string.Empty,
         };
-        var wrapperSql = $"CREATE PROCEDURE [{schema}].[{name}] AS BEGIN {ansiNullDfltPrefix}{innerText} END";
+        var wrapperSql = $"CREATE PROCEDURE {qualifiedName} AS BEGIN {ansiNullDfltPrefix}{innerText} END";
         var parsed = SqlScriptParser.ParseText(sourcePath, wrapperSql, initialQuotedIdentifiers, compatibilityLevel);
         return parsed.HasErrors ? null : parsed;
     }
-
-    private static string Bracket(string identifier) => identifier.Replace("]", "]]", StringComparison.Ordinal);
 
     private static bool? ResolveAnsiNullDfltOverrideAt(Dictionary<TSqlStatement, bool?> states, int line, int column)
     {

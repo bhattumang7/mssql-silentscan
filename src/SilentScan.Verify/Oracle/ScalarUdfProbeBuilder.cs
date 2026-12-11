@@ -1,4 +1,5 @@
 using SilentScan.Core.Catalog;
+using SilentScan.Core.Common;
 using SilentScan.Core.Predicates;
 using SilentScan.Core.TypeInference;
 
@@ -26,14 +27,6 @@ public static class ScalarUdfProbeBuilder
         }
 
         var hint = pinInlining ? " OPTION (USE HINT('DISABLE_TSQL_SCALAR_UDF_INLINING'))" : string.Empty;
-        return $"SELECT {BracketQualifiedName(finding.FunctionQualifiedName)}({string.Join(", ", arguments)}){hint};";
+        return $"SELECT {SqlIdentifier.BracketQualifiedName(finding.FunctionQualifiedName)}({string.Join(", ", arguments)}){hint};";
     }
-
-    private static string BracketQualifiedName(string qualifiedName)
-    {
-        var parts = qualifiedName.Split('.', 2);
-        return parts.Length == 2 ? $"{Bracket(parts[0])}.{Bracket(parts[1])}" : Bracket(parts[0]);
-    }
-
-    private static string Bracket(string identifier) => $"[{identifier.Replace("]", "]]", StringComparison.Ordinal)}]";
 }

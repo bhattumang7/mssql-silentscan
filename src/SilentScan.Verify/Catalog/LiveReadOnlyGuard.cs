@@ -60,7 +60,7 @@ public static class LiveReadOnlyGuard
         string statisticsName,
         int commandTimeoutSeconds = DefaultCommandTimeoutSeconds)
     {
-        var qualifiedObject = $"[{schemaName.Replace("]", "]]", StringComparison.Ordinal)}].[{tableName.Replace("]", "]]", StringComparison.Ordinal)}]";
+        var qualifiedObject = $"{SilentScan.Core.Common.SqlIdentifier.Bracket(schemaName)}.{SilentScan.Core.Common.SqlIdentifier.Bracket(tableName)}";
         var escapedObject = qualifiedObject.Replace("'", "''", StringComparison.Ordinal);
         var escapedStat = statisticsName.Replace("'", "''", StringComparison.Ordinal);
 

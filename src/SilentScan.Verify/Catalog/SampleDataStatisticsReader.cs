@@ -53,12 +53,12 @@ public static class SampleDataStatisticsReader
         var tableRef = FormatTableReference(table);
         var sampleClause = FormatSampleClause(table);
         var readHint = FormatReadHint(table);
-        var quotedColumns = string.Join(", ", validatedColumns.Select(QuoteIdentifier));
-        var nonNullPredicate = string.Join(" AND ", validatedColumns.Select(c => $"{QuoteIdentifier(c)} IS NOT NULL"));
+        var quotedColumns = string.Join(", ", validatedColumns.Select(SilentScan.Core.Common.SqlIdentifier.Bracket));
+        var nonNullPredicate = string.Join(" AND ", validatedColumns.Select(c => $"{SilentScan.Core.Common.SqlIdentifier.Bracket(c)} IS NOT NULL"));
 
         var distinctExpressions = string.Join(
             ", ",
-            validatedColumns.Select(c => $"COUNT_BIG(DISTINCT {QuoteIdentifier(c)})"));
+            validatedColumns.Select(c => $"COUNT_BIG(DISTINCT {SilentScan.Core.Common.SqlIdentifier.Bracket(c)})"));
         var summarySql = $"SELECT COUNT_BIG(*), SUM(CASE WHEN {nonNullPredicate} THEN CAST(1 AS BIGINT) ELSE CAST(0 AS BIGINT) END), {distinctExpressions} FROM {tableRef}{sampleClause} {readHint} OPTION (MAXDOP 1);";
 
         long totalRows;
@@ -152,7 +152,7 @@ public static class SampleDataStatisticsReader
             return null;
         }
 
-        var joinSql = $"SELECT COUNT_BIG(*) FROM {leftRef} AS l{leftSample} {leftHint} INNER JOIN {rightRef} AS r{rightSample} {rightHint} ON l.{QuoteIdentifier(leftCol)} = r.{QuoteIdentifier(rightCol)} OPTION (MAXDOP 1);";
+        var joinSql = $"SELECT COUNT_BIG(*) FROM {leftRef} AS l{leftSample} {leftHint} INNER JOIN {rightRef} AS r{rightSample} {rightHint} ON l.{SilentScan.Core.Common.SqlIdentifier.Bracket(leftCol)} = r.{SilentScan.Core.Common.SqlIdentifier.Bracket(rightCol)} OPTION (MAXDOP 1);";
         var joinRows = await ExecuteCountAsync(connection, joinSql, cancellationToken);
 
         var product = (double)leftRows * rightRows;
@@ -183,7 +183,7 @@ public static class SampleDataStatisticsReader
 
         var tableRef = FormatTableReference(table);
         var readHint = FormatReadHint(table);
-        var quotedCol = QuoteIdentifier(col);
+        var quotedCol = SilentScan.Core.Common.SqlIdentifier.Bracket(col);
 
         object? actualMax;
         await using (var maxCommand = connection.CreateReadOnlyCommand($"SELECT MAX({quotedCol}) FROM {tableRef} {readHint} OPTION (MAXDOP 1);"))
@@ -260,11 +260,8 @@ public static class SampleDataStatisticsReader
 
     private static string FormatTableReference(CatalogTable table) =>
         string.IsNullOrEmpty(table.SchemaName)
-            ? QuoteIdentifier(table.Name)
-            : $"{QuoteIdentifier(table.SchemaName)}.{QuoteIdentifier(table.Name)}";
-
-    private static string QuoteIdentifier(string identifier) =>
-        $"[{identifier.Replace("]", "]]", StringComparison.Ordinal)}]";
+            ? SilentScan.Core.Common.SqlIdentifier.Bracket(table.Name)
+            : $"{SilentScan.Core.Common.SqlIdentifier.Bracket(table.SchemaName)}.{SilentScan.Core.Common.SqlIdentifier.Bracket(table.Name)}";
 
     private static void AddTypedParameter(SqlCommand command, string name, object value, SilentScan.Core.TypeInference.SqlType? columnType)
     {

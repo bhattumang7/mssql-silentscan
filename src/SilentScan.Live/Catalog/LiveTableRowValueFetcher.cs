@@ -44,8 +44,8 @@ public sealed class LiveTableRowValueFetcher(SqlConnection connection) : ILiveRo
 
         var whereClause = equalityKeys.Count == 0
             ? string.Empty
-            : "WHERE " + string.Join(" AND ", equalityKeys.Select((k, i) => $"{Bracket(k.Column)} = @p{i}"));
-        var sql = $"SELECT DISTINCT TOP ({maxRows + 1L}) {Bracket(selectColumn)} FROM {Bracket(parts[0])}.{Bracket(parts[1])} {whereClause};";
+            : "WHERE " + string.Join(" AND ", equalityKeys.Select((k, i) => $"{SilentScan.Core.Common.SqlIdentifier.Bracket(k.Column)} = @p{i}"));
+        var sql = $"SELECT DISTINCT TOP ({maxRows + 1L}) {SilentScan.Core.Common.SqlIdentifier.Bracket(selectColumn)} FROM {SilentScan.Core.Common.SqlIdentifier.Bracket(parts[0])}.{SilentScan.Core.Common.SqlIdentifier.Bracket(parts[1])} {whereClause};";
 
         try
         {
@@ -75,6 +75,4 @@ public sealed class LiveTableRowValueFetcher(SqlConnection connection) : ILiveRo
             return null;
         }
     }
-
-    private static string Bracket(string identifier) => $"[{identifier.Replace("]", "]]", StringComparison.Ordinal)}]";
 }

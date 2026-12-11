@@ -87,7 +87,7 @@ public static partial class ControlFlowRiskScanner
                 FindingConfidence.High,
                 RewritableFragmentText: GlobalReadAfterResetDetector.TextOf(hit.BareOperand, hit.BareOperand),
                 FragmentOffsetInModule: walker.OffsetInCurrentModule(hit.BareOperand),
-                ReplacementFragmentText: $"[{hit.EnclosingQualifier.Replace("]", "]]", StringComparison.Ordinal)}].[{hit.ColumnName.Replace("]", "]]", StringComparison.Ordinal)}]"));
+                ReplacementFragmentText: $"{SqlIdentifier.Bracket(hit.EnclosingQualifier)}.{SqlIdentifier.Bracket(hit.ColumnName)}"));
         }
 
         private void InspectOrderByAlias(QuerySpecification node, ScopeChain scopeChain, ModuleWalker walker)
@@ -102,7 +102,7 @@ public static partial class ControlFlowRiskScanner
                     FindingConfidence.High,
                     RewritableFragmentText: GlobalReadAfterResetDetector.TextOf(expression, expression),
                     FragmentOffsetInModule: walker.OffsetInCurrentModule(expression),
-                    ReplacementFragmentText: $"[{hit.SourceQualifier.Replace("]", "]]", StringComparison.Ordinal)}].[{hit.ColumnName.Replace("]", "]]", StringComparison.Ordinal)}]"));
+                    ReplacementFragmentText: $"{SqlIdentifier.Bracket(hit.SourceQualifier)}.{SqlIdentifier.Bracket(hit.ColumnName)}"));
             }
         }
 

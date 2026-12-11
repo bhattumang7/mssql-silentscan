@@ -1,4 +1,5 @@
 using SilentScan.Core.Catalog;
+using SilentScan.Core.Common;
 using SilentScan.Core.Predicates;
 using SilentScan.Core.TypeInference;
 
@@ -9,7 +10,7 @@ public static class CorpusFindingProbeBuilder
     public static string? Build(TypedPredicateFinding finding, IReadOnlyDictionary<string, IReadOnlyList<SqlType>>? functionArguments = null)
     {
         var table = FormatTableReference(finding.Column.ImmediateRelationQualifiedName ?? finding.Column.TableQualifiedName, functionArguments);
-        var column = Bracket(finding.Column.ImmediateColumnName ?? finding.Column.ColumnName);
+        var column = SqlIdentifier.Bracket(finding.Column.ImmediateColumnName ?? finding.Column.ColumnName);
         var op = NormalizeOperatorForProbe(finding.Operator);
 
         if (table is null)
@@ -35,7 +36,7 @@ public static class CorpusFindingProbeBuilder
 
     private static string? FormatTableReference(string qualifiedName, IReadOnlyDictionary<string, IReadOnlyList<SqlType>>? functionArguments)
     {
-        var bracketed = BracketQualifiedName(qualifiedName);
+        var bracketed = SqlIdentifier.BracketQualifiedName(qualifiedName);
         if (functionArguments is null || !functionArguments.TryGetValue(qualifiedName, out var parameterTypes))
         {
             return bracketed;
@@ -81,8 +82,8 @@ public static class CorpusFindingProbeBuilder
 
         var declarations = tables.Select(t =>
         {
-            var columnDefinitions = string.Join(", ", t.Columns.Select(c => $"{Bracket(c.ColumnName)} {SqlTypeSyntaxFormatter.Format(c.Type)}"));
-            return $"CREATE TABLE {BracketQualifiedName(t.QualifiedName)} ({columnDefinitions});{Environment.NewLine}";
+            var columnDefinitions = string.Join(", ", t.Columns.Select(c => $"{SqlIdentifier.Bracket(c.ColumnName)} {SqlTypeSyntaxFormatter.Format(c.Type)}"));
+            return $"CREATE TABLE {SqlIdentifier.BracketQualifiedName(t.QualifiedName)} ({columnDefinitions});{Environment.NewLine}";
         });
 
         return string.Concat(declarations);
@@ -145,16 +146,8 @@ public static class CorpusFindingProbeBuilder
             return null;
         }
 
-        var otherColumnName = Bracket(otherColumn.ImmediateColumnName ?? otherColumn.ColumnName);
+        var otherColumnName = SqlIdentifier.Bracket(otherColumn.ImmediateColumnName ?? otherColumn.ColumnName);
 
         return $"SELECT 1 FROM {table} AS t1 CROSS JOIN {otherTable} AS t2 WHERE t1.{column} {op} t2.{otherColumnName};";
     }
-
-    private static string BracketQualifiedName(string qualifiedName)
-    {
-        var parts = qualifiedName.Split('.', 2);
-        return parts.Length == 2 ? $"{Bracket(parts[0])}.{Bracket(parts[1])}" : Bracket(parts[0]);
-    }
-
-    private static string Bracket(string identifier) => $"[{identifier.Replace("]", "]]", StringComparison.Ordinal)}]";
 }

@@ -1,4 +1,5 @@
 using SilentScan.Core.Catalog;
+using SilentScan.Core.Common;
 using SilentScan.Verify.Catalog;
 using SilentScan.Verify.Oracle;
 using SilentScan.Core.TypeInference;
@@ -8,7 +9,7 @@ namespace SilentScan.Live.Catalog;
 public static class LiveDescribeProbeBuilder
 {
     public static string BuildViewProbe(string qualifiedName) =>
-        $"SELECT * FROM {BracketQualifiedName(qualifiedName)};";
+        $"SELECT * FROM {SqlIdentifier.BracketQualifiedName(qualifiedName)};";
 
     public static (string? Probe, string? UnrenderableReason) BuildFunctionProbe(
         string qualifiedName, IReadOnlyList<FunctionParameterSpec> parameters)
@@ -30,7 +31,7 @@ public static class LiveDescribeProbeBuilder
             arguments.Add($"CAST(NULL AS {typeSyntax})");
         }
 
-        return ($"SELECT * FROM {BracketQualifiedName(qualifiedName)}({string.Join(", ", arguments)});", null);
+        return ($"SELECT * FROM {SqlIdentifier.BracketQualifiedName(qualifiedName)}({string.Join(", ", arguments)});", null);
     }
 
     public static (string? Probe, string? UnrenderableReason) BuildProcedureProbe(
@@ -50,16 +51,8 @@ public static class LiveDescribeProbeBuilder
         }
 
         var argumentText = parameters.Count > 0 ? " " + string.Join(", ", parameters.Select(_ => "NULL")) : string.Empty;
-        return ($"EXEC {BracketQualifiedName(qualifiedName)}{argumentText};", null);
+        return ($"EXEC {SqlIdentifier.BracketQualifiedName(qualifiedName)}{argumentText};", null);
     }
-
-    private static string BracketQualifiedName(string qualifiedName)
-    {
-        var parts = qualifiedName.Split('.', 2);
-        return parts.Length == 2 ? $"{Bracket(parts[0])}.{Bracket(parts[1])}" : Bracket(parts[0]);
-    }
-
-    private static string Bracket(string identifier) => $"[{identifier.Replace("]", "]]", StringComparison.Ordinal)}]";
 }
 
 public sealed record FunctionParameterSpec(string Name, SqlType? Type, bool IsTableType);
