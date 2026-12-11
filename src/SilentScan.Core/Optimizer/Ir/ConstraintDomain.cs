@@ -245,6 +245,11 @@ public sealed class ConstraintDomain
         {
             if (v is null)
             {
+                if (isNot)
+                {
+                    return Contradiction;
+                }
+
                 continue;
             }
 

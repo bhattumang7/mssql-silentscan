@@ -931,4 +931,64 @@ public sealed class OptimizerIrUnitTests
         var props = LogicalPropertyDeriver.Derive(normalized, bound.ColRefs);
         Assert.Contains(props.Tables, t => t.QualifiedName == "dbo.Regions");
     }
+
+    [Fact]
+    public void ConstraintDomainAndProperty_HandleNotInNullContradictionAndConstComparison()
+    {
+        var notInNull = ConstraintDomain.FromInList([1, null], isNot: true);
+        Assert.True(notInNull.IsContradiction);
+
+        var col = new ColRefId(1);
+        var constFalse = new ScaComp(ComparisonOperator.Equal, new ScaConst(1, new SqlType(SqlTypeCategory.Int), false), new ScaConst(2, new SqlType(SqlTypeCategory.Int), false));
+        Assert.True(ConstraintProperty.ExtractFromScalar(constFalse).IsContradiction);
+
+        var likeProp = ConstraintProperty.ExtractFromScalar(new ScaLike(new ScaColRef(col), new ScaConst("abc%", new SqlType(SqlTypeCategory.VarChar), false), IsNot: false));
+        Assert.False(likeProp.GetDomain(col).AllowsNull);
+    }
+
+    [Fact]
+    public void LogicalPropertiesAndDeriver_RecognizeMaxCardOneEquivalenceParamsAndIsNullKeys()
+    {
+        var catalog = BuildSampleCatalog();
+        var orders = catalog.Find("dbo.Orders")!;
+        var regions = catalog.Find("dbo.Regions")!;
+        var colTable = new ColRefTable();
+        var oId = colTable.AllocateBaseColumn(orders, orders.Columns[0], "o");
+        var oReg = colTable.AllocateBaseColumn(orders, orders.Columns[2], "o");
+        var rCode = colTable.AllocateBaseColumn(regions, regions.Columns[0], "r");
+        var aliasId = colTable.AllocateComputed("aliasId", new SqlType(SqlTypeCategory.Int), false);
+
+        var oGet = new RelGet(orders, "o", EquatableList.Of(oId, oReg),
+            EquatableList.Of(new ColumnBinding("OrderId", oId), new ColumnBinding("RegionCode", oReg)));
+        var rGet = new RelGet(regions, "r", EquatableList.Of(rCode),
+            EquatableList.Of(new ColumnBinding("RegionCode", rCode)));
+
+        var paramSel = new RelSelect(oGet, new ScaComp(ComparisonOperator.Equal, new ScaColRef(oId), new ScaParam("@p", new SqlType(SqlTypeCategory.Int))));
+        Assert.Equal(1L, LogicalPropertyDeriver.Derive(paramSel, colTable).MaxCardinality);
+
+        var isNullSel = new RelSelect(oGet, new ScaIsNull(new ScaColRef(oId), IsNotNull: false));
+        Assert.Equal(0L, LogicalPropertyDeriver.Derive(isNullSel, colTable).MaxCardinality);
+
+        var nullableCatalog = CatalogBuilder.Build([SqlScriptParser.ParseText("nullable.sql", "CREATE TABLE dbo.NullableU (U INT NULL UNIQUE);")]);
+        var nullableTable = nullableCatalog.Find("dbo.NullableU")!;
+        var uCol = colTable.AllocateBaseColumn(nullableTable, nullableTable.Columns[0], "u");
+        var uGet = new RelGet(nullableTable, "u", EquatableList.Of(uCol), EquatableList.Of(new ColumnBinding("U", uCol)));
+        var uNullSel = new RelSelect(uGet, new ScaIsNull(new ScaColRef(uCol), IsNotNull: false));
+        Assert.Equal(1L, LogicalPropertyDeriver.Derive(uNullSel, colTable).MaxCardinality);
+
+        var eqSel = new RelSelect(
+            new RelProject(oGet, EquatableList.Of(oId, aliasId), EquatableList.Of(new ProjectAssignment(aliasId, new ScaColRef(oId)))),
+            new ScaComp(ComparisonOperator.Equal, new ScaColRef(aliasId), new ScaConst(1, new SqlType(SqlTypeCategory.Int), false)));
+        var eqProps = LogicalPropertyDeriver.Derive(eqSel, colTable);
+        Assert.Equal(1L, eqProps.MaxCardinality);
+        Assert.True(eqProps.HasUniqueKey(ColRefSet.From([aliasId])));
+
+        var oneRowRight = new RelTop(rGet, ConstantCount: 1L, Percent: null, Offset: null, IsVariable: false);
+        var crossToOne = new RelJoin(oGet, oneRowRight, JoinKind.LeftOuter, EquatableList<JoinColPredicate>.Empty);
+        var crossProps = LogicalPropertyDeriver.Derive(crossToOne, colTable);
+        Assert.True(crossProps.HasUniqueKey(ColRefSet.From([oId])));
+
+        var oneRowJoin = new RelJoin(paramSel, rGet, JoinKind.LeftOuter, EquatableList.Of(new JoinColPredicate(oReg, rCode, ComparisonOperator.Equal)));
+        Assert.Equal(1L, LogicalPropertyDeriver.Derive(oneRowJoin, colTable).MaxCardinality);
+    }
 }

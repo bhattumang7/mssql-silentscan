@@ -177,11 +177,14 @@ public static class LogicalPropertyDeriver
                 case ScaComp { Operator: ComparisonOperator.Equal, IsNullSafe: false, Left: ScaColRef lCol, Right: ScaColRef rCol }:
                     eqClasses = eqClasses.AddEquality(lCol.ColRef, rCol.ColRef);
                     break;
-                case ScaComp { Operator: ComparisonOperator.Equal, IsNullSafe: false, Left: ScaColRef lCol, Right: ScaConst { IsNull: false } }:
+                case ScaComp { Operator: ComparisonOperator.Equal, IsNullSafe: false, Left: ScaColRef lCol, Right: ScaConst { IsNull: false } or ScaParam }:
                     constBoundCols = constBoundCols.Add(lCol.ColRef);
                     break;
-                case ScaComp { Operator: ComparisonOperator.Equal, IsNullSafe: false, Left: ScaConst { IsNull: false }, Right: ScaColRef rCol }:
+                case ScaComp { Operator: ComparisonOperator.Equal, IsNullSafe: false, Left: ScaConst { IsNull: false } or ScaParam, Right: ScaColRef rCol }:
                     constBoundCols = constBoundCols.Add(rCol.ColRef);
+                    break;
+                case ScaIsNull { IsNotNull: false, Child: ScaColRef isNullCol }:
+                    constBoundCols = constBoundCols.Add(isNullCol.ColRef);
                     break;
             }
         }
@@ -191,7 +194,7 @@ public static class LogicalPropertyDeriver
         {
             maxCard = 0L;
         }
-        else if (maxCard != 1L && child.HasUniqueKey(constBoundCols))
+        else if (maxCard != 1L && child.UniqueKeys.Any(k => LogicalProperties.IsKeyCovered(k, constBoundCols, eqClasses)))
         {
             maxCard = 1L;
         }
@@ -320,8 +323,8 @@ public static class LogicalPropertyDeriver
             ? DeriveInnerJoinEquivalence(left, right, predicates, residual)
             : left.EquivalenceClasses.Merge(right.EquivalenceClasses);
 
-        var keys = DeriveJoinKeys(left, right, kind, predicates, outputCols);
-        var maxCard = DeriveJoinMaxCardinality(left, right, kind);
+        var keys = DeriveJoinKeys(left, right, kind, predicates, outputCols, out var leftKeyMatched, out var rightKeyMatched);
+        var maxCard = DeriveJoinMaxCardinality(left, right, kind, leftKeyMatched, rightKeyMatched);
 
         var tables = new List<CatalogTable>(left.Tables.Count + right.Tables.Count);
         tables.AddRange(left.Tables);
@@ -495,15 +498,21 @@ public static class LogicalPropertyDeriver
         LogicalProperties right,
         JoinKind kind,
         IReadOnlyList<JoinColPredicate> predicates,
-        ColRefSet outputCols)
+        ColRefSet outputCols,
+        out bool leftKeyMatched,
+        out bool rightKeyMatched)
     {
         if (kind is JoinKind.LeftSemi or JoinKind.LeftAntiSemi)
         {
+            leftKeyMatched = false;
+            rightKeyMatched = false;
             return [.. left.UniqueKeys];
         }
 
         if (kind is JoinKind.RightSemi or JoinKind.RightAntiSemi)
         {
+            leftKeyMatched = false;
+            rightKeyMatched = false;
             return [.. right.UniqueKeys];
         }
 
@@ -512,15 +521,15 @@ public static class LogicalPropertyDeriver
         var rightEquiCols = ColRefSet.From(eqPreds.Select(p => p.RightCol));
         var leftEquiCols = ColRefSet.From(eqPreds.Select(p => p.LeftCol));
 
-        var rightKeyMatched = right.HasUniqueKey(rightEquiCols);
-        var leftKeyMatched = left.HasUniqueKey(leftEquiCols);
+        rightKeyMatched = right.HasUniqueKey(rightEquiCols);
+        leftKeyMatched = left.HasUniqueKey(leftEquiCols);
 
-        if (kind is JoinKind.Inner or JoinKind.LeftOuter && rightKeyMatched)
+        if (kind is JoinKind.Inner or JoinKind.LeftOuter && (rightKeyMatched || right.MaxCardinality <= 1L))
         {
             keys.AddRange(left.UniqueKeys.Where(k => k.IsSubsetOf(outputCols)));
         }
 
-        if (kind is JoinKind.Inner or JoinKind.RightOuter && leftKeyMatched)
+        if (kind is JoinKind.Inner or JoinKind.RightOuter && (leftKeyMatched || left.MaxCardinality <= 1L))
         {
             keys.AddRange(right.UniqueKeys.Where(k => k.IsSubsetOf(outputCols)));
         }
@@ -546,17 +555,20 @@ public static class LogicalPropertyDeriver
     private static long? DeriveJoinMaxCardinality(
         LogicalProperties left,
         LogicalProperties right,
-        JoinKind kind) =>
+        JoinKind kind,
+        bool leftKeyMatched,
+        bool rightKeyMatched) =>
         kind switch
         {
             JoinKind.LeftSemi or JoinKind.LeftAntiSemi => left.MaxCardinality,
             JoinKind.RightSemi or JoinKind.RightAntiSemi => right.MaxCardinality,
             JoinKind.Inner when left.MaxCardinality == 0L || right.MaxCardinality == 0L => 0L,
-            JoinKind.Inner when left.MaxCardinality == 1L && right.MaxCardinality == 1L => 1L,
+            JoinKind.Inner when (left.MaxCardinality == 1L && (right.MaxCardinality == 1L || rightKeyMatched))
+                || (right.MaxCardinality == 1L && leftKeyMatched) => 1L,
             JoinKind.LeftOuter when left.MaxCardinality == 0L => 0L,
-            JoinKind.LeftOuter when left.MaxCardinality == 1L && right.MaxCardinality == 1L => 1L,
+            JoinKind.LeftOuter when left.MaxCardinality == 1L && (right.MaxCardinality == 1L || rightKeyMatched) => 1L,
             JoinKind.RightOuter when right.MaxCardinality == 0L => 0L,
-            JoinKind.RightOuter when left.MaxCardinality == 1L && right.MaxCardinality == 1L => 1L,
+            JoinKind.RightOuter when right.MaxCardinality == 1L && (left.MaxCardinality == 1L || leftKeyMatched) => 1L,
             JoinKind.FullOuter when left.MaxCardinality == 0L && right.MaxCardinality == 0L => 0L,
             _ => null,
         };

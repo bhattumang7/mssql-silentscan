@@ -1,6 +1,7 @@
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 using SilentScan.Core.Catalog;
 using SilentScan.Core.Optimizer.Algebrizer;
+using SilentScan.Core.Optimizer.Cardinality;
 using SilentScan.Core.Parsing;
 
 namespace SilentScan.Core.Optimizer.Ir;
@@ -334,6 +335,13 @@ public sealed class ConstraintProperty
             case ScaComp { Left: ScaConst lConst, Right: ScaColRef rCol } cmp:
                 return Empty.Constrain(rCol.ColRef, ConstraintDomain.FromComparison(ScalarOp.FlipComparison(cmp.Operator), lConst.IsNull ? null : lConst.Value, cmp.IsNullSafe));
 
+            case ScaComp { Left: ScaConst lConst, Right: ScaConst rConst } cmp:
+                return EvaluateConstComparison(cmp.Operator, lConst, rConst, cmp.IsNullSafe) ? Empty : Contradiction;
+
+            case ScaLike { Column: ScaColRef likeCol, Pattern: ScaConst { IsNull: false, Value: string pat }, IsNot: false }
+                when ExtractLikePrefix(pat) is { Length: > 0 } prefix:
+                return Empty.Constrain(likeCol.ColRef, ConstraintDomain.FromComparison(ComparisonOperator.GreaterThanOrEqual, prefix, isNullSafe: false));
+
             case ScaBetween { Column: ScaColRef btwCol, Low: ScaConst low, High: ScaConst high } btw:
                 return Empty.Constrain(btwCol.ColRef, ConstraintDomain.FromBetween(low.IsNull ? null : low.Value, high.IsNull ? null : high.Value, btw.IsNot));
 
@@ -345,5 +353,36 @@ public sealed class ConstraintProperty
             default:
                 return Empty;
         }
+    }
+
+    private static bool EvaluateConstComparison(ComparisonOperator op, ScaConst left, ScaConst right, bool isNullSafe)
+    {
+        if (left.IsNull || right.IsNull)
+        {
+            return isNullSafe && op switch
+            {
+                ComparisonOperator.Equal => left.IsNull && right.IsNull,
+                ComparisonOperator.NotEqual => left.IsNull != right.IsNull,
+                _ => false,
+            };
+        }
+
+        var cmp = ConstraintBound.FromValue(left.Value, true).CompareTo(ConstraintBound.FromValue(right.Value, true));
+        return op switch
+        {
+            ComparisonOperator.Equal => cmp == 0,
+            ComparisonOperator.NotEqual => cmp != 0,
+            ComparisonOperator.LessThan => cmp < 0,
+            ComparisonOperator.LessThanOrEqual => cmp <= 0,
+            ComparisonOperator.GreaterThan => cmp > 0,
+            ComparisonOperator.GreaterThanOrEqual => cmp >= 0,
+            _ => true,
+        };
+    }
+
+    private static string ExtractLikePrefix(string pattern)
+    {
+        var idx = pattern.IndexOfAny(['%', '_', '[']);
+        return idx < 0 ? pattern : pattern[..idx];
     }
 }
