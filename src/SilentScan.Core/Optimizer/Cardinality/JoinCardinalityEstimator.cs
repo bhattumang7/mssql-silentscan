@@ -528,7 +528,7 @@ public static class JoinCardinalityEstimator
     {
         var exposedCol = isLeftExposed ? pred.LeftColumnName : pred.RightColumnName;
         var otherCol = isLeftExposed ? pred.RightColumnName : pred.LeftColumnName;
-        var op = isLeftExposed ? pred.Operator : FlipComparison(pred.Operator);
+        var op = isLeftExposed ? pred.Operator : Ir.ScalarOp.FlipComparison(pred.Operator);
 
         var exposedStat = HistogramEvaluator.FindLeadingColumnStatistics(exposed.Table, exposedCol);
         var otherStat = HistogramEvaluator.FindLeadingColumnStatistics(other.Table, otherCol);
@@ -567,15 +567,6 @@ public static class JoinCardinalityEstimator
             ? CardinalityConstants.SelectivityNotEqual
             : CardinalityConstants.SelectivityGreaterThan;
     }
-
-    private static ComparisonOperator FlipComparison(ComparisonOperator op) => op switch
-    {
-        ComparisonOperator.LessThan => ComparisonOperator.GreaterThan,
-        ComparisonOperator.LessThanOrEqual => ComparisonOperator.GreaterThanOrEqual,
-        ComparisonOperator.GreaterThan => ComparisonOperator.LessThan,
-        ComparisonOperator.GreaterThanOrEqual => ComparisonOperator.LessThanOrEqual,
-        _ => op,
-    };
 
     private static double EstimateSingleSemiJoinEqualitySelectivity(
         JoinInput exposed,

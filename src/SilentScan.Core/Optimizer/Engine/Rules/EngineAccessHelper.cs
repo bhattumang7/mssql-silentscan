@@ -435,23 +435,8 @@ internal static class EngineAccessHelper
     private static List<ScalarOp> FlattenConjuncts(ScalarOp pred)
     {
         var list = new List<ScalarOp>();
-        Collect(pred, list);
+        ScalarOp.CollectConjuncts(pred, list);
         return list;
-    }
-
-    private static void Collect(ScalarOp pred, List<ScalarOp> list)
-    {
-        if (pred is ScaLogical { Operator: LogicalBoolOp.And } andOp)
-        {
-            foreach (var c in andOp.Children)
-            {
-                Collect(c, list);
-            }
-
-            return;
-        }
-
-        list.Add(pred);
     }
 
     private static ScalarOp? CombineConjuncts(List<ScalarOp> list) => list.Count switch

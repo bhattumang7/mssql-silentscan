@@ -22,7 +22,7 @@ public static class EngineCardinalityBridge
             case ScaComp { Left: ScaConst lConst, Right: ScaColRef rCol } cmp:
                 if (colRefs.Get(rCol.ColRef).BaseColumnName is { } rName)
                 {
-                    return new ColumnComparisonPredicate(rName, FlipComparison(cmp.Operator), lConst.IsNull ? null : lConst.Value, IsDistinctFrom: cmp.IsNullSafe);
+                    return new ColumnComparisonPredicate(rName, ScalarOp.FlipComparison(cmp.Operator), lConst.IsNull ? null : lConst.Value, IsDistinctFrom: cmp.IsNullSafe);
                 }
 
                 break;
@@ -133,13 +133,4 @@ public static class EngineCardinalityBridge
             .ToList();
         return OperatorCostModel.EstimateAverageRowBytes(table, colNames);
     }
-
-    private static ComparisonOperator FlipComparison(ComparisonOperator op) => op switch
-    {
-        ComparisonOperator.LessThan => ComparisonOperator.GreaterThan,
-        ComparisonOperator.LessThanOrEqual => ComparisonOperator.GreaterThanOrEqual,
-        ComparisonOperator.GreaterThan => ComparisonOperator.LessThan,
-        ComparisonOperator.GreaterThanOrEqual => ComparisonOperator.LessThanOrEqual,
-        _ => op,
-    };
 }

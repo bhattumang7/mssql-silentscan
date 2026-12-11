@@ -24,6 +24,48 @@ public abstract record ScalarOp
     public abstract ColRefSet UsedColRefs();
 
     public virtual bool IsNullRejecting(ColRefId colRef) => false;
+
+    public static IEnumerable<ScalarOp> FlattenConjuncts(ScalarOp predicate)
+    {
+        if (predicate is ScaLogical { Operator: LogicalBoolOp.And } andOp)
+        {
+            foreach (var child in andOp.Children)
+            {
+                foreach (var leaf in FlattenConjuncts(child))
+                {
+                    yield return leaf;
+                }
+            }
+
+            yield break;
+        }
+
+        yield return predicate;
+    }
+
+    public static void CollectConjuncts(ScalarOp predicate, List<ScalarOp> output)
+    {
+        if (predicate is ScaLogical { Operator: LogicalBoolOp.And } andOp)
+        {
+            foreach (var child in andOp.Children)
+            {
+                CollectConjuncts(child, output);
+            }
+
+            return;
+        }
+
+        output.Add(predicate);
+    }
+
+    public static ComparisonOperator FlipComparison(ComparisonOperator op) => op switch
+    {
+        ComparisonOperator.LessThan => ComparisonOperator.GreaterThan,
+        ComparisonOperator.LessThanOrEqual => ComparisonOperator.GreaterThanOrEqual,
+        ComparisonOperator.GreaterThan => ComparisonOperator.LessThan,
+        ComparisonOperator.GreaterThanOrEqual => ComparisonOperator.LessThanOrEqual,
+        _ => op,
+    };
 }
 
 public sealed record ScaColRef(ColRefId ColRef) : ScalarOp

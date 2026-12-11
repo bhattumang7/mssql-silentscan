@@ -332,7 +332,7 @@ public sealed class ConstraintProperty
                 return Empty.Constrain(lCol.ColRef, ConstraintDomain.FromComparison(cmp.Operator, rConst.IsNull ? null : rConst.Value, cmp.IsNullSafe));
 
             case ScaComp { Left: ScaConst lConst, Right: ScaColRef rCol } cmp:
-                return Empty.Constrain(rCol.ColRef, ConstraintDomain.FromComparison(FlipComparison(cmp.Operator), lConst.IsNull ? null : lConst.Value, cmp.IsNullSafe));
+                return Empty.Constrain(rCol.ColRef, ConstraintDomain.FromComparison(ScalarOp.FlipComparison(cmp.Operator), lConst.IsNull ? null : lConst.Value, cmp.IsNullSafe));
 
             case ScaBetween { Column: ScaColRef btwCol, Low: ScaConst low, High: ScaConst high } btw:
                 return Empty.Constrain(btwCol.ColRef, ConstraintDomain.FromBetween(low.IsNull ? null : low.Value, high.IsNull ? null : high.Value, btw.IsNot));
@@ -346,13 +346,4 @@ public sealed class ConstraintProperty
                 return Empty;
         }
     }
-
-    private static Cardinality.ComparisonOperator FlipComparison(Cardinality.ComparisonOperator op) => op switch
-    {
-        Cardinality.ComparisonOperator.LessThan => Cardinality.ComparisonOperator.GreaterThan,
-        Cardinality.ComparisonOperator.LessThanOrEqual => Cardinality.ComparisonOperator.GreaterThanOrEqual,
-        Cardinality.ComparisonOperator.GreaterThan => Cardinality.ComparisonOperator.LessThan,
-        Cardinality.ComparisonOperator.GreaterThanOrEqual => Cardinality.ComparisonOperator.LessThanOrEqual,
-        _ => op,
-    };
 }

@@ -535,21 +535,6 @@ public static class LogicalPropertyDeriver
             _ => null,
         };
 
-    private static IEnumerable<ScalarOp> FlattenConjuncts(ScalarOp expr)
-    {
-        if (expr is ScaLogical { Operator: LogicalBoolOp.And } andExpr)
-        {
-            foreach (var child in andExpr.Children)
-            {
-                foreach (var leaf in FlattenConjuncts(child))
-                {
-                    yield return leaf;
-                }
-            }
-
-            yield break;
-        }
-
-        yield return expr;
-    }
+    private static IEnumerable<ScalarOp> FlattenConjuncts(ScalarOp expr) =>
+        ScalarOp.FlattenConjuncts(expr);
 }

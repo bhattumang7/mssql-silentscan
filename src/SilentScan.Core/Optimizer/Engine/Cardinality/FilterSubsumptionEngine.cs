@@ -28,7 +28,7 @@ public static class FilterSubsumptionEngine
         }
 
         var rawConjuncts = new List<ScalarOp>();
-        CollectConjuncts(predicate, rawConjuncts);
+        ScalarOp.CollectConjuncts(predicate, rawConjuncts);
 
         var bySingleCol = new Dictionary<ColRefId, List<ScalarOp>>();
         var otherConjuncts = new List<ScalarOp>();
@@ -157,20 +157,5 @@ public static class FilterSubsumptionEngine
 
         colRef = default;
         return false;
-    }
-
-    private static void CollectConjuncts(ScalarOp op, List<ScalarOp> output)
-    {
-        if (op is ScaLogical { Operator: LogicalBoolOp.And } andOp)
-        {
-            foreach (var c in andOp.Children)
-            {
-                CollectConjuncts(c, output);
-            }
-
-            return;
-        }
-
-        output.Add(op);
     }
 }

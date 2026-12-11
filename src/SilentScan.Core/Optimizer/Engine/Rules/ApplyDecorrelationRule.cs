@@ -78,7 +78,7 @@ public sealed class ApplyDecorrelationRule : IEngineRule
 
                     if (leftCols.Contains(rCol.ColRef) && innerCols.Contains(lCol.ColRef))
                     {
-                        pulledPreds.Add(new JoinColPredicate(rCol.ColRef, lCol.ColRef, FlipComparison(cmp.Operator), cmp.IsNullSafe));
+                        pulledPreds.Add(new JoinColPredicate(rCol.ColRef, lCol.ColRef, ScalarOp.FlipComparison(cmp.Operator), cmp.IsNullSafe));
                         continue;
                     }
                 }
@@ -124,30 +124,6 @@ public sealed class ApplyDecorrelationRule : IEngineRule
         }
     }
 
-    private static IEnumerable<ScalarOp> SplitConjuncts(ScalarOp pred)
-    {
-        if (pred is ScaLogical { Operator: LogicalBoolOp.And } andOp)
-        {
-            foreach (var c in andOp.Children)
-            {
-                foreach (var leaf in SplitConjuncts(c))
-                {
-                    yield return leaf;
-                }
-            }
-
-            yield break;
-        }
-
-        yield return pred;
-    }
-
-    private static ComparisonOperator FlipComparison(ComparisonOperator op) => op switch
-    {
-        ComparisonOperator.LessThan => ComparisonOperator.GreaterThan,
-        ComparisonOperator.LessThanOrEqual => ComparisonOperator.GreaterThanOrEqual,
-        ComparisonOperator.GreaterThan => ComparisonOperator.LessThan,
-        ComparisonOperator.GreaterThanOrEqual => ComparisonOperator.LessThanOrEqual,
-        _ => op,
-    };
+    private static IEnumerable<ScalarOp> SplitConjuncts(ScalarOp pred) =>
+        ScalarOp.FlattenConjuncts(pred);
 }

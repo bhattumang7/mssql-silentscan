@@ -1065,22 +1065,13 @@ public static class SqlAlgebrizer
 
             if (leftCols.Contains(rCol.ColRef) && rightCols.Contains(lCol.ColRef))
             {
-                joinPreds.Add(new JoinColPredicate(rCol.ColRef, lCol.ColRef, FlipComparison(cmp.Operator), cmp.IsNullSafe));
+                joinPreds.Add(new JoinColPredicate(rCol.ColRef, lCol.ColRef, ScalarOp.FlipComparison(cmp.Operator), cmp.IsNullSafe));
                 return;
             }
         }
 
         residualList.Add(cond);
     }
-
-    private static ComparisonOperator FlipComparison(ComparisonOperator op) => op switch
-    {
-        ComparisonOperator.LessThan => ComparisonOperator.GreaterThan,
-        ComparisonOperator.LessThanOrEqual => ComparisonOperator.GreaterThanOrEqual,
-        ComparisonOperator.GreaterThan => ComparisonOperator.LessThan,
-        ComparisonOperator.GreaterThanOrEqual => ComparisonOperator.LessThanOrEqual,
-        _ => op,
-    };
 
     private static RelOp BindOrderBy(
         RelOp child,

@@ -28,7 +28,7 @@ public sealed class FojToLojUnionLasjRule : IEngineRule
         var lojGroupId = context.Memo.CreateOrGetJoinGroup(leftId, rightId, loj, context.CeOptions);
 
         var swappedPreds = EquatableList.From(
-            join.Predicates.Select(p => new JoinColPredicate(p.RightCol, p.LeftCol, FlipComparison(p.Operator), p.IsNullSafeEqual)));
+            join.Predicates.Select(p => new JoinColPredicate(p.RightCol, p.LeftCol, ScalarOp.FlipComparison(p.Operator), p.IsNullSafeEqual)));
         var lasj = new RelJoin(join.Right, join.Left, JoinKind.LeftAntiSemi, swappedPreds, join.ResidualPredicate);
         var lasjGroupId = context.Memo.CreateOrGetJoinGroup(rightId, leftId, lasj, context.CeOptions);
 
@@ -49,13 +49,4 @@ public sealed class FojToLojUnionLasjRule : IEngineRule
         yield return EngineSubstitute.FromLogical(
             new EngineGroupExpr(unionOp, EquatableList.Of(lojGroupId, lasjGroupId)));
     }
-
-    private static ComparisonOperator FlipComparison(ComparisonOperator op) => op switch
-    {
-        ComparisonOperator.LessThan => ComparisonOperator.GreaterThan,
-        ComparisonOperator.LessThanOrEqual => ComparisonOperator.GreaterThanOrEqual,
-        ComparisonOperator.GreaterThan => ComparisonOperator.LessThan,
-        ComparisonOperator.GreaterThanOrEqual => ComparisonOperator.LessThanOrEqual,
-        _ => op,
-    };
 }

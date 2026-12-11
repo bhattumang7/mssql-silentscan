@@ -483,23 +483,8 @@ public static class QueryNormalizer
     private static List<ScalarOp> SplitConjuncts(ScalarOp pred)
     {
         var result = new List<ScalarOp>();
-        CollectConjuncts(pred, result);
+        ScalarOp.CollectConjuncts(pred, result);
         return result;
-    }
-
-    private static void CollectConjuncts(ScalarOp pred, List<ScalarOp> output)
-    {
-        if (pred is ScaLogical { Operator: LogicalBoolOp.And } andOp)
-        {
-            foreach (var c in andOp.Children)
-            {
-                CollectConjuncts(c, output);
-            }
-
-            return;
-        }
-
-        output.Add(pred);
     }
 
     private static ScalarOp RewriteColRefs(ScalarOp expr, IReadOnlyDictionary<ColRefId, ScalarOp> map) => expr switch

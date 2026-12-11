@@ -599,40 +599,10 @@ public static class ScalarTypeBinder
             }
         }
 
-        var collation = ResolveMergedCollation(a.Collation, b.Collation);
+        var collation = ExpressionTypeInferencer.DominantCollation(a.Collation, b.Collation);
         return new SqlType(cat, Length: len, IsMax: isMax, Collation: collation);
     }
 
-    private static Collation? ResolveMergedCollation(Collation? a, Collation? b)
-    {
-        if (a is null)
-        {
-            return b;
-        }
-
-        if (b is null)
-        {
-            return a;
-        }
-
-        return a.CoercibilityRank >= b.CoercibilityRank ? a : b;
-    }
-
-    private static IEnumerable<ScalarOp> FlattenConjuncts(ScalarOp pred)
-    {
-        if (pred is ScaLogical { Operator: LogicalBoolOp.And } andOp)
-        {
-            foreach (var c in andOp.Children)
-            {
-                foreach (var leaf in FlattenConjuncts(c))
-                {
-                    yield return leaf;
-                }
-            }
-
-            yield break;
-        }
-
-        yield return pred;
-    }
+    private static IEnumerable<ScalarOp> FlattenConjuncts(ScalarOp pred) =>
+        ScalarOp.FlattenConjuncts(pred);
 }

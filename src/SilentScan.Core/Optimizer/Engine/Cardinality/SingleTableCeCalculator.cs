@@ -104,7 +104,7 @@ public static class SingleTableCeCalculator
                 return EvaluateComparison(stats, lCol.ColRef, cmp.Operator, rConst.IsNull ? null : rConst.Value, cmp.IsNullSafe, colRefs, options);
 
             case ScaComp { Left: ScaConst lConst, Right: ScaColRef rCol } cmp:
-                return EvaluateComparison(stats, rCol.ColRef, FlipComparison(cmp.Operator), lConst.IsNull ? null : lConst.Value, cmp.IsNullSafe, colRefs, options);
+                return EvaluateComparison(stats, rCol.ColRef, ScalarOp.FlipComparison(cmp.Operator), lConst.IsNull ? null : lConst.Value, cmp.IsNullSafe, colRefs, options);
 
             case ScaComp { Left: ScaColRef lCol, Right: ScaColRef rCol } cmp:
                 return EvaluateSameTableColComparison(stats, lCol.ColRef, rCol.ColRef, cmp.Operator, cmp.IsNullSafe);
@@ -421,14 +421,5 @@ public static class SingleTableCeCalculator
         ComparisonOperator.GreaterThan or ComparisonOperator.GreaterThanOrEqual
             or ComparisonOperator.LessThan or ComparisonOperator.LessThanOrEqual => CardinalityConstants.SelectivityGreaterThan,
         _ => CardinalityConstants.SelectivityUnknown,
-    };
-
-    private static ComparisonOperator FlipComparison(ComparisonOperator op) => op switch
-    {
-        ComparisonOperator.LessThan => ComparisonOperator.GreaterThan,
-        ComparisonOperator.LessThanOrEqual => ComparisonOperator.GreaterThanOrEqual,
-        ComparisonOperator.GreaterThan => ComparisonOperator.LessThan,
-        ComparisonOperator.GreaterThanOrEqual => ComparisonOperator.LessThanOrEqual,
-        _ => op,
     };
 }

@@ -47,7 +47,7 @@ public sealed class JoinCommuteRule : IEngineRule
             join.Predicates.Select(p => new JoinColPredicate(
                 p.RightCol,
                 p.LeftCol,
-                FlipComparison(p.Operator),
+                ScalarOp.FlipComparison(p.Operator),
                 p.IsNullSafeEqual)));
 
         var swappedJoin = new RelJoin(
@@ -62,13 +62,4 @@ public sealed class JoinCommuteRule : IEngineRule
         yield return EngineSubstitute.FromLogical(
             new EngineGroupExpr(swappedJoin, EquatableList.Of(rightId, leftId)));
     }
-
-    private static ComparisonOperator FlipComparison(ComparisonOperator op) => op switch
-    {
-        ComparisonOperator.LessThan => ComparisonOperator.GreaterThan,
-        ComparisonOperator.LessThanOrEqual => ComparisonOperator.GreaterThanOrEqual,
-        ComparisonOperator.GreaterThan => ComparisonOperator.LessThan,
-        ComparisonOperator.GreaterThanOrEqual => ComparisonOperator.LessThanOrEqual,
-        _ => op,
-    };
 }
