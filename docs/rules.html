@@ -270,7 +270,7 @@ footer { margin-top: 4rem; padding-top: 1.4rem; border-top: 1px solid var(--edge
 </header>
 <main id="main" class="catalog">
   <h1>SilentScan rules</h1>
-  <p class="tagline">240 rules. 205 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own <code>rules</code> block reads &mdash; never hand-edited.</p>
+  <p class="tagline">241 rules. 206 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own <code>rules</code> block reads &mdash; never hand-edited.</p>
 
   <div class="filter" hidden>
     <label for="rule-filter">Filter rules</label>
@@ -280,7 +280,7 @@ footer { margin-top: 4rem; padding-top: 1.4rem; border-top: 1px solid var(--edge
 
   <nav class="jump" aria-label="Rule families">
     <ul>
-      <li><a href="#conversions">Conversions &amp; silent write loss <span class="count">51</span></a></li>
+      <li><a href="#conversions">Conversions &amp; silent write loss <span class="count">52</span></a></li>
       <li><a href="#sargability">Sargability &amp; index shape <span class="count">23</span></a></li>
       <li><a href="#wrong-results">Silently wrong results <span class="count">54</span></a></li>
       <li><a href="#predicates">Predicates &amp; parameters <span class="count">15</span></a></li>
@@ -294,7 +294,7 @@ footer { margin-top: 4rem; padding-top: 1.4rem; border-top: 1px solid var(--edge
   </nav>
 
   <section class="family-section" id="conversions" aria-labelledby="conversions-title">
-    <h2 id="conversions-title">Conversions &amp; silent write loss <span class="count">51 rules</span></h2>
+    <h2 id="conversions-title">Conversions &amp; silent write loss <span class="count">52 rules</span></h2>
     <p class="family-blurb">Which side of a comparison gets converted and whether the seek survives, plus assignments and built-ins that truncate, round, or drop a fraction or an offset with no error.</p>
     <div class="rule-group">
       <h3>verdict</h3>
@@ -365,6 +365,7 @@ footer { margin-top: 4rem; padding-top: 1.4rem; border-top: 1px solid var(--edge
         <li><a class="id" href="rules/string-builtin-space-truncated.html">Space Truncated</a> <code class="rule-key">silentscan/string-builtin/space-truncated</code><span class="snippet">SPACE always returns VARCHAR capped at 8000 bytes regardless of the requested count, so a constant count over 8000 is silently truncated to exactly 8000 spaces, with no error.</span></li>
         <li><a class="id" href="rules/string-builtin-str-silent-loss.html">STR Silent Loss</a> <code class="rule-key">silentscan/string-builtin/str-silent-loss</code><span class="snippet">STR is applied to an INT, BIGINT or DECIMAL value that can have more integer digits than the requested length (10 when omitted), or more digits than the floating point conversion STR uses can hold - the result is a run of asterisks or a rounded number, with no error.</span></li>
         <li><a class="id" href="rules/string-builtin-string-agg-missing-order.html">STRING_AGG Missing Order</a> <code class="rule-key">silentscan/string-builtin/string-agg-missing-order</code><span class="snippet">STRING_AGG without WITHIN GROUP (ORDER BY ...) has no guaranteed concatenation order - oracle-confirmed the same rows produce a different concatenated string depending purely on the chosen plan (STRING_AGG always compiles to a Stream Aggregate, so its input order follows whatever access path/sort feeds that operator; adding an index that changes the pre-aggregate row order silently changes the result with no error).</span></li>
+        <li><a class="id" href="rules/string-builtin-stuff-truncated.html">Stuff Truncated</a> <code class="rule-key">silentscan/string-builtin/stuff-truncated</code><span class="snippet">STUFF&#x27;s literal input and non-MAX replacement arguments cap the result at VARCHAR(8000)/NVARCHAR(4000), so inserting a longer replacement that pushes the result past that cap is silently truncated, with no error.</span></li>
         <li><a class="id" href="rules/string-builtin-unistr-unpaired-surrogate.html">UNISTR Unpaired Surrogate</a> <code class="rule-key">silentscan/string-builtin/unistr-unpaired-surrogate</code><span class="snippet">A UNISTR() call&#x27;s string literal argument contains a \XXXX or \&#x2B;XXXXXX Unicode escape sequence whose code point falls in the UTF-16 surrogate range (U&#x2B;D800-U&#x2B;DFFF) without being paired with its matching high/low counterpart immediately alongside it.</span></li>
       </ul>
     </div>

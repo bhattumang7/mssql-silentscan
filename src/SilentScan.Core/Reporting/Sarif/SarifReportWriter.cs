@@ -901,6 +901,8 @@ public static class SarifReportWriter
                 $"REPLACE's result constant-folds to {finding.ComputedLength} bytes, over the non-MAX-typed result's {finding.CapBytes}-byte cap - oracle-confirmed the excess is silently truncated away, with no error.",
             BoundedStringBuiltinTruncationFindingKind.SpaceResultTruncated =>
                 $"SPACE's requested {finding.ComputedLength}-character result is over its fixed {finding.CapBytes}-byte cap - oracle-confirmed the excess is silently truncated away, with no error.",
+            BoundedStringBuiltinTruncationFindingKind.StuffResultTruncated =>
+                $"STUFF's result constant-folds to {finding.ComputedLength} bytes, over the non-MAX-typed result's {finding.CapBytes}-byte cap - oracle-confirmed the excess is silently truncated away, with no error.",
             _ => throw new ArgumentOutOfRangeException(nameof(finding), finding.Kind, null),
         };
 

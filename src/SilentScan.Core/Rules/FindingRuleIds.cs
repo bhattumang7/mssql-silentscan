@@ -221,11 +221,13 @@ public static class FindingRuleIds
     public const string BoundedStringBuiltinTruncationReplicateResultTruncatedRuleId = "silentscan/string-builtin/replicate-truncated";
     public const string BoundedStringBuiltinTruncationReplaceResultTruncatedRuleId = "silentscan/string-builtin/replace-truncated";
     public const string BoundedStringBuiltinTruncationSpaceResultTruncatedRuleId = "silentscan/string-builtin/space-truncated";
+    public const string BoundedStringBuiltinTruncationStuffResultTruncatedRuleId = "silentscan/string-builtin/stuff-truncated";
     public static string BoundedStringBuiltinTruncationRuleId(BoundedStringBuiltinTruncationFindingKind kind) => kind switch
     {
         BoundedStringBuiltinTruncationFindingKind.ReplicateResultTruncated => BoundedStringBuiltinTruncationReplicateResultTruncatedRuleId,
         BoundedStringBuiltinTruncationFindingKind.ReplaceResultTruncated => BoundedStringBuiltinTruncationReplaceResultTruncatedRuleId,
         BoundedStringBuiltinTruncationFindingKind.SpaceResultTruncated => BoundedStringBuiltinTruncationSpaceResultTruncatedRuleId,
+        BoundedStringBuiltinTruncationFindingKind.StuffResultTruncated => BoundedStringBuiltinTruncationStuffResultTruncatedRuleId,
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
     };
     public const string TransactionHygieneImplicitTransactionUnresolvedOnSomePathRuleId = "silentscan/control-flow/unresolved-implicit-transaction";

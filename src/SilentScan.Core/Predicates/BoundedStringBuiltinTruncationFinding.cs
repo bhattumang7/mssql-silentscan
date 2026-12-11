@@ -8,6 +8,7 @@ public enum BoundedStringBuiltinTruncationFindingKind
     ReplicateResultTruncated,
     ReplaceResultTruncated,
     SpaceResultTruncated,
+    StuffResultTruncated,
 }
 
 public sealed record BoundedStringBuiltinTruncationFinding(

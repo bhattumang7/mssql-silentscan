@@ -10,6 +10,7 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Rule", FindingRuleIds.BoundedStringBuiltinTruncationReplicateResultTruncatedRuleId)]
 [Trait("Rule", FindingRuleIds.BoundedStringBuiltinTruncationReplaceResultTruncatedRuleId)]
 [Trait("Rule", FindingRuleIds.BoundedStringBuiltinTruncationSpaceResultTruncatedRuleId)]
+[Trait("Rule", FindingRuleIds.BoundedStringBuiltinTruncationStuffResultTruncatedRuleId)]
 public sealed class BoundedStringBuiltinTruncationLiveOracleTests
 {
     [Fact]
@@ -279,5 +280,28 @@ public sealed class BoundedStringBuiltinTruncationLiveOracleTests
         Assert.Equal("REGEXP_REPLACE", finding.FunctionName);
         Assert.Equal(9000, finding.ComputedLength);
         Assert.Equal(8000, finding.CapBytes);
+    }
+
+    [Fact]
+    public async Task Engine_AndScanner_AgreeOnStuffNonMaxLiteralPastCap()
+    {
+        var input = new string('a', 7995);
+        var replacement = new string('b', 20);
+        var expr = $"STUFF('{input}', 1, 1, '{replacement}')";
+
+        await using var connection = new SqlConnection(SqlServerOptions.LocalDockerLatest.BuildConnectionString("tempdb"));
+        await connection.OpenAsync();
+        await using var command = new SqlCommand($"SELECT DATALENGTH({expr});", connection);
+        Assert.Equal(8000, Convert.ToInt32(await command.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture));
+
+        var parsed = SqlScriptParser.ParseText("test.sql", $"SELECT {expr};");
+        var finding = Assert.Single(BoundedStringBuiltinTruncationScanner.Scan(parsed));
+        Assert.Equal(BoundedStringBuiltinTruncationFindingKind.StuffResultTruncated, finding.Kind);
+        Assert.Equal("STUFF", finding.FunctionName);
+        Assert.Equal(8014, finding.ComputedLength);
+        Assert.Equal(8000, finding.CapBytes);
+
+        var maxParsed = SqlScriptParser.ParseText("test.sql", $"SELECT STUFF(CAST('{input}' AS VARCHAR(MAX)), 1, 1, '{replacement}');");
+        Assert.Empty(BoundedStringBuiltinTruncationScanner.Scan(maxParsed));
     }
 }

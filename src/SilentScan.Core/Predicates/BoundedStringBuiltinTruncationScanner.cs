@@ -60,6 +60,10 @@ public static class BoundedStringBuiltinTruncationScanner
             {
                 CheckSpace(node);
             }
+            else if (string.Equals(name, "STUFF", StringComparison.OrdinalIgnoreCase) && node.Parameters.Count == 4)
+            {
+                CheckStuff(node);
+            }
         }
 
         private void CheckReplicate(FunctionCall node)
@@ -207,6 +211,49 @@ public static class BoundedStringBuiltinTruncationScanner
             }
 
             Add(BoundedStringBuiltinTruncationFindingKind.SpaceResultTruncated, "SPACE", (long)countValue, NonUnicodeCapBytes, node);
+        }
+
+        private void CheckStuff(FunctionCall node)
+        {
+            if (node.Parameters[0] is not StringLiteral input || node.Parameters[3] is not StringLiteral replacement)
+            {
+                return;
+            }
+
+            var inputOwnCap = input.IsNational ? UnicodeCapBytes : NonUnicodeCapBytes;
+            var repOwnCap = replacement.IsNational ? UnicodeCapBytes : NonUnicodeCapBytes;
+            var inputCollation = ExplicitCollation(input);
+            var repCollation = ExplicitCollation(replacement);
+            if (LengthInCapUnits(input.Value, input.IsNational, inputCollation) > inputOwnCap
+                || LengthInCapUnits(replacement.Value, replacement.IsNational, repCollation) > repOwnCap)
+            {
+                return;
+            }
+
+            if (LiteralComparisonFolder.TryFoldToNumeric(node.Parameters[1]) is not { } rawStart
+                || LiteralComparisonFolder.TryFoldToNumeric(node.Parameters[2]) is not { } rawLength)
+            {
+                return;
+            }
+
+            var start = (int)decimal.Truncate(rawStart);
+            var deleteLen = (int)decimal.Truncate(rawLength);
+            if (start < 1 || start > input.Value.Length || deleteLen < 0)
+            {
+                return;
+            }
+
+            var clampedDelete = Math.Min(deleteLen, input.Value.Length - (start - 1));
+            var stuffed = string.Concat(input.Value.AsSpan(0, start - 1), replacement.Value, input.Value.AsSpan(start - 1 + clampedDelete));
+            var isUnicode = input.IsNational || replacement.IsNational;
+            var cap = isUnicode ? UnicodeCapBytes : NonUnicodeCapBytes;
+            var computed = LengthInCapUnits(stuffed, isUnicode, inputCollation);
+            if (computed <= cap)
+            {
+                return;
+            }
+
+            Add(BoundedStringBuiltinTruncationFindingKind.StuffResultTruncated, "STUFF", computed, cap, node);
         }
 
         private void Add(BoundedStringBuiltinTruncationFindingKind kind, string functionName, long computedLength, int cap, FunctionCall node) =>
