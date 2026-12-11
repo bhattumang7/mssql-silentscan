@@ -30,16 +30,35 @@ public static class JoinCeCalculator
         }
 
         double estRows;
+        var leftNullExtFrac = 0.0;
+        var rightNullExtFrac = 0.0;
         if (join.Predicates.Count == 0)
         {
             estRows = JoinCardinalityEstimator.EstimateCrossOrEmptyPredicateJoin(leftRows, rightRows, join.Kind, options, residualSel);
+            if (estRows > 0.0)
+            {
+                if (join.Kind is JoinKind.LeftOuter or JoinKind.FullOuter && rightRows <= 0.0)
+                {
+                    rightNullExtFrac = 1.0;
+                }
+
+                if (join.Kind is JoinKind.RightOuter or JoinKind.FullOuter && leftRows <= 0.0)
+                {
+                    leftNullExtFrac = 1.0;
+                }
+            }
         }
         else
         {
-            estRows = EstimatePredicateJoinRows(leftStats, rightStats, join, residualSel, options);
+            estRows = EstimatePredicateJoinRows(leftStats, rightStats, join, residualSel, options, out var leftAnti, out var rightAnti);
+            if (estRows > 0.0)
+            {
+                leftNullExtFrac = Math.Clamp(rightAnti / estRows, 0.0, 1.0);
+                rightNullExtFrac = Math.Clamp(leftAnti / estRows, 0.0, 1.0);
+            }
         }
 
-        var outStats = leftStats.CombineForJoin(rightStats, estRows, join.Kind);
+        var outStats = leftStats.CombineForJoin(rightStats, estRows, join.Kind, leftNullExtFrac, rightNullExtFrac);
         return (estRows, outStats);
     }
 
@@ -48,8 +67,12 @@ public static class JoinCeCalculator
         EngineStatsState rightStats,
         RelJoin join,
         double residualSel,
-        CardinalityModelOptions options)
+        CardinalityModelOptions options,
+        out double leftAnti,
+        out double rightAnti)
     {
+        leftAnti = 0.0;
+        rightAnti = 0.0;
         var leftRows = Math.Max(1.0, leftStats.RowCount);
         var rightRows = Math.Max(1.0, rightStats.RowCount);
 
@@ -66,14 +89,18 @@ public static class JoinCeCalculator
         }
         else if (options.Estimator == CardinalityEstimator.New)
         {
-            var leftCols = join.Predicates.Select(p => p.LeftCol).ToList();
-            var rightCols = join.Predicates.Select(p => p.RightCol).ToList();
-            if (leftStats.TryFindMultiColDensity(leftCols, out var lDens)
-                && rightStats.TryFindMultiColDensity(rightCols, out var rDens))
+            var eqPreds = join.Predicates.Where(p => p.Operator == ComparisonOperator.Equal).ToList();
+            var eqColsL = eqPreds.Select(p => p.LeftCol).ToList();
+            var eqColsR = eqPreds.Select(p => p.RightCol).ToList();
+            if (eqPreds.Count >= 2
+                && eqPreds.Count == join.Predicates.Count
+                && leftStats.TryFindMultiColDensity(eqColsL, out var lDens)
+                && rightStats.TryFindMultiColDensity(eqColsR, out var rDens))
             {
                 var dLeft = 1.0 / Math.Max(1e-12, lDens);
                 var dRight = 1.0 / Math.Max(1e-12, rDens);
-                innerSel = CardinalityConstants.ClampSelectivity(1.0 / Math.Max(1.0, Math.Max(dLeft, dRight)));
+                var compositeSel = CardinalityConstants.ClampSelectivity(1.0 / Math.Max(1.0, Math.Max(dLeft, dRight)));
+                innerSel = CardinalityConstants.ClampSelectivity(Math.Min(compositeSel, predSelectivities.Min()));
             }
             else
             {
@@ -107,10 +134,10 @@ public static class JoinCeCalculator
 
         if (join.Kind is JoinKind.LeftOuter or JoinKind.RightOuter or JoinKind.FullOuter)
         {
-            var leftAnti = join.Kind is JoinKind.LeftOuter or JoinKind.FullOuter
+            leftAnti = join.Kind is JoinKind.LeftOuter or JoinKind.FullOuter
                 ? EstimateOuterUnmatchedRows(leftStats, rightStats, join.Predicates, isLeftExposed: true, residualSel, options)
                 : 0.0;
-            var rightAnti = join.Kind is JoinKind.RightOuter or JoinKind.FullOuter
+            rightAnti = join.Kind is JoinKind.RightOuter or JoinKind.FullOuter
                 ? EstimateOuterUnmatchedRows(leftStats, rightStats, join.Predicates, isLeftExposed: false, residualSel, options)
                 : 0.0;
             var floor = join.Kind switch
@@ -167,26 +194,52 @@ public static class JoinCeCalculator
         }
 
         var eqPreds = predicates.Where(p => p.Operator == ComparisonOperator.Equal).ToList();
+        var nonEqPreds = predicates.Where(p => p.Operator != ComparisonOperator.Equal).ToList();
         double semiSel;
-        if (eqPreds.Count == 0)
+        if (eqPreds.Count == 0 && nonEqPreds.Count == 0)
         {
             semiSel = 1.0;
+        }
+        else if (eqPreds.Count == 0)
+        {
+            var nonEqSels = new List<double>(nonEqPreds.Count);
+            foreach (var nep in nonEqPreds)
+            {
+                nonEqSels.Add(EstimateSingleJoinPredicateSelectivity(leftStats, rightStats, nep, options));
+            }
+
+            semiSel = FilterCardinalityEstimator.CombineAnd(nonEqSels, options);
         }
         else if (eqPreds.Count == 1)
         {
             var first = eqPreds[0];
             var exposedCol = isLeftExposed ? first.LeftCol : first.RightCol;
             var otherCol = isLeftExposed ? first.RightCol : first.LeftCol;
-            var dExposed = exposedStats.ColumnStats.TryGetValue(exposedCol, out var eInfo)
-                ? Math.Max(1.0, eInfo.DistinctCount)
-                : Math.Max(1.0, Math.Sqrt(Math.Max(1.0, exposedRows)));
-            var dOtherBase = otherStats.ColumnStats.TryGetValue(otherCol, out var oInfo)
-                ? Math.Max(1.0, oInfo.DistinctCount)
-                : Math.Max(1.0, Math.Sqrt(Math.Max(1.0, otherStats.BaseRowCount)));
-            var dOther = otherRows < otherStats.BaseRowCount
-                ? GroupByAndTopCardinalityEstimator.ScaleDistinctCountForFilter(otherStats.BaseRowCount, dOtherBase, otherRows)
-                : dOtherBase;
-            semiSel = CardinalityConstants.ClampSelectivity(Math.Min(dExposed, dOther) / dExposed);
+            exposedStats.ColumnStats.TryGetValue(exposedCol, out var eInfo);
+            otherStats.ColumnStats.TryGetValue(otherCol, out var oInfo);
+            var exposedNullFactor = first.IsNullSafeEqual ? 1.0 : Math.Max(0.0, 1.0 - (eInfo?.NullFraction ?? 0.0));
+            if (eInfo?.LeadingStats is { HistogramSteps.Count: > 0 }
+                && oInfo?.LeadingStats is { HistogramSteps.Count: > 0 })
+            {
+                semiSel = CardinalityConstants.ClampSelectivity(
+                    EngineJoinHistogramAligner.EstimateSemiJoinSelectivity(
+                        eInfo, exposedStats.BaseRowCount, Math.Max(1.0, exposedRows),
+                        oInfo, otherStats.BaseRowCount, Math.Max(1.0, otherRows),
+                        options, first.IsNullSafeEqual) * exposedNullFactor);
+            }
+            else
+            {
+                var dExposed = eInfo is not null
+                    ? Math.Max(1.0, eInfo.DistinctCount)
+                    : Math.Max(1.0, Math.Sqrt(Math.Max(1.0, exposedRows)));
+                var dOtherBase = oInfo is not null
+                    ? Math.Max(1.0, oInfo.DistinctCount)
+                    : Math.Max(1.0, Math.Sqrt(Math.Max(1.0, otherStats.BaseRowCount)));
+                var dOther = otherRows < otherStats.BaseRowCount
+                    ? GroupByAndTopCardinalityEstimator.ScaleDistinctCountForFilter(otherStats.BaseRowCount, dOtherBase, otherRows, options.Estimator)
+                    : dOtherBase;
+                semiSel = CardinalityConstants.ClampSelectivity((Math.Min(dExposed, dOther) / dExposed) * exposedNullFactor);
+            }
         }
         else
         {
@@ -218,6 +271,17 @@ public static class JoinCeCalculator
                 ? GroupByAndTopCardinalityEstimator.ScaleDistinctCountForFilter(otherStats.BaseRowCount, dOtherBase, otherRows, options.Estimator)
                 : dOtherBase;
             semiSel = CardinalityConstants.ClampSelectivity(Math.Min(dExposed, dOther) / dExposed);
+        }
+
+        if (eqPreds.Count > 0 && nonEqPreds.Count > 0)
+        {
+            var extraSels = new List<double>(nonEqPreds.Count + 1) { semiSel };
+            foreach (var nep in nonEqPreds)
+            {
+                extraSels.Add(EstimateSingleJoinPredicateSelectivity(leftStats, rightStats, nep, options));
+            }
+
+            semiSel = FilterCardinalityEstimator.CombineAnd(extraSels, options);
         }
 
         semiSel = CardinalityConstants.ClampSelectivity(semiSel * residualSel);
@@ -260,13 +324,17 @@ public static class JoinCeCalculator
             var alignedSel = EngineJoinHistogramAligner.EstimateEquiJoinSelectivity(
                 lInfo, leftStats.BaseRowCount, Math.Max(1.0, leftStats.RowCount),
                 rInfo, rightStats.BaseRowCount, Math.Max(1.0, rightStats.RowCount),
-                options);
+                options, pred.IsNullSafeEqual);
             return CardinalityConstants.ClampSelectivity(alignedSel * nonNullFactor);
         }
 
-        var dLeft = lInfo?.DistinctCount ?? Math.Sqrt(Math.Max(1.0, leftStats.RowCount));
-        var dRight = rInfo?.DistinctCount ?? Math.Sqrt(Math.Max(1.0, rightStats.RowCount));
-        var maxDistinct = Math.Max(1.0, Math.Max(dLeft, dRight));
+        if (lInfo is null || rInfo is null)
+        {
+            var minCard = Math.Max(1.0, Math.Min(Math.Max(1.0, leftStats.RowCount), Math.Max(1.0, rightStats.RowCount)));
+            return CardinalityConstants.ClampSelectivity((1.0 / minCard) * nonNullFactor);
+        }
+
+        var maxDistinct = Math.Max(1.0, Math.Max(lInfo.DistinctCount, rInfo.DistinctCount));
         return CardinalityConstants.ClampSelectivity((1.0 / maxDistinct) * nonNullFactor);
     }
 
@@ -292,11 +360,13 @@ public static class JoinCeCalculator
                 continue;
             }
 
-            if (lInfo.IsUnique && rInfo.SourceTable is not null && lInfo.SourceTable != rInfo.SourceTable)
+            var leftUnique = IsAssumeUnique(lInfo, leftStats.BaseRowCount);
+            var rightUnique = IsAssumeUnique(rInfo, rightStats.BaseRowCount);
+            if (leftUnique && rInfo.SourceTable is not null && lInfo.SourceTable != rInfo.SourceTable)
             {
                 adjusted = Math.Min(adjusted, rightStats.RowCount);
             }
-            else if (rInfo.IsUnique && lInfo.SourceTable is not null && lInfo.SourceTable != rInfo.SourceTable)
+            else if (rightUnique && lInfo.SourceTable is not null && lInfo.SourceTable != rInfo.SourceTable)
             {
                 adjusted = Math.Min(adjusted, leftStats.RowCount);
             }
@@ -316,4 +386,8 @@ public static class JoinCeCalculator
 
         return adjusted;
     }
+
+    private static bool IsAssumeUnique(ColRefStatInfo info, double baseRows) =>
+        info.IsUnique
+        || (info.LeadingStats is not null && JoinCardinalityEstimator.IsAssumeUniqueStat(info.LeadingStats, baseRows, info.DistinctCount));
 }

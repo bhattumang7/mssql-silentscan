@@ -3,7 +3,11 @@ using System.Xml.Linq;
 using Microsoft.Data.SqlClient;
 using SilentScan.Core.Catalog;
 using SilentScan.Core.Common;
+using SilentScan.Core.Optimizer.Algebrizer;
 using SilentScan.Core.Optimizer.Cardinality;
+using SilentScan.Core.Optimizer.Engine.Cardinality;
+using SilentScan.Core.Optimizer.Ir;
+using SilentScan.Core.Parsing;
 using SilentScan.Verify;
 using SilentScan.Verify.Catalog;
 using SilentScan.Verify.Deployment;
@@ -379,6 +383,79 @@ public sealed class CardinalityEstimatorParityOracleTests : IAsyncLifetime
                 new ColumnInListPredicate("Tag", [null, null], IsNot: true, HasUnknownVariables: true),
                 opts160),
             0.10);
+    }
+
+    [Fact]
+    public async Task Unit6b_HeavyHitterJoin_Rollup_AndBetweenWithoutStats_MatchSqlServer2025()
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            CREATE TABLE dbo.U6bLeft (K INT NOT NULL, A INT NOT NULL, B INT NOT NULL);
+            CREATE TABLE dbo.U6bRight (K INT NOT NULL, A INT NOT NULL);
+            GO
+            WITH N AS (SELECT TOP (1000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+            INSERT INTO dbo.U6bLeft SELECT CASE WHEN n <= 500 THEN 1 ELSE (n % 50) + 2 END, n % 10, n % 20 FROM N;
+            WITH N AS (SELECT TOP (1000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+            INSERT INTO dbo.U6bRight SELECT CASE WHEN n <= 500 THEN 1 ELSE (n % 50) + 2 END, n % 10 FROM N;
+            GO
+            CREATE STATISTICS ST_U6bL_K ON dbo.U6bLeft (K) WITH FULLSCAN;
+            CREATE STATISTICS ST_U6bL_A ON dbo.U6bLeft (A) WITH FULLSCAN;
+            CREATE STATISTICS ST_U6bL_B ON dbo.U6bLeft (B) WITH FULLSCAN;
+            CREATE STATISTICS ST_U6bR_K ON dbo.U6bRight (K) WITH FULLSCAN;
+            """,
+            _databaseName);
+
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var opts = CardinalityModelOptions.New(170) with { UseFineHistogramJoinAlignment = false };
+
+        const string heavyJoinSql = "SELECT l.K, r.K FROM dbo.U6bLeft l INNER JOIN dbo.U6bRight r ON l.K = r.K OPTION (RECOMPILE);";
+        var serverHeavyRows = await GetShowplanStatementEstimateRowsAsync(connStr, heavyJoinSql);
+        var boundJoin = SqlAlgebrizer.Bind(Assert.IsType<Microsoft.SqlServer.TransactSql.ScriptDom.SelectStatement>(((Microsoft.SqlServer.TransactSql.ScriptDom.TSqlScript)SqlScriptParser.ParseText("j.sql", heavyJoinSql).Fragment!).Batches[0].Statements[0]), catalog);
+        var relJoin = Assert.IsType<RelJoin>(((RelProject)boundJoin.Root).Child);
+        var lGet = (RelGet)relJoin.Left;
+        var rGet = (RelGet)relJoin.Right;
+        var (ourHeavyRows, _) = JoinCeCalculator.EstimateJoin(
+            EngineStatsState.FromTable(lGet.Table, lGet.ColumnBindings, boundJoin.ColRefs, catalog, opts),
+            EngineStatsState.FromTable(rGet.Table, rGet.ColumnBindings, boundJoin.ColRefs, catalog, opts),
+            relJoin,
+            boundJoin.ColRefs,
+            opts);
+        Assert.InRange(serverHeavyRows, 240_000.0, 270_000.0);
+        Assert.InRange(ourHeavyRows, serverHeavyRows * 0.90, serverHeavyRows * 1.10);
+
+        const string rollupSql = "SELECT A, B, COUNT(*) AS c FROM dbo.U6bLeft GROUP BY ROLLUP (A, B);";
+        var serverRollupRows = await GetShowplanStatementEstimateRowsAsync(connStr, rollupSql);
+        var boundRollup = SqlAlgebrizer.Bind(Assert.IsType<Microsoft.SqlServer.TransactSql.ScriptDom.SelectStatement>(((Microsoft.SqlServer.TransactSql.ScriptDom.TSqlScript)SqlScriptParser.ParseText("r.sql", rollupSql).Fragment!).Batches[0].Statements[0]), catalog);
+        RelGroupBy? gb = null;
+        RelOp cur = boundRollup.Root;
+        while (gb is null && cur is RelProject p)
+        {
+            gb = p.Child as RelGroupBy;
+            cur = p.Child;
+        }
+
+        Assert.NotNull(gb);
+        var (ourRollupRows, _) = GroupByAndSetOpCeCalculator.EstimateGroupBy(
+            EngineStatsState.FromTable(lGet.Table, lGet.ColumnBindings, boundRollup.ColRefs, catalog, opts),
+            gb!.GroupByCols,
+            gb.HasGroupingSets,
+            opts);
+        Assert.InRange(ourRollupRows, serverRollupRows * 0.85, serverRollupRows * 1.15);
+
+        const string btwSql = "DECLARE @lo INT = 1, @hi INT = 2; SELECT A FROM dbo.U6bLeft WHERE A BETWEEN @lo AND @hi;";
+        var serverBtwRows = await GetShowplanStatementEstimateRowsAsync(connStr, btwSql);
+        var parsedBtw = SqlScriptParser.ParseText("b.sql", btwSql);
+        var boundBtw = SqlAlgebrizer.Bind(Assert.IsType<Microsoft.SqlServer.TransactSql.ScriptDom.SelectStatement>(((Microsoft.SqlServer.TransactSql.ScriptDom.TSqlScript)parsedBtw.Fragment!).Batches[0].Statements[1]), catalog);
+        var selOp = (RelSelect)((RelProject)boundBtw.Root).Child;
+        var btwGet = (RelGet)selOp.Child;
+        var (ourBtwRows, _) = SingleTableCeCalculator.EstimateSelect(
+            EngineStatsState.FromTable(btwGet.Table, btwGet.ColumnBindings, boundBtw.ColRefs, catalog, opts),
+            selOp.Predicate,
+            boundBtw.ColRefs,
+            opts);
+        Assert.InRange(serverBtwRows, 160.0, 168.0);
+        Assert.InRange(ourBtwRows, serverBtwRows * 0.90, serverBtwRows * 1.10);
     }
 
     private static async Task<double> GetShowplanStatementEstimateRowsAsync(string connectionString, string sql)

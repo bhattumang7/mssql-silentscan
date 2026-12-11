@@ -637,7 +637,7 @@ public static class JoinCardinalityEstimator
         return baseSel;
     }
 
-    private static double EstimateHistogramSemiJoinSelectivity(
+    internal static double EstimateHistogramSemiJoinSelectivity(
         JoinInput exposed,
         JoinInput other,
         CatalogStatisticsInfo exposedStat,
@@ -647,6 +647,7 @@ public static class JoinCardinalityEstimator
         bool isNullSafeEqual = false)
     {
         var exposedTotal = Math.Max(1.0, HistogramEvaluator.TotalHistogramRows(exposedStat, exposed.BaseRows));
+        var otherTotalBase = Math.Max(1.0, HistogramEvaluator.TotalHistogramRows(otherStat, other.BaseRows));
         var scaleExposed = exposed.BaseRows > 0 ? Math.Clamp(exposed.FilteredRows / exposed.BaseRows, 0.0, 1.0) : 1.0;
         var scaleOther = other.BaseRows > 0 ? Math.Clamp(other.FilteredRows / other.BaseRows, 0.0, 1.0) : 1.0;
 
@@ -657,8 +658,9 @@ public static class JoinCardinalityEstimator
             return CardinalityConstants.SelectivityEqual;
         }
 
-        var coarseAlignment = !options.UseFineHistogramJoinAlignment;
-        var boundaries = options.UseFineHistogramJoinAlignment
+        var useFine = ShouldUseFineHistogramAlignment(exposedStat, exposedTotal, otherStat, otherTotalBase, options);
+        var coarseAlignment = !useFine;
+        var boundaries = useFine
             ? CollectMergedBoundaries(exposedSteps, otherSteps)
             : CollectCoarseOverlapBoundaries(exposedSteps, otherSteps);
         var matchedExposedRows = 0.0;
@@ -736,7 +738,7 @@ public static class JoinCardinalityEstimator
         return CardinalityConstants.ClampSelectivity(matchedExposedRows / denom);
     }
 
-    private static double EstimateHistogramEquijoinSelectivity(
+    internal static double EstimateHistogramEquijoinSelectivity(
         JoinInput left,
         JoinInput right,
         CatalogStatisticsInfo leftStat,
@@ -758,8 +760,9 @@ public static class JoinCardinalityEstimator
             return 1.0 / Math.Max(leftTotalBase, rightTotalBase);
         }
 
-        var coarseAlignment = !options.UseFineHistogramJoinAlignment;
-        var boundaries = options.UseFineHistogramJoinAlignment
+        var useFine = ShouldUseFineHistogramAlignment(leftStat, leftTotalBase, rightStat, rightTotalBase, options);
+        var coarseAlignment = !useFine;
+        var boundaries = useFine
             ? CollectMergedBoundaries(leftSteps, rightSteps)
             : CollectCoarseOverlapBoundaries(leftSteps, rightSteps);
         var joinedRows = 0.0;
@@ -872,7 +875,7 @@ public static class JoinCardinalityEstimator
 
         var dimTotal = HistogramEvaluator.TotalHistogramRows(dimStat, dimSide.BaseRows);
         var dimBaseDistinct = HistogramEvaluator.DistinctCount(dimStat, Math.Max(1.0, dimSide.BaseRows));
-        if (dimTotal <= 0.0 || dimBaseDistinct < dimTotal * 0.999)
+        if (dimTotal <= 0.0 || !IsAssumeUniqueStat(dimStat, dimTotal, dimBaseDistinct))
         {
             return null;
         }
@@ -893,6 +896,57 @@ public static class JoinCardinalityEstimator
         var scaled = sel * (dimBaseDistinct / otherDistinct);
         var cap = Math.Min(1.0, 1.0 / Math.Max(1.0, dimSide.FilteredRows));
         return CardinalityConstants.ClampSelectivity(Math.Min(scaled, cap));
+    }
+
+    internal static bool IsAssumeUniqueStat(CatalogStatisticsInfo stat, double totalRows, double distinctCount)
+    {
+        if (distinctCount <= 0.0 || totalRows <= 0.0)
+        {
+            return false;
+        }
+
+        return (NullRows(stat) <= 0.0 && totalRows <= distinctCount * 1.1)
+            || distinctCount >= totalRows * 0.999;
+    }
+
+    internal static bool ShouldUseFineHistogramAlignment(
+        CatalogStatisticsInfo leftStat,
+        double leftTotalRows,
+        CatalogStatisticsInfo rightStat,
+        double rightTotalRows,
+        CardinalityModelOptions options) =>
+        options.UseFineHistogramJoinAlignment
+        || (options.Estimator == CardinalityEstimator.New
+            && HasHeavyHitterStep(leftStat, leftTotalRows)
+            && HasHeavyHitterStep(rightStat, rightTotalRows));
+
+    internal static bool HasHeavyHitterStep(CatalogStatisticsInfo stat, double totalRows)
+    {
+        if (totalRows <= 0.0 || stat.HistogramSteps.Count == 0)
+        {
+            return false;
+        }
+
+        var threshold = totalRows / 3.0;
+        foreach (var step in stat.HistogramSteps)
+        {
+            if (step.RangeHighKey is null)
+            {
+                continue;
+            }
+
+            if (step.EqualRows >= threshold)
+            {
+                return true;
+            }
+
+            if (step.DistinctRangeRows > 0.0 && (step.EqualRows / step.DistinctRangeRows) >= threshold)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static double NullRows(CatalogStatisticsInfo stat)

@@ -1314,4 +1314,97 @@ public sealed class CardinalityEstimatorUnitTests
         var (semiRows, _) = JoinCeCalculator.EstimateJoin(leftJoinStats, rightJoinStats, multiColSemiJoin, colRefs, opts);
         Assert.Equal(1000.0 * (250.0 / 500.0), semiRows, 4);
     }
+
+    [Fact]
+    public void Unit6b_MissingStatsGuess_HistogramAligner_OuterNulls_UnionAll_GroupingSets_AndSingleTableCe()
+    {
+        var intType = new SqlType(SqlTypeCategory.Int);
+        var opts = CardinalityModelOptions.New(170);
+        var colRefs = new ColRefTable();
+
+        var tA = new CatalogTable("dbo", "T6bA", CatalogTableKind.Table, [new CatalogColumn("K", intType, false, false, false, false)], [], "a.sql", 1, RowCount: 1000);
+        var tB = new CatalogTable("dbo", "T6bB", CatalogTableKind.Table, [new CatalogColumn("K", intType, false, false, false, false)], [], "b.sql", 1, RowCount: 100);
+        var aK = colRefs.AllocateBaseColumn(tA, tA.Columns[0], "a");
+        var bK = colRefs.AllocateBaseColumn(tB, tB.Columns[0], "b");
+        var getA = new RelGet(tA, "a", EquatableList.Of(aK), EquatableList.Of(new ColumnBinding("K", aK)));
+        var getB = new RelGet(tB, "b", EquatableList.Of(bK), EquatableList.Of(new ColumnBinding("K", bK)));
+        var emptyA = new EngineStatsState(1000.0, 1000.0, new Dictionary<ColRefId, ColRefStatInfo>(), [], [], ConstraintProperty.Empty);
+        var emptyB = new EngineStatsState(100.0, 100.0, new Dictionary<ColRefId, ColRefStatInfo>(), [], [], ConstraintProperty.Empty);
+        var (guessRows, _) = JoinCeCalculator.EstimateJoin(emptyA, emptyB, new RelJoin(getA, getB, JoinKind.Inner, EquatableList.Of(new JoinColPredicate(aK, bK, ComparisonOperator.Equal))), colRefs, opts);
+        Assert.Equal(1000.0, guessRows, 2);
+
+        var skewedStat = new CatalogStatisticsInfo(
+            "ST_Skew", false, false, ["K"],
+            Properties: new CatalogStatisticsProperties(1000, 1000, 2, 1000, 0),
+            HistogramStepsRaw:
+            [
+                new CatalogHistogramStep(1, "1", 0.0, 500.0, 0.0, 0.0),
+                new CatalogHistogramStep(51, "51", 490.0, 10.0, 49.0, 10.0),
+            ],
+            DensityVectorRaw: [new CatalogDensityVectorEntry(["K"], 1.0 / 51.0, 4.0)]);
+        var skewInfoL = new ColRefStatInfo(aK, tA, "K", skewedStat, 51.0, 0.0, 4.0, false, false);
+        var skewInfoR = new ColRefStatInfo(bK, tB, "K", skewedStat, 51.0, 0.0, 4.0, false, false);
+        var heavySel = EngineJoinHistogramAligner.EstimateEquiJoinSelectivity(skewInfoL, 1000.0, 1000.0, skewInfoR, 1000.0, 1000.0, opts with { UseFineHistogramJoinAlignment = false });
+        Assert.InRange(1000.0 * 1000.0 * heavySel, 240_000.0, 265_000.0);
+
+        var c1 = colRefs.AllocateComputed("u1", intType, false);
+        var c2 = colRefs.AllocateComputed("u2", intType, false);
+        var cOut = colRefs.AllocateComputed("uOut", intType, false);
+        var uL = new EngineStatsState(1000.0, 1000.0, new Dictionary<ColRefId, ColRefStatInfo> { [c1] = new(c1, null, "K", null, 50.0, 0.0, 4.0, false, false) }, [], [], ConstraintProperty.Empty);
+        var uR = new EngineStatsState(1000.0, 1000.0, new Dictionary<ColRefId, ColRefStatInfo> { [c2] = new(c2, null, "K", null, 50.0, 0.0, 4.0, false, false) }, [], [], ConstraintProperty.Empty);
+        var (_, uOutStats) = GroupByAndSetOpCeCalculator.EstimateUnionAll(uL, uR, [new UnionColumnMap(cOut, c1, c2)], opts);
+        Assert.Equal(75.0, uOutStats.ColumnStats[cOut].DistinctCount, 4);
+
+        var gbA = colRefs.AllocateComputed("gA", intType, false);
+        var gbB = colRefs.AllocateComputed("gB", intType, false);
+        var gbStats = new EngineStatsState(1000.0, 1000.0, new Dictionary<ColRefId, ColRefStatInfo>
+        {
+            [gbA] = new(gbA, null, "A", null, 10.0, 0.0, 4.0, false, false),
+            [gbB] = new(gbB, null, "B", null, 20.0, 0.0, 4.0, false, false),
+        }, [], [], ConstraintProperty.Empty);
+        var (rollupRows, _) = GroupByAndSetOpCeCalculator.EstimateGroupBy(gbStats, [gbA, gbB], hasGroupingSets: true, opts);
+        Assert.InRange(rollupRows, 195.0, 240.0);
+
+        var cUnique = colRefs.AllocateComputed("uniq", intType, false);
+        var cOther = colRefs.AllocateComputed("other", intType, false);
+        var filteredUniqueStats = new EngineStatsState(
+            200.0, 10_000.0,
+            new Dictionary<ColRefId, ColRefStatInfo>
+            {
+                [cUnique] = new(cUnique, tA, "Uniq", null, 200.0, 0.0, 4.0, IsUnique: true, IsAscendingKey: true),
+                [cOther] = new(cOther, null, "Other", null, 50.0, 0.0, 4.0, false, false),
+            },
+            [], [], ConstraintProperty.Empty);
+        var (afterUniq, _) = SingleTableCeCalculator.EstimateSelect(
+            filteredUniqueStats,
+            new ScaComp(ComparisonOperator.Equal, new ScaColRef(cUnique), new ScaConst(7, intType, false)),
+            colRefs,
+            opts with { DisableOneRowFloor = true });
+        Assert.Equal(1.0, afterUniq, 4);
+
+        var noStatsTableStats = new EngineStatsState(1000.0, 1000.0, new Dictionary<ColRefId, ColRefStatInfo>(), [], [], ConstraintProperty.Empty);
+        var btwSel = SingleTableCeCalculator.EstimateSelectivity(
+            noStatsTableStats,
+            new ScaBetween(new ScaColRef(aK), new ScaConst(1, intType, false), new ScaConst(10, intType, false), IsNot: false),
+            colRefs,
+            opts);
+        Assert.InRange(btwSel * 1000.0, 160.0, 168.0);
+
+        var loRightConstraint = ConstraintProperty.ExtractFromScalar(
+            new ScaComp(ComparisonOperator.Equal, new ScaColRef(bK), new ScaConst(5, intType, false)));
+        var leftOuterIn = new EngineStatsState(100.0, 100.0, new Dictionary<ColRefId, ColRefStatInfo> { [aK] = new(aK, null, "K", null, 10.0, 0.0, 4.0, false, false) }, [], [], ConstraintProperty.Empty);
+        var rightOuterIn = new EngineStatsState(50.0, 50.0, new Dictionary<ColRefId, ColRefStatInfo> { [bK] = new(bK, null, "K", null, 50.0, 0.0, 4.0, false, false) }, [], [], loRightConstraint);
+        var (_, roStats) = JoinCeCalculator.EstimateJoin(
+            leftOuterIn, rightOuterIn,
+            new RelJoin(getA, getB, JoinKind.RightOuter, EquatableList.Of(new JoinColPredicate(aK, bK, ComparisonOperator.Equal))),
+            colRefs, opts);
+        Assert.True(roStats.Constraints.Domains.ContainsKey(bK));
+        Assert.True(roStats.ColumnStats[aK].NullFraction > 0.0);
+
+        var nonEqSemi = JoinCeCalculator.EstimateJoin(
+            uL, uR,
+            new RelJoin(getA, getB, JoinKind.LeftSemi, EquatableList.Of(new JoinColPredicate(c1, c2, ComparisonOperator.LessThan))),
+            colRefs, opts);
+        Assert.True(nonEqSemi.EstimatedRows < 1000.0);
+    }
 }

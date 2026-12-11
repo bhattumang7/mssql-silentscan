@@ -170,43 +170,79 @@ public sealed class EngineStatsState
     public EngineStatsState CombineForJoin(
         EngineStatsState right,
         double joinRowCount,
-        JoinKind kind)
+        JoinKind kind,
+        double leftNullExtendedFraction = 0.0,
+        double rightNullExtendedFraction = 0.0)
     {
         ArgumentNullException.ThrowIfNull(right);
 
         var safeJoinRows = Math.Max(0.0, joinRowCount);
         var mergedCols = new Dictionary<ColRefId, ColRefStatInfo>(ColumnStats.Count + right.ColumnStats.Count);
 
-        foreach (var (colId, info) in ColumnStats)
+        if (kind is not (JoinKind.RightSemi or JoinKind.RightAntiSemi))
         {
-            mergedCols[colId] = info with { DistinctCount = ScaleDistinctCount(info.DistinctCount, safeJoinRows, RowCount) };
+            var adjustLeftNull = kind is JoinKind.RightOuter or JoinKind.FullOuter && leftNullExtendedFraction > 0.0;
+            foreach (var (colId, info) in ColumnStats)
+            {
+                var nextNull = adjustLeftNull
+                    ? Math.Clamp(info.NullFraction + (1.0 - info.NullFraction) * leftNullExtendedFraction, 0.0, 1.0)
+                    : info.NullFraction;
+                mergedCols[colId] = info with
+                {
+                    DistinctCount = ScaleDistinctCount(info.DistinctCount, safeJoinRows, RowCount),
+                    NullFraction = nextNull,
+                };
+            }
         }
 
         if (kind is not (JoinKind.LeftSemi or JoinKind.LeftAntiSemi))
         {
+            var adjustRightNull = kind is JoinKind.LeftOuter or JoinKind.FullOuter && rightNullExtendedFraction > 0.0;
             foreach (var (colId, info) in right.ColumnStats)
             {
-                mergedCols[colId] = info with { DistinctCount = ScaleDistinctCount(info.DistinctCount, safeJoinRows, right.RowCount) };
+                var nextNull = adjustRightNull
+                    ? Math.Clamp(info.NullFraction + (1.0 - info.NullFraction) * rightNullExtendedFraction, 0.0, 1.0)
+                    : info.NullFraction;
+                mergedCols[colId] = info with
+                {
+                    DistinctCount = ScaleDistinctCount(info.DistinctCount, safeJoinRows, right.RowCount),
+                    NullFraction = nextNull,
+                };
             }
         }
 
         var mergedDensities = new List<MultiColDensity>(MultiColDensities.Count + right.MultiColDensities.Count);
-        mergedDensities.AddRange(MultiColDensities);
+        if (kind is not (JoinKind.RightSemi or JoinKind.RightAntiSemi))
+        {
+            mergedDensities.AddRange(MultiColDensities);
+        }
+
         if (kind is not (JoinKind.LeftSemi or JoinKind.LeftAntiSemi))
         {
             mergedDensities.AddRange(right.MultiColDensities);
         }
 
-        var mergedConstraints = kind == JoinKind.Inner
-            ? Constraints.Intersect(right.Constraints)
-            : Constraints;
+        var mergedFiltered = kind switch
+        {
+            JoinKind.LeftSemi or JoinKind.LeftAntiSemi => FilteredStats,
+            JoinKind.RightSemi or JoinKind.RightAntiSemi => right.FilteredStats,
+            _ => [.. FilteredStats, .. right.FilteredStats],
+        };
+
+        var mergedConstraints = kind switch
+        {
+            JoinKind.Inner => Constraints.Intersect(right.Constraints),
+            JoinKind.LeftOuter or JoinKind.LeftSemi or JoinKind.LeftAntiSemi => Constraints,
+            JoinKind.RightOuter or JoinKind.RightSemi or JoinKind.RightAntiSemi => right.Constraints,
+            _ => ConstraintProperty.Empty,
+        };
 
         return new EngineStatsState(
             safeJoinRows,
             Math.Max(BaseRowCount, right.BaseRowCount),
             mergedCols,
             mergedDensities,
-            FilteredStats,
+            mergedFiltered,
             mergedConstraints);
     }
 

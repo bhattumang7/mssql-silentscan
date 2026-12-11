@@ -52,7 +52,14 @@ public static class GroupByAndSetOpCeCalculator
 
         if (hasGroupingSets && groupByCols.Count > 0)
         {
-            estGroups = Math.Min(Math.Max(1.0, childStats.RowCount) * 2.0, estGroups * Math.Min(8.0, groupByCols.Count + 1.0));
+            var perCol = Math.Pow(Math.Max(1.0, estGroups), 1.0 / groupByCols.Count);
+            var sumSets = 0.0;
+            for (var k = 0; k <= groupByCols.Count; k++)
+            {
+                sumSets += Math.Pow(perCol, k);
+            }
+
+            estGroups = Math.Max(estGroups, sumSets);
         }
 
         estGroups = CardinalityConstants.ApplyRowFloor(estGroups, options.DisableOneRowFloor);
@@ -101,10 +108,9 @@ public static class GroupByAndSetOpCeCalculator
         {
             leftStats.ColumnStats.TryGetValue(map.LeftCol, out var lInfo);
             rightStats.ColumnStats.TryGetValue(map.RightCol, out var rInfo);
-            var combinedDistinct = Math.Clamp(
-                (lInfo?.DistinctCount ?? 1.0) + (rInfo?.DistinctCount ?? 1.0),
-                1.0,
-                Math.Max(1.0, totalRows));
+            var dLeft = Math.Max(1.0, lInfo?.DistinctCount ?? 1.0);
+            var dRight = Math.Max(1.0, rInfo?.DistinctCount ?? 1.0);
+            var combinedDistinct = GroupByAndTopCardinalityEstimator.EstimateUnionDistinct([dLeft, dRight], totalRows, options);
             var total = Math.Max(1.0, leftStats.RowCount + rightStats.RowCount);
             var nullFrac = ((lInfo?.NullFraction ?? 0.0) * leftStats.RowCount + (rInfo?.NullFraction ?? 0.0) * rightStats.RowCount) / total;
             cols[map.OutputCol] = new ColRefStatInfo(
