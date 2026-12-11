@@ -195,4 +195,20 @@ public sealed class BuiltinFunctionTypeResolverTests
     {
         Assert.True(BuiltinFunctionTypeResolver.DemotesFixedWidthArgumentCategory("TRANSLATE"));
     }
+
+    [Theory]
+    [InlineData("AI_ANALYZE_SENTIMENT")]
+    [InlineData("AI_CLASSIFY")]
+    [InlineData("AI_EXTRACT")]
+    [InlineData("AI_FIX_GRAMMAR")]
+    [InlineData("AI_GENERATE_RESPONSE")]
+    [InlineData("AI_SUMMARIZE")]
+    [InlineData("AI_TRANSLATE")]
+    [InlineData("INVOKE_EXTERNAL_API")]
+    public void ResolveFixedReturnType_AiAndExternalApiBuiltins_ReturnNVarCharMax(string functionName)
+    {
+        var result = BuiltinFunctionTypeResolver.ResolveFixedReturnType(functionName);
+
+        Assert.Equal(new SqlType(SqlTypeCategory.NVarChar, IsMax: true), result);
+    }
 }

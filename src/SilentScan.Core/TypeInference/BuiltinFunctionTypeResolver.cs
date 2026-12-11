@@ -242,6 +242,14 @@ public static class BuiltinFunctionTypeResolver
         ["GETPATHLOCATOR"] = new SqlType(SqlTypeCategory.HierarchyId),
         ["COLLATIONPROPERTYFROMID"] = new SqlType(SqlTypeCategory.SqlVariant),
         ["AI_GENERATE_EMBEDDINGS"] = new SqlType(SqlTypeCategory.Vector),
+        ["AI_ANALYZE_SENTIMENT"] = new SqlType(SqlTypeCategory.NVarChar, IsMax: true),
+        ["AI_CLASSIFY"] = new SqlType(SqlTypeCategory.NVarChar, IsMax: true),
+        ["AI_EXTRACT"] = new SqlType(SqlTypeCategory.NVarChar, IsMax: true),
+        ["AI_FIX_GRAMMAR"] = new SqlType(SqlTypeCategory.NVarChar, IsMax: true),
+        ["AI_GENERATE_RESPONSE"] = new SqlType(SqlTypeCategory.NVarChar, IsMax: true),
+        ["AI_SUMMARIZE"] = new SqlType(SqlTypeCategory.NVarChar, IsMax: true),
+        ["AI_TRANSLATE"] = new SqlType(SqlTypeCategory.NVarChar, IsMax: true),
+        ["INVOKE_EXTERNAL_API"] = new SqlType(SqlTypeCategory.NVarChar, IsMax: true),
         ["JSON_MERGE_PATCH"] = new SqlType(SqlTypeCategory.NVarChar, IsMax: true),
     };
 
