@@ -52,12 +52,11 @@ internal static class CursorModelDowngrade
         if (select.WithCtesAndXmlNamespaces is not null
             || select.QueryExpression is not QuerySpecification
             {
-                WhereClause: null,
                 TopRowFilter: null,
                 OffsetClause: null,
                 OrderByClause: { } order,
                 FromClause.TableReferences: [NamedTableReference named],
-            }
+            } spec
             || catalog.Find(catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(named.SchemaObject))) is not { Kind: CatalogTableKind.Table } table)
         {
             return false;
@@ -69,7 +68,7 @@ internal static class CursorModelDowngrade
                 : (Name: (string?)null, Descending: false))
             .ToList();
         if (!ordered.All(col => col.Name is not null && table.Columns.Any(known => catalog.IdentifierComparer.Equals(known.Name, col.Name)))
-            || table.Indexes.Any(index => IndexSupportsOrder(index, ordered, catalog.IdentifierComparer)))
+            || table.Indexes.Any(index => IndexSupportsOrder(index, ordered, catalog.IdentifierComparer, allowPrefixSkip: spec.WhereClause is not null)))
         {
             return false;
         }
@@ -81,11 +80,17 @@ internal static class CursorModelDowngrade
     private static bool IndexSupportsOrder(
         CatalogIndex index,
         List<(string? Name, bool Descending)> ordered,
-        StringComparer comparer)
+        StringComparer comparer,
+        bool allowPrefixSkip = false)
     {
         if (!IsActiveBTreeIndex(index) || index.KeyColumns.Count < ordered.Count)
         {
             return false;
+        }
+
+        if (allowPrefixSkip && ordered.All(o => index.KeyColumns.Any(k => comparer.Equals(k, o.Name))))
+        {
+            return true;
         }
 
         var forwardMatches = true;
@@ -151,6 +156,11 @@ internal static class CursorModelDowngrade
         if (collector.Found)
         {
             return "an aggregate or window function";
+        }
+
+        if (specification.FromClause is null)
+        {
+            return "no FROM table source";
         }
 
         if (specification.FromClause is { TableReferences: [QueryDerivedTable { QueryExpression: { } inner }] })

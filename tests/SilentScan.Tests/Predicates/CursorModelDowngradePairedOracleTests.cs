@@ -35,6 +35,8 @@ public sealed class CursorModelDowngradePairedOracleTests : RuleOracle
         new("dynamic-over-group-by", Setup, "DECLARE c CURSOR LOCAL DYNAMIC FOR SELECT Id, COUNT(*) AS C FROM dbo.K GROUP BY Id;"),
         new("keyset-over-join-with-a-heap", Setup, "DECLARE c CURSOR LOCAL KEYSET FOR SELECT k.Id FROM dbo.K AS k JOIN dbo.H AS h ON h.Id = k.Id;"),
         new("dynamic-ordered-without-an-index", Setup, "DECLARE c CURSOR LOCAL DYNAMIC FOR SELECT Id, Rank FROM dbo.V ORDER BY Rank;"),
+        new("dynamic-ordered-with-where-without-an-index", Setup, "DECLARE c CURSOR LOCAL DYNAMIC FOR SELECT Id, Rank FROM dbo.V WHERE Id > 0 ORDER BY Rank;", "dynamic-ordered-without-an-index"),
+        new("keyset-without-from", Setup, "DECLARE c CURSOR LOCAL KEYSET FOR SELECT 1 AS X;", Distinct),
         new("keyset-over-heap", Setup, "DECLARE c CURSOR LOCAL KEYSET FOR SELECT Id FROM dbo.H;"),
     ];
 

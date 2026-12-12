@@ -77,6 +77,14 @@ public sealed class FilteredIndexParameterMismatchPairedOracleTests : RuleOracle
             "parameter-against-a-filtered-index-conjunction",
             WideSetup("CREATE INDEX IX_W ON dbo.Orders (CustomerId) INCLUDE (Status, Opt) WHERE Status = 1 AND Opt IS NOT NULL;", "INT", Select("WHERE Status = @s AND Opt = 500")),
             Statement),
+        new(
+            "like-prefix-alongside-parameter",
+            WideSetup("CREATE INDEX IX_W ON dbo.Orders (CustomerId) INCLUDE (Status, Tag) WHERE Status = 1;", "INT", Select("WHERE Tag LIKE 'A%' AND Status = @s")),
+            Statement),
+        new(
+            "is-not-distinct-from-alongside-parameter",
+            WideSetup("CREATE INDEX IX_W ON dbo.Orders (CustomerId) INCLUDE (Status, Score) WHERE Status = 1;", "INT", Select("WHERE Score IS NOT DISTINCT FROM 995 AND Status = @s")),
+            Statement),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =

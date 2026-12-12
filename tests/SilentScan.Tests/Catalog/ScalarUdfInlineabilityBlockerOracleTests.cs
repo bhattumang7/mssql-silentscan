@@ -8,6 +8,8 @@ namespace SilentScan.Tests.Catalog;
 public sealed class ScalarUdfInlineabilityBlockerOracleTests : OracleTestFixture
 {
     protected override string Ddl => """
+        CREATE PARTITION FUNCTION pf_Test (INT) AS RANGE LEFT FOR VALUES (1, 10);
+        GO
         CREATE TABLE dbo.Anchor (Id INT NOT NULL);
         GO
         CREATE FUNCTION dbo.fn_Base (@x INT) RETURNS INT AS BEGIN RETURN @x; END
@@ -46,6 +48,7 @@ public sealed class ScalarUdfInlineabilityBlockerOracleTests : OracleTestFixture
     [InlineData("pivot", "RETURN (SELECT COUNT(*) FROM (SELECT Id, 1 AS k FROM dbo.Anchor) s PIVOT (COUNT(k) FOR Id IN ([1],[2])) p);")]
     [InlineData("groupby", "RETURN (SELECT TOP (1) COUNT(*) FROM dbo.Anchor GROUP BY Id);")]
     [InlineData("union", "RETURN (SELECT COUNT(*) FROM (SELECT Id FROM dbo.Anchor UNION SELECT Id FROM dbo.Anchor) u);")]
+    [InlineData("rangepartition", "RETURN $PARTITION.pf_Test(@x);")]
     public async Task WhenTheScannerPredictsABlocker_TheEngineReportsTheFunctionAsNotInlineable(string name, string body)
     {
         var ddl = $"CREATE FUNCTION dbo.fn_Probe (@x INT) RETURNS INT AS BEGIN {body} END";
