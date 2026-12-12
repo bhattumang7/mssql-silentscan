@@ -410,7 +410,14 @@ public sealed class ConstraintProperty
                     return Empty;
                 }
 
-                return Empty.Constrain(likeCol.ColRef, ConstraintDomain.FromComparison(ComparisonOperator.GreaterThanOrEqual, prefix, isNullSafe: false));
+                var prop = Empty.Constrain(likeCol.ColRef, ConstraintDomain.FromComparison(ComparisonOperator.GreaterThanOrEqual, prefix, isNullSafe: false));
+                if (colRefs?.Get(likeCol.ColRef).Type?.Collation is { IsBinary: true } && prefix[^1] < char.MaxValue)
+                {
+                    var upper = string.Concat(prefix.AsSpan(0, prefix.Length - 1), ((char)(prefix[^1] + 1)).ToString());
+                    prop = prop.Constrain(likeCol.ColRef, ConstraintDomain.FromComparison(ComparisonOperator.LessThan, upper, isNullSafe: false));
+                }
+
+                return prop;
             }
 
             case ScaBetween { Column: ScaColRef btwCol, Low: ScaConst low, High: ScaConst high } btw:

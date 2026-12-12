@@ -2173,4 +2173,37 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
         Assert.NotNull(topMultiOpt.Plan);
         Assert.NotNull(FindNodeByKind(topMultiOpt.Plan!, PhysicalOperatorKind.Top));
     }
+
+    [Fact]
+    public async Task LikeUpperBound_OnBinaryCollation_DetectsContradictionMatchingSqlServer2025()
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            CREATE TABLE dbo.BinLike (
+                Id INT NOT NULL PRIMARY KEY CLUSTERED,
+                Code VARCHAR(20) COLLATE Latin1_General_100_BIN2 NOT NULL
+            );
+            GO
+            INSERT INTO dbo.BinLike (Id, Code) VALUES (1, 'abcz'), (2, 'abd');
+            """,
+            _databaseName);
+
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var ns = XNamespace.Get("http://schemas.microsoft.com/sqlserver/2004/07/showplan");
+
+        const string contraSql = "SELECT Id FROM dbo.BinLike WHERE Code LIKE 'abc%' AND Code = 'abd' OPTION (MAXDOP 1);";
+        var contraXml = XDocument.Parse(await CaptureShowplanAsync(connStr, contraSql));
+        Assert.DoesNotContain(contraXml.Descendants(ns + "RelOp"), e => e.Attribute("PhysicalOp")?.Value is "Clustered Index Scan" or "Clustered Index Seek");
+        var contraBound = SqlAlgebrizer.Bind(ParseSelect(contraSql), catalog);
+        var contraNorm = QueryNormalizer.Normalize(contraBound.Root, contraBound.ColRefs, catalog);
+        Assert.IsType<SilentScan.Core.Optimizer.Ir.RelConstTableGet>(contraNorm);
+
+        const string satSql = "SELECT Id FROM dbo.BinLike WHERE Code LIKE 'abc%' AND Code = 'abcz' OPTION (MAXDOP 1);";
+        var satXml = XDocument.Parse(await CaptureShowplanAsync(connStr, satSql));
+        Assert.Contains(satXml.Descendants(ns + "RelOp"), e => e.Attribute("PhysicalOp")?.Value == "Clustered Index Scan");
+        var satBound = SqlAlgebrizer.Bind(ParseSelect(satSql), catalog);
+        var satNorm = QueryNormalizer.Normalize(satBound.Root, satBound.ColRefs, catalog);
+        Assert.IsNotType<SilentScan.Core.Optimizer.Ir.RelConstTableGet>(satNorm);
+    }
 }
