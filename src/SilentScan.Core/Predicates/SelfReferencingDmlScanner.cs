@@ -91,11 +91,12 @@ public static class SelfReferencingDmlScanner
         public void OnEnterMergeStatementScope(MergeStatement node, ScopeChain scopeChain, ModuleWalker walker)
         {
             var spec = node.MergeSpecification;
+            var cteNames = CteNamesOf(node.WithCtesAndXmlNamespaces);
             var mergeTargetAlias = spec.TableAlias?.Value ?? (spec.Target as NamedTableReference)?.SchemaObject.BaseIdentifier.Value;
             if (!TopPercentLiteralHelper.ReturnsAtMostOneRow(spec.TopRowFilter)
+                && !MergeSourceAtMostOneRow(spec.TableReference, cteNames)
                 && ResolveTargetQualifiedName(spec.Target, mergeTargetAlias, scopeChain) is { } targetQualifiedName)
             {
-                var cteNames = CteNamesOf(node.WithCtesAndXmlNamespaces);
                 var match = FindMatchInFragment(spec.TableReference, targetQualifiedName, cteNames)
                     ?? FindMatchInFragment(spec.SearchCondition, targetQualifiedName, cteNames)
                     ?? spec.ActionClauses
@@ -139,6 +140,15 @@ public static class SelfReferencingDmlScanner
             return Unparenthesized(query) is QuerySpecification { FromClause.TableReferences: [var only] } spec
                 && PinsEveryTable(only, requiredAlias: null, spec.WhereClause, cteNames);
         }
+
+        private bool MergeSourceAtMostOneRow(TableReference? source, HashSet<string> cteNames) => source switch
+        {
+            QueryDerivedTable derived => IsTopOne(derived.QueryExpression)
+                || VariableWriteSites.ProducesAtMostOneRow(derived.QueryExpression)
+                || IsPinnedToOneRowByUniqueKeys(derived.QueryExpression, cteNames),
+            InlineDerivedTable inline => inline.RowValues.Count <= 1,
+            _ => false,
+        };
 
         private HashSet<string> CteNamesOf(WithCtesAndXmlNamespaces? withClause) =>
             CteNameHelper.Names(withClause, catalog.IdentifierComparer);
@@ -226,6 +236,16 @@ public static class SelfReferencingDmlScanner
             if (catalog.Find(qualifiedName) is null
                 && viewExpansionMap.TryGetValue(qualifiedName, out var origin)
                 && origin.BaseTables.Contains(targetQualifiedName))
+            {
+                return new SelfReferencingDmlFinding(
+                    SelfReferencingDmlFindingKind.ThroughView, StatementKind: "", targetQualifiedName, qualifiedName,
+                    sourcePath, Line: 0, Column: 0);
+            }
+
+            if (catalog.Find(targetQualifiedName) is null
+                && viewExpansionMap.TryGetValue(targetQualifiedName, out var targetOrigin)
+                && targetOrigin.BaseTables.Count == 1
+                && targetOrigin.BaseTables.Contains(qualifiedName))
             {
                 return new SelfReferencingDmlFinding(
                     SelfReferencingDmlFindingKind.ThroughView, StatementKind: "", targetQualifiedName, qualifiedName,

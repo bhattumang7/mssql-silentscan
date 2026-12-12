@@ -26,6 +26,7 @@ public static class UntrustedConstraintScanner
             findings.Add(new UntrustedConstraintFinding(
                 UntrustedConstraintFindingKind.ForeignKey, key.ConstraintName, key.ParentTableQualifiedName,
                 table?.SourcePath ?? key.ParentTableQualifiedName, table?.SourceLine ?? 0,
+                NotForReplication: key.IsNotForReplication,
                 ReferencedTableQualifiedName: key.ReferencedTableQualifiedName));
         }
 

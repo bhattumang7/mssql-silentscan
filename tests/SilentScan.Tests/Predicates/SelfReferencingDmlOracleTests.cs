@@ -268,4 +268,38 @@ public sealed class SelfReferencingDmlOracleTests : OracleTestFixture
         Assert.DoesNotContain("PhysicalOp=\"Sort\"", planXml);
         Assert.DoesNotContain("Eager Spool", planXml);
     }
+
+    [Fact]
+    public async Task MergeUsingTopOneDerivedSource_NeverGainsTheProtectiveSort()
+    {
+        var sql = """
+            MERGE dbo.T AS tgt
+            USING (SELECT TOP (1) Id, Val FROM dbo.T ORDER BY Id) AS src
+            ON tgt.Id = src.Id + 1
+            WHEN MATCHED THEN UPDATE SET tgt.Val = src.Val
+            WHEN NOT MATCHED BY TARGET THEN INSERT (Id, Val, Flag) VALUES (src.Id + 1, src.Val, 0);
+            """;
+        var planXml = await CaptureAsync(sql);
+
+        Assert.DoesNotContain("Eager Spool", planXml);
+
+        var parse = SilentScan.Core.Parsing.SqlScriptParser.ParseText("test.sql", Ddl + "\n" + sql);
+        var catalog = SilentScan.Core.Catalog.CatalogBuilder.Build([parse]);
+        var report = SilentScan.Core.Reporting.ScanReportBuilder.BuildFromParseResults([parse], catalog);
+        Assert.Empty(report.Find<SilentScan.Core.Predicates.SelfReferencingDmlFinding>("SelfReferencingDmlScanner"));
+    }
+
+    [Fact]
+    public async Task UpdateUpdatableViewReadingBaseTable_GainsEagerSpoolAndScannerFlags()
+    {
+        var sql = "UPDATE dbo.vT SET Val = (SELECT MAX(Val) FROM dbo.T) WHERE Id > 5;";
+        var planXml = await CaptureAsync(sql);
+
+        AssertGainsProtectiveOperator(planXml);
+
+        var parse = SilentScan.Core.Parsing.SqlScriptParser.ParseText("test.sql", Ddl + "\n" + sql);
+        var catalog = SilentScan.Core.Catalog.CatalogBuilder.Build([parse]);
+        var report = SilentScan.Core.Reporting.ScanReportBuilder.BuildFromParseResults([parse], catalog);
+        Assert.Single(report.Find<SilentScan.Core.Predicates.SelfReferencingDmlFinding>("SelfReferencingDmlScanner"));
+    }
 }

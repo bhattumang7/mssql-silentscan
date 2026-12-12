@@ -17,4 +17,5 @@ public sealed record ForeignKeyRelationship(
     bool IsNotTrusted = false,
     bool IsDisabled = false,
     ReferentialAction DeleteAction = ReferentialAction.NoAction,
-    ReferentialAction UpdateAction = ReferentialAction.NoAction);
+    ReferentialAction UpdateAction = ReferentialAction.NoAction,
+    bool IsNotForReplication = false);
