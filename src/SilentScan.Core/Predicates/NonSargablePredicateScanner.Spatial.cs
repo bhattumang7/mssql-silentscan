@@ -1,5 +1,6 @@
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 using SilentScan.Core.Lineage;
+using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Predicates;
 
@@ -84,20 +85,46 @@ public static partial class NonSargablePredicateScanner
             }
 
             var method = call.FunctionName.Value;
-            if (call.CallTarget is MultiPartIdentifierCallTarget target)
+            if (UnwrapNullOnInvalidTarget(call.CallTarget) is { } target)
             {
                 var column = new ColumnReferenceExpression { MultiPartIdentifier = target.MultiPartIdentifier };
-                return IsColumnFree(argument) && HasSpatialIndex(column, scopeChain, walker)
+                return IsColumnFree(argument) && HasSpatialIndexForMethod(column, method, scopeChain, walker)
                     ? new SpatialCall(column, method, true, argument)
                     : null;
             }
 
             return call.CallTarget is ExpressionCallTarget { Expression: var receiver }
                 && IsColumnFree(receiver)
-                && UnwrapParentheses(argument) is ColumnReferenceExpression passed
-                && HasSpatialIndex(passed, scopeChain, walker)
+                && UnwrapNullOnInvalidColumn(argument) is { } passed
+                && HasSpatialIndexForMethod(passed, method, scopeChain, walker)
                     ? new SpatialCall(passed, method, false, receiver)
                     : null;
+        }
+
+        private static MultiPartIdentifierCallTarget? UnwrapNullOnInvalidTarget(CallTarget? target) => target switch
+        {
+            MultiPartIdentifierCallTarget direct => direct,
+            ExpressionCallTarget { Expression: var expr } when UnwrapParentheses(expr) is FunctionCall { Parameters.Count: 0, FunctionName.Value: var fn, CallTarget: var inner }
+                && string.Equals(fn, "NullOnInvalid", StringComparison.OrdinalIgnoreCase) => UnwrapNullOnInvalidTarget(inner),
+            _ => null,
+        };
+
+        private static ColumnReferenceExpression? UnwrapNullOnInvalidColumn(ScalarExpression expression)
+        {
+            var unwrapped = UnwrapParentheses(expression);
+            if (unwrapped is ColumnReferenceExpression column)
+            {
+                return column;
+            }
+
+            if (unwrapped is FunctionCall { Parameters.Count: 0, FunctionName.Value: var fn, CallTarget: var inner }
+                && string.Equals(fn, "NullOnInvalid", StringComparison.OrdinalIgnoreCase)
+                && UnwrapNullOnInvalidTarget(inner) is { } target)
+            {
+                return new ColumnReferenceExpression { MultiPartIdentifier = target.MultiPartIdentifier };
+            }
+
+            return null;
         }
 
         private void InspectNearestNeighbor(QuerySpecification node, ScopeChain scopeChain, ModuleWalker walker)
@@ -137,11 +164,22 @@ public static partial class NonSargablePredicateScanner
             return collector.Names.Contains(ColumnName(column)!, catalog.IdentifierComparer);
         }
 
-        private bool HasSpatialIndex(ColumnReferenceExpression columnRef, ScopeChain scopeChain, ModuleWalker walker)
+        private bool HasSpatialIndexForMethod(ColumnReferenceExpression columnRef, string method, ScopeChain scopeChain, ModuleWalker walker)
         {
             if (scopeChain.Count == 0
-                || ColumnName(columnRef) is not { } columnName
-                || ResolveIndexInfo(columnRef, scopeChain, walker).TableQualifiedName is not { } tableName
+                || ColumnName(columnRef) is not { } columnName)
+            {
+                return false;
+            }
+
+            var info = ResolveIndexInfo(columnRef, scopeChain, walker);
+            if (info.Type?.Category == SqlTypeCategory.Geography
+                && (string.Equals(method, "STOverlaps", StringComparison.Ordinal) || string.Equals(method, "STTouches", StringComparison.Ordinal)))
+            {
+                return false;
+            }
+
+            if (info.TableQualifiedName is not { } tableName
                 || catalog.Find(tableName, walker.CurrentProcScope) is not { } table)
             {
                 return false;

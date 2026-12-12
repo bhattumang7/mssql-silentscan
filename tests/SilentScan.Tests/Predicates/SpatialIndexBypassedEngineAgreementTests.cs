@@ -9,8 +9,6 @@ namespace SilentScan.Tests.Predicates;
 [Trait("Rule", FindingRuleIds.Tier1SpatialIndexBypassedRuleId)]
 public abstract class SpatialIndexBypassedEngineAgreementTests : OracleTestFixture
 {
-    private sealed record Case(string Name, string Predicate, bool IndexUsable, bool Reported);
-
     private static readonly Case[] Cases =
     [
         new("Intersects", "Shape.STIntersects(@p) = 1", true, false),
@@ -28,17 +26,25 @@ public abstract class SpatialIndexBypassedEngineAgreementTests : OracleTestFixtu
         new("DistanceAbove", "Shape.STDistance(@p) > 5", false, false),
         new("IntersectsFalse", "Shape.STIntersects(@p) = 0", false, false),
         new("RescuedBySupportedConjunct", "Shape.STIntersects(@p) <> 0 AND Shape.STIntersects(@p) = 1", true, false),
+        new("NullOnInvalidIntersects", "Shape.NullOnInvalid().STIntersects(@p) = 1", true, false),
+        new("NullOnInvalidIntersectsNotZero", "Shape.NullOnInvalid().STIntersects(@p) <> 0", false, true),
+        new("GeographyOverlaps", "Geo.STOverlaps(@g) = 1", false, false, true),
+        new("GeographyOverlapsNotZero", "Geo.STOverlaps(@g) <> 0", false, false, true),
+        new("GeographyIntersectsNotZero", "Geo.STIntersects(@g) <> 0", false, true, true),
     ];
 
-    private const string Parameter = "@p GEOMETRY";
+    private sealed record Case(string Name, string Predicate, bool IndexUsable, bool Reported, bool IsGeography = false);
+
+    private const string Parameters = "@p GEOMETRY, @g GEOGRAPHY";
 
     protected override string Ddl => FullDdl;
 
     private static string FullDdl =>
-        "CREATE TABLE dbo.S (Id INT NOT NULL PRIMARY KEY, Shape GEOMETRY NULL, Unindexed GEOMETRY NULL);\nGO\n"
+        "CREATE TABLE dbo.S (Id INT NOT NULL PRIMARY KEY, Shape GEOMETRY NULL, Unindexed GEOMETRY NULL, Geo GEOGRAPHY NULL);\nGO\n"
         + "CREATE SPATIAL INDEX SIX_S ON dbo.S (Shape) USING GEOMETRY_AUTO_GRID WITH (BOUNDING_BOX = (0, 0, 100, 100));\nGO\n"
-        + string.Concat(Cases.Select(c => $"CREATE PROCEDURE dbo.P_{c.Name} {Parameter} AS SELECT Id FROM dbo.S WHERE {c.Predicate};\nGO\n"))
-        + $"CREATE PROCEDURE dbo.P_NoSpatialIndex {Parameter} AS SELECT Id FROM dbo.S WHERE Unindexed.STDisjoint(@p) = 0;\nGO\n";
+        + "CREATE SPATIAL INDEX SIX_G ON dbo.S (Geo);\nGO\n"
+        + string.Concat(Cases.Select(c => $"CREATE PROCEDURE dbo.P_{c.Name} {Parameters} AS SELECT Id FROM dbo.S WHERE {c.Predicate};\nGO\n"))
+        + $"CREATE PROCEDURE dbo.P_NoSpatialIndex {Parameters} AS SELECT Id FROM dbo.S WHERE Unindexed.STDisjoint(@p) = 0;\nGO\n";
 
     public static TheoryData<string> CaseNames() => [.. Cases.Select(c => c.Name)];
 
@@ -48,9 +54,10 @@ public abstract class SpatialIndexBypassedEngineAgreementTests : OracleTestFixtu
     {
         var match = Cases.Single(c => c.Name == name);
         await using var connection = await OpenConnectionAsync();
+        var hint = match.IsGeography ? "SIX_G" : "SIX_S";
         var error = await SqlErrorNumberAsync(
             connection,
-            $"DECLARE {Parameter} = geometry::STGeomFromText('POINT(1 1)', 0); SELECT Id FROM dbo.S WITH (INDEX(SIX_S)) WHERE {match.Predicate};");
+            $"DECLARE @p GEOMETRY = geometry::STGeomFromText('POINT(1 1)', 0), @g GEOGRAPHY = geography::Point(1, 1, 4326); SELECT Id FROM dbo.S WITH (INDEX({hint})) WHERE {match.Predicate};");
         Assert.Equal(match.IndexUsable, error is null);
 
         Assert.Equal(match.Reported, (await ReportedProceduresAsync()).Contains($"dbo.P_{name}"));
