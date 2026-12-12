@@ -13,6 +13,8 @@ public sealed class SpatialNearestNeighborNotIndexedPairedOracleTests : RuleOrac
 
     private const string Inline = "Shape.STDistance(geometry::Point(1, 1, 0))";
 
+    private const string RuntimePoint = "Shape.STDistance(geometry::Point(CAST (NULLIF (@@SPID, 0) AS FLOAT), 1, 0))";
+
     private const string Setup = """
         CREATE TABLE dbo.S (Id INT NOT NULL PRIMARY KEY, Shape GEOMETRY NOT NULL);
         GO
@@ -49,5 +51,9 @@ public sealed class SpatialNearestNeighborNotIndexedPairedOracleTests : RuleOrac
             new("distance-to-an-inline-value", Setup, $"SELECT TOP (5) Id FROM dbo.S ORDER BY {Inline};"),
             Unfiltered,
             finding => ((SargabilityFinding)finding) with { Detail = Inline }),
+        new(
+            new("runtime-point-without-filter", Setup, $"SELECT TOP (5) Id FROM dbo.S ORDER BY {RuntimePoint};"),
+            Unfiltered,
+            finding => ((SargabilityFinding)finding) with { Detail = RuntimePoint }),
     ];
 }
