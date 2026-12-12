@@ -397,6 +397,34 @@ public static partial class CatalogBuilder
             node.AcceptChildren(this);
         }
 
+        public override void ExplicitVisit(CreateSelectiveXmlIndexStatement node)
+        {
+            if (phase == BuildPhase.ApplyEverythingElse
+                && !node.IsSecondary
+                && node.OnName is not null
+                && node.XmlColumn is not null)
+            {
+                var tableQualifiedName = SchemaObjectNameHelper.Qualify(node.OnName);
+                var columnName = node.XmlColumn.Value;
+                var indexName = node.Name?.Value ?? string.Empty;
+                foreach (var promoted in node.PromotedPaths)
+                {
+                    if (promoted.Path is { Value: { } rawPath } && promoted.SQLDataType is not null)
+                    {
+                        var sqlTypeText = Common.FragmentTextRenderer.Render(promoted.SQLDataType);
+                        catalog.AddSelectiveXmlPath(new CatalogSelectiveXmlPath(
+                            tableQualifiedName,
+                            columnName,
+                            indexName,
+                            rawPath,
+                            sqlTypeText));
+                    }
+                }
+            }
+
+            node.AcceptChildren(this);
+        }
+
 
         public override void ExplicitVisit(CreateExternalTableStatement node)
         {

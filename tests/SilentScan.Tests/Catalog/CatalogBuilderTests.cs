@@ -2272,4 +2272,35 @@ public sealed class CatalogBuilderTests
 
         Assert.True(states[ret]);
     }
+
+    [Fact]
+    public void Build_SelectiveXmlIndex_PopulatesPromotedSqlPaths()
+    {
+        var parsed = SqlScriptParser.ParseText("sxi.sql", """
+            CREATE TABLE dbo.X (Id INT NOT NULL PRIMARY KEY, Doc XML NOT NULL);
+            GO
+            CREATE SELECTIVE XML INDEX SXI_X ON dbo.X (Doc)
+            WITH XMLNAMESPACES ('urn:x' AS ns)
+            FOR (
+                pn = '/r/n' AS SQL INT,
+                ps = '/r/s' AS SQL NVARCHAR(50),
+                px = '/r/x' AS XQUERY 'xs:string',
+                pns = '/ns:r/ns:s' AS SQL NVARCHAR(50)
+            );
+            GO
+            SELECT Id FROM dbo.X WHERE Doc.value('(/r/s)[1]', 'varchar(50)') = 'a';
+            """);
+        Assert.False(parsed.HasErrors);
+
+        var catalog = CatalogBuilder.Build([parsed]);
+
+        Assert.Equal(3, catalog.SelectiveXmlPaths.Count);
+        Assert.Contains(catalog.SelectiveXmlPaths, p => p.TableQualifiedName == "dbo.X" && p.ColumnName == "Doc" && p.Path == "/r/s" && p.SqlTypeText == "NVARCHAR (50)");
+        Assert.Contains(catalog.SelectiveXmlPaths, p => p.Path == "/ns:r/ns:s" && p.SqlTypeText == "NVARCHAR (50)");
+        Assert.DoesNotContain(catalog.SelectiveXmlPaths, p => p.Path == "/r/x");
+
+        var lineage = SilentScan.Core.Lineage.LineageResolver.Resolve(catalog, [parsed]);
+        var findings = SilentScan.Core.Predicates.NonSargablePredicateScanner.Scan(parsed, catalog, lineage);
+        Assert.Contains(findings, f => f.Kind == SilentScan.Core.Predicates.SargabilityFindingKind.SelectiveXmlIndexTypeMismatch && f.ColumnName == "Doc");
+    }
 }
