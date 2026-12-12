@@ -1191,6 +1191,7 @@ public static partial class CatalogBuilder
             var allIndexes = (List<CatalogIndex>)[.. indexesFromColumns, .. indexesFromConstraints];
             columns = ApplyPrimaryKeyNotNull(columns, allIndexes);
             DemoteDisplacedClusteredPrimaryKey(allIndexes);
+            AddGraphPseudoColumns(columns, createTable);
 
             var table = new CatalogTable(
                 schema,
@@ -1517,6 +1518,29 @@ public static partial class CatalogBuilder
             }
 
             return indexes;
+        }
+
+        private static void AddGraphPseudoColumns(List<CatalogColumn> columns, CreateTableStatement createTable)
+        {
+            var graphIdType = new SqlType(SqlTypeCategory.NVarChar, Length: 1000);
+            if (createTable.AsNode)
+            {
+                AddColumnIfMissing(columns, "$node_id", graphIdType, isNullable: false);
+            }
+            else if (createTable.AsEdge)
+            {
+                AddColumnIfMissing(columns, "$edge_id", graphIdType, isNullable: false);
+                AddColumnIfMissing(columns, "$from_id", graphIdType, isNullable: true);
+                AddColumnIfMissing(columns, "$to_id", graphIdType, isNullable: true);
+            }
+        }
+
+        private static void AddColumnIfMissing(List<CatalogColumn> columns, string name, SqlType type, bool isNullable)
+        {
+            if (!columns.Any(c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase)))
+            {
+                columns.Add(new CatalogColumn(name, type, isNullable, false, true, false));
+            }
         }
 
         private static List<CatalogColumn> ApplyPrimaryKeyNotNull(List<CatalogColumn> columns, List<CatalogIndex> indexes)

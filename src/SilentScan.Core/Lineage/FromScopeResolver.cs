@@ -306,6 +306,7 @@ public static class FromScopeResolver
         PivotedTableReference pivot => ResolvePivotedTableReference(pivot, context),
         UnpivotedTableReference unpivot => ResolveUnpivotedTableReference(unpivot, context),
         FullTextTableReference fullText => ResolveFullTextTableReference(fullText, context),
+        SemanticTableReference semantic => ResolveSemanticTableReference(semantic, context),
         OpenXmlTableReference openXml => ResolveOpenXmlTableReference(openXml, context),
         ChangeTableChangesTableReference ctChanges => ResolveChangeTableReference(ctChanges.Target, isChanges: true, ctChanges.Alias?.Value, context),
         ChangeTableVersionTableReference ctVersion => ResolveChangeTableReference(ctVersion.Target, isChanges: false, ctVersion.Alias?.Value, context),
@@ -638,6 +639,48 @@ public static class FromScopeResolver
             new("RANK", new ColumnProvenance.Declared(new SqlType(SqlTypeCategory.Int))),
         };
         return (fullText.Alias?.Value, new ScopeEntry(new ResolvedRelation(QualifiedName: null, columns), IsViewLayer: false));
+    }
+
+    private static (string? Alias, ScopeEntry Entry) ResolveSemanticTableReference(SemanticTableReference semantic, ResolutionContext context)
+    {
+        var catalog = context.Catalog;
+        var qualifiedName = catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(semantic.TableName));
+        var table = catalog.Find(qualifiedName, context.ProcScope);
+        var keyType = (table?.FullTextKeyColumnName is { } keyColumnName
+            ? table.FindColumn(keyColumnName, catalog.IdentifierComparer)?.Type
+            : null) ?? new SqlType(SqlTypeCategory.BigInt);
+        var intType = new SqlType(SqlTypeCategory.Int);
+        var realType = new SqlType(SqlTypeCategory.Real);
+        var phraseType = new SqlType(SqlTypeCategory.NVarChar, Length: 4000);
+
+        List<ResolvedColumn> columns = semantic.SemanticFunctionType switch
+        {
+            SemanticFunctionType.SemanticKeyPhraseTable =>
+            [
+                new("column_id", new ColumnProvenance.Declared(intType)),
+                new("document_key", new ColumnProvenance.Declared(keyType)),
+                new("keyphrase", new ColumnProvenance.Declared(phraseType)),
+                new("score", new ColumnProvenance.Declared(realType)),
+            ],
+            SemanticFunctionType.SemanticSimilarityTable =>
+            [
+                new("source_column_id", new ColumnProvenance.Declared(intType)),
+                new("matched_column_id", new ColumnProvenance.Declared(intType)),
+                new("matched_document_key", new ColumnProvenance.Declared(keyType)),
+                new("score", new ColumnProvenance.Declared(realType)),
+            ],
+            _ =>
+            [
+                new("source_column_id", new ColumnProvenance.Declared(intType)),
+                new("matched_column_id", new ColumnProvenance.Declared(intType)),
+                new("source_document_key", new ColumnProvenance.Declared(keyType)),
+                new("matched_document_key", new ColumnProvenance.Declared(keyType)),
+                new("keyphrase", new ColumnProvenance.Declared(phraseType)),
+                new("score", new ColumnProvenance.Declared(realType)),
+            ],
+        };
+
+        return (semantic.Alias?.Value, new ScopeEntry(new ResolvedRelation(QualifiedName: null, columns), IsViewLayer: false));
     }
 
     private static (string? Alias, ScopeEntry Entry) ResolvePredictTableReference(PredictTableReference predict, ResolutionContext context)

@@ -2337,4 +2337,26 @@ public sealed class CatalogBuilderTests
         Assert.True(tvp.Indexes[0].IsHash);
         Assert.False(tvp.Indexes[0].IsClustered);
     }
+
+    [Fact]
+    public void Build_GraphNodeAndEdgeTables_SynthesizePseudoColumns()
+    {
+        var parsed = SqlScriptParser.ParseText("graph.sql", """
+            CREATE TABLE dbo.Person (Id INT NOT NULL, Name NVARCHAR(50) NOT NULL) AS NODE;
+            GO
+            CREATE TABLE dbo.Likes (Since INT NULL) AS EDGE;
+            """);
+        Assert.False(parsed.HasErrors);
+
+        var catalog = CatalogBuilder.Build([parsed]);
+
+        var person = catalog.Find("dbo.Person")!;
+        Assert.Equal(SilentScan.Core.TypeInference.SqlTypeCategory.NVarChar, person.FindColumn("$node_id", catalog.IdentifierComparer)?.Type?.Category);
+        Assert.Equal(1000, person.FindColumn("$node_id", catalog.IdentifierComparer)?.Type?.Length);
+
+        var likes = catalog.Find("dbo.Likes")!;
+        Assert.Equal(SilentScan.Core.TypeInference.SqlTypeCategory.NVarChar, likes.FindColumn("$edge_id", catalog.IdentifierComparer)?.Type?.Category);
+        Assert.Equal(SilentScan.Core.TypeInference.SqlTypeCategory.NVarChar, likes.FindColumn("$from_id", catalog.IdentifierComparer)?.Type?.Category);
+        Assert.Equal(SilentScan.Core.TypeInference.SqlTypeCategory.NVarChar, likes.FindColumn("$to_id", catalog.IdentifierComparer)?.Type?.Category);
+    }
 }
