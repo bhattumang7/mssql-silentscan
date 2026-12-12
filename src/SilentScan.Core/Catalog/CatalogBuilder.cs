@@ -1192,6 +1192,7 @@ public static partial class CatalogBuilder
             columns = ApplyPrimaryKeyNotNull(columns, allIndexes);
             DemoteDisplacedClusteredPrimaryKey(allIndexes);
             AddGraphPseudoColumns(columns, createTable);
+            AddLedgerColumns(columns, createTable);
 
             var table = new CatalogTable(
                 schema,
@@ -1518,6 +1519,27 @@ public static partial class CatalogBuilder
             }
 
             return indexes;
+        }
+
+        private static void AddLedgerColumns(List<CatalogColumn> columns, CreateTableStatement createTable)
+        {
+            if (createTable.Options.OfType<LedgerTableOption>().FirstOrDefault(o => o.OptionState == OptionState.On) is not { } ledger)
+            {
+                return;
+            }
+
+            var bigIntType = new SqlType(SqlTypeCategory.BigInt);
+            AddColumnIfMissing(columns, "ledger_start_transaction_id", bigIntType, isNullable: false);
+            if (ledger.AppendOnly != OptionState.On)
+            {
+                AddColumnIfMissing(columns, "ledger_end_transaction_id", bigIntType, isNullable: true);
+            }
+
+            AddColumnIfMissing(columns, "ledger_start_sequence_number", bigIntType, isNullable: false);
+            if (ledger.AppendOnly != OptionState.On)
+            {
+                AddColumnIfMissing(columns, "ledger_end_sequence_number", bigIntType, isNullable: true);
+            }
         }
 
         private static void AddGraphPseudoColumns(List<CatalogColumn> columns, CreateTableStatement createTable)

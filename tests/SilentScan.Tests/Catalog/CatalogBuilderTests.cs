@@ -2359,4 +2359,31 @@ public sealed class CatalogBuilderTests
         Assert.Equal(SilentScan.Core.TypeInference.SqlTypeCategory.NVarChar, likes.FindColumn("$from_id", catalog.IdentifierComparer)?.Type?.Category);
         Assert.Equal(SilentScan.Core.TypeInference.SqlTypeCategory.NVarChar, likes.FindColumn("$to_id", catalog.IdentifierComparer)?.Type?.Category);
     }
+
+    [Fact]
+    public void Build_LedgerTables_SynthesizeImplicitBigIntColumns()
+    {
+        var parsed = SqlScriptParser.ParseText("ledger.sql", """
+            CREATE TABLE dbo.UpdatableLedger (Id INT NOT NULL PRIMARY KEY)
+            WITH (SYSTEM_VERSIONING = ON, LEDGER = ON);
+            GO
+            CREATE TABLE dbo.AppendOnlyLedger (Id INT NOT NULL PRIMARY KEY)
+            WITH (LEDGER = ON (APPEND_ONLY = ON));
+            """);
+        Assert.False(parsed.HasErrors);
+
+        var catalog = CatalogBuilder.Build([parsed]);
+
+        var updatable = catalog.Find("dbo.UpdatableLedger")!;
+        Assert.Equal(SilentScan.Core.TypeInference.SqlTypeCategory.BigInt, updatable.FindColumn("ledger_start_transaction_id", catalog.IdentifierComparer)?.Type?.Category);
+        Assert.Equal(SilentScan.Core.TypeInference.SqlTypeCategory.BigInt, updatable.FindColumn("ledger_end_transaction_id", catalog.IdentifierComparer)?.Type?.Category);
+        Assert.Equal(SilentScan.Core.TypeInference.SqlTypeCategory.BigInt, updatable.FindColumn("ledger_start_sequence_number", catalog.IdentifierComparer)?.Type?.Category);
+        Assert.Equal(SilentScan.Core.TypeInference.SqlTypeCategory.BigInt, updatable.FindColumn("ledger_end_sequence_number", catalog.IdentifierComparer)?.Type?.Category);
+
+        var appendOnly = catalog.Find("dbo.AppendOnlyLedger")!;
+        Assert.Equal(SilentScan.Core.TypeInference.SqlTypeCategory.BigInt, appendOnly.FindColumn("ledger_start_transaction_id", catalog.IdentifierComparer)?.Type?.Category);
+        Assert.Null(appendOnly.FindColumn("ledger_end_transaction_id", catalog.IdentifierComparer));
+        Assert.Equal(SilentScan.Core.TypeInference.SqlTypeCategory.BigInt, appendOnly.FindColumn("ledger_start_sequence_number", catalog.IdentifierComparer)?.Type?.Category);
+        Assert.Null(appendOnly.FindColumn("ledger_end_sequence_number", catalog.IdentifierComparer));
+    }
 }
