@@ -142,6 +142,9 @@ public static class SingleTableCeCalculator
             case ScaLike { Column: ScaColRef likeCol, Pattern: ScaConst { Value: string pat } } like:
                 return EvaluateLike(stats, likeCol.ColRef, pat, like.IsNot, colRefs, options);
 
+            case ScaIntrinsic { FunctionName: var fn } when fn.Equals("REGEXP_LIKE", StringComparison.OrdinalIgnoreCase):
+                return (double)0.09f;
+
             default:
                 return CardinalityConstants.SelectivityUnknown;
         }

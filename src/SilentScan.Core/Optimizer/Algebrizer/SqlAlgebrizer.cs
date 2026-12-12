@@ -1325,6 +1325,12 @@ public static class SqlAlgebrizer
                 ft.FullTextFunctionType.ToString().ToUpperInvariant(),
                 EquatableList<ScalarOp>.Empty,
                 RejectsNullArguments: false),
+            RegexpLikePredicate rx => new ScaIntrinsic(
+                "REGEXP_LIKE",
+                rx.Flags is not null
+                    ? EquatableList.Of(BindScalar(rx.Text, ctx, scope), BindScalar(rx.Pattern, ctx, scope), BindScalar(rx.Flags, ctx, scope))
+                    : EquatableList.Of(BindScalar(rx.Text, ctx, scope), BindScalar(rx.Pattern, ctx, scope)),
+                RejectsNullArguments: true),
             _ => new ScaUnsupported(fragment.GetType().Name, ColRefSet.Empty),
         };
 

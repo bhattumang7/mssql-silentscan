@@ -109,4 +109,52 @@ public sealed class UniqueKeyAndParamCeOracleTests : OracleTestFixture
         var (estRows, _) = SingleTableCeCalculator.EstimateSelect(baseStats, sel.Predicate, bound.ColRefs, ceOptions);
         Assert.InRange(estRows, 5.0, 25.0);
     }
+
+    [Fact]
+    public async Task RegexpLikePredicate_UsesFixedSelectivity_MatchesSqlServer2025()
+    {
+        var sql2025 = SilentScan.Verify.SqlServerOptions.LocalDockerLatest;
+        var provisioner = new SilentScan.Verify.Deployment.DatabaseProvisioner(sql2025);
+        var dbName = "SilentScanRegexpCeOracle_" + Guid.NewGuid().ToString("N")[..8];
+        await provisioner.CreateFreshAsync(dbName);
+        try
+        {
+            await new SilentScan.Verify.Deployment.ScriptDeployer(sql2025).DeployAsync(
+                $"""
+                ALTER DATABASE [{dbName}] SET COMPATIBILITY_LEVEL = 170;
+                GO
+                CREATE TABLE dbo.RegexpSrc (Id INT NOT NULL PRIMARY KEY, Txt VARCHAR(50) NOT NULL);
+                GO
+                WITH N AS (SELECT TOP (1000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+                INSERT INTO dbo.RegexpSrc (Id, Txt) SELECT n, CONCAT('val_', n) FROM N;
+                UPDATE STATISTICS dbo.RegexpSrc WITH FULLSCAN;
+                """,
+                dbName);
+
+            const string sql = "SELECT Id FROM dbo.RegexpSrc WHERE REGEXP_LIKE(Txt, 'val_[0-9]+');";
+            var planXml = await new PlanXmlCapture(sql2025).CaptureAsync(dbName, sql);
+            var engineRows = ExtractEstimatedRows(planXml);
+            Assert.InRange(engineRows, 89.0, 91.0);
+
+            var ddl = SqlScriptParser.ParseText("ddl.sql", "CREATE TABLE dbo.RegexpSrc (Id INT NOT NULL PRIMARY KEY, Txt VARCHAR(50) NOT NULL);");
+            var catalog = CatalogBuilder.Build([ddl]);
+            var table = catalog.Find("dbo.RegexpSrc")! with { RowCount = 1000 };
+
+            var parsedQuery = SqlScriptParser.ParseText("q.sql", sql);
+            var select = (Microsoft.SqlServer.TransactSql.ScriptDom.SelectStatement)((Microsoft.SqlServer.TransactSql.ScriptDom.TSqlScript)parsedQuery.Fragment!).Batches[0].Statements[0];
+            var bound = SqlAlgebrizer.Bind(select, catalog);
+            var normalized = QueryNormalizer.Normalize(bound.Root, bound.ColRefs, catalog);
+
+            var sel = (RelSelect)(normalized is RelProject p ? p.Child : normalized);
+            var get = (RelGet)sel.Child;
+            var ceOptions = new CardinalityModelOptions(CardinalityEstimator.New, 170, false, FilterCombinationStrategy.ExponentialBackoff, true);
+            var baseStats = EngineStatsState.FromTable(table, get.ColumnBindings, bound.ColRefs, catalog, ceOptions);
+            var (estRows, _) = SingleTableCeCalculator.EstimateSelect(baseStats, sel.Predicate, bound.ColRefs, ceOptions);
+            Assert.InRange(estRows, 89.0, 91.0);
+        }
+        finally
+        {
+            await provisioner.DropIfExistsAsync(dbName);
+        }
+    }
 }
