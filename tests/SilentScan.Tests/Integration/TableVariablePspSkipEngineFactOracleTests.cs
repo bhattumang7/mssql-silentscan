@@ -152,4 +152,78 @@ public sealed class TableVariablePspSkipEngineFactOracleTests : IAsyncLifetime
 
         Assert.Contains("Dispatcher Plan", planTypes);
     }
+
+    [Fact]
+    public async Task StatementExceeding32Kb_GetsNoParameterSensitivePlanDispatcher_MatchesSqlServer()
+    {
+        await using var connection = new SqlConnection(Options.BuildConnectionString(_databaseName));
+        await connection.OpenAsync();
+
+        var padding = new string('x', 16_100);
+        var procSql = $"""
+            CREATE PROCEDURE dbo.StatementOver32Kb @CustomerId INT, @Ids dbo.IdList READONLY
+            AS
+            SELECT /* {padding} */ COUNT(*) FROM dbo.Orders WHERE CustomerId = @CustomerId;
+            """;
+
+        await using (var create = new SqlCommand(procSql, connection))
+        {
+            await create.ExecuteNonQueryAsync();
+        }
+
+        await ExecuteAsync(connection, "StatementOver32Kb", customerId: 1);
+        await ExecuteAsync(connection, "StatementOver32Kb", customerId: 2);
+
+        var planTypes = await CapturePlanTypesAsync(connection, "StatementOver32Kb");
+        Assert.NotEmpty(planTypes);
+        Assert.DoesNotContain("Dispatcher Plan", planTypes);
+
+        var tvpOver32KbSql = $"""
+            CREATE TYPE dbo.IdList AS TABLE (Id INT NOT NULL PRIMARY KEY);
+            GO
+            CREATE TABLE dbo.Orders (Id INT NOT NULL PRIMARY KEY, CustomerId INT NOT NULL, INDEX IX_Orders_CustomerId (CustomerId));
+            GO
+            CREATE PROCEDURE dbo.StatementOver32KbTvp @CustomerId INT, @Ids dbo.IdList READONLY
+            AS
+            SELECT /* {padding} */ COUNT(*) FROM dbo.Orders o WHERE o.CustomerId = @CustomerId AND EXISTS (SELECT 1 FROM @Ids i WHERE i.Id = o.Id);
+            """;
+        var parsed = SilentScan.Core.Parsing.SqlScriptParser.ParseText("psp32kb.sql", tvpOver32KbSql);
+        var catalog = SilentScan.Core.Catalog.CatalogBuilder.Build([parsed]);
+        catalog.CompatibilityLevel = 160;
+        var orders = catalog.Find("dbo.Orders")! with
+        {
+            RowCount = 200_005,
+            Statistics =
+            [
+                new SilentScan.Core.Catalog.CatalogStatisticsInfo(
+                    "IX_Orders_CustomerId",
+                    NoRecompute: false,
+                    IsAutoCreated: false,
+                    KeyColumnsRaw: ["CustomerId"],
+                    Properties: new SilentScan.Core.Catalog.CatalogStatisticsProperties(200_005, 200_005, 2, 200_005, 0),
+                    HistogramStepsRaw: [],
+                    DensityVectorRaw: []),
+            ],
+        };
+        catalog.AddOrReplace(orders);
+        var findings = QueryAntiPatternScanner.Scan(parsed, catalog)
+            .Where(f => f.Kind == QueryAntiPatternFindingKind.TableVariablePspSkip)
+            .ToList();
+        Assert.Empty(findings);
+
+        var controlSql = """
+            CREATE TYPE dbo.IdList AS TABLE (Id INT NOT NULL PRIMARY KEY);
+            GO
+            CREATE TABLE dbo.Orders (Id INT NOT NULL PRIMARY KEY, CustomerId INT NOT NULL, INDEX IX_Orders_CustomerId (CustomerId));
+            GO
+            CREATE PROCEDURE dbo.StatementUnder32KbTvp @CustomerId INT, @Ids dbo.IdList READONLY
+            AS
+            SELECT COUNT(*) FROM dbo.Orders o WHERE o.CustomerId = @CustomerId AND EXISTS (SELECT 1 FROM @Ids i WHERE i.Id = o.Id);
+            """;
+        var controlParsed = SilentScan.Core.Parsing.SqlScriptParser.ParseText("psp_ctrl.sql", controlSql);
+        var controlFindings = QueryAntiPatternScanner.Scan(controlParsed, catalog)
+            .Where(f => f.Kind == QueryAntiPatternFindingKind.TableVariablePspSkip)
+            .ToList();
+        Assert.Single(controlFindings);
+    }
 }
