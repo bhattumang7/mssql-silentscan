@@ -134,6 +134,25 @@ public static class ExpressionTypeInferencer
         }
 
         var operand = Resolve(unary.Expression, resolveLeaf, typeAliases);
+        if (operand is null)
+        {
+            return null;
+        }
+
+        if (unary.UnaryExpressionType == UnaryExpressionType.BitwiseNot)
+        {
+            return operand.Category is SqlTypeCategory.Bit or SqlTypeCategory.TinyInt
+                or SqlTypeCategory.SmallInt or SqlTypeCategory.Int or SqlTypeCategory.BigInt
+                ? operand
+                : null;
+        }
+
+        if (unary.UnaryExpressionType is UnaryExpressionType.Negative or UnaryExpressionType.Positive
+            && !operand.IsNumericFamily && operand.Category != SqlTypeCategory.Bit)
+        {
+            return null;
+        }
+
         return unary.UnaryExpressionType == UnaryExpressionType.Negative && operand is { Category: SqlTypeCategory.TinyInt }
             ? new SqlType(SqlTypeCategory.SmallInt)
             : operand;
@@ -275,8 +294,59 @@ public static class ExpressionTypeInferencer
             return ConcatenateBinary(AsConcatenationOperand(left), AsConcatenationOperand(right));
         }
 
+        if (left is not null && right is not null
+            && TryGetBinaryOperatorSymbol(op) is { } opSymbol
+            && ToOperatorMatrixKey(left) is { } leftKey
+            && ToOperatorMatrixKey(right) is { } rightKey
+            && Rules.OperatorMatrix.Instance.TryGetResult(opSymbol, leftKey, rightKey) is { } matrixResult
+            && matrixResult.StartsWith(Rules.OperatorMatrix.ErrorPrefix, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
         return ResolveExactArithmetic(op, left, right, narrowedLeft, narrowedRight) ?? Combine(left, right);
     }
+
+    private static string? TryGetBinaryOperatorSymbol(BinaryExpressionType op) => op switch
+    {
+        BinaryExpressionType.Add => "+",
+        BinaryExpressionType.Subtract => "-",
+        BinaryExpressionType.Multiply => "*",
+        BinaryExpressionType.Divide => "/",
+        BinaryExpressionType.Modulo => "%",
+        BinaryExpressionType.BitwiseAnd => "&",
+        BinaryExpressionType.BitwiseOr => "|",
+        BinaryExpressionType.BitwiseXor => "^",
+        _ => null,
+    };
+
+    private static string? ToOperatorMatrixKey(SqlType type) => type.Category switch
+    {
+        SqlTypeCategory.Bit => "BIT",
+        SqlTypeCategory.TinyInt => "TINYINT",
+        SqlTypeCategory.SmallInt => "SMALLINT",
+        SqlTypeCategory.Int => "INT",
+        SqlTypeCategory.BigInt => "BIGINT",
+        SqlTypeCategory.Money => "MONEY",
+        SqlTypeCategory.SmallMoney => "SMALLMONEY",
+        SqlTypeCategory.Real => "REAL",
+        SqlTypeCategory.Float => "FLOAT",
+        SqlTypeCategory.Decimal => "DECIMAL(18,4)",
+        SqlTypeCategory.Date => "DATE",
+        SqlTypeCategory.DateTime => "DATETIME",
+        SqlTypeCategory.SmallDateTime => "SMALLDATETIME",
+        SqlTypeCategory.Time => "TIME(7)",
+        SqlTypeCategory.DateTime2 => "DATETIME2(7)",
+        SqlTypeCategory.DateTimeOffset => "DATETIMEOFFSET(7)",
+        SqlTypeCategory.UniqueIdentifier => "UNIQUEIDENTIFIER",
+        SqlTypeCategory.Binary => "BINARY(10)",
+        SqlTypeCategory.Char => "CHAR(10)",
+        SqlTypeCategory.NChar => "NCHAR(10)",
+        SqlTypeCategory.VarBinary => type.IsMax ? "VARBINARY(MAX)" : "VARBINARY(10)",
+        SqlTypeCategory.VarChar => type.IsMax ? "VARCHAR(MAX)" : "VARCHAR(10)",
+        SqlTypeCategory.NVarChar => type.IsMax ? "NVARCHAR(MAX)" : "NVARCHAR(10)",
+        _ => null,
+    };
 
     private const int MaxSizedBinaryLength = 8000;
 
