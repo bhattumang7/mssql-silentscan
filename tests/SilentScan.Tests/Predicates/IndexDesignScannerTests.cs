@@ -748,4 +748,18 @@ public sealed class IndexDesignScannerTests
 
         Assert.DoesNotContain(findings, f => f.Kind == IndexDesignFindingKind.DuplicateIndex);
     }
+
+    [Fact]
+    public void HashAndRangeIndexesSameKeys_NeverFiresDuplicateOrSubsumed()
+    {
+        var catalog = new DatabaseCatalog();
+        var hash = new CatalogIndex("IX_Hash", CatalogIndexKind.Index, IsUnique: false, ["CustomerId"], [], IsHash: true);
+        var range = new CatalogIndex("IX_Range", CatalogIndexKind.Index, IsUnique: false, ["CustomerId", "OrderDate"], [], IsHash: false);
+        var rangeExact = new CatalogIndex("IX_RangeExact", CatalogIndexKind.Index, IsUnique: false, ["CustomerId"], [], IsHash: false);
+        catalog.AddOrReplace(Table("dbo", "Orders", [Column("Id", IntType), Column("CustomerId", IntType), Column("OrderDate", IntType)], [hash, range, rangeExact]) with { IsMemoryOptimized = true });
+
+        var findings = IndexDesignScanner.Scan(catalog);
+
+        Assert.DoesNotContain(findings, f => f.IndexName == "IX_Hash");
+    }
 }

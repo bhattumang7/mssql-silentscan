@@ -142,7 +142,7 @@ public static class IndexDesignScanner
     private static void CompareIndexPairForDuplicateOrSubsumed(
         CatalogTable table, CatalogIndex a, CatalogIndex b, StringComparer identifierComparer, List<IndexDesignFinding> findings)
     {
-        if (a.IsUnique != b.IsUnique || a.Kind != b.Kind || a.IsClustered != b.IsClustered
+        if (a.IsUnique != b.IsUnique || a.Kind != b.Kind || a.IsClustered != b.IsClustered || a.IsHash != b.IsHash
             || !string.Equals(a.PartitionSchemeName, b.PartitionSchemeName, StringComparison.OrdinalIgnoreCase))
         {
             return;

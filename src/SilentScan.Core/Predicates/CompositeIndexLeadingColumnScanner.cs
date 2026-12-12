@@ -111,9 +111,28 @@ public static class CompositeIndexLeadingColumnScanner
 
             public override void Visit(BooleanComparisonExpression node)
             {
-                if (node.ComparisonType is BooleanComparisonType.GreaterThan or BooleanComparisonType.LessThan)
+                if (node.ComparisonType != BooleanComparisonType.Equals)
                 {
-                    Operands.UnionWith(new[] { node.FirstExpression, node.SecondExpression }.OfType<ColumnReferenceExpression>());
+                    AddColumnOperand(node.FirstExpression);
+                    AddColumnOperand(node.SecondExpression);
+                }
+            }
+
+            public override void Visit(BooleanTernaryExpression node) => AddColumnOperand(node.FirstExpression);
+
+            public override void Visit(LikePredicate node) => AddColumnOperand(node.FirstExpression);
+
+            private void AddColumnOperand(ScalarExpression expression)
+            {
+                var current = expression;
+                while (current is ParenthesisExpression p)
+                {
+                    current = p.Expression;
+                }
+
+                if (current is ColumnReferenceExpression column)
+                {
+                    Operands.Add(column);
                 }
             }
         }
