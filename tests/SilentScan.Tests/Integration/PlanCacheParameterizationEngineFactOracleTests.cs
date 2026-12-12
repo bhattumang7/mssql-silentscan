@@ -280,4 +280,30 @@ public sealed class PlanCacheParameterizationEngineFactOracleTests : OracleTestF
 
         Assert.Equal(1, plans);
     }
+
+    [Fact]
+    public async Task JsonValueInWhere_BlocksForcedParameterization_MatchesSqlServer()
+    {
+        await using var connection = await OpenConnectionAsync();
+
+        var counts = await ObserveUntilCachedAsync(
+            async () =>
+            {
+                foreach (var v in ThreeValues)
+                {
+                    await ExecuteAsync(connection, $"SELECT Id FROM dbo.FpConvert WHERE JSON_VALUE(Nm, '$.k') = 'v{v}' /*tagjv*/;");
+                }
+            },
+            async () => (
+                Adhoc: await CachedPlanCountAsync("%/*tagjv*/%"),
+                Prepared: await PreparedPlanCountAsync("tagjv")),
+            found => found is (3, 0));
+
+        Assert.Equal((3, 0), counts);
+
+        const string jvSql = "SELECT Id FROM dbo.FpConvert WHERE JSON_VALUE(Nm, '$.k') = 'v1';";
+        var parsed = SilentScan.Core.Parsing.SqlScriptParser.ParseText("jv.sql", jvSql);
+        var literalOffset = jvSql.IndexOf("'v1'", StringComparison.Ordinal);
+        Assert.True(SilentScan.Core.Predicates.DynamicSqlAutoParameterizationGuard.IsProvablyNotAutoParameterized(parsed.Fragment, literalOffset));
+    }
 }

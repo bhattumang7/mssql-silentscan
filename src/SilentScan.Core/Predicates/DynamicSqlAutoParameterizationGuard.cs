@@ -76,5 +76,19 @@ internal static class DynamicSqlAutoParameterizationGuard
                 Found = true;
             }
         }
+
+        public override void Visit(FunctionCall node)
+        {
+            if (string.Equals(node.FunctionName.Value, "JSON_VALUE", StringComparison.OrdinalIgnoreCase))
+            {
+                Found = true;
+            }
+        }
+
+        public override void Visit(ExecuteInsertSource node) => Found = true;
+
+        public override void Visit(DeclareCursorStatement node) => Found = true;
+
+        public override void Visit(BulkInsertStatement node) => Found = true;
     }
 }
