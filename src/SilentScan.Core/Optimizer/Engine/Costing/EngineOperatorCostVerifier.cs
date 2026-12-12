@@ -38,7 +38,11 @@ public static class EngineOperatorCostVerifier
         ArgumentNullException.ThrowIfNull(node);
         ArgumentNullException.ThrowIfNull(ctx);
 
-        if (node.Kind is not (PhysicalOperatorKind.HashJoin or PhysicalOperatorKind.HashAggregate or PhysicalOperatorKind.Sort))
+        if (node.Kind is not (
+            PhysicalOperatorKind.HashJoin
+            or PhysicalOperatorKind.HashAggregate
+            or PhysicalOperatorKind.Sort
+            or PhysicalOperatorKind.WindowAggregate))
         {
             return false;
         }

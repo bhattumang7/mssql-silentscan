@@ -1085,7 +1085,8 @@ public static class PlanRegressionAnalyzer
         var hints = envModel.EffectiveHints;
         var statementMaxDop = StatementHints.MaxDopValue(hints);
         var batchModeDisabledByHint = StatementHints.UsesHint(hints, "DISALLOW_BATCH_MODE")
-            || StatementHints.UsesHint(hints, "DISABLE_BATCH_MODE_ON_ROWSTORE");
+            || StatementHints.UsesHint(hints, "DISABLE_BATCH_MODE_ON_ROWSTORE")
+            || StatementHints.QueryTraceOnFlags(hints).Contains(11080);
 
         var currentOptions = ApplyStatementHints(baseCurrentOptions, hints, scaledCatalog);
         var targetOptions = ApplyStatementHints(baseTargetOptions, hints, scaledCatalog);

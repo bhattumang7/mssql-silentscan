@@ -50,7 +50,8 @@ public sealed class EngineMigrationEvaluator
         var queryHints = bound.QueryHints as IList<OptimizerHint> ?? [.. bound.QueryHints];
         var statementMaxDop = StatementHints.MaxDopValue(queryHints);
         var batchModeDisabledByHint = StatementHints.UsesHint(queryHints, "DISALLOW_BATCH_MODE")
-            || StatementHints.UsesHint(queryHints, "DISABLE_BATCH_MODE_ON_ROWSTORE");
+            || StatementHints.UsesHint(queryHints, "DISABLE_BATCH_MODE_ON_ROWSTORE")
+            || StatementHints.QueryTraceOnFlags(queryHints).Contains(11080);
         var baseOldCostCtx = CostModelContext.From(scaledCatalog, statementMaxDop, currentOptions.EffectiveCompatibilityLevel, batchModeDisabledByHint);
         var baseNewCostCtx = CostModelContext.From(scaledCatalog, statementMaxDop, targetOptions.EffectiveCompatibilityLevel, batchModeDisabledByHint);
         var nonParallel = EngineCostingPipeline.EvaluateParallelEligibility(normalized, scaledCatalog, baseOldCostCtx, bound.QueryHints);

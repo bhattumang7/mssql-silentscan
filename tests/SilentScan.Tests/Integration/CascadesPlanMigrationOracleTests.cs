@@ -2206,4 +2206,60 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
         var satNorm = QueryNormalizer.Normalize(satBound.Root, satBound.ColRefs, catalog);
         Assert.IsNotType<SilentScan.Core.Optimizer.Ir.RelConstTableGet>(satNorm);
     }
+
+    [Fact]
+    public async Task BatchModeRowstore_TraceFlag11080Disables_AndWindowAggregateEligible_MatchSqlServer()
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            CREATE TABLE dbo.BatchFact (
+                FactId INT NOT NULL PRIMARY KEY CLUSTERED,
+                Grp INT NOT NULL,
+                Val INT NOT NULL
+            );
+            GO
+            WITH N AS (
+                SELECT TOP (150000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n
+                FROM sys.all_objects a CROSS JOIN sys.all_objects b
+            )
+            INSERT INTO dbo.BatchFact (FactId, Grp, Val)
+            SELECT n, ((n - 1) % 100) + 1, n % 1000 FROM N;
+            GO
+            UPDATE STATISTICS dbo.BatchFact WITH FULLSCAN;
+            """,
+            _databaseName);
+
+        var connectionString = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connectionString).ReadAsync();
+
+        const string aggSql = "SELECT Grp, SUM(Val) FROM dbo.BatchFact GROUP BY Grp OPTION (MAXDOP 4);";
+        const string tf11080Sql = "SELECT Grp, SUM(Val) FROM dbo.BatchFact GROUP BY Grp OPTION (MAXDOP 4, QUERYTRACEON 11080);";
+        const string winSql = "SELECT FactId, SUM(Val) OVER (PARTITION BY Grp) FROM dbo.BatchFact OPTION (MAXDOP 4);";
+
+        Assert.True(await HasBatchModeAtCompatAsync(connectionString, aggSql, 150));
+        Assert.False(await HasBatchModeAtCompatAsync(connectionString, tf11080Sql, 150));
+        Assert.True(await HasBatchModeAtCompatAsync(connectionString, winSql, 150));
+
+        var enabledCtx = CostModelContext.From(catalog, compatibilityLevelOverride: 150);
+        Assert.True(enabledCtx.BatchModeEnabled);
+
+        catalog.EnabledGlobalTraceFlags = new HashSet<int> { 11080 };
+        var tfDisabledCtx = CostModelContext.From(catalog, compatibilityLevelOverride: 150);
+        Assert.False(tfDisabledCtx.BatchModeEnabled);
+
+        var winNode = new PhysicalPlanNode(
+            PhysicalOperatorKind.WindowAggregate,
+            "Window Aggregate",
+            150_000.0,
+            24,
+            new OperatorCost(0.1, 0.0, 0.1, 0.1, 150_000.0),
+            [],
+            new PhysicalPlanMetadata())
+        {
+            IsBatchMode = true,
+        };
+
+        Assert.True(EngineOperatorCostVerifier.IsBatchModeEligible(winNode, enabledCtx, 150));
+        Assert.False(EngineOperatorCostVerifier.IsBatchModeEligible(winNode, tfDisabledCtx, 150));
+    }
 }

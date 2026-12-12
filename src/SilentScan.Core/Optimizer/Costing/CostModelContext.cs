@@ -66,6 +66,7 @@ public sealed record CostModelContext(
         var compat = compatibilityLevelOverride ?? catalog.CompatibilityLevel ?? 160;
         var batchModeEnabled = compat >= 150
             && !batchModeDisabledByHint
+            && !(catalog.EnabledGlobalTraceFlags?.Contains(11080) ?? false)
             && !catalog.IsScopedConfigurationDisabled("BATCH_MODE_ON_ROWSTORE");
         var columnstoreBatchModeEnabled = compat >= 110 && !batchModeDisabledByHint;
 
