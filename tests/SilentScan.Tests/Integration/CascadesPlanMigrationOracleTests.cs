@@ -2044,4 +2044,51 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
         Assert.NotNull(scalarAggOpt.Plan);
         Assert.Equal(1.0, scalarAggOpt.Plan!.EstimatedRows);
     }
+
+    [Fact]
+    public async Task EquivalenceAndEmptyJoinContradiction_MatchesSqlServer2025()
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            CREATE TABLE dbo.EqLeft (
+                Id INT NOT NULL PRIMARY KEY CLUSTERED,
+                A INT NOT NULL,
+                B INT NOT NULL
+            );
+            GO
+            CREATE TABLE dbo.EqRight (
+                Id INT NOT NULL PRIMARY KEY CLUSTERED,
+                Val INT NOT NULL
+            );
+            GO
+            INSERT INTO dbo.EqLeft (Id, A, B) VALUES (5, 5, 5), (6, 6, 6);
+            INSERT INTO dbo.EqRight (Id, Val) VALUES (5, 50), (6, 60);
+            """,
+            _databaseName);
+
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var ns = XNamespace.Get("http://schemas.microsoft.com/sqlserver/2004/07/showplan");
+
+        const string singleEqSql = "SELECT Id FROM dbo.EqLeft WHERE A = B AND A = 5 AND B = 6 OPTION (MAXDOP 1);";
+        var singleXml = XDocument.Parse(await CaptureShowplanAsync(connStr, singleEqSql));
+        Assert.DoesNotContain(singleXml.Descendants(ns + "RelOp"), e => e.Attribute("PhysicalOp")?.Value is "Clustered Index Scan" or "Clustered Index Seek");
+        var singleBound = SqlAlgebrizer.Bind(ParseSelect(singleEqSql), catalog);
+        var singleNorm = QueryNormalizer.Normalize(singleBound.Root, singleBound.ColRefs, catalog);
+        Assert.IsType<SilentScan.Core.Optimizer.Ir.RelConstTableGet>(singleNorm);
+
+        const string joinEqSql = "SELECT l.Id FROM dbo.EqLeft l INNER JOIN dbo.EqRight r ON l.Id = r.Id WHERE l.Id = 5 AND r.Id = 6 OPTION (MAXDOP 1);";
+        var joinXml = XDocument.Parse(await CaptureShowplanAsync(connStr, joinEqSql));
+        Assert.DoesNotContain(joinXml.Descendants(ns + "RelOp"), e => e.Attribute("PhysicalOp")?.Value is "Clustered Index Scan" or "Clustered Index Seek");
+        var joinBound = SqlAlgebrizer.Bind(ParseSelect(joinEqSql), catalog);
+        var joinNorm = QueryNormalizer.Normalize(joinBound.Root, joinBound.ColRefs, catalog);
+        Assert.IsType<SilentScan.Core.Optimizer.Ir.RelConstTableGet>(joinNorm);
+
+        const string joinSatSql = "SELECT l.Id FROM dbo.EqLeft l INNER JOIN dbo.EqRight r ON l.Id = r.Id WHERE l.Id = 5 AND r.Id = 5 OPTION (MAXDOP 1);";
+        var joinSatXml = XDocument.Parse(await CaptureShowplanAsync(connStr, joinSatSql));
+        Assert.Contains(joinSatXml.Descendants(ns + "RelOp"), e => e.Attribute("PhysicalOp")?.Value == "Clustered Index Seek");
+        var joinSatBound = SqlAlgebrizer.Bind(ParseSelect(joinSatSql), catalog);
+        var joinSatNorm = QueryNormalizer.Normalize(joinSatBound.Root, joinSatBound.ColRefs, catalog);
+        Assert.IsNotType<SilentScan.Core.Optimizer.Ir.RelConstTableGet>(joinSatNorm);
+    }
 }

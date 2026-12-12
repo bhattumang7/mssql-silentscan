@@ -565,6 +565,49 @@ public static class QueryNormalizer
     private static bool IsEmptyOp(RelOp op, ColRefTable colTable) =>
         LogicalPropertyDeriver.Derive(op, colTable).MaxCardinality == 0L;
 
+    private static bool IsEmptyJoin(RelOp left, RelOp right, RelJoin join, ColRefTable colTable, DatabaseCatalog? catalog)
+    {
+        var combined = ExtractSubtreeConstraints(left, colTable, catalog)
+            .Intersect(ExtractSubtreeConstraints(right, colTable, catalog));
+        if (combined.IsContradiction)
+        {
+            return true;
+        }
+
+        var eq = ColRefEquivalenceClasses.Empty;
+        foreach (var p in join.Predicates)
+        {
+            if (p.Operator == ComparisonOperator.Equal && !p.IsNullSafeEqual)
+            {
+                eq = eq.AddEquality(p.LeftCol, p.RightCol);
+            }
+        }
+
+        if (join.ResidualPredicate is { } residual)
+        {
+            combined = combined.Intersect(ConstraintProperty.ExtractFromScalar(residual, eq, colTable));
+        }
+
+        return combined.PropagateEquivalences(eq).IsContradiction;
+    }
+
+    private static ConstraintProperty ExtractSubtreeConstraints(RelOp op, ColRefTable colTable, DatabaseCatalog? catalog) => op switch
+    {
+        RelGet get when catalog is not null =>
+            ConstraintProperty.ExtractFromTableConstraints(catalog, get.Table, get.ColumnBindings, colTable),
+        RelSelect sel =>
+            ExtractSubtreeConstraints(sel.Child, colTable, catalog)
+                .Intersect(ConstraintProperty.ExtractFromScalar(sel.Predicate, LogicalPropertyDeriver.Derive(sel.Child, colTable).EquivalenceClasses, colTable)),
+        RelProject proj => ExtractSubtreeConstraints(proj.Child, colTable, catalog),
+        RelSort sort => ExtractSubtreeConstraints(sort.Child, colTable, catalog),
+        RelTop top => ExtractSubtreeConstraints(top.Child, colTable, catalog),
+        RelSpool spool => ExtractSubtreeConstraints(spool.Child, colTable, catalog),
+        RelJoin { Kind: JoinKind.Inner or JoinKind.LeftSemi or JoinKind.RightSemi } join =>
+            ExtractSubtreeConstraints(join.Left, colTable, catalog)
+                .Intersect(ExtractSubtreeConstraints(join.Right, colTable, catalog)),
+        _ => ConstraintProperty.Empty,
+    };
+
     private static RelOp FoldJoinOnEmpty(RelJoin join, LogicalProperties joinProps, ColRefTable colTable, DatabaseCatalog? catalog)
     {
         var left = FoldContradictions(join.Left, colTable, catalog);
@@ -581,7 +624,7 @@ public static class QueryNormalizer
             case JoinKind.Inner:
             case JoinKind.LeftSemi:
             case JoinKind.RightSemi:
-                if (leftEmpty || rightEmpty)
+                if (leftEmpty || rightEmpty || IsEmptyJoin(left, right, join, colTable, catalog))
                 {
                     return EmptyConstTable(joinProps.OutputCols);
                 }

@@ -138,11 +138,23 @@ public sealed class ConstraintProperty
         ArgumentNullException.ThrowIfNull(pred);
 
         var prop = ExtractCore(pred, colRefs);
-        if (prop.IsContradiction || equivalences is null || equivalences.Classes.Count == 0)
+        if (prop.IsContradiction)
         {
             return prop;
         }
 
+        var mergedEq = CollectEquivalences(pred, equivalences ?? ColRefEquivalenceClasses.Empty);
+        return prop.PropagateEquivalences(mergedEq);
+    }
+
+    public ConstraintProperty PropagateEquivalences(ColRefEquivalenceClasses? equivalences)
+    {
+        if (IsContradiction || equivalences is null || equivalences.Classes.Count == 0)
+        {
+            return this;
+        }
+
+        var prop = this;
         foreach (var eqClass in equivalences.Classes)
         {
             var members = eqClass.ToList();
@@ -168,6 +180,27 @@ public sealed class ConstraintProperty
         }
 
         return prop;
+    }
+
+    private static ColRefEquivalenceClasses CollectEquivalences(ScalarOp pred, ColRefEquivalenceClasses eq)
+    {
+        switch (pred)
+        {
+            case ScaLogical { Operator: LogicalBoolOp.And } andOp:
+                foreach (var child in andOp.Children)
+                {
+                    eq = CollectEquivalences(child, eq);
+                }
+
+                return eq;
+
+            case ScaComp { Operator: ComparisonOperator.Equal, IsNullSafe: false, Left: ScaColRef l, Right: ScaColRef r }
+                when l.ColRef != r.ColRef:
+                return eq.AddEquality(l.ColRef, r.ColRef);
+
+            default:
+                return eq;
+        }
     }
 
     public static ConstraintProperty ExtractFromTableConstraints(
