@@ -55,9 +55,19 @@ internal static class ConversionModel
 
     internal static ComparisonOutcome? Compare(SqlType columnType, SqlType otherType, Collation? comparisonCollation, int? compatibilityLevel = null)
     {
+        if (columnType.Category == otherType.Category && !IsSelfComparableCategory(columnType.Category))
+        {
+            return new ComparisonOutcome(true, false, null);
+        }
+
         if (ConversionType.From(columnType, unknownLengthIsEmpty: true) is not { } column || ConversionType.From(otherType, unknownLengthIsEmpty: true) is not { } other)
         {
             return columnType.Category == otherType.Category ? new ComparisonOutcome(false, false, ConvertSeekDecision.Kept) : null;
+        }
+
+        if (column.Ordinal == other.Ordinal && ConversionTables.ComparableKind(column.Ordinal, other.Ordinal) == 0)
+        {
+            return new ComparisonOutcome(true, false, null);
         }
 
         var precedence = RelativePrecedence(column.Ordinal, other.Ordinal);
@@ -221,6 +231,11 @@ internal static class ConversionModel
 
         return other.IsLargeObject ? ConvertSeekDecision.Dynamic(true) : ConvertSeekDecision.Kept;
     }
+
+    private static bool IsSelfComparableCategory(SqlTypeCategory category) =>
+        category is not (SqlTypeCategory.Text or SqlTypeCategory.NText or SqlTypeCategory.Image
+            or SqlTypeCategory.Xml or SqlTypeCategory.Json or SqlTypeCategory.Vector
+            or SqlTypeCategory.Geometry or SqlTypeCategory.Geography or SqlTypeCategory.UserDefined);
 
     private static bool? IsComparable(ConversionType column, ConversionType target) => ConversionTables.ComparableKind(column.Ordinal, target.Ordinal) switch
     {
