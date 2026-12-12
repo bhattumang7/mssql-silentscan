@@ -184,8 +184,15 @@ public static class TransactionHygieneScanner
         private static bool OpensImplicitTransaction(TSqlStatement statement) => statement switch
         {
             InsertStatement or UpdateStatement or DeleteStatement or MergeStatement or TruncateTableStatement => true,
-            CreateTableStatement or CreateIndexStatement => true,
+            BulkInsertStatement or ReceiveStatement => true,
+            CreateTableStatement or CreateIndexStatement or AlterIndexStatement => true,
+            CreateStatisticsStatement or UpdateStatisticsStatement or DropStatisticsStatement => true,
             CreateViewStatement or CreateOrAlterViewStatement or AlterViewStatement or DropViewStatement => true,
+            CreateProcedureStatement or CreateOrAlterProcedureStatement or AlterProcedureStatement or DropProcedureStatement => true,
+            CreateFunctionStatement or CreateOrAlterFunctionStatement or AlterFunctionStatement or DropFunctionStatement => true,
+            CreateTriggerStatement or CreateOrAlterTriggerStatement or AlterTriggerStatement or DropTriggerStatement => true,
+            CreateTypeStatement or DropTypeStatement or CreateSchemaStatement or DropSchemaStatement => true,
+            CreateSynonymStatement or DropSynonymStatement or CreateSequenceStatement or AlterSequenceStatement or DropSequenceStatement => true,
             DropTableStatement or DropIndexStatement or AlterTableStatement => true,
             GrantStatement or RevokeStatement => true,
             OpenCursorStatement or FetchCursorStatement => true,

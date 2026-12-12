@@ -249,4 +249,36 @@ public sealed class TransactionHygieneBlindSpotsOracleTests : OracleTestFixture
         Assert.Single(Scan(nestedBody));
         Assert.Single(Scan(whileBody));
     }
+
+    [Fact]
+    public async Task AlterIndexUnderImplicitTransactions_LeavesOpenTransactionAndScannerFlags()
+    {
+        const string alterIndexBody = """
+            SET IMPLICIT_TRANSACTIONS ON;
+            ALTER INDEX ALL ON dbo.T1 REBUILD;
+            """;
+
+        await using var connection = await OpenConnectionAsync();
+        try
+        {
+            await using (var create = new SqlCommand(
+                $"CREATE PROCEDURE dbo.p_alter_index_implicit AS BEGIN\n{alterIndexBody}\nEND", connection))
+            {
+                await create.ExecuteNonQueryAsync();
+            }
+
+            await using (var exec = new SqlCommand("EXEC dbo.p_alter_index_implicit;", connection))
+            {
+                await exec.ExecuteNonQueryAsync();
+            }
+
+            Assert.Equal(1, await ReadTranCountAsync(connection));
+        }
+        finally
+        {
+            await CleanUpAnyOpenTransactionAsync(connection);
+        }
+
+        Assert.Single(Scan(alterIndexBody));
+    }
 }

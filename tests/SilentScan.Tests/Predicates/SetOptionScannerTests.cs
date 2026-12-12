@@ -150,12 +150,6 @@ public sealed class SetOptionScannerTests
     [InlineData("SELECT Id FROM dbo.Orders WHERE Id < 0;")]
     [InlineData("SELECT Id FROM dbo.Orders WHERE Id > 0 OR Id = -5;")]
     [InlineData("SELECT Id FROM dbo.Orders o JOIN dbo.Other x ON x.Id = o.Id WHERE x.Id > 0;")]
-    [InlineData("UPDATE dbo.Orders SET Id = Id;")]
-    [InlineData("UPDATE dbo.Orders SET Id = Id WHERE Id > 0;")]
-    [InlineData("DELETE FROM dbo.Orders WHERE Id > 0;")]
-    [InlineData("UPDATE o SET Id = o.Id FROM dbo.Orders AS o WHERE o.Id > 0;")]
-    [InlineData("DELETE o FROM dbo.Orders AS o WHERE o.Id > 0;")]
-    [InlineData("INSERT INTO dbo.Orders (Id) VALUES (1);")]
     public void QuotedIdentifierOff_FilteredIndexWhoseFilterTheModuleNeverRestates_NeverFires(string statement)
     {
         var catalog = new DatabaseCatalog();
@@ -164,6 +158,23 @@ public sealed class SetOptionScannerTests
         var findings = Scan($"CREATE PROCEDURE dbo.usp_Test AS BEGIN {statement} END", catalog, usesQuotedIdentifier: false);
 
         Assert.Empty(findings);
+    }
+
+    [Theory]
+    [InlineData("UPDATE dbo.Orders SET Id = Id;")]
+    [InlineData("UPDATE dbo.Orders SET Id = Id WHERE Id > 0;")]
+    [InlineData("DELETE FROM dbo.Orders WHERE Id > 0;")]
+    [InlineData("UPDATE o SET Id = o.Id FROM dbo.Orders AS o WHERE o.Id > 0;")]
+    [InlineData("DELETE o FROM dbo.Orders AS o WHERE o.Id > 0;")]
+    [InlineData("INSERT INTO dbo.Orders (Id) VALUES (1);")]
+    public void QuotedIdentifierOff_WriteToFilteredIndexTable_Fires(string statement)
+    {
+        var catalog = new DatabaseCatalog();
+        catalog.AddOrReplace(FilteredIndexTable("dbo", "Orders"));
+
+        var findings = Scan($"CREATE PROCEDURE dbo.usp_Test AS BEGIN {statement} END", catalog, usesQuotedIdentifier: false);
+
+        Assert.NotEmpty(findings);
     }
 
     [Theory]

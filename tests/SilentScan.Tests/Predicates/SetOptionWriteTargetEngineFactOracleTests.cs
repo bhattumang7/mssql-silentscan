@@ -41,5 +41,10 @@ public sealed class SetOptionWriteTargetEngineFactOracleTests : OracleTestFixtur
         Assert.Equal(WrongSetOptionsForTheStatement, await SqlErrorNumberAsync(connection, "UPDATE dbo.Filtered SET Id = Id WHERE A = 1;"));
         Assert.Equal(WrongSetOptionsForTheStatement, await SqlErrorNumberAsync(connection, "DELETE dbo.Filtered WHERE A = 1;"));
         Assert.Equal(WrongSetOptionsForTheStatement, await SqlErrorNumberAsync(connection, "INSERT INTO dbo.Filtered (Id, A) VALUES (2, 1);"));
+
+        var insertSql = Ddl + "\nGO\n" + option + ";\nINSERT INTO dbo.Filtered (Id, A) VALUES (2, 1);";
+        var parse = SilentScan.Core.Parsing.SqlScriptParser.ParseText("test.sql", insertSql);
+        var catalog = SilentScan.Core.Catalog.CatalogBuilder.Build([parse]);
+        Assert.NotEmpty(SilentScan.Core.Predicates.SetOptionScanner.Scan(parse, catalog));
     }
 }

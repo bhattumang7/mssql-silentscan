@@ -16,10 +16,57 @@ public static class ModuleReachableObjectWalker
         var collector = new StatementCollector(catalog);
         moduleBody.Accept(collector);
 
+        foreach (var (rawName, _) in collector.WriteTargets)
+        {
+            if (TryInspectWriteTarget(catalog.ResolveSynonymName(rawName), catalog, collector, out touch))
+            {
+                return true;
+            }
+        }
+
         foreach (var (rawName, _) in collector.QualifiedNames)
         {
             if (TryInspectQualifiedName(catalog.ResolveSynonymName(rawName), catalog, collector, out touch))
             {
+                return true;
+            }
+        }
+
+        touch = default;
+        return false;
+    }
+
+    private static bool TryInspectWriteTarget(string qualifiedName, DatabaseCatalog catalog, StatementCollector collector, out Touch touch)
+    {
+        var offsets = collector.WriteTargets
+            .Where(t => catalog.IdentifierComparer.Equals(catalog.ResolveSynonymName(t.Name), qualifiedName))
+            .Select(t => t.Offset)
+            .ToList();
+
+        if (catalog.IsIndexedView(qualifiedName))
+        {
+            touch = new Touch(qualifiedName, IndexName: null, IsIndexedView: true, offsets);
+            return true;
+        }
+
+        if (catalog.Find(qualifiedName) is { } table)
+        {
+            if (table.Indexes.FirstOrDefault(i => i.IsFiltered) is { } filtered)
+            {
+                touch = new Touch(qualifiedName, filtered.Name, IsIndexedView: false, offsets);
+                return true;
+            }
+
+            if (table.Indexes.FirstOrDefault(i => i.KeyColumns.Concat(i.IncludedColumns)
+                .Any(col => table.FindColumn(col, catalog.IdentifierComparer)?.IsComputed == true)) is { } computedIndex)
+            {
+                touch = new Touch(qualifiedName, computedIndex.Name, IsIndexedView: false, offsets, IsComputedColumnIndex: true);
+                return true;
+            }
+
+            if (table.Indexes.FirstOrDefault(i => i.IsXmlIndex || i.IsSpatialIndex || i.IsJsonIndex) is { } specialIndex)
+            {
+                touch = new Touch(qualifiedName, specialIndex.Name, IsIndexedView: false, offsets);
                 return true;
             }
         }
@@ -177,6 +224,8 @@ public static class ModuleReachableObjectWalker
     {
         public List<(string Name, int Offset)> QualifiedNames { get; } = [];
 
+        public List<(string Name, int Offset)> WriteTargets { get; } = [];
+
         public List<StatementPredicates> Statements { get; } = [];
 
         private readonly HashSet<TableReference> _writeTargets = [];
@@ -189,23 +238,56 @@ public static class ModuleReachableObjectWalker
             }
         }
 
-        public override void Visit(InsertSpecification node) => ExcludeWriteTarget(node.Target, fromClause: null);
+        public override void Visit(InsertSpecification node)
+        {
+            RecordWriteTarget(node.Target, fromClause: null, node.StartOffset);
+            ExcludeWriteTarget(node.Target, fromClause: null);
+        }
 
-        public override void Visit(MergeSpecification node) => ExcludeWriteTarget(node.Target, fromClause: null);
+        public override void Visit(MergeSpecification node)
+        {
+            RecordWriteTarget(node.Target, fromClause: null, node.StartOffset);
+            ExcludeWriteTarget(node.Target, fromClause: null);
+        }
 
         public override void Visit(QuerySpecification node) =>
             Record(node.FromClause, node.WhereClause, node.StartOffset, isQuery: true);
 
         public override void Visit(UpdateSpecification node)
         {
+            RecordWriteTarget(node.Target, node.FromClause, node.StartOffset);
             ExcludeWriteTarget(node.Target, node.FromClause);
             Record(node.FromClause, node.WhereClause, node.StartOffset);
         }
 
         public override void Visit(DeleteSpecification node)
         {
+            RecordWriteTarget(node.Target, node.FromClause, node.StartOffset);
             ExcludeWriteTarget(node.Target, node.FromClause);
             Record(node.FromClause, node.WhereClause, node.StartOffset);
+        }
+
+        private void RecordWriteTarget(TableReference target, FromClause? fromClause, int statementOffset)
+        {
+            if (target is not NamedTableReference named)
+            {
+                return;
+            }
+
+            if (fromClause is not null && named.SchemaObject.SchemaIdentifier is null)
+            {
+                var name = named.SchemaObject.BaseIdentifier.Value;
+                foreach (var source in fromClause.TableReferences.SelectMany(PredicateTreeWalker.FlattenNamedTables))
+                {
+                    if (source.Alias is { Value: var alias } && catalog.IdentifierComparer.Equals(alias, name))
+                    {
+                        WriteTargets.Add((SchemaObjectNameHelper.Qualify(source.SchemaObject), statementOffset));
+                        return;
+                    }
+                }
+            }
+
+            WriteTargets.Add((SchemaObjectNameHelper.Qualify(named.SchemaObject), statementOffset));
         }
 
         private void ExcludeWriteTarget(TableReference target, FromClause? fromClause)
