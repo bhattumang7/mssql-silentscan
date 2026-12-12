@@ -59,11 +59,20 @@ internal static class PivotUnpivotAlgebrizer
             localScope.AddColumn(alias, inCol.Value, outCol);
         }
 
+        var aggInputs = new List<ColRefId>();
+        if (pivotColRef.HasValue)
+        {
+            aggInputs.Add(pivotColRef.Value);
+        }
+
+        aggInputs.AddRange(valueColRefs);
+
         return new RelGroupBy(
             inputOp,
             EquatableList.From(groupByCols),
             EquatableList.From(outputCols),
-            HasAggregateExpressions: true);
+            HasAggregateExpressions: true,
+            AggInputCols: aggInputs.Count > 0 ? EquatableList.From(aggInputs) : null);
     }
 
     public static RelOp BindUnpivot(
@@ -86,7 +95,12 @@ internal static class PivotUnpivotAlgebrizer
                 unpivotedRefs.Add(resolved);
                 var name = inCol.MultiPartIdentifier?.Identifiers.LastOrDefault()?.Value ?? string.Empty;
                 unpivotedList.Add((name, resolved));
-                valueType ??= ctx.ColRefs.Get(resolved).Type;
+                var colType = ctx.ColRefs.Get(resolved).Type;
+                valueType = valueType is null
+                    ? colType
+                    : colType is null
+                        ? valueType
+                        : ExpressionTypeInferencer.MergeBranchTypes([valueType, colType]);
             }
         }
 

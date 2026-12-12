@@ -2306,4 +2306,69 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
         Assert.NotEmpty(join.Predicates);
         Assert.IsNotType<SilentScan.Core.Optimizer.Ir.RelConstTableGet>(join.Right);
     }
+
+    [Fact]
+    public async Task PruneUnusedColumns_PreservesPivotAndWindowAggregateInputs_MatchSqlServer()
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            CREATE TABLE dbo.PivotSrc (
+                Id INT NOT NULL PRIMARY KEY CLUSTERED,
+                Grp INT NOT NULL,
+                Cat VARCHAR(10) NOT NULL,
+                Amt BIGINT NOT NULL
+            );
+            GO
+            CREATE NONCLUSTERED INDEX IX_PivotSrc_Grp ON dbo.PivotSrc (Grp);
+            GO
+            INSERT INTO dbo.PivotSrc (Id, Grp, Cat, Amt) VALUES (1, 1, 'A', 10), (2, 1, 'B', 20);
+            """,
+            _databaseName);
+
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var ns = XNamespace.Get("http://schemas.microsoft.com/sqlserver/2004/07/showplan");
+
+        const string winSql = "SELECT Id, SUM(Amt) OVER (PARTITION BY Grp) FROM dbo.PivotSrc;";
+        var winXml = XDocument.Parse(await CaptureShowplanAsync(connStr, winSql));
+        var winCols = winXml.Descendants(ns + "OutputList").Descendants(ns + "ColumnReference")
+            .Select(c => c.Attribute("Column")?.Value)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        Assert.Contains("Amt", winCols);
+
+        var winBound = SqlAlgebrizer.Bind(ParseSelect(winSql), catalog);
+        var winNorm = QueryNormalizer.Normalize(winBound.Root, winBound.ColRefs, catalog);
+        var winGet = FindFirstRelGet(winNorm);
+        Assert.NotNull(winGet);
+        Assert.Contains(winGet!.OutputCols, c => string.Equals(winBound.ColRefs.Get(c).BaseColumnName, "Amt", StringComparison.OrdinalIgnoreCase));
+
+        const string pivotSql = "SELECT Id, [A], [B] FROM (SELECT Id, Cat, Amt FROM dbo.PivotSrc) s PIVOT (SUM(Amt) FOR Cat IN ([A], [B])) p;";
+        var pivotXml = XDocument.Parse(await CaptureShowplanAsync(connStr, pivotSql));
+        var pivotCols = pivotXml.Descendants(ns + "RelOp")
+            .Where(r => r.Attribute("PhysicalOp")?.Value?.Contains("Scan", StringComparison.OrdinalIgnoreCase) == true)
+            .Descendants(ns + "ColumnReference")
+            .Select(c => c.Attribute("Column")?.Value)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        Assert.Contains("Cat", pivotCols);
+        Assert.Contains("Amt", pivotCols);
+
+        var pivotBound = SqlAlgebrizer.Bind(ParseSelect(pivotSql), catalog);
+        var pivotNorm = QueryNormalizer.Normalize(pivotBound.Root, pivotBound.ColRefs, catalog);
+        var pivotGet = FindFirstRelGet(pivotNorm);
+        Assert.NotNull(pivotGet);
+        Assert.Contains(pivotGet!.OutputCols, c => string.Equals(pivotBound.ColRefs.Get(c).BaseColumnName, "Cat", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(pivotGet.OutputCols, c => string.Equals(pivotBound.ColRefs.Get(c).BaseColumnName, "Amt", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static SilentScan.Core.Optimizer.Ir.RelGet? FindFirstRelGet(SilentScan.Core.Optimizer.Ir.RelOp op) => op switch
+    {
+        SilentScan.Core.Optimizer.Ir.RelGet g => g,
+        SilentScan.Core.Optimizer.Ir.RelSelect s => FindFirstRelGet(s.Child),
+        SilentScan.Core.Optimizer.Ir.RelProject p => FindFirstRelGet(p.Child),
+        SilentScan.Core.Optimizer.Ir.RelGroupBy gb => FindFirstRelGet(gb.Child),
+        SilentScan.Core.Optimizer.Ir.RelSort so => FindFirstRelGet(so.Child),
+        SilentScan.Core.Optimizer.Ir.RelSequenceProject sp => FindFirstRelGet(sp.Child),
+        SilentScan.Core.Optimizer.Ir.RelTop t => FindFirstRelGet(t.Child),
+        _ => null,
+    };
 }

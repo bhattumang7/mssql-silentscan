@@ -902,6 +902,11 @@ public static class QueryNormalizer
                     req = req.Add(k.ColRef);
                 }
 
+                if (seq.AggInputCols is { Count: > 0 } seqInputs)
+                {
+                    req = req.Union(ColRefSet.From(seqInputs));
+                }
+
                 return seq with { Child = PruneUnusedColumns(seq.Child, req) };
             }
 

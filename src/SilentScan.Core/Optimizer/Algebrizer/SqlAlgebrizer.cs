@@ -512,6 +512,13 @@ public static class SqlAlgebrizer
             ctx.WindowOutputs[winCall] = winOutCol;
             allocatedWinCols.Add(winOutCol);
 
+            var winAggInputs = ColRefSet.Empty;
+            foreach (var winParam in winCall.Parameters)
+            {
+                var boundParam = BindScalar(winParam, ctx, scope);
+                winAggInputs = winAggInputs.Union(boundParam.UsedColRefs());
+            }
+
             var outList = new List<ColRefId>(scope.AllLocalCols());
             outList.AddRange(allocatedWinCols);
             var hasFrame = winCall.OverClause?.WindowFrameClause is not null;
@@ -523,7 +530,8 @@ public static class SqlAlgebrizer
                 EquatableList.From(outList),
                 IsWindowAggregate: !isRanking,
                 HasFramingClause: hasFrame,
-                IsRowNumber: isRowNumber);
+                IsRowNumber: isRowNumber,
+                AggInputCols: winAggInputs.IsEmpty ? null : EquatableList.From(winAggInputs.ToList()));
         }
 
         var (projectedOp, projScope, projCols) = BindProjection(current, spec.SelectElements, ctx, scope);
