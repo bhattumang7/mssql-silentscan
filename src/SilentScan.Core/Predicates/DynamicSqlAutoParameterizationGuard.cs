@@ -61,6 +61,12 @@ internal static class DynamicSqlAutoParameterizationGuard
 
         public override void Visit(OverClause node) => Found = true;
 
+        public override void Visit(MergeStatement node) => Found = true;
+
+        public override void Visit(OutputClause node) => Found = true;
+
+        public override void Visit(OutputIntoClause node) => Found = true;
+
         public override void Visit(WithCtesAndXmlNamespaces node)
         {
             if (node.CommonTableExpressions.Count > 0)

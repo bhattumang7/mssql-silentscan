@@ -24,11 +24,18 @@ internal sealed class PlanPerBranchExclusions(HashSet<QuerySpecification> exclud
 
     public static bool TargetsTableVariable(UpdateStatement node) =>
         node.UpdateSpecification.Target is VariableTableReference
-        || HasVariableTableReference(node.UpdateSpecification.FromClause);
+        || HasVariableTableReference(node.UpdateSpecification.FromClause)
+        || HasVariableTableReference(node.UpdateSpecification.WhereClause);
 
     public static bool TargetsTableVariable(DeleteStatement node) =>
         node.DeleteSpecification.Target is VariableTableReference
-        || HasVariableTableReference(node.DeleteSpecification.FromClause);
+        || HasVariableTableReference(node.DeleteSpecification.FromClause)
+        || HasVariableTableReference(node.DeleteSpecification.WhereClause);
+
+    public static bool TargetsTableVariable(MergeStatement node) =>
+        node.MergeSpecification.Target is VariableTableReference
+        || HasVariableTableReference(node.MergeSpecification.TableReference)
+        || HasVariableTableReference(node.MergeSpecification.SearchCondition);
 
     public override void Visit(UpdateStatement node)
     {
@@ -46,15 +53,15 @@ internal sealed class PlanPerBranchExclusions(HashSet<QuerySpecification> exclud
         }
     }
 
-    private static bool HasVariableTableReference(FromClause? fromClause)
+    private static bool HasVariableTableReference(TSqlFragment? fragment)
     {
-        if (fromClause is null)
+        if (fragment is null)
         {
             return false;
         }
 
         var finder = new VariableTableFinder();
-        fromClause.Accept(finder);
+        fragment.Accept(finder);
         return finder.Found;
     }
 

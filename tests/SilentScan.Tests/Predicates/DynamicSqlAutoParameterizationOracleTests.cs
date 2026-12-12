@@ -20,6 +20,8 @@ public sealed class DynamicSqlAutoParameterizationOracleTests : OracleTestFixtur
     [InlineData("SELECT * FROM dbo.AutoParamTarget WHERE Code <> 'A'", false)]
     [InlineData("SELECT * FROM dbo.AutoParamTarget WHERE Code = 'A' ORDER BY Id", true)]
     [InlineData("SELECT * FROM dbo.AutoParamTarget WHERE Name IS NULL AND Code = 'A'", true)]
+    [InlineData("UPDATE dbo.AutoParamTarget SET Name = 'X' OUTPUT INSERTED.Id WHERE Id = 1", false)]
+    [InlineData("MERGE dbo.AutoParamTarget AS t USING (SELECT 1 AS Id) AS s ON t.Id = s.Id WHEN MATCHED THEN UPDATE SET Name = 'X';", false)]
     public async Task SimpleParameterization_MatchesSqlServerPlanCache(string query, bool expectedPrepared)
     {
         await using var connection = new SqlConnection(Options.BuildConnectionString(DatabaseName));
@@ -47,5 +49,8 @@ public sealed class DynamicSqlAutoParameterizationOracleTests : OracleTestFixtur
             connection);
         var preparedCount = Convert.ToInt32(await check.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture);
         Assert.Equal(expectedPrepared, preparedCount > 0);
+
+        var parse = SilentScan.Core.Parsing.SqlScriptParser.ParseText("test.sql", query);
+        Assert.Equal(!expectedPrepared, SilentScan.Core.Predicates.DynamicSqlAutoParameterizationGuard.IsProvablyNotAutoParameterized(parse.Fragment, 0));
     }
 }
