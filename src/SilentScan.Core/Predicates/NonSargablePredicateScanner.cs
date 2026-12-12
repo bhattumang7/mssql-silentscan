@@ -402,6 +402,11 @@ public static partial class NonSargablePredicateScanner
                 return;
             }
 
+            if (TryUnwrapIifComparisonConstant(node))
+            {
+                return;
+            }
+
             _currentComparisonType = node.ComparisonType;
             _otherSide = node.SecondExpression;
             if (!TryAddCharindexOrLeftFinding(node.FirstExpression, node.SecondExpression, node.ComparisonType, scopeChain, walker))
@@ -1034,6 +1039,96 @@ public static partial class NonSargablePredicateScanner
             }
 
             return true;
+        }
+
+        private static bool TryUnwrapIifComparisonConstant(BooleanComparisonExpression node)
+        {
+            IIfCall? iif = null;
+            long constVal = 0;
+            var op = node.ComparisonType;
+
+            if (UnwrapParentheses(node.FirstExpression) is IIfCall leftIif
+                && TryReadIntConstant(node.SecondExpression, out constVal))
+            {
+                iif = leftIif;
+            }
+            else if (UnwrapParentheses(node.SecondExpression) is IIfCall rightIif
+                && TryReadIntConstant(node.FirstExpression, out constVal))
+            {
+                iif = rightIif;
+                op = FlipComparison(op);
+            }
+
+            if (iif is null
+                || !TryReadIntConstant(iif.ThenExpression, out var thenVal) || thenVal != 1
+                || !TryReadIntConstant(iif.ElseExpression, out var elseVal) || elseVal != 0
+                || !TryEvalIntComparison(1, op, constVal, out var trueResult)
+                || !TryEvalIntComparison(0, op, constVal, out var falseResult))
+            {
+                return false;
+            }
+
+            return (trueResult && !falseResult)
+                || (!trueResult && falseResult && UnwrapBooleanParentheses(iif.Predicate) is ExistsPredicate);
+        }
+
+        private static bool TryReadIntConstant(ScalarExpression expression, out long value)
+        {
+            switch (UnwrapParentheses(expression))
+            {
+                case IntegerLiteral lit when long.TryParse(lit.Value, out value):
+                    return true;
+                case UnaryExpression { UnaryExpressionType: UnaryExpressionType.Negative, Expression: var inner }
+                    when TryReadIntConstant(inner, out var innerVal):
+                    value = -innerVal;
+                    return true;
+                case UnaryExpression { UnaryExpressionType: UnaryExpressionType.Positive, Expression: var inner }
+                    when TryReadIntConstant(inner, out var innerVal):
+                    value = innerVal;
+                    return true;
+                default:
+                    value = 0;
+                    return false;
+            }
+        }
+
+        private static BooleanComparisonType FlipComparison(BooleanComparisonType op) => op switch
+        {
+            BooleanComparisonType.LessThan => BooleanComparisonType.GreaterThan,
+            BooleanComparisonType.LessThanOrEqualTo => BooleanComparisonType.GreaterThanOrEqualTo,
+            BooleanComparisonType.GreaterThan => BooleanComparisonType.LessThan,
+            BooleanComparisonType.GreaterThanOrEqualTo => BooleanComparisonType.LessThanOrEqualTo,
+            BooleanComparisonType.NotLessThan => BooleanComparisonType.NotGreaterThan,
+            BooleanComparisonType.NotGreaterThan => BooleanComparisonType.NotLessThan,
+            _ => op,
+        };
+
+        private static bool TryEvalIntComparison(long left, BooleanComparisonType op, long right, out bool result)
+        {
+            switch (op)
+            {
+                case BooleanComparisonType.Equals:
+                    result = left == right;
+                    return true;
+                case BooleanComparisonType.NotEqualToBrackets or BooleanComparisonType.NotEqualToExclamation:
+                    result = left != right;
+                    return true;
+                case BooleanComparisonType.LessThan or BooleanComparisonType.NotGreaterThan when op == BooleanComparisonType.LessThan:
+                    result = left < right;
+                    return true;
+                case BooleanComparisonType.LessThanOrEqualTo or BooleanComparisonType.NotGreaterThan:
+                    result = left <= right;
+                    return true;
+                case BooleanComparisonType.GreaterThan:
+                    result = left > right;
+                    return true;
+                case BooleanComparisonType.GreaterThanOrEqualTo or BooleanComparisonType.NotLessThan:
+                    result = left >= right;
+                    return true;
+                default:
+                    result = false;
+                    return false;
+            }
         }
 
         private static string WrapConstructName(ScalarExpression expression) => expression switch

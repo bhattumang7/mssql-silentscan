@@ -43,6 +43,8 @@ public sealed class Tier1FunctionWrappedPairedOracleTests : RuleOracle
         new(new("left-residual-beside-a-key-seek", Setup, "SELECT Id FROM dbo.T WHERE Id = 5 AND LEFT(X, 3) IN ('k55', 'k66');", "residual-beside-a-key-seek"), "left-wrapped-column-in-list"),
         new(new("right-matching-indexed-computed-column", RightComputedSetup, "SELECT Id FROM dbo.T WHERE RIGHT(X, 3) = '555';", "matching-indexed-computed-column"), "right-wrapped-column", OwnSetup: true),
         new(new("right-matching-indexed-computed-column-in-list", RightComputedSetup, "SELECT Id FROM dbo.T WHERE RIGHT(X, 3) IN ('555', '666');", "matching-indexed-computed-column"), "right-wrapped-column-in-list", OwnSetup: true),
+        new(new("iif-eq-one-stripped", Setup, "SELECT Id FROM dbo.T WHERE IIF(X = 'k5', 1, 0) = 1;"), Wrapped),
+        new(new("iif-ne-zero-stripped", Setup, "SELECT Id FROM dbo.T WHERE IIF(X = 'k5', 1, 0) <> 0;"), Wrapped),
     ];
 
     private const string RightComputedSetup = Setup + "\n" + """

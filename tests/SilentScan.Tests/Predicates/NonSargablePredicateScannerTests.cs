@@ -1585,4 +1585,49 @@ public sealed partial class NonSargablePredicateScannerTests
         Assert.Equal(SargabilityFindingKind.FunctionWrappedColumn, finding.Kind);
         Assert.Equal("LEFT", finding.Detail);
     }
+
+    [Fact]
+    public void IifComparisonConstant_StripsWrapper_WhenOneZeroMatchesOppositeTruth()
+    {
+        var findings = ScanSql("""
+            CREATE TABLE dbo.Products (ProductId INT NOT NULL PRIMARY KEY, Sku VARCHAR(50) NOT NULL);
+            CREATE INDEX IX_Products_Sku ON dbo.Products (Sku);
+            GO
+            SELECT ProductId FROM dbo.Products WHERE IIF(Sku = 'ABC', 1, 0) = 1;
+            SELECT ProductId FROM dbo.Products WHERE 0 <> IIF(Sku = 'ABC', 1, 0);
+            SELECT ProductId FROM dbo.Products WHERE IIF(EXISTS (SELECT 1 FROM dbo.Products p2 WHERE p2.Sku = dbo.Products.Sku), 1, 0) = 0;
+            """);
+
+        Assert.Empty(findings);
+    }
+
+    [Fact]
+    public void IifComparisonConstant_StripsOuterIif_AndStillFlagsInnerWrappedColumn()
+    {
+        var findings = ScanSql("""
+            CREATE TABLE dbo.Products (ProductId INT NOT NULL PRIMARY KEY, Sku VARCHAR(50) NOT NULL);
+            CREATE INDEX IX_Products_Sku ON dbo.Products (Sku);
+            GO
+            SELECT ProductId FROM dbo.Products WHERE IIF(LTRIM(Sku) = 'ABC', 1, 0) = 1;
+            """);
+
+        var finding = Assert.Single(findings);
+        Assert.Equal(SargabilityFindingKind.FunctionWrappedColumn, finding.Kind);
+        Assert.Equal("LTRIM", finding.Detail);
+    }
+
+    [Fact]
+    public void IifComparisonConstant_NonExistsZeroComparison_StillFlagsIifWrapper()
+    {
+        var findings = ScanSql("""
+            CREATE TABLE dbo.Products (ProductId INT NOT NULL PRIMARY KEY, Sku VARCHAR(50) NOT NULL);
+            CREATE INDEX IX_Products_Sku ON dbo.Products (Sku);
+            GO
+            SELECT ProductId FROM dbo.Products WHERE IIF(Sku <> 'ABC', 1, 0) = 0;
+            """);
+
+        var finding = Assert.Single(findings);
+        Assert.Equal(SargabilityFindingKind.FunctionWrappedColumn, finding.Kind);
+        Assert.Equal("IIF", finding.Detail);
+    }
 }
