@@ -52,7 +52,9 @@ public sealed partial class OptimizerEnvironment
             catalog.EnabledGlobalTraceFlags,
             ignoresStatementPins: false,
             new HintSources(
-                [.. catalog.PlanGuides.Select(guide => new GuideEntry(guide.ScopeObjectQualifiedName, guide.Scope, Normalize(guide.StatementText), guide.HintText))],
+                [.. catalog.PlanGuides
+                    .Where(guide => !string.Equals(guide.Scope, "TEMPLATE", StringComparison.OrdinalIgnoreCase))
+                    .Select(guide => new GuideEntry(guide.ScopeObjectQualifiedName, guide.Scope, Normalize(guide.StatementText), guide.HintText))],
                 [.. catalog.QueryStoreHints.Select(hint => new GuideEntry(hint.ObjectQualifiedName, "QUERY_STORE", Normalize(hint.StatementText), hint.HintText))],
                 catalog.PlanGuidesUnreadable || catalog.QueryStoreHintsUnreadable));
 

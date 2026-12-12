@@ -254,4 +254,43 @@ public sealed class OptimizerEnvironmentEngineFactOracleTests : OracleTestFixtur
             engine.Where(row => Convert.ToInt32(row[2], CultureInfo.InvariantCulture) == 1).Select(row => Convert.ToInt32(row[0], CultureInfo.InvariantCulture)).Order(),
             catalog.EnabledGlobalTraceFlags!.Order());
     }
+
+    [Fact]
+    public async Task TemplatePlanGuide_DoesNotReplaceInlineHints_MatchesSqlServer()
+    {
+        await SetLevelAsync(160);
+        const string statement = "SELECT COUNT(*) FROM dbo.Events WHERE AccountId = 7 OPTION (USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_130'))";
+        var inlineHints = StatementHints.ParseHintText(" OPTION (USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_130'))")!;
+
+        await ExecuteAsync(
+            """
+            DECLARE @stmt NVARCHAR(MAX), @params NVARCHAR(MAX);
+            EXEC sys.sp_get_query_template
+                @querytext = N'SELECT COUNT(*) FROM dbo.Events WHERE AccountId = 7 OPTION (USE HINT(''QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_130''))',
+                @templatetext = @stmt OUTPUT,
+                @parameters = @params OUTPUT;
+            EXEC sys.sp_create_plan_guide
+                @name = N'TemplateGuideForEvents',
+                @stmt = @stmt,
+                @type = N'TEMPLATE',
+                @module_or_batch = NULL,
+                @params = @params,
+                @hints = N'OPTION (PARAMETERIZATION FORCED)';
+            """);
+
+        var afterVersion = ModelVersionOf(XDocument.Parse(await CaptureActualPlanAsync(statement)));
+        Assert.Equal("130", afterVersion);
+
+        var catalog = await ReadCatalogAsync();
+        catalog.PlanGuides.Add(new SilentScan.Core.Catalog.CatalogPlanGuide(
+            "TemplateGuideForEventsDirect",
+            "TEMPLATE",
+            null,
+            statement,
+            "OPTION (PARAMETERIZATION FORCED)"));
+
+        var model = OptimizerEnvironment.From(catalog).ForStatement(inlineHints, null, statement);
+        Assert.Equal(HintSource.Inline, model.Source);
+        Assert.Equal("130", model.CardinalityEstimationModelVersion?.ToString(CultureInfo.InvariantCulture));
+    }
 }
