@@ -227,7 +227,8 @@ public static partial class CatalogBuilder
                     columns,
                     [.. indexesFromColumns, .. indexesFromConstraints],
                     sourcePath,
-                    node.StartLine));
+                    node.StartLine,
+                    IsMemoryOptimized: node.Options.OfType<MemoryOptimizedTableOption>().Any(o => o.OptionState == OptionState.On)));
             }
 
             node.AcceptChildren(this);
@@ -1499,18 +1500,20 @@ public static partial class CatalogBuilder
             foreach (var constraint in tableConstraints.OfType<UniqueConstraintDefinition>())
             {
                 var (ignoreDupKey, allowRowLocks, allowPageLocks, optimizeForSequentialKey) = ResolveIndexStateOptions(constraint.IndexOptions);
+                var isHash = constraint.IndexType?.IndexTypeKind == IndexTypeKind.NonClusteredHash;
                 indexes.Add(new CatalogIndex(
                     constraint.ConstraintIdentifier?.Value,
                     constraint.IsPrimaryKey ? CatalogIndexKind.PrimaryKey : CatalogIndexKind.UniqueConstraint,
                     IsUnique: true,
                     [.. constraint.Columns.Select(ColumnName)],
                     IncludedColumns: [],
-                    IsClustered: constraint.Clustered ?? constraint.IsPrimaryKey,
+                    IsClustered: constraint.Clustered ?? (constraint.IsPrimaryKey && !isHash),
                     KeyColumnIsDescendingRaw: DescendingFlags(constraint.Columns),
                     IgnoreDupKey: ignoreDupKey,
                     AllowRowLocks: allowRowLocks,
                     AllowPageLocks: allowPageLocks,
-                    OptimizeForSequentialKey: optimizeForSequentialKey));
+                    OptimizeForSequentialKey: optimizeForSequentialKey,
+                    IsHash: isHash));
             }
 
             return indexes;
@@ -1697,18 +1700,20 @@ public static partial class CatalogBuilder
     {
         var (ignoreDupKey, allowRowLocks, allowPageLocks, optimizeForSequentialKey) = ResolveIndexStateOptions(unique.IndexOptions);
         var hasColumns = unique.Columns.Count > 0;
+        var isHash = unique.IndexType?.IndexTypeKind == IndexTypeKind.NonClusteredHash;
         return new CatalogIndex(
             unique.ConstraintIdentifier?.Value,
             unique.IsPrimaryKey ? CatalogIndexKind.PrimaryKey : CatalogIndexKind.UniqueConstraint,
             IsUnique: true,
             hasColumns ? [.. unique.Columns.Select(ColumnName)] : [columnName],
             IncludedColumns: [],
-            IsClustered: unique.Clustered ?? unique.IsPrimaryKey,
+            IsClustered: unique.Clustered ?? (unique.IsPrimaryKey && !isHash),
             KeyColumnIsDescendingRaw: hasColumns ? DescendingFlags(unique.Columns) : [false],
             IgnoreDupKey: ignoreDupKey,
             AllowRowLocks: allowRowLocks,
             AllowPageLocks: allowPageLocks,
-            OptimizeForSequentialKey: optimizeForSequentialKey);
+            OptimizeForSequentialKey: optimizeForSequentialKey,
+            IsHash: isHash);
     }
 
     private static bool IsColumnstoreIndexType(IndexType? indexType) =>

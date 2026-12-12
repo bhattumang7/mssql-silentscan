@@ -2303,4 +2303,38 @@ public sealed class CatalogBuilderTests
         var findings = SilentScan.Core.Predicates.NonSargablePredicateScanner.Scan(parsed, catalog, lineage);
         Assert.Contains(findings, f => f.Kind == SilentScan.Core.Predicates.SargabilityFindingKind.SelectiveXmlIndexTypeMismatch && f.ColumnName == "Doc");
     }
+
+    [Fact]
+    public void Build_MemoryOptimizedHashConstraintsAndTableTypes_PreserveIsHashAndIsMemoryOptimized()
+    {
+        var parsed = SqlScriptParser.ParseText("memopt.sql", """
+            CREATE TABLE dbo.MemOrders (
+                Id INT NOT NULL PRIMARY KEY NONCLUSTERED HASH WITH (BUCKET_COUNT = 64),
+                Code VARCHAR(20) NOT NULL,
+                CONSTRAINT UQ_MemOrders_Code UNIQUE NONCLUSTERED HASH (Code) WITH (BUCKET_COUNT = 64)
+            ) WITH (MEMORY_OPTIMIZED = ON, DURABILITY = SCHEMA_AND_DATA);
+            GO
+            CREATE TYPE dbo.MemTvp AS TABLE (
+                Id INT NOT NULL PRIMARY KEY NONCLUSTERED HASH WITH (BUCKET_COUNT = 64)
+            ) WITH (MEMORY_OPTIMIZED = ON);
+            """);
+        Assert.False(parsed.HasErrors);
+
+        var catalog = CatalogBuilder.Build([parsed]);
+
+        var table = catalog.Find("dbo.MemOrders")!;
+        Assert.True(table.IsMemoryOptimized);
+        Assert.Equal(2, table.Indexes.Count);
+        Assert.All(table.Indexes, i =>
+        {
+            Assert.True(i.IsHash);
+            Assert.False(i.IsClustered);
+        });
+
+        var tvp = catalog.Find("dbo.MemTvp")!;
+        Assert.True(tvp.IsMemoryOptimized);
+        Assert.Single(tvp.Indexes);
+        Assert.True(tvp.Indexes[0].IsHash);
+        Assert.False(tvp.Indexes[0].IsClustered);
+    }
 }
