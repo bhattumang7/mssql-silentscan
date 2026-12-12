@@ -25,7 +25,9 @@ public sealed class UnionAllToConcatRule : IEngineRule
         var parallel = context.RequiredProperties.Parallel && context.CostContext.EffectiveDop > 1;
         var rowGoal = context.RequiredProperties.RowGoal;
         var group = context.Group;
-        var batchMode = context.CostContext.BatchModeEnabled && group.EstimatedRows >= CostConstants.BatchModeRowstoreThreshold;
+        var batchMode = context.CostContext.BatchModeEnabled
+            && group.EstimatedRows >= CostConstants.BatchModeRowstoreThreshold
+            && Costing.EngineOperatorCostVerifier.SupportsBatchModeTypes(group.Properties.OutputCols, context.Memo.ColRefs);
 
         var childReq = new RequiredProperties(EquatableList<ColRefSortKey>.Empty, parallel, rowGoal, batchMode);
         var leftPlan = context.OptimizeChild(expr.ChildGroupIds[0], childReq);

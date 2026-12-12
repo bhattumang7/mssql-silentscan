@@ -1,5 +1,7 @@
 using SilentScan.Core.Optimizer.Cascades;
 using SilentScan.Core.Optimizer.Costing;
+using SilentScan.Core.Optimizer.Ir;
+using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Optimizer.Engine.Costing;
 
@@ -62,6 +64,36 @@ public static class EngineOperatorCostVerifier
         return ctx.BatchModeEnabled
             && compatibilityLevel >= 150
             && node.EstimatedRows >= CostConstants.BatchModeRowstoreThreshold;
+    }
+
+    internal static bool SupportsBatchModeTypes(ColRefSet outputCols, ColRefTable colRefs)
+    {
+        foreach (var col in outputCols.ToList())
+        {
+            if (colRefs.Get(col).Type is { } type && !IsBatchModeEligibleType(type))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    internal static bool IsBatchModeEligibleType(SqlType type)
+    {
+        if (type.IsMax || type.IsLegacyLob)
+        {
+            return false;
+        }
+
+        return type.Category is SqlTypeCategory.UniqueIdentifier
+            or SqlTypeCategory.Date or SqlTypeCategory.Time or SqlTypeCategory.DateTime2 or SqlTypeCategory.DateTimeOffset
+            or SqlTypeCategory.TinyInt or SqlTypeCategory.SmallInt or SqlTypeCategory.Int
+            or SqlTypeCategory.SmallDateTime or SqlTypeCategory.Real or SqlTypeCategory.Money
+            or SqlTypeCategory.DateTime or SqlTypeCategory.Float or SqlTypeCategory.Bit
+            or SqlTypeCategory.Decimal or SqlTypeCategory.SmallMoney or SqlTypeCategory.BigInt
+            or SqlTypeCategory.VarBinary or SqlTypeCategory.VarChar or SqlTypeCategory.Binary or SqlTypeCategory.Char
+            or SqlTypeCategory.Timestamp or SqlTypeCategory.NVarChar or SqlTypeCategory.NChar;
     }
 
     private static bool HasColumnstoreDescendant(PhysicalPlanNode node) =>

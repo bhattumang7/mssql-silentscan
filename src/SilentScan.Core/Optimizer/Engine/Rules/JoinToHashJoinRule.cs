@@ -61,7 +61,8 @@ public sealed class JoinToHashJoinRule : IEngineRule
 
         var eqCount = join.Predicates.Count(p => p.Operator == ComparisonOperator.Equal);
         var batchMode = ctx.BatchModeEnabled
-            && Math.Max(leftGroup.EstimatedRows, rightGroup.EstimatedRows) >= CostConstants.BatchModeRowstoreThreshold;
+            && Math.Max(leftGroup.EstimatedRows, rightGroup.EstimatedRows) >= CostConstants.BatchModeRowstoreThreshold
+            && Costing.EngineOperatorCostVerifier.SupportsBatchModeTypes(context.Group.Properties.OutputCols, context.Memo.ColRefs);
         var hashOpts = new HashJoinOptions(
             HashKeyColumns: Math.Max(1, eqCount),
             IsFullOuter: join.Kind == JoinKind.FullOuter,

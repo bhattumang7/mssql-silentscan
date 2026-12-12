@@ -49,7 +49,8 @@ public sealed class AdaptiveJoinRule : IEngineRule
         }
         else if (!context.CostContext.BatchModeEnabled
             || context.CeOptions.EffectiveCompatibilityLevel < 150
-            || Math.Max(leftGroup.EstimatedRows, rightGroup.EstimatedRows) < CostConstants.BatchModeRowstoreThreshold)
+            || Math.Max(leftGroup.EstimatedRows, rightGroup.EstimatedRows) < CostConstants.BatchModeRowstoreThreshold
+            || !Costing.EngineOperatorCostVerifier.SupportsBatchModeTypes(context.Group.Properties.OutputCols, context.Memo.ColRefs))
         {
             yield break;
         }

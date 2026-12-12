@@ -95,7 +95,10 @@ public sealed class GroupByToAggregateRule : IEngineRule
             var hashChild = context.OptimizeChild(childId, new RequiredProperties(EquatableList<ColRefSortKey>.Empty, parallel));
             if (hashChild is not null)
             {
-                var batchMode = ctx.BatchModeEnabled && childGroup.EstimatedRows >= CostConstants.BatchModeRowstoreThreshold;
+                var batchMode = ctx.BatchModeEnabled
+                    && childGroup.EstimatedRows >= CostConstants.BatchModeRowstoreThreshold
+                    && Costing.EngineOperatorCostVerifier.SupportsBatchModeTypes(group.Properties.OutputCols, context.Memo.ColRefs)
+                    && Costing.EngineOperatorCostVerifier.SupportsBatchModeTypes(childGroup.Properties.OutputCols, context.Memo.ColRefs);
                 var hashOpts = new HashAggregateOptions(
                     GroupRowBytes: group.AverageRowBytes,
                     GroupKeyColumns: gb.GroupByCols.Count,

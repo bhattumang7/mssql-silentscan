@@ -2360,6 +2360,55 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
         Assert.Contains(pivotGet.OutputCols, c => string.Equals(pivotBound.ColRefs.Get(c).BaseColumnName, "Amt", StringComparison.OrdinalIgnoreCase));
     }
 
+    [Fact]
+    public async Task BatchModeOnRowstore_LobOutputColumnDisablesBatchMode_MatchSqlServer()
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            CREATE TABLE dbo.BatchLobFact (
+                FactId INT NOT NULL PRIMARY KEY CLUSTERED,
+                Grp INT NOT NULL,
+                Val INT NOT NULL,
+                Payload NVARCHAR(MAX) NULL
+            );
+            GO
+            WITH N AS (
+                SELECT TOP (150000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n
+                FROM sys.all_objects a CROSS JOIN sys.all_objects b
+            )
+            INSERT INTO dbo.BatchLobFact (FactId, Grp, Val, Payload)
+            SELECT n, ((n - 1) % 100) + 1, n % 1000, N'x' FROM N;
+            GO
+            UPDATE STATISTICS dbo.BatchLobFact WITH FULLSCAN;
+            """,
+            _databaseName);
+
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+
+        const string nonLobSql = "SELECT Grp, SUM(Val) FROM dbo.BatchLobFact GROUP BY Grp OPTION (MAXDOP 4);";
+        const string lobSql = "SELECT Grp, MAX(Payload) FROM dbo.BatchLobFact GROUP BY Grp OPTION (MAXDOP 4);";
+
+        Assert.True(await HasBatchModeAtCompatAsync(connStr, nonLobSql, 150));
+        Assert.False(await HasBatchModeAtCompatAsync(connStr, lobSql, 150));
+
+        var ce = CardinalityModelOptions.New(150);
+        var costCtx = CostModelContext.From(catalog, statementMaxDop: 4, compatibilityLevelOverride: 150);
+
+        var nonLobBound = SqlAlgebrizer.Bind(ParseSelect(nonLobSql), catalog);
+        var nonLobNorm = QueryNormalizer.Normalize(nonLobBound.Root, nonLobBound.ColRefs, catalog);
+        var nonLobPlan = CascadesEngine.OptimizeRelOp(nonLobNorm, nonLobBound.ColRefs, ce, costCtx).Plan!;
+        Assert.True(HasAnyBatchModeNode(nonLobPlan));
+
+        var lobBound = SqlAlgebrizer.Bind(ParseSelect(lobSql), catalog);
+        var lobNorm = QueryNormalizer.Normalize(lobBound.Root, lobBound.ColRefs, catalog);
+        var lobPlan = CascadesEngine.OptimizeRelOp(lobNorm, lobBound.ColRefs, ce, costCtx).Plan!;
+        Assert.False(HasAnyBatchModeNode(lobPlan));
+    }
+
+    private static bool HasAnyBatchModeNode(PhysicalPlanNode node) =>
+        node.IsBatchMode || node.Children.Any(HasAnyBatchModeNode);
+
     private static SilentScan.Core.Optimizer.Ir.RelGet? FindFirstRelGet(SilentScan.Core.Optimizer.Ir.RelOp op) => op switch
     {
         SilentScan.Core.Optimizer.Ir.RelGet g => g,

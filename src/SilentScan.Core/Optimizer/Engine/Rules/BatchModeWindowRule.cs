@@ -24,7 +24,8 @@ public sealed class BatchModeWindowRule : IEngineRule
         && ((context.CostContext.ColumnstoreBatchModeEnabled && HasColumnstoreSource(context.Memo.GetGroup(expr.ChildGroupIds[0])))
             || (context.CostContext.BatchModeEnabled
                 && context.CeOptions.EffectiveCompatibilityLevel >= 150
-                && context.Group.EstimatedRows >= CostConstants.BatchModeRowstoreThreshold));
+                && context.Group.EstimatedRows >= CostConstants.BatchModeRowstoreThreshold
+                && Costing.EngineOperatorCostVerifier.SupportsBatchModeTypes(context.Group.Properties.OutputCols, context.Memo.ColRefs)));
 
     public IEnumerable<EngineSubstitute> Apply(EngineGroupExpr expr, EngineRuleContext context)
     {
