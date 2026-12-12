@@ -27,10 +27,10 @@ public static class TransactionHygieneScanner
         ];
 
 
-    private readonly record struct FlowState(TSqlStatement? OpenSite, bool Declined, bool ImplicitTransactionsOn, bool XactAbortOn)
+    private readonly record struct FlowState(TSqlStatement? OpenSite, bool Declined, bool ImplicitTransactionsOn, bool XactAbortOn, int TranDepth = 0)
     {
-        public static readonly FlowState NotTracking = new(null, false, false, false);
-        public static readonly FlowState DeclinedState = new(null, true, false, false);
+        public static readonly FlowState NotTracking = new(null, false, false, false, 0);
+        public static readonly FlowState DeclinedState = new(null, true, false, false, 0);
     }
 
     private static readonly IReadOnlyDictionary<string, ResolvedRelation> EmptyResolvedViews = new Dictionary<string, ResolvedRelation>();
@@ -91,19 +91,21 @@ public static class TransactionHygieneScanner
                         break;
 
                     case BeginTransactionStatement begin:
-                        state = state.OpenSite is not null
-                            ? FlowState.DeclinedState
-                            : state with { OpenSite = begin };
+                        state = state.OpenSite is null
+                            ? state with { OpenSite = begin, TranDepth = 1 }
+                            : state with { TranDepth = state.TranDepth + 1 };
                         break;
 
                     case CommitTransactionStatement:
-                        state = state with { OpenSite = null };
+                        state = state.TranDepth > 1
+                            ? state with { TranDepth = state.TranDepth - 1 }
+                            : state with { OpenSite = null, TranDepth = 0 };
                         break;
 
                     case RollbackTransactionStatement rollback:
                         state = rollback.Name is not null
                             ? state
-                            : state with { OpenSite = null };
+                            : state with { OpenSite = null, TranDepth = 0 };
                         break;
 
                     case ReturnStatement or ThrowStatement:
@@ -140,7 +142,12 @@ public static class TransactionHygieneScanner
 
         private FlowState ExitWithUnresolvedFinding(FlowState state, TSqlStatement exitStatement)
         {
-            if (state.OpenSite is { } openSite and not BeginTransactionStatement)
+            if (state.OpenSite is { } openSite and not BeginTransactionStatement
+                && !Findings.Any(f =>
+                    f.BeginTransactionLine == openSite.StartLine
+                    && f.BeginTransactionColumn == openSite.StartColumn
+                    && f.UnresolvedExitLine == exitStatement.StartLine
+                    && f.UnresolvedExitColumn == exitStatement.StartColumn))
             {
                 Findings.Add(new TransactionHygieneFinding(
                     TransactionHygieneFindingKind.ImplicitTransactionUnresolvedOnSomePath,
@@ -151,7 +158,7 @@ public static class TransactionHygieneScanner
                     exitStatement.StartColumn));
             }
 
-            return state with { OpenSite = null };
+            return state with { OpenSite = null, TranDepth = 0 };
         }
 
         private static FlowState ApplySetOptions(FlowState state, SetOptions options, bool isOn)
@@ -171,7 +178,7 @@ public static class TransactionHygieneScanner
 
         private static FlowState MaybeOpenImplicitTransaction(FlowState state, TSqlStatement statement) =>
             state.OpenSite is null && state.ImplicitTransactionsOn && OpensImplicitTransaction(statement)
-                ? state with { OpenSite = statement }
+                ? state with { OpenSite = statement, TranDepth = 1 }
                 : state;
 
         private static bool OpensImplicitTransaction(TSqlStatement statement) => statement switch
@@ -274,9 +281,34 @@ public static class TransactionHygieneScanner
                 return enteringState;
             }
 
-            var bodyResult = AnalyzeSequential(ToStatementList(whileStatement.Statement), enteringState);
+            var bodyStmts = ToStatementList(whileStatement.Statement);
+            var head = enteringState;
+            var bodyResult = head;
+            for (var i = 0; i < 3; i++)
+            {
+                bodyResult = AnalyzeSequential(bodyStmts, head);
+                if (bodyResult.Declined)
+                {
+                    return FlowState.DeclinedState;
+                }
+
+                var nextHead = head with
+                {
+                    ImplicitTransactionsOn = head.ImplicitTransactionsOn || bodyResult.ImplicitTransactionsOn,
+                    XactAbortOn = head.XactAbortOn || bodyResult.XactAbortOn,
+                    OpenSite = head.OpenSite ?? bodyResult.OpenSite,
+                    TranDepth = head.OpenSite is not null ? head.TranDepth : bodyResult.TranDepth,
+                };
+                if (nextHead == head)
+                {
+                    break;
+                }
+
+                head = nextHead;
+            }
+
             var exitState = MergeBranches(enteringState, bodyResult);
-            return ImpliesNoOpenTransactionWhenFalse(whileStatement.Predicate) ? exitState with { OpenSite = null } : exitState;
+            return ImpliesNoOpenTransactionWhenFalse(whileStatement.Predicate) ? exitState with { OpenSite = null, TranDepth = 0 } : exitState;
         }
 
         private FlowState AnalyzeTryCatch(TryCatchStatement tryCatch, FlowState enteringState)
@@ -323,7 +355,7 @@ public static class TransactionHygieneScanner
             }
 
             return ReferenceEquals(a.OpenSite, b.OpenSite)
-                ? a with { ImplicitTransactionsOn = implicitTransactionsOn, XactAbortOn = xactAbortOn }
+                ? a with { ImplicitTransactionsOn = implicitTransactionsOn, XactAbortOn = xactAbortOn, TranDepth = Math.Max(a.TranDepth, b.TranDepth) }
                 : FlowState.DeclinedState;
         }
 

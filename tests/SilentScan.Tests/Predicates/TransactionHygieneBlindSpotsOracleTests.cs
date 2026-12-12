@@ -190,4 +190,63 @@ public sealed class TransactionHygieneBlindSpotsOracleTests : OracleTestFixture
         Assert.Empty(findings);
     }
 
+    [Fact]
+    public async Task ImplicitTransactions_NestedBeginCommitAndWhileSecondPass_LeaveTranCountElevated_MatchesSqlServer()
+    {
+        const string nestedBody = """
+            SET IMPLICIT_TRANSACTIONS ON;
+            UPDATE dbo.T1 SET Id = Id;
+            BEGIN TRANSACTION;
+            COMMIT TRANSACTION;
+            """;
+
+        const string whileBody = """
+            DECLARE @i INT = 0;
+            WHILE @i < 2
+            BEGIN
+                IF @i = 1
+                    UPDATE dbo.T1 SET Id = Id;
+                SET IMPLICIT_TRANSACTIONS ON;
+                SET @i = @i + 1;
+            END
+            """;
+
+        await using var connection = await OpenConnectionAsync();
+        try
+        {
+            await using (var create = new SqlCommand(
+                $"CREATE PROCEDURE dbo.p_nested_implicit AS BEGIN\n{nestedBody}\nEND", connection))
+            {
+                await create.ExecuteNonQueryAsync();
+            }
+
+            await using (var create2 = new SqlCommand(
+                $"CREATE PROCEDURE dbo.p_while_implicit AS BEGIN\n{whileBody}\nEND", connection))
+            {
+                await create2.ExecuteNonQueryAsync();
+            }
+
+            await using (var exec1 = new SqlCommand("EXEC dbo.p_nested_implicit;", connection))
+            {
+                await exec1.ExecuteNonQueryAsync();
+            }
+
+            Assert.Equal(1, await ReadTranCountAsync(connection));
+            await CleanUpAnyOpenTransactionAsync(connection);
+
+            await using (var exec2 = new SqlCommand("EXEC dbo.p_while_implicit;", connection))
+            {
+                await exec2.ExecuteNonQueryAsync();
+            }
+
+            Assert.Equal(1, await ReadTranCountAsync(connection));
+        }
+        finally
+        {
+            await CleanUpAnyOpenTransactionAsync(connection);
+        }
+
+        Assert.Single(Scan(nestedBody));
+        Assert.Single(Scan(whileBody));
+    }
 }
