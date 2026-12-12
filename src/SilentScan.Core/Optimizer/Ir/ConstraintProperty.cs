@@ -104,6 +104,46 @@ public sealed class ConstraintProperty
         return new ConstraintProperty(result, false);
     }
 
+    public ConstraintProperty KeepOnly(ColRefSet cols)
+    {
+        if (IsContradiction)
+        {
+            return this;
+        }
+
+        var next = new Dictionary<ColRefId, ConstraintDomain>();
+        foreach (var (col, dom) in _domains)
+        {
+            if (cols.Contains(col))
+            {
+                next[col] = dom;
+            }
+        }
+
+        return new ConstraintProperty(next, false);
+    }
+
+    public ConstraintProperty Remap(IReadOnlyDictionary<ColRefId, ColRefId> map)
+    {
+        ArgumentNullException.ThrowIfNull(map);
+
+        if (IsContradiction)
+        {
+            return this;
+        }
+
+        var result = Empty;
+        foreach (var (col, dom) in _domains)
+        {
+            if (map.TryGetValue(col, out var target))
+            {
+                result = result.Constrain(target, dom);
+            }
+        }
+
+        return result;
+    }
+
     public bool Implies(ConstraintProperty target)
     {
         ArgumentNullException.ThrowIfNull(target);

@@ -465,13 +465,10 @@ public static class QueryNormalizer
                     return EmptyConstTable(props.OutputCols);
                 }
 
-                if (catalog is not null && child is RelGet get)
+                var childConstraints = ExtractSubtreeConstraints(child, colTable, catalog);
+                if (childConstraints.Intersect(predProp).PropagateEquivalences(childProps.EquivalenceClasses).IsContradiction)
                 {
-                    var tableConstraintProp = ConstraintProperty.ExtractFromTableConstraints(catalog, get.Table, get.ColumnBindings, colTable);
-                    if (tableConstraintProp.Intersect(predProp).IsContradiction)
-                    {
-                        return EmptyConstTable(props.OutputCols);
-                    }
+                    return EmptyConstTable(props.OutputCols);
                 }
 
                 return sel with { Child = child };
@@ -599,15 +596,58 @@ public static class QueryNormalizer
         RelSelect sel =>
             ExtractSubtreeConstraints(sel.Child, colTable, catalog)
                 .Intersect(ConstraintProperty.ExtractFromScalar(sel.Predicate, LogicalPropertyDeriver.Derive(sel.Child, colTable).EquivalenceClasses, colTable)),
-        RelProject proj => ExtractSubtreeConstraints(proj.Child, colTable, catalog),
+        RelProject proj => ExtractProjectConstraints(proj, colTable, catalog),
         RelSort sort => ExtractSubtreeConstraints(sort.Child, colTable, catalog),
         RelTop top => ExtractSubtreeConstraints(top.Child, colTable, catalog),
         RelSpool spool => ExtractSubtreeConstraints(spool.Child, colTable, catalog),
         RelJoin { Kind: JoinKind.Inner or JoinKind.LeftSemi or JoinKind.RightSemi } join =>
             ExtractSubtreeConstraints(join.Left, colTable, catalog)
                 .Intersect(ExtractSubtreeConstraints(join.Right, colTable, catalog)),
+        RelJoin { Kind: JoinKind.LeftOuter or JoinKind.LeftAntiSemi } join =>
+            ExtractSubtreeConstraints(join.Left, colTable, catalog),
+        RelJoin { Kind: JoinKind.RightOuter or JoinKind.RightAntiSemi } join =>
+            ExtractSubtreeConstraints(join.Right, colTable, catalog),
+        RelGroupBy gb when !gb.HasGroupingSets =>
+            ExtractSubtreeConstraints(gb.Child, colTable, catalog).KeepOnly(ColRefSet.From(gb.GroupByCols)),
+        RelUnionAll union =>
+            ExtractUnionConstraints(union, colTable, catalog),
         _ => ConstraintProperty.Empty,
     };
+
+    private static ConstraintProperty ExtractProjectConstraints(RelProject proj, ColRefTable colTable, DatabaseCatalog? catalog)
+    {
+        var child = ExtractSubtreeConstraints(proj.Child, colTable, catalog);
+        if (child.IsContradiction)
+        {
+            return child;
+        }
+
+        var result = child.KeepOnly(ColRefSet.From(proj.OutputCols));
+        foreach (var a in proj.Assignments)
+        {
+            if (a.Expression is ScaColRef src && child.Domains.TryGetValue(src.ColRef, out var dom))
+            {
+                result = result.Constrain(a.OutputCol, dom);
+            }
+        }
+
+        return result;
+    }
+
+    private static ConstraintProperty ExtractUnionConstraints(RelUnionAll union, ColRefTable colTable, DatabaseCatalog? catalog)
+    {
+        var leftMap = new Dictionary<ColRefId, ColRefId>(union.ColumnMappings.Count);
+        var rightMap = new Dictionary<ColRefId, ColRefId>(union.ColumnMappings.Count);
+        foreach (var m in union.ColumnMappings)
+        {
+            leftMap[m.LeftCol] = m.OutputCol;
+            rightMap[m.RightCol] = m.OutputCol;
+        }
+
+        var leftConstraints = ExtractSubtreeConstraints(union.Left, colTable, catalog).Remap(leftMap);
+        var rightConstraints = ExtractSubtreeConstraints(union.Right, colTable, catalog).Remap(rightMap);
+        return leftConstraints.Union(rightConstraints);
+    }
 
     private static RelOp FoldJoinOnEmpty(RelJoin join, LogicalProperties joinProps, ColRefTable colTable, DatabaseCatalog? catalog)
     {
