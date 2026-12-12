@@ -23,6 +23,7 @@ public static partial class CatalogBuilder
             ? new Collation(manifestTempdbCollation, CollationSource.DatabaseDefaultFromManifest)
             : null;
         catalog.IsAnsiNullDefaultOn = manifestAnsiNullDefaultOn;
+        catalog.IsLedgerEnabled = FindDatabaseLedgerEnabled(results);
 
         if (knownTables is not null)
         {
@@ -176,6 +177,42 @@ public static partial class CatalogBuilder
         }
 
         return found;
+    }
+
+    private static bool FindDatabaseLedgerEnabled(IReadOnlyList<SqlParseResult> results)
+    {
+        var enabled = false;
+        foreach (var result in results)
+        {
+            if (result.Fragment is not TSqlScript script)
+            {
+                continue;
+            }
+
+            foreach (var statement in script.Batches.SelectMany(b => b.Statements))
+            {
+                var options = statement switch
+                {
+                    CreateDatabaseStatement createDb => createDb.Options,
+                    AlterDatabaseSetStatement alterDb => alterDb.Options,
+                    _ => null,
+                };
+                if (options is null)
+                {
+                    continue;
+                }
+
+                foreach (var opt in options.OfType<OnOffDatabaseOption>())
+                {
+                    if (opt.OptionKind == DatabaseOptionKind.Ledger)
+                    {
+                        enabled = opt.OptionState == OptionState.On;
+                    }
+                }
+            }
+        }
+
+        return enabled;
     }
 
     private enum BuildPhase
@@ -1192,7 +1229,7 @@ public static partial class CatalogBuilder
             columns = ApplyPrimaryKeyNotNull(columns, allIndexes);
             DemoteDisplacedClusteredPrimaryKey(allIndexes);
             AddGraphPseudoColumns(columns, createTable);
-            AddLedgerColumns(columns, createTable);
+            AddLedgerColumns(columns, createTable, isTemp, schema, catalog.IsLedgerEnabled);
 
             var table = new CatalogTable(
                 schema,
@@ -1521,22 +1558,39 @@ public static partial class CatalogBuilder
             return indexes;
         }
 
-        private static void AddLedgerColumns(List<CatalogColumn> columns, CreateTableStatement createTable)
+        private static void AddLedgerColumns(List<CatalogColumn> columns, CreateTableStatement createTable, bool isTemp, string? schema, bool databaseLedgerEnabled)
         {
-            if (createTable.Options.OfType<LedgerTableOption>().FirstOrDefault(o => o.OptionState == OptionState.On) is not { } ledger)
+            var explicitLedger = createTable.Options.OfType<LedgerTableOption>().FirstOrDefault();
+            if (explicitLedger is { OptionState: OptionState.Off })
+            {
+                return;
+            }
+
+            var appendOnly = false;
+            if (explicitLedger is { OptionState: OptionState.On })
+            {
+                appendOnly = explicitLedger.AppendOnly == OptionState.On;
+            }
+            else if (!databaseLedgerEnabled
+                || isTemp
+                || string.Equals(schema, "sys", StringComparison.OrdinalIgnoreCase)
+                || createTable.AsNode
+                || createTable.AsEdge
+                || createTable.AsFileTable
+                || IsMemoryOptimizedTable(createTable.Options))
             {
                 return;
             }
 
             var bigIntType = new SqlType(SqlTypeCategory.BigInt);
             AddColumnIfMissing(columns, "ledger_start_transaction_id", bigIntType, isNullable: false);
-            if (ledger.AppendOnly != OptionState.On)
+            if (!appendOnly)
             {
                 AddColumnIfMissing(columns, "ledger_end_transaction_id", bigIntType, isNullable: true);
             }
 
             AddColumnIfMissing(columns, "ledger_start_sequence_number", bigIntType, isNullable: false);
-            if (ledger.AppendOnly != OptionState.On)
+            if (!appendOnly)
             {
                 AddColumnIfMissing(columns, "ledger_end_sequence_number", bigIntType, isNullable: true);
             }

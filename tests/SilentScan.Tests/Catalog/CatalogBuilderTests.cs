@@ -2386,4 +2386,35 @@ public sealed class CatalogBuilderTests
         Assert.Equal(SilentScan.Core.TypeInference.SqlTypeCategory.BigInt, appendOnly.FindColumn("ledger_start_sequence_number", catalog.IdentifierComparer)?.Type?.Category);
         Assert.Null(appendOnly.FindColumn("ledger_end_sequence_number", catalog.IdentifierComparer));
     }
+
+    [Fact]
+    public void Build_DatabaseLevelLedger_ImplicitlySynthesizesLedgerColumns()
+    {
+        var parsed = SqlScriptParser.ParseText("db_ledger.sql", """
+            CREATE DATABASE LedgerDb WITH LEDGER = ON;
+            GO
+            CREATE TABLE dbo.ImplicitLedger (Id INT NOT NULL PRIMARY KEY);
+            GO
+            CREATE TABLE dbo.ExplicitOptOut (Id INT NOT NULL PRIMARY KEY) WITH (LEDGER = OFF);
+            GO
+            CREATE TABLE #TempTable (Id INT NOT NULL);
+            GO
+            CREATE TABLE dbo.GraphNode (Id INT NOT NULL) AS NODE;
+            """);
+        Assert.False(parsed.HasErrors);
+
+        var catalog = CatalogBuilder.Build([parsed]);
+
+        var implicitTable = catalog.Find("dbo.ImplicitLedger")!;
+        Assert.Equal(SilentScan.Core.TypeInference.SqlTypeCategory.BigInt, implicitTable.FindColumn("ledger_start_transaction_id", catalog.IdentifierComparer)?.Type?.Category);
+        Assert.Equal(SilentScan.Core.TypeInference.SqlTypeCategory.BigInt, implicitTable.FindColumn("ledger_end_transaction_id", catalog.IdentifierComparer)?.Type?.Category);
+        Assert.Equal(SilentScan.Core.TypeInference.SqlTypeCategory.BigInt, implicitTable.FindColumn("ledger_start_sequence_number", catalog.IdentifierComparer)?.Type?.Category);
+        Assert.Equal(SilentScan.Core.TypeInference.SqlTypeCategory.BigInt, implicitTable.FindColumn("ledger_end_sequence_number", catalog.IdentifierComparer)?.Type?.Category);
+
+        var optOut = catalog.Find("dbo.ExplicitOptOut")!;
+        Assert.Null(optOut.FindColumn("ledger_start_transaction_id", catalog.IdentifierComparer));
+
+        var graphNode = catalog.Find("dbo.GraphNode")!;
+        Assert.Null(graphNode.FindColumn("ledger_start_transaction_id", catalog.IdentifierComparer));
+    }
 }

@@ -629,6 +629,8 @@ public sealed class DatabaseCatalog
 
     public bool? IsAnsiNullDefaultOn { get; set; }
 
+    public bool IsLedgerEnabled { get; set; }
+
     public bool? IsLocalCursorDefault { get; set; }
 
     public bool? IsReadCommittedSnapshotOn { get; set; }
