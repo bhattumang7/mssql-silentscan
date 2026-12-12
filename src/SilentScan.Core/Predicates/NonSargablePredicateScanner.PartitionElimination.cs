@@ -91,7 +91,7 @@ public static partial class NonSargablePredicateScanner
 
         private void RecordPartitionCandidate(ScalarExpression expression, ScopeChain scopeChain, ModuleWalker walker)
         {
-            if (_partitionLeaf is null || WrappedColumn(expression) is not { } wrapped || !IsEligiblePartitionOperand(expression))
+            if (_partitionLeaf is null || WrappedColumn(expression) is not { } wrapped || !IsEligiblePartitionOperand(expression, scopeChain, walker))
             {
                 return;
             }
@@ -191,9 +191,27 @@ public static partial class NonSargablePredicateScanner
                 return first;
             }
 
-            return IsColumnFree(comparison.FirstExpression)
-                ? ClassifySide(comparison.SecondExpression, [comparison.FirstExpression], scopeChain, walker)
-                : NotPartitioned;
+            if (IsColumnFree(comparison.FirstExpression) && ClassifySide(comparison.SecondExpression, [comparison.FirstExpression], scopeChain, walker) is { Kind: not PartitionLeafKind.Other } second)
+            {
+                return second;
+            }
+
+            if (comparison.ComparisonType == BooleanComparisonType.Equals)
+            {
+                if (IsColocatedJoinPartner(comparison.FirstExpression, comparison.SecondExpression, scopeChain, walker)
+                    && ClassifySide(comparison.FirstExpression, [comparison.SecondExpression], scopeChain, walker) is { Kind: not PartitionLeafKind.Other } joinFirst)
+                {
+                    return joinFirst;
+                }
+
+                if (IsColocatedJoinPartner(comparison.SecondExpression, comparison.FirstExpression, scopeChain, walker)
+                    && ClassifySide(comparison.SecondExpression, [comparison.FirstExpression], scopeChain, walker) is { Kind: not PartitionLeafKind.Other } joinSecond)
+                {
+                    return joinSecond;
+                }
+            }
+
+            return NotPartitioned;
         }
 
         private PartitionLeafClass ClassifySide(ScalarExpression side, IReadOnlyList<ScalarExpression> others, ScopeChain scopeChain, ModuleWalker walker)
@@ -310,7 +328,7 @@ public static partial class NonSargablePredicateScanner
                 && ConvertSeekability.IsSameOutputType(targetType, columnType);
         }
 
-        private bool IsEligiblePartitionOperand(ScalarExpression expression)
+        private bool IsEligiblePartitionOperand(ScalarExpression expression, ScopeChain scopeChain, ModuleWalker walker)
         {
             if (_partitionLeaf is not BooleanExpression leaf || !IsPartitionLeafInScope(leaf))
             {
@@ -320,8 +338,12 @@ public static partial class NonSargablePredicateScanner
             return leaf switch
             {
                 BooleanComparisonExpression { ComparisonType: BooleanComparisonType.Equals or BooleanComparisonType.LessThan or BooleanComparisonType.GreaterThan or BooleanComparisonType.LessThanOrEqualTo or BooleanComparisonType.GreaterThanOrEqualTo } comparison
-                    => (IsSide(comparison.FirstExpression, expression) && IsColumnFree(comparison.SecondExpression))
-                        || (IsSide(comparison.SecondExpression, expression) && IsColumnFree(comparison.FirstExpression)),
+                    => (IsSide(comparison.FirstExpression, expression)
+                            && (IsColumnFree(comparison.SecondExpression)
+                                || (comparison.ComparisonType == BooleanComparisonType.Equals && IsColocatedJoinPartner(expression, comparison.SecondExpression, scopeChain, walker))))
+                        || (IsSide(comparison.SecondExpression, expression)
+                            && (IsColumnFree(comparison.FirstExpression)
+                                || (comparison.ComparisonType == BooleanComparisonType.Equals && IsColocatedJoinPartner(expression, comparison.FirstExpression, scopeChain, walker)))),
                 BooleanTernaryExpression { TernaryExpressionType: BooleanTernaryExpressionType.Between } between
                     => IsSide(between.FirstExpression, expression) && IsColumnFree(between.SecondExpression) && IsColumnFree(between.ThirdExpression),
                 InPredicate { NotDefined: false, Subquery: null } inList
@@ -329,6 +351,69 @@ public static partial class NonSargablePredicateScanner
                 _ => false,
             };
         }
+
+        private bool IsColocatedJoinPartner(ScalarExpression candidateSide, ScalarExpression otherSide, ScopeChain scopeChain, ModuleWalker walker)
+        {
+            var candidateCol = UnwrapParentheses(candidateSide) as ColumnReferenceExpression is { } bareCol
+                ? (Ref: bareCol, Name: ColumnName(bareCol))
+                : WrappedColumn(UnwrapParentheses(candidateSide)) is { } wrappedCol
+                    ? (wrappedCol.Ref, Name: (string?)wrappedCol.Name)
+                    : default;
+            if (candidateCol.Ref is null || candidateCol.Name is null
+                || ResolvePartitionColumn(candidateCol.Ref, candidateCol.Name, scopeChain, walker) is not { } p1)
+            {
+                return false;
+            }
+
+            if (UnwrapParentheses(otherSide) is not ColumnReferenceExpression otherColRef
+                || ColumnName(otherColRef) is not { } otherColName)
+            {
+                return false;
+            }
+
+            var (otherTable, _, _) = ResolveIndexInfo(otherColRef, scopeChain, walker);
+            if (otherTable is null || catalog.IdentifierComparer.Equals(p1.Table, otherTable))
+            {
+                return false;
+            }
+
+            return HasBareFilterOnColumn(otherColName, otherTable, scopeChain, walker);
+        }
+
+        private bool HasBareFilterOnColumn(string columnName, string tableQualifiedName, ScopeChain scopeChain, ModuleWalker walker)
+        {
+            foreach (var conjunct in _conjuncts)
+            {
+                switch (UnwrapBooleanParentheses(conjunct))
+                {
+                    case BooleanComparisonExpression
+                        {
+                            ComparisonType: BooleanComparisonType.Equals or BooleanComparisonType.LessThan or BooleanComparisonType.GreaterThan
+                                or BooleanComparisonType.LessThanOrEqualTo or BooleanComparisonType.GreaterThanOrEqualTo,
+                        } cmp
+                        when (IsBareColumnInTable(cmp.FirstExpression, columnName, tableQualifiedName, scopeChain, walker) && IsColumnFree(cmp.SecondExpression))
+                            || (IsBareColumnInTable(cmp.SecondExpression, columnName, tableQualifiedName, scopeChain, walker) && IsColumnFree(cmp.FirstExpression)):
+                        return true;
+                    case BooleanTernaryExpression { TernaryExpressionType: BooleanTernaryExpressionType.Between } between
+                        when IsBareColumnInTable(between.FirstExpression, columnName, tableQualifiedName, scopeChain, walker)
+                            && IsColumnFree(between.SecondExpression) && IsColumnFree(between.ThirdExpression):
+                        return true;
+                    case InPredicate { NotDefined: false, Subquery: null } inList
+                        when IsBareColumnInTable(inList.Expression, columnName, tableQualifiedName, scopeChain, walker)
+                            && inList.Values.All(IsColumnFree):
+                        return true;
+                }
+            }
+
+            return false;
+        }
+
+        private bool IsBareColumnInTable(ScalarExpression expression, string columnName, string tableQualifiedName, ScopeChain scopeChain, ModuleWalker walker) =>
+            UnwrapParentheses(expression) is ColumnReferenceExpression colRef
+            && ColumnName(colRef) is { } name
+            && catalog.IdentifierComparer.Equals(name, columnName)
+            && ResolveIndexInfo(colRef, scopeChain, walker).TableQualifiedName is { } resolvedTable
+            && catalog.IdentifierComparer.Equals(resolvedTable, tableQualifiedName);
 
         private static bool IsSide(ScalarExpression side, ScalarExpression expression) => ReferenceEquals(UnwrapParentheses(side), expression);
 
