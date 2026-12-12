@@ -1048,6 +1048,13 @@ public static class TypedPredicateExtractor
                 return;
             }
 
+            if (node.ReturnType is [var returnTypeRef]
+                && SqlTypeReferenceResolver.Resolve(returnTypeRef, null, catalog.TypeAliases) is { } returningType
+                && (returningType.IsMax || !returningType.IsStringFamily))
+            {
+                return;
+            }
+
             CheckLongArgument(node.Parameters[0], WriteLossKind.JsonValueNull, JsonValueCap, walker);
         }
 

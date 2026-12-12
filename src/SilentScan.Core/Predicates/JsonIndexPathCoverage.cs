@@ -10,10 +10,17 @@ internal static class JsonIndexPathCoverage
 
     public static string? QueriedPath(FunctionCall call)
     {
-        if (call.FunctionName.Value.Equals("JSON_CONTAINS", StringComparison.OrdinalIgnoreCase)
-            && call.Parameters is [_, _, StringLiteral containsPath, ..])
+        if (call.FunctionName.Value.Equals("JSON_CONTAINS", StringComparison.OrdinalIgnoreCase))
         {
-            return containsPath.Value;
+            if (call.Parameters is [_, _, StringLiteral containsPath, ..])
+            {
+                return containsPath.Value;
+            }
+
+            if (call.Parameters.Count == 2)
+            {
+                return "$[*]";
+            }
         }
 
         if (call.FunctionName.Value.Equals("JSON_VALUE", StringComparison.OrdinalIgnoreCase)
@@ -54,6 +61,11 @@ internal static class JsonIndexPathCoverage
         }
 
         if (comparisonType is BooleanComparisonType.NotEqualToBrackets or BooleanComparisonType.NotEqualToExclamation)
+        {
+            return false;
+        }
+
+        if (QueriedPath(call) is { } path && path.Contains('[', StringComparison.Ordinal))
         {
             return false;
         }

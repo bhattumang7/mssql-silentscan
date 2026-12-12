@@ -38,5 +38,6 @@ public sealed class Tier1JsonIndexPathNotCoveredPairedOracleTests : RuleOracle
     [
         new(new("listed-path", Listed, "SELECT Id, Pad FROM dbo.T WHERE JSON_CONTAINS(D, 'k7', '$.a') = 1;"), Contains),
         new(new("index-over-the-whole-document", Whole, "SELECT Id, Pad FROM dbo.T WHERE JSON_CONTAINS(D, 'k7', '$.b') = 1;"), Contains, OwnSetup: true),
+        new(new("omitted-path-whole-index", Whole, "SELECT Id, Pad FROM dbo.T WHERE JSON_CONTAINS(D, 'k7') = 1;"), Contains, OwnSetup: true),
     ];
 }
