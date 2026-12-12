@@ -29,6 +29,8 @@ public sealed class Tier1DateFunctionPairedOracleTests : RuleOracle
     protected override IReadOnlyList<OracleCase> FiringCases { get; } =
     [
         new(Wrapped, Setup, "SELECT Id FROM dbo.T WHERE YEAR(X) = 2020;"),
+        new("eomonth-on-column", Setup, "SELECT Id FROM dbo.T WHERE EOMONTH(X) = '2020-06-30';", Wrapped),
+        new("datetrunc-on-column", Setup, "SELECT Id FROM dbo.T WHERE DATETRUNC(MONTH, X) = '2020-06-01';", Wrapped),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =

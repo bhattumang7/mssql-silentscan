@@ -186,8 +186,10 @@ public static partial class NonSargablePredicateScanner
             {
                 IEnumerable<ColumnProvenance.BaseColumn> columns = conjunct switch
                 {
-                    BooleanComparisonExpression { ComparisonType: BooleanComparisonType.Equals or BooleanComparisonType.LessThan or BooleanComparisonType.GreaterThan or BooleanComparisonType.LessThanOrEqualTo or BooleanComparisonType.GreaterThanOrEqualTo } comparison
+                    BooleanComparisonExpression { ComparisonType: BooleanComparisonType.Equals or BooleanComparisonType.LessThan or BooleanComparisonType.GreaterThan or BooleanComparisonType.LessThanOrEqualTo or BooleanComparisonType.GreaterThanOrEqualTo or BooleanComparisonType.IsNotDistinctFrom } comparison
                         => BaseColumnResolver.ResolveAgainstColumnFreeSide(comparison, sourcePath, scopeChain, catalog),
+                    DistinctPredicate { IsNot: true } distinct
+                        => BaseColumnResolver.ResolveAgainstColumnFreeSide(distinct.FirstExpression, distinct.SecondExpression, sourcePath, scopeChain, catalog),
                     BooleanTernaryExpression { TernaryExpressionType: BooleanTernaryExpressionType.Between } between
                         when IsColumnFree(between.SecondExpression) && IsColumnFree(between.ThirdExpression)
                             && BaseColumnResolver.ResolveBaseColumn(between.FirstExpression, sourcePath, scopeChain, catalog) is { } resolved
@@ -195,7 +197,8 @@ public static partial class NonSargablePredicateScanner
                     _ => [],
                 };
 
-                var isEquality = conjunct is BooleanComparisonExpression { ComparisonType: BooleanComparisonType.Equals };
+                var isEquality = conjunct is BooleanComparisonExpression { ComparisonType: BooleanComparisonType.Equals or BooleanComparisonType.IsNotDistinctFrom }
+                    or DistinctPredicate { IsNot: true };
                 foreach (var column in columns)
                 {
                     result.Add((column.TableQualifiedName, column.ColumnName));

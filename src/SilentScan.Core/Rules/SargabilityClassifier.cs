@@ -7,7 +7,7 @@ public static class SargabilityClassifier
 {
     private static readonly HashSet<string> DateFunctionNames = new(StringComparer.OrdinalIgnoreCase)
     {
-        "YEAR", "MONTH", "DAY", "DATEPART", "DATEDIFF", "DATEADD", "DATENAME",
+        "YEAR", "MONTH", "DAY", "DATEPART", "DATEDIFF", "DATEDIFF_BIG", "DATEADD", "DATENAME", "DATETRUNC", "DATE_BUCKET", "EOMONTH",
     };
 
     public static bool IsDateFunction(string functionName) => DateFunctionNames.Contains(functionName);

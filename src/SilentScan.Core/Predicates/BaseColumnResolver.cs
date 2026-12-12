@@ -64,12 +64,18 @@ internal static class BaseColumnResolver
     public static IEnumerable<ColumnProvenance.BaseColumn> ResolveAgainstColumnFreeSide(
         BooleanComparisonExpression predicate, string sourcePath,
         IReadOnlyList<(IReadOnlyDictionary<string, ScopeEntry> ByAlias, IReadOnlyList<ScopeEntry> Ordered)> scopeChain,
+        DatabaseCatalog? catalog = null) =>
+        ResolveAgainstColumnFreeSide(predicate.FirstExpression, predicate.SecondExpression, sourcePath, scopeChain, catalog);
+
+    public static IEnumerable<ColumnProvenance.BaseColumn> ResolveAgainstColumnFreeSide(
+        ScalarExpression first, ScalarExpression second, string sourcePath,
+        IReadOnlyList<(IReadOnlyDictionary<string, ScopeEntry> ByAlias, IReadOnlyList<ScopeEntry> Ordered)> scopeChain,
         DatabaseCatalog? catalog = null)
     {
         var sides = new[]
         {
-            (Column: predicate.FirstExpression, Other: predicate.SecondExpression),
-            (Column: predicate.SecondExpression, Other: predicate.FirstExpression),
+            (Column: first, Other: second),
+            (Column: second, Other: first),
         };
 
         foreach (var (column, other) in sides)
