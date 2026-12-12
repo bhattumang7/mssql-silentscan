@@ -63,7 +63,9 @@ public sealed class GroupByToAggregateRule : IEngineRule
                 }
             }
 
-            var streamChild = context.OptimizeChild(childId, new RequiredProperties(sortKeys, parallel));
+            var streamChild = gb.GroupByCols.Count > 0 || !parallel
+                ? context.OptimizeChild(childId, new RequiredProperties(sortKeys, parallel))
+                : null;
             if (streamChild is not null)
             {
                 var streamCost = OperatorCostModel.CostStreamAggregate(

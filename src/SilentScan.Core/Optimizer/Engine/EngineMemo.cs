@@ -345,7 +345,11 @@ public sealed class EngineMemo
 
         var child = _groups[childId];
         var props = LogicalPropertyDeriver.DeriveGroupBy(
-            child.Properties, ColRefSet.From(gb.GroupByCols), ColRefSet.From(gb.OutputCols), gb.HasGroupingSets);
+            child.Properties,
+            ColRefSet.From(gb.GroupByCols),
+            ColRefSet.From(gb.OutputCols),
+            gb.HasGroupingSets,
+            gb.AggInputCols is not null ? ColRefSet.From(gb.AggInputCols) : ColRefSet.Empty);
 
         var (estRows, outStats) = GroupByAndSetOpCeCalculator.EstimateGroupBy(
             child.Stats, gb.GroupByCols, gb.HasGroupingSets, ceOptions);

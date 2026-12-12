@@ -679,4 +679,31 @@ public sealed class BuiltinRegistryTests
 
         Assert.Equal("non-literal-expression:cast-target-not-pinned", FailReason(result));
     }
+
+    [Theory]
+    [InlineData("LEFT")]
+    [InlineData("RIGHT")]
+    [InlineData("SUBSTRING")]
+    [InlineData("REPLICATE")]
+    [InlineData("STUFF")]
+    public void UnderSuppliedHoleCall_FailsInsteadOfThrowing(string functionName)
+    {
+        var result = BuiltinRegistry.Fold(Call(functionName, new BuiltinArgument.Hole(NVarChar50, HoleKind.UntypedParameter)));
+
+        Assert.IsType<BuiltinFoldResult.Fail>(result);
+    }
+
+    [Theory]
+    [InlineData("UPPER")]
+    [InlineData("LOWER")]
+    [InlineData("LTRIM")]
+    [InlineData("RTRIM")]
+    [InlineData("REVERSE")]
+    [InlineData("STR")]
+    public void ZeroArgHoleCall_FailsInsteadOfThrowing(string functionName)
+    {
+        var result = BuiltinRegistry.Fold(Call(functionName));
+
+        Assert.IsType<BuiltinFoldResult.Fail>(result);
+    }
 }

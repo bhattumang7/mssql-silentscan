@@ -176,7 +176,9 @@ public static class BuiltinRegistry
     private static BuiltinSpec StuffSpec() => new(
         "STUFF",
         Evaluate: StuffEvaluate,
-        HoleTransfer: PassThroughSingleArgumentType,
+        HoleTransfer: call => call.Arguments.Count != 4
+            ? new BuiltinFoldResult.Fail(NonLiteralFunctionCall)
+            : PassThroughSingleArgumentType(call),
         ReturnType: null,
         ReturnKind: default,
         UnconditionalFailReason: null);
@@ -282,19 +284,25 @@ public static class BuiltinRegistry
         ReturnKind: default,
         UnconditionalFailReason: null);
 
-    private static BuiltinFoldResult PassThroughSingleArgumentType(BuiltinCall call) => call.Arguments[0] switch
-    {
-        BuiltinArgument.Hole hole => BuiltinFoldResult.OkHole(hole.Type, call.Site, hole.Kind),
-        BuiltinArgument.Unresolved { Type: { } declaredType } => BuiltinFoldResult.OkHole(declaredType, call.Site, HoleKind.ArgumentIndependentReturnType),
-        _ => UnresolvedOrGeneric([call.Arguments[0]]),
-    };
+    private static BuiltinFoldResult PassThroughSingleArgumentType(BuiltinCall call) =>
+        call.Arguments.Count == 0
+            ? new BuiltinFoldResult.Fail(NonLiteralFunctionCall)
+            : call.Arguments[0] switch
+            {
+                BuiltinArgument.Hole hole => BuiltinFoldResult.OkHole(hole.Type, call.Site, hole.Kind),
+                BuiltinArgument.Unresolved { Type: { } declaredType } => BuiltinFoldResult.OkHole(declaredType, call.Site, HoleKind.ArgumentIndependentReturnType),
+                _ => UnresolvedOrGeneric([call.Arguments[0]]),
+            };
 
-    private static BuiltinFoldResult PassThroughSourceType(BuiltinCall call, params ReadOnlySpan<BuiltinArgument> otherArguments) => call.Arguments[0] switch
-    {
-        BuiltinArgument.Hole hole => BuiltinFoldResult.OkHole(hole.Type, call.Site, hole.Kind),
-        BuiltinArgument.Unresolved { Type: { } declaredType } => BuiltinFoldResult.OkHole(declaredType, call.Site, HoleKind.ArgumentIndependentReturnType),
-        _ => UnresolvedOrGeneric([.. otherArguments, call.Arguments[0]]),
-    };
+    private static BuiltinFoldResult PassThroughSourceType(BuiltinCall call, params ReadOnlySpan<BuiltinArgument> otherArguments) =>
+        call.Arguments.Count == 0
+            ? new BuiltinFoldResult.Fail(NonLiteralFunctionCall)
+            : call.Arguments[0] switch
+            {
+                BuiltinArgument.Hole hole => BuiltinFoldResult.OkHole(hole.Type, call.Site, hole.Kind),
+                BuiltinArgument.Unresolved { Type: { } declaredType } => BuiltinFoldResult.OkHole(declaredType, call.Site, HoleKind.ArgumentIndependentReturnType),
+                _ => UnresolvedOrGeneric([.. otherArguments, call.Arguments[0]]),
+            };
 
     private static BuiltinSpec Left() => LeftOrRight("LEFT", (input, length) => input[..length]);
 
@@ -333,9 +341,11 @@ public static class BuiltinRegistry
             return BuiltinFoldResult.OkText(repeated, call.Site);
         },
 
-        HoleTransfer: call => call.Arguments[1] is BuiltinArgument.Number { Value: < 0 }
-            ? new BuiltinFoldResult.Fail("non-literal-expression:replicate-negative-count")
-            : PassThroughSourceType(call, call.Arguments[1]),
+        HoleTransfer: call => call.Arguments.Count != 2
+            ? new BuiltinFoldResult.Fail(NonLiteralFunctionCall)
+            : call.Arguments[1] is BuiltinArgument.Number { Value: < 0 }
+                ? new BuiltinFoldResult.Fail("non-literal-expression:replicate-negative-count")
+                : PassThroughSourceType(call, call.Arguments[1]),
         ReturnType: null,
         ReturnKind: default,
         UnconditionalFailReason: null);
@@ -784,9 +794,11 @@ public static class BuiltinRegistry
                 : BuiltinFoldResult.OkText(slice(input, Math.Min(length, input.Length)), call.Site);
         },
 
-        HoleTransfer: call => call.Arguments[1] is BuiltinArgument.Number { Value: < 0 }
-            ? new BuiltinFoldResult.Fail(NegativeLength)
-            : PassThroughSourceType(call, call.Arguments[1]),
+        HoleTransfer: call => call.Arguments.Count != 2
+            ? new BuiltinFoldResult.Fail(NonLiteralFunctionCall)
+            : call.Arguments[1] is BuiltinArgument.Number { Value: < 0 }
+                ? new BuiltinFoldResult.Fail(NegativeLength)
+                : PassThroughSourceType(call, call.Arguments[1]),
         ReturnType: null,
         ReturnKind: default,
         UnconditionalFailReason: null);
@@ -826,6 +838,11 @@ public static class BuiltinRegistry
 
         HoleTransfer: call =>
         {
+            if (call.Arguments.Count != 3)
+            {
+                return new BuiltinFoldResult.Fail(NonLiteralFunctionCall);
+            }
+
             return call.Arguments[2] is BuiltinArgument.Number { Value: < 0 }
                 ? new BuiltinFoldResult.Fail(NegativeLength)
                 : PassThroughSourceType(call, call.Arguments[1], call.Arguments[2]);
@@ -1070,13 +1087,22 @@ public static class BuiltinRegistry
                 return new BuiltinFoldResult.Fail("non-literal-expression:str-length-out-of-range");
             }
 
-            var formatted = Math.Round(numericValue, decimals, MidpointRounding.AwayFromZero)
-                .ToString($"F{decimals}", System.Globalization.CultureInfo.InvariantCulture);
+            var effectiveDecimals = Math.Min(decimals, 16);
+            var formatted = effectiveDecimals <= 15
+                ? Math.Round(numericValue, effectiveDecimals, MidpointRounding.AwayFromZero)
+                    .ToString($"F{effectiveDecimals}", System.Globalization.CultureInfo.InvariantCulture)
+                : Math.Round((decimal)numericValue, 16, MidpointRounding.AwayFromZero)
+                    .ToString("F16", System.Globalization.CultureInfo.InvariantCulture);
             var text = formatted.Length > length ? new string('*', length) : formatted.PadLeft(length);
             return BuiltinFoldResult.OkText(text, call.Site);
         },
         HoleTransfer: call =>
         {
+            if (call.Arguments.Count is < 1 or > 3)
+            {
+                return new BuiltinFoldResult.Fail(NonLiteralFunctionCall);
+            }
+
             int length;
             if (call.Arguments.Count >= 2)
             {

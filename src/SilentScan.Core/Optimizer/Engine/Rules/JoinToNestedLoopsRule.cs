@@ -176,7 +176,7 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
             yield break;
         }
 
-        var rightGet = EngineAccessHelper.FindBaseGet(rightGroup);
+        var (rightGet, innerFilter) = EngineAccessHelper.FindBaseGetWithFilter(rightGroup);
         if (rightGet is null || rightGet.TableHints?.ForceScan == true)
         {
             yield break;
@@ -229,6 +229,9 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
             var seekKind = index.IsClustered ? PhysicalOperatorKind.ClusteredIndexSeek : PhysicalOperatorKind.IndexSeek;
             var seekDesc = $"{(index.IsClustered ? "Clustered Index Seek" : "Index Seek")} ({index.Name ?? rightTable.QualifiedName})";
 
+            var innerResidual = innerFilter is not null
+                ? EngineCardinalityBridge.ToFilterPredicate(innerFilter, colRefs)
+                : null;
             var seekNode = new PhysicalPlanNode(
                 seekKind,
                 seekDesc,
@@ -239,6 +242,7 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
                 new PhysicalPlanMetadata(rightTable, index)
                 {
                     IsSeek = true,
+                    ResidualPredicate = innerResidual,
                     CorrelatedInnerRowsPerExec = innerRowsPerExec,
                     CorrelatedDistinctOuterKeys = distinctOuter,
                 });
@@ -246,7 +250,9 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
             var covers = EngineAccessHelper.IndexCovers(rightTable, index, requiredCols, colRefs);
             if (covers)
             {
-                yield return seekNode;
+                yield return innerFilter is not null && innerResidual is null
+                    ? WrapCorrelatedFilter(seekNode, innerRowsPerExec, rightGroup.AverageRowBytes, ctx)
+                    : seekNode;
                 continue;
             }
 
@@ -259,7 +265,7 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
                 seekNode.Cost.SpillIoCost + lookupCost.SpillIoCost,
                 0.0,
                 seekNode.Cost.EffectiveSubtreeIoCost + lookupCost.EffectiveSubtreeIoCost);
-            yield return new PhysicalPlanNode(
+            var lookupNode = new PhysicalPlanNode(
                 PhysicalOperatorKind.KeyLookup,
                 $"Key Lookup ({rightTable.QualifiedName})",
                 innerRowsPerExec,
@@ -271,9 +277,27 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
                     CorrelatedInnerRowsPerExec = innerRowsPerExec,
                     CorrelatedDistinctOuterKeys = distinctOuter,
                 });
+            yield return innerFilter is not null
+                ? WrapCorrelatedFilter(lookupNode, innerRowsPerExec, rightGroup.AverageRowBytes, ctx, innerResidual)
+                : lookupNode;
         }
 
         _ = outerPlan;
         _ = outerRows;
     }
+
+    private static PhysicalPlanNode WrapCorrelatedFilter(
+        PhysicalPlanNode child,
+        double outRows,
+        int avgRowBytes,
+        CostModelContext ctx,
+        IFilterPredicate? predicate = null) =>
+        new(
+            PhysicalOperatorKind.Filter,
+            "Filter",
+            outRows,
+            avgRowBytes,
+            OperatorCostModel.CostFilter(child.Cost, outRows, ctx),
+            [child],
+            new PhysicalPlanMetadata() { Predicate = predicate });
 }

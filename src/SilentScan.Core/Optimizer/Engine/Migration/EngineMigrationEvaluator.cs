@@ -54,11 +54,12 @@ public sealed class EngineMigrationEvaluator
         var baseOldCostCtx = CostModelContext.From(scaledCatalog, statementMaxDop, currentOptions.EffectiveCompatibilityLevel, batchModeDisabledByHint);
         var baseNewCostCtx = CostModelContext.From(scaledCatalog, statementMaxDop, targetOptions.EffectiveCompatibilityLevel, batchModeDisabledByHint);
         var nonParallel = EngineCostingPipeline.EvaluateParallelEligibility(normalized, scaledCatalog, baseOldCostCtx, bound.QueryHints);
+        var newNonParallel = EngineCostingPipeline.EvaluateParallelEligibility(normalized, scaledCatalog, baseNewCostCtx, bound.QueryHints);
 
         var oldCostCtx = nonParallel != EngineNonParallelReason.None
             ? baseOldCostCtx with { EffectiveDop = 1 }
             : baseOldCostCtx;
-        var newCostCtx = nonParallel != EngineNonParallelReason.None
+        var newCostCtx = newNonParallel != EngineNonParallelReason.None
             ? baseNewCostCtx with { EffectiveDop = 1 }
             : baseNewCostCtx;
 

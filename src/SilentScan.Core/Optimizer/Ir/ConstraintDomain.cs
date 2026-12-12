@@ -228,9 +228,21 @@ public sealed class ConstraintDomain
 
     public static ConstraintDomain FromBetween(object? low, object? high, bool isNot)
     {
-        if (low is null || high is null)
+        if (low is null && high is null)
         {
             return Contradiction;
+        }
+
+        if (low is null || high is null)
+        {
+            if (!isNot)
+            {
+                return Contradiction;
+            }
+
+            return low is null
+                ? FromComparison(ComparisonOperator.GreaterThan, high, isNullSafe: false)
+                : FromComparison(ComparisonOperator.LessThan, low, isNullSafe: false);
         }
 
         var interval = new ConstraintInterval(ConstraintBound.FromValue(low, true), ConstraintBound.FromValue(high, true));

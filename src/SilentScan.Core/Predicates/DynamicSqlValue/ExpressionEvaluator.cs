@@ -94,7 +94,7 @@ public static class ExpressionEvaluator
                 when string.Equals(substringName, FnSubstring, StringComparison.OrdinalIgnoreCase)
                     && string.Equals(lenName, "LEN", StringComparison.OrdinalIgnoreCase)
                     && string.Equals(sourceRef.Name, lenArgRef.Name, StringComparison.OrdinalIgnoreCase)
-                    && FoldInteger(startExpr, state, sourcePath, cap, out var substringStart)
+                    && FoldInteger(startExpr, state, sourcePath, cap, out var substringStart, catalog)
                     && substringStart >= 1
                     && TryTrimThroughAlternatives(Fold(sourceRef, state, sourcePath, cap, catalog), value => TrimByLen(value, substringStart - 1, blanks => Math.Max(0, blanks - (substringStart - 1)))) is { } trimmedFromStart:
 
@@ -108,7 +108,7 @@ public static class ExpressionEvaluator
                 when string.Equals(zeroStartSubstringName, FnSubstring, StringComparison.OrdinalIgnoreCase)
                     && string.Equals(zeroStartLenName, "LEN", StringComparison.OrdinalIgnoreCase)
                     && string.Equals(zeroStartSourceRef.Name, zeroStartLenArgRef.Name, StringComparison.OrdinalIgnoreCase)
-                    && FoldInteger(zeroStartExpr, state, sourcePath, cap, out var zeroStart)
+                    && FoldInteger(zeroStartExpr, state, sourcePath, cap, out var zeroStart, catalog)
                     && zeroStart == 0
                     && TryTrimThroughAlternatives(Fold(zeroStartSourceRef, state, sourcePath, cap, catalog), value => TrimByLen(value, 0, blanks => blanks + 1)) is { } trimmedForZeroStart:
 
@@ -127,9 +127,9 @@ public static class ExpressionEvaluator
                 when string.Equals(trailingSubstringName, FnSubstring, StringComparison.OrdinalIgnoreCase)
                     && string.Equals(trailingLenName, "LEN", StringComparison.OrdinalIgnoreCase)
                     && string.Equals(trailingSourceRef.Name, trailingLenArgRef.Name, StringComparison.OrdinalIgnoreCase)
-                    && FoldInteger(trailingStartExpr, state, sourcePath, cap, out var trailingStart)
+                    && FoldInteger(trailingStartExpr, state, sourcePath, cap, out var trailingStart, catalog)
                     && trailingStart == 1
-                    && FoldInteger(trimCountExpr, state, sourcePath, cap, out var trimCount)
+                    && FoldInteger(trimCountExpr, state, sourcePath, cap, out var trimCount, catalog)
                     && trimCount >= 0
                     && TryTrimThroughAlternatives(Fold(trailingSourceRef, state, sourcePath, cap, catalog), value => TrimByLen(value, 0, blanks => blanks + trimCount)) is { } trimmedFromEnd:
 
@@ -282,11 +282,6 @@ public static class ExpressionEvaluator
 
     private static string? TryFoldToKnownLiteralText(ScalarExpression expression, Dictionary<string, SqlTextValue> state, string sourcePath, int cap, DatabaseCatalog? catalog)
     {
-        if (expression is CoalesceExpression { Expressions.Count: > 0 } coalesce)
-        {
-            return TryFoldToKnownLiteralText(coalesce.Expressions[0], state, sourcePath, cap, catalog);
-        }
-
         var folded = Fold(expression, state, sourcePath, cap, catalog);
         return folded is SqlTextValue.Template template && template.Pieces.All(p => p is TemplatePiece.Lit)
             ? string.Concat(template.Pieces.Cast<TemplatePiece.Lit>().Select(l => l.Text))
@@ -584,12 +579,12 @@ public static class ExpressionEvaluator
 
         if (IntegerArgumentPositions.Contains((functionName.ToUpperInvariant(), index)))
         {
-            return FoldInteger(parameter, state, sourcePath, cap, out var value)
+            return FoldInteger(parameter, state, sourcePath, cap, out var value, catalog)
                 ? new BuiltinArgument.Number(value)
                 : new BuiltinArgument.Unresolved("non-literal-expression:function-call-argument-diverges", Span(sourcePath, parameter));
         }
 
-        if (AstUnwrap.Scalar(parameter) is IntegerLiteral && FoldInteger(parameter, state, sourcePath, cap, out var intValue))
+        if (AstUnwrap.Scalar(parameter) is IntegerLiteral && FoldInteger(parameter, state, sourcePath, cap, out var intValue, catalog))
         {
             return new BuiltinArgument.Number(intValue);
         }
@@ -658,7 +653,7 @@ public static class ExpressionEvaluator
         _ => new SqlTextValue.Tainted(NonLiteralOther, site),
     };
 
-    public static bool FoldInteger(ScalarExpression expression, Dictionary<string, SqlTextValue> state, string sourcePath, int cap, out int value)
+    public static bool FoldInteger(ScalarExpression expression, Dictionary<string, SqlTextValue> state, string sourcePath, int cap, out int value, DatabaseCatalog? catalog = null)
     {
         switch (expression)
         {
@@ -669,23 +664,23 @@ public static class ExpressionEvaluator
                 return true;
 
             case ParenthesisExpression paren:
-                return FoldInteger(paren.Expression, state, sourcePath, cap, out value);
+                return FoldInteger(paren.Expression, state, sourcePath, cap, out value, catalog);
 
             case UnaryExpression { UnaryExpressionType: UnaryExpressionType.Negative } unary
-                when FoldInteger(unary.Expression, state, sourcePath, cap, out var innerValue):
+                when FoldInteger(unary.Expression, state, sourcePath, cap, out var innerValue, catalog):
                 value = -innerValue;
                 return true;
 
             case UnaryExpression { UnaryExpressionType: UnaryExpressionType.Positive } unary:
-                return FoldInteger(unary.Expression, state, sourcePath, cap, out value);
+                return FoldInteger(unary.Expression, state, sourcePath, cap, out value, catalog);
 
             case BinaryExpression
             {
                 BinaryExpressionType: BinaryExpressionType.Add or BinaryExpressionType.Subtract
                     or BinaryExpressionType.BitwiseAnd or BinaryExpressionType.BitwiseOr or BinaryExpressionType.BitwiseXor,
             } binary
-                when FoldInteger(binary.FirstExpression, state, sourcePath, cap, out var left)
-                    && FoldInteger(binary.SecondExpression, state, sourcePath, cap, out var right):
+                when FoldInteger(binary.FirstExpression, state, sourcePath, cap, out var left, catalog)
+                    && FoldInteger(binary.SecondExpression, state, sourcePath, cap, out var right, catalog):
                 value = binary.BinaryExpressionType switch
                 {
                     BinaryExpressionType.Add => left + right,
@@ -698,7 +693,7 @@ public static class ExpressionEvaluator
 
             case FunctionCall { FunctionName.Value: var functionName } lenCall
                 when string.Equals(functionName, "LEN", StringComparison.OrdinalIgnoreCase) && lenCall.Parameters.Count == 1:
-                return TryFoldLenArgument(lenCall.Parameters[0], state, sourcePath, cap, out value);
+                return TryFoldLenArgument(lenCall.Parameters[0], state, sourcePath, cap, catalog, out value);
 
             default:
                 value = 0;
@@ -717,9 +712,9 @@ public static class ExpressionEvaluator
         return false;
     }
 
-    private static bool TryFoldLenArgument(ScalarExpression argument, Dictionary<string, SqlTextValue> state, string sourcePath, int cap, out int value)
+    private static bool TryFoldLenArgument(ScalarExpression argument, Dictionary<string, SqlTextValue> state, string sourcePath, int cap, DatabaseCatalog? catalog, out int value)
     {
-        var folded = Fold(argument, state, sourcePath, cap);
+        var folded = Fold(argument, state, sourcePath, cap, catalog);
         if (folded is not SqlTextValue.Template { Pieces.Count: > 0 } template || !template.Pieces.All(p => p is TemplatePiece.Lit))
         {
 
@@ -758,7 +753,7 @@ public static class ExpressionEvaluator
             {
                 var trimmedText = lit.Text[remaining..];
                 var tail = pieces.Skip(index + 1);
-                return (trimmedText.Length == 0 ? tail : tail.Prepend(new TemplatePiece.Lit(trimmedText, lit.Origin, PrefixLength: 0))).ToList();
+                return (trimmedText.Length == 0 ? tail : tail.Prepend(new TemplatePiece.Lit(trimmedText, lit.Origin, lit.PrefixLength))).ToList();
             }
 
             remaining -= lit.Text.Length;
@@ -767,11 +762,16 @@ public static class ExpressionEvaluator
 
         if (index < pieces.Count && pieces[index] is TemplatePiece.Choice choice)
         {
-            var trimmedAlternatives = choice.Alternatives
-                .Select(alternative => TrimLeadingFromPieces(alternative.Pieces, remaining))
-                .Where(trimmedAlternativePieces => trimmedAlternativePieces is not null)
-                .Select(trimmedAlternativePieces => new SqlTextValue.Template(trimmedAlternativePieces!))
-                .ToList();
+            var trimmedAlternatives = new List<SqlTextValue.Template>(choice.Alternatives.Count);
+            foreach (var alternative in choice.Alternatives)
+            {
+                if (TrimLeadingFromPieces(alternative.Pieces, remaining) is not { } trimmedAlternativePieces)
+                {
+                    return null;
+                }
+
+                trimmedAlternatives.Add(new SqlTextValue.Template(trimmedAlternativePieces));
+            }
 
             if (trimmedAlternatives.Count == 0)
             {

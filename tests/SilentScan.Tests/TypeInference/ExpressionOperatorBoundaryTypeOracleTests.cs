@@ -111,4 +111,30 @@ public sealed class ExpressionOperatorBoundaryTypeOracleTests
         Assert.True(compared > 1000);
         Assert.True(mismatches.Count == 0, $"{mismatches.Count} operand pairs differ from the engine:\n" + string.Join("\n", mismatches));
     }
+
+    [Theory]
+    [InlineData("SELECT LTRIM(CAST('a' AS VARCHAR(5000)), N' ');")]
+    [InlineData("SELECT REPLACE(CAST('a' AS VARCHAR(5000)), N'a', N'b');")]
+    [InlineData("SELECT REPLACE(CAST('a' AS VARCHAR(100)), CAST('a' AS VARCHAR(MAX)), 'b');")]
+    public async Task BuiltinPromotionAndMaxPropagation_MatchesSqlServer(string query)
+    {
+        var escaped = query.Replace("'", "''", StringComparison.Ordinal);
+        var engineTypeName = (string?)await ScalarAsync(
+            $"SELECT TOP (1) system_type_name FROM sys.dm_exec_describe_first_result_set(N'{escaped}', NULL, 0);");
+        Assert.NotNull(engineTypeName);
+
+        var parser = new TSql160Parser(initialQuotedIdentifiers: true);
+        var fragment = parser.Parse(new StringReader(query), out var errors);
+        Assert.Empty(errors);
+        var select = (SelectStatement)((TSqlScript)fragment).Batches[0].Statements[0];
+        var scalar = ((SelectScalarExpression)((QuerySpecification)select.QueryExpression).SelectElements[0]).Expression;
+        var ours = ExpressionTypeInferencer.Resolve(
+            scalar,
+            e => e is ColumnReferenceExpression ? new SqlType(SqlTypeCategory.VarChar, Length: 10) : null,
+            null);
+        Assert.NotNull(ours);
+
+        var expected = FromSyntax(engineTypeName!);
+        Assert.True(BuiltinArgumentShapedMatrixTests.Agrees(ours!, expected), $"Query: {query} | ours: {ours} | engine: {engineTypeName}");
+    }
 }

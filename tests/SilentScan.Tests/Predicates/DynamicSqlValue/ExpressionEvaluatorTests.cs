@@ -314,4 +314,51 @@ public sealed class ExpressionEvaluatorTests
         Assert.Equal("SELECT 1", LitText(Fold("NULLIF('SELECT 1', NULL)")));
         Assert.IsType<SqlTextValue.Tainted>(Fold("NULLIF('SELECT 1', 'SELECT 1')"));
     }
+
+    [Fact]
+    public void SearchedCase_PredicateOverCoalesceWithLeadingNull_ResolvesUsingNonNullArgument()
+    {
+        var result = Fold("CASE WHEN COALESCE(NULL, 'a') = 'a' THEN 'one' ELSE 'two' END");
+
+        Assert.Equal("one", LitText(result));
+    }
+
+    [Fact]
+    public void Substring_ChoiceWithShorterAlternative_DoesNotDropShortAlternative()
+    {
+        var span = new SourceSpan(SourcePath, 1, 1);
+        var state = new Dictionary<string, SqlTextValue>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["@x"] = new SqlTextValue.Template(
+            [
+                new TemplatePiece.Choice(
+                    GuardId: 1,
+                    [
+                        new SqlTextValue.Template([new TemplatePiece.Lit("a", span, PrefixLength: 0)]),
+                        new SqlTextValue.Template([new TemplatePiece.Lit("abcd", span, PrefixLength: 0)]),
+                    ]),
+            ]),
+        };
+
+        var result = Fold("SUBSTRING(@x, 3, LEN(@x))", state);
+
+        Assert.IsType<SqlTextValue.Tainted>(result);
+    }
+
+    [Fact]
+    public void Substring_NationalLiteral_PreservesPrefixLength()
+    {
+        var span = new SourceSpan(SourcePath, 1, 1);
+        var state = new Dictionary<string, SqlTextValue>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["@x"] = new SqlTextValue.Template([new TemplatePiece.Lit("abcd", span, PrefixLength: 1)]),
+        };
+
+        var result = Fold("SUBSTRING(@x, 2, LEN(@x))", state);
+
+        var template = Assert.IsType<SqlTextValue.Template>(result);
+        var lit = Assert.IsType<TemplatePiece.Lit>(Assert.Single(template.Pieces));
+        Assert.Equal("bcd", lit.Text);
+        Assert.Equal(1, lit.PrefixLength);
+    }
 }

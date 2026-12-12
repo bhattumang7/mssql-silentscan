@@ -1,5 +1,6 @@
 using System.Globalization;
 using Microsoft.SqlServer.TransactSql.ScriptDom;
+using SilentScan.Core.Parsing;
 using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Rules;
@@ -56,12 +57,29 @@ internal static class PowerArithmetic
     private static double? LiteralValue(ScalarExpression expression) => expression switch
     {
         ParenthesisExpression parenthesized => LiteralValue(parenthesized.Expression),
-        CastCall cast => LiteralValue(cast.Parameter),
-        ConvertCall convert => LiteralValue(convert.Parameter),
+        CastCall cast => LiteralValue(cast.Parameter) is { } inner ? ApplyCast(inner, cast.DataType) : null,
+        ConvertCall convert => LiteralValue(convert.Parameter) is { } inner ? ApplyCast(inner, convert.DataType) : null,
         UnaryExpression { UnaryExpressionType: UnaryExpressionType.Negative } negated => -LiteralValue(negated.Expression),
         UnaryExpression { UnaryExpressionType: UnaryExpressionType.Positive } positive => LiteralValue(positive.Expression),
         IntegerLiteral or NumericLiteral or RealLiteral =>
             double.TryParse(((Literal)expression).Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) ? value : null,
         _ => null,
     };
+
+    private static double? ApplyCast(double value, DataTypeReference dataType)
+    {
+        var target = SqlTypeReferenceResolver.Resolve(dataType, columnCollation: null);
+        if (target is null)
+        {
+            return value;
+        }
+
+        return target.Category switch
+        {
+            SqlTypeCategory.TinyInt or SqlTypeCategory.SmallInt or SqlTypeCategory.Int or SqlTypeCategory.BigInt => Math.Truncate(value),
+            SqlTypeCategory.Bit => value == 0.0 ? 0.0 : 1.0,
+            SqlTypeCategory.Decimal => Math.Round(value, target.Scale ?? 0, MidpointRounding.AwayFromZero),
+            _ => value,
+        };
+    }
 }

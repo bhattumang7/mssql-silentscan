@@ -82,7 +82,17 @@ public static class EngineCardinalityBridge
 
             case ScaLogical { Operator: LogicalBoolOp.Or } orOp:
             {
-                var children = orOp.Children.Select(c => ToFilterPredicate(c, colRefs)).OfType<IFilterPredicate>().ToList();
+                var children = new List<IFilterPredicate>(orOp.Children.Count);
+                foreach (var child in orOp.Children)
+                {
+                    if (ToFilterPredicate(child, colRefs) is not { } fp)
+                    {
+                        return null;
+                    }
+
+                    children.Add(fp);
+                }
+
                 return children.Count switch
                 {
                     0 => null,

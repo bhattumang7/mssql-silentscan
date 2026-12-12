@@ -88,6 +88,7 @@ public sealed class BuiltinRegistryParityOracleTests
             new("SELECT REPLICATE('a', 8001)", "REPLICATE", [VarChar("a"), Num(8001)]),
             new("SELECT REPLICATE(N'a', 4001)", "REPLICATE", [NVarChar("a"), Num(4001)]),
             new("SELECT STR(123.456, 6, 2)", "STR", [Dec(123.456m), Num(6), Num(2)]),
+            new("SELECT STR(1.5, 25, 20)", "STR", [Dec(1.5m), Num(25), Num(20)]),
             new("SELECT CAST(123.45 AS VARCHAR(10))", "CAST", [Dec(123.45m)], new SqlType(SqlTypeCategory.VarChar, Length: 10)),
             new("SELECT CONCAT(NULL, NULL)", "CONCAT", [Null, Null]),
             new("SELECT CONCAT('a', NULL, 12)", "CONCAT", [Text("a"), Null, Num(12)]),

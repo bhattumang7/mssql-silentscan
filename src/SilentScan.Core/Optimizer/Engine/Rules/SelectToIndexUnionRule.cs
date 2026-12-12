@@ -127,7 +127,10 @@ public sealed class SelectToIndexUnionRule : IEngineRule
                             SeekPredicate = seekFilterPred,
                             ResidualPredicate = resFilterPred,
                             ResidualCoveredByIndex = bestArmCovered,
-                        });
+                        })
+                    {
+                        IsParallel = parallel,
+                    };
                 }
             }
 

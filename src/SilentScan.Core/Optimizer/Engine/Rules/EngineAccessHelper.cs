@@ -154,28 +154,44 @@ internal static class EngineAccessHelper
         return bound;
     }
 
-    public static RelGet? FindBaseGet(EngineGroup group)
+    public static RelGet? FindBaseGet(EngineGroup group) => FindBaseGetWithFilter(group).Get;
+
+    public static (RelGet? Get, ScalarOp? Filter) FindBaseGetWithFilter(EngineGroup group)
     {
         foreach (var expr in group.Expressions)
         {
             RelOp? cur = expr.Op;
+            var filters = new List<ScalarOp>();
             while (cur is not null)
             {
                 if (cur is RelGet g)
                 {
-                    return g;
+                    var combined = filters.Count switch
+                    {
+                        0 => null,
+                        1 => filters[0],
+                        _ => new ScaLogical(LogicalBoolOp.And, EquatableList.From(filters)),
+                    };
+                    return (g, combined);
                 }
 
-                cur = cur switch
+                if (cur is RelSelect s)
                 {
-                    RelSelect s => s.Child,
-                    RelProject p => p.Child,
-                    _ => null,
-                };
+                    filters.Add(s.Predicate);
+                    cur = s.Child;
+                }
+                else if (cur is RelProject p)
+                {
+                    cur = p.Child;
+                }
+                else
+                {
+                    cur = null;
+                }
             }
         }
 
-        return null;
+        return (null, null);
     }
 
     public static PhysicalPlanNode BuildIndexSeekPlan(

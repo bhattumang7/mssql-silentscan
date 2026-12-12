@@ -64,6 +64,7 @@ public sealed class SelectToIndexSeekRule : IEngineRule
                 var filterNode = childPlan.Node.Kind is PhysicalOperatorKind.ClusteredIndexScan
                     or PhysicalOperatorKind.TableScan
                     or PhysicalOperatorKind.IndexScan
+                    && childPlan.Node.Details.Predicate is null
                     ? new PhysicalPlanNode(
                         childPlan.Node.Kind,
                         childPlan.Node.Description,

@@ -86,13 +86,14 @@ public static class BoundedStringBuiltinTruncationScanner
                 return;
             }
 
-            var computed = length * (long)countValue;
+            var computed = length * countValue;
             if (computed <= cap)
             {
                 return;
             }
 
-            Add(BoundedStringBuiltinTruncationFindingKind.ReplicateResultTruncated, "REPLICATE", computed, cap, node);
+            var reportedLength = computed > long.MaxValue ? long.MaxValue : (long)computed;
+            Add(BoundedStringBuiltinTruncationFindingKind.ReplicateResultTruncated, "REPLICATE", reportedLength, cap, node);
         }
 
         private static readonly SearchValues<char> RegexMetacharacters = SearchValues.Create(@"\.^$|?*+()[]{}");
@@ -210,7 +211,8 @@ public static class BoundedStringBuiltinTruncationScanner
                 return;
             }
 
-            Add(BoundedStringBuiltinTruncationFindingKind.SpaceResultTruncated, "SPACE", (long)countValue, NonUnicodeCapBytes, node);
+            var reportedCount = countValue > long.MaxValue ? long.MaxValue : (long)countValue;
+            Add(BoundedStringBuiltinTruncationFindingKind.SpaceResultTruncated, "SPACE", reportedCount, NonUnicodeCapBytes, node);
         }
 
         private void CheckStuff(FunctionCall node)
@@ -236,12 +238,15 @@ public static class BoundedStringBuiltinTruncationScanner
                 return;
             }
 
-            var start = (int)decimal.Truncate(rawStart);
-            var deleteLen = (int)decimal.Truncate(rawLength);
-            if (start < 1 || start > input.Value.Length || deleteLen < 0)
+            var truncatedStart = decimal.Truncate(rawStart);
+            var truncatedLength = decimal.Truncate(rawLength);
+            if (truncatedStart < 1 || truncatedStart > input.Value.Length || truncatedLength < 0)
             {
                 return;
             }
+
+            var start = (int)truncatedStart;
+            var deleteLen = truncatedLength > input.Value.Length ? input.Value.Length : (int)truncatedLength;
 
             var clampedDelete = Math.Min(deleteLen, input.Value.Length - (start - 1));
             var stuffed = string.Concat(input.Value.AsSpan(0, start - 1), replacement.Value, input.Value.AsSpan(start - 1 + clampedDelete));

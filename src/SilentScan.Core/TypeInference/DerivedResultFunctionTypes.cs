@@ -337,10 +337,11 @@ public static class DerivedResultFunctionTypes
         }
 
         var all = separator is null ? parts : [.. parts, separator];
+        var unicode = all.Any(p => p!.IsUnicodeString);
         Collation? collation = null;
         foreach (var part in all)
         {
-            if (ExpressionTypeInferencer.IsAmbiguousCollationConflict(collation, part!.Collation))
+            if (ExpressionTypeInferencer.IsAmbiguousCollationConflict(collation, part!.Collation, unicode))
             {
                 return null;
             }
@@ -348,7 +349,6 @@ public static class DerivedResultFunctionTypes
             collation = ExpressionTypeInferencer.DominantCollation(collation, part.Collation);
         }
 
-        var unicode = all.Any(p => p!.IsUnicodeString);
         var category = unicode ? SqlTypeCategory.NVarChar : SqlTypeCategory.VarChar;
         if (all.Any(p => p!.IsMax || p.IsLegacyLob))
         {

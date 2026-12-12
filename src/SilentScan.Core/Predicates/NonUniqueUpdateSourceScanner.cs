@@ -373,8 +373,9 @@ public static class NonUniqueUpdateSourceScanner
         private List<string> SetColumnsReading(UpdateSpecification spec, string sourceAlias, List<string> equated) =>
             spec.SetClauses
                 .OfType<AssignmentSetClause>()
-                .Where(clause => ColumnsReadThrough(clause.NewValue, sourceAlias).Any(column => !equated.Contains(column, catalog.IdentifierComparer)))
-                .Select(clause => clause.Column.MultiPartIdentifier.Identifiers[^1].Value)
+                .Where(clause => clause.Column is not null
+                    && ColumnsReadThrough(clause.NewValue, sourceAlias).Any(column => !equated.Contains(column, catalog.IdentifierComparer)))
+                .Select(clause => clause.Column!.MultiPartIdentifier.Identifiers[^1].Value)
                 .Distinct(catalog.IdentifierComparer)
                 .ToList();
 

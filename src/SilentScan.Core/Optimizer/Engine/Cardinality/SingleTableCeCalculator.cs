@@ -121,7 +121,7 @@ public static class SingleTableCeCalculator
                 return EvaluateSameTableColComparison(stats, lCol.ColRef, rCol.ColRef, cmp.Operator, cmp.IsNullSafe);
 
             case ScaBetween { Column: ScaColRef btwCol, Low: ScaConst low, High: ScaConst high } btw:
-                return EvaluateBetween(stats, btwCol.ColRef, low.Value, high.Value, btw.IsNot, options);
+                return EvaluateBetween(stats, btwCol.ColRef, low.Value, high.Value, btw.IsNot, colRefs, options);
 
             case ScaBetween btw:
             {
@@ -290,11 +290,24 @@ public static class SingleTableCeCalculator
         object? low,
         object? high,
         bool isNot,
+        ColRefTable colRefs,
         CardinalityModelOptions options)
     {
-        if (low is null || high is null)
+        if (low is null && high is null)
         {
             return 0.0;
+        }
+
+        if (low is null || high is null)
+        {
+            if (!isNot)
+            {
+                return 0.0;
+            }
+
+            return low is null
+                ? EvaluateComparison(stats, colRef, ComparisonOperator.GreaterThan, high, isNullSafe: false, colRefs, options)
+                : EvaluateComparison(stats, colRef, ComparisonOperator.LessThan, low, isNullSafe: false, colRefs, options);
         }
 
         double sel;

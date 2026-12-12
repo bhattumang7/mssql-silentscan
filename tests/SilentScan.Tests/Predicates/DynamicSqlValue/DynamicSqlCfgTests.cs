@@ -567,4 +567,54 @@ public sealed class DynamicSqlCfgTests
         var texts = choice.Alternatives.Select(LitText).OrderBy(t => t, StringComparer.Ordinal).ToList();
         Assert.Equal(["fallthrough", "returned"], texts);
     }
+
+    [Fact]
+    public void GotoWithCaseDifferenceOrMissingLabel_DoesNotThrowKeyNotFound()
+    {
+        var statements = ParseStatements(
+            "SET @x = 'start'; " +
+            "GOTO SkipLabel; " +
+            "SET @x = 'skipped'; " +
+            "skiplabel: " +
+            "SET @y = 'reached'; " +
+            "IF @y = 'never' GOTO MissingLabel;");
+        var cfg = new DynamicSqlCfg("test.sql", Cap, (s, _) => CompileLeaf(s, []));
+
+        var result = cfg.Solve(statements, new Dictionary<string, SqlTextValue>(StringComparer.OrdinalIgnoreCase));
+
+        Assert.Equal("start", LitText(result["@x"]));
+        Assert.Equal("reached", LitText(result["@y"]));
+    }
+
+    [Fact]
+    public void EqualityGuardedReturnWithElseBranch_DoesNotOverwriteElseAssignment()
+    {
+        var statements = ParseStatements("SET @x = 'default'; IF @x <> 'y' BEGIN RETURN; END ELSE BEGIN SET @x = 'elseVal'; END SET @after = 'reached';");
+        string? observedXAtAfter = null;
+
+        Action<Dictionary<string, SqlTextValue>, bool> CompileLeafObservingX(TSqlStatement statement) => (state, emit) =>
+        {
+            if (statement is SetVariableStatement { Variable.Name: "@after" } afterStatement)
+            {
+                if (emit && state.TryGetValue("@x", out var xValue))
+                {
+                    observedXAtAfter = LitText(xValue);
+                }
+
+                state["@after"] = new SqlTextValue.Template([new TemplatePiece.Lit("reached", new SourceSpan("test.sql", afterStatement.StartLine, afterStatement.StartColumn), PrefixLength: 1)]) { DeclaredType = NVarCharMax };
+                return;
+            }
+
+            if (statement is SetVariableStatement { Variable.Name: var name, Expression: StringLiteral literal })
+            {
+                state[name] = new SqlTextValue.Template([new TemplatePiece.Lit(literal.Value, new SourceSpan("test.sql", literal.StartLine, literal.StartColumn), PrefixLength: 1)]) { DeclaredType = NVarCharMax };
+            }
+        };
+
+        var cfg = new DynamicSqlCfg("test.sql", Cap, (s, _) => CompileLeafObservingX(s));
+
+        cfg.Solve(statements, new Dictionary<string, SqlTextValue>(StringComparer.OrdinalIgnoreCase));
+
+        Assert.Equal("elseVal", observedXAtAfter);
+    }
 }

@@ -41,7 +41,13 @@ internal static class DateAddArithmetic
             return false;
         }
 
-        var distance = Math.Abs(amount) * unit;
+        var absAmount = amount < 0 ? (ulong)(-(amount + 1)) + 1UL : (ulong)amount;
+        if (absAmount > (ulong)(long.MaxValue / unit))
+        {
+            return false;
+        }
+
+        var distance = (long)absAmount * unit;
         var roundedNs = unit == 1 ? ((distance + 50) / 100) * 100 : distance;
         return dateType.Category switch
         {

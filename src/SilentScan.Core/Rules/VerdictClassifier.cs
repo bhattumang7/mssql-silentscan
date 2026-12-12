@@ -9,7 +9,7 @@ public static class VerdictClassifier
 
     private const string NoModelledOutcome = "no-probed-matrix-cell";
 
-    private static readonly HashSet<string> OperatorsThatReachTheConversionRewrite = new(StringComparer.Ordinal)
+    private static readonly HashSet<string> OperatorsThatReachTheConversionRewrite = new(StringComparer.OrdinalIgnoreCase)
     {
         "=", "<", ">", "<=", ">=", "<>", "!<", "!>", "IN",
     };
@@ -30,7 +30,7 @@ public static class VerdictClassifier
             return outside;
         }
 
-        var isLike = string.Equals(operatorText, LikeOperator, StringComparison.Ordinal);
+        var isLike = string.Equals(operatorText, LikeOperator, StringComparison.OrdinalIgnoreCase);
         if (isLike && !(columnType.IsStringFamily && otherType.IsStringFamily))
         {
             return (columnType.IsStringFamily ? Verdict.SeekPreserved : Verdict.ScanForced, null);
@@ -170,7 +170,7 @@ public static class VerdictClassifier
 
         if (decision.Seek == ConvertSeek.Dynamic
             && columnConverted
-            && string.Equals(operatorText, LikeOperator, StringComparison.Ordinal)
+            && string.Equals(operatorText, LikeOperator, StringComparison.OrdinalIgnoreCase)
             && !otherIsLiteral)
         {
             return Verdict.ScanForced;

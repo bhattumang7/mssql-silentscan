@@ -2161,6 +2161,91 @@ public sealed class CascadesOptimizerUnitTests
         Assert.Null(FindNode(loopPlan.Plan!, PhysicalOperatorKind.HashJoin));
     }
 
+    [Fact]
+    public void CorrelatedLoopJoinWithInnerFilter_DoesNotDropInnerFilterPredicate()
+    {
+        var cat = CatalogBuilder.Build([SqlScriptParser.ParseText("nljfilt.sql", """
+            CREATE TABLE dbo.L (Id INT NOT NULL PRIMARY KEY);
+            CREATE TABLE dbo.R (Id INT NOT NULL PRIMARY KEY, Val INT NOT NULL);
+            """)]);
+        cat.AddOrReplace(cat.Find("dbo.L")! with { RowCount = 100, DataPageCount = 2 });
+        cat.AddOrReplace(cat.Find("dbo.R")! with { RowCount = 100_000, DataPageCount = 1_000 });
+        var ctx = new CostModelContext(EffectiveDop: 1, CostThresholdForParallelism: 5, AvailableMemoryBytes: 256.0 * 1024.0 * 1024.0, CompatibilityLevel: 160);
+
+        var result = CascadesEngine.Optimize(
+            ParseSelect("SELECT l.Id FROM dbo.L l INNER JOIN dbo.R r ON l.Id = r.Id WHERE r.Val = 5 OPTION (LOOP JOIN);"),
+            cat,
+            CardinalityModelOptions.New(160),
+            ctx);
+
+        Assert.NotNull(result.Plan);
+        var hasFilter = FindNode(result.Plan!, PhysicalOperatorKind.Filter) is not null;
+        var seekNode = FindNode(result.Plan!, PhysicalOperatorKind.ClusteredIndexSeek)
+            ?? FindNode(result.Plan!, PhysicalOperatorKind.IndexSeek);
+        var hasPredicateOnSeek = seekNode?.Details.Predicate is not null || seekNode?.Details.ResidualPredicate is not null;
+        Assert.True(hasFilter || hasPredicateOnSeek);
+    }
+
+    [Fact]
+    public void ParallelScalarAggregate_DoesNotEmitParallelStreamAggregateWithoutGather()
+    {
+        var cat = CatalogBuilder.Build([SqlScriptParser.ParseText("pagg.sql", "CREATE TABLE dbo.L (Id INT NOT NULL);")]);
+        cat.AddOrReplace(cat.Find("dbo.L")! with { RowCount = 200_000, DataPageCount = 2_000 });
+        var ctx = new CostModelContext(EffectiveDop: 4, CostThresholdForParallelism: 0, AvailableMemoryBytes: 256.0 * 1024.0 * 1024.0, CompatibilityLevel: 160);
+
+        var result = CascadesEngine.Optimize(
+            ParseSelect("SELECT COUNT(*) FROM dbo.L OPTION (USE HINT('ENABLE_PARALLEL_PLAN_PREFERENCE'));"),
+            cat,
+            CardinalityModelOptions.New(160),
+            ctx);
+
+        Assert.NotNull(result.Plan);
+        var streamAgg = FindNode(result.Plan!, PhysicalOperatorKind.StreamAggregate);
+        Assert.True(streamAgg is null || !streamAgg.IsParallel);
+    }
+
+    [Fact]
+    public void TopWithOffset_PropagatesTopPlusOffsetAsChildRowGoal()
+    {
+        var cat = CatalogBuilder.Build([SqlScriptParser.ParseText("topoff.sql", "CREATE TABLE dbo.L (Id INT NOT NULL PRIMARY KEY);")]);
+        cat.AddOrReplace(cat.Find("dbo.L")! with { RowCount = 100_000, DataPageCount = 1_000 });
+        var ctx = new CostModelContext(EffectiveDop: 1, CostThresholdForParallelism: 5, AvailableMemoryBytes: 256.0 * 1024.0 * 1024.0, CompatibilityLevel: 160);
+
+        var result = CascadesEngine.Optimize(
+            ParseSelect("SELECT l.Id FROM dbo.L l ORDER BY l.Id OFFSET 10 ROWS FETCH NEXT 5 ROWS ONLY;"),
+            cat,
+            CardinalityModelOptions.New(160),
+            ctx);
+
+        Assert.NotNull(result.Plan);
+        var topNode = FindNode(result.Plan!, PhysicalOperatorKind.Top);
+        Assert.NotNull(topNode);
+        Assert.Equal(15L, topNode!.Children[0].ActiveRowGoal);
+    }
+
+    [Fact]
+    public void InsertGroupBy_PreservesOuterRefsFromAggInputCols()
+    {
+        var cat = CatalogBuilder.Build([SqlScriptParser.ParseText("igb.sql", "CREATE TABLE dbo.L (Id INT NOT NULL);")]);
+        var colRefs = new ColRefTable();
+        var memo = new EngineMemo(colRefs);
+        var outerCol = colRefs.AllocateComputed("outerCol", new SqlType(SqlTypeCategory.Int), false);
+        var innerCol = colRefs.AllocateComputed("innerCol", new SqlType(SqlTypeCategory.Int), false);
+        var aggOut = colRefs.AllocateComputed("aggOut", new SqlType(SqlTypeCategory.Int), false);
+        var table = cat.Find("dbo.L")!;
+        var get = new RelGet(table, "l", EquatableList.Of(innerCol), EquatableList.Of(new ColumnBinding("Id", innerCol)));
+        var sel = new RelSelect(get, new ScaComp(ComparisonOperator.Equal, new ScaColRef(innerCol), new ScaColRef(outerCol)));
+        var gb = new RelGroupBy(
+            sel,
+            EquatableList<ColRefId>.Empty,
+            EquatableList.Of(aggOut),
+            HasAggregateExpressions: true,
+            AggInputCols: EquatableList.Of(outerCol));
+
+        var groupId = memo.InsertRelOp(gb, CardinalityModelOptions.New(160));
+        Assert.True(memo.GetGroup(groupId).Properties.OuterRefs.Contains(outerCol));
+    }
+
     private static RelOp BuildNormalized(SelectStatement stmt, DatabaseCatalog catalog, out ColRefTable colRefs)
     {
         var bound = SqlAlgebrizer.Bind(stmt, catalog);

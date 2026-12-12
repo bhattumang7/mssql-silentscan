@@ -73,8 +73,8 @@ public static class JoinCeCalculator
     {
         leftAnti = 0.0;
         rightAnti = 0.0;
-        var leftRows = Math.Max(1.0, leftStats.RowCount);
-        var rightRows = Math.Max(1.0, rightStats.RowCount);
+        var leftRows = Math.Max(0.0, leftStats.RowCount);
+        var rightRows = Math.Max(0.0, rightStats.RowCount);
 
         var predSelectivities = new List<double>(join.Predicates.Count);
         foreach (var p in join.Predicates)
@@ -161,7 +161,13 @@ public static class JoinCeCalculator
         double residualSel,
         CardinalityModelOptions options)
     {
-        var exposedRows = isLeftExposed ? Math.Max(1.0, leftStats.RowCount) : Math.Max(1.0, rightStats.RowCount);
+        var rawExposedRows = isLeftExposed ? leftStats.RowCount : rightStats.RowCount;
+        if (rawExposedRows <= 0.0)
+        {
+            return 0.0;
+        }
+
+        var exposedRows = Math.Max(1.0, rawExposedRows);
         if (residualSel < 1.0)
         {
             var semiKind = isLeftExposed ? JoinKind.LeftSemi : JoinKind.RightSemi;

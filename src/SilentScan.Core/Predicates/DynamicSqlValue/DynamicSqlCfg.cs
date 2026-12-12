@@ -514,7 +514,8 @@ public sealed class DynamicSqlCfg
 
     private Action<Dictionary<string, SqlTextValue>, bool>? TryBuildEqualityGuardedReturnNarrowingStep(IfStatement ifStatement, int joinBlock)
     {
-        if (!_thenPredecessorByJoinBlock.ContainsKey(joinBlock)
+        if (ifStatement.ElseStatement is null
+            && !_thenPredecessorByJoinBlock.ContainsKey(joinBlock)
             && TryGetSelfEqualityGuard(ifStatement.Predicate, out var variableName, out var literalExpression))
         {
             var literalValue = ExpressionEvaluator.Fold(literalExpression, EmptyLiteralFoldState, _sourcePath, _cap);
@@ -577,7 +578,10 @@ public sealed class DynamicSqlCfg
                     break;
 
                 case GoToStatement goTo:
-                    _blocks[current].Successors.Add(_labelBlocks[goTo.LabelName.Value]);
+                    if (_labelBlocks.TryGetValue(NormalizeLabel(goTo.LabelName.Value), out var targetBlock))
+                    {
+                        _blocks[current].Successors.Add(targetBlock);
+                    }
                     reachable = false;
                     break;
 

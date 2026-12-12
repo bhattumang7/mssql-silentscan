@@ -102,7 +102,9 @@ internal static class SetOptionByStatementResolver
             if ((flag == SetOptions.AnsiNullDfltOn && (options & SetOptions.AnsiNullDfltOff) != 0)
                 || (flag == SetOptions.AnsiNullDfltOff && (options & SetOptions.AnsiNullDfltOn) != 0))
             {
-                return new FlowState(MayBeSet: !isOn == setting, MayBeUnset: !isOn != setting);
+                return isOn
+                    ? new FlowState(MayBeSet: !setting, MayBeUnset: setting)
+                    : new FlowState(MayBeSet: true, MayBeUnset: true);
             }
 
             return state;

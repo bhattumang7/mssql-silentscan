@@ -448,7 +448,7 @@ public static class BuiltinFunctionTypeResolver
             return parameters.Count >= 2
                 && result.Category == SqlTypeCategory.VarChar
                 && resolve(parameters[0]) is { IsUnicodeString: true }
-                ? result with { Category = SqlTypeCategory.NVarChar }
+                ? PromoteVarCharToNVarChar(result)
                 : result;
         }
 
@@ -461,7 +461,7 @@ public static class BuiltinFunctionTypeResolver
         if (updated.Category == SqlTypeCategory.VarChar
             && indexes.Any(index => index < parameters.Count && resolve(parameters[index]) is { IsUnicodeString: true }))
         {
-            updated = updated with { Category = SqlTypeCategory.NVarChar };
+            updated = PromoteVarCharToNVarChar(updated);
         }
 
         if (string.Equals(functionName, StuffName, StringComparison.OrdinalIgnoreCase)
@@ -474,6 +474,13 @@ public static class BuiltinFunctionTypeResolver
 
         return updated;
     }
+
+    private static SqlType PromoteVarCharToNVarChar(SqlType type) =>
+        type with
+        {
+            Category = SqlTypeCategory.NVarChar,
+            Length = type.Length is { } len ? Math.Min(len, UnicodeAggCapChars) : null,
+        };
 
     public static SqlType ResolveLengthResult(SqlType? argumentType) =>
         argumentType is { IsMax: true }
@@ -562,8 +569,14 @@ public static class BuiltinFunctionTypeResolver
             category = SqlTypeCategory.NVarChar;
         }
 
+        var isUnicode = category is SqlTypeCategory.NChar or SqlTypeCategory.NVarChar;
+        if (ExpressionTypeInferencer.IsAmbiguousCollationConflict(valueType.Collation, separatorType?.Collation, isUnicode))
+        {
+            return null;
+        }
+
         var isMax = valueType.IsMax;
-        var collation = valueType.Collation ?? separatorType?.Collation;
+        var collation = ExpressionTypeInferencer.DominantCollation(valueType.Collation, separatorType?.Collation);
         if (isMax)
         {
             return new SqlType(category, IsMax: true, Collation: collation);

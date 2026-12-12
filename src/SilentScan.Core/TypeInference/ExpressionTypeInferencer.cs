@@ -633,7 +633,7 @@ public static class ExpressionTypeInferencer
 
     private static SqlType? CombineStrings(SqlTypeCategory category, SqlType left, SqlType right)
     {
-        if (IsAmbiguousCollationConflict(left.Collation, right.Collation))
+        if (IsAmbiguousCollationConflict(left.Collation, right.Collation, IsUnicodeCategory(category)))
         {
             return null;
         }

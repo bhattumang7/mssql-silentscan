@@ -1,3 +1,5 @@
+using Microsoft.SqlServer.TransactSql.ScriptDom;
+using SilentScan.Core.Common;
 using SilentScan.Core.Parsing;
 using SilentScan.Core.Predicates;
 
@@ -103,5 +105,23 @@ public sealed class TransactionHygieneScannerTests
             $"BEGIN TRANSACTION;\nBEGIN TRY\nSELECT 1;\nCOMMIT TRANSACTION;\nEND TRY\nBEGIN CATCH\nIF ({guard}) ROLLBACK TRANSACTION;\nEND CATCH");
 
         Assert.Empty(findings);
+    }
+
+    [Fact]
+    public void ImplicitTransactionsEnabledInTry_FlowsIntoCatchDml()
+    {
+        var findings = Scan(
+            "BEGIN TRY\nSET IMPLICIT_TRANSACTIONS ON;\nUPDATE dbo.T SET a = 1;\nCOMMIT TRANSACTION;\nEND TRY\nBEGIN CATCH\nUPDATE dbo.T SET a = 2;\nEND CATCH");
+
+        Assert.Single(findings);
+    }
+
+    [Fact]
+    public void AnsiNullDfltOffTurnedOff_DoesNotGuaranteeAnsiNullDfltOn()
+    {
+        var result = SqlScriptParser.ParseText("test.sql", "SET ANSI_NULL_DFLT_OFF OFF; CREATE TABLE dbo.T (Id INT);");
+        var createStmt = ((TSqlScript)result.Fragment).Batches[0].Statements[1];
+
+        Assert.False(SetOptionByStatementResolver.ResolveCertain(result.Fragment, SetOptions.AnsiNullDfltOn, setting: true)[createStmt]);
     }
 }

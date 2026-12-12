@@ -415,9 +415,11 @@ public static class EngineCostingPipeline
             case PhysicalOperatorKind.Top when node.Children.Count == 1:
             {
                 var child = node.Children[0];
+                var offset = node.Details.Offset ?? 0L;
                 var topGoal = node.Details.TopN.HasValue ? Math.Min(activeGoal, node.Details.TopN.Value) : activeGoal;
-                var newChild = ApplyRowGoalCore(child, topGoal, ctx);
-                var newCost = OperatorCostModel.CostTop(newChild.Cost, topGoal, node.Details.Offset ?? 0L, effCtx);
+                var childGoal = topGoal > long.MaxValue - offset ? long.MaxValue : topGoal + offset;
+                var newChild = ApplyRowGoalCore(child, childGoal, ctx);
+                var newCost = OperatorCostModel.CostTop(newChild.Cost, topGoal, offset, effCtx);
                 return node with
                 {
                     EstimatedRows = topGoal,

@@ -287,8 +287,12 @@ public static class TransactionHygieneScanner
             }
 
             var tryResult = AnalyzeSequential(tryCatch.TryStatements.Statements, enteringState);
+            var catchEnteringState = MergeBranches(enteringState, tryResult) with
+            {
+                ImplicitTransactionsOn = enteringState.ImplicitTransactionsOn || tryResult.ImplicitTransactionsOn,
+            };
 
-            var catchResult = AnalyzeSequential(tryCatch.CatchStatements.Statements, enteringState);
+            var catchResult = AnalyzeSequential(tryCatch.CatchStatements.Statements, catchEnteringState);
 
             return MergeBranches(tryResult, catchResult);
         }

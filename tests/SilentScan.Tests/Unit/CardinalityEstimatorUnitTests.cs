@@ -1,6 +1,7 @@
 using SilentScan.Core.Catalog;
 using SilentScan.Core.Common;
 using SilentScan.Core.Optimizer.Cardinality;
+using SilentScan.Core.Optimizer.Engine;
 using SilentScan.Core.Optimizer.Engine.Cardinality;
 using SilentScan.Core.Optimizer.Ir;
 using SilentScan.Core.TypeInference;
@@ -1406,5 +1407,27 @@ public sealed class CardinalityEstimatorUnitTests
             new RelJoin(getA, getB, JoinKind.LeftSemi, EquatableList.Of(new JoinColPredicate(c1, c2, ComparisonOperator.LessThan))),
             colRefs, opts);
         Assert.True(nonEqSemi.EstimatedRows < 1000.0);
+
+        var emptyLeft = new EngineStatsState(0.0, 0.0, leftOuterIn.ColumnStats, [], [], ConstraintProperty.Empty);
+        var (loEmptyRows, _) = JoinCeCalculator.EstimateJoin(
+            emptyLeft, rightOuterIn,
+            new RelJoin(getA, getB, JoinKind.LeftOuter, EquatableList.Of(new JoinColPredicate(aK, bK, ComparisonOperator.Equal)),
+                new ScaComp(ComparisonOperator.GreaterThan, new ScaColRef(aK), new ScaConst(0, intType, false))),
+            colRefs, opts with { DisableOneRowFloor = true });
+        Assert.Equal(0.0, loEmptyRows, 6);
+
+        var notBetweenOneNullSel = SingleTableCeCalculator.EstimateSelectivity(
+            noStatsTableStats,
+            new ScaBetween(new ScaColRef(aK), new ScaConst(null, intType, true), new ScaConst(5, intType, false), IsNot: true),
+            colRefs,
+            opts);
+        Assert.True(notBetweenOneNullSel > 0.0);
+
+        var partialOr = new ScaLogical(
+            LogicalBoolOp.Or,
+            EquatableList.Of<ScalarOp>(
+                new ScaComp(ComparisonOperator.Equal, new ScaColRef(aK), new ScaConst(1, intType, false)),
+                new ScaUnsupported("unsupported", ColRefSet.Empty)));
+        Assert.Null(EngineCardinalityBridge.ToFilterPredicate(partialOr, colRefs));
     }
 }

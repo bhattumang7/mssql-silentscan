@@ -158,4 +158,39 @@ public sealed class ScannerFalsePositiveRegressionTests
 
         Assert.Empty(BoundedStringBuiltinTruncationScanner.Scan(result));
     }
+
+    [Theory]
+    [InlineData("SELECT SPACE(99999999999999999999);")]
+    [InlineData("SELECT REPLICATE('a', 99999999999999999999);")]
+    [InlineData("SELECT STUFF('abc', 99999999999999999999, 1, 'x');")]
+    public void BoundedStringBuiltinWithHugeNumericLiteral_DoesNotOverflow(string sql)
+    {
+        var (result, _) = Parse(sql);
+
+        var findings = BoundedStringBuiltinTruncationScanner.Scan(result);
+        Assert.NotNull(findings);
+    }
+
+    [Theory]
+    [InlineData("SELECT DATEADD(SECOND, -9223372036854775808, CAST('2020-01-01' AS DATETIME2(3)));")]
+    [InlineData("SELECT DATEADD(SECOND, 10000000000, CAST('2020-01-01' AS DATETIME2(3)));")]
+    public void DateAddWithExtremeAmount_DoesNotOverflow(string sql)
+    {
+        var (result, catalog) = Parse(sql);
+        var lineage = LineageResolver.Resolve(catalog, [result]);
+
+        var findings = TypedPredicateExtractor.Extract(result, catalog, lineage).WriteLossFindings;
+        Assert.Empty(findings);
+    }
+
+    [Fact]
+    public void PowerWithExponentCastToInt_DoesNotReportTruncation()
+    {
+        var (result, catalog) = Parse(
+            "CREATE TABLE dbo.T (X INT NOT NULL);\nGO\nSELECT POWER(X, CAST(1.5 AS INT)) FROM dbo.T;");
+        var lineage = LineageResolver.Resolve(catalog, [result]);
+
+        var findings = TypedPredicateExtractor.Extract(result, catalog, lineage).WriteLossFindings;
+        Assert.Empty(findings);
+    }
 }

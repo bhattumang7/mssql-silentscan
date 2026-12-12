@@ -888,4 +888,16 @@ public sealed class VerdictClassifierTests
         Assert.Equal(Verdict.OperandClash, VerdictClassifier.Classify(variant, other));
         Assert.Equal(Verdict.OperandClash, VerdictClassifier.Classify(other, variant));
     }
+
+    [Fact]
+    public void Classify_LowercaseLikeAndInOperators_MatchUppercaseBehavior()
+    {
+        var intCol = new SqlType(SqlTypeCategory.Int);
+        var strVal = new SqlType(SqlTypeCategory.VarChar, Length: 10);
+        Assert.Equal(Verdict.ScanForced, VerdictClassifier.Classify(intCol, strVal, operatorText: "like"));
+
+        var decCol = new SqlType(SqlTypeCategory.Decimal, Precision: 15, Scale: 0);
+        var floatVal = new SqlType(SqlTypeCategory.Float);
+        Assert.Equal(Verdict.SeekPreserved, VerdictClassifier.Classify(decCol, floatVal, operatorText: "in"));
+    }
 }

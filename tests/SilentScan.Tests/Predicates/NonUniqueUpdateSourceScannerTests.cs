@@ -247,4 +247,12 @@ public sealed class NonUniqueUpdateSourceScannerTests
 
         Assert.Single(findings);
     }
+
+    [Fact]
+    public void VariableOnlyAssignmentInUpdate_DoesNotCrash()
+    {
+        var findings = Scan("DECLARE @v INT; UPDATE t SET @v = s.Val FROM dbo.TargetT t JOIN dbo.SourceNonUnique s ON t.Id = s.TargetId;");
+
+        Assert.Empty(findings);
+    }
 }
