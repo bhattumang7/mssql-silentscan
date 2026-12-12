@@ -1962,4 +1962,86 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
         Assert.Null(FindNodeByKind(ojOpt.Plan!, PhysicalOperatorKind.NestedLoopsJoin));
         Assert.Null(FindNodeByKind(ojOpt.Plan!, PhysicalOperatorKind.MergeJoin));
     }
+
+    [Fact]
+    public async Task EmptyInputPropagation_AcrossJoinsAggregatesAndUnions_MatchesSqlServer2025()
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            CREATE TABLE dbo.EmpLeft (
+                Id INT NOT NULL PRIMARY KEY CLUSTERED,
+                Val INT NOT NULL
+            );
+            GO
+            CREATE TABLE dbo.EmpRight (
+                Id INT NOT NULL PRIMARY KEY CLUSTERED,
+                Val INT NOT NULL
+            );
+            GO
+            INSERT INTO dbo.EmpLeft (Id, Val) VALUES (1, 10), (2, 20);
+            INSERT INTO dbo.EmpRight (Id, Val) VALUES (1, 100), (2, 200);
+            """,
+            _databaseName);
+
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var ce = CardinalityModelOptions.New(160);
+        var ctx = CostModelContext.From(catalog, statementMaxDop: 1);
+        var ns = XNamespace.Get("http://schemas.microsoft.com/sqlserver/2004/07/showplan");
+
+        const string innerEmptySql = "SELECT l.Id FROM dbo.EmpLeft l INNER JOIN (SELECT Id FROM dbo.EmpRight WHERE Id = 1 AND Id = 2) r ON l.Id = r.Id OPTION (MAXDOP 1);";
+        var innerXml = XDocument.Parse(await CaptureShowplanAsync(connStr, innerEmptySql));
+        Assert.DoesNotContain(innerXml.Descendants(ns + "RelOp"), e => e.Attribute("PhysicalOp")?.Value is "Clustered Index Scan" or "Clustered Index Seek");
+        var innerBound = SqlAlgebrizer.Bind(ParseSelect(innerEmptySql), catalog);
+        var innerNorm = QueryNormalizer.Normalize(innerBound.Root, innerBound.ColRefs, catalog);
+        Assert.IsType<SilentScan.Core.Optimizer.Ir.RelConstTableGet>(innerNorm);
+
+        const string lojEmptySql = "SELECT l.Id, r.Val FROM dbo.EmpLeft l LEFT OUTER JOIN (SELECT Id, Val FROM dbo.EmpRight WHERE Id = 1 AND Id = 2) r ON l.Id = r.Id OPTION (MAXDOP 1);";
+        var lojXml = XDocument.Parse(await CaptureShowplanAsync(connStr, lojEmptySql));
+        Assert.DoesNotContain(lojXml.Descendants(ns + "Object"), e => e.Attribute("Table")?.Value == "[EmpRight]");
+        var lojBound = SqlAlgebrizer.Bind(ParseSelect(lojEmptySql), catalog);
+        var lojNorm = QueryNormalizer.Normalize(lojBound.Root, lojBound.ColRefs, catalog);
+        var lojOpt = CascadesEngine.OptimizeRelOp(lojNorm, lojBound.ColRefs, ce, ctx, hints: lojBound.QueryHints, catalog: catalog);
+        Assert.NotNull(lojOpt.Plan);
+        Assert.Null(FindNodeByKind(lojOpt.Plan!, PhysicalOperatorKind.HashJoin));
+        Assert.Null(FindNodeByKind(lojOpt.Plan!, PhysicalOperatorKind.NestedLoopsJoin));
+        Assert.Null(FindNodeByKind(lojOpt.Plan!, PhysicalOperatorKind.MergeJoin));
+
+        const string notExistsEmptySql = "SELECT l.Id FROM dbo.EmpLeft l WHERE NOT EXISTS (SELECT 1 FROM dbo.EmpRight r WHERE r.Id = l.Id AND 1 = 0) OPTION (MAXDOP 1);";
+        var notExistsXml = XDocument.Parse(await CaptureShowplanAsync(connStr, notExistsEmptySql));
+        Assert.DoesNotContain(notExistsXml.Descendants(ns + "Object"), e => e.Attribute("Table")?.Value == "[EmpRight]");
+        var notExistsBound = SqlAlgebrizer.Bind(ParseSelect(notExistsEmptySql), catalog);
+        var notExistsNorm = QueryNormalizer.Normalize(notExistsBound.Root, notExistsBound.ColRefs, catalog);
+        var notExistsOpt = CascadesEngine.OptimizeRelOp(notExistsNorm, notExistsBound.ColRefs, ce, ctx, hints: notExistsBound.QueryHints, catalog: catalog);
+        Assert.NotNull(notExistsOpt.Plan);
+        Assert.Null(FindNodeByKind(notExistsOpt.Plan!, PhysicalOperatorKind.HashJoin));
+        Assert.Null(FindNodeByKind(notExistsOpt.Plan!, PhysicalOperatorKind.NestedLoopsJoin));
+        Assert.Null(FindNodeByKind(notExistsOpt.Plan!, PhysicalOperatorKind.MergeJoin));
+
+        const string existsEmptySql = "SELECT l.Id FROM dbo.EmpLeft l WHERE EXISTS (SELECT 1 FROM dbo.EmpRight r WHERE r.Id = l.Id AND 1 = 0) OPTION (MAXDOP 1);";
+        var existsXml = XDocument.Parse(await CaptureShowplanAsync(connStr, existsEmptySql));
+        Assert.DoesNotContain(existsXml.Descendants(ns + "RelOp"), e => e.Attribute("PhysicalOp")?.Value is "Clustered Index Scan" or "Clustered Index Seek");
+        var existsBound = SqlAlgebrizer.Bind(ParseSelect(existsEmptySql), catalog);
+        var existsNorm = QueryNormalizer.Normalize(existsBound.Root, existsBound.ColRefs, catalog);
+        Assert.IsType<SilentScan.Core.Optimizer.Ir.RelConstTableGet>(existsNorm);
+
+        const string gbEmptySql = "SELECT l.Id, COUNT(*) AS Cnt FROM dbo.EmpLeft l WHERE l.Id = 1 AND l.Id = 2 GROUP BY l.Id OPTION (MAXDOP 1);";
+        var gbXml = XDocument.Parse(await CaptureShowplanAsync(connStr, gbEmptySql));
+        Assert.DoesNotContain(gbXml.Descendants(ns + "RelOp"), e => e.Attribute("PhysicalOp")?.Value is "Stream Aggregate" or "Hash Match");
+        var gbBound = SqlAlgebrizer.Bind(ParseSelect(gbEmptySql), catalog);
+        var gbNorm = QueryNormalizer.Normalize(gbBound.Root, gbBound.ColRefs, catalog);
+        Assert.IsType<SilentScan.Core.Optimizer.Ir.RelConstTableGet>(gbNorm);
+
+        const string scalarAggEmptySql = "SELECT COUNT(*) AS Cnt FROM dbo.EmpLeft l WHERE l.Id = 1 AND l.Id = 2 OPTION (MAXDOP 1);";
+        var scalarAggXml = XDocument.Parse(await CaptureShowplanAsync(connStr, scalarAggEmptySql));
+        var scalarAggRoot = scalarAggXml.Descendants(ns + "RelOp").First();
+        Assert.Equal("Constant Scan", scalarAggRoot.Attribute("PhysicalOp")?.Value);
+        Assert.Equal("1", scalarAggRoot.Attribute("EstimateRows")?.Value);
+        var scalarAggBound = SqlAlgebrizer.Bind(ParseSelect(scalarAggEmptySql), catalog);
+        var scalarAggNorm = QueryNormalizer.Normalize(scalarAggBound.Root, scalarAggBound.ColRefs, catalog);
+        Assert.IsNotType<SilentScan.Core.Optimizer.Ir.RelConstTableGet>(scalarAggNorm);
+        var scalarAggOpt = CascadesEngine.OptimizeRelOp(scalarAggNorm, scalarAggBound.ColRefs, ce, ctx, hints: scalarAggBound.QueryHints, catalog: catalog);
+        Assert.NotNull(scalarAggOpt.Plan);
+        Assert.Equal(1.0, scalarAggOpt.Plan!.EstimatedRows);
+    }
 }

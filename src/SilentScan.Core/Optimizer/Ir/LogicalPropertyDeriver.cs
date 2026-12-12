@@ -700,8 +700,10 @@ public static class LogicalPropertyDeriver
         bool rightKeyMatched) =>
         kind switch
         {
-            JoinKind.LeftSemi or JoinKind.LeftAntiSemi => left.MaxCardinality,
-            JoinKind.RightSemi or JoinKind.RightAntiSemi => right.MaxCardinality,
+            JoinKind.LeftSemi => right.MaxCardinality == 0L ? 0L : left.MaxCardinality,
+            JoinKind.LeftAntiSemi => left.MaxCardinality,
+            JoinKind.RightSemi => left.MaxCardinality == 0L ? 0L : right.MaxCardinality,
+            JoinKind.RightAntiSemi => right.MaxCardinality,
             JoinKind.Inner when left.MaxCardinality == 0L || right.MaxCardinality == 0L => 0L,
             JoinKind.Inner when (left.MaxCardinality == 1L && (right.MaxCardinality == 1L || rightKeyMatched))
                 || (right.MaxCardinality == 1L && leftKeyMatched) => 1L,

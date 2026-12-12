@@ -444,43 +444,270 @@ public static class QueryNormalizer
         var props = LogicalPropertyDeriver.Derive(op, colTable);
         if (props.MaxCardinality == 0L && op is not RelConstTableGet)
         {
-            return new RelConstTableGet(0, EquatableList.From(props.OutputCols.ToList()));
+            return EmptyConstTable(props.OutputCols);
         }
 
-        if (op is RelSelect sel)
+        switch (op)
         {
-            var child = FoldContradictions(sel.Child, colTable, catalog);
-            var childProps = LogicalPropertyDeriver.Derive(child, colTable);
-            var predProp = ConstraintProperty.ExtractFromScalar(sel.Predicate, childProps.EquivalenceClasses, colTable);
-            if (predProp.IsContradiction)
+            case RelSelect sel:
             {
-                return new RelConstTableGet(0, EquatableList.From(props.OutputCols.ToList()));
-            }
-
-            if (catalog is not null && child is RelGet get)
-            {
-                var tableConstraintProp = ConstraintProperty.ExtractFromTableConstraints(catalog, get.Table, get.ColumnBindings, colTable);
-                if (tableConstraintProp.Intersect(predProp).IsContradiction)
+                var child = FoldContradictions(sel.Child, colTable, catalog);
+                var childProps = LogicalPropertyDeriver.Derive(child, colTable);
+                if (childProps.MaxCardinality == 0L)
                 {
-                    return new RelConstTableGet(0, EquatableList.From(props.OutputCols.ToList()));
+                    return EmptyConstTable(props.OutputCols);
                 }
+
+                var predProp = ConstraintProperty.ExtractFromScalar(sel.Predicate, childProps.EquivalenceClasses, colTable);
+                if (predProp.IsContradiction)
+                {
+                    return EmptyConstTable(props.OutputCols);
+                }
+
+                if (catalog is not null && child is RelGet get)
+                {
+                    var tableConstraintProp = ConstraintProperty.ExtractFromTableConstraints(catalog, get.Table, get.ColumnBindings, colTable);
+                    if (tableConstraintProp.Intersect(predProp).IsContradiction)
+                    {
+                        return EmptyConstTable(props.OutputCols);
+                    }
+                }
+
+                return sel with { Child = child };
             }
 
-            return sel with { Child = child };
+            case RelProject proj:
+            {
+                var child = FoldContradictions(proj.Child, colTable, catalog);
+                return IsEmptyOp(child, colTable)
+                    ? EmptyConstTable(props.OutputCols)
+                    : proj with { Child = child };
+            }
+
+            case RelSort sort:
+            {
+                var child = FoldContradictions(sort.Child, colTable, catalog);
+                return IsEmptyOp(child, colTable)
+                    ? EmptyConstTable(props.OutputCols)
+                    : sort with { Child = child };
+            }
+
+            case RelSequenceProject seq:
+            {
+                var child = FoldContradictions(seq.Child, colTable, catalog);
+                return IsEmptyOp(child, colTable)
+                    ? EmptyConstTable(props.OutputCols)
+                    : seq with { Child = child };
+            }
+
+            case RelTop top:
+            {
+                var child = FoldContradictions(top.Child, colTable, catalog);
+                return IsEmptyOp(child, colTable)
+                    ? EmptyConstTable(props.OutputCols)
+                    : top with { Child = child };
+            }
+
+            case RelSpool spool:
+            {
+                var child = FoldContradictions(spool.Child, colTable, catalog);
+                return IsEmptyOp(child, colTable)
+                    ? EmptyConstTable(props.OutputCols)
+                    : spool with { Child = child };
+            }
+
+            case RelGroupBy gb:
+            {
+                var child = FoldContradictions(gb.Child, colTable, catalog);
+                if (IsEmptyOp(child, colTable) && gb.GroupByCols.Count > 0 && !gb.HasGroupingSets)
+                {
+                    return EmptyConstTable(props.OutputCols);
+                }
+
+                return gb with { Child = child };
+            }
+
+            case RelJoin join:
+                return FoldJoinOnEmpty(join, props, colTable, catalog);
+
+            case RelUnionAll union:
+            {
+                var left = FoldContradictions(union.Left, colTable, catalog);
+                var right = FoldContradictions(union.Right, colTable, catalog);
+                var leftEmpty = IsEmptyOp(left, colTable);
+                var rightEmpty = IsEmptyOp(right, colTable);
+                if (leftEmpty && rightEmpty)
+                {
+                    return EmptyConstTable(props.OutputCols);
+                }
+
+                if (leftEmpty)
+                {
+                    return ProjectUnionSide(right, union.ColumnMappings, isLeft: false);
+                }
+
+                if (rightEmpty)
+                {
+                    return ProjectUnionSide(left, union.ColumnMappings, isLeft: true);
+                }
+
+                return union with { Left = left, Right = right };
+            }
+
+            default:
+                return op;
+        }
+    }
+
+    private static RelConstTableGet EmptyConstTable(ColRefSet outputCols) =>
+        new(0, EquatableList.From(outputCols.ToList()));
+
+    private static bool IsEmptyOp(RelOp op, ColRefTable colTable) =>
+        LogicalPropertyDeriver.Derive(op, colTable).MaxCardinality == 0L;
+
+    private static RelOp FoldJoinOnEmpty(RelJoin join, LogicalProperties joinProps, ColRefTable colTable, DatabaseCatalog? catalog)
+    {
+        var left = FoldContradictions(join.Left, colTable, catalog);
+        var right = FoldContradictions(join.Right, colTable, catalog);
+        var leftProps = LogicalPropertyDeriver.Derive(left, colTable);
+        var rightProps = LogicalPropertyDeriver.Derive(right, colTable);
+        var leftEmpty = leftProps.MaxCardinality == 0L;
+        var rightEmpty = rightProps.MaxCardinality == 0L;
+
+        var joinOutputCols = EquatableList.From(joinProps.OutputCols.ToList());
+
+        switch (join.Kind)
+        {
+            case JoinKind.Inner:
+            case JoinKind.LeftSemi:
+            case JoinKind.RightSemi:
+                if (leftEmpty || rightEmpty)
+                {
+                    return EmptyConstTable(joinProps.OutputCols);
+                }
+
+                break;
+
+            case JoinKind.LeftOuter:
+                if (leftEmpty)
+                {
+                    return EmptyConstTable(joinProps.OutputCols);
+                }
+
+                if (rightEmpty)
+                {
+                    return ProjectEmptySideAsNulls(left, leftProps, rightProps, joinOutputCols, colTable);
+                }
+
+                break;
+
+            case JoinKind.RightOuter:
+                if (rightEmpty)
+                {
+                    return EmptyConstTable(joinProps.OutputCols);
+                }
+
+                if (leftEmpty)
+                {
+                    return ProjectEmptySideAsNulls(right, rightProps, leftProps, joinOutputCols, colTable);
+                }
+
+                break;
+
+            case JoinKind.FullOuter:
+                if (leftEmpty && rightEmpty)
+                {
+                    return EmptyConstTable(joinProps.OutputCols);
+                }
+
+                if (rightEmpty)
+                {
+                    return ProjectEmptySideAsNulls(left, leftProps, rightProps, joinOutputCols, colTable);
+                }
+
+                if (leftEmpty)
+                {
+                    return ProjectEmptySideAsNulls(right, rightProps, leftProps, joinOutputCols, colTable);
+                }
+
+                break;
+
+            case JoinKind.LeftAntiSemi:
+                if (leftEmpty)
+                {
+                    return EmptyConstTable(joinProps.OutputCols);
+                }
+
+                if (rightEmpty)
+                {
+                    return ProjectPassThrough(left, leftProps, joinOutputCols);
+                }
+
+                break;
+
+            case JoinKind.RightAntiSemi:
+                if (rightEmpty)
+                {
+                    return EmptyConstTable(joinProps.OutputCols);
+                }
+
+                if (leftEmpty)
+                {
+                    return ProjectPassThrough(right, rightProps, joinOutputCols);
+                }
+
+                break;
         }
 
-        return op switch
+        return join with { Left = left, Right = right };
+    }
+
+    private static RelOp ProjectEmptySideAsNulls(
+        RelOp surviving,
+        LogicalProperties survivingProps,
+        LogicalProperties emptyProps,
+        EquatableList<ColRefId> outputCols,
+        ColRefTable colTable)
+    {
+        var assignments = new List<ProjectAssignment>();
+        foreach (var col in outputCols)
         {
-            RelProject proj => proj with { Child = FoldContradictions(proj.Child, colTable, catalog) },
-            RelJoin join => join with { Left = FoldContradictions(join.Left, colTable, catalog), Right = FoldContradictions(join.Right, colTable, catalog) },
-            RelGroupBy gb => gb with { Child = FoldContradictions(gb.Child, colTable, catalog) },
-            RelSort sort => sort with { Child = FoldContradictions(sort.Child, colTable, catalog) },
-            RelSequenceProject seq => seq with { Child = FoldContradictions(seq.Child, colTable, catalog) },
-            RelTop top => top with { Child = FoldContradictions(top.Child, colTable, catalog) },
-            RelUnionAll union => union with { Left = FoldContradictions(union.Left, colTable, catalog), Right = FoldContradictions(union.Right, colTable, catalog) },
-            RelSpool spool => spool with { Child = FoldContradictions(spool.Child, colTable, catalog) },
-            _ => op,
-        };
+            if (emptyProps.OutputCols.Contains(col) && !survivingProps.OutputCols.Contains(col))
+            {
+                assignments.Add(new ProjectAssignment(col, new ScaConst(null, colTable.Get(col).Type, IsNull: true)));
+            }
+        }
+
+        return assignments.Count == 0
+            ? ProjectPassThrough(surviving, survivingProps, outputCols)
+            : new RelProject(surviving, outputCols, EquatableList.From(assignments));
+    }
+
+    private static RelOp ProjectPassThrough(RelOp surviving, LogicalProperties survivingProps, EquatableList<ColRefId> outputCols)
+    {
+        var desired = ColRefSet.From(outputCols);
+        return survivingProps.OutputCols.Equals(desired)
+            ? surviving
+            : new RelProject(surviving, outputCols, EquatableList<ProjectAssignment>.Empty);
+    }
+
+    private static RelOp ProjectUnionSide(RelOp surviving, EquatableList<UnionColumnMap> mappings, bool isLeft)
+    {
+        var outputCols = new List<ColRefId>(mappings.Count);
+        var assignments = new List<ProjectAssignment>();
+        foreach (var m in mappings)
+        {
+            var srcCol = isLeft ? m.LeftCol : m.RightCol;
+            outputCols.Add(m.OutputCol);
+            if (srcCol != m.OutputCol)
+            {
+                assignments.Add(new ProjectAssignment(m.OutputCol, new ScaColRef(srcCol)));
+            }
+        }
+
+        return assignments.Count == 0
+            ? surviving
+            : new RelProject(surviving, EquatableList.From(outputCols), EquatableList.From(assignments));
     }
 
     private static RelOp PruneUnusedColumns(RelOp op, ColRefSet requiredAbove)
