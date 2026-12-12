@@ -414,7 +414,7 @@ public sealed record ScaInList(ScalarOp Column, EquatableList<ScalarOp> Values, 
         Values.Count > 0 && Column.IsNullRejecting(colRef);
 }
 
-public sealed record ScaLike(ScalarOp Column, ScalarOp Pattern, bool IsNot) : ScalarOp
+public sealed record ScaLike(ScalarOp Column, ScalarOp Pattern, bool IsNot, ScalarOp? Escape = null) : ScalarOp
 {
     public override bool IsNullRejecting(ColRefId colRef) => Column.IsNullRejecting(colRef);
 }

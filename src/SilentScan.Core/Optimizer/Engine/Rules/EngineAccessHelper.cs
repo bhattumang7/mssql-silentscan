@@ -340,100 +340,78 @@ internal static class EngineAccessHelper
             tableCols = tableCols.Add(b.ColRef);
         }
 
-        var pointProduct = 1;
-        bool? lastPointDescending = null;
+        var colCandidates = new Dictionary<string, (KeyColumnPredicate Predicate, List<(int Index, bool IsSingleEq, bool NeedsResidual)> Matches)>(StringComparer.OrdinalIgnoreCase);
 
-        for (var keyPos = 0; keyPos < index.KeyColumns.Count; keyPos++)
+        foreach (var keyColName in index.KeyColumns)
         {
-            var keyDescending = keyPos < index.KeyColumnIsDescending.Count && index.KeyColumnIsDescending[keyPos];
-            if (pointProduct > 1 && keyDescending != lastPointDescending)
+            if (!colMap.TryGetValue(keyColName, out var keyColRef) || colCandidates.ContainsKey(keyColName))
             {
-                break;
-            }
-
-            var keyColName = index.KeyColumns[keyPos];
-            if (!colMap.TryGetValue(keyColName, out var keyColRef))
-            {
-                break;
+                continue;
             }
 
             var eqMatches = new List<(int Index, bool IsSingleEq, bool NeedsResidual, int PointCount)>();
             for (var i = 0; i < conjuncts.Count; i++)
             {
-                if (used.Contains(i))
-                {
-                    continue;
-                }
-
                 if (IsEqualityOrInOnCol(conjuncts[i], keyColRef, tableCols, colRefs, compatibilityLevel, out var isSingleEq, out var needsResidual, out var pointCount))
                 {
                     eqMatches.Add((i, isSingleEq, needsResidual, pointCount));
                 }
             }
 
-            var matchedEqOrIn = eqMatches.Count > 0;
-            if (matchedEqOrIn)
+            if (eqMatches.Count > 0)
             {
-                var colPoints = eqMatches.Any(m => m.IsSingleEq)
-                    ? 1
-                    : eqMatches.Where(m => !m.IsSingleEq).Select(m => m.PointCount).DefaultIfEmpty(1).Min();
-                if (colPoints > 1)
+                var isEq = eqMatches.Any(m => m.IsSingleEq);
+                var colPoints = isEq ? 1 : eqMatches.Where(m => !m.IsSingleEq).Select(m => m.PointCount).DefaultIfEmpty(1).Min();
+                colCandidates[keyColName] = (
+                    new KeyColumnPredicate(isEq ? KeyPredicateClass.Equality : KeyPredicateClass.Points, colPoints),
+                    [.. eqMatches.Select(m => (m.Index, m.IsSingleEq, m.NeedsResidual))]);
+                continue;
+            }
+
+            var rangeMatches = new List<(int Index, bool IsSingleEq, bool NeedsResidual)>();
+            for (var i = 0; i < conjuncts.Count; i++)
+            {
+                if (IsRangeOnCol(conjuncts[i], keyColRef, tableCols, colRefs, compatibilityLevel, out var needsResidual))
                 {
-                    pointProduct *= colPoints;
-                    if (pointProduct > 64)
-                    {
-                        break;
-                    }
-
-                    lastPointDescending = keyDescending;
-                }
-
-                foreach (var match in eqMatches)
-                {
-                    seekList.Add(conjuncts[match.Index]);
-                    if (!match.NeedsResidual)
-                    {
-                        used.Add(match.Index);
-                    }
-
-                    if (match.IsSingleEq)
-                    {
-                        eqBound = eqBound.Add(keyColRef);
-                    }
+                    rangeMatches.Add((i, false, needsResidual));
                 }
             }
 
-            var matchedRange = false;
-            if (!matchedEqOrIn)
+            if (rangeMatches.Count > 0)
             {
-                for (var i = 0; i < conjuncts.Count; i++)
+                colCandidates[keyColName] = (new KeyColumnPredicate(KeyPredicateClass.Range, 0), rangeMatches);
+            }
+        }
+
+        var walk = SeekPrefixWalker.Walk(
+            index,
+            col => colCandidates.TryGetValue(col, out var candidate) ? candidate.Predicate : default);
+
+        foreach (var ordinal in walk.Accepted)
+        {
+            var keyColName = index.KeyColumns[ordinal];
+            if (!colMap.TryGetValue(keyColName, out var keyColRef) || !colCandidates.TryGetValue(keyColName, out var candidate))
+            {
+                continue;
+            }
+
+            foreach (var match in candidate.Matches)
+            {
+                if (used.Contains(match.Index))
                 {
-                    if (used.Contains(i))
-                    {
-                        continue;
-                    }
-
-                    if (IsRangeOnCol(conjuncts[i], keyColRef, tableCols, colRefs, compatibilityLevel, out var needsResidual))
-                    {
-                        seekList.Add(conjuncts[i]);
-                        if (!needsResidual)
-                        {
-                            used.Add(i);
-                        }
-
-                        matchedRange = true;
-                    }
+                    continue;
                 }
-            }
 
-            if (!matchedEqOrIn && !matchedRange)
-            {
-                break;
-            }
+                seekList.Add(conjuncts[match.Index]);
+                if (!match.NeedsResidual)
+                {
+                    used.Add(match.Index);
+                }
 
-            if (matchedRange && !matchedEqOrIn)
-            {
-                break;
+                if (match.IsSingleEq)
+                {
+                    eqBound = eqBound.Add(keyColRef);
+                }
             }
         }
 
@@ -492,8 +470,9 @@ internal static class EngineAccessHelper
                 break;
 
             case ScaInList { IsNot: false, Values.Count: >= 1 } inList
-                when UnwrapSeekColumn(inList.Column, colRef, colRefs, null, compatibilityLevel, out needsResidual)
-                && inList.Values.All(v => IsExternalValue(v, tableCols)):
+                when inList.Values.All(v => IsExternalValue(v, tableCols)
+                    && UnwrapSeekColumn(inList.Column, colRef, colRefs, colRefs is not null ? ScalarTypeBinder.InferType(v, colRefs) : null, compatibilityLevel, out _)):
+                UnwrapSeekColumn(inList.Column, colRef, colRefs, colRefs is not null ? ScalarTypeBinder.InferType(inList.Values[0], colRefs) : null, compatibilityLevel, out needsResidual);
                 isSingleEquality = inList.Values.Count == 1 && !needsResidual;
                 pointCount = inList.Values.Count;
                 return true;
@@ -548,17 +527,19 @@ internal static class EngineAccessHelper
                     || IsSargableComparisonSides(cmp.Right, cmp.Left, colRef, tableCols, colRefs, compatibilityLevel, out needsResidual);
 
             case ScaBetween { IsNot: false } btw
-                when UnwrapSeekColumn(btw.Column, colRef, colRefs, null, compatibilityLevel, out needsResidual)
-                && IsExternalValue(btw.Low, tableCols)
-                && IsExternalValue(btw.High, tableCols):
+                when IsExternalValue(btw.Low, tableCols)
+                && IsExternalValue(btw.High, tableCols)
+                && UnwrapSeekColumn(btw.Column, colRef, colRefs, colRefs is not null ? ScalarTypeBinder.InferType(btw.Low, colRefs) : null, compatibilityLevel, out var lowResidual)
+                && UnwrapSeekColumn(btw.Column, colRef, colRefs, colRefs is not null ? ScalarTypeBinder.InferType(btw.High, colRefs) : null, compatibilityLevel, out var highResidual):
+                needsResidual = lowResidual || highResidual;
                 return true;
 
             case ScaIsNull { IsNotNull: true } isNotNull when UnwrapColRef(isNotNull.Child, colRef, colRefs, out _):
                 return true;
 
             case ScaLike { IsNot: false } lk
-                when UnwrapSeekColumn(lk.Column, colRef, colRefs, null, compatibilityLevel, out _)
-                && IsSeekableLikePattern(lk.Pattern, colRefs?.Get(colRef).Type):
+                when UnwrapSeekColumn(lk.Column, colRef, colRefs, colRefs is not null ? ScalarTypeBinder.InferType(lk.Pattern, colRefs) : null, compatibilityLevel, out _)
+                && IsSeekableLikePattern(lk.Pattern, lk.Escape, tableCols, colRefs?.Get(colRef).Type):
                 needsResidual = true;
                 return true;
 
@@ -605,7 +586,7 @@ internal static class EngineAccessHelper
             if (colRefs is not null && otherType is not null)
             {
                 var colType = colRefs.Get(targetCol).Type;
-                if (colType is not null && colType.Category != otherType.Category)
+                if (colType is not null && (colType.Category != otherType.Category || HasDifferentCollation(colType, otherType)))
                 {
                     var dominantCollation = colType.IsStringFamily && otherType.IsStringFamily
                         ? TypeInference.ExpressionTypeInferencer.DominantCollation(colType.Collation, otherType.Collation)
@@ -689,9 +670,33 @@ internal static class EngineAccessHelper
     private static bool IsExternalValue(ScalarOp expr, ColRefSet tableCols) =>
         expr is not ScaUnsupported && !expr.UsedColRefs().Overlaps(tableCols);
 
-    private static bool IsSeekableLikePattern(ScalarOp pattern, SqlType? columnType) =>
-        pattern is ScaConst { Value: string pat }
-        && LikePrefixExtraction.Extract(pat, complete: true, escape: null, LikePrefixExtraction.RegularityOf(columnType)) == LikeRangeOutcome.Range;
+    private static bool HasDifferentCollation(SqlType left, SqlType right) =>
+        left.IsStringFamily
+        && right.IsStringFamily
+        && left.Collation is not null
+        && right.Collation is not null
+        && !left.Collation.Equals(right.Collation);
+
+    private static bool IsSeekableLikePattern(ScalarOp pattern, ScalarOp? escape, ColRefSet tableCols, SqlType? columnType)
+    {
+        if (pattern is ScaConst { Value: string pat })
+        {
+            if (escape is null)
+            {
+                return LikePrefixExtraction.Extract(pat, complete: true, escape: null, LikePrefixExtraction.RegularityOf(columnType)) == LikeRangeOutcome.Range;
+            }
+
+            if (escape is ScaConst { Value: string esc })
+            {
+                return esc.Length >= 1
+                    && LikePrefixExtraction.Extract(pat, complete: true, escape: esc[0], LikePrefixExtraction.RegularityOf(columnType)) == LikeRangeOutcome.Range;
+            }
+
+            return IsExternalValue(escape, tableCols);
+        }
+
+        return IsExternalValue(pattern, tableCols) && (escape is null || IsExternalValue(escape, tableCols));
+    }
 
     private static List<ScalarOp> FlattenConjuncts(ScalarOp pred)
     {

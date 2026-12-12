@@ -499,20 +499,9 @@ public static class SingleTableCeCalculator
         if (eqCols.Count >= 2 && stats.TryFindMultiColDensity(eqCols, out var allDensity))
         {
             var clampedDensity = CardinalityConstants.ClampSelectivity(allDensity);
-            double eqCombined;
-            if (options.FilterStrategy == FilterCombinationStrategy.Independence)
-            {
-                eqCombined = clampedDensity;
-            }
-            else if (options.EffectiveCompatibilityLevel >= 140 || options.QueryOptimizerHotfixesEnabled)
-            {
-                var expEq = FilterCardinalityEstimator.CombineAnd(eqSels, options);
-                eqCombined = CardinalityConstants.ClampSelectivity(Math.Max(Math.Min(clampedDensity, eqSels.Min()), expEq));
-            }
-            else
-            {
-                eqCombined = CardinalityConstants.ClampSelectivity(Math.Min(clampedDensity, eqSels.Min()));
-            }
+            var eqCombined = CardinalityConstants.ClampSelectivity(
+                FilterCardinalityEstimator.CombineMultiColumnEqualitySelectivities(
+                    eqSels, clampedDensity, leadDensity: null, leadSel: null, options));
 
             if (nonEqSels.Count == 0)
             {

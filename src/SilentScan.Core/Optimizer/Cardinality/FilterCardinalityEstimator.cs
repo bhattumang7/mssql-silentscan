@@ -1726,7 +1726,8 @@ public static class FilterCardinalityEstimator
         }
 
         var individualSels = matchedEqPreds.Select(p => EstimateComparison(table, p, tableRows, options)).ToList();
-        double eqCombined;
+        double? leadDensity = null;
+        double? leadSel = null;
         if (options.Estimator == CardinalityEstimator.Legacy)
         {
             var leadIndex = matchedEqPreds.FindIndex(p => string.Equals(p.ColumnName, resolvedMatch.LeadingColumn, StringComparison.OrdinalIgnoreCase));
@@ -1735,28 +1736,11 @@ public static class FilterCardinalityEstimator
                 leadIndex = 0;
             }
 
-            var leadCol = matchedEqPreds[leadIndex].ColumnName;
-            var leadDensity = HistogramEvaluator.FindMultiColumnDensity(table, [leadCol]);
-            if (leadDensity is > 0.0)
-            {
-                var condFactor = Math.Clamp(resolvedDensity / leadDensity.Value, 0.0, 1.0);
-                eqCombined = Math.Min(individualSels[leadIndex] * condFactor, individualSels.Min());
-            }
-            else
-            {
-                eqCombined = Math.Min(resolvedDensity, individualSels.Min());
-            }
+            leadSel = individualSels[leadIndex];
+            leadDensity = HistogramEvaluator.FindMultiColumnDensity(table, [matchedEqPreds[leadIndex].ColumnName]);
         }
-        else if (options.EffectiveCompatibilityLevel >= 140 || options.QueryOptimizerHotfixesEnabled)
-        {
-            var indep = CombineProduct(individualSels);
-            var cappedDensity = Math.Min(resolvedDensity, individualSels.Min());
-            eqCombined = Math.Max(cappedDensity, indep);
-        }
-        else
-        {
-            eqCombined = Math.Min(resolvedDensity, individualSels.Min());
-        }
+
+        var eqCombined = CombineMultiColumnEqualitySelectivities(individualSels, resolvedDensity, leadDensity, leadSel, options);
 
         var remaining = predicates.Where(p => !matchedEqPreds.Contains(p)).ToList();
         if (remaining.Count == 0)
@@ -1773,5 +1757,38 @@ public static class FilterCardinalityEstimator
 
         selectivity = CombineAnd(allSels, options);
         return true;
+    }
+
+    internal static double CombineMultiColumnEqualitySelectivities(
+        IReadOnlyList<double> eqSels,
+        double resolvedDensity,
+        double? leadDensity,
+        double? leadSel,
+        CardinalityModelOptions options)
+    {
+        if (options.Estimator == CardinalityEstimator.Legacy)
+        {
+            if (leadDensity is > 0.0 && leadSel is { } lead)
+            {
+                var condFactor = Math.Clamp(resolvedDensity / leadDensity.Value, 0.0, 1.0);
+                return Math.Min(lead * condFactor, eqSels.Min());
+            }
+
+            return Math.Min(resolvedDensity, eqSels.Min());
+        }
+
+        if (options.FilterStrategy == FilterCombinationStrategy.Independence)
+        {
+            return resolvedDensity;
+        }
+
+        if (options.EffectiveCompatibilityLevel >= 140 || options.QueryOptimizerHotfixesEnabled)
+        {
+            var indep = CombineProduct(eqSels);
+            var cappedDensity = Math.Min(resolvedDensity, eqSels.Min());
+            return Math.Max(cappedDensity, indep);
+        }
+
+        return Math.Min(resolvedDensity, eqSels.Min());
     }
 }

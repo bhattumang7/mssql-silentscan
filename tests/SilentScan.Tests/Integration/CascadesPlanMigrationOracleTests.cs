@@ -1729,4 +1729,62 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
         var capNl = FindNodeByKind(capOpt.Plan!, PhysicalOperatorKind.NestedLoopsJoin)!;
         Assert.NotNull(capNl.Details.ResidualPredicate);
     }
+
+    [Fact]
+    public async Task DynamicLike_LikeEscape_AndInBetweenImplicitConvert_MatchSqlServer2025()
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            CREATE TABLE dbo.LikeStr (
+                Id INT NOT NULL PRIMARY KEY CLUSTERED,
+                Code VARCHAR(20) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
+                Pad CHAR(50) NOT NULL DEFAULT 'x'
+            );
+            GO
+            WITH N AS (SELECT TOP (500) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects)
+            INSERT INTO dbo.LikeStr (Id, Code) SELECT n, CONCAT('1/', n) FROM N;
+            GO
+            CREATE INDEX ix_code ON dbo.LikeStr (Code);
+            UPDATE STATISTICS dbo.LikeStr WITH FULLSCAN;
+            """,
+            _databaseName);
+
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var ctx = CostModelContext.From(catalog);
+        var ce = CardinalityModelOptions.New(170);
+        XNamespace ns = "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
+
+        const string dynLikeSql = "DECLARE @p VARCHAR(20) = '1/%'; SELECT Id FROM dbo.LikeStr WITH (INDEX(ix_code)) WHERE Code LIKE @p;";
+        var dynLikeXml = await CaptureShowplanAsync(connStr, dynLikeSql);
+        Assert.Contains(XDocument.Parse(dynLikeXml).Descendants(ns + "RelOp"), e => e.Attribute("PhysicalOp")?.Value == "Index Seek");
+        var dynOpt = CascadesEngine.Optimize(ParseSelect("SELECT Id FROM dbo.LikeStr WITH (INDEX(ix_code)) WHERE Code LIKE @p;"), catalog, ce, ctx);
+        Assert.NotNull(dynOpt.Plan);
+        Assert.NotNull(FindNodeByKind(dynOpt.Plan!, PhysicalOperatorKind.IndexSeek));
+
+        const string escLikeSql = "SELECT Id FROM dbo.LikeStr WITH (INDEX(ix_code)) WHERE Code LIKE '1/%%' ESCAPE '/';";
+        var escLikeXml = await CaptureShowplanAsync(connStr, escLikeSql);
+        Assert.Contains(XDocument.Parse(escLikeXml).Descendants(ns + "RelOp"), e => e.Attribute("PhysicalOp")?.Value == "Index Seek");
+        var escOpt = CascadesEngine.Optimize(ParseSelect(escLikeSql), catalog, ce, ctx);
+        Assert.NotNull(escOpt.Plan);
+        Assert.NotNull(FindNodeByKind(escOpt.Plan!, PhysicalOperatorKind.IndexSeek));
+
+        var table = catalog.Find("dbo.LikeStr")!;
+        var colTable = new SilentScan.Core.Optimizer.Ir.ColRefTable();
+        var codeRef = colTable.AllocateBaseColumn(table, table.Columns[1], "s");
+        var ncharType = new SilentScan.Core.TypeInference.SqlType(SilentScan.Core.TypeInference.SqlTypeCategory.NVarChar, Length: 10);
+        var inPred = new SilentScan.Core.Optimizer.Ir.ScaInList(
+            new SilentScan.Core.Optimizer.Ir.ScaColRef(codeRef),
+            SilentScan.Core.Optimizer.Ir.EquatableList.Of<SilentScan.Core.Optimizer.Ir.ScalarOp>(
+                new SilentScan.Core.Optimizer.Ir.ScaConst("a", ncharType, false)),
+            IsNot: false);
+        Assert.True(SilentScan.Core.Optimizer.Algebrizer.ScalarTypeBinder.HasPlanAffectingImplicitConvertOnColumn(inPred, codeRef, colTable, 170));
+
+        var btwPred = new SilentScan.Core.Optimizer.Ir.ScaBetween(
+            new SilentScan.Core.Optimizer.Ir.ScaColRef(codeRef),
+            new SilentScan.Core.Optimizer.Ir.ScaConst("a", ncharType, false),
+            new SilentScan.Core.Optimizer.Ir.ScaConst("z", ncharType, false),
+            IsNot: false);
+        Assert.True(SilentScan.Core.Optimizer.Algebrizer.ScalarTypeBinder.HasPlanAffectingImplicitConvertOnColumn(btwPred, codeRef, colTable, 170));
+    }
 }

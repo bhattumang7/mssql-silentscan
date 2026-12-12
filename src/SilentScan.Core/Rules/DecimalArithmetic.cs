@@ -26,9 +26,12 @@ internal static class DecimalArithmetic
 
         var firstScale = first.Scale ?? 0;
         var secondScale = second.Scale ?? 0;
-        var expectedScale = operation == BinaryExpressionType.Multiply
-            ? firstScale + secondScale
-            : Math.Max(firstScale, secondScale);
+        var expectedScale = operation switch
+        {
+            BinaryExpressionType.Multiply => firstScale + secondScale,
+            BinaryExpressionType.Divide => Math.Max(6, firstScale + (second.ExactNumericDigits(18) ?? 18) + 1),
+            _ => Math.Max(firstScale, secondScale),
+        };
         return scale < expectedScale;
     }
 }

@@ -1214,7 +1214,8 @@ public static class SqlAlgebrizer
             LikePredicate like => new ScaLike(
                 BindScalar(like.FirstExpression, ctx, scope),
                 BindScalar(like.SecondExpression, ctx, scope),
-                like.NotDefined),
+                like.NotDefined,
+                like.EscapeExpression is not null ? BindScalar(like.EscapeExpression, ctx, scope) : null),
             ExistsPredicate exists => new ScaSubquery(
                 BindQueryExpression(exists.Subquery.QueryExpression, ctx, scope, out _),
                 SubqueryKind.Exists),

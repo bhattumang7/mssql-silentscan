@@ -46,16 +46,17 @@ public static class ScalarTypeBinder
                 var right = InsertImplicitConversions(cmp.Right, colRefs, compatibilityLevel, catalog);
                 var lType = InferType(left, colRefs, catalog);
                 var rType = InferType(right, colRefs, catalog);
-                if (lType is not null && rType is not null && lType.Category != rType.Category)
+                if (lType is not null && rType is not null && TypesNeedComparisonConversion(lType, rType))
                 {
-                    var outcome = ConversionModel.Compare(lType, rType, null, compatibilityLevel);
+                    var collation = ComparisonCollation(lType, rType);
+                    var outcome = ConversionModel.Compare(lType, rType, collation, compatibilityLevel);
                     if (outcome is { ColumnConverted: true })
                     {
                         left = new ScaConvert(left, rType, IsImplicit: true);
                     }
                     else if (outcome is { ColumnConverted: false })
                     {
-                        var rev = ConversionModel.Compare(rType, lType, null, compatibilityLevel);
+                        var rev = ConversionModel.Compare(rType, lType, collation, compatibilityLevel);
                         if (rev is { ColumnConverted: true })
                         {
                             right = new ScaConvert(right, lType, IsImplicit: true);
@@ -76,16 +77,17 @@ public static class ScalarTypeBinder
                 {
                     var convertedVal = InsertImplicitConversions(v, colRefs, compatibilityLevel, catalog);
                     var valType = InferType(convertedVal, colRefs, catalog);
-                    if (colType is not null && valType is not null && colType.Category != valType.Category)
+                    if (colType is not null && valType is not null && TypesNeedComparisonConversion(colType, valType))
                     {
-                        var colOutcome = ConversionModel.Compare(colType, valType, null, compatibilityLevel);
+                        var collation = ComparisonCollation(colType, valType);
+                        var colOutcome = ConversionModel.Compare(colType, valType, collation, compatibilityLevel);
                         if (colOutcome is { ColumnConverted: true })
                         {
                             promotedColType ??= valType;
                         }
                         else
                         {
-                            var rev = ConversionModel.Compare(valType, colType, null, compatibilityLevel);
+                            var rev = ConversionModel.Compare(valType, colType, collation, compatibilityLevel);
                             if (rev is { ColumnConverted: true })
                             {
                                 convertedVal = new ScaConvert(convertedVal, colType, IsImplicit: true);
@@ -182,18 +184,37 @@ public static class ScalarTypeBinder
 
         foreach (var leaf in FlattenConjuncts(predicate))
         {
-            if (leaf is ScaComp cmp)
+            if (LeafHasPlanAffectingImplicitConvert(leaf, colRef, colType, colRefs, compatibilityLevel, catalog))
             {
-                if (CheckSide(cmp.Left, cmp.Right, colRef, colType, colRefs, compatibilityLevel, catalog)
-                    || CheckSide(cmp.Right, cmp.Left, colRef, colType, colRefs, compatibilityLevel, catalog))
-                {
-                    return true;
-                }
+                return true;
             }
         }
 
         return false;
     }
+
+    private static bool LeafHasPlanAffectingImplicitConvert(
+        ScalarOp leaf,
+        ColRefId colRef,
+        SqlType colType,
+        ColRefTable colRefs,
+        int? compatibilityLevel,
+        DatabaseCatalog? catalog) => leaf switch
+    {
+        ScaComp cmp =>
+            CheckSide(cmp.Left, cmp.Right, colRef, colType, colRefs, compatibilityLevel, catalog)
+            || CheckSide(cmp.Right, cmp.Left, colRef, colType, colRefs, compatibilityLevel, catalog),
+        ScaInList inList =>
+            inList.Values.Any(v => CheckSide(inList.Column, v, colRef, colType, colRefs, compatibilityLevel, catalog)),
+        ScaBetween btw =>
+            CheckSide(btw.Column, btw.Low, colRef, colType, colRefs, compatibilityLevel, catalog)
+            || CheckSide(btw.Column, btw.High, colRef, colType, colRefs, compatibilityLevel, catalog),
+        ScaLike lk =>
+            CheckSide(lk.Column, lk.Pattern, colRef, colType, colRefs, compatibilityLevel, catalog),
+        ScaLogical { Operator: LogicalBoolOp.Or } orPred =>
+            orPred.Children.Any(arm => LeafHasPlanAffectingImplicitConvert(arm, colRef, colType, colRefs, compatibilityLevel, catalog)),
+        _ => false,
+    };
 
     private static ScalarOp MaybeWrapBound(
         ScalarOp bound,
@@ -203,9 +224,9 @@ public static class ScalarTypeBinder
         DatabaseCatalog? catalog)
     {
         var bt = InferType(bound, colRefs, catalog);
-        if (bt is not null && bt.Category != colType.Category)
+        if (bt is not null && TypesNeedComparisonConversion(bt, colType))
         {
-            var rev = ConversionModel.Compare(bt, colType, null, compatibilityLevel);
+            var rev = ConversionModel.Compare(bt, colType, ComparisonCollation(bt, colType), compatibilityLevel);
             if (rev is { ColumnConverted: true })
             {
                 return new ScaConvert(bound, colType, IsImplicit: true);
@@ -236,12 +257,21 @@ public static class ScalarTypeBinder
             return false;
         }
 
-        var comparisonCollation = colType.Collation is not null && otherType.Collation is not null
-            ? TypeInference.ExpressionTypeInferencer.DominantCollation(colType.Collation, otherType.Collation)
-            : colType.Collation;
+        var comparisonCollation = ComparisonCollation(colType, otherType);
         var outcome = ConversionModel.Compare(colType, otherType, comparisonCollation, compatibilityLevel);
         return outcome is { ColumnConverted: true, Decision.KeepsSeek: false };
     }
+
+    private static Collation? ComparisonCollation(SqlType left, SqlType right) =>
+        left.Collation is not null && right.Collation is not null
+            ? TypeInference.ExpressionTypeInferencer.DominantCollation(left.Collation, right.Collation)
+            : left.Collation;
+
+    private static bool TypesNeedComparisonConversion(SqlType left, SqlType right) =>
+        left.Category != right.Category
+        || (left.IsStringFamily && right.IsStringFamily
+            && left.Collation is not null && right.Collation is not null
+            && !left.Collation.Equals(right.Collation));
 
     private static SqlType? HigherPrecedenceType(
         SqlType colType,
