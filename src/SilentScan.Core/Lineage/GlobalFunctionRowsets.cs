@@ -45,7 +45,9 @@ internal static class GlobalFunctionRowsets
         }
         else if (string.Equals(name, "GENERATE_SERIES", StringComparison.OrdinalIgnoreCase) && parameters.Count is 2 or 3)
         {
-            var seriesType = firstArgument ?? resolveArgument(parameters[1]);
+            var stopType = resolveArgument(parameters[1]);
+            var stepType = parameters.Count == 3 ? resolveArgument(parameters[2]) : null;
+            var seriesType = ResolveGenerateSeriesType(firstArgument, stopType, stepType);
             columns = [new("value", ProvenanceOf(seriesType, "GENERATE_SERIES start type"))];
         }
         else if (string.Equals(name, "REGEXP_MATCHES", StringComparison.OrdinalIgnoreCase) && parameters.Count is >= 2 and <= 5)
@@ -90,4 +92,59 @@ internal static class GlobalFunctionRowsets
 
     private static ColumnProvenance ProvenanceOf(SqlType? type, string reason) =>
         type is null ? new ColumnProvenance.Unknown(reason) : new ColumnProvenance.Declared(type);
+
+    private static SqlType? ResolveGenerateSeriesType(SqlType? start, SqlType? stop, SqlType? step)
+    {
+        SqlType?[] args = [start, stop, step];
+        var nonNull = args.Where(a => a is not null).Cast<SqlType>().ToList();
+        if (nonNull.Count == 0)
+        {
+            return null;
+        }
+
+        if (nonNull.Any(a => a.Category == SqlTypeCategory.Decimal))
+        {
+            var maxScale = 0;
+            var maxIntDigits = 0;
+            foreach (var arg in nonNull)
+            {
+                var (p, s) = arg.Category switch
+                {
+                    SqlTypeCategory.Decimal => (arg.Precision ?? 18, arg.Scale ?? 0),
+                    SqlTypeCategory.TinyInt => (3, 0),
+                    SqlTypeCategory.SmallInt => (5, 0),
+                    SqlTypeCategory.Int => (10, 0),
+                    SqlTypeCategory.BigInt => (19, 0),
+                    _ => (0, -1),
+                };
+                if (s < 0)
+                {
+                    return null;
+                }
+
+                maxScale = Math.Max(maxScale, s);
+                maxIntDigits = Math.Max(maxIntDigits, p - s);
+            }
+
+            var precision = maxIntDigits + maxScale;
+            return precision <= 38 ? new SqlType(SqlTypeCategory.Decimal, Precision: precision, Scale: maxScale) : null;
+        }
+
+        var rank = nonNull.Max(a => a.Category switch
+        {
+            SqlTypeCategory.TinyInt => 1,
+            SqlTypeCategory.SmallInt => 2,
+            SqlTypeCategory.Int => 3,
+            SqlTypeCategory.BigInt => 4,
+            _ => 0,
+        });
+        return rank switch
+        {
+            1 => new SqlType(SqlTypeCategory.TinyInt),
+            2 => new SqlType(SqlTypeCategory.SmallInt),
+            3 => new SqlType(SqlTypeCategory.Int),
+            4 => new SqlType(SqlTypeCategory.BigInt),
+            _ => start ?? stop,
+        };
+    }
 }

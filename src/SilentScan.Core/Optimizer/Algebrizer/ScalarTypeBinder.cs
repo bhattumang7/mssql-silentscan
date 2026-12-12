@@ -571,7 +571,35 @@ public static class ScalarTypeBinder
                 }
             }
 
-            return DerivedResultFunctionTypes.NarrowToLiteralLength(name, reqLen, isConstLen, argumentType, adjusted);
+            var narrowed = DerivedResultFunctionTypes.NarrowToLiteralLength(name, reqLen, isConstLen, argumentType, adjusted);
+            if (string.Equals(name, "STUFF", StringComparison.OrdinalIgnoreCase) && fn.Arguments.Count >= 4)
+            {
+                static (int? Value, bool IsConst) ExtractConstInt(ScalarOp arg)
+                {
+                    if (arg is not ScaConst sc)
+                    {
+                        return (null, false);
+                    }
+
+                    if (!sc.IsNull && sc.Value is int or short or byte or long)
+                    {
+                        var v = Convert.ToInt64(sc.Value, System.Globalization.CultureInfo.InvariantCulture);
+                        if (v is >= int.MinValue and <= int.MaxValue)
+                        {
+                            return ((int)v, true);
+                        }
+                    }
+
+                    return (null, true);
+                }
+
+                var (startVal, isConstStart) = ExtractConstInt(fn.Arguments[1]);
+                var (lenVal, isConstStuffLen) = ExtractConstInt(fn.Arguments[2]);
+                var arg3Type = InferType(fn.Arguments[3], colRefs, catalog);
+                return DerivedResultFunctionTypes.ResolveStuffLength(name, startVal, lenVal, isConstStart, isConstStuffLen, argumentType, arg3Type, narrowed);
+            }
+
+            return narrowed;
         }
 
         if (ArgumentShapedFunctionTypes.IsArgumentShaped(name) && fn.Arguments.Count > 0)

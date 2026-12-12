@@ -156,6 +156,69 @@ public static class DerivedResultFunctionTypes
         return isConstantLength ? result : result with { Length = argumentLength, LengthKnown = true };
     }
 
+    public static SqlType? ResolveStuffLength(
+        string functionName, IList<ScalarExpression> parameters, SqlType? arg0, SqlType? arg3, SqlType? result)
+    {
+        if (!string.Equals(functionName, "STUFF", StringComparison.OrdinalIgnoreCase) || parameters.Count < 4)
+        {
+            return result;
+        }
+
+        return ResolveStuffLength(
+            functionName,
+            SignedIntegerLiteral(parameters[1]),
+            SignedIntegerLiteral(parameters[2]),
+            IsConstant(parameters[1]),
+            IsConstant(parameters[2]),
+            arg0,
+            arg3,
+            result);
+    }
+
+    internal static SqlType? ResolveStuffLength(
+        string functionName,
+        int? start,
+        int? length,
+        bool isConstantStart,
+        bool isConstantLength,
+        SqlType? arg0,
+        SqlType? arg3,
+        SqlType? result)
+    {
+        if (!string.Equals(functionName, "STUFF", StringComparison.OrdinalIgnoreCase)
+            || result is null
+            || arg0 is null)
+        {
+            return result;
+        }
+
+        if (arg0.IsMax || arg3 is { IsMax: true })
+        {
+            return result with { IsMax = true, Length = null, LengthKnown = true };
+        }
+
+        if (!result.IsStringFamily && !result.IsBinaryFamily)
+        {
+            return result;
+        }
+
+        var cap = result.IsUnicodeString ? UnicodeCap : NonUnicodeCap;
+        if (isConstantStart
+            && isConstantLength
+            && start is > 0
+            && length is >= 0
+            && arg0.Length is { } len0
+            && arg3?.Length is { } len3
+            && start.Value <= len0)
+        {
+            var deleted = Math.Min(len0 - (start.Value - 1), length.Value);
+            var exact = Math.Min(cap, Math.Max(1, len0 - deleted + len3));
+            return result with { Length = exact, LengthKnown = true };
+        }
+
+        return result with { Length = cap, LengthKnown = true };
+    }
+
     public static SqlType? AdjustCaseMapping(string functionName, SqlType? result) =>
         Utf8CaseMapping.Contains(functionName)
         && result is { IsNonUnicodeString: true, IsMax: false, IsLegacyLob: false, Length: { } length, Collation: { } collation }

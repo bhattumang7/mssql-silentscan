@@ -80,6 +80,9 @@ public static class ExpressionTypeInferencer
             when IsJsonReturningFunction(jsonReturning.FunctionName.Value) =>
             SqlTypeReferenceResolver.Resolve(returnTypeRef, columnCollation: null, typeAliases, unsizedStringOrBinaryDefaultLength: 30),
 
+        FunctionCall functionCall when IsJsonConstructingWithJsonInput(functionCall, resolveLeaf, typeAliases) =>
+            new SqlType(SqlTypeCategory.Json, IsMax: true),
+
         FunctionCall functionCall => ResolveBuiltinCall(functionCall.FunctionName.Value, functionCall.Parameters, resolveLeaf, typeAliases),
 
         LeftFunctionCall left => ResolveBuiltinCall("LEFT", left.Parameters, resolveLeaf, typeAliases),
@@ -103,6 +106,22 @@ public static class ExpressionTypeInferencer
         || string.Equals(name, "JSON_ARRAY", StringComparison.OrdinalIgnoreCase)
         || string.Equals(name, "JSON_OBJECTAGG", StringComparison.OrdinalIgnoreCase)
         || string.Equals(name, "JSON_ARRAYAGG", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsJsonConstructingWithJsonInput(
+        FunctionCall functionCall, Func<ScalarExpression, SqlType?> resolveLeaf, IReadOnlyDictionary<string, SqlType>? typeAliases)
+    {
+        var name = functionCall.FunctionName.Value;
+        if (!string.Equals(name, "JSON_OBJECT", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(name, "JSON_ARRAY", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(name, "JSON_OBJECTAGG", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(name, "JSON_ARRAYAGG", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return functionCall.JsonParameters.Any(p => Resolve(p.JsonValue, resolveLeaf, typeAliases)?.Category == SqlTypeCategory.Json)
+            || functionCall.Parameters.Any(p => Resolve(p is JsonKeyValue kv ? kv.JsonValue : p, resolveLeaf, typeAliases)?.Category == SqlTypeCategory.Json);
+    }
 
     private static SqlType? ResolveCast(
         DataTypeReference dataType, ScalarExpression operandExpression, Func<ScalarExpression, SqlType?> resolveLeaf, IReadOnlyDictionary<string, SqlType>? typeAliases)
@@ -227,7 +246,9 @@ public static class ExpressionTypeInferencer
             var argumentType = Resolve(parameters[argumentIndex], resolveLeaf, typeAliases);
             var narrowed = DerivedResultFunctionTypes.NarrowToLiteralLength(
                 name, parameters, argumentType, DerivedResultFunctionTypes.AdjustCaseMapping(name, BuiltinFunctionTypeResolver.AdjustArgumentTypeFunctionResult(name, argumentType)));
-            return BuiltinFunctionTypeResolver.PromoteForUnicodeOperand(name, parameters, narrowed, p => Resolve(p, resolveLeaf, typeAliases));
+            var stuffed = DerivedResultFunctionTypes.ResolveStuffLength(
+                name, parameters, argumentType, parameters.Count > 3 ? Resolve(parameters[3], resolveLeaf, typeAliases) : null, narrowed);
+            return BuiltinFunctionTypeResolver.PromoteForUnicodeOperand(name, parameters, stuffed, p => Resolve(p, resolveLeaf, typeAliases));
         }
 
         if (BuiltinFunctionTypeResolver.TryGetMaxWidenedArgumentIndex(name) is { } maxWidenedIndex)

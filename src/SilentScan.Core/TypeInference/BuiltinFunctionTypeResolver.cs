@@ -418,6 +418,17 @@ public static class BuiltinFunctionTypeResolver
             argumentType = DemoteFixedWidthCategory(argumentType);
         }
 
+        if ((string.Equals(functionName, ReplaceName, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(functionName, TranslateName, StringComparison.OrdinalIgnoreCase))
+            && argumentType is { IsMax: false, IsStringFamily: true })
+        {
+            return argumentType with
+            {
+                Length = argumentType.IsUnicodeString ? UnicodeAggCapChars : NonUnicodeAggCapChars,
+                LengthKnown = true,
+            };
+        }
+
         if (ResultLengthDiffersFromArgument(functionName))
         {
             argumentType = ClearLengthIfUnknown(argumentType);

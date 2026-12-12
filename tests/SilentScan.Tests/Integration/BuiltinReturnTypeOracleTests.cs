@@ -837,7 +837,11 @@ public sealed class BuiltinReturnTypeOracleTests : OracleTestFixture
                    CHARINDEX(s.VMax, 'abc') AS CharIndexOfMax,
                    LEFT(CAST('abcdef' AS CHAR(10)), 3) AS LeftCharConst,
                    SUBSTRING(CAST('abcdef' AS CHAR(10)), 1, 3) AS SubCharConst,
-                   DATEADD(day, 1, '2020-01-01') AS DateAddStrLit
+                   DATEADD(day, 1, '2020-01-01') AS DateAddStrLit,
+                   REPLACE(CAST('abc' AS VARCHAR(10)), 'a', 'b') AS ReplaceVarchar,
+                   TRANSLATE(CAST('abc' AS VARCHAR(10)), 'a', 'b') AS TranslateVarchar,
+                   STUFF(CAST('abc' AS VARCHAR(10)), 1, 1, 'x') AS StuffVarcharConst,
+                   STUFF(CAST('abc' AS VARCHAR(10)), LEN(s.V8000), 1, 'x') AS StuffVarcharNonConst
             FROM dbo.Src AS s
             """;
 
