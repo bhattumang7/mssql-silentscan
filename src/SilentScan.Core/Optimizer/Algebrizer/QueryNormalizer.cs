@@ -19,6 +19,7 @@ public static class QueryNormalizer
         current = FoldContradictions(current, colTable, catalog);
         current = JoinEliminator.Eliminate(current, colTable, catalog);
         current = PruneUnusedColumns(current, LogicalPropertyDeriver.Derive(current, colTable).OutputCols);
+        current = SimplifyRedundantOps(current, colTable);
         return current;
     }
 
@@ -894,6 +895,80 @@ public static class QueryNormalizer
                 return op;
         }
     }
+
+    private static RelOp SimplifyRedundantOps(RelOp op, ColRefTable colTable)
+    {
+        switch (op)
+        {
+            case RelSelect sel:
+            {
+                var child = SimplifyRedundantOps(sel.Child, colTable);
+                var remaining = new List<ScalarOp>();
+                foreach (var c in SplitConjuncts(sel.Predicate))
+                {
+                    if (!IsAlwaysTrueScalar(c))
+                    {
+                        remaining.Add(c);
+                    }
+                }
+
+                if (remaining.Count == 0)
+                {
+                    return child;
+                }
+
+                var combined = remaining.Count == 1
+                    ? remaining[0]
+                    : new ScaLogical(LogicalBoolOp.And, EquatableList.From(remaining));
+                return sel with { Child = child, Predicate = combined };
+            }
+
+            case RelProject proj:
+                return proj with { Child = SimplifyRedundantOps(proj.Child, colTable) };
+
+            case RelTop top:
+            {
+                var child = SimplifyRedundantOps(top.Child, colTable);
+                if (top.Offset is null or 0L && !top.IsNullTop && !top.IsNullOffset && !top.IsVariable
+                    && top.Percent is >= 100.0 && !top.WithTies)
+                {
+                    return child;
+                }
+
+                return top with { Child = child };
+            }
+
+            case RelJoin join:
+                return join with { Left = SimplifyRedundantOps(join.Left, colTable), Right = SimplifyRedundantOps(join.Right, colTable) };
+            case RelGroupBy gb:
+                return gb with { Child = SimplifyRedundantOps(gb.Child, colTable) };
+            case RelSort sort:
+                return sort with { Child = SimplifyRedundantOps(sort.Child, colTable) };
+            case RelSequenceProject seq:
+                return seq with { Child = SimplifyRedundantOps(seq.Child, colTable) };
+            case RelUnionAll union:
+                return union with { Left = SimplifyRedundantOps(union.Left, colTable), Right = SimplifyRedundantOps(union.Right, colTable) };
+            case RelSpool spool:
+                return spool with { Child = SimplifyRedundantOps(spool.Child, colTable) };
+            default:
+                return op;
+        }
+    }
+
+    private static bool IsAlwaysTrueScalar(ScalarOp op) => op switch
+    {
+        ScaConst { IsNull: false, Value: true } => true,
+        ScaComp { IsNullSafe: true, Left: ScaConst l, Right: ScaConst r } =>
+            l.IsNull == r.IsNull && (l.IsNull || Equals(l.Value, r.Value)),
+        ScaComp { IsNullSafe: false, Left: ScaConst { IsNull: false } l, Right: ScaConst { IsNull: false } r } cmp =>
+            ConstraintProperty.ExtractFromScalar(cmp) is { IsContradiction: false } && cmp.Operator switch
+            {
+                ComparisonOperator.Equal => Equals(l.Value, r.Value),
+                ComparisonOperator.NotEqual => !Equals(l.Value, r.Value),
+                _ => false,
+            },
+        _ => false,
+    };
 
     private static List<ScalarOp> SplitConjuncts(ScalarOp pred)
     {

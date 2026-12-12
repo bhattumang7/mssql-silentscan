@@ -2131,4 +2131,46 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
         Assert.NotNull(winOpt.Plan);
         Assert.NotNull(FindNodeByKind(winOpt.Plan!, PhysicalOperatorKind.WindowAggregate));
     }
+
+    [Fact]
+    public async Task RedundantSelectTrueProjectAndTopOnSingleRow_AreEliminatedMatchingSqlServer2025()
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            CREATE TABLE dbo.RedTbl (
+                Id INT NOT NULL PRIMARY KEY CLUSTERED,
+                Val INT NOT NULL
+            );
+            GO
+            INSERT INTO dbo.RedTbl (Id, Val) VALUES (1, 10), (2, 20), (3, 30);
+            """,
+            _databaseName);
+
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var ce = CardinalityModelOptions.New(160);
+        var ctx = CostModelContext.From(catalog, statementMaxDop: 1);
+        var ns = XNamespace.Get("http://schemas.microsoft.com/sqlserver/2004/07/showplan");
+
+        const string selTrueSql = "SELECT Id FROM dbo.RedTbl WHERE 1 = 1 OPTION (MAXDOP 1);";
+        var selTrueXml = XDocument.Parse(await CaptureShowplanAsync(connStr, selTrueSql));
+        Assert.DoesNotContain(selTrueXml.Descendants(ns + "RelOp"), e => e.Attribute("PhysicalOp")?.Value == "Filter");
+        var selTrueOpt = CascadesEngine.Optimize(ParseSelect(selTrueSql), catalog, ce, ctx);
+        Assert.NotNull(selTrueOpt.Plan);
+        Assert.Null(FindNodeByKind(selTrueOpt.Plan!, PhysicalOperatorKind.Filter));
+
+        const string topPercentSql = "SELECT TOP (100) PERCENT Id FROM dbo.RedTbl OPTION (MAXDOP 1);";
+        var topPercentXml = XDocument.Parse(await CaptureShowplanAsync(connStr, topPercentSql));
+        Assert.DoesNotContain(topPercentXml.Descendants(ns + "RelOp"), e => e.Attribute("PhysicalOp")?.Value == "Top");
+        var topPercentOpt = CascadesEngine.Optimize(ParseSelect(topPercentSql), catalog, ce, ctx);
+        Assert.NotNull(topPercentOpt.Plan);
+        Assert.Null(FindNodeByKind(topPercentOpt.Plan!, PhysicalOperatorKind.Top));
+
+        const string topMultiSql = "SELECT TOP (5) Id FROM dbo.RedTbl OPTION (MAXDOP 1);";
+        var topMultiXml = XDocument.Parse(await CaptureShowplanAsync(connStr, topMultiSql));
+        Assert.Contains(topMultiXml.Descendants(ns + "RelOp"), e => e.Attribute("PhysicalOp")?.Value == "Top");
+        var topMultiOpt = CascadesEngine.Optimize(ParseSelect(topMultiSql), catalog, ce, ctx);
+        Assert.NotNull(topMultiOpt.Plan);
+        Assert.NotNull(FindNodeByKind(topMultiOpt.Plan!, PhysicalOperatorKind.Top));
+    }
 }
