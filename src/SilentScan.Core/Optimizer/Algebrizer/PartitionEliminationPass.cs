@@ -73,7 +73,7 @@ public static class PartitionEliminationPass
                 : boundaries[p] with { IsInclusive = !partitionFunction.IsRangeRight };
 
             var partInterval = new ConstraintInterval(low, high);
-            if (domain.Intervals.Any(iv => iv.Intersect(partInterval) is not null))
+            if ((p == 0 && domain.AllowsNull) || domain.Intervals.Any(iv => iv.Intersect(partInterval) is not null))
             {
                 activePartitions++;
             }

@@ -127,7 +127,7 @@ public sealed class OperatorCostModelUnitTests
                 MaxServerMemoryMb: 16384),
         };
         var ctx = CostModelContext.From(catalog);
-        var expectedBytes = (16384.0 * 0.25 * 1024.0 * 1024.0) / (4.0 * 16.0);
+        var expectedBytes = (16384.0 * 0.4 * 1024.0 * 1024.0) / (4.0 * 16.0);
         Assert.Equal(expectedBytes, ctx.AvailableMemoryBytes, 1);
     }
 

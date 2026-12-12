@@ -57,9 +57,11 @@ public sealed record CostModelContext(
 
         var serverMemMb = Math.Max(256L, serverConfig?.MaxServerMemoryMb ?? 4096L);
         var serverMemBytes = serverMemMb * 1024.0 * 1024.0;
-        var availableMemBytes = Math.Max(
-            16.0 * 1024.0 * 1024.0,
-            (serverMemBytes * 0.25) / (4.0 * cpuCount));
+        var memoryCpuCap = serverMemBytes > 4.0 * 1024.0 * 1024.0 * 1024.0 ? 64 : 16;
+        var memoryCpuCount = Math.Min(cpuCount, memoryCpuCap);
+        var availableMemBytes = Math.Min(
+            serverMemBytes,
+            Math.Max(4.0 * 1024.0 * 1024.0, (serverMemBytes * 0.4) / (4.0 * memoryCpuCount)));
         var estimatedPagesCached = Math.Max(MinCachedMemoryBytes, serverMemBytes / 20.0) / CostConstants.PageSizeBytes;
         var compat = compatibilityLevelOverride ?? catalog.CompatibilityLevel ?? 160;
         var batchModeEnabled = compat >= 150

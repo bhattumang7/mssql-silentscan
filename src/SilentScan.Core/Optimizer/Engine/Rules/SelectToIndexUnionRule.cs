@@ -178,14 +178,7 @@ public sealed class SelectToIndexUnionRule : IEngineRule
         }
 
         var lookupCost = OperatorCostModel.CostKeyOrRidLookup(group.EstimatedRows, tablePages, isOrdered: false, ctx);
-        var lookupNode = new PhysicalPlanNode(
-            PhysicalOperatorKind.KeyLookup,
-            $"Key Lookup ({table.QualifiedName})",
-            group.EstimatedRows,
-            group.AverageRowBytes,
-            lookupCost,
-            [],
-            new PhysicalPlanMetadata(table));
+        var lookupNode = EngineAccessHelper.CreateLookupNode(table, group.EstimatedRows, group.AverageRowBytes, lookupCost);
         var nlCost = OperatorCostModel.CostNestedLoopsJoin(
             new JoinChildInput(dedupNode.Cost, group.EstimatedRows, group.AverageRowBytes),
             lookupCost,

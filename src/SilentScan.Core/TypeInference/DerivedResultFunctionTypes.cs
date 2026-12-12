@@ -42,7 +42,7 @@ public static class DerivedResultFunctionTypes
 
     private static readonly HashSet<string> Names = new(StringComparer.OrdinalIgnoreCase)
     {
-        "LAG", "LEAD", "FIRST_VALUE", "LAST_VALUE", "GREATEST", "LEAST", "STR", "REPLICATE", "CONCAT", "CONCAT_WS", "JSON_QUERY", "JSON_MODIFY", "JSON_VALUE", "SOUNDEX", "DATETRUNC", "DATE_BUCKET",
+        "LAG", "LEAD", "FIRST_VALUE", "LAST_VALUE", "GREATEST", "LEAST", "STR", "SPACE", "REPLICATE", "CONCAT", "CONCAT_WS", "JSON_QUERY", "JSON_MODIFY", "JSON_VALUE", "SOUNDEX", "DATETRUNC", "DATE_BUCKET",
         "REGEXP_REPLACE", "REGEXP_SUBSTR", "UNISTR", "TERTIARY_WEIGHTS", "BASE64_ENCODE", "BASE64_DECODE",
         DateTime2FromParts, DateTimeOffsetFromParts, "TIMEFROMPARTS",
     };
@@ -71,6 +71,7 @@ public static class DerivedResultFunctionTypes
         functionName.ToUpperInvariant() switch
         {
             "STR" => ResolveStr(parameters),
+            "SPACE" when parameters.Count == 1 => FixedOrClampedVarChar(parameters[0]),
             "REPLICATE" when parameters.Count == 2 => ResolveReplicate(resolve(parameters[0]), parameters[1]),
             "CONCAT" when parameters.Count >= 2 => ResolveConcat([.. parameters.Select(p => ResolveConcatArg(p, resolve))], separator: null),
             "CONCAT_WS" when parameters.Count >= 3 => ResolveConcat([.. parameters.Skip(1).Select(p => ResolveConcatArg(p, resolve))], ResolveConcatArg(parameters[0], resolve)),
@@ -105,15 +106,20 @@ public static class DerivedResultFunctionTypes
             return TextOfWidth(Math.Max(1, Math.Min(count, width)));
         }
 
-        if (lengthIndex < 0 || parameters.Count <= lengthIndex || result is not { IsStringFamily: true, IsMax: false })
+        if (lengthIndex < 0
+            || parameters.Count <= lengthIndex
+            || result is not { IsMax: false }
+            || (!result.IsStringFamily && !(result.IsBinaryFamily && lengthIndex == 2)))
         {
             return result;
         }
 
-        if (argument is { IsLegacyLob: true, IsStringFamily: true })
+        if (argument is { IsLegacyLob: true } && (argument.IsStringFamily || (argument.IsBinaryFamily && lengthIndex == 2)))
         {
             var lobCap = argument.IsUnicodeString ? UnicodeCap : NonUnicodeCap;
-            var lobCategory = argument.IsUnicodeString ? SqlTypeCategory.NVarChar : SqlTypeCategory.VarChar;
+            var lobCategory = argument.IsBinaryFamily
+                ? SqlTypeCategory.VarBinary
+                : argument.IsUnicodeString ? SqlTypeCategory.NVarChar : SqlTypeCategory.VarChar;
             var requestedLen = NonNegativeIntegerLiteral(parameters[lengthIndex]);
             return new SqlType(
                 lobCategory,
@@ -149,7 +155,7 @@ public static class DerivedResultFunctionTypes
             return 1;
         }
 
-        var factor = argument.Collation is { } collation
+        var factor = !argument.IsBinaryFamily && argument.Collation is { } collation
             ? (argument.IsUnicodeString ? collation.UnicodeSliceFactor : collation.NonUnicodeSliceOrCaseFactor)
             : 1;
         return (int)Math.Min((long)characters * factor, maxLength);
@@ -257,17 +263,15 @@ public static class DerivedResultFunctionTypes
         _ => null,
     };
 
-    private static SqlType ResolveStr(IList<ScalarExpression> parameters)
-    {
-        if (parameters.Count == 1)
-        {
-            return new SqlType(SqlTypeCategory.VarChar, Length: DefaultStrLength);
-        }
+    private static SqlType ResolveStr(IList<ScalarExpression> parameters) =>
+        parameters.Count == 1
+            ? new SqlType(SqlTypeCategory.VarChar, Length: DefaultStrLength)
+            : FixedOrClampedVarChar(parameters[1]);
 
-        return SignedIntegerLiteral(parameters[1]) is { } length
-            ? new SqlType(SqlTypeCategory.VarChar, Length: Math.Clamp(length, 0, NonUnicodeCap))
-            : new SqlType(SqlTypeCategory.VarChar, LengthKnown: false);
-    }
+    private static SqlType FixedOrClampedVarChar(ScalarExpression lengthExpression) =>
+        SignedIntegerLiteral(lengthExpression) is { } length
+            ? new SqlType(SqlTypeCategory.VarChar, Length: Math.Clamp(length, 1, NonUnicodeCap))
+            : new SqlType(SqlTypeCategory.VarChar, Length: NonUnicodeCap);
 
     private static SqlType? ResolveReplicate(SqlType? value, ScalarExpression count)
     {
@@ -283,9 +287,14 @@ public static class DerivedResultFunctionTypes
         }
 
         var cap = value.IsUnicodeString ? UnicodeCap : NonUnicodeCap;
-        if (NonNegativeIntegerLiteral(count) is not (> 0 and var times))
+        if (SignedIntegerLiteral(count) is not { } times)
         {
             return new SqlType(category, Length: cap, Collation: value.Collation);
+        }
+
+        if (times < 1 || value.Length == 0)
+        {
+            return new SqlType(category, Length: value.IsUnicodeString ? 1 : 2, Collation: value.Collation);
         }
 
         return value.Length is { } length
@@ -376,11 +385,7 @@ public static class DerivedResultFunctionTypes
     };
 
     private static int? NonNegativeIntegerLiteral(ScalarExpression expression) =>
-        expression is IntegerLiteral literal
-        && int.TryParse(literal.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var value)
-        && value >= 0
-            ? value
-            : null;
+        SignedIntegerLiteral(expression) is >= 0 and var value ? value : null;
 
     private static int? SignedIntegerLiteral(ScalarExpression expression) => expression switch
     {

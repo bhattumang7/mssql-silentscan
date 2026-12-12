@@ -98,6 +98,10 @@ public sealed class OperatorCostModelParityOracleTests : IAsyncLifetime
             itemsRows,
             ctx);
         AssertClose("Hash Join Subtree", ourHash.SubtreeCost, hashPlan.SubtreeCost, 0.20);
+        if (hashPlan.EstimatedAvailableMemoryGrantKb is > 0)
+        {
+            AssertClose("AvailableMemoryGrantKb", ctx.AvailableMemoryBytes / 1024.0, hashPlan.EstimatedAvailableMemoryGrantKb.Value, 0.02);
+        }
 
         var mergePlan = await GetShowplanRootAsync(
             connectionString,
@@ -124,7 +128,7 @@ public sealed class OperatorCostModelParityOracleTests : IAsyncLifetime
             $"{label}: SilentScan={actual:F6}, SQLServer={expected:F6}, diff={diff:F6} > allowed={allowed:F6}");
     }
 
-    private sealed record ShowplanRootMetrics(double EstimateIo, double EstimateCpu, double SubtreeCost);
+    private sealed record ShowplanRootMetrics(double EstimateIo, double EstimateCpu, double SubtreeCost, double? EstimatedAvailableMemoryGrantKb);
 
     private static async Task<ShowplanRootMetrics> GetShowplanRootAsync(string connectionString, string sql)
     {
@@ -144,11 +148,17 @@ public sealed class OperatorCostModelParityOracleTests : IAsyncLifetime
             var xmlText = (string)(await cmd.ExecuteScalarAsync())!;
             var doc = XDocument.Parse(xmlText);
             XNamespace ns = "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
-            var rootRelOp = doc.Descendants(ns + "QueryPlan").First().Elements(ns + "RelOp").First();
+            var queryPlan = doc.Descendants(ns + "QueryPlan").First();
+            var rootRelOp = queryPlan.Elements(ns + "RelOp").First();
+            var hwProps = queryPlan.Element(ns + "OptimizerHardwareDependentProperties");
+            double? availGrantKb = hwProps?.Attribute("EstimatedAvailableMemoryGrant") is { } grantAttr
+                ? double.Parse(grantAttr.Value, CultureInfo.InvariantCulture)
+                : null;
             return new ShowplanRootMetrics(
                 EstimateIo: double.Parse(rootRelOp.Attribute("EstimateIO")!.Value, CultureInfo.InvariantCulture),
                 EstimateCpu: double.Parse(rootRelOp.Attribute("EstimateCPU")!.Value, CultureInfo.InvariantCulture),
-                SubtreeCost: double.Parse(rootRelOp.Attribute("EstimatedTotalSubtreeCost")!.Value, CultureInfo.InvariantCulture));
+                SubtreeCost: double.Parse(rootRelOp.Attribute("EstimatedTotalSubtreeCost")!.Value, CultureInfo.InvariantCulture),
+                EstimatedAvailableMemoryGrantKb: availGrantKb);
         }
         finally
         {

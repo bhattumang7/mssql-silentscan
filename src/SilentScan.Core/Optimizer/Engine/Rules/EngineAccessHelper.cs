@@ -251,14 +251,7 @@ internal static class EngineAccessHelper
         }
 
         var lookupCost = OperatorCostModel.CostKeyOrRidLookup(seekRows, tablePages, isOrdered: false, ctx);
-        var lookupNode = new PhysicalPlanNode(
-            PhysicalOperatorKind.KeyLookup,
-            $"Key Lookup ({table.QualifiedName})",
-            seekRows,
-            avgRowBytes,
-            lookupCost,
-            [],
-            new PhysicalPlanMetadata(table));
+        var lookupNode = CreateLookupNode(table, seekRows, avgRowBytes, lookupCost);
 
         var nlCost = OperatorCostModel.CostNestedLoopsJoin(
             new JoinChildInput(seekNode.Cost, seekRows, avgRowBytes),
@@ -347,17 +340,24 @@ internal static class EngineAccessHelper
             tableCols = tableCols.Add(b.ColRef);
         }
 
+        var pointProduct = 1;
+        bool? lastPointDescending = null;
+
         for (var keyPos = 0; keyPos < index.KeyColumns.Count; keyPos++)
         {
+            var keyDescending = keyPos < index.KeyColumnIsDescending.Count && index.KeyColumnIsDescending[keyPos];
+            if (pointProduct > 1 && keyDescending != lastPointDescending)
+            {
+                break;
+            }
+
             var keyColName = index.KeyColumns[keyPos];
             if (!colMap.TryGetValue(keyColName, out var keyColRef))
             {
                 break;
             }
 
-            var matchedEqOrIn = false;
-            var matchedRange = false;
-
+            var eqMatches = new List<(int Index, bool IsSingleEq, bool NeedsResidual, int PointCount)>();
             for (var i = 0; i < conjuncts.Count; i++)
             {
                 if (used.Contains(i))
@@ -365,23 +365,45 @@ internal static class EngineAccessHelper
                     continue;
                 }
 
-                if (IsEqualityOrInOnCol(conjuncts[i], keyColRef, tableCols, colRefs, compatibilityLevel, out var isSingleEq, out var needsResidual))
+                if (IsEqualityOrInOnCol(conjuncts[i], keyColRef, tableCols, colRefs, compatibilityLevel, out var isSingleEq, out var needsResidual, out var pointCount))
                 {
-                    seekList.Add(conjuncts[i]);
-                    if (!needsResidual)
-                    {
-                        used.Add(i);
-                    }
-
-                    if (isSingleEq)
-                    {
-                        eqBound = eqBound.Add(keyColRef);
-                    }
-
-                    matchedEqOrIn = true;
+                    eqMatches.Add((i, isSingleEq, needsResidual, pointCount));
                 }
             }
 
+            var matchedEqOrIn = eqMatches.Count > 0;
+            if (matchedEqOrIn)
+            {
+                var colPoints = eqMatches.Any(m => m.IsSingleEq)
+                    ? 1
+                    : eqMatches.Where(m => !m.IsSingleEq).Select(m => m.PointCount).DefaultIfEmpty(1).Min();
+                if (colPoints > 1)
+                {
+                    pointProduct *= colPoints;
+                    if (pointProduct > 64)
+                    {
+                        break;
+                    }
+
+                    lastPointDescending = keyDescending;
+                }
+
+                foreach (var match in eqMatches)
+                {
+                    seekList.Add(conjuncts[match.Index]);
+                    if (!match.NeedsResidual)
+                    {
+                        used.Add(match.Index);
+                    }
+
+                    if (match.IsSingleEq)
+                    {
+                        eqBound = eqBound.Add(keyColRef);
+                    }
+                }
+            }
+
+            var matchedRange = false;
             if (!matchedEqOrIn)
             {
                 for (var i = 0; i < conjuncts.Count; i++)
@@ -426,6 +448,20 @@ internal static class EngineAccessHelper
         return (CombineConjuncts(seekList), CombineConjuncts(residualList), eqBound);
     }
 
+    internal static PhysicalPlanNode CreateLookupNode(CatalogTable table, double rows, int avgRowBytes, OperatorCost lookupCost)
+    {
+        var hasClustered = table.Indexes.Any(i => i.IsClustered);
+        var label = hasClustered ? $"Key Lookup ({table.QualifiedName})" : $"RID Lookup ({table.QualifiedName})";
+        return new PhysicalPlanNode(
+            PhysicalOperatorKind.KeyLookup,
+            label,
+            rows,
+            avgRowBytes,
+            lookupCost,
+            [],
+            new PhysicalPlanMetadata(table));
+    }
+
     private static bool IsEqualityOrInOnCol(
         ScalarOp pred,
         ColRefId colRef,
@@ -433,13 +469,15 @@ internal static class EngineAccessHelper
         ColRefTable? colRefs,
         int? compatibilityLevel,
         out bool isSingleEquality,
-        out bool needsResidual)
+        out bool needsResidual,
+        out int pointCount)
     {
         needsResidual = false;
         switch (pred)
         {
             case ScaIsNull { IsNotNull: false } isNull when UnwrapColRef(isNull.Child, colRef, colRefs, out _):
                 isSingleEquality = true;
+                pointCount = 1;
                 return true;
 
             case ScaComp { Operator: ComparisonOperator.Equal } cmp:
@@ -447,6 +485,7 @@ internal static class EngineAccessHelper
                     || IsSargableComparisonSides(cmp.Right, cmp.Left, colRef, tableCols, colRefs, compatibilityLevel, out needsResidual))
                 {
                     isSingleEquality = !needsResidual;
+                    pointCount = 1;
                     return true;
                 }
 
@@ -456,27 +495,31 @@ internal static class EngineAccessHelper
                 when UnwrapSeekColumn(inList.Column, colRef, colRefs, null, compatibilityLevel, out needsResidual)
                 && inList.Values.All(v => IsExternalValue(v, tableCols)):
                 isSingleEquality = inList.Values.Count == 1 && !needsResidual;
+                pointCount = inList.Values.Count;
                 return true;
 
             case ScaLogical { Operator: LogicalBoolOp.Or, Children.Count: >= 2 } orPred:
             {
                 var allEqOnSameCol = true;
                 var anyResidual = false;
+                var totalPoints = 0;
                 foreach (var arm in orPred.Children)
                 {
-                    if (!IsEqualityOrInOnCol(arm, colRef, tableCols, colRefs, compatibilityLevel, out _, out var armResidual))
+                    if (!IsEqualityOrInOnCol(arm, colRef, tableCols, colRefs, compatibilityLevel, out _, out var armResidual, out var armPoints))
                     {
                         allEqOnSameCol = false;
                         break;
                     }
 
                     anyResidual |= armResidual;
+                    totalPoints += armPoints;
                 }
 
                 if (allEqOnSameCol)
                 {
                     isSingleEquality = false;
                     needsResidual = anyResidual;
+                    pointCount = totalPoints;
                     return true;
                 }
 
@@ -485,6 +528,7 @@ internal static class EngineAccessHelper
         }
 
         isSingleEquality = false;
+        pointCount = 0;
         return false;
     }
 

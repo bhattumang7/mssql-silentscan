@@ -446,7 +446,8 @@ public static class OperatorCostModel
         var isInMemoryTopN = opts.IsTopNSort && opts.TopN is > 0 and <= 100;
         var effectiveSortRows = isInMemoryTopN ? Math.Min(safeIn, Math.Max(1.0, opts.TopN!.Value)) : safeIn;
         var work = safeIn > 1.0 ? safeIn * Math.Log2(safeIn) : safeIn;
-        var cpu = (CostConstants.SortStartupCpu + safeBytes * 1e-9 + cpuPerUnit * work) / dop;
+        var startupCpu = CostConstants.SortStartupCpu / dop;
+        var sortWorkCpu = (safeBytes * 1e-9 + cpuPerUnit * work) / dop;
 
         var grant = MemoryGrantCalculator.EstimateSortGrant(effectiveSortRows, safeBytes, opts.IsTopNSort, opts.TopN, opts.BatchMode, dop: dop);
         var effectiveGrantKb = opts.MemoryGrantOverrideKb ?? (ctx.AvailableMemoryBytes / 1024.0);
@@ -458,8 +459,10 @@ public static class OperatorCostModel
         {
             io /= 3.0;
             var speedup = dop > 1 ? CostConstants.BatchModeCpuSpeedup : CostConstants.BatchModeSerialCpuSpeedup;
-            cpu /= speedup;
+            sortWorkCpu /= speedup;
         }
+
+        var cpu = startupCpu + sortWorkCpu;
 
         var subtree = childCost.SubtreeCost + cpu + io;
         var subtreeIo = childCost.EffectiveSubtreeIoCost + io;

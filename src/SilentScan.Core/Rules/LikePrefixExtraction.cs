@@ -151,7 +151,7 @@ internal static class LikePrefixExtraction
             }
 
             var first = IsEscape(1) ? 2 : 1;
-            if (pattern[first] == Negation || isRegular(pattern[first]) == false)
+            if ((!IsEscape(1) && pattern[first] == Negation) || isRegular(pattern[first]) == false)
             {
                 return LikeRangeOutcome.NoRange;
             }

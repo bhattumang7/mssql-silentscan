@@ -500,16 +500,18 @@ public static class SingleTableCeCalculator
         {
             var clampedDensity = CardinalityConstants.ClampSelectivity(allDensity);
             double eqCombined;
-            if (options.FilterStrategy == FilterCombinationStrategy.Independence
-                || options.Estimator == CardinalityEstimator.Legacy
-                || options.EffectiveCompatibilityLevel < 140)
+            if (options.FilterStrategy == FilterCombinationStrategy.Independence)
             {
                 eqCombined = clampedDensity;
             }
-            else
+            else if (options.EffectiveCompatibilityLevel >= 140 || options.QueryOptimizerHotfixesEnabled)
             {
                 var expEq = FilterCardinalityEstimator.CombineAnd(eqSels, options);
                 eqCombined = CardinalityConstants.ClampSelectivity(Math.Max(Math.Min(clampedDensity, eqSels.Min()), expEq));
+            }
+            else
+            {
+                eqCombined = CardinalityConstants.ClampSelectivity(Math.Min(clampedDensity, eqSels.Min()));
             }
 
             if (nonEqSels.Count == 0)

@@ -1678,4 +1678,55 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
 
         return null;
     }
+
+    [Fact]
+    public async Task SeekPrefixOppositeDirection_PointProductCap64_AndHeapRidLookup_MatchSqlServer2025()
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            CREATE TABLE dbo.SeekHeap (A INT NOT NULL, B INT NOT NULL, Pad CHAR(100) NOT NULL DEFAULT 'x');
+            GO
+            WITH N AS (SELECT TOP (500) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects)
+            INSERT INTO dbo.SeekHeap (A, B) SELECT n, 10 FROM N;
+            GO
+            CREATE INDEX ix_ab_desc ON dbo.SeekHeap (A ASC, B DESC);
+            CREATE INDEX ix_ab_asc ON dbo.SeekHeap (A ASC, B ASC);
+            UPDATE STATISTICS dbo.SeekHeap WITH FULLSCAN;
+            """,
+            _databaseName);
+
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var ctx = CostModelContext.From(catalog);
+        var ce = CardinalityModelOptions.New(170);
+
+        const string oppDirSql = "SELECT Pad FROM dbo.SeekHeap WITH (INDEX(ix_ab_desc)) WHERE A IN (1, 2) AND B = 10;";
+        var oppDirXml = await CaptureShowplanAsync(connStr, oppDirSql);
+        var oppDoc = XDocument.Parse(oppDirXml);
+        XNamespace ns = "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
+        Assert.Contains(oppDoc.Descendants(ns + "RelOp"), e => e.Attribute("PhysicalOp")?.Value == "RID Lookup");
+        var oppSeekCols = oppDoc.Descendants(ns + "SeekKeys").Descendants(ns + "ColumnReference")
+            .Select(c => c.Attribute("Column")?.Value).Where(c => c is not null && c != "Bmk1000").Distinct().ToList();
+        Assert.Equal(["A"], oppSeekCols);
+
+        var oppOpt = CascadesEngine.Optimize(ParseSelect(oppDirSql), catalog, ce, ctx);
+        Assert.NotNull(oppOpt.Plan);
+        var oppLookup = FindNodeByKind(oppOpt.Plan!, PhysicalOperatorKind.KeyLookup);
+        Assert.NotNull(oppLookup);
+        Assert.StartsWith("RID Lookup", oppLookup!.Description, StringComparison.Ordinal);
+        var oppNl = FindNodeByKind(oppOpt.Plan!, PhysicalOperatorKind.NestedLoopsJoin)!;
+        Assert.NotNull(oppNl.Details.ResidualPredicate);
+
+        const string capSql = "SELECT Pad FROM dbo.SeekHeap WITH (INDEX(ix_ab_asc)) WHERE A IN (1,2,3,4,5,6,7,8,9) AND B IN (1,2,3,4,5,6,7,8,9);";
+        var capXml = await CaptureShowplanAsync(connStr, capSql);
+        var capDoc = XDocument.Parse(capXml);
+        var capSeekCols = capDoc.Descendants(ns + "SeekKeys").Descendants(ns + "ColumnReference")
+            .Select(c => c.Attribute("Column")?.Value).Where(c => c is not null && c != "Bmk1000").Distinct().ToList();
+        Assert.Equal(["A"], capSeekCols);
+
+        var capOpt = CascadesEngine.Optimize(ParseSelect(capSql), catalog, ce, ctx);
+        Assert.NotNull(capOpt.Plan);
+        var capNl = FindNodeByKind(capOpt.Plan!, PhysicalOperatorKind.NestedLoopsJoin)!;
+        Assert.NotNull(capNl.Details.ResidualPredicate);
+    }
 }

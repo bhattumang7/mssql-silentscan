@@ -1717,4 +1717,38 @@ public sealed class OptimizerIrUnitTests
         Visit(op);
         return result;
     }
+
+    [Fact]
+    public void PartitionEliminationIsNull_AndEscapedLikeCaret_MatchEngine()
+    {
+        var partFn = new PartitionFunctionSignature(
+            "pf_int",
+            IsRangeRight: true,
+            "int",
+            ["10", "20", "30"]);
+        var table = new CatalogTable(
+            "dbo",
+            "PartT",
+            CatalogTableKind.Table,
+            [new CatalogColumn("Id", new SqlType(SqlTypeCategory.Int), true, false, false, false)],
+            [],
+            "part.sql",
+            1,
+            RowCount: 1000,
+            DataPageCount: 20,
+            PartitioningColumnName: "Id");
+        var colTable = new ColRefTable();
+        var idRef = colTable.AllocateBaseColumn(table, table.Columns[0], "t");
+        var bindings = EquatableList.Of(new ColumnBinding("Id", idRef));
+        var constraints = ConstraintProperty.Empty.Constrain(idRef, ConstraintDomain.NullOnly);
+        var fraction = PartitionEliminationPass.ComputeActivePartitionFraction(table, partFn, bindings, constraints);
+        Assert.Equal(0.25, fraction, 6);
+
+        var outcome = SilentScan.Core.Rules.LikePrefixExtraction.Extract(
+            @"[\^a]%",
+            complete: true,
+            escape: '\\',
+            _ => true);
+        Assert.Equal(SilentScan.Core.Rules.LikeRangeOutcome.Range, outcome);
+    }
 }

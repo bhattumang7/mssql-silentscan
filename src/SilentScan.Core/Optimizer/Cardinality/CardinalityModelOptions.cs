@@ -74,7 +74,8 @@ public sealed record CardinalityModelOptions(
         var disableOneRowFloor = model.TraceFlagActive(9473) == Knowledge.Yes;
         var correlatedDistinct = estimator == CardinalityEstimator.New
             && (model.TraceFlagActive(10074) == Knowledge.Yes
-                || StatementHints.UsesHint(effectiveHints, "ASSUME_CORRELATED_DISTINCT_VALUES"));
+                || StatementHints.UsesHint(effectiveHints, "ASSUME_CORRELATED_DISTINCT_VALUES")
+                || (level >= 130 && hotfixes));
 
         var deferredTv = ResolveDeferredTableVariableCompilation(catalog, model, effectiveHints, preLevel);
         var useFineAlignment = estimator == CardinalityEstimator.Legacy || model.TraceFlagActive(9474) == Knowledge.Yes;

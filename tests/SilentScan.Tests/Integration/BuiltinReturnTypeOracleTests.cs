@@ -753,4 +753,65 @@ public sealed class BuiltinReturnTypeOracleTests : OracleTestFixture
 
         Assert.Empty(mismatches);
     }
+
+    [Fact]
+    public async Task StringAndBinaryLengthEdgeCases_MatchEngineMetadata()
+    {
+        await using var connection = new SqlConnection(Options.BuildConnectionString(DatabaseName));
+        await connection.OpenAsync();
+        const string query = """
+            SELECT REPLICATE('abc', 0) AS RepZero,
+                   REPLICATE(N'abc', 0) AS NRepZero,
+                   REPLICATE('abc', (-1)) AS RepNegParen,
+                   STR(1.5, 0) AS StrZero,
+                   STR(1.5, -2) AS StrNeg,
+                   STR(1.5, LEN(s.V8000)) AS StrDynamic,
+                   SPACE(0) AS SpaceZero,
+                   SPACE(-3) AS SpaceNeg,
+                   SPACE(10) AS SpaceTen,
+                   SPACE(LEN(s.V8000)) AS SpaceDynamic,
+                   SUBSTRING(CAST(0x0102030405 AS BINARY(5)), 1, 3) AS SubBinConst,
+                   SUBSTRING(CAST(0x0102030405 AS VARBINARY(5)), 1, 0) AS SubBinZero,
+                   SUBSTRING(CAST(0x0102030405 AS VARBINARY(5)), 1, LEN(s.V8000)) AS SubBinDynamic
+            FROM dbo.Src AS s
+            """;
+
+        await using var describeCmd = new SqlCommand(
+            "SELECT name, system_type_name, max_length, precision, scale FROM sys.dm_exec_describe_first_result_set(@sql, NULL, 0);",
+            connection);
+        describeCmd.Parameters.AddWithValue("@sql", query);
+
+        var engineByName = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        await using (var reader = await describeCmd.ExecuteReaderAsync())
+        {
+            while (await reader.ReadAsync())
+            {
+                var name = reader.GetString(0);
+                var typeName = reader.GetString(1).Split('(')[0];
+                engineByName[name] = LiveTypeMapper.BuildType(typeName, reader.GetInt16(2), reader.GetByte(3), reader.GetByte(4), collationName: null)?.ToString();
+            }
+        }
+
+        var v8000 = new SqlType(SqlTypeCategory.VarChar, Length: 8000);
+        var parser = new TSql170Parser(initialQuotedIdentifiers: true);
+        var fragment = parser.Parse(new StringReader(query), out var errors);
+        Assert.Empty(errors);
+        var spec = (QuerySpecification)((SelectStatement)((TSqlScript)fragment).Batches[0].Statements[0]).QueryExpression;
+        var mismatches = new List<string>();
+        foreach (SelectScalarExpression elem in spec.SelectElements)
+        {
+            var alias = elem.ColumnName!.Value;
+            var resolved = ExpressionTypeInferencer.Resolve(
+                elem.Expression,
+                e => e is ColumnReferenceExpression ? v8000 : null,
+                typeAliases: null);
+            var ours = Ours(resolved);
+            if (engineByName[alias] != ours)
+            {
+                mismatches.Add($"{alias}: engine {engineByName[alias]}, ours {ours}");
+            }
+        }
+
+        Assert.Empty(mismatches);
+    }
 }
