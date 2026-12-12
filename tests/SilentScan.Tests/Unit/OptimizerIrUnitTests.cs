@@ -1751,4 +1751,40 @@ public sealed class OptimizerIrUnitTests
             _ => true);
         Assert.Equal(SilentScan.Core.Rules.LikeRangeOutcome.Range, outcome);
     }
+
+    [Fact]
+    public void PartitionEliminationPass_HandlesNullBoundaryAndTypedDateBoundaries()
+    {
+        var nullPf = new PartitionFunctionSignature("pf_null", IsRangeRight: true, "int", ["NULL", "10", "20"]);
+        var table = new CatalogTable(
+            "dbo",
+            "PartT",
+            CatalogTableKind.Table,
+            [new CatalogColumn("Id", new SqlType(SqlTypeCategory.Int), true, false, false, false)],
+            [],
+            "part.sql",
+            1,
+            RowCount: 1000,
+            DataPageCount: 20,
+            PartitioningColumnName: "Id");
+        var colTable = new ColRefTable();
+        var idRef = colTable.AllocateBaseColumn(table, table.Columns[0], "t");
+        var bindings = EquatableList.Of(new ColumnBinding("Id", idRef));
+
+        var nullFraction = PartitionEliminationPass.ComputeActivePartitionFraction(
+            table, nullPf, bindings, ConstraintProperty.Empty.Constrain(idRef, ConstraintDomain.NullOnly));
+        Assert.Equal(0.25, nullFraction, 6);
+
+        var datePf = new PartitionFunctionSignature("pf_dt", IsRangeRight: true, "datetime2", ["2024-01-01", "2025-01-01", "2026-01-01"]);
+        var dtTable = table with
+        {
+            Columns = [new CatalogColumn("Id", new SqlType(SqlTypeCategory.DateTime2), false, false, false, false)],
+        };
+        var dtRef = colTable.AllocateBaseColumn(dtTable, dtTable.Columns[0], "t");
+        var dtBindings = EquatableList.Of(new ColumnBinding("Id", dtRef));
+        var dtDomain = ConstraintDomain.FromBetween(new DateTime(2025, 2, 1), new DateTime(2025, 6, 1), isNot: false);
+        var dtFraction = PartitionEliminationPass.ComputeActivePartitionFraction(
+            dtTable, datePf, dtBindings, ConstraintProperty.Empty.Constrain(dtRef, dtDomain));
+        Assert.Equal(0.25, dtFraction, 6);
+    }
 }

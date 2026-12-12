@@ -49,36 +49,71 @@ public static class PartitionEliminationPass
             return 0.0;
         }
 
-        var boundaries = new List<ConstraintBound>(partitionFunction.BoundaryValues.Count);
+        var boundaries = new List<ConstraintBound?>(partitionFunction.BoundaryValues.Count);
         foreach (var raw in partitionFunction.BoundaryValues)
         {
-            if (decimal.TryParse(raw, NumberStyles.Number, CultureInfo.InvariantCulture, out var num))
-            {
-                boundaries.Add(ConstraintBound.FromValue(num, isInclusive: true));
-            }
-            else
-            {
-                boundaries.Add(ConstraintBound.FromValue(raw, isInclusive: true));
-            }
+            boundaries.Add(ParseBoundary(raw));
         }
 
         var activePartitions = 0;
         for (var p = 0; p < totalPartitions; p++)
         {
-            var low = p == 0
-                ? ConstraintBound.NegativeInfinity
-                : boundaries[p - 1] with { IsInclusive = partitionFunction.IsRangeRight };
-            var high = p == totalPartitions - 1
-                ? ConstraintBound.PositiveInfinity
-                : boundaries[p] with { IsInclusive = !partitionFunction.IsRangeRight };
+            var prevBound = p == 0 ? null : boundaries[p - 1];
+            var nextBound = p == totalPartitions - 1 ? null : boundaries[p];
+
+            bool allowsNull;
+            if (p < totalPartitions - 1 && nextBound is null)
+            {
+                allowsNull = partitionFunction.IsRangeRight;
+            }
+            else if (p > 0 && prevBound is null)
+            {
+                allowsNull = !partitionFunction.IsRangeRight;
+            }
+            else
+            {
+                allowsNull = p == 0;
+            }
+
+            var low = prevBound is { } prev
+                ? prev with { IsInclusive = partitionFunction.IsRangeRight }
+                : ConstraintBound.NegativeInfinity;
+            var high = nextBound is { } next
+                ? next with { IsInclusive = !partitionFunction.IsRangeRight }
+                : ConstraintBound.PositiveInfinity;
 
             var partInterval = new ConstraintInterval(low, high);
-            if ((p == 0 && domain.AllowsNull) || domain.Intervals.Any(iv => iv.Intersect(partInterval) is not null))
+            if ((allowsNull && domain.AllowsNull) || domain.Intervals.Any(iv => iv.Intersect(partInterval) is not null))
             {
                 activePartitions++;
             }
         }
 
         return Math.Clamp((double)activePartitions / totalPartitions, 0.0, 1.0);
+    }
+
+    private static ConstraintBound? ParseBoundary(string? raw)
+    {
+        if (raw is null || string.Equals(raw, "NULL", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        if (decimal.TryParse(raw, NumberStyles.Number, CultureInfo.InvariantCulture, out var num))
+        {
+            return ConstraintBound.FromValue(num, isInclusive: true);
+        }
+
+        if (DateTime.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var dt))
+        {
+            return ConstraintBound.FromValue(dt, isInclusive: true);
+        }
+
+        if (Guid.TryParse(raw, out var guid))
+        {
+            return ConstraintBound.FromValue(guid, isInclusive: true);
+        }
+
+        return ConstraintBound.FromValue(raw, isInclusive: true);
     }
 }
