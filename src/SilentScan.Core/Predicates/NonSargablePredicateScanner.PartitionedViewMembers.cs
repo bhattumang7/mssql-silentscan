@@ -10,8 +10,6 @@ namespace SilentScan.Core.Predicates;
 
 public static partial class NonSargablePredicateScanner
 {
-    private const int MaxCheckConstraintsPerMember = 8;
-
     private sealed record PartitionedViewColumn(string ViewName, SqlType? Type, IReadOnlyList<NumericValueRangeSet> MemberDomains);
 
     private sealed partial class Rule
@@ -73,8 +71,7 @@ public static partial class NonSargablePredicateScanner
                     || !members.Add(member.Table)
                     || catalog.Find(member.Table) is not { Kind: CatalogTableKind.Table, IsMemoryOptimized: false } table
                     || table.FindColumn(member.Column, catalog.IdentifierComparer)?.Type is not { } memberType
-                    || (category is { } known && known != memberType.Category)
-                    || catalog.CheckConstraints.Count(c => catalog.IdentifierComparer.Equals(c.TableQualifiedName, member.Table)) > MaxCheckConstraintsPerMember)
+                    || (category is { } known && known != memberType.Category))
                 {
                     return null;
                 }
