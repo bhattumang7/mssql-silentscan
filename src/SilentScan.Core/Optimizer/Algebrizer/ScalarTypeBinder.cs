@@ -452,7 +452,17 @@ public static class ScalarTypeBinder
 
     private static SqlType? InferIntrinsicType(ScaIntrinsic fn, ColRefTable colRefs, DatabaseCatalog? catalog)
     {
+        if (fn.ExplicitReturnType is not null)
+        {
+            return fn.ExplicitReturnType;
+        }
+
         var name = fn.FunctionName;
+        if (name.Equals("CONTAINS", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("FREETEXT", StringComparison.OrdinalIgnoreCase))
+        {
+            return new SqlType(SqlTypeCategory.Bit);
+        }
         if (name.Equals("ISNULL", StringComparison.OrdinalIgnoreCase) && fn.Arguments.Count >= 2)
         {
             if (fn.Arguments[0] is ScaConst { IsNull: true })

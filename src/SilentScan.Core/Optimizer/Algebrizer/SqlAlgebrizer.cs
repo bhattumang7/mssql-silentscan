@@ -1308,6 +1308,15 @@ public static class SqlAlgebrizer
                 func.FunctionName.Value,
                 EquatableList.From(func.Parameters.Select(p => BindScalar(p, ctx, scope))),
                 RejectsNullArguments: false),
+            NextValueForExpression nv => new ScaIntrinsic(
+                "NEXT VALUE FOR",
+                EquatableList<ScalarOp>.Empty,
+                RejectsNullArguments: false,
+                ExplicitReturnType: ctx.Catalog.TryGetSequenceType(SchemaObjectNameHelper.Qualify(nv.SequenceName), out var seqType) ? seqType : null),
+            FullTextPredicate ft => new ScaIntrinsic(
+                ft.FullTextFunctionType.ToString().ToUpperInvariant(),
+                EquatableList<ScalarOp>.Empty,
+                RejectsNullArguments: false),
             _ => new ScaUnsupported(fragment.GetType().Name, ColRefSet.Empty),
         };
 

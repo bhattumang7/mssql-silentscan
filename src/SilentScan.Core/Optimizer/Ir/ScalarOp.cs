@@ -373,7 +373,8 @@ public sealed record ScaArithmetic(string Operator, ScalarOp Left, ScalarOp Righ
 public sealed record ScaIntrinsic(
     string FunctionName,
     EquatableList<ScalarOp> Arguments,
-    bool RejectsNullArguments = false) : ScalarOp
+    bool RejectsNullArguments = false,
+    SqlType? ExplicitReturnType = null) : ScalarOp
 {
     public override bool IsNullRejecting(ColRefId colRef) =>
         RejectsNullArguments && Arguments.Any(a => a.IsNullRejecting(colRef));
