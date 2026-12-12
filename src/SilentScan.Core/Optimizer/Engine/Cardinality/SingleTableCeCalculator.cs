@@ -117,6 +117,12 @@ public static class SingleTableCeCalculator
             case ScaComp { Left: ScaConst lConst, Right: ScaColRef rCol } cmp:
                 return EvaluateComparison(stats, rCol.ColRef, ScalarOp.FlipComparison(cmp.Operator), lConst.IsNull ? null : lConst.Value, cmp.IsNullSafe, colRefs, options, fullPredicate ?? cmp);
 
+            case ScaComp { Left: ScaColRef lCol, Right: ScaParam } cmp:
+                return EvaluateParameterComparison(stats, lCol.ColRef, cmp.Operator, cmp.IsNullSafe, colRefs, options);
+
+            case ScaComp { Left: ScaParam, Right: ScaColRef rCol } cmp:
+                return EvaluateParameterComparison(stats, rCol.ColRef, ScalarOp.FlipComparison(cmp.Operator), cmp.IsNullSafe, colRefs, options);
+
             case ScaComp { Left: ScaColRef lCol, Right: ScaColRef rCol } cmp:
                 return EvaluateSameTableColComparison(stats, lCol.ColRef, rCol.ColRef, cmp.Operator, cmp.IsNullSafe);
 
@@ -397,8 +403,10 @@ public static class SingleTableCeCalculator
                 || HistogramEvaluator.IsValueInHistogramRange(info.LeadingStats, value);
             if (useUnique)
             {
-                var cardDenom = stats.RowCount > 0.0 ? stats.RowCount : stats.BaseRowCount;
-                return CardinalityConstants.ClampSelectivity(1.0 / Math.Max(1.0, cardDenom));
+                var cardDenom = stats.RowCount > 0.0 ? stats.RowCount : 0.0;
+                return cardDenom <= 0.0
+                    ? 0.0
+                    : CardinalityConstants.ClampSelectivity(1.0 / cardDenom);
             }
         }
 
@@ -677,6 +685,17 @@ public static class SingleTableCeCalculator
             }
         }
 
+        if (eqCols.Count >= 2 && TryGetCompositeUniqueKeySelectivity(stats, eqCols, conjuncts, options, out var uniqueSel))
+        {
+            if (nonEqSels.Count == 0)
+            {
+                return uniqueSel;
+            }
+
+            nonEqSels.Insert(0, uniqueSel);
+            return FilterCardinalityEstimator.CombineAnd(nonEqSels, options);
+        }
+
         if (eqCols.Count >= 2 && stats.TryFindMultiColDensity(eqCols, out var allDensity))
         {
             var clampedDensity = CardinalityConstants.ClampSelectivity(allDensity);
@@ -723,6 +742,110 @@ public static class SingleTableCeCalculator
         }
 
         return FilterCardinalityEstimator.CombineAnd(selectivities, options);
+    }
+
+    private static double EvaluateParameterComparison(
+        EngineStatsState stats,
+        ColRefId colRef,
+        ComparisonOperator op,
+        bool isNullSafe,
+        ColRefTable colRefs,
+        CardinalityModelOptions options)
+    {
+        if (!stats.ColumnStats.TryGetValue(colRef, out var info))
+        {
+            var meta = colRef.Value >= 0 && colRef.Value < colRefs.Count ? colRefs.All[colRef.Value] : null;
+            var isBit = meta?.Type is { Category: SilentScan.Core.TypeInference.SqlTypeCategory.Bit };
+            return FilterCardinalityEstimator.NoStatsComparisonSelectivity(
+                isBit, meta?.IsNullable ?? false, op, stats.BaseRowCount, options);
+        }
+
+        if (op is ComparisonOperator.Equal or ComparisonOperator.NotEqual)
+        {
+            var eqSel = info.IsUnique
+                ? (stats.RowCount <= 0.0 ? 0.0 : CardinalityConstants.ClampSelectivity(1.0 / stats.RowCount))
+                : CardinalityConstants.ClampSelectivity((1.0 - info.NullFraction) / Math.Max(1.0, info.DistinctCount));
+            if (op == ComparisonOperator.Equal)
+            {
+                return eqSel;
+            }
+
+            return isNullSafe
+                ? CardinalityConstants.ClampSelectivity(1.0 - eqSel)
+                : CardinalityConstants.ClampSelectivity(1.0 - info.NullFraction - eqSel);
+        }
+
+        return DefaultSelectivityForOperator(op);
+    }
+
+    private static bool TryGetCompositeUniqueKeySelectivity(
+        EngineStatsState stats,
+        List<ColRefId> eqCols,
+        IReadOnlyList<ScalarOp> conjuncts,
+        CardinalityModelOptions options,
+        out double selectivity)
+    {
+        selectivity = 0.0;
+        if (!stats.ColumnStats.TryGetValue(eqCols[0], out var firstInfo) || firstInfo.SourceTable is not { } table)
+        {
+            return false;
+        }
+
+        var eqByName = new Dictionary<string, (ColRefStatInfo Info, object? Value)>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < conjuncts.Count; i++)
+        {
+            ColRefId? col = null;
+            object? val = null;
+            if (conjuncts[i] is ScaComp { Operator: ComparisonOperator.Equal, Left: ScaColRef l, Right: ScaConst rc })
+            {
+                col = l.ColRef;
+                val = rc.IsNull ? null : rc.Value;
+            }
+            else if (conjuncts[i] is ScaComp { Operator: ComparisonOperator.Equal, Left: ScaConst lc, Right: ScaColRef r })
+            {
+                col = r.ColRef;
+                val = lc.IsNull ? null : lc.Value;
+            }
+
+            if (col.HasValue && stats.ColumnStats.TryGetValue(col.Value, out var colInfo) && colInfo.ColumnName is not null)
+            {
+                eqByName[colInfo.ColumnName] = (colInfo, val);
+            }
+        }
+
+        foreach (var index in table.Indexes)
+        {
+            if (!index.IsUnique || index.KeyColumns.Count < 2 || index.FilterDefinition is not null)
+            {
+                continue;
+            }
+
+            var allMatched = true;
+            var inBounds = true;
+            foreach (var keyCol in index.KeyColumns)
+            {
+                if (!eqByName.TryGetValue(keyCol, out var matched))
+                {
+                    allMatched = false;
+                    break;
+                }
+
+                if ((options.EffectiveCompatibilityLevel >= 160 || options.QueryOptimizerHotfixesEnabled)
+                    && matched.Info.LeadingStats is not null
+                    && !HistogramEvaluator.IsValueInHistogramRange(matched.Info.LeadingStats, matched.Value))
+                {
+                    inBounds = false;
+                }
+            }
+
+            if (allMatched && inBounds)
+            {
+                selectivity = stats.RowCount <= 0.0 ? 0.0 : CardinalityConstants.ClampSelectivity(1.0 / stats.RowCount);
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static double DefaultSelectivityForOperator(ComparisonOperator op) => op switch
