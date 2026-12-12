@@ -70,9 +70,14 @@ public static class SetOptionScanner
                 TouchedIsComputedColumnIndex: touch.IsComputedColumnIndex));
         }
 
-        foreach (var (statement, flag, kind) in rule.MatchedStatements)
+        foreach (var (statement, flag, triggerIsOn, kind) in rule.MatchedStatements)
         {
-            if (!rule.StaysInEffectForATouch(statement, flag, touch.Offsets))
+            var states = SetOptionByStatementResolver.Resolve(parseResult.Fragment, flag, triggerIsOn);
+            var reachesTouch = states.Any(kvp =>
+                kvp.Value
+                && kvp.Key.StartOffset > statement.StartOffset
+                && touch.Offsets.Any(o => o >= kvp.Key.StartOffset && o < kvp.Key.StartOffset + kvp.Key.FragmentLength));
+            if (!reachesTouch)
             {
                 continue;
             }
@@ -98,24 +103,15 @@ public static class SetOptionScanner
 
     internal sealed class SetStatementRule : IModuleRule
     {
-        public List<(PredicateSetStatement Statement, SetOptions Flag, SetOptionFindingKind Kind)> MatchedStatements { get; } = [];
-
-        private readonly List<PredicateSetStatement> _allSetStatements = [];
-
-        public bool StaysInEffectForATouch(PredicateSetStatement statement, SetOptions flag, IReadOnlyList<int> touchOffsets) =>
-            touchOffsets.Any(touchOffset => touchOffset > statement.StartOffset
-                && !_allSetStatements.Any(other =>
-                    other.StartOffset > statement.StartOffset && other.StartOffset < touchOffset
-                    && (SetOptionByStatementResolver.OptionsSetBy(other.Options) & flag) != 0 && other.IsOn != statement.IsOn));
+        public List<(PredicateSetStatement Statement, SetOptions Flag, bool TriggerIsOn, SetOptionFindingKind Kind)> MatchedStatements { get; } = [];
 
         public void OnEnterPredicateSetStatement(PredicateSetStatement node, ModuleWalker walker)
         {
-            _allSetStatements.Add(node);
             foreach (var (flag, triggerIsOn, kind) in SyntaxOnlyTriggers)
             {
                 if ((SetOptionByStatementResolver.OptionsSetBy(node.Options) & flag) != 0 && node.IsOn == triggerIsOn)
                 {
-                    MatchedStatements.Add((node, flag, kind));
+                    MatchedStatements.Add((node, flag, triggerIsOn, kind));
                 }
             }
         }

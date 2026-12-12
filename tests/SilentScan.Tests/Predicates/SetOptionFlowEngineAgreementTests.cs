@@ -471,4 +471,71 @@ public sealed class SetOptionFlowEngineAgreementTests(SetOptionFlowFixture fixtu
             Assert.True(scriptCase.Observed == observed, $"{name} on {server.Label}: observed {observed}, expected {scriptCase.Observed} (insert failed: {failed}).");
         }
     }
+
+    [Fact]
+    public async Task SetOptionScanner_FlowSensitiveIfElseAndUnreachableReturn_MatchSqlServer()
+    {
+        const string ifElseProc = """
+            CREATE PROCEDURE dbo.SetOptionIfElse @flag BIT AS
+            BEGIN
+                IF @flag = 1
+                    SET ANSI_WARNINGS OFF;
+                ELSE
+                    SET ANSI_WARNINGS ON;
+                SELECT a FROM dbo.Filtered WHERE a > 0;
+                UPDATE dbo.Filtered SET a = a WHERE a > 0;
+            END
+            """;
+
+        const string returnProc = """
+            CREATE PROCEDURE dbo.SetOptionAfterReturn AS
+            BEGIN
+                SET ANSI_WARNINGS OFF;
+                RETURN;
+                SELECT a FROM dbo.Filtered WHERE a > 0;
+                UPDATE dbo.Filtered SET a = a WHERE a > 0;
+            END
+            """;
+
+        var ddl = SqlScriptParser.ParseText("ddl.sql", SetOptionFlowFixture.Ddl);
+        var p1 = SqlScriptParser.ParseText("dbo.SetOptionIfElse", ifElseProc);
+        var p2 = SqlScriptParser.ParseText("dbo.SetOptionAfterReturn", returnProc);
+        var catalog = CatalogBuilder.Build([ddl, p1, p2]);
+        catalog.AddOrReplace(new CatalogTable(
+            "dbo", "Filtered", CatalogTableKind.Table,
+            [new CatalogColumn("a", new SqlType(SqlTypeCategory.Int), IsNullable: false, IsIdentity: false, IsComputed: false, IsPersisted: false)],
+            [new CatalogIndex("IX_Filtered", CatalogIndexKind.Index, IsUnique: false, KeyColumns: ["a"], IncludedColumns: [], IsFiltered: true, FilterDefinition: "([a]>(0))")],
+            SourcePath: "dbo.Filtered", SourceLine: 1));
+
+        foreach (var server in fixture.Servers)
+        {
+            await using var conn = server.Connect();
+            await conn.OpenAsync();
+            await using (var create = new SqlCommand($"DROP PROCEDURE IF EXISTS dbo.SetOptionIfElse; EXEC(N'{ifElseProc.Replace("'", "''")}'); DROP PROCEDURE IF EXISTS dbo.SetOptionAfterReturn; EXEC(N'{returnProc.Replace("'", "''")}');", conn))
+            {
+                await create.ExecuteNonQueryAsync();
+            }
+
+            var ifElseFailed = false;
+            try
+            {
+                await using var cmd = new SqlCommand("EXEC dbo.SetOptionIfElse @flag = 1;", conn);
+                await cmd.ExecuteNonQueryAsync();
+            }
+            catch (SqlException ex) when (ex.Number == 1934)
+            {
+                ifElseFailed = true;
+            }
+
+            Assert.True(ifElseFailed, $"Expected Msg 1934 on {server.Label} when @flag = 1.");
+
+            await using (var cmd = new SqlCommand("EXEC dbo.SetOptionAfterReturn;", conn))
+            {
+                await cmd.ExecuteNonQueryAsync();
+            }
+        }
+
+        Assert.Single(SetOptionScanner.Scan(p1, catalog));
+        Assert.Empty(SetOptionScanner.Scan(p2, catalog));
+    }
 }
