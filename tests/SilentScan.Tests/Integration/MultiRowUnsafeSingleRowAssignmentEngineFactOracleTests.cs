@@ -58,6 +58,20 @@ public sealed class MultiRowUnsafeSingleRowAssignmentEngineFactOracleTests : Ora
             INSERT INTO dbo.RcLog (Prefix, Seen) VALUES ('init-declare', @@ROWCOUNT);
         END;
         GO
+        CREATE TABLE dbo.T6 (Id INT NOT NULL, Val INT NOT NULL);
+        GO
+        CREATE TABLE dbo.T6Log (CapturedVal INT NOT NULL);
+        GO
+        CREATE TRIGGER dbo.trg_T6_Insert ON dbo.T6 AFTER INSERT AS
+        BEGIN
+            IF EXISTS (SELECT 1 FROM inserted)
+            BEGIN
+                DECLARE @v INT;
+                SELECT @v = Val FROM inserted;
+                INSERT INTO dbo.T6Log (CapturedVal) VALUES (@v);
+            END
+        END;
+        GO
         CREATE TABLE dbo.T5 (Id INT NOT NULL, Val INT NOT NULL);
         GO
         CREATE TABLE dbo.T5Log (CapturedVal INT NOT NULL);
@@ -124,5 +138,17 @@ public sealed class MultiRowUnsafeSingleRowAssignmentEngineFactOracleTests : Ora
         await ExecuteAsync("INSERT INTO dbo.AggT (Id, Val) VALUES (1, 10), (2, 30), (3, 20);");
 
         Assert.Equal(31, await ScalarAsync<int>("SELECT Captured FROM dbo.AggLog;"));
+    }
+
+    [Fact]
+    public async Task NestedInsideIfBlock_MultiRowInsert_CapturesOneArbitraryRowAndScannerFlags()
+    {
+        await ExecuteAsync("INSERT INTO dbo.T6 (Id, Val) VALUES (1, 10), (2, 20), (3, 30);");
+        Assert.Contains(await ScalarAsync<int>("SELECT CapturedVal FROM dbo.T6Log;"), PossibleCapturedValues);
+
+        var parse = SilentScan.Core.Parsing.SqlScriptParser.ParseText("test.sql", Ddl);
+        var catalog = SilentScan.Core.Catalog.CatalogBuilder.Build([parse]);
+        var findings = SilentScan.Core.Predicates.TriggerCorrectnessScanner.Scan(parse, catalog);
+        Assert.Contains(findings, f => f.TriggerQualifiedName == "dbo.trg_T6_Insert" && f.Kind == SilentScan.Core.Predicates.TriggerCorrectnessFindingKind.MultiRowUnsafeSingleRowAssignment);
     }
 }

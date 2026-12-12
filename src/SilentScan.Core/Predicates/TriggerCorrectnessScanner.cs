@@ -63,34 +63,66 @@ public static class TriggerCorrectnessScanner
 
         }
 
-        private void InspectMultiRowUnsafeAssignments(string triggerQualifiedName, IList<TSqlStatement> statements)
+        private void InspectMultiRowUnsafeAssignments(string triggerQualifiedName, IList<TSqlStatement> statements, bool outerGuarded = false)
         {
             for (var i = 0; i < statements.Count; i++)
             {
+                var guarded = outerGuarded || HasMultiRowExitGuard(statements, i);
                 var variableName = TryGetUnsafeAssignedVariable(statements[i]);
-                if (variableName is null || HasMultiRowExitGuard(statements, i))
+                if (variableName is not null && !guarded)
                 {
-                    continue;
+                    var keyedDmlLine = FindStraightLineKeyedDmlUse(statements, i + 1, variableName);
+                    if (keyedDmlLine is { } line)
+                    {
+                        Findings.Add(new TriggerCorrectnessFinding(
+                            TriggerCorrectnessFindingKind.MultiRowUnsafeKeyedDml, triggerQualifiedName, sourcePath,
+                            statements[i].StartLine, statements[i].StartColumn,
+                            $"'{variableName}' is assigned from a single, unspecified row of inserted/deleted with no WHERE/TOP/aggregate, then used as the sole key of a write at line {line} in the same trigger body - a multi-row INSERT/UPDATE/MERGE silently drives that write off one arbitrary row's value.",
+                            FindingConfidence.High));
+                    }
+                    else
+                    {
+                        Findings.Add(new TriggerCorrectnessFinding(
+                            TriggerCorrectnessFindingKind.MultiRowUnsafeSingleRowAssignment, triggerQualifiedName, sourcePath,
+                            statements[i].StartLine, statements[i].StartColumn,
+                            $"'{variableName}' is assigned from a single, unspecified row of inserted/deleted (no WHERE/TOP/aggregate) - silently wrong for every multi-row INSERT/UPDATE/MERGE that fires this trigger.",
+                            FindingConfidence.High));
+                    }
                 }
 
-                var keyedDmlLine = FindStraightLineKeyedDmlUse(statements, i + 1, variableName);
-                if (keyedDmlLine is { } line)
+                foreach (var childBlock in NestedStatementLists(statements[i]))
                 {
-                    Findings.Add(new TriggerCorrectnessFinding(
-                        TriggerCorrectnessFindingKind.MultiRowUnsafeKeyedDml, triggerQualifiedName, sourcePath,
-                        statements[i].StartLine, statements[i].StartColumn,
-                        $"'{variableName}' is assigned from a single, unspecified row of inserted/deleted with no WHERE/TOP/aggregate, then used as the sole key of a write at line {line} in the same trigger body - a multi-row INSERT/UPDATE/MERGE silently drives that write off one arbitrary row's value.",
-                        FindingConfidence.High));
-                    continue;
+                    InspectMultiRowUnsafeAssignments(triggerQualifiedName, childBlock, guarded);
                 }
-
-                Findings.Add(new TriggerCorrectnessFinding(
-                    TriggerCorrectnessFindingKind.MultiRowUnsafeSingleRowAssignment, triggerQualifiedName, sourcePath,
-                    statements[i].StartLine, statements[i].StartColumn,
-                    $"'{variableName}' is assigned from a single, unspecified row of inserted/deleted (no WHERE/TOP/aggregate) - silently wrong for every multi-row INSERT/UPDATE/MERGE that fires this trigger.",
-                    FindingConfidence.High));
             }
         }
+
+        private static IEnumerable<IList<TSqlStatement>> NestedStatementLists(TSqlStatement statement)
+        {
+            switch (statement)
+            {
+                case BeginEndBlockStatement block:
+                    yield return block.StatementList.Statements;
+                    break;
+                case IfStatement ifStmt:
+                    yield return AsStatementList(ifStmt.ThenStatement);
+                    if (ifStmt.ElseStatement is not null)
+                    {
+                        yield return AsStatementList(ifStmt.ElseStatement);
+                    }
+                    break;
+                case TryCatchStatement tryCatch:
+                    yield return tryCatch.TryStatements.Statements;
+                    yield return tryCatch.CatchStatements.Statements;
+                    break;
+                case WhileStatement whileStmt:
+                    yield return AsStatementList(whileStmt.Statement);
+                    break;
+            }
+        }
+
+        private static IList<TSqlStatement> AsStatementList(TSqlStatement statement) =>
+            statement is BeginEndBlockStatement block ? block.StatementList.Statements : [statement];
 
         private static bool HasMultiRowExitGuard(IList<TSqlStatement> statements, int assignmentIndex)
         {
@@ -307,7 +339,8 @@ public static class TriggerCorrectnessScanner
                 return;
             }
 
-            var filteredInserts = topLevelStatements
+            var allStatements = FlattenStatements(topLevelStatements).ToList();
+            var filteredInserts = allStatements
                 .OfType<InsertStatement>()
                 .Where(ins => ins.InsertSpecification.Target is NamedTableReference
                     && ins.InsertSpecification.InsertSource is SelectInsertSource { Select: QuerySpecification spec }
@@ -320,8 +353,8 @@ public static class TriggerCorrectnessScanner
                 return;
             }
 
-            var hasCompanionInsert = HasCompanionInsert(topLevelStatements, filteredInserts);
-            var hasRejectPath = ContainsRejectPath(topLevelStatements);
+            var hasCompanionInsert = HasCompanionInsert(allStatements, filteredInserts);
+            var hasRejectPath = ContainsRejectPath(allStatements);
             var hasProvenExhaustiveCoverage = HasProvenExhaustiveCoverage(filteredInserts, triggerObject);
 
             if (hasCompanionInsert || hasRejectPath || hasProvenExhaustiveCoverage)
@@ -336,6 +369,21 @@ public static class TriggerCorrectnessScanner
                     insert.StartLine, insert.StartColumn,
                     "INSTEAD OF INSERT trigger re-inserts a WHERE/join-filtered subset of inserted with no companion INSERT/RAISERROR/THROW anywhere in the body - the caller's own INSERT reports success while rows matching the negated filter are silently dropped, no error, no trace.",
                     FindingConfidence.High));
+            }
+        }
+
+        private static IEnumerable<TSqlStatement> FlattenStatements(IList<TSqlStatement> statements)
+        {
+            foreach (var stmt in statements)
+            {
+                yield return stmt;
+                foreach (var childBlock in NestedStatementLists(stmt))
+                {
+                    foreach (var nested in FlattenStatements(childBlock))
+                    {
+                        yield return nested;
+                    }
+                }
             }
         }
 
