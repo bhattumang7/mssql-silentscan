@@ -71,9 +71,18 @@ internal static class JsonIndexPathCoverage
         }
 
         var isOtherLiteral = otherSide is Literal;
-        if (call.ReturnType is { Count: > 0 } && !isOtherLiteral)
+        if (call.ReturnType is { Count: > 0 })
         {
-            return false;
+            if (!isOtherLiteral)
+            {
+                return false;
+            }
+
+            var returningType = resolveType(call);
+            if (returningType is not null && !IsReturningTypeValidForLiteral(returningType, otherSide!, otherSideType))
+            {
+                return false;
+            }
         }
 
         if (!isOtherLiteral && ExceedsJsonIndexStringParameterLimit(otherSideType))
@@ -84,8 +93,35 @@ internal static class JsonIndexPathCoverage
         return true;
     }
 
+    private static bool IsReturningTypeValidForLiteral(SqlType returningType, ScalarExpression literal, SqlType? literalType)
+    {
+        var returningIsNumericOrBit = returningType.IsNumericFamily || returningType.Category == SqlTypeCategory.Bit;
+        var literalIsNumeric = literalType?.IsNumericFamily == true;
+        if (!returningIsNumericOrBit || !literalIsNumeric)
+        {
+            if (literalType is null || literalType.Category != returningType.Category)
+            {
+                return false;
+            }
+        }
+
+        if (returningType.Category is SqlTypeCategory.VarChar or SqlTypeCategory.NVarChar
+            && !returningType.IsMax
+            && returningType.Length is { } maxLen
+            && literal is StringLiteral strLit
+            && strLit.Value.Length > maxLen)
+        {
+            return false;
+        }
+
+        return true;
+    }
+
     private static bool ExceedsJsonIndexStringParameterLimit(SqlType? type) =>
-        type is { IsStringFamily: true } && (type.IsMax || type.Length is >= 128);
+        type is { IsStringFamily: true }
+        && (type.IsMax
+            || type.Category is SqlTypeCategory.Text or SqlTypeCategory.NText
+            || (type.Category == SqlTypeCategory.Char ? type.Length is >= 256 : type.Length is >= 128));
 
     public static CatalogIndex? FindJsonIndex(DatabaseCatalog catalog, string tableQualifiedName, string columnName) =>
         catalog.Find(tableQualifiedName)?.Indexes.FirstOrDefault(

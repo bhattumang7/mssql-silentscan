@@ -39,5 +39,8 @@ public sealed class Tier1JsonIndexPathNotCoveredPairedOracleTests : RuleOracle
         new(new("listed-path", Listed, "SELECT Id, Pad FROM dbo.T WHERE JSON_CONTAINS(D, 'k7', '$.a') = 1;"), Contains),
         new(new("index-over-the-whole-document", Whole, "SELECT Id, Pad FROM dbo.T WHERE JSON_CONTAINS(D, 'k7', '$.b') = 1;"), Contains, OwnSetup: true),
         new(new("omitted-path-whole-index", Whole, "SELECT Id, Pad FROM dbo.T WHERE JSON_CONTAINS(D, 'k7') = 1;"), Contains, OwnSetup: true),
+        new(new("returning-varchar-vs-nvarchar-literal", Listed, "SELECT Id, Pad FROM dbo.T WHERE JSON_VALUE(D, '$.b' RETURNING VARCHAR(10)) = N'k7';"), Contains),
+        new(new("returning-varchar-shorter-than-literal", Listed, "SELECT Id, Pad FROM dbo.T WHERE JSON_VALUE(D, '$.b' RETURNING VARCHAR(3)) = 'abcd';"), Contains),
+        new(new("like-variable-pattern", Listed, "SELECT Id, Pad FROM dbo.T WHERE JSON_VALUE(D, '$.b') LIKE CAST(@@SPID AS VARCHAR(10));"), Contains),
     ];
 }

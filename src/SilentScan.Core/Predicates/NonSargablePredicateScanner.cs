@@ -455,7 +455,36 @@ public static partial class NonSargablePredicateScanner
             var firstExpression = UnwrapParentheses(node.FirstExpression);
             if (firstExpression is FunctionCall or OdbcFunctionCall or ParseCall or TryParseCall or CoalesceExpression or NullIfExpression or LeftFunctionCall or RightFunctionCall)
             {
-                InspectSide(firstExpression, scopeChain, walker);
+                var pattern = UnwrapParentheses(node.SecondExpression);
+                var escape = node.EscapeExpression is not null ? UnwrapParentheses(node.EscapeExpression) : null;
+                var savedOtherSide = _otherSide;
+                var savedComparisonType = _currentComparisonType;
+                if (firstExpression is FunctionCall fn
+                    && fn.FunctionName.Value.Equals("JSON_VALUE", StringComparison.OrdinalIgnoreCase)
+                    && !node.NotDefined
+                    && pattern is Literal
+                    && escape is null or Literal)
+                {
+                    _otherSide = pattern;
+                    _currentComparisonType = BooleanComparisonType.Equals;
+                }
+                else if (firstExpression is FunctionCall fn2
+                    && fn2.FunctionName.Value.Equals("JSON_VALUE", StringComparison.OrdinalIgnoreCase))
+                {
+                    _otherSide = null;
+                    _currentComparisonType = BooleanComparisonType.NotEqualToBrackets;
+                }
+
+                try
+                {
+                    InspectSide(firstExpression, scopeChain, walker);
+                }
+                finally
+                {
+                    _otherSide = savedOtherSide;
+                    _currentComparisonType = savedComparisonType;
+                }
+
                 return;
             }
 
