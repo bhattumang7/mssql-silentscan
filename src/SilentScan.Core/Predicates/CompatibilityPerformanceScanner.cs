@@ -165,60 +165,32 @@ public static class CompatibilityPerformanceScanner
 
         private int _whereClauseDepth;
 
-        private readonly HashSet<FunctionCall> _zeroComparedSpatialCalls = [];
-
-        public void OnEnterFunctionCall(FunctionCall node, ModuleWalker walker)
-        {
-            if (_whereClauseDepth <= 0
-                || _zeroComparedSpatialCalls.Contains(node)
-                || !_statements.TryPeek(out var state)
-                || node.CallTarget is not MultiPartIdentifierCallTarget target
-                || node.FunctionName?.Value is not { } fn
-                || !SpatialMethods.Contains(fn)
-                || state.Model.GatedAtLeast(SpatialSridFilterLevel) != Knowledge.No)
-            {
-                return;
-            }
-
-            var columnRef = new ColumnReferenceExpression { MultiPartIdentifier = target.MultiPartIdentifier };
-            var chain = walker.CurrentScopeChain();
-            var type = TypeOf(columnRef, chain);
-            if (type is not { Category: SqlTypeCategory.Geometry or SqlTypeCategory.Geography })
-            {
-                return;
-            }
-
-            if (ResolveTableAndColumn(columnRef, state) is not var (table, columnName)
-                || !table.Indexes.Any(i => i.IsSpatialIndex && !i.IsDisabled && i.KeyColumns.Concat(i.IncludedColumns).Contains(columnName, Catalog.IdentifierComparer)))
-            {
-                return;
-            }
-
-            Findings.Add(new CompatibilityPerformanceFinding(
-                CompatibilityPerformanceKind.SpatialSridFilterConversion,
-                $"{table.QualifiedName}.{columnName}",
-                $"{fn}()",
-                state.Model.OptimizerLevel,
-                sourcePath,
-                node.StartLine,
-                node.StartColumn,
-                FindingConfidence.Medium));
-        }
-
         public void OnEnterWhereClause(WhereClause node, ModuleWalker walker)
         {
             _whereClauseDepth++;
-            CollectZeroComparedSpatialCalls(node.SearchCondition);
             if ((_contradictoryStatements.Count > 0 && _contradictoryStatements.Peek())
                 || !_statements.TryPeek(out var state)
-                || node.SearchCondition is null
-                || state.Model.GatedAtLeast(OrIndexUnionLevel) != Knowledge.No
+                || node.SearchCondition is null)
+            {
+                return;
+            }
+
+            var conjuncts = PredicateTreeWalker.FlattenAnd(node.SearchCondition).ToList();
+            if (state.Model.GatedAtLeast(SpatialSridFilterLevel) == Knowledge.No)
+            {
+                foreach (var conjunct in conjuncts)
+                {
+                    InspectSpatialSridConjunct(conjunct, state, walker);
+                }
+            }
+
+            if (state.Model.GatedAtLeast(OrIndexUnionLevel) != Knowledge.No
                 || state.Model.PinTraceFlagActive(OrUnionDisableTraceFlag) == Knowledge.Yes)
             {
                 return;
             }
 
-            foreach (var conjunct in PredicateTreeWalker.FlattenAnd(node.SearchCondition))
+            foreach (var conjunct in conjuncts)
             {
                 InspectOrConjunct(conjunct, state);
             }
@@ -285,31 +257,124 @@ public static class CompatibilityPerformanceScanner
                 FindingConfidence.Medium));
         }
 
-        private void CollectZeroComparedSpatialCalls(BooleanExpression? searchCondition)
+        private void InspectSpatialSridConjunct(BooleanExpression conjunct, StatementState state, ModuleWalker walker)
         {
-            if (searchCondition is null)
+            if (UnwrapParens(conjunct) is not BooleanComparisonExpression cmp
+                || UnwrapScalarParens(cmp.FirstExpression) is not FunctionCall { Parameters: [var argument] } call
+                || call.FunctionName?.Value is not { } fn
+                || !SpatialMethods.Contains(fn))
             {
                 return;
             }
 
-            foreach (var conjunct in PredicateTreeWalker.FlattenAnd(searchCondition))
+            ColumnReferenceExpression? columnRef = null;
+            if (UnwrapNullOnInvalidTarget(call.CallTarget) is { } target)
             {
-                if (conjunct is BooleanComparisonExpression { ComparisonType: BooleanComparisonType.Equals } cmp)
+                if (IsColumnFree(argument))
                 {
-                    if (cmp.FirstExpression is FunctionCall fn1 && IsZeroLiteral(cmp.SecondExpression))
-                    {
-                        _zeroComparedSpatialCalls.Add(fn1);
-                    }
-                    else if (cmp.SecondExpression is FunctionCall fn2 && IsZeroLiteral(cmp.FirstExpression))
-                    {
-                        _zeroComparedSpatialCalls.Add(fn2);
-                    }
+                    columnRef = new ColumnReferenceExpression { MultiPartIdentifier = target.MultiPartIdentifier };
                 }
             }
+            else if (call.CallTarget is ExpressionCallTarget { Expression: var receiver }
+                && IsColumnFree(receiver))
+            {
+                columnRef = UnwrapNullOnInvalidColumn(argument);
+            }
+
+            if (columnRef is null)
+            {
+                return;
+            }
+
+            var isDistance = string.Equals(fn, "STDistance", StringComparison.OrdinalIgnoreCase);
+            if (isDistance)
+            {
+                if (cmp.ComparisonType is not (BooleanComparisonType.LessThan or BooleanComparisonType.LessThanOrEqualTo))
+                {
+                    return;
+                }
+            }
+            else if (cmp.ComparisonType != BooleanComparisonType.Equals
+                || UnwrapScalarParens(cmp.SecondExpression) is not IntegerLiteral { Value: "1" })
+            {
+                return;
+            }
+
+            var chain = walker.CurrentScopeChain();
+            var type = TypeOf(columnRef, chain);
+            if (type is not { Category: SqlTypeCategory.Geometry or SqlTypeCategory.Geography })
+            {
+                return;
+            }
+
+            if (type.Category == SqlTypeCategory.Geography
+                && (string.Equals(fn, "STOverlaps", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(fn, "STTouches", StringComparison.OrdinalIgnoreCase)))
+            {
+                return;
+            }
+
+            if (ResolveTableAndColumn(columnRef, state) is not var (table, columnName)
+                || !table.Indexes.Any(i => i.IsSpatialIndex && !i.IsDisabled && i.KeyColumns.Concat(i.IncludedColumns).Contains(columnName, Catalog.IdentifierComparer)))
+            {
+                return;
+            }
+
+            Findings.Add(new CompatibilityPerformanceFinding(
+                CompatibilityPerformanceKind.SpatialSridFilterConversion,
+                $"{table.QualifiedName}.{columnName}",
+                $"{fn}()",
+                state.Model.OptimizerLevel,
+                sourcePath,
+                call.StartLine,
+                call.StartColumn,
+                FindingConfidence.Medium));
         }
 
-        private static bool IsZeroLiteral(ScalarExpression expr) =>
-            expr is IntegerLiteral { Value: "0" };
+        private static MultiPartIdentifierCallTarget? UnwrapNullOnInvalidTarget(CallTarget? target) => target switch
+        {
+            MultiPartIdentifierCallTarget direct => direct,
+            ExpressionCallTarget { Expression: var expr } when UnwrapScalarParens(expr) is FunctionCall { Parameters.Count: 0, FunctionName.Value: var fn, CallTarget: var inner }
+                && string.Equals(fn, "NullOnInvalid", StringComparison.OrdinalIgnoreCase) => UnwrapNullOnInvalidTarget(inner),
+            _ => null,
+        };
+
+        private static ColumnReferenceExpression? UnwrapNullOnInvalidColumn(ScalarExpression expression)
+        {
+            var unwrapped = UnwrapScalarParens(expression);
+            if (unwrapped is ColumnReferenceExpression column)
+            {
+                return column;
+            }
+
+            if (unwrapped is FunctionCall { Parameters.Count: 0, FunctionName.Value: var fn, CallTarget: var inner }
+                && string.Equals(fn, "NullOnInvalid", StringComparison.OrdinalIgnoreCase)
+                && UnwrapNullOnInvalidTarget(inner) is { } target)
+            {
+                return new ColumnReferenceExpression { MultiPartIdentifier = target.MultiPartIdentifier };
+            }
+
+            return null;
+        }
+
+        private static ScalarExpression UnwrapScalarParens(ScalarExpression expr) =>
+            expr is ParenthesisExpression p ? UnwrapScalarParens(p.Expression) : expr;
+
+        private static bool IsColumnFree(ScalarExpression expression)
+        {
+            var collector = new ColumnReferencePresenceCollector();
+            expression.Accept(collector);
+            return !collector.HasColumnReference;
+        }
+
+        private sealed class ColumnReferencePresenceCollector : TSqlFragmentVisitor
+        {
+            public bool HasColumnReference { get; private set; }
+
+            public override void Visit(ColumnReferenceExpression node) => HasColumnReference = true;
+
+            public override void Visit(MultiPartIdentifierCallTarget node) => HasColumnReference = true;
+        }
 
         private (CatalogTable Table, string ColumnName)? ExtractLeadingIndexedEqualityColumn(BooleanExpression arm, StatementState state)
         {

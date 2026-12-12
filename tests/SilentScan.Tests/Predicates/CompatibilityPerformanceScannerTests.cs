@@ -77,6 +77,55 @@ public sealed class CompatibilityPerformanceScannerTests
     }
 
     [Fact]
+    public void SpatialSridFilterConversion_MatchesSwappedArgsAndExcludesNonIndexedAndGeographyOverlaps()
+    {
+        const string sql = """
+            CREATE TABLE dbo.Shapes (Id INT NOT NULL PRIMARY KEY, Geo GEOMETRY NOT NULL, Geog GEOGRAPHY NULL);
+            GO
+            CREATE PROCEDURE dbo.P_Swapped (@p GEOMETRY) AS
+                SELECT Id FROM dbo.Shapes WHERE @p.STIntersects(Geo) = 1;
+            GO
+            CREATE PROCEDURE dbo.P_NullOnInvalid (@p GEOMETRY) AS
+                SELECT Id FROM dbo.Shapes WHERE Geo.NullOnInvalid().STIntersects(@p) = 1;
+            GO
+            CREATE PROCEDURE dbo.P_NonIndexed (@p GEOMETRY, @g GEOGRAPHY) AS
+            BEGIN
+                SELECT Id FROM dbo.Shapes WHERE Geo.STIntersects(@p) <> 0;
+                SELECT Id FROM dbo.Shapes WHERE Geo.STDistance(@p) > 5;
+                SELECT Id FROM dbo.Shapes WHERE 1 = Geo.STIntersects(@p);
+                SELECT Id FROM dbo.Shapes WHERE Geog.STOverlaps(@g) = 1;
+            END;
+            GO
+            CREATE PROCEDURE dbo.P_GeogIntersects (@g GEOGRAPHY) AS
+                SELECT Id FROM dbo.Shapes WHERE Geog.STIntersects(@g) = 1;
+            """;
+
+        var result = SqlScriptParser.ParseText("spatial-srid.sql", sql);
+        Assert.False(result.HasErrors, string.Join("; ", result.Errors.Select(e => e.Message)));
+        var catalog = CatalogBuilder.Build([result]);
+        var table = catalog.Find("dbo.Shapes")!;
+        catalog.AddOrReplace(table with
+        {
+            Indexes =
+            [
+                .. table.Indexes,
+                new CatalogIndex("IX_Geo", CatalogIndexKind.Index, false, ["Geo"], [], IsSpatialIndex: true),
+                new CatalogIndex("IX_Geog", CatalogIndexKind.Index, false, ["Geog"], [], IsSpatialIndex: true),
+            ],
+        });
+        catalog.CompatibilityLevel = 130;
+
+        var findings = CompatibilityPerformanceScanner.Scan(result, catalog)
+            .Where(f => f.Kind == CompatibilityPerformanceKind.SpatialSridFilterConversion)
+            .ToList();
+
+        Assert.Equal(3, findings.Count);
+        Assert.Contains(findings, f => f.TargetName == "dbo.Shapes.Geo" && f.Detail == "STIntersects()" && f.Line == 4);
+        Assert.Contains(findings, f => f.TargetName == "dbo.Shapes.Geo" && f.Detail == "STIntersects()" && f.Line == 7);
+        Assert.Contains(findings, f => f.TargetName == "dbo.Shapes.Geog" && f.Detail == "STIntersects()" && f.Line == 18);
+    }
+
+    [Fact]
     public void OrIndexUnionLimitBelow160_RespectsArmCountRowFloorForceSeekAndHotfixes()
     {
         var arms70 = string.Join(" OR ", Enumerable.Range(1, 70).Select(i => i % 2 == 0 ? $"A = {i}" : $"B = {i}"));
