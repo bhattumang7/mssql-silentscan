@@ -2262,4 +2262,48 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
         Assert.True(EngineOperatorCostVerifier.IsBatchModeEligible(winNode, enabledCtx, 150));
         Assert.False(EngineOperatorCostVerifier.IsBatchModeEligible(winNode, tfDisabledCtx, 150));
     }
+
+    [Fact]
+    public async Task MergeOnSearchCondition_AndDerivedSource_BindJoinPredicates_MatchSqlServer()
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            CREATE TABLE dbo.MergeTarget (Id INT NOT NULL PRIMARY KEY, Val INT NOT NULL);
+            CREATE TABLE dbo.MergeSource (Id INT NOT NULL PRIMARY KEY, Val INT NOT NULL);
+            GO
+            WITH N AS (
+                SELECT TOP (500) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n
+                FROM sys.all_objects a CROSS JOIN sys.all_objects b
+            )
+            INSERT INTO dbo.MergeTarget (Id, Val) SELECT n, n FROM N;
+            INSERT INTO dbo.MergeSource (Id, Val) SELECT Id, Val FROM dbo.MergeTarget;
+            UPDATE STATISTICS dbo.MergeTarget WITH FULLSCAN;
+            UPDATE STATISTICS dbo.MergeSource WITH FULLSCAN;
+            """,
+            _databaseName);
+
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+
+        const string mergeSql = """
+            MERGE dbo.MergeTarget AS t
+            USING (SELECT Id, Val FROM dbo.MergeSource WHERE Val > 0) AS s
+            ON t.Id = s.Id
+            WHEN MATCHED THEN UPDATE SET t.Val = s.Val;
+            """;
+
+        var planXml = XDocument.Parse(await CaptureShowplanAsync(connStr, mergeSql));
+        var ns = XNamespace.Get("http://schemas.microsoft.com/sqlserver/2004/07/showplan");
+        var rootRelOp = planXml.Descendants(ns + "StmtSimple").First().Descendants(ns + "RelOp").First();
+        var estRows = double.Parse(rootRelOp.Attribute("EstimateRows")!.Value, CultureInfo.InvariantCulture);
+        Assert.True(estRows <= 1000.0, $"Expected equi-join estimate <= 1000, got {estRows}");
+
+        var parsed = SqlScriptParser.ParseText("merge.sql", mergeSql);
+        var script = (Microsoft.SqlServer.TransactSql.ScriptDom.TSqlScript)parsed.Fragment!;
+        var mergeStmt = script.Batches.SelectMany(b => b.Statements).OfType<Microsoft.SqlServer.TransactSql.ScriptDom.MergeStatement>().Single();
+        var bound = SqlAlgebrizer.Bind(mergeStmt, catalog);
+        var join = Assert.IsType<SilentScan.Core.Optimizer.Ir.RelJoin>(bound.Root);
+        Assert.NotEmpty(join.Predicates);
+        Assert.IsNotType<SilentScan.Core.Optimizer.Ir.RelConstTableGet>(join.Right);
+    }
 }

@@ -243,7 +243,7 @@ public static class SqlAlgebrizer
                 delete.OptimizerHints,
                 ctx,
                 hints),
-            MergeStatement merge => MergeAndApplyAlgebrizer.BindMerge(merge, catalog, ctx.ColRefs),
+            MergeStatement merge => MergeAndApplyAlgebrizer.BindMerge(merge, ctx),
             _ => new RelUnmodeled($"Statement '{statement.GetType().Name}' is outside algebrizer scope."),
         };
 
@@ -1023,7 +1023,7 @@ public static class SqlAlgebrizer
             : null;
     }
 
-    private static void SplitJoinCondition(
+    internal static void SplitJoinCondition(
         ScalarOp cond,
         BindScope leftScope,
         BindScope rightScope,
@@ -1443,7 +1443,7 @@ public static class SqlAlgebrizer
         return false;
     }
 
-    private static ScalarOp? CombineAnd(List<ScalarOp> conjuncts) => conjuncts.Count switch
+    internal static ScalarOp? CombineAnd(List<ScalarOp> conjuncts) => conjuncts.Count switch
     {
         0 => null,
         1 => conjuncts[0],

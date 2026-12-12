@@ -14,80 +14,84 @@ public static class MergeAndApplyAlgebrizer
         ArgumentNullException.ThrowIfNull(catalog);
         ArgumentNullException.ThrowIfNull(colRefs);
 
+        var ctx = new SqlAlgebrizer.AlgebrizerContext(catalog, merge);
+        return BindMerge(merge, ctx);
+    }
+
+    internal static RelOp BindMerge(MergeStatement merge, SqlAlgebrizer.AlgebrizerContext ctx)
+    {
+        ArgumentNullException.ThrowIfNull(merge);
+        ArgumentNullException.ThrowIfNull(ctx);
+
         var spec = merge.MergeSpecification;
-        if (spec?.Target is not NamedTableReference targetNamed)
+        if (spec?.Target is null || spec.TableReference is null)
         {
-            return new RelUnmodeled("MERGE target is not a named table.");
+            return new RelUnmodeled("MERGE specification is incomplete.");
         }
 
-        var targetName = SchemaObjectNameHelper.Qualify(targetNamed.SchemaObject);
-        var targetTable = catalog.Find(targetName) ?? catalog.Find(targetNamed.SchemaObject.BaseIdentifier.Value);
-        if (targetTable is null)
+        var savedCtes = new Dictionary<string, CommonTableExpression>(ctx.Ctes, StringComparer.OrdinalIgnoreCase);
+        if (merge.WithCtesAndXmlNamespaces?.CommonTableExpressions is { Count: > 0 } ctes)
         {
-            return new RelUnmodeled($"Unresolved MERGE target '{targetName}'.");
-        }
-
-        var targetAlias = Common.SchemaObjectNameHelper.AliasOf(targetNamed);
-        var targetCols = new List<ColRefId>(targetTable.Columns.Count);
-        var targetBindings = new List<ColumnBinding>(targetTable.Columns.Count);
-        var targetColMap = new Dictionary<string, ColRefId>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var col in targetTable.Columns)
-        {
-            var cid = colRefs.AllocateBaseColumn(targetTable, col, targetAlias);
-            targetCols.Add(cid);
-            targetBindings.Add(new ColumnBinding(col.Name, cid));
-            targetColMap[col.Name] = cid;
-        }
-
-        var targetGet = new RelGet(
-            targetTable,
-            targetAlias,
-            EquatableList.From(targetCols),
-            EquatableList.From(targetBindings));
-
-        RelOp sourceOp;
-        if (spec.TableReference is NamedTableReference srcNamed)
-        {
-            var srcName = SchemaObjectNameHelper.Qualify(srcNamed.SchemaObject);
-            var srcTable = catalog.Find(srcName) ?? catalog.Find(srcNamed.SchemaObject.BaseIdentifier.Value);
-            if (srcTable is null)
+            foreach (var cte in ctes)
             {
-                return new RelUnmodeled($"Unresolved MERGE source '{srcName}'.");
+                ctx.Ctes[cte.ExpressionName.Value] = cte;
+            }
+        }
+
+        try
+        {
+            var outerScope = new SqlAlgebrizer.BindScope();
+            var targetOp = SqlAlgebrizer.BindTableReference(spec.Target, ctx, outerScope, out var rawTargetScope);
+            var targetScope = rawTargetScope;
+            if (spec.TableAlias is { Value: var targetAlias })
+            {
+                targetScope = new SqlAlgebrizer.BindScope(rawTargetScope.Parent);
+                foreach (var (colName, colRef) in rawTargetScope.AllAliasColumns())
+                {
+                    targetScope.AddColumn(targetAlias, colName, colRef);
+                }
             }
 
-            var srcAlias = Common.SchemaObjectNameHelper.AliasOf(srcNamed);
-            var srcCols = new List<ColRefId>(srcTable.Columns.Count);
-            var srcBindings = new List<ColumnBinding>(srcTable.Columns.Count);
-            foreach (var col in srcTable.Columns)
+            var sourceOp = SqlAlgebrizer.BindTableReference(spec.TableReference, ctx, outerScope, out var sourceScope);
+
+            var localScope = new SqlAlgebrizer.BindScope(outerScope.Parent);
+            localScope.MergeFrom(targetScope);
+            localScope.MergeFrom(sourceScope);
+
+            var hasNotMatchedByTarget = spec.ActionClauses.Any(a => a.Condition == MergeCondition.NotMatchedByTarget || a.Condition == MergeCondition.NotMatched);
+            var hasNotMatchedBySource = spec.ActionClauses.Any(a => a.Condition == MergeCondition.NotMatchedBySource);
+            var joinKind = (hasNotMatchedByTarget, hasNotMatchedBySource) switch
             {
-                var cid = colRefs.AllocateBaseColumn(srcTable, col, srcAlias);
-                srcCols.Add(cid);
-                srcBindings.Add(new ColumnBinding(col.Name, cid));
+                (true, true) => JoinKind.FullOuter,
+                (true, false) => JoinKind.RightOuter,
+                (false, true) => JoinKind.LeftOuter,
+                _ => JoinKind.Inner,
+            };
+
+            var joinPreds = new List<JoinColPredicate>();
+            var residualList = new List<ScalarOp>();
+            if (spec.SearchCondition is not null)
+            {
+                var boundCond = SqlAlgebrizer.BindScalar(spec.SearchCondition, ctx, localScope);
+                SqlAlgebrizer.SplitJoinCondition(boundCond, targetScope, sourceScope, joinPreds, residualList);
             }
 
-            sourceOp = new RelGet(srcTable, srcAlias, EquatableList.From(srcCols), EquatableList.From(srcBindings));
+            var residual = SqlAlgebrizer.CombineAnd(residualList);
+            return new RelJoin(
+                targetOp,
+                sourceOp,
+                joinKind,
+                EquatableList.From(joinPreds),
+                residual);
         }
-        else if (spec.TableReference is InlineDerivedTable inlineTbl)
+        finally
         {
-            sourceOp = new RelConstTableGet(inlineTbl.RowValues.Count, EquatableList<ColRefId>.Empty);
+            ctx.Ctes.Clear();
+            foreach (var (name, cte) in savedCtes)
+            {
+                ctx.Ctes[name] = cte;
+            }
         }
-        else
-        {
-            sourceOp = new RelConstTableGet(1, EquatableList<ColRefId>.Empty);
-        }
-
-        var hasNotMatchedByTarget = spec.ActionClauses.Any(a => a.Condition == MergeCondition.NotMatchedByTarget || a.Condition == MergeCondition.NotMatched);
-        var hasNotMatchedBySource = spec.ActionClauses.Any(a => a.Condition == MergeCondition.NotMatchedBySource);
-        var joinKind = (hasNotMatchedByTarget, hasNotMatchedBySource) switch
-        {
-            (true, true) => JoinKind.FullOuter,
-            (true, false) => JoinKind.RightOuter,
-            (false, true) => JoinKind.LeftOuter,
-            _ => JoinKind.Inner,
-        };
-
-        return new RelJoin(targetGet, sourceOp, joinKind, EquatableList<JoinColPredicate>.Empty);
     }
 
     public static bool ContainsNonInlineableScalarUdf(ScalarOp expr, DatabaseCatalog catalog)
