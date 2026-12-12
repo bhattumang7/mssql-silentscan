@@ -31,9 +31,9 @@ internal static class TempTableCacheDetector
 
     private static void RecordChangedTable(TSqlStatement statement, Dictionary<string, List<TSqlStatement>> tables)
     {
-        foreach (var changed in ConstantExecStatements(statement).Prepend(statement).Select(ChangedTable))
+        foreach (var changed in ConstantExecStatements(statement).Prepend(statement).SelectMany(ChangedTables))
         {
-            if (changed is not null && tables.TryGetValue(changed, out var statements))
+            if (tables.TryGetValue(changed, out var statements))
             {
                 statements.Add(statement);
             }
@@ -54,11 +54,20 @@ internal static class TempTableCacheDetector
             ? Unconditional(script.Batches.SelectMany(batch => batch.Statements))
             : [];
 
-    private static string? ChangedTable(TSqlStatement statement) => statement switch
+    private static IEnumerable<string> ChangedTables(TSqlStatement statement) => statement switch
     {
-        CreateIndexStatement index => index.OnName.BaseIdentifier.Value,
-        CreateXmlIndexStatement index => index.OnName.BaseIdentifier.Value,
-        AlterTableStatement alter => alter.SchemaObjectName.BaseIdentifier.Value,
-        _ => null,
+        CreateIndexStatement index => [index.OnName.BaseIdentifier.Value],
+        CreateXmlIndexStatement index => [index.OnName.BaseIdentifier.Value],
+        AlterTableStatement alter => [alter.SchemaObjectName.BaseIdentifier.Value],
+        AlterIndexStatement { OnName.BaseIdentifier.Value: var name } => [name],
+        CreateStatisticsStatement { OnName.BaseIdentifier.Value: var name } => [name],
+        DropIndexStatement drop => drop.DropIndexClauses
+            .OfType<DropIndexClause>()
+            .Select(c => c.Object?.BaseIdentifier.Value)
+            .OfType<string>(),
+        DropStatisticsStatement drop => drop.Objects
+            .Select(o => o.SchemaIdentifier?.Value ?? o.BaseIdentifier?.Value)
+            .OfType<string>(),
+        _ => [],
     };
 }

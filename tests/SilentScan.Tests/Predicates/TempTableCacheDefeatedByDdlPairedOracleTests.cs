@@ -22,6 +22,9 @@ public sealed class TempTableCacheDefeatedByDdlPairedOracleTests : RuleOracle
         new("column-added-after-create", Module("CREATE TABLE #t (a INT, b INT); ALTER TABLE #t ADD c INT;"), Statement),
         new("xml-index-after-create", Module("CREATE TABLE #t (a INT NOT NULL PRIMARY KEY, x XML); CREATE PRIMARY XML INDEX i1 ON #t (x);"), Statement),
         new("index-from-an-exec-string", Module("CREATE TABLE #t (a INT, b INT); EXEC(N'CREATE INDEX i1 ON #t (a)');"), Statement),
+        new("statistics-after-create", Module("CREATE TABLE #t (a INT, b INT); CREATE STATISTICS s1 ON #t (a);"), Statement),
+        new("index-altered-after-create", Module("CREATE TABLE #t (a INT, b INT, INDEX i1 (a)); ALTER INDEX i1 ON #t REBUILD;"), Statement),
+        new("index-dropped-after-create", Module("CREATE TABLE #t (a INT, b INT, INDEX i1 (a)); DROP INDEX i1 ON #t;"), Statement),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
