@@ -29,22 +29,6 @@ public static partial class NonSargablePredicateScanner
 
     private sealed record SpatialCall(ColumnReferenceExpression Column, string Method, bool ColumnIsTarget, ScalarExpression Argument);
 
-    private sealed class SpatialColumnReaderCollector : TSqlFragmentVisitor
-    {
-        public List<string> Names { get; } = [];
-
-        public override void Visit(ColumnReferenceExpression node)
-        {
-            if (node.MultiPartIdentifier?.Identifiers is { Count: > 0 } identifiers)
-            {
-                Names.Add(identifiers[^1].Value);
-            }
-        }
-
-        public override void Visit(MultiPartIdentifierCallTarget node) =>
-            Names.Add(node.MultiPartIdentifier.Identifiers[^1].Value);
-    }
-
     private sealed partial class Rule
     {
         private bool TryAddSpatialFinding(BooleanComparisonExpression node, ScopeChain scopeChain, ModuleWalker walker)
@@ -132,12 +116,12 @@ public static partial class NonSargablePredicateScanner
             if (node.TopRowFilter is not { Percent: false, WithTies: false }
                 || node.UniqueRowFilter == UniqueRowFilter.Distinct
                 || node.GroupByClause is not null
-                || node.FromClause?.TableReferences is not [NamedTableReference]
+                || node.FromClause?.TableReferences is not { Count: > 0 }
                 || node.OrderByClause?.OrderByElements is not [var first, ..]
                 || first.SortOrder == SortOrder.Descending
                 || ReadSpatialCall(SortedExpression(node, first.Expression), scopeChain, walker) is not { Method: SpatialDistanceMethod } distance
-                || UnwrapParentheses(distance.Argument) is not VariableReference
-                || ReadsColumn(node.WhereClause, distance.Column))
+                || UnwrapParentheses(distance.Argument) is not (VariableReference or Literal)
+                || HasDistanceNonNullFilter(node.WhereClause, distance, scopeChain, walker))
             {
                 return;
             }
@@ -152,17 +136,47 @@ public static partial class NonSargablePredicateScanner
                     .FirstOrDefault(element => catalog.IdentifierComparer.Equals(element.ColumnName?.Value, alias.Value))?.Expression ?? sorted
                 : sorted;
 
-        private bool ReadsColumn(WhereClause? where, ColumnReferenceExpression column)
+        private bool HasDistanceNonNullFilter(WhereClause? where, SpatialCall distance, ScopeChain scopeChain, ModuleWalker walker)
         {
-            if (where is null)
+            if (where?.SearchCondition is null)
             {
                 return false;
             }
 
-            var collector = new SpatialColumnReaderCollector();
-            where.Accept(collector);
-            return collector.Names.Contains(ColumnName(column)!, catalog.IdentifierComparer);
+            foreach (var conjunct in PredicateTreeWalker.FlattenAnd(where.SearchCondition))
+            {
+                var unwrapped = UnwrapBooleanParentheses(conjunct);
+                if (unwrapped is BooleanIsNullExpression { IsNot: true } isNotNull
+                    && MatchesDistanceCall(isNotNull.Expression, distance, scopeChain, walker))
+                {
+                    return true;
+                }
+
+                if (unwrapped is BooleanComparisonExpression
+                    {
+                        ComparisonType: BooleanComparisonType.Equals
+                            or BooleanComparisonType.LessThan
+                            or BooleanComparisonType.LessThanOrEqualTo
+                            or BooleanComparisonType.GreaterThan
+                            or BooleanComparisonType.GreaterThanOrEqualTo,
+                    } cmp
+                    && (MatchesDistanceCall(cmp.FirstExpression, distance, scopeChain, walker)
+                        || MatchesDistanceCall(cmp.SecondExpression, distance, scopeChain, walker)))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
+
+        private bool MatchesDistanceCall(ScalarExpression expression, SpatialCall target, ScopeChain scopeChain, ModuleWalker walker) =>
+            ReadSpatialCall(expression, scopeChain, walker) is { Method: SpatialDistanceMethod } candidate
+            && SameSpatialColumn(candidate.Column, target.Column, scopeChain, walker)
+            && string.Equals(
+                Common.FragmentTextRenderer.Render(candidate.Argument),
+                Common.FragmentTextRenderer.Render(target.Argument),
+                StringComparison.OrdinalIgnoreCase);
 
         private bool HasSpatialIndexForMethod(ColumnReferenceExpression columnRef, string method, ScopeChain scopeChain, ModuleWalker walker)
         {
