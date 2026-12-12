@@ -34,6 +34,11 @@ internal static class StatementHints
 
     public static IList<OptimizerHint>? ParseHintText(string hintText)
     {
+        if (hintText.TrimStart().StartsWith("<ShowPlanXML", StringComparison.OrdinalIgnoreCase))
+        {
+            return [new LiteralOptimizerHint { HintKind = OptimizerHintKind.UsePlan, Value = new StringLiteral { Value = hintText } }];
+        }
+
         var parsed = SqlScriptParser.ParseText("hint-text.sql", "SELECT 1 " + hintText);
         return !parsed.HasErrors
             && parsed.Fragment is TSqlScript { Batches: [{ Statements: [SelectStatement select] }] }

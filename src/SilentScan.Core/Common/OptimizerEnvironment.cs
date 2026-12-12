@@ -132,8 +132,31 @@ public sealed partial class OptimizerEnvironment
         return (matched, matched is null);
     }
 
-    private static string Normalize(string statementText) =>
-        WhitespaceRun().Replace(statementText, " ").Trim().TrimEnd(';').TrimEnd();
+    private static string Normalize(string statementText)
+    {
+        var tokens = Parsing.SqlScriptParser.Tokenize(statementText, initialQuotedIdentifiers: true, compatibilityLevel: null, out var errors);
+        if (errors.Count == 0 && tokens.Count > 0)
+        {
+            var significant = tokens
+                .Where(t => t.TokenType is not (TSqlTokenType.WhiteSpace
+                    or TSqlTokenType.SingleLineComment
+                    or TSqlTokenType.MultilineComment
+                    or TSqlTokenType.EndOfFile))
+                .Select(t => t.Text)
+                .ToList();
+            while (significant.Count > 0 && significant[^1] == ";")
+            {
+                significant.RemoveAt(significant.Count - 1);
+            }
+
+            if (significant.Count > 0)
+            {
+                return string.Join("\u0001", significant);
+            }
+        }
+
+        return WhitespaceRun().Replace(statementText, " ").Trim().TrimEnd(';').TrimEnd();
+    }
 
     [GeneratedRegex(@"\s+")]
     private static partial Regex WhitespaceRun();

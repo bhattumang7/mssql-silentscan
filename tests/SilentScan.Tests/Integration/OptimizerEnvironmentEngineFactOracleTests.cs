@@ -293,4 +293,46 @@ public sealed class OptimizerEnvironmentEngineFactOracleTests : OracleTestFixtur
         Assert.Equal(HintSource.Inline, model.Source);
         Assert.Equal("130", model.CardinalityEstimationModelVersion?.ToString(CultureInfo.InvariantCulture));
     }
+
+    [Fact]
+    public async Task UsePlanXmlGuide_AndTokenStreamMatchWithComments_MatchSqlServer()
+    {
+        await SetLevelAsync(160);
+        const string procStmt = "SELECT /* c */ COUNT(*) FROM dbo.Events WHERE AccountId = 7 OPTION (USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_130'))";
+        await ExecuteAsync($"CREATE PROCEDURE dbo.GuideTokenProc AS BEGIN {procStmt}; END");
+        var inlineHints = StatementHints.ParseHintText(" OPTION (USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_130'))")!;
+
+        var planXml = await CaptureActualPlanAsync("EXEC dbo.GuideTokenProc");
+        await ExecuteAsync($"EXEC sys.sp_create_plan_guide @name = N'TokenGuide', @stmt = N'{procStmt.Replace("'", "''", StringComparison.Ordinal)}', @type = N'OBJECT', @module_or_batch = N'dbo.GuideTokenProc', @params = NULL, @hints = N'OPTION (MAXDOP 1)';");
+
+        var afterVersion = ModelVersionOf(XDocument.Parse(await CaptureActualPlanAsync("EXEC dbo.GuideTokenProc")));
+        Assert.Equal("160", afterVersion);
+
+        var catalog = await ReadCatalogAsync();
+        catalog.PlanGuides.Clear();
+        catalog.PlanGuides.Add(new SilentScan.Core.Catalog.CatalogPlanGuide(
+            "TokenGuideNormalized",
+            "OBJECT",
+            "dbo.GuideTokenProc",
+            "SELECT COUNT ( * ) FROM dbo.Events WHERE AccountId = 7 OPTION ( USE HINT ( 'QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_130' ) )",
+            "OPTION (MAXDOP 1)"));
+
+        var tokenModel = OptimizerEnvironment.From(catalog).ForStatement(inlineHints, "dbo.GuideTokenProc", procStmt);
+        Assert.Equal(HintSource.PlanGuide, tokenModel.Source);
+        Assert.True(tokenModel.HintsCertain);
+        Assert.Equal("160", tokenModel.CardinalityEstimationModelVersion?.ToString(CultureInfo.InvariantCulture));
+
+        catalog.PlanGuides.Clear();
+        catalog.PlanGuides.Add(new SilentScan.Core.Catalog.CatalogPlanGuide(
+            "UsePlanGuide",
+            "OBJECT",
+            "dbo.GuideTokenProc",
+            procStmt,
+            planXml));
+
+        var xmlModel = OptimizerEnvironment.From(catalog).ForStatement(inlineHints, "dbo.GuideTokenProc", procStmt);
+        Assert.Equal(HintSource.PlanGuide, xmlModel.Source);
+        Assert.True(xmlModel.HintsCertain);
+        Assert.Contains(xmlModel.EffectiveHints, h => h.HintKind == Microsoft.SqlServer.TransactSql.ScriptDom.OptimizerHintKind.UsePlan);
+    }
 }
