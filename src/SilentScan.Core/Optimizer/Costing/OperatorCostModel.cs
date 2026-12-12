@@ -578,6 +578,36 @@ public static class OperatorCostModel
         return new OperatorCost(0.0, cpu, childCost.SubtreeCost + cpu, childCost.MemoryGrantKb, childCost.SpillIoCost, 0.0, childCost.EffectiveSubtreeIoCost);
     }
 
+    public static OperatorCost CostConstantScan(double outputRows, CostModelContext ctx)
+    {
+        ArgumentNullException.ThrowIfNull(ctx);
+
+        var safeRows = Math.Max(1.0, outputRows);
+        var dop = Math.Max(1, ctx.EffectiveDop);
+        var cpu = (safeRows * CostConstants.ComputeScalarCpuPerRow) / dop;
+        return new OperatorCost(0.0, cpu, cpu);
+    }
+
+    public static OperatorCost CostWindowAggregate(
+        OperatorCost childCost,
+        double inputRows,
+        CostModelContext ctx,
+        bool isBatchMode)
+    {
+        ArgumentNullException.ThrowIfNull(childCost);
+        ArgumentNullException.ThrowIfNull(ctx);
+
+        var baseCost = CostComputeScalar(childCost, inputRows, ctx);
+        if (!isBatchMode)
+        {
+            return baseCost;
+        }
+
+        var speedup = ctx.EffectiveDop > 1 ? CostConstants.BatchModeCpuSpeedup : CostConstants.BatchModeSerialCpuSpeedup;
+        var cpu = baseCost.CpuCost / speedup;
+        return new OperatorCost(0.0, cpu, childCost.SubtreeCost + cpu, childCost.MemoryGrantKb, childCost.SpillIoCost, 0.0, childCost.EffectiveSubtreeIoCost);
+    }
+
     public static OperatorCost CostTableSpool(
         OperatorCost childCost,
         double rows,

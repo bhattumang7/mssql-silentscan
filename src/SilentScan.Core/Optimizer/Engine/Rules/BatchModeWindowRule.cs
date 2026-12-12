@@ -41,13 +41,10 @@ public sealed class BatchModeWindowRule : IEngineRule
             yield break;
         }
 
-        var speedup = ctx.EffectiveDop > 1 ? CostConstants.BatchModeCpuSpeedup : CostConstants.BatchModeSerialCpuSpeedup;
-        var baseCost = OperatorCostModel.CostComputeScalar(childPlan.Node.Cost, group.EstimatedRows, ctx);
-        var cpu = baseCost.CpuCost / speedup;
-        var cost = new OperatorCost(0.0, cpu, childPlan.Node.Cost.SubtreeCost + cpu, childPlan.Node.Cost.MemoryGrantKb, childPlan.Node.Cost.SpillIoCost, 0.0, childPlan.Node.Cost.EffectiveSubtreeIoCost);
+        var cost = OperatorCostModel.CostWindowAggregate(childPlan.Node.Cost, group.EstimatedRows, ctx, isBatchMode: true);
 
         var node = new PhysicalPlanNode(
-            PhysicalOperatorKind.Filter,
+            PhysicalOperatorKind.WindowAggregate,
             "Window Aggregate (Batch)",
             group.EstimatedRows,
             group.AverageRowBytes,

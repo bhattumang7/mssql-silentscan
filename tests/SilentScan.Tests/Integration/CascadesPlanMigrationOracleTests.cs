@@ -2091,4 +2091,44 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
         var joinSatNorm = QueryNormalizer.Normalize(joinSatBound.Root, joinSatBound.ColRefs, catalog);
         Assert.IsNotType<SilentScan.Core.Optimizer.Ir.RelConstTableGet>(joinSatNorm);
     }
+
+    [Fact]
+    public async Task ConstantScanAndWindowAggregate_EmitDedicatedPhysicalOperatorKinds_MatchingSqlServer2025()
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            CREATE TABLE dbo.WinCs (
+                Id INT NOT NULL,
+                Grp INT NOT NULL,
+                Val INT NOT NULL
+            );
+            GO
+            CREATE CLUSTERED COLUMNSTORE INDEX CCI_WinCs ON dbo.WinCs;
+            GO
+            INSERT INTO dbo.WinCs (Id, Grp, Val) VALUES (1, 1, 10), (2, 1, 20), (3, 2, 30);
+            """,
+            _databaseName);
+
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var ce = CardinalityModelOptions.New(160);
+        var ctx = CostModelContext.From(catalog, statementMaxDop: 1);
+        var ns = XNamespace.Get("http://schemas.microsoft.com/sqlserver/2004/07/showplan");
+
+        const string constSql = "SELECT Id FROM dbo.WinCs WHERE Id = 1 AND Id = 2 OPTION (MAXDOP 1);";
+        var constXml = XDocument.Parse(await CaptureShowplanAsync(connStr, constSql));
+        Assert.Equal("Constant Scan", constXml.Descendants(ns + "RelOp").First().Attribute("PhysicalOp")?.Value);
+        var constOpt = CascadesEngine.Optimize(ParseSelect(constSql), catalog, ce, ctx);
+        Assert.NotNull(constOpt.Plan);
+        Assert.Equal(PhysicalOperatorKind.ConstantScan, constOpt.Plan!.Kind);
+        var recostedConst = PlanRegressionAnalyzer.RecostPlan(constOpt.Plan!, EmpiricalCardinalityContext.Empty, ctx);
+        Assert.Equal(0.0, recostedConst.Cost.IoCost);
+
+        const string winSql = "SELECT Id, SUM(Val) OVER (PARTITION BY Grp) AS S FROM dbo.WinCs OPTION (MAXDOP 1);";
+        var winXml = XDocument.Parse(await CaptureShowplanAsync(connStr, winSql));
+        Assert.Contains(winXml.Descendants(ns + "RelOp"), e => e.Attribute("PhysicalOp")?.Value == "Window Aggregate");
+        var winOpt = CascadesEngine.Optimize(ParseSelect(winSql), catalog, ce, ctx);
+        Assert.NotNull(winOpt.Plan);
+        Assert.NotNull(FindNodeByKind(winOpt.Plan!, PhysicalOperatorKind.WindowAggregate));
+    }
 }

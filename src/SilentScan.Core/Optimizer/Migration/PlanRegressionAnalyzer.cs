@@ -206,7 +206,7 @@ public static class PlanRegressionAnalyzer
             PhysicalOperatorKind.NestedLoopsJoin => childIndex == 0
                 ? PhysicalProperties.CalculateChildRowGoal(childRows, parentRows, activeRowGoal)
                 : 0.0,
-            PhysicalOperatorKind.MergeJoin or PhysicalOperatorKind.StreamAggregate or PhysicalOperatorKind.Filter or PhysicalOperatorKind.ParallelExchange
+            PhysicalOperatorKind.MergeJoin or PhysicalOperatorKind.StreamAggregate or PhysicalOperatorKind.Filter or PhysicalOperatorKind.WindowAggregate or PhysicalOperatorKind.ParallelExchange
                 => PhysicalProperties.CalculateChildRowGoal(childRows, parentRows, activeRowGoal),
             PhysicalOperatorKind.Concatenation => ComputeConcatChildRowGoal(plan, childIndex, activeRowGoal, empiricalRowsMap),
             _ => 0.0,
@@ -265,6 +265,8 @@ public static class PlanRegressionAnalyzer
             PhysicalOperatorKind.ClusteredIndexSeek or PhysicalOperatorKind.IndexSeek
                 => RecostScanOrSeek(plan, baseRows, isSeek: true, empirical, effectiveCtx, activeRowGoal),
             PhysicalOperatorKind.KeyLookup => RecostKeyLookup(plan, children, baseRows, empirical, effectiveCtx, activeRowGoal),
+            PhysicalOperatorKind.ConstantScan => (plan.EstimatedRows, OperatorCostModel.CostConstantScan(plan.EstimatedRows, effectiveCtx)),
+            PhysicalOperatorKind.WindowAggregate => (children[0].EstimatedRows, OperatorCostModel.CostWindowAggregate(children[0].Cost, children[0].EstimatedRows, effectiveCtx, plan.IsBatchMode)),
             PhysicalOperatorKind.Filter => RecostFilter(plan, children[0], empirical, effectiveCtx, activeRowGoal),
             PhysicalOperatorKind.NestedLoopsJoin => RecostNestedLoops(plan, children, empirical, effectiveCtx, activeRowGoal),
             PhysicalOperatorKind.HashJoin => RecostHashJoin(plan, children, empirical, effectiveCtx, activeRowGoal),

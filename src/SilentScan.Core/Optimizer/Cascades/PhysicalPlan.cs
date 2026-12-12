@@ -40,6 +40,8 @@ public enum PhysicalOperatorKind
     TableSpool,
     Concatenation,
     ParallelExchange,
+    ConstantScan,
+    WindowAggregate,
 }
 
 public sealed record PhysicalProperties(IReadOnlyList<SortKey> RequiredOrder, bool Parallel, double RowGoal = 0.0)

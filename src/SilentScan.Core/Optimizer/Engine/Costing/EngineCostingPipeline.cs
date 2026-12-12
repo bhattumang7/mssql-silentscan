@@ -398,6 +398,7 @@ public static class EngineCostingPipeline
             }
 
             case PhysicalOperatorKind.Filter when node.Children.Count == 1:
+            case PhysicalOperatorKind.WindowAggregate when node.Children.Count == 1:
             {
                 var child = node.Children[0];
                 var childGoal = PhysicalProperties.CalculateChildRowGoal(child.EstimatedRows, node.EstimatedRows, activeGoal);

@@ -21,9 +21,9 @@ public sealed class ConstTableScanRule : IEngineRule
     public IEnumerable<EngineSubstitute> Apply(EngineGroupExpr expr, EngineRuleContext context)
     {
         var group = context.Group;
-        var cost = new OperatorCost(0.0, CostConstants.ComputeScalarCpuPerRow, CostConstants.ComputeScalarCpuPerRow);
+        var cost = OperatorCostModel.CostConstantScan(group.EstimatedRows, context.CostContext);
         var node = new PhysicalPlanNode(
-            PhysicalOperatorKind.TableScan,
+            PhysicalOperatorKind.ConstantScan,
             "Constant Scan",
             group.EstimatedRows,
             group.AverageRowBytes,
