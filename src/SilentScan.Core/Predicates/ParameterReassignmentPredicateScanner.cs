@@ -269,9 +269,11 @@ public static class ParameterReassignmentPredicateScanner
             }
         }
 
-        private static bool DefeatsStaleSniffing(IList<OptimizerHint> hints, TSqlFragment statement) =>
+        private bool DefeatsStaleSniffing(IList<OptimizerHint> hints, TSqlFragment statement) =>
             hints.Any(h => h.HintKind is OptimizerHintKind.Recompile or OptimizerHintKind.OptimizeFor
                 || h is UseHintList useHints && useHints.Hints.Any(hint => string.Equals(hint.Value, "DISABLE_PARAMETER_SNIFFING", StringComparison.OrdinalIgnoreCase)))
+            || StatementHints.QueryTraceOnFlags(hints).Contains(4136)
+            || (catalog.EnabledGlobalTraceFlags?.Contains(4136) ?? false)
             || ReadsTemporaryTable(statement);
 
         private static bool ReadsTemporaryTable(TSqlFragment statement)
@@ -316,10 +318,34 @@ public static class ParameterReassignmentPredicateScanner
         private void InspectSearchConditionCore(BooleanExpression condition, ScopeChain scopeChain, FlowState state)
         {
             var firstNew = Findings.Count;
-            foreach (var comparison in FindComparisons(condition))
+            foreach (var leaf in FindPredicateLeaves(condition))
             {
-                TryMatch(comparison.FirstExpression, comparison.SecondExpression, comparison, scopeChain, state);
-                TryMatch(comparison.SecondExpression, comparison.FirstExpression, comparison, scopeChain, state);
+                switch (leaf)
+                {
+                    case BooleanComparisonExpression comparison when ToOperatorText(comparison.ComparisonType) is { } op:
+                        TryMatchColumnAndVar(comparison.FirstExpression, comparison.SecondExpression, op, comparison, scopeChain, state);
+                        TryMatchColumnAndVar(comparison.SecondExpression, comparison.FirstExpression, op, comparison, scopeChain, state);
+                        break;
+
+                    case LikePredicate like:
+                        TryMatchColumnAndVar(like.FirstExpression, like.SecondExpression, like.NotDefined ? "NOT LIKE" : "LIKE", like, scopeChain, state);
+                        break;
+
+                    case BooleanTernaryExpression { TernaryExpressionType: BooleanTernaryExpressionType.Between or BooleanTernaryExpressionType.NotBetween } between:
+                        var betweenOp = between.TernaryExpressionType == BooleanTernaryExpressionType.NotBetween ? "NOT BETWEEN" : "BETWEEN";
+                        TryMatchColumnAndVar(between.FirstExpression, between.SecondExpression, betweenOp, between, scopeChain, state);
+                        TryMatchColumnAndVar(between.FirstExpression, between.ThirdExpression, betweenOp, between, scopeChain, state);
+                        break;
+
+                    case InPredicate inPred:
+                        var inOp = inPred.NotDefined ? "NOT IN" : "IN";
+                        foreach (var valueExpr in inPred.Values)
+                        {
+                            TryMatchColumnAndVar(inPred.Expression, valueExpr, inOp, inPred, scopeChain, state);
+                        }
+
+                        break;
+                }
             }
 
             if (Findings.Count > firstNew)
@@ -364,21 +390,21 @@ public static class ParameterReassignmentPredicateScanner
             }
         }
 
-        private static IEnumerable<BooleanComparisonExpression> FindComparisons(BooleanExpression expression)
+        private static IEnumerable<BooleanExpression> FindPredicateLeaves(BooleanExpression expression)
         {
             switch (expression)
             {
-                case BooleanComparisonExpression comparison:
-                    yield return comparison;
+                case BooleanComparisonExpression or LikePredicate or BooleanTernaryExpression or InPredicate:
+                    yield return expression;
                     break;
 
                 case BooleanBinaryExpression binary:
-                    foreach (var c in FindComparisons(binary.FirstExpression))
+                    foreach (var c in FindPredicateLeaves(binary.FirstExpression))
                     {
                         yield return c;
                     }
 
-                    foreach (var c in FindComparisons(binary.SecondExpression))
+                    foreach (var c in FindPredicateLeaves(binary.SecondExpression))
                     {
                         yield return c;
                     }
@@ -386,7 +412,7 @@ public static class ParameterReassignmentPredicateScanner
                     break;
 
                 case BooleanParenthesisExpression paren:
-                    foreach (var c in FindComparisons(paren.Expression))
+                    foreach (var c in FindPredicateLeaves(paren.Expression))
                     {
                         yield return c;
                     }
@@ -398,8 +424,11 @@ public static class ParameterReassignmentPredicateScanner
             }
         }
 
-        private void TryMatch(
-            ScalarExpression columnSide, ScalarExpression variableSide, BooleanComparisonExpression comparison,
+        private void TryMatchColumnAndVar(
+            ScalarExpression? columnSide,
+            ScalarExpression? variableSide,
+            string operatorText,
+            TSqlFragment predicateSite,
             ScopeChain scopeChain,
             FlowState state)
         {
@@ -408,8 +437,8 @@ public static class ParameterReassignmentPredicateScanner
                 return;
             }
 
-            if (columnSide is not ColumnReferenceExpression columnRef
-                || variableSide is not VariableReference variableRef
+            if (AstUnwrap.Scalar(columnSide) is not ColumnReferenceExpression columnRef
+                || AstUnwrap.Scalar(variableSide) is not VariableReference variableRef
                 || !state.Reassigned!.Contains(variableRef.Name))
             {
                 return;
@@ -422,19 +451,13 @@ public static class ParameterReassignmentPredicateScanner
                 return;
             }
 
-            var operatorText = ToOperatorText(comparison.ComparisonType);
-            if (operatorText is null)
-            {
-                return;
-            }
-
             var indexed = catalog.Find(baseColumn.TableQualifiedName)?.IsIndexedColumn(baseColumn.ColumnName, catalog.IdentifierComparer) ?? false;
             var site = state.ReassignmentSites![variableRef.Name];
 
             Findings.Add(new ParameterReassignmentPredicateFinding(
                 baseColumn.TableQualifiedName, baseColumn.ColumnName, indexed, variableRef.Name, operatorText,
                 site.StartLine, site.StartColumn,
-                sourcePath, comparison.StartLine, comparison.StartColumn));
+                sourcePath, predicateSite.StartLine, predicateSite.StartColumn));
         }
 
         private static string? ToOperatorText(BooleanComparisonType comparisonType) =>

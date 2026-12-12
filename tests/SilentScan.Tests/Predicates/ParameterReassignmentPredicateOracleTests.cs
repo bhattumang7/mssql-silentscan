@@ -126,6 +126,101 @@ public sealed class ParameterReassignmentPredicateOracleTests : OracleTestFixtur
         Assert.Empty(findings);
     }
 
+    [Fact]
+    public async Task TraceFlag4136_AndLikeOrBetweenPredicates_MatchSqlServer()
+    {
+        await using var connection = new SqlConnection(Options.BuildConnectionString(DatabaseName));
+        await connection.OpenAsync();
+
+        await using (var createCmd1 = new SqlCommand(
+            """
+            CREATE PROCEDURE dbo.usp_FindReassignedLike @p VARCHAR(20) AS
+            BEGIN
+                SET @p = 'Common%';
+                SELECT Id FROM dbo.Customers WHERE Region LIKE @p;
+            END
+            """, connection))
+        {
+            await createCmd1.ExecuteNonQueryAsync();
+        }
+
+        await using (var createCmd2 = new SqlCommand(
+            """
+            CREATE PROCEDURE dbo.usp_FindReassignedTf4136 @p VARCHAR(20) AS
+            BEGIN
+                SET @p = 'Common';
+                SELECT Id FROM dbo.Customers WHERE Region = @p OPTION (QUERYTRACEON 4136);
+            END
+            """, connection))
+        {
+            await createCmd2.ExecuteNonQueryAsync();
+        }
+
+        static async Task<double> GetPlanEstimatedRowsAsync(SqlConnection conn, string execSql)
+        {
+            await using var showOn = new SqlCommand("SET STATISTICS XML ON;", conn);
+            await showOn.ExecuteNonQueryAsync();
+            try
+            {
+                await using var cmd = new SqlCommand(execSql, conn);
+                await using var r = await cmd.ExecuteReaderAsync();
+                do
+                {
+                    if (r.FieldCount == 1 && r.GetName(0).Contains("Showplan", StringComparison.OrdinalIgnoreCase) && await r.ReadAsync())
+                    {
+                        var doc = System.Xml.Linq.XDocument.Parse(r.GetString(0));
+                        var ns = System.Xml.Linq.XNamespace.Get("http://schemas.microsoft.com/sqlserver/2004/07/showplan");
+                        var stmt = doc.Descendants(ns + "StmtSimple").First(s => (s.Attribute("StatementText")?.Value ?? "").Contains("FROM dbo.Customers", StringComparison.OrdinalIgnoreCase));
+                        return double.Parse(stmt.Attribute("StatementEstRows")!.Value, System.Globalization.CultureInfo.InvariantCulture);
+                    }
+                }
+                while (await r.NextResultAsync());
+                throw new InvalidOperationException("No Showplan XML returned.");
+            }
+            finally
+            {
+                await using var showOff = new SqlCommand("SET STATISTICS XML OFF;", conn);
+                await showOff.ExecuteNonQueryAsync();
+            }
+        }
+
+        var likeEstimatedRows = await GetPlanEstimatedRowsAsync(connection, "EXEC dbo.usp_FindReassignedLike @p = 'Zzz_Rare%';");
+        var tf4136EstimatedRows = await GetPlanEstimatedRowsAsync(connection, "EXEC dbo.usp_FindReassignedTf4136 @p = 'Zzz_Rare';");
+
+        Assert.True(likeEstimatedRows < 10.0, $"Expected LIKE to sniff 'Zzz_Rare%' (~1 row), got {likeEstimatedRows}");
+        Assert.True(tf4136EstimatedRows > 5.0 && tf4136EstimatedRows < 50.0, $"Expected TF 4136 to use density (~19.8 rows), got {tf4136EstimatedRows}");
+
+        var likeFindings = ScanConditionalReassignment(
+            """
+            CREATE PROCEDURE dbo.usp_FindReassignedLike @p VARCHAR(20) AS
+            BEGIN
+                SET @p = 'Common%';
+                SELECT Id FROM dbo.Customers WHERE Region LIKE @p;
+            END
+            """);
+        Assert.Single(likeFindings);
+
+        var betweenFindings = ScanConditionalReassignment(
+            """
+            CREATE PROCEDURE dbo.usp_FindReassignedBetween @p VARCHAR(20) AS
+            BEGIN
+                SET @p = 'Common';
+                SELECT Id FROM dbo.Customers WHERE Region BETWEEN @p AND 'Z';
+            END
+            """);
+        Assert.Single(betweenFindings);
+
+        var tfFindings = ScanConditionalReassignment(
+            """
+            CREATE PROCEDURE dbo.usp_FindReassignedTf4136 @p VARCHAR(20) AS
+            BEGIN
+                SET @p = 'Common';
+                SELECT Id FROM dbo.Customers WHERE Region = @p OPTION (QUERYTRACEON 4136);
+            END
+            """);
+        Assert.Empty(tfFindings);
+    }
+
     private static IReadOnlyList<ParameterReassignmentPredicateFinding> ScanConditionalReassignment(string sql)
     {
         var result = SqlScriptParser.ParseText(
