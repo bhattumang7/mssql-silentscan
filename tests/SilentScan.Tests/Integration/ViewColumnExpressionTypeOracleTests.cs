@@ -46,10 +46,11 @@ public sealed class ViewColumnExpressionTypeOracleTests : OracleTestFixture
         CREATE VIEW dbo.vw_Rowsets AS
         SELECT j.[key] AS JKey, j.[value] AS JValue, j.[type] AS JType,
                w.a AS WithInt, w.b AS WithVarchar, w.c AS WithJson, w.d AS WithDatetime2,
-               CAST(sp.value AS VARCHAR(20)) AS CastSplit, so.ordinal AS SplitOrdinal, g.value AS SeriesValue, cs.value AS ApplySplit, cn.value AS ApplySplitN, cm.value AS ApplySeries
+               CAST(sp.value AS VARCHAR(20)) AS CastSplit, so.ordinal AS SplitOrdinal, spn.value AS SplitNvarcharSep, g.value AS SeriesValue, cs.value AS ApplySplit, cn.value AS ApplySplitN, cm.value AS ApplySeries
         FROM OPENJSON(N'[1]') AS j
         CROSS JOIN OPENJSON(N'[1]') WITH (a INT '$.a', b VARCHAR(5) '$.b', c NVARCHAR(MAX) '$.c' AS JSON, d DATETIME2(3) '$.d') AS w
         CROSS JOIN STRING_SPLIT(CAST('a,b' AS VARCHAR(20)), ',') AS sp
+        CROSS JOIN STRING_SPLIT(CAST('a,b' AS VARCHAR(20)), N',') AS spn
         CROSS JOIN STRING_SPLIT(CAST('a,b' AS NVARCHAR(20)), ',', 1) AS so
         CROSS JOIN GENERATE_SERIES(1, 5) AS g
         CROSS JOIN dbo.Src AS sr

@@ -36,8 +36,9 @@ internal static class GlobalFunctionRowsets
         List<ResolvedColumn>? columns = null;
         if (string.Equals(name, "STRING_SPLIT", StringComparison.OrdinalIgnoreCase) && parameters.Count is 2 or 3)
         {
-            columns = [new("value", ProvenanceOf(firstArgument is { IsStringFamily: true } text ? SplitValue(text) : null, "STRING_SPLIT input type"))];
-            if (parameters.Count == 3 && Common.IntegerLiterals.ValueOf(parameters[2]) is not 0)
+            var secondArgument = resolveArgument(parameters[1]);
+            columns = [new("value", ProvenanceOf(firstArgument is { IsStringFamily: true } text ? SplitValue(text, secondArgument) : null, "STRING_SPLIT input type"))];
+            if (parameters.Count == 3 && parameters[2] is not NullLiteral && Common.IntegerLiterals.ValueOf(parameters[2]) is not 0)
             {
                 columns.Add(new("ordinal", new ColumnProvenance.Declared(new SqlType(SqlTypeCategory.BigInt))));
             }
@@ -74,7 +75,18 @@ internal static class GlobalFunctionRowsets
         return columns is null ? null : new ResolvedRelation(QualifiedName: null, columns);
     }
 
-    private static SqlType SplitValue(SqlType input) => input with { Category = input.Category switch { SqlTypeCategory.Char => SqlTypeCategory.VarChar, SqlTypeCategory.NChar => SqlTypeCategory.NVarChar, var other => other } };
+    private static SqlType SplitValue(SqlType input, SqlType? separator = null)
+    {
+        var promoteToUnicode = separator?.Category is SqlTypeCategory.NChar or SqlTypeCategory.NVarChar or SqlTypeCategory.NText;
+        var category = input.Category switch
+        {
+            SqlTypeCategory.Char => promoteToUnicode ? SqlTypeCategory.NVarChar : SqlTypeCategory.VarChar,
+            SqlTypeCategory.VarChar => promoteToUnicode ? SqlTypeCategory.NVarChar : SqlTypeCategory.VarChar,
+            SqlTypeCategory.NChar => SqlTypeCategory.NVarChar,
+            var other => other,
+        };
+        return input with { Category = category };
+    }
 
     private static ColumnProvenance ProvenanceOf(SqlType? type, string reason) =>
         type is null ? new ColumnProvenance.Unknown(reason) : new ColumnProvenance.Declared(type);
