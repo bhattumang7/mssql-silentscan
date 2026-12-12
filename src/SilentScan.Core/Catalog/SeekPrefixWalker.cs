@@ -33,7 +33,7 @@ internal static class SeekPrefixWalker
     public static bool IsSeekStructure(CatalogIndex index) => IsSeekStructure(index, admitFiltered: false);
 
     public static bool IsSeekStructure(CatalogIndex index, bool admitFiltered) =>
-        (admitFiltered || !index.IsFiltered) && !index.IsColumnstore && !index.IsDisabled && !index.IsJsonIndex && !index.IsXmlIndex && !index.IsSpatialIndex
+        (admitFiltered || !index.IsFiltered) && !index.IsColumnstore && !index.IsDisabled && !index.IsJsonIndex && !index.IsXmlIndex && !index.IsSpatialIndex && !index.IsVectorIndex
         && index.KeyColumns.Count > 0;
 
     public static List<KeyColumnShape> Shapes(CatalogIndex index, Func<string, KeyColumnPredicate> predicateOf) =>

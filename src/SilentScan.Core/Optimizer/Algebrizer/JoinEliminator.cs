@@ -16,7 +16,7 @@ public static class JoinEliminator
         return EliminateWithRequired(root, rootReq, colTable, catalog);
     }
 
-    private static RelOp EliminateWithRequired(RelOp op, ColRefSet requiredAbove, ColRefTable colTable, DatabaseCatalog? catalog)
+    private static RelOp EliminateWithRequired(RelOp op, ColRefSet requiredAbove, ColRefTable colTable, DatabaseCatalog? catalog, bool duplicateInsensible = false)
     {
         switch (op)
         {
@@ -28,14 +28,14 @@ public static class JoinEliminator
                     req = req.Union(a.Expression.UsedColRefs());
                 }
 
-                var child = EliminateWithRequired(proj.Child, req, colTable, catalog);
+                var child = EliminateWithRequired(proj.Child, req, colTable, catalog, duplicateInsensible);
                 return proj with { Child = child };
             }
 
             case RelSelect sel:
             {
                 var req = requiredAbove.Union(sel.Predicate.UsedColRefs());
-                var child = EliminateWithRequired(sel.Child, req, colTable, catalog);
+                var child = EliminateWithRequired(sel.Child, req, colTable, catalog, duplicateInsensible);
                 return sel with { Child = child };
             }
 
@@ -64,7 +64,8 @@ public static class JoinEliminator
                     req = req.Union(ColRefSet.From(aggInputs));
                 }
 
-                var child = EliminateWithRequired(gb.Child, req, colTable, catalog);
+                var childDuplicateInsensible = !gb.HasAggregateExpressions && !gb.HasGroupingSets;
+                var child = EliminateWithRequired(gb.Child, req, colTable, catalog, childDuplicateInsensible);
 
                 if (child is RelConstTableGet { RowCount: 0 } && gb.GroupByCols.Count > 0 && !gb.HasGroupingSets)
                 {
@@ -118,14 +119,14 @@ public static class JoinEliminator
             }
 
             case RelJoin join:
-                return EliminateJoin(join, requiredAbove, colTable, catalog);
+                return EliminateJoin(join, requiredAbove, colTable, catalog, duplicateInsensible);
 
             default:
                 return op;
         }
     }
 
-    private static RelOp EliminateJoin(RelJoin join, ColRefSet requiredAbove, ColRefTable colTable, DatabaseCatalog? catalog)
+    private static RelOp EliminateJoin(RelJoin join, ColRefSet requiredAbove, ColRefTable colTable, DatabaseCatalog? catalog, bool duplicateInsensible)
     {
         var leftProps = LogicalPropertyDeriver.Derive(join.Left, colTable);
         var rightProps = LogicalPropertyDeriver.Derive(join.Right, colTable);
@@ -139,9 +140,9 @@ public static class JoinEliminator
             {
                 var rightEqCols = ColRefSet.From(
                     join.Predicates.Where(p => p.Operator == ComparisonOperator.Equal && !p.IsNullSafeEqual).Select(p => p.RightCol));
-                if (rightProps.HasUniqueKey(rightEqCols))
+                if (duplicateInsensible || rightProps.HasUniqueKey(rightEqCols))
                 {
-                    return EliminateWithRequired(join.Left, requiredAbove, colTable, catalog);
+                    return EliminateWithRequired(join.Left, requiredAbove, colTable, catalog, duplicateInsensible);
                 }
             }
 
@@ -149,9 +150,9 @@ public static class JoinEliminator
             {
                 var leftEqCols = ColRefSet.From(
                     join.Predicates.Where(p => p.Operator == ComparisonOperator.Equal && !p.IsNullSafeEqual).Select(p => p.LeftCol));
-                if (leftProps.HasUniqueKey(leftEqCols))
+                if (duplicateInsensible || leftProps.HasUniqueKey(leftEqCols))
                 {
-                    return EliminateWithRequired(join.Right, requiredAbove, colTable, catalog);
+                    return EliminateWithRequired(join.Right, requiredAbove, colTable, catalog, duplicateInsensible);
                 }
             }
 
@@ -160,19 +161,19 @@ public static class JoinEliminator
                 if (join.Kind == JoinKind.LeftSemi
                     && CanEliminateByTrustedFk(join.Left, join.Right, leftProps, rightProps, join.Predicates, isRightParent: true, catalog, colTable))
                 {
-                    return EliminateWithRequired(join.Left, requiredAbove, colTable, catalog);
+                    return EliminateWithRequired(join.Left, requiredAbove, colTable, catalog, duplicateInsensible);
                 }
 
                 if (join.Kind == JoinKind.Inner)
                 {
                     if (!rightNeeded && CanEliminateByTrustedFk(join.Left, join.Right, leftProps, rightProps, join.Predicates, isRightParent: true, catalog, colTable))
                     {
-                        return EliminateWithRequired(join.Left, requiredAbove, colTable, catalog);
+                        return EliminateWithRequired(join.Left, requiredAbove, colTable, catalog, duplicateInsensible);
                     }
 
                     if (!leftNeeded && CanEliminateByTrustedFk(join.Right, join.Left, rightProps, leftProps, join.Predicates, isRightParent: false, catalog, colTable))
                     {
-                        return EliminateWithRequired(join.Right, requiredAbove, colTable, catalog);
+                        return EliminateWithRequired(join.Right, requiredAbove, colTable, catalog, duplicateInsensible);
                     }
                 }
             }

@@ -92,13 +92,42 @@ public static class JoinCeCalculator
             var eqPreds = join.Predicates.Where(p => p.Operator == ComparisonOperator.Equal).ToList();
             var eqColsL = eqPreds.Select(p => p.LeftCol).ToList();
             var eqColsR = eqPreds.Select(p => p.RightCol).ToList();
-            if (eqPreds.Count >= 2
-                && eqPreds.Count == join.Predicates.Count
-                && leftStats.TryFindMultiColDensity(eqColsL, out var lDens)
-                && rightStats.TryFindMultiColDensity(eqColsR, out var rDens))
+            if (eqPreds.Count >= 2 && eqPreds.Count == join.Predicates.Count)
             {
-                var dLeft = 1.0 / Math.Max(1e-12, lDens);
-                var dRight = 1.0 / Math.Max(1e-12, rDens);
+                var useSimple = JoinCardinalityEstimator.UseSimpleContainment(options);
+                var cL = Math.Max(1.0, useSimple ? leftRows : leftStats.BaseRowCount);
+                var cR = Math.Max(1.0, useSimple ? rightRows : rightStats.BaseRowCount);
+
+                double dLeft;
+                if (leftStats.TryFindMultiColDensity(eqColsL, out var lDens))
+                {
+                    dLeft = 1.0 / Math.Max(1e-12, lDens);
+                }
+                else
+                {
+                    var leftDistincts = eqColsL
+                        .Select(c => leftStats.ColumnStats.TryGetValue(c, out var info)
+                            ? Math.Max(1.0, info.DistinctCount)
+                            : Math.Sqrt(cL))
+                        .ToList();
+                    dLeft = GroupByAndTopCardinalityEstimator.CombineDistinctCounts(cL, leftDistincts, options);
+                }
+
+                double dRight;
+                if (rightStats.TryFindMultiColDensity(eqColsR, out var rDens))
+                {
+                    dRight = 1.0 / Math.Max(1e-12, rDens);
+                }
+                else
+                {
+                    var rightDistincts = eqColsR
+                        .Select(c => rightStats.ColumnStats.TryGetValue(c, out var info)
+                            ? Math.Max(1.0, info.DistinctCount)
+                            : Math.Sqrt(cR))
+                        .ToList();
+                    dRight = GroupByAndTopCardinalityEstimator.CombineDistinctCounts(cR, rightDistincts, options);
+                }
+
                 var compositeSel = CardinalityConstants.ClampSelectivity(1.0 / Math.Max(1.0, Math.Max(dLeft, dRight)));
                 innerSel = CardinalityConstants.ClampSelectivity(Math.Min(compositeSel, predSelectivities.Min()));
             }
@@ -291,9 +320,23 @@ public static class JoinCeCalculator
         }
 
         semiSel = CardinalityConstants.ClampSelectivity(semiSel * residualSel);
-        return isAnti
-            ? Math.Max(0.0, exposedRows * (1.0 - semiSel))
-            : exposedRows * semiSel;
+        if (!isAnti)
+        {
+            return exposedRows * semiSel;
+        }
+
+        if (eqPreds.Count == 1 && exposedRows > 0.0)
+        {
+            var exposedCol = isLeftExposed ? eqPreds[0].LeftCol : eqPreds[0].RightCol;
+            if (exposedStats.ColumnStats.TryGetValue(exposedCol, out var eInfo) && eInfo.DistinctCount > 0.0)
+            {
+                var dExp = Math.Max(1.0, eInfo.DistinctCount);
+                var unmatchedDistinct = Math.Max(Math.Min(dExp, 1.0), dExp - dExp * semiSel);
+                return Math.Max(unmatchedDistinct, exposedRows * (1.0 - semiSel));
+            }
+        }
+
+        return Math.Max(0.0, exposedRows * (1.0 - semiSel));
     }
 
     private static double EstimateSingleJoinPredicateSelectivity(

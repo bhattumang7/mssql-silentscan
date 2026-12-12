@@ -1787,4 +1787,179 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
             IsNot: false);
         Assert.True(SilentScan.Core.Optimizer.Algebrizer.ScalarTypeBinder.HasPlanAffectingImplicitConvertOnColumn(btwPred, codeRef, colTable, 170));
     }
+
+    [Fact]
+    public async Task ExplicitDateCastStopsSeekPrefix_AndLikeNonLiteralNvarcharScans_WhileEqNvarcharSeeks()
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            CREATE TABLE dbo.SeekBatch2 (
+                Id INT NOT NULL PRIMARY KEY CLUSTERED,
+                Dt DATETIME2(3) NOT NULL,
+                K2 INT NOT NULL,
+                Code VARCHAR(20) COLLATE Latin1_General_CI_AS NOT NULL,
+                Pad CHAR(50) NOT NULL DEFAULT 'x'
+            );
+            GO
+            WITH N AS (SELECT TOP (500) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects)
+            INSERT INTO dbo.SeekBatch2 (Id, Dt, K2, Code)
+            SELECT n, DATEADD(day, n % 30, CAST('2020-01-01' AS DATETIME2(3))), n % 10, CONCAT('1/', n) FROM N;
+            GO
+            CREATE INDEX ix_dt_k2 ON dbo.SeekBatch2 (Dt, K2);
+            CREATE INDEX ix_code ON dbo.SeekBatch2 (Code);
+            UPDATE STATISTICS dbo.SeekBatch2 WITH FULLSCAN;
+            """,
+            _databaseName);
+
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var ctx = CostModelContext.From(catalog);
+        var ce = CardinalityModelOptions.New(170);
+        XNamespace ns = "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
+
+        const string dateCastSql = "SELECT Id FROM dbo.SeekBatch2 WITH (INDEX(ix_dt_k2)) WHERE CAST(Dt AS DATE) = '2020-01-02' AND K2 = 5;";
+        var dateCastXml = await CaptureShowplanAsync(connStr, dateCastSql);
+        var dateSeek = XDocument.Parse(dateCastXml).Descendants(ns + "IndexScan").First();
+        Assert.NotNull(dateSeek.Element(ns + "SeekPredicates"));
+        Assert.NotNull(dateSeek.Element(ns + "Predicate"));
+
+        var dateOpt = CascadesEngine.Optimize(ParseSelect(dateCastSql), catalog, ce, ctx);
+        var dateSeekNode = FindNodeByKind(dateOpt.Plan!, PhysicalOperatorKind.IndexSeek);
+        Assert.NotNull(dateSeekNode);
+        Assert.NotNull(dateSeekNode!.Details.ResidualPredicate);
+
+        const string likeNvSql = "SELECT Id FROM dbo.SeekBatch2 WITH (INDEX(ix_code)) WHERE Code LIKE CASE WHEN OBJECT_ID('x') IS NULL THEN N'1/%' ELSE N'2/%' END;";
+        var likeNvXml = await CaptureShowplanAsync(connStr, likeNvSql);
+        Assert.DoesNotContain(XDocument.Parse(likeNvXml).Descendants(ns + "RelOp"), e => e.Attribute("PhysicalOp")?.Value == "Index Seek");
+        var likeNvOpt = CascadesEngine.Optimize(ParseSelect(likeNvSql), catalog, ce, ctx);
+        Assert.NotNull(likeNvOpt.Plan);
+        Assert.Null(FindNodeByKind(likeNvOpt.Plan!, PhysicalOperatorKind.IndexSeek));
+
+        const string eqNvSql = "SELECT Id FROM dbo.SeekBatch2 WITH (INDEX(ix_code)) WHERE Code = CASE WHEN OBJECT_ID('x') IS NULL THEN N'1/1' ELSE N'1/2' END;";
+        var eqNvXml = await CaptureShowplanAsync(connStr, eqNvSql);
+        Assert.Contains(XDocument.Parse(eqNvXml).Descendants(ns + "RelOp"), e => e.Attribute("PhysicalOp")?.Value == "Index Seek");
+        var eqNvOpt = CascadesEngine.Optimize(ParseSelect(eqNvSql), catalog, ce, ctx);
+        Assert.NotNull(eqNvOpt.Plan);
+        Assert.NotNull(FindNodeByKind(eqNvOpt.Plan!, PhysicalOperatorKind.IndexSeek));
+    }
+
+    [Fact]
+    public async Task SameColumnOrDisjunction_AndMultiColEquijoin_MatchSqlServer2025EstimateRows()
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            CREATE TABLE dbo.CeLeft (
+                Id INT NOT NULL PRIMARY KEY CLUSTERED,
+                A INT NOT NULL,
+                B INT NOT NULL,
+                Pad CHAR(40) NOT NULL DEFAULT 'x'
+            );
+            GO
+            CREATE TABLE dbo.CeRight (
+                Id INT NOT NULL PRIMARY KEY CLUSTERED,
+                A INT NOT NULL,
+                B INT NOT NULL,
+                Pad CHAR(40) NOT NULL DEFAULT 'y'
+            );
+            GO
+            WITH N AS (SELECT TOP (1000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects)
+            INSERT INTO dbo.CeLeft (Id, A, B) SELECT n, n % 10, n % 25 FROM N;
+            GO
+            WITH N AS (SELECT TOP (1000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects)
+            INSERT INTO dbo.CeRight (Id, A, B) SELECT n, n % 10, n % 25 FROM N;
+            GO
+            CREATE STATISTICS st_l_a ON dbo.CeLeft (A) WITH FULLSCAN;
+            CREATE STATISTICS st_l_b ON dbo.CeLeft (B) WITH FULLSCAN;
+            CREATE STATISTICS st_r_a ON dbo.CeRight (A) WITH FULLSCAN;
+            CREATE STATISTICS st_r_b ON dbo.CeRight (B) WITH FULLSCAN;
+            """,
+            _databaseName);
+
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var ctx = CostModelContext.From(catalog);
+        var ce = CardinalityModelOptions.New(170);
+        XNamespace ns = "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
+
+        const string orSql = "SELECT Id FROM dbo.CeLeft WHERE A = 1 OR A = 2 OPTION (MAXDOP 1);";
+        var orXml = await CaptureShowplanAsync(connStr, orSql);
+        var orServerEst = double.Parse(XDocument.Parse(orXml).Descendants(ns + "RelOp").First().Attribute("EstimateRows")!.Value, CultureInfo.InvariantCulture);
+        var orOpt = CascadesEngine.Optimize(ParseSelect(orSql), catalog, ce, ctx);
+        Assert.NotNull(orOpt.Plan);
+        Assert.InRange(orOpt.Plan!.EstimatedRows, orServerEst * 0.9, orServerEst * 1.1);
+
+        const string joinSql = "SELECT l.Id FROM dbo.CeLeft l INNER JOIN dbo.CeRight r ON l.A = r.A AND l.B = r.B OPTION (MAXDOP 1);";
+        var joinXml = await CaptureShowplanAsync(connStr, joinSql);
+        var joinServerEst = double.Parse(XDocument.Parse(joinXml).Descendants(ns + "RelOp").First().Attribute("EstimateRows")!.Value, CultureInfo.InvariantCulture);
+        var joinOpt = CascadesEngine.Optimize(ParseSelect(joinSql), catalog, ce, ctx);
+        Assert.NotNull(joinOpt.Plan);
+        Assert.InRange(joinOpt.Plan!.EstimatedRows, joinServerEst * 0.85, joinServerEst * 1.15);
+
+        await new ScriptDeployer(Options).DeployAsync(
+            $"""
+            ALTER DATABASE [{_databaseName}] SET AUTO_CREATE_STATISTICS OFF;
+            GO
+            CREATE TABLE dbo.CeNoStats (
+                Id INT NOT NULL PRIMARY KEY CLUSTERED,
+                X INT NOT NULL
+            );
+            GO
+            WITH N AS (SELECT TOP (1000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects)
+            INSERT INTO dbo.CeNoStats (Id, X) SELECT n, n FROM N;
+            """,
+            _databaseName);
+        var noStatsCatalog = await new LiveCatalogReader(connStr).ReadAsync();
+        const string btwSql = "SELECT Id FROM dbo.CeNoStats WHERE X BETWEEN 1 AND 10 OPTION (MAXDOP 1);";
+        var btwXml = await CaptureShowplanAsync(connStr, btwSql);
+        var btwServerEst = double.Parse(XDocument.Parse(btwXml).Descendants(ns + "RelOp").First().Attribute("EstimateRows")!.Value, CultureInfo.InvariantCulture);
+        var btwOpt = CascadesEngine.Optimize(ParseSelect(btwSql), noStatsCatalog, ce, CostModelContext.From(noStatsCatalog));
+        Assert.NotNull(btwOpt.Plan);
+        Assert.InRange(btwOpt.Plan!.EstimatedRows, btwServerEst * 0.9, btwServerEst * 1.1);
+    }
+
+    [Fact]
+    public async Task DistinctOuterJoinElimination_AndTrivialPlanAbovePointOne_MatchSqlServer2025()
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            CREATE TABLE dbo.JeLeft (
+                Id INT NOT NULL PRIMARY KEY CLUSTERED,
+                K INT NOT NULL
+            );
+            GO
+            CREATE TABLE dbo.JeRightNoUk (
+                K INT NOT NULL,
+                Val INT NOT NULL
+            );
+            GO
+            WITH N AS (SELECT TOP (500) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects)
+            INSERT INTO dbo.JeLeft (Id, K) SELECT n, n % 50 FROM N;
+            GO
+            WITH N AS (SELECT TOP (200) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects)
+            INSERT INTO dbo.JeRightNoUk (K, Val) SELECT n % 50, n FROM N;
+            GO
+            UPDATE STATISTICS dbo.JeLeft WITH FULLSCAN;
+            UPDATE STATISTICS dbo.JeRightNoUk WITH FULLSCAN;
+            """,
+            _databaseName);
+
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var ctx = CostModelContext.From(catalog);
+        var ce = CardinalityModelOptions.New(170);
+        XNamespace ns = "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
+
+        const string distinctOjSql = "SELECT DISTINCT l.Id, l.K FROM dbo.JeLeft l LEFT OUTER JOIN dbo.JeRightNoUk r ON l.K = r.K OPTION (MAXDOP 1);";
+        var ojXml = await CaptureShowplanAsync(connStr, distinctOjSql);
+        var ojTables = XDocument.Parse(ojXml).Descendants(ns + "Object").Select(o => o.Attribute("Table")?.Value).ToList();
+        Assert.DoesNotContain("[JeRightNoUk]", ojTables);
+
+        var boundOj = SqlAlgebrizer.Bind(ParseSelect(distinctOjSql), catalog);
+        var normOj = QueryNormalizer.Normalize(boundOj.Root, boundOj.ColRefs, catalog);
+        var ojOpt = CascadesEngine.OptimizeRelOp(normOj, boundOj.ColRefs, ce, ctx, hints: boundOj.QueryHints, catalog: catalog);
+        Assert.NotNull(ojOpt.Plan);
+        Assert.Null(FindNodeByKind(ojOpt.Plan!, PhysicalOperatorKind.HashJoin));
+        Assert.Null(FindNodeByKind(ojOpt.Plan!, PhysicalOperatorKind.NestedLoopsJoin));
+        Assert.Null(FindNodeByKind(ojOpt.Plan!, PhysicalOperatorKind.MergeJoin));
+    }
 }

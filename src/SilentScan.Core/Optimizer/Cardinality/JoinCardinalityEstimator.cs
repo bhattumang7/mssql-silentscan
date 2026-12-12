@@ -350,7 +350,8 @@ public static class JoinCardinalityEstimator
             right.Table, rightCols, right.BaseRows, rightRows, options);
 
         var sel = 1.0 / Math.Max(1.0, Math.Max(leftDistinct, rightDistinct));
-        return CardinalityConstants.ClampSelectivity(sel);
+        var minSingleSel = eqPreds.Min(p => EstimateSinglePredicateInnerSelectivity(left, right, p, options));
+        return CardinalityConstants.ClampSelectivity(Math.Min(sel, minSingleSel));
     }
 
     private static double EstimateSinglePredicateInnerSelectivity(
@@ -1319,7 +1320,7 @@ public static class JoinCardinalityEstimator
         return d;
     }
 
-    private static bool UseSimpleContainment(CardinalityModelOptions options) =>
+    internal static bool UseSimpleContainment(CardinalityModelOptions options) =>
         options.Estimator == CardinalityEstimator.Legacy || options.AssumeJoinPredicateDependsOnFilters;
 
     private static double EstimateHistogramInequalityJoinSelectivity(

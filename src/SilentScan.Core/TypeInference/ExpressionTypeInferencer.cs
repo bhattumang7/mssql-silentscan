@@ -230,8 +230,19 @@ public static class ExpressionTypeInferencer
     {
         var left = Resolve(binary.FirstExpression, resolveLeaf, typeAliases);
         var right = Resolve(binary.SecondExpression, resolveLeaf, typeAliases);
+        var narrowedLeft = right?.Category == SqlTypeCategory.Decimal ? TryNarrowIntegerLiteralToDecimal(binary.FirstExpression) : null;
+        var narrowedRight = left?.Category == SqlTypeCategory.Decimal ? TryNarrowIntegerLiteralToDecimal(binary.SecondExpression) : null;
+        return ResolveBinaryTypes(binary.BinaryExpressionType, left, right, narrowedLeft, narrowedRight);
+    }
 
-        if (binary.BinaryExpressionType == BinaryExpressionType.Concat)
+    internal static SqlType? ResolveBinaryTypes(
+        BinaryExpressionType op,
+        SqlType? left,
+        SqlType? right,
+        SqlType? narrowedLeft = null,
+        SqlType? narrowedRight = null)
+    {
+        if (op == BinaryExpressionType.Concat)
         {
             if (left is null || right is null)
             {
@@ -248,23 +259,23 @@ public static class ExpressionTypeInferencer
             return leftText is not null && rightText is not null ? CombineStringConcat(leftText, rightText, forceVariableLength: true) : null;
         }
 
-        if (binary.BinaryExpressionType == BinaryExpressionType.Add && left is { IsStringFamily: true } && right is { IsStringFamily: true })
+        if (op == BinaryExpressionType.Add && left is { IsStringFamily: true } && right is { IsStringFamily: true })
         {
             return CombineStringConcat(left, right);
         }
 
-        if (binary.BinaryExpressionType == BinaryExpressionType.Add && left is { IsBinaryFamily: true } && right is { IsBinaryFamily: true })
+        if (op == BinaryExpressionType.Add && left is { IsBinaryFamily: true } && right is { IsBinaryFamily: true })
         {
             return ConcatenateBinary(left, right);
         }
 
-        if (binary.BinaryExpressionType == BinaryExpressionType.Add && left is not null && right is not null
+        if (op == BinaryExpressionType.Add && left is not null && right is not null
             && IsBinaryOrRowVersion(left) && IsBinaryOrRowVersion(right))
         {
             return ConcatenateBinary(AsConcatenationOperand(left), AsConcatenationOperand(right));
         }
 
-        return ResolveExactArithmetic(binary.BinaryExpressionType, left, right, binary.FirstExpression, binary.SecondExpression) ?? Combine(left, right);
+        return ResolveExactArithmetic(op, left, right, narrowedLeft, narrowedRight) ?? Combine(left, right);
     }
 
     private const int MaxSizedBinaryLength = 8000;
@@ -297,8 +308,8 @@ public static class ExpressionTypeInferencer
         BinaryExpressionType op,
         SqlType? left,
         SqlType? right,
-        ScalarExpression? leftExpr = null,
-        ScalarExpression? rightExpr = null)
+        SqlType? narrowedLeft = null,
+        SqlType? narrowedRight = null)
     {
         if (op is not (BinaryExpressionType.Add or BinaryExpressionType.Subtract or BinaryExpressionType.Multiply or BinaryExpressionType.Divide or BinaryExpressionType.Modulo))
         {
@@ -319,12 +330,12 @@ public static class ExpressionTypeInferencer
             left = right;
         }
 
-        if (left?.Category == SqlTypeCategory.Decimal && TryNarrowIntegerLiteralToDecimal(rightExpr) is { } narrowedRight)
+        if (left?.Category == SqlTypeCategory.Decimal && narrowedRight is not null)
         {
             right = narrowedRight;
         }
 
-        if (right?.Category == SqlTypeCategory.Decimal && TryNarrowIntegerLiteralToDecimal(leftExpr) is { } narrowedLeft)
+        if (right?.Category == SqlTypeCategory.Decimal && narrowedLeft is not null)
         {
             left = narrowedLeft;
         }
@@ -509,7 +520,7 @@ public static class ExpressionTypeInferencer
                 case UnaryExpression { UnaryExpressionType: UnaryExpressionType.Positive or UnaryExpressionType.Negative } unary:
                     current = unary.Expression;
                     break;
-                case IntegerLiteral literal:
+                case IntegerLiteral literal when int.TryParse(literal.Value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out _):
                     return new SqlType(SqlTypeCategory.Decimal, Precision: Math.Max(literal.Value.TrimStart('0').Length, 1), Scale: 0);
                 default:
                     return null;
@@ -573,6 +584,8 @@ public static class ExpressionTypeInferencer
 
         return result;
     }
+
+    internal static SqlType? CombineTypes(SqlType? left, SqlType? right) => Combine(left, right);
 
     private static SqlType? Combine(SqlType? left, SqlType? right)
     {

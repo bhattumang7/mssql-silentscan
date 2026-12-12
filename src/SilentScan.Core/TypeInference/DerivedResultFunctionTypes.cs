@@ -100,14 +100,31 @@ public static class DerivedResultFunctionTypes
             "SUBSTRING" => 2,
             _ => -1,
         };
-        if (lengthIndex == 1 && parameters.Count > 1 && IsIntegerCategory(argument)
-            && NonNegativeIntegerLiteral(parameters[1]) is { } count && AsConcatenatedText(argument) is { Length: { } width })
+        if (lengthIndex < 0 || parameters.Count <= lengthIndex)
+        {
+            return result;
+        }
+
+        var requested = parameters[lengthIndex];
+        return NarrowToLiteralLength(functionName, NonNegativeIntegerLiteral(requested), IsConstant(requested), argument, result);
+    }
+
+    internal static SqlType? NarrowToLiteralLength(
+        string functionName, int? requestedLength, bool isConstantLength, SqlType? argument, SqlType? result)
+    {
+        var lengthIndex = functionName.ToUpperInvariant() switch
+        {
+            "LEFT" or "RIGHT" => 1,
+            "SUBSTRING" => 2,
+            _ => -1,
+        };
+        if (lengthIndex == 1 && IsIntegerCategory(argument)
+            && requestedLength is { } count && AsConcatenatedText(argument) is { Length: { } width })
         {
             return TextOfWidth(Math.Max(1, Math.Min(count, width)));
         }
 
         if (lengthIndex < 0
-            || parameters.Count <= lengthIndex
             || result is not { IsMax: false }
             || (!result.IsStringFamily && !(result.IsBinaryFamily && lengthIndex == 2)))
         {
@@ -120,10 +137,9 @@ public static class DerivedResultFunctionTypes
             var lobCategory = argument.IsBinaryFamily
                 ? SqlTypeCategory.VarBinary
                 : argument.IsUnicodeString ? SqlTypeCategory.NVarChar : SqlTypeCategory.VarChar;
-            var requestedLen = NonNegativeIntegerLiteral(parameters[lengthIndex]);
             return new SqlType(
                 lobCategory,
-                Length: requestedLen is { } chars ? ScaledSliceLength(chars, argument, lobCap) : lobCap,
+                Length: requestedLength is { } chars ? ScaledSliceLength(chars, argument, lobCap) : lobCap,
                 Collation: result.Collation);
         }
 
@@ -132,13 +148,12 @@ public static class DerivedResultFunctionTypes
             return result;
         }
 
-        var requested = parameters[lengthIndex];
-        if (NonNegativeIntegerLiteral(requested) is { } characters)
+        if (requestedLength is { } characters)
         {
             return result with { Length = ScaledSliceLength(characters, argument, argumentLength), LengthKnown = true };
         }
 
-        return IsConstant(requested) ? result : result with { Length = argumentLength, LengthKnown = true };
+        return isConstantLength ? result : result with { Length = argumentLength, LengthKnown = true };
     }
 
     public static SqlType? AdjustCaseMapping(string functionName, SqlType? result) =>
@@ -337,7 +352,7 @@ public static class DerivedResultFunctionTypes
 
     private static SqlType TextOfWidth(int characters) => new(SqlTypeCategory.VarChar, Length: characters);
 
-    private static SqlType? ResolveConcat(IReadOnlyList<SqlType?> parts, SqlType? separator)
+    internal static SqlType? ResolveConcat(IReadOnlyList<SqlType?> parts, SqlType? separator)
     {
         if (parts.Any(p => p is not { IsStringFamily: true })
             || separator is not null and not { IsStringFamily: true })

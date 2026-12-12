@@ -814,4 +814,87 @@ public sealed class BuiltinReturnTypeOracleTests : OracleTestFixture
 
         Assert.Empty(mismatches);
     }
+
+    [Fact]
+    public async Task TypeDerivationAndScalarTypeBinderParity_MatchEngineMetadata()
+    {
+        await using var connection = new SqlConnection(Options.BuildConnectionString(DatabaseName));
+        await connection.OpenAsync();
+        const string query = """
+            SELECT CAST('a' AS CHAR(5000)) + CAST('b' AS CHAR(5000)) AS CharAddMax,
+                   CAST('a' AS VARCHAR(5000)) + CAST('b' AS VARCHAR(5000)) AS VarcharAddMax,
+                   CAST(N'a' AS NCHAR(3000)) + CAST(N'b' AS NCHAR(3000)) AS NcharAddMax,
+                   CAST(0x01 AS BINARY(5000)) + CAST(0x02 AS BINARY(5000)) AS BinAddMax,
+                   CONCAT(CAST('a' AS VARCHAR(5000)), CAST('b' AS VARCHAR(5000))) AS ConcatVarcharCap,
+                   CONCAT(CAST(N'a' AS NVARCHAR(3000)), CAST(N'b' AS NVARCHAR(3000))) AS ConcatNvarcharCap,
+                   CONCAT(s.VMax, 'a') AS ConcatWithMax,
+                   CAST(1.23 AS DECIMAL(5, 2)) + CAST(1 AS INT) AS DecPlusInt,
+                   CAST(1.23 AS DECIMAL(5, 2)) + 3000000000 AS DecPlusBigintLit,
+                   CASE WHEN OBJECT_ID('x') IS NULL THEN CAST(1.23 AS DECIMAL(5, 2)) ELSE 3000000000 END AS CaseDecBigintLit,
+                   CASE WHEN OBJECT_ID('x') IS NULL THEN CAST(0x01 AS BINARY(4)) ELSE CAST(0x02 AS VARBINARY(10)) END AS CaseBinVarbin,
+                   CASE WHEN OBJECT_ID('x') IS NULL THEN CAST('12:00:00' AS TIME(2)) ELSE CAST('12:00:00' AS TIME(5)) END AS CaseTimeScale,
+                   CHARINDEX('a', s.VMax) AS CharIndexInMax,
+                   CHARINDEX(s.VMax, 'abc') AS CharIndexOfMax,
+                   LEFT(CAST('abcdef' AS CHAR(10)), 3) AS LeftCharConst,
+                   SUBSTRING(CAST('abcdef' AS CHAR(10)), 1, 3) AS SubCharConst,
+                   DATEADD(day, 1, '2020-01-01') AS DateAddStrLit
+            FROM dbo.Src AS s
+            """;
+
+        await using var describeCmd = new SqlCommand(
+            "SELECT name, system_type_name, max_length, precision, scale FROM sys.dm_exec_describe_first_result_set(@sql, NULL, 0);",
+            connection);
+        describeCmd.Parameters.AddWithValue("@sql", query);
+
+        var engineByName = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        await using (var reader = await describeCmd.ExecuteReaderAsync())
+        {
+            while (await reader.ReadAsync())
+            {
+                var name = reader.GetString(0);
+                var typeName = reader.GetString(1).Split('(')[0];
+                engineByName[name] = LiveTypeMapper.BuildType(typeName, reader.GetInt16(2), reader.GetByte(3), reader.GetByte(4), collationName: null)?.ToString();
+            }
+        }
+
+        var catalog = await new LiveCatalogReader(Options.BuildConnectionString(DatabaseName)).ReadAsync();
+        var parser = new TSql170Parser(initialQuotedIdentifiers: true);
+        var fragment = parser.Parse(new StringReader(query), out var errors);
+        Assert.Empty(errors);
+        var selectStmt = (SelectStatement)((TSqlScript)fragment).Batches[0].Statements[0];
+        var spec = (QuerySpecification)selectStmt.QueryExpression;
+
+        var bound = SilentScan.Core.Optimizer.Algebrizer.SqlAlgebrizer.Bind(selectStmt, catalog);
+        var proj = Assert.IsType<SilentScan.Core.Optimizer.Ir.RelProject>(bound.Root);
+
+        var vMax = new SqlType(SqlTypeCategory.VarChar, IsMax: true);
+        var mismatches = new List<string>();
+        for (var i = 0; i < spec.SelectElements.Count; i++)
+        {
+            var elem = (SelectScalarExpression)spec.SelectElements[i];
+            var alias = elem.ColumnName!.Value;
+            var astType = Ours(ExpressionTypeInferencer.Resolve(
+                elem.Expression,
+                e => e is ColumnReferenceExpression ? vMax : null,
+                typeAliases: null));
+            var irCol = proj.OutputCols[i];
+            var irAssign = proj.Assignments.FirstOrDefault(a => a.OutputCol == irCol);
+            var irSqlType = irAssign is not null
+                ? SilentScan.Core.Optimizer.Algebrizer.ScalarTypeBinder.InferType(irAssign.Expression, bound.ColRefs, catalog)
+                : bound.ColRefs.Get(irCol).Type;
+            var irType = Ours(irSqlType);
+
+            if (engineByName[alias] != astType)
+            {
+                mismatches.Add($"AST {alias}: engine {engineByName[alias]}, ours {astType}");
+            }
+
+            if (engineByName[alias] != irType)
+            {
+                mismatches.Add($"IR {alias}: engine {engineByName[alias]}, ours {irType}");
+            }
+        }
+
+        Assert.Empty(mismatches);
+    }
 }

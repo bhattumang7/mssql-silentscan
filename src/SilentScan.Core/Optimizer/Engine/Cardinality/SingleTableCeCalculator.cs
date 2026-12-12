@@ -157,13 +157,195 @@ public static class SingleTableCeCalculator
             return EvaluateSingle(stats, arms[0], colRefs, options);
         }
 
-        var armSelectivities = new List<double>(arms.Count);
+        var inValuesByCol = new Dictionary<ColRefId, List<object>>();
+        var intervalsByCol = new Dictionary<ColRefId, List<FilterCardinalityEstimator.ScalarInterval>>();
+        var isNullCols = new HashSet<ColRefId>();
+        var otherArms = new List<ScalarOp>();
+
         foreach (var arm in arms)
         {
-            armSelectivities.Add(EvaluateSingle(stats, arm, colRefs, options));
+            if (arm is ScaIsNull { IsNotNull: false, Child: ScaColRef isNullCol })
+            {
+                isNullCols.Add(isNullCol.ColRef);
+            }
+            else if (TryExtractConstantInterval(arm, out var colRef, out var interval))
+            {
+                if (!intervalsByCol.TryGetValue(colRef, out var list))
+                {
+                    list = [];
+                    intervalsByCol[colRef] = list;
+                }
+
+                list.Add(interval);
+            }
+            else if (arm is ScaInList { IsNot: false, Column: ScaColRef inCol } inList
+                && inList.Values.All(v => v is ScaConst { IsNull: false, Value: not null }))
+            {
+                if (!inValuesByCol.TryGetValue(inCol.ColRef, out var vals))
+                {
+                    vals = [];
+                    inValuesByCol[inCol.ColRef] = vals;
+                }
+
+                foreach (var v in inList.Values)
+                {
+                    vals.Add(((ScaConst)v).Value!);
+                }
+            }
+            else
+            {
+                otherArms.Add(arm);
+            }
+        }
+
+        var allCols = new HashSet<ColRefId>(intervalsByCol.Keys);
+        allCols.UnionWith(inValuesByCol.Keys);
+        allCols.UnionWith(isNullCols);
+
+        var armSelectivities = new List<double>(allCols.Count + otherArms.Count);
+        foreach (var col in allCols)
+        {
+            var mergedIntervals = new List<FilterCardinalityEstimator.ScalarInterval>();
+            if (intervalsByCol.TryGetValue(col, out var ivs))
+            {
+                mergedIntervals.AddRange(ivs);
+            }
+
+            if (inValuesByCol.TryGetValue(col, out var inVals))
+            {
+                foreach (var v in inVals)
+                {
+                    mergedIntervals.Add(new FilterCardinalityEstimator.ScalarInterval(v, true, v, true));
+                }
+            }
+
+            double nonNullSel = 0.0;
+            if (mergedIntervals.Count == 1)
+            {
+                nonNullSel = EvaluateInterval(stats, col, mergedIntervals[0], colRefs, options);
+            }
+            else if (mergedIntervals.Count > 1)
+            {
+                var allPoints = mergedIntervals.All(iv => iv.Low is not null && iv.High is not null && HistogramEvaluator.CompareKeys(iv.Low, iv.High) == 0);
+                if (allPoints)
+                {
+                    var constOps = mergedIntervals
+                        .Select(iv => (ScalarOp)new ScaConst(iv.Low, null, false))
+                        .ToList();
+                    nonNullSel = EvaluateInList(stats, col, EquatableList.From(constOps), isNot: false, colRefs, options);
+                }
+                else
+                {
+                    var unioned = FilterCardinalityEstimator.MergeSortedIntervals(mergedIntervals);
+                    foreach (var u in unioned)
+                    {
+                        nonNullSel += EvaluateInterval(stats, col, u, colRefs, options);
+                    }
+
+                    nonNullSel = CardinalityConstants.ClampSelectivity(nonNullSel);
+                }
+            }
+
+            var nullSel = isNullCols.Contains(col) ? EvaluateNullPredicate(stats, col, isNotNull: false) : 0.0;
+            armSelectivities.Add(CardinalityConstants.ClampSelectivity(nonNullSel + nullSel));
+        }
+
+        foreach (var other in otherArms)
+        {
+            armSelectivities.Add(EvaluateSingle(stats, other, colRefs, options));
         }
 
         return FilterCardinalityEstimator.CombineOr(armSelectivities, options);
+    }
+
+    private static bool TryExtractConstantInterval(ScalarOp expr, out ColRefId colRef, out FilterCardinalityEstimator.ScalarInterval interval)
+    {
+        switch (expr)
+        {
+            case ScaComp { Left: ScaColRef lCol, Right: ScaConst { IsNull: false, Value: { } rVal } } cmp:
+                colRef = lCol.ColRef;
+                return TryComparisonToInterval(cmp.Operator, rVal, out interval);
+            case ScaComp { Left: ScaConst { IsNull: false, Value: { } lVal }, Right: ScaColRef rCol } cmp:
+                colRef = rCol.ColRef;
+                return TryComparisonToInterval(ScalarOp.FlipComparison(cmp.Operator), lVal, out interval);
+            case ScaBetween { IsNot: false, Column: ScaColRef btwCol, Low: ScaConst { IsNull: false, Value: { } low }, High: ScaConst { IsNull: false, Value: { } high } }:
+                colRef = btwCol.ColRef;
+                interval = new FilterCardinalityEstimator.ScalarInterval(low, true, high, true);
+                return true;
+            default:
+                colRef = default;
+                interval = default;
+                return false;
+        }
+    }
+
+    private static bool TryComparisonToInterval(ComparisonOperator op, object value, out FilterCardinalityEstimator.ScalarInterval interval)
+    {
+        switch (op)
+        {
+            case ComparisonOperator.Equal:
+                interval = new FilterCardinalityEstimator.ScalarInterval(value, true, value, true);
+                return true;
+            case ComparisonOperator.LessThan:
+                interval = new FilterCardinalityEstimator.ScalarInterval(null, false, value, false);
+                return true;
+            case ComparisonOperator.LessThanOrEqual:
+                interval = new FilterCardinalityEstimator.ScalarInterval(null, false, value, true);
+                return true;
+            case ComparisonOperator.GreaterThan:
+                interval = new FilterCardinalityEstimator.ScalarInterval(value, false, null, false);
+                return true;
+            case ComparisonOperator.GreaterThanOrEqual:
+                interval = new FilterCardinalityEstimator.ScalarInterval(value, true, null, false);
+                return true;
+            default:
+                interval = default;
+                return false;
+        }
+    }
+
+    private static double EvaluateInterval(
+        EngineStatsState stats,
+        ColRefId colRef,
+        FilterCardinalityEstimator.ScalarInterval iv,
+        ColRefTable colRefs,
+        CardinalityModelOptions options)
+    {
+        if (iv.Low is not null && iv.High is not null)
+        {
+            if (HistogramEvaluator.CompareKeys(iv.Low, iv.High) == 0 && iv.LowInclusive && iv.HighInclusive)
+            {
+                return EvaluateComparison(stats, colRef, ComparisonOperator.Equal, iv.Low, isNullSafe: false, colRefs, options);
+            }
+
+            if (iv.LowInclusive && iv.HighInclusive)
+            {
+                return EvaluateBetween(stats, colRef, iv.Low, iv.High, isNot: false, colRefs, options);
+            }
+
+            if (stats.ColumnStats.TryGetValue(colRef, out var info) && info.LeadingStats is { } stat)
+            {
+                return EngineHistogramCalculator.EvaluateInterval(stat, iv.Low, iv.LowInclusive, iv.High, iv.HighInclusive, stats.BaseRowCount, options);
+            }
+
+            return CardinalityConstants.SelectivityGreaterThan * CardinalityConstants.SelectivityGreaterThan;
+        }
+
+        if (iv.Low is not null)
+        {
+            return EvaluateComparison(
+                stats, colRef, iv.LowInclusive ? ComparisonOperator.GreaterThanOrEqual : ComparisonOperator.GreaterThan,
+                iv.Low, isNullSafe: false, colRefs, options);
+        }
+
+        if (iv.High is not null)
+        {
+            return EvaluateComparison(
+                stats, colRef, iv.HighInclusive ? ComparisonOperator.LessThanOrEqual : ComparisonOperator.LessThan,
+                iv.High, isNullSafe: false, colRefs, options);
+        }
+
+        return 1.0;
     }
 
     private static double EvaluateNullPredicate(EngineStatsState stats, ColRefId colRef, bool isNotNull)
@@ -317,8 +499,7 @@ public static class SingleTableCeCalculator
         }
         else
         {
-            sel = FilterCardinalityEstimator.CombineAnd(
-                [CardinalityConstants.SelectivityGreaterThan, CardinalityConstants.SelectivityGreaterThan], options);
+            sel = CardinalityConstants.SelectivityGreaterThan * CardinalityConstants.SelectivityGreaterThan;
         }
 
         if (!isNot)
@@ -510,6 +691,35 @@ public static class SingleTableCeCalculator
 
             nonEqSels.Insert(0, eqCombined);
             return FilterCardinalityEstimator.CombineAnd(nonEqSels, options);
+        }
+
+        if (options.Estimator == CardinalityEstimator.Legacy)
+        {
+            var noStatsEqCount = 0;
+            var otherSels = new List<double>(selectivities.Count);
+            for (var i = 0; i < conjuncts.Count; i++)
+            {
+                var col = conjuncts[i] switch
+                {
+                    ScaComp { Operator: ComparisonOperator.Equal, Left: ScaColRef l, Right: ScaConst } => l.ColRef,
+                    ScaComp { Operator: ComparisonOperator.Equal, Left: ScaConst, Right: ScaColRef r } => r.ColRef,
+                    _ => (ColRefId?)null,
+                };
+                if (col.HasValue && !stats.ColumnStats.ContainsKey(col.Value))
+                {
+                    noStatsEqCount++;
+                }
+                else
+                {
+                    otherSels.Add(selectivities[i]);
+                }
+            }
+
+            if (noStatsEqCount >= 2)
+            {
+                otherSels.Add(FilterCardinalityEstimator.LegacyGuessedEqualitySelectivity(noStatsEqCount, stats.BaseRowCount));
+                return FilterCardinalityEstimator.CombineAnd(otherSels, options);
+            }
         }
 
         return FilterCardinalityEstimator.CombineAnd(selectivities, options);

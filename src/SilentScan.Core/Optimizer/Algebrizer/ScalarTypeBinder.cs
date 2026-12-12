@@ -83,14 +83,10 @@ public static class ScalarTypeBinder
                         var colOutcome = ConversionModel.Compare(colType, valType, collation, compatibilityLevel);
                         if (colOutcome is { ColumnConverted: true })
                         {
-                            promotedColType ??= valType;
-                        }
-                        else
-                        {
-                            var rev = ConversionModel.Compare(valType, colType, collation, compatibilityLevel);
-                            if (rev is { ColumnConverted: true })
+                            if (promotedColType is null
+                                || ConversionModel.Compare(promotedColType, valType, ComparisonCollation(promotedColType, valType), compatibilityLevel) is { ColumnConverted: true })
                             {
-                                convertedVal = new ScaConvert(convertedVal, colType, IsImplicit: true);
+                                promotedColType = valType;
                             }
                         }
                     }
@@ -101,6 +97,17 @@ public static class ScalarTypeBinder
                 if (promotedColType is not null)
                 {
                     col = new ScaConvert(col, promotedColType, IsImplicit: true);
+                    for (var i = 0; i < newVals.Count; i++)
+                    {
+                        newVals[i] = MaybeWrapBound(newVals[i], promotedColType, colRefs, compatibilityLevel, catalog);
+                    }
+                }
+                else if (colType is not null)
+                {
+                    for (var i = 0; i < newVals.Count; i++)
+                    {
+                        newVals[i] = MaybeWrapBound(newVals[i], colType, colRefs, compatibilityLevel, catalog);
+                    }
                 }
 
                 return inList with { Column = col, Values = EquatableList.From(newVals) };
@@ -263,15 +270,19 @@ public static class ScalarTypeBinder
     }
 
     private static Collation? ComparisonCollation(SqlType left, SqlType right) =>
-        left.Collation is not null && right.Collation is not null
-            ? TypeInference.ExpressionTypeInferencer.DominantCollation(left.Collation, right.Collation)
-            : left.Collation;
+        ExpressionTypeInferencer.DominantCollation(left.Collation, right.Collation);
 
     private static bool TypesNeedComparisonConversion(SqlType left, SqlType right) =>
         left.Category != right.Category
+        || left.IsMax != right.IsMax
         || (left.IsStringFamily && right.IsStringFamily
             && left.Collation is not null && right.Collation is not null
-            && !left.Collation.Equals(right.Collation));
+            && !left.Collation.Equals(right.Collation))
+        || (left.Category == SqlTypeCategory.Decimal && right.Category == SqlTypeCategory.Decimal
+            && (left.Precision != right.Precision || left.Scale != right.Scale))
+        || (left.Category is SqlTypeCategory.Time or SqlTypeCategory.DateTime2 or SqlTypeCategory.DateTimeOffset
+            && right.Category == left.Category
+            && left.Scale != right.Scale);
 
     private static SqlType? HigherPrecedenceType(
         SqlType colType,
@@ -336,31 +347,9 @@ public static class ScalarTypeBinder
             return lt;
         }
 
-        if ((ar.Operator.Equals("Add", StringComparison.OrdinalIgnoreCase)
-            || ar.Operator.Equals("+", StringComparison.OrdinalIgnoreCase))
-            && lt.IsStringFamily && rt.IsStringFamily)
+        var binaryOp = ar.Operator.ToUpperInvariant() switch
         {
-            return MergeStringTypes(lt, rt, isConcat: true);
-        }
-
-        if (ar.Operator.Equals("Concat", StringComparison.OrdinalIgnoreCase)
-            || ar.Operator.Equals("||", StringComparison.OrdinalIgnoreCase))
-        {
-            return MergeStringTypes(lt, rt, isConcat: true);
-        }
-
-        if (lt.Category == SqlTypeCategory.Decimal && rt.Category == SqlTypeCategory.Decimal)
-        {
-            return InferDecimalArithmetic(ar.Operator, lt, rt);
-        }
-
-        return MergeTypes(lt, rt);
-    }
-
-    private static SqlType InferDecimalArithmetic(string op, SqlType left, SqlType right)
-    {
-        var binaryOp = op.ToUpperInvariant() switch
-        {
+            "CONCAT" or "||" => Microsoft.SqlServer.TransactSql.ScriptDom.BinaryExpressionType.Concat,
             "MULTIPLY" or "*" => Microsoft.SqlServer.TransactSql.ScriptDom.BinaryExpressionType.Multiply,
             "DIVIDE" or "/" => Microsoft.SqlServer.TransactSql.ScriptDom.BinaryExpressionType.Divide,
             "MODULO" or "%" => Microsoft.SqlServer.TransactSql.ScriptDom.BinaryExpressionType.Modulo,
@@ -368,24 +357,45 @@ public static class ScalarTypeBinder
             _ => Microsoft.SqlServer.TransactSql.ScriptDom.BinaryExpressionType.Add,
         };
 
-        return ExpressionTypeInferencer.CombineDecimalFacets(
-            binaryOp,
-            left.Precision ?? SqlType.DefaultDecimalPrecision,
-            left.Scale ?? 0,
-            right.Precision ?? SqlType.DefaultDecimalPrecision,
-            right.Scale ?? 0);
+        var narrowedLeft = rt.Category == SqlTypeCategory.Decimal ? TryNarrowIntConstToDecimal(ar.Left) : null;
+        var narrowedRight = lt.Category == SqlTypeCategory.Decimal ? TryNarrowIntConstToDecimal(ar.Right) : null;
+        return ExpressionTypeInferencer.ResolveBinaryTypes(binaryOp, lt, rt, narrowedLeft, narrowedRight);
+    }
+
+    private static SqlType? TryNarrowIntConstToDecimal(ScalarOp expr)
+    {
+        if (expr is not ScaConst { IsNull: false, Value: int or short or byte })
+        {
+            return null;
+        }
+
+        var val = Convert.ToInt64(expr is ScaConst c ? c.Value : 0, System.Globalization.CultureInfo.InvariantCulture);
+        if (val < int.MinValue || val > int.MaxValue)
+        {
+            return null;
+        }
+
+        var digits = val == 0 ? 1 : (int)Math.Floor(Math.Log10(Math.Abs((double)val))) + 1;
+        return new SqlType(SqlTypeCategory.Decimal, Precision: Math.Max(1, digits), Scale: 0);
     }
 
     private static SqlType? InferCaseType(ScaCase cs, ColRefTable colRefs, DatabaseCatalog? catalog)
     {
-        SqlType? best = cs.Else is not null ? InferType(cs.Else, colRefs, catalog) : null;
+        var branches = new List<SqlType?>();
         foreach (var branch in cs.Branches)
         {
-            var bt = InferType(branch.Then, colRefs, catalog);
-            best = MergeTypes(best, bt);
+            if (branch.Then is not ScaConst { IsNull: true })
+            {
+                branches.Add(InferType(branch.Then, colRefs, catalog));
+            }
         }
 
-        return best;
+        if (cs.Else is not null and not ScaConst { IsNull: true })
+        {
+            branches.Add(InferType(cs.Else, colRefs, catalog));
+        }
+
+        return ExpressionTypeInferencer.MergeBranchTypes(branches);
     }
 
     private static SqlType? InferAggregateType(ScaAggFunc agg, ColRefTable colRefs, DatabaseCatalog? catalog)
@@ -445,31 +455,32 @@ public static class ScalarTypeBinder
         var name = fn.FunctionName;
         if (name.Equals("ISNULL", StringComparison.OrdinalIgnoreCase) && fn.Arguments.Count >= 2)
         {
-            var first = InferType(fn.Arguments[0], colRefs, catalog);
-            if (first is not null)
+            if (fn.Arguments[0] is ScaConst { IsNull: true })
             {
-                return first;
+                return fn.Arguments[1] is ScaConst { IsNull: true }
+                    ? new SqlType(SqlTypeCategory.Int)
+                    : InferType(fn.Arguments[1], colRefs, catalog);
             }
 
-            return InferType(fn.Arguments[1], colRefs, catalog) ?? new SqlType(SqlTypeCategory.Int);
+            return InferType(fn.Arguments[0], colRefs, catalog)
+                ?? InferType(fn.Arguments[1], colRefs, catalog)
+                ?? new SqlType(SqlTypeCategory.Int);
         }
 
         if (name.Equals("COALESCE", StringComparison.OrdinalIgnoreCase))
         {
-            SqlType? merged = null;
-            foreach (var arg in fn.Arguments)
-            {
-                merged = MergeTypes(merged, InferType(arg, colRefs, catalog));
-            }
-
-            return merged;
+            var branches = fn.Arguments
+                .Where(a => a is not ScaConst { IsNull: true })
+                .Select(a => InferType(a, colRefs, catalog));
+            return ExpressionTypeInferencer.MergeBranchTypes(branches);
         }
 
         if (name.Equals("IIF", StringComparison.OrdinalIgnoreCase) && fn.Arguments.Count >= 3)
         {
-            return MergeTypes(
-                InferType(fn.Arguments[1], colRefs, catalog),
-                InferType(fn.Arguments[2], colRefs, catalog));
+            var branches = new[] { fn.Arguments[1], fn.Arguments[2] }
+                .Where(a => a is not ScaConst { IsNull: true })
+                .Select(a => InferType(a, colRefs, catalog));
+            return ExpressionTypeInferencer.MergeBranchTypes(branches);
         }
 
         if (name.Equals("NULLIF", StringComparison.OrdinalIgnoreCase) && fn.Arguments.Count >= 1)
@@ -477,48 +488,80 @@ public static class ScalarTypeBinder
             return InferType(fn.Arguments[0], colRefs, catalog);
         }
 
-        if ((name.Equals("CONCAT", StringComparison.OrdinalIgnoreCase)
-            || name.Equals("CONCAT_WS", StringComparison.OrdinalIgnoreCase))
-            && fn.Arguments.Count >= 1)
+        if (DerivedResultFunctionTypes.IsBoundedComparison(name) && fn.Arguments.Count > 0)
         {
-            SqlType? acc = null;
-            foreach (var arg in fn.Arguments)
+            var branches = fn.Arguments
+                .Where(a => a is not ScaConst { IsNull: true })
+                .Select(a => InferType(a, colRefs, catalog));
+            return DerivedResultFunctionTypes.BoundComparisonResult(ExpressionTypeInferencer.MergeBranchTypes(branches));
+        }
+
+        if (DerivedResultFunctionTypes.IsChoice(name) && fn.Arguments.Count > 1)
+        {
+            var branches = fn.Arguments.Skip(1)
+                .Where(a => a is not ScaConst { IsNull: true })
+                .Select(a => InferType(a, colRefs, catalog));
+            return ExpressionTypeInferencer.MergeBranchTypes(branches);
+        }
+
+        if (name.Equals("CONCAT", StringComparison.OrdinalIgnoreCase) && fn.Arguments.Count >= 2)
+        {
+            var parts = fn.Arguments
+                .Select(a => a is ScaConst { IsNull: true }
+                    ? new SqlType(SqlTypeCategory.VarChar, Length: 0)
+                    : DerivedResultFunctionTypes.AsConcatenatedText(InferType(a, colRefs, catalog)))
+                .ToList();
+            return DerivedResultFunctionTypes.ResolveConcat(parts, separator: null);
+        }
+
+        if (name.Equals("CONCAT_WS", StringComparison.OrdinalIgnoreCase) && fn.Arguments.Count >= 3)
+        {
+            var sep = fn.Arguments[0] is ScaConst { IsNull: true }
+                ? new SqlType(SqlTypeCategory.VarChar, Length: 0)
+                : DerivedResultFunctionTypes.AsConcatenatedText(InferType(fn.Arguments[0], colRefs, catalog));
+            var parts = fn.Arguments.Skip(1)
+                .Select(a => a is ScaConst { IsNull: true }
+                    ? new SqlType(SqlTypeCategory.VarChar, Length: 0)
+                    : DerivedResultFunctionTypes.AsConcatenatedText(InferType(a, colRefs, catalog)))
+                .ToList();
+            return DerivedResultFunctionTypes.ResolveConcat(parts, sep);
+        }
+
+        if (BuiltinFunctionTypeResolver.TryGetMaxWidenedArgumentIndex(name) is { } maxWidenedIndex)
+        {
+            return fn.Arguments.Count > maxWidenedIndex
+                ? BuiltinFunctionTypeResolver.ResolveMaxWidenedReturnType(InferType(fn.Arguments[maxWidenedIndex], colRefs, catalog))
+                : null;
+        }
+
+        if (BuiltinFunctionTypeResolver.TryGetArgumentTypeIndex(name, fn.Arguments.Count) is { } argumentIndex && fn.Arguments.Count > argumentIndex)
+        {
+            var argumentType = InferType(fn.Arguments[argumentIndex], colRefs, catalog);
+            var adjusted = DerivedResultFunctionTypes.AdjustCaseMapping(
+                name,
+                BuiltinFunctionTypeResolver.AdjustArgumentTypeFunctionResult(name, argumentType));
+            var lengthIndex = name.ToUpperInvariant() switch
             {
-                var t = InferType(arg, colRefs, catalog);
-                if (t is not null)
+                "LEFT" or "RIGHT" => 1,
+                "SUBSTRING" => 2,
+                _ => -1,
+            };
+            int? reqLen = null;
+            var isConstLen = false;
+            if (lengthIndex >= 0 && fn.Arguments.Count > lengthIndex && fn.Arguments[lengthIndex] is ScaConst c)
+            {
+                isConstLen = true;
+                if (!c.IsNull && c.Value is int or short or byte or long)
                 {
-                    acc = acc is null ? t : MergeStringTypes(acc, t, isConcat: true);
+                    var v = Convert.ToInt64(c.Value, System.Globalization.CultureInfo.InvariantCulture);
+                    if (v is >= 0 and <= int.MaxValue)
+                    {
+                        reqLen = (int)v;
+                    }
                 }
             }
 
-            return acc ?? new SqlType(SqlTypeCategory.VarChar, Length: 4000);
-        }
-
-        if (name.Equals("LEN", StringComparison.OrdinalIgnoreCase)
-            || name.Equals("DATALENGTH", StringComparison.OrdinalIgnoreCase)
-            || name.Equals("CHARINDEX", StringComparison.OrdinalIgnoreCase))
-        {
-            var arg0 = fn.Arguments.Count >= 1 ? InferType(fn.Arguments[0], colRefs, catalog) : null;
-            return arg0 is { IsMax: true }
-                ? new SqlType(SqlTypeCategory.BigInt)
-                : new SqlType(SqlTypeCategory.Int);
-        }
-
-        if (name.Equals("LEFT", StringComparison.OrdinalIgnoreCase)
-            || name.Equals("RIGHT", StringComparison.OrdinalIgnoreCase)
-            || name.Equals("SUBSTRING", StringComparison.OrdinalIgnoreCase)
-            || name.Equals("UPPER", StringComparison.OrdinalIgnoreCase)
-            || name.Equals("LOWER", StringComparison.OrdinalIgnoreCase)
-            || name.Equals("LTRIM", StringComparison.OrdinalIgnoreCase)
-            || name.Equals("RTRIM", StringComparison.OrdinalIgnoreCase)
-            || name.Equals("TRIM", StringComparison.OrdinalIgnoreCase))
-        {
-            return fn.Arguments.Count >= 1 ? InferType(fn.Arguments[0], colRefs, catalog) : null;
-        }
-
-        if (name.Equals("DATEADD", StringComparison.OrdinalIgnoreCase) && fn.Arguments.Count >= 3)
-        {
-            return InferType(fn.Arguments[2], colRefs, catalog);
+            return DerivedResultFunctionTypes.NarrowToLiteralLength(name, reqLen, isConstLen, argumentType, adjusted);
         }
 
         if (ArgumentShapedFunctionTypes.IsArgumentShaped(name) && fn.Arguments.Count > 0)
@@ -538,77 +581,6 @@ public static class ScalarTypeBinder
         }
 
         return null;
-    }
-
-    private static SqlType? MergeTypes(SqlType? a, SqlType? b)
-    {
-        if (a is null)
-        {
-            return b;
-        }
-
-        if (b is null)
-        {
-            return a;
-        }
-
-        if (a.IsStringFamily && b.IsStringFamily)
-        {
-            return MergeStringTypes(a, b, isConcat: false);
-        }
-
-        var rankA = ConversionModel.PrecedenceRank(a.Category);
-        var rankB = ConversionModel.PrecedenceRank(b.Category);
-        if (rankA != rankB)
-        {
-            return rankA > rankB ? a : b;
-        }
-
-        if (a.Category == SqlTypeCategory.Decimal && b.Category == SqlTypeCategory.Decimal)
-        {
-            var scale = Math.Max(a.Scale ?? 0, b.Scale ?? 0);
-            var intDigits = Math.Max((a.Precision ?? 18) - (a.Scale ?? 0), (b.Precision ?? 18) - (b.Scale ?? 0));
-            var precision = Math.Min(38, intDigits + scale);
-            return new SqlType(SqlTypeCategory.Decimal, Precision: precision, Scale: scale);
-        }
-
-        return a;
-    }
-
-    private static SqlType MergeStringTypes(SqlType a, SqlType b, bool isConcat)
-    {
-        var isUnicode = a.IsUnicodeString || b.IsUnicodeString;
-        var isVar = a.Category is not (SqlTypeCategory.Char or SqlTypeCategory.NChar)
-            || b.Category is not (SqlTypeCategory.Char or SqlTypeCategory.NChar)
-            || isConcat;
-        var cat = (isUnicode, isVar) switch
-        {
-            (true, true) => SqlTypeCategory.NVarChar,
-            (true, false) => SqlTypeCategory.NChar,
-            (false, true) => SqlTypeCategory.VarChar,
-            (false, false) => SqlTypeCategory.Char,
-        };
-
-        var isMax = a.IsMax || b.IsMax;
-        int? len = null;
-        if (!isMax)
-        {
-            var la = a.Length ?? (isUnicode ? 4000 : 8000);
-            var lb = b.Length ?? (isUnicode ? 4000 : 8000);
-            var combined = isConcat ? la + lb : Math.Max(la, lb);
-            var cap = isUnicode ? 4000 : 8000;
-            if (combined > cap)
-            {
-                isMax = true;
-            }
-            else
-            {
-                len = combined;
-            }
-        }
-
-        var collation = ExpressionTypeInferencer.DominantCollation(a.Collation, b.Collation);
-        return new SqlType(cat, Length: len, IsMax: isMax, Collation: collation);
     }
 
     private static IEnumerable<ScalarOp> FlattenConjuncts(ScalarOp pred) =>

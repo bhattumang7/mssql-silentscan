@@ -941,7 +941,7 @@ public static class FilterCardinalityEstimator
         && !IsSingleColumnUniqueKey(table, cmp.ColumnName)
         && HistogramEvaluator.FindLeadingColumnStatistics(table, cmp.ColumnName) is null;
 
-    private static double LegacyGuessedEqualitySelectivity(int count, double tableRows)
+    internal static double LegacyGuessedEqualitySelectivity(int count, double tableRows)
     {
         if (tableRows <= 1.0 || count <= 0)
         {
@@ -1060,7 +1060,7 @@ public static class FilterCardinalityEstimator
         return otherSelectivities.Count == 1 ? otherSelectivities[0] : CombineOr(otherSelectivities, options);
     }
 
-    private readonly record struct ScalarInterval(object? Low, bool LowInclusive, object? High, bool HighInclusive);
+    internal readonly record struct ScalarInterval(object? Low, bool LowInclusive, object? High, bool HighInclusive);
 
     private static bool TryExtractConstantInterval(IFilterPredicate predicate, out string columnName, out ScalarInterval interval)
     {
@@ -1090,7 +1090,7 @@ public static class FilterCardinalityEstimator
         }
     }
 
-    private static List<ScalarInterval> MergeSortedIntervals(List<ScalarInterval> intervals)
+    internal static List<ScalarInterval> MergeSortedIntervals(List<ScalarInterval> intervals)
     {
         intervals.Sort((a, b) =>
         {

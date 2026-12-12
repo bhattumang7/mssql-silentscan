@@ -1389,7 +1389,14 @@ public sealed class CardinalityEstimatorUnitTests
             new ScaBetween(new ScaColRef(aK), new ScaConst(1, intType, false), new ScaConst(10, intType, false), IsNot: false),
             colRefs,
             opts);
-        Assert.InRange(btwSel * 1000.0, 160.0, 168.0);
+        Assert.InRange(btwSel * 1000.0, 89.0, 91.0);
+
+        var paramBtwSel = SingleTableCeCalculator.EstimateSelectivity(
+            noStatsTableStats,
+            new ScaBetween(new ScaColRef(aK), new ScaParam("@lo", intType), new ScaParam("@hi", intType), IsNot: false),
+            colRefs,
+            opts);
+        Assert.InRange(paramBtwSel * 1000.0, 160.0, 168.0);
 
         var loRightConstraint = ConstraintProperty.ExtractFromScalar(
             new ScaComp(ComparisonOperator.Equal, new ScaColRef(bK), new ScaConst(5, intType, false)));

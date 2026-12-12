@@ -324,7 +324,8 @@ internal static class EngineAccessHelper
         ScalarOp predicate,
         IReadOnlyList<ColumnBinding> bindings,
         ColRefTable? colRefs = null,
-        int? compatibilityLevel = null)
+        int? compatibilityLevel = null,
+        int? pointProductCap = null)
     {
         var conjuncts = FlattenConjuncts(predicate);
         var seekList = new List<ScalarOp>();
@@ -361,7 +362,7 @@ internal static class EngineAccessHelper
             if (eqMatches.Count > 0)
             {
                 var isEq = eqMatches.Any(m => m.IsSingleEq);
-                var colPoints = isEq ? 1 : eqMatches.Where(m => !m.IsSingleEq).Select(m => m.PointCount).DefaultIfEmpty(1).Min();
+                var colPoints = isEq ? 1 : eqMatches.Where(m => !m.IsSingleEq).Select(m => m.PointCount).DefaultIfEmpty(1).Max();
                 colCandidates[keyColName] = (
                     new KeyColumnPredicate(isEq ? KeyPredicateClass.Equality : KeyPredicateClass.Points, colPoints),
                     [.. eqMatches.Select(m => (m.Index, m.IsSingleEq, m.NeedsResidual))]);
@@ -385,7 +386,8 @@ internal static class EngineAccessHelper
 
         var walk = SeekPrefixWalker.Walk(
             index,
-            col => colCandidates.TryGetValue(col, out var candidate) ? candidate.Predicate : default);
+            col => colCandidates.TryGetValue(col, out var candidate) ? candidate.Predicate : default,
+            pointProductCap: pointProductCap ?? SeekPrefixWalker.PointProductCap);
 
         foreach (var ordinal in walk.Accepted)
         {
@@ -462,7 +464,12 @@ internal static class EngineAccessHelper
                 if (IsSargableComparisonSides(cmp.Left, cmp.Right, colRef, tableCols, colRefs, compatibilityLevel, out needsResidual)
                     || IsSargableComparisonSides(cmp.Right, cmp.Left, colRef, tableCols, colRefs, compatibilityLevel, out needsResidual))
                 {
-                    isSingleEquality = !needsResidual;
+                    if (needsResidual)
+                    {
+                        break;
+                    }
+
+                    isSingleEquality = true;
                     pointCount = 1;
                     return true;
                 }
@@ -479,26 +486,23 @@ internal static class EngineAccessHelper
 
             case ScaLogical { Operator: LogicalBoolOp.Or, Children.Count: >= 2 } orPred:
             {
-                var allEqOnSameCol = true;
-                var anyResidual = false;
-                var totalPoints = 0;
+                var allEqConstOnSameCol = true;
                 foreach (var arm in orPred.Children)
                 {
-                    if (!IsEqualityOrInOnCol(arm, colRef, tableCols, colRefs, compatibilityLevel, out _, out var armResidual, out var armPoints))
+                    if (arm is not ScaComp { Operator: ComparisonOperator.Equal } armCmp
+                        || !((armCmp.Left is ScaConst && IsSargableComparisonSides(armCmp.Right, armCmp.Left, colRef, tableCols, colRefs, compatibilityLevel, out var armResidual1) && !armResidual1)
+                            || (armCmp.Right is ScaConst && IsSargableComparisonSides(armCmp.Left, armCmp.Right, colRef, tableCols, colRefs, compatibilityLevel, out var armResidual2) && !armResidual2)))
                     {
-                        allEqOnSameCol = false;
+                        allEqConstOnSameCol = false;
                         break;
                     }
-
-                    anyResidual |= armResidual;
-                    totalPoints += armPoints;
                 }
 
-                if (allEqOnSameCol)
+                if (allEqConstOnSameCol)
                 {
                     isSingleEquality = false;
-                    needsResidual = anyResidual;
-                    pointCount = totalPoints;
+                    needsResidual = false;
+                    pointCount = orPred.Children.Count;
                     return true;
                 }
 
@@ -538,7 +542,7 @@ internal static class EngineAccessHelper
                 return true;
 
             case ScaLike { IsNot: false } lk
-                when UnwrapSeekColumn(lk.Column, colRef, colRefs, colRefs is not null ? ScalarTypeBinder.InferType(lk.Pattern, colRefs) : null, compatibilityLevel, out _)
+                when UnwrapSeekColumn(lk.Column, colRef, colRefs, colRefs is not null ? ScalarTypeBinder.InferType(lk.Pattern, colRefs) : null, compatibilityLevel, out _, isLike: true, isPatternLiteral: lk.Pattern is ScaConst)
                 && IsSeekableLikePattern(lk.Pattern, lk.Escape, tableCols, colRefs?.Get(colRef).Type):
                 needsResidual = true;
                 return true;
@@ -573,7 +577,9 @@ internal static class EngineAccessHelper
         ColRefTable? colRefs,
         SqlType? otherType,
         int? compatibilityLevel,
-        out bool needsResidual)
+        out bool needsResidual,
+        bool isLike = false,
+        bool isPatternLiteral = false)
     {
         needsResidual = false;
         if (expr is ScaColRef c)
@@ -586,15 +592,27 @@ internal static class EngineAccessHelper
             if (colRefs is not null && otherType is not null)
             {
                 var colType = colRefs.Get(targetCol).Type;
-                if (colType is not null && (colType.Category != otherType.Category || HasDifferentCollation(colType, otherType)))
+                if (colType is not null && (colType.Category != otherType.Category || colType.IsMax != otherType.IsMax || HasDifferentCollation(colType, otherType)))
                 {
                     var dominantCollation = colType.IsStringFamily && otherType.IsStringFamily
                         ? TypeInference.ExpressionTypeInferencer.DominantCollation(colType.Collation, otherType.Collation)
                         : colType.Collation;
                     var outcome = ConversionModel.Compare(colType, otherType, dominantCollation, compatibilityLevel);
-                    if (outcome is { ColumnConverted: true, Decision.KeepsSeek: false })
+                    if (outcome is { ColumnConverted: true, Decision.KeepsSeek: false }
+                        || outcome is { ImplicitConversionFails: true })
                     {
                         return false;
+                    }
+
+                    if (isLike && !isPatternLiteral && outcome is { ColumnConverted: true, Decision.Seek: ConvertSeek.Dynamic })
+                    {
+                        return false;
+                    }
+
+                    if (outcome is { ColumnConverted: true, Decision.Seek: ConvertSeek.Dynamic }
+                        || outcome is { Decision.NeedsRuntimeRange: true })
+                    {
+                        needsResidual = true;
                     }
                 }
             }
@@ -624,28 +642,48 @@ internal static class EngineAccessHelper
                 }
             }
 
-            var unwrapped = UnwrapSeekColumn(coll.Child, targetCol, colRefs, otherType, compatibilityLevel, out var innerResidual);
+            var unwrapped = UnwrapSeekColumn(coll.Child, targetCol, colRefs, otherType, compatibilityLevel, out var innerResidual, isLike, isPatternLiteral);
             needsResidual = collateNeedsResidual || innerResidual;
             return unwrapped;
         }
 
         if (expr is ScaConvert cv && cv.Child is ScaColRef innerCol && innerCol.ColRef == targetCol)
         {
+            if (isLike)
+            {
+                return false;
+            }
+
             if (colRefs is not null)
             {
                 var colType = colRefs.Get(targetCol).Type;
                 if (colType is not null)
                 {
-                    if (cv.TargetType.Category == SqlTypeCategory.Date
-                        && colType.Category is SqlTypeCategory.DateTime or SqlTypeCategory.DateTime2 or SqlTypeCategory.SmallDateTime)
+                    if (!cv.IsImplicit)
                     {
-                        needsResidual = true;
+                        var explicitDecision = ConversionModel.ExplicitCompare(colType, cv.TargetType, otherType, compatibilityLevel);
+                        if (explicitDecision is not { KeepsSeek: true })
+                        {
+                            return false;
+                        }
+
+                        needsResidual = explicitDecision.Value.NeedsRuntimeRange || explicitDecision.Value.Seek == ConvertSeek.Dynamic;
                         return true;
                     }
 
                     var compareTarget = otherType ?? cv.TargetType;
-                    var outcome = ConversionModel.Compare(colType, compareTarget, colType.Collation, compatibilityLevel);
-                    return outcome is not { ColumnConverted: true, Decision.KeepsSeek: false };
+                    var dominantCollation = colType.IsStringFamily && compareTarget.IsStringFamily
+                        ? TypeInference.ExpressionTypeInferencer.DominantCollation(colType.Collation, compareTarget.Collation)
+                        : colType.Collation;
+                    var outcome = ConversionModel.Compare(colType, compareTarget, dominantCollation, compatibilityLevel);
+                    if (outcome is { ImplicitConversionFails: true } or { ColumnConverted: true, Decision.KeepsSeek: false })
+                    {
+                        return false;
+                    }
+
+                    needsResidual = outcome is { ColumnConverted: true, Decision.Seek: ConvertSeek.Dynamic }
+                        || outcome is { Decision.NeedsRuntimeRange: true };
+                    return true;
                 }
             }
 
@@ -747,17 +785,6 @@ internal static class EngineAccessHelper
             context.Memo.ColRefs,
             context.CeOptions.EffectiveCompatibilityLevel);
         if (seekPred is null)
-        {
-            return null;
-        }
-
-        if (HasPlanAffectingImplicitConvertOnSeekKeys(
-            index,
-            seekPred,
-            seekCtx.Get.ColumnBindings,
-            context.Memo.ColRefs,
-            context.CeOptions.EffectiveCompatibilityLevel,
-            context.Memo.Catalog))
         {
             return null;
         }

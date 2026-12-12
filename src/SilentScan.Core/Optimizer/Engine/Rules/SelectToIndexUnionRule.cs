@@ -80,14 +80,7 @@ public sealed class SelectToIndexUnionRule : IEngineRule
                     get.ColumnBindings,
                     context.Memo.ColRefs,
                     context.CeOptions.EffectiveCompatibilityLevel);
-                if (seekPred is null
-                    || EngineAccessHelper.HasPlanAffectingImplicitConvertOnSeekKeys(
-                        index,
-                        seekPred,
-                        get.ColumnBindings,
-                        context.Memo.ColRefs,
-                        context.CeOptions.EffectiveCompatibilityLevel,
-                        context.Memo.Catalog))
+                if (seekPred is null)
                 {
                     continue;
                 }

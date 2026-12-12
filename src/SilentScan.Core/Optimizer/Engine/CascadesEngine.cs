@@ -92,7 +92,7 @@ public static class CascadesEngine
                 activeRegistry, allowJoinCommute: false, allowBushy: false, allowMergeJoin: false,
                 forceHash: false, forceMerge: false, forceLoop: false, disableRowGoal: disableRowGoal,
                 forceOrderGroup: forceOrderGroup, forceHashGroup: forceHashGroup);
-            if (trivialPlan is not null && trivialPlan.Node.Cost.SubtreeCost < 0.1 && trivialPlan.Node.Cost.SubtreeCost <= costContext.CostThresholdForParallelism)
+            if (trivialPlan is not null && trivialPlan.Node.Cost.SubtreeCost <= costContext.CostThresholdForParallelism)
             {
                 return new OptimizationResult(trivialPlan.Node, OptimizationStage.TrivialPlan, false);
             }
