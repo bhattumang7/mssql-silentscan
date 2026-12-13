@@ -18,6 +18,7 @@ internal static class RuleDocStyle
         sb.Append(HtmlEncoder.Default.Encode(title)).Append("</title>\n");
         sb.Append("<meta name=\"description\" content=\"").Append(HtmlEncoder.Default.Encode(description)).Append("\">\n");
         sb.Append("<link rel=\"icon\" href=\"").Append(root).Append("favicon.svg\" type=\"image/svg+xml\">\n");
+        sb.Append("<link rel=\"apple-touch-icon\" href=\"").Append(root).Append("apple-touch-icon.png\">\n");
         sb.Append("""
             <meta name="theme-color" content="#08090c" media="(prefers-color-scheme: dark)">
             <meta name="theme-color" content="#fbfbfd" media="(prefers-color-scheme: light)">
@@ -34,7 +35,7 @@ internal static class RuleDocStyle
     {
         sb.Append("<a class=\"skip\" href=\"#main\">Skip to content</a>\n");
         sb.Append("<header class=\"topbar\">\n  <nav class=\"topbar-inner\" aria-label=\"Site\">\n");
-        sb.Append("    <a class=\"brand\" href=\"").Append(root).Append("index.html\"><span class=\"caret\" aria-hidden=\"true\"></span>silentscan</a>\n");
+        sb.Append("    <a class=\"brand\" href=\"").Append(root).Append("index.html\"><svg class=\"mark\" viewBox=\"0 2 48 36\" role=\"img\" aria-label=\"MsSQL\"><defs><linearGradient id=\"brand-g\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"#4d9bff\"/><stop offset=\"1\" stop-color=\"#1668e3\"/></linearGradient></defs><path d=\"M7 8C7 5.2 14.6 3 24 3s17 2.2 17 5v24c0 2.8-7.6 5-17 5S7 34.8 7 32z\" fill=\"url(#brand-g)\"/><ellipse cx=\"24\" cy=\"8\" rx=\"17\" ry=\"5\" fill=\"#7db6ff\"/><text x=\"24\" y=\"33\" text-anchor=\"middle\" font-family=\"IBM Plex Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace\" font-size=\"10\" font-weight=\"700\" letter-spacing=\"-0.4\" fill=\"#ffffff\">MsSQL</text><path class=\"halo\" d=\"M1.5 17H17L19.8 11.5L24 22L26.8 17H46.5\"/><path class=\"blip\" d=\"M1.5 17H17L19.8 11.5L24 22L26.8 17H46.5\"/></svg>silentscan</a>\n");
         sb.Append("    <a class=\"navlink\" href=\"").Append(root).Append("rules.html\"").Append(onCatalog ? " aria-current=\"page\"" : string.Empty).Append(">Rules</a>\n");
         sb.Append("    <a class=\"navlink\" href=\"").Append(RuleDocSite.SourceUrl).Append("\">GitHub</a>\n");
         sb.Append("  </nav>\n</header>\n");
@@ -148,13 +149,10 @@ internal static class RuleDocStyle
           margin-right: auto;
         }
         .brand:hover { text-decoration: none; }
-        .brand .caret {
-          width: 8px;
-          height: 16px;
-          border-radius: 2px;
-          background: linear-gradient(180deg, var(--signal-hi), var(--signal-lo));
-          box-shadow: 0 0 14px var(--signal-line);
-        }
+        .brand .mark { width: 44px; height: 33px; flex: none; overflow: visible; filter: drop-shadow(0 0 10px var(--signal-line)); }
+        .brand .mark path.halo, .brand .mark path.blip { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+        .brand .mark path.halo { stroke: var(--void); stroke-width: 3.6; }
+        .brand .mark path.blip { stroke: var(--alert); stroke-width: 1.8; }
         .navlink { color: var(--dim); font-size: 0.9rem; font-weight: 500; }
         .navlink:hover, .navlink[aria-current="page"] { color: var(--fg); text-decoration: none; }
         main {

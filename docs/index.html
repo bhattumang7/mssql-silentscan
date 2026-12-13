@@ -7,11 +7,15 @@
 <meta name="description" content="A free static analyzer for SQL Server / T-SQL. Rules read from your code and schema — no execution plan needed. Finds slower plans, wrong results and lost data before they reach production.">
 <link rel="canonical" href="https://umangbhatt.in/mssql-silentscan/">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <meta property="og:title" content="SilentScan — detect the bugs SQL Server never warns you about">
 <meta property="og:description" content="Free static analyzer for SQL Server / T-SQL. Rules read from code and schema — no execution plan needed. Runs locally and read-only.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://umangbhatt.in/mssql-silentscan/">
+<meta property="og:image" content="https://umangbhatt.in/mssql-silentscan/logo-512.png">
+<meta property="og:image:alt" content="SilentScan logo: an MsSQL database cylinder crossed by a flat trace with one spike">
 <meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://umangbhatt.in/mssql-silentscan/logo-512.png">
 <meta name="twitter:title" content="SilentScan — detect the bugs SQL Server never warns you about">
 <meta name="twitter:description" content="Free static analyzer for SQL Server / T-SQL. Rules read from code and schema — no execution plan needed.">
 <meta name="theme-color" content="#08090c" media="(prefers-color-scheme: dark)">
@@ -203,12 +207,10 @@
     margin-right: auto;
   }
   .brand:hover { text-decoration: none; }
-  .brand .caret {
-    width: 8px; height: 16px;
-    border-radius: 2px;
-    background: linear-gradient(180deg, var(--signal-hi), var(--signal-lo));
-    box-shadow: 0 0 14px var(--signal-line);
-  }
+  .brand .mark { width: 44px; height: 33px; flex: none; overflow: visible; filter: drop-shadow(0 0 10px var(--signal-line)); }
+  .brand .mark path.halo, .brand .mark path.blip { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+  .brand .mark path.halo { stroke: var(--void); stroke-width: 3.6; }
+  .brand .mark path.blip { stroke: var(--alert); stroke-width: 1.8; }
   .navlink { color: var(--dim); font-size: 0.895rem; font-weight: 500; transition: color 0.16s ease; }
   .navlink:hover { color: var(--fg); text-decoration: none; }
   @media (max-width: 660px) { .navlink.hide-sm { display: none; } .navbar { gap: 0.8rem; } .navlink { font-size: 0.84rem; } }
@@ -730,7 +732,7 @@
 <div class="navdock">
   <div class="wrap">
     <nav class="navbar surface" aria-label="Primary">
-      <a class="brand" href="#top"><span class="caret" aria-hidden="true"></span>silentscan</a>
+      <a class="brand" href="#top"><svg class="mark" viewBox="0 2 48 36" role="img" aria-label="MsSQL"><defs><linearGradient id="brand-g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4d9bff"/><stop offset="1" stop-color="#1668e3"/></linearGradient></defs><path d="M7 8C7 5.2 14.6 3 24 3s17 2.2 17 5v24c0 2.8-7.6 5-17 5S7 34.8 7 32z" fill="url(#brand-g)"/><ellipse cx="24" cy="8" rx="17" ry="5" fill="#7db6ff"/><text x="24" y="33" text-anchor="middle" font-family="IBM Plex Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" font-weight="700" letter-spacing="-0.4" fill="#ffffff">MsSQL</text><path class="halo" d="M1.5 17H17L19.8 11.5L24 22L26.8 17H46.5"/><path class="blip" d="M1.5 17H17L19.8 11.5L24 22L26.8 17H46.5"/></svg>silentscan</a>
       <a class="navlink" href="rules.html">Rules</a>
       <a class="navlink" href="compatibility-migration.html">Compat levels</a>
       <a class="navlink hide-sm" href="#loop">How it works</a>

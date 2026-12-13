@@ -1,3 +1,5 @@
+<p><img src="docs/logo.svg" alt="MsSQL SilentScan" width="250" height="48"></p>
+
 # SilentScan
 
 Static analyzer for SQL Server / T-SQL. It reads your code and your

@@ -117,13 +117,10 @@ a:focus-visible { outline: 2px solid var(--signal); outline-offset: 3px; }
   margin-right: auto;
 }
 .brand:hover { text-decoration: none; }
-.brand .caret {
-  width: 8px;
-  height: 16px;
-  border-radius: 2px;
-  background: linear-gradient(180deg, var(--signal-hi), var(--signal-lo));
-  box-shadow: 0 0 14px var(--signal-line);
-}
+.brand .mark { width: 44px; height: 33px; flex: none; overflow: visible; filter: drop-shadow(0 0 10px var(--signal-line)); }
+.brand .mark path.halo, .brand .mark path.blip { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.brand .mark path.halo { stroke: var(--void); stroke-width: 3.6; }
+.brand .mark path.blip { stroke: var(--alert); stroke-width: 1.8; }
 .navlink { color: var(--dim); font-size: 0.9rem; font-weight: 500; }
 .navlink:hover, .navlink[aria-current="page"] { color: var(--fg); text-decoration: none; }
 @media (max-width: 520px) { .topbar-inner { gap: 0.9rem; } .navlink { font-size: 0.84rem; } }
