@@ -118,18 +118,12 @@ public sealed record ConstraintInterval(ConstraintBound Low, ConstraintBound Hig
     public ConstraintInterval? Intersect(ConstraintInterval other)
     {
         var lowCmp = Low.CompareTo(other.Low);
-        var maxLow = lowCmp > 0
-            ? Low
-            : lowCmp < 0
-                ? other.Low
-                : Low with { IsInclusive = Low.IsInclusive && other.Low.IsInclusive };
+        var tiedLow = lowCmp < 0 ? other.Low : Low with { IsInclusive = Low.IsInclusive && other.Low.IsInclusive };
+        var maxLow = lowCmp > 0 ? Low : tiedLow;
 
         var highCmp = High.CompareTo(other.High);
-        var minHigh = highCmp < 0
-            ? High
-            : highCmp > 0
-                ? other.High
-                : High with { IsInclusive = High.IsInclusive && other.High.IsInclusive };
+        var tiedHigh = highCmp > 0 ? other.High : High with { IsInclusive = High.IsInclusive && other.High.IsInclusive };
+        var minHigh = highCmp < 0 ? High : tiedHigh;
 
         var candidate = new ConstraintInterval(maxLow, minHigh);
         return candidate.IsEmpty ? null : candidate;
@@ -365,13 +359,10 @@ public sealed class ConstraintDomain
         foreach (var iv in _intervals)
         {
             var covered = false;
-            foreach (var targetIv in target._intervals)
+            foreach (var targetIv in target._intervals.Where(targetIv => targetIv.Contains(iv)))
             {
-                if (targetIv.Contains(iv))
-                {
-                    covered = true;
-                    break;
-                }
+                covered = true;
+                break;
             }
 
             if (!covered)
@@ -410,11 +401,8 @@ public sealed class ConstraintDomain
             if (prev.CanMergeWith(cur))
             {
                 var highCmp = prev.High.CompareTo(cur.High);
-                var maxHigh = highCmp > 0
-                    ? prev.High
-                    : highCmp < 0
-                        ? cur.High
-                        : prev.High with { IsInclusive = prev.High.IsInclusive || cur.High.IsInclusive };
+                var tiedOrLower = highCmp < 0 ? cur.High : prev.High with { IsInclusive = prev.High.IsInclusive || cur.High.IsInclusive };
+                var maxHigh = highCmp > 0 ? prev.High : tiedOrLower;
                 merged[^1] = new ConstraintInterval(prev.Low, maxHigh);
             }
             else

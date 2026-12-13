@@ -830,7 +830,7 @@ public sealed class OptimizerIrUnitTests
         var memo = new EngineMemo(colTable, catalog);
         var rootGroupId = memo.InsertRelOp(apply, ceOpts);
         var rootExpr = memo.GetGroup(rootGroupId).Expressions[0];
-        var ctx = new EngineRuleContext(memo, rootGroupId, EngineStage.Search1, ceOpts, CostModelContext.Serial(160),
+        var ctx = new EngineRuleContext(memo, rootGroupId, EngineStages.Search1, ceOpts, CostModelContext.Serial(160),
             new RequiredProperties(EquatableList<ColRefSortKey>.Empty, false), true, true, false, true, true, true, (_, _) => null);
 
         var substitutes = new ApplyDecorrelationRule().Apply(rootExpr, ctx).ToList();
@@ -872,7 +872,7 @@ public sealed class OptimizerIrUnitTests
         var memo = new EngineMemo(colTable, catalog);
         var rootGroupId = memo.InsertRelOp(gb, ceOpts);
         var rootExpr = memo.GetGroup(rootGroupId).Expressions[0];
-        var ctx = new EngineRuleContext(memo, rootGroupId, EngineStage.Search1, ceOpts, CostModelContext.Serial(160),
+        var ctx = new EngineRuleContext(memo, rootGroupId, EngineStages.Search1, ceOpts, CostModelContext.Serial(160),
             new RequiredProperties(EquatableList<ColRefSortKey>.Empty, false), true, true, false, true, true, true, (_, _) => null);
 
         var substitutes = new GbAggBeforeJoinRule().Apply(rootExpr, ctx).ToList();
@@ -1336,7 +1336,7 @@ public sealed class OptimizerIrUnitTests
         var fojGroupId = memo.InsertRelOp(foj, ce170);
         var fojGroup = memo.GetGroup(fojGroupId);
         var ruleCtx = new EngineRuleContext(
-            memo, fojGroupId, EngineStage.Search2, ce170, costCtx,
+            memo, fojGroupId, EngineStages.Search2, ce170, costCtx,
             RequiredProperties.AnySerial, true, true, true,
             false, false, false, (_, _) => null);
         var fojSub = Assert.Single(new FojToLojUnionLasjRule().Apply(fojGroup.Expressions[0], ruleCtx));
@@ -1470,7 +1470,7 @@ public sealed class OptimizerIrUnitTests
         var costCtx = CostModelContext.From(catalog, statementMaxDop: 4);
         var memo = new EngineMemo(colTable, catalog);
         EngineRuleContext MakeCtx(int gid, RequiredProperties? req = null) =>
-            new(memo, gid, EngineStage.Search1, ce170, costCtx, req ?? RequiredProperties.AnySerial, true, true, true, false, false, false, (_, _) => null);
+            new(memo, gid, EngineStages.Search1, ce170, costCtx, req ?? RequiredProperties.AnySerial, true, true, true, false, false, false, (_, _) => null);
 
         var selOrdersId = memo.CreateOrGetSelectGroup(
             memo.InsertRelOp(oGet, ce170),
@@ -1575,7 +1575,7 @@ public sealed class OptimizerIrUnitTests
         var orSelId = memo.CreateOrGetSelectGroup(memo.InsertRelOp(oGet, ce170), new RelSelect(oGet, orPred), ce170);
         var unionSub = Assert.Single(new SelectToIndexUnionRule().Apply(
             memo.GetGroup(orSelId).Expressions[0],
-            new EngineRuleContext(memo, orSelId, EngineStage.Search1, ce170, costCtx, RequiredProperties.AnySerial, true, true, true, false, false, false, (_, _) => null)));
+            new EngineRuleContext(memo, orSelId, EngineStages.Search1, ce170, costCtx, RequiredProperties.AnySerial, true, true, true, false, false, false, (_, _) => null)));
         var nlRoot = unionSub.PhysicalPlan!.Node;
         var dedupNode = nlRoot.Kind == PhysicalOperatorKind.NestedLoopsJoin ? nlRoot.Children[0] : nlRoot;
         var concatNode = dedupNode.Children[0];
@@ -1585,7 +1585,7 @@ public sealed class OptimizerIrUnitTests
         var joinId = memo.InsertRelOp(innerJoin, ce170);
         var mergeSubs = new JoinToMergeJoinRule().Apply(
             memo.GetGroup(joinId).Expressions[0],
-            new EngineRuleContext(memo, joinId, EngineStage.Search1, ce170, costCtx,
+            new EngineRuleContext(memo, joinId, EngineStages.Search1, ce170, costCtx,
                 new RequiredProperties(EquatableList.Of(new ColRefSortKey(oReg, Descending: true)), Parallel: false),
                 true, true, true, false, false, false,
                 (_, req) => new DeliveredPlan(
@@ -1597,7 +1597,7 @@ public sealed class OptimizerIrUnitTests
         var hashRule = new JoinToHashJoinRule();
         _ = hashRule.Apply(
             memo.GetGroup(joinId).Expressions[0],
-            new EngineRuleContext(memo, joinId, EngineStage.Search1, ce170, CostModelContext.Serial(170),
+            new EngineRuleContext(memo, joinId, EngineStages.Search1, ce170, CostModelContext.Serial(170),
                 new RequiredProperties(EquatableList<ColRefSortKey>.Empty, false, RowGoal: 10.0),
                 true, true, true, false, false, false,
                 (gid, req) =>
@@ -1617,7 +1617,7 @@ public sealed class OptimizerIrUnitTests
         var adapt140Ctx = new EngineRuleContext(
             memo,
             rowstoreJoinId,
-            EngineStage.Search1,
+            EngineStages.Search1,
             CardinalityModelOptions.New(140),
             new CostModelContext(4, 5, 1024 * 1024 * 1024, CompatibilityLevel: 140, BatchModeEnabled: true),
             RequiredProperties.AnySerial, true, true, true, false, false, false, (_, _) => null);
@@ -1629,7 +1629,7 @@ public sealed class OptimizerIrUnitTests
         var decJoinId = memo.InsertRelOp(decJoin, ce170);
         Assert.Empty(new BitmapFilterPushdownRule().Apply(
             memo.GetGroup(decJoinId).Expressions[0],
-            new EngineRuleContext(memo, decJoinId, EngineStage.Search1, ce170,
+            new EngineRuleContext(memo, decJoinId, EngineStages.Search1, ce170,
                 new CostModelContext(4, 5, 1024 * 1024 * 1024, CompatibilityLevel: 170, BatchModeEnabled: false),
                 RequiredProperties.AnyParallel, true, true, true, false, false, false, (_, _) => null)));
 
@@ -1638,7 +1638,7 @@ public sealed class OptimizerIrUnitTests
         var unionId = memo.InsertRelOp(unionAll, ce170);
         var unionMergeSubs = new UnionAllToConcatRule().Apply(
             memo.GetGroup(unionId).Expressions[0],
-            new EngineRuleContext(memo, unionId, EngineStage.Search1, ce170, CostModelContext.Serial(170),
+            new EngineRuleContext(memo, unionId, EngineStages.Search1, ce170, CostModelContext.Serial(170),
                 new RequiredProperties(EquatableList.Of(new ColRefSortKey(uOut)), false),
                 true, true, true, false, false, false,
                 (_, req) => new DeliveredPlan(
@@ -1658,7 +1658,7 @@ public sealed class OptimizerIrUnitTests
         EquatableList<ColRefSortKey>? reqPassedToChild = null;
         var projSub = Assert.Single(new ProjectToComputeScalarRule().Apply(
             memo.GetGroup(aliasProjId).Expressions[0],
-            new EngineRuleContext(memo, aliasProjId, EngineStage.Search1, ce170, CostModelContext.Serial(170),
+            new EngineRuleContext(memo, aliasProjId, EngineStages.Search1, ce170, CostModelContext.Serial(170),
                 new RequiredProperties(EquatableList.Of(new ColRefSortKey(aliasReg)), false),
                 true, true, true, false, false, false,
                 (_, req) =>

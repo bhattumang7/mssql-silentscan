@@ -12,7 +12,7 @@ public sealed class TopOverSortToTopNSortRule : IEngineRule
 
     public EngineRuleKind Kind => EngineRuleKind.Implementation;
 
-    public EngineStage Stages => EngineStage.TrivialPlan | EngineStage.AllSearch;
+    public EngineStages Stages => EngineStages.TrivialPlan | EngineStages.AllSearch;
 
     public int Promise(EngineGroupExpr expr, EngineRuleContext context) => 18;
 
@@ -87,11 +87,7 @@ public sealed class TopOverSortToTopNSortRule : IEngineRule
                     innerGroup.EstimatedRows,
                     innerGroup.AverageRowBytes,
                     ctx,
-                    new SortOptions(IsTopNSort: true, TopN: childGoal));
-                var sortKeys = sort.OrderBy
-                    .Select(k => new SortKey(context.Memo.ColRefs.Get(k.ColRef).BaseColumnName ?? context.Memo.ColRefs.Get(k.ColRef).DebugName, k.Descending))
-                    .ToList();
-                var topNSortNode = new PhysicalPlanNode(
+                    new SortOptions(IsTopNSort: true, TopN: childGoal));                var topNSortNode = new PhysicalPlanNode(
                     PhysicalOperatorKind.Sort,
                     $"Sort (TopN {childGoal})",
                     group.EstimatedRows,

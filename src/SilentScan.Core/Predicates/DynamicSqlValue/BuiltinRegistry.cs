@@ -6,9 +6,23 @@ namespace SilentScan.Core.Predicates.DynamicSqlValue;
 
 public static class BuiltinRegistry
 {
+    private const string NullArgument = "non-literal-expression:null-argument";
+
     private const string NegativeLength = "non-literal-expression:negative-length";
     private const string SymbolicValueInFunctionArgument = "symbolic-value-in-function-argument";
     private const string NonLiteralFunctionCall = "non-literal-expression:function-call";
+
+    private static BuiltinFoldResult PassThroughNonNegativeLength(BuiltinCall call, string negativeReason)
+    {
+        if (call.Arguments.Count != 2)
+        {
+            return new BuiltinFoldResult.Fail(NonLiteralFunctionCall);
+        }
+
+        return call.Arguments[1] is BuiltinArgument.Number { Value: < 0 }
+            ? new BuiltinFoldResult.Fail(negativeReason)
+            : PassThroughSourceType(call, call.Arguments[1]);
+    }
 
     private static readonly Dictionary<string, BuiltinSpec> Specs = BuildSpecs().ToDictionary(s => s.Name, StringComparer.OrdinalIgnoreCase);
 
@@ -66,7 +80,7 @@ public static class BuiltinRegistry
 
         if (source is BuiltinArgument.Null)
         {
-            return new BuiltinFoldResult.Fail("non-literal-expression:null-argument");
+            return new BuiltinFoldResult.Fail(NullArgument);
         }
 
         if (!TryConcreteText(source, out var input))
@@ -266,7 +280,7 @@ public static class BuiltinRegistry
 
     private static BuiltinFoldResult.Fail NullOrNonLiteral(IEnumerable<BuiltinArgument> arguments) =>
         arguments.Any(a => a is BuiltinArgument.Null)
-            ? new BuiltinFoldResult.Fail("non-literal-expression:null-argument")
+            ? new BuiltinFoldResult.Fail(NullArgument)
             : new BuiltinFoldResult.Fail(NonLiteralFunctionCall);
 
     private static BuiltinFoldResult.Fail UnresolvedOrGeneric(IEnumerable<BuiltinArgument> arguments) =>
@@ -341,11 +355,7 @@ public static class BuiltinRegistry
             return BuiltinFoldResult.OkText(repeated, call.Site);
         },
 
-        HoleTransfer: call => call.Arguments.Count != 2
-            ? new BuiltinFoldResult.Fail(NonLiteralFunctionCall)
-            : call.Arguments[1] is BuiltinArgument.Number { Value: < 0 }
-                ? new BuiltinFoldResult.Fail("non-literal-expression:replicate-negative-count")
-                : PassThroughSourceType(call, call.Arguments[1]),
+        HoleTransfer: call => PassThroughNonNegativeLength(call, "non-literal-expression:replicate-negative-count"),
         ReturnType: null,
         ReturnKind: default,
         UnconditionalFailReason: null);
@@ -541,7 +551,8 @@ public static class BuiltinRegistry
             var escapes = SilentScan.Core.Common.UnistrEscapeParser.ParseEscapes(s, escapeChar);
             var sb = new System.Text.StringBuilder(s.Length);
             var escapeIdx = 0;
-            for (var i = 0; i < s.Length; i++)
+            var i = -1;
+            while (++i < s.Length)
             {
                 if (escapeIdx < escapes.Count && escapes[escapeIdx].StartIndex == i)
                 {
@@ -698,7 +709,7 @@ public static class BuiltinRegistry
             if (call.Arguments[0] is BuiltinArgument.Null)
             {
                 return call.Arguments[1] is BuiltinArgument.Null
-                    ? new BuiltinFoldResult.Fail("non-literal-expression:null-argument")
+                    ? new BuiltinFoldResult.Fail(NullArgument)
                     : FoldSelectedArgument(call.Arguments[1], call.Site);
             }
 
@@ -707,9 +718,7 @@ public static class BuiltinRegistry
                 : new BuiltinFoldResult.Fail(NonLiteralFunctionCall);
         },
         HoleTransfer: call => call.Arguments.Count == 2
-            ? call.Arguments[0] is BuiltinArgument.Null
-                ? FoldSelectedArgument(call.Arguments[1], call.Site)
-                : FoldSelectedArgument(call.Arguments[0], call.Site)
+            ? FoldSelectedArgument(call.Arguments[call.Arguments[0] is BuiltinArgument.Null ? 1 : 0], call.Site)
             : new BuiltinFoldResult.Fail(NonLiteralFunctionCall),
         ReturnType: null,
         ReturnKind: default,
@@ -732,7 +741,7 @@ public static class BuiltinRegistry
 
         if (call.Arguments[0] is BuiltinArgument.Null)
         {
-            return new BuiltinFoldResult.Fail("non-literal-expression:null-argument");
+            return new BuiltinFoldResult.Fail(NullArgument);
         }
 
         if (call.Arguments[0] is not BuiltinArgument.Number { Value: var index })
@@ -794,11 +803,7 @@ public static class BuiltinRegistry
                 : BuiltinFoldResult.OkText(slice(input, Math.Min(length, input.Length)), call.Site);
         },
 
-        HoleTransfer: call => call.Arguments.Count != 2
-            ? new BuiltinFoldResult.Fail(NonLiteralFunctionCall)
-            : call.Arguments[1] is BuiltinArgument.Number { Value: < 0 }
-                ? new BuiltinFoldResult.Fail(NegativeLength)
-                : PassThroughSourceType(call, call.Arguments[1]),
+        HoleTransfer: call => PassThroughNonNegativeLength(call, NegativeLength),
         ReturnType: null,
         ReturnKind: default,
         UnconditionalFailReason: null);

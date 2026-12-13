@@ -12,7 +12,7 @@ public sealed class FojToLojUnionLasjRule : IEngineRule
 
     public EngineRuleKind Kind => EngineRuleKind.Exploration;
 
-    public EngineStage Stages => EngineStage.Search2;
+    public EngineStages Stages => EngineStages.Search2;
 
     public int Promise(EngineGroupExpr expr, EngineRuleContext context) => 7;
 
@@ -42,7 +42,7 @@ public sealed class FojToLojUnionLasjRule : IEngineRule
         var lojGroupId = context.Memo.CreateOrGetJoinGroup(leftSpoolId, rightSpoolId, loj, context.CeOptions);
 
         var swappedPreds = EquatableList.From(
-            join.Predicates.Select(p => new JoinColPredicate(p.RightCol, p.LeftCol, ScalarOp.FlipComparison(p.Operator), p.IsNullSafeEqual)));
+            join.Predicates.Select(p => new JoinColPredicate(LeftCol: p.RightCol, RightCol: p.LeftCol, ScalarOp.FlipComparison(p.Operator), p.IsNullSafeEqual)));
         var lasj = new RelJoin(rightSpool, leftSpool, JoinKind.LeftAntiSemi, swappedPreds, join.ResidualPredicate);
         var lasjGroupId = context.Memo.CreateOrGetJoinGroup(rightSpoolId, leftSpoolId, lasj, context.CeOptions);
 

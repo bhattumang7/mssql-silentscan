@@ -35,12 +35,9 @@ public static class EngineHistogramCalculator
     {
         ArgumentNullException.ThrowIfNull(stat);
         var list = new List<CatalogHistogramStep>(stat.HistogramSteps.Count);
-        foreach (var step in stat.HistogramSteps)
+        foreach (var step in stat.HistogramSteps.Where(step => step.RangeHighKey is not null))
         {
-            if (step.RangeHighKey is not null)
-            {
-                list.Add(step);
-            }
+            list.Add(step);
         }
 
         return list;

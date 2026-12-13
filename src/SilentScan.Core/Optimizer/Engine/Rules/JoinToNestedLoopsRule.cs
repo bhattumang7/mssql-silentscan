@@ -13,7 +13,7 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
 
     public EngineRuleKind Kind => EngineRuleKind.Implementation;
 
-    public EngineStage Stages => EngineStage.AllSearch;
+    public EngineStages Stages => EngineStages.AllSearch;
 
     public int Promise(EngineGroupExpr expr, EngineRuleContext context) =>
         context.ForceLoop ? 30 : 12;

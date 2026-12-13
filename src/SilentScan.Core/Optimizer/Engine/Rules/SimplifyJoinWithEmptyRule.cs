@@ -11,13 +11,13 @@ public sealed class SimplifyJoinWithEmptyRule : IEngineRule
 
     public EngineRuleKind Kind => EngineRuleKind.Exploration;
 
-    public EngineStage Stages => EngineStage.Search0 | EngineStage.Search1 | EngineStage.Search2;
+    public EngineStages Stages => EngineStages.Search0 | EngineStages.Search1 | EngineStages.Search2;
 
     public int Promise(EngineGroupExpr expr, EngineRuleContext context) => 15;
 
     public bool Matches(EngineGroupExpr expr, EngineRuleContext context)
     {
-        if (expr.Op is not RelJoin join || expr.ChildGroupIds.Count != 2)
+        if (expr.Op is not RelJoin || expr.ChildGroupIds.Count != 2)
         {
             return false;
         }

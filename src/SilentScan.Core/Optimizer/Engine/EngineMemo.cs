@@ -57,7 +57,7 @@ public sealed class EngineGroup
 
     public List<EngineGroupExpr> Expressions { get; } = [];
 
-    public Dictionary<(RequiredProperties Required, EngineStage Stage), EngineWinner> Winners { get; } = [];
+    public Dictionary<(RequiredProperties Required, EngineStages Stage), EngineWinner> Winners { get; } = [];
 
     public bool TryAddExpression(EngineGroupExpr expr)
     {
@@ -75,7 +75,7 @@ public sealed class EngineMemo
 {
     private readonly List<EngineGroup> _groups = [];
     private readonly Dictionary<EngineGroupExpr, int> _exprToGroup = [];
-    private readonly HashSet<(int GroupId, EngineGroupExpr Expr, int RuleId, EngineStage Stage)> _firedRules = [];
+    private readonly HashSet<(int GroupId, EngineGroupExpr Expr, int RuleId, EngineStages Stage)> _firedRules = [];
 
     public EngineMemo(ColRefTable colRefs, DatabaseCatalog? catalog = null)
     {
@@ -91,7 +91,7 @@ public sealed class EngineMemo
 
     public EngineGroup GetGroup(int groupId) => _groups[groupId];
 
-    public bool MarkRuleFired(int groupId, EngineGroupExpr expr, int ruleId, EngineStage stage) =>
+    public bool MarkRuleFired(int groupId, EngineGroupExpr expr, int ruleId, EngineStages stage) =>
         _firedRules.Add((groupId, expr, ruleId, stage));
 
     public int InsertRelOp(RelOp op, CardinalityModelOptions ceOptions)

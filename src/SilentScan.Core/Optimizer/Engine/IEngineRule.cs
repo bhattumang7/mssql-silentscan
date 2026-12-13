@@ -11,7 +11,7 @@ public sealed class EngineRuleContext
     public EngineRuleContext(
         EngineMemo memo,
         int groupId,
-        EngineStage stage,
+        EngineStages stage,
         CardinalityModelOptions ceOptions,
         CostModelContext costContext,
         RequiredProperties requiredProperties,
@@ -48,7 +48,7 @@ public sealed class EngineRuleContext
 
     public int GroupId { get; }
 
-    public EngineStage Stage { get; }
+    public EngineStages Stage { get; }
 
     public CardinalityModelOptions CeOptions { get; }
 
@@ -95,7 +95,7 @@ public interface IEngineRule
 
     EngineRuleKind Kind { get; }
 
-    EngineStage Stages { get; }
+    EngineStages Stages { get; }
 
     bool Matches(EngineGroupExpr expr, EngineRuleContext context);
 

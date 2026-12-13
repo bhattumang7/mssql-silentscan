@@ -10,7 +10,7 @@ public sealed class PullProjectOverTopRule : IEngineRule
 
     public EngineRuleKind Kind => EngineRuleKind.Exploration;
 
-    public EngineStage Stages => EngineStage.Search0 | EngineStage.Search1 | EngineStage.Search2;
+    public EngineStages Stages => EngineStages.Search0 | EngineStages.Search1 | EngineStages.Search2;
 
     public int Promise(EngineGroupExpr expr, EngineRuleContext context) => 11;
 

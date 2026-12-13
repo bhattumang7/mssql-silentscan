@@ -30,12 +30,15 @@ internal static class EngineAccessHelper
             ? table.DataPageCount.Value
             : Math.Max(1.0, Math.Ceiling(rows / 100.0));
 
-    public static double EstimateIndexPages(CatalogTable table, CatalogIndex index, double tablePages) =>
-        index.PageCount is > 0
-            ? index.PageCount.Value
-            : index.IsClustered
-                ? tablePages
-                : Math.Max(1.0, Math.Ceiling(tablePages * 0.25));
+    public static double EstimateIndexPages(CatalogTable table, CatalogIndex index, double tablePages)
+    {
+        if (index.PageCount is > 0)
+        {
+            return index.PageCount.Value;
+        }
+
+        return index.IsClustered ? tablePages : Math.Max(1.0, Math.Ceiling(tablePages * 0.25));
+    }
 
     public static EquatableList<ColRefSortKey> GetIndexOrder(CatalogIndex index, IReadOnlyList<ColumnBinding> bindings)
     {
@@ -45,14 +48,11 @@ internal static class EngineAccessHelper
             var colName = index.KeyColumns[i];
             var found = false;
             ColRefId colRef = default;
-            foreach (var b in bindings)
+            foreach (var b in bindings.Where(b => string.Equals(b.ColumnName, colName, StringComparison.OrdinalIgnoreCase)))
             {
-                if (string.Equals(b.ColumnName, colName, StringComparison.OrdinalIgnoreCase))
-                {
-                    colRef = b.ColRef;
-                    found = true;
-                    break;
-                }
+                colRef = b.ColRef;
+                found = true;
+                break;
             }
 
             if (!found)
@@ -117,13 +117,9 @@ internal static class EngineAccessHelper
     {
         foreach (var keyColName in index.KeyColumns)
         {
-            foreach (var b in bindings)
+            foreach (var b in bindings.Where(b => string.Equals(b.ColumnName, keyColName, StringComparison.OrdinalIgnoreCase) && ScalarTypeBinder.HasPlanAffectingImplicitConvertOnColumn(seekPred, b.ColRef, colRefs, compatibilityLevel, catalog)))
             {
-                if (string.Equals(b.ColumnName, keyColName, StringComparison.OrdinalIgnoreCase)
-                    && ScalarTypeBinder.HasPlanAffectingImplicitConvertOnColumn(seekPred, b.ColRef, colRefs, compatibilityLevel, catalog))
-                {
-                    return true;
-                }
+                return true;
             }
         }
 
@@ -455,7 +451,7 @@ internal static class EngineAccessHelper
         needsResidual = false;
         switch (pred)
         {
-            case ScaIsNull { IsNotNull: false } isNull when UnwrapColRef(isNull.Child, colRef, colRefs, out _):
+            case ScaIsNull { IsNotNull: false } isNull when UnwrapColRef(isNull.Child, colRef, out _):
                 isSingleEquality = true;
                 pointCount = 1;
                 return true;
@@ -538,7 +534,7 @@ internal static class EngineAccessHelper
                 needsResidual = lowResidual || highResidual;
                 return true;
 
-            case ScaIsNull { IsNotNull: true } isNotNull when UnwrapColRef(isNotNull.Child, colRef, colRefs, out _):
+            case ScaIsNull { IsNotNull: true } isNotNull when UnwrapColRef(isNotNull.Child, colRef, out _):
                 return true;
 
             case ScaLike { IsNot: false } lk
@@ -693,7 +689,7 @@ internal static class EngineAccessHelper
         return false;
     }
 
-    private static bool UnwrapColRef(ScalarOp expr, ColRefId targetCol, ColRefTable? colRefs, out bool hadCollate)
+    private static bool UnwrapColRef(ScalarOp expr, ColRefId targetCol, out bool hadCollate)
     {
         hadCollate = false;
         while (expr is ScaCollate coll)
@@ -828,7 +824,7 @@ public abstract class SelectExplorationRuleBase : IEngineRule
 
     public EngineRuleKind Kind => EngineRuleKind.Exploration;
 
-    public EngineStage Stages => EngineStage.AllSearch;
+    public EngineStages Stages => EngineStages.AllSearch;
 
     public abstract int Promise(EngineGroupExpr expr, EngineRuleContext context);
 

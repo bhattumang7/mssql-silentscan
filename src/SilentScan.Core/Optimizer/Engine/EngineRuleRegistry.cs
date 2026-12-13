@@ -15,7 +15,7 @@ public sealed class EngineRuleRegistry
         _rules.Add(rule);
     }
 
-    public List<IEngineRule> GetMatchingRules(EngineGroupExpr expr, EngineRuleKind kind, EngineStage stage, EngineRuleContext context)
+    public List<IEngineRule> GetMatchingRules(EngineGroupExpr expr, EngineRuleKind kind, EngineStages stage, EngineRuleContext context)
     {
         var list = new List<IEngineRule>();
         foreach (var rule in _rules)

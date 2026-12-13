@@ -5,10 +5,12 @@ namespace SilentScan.Core.Lineage;
 
 internal static class GlobalFunctionRowsets
 {
+    private const string ValueColumn = "value";
+
     public static List<ResolvedColumn> OpenJsonDefaultColumns() =>
     [
         new("key", new ColumnProvenance.Declared(new SqlType(SqlTypeCategory.NVarChar, Length: 4000))),
-        new("value", new ColumnProvenance.Declared(new SqlType(SqlTypeCategory.NVarChar, IsMax: true))),
+        new(ValueColumn, new ColumnProvenance.Declared(new SqlType(SqlTypeCategory.NVarChar, IsMax: true))),
         new("type", new ColumnProvenance.Declared(new SqlType(SqlTypeCategory.TinyInt))),
     ];
 
@@ -37,7 +39,7 @@ internal static class GlobalFunctionRowsets
         if (string.Equals(name, "STRING_SPLIT", StringComparison.OrdinalIgnoreCase) && parameters.Count is 2 or 3)
         {
             var secondArgument = resolveArgument(parameters[1]);
-            columns = [new("value", ProvenanceOf(firstArgument is { IsStringFamily: true } text ? SplitValue(text, secondArgument) : null, "STRING_SPLIT input type"))];
+            columns = [new(ValueColumn, ProvenanceOf(firstArgument is { IsStringFamily: true } text ? SplitValue(text, secondArgument) : null, "STRING_SPLIT input type"))];
             if (parameters.Count == 3 && parameters[2] is not NullLiteral && Common.IntegerLiterals.ValueOf(parameters[2]) is not 0)
             {
                 columns.Add(new("ordinal", new ColumnProvenance.Declared(new SqlType(SqlTypeCategory.BigInt))));
@@ -48,7 +50,7 @@ internal static class GlobalFunctionRowsets
             var stopType = resolveArgument(parameters[1]);
             var stepType = parameters.Count == 3 ? resolveArgument(parameters[2]) : null;
             var seriesType = ResolveGenerateSeriesType(firstArgument, stopType, stepType);
-            columns = [new("value", ProvenanceOf(seriesType, "GENERATE_SERIES start type"))];
+            columns = [new(ValueColumn, ProvenanceOf(seriesType, "GENERATE_SERIES start type"))];
         }
         else if (string.Equals(name, "REGEXP_MATCHES", StringComparison.OrdinalIgnoreCase) && parameters.Count is >= 2 and <= 5)
         {
@@ -65,13 +67,13 @@ internal static class GlobalFunctionRowsets
         {
             columns =
             [
-                new("value", ProvenanceOf(firstArgument is { IsStringFamily: true } text ? text : null, "REGEXP_SPLIT_TO_TABLE input type")),
+                new(ValueColumn, ProvenanceOf(firstArgument is { IsStringFamily: true } text ? text : null, "REGEXP_SPLIT_TO_TABLE input type")),
                 new("ordinal", new ColumnProvenance.Declared(new SqlType(SqlTypeCategory.BigInt))),
             ];
         }
         else if (string.Equals(name, "UNPACK_INT", StringComparison.OrdinalIgnoreCase) && parameters.Count == 1)
         {
-            columns = [new("value", new ColumnProvenance.Declared(new SqlType(SqlTypeCategory.Int)))];
+            columns = [new(ValueColumn, new ColumnProvenance.Declared(new SqlType(SqlTypeCategory.Int)))];
         }
 
         return columns is null ? null : new ResolvedRelation(QualifiedName: null, columns);

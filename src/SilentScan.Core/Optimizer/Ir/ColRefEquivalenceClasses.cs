@@ -73,12 +73,9 @@ public sealed class ColRefEquivalenceClasses
             return true;
         }
 
-        foreach (var eqClass in _classes)
+        foreach (var eqClass in _classes.Where(eqClass => eqClass.Contains(left)))
         {
-            if (eqClass.Contains(left))
-            {
-                return eqClass.Contains(right);
-            }
+            return eqClass.Contains(right);
         }
 
         return false;
@@ -86,12 +83,9 @@ public sealed class ColRefEquivalenceClasses
 
     public ColRefSet GetClass(ColRefId id)
     {
-        foreach (var eqClass in _classes)
+        foreach (var eqClass in _classes.Where(eqClass => eqClass.Contains(id)))
         {
-            if (eqClass.Contains(id))
-            {
-                return eqClass;
-            }
+            return eqClass;
         }
 
         return ColRefSet.Singleton(id);

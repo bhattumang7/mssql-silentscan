@@ -303,58 +303,6 @@ public static class SampleDataStatisticsReader
         command.Parameters.AddWithValue(name, value);
     }
 
-    private static int CompareValues(object left, object right)
-    {
-        if (left is byte[] leftBytes && right is byte[] rightBytes)
-        {
-            var minLen = Math.Min(leftBytes.Length, rightBytes.Length);
-            for (var i = 0; i < minLen; i++)
-            {
-                var diff = leftBytes[i].CompareTo(rightBytes[i]);
-                if (diff != 0)
-                {
-                    return diff;
-                }
-            }
-
-            return leftBytes.Length.CompareTo(rightBytes.Length);
-        }
-
-        if (left.GetType() == right.GetType() && left is IComparable comparable)
-        {
-            return comparable.CompareTo(right);
-        }
-
-        if (IsNumeric(left) && IsNumeric(right))
-        {
-            try
-            {
-                return Convert.ToDecimal(left, CultureInfo.InvariantCulture)
-                    .CompareTo(Convert.ToDecimal(right, CultureInfo.InvariantCulture));
-            }
-            catch (OverflowException)
-            {
-                return Convert.ToDouble(left, CultureInfo.InvariantCulture)
-                    .CompareTo(Convert.ToDouble(right, CultureInfo.InvariantCulture));
-            }
-        }
-
-        if (left is DateTime leftDt && right is DateTime rightDt)
-        {
-            return leftDt.CompareTo(rightDt);
-        }
-
-        if (left is DateTimeOffset leftDto && right is DateTimeOffset rightDto)
-        {
-            return leftDto.CompareTo(rightDto);
-        }
-
-        return string.Compare(
-            Convert.ToString(left, CultureInfo.InvariantCulture),
-            Convert.ToString(right, CultureInfo.InvariantCulture),
-            StringComparison.Ordinal);
-    }
-
     private static bool IsNumeric(object value) =>
         value is byte or sbyte or short or ushort or int or uint or long or ulong or float or double or decimal;
 }

@@ -108,7 +108,7 @@ public sealed class OperatorTypeDerivationOracleTests(OperatorTypeDerivationFixt
 
             await using var controlCmd = new SqlCommand("DECLARE @x BIT = 1; SELECT ~@x;", connection);
             var controlResult = await controlCmd.ExecuteScalarAsync();
-            Assert.Equal(false, controlResult);
+            Assert.False(Assert.IsType<bool>(controlResult));
         }
     }
 }

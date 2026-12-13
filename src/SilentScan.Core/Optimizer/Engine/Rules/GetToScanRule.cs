@@ -12,7 +12,7 @@ public sealed class GetToScanRule : IEngineRule
 
     public EngineRuleKind Kind => EngineRuleKind.Implementation;
 
-    public EngineStage Stages => EngineStage.TrivialPlan | EngineStage.AllSearch;
+    public EngineStages Stages => EngineStages.TrivialPlan | EngineStages.AllSearch;
 
     public int Promise(EngineGroupExpr expr, EngineRuleContext context) => 10;
 
@@ -33,7 +33,6 @@ public sealed class GetToScanRule : IEngineRule
         var rowGoal = context.RequiredProperties.RowGoal;
         var hasRowGoal = rowGoal > 0.0 && rowGoal < rows;
         var effectiveRows = hasRowGoal ? Math.Max(1.0, rowGoal) : rows;
-        var rowGoalScale = hasRowGoal ? effectiveRows / rows : 1.0;
 
         var clustered = table.Indexes.FirstOrDefault(i => i.IsClustered && EngineAccessHelper.IsBTreeIndex(i));
         var clusteredColumnstore = table.Indexes.FirstOrDefault(i => i.IsClustered && i.IsColumnstore && !i.IsDisabled);

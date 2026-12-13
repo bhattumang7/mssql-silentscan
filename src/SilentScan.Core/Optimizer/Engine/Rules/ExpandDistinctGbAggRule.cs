@@ -10,7 +10,7 @@ public sealed class ExpandDistinctGbAggRule : IEngineRule
 
     public EngineRuleKind Kind => EngineRuleKind.Exploration;
 
-    public EngineStage Stages => EngineStage.Search1 | EngineStage.Search2;
+    public EngineStages Stages => EngineStages.Search1 | EngineStages.Search2;
 
     public int Promise(EngineGroupExpr expr, EngineRuleContext context) => 10;
 
@@ -41,12 +41,9 @@ public sealed class ExpandDistinctGbAggRule : IEngineRule
         var childGroupId = expr.ChildGroupIds[0];
         var innerGroupCols = new List<ColRefId>(gb.GroupByCols.Count + distinctCols.Count);
         innerGroupCols.AddRange(gb.GroupByCols);
-        foreach (var d in distinctCols)
+        foreach (var d in distinctCols.Where(d => !innerGroupCols.Contains(d)))
         {
-            if (!innerGroupCols.Contains(d))
-            {
-                innerGroupCols.Add(d);
-            }
+            innerGroupCols.Add(d);
         }
 
         var innerColsList = EquatableList.From(innerGroupCols);

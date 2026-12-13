@@ -12,7 +12,7 @@ public sealed class ConstTableScanRule : IEngineRule
 
     public EngineRuleKind Kind => EngineRuleKind.Implementation;
 
-    public EngineStage Stages => EngineStage.TrivialPlan | EngineStage.AllSearch;
+    public EngineStages Stages => EngineStages.TrivialPlan | EngineStages.AllSearch;
 
     public int Promise(EngineGroupExpr expr, EngineRuleContext context) => 20;
 

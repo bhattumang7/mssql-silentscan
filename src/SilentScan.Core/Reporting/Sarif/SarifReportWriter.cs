@@ -159,8 +159,9 @@ public static class SarifReportWriter
         foreach (var introduced in advisory.Introduced)
         {
             var level = introduced.Confidence == FindingConfidence.High ? LevelWarning : LevelNote;
+            var targetEstimator = advisory.TargetLegacyCardinalityEstimation ? "legacy CE" : "default CE";
             var targetLabel = advisory.CurrentCompatibilityLevel == advisory.TargetCompatibilityLevel
-                ? $"target (compat {advisory.TargetCompatibilityLevel}, {(advisory.TargetLegacyCardinalityEstimation ? "legacy CE" : "default CE")})"
+                ? $"target (compat {advisory.TargetCompatibilityLevel}, {targetEstimator})"
                 : $"target compatibility level {advisory.TargetCompatibilityLevel}";
             yield return new SarifResult(
                 SarifRuleCatalog.RuleId(introduced.RuleId, introduced.Confidence),

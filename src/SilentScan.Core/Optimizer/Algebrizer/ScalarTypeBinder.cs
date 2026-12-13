@@ -189,12 +189,9 @@ public static class ScalarTypeBinder
             return false;
         }
 
-        foreach (var leaf in FlattenConjuncts(predicate))
+        foreach (var leaf in FlattenConjuncts(predicate).Where(leaf => LeafHasPlanAffectingImplicitConvert(leaf, colRef, colType, colRefs, compatibilityLevel, catalog)))
         {
-            if (LeafHasPlanAffectingImplicitConvert(leaf, colRef, colType, colRefs, compatibilityLevel, catalog))
-            {
-                return true;
-            }
+            return true;
         }
 
         return false;
@@ -382,12 +379,9 @@ public static class ScalarTypeBinder
     private static SqlType? InferCaseType(ScaCase cs, ColRefTable colRefs, DatabaseCatalog? catalog)
     {
         var branches = new List<SqlType?>();
-        foreach (var branch in cs.Branches)
+        foreach (var branch in cs.Branches.Where(branch => branch.Then is not ScaConst { IsNull: true }))
         {
-            if (branch.Then is not ScaConst { IsNull: true })
-            {
-                branches.Add(InferType(branch.Then, colRefs, catalog));
-            }
+            branches.Add(InferType(branch.Then, colRefs, catalog));
         }
 
         if (cs.Else is not null and not ScaConst { IsNull: true })

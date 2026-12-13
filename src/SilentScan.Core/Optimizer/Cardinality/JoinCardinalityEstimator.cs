@@ -265,7 +265,8 @@ public static class JoinCardinalityEstimator
                     var dR = rightMultiDensity is > 0
                         ? Math.Max(rightMultiDensity.Value, 1.0 / Math.Max(1.0, right.FilteredRows))
                         : 0.0;
-                    var multiSel = dL > 0.0 && dR > 0.0 ? Math.Min(dL, dR) : (dL > 0.0 ? dL : dR);
+                    var anyPositive = dL > 0.0 ? dL : dR;
+                    var multiSel = dL > 0.0 && dR > 0.0 ? Math.Min(dL, dR) : anyPositive;
                     foreach (var eq in eqPreds)
                     {
                         multiSel = Math.Min(multiSel, EstimateSinglePredicateInnerSelectivity(left, right, eq, options));

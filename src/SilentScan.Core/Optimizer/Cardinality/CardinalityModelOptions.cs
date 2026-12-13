@@ -81,11 +81,7 @@ public sealed record CardinalityModelOptions(
         var useFineAlignment = estimator == CardinalityEstimator.Legacy || model.TraceFlagActive(9474) == Knowledge.Yes;
         var disableRedundantFilterJoinAdj = model.TraceFlagActive(9491) == Knowledge.Yes;
         var forceMstvfOneRow = estimator == CardinalityEstimator.New && model.TraceFlagActive(9488) == Knowledge.Yes;
-        double? mstvfOverride = model.TraceFlagActive(2386) == Knowledge.Yes
-            ? 10000.0
-            : (estimator == CardinalityEstimator.Legacy && model.TraceFlagActive(2385) == Knowledge.Yes
-                ? 100.0
-                : (model.TraceFlagActive(2384) == Knowledge.Yes ? 3.0 : null));
+        double? mstvfOverride = MultiStatementFunctionRowOverride(model, estimator);
         var interleavedExecution = preLevel >= 140
             && !catalog.IsScopedConfigurationDisabled("INTERLEAVED_EXECUTION_TVF")
             && !StatementHints.UsesHint(effectiveHints, "DISABLE_INTERLEAVED_EXECUTION_TVF")
@@ -167,5 +163,20 @@ public sealed record CardinalityModelOptions(
         }
 
         return preOptimizerLevel >= 150;
+    }
+
+    private static double? MultiStatementFunctionRowOverride(StatementOptimizerModel model, CardinalityEstimator estimator)
+    {
+        if (model.TraceFlagActive(2386) == Knowledge.Yes)
+        {
+            return 10000.0;
+        }
+
+        if (estimator == CardinalityEstimator.Legacy && model.TraceFlagActive(2385) == Knowledge.Yes)
+        {
+            return 100.0;
+        }
+
+        return model.TraceFlagActive(2384) == Knowledge.Yes ? 3.0 : null;
     }
 }

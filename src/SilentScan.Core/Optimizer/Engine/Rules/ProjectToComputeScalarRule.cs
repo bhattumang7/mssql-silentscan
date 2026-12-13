@@ -12,7 +12,7 @@ public sealed class ProjectToComputeScalarRule : IEngineRule
 
     public EngineRuleKind Kind => EngineRuleKind.Implementation;
 
-    public EngineStage Stages => EngineStage.TrivialPlan | EngineStage.AllSearch;
+    public EngineStages Stages => EngineStages.TrivialPlan | EngineStages.AllSearch;
 
     public int Promise(EngineGroupExpr expr, EngineRuleContext context) => 10;
 
@@ -77,11 +77,8 @@ public sealed class ProjectToComputeScalarRule : IEngineRule
         var eqBound = childPlan.EqualityBound;
         foreach (var assignment in proj.Assignments)
         {
-            if (assignment.Expression is ScaConst)
-            {
-                eqBound = eqBound.Add(assignment.OutputCol);
-            }
-            else if (assignment.Expression is ScaColRef s && childPlan.EqualityBound.Contains(s.ColRef))
+            if (assignment.Expression is ScaConst
+                || (assignment.Expression is ScaColRef s && childPlan.EqualityBound.Contains(s.ColRef)))
             {
                 eqBound = eqBound.Add(assignment.OutputCol);
             }

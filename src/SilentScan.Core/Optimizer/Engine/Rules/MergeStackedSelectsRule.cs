@@ -10,7 +10,7 @@ public sealed class MergeStackedSelectsRule : IEngineRule
 
     public EngineRuleKind Kind => EngineRuleKind.Exploration;
 
-    public EngineStage Stages => EngineStage.AllSearch;
+    public EngineStages Stages => EngineStages.AllSearch;
 
     public int Promise(EngineGroupExpr expr, EngineRuleContext context) => 13;
 

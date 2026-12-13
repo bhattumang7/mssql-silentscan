@@ -195,12 +195,9 @@ public abstract record ScalarOp
         IReadOnlyList<ColRefSortKey> orderBy)
     {
         var outer = child.OuterRefs;
-        foreach (var k in orderBy)
+        foreach (var k in orderBy.Where(k => !child.OutputCols.Contains(k.ColRef) && !child.AggChildCols.Contains(k.ColRef)))
         {
-            if (!child.OutputCols.Contains(k.ColRef) && !child.AggChildCols.Contains(k.ColRef))
-            {
-                outer = outer.Add(k.ColRef);
-            }
+            outer = outer.Add(k.ColRef);
         }
 
         return (child.OutputCols, outer, child.AggChildCols);
@@ -211,20 +208,14 @@ public abstract record ScalarOp
         RelSequenceProject seq)
     {
         var outer = child.OuterRefs;
-        foreach (var col in seq.PartitionByCols)
+        foreach (var col in seq.PartitionByCols.Where(col => !child.OutputCols.Contains(col) && !child.AggChildCols.Contains(col)))
         {
-            if (!child.OutputCols.Contains(col) && !child.AggChildCols.Contains(col))
-            {
-                outer = outer.Add(col);
-            }
+            outer = outer.Add(col);
         }
 
-        foreach (var k in seq.OrderBy)
+        foreach (var k in seq.OrderBy.Where(k => !child.OutputCols.Contains(k.ColRef) && !child.AggChildCols.Contains(k.ColRef)))
         {
-            if (!child.OutputCols.Contains(k.ColRef) && !child.AggChildCols.Contains(k.ColRef))
-            {
-                outer = outer.Add(k.ColRef);
-            }
+            outer = outer.Add(k.ColRef);
         }
 
         return (ColRefSet.From(seq.OutputCols), outer, child.AggChildCols);

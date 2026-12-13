@@ -104,7 +104,7 @@ public sealed record PhysicalProperties(IReadOnlyList<SortKey> RequiredOrder, bo
             return true;
         }
 
-        if (delivered.Count == 0 && required.Count > 0)
+        if (delivered.Count == 0)
         {
             return false;
         }

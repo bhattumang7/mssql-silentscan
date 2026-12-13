@@ -12,17 +12,9 @@ namespace SilentScan.Core.Optimizer.Algebrizer;
 
 public static class SqlAlgebrizer
 {
-    internal const int MaxExpansionDepth = 12;
+    private const string ValueColumn = "value";
 
-    private static readonly HashSet<string> NullTolerantFunctions = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "ISNULL",
-        "COALESCE",
-        "NULLIF",
-        "CONCAT",
-        "CONCAT_WS",
-        "IIF",
-    };
+    internal const int MaxExpansionDepth = 12;
 
     internal sealed record RecursiveCteInfo(
         string SpoolName,
@@ -1511,13 +1503,10 @@ public static class SqlAlgebrizer
             foreach (var param in fn.Parameters)
             {
                 var bound = BindScalar(param, ctx, scope);
-                foreach (var colRef in bound.UsedColRefs().ToList())
+                foreach (var colRef in bound.UsedColRefs().ToList().Where(colRef => !seen.Contains(colRef)))
                 {
-                    if (!seen.Contains(colRef))
-                    {
-                        seen = seen.Add(colRef);
-                        result.Add(colRef);
-                    }
+                    seen = seen.Add(colRef);
+                    result.Add(colRef);
                 }
             }
         }
@@ -1698,12 +1687,9 @@ public static class SqlAlgebrizer
             colNames.UnionWith(namedCols);
         }
 
-        foreach (var colName in ctx.UnqualifiedReferencedCols)
+        foreach (var colName in ctx.UnqualifiedReferencedCols.Where(colName => !ctx.CatalogColumnNames.Contains(colName)))
         {
-            if (!ctx.CatalogColumnNames.Contains(colName))
-            {
-                colNames.Add(colName);
-            }
+            colNames.Add(colName);
         }
         var defaultType = new SqlType(SqlTypeCategory.Int);
         var cols = colNames
@@ -1776,7 +1762,7 @@ public static class SqlAlgebrizer
 
         if (name.Equals("GENERATE_SERIES", StringComparison.OrdinalIgnoreCase))
         {
-            cols = [new CatalogColumn("value", new SqlType(SqlTypeCategory.Int), false, false, false, false)];
+            cols = [new CatalogColumn(ValueColumn, new SqlType(SqlTypeCategory.Int), false, false, false, false)];
             if (parameters.Count >= 2
                 && TryEvalLong(parameters[0], out var start)
                 && TryEvalLong(parameters[1], out var stop))
@@ -1796,7 +1782,7 @@ public static class SqlAlgebrizer
         {
             cols =
             [
-                new CatalogColumn("value", new SqlType(SqlTypeCategory.NVarChar, Length: 4000), false, false, false, false),
+                new CatalogColumn(ValueColumn, new SqlType(SqlTypeCategory.NVarChar, Length: 4000), false, false, false, false),
                 new CatalogColumn("ordinal", new SqlType(SqlTypeCategory.BigInt), false, false, false, false),
             ];
         }
@@ -1815,7 +1801,7 @@ public static class SqlAlgebrizer
         {
             cols =
             [
-                new CatalogColumn("value", new SqlType(SqlTypeCategory.NVarChar, Length: 4000), true, false, false, false),
+                new CatalogColumn(ValueColumn, new SqlType(SqlTypeCategory.NVarChar, Length: 4000), true, false, false, false),
                 new CatalogColumn("ordinal", new SqlType(SqlTypeCategory.BigInt), false, false, false, false),
             ];
         }
@@ -1823,7 +1809,7 @@ public static class SqlAlgebrizer
         {
             cols =
             [
-                new CatalogColumn("value", new SqlType(SqlTypeCategory.Int), false, false, false, false),
+                new CatalogColumn(ValueColumn, new SqlType(SqlTypeCategory.Int), false, false, false, false),
             ];
         }
         else
@@ -1875,7 +1861,7 @@ public static class SqlAlgebrizer
         else
         {
             cols.Add(new CatalogColumn("key", new SqlType(SqlTypeCategory.NVarChar, Length: 4000), false, false, false, false));
-            cols.Add(new CatalogColumn("value", new SqlType(SqlTypeCategory.NVarChar, IsMax: true), true, false, false, false));
+            cols.Add(new CatalogColumn(ValueColumn, new SqlType(SqlTypeCategory.NVarChar, IsMax: true), true, false, false, false));
             cols.Add(new CatalogColumn("type", new SqlType(SqlTypeCategory.TinyInt), false, false, false, false));
         }
 
@@ -1986,10 +1972,6 @@ public static class SqlAlgebrizer
 
             base.Visit(node);
         }
-
-        public override void Visit(QuerySpecification node)
-        {
-        }
     }
 
     private sealed class AggregateCollector(bool distinctOnly) : TSqlFragmentVisitor
@@ -2007,10 +1989,6 @@ public static class SqlAlgebrizer
 
             base.Visit(node);
         }
-
-        public override void Visit(QuerySpecification node)
-        {
-        }
     }
 
     private sealed class WindowFunctionCollector : TSqlFragmentVisitor
@@ -2025,10 +2003,6 @@ public static class SqlAlgebrizer
             }
 
             base.Visit(node);
-        }
-
-        public override void Visit(QuerySpecification node)
-        {
         }
     }
 
@@ -2157,12 +2131,9 @@ public static class SqlAlgebrizer
     private static bool FromClauseContainsTarget(FromClause fromClause, TableReference target)
     {
         var (targetAlias, targetName) = ExtractTargetIdentifiers(target);
-        foreach (var tr in fromClause.TableReferences)
+        foreach (var tr in fromClause.TableReferences.Where(tr => TableRefMatchesTarget(tr, targetAlias, targetName)))
         {
-            if (TableRefMatchesTarget(tr, targetAlias, targetName))
-            {
-                return true;
-            }
+            return true;
         }
 
         return false;

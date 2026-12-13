@@ -97,12 +97,10 @@ internal static class JsonIndexPathCoverage
     {
         var returningIsNumericOrBit = returningType.IsNumericFamily || returningType.Category == SqlTypeCategory.Bit;
         var literalIsNumeric = literalType?.IsNumericFamily == true;
-        if (!returningIsNumericOrBit || !literalIsNumeric)
+        if ((!returningIsNumericOrBit || !literalIsNumeric)
+            && (literalType is null || literalType.Category != returningType.Category))
         {
-            if (literalType is null || literalType.Category != returningType.Category)
-            {
-                return false;
-            }
+            return false;
         }
 
         if (returningType.Category is SqlTypeCategory.VarChar or SqlTypeCategory.NVarChar

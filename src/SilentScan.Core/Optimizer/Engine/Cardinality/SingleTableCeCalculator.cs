@@ -765,8 +765,9 @@ public static class SingleTableCeCalculator
 
         if (op is ComparisonOperator.Equal or ComparisonOperator.NotEqual)
         {
+            var uniqueSel = stats.RowCount <= 0.0 ? 0.0 : CardinalityConstants.ClampSelectivity(1.0 / stats.RowCount);
             var eqSel = info.IsUnique
-                ? (stats.RowCount <= 0.0 ? 0.0 : CardinalityConstants.ClampSelectivity(1.0 / stats.RowCount))
+                ? uniqueSel
                 : CardinalityConstants.ClampSelectivity((1.0 - info.NullFraction) / Math.Max(1.0, info.DistinctCount));
             if (op == ComparisonOperator.Equal)
             {

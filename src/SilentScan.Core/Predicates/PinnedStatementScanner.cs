@@ -162,21 +162,15 @@ public static class PinnedStatementScanner
         private static List<string> CollectFeaturePinDescriptions(StatementOptimizerModel model)
         {
             var descriptions = new List<string>();
-            foreach (var hint in BlockingFeatureUseHints)
+            foreach (var hint in BlockingFeatureUseHints.Where(hint => StatementHints.UsesHint(model.EffectiveHints, hint)))
             {
-                if (StatementHints.UsesHint(model.EffectiveHints, hint))
-                {
-                    descriptions.Add(hint);
-                }
+                descriptions.Add(hint);
             }
 
             var flags = StatementHints.QueryTraceOnFlags(model.EffectiveHints);
-            foreach (var flag in BlockingFeatureTraceFlags)
+            foreach (var flag in BlockingFeatureTraceFlags.Where(flag => flags.Contains(flag)))
             {
-                if (flags.Contains(flag))
-                {
-                    descriptions.Add($"QUERYTRACEON {flag}");
-                }
+                descriptions.Add($"QUERYTRACEON {flag}");
             }
 
             return descriptions;
@@ -190,7 +184,7 @@ public static class PinnedStatementScanner
                 parts.Add($"QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_{level}");
             }
 
-            if (model.PinnedEstimator is { } estimator)
+            if (model.PinnedEstimator is not null)
             {
                 if (StatementHints.ForcesLegacyCardinalityEstimation(model.EffectiveHints))
                 {

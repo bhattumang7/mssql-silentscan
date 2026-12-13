@@ -11,7 +11,7 @@ public sealed class JoinCommuteRule : IEngineRule
 
     public EngineRuleKind Kind => EngineRuleKind.Exploration;
 
-    public EngineStage Stages => EngineStage.Search1 | EngineStage.Search2;
+    public EngineStages Stages => EngineStages.Search1 | EngineStages.Search2;
 
     public int Promise(EngineGroupExpr expr, EngineRuleContext context) => 10;
 
@@ -45,14 +45,14 @@ public sealed class JoinCommuteRule : IEngineRule
 
         var swappedPreds = EquatableList.From(
             join.Predicates.Select(p => new JoinColPredicate(
-                p.RightCol,
-                p.LeftCol,
+                LeftCol: p.RightCol,
+                RightCol: p.LeftCol,
                 ScalarOp.FlipComparison(p.Operator),
                 p.IsNullSafeEqual)));
 
         var swappedJoin = new RelJoin(
-            join.Right,
-            join.Left,
+            Left: join.Right,
+            Right: join.Left,
             swappedKind,
             swappedPreds,
             join.ResidualPredicate,

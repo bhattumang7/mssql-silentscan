@@ -13,7 +13,7 @@ public sealed class AdaptiveJoinRule : IEngineRule
 
     public EngineRuleKind Kind => EngineRuleKind.Implementation;
 
-    public EngineStage Stages => EngineStage.Search1 | EngineStage.Search2;
+    public EngineStages Stages => EngineStages.Search1 | EngineStages.Search2;
 
     public int Promise(EngineGroupExpr expr, EngineRuleContext context) => 11;
 

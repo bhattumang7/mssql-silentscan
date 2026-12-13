@@ -41,9 +41,8 @@ internal static class CursorModelDowngrade
             return null;
         }
 
-        var operation = LimitsRows(specification) ? "TOP or OFFSET"
-            : OrdersWithoutSupportingIndex(specification, catalog) ? "an ORDER BY no index supports"
-            : null;
+        var ordering = OrdersWithoutSupportingIndex(specification, catalog) ? "an ORDER BY no index supports" : null;
+        var operation = LimitsRows(specification) ? "TOP or OFFSET" : ordering;
         if (operation is null)
         {
             return null;

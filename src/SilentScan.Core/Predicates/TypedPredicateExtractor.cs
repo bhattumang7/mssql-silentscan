@@ -770,7 +770,7 @@ public static class TypedPredicateExtractor
                 return;
             }
 
-            var category = isBinary ? SqlTypeCategory.VarBinary : (isUnicode ? SqlTypeCategory.NVarChar : SqlTypeCategory.VarChar);
+            var category = VariableLengthCategory(isBinary, isUnicode);
             var variables = new VariableReferenceCollector();
             source.Accept(variables);
             WriteLossFindings.Add(new WriteLossFinding(
@@ -953,7 +953,8 @@ public static class TypedPredicateExtractor
         private static List<FormatSpecifier> ParseFormatSpecifiers(string format)
         {
             var specs = new List<FormatSpecifier>();
-            for (var i = 0; i < format.Length; i++)
+            var i = -1;
+            while (++i < format.Length)
             {
                 if (format[i] != '%')
                 {
@@ -1799,6 +1800,16 @@ public static class TypedPredicateExtractor
                 ? type with { Length = 1 }
                 : type;
 
+        private static SqlTypeCategory VariableLengthCategory(bool isBinary, bool isUnicode)
+        {
+            if (isBinary)
+            {
+                return SqlTypeCategory.VarBinary;
+            }
+
+            return isUnicode ? SqlTypeCategory.NVarChar : SqlTypeCategory.VarChar;
+        }
+
         private bool EmitAssignment(AssignmentSite site)
         {
             Func<ScalarExpression, SqlType?>? operandType = site.Scope is null || site.Walker is null
@@ -1808,9 +1819,7 @@ public static class TypedPredicateExtractor
             if (targetType is { IsMax: true } && (targetType.IsStringFamily || targetType.IsBinaryFamily) && site.Source is ScalarExpression concatenation && operandType is not null
                 && Rules.ConcatenationLength.Measure(concatenation, operandType) is { TruncatedLength: { } truncatedLength, IsUnicode: var isUnicode, IsBinary: var isBinary, DependsOnData: var dependsOnData })
             {
-                var truncatedCategory = isBinary
-                    ? SqlTypeCategory.VarBinary
-                    : (isUnicode ? SqlTypeCategory.NVarChar : SqlTypeCategory.VarChar);
+                var truncatedCategory = VariableLengthCategory(isBinary, isUnicode);
                 WriteLossFindings.Add(new WriteLossFinding(
                     site.TableQualifiedName, site.Name, WriteLossKind.ConcatenationTruncation, targetType,
                     new SqlType(truncatedCategory, truncatedLength),
@@ -2712,4 +2721,6 @@ public static class TypedPredicateExtractor
                 Confidence: underlyingBaseColumns.Any(c => c.Indexed) ? FindingConfidence.High : FindingConfidence.Medium));
         }
     }
+
+
 }

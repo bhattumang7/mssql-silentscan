@@ -235,7 +235,7 @@ public static partial class CatalogBuilder
             _ansiNullDfltByStatement.TryGetValue(node, out var setting) switch
             {
                 true when setting == AnsiNullDfltSetting.SessionOff => false,
-                true when setting == AnsiNullDfltSetting.DatabaseDefault => isTempTable ? false : catalog.IsAnsiNullDefaultOn ?? false,
+                true when setting == AnsiNullDfltSetting.DatabaseDefault => !isTempTable && (catalog.IsAnsiNullDefaultOn ?? false),
                 _ => true,
             };
 

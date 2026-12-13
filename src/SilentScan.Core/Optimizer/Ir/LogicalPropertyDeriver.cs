@@ -68,12 +68,9 @@ public static class LogicalPropertyDeriver
             {
                 var (childProps, aggChildCols) = DeriveCore(sort.Child, colTable);
                 var outer = childProps.OuterRefs;
-                foreach (var k in sort.OrderBy)
+                foreach (var k in sort.OrderBy.Where(k => !childProps.OutputCols.Contains(k.ColRef) && !aggChildCols.Contains(k.ColRef)))
                 {
-                    if (!childProps.OutputCols.Contains(k.ColRef) && !aggChildCols.Contains(k.ColRef))
-                    {
-                        outer = outer.Add(k.ColRef);
-                    }
+                    outer = outer.Add(k.ColRef);
                 }
 
                 return (outer == childProps.OuterRefs ? childProps : childProps with { OuterRefs = outer }, aggChildCols);
@@ -136,7 +133,7 @@ public static class LogicalPropertyDeriver
             NotNullCols: ColRefSet.Empty,
             UniqueKeys: [],
             EquivalenceClasses: ColRefEquivalenceClasses.Empty,
-            MaxCardinality: rowCount <= 0 ? 0L : rowCount == 1 ? 1L : null,
+            MaxCardinality: ConstantTableMaxCardinality(rowCount),
             Tables: []);
 
     public static LogicalProperties DeriveSpool(LogicalProperties child, ColRefSet outputCols, bool isRecursive)
@@ -220,12 +217,9 @@ public static class LogicalPropertyDeriver
 
         var outerRefs = child.OuterRefs.Union(predicate.UsedOuterColRefs(child.OutputCols, aggChildCols));
         var notNull = child.NotNullCols;
-        foreach (var colId in child.OutputCols.ToList())
+        foreach (var colId in child.OutputCols.ToList().Where(colId => predicate.IsNullRejecting(colId)))
         {
-            if (predicate.IsNullRejecting(colId))
-            {
-                notNull = notNull.Add(colId);
-            }
+            notNull = notNull.Add(colId);
         }
 
         var eqClasses = child.EquivalenceClasses;
@@ -245,11 +239,11 @@ public static class LogicalPropertyDeriver
                 case ScaComp { Operator: ComparisonOperator.Equal, IsNullSafe: false, Left: ScaColRef lCol, Right: ScaColRef rCol }:
                     eqClasses = eqClasses.AddEquality(lCol.ColRef, rCol.ColRef);
                     break;
-                case ScaComp { Operator: ComparisonOperator.Equal, IsNullSafe: false, Left: ScaColRef lCol, Right: ScaConst { IsNull: false } or ScaParam }:
-                    constBoundCols = constBoundCols.Add(lCol.ColRef);
+                case ScaComp { Operator: ComparisonOperator.Equal, IsNullSafe: false, Left: ScaColRef bound, Right: ScaConst { IsNull: false } or ScaParam }:
+                    constBoundCols = constBoundCols.Add(bound.ColRef);
                     break;
-                case ScaComp { Operator: ComparisonOperator.Equal, IsNullSafe: false, Left: ScaConst { IsNull: false } or ScaParam, Right: ScaColRef rCol }:
-                    constBoundCols = constBoundCols.Add(rCol.ColRef);
+                case ScaComp { Operator: ComparisonOperator.Equal, IsNullSafe: false, Left: ScaConst { IsNull: false } or ScaParam, Right: ScaColRef bound }:
+                    constBoundCols = constBoundCols.Add(bound.ColRef);
                     break;
                 case ScaIsNull { IsNotNull: false, Child: ScaColRef isNullCol }:
                     constBoundCols = constBoundCols.Add(isNullCol.ColRef);
@@ -484,20 +478,14 @@ public static class LogicalPropertyDeriver
         }
 
         var outerRefs = child.OuterRefs;
-        foreach (var col in partitionByCols)
+        foreach (var col in partitionByCols.Where(col => !child.OutputCols.Contains(col) && !aggChildCols.Contains(col)))
         {
-            if (!child.OutputCols.Contains(col) && !aggChildCols.Contains(col))
-            {
-                outerRefs = outerRefs.Add(col);
-            }
+            outerRefs = outerRefs.Add(col);
         }
 
-        foreach (var key in orderBy)
+        foreach (var key in orderBy.Where(key => !child.OutputCols.Contains(key.ColRef) && !aggChildCols.Contains(key.ColRef)))
         {
-            if (!child.OutputCols.Contains(key.ColRef) && !aggChildCols.Contains(key.ColRef))
-            {
-                outerRefs = outerRefs.Add(key.ColRef);
-            }
+            outerRefs = outerRefs.Add(key.ColRef);
         }
 
         return child with
@@ -592,12 +580,9 @@ public static class LogicalPropertyDeriver
 
         if (residual is not null)
         {
-            foreach (var col in left.OutputCols.Union(right.OutputCols).ToList())
+            foreach (var col in left.OutputCols.Union(right.OutputCols).ToList().Where(col => residual.IsNullRejecting(col)))
             {
-                if (residual.IsNullRejecting(col))
-                {
-                    notNull = notNull.Add(col);
-                }
+                notNull = notNull.Add(col);
             }
         }
 
@@ -717,4 +702,14 @@ public static class LogicalPropertyDeriver
 
     private static IEnumerable<ScalarOp> FlattenConjuncts(ScalarOp expr) =>
         ScalarOp.FlattenConjuncts(expr);
+
+    private static long? ConstantTableMaxCardinality(long rowCount)
+    {
+        if (rowCount <= 0)
+        {
+            return 0L;
+        }
+
+        return rowCount == 1 ? 1L : null;
+    }
 }

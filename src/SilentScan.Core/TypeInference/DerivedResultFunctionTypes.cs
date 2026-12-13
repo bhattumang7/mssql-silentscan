@@ -134,9 +134,8 @@ public static class DerivedResultFunctionTypes
         if (argument is { IsLegacyLob: true } && (argument.IsStringFamily || (argument.IsBinaryFamily && lengthIndex == 2)))
         {
             var lobCap = argument.IsUnicodeString ? UnicodeCap : NonUnicodeCap;
-            var lobCategory = argument.IsBinaryFamily
-                ? SqlTypeCategory.VarBinary
-                : argument.IsUnicodeString ? SqlTypeCategory.NVarChar : SqlTypeCategory.VarChar;
+            var characterCategory = argument.IsUnicodeString ? SqlTypeCategory.NVarChar : SqlTypeCategory.VarChar;
+            var lobCategory = argument.IsBinaryFamily ? SqlTypeCategory.VarBinary : characterCategory;
             return new SqlType(
                 lobCategory,
                 Length: requestedLength is { } chars ? ScaledSliceLength(chars, argument, lobCap) : lobCap,
@@ -233,9 +232,11 @@ public static class DerivedResultFunctionTypes
             return 1;
         }
 
-        var factor = !argument.IsBinaryFamily && argument.Collation is { } collation
-            ? (argument.IsUnicodeString ? collation.UnicodeSliceFactor : collation.NonUnicodeSliceOrCaseFactor)
-            : 1;
+        var factor = 1;
+        if (!argument.IsBinaryFamily && argument.Collation is { } collation)
+        {
+            factor = argument.IsUnicodeString ? collation.UnicodeSliceFactor : collation.NonUnicodeSliceOrCaseFactor;
+        }
         return (int)Math.Min((long)characters * factor, maxLength);
     }
 
@@ -256,7 +257,9 @@ public static class DerivedResultFunctionTypes
     private static SqlType JsonModifyType(SqlType? input) =>
         input is { Category: SqlTypeCategory.Json } modified
             ? modified
-            : new SqlType(SqlTypeCategory.NVarChar, IsMax: true, Collation: input is { IsStringFamily: true } text ? text.Collation : null);
+            : new SqlType(SqlTypeCategory.NVarChar, IsMax: true, Collation: StringCollationOf(input));
+
+    private static Collation? StringCollationOf(SqlType? input) => input is { IsStringFamily: true } text ? text.Collation : null;
 
     private static SqlType JsonValueType(SqlType? input) =>
         new(SqlTypeCategory.NVarChar, Length: UnicodeCap, Collation: input is { IsStringFamily: true } text ? text.Collation : null);

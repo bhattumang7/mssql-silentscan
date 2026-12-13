@@ -96,11 +96,14 @@ internal static class PivotUnpivotAlgebrizer
                 var name = inCol.MultiPartIdentifier?.Identifiers.LastOrDefault()?.Value ?? string.Empty;
                 unpivotedList.Add((name, resolved));
                 var colType = ctx.ColRefs.Get(resolved).Type;
-                valueType = valueType is null
-                    ? colType
-                    : colType is null
-                        ? valueType
-                        : ExpressionTypeInferencer.MergeBranchTypes([valueType, colType]);
+                if (valueType is null)
+                {
+                    valueType = colType;
+                }
+                else if (colType is not null)
+                {
+                    valueType = ExpressionTypeInferencer.MergeBranchTypes([valueType, colType]);
+                }
             }
         }
 

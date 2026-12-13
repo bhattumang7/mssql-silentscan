@@ -142,12 +142,9 @@ public static class QueryNormalizer
             {
                 var nextRejected = rejectedAbove;
                 var childProps = LogicalPropertyDeriver.Derive(sel.Child, colTable);
-                foreach (var col in childProps.OutputCols.ToList())
+                foreach (var col in childProps.OutputCols.ToList().Where(col => sel.Predicate.IsNullRejecting(col)))
                 {
-                    if (sel.Predicate.IsNullRejecting(col))
-                    {
-                        nextRejected = nextRejected.Add(col);
-                    }
+                    nextRejected = nextRejected.Add(col);
                 }
 
                 return sel with { Child = SimplifyOuterJoins(sel.Child, colTable, nextRejected) };
@@ -167,12 +164,9 @@ public static class QueryNormalizer
                 {
                     if (assignMap.TryGetValue(col, out var expr))
                     {
-                        foreach (var childCol in childProps.OutputCols.ToList())
+                        foreach (var childCol in childProps.OutputCols.ToList().Where(childCol => expr.IsNullRejecting(childCol)))
                         {
-                            if (expr.IsNullRejecting(childCol))
-                            {
-                                childRejected = childRejected.Add(childCol);
-                            }
+                            childRejected = childRejected.Add(childCol);
                         }
                     }
                     else if (childProps.OutputCols.Contains(col))
@@ -238,13 +232,10 @@ public static class QueryNormalizer
             {
                 var leftRejected = ColRefSet.Empty;
                 var rightRejected = ColRefSet.Empty;
-                foreach (var map in union.ColumnMappings)
+                foreach (var map in union.ColumnMappings.Where(map => rejectedAbove.Contains(map.OutputCol)))
                 {
-                    if (rejectedAbove.Contains(map.OutputCol))
-                    {
-                        leftRejected = leftRejected.Add(map.LeftCol);
-                        rightRejected = rightRejected.Add(map.RightCol);
-                    }
+                    leftRejected = leftRejected.Add(map.LeftCol);
+                    rightRejected = rightRejected.Add(map.RightCol);
                 }
 
                 return union with
@@ -274,12 +265,9 @@ public static class QueryNormalizer
 
         if (join.ResidualPredicate is not null)
         {
-            foreach (var c in sideCols.ToList())
+            foreach (var c in sideCols.ToList().Where(c => join.ResidualPredicate.IsNullRejecting(c)))
             {
-                if (join.ResidualPredicate.IsNullRejecting(c))
-                {
-                    result = result.Add(c);
-                }
+                result = result.Add(c);
             }
         }
 
@@ -754,12 +742,9 @@ public static class QueryNormalizer
         ColRefTable colTable)
     {
         var assignments = new List<ProjectAssignment>();
-        foreach (var col in outputCols)
+        foreach (var col in outputCols.Where(col => emptyProps.OutputCols.Contains(col) && !survivingProps.OutputCols.Contains(col)))
         {
-            if (emptyProps.OutputCols.Contains(col) && !survivingProps.OutputCols.Contains(col))
-            {
-                assignments.Add(new ProjectAssignment(col, new ScaConst(null, colTable.Get(col).Type, IsNull: true)));
-            }
+            assignments.Add(new ProjectAssignment(col, new ScaConst(null, colTable.Get(col).Type, IsNull: true)));
         }
 
         return assignments.Count == 0
@@ -949,12 +934,9 @@ public static class QueryNormalizer
             {
                 var child = SimplifyRedundantOps(sel.Child, colTable);
                 var remaining = new List<ScalarOp>();
-                foreach (var c in SplitConjuncts(sel.Predicate))
+                foreach (var c in SplitConjuncts(sel.Predicate).Where(c => !IsAlwaysTrueScalar(c)))
                 {
-                    if (!IsAlwaysTrueScalar(c))
-                    {
-                        remaining.Add(c);
-                    }
+                    remaining.Add(c);
                 }
 
                 if (remaining.Count == 0)

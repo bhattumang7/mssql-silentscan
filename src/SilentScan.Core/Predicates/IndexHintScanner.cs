@@ -138,13 +138,10 @@ public static class IndexHintScanner
                             continue;
                         }
 
-                        foreach (var colName in outerColumnNames)
+                        foreach (var colName in outerColumnNames.Where(colName => entry.Relation.FindColumn(colName, catalog.IdentifierComparer) is not null))
                         {
-                            if (entry.Relation.FindColumn(colName, catalog.IdentifierComparer) is not null)
-                            {
-                                anyReferencedColumns.Add((relName, colName));
-                                seekableColumns.Add((relName, colName));
-                            }
+                            anyReferencedColumns.Add((relName, colName));
+                            seekableColumns.Add((relName, colName));
                         }
                     }
                 }

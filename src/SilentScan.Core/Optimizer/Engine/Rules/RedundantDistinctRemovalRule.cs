@@ -10,7 +10,7 @@ public sealed class RedundantDistinctRemovalRule : IEngineRule
 
     public EngineRuleKind Kind => EngineRuleKind.Exploration;
 
-    public EngineStage Stages => EngineStage.AllSearch;
+    public EngineStages Stages => EngineStages.AllSearch;
 
     public int Promise(EngineGroupExpr expr, EngineRuleContext context) => 15;
 

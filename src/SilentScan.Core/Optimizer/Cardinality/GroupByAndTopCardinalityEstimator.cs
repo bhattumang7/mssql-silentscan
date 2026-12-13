@@ -287,11 +287,9 @@ public static class GroupByAndTopCardinalityEstimator
                 noStatsCount++;
                 if (options.Estimator == CardinalityEstimator.Legacy)
                 {
-                    var legacyGuess = groupByColumns.Count > 1
-                        ? (noStatsCount == 1
-                            ? Math.Clamp(Math.Pow(safeFiltered, 0.25) * 1.1, 1.0, safeFiltered)
-                            : Math.Clamp(Math.Pow(safeFiltered, 0.25), 1.0, safeFiltered))
-                        : Math.Clamp(Math.Pow(safeFiltered, 0.5), 1.0, safeFiltered);
+                    var fourthRoot = Math.Pow(safeFiltered, 0.25);
+                    var severalColumnGuess = noStatsCount == 1 ? fourthRoot * 1.1 : fourthRoot;
+                    var legacyGuess = Math.Clamp(groupByColumns.Count > 1 ? severalColumnGuess : Math.Pow(safeFiltered, 0.5), 1.0, safeFiltered);
                     columnDistincts.Add(Math.Max(1.0, legacyGuess));
                 }
 

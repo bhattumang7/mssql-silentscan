@@ -11,7 +11,7 @@ public sealed class ApplyDecorrelationRule : IEngineRule
 
     public EngineRuleKind Kind => EngineRuleKind.Exploration;
 
-    public EngineStage Stages => EngineStage.AllSearch;
+    public EngineStages Stages => EngineStages.AllSearch;
 
     public int Promise(EngineGroupExpr expr, EngineRuleContext context) => 14;
 
@@ -50,11 +50,10 @@ public sealed class ApplyDecorrelationRule : IEngineRule
 
         foreach (var rightExpr in rightGroup.Expressions)
         {
-            EngineGroupExpr? selectExpr = rightExpr.Op is RelSelect
-                ? rightExpr
-                : rightExpr.Op is RelProject && rightExpr.ChildGroupIds.Count == 1
-                    ? context.Memo.GetGroup(rightExpr.ChildGroupIds[0]).Expressions.FirstOrDefault(ce => ce.Op is RelSelect)
-                    : null;
+            var projectedSelect = rightExpr.Op is RelProject && rightExpr.ChildGroupIds.Count == 1
+                ? context.Memo.GetGroup(rightExpr.ChildGroupIds[0]).Expressions.FirstOrDefault(ce => ce.Op is RelSelect)
+                : null;
+            EngineGroupExpr? selectExpr = rightExpr.Op is RelSelect ? rightExpr : projectedSelect;
 
             if (selectExpr?.Op is not RelSelect innerSel || selectExpr.ChildGroupIds.Count != 1)
             {
@@ -110,12 +109,9 @@ public sealed class ApplyDecorrelationRule : IEngineRule
             if (rightExpr.Op is RelProject outerProj && join.Kind is not (JoinKind.LeftSemi or JoinKind.LeftAntiSemi))
             {
                 var updatedOutCols = new List<ColRefId>(outerProj.OutputCols);
-                foreach (var pulledPred in pulledPreds)
+                foreach (var pulledPred in pulledPreds.Where(pulledPred => innerCols.Contains(pulledPred.RightCol) && !updatedOutCols.Contains(pulledPred.RightCol)))
                 {
-                    if (innerCols.Contains(pulledPred.RightCol) && !updatedOutCols.Contains(pulledPred.RightCol))
-                    {
-                        updatedOutCols.Add(pulledPred.RightCol);
-                    }
+                    updatedOutCols.Add(pulledPred.RightCol);
                 }
 
                 var updatedProj = outerProj with

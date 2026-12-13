@@ -2245,9 +2245,11 @@ public sealed class LiveCatalogReader
             {
                 var row = kv.Value.Row;
                 var orderedKeys = row.KeyColumns.OrderBy(k => k.Ordinal).ToList();
-                var pageCount = pageCountsByIndex.TryGetValue((kv.Value.ObjectId, kv.Key.IndexId), out var pc)
-                    ? (pc.InRowDataPages > 0 ? pc.InRowDataPages : pc.UsedPages)
-                    : (long?)null;
+                long? pageCount = null;
+                if (pageCountsByIndex.TryGetValue((kv.Value.ObjectId, kv.Key.IndexId), out var pc))
+                {
+                    pageCount = pc.InRowDataPages > 0 ? pc.InRowDataPages : pc.UsedPages;
+                }
                 return new CatalogIndex(
                     Name: row.Name,
                     Kind: ClassifyIndexKind(row),

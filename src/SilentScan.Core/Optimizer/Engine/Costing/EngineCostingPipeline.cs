@@ -162,13 +162,11 @@ public static class EngineCostingPipeline
         var maxGrantKb = ctx.AvailableMemoryBytes / 1024.0;
         var compiledGrant = Math.Min(maxGrantKb, ComputeCompiledMemoryGrantKb(plan, ctx));
         var isParallel = IsAnyNodeParallel(plan);
-        var effectiveReason = isParallel
-            ? EngineNonParallelReason.None
-            : nonParallelReason != EngineNonParallelReason.None
-                ? nonParallelReason
-                : plan.Cost.SubtreeCost <= ctx.CostThresholdForParallelism
-                    ? EngineNonParallelReason.CostBelowThreshold
-                    : EngineNonParallelReason.None;
+        var costReason = plan.Cost.SubtreeCost <= ctx.CostThresholdForParallelism
+            ? EngineNonParallelReason.CostBelowThreshold
+            : EngineNonParallelReason.None;
+        var serialReason = nonParallelReason != EngineNonParallelReason.None ? nonParallelReason : costReason;
+        var effectiveReason = isParallel ? EngineNonParallelReason.None : serialReason;
 
         return new PlanResourceSummary(
             plan.Cost.SubtreeCost,

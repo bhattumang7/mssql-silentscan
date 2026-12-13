@@ -50,7 +50,7 @@ public static class EnginePropertyEnforcer
             current = EnforceExchange(
                 current,
                 required.Parallel,
-                isOrderPreserving: required.Parallel ? false : required.RequiredOrder.Count > 0,
+                isOrderPreserving: !required.Parallel && required.RequiredOrder.Count > 0,
                 required.RowGoal,
                 costContext);
         }

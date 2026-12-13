@@ -74,7 +74,7 @@ public static class MemoryGrantCalculator
         int dop = 1)
     {
         var safeDop = Math.Max(1, dop);
-        var requiredPages = isBatchMode ? (isHashJoin ? 128.0 : 384.0) : 128.0;
+        var requiredPages = isBatchMode && !isHashJoin ? 384.0 : 128.0;
         var safeRows = Math.Max(1.0, estimatedBuildRows);
         var safeBytes = Math.Max(8, buildRowBytes);
         var rowsPerPage = Math.Max(1.0, Math.Floor(8096.0 / (safeBytes + 2.0)));

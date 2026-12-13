@@ -15,7 +15,7 @@ public sealed class IndexedViewSubstitutionRule : IEngineRule
 
     public EngineRuleKind Kind => EngineRuleKind.Exploration;
 
-    public EngineStage Stages => EngineStage.Search1 | EngineStage.Search2;
+    public EngineStages Stages => EngineStages.Search1 | EngineStages.Search2;
 
     public int Promise(EngineGroupExpr expr, EngineRuleContext context) => 13;
 
@@ -172,12 +172,9 @@ public sealed class IndexedViewSubstitutionRule : IEngineRule
                 }
             }
 
-            foreach (var col in viewTable.Columns)
+            foreach (var col in viewTable.Columns.Where(col => !colMap.ContainsKey(col.Name)))
             {
-                if (!colMap.ContainsKey(col.Name))
-                {
-                    colMap[col.Name] = context.Memo.ColRefs.AllocateBaseColumn(viewTable, col, viewTable.Name);
-                }
+                colMap[col.Name] = context.Memo.ColRefs.AllocateBaseColumn(viewTable, col, viewTable.Name);
             }
 
             var viewPred = SqlAlgebrizer.BindStandaloneFilter(viewWhere, colMap, context.Memo.ColRefs);

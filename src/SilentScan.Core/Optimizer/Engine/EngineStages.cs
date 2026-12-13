@@ -1,7 +1,7 @@
 namespace SilentScan.Core.Optimizer.Engine;
 
 [Flags]
-public enum EngineStage
+public enum EngineStages
 {
     None = 0,
     TrivialPlan = 1,

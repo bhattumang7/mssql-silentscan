@@ -357,11 +357,15 @@ public static partial class NonSargablePredicateScanner
 
         private bool IsColocatedJoinPartner(ScalarExpression candidateSide, ScalarExpression otherSide, ScopeChain scopeChain, ModuleWalker walker)
         {
-            var candidateCol = UnwrapParentheses(candidateSide) as ColumnReferenceExpression is { } bareCol
-                ? (Ref: bareCol, Name: ColumnName(bareCol))
-                : WrappedColumn(UnwrapParentheses(candidateSide)) is { } wrappedCol
-                    ? (wrappedCol.Ref, Name: (string?)wrappedCol.Name)
-                    : default;
+            (ColumnReferenceExpression Ref, string? Name) candidateCol = default;
+            if (UnwrapParentheses(candidateSide) as ColumnReferenceExpression is { } bareCol)
+            {
+                candidateCol = (bareCol, ColumnName(bareCol));
+            }
+            else if (WrappedColumn(UnwrapParentheses(candidateSide)) is { } wrappedCol)
+            {
+                candidateCol = (wrappedCol.Ref, wrappedCol.Name);
+            }
             if (candidateCol.Ref is null || candidateCol.Name is null
                 || ResolvePartitionColumn(candidateCol.Ref, candidateCol.Name, scopeChain, walker) is not { } p1)
             {

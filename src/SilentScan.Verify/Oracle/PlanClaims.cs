@@ -12,6 +12,8 @@ public sealed record PlanClaim(Func<PlanView, PlanView, bool> Holds, string Desc
 [VerifierSupport]
 public sealed class PlanView(IReadOnlyList<XElement> statements)
 {
+    private const string ObjectElement = "Object";
+
     internal IReadOnlyList<XElement> Statements => statements;
 
     public bool IsEmpty => statements.Count == 0;
@@ -20,13 +22,13 @@ public sealed class PlanView(IReadOnlyList<XElement> statements)
 
     private static IEnumerable<XElement> Accesses(XElement relationalOperator) =>
         relationalOperator.Elements()
-            .Where(access => access.Elements().Any(e => e.Name.LocalName == "Object"));
+            .Where(access => access.Elements().Any(e => e.Name.LocalName == ObjectElement));
 
     private IEnumerable<(XElement Operator, XElement Access, XElement Object)> Reads =>
         from relationalOperator in Operators
         from access in Accesses(relationalOperator)
         from target in access.Elements()
-        where target.Name.LocalName == "Object"
+        where target.Name.LocalName == ObjectElement
         select (relationalOperator, access, target);
 
     private static bool IsSeek(XElement access) => access.Elements().Any(e => e.Name.LocalName == "SeekPredicates");

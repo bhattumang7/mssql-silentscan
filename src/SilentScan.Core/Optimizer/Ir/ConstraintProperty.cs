@@ -8,9 +8,9 @@ namespace SilentScan.Core.Optimizer.Ir;
 
 public sealed class ConstraintProperty
 {
-    public static readonly ConstraintProperty Empty = new(new Dictionary<ColRefId, ConstraintDomain>(), false);
+    public static readonly ConstraintProperty Empty = new([], false);
 
-    public static readonly ConstraintProperty Contradiction = new(new Dictionary<ColRefId, ConstraintDomain>(), true);
+    public static readonly ConstraintProperty Contradiction = new([], true);
 
     private readonly Dictionary<ColRefId, ConstraintDomain> _domains;
 
@@ -24,10 +24,15 @@ public sealed class ConstraintProperty
 
     public IReadOnlyDictionary<ColRefId, ConstraintDomain> Domains => _domains;
 
-    public ConstraintDomain GetDomain(ColRefId colRef) =>
-        IsContradiction
-            ? ConstraintDomain.Contradiction
-            : _domains.TryGetValue(colRef, out var dom) ? dom : ConstraintDomain.Unconstrained;
+    public ConstraintDomain GetDomain(ColRefId colRef)
+    {
+        if (IsContradiction)
+        {
+            return ConstraintDomain.Contradiction;
+        }
+
+        return _domains.TryGetValue(colRef, out var dom) ? dom : ConstraintDomain.Unconstrained;
+    }
 
     public ConstraintProperty Constrain(ColRefId colRef, ConstraintDomain domain)
     {
@@ -292,7 +297,7 @@ public sealed class ConstraintProperty
 
             var boundScalar = SqlAlgebrizer.BindStandaloneFilter(boolExpr, colMap, colRefs);
             var checkProp = ExtractFromScalar(boundScalar, colRefs: colRefs);
-            foreach (var (col, dom) in checkProp.Domains)
+            foreach (var col in checkProp.Domains.Keys)
             {
                 if (colRefs.Get(col).IsNullable && !ExplicitlyForbidsNull(boundScalar, col))
                 {

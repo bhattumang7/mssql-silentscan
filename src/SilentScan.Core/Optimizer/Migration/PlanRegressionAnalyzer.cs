@@ -174,9 +174,10 @@ public static class PlanRegressionAnalyzer
                 return 0.0;
             }
 
+            var variableGoal = plan.Details.IsVariableTop && plan.EstimatedRows > 0.0 ? plan.EstimatedRows + (plan.Details.Offset ?? 0L) : 0.0;
             var topGoal = plan.Details.TopN is > 0
                 ? plan.Details.TopN.Value + (plan.Details.Offset ?? 0L)
-                : (plan.Details.IsVariableTop && plan.EstimatedRows > 0.0 ? plan.EstimatedRows + (plan.Details.Offset ?? 0L) : 0.0);
+                : variableGoal;
             if (activeRowGoal > 0.0 && topGoal > 0.0)
             {
                 return Math.Min(activeRowGoal, topGoal);
@@ -444,11 +445,12 @@ public static class PlanRegressionAnalyzer
         {
             var lookupTable = plan.Details.Table ?? inner.Details.Table;
             var lookupPred = plan.Details.Predicate ?? inner.Details.Predicate;
+            var statisticsRows = lookupTable?.RowCount is > 0 ? (double)lookupTable.RowCount.Value : outer.EstimatedRows;
             var tableBaseRows = lookupTable is not null
                 && empirical.TableRowOverrides is not null
                 && empirical.TableRowOverrides.TryGetValue(lookupTable.QualifiedName, out var lookupTableOverride)
                 ? Math.Max(1.0, lookupTableOverride)
-                : (lookupTable?.RowCount is > 0 ? (double)lookupTable.RowCount.Value : outer.EstimatedRows);
+                : statisticsRows;
             var finalRows = lookupPred is not null
                 ? ResolveEmpiricalFilteredRows(lookupTable, lookupPred, plan.EstimatedRows, tableBaseRows, empirical)
                 : outer.EstimatedRows;
@@ -680,9 +682,11 @@ public static class PlanRegressionAnalyzer
         var effectiveOut = activeRowGoal > 0.0 && activeRowGoal < outRows ? activeRowGoal : outRows;
         var compiledRightRows = plan.Children.Count > 1 ? Math.Max(1.0, plan.Children[1].EstimatedRows) : 1.0;
         var rightGrowth = effectiveRight > compiledRightRows ? effectiveRight / compiledRightRows : 1.0;
-        var rightRowsPerGroup = plan.Details.MergeRightRowsPerGroup is { } compiledRpg
-            ? (compiledRpg <= 1.0 ? 1.0 : Math.Max(1.0, compiledRpg * rightGrowth))
-            : (double?)null;
+        double? rightRowsPerGroup = null;
+        if (plan.Details.MergeRightRowsPerGroup is { } compiledRpg)
+        {
+            rightRowsPerGroup = compiledRpg <= 1.0 ? 1.0 : Math.Max(1.0, compiledRpg * rightGrowth);
+        }
         var distinctGroups = plan.Details.MergeDistinctGroups is { } compiledDg
             ? Math.Max(1.0, Math.Min(Math.Min(effectiveLeft, effectiveRight), compiledDg * Math.Max(1.0, effectiveLeft / Math.Max(1.0, plan.Children[0].EstimatedRows))))
             : Math.Max(1.0, Math.Min(effectiveLeft, effectiveRight) * 0.5);

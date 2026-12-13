@@ -206,9 +206,15 @@ public sealed class StatementOptimizerModel
         }
 
         var level = LevelUnder(assumption);
-        CardinalityEstimator? ByLevel() => level is { } actual
-            ? actual >= FirstNewEstimatorLevel ? CardinalityEstimator.New : CardinalityEstimator.Legacy
-            : null;
+        CardinalityEstimator? ByLevel()
+        {
+            if (level is not { } actual)
+            {
+                return null;
+            }
+
+            return actual >= FirstNewEstimatorLevel ? CardinalityEstimator.New : CardinalityEstimator.Legacy;
+        }
 
         if (_forceDefault)
         {

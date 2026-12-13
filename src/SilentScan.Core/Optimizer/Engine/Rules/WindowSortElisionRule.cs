@@ -12,7 +12,7 @@ public sealed class WindowSortElisionRule : IEngineRule
 
     public EngineRuleKind Kind => EngineRuleKind.Implementation;
 
-    public EngineStage Stages => EngineStage.Search1 | EngineStage.Search2;
+    public EngineStages Stages => EngineStages.Search1 | EngineStages.Search2;
 
     public int Promise(EngineGroupExpr expr, EngineRuleContext context) => 11;
 
@@ -55,12 +55,9 @@ internal static class WindowSortHelper
             }
         }
 
-        foreach (var p in seq.PartitionByCols)
+        foreach (var p in seq.PartitionByCols.Where(p => addedPart.Add(p)))
         {
-            if (addedPart.Add(p))
-            {
-                reqKeys.Add(new ColRefSortKey(p));
-            }
+            reqKeys.Add(new ColRefSortKey(p));
         }
 
         foreach (var o in seq.OrderBy)

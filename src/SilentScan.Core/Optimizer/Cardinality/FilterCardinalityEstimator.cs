@@ -111,7 +111,7 @@ public static class FilterCardinalityEstimator
             ColumnInListPredicate inList => EstimateInListWithNegation(table, inList, tableRows, options, statOverride),
             ColumnNullPredicate nullPred => EstimateNull(table, nullPred, tableRows, options, statOverride),
             ColumnLikePredicate likePred => EstimateLikeWithNegation(table, likePred, tableRows, options, statOverride),
-            ColumnToColumnPredicate colCmp => EstimateColumnToColumn(table, colCmp, tableRows, options),
+            ColumnToColumnPredicate colCmp => EstimateColumnToColumn(table, colCmp, tableRows),
             AndFilterPredicate andPred => EstimateAnd(table, andPred.Children, tableRows, options),
             OrFilterPredicate orPred => EstimateOr(table, orPred.Children, tableRows, options, statOverride),
             OpaqueFilterPredicate opaque => CardinalityConstants.ClampSelectivity(opaque.FixedSelectivity ?? CardinalityConstants.SelectivityUnknown),
@@ -239,8 +239,7 @@ public static class FilterCardinalityEstimator
     private static double EstimateColumnToColumn(
         CatalogTable table,
         ColumnToColumnPredicate colCmp,
-        double tableRows,
-        CardinalityModelOptions options)
+        double tableRows)
     {
         if (string.Equals(colCmp.LeftColumn, colCmp.RightColumn, StringComparison.OrdinalIgnoreCase))
         {
@@ -718,7 +717,8 @@ public static class FilterCardinalityEstimator
         var literals = 0;
         var runs = 0;
         var inWildcard = false;
-        for (var i = 0; i < pattern.Length; i++)
+        var i = -1;
+        while (++i < pattern.Length)
         {
             var ch = pattern[i];
             if (ch == '%' || ch == '_')
@@ -822,7 +822,7 @@ public static class FilterCardinalityEstimator
             {
                 AndFilterPredicate af => af.Children,
                 not null => [statFilterPred],
-                null => [],
+                _ => [],
             };
             var keyCol = filteredStat.KeyColumns[0];
             var keyConjuncts = new List<double>();
@@ -860,12 +860,9 @@ public static class FilterCardinalityEstimator
             if (options.FilterStrategy == FilterCombinationStrategy.MinSelectivity)
             {
                 var minSel = jointFilteredSel;
-                foreach (var otherSel in otherConjuncts)
+                foreach (var otherSel in otherConjuncts.Where(otherSel => otherSel < minSel))
                 {
-                    if (otherSel < minSel)
-                    {
-                        minSel = otherSel;
-                    }
+                    minSel = otherSel;
                 }
 
                 return Math.Min(uniqueCap, CardinalityConstants.ClampSelectivity(minSel));
@@ -998,12 +995,9 @@ public static class FilterCardinalityEstimator
                     intervalsByCol[inList.ColumnName] = list;
                 }
 
-                foreach (var val in inList.Values)
+                foreach (var val in inList.Values.Where(val => val is not null))
                 {
-                    if (val is not null)
-                    {
-                        list.Add(new ScalarInterval(val, true, val, true));
-                    }
+                    list.Add(new ScalarInterval(val, true, val, true));
                 }
             }
             else if (child is ColumnNullPredicate { IsNotNull: false } isNullPred)
@@ -1115,7 +1109,12 @@ public static class FilterCardinalityEstimator
                 return cmp;
             }
 
-            return a.LowInclusive == b.LowInclusive ? 0 : (a.LowInclusive ? -1 : 1);
+            if (a.LowInclusive == b.LowInclusive)
+            {
+                return 0;
+            }
+
+            return a.LowInclusive ? -1 : 1;
         });
 
         var merged = new List<ScalarInterval>(intervals.Count) { intervals[0] };
@@ -1471,12 +1470,9 @@ public static class FilterCardinalityEstimator
                     notEqualByCol[notIn.ColumnName] = vals;
                 }
 
-                foreach (var v in notIn.Values)
+                foreach (var v in notIn.Values.Where(v => v is not null && !vals.Any(existing => HistogramEvaluator.CompareKeys(existing, v) == 0)))
                 {
-                    if (v is not null && !vals.Any(existing => HistogramEvaluator.CompareKeys(existing, v) == 0))
-                    {
-                        vals.Add(v);
-                    }
+                    vals.Add(v);
                 }
 
                 notEqualIndices.Add(i);

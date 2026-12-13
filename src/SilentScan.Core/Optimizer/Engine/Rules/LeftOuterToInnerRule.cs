@@ -11,7 +11,7 @@ public sealed class LeftOuterToInnerRule : IEngineRule
 
     public EngineRuleKind Kind => EngineRuleKind.Exploration;
 
-    public EngineStage Stages => EngineStage.AllSearch;
+    public EngineStages Stages => EngineStages.AllSearch;
 
     public int Promise(EngineGroupExpr expr, EngineRuleContext context) => 12;
 
@@ -77,12 +77,9 @@ public sealed class LeftOuterToInnerRule : IEngineRule
 
     private static bool RejectsAnyCol(ScalarOp pred, ColRefSet cols)
     {
-        foreach (var col in cols.ToList())
+        foreach (var col in cols.ToList().Where(col => pred.IsNullRejecting(col)))
         {
-            if (pred.IsNullRejecting(col))
-            {
-                return true;
-            }
+            return true;
         }
 
         return false;

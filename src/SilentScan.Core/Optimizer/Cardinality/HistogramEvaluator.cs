@@ -102,13 +102,13 @@ public static class HistogramEvaluator
             }
         }
 
-        if (bestStat is null || bestRemaining is null)
+        if (bestStat is null)
         {
             return false;
         }
 
         matchedStat = bestStat;
-        remainingConjuncts = bestRemaining;
+        remainingConjuncts = bestRemaining!;
         return true;
     }
 
@@ -304,9 +304,7 @@ public static class HistogramEvaluator
 
             if (cmp < 0)
             {
-                var avg = step.AverageRangeRows > 0
-                    ? step.AverageRangeRows
-                    : (step.DistinctRangeRows > 0 ? step.RangeRows / step.DistinctRangeRows : 0.0);
+                var avg = AverageRowsPerRangeValue(step);
                 return CardinalityConstants.ClampSelectivity(avg / total);
             }
         }
@@ -353,9 +351,7 @@ public static class HistogramEvaluator
 
             if (cmp < 0)
             {
-                var avgRows = step.DistinctRangeRows > 0
-                    ? (step.AverageRangeRows > 0.0 ? step.AverageRangeRows : step.RangeRows / step.DistinctRangeRows)
-                    : 0.0;
+                var avgRows = step.DistinctRangeRows > 0 ? AverageRowsPerRangeValue(step) : 0.0;
                 return CardinalityConstants.ClampSelectivity(avgRows / total);
             }
         }
@@ -474,7 +470,7 @@ public static class HistogramEvaluator
                 return 0.0;
             }
 
-            if (boundCmp == 0 && lowInclusive && highInclusive)
+            if (boundCmp == 0)
             {
                 return EvaluateEquality(stat, low, tableRows, options ?? CardinalityModelOptions.New(160));
             }
@@ -580,12 +576,11 @@ public static class HistogramEvaluator
             var highStrictInterior = high is not null && prevKey is not null
                 && CompareKeys(high, prevKey) > 0 && CompareKeys(high, currKey) < 0;
             var sameInteriorPoint = lowStrictInterior && highStrictInterior && CompareKeys(low, high) == 0;
-            var interiorEndpoints = sameInteriorPoint
-                ? 1
-                : (lowStrictInterior ? 1 : 0) + (highStrictInterior ? 1 : 0);
-            var includedEndpoints = sameInteriorPoint
-                ? (lowInclusive && highInclusive ? 1 : 0)
-                : (lowStrictInterior && lowInclusive ? 1 : 0) + (highStrictInterior && highInclusive ? 1 : 0);
+            var distinctEndpoints = (lowStrictInterior ? 1 : 0) + (highStrictInterior ? 1 : 0);
+            var interiorEndpoints = sameInteriorPoint ? 1 : distinctEndpoints;
+            var includedSamePoint = lowInclusive && highInclusive ? 1 : 0;
+            var includedDistinctPoints = (lowStrictInterior && lowInclusive ? 1 : 0) + (highStrictInterior && highInclusive ? 1 : 0);
+            var includedEndpoints = sameInteriorPoint ? includedSamePoint : includedDistinctPoints;
 
             if (interiorEndpoints > 0 && step.DistinctRangeRows <= interiorEndpoints)
             {
@@ -605,9 +600,7 @@ public static class HistogramEvaluator
                 {
                     if (interiorEndpoints > 0)
                     {
-                        var avgRange = step.AverageRangeRows > 0.0
-                            ? step.AverageRangeRows
-                            : (step.DistinctRangeRows > 0.0 ? step.RangeRows / step.DistinctRangeRows : 0.0);
+                        var avgRange = AverageRowsPerRangeValue(step);
                         var endpointContrib = includedEndpoints * avgRange;
                         var remainingPool = Math.Max(0.0, step.RangeRows - interiorEndpoints * avgRange);
                         var openTotalSlots = interiorCount - interiorEndpoints;
@@ -666,9 +659,7 @@ public static class HistogramEvaluator
 
                 if (interiorEndpoints > 0)
                 {
-                    var avgRange = step.AverageRangeRows > 0.0
-                        ? step.AverageRangeRows
-                        : (step.DistinctRangeRows > 0.0 ? step.RangeRows / step.DistinctRangeRows : 0.0);
+                    var avgRange = AverageRowsPerRangeValue(step);
                     var endpointContrib = includedEndpoints * avgRange;
                     var remainingPool = Math.Max(0.0, step.RangeRows - interiorEndpoints * avgRange);
                     var openContrib = sameInteriorPoint ? 0.0 : spanFrac * remainingPool;
@@ -790,25 +781,25 @@ public static class HistogramEvaluator
             var v = Convert.ToDouble(value, CultureInfo.InvariantCulture);
             var lo = Convert.ToDouble(lowKey, CultureInfo.InvariantCulture);
             var hi = Convert.ToDouble(highKey, CultureInfo.InvariantCulture);
-            return hi > lo ? Math.Clamp((v - lo) / (hi - lo), 0.0, 1.0) : (v >= lo ? 1.0 : 0.0);
+            return Interpolate(v - lo, hi - lo, v >= lo);
         }
 
         if (value is DateTime dt && lowKey is DateTime dtLo && highKey is DateTime dtHi)
         {
             var span = (double)(dtHi.Ticks - dtLo.Ticks);
-            return span > 0 ? Math.Clamp((dt.Ticks - dtLo.Ticks) / span, 0.0, 1.0) : (dt.Ticks >= dtLo.Ticks ? 1.0 : 0.0);
+            return Interpolate(dt.Ticks - dtLo.Ticks, span, dt.Ticks >= dtLo.Ticks);
         }
 
         if (value is DateTimeOffset dto && lowKey is DateTimeOffset dtoLo && highKey is DateTimeOffset dtoHi)
         {
             var span = (double)(dtoHi.UtcTicks - dtoLo.UtcTicks);
-            return span > 0 ? Math.Clamp((dto.UtcTicks - dtoLo.UtcTicks) / span, 0.0, 1.0) : (dto.UtcTicks >= dtoLo.UtcTicks ? 1.0 : 0.0);
+            return Interpolate(dto.UtcTicks - dtoLo.UtcTicks, span, dto.UtcTicks >= dtoLo.UtcTicks);
         }
 
         if (value is TimeSpan ts && lowKey is TimeSpan tsLo && highKey is TimeSpan tsHi)
         {
             var span = (double)(tsHi.Ticks - tsLo.Ticks);
-            return span > 0 ? Math.Clamp((ts.Ticks - tsLo.Ticks) / span, 0.0, 1.0) : (ts.Ticks >= tsLo.Ticks ? 1.0 : 0.0);
+            return Interpolate(ts.Ticks - tsLo.Ticks, span, ts.Ticks >= tsLo.Ticks);
         }
 
         if (value is string sVal && lowKey is string sLo && highKey is string sHi)
@@ -854,7 +845,7 @@ public static class HistogramEvaluator
         var lo = EncodeBytesSuffix(lowKey, prefixLen);
         var hi = EncodeBytesSuffix(highKey, prefixLen);
         var val = EncodeBytesSuffix(value, prefixLen);
-        return hi > lo ? Math.Clamp((val - lo) / (hi - lo), 0.0, 1.0) : (val >= lo ? 1.0 : 0.0);
+        return Interpolate(val - lo, hi - lo, val >= lo);
     }
 
     private static double EncodeBytesSuffix(byte[] bytes, int start)
@@ -995,6 +986,26 @@ public static class HistogramEvaluator
             Convert.ToString(left, CultureInfo.InvariantCulture),
             Convert.ToString(right, CultureInfo.InvariantCulture),
             StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static double Interpolate(double offset, double span, bool reachedLow)
+    {
+        if (span > 0)
+        {
+            return Math.Clamp(offset / span, 0.0, 1.0);
+        }
+
+        return reachedLow ? 1.0 : 0.0;
+    }
+
+    private static double AverageRowsPerRangeValue(CatalogHistogramStep step)
+    {
+        if (step.AverageRangeRows > 0.0)
+        {
+            return step.AverageRangeRows;
+        }
+
+        return step.DistinctRangeRows > 0.0 ? step.RangeRows / step.DistinctRangeRows : 0.0;
     }
 
     private static bool IsNumeric(object value) =>

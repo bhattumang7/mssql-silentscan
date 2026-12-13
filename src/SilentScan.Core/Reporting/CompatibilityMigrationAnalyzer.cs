@@ -301,7 +301,7 @@ public static class CompatibilityMigrationAnalyzer
                     continue;
                 }
 
-                items.Add(new ExtractedItem(new FindingKey(ruleId, change.SourcePath, change.Line, change.Column, KeySummary(finding, ruleId, change.Summary)), change));
+                items.Add(new ExtractedItem(new FindingKey(ruleId, change.SourcePath, change.Line, change.Column, KeySummary(finding, change.Summary)), change));
             }
         }
 
@@ -349,7 +349,7 @@ public static class CompatibilityMigrationAnalyzer
         _ => finding.GetType().GetProperty("RuleId")?.GetValue(finding) as string ?? fallback,
     };
 
-    private static string KeySummary(IFinding finding, string ruleId, string summary)
+    private static string KeySummary(IFinding finding, string summary)
     {
         if (finding is QueryAntiPatternFinding { Kind: QueryAntiPatternFindingKind.TableVariableLowCompatEstimate })
         {

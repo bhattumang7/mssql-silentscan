@@ -77,7 +77,7 @@ internal static class PowerArithmetic
         return target.Category switch
         {
             SqlTypeCategory.TinyInt or SqlTypeCategory.SmallInt or SqlTypeCategory.Int or SqlTypeCategory.BigInt => Math.Truncate(value),
-            SqlTypeCategory.Bit => value == 0.0 ? 0.0 : 1.0,
+            SqlTypeCategory.Bit => Math.Abs(value) > 0.0 ? 1.0 : 0.0,
             SqlTypeCategory.Decimal => Math.Round(value, target.Scale ?? 0, MidpointRounding.AwayFromZero),
             _ => value,
         };

@@ -423,7 +423,7 @@ public static partial class ControlFlowRiskScanner
             if (unwrapped is RealLiteral real)
             {
                 return double.TryParse(real.Value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var approximate)
-                    && approximate != Math.Truncate(approximate);
+                    && Math.Abs(approximate - Math.Truncate(approximate)) > 0.0;
             }
 
             if (unwrapped is MoneyLiteral money)
@@ -574,7 +574,7 @@ public static partial class ControlFlowRiskScanner
                     InspectDayNumberAdded(node, walker);
                     break;
                 case "CEILING" or "ROUND":
-                    InspectRoundedQuotient(node, node.FunctionName.Value, node.Parameters, walker);
+                    InspectRoundedQuotient(node.FunctionName.Value, node.Parameters, walker);
                     break;
             }
         }
@@ -601,7 +601,7 @@ public static partial class ControlFlowRiskScanner
                     InspectRandSeed(node, node.Parameters, walker);
                     break;
                 case "CEILING" or "ROUND":
-                    InspectRoundedQuotient(node, name, node.Parameters, walker);
+                    InspectRoundedQuotient(name, node.Parameters, walker);
                     break;
             }
         }
@@ -761,7 +761,7 @@ public static partial class ControlFlowRiskScanner
                 walker);
         }
 
-        private void InspectRoundedQuotient(TSqlFragment node, string functionName, IList<ScalarExpression> parameters, ModuleWalker walker)
+        private void InspectRoundedQuotient(string functionName, IList<ScalarExpression> parameters, ModuleWalker walker)
         {
             var isRound = string.Equals(functionName, "ROUND", StringComparison.OrdinalIgnoreCase);
             if (parameters.Count != (isRound ? 2 : 1) || (isRound && parameters[1] is not IntegerLiteral))
@@ -1541,9 +1541,8 @@ public static partial class ControlFlowRiskScanner
                         ? "DECIMAL(38, 12)"
                         : null;
                 case StringLiteral text when valueType is { Category: SqlTypeCategory.Char or SqlTypeCategory.VarChar or SqlTypeCategory.NChar or SqlTypeCategory.NVarChar, IsMax: false, Length: { } length }:
-                    return text.Value.TrimEnd().Length > length
-                        ? (valueType.IsUnicodeString || text.IsNational ? "NVARCHAR(100)" : "VARCHAR(100)")
-                        : null;
+                    var widerType = valueType.IsUnicodeString || text.IsNational ? "NVARCHAR(100)" : "VARCHAR(100)";
+                    return text.Value.TrimEnd().Length > length ? widerType : null;
                 default:
                     return null;
             }

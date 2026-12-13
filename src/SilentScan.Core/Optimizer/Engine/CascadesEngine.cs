@@ -17,13 +17,11 @@ public static class CascadesEngine
     private const double Search0StopThreshold = 0.2;
     private const double Search1StopThreshold = 1.0;
 
-    private abstract record OptTask;
+    private interface IOptTask;
 
-    private sealed record ExploreGroupTask(int GroupId, EngineStage Stage) : OptTask;
+    private sealed record ExploreGroupTask(int GroupId, EngineStages Stage) : IOptTask;
 
-    private sealed record ExploreExprTask(int GroupId, EngineGroupExpr Expr, EngineStage Stage) : OptTask;
-
-    private sealed record OptimizeGroupTask(int GroupId, RequiredProperties Required, EngineStage Stage, double UpperBound) : OptTask;
+    private sealed record ExploreExprTask(int GroupId, EngineGroupExpr Expr, EngineStages Stage) : IOptTask;
 
     public static OptimizationResult Optimize(
         SelectStatement statement,
@@ -88,7 +86,7 @@ public static class CascadesEngine
         {
             var trivialCtx = costContext with { EffectiveDop = 1 };
             var trivialPlan = RunOptimizeTasks(
-                memo, rootGroupId, rootSerialReq, EngineStage.TrivialPlan, ceOptions, trivialCtx,
+                memo, rootGroupId, rootSerialReq, EngineStages.TrivialPlan, ceOptions, trivialCtx,
                 activeRegistry, allowJoinCommute: false, allowBushy: false, allowMergeJoin: false,
                 forceHash: false, forceMerge: false, forceLoop: false, disableRowGoal: disableRowGoal,
                 forceOrderGroup: forceOrderGroup, forceHashGroup: forceHashGroup);
@@ -103,9 +101,9 @@ public static class CascadesEngine
 
         if (rootGroup.TableCount >= 3)
         {
-            RunExploreTasks(memo, rootGroupId, EngineStage.Search0, ceOptions, costContext, activeRegistry, allowJoinCommute: false, allowBushy: false);
+            RunExploreTasks(memo, rootGroupId, EngineStages.Search0, ceOptions, costContext, activeRegistry, allowJoinCommute: false, allowBushy: false);
             bestPlan = RunOptimizeTasks(
-                memo, rootGroupId, rootSerialReq, EngineStage.Search0, ceOptions, costContext with { EffectiveDop = 1 },
+                memo, rootGroupId, rootSerialReq, EngineStages.Search0, ceOptions, costContext with { EffectiveDop = 1 },
                 activeRegistry, allowJoinCommute: false, allowBushy: false, allowMergeJoin: false,
                 forceHash, forceMerge, forceLoop, disableRowGoal: disableRowGoal,
                 forceOrderGroup: forceOrderGroup, forceHashGroup: forceHashGroup);
@@ -117,10 +115,10 @@ public static class CascadesEngine
         }
 
         var commute = !forceOrder;
-        RunExploreTasks(memo, rootGroupId, EngineStage.Search1, ceOptions, costContext, activeRegistry, allowJoinCommute: commute, allowBushy: false);
+        RunExploreTasks(memo, rootGroupId, EngineStages.Search1, ceOptions, costContext, activeRegistry, allowJoinCommute: commute, allowBushy: false);
 
         var search1Serial = RunOptimizeTasks(
-            memo, rootGroupId, rootSerialReq, EngineStage.Search1, ceOptions, costContext with { EffectiveDop = 1 },
+            memo, rootGroupId, rootSerialReq, EngineStages.Search1, ceOptions, costContext with { EffectiveDop = 1 },
             activeRegistry, allowJoinCommute: commute, allowBushy: false, allowMergeJoin: true,
             forceHash, forceMerge, forceLoop, disableRowGoal: disableRowGoal,
             forceOrderGroup: forceOrderGroup, forceHashGroup: forceHashGroup);
@@ -138,7 +136,7 @@ public static class CascadesEngine
         {
             var rootParallelReq = rootSerialReq with { Parallel = true };
             var search1Parallel = RunOptimizeTasks(
-                memo, rootGroupId, rootParallelReq, EngineStage.Search1, ceOptions, costContext,
+                memo, rootGroupId, rootParallelReq, EngineStages.Search1, ceOptions, costContext,
                 activeRegistry, allowJoinCommute: commute, allowBushy: false, allowMergeJoin: true,
                 forceHash, forceMerge, forceLoop, disableRowGoal: disableRowGoal,
                 forceOrderGroup: forceOrderGroup, forceHashGroup: forceHashGroup);
@@ -154,9 +152,9 @@ public static class CascadesEngine
             return new OptimizationResult(bestPlan.Node, completedStage, false);
         }
 
-        RunExploreTasks(memo, rootGroupId, EngineStage.Search2, ceOptions, costContext, activeRegistry, allowJoinCommute: commute, allowBushy: commute);
+        RunExploreTasks(memo, rootGroupId, EngineStages.Search2, ceOptions, costContext, activeRegistry, allowJoinCommute: commute, allowBushy: commute);
         var search2Serial = RunOptimizeTasks(
-            memo, rootGroupId, rootSerialReq, EngineStage.Search2, ceOptions, costContext with { EffectiveDop = 1 },
+            memo, rootGroupId, rootSerialReq, EngineStages.Search2, ceOptions, costContext with { EffectiveDop = 1 },
             activeRegistry, allowJoinCommute: commute, allowBushy: commute, allowMergeJoin: true,
             forceHash, forceMerge, forceLoop, disableRowGoal: disableRowGoal,
             forceOrderGroup: forceOrderGroup, forceHashGroup: forceHashGroup);
@@ -171,7 +169,7 @@ public static class CascadesEngine
         {
             var rootParallelReq = rootSerialReq with { Parallel = true };
             var search2Parallel = RunOptimizeTasks(
-                memo, rootGroupId, rootParallelReq, EngineStage.Search2, ceOptions, costContext,
+                memo, rootGroupId, rootParallelReq, EngineStages.Search2, ceOptions, costContext,
                 activeRegistry, allowJoinCommute: commute, allowBushy: commute, allowMergeJoin: true,
                 forceHash, forceMerge, forceLoop, disableRowGoal: disableRowGoal,
                 forceOrderGroup: forceOrderGroup, forceHashGroup: forceHashGroup);
@@ -192,14 +190,14 @@ public static class CascadesEngine
     private static void RunExploreTasks(
         EngineMemo memo,
         int rootGroupId,
-        EngineStage stage,
+        EngineStages stage,
         CardinalityModelOptions ceOptions,
         CostModelContext costContext,
         EngineRuleRegistry registry,
         bool allowJoinCommute,
         bool allowBushy)
     {
-        var stack = new Stack<OptTask>();
+        var stack = new Stack<IOptTask>();
         var exploredGroups = new HashSet<int>();
         stack.Push(new ExploreGroupTask(rootGroupId, stage));
         var taskCount = 0;
@@ -227,12 +225,9 @@ public static class CascadesEngine
 
                 case ExploreExprTask ee:
                 {
-                    foreach (var childId in ee.Expr.ChildGroupIds)
+                    foreach (var childId in ee.Expr.ChildGroupIds.Where(childId => !exploredGroups.Contains(childId)))
                     {
-                        if (!exploredGroups.Contains(childId))
-                        {
-                            stack.Push(new ExploreGroupTask(childId, ee.Stage));
-                        }
+                        stack.Push(new ExploreGroupTask(childId, ee.Stage));
                     }
 
                     var ruleCtx = new EngineRuleContext(
@@ -255,12 +250,9 @@ public static class CascadesEngine
                             {
                                 if (group.TryAddExpression(newExpr))
                                 {
-                                    foreach (var newChildId in newExpr.ChildGroupIds)
+                                    foreach (var newChildId in newExpr.ChildGroupIds.Where(newChildId => !exploredGroups.Contains(newChildId)))
                                     {
-                                        if (!exploredGroups.Contains(newChildId))
-                                        {
-                                            stack.Push(new ExploreGroupTask(newChildId, ee.Stage));
-                                        }
+                                        stack.Push(new ExploreGroupTask(newChildId, ee.Stage));
                                     }
 
                                     stack.Push(new ExploreExprTask(ee.GroupId, newExpr, ee.Stage));
@@ -279,7 +271,7 @@ public static class CascadesEngine
         EngineMemo memo,
         int rootGroupId,
         RequiredProperties rootRequired,
-        EngineStage stage,
+        EngineStages stage,
         CardinalityModelOptions ceOptions,
         CostModelContext costContext,
         EngineRuleRegistry registry,
@@ -293,7 +285,7 @@ public static class CascadesEngine
         bool forceOrderGroup = false,
         bool forceHashGroup = false)
     {
-        var active = new HashSet<(int GroupId, RequiredProperties Required, EngineStage Stage)>();
+        var active = new HashSet<(int GroupId, RequiredProperties Required, EngineStages Stage)>();
         var taskBudget = 0;
 
         DeliveredPlan? OptimizeGroup(int groupId, RequiredProperties required, double upperBound)

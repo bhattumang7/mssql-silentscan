@@ -21,21 +21,15 @@ internal static class ComputedColumnTypeResolver
             var typesByName = new Dictionary<string, SqlType?>(comparer);
             if (existingColumns is not null)
             {
-                foreach (var c in existingColumns)
-                {
-                    if (c.Type is not null)
-                    {
-                        typesByName[c.Name] = c.Type;
-                    }
-                }
-            }
-
-            foreach (var c in columns)
-            {
-                if (c.Type is not null)
+                foreach (var c in existingColumns.Where(c => c.Type is not null))
                 {
                     typesByName[c.Name] = c.Type;
                 }
+            }
+
+            foreach (var c in columns.Where(c => c.Type is not null))
+            {
+                typesByName[c.Name] = c.Type;
             }
 
             if (!TryResolveOnePass(columns, computedExpressions, typesByName, typeAliases, catalog, out var next))
