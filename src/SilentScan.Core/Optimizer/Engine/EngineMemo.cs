@@ -6,6 +6,8 @@ using SilentScan.Core.Optimizer.Ir;
 
 namespace SilentScan.Core.Optimizer.Engine;
 
+public readonly record struct GroupSize(int TableCount, double BaseRows, double EstimatedRows, int AverageRowBytes);
+
 public sealed record EngineGroupExpr(RelOp Op, EquatableList<int> ChildGroupIds);
 
 public sealed record EngineWinner(
@@ -23,12 +25,11 @@ public sealed class EngineGroup
         int groupId,
         LogicalProperties properties,
         EngineStatsState stats,
-        int tableCount,
-        double baseRows,
-        double estimatedRows,
-        int averageRowBytes,
+        GroupSize size,
         CatalogTable? singleTable)
     {
+        var (tableCount, baseRows, estimatedRows, averageRowBytes) = size;
+
         GroupId = groupId;
         Properties = properties;
         Stats = stats;
@@ -477,10 +478,7 @@ public sealed class EngineMemo
             _groups.Count,
             properties,
             stats,
-            tableCount,
-            baseRows,
-            estimatedRows,
-            averageRowBytes,
+            new GroupSize(tableCount, baseRows, estimatedRows, averageRowBytes),
             singleTable);
         _groups.Add(group);
         return group;

@@ -66,7 +66,7 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
         var distinctOuter = Math.Max(1.0, Math.Min(effectiveOuterRows, rightGroup.EstimatedRows));
         var residualCostUnits = join.ResidualPredicate is not null ? 3.0 : 0.0;
 
-        foreach (var indexSeekInner in TryBuildCorrelatedIndexSeekInner(join, rightGroup, outerPlan, effectiveOuterRows, distinctOuter, joinRowsPerExec, ctx, context.Memo.ColRefs, context.CeOptions.EffectiveCompatibilityLevel))
+        foreach (var indexSeekInner in TryBuildCorrelatedIndexSeekInner(join, rightGroup, outerPlan, new OuterExecutions(effectiveOuterRows, distinctOuter, joinRowsPerExec), ctx, context.Memo.ColRefs, context.CeOptions.EffectiveCompatibilityLevel))
         {
             var seekPages = Math.Max(1.0, indexSeekInner.Details.Index?.PageCount ?? indexSeekInner.Details.Table?.DataPageCount ?? 1.0);
             var (rebindFactor, rewindFactor) = OperatorCostModel.ComputeCorrelatedIoFactors(
@@ -159,17 +159,19 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
         }
     }
 
+    private readonly record struct OuterExecutions(double OuterRows, double DistinctOuter, double JoinRowsPerExec);
+
     private static IEnumerable<PhysicalPlanNode> TryBuildCorrelatedIndexSeekInner(
         RelJoin join,
         EngineGroup rightGroup,
         DeliveredPlan outerPlan,
-        double outerRows,
-        double distinctOuter,
-        double joinRowsPerExec,
+        OuterExecutions executions,
         CostModelContext ctx,
         ColRefTable colRefs,
         int compatibilityLevel)
     {
+        var (outerRows, distinctOuter, joinRowsPerExec) = executions;
+
         if (join.Predicates.Count == 0 || rightGroup.SingleTable is not { } rightTable)
         {
             yield break;

@@ -258,9 +258,10 @@ public static class JoinCeCalculator
             {
                 semiSel = CardinalityConstants.ClampSelectivity(
                     EngineJoinHistogramAligner.EstimateSemiJoinSelectivity(
-                        eInfo, exposedStats.BaseRowCount, Math.Max(1.0, exposedRows),
-                        oInfo, otherStats.BaseRowCount, Math.Max(1.0, otherRows),
-                        options, first.IsNullSafeEqual) * exposedNullFactor);
+                        new SemiJoinExposedStats(eInfo, exposedStats.BaseRowCount, Math.Max(1.0, exposedRows)),
+                        new SemiJoinOtherStats(oInfo, otherStats.BaseRowCount, Math.Max(1.0, otherRows)),
+                        options,
+                        first.IsNullSafeEqual) * exposedNullFactor);
             }
             else
             {
@@ -371,9 +372,10 @@ public static class JoinCeCalculator
             && rInfo?.LeadingStats is { HistogramSteps.Count: > 0 })
         {
             var alignedSel = EngineJoinHistogramAligner.EstimateEquiJoinSelectivity(
-                lInfo, leftStats.BaseRowCount, Math.Max(1.0, leftStats.RowCount),
-                rInfo, rightStats.BaseRowCount, Math.Max(1.0, rightStats.RowCount),
-                options, pred.IsNullSafeEqual);
+                new JoinSideStats(lInfo, leftStats.BaseRowCount, Math.Max(1.0, leftStats.RowCount)),
+                new JoinOtherSideStats(rInfo, rightStats.BaseRowCount, Math.Max(1.0, rightStats.RowCount)),
+                options,
+                pred.IsNullSafeEqual);
             return CardinalityConstants.ClampSelectivity(alignedSel * nonNullFactor);
         }
 

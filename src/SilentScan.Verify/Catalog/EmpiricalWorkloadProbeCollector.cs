@@ -64,12 +64,7 @@ public static class EmpiricalWorkloadProbeCollector
         DatabaseCatalog catalog,
         IReadOnlyList<ParsedDynamicSqlUnit>? dynamicSqlUnits)
     {
-        var filters = new List<(CatalogTable Table, IReadOnlyList<string> Columns)>();
-        var joins = new List<(CatalogTable Left, string LeftCol, CatalogTable Right, string RightCol)>();
-        var ascendingKeys = new List<(CatalogTable Table, string Column)>();
-        var seenFilterKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var seenJoinKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var seenAscendingKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var targets = new ProbeTargets();
 
         foreach (var parseResult in parseResults)
         {
@@ -84,7 +79,7 @@ public static class EmpiricalWorkloadProbeCollector
             {
                 var bound = SqlAlgebrizer.Bind(stmt, catalog);
                 var normalized = QueryNormalizer.Normalize(bound.Root, bound.ColRefs, catalog);
-                CollectFromRelOp(normalized, bound.ColRefs, filters, joins, ascendingKeys, seenFilterKeys, seenJoinKeys, seenAscendingKeys);
+                CollectFromRelOp(normalized, bound.ColRefs, targets);
             }
         }
 
@@ -103,20 +98,20 @@ public static class EmpiricalWorkloadProbeCollector
                 {
                     var bound = SqlAlgebrizer.Bind(stmt, unit.Catalog);
                     var normalized = QueryNormalizer.Normalize(bound.Root, bound.ColRefs, unit.Catalog);
-                    CollectFromRelOp(normalized, bound.ColRefs, filters, joins, ascendingKeys, seenFilterKeys, seenJoinKeys, seenAscendingKeys);
+                    CollectFromRelOp(normalized, bound.ColRefs, targets);
                 }
             }
         }
 
-        var orderedFilters = filters
+        var orderedFilters = targets.Filters
             .OrderByDescending(f => f.Table.RowCount ?? 0)
             .Take(MaxProbesPerCategory)
             .ToList();
-        var orderedJoins = joins
+        var orderedJoins = targets.Joins
             .OrderByDescending(j => Math.Max(j.Left.RowCount ?? 0, j.Right.RowCount ?? 0))
             .Take(MaxProbesPerCategory)
             .ToList();
-        var orderedAscending = ascendingKeys
+        var orderedAscending = targets.AscendingKeys
             .OrderByDescending(a => a.Table.RowCount ?? 0)
             .Take(MaxProbesPerCategory)
             .ToList();
@@ -124,15 +119,22 @@ public static class EmpiricalWorkloadProbeCollector
         return (orderedFilters, orderedJoins, orderedAscending);
     }
 
-    private static void CollectFromRelOp(
-        RelOp op,
-        ColRefTable colRefs,
-        List<(CatalogTable, IReadOnlyList<string>)> filters,
-        List<(CatalogTable, string, CatalogTable, string)> joins,
-        List<(CatalogTable, string)> ascendingKeys,
-        HashSet<string> seenFilterKeys,
-        HashSet<string> seenJoinKeys,
-        HashSet<string> seenAscendingKeys)
+    private sealed class ProbeTargets
+    {
+        public List<(CatalogTable Table, IReadOnlyList<string> Columns)> Filters { get; } = [];
+
+        public List<(CatalogTable Left, string LeftCol, CatalogTable Right, string RightCol)> Joins { get; } = [];
+
+        public List<(CatalogTable Table, string Column)> AscendingKeys { get; } = [];
+
+        public HashSet<string> SeenFilterKeys { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        public HashSet<string> SeenJoinKeys { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        public HashSet<string> SeenAscendingKeys { get; } = new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static void CollectFromRelOp(RelOp op, ColRefTable colRefs, ProbeTargets targets)
     {
         switch (op)
         {
@@ -141,42 +143,42 @@ public static class EmpiricalWorkloadProbeCollector
                     && selectGet.Table.RowCount is >= SampleDataStatisticsReader.DefaultMinimumSampleRows
                     && EngineCardinalityBridge.ToFilterPredicate(sel.Predicate, colRefs) is { } filterPred)
                 {
-                    TryAddFilterTarget(selectGet.Table, filterPred, filters, seenFilterKeys);
-                    TryAddAscendingTargets(selectGet.Table, filterPred, ascendingKeys, seenAscendingKeys);
+                    TryAddFilterTarget(selectGet.Table, filterPred, targets.Filters, targets.SeenFilterKeys);
+                    TryAddAscendingTargets(selectGet.Table, filterPred, targets.AscendingKeys, targets.SeenAscendingKeys);
                 }
 
                 if (sel.Child is not RelGet)
                 {
-                    CollectFromRelOp(sel.Child, colRefs, filters, joins, ascendingKeys, seenFilterKeys, seenJoinKeys, seenAscendingKeys);
+                    CollectFromRelOp(sel.Child, colRefs, targets);
                 }
 
                 break;
             case RelJoin join:
-                TryAddJoinTargets(join, colRefs, joins, seenJoinKeys);
-                CollectFromRelOp(join.Left, colRefs, filters, joins, ascendingKeys, seenFilterKeys, seenJoinKeys, seenAscendingKeys);
-                CollectFromRelOp(join.Right, colRefs, filters, joins, ascendingKeys, seenFilterKeys, seenJoinKeys, seenAscendingKeys);
+                TryAddJoinTargets(join, colRefs, targets.Joins, targets.SeenJoinKeys);
+                CollectFromRelOp(join.Left, colRefs, targets);
+                CollectFromRelOp(join.Right, colRefs, targets);
                 break;
             case RelProject proj:
-                CollectFromRelOp(proj.Child, colRefs, filters, joins, ascendingKeys, seenFilterKeys, seenJoinKeys, seenAscendingKeys);
+                CollectFromRelOp(proj.Child, colRefs, targets);
                 break;
             case RelGroupBy gb:
-                CollectFromRelOp(gb.Child, colRefs, filters, joins, ascendingKeys, seenFilterKeys, seenJoinKeys, seenAscendingKeys);
+                CollectFromRelOp(gb.Child, colRefs, targets);
                 break;
             case RelSort sort:
-                CollectFromRelOp(sort.Child, colRefs, filters, joins, ascendingKeys, seenFilterKeys, seenJoinKeys, seenAscendingKeys);
+                CollectFromRelOp(sort.Child, colRefs, targets);
                 break;
             case RelSequenceProject seqProj:
-                CollectFromRelOp(seqProj.Child, colRefs, filters, joins, ascendingKeys, seenFilterKeys, seenJoinKeys, seenAscendingKeys);
+                CollectFromRelOp(seqProj.Child, colRefs, targets);
                 break;
             case RelTop top:
-                CollectFromRelOp(top.Child, colRefs, filters, joins, ascendingKeys, seenFilterKeys, seenJoinKeys, seenAscendingKeys);
+                CollectFromRelOp(top.Child, colRefs, targets);
                 break;
             case RelSpool spool:
-                CollectFromRelOp(spool.Child, colRefs, filters, joins, ascendingKeys, seenFilterKeys, seenJoinKeys, seenAscendingKeys);
+                CollectFromRelOp(spool.Child, colRefs, targets);
                 break;
             case RelUnionAll unionAll:
-                CollectFromRelOp(unionAll.Left, colRefs, filters, joins, ascendingKeys, seenFilterKeys, seenJoinKeys, seenAscendingKeys);
-                CollectFromRelOp(unionAll.Right, colRefs, filters, joins, ascendingKeys, seenFilterKeys, seenJoinKeys, seenAscendingKeys);
+                CollectFromRelOp(unionAll.Left, colRefs, targets);
+                CollectFromRelOp(unionAll.Right, colRefs, targets);
                 break;
         }
     }

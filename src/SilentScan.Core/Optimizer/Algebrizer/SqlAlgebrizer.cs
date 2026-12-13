@@ -217,21 +217,13 @@ public static class SqlAlgebrizer
                 BindWithCtes(insert.WithCtesAndXmlNamespaces, selSource.Select, ctx, null, out _),
             UpdateStatement update => BindUpdateOrDelete(
                 update.WithCtesAndXmlNamespaces,
-                update.UpdateSpecification.FromClause,
-                update.UpdateSpecification.Target,
-                update.UpdateSpecification.WhereClause,
-                update.UpdateSpecification.TopRowFilter,
-                update.UpdateSpecification.SetClauses,
+                new DmlClauses(update.UpdateSpecification.FromClause, update.UpdateSpecification.Target, update.UpdateSpecification.WhereClause, update.UpdateSpecification.TopRowFilter, update.UpdateSpecification.SetClauses),
                 update.OptimizerHints,
                 ctx,
                 hints),
             DeleteStatement delete => BindUpdateOrDelete(
                 delete.WithCtesAndXmlNamespaces,
-                delete.DeleteSpecification.FromClause,
-                delete.DeleteSpecification.Target,
-                delete.DeleteSpecification.WhereClause,
-                delete.DeleteSpecification.TopRowFilter,
-                setClauses: null,
+                new DmlClauses(delete.DeleteSpecification.FromClause, delete.DeleteSpecification.Target, delete.DeleteSpecification.WhereClause, delete.DeleteSpecification.TopRowFilter, null),
                 delete.OptimizerHints,
                 ctx,
                 hints),
@@ -784,7 +776,7 @@ public static class SqlAlgebrizer
                     return BindCatalogTableByName(varName, varAlias, hints: null, tvfKind: null, ctx, outerScope, out localScope);
                 }
 
-                return BindSyntheticTable(varName, varAlias, rowCount: 1L, CatalogTableKind.TableVariable, tvfKind: null, hints: null, ctx, outerScope, out localScope);
+                return BindSyntheticTable(varName, varAlias, new SyntheticTableShape(1L, CatalogTableKind.TableVariable, null, null), ctx, outerScope, out localScope);
             }
 
             case SchemaObjectFunctionTableReference tvf:
@@ -809,10 +801,7 @@ public static class SqlAlgebrizer
                     return BindSyntheticTable(
                         tvfName,
                         tvfAlias,
-                        rowCount: 100L,
-                        CatalogTableKind.Table,
-                        tvfKind ?? TableValuedFunctionKind.MultiStatement,
-                        hints: null,
+                        new SyntheticTableShape(100L, CatalogTableKind.Table, tvfKind ?? TableValuedFunctionKind.MultiStatement, null),
                         ctx,
                         outerScope,
                         out localScope);
@@ -965,10 +954,7 @@ public static class SqlAlgebrizer
                 return BindSyntheticTable(
                     qualifiedName,
                     alias,
-                    rowCount: isTriggerPseudo ? 1L : 100L,
-                    isTemp ? CatalogTableKind.TemporaryTable : CatalogTableKind.Table,
-                    tvfKind: null,
-                    hints: ExtractTableHints(named.TableHints),
+                    new SyntheticTableShape(isTriggerPseudo ? 1L : 100L, isTemp ? CatalogTableKind.TemporaryTable : CatalogTableKind.Table, null, ExtractTableHints(named.TableHints)),
                     ctx,
                     outerScope,
                     out localScope);
@@ -1537,17 +1523,17 @@ public static class SqlAlgebrizer
         return collector.Functions;
     }
 
+    private readonly record struct DmlClauses(FromClause? FromClause, TableReference? Target, WhereClause? WhereClause, TopRowFilter? TopRowFilter, IList<SetClause>? SetClauses);
+
     private static RelOp BindUpdateOrDelete(
         WithCtesAndXmlNamespaces? withClause,
-        FromClause? fromClause,
-        TableReference? target,
-        WhereClause? whereClause,
-        TopRowFilter? topRowFilter,
-        IList<SetClause>? setClauses,
+        DmlClauses clauses,
         IList<OptimizerHint>? stmtHints,
         AlgebrizerContext ctx,
         List<OptimizerHint> hints)
     {
+        var (fromClause, target, whereClause, topRowFilter, setClauses) = clauses;
+
         if (stmtHints is { Count: > 0 })
         {
             hints.AddRange(stmtHints);
@@ -1662,17 +1648,18 @@ public static class SqlAlgebrizer
         return BindCatalogTable(table, alias, tvfKind, hints, ctx, outerScope, out localScope);
     }
 
+    private readonly record struct SyntheticTableShape(long RowCount, CatalogTableKind Kind, TableValuedFunctionKind? TvfKind, LogGetTableHints? Hints);
+
     private static RelGet BindSyntheticTable(
         string name,
         string alias,
-        long rowCount,
-        CatalogTableKind kind,
-        TableValuedFunctionKind? tvfKind,
-        LogGetTableHints? hints,
+        SyntheticTableShape shape,
         AlgebrizerContext ctx,
         BindScope outerScope,
         out BindScope localScope)
     {
+        var (rowCount, kind, tvfKind, hints) = shape;
+
         var colNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (ctx.ReferencedColsByQualifier.TryGetValue(alias, out var qualifiedCols))
         {

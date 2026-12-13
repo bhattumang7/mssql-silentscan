@@ -3,18 +3,25 @@ using SilentScan.Core.Optimizer.Cardinality;
 
 namespace SilentScan.Core.Optimizer.Engine.Cardinality;
 
+public readonly record struct SemiJoinExposedStats(ColRefStatInfo ExposedInfo, double ExposedBaseRows, double ExposedFilteredRows);
+
+public readonly record struct SemiJoinOtherStats(ColRefStatInfo OtherInfo, double OtherBaseRows, double OtherFilteredRows);
+
+public readonly record struct JoinSideStats(ColRefStatInfo LeftInfo, double LeftBaseRows, double LeftFilteredRows);
+
+public readonly record struct JoinOtherSideStats(ColRefStatInfo RightInfo, double RightBaseRows, double RightFilteredRows);
+
 public static class EngineJoinHistogramAligner
 {
     public static double EstimateEquiJoinSelectivity(
-        ColRefStatInfo leftInfo,
-        double leftBaseRows,
-        double leftFilteredRows,
-        ColRefStatInfo rightInfo,
-        double rightBaseRows,
-        double rightFilteredRows,
+        JoinSideStats left,
+        JoinOtherSideStats right,
         CardinalityModelOptions options,
         bool isNullSafeEqual = false)
     {
+        var (leftInfo, leftBaseRows, leftFilteredRows) = left;
+        var (rightInfo, rightBaseRows, rightFilteredRows) = right;
+
         ArgumentNullException.ThrowIfNull(leftInfo);
         ArgumentNullException.ThrowIfNull(rightInfo);
         ArgumentNullException.ThrowIfNull(options);
@@ -32,15 +39,14 @@ public static class EngineJoinHistogramAligner
     }
 
     public static double EstimateSemiJoinSelectivity(
-        ColRefStatInfo exposedInfo,
-        double exposedBaseRows,
-        double exposedFilteredRows,
-        ColRefStatInfo otherInfo,
-        double otherBaseRows,
-        double otherFilteredRows,
+        SemiJoinExposedStats exposed,
+        SemiJoinOtherStats other,
         CardinalityModelOptions options,
         bool isNullSafeEqual = false)
     {
+        var (exposedInfo, exposedBaseRows, exposedFilteredRows) = exposed;
+        var (otherInfo, otherBaseRows, otherFilteredRows) = other;
+
         ArgumentNullException.ThrowIfNull(exposedInfo);
         ArgumentNullException.ThrowIfNull(otherInfo);
         ArgumentNullException.ThrowIfNull(options);

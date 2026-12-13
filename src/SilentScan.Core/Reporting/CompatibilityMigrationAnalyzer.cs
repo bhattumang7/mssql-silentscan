@@ -10,6 +10,8 @@ using SilentScan.Core.Rules;
 
 namespace SilentScan.Core.Reporting;
 
+public readonly record struct MigrationAnalysisExtras(EmpiricalCardinalityContext? Empirical = null, IReadOnlyList<double>? GrowthScaleFactors = null, ILiveRowValueFetcher? RowValueFetcher = null);
+
 public static class CompatibilityMigrationAnalyzer
 {
     private const int DefaultTargetCompatibilityLevel = 170;
@@ -55,10 +57,10 @@ public static class CompatibilityMigrationAnalyzer
         LineageCatalog lineage,
         ScanReport currentReport,
         CompatibilityMigrationTarget target,
-        EmpiricalCardinalityContext? empirical = null,
-        IReadOnlyList<double>? growthScaleFactors = null,
-        ILiveRowValueFetcher? rowValueFetcher = null)
+        MigrationAnalysisExtras extras = default)
     {
+        var (empirical, growthScaleFactors, rowValueFetcher) = extras;
+
         var targetLevel = target.CompatibilityLevel ?? catalog.CompatibilityLevel ?? DefaultTargetCompatibilityLevel;
         bool? targetScopedLegacyCe = target.LegacyCardinalityEstimation ?? catalog.LegacyCardinalityEstimationEnabled;
         var currentLegacyCe = ResolveEffectiveLegacyCe(catalog.CompatibilityLevel, catalog.LegacyCardinalityEstimationEnabled, catalog.EnabledGlobalTraceFlags);
@@ -100,7 +102,7 @@ public static class CompatibilityMigrationAnalyzer
 
         var pinnedStatements = PinnedStatementScanner.Scan(parseResults, catalog, targetLevel, targetLegacyCe, currentReport.DynamicSqlUnits);
         var environmentPins = BuildEnvironmentPins(catalog);
-        var (planAssessments, planCoverage) = ComputePlanAssessments(parseResults, catalog, currentLevel, targetLevel, currentLegacyCe, targetScopedLegacyCe, targetLegacyCe, empirical, growthScaleFactors, currentReport.DynamicSqlUnits);
+        var (planAssessments, planCoverage) = ComputePlanAssessments(parseResults, catalog, new CompatibilityLevels(currentLevel, targetLevel, currentLegacyCe, targetScopedLegacyCe, targetLegacyCe), empirical, growthScaleFactors, currentReport.DynamicSqlUnits);
 
         return new CompatibilityMigrationAdvisory(
             CurrentCompatibilityLevel: currentLevel,
@@ -155,18 +157,18 @@ public static class CompatibilityMigrationAnalyzer
         return level is not null && scopedLegacyCe is false ? false : null;
     }
 
+    private readonly record struct CompatibilityLevels(int? CurrentLevel, int TargetLevel, bool? CurrentLegacyCe, bool? TargetScopedLegacyCe, bool TargetLegacyCe);
+
     private static (IReadOnlyList<PlanMigrationAssessment> Assessments, PlanMigrationCoverageSummary? Coverage) ComputePlanAssessments(
         IReadOnlyList<SqlParseResult> parseResults,
         DatabaseCatalog catalog,
-        int? currentLevel,
-        int targetLevel,
-        bool? currentLegacyCe,
-        bool? targetScopedLegacyCe,
-        bool targetLegacyCe,
+        CompatibilityLevels levels,
         EmpiricalCardinalityContext? empirical,
         IReadOnlyList<double>? growthScaleFactors,
         IReadOnlyList<ParsedDynamicSqlUnit>? dynamicSqlUnits)
     {
+        var (currentLevel, targetLevel, currentLegacyCe, targetScopedLegacyCe, targetLegacyCe) = levels;
+
         if (!catalog.Tables.Any(t => t.RowCount is > 0))
         {
             return ([], null);

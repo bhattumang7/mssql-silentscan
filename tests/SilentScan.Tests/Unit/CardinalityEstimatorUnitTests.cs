@@ -86,8 +86,8 @@ public sealed class CardinalityEstimatorUnitTests
         Assert.Equal(1.0, GroupByAndTopCardinalityEstimator.EstimateTableSource(mstvf, TableValuedFunctionKind.MultiStatement, CardinalityModelOptions.Legacy()), 6);
         Assert.Equal(100.0, GroupByAndTopCardinalityEstimator.EstimateTableSource(mstvf, TableValuedFunctionKind.MultiStatement, at150), 6);
 
-        Assert.Equal(15.0, GroupByAndTopCardinalityEstimator.EstimateTop(100.0, 25, null, 85, false, at150), 6);
-        Assert.Equal(100.0, GroupByAndTopCardinalityEstimator.EstimateTop(500.0, null, null, 0, true, at150), 6);
+        Assert.Equal(15.0, GroupByAndTopCardinalityEstimator.EstimateTop(100.0, new TopSpecification(25, null, 85, false), at150), 6);
+        Assert.Equal(100.0, GroupByAndTopCardinalityEstimator.EstimateTop(500.0, new TopSpecification(null, null, 0, true), at150), 6);
     }
 
     [Fact]
@@ -512,9 +512,9 @@ public sealed class CardinalityEstimatorUnitTests
             new ColumnComparisonPredicate("N", ComparisonOperator.NotEqual, 10, IsDistinctFrom: true),
             new ColumnNullPredicate("N", IsNotNull: true)));
 
-        var topNullRows = GroupByAndTopCardinalityEstimator.EstimateTop(1000.0, null, null, null, isVariableTop: false, opts160, isNullTop: true);
+        var topNullRows = GroupByAndTopCardinalityEstimator.EstimateTop(1000.0, new TopSpecification(null, null, null, false, IsNullTop: true), opts160);
         Assert.Equal(100.0, topNullRows, 1);
-        var tiesRows = GroupByAndTopCardinalityEstimator.EstimateTop(1000.0, 5, null, null, isVariableTop: false, opts160, withTies: true, orderByDistinctCount: 10.0);
+        var tiesRows = GroupByAndTopCardinalityEstimator.EstimateTop(1000.0, new TopSpecification(5, null, null, false, true), opts160, orderByDistinctCount: 10.0);
         Assert.Equal(100.0, tiesRows, 1);
 
         var betweenContradiction = FilterCardinalityEstimator.EstimateSelectivity(tbl, new ColumnBetweenPredicate("Code", "z", "a"), opts160);
@@ -711,7 +711,7 @@ public sealed class CardinalityEstimatorUnitTests
         var legGbNoStat = GroupByAndTopCardinalityEstimator.EstimateGroupBy(t, ["NotNullNoStat"], 10_000.0, 10_000.0, legacy110);
         Assert.InRange(legGbNoStat, 95.0, 105.0);
 
-        var legTopTies = GroupByAndTopCardinalityEstimator.EstimateTop(10_000.0, 10, null, null, false, legacy110, withTies: true, orderByDistinctCount: 10.0);
+        var legTopTies = GroupByAndTopCardinalityEstimator.EstimateTop(10_000.0, new TopSpecification(10, null, null, false, true), legacy110, orderByDistinctCount: 10.0);
         Assert.Equal(10.0, legTopTies, 1);
 
         var notNullIsNull = FilterCardinalityEstimator.EstimateRows(t, new ColumnNullPredicate("NotNullNoStat", IsNotNull: false), new160);
@@ -1006,7 +1006,7 @@ public sealed class CardinalityEstimatorUnitTests
 
         var top = new RelTop(new RelConstTableGet(10_000, EquatableList<ColRefId>.Empty), ConstantCount: 10, Percent: null, Offset: null, IsVariable: false, WithTies: true);
         var (topRows, _) = GroupByAndSetOpCeCalculator.EstimateTop(stats, top, opts);
-        var expectedTop = GroupByAndTopCardinalityEstimator.EstimateTop(10_000.0, 10, null, null, false, opts, withTies: true);
+        var expectedTop = GroupByAndTopCardinalityEstimator.EstimateTop(10_000.0, new TopSpecification(10, null, null, false, true), opts);
         Assert.Equal(expectedTop, topRows, 6);
 
         var scaled = stats.ScaleRows(1_000.0);
@@ -1126,12 +1126,8 @@ public sealed class CardinalityEstimatorUnitTests
         var opts160 = CardinalityModelOptions.New(160);
         var rows = GroupByAndTopCardinalityEstimator.EstimateTop(
             childRows: 1000.0,
-            constantTopCount: 10,
-            percentTop: null,
-            offsetCount: null,
-            isVariableTop: false,
-            options: opts160,
-            isNullOffset: true);
+            new TopSpecification(10, null, null, false, IsNullOffset: true),
+            options: opts160);
 
         Assert.Equal(10.0, rows, 6);
     }
@@ -1345,7 +1341,7 @@ public sealed class CardinalityEstimatorUnitTests
             DensityVectorRaw: [new CatalogDensityVectorEntry(["K"], 1.0 / 51.0, 4.0)]);
         var skewInfoL = new ColRefStatInfo(aK, tA, "K", skewedStat, 51.0, 0.0, 4.0, false, false);
         var skewInfoR = new ColRefStatInfo(bK, tB, "K", skewedStat, 51.0, 0.0, 4.0, false, false);
-        var heavySel = EngineJoinHistogramAligner.EstimateEquiJoinSelectivity(skewInfoL, 1000.0, 1000.0, skewInfoR, 1000.0, 1000.0, opts with { UseFineHistogramJoinAlignment = false });
+        var heavySel = EngineJoinHistogramAligner.EstimateEquiJoinSelectivity(new JoinSideStats(skewInfoL, 1000.0, 1000.0), new JoinOtherSideStats(skewInfoR, 1000.0, 1000.0), opts with { UseFineHistogramJoinAlignment = false });
         Assert.InRange(1000.0 * 1000.0 * heavySel, 240_000.0, 265_000.0);
 
         var c1 = colRefs.AllocateComputed("u1", intType, false);

@@ -4,6 +4,10 @@ using SilentScan.Core.Optimizer.Ir;
 
 namespace SilentScan.Core.Optimizer.Engine;
 
+public readonly record struct SearchSettings(CardinalityModelOptions CeOptions, CostModelContext CostContext);
+
+public readonly record struct SearchSwitches(bool AllowJoinCommute, bool AllowBushy, bool AllowMergeJoin, bool ForceHash, bool ForceMerge, bool ForceLoop, bool DisableRowGoal = false, bool ForceOrderGroup = false, bool ForceHashGroup = false);
+
 public sealed class EngineRuleContext
 {
     private readonly Func<int, RequiredProperties, DeliveredPlan?> _optimizeChild;
@@ -12,20 +16,14 @@ public sealed class EngineRuleContext
         EngineMemo memo,
         int groupId,
         EngineStages stage,
-        CardinalityModelOptions ceOptions,
-        CostModelContext costContext,
+        SearchSettings settings,
         RequiredProperties requiredProperties,
-        bool allowJoinCommute,
-        bool allowBushy,
-        bool allowMergeJoin,
-        bool forceHash,
-        bool forceMerge,
-        bool forceLoop,
-        Func<int, RequiredProperties, DeliveredPlan?> optimizeChild,
-        bool disableRowGoal = false,
-        bool forceOrderGroup = false,
-        bool forceHashGroup = false)
+        SearchSwitches switches,
+        Func<int, RequiredProperties, DeliveredPlan?> optimizeChild)
     {
+        var (ceOptions, costContext) = settings;
+        var (allowJoinCommute, allowBushy, allowMergeJoin, forceHash, forceMerge, forceLoop, disableRowGoal, forceOrderGroup, forceHashGroup) = switches;
+
         Memo = memo;
         GroupId = groupId;
         Stage = stage;

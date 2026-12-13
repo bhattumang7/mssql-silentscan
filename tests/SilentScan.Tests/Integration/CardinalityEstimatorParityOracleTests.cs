@@ -151,7 +151,7 @@ public sealed class CardinalityEstimatorParityOracleTests : IAsyncLifetime
             groupCorrEst,
             0.05);
 
-        var topEst = GroupByAndTopCardinalityEstimator.EstimateTop(orders.RowCount!.Value, 25, null, 0, false, newOpts);
+        var topEst = GroupByAndTopCardinalityEstimator.EstimateTop(orders.RowCount!.Value, new TopSpecification(25, null, 0, false), newOpts);
         await AssertParityAsync(
             connectionString,
             "SELECT TOP (25) OrderId FROM dbo.Orders ORDER BY OrderId OPTION (USE HINT('FORCE_DEFAULT_CARDINALITY_ESTIMATION'));",
@@ -159,7 +159,9 @@ public sealed class CardinalityEstimatorParityOracleTests : IAsyncLifetime
             0.01);
 
         var nullOffsetTopEst = GroupByAndTopCardinalityEstimator.EstimateTop(
-            orders.RowCount!.Value, 10, null, null, false, newOpts, isNullOffset: true);
+            orders.RowCount!.Value,
+            new TopSpecification(10, null, null, false, IsNullOffset: true),
+            newOpts);
         await AssertParityAsync(
             connectionString,
             "DECLARE @off INT = NULL; SELECT OrderId FROM dbo.Orders ORDER BY OrderId OFFSET @off ROWS FETCH NEXT 10 ROWS ONLY OPTION (USE HINT('FORCE_DEFAULT_CARDINALITY_ESTIMATION'));",

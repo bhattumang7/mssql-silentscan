@@ -3,6 +3,8 @@ using Microsoft.SqlServer.TransactSql.ScriptDom;
 
 namespace SilentScan.Core.TypeInference;
 
+public readonly record struct StuffRange(int? Start, int? Length, bool IsConstantStart, bool IsConstantLength);
+
 public static class DerivedResultFunctionTypes
 {
     private const string DateTime2FromParts = "DATETIME2FROMPARTS";
@@ -165,10 +167,7 @@ public static class DerivedResultFunctionTypes
 
         return ResolveStuffLength(
             functionName,
-            SignedIntegerLiteral(parameters[1]),
-            SignedIntegerLiteral(parameters[2]),
-            IsConstant(parameters[1]),
-            IsConstant(parameters[2]),
+            new StuffRange(SignedIntegerLiteral(parameters[1]), SignedIntegerLiteral(parameters[2]), IsConstant(parameters[1]), IsConstant(parameters[2])),
             arg0,
             arg3,
             result);
@@ -176,14 +175,13 @@ public static class DerivedResultFunctionTypes
 
     internal static SqlType? ResolveStuffLength(
         string functionName,
-        int? start,
-        int? length,
-        bool isConstantStart,
-        bool isConstantLength,
+        StuffRange range,
         SqlType? arg0,
         SqlType? arg3,
         SqlType? result)
     {
+        var (start, length, isConstantStart, isConstantLength) = range;
+
         if (!string.Equals(functionName, "STUFF", StringComparison.OrdinalIgnoreCase)
             || result is null
             || arg0 is null)

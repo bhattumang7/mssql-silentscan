@@ -3,6 +3,8 @@ using SilentScan.Core.Common;
 
 namespace SilentScan.Core.Optimizer.Cardinality;
 
+public readonly record struct TopSpecification(long? ConstantTopCount, double? PercentTop, long? OffsetCount, bool IsVariableTop, bool WithTies = false, bool IsNullTop = false, bool IsNullOffset = false);
+
 public static class GroupByAndTopCardinalityEstimator
 {
     public static double ProbSampleWithoutReplacement(double populationSize, double groupSize, double sampleSize)
@@ -320,16 +322,12 @@ public static class GroupByAndTopCardinalityEstimator
 
     public static double EstimateTop(
         double childRows,
-        long? constantTopCount,
-        double? percentTop,
-        long? offsetCount,
-        bool isVariableTop,
+        TopSpecification top,
         CardinalityModelOptions options,
-        bool withTies = false,
-        bool isNullTop = false,
-        bool isNullOffset = false,
         double? orderByDistinctCount = null)
     {
+        var (constantTopCount, percentTop, offsetCount, isVariableTop, withTies, isNullTop, isNullOffset) = top;
+
         ArgumentNullException.ThrowIfNull(options);
 
         var skip = !isNullOffset && offsetCount is > 0 ? (double)offsetCount.Value : 0.0;

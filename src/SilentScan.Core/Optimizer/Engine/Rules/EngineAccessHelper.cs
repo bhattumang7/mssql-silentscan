@@ -9,6 +9,12 @@ using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Optimizer.Engine.Rules;
 
+public readonly record struct SeekPredicates(ScalarOp SeekPred, ScalarOp? ResidualPred);
+
+public readonly record struct SeekEstimates(double TotalRows, double SeekRows, double OutRows, int AvgRowBytes, double TablePages);
+
+public readonly record struct SeekPlanContext(bool Parallel, CostModelContext Ctx, ColRefTable ColRefs);
+
 internal static class EngineAccessHelper
 {
     public static bool IsBTreeIndex(CatalogIndex index) =>
@@ -179,17 +185,14 @@ internal static class EngineAccessHelper
         CatalogTable table,
         CatalogIndex index,
         IReadOnlyList<ColRefId> requiredCols,
-        ScalarOp seekPred,
-        ScalarOp? residualPred,
-        double totalRows,
-        double seekRows,
-        double outRows,
-        int avgRowBytes,
-        double tablePages,
-        bool parallel,
-        CostModelContext ctx,
-        ColRefTable colRefs)
+        SeekPredicates predicates,
+        SeekEstimates estimates,
+        SeekPlanContext planContext)
     {
+        var (seekPred, residualPred) = predicates;
+        var (totalRows, seekRows, outRows, avgRowBytes, tablePages) = estimates;
+        var (parallel, ctx, colRefs) = planContext;
+
         var idxPages = EstimateIndexPages(table, index, tablePages);
         var seekCost = OperatorCostModel.CostRangeScanOrSeek(seekRows, totalRows, idxPages, isSeek: true, ctx);
         var covers = IndexCovers(table, index, requiredCols, colRefs);
@@ -334,7 +337,7 @@ internal static class EngineAccessHelper
             var eqMatches = new List<(int Index, bool IsSingleEq, bool NeedsResidual, int PointCount)>();
             for (var i = 0; i < conjuncts.Count; i++)
             {
-                if (IsEqualityOrInOnCol(conjuncts[i], keyColRef, tableCols, colRefs, compatibilityLevel, out var isSingleEq, out var needsResidual, out var pointCount))
+                if (IsEqualityOrInOnCol(conjuncts[i], new SeekColumnScope(keyColRef, tableCols, colRefs, compatibilityLevel), out var isSingleEq, out var needsResidual, out var pointCount))
                 {
                     eqMatches.Add((i, isSingleEq, needsResidual, pointCount));
                 }
@@ -423,16 +426,17 @@ internal static class EngineAccessHelper
             new PhysicalPlanMetadata(table));
     }
 
+    private readonly record struct SeekColumnScope(ColRefId ColRef, ColRefSet TableCols, ColRefTable? ColRefs, int? CompatibilityLevel);
+
     private static bool IsEqualityOrInOnCol(
         ScalarOp pred,
-        ColRefId colRef,
-        ColRefSet tableCols,
-        ColRefTable? colRefs,
-        int? compatibilityLevel,
+        SeekColumnScope scope,
         out bool isSingleEquality,
         out bool needsResidual,
         out int pointCount)
     {
+        var (colRef, tableCols, colRefs, compatibilityLevel) = scope;
+
         needsResidual = false;
         switch (pred)
         {
@@ -523,7 +527,7 @@ internal static class EngineAccessHelper
                 return true;
 
             case ScaLike { IsNot: false } lk
-                when UnwrapSeekColumn(lk.Column, colRef, colRefs, colRefs is not null ? ScalarTypeBinder.InferType(lk.Pattern, colRefs) : null, compatibilityLevel, out _, isLike: true, isPatternLiteral: lk.Pattern is ScaConst)
+                when UnwrapSeekColumn(lk.Column, colRef, colRefs, colRefs is not null ? ScalarTypeBinder.InferType(lk.Pattern, colRefs) : null, compatibilityLevel, out _, new LikeUse(true, lk.Pattern is ScaConst))
                 && IsSeekableLikePattern(lk.Pattern, lk.Escape, tableCols, colRefs?.Get(colRef).Type):
                 needsResidual = true;
                 return true;
@@ -552,6 +556,8 @@ internal static class EngineAccessHelper
         return UnwrapSeekColumn(colSide, colRef, colRefs, otherType, compatibilityLevel, out needsResidual);
     }
 
+    private readonly record struct LikeUse(bool IsLike = false, bool IsPatternLiteral = false);
+
     private static bool UnwrapSeekColumn(
         ScalarOp expr,
         ColRefId targetCol,
@@ -559,9 +565,10 @@ internal static class EngineAccessHelper
         SqlType? otherType,
         int? compatibilityLevel,
         out bool needsResidual,
-        bool isLike = false,
-        bool isPatternLiteral = false)
+        LikeUse likeUse = default)
     {
+        var (isLike, isPatternLiteral) = likeUse;
+
         needsResidual = false;
         if (expr is ScaColRef c)
         {
@@ -623,7 +630,7 @@ internal static class EngineAccessHelper
                 }
             }
 
-            var unwrapped = UnwrapSeekColumn(coll.Child, targetCol, colRefs, otherType, compatibilityLevel, out var innerResidual, isLike, isPatternLiteral);
+            var unwrapped = UnwrapSeekColumn(coll.Child, targetCol, colRefs, otherType, compatibilityLevel, out var innerResidual, new LikeUse(isLike, isPatternLiteral));
             needsResidual = collateNeedsResidual || innerResidual;
             return unwrapped;
         }
@@ -778,16 +785,9 @@ internal static class EngineAccessHelper
             table,
             index,
             requiredCols,
-            seekPred,
-            residualPred,
-            seekCtx.TotalRows,
-            seekRows,
-            context.Group.EstimatedRows,
-            context.Group.AverageRowBytes,
-            seekCtx.TablePages,
-            seekCtx.Parallel,
-            seekCtx.CostContext,
-            context.Memo.ColRefs);
+            new SeekPredicates(seekPred, residualPred),
+            new SeekEstimates(seekCtx.TotalRows, seekRows, context.Group.EstimatedRows, context.Group.AverageRowBytes, seekCtx.TablePages),
+            new SeekPlanContext(seekCtx.Parallel, seekCtx.CostContext, context.Memo.ColRefs));
 
         return new DeliveredPlan(planNode, order, eqBound, seekCtx.Parallel, IsBatchMode: false);
     }

@@ -122,7 +122,11 @@ public sealed class CompatibilityMigrationAdvisoryTests
         });
 
         var advisory = CompatibilityMigrationAnalyzer.Analyze(
-            results, catalog, lineage, report, new CompatibilityMigrationTarget(170, LegacyCardinalityEstimation: false));
+            results,
+            catalog,
+            lineage,
+            report,
+            new CompatibilityMigrationTarget(170, LegacyCardinalityEstimation: false));
 
         Assert.Contains(advisory.SilentResultChanges, c => c.RuleId == FindingRuleIds.ConvertNullStyleRuleId);
         Assert.Contains(advisory.SilentResultChanges, c => c.RuleId == FindingRuleIds.DatetimeSubsecondPartRuleId);
@@ -159,7 +163,11 @@ public sealed class CompatibilityMigrationAdvisoryTests
         var (results, catalog, lineage, report) = AnalyzeSql(sql, compatibilityLevel: 140);
 
         var advisory = CompatibilityMigrationAnalyzer.Analyze(
-            results, catalog, lineage, report, new CompatibilityMigrationTarget(170, LegacyCardinalityEstimation: false));
+            results,
+            catalog,
+            lineage,
+            report,
+            new CompatibilityMigrationTarget(170, LegacyCardinalityEstimation: false));
 
         Assert.Empty(advisory.SilentResultChanges);
         Assert.Contains(advisory.Resolved, c => c.RuleId == FindingRuleIds.QueryAntiPatternTableVariableLowCompatEstimateRuleId);
@@ -208,7 +216,11 @@ public sealed class CompatibilityMigrationAdvisoryTests
         });
 
         var advisory = CompatibilityMigrationAnalyzer.Analyze(
-            results, catalog, lineage, report, new CompatibilityMigrationTarget(170, LegacyCardinalityEstimation: false));
+            results,
+            catalog,
+            lineage,
+            report,
+            new CompatibilityMigrationTarget(170, LegacyCardinalityEstimation: false));
 
         Assert.NotNull(advisory.PlanCoverage);
         Assert.Equal(2, advisory.PlanCoverage!.TotalStatements);
@@ -243,7 +255,11 @@ public sealed class CompatibilityMigrationAdvisoryTests
         ]);
 
         var advisory = CompatibilityMigrationAnalyzer.Analyze(
-            results, catalog, lineage, augmented, new CompatibilityMigrationTarget(170, LegacyCardinalityEstimation: false));
+            results,
+            catalog,
+            lineage,
+            augmented,
+            new CompatibilityMigrationTarget(170, LegacyCardinalityEstimation: false));
 
         Assert.DoesNotContain(advisory.Resolved, r => r.RuleId.Contains("duplicate-index", StringComparison.Ordinal) || r.RuleId == "IndexDesignScanner");
     }
@@ -259,7 +275,11 @@ public sealed class CompatibilityMigrationAdvisoryTests
 
         var (results, catalog, lineage, current) = AnalyzeSql(sql, compatibilityLevel: 120);
         var advisory = CompatibilityMigrationAnalyzer.Analyze(
-            results, catalog, lineage, current, new CompatibilityMigrationTarget(160, LegacyCardinalityEstimation: false));
+            results,
+            catalog,
+            lineage,
+            current,
+            new CompatibilityMigrationTarget(160, LegacyCardinalityEstimation: false));
 
         Assert.NotEmpty(advisory.SilentResultChanges);
         Assert.DoesNotContain(advisory.Introduced, i => advisory.SilentResultChanges.Any(s =>
@@ -275,7 +295,11 @@ public sealed class CompatibilityMigrationAdvisoryTests
             configureCatalog: cat => cat.EnabledGlobalTraceFlags = new HashSet<int> { 139, 2384, 4137, 9489 });
 
         var advisory = CompatibilityMigrationAnalyzer.Analyze(
-            results, catalog, lineage, current, new CompatibilityMigrationTarget(170, LegacyCardinalityEstimation: false));
+            results,
+            catalog,
+            lineage,
+            current,
+            new CompatibilityMigrationTarget(170, LegacyCardinalityEstimation: false));
 
         Assert.Contains(139, advisory.EnvironmentPins.ActiveGlobalTraceFlags);
         Assert.Contains(2384, advisory.EnvironmentPins.ActiveGlobalTraceFlags);
@@ -294,7 +318,11 @@ public sealed class CompatibilityMigrationAdvisoryTests
 
         var (results, catalog, lineage, current) = AnalyzeSql(sql, compatibilityLevel: 160);
         var advisory = CompatibilityMigrationAnalyzer.Analyze(
-            results, catalog, lineage, current, new CompatibilityMigrationTarget(120, LegacyCardinalityEstimation: true));
+            results,
+            catalog,
+            lineage,
+            current,
+            new CompatibilityMigrationTarget(120, LegacyCardinalityEstimation: true));
 
         Assert.NotEmpty(advisory.SilentResultChanges);
         Assert.DoesNotContain(advisory.Resolved, r => advisory.SilentResultChanges.Any(s =>
@@ -311,7 +339,11 @@ public sealed class CompatibilityMigrationAdvisoryTests
             configureCatalog: c => c.EnabledGlobalTraceFlags = new HashSet<int>());
 
         var advisory110To160 = CompatibilityMigrationAnalyzer.Analyze(
-            results, catalog, lineage, current, new CompatibilityMigrationTarget(160, LegacyCardinalityEstimation: false));
+            results,
+            catalog,
+            lineage,
+            current,
+            new CompatibilityMigrationTarget(160, LegacyCardinalityEstimation: false));
 
         Assert.True(advisory110To160.CurrentLegacyCardinalityEstimation);
         Assert.False(advisory110To160.TargetLegacyCardinalityEstimation);
@@ -326,7 +358,11 @@ public sealed class CompatibilityMigrationAdvisoryTests
 
         catalog.EnabledGlobalTraceFlags = new HashSet<int> { 9481 };
         var advisoryWithTf9481 = CompatibilityMigrationAnalyzer.Analyze(
-            results, catalog, lineage, current, new CompatibilityMigrationTarget(170, LegacyCardinalityEstimation: false));
+            results,
+            catalog,
+            lineage,
+            current,
+            new CompatibilityMigrationTarget(170, LegacyCardinalityEstimation: false));
 
         Assert.True(advisoryWithTf9481.TargetLegacyCardinalityEstimation);
     }
@@ -558,7 +594,11 @@ public sealed class CompatibilityMigrationAdvisoryTests
         });
 
         var advisory = CompatibilityMigrationAnalyzer.Analyze(
-            results, catalog, lineage, report, new CompatibilityMigrationTarget(170, LegacyCardinalityEstimation: false));
+            results,
+            catalog,
+            lineage,
+            report,
+            new CompatibilityMigrationTarget(170, LegacyCardinalityEstimation: false));
 
         Assert.Contains(advisory.PinnedStatements, p =>
             p.SourcePath == "dbo.TestProc"
@@ -585,7 +625,11 @@ public sealed class CompatibilityMigrationAdvisoryTests
         });
 
         var advisory = CompatibilityMigrationAnalyzer.Analyze(
-            results, catalog, lineage, report, new CompatibilityMigrationTarget(170, LegacyCardinalityEstimation: null));
+            results,
+            catalog,
+            lineage,
+            report,
+            new CompatibilityMigrationTarget(170, LegacyCardinalityEstimation: null));
 
         Assert.Null(advisory.CurrentLegacyCardinalityEstimation);
     }
@@ -682,7 +726,11 @@ public sealed class CompatibilityMigrationAdvisoryTests
         });
 
         var advisory = CompatibilityMigrationAnalyzer.Analyze(
-            results, catalog, lineage, report, new CompatibilityMigrationTarget(170, LegacyCardinalityEstimation: false));
+            results,
+            catalog,
+            lineage,
+            report,
+            new CompatibilityMigrationTarget(170, LegacyCardinalityEstimation: false));
 
         Assert.NotNull(advisory.PlanCoverage);
         Assert.Equal(1, advisory.PlanCoverage!.TotalStatements);
@@ -733,7 +781,11 @@ public sealed class CompatibilityMigrationAdvisoryTests
         });
 
         var advisory = CompatibilityMigrationAnalyzer.Analyze(
-            results, catalog, lineage, report, new CompatibilityMigrationTarget(160, LegacyCardinalityEstimation: true));
+            results,
+            catalog,
+            lineage,
+            report,
+            new CompatibilityMigrationTarget(160, LegacyCardinalityEstimation: true));
 
         Assert.True(advisory.TargetLegacyCardinalityEstimation);
         Assert.Contains(advisory.PinnedStatements, p =>
@@ -844,7 +896,11 @@ public sealed class CompatibilityMigrationAdvisoryTests
         });
 
         var advisory = CompatibilityMigrationAnalyzer.Analyze(
-            results, catalog, lineage, report, new CompatibilityMigrationTarget(160, LegacyCardinalityEstimation: false));
+            results,
+            catalog,
+            lineage,
+            report,
+            new CompatibilityMigrationTarget(160, LegacyCardinalityEstimation: false));
 
         Assert.Contains(advisory.Resolved, r =>
             r.RuleId == FindingRuleIds.CompatibilityPerformanceRuleId(CompatibilityPerformanceKind.MstvfFixedEstimate)
@@ -873,7 +929,11 @@ public sealed class CompatibilityMigrationAdvisoryTests
         var (results, catalog, lineage, report) = AnalyzeSql(sql, compatibilityLevel: 120, legacyCe: false);
 
         var advisory = CompatibilityMigrationAnalyzer.Analyze(
-            results, catalog, lineage, report, new CompatibilityMigrationTarget(140, LegacyCardinalityEstimation: false));
+            results,
+            catalog,
+            lineage,
+            report,
+            new CompatibilityMigrationTarget(140, LegacyCardinalityEstimation: false));
 
         Assert.DoesNotContain(advisory.Resolved, r =>
             r.RuleId == FindingRuleIds.QueryAntiPatternTableVariableLowCompatEstimateRuleId);
@@ -912,7 +972,11 @@ public sealed class CompatibilityMigrationAdvisoryTests
         });
 
         var advisory = CompatibilityMigrationAnalyzer.Analyze(
-            results, catalog, lineage, report, new CompatibilityMigrationTarget(170, LegacyCardinalityEstimation: null));
+            results,
+            catalog,
+            lineage,
+            report,
+            new CompatibilityMigrationTarget(170, LegacyCardinalityEstimation: null));
 
         Assert.DoesNotContain(advisory.Introduced, i =>
             i.RuleId == FindingRuleIds.CompatibilityPerformanceRuleId(CompatibilityPerformanceKind.MstvfFixedEstimate));
@@ -955,7 +1019,11 @@ public sealed class CompatibilityMigrationAdvisoryTests
         });
 
         var advisory = CompatibilityMigrationAnalyzer.Analyze(
-            results, catalog, lineage, report, new CompatibilityMigrationTarget(170, LegacyCardinalityEstimation: false));
+            results,
+            catalog,
+            lineage,
+            report,
+            new CompatibilityMigrationTarget(170, LegacyCardinalityEstimation: false));
 
         Assert.Equal(2, advisory.BlockedByPin.Count(b => b.RuleId == FindingRuleIds.ScalarUdfProjectionInvocationRuleId));
         Assert.DoesNotContain(advisory.Resolved, r => r.RuleId == FindingRuleIds.ScalarUdfProjectionInvocationRuleId);
@@ -988,7 +1056,11 @@ public sealed class CompatibilityMigrationAdvisoryTests
         var (results, catalog, lineage, report) = AnalyzeSql(sql, compatibilityLevel: 120, legacyCe: false);
 
         var advisory = CompatibilityMigrationAnalyzer.Analyze(
-            results, catalog, lineage, report, new CompatibilityMigrationTarget(170, LegacyCardinalityEstimation: false));
+            results,
+            catalog,
+            lineage,
+            report,
+            new CompatibilityMigrationTarget(170, LegacyCardinalityEstimation: false));
 
         var mstvfRuleId = FindingRuleIds.CompatibilityPerformanceRuleId(CompatibilityPerformanceKind.MstvfFixedEstimate);
         Assert.Equal(2, advisory.BlockedByPin.Count(b => b.RuleId == mstvfRuleId));
@@ -1045,7 +1117,11 @@ public sealed class CompatibilityMigrationAdvisoryTests
         var (results, catalog, lineage, report) = AnalyzeSql(sql, compatibilityLevel: 120, legacyCe: false);
 
         var advisory = CompatibilityMigrationAnalyzer.Analyze(
-            results, catalog, lineage, report, new CompatibilityMigrationTarget(170, LegacyCardinalityEstimation: false));
+            results,
+            catalog,
+            lineage,
+            report,
+            new CompatibilityMigrationTarget(170, LegacyCardinalityEstimation: false));
 
         Assert.Contains(advisory.BlockedByPin, b => b.RuleId == FindingRuleIds.QueryAntiPatternTableVariableLowCompatEstimateRuleId);
         Assert.Contains(advisory.BlockedByPin, b => b.RuleId == FindingRuleIds.ForcedSerialRuleId(ForcedSerialFindingKind.NonParallelizableIntrinsic));
@@ -1070,7 +1146,11 @@ public sealed class CompatibilityMigrationAdvisoryTests
         var reportUnknown = ScanReportBuilder.BuildFromParseResults([parsed], catalogUnknown, lineage);
 
         var advisoryUnknown = CompatibilityMigrationAnalyzer.Analyze(
-            [parsed], catalogUnknown, lineage, reportUnknown, new CompatibilityMigrationTarget(170, LegacyCardinalityEstimation: false));
+            [parsed],
+            catalogUnknown,
+            lineage,
+            reportUnknown,
+            new CompatibilityMigrationTarget(170, LegacyCardinalityEstimation: false));
         Assert.Null(advisoryUnknown.CurrentLegacyCardinalityEstimation);
 
         var catalogTf2312 = CatalogBuilder.Build([parsed]);
@@ -1080,7 +1160,11 @@ public sealed class CompatibilityMigrationAdvisoryTests
         var reportTf2312 = ScanReportBuilder.BuildFromParseResults([parsed], catalogTf2312, lineage);
 
         var advisoryTf2312 = CompatibilityMigrationAnalyzer.Analyze(
-            [parsed], catalogTf2312, lineage, reportTf2312, new CompatibilityMigrationTarget(170, LegacyCardinalityEstimation: false));
+            [parsed],
+            catalogTf2312,
+            lineage,
+            reportTf2312,
+            new CompatibilityMigrationTarget(170, LegacyCardinalityEstimation: false));
         Assert.False(advisoryTf2312.CurrentLegacyCardinalityEstimation);
     }
 
@@ -1107,7 +1191,11 @@ public sealed class CompatibilityMigrationAdvisoryTests
 
         var (results, catalog, lineage, report) = AnalyzeSql(sql.Replace("QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_120", "QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_150", StringComparison.Ordinal), compatibilityLevel: 150, legacyCe: false);
         var advisory = CompatibilityMigrationAnalyzer.Analyze(
-            results, catalog, lineage, report, new CompatibilityMigrationTarget(120, LegacyCardinalityEstimation: false));
+            results,
+            catalog,
+            lineage,
+            report,
+            new CompatibilityMigrationTarget(120, LegacyCardinalityEstimation: false));
 
         var loopRuleId = FindingRuleIds.QueryAntiPatternRuleId(QueryAntiPatternFindingKind.TableVariableStaleEstimateInLoop);
         Assert.Contains(advisory.BlockedByPin, b => b.RuleId == loopRuleId);

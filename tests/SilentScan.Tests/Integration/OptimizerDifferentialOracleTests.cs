@@ -195,8 +195,7 @@ public sealed class OptimizerDifferentialOracleTests : IAsyncLifetime
             migrationStmt,
             catalog,
             "oracle_migration.sql",
-            CardinalityModelOptions.Legacy(110),
-            CardinalityModelOptions.New(170));
+            new EstimatorOptionsPair(CardinalityModelOptions.Legacy(110), CardinalityModelOptions.New(170)));
         Assert.NotEqual(PlanMigrationVerdict.Unmodeled, migrationAssessment.Verdict);
     }
 

@@ -11,6 +11,8 @@ using SilentScan.Core.Optimizer.Migration;
 
 namespace SilentScan.Core.Optimizer.Engine.Migration;
 
+public readonly record struct EstimatorOptionsPair(CardinalityModelOptions CurrentOptions, CardinalityModelOptions TargetOptions);
+
 public sealed class EngineMigrationEvaluator
 {
     private const double RegressionRatioThreshold = 1.25;
@@ -20,12 +22,13 @@ public sealed class EngineMigrationEvaluator
         SelectStatement statement,
         DatabaseCatalog catalog,
         string sourcePath,
-        CardinalityModelOptions currentOptions,
-        CardinalityModelOptions targetOptions,
+        EstimatorOptionsPair estimators,
         EmpiricalCardinalityContext? empirical = null,
         double scaleFactor = 1.0,
         EngineRuleRegistry? registry = null)
     {
+        var (currentOptions, targetOptions) = estimators;
+
         ArgumentNullException.ThrowIfNull(statement);
         ArgumentNullException.ThrowIfNull(catalog);
         ArgumentNullException.ThrowIfNull(currentOptions);
@@ -96,8 +99,12 @@ public sealed class EngineMigrationEvaluator
         if (ratio >= RegressionRatioThreshold && absDiff >= RegressionAbsoluteCostFloor)
         {
             var (bestHint, fixedCost) = FindBestFixHint(
-                normalized, bound.ColRefs, bound.QueryHints, scaledCatalog,
-                targetOptions, newCostCtx, activeRegistry, emp, newTrueCost);
+                normalized,
+                bound.ColRefs,
+                bound.QueryHints,
+                scaledCatalog,
+                new FixHintTarget(targetOptions, newCostCtx, activeRegistry, emp),
+                newTrueCost);
 
             return new PlanMigrationAssessment(
                 sourcePath, line, col, PlanMigrationVerdict.Regression,
@@ -144,7 +151,13 @@ public sealed class EngineMigrationEvaluator
             foreach (var scale in scales)
             {
                 var assessment = EvaluateStatement(
-                    stmt, catalog, sourcePath, currentOptions, targetOptions, empirical, scale, activeRegistry);
+                    stmt,
+                    catalog,
+                    sourcePath,
+                    new EstimatorOptionsPair(currentOptions, targetOptions),
+                    empirical,
+                    scale,
+                    activeRegistry);
                 assessments.Add(assessment);
 
                 if (assessment.Verdict == PlanMigrationVerdict.Unmodeled)
@@ -173,17 +186,18 @@ public sealed class EngineMigrationEvaluator
         return new PlanMigrationBatchResult(assessments, coverage);
     }
 
+    private readonly record struct FixHintTarget(CardinalityModelOptions TargetOptions, CostModelContext TargetCostCtx, EngineRuleRegistry Registry, EmpiricalCardinalityContext Empirical);
+
     private static (string? HintName, double? FixedCost) FindBestFixHint(
         RelOp normalized,
         ColRefTable colRefs,
         IReadOnlyList<OptimizerHint> hints,
         DatabaseCatalog catalog,
-        CardinalityModelOptions targetOptions,
-        CostModelContext targetCostCtx,
-        EngineRuleRegistry registry,
-        EmpiricalCardinalityContext empirical,
+        FixHintTarget targetContext,
         double regressedCost)
     {
+        var (targetOptions, targetCostCtx, registry, empirical) = targetContext;
+
         string? bestHint = null;
         var bestCost = regressedCost;
 

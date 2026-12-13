@@ -583,7 +583,7 @@ public static class ScalarTypeBinder
                 var (startVal, isConstStart) = ExtractConstInt(fn.Arguments[1]);
                 var (lenVal, isConstStuffLen) = ExtractConstInt(fn.Arguments[2]);
                 var arg3Type = InferType(fn.Arguments[3], colRefs, catalog);
-                return DerivedResultFunctionTypes.ResolveStuffLength(name, startVal, lenVal, isConstStart, isConstStuffLen, argumentType, arg3Type, narrowed);
+                return DerivedResultFunctionTypes.ResolveStuffLength(name, new StuffRange(startVal, lenVal, isConstStart, isConstStuffLen), argumentType, arg3Type, narrowed);
             }
 
             return narrowed;

@@ -112,10 +112,10 @@ public static class SingleTableCeCalculator
                 return EvaluateNullPredicate(stats, colRef.ColRef, isNull.IsNotNull);
 
             case ScaComp { Left: ScaColRef lCol, Right: ScaConst rConst } cmp:
-                return EvaluateComparison(stats, lCol.ColRef, cmp.Operator, rConst.IsNull ? null : rConst.Value, cmp.IsNullSafe, colRefs, options, fullPredicate ?? cmp);
+                return EvaluateComparison(stats, lCol.ColRef, new ComparisonTerm(cmp.Operator, rConst.IsNull ? null : rConst.Value, cmp.IsNullSafe), colRefs, options, fullPredicate ?? cmp);
 
             case ScaComp { Left: ScaConst lConst, Right: ScaColRef rCol } cmp:
-                return EvaluateComparison(stats, rCol.ColRef, ScalarOp.FlipComparison(cmp.Operator), lConst.IsNull ? null : lConst.Value, cmp.IsNullSafe, colRefs, options, fullPredicate ?? cmp);
+                return EvaluateComparison(stats, rCol.ColRef, new ComparisonTerm(ScalarOp.FlipComparison(cmp.Operator), lConst.IsNull ? null : lConst.Value, cmp.IsNullSafe), colRefs, options, fullPredicate ?? cmp);
 
             case ScaComp { Left: ScaColRef lCol, Right: ScaParam } cmp:
                 return EvaluateParameterComparison(stats, lCol.ColRef, cmp.Operator, cmp.IsNullSafe, colRefs, options);
@@ -324,7 +324,7 @@ public static class SingleTableCeCalculator
         {
             if (HistogramEvaluator.CompareKeys(iv.Low, iv.High) == 0 && iv.LowInclusive && iv.HighInclusive)
             {
-                return EvaluateComparison(stats, colRef, ComparisonOperator.Equal, iv.Low, isNullSafe: false, colRefs, options);
+                return EvaluateComparison(stats, colRef, new ComparisonTerm(ComparisonOperator.Equal, iv.Low, false), colRefs, options);
             }
 
             if (iv.LowInclusive && iv.HighInclusive)
@@ -343,15 +343,21 @@ public static class SingleTableCeCalculator
         if (iv.Low is not null)
         {
             return EvaluateComparison(
-                stats, colRef, iv.LowInclusive ? ComparisonOperator.GreaterThanOrEqual : ComparisonOperator.GreaterThan,
-                iv.Low, isNullSafe: false, colRefs, options);
+                stats,
+                colRef,
+                new ComparisonTerm(iv.LowInclusive ? ComparisonOperator.GreaterThanOrEqual : ComparisonOperator.GreaterThan, iv.Low, false),
+                colRefs,
+                options);
         }
 
         if (iv.High is not null)
         {
             return EvaluateComparison(
-                stats, colRef, iv.HighInclusive ? ComparisonOperator.LessThanOrEqual : ComparisonOperator.LessThan,
-                iv.High, isNullSafe: false, colRefs, options);
+                stats,
+                colRef,
+                new ComparisonTerm(iv.HighInclusive ? ComparisonOperator.LessThanOrEqual : ComparisonOperator.LessThan, iv.High, false),
+                colRefs,
+                options);
         }
 
         return 1.0;
@@ -374,16 +380,18 @@ public static class SingleTableCeCalculator
             : CardinalityConstants.ClampSelectivity(info.NullFraction);
     }
 
+    private readonly record struct ComparisonTerm(ComparisonOperator Op, object? Value, bool IsNullSafe);
+
     private static double EvaluateComparison(
         EngineStatsState stats,
         ColRefId colRef,
-        ComparisonOperator op,
-        object? value,
-        bool isNullSafe,
+        ComparisonTerm term,
         ColRefTable colRefs,
         CardinalityModelOptions options,
         ScalarOp? fullPredicate = null)
     {
+        var (op, value, isNullSafe) = term;
+
         if (value is null)
         {
             return isNullSafe && op == ComparisonOperator.Equal
@@ -499,8 +507,8 @@ public static class SingleTableCeCalculator
             }
 
             return low is null
-                ? EvaluateComparison(stats, colRef, ComparisonOperator.GreaterThan, high, isNullSafe: false, colRefs, options)
-                : EvaluateComparison(stats, colRef, ComparisonOperator.LessThan, low, isNullSafe: false, colRefs, options);
+                ? EvaluateComparison(stats, colRef, new ComparisonTerm(ComparisonOperator.GreaterThan, high, false), colRefs, options)
+                : EvaluateComparison(stats, colRef, new ComparisonTerm(ComparisonOperator.LessThan, low, false), colRefs, options);
         }
 
         double sel;
@@ -557,7 +565,7 @@ public static class SingleTableCeCalculator
                     continue;
                 }
 
-                itemSels.Add(EvaluateComparison(stats, colRef, ComparisonOperator.Equal, c.Value, false, colRefs, options));
+                itemSels.Add(EvaluateComparison(stats, colRef, new ComparisonTerm(ComparisonOperator.Equal, c.Value, false), colRefs, options));
             }
             else
             {
@@ -616,7 +624,7 @@ public static class SingleTableCeCalculator
         double sel;
         if (wildcardIdx < 0)
         {
-            sel = EvaluateComparison(stats, colRef, ComparisonOperator.Equal, pattern, false, colRefs, options);
+            sel = EvaluateComparison(stats, colRef, new ComparisonTerm(ComparisonOperator.Equal, pattern, false), colRefs, options);
         }
         else if (pattern.All(static ch => ch == '%'))
         {

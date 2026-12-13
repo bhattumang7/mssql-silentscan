@@ -1051,11 +1051,7 @@ public static class ReadableScanReportWriter
             "Conversions and arithmetic whose result depends on the database compatibility level",
             "Each expression returns a different value, or NULL, or an error, depending on whether the database compatibility level is below 130. The level is a database setting, so the result changes without any code change when the database level is raised.",
             "Expression",
-            f => f.RuleId,
-            f => f.SourcePath,
-            f => f.Line,
-            f => f.Expression,
-            LevelSemanticsText.Message);
+            new FindingColumns<LevelSemanticsFinding>(f => f.RuleId, f => f.SourcePath, f => f.Line, f => f.Expression, LevelSemanticsText.Message));
 
     private static IEnumerable<ReadableBlock> CompatibilityPerformance(ScanReport report, int level, string? pathBase) =>
         RuleSummarySection<CompatibilityPerformanceFinding>(
@@ -1066,11 +1062,9 @@ public static class ReadableScanReportWriter
             "Plan-shape and estimate behaviours gated by compatibility level",
             "These plan-shape and fixed-estimate rules change deterministically at the named compatibility level.",
             "Target",
-            f => f.RuleId,
-            f => f.SourcePath,
-            f => f.Line,
-            f => f.TargetName,
-            CompatibilityPerformanceText.Message);
+            new FindingColumns<CompatibilityPerformanceFinding>(f => f.RuleId, f => f.SourcePath, f => f.Line, f => f.TargetName, CompatibilityPerformanceText.Message));
+
+    private readonly record struct FindingColumns<TFinding>(Func<TFinding, string> RuleIdOf, Func<TFinding, string> SourcePathOf, Func<TFinding, int> LineOf, Func<TFinding, string> SubjectOf, Func<TFinding, string> MessageOf);
 
     private static IEnumerable<ReadableBlock> RuleSummarySection<TFinding>(
         ScanReport report,
@@ -1080,13 +1074,11 @@ public static class ReadableScanReportWriter
         string headingPrefix,
         string intro,
         string subjectHeader,
-        Func<TFinding, string> ruleIdOf,
-        Func<TFinding, string> sourcePathOf,
-        Func<TFinding, int> lineOf,
-        Func<TFinding, string> subjectOf,
-        Func<TFinding, string> messageOf)
+        FindingColumns<TFinding> columns)
         where TFinding : IFinding
     {
+        var (ruleIdOf, sourcePathOf, lineOf, subjectOf, messageOf) = columns;
+
         var findings = report.Find<TFinding>(scannerName);
         if (findings.Count == 0)
         {

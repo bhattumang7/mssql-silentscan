@@ -1072,19 +1072,22 @@ public static class PlanRegressionAnalyzer
             ? CatalogStatisticsScaler.ScaleCatalog(catalog, request.ScaleFactor)
             : catalog;
         var baseEmpirical = ScaleEmpirical(request.Empirical ?? EmpiricalCardinalityContext.Empty, request.ScaleFactor);
-        return AnalyzePreparedStatement(statement, scaledCatalog, baseEmpirical, request.SourcePath, request.CurrentOptions, request.TargetOptions, request.ScaleFactor, moduleName: null);
+        return AnalyzePreparedStatement(statement, scaledCatalog, baseEmpirical, request.SourcePath, new BaseEstimators(request.CurrentOptions, request.TargetOptions), request.ScaleFactor, moduleName: null);
     }
+
+    private readonly record struct BaseEstimators(CardinalityModelOptions BaseCurrentOptions, CardinalityModelOptions BaseTargetOptions);
 
     private static PlanMigrationAssessment AnalyzePreparedStatement(
         TSqlStatement statement,
         DatabaseCatalog scaledCatalog,
         EmpiricalCardinalityContext scaledEmpirical,
         string sourcePath,
-        CardinalityModelOptions baseCurrentOptions,
-        CardinalityModelOptions baseTargetOptions,
+        BaseEstimators baseEstimators,
         double scaleFactor,
         string? moduleName)
     {
+        var (baseCurrentOptions, baseTargetOptions) = baseEstimators;
+
         var envModel = OptimizerEnvironment.From(scaledCatalog).ForStatement(statement, GetStatementHints(statement), moduleName);
         var hints = envModel.EffectiveHints;
         var statementMaxDop = StatementHints.MaxDopValue(hints);
@@ -1157,15 +1160,10 @@ public static class PlanRegressionAnalyzer
             (recommendedHint, fixedCost) = FindBestFixHint(
                 normalized,
                 bound.ColRefs,
-                registry,
+                new HintSearchEnvironment(registry, scaledCatalog, newCostCtx, scaledEmpirical),
                 hints,
-                scaledCatalog,
-                statementMaxDop,
-                batchModeDisabledByHint,
-                currentOptions,
-                targetOptions,
-                newCostCtx,
-                scaledEmpirical,
+                new StatementParallelism(statementMaxDop, batchModeDisabledByHint),
+                new HintEstimators(currentOptions, targetOptions),
                 oldTrue);
         }
 
@@ -1447,20 +1445,25 @@ public static class PlanRegressionAnalyzer
         return CascadesEngine.OptimizeRelOp(normalized, colRefs, opts, costCtx, registry, hintList, scaledCatalog);
     }
 
+    private readonly record struct HintSearchEnvironment(EngineRuleRegistry Registry, DatabaseCatalog ScaledCatalog, CostModelContext TargetCostCtx, EmpiricalCardinalityContext Empirical);
+
+    private readonly record struct StatementParallelism(int? StatementMaxDop, bool BatchModeDisabledByHint);
+
+    private readonly record struct HintEstimators(CardinalityModelOptions CurrentOptions, CardinalityModelOptions TargetOptions);
+
     private static (string? Hint, double? FixedCost) FindBestFixHint(
         RelOp normalized,
         ColRefTable colRefs,
-        EngineRuleRegistry registry,
+        HintSearchEnvironment environment,
         IList<OptimizerHint> hints,
-        DatabaseCatalog scaledCatalog,
-        int? statementMaxDop,
-        bool batchModeDisabledByHint,
-        CardinalityModelOptions currentOptions,
-        CardinalityModelOptions targetOptions,
-        CostModelContext targetCostCtx,
-        EmpiricalCardinalityContext empirical,
+        StatementParallelism parallelism,
+        HintEstimators estimators,
         double oldTrueCost)
     {
+        var (registry, scaledCatalog, targetCostCtx, empirical) = environment;
+        var (statementMaxDop, batchModeDisabledByHint) = parallelism;
+        var (currentOptions, targetOptions) = estimators;
+
         string? bestHint = null;
         double? bestCost = null;
         var acceptableCeiling = oldTrueCost * 1.10;
@@ -1723,8 +1726,7 @@ public static class PlanRegressionAnalyzer
                 scaledCatalog,
                 scaledEmpirical,
                 sourcePath,
-                currentOptions,
-                targetOptions,
+                new BaseEstimators(currentOptions, targetOptions),
                 scale,
                 moduleName);
 

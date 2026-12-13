@@ -1023,7 +1023,7 @@ public static class QueryNormalizer
 
             if (join.Kind == JoinKind.Inner)
             {
-                if (!RouteInnerJoinConjunct(c, inLeft, inRight, leftProps.OutputCols, rightProps.OutputCols, leftPush, rightPush, promotedJoinPreds))
+                if (!RouteInnerJoinConjunct(c, new ConjunctSides(inLeft, inRight), leftProps.OutputCols, rightProps.OutputCols, leftPush, rightPush, promotedJoinPreds))
                 {
                     keepAbove.Add(c);
                 }
@@ -1052,7 +1052,7 @@ public static class QueryNormalizer
 
                 if (join.Kind == JoinKind.Inner)
                 {
-                    if (!RouteInnerJoinConjunct(r, inLeft, inRight, leftProps.OutputCols, rightProps.OutputCols, leftPush, rightPush, promotedJoinPreds))
+                    if (!RouteInnerJoinConjunct(r, new ConjunctSides(inLeft, inRight), leftProps.OutputCols, rightProps.OutputCols, leftPush, rightPush, promotedJoinPreds))
                     {
                         keepResidual.Add(r);
                     }
@@ -1091,16 +1091,19 @@ public static class QueryNormalizer
             : new RelSelect(newJoin, CombineConjuncts(keepAbove));
     }
 
+    private readonly record struct ConjunctSides(bool InLeft, bool InRight);
+
     private static bool RouteInnerJoinConjunct(
         ScalarOp c,
-        bool inLeft,
-        bool inRight,
+        ConjunctSides sides,
         ColRefSet leftOutputs,
         ColRefSet rightOutputs,
         List<ScalarOp> leftPush,
         List<ScalarOp> rightPush,
         List<JoinColPredicate> promotedJoinPreds)
     {
+        var (inLeft, inRight) = sides;
+
         if (inLeft && !inRight)
         {
             leftPush.Add(c);

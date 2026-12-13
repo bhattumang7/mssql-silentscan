@@ -61,74 +61,58 @@ public static class EngineCostBreakdownBuilder
         ArgumentNullException.ThrowIfNull(ctx);
 
         var totalSubtree = Math.Max(1e-9, root.Cost.SubtreeCost);
-        var nextId = 0;
-        var totalIo = 0.0;
-        var totalCpu = 0.0;
-        var maxGrant = 0.0;
-        var count = 0;
-        OperatorCostBreakdownNode? mostExpensive = null;
-        var maxLocal = -1.0;
-
-        var builtRoot = BuildNode(
-            root,
-            ctx,
-            totalSubtree,
-            ref nextId,
-            ref totalIo,
-            ref totalCpu,
-            ref maxGrant,
-            ref count,
-            ref mostExpensive,
-            ref maxLocal);
+        var totals = new BreakdownTotals();
+        var builtRoot = BuildNode(root, ctx, totalSubtree, totals);
 
         return new PlanCostBreakdownReport(
             builtRoot,
             root.Cost.SubtreeCost,
-            totalIo,
-            totalCpu,
-            maxGrant,
-            count,
-            mostExpensive);
+            totals.TotalIo,
+            totals.TotalCpu,
+            totals.MaxGrant,
+            totals.Count,
+            totals.MostExpensive);
+    }
+
+    private sealed class BreakdownTotals
+    {
+        public int NextId { get; set; }
+
+        public double TotalIo { get; set; }
+
+        public double TotalCpu { get; set; }
+
+        public double MaxGrant { get; set; }
+
+        public int Count { get; set; }
+
+        public OperatorCostBreakdownNode? MostExpensive { get; set; }
+
+        public double MaxLocal { get; set; } = -1.0;
     }
 
     private static OperatorCostBreakdownNode BuildNode(
         PhysicalPlanNode node,
         CostModelContext ctx,
         double rootTotalCost,
-        ref int nextId,
-        ref double totalIo,
-        ref double totalCpu,
-        ref double maxGrant,
-        ref int count,
-        ref OperatorCostBreakdownNode? mostExpensive,
-        ref double maxLocal)
+        BreakdownTotals totals)
     {
-        var id = nextId++;
-        count++;
+        var id = totals.NextId++;
+        totals.Count++;
 
         var grantSpec = EngineMemoryGrantModel.ComputeGrantForNode(node, ctx);
-        if (grantSpec.DesiredMemoryKb > maxGrant)
+        if (grantSpec.DesiredMemoryKb > totals.MaxGrant)
         {
-            maxGrant = grantSpec.DesiredMemoryKb;
+            totals.MaxGrant = grantSpec.DesiredMemoryKb;
         }
 
-        totalIo += node.Cost.IoCost;
-        totalCpu += node.Cost.CpuCost;
+        totals.TotalIo += node.Cost.IoCost;
+        totals.TotalCpu += node.Cost.CpuCost;
 
         var children = new List<OperatorCostBreakdownNode>(node.Children.Count);
         foreach (var child in node.Children)
         {
-            children.Add(BuildNode(
-                child,
-                ctx,
-                rootTotalCost,
-                ref nextId,
-                ref totalIo,
-                ref totalCpu,
-                ref maxGrant,
-                ref count,
-                ref mostExpensive,
-                ref maxLocal));
+            children.Add(BuildNode(child, ctx, rootTotalCost, totals));
         }
 
         var localCost = node.Cost.IoCost + node.Cost.CpuCost;
@@ -150,10 +134,10 @@ public static class EngineCostBreakdownBuilder
             sharePct,
             children);
 
-        if (localCost > maxLocal)
+        if (localCost > totals.MaxLocal)
         {
-            maxLocal = localCost;
-            mostExpensive = built;
+            totals.MaxLocal = localCost;
+            totals.MostExpensive = built;
         }
 
         return built;

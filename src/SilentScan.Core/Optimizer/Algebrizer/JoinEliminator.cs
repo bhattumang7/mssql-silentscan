@@ -159,19 +159,19 @@ public static class JoinEliminator
             if (join.ResidualPredicate is null && catalog is not null && join.Predicates.Count > 0)
             {
                 if (join.Kind == JoinKind.LeftSemi
-                    && CanEliminateByTrustedFk(join.Left, join.Right, leftProps, rightProps, join.Predicates, isRightParent: true, catalog, colTable))
+                    && CanEliminateByTrustedFk(join.Left, join.Right, new JoinSideProperties(leftProps, rightProps), join.Predicates, isRightParent: true, catalog, colTable))
                 {
                     return EliminateWithRequired(join.Left, requiredAbove, colTable, catalog, duplicateInsensible);
                 }
 
                 if (join.Kind == JoinKind.Inner)
                 {
-                    if (!rightNeeded && CanEliminateByTrustedFk(join.Left, join.Right, leftProps, rightProps, join.Predicates, isRightParent: true, catalog, colTable))
+                    if (!rightNeeded && CanEliminateByTrustedFk(join.Left, join.Right, new JoinSideProperties(leftProps, rightProps), join.Predicates, isRightParent: true, catalog, colTable))
                     {
                         return EliminateWithRequired(join.Left, requiredAbove, colTable, catalog, duplicateInsensible);
                     }
 
-                    if (!leftNeeded && CanEliminateByTrustedFk(join.Right, join.Left, rightProps, leftProps, join.Predicates, isRightParent: false, catalog, colTable))
+                    if (!leftNeeded && CanEliminateByTrustedFk(join.Right, join.Left, new JoinSideProperties(rightProps, leftProps), join.Predicates, isRightParent: false, catalog, colTable))
                     {
                         return EliminateWithRequired(join.Right, requiredAbove, colTable, catalog, duplicateInsensible);
                     }
@@ -250,16 +250,19 @@ public static class JoinEliminator
         return new RelProject(surviving, EquatableList.From(outputCols), EquatableList.From(assignments));
     }
 
+    private readonly record struct JoinSideProperties(LogicalProperties ChildProps, LogicalProperties ParentProps);
+
     private static bool CanEliminateByTrustedFk(
         RelOp childSide,
         RelOp parentSide,
-        LogicalProperties childProps,
-        LogicalProperties parentProps,
+        JoinSideProperties sideProperties,
         IReadOnlyList<JoinColPredicate> predicates,
         bool isRightParent,
         DatabaseCatalog catalog,
         ColRefTable colTable)
     {
+        var (childProps, parentProps) = sideProperties;
+
         if (UnwrapChildGet(childSide) is not { } childGet
             || UnwrapParentGet(parentSide) is not { } parentGet
             || childGet.TvfKind is not null

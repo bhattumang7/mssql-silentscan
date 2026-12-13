@@ -133,7 +133,13 @@ public static class ModuleUpgradeScanner
             }
 
             var migration = EngineMigrationEvaluator.EvaluateStatement(
-                stmt, catalog, sourcePath, currentOptions, targetOptions, empirical, 1.0, activeRegistry);
+                stmt,
+                catalog,
+                sourcePath,
+                new EstimatorOptionsPair(currentOptions, targetOptions),
+                empirical,
+                1.0,
+                activeRegistry);
 
             if (migration.Verdict == PlanMigrationVerdict.Regression)
             {

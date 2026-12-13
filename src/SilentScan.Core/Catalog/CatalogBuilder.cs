@@ -254,7 +254,7 @@ public static partial class CatalogBuilder
             if (phase == BuildPhase.CollectTypeAliases)
             {
                 var (schema, name) = SchemaObjectNameHelper.Resolve(node.Name);
-                var (columns, indexesFromColumns) = BuildColumns(node.Definition, catalog.DefaultCollation, catalog.TypeAliases, catalog.Skipped, sourcePath, catalog, defaultNullable: true);
+                var (columns, indexesFromColumns) = BuildColumns(node.Definition, new ColumnSourceContext(catalog.DefaultCollation, catalog.TypeAliases, catalog.Skipped, sourcePath, catalog), defaultNullable: true);
                 var indexesFromConstraints = BuildIndexesFromTableConstraints(node.Definition.TableConstraints);
 
                 catalog.AddOrReplace(new CatalogTable(
@@ -812,7 +812,7 @@ public static partial class CatalogBuilder
             if (phase == BuildPhase.ApplyEverythingElse
                 && returnType is TableValuedFunctionReturnType { DeclareTableVariableBody: { VariableName: { } variableName, Definition: { } definition } body })
             {
-                var (columns, indexesFromColumns) = BuildColumns(definition, catalog.DefaultCollation, catalog.TypeAliases, catalog.Skipped, sourcePath, catalog, defaultNullable: true);
+                var (columns, indexesFromColumns) = BuildColumns(definition, new ColumnSourceContext(catalog.DefaultCollation, catalog.TypeAliases, catalog.Skipped, sourcePath, catalog), defaultNullable: true);
                 var indexesFromConstraints = BuildIndexesFromTableConstraints(definition.TableConstraints);
 
                 var returnTable = new CatalogTable(
@@ -1221,8 +1221,9 @@ public static partial class CatalogBuilder
             var kind = isTemp ? CatalogTableKind.TemporaryTable : CatalogTableKind.Table;
 
             var (columns, indexesFromColumns) = BuildColumns(
-                createTable.Definition, isTemp ? catalog.EffectiveTempdbCollation : catalog.DefaultCollation,
-                catalog.TypeAliases, catalog.Skipped, sourcePath, catalog, ResolveDefaultNullable(createTable, isTemp),
+                createTable.Definition,
+                new ColumnSourceContext(isTemp ? catalog.EffectiveTempdbCollation : catalog.DefaultCollation, catalog.TypeAliases, catalog.Skipped, sourcePath, catalog),
+                ResolveDefaultNullable(createTable, isTemp),
                 allowScalarUdfResolution: true);
             var indexesFromConstraints = BuildIndexesFromTableConstraints(createTable.Definition.TableConstraints);
             var allIndexes = (List<CatalogIndex>)[.. indexesFromColumns, .. indexesFromConstraints];
@@ -1265,8 +1266,11 @@ public static partial class CatalogBuilder
             }
 
             var (newColumns, indexesFromColumns) = BuildColumns(
-                alterTable.Definition, CollationFor(existing), catalog.TypeAliases, catalog.Skipped, sourcePath, catalog,
-                defaultNullable: true, existingColumns: existing.Columns, allowScalarUdfResolution: existing.Kind == CatalogTableKind.Table);
+                alterTable.Definition,
+                new ColumnSourceContext(CollationFor(existing), catalog.TypeAliases, catalog.Skipped, sourcePath, catalog),
+                defaultNullable: true,
+                existingColumns: existing.Columns,
+                allowScalarUdfResolution: existing.Kind == CatalogTableKind.Table);
             var newIndexes = BuildIndexesFromTableConstraints(alterTable.Definition.TableConstraints);
             var mergedColumns = (List<CatalogColumn>)[.. existing.Columns, .. newColumns];
             var mergedIndexes = (List<CatalogIndex>)[.. existing.Indexes, .. indexesFromColumns, .. newIndexes];
@@ -1492,7 +1496,7 @@ public static partial class CatalogBuilder
                 return;
             }
 
-            var (columns, indexesFromColumns) = BuildColumns(body.Definition, catalog.DefaultCollation, catalog.TypeAliases, catalog.Skipped, sourcePath, catalog, defaultNullable: true);
+            var (columns, indexesFromColumns) = BuildColumns(body.Definition, new ColumnSourceContext(catalog.DefaultCollation, catalog.TypeAliases, catalog.Skipped, sourcePath, catalog), defaultNullable: true);
             var indexesFromConstraints = BuildIndexesFromTableConstraints(body.Definition.TableConstraints);
 
             var table = new CatalogTable(
@@ -1643,12 +1647,19 @@ public static partial class CatalogBuilder
 
     public static IReadOnlyList<CatalogColumn> BuildColumnsForExternalUse(
         TableDefinition definition, Collation? defaultCollation, IReadOnlyDictionary<string, SqlType>? typeAliases = null, SkipLedger? ledger = null, string? sourcePath = null) =>
-        BuildColumns(definition, defaultCollation, typeAliases, ledger, sourcePath, catalog: null, defaultNullable: true).Columns;
+        BuildColumns(definition, new ColumnSourceContext(defaultCollation, typeAliases, ledger, sourcePath, null), defaultNullable: true).Columns;
+
+    private readonly record struct ColumnSourceContext(Collation? DefaultCollation, IReadOnlyDictionary<string, SqlType>? TypeAliases, SkipLedger? Ledger, string? SourcePath, DatabaseCatalog? Catalog);
 
     private static (List<CatalogColumn> Columns, List<CatalogIndex> InlineIndexes) BuildColumns(
-        TableDefinition definition, Collation? defaultCollation, IReadOnlyDictionary<string, SqlType>? typeAliases, SkipLedger? ledger, string? sourcePath,
-        DatabaseCatalog? catalog, bool defaultNullable, IReadOnlyList<CatalogColumn>? existingColumns = null, bool allowScalarUdfResolution = false)
+        TableDefinition definition,
+        ColumnSourceContext buildContext,
+        bool defaultNullable,
+        IReadOnlyList<CatalogColumn>? existingColumns = null,
+        bool allowScalarUdfResolution = false)
     {
+        var (defaultCollation, typeAliases, ledger, sourcePath, catalog) = buildContext;
+
         var columns = new List<CatalogColumn>();
         var inlineIndexes = new List<CatalogIndex>();
         var computedExpressions = new Dictionary<string, ScalarExpression>(StringComparer.OrdinalIgnoreCase);

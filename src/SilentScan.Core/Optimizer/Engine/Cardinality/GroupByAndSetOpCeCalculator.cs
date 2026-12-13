@@ -77,14 +77,8 @@ public static class GroupByAndSetOpCeCalculator
 
         var estRows = GroupByAndTopCardinalityEstimator.EstimateTop(
             childStats.RowCount,
-            top.ConstantCount,
-            top.Percent,
-            top.Offset,
-            top.IsVariable,
+            new TopSpecification(top.ConstantCount, top.Percent, top.Offset, top.IsVariable, top.WithTies, top.IsNullTop, top.IsNullOffset),
             options,
-            withTies: top.WithTies,
-            isNullTop: top.IsNullTop,
-            isNullOffset: top.IsNullOffset,
             orderByDistinctCount: top.OrderByDistinctCount);
 
         return (estRows, childStats.ScaleRows(estRows));
