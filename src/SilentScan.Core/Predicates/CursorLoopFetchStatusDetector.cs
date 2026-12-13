@@ -7,20 +7,61 @@ internal static class CursorLoopFetchStatusDetector
     private const string FetchStatus = "@@FETCH_STATUS";
 
     internal readonly record struct Hit(
-        TSqlStatement Offender, FetchCursorStatement OwnFetch, TSqlStatement AfterOwnFetch, TSqlStatement Last, string Cursor);
+        TSqlStatement Offender, TSqlStatement First, TSqlStatement Last, TSqlStatement? Moved, FetchCursorStatement Fetch, string Message);
 
     public static IEnumerable<Hit> Detect(IList<TSqlStatement> statements, StringComparer comparer)
     {
         for (var index = 1; index < statements.Count; index++)
         {
-            if (statements[index] is WhileStatement loop && TestsFetchStatus(loop.Predicate)
-                && DrivingCursor(statements, index) is { } cursor
-                && HitFor(loop, cursor, comparer) is { } hit)
+            if (statements[index] is not WhileStatement loop || !TestsFetchStatus(loop.Predicate))
+            {
+                continue;
+            }
+
+            if (DrivingCursor(statements, index) is { } cursor && HitFor(loop, cursor, comparer) is { } hit)
             {
                 yield return hit;
             }
+            else if (UnprimedHit(statements, index, loop) is { } unprimed)
+            {
+                yield return unprimed;
+            }
         }
     }
+
+    private static Hit? UnprimedHit(IList<TSqlStatement> statements, int index, WhileStatement loop)
+    {
+        if (!TestsForSuccess(loop.Predicate) || FetchesIn(loop) is not [var fetch, ..])
+        {
+            return null;
+        }
+
+        for (var earlier = index - 1; earlier >= 0; earlier--)
+        {
+            var statement = statements[earlier];
+            if (statement is WhileStatement finished && TestsFetchStatus(finished.Predicate) && !LeavesTheIteration(finished))
+            {
+                return new Hit(
+                    loop, loop, loop, null, fetch,
+                    $"This loop over cursor '{CursorName(fetch)}' has no FETCH of its own before it, so it tests the status the previous cursor loop ended with and never runs.");
+            }
+
+            if (statement is FetchCursorStatement or ExecuteStatement || FetchesIn(statement).Count > 0)
+            {
+                return null;
+            }
+        }
+
+        return null;
+    }
+
+    private static bool TestsForSuccess(BooleanExpression predicate) =>
+        predicate switch
+        {
+            BooleanParenthesisExpression parenthesis => TestsForSuccess(parenthesis.Expression),
+            BooleanComparisonExpression comparison => comparison.ComparisonType == BooleanComparisonType.Equals,
+            _ => false,
+        };
 
     private static string? DrivingCursor(IList<TSqlStatement> statements, int loop)
     {
@@ -63,7 +104,9 @@ internal static class CursorLoopFetchStatusDetector
         {
             if (body[own] is FetchCursorStatement fetch && comparer.Equals(CursorName(fetch), cursor))
             {
-                return new Hit(body[last], fetch, body[own + 1], body[^1], cursor);
+                return new Hit(
+                    body[last], fetch, body[^1], body[own + 1], fetch,
+                    $"The loop driven by cursor '{cursor}' tests @@FETCH_STATUS after another cursor was fetched, so it tests that cursor's status.");
             }
         }
 

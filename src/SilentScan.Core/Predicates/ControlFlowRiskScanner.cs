@@ -1685,15 +1685,18 @@ public static partial class ControlFlowRiskScanner
         {
             foreach (var hit in CursorLoopFetchStatusDetector.Detect(node.Statements, catalog.IdentifierComparer))
             {
-                var ownFetch = GlobalReadAfterResetDetector.TextOf(hit.OwnFetch, hit.OwnFetch);
+                var fetch = GlobalReadAfterResetDetector.TextOf(hit.Fetch, hit.Fetch);
+                var replacement = hit.Moved is { } moved
+                    ? GlobalReadAfterResetDetector.TextOf(moved, hit.Last) + "\n" + fetch
+                    : fetch + ";\n" + GlobalReadAfterResetDetector.TextOf(hit.First, hit.Last);
                 Findings.Add(new ControlFlowRiskFinding(
                     ControlFlowRiskFindingKind.CursorLoopReadsAnotherFetchStatus,
                     CurrentModule(walker), sourcePath, hit.Offender.StartLine, hit.Offender.StartColumn,
-                    $"The loop driven by cursor '{hit.Cursor}' tests @@FETCH_STATUS after another cursor was fetched, so it tests that cursor's status.",
+                    hit.Message,
                     FindingConfidence.High,
-                    RewritableFragmentText: GlobalReadAfterResetDetector.TextOf(hit.OwnFetch, hit.Last),
-                    FragmentOffsetInModule: walker.OffsetInCurrentModule(hit.OwnFetch),
-                    ReplacementFragmentText: GlobalReadAfterResetDetector.TextOf(hit.AfterOwnFetch, hit.Last) + "\n" + ownFetch));
+                    RewritableFragmentText: GlobalReadAfterResetDetector.TextOf(hit.First, hit.Last),
+                    FragmentOffsetInModule: walker.OffsetInCurrentModule(hit.First),
+                    ReplacementFragmentText: replacement));
             }
         }
 
