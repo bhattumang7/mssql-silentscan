@@ -131,14 +131,14 @@ public static class IndexHintScanner
 
                 if (outerColumnNames.Count > 0)
                 {
-                    foreach (var entry in ordered)
+                    foreach (var relation in ordered.Select(entry => entry.Relation))
                     {
-                        if (entry.Relation.QualifiedName is not { } relName)
+                        if (relation.QualifiedName is not { } relName)
                         {
                             continue;
                         }
 
-                        foreach (var colName in outerColumnNames.Where(colName => entry.Relation.FindColumn(colName, catalog.IdentifierComparer) is not null))
+                        foreach (var colName in outerColumnNames.Where(colName => relation.FindColumn(colName, catalog.IdentifierComparer) is not null))
                         {
                             anyReferencedColumns.Add((relName, colName));
                             seekableColumns.Add((relName, colName));

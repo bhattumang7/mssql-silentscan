@@ -42,7 +42,7 @@ public sealed class FojToLojUnionLasjRule : IEngineRule
         var lojGroupId = context.Memo.CreateOrGetJoinGroup(leftSpoolId, rightSpoolId, loj, context.CeOptions);
 
         var swappedPreds = EquatableList.From(
-            join.Predicates.Select(p => new JoinColPredicate(LeftCol: p.RightCol, RightCol: p.LeftCol, ScalarOp.FlipComparison(p.Operator), p.IsNullSafeEqual)));
+            join.Predicates.Select(Swapped));
         var lasj = new RelJoin(rightSpool, leftSpool, JoinKind.LeftAntiSemi, swappedPreds, join.ResidualPredicate);
         var lasjGroupId = context.Memo.CreateOrGetJoinGroup(rightSpoolId, leftSpoolId, lasj, context.CeOptions);
 
@@ -81,4 +81,10 @@ public sealed class FojToLojUnionLasjRule : IEngineRule
 
     private static bool IsRemotableGroup(EngineGroup group) =>
         group.Expressions.Any(e => e.Op is RelGet { TvfKind: not null });
+
+    private static JoinColPredicate Swapped(JoinColPredicate predicate)
+    {
+        var (first, second) = (predicate.RightCol, predicate.LeftCol);
+        return new JoinColPredicate(first, second, ScalarOp.FlipComparison(predicate.Operator), predicate.IsNullSafeEqual);
+    }
 }

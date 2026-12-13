@@ -1898,6 +1898,7 @@ public sealed class LiveCatalogReader
             }
             catch (SqlException)
             {
+                physicalMemMb = configuredMaxMemMb;
             }
 
             var effectiveMaxMemMb = physicalMemMb > 0 ? Math.Min(configuredMaxMemMb, physicalMemMb) : configuredMaxMemMb;

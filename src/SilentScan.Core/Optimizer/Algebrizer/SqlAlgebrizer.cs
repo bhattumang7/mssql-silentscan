@@ -242,6 +242,17 @@ public static class SqlAlgebrizer
         return new BoundQuery(root, ctx.ColRefs, hints);
     }
 
+    public static BoundQuery Bind(SelectStatement statement, DatabaseCatalog catalog)
+    {
+        ArgumentNullException.ThrowIfNull(statement);
+        ArgumentNullException.ThrowIfNull(catalog);
+
+        var ctx = new AlgebrizerContext(catalog, statement);
+        var hints = new List<OptimizerHint>();
+        var root = BindSelect(statement, ctx, hints);
+        return new BoundQuery(root, ctx.ColRefs, hints);
+    }
+
     public static ScalarOp BindStandaloneFilter(
         BooleanExpression boolExpr,
         IReadOnlyDictionary<string, ColRefId> columnMap,
@@ -280,17 +291,6 @@ public static class SqlAlgebrizer
 
         var ctx = new AlgebrizerContext(catalog ?? new DatabaseCatalog());
         return BindScalarWithColTable(boolExpr, ctx, scope, colRefs);
-    }
-
-    public static BoundQuery Bind(SelectStatement statement, DatabaseCatalog catalog)
-    {
-        ArgumentNullException.ThrowIfNull(statement);
-        ArgumentNullException.ThrowIfNull(catalog);
-
-        var ctx = new AlgebrizerContext(catalog, statement);
-        var hints = new List<OptimizerHint>();
-        var root = BindSelect(statement, ctx, hints);
-        return new BoundQuery(root, ctx.ColRefs, hints);
     }
 
     private static RelOp BindSelect(SelectStatement select, AlgebrizerContext ctx, List<OptimizerHint> hints)
@@ -842,11 +842,11 @@ public static class SqlAlgebrizer
                 var alias = inlineTbl.Alias?.Value ?? $"values_{ctx.ColRefs.Count}";
                 localScope = new BindScope(outerScope.Parent);
                 var outCols = new List<ColRefId>(inlineTbl.Columns.Count);
-                foreach (var col in inlineTbl.Columns)
+                foreach (var columnName in inlineTbl.Columns.Select(col => col.Value))
                 {
-                    var cid = ctx.ColRefs.AllocateComputed($"{alias}.{col.Value}", null, true);
+                    var cid = ctx.ColRefs.AllocateComputed($"{alias}.{columnName}", null, true);
                     outCols.Add(cid);
-                    localScope.AddColumn(alias, col.Value, cid);
+                    localScope.AddColumn(alias, columnName, cid);
                 }
 
                 return new RelConstTableGet(inlineTbl.RowValues.Count, EquatableList.From(outCols));
@@ -1468,14 +1468,11 @@ public static class SqlAlgebrizer
         }
 
         var result = new List<ColRefId>(collector.Functions.Count);
-        foreach (var fn in collector.Functions)
+        foreach (var argument in collector.Functions.Where(fn => fn.Parameters.Count > 0).Select(fn => fn.Parameters[0]))
         {
-            if (fn.Parameters.Count > 0 && BindScalar(fn.Parameters[0], ctx, scope) is ScaColRef colRef)
+            if (BindScalar(argument, ctx, scope) is ScaColRef colRef && !result.Contains(colRef.ColRef))
             {
-                if (!result.Contains(colRef.ColRef))
-                {
-                    result.Add(colRef.ColRef);
-                }
+                result.Add(colRef.ColRef);
             }
         }
 
@@ -1736,6 +1733,14 @@ public static class SqlAlgebrizer
             hints);
     }
 
+    private static RelGet BindSyntheticTable(
+        CatalogTable table,
+        string alias,
+        AlgebrizerContext ctx,
+        BindScope outerScope,
+        out BindScope localScope) =>
+        BindCatalogTable(table, alias, TableValuedFunctionKind.Inline, hints: null, ctx, outerScope, out localScope);
+
     private static ScalarOp BindDistinctPredicate(DistinctPredicate dist, AlgebrizerContext ctx, BindScope scope)
     {
         var eq = new ScaComp(
@@ -1843,16 +1848,16 @@ public static class SqlAlgebrizer
         var cols = new List<CatalogColumn>();
         if (openJson.SchemaDeclarationItems is { Count: > 0 } schemaItems)
         {
-            foreach (var item in schemaItems)
+            foreach (var definition in schemaItems.Select(item => item.ColumnDefinition))
             {
-                if (item.ColumnDefinition is ColumnDefinition colDef)
+                if (definition is ColumnDefinition colDef)
                 {
                     var colType = colDef.DataType is not null
                         ? SqlTypeReferenceResolver.Resolve(colDef.DataType, null, ctx.Catalog.TypeAliases, 4000)
                         : new SqlType(SqlTypeCategory.NVarChar, Length: 4000);
                     cols.Add(new CatalogColumn(colDef.ColumnIdentifier.Value, colType, true, false, false, false));
                 }
-                else if (item.ColumnDefinition?.ColumnIdentifier is { } colId)
+                else if (definition?.ColumnIdentifier is { } colId)
                 {
                     cols.Add(new CatalogColumn(colId.Value, new SqlType(SqlTypeCategory.NVarChar, Length: 4000), true, false, false, false));
                 }
@@ -1877,14 +1882,6 @@ public static class SqlAlgebrizer
 
         return BindSyntheticTable(table, alias, ctx, outerScope, out localScope);
     }
-
-    private static RelGet BindSyntheticTable(
-        CatalogTable table,
-        string alias,
-        AlgebrizerContext ctx,
-        BindScope outerScope,
-        out BindScope localScope) =>
-        BindCatalogTable(table, alias, TableValuedFunctionKind.Inline, hints: null, ctx, outerScope, out localScope);
 
     private static RelGet BindCatalogTable(
         CatalogTable table,
@@ -2131,12 +2128,7 @@ public static class SqlAlgebrizer
     private static bool FromClauseContainsTarget(FromClause fromClause, TableReference target)
     {
         var (targetAlias, targetName) = ExtractTargetIdentifiers(target);
-        foreach (var tr in fromClause.TableReferences.Where(tr => TableRefMatchesTarget(tr, targetAlias, targetName)))
-        {
-            return true;
-        }
-
-        return false;
+        return fromClause.TableReferences.Any(tr => TableRefMatchesTarget(tr, targetAlias, targetName));
     }
 
     private static bool TableRefMatchesTarget(TableReference tr, string? targetAlias, string? targetName) => tr switch
@@ -2161,24 +2153,20 @@ public static class SqlAlgebrizer
         string? targetAlias,
         string? targetName)
     {
-        if (targetAlias is not null)
-        {
-            if (string.Equals(alias, targetAlias, StringComparison.OrdinalIgnoreCase)
+        if (targetAlias is not null
+            && (string.Equals(alias, targetAlias, StringComparison.OrdinalIgnoreCase)
                 || string.Equals(qualified, targetAlias, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(baseName, targetAlias, StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
+                || string.Equals(baseName, targetAlias, StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
         }
 
-        if (targetName is not null)
-        {
-            if (string.Equals(alias, targetName, StringComparison.OrdinalIgnoreCase)
+        if (targetName is not null
+            && (string.Equals(alias, targetName, StringComparison.OrdinalIgnoreCase)
                 || string.Equals(qualified, targetName, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(baseName, targetName, StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
+                || string.Equals(baseName, targetName, StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
         }
 
         return false;

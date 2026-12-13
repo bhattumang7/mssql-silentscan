@@ -81,13 +81,11 @@ public static class ScalarTypeBinder
                     {
                         var collation = ComparisonCollation(colType, valType);
                         var colOutcome = ConversionModel.Compare(colType, valType, collation, compatibilityLevel);
-                        if (colOutcome is { ColumnConverted: true })
+                        if (colOutcome is { ColumnConverted: true }
+                            && (promotedColType is null
+                                || ConversionModel.Compare(promotedColType, valType, ComparisonCollation(promotedColType, valType), compatibilityLevel) is { ColumnConverted: true }))
                         {
-                            if (promotedColType is null
-                                || ConversionModel.Compare(promotedColType, valType, ComparisonCollation(promotedColType, valType), compatibilityLevel) is { ColumnConverted: true })
-                            {
-                                promotedColType = valType;
-                            }
+                            promotedColType = valType;
                         }
                     }
 
@@ -189,12 +187,7 @@ public static class ScalarTypeBinder
             return false;
         }
 
-        foreach (var leaf in FlattenConjuncts(predicate).Where(leaf => LeafHasPlanAffectingImplicitConvert(leaf, colRef, colType, colRefs, compatibilityLevel, catalog)))
-        {
-            return true;
-        }
-
-        return false;
+        return FlattenConjuncts(predicate).Any(leaf => LeafHasPlanAffectingImplicitConvert(leaf, colRef, colType, colRefs, compatibilityLevel, catalog));
     }
 
     private static bool LeafHasPlanAffectingImplicitConvert(

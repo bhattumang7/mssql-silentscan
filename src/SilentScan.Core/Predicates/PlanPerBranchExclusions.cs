@@ -53,6 +53,15 @@ internal sealed class PlanPerBranchExclusions(HashSet<QuerySpecification> exclud
         }
     }
 
+    public override void Visit(SelectStatement node)
+    {
+        if (node.QueryExpression is QuerySpecification specification
+            && specification.SelectElements.Any(element => element is SelectSetVariable))
+        {
+            Exclude(node);
+        }
+    }
+
     private static bool HasVariableTableReference(TSqlFragment? fragment)
     {
         if (fragment is null)
@@ -70,15 +79,6 @@ internal sealed class PlanPerBranchExclusions(HashSet<QuerySpecification> exclud
         public bool Found { get; private set; }
 
         public override void Visit(VariableTableReference node) => Found = true;
-    }
-
-    public override void Visit(SelectStatement node)
-    {
-        if (node.QueryExpression is QuerySpecification specification
-            && specification.SelectElements.Any(element => element is SelectSetVariable))
-        {
-            Exclude(node);
-        }
     }
 
     private void Exclude(TSqlFragment fragment) => fragment.Accept(new QueryCollector(excluded));

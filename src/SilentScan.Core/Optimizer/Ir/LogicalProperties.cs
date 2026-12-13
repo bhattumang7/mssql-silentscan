@@ -18,12 +18,7 @@ public sealed record LogicalProperties(
             return true;
         }
 
-        foreach (var key in UniqueKeys.Where(key => IsKeyCovered(key, cols, EquivalenceClasses)))
-        {
-            return true;
-        }
-
-        return false;
+        return UniqueKeys.Any(key => IsKeyCovered(key, cols, EquivalenceClasses));
     }
 
     internal static bool IsKeyCovered(ColRefSet key, ColRefSet cols, ColRefEquivalenceClasses eqClasses)
@@ -34,11 +29,6 @@ public sealed record LogicalProperties(
         }
 
         var colList = cols.ToList();
-        foreach (var k in key.ToList().Where(k => !cols.Contains(k) && !colList.Exists(c => eqClasses.AreEquivalent(k, c))))
-        {
-            return false;
-        }
-
-        return true;
+        return !key.ToList().Exists(k => !cols.Contains(k) && !colList.Exists(c => eqClasses.AreEquivalent(k, c)));
     }
 }

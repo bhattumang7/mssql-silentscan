@@ -358,14 +358,7 @@ public sealed class ConstraintDomain
 
         foreach (var iv in _intervals)
         {
-            var covered = false;
-            foreach (var targetIv in target._intervals.Where(targetIv => targetIv.Contains(iv)))
-            {
-                covered = true;
-                break;
-            }
-
-            if (!covered)
+            if (!target._intervals.Any(targetIv => targetIv.Contains(iv)))
             {
                 return false;
             }

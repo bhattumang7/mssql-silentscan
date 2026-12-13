@@ -46,22 +46,15 @@ internal static class EngineAccessHelper
         for (var i = 0; i < index.KeyColumns.Count; i++)
         {
             var colName = index.KeyColumns[i];
-            var found = false;
-            ColRefId colRef = default;
-            foreach (var b in bindings.Where(b => string.Equals(b.ColumnName, colName, StringComparison.OrdinalIgnoreCase)))
+            var binding = bindings.Where(b => string.Equals(b.ColumnName, colName, StringComparison.OrdinalIgnoreCase)).Take(1).ToList();
+            if (binding.Count == 0)
             {
-                colRef = b.ColRef;
-                found = true;
                 break;
             }
 
-            if (!found)
-            {
-                break;
-            }
 
             var desc = i < index.KeyColumnIsDescending.Count && index.KeyColumnIsDescending[i];
-            keys.Add(new ColRefSortKey(colRef, desc));
+            keys.Add(new ColRefSortKey(binding[0].ColRef, desc));
         }
 
         return EquatableList.From(keys);
@@ -115,15 +108,7 @@ internal static class EngineAccessHelper
         int? compatibilityLevel,
         DatabaseCatalog? catalog)
     {
-        foreach (var keyColName in index.KeyColumns)
-        {
-            foreach (var b in bindings.Where(b => string.Equals(b.ColumnName, keyColName, StringComparison.OrdinalIgnoreCase) && ScalarTypeBinder.HasPlanAffectingImplicitConvertOnColumn(seekPred, b.ColRef, colRefs, compatibilityLevel, catalog)))
-            {
-                return true;
-            }
-        }
-
-        return false;
+        return index.KeyColumns.Any(keyColName => bindings.Where(b => string.Equals(b.ColumnName, keyColName, StringComparison.OrdinalIgnoreCase) && ScalarTypeBinder.HasPlanAffectingImplicitConvertOnColumn(seekPred, b.ColRef, colRefs, compatibilityLevel, catalog)).Any());
     }
 
     public static ColRefSet ExtractEqualityBoundColumns(ScalarOp predicate, ColRefSet validCols)
@@ -154,9 +139,9 @@ internal static class EngineAccessHelper
 
     public static (RelGet? Get, ScalarOp? Filter) FindBaseGetWithFilter(EngineGroup group)
     {
-        foreach (var expr in group.Expressions)
+        foreach (var op in group.Expressions.Select(expr => expr.Op))
         {
-            RelOp? cur = expr.Op;
+            RelOp? cur = op;
             var filters = new List<ScalarOp>();
             while (cur is not null)
             {
@@ -277,12 +262,12 @@ internal static class EngineAccessHelper
         var ioSum = 0.0;
         var grantMax = 0.0;
         var spillSum = 0.0;
-        foreach (var c in children)
+        foreach (var childCost in children.Select(c => c.Cost))
         {
-            subtreeSum += c.Cost.SubtreeCost;
-            ioSum += c.Cost.EffectiveSubtreeIoCost;
-            grantMax = Math.Max(grantMax, c.Cost.MemoryGrantKb);
-            spillSum += c.Cost.SpillIoCost;
+            subtreeSum += childCost.SubtreeCost;
+            ioSum += childCost.EffectiveSubtreeIoCost;
+            grantMax = Math.Max(grantMax, childCost.MemoryGrantKb);
+            spillSum += childCost.SpillIoCost;
         }
 
         var localCpu = CostConstants.ComputeScalarCpuPerRow + (isMergeConcat ? Math.Max(1.0, estimatedRows) * 1e-7 : 0.0);

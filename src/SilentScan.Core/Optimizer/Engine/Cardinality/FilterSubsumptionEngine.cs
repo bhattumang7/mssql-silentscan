@@ -127,13 +127,11 @@ public static class FilterSubsumptionEngine
                 }
 
                 var otherDom = ConstraintProperty.ExtractFromScalar(filtered[j]);
-                if (otherDom.Domains.Count > 0 && candDom.Domains.Count > 0 && otherDom.Implies(candDom))
+                if (otherDom.Domains.Count > 0 && candDom.Domains.Count > 0 && otherDom.Implies(candDom)
+                    && (!candDom.Implies(otherDom) || j < i))
                 {
-                    if (!candDom.Implies(otherDom) || j < i)
-                    {
-                        subsumedByOther = true;
-                        break;
-                    }
+                    subsumedByOther = true;
+                    break;
                 }
             }
 

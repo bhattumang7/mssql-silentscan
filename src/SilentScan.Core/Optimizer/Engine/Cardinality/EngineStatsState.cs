@@ -261,12 +261,10 @@ public sealed class EngineStatsState
         MultiColDensity? best = null;
         foreach (var dv in MultiColDensities)
         {
-            if (dv.Columns.Count == cols.Count && ColRefSet.From(dv.Columns).Equals(targetSet))
+            if (dv.Columns.Count == cols.Count && ColRefSet.From(dv.Columns).Equals(targetSet)
+                && (best is null || dv.AllDensity < best.AllDensity))
             {
-                if (best is null || dv.AllDensity < best.AllDensity)
-                {
-                    best = dv;
-                }
+                best = dv;
             }
         }
 

@@ -44,15 +44,12 @@ public sealed class JoinCommuteRule : IEngineRule
         };
 
         var swappedPreds = EquatableList.From(
-            join.Predicates.Select(p => new JoinColPredicate(
-                LeftCol: p.RightCol,
-                RightCol: p.LeftCol,
-                ScalarOp.FlipComparison(p.Operator),
-                p.IsNullSafeEqual)));
+            join.Predicates.Select(Swapped));
 
+        var (newOuter, newInner) = (join.Right, join.Left);
         var swappedJoin = new RelJoin(
-            Left: join.Right,
-            Right: join.Left,
+            newOuter,
+            newInner,
             swappedKind,
             swappedPreds,
             join.ResidualPredicate,
@@ -61,5 +58,11 @@ public sealed class JoinCommuteRule : IEngineRule
 
         yield return EngineSubstitute.FromLogical(
             new EngineGroupExpr(swappedJoin, EquatableList.Of(rightId, leftId)));
+    }
+
+    private static JoinColPredicate Swapped(JoinColPredicate predicate)
+    {
+        var (first, second) = (predicate.RightCol, predicate.LeftCol);
+        return new JoinColPredicate(first, second, ScalarOp.FlipComparison(predicate.Operator), predicate.IsNullSafeEqual);
     }
 }

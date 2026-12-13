@@ -77,11 +77,6 @@ public sealed class LeftOuterToInnerRule : IEngineRule
 
     private static bool RejectsAnyCol(ScalarOp pred, ColRefSet cols)
     {
-        foreach (var col in cols.ToList().Where(col => pred.IsNullRejecting(col)))
-        {
-            return true;
-        }
-
-        return false;
+        return cols.ToList().Any(col => pred.IsNullRejecting(col));
     }
 }

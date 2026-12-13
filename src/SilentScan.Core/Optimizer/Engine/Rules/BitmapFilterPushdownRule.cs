@@ -126,15 +126,7 @@ public sealed class BitmapFilterPushdownRule : IEngineRule
 
     private static bool IsProbeBitmapPushable(EngineGroup rightGroup)
     {
-        foreach (var e in rightGroup.Expressions)
-        {
-            if (e.Op is RelGet or RelSelect)
-            {
-                return true;
-            }
-        }
-
-        return false;
+        return rightGroup.Expressions.Any(e => e.Op is RelGet or RelSelect);
     }
 
     private static double EstimateBuildDistinct(EngineGroup group, ColRefId colRef)

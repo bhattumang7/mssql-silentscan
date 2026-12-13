@@ -18,7 +18,12 @@ public sealed record UnionColumnMap(ColRefId OutputCol, ColRefId LeftCol, ColRef
 
 public sealed record ColumnBinding(string ColumnName, ColRefId ColRef);
 
-public abstract record RelOp;
+public abstract record RelOp
+{
+    protected RelOp()
+    {
+    }
+}
 
 public sealed record RelGet(
     CatalogTable Table,

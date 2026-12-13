@@ -717,12 +717,20 @@ public static class BuiltinRegistry
                 ? BuiltinFoldResult.OkText(text, call.Site)
                 : new BuiltinFoldResult.Fail(NonLiteralFunctionCall);
         },
-        HoleTransfer: call => call.Arguments.Count == 2
-            ? FoldSelectedArgument(call.Arguments[call.Arguments[0] is BuiltinArgument.Null ? 1 : 0], call.Site)
-            : new BuiltinFoldResult.Fail(NonLiteralFunctionCall),
+        HoleTransfer: FoldFirstNonNullArgument,
         ReturnType: null,
         ReturnKind: default,
         UnconditionalFailReason: null);
+
+    private static BuiltinFoldResult FoldFirstNonNullArgument(BuiltinCall call)
+    {
+        if (call.Arguments.Count != 2)
+        {
+            return new BuiltinFoldResult.Fail(NonLiteralFunctionCall);
+        }
+
+        return FoldSelectedArgument(call.Arguments[call.Arguments[0] is BuiltinArgument.Null ? 1 : 0], call.Site);
+    }
 
     private static BuiltinSpec ChooseSpec() => new(
         "CHOOSE",

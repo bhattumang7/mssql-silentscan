@@ -103,35 +103,6 @@ public static class ScalarUdfInlineabilityScanner
             VisitConditionalBranch(node.ElseStatement);
         }
 
-        private void VisitConditionalBranch(TSqlStatement? branch)
-        {
-            if (branch is null)
-            {
-                return;
-            }
-
-            _conditionalDepth++;
-            _conditionalBlockCounts.Push(new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase));
-            try
-            {
-                branch.Accept(this);
-            }
-            finally
-            {
-                var blockCounts = _conditionalBlockCounts.Pop();
-                _conditionalDepth--;
-                foreach (var count in blockCounts.Values)
-                {
-                    _totalConditionalReEvalScore += (1L << Math.Min(count, MaxConditionalReEvaluations + 1)) - 1;
-                }
-
-                if (_totalConditionalReEvalScore > MaxCumulativeConditionalReEvalScore)
-                {
-                    Report("conditional variable re-evaluation threshold exceeded");
-                }
-            }
-        }
-
         public override void ExplicitVisit(WhileStatement node)
         {
             Report("WHILE loop");
@@ -392,6 +363,35 @@ public static class ScalarUdfInlineabilityScanner
             }
 
             base.ExplicitVisit(node);
+        }
+
+        private void VisitConditionalBranch(TSqlStatement? branch)
+        {
+            if (branch is null)
+            {
+                return;
+            }
+
+            _conditionalDepth++;
+            _conditionalBlockCounts.Push(new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase));
+            try
+            {
+                branch.Accept(this);
+            }
+            finally
+            {
+                var blockCounts = _conditionalBlockCounts.Pop();
+                _conditionalDepth--;
+                foreach (var count in blockCounts.Values)
+                {
+                    _totalConditionalReEvalScore += (1L << Math.Min(count, MaxConditionalReEvaluations + 1)) - 1;
+                }
+
+                if (_totalConditionalReEvalScore > MaxCumulativeConditionalReEvalScore)
+                {
+                    Report("conditional variable re-evaluation threshold exceeded");
+                }
+            }
         }
 
         private static bool ReferencesVariable(ScalarExpression expression, string variableName)

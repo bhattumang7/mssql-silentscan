@@ -246,17 +246,14 @@ public static class CascadesEngine
 
                         foreach (var sub in rule.Apply(ee.Expr, ruleCtx))
                         {
-                            if (sub.LogicalExpr is { } newExpr && group.Expressions.Count < MaxExplorationExprsPerGroup)
+                            if (sub.LogicalExpr is { } newExpr && group.Expressions.Count < MaxExplorationExprsPerGroup && group.TryAddExpression(newExpr))
                             {
-                                if (group.TryAddExpression(newExpr))
-                                {
                                     foreach (var newChildId in newExpr.ChildGroupIds.Where(newChildId => !exploredGroups.Contains(newChildId)))
                                     {
                                         stack.Push(new ExploreGroupTask(newChildId, ee.Stage));
                                     }
 
                                     stack.Push(new ExploreExprTask(ee.GroupId, newExpr, ee.Stage));
-                                }
                             }
                         }
                     }

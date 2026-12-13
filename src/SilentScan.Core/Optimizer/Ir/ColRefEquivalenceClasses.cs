@@ -73,21 +73,11 @@ public sealed class ColRefEquivalenceClasses
             return true;
         }
 
-        foreach (var eqClass in _classes.Where(eqClass => eqClass.Contains(left)))
-        {
-            return eqClass.Contains(right);
-        }
-
-        return false;
+        return _classes.Where(eqClass => eqClass.Contains(left)).Take(1).Any(eqClass => eqClass.Contains(right));
     }
 
     public ColRefSet GetClass(ColRefId id)
     {
-        foreach (var eqClass in _classes.Where(eqClass => eqClass.Contains(id)))
-        {
-            return eqClass;
-        }
-
-        return ColRefSet.Singleton(id);
+        return _classes.Where(eqClass => eqClass.Contains(id)).DefaultIfEmpty(ColRefSet.Singleton(id)).First();
     }
 }

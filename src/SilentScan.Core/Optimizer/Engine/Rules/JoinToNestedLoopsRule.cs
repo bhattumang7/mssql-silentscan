@@ -25,12 +25,9 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
             return false;
         }
 
-        if (context.ForceHash || context.ForceMerge)
+        if ((context.ForceHash || context.ForceMerge) && !context.ForceLoop)
         {
-            if (!context.ForceLoop)
-            {
-                return false;
-            }
+            return false;
         }
 
         return join.Kind is JoinKind.Inner or JoinKind.LeftOuter or JoinKind.LeftSemi or JoinKind.LeftAntiSemi;

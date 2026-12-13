@@ -140,17 +140,8 @@ public static class ModuleUpgradeScanner
                 regressionCount++;
             }
 
-            foreach (var d in diagnostics)
-            {
-                if (d.Category == EngineDiagnosticCategory.Performance)
-                {
-                    perfCount++;
-                }
-                else if (d.Category == EngineDiagnosticCategory.PrecisionAndDataLoss)
-                {
-                    precisionCount++;
-                }
-            }
+            perfCount += diagnostics.Count(d => d.Category == EngineDiagnosticCategory.Performance);
+            precisionCount += diagnostics.Count(d => d.Category == EngineDiagnosticCategory.PrecisionAndDataLoss);
 
             var summary = opt.Plan is not null
                 ? EngineCostingPipeline.ComputeResourceSummary(opt.Plan, effCostCtx, nonParallel)

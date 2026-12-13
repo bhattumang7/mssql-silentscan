@@ -302,7 +302,4 @@ public static class SampleDataStatisticsReader
 
         command.Parameters.AddWithValue(name, value);
     }
-
-    private static bool IsNumeric(object value) =>
-        value is byte or sbyte or short or ushort or int or uint or long or ulong or float or double or decimal;
 }

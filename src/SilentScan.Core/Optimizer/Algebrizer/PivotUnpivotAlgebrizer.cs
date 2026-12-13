@@ -52,11 +52,11 @@ internal static class PivotUnpivotAlgebrizer
         var aggName = pivot.AggregateFunctionIdentifier?.Identifiers.LastOrDefault()?.Value ?? "SUM";
         var aggType = InferPivotAggType(aggName, primaryValueType);
 
-        foreach (var inCol in pivot.InColumns)
+        foreach (var inName in pivot.InColumns.Select(inCol => inCol.Value))
         {
-            var outCol = ctx.ColRefs.AllocateComputed(inCol.Value, aggType, isNullable: true);
+            var outCol = ctx.ColRefs.AllocateComputed(inName, aggType, isNullable: true);
             outputCols.Add(outCol);
-            localScope.AddColumn(alias, inCol.Value, outCol);
+            localScope.AddColumn(alias, inName, outCol);
         }
 
         var aggInputs = new List<ColRefId>();

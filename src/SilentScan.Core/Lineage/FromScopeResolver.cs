@@ -824,14 +824,13 @@ public static class FromScopeResolver
 
         var branches = new List<(ScalarExpression Expression, SqlType? Type)>(rows.Count);
         var allNullLiterals = true;
-        foreach (var row in rows)
+        if (rows.Any(row => columnIndex >= row.ColumnValues.Count))
         {
-            if (columnIndex >= row.ColumnValues.Count)
-            {
-                return null;
-            }
+            return null;
+        }
 
-            var cell = row.ColumnValues[columnIndex];
+        foreach (var cell in rows.Select(row => row.ColumnValues[columnIndex]))
+        {
             if (cell is NullLiteral)
             {
                 continue;
