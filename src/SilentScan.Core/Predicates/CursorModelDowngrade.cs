@@ -36,45 +36,128 @@ internal static class CursorModelDowngrade
             return (declared, reason, "STATIC read-only snapshot");
         }
 
-        if (!isKeyset && OrdersWithoutSupportingIndex(definition.Select, catalog, out var heapWithoutKeyset))
+        if (isKeyset || definition.Select is not { WithCtesAndXmlNamespaces: null, QueryExpression: QuerySpecification specification })
         {
-            return heapWithoutKeyset
-                ? (declared, "an ORDER BY no index supports on a table with no unique index", "STATIC read-only snapshot")
-                : (declared, "an ORDER BY no index supports", "KEYSET cursor");
+            return null;
         }
 
-        return null;
+        var operation = LimitsRows(specification) ? "TOP or OFFSET"
+            : OrdersWithoutSupportingIndex(specification, catalog) ? "an ORDER BY no index supports"
+            : null;
+        if (operation is null)
+        {
+            return null;
+        }
+
+        return IsHeapWithoutUniqueIndex(specification, catalog)
+            ? (declared, $"{operation} on a table with no unique index", "STATIC read-only snapshot")
+            : (declared, operation, "KEYSET cursor");
     }
 
-    private static bool OrdersWithoutSupportingIndex(SelectStatement select, DatabaseCatalog catalog, out bool heapWithoutKeyset)
+    private static bool LimitsRows(QuerySpecification specification) =>
+        specification.OffsetClause is not null
+        || specification.TopRowFilter is { } top && !(top.Percent && TopPercentLiteralHelper.IsHundredPercentLiteral(top.Expression))
+        || specification.FromClause is { TableReferences: [QueryDerivedTable { QueryExpression: QuerySpecification inner }] } && LimitsRows(inner);
+
+    private static bool OrdersWithoutSupportingIndex(QuerySpecification specification, DatabaseCatalog catalog)
     {
-        heapWithoutKeyset = false;
-        if (select.WithCtesAndXmlNamespaces is not null
-            || select.QueryExpression is not QuerySpecification
-            {
-                TopRowFilter: null,
-                OffsetClause: null,
-                OrderByClause: { } order,
-                FromClause.TableReferences: [NamedTableReference named],
-            } spec
-            || catalog.Find(catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(named.SchemaObject))) is not { Kind: CatalogTableKind.Table } table)
+        if (specification is not { TopRowFilter: null, OffsetClause: null, OrderByClause: { } order, FromClause.TableReferences: [var source] })
         {
             return false;
         }
 
-        var ordered = order.OrderByElements
-            .Select(element => element.Expression is ColumnReferenceExpression { MultiPartIdentifier.Identifiers: [.., var column] }
-                ? (Name: (string?)column.Value, Descending: element.SortOrder == SortOrder.Descending)
-                : (Name: (string?)null, Descending: false))
+        var references = JoinedTables(source).ToList();
+        var tables = references
+            .Select(named => (Reference: named, Table: catalog.Find(catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(named.SchemaObject)))))
+            .Where(pair => pair.Table is { Kind: CatalogTableKind.Table })
             .ToList();
-        if (!ordered.All(col => col.Name is not null && table.Columns.Any(known => catalog.IdentifierComparer.Equals(known.Name, col.Name)))
-            || table.Indexes.Any(index => IndexSupportsOrder(index, ordered, catalog.IdentifierComparer, allowPrefixSkip: spec.WhereClause is not null)))
+        if (tables.Count == 0 || tables.Count != references.Count || (source is not NamedTableReference && tables.Count < 2))
         {
             return false;
         }
 
-        heapWithoutKeyset = table.Indexes.All(index => !IsActiveBTreeIndex(index) || (!index.IsUnique && !index.IsClustered));
-        return true;
+        var conjuncts = PinningConjunct.From(specification.WhereClause?.SearchCondition);
+        var pinnable = new List<NamedTableReference>();
+        if (SingleRowKeyPinning.CollectPinnableTables(source, pinnable, conjuncts, catalog.IdentifierComparer)
+            && SingleRowKeyPinning.PinsAtMostOneRow(pinnable, conjuncts, new HashSet<string>(catalog.IdentifierComparer), catalog))
+        {
+            return false;
+        }
+
+        var equalities = new EqualityCollector(catalog.IdentifierComparer);
+        source.Accept(equalities);
+        specification.WhereClause?.Accept(equalities);
+
+        var ordered = new List<(int Table, string Name, bool Descending)>();
+        foreach (var element in order.OrderByElements)
+        {
+            if (element.Expression is not ColumnReferenceExpression { MultiPartIdentifier.Identifiers: [.., var column] } reference)
+            {
+                return false;
+            }
+
+            var owners = Enumerable.Range(0, tables.Count)
+                .Where(i => Qualifies(reference, tables[i].Reference, catalog.IdentifierComparer)
+                    && tables[i].Table!.Columns.Any(known => catalog.IdentifierComparer.Equals(known.Name, column.Value)))
+                .ToList();
+            if (owners is not [var owner])
+            {
+                return false;
+            }
+
+            if (equalities.Fixed.Contains(column.Value))
+            {
+                continue;
+            }
+
+            if (tables.Count > 1 && equalities.Joined.Contains(column.Value))
+            {
+                return false;
+            }
+
+            ordered.Add((owner, column.Value, element.SortOrder == SortOrder.Descending));
+        }
+
+        if (ordered.Count == 0 || ordered.Exists(column => column.Table != ordered[0].Table))
+        {
+            return false;
+        }
+
+        var columns = ordered.Select(column => (Name: (string?)column.Name, column.Descending)).ToList();
+        var indexes = tables[ordered[0].Table].Table!.Indexes;
+        return tables.Count == 1
+            ? !indexes.Any(index => IndexSupportsOrder(index, columns, catalog.IdentifierComparer, allowPrefixSkip: specification.WhereClause is not null))
+            : !indexes.Any(index => IsActiveBTreeIndex(index) && index.KeyColumns.Count > 0 && catalog.IdentifierComparer.Equals(index.KeyColumns[0], ordered[0].Name));
+    }
+
+    private static bool Qualifies(ColumnReferenceExpression reference, NamedTableReference table, StringComparer comparer) =>
+        reference.MultiPartIdentifier.Identifiers is not [.., var qualifier, _]
+        || comparer.Equals(qualifier.Value, table.Alias?.Value ?? table.SchemaObject.BaseIdentifier.Value);
+
+    private sealed class EqualityCollector(StringComparer comparer) : TSqlFragmentVisitor
+    {
+        public HashSet<string> Fixed { get; } = new(comparer);
+
+        public HashSet<string> Joined { get; } = new(comparer);
+
+        public override void Visit(BooleanComparisonExpression node)
+        {
+            if (node.ComparisonType != BooleanComparisonType.Equals)
+            {
+                return;
+            }
+
+            Record(node.FirstExpression, node.SecondExpression);
+            Record(node.SecondExpression, node.FirstExpression);
+        }
+
+        private void Record(ScalarExpression column, ScalarExpression other)
+        {
+            if (column is ColumnReferenceExpression { MultiPartIdentifier.Identifiers: [.., var name] })
+            {
+                (other is Literal or VariableReference ? Fixed : Joined).Add(name.Value);
+            }
+        }
     }
 
     private static bool IndexSupportsOrder(

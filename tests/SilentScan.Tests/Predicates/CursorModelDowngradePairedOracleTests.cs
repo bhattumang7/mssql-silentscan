@@ -36,6 +36,10 @@ public sealed class CursorModelDowngradePairedOracleTests : RuleOracle
         new("keyset-over-join-with-a-heap", Setup, "DECLARE c CURSOR LOCAL KEYSET FOR SELECT k.Id FROM dbo.K AS k JOIN dbo.H AS h ON h.Id = k.Id;"),
         new("dynamic-ordered-without-an-index", Setup, "DECLARE c CURSOR LOCAL DYNAMIC FOR SELECT Id, Rank FROM dbo.V ORDER BY Rank;"),
         new("dynamic-ordered-with-where-without-an-index", Setup, "DECLARE c CURSOR LOCAL DYNAMIC FOR SELECT Id, Rank FROM dbo.V WHERE Id > 0 ORDER BY Rank;", "dynamic-ordered-without-an-index"),
+        new("dynamic-over-top", Setup, "DECLARE c CURSOR LOCAL DYNAMIC FOR SELECT TOP (2) Id FROM dbo.K;", "dynamic-ordered-without-an-index"),
+        new("dynamic-over-top-of-a-heap", Setup, "DECLARE c CURSOR LOCAL DYNAMIC FOR SELECT TOP (2) Id FROM dbo.H;", "dynamic-ordered-without-an-index"),
+        new("dynamic-over-offset", Setup, "DECLARE c CURSOR LOCAL DYNAMIC FOR SELECT Id FROM dbo.K ORDER BY Id OFFSET 0 ROWS;", "dynamic-ordered-without-an-index"),
+        new("dynamic-join-ordered-without-an-index", Setup, "DECLARE c CURSOR LOCAL DYNAMIC FOR SELECT v.Id FROM dbo.V AS v JOIN dbo.K AS k ON k.Id = v.Id ORDER BY v.Rank;", "dynamic-ordered-without-an-index"),
         new("keyset-without-from", Setup, "DECLARE c CURSOR LOCAL KEYSET FOR SELECT 1 AS X;", Distinct),
         new("keyset-over-heap", Setup, "DECLARE c CURSOR LOCAL KEYSET FOR SELECT Id FROM dbo.H;"),
     ];
@@ -44,6 +48,10 @@ public sealed class CursorModelDowngradePairedOracleTests : RuleOracle
     [
         new(new("keyset-over-join-of-keyed-tables", Setup, "DECLARE c CURSOR LOCAL KEYSET FOR SELECT a.Id FROM dbo.K AS a JOIN dbo.K AS b ON b.Id = a.Id;"), Distinct),
         new(new("dynamic-ordered-by-the-primary-key", Setup, "DECLARE c CURSOR LOCAL DYNAMIC FOR SELECT Id, Rank FROM dbo.V ORDER BY Id;"), Distinct),
+        new(new("dynamic-top-hundred-percent", Setup, "DECLARE c CURSOR LOCAL DYNAMIC FOR SELECT TOP (100) PERCENT Id FROM dbo.K;"), Distinct),
+        new(new("dynamic-ordered-by-a-column-the-filter-fixes", Setup, "DECLARE c CURSOR LOCAL DYNAMIC FOR SELECT Id, Rank FROM dbo.V WHERE Rank = 1 ORDER BY Rank;"), Distinct),
+        new(new("dynamic-ordered-on-a-row-the-key-pins", Setup, "DECLARE c CURSOR LOCAL DYNAMIC FOR SELECT Id, Rank FROM dbo.V WHERE Id = 1 ORDER BY Rank;"), Distinct),
+        new(new("dynamic-join-ordered-by-a-key-column", Setup, "DECLARE c CURSOR LOCAL DYNAMIC FOR SELECT v.Id FROM dbo.V AS v JOIN dbo.K AS k ON k.Id = v.Id ORDER BY v.Id;"), Distinct),
         new(new("keyset-over-primary-key", Setup, "DECLARE c CURSOR LOCAL KEYSET FOR SELECT Id FROM dbo.K;"), Distinct),
         new(new("keyset-with-aggregate-in-subquery", Setup, "DECLARE c CURSOR LOCAL KEYSET FOR SELECT Id, (SELECT MAX(Id) FROM dbo.H) AS M FROM dbo.K;"), Distinct),
     ];
