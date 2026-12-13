@@ -114,6 +114,32 @@ public sealed class OutputParameterOracleTests : OracleTestFixture
             END CATCH
         END
         GO
+        CREATE TABLE dbo.CatchRan (Id INT);
+        GO
+        CREATE PROCEDURE dbo.p_fatal_raiserror_in_try @x INT OUTPUT AS
+        BEGIN
+            SET NOCOUNT ON;
+            BEGIN TRY
+                RAISERROR('boom', 20, 1) WITH LOG;
+                RETURN;
+            END TRY
+            BEGIN CATCH
+                INSERT dbo.CatchRan VALUES (1);
+            END CATCH
+        END
+        GO
+        CREATE PROCEDURE dbo.p_severe_raiserror_without_log @x INT OUTPUT AS
+        BEGIN
+            SET NOCOUNT ON;
+            BEGIN TRY
+                RAISERROR('boom', 20, 1);
+                RETURN;
+            END TRY
+            BEGIN CATCH
+                SET @x = 7;
+            END CATCH
+        END
+        GO
         CREATE PROCEDURE dbo.p_fetch_no_row @x INT OUTPUT AS
         BEGIN
             SET NOCOUNT ON;
@@ -344,6 +370,27 @@ public sealed class OutputParameterOracleTests : OracleTestFixture
 
         Assert.Empty(Scan("BEGIN TRY RAISERROR('boom', 16, 1); RETURN; END TRY BEGIN CATCH SET @x = 7; END CATCH"));
         Assert.Single(Scan("BEGIN TRY RAISERROR('note', 10, 1); RETURN; END TRY BEGIN CATCH SET @x = 7; END CATCH"));
+    }
+
+    [Fact]
+    public async Task FatalRaiserrorEndsTheConnectionWithoutEnteringCatchOrReturning()
+    {
+        await using (var doomed = await OpenConnectionAsync())
+        {
+            await using var command = new SqlCommand("DECLARE @caller INT; EXEC dbo.p_fatal_raiserror_in_try @x = @caller OUTPUT;", doomed);
+            var error = await Assert.ThrowsAsync<SqlException>(() => command.ExecuteNonQueryAsync());
+            Assert.Equal(20, error.Class);
+            Assert.Equal(System.Data.ConnectionState.Closed, doomed.State);
+        }
+
+        await using var connection = await OpenConnectionAsync();
+        await using var count = new SqlCommand("SELECT COUNT(*) FROM dbo.CatchRan;", connection);
+        Assert.Equal(0, (int)(await count.ExecuteScalarAsync())!);
+        Assert.Equal(7, await CallerValueAfterAsync("EXEC dbo.p_severe_raiserror_without_log @x = @caller OUTPUT"));
+
+        Assert.Empty(Scan("BEGIN TRY RAISERROR('boom', 20, 1) WITH LOG; RETURN; END TRY BEGIN CATCH PRINT 1; END CATCH SET @x = 1;"));
+        Assert.Empty(Scan("IF @x IS NULL BEGIN RAISERROR('boom', 20, 1) WITH LOG; RETURN; END SET @x = 1;"));
+        Assert.Empty(Scan("BEGIN TRY RAISERROR('boom', 20, 1); RETURN; END TRY BEGIN CATCH SET @x = 7; END CATCH"));
     }
 
     [Fact]

@@ -209,6 +209,7 @@ public static class RuleDocCatalog
         [ControlFlow.HashBytesUnknownAlgorithm.RuleId] = ControlFlow.HashBytesUnknownAlgorithm.Content,
         [ControlFlow.LagLeadDefaultConverted.RuleId] = ControlFlow.LagLeadDefaultConverted.Content,
         [ControlFlow.InsertTopIgnoresOrderBy.RuleId] = ControlFlow.InsertTopIgnoresOrderBy.Content,
+        [ControlFlow.ProcedureReturnCoerced.RuleId] = ControlFlow.ProcedureReturnCoerced.Content,
         [ControlFlow.LikeOnDateTimeDigitPattern.RuleId] = ControlFlow.LikeOnDateTimeDigitPattern.Content,
         [ControlFlow.SubqueryColumnBindsToOuterQuery.RuleId] = ControlFlow.SubqueryColumnBindsToOuterQuery.Content,
         [ControlFlow.GlobalReadAfterResettingStatement.RuleId] = ControlFlow.GlobalReadAfterResettingStatement.Content,

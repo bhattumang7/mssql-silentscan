@@ -113,7 +113,7 @@ internal static class ProcedureBodyFlowWalker
         {
             ReturnStatement or ThrowStatement or GoToStatement => true,
             BreakStatement or ContinueStatement => policy.ModelsLoopJumps,
-            RaiseErrorStatement => catchEntries is not null && RaisesIntoCatch(statement),
+            RaiseErrorStatement raise => EndsConnection(raise) || (catchEntries is not null && RaisesIntoCatch(raise)),
             _ => false,
         };
 
@@ -128,8 +128,13 @@ internal static class ProcedureBodyFlowWalker
 
     private static bool RaisesIntoCatch(TSqlStatement statement) =>
         statement is ThrowStatement
-        || (statement is RaiseErrorStatement { SecondParameter: IntegerLiteral severity }
-            && int.TryParse(severity.Value, out var level) && level >= 11);
+        || (statement is RaiseErrorStatement raise && !EndsConnection(raise) && Severity(raise) >= 11);
+
+    private static bool EndsConnection(RaiseErrorStatement statement) =>
+        statement.RaiseErrorOptions.HasFlag(RaiseErrorOptions.Log) && Severity(statement) >= 20;
+
+    private static int? Severity(RaiseErrorStatement statement) =>
+        statement.SecondParameter is IntegerLiteral literal && int.TryParse(literal.Value, out var level) ? level : null;
 
     private static TState WalkIf<TState>(
         IfStatement ifStatement, TState enteringState, IStatementFlowPolicy<TState> policy, List<TState>? catchEntries)

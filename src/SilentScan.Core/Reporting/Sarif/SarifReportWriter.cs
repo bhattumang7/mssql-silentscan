@@ -618,6 +618,7 @@ public static class SarifReportWriter
             or ControlFlowRiskFindingKind.NonDeterministicCaseInput
             or ControlFlowRiskFindingKind.SubqueryColumnBindsToOuterQuery
             or ControlFlowRiskFindingKind.InsertTopIgnoresOrderBy
+            or ControlFlowRiskFindingKind.ProcedureReturnCoerced
             or ControlFlowRiskFindingKind.LagLeadDefaultConverted
             or ControlFlowRiskFindingKind.DateTimeFloorByIntegerCast
             or ControlFlowRiskFindingKind.ChooseNondeterministicIndex

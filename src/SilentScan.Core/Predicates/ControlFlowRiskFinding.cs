@@ -83,6 +83,7 @@ public enum ControlFlowRiskFindingKind
     RandSequentialSeed,
 
     HashBytesUnknownAlgorithm,
+    ProcedureReturnCoerced,
 }
 
 public sealed record ControlFlowRiskFinding(

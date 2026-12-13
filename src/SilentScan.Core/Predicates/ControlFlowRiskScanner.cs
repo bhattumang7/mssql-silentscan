@@ -46,6 +46,7 @@ public static partial class ControlFlowRiskScanner
         private readonly Dictionary<QuerySpecification, List<CatalogColumn?>> _insertSelectTargets = [];
 
         private SqlType? _scalarReturnType;
+        private bool _inProcedureBody;
 
         private MergeSpecification? _currentMerge;
 
@@ -334,7 +335,135 @@ public static partial class ControlFlowRiskScanner
             if (_scalarReturnType is { } returnType && node.Expression is { } returned)
             {
                 InspectIntegerDivision(FractionalTargetType.Holds(returnType), returned, walker);
+                return;
             }
+
+            if (_inProcedureBody && node.Expression is { } procReturned)
+            {
+                InspectProcedureReturn(node, procReturned, walker);
+            }
+        }
+
+        private void InspectProcedureReturn(ReturnStatement node, ScalarExpression returned, ModuleWalker walker)
+        {
+            var expr = UnwrapReturnExpression(returned);
+            if (IsExplicitNullReturn(expr))
+            {
+                Findings.Add(new ControlFlowRiskFinding(
+                    ControlFlowRiskFindingKind.ProcedureReturnCoerced,
+                    CurrentModule(walker), sourcePath, node.StartLine, node.StartColumn,
+                    "Stored procedure RETURN NULL emits only a severity-10 warning and silently coerces NULL to 0.",
+                    FindingConfidence.High,
+                    RewritableFragmentText: GlobalReadAfterResetDetector.TextOf(node, node),
+                    FragmentOffsetInModule: walker.OffsetInCurrentModule(node),
+                    ReplacementFragmentText: "RETURN -1"));
+                return;
+            }
+
+            if (IsFractionalProcedureReturn(expr, walker, out var replacement))
+            {
+                Findings.Add(new ControlFlowRiskFinding(
+                    ControlFlowRiskFindingKind.ProcedureReturnCoerced,
+                    CurrentModule(walker), sourcePath, node.StartLine, node.StartColumn,
+                    "Stored procedure RETURN status is always INT, so returning a fractional numeric silently truncates the fractional part.",
+                    FindingConfidence.High,
+                    RewritableFragmentText: GlobalReadAfterResetDetector.TextOf(node, node),
+                    FragmentOffsetInModule: walker.OffsetInCurrentModule(node),
+                    ReplacementFragmentText: replacement));
+            }
+        }
+
+        private static ScalarExpression UnwrapReturnExpression(ScalarExpression expr)
+        {
+            while (true)
+            {
+                if (expr is ParenthesisExpression parens)
+                {
+                    expr = parens.Expression;
+                    continue;
+                }
+
+                if (expr is ScalarSubquery { QueryExpression: QuerySpecification { SelectElements: [SelectScalarExpression { Expression: var inner }] } })
+                {
+                    expr = inner;
+                    continue;
+                }
+
+                return expr;
+            }
+        }
+
+        private static bool IsExplicitNullReturn(ScalarExpression expr) =>
+            expr is NullLiteral
+            || (expr is CastCall { Parameter: var castArg } && UnwrapReturnExpression(castArg) is NullLiteral)
+            || (expr is ConvertCall { Parameter: var convertArg } && UnwrapReturnExpression(convertArg) is NullLiteral);
+
+        private bool IsFractionalProcedureReturn(ScalarExpression expr, ModuleWalker walker, out string replacement)
+        {
+            replacement = "RETURN 2";
+            var unwrapped = expr is UnaryExpression { UnaryExpressionType: UnaryExpressionType.Positive or UnaryExpressionType.Negative, Expression: var inner }
+                ? UnwrapReturnExpression(inner)
+                : expr;
+
+            if (unwrapped is NumericLiteral num)
+            {
+                if (!HasNonZeroFraction(num.Value))
+                {
+                    return false;
+                }
+
+                if (decimal.TryParse(num.Value, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var dec))
+                {
+                    var truncated = (int)Math.Truncate(expr is UnaryExpression { UnaryExpressionType: UnaryExpressionType.Negative } ? -dec : dec);
+                    replacement = truncated == 0 ? "RETURN 1" : "RETURN 0";
+                }
+                return true;
+            }
+
+            if (unwrapped is RealLiteral real)
+            {
+                return double.TryParse(real.Value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var approximate)
+                    && approximate != Math.Truncate(approximate);
+            }
+
+            if (unwrapped is MoneyLiteral money)
+            {
+                return HasNonZeroFraction(money.Value);
+            }
+
+            var type = expr switch
+            {
+                ColumnReferenceExpression column => ColumnTypeOf(column, walker),
+                Literal literal => LiteralTypeResolver.Resolve(literal),
+                VariableReference variable => TypeOf(variable, walker),
+                _ => null,
+            };
+
+            if (type is null)
+            {
+                return false;
+            }
+
+            return FractionalTargetType.Holds(type);
+        }
+
+        private static bool HasNonZeroFraction(string text)
+        {
+            var dot = text.IndexOf('.');
+            if (dot < 0)
+            {
+                return false;
+            }
+
+            for (var i = dot + 1; i < text.Length; i++)
+            {
+                if (text[i] is >= '1' and <= '9')
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private void InspectInsertSource(InsertSpecification specification, ModuleWalker walker)
@@ -561,12 +690,17 @@ public static partial class ControlFlowRiskScanner
                 _declaredVariableTypes[parameter.VariableName.Value] = SqlTypeReferenceResolver.Resolve(parameter.DataType, columnCollation: null, catalog.TypeAliases);
             }
 
+            _inProcedureBody = node is ProcedureStatementBody;
             _scalarReturnType = node is FunctionStatementBody { ReturnType: ScalarFunctionReturnType scalarReturn }
                 ? SqlTypeReferenceResolver.Resolve(scalarReturn.DataType, columnCollation: null, catalog.TypeAliases)
                 : null;
         }
 
-        public void OnLeaveProcedureOrFunctionBody(ProcedureStatementBodyBase node, ModuleWalker walker) => _scalarReturnType = null;
+        public void OnLeaveProcedureOrFunctionBody(ProcedureStatementBodyBase node, ModuleWalker walker)
+        {
+            _inProcedureBody = false;
+            _scalarReturnType = null;
+        }
 
         public void OnEnterDeclareVariableStatement(DeclareVariableStatement node, ModuleWalker walker)
         {

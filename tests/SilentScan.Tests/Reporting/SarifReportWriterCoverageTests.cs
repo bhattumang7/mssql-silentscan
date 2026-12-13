@@ -746,6 +746,7 @@ public sealed class SarifReportWriterCoverageTests
     [InlineData(ControlFlowRiskFindingKind.NonDeterministicCaseInput, "error")]
     [InlineData(ControlFlowRiskFindingKind.SubqueryColumnBindsToOuterQuery, "error")]
     [InlineData(ControlFlowRiskFindingKind.InsertTopIgnoresOrderBy, "error")]
+    [InlineData(ControlFlowRiskFindingKind.ProcedureReturnCoerced, "error")]
     [InlineData(ControlFlowRiskFindingKind.LagLeadDefaultConverted, "error")]
     [InlineData(ControlFlowRiskFindingKind.DateTimeFloorByIntegerCast, "error")]
     [InlineData(ControlFlowRiskFindingKind.ChooseNondeterministicIndex, "error")]

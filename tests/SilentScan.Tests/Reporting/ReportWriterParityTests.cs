@@ -22,6 +22,6 @@ public sealed partial class ReportWriterParityTests
         return [.. FindCall().Matches(File.ReadAllText(Path.Combine(reporting, writer))).Select(match => match.Groups[1].Value)];
     }
 
-    [GeneratedRegex(@"Find<(\w+Finding)>", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
+    [GeneratedRegex(@"(?:Find|RuleSummarySection)<(?!TFinding>)(\w+Finding)>", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
     private static partial Regex FindCall();
 }
