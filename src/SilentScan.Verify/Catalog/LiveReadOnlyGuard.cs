@@ -60,12 +60,10 @@ public static class LiveReadOnlyGuard
         string statisticsName,
         int commandTimeoutSeconds = DefaultCommandTimeoutSeconds)
     {
-        var qualifiedObject = $"{SilentScan.Core.Common.SqlIdentifier.Bracket(schemaName)}.{SilentScan.Core.Common.SqlIdentifier.Bracket(tableName)}";
-        var escapedObject = qualifiedObject.Replace("'", "''", StringComparison.Ordinal);
-        var escapedStat = statisticsName.Replace("'", "''", StringComparison.Ordinal);
-
         var command = connection.CreateCommand();
-        command.CommandText = $"DBCC SHOW_STATISTICS (N'{escapedObject}', N'{escapedStat}') WITH DENSITY_VECTOR, NO_INFOMSGS;";
+        command.CommandText = "DBCC SHOW_STATISTICS (@object, @statistics) WITH DENSITY_VECTOR, NO_INFOMSGS;";
+        command.Parameters.AddWithValue("@object", $"{SilentScan.Core.Common.SqlIdentifier.Bracket(schemaName)}.{SilentScan.Core.Common.SqlIdentifier.Bracket(tableName)}");
+        command.Parameters.AddWithValue("@statistics", statisticsName);
         command.CommandTimeout = commandTimeoutSeconds;
         return command;
     }

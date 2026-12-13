@@ -18,7 +18,7 @@ public sealed class SelectToIndexUnionRule : IEngineRule
 
     public int Promise(EngineGroupExpr expr, EngineRuleContext context) => 11;
 
-    public static int MaxOrArms(int compatibilityLevel) => compatibilityLevel >= 160 ? 100 : 16;
+    public static int MaxOrArms(int compatibilityLevel) => compatibilityLevel >= 160 ? 100 : 64;
 
     public bool Matches(EngineGroupExpr expr, EngineRuleContext context) =>
         expr.Op is RelSelect { Predicate: ScaLogical { Operator: LogicalBoolOp.Or } }

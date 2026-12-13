@@ -49,6 +49,30 @@ public sealed class PlanView(IReadOnlyList<XElement> statements)
 
     public bool JoinsOnAKey => Operators.Any(e => PhysicalOp(e) is "Hash Match" or "Merge Join");
 
+    public bool HasSeparateColumnstoreWrite(string table) =>
+        Operators
+            .Select(op => op.Elements().Elements(ShowPlanXml.Namespace + "Object").ToList())
+            .Any(objects => objects.Count > 0
+                && PhysicalOpWrites(objects[0])
+                && objects.All(o => (string?)o.Attribute("Storage") == "ColumnStore" && Named(o, TableAttribute, table)));
+
+    private static bool PhysicalOpWrites(XElement writtenObject) =>
+        writtenObject.Parent?.Parent is { } op
+        && PhysicalOp(op) is { } name
+        && (name.EndsWith("Update", StringComparison.Ordinal) || name.EndsWith("Delete", StringComparison.Ordinal) || name.EndsWith("Insert", StringComparison.Ordinal));
+
+    public bool Evaluates(string fragment, string column) =>
+        statements
+            .SelectMany(s => s.Descendants().Attributes("ScalarString"))
+            .Any(a => a.Value.Contains(fragment, StringComparison.Ordinal) && a.Value.Contains("[" + column + "]", StringComparison.OrdinalIgnoreCase));
+
+    public double? TableFunctionEstimate(string function) =>
+        Operators
+            .Where(op => PhysicalOp(op) == "Table-valued function"
+                && op.Elements().Elements(ShowPlanXml.Namespace + "Object").Any(o => Named(o, TableAttribute, function)))
+            .Select(op => double.TryParse((string?)op.Attribute("EstimateRows"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var rows) ? rows : (double?)null)
+            .FirstOrDefault(rows => rows is not null);
+
     public bool SeeksIndex(string index) => Reads.Any(read => Named(read.Object, IndexAttribute, index) && IsSeek(read.Access));
 
     public bool ReadsAnIndexStartingWith(string prefix) =>

@@ -19,7 +19,7 @@ public sealed class LocalVariablePredicateVerifier : RuleVerifier<LocalVariableP
             Difference.EstimatesChanged,
             static (_, _, _) => Task.FromResult(0),
             (connection, transaction, cancellationToken) => ModuleRecompiler.RecompileAsync(
-                connection, transaction, finding.SourcePath, string.Empty, definition => forUnknown.IsMatch(definition) && Regex.IsMatch(definition, Regex.Escape(finding.VariableName) + @"\b(?=[^;]*OPTION)", RegexOptions.IgnoreCase) ? forUnknown.Replace(definition, string.Empty, 1) : statement.Replace(definition, "$1 OPTION (RECOMPILE)$2", 1), cancellationToken),
+                connection, transaction, finding.SourcePath, string.Empty, definition => forUnknown.IsMatch(definition) && VerifierRegex.Create(Regex.Escape(finding.VariableName) + @"\b(?=[^;]*OPTION)", RegexOptions.IgnoreCase).IsMatch(definition) ? forUnknown.Replace(definition, string.Empty, 1) : statement.Replace(definition, "$1 OPTION (RECOMPILE)$2", 1), cancellationToken),
             static _ => false,
             options: new PerturbationOptions(PlanCompiledInModule: true));
     }

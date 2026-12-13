@@ -612,9 +612,9 @@ public sealed class LiveCatalogReader
                     JOIN sys.schemas fs ON fs.schema_id = fo.schema_id
                     JOIN sys.sql_modules m ON m.object_id = fo.object_id
                     WHERE d.referencing_id = pol.object_id
-                      AND (CHARINDEX(QUOTENAME(fs.name) + N'.' + QUOTENAME(fo.name), sp.predicate_definition) > 0
-                           OR CHARINDEX(fo.name, sp.predicate_definition) > 0)
-                    ORDER BY CASE WHEN CHARINDEX(QUOTENAME(fs.name) + N'.' + QUOTENAME(fo.name), sp.predicate_definition) > 0 THEN 0 ELSE 1 END) AS function_definition
+                      AND (CHARINDEX(QUOTENAME(fs.name) + N'.' + QUOTENAME(fo.name), sp.predicate_definition COLLATE DATABASE_DEFAULT) > 0
+                           OR CHARINDEX(fo.name, sp.predicate_definition COLLATE DATABASE_DEFAULT) > 0)
+                    ORDER BY CASE WHEN CHARINDEX(QUOTENAME(fs.name) + N'.' + QUOTENAME(fo.name), sp.predicate_definition COLLATE DATABASE_DEFAULT) > 0 THEN 0 ELSE 1 END) AS function_definition
             FROM sys.security_predicates sp
             JOIN sys.security_policies pol ON pol.object_id = sp.object_id
             JOIN sys.schemas ps ON ps.schema_id = pol.schema_id

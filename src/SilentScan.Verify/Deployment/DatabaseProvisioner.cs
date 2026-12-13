@@ -19,9 +19,11 @@ public sealed partial class DatabaseProvisioner
     [GeneratedRegex(@"^[A-Za-z][A-Za-z0-9_]{2,127}$")]
     private static partial Regex ValidCollationName();
 
+    public const string CaseInsensitiveCatalogClause = " WITH CATALOG_COLLATION = SQL_Latin1_General_CP1_CI_AS";
+
     public async Task CreateFreshAsync(string databaseName, string? collationName = null, CancellationToken cancellationToken = default)
     {
-        if (collationName is not null && !ValidCollationName().IsMatch(collationName))
+        if (collationName is not null && !ValidCollationName().IsMatch(collationName.Replace(CaseInsensitiveCatalogClause, string.Empty, StringComparison.Ordinal)))
         {
             throw new ArgumentException($"'{collationName}' is not a safe SQL Server collation name.", nameof(collationName));
         }

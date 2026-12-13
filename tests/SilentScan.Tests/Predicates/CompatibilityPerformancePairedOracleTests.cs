@@ -23,6 +23,7 @@ public sealed class MstvfFixedEstimatePairedOracleTests : RuleOracle
             RETURN;
         END;
         GO
+
         """;
 
     protected override int? MaximumCompatibilityLevel => 130;
@@ -39,7 +40,7 @@ public sealed class MstvfFixedEstimatePairedOracleTests : RuleOracle
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
     [
-        new(new("interleaved-execution-active", $"{Setup}CREATE PROCEDURE dbo.P AS BEGIN SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds() g ON g.Id = o.Id OPTION (USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_140')); END;", "EXEC dbo.P;"), Condition),
+        new(new("interleaved-execution-active", $"{Setup}CREATE PROCEDURE dbo.P AS BEGIN SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds() g ON g.Id = o.Id OPTION (USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_140')); END;", "EXEC dbo.P;"), Condition, OwnSetup: true),
     ];
 }
 
@@ -58,6 +59,7 @@ public sealed class SpatialSridFilterBelow140PairedOracleTests : RuleOracle
         SELECT TOP (200) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)), GEOMETRY::Point(10, 10, 0)
         FROM sys.all_columns;
         GO
+
         """;
 
     protected override int? MaximumCompatibilityLevel => 130;
@@ -74,7 +76,7 @@ public sealed class SpatialSridFilterBelow140PairedOracleTests : RuleOracle
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
     [
-        new(new("spatial-srid-at-140-or-hotfix", $"{Setup}CREATE PROCEDURE dbo.P AS BEGIN SELECT Id FROM dbo.Shapes WITH (INDEX(IX_Shapes_Geo)) WHERE Geo.STIntersects(GEOMETRY::Point(10, 10, 0)) = 1 OPTION (USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_140')); END;", "EXEC dbo.P;"), Condition),
+        new(new("spatial-srid-at-140-or-hotfix", $"{Setup}CREATE PROCEDURE dbo.P AS BEGIN SELECT Id FROM dbo.Shapes WITH (INDEX(IX_Shapes_Geo)) WHERE Geo.STIntersects(GEOMETRY::Point(10, 10, 0)) = 1 OPTION (USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_140')); END;", "EXEC dbo.P;"), Condition, OwnSetup: true),
     ];
 }
 
@@ -90,11 +92,11 @@ public sealed class OrIndexUnionLimitBelow160PairedOracleTests : RuleOracle
 
     private const string Setup = """
         CREATE TABLE dbo.Items (Id INT NOT NULL PRIMARY KEY, A INT NOT NULL, B INT NOT NULL, Pad CHAR(200) NOT NULL DEFAULT 'x', INDEX IX_A (A), INDEX IX_B (B));
-        GO
         INSERT INTO dbo.Items (Id, A, B)
         SELECT TOP (20000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)), ROW_NUMBER() OVER (ORDER BY (SELECT NULL)), ROW_NUMBER() OVER (ORDER BY (SELECT NULL))
         FROM sys.all_columns a CROSS JOIN sys.all_columns b;
         GO
+
         """;
 
     protected override int? MaximumCompatibilityLevel => 150;
@@ -111,7 +113,7 @@ public sealed class OrIndexUnionLimitBelow160PairedOracleTests : RuleOracle
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
     [
-        new(new("or-arms-within-64", $"{Setup}CREATE PROCEDURE dbo.P AS BEGIN SELECT Id FROM dbo.Items WHERE {Arms64}; END;", "EXEC dbo.P;"), Condition),
+        new(new("or-arms-within-64", $"{Setup}CREATE PROCEDURE dbo.P AS BEGIN SELECT Id FROM dbo.Items WHERE {Arms64}; END;", "EXEC dbo.P;"), Condition, OwnSetup: true),
     ];
 }
 
@@ -123,13 +125,12 @@ public sealed class NcciWideDmlBelow140PairedOracleTests : RuleOracle
 
     private const string Setup = """
         CREATE TABLE dbo.Fact (Id INT NOT NULL PRIMARY KEY, Val INT NOT NULL);
-        GO
-        CREATE NONCLUSTERED COLUMNSTORE INDEX NCCI_Fact ON dbo.Fact (Val);
-        GO
         INSERT INTO dbo.Fact (Id, Val)
         SELECT TOP (500) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)), 1
         FROM sys.all_columns;
+        CREATE NONCLUSTERED COLUMNSTORE INDEX NCCI_Fact ON dbo.Fact (Val);
         GO
+
         """;
 
     protected override int? MaximumCompatibilityLevel => 130;
@@ -141,11 +142,11 @@ public sealed class NcciWideDmlBelow140PairedOracleTests : RuleOracle
 
     protected override IReadOnlyList<OracleCase> FiringCases { get; } =
     [
-        new(Condition, $"{Setup}CREATE PROCEDURE dbo.P AS BEGIN UPDATE dbo.Fact SET Val = Val + 1 WHERE Id = 1; END;", "EXEC dbo.P;"),
+        new(Condition, $"{Setup}CREATE PROCEDURE dbo.P AS BEGIN UPDATE dbo.Fact SET Val = Val + 1 WHERE Id <= 500; END;", "EXEC dbo.P;"),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
     [
-        new(new("ncci-dml-at-140", $"{Setup}CREATE PROCEDURE dbo.P AS BEGIN UPDATE dbo.Fact SET Val = Val + 1 WHERE Id = 1 OPTION (USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_140')); END;", "EXEC dbo.P;"), Condition),
+        new(new("ncci-dml-at-140", $"{Setup}CREATE PROCEDURE dbo.P AS BEGIN UPDATE dbo.Fact SET Val = Val + 1 WHERE Id = 1 OPTION (USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_140')); END;", "EXEC dbo.P;"), Condition, OwnSetup: true),
     ];
 }

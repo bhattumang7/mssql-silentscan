@@ -1,5 +1,6 @@
 using SilentScan.Core.Predicates;
 using SilentScan.Tests.Support;
+using SilentScan.Verify;
 
 namespace SilentScan.Tests.Predicates;
 
@@ -34,6 +35,12 @@ public abstract class LevelSemanticsPairedOracle : RuleOracle
         Silent(Case("style-not-null", "SELECT CONVERT(INT, '5', 1) AS V;"), "null-style-literal", "CONVERT(INT, '5', 1)"),
         Silent(Case("character-target", "SELECT CONVERT(VARCHAR(10), 5, NULL) AS V;"), "null-style-literal", "CONVERT(VARCHAR(10), 5, NULL)"),
         Silent(Case("string-to-date-target", "SELECT CONVERT(DATE, '2020-01-02', NULL) AS V;"), "null-style-literal", "CONVERT(DATE, '2020-01-02', NULL)"),
+    ];
+
+    protected static readonly EngineTarget[] Level100Targets =
+    [
+        new EngineTarget(SqlServerOptions.LocalDocker, 100),
+        new EngineTarget(SqlServerOptions.LocalDockerLatest, 100),
     ];
 
     protected static SilentCase Silent(OracleCase silent, string partner, string expression) =>
@@ -240,6 +247,8 @@ public sealed class XmlExistNullPolarityPairedOracleTests : LevelSemanticsPaired
 
     protected override int? MaximumCompatibilityLevel => 100;
 
+    protected override IReadOnlyList<EngineTarget> Targets => Level100Targets;
+
     protected override IReadOnlyList<OracleCase> FiringCases { get; } =
     [
         Case(Condition, "SELECT COUNT(*) AS C FROM dbo.Docs WHERE Payload.exist('/a') = 0;", Docs),
@@ -259,13 +268,15 @@ public sealed class DbcsSubstringEmptyVsNullPairedOracleTests : LevelSemanticsPa
     private const string Condition = "dbcs-varchar-substring";
 
     private const string Strings = "CREATE TABLE dbo.Items (DbcsName VARCHAR(20) COLLATE Japanese_CI_AS NOT NULL, LatinName VARCHAR(20) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL);\nGO\n"
-        + "INSERT dbo.Items (DbcsName, LatinName) VALUES ('abc', 'abc');\nGO\n";
+        + "INSERT dbo.Items (DbcsName, LatinName) VALUES (N'\u3042\u3044', 'abc');\nGO\n";
 
     protected override int? MaximumCompatibilityLevel => 100;
 
+    protected override IReadOnlyList<EngineTarget> Targets => Level100Targets;
+
     protected override IReadOnlyList<OracleCase> FiringCases { get; } =
     [
-        Case(Condition, "SELECT SUBSTRING(DbcsName, 5, 2) AS V FROM dbo.Items;", Strings),
+        Case(Condition, "SELECT SUBSTRING(DbcsName, 3, 2) AS V FROM dbo.Items;", Strings),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
@@ -284,14 +295,16 @@ public sealed class OpenXmlAliasDecimalScalePairedOracleTests : LevelSemanticsPa
 
     protected override int? MaximumCompatibilityLevel => 100;
 
+    protected override IReadOnlyList<EngineTarget> Targets => Level100Targets;
+
     protected override IReadOnlyList<OracleCase> FiringCases { get; } =
     [
-        Case(Condition, "DECLARE @h INT; EXEC sp_xml_preparedocument @h OUTPUT, N'<r Amt=\"12.3456\"/>'; SELECT Amt FROM OPENXML(@h, '/r', 1) WITH (Amt dbo.MoneyAmount); EXEC sp_xml_removedocument @h;", AliasSetup),
+        Case(Condition, "EXEC sp_executesql N'DECLARE @h INT; EXEC sp_xml_preparedocument @h OUTPUT, N''<r Amt=\"12.3456\"/>''; SELECT Amt FROM OPENXML(@h, ''/r'', 1) WITH (Amt dbo.MoneyAmount); EXEC sp_xml_removedocument @h;';", AliasSetup),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
     [
-        Silent(Case("builtin-decimal-column", "DECLARE @h INT; EXEC sp_xml_preparedocument @h OUTPUT, N'<r Amt=\"12.3456\"/>'; SELECT Amt FROM OPENXML(@h, '/r', 1) WITH (Amt DECIMAL(18, 4)); EXEC sp_xml_removedocument @h;"), Condition, "Amt DECIMAL(18, 4)"),
+        Silent(Case("builtin-decimal-column", "EXEC sp_executesql N'DECLARE @h INT; EXEC sp_xml_preparedocument @h OUTPUT, N''<r Amt=\"12.3456\"/>''; SELECT Amt FROM OPENXML(@h, ''/r'', 1) WITH (Amt DECIMAL(18, 4)); EXEC sp_xml_removedocument @h;';"), Condition, "Amt DECIMAL(18, 4)"),
     ];
 }
 
@@ -302,6 +315,8 @@ public sealed class SoundexAlgorithmChangePairedOracleTests : LevelSemanticsPair
     private const string Condition = "constant-soundex-differs";
 
     protected override int? MaximumCompatibilityLevel => 100;
+
+    protected override IReadOnlyList<EngineTarget> Targets => Level100Targets;
 
     protected override IReadOnlyList<OracleCase> FiringCases { get; } =
     [
@@ -325,13 +340,13 @@ public sealed class DateToStringLanguagePairedOracleTests : LevelSemanticsPaired
 
     protected override IReadOnlyList<OracleCase> FiringCases { get; } =
     [
-        Case(Condition, "SELECT CONVERT(VARCHAR(30), CAST('2020-03-15' AS DATE), 106) AS V;", "SET LANGUAGE German;\nGO\n"),
+        Case(Condition, "SELECT CONVERT(VARCHAR(30), CAST('2020-03-15' AS DATE), 106) AS V;"),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
     [
-        Silent(Case("numeric-only-style", "SELECT CONVERT(VARCHAR(30), CAST('2020-03-15' AS DATE), 23) AS V;", "SET LANGUAGE German;\nGO\n"), Condition, "CONVERT(VARCHAR(30), CAST('2020-03-15' AS DATE), 23)"),
-        Silent(Case("datetime-or-datetime2-source", "SELECT CONVERT(VARCHAR(30), CAST('2020-03-15' AS DATETIME), 106) AS V;", "SET LANGUAGE German;\nGO\n"), Condition, "CONVERT(VARCHAR(30), CAST('2020-03-15' AS DATETIME), 106)"),
+        Silent(Case("numeric-only-style", "SELECT CONVERT(VARCHAR(30), CAST('2020-03-15' AS DATE), 23) AS V;"), Condition, "CONVERT(VARCHAR(30), CAST('2020-03-15' AS DATE), 23)"),
+        Silent(Case("datetime-or-datetime2-source", "SELECT CONVERT(VARCHAR(30), CAST('2020-03-15' AS DATETIME), 106) AS V;"), Condition, "CONVERT(VARCHAR(30), CAST('2020-03-15' AS DATETIME), 106)"),
     ];
 }
 
@@ -341,7 +356,7 @@ public sealed class MergeActionCollationPairedOracleTests : LevelSemanticsPaired
 {
     private const string Condition = "merge-action-different-collations";
 
-    private const string MergeSetup = "ALTER DATABASE CURRENT COLLATE SQL_Latin1_General_CP1_CS_AS;\nGO\n"
+    private const string MergeSetup = "DATABASE COLLATE SQL_Latin1_General_CP1_CS_AS WITH CATALOG_COLLATION = SQL_Latin1_General_CP1_CI_AS;\nGO\n"
         + "CREATE TABLE dbo.Target (Id INT NOT NULL PRIMARY KEY, Val INT NOT NULL);\n"
         + "CREATE TABLE dbo.Source (Id INT NOT NULL PRIMARY KEY, Val INT NOT NULL);\n"
         + "INSERT dbo.Target (Id, Val) VALUES (1, 10);\n"
@@ -356,7 +371,7 @@ public sealed class MergeActionCollationPairedOracleTests : LevelSemanticsPaired
 
     protected override IReadOnlyList<OracleCase> FiringCases { get; } =
     [
-        Case(Condition, "MERGE dbo.Target AS t USING dbo.Source AS s ON t.Id = s.Id WHEN MATCHED THEN UPDATE SET t.Val = s.Val OUTPUT CASE WHEN $action = 'update' THEN 1 ELSE 0 END;", MergeSetup),
+        Case(Condition, "MERGE dbo.Target AS t USING dbo.Source AS s ON t.Id = s.Id WHEN MATCHED THEN UPDATE SET t.Val = s.Val OUTPUT SQL_VARIANT_PROPERTY($action, 'Collation');", MergeSetup),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =

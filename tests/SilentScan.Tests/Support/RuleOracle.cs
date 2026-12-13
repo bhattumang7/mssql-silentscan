@@ -412,12 +412,13 @@ public abstract class RuleOracle
 
     private async Task<ScanReport> ScanAsync(OracleCase oracleCase, EngineTarget target)
     {
-        var sql = string.IsNullOrWhiteSpace(oracleCase.Setup)
+        var (collation, objects) = SplitDatabaseCollation(oracleCase.Setup);
+        var sql = string.IsNullOrWhiteSpace(objects)
             ? oracleCase.Statement
-            : oracleCase.Setup + "\nGO\n" + oracleCase.Statement;
+            : objects + "\nGO\n" + oracleCase.Statement;
         var databases = ScanDatabases;
-        var key = target.Label + "\n" + databases.GetHashCode().ToString(System.Globalization.CultureInfo.InvariantCulture) + "\n" + sql;
-        var scan = Scans.GetOrAdd(key, _ => new Lazy<Task<ScanReport>>(() => ThrottledAsync(target.Options, () => EngineAuthoritativeScan.ScanOnAsync(sql, target.Options, target.CompatibilityLevel, databases))));
+        var key = target.Label + "\n" + collation + "\n" + databases.GetHashCode().ToString(System.Globalization.CultureInfo.InvariantCulture) + "\n" + sql;
+        var scan = Scans.GetOrAdd(key, _ => new Lazy<Task<ScanReport>>(() => ThrottledAsync(target.Options, () => EngineAuthoritativeScan.ScanOnAsync(sql, target.Options, target.CompatibilityLevel, databases, collation))));
         try
         {
             return await scan.Value;
@@ -478,12 +479,13 @@ public abstract class RuleOracle
 
     private async Task<T> OnDeployedDatabaseAsync<T>(EngineTarget target, string setup, Func<string, Task<T>> use)
     {
-        var databaseName = await Databases.RentAsync(target.Options, null, target.CompatibilityLevel);
+        var (collation, objects) = SplitDatabaseCollation(setup);
+        var databaseName = await Databases.RentAsync(target.Options, collation, target.CompatibilityLevel);
         try
         {
-            if (!string.IsNullOrWhiteSpace(setup))
+            if (!string.IsNullOrWhiteSpace(objects))
             {
-                await new ScriptDeployer(target.Options).DeployAsync(setup, databaseName);
+                await new ScriptDeployer(target.Options).DeployAsync(objects, databaseName);
             }
 
             return await use(databaseName);
@@ -492,6 +494,20 @@ public abstract class RuleOracle
         {
             await Databases.ReturnAsync(databaseName);
         }
+    }
+
+    private static (string? Collation, string Objects) SplitDatabaseCollation(string setup)
+    {
+        const string Alteration = "DATABASE COLLATE ";
+        const string Separator = "\nGO\n";
+        if (!setup.StartsWith(Alteration, StringComparison.Ordinal))
+        {
+            return (null, setup);
+        }
+
+        return (
+            setup[Alteration.Length..setup.IndexOf(';', StringComparison.Ordinal)],
+            setup[(setup.IndexOf(Separator, StringComparison.Ordinal) + Separator.Length)..]);
     }
 
     private sealed record Probe(string Label, bool IsClaimSwap, string Statement, IReadOnlyList<IFinding> Findings);

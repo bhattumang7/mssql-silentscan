@@ -8,8 +8,10 @@ public abstract class LevelSemanticsVerifier : RuleVerifier<LevelSemanticsFindin
 {
     protected virtual int BoundaryLevel => 130;
 
+    protected virtual string SessionSetup => string.Empty;
+
     protected override Perturbation Describe(LevelSemanticsFinding finding) =>
-        CompatibilityLevelProbe.Describe(finding.DatabaseLevel, finding.Advisory, finding.Expression, BoundaryLevel);
+        CompatibilityLevelProbe.Describe(finding.DatabaseLevel, finding.Advisory, finding.Expression, BoundaryLevel, SessionSetup);
 }
 
 public sealed class ConvertNullStyleVerifier : LevelSemanticsVerifier
@@ -78,6 +80,8 @@ public sealed class SoundexAlgorithmChangeVerifier : LevelSemanticsVerifier
 public sealed class DateToStringLanguageVerifier : LevelSemanticsVerifier
 {
     protected override int BoundaryLevel => 120;
+
+    protected override string SessionSetup => "SET LANGUAGE German; ";
 
     public override string RuleId => FindingRuleIds.DateToStringLanguageRuleId;
 }

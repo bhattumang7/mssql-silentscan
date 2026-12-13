@@ -7,7 +7,7 @@ internal static class CompatibilityLevelProbe
 {
     private const int DefaultBoundaryLevel = 130;
 
-    public static Perturbation Describe(int? currentLevel, bool advisory, string expression, int boundaryLevel = DefaultBoundaryLevel)
+    public static Perturbation Describe(int? currentLevel, bool advisory, string expression, int boundaryLevel = DefaultBoundaryLevel, string sessionSetup = "")
     {
         if (currentLevel is not { } current)
         {
@@ -18,8 +18,8 @@ internal static class CompatibilityLevelProbe
         bool Names(string statement) =>
             statement.Contains(expression, StringComparison.OrdinalIgnoreCase)
             || statement.Contains(expression.Replace("'", "''", StringComparison.Ordinal), StringComparison.OrdinalIgnoreCase);
-        string? Observe(string statement) => Names(statement) ? Guarded(statement) + " " + SetLevel(target) : null;
-        string? AtTarget(string statement) => Names(statement) ? Guarded(statement) : null;
+        string? Observe(string statement) => Names(statement) ? Guarded(sessionSetup + statement) + " " + SetLevel(target) : null;
+        string? AtTarget(string statement) => Names(statement) ? Guarded(sessionSetup + statement) : null;
 
         return new Perturbation(
             [],

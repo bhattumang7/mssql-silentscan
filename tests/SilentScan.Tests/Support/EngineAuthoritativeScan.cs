@@ -19,9 +19,9 @@ public static class EngineAuthoritativeScan
     }
 
     public static async Task<ScanReport> ScanOnAsync(
-        string sql, SqlServerOptions options, int? compatibilityLevel, BlankDatabasePool? databases = null, CancellationToken cancellationToken = default)
+        string sql, SqlServerOptions options, int? compatibilityLevel, BlankDatabasePool? databases = null, string? collation = null, CancellationToken cancellationToken = default)
     {
-        var result = await RunAsync(sql, null, options, compatibilityLevel, databases ?? BlankDatabasePool.Shared, cancellationToken);
+        var result = await RunAsync(sql, collation, options, compatibilityLevel, databases ?? BlankDatabasePool.Shared, cancellationToken);
         return result.Report;
     }
 
