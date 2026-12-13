@@ -72,7 +72,16 @@ internal static class GlobalReadAfterResetDetector
         DeclareVariableStatement declare => declare.Declarations.Any(declaration => declaration.Value is not null),
         SelectStatement select => select.QueryExpression is QuerySpecification { SelectElements: var elements }
             && elements.OfType<SelectSetVariable>().Any() && ReadsOf(statement).Any(read => string.Equals(read.Name, global, StringComparison.OrdinalIgnoreCase)),
+        IfStatement ifStatement => BranchLeavesNoValue(ifStatement.ThenStatement, global)
+            && (ifStatement.ElseStatement is null || BranchLeavesNoValue(ifStatement.ElseStatement, global)),
         _ => false,
+    };
+
+    private static bool BranchLeavesNoValue(TSqlStatement statement, string global) => statement switch
+    {
+        BeginEndBlockStatement block => block.StatementList.Statements.All(inner => BranchLeavesNoValue(inner, global)),
+        ReturnStatement or ThrowStatement => true,
+        _ => LeavesTheGlobalAlone(statement) || ResetsTheGlobal(statement, global),
     };
 
     private static List<GlobalVariableExpression> ReadsOf(TSqlStatement statement)

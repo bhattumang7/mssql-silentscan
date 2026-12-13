@@ -20,6 +20,7 @@ public sealed class GlobalReadAfterResettingStatementPairedOracleTests : RuleOra
     protected override IReadOnlyList<OracleCase> FiringCases { get; } =
     [
         new(AfterPrint, Module("PRINT 'x';"), Statement),
+        new("row-count-read-after-if", Module("IF 1 = 0 PRINT 'a';"), Statement),
         new("row-count-read-after-set-option", Module("SET NOCOUNT ON;"), Statement),
         new("row-count-read-after-declare-with-initializer", Module("DECLARE @W INT = 1;"), Statement),
         new("row-count-read-after-set-variable", Module("DECLARE @V INT; SET @V = 5;"), Statement),
@@ -34,7 +35,13 @@ public sealed class GlobalReadAfterResettingStatementPairedOracleTests : RuleOra
     [
         new(new("row-count-read-directly-after-the-update", Module(string.Empty), Statement), AfterPrint, OwnSetup: true),
         new(new("row-count-read-after-declare-without-initializer", Module("DECLARE @W INT;"), Statement), AfterPrint, OwnSetup: true),
-        new(new("row-count-read-after-if", Module("IF 1 = 0 PRINT 'a';"), Statement), AfterPrint, OwnSetup: true),
+        new(new("row-count-read-after-if-with-dml-in-a-branch", Module("IF 1 = 1 UPDATE dbo.R SET I = I;", "SET NOCOUNT ON;"), Statement), AfterPrint,
+            finding => ((ControlFlowRiskFinding)finding) with
+            {
+                RewritableFragmentText = "IF 1 = 1 UPDATE dbo.R SET I = I;",
+                FragmentOffsetInModule = ((ControlFlowRiskFinding)finding).FragmentOffsetInModule + "SET NOCOUNT ON;".Length,
+            },
+            OwnSetup: true),
         new(new("row-count-read-after-exec", Module("EXEC('SELECT 1 WHERE 1 = 0');"), Statement), AfterPrint, OwnSetup: true),
     ];
 

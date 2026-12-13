@@ -12,8 +12,8 @@ internal static class GlobalReadAfterResettingStatement
             `@@ROWCOUNT` and `@@ERROR` describe only the statement that ran last. Almost every
             statement replaces them, including statements that return no rows and cannot fail:
             `SET NOCOUNT ON` and every other `SET` option, `PRINT`, `WAITFOR`, `RAISERROR` with a
-            severity of 10 or less, `BEGIN`/`COMMIT TRANSACTION`, and a `DECLARE` with an
-            initializer. After any of these `@@ROWCOUNT` is 0 (1 after a `SET @variable = ...` or a
+            severity of 10 or less, `BEGIN`/`COMMIT TRANSACTION`, evaluating an `IF`, and a
+            `DECLARE` with an initializer. After any of these `@@ROWCOUNT` is 0 (1 after a `SET @variable = ...` or a
             `DECLARE @variable = ...`) and `@@ERROR` is 0, whatever the INSERT, UPDATE, DELETE or
             MERGE before it did. A `DECLARE` without an initializer leaves both untouched, and a read
             of one of them is itself a statement that resets it, so a second read in a later
