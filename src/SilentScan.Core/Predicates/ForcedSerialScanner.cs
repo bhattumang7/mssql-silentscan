@@ -529,6 +529,52 @@ public static class ForcedSerialScanner
             CursorOptionKind.Insensitive,
         ];
 
+        private bool IsPlainReadOfBaseTables(SelectStatement select) =>
+            catalog is not null
+            && select.WithCtesAndXmlNamespaces is null
+            && select.QueryExpression is QuerySpecification
+            {
+                FromClause.TableReferences: [var source],
+                GroupByClause: null,
+                HavingClause: null,
+                TopRowFilter: null,
+                OrderByClause: null,
+                OffsetClause: null,
+                WindowClause: null,
+                UniqueRowFilter: UniqueRowFilter.NotSpecified or UniqueRowFilter.All,
+                ForClause: null or ReadOnlyForClause or UpdateForClause,
+            } specification
+            && specification.SelectElements.All(e => e is SelectStarExpression || e is SelectScalarExpression { Expression: ColumnReferenceExpression or Literal })
+            && !ContainsSubqueryOrCall(specification.WhereClause)
+            && JoinsOnlyBaseTables(source, catalog);
+
+        private static bool JoinsOnlyBaseTables(TableReference source, DatabaseCatalog catalog) =>
+            source switch
+            {
+                NamedTableReference named => catalog.Find(catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(named.SchemaObject))) is { Kind: CatalogTableKind.Table },
+                QualifiedJoin { QualifiedJoinType: QualifiedJoinType.Inner or QualifiedJoinType.LeftOuter } join =>
+                    !ContainsSubqueryOrCall(join.SearchCondition)
+                    && JoinsOnlyBaseTables(join.FirstTableReference, catalog)
+                    && JoinsOnlyBaseTables(join.SecondTableReference, catalog),
+                _ => false,
+            };
+
+        private static bool ContainsSubqueryOrCall(TSqlFragment? fragment)
+        {
+            var collector = new SubqueryOrCallCollector();
+            fragment?.Accept(collector);
+            return collector.Found;
+        }
+
+        private sealed class SubqueryOrCallCollector : TSqlFragmentVisitor
+        {
+            public bool Found { get; private set; }
+
+            public override void Visit(QueryExpression node) => Found = true;
+
+            public override void Visit(FunctionCall node) => Found = true;
+        }
+
         private void InspectCursorDefinition(CursorDefinition definition, string cursorName)
         {
             if (InStatementLimitedToOneDegree(definition.Select)
@@ -544,13 +590,14 @@ public static class ForcedSerialScanner
             var fires = kinds.Contains(CursorOptionKind.FastForward)
                 || (readOnly && !kinds.Overlaps(OptionsThatKeepAReadOnlyCursorFromFastForward));
 
-            if (!fires)
+            var dynamic = !fires && kinds.Contains(CursorOptionKind.Dynamic) && IsPlainReadOfBaseTables(definition.Select);
+            if (!fires && !dynamic)
             {
                 return;
             }
 
             Findings.Add(new ForcedSerialFinding(
-                ForcedSerialFindingKind.FastForwardCursor, sourcePath, sourcePath,
+                fires ? ForcedSerialFindingKind.FastForwardCursor : ForcedSerialFindingKind.DynamicCursor, sourcePath, sourcePath,
                 definition.StartLine, definition.StartColumn, DetailText: cursorName));
         }
     }

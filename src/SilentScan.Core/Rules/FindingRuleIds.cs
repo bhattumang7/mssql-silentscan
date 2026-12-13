@@ -185,6 +185,7 @@ public static class FindingRuleIds
     public const string ForcedSerialInsertBelowParallelInsertLevelRuleId = "silentscan/forced-serial/insert-below-parallel-insert-level";
     public const string ForcedSerialIdentityIntoSerialInsertRuleId = "silentscan/forced-serial/identity-into-serial-insert";
     public const string ForcedSerialFastForwardCursorRuleId ="silentscan/forced-serial/fast-forward-cursor";
+    public const string ForcedSerialDynamicCursorRuleId = "silentscan/forced-serial/dynamic-cursor";
     public const string ForcedSerialNonParallelizableIntrinsicRuleId = "silentscan/forced-serial/nonparallelizable-intrinsic";
     public const string UntrustedCheckConstraintRuleId = "silentscan/catalog/untrusted-check-constraint";
     public const string UntrustedForeignKeyRuleId = "silentscan/catalog/untrusted-foreign-key";
@@ -376,6 +377,7 @@ public static class FindingRuleIds
     {
         ForcedSerialFindingKind.TableVariableModification => ForcedSerialTableVariableModificationRuleId,
         ForcedSerialFindingKind.FastForwardCursor => ForcedSerialFastForwardCursorRuleId,
+        ForcedSerialFindingKind.DynamicCursor => ForcedSerialDynamicCursorRuleId,
         ForcedSerialFindingKind.NonParallelizableIntrinsic => ForcedSerialNonParallelizableIntrinsicRuleId,
         ForcedSerialFindingKind.OutputReturnedToClient => ForcedSerialOutputReturnedToClientRuleId,
         ForcedSerialFindingKind.UpdatingWritebackVariable => ForcedSerialUpdatingWritebackVariableRuleId,

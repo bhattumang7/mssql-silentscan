@@ -268,7 +268,7 @@ footer { margin-top: 4rem; padding-top: 1.4rem; border-top: 1px solid var(--edge
 </header>
 <main id="main" class="catalog">
   <h1>SilentScan rules</h1>
-  <p class="tagline">245 rules. 210 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own <code>rules</code> block reads &mdash; never hand-edited.</p>
+  <p class="tagline">246 rules. 211 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own <code>rules</code> block reads &mdash; never hand-edited.</p>
 
   <div class="filter" hidden>
     <label for="rule-filter">Filter rules</label>
@@ -282,7 +282,7 @@ footer { margin-top: 4rem; padding-top: 1.4rem; border-top: 1px solid var(--edge
       <li><a href="#sargability">Sargability &amp; index shape <span class="count">23</span></a></li>
       <li><a href="#wrong-results">Silently wrong results <span class="count">58</span></a></li>
       <li><a href="#predicates">Predicates &amp; parameters <span class="count">15</span></a></li>
-      <li><a href="#plan-shape">Plan shape &amp; parallelism <span class="count">30</span></a></li>
+      <li><a href="#plan-shape">Plan shape &amp; parallelism <span class="count">31</span></a></li>
       <li><a href="#control-flow">Control flow &amp; transactions <span class="count">9</span></a></li>
       <li><a href="#dynamic-sql">Dynamic SQL <span class="count">4</span></a></li>
       <li><a href="#catalog">Catalog, indexes &amp; settings <span class="count">28</span></a></li>
@@ -545,7 +545,7 @@ footer { margin-top: 4rem; padding-top: 1.4rem; border-top: 1px solid var(--edge
   </section>
 
   <section class="family-section" id="plan-shape" aria-labelledby="plan-shape-title">
-    <h2 id="plan-shape-title">Plan shape &amp; parallelism <span class="count">30 rules</span></h2>
+    <h2 id="plan-shape-title">Plan shape &amp; parallelism <span class="count">31 rules</span></h2>
     <p class="family-blurb">Scalar UDFs that block inlining, table-valued functions used as row-count fences, forced-serial constructs, literals forced parameterization cannot replace, and CTEs re-run per reference.</p>
     <div class="rule-group">
       <h3>scalar-udf</h3>
@@ -566,6 +566,7 @@ footer { margin-top: 4rem; padding-top: 1.4rem; border-top: 1px solid var(--edge
     <div class="rule-group">
       <h3>forced-serial</h3>
       <ul class="rule-list">
+        <li><a class="id" href="rules/forced-serial-dynamic-cursor.html">Dynamic Cursor</a> <code class="rule-key">silentscan/forced-serial/dynamic-cursor</code><span class="snippet">A cursor declared DYNAMIC over base tables cannot use a parallel plan for its defining query, oracle-confirmed on SQL Server 2022 and 2025.</span></li>
         <li><a class="id" href="rules/forced-serial-fast-forward-cursor.html">Fast Forward Cursor</a> <code class="rule-key">silentscan/forced-serial/fast-forward-cursor</code><span class="snippet">A cursor declared FAST_FORWARD (or the equivalent READ_ONLY without STATIC, KEYSET, DYNAMIC, SCROLL or INSENSITIVE) forces the cursor&#x27;s own defining query plan serial, confirmed as NonParallelPlanReason=&quot;NoParallelFastForwardCursor&quot;.</span></li>
         <li><a class="id" href="rules/forced-serial-identity-into-serial-insert.html">Identity Into Serial Insert</a> <code class="rule-key">silentscan/forced-serial/identity-into-serial-insert</code><span class="snippet">A SELECT ... INTO that computes IDENTITY() over a row source - confirmed in real plans on SQL Server 2022 and 2025: the identity Compute Scalar and the Table Insert sit in a serial zone above the Gather Streams, while the same SELECT INTO without IDENTITY(), or with ROW_NUMBER(), inserts inside the parallel zone.</span></li>
         <li><a class="id" href="rules/forced-serial-insert-below-parallel-insert-level.html">Insert Below Parallel Insert Level</a> <code class="rule-key">silentscan/forced-serial/insert-below-parallel-insert-level</code><span class="snippet">An INSERT ... SELECT that takes a table lock into a heap with no index and no trigger, in a database below compatibility level 130 - confirmed in real plans on SQL Server 2022 and 2025: the insert operator sits in a serial zone, while at level 130 the same statement inserts in parallel.</span></li>

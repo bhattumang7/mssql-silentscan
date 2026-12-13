@@ -8,6 +8,7 @@ public enum ForcedSerialFindingKind
     TableVariableModification,
 
     FastForwardCursor,
+    DynamicCursor,
 
     NonParallelizableIntrinsic,
 

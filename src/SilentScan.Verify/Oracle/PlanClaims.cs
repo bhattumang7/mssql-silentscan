@@ -45,6 +45,8 @@ public sealed class PlanView(IReadOnlyList<XElement> statements)
     private static bool Named(XElement element, string attribute, string? name) =>
         name is null || string.Equals(((string?)element.Attribute(attribute))?.Trim('[', ']'), name, StringComparison.OrdinalIgnoreCase);
 
+    public bool HasParallelOperator => Operators.Any(e => PhysicalOp(e) == "Parallelism");
+
     public bool JoinsOnAKey => Operators.Any(e => PhysicalOp(e) is "Hash Match" or "Merge Join");
 
     public bool SeeksIndex(string index) => Reads.Any(read => Named(read.Object, IndexAttribute, index) && IsSeek(read.Access));

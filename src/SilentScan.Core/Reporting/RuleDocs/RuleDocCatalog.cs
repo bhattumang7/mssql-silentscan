@@ -115,6 +115,7 @@ public static class RuleDocCatalog
         [ForcedSerial.InsertBelowParallelInsertLevel.RuleId] = ForcedSerial.InsertBelowParallelInsertLevel.Content,
         [ForcedSerial.IdentityIntoSerialInsert.RuleId] = ForcedSerial.IdentityIntoSerialInsert.Content,
         [ForcedSerial.FastForwardCursor.RuleId] = ForcedSerial.FastForwardCursor.Content,
+        [ForcedSerial.DynamicCursor.RuleId] = ForcedSerial.DynamicCursor.Content,
         [ForcedSerial.NonParallelizableIntrinsic.RuleId] = ForcedSerial.NonParallelizableIntrinsic.Content,
 
         [TvfFence.CorrelatedApply.RuleId] = TvfFence.CorrelatedApply.Content,
