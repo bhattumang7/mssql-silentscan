@@ -404,6 +404,7 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
             SELECT n, ((n - 1) % 50) + 1, CASE WHEN n <= 5 THEN 99 ELSE ((n - 1) % 5) + 1 END
             FROM C;
             GO
+            CREATE STATISTICS ST_Parents_Code ON dbo.Parents (Code) WITH FULLSCAN;
             UPDATE STATISTICS dbo.Parents WITH FULLSCAN;
             UPDATE STATISTICS dbo.Children WITH FULLSCAN;
             """,

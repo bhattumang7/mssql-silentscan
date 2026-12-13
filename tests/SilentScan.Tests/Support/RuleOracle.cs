@@ -103,6 +103,12 @@ public abstract class RuleOracle
             new EngineTarget(SqlServerOptions.LocalDockerLatest, 170),
         ];
 
+    private static readonly EngineTarget[] LowestLevelTargets =
+    [
+        new EngineTarget(SqlServerOptions.LocalDocker, 100),
+        new EngineTarget(SqlServerOptions.LocalDockerLatest, 100),
+    ];
+
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<Task<ScanReport>>> Scans = new(StringComparer.Ordinal);
 
     private const int ConcurrentDatabasesPerServer = 4;
@@ -126,7 +132,8 @@ public abstract class RuleOracle
         {
             var minimum = MinimumCompatibilityLevel ?? 0;
             var maximum = MaximumCompatibilityLevel ?? int.MaxValue;
-            var reached = Targets.Where(t => (t.CompatibilityLevel ?? DefaultLevel(t.Options)) is var level && level >= minimum && level <= maximum).ToList();
+            var candidates = maximum < CommonCompatibilityLevels[0] ? LowestLevelTargets : Targets;
+            var reached = candidates.Where(t => (t.CompatibilityLevel ?? DefaultLevel(t.Options)) is var level && level >= minimum && level <= maximum).ToList();
             Assert.True(reached.Count > 0, $"{RuleId} declares compatibility level {minimum} or higher, but no engine target reaches it.");
             return reached;
         }

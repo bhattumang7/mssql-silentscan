@@ -555,7 +555,7 @@ public static class QueryAntiPatternScanner
         private (Knowledge Verdict, List<string> Unknowns) JudgeCandidate(PspCandidate candidate, StatementOptimizerModel model)
         {
             var unknowns = new List<string>();
-            if (StatementHints.OptimizesForUnknown(model.EffectiveHints, candidate.ParameterName))
+            if (StatementHints.BlocksPlanVariants(model.EffectiveHints, candidate.ParameterName))
             {
                 return (Knowledge.No, unknowns);
             }
@@ -619,7 +619,7 @@ public static class QueryAntiPatternScanner
                 && node.ScriptTokenStream.Skip(node.FirstTokenIndex).Take(node.LastTokenIndex - node.FirstTokenIndex + 1).Sum(token => token.Text.Length) > MaxStatementCharacters;
 
             public override void Visit(NamedTableReference node) =>
-                Found |= node.SchemaObject.ServerIdentifier is not null || node.TemporalClause is not null;
+                Found |= node.SchemaObject.ServerIdentifier is not null;
 
             public override void Visit(OpenQueryTableReference node) => Found = true;
 

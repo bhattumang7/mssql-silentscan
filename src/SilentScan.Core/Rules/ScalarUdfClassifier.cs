@@ -12,7 +12,5 @@ public static class ScalarUdfClassifier
     public static bool CannotBeFoldedToOneEvaluation(ScalarUdfInfo info) =>
         info.IsSchemaBound == false
         || info.InlineabilityTableReferenceCount > 0
-        || (info.InlineabilityBlocker?.StartsWith(TimeDependentBlockerPrefix, StringComparison.Ordinal) ?? false);
-
-    internal const string TimeDependentBlockerPrefix = "time-dependent intrinsic";
+        || (info.InlineabilityBlocker?.StartsWith(ScalarUdfInlineabilityScanner.TimeDependentBlockerPrefix, StringComparison.Ordinal) ?? false);
 }

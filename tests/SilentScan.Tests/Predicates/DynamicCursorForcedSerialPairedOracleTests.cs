@@ -34,6 +34,7 @@ public sealed class DynamicCursorForcedSerialPairedOracleTests : RuleOracle
     protected override IReadOnlyList<OracleCase> FiringCases { get; } =
     [
         new(Declared, Procedure("LOCAL DYNAMIC", Query), Statement),
+        new("derived-table", Procedure("LOCAL DYNAMIC", "SELECT * FROM (" + Query + ") AS d"), Statement, Declared),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =

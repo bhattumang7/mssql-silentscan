@@ -64,11 +64,12 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
             yield break;
         }
 
-        var innerRowsPerExec = Math.Max(1.0, group.EstimatedRows / Math.Max(1.0, leftGroup.EstimatedRows));
+        var joinRowsPerExec = group.EstimatedRows / Math.Max(1.0, leftGroup.EstimatedRows);
+        var innerRowsPerExec = Math.Max(1.0, joinRowsPerExec);
         var distinctOuter = Math.Max(1.0, Math.Min(effectiveOuterRows, rightGroup.EstimatedRows));
         var residualCostUnits = join.ResidualPredicate is not null ? 3.0 : 0.0;
 
-        foreach (var indexSeekInner in TryBuildCorrelatedIndexSeekInner(join, rightGroup, outerPlan, effectiveOuterRows, distinctOuter, innerRowsPerExec, ctx, context.Memo.ColRefs, context.CeOptions.EffectiveCompatibilityLevel))
+        foreach (var indexSeekInner in TryBuildCorrelatedIndexSeekInner(join, rightGroup, outerPlan, effectiveOuterRows, distinctOuter, joinRowsPerExec, ctx, context.Memo.ColRefs, context.CeOptions.EffectiveCompatibilityLevel))
         {
             var seekPages = Math.Max(1.0, indexSeekInner.Details.Index?.PageCount ?? indexSeekInner.Details.Table?.DataPageCount ?? 1.0);
             var (rebindFactor, rewindFactor) = OperatorCostModel.ComputeCorrelatedIoFactors(
@@ -88,8 +89,9 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
                     + rebinds * seekSingleIo * Math.Clamp(rebindFactor, 0.0, 1.0)
                     + rewinds * seekSingleIo * Math.Clamp(rewindFactor, 0.0, 1.0);
                 var tablePages = Math.Max(1.0, rightGroup.SingleTable?.DataPageCount ?? rightGroup.BaseRows / 20.0);
-                var totalLookups = Math.Max(1.0, effectiveOuterRows * innerRowsPerExec);
-                var distinctLookups = Math.Clamp(safeDistinct * innerRowsPerExec, 1.0, totalLookups);
+                var seekRowsPerExec = indexSeekInner.EstimatedRows;
+                var totalLookups = Math.Max(1.0, effectiveOuterRows * seekRowsPerExec);
+                var distinctLookups = Math.Clamp(safeDistinct * seekRowsPerExec, 1.0, totalLookups);
                 var lookupPhysIos = OperatorCostModel.ComputePhysicalIOs(
                     totalLookups, distinctLookups, tablePages, ctx.EstimatedPagesCached, isOrdered: false);
                 totalInnerIoOverride = seekTotalIo + lookupPhysIos * CostConstants.RandomReadIo;
@@ -166,7 +168,7 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
         DeliveredPlan outerPlan,
         double outerRows,
         double distinctOuter,
-        double innerRowsPerExec,
+        double joinRowsPerExec,
         CostModelContext ctx,
         ColRefTable colRefs,
         int compatibilityLevel)
@@ -205,6 +207,9 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
         }
 
         var totalRows = Math.Max(1.0, rightGroup.BaseRows);
+        var innerRowsPerExec = Math.Max(1.0, joinRowsPerExec);
+        var innerSelectivity = innerFilter is null ? 1.0 : Math.Clamp(rightGroup.EstimatedRows / totalRows, 1.0 / totalRows, 1.0);
+        var seekRowsPerExec = Math.Clamp(joinRowsPerExec / innerSelectivity, 1.0, totalRows);
         var tablePages = EngineAccessHelper.EstimateTablePages(rightTable, totalRows);
         var requiredCols = rightGroup.Properties.OutputCols.Count > 0
             ? rightGroup.Properties.OutputCols.ToList()
@@ -225,7 +230,7 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
             }
 
             var idxPages = EngineAccessHelper.EstimateIndexPages(rightTable, index, tablePages);
-            var singleSeekCost = OperatorCostModel.CostRangeScanOrSeek(innerRowsPerExec, totalRows, idxPages, isSeek: true, ctx);
+            var singleSeekCost = OperatorCostModel.CostRangeScanOrSeek(seekRowsPerExec, totalRows, idxPages, isSeek: true, ctx);
             var seekKind = index.IsClustered ? PhysicalOperatorKind.ClusteredIndexSeek : PhysicalOperatorKind.IndexSeek;
             var seekDesc = $"{(index.IsClustered ? "Clustered Index Seek" : "Index Seek")} ({index.Name ?? rightTable.QualifiedName})";
 
@@ -235,7 +240,7 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
             var seekNode = new PhysicalPlanNode(
                 seekKind,
                 seekDesc,
-                innerRowsPerExec,
+                seekRowsPerExec,
                 rightGroup.AverageRowBytes,
                 singleSeekCost,
                 [],
@@ -243,7 +248,7 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
                 {
                     IsSeek = true,
                     ResidualPredicate = innerResidual,
-                    CorrelatedInnerRowsPerExec = innerRowsPerExec,
+                    CorrelatedInnerRowsPerExec = seekRowsPerExec,
                     CorrelatedDistinctOuterKeys = distinctOuter,
                 });
 
@@ -256,7 +261,7 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
                 continue;
             }
 
-            var lookupCost = OperatorCostModel.CostKeyOrRidLookup(innerRowsPerExec, tablePages, isOrdered: false, ctx);
+            var lookupCost = OperatorCostModel.CostKeyOrRidLookup(seekRowsPerExec, tablePages, isOrdered: false, ctx);
             var combinedLookupCost = new OperatorCost(
                 seekNode.Cost.IoCost + lookupCost.IoCost,
                 seekNode.Cost.CpuCost + lookupCost.CpuCost,
@@ -268,13 +273,13 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
             var lookupNode = new PhysicalPlanNode(
                 PhysicalOperatorKind.KeyLookup,
                 $"Key Lookup ({rightTable.QualifiedName})",
-                innerRowsPerExec,
+                seekRowsPerExec,
                 rightGroup.AverageRowBytes,
                 combinedLookupCost,
                 [seekNode],
                 new PhysicalPlanMetadata(rightTable, index)
                 {
-                    CorrelatedInnerRowsPerExec = innerRowsPerExec,
+                    CorrelatedInnerRowsPerExec = seekRowsPerExec,
                     CorrelatedDistinctOuterKeys = distinctOuter,
                 });
             yield return innerFilter is not null

@@ -49,7 +49,7 @@ public static class SweepCommand
 
             if (mode == "metamorphic")
             {
-                var metamorphicResults = await MetamorphicSweepRunner.RunAsync(cases, SqlServerOptions.LocalDocker);
+                var metamorphicResults = await MetamorphicSweepRunner.RunAsync(cases, SqlServerOptions.LocalDocker, latestEngineOptions: SqlServerOptions.LocalDockerLatest);
 
                 var metamorphicJsonPath = Path.Combine(outDirectory, "metamorphic-results.json");
                 var metamorphicTextPath = Path.Combine(outDirectory, "metamorphic-results.txt");

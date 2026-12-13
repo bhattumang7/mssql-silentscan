@@ -1,4 +1,3 @@
-using SilentScan.Core.Rules;
 using System.Runtime.CompilerServices;
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 using SilentScan.Core.Common;
@@ -34,6 +33,8 @@ public static class ScalarUdfInlineabilityScanner
         "@@CONNECTIONS", "@@CPU_BUSY", "@@IDLE", "@@IO_BUSY", "@@MAX_CONNECTIONS", "@@PACKET_ERRORS", "@@PACK_RECEIVED", "@@PACK_SENT", "@@TIMETICKS", "@@TOTAL_ERRORS", "@@TOTAL_READ", "@@TOTAL_WRITE",
     };
 
+    internal const string TimeDependentBlockerPrefix = "time-dependent intrinsic";
+
     private static readonly ConditionalWeakTable<DatabaseCatalog, List<(string Caller, string Callee)>> CallGraphsByCatalog = [];
 
     public static (string? Blocker, int TableReferenceCount) FindBlocker(
@@ -42,7 +43,7 @@ public static class ScalarUdfInlineabilityScanner
     {
         var visitor = new Visitor(ownQualifiedName, catalog);
         body?.Accept(visitor);
-        var keepsBodyBlocker = visitor.Blocker?.StartsWith(ScalarUdfClassifier.TimeDependentBlockerPrefix, StringComparison.Ordinal) ?? false;
+        var keepsBodyBlocker = visitor.Blocker?.StartsWith(TimeDependentBlockerPrefix, StringComparison.Ordinal) ?? false;
         var blocker = keepsBodyBlocker ? visitor.Blocker : DeclarationBlocker(catalog, parameters, options) ?? visitor.Blocker;
         return (blocker, visitor.TableReferenceCount);
     }

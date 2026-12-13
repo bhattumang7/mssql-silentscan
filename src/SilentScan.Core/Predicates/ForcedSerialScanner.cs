@@ -532,7 +532,10 @@ public static class ForcedSerialScanner
         private bool IsPlainReadOfBaseTables(SelectStatement select) =>
             catalog is not null
             && select.WithCtesAndXmlNamespaces is null
-            && select.QueryExpression is QuerySpecification
+            && IsPlainRead(select.QueryExpression, catalog);
+
+        private static bool IsPlainRead(QueryExpression query, DatabaseCatalog catalog) =>
+            query is QuerySpecification
             {
                 FromClause.TableReferences: [var source],
                 GroupByClause: null,
@@ -556,6 +559,7 @@ public static class ForcedSerialScanner
                     !ContainsSubqueryOrCall(join.SearchCondition)
                     && JoinsOnlyBaseTables(join.FirstTableReference, catalog)
                     && JoinsOnlyBaseTables(join.SecondTableReference, catalog),
+                QueryDerivedTable derived => IsPlainRead(derived.QueryExpression, catalog),
                 _ => false,
             };
 

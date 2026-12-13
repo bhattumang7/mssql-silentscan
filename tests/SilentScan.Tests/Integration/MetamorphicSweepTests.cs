@@ -21,7 +21,7 @@ public sealed class MetamorphicSweepTests
         var baselineKeys = baseline.Select(e => (e.RuleId, e.ExampleIndex, e.MutationName)).ToHashSet();
 
         var cases = RuleExampleCorpus.Build();
-        var results = await MetamorphicSweepRunner.RunAsync(cases, SqlServerOptions.LocalDocker);
+        var results = await MetamorphicSweepRunner.RunAsync(cases, SqlServerOptions.LocalDocker, latestEngineOptions: SqlServerOptions.LocalDockerLatest);
 
         var newMismatches = new List<string>();
         var staleEntries = new List<string>();

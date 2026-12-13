@@ -79,6 +79,12 @@ internal static class StatementHints
             .SelectMany(hint => hint.Pairs)
             .Any(pair => pair.Value is null && string.Equals(pair.Variable.Name, variableName, StringComparison.OrdinalIgnoreCase));
 
+    public static bool BlocksPlanVariants(IList<OptimizerHint> hints, string parameterName) =>
+        DisablesParameterSniffing(hints)
+        || hints.OfType<OptimizeForOptimizerHint>()
+            .SelectMany(hint => hint.Pairs)
+            .Any(pair => pair.Value is null || string.Equals(pair.Variable.Name, parameterName, StringComparison.OrdinalIgnoreCase));
+
     public static int? CompatibilityLevelOverride(IList<OptimizerHint> hints) =>
         UseHints(hints)
             .Select(ParseCompatibilityLevel)

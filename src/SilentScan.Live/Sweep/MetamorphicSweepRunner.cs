@@ -10,6 +10,7 @@ public static class MetamorphicSweepRunner
     public static async Task<IReadOnlyList<MetamorphicResult>> RunAsync(
         IReadOnlyList<RuleExampleCase> cases,
         SqlServerOptions options,
+        SqlServerOptions? latestEngineOptions = null,
         int maxParallelism = 6,
         CancellationToken cancellationToken = default)
     {
@@ -21,7 +22,7 @@ public static class MetamorphicSweepRunner
         var results = await SweepDatabaseHarness.RunParallelAsync(
             baseCases,
             maxParallelism,
-            baseCase => RunOneAsync(baseCase, options, cancellationToken),
+            baseCase => RunOneAsync(baseCase, baseCase.RequiresLatestEngine && latestEngineOptions is not null ? latestEngineOptions : options, cancellationToken),
             cancellationToken);
         return [.. results.SelectMany(r => r)];
     }

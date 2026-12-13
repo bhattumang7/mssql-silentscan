@@ -1,6 +1,5 @@
 using SilentScan.Core.Predicates;
 using SilentScan.Tests.Support;
-using SilentScan.Verify;
 
 namespace SilentScan.Tests.Predicates;
 
@@ -35,12 +34,6 @@ public abstract class LevelSemanticsPairedOracle : RuleOracle
         Silent(Case("style-not-null", "SELECT CONVERT(INT, '5', 1) AS V;"), "null-style-literal", "CONVERT(INT, '5', 1)"),
         Silent(Case("character-target", "SELECT CONVERT(VARCHAR(10), 5, NULL) AS V;"), "null-style-literal", "CONVERT(VARCHAR(10), 5, NULL)"),
         Silent(Case("string-to-date-target", "SELECT CONVERT(DATE, '2020-01-02', NULL) AS V;"), "null-style-literal", "CONVERT(DATE, '2020-01-02', NULL)"),
-    ];
-
-    protected static readonly EngineTarget[] Level100Targets =
-    [
-        new EngineTarget(SqlServerOptions.LocalDocker, 100),
-        new EngineTarget(SqlServerOptions.LocalDockerLatest, 100),
     ];
 
     protected static SilentCase Silent(OracleCase silent, string partner, string expression) =>
@@ -247,8 +240,6 @@ public sealed class XmlExistNullPolarityPairedOracleTests : LevelSemanticsPaired
 
     protected override int? MaximumCompatibilityLevel => 100;
 
-    protected override IReadOnlyList<EngineTarget> Targets => Level100Targets;
-
     protected override IReadOnlyList<OracleCase> FiringCases { get; } =
     [
         Case(Condition, "SELECT COUNT(*) AS C FROM dbo.Docs WHERE Payload.exist('/a') = 0;", Docs),
@@ -272,8 +263,6 @@ public sealed class DbcsSubstringEmptyVsNullPairedOracleTests : LevelSemanticsPa
 
     protected override int? MaximumCompatibilityLevel => 100;
 
-    protected override IReadOnlyList<EngineTarget> Targets => Level100Targets;
-
     protected override IReadOnlyList<OracleCase> FiringCases { get; } =
     [
         Case(Condition, "SELECT SUBSTRING(DbcsName, 3, 2) AS V FROM dbo.Items;", Strings),
@@ -295,8 +284,6 @@ public sealed class OpenXmlAliasDecimalScalePairedOracleTests : LevelSemanticsPa
 
     protected override int? MaximumCompatibilityLevel => 100;
 
-    protected override IReadOnlyList<EngineTarget> Targets => Level100Targets;
-
     protected override IReadOnlyList<OracleCase> FiringCases { get; } =
     [
         Case(Condition, "EXEC sp_executesql N'DECLARE @h INT; EXEC sp_xml_preparedocument @h OUTPUT, N''<r Amt=\"12.3456\"/>''; SELECT Amt FROM OPENXML(@h, ''/r'', 1) WITH (Amt dbo.MoneyAmount); EXEC sp_xml_removedocument @h;';", AliasSetup),
@@ -315,8 +302,6 @@ public sealed class SoundexAlgorithmChangePairedOracleTests : LevelSemanticsPair
     private const string Condition = "constant-soundex-differs";
 
     protected override int? MaximumCompatibilityLevel => 100;
-
-    protected override IReadOnlyList<EngineTarget> Targets => Level100Targets;
 
     protected override IReadOnlyList<OracleCase> FiringCases { get; } =
     [
