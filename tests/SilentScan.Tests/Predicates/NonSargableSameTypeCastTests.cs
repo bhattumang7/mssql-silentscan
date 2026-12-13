@@ -90,13 +90,13 @@ public sealed class NonSargableSameTypeCastTests
     }
 
     [Fact]
-    public void CastOnLikeLhs_AndBetweenTwoLayerImplicitConvert_AreFlagged()
+    public void CastOnLikeLhsIsFlagged_WhileAWidenedIntegerBetweenKeepsItsSeek()
     {
         Assert.Contains(
             Scan("VARCHAR(20) NOT NULL", "CAST(c AS VARCHAR(30)) LIKE 'abc%'"),
             f => f.Kind == SargabilityFindingKind.CastOrConvertOnColumn);
 
-        Assert.Contains(
+        Assert.DoesNotContain(
             Scan("SMALLINT NOT NULL", "CAST(c AS INT) BETWEEN @p AND @p", "BIGINT"),
             f => f.Kind == SargabilityFindingKind.CastOrConvertOnColumn);
     }
