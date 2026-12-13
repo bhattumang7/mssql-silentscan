@@ -84,6 +84,7 @@ public enum ControlFlowRiskFindingKind
 
     HashBytesUnknownAlgorithm,
     ProcedureReturnCoerced,
+    BulkInsertSkipsConstraints,
 }
 
 public sealed record ControlFlowRiskFinding(

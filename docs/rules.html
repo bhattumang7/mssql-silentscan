@@ -270,7 +270,7 @@ footer { margin-top: 4rem; padding-top: 1.4rem; border-top: 1px solid var(--edge
 </header>
 <main id="main" class="catalog">
   <h1>SilentScan rules</h1>
-  <p class="tagline">242 rules. 207 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own <code>rules</code> block reads &mdash; never hand-edited.</p>
+  <p class="tagline">243 rules. 208 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own <code>rules</code> block reads &mdash; never hand-edited.</p>
 
   <div class="filter" hidden>
     <label for="rule-filter">Filter rules</label>
@@ -282,7 +282,7 @@ footer { margin-top: 4rem; padding-top: 1.4rem; border-top: 1px solid var(--edge
     <ul>
       <li><a href="#conversions">Conversions &amp; silent write loss <span class="count">52</span></a></li>
       <li><a href="#sargability">Sargability &amp; index shape <span class="count">23</span></a></li>
-      <li><a href="#wrong-results">Silently wrong results <span class="count">55</span></a></li>
+      <li><a href="#wrong-results">Silently wrong results <span class="count">56</span></a></li>
       <li><a href="#predicates">Predicates &amp; parameters <span class="count">15</span></a></li>
       <li><a href="#plan-shape">Plan shape &amp; parallelism <span class="count">30</span></a></li>
       <li><a href="#control-flow">Control flow &amp; transactions <span class="count">9</span></a></li>
@@ -434,13 +434,14 @@ footer { margin-top: 4rem; padding-top: 1.4rem; border-top: 1px solid var(--edge
   </section>
 
   <section class="family-section" id="wrong-results" aria-labelledby="wrong-results-title">
-    <h2 id="wrong-results-title">Silently wrong results <span class="count">55 rules</span></h2>
+    <h2 id="wrong-results-title">Silently wrong results <span class="count">56 rules</span></h2>
     <p class="family-blurb">Queries that run without an error and return the wrong rows or values: NOT IN over a nullable subquery, a subquery column bound to the outer query, = NULL, an outer join collapsed by its own predicate.</p>
     <div class="rule-group">
       <h3>correctness</h3>
       <ul class="rule-list">
         <li><a class="id" href="rules/correctness-between-end-of-period-boundary.html">Between End Of Period Boundary</a> <code class="rule-key">silentscan/correctness/between-end-of-period-boundary</code><span class="snippet">The upper bound of a range on a date and time column stops short of the end of its last period - a BETWEEN, or a &gt;= / &lt;= pair, whose upper bound is a date with no time of day (a date-only literal or a DATE value) on a DATETIME, SMALLDATETIME, DATETIME2 or DATETIMEOFFSET column keeps only midnight of the last day, and a time-of-day literal with fewer fractional digits than the column leaves a gap before the next second.</span></li>
         <li><a class="id" href="rules/correctness-bigint-round-length.html">Bigint Round Length</a> <code class="rule-key">silentscan/correctness/bigint-round-length</code><span class="snippet">ROUND of a BIGINT value to a length of -20 or lower.</span></li>
+        <li><a class="id" href="rules/correctness-bulk-insert-skips-constraints.html">BULK INSERT Skips Constraints</a> <code class="rule-key">silentscan/correctness/bulk-insert-skips-constraints</code><span class="snippet">BULK INSERT does not check CHECK and FOREIGN KEY constraints unless CHECK_CONSTRAINTS is given: rows that break them are loaded without error and the constraints are marked not trusted, which also stops the optimizer from using them - oracle-confirmed on SQL Server 2022 and 2025.</span></li>
         <li><a class="id" href="rules/correctness-bulk-insert-skips-triggers.html">BULK INSERT Skips Triggers</a> <code class="rule-key">silentscan/correctness/bulk-insert-skips-triggers</code><span class="snippet">BULK INSERT without FIRE_TRIGGERS loads a table that has an enabled insert trigger - the trigger is silently skipped (oracle-confirmed on SQL Server 2022 and 2025).</span></li>
         <li><a class="id" href="rules/correctness-check-constraint-predicate-contradiction.html">Check Constraint Predicate Contradiction</a> <code class="rule-key">silentscan/correctness/check-constraint-predicate-contradiction</code><span class="snippet">A WHERE predicate compares a column to a literal (or literal range/BETWEEN) that is provably disjoint from a trusted, enabled CHECK constraint&#x27;s own single-column numeric interval on that same column - oracle-confirmed that inside a procedure, function or trigger the optimizer itself proves this unsatisfiable at compile time and folds the statement to a Constant Scan, so the branch can never return a row.</span></li>
         <li><a class="id" href="rules/correctness-choose-nondeterministic-index.html">CHOOSE Nondeterministic Index</a> <code class="rule-key">silentscan/correctness/choose-nondeterministic-index</code><span class="snippet">CHOOSE with an index expression that calls NEWID or CRYPT_GEN_RANDOM -the index is copied into each choice&#x27;s comparison and drawn again each time, so no comparison may match and the result is NULL for a share of the rows (oracle-confirmed on SQL Server 2022 and 2025: about 29 percent NULL with three choices over 20000 rows, none when the index is a stored value).</span></li>

@@ -210,6 +210,7 @@ public static class RuleDocCatalog
         [ControlFlow.LagLeadDefaultConverted.RuleId] = ControlFlow.LagLeadDefaultConverted.Content,
         [ControlFlow.InsertTopIgnoresOrderBy.RuleId] = ControlFlow.InsertTopIgnoresOrderBy.Content,
         [ControlFlow.ProcedureReturnCoerced.RuleId] = ControlFlow.ProcedureReturnCoerced.Content,
+        [ControlFlow.BulkInsertSkipsConstraints.RuleId] = ControlFlow.BulkInsertSkipsConstraints.Content,
         [ControlFlow.LikeOnDateTimeDigitPattern.RuleId] = ControlFlow.LikeOnDateTimeDigitPattern.Content,
         [ControlFlow.SubqueryColumnBindsToOuterQuery.RuleId] = ControlFlow.SubqueryColumnBindsToOuterQuery.Content,
         [ControlFlow.GlobalReadAfterResettingStatement.RuleId] = ControlFlow.GlobalReadAfterResettingStatement.Content,

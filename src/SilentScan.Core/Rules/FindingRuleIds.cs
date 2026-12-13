@@ -143,6 +143,7 @@ public static class FindingRuleIds
     public const string ControlFlowRiskLikeOnDateTimeDigitPatternRuleId = "silentscan/predicates/like-on-datetime-digit-pattern";
     public const string ControlFlowRiskInsertTopIgnoresOrderByRuleId = "silentscan/correctness/insert-top-ignores-order-by";
     public const string ControlFlowRiskProcedureReturnCoercedRuleId = "silentscan/correctness/procedure-return-coerced";
+    public const string ControlFlowRiskBulkInsertSkipsConstraintsRuleId = "silentscan/correctness/bulk-insert-skips-constraints";
     public const string ControlFlowRiskLagLeadDefaultConvertedRuleId = "silentscan/write-loss/lag-lead-default-converted";
     public const string ControlFlowRiskDateTimeFloorByIntegerCastRuleId = "silentscan/correctness/datetime-floor-by-integer-cast";
     public const string ControlFlowRiskChooseNondeterministicIndexRuleId = "silentscan/correctness/choose-nondeterministic-index";
@@ -408,6 +409,7 @@ public static class FindingRuleIds
         ControlFlowRiskFindingKind.IntegerAverageConvertedToFraction => ControlFlowRiskIntegerAverageConvertedToFractionRuleId,
         ControlFlowRiskFindingKind.IntegerDivisionConvertedToFraction => ControlFlowRiskIntegerDivisionConvertedToFractionRuleId,        ControlFlowRiskFindingKind.InsertTopIgnoresOrderBy => ControlFlowRiskInsertTopIgnoresOrderByRuleId,
         ControlFlowRiskFindingKind.ProcedureReturnCoerced => ControlFlowRiskProcedureReturnCoercedRuleId,
+        ControlFlowRiskFindingKind.BulkInsertSkipsConstraints => ControlFlowRiskBulkInsertSkipsConstraintsRuleId,
         ControlFlowRiskFindingKind.IntegerQuotientRounded => ControlFlowRiskIntegerQuotientRoundedRuleId,
         ControlFlowRiskFindingKind.BulkInsertSkipsTriggers => ControlFlowRiskBulkInsertSkipsTriggersRuleId,
         ControlFlowRiskFindingKind.IsNumericAcceptsNonNumbers => ControlFlowRiskIsNumericAcceptsNonNumbersRuleId,

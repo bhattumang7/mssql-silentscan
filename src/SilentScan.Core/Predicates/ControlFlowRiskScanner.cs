@@ -1307,32 +1307,53 @@ public static partial class ControlFlowRiskScanner
 
         public void OnEnterBulkInsertStatement(BulkInsertStatement node, ModuleWalker walker)
         {
-            if (node.Options.Any(option => option.OptionKind == BulkInsertOptionKind.FireTriggers))
+            var table = catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(node.To));
+            if (HasInsertTrigger(table))
             {
-                return;
+                ReportBulkInsert(
+                    node, walker, BulkInsertOptionKind.FireTriggers, "FIRE_TRIGGERS", ControlFlowRiskFindingKind.BulkInsertSkipsTriggers,
+                    $"'{table}' has an insert trigger, which BULK INSERT without FIRE_TRIGGERS does not run.", FindingConfidence.Medium);
             }
 
-            var table = catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(node.To));
-            if (!catalog.TriggerEvents.Any(trigger => !trigger.IsDisabled
-                    && trigger.EventTypeDescription.Equals("INSERT", StringComparison.OrdinalIgnoreCase)
-                    && catalog.IdentifierComparer.Equals(trigger.TableQualifiedName, table)))
+            if (HasEnforcedConstraint(table))
+            {
+                ReportBulkInsert(
+                    node, walker, BulkInsertOptionKind.CheckConstraints, "CHECK_CONSTRAINTS", ControlFlowRiskFindingKind.BulkInsertSkipsConstraints,
+                    $"'{table}' has CHECK or FOREIGN KEY constraints, which BULK INSERT without CHECK_CONSTRAINTS does not check.", FindingConfidence.High);
+            }
+        }
+
+        private bool HasInsertTrigger(string table) =>
+            catalog.TriggerEvents.Any(trigger => !trigger.IsDisabled
+                && trigger.EventTypeDescription.Equals("INSERT", StringComparison.OrdinalIgnoreCase)
+                && catalog.IdentifierComparer.Equals(trigger.TableQualifiedName, table));
+
+        private bool HasEnforcedConstraint(string table) =>
+            catalog.CheckConstraints.Any(check => !check.IsDisabled && catalog.IdentifierComparer.Equals(check.TableQualifiedName, table))
+            || catalog.ForeignKeys.Any(key => !key.IsDisabled && catalog.IdentifierComparer.Equals(key.ParentTableQualifiedName, table));
+
+        private void ReportBulkInsert(
+            BulkInsertStatement node, ModuleWalker walker, BulkInsertOptionKind option, string keyword,
+            ControlFlowRiskFindingKind kind, string detail, FindingConfidence confidence)
+        {
+            if (node.Options.Any(present => present.OptionKind == option))
             {
                 return;
             }
 
             var text = GlobalReadAfterResetDetector.TextOf(node, node).TrimEnd();
             var body = text.TrimEnd(';');
-            var loadsWithTriggers = (node.Options.Count == 0
-                ? body + " WITH (FIRE_TRIGGERS)"
-                : body[..body.LastIndexOf(')')] + ", FIRE_TRIGGERS)") + text[body.Length..];
+            var withOption = (node.Options.Count == 0
+                ? $"{body} WITH ({keyword})"
+                : $"{body[..body.LastIndexOf(')')]}, {keyword})") + text[body.Length..];
             Findings.Add(new ControlFlowRiskFinding(
-                ControlFlowRiskFindingKind.BulkInsertSkipsTriggers,
+                kind,
                 CurrentModule(walker), sourcePath, node.StartLine, node.StartColumn,
-                $"'{table}' has an insert trigger, which BULK INSERT without FIRE_TRIGGERS does not run.",
-                FindingConfidence.Medium,
+                detail,
+                confidence,
                 RewritableFragmentText: text,
                 FragmentOffsetInModule: walker.OffsetInCurrentModule(node),
-                ReplacementFragmentText: loadsWithTriggers));
+                ReplacementFragmentText: withOption));
         }
 
         private void InspectRandSeed(TSqlFragment node, IList<ScalarExpression> parameters, ModuleWalker walker)
