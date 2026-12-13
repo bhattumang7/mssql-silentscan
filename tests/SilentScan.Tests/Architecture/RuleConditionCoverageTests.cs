@@ -89,14 +89,16 @@ public sealed class RuleConditionCoverageTests
     public void EveryPairedOracleCoversExactlyTheConditionsItsRuleDeclares()
     {
         var failures = new List<string>();
-        foreach (var type in typeof(RuleConditionCoverageTests).Assembly.GetTypes()
-                     .Where(t => t is { IsAbstract: false, IsPublic: true } && typeof(RuleOracle).IsAssignableFrom(t)))
+        var oraclesByRule = typeof(RuleConditionCoverageTests).Assembly.GetTypes()
+            .Where(t => t is { IsAbstract: false, IsPublic: true } && typeof(RuleOracle).IsAssignableFrom(t))
+            .Select(t => (RuleOracle)Activator.CreateInstance(t)!)
+            .GroupBy(oracle => oracle.DeclaredRuleId, StringComparer.Ordinal);
+        foreach (var oracles in oraclesByRule)
         {
-            var oracle = (RuleOracle)Activator.CreateInstance(type)!;
-            var rule = RuleCatalog.BaseRules.Single(r => string.Equals(r.Id, oracle.DeclaredRuleId, StringComparison.Ordinal));
+            var rule = RuleCatalog.BaseRules.Single(r => string.Equals(r.Id, oracles.Key, StringComparison.Ordinal));
             failures.AddRange(RuleConditionCoverage
-                .Problems(rule.DeclaredConditions, oracle.DeclaredFiringCases, oracle.DeclaredSilentCases)
-                .Select(p => $"{type.Name}: {p}"));
+                .Problems(rule.DeclaredConditions, [.. oracles.SelectMany(o => o.DeclaredFiringCases)], [.. oracles.SelectMany(o => o.DeclaredSilentCases)])
+                .Select(p => $"{string.Join('+', oracles.Select(o => o.GetType().Name))}: {p}"));
         }
 
         Assert.True(failures.Count == 0, string.Join('\n', failures));
