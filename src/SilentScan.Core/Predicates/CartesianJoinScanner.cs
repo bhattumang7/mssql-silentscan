@@ -61,14 +61,20 @@ public static class CartesianJoinScanner
 
         public void OnEnterQuerySpecificationScope(QuerySpecification node, ScopeChain scopeChain, ModuleWalker walker)
         {
-            if (_currentStatementContradictory)
+            if (node.FromClause is not { } from)
             {
                 return;
             }
 
-            if (node.FromClause is { } from)
+            if (!_currentStatementContradictory)
             {
                 AnalyzeFromClause(from, node.WhereClause, scopeChain, walker);
+            }
+            else if (!PredicateSurvivalAnalyzer.IsUnsatisfiable(
+                node.WhereClause?.SearchCondition, columnRef => walker.ResolveColumnFacts(columnRef, scopeChain)))
+            {
+                ReportAlwaysFalseInnerJoinPredicates(from.TableReferences, scopeChain, walker, sourcePath);
+                ReportJoinPredicateEmptyWithWhereClause(from.TableReferences, node.WhereClause, scopeChain, walker, sourcePath);
             }
         }
 

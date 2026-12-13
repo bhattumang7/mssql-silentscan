@@ -16,4 +16,4 @@ GO
 
 SELECT *
 FROM dbo.Mobile2
-WHERE IIF(MobileNumber = '123456789', 1, 0) = 1;
+WHERE IIF(MobileNumber = '123456789', 2, 3) = 2;

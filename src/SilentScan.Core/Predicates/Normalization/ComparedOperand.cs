@@ -43,14 +43,14 @@ internal static class ComparedOperand
 
     private static readonly HashSet<string> NullKeepingFunctions = new(StringComparer.OrdinalIgnoreCase)
     {
-        "ABS", "ASCII", "BASE64_DECODE", "BASE64_ENCODE", "BINARY_CHECKSUM", "BIT_COUNT", "CEILING", "CHAR",
+        "ABS", "BASE64_DECODE", "BASE64_ENCODE", "BINARY_CHECKSUM", "BIT_COUNT", "CEILING",
         "CHARINDEX", "CHECKSUM", "COMPRESS", "DATALENGTH", "DATEADD", "DATENAME", "DATEPART", "DATETRUNC", "DAY",
-        "DECOMPRESS", "DEGREES", "EOMONTH", "EXP", "FLOOR", "FORMAT", "GET_BIT", "HASHBYTES", "ISNULL", "ISNUMERIC",
-        "JSON_MODIFY", "JSON_PATH_EXISTS", "JSON_QUERY", "JSON_VALUE", "LEFT", "LEFT_SHIFT", "LEN", "LOG", "LOG10",
-        "LOWER", "LTRIM", "MONTH", "NCHAR", "PARSENAME", "PATINDEX", "PI", "POWER", "QUOTENAME", "RADIANS",
-        "REGEXP_COUNT", "REGEXP_INSTR", "REGEXP_LIKE", "REGEXP_REPLACE", "REGEXP_SUBSTR", "REPLACE", "REPLICATE",
-        "REVERSE", "RIGHT", "RIGHT_SHIFT", "ROUND", "RTRIM", "SET_BIT", "SIGN", "SOUNDEX", "SPACE", "SQRT",
-        "SQUARE", "STRING_ESCAPE", "STUFF", "SUBSTRING", "TRANSLATE", "TRIM", "UNICODE", "UNISTR", "UPPER", "YEAR",
+        "DECOMPRESS", "DEGREES", "EOMONTH", "EXP", "FLOOR", "GET_BIT", "HASHBYTES", "ISNULL", "ISNUMERIC",
+        "JSON_MODIFY", "JSON_PATH_EXISTS", "LEFT", "LEFT_SHIFT", "LEN", "LOG", "LOG10",
+        "LOWER", "LTRIM", "MONTH", "PATINDEX", "PI", "POWER", "RADIANS",
+        "REGEXP_COUNT", "REGEXP_INSTR", "REGEXP_LIKE", "REGEXP_REPLACE", "REPLACE",
+        "REVERSE", "RIGHT", "RIGHT_SHIFT", "ROUND", "RTRIM", "SET_BIT", "SIGN", "SOUNDEX", "SQRT",
+        "SQUARE", "STRING_ESCAPE", "SUBSTRING", "TRANSLATE", "TRIM", "UNISTR", "UPPER", "YEAR",
     };
 
     private static readonly HashSet<string> TextKeepingFunctions = new(StringComparer.OrdinalIgnoreCase)

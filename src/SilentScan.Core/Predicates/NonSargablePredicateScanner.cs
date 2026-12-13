@@ -113,6 +113,7 @@ public static partial class NonSargablePredicateScanner
         {
             if (_contradictorySelects.Count > 0 && _contradictorySelects.Peek())
             {
+                walker.Ledger?.Record(AnalysisPass.Predicates, sourcePath, node.StartLine, node.StartColumn, ModuleWalker.NormalizationEliminatedConstructKind, ModuleWalker.NormalizationEliminatedLedgerReason);
                 return;
             }
 

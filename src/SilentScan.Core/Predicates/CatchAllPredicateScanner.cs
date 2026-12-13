@@ -117,14 +117,26 @@ public static class CatchAllPredicateScanner
             _statementFragment = prev.Fragment;
         }
 
-        public void OnEnterUpdateStatementScope(UpdateStatement node, ScopeChain scopeChain, ModuleWalker walker) =>
-            InspectDmlStatement(node, node.OptimizerHints, PlanPerBranchExclusions.TargetsTableVariable(node), scopeChain, walker);
+        public void OnEnterUpdateStatementScope(UpdateStatement node, ScopeChain scopeChain, ModuleWalker walker)
+        {
+            if (BeginDmlStatement(node, node.OptimizerHints, PlanPerBranchExclusions.TargetsTableVariable(node)))
+            {
+                ModuleWalker.InspectAllPredicateLocations(node, scopeChain, (condition, chain) => InspectSearchCondition(condition, chain, walker));
+                FlushStatementPredicates(walker);
+            }
+        }
 
         public void OnLeaveUpdateStatementScope(UpdateStatement node, ScopeChain scopeChain, ModuleWalker walker) =>
             PopStatementOptimizerHints();
 
-        public void OnEnterDeleteStatementScope(DeleteStatement node, ScopeChain scopeChain, ModuleWalker walker) =>
-            InspectDmlStatement(node, node.OptimizerHints, PlanPerBranchExclusions.TargetsTableVariable(node), scopeChain, walker);
+        public void OnEnterDeleteStatementScope(DeleteStatement node, ScopeChain scopeChain, ModuleWalker walker)
+        {
+            if (BeginDmlStatement(node, node.OptimizerHints, PlanPerBranchExclusions.TargetsTableVariable(node)))
+            {
+                ModuleWalker.InspectAllPredicateLocations(node, scopeChain, (condition, chain) => InspectSearchCondition(condition, chain, walker));
+                FlushStatementPredicates(walker);
+            }
+        }
 
         public void OnLeaveDeleteStatementScope(DeleteStatement node, ScopeChain scopeChain, ModuleWalker walker) =>
             PopStatementOptimizerHints();
@@ -135,24 +147,17 @@ public static class CatchAllPredicateScanner
         public void OnLeaveMergeStatementScope(MergeStatement node, ScopeChain scopeChain, ModuleWalker walker) =>
             PopStatementOptimizerHints();
 
-        private void InspectDmlStatement(TSqlStatement node, IList<OptimizerHint> hints, bool targetsTableVariable, ScopeChain scopeChain, ModuleWalker walker)
+        private bool BeginDmlStatement(TSqlStatement node, IList<OptimizerHint> hints, bool targetsTableVariable)
         {
             _statementRecompileStack.Push(BeginStatementOptimizerHints(node, hints));
-            if (!_statementHasOptionRecompile)
+            if (_statementHasOptionRecompile)
             {
-                _queryTakesPlanPerBranch = !targetsTableVariable;
-                _candidates.Clear();
-                switch (node)
-                {
-                    case UpdateStatement update:
-                        ModuleWalker.InspectAllPredicateLocations(update, scopeChain, (condition, chain) => InspectSearchCondition(condition, chain, walker));
-                        break;
-                    case DeleteStatement delete:
-                        ModuleWalker.InspectAllPredicateLocations(delete, scopeChain, (condition, chain) => InspectSearchCondition(condition, chain, walker));
-                        break;
-                }
-                FlushStatementPredicates(walker);
+                return false;
             }
+
+            _queryTakesPlanPerBranch = !targetsTableVariable;
+            _candidates.Clear();
+            return true;
         }
 
         private void PopStatementOptimizerHints()

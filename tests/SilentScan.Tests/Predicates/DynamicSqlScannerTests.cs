@@ -889,7 +889,7 @@ public sealed class DynamicSqlScannerTests
     public void Scan_ExecOfVariableAssignedFromFunctionCall_Unanalyzable()
     {
 
-        var result = Scan("DECLARE @sql NVARCHAR(MAX) = FORMAT(1, N'N'); EXEC(@sql);");
+        var result = Scan("DECLARE @sql NVARCHAR(MAX) = dbo.BuildStatement(); EXEC(@sql);");
 
         var finding = Assert.Single(result.Findings);
         Assert.Equal(DynamicSqlOutcome.Unanalyzable, finding.Outcome);
@@ -2999,7 +2999,7 @@ public sealed class DynamicSqlScannerTests
 
         var result = Scan(
             "DECLARE @sql NVARCHAR(MAX) = N'SELECT 1'; " +
-            "IF 1 = 1 BEGIN SET @sql = FORMAT(2, N'N'); END " +
+            "IF 1 = 1 BEGIN SET @sql = dbo.BuildStatement(); END " +
             "ELSE BEGIN SET @sql = N'SELECT 3'; END " +
             "EXEC(@sql);");
 
@@ -3014,7 +3014,7 @@ public sealed class DynamicSqlScannerTests
 
         var result = Scan(
             "DECLARE @sql NVARCHAR(MAX) = N'2'; " +
-            "IF 1 = 1 BEGIN SET @sql = FORMAT(2, N'N'); END " +
+            "IF 1 = 1 BEGIN SET @sql = dbo.BuildStatement(); END " +
             "ELSE BEGIN SET @sql = N'3'; END " +
             "EXEC(N'SELECT ' + @sql);");
 
@@ -3355,7 +3355,7 @@ public sealed class DynamicSqlScannerTests
 
         var result = Scan(
             "DECLARE @a NVARCHAR(20) = N'x'; " +
-            "DECLARE @sql NVARCHAR(MAX) = N'SELECT ' + NULLIF(@a, N'y'); " +
+            "DECLARE @sql NVARCHAR(MAX) = N'SELECT ' + NULLIF(@a, N'x'); " +
             "EXEC(@sql);");
 
         var finding = Assert.Single(result.Findings);

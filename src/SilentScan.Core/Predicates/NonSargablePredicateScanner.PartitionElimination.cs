@@ -278,7 +278,7 @@ public static partial class NonSargablePredicateScanner
                 : null;
             if (ConversionModel.Compare(columnType, operandType, comparisonCollation, compatibilityLevel) is { } outcome)
             {
-                if (outcome.ColumnConverted || outcome.Decision is { KeepsSeek: false })
+                if (outcome.ColumnConverted || outcome.Decision is { KeepsSeek: false } || WidensInteger(columnType.Category, operandType.Category))
                 {
                     return true;
                 }
@@ -297,6 +297,9 @@ public static partial class NonSargablePredicateScanner
 
             return false;
         }
+
+        private static bool WidensInteger(SqlTypeCategory column, SqlTypeCategory operand) =>
+            IsIntegerCategory(column) && IsIntegerCategory(operand) && OperandConversion.Compare(column, operand) is < 0;
 
         private SqlType? OperandType(ScalarExpression operand, ScopeChain scopeChain, ModuleWalker walker) =>
             ScalarExpressionResolver.ResolveScalarType(
