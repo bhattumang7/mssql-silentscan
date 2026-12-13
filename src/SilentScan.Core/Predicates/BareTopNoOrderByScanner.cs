@@ -27,6 +27,54 @@ public static class BareTopNoOrderByScanner
         ];
 
 
+    internal static bool RowChoiceCannotVary(
+        QuerySpecification node, DatabaseCatalog catalog, IReadOnlySet<string>? commonTableExpressionNames = null)
+    {
+        var names = commonTableExpressionNames as HashSet<string> ?? new HashSet<string>(catalog.IdentifierComparer);
+        return node.FromClause is null
+            || ReadsAtMostOneRowSource(node.FromClause, catalog, names)
+            || node.SelectElements.All(IsLiteralSelectElement)
+            || PinsOneRowByUniqueKey(node, catalog, names)
+            || (node.GroupByClause is null && node.SelectElements.All(IsAggregateSelectElement));
+    }
+
+    private static bool ReadsAtMostOneRowSource(FromClause from, DatabaseCatalog catalog, HashSet<string> names) =>
+        from.TableReferences is [var only]
+        && (only is InlineDerivedTable { RowValues.Count: 1 }
+            || only is QueryDerivedTable derived && ProducesAtMostOneRow(derived.QueryExpression, catalog, names));
+
+    private static bool ProducesAtMostOneRow(QueryExpression query, DatabaseCatalog catalog, HashSet<string> names) =>
+        VariableWriteSites.ProducesAtMostOneRow(query)
+        || query is QueryParenthesisExpression parenthesis && ProducesAtMostOneRow(parenthesis.QueryExpression, catalog, names)
+        || query is QuerySpecification specification
+            && (TopPercentLiteralHelper.ReturnsAtMostOneRow(specification.TopRowFilter)
+                || SingleRowKeyPinning.QueryReadsAtMostOneRow(specification, catalog, names));
+
+    private static bool PinsOneRowByUniqueKey(QuerySpecification node, DatabaseCatalog catalog, HashSet<string> names)
+    {
+        if (node.FromClause is not { TableReferences: [var only] })
+        {
+            return false;
+        }
+
+        var tables = new List<NamedTableReference>();
+        var conjuncts = PinningConjunct.From(node.WhereClause?.SearchCondition);
+        return SingleRowKeyPinning.CollectPinnableTables(only, tables, conjuncts, catalog.IdentifierComparer)
+            && SingleRowKeyPinning.PinsAtMostOneRow(tables, conjuncts, names, catalog);
+    }
+
+    private static bool IsLiteralSelectElement(SelectElement element) =>
+        element is SelectScalarExpression { Expression: Literal }
+            or SelectSetVariable { Expression: Literal, AssignmentKind: AssignmentKind.Equals };
+
+    private static bool IsAggregateSelectElement(SelectElement element) =>
+        element switch
+        {
+            SelectScalarExpression { Expression: { } expression } => RowIndependentExpression.IsAggregateOnly(expression),
+            SelectSetVariable { Expression: { } expression } => RowIndependentExpression.IsAggregateOnly(expression),
+            _ => false,
+        };
+
     private static readonly IReadOnlyDictionary<string, ResolvedRelation> EmptyResolvedViews = new Dictionary<string, ResolvedRelation>();
 
     internal sealed class Rule(string sourcePath, DatabaseCatalog catalog) : IModuleRule
@@ -53,35 +101,8 @@ public static class BareTopNoOrderByScanner
 
         private bool CannotVaryByRowChoice(QuerySpecification node, TopRowFilter top) =>
             IsZero(top.Expression)
-            || node.FromClause is null
-            || ReadsAtMostOneRowSource(node.FromClause)
             || existsSubqueries.Contains(node)
-            || node.SelectElements.All(IsLiteralSelectElement)
-            || PinsOneRowByUniqueKey(node)
-            || (node.GroupByClause is null && node.SelectElements.All(IsAggregateSelectElement));
-
-        private bool ReadsAtMostOneRowSource(FromClause from) =>
-            from.TableReferences is [var only]
-            && (only is InlineDerivedTable { RowValues.Count: 1 }
-                || only is QueryDerivedTable derived && ProducesAtMostOneRow(derived.QueryExpression));
-
-        private bool ProducesAtMostOneRow(QueryExpression query) =>
-            VariableWriteSites.ProducesAtMostOneRow(query)
-            || query is QueryParenthesisExpression parenthesis && ProducesAtMostOneRow(parenthesis.QueryExpression)
-            || query is QuerySpecification specification
-                && (TopPercentLiteralHelper.ReturnsAtMostOneRow(specification.TopRowFilter)
-                    || SingleRowKeyPinning.QueryReadsAtMostOneRow(specification, catalog, commonTableExpressionNames));
-
-        private bool PinsOneRowByUniqueKey(QuerySpecification node) =>
-            node.FromClause is { TableReferences: [var only] } && PinsAtMostOneRow(only, node.WhereClause);
-
-        private bool PinsAtMostOneRow(TableReference reference, WhereClause? where)
-        {
-            var tables = new List<NamedTableReference>();
-            var conjuncts = PinningConjunct.From(where?.SearchCondition);
-            return SingleRowKeyPinning.CollectPinnableTables(reference, tables, conjuncts, catalog.IdentifierComparer)
-                && SingleRowKeyPinning.PinsAtMostOneRow(tables, conjuncts, commonTableExpressionNames, catalog);
-        }
+            || RowChoiceCannotVary(node, catalog, commonTableExpressionNames);
 
         private static bool IsHundredPercent(TopRowFilter top) =>
             top.Percent && TopPercentLiteralHelper.IsHundredPercentLiteral(top.Expression);
@@ -100,18 +121,6 @@ public static class BareTopNoOrderByScanner
         {
             public override void Visit(CommonTableExpression node) => names.Add(node.ExpressionName.Value);
         }
-
-        private static bool IsLiteralSelectElement(SelectElement element) =>
-            element is SelectScalarExpression { Expression: Literal }
-                or SelectSetVariable { Expression: Literal, AssignmentKind: AssignmentKind.Equals };
-
-        private static bool IsAggregateSelectElement(SelectElement element) =>
-            element switch
-            {
-                SelectScalarExpression { Expression: { } expression } => RowIndependentExpression.IsAggregateOnly(expression),
-                SelectSetVariable { Expression: { } expression } => RowIndependentExpression.IsAggregateOnly(expression),
-                _ => false,
-            };
 
         private sealed class ExistsSubqueryCollector(HashSet<QuerySpecification> target) : TSqlFragmentVisitor
         {

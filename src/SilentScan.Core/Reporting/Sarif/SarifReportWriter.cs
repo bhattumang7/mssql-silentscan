@@ -619,6 +619,8 @@ public static class SarifReportWriter
             or ControlFlowRiskFindingKind.SubqueryColumnBindsToOuterQuery
             or ControlFlowRiskFindingKind.InsertTopIgnoresOrderBy
             or ControlFlowRiskFindingKind.ProcedureReturnCoerced
+            or ControlFlowRiskFindingKind.SetRowCountWithoutOrderBy
+            or ControlFlowRiskFindingKind.CursorLoopReadsAnotherFetchStatus
             or ControlFlowRiskFindingKind.BulkInsertSkipsConstraints
             or ControlFlowRiskFindingKind.LagLeadDefaultConverted
             or ControlFlowRiskFindingKind.DateTimeFloorByIntegerCast

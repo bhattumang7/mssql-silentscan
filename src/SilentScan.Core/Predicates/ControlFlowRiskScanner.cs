@@ -1681,9 +1681,42 @@ public static partial class ControlFlowRiskScanner
                 && ScalarExpressionResolver.ResolveColumnReference(column, chain, sourcePath, ledger: null, catalog) is ColumnProvenance.BaseColumn;
         }
 
+        private void InspectCursorLoops(StatementList node, ModuleWalker walker)
+        {
+            foreach (var hit in CursorLoopFetchStatusDetector.Detect(node.Statements, catalog.IdentifierComparer))
+            {
+                var ownFetch = GlobalReadAfterResetDetector.TextOf(hit.OwnFetch, hit.OwnFetch);
+                Findings.Add(new ControlFlowRiskFinding(
+                    ControlFlowRiskFindingKind.CursorLoopReadsAnotherFetchStatus,
+                    CurrentModule(walker), sourcePath, hit.Offender.StartLine, hit.Offender.StartColumn,
+                    $"The loop driven by cursor '{hit.Cursor}' tests @@FETCH_STATUS after another cursor was fetched, so it tests that cursor's status.",
+                    FindingConfidence.High,
+                    RewritableFragmentText: GlobalReadAfterResetDetector.TextOf(hit.OwnFetch, hit.Last),
+                    FragmentOffsetInModule: walker.OffsetInCurrentModule(hit.OwnFetch),
+                    ReplacementFragmentText: GlobalReadAfterResetDetector.TextOf(hit.AfterOwnFetch, hit.Last) + "\n" + ownFetch));
+            }
+        }
+
+        private void InspectRowCountLimits(StatementList node, ModuleWalker walker)
+        {
+            foreach (var hit in RowCountLimitDetector.Detect(node.Statements, catalog))
+            {
+                Findings.Add(new ControlFlowRiskFinding(
+                    ControlFlowRiskFindingKind.SetRowCountWithoutOrderBy,
+                    CurrentModule(walker), sourcePath, hit.Select.StartLine, hit.Select.StartColumn,
+                    "SET ROWCOUNT limits this SELECT and it has no ORDER BY, so which rows it returns is not defined.",
+                    FindingConfidence.High,
+                    RewritableFragmentText: GlobalReadAfterResetDetector.TextOf(hit.Limit, hit.Limit),
+                    FragmentOffsetInModule: walker.OffsetInCurrentModule(hit.Limit),
+                    ReplacementFragmentText: string.Empty));
+            }
+        }
+
         public void OnEnterStatementList(StatementList node, ModuleWalker walker)
         {
             InspectScopeIdentityReads(node.Statements, walker);
+            InspectCursorLoops(node, walker);
+            InspectRowCountLimits(node, walker);
 
             foreach (var hit in GlobalReadAfterResetDetector.Detect(node.Statements))
             {

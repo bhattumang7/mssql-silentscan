@@ -109,6 +109,8 @@ public static class SarifRuleCatalog
     public const string ControlFlowRiskLikeOnDateTimeDigitPatternRuleId = FindingRuleIds.ControlFlowRiskLikeOnDateTimeDigitPatternRuleId;
     public const string ControlFlowRiskInsertTopIgnoresOrderByRuleId = FindingRuleIds.ControlFlowRiskInsertTopIgnoresOrderByRuleId;
     public const string ControlFlowRiskProcedureReturnCoercedRuleId = FindingRuleIds.ControlFlowRiskProcedureReturnCoercedRuleId;
+    public const string ControlFlowRiskSetRowCountWithoutOrderByRuleId = FindingRuleIds.ControlFlowRiskSetRowCountWithoutOrderByRuleId;
+    public const string ControlFlowRiskCursorLoopReadsAnotherFetchStatusRuleId = FindingRuleIds.ControlFlowRiskCursorLoopReadsAnotherFetchStatusRuleId;
     public const string ControlFlowRiskBulkInsertSkipsConstraintsRuleId = FindingRuleIds.ControlFlowRiskBulkInsertSkipsConstraintsRuleId;
     public const string ControlFlowRiskLagLeadDefaultConvertedRuleId = FindingRuleIds.ControlFlowRiskLagLeadDefaultConvertedRuleId;
     public const string ControlFlowRiskDateTimeFloorByIntegerCastRuleId = FindingRuleIds.ControlFlowRiskDateTimeFloorByIntegerCastRuleId;

@@ -84,6 +84,8 @@ public enum ControlFlowRiskFindingKind
 
     HashBytesUnknownAlgorithm,
     ProcedureReturnCoerced,
+    SetRowCountWithoutOrderBy,
+    CursorLoopReadsAnotherFetchStatus,
     BulkInsertSkipsConstraints,
 }
 
