@@ -73,7 +73,7 @@ public static class DerivedResultFunctionTypes
             "STR" => ResolveStr(parameters),
             "SPACE" when parameters.Count == 1 => FixedOrClampedVarChar(parameters[0]),
             "REPLICATE" when parameters.Count == 2 => ResolveReplicate(resolve(parameters[0]), parameters[1]),
-            "CONCAT" when parameters.Count >= 2 => ResolveConcat([.. parameters.Select(p => ResolveConcatArg(p, resolve))], separator: null),
+            "CONCAT" when parameters.Count >= 2 => ResolveConcat([.. parameters.Select(p => ResolveConcatArg(p, resolve))], rawSeparator: null),
             "CONCAT_WS" when parameters.Count >= 3 => ResolveConcat([.. parameters.Skip(1).Select(p => ResolveConcatArg(p, resolve))], ResolveConcatArg(parameters[0], resolve)),
             "JSON_QUERY" when parameters.Count >= 1 => JsonQueryType(resolve(parameters[0])),
             "JSON_MODIFY" when parameters.Count >= 1 => JsonModifyType(resolve(parameters[0])),
@@ -400,7 +400,7 @@ public static class DerivedResultFunctionTypes
         };
 
     private static SqlType? ResolveConcatArg(ScalarExpression arg, Func<ScalarExpression, SqlType?> resolve) =>
-        arg is NullLiteral ? new SqlType(SqlTypeCategory.VarChar, Length: 0) : AsConcatenatedText(resolve(arg));
+        arg is NullLiteral ? new SqlType(SqlTypeCategory.VarChar, Length: 0) : resolve(arg);
 
     private static SqlType? ResolveRegexpReplace(IList<ScalarExpression> parameters, Func<ScalarExpression, SqlType?> resolve)
     {
@@ -415,8 +415,16 @@ public static class DerivedResultFunctionTypes
 
     private static SqlType TextOfWidth(int characters) => new(SqlTypeCategory.VarChar, Length: characters);
 
-    internal static SqlType? ResolveConcat(IReadOnlyList<SqlType?> parts, SqlType? separator)
+    private static SqlType? AsPartOfText(SqlType? part, bool unicode) =>
+        unicode && part is { IsBinaryFamily: true, IsMax: false, Length: { } bytes }
+            ? TextOfWidth((bytes + 1) / 2)
+            : AsConcatenatedText(part);
+
+    internal static SqlType? ResolveConcat(IReadOnlyList<SqlType?> rawParts, SqlType? rawSeparator)
     {
+        var holdsUnicode = rawSeparator is { IsUnicodeString: true } || rawParts.Any(p => p is { IsUnicodeString: true });
+        IReadOnlyList<SqlType?> parts = [.. rawParts.Select(p => AsPartOfText(p, holdsUnicode))];
+        var separator = AsPartOfText(rawSeparator, holdsUnicode);
         if (parts.Any(p => p is not { IsStringFamily: true })
             || separator is not null and not { IsStringFamily: true })
         {

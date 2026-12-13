@@ -14,13 +14,6 @@
     "reason": "example deploys server-scoped DDL (e.g. ON ALL SERVER trigger, login, audit) that would outlive the disposable sweep database; not deployed"
   },
   {
-    "ruleId": "silentscan/tier1/json-index-path-not-covered",
-    "variant": "Noncompliant",
-    "exampleIndex": 0,
-    "outcome": "OwnRuleSilent",
-    "reason": "example snippet without full table DDL"
-  },
-  {
     "ruleId": "silentscan/query/table-variable-psp-skip",
     "variant": "Noncompliant",
     "exampleIndex": 0,

@@ -239,7 +239,12 @@ public static class ValueDomainAnalyzer
             return MergeDomains(a, b) with { CanBeNull = b.CanBeNull };
         }
 
-        return ValueDomainInfo.Unknown(ScalarTypeBinder.InferType(fn, colRefs));
+        var unknown = ValueDomainInfo.Unknown(ScalarTypeBinder.InferType(fn, colRefs));
+        return fn.FunctionName.Equals("NCHAR", StringComparison.OrdinalIgnoreCase)
+            && fn.Arguments is [ScaConst { Value: long or int } code]
+            && Convert.ToInt64(code.Value, CultureInfo.InvariantCulture) > SupplementaryCharacters.LargestBasicPlaneCode
+                ? unknown with { MaxCharLength = SupplementaryCharacters.SurrogatePairLength }
+                : unknown;
     }
 
     private static ValueDomainInfo AnalyzeCase(ScaCase cs, ColRefTable colRefs, ConstraintProperty? constraints)

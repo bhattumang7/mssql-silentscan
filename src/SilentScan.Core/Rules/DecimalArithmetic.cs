@@ -5,6 +5,8 @@ namespace SilentScan.Core.Rules;
 
 internal static class DecimalArithmetic
 {
+    private const int MinimumDivisionScale = 6;
+
     public static bool IsDeclaredOperand(ScalarExpression expression) => expression switch
     {
         ParenthesisExpression parenthesized => IsDeclaredOperand(parenthesized.Expression),
@@ -29,9 +31,10 @@ internal static class DecimalArithmetic
         var expectedScale = operation switch
         {
             BinaryExpressionType.Multiply => firstScale + secondScale,
-            BinaryExpressionType.Divide => Math.Max(6, firstScale + (second.ExactNumericDigits(18) ?? 18) + 1),
+            BinaryExpressionType.Divide => Math.Max(MinimumDivisionScale, firstScale + (second.ExactNumericDigits(18) ?? 18) + 1),
             _ => Math.Max(firstScale, secondScale),
         };
-        return scale < expectedScale;
+        return scale < expectedScale
+            && (operation != BinaryExpressionType.Divide || scale <= MinimumDivisionScale || scale < Math.Max(firstScale, secondScale));
     }
 }

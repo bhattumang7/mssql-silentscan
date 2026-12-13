@@ -167,7 +167,7 @@ public sealed class NotInNullableSubqueryScannerTests
     [Fact]
     public void SubqueryFilterWithNullSafeComparison_StillFires()
     {
-        var findings = Scan("SELECT Id FROM dbo.Parent WHERE Id NOT IN (SELECT RefId FROM dbo.ChildNullable WHERE RefId IS NOT DISTINCT FROM 5);");
+        var findings = Scan("SELECT Id FROM dbo.Parent WHERE Id NOT IN (SELECT RefId FROM dbo.ChildNullable WHERE RefId IS DISTINCT FROM 5);");
 
         Assert.Single(findings);
     }

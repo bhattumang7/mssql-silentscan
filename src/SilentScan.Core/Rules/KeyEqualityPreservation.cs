@@ -66,7 +66,7 @@ public static class KeyEqualityPreservation
     private static Family FamilyOf(SqlTypeCategory category) => category switch
     {
         SqlTypeCategory.TinyInt or SqlTypeCategory.SmallInt or SqlTypeCategory.Int or SqlTypeCategory.BigInt => Family.Integer,
-        SqlTypeCategory.Decimal or SqlTypeCategory.Money or SqlTypeCategory.SmallMoney => Family.Decimal,
+        SqlTypeCategory.Decimal => Family.Decimal,
         SqlTypeCategory.Real or SqlTypeCategory.Float => Family.Approximate,
         SqlTypeCategory.Date or SqlTypeCategory.SmallDateTime or SqlTypeCategory.DateTime
             or SqlTypeCategory.DateTime2 or SqlTypeCategory.DateTimeOffset => Family.Temporal,

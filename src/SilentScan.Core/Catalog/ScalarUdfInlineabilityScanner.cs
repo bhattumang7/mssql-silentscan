@@ -1,3 +1,4 @@
+using SilentScan.Core.Rules;
 using System.Runtime.CompilerServices;
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 using SilentScan.Core.Common;
@@ -39,6 +40,15 @@ public static class ScalarUdfInlineabilityScanner
         StatementList? body, string ownQualifiedName, DatabaseCatalog catalog,
         IList<ProcedureParameter>? parameters = null, IList<FunctionOption>? options = null)
     {
+        var visitor = new Visitor(ownQualifiedName, catalog);
+        body?.Accept(visitor);
+        var keepsBodyBlocker = visitor.Blocker?.StartsWith(ScalarUdfClassifier.TimeDependentBlockerPrefix, StringComparison.Ordinal) ?? false;
+        var blocker = keepsBodyBlocker ? visitor.Blocker : DeclarationBlocker(catalog, parameters, options) ?? visitor.Blocker;
+        return (blocker, visitor.TableReferenceCount);
+    }
+
+    private static string? DeclarationBlocker(DatabaseCatalog catalog, IList<ProcedureParameter>? parameters, IList<FunctionOption>? options)
+    {
         if (parameters is not null)
         {
             foreach (var parameter in parameters)
@@ -46,7 +56,7 @@ public static class ScalarUdfInlineabilityScanner
                 if (parameter.DataType is UserDataTypeReference userType
                     && catalog.Find(SchemaObjectNameHelper.Qualify(userType.Name)) is { Kind: CatalogTableKind.TableType })
                 {
-                    return ($"table-valued parameter {parameter.VariableName.Value}", 0);
+                    return $"table-valued parameter {parameter.VariableName.Value}";
                 }
             }
         }
@@ -55,23 +65,16 @@ public static class ScalarUdfInlineabilityScanner
         {
             if (options.Any(option => option.OptionKind == FunctionOptionKind.ExecuteAs))
             {
-                return ("EXECUTE AS clause", 0);
+                return "EXECUTE AS clause";
             }
 
             if (options.OfType<InlineFunctionOption>().Any(option => option.OptionState == OptionState.Off))
             {
-                return ("WITH INLINE = OFF", 0);
+                return "WITH INLINE = OFF";
             }
         }
 
-        if (body is null)
-        {
-            return (null, 0);
-        }
-
-        var visitor = new Visitor(ownQualifiedName, catalog);
-        body.Accept(visitor);
-        return (visitor.Blocker, visitor.TableReferenceCount);
+        return null;
     }
 
     private sealed class Visitor(string ownQualifiedName, DatabaseCatalog catalog) : TSqlFragmentVisitor

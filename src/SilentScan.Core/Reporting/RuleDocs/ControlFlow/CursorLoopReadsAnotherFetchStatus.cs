@@ -20,6 +20,12 @@ internal static class CursorLoopReadsAnotherFetchStatus
             new RuleDocExample(
                 Title: "Example",
                 NoncompliantSql: """
+                    DECLARE @order INT, @line INT;
+                    DECLARE orders CURSOR LOCAL STATIC FOR SELECT 1;
+                    DECLARE lines CURSOR LOCAL STATIC FOR SELECT 1;
+                    OPEN orders;
+                    OPEN lines;
+                    FETCH NEXT FROM orders INTO @order;
                     WHILE @@FETCH_STATUS = 0
                     BEGIN
                         FETCH NEXT FROM orders INTO @order;
@@ -28,6 +34,12 @@ internal static class CursorLoopReadsAnotherFetchStatus
                     """,
                 NoncompliantExplanation: "The condition tests the status of the lines cursor.",
                 CompliantSql: """
+                    DECLARE @order INT, @line INT;
+                    DECLARE orders CURSOR LOCAL STATIC FOR SELECT 1;
+                    DECLARE lines CURSOR LOCAL STATIC FOR SELECT 1;
+                    OPEN orders;
+                    OPEN lines;
+                    FETCH NEXT FROM orders INTO @order;
                     WHILE @@FETCH_STATUS = 0
                     BEGIN
                         FETCH NEXT FROM lines INTO @line;

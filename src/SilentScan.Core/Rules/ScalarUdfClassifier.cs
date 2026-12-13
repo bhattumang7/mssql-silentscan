@@ -14,5 +14,5 @@ public static class ScalarUdfClassifier
         || info.InlineabilityTableReferenceCount > 0
         || (info.InlineabilityBlocker?.StartsWith(TimeDependentBlockerPrefix, StringComparison.Ordinal) ?? false);
 
-    private const string TimeDependentBlockerPrefix = "time-dependent intrinsic";
+    internal const string TimeDependentBlockerPrefix = "time-dependent intrinsic";
 }

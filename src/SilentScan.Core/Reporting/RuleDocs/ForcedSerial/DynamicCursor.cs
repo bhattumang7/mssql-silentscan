@@ -19,11 +19,15 @@ internal static class DynamicCursor
             new RuleDocExample(
                 Title: "Example",
                 NoncompliantSql: """
+                    CREATE TABLE dbo.Orders (OrderId INT NOT NULL PRIMARY KEY, Status INT NOT NULL);
+                    GO
                     DECLARE orders CURSOR LOCAL DYNAMIC FOR
                         SELECT OrderId FROM dbo.Orders WHERE Status = 1;
                     """,
                 NoncompliantExplanation: "The defining query is planned serial.",
                 CompliantSql: """
+                    CREATE TABLE dbo.Orders (OrderId INT NOT NULL PRIMARY KEY, Status INT NOT NULL);
+                    GO
                     DECLARE orders CURSOR LOCAL STATIC FOR
                         SELECT OrderId FROM dbo.Orders WHERE Status = 1;
                     """,

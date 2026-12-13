@@ -9,7 +9,7 @@ internal static class SupplementaryCharacters
 
     public const long LargestCodePoint = 1114111;
 
-    private const int SurrogatePairLength = 2;
+    public const int SurrogatePairLength = 2;
 
     public static SqlType? NcharResult(string functionName, IList<ScalarExpression> parameters, Collation? databaseCollation) =>
         string.Equals(functionName, "NCHAR", StringComparison.OrdinalIgnoreCase)

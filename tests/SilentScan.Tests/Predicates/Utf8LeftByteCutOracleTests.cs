@@ -25,10 +25,11 @@ public sealed class Utf8LeftByteCutOracleTests : OracleTestFixture
     [InlineData("SUBSTRING(V, 1, 10)", 10, true)]
     [InlineData("RIGHT(V, 10)", 10, true)]
     [InlineData("LEFT(V, 10)", 40, false)]
-    [InlineData("LEFT(A, 10)", 10, false)]
+    [InlineData("LEFT(A, 10)", 10, true)]
+    [InlineData("LEFT(A, 10)", 40, false)]
     public async Task CharacterCountSlice_IsReportedWhenItsBytesCanExceedAUtf8Variable(string expression, int variableBytes, bool cut)
     {
-        await ExecuteAsync(Table + " INSERT dbo.T VALUES (REPLICATE(NCHAR(233), 20), REPLICATE('a', 20));");
+        await ExecuteAsync(Table + " INSERT dbo.T VALUES (REPLICATE(NCHAR(233), 20), REPLICATE(NCHAR(233), 20));");
         var lost = await ScalarAsync<int>(
             $"DECLARE @v VARCHAR({variableBytes}); SELECT @v = {expression} FROM dbo.T; SELECT CASE WHEN LEN(@v) < 10 THEN 1 ELSE 0 END;");
 

@@ -519,20 +519,20 @@ public static class ScalarTypeBinder
             var parts = fn.Arguments
                 .Select(a => a is ScaConst { IsNull: true }
                     ? new SqlType(SqlTypeCategory.VarChar, Length: 0)
-                    : DerivedResultFunctionTypes.AsConcatenatedText(InferType(a, colRefs, catalog)))
+                    : InferType(a, colRefs, catalog))
                 .ToList();
-            return DerivedResultFunctionTypes.ResolveConcat(parts, separator: null);
+            return DerivedResultFunctionTypes.ResolveConcat(parts, rawSeparator: null);
         }
 
         if (name.Equals("CONCAT_WS", StringComparison.OrdinalIgnoreCase) && fn.Arguments.Count >= 3)
         {
             var sep = fn.Arguments[0] is ScaConst { IsNull: true }
                 ? new SqlType(SqlTypeCategory.VarChar, Length: 0)
-                : DerivedResultFunctionTypes.AsConcatenatedText(InferType(fn.Arguments[0], colRefs, catalog));
+                : InferType(fn.Arguments[0], colRefs, catalog);
             var parts = fn.Arguments.Skip(1)
                 .Select(a => a is ScaConst { IsNull: true }
                     ? new SqlType(SqlTypeCategory.VarChar, Length: 0)
-                    : DerivedResultFunctionTypes.AsConcatenatedText(InferType(a, colRefs, catalog)))
+                    : InferType(a, colRefs, catalog))
                 .ToList();
             return DerivedResultFunctionTypes.ResolveConcat(parts, sep);
         }

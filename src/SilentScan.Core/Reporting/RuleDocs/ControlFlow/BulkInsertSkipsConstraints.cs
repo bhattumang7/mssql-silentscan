@@ -21,10 +21,14 @@ internal static class BulkInsertSkipsConstraints
             new RuleDocExample(
                 Title: "Loading a table that has constraints",
                 NoncompliantSql: """
+                    CREATE TABLE dbo.Orders (OrderId INT NOT NULL CHECK (OrderId > 0));
+                    GO
                     BULK INSERT dbo.Orders FROM 'orders.csv';
                     """,
                 NoncompliantExplanation: "Rows that break the constraints on dbo.Orders are loaded.",
                 CompliantSql: """
+                    CREATE TABLE dbo.Orders (OrderId INT NOT NULL CHECK (OrderId > 0));
+                    GO
                     BULK INSERT dbo.Orders FROM 'orders.csv' WITH (CHECK_CONSTRAINTS);
                     """,
                 CompliantExplanation: "The constraints are checked for every loaded row."),
