@@ -4,7 +4,8 @@ namespace SilentScan.Core.Predicates;
 
 internal static class GlobalReadAfterResetDetector
 {
-    internal readonly record struct Hit(string GlobalName, GlobalVariableExpression Read, TSqlStatement FirstReset, TSqlStatement LastReset);
+    internal readonly record struct Hit(
+        string GlobalName, GlobalVariableExpression Read, TSqlStatement FirstReset, TSqlStatement LastReset, TSqlStatement? Replacement = null);
 
     private static readonly string[] TrackedGlobals = ["@@ROWCOUNT", "@@ERROR"];
 
@@ -16,6 +17,14 @@ internal static class GlobalReadAfterResetDetector
             foreach (var global in TrackedGlobals)
             {
                 if (HitFor(statements, index, global, reads) is { } hit)
+                {
+                    yield return hit;
+                }
+            }
+
+            if (statements[index] is IfStatement branching && FollowsTheProducer(statements, index))
+            {
+                foreach (var hit in HitsInsideBranches(branching))
                 {
                     yield return hit;
                 }
@@ -48,6 +57,42 @@ internal static class GlobalReadAfterResetDetector
             ? new Hit(global, firstRead, earliestReset, nearestReset)
             : null;
     }
+
+    private static bool FollowsTheProducer(IList<TSqlStatement> statements, int index)
+    {
+        var cursor = index - 1;
+        while (cursor >= 0 && LeavesTheGlobalAlone(statements[cursor]))
+        {
+            cursor--;
+        }
+
+        return cursor >= 0 && ProducesTheGlobal(statements[cursor]);
+    }
+
+    private static IEnumerable<Hit> HitsInsideBranches(IfStatement branching)
+    {
+        foreach (var branch in new[] { branching.ThenStatement, branching.ElseStatement })
+        {
+            if (FirstStatementOf(branch) is not { } first)
+            {
+                continue;
+            }
+
+            var reads = ReadsOf(first);
+            foreach (var global in TrackedGlobals)
+            {
+                if (reads.FirstOrDefault(read => string.Equals(read.Name, global, StringComparison.OrdinalIgnoreCase)) is { } read)
+                {
+                    yield return new Hit(global, read, branching, branching, first);
+                }
+            }
+        }
+    }
+
+    private static TSqlStatement? FirstStatementOf(TSqlStatement? branch) =>
+        branch is BeginEndBlockStatement block
+            ? FirstStatementOf(block.StatementList.Statements.FirstOrDefault(inner => !LeavesTheGlobalAlone(inner)))
+            : branch;
 
     public static string TextOf(TSqlFragment first, TSqlFragment last) =>
         first.ScriptTokenStream is { } tokens && first.FirstTokenIndex >= 0 && last.LastTokenIndex >= first.FirstTokenIndex

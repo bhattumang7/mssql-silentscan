@@ -17,7 +17,9 @@ internal static class GlobalReadAfterResettingStatement
             `DECLARE @variable = ...`) and `@@ERROR` is 0, whatever the INSERT, UPDATE, DELETE or
             MERGE before it did. A `DECLARE` without an initializer leaves both untouched, and a read
             of one of them is itself a statement that resets it, so a second read in a later
-            statement sees the value left by the first read's statement.
+            statement sees the value left by the first read's statement. The same applies inside an
+            `IF` that follows the DML: the predicate resets both values, so a read in the first
+            statement of a branch or in an `ELSE IF` predicate never sees the DML's values.
 
             Code that checks `IF @@ERROR <> 0` after a `PRINT`, or `IF @@ROWCOUNT = 0` after a
             `SET`, therefore never sees the failure or the row count it was written for, and no

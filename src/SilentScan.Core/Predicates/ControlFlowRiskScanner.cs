@@ -1672,7 +1672,8 @@ public static partial class ControlFlowRiskScanner
                     $"{hit.GlobalName} is read after a statement that has already reset it, so it no longer describes the INSERT/UPDATE/DELETE/MERGE before that statement.",
                     FindingConfidence.High,
                     RewritableFragmentText: GlobalReadAfterResetDetector.TextOf(hit.FirstReset, hit.LastReset),
-                    FragmentOffsetInModule: walker.OffsetInCurrentModule(hit.FirstReset)));
+                    FragmentOffsetInModule: walker.OffsetInCurrentModule(hit.FirstReset),
+                    ReplacementFragmentText: hit.Replacement is { } replacement ? GlobalReadAfterResetDetector.TextOf(replacement, replacement) : string.Empty));
             }
         }
 
