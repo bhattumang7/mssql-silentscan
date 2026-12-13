@@ -115,7 +115,7 @@ internal static class ConversionModel
         if (AreMismatchedTypes(resolvedTarget, other))
         {
             var precedence = RelativePrecedence(resolvedTarget.Ordinal, other.Ordinal);
-            if (precedence < 0)
+            if (precedence < 0 && !ComparedWithoutConversion(resolvedTarget.Ordinal, other.Ordinal))
             {
                 return ConvertSeekDecision.Scan;
             }
@@ -215,6 +215,18 @@ internal static class ConversionModel
 
         return other.IsCharacter ? column.Collation : other.Collation;
     }
+
+    private static bool ComparedWithoutConversion(int left, int right) =>
+        (IsExactNumber(left) && IsExactNumber(right)) || (IsCalendarValue(left) && IsCalendarValue(right));
+
+    private static bool IsExactNumber(int ordinal) =>
+        ConversionTables.IsExactDecimal(ordinal)
+        || ordinal is ConversionTables.Tinyint or ConversionTables.Smallint or ConversionTables.Int
+            or ConversionTables.Bigint or ConversionTables.Money or ConversionTables.SmallMoney;
+
+    private static bool IsCalendarValue(int ordinal) =>
+        ordinal is ConversionTables.Date or ConversionTables.SmallDateTime or ConversionTables.DateTime
+            or ConversionTables.DateTime2 or ConversionTables.DateTimeOffset;
 
     private static bool AreMismatchedTypes(ConversionType left, ConversionType right) =>
         left.Ordinal != right.Ordinal

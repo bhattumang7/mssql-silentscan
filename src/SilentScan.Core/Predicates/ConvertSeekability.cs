@@ -37,14 +37,18 @@ internal static class ConvertSeekability
         var childIsNotNull = columnIsNotNull;
         foreach (var layer in innermostFirst)
         {
-            if (!layer.BlocksRemoval(childType, compatibilityLevel) && !childIsNotNull && IsSameOutputType(layer.Target, childType))
+            if (!layer.BlocksRemoval(childType, compatibilityLevel)
+                && (!childIsNotNull || layer.ExplicitCollation is not null)
+                && IsSameOutputType(layer.Target, childType))
             {
                 continue;
             }
 
             kept.Add(layer);
-            childType = layer.Target;
-            childIsNotNull = false;
+            childType = layer.Target is { IsStringFamily: true, Collation: null } && childType.IsStringFamily
+                ? layer.Target with { Collation = childType.Collation }
+                : layer.Target;
+            childIsNotNull = childIsNotNull && layer.ExplicitCollation is not null;
         }
 
         return kept;
