@@ -32,6 +32,10 @@ public static class BuiltinProbes
 
     private static List<BuiltinProbe> Build() =>
     [
+        P("COLLATIONNAME", "COLLATIONNAME({0})", Int), P("COLLATIONPROPERTYFROMID", "COLLATIONPROPERTYFROMID({0}, 'CodePage')", Int),
+        P("GETPATHLOCATOR", "GETPATHLOCATOR({0})", Strings), P("ISFIPSALGORITHMMODEENABLED", "ISFIPSALGORITHMMODEENABLED()", None),
+        P("NT_CLIENT", "NT_CLIENT()", None), P("ODBCSCALE", "ODBCSCALE({0}, {0})", Int), P("PLATFORM", "PLATFORM()", None),
+        P("SHOWPLANXMLDECOMPRESS", "SHOWPLANXMLDECOMPRESS({0})", Binaries), P("UNCOMPRESS", "UNCOMPRESS({0})", Binaries), P("XTYPETOTDS", "XTYPETOTDS({0}, {0})", Int),
         P("LEN", "LEN({0})", Strings), P("DATALENGTH", "DATALENGTH({0})", Strings), P("UPPER", "UPPER({0})", Strings), P("LOWER", "LOWER({0})", Strings),
         P("LTRIM", "LTRIM({0})", Strings), P("RTRIM", "RTRIM({0})", Strings), P("TRIM", "TRIM({0})", Strings), P("REVERSE", "REVERSE({0})", Strings),
         P("LEFT", "LEFT({0}, {1})", Strings, Int), P("RIGHT", "RIGHT({0}, {1})", Strings, Int), P("SUBSTRING", "SUBSTRING({0}, {1}, {1})", Strings, Int),
