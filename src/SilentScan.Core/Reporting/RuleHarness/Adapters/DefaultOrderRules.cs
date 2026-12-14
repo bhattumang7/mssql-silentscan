@@ -185,6 +185,15 @@ internal sealed class WeightlessLiteralRule : IPerFileRule
     public IReadOnlyList<IFinding> HarvestFindings(SqlParseResult parseResult, RuleContext context, object? state, IModuleRule moduleRule) => WeightlessLiteralScanner.Harvest((WeightlessLiteralScanner.Rule)moduleRule);
 }
 
+internal sealed class EditDistanceCappedComparisonRule : IPerFileRule
+{
+    public string Id => "EditDistanceCappedComparisonScanner";
+    public DynamicSqlApplicability DynamicSql => DynamicSqlApplicability.Always;
+    public IReadOnlyList<IFinding> Scan(SqlParseResult parseResult, RuleContext context, object? state) => EditDistanceCappedComparisonScanner.Scan(parseResult);
+    public IModuleRule CreateModuleRule(SqlParseResult parseResult, RuleContext context, object? state) => EditDistanceCappedComparisonScanner.CreateRule(parseResult.SourcePath);
+    public IReadOnlyList<IFinding> HarvestFindings(SqlParseResult parseResult, RuleContext context, object? state, IModuleRule moduleRule) => EditDistanceCappedComparisonScanner.Harvest((EditDistanceCappedComparisonScanner.Rule)moduleRule);
+}
+
 internal sealed class StringConcatNullRule : IPerFileRule
 {
     public string Id => "StringConcatNullScanner";

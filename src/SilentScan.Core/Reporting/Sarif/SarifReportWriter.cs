@@ -133,6 +133,7 @@ public static class SarifReportWriter
         results.AddRange(report.Find<ForXmlPathMissingOrderFinding>("ForXmlPathMissingOrderScanner").Select(ToResult));
         results.AddRange(report.Find<JsonArrayAggMissingOrderFinding>("JsonArrayAggMissingOrderScanner").Select(ToResult));
         results.AddRange(report.Find<JsonObjectDuplicateKeyFinding>("JsonObjectDuplicateKeyScanner").Select(ToResult));
+        results.AddRange(report.Find<EditDistanceCappedComparisonFinding>("EditDistanceCappedComparisonScanner").Select(ToResult));
         results.AddRange(report.Find<UnistrUnpairedSurrogateFinding>("UnistrUnpairedSurrogateScanner").Select(ToResult));
         results.AddRange(report.Find<RegexpReplaceBackreferenceFinding>("RegexpReplaceBackreferenceScanner").Select(ToResult));
         results.AddRange(report.Find<RegexpDefaultCaseSensitiveOnCiColumnFinding>("RegexpDefaultCaseSensitiveOnCiColumnScanner").Select(ToResult));
@@ -857,6 +858,15 @@ public static class SarifReportWriter
 
     private static SarifResult ToResult(StringConcatNullFinding finding)
     {
+    private static SarifResult ToResult(EditDistanceCappedComparisonFinding finding)
+    {
+        var ruleId = SarifRuleCatalog.RuleId(SarifRuleCatalog.EditDistanceCappedComparisonRuleId, finding.Confidence);
+        var level = FloorLevelForConfidence(LevelWarning, finding.Confidence);
+        var message = $"EDIT_DISTANCE(..., {finding.MaxDistance}) never returns more than {finding.MaxDistance}, so this comparison '{finding.Operator} {finding.Comparand}' is never true - the third argument caps the result instead of only bounding the work.";
+
+        return BuildResult(ruleId, level, message, finding.SourcePath, finding.Line, finding.Column);
+    }
+
         var ruleId = SarifRuleCatalog.RuleId(SarifRuleCatalog.StringConcatNullRuleId, finding.Confidence);
         var level = FloorLevelForConfidence(LevelWarning, finding.Confidence);
         var message = $"'{finding.TableQualifiedName}.{finding.ColumnName}' is nullable and concatenated with + with no ISNULL/COALESCE guard - unlike CONCAT(), + propagates a single NULL operand to NULL for the whole expression, silently, with no error.";

@@ -69,6 +69,7 @@ public static class TestScanReports
         IReadOnlyList<ForXmlPathMissingOrderFinding>? ForXmlPathMissingOrderFindings = null,
         IReadOnlyList<JsonArrayAggMissingOrderFinding>? JsonArrayAggMissingOrderFindings = null,
         IReadOnlyList<JsonObjectDuplicateKeyFinding>? JsonObjectDuplicateKeyFindings = null,
+        IReadOnlyList<EditDistanceCappedComparisonFinding>? EditDistanceCappedComparisonFindings = null,
         IReadOnlyList<UnistrUnpairedSurrogateFinding>? UnistrUnpairedSurrogateFindings = null,
         IReadOnlyList<RegexpReplaceBackreferenceFinding>? RegexpReplaceBackreferenceFindings = null,
         IReadOnlyList<RegexpDefaultCaseSensitiveOnCiColumnFinding>? RegexpDefaultCaseSensitiveOnCiColumnFindings = null,
@@ -156,6 +157,7 @@ public static class TestScanReports
         Set("JsonArrayAggMissingOrderScanner", JsonArrayAggMissingOrderFindings);
         Set("JsonObjectDuplicateKeyScanner", JsonObjectDuplicateKeyFindings);
         Set("UnistrUnpairedSurrogateScanner", UnistrUnpairedSurrogateFindings);
+        Set("EditDistanceCappedComparisonScanner", EditDistanceCappedComparisonFindings);
         Set("RegexpReplaceBackreferenceScanner", RegexpReplaceBackreferenceFindings);
         Set("RegexpDefaultCaseSensitiveOnCiColumnScanner", RegexpDefaultCaseSensitiveOnCiColumnFindings);
         Set("RegexpAccentInsensitiveColumnScanner", RegexpAccentInsensitiveColumnFindings);

@@ -155,6 +155,7 @@ public static class ReadableScanReportWriter
         blocks.AddRange(ForXmlPathMissingOrder(report, headingLevel, pathBase));
         blocks.AddRange(JsonArrayAggMissingOrder(report, headingLevel, pathBase));
         blocks.AddRange(JsonObjectDuplicateKey(report, headingLevel, pathBase));
+        blocks.AddRange(EditDistanceCappedComparison(report, headingLevel, pathBase));
         blocks.AddRange(UnistrUnpairedSurrogate(report, headingLevel, pathBase));
         blocks.AddRange(RegexpReplaceDollarBackreference(report, headingLevel, pathBase));
         blocks.AddRange(RegexpDefaultCaseSensitiveOnCiColumn(report, headingLevel, pathBase));
@@ -228,6 +229,7 @@ public static class ReadableScanReportWriter
         AddCount(counts, "FOR XML PATH concatenation with no ORDER BY", report.Find<ForXmlPathMissingOrderFinding>(nameof(ForXmlPathMissingOrderScanner)).Count);
         AddCount(counts, "JSON_ARRAYAGG with no ORDER BY", report.Find<JsonArrayAggMissingOrderFinding>(nameof(JsonArrayAggMissingOrderScanner)).Count);
         AddCount(counts, "JSON_OBJECT with a repeated literal key", report.Find<JsonObjectDuplicateKeyFinding>(nameof(JsonObjectDuplicateKeyScanner)).Count);
+        AddCount(counts, "EDIT_DISTANCE compared with a value above its own max_distance", report.Find<EditDistanceCappedComparisonFinding>(nameof(EditDistanceCappedComparisonScanner)).Count);
         AddCount(counts, "UNISTR escape with an unpaired surrogate", report.Find<UnistrUnpairedSurrogateFinding>(nameof(UnistrUnpairedSurrogateScanner)).Count);
         AddCount(counts, "REGEXP_REPLACE backreference that does not substitute", report.Find<RegexpReplaceBackreferenceFinding>(nameof(RegexpReplaceBackreferenceScanner)).Count);
         AddCount(counts, "REGEXP_* call defaults to case-sensitive on a case-insensitive column", report.Find<RegexpDefaultCaseSensitiveOnCiColumnFinding>(nameof(RegexpDefaultCaseSensitiveOnCiColumnScanner)).Count);
@@ -1599,6 +1601,28 @@ public static class ReadableScanReportWriter
             {
                 Where(f.SourcePath, f.Line, dynamicSqlCallSite: DynamicSqlCallSiteOf(f), pathBase, f.Confidence),
                 f.DuplicateKey,
+            })]);
+    }
+
+    private static IEnumerable<ReadableBlock> EditDistanceCappedComparison(ScanReport report, int level, string? pathBase)
+    {
+        if (report.Find<EditDistanceCappedComparisonFinding>(nameof(EditDistanceCappedComparisonScanner)).Count == 0)
+        {
+            yield break;
+        }
+
+        yield return new ReadableBlock.Heading(level, $"EDIT_DISTANCE compared with a value above its own max_distance ({report.Find<EditDistanceCappedComparisonFinding>(nameof(EditDistanceCappedComparisonScanner)).Count})");
+        yield return new ReadableBlock.Paragraph(
+            "EDIT_DISTANCE with a literal max_distance never returns more than that value - the engine stops and returns the cap as soon as the distance reaches it. A comparison that needs a larger result can never be true.");
+
+        yield return new ReadableBlock.Paragraph(RuleDocSite.Url(SarifRuleCatalog.EditDistanceCappedComparisonRuleId));
+        yield return new ReadableBlock.Table(
+            [WhereHeader, "max_distance", "Comparison"],
+            [.. report.Find<EditDistanceCappedComparisonFinding>(nameof(EditDistanceCappedComparisonScanner)).Select(f => new List<string>
+            {
+                Where(f.SourcePath, f.Line, dynamicSqlCallSite: DynamicSqlCallSiteOf(f), pathBase, f.Confidence),
+                f.MaxDistance.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                $"{f.Operator} {f.Comparand}",
             })]);
     }
 
