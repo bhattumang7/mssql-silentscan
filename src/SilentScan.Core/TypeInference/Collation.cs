@@ -55,6 +55,34 @@ public sealed record Collation(string Name, CollationSource Source = CollationSo
     public bool GuaranteesDistinctAsciiLiteralsAreUnequal =>
         IsLatin1General && Name.Contains("_CS_AS", StringComparison.OrdinalIgnoreCase);
 
+    public int SortVersion
+    {
+        get
+        {
+            if (IsSqlFamily)
+            {
+                return 80;
+            }
+
+            foreach (var part in Name.Split('_'))
+            {
+                switch (part)
+                {
+                    case "90":
+                        return 90;
+                    case "100":
+                        return 100;
+                    case "140":
+                        return 140;
+                    case "160":
+                        return 160;
+                }
+            }
+
+            return 80;
+        }
+    }
+
     public bool IsUtf8 => Name.EndsWith("_UTF8", StringComparison.OrdinalIgnoreCase);
 
     public bool IsSupplementaryCharacterAware =>
