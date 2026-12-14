@@ -14,12 +14,18 @@ internal static class DynamicSqlAutoParameterizationGuard
 
         var evidence = new IneligibilityVisitor();
         statement.Accept(evidence);
-        return evidence.Found;
+        return evidence.Ineligible;
     }
 
     private sealed class IneligibilityVisitor : TSqlFragmentVisitor
     {
+        private bool sawInequality;
+
+        private bool sawEquality;
+
         public bool Found { get; private set; }
+
+        public bool Ineligible => Found || (sawInequality && !sawEquality);
 
         public override void Visit(JoinTableReference node) => Found = true;
 
@@ -29,7 +35,21 @@ internal static class DynamicSqlAutoParameterizationGuard
 
         public override void Visit(ExistsPredicate node) => Found = true;
 
-        public override void Visit(InPredicate node) => Found = true;
+        public override void Visit(InPredicate node)
+        {
+            if (node.Subquery is not null || node.Values.Count != 1)
+            {
+                Found = true;
+            }
+            else if (node.NotDefined)
+            {
+                sawInequality = true;
+            }
+            else
+            {
+                sawEquality = true;
+            }
+        }
 
         public override void Visit(LikePredicate node) => Found = true;
 
@@ -45,7 +65,11 @@ internal static class DynamicSqlAutoParameterizationGuard
         {
             if (node.ComparisonType is BooleanComparisonType.NotEqualToBrackets or BooleanComparisonType.NotEqualToExclamation)
             {
-                Found = true;
+                sawInequality = true;
+            }
+            else if (node.ComparisonType == BooleanComparisonType.Equals)
+            {
+                sawEquality = true;
             }
         }
 

@@ -73,21 +73,20 @@ public static class ForcedParameterizationScanner
     {
         public List<ForcedParameterizationFinding> Findings { get; } = [];
 
-        public void OnEnterSelectStatementScope(SelectStatement node, ModuleWalker walker)
-        {
-            if (node.OptimizerHints.Any(hint => hint.HintKind is OptimizerHintKind.HashUnion or OptimizerHintKind.MergeUnion or OptimizerHintKind.ConcatUnion)
-                && values.FindValue(node.QueryExpression, anyBareToken: false) is { } value)
-            {
-                Add(ForcedParameterizationFindingKind.UnionHintLiteral, value, "value in a statement with a union hint");
-            }
-        }
+        public void OnEnterSelectStatementScope(SelectStatement node, ModuleWalker walker) => CheckUnionHint(node);
+
+        public void OnEnterInsertStatementScope(InsertStatement node, ModuleWalker walker) => CheckUnionHint(node);
+
+        public void OnEnterUpdateStatementScope(UpdateStatement node, ScopeChain scopeChain, ModuleWalker walker) => CheckUnionHint(node);
+
+        public void OnEnterDeleteStatementScope(DeleteStatement node, ScopeChain scopeChain, ModuleWalker walker) => CheckUnionHint(node);
+
+        public void OnEnterMergeStatementScope(MergeStatement node, ScopeChain scopeChain, ModuleWalker walker) => CheckUnionHint(node);
 
         public void OnLikePredicate(LikePredicate node, ModuleWalker walker)
         {
-            if (values.IsValue(node.SecondExpression))
-            {
-                Add(ForcedParameterizationFindingKind.LikePatternLiteral, node.SecondExpression, "LIKE pattern");
-            }
+            AddFirstValue(ForcedParameterizationFindingKind.LikePatternLiteral, node.SecondExpression, "LIKE pattern", anyBareToken: false);
+            AddFirstValue(ForcedParameterizationFindingKind.LikePatternLiteral, node.EscapeExpression, "LIKE ESCAPE character", anyBareToken: false);
         }
 
         public void OnEnterTopRowFilter(TopRowFilter node, ModuleWalker walker) =>
@@ -140,36 +139,44 @@ public static class ForcedParameterizationScanner
 
         public void OnEnterNamedTableReference(NamedTableReference node, ModuleWalker walker)
         {
-            if (node.TableSampleClause?.SampleNumber is { } sample && values.FindValue(sample, anyBareToken: true) is { } value)
+            AddFirstValue(ForcedParameterizationFindingKind.TableSampleSizeLiteral, node.TableSampleClause?.SampleNumber, "TABLESAMPLE size", anyBareToken: true);
+            AddFirstValue(ForcedParameterizationFindingKind.TableSampleSizeLiteral, node.TableSampleClause?.RepeatSeed, "TABLESAMPLE REPEATABLE seed", anyBareToken: true);
+        }
+
+        public void OnEnterOutputClause(OutputClause node, ModuleWalker walker) => AddOutputColumns(node.SelectColumns);
+
+        public void OnEnterOutputIntoClause(OutputIntoClause node, ModuleWalker walker) => AddOutputColumns(node.SelectColumns);
+
+        public void OnEnterConvertCall(ConvertCall node, ModuleWalker walker) =>
+            AddFirstValue(ForcedParameterizationFindingKind.ConvertStyleCodeLiteral, node.Style, "CONVERT style code", anyBareToken: true);
+
+        public void OnEnterTryConvertCall(TryConvertCall node, ModuleWalker walker) =>
+            AddFirstValue(ForcedParameterizationFindingKind.ConvertStyleCodeLiteral, node.Style, "TRY_CONVERT style code", anyBareToken: true);
+
+        private void CheckUnionHint(StatementWithCtesAndXmlNamespaces node)
+        {
+            if (node.OptimizerHints.Any(hint => hint.HintKind is OptimizerHintKind.HashUnion or OptimizerHintKind.MergeUnion or OptimizerHintKind.ConcatUnion))
             {
-                Add(ForcedParameterizationFindingKind.TableSampleSizeLiteral, value, "TABLESAMPLE size");
+                AddFirstValue(ForcedParameterizationFindingKind.UnionHintLiteral, node, "value in a statement with a union hint", anyBareToken: false);
             }
         }
 
-        public void OnEnterOutputClause(OutputClause node, ModuleWalker walker)
+        private void AddOutputColumns(IEnumerable<SelectElement> columns)
         {
-            foreach (var column in node.SelectColumns.OfType<SelectScalarExpression>())
+            foreach (var column in columns.OfType<SelectScalarExpression>())
             {
-                if (values.FindValue(column.Expression, anyBareToken: false) is { } value)
-                {
-                    Add(ForcedParameterizationFindingKind.DmlOutputListLiteral, value, "OUTPUT clause value");
-                }
+                AddFirstValue(ForcedParameterizationFindingKind.DmlOutputListLiteral, column.Expression, "OUTPUT clause value", anyBareToken: false);
             }
         }
 
-        public void OnEnterConvertCall(ConvertCall node, ModuleWalker walker)
-        {
-            if (node.Style is { } style && values.FindValue(style, anyBareToken: true) is { } value)
-            {
-                Add(ForcedParameterizationFindingKind.ConvertStyleCodeLiteral, value, "CONVERT style code");
-            }
-        }
+        private void AddRowCount(ScalarExpression? expression, string label) =>
+            AddFirstValue(ForcedParameterizationFindingKind.TopOrPagingLiteral, expression, label, anyBareToken: true);
 
-        private void AddRowCount(ScalarExpression? expression, string label)
+        private void AddFirstValue(ForcedParameterizationFindingKind kind, TSqlFragment? root, string label, bool anyBareToken)
         {
-            if (expression is not null && values.FindValue(expression, anyBareToken: true) is { } value)
+            if (root is not null && values.FindValue(root, anyBareToken) is { } value)
             {
-                Add(ForcedParameterizationFindingKind.TopOrPagingLiteral, value, label);
+                Add(kind, value, label);
             }
         }
 

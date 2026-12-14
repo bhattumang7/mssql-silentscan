@@ -11,6 +11,7 @@ public sealed class ForcedParameterizationConvertStyleCodeLiteralPairedOracleTes
     protected override IReadOnlyList<OracleCase> FiringCases { get; } =
     [
         new(Kept, Setup, Splicing("N'SELECT CONVERT(VARCHAR(30), D, ' + CAST(@v AS NVARCHAR(10)) + N') FROM dbo.T'")),
+        new("try-convert-style-value", Setup, Splicing("N'SELECT TRY_CONVERT(VARCHAR(30), D, ' + CAST(@v AS NVARCHAR(10)) + N') FROM dbo.T'"), Kept),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =

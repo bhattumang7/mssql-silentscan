@@ -47,6 +47,12 @@ public sealed class ForcedParameterizationDynamicSqlTests
     [InlineData("N'SELECT ' + CONVERT(NVARCHAR(10), @n) + N' AS Tag, Id FROM dbo.T'", ForcedParameterizationFindingKind.SelectListLiteral)]
     [InlineData("N'UPDATE dbo.T SET Val = 1 OUTPUT ' + CAST(@n AS NVARCHAR(10)) + N' AS Tag'", ForcedParameterizationFindingKind.DmlOutputListLiteral)]
     [InlineData("N'UPDATE dbo.T SET Val = 1 OUTPUT inserted.Id + ' + CAST(@n AS NVARCHAR(10)) + N' AS Tag'", ForcedParameterizationFindingKind.DmlOutputListLiteral)]
+    [InlineData("N'SELECT Id FROM dbo.T WHERE Name LIKE ''a!%'' ESCAPE ''' + @s + N''''", ForcedParameterizationFindingKind.LikePatternLiteral)]
+    [InlineData("N'SELECT Id FROM dbo.T WHERE Name LIKE UPPER(''' + @s + N''') + ''%'''", ForcedParameterizationFindingKind.LikePatternLiteral)]
+    [InlineData("N'SELECT TRY_CONVERT(VARCHAR(30), D, ' + CAST(@n AS NVARCHAR(10)) + N') FROM dbo.T'", ForcedParameterizationFindingKind.ConvertStyleCodeLiteral)]
+    [InlineData("N'SELECT Id FROM dbo.T TABLESAMPLE (10 ROWS) REPEATABLE (' + CAST(@n AS NVARCHAR(10)) + N')'", ForcedParameterizationFindingKind.TableSampleSizeLiteral)]
+    [InlineData("N'UPDATE dbo.T SET Val = 1 WHERE Name = ''' + @s + N''' OPTION (HASH UNION)'", ForcedParameterizationFindingKind.UnionHintLiteral)]
+    [InlineData("N'WITH c AS (SELECT Id FROM dbo.T WHERE Name = ''' + @s + N''') SELECT Id FROM c OPTION (HASH UNION)'", ForcedParameterizationFindingKind.UnionHintLiteral)]
     public async Task ChangingValueInASkippedPosition_FiresThatKind(string inner, ForcedParameterizationFindingKind expected)
     {
         var report = await ScanAsync(Forced, inner);

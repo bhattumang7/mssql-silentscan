@@ -15,6 +15,7 @@ public sealed class PlanCacheParameterizationEngineFactOracleTests : OracleTestF
         CREATE TABLE dbo.FpOrder (Id INT, Val INT, Nm VARCHAR(20), D DATETIME);
         CREATE TABLE dbo.FpSelect (Id INT, Val INT, Nm VARCHAR(20), D DATETIME);
         CREATE TABLE dbo.FpSample (Id INT, Val INT, Nm VARCHAR(20), D DATETIME);
+        CREATE TABLE dbo.FpSeed (Id INT, Val INT, Nm VARCHAR(20), D DATETIME);
         CREATE TABLE dbo.FpTopTable (Id INT, Val INT, Nm VARCHAR(20), D DATETIME);
         CREATE TABLE dbo.FpPaging (Id INT, Val INT, Nm VARCHAR(20), D DATETIME);
         GO
@@ -156,6 +157,16 @@ public sealed class PlanCacheParameterizationEngineFactOracleTests : OracleTestF
         var text = await PreparedTextAsync("FpSample", "SELECT Id FROM dbo.FpSample TABLESAMPLE (10 PERCENT) WHERE Val = 3;");
 
         Assert.Contains("tablesample(10percent)", text, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Val=@0", text);
+    }
+
+    [Fact]
+    [Trait("Rule", FindingRuleIds.ForcedParameterizationTableSampleSizeLiteralRuleId)]
+    public async Task TableSampleRepeatableSeed_StaysWhileWhereLiteralIsParameterized()
+    {
+        var text = await PreparedTextAsync("FpSeed", "SELECT Id FROM dbo.FpSeed TABLESAMPLE (10 ROWS) REPEATABLE (5) WHERE Val = 4;");
+
+        Assert.Contains("repeatable(5)", text, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("Val=@0", text);
     }
 
