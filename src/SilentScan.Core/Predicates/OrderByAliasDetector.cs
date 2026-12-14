@@ -5,7 +5,7 @@ namespace SilentScan.Core.Predicates;
 
 internal static class OrderByAliasDetector
 {
-    internal readonly record struct Hit(ScalarExpression OrderByExpression, string ColumnName, string SourceQualifier, SqlType SourceType);
+    internal readonly record struct Hit(ScalarExpression OrderByExpression, string ColumnName, string SourceQualifier, SqlType SourceType, AliasOrder Order);
 
     private static readonly HashSet<int> UnsortableDateStyles =
         [0, 1, 3, 4, 5, 6, 7, 9, 10, 13, 22, 100, 101, 103, 104, 105, 106, 107, 109, 110, 113, 130, 131];
@@ -57,7 +57,7 @@ internal static class OrderByAliasDetector
             return null;
         }
 
-        return new Hit(orderExpression, source.Column.MultiPartIdentifier.Identifiers[^1].Value, qualifier, source.Type);
+        return new Hit(orderExpression, source.Column.MultiPartIdentifier.Identifiers[^1].Value, qualifier, source.Type, source.Order);
     }
 
     private static string? OutputName(SelectScalarExpression item) =>
@@ -80,7 +80,7 @@ internal static class OrderByAliasDetector
         return owners is [var only] ? only : null;
     }
 
-    private static (ColumnReferenceExpression Column, SqlType Type)? SourceColumn(ScalarExpression expression, Func<ColumnReferenceExpression, SqlType?> typeOf)
+    private static (ColumnReferenceExpression Column, SqlType Type, AliasOrder Order)? SourceColumn(ScalarExpression expression, Func<ColumnReferenceExpression, SqlType?> typeOf)
     {
         var (column, style, format) = expression switch
         {
@@ -93,11 +93,11 @@ internal static class OrderByAliasDetector
 
         if (column is null || typeOf(column) is not { } type || !IsTemporal(type))
         {
-            return null;
+            return AliasOrderClassifier.Classify(expression, typeOf) is { } numeric ? (numeric.Column, numeric.Type, numeric.Order) : null;
         }
 
         var unsortable = format is not null ? FormatIsUnsortable(type, format) : StyleIsUnsortable(type, style);
-        return unsortable ? (column, type) : null;
+        return unsortable ? (column, type, AliasOrder.TextOfTemporal) : null;
     }
 
     private static bool IsTemporal(SqlType type) =>

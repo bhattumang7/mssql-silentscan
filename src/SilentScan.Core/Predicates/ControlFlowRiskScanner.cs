@@ -99,13 +99,21 @@ public static partial class ControlFlowRiskScanner
                 Findings.Add(new ControlFlowRiskFinding(
                     ControlFlowRiskFindingKind.OrderByNameBindsToConvertedAlias,
                     CurrentModule(walker), sourcePath, expression.StartLine, expression.StartColumn,
-                    $"ORDER BY '{hit.ColumnName}' sorts by the select alias of the same name, which is the column converted to text, not by the {hit.SourceType} column, so the rows come out in text order.",
+                    OrderByAliasMessage(hit),
                     FindingConfidence.High,
                     RewritableFragmentText: GlobalReadAfterResetDetector.TextOf(expression, expression),
                     FragmentOffsetInModule: walker.OffsetInCurrentModule(expression),
                     ReplacementFragmentText: $"{SqlIdentifier.Bracket(hit.SourceQualifier)}.{SqlIdentifier.Bracket(hit.ColumnName)}"));
             }
         }
+
+        private static string OrderByAliasMessage(OrderByAliasDetector.Hit hit) => hit.Order switch
+        {
+            AliasOrder.TextOfNumber => $"ORDER BY '{hit.ColumnName}' sorts by the select alias of the same name, which is the {hit.SourceType} column converted to text, not by the column, so the rows come out in text order and not in numeric order.",
+            AliasOrder.Decreasing => $"ORDER BY '{hit.ColumnName}' sorts by the select alias of the same name, which reverses the order of the {hit.SourceType} column, not by the column, so the rows come out in the opposite order.",
+            AliasOrder.Constant => $"ORDER BY '{hit.ColumnName}' sorts by the select alias of the same name, which is the {hit.SourceType} column multiplied by zero, not by the column, so every row ties and the order is arbitrary.",
+            _ => $"ORDER BY '{hit.ColumnName}' sorts by the select alias of the same name, which is the column converted to text, not by the {hit.SourceType} column, so the rows come out in text order.",
+        };
 
         private void InspectRandOverRows(QuerySpecification node, ModuleWalker walker)
         {

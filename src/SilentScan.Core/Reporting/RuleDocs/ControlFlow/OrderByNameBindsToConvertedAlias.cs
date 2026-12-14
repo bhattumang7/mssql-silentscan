@@ -16,9 +16,17 @@ internal static class OrderByNameBindsToConvertedAlias
             column of the same name. With `TOP` or `OFFSET ... FETCH` the wrong rows are returned,
             and without them the result simply comes back in a wrong order, with no error.
 
-            The rule reports a bare `ORDER BY` name that equals the alias of a `CAST`, `CONVERT` or
-            `FORMAT` of the date or time column of that same name to text whose format does not sort
-            like the date: day or month first styles such as 101 or 103, month name styles such as 0,
+            The same happens whenever the select alias is an expression of the column that does not
+            keep the column's order. `CAST(Quantity AS VARCHAR(10)) AS Quantity` sorts `1`, `10`, `2`,
+            and `-Quantity AS Quantity` sorts the largest quantity first.
+
+            The rule reports a bare `ORDER BY` name that equals the alias of an expression of the
+            column of that same name that does not keep its order: a number converted to text with
+            `CAST` or `CONVERT`, a negation, a subtraction from a constant, a multiplication or
+            division by a negative constant, or a multiplication by zero. Adding a constant,
+            multiplying or dividing by a positive constant, and converting to a wider numeric type keep
+            the order and are not reported. It also reports a `CAST`, `CONVERT` or `FORMAT` of a date
+            or time column to text whose format does not sort like the date: day or month first styles such as 101 or 103, month name styles such as 0,
             100, 106 and 109, and the default text of `DATETIME` and `SMALLDATETIME`. Year-first
             fixed-width styles (20, 21, 23, 25, 102, 111, 112, 120, 121, 126, 127) and the default text
             of `DATE`, `DATETIME2` and `DATETIMEOFFSET` sort like the date and are not reported. Queries
@@ -47,5 +55,20 @@ internal static class OrderByNameBindsToConvertedAlias
                     ORDER BY o.OrderedOn DESC;
                     """,
                 CompliantExplanation: "The qualified name sorts by the date column, not by the converted text."),
+            new RuleDocExample(
+                Title: "Order by a number that was negated",
+                NoncompliantSql: """
+                    CREATE TABLE dbo.Lines (LineId INT NOT NULL, Quantity INT NOT NULL);
+                    SELECT TOP (10) LineId, -Quantity AS Quantity
+                    FROM dbo.Lines
+                    ORDER BY Quantity;
+                    """,
+                NoncompliantExplanation: "ORDER BY Quantity sorts the negated values, so TOP (10) returns the lines with the largest quantities first.",
+                CompliantSql: """
+                    SELECT TOP (10) LineId, -Quantity AS Quantity
+                    FROM dbo.Lines AS l
+                    ORDER BY l.Quantity;
+                    """,
+                CompliantExplanation: "The qualified name sorts by the column, not by the negated alias."),
         ]);
 }

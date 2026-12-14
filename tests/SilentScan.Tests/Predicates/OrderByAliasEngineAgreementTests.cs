@@ -39,7 +39,36 @@ public sealed class OrderByAliasEngineAgreementTests : OracleTestFixture
         new("AliasDiffersFromColumn", "CONVERT(varchar(10), d, 103) AS ds", "ds", "t.d", true, false),
         new("TimeOnlyStyle108", "CONVERT(varchar(8), dt, 108) AS dt", "dt", "t.dt", true, false),
         new("StyleFromVariable", "CONVERT(varchar(10), d, @Style) AS d", "d", "t.d", true, false),
-        new("IntegerCastIsFixedWidthByData", "CAST(n AS varchar(10)) AS n", "n", "t.n", true, false),
+        new("IntegerCastToVarchar", "CAST(n AS varchar(10)) AS n", "n", "t.n", true, true),
+        new("IntegerConvertToNVarchar", "CONVERT(nvarchar(10), n) AS n", "n", "t.n", true, true),
+        new("DecimalCastToVarchar", "CAST(x AS varchar(20)) AS x", "x", "t.x", true, true),
+        new("NegatedIntegerCastToVarchar", "CAST(-n AS varchar(10)) AS n", "n", "t.n", true, true),
+        new("Negation", "-n AS n", "n", "t.n", true, true),
+        new("NegationDescending", "-n AS n", "n DESC", "t.n DESC", true, true),
+        new("NegationParenthesized", "(-(n)) AS n", "n", "t.n", true, true),
+        new("NegationQualifiedSource", "-t.n AS n", "n", "t.n", true, true),
+        new("SubtractedFromConstant", "100 - n AS n", "n", "t.n", true, true),
+        new("MultipliedByNegativeConstant", "n * -3 AS n", "n", "t.n", true, true),
+        new("NegativeConstantMultipliesColumn", "-3 * n AS n", "n", "t.n", true, true),
+        new("DividedByNegativeConstant", "x / -2 AS x", "x", "t.x", true, true),
+        new("NegatedDecimal", "-x AS x", "x", "t.x", true, true),
+        new("MultipliedByZero", "n * 0 AS n, Id", "n", "t.n", true, true),
+        new("AddedConstant", "n + 1 AS n", "n", "t.n", false, false),
+        new("SubtractedConstant", "n - 1 AS n", "n", "t.n", false, false),
+        new("MultipliedByPositiveConstant", "n * 2 AS n", "n", "t.n", false, false),
+        new("DividedByPositiveConstant", "x / 2 AS x", "x", "t.x", false, false),
+        new("DoubleNegation", "-(-n) AS n", "n", "t.n", false, false),
+        new("UnaryPlus", "+n AS n", "n", "t.n", false, false),
+        new("WidenedToBigint", "CAST(n AS bigint) AS n", "n", "t.n", false, false),
+        new("WidenedToDecimal", "CAST(n AS decimal(12, 2)) AS n", "n", "t.n", false, false),
+        new("NegatedThenWidened", "CAST(-n AS bigint) AS n", "n", "t.n", true, true),
+        new("BitCastToVarchar", "CAST(b AS varchar(1)) AS b", "b", "t.b", false, false),
+        new("NegationWithQualifiedOrderBy", "-n AS n", "t.n", "t.n", false, false),
+        new("NegationWithDifferentAlias", "-n AS neg", "neg", "t.n", true, false),
+        new("NegationWithDistinct", "-n AS n", "n", "t.n", true, false, Distinct: "DISTINCT "),
+        new("SumOfTwoColumns", "n + Id AS n", "n", "t.n", false, false),
+        new("ColumnPlusVariable", "n + @Style AS n", "n", "t.n", false, false),
+        new("AbsoluteValue", "ABS(n) AS n", "n", "t.n", false, false),
         new("ColumnItself", "d AS d", "d", "t.d", false, false),
         new("DistinctSelect", "CONVERT(varchar(10), d, 103) AS d", "d", "t.d", true, false, Distinct: "DISTINCT "),
     ];
@@ -53,13 +82,13 @@ public sealed class OrderByAliasEngineAgreementTests : OracleTestFixture
     private static string FullDdl => SchemaDdl + string.Concat(Cases.Select(ProcedureDdl));
 
     private static string SchemaDdl => """
-        CREATE TABLE dbo.T (Id INT NOT NULL, n INT NOT NULL, d DATE NOT NULL, dt DATETIME NOT NULL, sdt SMALLDATETIME NOT NULL, d2 DATETIME2(3) NOT NULL, dto DATETIMEOFFSET(3) NOT NULL, ti TIME(0) NOT NULL);
+        CREATE TABLE dbo.T (Id INT NOT NULL, n INT NOT NULL, d DATE NOT NULL, dt DATETIME NOT NULL, sdt SMALLDATETIME NOT NULL, d2 DATETIME2(3) NOT NULL, dto DATETIMEOFFSET(3) NOT NULL, ti TIME(0) NOT NULL, x DECIMAL(9,2) NOT NULL, b BIT NOT NULL);
         GO
-        INSERT INTO dbo.T (Id, n, d, dt, sdt, d2, dto, ti) VALUES
-            (1, 5, '2024-01-05', '2024-01-05T15:00:00', '2024-01-05T15:00:00', '2024-01-05T15:00:00', '2024-01-05T15:00:00+00:00', '15:00:00'),
-            (2, 10, '2024-02-01', '2024-02-01T09:30:00', '2024-02-01T09:30:00', '2024-02-01T09:30:00', '2024-02-01T09:30:00+00:00', '09:30:00'),
-            (3, 2, '2023-12-31', '2023-12-31T21:45:00', '2023-12-31T21:45:00', '2023-12-31T21:45:00', '2023-12-31T21:45:00+00:00', '21:45:00'),
-            (4, 7, '2024-01-15', '2024-01-15T03:15:00', '2024-01-15T03:15:00', '2024-01-15T03:15:00', '2024-01-15T03:15:00+00:00', '03:15:00');
+        INSERT INTO dbo.T (Id, n, d, dt, sdt, d2, dto, ti, x, b) VALUES
+            (1, 5, '2024-01-05', '2024-01-05T15:00:00', '2024-01-05T15:00:00', '2024-01-05T15:00:00', '2024-01-05T15:00:00+00:00', '15:00:00', 5.00, 1),
+            (2, 10, '2024-02-01', '2024-02-01T09:30:00', '2024-02-01T09:30:00', '2024-02-01T09:30:00', '2024-02-01T09:30:00+00:00', '09:30:00', 10.00, 0),
+            (3, 2, '2023-12-31', '2023-12-31T21:45:00', '2023-12-31T21:45:00', '2023-12-31T21:45:00', '2023-12-31T21:45:00+00:00', '21:45:00', 2.50, 1),
+            (4, 7, '2024-01-15', '2024-01-15T03:15:00', '2024-01-15T03:15:00', '2024-01-15T03:15:00', '2024-01-15T03:15:00+00:00', '03:15:00', 7.25, 0);
         GO
 
         """;
@@ -73,7 +102,7 @@ public sealed class OrderByAliasEngineAgreementTests : OracleTestFixture
         return [.. report.FindingsByRuleId.Values.SelectMany(findings => findings).OfType<ControlFlowRiskFinding>().Where(f => f.RuleId == RuleId).Select(f => f.ModuleQualifiedName)];
     }
 
-    private static string Order(IEnumerable<object?[]> rows) => string.Join("|", rows.Select(row => Convert.ToString(row[0], System.Globalization.CultureInfo.InvariantCulture)));
+    private static string Order(IEnumerable<object?[]> rows) => string.Join("|", rows.Select(row => string.Join(",", row.Select(value => Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture)))));
 
     [Theory]
     [MemberData(nameof(CaseNames))]
