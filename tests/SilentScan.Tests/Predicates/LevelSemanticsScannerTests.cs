@@ -42,6 +42,21 @@ public sealed class LevelSemanticsScannerTests
         Assert.Empty(Scan(sql, 120));
     }
 
+    [Theory]
+    [InlineData("SELECT CAST(CAST(0.0000001 AS FLOAT) AS DATETIME) AS V;", FindingConfidence.High, "1900-01-01 00:00:00.007 -> 1900-01-01 00:00:00.010")]
+    [InlineData("SELECT CAST(45000.1 AS DATETIME) AS V;", FindingConfidence.High, "2023-03-17 02:23:59.997 -> 2023-03-17 02:24:00.000")]
+    [InlineData("SELECT CAST(0.590625 AS SMALLDATETIME) AS V;", FindingConfidence.High, "1900-01-01 14:10 -> 1900-01-01 14:11")]
+    [InlineData("SELECT CAST(F AS DATETIME) AS V FROM dbo.T;", FindingConfidence.Low, "Float(53) to DateTime")]
+    public void NumericToDatetime_ReportsTheConstantOutcomeOrNamesTheDataDependency(string sql, FindingConfidence confidence, string detail)
+    {
+        var finding = Assert.Single(Scan(sql, 120));
+
+        Assert.Equal(LevelSemanticsKind.NumericToDatetimeFraction, finding.Kind);
+        Assert.Equal(confidence, finding.Confidence);
+        Assert.Equal(detail, finding.Detail, ignoreCase: true);
+        Assert.Equal(SilentScan.Core.Rules.FindingRuleIds.DatetimeConversionRoundingRuleId, finding.RuleId);
+    }
+
     [Fact]
     public void NullStyleParameterAndNullableColumn_FireAtMediumConfidence()
     {
@@ -103,6 +118,18 @@ public sealed class LevelSemanticsScannerTests
     [InlineData("SELECT ROUND(B, -20) AS V FROM dbo.T;", LevelSemanticsKind.BigintRoundLength)]
     [InlineData("SELECT CAST('-1' AS BIT) AS V;", LevelSemanticsKind.StringBitSignOrSpace)]
     [InlineData("SELECT CAST(' 1' AS BIT) AS V;", LevelSemanticsKind.StringBitSignOrSpace)]
+    [InlineData("SELECT CAST(CAST(0.0000001 AS FLOAT) AS DATETIME) AS V;", LevelSemanticsKind.NumericToDatetimeFraction)]
+    [InlineData("SELECT CAST(45000.1 AS DATETIME) AS V;", LevelSemanticsKind.NumericToDatetimeFraction)]
+    [InlineData("SELECT CAST(-0.0000001 AS DATETIME) AS V;", LevelSemanticsKind.NumericToDatetimeFraction)]
+    [InlineData("SELECT CONVERT(DATETIME, $45000.1) AS V;", LevelSemanticsKind.NumericToDatetimeFraction)]
+    [InlineData("SELECT CAST(CAST(45000.1 AS SMALLMONEY) AS DATETIME) AS V;", LevelSemanticsKind.NumericToDatetimeFraction)]
+    [InlineData("SELECT CAST(0.590625 AS SMALLDATETIME) AS V;", LevelSemanticsKind.NumericToDatetimeFraction)]
+    [InlineData("SELECT CAST(F AS DATETIME) AS V FROM dbo.T;", LevelSemanticsKind.NumericToDatetimeFraction)]
+    [InlineData("SELECT CAST(S AS DATETIME) AS V FROM dbo.T;", LevelSemanticsKind.NumericToDatetimeFraction)]
+    [InlineData("SELECT A + F AS V FROM dbo.T;", LevelSemanticsKind.NumericToDatetimeFraction)]
+    [InlineData("SELECT F + A AS V FROM dbo.T;", LevelSemanticsKind.NumericToDatetimeFraction)]
+    [InlineData("SELECT A - F AS V FROM dbo.T;", LevelSemanticsKind.NumericToDatetimeFraction)]
+    [InlineData("DECLARE @d DECIMAL(12, 1) = 45000.1; SELECT A + @d AS V FROM dbo.T;", LevelSemanticsKind.NumericToDatetimeFraction)]
     public void ConversionFamilies_FireBelowTheBoundary(string sql, LevelSemanticsKind kind)
     {
         var finding = Assert.Single(Scan(sql, 120), f => f.Kind == kind);
@@ -124,6 +151,17 @@ public sealed class LevelSemanticsScannerTests
     [InlineData("SELECT CAST('true' AS BIT) AS V;")]
     [InlineData("SELECT CAST('1 ' AS BIT) AS V;")]
     [InlineData("SELECT CAST(CAST(1 AS MONEY) * S AS MONEY) AS V FROM dbo.T;")]
+    [InlineData("SELECT CAST(CAST(0.5 AS FLOAT) AS DATETIME) AS V;")]
+    [InlineData("SELECT CAST(0.25 AS DATETIME) AS V;")]
+    [InlineData("SELECT CAST(45000 AS DATETIME) AS V;")]
+    [InlineData("SELECT CAST(CAST(45000 AS DECIMAL(10, 0)) AS DATETIME) AS V;")]
+    [InlineData("SELECT CAST(0.1 AS SMALLDATETIME) AS V;")]
+    [InlineData("SELECT CAST(F AS SMALLDATETIME) AS V FROM dbo.T;")]
+    [InlineData("SELECT CAST(F AS DATETIME2(3)) AS V FROM dbo.T;")]
+    [InlineData("SELECT A + 1 AS V FROM dbo.T;")]
+    [InlineData("SELECT A + 0.5 AS V FROM dbo.T;")]
+    [InlineData("SELECT F + F AS V FROM dbo.T;")]
+    [InlineData("SELECT F - A AS V FROM dbo.T;")]
     public void ConversionFamilies_StayQuietWhereBothLevelsAgree(string sql)
     {
         Assert.Empty(Scan(sql, 120));

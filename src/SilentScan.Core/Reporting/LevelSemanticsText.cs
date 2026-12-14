@@ -28,6 +28,7 @@ internal static class LevelSemanticsText
             LevelSemanticsKind.SoundexAlgorithmChange => $"returns the legacy SOUNDEX code at database compatibility level {level} but a different code from level {boundary}",
             LevelSemanticsKind.DateToStringLanguage => $"uses English month abbreviations regardless of session language at database compatibility level {level} but uses the session language from level {boundary}",
             LevelSemanticsKind.MergeActionCollation => $"uses the catalog collation for MERGE $action at database compatibility level {level} but uses the database collation from level {boundary}",
+            LevelSemanticsKind.NumericToDatetimeFraction => $"truncates the fraction of a day below one 1/300 second tick at database compatibility level {level} but rounds it to the nearest tick from level {boundary}, so a value such as 0.1 day that is a whole number of ticks in decimal can land one tick (about 3.3 ms) lower",
             _ => throw new ArgumentOutOfRangeException(nameof(finding), finding.Kind, "Unhandled LevelSemanticsKind."),
         };
 
@@ -54,6 +55,7 @@ internal static class LevelSemanticsText
         LevelSemanticsKind.SoundexAlgorithmChange => "SOUNDEX of a constant whose code changes at level 110",
         LevelSemanticsKind.DateToStringLanguage => "date converted to text with a month-name style",
         LevelSemanticsKind.MergeActionCollation => "MERGE OUTPUT $action under a separate catalog collation",
+        LevelSemanticsKind.NumericToDatetimeFraction => "float, decimal or money converted to datetime",
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unhandled LevelSemanticsKind."),
     };
 }

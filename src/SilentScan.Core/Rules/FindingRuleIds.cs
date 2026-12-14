@@ -90,7 +90,7 @@ public static class FindingRuleIds
     {
         LevelSemanticsKind.ConvertNullStyle => ConvertNullStyleRuleId,
         LevelSemanticsKind.DatetimeSubsecondPart => DatetimeSubsecondPartRuleId,
-        LevelSemanticsKind.DatetimeIntegerNoon or LevelSemanticsKind.DatetimeExactNumeric or LevelSemanticsKind.TimeToDatetimeCarry => DatetimeConversionRoundingRuleId,
+        LevelSemanticsKind.DatetimeIntegerNoon or LevelSemanticsKind.DatetimeExactNumeric or LevelSemanticsKind.TimeToDatetimeCarry or LevelSemanticsKind.NumericToDatetimeFraction => DatetimeConversionRoundingRuleId,
         LevelSemanticsKind.FloatToDecimalDigits => FloatToDecimalDigitsRuleId,
         LevelSemanticsKind.SmallmoneyProductSign => SmallmoneyProductSignRuleId,
         LevelSemanticsKind.BigintRoundLength => BigintRoundLengthRuleId,

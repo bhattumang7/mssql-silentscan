@@ -133,6 +133,14 @@ public sealed class DatetimeConversionRoundingPairedOracleTests : LevelSemantics
         Case("datetime-to-exact-numeric", "SELECT CAST(At AS DECIMAL(18, 4)) AS V FROM dbo.Events;", Events),
         Case("time-to-datetime-near-midnight", "SELECT CAST(Tm AS DATETIME2(0)) AS V FROM dbo.Events;", Events),
         Case("time-to-smalldatetime", "SELECT CAST(Tm AS SMALLDATETIME) AS V FROM dbo.Events;", Events, "time-to-datetime-near-midnight"),
+        Case("numeric-to-datetime-fraction", "SELECT CAST(CAST(0.0000001 AS FLOAT) AS DATETIME) AS V;"),
+        Case("decimal-literal-to-datetime", "SELECT CAST(45000.1 AS DATETIME) AS V;", proves: "numeric-to-datetime-fraction"),
+        Case("decimal-column-to-datetime", "SELECT CAST(D AS DATETIME) AS V FROM dbo.Measures;", Measures, "numeric-to-datetime-fraction"),
+        Case("float-column-to-datetime", "SELECT CONVERT(DATETIME, F) AS V FROM dbo.Measures;", Measures, "numeric-to-datetime-fraction"),
+        Case("money-column-to-datetime", "SELECT CAST(M AS DATETIME) AS V FROM dbo.Measures;", Measures, "numeric-to-datetime-fraction"),
+        Case("decimal-added-to-datetime", "SELECT At + D AS V FROM dbo.Measures;", Measures, "numeric-to-datetime-fraction"),
+        Case("float-subtracted-from-datetime", "SELECT At - F AS V FROM dbo.Measures;", Measures, "numeric-to-datetime-fraction"),
+        Case("half-minute-constant-to-smalldatetime", "SELECT CAST(0.590625 AS SMALLDATETIME) AS V;", proves: "numeric-to-datetime-fraction"),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
@@ -141,7 +149,13 @@ public sealed class DatetimeConversionRoundingPairedOracleTests : LevelSemantics
         Silent(Case("narrow-decimal-target", "SELECT CAST(At AS DECIMAL(18, 2)) AS V FROM dbo.Events;", Events), "datetime-to-exact-numeric", "CAST(At AS DECIMAL(18, 2))"),
         Silent(Case("time-scale-covered", "SELECT CAST(Tm AS DATETIME2(7)) AS V FROM dbo.Events;", Events), "time-to-datetime-near-midnight", "CAST(Tm AS DATETIME2(7))"),
         Silent(Case("smalldatetime-source", "SELECT CAST(CAST(At AS SMALLDATETIME) AS INT) AS V FROM dbo.Events;", Events), "datetime-to-integer", "CAST(CAST(At AS SMALLDATETIME) AS INT)"),
+        Silent(Case("numeric-constant-converts-identically", "SELECT CAST(CAST(0.5 AS FLOAT) AS DATETIME) AS V;"), "numeric-to-datetime-fraction", "CAST(CAST(0.5 AS FLOAT) AS DATETIME)"),
+        Silent(Case("whole-number-numeric-source", "SELECT CAST(W AS DATETIME) AS V FROM dbo.Measures;", Measures), "numeric-to-datetime-fraction", "CAST(W AS DATETIME)"),
+        Silent(Case("smalldatetime-target-for-data", "SELECT CAST(D AS SMALLDATETIME) AS V FROM dbo.Measures;", Measures), "numeric-to-datetime-fraction", "CAST(D AS SMALLDATETIME)"),
     ];
+
+    private const string Measures = "CREATE TABLE dbo.Measures (D DECIMAL(12, 1) NOT NULL, F FLOAT NOT NULL, M MONEY NOT NULL, W DECIMAL(10, 0) NOT NULL, At DATETIME NOT NULL);\nGO\n"
+        + "INSERT dbo.Measures (D, F, M, W, At) VALUES (45000.1, 45000.1, 45000.1, 45000, '2020-01-01T00:00:00');\nGO\n";
 }
 
 [Trait("Category", "Oracle")]

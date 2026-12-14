@@ -20,6 +20,7 @@ public enum LevelSemanticsKind
     SoundexAlgorithmChange,
     DateToStringLanguage,
     MergeActionCollation,
+    NumericToDatetimeFraction,
 }
 
 public sealed record LevelSemanticsFinding(

@@ -124,6 +124,7 @@ public static class LevelSemanticsScanner
         {
             if (node.BinaryExpressionType != BinaryExpressionType.Multiply)
             {
+                InspectNumericDatetimeArithmetic(node, walker);
                 return;
             }
 
@@ -201,6 +202,10 @@ public static class LevelSemanticsScanner
             else if (source.Category == SqlTypeCategory.Time && LevelSemantics.TimeCarries(source, target) && HasDataInput(operand))
             {
                 Emit(LevelSemanticsKind.TimeToDatetimeCarry, node, detail, FindingConfidence.Low);
+            }
+            else if (NumericDatetimeConversion.IsFractionalSource(source) && target.Category is SqlTypeCategory.DateTime or SqlTypeCategory.SmallDateTime)
+            {
+                InspectNumericToDatetime(node, operand, source, target);
             }
             else if (LevelSemantics.FloatDigitsDiffer(source, target) && HasDataInput(operand))
             {
@@ -297,6 +302,41 @@ public static class LevelSemanticsScanner
             {
                 Emit(LevelSemanticsKind.SoundexAlgorithmChange, node, $"'{text}' ({legacy} -> {modern})", FindingConfidence.High);
             }
+        }
+
+        private void InspectNumericToDatetime(TSqlFragment node, ScalarExpression operand, SqlType source, SqlType target)
+        {
+            if (NumericDatetimeConversion.Evaluate(operand, Catalog.TypeAliases) is { } constant)
+            {
+                if (NumericDatetimeConversion.Differs(constant, target.Category == SqlTypeCategory.SmallDateTime, out var legacy, out var current))
+                {
+                    Emit(LevelSemanticsKind.NumericToDatetimeFraction, node, $"{legacy} -> {current}", FindingConfidence.High);
+                }
+            }
+            else if (target.Category == SqlTypeCategory.DateTime && HasDataInput(operand))
+            {
+                Emit(LevelSemanticsKind.NumericToDatetimeFraction, node, $"{source} to {target}", FindingConfidence.Low);
+            }
+        }
+
+        private void InspectNumericDatetimeArithmetic(BinaryExpression node, ModuleWalker walker)
+        {
+            var chain = walker.CurrentScopeChain();
+            var first = TypeOf(node.FirstExpression, chain);
+            var second = TypeOf(node.SecondExpression, chain);
+            var (numeric, numericType) = (first?.Category, second?.Category, node.BinaryExpressionType) switch
+            {
+                (SqlTypeCategory.DateTime or SqlTypeCategory.SmallDateTime, _, BinaryExpressionType.Add or BinaryExpressionType.Subtract) => (node.SecondExpression, second),
+                (_, SqlTypeCategory.DateTime or SqlTypeCategory.SmallDateTime, BinaryExpressionType.Add) => (node.FirstExpression, first),
+                _ => (null, null),
+            };
+            var datetimeType = ReferenceEquals(numeric, node.SecondExpression) ? first : second;
+            if (numeric is null || numericType is null || datetimeType is null || !NumericDatetimeConversion.IsFractionalSource(numericType))
+            {
+                return;
+            }
+
+            InspectNumericToDatetime(node, numeric, numericType, datetimeType);
         }
 
         private void InspectIntegerNoon(ScalarExpression node, ScalarExpression operand, string detail)
