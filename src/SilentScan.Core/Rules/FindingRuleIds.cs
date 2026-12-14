@@ -162,6 +162,7 @@ public static class FindingRuleIds
     public const string ControlFlowRiskBulkInsertSkipsTriggersRuleId = "silentscan/correctness/bulk-insert-skips-triggers";
     public const string ControlFlowRiskIsNumericAcceptsNonNumbersRuleId = "silentscan/correctness/isnumeric-filter-accepts-non-numbers";
     public const string ControlFlowRiskColonFractionReadAsMillisecondsRuleId = "silentscan/correctness/colon-fraction-read-as-milliseconds";
+    public const string ControlFlowRiskDateDiffCountsUtcBoundariesRuleId = "silentscan/correctness/datediff-datetimeoffset-counts-utc-boundaries";
     public const string ControlFlowRiskToDateTimeOffsetRelabelsRuleId = "silentscan/write-loss/todatetimeoffset-relabels-offset";
     public const string ControlFlowRiskEmptyStringComparedAsZeroRuleId = "silentscan/correctness/empty-string-compared-with-number-or-date";
     public const string ControlFlowRiskHashOfNarrowAndUnicodeTextComparedRuleId = "silentscan/correctness/hash-of-varchar-compared-with-nvarchar";
@@ -422,6 +423,7 @@ public static class FindingRuleIds
         ControlFlowRiskFindingKind.ColonFractionReadAsMilliseconds => ControlFlowRiskColonFractionReadAsMillisecondsRuleId,
         ControlFlowRiskFindingKind.ToDateTimeOffsetRelabels => ControlFlowRiskToDateTimeOffsetRelabelsRuleId,
         ControlFlowRiskFindingKind.EmptyStringComparedAsZero => ControlFlowRiskEmptyStringComparedAsZeroRuleId,
+        ControlFlowRiskFindingKind.DateDiffCountsUtcBoundaries => ControlFlowRiskDateDiffCountsUtcBoundariesRuleId,
         ControlFlowRiskFindingKind.HashOfNarrowAndUnicodeTextCompared => ControlFlowRiskHashOfNarrowAndUnicodeTextComparedRuleId,
         ControlFlowRiskFindingKind.RandSameForEveryRow => ControlFlowRiskRandSameForEveryRowRuleId,
         ControlFlowRiskFindingKind.TrailingSpaceSeparatorCutByLen => ControlFlowRiskTrailingSpaceSeparatorCutByLenRuleId,

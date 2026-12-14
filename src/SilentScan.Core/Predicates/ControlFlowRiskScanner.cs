@@ -572,6 +572,9 @@ public static partial class ControlFlowRiskScanner
                 case "TODATETIMEOFFSET" when node.Parameters.Count == 2:
                     InspectOffsetRelabel(node, walker);
                     break;
+                case "DATEDIFF" or "DATEDIFF_BIG" when node.CallTarget is null && node.Parameters.Count == 3:
+                    InspectDateDiffUtcBoundaries(node, walker);
+                    break;
                 case "RAND" when node.CallTarget is null:
                     InspectRandSeed(node, node.Parameters, walker);
                     break;
@@ -1281,6 +1284,91 @@ public static partial class ControlFlowRiskScanner
         }
 
         private static ScalarExpression? IsNumericCall(ScalarExpression call, ScalarExpression other) =>
+        private void InspectDateDiffUtcBoundaries(FunctionCall node, ModuleWalker walker)
+        {
+            var first = node.Parameters[1];
+            var second = node.Parameters[2];
+            if (WriteLossClassifier.DatePartName(node.Parameters[0]) is not { } unit
+                || !UtcBoundaryUnits.Contains(unit)
+                || TypeOf(first, walker) is not { } firstType
+                || TypeOf(second, walker) is not { } secondType
+                || !IsDateTimeOffsetComparable(firstType.Category)
+                || !IsDateTimeOffsetComparable(secondType.Category)
+                || (firstType.Category != SqlTypeCategory.DateTimeOffset && secondType.Category != SqlTypeCategory.DateTimeOffset)
+                || (KnownOffsetMinutes(first) ?? 0) == 0 && (KnownOffsetMinutes(second) ?? 0) == 0)
+            {
+                return;
+            }
+
+            var firstText = GlobalReadAfterResetDetector.TextOf(first, first);
+            var secondText = GlobalReadAfterResetDetector.TextOf(second, second);
+            Findings.Add(new ControlFlowRiskFinding(
+                ControlFlowRiskFindingKind.DateDiffCountsUtcBoundaries,
+                CurrentModule(walker), sourcePath, node.StartLine, node.StartColumn,
+                "DATEDIFF counts boundaries between DATETIMEOFFSET values in UTC, while DATEPART and DATEADD work on the local parts, so an operand with a non-zero offset can give a count that disagrees with its own local dates.",
+                FindingConfidence.Medium,
+                RewritableFragmentText: GlobalReadAfterResetDetector.TextOf(node, node),
+                FragmentOffsetInModule: walker.OffsetInCurrentModule(node),
+                ReplacementFragmentText: $"{node.FunctionName.Value}({GlobalReadAfterResetDetector.TextOf(node.Parameters[0], node.Parameters[0])}, CAST({firstText} AS DATETIME2(7)), CAST({secondText} AS DATETIME2(7)))"));
+        }
+
+        private static bool IsDateTimeOffsetComparable(SqlTypeCategory category) =>
+            category is SqlTypeCategory.DateTimeOffset or SqlTypeCategory.DateTime2 or SqlTypeCategory.DateTime or SqlTypeCategory.SmallDateTime or SqlTypeCategory.Date;
+
+        private static int? KnownOffsetMinutes(ScalarExpression expression)
+        {
+            while (expression is ParenthesisExpression parenthesized)
+            {
+                expression = parenthesized.Expression;
+            }
+
+            return expression switch
+            {
+                FunctionCall { CallTarget: null, Parameters: [_, var offset] } call
+                    when call.FunctionName.Value.Equals("TODATETIMEOFFSET", StringComparison.OrdinalIgnoreCase)
+                        || call.FunctionName.Value.Equals("SWITCHOFFSET", StringComparison.OrdinalIgnoreCase) => OffsetArgumentMinutes(offset),
+                CastCall { DataType: SqlDataTypeReference { SqlDataTypeOption: SqlDataTypeOption.DateTimeOffset }, Parameter: StringLiteral text } => TrailingOffsetMinutes(text.Value),
+                ConvertCall { Style: null, DataType: SqlDataTypeReference { SqlDataTypeOption: SqlDataTypeOption.DateTimeOffset }, Parameter: StringLiteral text } => TrailingOffsetMinutes(text.Value),
+                _ => null,
+            };
+        }
+
+        private static int? OffsetArgumentMinutes(ScalarExpression expression) => expression switch
+        {
+            StringLiteral text => OffsetTextMinutes(text.Value),
+            IntegerLiteral number => int.TryParse(number.Value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var minutes) ? minutes : null,
+            UnaryExpression { UnaryExpressionType: UnaryExpressionType.Negative, Expression: IntegerLiteral number } =>
+                int.TryParse(number.Value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var minutes) ? -minutes : null,
+            _ => null,
+        };
+
+        private static int? TrailingOffsetMinutes(string text) =>
+            TrailingOffset.Match(text) is { Success: true } match ? OffsetTextMinutes(match.Value) : null;
+
+        private static int? OffsetTextMinutes(string text)
+        {
+            if (OffsetText.Match(text) is not { Success: true } match
+                || !int.TryParse(match.Groups[2].Value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var hours)
+                || !int.TryParse(match.Groups[3].Value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var minutes))
+            {
+                return null;
+            }
+
+            var total = hours * 60 + minutes;
+            return match.Groups[1].Value == "-" ? -total : total;
+        }
+
+        private static readonly HashSet<string> UtcBoundaryUnits = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "YEAR", "YY", "YYYY", "QUARTER", "QQ", "Q", "MONTH", "MM", "M", "DAYOFYEAR", "DY", "Y", "DAY", "DD", "D", "WEEK", "WK", "WW", "WEEKDAY", "DW", "W",
+        };
+
+        [System.Text.RegularExpressions.GeneratedRegex(@"^\s*([+-])?(\d{1,2}):(\d{2})\s*$")]
+        private static partial System.Text.RegularExpressions.Regex OffsetText { get; }
+
+        [System.Text.RegularExpressions.GeneratedRegex(@"[+-]\d{1,2}:\d{2}\s*$")]
+        private static partial System.Text.RegularExpressions.Regex TrailingOffset { get; }
+
             other is IntegerLiteral { Value: "1" }
             && call is FunctionCall { CallTarget: null, Parameters: [var argument] } function
             && function.FunctionName.Value.Equals("ISNUMERIC", StringComparison.OrdinalIgnoreCase)
