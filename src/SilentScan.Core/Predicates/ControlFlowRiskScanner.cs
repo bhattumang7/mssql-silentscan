@@ -906,6 +906,9 @@ public static partial class ControlFlowRiskScanner
                 ("REPLICATE", [_, var count]) when IsNegativeLiteral(count) => (count, "1"),
                 ("STUFF", [_, var start, _, _]) when start is IntegerLiteral { Value: "0" } || IsNegativeLiteral(start) => (start, "1"),
                 ("STUFF", [_, _, var length, _]) when IsNegativeLiteral(length) => (length, "1"),
+                ("STUFF", [var text, IntegerLiteral { Value: var startText } start, _, _])
+                    when long.TryParse(startText, out var startValue)
+                        && startValue > MaximumStuffInputLength(text, walker) => (start, "1"),
                 _ => ((ScalarExpression?)null, ""),
             };
 
@@ -922,6 +925,25 @@ public static partial class ControlFlowRiskScanner
                 RewritableFragmentText: GlobalReadAfterResetDetector.TextOf(literal, literal),
                 FragmentOffsetInModule: walker.OffsetInCurrentModule(literal),
                 ReplacementFragmentText: offending.Item2));
+        }
+
+        private long MaximumStuffInputLength(ScalarExpression text, ModuleWalker walker)
+        {
+            if (text is StringLiteral literal)
+            {
+                return literal.Value.Any(char.IsSurrogate) ? long.MaxValue : literal.Value.Length;
+            }
+
+            return TypeOf(text, walker) is
+            {
+                Category: SqlTypeCategory.Char or SqlTypeCategory.VarChar or SqlTypeCategory.NChar or SqlTypeCategory.NVarChar
+                    or SqlTypeCategory.Binary or SqlTypeCategory.VarBinary,
+                IsMax: false,
+                LengthKnown: true,
+                Length: { } declared and > 0,
+            }
+                ? declared
+                : long.MaxValue;
         }
 
         private static bool IsNegativeLiteral(ScalarExpression expression) =>

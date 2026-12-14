@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>String Function NULL For Literal Argument - SilentScan rules</title>
-<meta name="description" content="SPACE or REPLICATE with a negative literal count, or STUFF with a literal start below 1 or a negative literal length - the call returns NULL with no error (oracle-confirmed on SQL Server 2022 and 2025).">
+<meta name="description" content="SPACE or REPLICATE with a negative literal count, or STUFF with a literal start below 1, a literal start past the end of its input, or a negative literal length - the call returns NULL with no error (oracle-confirmed on SQL Server 2022 and 2025).">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="../apple-touch-icon.png">
 <meta name="theme-color" content="#08090c" media="(prefers-color-scheme: dark)">
@@ -272,7 +272,7 @@ footer { margin-top: 4rem; padding-top: 1.4rem; border-top: 1px solid var(--edge
   <p class="rule-key"><code>silentscan/correctness/string-function-null-for-literal-argument</code></p>
   <p class="tagline">A medium-confidence or low-confidence finding of this same rule links here too - only the finding's certainty differs, not the underlying issue.</p>
   <h2>Why is this an issue?</h2>
-  <p class="rationale">SPACE or REPLICATE with a negative literal count, or STUFF with a literal start below 1 or a negative literal length - the call returns NULL with no error (oracle-confirmed on SQL Server 2022 and 2025). Fires when SPACE of a negative count; REPLICATE a negative number of times; STUFF starts at position 0; STUFF deletes a negative length. Never fires when a zero count gives an empty string; a valid start and length; COALESCE supplies a value for the NULL; the NULL is replaced.</p>
+  <p class="rationale">SPACE or REPLICATE with a negative literal count, or STUFF with a literal start below 1, a literal start past the end of its input, or a negative literal length - the call returns NULL with no error (oracle-confirmed on SQL Server 2022 and 2025). Fires when SPACE of a negative count; REPLICATE a negative number of times; STUFF starts at position 0; STUFF deletes a negative length; STUFF starts past the end of a literal text; STUFF starts well past the end of a literal text; STUFF starts past the declared length of a bounded character or binary expression; STUFF starts past the declared length of its input and the replacement is a MAX type. Never fires when a zero count gives an empty string; a valid start and length; the start is the last position of a literal text; the start is the declared length of the input, which can hold a character there; the input is a MAX type, whose length is not bounded; COALESCE supplies a value for the NULL; the NULL is replaced.</p>
   <p class="rationale"><code>SPACE</code> and <code>REPLICATE</code> with a negative count, and <code>STUFF</code> with a start below 1 or a negative length, return NULL with no error. The NULL then spreads through concatenation and is stored or compared as unknown. A start of 0 is the usual sign of a zero-based index.</p>
   <h2>How can I fix it?</h2>
   <p class="rationale">Pass a count of 0 or more, and a STUFF start of 1 or more.</p>
