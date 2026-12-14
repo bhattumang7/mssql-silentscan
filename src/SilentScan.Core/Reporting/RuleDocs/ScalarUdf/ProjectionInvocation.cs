@@ -20,6 +20,8 @@ internal static class ProjectionInvocation
             fails an inlining precondition - that per-row invocation forces the entire surrounding
             plan serial, so a query that would otherwise parallelize across a large table runs
             single-threaded purely because of one function call in its projection.
+            A CLR scalar function without data access is the exception: it runs per row but leaves
+            the plan parallel.
 
             Brent Ozar's benchmark of exactly this shape - a scalar UDF concatenating and
             NULL-coalescing two string columns in a SELECT list, nothing in a WHERE clause at all -

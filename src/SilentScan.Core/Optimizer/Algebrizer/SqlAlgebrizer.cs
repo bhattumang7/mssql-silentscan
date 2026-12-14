@@ -1291,7 +1291,9 @@ public static class SqlAlgebrizer
                     func.Parameters.Count > 0 ? BindScalar(func.Parameters[0], ctx, scope) : null,
                     func.UniqueRowFilter == UniqueRowFilter.Distinct),
             FunctionCall func => new ScaIntrinsic(
-                func.FunctionName.Value,
+                func.CallTarget is MultiPartIdentifierCallTarget { MultiPartIdentifier.Identifiers: [var schema] }
+                    ? $"{schema.Value}.{func.FunctionName.Value}"
+                    : func.FunctionName.Value,
                 EquatableList.From(func.Parameters.Select(p => BindScalar(p, ctx, scope))),
                 RejectsNullArguments: false),
             NextValueForExpression nv => new ScaIntrinsic(

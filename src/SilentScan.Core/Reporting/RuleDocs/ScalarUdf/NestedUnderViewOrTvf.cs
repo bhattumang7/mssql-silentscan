@@ -17,6 +17,7 @@ internal static class NestedUnderViewOrTvf
             and, when the function isn't provably inlineable, the forced-serial plan - is inherited
             by every query that touches the view, regardless of how many layers of views sit between
             the final caller and the function call.
+            A CLR function without data access inherits only the per-row cost, not a serial plan.
 
             This is easy to miss for the same reason the TVF-fence nesting case is: the query that
             finally pays the cost reads `SELECT ... FROM dbo.vw_LineItemPricing WHERE

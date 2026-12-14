@@ -94,7 +94,22 @@ public static class MergeAndApplyAlgebrizer
         }
     }
 
-    public static bool ContainsNonInlineableScalarUdf(ScalarOp expr, DatabaseCatalog catalog)
+    public static bool ContainsNonInlineableScalarUdf(ScalarOp expr, DatabaseCatalog catalog) =>
+        ContainsScalarUdf(expr, catalog, info => info.EngineIsInlineable == false);
+
+    public static bool ContainsClrScalarUdfWithDataAccess(ScalarOp expr, DatabaseCatalog catalog) =>
+        ContainsScalarUdf(expr, catalog, IsClrWithDataAccess);
+
+    public static bool TreeContainsNonInlineableScalarUdf(RelOp op, DatabaseCatalog catalog) =>
+        TreeContainsScalarUdf(op, catalog, info => info.EngineIsInlineable == false);
+
+    public static bool TreeContainsClrScalarUdfWithDataAccess(RelOp op, DatabaseCatalog catalog) =>
+        TreeContainsScalarUdf(op, catalog, IsClrWithDataAccess);
+
+    private static bool IsClrWithDataAccess(ScalarUdfInfo info) =>
+        info is { Kind: ScalarUdfKind.Clr, ClrDataAccess: true };
+
+    private static bool ContainsScalarUdf(ScalarOp expr, DatabaseCatalog catalog, Func<ScalarUdfInfo, bool> matches)
     {
         ArgumentNullException.ThrowIfNull(expr);
         ArgumentNullException.ThrowIfNull(catalog);
@@ -102,43 +117,43 @@ public static class MergeAndApplyAlgebrizer
         switch (expr)
         {
             case ScaIntrinsic fn:
-                if (catalog.TryGetScalarUdfInfo(fn.FunctionName, out var udfInfo) && udfInfo is not null && udfInfo.EngineIsInlineable == false)
+                if (catalog.TryGetScalarUdfInfo(fn.FunctionName, out var udfInfo) && udfInfo is not null && matches(udfInfo))
                 {
                     return true;
                 }
 
-                return fn.Arguments.Any(a => ContainsNonInlineableScalarUdf(a, catalog));
+                return fn.Arguments.Any(a => ContainsScalarUdf(a, catalog, matches));
 
             case ScaLogical log:
-                return log.Children.Any(c => ContainsNonInlineableScalarUdf(c, catalog));
+                return log.Children.Any(c => ContainsScalarUdf(c, catalog, matches));
 
             case ScaComp cmp:
-                return ContainsNonInlineableScalarUdf(cmp.Left, catalog) || ContainsNonInlineableScalarUdf(cmp.Right, catalog);
+                return ContainsScalarUdf(cmp.Left, catalog, matches) || ContainsScalarUdf(cmp.Right, catalog, matches);
 
             case ScaConvert cv:
-                return ContainsNonInlineableScalarUdf(cv.Child, catalog);
+                return ContainsScalarUdf(cv.Child, catalog, matches);
 
             case ScaCase cs:
-                return (cs.Else is not null && ContainsNonInlineableScalarUdf(cs.Else, catalog))
-                    || cs.Branches.Any(b => ContainsNonInlineableScalarUdf(b.When, catalog) || ContainsNonInlineableScalarUdf(b.Then, catalog));
+                return (cs.Else is not null && ContainsScalarUdf(cs.Else, catalog, matches))
+                    || cs.Branches.Any(b => ContainsScalarUdf(b.When, catalog, matches) || ContainsScalarUdf(b.Then, catalog, matches));
 
             default:
                 return false;
         }
     }
 
-    public static bool TreeContainsNonInlineableScalarUdf(RelOp op, DatabaseCatalog catalog) => op switch
+    private static bool TreeContainsScalarUdf(RelOp op, DatabaseCatalog catalog, Func<ScalarUdfInfo, bool> matches) => op switch
     {
-        RelSelect sel => ContainsNonInlineableScalarUdf(sel.Predicate, catalog) || TreeContainsNonInlineableScalarUdf(sel.Child, catalog),
-        RelProject proj => proj.Assignments.Any(a => ContainsNonInlineableScalarUdf(a.Expression, catalog)) || TreeContainsNonInlineableScalarUdf(proj.Child, catalog),
-        RelJoin join => (join.ResidualPredicate is not null && ContainsNonInlineableScalarUdf(join.ResidualPredicate, catalog))
-            || TreeContainsNonInlineableScalarUdf(join.Left, catalog)
-            || TreeContainsNonInlineableScalarUdf(join.Right, catalog),
-        RelGroupBy gb => TreeContainsNonInlineableScalarUdf(gb.Child, catalog),
-        RelSort sort => TreeContainsNonInlineableScalarUdf(sort.Child, catalog),
-        RelSequenceProject seq => TreeContainsNonInlineableScalarUdf(seq.Child, catalog),
-        RelTop top => TreeContainsNonInlineableScalarUdf(top.Child, catalog),
-        RelUnionAll union => TreeContainsNonInlineableScalarUdf(union.Left, catalog) || TreeContainsNonInlineableScalarUdf(union.Right, catalog),
+        RelSelect sel => ContainsScalarUdf(sel.Predicate, catalog, matches) || TreeContainsScalarUdf(sel.Child, catalog, matches),
+        RelProject proj => proj.Assignments.Any(a => ContainsScalarUdf(a.Expression, catalog, matches)) || TreeContainsScalarUdf(proj.Child, catalog, matches),
+        RelJoin join => (join.ResidualPredicate is not null && ContainsScalarUdf(join.ResidualPredicate, catalog, matches))
+            || TreeContainsScalarUdf(join.Left, catalog, matches)
+            || TreeContainsScalarUdf(join.Right, catalog, matches),
+        RelGroupBy gb => TreeContainsScalarUdf(gb.Child, catalog, matches),
+        RelSort sort => TreeContainsScalarUdf(sort.Child, catalog, matches),
+        RelSequenceProject seq => TreeContainsScalarUdf(seq.Child, catalog, matches),
+        RelTop top => TreeContainsScalarUdf(top.Child, catalog, matches),
+        RelUnionAll union => TreeContainsScalarUdf(union.Left, catalog, matches) || TreeContainsScalarUdf(union.Right, catalog, matches),
         _ => false,
     };
 }

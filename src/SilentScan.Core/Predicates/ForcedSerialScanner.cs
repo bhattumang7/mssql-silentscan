@@ -126,6 +126,14 @@ public static class ForcedSerialScanner
             node.Accept(new LimitedStatementCollector(_statementsLimitedToOneDegree, _statements, databaseLimitsToOneDegree));
         }
 
+        public void OnEnterProcedureOrFunctionBody(ProcedureStatementBodyBase node, ModuleWalker walker)
+        {
+            if (node is FunctionStatementBody { ReturnType: TableValuedFunctionReturnType { DeclareTableVariableBody.VariableName: { } returned } })
+            {
+                _tableVariableNames.Add(returned.Value);
+            }
+        }
+
         public void OnEnterDeclareTableVariableStatement(DeclareTableVariableStatement node, ModuleWalker walker) =>
             _tableVariableNames.Add(node.Body.VariableName.Value);
 
@@ -369,7 +377,7 @@ public static class ForcedSerialScanner
 
         public void OnEnterFunctionCall(FunctionCall node, ModuleWalker walker)
         {
-            if (IntrinsicForcesSerial(node) && (NonParallelizableIntrinsicFunctionNames.Contains(node.FunctionName.Value) || IsSerialSessionContext(node, walker.CurrentProcScope)))
+            if (node.CallTarget is null && IntrinsicForcesSerial(node) && (NonParallelizableIntrinsicFunctionNames.Contains(node.FunctionName.Value) || IsSerialSessionContext(node, walker.CurrentProcScope)))
             {
                 Findings.Add(new ForcedSerialFinding(
                     ForcedSerialFindingKind.NonParallelizableIntrinsic, sourcePath, sourcePath,

@@ -23,6 +23,9 @@ internal static class PredicateInvocation
             surrounding query plan serial - SQL Server cannot parallelize a plan that contains a
             non-inlined scalar UDF call, so a query that would otherwise get a parallel plan on a
             large table runs single-threaded end to end because of one function call in a predicate.
+            A CLR scalar function is never inlined, but it forces the plan serial only when it has
+            data access; a CLR function without data access still runs per row and leaves the plan
+            parallel.
 
             This is deliberately reported independently from a syntactic function-wrapped-column
             finding on the same predicate: the two are different claims backed by different

@@ -19,7 +19,9 @@ internal static class SchemaDependency
             definition. A DEFAULT is narrower: it fires only on an INSERT that does not supply the
             column, and oracle-confirmed it forces only that INSERT plan serial - SELECT and UPDATE
             plans on the same table stay parallel-capable. None of this depends on whether the
-            function is provably inlineable at that engine version.
+            function is provably inlineable at that engine version. A CLR function without data
+            access is the exception to the serial effect: it still runs per row, but no plan on the
+            table is forced serial because of it.
 
             One exception keeps the DEFAULT case honest: a default that calls a schema-bound,
             deterministic function that reads no table is evaluated once per statement, not once

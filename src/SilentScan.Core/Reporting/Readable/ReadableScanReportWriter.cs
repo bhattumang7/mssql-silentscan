@@ -543,7 +543,7 @@ public static class ReadableScanReportWriter
 
         yield return new ReadableBlock.Heading(level, $"Scalar UDF calls ({report.Find<ScalarUdfFinding>(nameof(ScalarUdfScanner)).Count})");
         yield return new ReadableBlock.Paragraph(
-            "A scalar UDF executes once per row wherever it's called; pre-2019 (or on any engine when it proves non-inlineable) it also forces the whole plan serial. A predicate-context call additionally loses sargability, and a call reached through a view/iTVF's own expansion inherits the same cost invisibly at every consumer. Predicate-context and lineage-inherited calls are listed first; a call the engine itself inlines (2019+ FROID) is noted but ranked no higher than Unknown/NotInlineable ones.");
+            "A scalar UDF executes once per row wherever it's called; pre-2019 (or on any engine when a T-SQL function proves non-inlineable, or a CLR function has data access) it also forces the whole plan serial; a CLR function without data access runs per row but leaves the plan parallel. A predicate-context call additionally loses sargability, and a call reached through a view/iTVF's own expansion inherits the same cost invisibly at every consumer. Predicate-context and lineage-inherited calls are listed first; a call the engine itself inlines (2019+ FROID) is noted but ranked no higher than Unknown/NotInlineable ones.");
 
         foreach (var group in report.Find<ScalarUdfFinding>(nameof(ScalarUdfScanner))
             .GroupBy(f => f.Kind)

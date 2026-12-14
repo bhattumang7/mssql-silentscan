@@ -70,6 +70,16 @@ public sealed class ForcedSerialScannerTests
     }
 
     [Fact]
+    public void TableVariable_ReturnTableOfMultiStatementFunction_InsertTarget_Fires()
+    {
+        var findings = Scan("CREATE FUNCTION dbo.F() RETURNS @r TABLE (Id INT) AS BEGIN INSERT INTO @r (Id) SELECT Id FROM dbo.T; RETURN; END");
+
+        var finding = Assert.Single(findings);
+        Assert.Equal(ForcedSerialFindingKind.TableVariableModification, finding.Kind);
+        Assert.Equal("@r", finding.DetailText);
+    }
+
+    [Fact]
     public void TableVariable_UpdateTarget_Fires()
     {
         var findings = Scan("DECLARE @t TABLE (Id INT, Val INT); UPDATE @t SET Val = 1;");
@@ -306,6 +316,14 @@ public sealed class ForcedSerialScannerTests
         var finding = Assert.Single(findings);
         Assert.Equal(ForcedSerialFindingKind.NonParallelizableIntrinsic, finding.Kind);
         Assert.Equal("OBJECT_ID", finding.DetailText);
+    }
+
+    [Fact]
+    public void Intrinsic_NameReusedBySchemaQualifiedUserFunction_NeverFires()
+    {
+        var findings = Scan("SELECT Id FROM dbo.T WHERE dbo.OBJECT_ID(Id) IS NOT NULL;");
+
+        Assert.Empty(findings);
     }
 
     [Fact]

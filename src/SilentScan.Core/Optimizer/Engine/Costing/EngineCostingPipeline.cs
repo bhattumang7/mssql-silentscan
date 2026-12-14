@@ -16,6 +16,7 @@ public enum EngineNonParallelReason
     MaxDopOne,
     TableVariableModification,
     NonInlineableScalarUdf,
+    ClrScalarUdfWithDataAccess,
     NonParallelIntrinsic,
     FastForwardCursor,
     TraceFlag8687,
@@ -70,6 +71,11 @@ public static class EngineCostingPipeline
         if (MergeAndApplyAlgebrizer.TreeContainsNonInlineableScalarUdf(root, catalog))
         {
             return EngineNonParallelReason.NonInlineableScalarUdf;
+        }
+
+        if (MergeAndApplyAlgebrizer.TreeContainsClrScalarUdfWithDataAccess(root, catalog))
+        {
+            return EngineNonParallelReason.ClrScalarUdfWithDataAccess;
         }
 
         var effectiveCompatLevel = StatementHints.CompatibilityLevelOverride(hintList) ?? ctx.CompatibilityLevel;
