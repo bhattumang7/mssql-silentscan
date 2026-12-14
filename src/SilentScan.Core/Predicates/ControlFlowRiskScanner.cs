@@ -1262,28 +1262,6 @@ public static partial class ControlFlowRiskScanner
                 ReplacementFragmentText: $"SWITCHOFFSET({value}, {offset})"));
         }
 
-        private void InspectIsNumericFilter(BooleanComparisonExpression node, ModuleWalker walker)
-        {
-            if (node.ComparisonType != BooleanComparisonType.Equals
-                || (IsNumericCall(node.FirstExpression, node.SecondExpression) ?? IsNumericCall(node.SecondExpression, node.FirstExpression)) is not { } argument
-                || TypeOf(argument, walker) is not { IsStringFamily: true }
-                || argument is not ColumnReferenceExpression)
-            {
-                return;
-            }
-
-            var text = GlobalReadAfterResetDetector.TextOf(argument, argument);
-            Findings.Add(new ControlFlowRiskFinding(
-                ControlFlowRiskFindingKind.IsNumericAcceptsNonNumbers,
-                CurrentModule(walker), sourcePath, node.StartLine, node.StartColumn,
-                $"ISNUMERIC also accepts currency signs, separators and signs, so this keeps values of '{text}' that are not numbers.",
-                FindingConfidence.Medium,
-                RewritableFragmentText: GlobalReadAfterResetDetector.TextOf(node, node),
-                FragmentOffsetInModule: walker.OffsetInCurrentModule(node),
-                ReplacementFragmentText: $"TRY_CONVERT(FLOAT, {text}) IS NOT NULL"));
-        }
-
-        private static ScalarExpression? IsNumericCall(ScalarExpression call, ScalarExpression other) =>
         private void InspectDateDiffUtcBoundaries(FunctionCall node, ModuleWalker walker)
         {
             var first = node.Parameters[1];
@@ -1369,6 +1347,28 @@ public static partial class ControlFlowRiskScanner
         [System.Text.RegularExpressions.GeneratedRegex(@"[+-]\d{1,2}:\d{2}\s*$")]
         private static partial System.Text.RegularExpressions.Regex TrailingOffset { get; }
 
+        private void InspectIsNumericFilter(BooleanComparisonExpression node, ModuleWalker walker)
+        {
+            if (node.ComparisonType != BooleanComparisonType.Equals
+                || (IsNumericCall(node.FirstExpression, node.SecondExpression) ?? IsNumericCall(node.SecondExpression, node.FirstExpression)) is not { } argument
+                || TypeOf(argument, walker) is not { IsStringFamily: true }
+                || argument is not ColumnReferenceExpression)
+            {
+                return;
+            }
+
+            var text = GlobalReadAfterResetDetector.TextOf(argument, argument);
+            Findings.Add(new ControlFlowRiskFinding(
+                ControlFlowRiskFindingKind.IsNumericAcceptsNonNumbers,
+                CurrentModule(walker), sourcePath, node.StartLine, node.StartColumn,
+                $"ISNUMERIC also accepts currency signs, separators and signs, so this keeps values of '{text}' that are not numbers.",
+                FindingConfidence.Medium,
+                RewritableFragmentText: GlobalReadAfterResetDetector.TextOf(node, node),
+                FragmentOffsetInModule: walker.OffsetInCurrentModule(node),
+                ReplacementFragmentText: $"TRY_CONVERT(FLOAT, {text}) IS NOT NULL"));
+        }
+
+        private static ScalarExpression? IsNumericCall(ScalarExpression call, ScalarExpression other) =>
             other is IntegerLiteral { Value: "1" }
             && call is FunctionCall { CallTarget: null, Parameters: [var argument] } function
             && function.FunctionName.Value.Equals("ISNUMERIC", StringComparison.OrdinalIgnoreCase)
@@ -1879,16 +1879,11 @@ public static partial class ControlFlowRiskScanner
         }
 
 
-        private void InspectBranchMerge(ScalarExpression node, IReadOnlyList<ScalarExpression> branches, ModuleWalker walker)
+        private List<(ScalarExpression Expression, SqlType Type)>? TypedBranches(IReadOnlyList<ScalarExpression> branches, ModuleWalker walker)
         {
             var typed = new List<(ScalarExpression Expression, SqlType Type)>();
-            foreach (var branch in branches)
+            foreach (var branch in branches.Where(branch => branch is not NullLiteral))
             {
-                if (branch is NullLiteral)
-                {
-                    continue;
-                }
-
                 var type = branch switch
                 {
                     ColumnReferenceExpression column => ColumnTypeOf(column, walker),
@@ -1898,10 +1893,20 @@ public static partial class ControlFlowRiskScanner
                 };
                 if (type is null)
                 {
-                    return;
+                    return null;
                 }
 
                 typed.Add((branch, type));
+            }
+
+            return typed;
+        }
+
+        private void InspectBranchMerge(ScalarExpression node, IReadOnlyList<ScalarExpression> branches, ModuleWalker walker)
+        {
+            if (TypedBranches(branches, walker) is not { } typed)
+            {
+                return;
             }
 
             if (typed.Count < 2 || ExpressionTypeInferencer.MergeBranchTypes(typed.Select(t => (t.Expression, (SqlType?)t.Type))) is not { } merged)
