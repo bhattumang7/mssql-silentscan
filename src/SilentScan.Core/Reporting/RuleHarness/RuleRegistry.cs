@@ -25,6 +25,7 @@ public static class RuleRegistry
         new RegexpReplaceBackreferenceRule(),
         new RegexpDefaultCaseSensitiveOnCiColumnRule(),
         new RegexpAccentInsensitiveColumnRule(),
+        new WeightlessLiteralRule(),
         new StringConcatNullRule(),
         new TvfCallArgumentMismatchRule(),
         new ParameterReassignmentPredicateRule(),

@@ -179,6 +179,7 @@ public static class SarifRuleCatalog
     public const string RegexpReplaceDollarBackreferenceRuleId = FindingRuleIds.RegexpReplaceDollarBackreferenceRuleId;
     public const string RegexpReplaceMissingGroupRuleId = FindingRuleIds.RegexpReplaceMissingGroupRuleId;
     public const string RegexpDefaultCaseSensitiveOnCiColumnRuleId = FindingRuleIds.RegexpDefaultCaseSensitiveOnCiColumnRuleId;
+    public const string WeightlessLiteralRuleId = FindingRuleIds.WeightlessLiteralRuleId;
     public const string RegexpAccentInsensitiveColumnRuleId = FindingRuleIds.RegexpAccentInsensitiveColumnRuleId;
     public const string StringConcatNullRuleId = FindingRuleIds.StringConcatNullRuleId;
     public const string SecurityPredicateIndexRuleId = FindingRuleIds.SecurityPredicateIndexRuleId;

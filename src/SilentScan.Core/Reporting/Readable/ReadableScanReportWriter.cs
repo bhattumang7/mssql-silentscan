@@ -159,6 +159,7 @@ public static class ReadableScanReportWriter
         blocks.AddRange(RegexpReplaceDollarBackreference(report, headingLevel, pathBase));
         blocks.AddRange(RegexpDefaultCaseSensitiveOnCiColumn(report, headingLevel, pathBase));
         blocks.AddRange(RegexpAccentInsensitiveColumn(report, headingLevel, pathBase));
+        blocks.AddRange(WeightlessLiteral(report, headingLevel, pathBase));
         blocks.AddRange(StringConcatNull(report, headingLevel, pathBase));
         blocks.AddRange(SecurityPredicateIndex(report, headingLevel, pathBase));
         blocks.AddRange(DynamicSql(report, headingLevel, pathBase, verbosity));
@@ -231,6 +232,7 @@ public static class ReadableScanReportWriter
         AddCount(counts, "REGEXP_REPLACE backreference that does not substitute", report.Find<RegexpReplaceBackreferenceFinding>(nameof(RegexpReplaceBackreferenceScanner)).Count);
         AddCount(counts, "REGEXP_* call defaults to case-sensitive on a case-insensitive column", report.Find<RegexpDefaultCaseSensitiveOnCiColumnFinding>(nameof(RegexpDefaultCaseSensitiveOnCiColumnScanner)).Count);
         AddCount(counts, "REGEXP_* call on an accent-insensitive column has no accent-insensitive match mode", report.Find<RegexpAccentInsensitiveColumnFinding>(nameof(RegexpAccentInsensitiveColumnScanner)).Count);
+        AddCount(counts, "Comparison literal made of characters with no collation weight", report.Find<WeightlessLiteralFinding>(nameof(WeightlessLiteralScanner)).Count);
         AddCount(counts, "+ concatenation of a nullable string column with no NULL guard", report.Find<StringConcatNullFinding>(nameof(StringConcatNullScanner)).Count);
         AddCount(counts, "RLS predicate with no supporting index", report.Find<SecurityPredicateIndexFinding>(nameof(SecurityPredicateIndexScanner)).Count);
         AddCount(counts, "NOT IN predicates over a nullable subquery column (correctness trap)", report.Find<NotInNullableSubqueryFinding>(nameof(NotInNullableSubqueryScanner)).Count);
@@ -1684,6 +1686,29 @@ public static class ReadableScanReportWriter
                 Where(f.SourcePath, f.Line, dynamicSqlCallSite: DynamicSqlCallSiteOf(f), pathBase, f.Confidence),
                 f.FunctionName,
                 $"{f.TableQualifiedName}.{f.ColumnName}",
+            })]);
+    }
+
+    private static IEnumerable<ReadableBlock> WeightlessLiteral(ScanReport report, int level, string? pathBase)
+    {
+        if (report.Find<WeightlessLiteralFinding>(nameof(WeightlessLiteralScanner)).Count == 0)
+        {
+            yield break;
+        }
+
+        yield return new ReadableBlock.Heading(level, $"Comparison literal made of characters with no collation weight ({report.Find<WeightlessLiteralFinding>(nameof(WeightlessLiteralScanner)).Count})");
+        yield return new ReadableBlock.Paragraph(
+            "A string column is compared with a literal containing characters that carry no sort weight under the column's collation version (every supplementary character such as an emoji under a version 80 collation, plus many other characters). The engine skips them, so the literal also equals the empty string and any other literal made only of such characters.");
+
+        yield return new ReadableBlock.Paragraph(RuleDocSite.Url(SarifRuleCatalog.WeightlessLiteralRuleId));
+        yield return new ReadableBlock.Table(
+            [WhereHeader, "Comparison", ColumnHeader, "Collation"],
+            [.. report.Find<WeightlessLiteralFinding>(nameof(WeightlessLiteralScanner)).Select(f => new List<string>
+            {
+                Where(f.SourcePath, f.Line, dynamicSqlCallSite: DynamicSqlCallSiteOf(f), pathBase, f.Confidence),
+                f.Comparison,
+                $"{f.TableQualifiedName}.{f.ColumnName}",
+                f.CollationName,
             })]);
     }
 

@@ -176,6 +176,15 @@ internal sealed class RegexpAccentInsensitiveColumnRule : IPerFileRule
     public IReadOnlyList<IFinding> HarvestFindings(SqlParseResult parseResult, RuleContext context, object? state, IModuleRule moduleRule) => RegexpAccentInsensitiveColumnScanner.Harvest((RegexpAccentInsensitiveColumnScanner.Rule)moduleRule);
 }
 
+internal sealed class WeightlessLiteralRule : IPerFileRule
+{
+    public string Id => "WeightlessLiteralScanner";
+    public DynamicSqlApplicability DynamicSql => DynamicSqlApplicability.Always;
+    public IReadOnlyList<IFinding> Scan(SqlParseResult parseResult, RuleContext context, object? state) => WeightlessLiteralScanner.Scan(parseResult, context.Catalog);
+    public IModuleRule CreateModuleRule(SqlParseResult parseResult, RuleContext context, object? state) => WeightlessLiteralScanner.CreateRule(parseResult.SourcePath);
+    public IReadOnlyList<IFinding> HarvestFindings(SqlParseResult parseResult, RuleContext context, object? state, IModuleRule moduleRule) => WeightlessLiteralScanner.Harvest((WeightlessLiteralScanner.Rule)moduleRule);
+}
+
 internal sealed class StringConcatNullRule : IPerFileRule
 {
     public string Id => "StringConcatNullScanner";

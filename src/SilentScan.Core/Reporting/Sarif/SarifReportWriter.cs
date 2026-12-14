@@ -137,6 +137,7 @@ public static class SarifReportWriter
         results.AddRange(report.Find<RegexpReplaceBackreferenceFinding>("RegexpReplaceBackreferenceScanner").Select(ToResult));
         results.AddRange(report.Find<RegexpDefaultCaseSensitiveOnCiColumnFinding>("RegexpDefaultCaseSensitiveOnCiColumnScanner").Select(ToResult));
         results.AddRange(report.Find<RegexpAccentInsensitiveColumnFinding>("RegexpAccentInsensitiveColumnScanner").Select(ToResult));
+        results.AddRange(report.Find<WeightlessLiteralFinding>("WeightlessLiteralScanner").Select(ToResult));
         results.AddRange(report.Find<StringConcatNullFinding>("StringConcatNullScanner").Select(ToResult));
         results.AddRange(report.Find<SecurityPredicateIndexFinding>("SecurityPredicateIndexScanner").Select(ToResult));
         results.AddRange(report.Find<MissingStatisticsFinding>("MissingStatisticsScanner").Select(ToResult));
@@ -841,6 +842,15 @@ public static class SarifReportWriter
         var ruleId = SarifRuleCatalog.RuleId(SarifRuleCatalog.RegexpAccentInsensitiveColumnRuleId, finding.Confidence);
         var level = FloorLevelForConfidence(LevelWarning, finding.Confidence);
         var message = $"{finding.FunctionName} on '{finding.TableQualifiedName}.{finding.ColumnName}' loses the column's accent-insensitive collation folding - no REGEXP_* match_type flag restores it, and no error is raised.";
+
+        return BuildResult(ruleId, level, message, finding.SourcePath, finding.Line, finding.Column);
+    }
+
+    private static SarifResult ToResult(WeightlessLiteralFinding finding)
+    {
+        var ruleId = SarifRuleCatalog.RuleId(SarifRuleCatalog.WeightlessLiteralRuleId, finding.Confidence);
+        var level = FloorLevelForConfidence(LevelWarning, finding.Confidence);
+        var message = $"{finding.Comparison} on '{finding.TableQualifiedName}.{finding.ColumnName}' ({finding.CollationName}) compares against a literal whose characters carry no sort weight in this collation, so the engine treats them as absent - the predicate also matches the empty string and any other value made only of such characters, silently.";
 
         return BuildResult(ruleId, level, message, finding.SourcePath, finding.Line, finding.Column);
     }

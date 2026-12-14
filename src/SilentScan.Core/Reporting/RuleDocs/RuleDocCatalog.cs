@@ -54,6 +54,7 @@ public static class RuleDocCatalog
         [WriteLoss.TemporalOffsetDropped.RuleId] = WriteLoss.TemporalOffsetDropped.Content,
         [WriteLoss.SmallDateTimeRounding.RuleId] = WriteLoss.SmallDateTimeRounding.Content,
 
+        [Correctness.WeightlessLiteral.RuleId] = Correctness.WeightlessLiteral.Content,
         [Correctness.NotInNullableSubquery.RuleId] = Correctness.NotInNullableSubquery.Content,
         [Correctness.NonUniqueUpdateSource.RuleId] = Correctness.NonUniqueUpdateSource.Content,
         [Correctness.CheckConstraintPredicateContradiction.RuleId] = Correctness.CheckConstraintPredicateContradiction.Content,
