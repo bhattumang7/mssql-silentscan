@@ -133,6 +133,21 @@ public sealed class TableVariablePspEligibilityOracleTests : EngineDivergenceOra
     }
 
     [Fact]
+    public async Task DeclaredTableVariableReadByTheStatement_CostsTheParameterSensitivePlanTheSameWay()
+    {
+        await SeedDataAsync();
+        await ExecuteAsync("CREATE PROCEDURE dbo.Plain @c INT AS BEGIN SELECT COUNT(*) FROM dbo.Orders o WHERE o.CustomerId = @c; END");
+        await ExecuteAsync("CREATE PROCEDURE dbo.ReadsDeclared @c INT AS BEGIN DECLARE @t TABLE (Id INT NOT NULL PRIMARY KEY); SELECT COUNT(*) FROM dbo.Orders o WHERE o.CustomerId = @c AND EXISTS (SELECT 1 FROM @t i WHERE i.Id = o.Id); END");
+
+        Assert.True(await DispatchedAsync("Plain", "EXEC dbo.Plain @c = {0};"));
+        Assert.False(await DispatchedAsync("ReadsDeclared", "EXEC dbo.ReadsDeclared @c = {0};"));
+
+        var live = await LiveCatalogAsync();
+        var reading = "CREATE PROCEDURE dbo.ReadsDeclared @c INT AS BEGIN DECLARE @t TABLE (Id INT NOT NULL PRIMARY KEY); SELECT COUNT(*) FROM dbo.Orders o WHERE o.CustomerId = @c AND EXISTS (SELECT 1 FROM @t i WHERE i.Id = o.Id); END";
+        Assert.Contains(Scan(reading, live, "dbo.Orders"), f => f.Kind == QueryAntiPatternFindingKind.TableVariablePspSkip);
+    }
+
+    [Fact]
     public async Task TheLongSpellingOfThePspHint_IsNotAHintTheEngineAccepts()
     {
         await SeedDataAsync();
