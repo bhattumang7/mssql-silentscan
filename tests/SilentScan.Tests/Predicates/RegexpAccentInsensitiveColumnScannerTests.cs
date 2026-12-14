@@ -137,4 +137,14 @@ public sealed class RegexpAccentInsensitiveColumnScannerTests
 
         Assert.Equal(fires, findings.Count == 1);
     }
+
+    [Theory]
+    [InlineData("SELECT REGEXP_INSTR(Name, 'cafe') FROM dbo.T;")]
+    [InlineData("SELECT REGEXP_INSTR(Name, 'cafe', 1, 1, 0, 'i') FROM dbo.T;")]
+    public void RegexpInstr_AiColumn_Fires(string sql)
+    {
+        var finding = Assert.Single(Scan(AiTable, sql));
+
+        Assert.Equal("REGEXP_INSTR", finding.FunctionName);
+    }
 }

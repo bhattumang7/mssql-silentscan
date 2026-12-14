@@ -115,8 +115,36 @@ public sealed class RegexpReplaceBackreferenceScannerTests
     [InlineData(@"\((a)", 1)]
     public void CaptureGroupCount_IgnoresParenthesesThatAreNotGroups(string pattern, int groups)
     {
-        var findings = Scan($"SELECT REGEXP_REPLACE('a', '{pattern}', '\\{groups + 1}\\{Math.Max(groups, 0)}');");
+        var findings = Scan($"SELECT REGEXP_REPLACE('a', '{pattern}', '\\{groups + 1}\\{Math.Max(groups, 1)}');");
 
         Assert.Equal($"\\{groups + 1}", Assert.Single(findings).Token);
+    }
+
+    [Theory]
+    [InlineData("(a)", "$0")]
+    [InlineData("a", "$0")]
+    [InlineData("(a)", "[$0] and [$1]")]
+    public void DollarZero_AlwaysFires_BecauseItStaysLiteral(string pattern, string replacement)
+    {
+        var finding = Assert.Single(Scan($"SELECT REGEXP_REPLACE('abc', '{pattern}', '{replacement}');"), f => f.Token == "$0");
+
+        Assert.Equal(RegexpReplaceBackreferenceFindingKind.DollarToken, finding.Kind);
+    }
+
+    [Theory]
+    [InlineData("(a)", @"X\0Y")]
+    [InlineData("a", @"X\0Y")]
+    public void BackslashZero_AlwaysFires_BecauseItIsEmittedLiterally(string pattern, string replacement)
+    {
+        var finding = Assert.Single(Scan($"SELECT REGEXP_REPLACE('abc', '{pattern}', '{replacement}');"));
+
+        Assert.Equal(RegexpReplaceBackreferenceFindingKind.MissingGroup, finding.Kind);
+        Assert.Equal(@"\0", finding.Token);
+    }
+
+    [Fact]
+    public void DoubledBackslashBeforeZero_NeverFires()
+    {
+        Assert.Empty(Scan(@"SELECT REGEXP_REPLACE('abc', '(a)', 'X\\0Y');"));
     }
 }

@@ -1,4 +1,6 @@
 using Microsoft.Data.SqlClient;
+using SilentScan.Core.Parsing;
+using SilentScan.Core.Predicates;
 using SilentScan.Verify;
 using SilentScan.Verify.Deployment;
 
@@ -40,6 +42,23 @@ public sealed class RegexpReplaceDollarBackreferenceEngineFactOracleTests : IAsy
         await connection.OpenAsync();
 
         Assert.Equal("$2-$1def", await ReplaceAsync(connection, "$2-$1"));
+    }
+
+    [Theory]
+    [InlineData("(b)", "<$0>", "a<$0>c")]
+    [InlineData("b", "<$0>", "a<$0>c")]
+    [InlineData("(b)", "<$00>", "a<$00>c")]
+    public async Task DollarZero_PassesThroughLiterallyAndIsReported(string pattern, string replacement, string expected)
+    {
+        await using var connection = new SqlConnection(Options.BuildConnectionString(_databaseName));
+        await connection.OpenAsync();
+
+        await using var command = new SqlCommand($"SELECT REGEXP_REPLACE('abc', '{pattern}', '{replacement}');", connection);
+        Assert.Equal(expected, (string)(await command.ExecuteScalarAsync())!);
+
+        var findings = RegexpReplaceBackreferenceScanner.Scan(
+            SqlScriptParser.ParseText("test.sql", $"SELECT REGEXP_REPLACE('abc', '{pattern}', '{replacement}');"));
+        Assert.Contains(findings, f => f.Kind == RegexpReplaceBackreferenceFindingKind.DollarToken);
     }
 
     [Fact]

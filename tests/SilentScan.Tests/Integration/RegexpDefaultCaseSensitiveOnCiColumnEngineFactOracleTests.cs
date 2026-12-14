@@ -1,4 +1,7 @@
 using Microsoft.Data.SqlClient;
+using SilentScan.Core.Catalog;
+using SilentScan.Core.Parsing;
+using SilentScan.Core.Predicates;
 using SilentScan.Verify;
 using SilentScan.Verify.Deployment;
 
@@ -19,6 +22,8 @@ public sealed class RegexpDefaultCaseSensitiveOnCiColumnEngineFactOracleTests : 
         INSERT INTO dbo.Customer (Name) VALUES ('John'), ('john'), ('JOHN'), ('Mary');
         GO
         """;
+
+    private const string CatalogDdl = "CREATE TABLE dbo.Customer (Name NVARCHAR(40) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL);";
 
     public async Task InitializeAsync()
     {
@@ -79,6 +84,23 @@ public sealed class RegexpDefaultCaseSensitiveOnCiColumnEngineFactOracleTests : 
         await connection.OpenAsync();
 
         Assert.Equal(1, await CountAsync(connection, "REGEXP_LIKE(Name, 'john', 'ic')"));
+    }
+
+    [Theory]
+    [InlineData("REGEXP_INSTR(Name, 'john') > 0", 1)]
+    [InlineData("REGEXP_INSTR(Name, 'john', 1, 1, 0, 'i') > 0", 3)]
+    [InlineData("REGEXP_INSTR(Name, 'john', 1, 1, 0, 'c') > 0", 1)]
+    public async Task RegexpInstr_OnCiColumn_IsCaseSensitiveUnlessTheIFlagIsLast(string predicate, int expected)
+    {
+        await using var connection = new SqlConnection(Options.BuildConnectionString(_databaseName));
+        await connection.OpenAsync();
+
+        Assert.Equal(expected, await CountAsync(connection, predicate));
+
+        var findings = RegexpDefaultCaseSensitiveOnCiColumnScanner.Scan(
+            SqlScriptParser.ParseText("test.sql", $"SELECT * FROM dbo.Customer WHERE {predicate};"),
+            CatalogBuilder.Build([SqlScriptParser.ParseText("schema.sql", CatalogDdl)]));
+        Assert.Equal(expected == 1, findings.Count == 1);
     }
 
     [Theory]

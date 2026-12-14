@@ -424,6 +424,34 @@ public sealed class Tier1RegexpSeekDropsMatchesEngineAgreementTests(ITestOutputH
     }
 
     [Fact]
+    public async Task AlternativesAfterEveryPrefixStop_AreReportedWhereTheServerLosesRows()
+    {
+        List<Shape> shapes =
+        [
+            new("star after a run", string.Empty, "REGEXP_LIKE(Name, '^abc*|d')", true, true),
+            new("class after a run", string.Empty, "REGEXP_LIKE(Name, '^a[bc]|d')", true, true),
+            new("counted once", string.Empty, "REGEXP_LIKE(Name, '^ab{1}|cd')", true, true),
+            new("negated class after a run", string.Empty, "REGEXP_LIKE(Name, '^ab[^c]|d')", true, true),
+            new("leading class", string.Empty, "REGEXP_LIKE(Name, '^[ab]|cd')", true, true),
+            new("leading star class", string.Empty, "REGEXP_LIKE(Name, '^[ab]*c')", true, true),
+            new("leading optional class", string.Empty, "REGEXP_LIKE(Name, '^[ab]?c')", true, true),
+            new("plus after a run", string.Empty, "REGEXP_LIKE(Name, '^ab+|cd')", true, true),
+            new("class range after a run", string.Empty, "REGEXP_LIKE(Name, '^a[b-c]|d')", true, true),
+            new("leading class range", string.Empty, "REGEXP_LIKE(Name, '^[a-b]|cd')", true, true),
+            new("leading optional class range", string.Empty, "REGEXP_LIKE(Name, '^[a-b]?c')", true, true),
+            new("optional class range with a tail after the range", string.Empty, "REGEXP_LIKE(Name, '^[a-c]?d')", true, true),
+            new("negated class with an alternative inside the run", string.Empty, "REGEXP_LIKE(Name, '^ab[^c]|^abd')", false, false),
+            new("negated class alone", string.Empty, "REGEXP_LIKE(Name, '^ab[^c]')", false, false),
+            new("class range with an alternative inside the class", string.Empty, "REGEXP_LIKE(Name, '^[a-c]+|^ab')", false, false),
+        ];
+
+        foreach (var (collation, type) in new[] { ("Latin1_General_100_BIN2", "VARCHAR"), ("Latin1_General_100_CI_AS", "VARCHAR"), ("SQL_Latin1_General_CP1_CI_AS", "NVARCHAR") })
+        {
+            await AssertShapesAsync($"{type}(40) {collation}", CoveringSetup(collation, type, 40, 20000), shapes);
+        }
+    }
+
+    [Fact]
     public async Task UnusualPatterns_ScanFinishesAndReportsNothing()
     {
         List<string> patterns =

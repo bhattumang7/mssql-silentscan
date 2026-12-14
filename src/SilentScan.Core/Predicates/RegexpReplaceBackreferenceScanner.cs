@@ -44,11 +44,7 @@ public static class RegexpReplaceBackreferenceScanner
             }
 
             var groupCount = RegexCaptureGroups.Count(patternLiteral.Value);
-            if (groupCount > 0)
-            {
-                Report(RegexpReplaceBackreferenceFindingKind.DollarToken, FindDollarBackreferenceTokens(replacementLiteral.Value, groupCount), node);
-            }
-
+            Report(RegexpReplaceBackreferenceFindingKind.DollarToken, FindDollarBackreferenceTokens(replacementLiteral.Value, groupCount), node);
             Report(RegexpReplaceBackreferenceFindingKind.MissingGroup, FindMissingGroupTokens(replacementLiteral.Value, groupCount), node);
         }
 
@@ -64,7 +60,7 @@ public static class RegexpReplaceBackreferenceScanner
             while (i >= 0 && i + 1 < replacement.Length)
             {
                 var next = replacement[i + 1];
-                if (char.IsAsciiDigit(next) && next - '0' > groupCount)
+                if (char.IsAsciiDigit(next) && (next == '0' || next - '0' > groupCount))
                 {
                     tokens.Add(replacement.Substring(i, 2));
                 }
@@ -102,7 +98,7 @@ public static class RegexpReplaceBackreferenceScanner
                 }
 
                 var digits = replacement[digitsStart..digitsEnd];
-                if (int.TryParse(digits, out var groupNumber) && groupNumber >= 1 && groupNumber <= groupCount)
+                if (int.TryParse(digits, out var groupNumber) && groupNumber >= 0 && groupNumber <= groupCount)
                 {
                     var token = "$" + digits;
                     if (!tokens.Contains(token))

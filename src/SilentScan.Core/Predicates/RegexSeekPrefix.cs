@@ -140,7 +140,7 @@ internal static class RegexSeekPrefix
         return pattern[index] == '{' && MayRepeatZeroTimes(pattern, index) ? 2 : 1;
     }
 
-    private static bool IsNegatedClass(string pattern, int open) =>
+    internal static bool IsNegatedClass(string pattern, int open) =>
         open + 1 < pattern.Length && pattern[open + 1] == '^';
 
     private static bool OpensNestedBracket(string pattern, int open) =>

@@ -206,4 +206,18 @@ public sealed class RegexpDefaultCaseSensitiveOnCiColumnScannerTests
 
         Assert.Empty(findings);
     }
+
+    [Theory]
+    [InlineData("SELECT REGEXP_INSTR(Name, 'john') FROM dbo.T;", true)]
+    [InlineData("SELECT REGEXP_INSTR(Name, 'john', 1, 1, 0) FROM dbo.T;", true)]
+    [InlineData("SELECT REGEXP_INSTR(Name, 'john', 1, 1, 0, 'c') FROM dbo.T;", true)]
+    [InlineData("SELECT REGEXP_INSTR(Name, 'john', 1, 1, 0, 'c', 0) FROM dbo.T;", true)]
+    [InlineData("SELECT REGEXP_INSTR(Name, 'john', 1, 1, 0, 'i') FROM dbo.T;", false)]
+    [InlineData("SELECT REGEXP_INSTR(Name, 'john', 1, 1, 0, 'i', 0) FROM dbo.T;", false)]
+    public void RegexpInstr_CiColumn_FiresOnlyWithoutAnIFlag(string sql, bool fires)
+    {
+        var findings = Scan(CiTable, sql);
+
+        Assert.Equal(fires, findings.Count == 1);
+    }
 }

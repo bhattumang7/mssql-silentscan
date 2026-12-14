@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace SilentScan.Core.Predicates;
@@ -62,7 +63,12 @@ internal static partial class RegexSeekRangeGaps
                 : range.LeadingAlphanumerics(range.Atoms.Count - 1);
         }
 
-        return plainClass is { } found && GivesARange(pattern, range, found) ? range.LeadingAlphanumerics(range.Atoms.Count) : null;
+        if (plainClass is null)
+        {
+            return RegexSeekPrefix.IsNegatedClass(pattern, range.StopIndex) ? range.LeadingAlphanumerics(range.Atoms.Count) : null;
+        }
+
+        return GivesARange(pattern, range, plainClass) ? range.LeadingAlphanumerics(range.Atoms.Count) : null;
     }
 
     private static string WithRepeats(RegexSeekRange range, int minimum)
@@ -236,8 +242,38 @@ internal static partial class RegexSeekRangeGaps
             return null;
         }
 
-        var body = pattern[(open + 1)..close];
-        return body.Length > 0 && body.All(char.IsAsciiLetterOrDigit) ? new PlainClass(body, close + 1) : null;
+        return ClassMembers(pattern.AsSpan(open + 1, close - open - 1)) is { Length: > 0 } members ? new PlainClass(members, close + 1) : null;
+    }
+
+    private static string? ClassMembers(ReadOnlySpan<char> body)
+    {
+        var members = new StringBuilder();
+        for (var i = 0; i < body.Length; i++)
+        {
+            if (!char.IsAsciiLetterOrDigit(body[i]))
+            {
+                return null;
+            }
+
+            members.Append(body[i]);
+            if (i + 2 < body.Length && body[i + 1] == '-')
+            {
+                var end = body[i + 2];
+                if (!char.IsAsciiLetterOrDigit(end) || KindOf(end) != KindOf(body[i]) || char.ToLowerInvariant(end) < char.ToLowerInvariant(body[i]))
+                {
+                    return null;
+                }
+
+                members.Append(end);
+                i += 2;
+            }
+            else if (i + 1 < body.Length && body[i + 1] == '-')
+            {
+                return null;
+            }
+        }
+
+        return members.ToString();
     }
 
     private static Quantifier? ParseQuantifier(string pattern, int index)
