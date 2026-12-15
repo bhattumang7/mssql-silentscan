@@ -33,9 +33,9 @@ public static class CartesianJoinScanner
 
     private static readonly IReadOnlyDictionary<string, ResolvedRelation> EmptyResolvedViews = new Dictionary<string, ResolvedRelation>();
 
-    internal sealed class Rule(string sourcePath, DatabaseCatalog catalog, IReadOnlyDictionary<string, ResolvedRelation> views) : IModuleRule
+    internal sealed class Rule(string sourcePath, DatabaseCatalog databaseCatalog, IReadOnlyDictionary<string, ResolvedRelation> views) : VariableTrackingModuleRule(databaseCatalog), IModuleRule
     {
-        private readonly StringComparer identifierComparer = catalog.IdentifierComparer;
+        private readonly StringComparer identifierComparer = databaseCatalog.IdentifierComparer;
 
         private HashSet<string> _pinnedAliases = new(StringComparer.OrdinalIgnoreCase);
 
@@ -43,10 +43,11 @@ public static class CartesianJoinScanner
 
         public void OnEnterSelectStatementScope(SelectStatement node, ModuleWalker walker)
         {
-            var bound = SqlAlgebrizer.Bind(node, catalog);
+            var bound = SqlAlgebrizer.Bind(node, Catalog);
+            bound.ColRefs.VariableTypes = VariableTypes;
             if (bound.Root is not RelUnmodeled)
             {
-                var normalized = QueryNormalizer.Normalize(bound.Root, bound.ColRefs, catalog);
+                var normalized = QueryNormalizer.Normalize(bound.Root, bound.ColRefs, Catalog);
                 _currentStatementContradictory = normalized is RelConstTableGet { RowCount: 0 };
                 return;
             }
@@ -112,7 +113,7 @@ public static class CartesianJoinScanner
             var whereConjuncts = PredicateTreeWalker.FlattenAnd(whereClause?.SearchCondition).ToList();
             _pinnedAliases = new HashSet<string>(
                 allNamed
-                    .Where(named => SingleRowKeyPinning.PinsAtMostOneRow([named], whereConjuncts.Select(conjunct => new PinningConjunct(conjunct)), [], catalog))
+                    .Where(named => SingleRowKeyPinning.PinsAtMostOneRow([named], whereConjuncts.Select(conjunct => new PinningConjunct(conjunct)), [], Catalog))
                     .Select(AliasKey),
                 identifierComparer);
 
@@ -238,8 +239,8 @@ public static class CartesianJoinScanner
             return arms.Count > 1
                 && arms.Exists(arm => IsCrossEquality(arm, aliases))
                 && arms.Exists(arm => arm is BooleanIsNullExpression { IsNot: false, Expression: ColumnReferenceExpression tested }
-                    && BaseColumnResolver.ResolveBaseColumn(tested, sourcePath, scopeChain, catalog) is { } column
-                    && catalog.Find(column.TableQualifiedName)?.FindColumn(column.ColumnName, identifierComparer) is { IsNullable: true });
+                    && BaseColumnResolver.ResolveBaseColumn(tested, sourcePath, scopeChain, Catalog) is { } column
+                    && Catalog.Find(column.TableQualifiedName)?.FindColumn(column.ColumnName, identifierComparer) is { IsNullable: true });
         }
 
         private static IEnumerable<BooleanExpression> Disjuncts(BooleanExpression expression) => expression switch
@@ -290,7 +291,7 @@ public static class CartesianJoinScanner
         {
             var identifiers = reference.MultiPartIdentifier.Identifiers;
             var type = ScalarExpressionResolver.ResolveScalarType(
-                    reference, scopeChain, sourcePath, new ScalarExpressionResolver.ScalarTypeContext(Ledger: null, catalog.TypeAliases, catalog))
+                    reference, scopeChain, sourcePath, new ScalarExpressionResolver.ScalarTypeContext(Ledger: null, Catalog.TypeAliases, Catalog))
                 ?? ViewColumnType(table, identifiers[^1].Value, walker);
             return new JoinedColumnRanges.JoinedColumn(identifiers[^2].Value, identifiers[^1].Value, type);
         }
@@ -317,7 +318,7 @@ public static class CartesianJoinScanner
                 return null;
             }
 
-            var name = catalog.StripSelfReferencingDatabasePrefix(catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(table.SchemaObject)));
+            var name = Catalog.StripSelfReferencingDatabasePrefix(Catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(table.SchemaObject)));
             return views.TryGetValue(name, out var view) && view.FindColumn(column, identifierComparer) is { } viewColumn
                 ? ColumnProvenanceAnalysis.TryGetScalarType(viewColumn.Provenance)
                 : null;

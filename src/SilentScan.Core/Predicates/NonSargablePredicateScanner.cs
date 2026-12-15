@@ -96,6 +96,7 @@ public static partial class NonSargablePredicateScanner
         public void OnEnterSelectStatementScope(SelectStatement node, ModuleWalker walker)
         {
             var bound = SqlAlgebrizer.Bind(node, catalog);
+            bound.ColRefs.VariableTypes = VariableTypes;
             _contradictorySelects.Push(
                 bound.Root is not RelUnmodeled
                 && QueryNormalizer.Normalize(bound.Root, bound.ColRefs, catalog) is RelConstTableGet { RowCount: 0 });

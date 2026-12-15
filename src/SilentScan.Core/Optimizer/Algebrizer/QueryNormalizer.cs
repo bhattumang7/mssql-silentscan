@@ -680,9 +680,14 @@ public static class QueryNormalizer
         var result = child.KeepOnly(ColRefSet.From(proj.OutputCols));
         foreach (var a in proj.Assignments)
         {
-            if (a.Expression is ScaColRef src && child.Domains.TryGetValue(src.ColRef, out var dom))
+            if (a.Expression is ScaColRef src)
             {
-                result = result.Constrain(a.OutputCol, dom);
+                if (child.Domains.TryGetValue(src.ColRef, out var dom))
+                {
+                    result = result.Constrain(a.OutputCol, dom);
+                }
+
+                result = result.CopyComparisonsFrom(child, src.ColRef, a.OutputCol);
             }
         }
 

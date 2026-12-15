@@ -286,7 +286,7 @@ public sealed record ScaConst(object? Value, SqlType? Type, bool IsNull) : Scala
 
 public sealed record ScaParam(string Name, SqlType? Type) : ScalarOp;
 
-public sealed record ScaConvert(ScalarOp Child, SqlType TargetType, bool IsImplicit) : ScalarOp
+public sealed record ScaConvert(ScalarOp Child, SqlType TargetType, bool IsImplicit, string? Flavor = null) : ScalarOp
 {
     public override bool IsNullRejecting(ColRefId colRef) => Child.IsNullRejecting(colRef);
 }

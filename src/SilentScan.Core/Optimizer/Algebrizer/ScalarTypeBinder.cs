@@ -259,6 +259,29 @@ public static class ScalarTypeBinder
         return outcome is { ColumnConverted: true, Decision.KeepsSeek: false };
     }
 
+    internal static bool ComparisonKeepsOperandBare(
+        ScalarOp bareOperand,
+        ScalarOp other,
+        ColRefTable colRefs,
+        int? compatibilityLevel = null,
+        DatabaseCatalog? catalog = null)
+    {
+        var bareType = InferType(bareOperand, colRefs, catalog);
+        var otherType = InferType(other, colRefs, catalog);
+        if (bareType is null || otherType is null)
+        {
+            return false;
+        }
+
+        if (!TypesNeedComparisonConversion(bareType, otherType))
+        {
+            return true;
+        }
+
+        return ConversionModel.Compare(bareType, otherType, ComparisonCollation(bareType, otherType), compatibilityLevel)
+            is { ImplicitConversionFails: false, ColumnConverted: false };
+    }
+
     private static Collation? ComparisonCollation(SqlType left, SqlType right) =>
         ExpressionTypeInferencer.DominantCollation(left.Collation, right.Collation);
 

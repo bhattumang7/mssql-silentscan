@@ -79,6 +79,7 @@ public static class CompatibilityPerformanceScanner
         public void OnEnterSelectStatementScope(SelectStatement node, ModuleWalker walker)
         {
             var bound = SqlAlgebrizer.Bind(node, Catalog);
+            bound.ColRefs.VariableTypes = VariableTypes;
             if (bound.Root is not RelUnmodeled
                 && QueryNormalizer.Normalize(bound.Root, bound.ColRefs, Catalog) is RelConstTableGet { RowCount: 0 })
             {

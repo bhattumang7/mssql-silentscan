@@ -56,6 +56,7 @@ public static class LaterKeyPredicatesResidualScanner
             if (statement.Node is TSqlStatement tsqlStmt)
             {
                 var bound = SqlAlgebrizer.Bind(tsqlStmt, Catalog);
+                bound.ColRefs.VariableTypes = VariableTypes;
                 if (bound.Root is not RelUnmodeled
                     && QueryNormalizer.Normalize(bound.Root, bound.ColRefs, Catalog) is RelConstTableGet { RowCount: 0 })
                 {

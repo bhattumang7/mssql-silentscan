@@ -35,6 +35,10 @@ public sealed class ColRefTable
 
     public IReadOnlyList<ColRefMetadata> All => _entries;
 
+    public IReadOnlyDictionary<string, SqlType?> VariableTypes { get; set; } = EmptyVariableTypes;
+
+    private static readonly IReadOnlyDictionary<string, SqlType?> EmptyVariableTypes = new Dictionary<string, SqlType?>();
+
     public ColRefId AllocateBaseColumn(CatalogTable table, CatalogColumn column, string? alias = null)
     {
         ArgumentNullException.ThrowIfNull(table);

@@ -1166,6 +1166,17 @@ public static class SqlAlgebrizer
         return new RelTop(child, constantCount, percent, offset, isVariable, withTies);
     }
 
+    private static string? ConvertFlavor(bool isTry, ScalarExpression? style)
+    {
+        var prefix = isTry ? "TRY" : null;
+        return style switch
+        {
+            null => prefix,
+            IntegerLiteral literal => $"{prefix}/{literal.Value}",
+            _ => $"{prefix}/{Guid.NewGuid():N}",
+        };
+    }
+
     internal static ScalarOp BindScalar(TSqlFragment? fragment, AlgebrizerContext ctx, BindScope scope)
     {
         ScalarOp result = fragment switch
@@ -1237,15 +1248,18 @@ public static class SqlAlgebrizer
             ConvertCall convert => new ScaConvert(
                 BindScalar(convert.Parameter, ctx, scope),
                 ResolveTargetType(convert.DataType, ctx),
-                IsImplicit: false),
+                IsImplicit: false,
+                ConvertFlavor(isTry: false, convert.Style)),
             TryCastCall tryCast => new ScaConvert(
                 BindScalar(tryCast.Parameter, ctx, scope),
                 ResolveTargetType(tryCast.DataType, ctx),
-                IsImplicit: false),
+                IsImplicit: false,
+                ConvertFlavor(isTry: true, style: null)),
             TryConvertCall tryConvert => new ScaConvert(
                 BindScalar(tryConvert.Parameter, ctx, scope),
                 ResolveTargetType(tryConvert.DataType, ctx),
-                IsImplicit: false),
+                IsImplicit: false,
+                ConvertFlavor(isTry: true, tryConvert.Style)),
             SearchedCaseExpression searchedCase => new ScaCase(
                 EquatableList.From(searchedCase.WhenClauses.Select(w => new ScaCaseBranch(BindScalar(w.WhenExpression, ctx, scope), BindScalar(w.ThenExpression, ctx, scope)))),
                 searchedCase.ElseExpression is not null ? BindScalar(searchedCase.ElseExpression, ctx, scope) : null),
