@@ -384,6 +384,38 @@ public static class QueryAntiPatternScanner
                 || (!deferredCompilationHintedOn && (level < 150 || _inTableFunction));
         }
 
+        private readonly Dictionary<StatementWithCtesAndXmlNamespaces, bool> _statementsReadingTableValuedParameter = [];
+
+        private bool CurrentStatementReadsTableValuedParameter()
+        {
+            if (_tableValuedParameterNames.Count == 0 || !_hintedStatements.TryPeek(out var frame))
+            {
+                return false;
+            }
+
+            if (!_statementsReadingTableValuedParameter.TryGetValue(frame.Statement, out var reads))
+            {
+                reads = ReadsTableValuedParameter(frame.Statement);
+                _statementsReadingTableValuedParameter[frame.Statement] = reads;
+            }
+
+            return reads;
+        }
+
+        private bool ReadsTableValuedParameter(TSqlFragment statement)
+        {
+            var collector = new TableVariableReadCollector();
+            statement.Accept(collector);
+            return collector.Names.Any(_tableValuedParameterNames.Contains);
+        }
+
+        private sealed class TableVariableReadCollector : TSqlFragmentVisitor
+        {
+            public HashSet<string> Names { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+            public override void ExplicitVisit(VariableTableReference node) => Names.Add(node.Variable.Name);
+        }
+
         private bool DeferredCompilationIsSwitchedOff(bool deferredCompilationHintedOff) =>
             deferredCompilationHintedOff || catalog.IsScopedConfigurationDisabled("DEFERRED_COMPILATION_TV");
 
@@ -419,9 +451,26 @@ public static class QueryAntiPatternScanner
             if (_recompileStatementDepth != 0
                 || !estimateSensitiveFromClauses.Contains(node)
                 || !_tableVariableNames.Contains(variableRef.Variable.Name)
-                || StatementCompatibilityLevel is not { } level
-                || !TableVariableEstimateIsFixed(level, _deferredCompilationHintedOffDepth > 0, _deferredCompilationHintedOnDepth > 0))
+                || StatementCompatibilityLevel is not { } level)
             {
+                return;
+            }
+
+            var fixedEstimate = TableVariableEstimateIsFixed(level, _deferredCompilationHintedOffDepth > 0, _deferredCompilationHintedOnDepth > 0);
+            var endedByParameter = !fixedEstimate && CurrentStatementReadsTableValuedParameter();
+            if (!fixedEstimate && !endedByParameter)
+            {
+                return;
+            }
+
+            if (endedByParameter)
+            {
+                Findings.Add(new QueryAntiPatternFinding(
+                    QueryAntiPatternFindingKind.TableVariableLowCompatEstimate,
+                    sourcePath,
+                    variableRef.StartLine, variableRef.StartColumn,
+                    $"{variableRef.Variable.Name} (the statement also reads a table-valued parameter, which ends deferred compilation of its table variables)",
+                    FindingConfidence.High));
                 return;
             }
 

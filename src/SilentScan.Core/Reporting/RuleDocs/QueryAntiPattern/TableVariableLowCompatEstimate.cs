@@ -45,6 +45,12 @@ internal static class TableVariableLowCompatEstimate
             also carries `DISABLE_DEFERRED_COMPILATION_TV` or the database has switched the
             DEFERRED_COMPILATION_TV configuration off: either of those wins over the force hint.
 
+            A statement that reads a table-valued parameter along with a table variable declared
+            in the module gets no deferred compilation at any level: the table variable stays at
+            the fixed 1-row estimate while the table-valued parameter itself is estimated from
+            its real rows. A table-valued parameter read by a separate statement does not affect
+            the table variable's statement.
+
             The level that decides is the one the statement compiles under: a
             USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_n') on the statement replaces the database
             level in both directions.
