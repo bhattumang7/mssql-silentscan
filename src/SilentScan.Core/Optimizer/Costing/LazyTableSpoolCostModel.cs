@@ -16,10 +16,34 @@ public static class LazyTableSpoolCostModel
 
     private const double MaxPagesCached = 128.0;
 
-    private const double ExactModelMaxBytes = 100_000_000.0;
+    private const double SegmentPageBytes = 8192.0;
 
-    public static bool IsExactlyModelled(double rows, int rowBytes) =>
-        rows * Math.Max(1, rowBytes) <= ExactModelMaxBytes;
+    private const ulong TempPageBytes = 8060;
+
+    public static double ExtraPages(double rows, long recordBytes, double segmentMemoryBytes)
+    {
+        uint rowsPerPage = 1;
+        if ((ulong)recordBytes - 1UL < TempPageBytes - 1UL)
+        {
+            rowsPerPage = (uint)(TempPageBytes / (ulong)recordBytes);
+            if (rowsPerPage == 0)
+            {
+                rowsPerPage = 1;
+            }
+        }
+
+        var pages = Math.Ceiling(BestPlanComparison.Clamp(rows / rowsPerPage));
+        var tempPages = pages >= uint.MaxValue ? (double)uint.MaxValue : pages > 0.0 ? (double)(uint)pages : 0.0;
+        var segmentPages = BestPlanComparison.Clamp(segmentMemoryBytes / SegmentPageBytes);
+        var beyondSegment = BestPlanComparison.Clamp(tempPages - segmentPages);
+        if (beyondSegment <= 1.0)
+        {
+            beyondSegment = 1.0;
+        }
+
+        var extra = BestPlanComparison.Clamp(beyondSegment - 1.0);
+        return extra < 0.0 ? 0.0 : extra;
+    }
 
     public static ScanCostVectors LocalVectors(double rows, int columns, bool unboundParams, double extraPages)
     {
@@ -54,7 +78,7 @@ public static class LazyTableSpoolCostModel
             Startup(rebindLast));
     }
 
-    public static OperatorCost? Cost(OptCostLines child, OperatorCost childCost, double rows, int columns, bool unbound)
+    public static OperatorCost? Cost(OptCostLines child, OperatorCost childCost, double rows, int columns, bool unbound, double extraPages)
     {
         ArgumentNullException.ThrowIfNull(child);
         ArgumentNullException.ThrowIfNull(childCost);
@@ -63,7 +87,7 @@ public static class LazyTableSpoolCostModel
             return null;
         }
 
-        var local = LocalVectors(rows, columns, unbound, extraPages: 0.0);
+        var local = LocalVectors(rows, columns, unbound, extraPages);
         var total = new ScanCostVectors(
             Add(local.InitialFirstRow, childVectors.InitialFirstRow),
             Add(local.InitialLastRow, childVectors.InitialLastRow),

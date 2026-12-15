@@ -140,7 +140,8 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
                 rightGroup.Properties.OuterRefs.Overlaps(leftGroup.Properties.OutputCols),
                 ctx.EstimatedPagesCached,
                 rightGroup.Properties.OutputCols.Count,
-                rightGroup.AverageRowBytes);
+                SpoolRecordBytes(rightGroup, context.Memo.ColRefs),
+                ctx.AvailableMemoryBytes);
             if (vectorCosted is { } costed)
             {
                 var vectorNode = new PhysicalPlanNode(
@@ -191,6 +192,22 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
 
     private readonly record struct VectorCostedJoin(OperatorCost Cost, PhysicalPlanNode Inner);
 
+    private static long? SpoolRecordBytes(EngineGroup group, ColRefTable colRefs)
+    {
+        var columns = new List<RecordColumn>();
+        foreach (var id in group.Properties.OutputCols.ToList())
+        {
+            if (RecordColumn.From(colRefs.Get(id).Type) is not { } column)
+            {
+                return null;
+            }
+
+            columns.Add(column);
+        }
+
+        return HashRecordWidth.TemporaryRecordBytes(columns);
+    }
+
     private static VectorCostedJoin? TryCostWithLines(
         RelJoin join,
         DeliveredPlan outerPlan,
@@ -201,7 +218,8 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
         bool innerCorrelated,
         double cachedPages,
         int innerColumns,
-        int innerRowBytes)
+        long? spoolRecordBytes,
+        double segmentMemoryBytes)
     {
         if (parallel
             || rowGoal > 0.0
@@ -216,7 +234,7 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
 
         var spoolModelled = join.Kind is JoinKind.Inner or JoinKind.LeftOuter
             && join.Predicates.All(p => p.Operator == ComparisonOperator.Equal)
-            && LazyTableSpoolCostModel.IsExactlyModelled(innerPlan.Node.EstimatedRows, innerRowBytes);
+            && spoolRecordBytes is not null;
         if (innerLines.Pages >= cachedPages && !spoolModelled)
         {
             return null;
@@ -241,7 +259,8 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
             return plain;
         }
 
-        var spoolCost = LazyTableSpoolCostModel.Cost(childLines, child.Cost, innerPlan.Node.EstimatedRows, innerColumns, unbound: false);
+        var extraPages = LazyTableSpoolCostModel.ExtraPages(innerPlan.Node.EstimatedRows, spoolRecordBytes!.Value, segmentMemoryBytes);
+        var spoolCost = LazyTableSpoolCostModel.Cost(childLines, child.Cost, innerPlan.Node.EstimatedRows, innerColumns, unbound: false, extraPages);
         if (spoolCost is null)
         {
             return plain;

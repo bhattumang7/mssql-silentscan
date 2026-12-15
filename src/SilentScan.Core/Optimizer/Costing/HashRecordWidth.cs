@@ -68,7 +68,22 @@ public static class HashRecordWidth
         return new HashAggregateRecord(fullRecord.Width, keyRecord.MaxBytes);
     }
 
-    public static HashRecordSize Measure(IReadOnlyList<RecordColumn> columns)
+    public static HashRecordSize Measure(IReadOnlyList<RecordColumn> columns) => Measure(columns, HashColumnCount);
+
+    public static long? TemporaryRecordBytes(IReadOnlyList<RecordColumn> columns)
+    {
+        foreach (var column in columns)
+        {
+            if (column.IsVariable)
+            {
+                return null;
+            }
+        }
+
+        return Measure(columns, 0).MaxBytes;
+    }
+
+    private static HashRecordSize Measure(IReadOnlyList<RecordColumn> columns, int hashColumnCount)
     {
         long fixedBytes = RecordHeaderBytes;
         long variableMaxBytes = 0;
@@ -98,8 +113,8 @@ public static class HashRecordWidth
             }
         }
 
-        fixedBytes += HashColumnCount * HashFixedColumnBytes;
-        columnCount += HashColumnCount;
+        fixedBytes += hashColumnCount * HashFixedColumnBytes;
+        columnCount += hashColumnCount;
 
         var maxBytes = fixedBytes;
         if (columnCount != 0)

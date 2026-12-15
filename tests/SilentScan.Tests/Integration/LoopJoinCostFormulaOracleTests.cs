@@ -166,7 +166,27 @@ public sealed class LoopJoinCostFormulaOracleTests : IAsyncLifetime
         { 1000, 30, "SELECT c.Id, b.Id FROM dbo.C c JOIN dbo.B b ON c.K = b.K" },
         { 10, 1, "SELECT c.Id, b.Id FROM dbo.C c JOIN dbo.B b ON c.K = b.K" },
         { 5000, 100, "SELECT c.Id, b.Id FROM dbo.C c CROSS JOIN dbo.B b" },
+        { 5000000, 2000000, "SELECT a.Id, b.Id FROM dbo.A a CROSS JOIN dbo.B b" },
+        { 20000000, 2000000, "SELECT a.Id, b.Id FROM dbo.A a CROSS JOIN dbo.B b" },
+        { 100000000, 2000000, "SELECT a.Id, b.Id FROM dbo.A a CROSS JOIN dbo.B b" },
+        { 100000000, 2000000, "SELECT a.Id, b.Id FROM dbo.A a JOIN dbo.B b ON a.K = b.K" },
+        { 100000000, 2000000, "SELECT a.Id, b.Id FROM dbo.A a LEFT JOIN dbo.B b ON a.K = b.K" },
+        { 100000000, 2000000, "SELECT a.Id, b.K FROM dbo.A a JOIN dbo.B b ON a.K = b.K AND a.Id = b.Id" },
     };
+
+    [Theory]
+    [InlineData(-5)]
+    [InlineData(5)]
+    [InlineData(2000)]
+    public async Task LoopJoinSpoolAroundSegmentMemory_MatchesShowplan(int pagesFromSegment)
+    {
+        var cs = Options.BuildConnectionString(_databaseName);
+        var context = CostModelContext.From(await new LiveCatalogReader(cs).ReadAsync(), statementMaxDop: 1);
+        const int rowsPerTempPage = 732;
+        var rows = (long)Math.Floor((Math.Ceiling(context.AvailableMemoryBytes / 8192.0) + pagesFromSegment) * rowsPerTempPage);
+        await ExecuteAsync(cs, $"UPDATE STATISTICS dbo.B WITH ROWCOUNT = {rows}, PAGECOUNT = 2000000;");
+        await AssertJoinPlanMatchesAsync(cs, $"spool rows {rows}", $"SELECT a.Id, b.Id FROM dbo.A a CROSS JOIN dbo.B b {Hints}");
+    }
 
     public static TheoryData<int, int, string> UnmodelledSpoolAlternatives => new()
     {
