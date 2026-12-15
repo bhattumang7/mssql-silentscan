@@ -264,7 +264,7 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
         if (inner.Details.HeapScanAlternate is { } alternate
             && alternate.Cost.Lines is not null
             && inner.Cost.Lines is not null
-            && HeapScanCostModel.IsStrictlyCheaper(alternate.Cost, inner.Cost, 0.0, rewinds, rebinds))
+            && HeapScanCostModel.AlternateWins(alternate.Cost, inner.Cost, 0.0, rewinds, rebinds))
         {
             return alternate with { Metadata = new PhysicalPlanMetadata(alternate.Details.Table) { HeapScanAlternate = inner } };
         }

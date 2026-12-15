@@ -124,6 +124,31 @@ public sealed class LoopJoinCostFormulaOracleTests : IAsyncLifetime
         }
     }
 
+    [Theory]
+    [InlineData("SELECT a.Id, b.Id FROM dbo.A a CROSS JOIN dbo.B b", 10, 1, 400)]
+    [InlineData("SELECT c.Id, b.Id FROM dbo.C c CROSS JOIN dbo.B b", 10, 1, 400)]
+    [InlineData("SELECT a.Id, b.Id FROM dbo.A a CROSS JOIN dbo.B b", 1000, 1, 400)]
+    [InlineData("SELECT a.Id, b.Id FROM dbo.A a CROSS JOIN dbo.B b WHERE a.Id = 1", 10, 1, 400)]
+    public async Task LoopJoinInnerPageSweep_MatchesShowplan(string query, int rows, int fromPages, int toPages)
+    {
+        var cs = Options.BuildConnectionString(_databaseName);
+        var failures = new List<string>();
+        for (var pages = fromPages; pages <= toPages; pages++)
+        {
+            await ExecuteAsync(cs, $"UPDATE STATISTICS dbo.B WITH ROWCOUNT = {rows}, PAGECOUNT = {pages};");
+            try
+            {
+                await AssertJoinPlanMatchesAsync(cs, $"rows {rows} pages {pages}", $"{query} {Hints}");
+            }
+            catch (Exception ex)
+            {
+                failures.Add($"pages {pages}: {ex.Message.Replace('\n', ' ')}");
+            }
+        }
+
+        Assert.True(failures.Count == 0, string.Join("\n", failures.Take(12)));
+    }
+
     public static TheoryData<int, int, string> SpoolInners => new()
     {
         { 10, 157887, "SELECT a.Id, b.Id FROM dbo.A a CROSS JOIN dbo.B b" },

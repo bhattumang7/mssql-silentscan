@@ -111,7 +111,7 @@ public static class CascadesEngine
 
         void Consider(DeliveredPlan? candidate, OptimizationStage stage)
         {
-            if (candidate is not null && (bestPlan is null || candidate.Node.Cost.SubtreeCost < bestPlan.Node.Cost.SubtreeCost))
+            if (candidate is not null && (bestPlan is null || BestPlanComparison.ReplacesIncumbent(bestPlan.Node.Cost.SubtreeCost, candidate.Node.Cost.SubtreeCost)))
             {
                 bestPlan = candidate;
                 completedStage = stage;
@@ -352,10 +352,11 @@ public static class CascadesEngine
 
                             var enforced = EnginePropertyEnforcer.Enforce(
                                 candidate, required, group.Properties.EquivalenceClasses, memo.ColRefs, costContext);
-                            if (enforced.Node.Cost.SubtreeCost < bestCost)
+                            var candidateCost = enforced.Node.Cost.SubtreeCost;
+                            if (best is null ? candidateCost < bestCost : BestPlanComparison.ReplacesIncumbent(bestCost, candidateCost))
                             {
                                 best = enforced;
-                                bestCost = enforced.Node.Cost.SubtreeCost;
+                                bestCost = candidateCost;
                             }
                         }
                     }

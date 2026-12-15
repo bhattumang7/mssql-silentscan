@@ -86,24 +86,22 @@ public static class HeapScanCostModel
         return ToOperatorCost(vectors, tableRows < 1.0 ? 1.0 : tableRows, pages < 1.0 ? 1.0 : pages, outputRows, rowGoal);
     }
 
-    public static bool IsStrictlyCheaper(
-        OperatorCost candidate,
-        OperatorCost incumbent,
+    public static bool AlternateWins(
+        OperatorCost alternate,
+        OperatorCost later,
         double rowGoal,
         double rewinds,
         double rebinds)
     {
-        ArgumentNullException.ThrowIfNull(candidate);
-        ArgumentNullException.ThrowIfNull(incumbent);
-        if (candidate.Lines is not { } candidateLines || incumbent.Lines is not { } incumbentLines)
+        ArgumentNullException.ThrowIfNull(alternate);
+        ArgumentNullException.ThrowIfNull(later);
+        if (alternate.Lines is not { } alternateLines || later.Lines is not { } laterLines)
         {
             return false;
         }
 
-        var incumbentTotal = incumbentLines.TotalToGoal(rowGoal, rewinds, rebinds);
-        var candidateTotal = candidateLines.TotalToGoal(rowGoal, rewinds, rebinds);
-        return candidateTotal < incumbentTotal && !(incumbentTotal - candidateTotal <= IeeeEpsilon);
+        var alternateTotal = alternateLines.TotalToGoal(rowGoal, rewinds, rebinds);
+        var laterTotal = laterLines.TotalToGoal(rowGoal, rewinds, rebinds);
+        return !BestPlanComparison.ReplacesIncumbent(alternateTotal, laterTotal);
     }
-
-    private const double IeeeEpsilon = 2.220446049250313e-16;
 }
