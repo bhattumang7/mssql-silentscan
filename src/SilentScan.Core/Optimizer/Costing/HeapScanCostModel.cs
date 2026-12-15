@@ -100,6 +100,10 @@ public static class HeapScanCostModel
             return false;
         }
 
-        return candidateLines.TotalToGoal(rowGoal, rewinds, rebinds) < incumbentLines.TotalToGoal(rowGoal, rewinds, rebinds);
+        var incumbentTotal = incumbentLines.TotalToGoal(rowGoal, rewinds, rebinds);
+        var candidateTotal = candidateLines.TotalToGoal(rowGoal, rewinds, rebinds);
+        return candidateTotal < incumbentTotal && !(incumbentTotal - candidateTotal <= IeeeEpsilon);
     }
+
+    private const double IeeeEpsilon = 2.220446049250313e-16;
 }

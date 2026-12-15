@@ -138,7 +138,9 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
                 rowGoal,
                 parallel,
                 rightGroup.Properties.OuterRefs.Overlaps(leftGroup.Properties.OutputCols),
-                ctx.EstimatedPagesCached);
+                ctx.EstimatedPagesCached,
+                rightGroup.Properties.OutputCols.Count,
+                rightGroup.AverageRowBytes);
             if (vectorCosted is { } costed)
             {
                 var vectorNode = new PhysicalPlanNode(
@@ -197,7 +199,9 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
         double rowGoal,
         bool parallel,
         bool innerCorrelated,
-        double cachedPages)
+        double cachedPages,
+        int innerColumns,
+        int innerRowBytes)
     {
         if (parallel
             || rowGoal > 0.0
@@ -205,8 +209,15 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
             || join.ResidualPredicate is not null
             || !LoopJoinCostModel.IsSupported(join.Kind)
             || outerPlan.Node.Cost.Lines is not { } outerLines
-            || innerPlan.Node.Cost.Lines is not { } innerLines
-            || innerLines.Pages >= cachedPages)
+            || innerPlan.Node.Cost.Lines is not { } innerLines)
+        {
+            return null;
+        }
+
+        var spoolModelled = join.Kind is JoinKind.Inner or JoinKind.LeftOuter
+            && join.Predicates.All(p => p.Operator == ComparisonOperator.Equal)
+            && LazyTableSpoolCostModel.IsExactlyModelled(innerPlan.Node.EstimatedRows, innerRowBytes);
+        if (innerLines.Pages >= cachedPages && !spoolModelled)
         {
             return null;
         }
@@ -218,16 +229,62 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
             return null;
         }
 
-        var inner = innerPlan.Node;
-        if (inner.Details.HeapScanAlternate is { } alternate
-            && alternate.Cost.Lines is not null
-            && HeapScanCostModel.IsStrictlyCheaper(alternate.Cost, inner.Cost, 0.0, info.TotalRewinds, info.TotalRebinds))
+        var plain = CostWithInner(join, outerPlan, innerPlan.Node, outputRows, conjuncts, info);
+        if (plain is null || !spoolModelled)
         {
-            inner = alternate with { Metadata = new PhysicalPlanMetadata(alternate.Details.Table) { HeapScanAlternate = innerPlan.Node } };
+            return plain;
         }
 
+        var child = PreferCheaperHeapShape(innerPlan.Node, 0.0, 0.0);
+        if (child.Cost.Lines is not { } childLines)
+        {
+            return plain;
+        }
+
+        var spoolCost = LazyTableSpoolCostModel.Cost(childLines, child.Cost, innerPlan.Node.EstimatedRows, innerColumns, unbound: false);
+        if (spoolCost is null)
+        {
+            return plain;
+        }
+
+        var spoolNode = new PhysicalPlanNode(
+            PhysicalOperatorKind.TableSpool,
+            "Table Spool (Lazy Spool)",
+            innerPlan.Node.EstimatedRows,
+            innerPlan.Node.AverageRowBytes,
+            spoolCost,
+            [child],
+            new PhysicalPlanMetadata());
+        var spooled = CostWithInner(join, outerPlan, spoolNode, outputRows, conjuncts, info);
+        return spooled is not null && spooled.Value.Cost.SubtreeCost < plain.Value.Cost.SubtreeCost ? spooled : plain;
+    }
+
+    private static PhysicalPlanNode PreferCheaperHeapShape(PhysicalPlanNode inner, double rewinds, double rebinds)
+    {
+        if (inner.Details.HeapScanAlternate is { } alternate
+            && alternate.Cost.Lines is not null
+            && inner.Cost.Lines is not null
+            && HeapScanCostModel.IsStrictlyCheaper(alternate.Cost, inner.Cost, 0.0, rewinds, rebinds))
+        {
+            return alternate with { Metadata = new PhysicalPlanMetadata(alternate.Details.Table) { HeapScanAlternate = inner } };
+        }
+
+        return inner;
+    }
+
+    private static VectorCostedJoin? CostWithInner(
+        RelJoin join,
+        DeliveredPlan outerPlan,
+        PhysicalPlanNode candidate,
+        double outputRows,
+        int conjuncts,
+        LoopJoinCachedInfo info)
+    {
+        var inner = candidate.Kind == PhysicalOperatorKind.TableSpool
+            ? candidate
+            : PreferCheaperHeapShape(candidate, info.TotalRewinds, info.TotalRebinds);
         var result = LoopJoinCostModel.Combine(
-            outerLines,
+            outerPlan.Node.Cost.Lines!,
             inner.Cost.Lines!,
             join.Kind,
             outputRows,
@@ -244,8 +301,25 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
         }
 
         var displayedSubtree = inner.Cost.Lines!.Displayed().TotalToGoal(0.0, info.TotalRewinds, info.TotalRebinds);
-        inner = inner with { Cost = inner.Cost with { SubtreeCost = displayedSubtree } };
-        return new VectorCostedJoin(result.Cost, inner);
+        var shown = inner with
+        {
+            Cost = inner.Cost with { SubtreeCost = displayedSubtree },
+            EstimatedRewinds = info.TotalRewinds,
+            EstimatedRebinds = info.TotalRebinds,
+        };
+        if (inner.Kind == PhysicalOperatorKind.TableSpool)
+        {
+            var spoolChild = inner.Children[0];
+            var shownChild = spoolChild with
+            {
+                Cost = spoolChild.Cost with { SubtreeCost = spoolChild.Cost.Lines!.Displayed().TotalToGoal(0.0, 0.0, 0.0) },
+                EstimatedRewinds = 0.0,
+                EstimatedRebinds = 0.0,
+            };
+            shown = shown with { Children = [shownChild] };
+        }
+
+        return new VectorCostedJoin(result.Cost, shown);
     }
 
     private readonly record struct OuterExecutions(double OuterRows, double DistinctOuter, double JoinRowsPerExec);

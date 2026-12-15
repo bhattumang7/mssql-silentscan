@@ -60,7 +60,6 @@ public sealed class EngineRuleRegistry
         registry.Register(new SelectToIndexUnionRule());
         registry.Register(new ProjectToComputeScalarRule());
         registry.Register(new JoinToNestedLoopsRule());
-        registry.Register(new SpoolForCorrelatedInnerRule());
         registry.Register(new JoinToHashJoinRule());
         registry.Register(new ParallelJoinExchangeRule());
         registry.Register(new BitmapFilterPushdownRule());

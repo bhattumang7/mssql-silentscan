@@ -110,8 +110,8 @@ public sealed class LoopJoinCostFormulaOracleTests : IAsyncLifetime
         var serverOps = plan.Descendants(Ns + "RelOp").ToList();
         var nodes = new List<PhysicalPlanNode>();
         Flatten(result.Plan!, nodes);
-        var relevant = nodes.Where(n => n.Kind is PhysicalOperatorKind.NestedLoopsJoin or PhysicalOperatorKind.TableScan).ToList();
-        var serverRelevant = serverOps.Where(o => o.Attribute("PhysicalOp")!.Value is "Nested Loops" or "Table Scan").ToList();
+        var relevant = nodes.Where(n => n.Kind is PhysicalOperatorKind.NestedLoopsJoin or PhysicalOperatorKind.TableScan or PhysicalOperatorKind.TableSpool).ToList();
+        var serverRelevant = serverOps.Where(o => o.Attribute("PhysicalOp")!.Value is "Nested Loops" or "Table Scan" or "Table Spool").ToList();
         Assert.Equal(serverRelevant.Count, relevant.Count);
         for (var i = 0; i < relevant.Count; i++)
         {
@@ -119,7 +119,52 @@ public sealed class LoopJoinCostFormulaOracleTests : IAsyncLifetime
             AssertClose(name + " cpu", relevant[i].Cost.CpuCost, D(serverRelevant[i], "EstimateCPU"));
             AssertClose(name + " io", relevant[i].Cost.IoCost, D(serverRelevant[i], "EstimateIO"));
             AssertClose(name + " subtree", relevant[i].Cost.SubtreeCost, D(serverRelevant[i], "EstimatedTotalSubtreeCost"));
+            AssertClose(name + " rewinds", relevant[i].EstimatedRewinds, D(serverRelevant[i], "EstimateRewinds"));
+            AssertClose(name + " rebinds", relevant[i].EstimatedRebinds, D(serverRelevant[i], "EstimateRebinds"));
         }
+    }
+
+    public static TheoryData<int, int, string> SpoolInners => new()
+    {
+        { 10, 157887, "SELECT a.Id, b.Id FROM dbo.A a CROSS JOIN dbo.B b" },
+        { 10, 157888, "SELECT a.Id, b.Id FROM dbo.A a CROSS JOIN dbo.B b" },
+        { 10, 157889, "SELECT a.Id, b.Id FROM dbo.A a CROSS JOIN dbo.B b" },
+        { 10, 400000, "SELECT a.Id, b.Id FROM dbo.A a CROSS JOIN dbo.B b" },
+        { 100, 200000, "SELECT a.Id, b.Id FROM dbo.A a CROSS JOIN dbo.B b" },
+        { 1000, 200000, "SELECT a.Id, b.Id FROM dbo.A a CROSS JOIN dbo.B b" },
+        { 100000, 200000, "SELECT a.Id, b.Id FROM dbo.A a CROSS JOIN dbo.B b" },
+        { 10, 200000, "SELECT a.Id, b.Id FROM dbo.A a JOIN dbo.B b ON a.K = b.K" },
+        { 1000, 200000, "SELECT c.Id, b.Id FROM dbo.C c JOIN dbo.B b ON c.K = b.K" },
+        { 1000, 200000, "SELECT a.Id, b.Id FROM dbo.A a LEFT JOIN dbo.B b ON a.K = b.K" },
+        { 1000, 200000, "SELECT a.Id, b.Id FROM dbo.A a JOIN dbo.B b ON a.K = b.K AND a.Id = b.Id" },
+        { 100, 3, "SELECT c.Id, b.Id FROM dbo.C c JOIN dbo.B b ON c.K = b.K" },
+        { 1000, 30, "SELECT c.Id, b.Id FROM dbo.C c JOIN dbo.B b ON c.K = b.K" },
+        { 10, 1, "SELECT c.Id, b.Id FROM dbo.C c JOIN dbo.B b ON c.K = b.K" },
+        { 5000, 100, "SELECT c.Id, b.Id FROM dbo.C c CROSS JOIN dbo.B b" },
+    };
+
+    public static TheoryData<int, int, string> UnmodelledSpoolAlternatives => new()
+    {
+        { 1000, 200000, "SELECT a.Id, b.Id FROM dbo.A a JOIN dbo.B b ON a.K < b.K" },
+        { 1000, 200000, "SELECT a.Id FROM dbo.A a WHERE EXISTS (SELECT b.K FROM dbo.B b WHERE b.K = a.K)" },
+    };
+
+    [Theory(Skip = "The server plans an eager index spool for a non-equality probe and a hash-distinct inner under a lazy spool for a semi join; neither alternative is modelled yet")]
+    [MemberData(nameof(UnmodelledSpoolAlternatives))]
+    public async Task LoopJoinInnerWithUnmodelledSpoolAlternative_MatchesShowplan(int rows, int pages, string query)
+    {
+        var cs = Options.BuildConnectionString(_databaseName);
+        await ExecuteAsync(cs, $"UPDATE STATISTICS dbo.B WITH ROWCOUNT = {rows}, PAGECOUNT = {pages};");
+        await AssertJoinPlanMatchesAsync(cs, $"unmodelled rows {rows} pages {pages}", $"{query} {Hints}");
+    }
+
+    [Theory]
+    [MemberData(nameof(SpoolInners))]
+    public async Task LoopJoinInnerThatNeedsLazySpool_MatchesShowplan(int rows, int pages, string query)
+    {
+        var cs = Options.BuildConnectionString(_databaseName);
+        await ExecuteAsync(cs, $"UPDATE STATISTICS dbo.B WITH ROWCOUNT = {rows}, PAGECOUNT = {pages};");
+        await AssertJoinPlanMatchesAsync(cs, $"spool rows {rows} pages {pages}", $"{query} {Hints}");
     }
 
     [Theory]

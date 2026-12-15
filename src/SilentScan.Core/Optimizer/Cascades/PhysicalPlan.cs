@@ -245,6 +245,10 @@ public sealed record PhysicalPlanNode(
 
     public double ActiveRowGoal { get; init; }
 
+    public double EstimatedRewinds { get; init; }
+
+    public double EstimatedRebinds { get; init; }
+
     public PhysicalPlanMetadata Details => Metadata ?? PhysicalPlanMetadata.Empty;
 
     public string Signature()
