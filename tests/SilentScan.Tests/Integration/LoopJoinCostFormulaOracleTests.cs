@@ -47,6 +47,7 @@ public sealed class LoopJoinCostFormulaOracleTests : IAsyncLifetime
             CREATE STATISTICS st_B_Id ON dbo.B (Id) WITH FULLSCAN;
             CREATE STATISTICS st_B_K ON dbo.B (K) WITH FULLSCAN;
             CREATE STATISTICS st_C_K ON dbo.C (K) WITH FULLSCAN;
+            CREATE STATISTICS st_C_Id ON dbo.C (Id) WITH FULLSCAN;
             CREATE STATISTICS st_D_K ON dbo.D (K) WITH FULLSCAN;
             UPDATE STATISTICS dbo.A WITH FULLSCAN;
             UPDATE STATISTICS dbo.B WITH FULLSCAN;
@@ -110,17 +111,30 @@ public sealed class LoopJoinCostFormulaOracleTests : IAsyncLifetime
         var serverOps = plan.Descendants(Ns + "RelOp").ToList();
         var nodes = new List<PhysicalPlanNode>();
         Flatten(result.Plan!, nodes);
-        var relevant = nodes.Where(n => n.Kind is PhysicalOperatorKind.NestedLoopsJoin or PhysicalOperatorKind.TableScan or PhysicalOperatorKind.TableSpool).ToList();
-        var serverRelevant = serverOps.Where(o => o.Attribute("PhysicalOp")!.Value is "Nested Loops" or "Table Scan" or "Table Spool").ToList();
-        Assert.Equal(serverRelevant.Count, relevant.Count);
+        var relevant = nodes.Where(n => n.Kind is PhysicalOperatorKind.NestedLoopsJoin or PhysicalOperatorKind.TableScan or PhysicalOperatorKind.TableSpool or PhysicalOperatorKind.IndexSeek).ToList();
+        var serverRelevant = serverOps.Where(o => o.Attribute("PhysicalOp")!.Value is "Nested Loops" or "Table Scan" or "Table Spool" or "Index Seek").ToList();
+        Assert.True(
+            serverRelevant.Count == relevant.Count,
+            $"{label}: server {string.Join(",", serverRelevant.Select(o => o.Attribute("PhysicalOp")!.Value))} vs SilentScan {string.Join(",", relevant.Select(n => $"{n.Kind}:{n.Cost.SubtreeCost:F6}"))}");
+        var mismatches = new List<string>();
         for (var i = 0; i < relevant.Count; i++)
         {
             var name = $"{label} node {i} {relevant[i].Kind}";
-            AssertClose(name + " cpu", relevant[i].Cost.CpuCost, D(serverRelevant[i], "EstimateCPU"));
-            AssertClose(name + " io", relevant[i].Cost.IoCost, D(serverRelevant[i], "EstimateIO"));
-            AssertClose(name + " subtree", relevant[i].Cost.SubtreeCost, D(serverRelevant[i], "EstimatedTotalSubtreeCost"));
-            AssertClose(name + " rewinds", relevant[i].EstimatedRewinds, D(serverRelevant[i], "EstimateRewinds"));
-            AssertClose(name + " rebinds", relevant[i].EstimatedRebinds, D(serverRelevant[i], "EstimateRebinds"));
+            Check(mismatches, name + " cpu", relevant[i].Cost.CpuCost, D(serverRelevant[i], "EstimateCPU"));
+            Check(mismatches, name + " io", relevant[i].Cost.IoCost, D(serverRelevant[i], "EstimateIO"));
+            Check(mismatches, name + " subtree", relevant[i].Cost.SubtreeCost, D(serverRelevant[i], "EstimatedTotalSubtreeCost"));
+            Check(mismatches, name + " rewinds", relevant[i].EstimatedRewinds, D(serverRelevant[i], "EstimateRewinds"));
+            Check(mismatches, name + " rebinds", relevant[i].EstimatedRebinds, D(serverRelevant[i], "EstimateRebinds"));
+        }
+
+        Assert.True(mismatches.Count == 0, string.Join("\n", mismatches));
+    }
+
+    private static void Check(List<string> mismatches, string label, double actual, double expected)
+    {
+        if (Math.Abs(actual - expected) > Math.Max(1e-6, expected * 1e-4))
+        {
+            mismatches.Add($"{label}: SilentScan={actual:F7}, SQLServer={expected:F7}");
         }
     }
 
@@ -210,6 +224,26 @@ public sealed class LoopJoinCostFormulaOracleTests : IAsyncLifetime
         var cs = Options.BuildConnectionString(_databaseName);
         await ExecuteAsync(cs, $"UPDATE STATISTICS dbo.B WITH ROWCOUNT = {rows}, PAGECOUNT = {pages};");
         await AssertJoinPlanMatchesAsync(cs, $"spool rows {rows} pages {pages}", $"{query} {Hints}");
+    }
+
+    public static TheoryData<string> RowGoalJoins => new()
+    {
+        { "SELECT TOP (5) c.Id, a.Id FROM dbo.C c CROSS JOIN dbo.A a OPTION (LOOP JOIN, FORCE ORDER, MAXDOP 1)" },
+        { "SELECT TOP (50) c.Id, a.Id FROM dbo.C c CROSS JOIN dbo.A a OPTION (LOOP JOIN, FORCE ORDER, MAXDOP 1)" },
+        { "SELECT TOP (5000) c.Id, a.Id FROM dbo.C c CROSS JOIN dbo.A a OPTION (LOOP JOIN, FORCE ORDER, MAXDOP 1)" },
+        { "SELECT TOP (5) c.Id, d.Id FROM dbo.C c JOIN dbo.D d ON c.K = d.K OPTION (LOOP JOIN, FORCE ORDER, MAXDOP 1)" },
+        { "SELECT c.Id, a.Id FROM dbo.C c CROSS JOIN dbo.A a OPTION (FAST 7, LOOP JOIN, FORCE ORDER, MAXDOP 1)" },
+        { "SELECT c.Id, a.Id FROM dbo.C c CROSS JOIN dbo.A a OPTION (FAST 1000, LOOP JOIN, FORCE ORDER, MAXDOP 1)" },
+        { "SELECT TOP (5) a.Id, c.Id FROM dbo.A a CROSS JOIN dbo.C c OPTION (LOOP JOIN, FORCE ORDER, MAXDOP 1)" },
+        { "SELECT TOP (500) a.Id, c.Id FROM dbo.A a JOIN dbo.C c ON a.K = c.K OPTION (LOOP JOIN, FORCE ORDER, MAXDOP 1)" },
+    };
+
+    [Theory]
+    [MemberData(nameof(RowGoalJoins))]
+    public async Task LoopJoinUnderRowGoal_MatchesShowplan(string query)
+    {
+        var cs = Options.BuildConnectionString(_databaseName);
+        await AssertJoinPlanMatchesAsync(cs, "row goal", query);
     }
 
     [Theory]
