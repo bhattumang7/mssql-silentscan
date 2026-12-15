@@ -10,34 +10,90 @@ public static class JoinCeCalculator
         RelJoin join,
         EngineStatsState leftStats,
         EngineStatsState rightStats,
+        ColRefTable colRefs,
+        CardinalityModelOptions options,
         out double selectivity)
     {
         selectivity = 1.0;
-        if (join.Predicates.Count != 0
+        if (options.Estimator != CardinalityEstimator.New
+            || join.Predicates.Count != 0
             || join.ResidualPredicate is not ScaComp comparison
-            || join.Kind is JoinKind.LeftAntiSemi or JoinKind.RightAntiSemi
             || !(SpansBothSides(comparison.Left, leftStats, rightStats) || SpansBothSides(comparison.Right, leftStats, rightStats)))
         {
             return false;
         }
 
-        var filtering = join.Kind is JoinKind.LeftSemi or JoinKind.RightSemi;
-        if (comparison.Operator == ComparisonOperator.Equal && !filtering)
+        var filtering = join.Kind is JoinKind.LeftSemi or JoinKind.RightSemi or JoinKind.LeftAntiSemi or JoinKind.RightAntiSemi;
+        var anti = join.Kind is JoinKind.LeftAntiSemi or JoinKind.RightAntiSemi;
+        var simple = SimpleJoinSelectivity(filtering, leftStats.RowCount, rightStats.RowCount);
+        var coarseGate = options.EffectiveCompatibilityLevel >= 130 || options.QueryOptimizerHotfixesEnabled;
+        if (!coarseGate)
         {
-            var smallest = Math.Min(Math.Max(0.0, leftStats.RowCount), Math.Max(0.0, rightStats.RowCount));
-            selectivity = smallest >= 1.0 ? 1.0 / smallest : 1.0;
+            selectivity = simple;
             return true;
         }
 
-        selectivity = comparison.Operator switch
+        if (comparison.Operator != ComparisonOperator.Equal)
         {
-            ComparisonOperator.Equal => CardinalityConstants.SelectivityEqual,
-            ComparisonOperator.NotEqual => CardinalityConstants.SelectivityNotEqual,
-            ComparisonOperator.GreaterThan or ComparisonOperator.GreaterThanOrEqual
-                or ComparisonOperator.LessThan or ComparisonOperator.LessThanOrEqual => CardinalityConstants.SelectivityGreaterThan,
-            _ => CardinalityConstants.SelectivityUnknown,
-        };
+            selectivity = comparison.Operator switch
+            {
+                ComparisonOperator.NotEqual => CardinalityConstants.SelectivityNotEqual,
+                ComparisonOperator.GreaterThanOrEqual or ComparisonOperator.LessThanOrEqual => CardinalityConstants.SelectivityGreaterOrEqual,
+                ComparisonOperator.GreaterThan or ComparisonOperator.LessThan => CardinalityConstants.SelectivityGreaterThan,
+                _ => CardinalityConstants.SelectivityUnknown,
+            };
+            return true;
+        }
+
+        var used = comparison.UsedColRefs().ToList();
+        if (!TryCountTables(used.Where(leftStats.ColumnStats.ContainsKey), colRefs, out var leftTables)
+            || !TryCountTables(used.Where(rightStats.ColumnStats.ContainsKey), colRefs, out var rightTables))
+        {
+            return false;
+        }
+
+        selectivity = (leftTables == 1 || rightTables == 1) && !anti ? Math.Min(simple, CardinalityConstants.SelectivityEqual) : simple;
         return true;
+    }
+
+    private static bool TryCountTables(IEnumerable<ColRefId> columns, ColRefTable colRefs, out int tables)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var column in columns)
+        {
+            var metadata = colRefs.Get(column);
+            if (metadata.BaseTable is null)
+            {
+                tables = 0;
+                return false;
+            }
+
+            var name = metadata.DebugName;
+            var dot = name.LastIndexOf('.');
+            seen.Add(dot < 0 ? name : name[..dot]);
+        }
+
+        tables = seen.Count;
+        return true;
+    }
+
+    private static double SimpleJoinSelectivity(bool filtering, double leftRows, double rightRows)
+    {
+        if (filtering)
+        {
+            return 1.0;
+        }
+
+        var left = Math.Max(0.0, leftRows);
+        var right = Math.Max(0.0, rightRows);
+        var product = left * right;
+        if (product <= 0.0)
+        {
+            return 1.0;
+        }
+
+        var ratio = Math.Max(left, right) / product;
+        return Math.Min(Math.Max(ratio, 0.0), 1.0);
     }
 
     private static bool SpansBothSides(ScalarOp operand, EngineStatsState leftStats, EngineStatsState rightStats)
@@ -45,7 +101,6 @@ public static class JoinCeCalculator
         var used = operand.UsedColRefs().ToList();
         return used.Any(leftStats.ColumnStats.ContainsKey) && used.Any(rightStats.ColumnStats.ContainsKey);
     }
-
 
     public static (double EstimatedRows, EngineStatsState OutputStats) EstimateJoin(
         EngineStatsState leftStats,
@@ -64,7 +119,8 @@ public static class JoinCeCalculator
         var rightRows = Math.Max(0.0, rightStats.RowCount);
 
         double residualSel = 1.0;
-        if (TryGuessSpanningComparison(join, leftStats, rightStats, out var guessSel))
+        var guessed = TryGuessSpanningComparison(join, leftStats, rightStats, colRefs, options, out var guessSel);
+        if (guessed)
         {
             residualSel = guessSel;
         }
@@ -79,7 +135,9 @@ public static class JoinCeCalculator
         var rightNullExtFrac = 0.0;
         if (join.Predicates.Count == 0)
         {
-            estRows = JoinCardinalityEstimator.EstimateCrossOrEmptyPredicateJoin(leftRows, rightRows, join.Kind, options, residualSel);
+            estRows = guessed && join.Kind is JoinKind.LeftAntiSemi or JoinKind.RightAntiSemi
+                ? EstimateGuessedAntiRows(leftRows, rightRows, join.Kind, residualSel, options)
+                : JoinCardinalityEstimator.EstimateCrossOrEmptyPredicateJoin(leftRows, rightRows, join.Kind, options, residualSel);
             if (estRows > 0.0)
             {
                 if (join.Kind is JoinKind.LeftOuter or JoinKind.FullOuter && rightRows <= 0.0)
@@ -105,6 +163,13 @@ public static class JoinCeCalculator
 
         var outStats = leftStats.CombineForJoin(rightStats, estRows, join.Kind, leftNullExtFrac, rightNullExtFrac);
         return (estRows, outStats);
+    }
+
+    private static double EstimateGuessedAntiRows(double leftRows, double rightRows, JoinKind kind, double selectivity, CardinalityModelOptions options)
+    {
+        var exposedRows = kind == JoinKind.LeftAntiSemi ? leftRows : rightRows;
+        var otherRows = kind == JoinKind.LeftAntiSemi ? rightRows : leftRows;
+        return CardinalityConstants.ApplyRowFloor(otherRows > 0.0 ? exposedRows * selectivity : exposedRows, options.DisableOneRowFloor);
     }
 
     private static double EstimatePredicateJoinRows(

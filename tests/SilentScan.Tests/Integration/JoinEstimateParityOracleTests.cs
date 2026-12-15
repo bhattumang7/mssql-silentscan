@@ -42,6 +42,8 @@ public sealed class JoinEstimateParityOracleTests : IAsyncLifetime
         CREATE TABLE dbo.NullB (K INT NULL);
         CREATE TABLE dbo.GuessA (X INT NOT NULL, Z INT NOT NULL);
         CREATE TABLE dbo.GuessB (X INT NOT NULL, Z INT NOT NULL);
+        CREATE TABLE dbo.TinyA (X INT NOT NULL, Z INT NOT NULL);
+        CREATE TABLE dbo.TinyB (X INT NOT NULL, Z INT NOT NULL);
         GO
         WITH N AS (SELECT TOP (1000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
         INSERT dbo.GrowA SELECT n % 100 + 1, n % 10 FROM N;
@@ -63,6 +65,8 @@ public sealed class JoinEstimateParityOracleTests : IAsyncLifetime
         INSERT dbo.GuessA SELECT n % 300, n % 50 FROM N;
         WITH N AS (SELECT TOP (1000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
         INSERT dbo.GuessB SELECT n % 200, n % 30 FROM N;
+        INSERT dbo.TinyA SELECT TOP (5) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)), 1 FROM sys.all_objects;
+        INSERT dbo.TinyB SELECT TOP (8) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)), 1 FROM sys.all_objects;
         GO
         CREATE STATISTICS ST_GrowA ON dbo.GrowA (K) WITH FULLSCAN;
         CREATE STATISTICS ST_GrowB ON dbo.GrowB (K) WITH FULLSCAN;
@@ -110,6 +114,32 @@ public sealed class JoinEstimateParityOracleTests : IAsyncLifetime
     [InlineData(170, "SELECT 1 AS c FROM dbo.GuessA a RIGHT JOIN dbo.GuessB b ON a.X + b.X = 5")]
     [InlineData(170, "SELECT 1 AS c FROM dbo.GuessA a WHERE EXISTS (SELECT 1 FROM dbo.GuessB b WHERE a.X + b.X = 5)")]
     [InlineData(170, "SELECT 1 AS c FROM dbo.GuessB b WHERE EXISTS (SELECT 1 FROM dbo.GuessA a WHERE a.X + b.X < 5)")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.GuessA a WHERE NOT EXISTS (SELECT 1 FROM dbo.GuessB b WHERE a.X + b.X = 5)")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.GuessB b WHERE NOT EXISTS (SELECT 1 FROM dbo.GuessA a WHERE a.X + b.X = 5)")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.GuessA a WHERE NOT EXISTS (SELECT 1 FROM dbo.GuessB b WHERE a.X + b.X < 5)")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.GuessA a WHERE NOT EXISTS (SELECT 1 FROM dbo.GuessB b WHERE a.X + b.X <> 5)")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.GuessA a WHERE NOT EXISTS (SELECT 1 FROM dbo.GuessB b WHERE a.X + b.X >= 5)")]
+    [InlineData(130, "SELECT 1 AS c FROM dbo.GuessA a WHERE NOT EXISTS (SELECT 1 FROM dbo.GuessB b WHERE a.X + b.X = 5)")]
+    [InlineData(130, "SELECT 1 AS c FROM dbo.GuessA a WHERE NOT EXISTS (SELECT 1 FROM dbo.GuessB b WHERE a.X + b.X < 5)")]
+    [InlineData(130, "SELECT 1 AS c FROM dbo.GuessA a WHERE EXISTS (SELECT 1 FROM dbo.GuessB b WHERE a.X + b.X = 5)")]
+    [InlineData(130, "SELECT 1 AS c FROM dbo.GuessA a INNER JOIN dbo.GuessB b ON a.X + b.X < 5")]
+    [InlineData(120, "SELECT 1 AS c FROM dbo.GuessA a INNER JOIN dbo.GuessB b ON a.X + b.X = 5")]
+    [InlineData(120, "SELECT 1 AS c FROM dbo.GuessA a INNER JOIN dbo.GuessB b ON a.X + b.X < 5")]
+    [InlineData(120, "SELECT 1 AS c FROM dbo.GuessA a LEFT JOIN dbo.GuessB b ON a.X + b.X <> 5")]
+    [InlineData(120, "SELECT 1 AS c FROM dbo.GuessA a WHERE EXISTS (SELECT 1 FROM dbo.GuessB b WHERE a.X + b.X = 5)")]
+    [InlineData(120, "SELECT 1 AS c FROM dbo.GuessA a WHERE EXISTS (SELECT 1 FROM dbo.GuessB b WHERE a.X + b.X < 5)")]
+    [InlineData(120, "SELECT 1 AS c FROM dbo.GuessA a WHERE NOT EXISTS (SELECT 1 FROM dbo.GuessB b WHERE a.X + b.X = 5)")]
+    [InlineData(120, "SELECT 1 AS c FROM dbo.GuessA a WHERE NOT EXISTS (SELECT 1 FROM dbo.GuessB b WHERE a.X + b.X < 5)")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.TinyA a INNER JOIN dbo.TinyB b ON a.X + b.X = 5")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.TinyA a LEFT JOIN dbo.TinyB b ON a.X + b.X = 5")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.TinyA a WHERE EXISTS (SELECT 1 FROM dbo.TinyB b WHERE a.X + b.X = 5)")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.GuessA a INNER JOIN dbo.GuessB b ON a.X + b.X = a.Z")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.GuessA a WHERE NOT EXISTS (SELECT 1 FROM dbo.GuessB b WHERE a.X + b.X = a.Z)")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.GuessA a WHERE EXISTS (SELECT 1 FROM dbo.GuessB b WHERE a.X + a.Z + b.X + b.Z = 7)")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.GuessA a INNER JOIN dbo.GuessB b ON a.X + a.Z + b.X + b.Z = 7")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.GuessA a INNER JOIN dbo.TinyA t ON a.Z = t.Z WHERE EXISTS (SELECT 1 FROM dbo.GuessB b INNER JOIN dbo.TinyB u ON b.Z = u.Z WHERE a.X + t.X + b.X + u.X = 7)")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.GuessA a INNER JOIN dbo.TinyA t ON a.Z = t.Z WHERE EXISTS (SELECT 1 FROM dbo.GuessB b INNER JOIN dbo.TinyB u ON b.Z = u.Z WHERE a.X + t.X + b.X = 7)")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.GuessA a INNER JOIN dbo.TinyA t ON a.Z = t.Z WHERE NOT EXISTS (SELECT 1 FROM dbo.GuessB b INNER JOIN dbo.TinyB u ON b.Z = u.Z WHERE a.X + t.X + b.X = 7)")]
     public async Task JoinEstimateMatchesServer(int compatibilityLevel, string sql)
     {
         var connStr = Options.BuildConnectionString(_databaseName);
