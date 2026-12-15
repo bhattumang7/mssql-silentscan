@@ -377,7 +377,7 @@ public static class CheckConstraintPredicateContradictionScanner
                 return null;
             }
 
-            if (walker.ResolveColumnFacts(columnRef, scopeChain).IsNotNull != true)
+            if (resolved.Column.IsComputed || walker.ResolveColumnFacts(columnRef, scopeChain).IsNotNull != true)
             {
                 return null;
             }
