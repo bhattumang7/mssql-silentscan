@@ -54,6 +54,8 @@ public static class CostConstants
 
     public const double MergeCpuPerRow = 2.1 / 1_000_000.0;
 
+    public const double MergeOutputCpuPerRow = 2.2 / 1_000_000.0;
+
     public const double MergeWorktableWriteCpuPerRow = 45.0 / 1_000_000.0;
 
     public const double MergeWorktableReadCpuPerRow = 0.18 / 1_000_000.0;

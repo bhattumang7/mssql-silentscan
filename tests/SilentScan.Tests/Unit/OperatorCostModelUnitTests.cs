@@ -86,7 +86,7 @@ public sealed class OperatorCostModelUnitTests
             new JoinChildInput(OperatorCost.Zero, 5000.0, 100),
             10000.0,
             serial,
-            new MergeJoinOptions(IsManyToMany: true, DistinctGroups: 100.0));
+            new MergeJoinOptions(IsManyToMany: true, LeftDistinct: 100.0, RightDistinct: 100.0));
 
         Assert.Equal(0.0, oneToMany.IoCost, 8);
         Assert.True(manyToMany.IoCost > 0.0);

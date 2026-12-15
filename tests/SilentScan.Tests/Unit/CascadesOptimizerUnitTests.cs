@@ -1879,15 +1879,15 @@ public sealed class CascadesOptimizerUnitTests
             new JoinChildInput(OperatorCost.Zero, 1000.0, 16),
             1000.0,
             ctx,
-            new MergeJoinOptions(IsManyToMany: true, DistinctGroups: 1000.0));
-        Assert.Equal(0.0, m2mNoDupIo.IoCost, 6);
+            new MergeJoinOptions(IsManyToMany: true, LeftDistinct: 1000.0, RightDistinct: 1000.0));
+        Assert.Equal(0.0, m2mNoDupIo.IoCost, 9);
 
         var m2mWithDupIo = OperatorCostModel.CostMergeJoin(
             new JoinChildInput(OperatorCost.Zero, 1000.0, 16),
             new JoinChildInput(OperatorCost.Zero, 1000.0, 16),
             2000.0,
             ctx,
-            new MergeJoinOptions(IsManyToMany: true, DistinctGroups: 100.0));
+            new MergeJoinOptions(IsManyToMany: true, LeftDistinct: 100.0, RightDistinct: 100.0));
         Assert.True(m2mWithDupIo.IoCost > 0.0);
 
         var intType = new SqlType(SqlTypeCategory.Int);

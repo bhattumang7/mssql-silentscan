@@ -1,6 +1,7 @@
 using SilentScan.Core.Optimizer.Cardinality;
 using SilentScan.Core.Optimizer.Cascades;
 using SilentScan.Core.Optimizer.Costing;
+using SilentScan.Core.Optimizer.Engine.Cardinality;
 using SilentScan.Core.Optimizer.Ir;
 
 namespace SilentScan.Core.Optimizer.Engine.Rules;
@@ -47,11 +48,16 @@ public sealed class JoinToMergeJoinRule : IEngineRule
 
         var leftEqCols = ColRefSet.From(eqPreds.Select(p => p.LeftCol));
         var rightEqCols = ColRefSet.From(eqPreds.Select(p => p.RightCol));
-        var isManyToMany = !leftGroup.Properties.HasUniqueKey(leftEqCols) && !rightGroup.Properties.HasUniqueKey(rightEqCols);
+        var isManyToMany = !leftGroup.Properties.HasUniqueKey(leftEqCols);
+        var leftDistinct = GroupByAndSetOpCeCalculator.EstimateGroupBy(
+            leftGroup.Stats, eqPreds.Select(p => p.LeftCol).Distinct().ToList(), false, context.CeOptions).EstimatedRows;
+        var rightDistinct = GroupByAndSetOpCeCalculator.EstimateGroupBy(
+            rightGroup.Stats, eqPreds.Select(p => p.RightCol).Distinct().ToList(), false, context.CeOptions).EstimatedRows;
         var mergeOpts = new MergeJoinOptions(
+            Kind: join.Kind,
             IsManyToMany: isManyToMany,
-            DistinctGroups: Math.Max(1.0, Math.Min(leftGroup.EstimatedRows, rightGroup.EstimatedRows)),
-            IsFullOuter: join.Kind == JoinKind.FullOuter);
+            LeftDistinct: leftDistinct,
+            RightDistinct: rightDistinct);
         var joinPreds = EngineCardinalityBridge.ToJoinPredicates(join.Predicates, context.Memo.ColRefs);
 
         foreach (var (leftKeys, rightKeys) in BuildCandidateOrders(eqPreds, context.RequiredProperties.RequiredOrder, group.Properties.EquivalenceClasses))
@@ -77,7 +83,7 @@ public sealed class JoinToMergeJoinRule : IEngineRule
                 group.AverageRowBytes,
                 cost,
                 [leftPlan.Node, rightPlan.Node],
-                new PhysicalPlanMetadata(JoinKind: join.Kind) { IsManyToMany = isManyToMany, JoinPredicates = joinPreds })
+                new PhysicalPlanMetadata(JoinKind: join.Kind) { IsManyToMany = isManyToMany, JoinPredicates = joinPreds, MergeLeftDistinct = leftDistinct, MergeRightDistinct = rightDistinct })
             {
                 IsParallel = parallel,
             };

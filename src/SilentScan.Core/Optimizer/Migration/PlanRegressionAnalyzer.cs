@@ -680,26 +680,20 @@ public static class PlanRegressionAnalyzer
         var effectiveLeft = leftGoal > 0.0 && leftGoal < left.EstimatedRows ? leftGoal : left.EstimatedRows;
         var effectiveRight = rightGoal > 0.0 && rightGoal < right.EstimatedRows ? rightGoal : right.EstimatedRows;
         var effectiveOut = activeRowGoal > 0.0 && activeRowGoal < outRows ? activeRowGoal : outRows;
+        var compiledLeftRows = Math.Max(1.0, plan.Children[0].EstimatedRows);
         var compiledRightRows = plan.Children.Count > 1 ? Math.Max(1.0, plan.Children[1].EstimatedRows) : 1.0;
-        var rightGrowth = effectiveRight > compiledRightRows ? effectiveRight / compiledRightRows : 1.0;
-        double? rightRowsPerGroup = null;
-        if (plan.Details.MergeRightRowsPerGroup is { } compiledRpg)
-        {
-            rightRowsPerGroup = compiledRpg <= 1.0 ? 1.0 : Math.Max(1.0, compiledRpg * rightGrowth);
-        }
-        var distinctGroups = plan.Details.MergeDistinctGroups is { } compiledDg
-            ? Math.Max(1.0, Math.Min(Math.Min(effectiveLeft, effectiveRight), compiledDg * Math.Max(1.0, effectiveLeft / Math.Max(1.0, plan.Children[0].EstimatedRows))))
-            : Math.Max(1.0, Math.Min(effectiveLeft, effectiveRight) * 0.5);
+        var leftDistinct = Math.Min(effectiveLeft, (plan.Details.MergeLeftDistinct ?? compiledLeftRows) * Math.Max(1.0, effectiveLeft / compiledLeftRows));
+        var rightDistinct = Math.Min(effectiveRight, (plan.Details.MergeRightDistinct ?? compiledRightRows) * Math.Max(1.0, effectiveRight / compiledRightRows));
         var cost = OperatorCostModel.CostMergeJoin(
             new JoinChildInput(left.Cost, effectiveLeft, left.AverageRowBytes),
             new JoinChildInput(right.Cost, effectiveRight, right.AverageRowBytes),
             effectiveOut,
             ctx,
             new MergeJoinOptions(
+                plan.Details.JoinKind ?? JoinKind.Inner,
                 plan.Details.IsManyToMany,
-                distinctGroups,
-                plan.Details.JoinKind == JoinKind.FullOuter,
-                rightRowsPerGroup));
+                leftDistinct,
+                rightDistinct));
         return (outRows, cost);
     }
 

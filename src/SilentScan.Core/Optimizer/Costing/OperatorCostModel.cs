@@ -1,4 +1,5 @@
 using SilentScan.Core.Catalog;
+using SilentScan.Core.Optimizer.Cardinality;
 using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Optimizer.Costing;
@@ -29,10 +30,10 @@ public sealed record HashJoinOptions(
     bool BatchMode = false);
 
 public sealed record MergeJoinOptions(
+    JoinKind Kind = JoinKind.Inner,
     bool IsManyToMany = false,
-    double DistinctGroups = 1.0,
-    bool IsFullOuter = false,
-    double? RightRowsPerGroup = null);
+    double? LeftDistinct = null,
+    double? RightDistinct = null);
 
 public sealed record SortOptions(
     bool IsTopNSort = false,
@@ -369,48 +370,101 @@ public static class OperatorCostModel
         ArgumentNullException.ThrowIfNull(ctx);
 
         var opts = options ?? new MergeJoinOptions();
-        var safeLeft = Math.Max(1.0, left.Rows);
-        var safeRight = Math.Max(1.0, right.Rows);
-        var safeOut = Math.Max(0.0, outputRows);
         var dop = Math.Max(1, ctx.EffectiveDop);
+        var joinType = EngineMergeJoinType(opts.Kind);
 
-        var processedRows = opts.IsManyToMany
-            ? Math.Max(safeLeft + safeRight, safeOut)
-            : safeLeft + safeRight;
+        var leftRows = Math.Max(1.0, left.Rows);
+        var rightRows = Math.Max(1.0, right.Rows);
+        var outRows = Math.Max(1.0, outputRows);
+        var leftDistinct = Math.Max(1.0, Math.Min(opts.LeftDistinct ?? left.Rows, left.Rows));
+        var rightDistinct = Math.Max(1.0, Math.Min(opts.RightDistinct ?? right.Rows, right.Rows));
 
-        var perRowCpu = CostConstants.MergeCpuPerRow * (opts.IsFullOuter ? 1.001 : 1.0);
-        var cpu = CostConstants.MergeStartupCpu + (processedRows * perRowCpu) / dop;
-        var io = 0.0;
+        var leftDup = Math.Max(1.0, leftRows / leftDistinct);
+        var leftGroups = Math.Max(1.0, Math.Max(1.0, leftRows / leftDup) / dop);
+        var rightDup = Math.Max(1.0, rightRows / rightDistinct);
+        var rightGroups = Math.Max(1.0, rightRows / rightDup);
+        var dupProduct = leftDup * rightDup;
 
+        var matchedGroups = Math.Max(1.0, Math.Min(Math.Ceiling(outRows / dupProduct), Math.Min(leftGroups, rightGroups)));
+
+        double processedRows;
+        if (joinType is >= 2 and <= 5)
+        {
+            processedRows = leftRows <= 1.0 || rightRows <= 1.0
+                ? Math.Min(Math.Max(leftRows, rightRows), 2.0)
+                : Math.Max(leftRows + rightRows, dupProduct * matchedGroups / 2.0);
+        }
+        else if (leftRows <= 1.0 || rightRows <= 1.0)
+        {
+            processedRows = Math.Min(Math.Max(leftRows, rightRows), 2.0);
+        }
+        else
+        {
+            var unmatchedLeft = Math.Max(0.0, leftRows - matchedGroups * leftDup);
+            var unmatchedRight = Math.Max(0.0, rightRows - matchedGroups * rightDup);
+            var matchedPairs = matchedGroups * Math.Min(outRows, dupProduct);
+            var processedSum = Math.Max(leftRows + rightRows, matchedPairs + unmatchedLeft + unmatchedRight);
+            processedRows = Math.Min(processedSum, leftRows * rightRows);
+        }
+
+        var bufferedRows = matchedGroups * rightDup;
+        var ioGroups = matchedGroups;
+        if (ctx.CompatibilityLevel >= 170)
+        {
+            ioGroups = Math.Max(0.0, Math.Min(ioGroups, (rightDup - 1.0) * rightGroups));
+        }
+
+        var pagesPerGroup = Math.Ceiling((right.RowBytes * rightDup) / CostConstants.PageSizeBytes);
+        var io = ioGroups * CostConstants.MergeWorktableBaseIoPerGroup;
+        if (pagesPerGroup > CostConstants.MaxCachedPages)
+        {
+            var excessPages = pagesPerGroup - CostConstants.MaxCachedPages - 1.0;
+            io = (excessPages * CostConstants.SequentialReadIo
+                  + (excessPages * CostConstants.SequentialWriteIo + CostConstants.RandomWriteIo + CostConstants.RandomReadIo)) * ioGroups
+                + io;
+        }
+
+        var worktableReads = Math.Min(dupProduct, outRows) * leftGroups;
+
+        var rowCpu = processedRows * CostConstants.MergeCpuPerRow
+            + outRows * (CostConstants.MergeOutputCpuPerRow - CostConstants.MergeCpuPerRow);
+        if (opts.IsManyToMany && joinType == 7)
+        {
+            rowCpu *= 1.0 / 1000.0 + 1.0;
+        }
+
+        var cpu = rowCpu + CostConstants.MergeStartupCpu;
         if (opts.IsManyToMany)
         {
-            var groups = Math.Max(1.0, opts.DistinctGroups);
-            var rowsPerGroup = opts.RightRowsPerGroup ?? (safeRight / groups);
-            var bufferedRightRows = Math.Min(safeRight, groups * rowsPerGroup);
-            cpu += (bufferedRightRows * CostConstants.MergeWorktableWriteCpuPerRow
-                    + safeOut * CostConstants.MergeWorktableReadCpuPerRow) / dop;
-
-            if (rowsPerGroup > 1.0)
-            {
-                var pagesPerGroup = Math.Ceiling((Math.Max(8, right.RowBytes) * rowsPerGroup) / CostConstants.PageSizeBytes);
-                var groupIo = CostConstants.MergeWorktableBaseIoPerGroup;
-                if (pagesPerGroup > ctx.EstimatedPagesCached)
-                {
-                    var excess = pagesPerGroup - ctx.EstimatedPagesCached;
-                    groupIo += CostConstants.RandomWriteIo
-                        + CostConstants.RandomReadIo
-                        + Math.Max(0.0, excess - 1.0) * CostConstants.HashSpillIoPerPage;
-                }
-
-                io += groups * groupIo;
-            }
+            cpu = bufferedRows * CostConstants.MergeWorktableWriteCpuPerRow + cpu;
+            cpu = worktableReads * CostConstants.MergeWorktableReadCpuPerRow + cpu;
         }
+        else
+        {
+            io = 0.0;
+        }
+
+        cpu /= dop;
+        io /= dop;
 
         var subtree = left.Cost.SubtreeCost + right.Cost.SubtreeCost + cpu + io;
         var subtreeIo = left.Cost.EffectiveSubtreeIoCost + right.Cost.EffectiveSubtreeIoCost + io;
         var maxGrant = left.Cost.MemoryGrantKb + right.Cost.MemoryGrantKb;
         return new OperatorCost(io, cpu, subtree, maxGrant, left.Cost.SpillIoCost + right.Cost.SpillIoCost, 0.0, subtreeIo);
     }
+
+    private static int EngineMergeJoinType(JoinKind kind) => kind switch
+    {
+        JoinKind.Inner => 1,
+        JoinKind.LeftSemi => 2,
+        JoinKind.RightSemi => 3,
+        JoinKind.LeftAntiSemi => 4,
+        JoinKind.RightAntiSemi => 5,
+        JoinKind.LeftOuter => 6,
+        JoinKind.RightOuter => 7,
+        JoinKind.FullOuter => 8,
+        _ => 1,
+    };
 
     public static OperatorCost CostSort(
         OperatorCost childCost,

@@ -322,17 +322,16 @@ public static class EngineCostingPipeline
                 var newLeft = leftGoal > 0.0 ? ApplyRowGoalCore(left, leftGoal, ctx) : left;
                 var newRight = rightGoal > 0.0 ? ApplyRowGoalCore(right, rightGoal, ctx) : right;
                 var outRows = Math.Min(node.EstimatedRows, activeGoal);
-                var joinKind = node.Details.JoinKind ?? JoinKind.Inner;
                 var newCost = OperatorCostModel.CostMergeJoin(
                     new JoinChildInput(newLeft.Cost, newLeft.EstimatedRows, newLeft.AverageRowBytes),
                     new JoinChildInput(newRight.Cost, newRight.EstimatedRows, newRight.AverageRowBytes),
                     outRows,
                     effCtx,
                     new MergeJoinOptions(
+                        Kind: node.Details.JoinKind ?? JoinKind.Inner,
                         IsManyToMany: node.Details.IsManyToMany,
-                        DistinctGroups: node.Details.MergeDistinctGroups ?? Math.Max(1.0, Math.Min(newLeft.EstimatedRows, newRight.EstimatedRows)),
-                        RightRowsPerGroup: node.Details.MergeRightRowsPerGroup,
-                        IsFullOuter: joinKind == JoinKind.FullOuter));
+                        LeftDistinct: node.Details.MergeLeftDistinct ?? newLeft.EstimatedRows,
+                        RightDistinct: node.Details.MergeRightDistinct ?? newRight.EstimatedRows));
                 return node with
                 {
                     EstimatedRows = outRows,
