@@ -53,7 +53,11 @@ public sealed record HashAggregateOptions(
     int GroupKeyColumns = 1,
     bool HasAggregateExpressions = false,
     double? MemoryGrantOverrideKb = null,
-    bool BatchMode = false);
+    bool BatchMode = false,
+    bool FastHash = true,
+    double? GroupDistinct = null,
+    double? RecordWidth = null,
+    double? RecordKeyBytes = null);
 
 public sealed record ExchangeOptions(
     bool IsOrderPreserving = false,
@@ -500,15 +504,7 @@ public static class OperatorCostModel
             return 0.0;
         }
 
-        var pages = Saturate(memoryBytes / CostConstants.PageSizeBytes);
-        var pageGroups = pages >= 9.223372036854776e18 ? 0x7fffffffL : (long)pages / 8;
-        if (pageGroups > 0x7fffffffL)
-        {
-            pageGroups = 0x7fffffffL;
-        }
-
-        var fanOutSeed = (uint)((double)(pageGroups & 0xffffffffL) * 0.6);
-        var fanOut = fanOutSeed < 100u ? Math.Max(2u, fanOutSeed) : 100u;
+        var fanOut = HashSpillFanOut(memoryBytes);
         var levels = Math.Ceiling(Saturate(Saturate(Math.Log(Saturate(buildBytes / memoryBytes))) / Saturate(Math.Log(fanOut))));
         if (levels <= 0.0)
         {
@@ -733,24 +729,73 @@ public static class OperatorCostModel
         ArgumentNullException.ThrowIfNull(ctx);
 
         var opts = options ?? new HashAggregateOptions();
-        var safeIn = Math.Max(1.0, inputRows);
-        var safeOut = Math.Max(1.0, outputGroups);
+        var inRows = inputRows;
+        var groups = outputGroups;
         var dop = Math.Max(1, ctx.EffectiveDop);
 
-        var extraKeys = Math.Max(0, opts.GroupKeyColumns - 1);
-        var extraWidthSteps = Math.Ceiling(Math.Max(0, opts.GroupRowBytes - extraKeys * 4 - 4) / 4.0);
-        var buildPerRow = CostConstants.HashBuildBaseCpuPerRow
-            + extraKeys * CostConstants.HashExtraKeyColCpu
-            + extraWidthSteps * CostConstants.HashExtraWidthCpu;
+        var width = opts.RecordWidth ?? opts.GroupRowBytes + CostConstants.HashRowHeaderBytes;
+        var keyBytes = opts.RecordKeyBytes ?? CostConstants.HashRowHeaderBytes + CostConstants.HashFixedRowBytes;
+        var distinct = opts.GroupDistinct ?? groups;
+        if (distinct > inRows)
+        {
+            distinct = inRows;
+        }
 
-        var cpu = CostConstants.HashStartupCpu
-            + (safeOut * buildPerRow
-               + safeIn * CostConstants.HashProbeCpuPerRow
-               + (opts.HasAggregateExpressions ? safeIn * CostConstants.AggregateExprCpuPerRow : 0.0)) / dop;
+        if (distinct < 1.0)
+        {
+            distinct = 1.0;
+        }
 
-        var grant = MemoryGrantCalculator.EstimateHashGrant(safeOut, opts.GroupRowBytes, isBatchMode: opts.BatchMode, isHashJoin: false, dop: dop);
-        var effectiveGrantKb = opts.MemoryGrantOverrideKb ?? (ctx.AvailableMemoryBytes / 1024.0);
-        var spillIo = MemoryGrantCalculator.EstimateHashSpillIo(safeOut, opts.GroupRowBytes, safeIn, opts.GroupRowBytes, effectiveGrantKb, dop) / dop;
+        var memoryBytes = (opts.MemoryGrantOverrideKb ?? (ctx.AvailableMemoryBytes / 1024.0)) * 1024.0;
+        var buckets = HashBucketCount(memoryBytes, width, distinct, distinct, ctx.HighEndMachine);
+
+        var widthSteps = 0.0;
+        if (width - keyBytes > 4.0)
+        {
+            widthSteps = Math.Ceiling(Saturate(Saturate(Saturate(width - 4.0) - keyBytes) / 4.0));
+        }
+
+        var extraKeys = opts.GroupKeyColumns > 1 ? opts.GroupKeyColumns - 1.0 : 0.0;
+
+        var chain = Saturate(Saturate(groups / buckets) / dop);
+        if (chain < 1.0)
+        {
+            chain = 1.0;
+        }
+
+        var matchRows = Saturate(Saturate(chain * inRows) / dop);
+        var inRowsPerThread = Saturate(inRows / dop);
+        var groupsPerThread = Saturate(groups / dop);
+
+        var widthCpu = Saturate(Saturate(groupsPerThread * CostConstants.HashExtraWidthCpu) * widthSteps);
+        var keyCpu = Saturate(Saturate(groupsPerThread * CostConstants.HashExtraKeyColCpu) * extraKeys);
+        var baseCpu = Saturate(groupsPerThread * CostConstants.HashBuildBaseCpuPerRow);
+        var buildCpu = Saturate(widthCpu + Saturate(baseCpu + keyCpu));
+        var probeCpu = Saturate(inRowsPerThread * CostConstants.HashProbeCpuPerRow);
+        var matchCpu = Saturate(matchRows * CostConstants.HashMatchCpuPerRow);
+        var outputCpu = Saturate(groups * CostConstants.HashOutputCpuPerRow);
+        var rawCpu = Saturate(outputCpu + Saturate(Saturate(probeCpu + buildCpu) + matchCpu));
+
+        if (opts.HasAggregateExpressions)
+        {
+            var aggregateCpu = Saturate(inRows * CostConstants.AggregateExprCpuPerRow);
+            if (ctx.CompatibilityLevel >= 170)
+            {
+                aggregateCpu = Saturate(aggregateCpu / dop);
+            }
+
+            rawCpu = Saturate(rawCpu + aggregateCpu);
+        }
+
+        if (!opts.FastHash)
+        {
+            rawCpu = Saturate(rawCpu * CostConstants.HashSlowKeyCpuFactor);
+        }
+
+        var cpu = Saturate(rawCpu + CostConstants.HashStartupCpu);
+        var spillIo = HashAggregateSpillIo(inRows, groups, width, dop, memoryBytes);
+
+        var grant = MemoryGrantCalculator.EstimateHashGrant(Math.Max(1.0, groups), opts.GroupRowBytes, isBatchMode: opts.BatchMode, isHashJoin: false, dop: dop);
 
         if (opts.BatchMode)
         {
@@ -763,6 +808,50 @@ public static class OperatorCostModel
         var subtreeIo = childCost.EffectiveSubtreeIoCost + spillIo;
         var totalGrant = grant.DesiredKb + childCost.MemoryGrantKb;
         return new OperatorCost(spillIo, cpu, subtree, totalGrant, childCost.SpillIoCost + spillIo, grant.DesiredKb, subtreeIo);
+    }
+
+    private static double HashAggregateSpillIo(double inputRows, double groups, double width, int dop, double memoryBytes)
+    {
+        var bytesPerThread = Saturate(Saturate(width * groups) / dop);
+        if (bytesPerThread < memoryBytes)
+        {
+            return 0.0;
+        }
+
+        var fanOut = HashSpillFanOut(memoryBytes);
+        var levels = Math.Ceiling(Saturate(Saturate(Math.Log(Saturate(bytesPerThread / memoryBytes))) / Saturate(Math.Log(fanOut))));
+        if (levels <= 0.0)
+        {
+            return 0.0;
+        }
+
+        var spillPerPage = CostConstants.HashSpillIoPerPage;
+        double rows;
+        if (levels > 1.0)
+        {
+            rows = Saturate(inputRows * levels);
+        }
+        else
+        {
+            var fraction = Saturate(Saturate(bytesPerThread - memoryBytes) / bytesPerThread);
+            rows = Saturate(fraction * inputRows);
+        }
+
+        var pages = Saturate(Saturate(Saturate(rows * width) / dop) / CostConstants.PageSizeBytes);
+        return Saturate(spillPerPage * pages);
+    }
+
+    private static uint HashSpillFanOut(double memoryBytes)
+    {
+        var pages = Saturate(memoryBytes / CostConstants.PageSizeBytes);
+        var pageGroups = pages >= 9.223372036854776e18 ? 0x7fffffffL : (long)pages / 8;
+        if (pageGroups > 0x7fffffffL)
+        {
+            pageGroups = 0x7fffffffL;
+        }
+
+        var seed = (uint)((double)(pageGroups & 0xffffffffL) * 0.6);
+        return seed < 100u ? Math.Max(2u, seed) : 100u;
     }
 
     public static OperatorCost CostFilter(

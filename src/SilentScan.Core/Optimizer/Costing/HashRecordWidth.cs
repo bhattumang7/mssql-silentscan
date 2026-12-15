@@ -24,7 +24,33 @@ public readonly record struct RecordColumn(int MaxBytes, bool IsVariable, bool I
         var variable = type.Category is SqlTypeCategory.VarChar or SqlTypeCategory.NVarChar or SqlTypeCategory.VarBinary;
         return new RecordColumn(bytes, variable, false);
     }
+
+    public static RecordColumn? FromHashed(SqlType? type)
+    {
+        if (type is not null && type.IsMax && type.Category is SqlTypeCategory.VarChar or SqlTypeCategory.NVarChar or SqlTypeCategory.VarBinary)
+        {
+            return new RecordColumn(LargeObjectHashedBytes, true, false);
+        }
+
+        var column = From(type);
+        if (column is { IsVariable: true } variable)
+        {
+            return new RecordColumn(variable.MaxBytes + HashedLengthPrefixBytes, false, false);
+        }
+
+        return column;
+    }
+
+    private const int LargeObjectHashedBytes = 96;
+    private const int HashedLengthPrefixBytes = 2;
 }
+
+public readonly record struct HashRecordSize(uint FixedPart, long MaxBytes)
+{
+    public double Width => (FixedPart + (uint)MaxBytes) >> 1;
+}
+
+public readonly record struct HashAggregateRecord(double Width, double KeyBytes);
 
 public static class HashRecordWidth
 {
@@ -33,7 +59,16 @@ public static class HashRecordWidth
     private const int RecordHeaderBytes = 4;
     private const int MinimumRecordBytes = 9;
 
-    public static double Compute(IReadOnlyList<RecordColumn> columns)
+    public static double Compute(IReadOnlyList<RecordColumn> columns) => Measure(columns).Width;
+
+    public static HashAggregateRecord ForAggregate(IReadOnlyList<RecordColumn> hashedColumns, IReadOnlyList<RecordColumn> childColumns)
+    {
+        var keyRecord = Measure(hashedColumns);
+        var fullRecord = Measure([.. hashedColumns, .. childColumns]);
+        return new HashAggregateRecord(fullRecord.Width, keyRecord.MaxBytes);
+    }
+
+    public static HashRecordSize Measure(IReadOnlyList<RecordColumn> columns)
     {
         long fixedBytes = RecordHeaderBytes;
         long variableMaxBytes = 0;
@@ -82,7 +117,6 @@ public static class HashRecordWidth
             maxBytes = MinimumRecordBytes;
         }
 
-        var fixedPart = (uint)Math.Min(fixedBytes, 0xffff);
-        return (fixedPart + (uint)maxBytes) >> 1;
+        return new HashRecordSize((uint)Math.Min(fixedBytes, 0xffff), maxBytes);
     }
 }

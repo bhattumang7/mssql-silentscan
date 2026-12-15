@@ -42,10 +42,7 @@ public sealed class LocalGlobalAggregateRule : IEngineRule
             .ToList();
 
         var localEstGroups = Math.Min(childGroup.EstimatedRows, Math.Max(group.EstimatedRows, group.EstimatedRows * ctx.EffectiveDop));
-        var hashOpts = new HashAggregateOptions(
-            GroupRowBytes: group.AverageRowBytes,
-            GroupKeyColumns: gb.GroupByCols.Count,
-            HasAggregateExpressions: gb.HasAggregateExpressions);
+        var hashOpts = HashAggregateOptionsFactory.Create(gb, childGroup, group, context, batchMode: false);
 
         var localCost = OperatorCostModel.CostHashAggregate(childPlan.Node.Cost, childGroup.EstimatedRows, localEstGroups, ctx, hashOpts);
         var localNode = new PhysicalPlanNode(

@@ -99,11 +99,7 @@ public sealed class GroupByToAggregateRule : IEngineRule
                     && childGroup.EstimatedRows >= CostConstants.BatchModeRowstoreThreshold
                     && Costing.EngineOperatorCostVerifier.SupportsBatchModeTypes(group.Properties.OutputCols, context.Memo.ColRefs)
                     && Costing.EngineOperatorCostVerifier.SupportsBatchModeTypes(childGroup.Properties.OutputCols, context.Memo.ColRefs);
-                var hashOpts = new HashAggregateOptions(
-                    GroupRowBytes: group.AverageRowBytes,
-                    GroupKeyColumns: gb.GroupByCols.Count,
-                    HasAggregateExpressions: gb.HasAggregateExpressions,
-                    BatchMode: batchMode);
+                var hashOpts = HashAggregateOptionsFactory.Create(gb, childGroup, group, context, batchMode);
                 var hashCost = OperatorCostModel.CostHashAggregate(
                     hashChild.Node.Cost,
                     childGroup.EstimatedRows,

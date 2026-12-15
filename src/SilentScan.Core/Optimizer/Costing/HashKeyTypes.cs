@@ -8,13 +8,18 @@ public static class HashKeyTypes
 {
     private const int FastHashBitBudget = 32;
 
-    public static bool IsFastHash(IReadOnlyList<HashKeyColumn> leftKeys, IReadOnlyList<HashKeyColumn> rightKeys)
+    public static bool IsFastHash(IReadOnlyList<HashKeyColumn> keys) => IsFastHash(keys, [], singleSided: true);
+
+    public static bool IsFastHash(IReadOnlyList<HashKeyColumn> leftKeys, IReadOnlyList<HashKeyColumn> rightKeys) =>
+        IsFastHash(leftKeys, rightKeys, singleSided: false);
+
+    private static bool IsFastHash(IReadOnlyList<HashKeyColumn> leftKeys, IReadOnlyList<HashKeyColumn> rightKeys, bool singleSided)
     {
         var total = 0;
         for (var i = 0; i < leftKeys.Count; i++)
         {
             var left = leftKeys[i];
-            HashKeyColumn? right = i < rightKeys.Count ? rightKeys[i] : null;
+            HashKeyColumn? right = !singleSided && i < rightKeys.Count ? rightKeys[i] : null;
             if (!TryMaxLengthBytes(left.Type, out var leftBytes))
             {
                 return false;
@@ -32,7 +37,7 @@ public static class HashKeyTypes
             }
 
             var bits = maxBytes * 8;
-            if (left.IsNullable || right is null || right.Value.IsNullable)
+            if (left.IsNullable || (right is null && !singleSided) || right?.IsNullable == true)
             {
                 bits += 1;
             }
