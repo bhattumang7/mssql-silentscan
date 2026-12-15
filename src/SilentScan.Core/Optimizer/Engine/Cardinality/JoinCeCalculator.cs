@@ -494,9 +494,9 @@ public static class JoinCeCalculator
         selectivity = 0.0;
         if (options.Estimator != CardinalityEstimator.New
             || options.UseFineHistogramJoinAlignment
-            || options.AssumeJoinPredicateDependsOnFilters
             || pred.IsNullSafeEqual
-            || EngineHistogramJoinWalk.CmpCode(pred.Operator) is not { } cmp)
+            || EngineHistogramJoinWalk.CmpCode(pred.Operator) is not { } cmp
+            || (options.AssumeJoinPredicateDependsOnFilters && pred.Operator != ComparisonOperator.Equal))
         {
             return false;
         }
@@ -516,8 +516,8 @@ public static class JoinCeCalculator
         }
 
         var result = exposedIsLeft
-            ? EngineHistogramJoinWalk.EstimateSelectivity(leftHist, rightHist, cmp, kind)
-            : EngineHistogramJoinWalk.EstimateSelectivity(rightHist, leftHist, EngineHistogramJoinWalk.Commute(cmp), kind);
+            ? EngineHistogramJoinWalk.EstimateSelectivity(leftHist, rightHist, cmp, kind, options.AssumeJoinPredicateDependsOnFilters)
+            : EngineHistogramJoinWalk.EstimateSelectivity(rightHist, leftHist, EngineHistogramJoinWalk.Commute(cmp), kind, options.AssumeJoinPredicateDependsOnFilters);
         if (result is not { } value)
         {
             return false;

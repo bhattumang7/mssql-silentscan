@@ -290,6 +290,7 @@ internal sealed class WalkHistogram
 
 internal sealed class EngineHistogramJoinWalk
 {
+    private const int Equal = 2;
     private const int LessThan = 1;
     private const int LessThanOrEqual = 3;
     private const int GreaterThan = 4;
@@ -300,16 +301,18 @@ internal sealed class EngineHistogramJoinWalk
     private readonly WalkHistogram[] _hist;
     private readonly int _cmp;
     private readonly HistogramJoinKind _kind;
+    private readonly bool _simpleContainment;
     private readonly double[] _total = new double[2];
     private readonly double[] _walked = new double[2];
     private double _outRows;
     private bool _firstEmitted;
 
-    private EngineHistogramJoinWalk(WalkHistogram left, WalkHistogram right, int cmp, HistogramJoinKind kind)
+    private EngineHistogramJoinWalk(WalkHistogram left, WalkHistogram right, int cmp, HistogramJoinKind kind, bool simpleContainment)
     {
         _hist = [left, right];
         _cmp = cmp;
         _kind = kind;
+        _simpleContainment = simpleContainment;
         _total[0] = left.TotalRows;
         _total[1] = right.TotalRows;
     }
@@ -320,6 +323,7 @@ internal sealed class EngineHistogramJoinWalk
 
     public static int? CmpCode(ComparisonOperator op) => op switch
     {
+        ComparisonOperator.Equal => Equal,
         ComparisonOperator.LessThan => LessThan,
         ComparisonOperator.LessThanOrEqual => LessThanOrEqual,
         ComparisonOperator.GreaterThan => GreaterThan,
@@ -328,11 +332,11 @@ internal sealed class EngineHistogramJoinWalk
         _ => null,
     };
 
-    public static double? EstimateSelectivity(WalkHistogram left, WalkHistogram right, int cmp, HistogramJoinKind kind)
+    public static double? EstimateSelectivity(WalkHistogram left, WalkHistogram right, int cmp, HistogramJoinKind kind, bool simpleContainment = false)
     {
         ArgumentNullException.ThrowIfNull(left);
         ArgumentNullException.ThrowIfNull(right);
-        var walk = new EngineHistogramJoinWalk(left, right, cmp, kind);
+        var walk = new EngineHistogramJoinWalk(left, right, cmp, kind, simpleContainment);
         if (!walk.Run())
         {
             return null;
@@ -592,6 +596,12 @@ internal sealed class EngineHistogramJoinWalk
             matched = a[s] > 0.0 ? Clamp(matched / a[s]) : 0.0;
             densityOther = Math.Max(0.0, Clamp(_total[o] - Clamp(matched * dens[o])));
         }
+        else if (cmp == Equal)
+        {
+            newB = Math.Min(b[0], b[1]);
+            newA = _simpleContainment ? Math.Min(a[0], a[1]) : Clamp(Clamp(newB * fr[0]) * fr[1]);
+            densityOther = dens[o];
+        }
         else
         {
             var greater = (cmp & 4) != 0;
@@ -646,6 +656,16 @@ internal sealed class EngineHistogramJoinWalk
             newB = _hist[o].TotalDistinctUpper > 1.0
                 ? b[s]
                 : Clamp(Math.Max(0.0, Clamp(_hist[o].TotalDistinctUpper - b[o])) * b[s]);
+        }
+        else if (cmp == Equal)
+        {
+            newB = Math.Min(b[0], b[1]);
+            var fr0 = b[0] > 0.0 ? a[0] / b[0] : 0.0;
+            var fr1 = b[1] > 0.0 ? a[1] / b[1] : 0.0;
+            newA = _simpleContainment
+                ? Math.Min(a[0], a[1])
+                : newB > 0.0 ? Clamp(Clamp(fr0 * newB) * fr1) : 0.0;
+            other = dens[o];
         }
         else
         {

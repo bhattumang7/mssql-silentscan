@@ -78,12 +78,14 @@ public abstract class TypedHistogramJoinEstimateParityOracleBase : IAsyncLifetim
         await AssertMatchesServerAsync(compatibilityLevel, sql);
     }
 
-    protected async Task AssertMatchesServerAsync(int compatibilityLevel, string sql)
+    protected async Task AssertMatchesServerAsync(int compatibilityLevel, string sql, bool assumeJoinPredicateDependsOnFilters = false)
     {
         var connStr = Options.BuildConnectionString(_databaseName);
         var catalog = await new LiveCatalogReader(connStr).ReadAsync();
-        var server = await JoinEstimateParityOracleTests.ServerRowsAsync(connStr, $"{sql} OPTION (RECOMPILE, USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_{compatibilityLevel}'));");
-        var ours = JoinEstimateParityOracleTests.OurJoinRows(sql, catalog, CardinalityModelOptions.New(compatibilityLevel));
+        var hint = assumeJoinPredicateDependsOnFilters ? ", USE HINT('ASSUME_JOIN_PREDICATE_DEPENDS_ON_FILTERS')" : string.Empty;
+        var server = await JoinEstimateParityOracleTests.ServerRowsAsync(connStr, $"{sql} OPTION (RECOMPILE, USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_{compatibilityLevel}'){hint});");
+        var model = CardinalityModelOptions.New(compatibilityLevel) with { AssumeJoinPredicateDependsOnFilters = assumeJoinPredicateDependsOnFilters };
+        var ours = JoinEstimateParityOracleTests.OurJoinRows(sql, catalog, model);
         Assert.InRange(ours, server * (1.0 - ShowplanRelativePrecision), server * (1.0 + ShowplanRelativePrecision));
     }
 }
@@ -143,6 +145,39 @@ public sealed class TypedHistogramJoinEstimateParityOracleTests : TypedHistogram
     [InlineData(170, "P", ">=")]
     public async Task AntiInequalityJoinEstimateMatchesServer(int compatibilityLevel, string column, string op) =>
         await AssertMatchesServerAsync(compatibilityLevel, $"SELECT 1 AS c FROM dbo.TypA a WHERE NOT EXISTS (SELECT 1 FROM dbo.TypB b WHERE a.{column} {op} b.{column})");
+
+    [Theory]
+    [InlineData("inner", "D", false)]
+    [InlineData("inner", "M", false)]
+    [InlineData("inner", "V", false)]
+    [InlineData("inner", "S", false)]
+    [InlineData("inner", "W", false)]
+    [InlineData("inner", "P", false)]
+    [InlineData("semi", "D", false)]
+    [InlineData("semi", "S", false)]
+    [InlineData("semi", "V", false)]
+    [InlineData("semi", "P", false)]
+    [InlineData("anti", "D", false)]
+    [InlineData("anti", "S", false)]
+    [InlineData("anti", "M", false)]
+    [InlineData("anti", "V", false)]
+    [InlineData("inner", "D", true)]
+    [InlineData("inner", "S", true)]
+    [InlineData("inner", "V", true)]
+    [InlineData("semi", "D", true)]
+    [InlineData("semi", "S", true)]
+    [InlineData("anti", "D", true)]
+    [InlineData("anti", "S", true)]
+    public async Task EqualityJoinEstimateMatchesServer(string shape, string column, bool assumeJoinPredicateDependsOnFilters)
+    {
+        var sql = shape switch
+        {
+            "inner" => $"SELECT 1 AS c FROM dbo.TypA a INNER JOIN dbo.TypB b ON a.{column} = b.{column}",
+            "semi" => $"SELECT 1 AS c FROM dbo.TypA a WHERE EXISTS (SELECT 1 FROM dbo.TypB b WHERE a.{column} = b.{column})",
+            _ => $"SELECT 1 AS c FROM dbo.TypA a WHERE NOT EXISTS (SELECT 1 FROM dbo.TypB b WHERE a.{column} = b.{column})",
+        };
+        await AssertMatchesServerAsync(170, sql, assumeJoinPredicateDependsOnFilters);
+    }
 
     [Theory]
     [InlineData("inner", "T", "<")]
