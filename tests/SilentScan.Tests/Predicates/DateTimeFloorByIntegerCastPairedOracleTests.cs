@@ -25,6 +25,11 @@ public sealed class DateTimeFloorByIntegerCastPairedOracleTests : RuleOracle
         new("variable-cast-to-int-and-back", Procedure("DECLARE @v DATETIME = '2024-03-05T13:00:00'; SELECT CAST(CAST(@v AS INT) AS DATETIME) AS V;"), Statement),
         new("expression-cast-to-int-and-back", Module("CAST(CAST(DATEADD(MINUTE, 1, Dt) AS INT) AS DATETIME)"), Statement),
         new("day-number-added-to-day-zero", Module("DATEADD(DAY, CAST(Dt AS INT), 0)"), Statement),
+        new("datetime-cast-to-bigint-and-back", Module("CAST(CAST(Dt AS BIGINT) AS DATETIME)"), Statement),
+        new("smalldatetime-cast-to-bigint-and-back", Module("CAST(CAST(Sdt AS BIGINT) AS SMALLDATETIME)"), Statement),
+        new("datetime-cast-to-whole-decimal-and-back", Module("CAST(CAST(Dt AS DECIMAL(10, 0)) AS DATETIME)"), Statement),
+        new("datetime-converted-to-default-numeric-and-back", Module("CONVERT(DATETIME, CONVERT(NUMERIC, Dt))"), Statement),
+        new("whole-decimal-day-number-added-to-day-zero", Module("DATEADD(DAY, CAST(Dt AS DECIMAL(10, 0)), 0)"), Statement),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =

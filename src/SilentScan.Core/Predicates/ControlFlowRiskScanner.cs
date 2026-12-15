@@ -1485,13 +1485,19 @@ public static partial class ControlFlowRiskScanner
                 _ => (null, null),
             };
 
-            return type is SqlDataTypeReference { SqlDataTypeOption: SqlDataTypeOption.Int or SqlDataTypeOption.BigInt }
+            return (type is SqlDataTypeReference { SqlDataTypeOption: SqlDataTypeOption.Int or SqlDataTypeOption.BigInt } || IsWholeDecimalHoldingDayNumber(type))
                 && source is not null
                 && TypeOf(source, walker) is { Category: SqlTypeCategory.DateTime or SqlTypeCategory.SmallDateTime }
                 && !WriteLossClassifier.IsProvablyMidnight(source, operand => TypeOf(operand, walker))
                     ? GlobalReadAfterResetDetector.TextOf(source, source)
                     : null;
         }
+
+        private const int SmallestPrecisionHoldingDayNumber = 5;
+
+        private bool IsWholeDecimalHoldingDayNumber(DataTypeReference? type) =>
+            type is SqlDataTypeReference { SqlDataTypeOption: SqlDataTypeOption.Decimal or SqlDataTypeOption.Numeric }
+            && SqlTypeReferenceResolver.Resolve(type, columnCollation: null, catalog.TypeAliases) is { Category: SqlTypeCategory.Decimal, Scale: 0, Precision: >= SmallestPrecisionHoldingDayNumber };
 
         private SqlType? TypeOf(ScalarExpression expression, ModuleWalker walker) =>
             ScalarExpressionResolver.ResolveScalarType(
@@ -1512,9 +1518,7 @@ public static partial class ControlFlowRiskScanner
         {
             if (parameters is not [var argument]
                 || argument is IntegerLiteral { Value: "0" }
-                || !(argument is IntegerLiteral
-                    || argument is ColumnReferenceExpression column
-                        && ColumnTypeOf(column, walker) is { Category: SqlTypeCategory.TinyInt or SqlTypeCategory.SmallInt or SqlTypeCategory.Int or SqlTypeCategory.BigInt }))
+                || TypeOf(argument, walker) is not { Category: SqlTypeCategory.TinyInt or SqlTypeCategory.SmallInt or SqlTypeCategory.Int or SqlTypeCategory.BigInt })
             {
                 return;
             }
