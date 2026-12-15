@@ -1230,7 +1230,7 @@ public static partial class CatalogBuilder
             columns = ApplyPrimaryKeyNotNull(columns, allIndexes);
             DemoteDisplacedClusteredPrimaryKey(allIndexes);
             AddGraphPseudoColumns(columns, createTable);
-            AddLedgerColumns(columns, createTable, isTemp, schema, catalog.IsLedgerEnabled);
+            var isLedger = AddLedgerColumns(columns, createTable, isTemp, schema, catalog.IsLedgerEnabled);
 
             var table = new CatalogTable(
                 schema,
@@ -1241,7 +1241,8 @@ public static partial class CatalogBuilder
                 sourcePath,
                 createTable.StartLine,
                 IsMemoryOptimized: IsMemoryOptimizedTable(createTable.Options),
-                IsSchemaOnlyDurability: IsSchemaOnlyDurabilityTable(createTable.Options));
+                IsSchemaOnlyDurability: IsSchemaOnlyDurabilityTable(createTable.Options),
+                IsLedger: isLedger);
 
             catalog.AddOrReplace(table, isTemp && SchemaObjectNameHelper.IsLocalTempName(name) ? _currentScope : null);
 
@@ -1562,12 +1563,12 @@ public static partial class CatalogBuilder
             return indexes;
         }
 
-        private static void AddLedgerColumns(List<CatalogColumn> columns, CreateTableStatement createTable, bool isTemp, string? schema, bool databaseLedgerEnabled)
+        private static bool AddLedgerColumns(List<CatalogColumn> columns, CreateTableStatement createTable, bool isTemp, string? schema, bool databaseLedgerEnabled)
         {
             var explicitLedger = createTable.Options.OfType<LedgerTableOption>().FirstOrDefault();
             if (explicitLedger is { OptionState: OptionState.Off })
             {
-                return;
+                return false;
             }
 
             var appendOnly = false;
@@ -1583,7 +1584,7 @@ public static partial class CatalogBuilder
                 || createTable.AsFileTable
                 || IsMemoryOptimizedTable(createTable.Options))
             {
-                return;
+                return false;
             }
 
             var bigIntType = new SqlType(SqlTypeCategory.BigInt);
@@ -1598,6 +1599,8 @@ public static partial class CatalogBuilder
             {
                 AddColumnIfMissing(columns, "ledger_end_sequence_number", bigIntType, isNullable: true);
             }
+
+            return true;
         }
 
         private static void AddGraphPseudoColumns(List<CatalogColumn> columns, CreateTableStatement createTable)

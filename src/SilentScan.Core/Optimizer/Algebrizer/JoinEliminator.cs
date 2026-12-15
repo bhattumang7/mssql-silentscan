@@ -159,19 +159,19 @@ public static class JoinEliminator
             if (join.ResidualPredicate is null && catalog is not null && join.Predicates.Count > 0)
             {
                 if (join.Kind == JoinKind.LeftSemi
-                    && CanEliminateByTrustedFk(join.Left, join.Right, new JoinSideProperties(leftProps, rightProps), join.Predicates, isRightParent: true, catalog, colTable))
+                    && CanEliminateByTrustedFk(join.Left, join.Right, leftProps, rightProps, join.Predicates, isRightParent: true, isSemi: true, catalog, colTable))
                 {
                     return EliminateWithRequired(join.Left, requiredAbove, colTable, catalog, duplicateInsensible);
                 }
 
                 if (join.Kind == JoinKind.Inner)
                 {
-                    if (!rightNeeded && CanEliminateByTrustedFk(join.Left, join.Right, new JoinSideProperties(leftProps, rightProps), join.Predicates, isRightParent: true, catalog, colTable))
+                    if (!rightNeeded && CanEliminateByTrustedFk(join.Left, join.Right, leftProps, rightProps, join.Predicates, isRightParent: true, isSemi: false, catalog, colTable))
                     {
                         return EliminateWithRequired(join.Left, requiredAbove, colTable, catalog, duplicateInsensible);
                     }
 
-                    if (!leftNeeded && CanEliminateByTrustedFk(join.Right, join.Left, new JoinSideProperties(rightProps, leftProps), join.Predicates, isRightParent: false, catalog, colTable))
+                    if (!leftNeeded && CanEliminateByTrustedFk(join.Right, join.Left, rightProps, leftProps, join.Predicates, isRightParent: false, isSemi: false, catalog, colTable))
                     {
                         return EliminateWithRequired(join.Right, requiredAbove, colTable, catalog, duplicateInsensible);
                     }
@@ -250,25 +250,26 @@ public static class JoinEliminator
         return new RelProject(surviving, EquatableList.From(outputCols), EquatableList.From(assignments));
     }
 
-    private readonly record struct JoinSideProperties(LogicalProperties ChildProps, LogicalProperties ParentProps);
-
     private static bool CanEliminateByTrustedFk(
         RelOp childSide,
         RelOp parentSide,
-        JoinSideProperties sideProperties,
-        IReadOnlyList<JoinColPredicate> predicates,
+        LogicalProperties childProps,
+        LogicalProperties parentProps,
+        EquatableList<JoinColPredicate> predicates,
         bool isRightParent,
+        bool isSemi,
         DatabaseCatalog catalog,
         ColRefTable colTable)
     {
-        var (childProps, parentProps) = sideProperties;
-
         if (UnwrapChildGet(childSide) is not { } childGet
             || UnwrapParentGet(parentSide) is not { } parentGet
             || childGet.TvfKind is not null
             || parentGet.TvfKind is not null
             || childGet.Table.Kind != CatalogTableKind.Table
             || parentGet.Table.Kind != CatalogTableKind.Table
+            || childGet.Table.IsLedger
+            || parentGet.Table.IsLedger
+            || (!isSemi && predicates.Count != 1)
             || HasRestrictiveHint(childGet.TableHints)
             || HasRestrictiveHint(parentGet.TableHints))
         {
@@ -311,7 +312,7 @@ public static class JoinEliminator
             eqPairs.Add((childName, parentName, childRef));
         }
 
-        if (!parentProps.HasUniqueKey(parentEqCols))
+        if (!isSemi && !parentProps.HasUniqueKey(parentEqCols))
         {
             return false;
         }
@@ -331,10 +332,9 @@ public static class JoinEliminator
                 continue;
             }
 
-            var allMatch = fkCols.All(fkCol =>
-                eqPairs.Any(pair =>
-                    string.Equals(pair.ChildCol, fkCol.ParentColumnName, StringComparison.OrdinalIgnoreCase)
-                    && string.Equals(pair.ParentCol, fkCol.ReferencedColumnName, StringComparison.OrdinalIgnoreCase)));
+            var allMatch = fkCols.Select((fkCol, index) =>
+                string.Equals(eqPairs[index].ChildCol, fkCol.ParentColumnName, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(eqPairs[index].ParentCol, fkCol.ReferencedColumnName, StringComparison.OrdinalIgnoreCase)).All(match => match);
             if (allMatch)
             {
                 return true;

@@ -18,6 +18,13 @@ internal static class UntrustedForeignKey
             the plan reads only the child when the key is trusted, and reads the parent as well when it
             is not. The same holds for a disabled key, which is not reported here because it is openly
             off.
+
+            A trusted key on a single column lets the optimizer remove an inner join to the parent. A
+            trusted key on several columns never does: an inner join to the parent stays in the plan
+            either way, and only an `EXISTS` or `IN` against the parent, written with the key's columns
+            in the order the key declares them, is removed. Keys on or against a ledger table are never
+            used for removal. For a key on several columns the finding therefore costs only those
+            `EXISTS` and `IN` forms.
             """,
         HowToFixIt: """
             Check the existing rows and make the key trusted:

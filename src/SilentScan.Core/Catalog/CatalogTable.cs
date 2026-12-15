@@ -34,7 +34,8 @@ public sealed record CatalogTable(
     string? FullTextKeyColumnName = null,
     string? PartitioningColumnName = null,
     long? RowCount = null,
-    long? DataPageCount = null)
+    long? DataPageCount = null,
+    bool IsLedger = false)
 {
 
     public string QualifiedName => SchemaName is null ? Name : $"{SchemaName}.{Name}";

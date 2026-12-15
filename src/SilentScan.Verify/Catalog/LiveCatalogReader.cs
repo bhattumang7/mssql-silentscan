@@ -75,6 +75,7 @@ public sealed class LiveCatalogReader
         var rowCountByTable = await ReadTableRowCountsAsync(connection, cancellationToken);
         var filegroupByTable = await ReadTableFilegroupsAsync(connection, cancellationToken);
         var ruleConstraintTables = await ReadRuleConstraintTablesAsync(connection, cancellationToken);
+        var ledgerTables = await ReadLedgerTablesAsync(connection, cancellationToken);
         var cdcPartitionSwitchDisallowedTables = await ReadCdcPartitionSwitchDisallowedTablesAsync(connection, dbSettings.IsCdcEnabled, cancellationToken);
         var partitionSchemeByTable = await ReadTablePartitionSchemesAsync(connection, cancellationToken);
         var fullTextIndexTables = await ReadFullTextIndexTablesAsync(connection, cancellationToken);
@@ -113,7 +114,8 @@ public sealed class LiveCatalogReader
                 FullTextKeyColumnName: fullTextIndexTables.GetValueOrDefault(objectId),
                 PartitioningColumnName: partitioningColumnName,
                 RowCount: rowCountByTable.TryGetValue(objectId, out var rowCount) ? rowCount : null,
-                DataPageCount: ResolveTableDataPageCount(pageCountsByIndex, objectId)));
+                DataPageCount: ResolveTableDataPageCount(pageCountsByIndex, objectId),
+                IsLedger: ledgerTables.Contains(objectId)));
         }
 
         foreach (var (schemaName, functionName, columns) in await ReadClrTableValuedFunctionShapesAsync(connection, catalog.Skipped, cancellationToken))
@@ -466,7 +468,8 @@ public sealed class LiveCatalogReader
             JOIN sys.tables rt ON rt.object_id = fkc.referenced_object_id
             JOIN sys.schemas rs ON rs.schema_id = rt.schema_id
             JOIN sys.columns rc ON rc.object_id = fkc.referenced_object_id AND rc.column_id = fkc.referenced_column_id
-            WHERE pt.is_ms_shipped = 0 AND rt.is_ms_shipped = 0;
+            WHERE pt.is_ms_shipped = 0 AND rt.is_ms_shipped = 0
+            ORDER BY fkc.constraint_object_id, fkc.constraint_column_id;
             """;
 
         await using var command = connection.CreateReadOnlyCommand(sql);
@@ -2043,6 +2046,38 @@ public sealed class LiveCatalogReader
         var tables = new HashSet<int>();
         try
         {
+            await using var command = connection.CreateReadOnlyCommand(sql);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                tables.Add(reader.GetInt32(0));
+            }
+        }
+        catch (SqlException)
+        {
+            return tables;
+        }
+
+        return tables;
+    }
+
+    private static async Task<HashSet<int>> ReadLedgerTablesAsync(
+        SqlConnection connection, CancellationToken cancellationToken)
+    {
+        const string probeSql = "SELECT COUNT(*) FROM sys.all_columns WHERE object_id = OBJECT_ID(N'sys.tables') AND name = N'ledger_type';";
+        const string sql = "SELECT t.object_id FROM sys.tables t WHERE t.is_ms_shipped = 0 AND t.ledger_type > 0;";
+
+        var tables = new HashSet<int>();
+        try
+        {
+            await using (var probe = connection.CreateReadOnlyCommand(probeSql))
+            {
+                if ((int)(await probe.ExecuteScalarAsync(cancellationToken))! == 0)
+                {
+                    return tables;
+                }
+            }
+
             await using var command = connection.CreateReadOnlyCommand(sql);
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
