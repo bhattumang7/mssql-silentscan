@@ -51,7 +51,7 @@ internal static class ConversionWidening
             return definition;
         }
 
-        var declaration = VerifierRegex.Create(@"(@\w+\s+(?:AS\s+)?\[?n?varchar\]?)\s*\(\s*\d+\s*\)", RegexOptions.IgnoreCase);
+        var declaration = VerifierRegex.Create(@"(@\w+\s+(?:AS\s+)?\[?n?var(?:char|binary)\]?)\s*\(\s*\d+\s*\)", RegexOptions.IgnoreCase);
         return declaration.Replace(definition, "$1(max)");
     }
 
