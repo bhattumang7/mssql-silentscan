@@ -9,7 +9,8 @@ public sealed record CostModelContext(
     int CompatibilityLevel = 160,
     bool BatchModeEnabled = false,
     double EstimatedPagesCached = 26214.4,
-    bool ColumnstoreBatchModeEnabled = true)
+    bool ColumnstoreBatchModeEnabled = true,
+    bool HighEndMachine = false)
 {
     private const double MinCachedMemoryBytes = 10_485_760.0;
     private const double HighEndMachineMemoryBytes = 4294967296.0;
@@ -98,6 +99,7 @@ public sealed record CostModelContext(
             CompatibilityLevel: compat,
             BatchModeEnabled: batchModeEnabled,
             EstimatedPagesCached: estimatedPagesCached,
-            ColumnstoreBatchModeEnabled: columnstoreBatchModeEnabled);
+            ColumnstoreBatchModeEnabled: columnstoreBatchModeEnabled,
+            HighEndMachine: highEndMachine);
     }
 }

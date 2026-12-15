@@ -25,9 +25,16 @@ public sealed record JoinChildInput(
 
 public sealed record HashJoinOptions(
     int HashKeyColumns = 1,
-    bool IsFullOuter = false,
+    JoinKind Kind = JoinKind.Inner,
     double? MemoryGrantOverrideKb = null,
-    bool BatchMode = false);
+    bool BatchMode = false,
+    bool FastHash = true,
+    bool BuildKeysDistinct = false,
+    double? BuildDistinct = null,
+    int? BuildDistributionCount = null,
+    int? ProbeDistributionCount = null,
+    double? BuildRecordWidth = null,
+    double? ProbeRecordWidth = null);
 
 public sealed record MergeJoinOptions(
     JoinKind Kind = JoinKind.Inner,
@@ -320,29 +327,76 @@ public static class OperatorCostModel
         ArgumentNullException.ThrowIfNull(ctx);
 
         var opts = options ?? new HashJoinOptions();
-        var safeBuild = Math.Max(1.0, build.Rows);
-        var safeProbe = Math.Max(1.0, probe.Rows);
-        var safeOut = Math.Max(0.0, outputRows);
+        var buildRows = build.Rows;
+        var probeRows = probe.Rows;
         var dop = Math.Max(1, ctx.EffectiveDop);
+        var buildDop = Math.Max(1, Math.Min(dop, opts.BuildDistributionCount ?? dop));
+        var probeDop = Math.Max(1, Math.Min(dop, opts.ProbeDistributionCount ?? dop));
 
-        var extraKeys = Math.Max(0, opts.HashKeyColumns - 1);
-        var extraWidthSteps = Math.Ceiling(Math.Max(0, build.RowBytes - extraKeys * 4 - 4) / 4.0);
-        var buildPerRow = CostConstants.HashBuildBaseCpuPerRow
-            + extraKeys * CostConstants.HashExtraKeyColCpu
-            + extraWidthSteps * CostConstants.HashExtraWidthCpu;
-        if (opts.IsFullOuter)
+        var buildWidth = opts.BuildRecordWidth ?? build.RowBytes + CostConstants.HashRowHeaderBytes;
+        var probeWidth = opts.ProbeRecordWidth ?? probe.RowBytes + CostConstants.HashRowHeaderBytes;
+        var keyBytes = CostConstants.HashRowHeaderBytes + CostConstants.HashFixedRowBytes;
+
+        var widthSteps = 0.0;
+        if (buildWidth - keyBytes > 4.0)
         {
-            buildPerRow *= 1.001;
+            widthSteps = Math.Ceiling(Saturate(Saturate(Saturate(buildWidth - 4.0) - keyBytes) / 4.0));
         }
 
-        var rawCpu = CostConstants.HashStartupCpu
-            + (safeBuild * buildPerRow
-               + safeProbe * CostConstants.HashProbeCpuPerRow
-               + safeOut * (CostConstants.HashMatchCpuPerRow + CostConstants.HashOutputCpuPerRow)) / dop;
+        var extraKeys = opts.HashKeyColumns > 1 ? opts.HashKeyColumns - 1.0 : 0.0;
 
-        var grant = MemoryGrantCalculator.EstimateHashGrant(safeBuild, build.RowBytes, safeProbe, probe.RowBytes, opts.BatchMode, isHashJoin: true, dop: dop);
         var effectiveGrantKb = opts.MemoryGrantOverrideKb ?? (ctx.AvailableMemoryBytes / 1024.0);
-        var spillIo = MemoryGrantCalculator.EstimateHashSpillIo(safeBuild, build.RowBytes, safeProbe, probe.RowBytes, effectiveGrantKb, dop) / dop;
+        var memoryBytes = effectiveGrantKb * 1024.0;
+
+        var distinct = Math.Max(1.0, Math.Min(opts.BuildDistinct ?? buildRows, buildRows));
+        var buckets = HashBucketCount(memoryBytes, buildWidth, buildRows, distinct, ctx.HighEndMachine);
+        var chain = Saturate(buildRows / buckets);
+        if (opts.BuildKeysDistinct)
+        {
+            chain /= 2.0;
+        }
+
+        chain = Saturate(Saturate(chain) / buildDop);
+        if (chain < 1.0)
+        {
+            chain = 1.0;
+        }
+
+        var matchRows = Math.Max(0.0, outputRows);
+        var probeRowsPerThread = Saturate(probeRows / probeDop);
+        var matchPerThread = Saturate(matchRows / dop);
+        var chainMatch = Saturate(chain * probeRowsPerThread);
+        if (matchPerThread <= chainMatch)
+        {
+            matchPerThread = chainMatch;
+        }
+
+        var buildRowsPerThread = Saturate((buildRows > 0.0 ? buildRows : 0.0) / buildDop);
+        var probeCpuRows = Saturate((probeRows > 0.0 ? probeRows : 0.0) / probeDop);
+
+        var widthCpu = Saturate(Saturate(buildRowsPerThread * CostConstants.HashExtraWidthCpu) * widthSteps);
+        var keyCpu = Saturate(Saturate(buildRowsPerThread * CostConstants.HashExtraKeyColCpu) * extraKeys);
+        var baseCpu = Saturate(buildRowsPerThread * CostConstants.HashBuildBaseCpuPerRow);
+        var buildCpu = Saturate(widthCpu + Saturate(baseCpu + keyCpu));
+        if (opts.Kind == JoinKind.LeftOuter)
+        {
+            buildCpu = Saturate(buildCpu * 1.001);
+        }
+
+        var probeCpu = Saturate(CostConstants.HashProbeCpuPerRow * probeCpuRows);
+        var matchCpu = Saturate(CostConstants.HashMatchCpuPerRow * matchPerThread);
+        var outputCpu = Saturate(matchRows * CostConstants.HashOutputCpuPerRow);
+        var rawCpu = Saturate(Saturate(Saturate(probeCpu + buildCpu) + matchCpu) + outputCpu);
+        if (!opts.FastHash)
+        {
+            rawCpu = Saturate(rawCpu * CostConstants.HashSlowKeyCpuFactor);
+        }
+
+        rawCpu = Saturate(rawCpu + CostConstants.HashStartupCpu);
+
+        var spillIo = HashSpillIo(buildRows, probeRows, buildWidth, probeWidth, buildDop, probeDop, memoryBytes);
+
+        var grant = MemoryGrantCalculator.EstimateHashGrant(Math.Max(1.0, buildRows), build.RowBytes, Math.Max(1.0, probeRows), probe.RowBytes, opts.BatchMode, isHashJoin: true, dop: dop);
 
         if (opts.BatchMode)
         {
@@ -356,6 +410,129 @@ public static class OperatorCostModel
         var totalGrant = grant.DesiredKb + Math.Max(build.Cost.MemoryGrantKb, probe.Cost.MemoryGrantKb);
         var totalSpill = build.Cost.SpillIoCost + probe.Cost.SpillIoCost + spillIo;
         return new OperatorCost(spillIo, rawCpu, subtree, totalGrant, totalSpill, grant.DesiredKb, subtreeIo);
+    }
+
+    private static double Saturate(double value)
+    {
+        if (double.IsNaN(value))
+        {
+            return 0.0;
+        }
+
+        if (value > double.MaxValue)
+        {
+            return double.MaxValue;
+        }
+
+        return value < -double.MaxValue ? -double.MaxValue : value;
+    }
+
+    private static uint ToUInt32Saturating(double value)
+    {
+        if (value >= 4294967295.0)
+        {
+            return uint.MaxValue;
+        }
+
+        return value > 0.0 ? (uint)(long)value : 0u;
+    }
+
+    private static double HashBucketCount(double memoryBytes, double buildWidth, double buildRows, double distinct, bool highEndMachine)
+    {
+        var memoryUnits = Saturate(memoryBytes / 65536.0);
+        var cappedUnits = memoryUnits < 2147483647.0 ? memoryUnits : 2147483647.0;
+        var memoryWord = cappedUnits > 0.0 ? ToUInt32Saturating(cappedUnits) : 0u;
+        var widthWord = ToUInt32Saturating(buildWidth);
+        var divisor = widthWord < 2u ? 1u : widthWord;
+        var rowsInMemory = (double)(unchecked(memoryWord << 16) / divisor);
+        var rowCap = Saturate(CostConstants.HashBucketRowCapFactor * buildRows);
+        if (rowCap < rowsInMemory)
+        {
+            rowsInMemory = rowCap;
+        }
+
+        var candidates = ToUInt32Saturating(rowsInMemory) / CostConstants.HashBucketDivisor;
+        uint start;
+        var doublings = 0u;
+        if (candidates > 0x7cfffu)
+        {
+            start = 0x7d000u;
+        }
+        else if (candidates > 0x80u)
+        {
+            start = candidates;
+        }
+        else
+        {
+            doublings = 1u;
+            start = 0x100u;
+        }
+
+        while ((int)start >= 0)
+        {
+            doublings++;
+            start = unchecked(start * 2u);
+        }
+
+        var shift = doublings < 1u ? doublings : doublings - 1u;
+        var buckets = (double)(0x80000000u >> (int)(shift & 0x1f));
+        if (highEndMachine && buckets < distinct)
+        {
+            buckets = distinct;
+        }
+
+        return buckets;
+    }
+
+    private static double HashSpillIo(
+        double buildRows,
+        double probeRows,
+        double buildWidth,
+        double probeWidth,
+        int buildDop,
+        int probeDop,
+        double memoryBytes)
+    {
+        var buildBytes = Saturate(Saturate(buildWidth * buildRows) / buildDop);
+        var probeRowsScaled = probeRows;
+        if (memoryBytes > buildBytes)
+        {
+            return 0.0;
+        }
+
+        var pages = Saturate(memoryBytes / CostConstants.PageSizeBytes);
+        var pageGroups = pages >= 9.223372036854776e18 ? 0x7fffffffL : (long)pages / 8;
+        if (pageGroups > 0x7fffffffL)
+        {
+            pageGroups = 0x7fffffffL;
+        }
+
+        var fanOutSeed = (uint)((double)(pageGroups & 0xffffffffL) * 0.6);
+        var fanOut = fanOutSeed < 100u ? Math.Max(2u, fanOutSeed) : 100u;
+        var levels = Math.Ceiling(Saturate(Saturate(Math.Log(Saturate(buildBytes / memoryBytes))) / Saturate(Math.Log(fanOut))));
+        if (levels <= 0.0)
+        {
+            return 0.0;
+        }
+
+        var spillPerPage = CostConstants.HashSpillIoPerPage;
+        double buildIo;
+        if (levels > 1.0)
+        {
+            var buildPages = Saturate(Saturate(Saturate(Saturate(levels * buildRows) * buildWidth) / buildDop) / CostConstants.PageSizeBytes);
+            buildIo = Saturate(spillPerPage * buildPages);
+            probeRowsScaled = Saturate(probeRows * levels);
+        }
+        else
+        {
+            var fraction = Saturate(Saturate(buildBytes - memoryBytes) / buildBytes);
+            var buildPages = Saturate(Saturate(Saturate(Saturate(fraction * buildRows) * buildWidth) / buildDop) / CostConstants.PageSizeBytes);
+            buildIo = Saturate(spillPerPage * buildPages);
+            probeRowsScaled = Saturate(probeRows * fraction);
+        }
+
+        var probePages = Saturate(Saturate(Saturate(probeRowsScaled * probeWidth) / probeDop) / CostConstants.PageSizeBytes);
+        return Saturate(buildIo + Saturate(spillPerPage * probePages));
     }
 
     public static OperatorCost CostMergeJoin(

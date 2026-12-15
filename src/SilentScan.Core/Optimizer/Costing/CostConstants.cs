@@ -50,6 +50,16 @@ public static class CostConstants
 
     public const double HashOutputCpuPerRow = 0.766 / 1_000_000.0;
 
+    public const double HashSlowKeyCpuFactor = 1.428571429;
+
+    public const double HashRowHeaderBytes = 10.0;
+
+    public const double HashFixedRowBytes = 9.0;
+
+    public const double HashBucketRowCapFactor = 4.0;
+
+    public const uint HashBucketDivisor = 3;
+
     public const double MergeStartupCpu = 5600.0 / 1_000_000.0;
 
     public const double MergeCpuPerRow = 2.1 / 1_000_000.0;

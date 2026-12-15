@@ -661,7 +661,7 @@ public static class PlanRegressionAnalyzer
             new JoinChildInput(probe.Cost, effectiveProbeRows, probe.AverageRowBytes),
             effectiveOutRows,
             ctx,
-            new HashJoinOptions(plan.Details.KeyColumnCount, plan.Details.JoinKind == JoinKind.FullOuter, grantKb, plan.IsBatchMode));
+            new HashJoinOptions(plan.Details.KeyColumnCount, plan.Details.JoinKind ?? JoinKind.Inner, grantKb, plan.IsBatchMode));
         return (outRows, cost);
     }
 

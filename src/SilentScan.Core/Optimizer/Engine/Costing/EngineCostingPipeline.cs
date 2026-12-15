@@ -302,7 +302,7 @@ public static class EngineCostingPipeline
                     effCtx,
                     new HashJoinOptions(
                         HashKeyColumns: Math.Max(1, node.Details.JoinPredicates?.Count ?? node.Details.KeyColumnCount),
-                        IsFullOuter: joinKind == JoinKind.FullOuter,
+                        Kind: joinKind,
                         BatchMode: node.IsBatchMode));
                 return node with
                 {

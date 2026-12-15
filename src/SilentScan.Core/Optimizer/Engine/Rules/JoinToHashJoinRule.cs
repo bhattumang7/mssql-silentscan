@@ -59,14 +59,10 @@ public sealed class JoinToHashJoinRule : IEngineRule
             yield break;
         }
 
-        var eqCount = join.Predicates.Count(p => p.Operator == ComparisonOperator.Equal);
         var batchMode = ctx.BatchModeEnabled
             && Math.Max(leftGroup.EstimatedRows, rightGroup.EstimatedRows) >= CostConstants.BatchModeRowstoreThreshold
             && Costing.EngineOperatorCostVerifier.SupportsBatchModeTypes(context.Group.Properties.OutputCols, context.Memo.ColRefs);
-        var hashOpts = new HashJoinOptions(
-            HashKeyColumns: Math.Max(1, eqCount),
-            IsFullOuter: join.Kind == JoinKind.FullOuter,
-            BatchMode: batchMode);
+        var hashOpts = HashJoinOptionsFactory.Create(join, leftGroup, rightGroup, context, batchMode);
 
         var cost = OperatorCostModel.CostHashJoin(
             new JoinChildInput(buildPlan.Node.Cost, leftGroup.EstimatedRows, leftGroup.AverageRowBytes),

@@ -89,7 +89,7 @@ public sealed class ParallelJoinExchangeRule : IEngineRule
             new JoinChildInput(rightRepartCost, rightGroup.EstimatedRows, rightGroup.AverageRowBytes),
             group.EstimatedRows,
             ctx,
-            new HashJoinOptions(HashKeyColumns: eqCount, IsFullOuter: join.Kind == JoinKind.FullOuter, BatchMode: batchMode));
+            HashJoinOptionsFactory.Create(join, leftGroup, rightGroup, context, batchMode));
         var repartHashNode = new PhysicalPlanNode(
             PhysicalOperatorKind.HashJoin,
             $"Hash Match ({join.Kind})",
@@ -129,7 +129,7 @@ public sealed class ParallelJoinExchangeRule : IEngineRule
                 new JoinChildInput(probePlan.Node.Cost, rightGroup.EstimatedRows, rightGroup.AverageRowBytes),
                 group.EstimatedRows,
                 ctx,
-                new HashJoinOptions(HashKeyColumns: eqCount, IsFullOuter: join.Kind == JoinKind.FullOuter, BatchMode: batchMode));
+                HashJoinOptionsFactory.Create(join, leftGroup, rightGroup, context, batchMode, buildDistributionCount: 1));
             var bHashNode = new PhysicalPlanNode(
                 PhysicalOperatorKind.HashJoin,
                 $"Hash Match ({join.Kind})",
