@@ -200,6 +200,154 @@ internal static class EngineHistogramIntervalFilter
         return true;
     }
 
+    public static bool TryOverlapSelectivity(
+        WalkHistogram inner,
+        WalkHistogram outer,
+        int compatibilityLevel,
+        out double selectivity)
+    {
+        selectivity = 0.0;
+        if (inner.TotalRows <= 0.0)
+        {
+            selectivity = 1.0;
+            return true;
+        }
+
+        if (inner.Kind != WalkKeyKind.Numeric
+            || outer.Kind != WalkKeyKind.Numeric
+            || !IsIntegral(inner.MinKey.Value)
+            || !IsIntegral(outer.MinKey.Value)
+            || inner.Steps.Length == 0)
+        {
+            return false;
+        }
+
+        IntervalElement[] elements =
+        [
+            new(outer.MinKey.Value, GreaterThanOrEqual),
+            new(outer.LastKey.Value, LessThanOrEqual),
+        ];
+        if (!TryTranslate(inner, elements, compatibilityLevel, out var boundaries, out var supported) || !supported)
+        {
+            return false;
+        }
+
+        if (boundaries is { Count: 0 })
+        {
+            selectivity = 1.0;
+            return true;
+        }
+
+        if (boundaries is null)
+        {
+            selectivity = 0.0;
+            return true;
+        }
+
+        if (!TryIntervalRows(inner, boundaries, out var rows))
+        {
+            return false;
+        }
+
+        var ratio = EngineHistogramJoinWalk.Clamp(rows / inner.TotalRows);
+        selectivity = ratio <= 0.0 ? 0.0 : Math.Min(ratio, 1.0);
+        return true;
+    }
+
+    private static bool TryIntervalRows(WalkHistogram hist, List<Boundary> boundaries, out double rows)
+    {
+        rows = 0.0;
+        var first = boundaries[0];
+        var last = boundaries[^1];
+        var count = hist.Steps.Length;
+        if (count < first.Index || count < last.Index)
+        {
+            return false;
+        }
+
+        if (boundaries.Count == 1)
+        {
+            if ((first.Kind & 2) == 0)
+            {
+                rows = 0.0;
+            }
+            else if (first.Index == 0)
+            {
+                rows = EngineHistogramJoinWalk.Clamp(hist.MinDensity * hist.MinDistinct);
+            }
+            else
+            {
+                rows = SingletonStepRows(hist.Steps[first.Index - 1]);
+            }
+
+            return true;
+        }
+
+        if (first.Index == 0 && last.Index == 0)
+        {
+            return false;
+        }
+
+        var lowFraction = first.Fraction;
+        if (first.Index != 0 && (first.Kind & 2) != 0)
+        {
+            var width = ToDouble(hist.Boundary(first.Index)) - ToDouble(hist.Boundary(first.Index - 1));
+            var step = 1.0;
+            if (ToDouble(hist.Boundary(first.Index - 1)) < ToDouble(hist.Boundary(first.Index)))
+            {
+                step = EngineHistogramJoinWalk.Clamp(1.0 / EngineHistogramJoinWalk.Clamp(width));
+            }
+
+            var moved = EngineHistogramJoinWalk.Clamp(lowFraction - step);
+            lowFraction = moved < 0.0 ? 0.0 : moved;
+        }
+
+        if (last.Index != 0 && (last.Kind & 2) == 0)
+        {
+            return false;
+        }
+
+        var highFraction = last.Fraction;
+        if (first.Index == last.Index)
+        {
+            var only = hist.Steps[first.Index - 1];
+            rows = highFraction <= lowFraction
+                ? SingletonStepRows(only)
+                : EngineHistogramJoinWalk.Clamp(EngineHistogramJoinWalk.Clamp(highFraction - lowFraction) * only.Rows);
+            return true;
+        }
+
+        double sum;
+        if (first.Index == 0)
+        {
+            sum = (first.Kind & 2) == 0 ? 0.0 : EngineHistogramJoinWalk.Clamp(hist.MinDensity * hist.MinDistinct);
+        }
+        else
+        {
+            var lowStep = hist.Steps[first.Index - 1];
+            sum = EngineHistogramJoinWalk.Clamp(EngineHistogramJoinWalk.Clamp(1.0 - lowFraction) * lowStep.Rows);
+        }
+
+        for (var i = first.Index; i < last.Index - 1; i++)
+        {
+            sum = EngineHistogramJoinWalk.Clamp(sum + hist.Steps[i].Rows);
+        }
+
+        var highPart = EngineHistogramJoinWalk.Clamp(highFraction * hist.Steps[last.Index - 1].Rows);
+        rows = EngineHistogramJoinWalk.Clamp(highPart + sum);
+        return true;
+    }
+
+    private static double SingletonStepRows(WalkStep step)
+    {
+        if (1.0 > step.Distinct)
+        {
+            return step.Rows;
+        }
+
+        return step.Distinct <= 0.0 ? 0.0 : EngineHistogramJoinWalk.Clamp(step.Rows / step.Distinct);
+    }
+
     private static bool TryTranslate(
         WalkHistogram hist,
         IReadOnlyList<IntervalElement> elements,
@@ -257,7 +405,12 @@ internal static class EngineHistogramIntervalFilter
 
                 if (againstMin == 2)
                 {
-                    if (element.Code == LessThan)
+                    var minEmpty = !(hist.MinDensity > 0.0 && hist.MinDistinct > 0.0);
+                    var ignoredAtMin = element.Code == LessThan
+                        || element.Code == GreaterThanOrEqual
+                        || (element.Code is 2 or LessThanOrEqual && minEmpty)
+                        || (element.Code == GreaterThan && minEmpty);
+                    if (ignoredAtMin)
                     {
                         open = openAfter;
                         continue;

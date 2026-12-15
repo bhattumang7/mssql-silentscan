@@ -570,6 +570,41 @@ public static class JoinCeCalculator
     private static TypeInference.SqlType? ColumnType(ColRefStatInfo info) =>
         info.SourceTable?.Columns.FirstOrDefault(c => string.Equals(c.Name, info.ColumnName, StringComparison.OrdinalIgnoreCase))?.Type;
 
+    internal static bool TryColumnOverlapRatio(
+        ColRefId outerColumn,
+        EngineStatsState outerStats,
+        ColRefId innerColumn,
+        EngineStatsState innerStats,
+        int compatibilityLevel,
+        out double ratio)
+    {
+        ratio = 1.0;
+        outerStats.ColumnStats.TryGetValue(outerColumn, out var outerInfo);
+        innerStats.ColumnStats.TryGetValue(innerColumn, out var innerInfo);
+        if (outerInfo?.LeadingStats is not { HistogramSteps.Count: > 0 }
+            || innerInfo?.LeadingStats is not { HistogramSteps.Count: > 0 })
+        {
+            return true;
+        }
+
+        if (!Equals(ColumnType(outerInfo), ColumnType(innerInfo)))
+        {
+            return false;
+        }
+
+        var outerHistogram = BuildRangeJoinHistogram(outerInfo, outerStats, false, compatibilityLevel);
+        var innerHistogram = BuildRangeJoinHistogram(innerInfo, innerStats, false, compatibilityLevel);
+        if (outerHistogram is null
+            || innerHistogram is null
+            || !EngineHistogramIntervalFilter.TryOverlapSelectivity(innerHistogram, outerHistogram, compatibilityLevel, out var selectivity))
+        {
+            return false;
+        }
+
+        ratio = selectivity;
+        return true;
+    }
+
     private static WalkHistogram? BuildRangeJoinHistogram(ColRefStatInfo? info, EngineStatsState stats, bool munge, int compatibilityLevel)
     {
         if (info?.LeadingStats is not { HistogramSteps.Count: > 0 } stat

@@ -34,6 +34,8 @@ public sealed class LoopJoinCostFormulaOracleTests : IAsyncLifetime
             GO
             CREATE INDEX IX_D_Id ON dbo.D (Id);
             GO
+            CREATE TABLE dbo.F (K INT NOT NULL, Id INT NOT NULL, Pad CHAR(100) NOT NULL DEFAULT 'x');
+            GO
             WITH N AS (SELECT TOP (10) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) n FROM sys.all_objects) INSERT dbo.A(Id, K) SELECT n, n FROM N;
             GO
             WITH N AS (SELECT TOP (10) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) n FROM sys.all_objects) INSERT dbo.B(Id, K) SELECT n, n FROM N;
@@ -42,6 +44,9 @@ public sealed class LoopJoinCostFormulaOracleTests : IAsyncLifetime
             GO
             WITH N AS (SELECT TOP (3000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) n FROM sys.all_objects a CROSS JOIN sys.all_objects b) INSERT dbo.D(Id, K) SELECT n, n % 50 FROM N;
             GO
+            WITH N AS (SELECT TOP (20000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) n FROM sys.all_objects a CROSS JOIN sys.all_objects b) INSERT dbo.F(K, Id) SELECT CASE WHEN n % 2 = 0 THEN 1 ELSE n % 1000 + 2 END, n FROM N;
+            GO
+            CREATE STATISTICS st_F_K ON dbo.F (K) WITH FULLSCAN;
             CREATE STATISTICS st_A_Id ON dbo.A (Id) WITH FULLSCAN;
             CREATE STATISTICS st_A_K ON dbo.A (K) WITH FULLSCAN;
             CREATE STATISTICS st_B_Id ON dbo.B (Id) WITH FULLSCAN;
@@ -53,6 +58,7 @@ public sealed class LoopJoinCostFormulaOracleTests : IAsyncLifetime
             UPDATE STATISTICS dbo.B WITH FULLSCAN;
             UPDATE STATISTICS dbo.C WITH FULLSCAN;
             UPDATE STATISTICS dbo.D WITH FULLSCAN;
+            UPDATE STATISTICS dbo.F WITH FULLSCAN;
             """,
             _databaseName);
     }
@@ -244,6 +250,29 @@ public sealed class LoopJoinCostFormulaOracleTests : IAsyncLifetime
     {
         var cs = Options.BuildConnectionString(_databaseName);
         await AssertJoinPlanMatchesAsync(cs, "row goal", query);
+    }
+
+    public static TheoryData<int, int, int, string> CorrelatedSeekInners => new()
+    {
+        { 3000, 40, 8, "SELECT a.Id, d.Id FROM dbo.A a JOIN dbo.D d ON a.K = d.Id" },
+        { 3000, 40, 8, "SELECT c.Id, d.Id FROM dbo.C c JOIN dbo.D d ON c.Id = d.Id" },
+        { 3000, 40, 8, "SELECT c.Id, d.Id FROM dbo.C c JOIN dbo.D d ON c.K = d.Id" },
+        { 3000, 40, 8, "SELECT f.Id, d.Id FROM dbo.F f JOIN dbo.D d ON f.K = d.Id" },
+        { 3000000, 40000, 10000, "SELECT a.Id, d.Id FROM dbo.A a JOIN dbo.D d ON a.K = d.Id" },
+        { 3000000, 40000, 10000, "SELECT c.Id, d.Id FROM dbo.C c JOIN dbo.D d ON c.Id = d.Id" },
+        { 3000000, 40000, 10000, "SELECT c.Id, d.Id FROM dbo.C c JOIN dbo.D d ON c.K = d.Id" },
+        { 3000000, 40000, 10000, "SELECT f.Id, d.Id FROM dbo.F f JOIN dbo.D d ON f.K = d.Id" },
+        { 300000000, 4000000, 1000000, "SELECT c.Id, d.Id FROM dbo.C c JOIN dbo.D d ON c.Id = d.Id" },
+    };
+
+    [Theory]
+    [MemberData(nameof(CorrelatedSeekInners))]
+    public async Task LoopJoinCorrelatedIndexSeekInner_MatchesShowplan(int rows, int tablePages, int indexPages, string query)
+    {
+        var cs = Options.BuildConnectionString(_databaseName);
+        await ExecuteAsync(cs, $"UPDATE STATISTICS dbo.D WITH ROWCOUNT = {rows}, PAGECOUNT = {tablePages};");
+        await ExecuteAsync(cs, $"UPDATE STATISTICS dbo.D (IX_D_Id) WITH ROWCOUNT = {rows}, PAGECOUNT = {indexPages};");
+        await AssertJoinPlanMatchesAsync(cs, $"seek rows {rows} index pages {indexPages}", $"{query} {Hints}");
     }
 
     [Theory]

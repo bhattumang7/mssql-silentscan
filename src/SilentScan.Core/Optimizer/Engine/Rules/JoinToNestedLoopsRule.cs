@@ -70,6 +70,23 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
 
         foreach (var indexSeekInner in TryBuildCorrelatedIndexSeekInner(join, rightGroup, outerPlan, new OuterExecutions(effectiveOuterRows, distinctOuter, joinRowsPerExec), ctx, context.Memo.ColRefs, context.CeOptions.EffectiveCompatibilityLevel))
         {
+            if (!parallel
+                && rowGoal <= 0.0
+                && TryCostCorrelatedSeek(join, leftGroup, rightGroup, outerPlan, indexSeekInner, group.EstimatedRows, ctx, context) is { } seekCosted)
+            {
+                var seekNode = new PhysicalPlanNode(
+                    PhysicalOperatorKind.NestedLoopsJoin,
+                    $"Nested Loops ({join.Kind})",
+                    group.EstimatedRows,
+                    group.AverageRowBytes,
+                    seekCosted.Cost,
+                    [seekCosted.Outer, seekCosted.Inner],
+                    new PhysicalPlanMetadata(JoinKind: join.Kind) { JoinPredicates = EngineCardinalityBridge.ToJoinPredicates(join.Predicates, context.Memo.ColRefs) });
+                yield return EngineSubstitute.FromPhysical(
+                    new DeliveredPlan(seekNode, outerPlan.DeliveredOrder, outerPlan.EqualityBound, parallel, IsBatchMode: false));
+                continue;
+            }
+
             var seekPages = Math.Max(1.0, indexSeekInner.Details.Index?.PageCount ?? indexSeekInner.Details.Table?.DataPageCount ?? 1.0);
             var (rebindFactor, rewindFactor) = OperatorCostModel.ComputeCorrelatedIoFactors(
                 effectiveOuterRows,
@@ -193,6 +210,156 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
     }
 
     private readonly record struct VectorCostedJoin(OperatorCost Cost, PhysicalPlanNode Inner, PhysicalPlanNode Outer);
+
+    private static VectorCostedJoin? TryCostCorrelatedSeek(
+        RelJoin join,
+        EngineGroup leftGroup,
+        EngineGroup rightGroup,
+        DeliveredPlan outerPlan,
+        PhysicalPlanNode seek,
+        double outputRows,
+        CostModelContext ctx,
+        EngineRuleContext context)
+    {
+        if (join.Kind != JoinKind.Inner
+            || join.ResidualPredicate is not null
+            || join.Predicates.Count != 1
+            || join.Predicates[0].Operator != ComparisonOperator.Equal
+            || seek.Kind is not (PhysicalOperatorKind.IndexSeek or PhysicalOperatorKind.ClusteredIndexSeek)
+            || seek.Details.ResidualPredicate is not null
+            || seek.Details.Table is not { RowCount: > 0 } table
+            || seek.Details.Index is not { } index
+            || rightGroup.Stats.RowCount != rightGroup.Stats.BaseRowCount
+            || context.Memo.Catalog is { SecurityPredicates.Count: > 0 }
+            || outerPlan.Node.Cost.Lines is not { } outerLines)
+        {
+            return null;
+        }
+
+        var outerRows = leftGroup.EstimatedRows < 1.0 ? 1.0 : leftGroup.EstimatedRows;
+        var correlated = CorrelatedExecutions(join.Predicates[0].LeftCol, leftGroup, outerRows, outputRows, context);
+        if (correlated is not { } executions)
+        {
+            return null;
+        }
+
+        if (!JoinCeCalculator.TryColumnOverlapRatio(
+                join.Predicates[0].LeftCol,
+                leftGroup.Stats,
+                join.Predicates[0].RightCol,
+                rightGroup.Stats,
+                context.CeOptions.EffectiveCompatibilityLevel,
+                out var pagesTouchedRatio))
+        {
+            return null;
+        }
+
+        var goal = new InnerExecutionGoal(0.0, executions.Counts.Rewinds, executions.Counts.Rebinds, true, executions.Distinct, outerRows);
+        var tablePages = EngineAccessHelper.EstimateTablePages(table, table.RowCount.Value);
+        var indexPages = EngineAccessHelper.EstimateIndexPages(table, index, tablePages);
+        var rowsInRange = double.MaxValue;
+        var vectors = IndexSeekCostModel.Vectors(
+            seek.EstimatedRows,
+            table.RowCount.Value,
+            indexPages,
+            rowsInRange,
+            ctx.EstimatedPagesCached,
+            goal,
+            pagesTouchedRatio);
+        var seekCost = HeapScanCostModel.ToOperatorCost(vectors, seek.EstimatedRows, indexPages, seek.EstimatedRows, 0.0);
+        var seekNode = seek with { Cost = seekCost };
+        var info = LoopJoinCostModel.CalcCachedInfo(outerLines, seekCost.Lines!, join.Kind, outputRows, false, executions.Counts);
+        if (info is null)
+        {
+            return null;
+        }
+
+        return CostWithInner(join, outerPlan, seekNode, outputRows, 0, info, executions.Counts);
+    }
+
+    private readonly record struct OuterCorrelation(double Distinct, CorrelatedRewindsAndRebinds Counts);
+
+    private static OuterCorrelation? CorrelatedExecutions(
+        ColRefId outerColumn,
+        EngineGroup leftGroup,
+        double outerRows,
+        double outputRows,
+        EngineRuleContext context)
+    {
+        var distinct = GroupByAndSetOpCeCalculator.EstimateGroupBy(
+            leftGroup.Stats, [outerColumn], false, context.CeOptions).EstimatedRows;
+        if (outerRows <= distinct && distinct != outerRows)
+        {
+            distinct = outerRows;
+        }
+
+        if (distinct < 1.0)
+        {
+            distinct = 1.0;
+        }
+
+        double? histogramRewinds = null;
+        var uniqueOuter = context.CeOptions.EffectiveCompatibilityLevel >= 130
+            && leftGroup.Properties.HasUniqueKey(ColRefSet.Singleton(outerColumn));
+        if (uniqueOuter)
+        {
+            histogramRewinds = 0.0;
+        }
+        else if (leftGroup.Stats.ColumnStats.TryGetValue(outerColumn, out var columnStats)
+            && columnStats.LeadingStats is { HistogramSteps.Count: > 0 } statistics)
+        {
+            histogramRewinds = HistogramRewinds(statistics, leftGroup.Stats, columnStats, outerRows);
+            if (histogramRewinds is null)
+            {
+                return null;
+            }
+        }
+
+        var counts = CorrelatedExecutionModel.EstimateRebindsAndRewinds(outputRows, outerRows, distinct, false, histogramRewinds);
+        return new OuterCorrelation(distinct, counts);
+    }
+
+    private static double? HistogramRewinds(
+        CatalogStatisticsInfo statistics,
+        EngineStatsState stats,
+        ColRefStatInfo column,
+        double outerRows)
+    {
+        if (column.NullFraction > 0.0 || stats.RowCount != stats.BaseRowCount)
+        {
+            return null;
+        }
+
+        var total = 0.0;
+        foreach (var step in statistics.HistogramSteps)
+        {
+            total += step.EqualRows + step.RangeRows;
+        }
+
+        if (total <= 0.0 || outerRows <= 0.0)
+        {
+            return 0.0;
+        }
+
+        var scale = CorrelatedExecutionModel.Handle(outerRows / total);
+        var sum = 0.0;
+        foreach (var step in statistics.HistogramSteps)
+        {
+            sum += RewindTerm(1.0, step.EqualRows * scale);
+            if (step.DistinctRangeRows > 0.0)
+            {
+                sum += RewindTerm(step.DistinctRangeRows, step.RangeRows / step.DistinctRangeRows * scale);
+            }
+        }
+
+        return CorrelatedExecutionModel.Handle(sum / outerRows);
+    }
+
+    private static double RewindTerm(double values, double frequency)
+    {
+        var repeats = CorrelatedExecutionModel.Handle(frequency - 1.0);
+        return repeats < 0.0 ? 0.0 : CorrelatedExecutionModel.Handle(CorrelatedExecutionModel.Handle(values * frequency) * repeats);
+    }
 
     private static long? SpoolRecordBytes(EngineGroup group, ColRefTable colRefs)
     {

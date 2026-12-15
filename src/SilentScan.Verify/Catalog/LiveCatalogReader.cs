@@ -1555,7 +1555,7 @@ public sealed class LiveCatalogReader
                 IsJsonIndex: IsJsonIndexType(row.TypeDesc),
                 IsVectorIndex: string.Equals(row.TypeDesc, "VECTOR", StringComparison.OrdinalIgnoreCase),
                 JsonPaths: jsonPaths.GetValueOrDefault((objectId, indexId)),
-                PageCount: pageCountsByIndex.TryGetValue((objectId, indexId), out var pageCount) ? pageCount.UsedPages : null);
+                PageCount: pageCountsByIndex.TryGetValue((objectId, indexId), out var pageCount) ? (pageCount.InRowDataPages > 0 ? pageCount.InRowDataPages : pageCount.UsedPages) : null);
 
             if (!indexesByTable.TryGetValue(objectId, out var indexes))
             {
