@@ -71,6 +71,14 @@ public static class LineageResolver
             : null;
     }
 
+    private static bool HasOutermostStar(QueryExpression queryExpression) =>
+        queryExpression switch
+        {
+            QueryParenthesisExpression parenthesis => HasOutermostStar(parenthesis.QueryExpression),
+            QuerySpecification spec => spec.SelectElements.OfType<SelectStarExpression>().Any(),
+            _ => false,
+        };
+
     private static ResolvedRelation ResolveView(ViewDefinition view, DatabaseCatalog catalog, IReadOnlyDictionary<string, ResolvedRelation> resolvedViews, SkipLedger ledger)
     {
 
@@ -92,6 +100,14 @@ public static class LineageResolver
                 columns = [.. explicitNames.Select(name => new ResolvedColumn(
                     name, new ColumnProvenance.Unknown("view's declared column count does not match its resolved SELECT list")))];
             }
+        }
+        else if (HasOutermostStar(view.SelectStatement.QueryExpression)
+            && catalog.TryGetViewCompiledColumns(view.QualifiedName, out var compiledNames) && compiledNames.Count > 0
+            && !compiledNames.SequenceEqual(columns.Select(c => c.Name), catalog.IdentifierComparer))
+        {
+            columns = compiledNames.Count <= columns.Count
+                ? [.. columns.Take(compiledNames.Count).Zip(compiledNames, (col, name) => col with { Name = name })]
+                : [.. compiledNames.Select(name => new ResolvedColumn(name, new ColumnProvenance.Unknown("the view's stored columns no longer exist in its base table")))];
         }
 
         return new ResolvedRelation(view.QualifiedName, columns);

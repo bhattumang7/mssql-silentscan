@@ -18,6 +18,19 @@ public sealed class StaleSelectStarViewPairedOracleTests : RuleOracle
 
     private const string FreshView = Base + "\nALTER TABLE dbo.T ADD B INT NOT NULL DEFAULT 7;\nGO\nCREATE VIEW dbo.V AS SELECT * FROM dbo.T;\nGO\n";
 
+    private const string ShiftedView = """
+        CREATE TABLE dbo.T (Id INT NOT NULL, A INT NOT NULL, B INT NOT NULL);
+        GO
+        INSERT INTO dbo.T (Id, A, B) VALUES (1, 10, 100), (2, 20, 200);
+        GO
+        CREATE VIEW dbo.V AS SELECT * FROM dbo.T;
+        GO
+        ALTER TABLE dbo.T DROP COLUMN A;
+        GO
+        ALTER TABLE dbo.T ADD X INT NOT NULL DEFAULT 7;
+        GO
+        """;
+
     private const string Stale = "view-compiled-before-the-column-was-added";
 
     private const string Statement = "SELECT * FROM dbo.V;";
@@ -32,6 +45,7 @@ public sealed class StaleSelectStarViewPairedOracleTests : RuleOracle
     protected override IReadOnlyList<OracleCase> FiringCases { get; } =
     [
         new(Stale, StaleView, Statement),
+        new("view-names-bound-by-position-to-other-columns", ShiftedView, "SELECT B FROM dbo.V;"),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
