@@ -131,7 +131,7 @@ public sealed class EngineMemo
         var props = LogicalPropertyDeriver.DeriveJoin(
             left.Properties, right.Properties, join.Kind, join.Predicates, join.ResidualPredicate, join.IsApply);
 
-        var (estRows, outStats) = JoinCeCalculator.EstimateJoin(left.Stats, right.Stats, join, ColRefs, ceOptions);
+        var (estRows, outStats) = JoinCeCalculator.EstimateJoin(left.Stats, right.Stats, join, ColRefs, ceOptions, left.Properties, right.Properties);
         var avgBytes = join.Kind switch
         {
             JoinKind.LeftSemi or JoinKind.LeftAntiSemi => left.AverageRowBytes,

@@ -49,7 +49,13 @@ public sealed class HistogramJoinWalkOracleTests : IAsyncLifetime
     private const string FilteredShape = """
         CREATE TABLE dbo.FlA (K INT NOT NULL, Z INT NOT NULL);
         CREATE TABLE dbo.FlB (K INT NOT NULL, Z INT NOT NULL);
+        CREATE TABLE dbo.FlU (K INT NOT NULL PRIMARY KEY, Z INT NOT NULL);
+        CREATE TABLE dbo.FlV (K INT NOT NULL PRIMARY KEY, Z INT NOT NULL);
         GO
+        INSERT dbo.FlV SELECT TOP (250) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) * 2, ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) % 20 FROM sys.all_objects;
+        INSERT dbo.FlU SELECT TOP (250) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) * 2, ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) % 20 FROM sys.all_objects;
+        UPDATE STATISTICS dbo.FlU WITH FULLSCAN;
+        CREATE STATISTICS ST_FlUZ ON dbo.FlU (Z) WITH FULLSCAN;
         WITH N AS (SELECT TOP (5000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
         INSERT dbo.FlA SELECT n % 400, n % 50 FROM N;
         WITH N AS (SELECT TOP (2500) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
@@ -80,16 +86,16 @@ public sealed class HistogramJoinWalkOracleTests : IAsyncLifetime
             data.Add($"anti right only {tag}", "SELECT 1 AS c FROM dbo.FlA a WHERE NOT EXISTS (SELECT 1 FROM dbo.FlB b WHERE b.Z < 5 AND a.K = b.K)", hint);
             data.Add($"semiR {tag}", "SELECT 1 AS c FROM dbo.FlB b WHERE b.Z < 5 AND EXISTS (SELECT 1 FROM dbo.FlA a WHERE a.Z < 10 AND a.K = b.K)", hint);
             data.Add($"antiR {tag}", "SELECT 1 AS c FROM dbo.FlB b WHERE b.Z < 5 AND NOT EXISTS (SELECT 1 FROM dbo.FlA a WHERE a.Z < 10 AND a.K = b.K)", hint);
-            if (hint)
-            {
-                data.Add($"left outer {tag}", "SELECT 1 AS c FROM dbo.FlA a LEFT JOIN dbo.FlB b ON a.K = b.K AND b.Z < 5 WHERE a.Z < 10", hint);
-            }
-
+            data.Add($"left outer {tag}", "SELECT 1 AS c FROM dbo.FlA a LEFT JOIN dbo.FlB b ON a.K = b.K AND b.Z < 5 WHERE a.Z < 10", hint);
             data.Add($"left outer left only {tag}", "SELECT 1 AS c FROM dbo.FlA a LEFT JOIN dbo.FlB b ON a.K = b.K WHERE a.Z < 10", hint);
-            if (hint)
-            {
-                data.Add($"right outer {tag}", "SELECT 1 AS c FROM dbo.FlA a RIGHT JOIN dbo.FlB b ON a.K = b.K AND a.Z < 10 WHERE b.Z < 5", hint);
-            }
+            data.Add($"inner keyed {tag}", "SELECT 1 AS c FROM dbo.FlU u INNER JOIN dbo.FlA a ON u.K = a.K WHERE u.Z < 5 AND a.Z < 10", hint);
+            data.Add($"semi keyed {tag}", "SELECT 1 AS c FROM dbo.FlU u WHERE u.Z < 5 AND EXISTS (SELECT 1 FROM dbo.FlA a WHERE a.Z < 10 AND a.K = u.K)", hint);
+            data.Add($"anti keyed {tag}", "SELECT 1 AS c FROM dbo.FlU u WHERE u.Z < 5 AND NOT EXISTS (SELECT 1 FROM dbo.FlA a WHERE a.Z < 10 AND a.K = u.K)", hint);
+            data.Add($"left outer keyed other side {tag}", "SELECT u.Z AS c FROM dbo.FlA a LEFT JOIN dbo.FlU u ON a.K = u.K AND u.Z < 5 WHERE a.Z < 10", hint);
+            data.Add($"left outer keyed other side unfiltered {tag}", "SELECT u.Z AS c FROM dbo.FlA a LEFT JOIN dbo.FlU u ON a.K = u.K WHERE a.Z < 10", hint);
+            data.Add($"left outer keyed preserved side {tag}", "SELECT 1 AS c FROM dbo.FlU u LEFT JOIN dbo.FlA a ON u.K = a.K AND a.Z < 10 WHERE u.Z < 5", hint);
+            data.Add($"right outer keyed other side {tag}", "SELECT u.Z AS c FROM dbo.FlU u RIGHT JOIN dbo.FlA a ON a.K = u.K AND u.Z < 5 WHERE a.Z < 10", hint);
+            data.Add($"right outer {tag}", "SELECT 1 AS c FROM dbo.FlA a RIGHT JOIN dbo.FlB b ON a.K = b.K AND a.Z < 10 WHERE b.Z < 5", hint);
         }
 
         return data;
@@ -98,8 +104,7 @@ public sealed class HistogramJoinWalkOracleTests : IAsyncLifetime
     public static TheoryData<string, string, bool> FilteredPendingQueries()
     {
         var data = new TheoryData<string, string, bool>();
-        data.Add("left outer plain", "SELECT 1 AS c FROM dbo.FlA a LEFT JOIN dbo.FlB b ON a.K = b.K AND b.Z < 5 WHERE a.Z < 10", false);
-        data.Add("right outer plain", "SELECT 1 AS c FROM dbo.FlA a RIGHT JOIN dbo.FlB b ON a.K = b.K AND a.Z < 10 WHERE b.Z < 5", false);
+        data.Add("inner key statistics not yet built", "SELECT 1 AS c FROM dbo.FlA a INNER JOIN dbo.FlV v ON a.K = v.K WHERE a.Z < 10", false);
         foreach (var hint in new[] { false, true })
         {
             data.Add($"full outer {(hint ? "hint" : "plain")}", "SELECT 1 AS c FROM dbo.FlA a FULL JOIN dbo.FlB b ON a.K = b.K AND a.Z < 10 AND b.Z < 5", hint);
@@ -108,7 +113,7 @@ public sealed class HistogramJoinWalkOracleTests : IAsyncLifetime
         return data;
     }
 
-    [Theory(Skip = "Outer joins over filtered inputs need the outer-join statistics collection and its anti-semi cardinality, which are not modelled to the server value yet")]
+    [Theory(Skip = "A full outer join whose ON clause carries one-sided predicates on both sides needs the one-sided selectivity wrapping and the pass-through predicate handling of the outer-join statistics, which are not modelled to the server value yet; and statistics the engine builds at compile time on first use are absent from the catalog snapshot the tool reads")]
     [MemberData(nameof(FilteredPendingQueries))]
     public async Task FilteredOuterPendingEstimateMatchesServer(string name, string sql, bool assumeJoinPredicateDependsOnFilters)
     {
