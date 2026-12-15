@@ -281,4 +281,36 @@ public sealed class TransactionHygieneBlindSpotsOracleTests : OracleTestFixture
 
         Assert.Single(Scan(alterIndexBody));
     }
+
+    [Theory]
+    [InlineData("SELECT (SELECT COUNT(*) FROM dbo.T1);", true)]
+    [InlineData("DECLARE @x INT = (SELECT COUNT(*) FROM dbo.T1);", true)]
+    [InlineData("DECLARE @x INT; SET @x = (SELECT COUNT(*) FROM dbo.T1);", true)]
+    [InlineData("SELECT Id FROM dbo.T1 UNION ALL SELECT Id FROM dbo.T1;", true)]
+    [InlineData("DECLARE @t TABLE (a INT); SELECT a FROM @t;", true)]
+    [InlineData("SELECT 1 AS a INTO #z;", true)]
+    [InlineData("SELECT 1 AS a;", false)]
+    [InlineData("SELECT a FROM (VALUES (1)) v(a) UNION SELECT 2;", false)]
+    [InlineData("DECLARE @x INT = 1; IF EXISTS (SELECT 1 FROM dbo.T1) SET @x = 2;", false)]
+    [InlineData("SELECT value FROM STRING_SPLIT('a,b', ',');", false)]
+    [InlineData("WITH c AS (SELECT 1 AS a) SELECT a FROM c;", false)]
+    public async Task QueryStatementThatReadsATableAnywhere_StartsAnImplicitTransaction_AndScannerAgrees(string statement, bool opens)
+    {
+        await using var connection = await OpenConnectionAsync();
+        try
+        {
+            await using (var command = new SqlCommand($"SET IMPLICIT_TRANSACTIONS ON; {statement}", connection))
+            {
+                await command.ExecuteNonQueryAsync();
+            }
+
+            Assert.Equal(opens ? 1 : 0, await ReadTranCountAsync(connection));
+        }
+        finally
+        {
+            await CleanUpAnyOpenTransactionAsync(connection);
+        }
+
+        Assert.Equal(opens, Scan($"SET IMPLICIT_TRANSACTIONS ON; {statement} RETURN;").Count == 1);
+    }
 }

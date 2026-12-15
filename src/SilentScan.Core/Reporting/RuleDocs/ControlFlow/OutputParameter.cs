@@ -26,8 +26,9 @@ internal static class OutputParameter
             Oracle-confirmed directly against a real engine: on the unassigned path, the caller's
             own variable keeps the value it already held before the call - not reset to NULL, not
             zeroed (on SQL Server 2022 and 2025; a variable wider than the parameter is first cut
-            to the parameter's type, so a `VARCHAR(20)` holding `abcdefghijkl` becomes `abcde` for a
-            `VARCHAR(5)` parameter). That makes this a genuinely dangerous,
+            or rounded to the parameter's type, so a `VARCHAR(20)` holding `abcdefghijkl` becomes
+            `abcde` for a `VARCHAR(5)` parameter and a `DECIMAL(9,4)` holding `1.2345` becomes
+            `1.2000` for a `DECIMAL(9,1)` parameter). That makes this a genuinely dangerous,
             easy-to-miss defect: a caller that reuses the same variable across several calls (a
             common pattern in a loop, or a batch of related calls sharing local variables) can
             silently carry forward stale data from a previous, unrelated call whenever the current

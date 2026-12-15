@@ -955,7 +955,7 @@ public static class SarifReportWriter
         var ruleId = SarifRuleCatalog.RuleId(SarifRuleCatalog.OutputParameterRuleId, finding.Confidence);
         var level = FloorLevelForConfidence(LevelWarning, finding.Confidence);
         var message =
-            $"OUTPUT parameter '{finding.ParameterName}' is not assigned on this path - the caller's own variable keeps the value it held before the call (not reset to NULL), so a reused caller variable can silently read stale data from a previous call.";
+            $"OUTPUT parameter '{finding.ParameterName}' is not assigned on this path - the caller's own variable keeps the value it held before the call (not reset to NULL; when the parameter's type is narrower than the caller's variable the value is first cut or rounded to the parameter's type), so a reused caller variable can silently read stale data from a previous call.";
 
         return BuildResult(ruleId, level, message, finding.SourcePath, finding.UnresolvedExitLine, finding.UnresolvedExitColumn);
     }

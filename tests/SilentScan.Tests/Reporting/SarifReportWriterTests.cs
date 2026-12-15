@@ -310,6 +310,19 @@ public sealed class SarifReportWriterTests
     }
 
     [Fact]
+    public void Write_UnassignedOutputParameter_MessageStatesTheCallerValueIsConvertedThroughTheParameterType()
+    {
+        var report = TestScanReports.Build(OutputParameterFindings: [new OutputParameterFinding(
+            OutputParameterFindingKind.UnassignedOnSomePath, "test.sql", "@x", 1, 1, 5, 1)]);
+
+        using var document = JsonDocument.Parse(SarifReportWriter.Write(report));
+
+        var result = Assert.Single(document.RootElement.GetProperty("runs")[0].GetProperty("results").EnumerateArray());
+        var message = result.GetProperty("message").GetProperty("text").GetString();
+        Assert.Contains("cut or rounded to the parameter's type", message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Write_FindingWithoutDynamicSqlCallSite_MessageHasNoOriginNote()
     {
         var report = TestScanReports.Build(BareTopNoOrderByFindings: [new BareTopNoOrderByFinding(

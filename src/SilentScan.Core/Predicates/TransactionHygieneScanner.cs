@@ -196,27 +196,38 @@ public static class TransactionHygieneScanner
             DropTableStatement or DropIndexStatement or AlterTableStatement => true,
             GrantStatement or RevokeStatement => true,
             OpenCursorStatement or FetchCursorStatement => true,
-            SelectStatement { QueryExpression: QuerySpecification { FromClause: not null } } select => ReadsARealTable(select),
+            SelectStatement { Into: not null } => true,
+            SelectStatement select => ReadsARealTable(select, select.WithCtesAndXmlNamespaces),
+            DeclareVariableStatement declare => declare.Declarations.Any(d => d.Value is not null && ReadsARealTable(d.Value, null)),
+            SetVariableStatement { Expression: { } expression } => ReadsARealTable(expression, null),
             _ => false,
         };
 
-        private static bool ReadsARealTable(SelectStatement select)
+        private static bool ReadsARealTable(TSqlFragment fragment, WithCtesAndXmlNamespaces? with)
         {
-            var cteNames = (select.WithCtesAndXmlNamespaces?.CommonTableExpressions ?? [])
+            var cteNames = (with?.CommonTableExpressions ?? [])
                 .Select(c => c.ExpressionName.Value)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
             var collector = new NamedTableCollector();
-            select.Accept(collector);
-            return collector.Names.Any(n => n.SchemaIdentifier is not null || !cteNames.Contains(n.BaseIdentifier.Value));
+            fragment.Accept(collector);
+            return collector.ReadsTableVariable
+                || collector.Names.Any(n => n.SchemaIdentifier is not null || !cteNames.Contains(n.BaseIdentifier.Value));
         }
 
         private sealed class NamedTableCollector : TSqlFragmentVisitor
         {
             public List<SchemaObjectName> Names { get; } = [];
 
+            public bool ReadsTableVariable { get; private set; }
+
             public override void ExplicitVisit(NamedTableReference node)
             {
                 Names.Add(node.SchemaObject);
+            }
+
+            public override void ExplicitVisit(VariableTableReference node)
+            {
+                ReadsTableVariable = true;
             }
         }
 

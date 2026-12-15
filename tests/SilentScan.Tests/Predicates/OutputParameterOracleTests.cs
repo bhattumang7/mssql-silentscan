@@ -38,6 +38,8 @@ public sealed class OutputParameterOracleTests : OracleTestFixture
         GO
         CREATE PROCEDURE dbo.p_status_seven AS RETURN 7;
         GO
+        CREATE PROCEDURE dbo.p_narrow_never_assigns @s VARCHAR(3) OUTPUT, @d DECIMAL(9,1) OUTPUT, @n NVARCHAR(2) OUTPUT AS RETURN;
+        GO
         CREATE PROCEDURE dbo.p_return_status_assigns @x INT OUTPUT AS
         BEGIN
             SET NOCOUNT ON;
@@ -184,6 +186,24 @@ public sealed class OutputParameterOracleTests : OracleTestFixture
         var result = await command.ExecuteScalarAsync();
 
         Assert.True(result is null or DBNull);
+    }
+
+    [Fact]
+    public async Task UnassignedOutputParameterNarrowerThanTheCallerVariable_ReturnsTheCallerValueCutOrRoundedToTheParameterType_AndScannerFlagsEachParameter()
+    {
+        await using var connection = await OpenConnectionAsync();
+        await using var command = new SqlCommand(
+            "DECLARE @s VARCHAR(20) = 'abcdefgh', @d DECIMAL(9,4) = 1.2345, @n NVARCHAR(10) = N'xyz123'; EXEC dbo.p_narrow_never_assigns @s OUTPUT, @d OUTPUT, @n OUTPUT; SELECT @s, CAST(@d AS VARCHAR(20)), @n;",
+            connection);
+        await using var reader = await command.ExecuteReaderAsync();
+        Assert.True(await reader.ReadAsync());
+        Assert.Equal("abc", reader.GetString(0));
+        Assert.Equal("1.2000", reader.GetString(1));
+        Assert.Equal("xy", reader.GetString(2));
+
+        var result = SqlScriptParser.ParseText("test.sql", "CREATE PROCEDURE dbo.p @s VARCHAR(3) OUTPUT, @d DECIMAL(9,1) OUTPUT, @n NVARCHAR(2) OUTPUT AS RETURN;");
+        Assert.False(result.HasErrors);
+        Assert.Equal(["@d", "@n", "@s"], OutputParameterScanner.Scan(result).Select(f => f.ParameterName).Order(StringComparer.Ordinal));
     }
 
     [Fact]

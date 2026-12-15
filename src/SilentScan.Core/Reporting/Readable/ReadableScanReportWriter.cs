@@ -2261,7 +2261,7 @@ public static class ReadableScanReportWriter
 
         yield return new ReadableBlock.Heading(level, $"Unassigned OUTPUT parameters ({report.Find<OutputParameterFinding>(nameof(OutputParameterScanner)).Count})");
         yield return new ReadableBlock.Paragraph(
-            "An OUTPUT parameter is not assigned on some statically reachable path - oracle-confirmed a caller's own variable keeps the value it held before the call on that path (not reset to NULL), so a reused caller variable can silently carry stale data from a previous, unrelated call.");
+            "An OUTPUT parameter is not assigned on some statically reachable path - oracle-confirmed a caller's own variable keeps the value it held before the call on that path (not reset to NULL; when the parameter's type is narrower than the caller's variable the value is first cut or rounded to the parameter's type), so a reused caller variable can silently carry stale data from a previous, unrelated call.");
 
         yield return new ReadableBlock.Paragraph(RuleDocSite.Url(SarifRuleCatalog.OutputParameterRuleId));
         yield return new ReadableBlock.Table(

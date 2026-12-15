@@ -10,12 +10,16 @@ internal static class TransactionHygieneImplicit
     public static RuleDocContent Content { get; } = new(
         WhyItMatters: """
             `SET IMPLICIT_TRANSACTIONS ON` changes what opens a transaction - once it's on, the next
-            `INSERT`/`UPDATE`/`DELETE`/`MERGE`/`TRUNCATE TABLE`, a `SELECT` with a `FROM` clause, a
+            `INSERT`/`UPDATE`/`DELETE`/`MERGE`/`TRUNCATE TABLE`, a `SELECT ... INTO`, a `SELECT`,
+            `DECLARE` initializer or `SET` assignment that reads a table, view or table variable
+            anywhere in its query (a subquery or a set-operator branch counts), a
             `CREATE`/`ALTER TABLE`/`DROP`, a `GRANT`/`REVOKE`, or an `OPEN`/`FETCH` against a cursor
             silently starts a transaction with no `BEGIN TRANSACTION` anywhere in the source text.
             This is oracle-confirmed directly: each of those statement kinds bumps `@@TRANCOUNT`
-            from 0 to 1 under this setting with no explicit `BEGIN TRANSACTION` at all, and a bare
-            `SELECT` with no `FROM` clause is oracle-confirmed to never do this.
+            from 0 to 1 under this setting with no explicit `BEGIN TRANSACTION` at all, and a
+            `SELECT` that reads no table anywhere (no `FROM`, or only `VALUES` rows, a table-valued
+            built-in such as `STRING_SPLIT`, or a CTE over such sources) is oracle-confirmed to
+            never do this.
 
             The same reachable-path analysis this tool already applies to an explicit `BEGIN
             TRANSACTION` applies here too: a `RETURN`/`THROW`, or the natural end of the module
