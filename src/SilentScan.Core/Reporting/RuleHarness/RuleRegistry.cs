@@ -17,6 +17,7 @@ public static class RuleRegistry
         new TruncateSwallowedRule(),
         new CatchAllPredicateRule(),
         new BareTopNoOrderByRule(),
+        new OrderByCollationTertiaryKeyRule(),
         new StringAggMissingOrderRule(),
         new ForXmlPathMissingOrderRule(),
         new JsonArrayAggMissingOrderRule(),

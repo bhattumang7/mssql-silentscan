@@ -272,7 +272,7 @@ footer { margin-top: 4rem; padding-top: 1.4rem; border-top: 1px solid var(--edge
   <p class="rule-key"><code>silentscan/string-builtin/formatmessage-truncated</code></p>
   <p class="tagline">A medium-confidence or low-confidence finding of this same rule links here too - only the finding's certainty differs, not the underlying issue.</p>
   <h2>Why is this an issue?</h2>
-  <p class="rationale">A value that the module or a caller can make longer than 2047 characters is formatted by FORMATMESSAGE - the result is silently cut at 2047 characters, with the last three replaced by dots. Fires when a long value is formatted into a message. Never fires when the value is concatenated rather than formatted.</p>
+  <p class="rationale">A value that the module or a caller can make longer than 2047 characters is formatted by FORMATMESSAGE - the result is silently cut at 2047 characters, with the last three replaced by dots. Fires when a long value is formatted into a message; non unicode value formatted into a message; value between literal text. Never fires when the value is concatenated rather than formatted; precision below the cap; format without a placeholder.</p>
   <p class="rationale">FORMATMESSAGE returns at most 2047 characters. A longer result raises no error: it is cut, and the last three characters become dots.</p>
   <h2>How can I fix it?</h2>
   <p class="rationale">Join the text with &#x2B; or CONCAT into an NVARCHAR(MAX) value.</p>

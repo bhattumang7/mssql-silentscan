@@ -207,6 +207,7 @@ public static class FindingRuleIds
     public const string CheckConstraintNullNotHandledRuleId = "silentscan/catalog/check-constraint-null-not-handled";
     public const string StaleSelectStarViewRuleId = "silentscan/catalog/stale-select-star-view";
     public const string BareTopNoOrderByRuleId = "silentscan/query/bare-top-no-order-by";
+    public const string OrderByCollationTertiaryKeyRuleId = "silentscan/query/order-by-collation-tertiary-key";
     public const string StringAggMissingOrderRuleId = "silentscan/string-builtin/string-agg-missing-order";
     public const string ForXmlPathMissingOrderRuleId = "silentscan/query/for-xml-path-missing-order";
     public const string JsonArrayAggMissingOrderRuleId = "silentscan/json-builtin/json-arrayagg-missing-order";

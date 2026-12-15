@@ -272,7 +272,7 @@ footer { margin-top: 4rem; padding-top: 1.4rem; border-top: 1px solid var(--edge
   <p class="rule-key"><code>silentscan/correctness/trailing-space-separator-cut-by-len</code></p>
   <p class="tagline">A medium-confidence or low-confidence finding of this same rule links here too - only the finding's certainty differs, not the underlying issue.</p>
   <h2>Why is this an issue?</h2>
-  <p class="rationale">A string built with a separator that ends in a space is shortened by LEFT(@s, LEN(@s) - n) with n equal to the whole separator - LEN ignores the trailing space, so characters of the data are silently cut as well (oracle-confirmed on SQL Server 2022 and 2025). Fires when the removed count covers the separator including its space; the same cut written with SUBSTRING. Never fires when DATALENGTH counts the space.</p>
+  <p class="rationale">A string built with a separator that ends in a space is shortened by LEFT(@s, LEN(@s) - n) with n equal to the whole separator - LEN ignores the trailing space, so characters of the data are silently cut as well (oracle-confirmed on SQL Server 2022 and 2025). Fires when the removed count covers the separator including its space; the same cut written with SUBSTRING. Never fires when DATALENGTH counts the space; separator without a trailing space.</p>
   <p class="rationale">LEN does not count trailing spaces. Removing a separator such as a comma and a space with LEFT(@s, LEN(@s) - 2) therefore also removes the last character of the data.</p>
   <h2>How can I fix it?</h2>
   <p class="rationale">Measure with DATALENGTH, or put the separator first and remove it with STUFF.</p>

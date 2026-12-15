@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Empty String Compared With Number Or Date - SilentScan rules</title>
-<meta name="description" content="An integer, float, money or date and time value is compared with an empty string, which the engine converts to 0 or 1900-01-01 without any error (oracle-confirmed on SQL Server 2022 and 2025).">
+<meta name="description" content="An integer, float, money or date and time value is compared with an empty string or a string of spaces, which the engine converts to 0 or 1900-01-01 without any error (oracle-confirmed on SQL Server 2022 and 2025).">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="../apple-touch-icon.png">
 <meta name="theme-color" content="#08090c" media="(prefers-color-scheme: dark)">
@@ -272,7 +272,7 @@ footer { margin-top: 4rem; padding-top: 1.4rem; border-top: 1px solid var(--edge
   <p class="rule-key"><code>silentscan/correctness/empty-string-compared-with-number-or-date</code></p>
   <p class="tagline">A medium-confidence or low-confidence finding of this same rule links here too - only the finding's certainty differs, not the underlying issue.</p>
   <h2>Why is this an issue?</h2>
-  <p class="rationale">An integer, float, money or date and time value is compared with an empty string, which the engine converts to 0 or 1900-01-01 without any error (oracle-confirmed on SQL Server 2022 and 2025). Fires when an integer column; a date column; a money column with &lt;&gt;. Never fires when a string column keeps the empty string.</p>
+  <p class="rationale">An integer, float, money or date and time value is compared with an empty string or a string of spaces, which the engine converts to 0 or 1900-01-01 without any error (oracle-confirmed on SQL Server 2022 and 2025). Fires when an integer column; a date column; a money column with &lt;&gt;; a string of spaces. Never fires when a string column keeps the empty string.</p>
   <p class="rationale">An empty string compared with a number becomes 0, and compared with a date becomes 1900-01-01. A test written to find blank values matches those real values instead.</p>
   <h2>How can I fix it?</h2>
   <p class="rationale">Test for NULL, or compare with the value that is meant.</p>

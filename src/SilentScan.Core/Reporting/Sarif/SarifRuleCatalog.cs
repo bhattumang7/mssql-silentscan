@@ -174,6 +174,7 @@ public static class SarifRuleCatalog
     public const string CheckConstraintNullNotHandledRuleId = FindingRuleIds.CheckConstraintNullNotHandledRuleId;
     public const string StaleSelectStarViewRuleId = FindingRuleIds.StaleSelectStarViewRuleId;
     public const string BareTopNoOrderByRuleId = FindingRuleIds.BareTopNoOrderByRuleId;
+    public const string OrderByCollationTertiaryKeyRuleId = FindingRuleIds.OrderByCollationTertiaryKeyRuleId;
     public const string StringAggMissingOrderRuleId = FindingRuleIds.StringAggMissingOrderRuleId;
     public const string ForXmlPathMissingOrderRuleId = FindingRuleIds.ForXmlPathMissingOrderRuleId;
     public const string JsonArrayAggMissingOrderRuleId = FindingRuleIds.JsonArrayAggMissingOrderRuleId;

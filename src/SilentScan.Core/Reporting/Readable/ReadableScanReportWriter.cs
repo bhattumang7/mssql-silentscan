@@ -151,6 +151,7 @@ public static class ReadableScanReportWriter
         blocks.AddRange(CheckConstraint(report, headingLevel, pathBase));
         blocks.AddRange(StaleSelectStarView(report, headingLevel, pathBase));
         blocks.AddRange(BareTopNoOrderBy(report, headingLevel, pathBase));
+        blocks.AddRange(OrderByCollationTertiaryKey(report, headingLevel, pathBase));
         blocks.AddRange(StringAggMissingOrder(report, headingLevel, pathBase));
         blocks.AddRange(ForXmlPathMissingOrder(report, headingLevel, pathBase));
         blocks.AddRange(JsonArrayAggMissingOrder(report, headingLevel, pathBase));
@@ -225,6 +226,7 @@ public static class ReadableScanReportWriter
         AddCount(counts, "CHECK constraint text correctness (NULL handling, IDENTITY-column placement)", report.Find<CheckConstraintFinding>(nameof(CheckConstraintScanner)).Count);
         AddCount(counts, "SELECT * view stale against base table's current shape", report.Find<StaleSelectStarViewFinding>(nameof(StaleSelectStarViewScanner)).Count);
         AddCount(counts, "Bare TOP with no ORDER BY", report.Find<BareTopNoOrderByFinding>(nameof(BareTopNoOrderByScanner)).Count);
+        AddCount(counts, "ORDER BY on a SQL collation that adds a tertiary sort key", report.Find<OrderByCollationTertiaryKeyFinding>(nameof(OrderByCollationTertiaryKeyScanner)).Count);
         AddCount(counts, "STRING_AGG with no WITHIN GROUP (ORDER BY ...)", report.Find<StringAggMissingOrderFinding>(nameof(StringAggMissingOrderScanner)).Count);
         AddCount(counts, "FOR XML PATH concatenation with no ORDER BY", report.Find<ForXmlPathMissingOrderFinding>(nameof(ForXmlPathMissingOrderScanner)).Count);
         AddCount(counts, "JSON_ARRAYAGG with no ORDER BY", report.Find<JsonArrayAggMissingOrderFinding>(nameof(JsonArrayAggMissingOrderScanner)).Count);
@@ -1520,6 +1522,31 @@ public static class ReadableScanReportWriter
             [.. report.Find<BareTopNoOrderByFinding>(nameof(BareTopNoOrderByScanner)).Select(f => new List<string>
             {
                 Where(f.SourcePath, f.Line, dynamicSqlCallSite: DynamicSqlCallSiteOf(f), pathBase, f.Confidence),
+            })]);
+    }
+
+    private static IEnumerable<ReadableBlock> OrderByCollationTertiaryKey(ScanReport report, int level, string? pathBase)
+    {
+        var findings = report.Find<OrderByCollationTertiaryKeyFinding>(nameof(OrderByCollationTertiaryKeyScanner));
+        if (findings.Count == 0)
+        {
+            yield break;
+        }
+
+        yield return new ReadableBlock.Heading(level, $"ORDER BY on a SQL collation that adds a tertiary sort key ({findings.Count})");
+        yield return new ReadableBlock.Paragraph(
+            "An ORDER BY on a char or varchar column whose SQL collation carries the tertiary flag. SQL Server appends a hidden tertiary_weights(column) sort key, so an index on the column cannot deliver the order and the plan sorts the rows (a TopN Sort under TOP) where a non-flagged collation would read the index in order. The cost grows with the number of rows sorted, so it depends on production data volume.");
+
+        yield return new ReadableBlock.Paragraph(RuleDocSite.Url(SarifRuleCatalog.OrderByCollationTertiaryKeyRuleId));
+        yield return new ReadableBlock.Table(
+            [WhereHeader, "Table", "Column", "Collation", "Index"],
+            [.. findings.Select(f => new List<string>
+            {
+                Where(f.SourcePath, f.Line, dynamicSqlCallSite: DynamicSqlCallSiteOf(f), pathBase, f.Confidence),
+                f.TableQualifiedName,
+                f.ColumnName,
+                f.CollationName,
+                f.IndexName,
             })]);
     }
 

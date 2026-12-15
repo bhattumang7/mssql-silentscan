@@ -272,7 +272,7 @@ footer { margin-top: 4rem; padding-top: 1.4rem; border-top: 1px solid var(--edge
   <p class="rule-key"><code>silentscan/write-loss/money-multiplication-precision-loss</code></p>
   <p class="tagline">A medium-confidence or low-confidence finding of this same rule links here too - only the finding's certainty differs, not the underlying issue.</p>
   <h2>Why is this an issue?</h2>
-  <p class="rationale">A MONEY or SMALLMONEY value is multiplied by another one - the product is money, so it is rounded to four decimals before it is used (oracle-confirmed on SQL Server 2022 and 2025: 19.99 * 1.0875 gives 21.7391). Fires when two money columns; a smallmoney factor rounds too. Never fires when an integer factor is exact; a decimal factor keeps its scale; one operand is converted first.</p>
+  <p class="rationale">A MONEY or SMALLMONEY value is multiplied by another one - the product is money, so it is rounded to four decimals before it is used (oracle-confirmed on SQL Server 2022 and 2025: 19.99 * 1.0875 gives 21.7391). Fires when two money columns; a smallmoney factor rounds too; money variables. Never fires when an integer factor is exact; a decimal factor keeps its scale; one operand is converted first.</p>
   <p class="rationale">The product of two <code>MONEY</code> or <code>SMALLMONEY</code> values is itself money, so it is rounded to four decimal places before anything else uses it: 19.99 * 1.0875 gives 21.7391, not 21.739125. Further arithmetic and totals carry the rounding error.</p>
   <h2>How can I fix it?</h2>
   <p class="rationale">Convert one operand to a DECIMAL type before multiplying.</p>

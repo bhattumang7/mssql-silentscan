@@ -94,6 +94,7 @@ public static class RuleDocCatalog
         [JsonBuiltin.JsonObjectDuplicateKey.RuleId] = JsonBuiltin.JsonObjectDuplicateKey.Content,
         [Query.ForXmlPathMissingOrder.RuleId] = Query.ForXmlPathMissingOrder.Content,
         [Query.BareTopNoOrderBy.RuleId] = Query.BareTopNoOrderBy.Content,
+        [Query.OrderByCollationTertiaryKey.RuleId] = Query.OrderByCollationTertiaryKey.Content,
 
         [QueryAntiPattern.TableVariablePspSkip.RuleId] = QueryAntiPattern.TableVariablePspSkip.Content,
         [QueryAntiPattern.TableVariableLowCompatEstimate.RuleId] = QueryAntiPattern.TableVariableLowCompatEstimate.Content,

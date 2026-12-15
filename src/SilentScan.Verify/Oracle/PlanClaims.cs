@@ -47,6 +47,8 @@ public sealed class PlanView(IReadOnlyList<XElement> statements)
     private static bool Named(XElement element, string attribute, string? name) =>
         name is null || string.Equals(((string?)element.Attribute(attribute))?.Trim('[', ']'), name, StringComparison.OrdinalIgnoreCase);
 
+    public bool HasSort => Operators.Any(e => PhysicalOp(e)?.Contains("Sort", StringComparison.Ordinal) == true);
+
     public bool HasParallelOperator => Operators.Any(e => PhysicalOp(e) == "Parallelism");
 
     public bool JoinsOnAKey => Operators.Any(e => PhysicalOp(e) is "Hash Match" or "Merge Join");
@@ -164,6 +166,11 @@ internal static class PlanClaims
         new(
             (baseline, perturbed) => baseline.ScansTable(table) && !perturbed.ScansTable(table) && perturbed.ReadsAnIndexStartingWith("silentscan_probe_"),
             $"a scan of [{table}] replaced by a read through an index the probe added");
+
+    public static PlanClaim TertiaryOrderSortLost(string column) =>
+        new(
+            (baseline, perturbed) => baseline.Evaluates("tertiary_weights", column) && baseline.HasSort && !perturbed.Evaluates("tertiary_weights", column) && !perturbed.HasSort,
+            $"a Sort on a hidden tertiary_weights key for [{column}] that disappears under a collation without the tertiary flag");
 
     public static PlanClaim KeyedJoinGained() =>
         new(

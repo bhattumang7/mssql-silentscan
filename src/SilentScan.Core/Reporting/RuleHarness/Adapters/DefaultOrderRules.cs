@@ -104,6 +104,15 @@ internal sealed class BareTopNoOrderByRule : IPerFileRule
     public IReadOnlyList<IFinding> HarvestFindings(SqlParseResult parseResult, RuleContext context, object? state, IModuleRule moduleRule) => BareTopNoOrderByScanner.Harvest((BareTopNoOrderByScanner.Rule)moduleRule);
 }
 
+internal sealed class OrderByCollationTertiaryKeyRule : IPerFileRule
+{
+    public string Id => "OrderByCollationTertiaryKeyScanner";
+    public DynamicSqlApplicability DynamicSql => DynamicSqlApplicability.Always;
+    public IReadOnlyList<IFinding> Scan(SqlParseResult parseResult, RuleContext context, object? state) => OrderByCollationTertiaryKeyScanner.Scan(parseResult, context.Catalog);
+    public IModuleRule CreateModuleRule(SqlParseResult parseResult, RuleContext context, object? state) => OrderByCollationTertiaryKeyScanner.CreateRule(parseResult.SourcePath, context.Catalog);
+    public IReadOnlyList<IFinding> HarvestFindings(SqlParseResult parseResult, RuleContext context, object? state, IModuleRule moduleRule) => OrderByCollationTertiaryKeyScanner.Harvest((OrderByCollationTertiaryKeyScanner.Visitor)moduleRule);
+}
+
 internal sealed class StringAggMissingOrderRule : IPerFileRule
 {
     public string Id => "StringAggMissingOrderScanner";
