@@ -23,13 +23,13 @@ public static class SingleTableCeCalculator
         if (normalized.IsContradiction)
         {
             var zeroRows = CardinalityConstants.ApplyRowFloor(0.0, options.DisableOneRowFloor);
-            return (zeroRows, inputStats.ScaleRows(zeroRows, ConstraintProperty.Contradiction));
+            return (zeroRows, inputStats.ScaleRows(zeroRows, ConstraintProperty.Contradiction, byFilter: true));
         }
 
         var selectivity = EvaluateConjunctList(inputStats, normalized.Conjuncts, colRefs, options);
         var estRows = CardinalityConstants.ApplyRowFloor(inputStats.RowCount * selectivity, options.DisableOneRowFloor);
         var predConstraints = ConstraintProperty.ExtractFromScalar(predicate, equivalences);
-        return (estRows, inputStats.ScaleRows(estRows, predConstraints));
+        return (estRows, inputStats.ScaleRows(estRows, predConstraints, byFilter: true));
     }
 
     public static double EstimateSelectivity(

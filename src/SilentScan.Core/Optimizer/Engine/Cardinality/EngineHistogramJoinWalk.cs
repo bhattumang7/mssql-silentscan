@@ -38,7 +38,9 @@ internal sealed class WalkHistogram
         double minDistinct,
         double minDistinctUpper,
         WalkStep[] steps,
-        double nullRows,
+        double nullDensity,
+        double nullDistinct,
+        double nullDistinctUpper,
         WalkKeyKind kind)
     {
         MinKey = minKey;
@@ -46,12 +48,14 @@ internal sealed class WalkHistogram
         MinDistinct = minDistinct;
         MinDistinctUpper = minDistinctUpper;
         Steps = steps;
-        NullRows = nullRows;
-        NullDistinct = nullRows > 0.0 ? 1.0 : 0.0;
+        NullDensity = nullDensity;
+        NullDistinct = nullDistinct;
+        NullDistinctUpper = nullDistinctUpper;
+        NullRows = EngineHistogramJoinWalk.Clamp(nullDensity * nullDistinct);
         Kind = kind;
-        TotalRows = nullRows + minDensity * minDistinct;
+        TotalRows = NullRows + EngineHistogramJoinWalk.Clamp(minDensity * minDistinct);
         TotalDistinct = NullDistinct + minDistinct;
-        TotalDistinctUpper = NullDistinct + minDistinctUpper;
+        TotalDistinctUpper = NullDistinctUpper + minDistinctUpper;
         foreach (var step in steps)
         {
             TotalRows += step.Rows;
@@ -70,9 +74,13 @@ internal sealed class WalkHistogram
 
     public WalkStep[] Steps { get; }
 
+    public double NullDensity { get; }
+
     public double NullRows { get; }
 
     public double NullDistinct { get; }
+
+    public double NullDistinctUpper { get; }
 
     public WalkKeyKind Kind { get; }
 
@@ -81,6 +89,67 @@ internal sealed class WalkHistogram
     public double TotalDistinct { get; }
 
     public double TotalDistinctUpper { get; }
+
+    public WalkHistogram? Munged(double probability)
+    {
+        if (probability >= 1.0)
+        {
+            return this;
+        }
+
+        var hasNull = NullRows > 0.0;
+
+        var sampleRows = EngineHistogramJoinWalk.Clamp(TotalRows * probability);
+        var (nullDensity, nullDistinct, nullDistinctUpper) = hasNull
+            ? MungeValueStats(TotalRows, probability, NullDensity, NullDistinct, NullDistinctUpper)
+            : (0.0, 0.0, 0.0);
+        var (minDensity, minDistinct, minDistinctUpper) = MungeValueStats(TotalRows, probability, MinDensity, MinDistinct, MinDistinctUpper);
+        var munged = new WalkStep[Steps.Length];
+        var totalDistinct = 0.0;
+        for (var i = 0; i < Steps.Length; i++)
+        {
+            var step = Steps[i];
+            var distinct = step.Distinct;
+            var density = distinct > 0.0 ? EngineHistogramJoinWalk.Clamp(step.Rows / distinct) : 0.0;
+            var sampled = GroupByAndTopCardinalityEstimator.ProbSampleWithoutReplacement(TotalRows, density, sampleRows);
+            var newDistinct = EngineHistogramJoinWalk.Clamp(distinct * sampled);
+            var newRows = newDistinct > 0.0 ? EngineHistogramJoinWalk.Clamp(step.Rows * probability) : 0.0;
+            var newUpper = step.DistinctUpper > 0.0 ? step.DistinctUpper : newDistinct;
+            munged[i] = new WalkStep(step.Key, newRows, newDistinct, newUpper);
+            totalDistinct += newDistinct;
+        }
+
+        if (nullDistinct + minDistinct + totalDistinct <= 0.0)
+        {
+            return null;
+        }
+
+        return new WalkHistogram(MinKey, minDensity, minDistinct, minDistinctUpper, munged, nullDensity, nullDistinct, nullDistinctUpper, Kind);
+    }
+
+    private static (double Density, double Distinct, double DistinctUpper) MungeValueStats(
+        double populationRows,
+        double probability,
+        double density,
+        double distinct,
+        double distinctUpper)
+    {
+        var sampleRows = EngineHistogramJoinWalk.Clamp(populationRows * probability);
+        var sampled = GroupByAndTopCardinalityEstimator.ProbSampleWithoutReplacement(populationRows, density, sampleRows);
+        var newDistinct = EngineHistogramJoinWalk.Clamp(distinct * sampled);
+        var newDensity = sampled > 0.0 ? EngineHistogramJoinWalk.Clamp(EngineHistogramJoinWalk.Clamp(density * probability) / sampled) : 0.0;
+        var newUpper = distinctUpper;
+        if (newDensity < 1.0)
+        {
+            newDistinct = EngineHistogramJoinWalk.Clamp(newDensity * newDistinct);
+            newUpper = EngineHistogramJoinWalk.Clamp(newUpper * newDensity);
+            newDensity = 1.0;
+        }
+
+        return (newDensity, newDistinct, newUpper);
+    }
+
+    public WalkKey LastKey => Steps.Length == 0 ? MinKey : Steps[^1].Key;
 
     public WalkKey Boundary(int index) => index == 0 ? MinKey : Steps[index - 1].Key;
 
@@ -177,11 +246,6 @@ internal sealed class WalkHistogram
             previous = key;
         }
 
-        if (steps.Count == 0)
-        {
-            return null;
-        }
-
         return new WalkHistogram(
             new WalkKey(first.Key, 0),
             density,
@@ -189,6 +253,8 @@ internal sealed class WalkHistogram
             minDistinctUpper,
             steps.ToArray(),
             nullRows,
+            nullRows > 0.0 ? 1.0 : 0.0,
+            nullRows > 0.0 ? 1.0 : 0.0,
             kind);
     }
 
@@ -291,6 +357,7 @@ internal sealed class WalkHistogram
 internal sealed class EngineHistogramJoinWalk
 {
     private const int Equal = 2;
+    private const int NullSafeEqual = 0x42;
     private const int LessThan = 1;
     private const int LessThanOrEqual = 3;
     private const int GreaterThan = 4;
@@ -349,13 +416,17 @@ internal sealed class EngineHistogramJoinWalk
         }
 
         var joined = walk._outRows;
-        if (kind == HistogramJoinKind.Anti && left.NullRows > 0.0)
+        if (kind == HistogramJoinKind.Anti && cmp != NullSafeEqual && left.NullRows > 0.0)
         {
             joined += left.NullRows;
         }
 
         return Math.Min(joined / denominator, 1.0);
     }
+
+    internal static int NullSafeCode => NullSafeEqual;
+
+    private static bool IsEquals(int cmp) => cmp is Equal or NullSafeEqual;
 
     internal static int Commute(int cmp) => cmp switch
     {
@@ -366,7 +437,7 @@ internal sealed class EngineHistogramJoinWalk
         _ => cmp,
     };
 
-    private static double Clamp(double value)
+    internal static double Clamp(double value)
     {
         if (double.IsNaN(value))
         {
@@ -378,7 +449,9 @@ internal sealed class EngineHistogramJoinWalk
 
     private bool Run()
     {
-        if (_hist[0].Steps.Length == 0 || _hist[1].Steps.Length == 0)
+        if ((_hist[0].Steps.Length == 0 || _hist[1].Steps.Length == 0)
+            && !IsEquals(_cmp)
+            && (_hist[0].LastKey.CompareTo(_hist[1].MinKey) < 0 || _hist[1].LastKey.CompareTo(_hist[0].MinKey) < 0))
         {
             return false;
         }
@@ -439,7 +512,24 @@ internal sealed class EngineHistogramJoinWalk
             }
         }
 
+        if (_cmp == NullSafeEqual)
+        {
+            CombineNullStats();
+        }
+
         return true;
+    }
+
+    private void CombineNullStats()
+    {
+        var a = new[] { _hist[0].NullDistinct, _hist[1].NullDistinct };
+        var b = new[] { _hist[0].NullDistinctUpper, _hist[1].NullDistinctUpper };
+        var dens = new[] { _hist[0].NullDensity, _hist[1].NullDensity };
+        var (newA, _, density) = ComputeNewValueInfo(0, a, b, dens);
+        if (newA > 0.0 && density > 0.0)
+        {
+            _outRows += Clamp(density * newA);
+        }
     }
 
     private bool FAddUnmatched(bool head, int side)
@@ -596,7 +686,7 @@ internal sealed class EngineHistogramJoinWalk
             matched = a[s] > 0.0 ? Clamp(matched / a[s]) : 0.0;
             densityOther = Math.Max(0.0, Clamp(_total[o] - Clamp(matched * dens[o])));
         }
-        else if (cmp == Equal)
+        else if (IsEquals(cmp))
         {
             newB = Math.Min(b[0], b[1]);
             newA = _simpleContainment ? Math.Min(a[0], a[1]) : Clamp(Clamp(newB * fr[0]) * fr[1]);
@@ -657,7 +747,7 @@ internal sealed class EngineHistogramJoinWalk
                 ? b[s]
                 : Clamp(Math.Max(0.0, Clamp(_hist[o].TotalDistinctUpper - b[o])) * b[s]);
         }
-        else if (cmp == Equal)
+        else if (IsEquals(cmp))
         {
             newB = Math.Min(b[0], b[1]);
             var fr0 = b[0] > 0.0 ? a[0] / b[0] : 0.0;
@@ -916,7 +1006,7 @@ internal sealed class EngineHistogramJoinWalk
                 return true;
             }
 
-            if (Locate(Hist, key, 0, out var location) == LocateStatus.Failed)
+            if (Hist.Steps.Length == 0 || Locate(Hist, key, 0, out var location) == LocateStatus.Failed)
             {
                 return false;
             }
@@ -972,7 +1062,7 @@ internal sealed class EngineHistogramJoinWalk
 
                 AccRows = rows;
                 AccA = Clamp(Clamp(Hist.TotalDistinct - Hist.NullDistinct) - Hist.MinDistinct);
-                AccB = Clamp(Clamp(Hist.TotalDistinctUpper - Hist.NullDistinct) - Hist.MinDistinctUpper);
+                AccB = Clamp(Clamp(Hist.TotalDistinctUpper - Hist.NullDistinctUpper) - Hist.MinDistinctUpper);
                 Idx = count;
                 Frac = 1.0;
                 AtEnd = true;

@@ -41,6 +41,8 @@ public sealed class EngineStatsState
 
     public double RowCount { get; }
 
+    public bool IsFilteredLeaf { get; private init; }
+
     public double BaseRowCount { get; }
 
     public IReadOnlyDictionary<ColRefId, ColRefStatInfo> ColumnStats { get; }
@@ -143,10 +145,10 @@ public sealed class EngineStatsState
             ? ConstraintProperty.ExtractFromTableConstraints(catalog, table, bindings, colRefs)
             : ConstraintProperty.Empty;
 
-        return new EngineStatsState(rowCount, baseRowCount, colStats, multiDensities, filteredStats, constraints);
+        return new EngineStatsState(rowCount, baseRowCount, colStats, multiDensities, filteredStats, constraints) { IsFilteredLeaf = true };
     }
 
-    public EngineStatsState ScaleRows(double newRowCount, ConstraintProperty? additionalConstraints = null)
+    public EngineStatsState ScaleRows(double newRowCount, ConstraintProperty? additionalConstraints = null, bool byFilter = false)
     {
         var safeNewRows = Math.Max(0.0, newRowCount);
         var scaledCols = new Dictionary<ColRefId, ColRefStatInfo>(ColumnStats.Count);
@@ -167,7 +169,10 @@ public sealed class EngineStatsState
             scaledCols,
             MultiColDensities,
             FilteredStats,
-            nextConstraints);
+            nextConstraints)
+        {
+            IsFilteredLeaf = byFilter && IsFilteredLeaf,
+        };
     }
 
     public EngineStatsState CombineForJoin(

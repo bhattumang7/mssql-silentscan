@@ -468,20 +468,36 @@ public static class JoinCeCalculator
     private static TypeInference.SqlType? ColumnType(ColRefStatInfo info) =>
         info.SourceTable?.Columns.FirstOrDefault(c => string.Equals(c.Name, info.ColumnName, StringComparison.OrdinalIgnoreCase))?.Type;
 
-    private static WalkHistogram? BuildRangeJoinHistogram(ColRefStatInfo? info, EngineStatsState stats)
+    private static WalkHistogram? BuildRangeJoinHistogram(ColRefStatInfo? info, EngineStatsState stats, CardinalityModelOptions options, HistogramJoinKind kind)
     {
         if (info?.LeadingStats is not { HistogramSteps.Count: > 0 } stat
-            || info.SourceTable is null
-            || Math.Abs(stats.RowCount - stats.BaseRowCount) > 0.5
-            || stat.Properties?.Rows is not { } statRows
-            || Math.Abs(statRows - stats.BaseRowCount) > 0.5)
+            || info.SourceTable is null)
         {
             return null;
         }
 
-        return WalkHistogram.Build(stat, ColumnType(info));
-    }
+        var histogram = WalkHistogram.Build(stat, ColumnType(info));
+        if (histogram is null || Math.Abs(stats.RowCount - stats.BaseRowCount) <= 0.5)
+        {
+            return histogram;
+        }
 
+        if (!stats.IsFilteredLeaf
+            || stats.FilteredStats.Count > 0
+            || stats.RowCount <= 0.0
+            || !stats.Constraints.GetDomain(info.ColRef).IsUnconstrained
+            || stats.Constraints.Comparisons.ContainsKey(info.ColRef))
+        {
+            return null;
+        }
+
+        if (options.AssumeJoinPredicateDependsOnFilters)
+        {
+            return histogram.Munged(stats.RowCount / stats.BaseRowCount);
+        }
+
+        return kind == HistogramJoinKind.Inner ? histogram : null;
+    }
     private static bool TryEstimateRangeJoinSelectivity(
         EngineStatsState leftStats,
         EngineStatsState rightStats,
@@ -494,17 +510,18 @@ public static class JoinCeCalculator
         selectivity = 0.0;
         if (options.Estimator != CardinalityEstimator.New
             || options.UseFineHistogramJoinAlignment
-            || pred.IsNullSafeEqual
-            || EngineHistogramJoinWalk.CmpCode(pred.Operator) is not { } cmp
+            || EngineHistogramJoinWalk.CmpCode(pred.Operator) is not { } plainCmp
             || (options.AssumeJoinPredicateDependsOnFilters && pred.Operator != ComparisonOperator.Equal))
         {
             return false;
         }
 
+        var cmp = pred.IsNullSafeEqual ? EngineHistogramJoinWalk.NullSafeCode : plainCmp;
+
         leftStats.ColumnStats.TryGetValue(pred.LeftCol, out var lInfo);
         rightStats.ColumnStats.TryGetValue(pred.RightCol, out var rInfo);
-        var leftHist = BuildRangeJoinHistogram(lInfo, leftStats);
-        var rightHist = BuildRangeJoinHistogram(rInfo, rightStats);
+        var leftHist = BuildRangeJoinHistogram(lInfo, leftStats, options, kind);
+        var rightHist = BuildRangeJoinHistogram(rInfo, rightStats, options, kind);
         if (leftHist is null
             || rightHist is null
             || lInfo is null
@@ -518,7 +535,7 @@ public static class JoinCeCalculator
         var result = exposedIsLeft
             ? EngineHistogramJoinWalk.EstimateSelectivity(leftHist, rightHist, cmp, kind, options.AssumeJoinPredicateDependsOnFilters)
             : EngineHistogramJoinWalk.EstimateSelectivity(rightHist, leftHist, EngineHistogramJoinWalk.Commute(cmp), kind, options.AssumeJoinPredicateDependsOnFilters);
-        if (result is not { } value)
+        if (result is not { } value || (value <= 0.0 && pred.Operator == ComparisonOperator.Equal && kind != HistogramJoinKind.Anti))
         {
             return false;
         }

@@ -174,17 +174,29 @@ public sealed class JoinEstimateParityOracleTests : IAsyncLifetime
         Assert.InRange(ours, server * 0.97 - 0.01, server * 1.03 + 0.01);
     }
 
-    [Theory(Skip = "Join estimate over filtered inputs is not yet modelled to the server's value")]
+    [Theory]
     [InlineData("SELECT 1 AS c FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE a.Z < 10 AND b.Z < 5", false)]
     [InlineData("SELECT 1 AS c FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE a.Z < 10 AND b.Z < 5", true)]
-    [InlineData("SELECT 1 AS c FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE a.X < 100 AND b.Z < 5", true)]
-    [InlineData("SELECT 1 AS c FROM dbo.IneqA a WHERE a.Z < 10 AND EXISTS (SELECT 1 FROM dbo.IneqB b WHERE b.Z < 5 AND a.X = b.X)", false)]
     [InlineData("SELECT 1 AS c FROM dbo.IneqA a WHERE a.Z < 10 AND EXISTS (SELECT 1 FROM dbo.IneqB b WHERE b.Z < 5 AND a.X = b.X)", true)]
-    [InlineData("SELECT 1 AS c FROM dbo.IneqA a WHERE a.Z < 10 AND NOT EXISTS (SELECT 1 FROM dbo.IneqB b WHERE b.Z < 5 AND a.X = b.X)", false)]
     [InlineData("SELECT 1 AS c FROM dbo.IneqA a WHERE a.Z < 10 AND NOT EXISTS (SELECT 1 FROM dbo.IneqB b WHERE b.Z < 5 AND a.X = b.X)", true)]
-    [InlineData("SELECT 1 AS c FROM dbo.IneqA a LEFT JOIN dbo.IneqB b ON a.X = b.X AND b.Z < 5 WHERE a.Z < 10", false)]
     [InlineData("SELECT 1 AS c FROM dbo.IneqA a LEFT JOIN dbo.IneqB b ON a.X = b.X AND b.Z < 5 WHERE a.Z < 10", true)]
     public async Task FilteredJoinEstimateMatchesServer(string sql, bool assumeJoinPredicateDependsOnFilters)
+    {
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var hint = assumeJoinPredicateDependsOnFilters ? ", USE HINT('ASSUME_JOIN_PREDICATE_DEPENDS_ON_FILTERS')" : string.Empty;
+        var server = await ServerRowsAsync(connStr, $"{sql} OPTION (RECOMPILE{hint});");
+        var model = CardinalityModelOptions.New(170) with { AssumeJoinPredicateDependsOnFilters = assumeJoinPredicateDependsOnFilters };
+        var ours = OurJoinRows(sql, catalog, model);
+        Assert.InRange(ours, server * 0.97 - 0.01, server * 1.03 + 0.01);
+    }
+
+    [Theory(Skip = "Semi, anti and outer joins over filtered inputs without the join predicate hint, and a filter on the join column, are not yet modelled to the server value")]
+    [InlineData("SELECT 1 AS c FROM dbo.IneqA a WHERE a.Z < 10 AND EXISTS (SELECT 1 FROM dbo.IneqB b WHERE b.Z < 5 AND a.X = b.X)", false)]
+    [InlineData("SELECT 1 AS c FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE a.X < 100 AND b.Z < 5", true)]
+    [InlineData("SELECT 1 AS c FROM dbo.IneqA a WHERE a.Z < 10 AND NOT EXISTS (SELECT 1 FROM dbo.IneqB b WHERE b.Z < 5 AND a.X = b.X)", false)]
+    [InlineData("SELECT 1 AS c FROM dbo.IneqA a LEFT JOIN dbo.IneqB b ON a.X = b.X AND b.Z < 5 WHERE a.Z < 10", false)]
+    public async Task FilteredNonInnerJoinEstimateMatchesServer(string sql, bool assumeJoinPredicateDependsOnFilters)
     {
         var connStr = Options.BuildConnectionString(_databaseName);
         var catalog = await new LiveCatalogReader(connStr).ReadAsync();
