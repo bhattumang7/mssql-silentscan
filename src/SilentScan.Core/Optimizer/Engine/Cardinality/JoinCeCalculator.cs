@@ -465,20 +465,13 @@ public static class JoinCeCalculator
         return Math.Max(0.0, exposedRows * (1.0 - semiSel));
     }
 
-    private static bool IsDiscreteIntegerColumn(ColRefStatInfo info)
-    {
-        var column = info.SourceTable?.Columns.FirstOrDefault(c => string.Equals(c.Name, info.ColumnName, StringComparison.OrdinalIgnoreCase));
-        return column?.Type?.Category is TypeInference.SqlTypeCategory.TinyInt
-            or TypeInference.SqlTypeCategory.SmallInt
-            or TypeInference.SqlTypeCategory.Int
-            or TypeInference.SqlTypeCategory.BigInt;
-    }
+    private static TypeInference.SqlType? ColumnType(ColRefStatInfo info) =>
+        info.SourceTable?.Columns.FirstOrDefault(c => string.Equals(c.Name, info.ColumnName, StringComparison.OrdinalIgnoreCase))?.Type;
 
     private static WalkHistogram? BuildRangeJoinHistogram(ColRefStatInfo? info, EngineStatsState stats)
     {
         if (info?.LeadingStats is not { HistogramSteps.Count: > 0 } stat
             || info.SourceTable is null
-            || !IsDiscreteIntegerColumn(info)
             || Math.Abs(stats.RowCount - stats.BaseRowCount) > 0.5
             || stat.Properties?.Rows is not { } statRows
             || Math.Abs(statRows - stats.BaseRowCount) > 0.5)
@@ -486,7 +479,7 @@ public static class JoinCeCalculator
             return null;
         }
 
-        return WalkHistogram.BuildForDiscreteKeys(stat);
+        return WalkHistogram.Build(stat, ColumnType(info));
     }
 
     private static bool TryEstimateRangeJoinSelectivity(
@@ -512,7 +505,11 @@ public static class JoinCeCalculator
         rightStats.ColumnStats.TryGetValue(pred.RightCol, out var rInfo);
         var leftHist = BuildRangeJoinHistogram(lInfo, leftStats);
         var rightHist = BuildRangeJoinHistogram(rInfo, rightStats);
-        if (leftHist is null || rightHist is null)
+        if (leftHist is null
+            || rightHist is null
+            || lInfo is null
+            || rInfo is null
+            || ColumnType(lInfo)?.Category != ColumnType(rInfo)?.Category)
         {
             return false;
         }

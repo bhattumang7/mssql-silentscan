@@ -210,6 +210,7 @@ public sealed class JoinEstimateParityOracleTests : IAsyncLifetime
     [InlineData(170, "SELECT 1 AS c FROM dbo.IneqA a WHERE NOT EXISTS (SELECT 1 FROM dbo.IneqB b WHERE a.X >= b.X)")]
     [InlineData(170, "SELECT 1 AS c FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X <> b.X")]
     [InlineData(170, "SELECT 1 AS c FROM dbo.IneqA a WHERE EXISTS (SELECT 1 FROM dbo.IneqB b WHERE a.X <> b.X)")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.IneqA a WHERE NOT EXISTS (SELECT 1 FROM dbo.IneqB b WHERE a.X <> b.X)")]
     public async Task HistogramInequalityJoinEstimateMatchesServer(int compatibilityLevel, string sql)
     {
         var connStr = Options.BuildConnectionString(_databaseName);
