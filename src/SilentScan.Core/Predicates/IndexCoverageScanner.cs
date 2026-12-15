@@ -102,24 +102,7 @@ public static class IndexCoverageScanner
             }
         }
 
-        private static bool IsConstantFalse(BooleanExpression condition) =>
-            condition is BooleanComparisonExpression
-            {
-                FirstExpression: IntegerLiteral { Value: var first },
-                SecondExpression: IntegerLiteral { Value: var second },
-            } comparison
-            && long.TryParse(first, System.Globalization.CultureInfo.InvariantCulture, out var left)
-            && long.TryParse(second, System.Globalization.CultureInfo.InvariantCulture, out var right)
-            && comparison.ComparisonType switch
-            {
-                BooleanComparisonType.Equals => left != right,
-                BooleanComparisonType.NotEqualToBrackets or BooleanComparisonType.NotEqualToExclamation => left == right,
-                BooleanComparisonType.LessThan => left >= right,
-                BooleanComparisonType.GreaterThan => left <= right,
-                BooleanComparisonType.LessThanOrEqualTo => left > right,
-                BooleanComparisonType.GreaterThanOrEqualTo => left < right,
-                _ => false,
-            };
+        private static bool IsConstantFalse(BooleanExpression condition) => SilentScan.Core.Common.ConstantCondition.Evaluate(condition) == false;
 
         private static bool IsTrue(
             BooleanExpression expression, bool columnIsNotNull, bool singleColumn, Func<ColumnReferenceExpression, PredicateSurvivalAnalyzer.ColumnFacts> facts)

@@ -86,30 +86,7 @@ public static class VariableWriteSites
     private static bool IsTopZero(TopRowFilter? filter) =>
         filter is { Expression: var expression } && SilentScan.Core.Common.AstUnwrap.Scalar(expression) is IntegerLiteral { Value: var value } && decimal.TryParse(value, System.Globalization.CultureInfo.InvariantCulture, out var count) && count == 0;
 
-    private static bool IsConstantTrue(BooleanExpression condition)
-    {
-        condition = SilentScan.Core.Common.AstUnwrap.Boolean(condition);
-
-        if (condition is not BooleanComparisonExpression comparison
-            || SilentScan.Core.Common.AstUnwrap.Scalar(comparison.FirstExpression) is not IntegerLiteral { Value: var left }
-            || SilentScan.Core.Common.AstUnwrap.Scalar(comparison.SecondExpression) is not IntegerLiteral { Value: var right }
-            || !decimal.TryParse(left, System.Globalization.CultureInfo.InvariantCulture, out var leftValue)
-            || !decimal.TryParse(right, System.Globalization.CultureInfo.InvariantCulture, out var rightValue))
-        {
-            return false;
-        }
-
-        return comparison.ComparisonType switch
-        {
-            BooleanComparisonType.Equals => leftValue == rightValue,
-            BooleanComparisonType.NotEqualToBrackets or BooleanComparisonType.NotEqualToExclamation => leftValue != rightValue,
-            BooleanComparisonType.LessThan => leftValue < rightValue,
-            BooleanComparisonType.LessThanOrEqualTo => leftValue <= rightValue,
-            BooleanComparisonType.GreaterThan => leftValue > rightValue,
-            BooleanComparisonType.GreaterThanOrEqualTo => leftValue >= rightValue,
-            _ => false,
-        };
-    }
+    private static bool IsConstantTrue(BooleanExpression condition) => SilentScan.Core.Common.ConstantCondition.Evaluate(condition) == true;
 
     public static bool ProducesAtMostOneRow(QueryExpression query)
     {

@@ -562,7 +562,17 @@ public sealed class ModuleWalker : TSqlFragmentVisitor
     {
         Dispatch(rule => rule.OnEnterIfStatement(node, this));
 
-        base.ExplicitVisit(node);
+        node.Predicate?.Accept(this);
+        var constantPredicate = node.Predicate is null ? null : Common.ConstantCondition.Evaluate(node.Predicate);
+        if (constantPredicate != false)
+        {
+            node.ThenStatement?.Accept(this);
+        }
+
+        if (constantPredicate != true)
+        {
+            node.ElseStatement?.Accept(this);
+        }
 
         Dispatch(rule => rule.OnLeaveIfStatement(node, this));
     }
