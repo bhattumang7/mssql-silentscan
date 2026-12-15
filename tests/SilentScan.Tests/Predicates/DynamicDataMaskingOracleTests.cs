@@ -1,4 +1,5 @@
 using Microsoft.Data.SqlClient;
+using SilentScan.Core.Predicates;
 using SilentScan.Tests.Support;
 
 namespace SilentScan.Tests.Predicates;
@@ -13,10 +14,12 @@ public sealed class DynamicDataMaskingOracleTests : OracleTestFixture
         (
             Id  INT NOT NULL PRIMARY KEY,
             Amt INT MASKED WITH (FUNCTION = 'default()') NOT NULL,
-            Dt  DATETIME MASKED WITH (FUNCTION = 'default()') NOT NULL
+            Dt  DATETIME MASKED WITH (FUNCTION = 'default()') NOT NULL,
+            Mail VARCHAR(60) MASKED WITH (FUNCTION = 'email()') NULL,
+            Tag  VARCHAR(60) MASKED WITH (FUNCTION = 'partial(1, "XXX", 1)') NULL
         );
         GO
-        INSERT INTO dbo.MaskProbe (Id, Amt, Dt) VALUES (1, 100, '2024-05-01');
+        INSERT INTO dbo.MaskProbe (Id, Amt, Dt, Mail, Tag) VALUES (1, 100, '2024-05-01', 'alice@example.com', 'abcdefgh');
         GO
         CREATE USER MaskProbeLowPriv WITHOUT LOGIN;
         GRANT SELECT ON dbo.MaskProbe TO MaskProbeLowPriv;
@@ -183,5 +186,47 @@ public sealed class DynamicDataMaskingOracleTests : OracleTestFixture
         });
 
         Assert.Equal(expected, actual);
+    }
+
+    [Theory]
+    [InlineData("COALESCE(Mail, 'zz')", false)]
+    [InlineData("COALESCE(Mail, Mail)", false)]
+    [InlineData("CASE WHEN Id = 1 THEN Mail ELSE 'q' END", false)]
+    [InlineData("CASE Id WHEN 1 THEN Mail ELSE 'q' END", false)]
+    [InlineData("IIF(Id = 1, Mail, 'q')", false)]
+    [InlineData("NULLIF(Mail, Tag)", false)]
+    [InlineData("COALESCE(CASE WHEN Id = 1 THEN Mail END, 'z')", false)]
+    [InlineData("ISNULL(Mail, 'zz')", true)]
+    [InlineData("UPPER(Mail)", true)]
+    [InlineData("Mail + 'x'", true)]
+    [InlineData("CAST(Mail AS VARCHAR(10))", true)]
+    [InlineData("COALESCE(Mail, Tag)", true)]
+    [InlineData("CASE WHEN Id = 1 THEN Mail ELSE Tag END", true)]
+    [InlineData("CASE WHEN Id = 1 THEN UPPER(Mail) ELSE 'a' END", true)]
+    [InlineData("COALESCE(UPPER(Mail), 'z')", true)]
+    public async Task SelectListShape_FlagsExactlyWhenTheEngineReplacesTheSourceMaskWithDefault(string expression, bool collapses)
+    {
+        var scanned = await EngineAuthoritativeScan.ScanAsync(
+            $"{Ddl}\nGO\nCREATE PROCEDURE dbo.GetProbe AS SELECT {expression} AS V FROM dbo.MaskProbe WHERE Id = 1;");
+        await using var connection = await OpenConnectionAsync();
+
+        Task<string> Read(string select) => RunAsLowPrivAsync(
+            connection,
+            $"SELECT {select} FROM dbo.MaskProbe WHERE Id = 1;",
+            async reader =>
+            {
+                await reader.ReadAsync();
+                return reader.GetString(0);
+            });
+
+        var direct = await Read("Mail");
+        var actual = await Read(expression);
+
+        Assert.Equal("aXXX@XXXX.com", direct);
+        Assert.Equal(collapses, actual != direct);
+        Assert.Equal(
+            collapses,
+            scanned.Find<DynamicDataMaskingFinding>(nameof(DynamicDataMaskingScanner))
+                .Any(f => f.Kind == DynamicDataMaskingFindingKind.ComputedExpressionCollapse));
     }
 }

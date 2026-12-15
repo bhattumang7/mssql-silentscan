@@ -93,6 +93,11 @@ public static class DynamicDataMaskingScanner
             var sink = new HashSet<(string Table, string Column)>(TableColumnKeyComparer.For(catalog));
             expression.Accept(new BaseColumnResolver.ColumnReferenceCollector(sourcePath, scopeChain, sink, catalog, valuePositionsOnly: true));
 
+            if (PassThroughLeaves(expression) is { } leaves && DistinctMaskFunctionCount(leaves, scopeChain, walker) <= 1)
+            {
+                return;
+            }
+
             foreach (var (table, columnName) in sink)
             {
                 var catalogColumn = catalog.Find(table, walker.CurrentProcScope)?.FindColumn(columnName, catalog.IdentifierComparer);
@@ -100,6 +105,57 @@ public static class DynamicDataMaskingScanner
                 {
                     Report(node, table, catalogColumn, "SELECT list expression", DynamicDataMaskingFindingKind.ComputedExpressionCollapse);
                 }
+            }
+        }
+
+        private int DistinctMaskFunctionCount(List<ColumnReferenceExpression> leaves, ScopeChain scopeChain, ModuleWalker walker)
+        {
+            var functions = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var leaf in leaves)
+            {
+                var leafSink = new HashSet<(string Table, string Column)>(TableColumnKeyComparer.For(catalog));
+                leaf.Accept(new BaseColumnResolver.ColumnReferenceCollector(sourcePath, scopeChain, leafSink, catalog, valuePositionsOnly: true));
+                foreach (var (table, columnName) in leafSink)
+                {
+                    if (catalog.Find(table, walker.CurrentProcScope)?.FindColumn(columnName, catalog.IdentifierComparer) is { IsMasked: true } column)
+                    {
+                        functions.Add(column.MaskingFunctionName ?? "default");
+                    }
+                }
+            }
+
+            return functions.Count;
+        }
+
+        private static List<ColumnReferenceExpression>? PassThroughLeaves(ScalarExpression expression)
+        {
+            var leaves = new List<ColumnReferenceExpression>();
+            return CollectPassThroughLeaves(expression, leaves) ? leaves : null;
+        }
+
+        private static bool CollectPassThroughLeaves(ScalarExpression? expression, List<ColumnReferenceExpression> leaves)
+        {
+            switch (Unwrap(expression))
+            {
+                case ColumnReferenceExpression { ColumnType: not ColumnType.Wildcard } column:
+                    leaves.Add(column);
+                    return true;
+                case Literal or VariableReference:
+                    return true;
+                case SearchedCaseExpression searched:
+                    return searched.WhenClauses.All(w => CollectPassThroughLeaves(w.ThenExpression, leaves))
+                        && (searched.ElseExpression is null || CollectPassThroughLeaves(searched.ElseExpression, leaves));
+                case SimpleCaseExpression simple:
+                    return simple.WhenClauses.All(w => CollectPassThroughLeaves(w.ThenExpression, leaves))
+                        && (simple.ElseExpression is null || CollectPassThroughLeaves(simple.ElseExpression, leaves));
+                case IIfCall iif:
+                    return CollectPassThroughLeaves(iif.ThenExpression, leaves) && CollectPassThroughLeaves(iif.ElseExpression, leaves);
+                case CoalesceExpression coalesce:
+                    return coalesce.Expressions.All(e => CollectPassThroughLeaves(e, leaves));
+                case NullIfExpression nullIf:
+                    return CollectPassThroughLeaves(nullIf.FirstExpression, leaves);
+                default:
+                    return false;
             }
         }
 
