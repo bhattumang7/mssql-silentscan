@@ -29,3 +29,28 @@ public sealed class WriteLossCharacterCodeNullVerifier : RuleVerifier<WriteLossF
         return RewrittenModuleProbe.DescribeConstant(finding.SourcePath, call, "IS NULL");
     }
 }
+
+public sealed class WriteLossBlankTextVerifier : RuleVerifier<WriteLossFinding>
+{
+    public override string RuleId => FindingRuleIds.WriteLossBlankTextRuleId;
+
+    protected override Perturbation Describe(WriteLossFinding finding) => TextKeepingProbe.Describe(finding.Target.ToString(), finding.TableQualifiedName, finding.ColumnName, finding.SourcePath);
+}
+
+public sealed class WriteLossMoneyTextCommaVerifier : RuleVerifier<WriteLossFinding>
+{
+    public override string RuleId => FindingRuleIds.WriteLossMoneyTextCommaRuleId;
+
+    protected override Perturbation Describe(WriteLossFinding finding) => TextKeepingProbe.Describe(finding.Target.ToString(), finding.TableQualifiedName, finding.ColumnName, finding.SourcePath);
+}
+
+[VerifierSupport]
+internal static class TextKeepingProbe
+{
+    private const string Text = "VARCHAR(64)";
+
+    public static Perturbation Describe(string target, string? table, string name, string modulePath) =>
+        target == "Column"
+            ? WidenedColumnProbe.Describe(table, name, modulePath, static _ => Text)
+            : WidenedVariableProbe.Describe(target, name, modulePath, @"[a-z0-9]+(?:\s*\(\s*\d+\s*\))?(?![\w(])", static _ => Text);
+}

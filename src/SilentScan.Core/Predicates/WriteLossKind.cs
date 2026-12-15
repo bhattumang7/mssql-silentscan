@@ -55,4 +55,8 @@ public enum WriteLossKind
     CharacterCodeNull,
 
     TryConversionNullUnderNumericRoundAbort,
+
+    BlankTextConvertedToDefault,
+
+    MoneyTextCommaIgnored,
 }

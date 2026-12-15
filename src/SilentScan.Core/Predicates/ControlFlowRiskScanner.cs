@@ -1201,7 +1201,7 @@ public static partial class ControlFlowRiskScanner
 
         private void InspectEmptyStringOperand(ScalarExpression literal, ScalarExpression other, ModuleWalker walker)
         {
-            if (literal is not StringLiteral { Value.Length: 0 }
+            if (literal is not StringLiteral { Value: var blankText } || !blankText.All(character => character == ' ')
                 || TypeOf(other, walker) is not
                 {
                     Category: SqlTypeCategory.Bit or SqlTypeCategory.TinyInt or SqlTypeCategory.SmallInt or SqlTypeCategory.Int or SqlTypeCategory.BigInt

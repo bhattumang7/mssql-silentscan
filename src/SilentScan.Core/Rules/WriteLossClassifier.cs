@@ -16,11 +16,18 @@ public static partial class WriteLossClassifier
 
     public static Predicates.WriteLossKind? Classify(
         SqlType? target, SqlType? source, ScalarExpression? sourceExpression, bool isVariableTarget,
+        Func<ScalarExpression, SqlType?>? operandType = null, Collation? defaultCollation = null, int? compatibilityLevel = null) =>
+        ClassifyAll(target, source, sourceExpression, isVariableTarget, operandType, defaultCollation, compatibilityLevel) is [var first, ..]
+            ? first
+            : null;
+
+    public static IReadOnlyList<Predicates.WriteLossKind> ClassifyAll(
+        SqlType? target, SqlType? source, ScalarExpression? sourceExpression, bool isVariableTarget,
         Func<ScalarExpression, SqlType?>? operandType = null, Collation? defaultCollation = null, int? compatibilityLevel = null)
     {
         if (target is null || source is null)
         {
-            return null;
+            return [];
         }
 
         var literal = Unwrap(sourceExpression) as Literal;
@@ -33,56 +40,73 @@ public static partial class WriteLossClassifier
             && !IsProvablyRepresentable(collated, sourceExpression, effectiveOperandType)
             && !WriteLossDomainBridge.IsProvablySafeFromUnicodeLoss(sourceExpression, collated))
         {
-            return Predicates.WriteLossKind.UnicodeToNonUnicodeReplacement;
+            return IsLengthTruncation(collated, effectiveSource, literal, sourceExpression, isVariableTarget, effectiveOperandType)
+                ? [Predicates.WriteLossKind.UnicodeToNonUnicodeReplacement, Predicates.WriteLossKind.LengthTruncation]
+                : [Predicates.WriteLossKind.UnicodeToNonUnicodeReplacement];
+        }
+
+        if (IsBlankTextConvertedToDefault(collated, literal))
+        {
+            return [Predicates.WriteLossKind.BlankTextConvertedToDefault];
+        }
+
+        if (IsMoneyTextCommaIgnored(collated, literal))
+        {
+            return [Predicates.WriteLossKind.MoneyTextCommaIgnored];
         }
 
         if (NumericNarrowingKind(collated, effectiveSource, literal) is { } numericKind)
         {
-            return numericKind;
+            return [numericKind];
         }
 
         if (IsExactToApproximatePrecisionRisk(collated, effectiveSource, literal))
         {
-            return Predicates.WriteLossKind.ExactToApproximatePrecisionLoss;
+            return [Predicates.WriteLossKind.ExactToApproximatePrecisionLoss];
         }
 
         if (IsNumericStringLiteralRounded(collated, literal))
         {
-            return Predicates.WriteLossKind.NumericScaleNarrowing;
+            return [Predicates.WriteLossKind.NumericScaleNarrowing];
         }
 
         if (IsLiteralOffsetDropped(collated, literal))
         {
-            return Predicates.WriteLossKind.TemporalOffsetDropped;
+            return [Predicates.WriteLossKind.TemporalOffsetDropped];
         }
 
         if (TemporalKind(collated, effectiveSource, sourceExpression, literal, effectiveOperandType, compatibilityLevel) is { } temporalKind)
         {
-            return temporalKind;
+            return [temporalKind];
         }
 
-        if (IsRowVersionCutToSmallNumber(collated, effectiveSource)
-            || IsLongTextCutToGuid(collated, literal)
-            || collated.Category == SqlTypeCategory.Bit && effectiveSource.IsBinaryFamily && (effectiveSource.IsMax || effectiveSource.Length > 1) && literal is null
-            || IsBinaryTruncationOfFixedSizeValue(collated, effectiveSource, literal, IsNegated(sourceExpression))
-            || IsFixedSizeTruncationOfBinaryValue(collated, effectiveSource, literal)
-            || IsIntegerTooLongForString(collated, effectiveSource, literal, IsNegated(sourceExpression))
-            || (ExceedsDeclaredLength(collated, effectiveSource, isVariableTarget)
-                && !WriteLossDomainBridge.IsProvablyWithinStringLength(sourceExpression, collated))
-            || isVariableTarget && ExceedsDeclaredBytes(collated, effectiveSource, sourceExpression, effectiveOperandType))
+        if (IsLengthTruncation(collated, effectiveSource, literal, sourceExpression, isVariableTarget, effectiveOperandType))
         {
-            return Predicates.WriteLossKind.LengthTruncation;
+            return [Predicates.WriteLossKind.LengthTruncation];
         }
 
         if (IsNumberToBitRisk(collated, effectiveSource, sourceExpression, effectiveOperandType))
         {
-            return Predicates.WriteLossKind.NumericToBit;
+            return [Predicates.WriteLossKind.NumericToBit];
         }
 
         return IsTextConversionRisk(collated, effectiveSource, sourceExpression, literal, effectiveOperandType)
-            ? Predicates.WriteLossKind.TextConversionPrecisionLoss
-            : null;
+            ? [Predicates.WriteLossKind.TextConversionPrecisionLoss]
+            : [];
     }
+
+    private static bool IsLengthTruncation(
+        SqlType collated, SqlType effectiveSource, Literal? literal, ScalarExpression? sourceExpression, bool isVariableTarget,
+        Func<ScalarExpression, SqlType?>? effectiveOperandType) =>
+        IsRowVersionCutToSmallNumber(collated, effectiveSource)
+        || IsLongTextCutToGuid(collated, literal)
+        || collated.Category == SqlTypeCategory.Bit && effectiveSource.IsBinaryFamily && (effectiveSource.IsMax || effectiveSource.Length > 1) && literal is null
+        || IsBinaryTruncationOfFixedSizeValue(collated, effectiveSource, literal, IsNegated(sourceExpression))
+        || IsFixedSizeTruncationOfBinaryValue(collated, effectiveSource, literal)
+        || IsIntegerTooLongForString(collated, effectiveSource, literal, IsNegated(sourceExpression))
+        || (ExceedsDeclaredLength(collated, effectiveSource, isVariableTarget)
+            && !WriteLossDomainBridge.IsProvablyWithinStringLength(sourceExpression, collated))
+        || isVariableTarget && ExceedsDeclaredBytes(collated, effectiveSource, sourceExpression, effectiveOperandType);
 
     private static SqlType ApplyDefaultCollation(SqlType type, Collation? defaultCollation) =>
         type.IsStringFamily && type.Collation is null && defaultCollation is not null
@@ -109,15 +133,55 @@ public static partial class WriteLossClassifier
         source.Category == SqlTypeCategory.Timestamp
         && target.Category is SqlTypeCategory.TinyInt or SqlTypeCategory.SmallInt or SqlTypeCategory.Int or SqlTypeCategory.SmallMoney or SqlTypeCategory.Bit;
 
+    private static bool IsBlankTextConvertedToDefault(SqlType target, Literal? literal) =>
+        target.Category is SqlTypeCategory.TinyInt or SqlTypeCategory.SmallInt or SqlTypeCategory.Int or SqlTypeCategory.BigInt
+            or SqlTypeCategory.Bit or SqlTypeCategory.Real or SqlTypeCategory.Float or SqlTypeCategory.Money or SqlTypeCategory.SmallMoney
+            or SqlTypeCategory.Date or SqlTypeCategory.DateTime or SqlTypeCategory.SmallDateTime or SqlTypeCategory.DateTime2
+            or SqlTypeCategory.Time or SqlTypeCategory.DateTimeOffset
+        && literal is StringLiteral { Value: var text }
+        && text.All(character => character == ' ');
+
+    private static bool IsMoneyTextCommaIgnored(SqlType target, Literal? literal) =>
+        target.Category is SqlTypeCategory.Money or SqlTypeCategory.SmallMoney
+        && literal is StringLiteral { Value: var text }
+        && text.Contains(',', StringComparison.Ordinal)
+        && MoneyTextShapeRegex().IsMatch(text)
+        && !MoneyThousandsGroupingRegex().IsMatch(text);
+
+    [System.Text.RegularExpressions.GeneratedRegex(
+        @"^ *(?:[+-] *(?:[$\\] *)?|[$\\] *(?:[+-] *)?)?(?=[\d.,]*\d)[\d,]*\.?[\d,]* *$", System.Text.RegularExpressions.RegexOptions.None, matchTimeoutMilliseconds: 100)]
+    private static partial System.Text.RegularExpressions.Regex MoneyTextShapeRegex();
+
+    [System.Text.RegularExpressions.GeneratedRegex(
+        @"^ *(?:[+-] *(?:[$\\] *)?|[$\\] *(?:[+-] *)?)?\d{1,3}(?:,\d{3})+(?:\.\d*)? *$", System.Text.RegularExpressions.RegexOptions.None, matchTimeoutMilliseconds: 100)]
+    private static partial System.Text.RegularExpressions.Regex MoneyThousandsGroupingRegex();
+
     private const int GuidTextLength = 36;
+
+    private const int BracedGuidTextLength = GuidTextLength + 2;
 
     private static bool IsLongTextCutToGuid(SqlType target, Literal? literal) =>
         target.Category == SqlTypeCategory.UniqueIdentifier
         && literal is StringLiteral { Value: var text }
-        && text.Length > GuidTextLength
-        && text[0] != '{'
-        && Guid.TryParseExact(text[..GuidTextLength], "D", out _)
-        && !string.IsNullOrWhiteSpace(text[GuidTextLength..]);
+        && GuidTextConsumedLength(text) is { } consumed
+        && consumed < text.Length
+        && !string.IsNullOrWhiteSpace(text[consumed..]);
+
+    private static int? GuidTextConsumedLength(string text)
+    {
+        if (text.Length > 0 && text[0] == '{')
+        {
+            return text.Length >= BracedGuidTextLength
+                && text[BracedGuidTextLength - 1] == '}'
+                && Guid.TryParseExact(text.AsSpan(1, GuidTextLength), "D", out _)
+                ? BracedGuidTextLength
+                : null;
+        }
+
+        return text.Length >= GuidTextLength && Guid.TryParseExact(text.AsSpan(0, GuidTextLength), "D", out _)
+            ? GuidTextLength
+            : null;
+    }
 
     private static bool IsBinaryTruncationOfFixedSizeValue(SqlType target, SqlType source, Literal? literal, bool isNegated = false) =>
         target is { IsBinaryFamily: true, IsMax: false, Length: { } targetLength }
@@ -316,8 +380,22 @@ public static partial class WriteLossClassifier
             return Predicates.WriteLossKind.SmallDateTimeRounding;
         }
 
-        return IsDateDroppedRisk(target, source) ? Predicates.WriteLossKind.TemporalPrecisionLoss : null;
+        return IsDateDroppedRisk(target, source) || IsLiteralDateDropped(target, literal)
+            ? Predicates.WriteLossKind.TemporalPrecisionLoss
+            : null;
     }
+
+    private static readonly string[] IsoDateFormats = ["yyyy-MM-dd", "yyyyMMdd"];
+
+    private static bool IsLiteralDateDropped(SqlType target, Literal? literal) =>
+        target.Category == SqlTypeCategory.Time
+        && literal is StringLiteral { Value: var text }
+        && LeadingIsoDateRegex().Match(text) is { Success: true } match
+        && DateTime.TryParseExact(match.Groups[1].Value, IsoDateFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out _);
+
+    [System.Text.RegularExpressions.GeneratedRegex(
+        @"^\s*(\d{4}-\d{2}-\d{2}|\d{8})(?=$|[T\s])", System.Text.RegularExpressions.RegexOptions.None, matchTimeoutMilliseconds: 100)]
+    private static partial System.Text.RegularExpressions.Regex LeadingIsoDateRegex();
 
     public static bool RaisesUnderNumericRoundAbort(Predicates.WriteLossKind kind, SqlType target, SqlType source) =>
         kind == Predicates.WriteLossKind.NumericScaleNarrowing

@@ -207,6 +207,35 @@ public sealed class ConversionSemanticsAndCollationSeekOracleTests
     }
 
     [Theory]
+    [Trait("Rule", FindingRuleIds.WriteLossLengthTruncationRuleId)]
+    [InlineData("Japanese_CI_AS", "VARCHAR(6)", "NVARCHAR(10)", "N'日' + NCHAR(55357) + NCHAR(56832) + N'本語'", true, true)]
+    [InlineData("Japanese_CI_AS", "VARCHAR(8)", "NVARCHAR(10)", "N'日' + NCHAR(55357) + NCHAR(56832) + N'本'", true, false)]
+    [InlineData("Japanese_CI_AS", "VARCHAR(4)", "NVARCHAR(2)", "N'日本'", false, false)]
+    [InlineData("Chinese_PRC_CI_AS", "VARCHAR(6)", "NVARCHAR(10)", "N'中' + NCHAR(55357) + NCHAR(56832) + N'国人'", true, true)]
+    public async Task UnicodeVariableAssignedToADoubleByteVariable_IsReportedForEachLossTheEngineApplies(
+        string collation, string targetType, string sourceType, string value, bool reportsTruncation, bool truncates)
+    {
+        var script = $"""
+            CREATE PROCEDURE dbo.P AS
+            BEGIN
+                DECLARE @source {sourceType} = {value};
+                DECLARE @target {targetType};
+                SET @target = @source;
+                SELECT CASE WHEN CHARINDEX('?', @target) > 0 THEN 10 ELSE 0 END
+                    + CASE WHEN DATALENGTH(CONVERT(VARCHAR(100), @source)) > DATALENGTH(@target) THEN 1 ELSE 0 END;
+            END
+            """;
+
+        await OnDatabaseAsync(collation, null, script, async (report, connection) =>
+        {
+            var observed = await ScalarAsync(connection, "EXEC dbo.P;");
+            Assert.Equal(truncates, observed % 10 == 1);
+            Assert.Equal(reportsTruncation, ReportedRuleIds(report).Contains(FindingRuleIds.WriteLossLengthTruncationRuleId));
+            Assert.Contains(FindingRuleIds.WriteLossUnicodeReplacementRuleId, ReportedRuleIds(report));
+        });
+    }
+
+    [Theory]
     [Trait("Rule", FindingRuleIds.WriteLossUnicodeReplacementRuleId)]
     [InlineData("Greek_CI_AS", "Latin1_General_CI_AS", "NCHAR(945) + NCHAR(937)", true, "VARCHAR(10)")]
     [InlineData("Greek_CI_AS", "Latin1_General_CI_AS", "NCHAR(945) + NCHAR(937)", true, "VARCHAR(MAX)")]

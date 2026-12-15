@@ -20,6 +20,7 @@ public sealed class EmptyStringComparedAsZeroPairedOracleTests : RuleOracle
         new("integer-equals-empty-string", Module("N = ''"), Statement),
         new("date-equals-empty-string", Module("D = ''"), Statement),
         new("money-differs-from-empty-string", Module("M <> ''"), Statement),
+        new("integer-equals-blank-string", Module("N = '   '"), Statement),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =

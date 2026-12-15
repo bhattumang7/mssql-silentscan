@@ -25,6 +25,8 @@ public static class FindingRuleIds
     public const string WriteLossOpenJsonRuleId = "silentscan/json-builtin/openjson-column-truncated";
     public const string WriteLossPowerResultRuleId = "silentscan/write-loss/power-result-truncated";
     public const string WriteLossShiftClearsAllBitsRuleId = "silentscan/write-loss/shift-clears-all-bits";
+    public const string WriteLossBlankTextRuleId = "silentscan/write-loss/blank-text-converted-to-default";
+    public const string WriteLossMoneyTextCommaRuleId = "silentscan/write-loss/money-text-comma-ignored";
     public const string WriteLossCharacterCodeNullRuleId = "silentscan/write-loss/character-code-returns-null";
     public const string WriteLossMoneyDivisionRuleId = "silentscan/write-loss/money-division-precision-loss";
     public const string WriteLossDateAddFractionRuleId = "silentscan/date-builtin/dateadd-fraction-dropped";
@@ -540,6 +542,8 @@ public static class FindingRuleIds
         WriteLossKind.PowerResultTruncated => WriteLossPowerResultRuleId,
         WriteLossKind.ShiftClearsAllBits => WriteLossShiftClearsAllBitsRuleId,
         WriteLossKind.CharacterCodeNull => WriteLossCharacterCodeNullRuleId,
+        WriteLossKind.BlankTextConvertedToDefault => WriteLossBlankTextRuleId,
+        WriteLossKind.MoneyTextCommaIgnored => WriteLossMoneyTextCommaRuleId,
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unhandled WriteLossKind."),
     };
     public const string Tier1FunctionWrappedColumnRuleId = "silentscan/tier1/function-wrapped-column";

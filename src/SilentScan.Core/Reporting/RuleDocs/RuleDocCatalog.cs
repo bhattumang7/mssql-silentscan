@@ -42,6 +42,8 @@ public static class RuleDocCatalog
         [WriteLoss.JsonValueNull.RuleId] = WriteLoss.JsonValueNull.Content,
         [WriteLoss.OpenJsonCut.RuleId] = WriteLoss.OpenJsonCut.Content,
         [WriteLoss.PowerResultTruncated.RuleId] = WriteLoss.PowerResultTruncated.Content,
+        [WriteLoss.BlankTextConvertedToDefault.RuleId] = WriteLoss.BlankTextConvertedToDefault.Content,
+        [WriteLoss.MoneyTextCommaIgnored.RuleId] = WriteLoss.MoneyTextCommaIgnored.Content,
         [WriteLoss.ShiftClearsAllBits.RuleId] = WriteLoss.ShiftClearsAllBits.Content,
         [WriteLoss.CharacterCodeNull.RuleId] = WriteLoss.CharacterCodeNull.Content,
         [WriteLoss.MoneyDivision.RuleId] = WriteLoss.MoneyDivision.Content,

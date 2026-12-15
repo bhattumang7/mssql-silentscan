@@ -14,6 +14,9 @@ public sealed class LongTextToGuidOracleTests : OracleTestFixture
     [Theory]
     [InlineData(Guid36 + "wrong", true)]
     [InlineData(Guid36, false)]
+    [InlineData("{" + Guid36 + "}wrong", true)]
+    [InlineData("{" + Guid36 + "}", false)]
+    [InlineData("{" + Guid36 + "}   ", false)]
     public async Task LongLiteralStoredAsGuid_IsReportedAsCut(string literal, bool cut)
     {
         await ExecuteAsync($"DELETE dbo.Holder; INSERT dbo.Holder (Id) VALUES ('{literal}');");

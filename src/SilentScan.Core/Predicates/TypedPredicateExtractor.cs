@@ -1828,24 +1828,30 @@ public static class TypedPredicateExtractor
                 return true;
             }
 
-            var kind = Rules.WriteLossClassifier.Classify(
+            var kinds = Rules.WriteLossClassifier.ClassifyAll(
                 targetType, site.SourceType, site.Source as ScalarExpression,
                 isVariableTarget: site.Target.IsSilentTarget() || IsAnsiWarningsOffForCurrentStatement, operandType, catalog.DefaultCollation, catalog.CompatibilityLevel);
-            if (kind is null || !site.Target.IsOracleVerified(kind.Value))
+            var reported = false;
+            foreach (var kind in kinds)
             {
-                return false;
+                if (!site.Target.IsOracleVerified(kind))
+                {
+                    continue;
+                }
+
+                if (Rules.WriteLossClassifier.RaisesUnderNumericRoundAbort(kind, site.TargetType, site.SourceType!)
+                    && IsNumericRoundAbortOnAt(site.Source))
+                {
+                    continue;
+                }
+
+                WriteLossFindings.Add(new WriteLossFinding(
+                    site.TableQualifiedName, site.Name, kind, site.TargetType, site.SourceType!,
+                    sourcePath, site.Source.StartLine, site.Source.StartColumn, Site: site.Target));
+                reported = true;
             }
 
-            if (Rules.WriteLossClassifier.RaisesUnderNumericRoundAbort(kind.Value, site.TargetType, site.SourceType!)
-                && IsNumericRoundAbortOnAt(site.Source))
-            {
-                return false;
-            }
-
-            WriteLossFindings.Add(new WriteLossFinding(
-                site.TableQualifiedName, site.Name, kind.Value, site.TargetType, site.SourceType!,
-                sourcePath, site.Source.StartLine, site.Source.StartColumn, Site: site.Target));
-            return true;
+            return reported;
         }
 
         public void OnBooleanComparisonExpression(BooleanComparisonExpression node, ModuleWalker walker)

@@ -23,6 +23,8 @@ public static class SarifRuleCatalog
     public const string WriteLossJsonValueNullRuleId = FindingRuleIds.WriteLossJsonValueNullRuleId;
     public const string WriteLossOpenJsonRuleId = FindingRuleIds.WriteLossOpenJsonRuleId;
     public const string WriteLossPowerResultRuleId = FindingRuleIds.WriteLossPowerResultRuleId;
+    public const string WriteLossBlankTextRuleId = FindingRuleIds.WriteLossBlankTextRuleId;
+    public const string WriteLossMoneyTextCommaRuleId = FindingRuleIds.WriteLossMoneyTextCommaRuleId;
     public const string WriteLossShiftClearsAllBitsRuleId = FindingRuleIds.WriteLossShiftClearsAllBitsRuleId;
     public const string WriteLossCharacterCodeNullRuleId = FindingRuleIds.WriteLossCharacterCodeNullRuleId;
     public const string WriteLossMoneyDivisionRuleId = FindingRuleIds.WriteLossMoneyDivisionRuleId;

@@ -84,6 +84,12 @@ internal static class WriteLossRiskText
         [WriteLossKind.TryConversionNullUnderNumericRoundAbort] = (
             "every value silently becomes NULL",
             "NUMERIC_ROUNDABORT is on, so the conversion silently returns NULL for every value instead of rounding it"),
+        [WriteLossKind.BlankTextConvertedToDefault] = (
+            "an empty or blank string silently becomes zero or 1900-01-01",
+            "an empty or blank string is silently converted to 0, or to 1900-01-01 for a date or time type, with no error"),
+        [WriteLossKind.MoneyTextCommaIgnored] = (
+            "a comma in the text is silently ignored",
+            "every comma in the text is silently ignored, so '1,5' becomes 15.0000"),
         [WriteLossKind.DecimalScaleCut] = (
             "decimal places are silently dropped",
             "the result type silently keeps fewer decimal places than the operands"),
