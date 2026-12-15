@@ -199,6 +199,7 @@ public static class RuleDocCatalog
         [ControlFlow.ToDateTimeOffsetRelabels.RuleId] = ControlFlow.ToDateTimeOffsetRelabels.Content,
         [ControlFlow.EmptyStringComparedAsZero.RuleId] = ControlFlow.EmptyStringComparedAsZero.Content,
         [ControlFlow.DateDiffCountsUtcBoundaries.RuleId] = ControlFlow.DateDiffCountsUtcBoundaries.Content,
+        [ControlFlow.NoExecSkipsRestOfModule.RuleId] = ControlFlow.NoExecSkipsRestOfModule.Content,
         [ControlFlow.HashOfNarrowAndUnicodeTextCompared.RuleId] = ControlFlow.HashOfNarrowAndUnicodeTextCompared.Content,
         [ControlFlow.RandSameForEveryRow.RuleId] = ControlFlow.RandSameForEveryRow.Content,
         [ControlFlow.TrailingSpaceSeparatorCutByLen.RuleId] = ControlFlow.TrailingSpaceSeparatorCutByLen.Content,

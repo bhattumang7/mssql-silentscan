@@ -88,6 +88,7 @@ public enum ControlFlowRiskFindingKind
     CursorLoopReadsAnotherFetchStatus,
     BulkInsertSkipsConstraints,
     DateDiffCountsUtcBoundaries,
+    NoExecSkipsRestOfModule,
 }
 
 public sealed record ControlFlowRiskFinding(

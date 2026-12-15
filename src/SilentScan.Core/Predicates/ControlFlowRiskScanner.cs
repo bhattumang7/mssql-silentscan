@@ -705,6 +705,7 @@ public static partial class ControlFlowRiskScanner
             _scalarReturnType = node is FunctionStatementBody { ReturnType: ScalarFunctionReturnType scalarReturn }
                 ? SqlTypeReferenceResolver.Resolve(scalarReturn.DataType, columnCollation: null, catalog.TypeAliases)
                 : null;
+            InspectNoExecOn(node, walker);
         }
 
         public void OnLeaveProcedureOrFunctionBody(ProcedureStatementBodyBase node, ModuleWalker walker)
