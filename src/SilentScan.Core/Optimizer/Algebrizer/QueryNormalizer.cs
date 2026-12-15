@@ -1,5 +1,6 @@
 using SilentScan.Core.Catalog;
 using SilentScan.Core.Optimizer.Cardinality;
+using SilentScan.Core.Optimizer.Engine;
 using SilentScan.Core.Optimizer.Ir;
 
 namespace SilentScan.Core.Optimizer.Algebrizer;
@@ -16,6 +17,12 @@ public static class QueryNormalizer
         current = PushDownPredicates(current, colTable);
         current = SimplifyOuterJoins(current, colTable);
         current = PushDownPredicates(current, colTable);
+        if (literals == LiteralBinding.SimpleParameterized
+            && TrivialPlanEligibility.Evaluate(current, colTable, catalog?.IdentifierComparer ?? StringComparer.OrdinalIgnoreCase) == TrivialPlanVerdict.NotEligible)
+        {
+            literals = LiteralBinding.Constants;
+        }
+
         using (LiteralBindingScope.Enter(literals))
         {
             current = FoldContradictions(current, colTable, catalog);

@@ -9,7 +9,8 @@ public sealed record SortKey(string ColumnName, bool Descending = false);
 public sealed record LogGetTableHints(
     IReadOnlyList<string>? ForcedIndexes = null,
     bool ForceSeek = false,
-    bool ForceScan = false);
+    bool ForceScan = false,
+    bool TableSample = false);
 
 public enum OptimizationStage
 {

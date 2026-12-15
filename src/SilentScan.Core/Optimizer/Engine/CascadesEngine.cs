@@ -80,7 +80,7 @@ public static class CascadesEngine
 
         if (!forceHash && !forceMerge && !forceLoop && rootGroup.TableCount < 2
             && !StatementHints.QueryTraceOnFlags(hintList).Contains(8757)
-            && IsTrivialPlanEligible(rootOp))
+            && TrivialPlanEligibility.Evaluate(rootOp, colRefs, catalog?.IdentifierComparer ?? StringComparer.OrdinalIgnoreCase) == TrivialPlanVerdict.Eligible)
         {
             var trivialCtx = costContext with { EffectiveDop = 1 };
             var trivialPlan = RunOptimizeTasks(
@@ -395,18 +395,6 @@ public static class CascadesEngine
         RelJoin j => FindUnmodeledReason(j.Left) ?? FindUnmodeledReason(j.Right),
         RelUnionAll ua => FindUnmodeledReason(ua.Left) ?? FindUnmodeledReason(ua.Right),
         _ => null,
-    };
-
-    private static bool IsTrivialPlanEligible(RelOp op) => op switch
-    {
-        RelGet get => get.Table.Indexes.Count(i => !i.IsDisabled) <= 1,
-        RelConstTableGet => true,
-        RelSelect sel => IsTrivialPlanEligible(sel.Child),
-        RelProject proj => IsTrivialPlanEligible(proj.Child),
-        RelSort sort => IsTrivialPlanEligible(sort.Child),
-        RelTop top => IsTrivialPlanEligible(top.Child),
-        RelGroupBy { GroupByCols.Count: 0, HasAggregateExpressions: true } gb => IsTrivialPlanEligible(gb.Child),
-        _ => false,
     };
 
     private static bool HasJoinHint(IReadOnlyList<OptimizerHint> hints, OptimizerHintKind kind)

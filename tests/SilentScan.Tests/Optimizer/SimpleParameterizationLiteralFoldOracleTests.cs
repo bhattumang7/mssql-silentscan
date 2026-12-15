@@ -5,6 +5,7 @@ using SilentScan.Core.Optimizer.Ir;
 using SilentScan.Core.Parsing;
 using SilentScan.Core.Predicates;
 using SilentScan.Core.Rules;
+using SilentScan.Core.TypeInference;
 using SilentScan.Tests.Support;
 using SilentScan.Verify.Oracle;
 
@@ -16,6 +17,10 @@ public sealed class SimpleParameterizationLiteralFoldOracleTests : OracleTestFix
 {
     private const string SchemaDdl = """
         CREATE TABLE dbo.T (Id INT NOT NULL PRIMARY KEY, A INT NULL, B INT NULL, V VARCHAR(20) NULL);
+        GO
+        CREATE TABLE dbo.M (Id INT NOT NULL PRIMARY KEY, A INT NULL, B INT NULL, V VARCHAR(20) NULL);
+        CREATE INDEX ix_m_a ON dbo.M (A);
+        CREATE INDEX ix_m_b ON dbo.M (B);
         GO
         """;
 
@@ -84,6 +89,61 @@ public sealed class SimpleParameterizationLiteralFoldOracleTests : OracleTestFix
     }
 
     [Theory]
+    [InlineData("SELECT id FROM dbo.T WHERE a <> 5 AND a < 5 AND a > 6")]
+    [InlineData("SELECT id FROM dbo.T WHERE NOT a = 5 AND a < 5 AND a > 6")]
+    public async Task UnabsorbedPredicateMakesTheEngineFullyOptimize_LiteralIntervalFolds(string statement)
+    {
+        var sql = statement + ";";
+
+        Assert.IsType<RelConstTableGet>(Normalize(sql, LiteralBinding.SimpleParameterized));
+
+        var plan = await new PlanXmlCapture(Options).CaptureAsync(DatabaseName, sql);
+        Assert.Contains("StatementOptmLevel=\"FULL\"", plan, StringComparison.Ordinal);
+        Assert.Contains("Constant Scan", plan, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task SeveralIndexesOnAnEmptyTable_TrivialPlanKeepsParametersSoNothingFolds()
+    {
+        const string sql = "SELECT id FROM dbo.M WHERE a < 5 AND a > 6;";
+
+        Assert.IsNotType<RelConstTableGet>(Normalize(sql, LiteralBinding.SimpleParameterized));
+
+        var plan = await new PlanXmlCapture(Options).CaptureAsync(DatabaseName, sql);
+        Assert.Contains("StatementOptmLevel=\"TRIVIAL\"", plan, StringComparison.Ordinal);
+        Assert.Contains("ParameterizedText=", plan, StringComparison.Ordinal);
+        Assert.DoesNotContain("Constant Scan", plan, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("a = @p AND a IS NULL")]
+    [InlineData("a > @p AND a IS NULL")]
+    public async Task ComparisonWithAProcedureParameterImpliesNotNull_ContradictionFolds(string predicate)
+    {
+        var procedure = $"dbo.NotNull{Math.Abs(predicate.GetHashCode(StringComparison.Ordinal))}";
+        var body = $"SELECT id FROM dbo.T WHERE {predicate};";
+        await ExecuteAsync($"CREATE OR ALTER PROCEDURE {procedure} @p INT AS {body}");
+
+        var plan = await new PlanXmlCapture(Options).CaptureAsync(DatabaseName, $"EXEC {procedure} 5");
+        Assert.Contains("Constant Scan", plan, StringComparison.Ordinal);
+
+        var catalog = CatalogBuilder.Build([SqlScriptParser.ParseText("ddl.sql", SchemaDdl)]);
+        var parsed = SqlScriptParser.ParseText("q.sql", $"CREATE PROCEDURE dbo.P @p INT AS {body}");
+        var finder = new FirstSelectFinder();
+        parsed.Fragment!.Accept(finder);
+        var bound = SqlAlgebrizer.Bind(finder.Select!, catalog);
+        bound.ColRefs.VariableTypes = new Dictionary<string, SqlType?>(StringComparer.OrdinalIgnoreCase) { ["@p"] = new SqlType(SqlTypeCategory.Int) };
+        Assert.IsType<RelConstTableGet>(QueryNormalizer.Normalize(bound.Root, bound.ColRefs, catalog, LiteralBinding.SimpleParameterized));
+    }
+
+    private sealed class FirstSelectFinder : TSqlFragmentVisitor
+    {
+        public SelectStatement? Select { get; private set; }
+
+        public override void ExplicitVisit(SelectStatement node) => Select ??= node;
+    }
+
+    [Theory]
     [InlineData("SELECT TOP 5 id FROM dbo.T WHERE a < 5 AND a > 6")]
     [InlineData("SELECT a FROM dbo.T WHERE a < 5 AND a > 6 GROUP BY a")]
     [InlineData("SELECT DISTINCT a FROM dbo.T WHERE a < 5 AND a > 6")]
@@ -121,7 +181,7 @@ public sealed class SimpleParameterizationLiteralFoldOracleTests : OracleTestFix
     {
         var catalog = CatalogBuilder.Build([SqlScriptParser.ParseText("ddl.sql", SchemaDdl)]);
         var parsed = SqlScriptParser.ParseText("q.sql", sql);
-        var select = (SelectStatement)((TSqlScript)parsed.Fragment!).Batches[0].Statements[0];
+        var select = (SelectStatement)((TSqlScript)parsed.Fragment!).Batches[0].Statements[^1];
         var bound = SqlAlgebrizer.Bind(select, catalog);
         return QueryNormalizer.Normalize(bound.Root, bound.ColRefs, catalog, literals);
     }

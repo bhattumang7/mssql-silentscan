@@ -427,7 +427,8 @@ public static class SqlAlgebrizer
                 hasAggregates,
                 hasGroupingSets,
                 distinctAggCols.Count > 0 ? EquatableList.From(distinctAggCols) : null,
-                aggInputCols.Count > 0 ? EquatableList.From(aggInputCols) : null);
+                aggInputCols.Count > 0 ? EquatableList.From(aggInputCols) : null,
+                HasMinMaxOrDistinctAggregate(spec.SelectElements, spec.HavingClause?.SearchCondition));
 
             if (spec.HavingClause?.SearchCondition is { } havingExpr)
             {
@@ -954,7 +955,7 @@ public static class SqlAlgebrizer
                 return BindSyntheticTable(
                     qualifiedName,
                     alias,
-                    new SyntheticTableShape(isTriggerPseudo ? 1L : 100L, isTemp ? CatalogTableKind.TemporaryTable : CatalogTableKind.Table, null, ExtractTableHints(named.TableHints)),
+                    new SyntheticTableShape(isTriggerPseudo ? 1L : 100L, isTemp ? CatalogTableKind.TemporaryTable : CatalogTableKind.Table, null, ExtractTableHints(named.TableHints, named.TableSampleClause is not null)),
                     ctx,
                     outerScope,
                     out localScope);
@@ -964,12 +965,12 @@ public static class SqlAlgebrizer
             return new RelUnmodeled($"Unresolved table '{qualifiedName}'.");
         }
 
-        return BindCatalogTable(table, alias, tvfKind: null, ExtractTableHints(named.TableHints), ctx, outerScope, out localScope);
+        return BindCatalogTable(table, alias, tvfKind: null, ExtractTableHints(named.TableHints, named.TableSampleClause is not null), ctx, outerScope, out localScope);
     }
 
-    private static LogGetTableHints? ExtractTableHints(IList<TableHint>? hints)
+    private static LogGetTableHints? ExtractTableHints(IList<TableHint>? hints, bool tableSample)
     {
-        if (hints is null || hints.Count == 0)
+        if ((hints is null || hints.Count == 0) && !tableSample)
         {
             return null;
         }
@@ -977,7 +978,7 @@ public static class SqlAlgebrizer
         List<string>? forcedIndexes = null;
         var forceSeek = false;
         var forceScan = false;
-        foreach (var hint in hints)
+        foreach (var hint in hints ?? [])
         {
             if (hint is IndexTableHint idxHint)
             {
@@ -1004,8 +1005,8 @@ public static class SqlAlgebrizer
             }
         }
 
-        return forcedIndexes is not null || forceSeek || forceScan
-            ? new LogGetTableHints(forcedIndexes, forceSeek, forceScan)
+        return forcedIndexes is not null || forceSeek || forceScan || tableSample
+            ? new LogGetTableHints(forcedIndexes, forceSeek, forceScan, tableSample)
             : null;
     }
 
@@ -1479,6 +1480,21 @@ public static class SqlAlgebrizer
         }
 
         return result;
+    }
+
+    private static bool HasMinMaxOrDistinctAggregate(IList<SelectElement> elements, BooleanExpression? havingExpr)
+    {
+        var collector = new AggregateCollector(distinctOnly: false);
+        foreach (var elem in elements)
+        {
+            elem.Accept(collector);
+        }
+
+        havingExpr?.Accept(collector);
+        return collector.Functions.Any(fn =>
+            fn.UniqueRowFilter == UniqueRowFilter.Distinct
+            || fn.FunctionName.Value.Equals("MIN", StringComparison.OrdinalIgnoreCase)
+            || fn.FunctionName.Value.Equals("MAX", StringComparison.OrdinalIgnoreCase));
     }
 
     private static List<ColRefId> CollectAggregateInputCols(
