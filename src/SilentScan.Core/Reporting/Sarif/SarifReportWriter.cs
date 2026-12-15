@@ -824,7 +824,9 @@ public static class SarifReportWriter
         var level = FloorLevelForConfidence(LevelWarning, finding.Confidence);
         var message = finding.Kind == RegexpReplaceBackreferenceFindingKind.DollarToken
             ? $"REGEXP_REPLACE replacement string references a captured group with '{finding.Token}' - $ has no special meaning in a replacement string, so the token is accepted with no error and passed through into the output unchanged; only \\N substitutes a captured group."
-            : $"REGEXP_REPLACE replacement string references '{finding.Token}', but the pattern has no capturing group with that number - the reference is replaced with nothing, with no error.";
+            : finding.Token == "\\0"
+                ? "REGEXP_REPLACE replacement string contains '\\0' - it does not substitute the whole match and is emitted literally into the output, with no error."
+                : $"REGEXP_REPLACE replacement string references '{finding.Token}', but the pattern has no capturing group with that number - the reference is replaced with nothing, with no error.";
 
         return BuildResult(ruleId, level, message, finding.SourcePath, finding.Line, finding.Column);
     }
@@ -856,8 +858,6 @@ public static class SarifReportWriter
         return BuildResult(ruleId, level, message, finding.SourcePath, finding.Line, finding.Column);
     }
 
-    private static SarifResult ToResult(StringConcatNullFinding finding)
-    {
     private static SarifResult ToResult(EditDistanceCappedComparisonFinding finding)
     {
         var ruleId = SarifRuleCatalog.RuleId(SarifRuleCatalog.EditDistanceCappedComparisonRuleId, finding.Confidence);
@@ -867,6 +867,8 @@ public static class SarifReportWriter
         return BuildResult(ruleId, level, message, finding.SourcePath, finding.Line, finding.Column);
     }
 
+    private static SarifResult ToResult(StringConcatNullFinding finding)
+    {
         var ruleId = SarifRuleCatalog.RuleId(SarifRuleCatalog.StringConcatNullRuleId, finding.Confidence);
         var level = FloorLevelForConfidence(LevelWarning, finding.Confidence);
         var message = $"'{finding.TableQualifiedName}.{finding.ColumnName}' is nullable and concatenated with + with no ISNULL/COALESCE guard - unlike CONCAT(), + propagates a single NULL operand to NULL for the whole expression, silently, with no error.";
