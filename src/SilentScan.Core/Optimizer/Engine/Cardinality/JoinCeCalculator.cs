@@ -6,6 +6,47 @@ namespace SilentScan.Core.Optimizer.Engine.Cardinality;
 
 public static class JoinCeCalculator
 {
+    private static bool TryGuessSpanningComparison(
+        RelJoin join,
+        EngineStatsState leftStats,
+        EngineStatsState rightStats,
+        out double selectivity)
+    {
+        selectivity = 1.0;
+        if (join.Predicates.Count != 0
+            || join.ResidualPredicate is not ScaComp comparison
+            || join.Kind is JoinKind.LeftAntiSemi or JoinKind.RightAntiSemi
+            || !(SpansBothSides(comparison.Left, leftStats, rightStats) || SpansBothSides(comparison.Right, leftStats, rightStats)))
+        {
+            return false;
+        }
+
+        var filtering = join.Kind is JoinKind.LeftSemi or JoinKind.RightSemi;
+        if (comparison.Operator == ComparisonOperator.Equal && !filtering)
+        {
+            var smallest = Math.Min(Math.Max(0.0, leftStats.RowCount), Math.Max(0.0, rightStats.RowCount));
+            selectivity = smallest >= 1.0 ? 1.0 / smallest : 1.0;
+            return true;
+        }
+
+        selectivity = comparison.Operator switch
+        {
+            ComparisonOperator.Equal => CardinalityConstants.SelectivityEqual,
+            ComparisonOperator.NotEqual => CardinalityConstants.SelectivityNotEqual,
+            ComparisonOperator.GreaterThan or ComparisonOperator.GreaterThanOrEqual
+                or ComparisonOperator.LessThan or ComparisonOperator.LessThanOrEqual => CardinalityConstants.SelectivityGreaterThan,
+            _ => CardinalityConstants.SelectivityUnknown,
+        };
+        return true;
+    }
+
+    private static bool SpansBothSides(ScalarOp operand, EngineStatsState leftStats, EngineStatsState rightStats)
+    {
+        var used = operand.UsedColRefs().ToList();
+        return used.Any(leftStats.ColumnStats.ContainsKey) && used.Any(rightStats.ColumnStats.ContainsKey);
+    }
+
+
     public static (double EstimatedRows, EngineStatsState OutputStats) EstimateJoin(
         EngineStatsState leftStats,
         EngineStatsState rightStats,
@@ -23,7 +64,11 @@ public static class JoinCeCalculator
         var rightRows = Math.Max(0.0, rightStats.RowCount);
 
         double residualSel = 1.0;
-        if (join.ResidualPredicate is not null)
+        if (TryGuessSpanningComparison(join, leftStats, rightStats, out var guessSel))
+        {
+            residualSel = guessSel;
+        }
+        else if (join.ResidualPredicate is not null)
         {
             var combined = leftStats.CombineForJoin(rightStats, Math.Max(1.0, leftRows * rightRows), JoinKind.Inner);
             residualSel = SingleTableCeCalculator.EstimateSelectivity(combined, join.ResidualPredicate, colRefs, options);
@@ -261,7 +306,8 @@ public static class JoinCeCalculator
                         new SemiJoinExposedStats(eInfo, exposedStats.BaseRowCount, Math.Max(1.0, exposedRows)),
                         new SemiJoinOtherStats(oInfo, otherStats.BaseRowCount, Math.Max(1.0, otherRows)),
                         options,
-                        first.IsNullSafeEqual) * exposedNullFactor);
+                        first.IsNullSafeEqual,
+                        isAnti));
             }
             else
             {
@@ -376,7 +422,7 @@ public static class JoinCeCalculator
                 new JoinOtherSideStats(rInfo, rightStats.BaseRowCount, Math.Max(1.0, rightStats.RowCount)),
                 options,
                 pred.IsNullSafeEqual);
-            return CardinalityConstants.ClampSelectivity(alignedSel * nonNullFactor);
+            return CardinalityConstants.ClampSelectivity(alignedSel);
         }
 
         if (lInfo is null || rInfo is null)

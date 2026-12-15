@@ -1,0 +1,158 @@
+using System.Globalization;
+using System.Xml.Linq;
+using Microsoft.Data.SqlClient;
+using Microsoft.SqlServer.TransactSql.ScriptDom;
+using SilentScan.Core.Catalog;
+using SilentScan.Core.Optimizer.Costing;
+using SilentScan.Core.Optimizer.Engine;
+using SilentScan.Core.Optimizer.Cardinality;
+using SilentScan.Core.Parsing;
+using SilentScan.Verify;
+using SilentScan.Verify.Catalog;
+using SilentScan.Verify.Deployment;
+
+namespace SilentScan.Tests.Integration;
+
+[Trait("Category", "Oracle")]
+public sealed class JoinEstimateParityOracleTests : IAsyncLifetime
+{
+    private static readonly SqlServerOptions Options = SqlServerOptions.LocalDockerLatest;
+
+    private readonly string _databaseName = $"{nameof(JoinEstimateParityOracleTests)}_{Guid.NewGuid():N}";
+
+    public async Task InitializeAsync()
+    {
+        await new DatabaseProvisioner(Options).CreateFreshAsync(_databaseName);
+        await new ScriptDeployer(Options).DeployAsync(Script, _databaseName);
+    }
+
+    public async Task DisposeAsync() => await new DatabaseProvisioner(Options).DropIfExistsAsync(_databaseName);
+
+    private const string Script = """
+        ALTER DATABASE CURRENT SET AUTO_UPDATE_STATISTICS OFF;
+        ALTER DATABASE CURRENT SET AUTO_CREATE_STATISTICS OFF;
+        GO
+        CREATE TABLE dbo.GrowA (K INT NOT NULL, J INT NOT NULL);
+        CREATE TABLE dbo.GrowB (K INT NOT NULL, J INT NOT NULL);
+        CREATE TABLE dbo.ShrinkA (K INT NOT NULL);
+        CREATE TABLE dbo.ShrinkB (K INT NOT NULL);
+        CREATE TABLE dbo.MixA (K INT NOT NULL);
+        CREATE TABLE dbo.MixB (K INT NOT NULL);
+        CREATE TABLE dbo.NullA (K INT NULL);
+        CREATE TABLE dbo.NullB (K INT NULL);
+        CREATE TABLE dbo.GuessA (X INT NOT NULL, Z INT NOT NULL);
+        CREATE TABLE dbo.GuessB (X INT NOT NULL, Z INT NOT NULL);
+        GO
+        WITH N AS (SELECT TOP (1000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+        INSERT dbo.GrowA SELECT n % 100 + 1, n % 10 FROM N;
+        WITH N AS (SELECT TOP (500) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+        INSERT dbo.GrowB SELECT 5000 + n % 50, n % 5 FROM N;
+        WITH N AS (SELECT TOP (1000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+        INSERT dbo.ShrinkA SELECT n FROM N;
+        WITH N AS (SELECT TOP (500) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+        INSERT dbo.ShrinkB SELECT 5000 + n FROM N;
+        WITH N AS (SELECT TOP (1000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+        INSERT dbo.MixA SELECT n FROM N;
+        WITH N AS (SELECT TOP (500) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+        INSERT dbo.MixB SELECT 5000 + n FROM N;
+        WITH N AS (SELECT TOP (3000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+        INSERT dbo.NullA SELECT CASE WHEN n % 5 = 0 THEN NULL ELSE n % 300 END FROM N;
+        WITH N AS (SELECT TOP (1000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+        INSERT dbo.NullB SELECT CASE WHEN n % 10 = 0 THEN NULL ELSE n % 200 END FROM N;
+        WITH N AS (SELECT TOP (3000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+        INSERT dbo.GuessA SELECT n % 300, n % 50 FROM N;
+        WITH N AS (SELECT TOP (1000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+        INSERT dbo.GuessB SELECT n % 200, n % 30 FROM N;
+        GO
+        CREATE STATISTICS ST_GrowA ON dbo.GrowA (K) WITH FULLSCAN;
+        CREATE STATISTICS ST_GrowB ON dbo.GrowB (K) WITH FULLSCAN;
+        CREATE STATISTICS ST_GrowAJ ON dbo.GrowA (J) WITH FULLSCAN;
+        CREATE STATISTICS ST_GrowBJ ON dbo.GrowB (J) WITH FULLSCAN;
+        CREATE STATISTICS ST_ShrinkA ON dbo.ShrinkA (K) WITH FULLSCAN;
+        CREATE STATISTICS ST_ShrinkB ON dbo.ShrinkB (K) WITH FULLSCAN;
+        CREATE STATISTICS ST_MixA ON dbo.MixA (K) WITH FULLSCAN;
+        CREATE STATISTICS ST_MixB ON dbo.MixB (K) WITH FULLSCAN;
+        CREATE STATISTICS ST_NullA ON dbo.NullA (K) WITH FULLSCAN;
+        CREATE STATISTICS ST_NullB ON dbo.NullB (K) WITH FULLSCAN;
+        GO
+        WITH N AS (SELECT TOP (300) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+        INSERT dbo.GrowA SELECT 1000 + n, n % 10 FROM N;
+        WITH N AS (SELECT TOP (200) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+        INSERT dbo.GrowB SELECT 5500 + n, n % 5 FROM N;
+        DELETE TOP (400) FROM dbo.ShrinkA;
+        DELETE TOP (100) FROM dbo.ShrinkB;
+        DELETE TOP (500) FROM dbo.MixA;
+        WITH N AS (SELECT TOP (200) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+        INSERT dbo.MixB SELECT 5500 + n FROM N;
+        GO
+        """;
+
+    [Theory]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.GrowA a INNER JOIN dbo.GrowB b ON a.K = b.K")]
+    [InlineData(160, "SELECT 1 AS c FROM dbo.GrowA a INNER JOIN dbo.GrowB b ON a.K = b.K")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.GrowA a WHERE EXISTS (SELECT 1 FROM dbo.GrowB b WHERE b.K = a.K)")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.GrowB b WHERE EXISTS (SELECT 1 FROM dbo.GrowA a WHERE a.K = b.K)")]
+    [InlineData(160, "SELECT 1 AS c FROM dbo.GrowA a WHERE EXISTS (SELECT 1 FROM dbo.GrowB b WHERE b.K = a.K)")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.GrowA a WHERE NOT EXISTS (SELECT 1 FROM dbo.GrowB b WHERE b.K = a.K)")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.GrowB b WHERE NOT EXISTS (SELECT 1 FROM dbo.GrowA a WHERE a.K = b.K)")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.ShrinkA a INNER JOIN dbo.ShrinkB b ON a.K = b.K")]
+    [InlineData(160, "SELECT 1 AS c FROM dbo.ShrinkA a INNER JOIN dbo.ShrinkB b ON a.K = b.K")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.ShrinkA a WHERE EXISTS (SELECT 1 FROM dbo.ShrinkB b WHERE b.K = a.K)")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.MixA a INNER JOIN dbo.MixB b ON a.K = b.K")]
+    [InlineData(160, "SELECT 1 AS c FROM dbo.MixA a INNER JOIN dbo.MixB b ON a.K = b.K")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.NullA a INNER JOIN dbo.NullB b ON a.K = b.K")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.NullA a WHERE EXISTS (SELECT 1 FROM dbo.NullB b WHERE b.K = a.K)")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.GuessA a INNER JOIN dbo.GuessB b ON a.X + b.X = 5")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.GuessA a INNER JOIN dbo.GuessB b ON a.X = b.X + a.Z")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.GuessA a INNER JOIN dbo.GuessB b ON a.X + b.X < 5")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.GuessA a INNER JOIN dbo.GuessB b ON a.X + b.X <> 5")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.GuessA a LEFT JOIN dbo.GuessB b ON a.X + b.X = 5")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.GuessA a RIGHT JOIN dbo.GuessB b ON a.X + b.X = 5")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.GuessA a WHERE EXISTS (SELECT 1 FROM dbo.GuessB b WHERE a.X + b.X = 5)")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.GuessB b WHERE EXISTS (SELECT 1 FROM dbo.GuessA a WHERE a.X + b.X < 5)")]
+    public async Task JoinEstimateMatchesServer(int compatibilityLevel, string sql)
+    {
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var hinted = $"{sql} OPTION (RECOMPILE, USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_{compatibilityLevel}'));";
+        var server = await ServerRowsAsync(connStr, hinted);
+        var ours = OurJoinRows(sql, catalog, CardinalityModelOptions.New(compatibilityLevel));
+        Assert.InRange(ours, server * 0.97 - 0.01, server * 1.03 + 0.01);
+    }
+
+    private static double OurJoinRows(string sql, DatabaseCatalog catalog, CardinalityModelOptions options)
+    {
+        var script = (TSqlScript)SqlScriptParser.ParseText("j.sql", sql).Fragment!;
+        var stmt = Assert.IsType<SelectStatement>(script.Batches[0].Statements[0]);
+        var result = CascadesEngine.Optimize(stmt, catalog, options, CostModelContext.From(catalog, statementMaxDop: 1), EngineRuleRegistry.CreateDefault());
+        return (result.Plan ?? throw new InvalidOperationException(result.UnmodeledReason)).EstimatedRows;
+    }
+
+    private static async Task<double> ServerRowsAsync(string connectionString, string sql)
+    {
+        await using var connection = new SqlConnection(connectionString);
+        await connection.OpenAsync();
+        await using (var onCmd = connection.CreateCommand())
+        {
+            onCmd.CommandText = "SET SHOWPLAN_XML ON;";
+            await onCmd.ExecuteNonQueryAsync();
+        }
+
+        try
+        {
+            await using var cmd = connection.CreateCommand();
+            cmd.CommandText = sql;
+            var xmlText = (string)(await cmd.ExecuteScalarAsync())!;
+            var doc = XDocument.Parse(xmlText);
+            XNamespace ns = "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
+            var stmt = doc.Descendants(ns + "StmtSimple").Last(e => e.Attribute("StatementEstRows") is not null);
+            return double.Parse(stmt.Attribute("StatementEstRows")!.Value, CultureInfo.InvariantCulture);
+        }
+        finally
+        {
+            await using var offCmd = connection.CreateCommand();
+            offCmd.CommandText = "SET SHOWPLAN_XML OFF;";
+            await offCmd.ExecuteNonQueryAsync();
+        }
+    }
+}

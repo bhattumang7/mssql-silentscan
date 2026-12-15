@@ -484,7 +484,7 @@ public static class JoinCardinalityEstimator
             {
                 foreach (var eq in eqPreds)
                 {
-                    multiSel = Math.Min(multiSel, EstimateSingleSemiJoinEqualitySelectivity(exposed, other, eq, isLeftExposed, useSimple, options, out _));
+                    multiSel = Math.Min(multiSel, EstimateSingleSemiJoinEqualitySelectivity(exposed, other, eq, isLeftExposed, useSimple, options, isAnti, out _));
                 }
             }
             else
@@ -496,7 +496,7 @@ public static class JoinCardinalityEstimator
         }
         else if (eqPreds.Count == 1)
         {
-            selectivity *= EstimateSingleSemiJoinEqualitySelectivity(exposed, other, eqPreds[0], isLeftExposed, useSimple, options, out distinctCountFloorDExposed);
+            selectivity *= EstimateSingleSemiJoinEqualitySelectivity(exposed, other, eqPreds[0], isLeftExposed, useSimple, options, isAnti, out distinctCountFloorDExposed);
         }
 
         foreach (var pred in otherPreds)
@@ -577,6 +577,7 @@ public static class JoinCardinalityEstimator
         bool isLeftExposed,
         bool useSimple,
         CardinalityModelOptions options,
+        bool isAnti,
         out double? distinctCountDExposed)
     {
         distinctCountDExposed = null;
@@ -588,7 +589,7 @@ public static class JoinCardinalityEstimator
         if (exposedStat is not null && otherStat is not null
             && exposedStat.HistogramSteps.Count > 0 && otherStat.HistogramSteps.Count > 0)
         {
-            var histSel = EstimateHistogramSemiJoinSelectivity(exposed, other, exposedStat, otherStat, useSimple, options, pred.IsNullSafeEqual);
+            var histSel = EstimateHistogramSemiJoinSelectivity(exposed, other, exposedStat, otherStat, useSimple, options, pred.IsNullSafeEqual, isAnti);
             if (!useSimple && other.FilteredRows < other.BaseRows)
             {
                 if (other.FilteredRows <= 0.0)
@@ -639,6 +640,30 @@ public static class JoinCardinalityEstimator
         return baseSel;
     }
 
+    internal static double AscendingKeyDelta(CatalogStatisticsInfo stat, double currentRows)
+    {
+        var properties = stat.Properties;
+        if (properties?.ModificationCounter is not { } modificationCounter || modificationCounter == 0)
+        {
+            return 0.0;
+        }
+
+        var unfilteredRows = properties.UnfilteredRows ?? properties.Rows ?? 0L;
+        var delta = (modificationCounter + (currentRows - unfilteredRows)) * 0.5;
+        return delta > 0.0 ? delta : 0.0;
+    }
+
+    private static bool AscendingKeyRangeGateOpen(CardinalityModelOptions options) =>
+        options.EffectiveCompatibilityLevel >= 170 || options.QueryOptimizerHotfixesEnabled;
+
+    private static (double Added, double Bound)? AscendingKeyExtent(CatalogStatisticsInfo stat, double currentRows)
+    {
+        var sampledRows = stat.Properties?.RowsSampled ?? stat.Properties?.Rows ?? 0L;
+        var added = Math.Max(1.0, currentRows - sampledRows);
+        var bound = Math.Max(currentRows, HistogramEvaluator.TotalHistogramRows(stat, currentRows));
+        return bound > 0.0 ? (added, bound) : null;
+    }
+
     internal static double EstimateHistogramSemiJoinSelectivity(
         JoinInput exposed,
         JoinInput other,
@@ -646,7 +671,8 @@ public static class JoinCardinalityEstimator
         CatalogStatisticsInfo otherStat,
         bool useSimpleContainment,
         CardinalityModelOptions options,
-        bool isNullSafeEqual = false)
+        bool isNullSafeEqual = false,
+        bool isAnti = false)
     {
         var exposedTotal = Math.Max(1.0, HistogramEvaluator.TotalHistogramRows(exposedStat, exposed.BaseRows));
         var otherTotalBase = Math.Max(1.0, HistogramEvaluator.TotalHistogramRows(otherStat, other.BaseRows));
@@ -716,21 +742,19 @@ public static class JoinCardinalityEstimator
         }
 
         if (matchedExposedRows <= 0.0
+            && !isAnti
             && options.Estimator == CardinalityEstimator.New
             && !options.DisableAscendingKeyLogic
-            && (exposedStat.Properties?.ModificationCounter > 0 || otherStat.Properties?.ModificationCounter > 0))
+            && (AscendingKeyDelta(exposedStat, exposed.BaseRows) > 0.0 || AscendingKeyDelta(otherStat, other.BaseRows) > 0.0))
         {
             var dE = Math.Max(1.0, HistogramEvaluator.DistinctCount(exposedStat, exposed.BaseRows));
             var dO = Math.Max(1.0, HistogramEvaluator.DistinctCount(otherStat, other.BaseRows));
             var ascSel = Math.Min(dE, dO) / dE;
-            if ((options.EffectiveCompatibilityLevel >= 170 || options.QueryOptimizerHotfixesEnabled)
-                && exposedStat.Properties?.ModificationCounter is > 0 and var expMod
-                && otherStat.Properties?.ModificationCounter is > 0 and var othMod)
+            if (AscendingKeyRangeGateOpen(options)
+                && AscendingKeyExtent(exposedStat, exposed.BaseRows) is { } exposedExtent
+                && AscendingKeyExtent(otherStat, other.BaseRows) is { } otherExtent)
             {
-                var otherTotal = Math.Max(1.0, HistogramEvaluator.TotalHistogramRows(otherStat, other.BaseRows));
-                var deltaRatio = Math.Clamp(expMod / exposedTotal, 0.0, 1.0)
-                    * Math.Clamp(othMod / otherTotal, 0.0, 1.0);
-                ascSel *= deltaRatio;
+                ascSel *= Math.Max(exposedExtent.Added, otherExtent.Added) / exposedExtent.Bound;
             }
 
             return CardinalityConstants.ClampSelectivity(ascSel);
@@ -815,18 +839,16 @@ public static class JoinCardinalityEstimator
         if (joinedRows <= 0.0
             && options.Estimator == CardinalityEstimator.New
             && !options.DisableAscendingKeyLogic
-            && (leftStat.Properties?.ModificationCounter > 0 || rightStat.Properties?.ModificationCounter > 0))
+            && (AscendingKeyDelta(leftStat, left.BaseRows) > 0.0 || AscendingKeyDelta(rightStat, right.BaseRows) > 0.0))
         {
             var dL = Math.Max(1.0, HistogramEvaluator.DistinctCount(leftStat, left.BaseRows));
             var dR = Math.Max(1.0, HistogramEvaluator.DistinctCount(rightStat, right.BaseRows));
             var ascSel = 1.0 / Math.Max(dL, dR);
-            if ((options.EffectiveCompatibilityLevel >= 170 || options.QueryOptimizerHotfixesEnabled)
-                && leftStat.Properties?.ModificationCounter is > 0 and var leftMod
-                && rightStat.Properties?.ModificationCounter is > 0 and var rightMod)
+            if (AscendingKeyRangeGateOpen(options)
+                && AscendingKeyExtent(leftStat, left.BaseRows) is { } leftExtent
+                && AscendingKeyExtent(rightStat, right.BaseRows) is { } rightExtent)
             {
-                var deltaRatio = Math.Clamp(leftMod / leftTotalBase, 0.0, 1.0)
-                    * Math.Clamp(rightMod / rightTotalBase, 0.0, 1.0);
-                ascSel *= deltaRatio;
+                ascSel = (rightExtent.Added * leftExtent.Added) / (rightExtent.Bound * leftExtent.Bound) * ascSel;
             }
 
             return CardinalityConstants.ClampSelectivity(ascSel);

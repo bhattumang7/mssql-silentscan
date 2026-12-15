@@ -42,7 +42,8 @@ public static class EngineJoinHistogramAligner
         SemiJoinExposedStats exposed,
         SemiJoinOtherStats other,
         CardinalityModelOptions options,
-        bool isNullSafeEqual = false)
+        bool isNullSafeEqual = false,
+        bool isAnti = false)
     {
         var (exposedInfo, exposedBaseRows, exposedFilteredRows) = exposed;
         var (otherInfo, otherBaseRows, otherFilteredRows) = other;
@@ -60,7 +61,7 @@ public static class EngineJoinHistogramAligner
 
         var (exposedInput, otherInput) = BuildJoinInputs(exposedInfo, exposedBaseRows, exposedFilteredRows, otherInfo, otherBaseRows, otherFilteredRows);
         return JoinCardinalityEstimator.EstimateHistogramSemiJoinSelectivity(
-            exposedInput, otherInput, eStat, oStat, options.AssumeJoinPredicateDependsOnFilters, options, isNullSafeEqual);
+            exposedInput, otherInput, eStat, oStat, options.AssumeJoinPredicateDependsOnFilters, options, isNullSafeEqual, isAnti);
     }
 
     private static (JoinInput Left, JoinInput Right) BuildJoinInputs(
