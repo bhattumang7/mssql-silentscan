@@ -1867,13 +1867,13 @@ public sealed class LiveCatalogReader
             int ctp;
             int maxDop;
             long configuredMaxMemMb;
+            var minMemoryPerQueryKb = 1024;
             await using (var command = connection.CreateReadOnlyCommand(configSql))
             await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
             {
                 if (!await reader.ReadAsync(cancellationToken)
                     || await reader.IsDBNullAsync(0, cancellationToken)
                     || await reader.IsDBNullAsync(1, cancellationToken)
-            var minMemoryPerQueryKb = 1024;
                     || await reader.IsDBNullAsync(2, cancellationToken))
                 {
                     return null;
@@ -1882,25 +1882,30 @@ public sealed class LiveCatalogReader
                 ctp = reader.GetInt32(0);
                 maxDop = reader.GetInt32(1);
                 configuredMaxMemMb = reader.GetInt64(2);
-            }
-
-            var cpuCount = 4;
-            var physicalMemMb = configuredMaxMemMb;
-            try
-            {
                 if (!await reader.IsDBNullAsync(3, cancellationToken))
                 {
                     minMemoryPerQueryKb = reader.GetInt32(3);
                 }
+            }
+
+            var cpuCount = 4;
+            var physicalMemMb = configuredMaxMemMb;
+            int? schedulerCount = null;
+            try
+            {
                 await using var sysInfoCmd = connection.CreateReadOnlyCommand("SELECT cpu_count, physical_memory_kb / 1024, scheduler_count FROM sys.dm_os_sys_info;");
                 await using var sysInfoReader = await sysInfoCmd.ExecuteReaderAsync(cancellationToken);
                 if (await sysInfoReader.ReadAsync(cancellationToken) && !await sysInfoReader.IsDBNullAsync(0, cancellationToken))
-            int? schedulerCount = null;
                 {
                     cpuCount = sysInfoReader.GetInt32(0);
                     if (!await sysInfoReader.IsDBNullAsync(1, cancellationToken))
                     {
                         physicalMemMb = sysInfoReader.GetInt64(1);
+                    }
+
+                    if (!await sysInfoReader.IsDBNullAsync(2, cancellationToken))
+                    {
+                        schedulerCount = sysInfoReader.GetInt32(2);
                     }
                 }
             }
@@ -1908,11 +1913,6 @@ public sealed class LiveCatalogReader
             {
                 physicalMemMb = configuredMaxMemMb;
             }
-
-                    if (!await sysInfoReader.IsDBNullAsync(2, cancellationToken))
-                    {
-                        schedulerCount = sysInfoReader.GetInt32(2);
-                    }
 
             var effectiveMaxMemMb = physicalMemMb > 0 ? Math.Min(configuredMaxMemMb, physicalMemMb) : configuredMaxMemMb;
             return new ServerOptimizerConfig(
