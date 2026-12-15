@@ -58,7 +58,30 @@ public sealed class GetToScanRule : IEngineRule
         }
         else if (clustered is null && clusteredColumnstore is null && get.TableHints?.ForcedIndexes is not { Count: > 0 })
         {
+            var useVectors = !parallel && table.PartitionSchemeName is null;
             var cost = OperatorCostModel.CostRangeScanOrSeek(effectiveRows, totalRows, totalPages, isSeek: hasRowGoal, ctx);
+            PhysicalPlanNode? alternate = null;
+            if (useVectors)
+            {
+                var goal = hasRowGoal ? rowGoal : 0.0;
+                var rangeCost = HeapScanCostModel.Cost(HeapScanShape.Range, totalRows, totalPages, ctx.EstimatedPagesCached, rows, goal);
+                var tableScanCost = HeapScanCostModel.Cost(HeapScanShape.TableScan, totalRows, totalPages, ctx.EstimatedPagesCached, rows, goal);
+                var trivialHeap = context.Stage == EngineStages.TrivialPlan && table.Indexes.Count == 0;
+                cost = trivialHeap ? tableScanCost : rangeCost;
+                var other = trivialHeap ? rangeCost : tableScanCost;
+                alternate = new PhysicalPlanNode(
+                    PhysicalOperatorKind.TableScan,
+                    $"Table Scan ({table.QualifiedName})",
+                    rows,
+                    group.AverageRowBytes,
+                    other,
+                    [],
+                    new PhysicalPlanMetadata(table))
+                {
+                    ActiveRowGoal = hasRowGoal ? rowGoal : 0.0,
+                };
+            }
+
             var node = new PhysicalPlanNode(
                 PhysicalOperatorKind.TableScan,
                 $"Table Scan ({table.QualifiedName})",
@@ -66,7 +89,7 @@ public sealed class GetToScanRule : IEngineRule
                 group.AverageRowBytes,
                 cost,
                 [],
-                new PhysicalPlanMetadata(table))
+                new PhysicalPlanMetadata(table) { HeapScanAlternate = alternate })
             {
                 IsParallel = parallel,
                 ActiveRowGoal = hasRowGoal ? rowGoal : 0.0,

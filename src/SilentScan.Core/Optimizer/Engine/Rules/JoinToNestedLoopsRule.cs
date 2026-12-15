@@ -129,6 +129,35 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
         var innerPlan = context.OptimizeChild(rightId, RequiredProperties.AnySerial);
         if (innerPlan is not null)
         {
+            var joinPreds = EngineCardinalityBridge.ToJoinPredicates(join.Predicates, context.Memo.ColRefs);
+            var vectorCosted = TryCostWithLines(
+                join,
+                outerPlan,
+                innerPlan,
+                group.EstimatedRows,
+                rowGoal,
+                parallel,
+                rightGroup.Properties.OuterRefs.Overlaps(leftGroup.Properties.OutputCols),
+                ctx.EstimatedPagesCached);
+            if (vectorCosted is { } costed)
+            {
+                var vectorNode = new PhysicalPlanNode(
+                    PhysicalOperatorKind.NestedLoopsJoin,
+                    $"Nested Loops ({join.Kind})",
+                    group.EstimatedRows,
+                    group.AverageRowBytes,
+                    costed.Cost,
+                    [outerPlan.Node, costed.Inner],
+                    new PhysicalPlanMetadata(JoinKind: join.Kind) { JoinPredicates = joinPreds })
+                {
+                    IsParallel = parallel,
+                };
+
+                yield return EngineSubstitute.FromPhysical(
+                    new DeliveredPlan(vectorNode, outerPlan.DeliveredOrder, outerPlan.EqualityBound, parallel, IsBatchMode: false));
+                yield break;
+            }
+
             var nlOpts = new NestedLoopsOptions(
                 IsCorrelated: join.IsApply || join.Predicates.Count > 0,
                 DistinctOuterKeys: distinctOuter,
@@ -141,7 +170,6 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
                 ctx,
                 nlOpts);
 
-            var joinPreds = EngineCardinalityBridge.ToJoinPredicates(join.Predicates, context.Memo.ColRefs);
             var nlNode = new PhysicalPlanNode(
                 PhysicalOperatorKind.NestedLoopsJoin,
                 $"Nested Loops ({join.Kind})",
@@ -157,6 +185,67 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
             yield return EngineSubstitute.FromPhysical(
                 new DeliveredPlan(nlNode, outerPlan.DeliveredOrder, outerPlan.EqualityBound, parallel, IsBatchMode: false));
         }
+    }
+
+    private readonly record struct VectorCostedJoin(OperatorCost Cost, PhysicalPlanNode Inner);
+
+    private static VectorCostedJoin? TryCostWithLines(
+        RelJoin join,
+        DeliveredPlan outerPlan,
+        DeliveredPlan innerPlan,
+        double outputRows,
+        double rowGoal,
+        bool parallel,
+        bool innerCorrelated,
+        double cachedPages)
+    {
+        if (parallel
+            || rowGoal > 0.0
+            || innerCorrelated
+            || join.ResidualPredicate is not null
+            || !LoopJoinCostModel.IsSupported(join.Kind)
+            || outerPlan.Node.Cost.Lines is not { } outerLines
+            || innerPlan.Node.Cost.Lines is not { } innerLines
+            || innerLines.Pages >= cachedPages)
+        {
+            return null;
+        }
+
+        var conjuncts = join.Predicates.Count;
+        var info = LoopJoinCostModel.CalcCachedInfo(outerLines, innerLines, join.Kind, outputRows, conjuncts > 0);
+        if (info is null)
+        {
+            return null;
+        }
+
+        var inner = innerPlan.Node;
+        if (inner.Details.HeapScanAlternate is { } alternate
+            && alternate.Cost.Lines is not null
+            && HeapScanCostModel.IsStrictlyCheaper(alternate.Cost, inner.Cost, 0.0, info.TotalRewinds, info.TotalRebinds))
+        {
+            inner = alternate with { Metadata = new PhysicalPlanMetadata(alternate.Details.Table) { HeapScanAlternate = innerPlan.Node } };
+        }
+
+        var result = LoopJoinCostModel.Combine(
+            outerLines,
+            inner.Cost.Lines!,
+            join.Kind,
+            outputRows,
+            conjuncts,
+            outerPlan.Node.Cost.MemoryGrantKb,
+            inner.Cost.MemoryGrantKb,
+            outerPlan.Node.Cost.SpillIoCost,
+            inner.Cost.SpillIoCost,
+            outerPlan.Node.Cost.EffectiveSubtreeIoCost,
+            inner.Cost.EffectiveSubtreeIoCost);
+        if (result is null)
+        {
+            return null;
+        }
+
+        var displayedSubtree = inner.Cost.Lines!.Displayed().TotalToGoal(0.0, info.TotalRewinds, info.TotalRebinds);
+        inner = inner with { Cost = inner.Cost with { SubtreeCost = displayedSubtree } };
+        return new VectorCostedJoin(result.Cost, inner);
     }
 
     private readonly record struct OuterExecutions(double OuterRows, double DistinctOuter, double JoinRowsPerExec);

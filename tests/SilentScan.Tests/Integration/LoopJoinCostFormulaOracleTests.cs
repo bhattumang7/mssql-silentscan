@@ -1,0 +1,156 @@
+using System.Xml.Linq;
+using SilentScan.Core.Optimizer.Cardinality;
+using SilentScan.Core.Optimizer.Cascades;
+using SilentScan.Core.Optimizer.Costing;
+using SilentScan.Core.Optimizer.Engine;
+using SilentScan.Core.Parsing;
+using SilentScan.Verify;
+using SilentScan.Verify.Catalog;
+using SilentScan.Verify.Deployment;
+using static SilentScan.Tests.Integration.ShowplanCostOracle;
+
+namespace SilentScan.Tests.Integration;
+
+[Trait("Category", "Oracle")]
+public sealed class LoopJoinCostFormulaOracleTests : IAsyncLifetime
+{
+    private static readonly SqlServerOptions Options = SqlServerOptions.LocalDockerLatest;
+
+    private readonly string _databaseName = $"{nameof(LoopJoinCostFormulaOracleTests)}_{Guid.NewGuid():N}";
+
+    public async Task InitializeAsync()
+    {
+        await new DatabaseProvisioner(Options).CreateFreshAsync(_databaseName);
+        await new DatabaseProvisioner(Options).SetCompatibilityLevelAsync(_databaseName, 170);
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            CREATE TABLE dbo.A (Id INT NOT NULL, K INT NOT NULL, Pad CHAR(100) NOT NULL DEFAULT 'x');
+            GO
+            CREATE TABLE dbo.B (Id INT NOT NULL, K INT NOT NULL, Pad CHAR(100) NOT NULL DEFAULT 'x');
+            GO
+            CREATE TABLE dbo.C (Id INT NOT NULL, K INT NOT NULL, Pad CHAR(100) NOT NULL DEFAULT 'x');
+            GO
+            CREATE TABLE dbo.D (Id INT NOT NULL, K INT NOT NULL, Pad CHAR(100) NOT NULL DEFAULT 'x');
+            GO
+            CREATE INDEX IX_D_Id ON dbo.D (Id);
+            GO
+            WITH N AS (SELECT TOP (10) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) n FROM sys.all_objects) INSERT dbo.A(Id, K) SELECT n, n FROM N;
+            GO
+            WITH N AS (SELECT TOP (10) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) n FROM sys.all_objects) INSERT dbo.B(Id, K) SELECT n, n FROM N;
+            GO
+            WITH N AS (SELECT TOP (20000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) n FROM sys.all_objects a CROSS JOIN sys.all_objects b) INSERT dbo.C(Id, K) SELECT n, n % 100 FROM N;
+            GO
+            WITH N AS (SELECT TOP (3000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) n FROM sys.all_objects a CROSS JOIN sys.all_objects b) INSERT dbo.D(Id, K) SELECT n, n % 50 FROM N;
+            GO
+            CREATE STATISTICS st_A_Id ON dbo.A (Id) WITH FULLSCAN;
+            CREATE STATISTICS st_A_K ON dbo.A (K) WITH FULLSCAN;
+            CREATE STATISTICS st_B_Id ON dbo.B (Id) WITH FULLSCAN;
+            CREATE STATISTICS st_B_K ON dbo.B (K) WITH FULLSCAN;
+            CREATE STATISTICS st_C_K ON dbo.C (K) WITH FULLSCAN;
+            CREATE STATISTICS st_D_K ON dbo.D (K) WITH FULLSCAN;
+            UPDATE STATISTICS dbo.A WITH FULLSCAN;
+            UPDATE STATISTICS dbo.B WITH FULLSCAN;
+            UPDATE STATISTICS dbo.C WITH FULLSCAN;
+            UPDATE STATISTICS dbo.D WITH FULLSCAN;
+            """,
+            _databaseName);
+    }
+
+    public async Task DisposeAsync() => await new DatabaseProvisioner(Options).DropIfExistsAsync(_databaseName);
+
+    private const string Hints = "OPTION (LOOP JOIN, FORCE ORDER, MAXDOP 1)";
+
+    public static TheoryData<string, string> HeapJoins => new()
+    {
+        { "inner join equality", $"SELECT a.Id, b.Id FROM dbo.A a JOIN dbo.B b ON a.K = b.K {Hints}" },
+        { "cross join", $"SELECT a.Id, b.Id FROM dbo.A a CROSS JOIN dbo.B b {Hints}" },
+        { "inequality residual", $"SELECT a.Id, b.Id FROM dbo.A a JOIN dbo.B b ON a.K < b.K {Hints}" },
+        { "two conjuncts", $"SELECT a.Id, b.Id FROM dbo.A a JOIN dbo.B b ON a.K = b.K AND a.Id = b.Id {Hints}" },
+        { "three conjuncts", $"SELECT a.Id, b.Id FROM dbo.A a JOIN dbo.B b ON a.K = b.K AND a.Id = b.Id AND a.Pad = b.Pad {Hints}" },
+        { "left outer join", $"SELECT a.Id, b.Id FROM dbo.A a LEFT JOIN dbo.B b ON a.K = b.K {Hints}" },
+        { "semi join", $"SELECT a.Id FROM dbo.A a WHERE EXISTS (SELECT b.K FROM dbo.B b WHERE b.K = a.K) {Hints}" },
+        { "inner side filter", $"SELECT a.Id, b.Id FROM dbo.A a JOIN dbo.B b ON a.K = b.K AND b.Id > 5 {Hints}" },
+        { "larger outer", $"SELECT c.Id, b.Id FROM dbo.C c JOIN dbo.B b ON c.K = b.K {Hints}" },
+    };
+
+    [Theory]
+    [MemberData(nameof(HeapJoins))]
+    public async Task LoopJoinOverHeaps_MatchesShowplan(string label, string sql)
+    {
+        var cs = Options.BuildConnectionString(_databaseName);
+        await AssertJoinPlanMatchesAsync(cs, label, sql);
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(-1000)]
+    public async Task LoopJoinInnerAroundCachedPages_MatchesShowplan(int offset)
+    {
+        var cs = Options.BuildConnectionString(_databaseName);
+        var cached = CostModelContext.From(await new LiveCatalogReader(cs).ReadAsync(), statementMaxDop: 1).EstimatedPagesCached;
+        var pages = (int)Math.Ceiling(cached) + offset;
+        await ExecuteAsync(cs, $"UPDATE STATISTICS dbo.B WITH ROWCOUNT = 10, PAGECOUNT = {pages};");
+        await AssertJoinPlanMatchesAsync(
+            cs,
+            $"inner pages {pages}",
+            $"SELECT a.Id, b.Id FROM dbo.A a JOIN dbo.B b ON a.K = b.K {Hints}");
+    }
+
+    private static async Task AssertJoinPlanMatchesAsync(string cs, string label, string sql)
+    {
+        var catalog = await new LiveCatalogReader(cs).ReadAsync();
+        var parsed = SqlScriptParser.ParseText("oracle.sql", sql);
+        Assert.False(parsed.HasErrors);
+        var select = Assert.IsType<Microsoft.SqlServer.TransactSql.ScriptDom.SelectStatement>(
+            ((Microsoft.SqlServer.TransactSql.ScriptDom.TSqlScript)parsed.Fragment!).Batches[0].Statements[0]);
+        var result = CascadesEngine.Optimize(select, catalog, CardinalityModelOptions.New(170), CostModelContext.From(catalog, statementMaxDop: 1));
+        Assert.NotNull(result.Plan);
+
+        var plan = await GetPlanAsync(cs, sql);
+        var serverOps = plan.Descendants(Ns + "RelOp").ToList();
+        var nodes = new List<PhysicalPlanNode>();
+        Flatten(result.Plan!, nodes);
+        var relevant = nodes.Where(n => n.Kind is PhysicalOperatorKind.NestedLoopsJoin or PhysicalOperatorKind.TableScan).ToList();
+        var serverRelevant = serverOps.Where(o => o.Attribute("PhysicalOp")!.Value is "Nested Loops" or "Table Scan").ToList();
+        Assert.Equal(serverRelevant.Count, relevant.Count);
+        for (var i = 0; i < relevant.Count; i++)
+        {
+            var name = $"{label} node {i} {relevant[i].Kind}";
+            AssertClose(name + " cpu", relevant[i].Cost.CpuCost, D(serverRelevant[i], "EstimateCPU"));
+            AssertClose(name + " io", relevant[i].Cost.IoCost, D(serverRelevant[i], "EstimateIO"));
+            AssertClose(name + " subtree", relevant[i].Cost.SubtreeCost, D(serverRelevant[i], "EstimatedTotalSubtreeCost"));
+        }
+    }
+
+    [Theory]
+    [InlineData("SELECT a.Id FROM dbo.A a OPTION (MAXDOP 1)")]
+    [InlineData("SELECT TOP (5) c.Id FROM dbo.C c OPTION (MAXDOP 1)")]
+    [InlineData("SELECT c.K, COUNT(*) FROM dbo.C c GROUP BY c.K OPTION (MAXDOP 1)")]
+    public async Task HeapScan_MatchesShowplan(string sql)
+    {
+        var cs = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(cs).ReadAsync();
+        var parsed = SqlScriptParser.ParseText("oracle.sql", sql);
+        Assert.False(parsed.HasErrors);
+        var select = Assert.IsType<Microsoft.SqlServer.TransactSql.ScriptDom.SelectStatement>(
+            ((Microsoft.SqlServer.TransactSql.ScriptDom.TSqlScript)parsed.Fragment!).Batches[0].Statements[0]);
+        var result = CascadesEngine.Optimize(select, catalog, CardinalityModelOptions.New(170), CostModelContext.From(catalog, statementMaxDop: 1));
+        var plan = await GetPlanAsync(cs, sql);
+        var nodes = new List<PhysicalPlanNode>();
+        Flatten(result.Plan!, nodes);
+        var scan = Assert.Single(nodes, n => n.Kind == PhysicalOperatorKind.TableScan);
+        var serverScan = Assert.Single(plan.Descendants(Ns + "RelOp"), o => o.Attribute("PhysicalOp")!.Value == "Table Scan");
+        AssertClose("cpu", scan.Cost.CpuCost, D(serverScan, "EstimateCPU"));
+        AssertClose("io", scan.Cost.IoCost, D(serverScan, "EstimateIO"));
+        AssertClose("subtree", scan.Cost.SubtreeCost, D(serverScan, "EstimatedTotalSubtreeCost"));
+    }
+
+    private static void Flatten(PhysicalPlanNode node, List<PhysicalPlanNode> into)
+    {
+        into.Add(node);
+        foreach (var child in node.Children)
+        {
+            Flatten(child, into);
+        }
+    }
+}

@@ -7,7 +7,8 @@ public sealed record OperatorCost(
     double MemoryGrantKb = 0.0,
     double SpillIoCost = 0.0,
     double OwnMemoryGrantKb = 0.0,
-    double SubtreeIoCost = -1.0)
+    double SubtreeIoCost = -1.0,
+    OptCostLines? Lines = null)
 {
     public static readonly OperatorCost Zero = new(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
 

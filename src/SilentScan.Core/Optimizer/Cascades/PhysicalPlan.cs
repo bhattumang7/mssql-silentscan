@@ -185,6 +185,8 @@ public sealed record PhysicalPlanMetadata(
 
     public bool IsSeek { get; init; }
 
+    public PhysicalPlanNode? HeapScanAlternate { get; init; }
+
     public bool IsManyToMany { get; init; }
 
     public double? MergeLeftDistinct { get; init; }

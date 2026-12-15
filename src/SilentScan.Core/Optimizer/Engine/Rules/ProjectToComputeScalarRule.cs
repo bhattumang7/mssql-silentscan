@@ -84,7 +84,7 @@ public sealed class ProjectToComputeScalarRule : IEngineRule
             }
         }
 
-        var cost = proj.Assignments.Count == 0
+        var cost = proj.Assignments.All(a => a.Expression is ScaColRef)
             ? childPlan.Node.Cost
             : OperatorCostModel.CostComputeScalar(childPlan.Node.Cost, childPlan.Node.EstimatedRows, context.CostContext);
         var node = childPlan.Node with { Cost = cost };

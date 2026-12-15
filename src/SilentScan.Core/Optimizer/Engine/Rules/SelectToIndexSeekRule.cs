@@ -45,7 +45,18 @@ public sealed class SelectToIndexSeekRule : IEngineRule
                 var filterInRows = childGoal > 0.0 && childGoal < childGroup.EstimatedRows
                     ? childGoal
                     : childGroup.EstimatedRows;
-                var filterCost = OperatorCostModel.CostFilter(childPlan.Node.Cost, filterInRows, ctx);
+                var foldsIntoScan = childPlan.Node.Kind is PhysicalOperatorKind.ClusteredIndexScan
+                    or PhysicalOperatorKind.TableScan
+                    or PhysicalOperatorKind.IndexScan
+                    && childPlan.Node.Details.Predicate is null;
+                var predicateUnits = foldsIntoScan && childGoal <= 0.0 ? ScanPredicateCost.TryUnits(sel.Predicate) : null;
+                var baseLines = childPlan.Node.Cost.Lines;
+                var foldedLines = predicateUnits is { } units && baseLines is not null
+                    ? baseLines.WithCard(group.EstimatedRows)?.WithPredicateCpu(ScanPredicateCost.PerExecutionCpu(baseLines.RowsRead, units))
+                    : null;
+                var filterCost = foldedLines is not null
+                    ? childPlan.Node.Cost with { SubtreeCost = foldedLines.Displayed().InitialAtGoal(0.0), Lines = foldedLines }
+                    : OperatorCostModel.CostFilter(childPlan.Node.Cost, filterInRows, ctx);
                 var filterPred = EngineCardinalityBridge.ToFilterPredicate(sel.Predicate, context.Memo.ColRefs);
                 var selEqBound = EngineAccessHelper.ExtractEqualityBoundColumns(sel.Predicate, childGroup.Properties.OutputCols);
                 var mergedEqBound = childPlan.EqualityBound.Union(selEqBound);
@@ -72,7 +83,11 @@ public sealed class SelectToIndexSeekRule : IEngineRule
                         childPlan.Node.AverageRowBytes,
                         filterCost,
                         childPlan.Node.Children,
-                        childPlan.Node.Details with { Predicate = filterPred })
+                        childPlan.Node.Details with
+                        {
+                            Predicate = filterPred,
+                            HeapScanAlternate = foldedLines is not null ? WithFoldedCard(childPlan.Node.Details.HeapScanAlternate, group.EstimatedRows, predicateUnits!.Value) : childPlan.Node.Details.HeapScanAlternate,
+                        })
                     {
                         IsParallel = childPlan.Node.IsParallel,
                         IsBatchMode = childPlan.Node.IsBatchMode,
@@ -118,5 +133,25 @@ public sealed class SelectToIndexSeekRule : IEngineRule
                 yield return EngineSubstitute.FromPhysical(delivered);
             }
         }
+    }
+
+    private static PhysicalPlanNode? WithFoldedCard(PhysicalPlanNode? alternate, double rows, double predicateUnits)
+    {
+        if (alternate?.Cost.Lines is not { } baseLines)
+        {
+            return alternate;
+        }
+
+        var lines = baseLines.WithCard(rows)?.WithPredicateCpu(ScanPredicateCost.PerExecutionCpu(baseLines.RowsRead, predicateUnits));
+        if (lines is null)
+        {
+            return alternate;
+        }
+
+        return alternate with
+        {
+            EstimatedRows = rows,
+            Cost = alternate.Cost with { SubtreeCost = lines.Displayed().InitialAtGoal(0.0), Lines = lines },
+        };
     }
 }
