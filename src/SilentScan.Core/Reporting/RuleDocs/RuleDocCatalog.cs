@@ -260,6 +260,9 @@ public static class RuleDocCatalog
         [ForcedParameterization.UnionHintLiteral.RuleId] = ForcedParameterization.UnionHintLiteral.Content,
         [ForcedParameterization.ConvertStyleCodeLiteral.RuleId] = ForcedParameterization.ConvertStyleCodeLiteral.Content,
         [ForcedParameterization.GroupByExpressionLiteral.RuleId] = ForcedParameterization.GroupByExpressionLiteral.Content,
+        [ForcedParameterization.ArithmeticOperandLiteral.RuleId] = ForcedParameterization.ArithmeticOperandLiteral.Content,
+        [ForcedParameterization.TsEqualArgumentLiteral.RuleId] = ForcedParameterization.TsEqualArgumentLiteral.Content,
+        [ForcedParameterization.DoubleColonFunctionArgumentLiteral.RuleId] = ForcedParameterization.DoubleColonFunctionArgumentLiteral.Content,
 
 
         [Catalog.MemoryOptimizedSchemaOnlyDurability.RuleId] = Catalog.MemoryOptimizedSchemaOnlyDurability.Content,

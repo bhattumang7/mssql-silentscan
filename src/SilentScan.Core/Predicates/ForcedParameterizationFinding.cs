@@ -24,6 +24,12 @@ public enum ForcedParameterizationFindingKind
     GroupByExpressionLiteral,
 
     UnionHintLiteral,
+
+    ArithmeticOperandLiteral,
+
+    TsEqualArgumentLiteral,
+
+    DoubleColonFunctionArgumentLiteral,
 }
 
 public sealed record ForcedParameterizationFinding(

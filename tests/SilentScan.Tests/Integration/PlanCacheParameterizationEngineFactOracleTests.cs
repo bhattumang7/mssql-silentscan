@@ -25,6 +25,8 @@ public sealed class PlanCacheParameterizationEngineFactOracleTests : OracleTestF
         CREATE TABLE dbo.DynTrivial (Id INT PRIMARY KEY, V INT);
         CREATE TABLE dbo.DynVariable (Id INT PRIMARY KEY, V INT);
         CREATE TABLE dbo.DynLiteral (Id INT PRIMARY KEY, V INT);
+        CREATE TABLE dbo.DynNullsOff (Id INT PRIMARY KEY, V INT);
+        CREATE TABLE dbo.DynNullsOn (Id INT PRIMARY KEY, V INT);
         INSERT INTO dbo.DynTrivial VALUES (1, 1), (2, 2), (3, 3);
         INSERT INTO dbo.DynConcat VALUES (1, 1), (2, 2), (3, 3);
         INSERT INTO dbo.DynParam VALUES (1, 1), (2, 2), (3, 3);
@@ -249,6 +251,33 @@ public sealed class PlanCacheParameterizationEngineFactOracleTests : OracleTestF
                 WithVariable: await CachedPlanCountAsync("%FROM dbo.DynVariable WHERE V = @v AND Id = [0-9]%"),
                 ParameterizedWithVariable: await PreparedPlanCountAsync("DynVariable"),
                 ParameterizedWithout: await PreparedPlanCountAsync("DynLiteral")),
+            found => found is (3, 0, 1));
+
+        Assert.Equal((3, 0, 1), counts);
+    }
+
+    [Fact]
+    [Trait("Rule", FindingRuleIds.ConcatenatedValueInConstantSqlRuleId)]
+    public async Task ForcedDatabaseModuleCreatedWithAnsiNullsOff_CompilesOnePlanPerConcatenatedValue()
+    {
+        await using var connection = await OpenConnectionAsync();
+        await ExecuteAsync(connection, "SET ANSI_NULLS OFF;");
+        await ExecuteAsync(connection, "CREATE PROCEDURE dbo.RunNullsOff @i INT AS BEGIN DECLARE @s NVARCHAR(200) = N'SELECT a.V FROM dbo.DynNullsOff AS a JOIN dbo.DynNullsOff AS b ON b.Id = a.Id WHERE a.Id = ' + CAST(@i AS NVARCHAR(10)) + N' AND a.V = 1'; EXEC(@s); END;");
+        await ExecuteAsync(connection, "SET ANSI_NULLS ON;");
+        await ExecuteAsync(connection, "CREATE PROCEDURE dbo.RunNullsOn @i INT AS BEGIN DECLARE @s NVARCHAR(200) = N'SELECT a.V FROM dbo.DynNullsOn AS a JOIN dbo.DynNullsOn AS b ON b.Id = a.Id WHERE a.Id = ' + CAST(@i AS NVARCHAR(10)) + N' AND a.V = 1'; EXEC(@s); END;");
+
+        var counts = await ObserveUntilCachedAsync(
+            async () =>
+            {
+                foreach (var id in ThreeValues)
+                {
+                    await ExecuteAsync(connection, $"EXEC dbo.RunNullsOff {id}; EXEC dbo.RunNullsOn {id};");
+                }
+            },
+            async () => (
+                NullsOff: await CachedPlanCountAsync("%JOIN dbo.DynNullsOff AS b ON b.Id = a.Id WHERE a.Id = [0-9]%"),
+                PreparedNullsOff: await PreparedPlanCountAsync("DynNullsOff"),
+                PreparedNullsOn: await PreparedPlanCountAsync("DynNullsOn")),
             found => found is (3, 0, 1));
 
         Assert.Equal((3, 0, 1), counts);

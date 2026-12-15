@@ -22,17 +22,78 @@ public static class ForcedParameterizationScanner
         var rule = new Rule(inner, new ChangingValues(changing), moduleName, confidence);
         var walker = new ModuleWalker(inner.SourcePath, new DatabaseCatalog(), EmptyResolvedViews, rules: [rule]);
         inner.Fragment.Accept(walker);
+        inner.Fragment.Accept(new ConstructVisitor(rule));
         var specificSites = rule.Findings
             .Where(f => !CoversWholeClause(f.Kind))
             .Select(f => (f.Line, f.Column))
             .ToHashSet();
-        return [.. rule.Findings.Where(f => !CoversWholeClause(f.Kind) || !specificSites.Contains((f.Line, f.Column)))];
+        var otherSites = rule.Findings
+            .Where(f => f.Kind != ForcedParameterizationFindingKind.ArithmeticOperandLiteral)
+            .Select(f => (f.Line, f.Column))
+            .ToHashSet();
+        return [.. rule.Findings.Where(f =>
+            (!CoversWholeClause(f.Kind) || !specificSites.Contains((f.Line, f.Column)))
+            && (f.Kind != ForcedParameterizationFindingKind.ArithmeticOperandLiteral || !otherSites.Contains((f.Line, f.Column))))];
     }
 
     private static bool CoversWholeClause(ForcedParameterizationFindingKind kind) =>
         kind is ForcedParameterizationFindingKind.SelectListLiteral or ForcedParameterizationFindingKind.HavingLiteral;
 
     private static readonly IReadOnlyDictionary<string, ResolvedRelation> EmptyResolvedViews = new Dictionary<string, ResolvedRelation>();
+
+    private sealed class ConstructVisitor(Rule rule) : TSqlFragmentVisitor
+    {
+        public override void Visit(BinaryExpression node) => rule.CheckArithmetic(node);
+
+        public override void Visit(TSEqualCall node) => rule.CheckTsEqual(node);
+
+        public override void Visit(BuiltInFunctionTableReference node) => rule.CheckBuiltInFunctionTable(node);
+    }
+
+    private sealed class ParameterizedComparisonFinder(ChangingValues values) : TSqlFragmentVisitor
+    {
+        public bool Found { get; private set; }
+
+        public override void Visit(WhereClause node)
+        {
+            var comparisons = new ComparisonCollector(values);
+            node.SearchCondition.Accept(comparisons);
+            Found |= comparisons.Found;
+        }
+    }
+
+    private sealed class ComparisonCollector(ChangingValues values) : TSqlFragmentVisitor
+    {
+        public bool Found { get; private set; }
+
+        public override void ExplicitVisit(SelectScalarExpression node)
+        {
+        }
+
+        public override void ExplicitVisit(LikePredicate node)
+        {
+        }
+
+        public override void ExplicitVisit(BinaryExpression node)
+        {
+        }
+
+        public override void Visit(BooleanComparisonExpression node)
+        {
+            if (IsPlainColumn(node.FirstExpression) && IsConstant(node.SecondExpression)
+                || IsPlainColumn(node.SecondExpression) && IsConstant(node.FirstExpression))
+            {
+                Found = true;
+            }
+        }
+
+        private bool IsPlainColumn(ScalarExpression expression) =>
+            expression is ColumnReferenceExpression && !values.IsBareNonStringValue(expression);
+
+        private bool IsConstant(ScalarExpression expression) =>
+            expression is IntegerLiteral or NumericLiteral or RealLiteral or StringLiteral or BinaryLiteral or MoneyLiteral
+            || values.IsBareNonStringValue(expression);
+    }
 
     private sealed class ChangingValues(IReadOnlyDictionary<PlaceholderOccurrence, string> tokens)
     {
@@ -146,6 +207,65 @@ public static class ForcedParameterizationScanner
         public void OnEnterOutputClause(OutputClause node, ModuleWalker walker) => AddOutputColumns(node.SelectColumns);
 
         public void OnEnterOutputIntoClause(OutputIntoClause node, ModuleWalker walker) => AddOutputColumns(node.SelectColumns);
+
+        public void CheckArithmetic(BinaryExpression node)
+        {
+            if (node.BinaryExpressionType is not (BinaryExpressionType.Add or BinaryExpressionType.Subtract or BinaryExpressionType.Multiply or BinaryExpressionType.Divide or BinaryExpressionType.Modulo))
+            {
+                return;
+            }
+
+            foreach (var operand in new[] { node.FirstExpression, node.SecondExpression }.Where(IsFoldable))
+            {
+                AddFirstValueWhereSimpleParameterizationDoesNotApply(ForcedParameterizationFindingKind.ArithmeticOperandLiteral, operand, "value in an arithmetic operand");
+            }
+        }
+
+        public void CheckTsEqual(TSEqualCall node)
+        {
+            AddFirstValueWhereSimpleParameterizationDoesNotApply(ForcedParameterizationFindingKind.TsEqualArgumentLiteral, node.FirstExpression, "TSEQUAL argument");
+            AddFirstValueWhereSimpleParameterizationDoesNotApply(ForcedParameterizationFindingKind.TsEqualArgumentLiteral, node.SecondExpression, "TSEQUAL argument");
+        }
+
+        public void CheckBuiltInFunctionTable(BuiltInFunctionTableReference node)
+        {
+            foreach (var parameter in node.Parameters)
+            {
+                AddFirstValueWhereSimpleParameterizationDoesNotApply(ForcedParameterizationFindingKind.DoubleColonFunctionArgumentLiteral, parameter, "argument of a :: function");
+            }
+        }
+
+        private bool IsFoldable(ScalarExpression expression) => expression switch
+        {
+            Literal => true,
+            ColumnReferenceExpression => values.IsBareNonStringValue(expression),
+            ParenthesisExpression parenthesis => IsFoldable(parenthesis.Expression),
+            UnaryExpression { UnaryExpressionType: UnaryExpressionType.Positive or UnaryExpressionType.Negative } unary => IsFoldable(unary.Expression),
+            BinaryExpression { BinaryExpressionType: BinaryExpressionType.Add or BinaryExpressionType.Subtract or BinaryExpressionType.Multiply or BinaryExpressionType.Divide or BinaryExpressionType.Modulo } binary =>
+                IsFoldable(binary.FirstExpression) && IsFoldable(binary.SecondExpression),
+            SearchedCaseExpression or SimpleCaseExpression => true,
+            CastCall cast => IsFoldable(cast.Parameter),
+            ConvertCall { Style: null } convert => IsFoldable(convert.Parameter),
+            FunctionCall { CallTarget: null, OverClause: null, WithinGroupClause: null } call => call.Parameters.All(IsFoldable),
+            _ => false,
+        };
+
+        private void AddFirstValueWhereSimpleParameterizationDoesNotApply(ForcedParameterizationFindingKind kind, TSqlFragment root, string label)
+        {
+            if (values.FindValue(root, anyBareToken: false) is { } value
+                && ForcedParameterizationPosition.EnclosingStatement(inner.Fragment, value.StartOffset) is { } statement
+                && (DynamicSqlAutoParameterizationGuard.IsProvablyNotSimpleParameterized(statement) || ForcedParameterizesAnotherValue(statement)))
+            {
+                Add(kind, value, label);
+            }
+        }
+
+        private bool ForcedParameterizesAnotherValue(TSqlStatement statement)
+        {
+            var finder = new ParameterizedComparisonFinder(values);
+            statement.Accept(finder);
+            return finder.Found;
+        }
 
         public void OnEnterConvertCall(ConvertCall node, ModuleWalker walker) =>
             AddFirstValue(ForcedParameterizationFindingKind.ConvertStyleCodeLiteral, node.Style, "CONVERT style code", anyBareToken: true);

@@ -53,6 +53,9 @@ public sealed class ForcedParameterizationDynamicSqlTests
     [InlineData("N'SELECT Id FROM dbo.T TABLESAMPLE (10 ROWS) REPEATABLE (' + CAST(@n AS NVARCHAR(10)) + N')'", ForcedParameterizationFindingKind.TableSampleSizeLiteral)]
     [InlineData("N'UPDATE dbo.T SET Val = 1 WHERE Name = ''' + @s + N''' OPTION (HASH UNION)'", ForcedParameterizationFindingKind.UnionHintLiteral)]
     [InlineData("N'WITH c AS (SELECT Id FROM dbo.T WHERE Name = ''' + @s + N''') SELECT Id FROM c OPTION (HASH UNION)'", ForcedParameterizationFindingKind.UnionHintLiteral)]
+    [InlineData("N'SELECT Id FROM dbo.T WHERE Id = 1 AND Val = Val + ' + CAST(@n AS NVARCHAR(10))", ForcedParameterizationFindingKind.ArithmeticOperandLiteral)]
+    [InlineData("N'SELECT a.Id FROM dbo.T AS a JOIN dbo.T AS b ON b.Id = a.Id WHERE a.Name = a.Name + ''' + @s + N''''", ForcedParameterizationFindingKind.ArithmeticOperandLiteral)]
+    [InlineData("N'SELECT DbId FROM ::fn_virtualfilestats(1, ' + CAST(@n AS NVARCHAR(10)) + N') WHERE DbId = 1'", ForcedParameterizationFindingKind.DoubleColonFunctionArgumentLiteral)]
     public async Task ChangingValueInASkippedPosition_FiresThatKind(string inner, ForcedParameterizationFindingKind expected)
     {
         var report = await ScanAsync(Forced, inner);
@@ -71,6 +74,10 @@ public sealed class ForcedParameterizationDynamicSqlTests
     [InlineData(Forced, "N'SELECT Id FROM dbo.T WHERE Val = ' + CAST(@n AS NVARCHAR(10))")]
     [InlineData(Forced, "N'SELECT Id FROM dbo.T_' + CAST(@n AS NVARCHAR(10))")]
     [InlineData("", "N'SELECT Id FROM dbo.T WHERE Name LIKE ''x' + @s + N'%'''")]
+    [InlineData(Forced, "N'SELECT Id FROM dbo.T WHERE Val = Val + ' + CAST(@n AS NVARCHAR(10))")]
+    [InlineData(Forced, "N'SELECT Id FROM dbo.T WHERE Id = 1 AND Val = (Val | ' + CAST(@n AS NVARCHAR(10)) + N')'")]
+    [InlineData(Forced, "N'SELECT Id FROM dbo.T WHERE Id = 1 AND Val = ISNULL(Val, ' + CAST(@n AS NVARCHAR(10)) + N') + 1'")]
+    [InlineData("", "N'SELECT Id FROM dbo.T WHERE Id = 1 AND Val = Val + ' + CAST(@n AS NVARCHAR(10))")]
     public async Task NothingThatAddsAPlanPerValue_FiresNoForcedFinding(string setting, string inner) =>
         Assert.Empty(Forcing(await ScanAsync(setting, inner)));
 
@@ -86,6 +93,29 @@ public sealed class ForcedParameterizationDynamicSqlTests
             Forced, "N'DECLARE @v INT = 1; SELECT Id FROM dbo.T WHERE Val = @v AND Name = ''' + @s + N''''");
 
         Assert.Contains(Concatenated(report), f => f.Kind == UnparameterizedDynamicSqlFindingKind.ConcatenatedValueInConstantSql);
+        Assert.Empty(Forcing(report));
+    }
+
+    [Theory]
+    [InlineData("SET ANSI_NULLS OFF;", true)]
+    [InlineData("SET ANSI_NULLS ON;", false)]
+    public async Task ModuleCreatedWithAnsiNullsOff_ReportsTheValueAsConcatenatedNotAsAForcedParameterizationGap(string setting, bool reported)
+    {
+        var report = await EngineAuthoritativeScan.ScanAsync($$"""
+            {{Forced}}
+            GO
+            {{Tables}}
+            GO
+            {{setting}}
+            GO
+            CREATE PROCEDURE dbo.P @s VARCHAR(20) AS
+            BEGIN
+                DECLARE @sql NVARCHAR(MAX) = N'SELECT a.Id FROM dbo.T AS a JOIN dbo.T AS b ON b.Id = a.Id WHERE a.Name = ''' + @s + N'''';
+                EXEC (@sql);
+            END;
+            """);
+
+        Assert.Equal(reported, Concatenated(report).Any(f => f.Kind == UnparameterizedDynamicSqlFindingKind.ConcatenatedValueInConstantSql));
         Assert.Empty(Forcing(report));
     }
 

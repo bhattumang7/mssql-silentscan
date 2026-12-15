@@ -330,8 +330,14 @@ public static class FindingRuleIds
     public const string ForcedParameterizationUnionHintLiteralRuleId = "silentscan/forced-parameterization/union-hint-literal";
     public const string ForcedParameterizationConvertStyleCodeLiteralRuleId = "silentscan/forced-parameterization/convert-style-code-literal";
     public const string ForcedParameterizationGroupByExpressionLiteralRuleId = "silentscan/forced-parameterization/group-by-expression-literal";
+    public const string ForcedParameterizationArithmeticOperandLiteralRuleId = "silentscan/forced-parameterization/arithmetic-operand-literal";
+    public const string ForcedParameterizationTsEqualArgumentLiteralRuleId = "silentscan/forced-parameterization/tsequal-argument-literal";
+    public const string ForcedParameterizationDoubleColonFunctionArgumentLiteralRuleId = "silentscan/forced-parameterization/double-colon-function-argument-literal";
     public static string ForcedParameterizationRuleId(ForcedParameterizationFindingKind kind) => kind switch
     {
+        ForcedParameterizationFindingKind.ArithmeticOperandLiteral => ForcedParameterizationArithmeticOperandLiteralRuleId,
+        ForcedParameterizationFindingKind.TsEqualArgumentLiteral => ForcedParameterizationTsEqualArgumentLiteralRuleId,
+        ForcedParameterizationFindingKind.DoubleColonFunctionArgumentLiteral => ForcedParameterizationDoubleColonFunctionArgumentLiteralRuleId,
         ForcedParameterizationFindingKind.LikePatternLiteral => ForcedParameterizationLikePatternLiteralRuleId,
         ForcedParameterizationFindingKind.TopOrPagingLiteral => ForcedParameterizationTopOrPagingLiteralRuleId,
         ForcedParameterizationFindingKind.SelectListLiteral => ForcedParameterizationSelectListLiteralRuleId,

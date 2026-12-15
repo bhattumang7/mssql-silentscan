@@ -519,7 +519,7 @@ public static partial class DynamicSqlPipeline
         accumulator.Findings.Add(new DynamicSqlFinding(
             script.CallSite.SourcePath, script.CallSite.Line, script.CallSite.Column, outcome, reason));
 
-        DetectPlanPerValue(isForced, script, innerParseResult, elisionMap is null ? placeholders : null, callSiteVariants, map, accumulator);
+        DetectPlanPerValue(isForced, context.Catalog, script, innerParseResult, elisionMap is null ? placeholders : null, callSiteVariants, map, accumulator);
 
         var tier1Ledger = new SkipLedger();
         var (innerTier1Findings, innerTemporalFindings) = NonSargablePredicateScanner.ScanFull(
@@ -677,10 +677,12 @@ public static partial class DynamicSqlPipeline
     }
 
     private static void DetectPlanPerValue(
-        bool isForced, DynamicSqlScript script, SqlParseResult innerParseResult, IReadOnlyList<PlaceholderOccurrence>? placeholders,
+        bool isForced, DatabaseCatalog catalog, DynamicSqlScript script, SqlParseResult innerParseResult, IReadOnlyList<PlaceholderOccurrence>? placeholders,
         IReadOnlyList<IReadOnlyList<(int Offset, string Value)>> callSiteVariants, Func<int, int, SourceSpan> map, ResultAccumulator accumulator)
     {
-        if (isForced)
+        var forcedApplies = isForced
+            && !(script.Scope.ProcScope is { } module && catalog.TryGetModuleUsesAnsiNulls(module, out var usesAnsiNulls) && !usesAnsiNulls);
+        if (forcedApplies)
         {
             DetectForcedParameterizationGaps(script, innerParseResult, placeholders, map, accumulator);
         }
