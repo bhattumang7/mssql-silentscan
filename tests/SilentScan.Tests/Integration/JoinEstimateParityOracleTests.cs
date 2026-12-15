@@ -42,6 +42,8 @@ public sealed class JoinEstimateParityOracleTests : IAsyncLifetime
         CREATE TABLE dbo.NullB (K INT NULL);
         CREATE TABLE dbo.GuessA (X INT NOT NULL, Z INT NOT NULL);
         CREATE TABLE dbo.GuessB (X INT NOT NULL, Z INT NOT NULL);
+        CREATE TABLE dbo.IneqA (X INT NOT NULL, Z INT NOT NULL);
+        CREATE TABLE dbo.IneqB (X INT NOT NULL, Z INT NOT NULL);
         CREATE TABLE dbo.TinyA (X INT NOT NULL, Z INT NOT NULL);
         CREATE TABLE dbo.TinyB (X INT NOT NULL, Z INT NOT NULL);
         GO
@@ -65,6 +67,12 @@ public sealed class JoinEstimateParityOracleTests : IAsyncLifetime
         INSERT dbo.GuessA SELECT n % 300, n % 50 FROM N;
         WITH N AS (SELECT TOP (1000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
         INSERT dbo.GuessB SELECT n % 200, n % 30 FROM N;
+        WITH N AS (SELECT TOP (3000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+        INSERT dbo.IneqA SELECT n % 300, n % 50 FROM N;
+        WITH N AS (SELECT TOP (1000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+        INSERT dbo.IneqB SELECT n % 200, n % 30 FROM N;
+        CREATE STATISTICS ST_IneqA ON dbo.IneqA (X) WITH FULLSCAN;
+        CREATE STATISTICS ST_IneqB ON dbo.IneqB (X) WITH FULLSCAN;
         INSERT dbo.TinyA SELECT TOP (5) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)), 1 FROM sys.all_objects;
         INSERT dbo.TinyB SELECT TOP (8) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)), 1 FROM sys.all_objects;
         GO
@@ -146,6 +154,68 @@ public sealed class JoinEstimateParityOracleTests : IAsyncLifetime
         var catalog = await new LiveCatalogReader(connStr).ReadAsync();
         var hinted = $"{sql} OPTION (RECOMPILE, USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_{compatibilityLevel}'));";
         var server = await ServerRowsAsync(connStr, hinted);
+        var ours = OurJoinRows(sql, catalog, CardinalityModelOptions.New(compatibilityLevel));
+        Assert.InRange(ours, server * 0.97 - 0.01, server * 1.03 + 0.01);
+    }
+
+    [Theory(Skip = "The legacy cardinality estimator uses different guess selectivities that are not yet modelled")]
+    [InlineData(110, "SELECT 1 AS c FROM dbo.GuessA a WHERE EXISTS (SELECT 1 FROM dbo.GuessB b WHERE a.X + b.X = 5)")]
+    [InlineData(110, "SELECT 1 AS c FROM dbo.GuessA a WHERE NOT EXISTS (SELECT 1 FROM dbo.GuessB b WHERE a.X + b.X = 5)")]
+    [InlineData(110, "SELECT 1 AS c FROM dbo.GuessA a WHERE EXISTS (SELECT 1 FROM dbo.GuessB b WHERE a.X + b.X < 5)")]
+    [InlineData(110, "SELECT 1 AS c FROM dbo.GuessA a WHERE NOT EXISTS (SELECT 1 FROM dbo.GuessB b WHERE a.X + b.X < 5)")]
+    [InlineData(110, "SELECT 1 AS c FROM dbo.GuessA a INNER JOIN dbo.GuessB b ON a.X + b.X < 5")]
+    public async Task LegacyGuessJoinEstimateMatchesServer(int compatibilityLevel, string sql)
+    {
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var hinted = $"{sql} OPTION (RECOMPILE, USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_{compatibilityLevel}'));";
+        var server = await ServerRowsAsync(connStr, hinted);
+        var ours = OurJoinRows(sql, catalog, CardinalityModelOptions.New(compatibilityLevel));
+        Assert.InRange(ours, server * 0.97 - 0.01, server * 1.03 + 0.01);
+    }
+
+    [Theory(Skip = "Join estimate over filtered inputs is not yet modelled to the server's value")]
+    [InlineData("SELECT 1 AS c FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE a.Z < 10 AND b.Z < 5", false)]
+    [InlineData("SELECT 1 AS c FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE a.Z < 10 AND b.Z < 5", true)]
+    [InlineData("SELECT 1 AS c FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE a.X < 100 AND b.Z < 5", true)]
+    [InlineData("SELECT 1 AS c FROM dbo.IneqA a WHERE a.Z < 10 AND EXISTS (SELECT 1 FROM dbo.IneqB b WHERE b.Z < 5 AND a.X = b.X)", false)]
+    [InlineData("SELECT 1 AS c FROM dbo.IneqA a WHERE a.Z < 10 AND EXISTS (SELECT 1 FROM dbo.IneqB b WHERE b.Z < 5 AND a.X = b.X)", true)]
+    [InlineData("SELECT 1 AS c FROM dbo.IneqA a WHERE a.Z < 10 AND NOT EXISTS (SELECT 1 FROM dbo.IneqB b WHERE b.Z < 5 AND a.X = b.X)", false)]
+    [InlineData("SELECT 1 AS c FROM dbo.IneqA a WHERE a.Z < 10 AND NOT EXISTS (SELECT 1 FROM dbo.IneqB b WHERE b.Z < 5 AND a.X = b.X)", true)]
+    [InlineData("SELECT 1 AS c FROM dbo.IneqA a LEFT JOIN dbo.IneqB b ON a.X = b.X AND b.Z < 5 WHERE a.Z < 10", false)]
+    [InlineData("SELECT 1 AS c FROM dbo.IneqA a LEFT JOIN dbo.IneqB b ON a.X = b.X AND b.Z < 5 WHERE a.Z < 10", true)]
+    public async Task FilteredJoinEstimateMatchesServer(string sql, bool assumeJoinPredicateDependsOnFilters)
+    {
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var hint = assumeJoinPredicateDependsOnFilters ? ", USE HINT('ASSUME_JOIN_PREDICATE_DEPENDS_ON_FILTERS')" : string.Empty;
+        var server = await ServerRowsAsync(connStr, $"{sql} OPTION (RECOMPILE{hint});");
+        var model = CardinalityModelOptions.New(170) with { AssumeJoinPredicateDependsOnFilters = assumeJoinPredicateDependsOnFilters };
+        var ours = OurJoinRows(sql, catalog, model);
+        Assert.InRange(ours, server * 0.97 - 0.01, server * 1.03 + 0.01);
+    }
+
+    [Theory(Skip = "Inequality joins over histograms are estimated with a different formula than the server's step-by-step combination")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X < b.X")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.IneqA a WHERE EXISTS (SELECT 1 FROM dbo.IneqB b WHERE a.X < b.X)")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.IneqA a WHERE NOT EXISTS (SELECT 1 FROM dbo.IneqB b WHERE a.X < b.X)")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X <= b.X")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.IneqA a WHERE EXISTS (SELECT 1 FROM dbo.IneqB b WHERE a.X <= b.X)")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.IneqA a WHERE NOT EXISTS (SELECT 1 FROM dbo.IneqB b WHERE a.X <= b.X)")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X > b.X")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.IneqA a WHERE EXISTS (SELECT 1 FROM dbo.IneqB b WHERE a.X > b.X)")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.IneqA a WHERE NOT EXISTS (SELECT 1 FROM dbo.IneqB b WHERE a.X > b.X)")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X >= b.X")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.IneqA a WHERE EXISTS (SELECT 1 FROM dbo.IneqB b WHERE a.X >= b.X)")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.IneqA a WHERE NOT EXISTS (SELECT 1 FROM dbo.IneqB b WHERE a.X >= b.X)")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X <> b.X")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.IneqA a WHERE EXISTS (SELECT 1 FROM dbo.IneqB b WHERE a.X <> b.X)")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.IneqA a WHERE NOT EXISTS (SELECT 1 FROM dbo.IneqB b WHERE a.X <> b.X)")]
+    public async Task HistogramInequalityJoinEstimateMatchesServer(int compatibilityLevel, string sql)
+    {
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var server = await ServerRowsAsync(connStr, $"{sql} OPTION (RECOMPILE, USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_{compatibilityLevel}'));");
         var ours = OurJoinRows(sql, catalog, CardinalityModelOptions.New(compatibilityLevel));
         Assert.InRange(ours, server * 0.97 - 0.01, server * 1.03 + 0.01);
     }
