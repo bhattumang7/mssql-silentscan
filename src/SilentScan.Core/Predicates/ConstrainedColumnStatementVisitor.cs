@@ -1,6 +1,8 @@
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 using SilentScan.Core.Catalog;
 using SilentScan.Core.Lineage;
+using SilentScan.Core.Optimizer.Algebrizer;
+using SilentScan.Core.Optimizer.Ir;
 using SilentScan.Core.Predicates.Normalization;
 
 namespace SilentScan.Core.Predicates;
@@ -29,7 +31,34 @@ internal abstract class ConstrainedColumnStatementVisitor(string sourcePath, Dat
 
     protected string SourcePath { get; } = sourcePath;
 
+    private readonly Stack<bool> _emptySelects = new();
+
     protected abstract void InspectStatement(ConstrainedStatement statement);
+
+    public virtual void OnEnterSelectStatementScope(SelectStatement node, ModuleWalker walker) =>
+        _emptySelects.Push(NormalizesToNoRows(node, walker));
+
+    public virtual void OnLeaveSelectStatementScope(SelectStatement node, ModuleWalker walker)
+    {
+        if (_emptySelects.Count > 0)
+        {
+            _emptySelects.Pop();
+        }
+    }
+
+    protected bool IsProvablyEmpty(ConstrainedStatement statement) =>
+        statement.WhereConditionIsUnsatisfiable()
+        || (statement.Node is TSqlStatement tsqlStatement
+            ? NormalizesToNoRows(tsqlStatement, statement.Walker)
+            : _emptySelects.Count > 0 && _emptySelects.Peek());
+
+    private bool NormalizesToNoRows(TSqlStatement statement, ModuleWalker walker)
+    {
+        var bound = SqlAlgebrizer.Bind(statement, Catalog);
+        bound.ColRefs.VariableTypes = VariableTypes;
+        return bound.Root is not RelUnmodeled
+            && QueryNormalizer.Normalize(bound.Root, bound.ColRefs, Catalog, walker.LiteralBindingOf(statement)) is RelConstTableGet { RowCount: 0 };
+    }
 
     public void OnEnterQuerySpecificationScope(QuerySpecification node, ScopeChain scopeChain, ModuleWalker walker) =>
         Inspect(node.FromClause, node.WhereClause?.SearchCondition, node, walker);

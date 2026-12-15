@@ -1,8 +1,6 @@
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 using SilentScan.Core.Catalog;
 using SilentScan.Core.Lineage;
-using SilentScan.Core.Optimizer.Algebrizer;
-using SilentScan.Core.Optimizer.Ir;
 using SilentScan.Core.Parsing;
 
 namespace SilentScan.Core.Predicates;
@@ -37,9 +35,17 @@ public static class LaterKeyPredicatesResidualScanner
 
         public List<LaterKeyPredicatesResidualFinding> Findings { get; } = [];
 
-        public void OnEnterSelectStatementScope(SelectStatement node, ModuleWalker walker) => _selectHints.Push(node.OptimizerHints);
+        public override void OnEnterSelectStatementScope(SelectStatement node, ModuleWalker walker)
+        {
+            base.OnEnterSelectStatementScope(node, walker);
+            _selectHints.Push(node.OptimizerHints);
+        }
 
-        public void OnLeaveSelectStatementScope(SelectStatement node, ModuleWalker walker) => _selectHints.Pop();
+        public override void OnLeaveSelectStatementScope(SelectStatement node, ModuleWalker walker)
+        {
+            _selectHints.Pop();
+            base.OnLeaveSelectStatementScope(node, walker);
+        }
 
         public void OnEnterInsertStatementScope(InsertStatement node, ModuleWalker walker) => _selectHints.Push(node.OptimizerHints);
 
@@ -48,20 +54,9 @@ public static class LaterKeyPredicatesResidualScanner
         protected override void InspectStatement(ConstrainedStatement statement)
         {
             var hints = HintsOf(statement);
-            if (statement.WhereConditionIsUnsatisfiable() || hints.OfType<TableHintsOptimizerHint>().Any())
+            if (IsProvablyEmpty(statement) || hints.OfType<TableHintsOptimizerHint>().Any())
             {
                 return;
-            }
-
-            if (statement.Node is TSqlStatement tsqlStmt)
-            {
-                var bound = SqlAlgebrizer.Bind(tsqlStmt, Catalog);
-                bound.ColRefs.VariableTypes = VariableTypes;
-                if (bound.Root is not RelUnmodeled
-                    && QueryNormalizer.Normalize(bound.Root, bound.ColRefs, Catalog, statement.Walker.LiteralBindingOf(tsqlStmt)) is RelConstTableGet { RowCount: 0 })
-                {
-                    return;
-                }
             }
 
             var recompiles = hints.Any(hint => hint.HintKind == OptimizerHintKind.Recompile);

@@ -27,6 +27,7 @@ public sealed class ContradictionConsumerFixture : ScannedDatabaseFixture
 [Trait("Rule", FindingRuleIds.CatchAllPredicateRuleId)]
 [Trait("Rule", FindingRuleIds.CartesianJoinCommaJoinRuleId)]
 [Trait("Rule", FindingRuleIds.VerdictScanForcedRuleId)]
+[Trait("Rule", FindingRuleIds.IndexCoverageKeyLookupProneIndexRuleId)]
 public sealed class ContradictionConsumerEngineAgreementTests(ContradictionConsumerFixture fixture)
     : IClassFixture<ContradictionConsumerFixture>
 {
@@ -59,6 +60,8 @@ public sealed class ContradictionConsumerEngineAgreementTests(ContradictionConsu
             "SELECT x.n FROM dbo.Child x WHERE (@filter IS NULL OR x.a = @filter) AND {p}"),
         new("CommaJoin", FindingRuleIds.CartesianJoinCommaJoinRuleId,
             "SELECT x.n FROM dbo.Child x, dbo.Source s WHERE {p}"),
+        new("KeyLookup", FindingRuleIds.IndexCoverageKeyLookupProneIndexRuleId,
+            "SELECT x.n FROM dbo.Child x WHERE x.a = 1 AND {p}"),
         new("Verdict", "silentscan/verdict/",
             "SELECT x.n FROM dbo.Child x WHERE x.c = N'1.54' AND {p}"),
     ];

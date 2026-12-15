@@ -38,6 +38,10 @@ public static class IndexCoverageScanner
 
         protected override void InspectStatement(ConstrainedStatement statement)
         {
+            if (IsProvablyEmpty(statement))
+            {
+                return;
+            }
 
             var allReferencedColumns = new HashSet<(string Table, string Column)>(TableColumnKeyComparer.For(Catalog));
             var referenceVisitor = new BaseColumnResolver.ColumnReferenceCollector(
