@@ -44,6 +44,8 @@ public sealed class JoinEstimateParityOracleTests : IAsyncLifetime
         CREATE TABLE dbo.GuessB (X INT NOT NULL, Z INT NOT NULL);
         CREATE TABLE dbo.IneqA (X INT NOT NULL, Z INT NOT NULL);
         CREATE TABLE dbo.IneqB (X INT NOT NULL, Z INT NOT NULL);
+        CREATE TABLE dbo.WideA (X INT NOT NULL);
+        CREATE TABLE dbo.WideB (X INT NOT NULL);
         CREATE TABLE dbo.TinyA (X INT NOT NULL, Z INT NOT NULL);
         CREATE TABLE dbo.TinyB (X INT NOT NULL, Z INT NOT NULL);
         GO
@@ -73,6 +75,12 @@ public sealed class JoinEstimateParityOracleTests : IAsyncLifetime
         INSERT dbo.IneqB SELECT n % 200, n % 30 FROM N;
         CREATE STATISTICS ST_IneqA ON dbo.IneqA (X) WITH FULLSCAN;
         CREATE STATISTICS ST_IneqB ON dbo.IneqB (X) WITH FULLSCAN;
+        WITH N AS (SELECT TOP (4000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+        INSERT dbo.WideA SELECT n % 1000 FROM N;
+        WITH N AS (SELECT TOP (3000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+        INSERT dbo.WideB SELECT n % 900 FROM N;
+        CREATE STATISTICS ST_WideA ON dbo.WideA (X) WITH FULLSCAN;
+        CREATE STATISTICS ST_WideB ON dbo.WideB (X) WITH FULLSCAN;
         INSERT dbo.TinyA SELECT TOP (5) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)), 1 FROM sys.all_objects;
         INSERT dbo.TinyB SELECT TOP (8) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)), 1 FROM sys.all_objects;
         GO
@@ -200,11 +208,41 @@ public sealed class JoinEstimateParityOracleTests : IAsyncLifetime
         await AssertFilteredJoinMatchesServer(sql, assumeJoinPredicateDependsOnFilters);
     }
 
-    [Theory(Skip = "A filter on the join column needs the histogram interval truncation, which is not modelled to the server value yet")]
-    [InlineData("SELECT 1 AS c FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE a.X < 100 AND b.Z < 5", true)]
-    public async Task FilteredJoinPendingEstimateMatchesServer(string sql, bool assumeJoinPredicateDependsOnFilters)
+    [Theory]
+    [InlineData("SELECT 1 AS c FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE a.X < 100 AND b.X < 100 AND b.Z < 5", true)]
+    [InlineData("SELECT 1 AS c FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE a.X < 100 AND b.X < 100 AND b.Z < 5", false)]
+    [InlineData("SELECT 1 AS c FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE a.X >= 50 AND a.X < 300", true)]
+    [InlineData("SELECT 1 AS c FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE a.X < 20 AND b.X < 20 AND b.Z < 5", true)]
+    [InlineData("SELECT 1 AS c FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE a.X < 10 AND b.X < 10 AND b.Z < 2", true)]
+    [InlineData("SELECT 1 AS c FROM dbo.WideA a INNER JOIN dbo.WideB b ON a.X = b.X WHERE a.X < 503", true)]
+    [InlineData("SELECT 1 AS c FROM dbo.WideA a INNER JOIN dbo.WideB b ON a.X = b.X WHERE a.X > 247", true)]
+    [InlineData("SELECT 1 AS c FROM dbo.WideA a INNER JOIN dbo.WideB b ON a.X = b.X WHERE a.X >= 113", true)]
+    [InlineData("SELECT 1 AS c FROM dbo.WideA a INNER JOIN dbo.WideB b ON a.X = b.X WHERE a.X <= 677", true)]
+    [InlineData("SELECT 1 AS c FROM dbo.WideA a INNER JOIN dbo.WideB b ON a.X = b.X WHERE a.X < 2", true)]
+    [InlineData("SELECT 1 AS c FROM dbo.WideA a INNER JOIN dbo.WideB b ON a.X = b.X WHERE a.X < 6", true)]
+    [InlineData("SELECT 1 AS c FROM dbo.WideA a INNER JOIN dbo.WideB b ON a.X = b.X WHERE a.X > 896", true)]
+    [InlineData("SELECT 1 AS c FROM dbo.WideA a INNER JOIN dbo.WideB b ON a.X = b.X WHERE a.X > 880", true)]
+    public async Task FilteredJoinOnConstrainedJoinColumnEstimateMatchesServer(string sql, bool assumeJoinPredicateDependsOnFilters)
     {
         await AssertFilteredJoinMatchesServer(sql, assumeJoinPredicateDependsOnFilters);
+    }
+
+    [Theory]
+    [InlineData("SELECT 1 AS c FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE a.X < 100 AND b.Z < 5", true)]
+    [InlineData("SELECT 1 AS c FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE a.X < 100 AND b.Z < 5", false)]
+    [InlineData("SELECT 1 AS c FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE a.X > 100 AND b.Z < 5", true)]
+    public async Task FilteredJoinWithRangeImpliedOnOtherSideIsDeclined(string sql, bool assumeJoinPredicateDependsOnFilters)
+    {
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var hint = assumeJoinPredicateDependsOnFilters ? ", USE HINT('ASSUME_JOIN_PREDICATE_DEPENDS_ON_FILTERS')" : string.Empty;
+        var server = await ServerRowsAsync(connStr, $"{sql} OPTION (RECOMPILE{hint});");
+        var explicitSql = sql.Replace("b.Z < 5", sql.Contains("a.X > 100", StringComparison.Ordinal) ? "b.X > 100 AND b.Z < 5" : "b.X < 100 AND b.Z < 5", StringComparison.Ordinal);
+        var explicitServer = await ServerRowsAsync(connStr, $"{explicitSql} OPTION (RECOMPILE{hint});");
+        Assert.InRange(server, explicitServer * 0.97 - 0.01, explicitServer * 1.03 + 0.01);
+        var model = CardinalityModelOptions.New(170) with { AssumeJoinPredicateDependsOnFilters = assumeJoinPredicateDependsOnFilters };
+        var declined = Assert.Throws<InvalidOperationException>(() => OurJoinRows(sql, catalog, model));
+        Assert.Contains("implied on the other side", declined.Message);
     }
 
     private async Task AssertFilteredJoinMatchesServer(string sql, bool assumeJoinPredicateDependsOnFilters)

@@ -494,7 +494,7 @@ public static class JoinCeCalculator
     private static TypeInference.SqlType? ColumnType(ColRefStatInfo info) =>
         info.SourceTable?.Columns.FirstOrDefault(c => string.Equals(c.Name, info.ColumnName, StringComparison.OrdinalIgnoreCase))?.Type;
 
-    private static WalkHistogram? BuildRangeJoinHistogram(ColRefStatInfo? info, EngineStatsState stats, bool munge)
+    private static WalkHistogram? BuildRangeJoinHistogram(ColRefStatInfo? info, EngineStatsState stats, bool munge, int compatibilityLevel)
     {
         if (info?.LeadingStats is not { HistogramSteps.Count: > 0 } stat
             || info.SourceTable is null)
@@ -503,7 +503,14 @@ public static class JoinCeCalculator
         }
 
         var histogram = WalkHistogram.Build(stat, ColumnType(info));
-        if (histogram is null || Math.Abs(stats.RowCount - stats.BaseRowCount) <= 0.5)
+        if (histogram is null)
+        {
+            return null;
+        }
+
+        var domain = stats.Constraints.GetDomain(info.ColRef);
+        var constrained = !HasNoValueConstraint(domain);
+        if (!constrained && Math.Abs(stats.RowCount - stats.BaseRowCount) <= 0.5)
         {
             return histogram;
         }
@@ -511,17 +518,119 @@ public static class JoinCeCalculator
         if (!stats.IsFilteredLeaf
             || stats.FilteredStats.Count > 0
             || stats.RowCount <= 0.0
-            || !HasNoValueConstraint(stats.Constraints.GetDomain(info.ColRef))
             || stats.Constraints.Comparisons.ContainsKey(info.ColRef))
         {
             return null;
         }
 
-        return munge ? histogram.Munged(stats.RowCount / stats.BaseRowCount) : histogram;
+        IReadOnlyList<IntervalElement>? elements = null;
+        if (constrained && !TryIntervalElements(domain, out elements))
+        {
+            return null;
+        }
+
+        var source = histogram;
+        if (munge)
+        {
+            var probability = stats.BaseRowCount > 0.0 ? EngineHistogramJoinWalk.Clamp(stats.RowCount / stats.BaseRowCount) : 0.0;
+            var own = 1.0;
+            if (constrained)
+            {
+                if (!EngineHistogramIntervalFilter.TryFilter(histogram, elements!, compatibilityLevel, out var ownHistogram))
+                {
+                    return null;
+                }
+
+                if (ownHistogram is not null && histogram.TotalRows > 0.0)
+                {
+                    own = EngineHistogramJoinWalk.Clamp(own * EngineHistogramJoinWalk.Clamp(ownHistogram.TotalRows / histogram.TotalRows));
+                }
+            }
+
+            if (own > 0.0)
+            {
+                probability = Math.Min(EngineHistogramJoinWalk.Clamp(probability / own), 1.0);
+            }
+
+            source = probability >= 1.0 ? histogram : histogram.Munged(probability);
+            if (source is null)
+            {
+                return null;
+            }
+        }
+
+        if (!constrained)
+        {
+            return source;
+        }
+
+        if (!EngineHistogramIntervalFilter.TryFilter(source, elements!, compatibilityLevel, out var filtered)
+            || filtered is null
+            || filtered.TotalRows <= 0.0)
+        {
+            return null;
+        }
+
+        return filtered;
+    }
+
+    private static bool TryIntervalElements(ConstraintDomain domain, out IReadOnlyList<IntervalElement>? elements)
+    {
+        elements = null;
+        if (domain.Intervals.Count != 1)
+        {
+            return false;
+        }
+
+        var interval = domain.Intervals[0];
+        var list = new List<IntervalElement>();
+        if (!interval.Low.IsNegativeInfinity)
+        {
+            if (!TryIntegerBound(interval.Low, out var low))
+            {
+                return false;
+            }
+
+            list.Add(new IntervalElement(low, interval.Low.IsInclusive ? EngineHistogramIntervalFilter.GreaterThanOrEqual : EngineHistogramIntervalFilter.GreaterThan));
+        }
+
+        if (!interval.High.IsPositiveInfinity)
+        {
+            if (!TryIntegerBound(interval.High, out var high))
+            {
+                return false;
+            }
+
+            list.Add(new IntervalElement(high, interval.High.IsInclusive ? EngineHistogramIntervalFilter.LessThanOrEqual : EngineHistogramIntervalFilter.LessThan));
+        }
+
+        elements = list;
+        return list.Count > 0;
+    }
+
+    private static bool TryIntegerBound(ConstraintBound bound, out long value)
+    {
+        value = 0;
+        if (bound.NumericValue is not { } numeric
+            || numeric != decimal.Truncate(numeric)
+            || numeric < long.MinValue
+            || numeric > long.MaxValue)
+        {
+            return false;
+        }
+
+        value = (long)numeric;
+        return true;
     }
 
     private static bool HasNoValueConstraint(ConstraintDomain domain) =>
         domain.Intervals.Count == 1 && domain.Intervals[0].Low.IsNegativeInfinity && domain.Intervals[0].High.IsPositiveInfinity;
+
+    private static bool LacksImpliedRange(EngineStatsState side, ColRefId sideCol, EngineStatsState other, ColRefId otherCol) =>
+        side.IsFilteredLeaf
+        && side.RowCount < side.BaseRowCount - 0.5
+        && HasNoValueConstraint(side.Constraints.GetDomain(sideCol))
+        && !HasNoValueConstraint(other.Constraints.GetDomain(otherCol));
 
     private static bool TryEstimateRangeJoinSelectivity(
         EngineStatsState leftStats,
@@ -546,11 +655,18 @@ public static class JoinCeCalculator
 
         leftStats.ColumnStats.TryGetValue(pred.LeftCol, out var lInfo);
         rightStats.ColumnStats.TryGetValue(pred.RightCol, out var rInfo);
+        if (pred.Operator == ComparisonOperator.Equal
+            && (LacksImpliedRange(leftStats, pred.LeftCol, rightStats, pred.RightCol)
+                || LacksImpliedRange(rightStats, pred.RightCol, leftStats, pred.LeftCol)))
+        {
+            throw new UnmodeledEstimateException("A range filter on one join column is implied on the other side's filtered input, which is not modelled.");
+        }
+
         var filteringJoin = actualKind is JoinKind.LeftSemi or JoinKind.RightSemi or JoinKind.LeftAntiSemi or JoinKind.RightAntiSemi;
         var leftExposedJoin = actualKind is JoinKind.LeftSemi or JoinKind.LeftAntiSemi;
         var assumeDependent = options.AssumeJoinPredicateDependsOnFilters;
-        var leftHist = BuildRangeJoinHistogram(lInfo, leftStats, assumeDependent || (filteringJoin && !leftExposedJoin));
-        var rightHist = BuildRangeJoinHistogram(rInfo, rightStats, assumeDependent || (filteringJoin && leftExposedJoin));
+        var leftHist = BuildRangeJoinHistogram(lInfo, leftStats, assumeDependent || (filteringJoin && !leftExposedJoin), options.EffectiveCompatibilityLevel);
+        var rightHist = BuildRangeJoinHistogram(rInfo, rightStats, assumeDependent || (filteringJoin && leftExposedJoin), options.EffectiveCompatibilityLevel);
         if (leftHist is null
             || rightHist is null
             || lInfo is null

@@ -1,0 +1,612 @@
+using System.Globalization;
+
+namespace SilentScan.Core.Optimizer.Engine.Cardinality;
+
+internal readonly record struct IntervalElement(object Value, int Code);
+
+internal static class EngineHistogramIntervalFilter
+{
+    public const int LessThan = 1;
+    public const int LessThanOrEqual = 3;
+    public const int GreaterThan = 4;
+    public const int GreaterThanOrEqual = 6;
+
+    private sealed class Boundary(WalkKey value, int index, double fraction, int kind)
+    {
+        public WalkKey Value { get; } = value;
+
+        public int Index { get; } = index;
+
+        public double Fraction { get; } = fraction;
+
+        public int Kind { get; } = kind;
+
+        public Boundary WithKind(int newKind) => new(Value, Index, Fraction, newKind);
+    }
+
+    private sealed class IntervalBuilder
+    {
+        public List<Boundary> List { get; } = [];
+
+        public Boundary? Latest { get; private set; }
+
+        public void Flush()
+        {
+            if (Latest is not null)
+            {
+                List.Add(Latest);
+            }
+
+            Latest = null;
+        }
+
+        public void Enqueue(Boundary incoming)
+        {
+            if (Latest is null)
+            {
+                Latest = incoming;
+                return;
+            }
+
+            if (CompareBoundaries(Latest, incoming) == 1)
+            {
+                List.Add(Latest);
+                Latest = incoming;
+                return;
+            }
+
+            var latestKind = (uint)Latest.Kind;
+            var kind = (uint)incoming.Kind;
+            switch (latestKind)
+            {
+                case 6:
+                    Latest = kind == 1 ? null : Latest.WithKind(kind - 2 < 2 ? 2 : 4);
+                    break;
+                case 2:
+                    if (((kind - 4) & 0xfffffffd) == 0)
+                    {
+                        Latest = Latest.WithKind(6);
+                    }
+
+                    break;
+                case 1:
+                    if (kind == 6)
+                    {
+                        Latest = null;
+                    }
+                    else
+                    {
+                        Latest = Latest.WithKind(kind == 2 ? 3 : 5);
+                    }
+
+                    break;
+                case 3:
+                    if (((kind - 4) & 0xfffffffd) == 0)
+                    {
+                        Latest = null;
+                    }
+
+                    break;
+                case 4:
+                    if (kind - 1 <= 2)
+                    {
+                        Latest = null;
+                    }
+
+                    break;
+                case 5:
+                    if (kind - 1 <= 2)
+                    {
+                        Latest = Latest.WithKind(1);
+                    }
+
+                    break;
+                default:
+                    if (kind == 0)
+                    {
+                        Latest = null;
+                    }
+                    else if (latestKind != kind)
+                    {
+                        Latest = Latest.WithKind((int)kind);
+                    }
+
+                    break;
+            }
+        }
+
+        public List<Boundary>? FinalizeBoundaries()
+        {
+            Flush();
+            return List.Count > 0 ? List : null;
+        }
+    }
+
+    private sealed class PlannedSteps
+    {
+        public double Sum { get; set; }
+
+        public double Last { get; set; }
+
+        public List<(WalkKey? Value, bool IncludePoint, double Width)> Pending { get; } = [];
+
+        public void Reset()
+        {
+            Sum = 0.0;
+            Last = 0.0;
+            Pending.Clear();
+        }
+    }
+
+    private sealed class Output
+    {
+        public (WalkKey Key, double Density, double Distinct, double Upper)? Min { get; set; }
+
+        public List<WalkStep> Steps { get; } = [];
+    }
+
+    public static bool TryFilter(
+        WalkHistogram hist,
+        IReadOnlyList<IntervalElement> elements,
+        int compatibilityLevel,
+        out WalkHistogram? result)
+    {
+        result = null;
+        if (hist.Kind != WalkKeyKind.Numeric
+            || !IsIntegral(hist.MinKey.Value)
+            || hist.Steps.Length == 0)
+        {
+            return false;
+        }
+
+        foreach (var element in elements)
+        {
+            if (!IsIntegral(element.Value) || element.Code is not (LessThan or LessThanOrEqual or GreaterThan or GreaterThanOrEqual))
+            {
+                return false;
+            }
+        }
+
+        if (!TryTranslate(hist, elements, compatibilityLevel, out var boundaries, out var supported) || !supported)
+        {
+            return false;
+        }
+
+        if (boundaries is { Count: 0 })
+        {
+            result = hist;
+            return true;
+        }
+
+        var output = new Output();
+        if (boundaries is not null)
+        {
+            Truncate(hist, boundaries, output);
+        }
+
+        if (output.Min is null)
+        {
+            if (output.Steps.Count > 0)
+            {
+                return false;
+            }
+
+            result = new WalkHistogram(hist.MinKey, 0.0, 0.0, 0.0, [], 0.0, 0.0, 0.0, hist.Kind);
+            return true;
+        }
+
+        var min = output.Min.Value;
+        result = new WalkHistogram(min.Key, min.Density, min.Distinct, min.Upper, output.Steps.ToArray(), 0.0, 0.0, 0.0, hist.Kind);
+        return true;
+    }
+
+    private static bool TryTranslate(
+        WalkHistogram hist,
+        IReadOnlyList<IntervalElement> elements,
+        int compatibilityLevel,
+        out List<Boundary>? boundaries,
+        out bool supported)
+    {
+        boundaries = null;
+        supported = true;
+        if (elements.Count == 0)
+        {
+            boundaries = [];
+            return true;
+        }
+
+        var last = elements[^1];
+        var first = elements[0];
+        IntervalElement? upper = (last.Code & 4) == 0 ? last : null;
+        IntervalElement? lower = (first.Code & 1) == 0 ? first : null;
+        var upperInclusive = upper is { } u && ((u.Code >> 1) & 1) == 1;
+        var lowerInclusive = lower is { } l && ((l.Code >> 1) & 1) == 1;
+        var upperMask = 4u;
+        if (!upperInclusive || !(hist.MinDensity > 0.0 && hist.MinDistinct > 0.0))
+        {
+            upperMask |= 2u;
+        }
+
+        var lowerMask = lowerInclusive ? 1u : 3u;
+        if (lower is { } lowBound && (lowerMask & Compare(hist.LastKey, Key(lowBound.Value))) != 0)
+        {
+            return true;
+        }
+
+        if (upper is { } highBound && (upperMask & Compare(hist.MinKey, Key(highBound.Value))) != 0)
+        {
+            return true;
+        }
+
+        var builder = new IntervalBuilder();
+        var startIndex = 0;
+        var seenAbove = false;
+        var open = true;
+        foreach (var element in elements)
+        {
+            var key = Key(element.Value);
+            var openAfter = ((element.Code >> 2) & 1) == 1;
+            if (!seenAbove)
+            {
+                var againstMin = Compare(key, hist.MinKey);
+                if (againstMin == 1)
+                {
+                    open = openAfter;
+                    continue;
+                }
+
+                if (againstMin == 2)
+                {
+                    if (element.Code == LessThan)
+                    {
+                        open = openAfter;
+                        continue;
+                    }
+
+                    supported = false;
+                    return true;
+                }
+
+                if (compatibilityLevel > 139)
+                {
+                    var againstLast = Compare(key, hist.LastKey);
+                    if (againstLast != 1 && (againstLast != 2 || element.Code == GreaterThan))
+                    {
+                        continue;
+                    }
+                }
+
+                seenAbove = true;
+            }
+
+            if (!TryLocate(hist, key, startIndex, out var index, out var fraction))
+            {
+                break;
+            }
+
+            if (index != 0)
+            {
+                startIndex = index - 1;
+            }
+
+            var boundaryValue = fraction == 1.0 ? (index == 0 ? hist.MinKey : hist.Steps[index - 1].Key) : key;
+            var startsRegion = index == 0 ? ((element.Code & 1) != 0 && (element.Code & 2) != 0) : (element.Code & 1) != 0;
+            if (builder.Latest is null && builder.List.Count == 0 && startsRegion)
+            {
+                builder.Enqueue(new Boundary(hist.MinKey, 0, 1.0, 6));
+            }
+
+            builder.Enqueue(new Boundary(boundaryValue, index, fraction, element.Code));
+            open = openAfter;
+        }
+
+        if (open)
+        {
+            var latest = builder.Latest ?? (builder.List.Count > 0 ? builder.List[^1] : null);
+            if (latest is not null && (latest.Index != 0 || (latest.Kind & 2) == 0))
+            {
+                var count = hist.Steps.Length;
+                builder.Enqueue(new Boundary(hist.LastKey, count, 1.0, 3));
+                boundaries = builder.FinalizeBoundaries();
+                if (boundaries is not null)
+                {
+                    return true;
+                }
+            }
+
+            boundaries = [];
+            return true;
+        }
+
+        boundaries = builder.FinalizeBoundaries();
+        return true;
+    }
+
+    private static bool TryLocate(WalkHistogram hist, WalkKey value, int startIndex, out int index, out double fraction)
+    {
+        index = 0;
+        fraction = 0.0;
+        var count = hist.Steps.Length;
+        if (count <= startIndex)
+        {
+            return false;
+        }
+
+        var found = false;
+        var low = startIndex;
+        var high = count - 1;
+        var againstLast = Compare(value, hist.Steps[count - 1].Key);
+        if (againstLast == 2)
+        {
+            found = true;
+            low = high;
+        }
+        else if (againstLast != 1)
+        {
+            return false;
+        }
+
+        while (high > low)
+        {
+            var mid = (high + low) >> 1;
+            var against = Compare(value, hist.Steps[mid].Key);
+            if (against == 1)
+            {
+                high = mid;
+            }
+            else if (against == 2)
+            {
+                low = mid;
+                high = mid;
+                found = true;
+            }
+            else
+            {
+                low = mid + 1;
+            }
+        }
+
+        fraction = found ? 1.0 : Interpolate(value, hist.Boundary(low), hist.Boundary(low + 1));
+        index = low + 1;
+        if (fraction <= 0.0)
+        {
+            index -= 1;
+            fraction = 1.0;
+        }
+
+        return true;
+    }
+
+    private static double Interpolate(WalkKey value, WalkKey low, WalkKey high)
+    {
+        if (value.CompareTo(low) < 0 || value.CompareTo(high) > 0)
+        {
+            return 0.5;
+        }
+
+        var lowValue = ToDouble(low);
+        var highValue = ToDouble(high);
+        var point = ToDouble(value);
+        if (highValue == lowValue)
+        {
+            return lowValue <= point ? 1.0 : 0.0;
+        }
+
+        var ratio = EngineHistogramJoinWalk.Clamp(
+            EngineHistogramJoinWalk.Clamp(point - lowValue) / EngineHistogramJoinWalk.Clamp(highValue - lowValue));
+        var bounded = ratio <= 1.0 ? ratio : 1.0;
+        return bounded >= 0.0 ? bounded : 0.0;
+    }
+
+    private static void Truncate(WalkHistogram hist, List<Boundary> boundaries, Output output)
+    {
+        var planned = new PlannedSteps();
+        var previous = 0;
+        foreach (var boundary in boundaries)
+        {
+            if (boundary.Index == 0)
+            {
+                if ((boundary.Kind & 2) != 0)
+                {
+                    output.Min = (hist.MinKey, hist.MinDensity, hist.MinDistinct, hist.MinDistinctUpper);
+                }
+                else if ((boundary.Kind & 4) != 0)
+                {
+                    output.Min = (hist.MinKey, 1.0, 0.0, 0.0);
+                }
+
+                continue;
+            }
+
+            if (previous < boundary.Index)
+            {
+                CommitSteps(planned, hist, output, previous, boundary.Index, (boundary.Kind & 1) != 0);
+                planned.Reset();
+            }
+
+            AddPlanned(planned, hist, boundary.Value, boundary.Index, boundary.Fraction, (boundary.Kind & 2) != 0, (boundary.Kind & 1) != 0);
+            previous = boundary.Index;
+        }
+
+        if (previous != 0)
+        {
+            CopyToHistogram(planned, output, hist.Steps[previous - 1], false);
+        }
+    }
+
+    private static void CommitSteps(PlannedSteps planned, WalkHistogram hist, Output output, int from, int to, bool wholeSteps)
+    {
+        if (from != 0)
+        {
+            CopyToHistogram(planned, output, hist.Steps[from - 1], wholeSteps);
+        }
+
+        if (!wholeSteps)
+        {
+            return;
+        }
+
+        while (from + 1 < to)
+        {
+            output.Steps.Add(hist.Steps[from]);
+            from++;
+        }
+    }
+
+    private static void AddPlanned(PlannedSteps planned, WalkHistogram hist, WalkKey value, int index, double fraction, bool includePoint, bool keepWidth)
+    {
+        var offset = EngineHistogramJoinWalk.Clamp(fraction - planned.Last);
+        var width = SubtractSingletonWidth(hist, offset, index - 1);
+        planned.Sum = EngineHistogramJoinWalk.Clamp(width + planned.Sum);
+        planned.Pending.Add((value, includePoint, keepWidth ? width : 0.0));
+        if (!(fraction <= planned.Last))
+        {
+            planned.Last = fraction;
+        }
+    }
+
+    private static double SubtractSingletonWidth(WalkHistogram hist, double offset, int stepIndex)
+    {
+        var high = stepIndex == -1 ? hist.MinKey : hist.Steps[stepIndex].Key;
+        var low = stepIndex == 0 ? hist.MinKey : hist.Steps[stepIndex - 1].Key;
+        var lowValue = ToDouble(low);
+        var highValue = ToDouble(high);
+        var singleton = 1.0;
+        if (lowValue < highValue)
+        {
+            singleton = EngineHistogramJoinWalk.Clamp(1.0 / EngineHistogramJoinWalk.Clamp(highValue - lowValue));
+        }
+
+        var width = EngineHistogramJoinWalk.Clamp(offset - singleton);
+        return width < 0.0 ? 0.0 : width;
+    }
+
+    private static void CopyToHistogram(PlannedSteps planned, Output output, WalkStep step, bool includeRemainder)
+    {
+        if (step.Rows <= 0.0)
+        {
+            if (!includeRemainder)
+            {
+                return;
+            }
+
+            if (output.Min is null)
+            {
+                output.Min = (step.Key, 1.0, 0.0, 0.0);
+                return;
+            }
+
+            output.Steps.Add(step);
+            return;
+        }
+
+        var distinctBasis = step.Rows < 1.0 ? step.Rows : step.Distinct;
+        var rowsPerValue = EngineHistogramJoinWalk.Clamp(step.Rows / distinctBasis);
+        var distinctRatio = EngineHistogramJoinWalk.Clamp(distinctBasis / step.DistinctUpper);
+        var count = (double)planned.Pending.Count;
+        double singletonRows;
+        double scale;
+        if (count < step.DistinctUpper)
+        {
+            var remaining = EngineHistogramJoinWalk.Clamp(step.DistinctUpper - count);
+            var span = EngineHistogramJoinWalk.Clamp(1.0 - planned.Last) + planned.Sum;
+            singletonRows = 1.0;
+            if (double.IsNaN(span))
+            {
+                scale = 0.0;
+            }
+            else
+            {
+                span = Math.Min(span, double.MaxValue);
+                scale = span <= 0.0 ? 0.0 : EngineHistogramJoinWalk.Clamp(remaining / span);
+            }
+        }
+        else
+        {
+            singletonRows = EngineHistogramJoinWalk.Clamp(step.DistinctUpper / count);
+            scale = 0.0;
+        }
+
+        for (var i = 0; i <= planned.Pending.Count; i++)
+        {
+            WalkKey? value;
+            bool includePoint;
+            double width;
+            if (i < planned.Pending.Count)
+            {
+                (value, includePoint, width) = planned.Pending[i];
+            }
+            else
+            {
+                if (!includeRemainder)
+                {
+                    return;
+                }
+
+                width = EngineHistogramJoinWalk.Clamp(1.0 - planned.Last);
+                if (!(width > 0.0))
+                {
+                    return;
+                }
+
+                value = null;
+                includePoint = false;
+            }
+
+            var distinctValues = EngineHistogramJoinWalk.Clamp(scale * width);
+            if (includePoint)
+            {
+                distinctValues = EngineHistogramJoinWalk.Clamp(singletonRows + distinctValues);
+            }
+
+            var key = value ?? step.Key;
+            if (output.Min is null)
+            {
+                var upper = Math.Min(distinctValues, 1.0);
+                var distinct = EngineHistogramJoinWalk.Clamp(distinctRatio * upper);
+                var density = rowsPerValue;
+                if (density < 1.0)
+                {
+                    distinct = EngineHistogramJoinWalk.Clamp(distinct * density);
+                    upper = EngineHistogramJoinWalk.Clamp(upper * density);
+                    density = 1.0;
+                }
+
+                output.Min = (key, density, distinct, upper <= 0.0 ? distinct : upper);
+            }
+            else
+            {
+                var distinct = EngineHistogramJoinWalk.Clamp(distinctRatio * distinctValues);
+                var rows = EngineHistogramJoinWalk.Clamp(rowsPerValue * EngineHistogramJoinWalk.Clamp(distinctRatio * distinctValues));
+                output.Steps.Add(new WalkStep(key, rows, distinct, distinctValues <= 0.0 ? distinct : distinctValues));
+            }
+        }
+    }
+
+    private static uint CompareBoundaries(Boundary latest, Boundary incoming)
+    {
+        if (latest.Index < incoming.Index)
+        {
+            return 1u;
+        }
+
+        if (incoming.Index < latest.Index)
+        {
+            return 4u;
+        }
+
+        return Compare(latest.Value, incoming.Value);
+    }
+
+    private static uint Compare(WalkKey left, WalkKey right)
+    {
+        var order = left.CompareTo(right);
+        return order < 0 ? 1u : order > 0 ? 4u : 2u;
+    }
+
+    private static WalkKey Key(object value) => new(value, 0);
+
+    private static bool IsIntegral(object value) => value is byte or short or int or long;
+
+    private static double ToDouble(WalkKey key) => Convert.ToDouble(key.Value, CultureInfo.InvariantCulture);
+}

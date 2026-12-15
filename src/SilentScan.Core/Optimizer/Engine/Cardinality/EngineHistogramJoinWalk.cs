@@ -32,7 +32,7 @@ internal enum WalkKeyKind
 
 internal sealed class WalkHistogram
 {
-    private WalkHistogram(
+    internal WalkHistogram(
         WalkKey minKey,
         double minDensity,
         double minDistinct,
