@@ -2373,7 +2373,7 @@ public static class TypedPredicateExtractor
             }
 
             var trimmedLeadingPercent = content.TrimStart('%');
-            return !trimmedLeadingPercent.All(c => c == ' ');
+            return trimmedLeadingPercent != " ";
         }
 
         private PredicateOperand ResolvePredicateOperand(ScalarExpression expression, ScopeChain scopeChain, ModuleWalker walker)

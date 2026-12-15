@@ -1956,6 +1956,19 @@ public sealed class TypedPredicateExtractorTests
         Assert.Equal(fires, ExtractAnsiPaddingMismatch(isAnsiPadded: false, sql).Count == 1);
     }
 
+    [Theory]
+    [InlineData("' '", false)]
+    [InlineData("'% '", false)]
+    [InlineData("'%% '", false)]
+    [InlineData("'  '", true)]
+    [InlineData("'%  '", true)]
+    [InlineData("' % '", true)]
+    [InlineData("'a '", true)]
+    public void Extract_NonPaddedColumnLikeBlankPattern_FiresOnlyWhereNoStoredValueCanEndInTheBlanks(string pattern, bool fires)
+    {
+        Assert.Equal(fires, ExtractAnsiPaddingMismatch(isAnsiPadded: false, $"SELECT 1 FROM dbo.Customers WHERE Code LIKE {pattern};").Count == 1);
+    }
+
     [Fact]
     public void Extract_NonPaddedColumnLikePatternEndingInWildcardAfterSpace_NeverFires()
     {
