@@ -2,6 +2,7 @@ using Microsoft.SqlServer.TransactSql.ScriptDom;
 using SilentScan.Core.Catalog;
 using SilentScan.Core.Lineage;
 using SilentScan.Core.Parsing;
+using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Predicates;
 
@@ -35,8 +36,11 @@ public static class DynamicDataMaskingScanner
 
         private readonly Dictionary<OrderByClause, IList<SelectElement>> _selectListsByOrderBy = [];
 
+        private readonly Dictionary<QuerySpecification, ScopeChain> _scopesBySpecification = [];
+
         public void OnEnterQuerySpecificationScope(QuerySpecification node, ScopeChain scopeChain, ModuleWalker walker)
         {
+            _scopesBySpecification[node] = scopeChain;
             if (node.OrderByClause is { } orderBy)
             {
                 _selectListsByOrderBy[orderBy] = node.SelectElements;
@@ -93,7 +97,7 @@ public static class DynamicDataMaskingScanner
             var sink = new HashSet<(string Table, string Column)>(TableColumnKeyComparer.For(catalog));
             expression.Accept(new BaseColumnResolver.ColumnReferenceCollector(sourcePath, scopeChain, sink, catalog, valuePositionsOnly: true));
 
-            if (PassThroughLeaves(expression) is { } leaves && DistinctMaskFunctionCount(leaves, scopeChain, walker) <= 1)
+            if (PassThroughLeaves(expression, ColumnTypeResolver(scopeChain, walker)) is { } leaves && DistinctMaskFunctionCount(leaves, scopeChain, walker) <= 1)
             {
                 return;
             }
@@ -105,6 +109,69 @@ public static class DynamicDataMaskingScanner
                 {
                     Report(node, table, catalogColumn, "SELECT list expression", DynamicDataMaskingFindingKind.ComputedExpressionCollapse);
                 }
+            }
+        }
+
+        public void OnLeaveSelectStatementScope(SelectStatement node, ModuleWalker walker)
+        {
+            var branches = new List<QuerySpecification>();
+            if (node.QueryExpression is not BinaryQueryExpression || !CollectUnionBranches(node.QueryExpression, branches))
+            {
+                return;
+            }
+
+            var width = branches.Min(b => b.SelectElements.Count);
+            for (var position = 0; position < width; position++)
+            {
+                InspectUnionPosition(branches, position, walker);
+            }
+        }
+
+        private static bool CollectUnionBranches(QueryExpression expression, List<QuerySpecification> branches)
+        {
+            switch (expression)
+            {
+                case QuerySpecification specification:
+                    branches.Add(specification);
+                    return true;
+                case QueryParenthesisExpression parenthesis:
+                    return CollectUnionBranches(parenthesis.QueryExpression, branches);
+                case BinaryQueryExpression { BinaryQueryExpressionType: BinaryQueryExpressionType.Union } union:
+                    return CollectUnionBranches(union.FirstQueryExpression, branches) && CollectUnionBranches(union.SecondQueryExpression, branches);
+                default:
+                    return false;
+            }
+        }
+
+        private void InspectUnionPosition(List<QuerySpecification> branches, int position, ModuleWalker walker)
+        {
+            var resolved = new List<(SelectScalarExpression Element, string Table, CatalogColumn Column)>();
+            foreach (var branch in branches)
+            {
+                if (branch.SelectElements[position] is not SelectScalarExpression element
+                    || !_scopesBySpecification.TryGetValue(branch, out var scopeChain)
+                    || PassThroughLeaves(element.Expression, ColumnTypeResolver(scopeChain, walker)) is not { } leaves)
+                {
+                    return;
+                }
+
+                foreach (var leaf in leaves)
+                {
+                    if (walker.ResolveCatalogColumn(leaf, scopeChain) is { Column.IsMasked: true } masked)
+                    {
+                        resolved.Add((element, masked.TableQualifiedName, masked.Column));
+                    }
+                }
+            }
+
+            if (resolved.Select(r => r.Column.MaskingFunctionName ?? "default").Distinct(StringComparer.Ordinal).Count() <= 1)
+            {
+                return;
+            }
+
+            foreach (var (element, table, column) in resolved)
+            {
+                Report(element, table, column, "UNION output column", DynamicDataMaskingFindingKind.ComputedExpressionCollapse);
             }
         }
 
@@ -127,13 +194,22 @@ public static class DynamicDataMaskingScanner
             return functions.Count;
         }
 
-        private static List<ColumnReferenceExpression>? PassThroughLeaves(ScalarExpression expression)
+        private static Func<ColumnReferenceExpression, SqlType?> ColumnTypeResolver(ScopeChain scopeChain, ModuleWalker walker) =>
+            column => walker.ResolveCatalogColumn(column, scopeChain)?.Column.Type;
+
+        private List<ColumnReferenceExpression>? PassThroughLeaves(ScalarExpression expression, Func<ColumnReferenceExpression, SqlType?> columnType)
         {
             var leaves = new List<ColumnReferenceExpression>();
-            return CollectPassThroughLeaves(expression, leaves) ? leaves : null;
+            return CollectPassThroughLeaves(expression, leaves, columnType) ? leaves : null;
         }
 
-        private static bool CollectPassThroughLeaves(ScalarExpression? expression, List<ColumnReferenceExpression> leaves)
+        private bool IsIdentityConversion(ScalarExpression? operand, DataTypeReference? target, Func<ColumnReferenceExpression, SqlType?> columnType) =>
+            Unwrap(operand) is ColumnReferenceExpression { ColumnType: not ColumnType.Wildcard } column
+            && columnType(column) is { } declared
+            && SqlTypeReferenceResolver.Resolve(target!, columnCollation: null, catalog.TypeAliases) is { } converted
+            && declared with { Collation = null } == converted with { Collation = null };
+
+        private bool CollectPassThroughLeaves(ScalarExpression? expression, List<ColumnReferenceExpression> leaves, Func<ColumnReferenceExpression, SqlType?> columnType)
         {
             switch (Unwrap(expression))
             {
@@ -142,18 +218,22 @@ public static class DynamicDataMaskingScanner
                     return true;
                 case Literal or VariableReference:
                     return true;
+                case CastCall cast when IsIdentityConversion(cast.Parameter, cast.DataType, columnType):
+                    return CollectPassThroughLeaves(cast.Parameter, leaves, columnType);
+                case ConvertCall convert when convert.Style is null && IsIdentityConversion(convert.Parameter, convert.DataType, columnType):
+                    return CollectPassThroughLeaves(convert.Parameter, leaves, columnType);
                 case SearchedCaseExpression searched:
-                    return searched.WhenClauses.All(w => CollectPassThroughLeaves(w.ThenExpression, leaves))
-                        && (searched.ElseExpression is null || CollectPassThroughLeaves(searched.ElseExpression, leaves));
+                    return searched.WhenClauses.All(w => CollectPassThroughLeaves(w.ThenExpression, leaves, columnType))
+                        && (searched.ElseExpression is null || CollectPassThroughLeaves(searched.ElseExpression, leaves, columnType));
                 case SimpleCaseExpression simple:
-                    return simple.WhenClauses.All(w => CollectPassThroughLeaves(w.ThenExpression, leaves))
-                        && (simple.ElseExpression is null || CollectPassThroughLeaves(simple.ElseExpression, leaves));
+                    return simple.WhenClauses.All(w => CollectPassThroughLeaves(w.ThenExpression, leaves, columnType))
+                        && (simple.ElseExpression is null || CollectPassThroughLeaves(simple.ElseExpression, leaves, columnType));
                 case IIfCall iif:
-                    return CollectPassThroughLeaves(iif.ThenExpression, leaves) && CollectPassThroughLeaves(iif.ElseExpression, leaves);
+                    return CollectPassThroughLeaves(iif.ThenExpression, leaves, columnType) && CollectPassThroughLeaves(iif.ElseExpression, leaves, columnType);
                 case CoalesceExpression coalesce:
-                    return coalesce.Expressions.All(e => CollectPassThroughLeaves(e, leaves));
+                    return coalesce.Expressions.All(e => CollectPassThroughLeaves(e, leaves, columnType));
                 case NullIfExpression nullIf:
-                    return CollectPassThroughLeaves(nullIf.FirstExpression, leaves);
+                    return CollectPassThroughLeaves(nullIf.FirstExpression, leaves, columnType);
                 default:
                     return false;
             }

@@ -200,6 +200,12 @@ public sealed class DynamicDataMaskingOracleTests : OracleTestFixture
     [InlineData("UPPER(Mail)", true)]
     [InlineData("Mail + 'x'", true)]
     [InlineData("CAST(Mail AS VARCHAR(10))", true)]
+    [InlineData("CAST(Mail AS VARCHAR(60))", false)]
+    [InlineData("CONVERT(VARCHAR(60), Mail)", false)]
+    [InlineData("CAST(Mail AS VARCHAR(61))", true)]
+    [InlineData("CAST(Mail AS NVARCHAR(60))", true)]
+    [InlineData("COALESCE(CAST(Mail AS VARCHAR(60)), 'zz')", false)]
+    [InlineData("CAST(Mail AS VARCHAR(60)) + 'x'", true)]
     [InlineData("COALESCE(Mail, Tag)", true)]
     [InlineData("CASE WHEN Id = 1 THEN Mail ELSE Tag END", true)]
     [InlineData("CASE WHEN Id = 1 THEN UPPER(Mail) ELSE 'a' END", true)]
@@ -224,6 +230,38 @@ public sealed class DynamicDataMaskingOracleTests : OracleTestFixture
 
         Assert.Equal("aXXX@XXXX.com", direct);
         Assert.Equal(collapses, actual != direct);
+        Assert.Equal(
+            collapses,
+            scanned.Find<DynamicDataMaskingFinding>(nameof(DynamicDataMaskingScanner))
+                .Any(f => f.Kind == DynamicDataMaskingFindingKind.ComputedExpressionCollapse));
+    }
+
+    [Theory]
+    [InlineData("SELECT Mail AS V FROM dbo.MaskProbe WHERE Id = 1 UNION ALL SELECT Mail FROM dbo.MaskProbe WHERE Id = 1", false)]
+    [InlineData("SELECT Mail AS V FROM dbo.MaskProbe WHERE Id = 1 UNION SELECT Mail FROM dbo.MaskProbe WHERE Id = 1", false)]
+    [InlineData("SELECT Mail AS V FROM dbo.MaskProbe WHERE Id = 1 UNION ALL SELECT 'q'", false)]
+    [InlineData("SELECT Mail AS V FROM dbo.MaskProbe WHERE Id = 1 UNION ALL SELECT Tag FROM dbo.MaskProbe WHERE Id = 1", true)]
+    [InlineData("SELECT Mail AS V FROM dbo.MaskProbe WHERE Id = 1 UNION SELECT Tag FROM dbo.MaskProbe WHERE Id = 1", true)]
+    [InlineData("SELECT Tag AS V FROM dbo.MaskProbe WHERE Id = 1 UNION ALL SELECT Mail FROM dbo.MaskProbe WHERE Id = 1 UNION ALL SELECT Mail FROM dbo.MaskProbe WHERE Id = 1", true)]
+    [InlineData("SELECT Mail AS V FROM dbo.MaskProbe WHERE Id = 1 UNION ALL SELECT UPPER(Mail) FROM dbo.MaskProbe WHERE Id = 1", true)]
+    [InlineData("SELECT COALESCE(Mail, 'z') AS V FROM dbo.MaskProbe WHERE Id = 1 UNION ALL SELECT Mail FROM dbo.MaskProbe WHERE Id = 1", false)]
+    public async Task UnionShape_FlagsExactlyWhenTheEngineReplacesTheSourceMaskWithDefault(string query, bool collapses)
+    {
+        var scanned = await EngineAuthoritativeScan.ScanAsync($"{Ddl}\nGO\nCREATE PROCEDURE dbo.GetProbe AS {query};");
+        await using var connection = await OpenConnectionAsync();
+
+        var values = await RunAsLowPrivAsync(connection, query + ";", async reader =>
+        {
+            var rows = new List<string>();
+            while (await reader.ReadAsync())
+            {
+                rows.Add(reader.GetString(0));
+            }
+
+            return rows;
+        });
+
+        Assert.Equal(collapses, values.Any(v => v == "xxxx"));
         Assert.Equal(
             collapses,
             scanned.Find<DynamicDataMaskingFinding>(nameof(DynamicDataMaskingScanner))
