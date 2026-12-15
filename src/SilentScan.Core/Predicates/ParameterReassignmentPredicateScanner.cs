@@ -3,6 +3,7 @@ using SilentScan.Core.Common;
 using SilentScan.Core.Catalog;
 using SilentScan.Core.Lineage;
 using SilentScan.Core.Parsing;
+using SilentScan.Core.Predicates.Normalization;
 
 namespace SilentScan.Core.Predicates;
 
@@ -317,6 +318,12 @@ public static class ParameterReassignmentPredicateScanner
 
         private void InspectSearchConditionCore(BooleanExpression condition, ScopeChain scopeChain, FlowState state)
         {
+            if (_walker is { } walker
+                && PredicateSurvivalAnalyzer.IsUnsatisfiable(condition, columnRef => walker.ResolveColumnFacts(columnRef, scopeChain)))
+            {
+                return;
+            }
+
             var firstNew = Findings.Count;
             foreach (var leaf in FindPredicateLeaves(condition))
             {

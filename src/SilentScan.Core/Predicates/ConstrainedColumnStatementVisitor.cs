@@ -57,8 +57,17 @@ internal abstract class ConstrainedColumnStatementVisitor(string sourcePath, Dat
         var bound = SqlAlgebrizer.Bind(statement, Catalog);
         bound.ColRefs.VariableTypes = VariableTypes;
         return bound.Root is not RelUnmodeled
-            && QueryNormalizer.Normalize(bound.Root, bound.ColRefs, Catalog, walker.LiteralBindingOf(statement)) is RelConstTableGet { RowCount: 0 };
+            && ReadsNoRows(QueryNormalizer.Normalize(bound.Root, bound.ColRefs, Catalog, walker.LiteralBindingOf(statement)));
     }
+
+    private static bool ReadsNoRows(RelOp op) => op switch
+    {
+        RelConstTableGet { RowCount: 0 } => true,
+        RelProject project => ReadsNoRows(project.Child),
+        RelSort sort => ReadsNoRows(sort.Child),
+        RelGroupBy { GroupByCols.Count: 0 } scalarAggregate => ReadsNoRows(scalarAggregate.Child),
+        _ => false,
+    };
 
     public void OnEnterQuerySpecificationScope(QuerySpecification node, ScopeChain scopeChain, ModuleWalker walker) =>
         Inspect(node.FromClause, node.WhereClause?.SearchCondition, node, walker);

@@ -27,6 +27,9 @@ public sealed class ContradictionConsumerFixture : ScannedDatabaseFixture
 [Trait("Rule", FindingRuleIds.CatchAllPredicateRuleId)]
 [Trait("Rule", FindingRuleIds.CartesianJoinCommaJoinRuleId)]
 [Trait("Rule", FindingRuleIds.VerdictScanForcedRuleId)]
+[Trait("Rule", FindingRuleIds.LocalVariablePredicateRuleId)]
+[Trait("Rule", FindingRuleIds.ParameterReassignmentPredicateRuleId)]
+[Trait("Rule", FindingRuleIds.IndexHintHintedIndexNotSeekableRuleId)]
 [Trait("Rule", FindingRuleIds.IndexCoverageKeyLookupProneIndexRuleId)]
 public sealed class ContradictionConsumerEngineAgreementTests(ContradictionConsumerFixture fixture)
     : IClassFixture<ContradictionConsumerFixture>
@@ -62,6 +65,12 @@ public sealed class ContradictionConsumerEngineAgreementTests(ContradictionConsu
             "SELECT x.n FROM dbo.Child x, dbo.Source s WHERE {p}"),
         new("KeyLookup", FindingRuleIds.IndexCoverageKeyLookupProneIndexRuleId,
             "SELECT x.n FROM dbo.Child x WHERE x.a = 1 AND {p}"),
+        new("LocalVariable", FindingRuleIds.LocalVariablePredicateRuleId,
+            "DECLARE @v INT = 1; SELECT x.n FROM dbo.Child x WHERE x.a = @v AND {p}"),
+        new("ReassignedParameter", FindingRuleIds.ParameterReassignmentPredicateRuleId,
+            "SET @filter = 1; SELECT x.n FROM dbo.Child x WHERE x.a = @filter AND {p}"),
+        new("IndexHint", FindingRuleIds.IndexHintHintedIndexNotSeekableRuleId,
+            "SELECT x.n FROM dbo.Child x WITH (INDEX (IX_Child_a_b)) WHERE x.b = 1 AND {p}"),
         new("Verdict", "silentscan/verdict/",
             "SELECT x.n FROM dbo.Child x WHERE x.c = N'1.54' AND {p}"),
     ];

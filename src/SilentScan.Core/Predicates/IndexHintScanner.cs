@@ -3,6 +3,7 @@ using Microsoft.SqlServer.TransactSql.ScriptDom;
 using SilentScan.Core.Catalog;
 using SilentScan.Core.Lineage;
 using SilentScan.Core.Parsing;
+using SilentScan.Core.Predicates.Normalization;
 
 namespace SilentScan.Core.Predicates;
 
@@ -37,7 +38,11 @@ public static class IndexHintScanner
 
         public void OnEnterQuerySpecificationScope(QuerySpecification node, ScopeChain scopeChain, ModuleWalker walker)
         {
-            Inspect(node, node.FromClause, node.WhereClause?.SearchCondition, node.HavingClause?.SearchCondition, walker.CurrentCteRelations());
+            if (!IsUnsatisfiable(node.WhereClause?.SearchCondition, scopeChain, walker))
+            {
+                Inspect(node, node.FromClause, node.WhereClause?.SearchCondition, node.HavingClause?.SearchCondition, walker.CurrentCteRelations());
+            }
+
             var pushed = new List<BooleanExpression>();
             if (node.WhereClause?.SearchCondition is { } w)
             {
@@ -63,6 +68,11 @@ public static class IndexHintScanner
         public void OnEnterUpdateStatementScope(UpdateStatement node, ScopeChain scopeChain, ModuleWalker walker)
         {
             var spec = node.UpdateSpecification;
+            if (IsUnsatisfiable(spec.WhereClause?.SearchCondition, scopeChain, walker))
+            {
+                return;
+            }
+
             var (byAlias, ordered) = FromScopeResolver.ResolveForDataModification(spec.Target, spec.FromClause, ResolutionContext(walker));
             InspectResolved(spec, byAlias, ordered, spec.FromClause, spec.WhereClause?.SearchCondition, spec.Target);
         }
@@ -70,9 +80,17 @@ public static class IndexHintScanner
         public void OnEnterDeleteStatementScope(DeleteStatement node, ScopeChain scopeChain, ModuleWalker walker)
         {
             var spec = node.DeleteSpecification;
+            if (IsUnsatisfiable(spec.WhereClause?.SearchCondition, scopeChain, walker))
+            {
+                return;
+            }
+
             var (byAlias, ordered) = FromScopeResolver.ResolveForDataModification(spec.Target, spec.FromClause, ResolutionContext(walker));
             InspectResolved(spec, byAlias, ordered, spec.FromClause, spec.WhereClause?.SearchCondition, spec.Target);
         }
+
+        private static bool IsUnsatisfiable(BooleanExpression? whereCondition, ScopeChain scopeChain, ModuleWalker walker) =>
+            PredicateSurvivalAnalyzer.IsUnsatisfiable(whereCondition, columnRef => walker.ResolveColumnFacts(columnRef, scopeChain));
 
         private FromScopeResolver.ResolutionContext ResolutionContext(ModuleWalker walker) =>
             new(catalog, EmptyResolvedViews, sourcePath, Ledger: null, walker.CurrentCteRelations(), ProcScope: null);

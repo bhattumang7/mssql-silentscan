@@ -40,6 +40,11 @@ public static class MissingStatisticsScanner
 
         protected override void InspectStatement(ConstrainedStatement statement)
         {
+            if (IsProvablyEmpty(statement))
+            {
+                return;
+            }
+
             var referenced = new HashSet<(string Table, string Column)>(TableColumnKeyComparer.For(Catalog));
             statement.Node.Accept(new BaseColumnResolver.ColumnReferenceCollector(SourcePath, statement.ScopeChain, referenced, Catalog));
 
