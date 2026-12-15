@@ -220,7 +220,7 @@ public sealed class JoinEstimateParityOracleTests : IAsyncLifetime
         Assert.InRange(ours, server * 0.97 - 0.01, server * 1.03 + 0.01);
     }
 
-    private static double OurJoinRows(string sql, DatabaseCatalog catalog, CardinalityModelOptions options)
+    internal static double OurJoinRows(string sql, DatabaseCatalog catalog, CardinalityModelOptions options)
     {
         var script = (TSqlScript)SqlScriptParser.ParseText("j.sql", sql).Fragment!;
         var stmt = Assert.IsType<SelectStatement>(script.Batches[0].Statements[0]);
@@ -228,7 +228,7 @@ public sealed class JoinEstimateParityOracleTests : IAsyncLifetime
         return (result.Plan ?? throw new InvalidOperationException(result.UnmodeledReason)).EstimatedRows;
     }
 
-    private static async Task<double> ServerRowsAsync(string connectionString, string sql)
+    internal static async Task<double> ServerRowsAsync(string connectionString, string sql)
     {
         await using var connection = new SqlConnection(connectionString);
         await connection.OpenAsync();
