@@ -449,13 +449,6 @@ internal sealed class EngineHistogramJoinWalk
 
     private bool Run()
     {
-        if ((_hist[0].Steps.Length == 0 || _hist[1].Steps.Length == 0)
-            && !IsEquals(_cmp)
-            && (_hist[0].LastKey.CompareTo(_hist[1].MinKey) < 0 || _hist[1].LastKey.CompareTo(_hist[0].MinKey) < 0))
-        {
-            return false;
-        }
-
         var minCompare = _hist[0].MinKey.CompareTo(_hist[1].MinKey);
         var startsAtOwnMin = new[] { minCompare >= 0, minCompare <= 0 };
         var startKey = minCompare >= 0 ? _hist[0].MinKey : _hist[1].MinKey;
@@ -1006,7 +999,7 @@ internal sealed class EngineHistogramJoinWalk
                 return true;
             }
 
-            if (Hist.Steps.Length == 0 || Locate(Hist, key, 0, out var location) == LocateStatus.Failed)
+            if (Locate(Hist, key, 0, out var location) == LocateStatus.Failed)
             {
                 return false;
             }

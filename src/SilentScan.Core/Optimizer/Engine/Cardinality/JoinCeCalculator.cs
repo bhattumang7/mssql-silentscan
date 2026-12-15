@@ -1,3 +1,4 @@
+using SilentScan.Core.Catalog;
 using SilentScan.Core.Common;
 using SilentScan.Core.Optimizer.Cardinality;
 using SilentScan.Core.Optimizer.Ir;
@@ -498,6 +499,7 @@ public static class JoinCeCalculator
 
         return kind == HistogramJoinKind.Inner ? histogram : null;
     }
+
     private static bool TryEstimateRangeJoinSelectivity(
         EngineStatsState leftStats,
         EngineStatsState rightStats,
@@ -532,15 +534,33 @@ public static class JoinCeCalculator
             return false;
         }
 
-        var result = exposedIsLeft
-            ? EngineHistogramJoinWalk.EstimateSelectivity(leftHist, rightHist, cmp, kind, options.AssumeJoinPredicateDependsOnFilters)
-            : EngineHistogramJoinWalk.EstimateSelectivity(rightHist, leftHist, EngineHistogramJoinWalk.Commute(cmp), kind, options.AssumeJoinPredicateDependsOnFilters);
-        if (result is not { } value || (value <= 0.0 && pred.Operator == ComparisonOperator.Equal && kind != HistogramJoinKind.Anti))
+        double? Walk(HistogramJoinKind walkKind) => exposedIsLeft
+            ? EngineHistogramJoinWalk.EstimateSelectivity(leftHist, rightHist, cmp, walkKind, options.AssumeJoinPredicateDependsOnFilters)
+            : EngineHistogramJoinWalk.EstimateSelectivity(rightHist, leftHist, EngineHistogramJoinWalk.Commute(cmp), walkKind, options.AssumeJoinPredicateDependsOnFilters);
+
+        if (Walk(kind) is not { } edgeSelectivity)
         {
             return false;
         }
 
-        selectivity = value;
+        if (kind != HistogramJoinKind.Anti
+            && pred.Operator == ComparisonOperator.Equal
+            && lInfo.LeadingStats is { } lStat
+            && rInfo.LeadingStats is { } rStat
+            && edgeSelectivity <= 0.0
+            && JoinCardinalityEstimator.AscendingKeyApplies(lStat, leftStats.BaseRowCount, rStat, rightStats.BaseRowCount, options))
+        {
+            var leftInput = new JoinInput(lInfo.SourceTable!, Math.Max(1.0, leftStats.BaseRowCount), Math.Max(0.0, leftStats.RowCount));
+            var rightInput = new JoinInput(rInfo.SourceTable!, Math.Max(1.0, rightStats.BaseRowCount), Math.Max(0.0, rightStats.RowCount));
+            edgeSelectivity = kind switch
+            {
+                HistogramJoinKind.Inner => JoinCardinalityEstimator.AscendingKeyEquiSelectivity(leftInput, rightInput, lStat, rStat, options),
+                _ when exposedIsLeft => JoinCardinalityEstimator.AscendingKeySemiSelectivity(leftInput, rightInput, lStat, rStat, options),
+                _ => JoinCardinalityEstimator.AscendingKeySemiSelectivity(rightInput, leftInput, rStat, lStat, options),
+            };
+        }
+
+        selectivity = edgeSelectivity;
         return true;
     }
 

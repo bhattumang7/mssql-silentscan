@@ -171,7 +171,7 @@ public sealed class HistogramJoinWalkOracleTests : IAsyncLifetime
         Assert.InRange(ours, server * (1.0 - ShowplanRelativePrecision) - 1e-6, server * (1.0 + ShowplanRelativePrecision) + 1e-6);
     }
 
-    [Theory(Skip = "Inequality joins between single-value histograms with disjoint values are not yet modelled to the server value")]
+    [Theory]
     [MemberData(nameof(DisjointSingleValueQueries))]
     public async Task DisjointSingleValueEstimateMatchesServer(string name, string sql) => await EstimateMatchesServer(name, sql);
 }

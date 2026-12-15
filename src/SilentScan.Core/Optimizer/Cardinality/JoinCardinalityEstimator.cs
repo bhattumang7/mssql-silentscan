@@ -664,6 +664,56 @@ public static class JoinCardinalityEstimator
         return bound > 0.0 ? (added, bound) : null;
     }
 
+    internal static bool AscendingKeyApplies(
+        CatalogStatisticsInfo firstStat,
+        double firstBaseRows,
+        CatalogStatisticsInfo secondStat,
+        double secondBaseRows,
+        CardinalityModelOptions options) =>
+        options.Estimator == CardinalityEstimator.New
+        && !options.DisableAscendingKeyLogic
+        && (AscendingKeyDelta(firstStat, firstBaseRows) > 0.0 || AscendingKeyDelta(secondStat, secondBaseRows) > 0.0);
+
+    internal static double AscendingKeySemiSelectivity(
+        JoinInput exposed,
+        JoinInput other,
+        CatalogStatisticsInfo exposedStat,
+        CatalogStatisticsInfo otherStat,
+        CardinalityModelOptions options)
+    {
+        var dE = Math.Max(1.0, HistogramEvaluator.DistinctCount(exposedStat, exposed.BaseRows));
+        var dO = Math.Max(1.0, HistogramEvaluator.DistinctCount(otherStat, other.BaseRows));
+        var ascSel = Math.Min(dE, dO) / dE;
+        if (AscendingKeyRangeGateOpen(options)
+            && AscendingKeyExtent(exposedStat, exposed.BaseRows) is { } exposedExtent
+            && AscendingKeyExtent(otherStat, other.BaseRows) is { } otherExtent)
+        {
+            ascSel *= Math.Max(exposedExtent.Added, otherExtent.Added) / exposedExtent.Bound;
+        }
+
+        return CardinalityConstants.ClampSelectivity(ascSel);
+    }
+
+    internal static double AscendingKeyEquiSelectivity(
+        JoinInput left,
+        JoinInput right,
+        CatalogStatisticsInfo leftStat,
+        CatalogStatisticsInfo rightStat,
+        CardinalityModelOptions options)
+    {
+        var dL = Math.Max(1.0, HistogramEvaluator.DistinctCount(leftStat, left.BaseRows));
+        var dR = Math.Max(1.0, HistogramEvaluator.DistinctCount(rightStat, right.BaseRows));
+        var ascSel = 1.0 / Math.Max(dL, dR);
+        if (AscendingKeyRangeGateOpen(options)
+            && AscendingKeyExtent(leftStat, left.BaseRows) is { } leftExtent
+            && AscendingKeyExtent(rightStat, right.BaseRows) is { } rightExtent)
+        {
+            ascSel = (rightExtent.Added * leftExtent.Added) / (rightExtent.Bound * leftExtent.Bound) * ascSel;
+        }
+
+        return CardinalityConstants.ClampSelectivity(ascSel);
+    }
+
     internal static double EstimateHistogramSemiJoinSelectivity(
         JoinInput exposed,
         JoinInput other,
@@ -743,21 +793,9 @@ public static class JoinCardinalityEstimator
 
         if (matchedExposedRows <= 0.0
             && !isAnti
-            && options.Estimator == CardinalityEstimator.New
-            && !options.DisableAscendingKeyLogic
-            && (AscendingKeyDelta(exposedStat, exposed.BaseRows) > 0.0 || AscendingKeyDelta(otherStat, other.BaseRows) > 0.0))
+            && AscendingKeyApplies(exposedStat, exposed.BaseRows, otherStat, other.BaseRows, options))
         {
-            var dE = Math.Max(1.0, HistogramEvaluator.DistinctCount(exposedStat, exposed.BaseRows));
-            var dO = Math.Max(1.0, HistogramEvaluator.DistinctCount(otherStat, other.BaseRows));
-            var ascSel = Math.Min(dE, dO) / dE;
-            if (AscendingKeyRangeGateOpen(options)
-                && AscendingKeyExtent(exposedStat, exposed.BaseRows) is { } exposedExtent
-                && AscendingKeyExtent(otherStat, other.BaseRows) is { } otherExtent)
-            {
-                ascSel *= Math.Max(exposedExtent.Added, otherExtent.Added) / exposedExtent.Bound;
-            }
-
-            return CardinalityConstants.ClampSelectivity(ascSel);
+            return AscendingKeySemiSelectivity(exposed, other, exposedStat, otherStat, options);
         }
 
         var denom = useSimpleContainment ? Math.Max(1.0, exposedTotal * scaleExposed) : exposedTotal;
@@ -836,22 +874,9 @@ public static class JoinCardinalityEstimator
             }
         }
 
-        if (joinedRows <= 0.0
-            && options.Estimator == CardinalityEstimator.New
-            && !options.DisableAscendingKeyLogic
-            && (AscendingKeyDelta(leftStat, left.BaseRows) > 0.0 || AscendingKeyDelta(rightStat, right.BaseRows) > 0.0))
+        if (joinedRows <= 0.0 && AscendingKeyApplies(leftStat, left.BaseRows, rightStat, right.BaseRows, options))
         {
-            var dL = Math.Max(1.0, HistogramEvaluator.DistinctCount(leftStat, left.BaseRows));
-            var dR = Math.Max(1.0, HistogramEvaluator.DistinctCount(rightStat, right.BaseRows));
-            var ascSel = 1.0 / Math.Max(dL, dR);
-            if (AscendingKeyRangeGateOpen(options)
-                && AscendingKeyExtent(leftStat, left.BaseRows) is { } leftExtent
-                && AscendingKeyExtent(rightStat, right.BaseRows) is { } rightExtent)
-            {
-                ascSel = (rightExtent.Added * leftExtent.Added) / (rightExtent.Bound * leftExtent.Bound) * ascSel;
-            }
-
-            return CardinalityConstants.ClampSelectivity(ascSel);
+            return AscendingKeyEquiSelectivity(left, right, leftStat, rightStat, options);
         }
 
         var denom = useSimpleContainment
