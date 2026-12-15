@@ -15,7 +15,8 @@ namespace SilentScan.Tests.Predicates;
 public sealed class NonSargableWrapSeekAvailabilityOracleTests : OracleTestFixture
 {
     private const string StaticDdl =
-        "CREATE TABLE dbo.Wrap (Id INT NOT NULL PRIMARY KEY CLUSTERED, Idx INT NOT NULL, NonKey INT NOT NULL, D DATETIME NOT NULL);"
+        "CREATE TABLE dbo.Wrap (Id INT NOT NULL PRIMARY KEY CLUSTERED, Idx INT NOT NULL, NonKey INT NOT NULL, D DATETIME NOT NULL, Nul INT NULL);"
+        + "CREATE NONCLUSTERED INDEX IX_Wrap_Nul ON dbo.Wrap(Nul);"
         + "CREATE NONCLUSTERED INDEX IX_Wrap_Idx ON dbo.Wrap(Idx);"
         + "CREATE NONCLUSTERED INDEX IX_Wrap_D ON dbo.Wrap(D);"
         + "CREATE TABLE dbo.WrapPair (Id INT NOT NULL PRIMARY KEY CLUSTERED, A INT NOT NULL, B INT NOT NULL, Pad CHAR(200) NOT NULL);"
@@ -30,8 +31,8 @@ public sealed class NonSargableWrapSeekAvailabilityOracleTests : OracleTestFixtu
     {
         await ExecuteAsync(
             """
-            INSERT INTO dbo.Wrap (Id, Idx, NonKey, D)
-            SELECT TOP (50000) n, n, n, DATEADD(DAY, n % 2000, '20200101')
+            INSERT INTO dbo.Wrap (Id, Idx, NonKey, D, Nul)
+            SELECT TOP (50000) n, n, n, DATEADD(DAY, n % 2000, '20200101'), n
             FROM (SELECT ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b) x;
 
             INSERT INTO dbo.WrapPair (Id, A, B, Pad)
@@ -219,5 +220,30 @@ public sealed class NonSargableWrapSeekAvailabilityOracleTests : OracleTestFixtu
         Assert.False(await SeeksAsync(Wrapped));
         Assert.Empty(Scan(Wrapped));
         Assert.Single(Scan(Constant), f => f.Confidence == FindingConfidence.High);
+    }
+
+    [Theory]
+    [InlineData("IIF(1 = 1, Nul, 0) = 5")]
+    [InlineData("IIF(1 = 0, 0, Nul) = 5")]
+    [InlineData("CASE WHEN 1 = 1 THEN Nul END = 5")]
+    [InlineData("CASE WHEN 1 = 0 THEN 0 ELSE Nul END = 5")]
+    [InlineData("CASE WHEN 1 = 0 THEN 0 WHEN 2 = 2 THEN Nul ELSE 0 END = 5")]
+    public async Task ConditionalWithConstantConditionSelectingTheColumn_PlanSeeksTheBareColumn_ScannerDoesNotReportIt(string predicate)
+    {
+        var query = $"SELECT Id FROM dbo.Wrap WHERE {predicate};";
+
+        Assert.True(await SeeksAsync(query));
+        Assert.Empty(Scan(query));
+    }
+
+    [Theory]
+    [InlineData("IIF(@v = 1, Nul, 0) = 5")]
+    [InlineData("CASE WHEN @v = 1 THEN Nul ELSE 0 END = 5")]
+    public async Task ConditionalWithVariableCondition_PlanDoesNotSeek_ScannerReportsIt(string predicate)
+    {
+        var query = $"DECLARE @v INT = 1; SELECT Id FROM dbo.Wrap WHERE {predicate};";
+
+        Assert.False(await SeeksAsync(query));
+        Assert.Single(Scan(query), f => f.Confidence == FindingConfidence.High);
     }
 }
