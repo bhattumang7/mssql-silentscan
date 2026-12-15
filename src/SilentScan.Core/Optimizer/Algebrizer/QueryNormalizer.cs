@@ -6,7 +6,7 @@ namespace SilentScan.Core.Optimizer.Algebrizer;
 
 public static class QueryNormalizer
 {
-    public static RelOp Normalize(RelOp root, ColRefTable colTable, DatabaseCatalog? catalog = null)
+    public static RelOp Normalize(RelOp root, ColRefTable colTable, DatabaseCatalog? catalog = null, LiteralBinding literals = LiteralBinding.Constants)
     {
         ArgumentNullException.ThrowIfNull(root);
         ArgumentNullException.ThrowIfNull(colTable);
@@ -16,7 +16,11 @@ public static class QueryNormalizer
         current = PushDownPredicates(current, colTable);
         current = SimplifyOuterJoins(current, colTable);
         current = PushDownPredicates(current, colTable);
-        current = FoldContradictions(current, colTable, catalog);
+        using (LiteralBindingScope.Enter(literals))
+        {
+            current = FoldContradictions(current, colTable, catalog);
+        }
+
         current = JoinEliminator.Eliminate(current, colTable, catalog);
         current = PruneUnusedColumns(current, LogicalPropertyDeriver.Derive(current, colTable).OutputCols);
         current = SimplifyRedundantOps(current, colTable);

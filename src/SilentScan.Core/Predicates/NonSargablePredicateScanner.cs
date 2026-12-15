@@ -99,7 +99,7 @@ public static partial class NonSargablePredicateScanner
             bound.ColRefs.VariableTypes = VariableTypes;
             _contradictorySelects.Push(
                 bound.Root is not RelUnmodeled
-                && QueryNormalizer.Normalize(bound.Root, bound.ColRefs, catalog) is RelConstTableGet { RowCount: 0 });
+                && QueryNormalizer.Normalize(bound.Root, bound.ColRefs, catalog, walker.LiteralBindingOf(node)) is RelConstTableGet { RowCount: 0 });
         }
 
         public void OnLeaveSelectStatementScope(SelectStatement node, ModuleWalker walker)

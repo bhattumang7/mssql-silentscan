@@ -17,6 +17,15 @@ internal static class DynamicSqlAutoParameterizationGuard
         return evidence.Ineligible;
     }
 
+    public static bool IsProvablyNotSimpleParameterized(TSqlFragment statement)
+    {
+        ArgumentNullException.ThrowIfNull(statement);
+
+        var evidence = new IneligibilityVisitor();
+        statement.Accept(evidence);
+        return evidence.Found;
+    }
+
     private sealed class IneligibilityVisitor : TSqlFragmentVisitor
     {
         private bool sawInequality;

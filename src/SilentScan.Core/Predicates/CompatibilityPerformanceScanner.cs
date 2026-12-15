@@ -81,7 +81,7 @@ public static class CompatibilityPerformanceScanner
             var bound = SqlAlgebrizer.Bind(node, Catalog);
             bound.ColRefs.VariableTypes = VariableTypes;
             if (bound.Root is not RelUnmodeled
-                && QueryNormalizer.Normalize(bound.Root, bound.ColRefs, Catalog) is RelConstTableGet { RowCount: 0 })
+                && QueryNormalizer.Normalize(bound.Root, bound.ColRefs, Catalog, walker.LiteralBindingOf(node)) is RelConstTableGet { RowCount: 0 })
             {
                 _contradictoryStatements.Push(true);
             }

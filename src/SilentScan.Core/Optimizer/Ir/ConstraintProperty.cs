@@ -290,6 +290,17 @@ public sealed class ConstraintProperty
     {
         ArgumentNullException.ThrowIfNull(pred);
 
+        return ExtractFromBoundScalar(
+            LiteralBindingScope.Current == LiteralBinding.SimpleParameterized ? LiteralParameterizer.Apply(pred) : pred,
+            equivalences,
+            colRefs);
+    }
+
+    private static ConstraintProperty ExtractFromBoundScalar(
+        ScalarOp pred,
+        ColRefEquivalenceClasses? equivalences,
+        ColRefTable? colRefs)
+    {
         var prop = ExtractCore(pred, colRefs);
         if (prop.IsContradiction)
         {
@@ -473,7 +484,7 @@ public sealed class ConstraintProperty
             }
 
             var boundScalar = SqlAlgebrizer.BindStandaloneFilter(boolExpr, colMap, colRefs);
-            var checkProp = ExtractFromScalar(boundScalar, colRefs: colRefs);
+            var checkProp = ExtractFromBoundScalar(boundScalar, null, colRefs);
             foreach (var col in checkProp.Domains.Keys)
             {
                 if (colRefs.Get(col).IsNullable && !ExplicitlyForbidsNull(boundScalar, col))
@@ -604,7 +615,9 @@ public sealed class ConstraintProperty
                 return Empty.Constrain(colRef.ColRef, isNull.IsNotNull ? ConstraintDomain.NotNull : ConstraintDomain.NullOnly);
 
             case ScaComp { IsNullSafe: false } cmp when TryExtractVariableComparison(cmp, colRefs) is { } variableComparison:
-                return Empty.AndComparison(variableComparison.Col, variableComparison.Expr, variableComparison.Mask);
+                return Empty
+                    .Constrain(variableComparison.Col, ConstraintDomain.NotNull)
+                    .AndComparison(variableComparison.Col, variableComparison.Expr, variableComparison.Mask);
 
             case ScaComp { Left: ScaColRef lCol, Right: ScaColRef rCol, IsNullSafe: false }:
                 return Empty.Constrain(lCol.ColRef, ConstraintDomain.NotNull).Constrain(rCol.ColRef, ConstraintDomain.NotNull);

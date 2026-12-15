@@ -7,6 +7,7 @@ using SilentScan.Core.Catalog;
 using SilentScan.Core.Common;
 using SilentScan.Core.Diagnostics;
 using SilentScan.Core.Lineage;
+using SilentScan.Core.Optimizer.Ir;
 using SilentScan.Core.Predicates.Normalization;
 using SilentScan.Core.TypeInference;
 
@@ -68,6 +69,11 @@ public sealed class ModuleWalker : TSqlFragmentVisitor
     public string? CurrentProcScope { get; private set; }
 
     public int? CurrentModuleStartOffset { get; private set; }
+
+    public LiteralBinding LiteralBindingOf(TSqlFragment statement) =>
+        CurrentModuleStartOffset is not null || DynamicSqlAutoParameterizationGuard.IsProvablyNotSimpleParameterized(statement)
+            ? LiteralBinding.Constants
+            : LiteralBinding.SimpleParameterized;
 
     public int? OffsetInCurrentModule(TSqlFragment fragment) =>
         CurrentModuleStartOffset is { } start && fragment.StartOffset >= start ? fragment.StartOffset - start : null;
