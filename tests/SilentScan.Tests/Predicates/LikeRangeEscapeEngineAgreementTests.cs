@@ -23,9 +23,11 @@ public sealed class LikeRangeEscapeEngineAgreementTests(LikeRangeEscapeFixture f
 
     private const string Superscript = "NCHAR(178)";
 
+    private const string Accented = "NCHAR(233)";
+
     internal sealed record Probe(string Value, bool Matches)
     {
-        public bool HoldsAnOtherCharacter => Value.Contains("178", StringComparison.Ordinal) || Value.EndsWith("'B'", StringComparison.Ordinal);
+        public bool HoldsAnOtherCharacter => Value.Contains("178", StringComparison.Ordinal) || Value.Contains("233", StringComparison.Ordinal) || Value.EndsWith("'B'", StringComparison.Ordinal);
     }
 
     internal sealed record LikeCase(
@@ -78,7 +80,7 @@ public sealed class LikeRangeEscapeEngineAgreementTests(LikeRangeEscapeFixture f
         new("EmptySetBeforeARange", "$S LIKE '%[]%[0-9]'", false, [new(Superscript, false), new("N'5'", false), new("N'[]5'", false)]),
         new("RangeBesideAnotherSetMember", "$S LIKE '[0-9.]'", true, [new(Superscript, true), new("N'.'", true), new("N'a'", false)]),
         new("NegatedRangesOfDigitsAndLetters", "$S NOT LIKE '%[^a-zA-Z0-9]%'", true, [new(Superscript, true), new("N'!'", false)]),
-        new("BothLetterCasesUnderACaseSensitiveCollation", "$S LIKE '[a-zA-Z]'", false, [new("N'B'", true), new("N'1'", false)], WindowsCaseSensitive),
+        new("BothLetterCasesUnderACaseSensitiveCollation", "$S LIKE '[a-zA-Z]'", true, [new("N'B'", true), new("N'1'", false), new(Accented, true)], WindowsCaseSensitive),
         new("OneLetterCaseBesideADigitUnderACaseSensitiveCollation", "$S LIKE '[a-z_]'", true, [new("N'B'", true), new("N'_'", true)], WindowsCaseSensitive),
         new("SqlCollationVarcharDigitRange", "$S LIKE '[0-9]'", false, [new("CHAR(178)", false), new("'5'", true)], SqlCaseSensitive, "VARCHAR(20)"),
         new("SqlCollationVarcharNationalDigitPattern", "$S LIKE N'[0-9]'", true, [new("CHAR(178)", true), new("'5'", true)], SqlCaseSensitive, "VARCHAR(20)"),
@@ -114,6 +116,14 @@ public sealed class LikeRangeEscapeEngineAgreementTests(LikeRangeEscapeFixture f
         new("SqlCollationVarcharNationalPatternCaretEscape", "$S LIKE N'[^a-z]' ESCAPE '^'", false, [new("'B'", false), new("'-'", true)], SqlCaseSensitive, "VARCHAR(20)"),
         new("SqlCollationVarcharNationalCaretEscape", "$S LIKE '[^a-z]' ESCAPE N'^'", false, [new("'B'", false), new("'-'", true)], SqlCaseSensitive, "VARCHAR(20)"),
         new("WindowsVarcharCaretEscape", "$S LIKE '[^a-z]' ESCAPE '^'", false, [new("'B'", false), new("'-'", true)], WindowsCaseSensitive, "VARCHAR(20)"),
+        new("LetterRangeUnderACaseInsensitiveCollation", "$S LIKE '[a-z]'", true, [new(Accented, true), new("N'B'", true), new("N'1'", false)]),
+        new("LetterRangeUnderAnAccentInsensitiveCollation", "$S LIKE '[a-z]'", true, [new(Accented, true), new("N'B'", true)], "Latin1_General_CI_AI", Reported: false),
+        new("LetterRangeUnderACaseSensitiveAccentInsensitiveCollation", "$S LIKE '[a-z]'", true, [new(Accented, true)], "Latin1_General_CS_AI", Reported: true),
+        new("LetterRangeUnderACollationThatSortsAccentsApart", "$S LIKE '[a-z]'", false, [new(Accented, false)], "Romansh_100_CI_AS"),
+        new("LetterRangeUnderASqlCaseInsensitiveUnicode", "$S LIKE '[a-z]'", true, [new(Accented, true)], "SQL_Latin1_General_CP1_CI_AS"),
+        new("LetterRangeUnderASqlCaseInsensitiveVarchar", "$S LIKE '[a-z]'", true, [new("CHAR(233)", true), new("'B'", true)], "SQL_Latin1_General_CP1_CI_AS", "VARCHAR(20)"),
+        new("LetterRangeUnderACaseInsensitiveVarchar", "$S LIKE '[a-z]'", true, [new("CHAR(233)", true), new("'B'", true)], Windows, "VARCHAR(20)"),
+        new("PartialLetterRange", "$S LIKE '[a-f]'", true, [new(Accented, true), new("N'B'", true)], Reported: false),
         new("PositionSearchHasNoEscape", "PATINDEX('%[^0-9]%', $S) = 0", true, [new(Superscript, true), new("N'a'", false)]),
     ];
 

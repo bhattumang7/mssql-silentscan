@@ -33,6 +33,10 @@ internal static partial class SilentBuiltinConditions
 
     private const string EbcdicCollationPrefix = "SQL_EBCDIC";
 
+    private const string RomanshCollationPrefix = "Romansh_100_";
+
+    private const int WesternCodePage = 1252;
+
     private static readonly int[] CodePagesWithoutOtherDigits = [1250, 1251];
 
     public static bool LikeRangeMatchesOtherCharacters(string pattern, SqlType operand, Collation collation, LikeComparison comparison)
@@ -55,8 +59,22 @@ internal static partial class SilentBuiltinConditions
                 && CodePageHoldsOtherDigits(collation)
                 && sets.Any(set => !set.ListsNonAsciiCharacters && set.Ranges.Contains(new LikeRange('0', '9')));
         var ordersCasesApart = !comparesAsUnicode && collation.Name.StartsWith(EbcdicCollationPrefix, StringComparison.OrdinalIgnoreCase);
-        return takesInOtherDigits || collation.IsCaseSensitive && !ordersCasesApart && sets.Any(SpellsOneLetterCase);
+        var takesInAccentedLetters = !collation.IsAccentInsensitive
+            && !collation.Name.StartsWith(RomanshCollationPrefix, StringComparison.OrdinalIgnoreCase)
+            && (holdsAnyCharacter || HoldsAccentedLetters(collation))
+            && sets.Any(set => set.Ranges.Any(SpansTheAlphabet));
+        return takesInOtherDigits
+            || takesInAccentedLetters
+            || collation.IsCaseSensitive && !ordersCasesApart && sets.Any(SpellsOneLetterCase);
     }
+
+    private static bool HoldsAccentedLetters(Collation collation) =>
+        CollationCodePageCatalog.TryGetCodePage(collation.Name) == WesternCodePage
+        && !collation.Name.StartsWith(EbcdicCollationPrefix, StringComparison.OrdinalIgnoreCase);
+
+    private static bool SpansTheAlphabet(LikeRange range) =>
+        char.IsAsciiLetter(range.Low) && char.IsAsciiLetter(range.High)
+        && char.ToLowerInvariant(range.Low) == 'a' && char.ToLowerInvariant(range.High) == 'z';
 
     private static bool IsDigitRange(LikeRange range) => char.IsAsciiDigit(range.Low) && char.IsAsciiDigit(range.High) && range.Low < range.High;
 
