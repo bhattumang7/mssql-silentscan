@@ -47,6 +47,25 @@ public static class CascadesEngine
         IReadOnlyList<OptimizerHint>? hints = null,
         DatabaseCatalog? catalog = null)
     {
+        try
+        {
+            return OptimizeRelOpCore(rootOp, colRefs, ceOptions, costContext, registry, hints, catalog);
+        }
+        catch (Cardinality.UnmodeledEstimateException ex)
+        {
+            return new OptimizationResult(null, OptimizationStage.Unmodeled, true, ex.Message);
+        }
+    }
+
+    private static OptimizationResult OptimizeRelOpCore(
+        RelOp rootOp,
+        ColRefTable colRefs,
+        CardinalityModelOptions ceOptions,
+        CostModelContext costContext,
+        EngineRuleRegistry? registry,
+        IReadOnlyList<OptimizerHint>? hints,
+        DatabaseCatalog? catalog)
+    {
         ArgumentNullException.ThrowIfNull(rootOp);
         ArgumentNullException.ThrowIfNull(colRefs);
         ArgumentNullException.ThrowIfNull(ceOptions);

@@ -101,6 +101,27 @@ public sealed class HistogramJoinWalkOracleTests : IAsyncLifetime
         return data;
     }
 
+    [Theory]
+    [InlineData(120, "SELECT u.Z AS c FROM dbo.FlA a LEFT JOIN dbo.FlU u ON a.K = u.K WHERE a.Z < 10")]
+    [InlineData(120, "SELECT u.Z AS c FROM dbo.FlA a LEFT JOIN dbo.FlU u ON a.K = u.K AND u.Z < 5 WHERE a.Z < 10")]
+    [InlineData(130, "SELECT u.Z AS c FROM dbo.FlA a LEFT JOIN dbo.FlU u ON a.K = u.K WHERE a.Z < 10")]
+    [InlineData(130, "SELECT u.Z AS c FROM dbo.FlA a LEFT JOIN dbo.FlU u ON a.K = u.K AND u.Z < 5 WHERE a.Z < 10")]
+    [InlineData(150, "SELECT u.Z AS c FROM dbo.FlA a LEFT JOIN dbo.FlU u ON a.K = u.K WHERE a.Z < 10")]
+    [InlineData(150, "SELECT u.Z AS c FROM dbo.FlA a LEFT JOIN dbo.FlU u ON a.K = u.K AND u.Z < 5 WHERE a.Z < 10")]
+    [InlineData(160, "SELECT u.Z AS c FROM dbo.FlA a LEFT JOIN dbo.FlU u ON a.K = u.K WHERE a.Z < 10")]
+    [InlineData(160, "SELECT u.Z AS c FROM dbo.FlA a LEFT JOIN dbo.FlU u ON a.K = u.K AND u.Z < 5 WHERE a.Z < 10")]
+    public async Task OuterKeyedOtherSideBelowBoundLevelReturnsPreservedRowsAndIsDeclined(int level, string sql)
+    {
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var hint = $"OPTION (RECOMPILE, USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_{level}'));";
+        var server = await JoinEstimateParityOracleTests.ServerRowsAsync(connStr, $"{sql} {hint}");
+        var preserved = await JoinEstimateParityOracleTests.ServerRowsAsync(connStr, $"SELECT a.K AS c FROM dbo.FlA a WHERE a.Z < 10 {hint}");
+        Assert.InRange(server, preserved * (1.0 - ShowplanRelativePrecision) - 1e-6, preserved * (1.0 + ShowplanRelativePrecision) + 1e-6);
+        var declined = Assert.Throws<InvalidOperationException>(() => JoinEstimateParityOracleTests.OurJoinRows(sql, catalog, CardinalityModelOptions.New(level)));
+        Assert.Contains("not modelled below compatibility level 170", declined.Message);
+    }
+
     public static TheoryData<string, string, bool> FilteredPendingQueries()
     {
         var data = new TheoryData<string, string, bool>();

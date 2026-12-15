@@ -286,11 +286,15 @@ public static class JoinCeCalculator
             rightAnti = join.Kind is JoinKind.RightOuter or JoinKind.FullOuter
                 ? EstimateOuterUnmatchedRows(leftStats, rightStats, join.Predicates, isLeftExposed: false, residualSel, options)
                 : 0.0;
-            if (options.EffectiveCompatibilityLevel >= 170)
+            var leftCapApplies = join.Kind is JoinKind.LeftOuter or JoinKind.FullOuter && rightKeyed;
+            var rightCapApplies = join.Kind is JoinKind.RightOuter or JoinKind.FullOuter && leftKeyed;
+            if ((leftCapApplies || rightCapApplies) && options.EffectiveCompatibilityLevel < 170)
             {
-                leftAnti = CapUnmatchedRows(leftAnti, leftRows, innerRows, rightKeyed);
-                rightAnti = CapUnmatchedRows(rightAnti, rightRows, innerRows, leftKeyed);
+                throw new UnmodeledEstimateException("An outer join whose non-preserved side is unique on the join columns is not modelled below compatibility level 170.");
             }
+
+            leftAnti = CapUnmatchedRows(leftAnti, leftRows, innerRows, rightKeyed);
+            rightAnti = CapUnmatchedRows(rightAnti, rightRows, innerRows, leftKeyed);
 
             var outerRows = innerRows + leftAnti + rightAnti;
             return CardinalityConstants.ApplyRowFloor(outerRows, options.DisableOneRowFloor);
