@@ -21,6 +21,10 @@ internal static class OrderByNotGuaranteedToConsumer
             as a side effect of the chosen plan shape (SQL Server frequently reuses the same sort it
             needed internally to compute the TOP), not because any guarantee exists.
 
+            `OFFSET 0 ROWS` without a `FETCH` clause is not reported: it removes no row, so the
+            ORDER BY decides nothing about which rows survive (the engine keeps a Sort for it, but
+            only a row-removing OFFSET or TOP makes the ORDER BY meaningful to the view's result).
+
             That's exactly what makes this the more dangerous of the two view-ordering shapes to
             leave unaddressed: it looks correct under whatever query plan happened to run during
             development and testing, then silently stops looking correct the day a statistics

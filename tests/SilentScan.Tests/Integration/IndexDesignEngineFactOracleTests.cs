@@ -62,6 +62,12 @@ public sealed class IndexDesignEngineFactOracleTests : OracleTestFixture
         CREATE INDEX IX_Du2 ON dbo.Du(A);
         CREATE INDEX IX_Du3 ON dbo.Du(A) WHERE A > 500;
         GO
+        CREATE TABLE dbo.Dm (Id INT PRIMARY KEY, A INT NOT NULL, B INT NOT NULL, Z INT NOT NULL);
+        INSERT INTO dbo.Dm SELECT TOP (20000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)), 1, 1, 1 FROM sys.all_objects a, sys.all_objects b;
+        CREATE INDEX IX_Dm_Dup1 ON dbo.Dm(A);
+        CREATE INDEX IX_Dm_Dup2 ON dbo.Dm(A);
+        CREATE INDEX IX_Dm_Sub ON dbo.Dm(A, B);
+        GO
         CREATE TABLE dbo.NuClustered (K INT NOT NULL, Id INT NOT NULL);
         CREATE CLUSTERED INDEX CX ON dbo.NuClustered(K);
         CREATE INDEX NX ON dbo.NuClustered(Id);
@@ -163,6 +169,22 @@ public sealed class IndexDesignEngineFactOracleTests : OracleTestFixture
         Assert.Equal(1000L, Convert.ToInt64(rows.Single(r => (string)r[0]! == "IX_Du1")[1], System.Globalization.CultureInfo.InvariantCulture));
         Assert.Equal(1000L, Convert.ToInt64(rows.Single(r => (string)r[0]! == "IX_Du2")[1], System.Globalization.CultureInfo.InvariantCulture));
         Assert.Equal(500L, Convert.ToInt64(rows.Single(r => (string)r[0]! == "IX_Du3")[1], System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    [Theory]
+    [InlineData("UPDATE dbo.Dm SET Z = Z + 1 WHERE Id < 15000;", false, false)]
+    [InlineData("UPDATE dbo.Dm SET A = A + 1 WHERE Id < 15000;", true, true)]
+    [InlineData("UPDATE dbo.Dm SET B = B + 1 WHERE Id < 15000;", true, false)]
+    [InlineData("DELETE FROM dbo.Dm WHERE Id < 15000;", true, true)]
+    [Trait("Rule", FindingRuleIds.IndexDesignDuplicateIndexRuleId)]
+    [Trait("Rule", FindingRuleIds.IndexDesignSubsumedIndexRuleId)]
+    public async Task DuplicateAndSubsumedIndexes_AreMaintainedOnlyByStatementsThatTouchTheirColumns(string statement, bool subMaintained, bool duplicatesMaintained)
+    {
+        var plan = await PlanInSessionAsync(string.Empty, statement);
+        var names = ShowPlan.IndexNames(plan);
+
+        Assert.Equal(subMaintained, names.Contains("IX_Dm_Sub"));
+        Assert.Equal(duplicatesMaintained, names.Contains("IX_Dm_Dup1") && names.Contains("IX_Dm_Dup2"));
     }
 
     [Fact]

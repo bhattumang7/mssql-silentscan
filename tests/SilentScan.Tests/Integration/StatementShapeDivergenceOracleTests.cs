@@ -34,6 +34,22 @@ public sealed class StatementShapeDivergenceOracleTests : EngineDivergenceOracle
     }
 
     [Theory]
+    [InlineData("OFFSET 0 ROWS", false)]
+    [InlineData("OFFSET (0) ROWS", false)]
+    [InlineData("OFFSET 1 ROWS", true)]
+    [InlineData("OFFSET 0 ROWS FETCH NEXT 2 ROWS ONLY", true)]
+    [Trait("Rule", FindingRuleIds.ViewOrderingOrderByNotGuaranteedToConsumerRuleId)]
+    public async Task ViewOffsetClause_IsReportedAsRowLimitingOnlyWhenItRemovesRows(string offset, bool limiting)
+    {
+        var count = await ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM (SELECT v FROM (VALUES (1),(2),(3)) t(v) ORDER BY v {offset}) d;");
+        Assert.Equal(limiting, count < 3);
+
+        var (view, _) = Parse($"CREATE VIEW dbo.v1 AS SELECT v FROM dbo.T ORDER BY v {offset};");
+        Assert.Equal(limiting, ViewOrderingScanner.Scan(view).Count == 1);
+    }
+
+    [Theory]
     [InlineData("50+50", true)]
     [InlineData("(50)+(50)", true)]
     [InlineData("200/2", true)]

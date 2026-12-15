@@ -108,6 +108,20 @@ public sealed class IndexHintOracleTests : OracleTestFixture
         Assert.Contains("PhysicalOp=\"Index Seek\"", planXml);
     }
 
+    [Theory]
+    [InlineData("WITH c AS (SELECT Id, Region FROM dbo.Orders WITH (INDEX(IX_Orders_Region))) SELECT * FROM c WHERE Region = 5;", true)]
+    [InlineData("SELECT * FROM (SELECT 5) s(x) CROSS APPLY (SELECT Id, Region FROM dbo.Orders WITH (INDEX(IX_Orders_Region))) t WHERE t.Region = s.x;", true)]
+    [InlineData("WITH c AS (SELECT Id, Region, Status FROM dbo.Orders WITH (INDEX(IX_Orders_Region))) SELECT * FROM c WHERE Status = 5;", false)]
+    public async Task HintUnderCteOrApplyFilteredFromOutside_ScannerAgreesWithTheEnginesSeekOrScan(string sql, bool seeks)
+    {
+        var plan = await new PlanXmlCapture(Options).CaptureAsync(DatabaseName, sql);
+        Assert.Equal(seeks, plan.Contains("PhysicalOp=\"Index Seek\"", StringComparison.Ordinal));
+
+        var catalog = await new SilentScan.Verify.Catalog.LiveCatalogReader(Options.BuildConnectionString(DatabaseName)).ReadAsync();
+        var findings = SilentScan.Core.Predicates.IndexHintScanner.Scan(SilentScan.Core.Parsing.SqlScriptParser.ParseText("t.sql", sql), catalog);
+        Assert.Equal(!seeks, findings.Count > 0);
+    }
+
     [Fact]
     public async Task HintWithHavingOrOuterQueryPushdown_SeeksOnSqlServer_AndDoesNotFire()
     {

@@ -2234,7 +2234,7 @@ public static class ReadableScanReportWriter
 
         yield return new ReadableBlock.Heading(level, $"Unindexed SELECT INTO temp table usage ({report.Find<UnindexedTempTableUsageFinding>(nameof(UnindexedTempTableUsageScanner)).Count})");
         yield return new ReadableBlock.Paragraph(
-            "A SELECT...INTO #temp table is later joined or filtered by a WHERE predicate in the same batch/procedure scope, but no index was ever created on it - oracle-confirmed this forces a full scan of the temp table, with no seek alternative possible at all.");
+            "A SELECT...INTO #temp table is later joined or filtered by a WHERE predicate in the same batch/procedure scope, but no index was ever created on it - oracle-confirmed the temp table is read in full (Table Scan, or an Index Spool built over a full Table Scan when the predicate is correlated to an outer row) because no stored index exists to seek.");
 
         foreach (var group in report.Find<UnindexedTempTableUsageFinding>(nameof(UnindexedTempTableUsageScanner)).GroupBy(f => f.Kind).OrderBy(g => g.Key))
         {

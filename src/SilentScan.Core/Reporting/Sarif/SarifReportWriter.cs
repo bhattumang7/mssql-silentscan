@@ -1068,7 +1068,7 @@ public static class SarifReportWriter
     {
         var ruleId = SarifRuleCatalog.RuleId(SarifRuleCatalog.UnindexedTempTableUsageRuleId(finding.Kind), finding.Confidence);
         var usageText = finding.Kind == UnindexedTempTableUsageKind.JoinOperand ? "joined" : "filtered by a WHERE predicate";
-        var message = $"{finding.TempTableQualifiedName} is SELECT...INTO'd and later {usageText}, but no index was ever created on it - oracle-confirmed this forces a full scan of the temp table with no seek alternative possible.";
+        var message = $"{finding.TempTableQualifiedName} is SELECT...INTO'd and later {usageText}, but no index was ever created on it - oracle-confirmed the temp table is read in full on every execution (Table Scan, or an Index Spool built over a full Table Scan when the predicate is correlated to an outer row) because no stored index exists to seek.";
         return BuildResult(ruleId, FloorLevelForConfidence(LevelWarning, finding.Confidence), message, finding.SourcePath, finding.UsageLine, finding.UsageColumn);
     }
 

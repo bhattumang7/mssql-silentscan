@@ -79,7 +79,7 @@ public static class ViewOrderingScanner
                         target.StartLine, target.StartColumn, FindingConfidence.Low));
                 }
             }
-            else if (target.OffsetClause is not null)
+            else if (target.OffsetClause is { } offset && !RemovesNoRows(offset))
             {
                 Findings.Add(new ViewOrderingFinding(
                     ViewOrderingFindingKind.OrderByNotGuaranteedToConsumer, qualifiedName, sourcePath,
@@ -87,6 +87,9 @@ public static class ViewOrderingScanner
             }
 
         }
+
+        private static bool RemovesNoRows(OffsetClause offset) =>
+            offset.FetchExpression is null && TopPercentLiteralHelper.TryFoldNumeric(offset.OffsetExpression) is 0m;
 
         private static bool KeepsRowsInNoParticularOrder(QueryExpression target) =>
             target is QuerySpecification specification

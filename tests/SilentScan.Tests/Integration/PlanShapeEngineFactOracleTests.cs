@@ -170,6 +170,23 @@ public sealed class PlanShapeEngineFactOracleTests : OracleTestFixture
 
     [Fact]
     [Trait("Rule", FindingRuleIds.UnindexedTempTableUsageFilteredInWhereRuleId)]
+    [Trait("Rule", FindingRuleIds.UnindexedTempTableUsageJoinOperandRuleId)]
+    public async Task UnindexedTempTableFilterCorrelatedToAnOuterRow_BuildsAnIndexSpoolOverAFullScan_ConstantFilterControlJustScans()
+    {
+        const string setup = "SELECT * INTO #t1 FROM dbo.Src; SELECT * INTO #t2 FROM dbo.Src;";
+
+        var correlated = await PlanInSessionAsync(setup, "SELECT s.Id, x.Id FROM #t2 s CROSS APPLY (SELECT TOP (1) b.Id FROM #t1 b WHERE b.K = s.K ORDER BY b.Id) x;");
+        var constant = await PlanInSessionAsync(setup, "SELECT s.Id, x.Id FROM #t2 s CROSS APPLY (SELECT TOP (1) b.Id FROM #t1 b WHERE b.K = 7 ORDER BY b.Id) x;");
+
+        Assert.Contains("Index Spool", ShowPlan.PhysicalOps(correlated));
+        Assert.Contains("Table Scan", ShowPlan.PhysicalOpsOnTable(correlated, "#t1"));
+        Assert.DoesNotContain("Index Seek", ShowPlan.PhysicalOpsOnTable(correlated, "#t1"));
+        Assert.DoesNotContain("Index Spool", ShowPlan.PhysicalOps(constant));
+        Assert.Contains("Table Scan", ShowPlan.PhysicalOpsOnTable(constant, "#t1"));
+    }
+
+    [Fact]
+    [Trait("Rule", FindingRuleIds.UnindexedTempTableUsageFilteredInWhereRuleId)]
     public async Task IndexCreatedByDynamicSqlOnAnOuterTempTable_IsUsedByLaterStatements()
     {
         const string setup = "SELECT * INTO #t1 FROM dbo.Src; EXEC('CREATE INDEX IX_dyn ON #t1(K)');";
