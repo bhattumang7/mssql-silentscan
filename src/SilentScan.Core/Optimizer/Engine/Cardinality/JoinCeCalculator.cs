@@ -340,6 +340,20 @@ public static class JoinCeCalculator
 
         var eqPreds = predicates.Where(p => p.Operator == ComparisonOperator.Equal).ToList();
         var nonEqPreds = predicates.Where(p => p.Operator != ComparisonOperator.Equal).ToList();
+        if (predicates.Count == 1
+            && residualSel >= 1.0
+            && TryEstimateRangeJoinSelectivity(
+                leftStats,
+                rightStats,
+                predicates[0],
+                isAnti ? HistogramJoinKind.Anti : HistogramJoinKind.Semi,
+                isLeftExposed,
+                options,
+                out var rangeFilteringSel))
+        {
+            return exposedRows * CardinalityConstants.ClampSelectivity(rangeFilteringSel);
+        }
+
         double semiSel;
         if (eqPreds.Count == 0 && nonEqPreds.Count == 0)
         {
@@ -451,6 +465,70 @@ public static class JoinCeCalculator
         return Math.Max(0.0, exposedRows * (1.0 - semiSel));
     }
 
+    private static bool IsDiscreteIntegerColumn(ColRefStatInfo info)
+    {
+        var column = info.SourceTable?.Columns.FirstOrDefault(c => string.Equals(c.Name, info.ColumnName, StringComparison.OrdinalIgnoreCase));
+        return column?.Type?.Category is TypeInference.SqlTypeCategory.TinyInt
+            or TypeInference.SqlTypeCategory.SmallInt
+            or TypeInference.SqlTypeCategory.Int
+            or TypeInference.SqlTypeCategory.BigInt;
+    }
+
+    private static WalkHistogram? BuildRangeJoinHistogram(ColRefStatInfo? info, EngineStatsState stats)
+    {
+        if (info?.LeadingStats is not { HistogramSteps.Count: > 0 } stat
+            || info.SourceTable is null
+            || !IsDiscreteIntegerColumn(info)
+            || Math.Abs(stats.RowCount - stats.BaseRowCount) > 0.5
+            || stat.Properties?.Rows is not { } statRows
+            || Math.Abs(statRows - stats.BaseRowCount) > 0.5)
+        {
+            return null;
+        }
+
+        return WalkHistogram.BuildForDiscreteKeys(stat);
+    }
+
+    private static bool TryEstimateRangeJoinSelectivity(
+        EngineStatsState leftStats,
+        EngineStatsState rightStats,
+        JoinColPredicate pred,
+        HistogramJoinKind kind,
+        bool exposedIsLeft,
+        CardinalityModelOptions options,
+        out double selectivity)
+    {
+        selectivity = 0.0;
+        if (options.Estimator != CardinalityEstimator.New
+            || options.UseFineHistogramJoinAlignment
+            || options.AssumeJoinPredicateDependsOnFilters
+            || pred.IsNullSafeEqual
+            || EngineHistogramJoinWalk.CmpCode(pred.Operator) is not { } cmp)
+        {
+            return false;
+        }
+
+        leftStats.ColumnStats.TryGetValue(pred.LeftCol, out var lInfo);
+        rightStats.ColumnStats.TryGetValue(pred.RightCol, out var rInfo);
+        var leftHist = BuildRangeJoinHistogram(lInfo, leftStats);
+        var rightHist = BuildRangeJoinHistogram(rInfo, rightStats);
+        if (leftHist is null || rightHist is null)
+        {
+            return false;
+        }
+
+        var result = exposedIsLeft
+            ? EngineHistogramJoinWalk.EstimateSelectivity(leftHist, rightHist, cmp, kind)
+            : EngineHistogramJoinWalk.EstimateSelectivity(rightHist, leftHist, EngineHistogramJoinWalk.Commute(cmp), kind);
+        if (result is not { } value)
+        {
+            return false;
+        }
+
+        selectivity = value;
+        return true;
+    }
+
     private static double EstimateSingleJoinPredicateSelectivity(
         EngineStatsState leftStats,
         EngineStatsState rightStats,
@@ -459,6 +537,11 @@ public static class JoinCeCalculator
     {
         leftStats.ColumnStats.TryGetValue(pred.LeftCol, out var lInfo);
         rightStats.ColumnStats.TryGetValue(pred.RightCol, out var rInfo);
+
+        if (TryEstimateRangeJoinSelectivity(leftStats, rightStats, pred, HistogramJoinKind.Inner, true, options, out var rangeSel))
+        {
+            return CardinalityConstants.ClampSelectivity(rangeSel);
+        }
 
         var leftNullFactor = pred.IsNullSafeEqual ? 1.0 : Math.Max(0.0, 1.0 - (lInfo?.NullFraction ?? 0.0));
         var rightNullFactor = pred.IsNullSafeEqual ? 1.0 : Math.Max(0.0, 1.0 - (rInfo?.NullFraction ?? 0.0));
