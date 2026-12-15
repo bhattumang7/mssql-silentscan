@@ -14,8 +14,6 @@ public static class CascadesEngine
 {
     private const int MaxExplorationExprsPerGroup = 64;
     private const int MaxOptimizationTasks = 20_000;
-    private const double Search0StopThreshold = 0.2;
-    private const double Search1StopThreshold = 1.0;
 
     private interface IOptTask;
 
@@ -101,108 +99,106 @@ public static class CascadesEngine
 
         DeliveredPlan? bestPlan = null;
         var completedStage = OptimizationStage.Search1Serial;
-
-        if (rootGroup.TableCount >= 3)
-        {
-            RunExploreTasks(memo, rootGroupId, EngineStages.Search0, new SearchSettings(ceOptions, costContext), activeRegistry, allowJoinCommute: false, allowBushy: false);
-            bestPlan = RunOptimizeTasks(
-                memo,
-                rootGroupId,
-                rootSerialReq,
-                EngineStages.Search0,
-                new SearchSettings(ceOptions, costContext with { EffectiveDop = 1 }),
-                activeRegistry,
-                new SearchSwitches(false, false, false, forceHash, forceMerge, forceLoop, disableRowGoal, forceOrderGroup, forceHashGroup));
-            completedStage = OptimizationStage.Search0;
-            if (bestPlan is not null && bestPlan.Node.Cost.SubtreeCost <= Search0StopThreshold)
-            {
-                return new OptimizationResult(bestPlan.Node, completedStage, false);
-            }
-        }
-
+        var traceFlags = StatementHints.QueryTraceOnFlags(hintList);
+        var control = new StageSearchControl(traceFlags);
         var commute = !forceOrder;
-        RunExploreTasks(memo, rootGroupId, EngineStages.Search1, new SearchSettings(ceOptions, costContext), activeRegistry, allowJoinCommute: commute, allowBushy: false);
-
-        var search1Serial = RunOptimizeTasks(
-            memo,
-            rootGroupId,
-            rootSerialReq,
-            EngineStages.Search1,
-            new SearchSettings(ceOptions, costContext with { EffectiveDop = 1 }),
-            activeRegistry,
-            new SearchSwitches(commute, false, true, forceHash, forceMerge, forceLoop, disableRowGoal, forceOrderGroup, forceHashGroup));
-        if (search1Serial is not null && (bestPlan is null || search1Serial.Node.Cost.SubtreeCost < bestPlan.Node.Cost.SubtreeCost))
-        {
-            bestPlan = search1Serial;
-            completedStage = OptimizationStage.Search1Serial;
-        }
 
         var parallelAllowed = costContext.EffectiveDop > 1
             && Costing.EngineCostingPipeline.EvaluateParallelEligibility(rootOp, catalog ?? new Catalog.DatabaseCatalog(), costContext, effectiveHints) == Costing.EngineNonParallelReason.None;
 
-        if (parallelAllowed
-            && (preferParallel || (bestPlan is not null && bestPlan.Node.Cost.SubtreeCost > costContext.CostThresholdForParallelism)))
+        bool ParallelWorthwhile() => parallelAllowed
+            && (preferParallel || (bestPlan is not null && bestPlan.Node.Cost.SubtreeCost > costContext.CostThresholdForParallelism));
+
+        void Consider(DeliveredPlan? candidate, OptimizationStage stage)
         {
-            var rootParallelReq = rootSerialReq with { Parallel = true };
-            var search1Parallel = RunOptimizeTasks(
-                memo,
-                rootGroupId,
-                rootParallelReq,
-                EngineStages.Search1,
-                new SearchSettings(ceOptions, costContext),
-                activeRegistry,
-                new SearchSwitches(commute, false, true, forceHash, forceMerge, forceLoop, disableRowGoal, forceOrderGroup, forceHashGroup));
-            if (search1Parallel is not null && (bestPlan is null || search1Parallel.Node.Cost.SubtreeCost < bestPlan.Node.Cost.SubtreeCost))
+            if (candidate is not null && (bestPlan is null || candidate.Node.Cost.SubtreeCost < bestPlan.Node.Cost.SubtreeCost))
             {
-                bestPlan = search1Parallel;
-                completedStage = OptimizationStage.Search1Parallel;
+                bestPlan = candidate;
+                completedStage = stage;
             }
         }
 
-        if (bestPlan is not null && bestPlan.Node.Cost.SubtreeCost <= Search1StopThreshold)
-        {
-            return new OptimizationResult(bestPlan.Node, completedStage, false);
-        }
-
-        RunExploreTasks(memo, rootGroupId, EngineStages.Search2, new SearchSettings(ceOptions, costContext), activeRegistry, allowJoinCommute: commute, allowBushy: commute);
-        var search2Serial = RunOptimizeTasks(
-            memo,
-            rootGroupId,
-            rootSerialReq,
-            EngineStages.Search2,
-            new SearchSettings(ceOptions, costContext with { EffectiveDop = 1 }),
-            activeRegistry,
-            new SearchSwitches(commute, commute, true, forceHash, forceMerge, forceLoop, disableRowGoal, forceOrderGroup, forceHashGroup));
-        if (search2Serial is not null && (bestPlan is null || search2Serial.Node.Cost.SubtreeCost < bestPlan.Node.Cost.SubtreeCost))
-        {
-            bestPlan = search2Serial;
-            completedStage = OptimizationStage.Search2;
-        }
-
-        if (parallelAllowed
-            && (preferParallel || (bestPlan is not null && bestPlan.Node.Cost.SubtreeCost > costContext.CostThresholdForParallelism)))
-        {
-            var rootParallelReq = rootSerialReq with { Parallel = true };
-            var search2Parallel = RunOptimizeTasks(
-                memo,
-                rootGroupId,
-                rootParallelReq,
-                EngineStages.Search2,
-                new SearchSettings(ceOptions, costContext),
-                activeRegistry,
-                new SearchSwitches(commute, commute, true, forceHash, forceMerge, forceLoop, disableRowGoal, forceOrderGroup, forceHashGroup));
-            if (search2Parallel is not null && (bestPlan is null || search2Parallel.Node.Cost.SubtreeCost < bestPlan.Node.Cost.SubtreeCost))
-            {
-                bestPlan = search2Parallel;
-                completedStage = OptimizationStage.Search2;
-            }
-        }
-
-        return new OptimizationResult(
+        OptimizationResult Finish() => new(
             bestPlan?.Node,
             completedStage,
             bestPlan is null,
             bestPlan is null ? "No valid physical plan found." : null);
+
+        if (StageSearchControl.IsSearch0Applicable(rootGroup.TableCount, traceFlags))
+        {
+            RunExploreTasks(memo, rootGroupId, EngineStages.Search0, new SearchSettings(ceOptions, costContext), activeRegistry, allowJoinCommute: false, allowBushy: false);
+            Consider(
+                RunOptimizeTasks(
+                    memo,
+                    rootGroupId,
+                    rootSerialReq,
+                    EngineStages.Search0,
+                    new SearchSettings(ceOptions, costContext with { EffectiveDop = 1 }),
+                    activeRegistry,
+                    new SearchSwitches(false, false, false, forceHash, forceMerge, forceLoop, disableRowGoal, forceOrderGroup, forceHashGroup)),
+                OptimizationStage.Search0);
+            control.CompleteStage(bestPlan?.Node.Cost.SubtreeCost);
+            if (control.StopSearch(EngineStages.Search0))
+            {
+                return Finish();
+            }
+        }
+
+        if (StageSearchControl.IsSearch1Applicable(traceFlags))
+        {
+            RunExploreTasks(memo, rootGroupId, EngineStages.Search1, new SearchSettings(ceOptions, costContext), activeRegistry, allowJoinCommute: commute, allowBushy: false);
+
+            Consider(
+                RunOptimizeTasks(
+                    memo,
+                    rootGroupId,
+                    rootSerialReq,
+                    EngineStages.Search1,
+                    new SearchSettings(ceOptions, costContext with { EffectiveDop = 1 }),
+                    activeRegistry,
+                    new SearchSwitches(commute, false, true, forceHash, forceMerge, forceLoop, disableRowGoal, forceOrderGroup, forceHashGroup)),
+                OptimizationStage.Search1Serial);
+
+            if (ParallelWorthwhile())
+            {
+                Consider(
+                    RunOptimizeTasks(
+                        memo,
+                        rootGroupId,
+                        rootSerialReq with { Parallel = true },
+                        EngineStages.Search1,
+                        new SearchSettings(ceOptions, costContext),
+                        activeRegistry,
+                        new SearchSwitches(commute, false, true, forceHash, forceMerge, forceLoop, disableRowGoal, forceOrderGroup, forceHashGroup)),
+                    OptimizationStage.Search1Parallel);
+            }
+
+            control.CompleteStage(bestPlan?.Node.Cost.SubtreeCost);
+            if (control.StopSearch(EngineStages.Search1))
+            {
+                return Finish();
+            }
+        }
+
+        if (!StageSearchControl.IsSearch2Applicable(rootGroup.TableCount, traceFlags))
+        {
+            return Finish();
+        }
+
+        var search2Parallel = ParallelWorthwhile();
+        RunExploreTasks(memo, rootGroupId, EngineStages.Search2, new SearchSettings(ceOptions, costContext), activeRegistry, allowJoinCommute: commute, allowBushy: commute);
+        Consider(
+            RunOptimizeTasks(
+                memo,
+                rootGroupId,
+                search2Parallel ? rootSerialReq with { Parallel = true } : rootSerialReq,
+                EngineStages.Search2,
+                new SearchSettings(ceOptions, search2Parallel ? costContext : costContext with { EffectiveDop = 1 }),
+                activeRegistry,
+                new SearchSwitches(commute, commute, true, forceHash, forceMerge, forceLoop, disableRowGoal, forceOrderGroup, forceHashGroup)),
+            OptimizationStage.Search2);
+
+        return Finish();
     }
 
     private static void RunExploreTasks(
