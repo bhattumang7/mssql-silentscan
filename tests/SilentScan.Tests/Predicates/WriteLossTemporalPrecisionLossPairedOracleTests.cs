@@ -28,7 +28,7 @@ public sealed class WriteLossTemporalPrecisionLossPairedOracleTests : RuleOracle
     protected override IReadOnlyList<OracleCase> FiringCases { get; } =
     [
         new(Narrowed, Lossy, "EXEC dbo.P;"),
-        new("date-string-assigned-to-a-time-variable", DateInTimeVariable, "EXEC dbo.P;", Narrowed),
+        new("date-string-assigned-to-a-time-variable", DateInTimeVariable, "EXEC dbo.P;"),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
