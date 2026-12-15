@@ -1339,7 +1339,10 @@ public static class PlanRegressionAnalyzer
             opts = opts with { DeferredTableVariableCompilation = true };
         }
 
-        if (StatementHints.UsesHint(hints, "DISABLE_INTERLEAVED_EXECUTION_TVF") || traceFlags.Contains(11005))
+        if (StatementHints.UsesHint(hints, "DISABLE_INTERLEAVED_EXECUTION_TVF")
+            || traceFlags.Contains(11005)
+            || StatementHints.UsesHint(hints, "DISABLE_PARAMETER_SNIFFING")
+            || traceFlags.Contains(4136))
         {
             opts = opts with { InterleavedExecutionEnabled = false };
         }

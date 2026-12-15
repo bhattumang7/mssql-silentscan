@@ -73,6 +73,14 @@ internal static class StatementHints
         UsesHint(hints, "DISABLE_PARAMETER_SNIFFING")
         || hints.OfType<OptimizeForOptimizerHint>().Any(hint => hint.IsForUnknown);
 
+    public static bool OptimizesForUnknownGlobally(IList<OptimizerHint> hints) =>
+        hints.OfType<OptimizeForOptimizerHint>().Any(hint => hint.IsForUnknown);
+
+    public static bool OptimizesForVariable(IList<OptimizerHint> hints, string variableName) =>
+        hints.OfType<OptimizeForOptimizerHint>()
+            .SelectMany(hint => hint.Pairs)
+            .Any(pair => string.Equals(pair.Variable.Name, variableName, StringComparison.OrdinalIgnoreCase));
+
     public static bool OptimizesForUnknown(IList<OptimizerHint> hints, string variableName) =>
         DisablesParameterSniffing(hints)
         || hints.OfType<OptimizeForOptimizerHint>()

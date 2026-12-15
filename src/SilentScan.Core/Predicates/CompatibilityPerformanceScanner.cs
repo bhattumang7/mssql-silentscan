@@ -158,7 +158,7 @@ public static class CompatibilityPerformanceScanner
 
             foreach (var tableReference in node.TableReferences)
             {
-                InspectFromReference(tableReference, state, isApplySecondSide: false);
+                InspectFromReference(tableReference, state);
             }
         }
 
@@ -431,17 +431,16 @@ public static class CompatibilityPerformanceScanner
         private static bool HasForceSeekHint(CatalogTable table, StatementState state) =>
             state.ForceSeekTables.Contains(table.QualifiedName);
 
-        private void InspectFromReference(TableReference tableReference, StatementState state, bool isApplySecondSide)
+        private void InspectFromReference(TableReference tableReference, StatementState state)
         {
             switch (tableReference)
             {
                 case JoinTableReference join:
-                    var isApply = join is UnqualifiedJoin { UnqualifiedJoinType: UnqualifiedJoinType.CrossApply or UnqualifiedJoinType.OuterApply };
-                    InspectFromReference(join.FirstTableReference, state, isApplySecondSide: false);
-                    InspectFromReference(join.SecondTableReference, state, isApplySecondSide: isApply);
+                    InspectFromReference(join.FirstTableReference, state);
+                    InspectFromReference(join.SecondTableReference, state);
                     break;
                 case JoinParenthesisTableReference parenthesis:
-                    InspectFromReference(parenthesis.Join, state, isApplySecondSide);
+                    InspectFromReference(parenthesis.Join, state);
                     break;
                 case SchemaObjectFunctionTableReference function:
                     var qualifiedName = Catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(function.SchemaObject));
@@ -450,14 +449,14 @@ public static class CompatibilityPerformanceScanner
                         return;
                     }
 
-                    if (isApplySecondSide && HasOuterColumnReference(function))
-                    {
-                        return;
-                    }
-
+                    string? argumentBlocker = null;
                     if (!IsInterleavedExecutionBlocked(state))
                     {
-                        return;
+                        argumentBlocker = InterleavedTvfArguments.FirstBlocker(function.Parameters, state.Model, Catalog);
+                        if (argumentBlocker is null)
+                        {
+                            return;
+                        }
                     }
 
                     var estimatorVerdict = state.Model.UsesLegacyEstimator;
@@ -469,6 +468,11 @@ public static class CompatibilityPerformanceScanner
                     var detail = estimatorVerdict == Knowledge.Yes
                         ? "estimated at 1 row under the legacy estimator"
                         : "estimated at 100 rows under the new estimator";
+                    if (argumentBlocker is not null)
+                    {
+                        detail += CompatibilityPerformanceFinding.CauseSeparator + argumentBlocker;
+                    }
+
                     Findings.Add(new CompatibilityPerformanceFinding(
                         CompatibilityPerformanceKind.MstvfFixedEstimate,
                         qualifiedName,
@@ -488,23 +492,12 @@ public static class CompatibilityPerformanceScanner
                 || Catalog.IsScopedConfigurationDisabled("INTERLEAVED_EXECUTION_TVF")
                 || state.Model.PinTraceFlagActive(InterleavedDisableTraceFlag) == Knowledge.Yes
                 || state.Model.PinHintActive("DISABLE_INTERLEAVED_EXECUTION_TVF")
-                || state.Model.PinHintActive("DISABLE_PARAMETER_SNIFFING"))
+                || InterleavedExecutionGate.ParameterSniffingDisabled(state.Model, Catalog))
             {
                 return true;
             }
 
             return state.Model.OptimizerLevelAtLeast(InterleavedExecutionLevel) == Knowledge.No;
-        }
-
-        private static bool HasOuterColumnReference(SchemaObjectFunctionTableReference function)
-        {
-            var probe = new ColumnReferenceProbe();
-            foreach (var param in function.Parameters)
-            {
-                param.Accept(probe);
-            }
-
-            return probe.Found;
         }
 
         private void InspectDmlTarget(TableReference target, TSqlFragment statement, StatementOptimizerModel model, Dictionary<string, CatalogTable> tablesByAlias)
@@ -667,13 +660,6 @@ public static class CompatibilityPerformanceScanner
                     }
                 }
             }
-        }
-
-        private sealed class ColumnReferenceProbe : TSqlFragmentVisitor
-        {
-            public bool Found { get; private set; }
-
-            public override void ExplicitVisit(ColumnReferenceExpression node) => Found = true;
         }
     }
 }

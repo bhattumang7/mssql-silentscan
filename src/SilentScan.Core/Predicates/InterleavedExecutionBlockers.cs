@@ -31,7 +31,7 @@ internal sealed class InterleavedExecutionBlockers(
         if (node.Into is not null
             || model.PinTraceFlagActive(11005) == Knowledge.Yes
             || model.PinHintActive("DISABLE_INTERLEAVED_EXECUTION_TVF")
-            || model.PinHintActive("DISABLE_PARAMETER_SNIFFING")
+            || InterleavedExecutionGate.ParameterSniffingDisabledByStatement(model)
             || model.OptimizerLevelAtLeast(InterleavedExecutionCompatibilityLevel) == Knowledge.No)
         {
             Block(node);

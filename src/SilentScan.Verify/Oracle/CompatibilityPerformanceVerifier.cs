@@ -33,16 +33,48 @@ public abstract class CompatibilityPerformanceVerifier : RuleVerifier<Compatibil
 
 public sealed class MstvfFixedEstimateVerifier : CompatibilityPerformanceVerifier
 {
+    private const string LegacyHintName = "'FORCE_LEGACY_CARDINALITY_ESTIMATION'";
+
+    private const string LegacyHint = $"USE HINT({LegacyHintName})";
+
     public override string RuleId => FindingRuleIds.MstvfFixedEstimateRuleId;
 
-    protected override Perturbation Describe(CompatibilityPerformanceFinding finding) =>
-        AppendOptionPerturbation(
-            finding.SourcePath,
-            finding.Line,
-            "USE HINT('FORCE_LEGACY_CARDINALITY_ESTIMATION')",
-            (before, after) => before.TableFunctionEstimate(LastPart(finding.TargetName)) is (>= 0.5 and <= 1.5) or (>= 99.5 and <= 100.5)
-                && after.TableFunctionEstimate(LastPart(finding.TargetName)) is >= 0.5 and <= 1.5,
-            "the multi-statement TVF is estimated at the fixed guess of 100 rows, or 1 row under the legacy estimator");
+    protected override Perturbation Describe(CompatibilityPerformanceFinding finding)
+    {
+        var withUseHint = VerifierRegex.Create(@"(OPTION\s*\((?:[^()]|\([^()]*\))*?USE\s+HINT\s*\([^()]*)\)", RegexOptions.None);
+        var withOptions = VerifierRegex.Create(@"([^\r\n;]+?)\s+OPTION\s*\(((?:[^()]|\([^()]*\))*)\)(;)", RegexOptions.None);
+        var withoutOptions = VerifierRegex.Create(@"([^\r\n;]+?)(;)", RegexOptions.None);
+        var function = LastPart(finding.TargetName);
+        return new Perturbation(
+            [],
+            Difference.PlanChanged,
+            static (_, _, _) => Task.FromResult(0),
+            (connection, transaction, cancellationToken) => ModuleRecompiler.RecompileAsync(
+                connection, transaction, finding.SourcePath, string.Empty,
+                definition => AddLegacyEstimator(definition, finding.Line, withUseHint, withOptions, withoutOptions), cancellationToken),
+            static _ => false,
+            options: new PerturbationOptions(
+                PlanCompiledInModule: true,
+                Claim: new PlanClaim(
+                    (before, after) => before.TableFunctionEstimate(function) is (>= 0.5 and <= 1.5) or (>= 99.5 and <= 100.5)
+                        && after.TableFunctionEstimate(function) is >= 0.5 and <= 1.5,
+                    "the multi-statement TVF is estimated at the fixed guess of 100 rows, or 1 row under the legacy estimator",
+                    new FlaggedStatement(finding.SourcePath, finding.Line))));
+    }
+
+    private static string AddLegacyEstimator(string definition, int line, Regex withUseHint, Regex withOptions, Regex withoutOptions)
+    {
+        var merged = PlanClaims.ReplaceCovering(withUseHint, definition, line, $"$1, {LegacyHintName})");
+        if (!string.Equals(merged, definition, StringComparison.Ordinal))
+        {
+            return merged;
+        }
+
+        var extended = PlanClaims.ReplaceCovering(withOptions, definition, line, $"$1 OPTION ($2, {LegacyHint})$3");
+        return string.Equals(extended, definition, StringComparison.Ordinal)
+            ? PlanClaims.ReplaceCovering(withoutOptions, definition, line, $"$1 OPTION ({LegacyHint})$2")
+            : extended;
+    }
 }
 
 public sealed class SpatialSridFilterBelow140Verifier : CompatibilityPerformanceVerifier

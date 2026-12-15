@@ -10,6 +10,8 @@ internal static class CompatibilityPerformanceText
         var level = finding.EffectiveLevel?.ToString(CultureInfo.InvariantCulture) ?? "the current";
         return finding.Kind switch
         {
+            CompatibilityPerformanceKind.MstvfFixedEstimate when finding.Cause is { } cause =>
+                $"Multi-statement table-valued function {finding.TargetName} is {finding.Estimate} instead of using interleaved execution (actual row count from compatibility level 140) because {cause}.",
             CompatibilityPerformanceKind.MstvfFixedEstimate =>
                 $"Multi-statement table-valued function {finding.TargetName} is {finding.Detail} here instead of using interleaved execution (actual row count from compatibility level 140).",
             CompatibilityPerformanceKind.SpatialSridFilterConversion =>

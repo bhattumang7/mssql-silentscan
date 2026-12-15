@@ -22,7 +22,15 @@ public sealed record CompatibilityPerformanceFinding(
     FindingConfidence Confidence = FindingConfidence.High,
     SourceSpan? DynamicSqlCallSite = null) : IRelocatableFinding<CompatibilityPerformanceFinding>, IFinding
 {
+    public const string CauseSeparator = "; ";
+
     public string RuleId { get; } = FindingRuleIds.CompatibilityPerformanceRuleId(Kind);
+
+    [JsonIgnore]
+    public string Estimate => Detail.Split(CauseSeparator, 2)[0];
+
+    [JsonIgnore]
+    public string? Cause => Detail.Split(CauseSeparator, 2) is [_, var cause] ? cause : null;
 
     public SourceSpan Location => new(SourcePath, Line, Column);
     int IRelocatableFinding.PositionColumn => Column;

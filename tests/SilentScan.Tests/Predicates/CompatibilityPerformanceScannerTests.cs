@@ -47,6 +47,117 @@ public sealed class CompatibilityPerformanceScannerTests
             f => f.Kind == CompatibilityPerformanceKind.MstvfFixedEstimate);
     }
 
+    private const string MstvfArgumentSetup = """
+        CREATE TABLE dbo.Orders (Id INT NOT NULL PRIMARY KEY, K INT NOT NULL);
+        GO
+        CREATE FUNCTION dbo.GetIds(@n INT)
+        RETURNS @t TABLE (Id INT NOT NULL)
+        AS
+        BEGIN
+            INSERT INTO @t (Id) SELECT TOP (@n) Id FROM dbo.Orders;
+            RETURN;
+        END;
+        GO
+        CREATE FUNCTION dbo.NotInlined(@n INT)
+        RETURNS INT
+        WITH INLINE = OFF
+        AS
+        BEGIN
+            RETURN @n + 1;
+        END;
+        GO
+        CREATE FUNCTION dbo.Inlined(@n INT)
+        RETURNS INT
+        AS
+        BEGIN
+            RETURN @n + 1;
+        END;
+        GO
+
+        """;
+
+    private static IReadOnlyList<CompatibilityPerformanceFinding> MstvfFindingsAt(
+        string body, int level, Action<DatabaseCatalog>? configure = null)
+    {
+        var sql = $"{MstvfArgumentSetup}CREATE PROCEDURE dbo.P @p INT AS BEGIN DECLARE @n INT = 10; {body} END;";
+        var result = SqlScriptParser.ParseText("mstvf-argument.sql", sql);
+        Assert.False(result.HasErrors, string.Join("; ", result.Errors.Select(e => e.Message)));
+        var catalog = CatalogBuilder.Build([result]);
+        catalog.CompatibilityLevel = level;
+        catalog.LegacyCardinalityEstimationEnabled = false;
+        configure?.Invoke(catalog);
+        return [.. CompatibilityPerformanceScanner.Scan(result, catalog).Where(f => f.Kind == CompatibilityPerformanceKind.MstvfFixedEstimate)];
+    }
+
+    [Theory]
+    [InlineData("SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds((SELECT 5)) g ON g.Id = o.Id;", "contains a subquery")]
+    [InlineData("SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(1 + ABS((SELECT 5))) g ON g.Id = o.Id;", "contains a subquery")]
+    [InlineData("SELECT o.Id FROM dbo.Orders o CROSS APPLY dbo.GetIds(o.K) g;", "references a column of the outer query")]
+    [InlineData("SELECT o.Id FROM dbo.Orders o OUTER APPLY dbo.GetIds(CAST(o.K AS INT)) g;", "references a column of the outer query")]
+    [InlineData("SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(dbo.NotInlined(5)) g ON g.Id = o.Id;", "dbo.NotInlined")]
+    [InlineData("SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(ABS(dbo.NotInlined(@p))) g ON g.Id = o.Id;", "dbo.NotInlined")]
+    [InlineData("SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(ABS(@@ROWCOUNT)) g ON g.Id = o.Id;", "@@ROWCOUNT")]
+    [InlineData("SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(@n) g ON g.Id = o.Id OPTION (OPTIMIZE FOR (@n = 3));", "OPTIMIZE FOR hint names @n")]
+    [InlineData("SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(@p + 1) g ON g.Id = o.Id OPTION (OPTIMIZE FOR (@p UNKNOWN));", "OPTIMIZE FOR hint names @p")]
+    public void MstvfFixedEstimate_ReportsAnArgumentInterleavedExecutionCannotEvaluate(string body, string expectedCause)
+    {
+        var finding = Assert.Single(MstvfFindingsAt(body, 160));
+        Assert.Equal("dbo.GetIds", finding.TargetName);
+        Assert.Contains(expectedCause, finding.Cause, StringComparison.Ordinal);
+        Assert.StartsWith("estimated at 100 rows", finding.Estimate, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(10) g ON g.Id = o.Id;")]
+    [InlineData("SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(@n) g ON g.Id = o.Id;")]
+    [InlineData("SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(@p * 2 + CAST('3' AS INT)) g ON g.Id = o.Id;")]
+    [InlineData("SELECT o.Id FROM dbo.Orders o CROSS APPLY dbo.GetIds(5) g;")]
+    [InlineData("SELECT o.Id FROM dbo.Orders o CROSS APPLY dbo.GetIds(@n) g;")]
+    [InlineData("SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(dbo.Inlined(5)) g ON g.Id = o.Id;")]
+    [InlineData("SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(@@DATEFIRST) g ON g.Id = o.Id;")]
+    [InlineData("SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(ISNULL(5, (SELECT 1))) g ON g.Id = o.Id;")]
+    [InlineData("SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(CASE WHEN @p > 0 THEN 5 ELSE (SELECT 1) END) g ON g.Id = o.Id;")]
+    [InlineData("SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(@p) g ON g.Id = o.Id OPTION (OPTIMIZE FOR (@n = 3));")]
+    [InlineData("SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(@p) g ON g.Id = o.Id OPTION (OPTIMIZE FOR (@n UNKNOWN));")]
+    public void MstvfFixedEstimate_StaysSilentWhenEveryArgumentCanBeEvaluatedAtCompileTime(string body)
+    {
+        Assert.Empty(MstvfFindingsAt(body, 160));
+    }
+
+    [Theory]
+    [InlineData("SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(10) g ON g.Id = o.Id OPTION (QUERYTRACEON 4136);")]
+    [InlineData("SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(10) g ON g.Id = o.Id OPTION (USE HINT('DISABLE_PARAMETER_SNIFFING'));")]
+    public void MstvfFixedEstimate_ReportsStatementsThatDisableParameterSniffingEvenWithConstantArguments(string body)
+    {
+        var finding = Assert.Single(MstvfFindingsAt(body, 160));
+        Assert.Null(finding.Cause);
+    }
+
+    [Fact]
+    public void MstvfFixedEstimate_StaysSilentOnLiteralArgumentsUnderOptimizeForUnknown()
+    {
+        Assert.Empty(MstvfFindingsAt("SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(10) g ON g.Id = o.Id OPTION (OPTIMIZE FOR UNKNOWN);", 160));
+        Assert.Contains("OPTIMIZE FOR UNKNOWN", Assert.Single(MstvfFindingsAt("SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(@p) g ON g.Id = o.Id OPTION (OPTIMIZE FOR UNKNOWN);", 160)).Cause, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void MstvfFixedEstimate_ReportsConstantArgumentsWhenTheDatabaseDisablesParameterSniffing()
+    {
+        const string body = "SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(10) g ON g.Id = o.Id;";
+        Assert.Empty(MstvfFindingsAt(body, 160));
+        Assert.Single(MstvfFindingsAt(body, 160, catalog => catalog.DisabledScopedConfigurations.Add("PARAMETER_SNIFFING")));
+    }
+
+    [Fact]
+    public void MstvfFixedEstimate_ReportsAnInlinedFunctionOnlyWhenInliningIsOffForTheStatement()
+    {
+        const string body = "SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(dbo.Inlined(5)) g ON g.Id = o.Id";
+        Assert.Empty(MstvfFindingsAt($"{body};", 160));
+        Assert.Single(MstvfFindingsAt($"{body} OPTION (USE HINT('DISABLE_TSQL_SCALAR_UDF_INLINING'));", 160));
+        Assert.Single(MstvfFindingsAt($"{body};", 160, catalog => catalog.DisabledScopedConfigurations.Add("TSQL_SCALAR_UDF_INLINING")));
+        Assert.Single(MstvfFindingsAt($"{body};", 140));
+    }
+
     [Fact]
     public void SpatialSridFilterConversion_RespectsLevel140AndHotfixSwitch()
     {

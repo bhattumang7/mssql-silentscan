@@ -85,7 +85,8 @@ public sealed record CardinalityModelOptions(
         var interleavedExecution = preLevel >= 140
             && !catalog.IsScopedConfigurationDisabled("INTERLEAVED_EXECUTION_TVF")
             && !StatementHints.UsesHint(effectiveHints, "DISABLE_INTERLEAVED_EXECUTION_TVF")
-            && model.TraceFlagActive(11005) != Knowledge.Yes;
+            && model.TraceFlagActive(11005) != Knowledge.Yes
+            && !InterleavedExecutionGate.ParameterSniffingDisabled(model, catalog);
 
         return new CardinalityModelOptions(
             Estimator: estimator,

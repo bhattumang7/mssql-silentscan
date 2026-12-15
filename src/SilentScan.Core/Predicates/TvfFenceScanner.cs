@@ -201,7 +201,8 @@ public static class TvfFenceScanner
 
         private bool EstimateIsInheritedFromTheFence =>
             _insideAStatementWithoutInterleavedExecution
-            || (!_insideUnknownLevelStatement && catalog.IsScopedConfigurationDisabled("INTERLEAVED_EXECUTION_TVF"));
+            || (!_insideUnknownLevelStatement
+                && (catalog.IsScopedConfigurationDisabled("INTERLEAVED_EXECUTION_TVF") || catalog.IsScopedConfigurationDisabled("PARAMETER_SNIFFING")));
 
         private bool PassesRowOrSubqueryValueToFunction(string qualifiedName, SchemaObjectFunctionTableReference function, bool isApplySecondSide)
         {
