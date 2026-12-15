@@ -1852,12 +1852,14 @@ public sealed class LiveCatalogReader
             SELECT
                 MAX(CASE WHEN c.name = N'cost threshold for parallelism' THEN CAST(c.value_in_use AS int) END),
                 MAX(CASE WHEN c.name = N'max degree of parallelism' THEN CAST(c.value_in_use AS int) END),
-                MAX(CASE WHEN c.name = N'max server memory (MB)' THEN CAST(c.value_in_use AS bigint) END)
+                MAX(CASE WHEN c.name = N'max server memory (MB)' THEN CAST(c.value_in_use AS bigint) END),
+                MAX(CASE WHEN c.name = N'min memory per query (KB)' THEN CAST(c.value_in_use AS int) END)
             FROM sys.configurations c
             WHERE c.name IN (
                 N'cost threshold for parallelism',
                 N'max degree of parallelism',
-                N'max server memory (MB)');
+                N'max server memory (MB)',
+                N'min memory per query (KB)');
             """;
 
         try
@@ -1871,6 +1873,7 @@ public sealed class LiveCatalogReader
                 if (!await reader.ReadAsync(cancellationToken)
                     || await reader.IsDBNullAsync(0, cancellationToken)
                     || await reader.IsDBNullAsync(1, cancellationToken)
+            var minMemoryPerQueryKb = 1024;
                     || await reader.IsDBNullAsync(2, cancellationToken))
                 {
                     return null;
@@ -1885,9 +1888,14 @@ public sealed class LiveCatalogReader
             var physicalMemMb = configuredMaxMemMb;
             try
             {
-                await using var sysInfoCmd = connection.CreateReadOnlyCommand("SELECT cpu_count, physical_memory_kb / 1024 FROM sys.dm_os_sys_info;");
+                if (!await reader.IsDBNullAsync(3, cancellationToken))
+                {
+                    minMemoryPerQueryKb = reader.GetInt32(3);
+                }
+                await using var sysInfoCmd = connection.CreateReadOnlyCommand("SELECT cpu_count, physical_memory_kb / 1024, scheduler_count FROM sys.dm_os_sys_info;");
                 await using var sysInfoReader = await sysInfoCmd.ExecuteReaderAsync(cancellationToken);
                 if (await sysInfoReader.ReadAsync(cancellationToken) && !await sysInfoReader.IsDBNullAsync(0, cancellationToken))
+            int? schedulerCount = null;
                 {
                     cpuCount = sysInfoReader.GetInt32(0);
                     if (!await sysInfoReader.IsDBNullAsync(1, cancellationToken))
@@ -1901,12 +1909,19 @@ public sealed class LiveCatalogReader
                 physicalMemMb = configuredMaxMemMb;
             }
 
+                    if (!await sysInfoReader.IsDBNullAsync(2, cancellationToken))
+                    {
+                        schedulerCount = sysInfoReader.GetInt32(2);
+                    }
+
             var effectiveMaxMemMb = physicalMemMb > 0 ? Math.Min(configuredMaxMemMb, physicalMemMb) : configuredMaxMemMb;
             return new ServerOptimizerConfig(
                 CostThresholdForParallelism: ctp,
                 ServerMaxDegreeOfParallelism: maxDop,
                 CpuCount: cpuCount,
-                MaxServerMemoryMb: effectiveMaxMemMb);
+                MaxServerMemoryMb: effectiveMaxMemMb,
+                MinMemoryPerQueryKb: minMemoryPerQueryKb,
+                SchedulerCount: schedulerCount);
         }
         catch (SqlException)
         {

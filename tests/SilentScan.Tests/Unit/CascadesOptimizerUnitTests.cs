@@ -1230,7 +1230,58 @@ public sealed class CascadesOptimizerUnitTests
         var maxDopZeroCtx = CostModelContext.From(catalog, statementMaxDop: 0);
 
         Assert.Equal(2, defaultCtx.EffectiveDop);
-        Assert.Equal(16, maxDopZeroCtx.EffectiveDop);
+        Assert.Equal(8, maxDopZeroCtx.EffectiveDop);
+    }
+
+    [Theory]
+    [InlineData(1, 0, 1)]
+    [InlineData(2, 0, 2)]
+    [InlineData(3, 0, 2)]
+    [InlineData(5, 0, 2)]
+    [InlineData(6, 0, 3)]
+    [InlineData(12, 0, 6)]
+    [InlineData(12, 4, 4)]
+    [InlineData(12, 1, 1)]
+    [InlineData(12, 20, 6)]
+    [InlineData(64, 0, 32)]
+    [InlineData(1, 4, 1)]
+    public void CostModelContext_EstimatedAvailableDop_HalvesSchedulersAndCapsByMaxDop(int schedulers, int maxDop, int expected)
+    {
+        Assert.Equal(expected, CostModelContext.EstimatedAvailableDop(schedulers, maxDop));
+    }
+
+    [Theory]
+    [InlineData(null, 0, 0, 0)]
+    [InlineData(null, 0, 4, 4)]
+    [InlineData(null, 2, 4, 2)]
+    [InlineData(0, 2, 4, 0)]
+    [InlineData(8, 2, 4, 8)]
+    [InlineData(1, 0, 0, 1)]
+    public void CostModelContext_ResolveMaxDop_HintBeforeScopedBeforeServer(int? hint, int scoped, int server, int expected)
+    {
+        Assert.Equal(expected, CostModelContext.ResolveMaxDop(hint, scoped, server));
+    }
+
+    [Fact]
+    public void CostModelContext_SchedulerCountAndLowMemoryCapsFeedDop()
+    {
+        var lowMemory = new DatabaseCatalog
+        {
+            ServerOptimizerConfig = new ServerOptimizerConfig(5, 0, CpuCount: 64, MaxServerMemoryMb: 2048, SchedulerCount: 40),
+        };
+        var highMemory = new DatabaseCatalog
+        {
+            ServerOptimizerConfig = new ServerOptimizerConfig(5, 0, CpuCount: 64, MaxServerMemoryMb: 8192, SchedulerCount: 40),
+        };
+        var traceFlag2301 = new DatabaseCatalog
+        {
+            EnabledGlobalTraceFlags = new HashSet<int> { 2301 },
+            ServerOptimizerConfig = new ServerOptimizerConfig(5, 0, CpuCount: 64, MaxServerMemoryMb: 8192, SchedulerCount: 40),
+        };
+
+        Assert.Equal(8, CostModelContext.From(lowMemory).EffectiveDop);
+        Assert.Equal(20, CostModelContext.From(highMemory).EffectiveDop);
+        Assert.Equal(8, CostModelContext.From(traceFlag2301).EffectiveDop);
     }
 
     [Fact]

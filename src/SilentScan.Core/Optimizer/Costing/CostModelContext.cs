@@ -12,6 +12,38 @@ public sealed record CostModelContext(
     bool ColumnstoreBatchModeEnabled = true)
 {
     private const double MinCachedMemoryBytes = 10_485_760.0;
+    private const double HighEndMachineMemoryBytes = 4294967296.0;
+    private const double HighEndMachineMemoryBytesWithTraceFlag2301 = 274877906944.0;
+    private const int CompilerSchedulerCapStandard = 16;
+    private const int CompilerSchedulerCapHighEnd = 64;
+    private const double DefaultMemoryGrantBytes = 4194304.0;
+
+    public static int ResolveMaxDop(int? statementMaxDop, int? scopedMaxDop, int? serverMaxDop)
+    {
+        if (statementMaxDop is { } hint)
+        {
+            return hint;
+        }
+
+        return scopedMaxDop is > 0 ? scopedMaxDop.Value : Math.Max(0, serverMaxDop ?? 0);
+    }
+
+    public static int EffectiveMaxDop(DatabaseCatalog catalog, int? statementMaxDop = null)
+    {
+        ArgumentNullException.ThrowIfNull(catalog);
+        return ResolveMaxDop(statementMaxDop, catalog.ScopedMaxDegreeOfParallelism, catalog.ServerOptimizerConfig?.ServerMaxDegreeOfParallelism);
+    }
+
+    public static int EstimatedAvailableDop(int schedulerCount, int maxDop)
+    {
+        if (schedulerCount <= 1)
+        {
+            return 1;
+        }
+
+        var dop = Math.Max(2, schedulerCount >> 1);
+        return maxDop != 0 ? Math.Min(dop, maxDop) : dop;
+    }
 
     public static CostModelContext Serial(int compatibilityLevel = 160) => new(
         EffectiveDop: 1,
@@ -30,38 +62,27 @@ public sealed record CostModelContext(
         ArgumentNullException.ThrowIfNull(catalog);
 
         var serverConfig = catalog.ServerOptimizerConfig;
-        var cpuCount = Math.Max(1, serverConfig?.CpuCount ?? 4);
+        var cpuCount = Math.Max(1, serverConfig?.SchedulerCount ?? serverConfig?.CpuCount ?? 4);
         var ctp = Math.Max(0, serverConfig?.CostThresholdForParallelism ?? 5);
 
-        int effectiveDop;
-        if (statementMaxDop == 0)
-        {
-            effectiveDop = Math.Min(cpuCount, 64);
-        }
-        else if (statementMaxDop is > 0)
-        {
-            effectiveDop = Math.Min(statementMaxDop.Value, cpuCount);
-        }
-        else if (catalog.ScopedMaxDegreeOfParallelism is > 0)
-        {
-            effectiveDop = Math.Min(catalog.ScopedMaxDegreeOfParallelism.Value, cpuCount);
-        }
-        else if (serverConfig?.ServerMaxDegreeOfParallelism is > 0)
-        {
-            effectiveDop = Math.Min(serverConfig.ServerMaxDegreeOfParallelism, cpuCount);
-        }
-        else
-        {
-            effectiveDop = Math.Max(1, Math.Min(cpuCount, 64));
-        }
-
-        var serverMemMb = Math.Max(256L, serverConfig?.MaxServerMemoryMb ?? 4096L);
+        var serverMemMb = Math.Max(128L, serverConfig?.MaxServerMemoryMb ?? 4096L);
         var serverMemBytes = serverMemMb * 1024.0 * 1024.0;
-        var memoryCpuCap = serverMemBytes > 4.0 * 1024.0 * 1024.0 * 1024.0 ? 64 : 16;
-        var memoryCpuCount = Math.Min(cpuCount, memoryCpuCap);
+        var highEndThreshold = (catalog.EnabledGlobalTraceFlags?.Contains(2301) ?? false)
+            ? HighEndMachineMemoryBytesWithTraceFlag2301
+            : HighEndMachineMemoryBytes;
+        var highEndMachine = serverMemBytes > highEndThreshold;
+        var schedulerCount = Math.Min(
+            (catalog.EnabledGlobalTraceFlags?.Contains(8687) ?? false) ? 1 : cpuCount,
+            highEndMachine ? CompilerSchedulerCapHighEnd : CompilerSchedulerCapStandard);
+        var maxDop = EffectiveMaxDop(catalog, statementMaxDop);
+        var effectiveDop = EstimatedAvailableDop(schedulerCount, maxDop);
+
+        var minMemoryPerQueryBytes = Math.Max(0, serverConfig?.MinMemoryPerQueryKb ?? 1024) * 1024.0;
         var availableMemBytes = Math.Min(
             serverMemBytes,
-            Math.Max(4.0 * 1024.0 * 1024.0, (serverMemBytes * 0.4) / (4.0 * memoryCpuCount)));
+            Math.Max(
+                Math.Max(DefaultMemoryGrantBytes, minMemoryPerQueryBytes),
+                (serverMemBytes * 0.4) / (4.0 * schedulerCount)));
         var estimatedPagesCached = Math.Max(MinCachedMemoryBytes, serverMemBytes / 20.0) / CostConstants.PageSizeBytes;
         var compat = compatibilityLevelOverride ?? catalog.CompatibilityLevel ?? 160;
         var batchModeEnabled = compat >= 150

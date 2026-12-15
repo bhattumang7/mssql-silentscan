@@ -4,4 +4,6 @@ public sealed record ServerOptimizerConfig(
     int CostThresholdForParallelism,
     int ServerMaxDegreeOfParallelism,
     int CpuCount,
-    long MaxServerMemoryMb);
+    long MaxServerMemoryMb,
+    int MinMemoryPerQueryKb = 1024,
+    int? SchedulerCount = null);

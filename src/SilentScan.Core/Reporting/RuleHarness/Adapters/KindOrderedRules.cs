@@ -1,3 +1,4 @@
+using SilentScan.Core.Optimizer.Costing;
 using SilentScan.Core.Parsing;
 using SilentScan.Core.Predicates;
 
@@ -102,9 +103,9 @@ internal sealed class ForcedSerialRule : IPerFileRule
 {
     public string Id => "ForcedSerialScanner";
     public DynamicSqlApplicability DynamicSql => DynamicSqlApplicability.Always;
-    public IReadOnlyList<IFinding> Scan(SqlParseResult parseResult, RuleContext context, object? state) => ForcedSerialScanner.Scan(parseResult, context.ViewDefinitions, context.Catalog.CompatibilityLevel, context.Catalog.ScopedMaxDegreeOfParallelism == 1, context.Catalog);
+    public IReadOnlyList<IFinding> Scan(SqlParseResult parseResult, RuleContext context, object? state) => ForcedSerialScanner.Scan(parseResult, context.ViewDefinitions, context.Catalog.CompatibilityLevel, CostModelContext.EffectiveMaxDop(context.Catalog) == 1, context.Catalog);
     public IComparer<IFinding>? Comparer => new KindThenLocationComparer<ForcedSerialFinding>(f => f.Kind);
-    public IModuleRule CreateModuleRule(SqlParseResult parseResult, RuleContext context, object? state) => ForcedSerialScanner.CreateRule(parseResult.SourcePath, context.ViewDefinitions, context.Catalog.CompatibilityLevel, context.Catalog.ScopedMaxDegreeOfParallelism == 1, context.Catalog);
+    public IModuleRule CreateModuleRule(SqlParseResult parseResult, RuleContext context, object? state) => ForcedSerialScanner.CreateRule(parseResult.SourcePath, context.ViewDefinitions, context.Catalog.CompatibilityLevel, CostModelContext.EffectiveMaxDop(context.Catalog) == 1, context.Catalog);
     public IReadOnlyList<IFinding> HarvestFindings(SqlParseResult parseResult, RuleContext context, object? state, IModuleRule moduleRule) => ForcedSerialScanner.Harvest((ForcedSerialScanner.Rule)moduleRule);
 }
 
