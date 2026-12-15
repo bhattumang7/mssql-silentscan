@@ -67,8 +67,9 @@ public static partial class WriteLossClassifier
             || IsBinaryTruncationOfFixedSizeValue(collated, effectiveSource, literal, IsNegated(sourceExpression))
             || IsFixedSizeTruncationOfBinaryValue(collated, effectiveSource, literal)
             || IsIntegerTooLongForString(collated, effectiveSource, literal, IsNegated(sourceExpression))
-            || (ExceedsDeclaredLength(collated, effectiveSource, sourceExpression, isVariableTarget, effectiveOperandType)
-                && !WriteLossDomainBridge.IsProvablyWithinStringLength(sourceExpression, collated)))
+            || (ExceedsDeclaredLength(collated, effectiveSource, isVariableTarget)
+                && !WriteLossDomainBridge.IsProvablyWithinStringLength(sourceExpression, collated))
+            || isVariableTarget && ExceedsDeclaredBytes(collated, effectiveSource, sourceExpression, effectiveOperandType))
         {
             return Predicates.WriteLossKind.LengthTruncation;
         }
@@ -439,11 +440,15 @@ public static partial class WriteLossClassifier
             || source is { Category: SqlTypeCategory.Decimal, Scale: > 0 })
         && !IsWithinScaleLiteral(literal, 0);
 
-    private static bool ExceedsDeclaredLength(
-        SqlType target, SqlType source, ScalarExpression? expression, bool isVariableTarget, Func<ScalarExpression, SqlType?>? operandType) =>
-        (isVariableTarget || TemporalTextLength(source) is not null) && IsLengthTruncationRisk(target, source)
-        || isVariableTarget && IsUtf8ByteOverflowRisk(target, source, expression, operandType)
-        || isVariableTarget && IsUtf8CharacterSliceRisk(target, expression, operandType);
+    private static bool ExceedsDeclaredLength(SqlType target, SqlType source, bool isVariableTarget) =>
+        (isVariableTarget || TemporalTextLength(source) is not null) && IsLengthTruncationRisk(target, source);
+
+    private static bool ExceedsDeclaredBytes(
+        SqlType target, SqlType source, ScalarExpression? expression, Func<ScalarExpression, SqlType?>? operandType) =>
+        IsMultiByteOverflowRisk(target, source, expression, operandType)
+            && !WriteLossDomainBridge.IsProvablyWithinStringLength(expression, target, MultiByteTarget(target)!.Value.BytesPerUnit)
+        || IsUtf8CharacterSliceRisk(target, expression, operandType)
+            && !WriteLossDomainBridge.IsProvablyWithinStringLength(expression, target, LargestUtf8BytesPerCharacter);
 
     private const int LargestUtf8BytesPerCharacter = 4;
 
@@ -473,23 +478,61 @@ public static partial class WriteLossClassifier
 
     private const int LargestUtf8BytesPerUtf16Unit = 3;
 
-    private static bool IsUtf8ByteOverflowRisk(
+    private const int LargestDoubleByteBytesPerUtf16Unit = 2;
+
+    private static (int BytesPerUnit, Encoding Encoding, int? CodePage)? MultiByteTarget(SqlType target)
+    {
+        if (target.Collation is not { } collation)
+        {
+            return null;
+        }
+
+        if (collation.IsUtf8)
+        {
+            return (LargestUtf8BytesPerUtf16Unit, Encoding.UTF8, null);
+        }
+
+        return CollationCodePageCatalog.TryGetCodePage(collation.Name) is { } codePage && Predicates.LevelSemantics.IsDbcsCodePage(codePage)
+            ? (LargestDoubleByteBytesPerUtf16Unit, Encoding.GetEncoding(codePage, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback), codePage)
+            : null;
+    }
+
+    private static bool CanGrowInMultiByteTarget(SqlType source, int? targetCodePage) =>
+        source.IsUnicodeString
+        || source.IsNonUnicodeString
+            && source.Collation is not { IsUtf8: true }
+            && (targetCodePage is null || CollationCodePageCatalog.TryGetCodePage(source.Collation?.Name) is { } sourcePage && sourcePage != targetCodePage);
+
+    private static bool IsMultiByteOverflowRisk(
         SqlType target, SqlType source, ScalarExpression? expression, Func<ScalarExpression, SqlType?>? operandType)
     {
-        if (target is not { IsStringFamily: true, IsUnicodeString: false, IsMax: false, Length: { } targetLength, Collation.IsUtf8: true }
-            || !(source.IsUnicodeString || (source.IsNonUnicodeString && source.Collation is not { IsUtf8: true }))
-            || !(source.IsMax || source.Length * LargestUtf8BytesPerUtf16Unit > targetLength))
+        if (target is not { IsStringFamily: true, IsUnicodeString: false, IsMax: false, Length: { } targetLength }
+            || MultiByteTarget(target) is not { } multiByte
+            || !CanGrowInMultiByteTarget(source, multiByte.CodePage)
+            || !(source.IsMax || source.Length * multiByte.BytesPerUnit > targetLength))
         {
             return false;
         }
 
         return Unwrap(expression) switch
         {
-            StringLiteral literal => Encoding.UTF8.GetByteCount(literal.Value) > targetLength,
+            StringLiteral literal => LiteralByteCount(multiByte.Encoding, literal.Value) > targetLength,
             CastCall { Parameter: { } operand } => !IsAsciiOnlyTextRendering(operand, operandType),
             ConvertCall { Parameter: { } operand } => !IsAsciiOnlyTextRendering(operand, operandType),
             _ => true,
         };
+    }
+
+    private static int LiteralByteCount(Encoding encoding, string value)
+    {
+        try
+        {
+            return encoding.GetByteCount(value);
+        }
+        catch (EncoderFallbackException)
+        {
+            return 0;
+        }
     }
 
     private static bool IsLengthTruncationRisk(SqlType target, SqlType source)

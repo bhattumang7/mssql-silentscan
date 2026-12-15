@@ -21,7 +21,7 @@ public static class WriteLossDomainBridge
         return domain is not null && domain.AsciiOnlyProvenance;
     }
 
-    public static bool IsProvablyWithinStringLength(ScalarExpression? expr, SqlType target)
+    public static bool IsProvablyWithinStringLength(ScalarExpression? expr, SqlType target, int bytesPerCharacter = 1)
     {
         ArgumentNullException.ThrowIfNull(target);
         if (expr is null || !target.IsStringFamily || target.IsMax || target.Length is not { } tgtLen)
@@ -30,7 +30,7 @@ public static class WriteLossDomainBridge
         }
 
         var domain = AnalyzeExpression(expr);
-        return domain?.MaxCharLength is { } maxLen && maxLen <= tgtLen;
+        return domain?.MaxCharLength is { } maxLen && (long)maxLen * bytesPerCharacter <= tgtLen;
     }
 
     private static ValueDomainInfo? AnalyzeExpression(ScalarExpression expr)

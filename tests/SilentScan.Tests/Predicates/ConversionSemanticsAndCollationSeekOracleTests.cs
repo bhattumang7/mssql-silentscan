@@ -173,6 +173,71 @@ public sealed class ConversionSemanticsAndCollationSeekOracleTests
     }
 
     [Theory]
+    [Trait("Rule", FindingRuleIds.WriteLossLengthTruncationRuleId)]
+    [InlineData("Japanese_CI_AS", "VARCHAR(4)", "日本語テ", true)]
+    [InlineData("Japanese_CI_AS", "VARCHAR(8)", "日本語テ", false)]
+    [InlineData("Japanese_CI_AS", "VARCHAR(4)", "日本", false)]
+    [InlineData("Japanese_CI_AS", "VARCHAR(3)", "日本", true)]
+    [InlineData("Japanese_CI_AS", "VARCHAR(5)", "日本a", false)]
+    [InlineData("Japanese_CI_AS", "VARCHAR(4)", "日本a", true)]
+    [InlineData("Chinese_PRC_CI_AS", "VARCHAR(4)", "中国人民", true)]
+    [InlineData("Chinese_PRC_CI_AS", "VARCHAR(8)", "中国人民", false)]
+    [InlineData("Korean_Wansung_CI_AS", "VARCHAR(4)", "한국어의", true)]
+    [InlineData("Korean_Wansung_CI_AS", "VARCHAR(8)", "한국어의", false)]
+    [InlineData("Chinese_Taiwan_Stroke_CI_AS", "VARCHAR(4)", "中國人民", true)]
+    [InlineData("Chinese_Taiwan_Stroke_CI_AS", "VARCHAR(8)", "中國人民", false)]
+    public async Task UnicodeLiteralAssignedToADoubleByteVariable_IsReportedWhereItsBytesDoNotFit(
+        string collation, string targetType, string literal, bool truncates)
+    {
+        var script = $"""
+            CREATE PROCEDURE dbo.P AS
+            BEGIN
+                DECLARE @target {targetType};
+                SET @target = N'{literal}';
+                SELECT CASE WHEN CONVERT(NVARCHAR(100), @target) = N'{literal}' THEN 0 ELSE 1 END;
+            END
+            """;
+
+        await OnDatabaseAsync(collation, null, script, async (report, connection) =>
+        {
+            Assert.Equal(truncates, await ScalarAsync(connection, "EXEC dbo.P;") == 1);
+            Assert.Equal(truncates, ReportedRuleIds(report).Contains(FindingRuleIds.WriteLossLengthTruncationRuleId));
+            Assert.DoesNotContain(FindingRuleIds.WriteLossUnicodeReplacementRuleId, ReportedRuleIds(report));
+        });
+    }
+
+    [Theory]
+    [Trait("Rule", FindingRuleIds.WriteLossUnicodeReplacementRuleId)]
+    [InlineData("Greek_CI_AS", "Latin1_General_CI_AS", "NCHAR(945) + NCHAR(937)", true, "VARCHAR(10)")]
+    [InlineData("Greek_CI_AS", "Latin1_General_CI_AS", "NCHAR(945) + NCHAR(937)", true, "VARCHAR(MAX)")]
+    [InlineData("Latin1_General_CI_AS", "SQL_Latin1_General_CP1_CS_AS", "NCHAR(233) + NCHAR(233)", false, "VARCHAR(MAX)")]
+    [InlineData("Latin1_General_CI_AS", "Greek_CI_AS", "NCHAR(233) + NCHAR(233)", true, "VARCHAR(10)")]
+    [InlineData("Cyrillic_General_CI_AS", "Latin1_General_CI_AS", "NCHAR(1041) + NCHAR(1042)", true, "VARCHAR(10)")]
+    [InlineData("Latin1_General_CI_AS", "SQL_Latin1_General_CP1_CS_AS", "NCHAR(233) + NCHAR(233)", false, "VARCHAR(10)")]
+    [InlineData("Latin1_General_CI_AS", "Latin1_General_100_CS_AS", "NCHAR(233) + NCHAR(233)", false, "VARCHAR(10)")]
+    public async Task VarcharColumnCopiedToAnotherCodePage_IsReportedExactlyWhereTheCodePagesDiffer(
+        string sourceCollation, string targetCollation, string value, bool replaced, string columnType)
+    {
+        var script = $"""
+            CREATE TABLE dbo.S (V {columnType} COLLATE {sourceCollation} NULL);
+            CREATE TABLE dbo.D (V {columnType} COLLATE {targetCollation} NULL);
+            INSERT INTO dbo.S (V) VALUES ({value});
+            GO
+            CREATE PROCEDURE dbo.P AS
+            BEGIN
+                INSERT INTO dbo.D (V) SELECT V FROM dbo.S;
+                SELECT CASE WHEN (SELECT CONVERT(VARBINARY(40), CONVERT(NVARCHAR(10), V)) FROM dbo.D) = (SELECT CONVERT(VARBINARY(40), CONVERT(NVARCHAR(10), V)) FROM dbo.S) THEN 0 ELSE 1 END;
+            END
+            """;
+
+        await OnDatabaseAsync(null, null, script, async (report, connection) =>
+        {
+            Assert.Equal(replaced, await ScalarAsync(connection, "EXEC dbo.P;") == 1);
+            Assert.Equal(replaced, ReportedRuleIds(report).Contains(FindingRuleIds.WriteLossUnicodeReplacementRuleId));
+        });
+    }
+
+    [Theory]
     [Trait("Rule", FindingRuleIds.WriteLossCharacterCodeNullRuleId)]
     [InlineData(Utf8Collation, "CHAR(160)", true)]
     [InlineData(Utf8Collation, "CHAR(127)", false)]
