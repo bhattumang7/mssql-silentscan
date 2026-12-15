@@ -457,7 +457,7 @@ public sealed class DatabaseCatalog
                 return qualifiedName;
             }
 
-            current = next;
+            current = StripSelfReferencingDatabasePrefix(next);
         }
 
         return current;

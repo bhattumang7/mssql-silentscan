@@ -40,6 +40,25 @@ public sealed class SynonymResolutionTests
     }
 
     [Fact]
+    public async Task SynonymForTableNamedWithThreePartsInTheCurrentDatabase_ResolvesToTheRealBaseTable()
+    {
+        var report = await Scan("""
+            CREATE TABLE dbo.Inventory (Sku varchar(40) NOT NULL, INDEX IX_Sku (Sku));
+            GO
+            CREATE TABLE dbo.SynonymAnchor (Id int NOT NULL);
+            DECLARE @definition nvarchar(max) = N'CREATE SYNONYM dbo.Stock FOR ' + QUOTENAME(DB_NAME()) + N'.dbo.Inventory';
+            EXEC (@definition);
+            GO
+            SELECT 1 FROM dbo.Stock WHERE Sku = N'S1';
+            """);
+
+        var finding = Assert.Single(report.Find<TypedPredicateFinding>("TypedPredicateExtractor"), f => f.Column.ColumnName == "Sku");
+        Assert.Equal(Verdict.ScanForced, finding.Verdict);
+        Assert.Equal("dbo.Inventory", finding.Column.TableQualifiedName);
+        Assert.True(finding.Column.Indexed);
+    }
+
+    [Fact]
     public async Task SynonymForView_Resolves_EvenThoughViewsAreNeverInDatabaseCatalog()
     {
 
