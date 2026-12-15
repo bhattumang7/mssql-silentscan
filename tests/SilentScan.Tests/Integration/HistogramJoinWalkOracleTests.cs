@@ -42,8 +42,94 @@ public sealed class HistogramJoinWalkOracleTests : IAsyncLifetime
             + Pair("Dn", "n % 150", 3000, "(n % 90) * 2", 1200)
             + Pair("Sm", "n % 40", 3000, "n % 25 + 10", 1200)
             + Pair("Wd", "(n * 13) % 5000", 6000, "(n * 17) % 4000 + 500", 2000)
-            + Shaped;
+            + Shaped + "\n"
+            + FilteredShape;
     }
+
+    private const string FilteredShape = """
+        CREATE TABLE dbo.FlA (K INT NOT NULL, Z INT NOT NULL);
+        CREATE TABLE dbo.FlB (K INT NOT NULL, Z INT NOT NULL);
+        GO
+        WITH N AS (SELECT TOP (5000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+        INSERT dbo.FlA SELECT n % 400, n % 50 FROM N;
+        WITH N AS (SELECT TOP (2500) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+        INSERT dbo.FlB SELECT (n * 7) % 500, n % 30 FROM N;
+        GO
+        CREATE STATISTICS ST_FlAK ON dbo.FlA (K) WITH FULLSCAN;
+        CREATE STATISTICS ST_FlAZ ON dbo.FlA (Z) WITH FULLSCAN;
+        CREATE STATISTICS ST_FlBK ON dbo.FlB (K) WITH FULLSCAN;
+        CREATE STATISTICS ST_FlBZ ON dbo.FlB (Z) WITH FULLSCAN;
+        GO
+
+        """;
+
+    public static TheoryData<string, string, bool> FilteredQueries()
+    {
+        var data = new TheoryData<string, string, bool>();
+        foreach (var hint in new[] { false, true })
+        {
+            var tag = hint ? "hint" : "plain";
+            data.Add($"inner {tag}", "SELECT 1 AS c FROM dbo.FlA a INNER JOIN dbo.FlB b ON a.K = b.K WHERE a.Z < 10 AND b.Z < 5", hint);
+            data.Add($"inner left only {tag}", "SELECT 1 AS c FROM dbo.FlA a INNER JOIN dbo.FlB b ON a.K = b.K WHERE a.Z < 10", hint);
+            data.Add($"inner right only {tag}", "SELECT 1 AS c FROM dbo.FlA a INNER JOIN dbo.FlB b ON a.K = b.K WHERE b.Z < 5", hint);
+            data.Add($"semi {tag}", "SELECT 1 AS c FROM dbo.FlA a WHERE a.Z < 10 AND EXISTS (SELECT 1 FROM dbo.FlB b WHERE b.Z < 5 AND a.K = b.K)", hint);
+            data.Add($"semi left only {tag}", "SELECT 1 AS c FROM dbo.FlA a WHERE a.Z < 10 AND EXISTS (SELECT 1 FROM dbo.FlB b WHERE a.K = b.K)", hint);
+            data.Add($"semi right only {tag}", "SELECT 1 AS c FROM dbo.FlA a WHERE EXISTS (SELECT 1 FROM dbo.FlB b WHERE b.Z < 5 AND a.K = b.K)", hint);
+            data.Add($"anti {tag}", "SELECT 1 AS c FROM dbo.FlA a WHERE a.Z < 10 AND NOT EXISTS (SELECT 1 FROM dbo.FlB b WHERE b.Z < 5 AND a.K = b.K)", hint);
+            data.Add($"anti left only {tag}", "SELECT 1 AS c FROM dbo.FlA a WHERE a.Z < 10 AND NOT EXISTS (SELECT 1 FROM dbo.FlB b WHERE a.K = b.K)", hint);
+            data.Add($"anti right only {tag}", "SELECT 1 AS c FROM dbo.FlA a WHERE NOT EXISTS (SELECT 1 FROM dbo.FlB b WHERE b.Z < 5 AND a.K = b.K)", hint);
+            data.Add($"semiR {tag}", "SELECT 1 AS c FROM dbo.FlB b WHERE b.Z < 5 AND EXISTS (SELECT 1 FROM dbo.FlA a WHERE a.Z < 10 AND a.K = b.K)", hint);
+            data.Add($"antiR {tag}", "SELECT 1 AS c FROM dbo.FlB b WHERE b.Z < 5 AND NOT EXISTS (SELECT 1 FROM dbo.FlA a WHERE a.Z < 10 AND a.K = b.K)", hint);
+            if (hint)
+            {
+                data.Add($"left outer {tag}", "SELECT 1 AS c FROM dbo.FlA a LEFT JOIN dbo.FlB b ON a.K = b.K AND b.Z < 5 WHERE a.Z < 10", hint);
+            }
+
+            data.Add($"left outer left only {tag}", "SELECT 1 AS c FROM dbo.FlA a LEFT JOIN dbo.FlB b ON a.K = b.K WHERE a.Z < 10", hint);
+            if (hint)
+            {
+                data.Add($"right outer {tag}", "SELECT 1 AS c FROM dbo.FlA a RIGHT JOIN dbo.FlB b ON a.K = b.K AND a.Z < 10 WHERE b.Z < 5", hint);
+            }
+        }
+
+        return data;
+    }
+
+    public static TheoryData<string, string, bool> FilteredPendingQueries()
+    {
+        var data = new TheoryData<string, string, bool>();
+        data.Add("left outer plain", "SELECT 1 AS c FROM dbo.FlA a LEFT JOIN dbo.FlB b ON a.K = b.K AND b.Z < 5 WHERE a.Z < 10", false);
+        data.Add("right outer plain", "SELECT 1 AS c FROM dbo.FlA a RIGHT JOIN dbo.FlB b ON a.K = b.K AND a.Z < 10 WHERE b.Z < 5", false);
+        foreach (var hint in new[] { false, true })
+        {
+            data.Add($"full outer {(hint ? "hint" : "plain")}", "SELECT 1 AS c FROM dbo.FlA a FULL JOIN dbo.FlB b ON a.K = b.K AND a.Z < 10 AND b.Z < 5", hint);
+        }
+
+        return data;
+    }
+
+    [Theory(Skip = "Outer joins over filtered inputs need the outer-join statistics collection and its anti-semi cardinality, which are not modelled to the server value yet")]
+    [MemberData(nameof(FilteredPendingQueries))]
+    public async Task FilteredOuterPendingEstimateMatchesServer(string name, string sql, bool assumeJoinPredicateDependsOnFilters)
+    {
+        await FilteredEstimateMatchesServer(name, sql, assumeJoinPredicateDependsOnFilters);
+    }
+
+
+    [Theory]
+    [MemberData(nameof(FilteredQueries))]
+    public async Task FilteredEstimateMatchesServer(string name, string sql, bool assumeJoinPredicateDependsOnFilters)
+    {
+        Assert.NotEmpty(name);
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var hint = assumeJoinPredicateDependsOnFilters ? ", USE HINT('ASSUME_JOIN_PREDICATE_DEPENDS_ON_FILTERS')" : string.Empty;
+        var server = await JoinEstimateParityOracleTests.ServerRowsAsync(connStr, $"{sql} OPTION (RECOMPILE{hint});");
+        var model = CardinalityModelOptions.New(170) with { AssumeJoinPredicateDependsOnFilters = assumeJoinPredicateDependsOnFilters };
+        var ours = JoinEstimateParityOracleTests.OurJoinRows(sql, catalog, model);
+        Assert.InRange(ours, server * (1.0 - ShowplanRelativePrecision) - 1e-6, server * (1.0 + ShowplanRelativePrecision) + 1e-6);
+    }
+
     private const string Shaped = """
         CREATE TABLE dbo.GrowA (K INT NOT NULL, J INT NOT NULL);
         CREATE TABLE dbo.GrowB (K INT NOT NULL, J INT NOT NULL);

@@ -190,7 +190,7 @@ public static class JoinCeCalculator
         var predSelectivities = new List<double>(join.Predicates.Count);
         foreach (var p in join.Predicates)
         {
-            predSelectivities.Add(EstimateSingleJoinPredicateSelectivity(leftStats, rightStats, p, options));
+            predSelectivities.Add(EstimateSingleJoinPredicateSelectivity(leftStats, rightStats, p, join.Kind, options));
         }
 
         double innerSel;
@@ -268,17 +268,17 @@ public static class JoinCeCalculator
 
         if (join.Kind is JoinKind.LeftSemi or JoinKind.RightSemi or JoinKind.LeftAntiSemi or JoinKind.RightAntiSemi)
         {
-            var filteringRows = EstimateFilteringJoinRows(leftStats, rightStats, join.Predicates, join.Kind, residualSel, options);
+            var filteringRows = EstimateFilteringJoinRows(leftStats, rightStats, join.Predicates, join.Kind, join.Kind, residualSel, options);
             return CardinalityConstants.ApplyRowFloor(filteringRows, options.DisableOneRowFloor);
         }
 
         if (join.Kind is JoinKind.LeftOuter or JoinKind.RightOuter or JoinKind.FullOuter)
         {
             leftAnti = join.Kind is JoinKind.LeftOuter or JoinKind.FullOuter
-                ? EstimateOuterUnmatchedRows(leftStats, rightStats, join.Predicates, isLeftExposed: true, residualSel, options)
+                ? EstimateOuterUnmatchedRows(leftStats, rightStats, join.Predicates, join.Kind, isLeftExposed: true, residualSel, options)
                 : 0.0;
             rightAnti = join.Kind is JoinKind.RightOuter or JoinKind.FullOuter
-                ? EstimateOuterUnmatchedRows(leftStats, rightStats, join.Predicates, isLeftExposed: false, residualSel, options)
+                ? EstimateOuterUnmatchedRows(leftStats, rightStats, join.Predicates, join.Kind, isLeftExposed: false, residualSel, options)
                 : 0.0;
             var floor = join.Kind switch
             {
@@ -297,6 +297,7 @@ public static class JoinCeCalculator
         EngineStatsState leftStats,
         EngineStatsState rightStats,
         EquatableList<JoinColPredicate> predicates,
+        JoinKind actualKind,
         bool isLeftExposed,
         double residualSel,
         CardinalityModelOptions options)
@@ -311,13 +312,13 @@ public static class JoinCeCalculator
         if (residualSel < 1.0)
         {
             var semiKind = isLeftExposed ? JoinKind.LeftSemi : JoinKind.RightSemi;
-            var semiRows = EstimateFilteringJoinRows(leftStats, rightStats, predicates, semiKind, 1.0, options);
+            var semiRows = EstimateFilteringJoinRows(leftStats, rightStats, predicates, semiKind, actualKind, 1.0, options);
             var matchProb = Math.Clamp((semiRows / exposedRows) * residualSel, 0.0, 1.0);
             return exposedRows * (1.0 - matchProb);
         }
 
         var antiKind = isLeftExposed ? JoinKind.LeftAntiSemi : JoinKind.RightAntiSemi;
-        return EstimateFilteringJoinRows(leftStats, rightStats, predicates, antiKind, 1.0, options);
+        return EstimateFilteringJoinRows(leftStats, rightStats, predicates, antiKind, actualKind, 1.0, options);
     }
 
     private static double EstimateFilteringJoinRows(
@@ -325,6 +326,7 @@ public static class JoinCeCalculator
         EngineStatsState rightStats,
         EquatableList<JoinColPredicate> predicates,
         JoinKind joinKind,
+        JoinKind actualKind,
         double residualSel,
         CardinalityModelOptions options)
     {
@@ -349,6 +351,7 @@ public static class JoinCeCalculator
                 predicates[0],
                 isAnti ? HistogramJoinKind.Anti : HistogramJoinKind.Semi,
                 isLeftExposed,
+                actualKind,
                 options,
                 out var rangeFilteringSel))
         {
@@ -365,7 +368,7 @@ public static class JoinCeCalculator
             var nonEqSels = new List<double>(nonEqPreds.Count);
             foreach (var nep in nonEqPreds)
             {
-                nonEqSels.Add(EstimateSingleJoinPredicateSelectivity(leftStats, rightStats, nep, options));
+                nonEqSels.Add(EstimateSingleJoinPredicateSelectivity(leftStats, rightStats, nep, actualKind, options));
             }
 
             semiSel = FilterCardinalityEstimator.CombineAnd(nonEqSels, options);
@@ -440,7 +443,7 @@ public static class JoinCeCalculator
             var extraSels = new List<double>(nonEqPreds.Count + 1) { semiSel };
             foreach (var nep in nonEqPreds)
             {
-                extraSels.Add(EstimateSingleJoinPredicateSelectivity(leftStats, rightStats, nep, options));
+                extraSels.Add(EstimateSingleJoinPredicateSelectivity(leftStats, rightStats, nep, actualKind, options));
             }
 
             semiSel = FilterCardinalityEstimator.CombineAnd(extraSels, options);
@@ -469,7 +472,7 @@ public static class JoinCeCalculator
     private static TypeInference.SqlType? ColumnType(ColRefStatInfo info) =>
         info.SourceTable?.Columns.FirstOrDefault(c => string.Equals(c.Name, info.ColumnName, StringComparison.OrdinalIgnoreCase))?.Type;
 
-    private static WalkHistogram? BuildRangeJoinHistogram(ColRefStatInfo? info, EngineStatsState stats, CardinalityModelOptions options, HistogramJoinKind kind)
+    private static WalkHistogram? BuildRangeJoinHistogram(ColRefStatInfo? info, EngineStatsState stats, bool munge)
     {
         if (info?.LeadingStats is not { HistogramSteps.Count: > 0 } stat
             || info.SourceTable is null)
@@ -486,19 +489,17 @@ public static class JoinCeCalculator
         if (!stats.IsFilteredLeaf
             || stats.FilteredStats.Count > 0
             || stats.RowCount <= 0.0
-            || !stats.Constraints.GetDomain(info.ColRef).IsUnconstrained
+            || !HasNoValueConstraint(stats.Constraints.GetDomain(info.ColRef))
             || stats.Constraints.Comparisons.ContainsKey(info.ColRef))
         {
             return null;
         }
 
-        if (options.AssumeJoinPredicateDependsOnFilters)
-        {
-            return histogram.Munged(stats.RowCount / stats.BaseRowCount);
-        }
-
-        return kind == HistogramJoinKind.Inner ? histogram : null;
+        return munge ? histogram.Munged(stats.RowCount / stats.BaseRowCount) : histogram;
     }
+
+    private static bool HasNoValueConstraint(ConstraintDomain domain) =>
+        domain.Intervals.Count == 1 && domain.Intervals[0].Low.IsNegativeInfinity && domain.Intervals[0].High.IsPositiveInfinity;
 
     private static bool TryEstimateRangeJoinSelectivity(
         EngineStatsState leftStats,
@@ -506,6 +507,7 @@ public static class JoinCeCalculator
         JoinColPredicate pred,
         HistogramJoinKind kind,
         bool exposedIsLeft,
+        JoinKind actualKind,
         CardinalityModelOptions options,
         out double selectivity)
     {
@@ -522,8 +524,11 @@ public static class JoinCeCalculator
 
         leftStats.ColumnStats.TryGetValue(pred.LeftCol, out var lInfo);
         rightStats.ColumnStats.TryGetValue(pred.RightCol, out var rInfo);
-        var leftHist = BuildRangeJoinHistogram(lInfo, leftStats, options, kind);
-        var rightHist = BuildRangeJoinHistogram(rInfo, rightStats, options, kind);
+        var filteringJoin = actualKind is JoinKind.LeftSemi or JoinKind.RightSemi or JoinKind.LeftAntiSemi or JoinKind.RightAntiSemi;
+        var leftExposedJoin = actualKind is JoinKind.LeftSemi or JoinKind.LeftAntiSemi;
+        var assumeDependent = options.AssumeJoinPredicateDependsOnFilters;
+        var leftHist = BuildRangeJoinHistogram(lInfo, leftStats, assumeDependent || (filteringJoin && !leftExposedJoin));
+        var rightHist = BuildRangeJoinHistogram(rInfo, rightStats, assumeDependent || (filteringJoin && leftExposedJoin));
         if (leftHist is null
             || rightHist is null
             || lInfo is null
@@ -568,12 +573,13 @@ public static class JoinCeCalculator
         EngineStatsState leftStats,
         EngineStatsState rightStats,
         JoinColPredicate pred,
+        JoinKind actualKind,
         CardinalityModelOptions options)
     {
         leftStats.ColumnStats.TryGetValue(pred.LeftCol, out var lInfo);
         rightStats.ColumnStats.TryGetValue(pred.RightCol, out var rInfo);
 
-        if (TryEstimateRangeJoinSelectivity(leftStats, rightStats, pred, HistogramJoinKind.Inner, true, options, out var rangeSel))
+        if (TryEstimateRangeJoinSelectivity(leftStats, rightStats, pred, HistogramJoinKind.Inner, true, actualKind, options, out var rangeSel))
         {
             return CardinalityConstants.ClampSelectivity(rangeSel);
         }
@@ -590,6 +596,7 @@ public static class JoinCeCalculator
                     leftStats,
                     rightStats,
                     pred with { Operator = ComparisonOperator.Equal },
+                    actualKind,
                     options);
                 return CardinalityConstants.ClampSelectivity(nonNullFactor - eqSel);
             }
