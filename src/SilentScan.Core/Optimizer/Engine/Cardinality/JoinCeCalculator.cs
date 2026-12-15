@@ -509,7 +509,8 @@ public static class JoinCeCalculator
             || rightHist is null
             || lInfo is null
             || rInfo is null
-            || ColumnType(lInfo)?.Category != ColumnType(rInfo)?.Category)
+            || ColumnType(lInfo)?.Category != ColumnType(rInfo)?.Category
+            || !string.Equals(ColumnType(lInfo)?.Collation?.Name, ColumnType(rInfo)?.Collation?.Name, StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }

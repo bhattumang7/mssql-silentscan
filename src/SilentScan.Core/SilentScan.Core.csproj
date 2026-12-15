@@ -24,6 +24,7 @@
     <EmbeddedResource Include="Diagnostics/ConstructCoverage.json" />
     <EmbeddedResource Include="TypeInference/CollationCodePages.json" />
     <EmbeddedResource Include="TypeInference/WeightlessCodeUnits.json" />
+    <EmbeddedResource Include="Optimizer/Engine/Cardinality/SqlSortOrders.json" />
     <EmbeddedResource Include="Reporting/Readable/HtmlReport.css" />
     <EmbeddedResource Include="Reporting/Readable/HtmlReport.js" />
   </ItemGroup>

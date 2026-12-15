@@ -1,0 +1,278 @@
+using System.Text.Json;
+using SilentScan.Core.TypeInference;
+
+namespace SilentScan.Core.Optimizer.Engine.Cardinality;
+
+internal sealed class EngineSqlSortOrder
+{
+    private const int KeyCapacity = 0xff;
+    private const int SpaceCode = 0x20;
+    private const int MaxVarcharBytes = 0x20;
+    public const int MaxComparedBytes = 0x40;
+
+    private static readonly Dictionary<int, EngineSqlSortOrder> Orders = LoadEmbedded();
+
+    private readonly byte[] _direct;
+    private readonly byte[] _smel;
+
+    private EngineSqlSortOrder(byte[] direct, byte[] smel)
+    {
+        _direct = direct;
+        _smel = smel;
+    }
+
+    public enum InterpolationOutcome
+    {
+        Unsupported,
+        Declined,
+        Interpolated,
+    }
+
+    public static int? SortIdOf(Collation? collation)
+    {
+        if (collation is null)
+        {
+            return null;
+        }
+
+        var sortId = collation.Name.ToUpperInvariant() switch
+        {
+            "SQL_LATIN1_GENERAL_CP1_CS_AS" => 51,
+            "SQL_LATIN1_GENERAL_CP1_CI_AS" => 52,
+            "SQL_LATIN1_GENERAL_PREF_CP1_CI_AS" => 53,
+            "SQL_LATIN1_GENERAL_CP1_CI_AI" => 54,
+            _ => 0,
+        };
+        return sortId != 0 && Orders.ContainsKey(sortId) ? sortId : null;
+    }
+
+    public static bool IsCaseInsensitiveOrder(int sortId) => sortId is 52 or 53 or 54;
+
+    public static bool TryGet(int sortId, out EngineSqlSortOrder order) => Orders.TryGetValue(sortId, out order!);
+
+    public static bool TryRawBytes(string text, bool truncateToInterpolationWidth, out byte[] bytes)
+    {
+        bytes = [];
+        foreach (var unit in text)
+        {
+            if (unit >= 0x80)
+            {
+                return false;
+            }
+        }
+
+        var length = truncateToInterpolationWidth ? Math.Min(text.Length, MaxVarcharBytes) : text.Length;
+        bytes = new byte[length];
+        for (var i = 0; i < length; i++)
+        {
+            bytes[i] = (byte)text[i];
+        }
+
+        return true;
+    }
+
+    public int CompareStrings(byte[] left, byte[] right)
+    {
+        var padded = Math.Max(left.Length, right.Length);
+        var leftKey = Normalize(left, padded);
+        var rightKey = Normalize(right, padded);
+        return leftKey.AsSpan().SequenceCompareTo(rightKey);
+    }
+
+    public InterpolationOutcome Interpolate(byte[] low, byte[] value, byte[] high, out double fraction)
+    {
+        fraction = 0.0;
+        var minRaw = Math.Min(low.Length, Math.Min(high.Length, value.Length));
+        var first = 0;
+        while (first < minRaw && low[first] == high[first])
+        {
+            first++;
+        }
+
+        if (first == minRaw)
+        {
+            return InterpolationOutcome.Declined;
+        }
+
+        var padded = Math.Max(low.Length, Math.Max(high.Length, value.Length));
+        var lowKey = Normalize(low, padded);
+        var highKey = Normalize(high, padded);
+        var valueKey = Normalize(value, padded);
+        var limit = Math.Min(lowKey.Length, Math.Min(highKey.Length, valueKey.Length));
+        var index = 0;
+        while (index < limit)
+        {
+            if (lowKey[index] != highKey[index])
+            {
+                break;
+            }
+
+            if (valueKey[index] != lowKey[index])
+            {
+                return InterpolationOutcome.Declined;
+            }
+
+            index++;
+        }
+
+        if (index >= limit || lowKey[index] >= highKey[index])
+        {
+            return InterpolationOutcome.Declined;
+        }
+
+        var accumulatedLow = 0.0;
+        var accumulatedHigh = 0.0;
+        var accumulatedValue = 0.0;
+        var taken = 0;
+        for (; index < limit; index++)
+        {
+            if (lowKey[index] == highKey[index] && lowKey[index] == 0x0e)
+            {
+                continue;
+            }
+
+            accumulatedLow = accumulatedLow * 256.0 + lowKey[index];
+            accumulatedHigh = accumulatedHigh * 256.0 + highKey[index];
+            accumulatedValue = accumulatedValue * 256.0 + valueKey[index];
+            taken++;
+            if (taken > 7)
+            {
+                break;
+            }
+        }
+
+        if (accumulatedValue < accumulatedLow)
+        {
+            return InterpolationOutcome.Declined;
+        }
+
+        if (accumulatedValue <= accumulatedHigh && accumulatedLow != accumulatedHigh)
+        {
+            var ratio = (accumulatedValue - accumulatedLow) / (accumulatedHigh - accumulatedLow);
+            fraction = Math.Max(0.0, Math.Min(ratio, 1.0));
+            return InterpolationOutcome.Interpolated;
+        }
+
+        return InterpolationOutcome.Declined;
+    }
+
+    private static Dictionary<int, EngineSqlSortOrder> LoadEmbedded()
+    {
+        var assembly = typeof(EngineSqlSortOrder).Assembly;
+        var resourceName = $"{assembly.GetName().Name}.Optimizer.Engine.Cardinality.SqlSortOrders.json";
+        using var stream = assembly.GetManifestResourceStream(resourceName)
+            ?? throw new InvalidOperationException($"Embedded resource '{resourceName}' not found - the sort order data is missing from the build.");
+
+        var document = JsonSerializer.Deserialize<Dictionary<string, Dictionary<string, string>>>(stream)
+            ?? throw new InvalidOperationException("SqlSortOrders.json deserialized to null.");
+
+        return document.ToDictionary(
+            entry => int.Parse(entry.Key, System.Globalization.CultureInfo.InvariantCulture),
+            entry => new EngineSqlSortOrder(Convert.FromHexString(entry.Value["direct"]), Convert.FromHexString(entry.Value["smel"])));
+    }
+
+    private uint DirectValue(int code) => BitConverter.ToUInt32(_direct, code * 4);
+
+    private bool IsDirect(int code) => _direct[code * 4 + 2] != 0;
+
+    private byte[] Normalize(byte[] bytes, int padded)
+    {
+        var output = new List<byte>(padded * 2);
+        var pad = (byte)(padded - bytes.Length);
+        EmitPass(bytes, output, 0);
+        output.AddRange(Enumerable.Repeat((byte)DirectValue(SpaceCode), pad));
+        EmitPass(bytes, output, 8);
+        output.AddRange(Enumerable.Repeat((byte)(DirectValue(SpaceCode) >> 8), pad));
+        return output.ToArray();
+    }
+
+    private void EmitPass(byte[] bytes, List<byte> output, int shift)
+    {
+        var start = output.Count;
+        var position = 0;
+        uint pending = 0;
+        while (output.Count - start < KeyCapacity)
+        {
+            uint produced;
+            if (pending == 0)
+            {
+                if (position >= bytes.Length)
+                {
+                    break;
+                }
+
+                var code = bytes[position++];
+                if (IsDirect(code))
+                {
+                    produced = DirectValue(code);
+                }
+                else
+                {
+                    Smel(_direct[code * 4 + 3], bytes, ref position, out produced, out pending);
+                }
+            }
+            else
+            {
+                produced = pending;
+                pending = 0;
+            }
+
+            output.Add((byte)(produced >> shift));
+        }
+    }
+
+    private void Smel(int index, byte[] bytes, ref int position, out uint first, out uint second)
+    {
+        first = 0;
+        second = 0;
+        while (index != 0xff)
+        {
+            var offset = index * 12;
+            var kind = _smel[offset + 1];
+            if (kind == 0)
+            {
+                first = BitConverter.ToUInt32(_smel, offset + 4);
+                return;
+            }
+
+            if (kind == 3)
+            {
+                first = BitConverter.ToUInt32(_smel, offset + 4);
+                second = BitConverter.ToUInt32(_smel, offset + 8);
+                return;
+            }
+
+            if (kind != 1)
+            {
+                return;
+            }
+
+            if (position < bytes.Length && bytes[position] == _smel[offset + 4])
+            {
+                position++;
+                first = BitConverter.ToUInt32(_smel, offset + 8);
+                return;
+            }
+
+            index = _smel[offset];
+        }
+    }
+}
+
+internal readonly record struct SqlSortString(string Text, int SortId) : IComparable<SqlSortString>, IComparable
+{
+    public int CompareTo(SqlSortString other)
+    {
+        if (!EngineSqlSortOrder.TryGet(SortId, out var order)
+            || !EngineSqlSortOrder.TryRawBytes(Text, false, out var left)
+            || !EngineSqlSortOrder.TryRawBytes(other.Text, false, out var right))
+        {
+            return string.Compare(Text, other.Text, StringComparison.OrdinalIgnoreCase);
+        }
+
+        return order.CompareStrings(left, right);
+    }
+
+    int IComparable.CompareTo(object? obj) =>
+        obj is SqlSortString other ? CompareTo(other) : throw new ArgumentException("Not a sort-order string key.", nameof(obj));
+}

@@ -23,6 +23,13 @@ internal readonly record struct WalkKey(object Value, int Epsilon) : IComparable
 
 internal readonly record struct WalkStep(WalkKey Key, double Rows, double Distinct, double DistinctUpper);
 
+internal enum WalkKeyKind
+{
+    Unsupported,
+    Numeric,
+    SortOrderString,
+}
+
 internal sealed class WalkHistogram
 {
     private WalkHistogram(
@@ -32,7 +39,7 @@ internal sealed class WalkHistogram
         double minDistinctUpper,
         WalkStep[] steps,
         double nullRows,
-        bool interpolable)
+        WalkKeyKind kind)
     {
         MinKey = minKey;
         MinDensity = minDensity;
@@ -41,7 +48,7 @@ internal sealed class WalkHistogram
         Steps = steps;
         NullRows = nullRows;
         NullDistinct = nullRows > 0.0 ? 1.0 : 0.0;
-        Interpolable = interpolable;
+        Kind = kind;
         TotalRows = nullRows + minDensity * minDistinct;
         TotalDistinct = NullDistinct + minDistinct;
         TotalDistinctUpper = NullDistinct + minDistinctUpper;
@@ -67,7 +74,7 @@ internal sealed class WalkHistogram
 
     public double NullDistinct { get; }
 
-    public bool Interpolable { get; }
+    public WalkKeyKind Kind { get; }
 
     public double TotalRows { get; }
 
@@ -114,6 +121,11 @@ internal sealed class WalkHistogram
         }
 
         if (keyed.Count == 0)
+        {
+            return null;
+        }
+
+        if (!TryClassifyKeys(keyed, type!, out var kind))
         {
             return null;
         }
@@ -177,11 +189,60 @@ internal sealed class WalkHistogram
             minDistinctUpper,
             steps.ToArray(),
             nullRows,
-            IsInterpolableValue(first.Key));
+            kind);
     }
 
-    private static bool IsInterpolableValue(object value) =>
+    private static bool IsNumericKey(object value) =>
         value is byte or short or int or long or decimal or double or float or DateTime or TimeSpan;
+
+    private static bool IsAlphanumericAscii(string text)
+    {
+        foreach (var unit in text)
+        {
+            if (!char.IsAsciiLetterOrDigit(unit))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool TryClassifyKeys(List<(object Key, CatalogHistogramStep Step)> keyed, SqlType type, out WalkKeyKind kind)
+    {
+        kind = WalkKeyKind.Unsupported;
+        if (keyed[0].Key is not string)
+        {
+            if (IsNumericKey(keyed[0].Key))
+            {
+                kind = WalkKeyKind.Numeric;
+            }
+
+            return true;
+        }
+
+        if (keyed.Any(entry => entry.Key is not string))
+        {
+            return false;
+        }
+
+        var texts = keyed.Select(entry => (string)entry.Key).ToList();
+        var sortId = type.Category is SqlTypeCategory.Char or SqlTypeCategory.VarChar ? EngineSqlSortOrder.SortIdOf(type.Collation) : null;
+        if (sortId is { } id
+            && EngineSqlSortOrder.IsCaseInsensitiveOrder(id)
+            && texts.All(text => text.Length <= EngineSqlSortOrder.MaxComparedBytes && EngineSqlSortOrder.TryRawBytes(text, false, out _)))
+        {
+            for (var i = 0; i < keyed.Count; i++)
+            {
+                keyed[i] = (new SqlSortString(texts[i], id), keyed[i].Step);
+            }
+
+            kind = WalkKeyKind.SortOrderString;
+            return true;
+        }
+
+        return texts.All(IsAlphanumericAscii);
+    }
 
     private static bool TryPredecessor(object value, SqlType type, out WalkKey predecessor)
     {
@@ -723,7 +784,12 @@ internal sealed class EngineHistogramJoinWalk
             return true;
         }
 
-        if (!hist.Interpolable
+        if (hist.Kind == WalkKeyKind.SortOrderString)
+        {
+            return TryStringFraction(search, lower, upper, out fraction);
+        }
+
+        if (hist.Kind != WalkKeyKind.Numeric
             || !TryDouble(search.Value, out var v)
             || !TryDouble(lower.Value, out var lo)
             || !TryDouble(upper.Value, out var hi))
@@ -743,6 +809,28 @@ internal sealed class EngineHistogramJoinWalk
         if (fraction < 0.0)
         {
             fraction = 0.0;
+        }
+
+        return true;
+    }
+
+    private static bool TryStringFraction(WalkKey search, WalkKey lower, WalkKey upper, out double fraction)
+    {
+        fraction = 0.5;
+        if (search.Value is not SqlSortString searchText
+            || lower.Value is not SqlSortString lowerText
+            || upper.Value is not SqlSortString upperText
+            || !EngineSqlSortOrder.TryGet(searchText.SortId, out var order)
+            || !EngineSqlSortOrder.TryRawBytes(searchText.Text, true, out var valueBytes)
+            || !EngineSqlSortOrder.TryRawBytes(lowerText.Text, true, out var lowBytes)
+            || !EngineSqlSortOrder.TryRawBytes(upperText.Text, true, out var highBytes))
+        {
+            return false;
+        }
+
+        if (order.Interpolate(lowBytes, valueBytes, highBytes, out var interpolated) == EngineSqlSortOrder.InterpolationOutcome.Interpolated)
+        {
+            fraction = interpolated;
         }
 
         return true;

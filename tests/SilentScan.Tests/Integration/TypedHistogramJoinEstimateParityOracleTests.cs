@@ -47,7 +47,36 @@ public abstract class TypedHistogramJoinEstimateParityOracleBase : IAsyncLifetim
         CREATE STATISTICS ST_TypAP ON dbo.TypA (P) WITH FULLSCAN;
         CREATE STATISTICS ST_TypBP ON dbo.TypB (P) WITH FULLSCAN;
         GO
+        CREATE TABLE dbo.StrA (T VARCHAR(12) NOT NULL, U VARCHAR(12) NOT NULL, R VARCHAR(12) COLLATE Latin1_General_CI_AS NOT NULL);
+        CREATE TABLE dbo.StrB (T VARCHAR(12) NOT NULL, U VARCHAR(12) NOT NULL, R VARCHAR(12) COLLATE Latin1_General_CI_AS NOT NULL);
+        GO
+        WITH N AS (SELECT TOP (3000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+        INSERT dbo.StrA SELECT CONCAT(CHAR(97 + n % 26), CHAR(97 + (n / 26) % 26), RIGHT(CONCAT('00', n % 97), 2)),
+            CONCAT(IIF(n % 2 = 0, CHAR(65 + n % 23), CHAR(97 + n % 23)), '_', CHAR(97 + (n / 7) % 26), n % 13),
+            CONCAT(CHAR(97 + n % 26), CHAR(97 + (n / 26) % 26), RIGHT(CONCAT('00', n % 97), 2)) FROM N;
+        WITH N AS (SELECT TOP (1000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+        INSERT dbo.StrB SELECT CONCAT(CHAR(100 + n % 20), CHAR(97 + (n / 3) % 26), RIGHT(CONCAT('0', n % 53), 2)),
+            CONCAT(IIF(n % 3 = 0, CHAR(66 + n % 19), CHAR(98 + n % 19)), '_', CHAR(99 + (n / 5) % 20), n % 11),
+            CONCAT(CHAR(100 + n % 20), CHAR(97 + (n / 3) % 26), RIGHT(CONCAT('0', n % 53), 2)) FROM N;
+        CREATE STATISTICS ST_StrAT ON dbo.StrA (T) WITH FULLSCAN;
+        CREATE STATISTICS ST_StrBT ON dbo.StrB (T) WITH FULLSCAN;
+        CREATE STATISTICS ST_StrAU ON dbo.StrA (U) WITH FULLSCAN;
+        CREATE STATISTICS ST_StrBU ON dbo.StrB (U) WITH FULLSCAN;
+        CREATE STATISTICS ST_StrAR ON dbo.StrA (R) WITH FULLSCAN;
+        CREATE STATISTICS ST_StrBR ON dbo.StrB (R) WITH FULLSCAN;
+        GO
         """;
+
+    protected async Task AssertStringMatchesServerAsync(int compatibilityLevel, string shape, string column, string op)
+    {
+        var sql = shape switch
+        {
+            "inner" => $"SELECT 1 AS c FROM dbo.StrA a INNER JOIN dbo.StrB b ON a.{column} {op} b.{column}",
+            "semi" => $"SELECT 1 AS c FROM dbo.StrA a WHERE EXISTS (SELECT 1 FROM dbo.StrB b WHERE a.{column} {op} b.{column})",
+            _ => $"SELECT 1 AS c FROM dbo.StrA a WHERE NOT EXISTS (SELECT 1 FROM dbo.StrB b WHERE a.{column} {op} b.{column})",
+        };
+        await AssertMatchesServerAsync(compatibilityLevel, sql);
+    }
 
     protected async Task AssertMatchesServerAsync(int compatibilityLevel, string sql)
     {
@@ -114,6 +143,23 @@ public sealed class TypedHistogramJoinEstimateParityOracleTests : TypedHistogram
     [InlineData(170, "P", ">=")]
     public async Task AntiInequalityJoinEstimateMatchesServer(int compatibilityLevel, string column, string op) =>
         await AssertMatchesServerAsync(compatibilityLevel, $"SELECT 1 AS c FROM dbo.TypA a WHERE NOT EXISTS (SELECT 1 FROM dbo.TypB b WHERE a.{column} {op} b.{column})");
+
+    [Theory]
+    [InlineData("inner", "T", "<")]
+    [InlineData("inner", "T", ">=")]
+    [InlineData("inner", "T", "<>")]
+    [InlineData("semi", "T", "<")]
+    [InlineData("semi", "T", ">")]
+    [InlineData("anti", "T", "<=")]
+    [InlineData("anti", "T", ">")]
+    [InlineData("inner", "U", "<")]
+    [InlineData("inner", "U", ">")]
+    [InlineData("semi", "U", "<=")]
+    [InlineData("semi", "U", ">=")]
+    [InlineData("anti", "U", "<")]
+    [InlineData("anti", "U", ">=")]
+    public async Task SortOrderStringInequalityJoinEstimateMatchesServer(string shape, string column, string op) =>
+        await AssertStringMatchesServerAsync(170, shape, column, op);
 }
 
 [Trait("Category", "Oracle")]
