@@ -6,13 +6,38 @@ namespace SilentScan.Verify.Oracle;
 
 public sealed class WriteLossFormatMessageVerifier : RuleVerifier<WriteLossFinding>
 {
+    private static readonly Regex Placeholder = VerifierRegex.Create(@"%(?:\.(\d{1,4}))?s", RegexOptions.None);
+
     public override string RuleId => FindingRuleIds.WriteLossFormatMessageRuleId;
 
     protected override Perturbation Describe(WriteLossFinding finding)
     {
         var call = VerifierRegex.Create(
-            @"\bFORMATMESSAGE\s*\(\s*N?'(?:[^']|'')*'\s*,\s*(" + Regex.Escape(finding.ColumnName) + @")\s*\)", RegexOptions.IgnoreCase);
-        return RewrittenModuleProbe.Describe(finding.SourcePath, definition => call.Replace(definition, "CONVERT(NVARCHAR(MAX), $1)"));
+            @"\bFORMATMESSAGE\s*\(\s*N?'((?:[^']|'')*)'\s*,\s*(" + Regex.Escape(finding.ColumnName) + @")\s*\)", RegexOptions.IgnoreCase);
+        return RewrittenModuleProbe.Describe(finding.SourcePath, definition => call.Replace(definition, match => Untruncated(match, match.Groups[1].Value, match.Groups[2].Value)));
+    }
+
+    private static string Untruncated(Match call, string format, string argument)
+    {
+        var placeholders = Placeholder.Matches(format);
+        if (format.Count(c => c == '%') != placeholders.Count || placeholders.Count > 1)
+        {
+            return call.Value;
+        }
+
+        if (placeholders.Count == 0)
+        {
+            return $"N'{format}'";
+        }
+
+        var placeholder = placeholders[0];
+        var value = $"CONVERT(NVARCHAR(MAX), {argument})";
+        if (placeholder.Groups[1].Success)
+        {
+            value = $"LEFT({value}, {placeholder.Groups[1].Value})";
+        }
+
+        return $"CONCAT(CONVERT(NVARCHAR(MAX), N'{format[..placeholder.Index]}'), {value}, CONVERT(NVARCHAR(MAX), N'{format[(placeholder.Index + placeholder.Length)..]}'))";
     }
 }
 

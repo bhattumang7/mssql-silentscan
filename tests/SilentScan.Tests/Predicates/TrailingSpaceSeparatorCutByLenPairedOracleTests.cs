@@ -24,9 +24,10 @@ public sealed class TrailingSpaceSeparatorCutByLenPairedOracleTests : RuleOracle
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
     [
         new(new("measured-with-datalength", Module("LEFT(@s, DATALENGTH(@s) - 2)"), Statement), "whole-separator-removed", OwnSetup: true),
+        new(new("separator-without-a-trailing-space", Module("LEFT(@s, LEN(@s) - 1)", ","), Statement), "whole-separator-removed", OwnSetup: true),
     ];
 
-    private static string Module(string expression) =>
+    private static string Module(string expression, string separator = ", ") =>
         "CREATE TABLE dbo.T (I INT NOT NULL, Name VARCHAR(20) NOT NULL);\nGO\nINSERT INTO dbo.T (I, Name) VALUES (1, 'apple'), (2, 'pear');\nGO\n"
-        + $"CREATE PROCEDURE dbo.P AS BEGIN\nDECLARE @s VARCHAR(100) = '';\nSELECT @s = @s + Name + ', ' FROM dbo.T ORDER BY I;\nSELECT {expression} AS V;\nEND\nGO\n";
+        + $"CREATE PROCEDURE dbo.P AS BEGIN\nDECLARE @s VARCHAR(100) = '';\nSELECT @s = @s + Name + '{separator}' FROM dbo.T ORDER BY I;\nSELECT {expression} AS V;\nEND\nGO\n";
 }

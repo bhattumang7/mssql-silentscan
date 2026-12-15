@@ -17,11 +17,19 @@ public sealed class WriteLossStrOutputPairedOracleTests : RuleOracle
 
     protected override IReadOnlyList<OracleCase> FiringCases { get; } =
     [
-        new(Firing, "CREATE PROCEDURE dbo.P AS BEGIN DECLARE @src BIGINT = 12345678901234567; SELECT STR(@src) AS V; END\nGO\n", "EXEC dbo.P;"),
+        new(Firing, Module("BIGINT", "12345678901234567", "STR(@src)"), "EXEC dbo.P;"),
+        new("signed-integer-minimum-at-the-default-width", Module("INT", "-2147483648", "STR(@src)"), "EXEC dbo.P;"),
+        new("decimal-fraction-rounded-away-by-the-default-decimals", Module("DECIMAL(10,2)", "1234.56", "STR(@src)"), "EXEC dbo.P;"),
+        new("wide-decimal-read-through-a-float", Module("DECIMAL(20,5)", "123456789012345.67891", "STR(@src, 30, 5)"), "EXEC dbo.P;"),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
     [
-        new(new("number-converted-without-str", "CREATE PROCEDURE dbo.P AS BEGIN DECLARE @src BIGINT = 12345678901234567; SELECT CONVERT(VARCHAR(50), @src) AS V; END\nGO\n", "EXEC dbo.P;"), Firing, OwnSetup: true),
+        new(new("number-converted-without-str", Module("BIGINT", "12345678901234567", "CONVERT(VARCHAR(50), @src)"), "EXEC dbo.P;"), Firing, OwnSetup: true),
+        new(new("unsigned-integer-filling-the-width", Module("TINYINT", "255", "STR(@src, 3)"), "EXEC dbo.P;"), Firing, OwnSetup: true),
+        new(new("decimal-keeping-sign-digits-and-scale", Module("DECIMAL(5,2)", "-123.45", "STR(@src, 7, 2)"), "EXEC dbo.P;"), Firing, OwnSetup: true),
     ];
+
+    private static string Module(string type, string value, string expression) =>
+        $"CREATE PROCEDURE dbo.P AS BEGIN DECLARE @src {type} = {value}; SELECT {expression} AS V; END\nGO\n";
 }

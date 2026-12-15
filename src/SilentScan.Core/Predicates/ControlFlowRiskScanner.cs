@@ -1130,51 +1130,8 @@ public static partial class ControlFlowRiskScanner
                 ReplacementFragmentText: $"'{valid}'"));
         }
 
-        private static string? ValidFormatFor(SqlTypeCategory category, string format)
-        {
-            var specifier = format.Length > 0 && format.Length <= 3 && format.Skip(1).All(char.IsAsciiDigit) ? char.ToUpperInvariant(format[0]) : default;
-            return category switch
-            {
-                SqlTypeCategory.Time when HasUnescapedTimeSeparator(format) => "c",
-                SqlTypeCategory.Decimal or SqlTypeCategory.Money or SqlTypeCategory.SmallMoney
-                    when specifier is 'D' or 'X' or 'R' => "N2",
-                SqlTypeCategory.Float or SqlTypeCategory.Real
-                    when specifier is 'D' or 'X' => "N2",
-                SqlTypeCategory.TinyInt or SqlTypeCategory.SmallInt or SqlTypeCategory.Int or SqlTypeCategory.BigInt
-                    when specifier is 'R' => "D",
-                _ => null,
-            };
-        }
-
-        private static bool HasUnescapedTimeSeparator(string format)
-        {
-            var i = 0;
-            while (i < format.Length)
-            {
-                var current = format[i];
-                if (current == '\\')
-                {
-                    i += 2;
-                    continue;
-                }
-
-                if (current is '\'' or '"')
-                {
-                    var closing = format.IndexOf(current, i + 1);
-                    i = closing < 0 ? format.Length : closing + 1;
-                    continue;
-                }
-
-                if (current == 'H' || (current is ':' or '.' or ' ' && format.Length > 1))
-                {
-                    return true;
-                }
-
-                i++;
-            }
-
-            return false;
-        }
+        private static string? ValidFormatFor(SqlTypeCategory category, string format) =>
+            Rules.FormatStringValidity.ReturnsNull(category, format) ? Rules.FormatStringValidity.ValidReplacement(category) : null;
 
         private void InspectQuotientAgainstFraction(ScalarExpression operand, ScalarExpression[] others, ModuleWalker walker)
         {
