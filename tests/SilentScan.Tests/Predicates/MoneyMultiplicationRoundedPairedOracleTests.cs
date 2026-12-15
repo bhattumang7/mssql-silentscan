@@ -19,6 +19,7 @@ public sealed class MoneyMultiplicationRoundedPairedOracleTests : RuleOracle
     [
         new("money-times-money", Module("P * R"), Statement),
         new("money-times-smallmoney", Module("P * S"), Statement),
+        new("money-variables", "CREATE PROCEDURE dbo.P AS BEGIN DECLARE @m MONEY = 1.2345; SELECT @m * @m AS V; END\nGO\n", Statement),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
