@@ -492,7 +492,7 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
         }
 
         var cardPerExecution = Math.Max(1.0, rightGroup.BaseRows * Math.Min(1.0, 1.0 / histogramDistinct));
-        if (cardPerExecution != 1.0 || cardPerExecution >= inner.EstimatedRows)
+        if (cardPerExecution >= inner.EstimatedRows)
         {
             return null;
         }
@@ -515,10 +515,12 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
             return null;
         }
 
+        var shownRewinds = executions.Counts.Rewinds + executions.Counts.Rebinds;
         var shownScan = scan with
         {
-            Cost = scan.Cost with { SubtreeCost = scanLines.Displayed().TotalToGoal(0.0, executions.Counts.Rebinds, 0.0) },
-            EstimatedRewinds = executions.Counts.Rebinds,
+            EstimatedRows = 1.0,
+            Cost = scan.Cost with { SubtreeCost = scanLines.Displayed().TotalToGoal(1.0, shownRewinds, 0.0) },
+            EstimatedRewinds = shownRewinds,
             EstimatedRebinds = 0.0,
         };
         var topNode = new PhysicalPlanNode(
@@ -544,10 +546,37 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
         return distinct >= 1.0 ? distinct : null;
     }
 
+    private static OptCostLines? GoalFilteredLines(OptCostLines baseLines, double card, double units)
+    {
+        if (baseLines.Vectors is null || baseLines.PredicateCpu != 0.0)
+        {
+            return null;
+        }
+
+        var rowsFirst = OptCostLines.RowsAtGoal(baseLines.Card, baseLines.RowsRead / card);
+        var rowsLast = OptCostLines.RowsAtGoal(baseLines.Card, 0.0);
+        var predicateFirst = ScanPredicateCost.PerExecutionCpu(rowsFirst, units);
+        var predicateLast = ScanPredicateCost.PerExecutionCpu(baseLines.RowsRead, units);
+
+        OptCostLines Build(double firstShift, double lastShift) => OptCostLines.FromTotals(
+            baseLines.Initial(rowsFirst) + firstShift,
+            baseLines.Initial(rowsLast) + lastShift,
+            baseLines.Rewind(rowsFirst) + firstShift,
+            baseLines.Rewind(rowsLast) + lastShift,
+            baseLines.Rebind(rowsFirst) + firstShift,
+            baseLines.Rebind(rowsLast) + lastShift,
+            card,
+            baseLines.InitialLastRow) with { RowsRead = baseLines.RowsRead, Pages = baseLines.Pages };
+
+        return Build(predicateFirst, predicateLast) with { PredicateCpu = predicateLast, DisplayedLines = Build(0.0, 0.0) };
+    }
+
     private static PhysicalPlanNode? FilteredScan(PhysicalPlanNode scan, double card, double units)
     {
         var baseLines = scan.Cost.Lines!;
-        var lines = baseLines.WithCard(card)?.WithPredicateCpu(ScanPredicateCost.PerExecutionCpu(baseLines.RowsRead, units));
+        var lines = card > 1.0
+            ? GoalFilteredLines(baseLines, card, units)
+            : baseLines.WithCard(card)?.WithPredicateCpu(ScanPredicateCost.PerExecutionCpu(baseLines.RowsRead, units));
         if (lines is null)
         {
             return null;

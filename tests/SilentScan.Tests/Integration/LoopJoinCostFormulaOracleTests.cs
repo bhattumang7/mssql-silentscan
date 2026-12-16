@@ -297,17 +297,29 @@ public sealed class LoopJoinCostFormulaOracleTests : IAsyncLifetime
         await AssertJoinPlanMatchesAsync(cs, $"spool rows {rows}", $"SELECT a.Id, b.Id FROM dbo.A a CROSS JOIN dbo.B b {Hints}");
     }
 
-    public static TheoryData<string> UnmodelledAntiSemiTopShapes => new()
+    public static TheoryData<string> AntiSemiTopOverSeveralRows => new()
     {
         { "SELECT g.Id FROM dbo.G g WHERE NOT EXISTS (SELECT h.K FROM dbo.H h WHERE h.K = g.K)" },
         { "SELECT i.Id FROM dbo.I i WHERE NOT EXISTS (SELECT j.K FROM dbo.J j WHERE j.K = i.K)" },
+    };
+
+    [Theory]
+    [MemberData(nameof(AntiSemiTopOverSeveralRows))]
+    public async Task AntiSemiJoinTopOverSeveralQualifyingRows_MatchesShowplan(string query)
+    {
+        var cs = Options.BuildConnectionString(_databaseName);
+        await AssertJoinPlanMatchesAsync(cs, "anti semi top several rows", $"{query} {Hints}");
+    }
+
+    public static TheoryData<string> UnmodelledAntiSemiTopShapes => new()
+    {
         { "SELECT g.Id FROM dbo.G g WHERE NOT EXISTS (SELECT h.K FROM dbo.H h WHERE h.K = g.K AND h.Id = g.Id)" },
         { "SELECT i.Id FROM dbo.I i WHERE NOT EXISTS (SELECT v.K FROM dbo.V v WHERE v.K = i.K)" },
     };
 
-    [Theory(Skip = "The server costs the correlated scan under the Top at its first-row goal when several rows qualify per execution, with a combined estimate for several conjuncts, and over an eager index spool for a larger inner; none of these is modelled yet")]
+    [Theory(Skip = "The server combines the distinct counts of several conjuncts and plans an eager index spool under the Top for a larger inner; neither is modelled yet")]
     [MemberData(nameof(UnmodelledAntiSemiTopShapes))]
-    public async Task AntiSemiJoinTopOverSeveralQualifyingRows_MatchesShowplan(string query)
+    public async Task AntiSemiJoinTopOverUnmodelledShapes_MatchesShowplan(string query)
     {
         var cs = Options.BuildConnectionString(_databaseName);
         await AssertJoinPlanMatchesAsync(cs, "anti semi top unmodelled", $"{query} {Hints}");
