@@ -167,6 +167,23 @@ public sealed class JoinEstimateParityOracleTests : IAsyncLifetime
     }
 
     [Theory]
+    [InlineData("SELECT 1 AS c FROM dbo.GrowA a INNER JOIN dbo.GrowB b ON a.K = b.K")]
+    [InlineData("SELECT 1 AS c FROM dbo.GrowA a WHERE EXISTS (SELECT 1 FROM dbo.GrowB b WHERE b.K = a.K)")]
+    [InlineData("SELECT 1 AS c FROM dbo.GrowB b WHERE NOT EXISTS (SELECT 1 FROM dbo.GrowA a WHERE a.K = b.K)")]
+    [InlineData("SELECT 1 AS c FROM dbo.MixA a INNER JOIN dbo.MixB b ON a.K = b.K")]
+    public async Task HintedLatestLevelEstimateMatchesServerOfAnyVersion(string sql)
+    {
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var hinted = $"{sql} OPTION (RECOMPILE, USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_170'));";
+        var server = await ServerRowsAsync(connStr, hinted);
+        var script = (TSqlScript)SqlScriptParser.ParseText("j.sql", hinted).Fragment!;
+        var stmt = Assert.IsType<SelectStatement>(script.Batches[0].Statements[0]);
+        var ours = OurJoinRows(hinted, catalog, CardinalityModelOptions.From(catalog, stmt.OptimizerHints));
+        Assert.InRange(ours, server * 0.97 - 0.01, server * 1.03 + 0.01);
+    }
+
+    [Theory]
     [InlineData(110, "SELECT 1 AS c FROM dbo.GuessA a WHERE EXISTS (SELECT 1 FROM dbo.GuessB b WHERE a.X + b.X < 5)")]
     [InlineData(110, "SELECT 1 AS c FROM dbo.GuessA a WHERE NOT EXISTS (SELECT 1 FROM dbo.GuessB b WHERE a.X + b.X < 5)")]
     [InlineData(110, "SELECT 1 AS c FROM dbo.GuessA a INNER JOIN dbo.GuessB b ON a.X + b.X < 5")]

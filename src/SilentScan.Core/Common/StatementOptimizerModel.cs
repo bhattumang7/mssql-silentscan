@@ -37,7 +37,7 @@ public sealed class StatementOptimizerModel
         Source = source;
         HintsCertain = hintsCertain;
         var pins = !environment.IgnoresStatementPins;
-        _levelHint = pins ? StatementHints.CompatibilityLevelOverride(hints) : null;
+        _levelHint = pins ? StatementHints.CompatibilityLevelOverride(hints, environment.EngineMaximumLevel) : null;
         _forceLegacy = pins && StatementHints.ForcesLegacyCardinalityEstimation(hints);
         _forceDefault = pins && StatementHints.ForcesDefaultCardinalityEstimation(hints);
         _hintHotfix = StatementHints.UsesHint(hints, "ENABLE_QUERY_OPTIMIZER_HOTFIXES");

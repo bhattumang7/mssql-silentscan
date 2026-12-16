@@ -18,8 +18,10 @@ public sealed partial class OptimizerEnvironment
         bool? queryOptimizerHotfixes,
         IReadOnlySet<int>? globalTraceFlags,
         bool ignoresStatementPins,
-        HintSources hintSources)
+        HintSources hintSources,
+        int? engineMaximumLevel = null)
     {
+        EngineMaximumLevel = engineMaximumLevel;
         DatabaseLevel = databaseLevel;
         LegacyCardinalityEstimation = legacyCardinalityEstimation;
         QueryOptimizerHotfixes = queryOptimizerHotfixes;
@@ -33,6 +35,8 @@ public sealed partial class OptimizerEnvironment
     private readonly record struct HintSources(IReadOnlyList<GuideEntry> PlanGuides, IReadOnlyList<GuideEntry> QueryStoreHints, bool Unreadable);
 
     public int? DatabaseLevel { get; }
+
+    public int? EngineMaximumLevel { get; }
 
     public bool? LegacyCardinalityEstimation { get; }
 
@@ -56,7 +60,8 @@ public sealed partial class OptimizerEnvironment
                     .Where(guide => !string.Equals(guide.Scope, "TEMPLATE", StringComparison.OrdinalIgnoreCase))
                     .Select(guide => new GuideEntry(guide.ScopeObjectQualifiedName, guide.Scope, Normalize(guide.StatementText), guide.HintText))],
                 [.. catalog.QueryStoreHints.Select(hint => new GuideEntry(hint.ObjectQualifiedName, "QUERY_STORE", Normalize(hint.StatementText), hint.HintText))],
-                catalog.PlanGuidesUnreadable || catalog.QueryStoreHintsUnreadable));
+                catalog.PlanGuidesUnreadable || catalog.QueryStoreHintsUnreadable),
+            catalog.EngineMajorVersion is { } major ? major * 10 : null);
 
     public static OptimizerEnvironment ForLevel(int? databaseLevel) => new(
         databaseLevel,

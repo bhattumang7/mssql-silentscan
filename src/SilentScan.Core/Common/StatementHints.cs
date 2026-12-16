@@ -93,10 +93,12 @@ internal static class StatementHints
             .SelectMany(hint => hint.Pairs)
             .Any(pair => pair.Value is null || string.Equals(pair.Variable.Name, parameterName, StringComparison.OrdinalIgnoreCase));
 
-    public static int? CompatibilityLevelOverride(IList<OptimizerHint> hints) =>
+    public static int? CompatibilityLevelOverride(IList<OptimizerHint> hints, int? engineMaximumLevel = null) =>
         UseHints(hints)
             .Select(ParseCompatibilityLevel)
-            .Where(level => level is { } value && HonouredCompatibilityLevels.Contains(value))
+            .Where(level => level is { } value
+                && HonouredCompatibilityLevels.Contains(value)
+                && (engineMaximumLevel is not { } maximum || value <= maximum))
             .Min();
 
     private static IEnumerable<string> UseHints(IList<OptimizerHint> hints) =>
