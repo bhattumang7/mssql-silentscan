@@ -17,6 +17,11 @@ internal static class InterleavedTvfArguments
         "NEWID",
         "HOST_NAME",
         "APP_NAME",
+        "ORIGINAL_LOGIN",
+        "CURRENT_REQUEST_ID",
+        "HOST_ID",
+        "CURRENT_TIMEZONE",
+        "ROWCOUNT_BIG",
     };
 
     private static readonly HashSet<string> RuntimeGlobals = new(StringComparer.OrdinalIgnoreCase)

@@ -103,6 +103,11 @@ public sealed class MstvfFixedEstimateArgumentPairedOracleTests : RuleOracle
         MstvfArgumentCases.Case("not-inlined-udf-argument", "SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(ABS(dbo.NotInlined(150))) g ON g.Id = o.Id;", proves: MstvfArgumentCases.ArgumentCondition),
         MstvfArgumentCases.Case("runtime-global-argument", "SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(ABS(@@TRANCOUNT) + 150) g ON g.Id = o.Id;", proves: MstvfArgumentCases.ArgumentCondition),
         MstvfArgumentCases.Case("new-id-argument", "SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(150 + LEN(CAST(NEWID() AS VARCHAR(40))) - 36) g ON g.Id = o.Id;", proves: MstvfArgumentCases.ArgumentCondition),
+        MstvfArgumentCases.Case("original-login-argument", "SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(150 + LEN(ORIGINAL_LOGIN()) * 0) g ON g.Id = o.Id;", proves: MstvfArgumentCases.ArgumentCondition),
+        MstvfArgumentCases.Case("request-id-argument", "SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(150 + CAST(CURRENT_REQUEST_ID() AS INT) * 0) g ON g.Id = o.Id;", proves: MstvfArgumentCases.ArgumentCondition),
+        MstvfArgumentCases.Case("host-id-argument", "SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(150 + LEN(HOST_ID()) * 0) g ON g.Id = o.Id;", proves: MstvfArgumentCases.ArgumentCondition),
+        MstvfArgumentCases.Case("timezone-argument", "SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(150 + LEN(CURRENT_TIMEZONE()) * 0) g ON g.Id = o.Id;", proves: MstvfArgumentCases.ArgumentCondition),
+        MstvfArgumentCases.Case("row-count-big-argument", "SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(150 + CAST(ROWCOUNT_BIG() AS INT) * 0) g ON g.Id = o.Id;", proves: MstvfArgumentCases.ArgumentCondition),
         MstvfArgumentCases.Case("host-name-argument", "SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(150 + LEN(HOST_NAME()) * 0) g ON g.Id = o.Id;", proves: MstvfArgumentCases.ArgumentCondition),
         MstvfArgumentCases.Case(
             "optimize-for-variable-argument",
