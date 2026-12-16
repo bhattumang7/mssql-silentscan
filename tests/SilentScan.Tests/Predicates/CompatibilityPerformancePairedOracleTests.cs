@@ -102,6 +102,8 @@ public sealed class MstvfFixedEstimateArgumentPairedOracleTests : RuleOracle
         MstvfArgumentCases.Case("outer-column-argument", "SELECT o.Id FROM dbo.Orders o CROSS APPLY dbo.GetIds(o.K + 149) g;", proves: MstvfArgumentCases.ArgumentCondition),
         MstvfArgumentCases.Case("not-inlined-udf-argument", "SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(ABS(dbo.NotInlined(150))) g ON g.Id = o.Id;", proves: MstvfArgumentCases.ArgumentCondition),
         MstvfArgumentCases.Case("runtime-global-argument", "SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(ABS(@@TRANCOUNT) + 150) g ON g.Id = o.Id;", proves: MstvfArgumentCases.ArgumentCondition),
+        MstvfArgumentCases.Case("new-id-argument", "SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(150 + LEN(CAST(NEWID() AS VARCHAR(40))) - 36) g ON g.Id = o.Id;", proves: MstvfArgumentCases.ArgumentCondition),
+        MstvfArgumentCases.Case("host-name-argument", "SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(150 + LEN(HOST_NAME()) * 0) g ON g.Id = o.Id;", proves: MstvfArgumentCases.ArgumentCondition),
         MstvfArgumentCases.Case(
             "optimize-for-variable-argument",
             "SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(@p) g ON g.Id = o.Id OPTION (OPTIMIZE FOR (@p = 3));",
@@ -127,6 +129,9 @@ public sealed class MstvfFixedEstimateArgumentPairedOracleTests : RuleOracle
     [
         new(MstvfArgumentCases.Case("literal-argument", "SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(150) g ON g.Id = o.Id;", proves: MstvfArgumentCases.EvaluableCondition), MstvfArgumentCases.ArgumentCondition, OwnSetup: true),
         new(MstvfArgumentCases.Case("uncorrelated-apply-argument", "SELECT o.Id FROM dbo.Orders o CROSS APPLY dbo.GetIds(150) g;", proves: MstvfArgumentCases.EvaluableCondition), "outer-column-argument", OwnSetup: true),
+        new(MstvfArgumentCases.Case("folded-current-time-argument", "SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(150 + DATEDIFF(DAY, GETDATE(), GETDATE())) g ON g.Id = o.Id;", proves: MstvfArgumentCases.EvaluableCondition), "new-id-argument", OwnSetup: true),
+        new(MstvfArgumentCases.Case("rand-argument", "SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(150 + CAST(RAND() * 0 AS INT)) g ON g.Id = o.Id;", proves: MstvfArgumentCases.EvaluableCondition), "new-id-argument", OwnSetup: true),
+        new(MstvfArgumentCases.Case("database-id-argument", "SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(150 + DB_ID() * 0) g ON g.Id = o.Id;", proves: MstvfArgumentCases.EvaluableCondition), "new-id-argument", OwnSetup: true),
         new(MstvfArgumentCases.Case("folded-global-argument", "SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(@@DATEFIRST + 143) g ON g.Id = o.Id;", proves: MstvfArgumentCases.EvaluableCondition), "runtime-global-argument", OwnSetup: true),
         new(
             MstvfArgumentCases.Case(

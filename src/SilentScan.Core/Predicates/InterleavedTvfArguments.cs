@@ -12,6 +12,13 @@ internal static class InterleavedTvfArguments
         "CHOOSE",
     };
 
+    private static readonly HashSet<string> OperandlessFunctions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "NEWID",
+        "HOST_NAME",
+        "APP_NAME",
+    };
+
     private static readonly HashSet<string> RuntimeGlobals = new(StringComparer.OrdinalIgnoreCase)
     {
         "@@VERSION",
@@ -108,6 +115,11 @@ internal static class InterleavedTvfArguments
         if (call.CallTarget is not null || ConditionalFunctions.Contains(call.FunctionName.Value))
         {
             return null;
+        }
+
+        if (call.Parameters.Count == 0 && OperandlessFunctions.Contains(call.FunctionName.Value))
+        {
+            return $"the argument calls {call.FunctionName.Value.ToUpperInvariant()}(), which has no operand to fold, so it is not evaluated before planning";
         }
 
         foreach (var parameter in call.Parameters)
