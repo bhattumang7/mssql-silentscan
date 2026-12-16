@@ -7,6 +7,7 @@ internal readonly record struct IntervalElement(object Value, int Code);
 internal static class EngineHistogramIntervalFilter
 {
     public const int LessThan = 1;
+    public const int Equal = 2;
     public const int LessThanOrEqual = 3;
     public const int GreaterThan = 4;
     public const int GreaterThanOrEqual = 6;
@@ -166,7 +167,7 @@ internal static class EngineHistogramIntervalFilter
                 return false;
             }
 
-            if (element.Code is not (LessThan or LessThanOrEqual or GreaterThan or GreaterThanOrEqual))
+            if (element.Code is not (LessThan or Equal or LessThanOrEqual or GreaterThan or GreaterThanOrEqual))
             {
                 return false;
             }

@@ -724,6 +724,21 @@ public static class JoinCeCalculator
         var list = new List<IntervalElement>();
         foreach (var interval in domain.Intervals)
         {
+            if (!interval.Low.IsNegativeInfinity
+                && !interval.High.IsPositiveInfinity
+                && interval.Low.IsInclusive
+                && interval.High.IsInclusive
+                && interval.Low.NumericValue == interval.High.NumericValue)
+            {
+                if (!TryIntegerBound(interval.Low, out var point))
+                {
+                    return false;
+                }
+
+                list.Add(new IntervalElement(point, EngineHistogramIntervalFilter.Equal));
+                continue;
+            }
+
             if (!interval.Low.IsNegativeInfinity)
             {
                 if (!TryIntegerBound(interval.Low, out var low))
