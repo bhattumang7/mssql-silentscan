@@ -24,7 +24,7 @@ public static class JoinEquiKeyAvailability
         var pinnedRoots = new HashSet<ColRefId>();
         foreach (var column in parent.Keys.ToList())
         {
-            if (IsPointBound(left, column) || IsPointBound(right, column) || residualBound.Contains(column))
+            if (IsPointBound(left, column) || IsPointBound(right, column) || residualBound.Contains(column) || FilterBound(left).Contains(column) || FilterBound(right).Contains(column))
             {
                 pinnedRoots.Add(Find(parent, column));
             }
@@ -52,6 +52,14 @@ public static class JoinEquiKeyAvailability
         {
             parent[rootA] = rootB;
         }
+    }
+
+    private static ColRefSet FilterBound(EngineGroup group)
+    {
+        var (_, filter) = EngineAccessHelper.FindBaseGetWithFilter(group);
+        return filter is null
+            ? ColRefSet.Empty
+            : EngineAccessHelper.ExtractEqualityBoundColumns(filter, group.Properties.OutputCols);
     }
 
     private static bool IsPointBound(EngineGroup group, ColRefId column)

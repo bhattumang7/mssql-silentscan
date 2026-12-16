@@ -358,6 +358,9 @@ public sealed class OptimizerDifferentialOracleTests : IAsyncLifetime
             "SELECT o.OrderId FROM dbo.Orders o WHERE o.RegionCode = 1 AND NOT EXISTS (SELECT 1 FROM dbo.Regions r WHERE r.RegionCode = o.RegionCode) OPTION (MAXDOP 1);",
             "SELECT o.OrderId, r.RegionName FROM dbo.Orders o LEFT OUTER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode AND o.RegionCode = 3 OPTION (MAXDOP 1);",
             "SELECT o.OrderId, r.RegionName FROM dbo.Orders o FULL OUTER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode WHERE o.RegionCode = 1 OPTION (MAXDOP 1);",
+            "SELECT o.OrderId, r.RegionName FROM dbo.Orders o INNER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode WHERE o.RegionCode = CAST('1' AS VARCHAR(5)) OPTION (MAXDOP 1);",
+            "SELECT o.OrderId, r.RegionName FROM dbo.Orders o INNER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode WHERE o.RegionCode = ABS(CHECKSUM(1)) OPTION (MAXDOP 1);",
+            "SELECT o.OrderId, r.RegionName FROM dbo.Orders o INNER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode WHERE o.RegionCode = ABS(CHECKSUM(NEWID())) % 1 + 1 OPTION (MAXDOP 1);",
         };
 
         foreach (var level in new[] { 170, 140 })
@@ -380,6 +383,11 @@ public sealed class OptimizerDifferentialOracleTests : IAsyncLifetime
                 Assert.True(!signature.Contains("Hash", StringComparison.OrdinalIgnoreCase) && !signature.Contains("Merge", StringComparison.OrdinalIgnoreCase), string.Concat(level.ToString(System.Globalization.CultureInfo.InvariantCulture), " ", sql, " => ", signature));
             }
         }
+
+        var variableSelect = "SELECT o.OrderId, r.RegionName FROM dbo.Orders o INNER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode WHERE o.RegionCode = @p OPTION (MAXDOP 1);";
+        Assert.Equal("Nested Loops", await GetFirstJoinPhysicalOpAsync("DECLARE @p INT = 1; " + variableSelect));
+        var variableModel = CascadesEngine.Optimize(ParseSelect(variableSelect), catalog, ceOpts, costCtx, registry);
+        Assert.True(variableModel.IsUnmodeled || !System.Text.RegularExpressions.Regex.IsMatch(variableModel.Plan!.Signature(), "Hash|Merge"));
 
         var unpinnedSql = "SELECT o.OrderId, r.RegionName FROM dbo.Orders o INNER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode WHERE o.RegionCode <= 10 OPTION (MAXDOP 1);";
         Assert.NotEqual("Nested Loops", await GetFirstJoinPhysicalOpAsync(unpinnedSql));
