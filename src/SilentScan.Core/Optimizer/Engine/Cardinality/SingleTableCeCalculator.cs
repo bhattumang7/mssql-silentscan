@@ -239,8 +239,13 @@ public static class SingleTableCeCalculator
                 return EvaluateSameTableColComparison(stats, lCol.ColRef, rCol.ColRef, cmp.Operator, cmp.IsNullSafe, options);
 
             case ScaComp { Left: not (ScaConst or ScaParam or ScaSubquery), Right: not (ScaConst or ScaParam or ScaSubquery) } cmp
-                when options.Estimator != CardinalityEstimator.Legacy && cmp.Operator is ComparisonOperator.Equal or ComparisonOperator.NotEqual or ComparisonOperator.GreaterThan
+                when cmp.Operator is ComparisonOperator.Equal or ComparisonOperator.NotEqual or ComparisonOperator.GreaterThan
                     or ComparisonOperator.GreaterThanOrEqual or ComparisonOperator.LessThan or ComparisonOperator.LessThanOrEqual:
+                if (options.Estimator == CardinalityEstimator.Legacy)
+                {
+                    throw new UnmodeledEstimateException("A comparison of two expressions of one table is not modelled for the legacy cardinality estimator.");
+                }
+
                 return DefaultSelectivityForOperator(cmp.Operator);
 
             case ScaBetween { Column: ScaColRef btwCol, Low: ScaConst low, High: ScaConst high } btw:
@@ -593,11 +598,9 @@ public static class SingleTableCeCalculator
             return 0.0;
         }
 
-        if (options.Estimator == CardinalityEstimator.Legacy && op == ComparisonOperator.Equal)
+        if (options.Estimator == CardinalityEstimator.Legacy)
         {
-            var dLeft = stats.ColumnStats.TryGetValue(leftCol, out var lInfo) ? lInfo.DistinctCount : 10.0;
-            var dRight = stats.ColumnStats.TryGetValue(rightCol, out var rInfo) ? rInfo.DistinctCount : 10.0;
-            return CardinalityConstants.ClampSelectivity(1.0 / Math.Max(1.0, Math.Max(dLeft, dRight)));
+            throw new UnmodeledEstimateException("A comparison of two columns of one table is not modelled for the legacy cardinality estimator.");
         }
 
         return DefaultSelectivityForOperator(op);
