@@ -481,6 +481,20 @@ public sealed class JoinEstimateParityOracleTests : IAsyncLifetime
         Assert.True(mismatches.Count == 0, sql + " " + string.Join("; ", mismatches));
     }
 
+    [Theory]
+    [InlineData("SELECT 1 AS c FROM dbo.IneqA a WHERE (a.X BETWEEN 3 AND 20 OR a.X BETWEEN 21 AND 40)")]
+    [InlineData("SELECT 1 AS c FROM dbo.IneqA a WHERE (a.X BETWEEN 3 AND 20 OR a.X BETWEEN 22 AND 40)")]
+    [InlineData("SELECT 1 AS c FROM dbo.IneqA a WHERE a.X IN (5, 6, 7)")]
+    [InlineData("SELECT 1 AS c FROM dbo.IneqA a WHERE a.X IN (5, 7, 150)")]
+    public async Task SingleTableMultiRangeFilterMatchesServer(string sql)
+    {
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var server = await ServerRowsAsync(connStr, $"{sql} OPTION (RECOMPILE);");
+        var ours = OurJoinRows(sql, catalog, CardinalityModelOptions.New(170));
+        Assert.InRange(ours, server * 0.97 - 0.01, server * 1.03 + 0.01);
+    }
+
     private async Task AssertFilteredJoinMatchesServer(string sql, bool assumeJoinPredicateDependsOnFilters)
     {
         var connStr = Options.BuildConnectionString(_databaseName);
