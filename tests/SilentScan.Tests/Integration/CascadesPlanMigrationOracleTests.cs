@@ -2208,6 +2208,48 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
         Assert.IsNotType<SilentScan.Core.Optimizer.Ir.RelConstTableGet>(satNorm);
     }
 
+    [Theory]
+    [InlineData("Bin > 'B1' AND Bin < 'a1'")]
+    [InlineData("Bin > 'b1' AND Bin < 'a1'")]
+    [InlineData("Bin = 'B1' AND Bin = 'b1'")]
+    [InlineData("Cs > 'B1' AND Cs < 'a1'")]
+    [InlineData("Cs > 'b1' AND Cs < 'B1'")]
+    [InlineData("Cs = 'B1' AND Cs = 'b1'")]
+    [InlineData("Ci > 'B1' AND Ci < 'a1'")]
+    [InlineData("Ci = 'B1' AND Ci = 'b1'")]
+    [InlineData("Ci > 'a_' AND Ci < 'a1'")]
+    [InlineData("Ci > 'b1' AND Ci < 'C1'")]
+    public async Task StringRangeContradiction_IsClaimedOnlyWhereTheServerFindsIt(string predicate)
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            IF OBJECT_ID('dbo.StrDom') IS NULL
+            BEGIN
+                CREATE TABLE dbo.StrDom (
+                    Id INT NOT NULL PRIMARY KEY CLUSTERED,
+                    Bin VARCHAR(20) COLLATE Latin1_General_100_BIN2 NOT NULL,
+                    Cs VARCHAR(20) COLLATE Latin1_General_CS_AS NOT NULL,
+                    Ci VARCHAR(20) COLLATE Latin1_General_CI_AS NOT NULL
+                );
+                INSERT INTO dbo.StrDom VALUES (1, 'a1', 'a1', 'a1'), (2, 'B1', 'B1', 'B1'), (3, 'b1', 'b1', 'b1');
+            END
+            """,
+            _databaseName);
+
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var ns = XNamespace.Get("http://schemas.microsoft.com/sqlserver/2004/07/showplan");
+        var sql = $"SELECT Id FROM dbo.StrDom WHERE {predicate} OPTION (MAXDOP 1);";
+        var xml = XDocument.Parse(await CaptureShowplanAsync(connStr, sql));
+        var serverFindsContradiction = !xml.Descendants(ns + "RelOp").Any(e => e.Attribute("PhysicalOp")?.Value is "Clustered Index Scan" or "Clustered Index Seek");
+        var bound = SqlAlgebrizer.Bind(ParseSelect(sql), catalog);
+        var normalized = QueryNormalizer.Normalize(bound.Root, bound.ColRefs, catalog);
+        if (normalized is SilentScan.Core.Optimizer.Ir.RelConstTableGet)
+        {
+            Assert.True(serverFindsContradiction);
+        }
+    }
+
     [Fact]
     public async Task BatchModeRowstore_TraceFlag11080Disables_AndWindowAggregateEligible_MatchSqlServer()
     {

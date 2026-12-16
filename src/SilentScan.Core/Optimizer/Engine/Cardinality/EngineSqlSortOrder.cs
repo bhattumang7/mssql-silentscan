@@ -78,6 +78,30 @@ internal sealed class EngineSqlSortOrder
         throw new UnmodeledEstimateException("Ordering string constants on a column whose collation has no modelled sort order is not modelled.");
     }
 
+    public static bool StringDomainOrderIsModelled(SqlType type, string value)
+    {
+        if (type.Collation is null)
+        {
+            return false;
+        }
+
+        var name = type.Collation.Name.ToUpperInvariant();
+        if (name.Contains("BIN2", StringComparison.Ordinal)
+            || (name.Contains("BIN", StringComparison.Ordinal) && !type.IsUnicodeString))
+        {
+            return value.All(c => c is >= 'a' and <= 'z' or >= '0' and <= '9');
+        }
+
+        var latin1 = name.StartsWith("LATIN1_GENERAL_", StringComparison.Ordinal)
+            || name.StartsWith("SQL_LATIN1_GENERAL_", StringComparison.Ordinal);
+        if (!latin1 || !name.Contains("_CI_", StringComparison.Ordinal) || name.Contains("BIN", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        return value.All(char.IsAsciiLetterOrDigit);
+    }
+
     public static bool IsLatin1CaseInsensitiveWindowsCollation(Collation? collation)
     {
         if (collation is null)

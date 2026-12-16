@@ -870,6 +870,16 @@ public static class HistogramEvaluator
     private static double InterpolateStringFraction(string value, string lowKey, string highKey) =>
         throw new Engine.Cardinality.UnmodeledEstimateException("A string interpolation is estimated only through the engine sort-order interpolation.");
 
+    public static bool IsSameKey(object? left, object? right)
+    {
+        if (left is string leftText && right is string rightText)
+        {
+            return string.Equals(leftText, rightText, StringComparison.Ordinal);
+        }
+
+        return left is not string && right is not string && CompareKeys(left, right) == 0;
+    }
+
     public static int CompareKeys(object? left, object? right)
     {
         if (ReferenceEquals(left, right))
@@ -889,7 +899,9 @@ public static class HistogramEvaluator
 
         if (left is string ls && right is string rs)
         {
-            return string.Compare(ls, rs, StringComparison.OrdinalIgnoreCase);
+            return string.Equals(ls, rs, StringComparison.Ordinal)
+                ? 0
+                : throw new Engine.Cardinality.UnmodeledEstimateException("Two different string values are ordered only through the column's sort order.");
         }
 
         if (left is Guid lg && right is Guid rg)
@@ -921,6 +933,11 @@ public static class HistogramEvaluator
         if (left is DateTimeOffset ldto && right is DateTimeOffset rdto)
         {
             return ldto.CompareTo(rdto);
+        }
+
+        if (left is string || right is string)
+        {
+            throw new Engine.Cardinality.UnmodeledEstimateException("A string value is ordered against a non-string value only through the engine's implicit conversion.");
         }
 
         return string.Compare(

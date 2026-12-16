@@ -827,6 +827,12 @@ public sealed class ConstraintProperty
             return false;
         }
 
+        if (colType.IsStringFamily && value is string text
+            && !Engine.Cardinality.EngineSqlSortOrder.StringDomainOrderIsModelled(colType, text))
+        {
+            return false;
+        }
+
         if (colType.IsNumericFamily && value is string)
         {
             return false;

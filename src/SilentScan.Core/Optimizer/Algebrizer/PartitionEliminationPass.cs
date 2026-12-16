@@ -49,6 +49,14 @@ public static class PartitionEliminationPass
             return 0.0;
         }
 
+        var partColumn = table.Columns.FirstOrDefault(c => string.Equals(c.Name, table.PartitioningColumnName, StringComparison.OrdinalIgnoreCase));
+        if (partColumn?.Type is { IsStringFamily: true } partType
+            && (partitionFunction.BoundaryValues.Any(v => v is not null && !Engine.Cardinality.EngineSqlSortOrder.StringDomainOrderIsModelled(partType, v))
+                || domain.Intervals.Any(iv => IsUnmodelledStringBound(iv.Low, partType) || IsUnmodelledStringBound(iv.High, partType))))
+        {
+            return 1.0;
+        }
+
         var boundaries = new List<ConstraintBound?>(partitionFunction.BoundaryValues.Count);
         foreach (var raw in partitionFunction.BoundaryValues)
         {
@@ -91,6 +99,9 @@ public static class PartitionEliminationPass
 
         return Math.Clamp((double)activePartitions / totalPartitions, 0.0, 1.0);
     }
+
+    private static bool IsUnmodelledStringBound(ConstraintBound bound, SilentScan.Core.TypeInference.SqlType type) =>
+        bound.StringValue is { } text && !Engine.Cardinality.EngineSqlSortOrder.StringDomainOrderIsModelled(type, text);
 
     private static ConstraintBound? ParseBoundary(string? raw)
     {

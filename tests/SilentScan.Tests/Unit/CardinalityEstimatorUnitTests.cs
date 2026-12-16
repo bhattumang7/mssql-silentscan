@@ -1399,7 +1399,7 @@ public sealed class CardinalityEstimatorUnitTests
                 new ScaComp(ComparisonOperator.Equal, new ScaColRef(dateRef), new ScaConst(10, intType, false), false)));
         var filteredOnlySel = FilteredStatsSelector.EstimateWithFilteredStat(filteredStat, stats, dateRef, ComparisonOperator.Equal, 10, opts);
         var fullSel = SingleTableCeCalculator.EstimateSelectivity(stats, andPred, colRefs, opts);
-        Assert.Equal(FilterCardinalityEstimator.CombineAnd([0.1, filteredOnlySel], opts), fullSel, 6);
+        Assert.Equal(filteredOnlySel, fullSel, 6);
 
         var relTopNull = new RelTop(new RelGet(table, "o", EquatableList.Of(statusRef, dateRef), bindings), null, null, null, IsVariable: false, WithTies: false, IsNullTop: true);
         var (nullTopRows, _) = GroupByAndSetOpCeCalculator.EstimateTop(stats, relTopNull, opts);

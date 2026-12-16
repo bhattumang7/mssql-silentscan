@@ -10,8 +10,19 @@ public static class FilteredStatsSelector
         EngineStatsState stats,
         ColRefId targetCol,
         ScalarOp fullPredicate,
-        ColRefTable colRefs)
+        ColRefTable colRefs) =>
+        TrySelectBestFilteredStat(stats, targetCol, fullPredicate, colRefs, out _, out _);
+
+    public static CatalogStatisticsInfo? TrySelectBestFilteredStat(
+        EngineStatsState stats,
+        ColRefId targetCol,
+        ScalarOp fullPredicate,
+        ColRefTable colRefs,
+        out ConstraintProperty? bestFilter,
+        out int impliedCount)
     {
+        bestFilter = null;
+        impliedCount = 0;
         ArgumentNullException.ThrowIfNull(stats);
         ArgumentNullException.ThrowIfNull(fullPredicate);
         ArgumentNullException.ThrowIfNull(colRefs);
@@ -60,16 +71,23 @@ public static class FilteredStatsSelector
             }
 
             var filterConstraint = ConstraintProperty.ExtractFromFilterDefinition(fStat.FilterDefinition, bindings, colRefs);
-            if (filterConstraint.Domains.Count == 0 || !queryConstraint.Implies(filterConstraint))
+            if (filterConstraint.Domains.Count == 0)
+            {
+                throw new UnmodeledEstimateException("A filtered statistic's filter predicate has no modelled value domain.");
+            }
+
+            if (!queryConstraint.Implies(filterConstraint))
             {
                 continue;
             }
 
+            impliedCount++;
             var fRows = fStat.Properties?.Rows ?? stats.BaseRowCount;
             if (fRows < bestRows)
             {
                 best = fStat;
                 bestRows = fRows;
+                bestFilter = filterConstraint;
             }
         }
 

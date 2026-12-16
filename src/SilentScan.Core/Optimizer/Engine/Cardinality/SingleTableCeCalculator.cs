@@ -105,10 +105,21 @@ public static class SingleTableCeCalculator
             RequireModelledStringOrder(stats, group.ColRef, group.Interval.Low, group.Interval.High);
         }
 
+        var consumed = ResolveFilteredStatConsumption(stats, conjuncts, fullPredicate, colRefs);
+        if (consumed.Overlaps(rangeGroups.Keys))
+        {
+            throw new UnmodeledEstimateException("A conjunct implied by a filtered statistic's filter is part of a range on the same column.");
+        }
+
         var selectivities = new List<double>(conjuncts.Count);
         var kept = new List<ScalarOp>(conjuncts.Count);
         for (var i = 0; i < conjuncts.Count; i++)
         {
+            if (consumed.Contains(i))
+            {
+                continue;
+            }
+
             if (rangeGroups.TryGetValue(i, out var group))
             {
                 if (group.Leader != i)
@@ -125,12 +136,111 @@ public static class SingleTableCeCalculator
             kept.Add(conjuncts[i]);
         }
 
+        if (kept.Count == 0)
+        {
+            return 1.0;
+        }
+
         if (kept.Count == 1)
         {
             return selectivities[0];
         }
 
         return CombineConjunctSelectivities(selectivities, stats, kept, options);
+    }
+
+    private static HashSet<int> ResolveFilteredStatConsumption(
+        EngineStatsState stats,
+        IReadOnlyList<ScalarOp> conjuncts,
+        ScalarOp fullPredicate,
+        ColRefTable colRefs)
+    {
+        var consumed = new HashSet<int>();
+        if (stats.FilteredStats.Count == 0)
+        {
+            return consumed;
+        }
+
+        var selectedIndex = -1;
+        ConstraintProperty? selectedFilter = null;
+        for (var i = 0; i < conjuncts.Count; i++)
+        {
+            if (!TryGetSimpleComparisonColumn(conjuncts[i], out var column))
+            {
+                continue;
+            }
+
+            var chosen = FilteredStatsSelector.TrySelectBestFilteredStat(stats, column, fullPredicate, colRefs, out var filter, out var impliedCount);
+            if (chosen is null)
+            {
+                continue;
+            }
+
+            if (selectedIndex >= 0 || impliedCount > 1)
+            {
+                throw new UnmodeledEstimateException("More than one filtered statistic is implied by the predicate.");
+            }
+
+            selectedIndex = i;
+            selectedFilter = filter;
+        }
+
+        if (selectedFilter is null)
+        {
+            return consumed;
+        }
+
+        for (var i = 0; i < conjuncts.Count; i++)
+        {
+            if (i == selectedIndex)
+            {
+                continue;
+            }
+
+            var conjunctConstraint = ConstraintProperty.ExtractFromScalar(conjuncts[i]);
+            var touchesFilter = false;
+            foreach (var (column, filterDomain) in selectedFilter.Domains)
+            {
+                if (!conjunctConstraint.Domains.TryGetValue(column, out var conjunctDomain))
+                {
+                    continue;
+                }
+
+                touchesFilter = true;
+                if (!conjunctDomain.Implies(filterDomain) || !filterDomain.Implies(conjunctDomain))
+                {
+                    throw new UnmodeledEstimateException("A conjunct on a filtered statistic's filter column is not the filter's own predicate.");
+                }
+            }
+
+            if (touchesFilter)
+            {
+                consumed.Add(i);
+            }
+        }
+
+        if (consumed.Count > 0 && conjuncts.Count - consumed.Count > 1)
+        {
+            throw new UnmodeledEstimateException("Conjuncts remain beside a filtered statistic's group.");
+        }
+
+        return consumed;
+    }
+
+    private static bool TryGetSimpleComparisonColumn(ScalarOp conjunct, out ColRefId column)
+    {
+        switch (conjunct)
+        {
+            case ScaComp { Left: ScaColRef left, Right: ScaConst } comparison when comparison.Operator is not ComparisonOperator.NotEqual:
+                column = left.ColRef;
+                return true;
+            case ScaComp { Left: ScaConst, Right: ScaColRef right } comparison when comparison.Operator is not ComparisonOperator.NotEqual:
+                column = right.ColRef;
+                return true;
+            default:
+                column = default;
+                return false;
+        }
     }
 
     private sealed record RangeGroup(ColRefId ColRef, int Leader, FilterCardinalityEstimator.ScalarInterval Interval);
@@ -419,7 +529,7 @@ public static class SingleTableCeCalculator
             }
             else if (mergedIntervals.Count > 1)
             {
-                var allPoints = mergedIntervals.All(iv => iv.Low is not null && iv.High is not null && HistogramEvaluator.CompareKeys(iv.Low, iv.High) == 0);
+                var allPoints = mergedIntervals.All(iv => iv.Low is not null && iv.High is not null && HistogramEvaluator.IsSameKey(iv.Low, iv.High));
                 if (allPoints)
                 {
                     var constOps = mergedIntervals
@@ -608,7 +718,7 @@ public static class SingleTableCeCalculator
     {
         if (iv.Low is not null && iv.High is not null)
         {
-            if (HistogramEvaluator.CompareKeys(iv.Low, iv.High) == 0 && iv.LowInclusive && iv.HighInclusive)
+            if (HistogramEvaluator.IsSameKey(iv.Low, iv.High) && iv.LowInclusive && iv.HighInclusive)
             {
                 return EvaluateComparison(stats, colRef, new ComparisonTerm(ComparisonOperator.Equal, iv.Low, false), colRefs, options);
             }
