@@ -36,7 +36,7 @@ public static class LoopJoinCostModel
         comparisonConjuncts <= 0 ? 0.0 : (3.0 * comparisonConjuncts) + (comparisonConjuncts > 1 ? 1.0 : 0.0);
 
     public static bool IsSupported(JoinKind kind) =>
-        kind is JoinKind.Inner or JoinKind.LeftOuter or JoinKind.LeftSemi;
+        kind is JoinKind.Inner or JoinKind.LeftOuter or JoinKind.LeftSemi or JoinKind.LeftAntiSemi;
 
     public static LoopJoinCachedInfo? CalcCachedInfo(
         OptCostLines outer,
@@ -63,7 +63,7 @@ public static class LoopJoinCostModel
             outRows = outerRows;
         }
 
-        if (outRows == 0.0 || (semi && outRows <= 1.0))
+        if (outRows == 0.0)
         {
             return null;
         }
@@ -268,15 +268,16 @@ public static class LoopJoinCostModel
         double outerSubtreeIo = 0.0,
         double innerSubtreeIo = 0.0,
         CorrelatedRewindsAndRebinds? correlated = null,
-        double rowGoal = 0.0)
+        double rowGoal = 0.0,
+        double? residualUnits = null)
     {
-        var info = CalcCachedInfo(outer, inner, kind, outputRows, comparisonConjuncts > 0, correlated, rowGoal);
+        var info = CalcCachedInfo(outer, inner, kind, outputRows, comparisonConjuncts > 0 || residualUnits is not null, correlated, rowGoal);
         if (info is null)
         {
             return null;
         }
 
-        var residual = ResidualPredicateUnits(comparisonConjuncts) * ResidualUnitCost;
+        var residual = (residualUnits ?? ResidualPredicateUnits(comparisonConjuncts)) * ResidualUnitCost;
         var outerGoalRows = OptCostLines.RowsAtGoal(outer.Card, info.OuterGoal);
         var innerGoalRows = OptCostLines.RowsAtGoal(inner.Card, info.InnerGoal);
         var innerUsedRows = OptCostLines.RowsAtGoal(inner.Card, info.InnerRowsUsed);

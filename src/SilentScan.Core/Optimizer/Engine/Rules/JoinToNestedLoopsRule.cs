@@ -160,7 +160,10 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
                 ctx.EstimatedPagesCached,
                 rightGroup.Properties.OutputCols.Count,
                 SpoolRecordBytes(rightGroup, context.Memo.ColRefs),
-                ctx.AvailableMemoryBytes);
+                ctx.AvailableMemoryBytes,
+                leftGroup,
+                rightGroup,
+                context);
             if (vectorCosted is { } costed)
             {
                 var vectorNode = new PhysicalPlanNode(
@@ -388,7 +391,10 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
         double cachedPages,
         int innerColumns,
         long? spoolRecordBytes,
-        double segmentMemoryBytes)
+        double segmentMemoryBytes,
+        EngineGroup leftGroup,
+        EngineGroup rightGroup,
+        EngineRuleContext context)
     {
         if (parallel
             || (rowGoal > 0.0 && join.Kind != JoinKind.Inner)
@@ -417,6 +423,12 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
         }
 
         var plain = CostWithInner(join, outerPlan, innerPlan.Node, outputRows, conjuncts, info, null, rowGoal);
+        var topped = CostWithTopInner(join, leftGroup, rightGroup, outerPlan, innerPlan.Node, outputRows, outerLines, rowGoal, context);
+        if (topped is not null && (plain is null || topped.Value.Cost.SubtreeCost < plain.Value.Cost.SubtreeCost))
+        {
+            plain = topped;
+        }
+
         if (plain is null || !spoolModelled)
         {
             return plain;
@@ -448,6 +460,95 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
         return spooled is not null && spooled.Value.Cost.SubtreeCost < plain.Value.Cost.SubtreeCost ? spooled : plain;
     }
 
+    private static VectorCostedJoin? CostWithTopInner(
+        RelJoin join,
+        EngineGroup leftGroup,
+        EngineGroup rightGroup,
+        DeliveredPlan outerPlan,
+        PhysicalPlanNode inner,
+        double outputRows,
+        OptCostLines outerLines,
+        double rowGoal,
+        EngineRuleContext context)
+    {
+        if (join.Kind != JoinKind.LeftAntiSemi
+            || join.Predicates.Count != 1
+            || join.Predicates[0].Operator != ComparisonOperator.Equal
+            || inner.Kind != PhysicalOperatorKind.TableScan
+            || inner.Details.HeapScanAlternate is not { } alternate
+            || inner.Cost.Lines is null
+            || alternate.Cost.Lines is null
+            || rightGroup.Stats.RowCount != rightGroup.Stats.BaseRowCount
+            || !rightGroup.Stats.ColumnStats.TryGetValue(join.Predicates[0].RightCol, out var rightColumn)
+            || rightColumn.DistinctCount < 1.0)
+        {
+            return null;
+        }
+
+        var outerRows = leftGroup.EstimatedRows < 1.0 ? 1.0 : leftGroup.EstimatedRows;
+        if (CorrelatedExecutions(join.Predicates[0].LeftCol, leftGroup, outerRows, outputRows, context) is not { } executions)
+        {
+            return null;
+        }
+
+        var cardPerExecution = (double)(float)Math.Max(1.0, rightGroup.BaseRows / rightColumn.DistinctCount);
+        if (cardPerExecution >= inner.EstimatedRows)
+        {
+            return null;
+        }
+
+        var units = LoopJoinCostModel.ResidualPredicateUnits(1);
+        var filteredFirst = FilteredScan(inner, cardPerExecution, units);
+        var filteredSecond = FilteredScan(alternate, cardPerExecution, units);
+        if (filteredFirst is null || filteredSecond is null)
+        {
+            return null;
+        }
+
+        var scan = HeapScanCostModel.AlternateWins(filteredSecond.Cost, filteredFirst.Cost, 0.0, executions.Counts.Rebinds, 0.0)
+            ? filteredSecond
+            : filteredFirst;
+        var scanLines = scan.Cost.Lines!;
+        var topCost = TopCostModel.Cost(scanLines, scan.Cost, 1.0, 0.0, false);
+        if (topCost?.Lines is not { } topLines)
+        {
+            return null;
+        }
+
+        var shownScan = scan with
+        {
+            Cost = scan.Cost with { SubtreeCost = scanLines.Displayed().TotalToGoal(0.0, executions.Counts.Rebinds, 0.0) },
+            EstimatedRewinds = executions.Counts.Rebinds,
+            EstimatedRebinds = 0.0,
+        };
+        var topNode = new PhysicalPlanNode(
+            PhysicalOperatorKind.Top,
+            "Top",
+            1.0,
+            inner.AverageRowBytes,
+            topCost,
+            [shownScan],
+            new PhysicalPlanMetadata(TopN: 1));
+        var info = LoopJoinCostModel.CalcCachedInfo(outerLines, topLines, join.Kind, outputRows, true, executions.Counts, rowGoal);
+        return info is null ? null : CostWithInner(join, outerPlan, topNode, outputRows, 0, info, executions.Counts, rowGoal, 1.0);
+    }
+
+    private static PhysicalPlanNode? FilteredScan(PhysicalPlanNode scan, double card, double units)
+    {
+        var baseLines = scan.Cost.Lines!;
+        var lines = baseLines.WithCard(card)?.WithPredicateCpu(ScanPredicateCost.PerExecutionCpu(baseLines.RowsRead, units));
+        if (lines is null)
+        {
+            return null;
+        }
+
+        return scan with
+        {
+            EstimatedRows = card,
+            Cost = scan.Cost with { SubtreeCost = lines.Displayed().InitialAtGoal(0.0), Lines = lines },
+        };
+    }
+
     private static PhysicalPlanNode PreferCheaperHeapShape(PhysicalPlanNode inner, double rowGoal, double rewinds, double rebinds)
     {
         if (inner.Details.HeapScanAlternate is { } alternate
@@ -469,7 +570,8 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
         int conjuncts,
         LoopJoinCachedInfo info,
         CorrelatedRewindsAndRebinds? correlated = null,
-        double rowGoal = 0.0)
+        double rowGoal = 0.0,
+        double? residualUnits = null)
     {
         var inner = candidate.Kind == PhysicalOperatorKind.TableSpool
             ? candidate
@@ -487,7 +589,8 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
             outerPlan.Node.Cost.EffectiveSubtreeIoCost,
             inner.Cost.EffectiveSubtreeIoCost,
             correlated,
-            rowGoal);
+            rowGoal,
+            residualUnits);
         if (result is null)
         {
             return null;

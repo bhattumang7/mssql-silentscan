@@ -76,6 +76,7 @@ public sealed class LoopJoinCostFormulaOracleTests : IAsyncLifetime
         { "three conjuncts", $"SELECT a.Id, b.Id FROM dbo.A a JOIN dbo.B b ON a.K = b.K AND a.Id = b.Id AND a.Pad = b.Pad {Hints}" },
         { "left outer join", $"SELECT a.Id, b.Id FROM dbo.A a LEFT JOIN dbo.B b ON a.K = b.K {Hints}" },
         { "semi join", $"SELECT a.Id FROM dbo.A a WHERE EXISTS (SELECT b.K FROM dbo.B b WHERE b.K = a.K) {Hints}" },
+        { "anti semi join", $"SELECT a.Id FROM dbo.A a WHERE NOT EXISTS (SELECT b.K FROM dbo.B b WHERE b.K = a.K) {Hints}" },
         { "inner side filter", $"SELECT a.Id, b.Id FROM dbo.A a JOIN dbo.B b ON a.K = b.K AND b.Id > 5 {Hints}" },
         { "larger outer", $"SELECT c.Id, b.Id FROM dbo.C c JOIN dbo.B b ON c.K = b.K {Hints}" },
     };
