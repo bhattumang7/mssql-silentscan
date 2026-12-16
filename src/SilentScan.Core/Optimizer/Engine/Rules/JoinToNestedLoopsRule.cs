@@ -491,8 +491,9 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
             return null;
         }
 
-        var cardPerExecution = (double)(float)Math.Max(1.0, rightGroup.BaseRows / rightColumn.DistinctCount);
-        if (cardPerExecution >= inner.EstimatedRows)
+        var distinct = StoredDensityDistinct(rightColumn.DistinctCount);
+        var cardPerExecution = Math.Max(1.0, rightGroup.BaseRows / distinct);
+        if (cardPerExecution != 1.0 || cardPerExecution >= inner.EstimatedRows)
         {
             return null;
         }
@@ -530,8 +531,16 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
             [shownScan],
             new PhysicalPlanMetadata(TopN: 1));
         var info = LoopJoinCostModel.CalcCachedInfo(outerLines, topLines, join.Kind, outputRows, true, executions.Counts, rowGoal);
-        return info is null ? null : CostWithInner(join, outerPlan, topNode, outputRows, 0, info, executions.Counts, rowGoal, 1.0);
+        return info is null ? null : CostWithInner(join, outerPlan, topNode, outputRows, 0, info, executions.Counts, rowGoal, LoopJoinCostModel.ConstantPredicateUnits);
     }
+
+    private static double StoredDensityDistinct(double distinct)
+    {
+        var rounded = Math.Round(distinct);
+        return rounded >= 1.0 && Math.Abs(distinct - rounded) <= rounded * SinglePrecisionRelativeError ? rounded : distinct;
+    }
+
+    private const double SinglePrecisionRelativeError = 1.2e-7;
 
     private static PhysicalPlanNode? FilteredScan(PhysicalPlanNode scan, double card, double units)
     {

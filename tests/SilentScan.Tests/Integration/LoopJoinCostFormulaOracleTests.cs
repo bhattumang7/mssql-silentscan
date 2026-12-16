@@ -36,6 +36,30 @@ public sealed class LoopJoinCostFormulaOracleTests : IAsyncLifetime
             GO
             CREATE TABLE dbo.F (K INT NOT NULL, Id INT NOT NULL, Pad CHAR(100) NOT NULL DEFAULT 'x');
             GO
+            CREATE TABLE dbo.G (Id INT NOT NULL, K INT NOT NULL, Pad CHAR(100) NOT NULL DEFAULT 'x');
+            GO
+            CREATE TABLE dbo.H (Id INT NOT NULL, K INT NOT NULL, Pad CHAR(100) NOT NULL DEFAULT 'x');
+            GO
+            CREATE TABLE dbo.I (Id INT NOT NULL, K INT NOT NULL, Pad CHAR(100) NOT NULL DEFAULT 'x');
+            GO
+            CREATE TABLE dbo.J (Id INT NOT NULL, K INT NOT NULL, Pad CHAR(100) NOT NULL DEFAULT 'x');
+            GO
+            CREATE TABLE dbo.P (Id INT NOT NULL, K INT NOT NULL, Pad CHAR(100) NOT NULL DEFAULT 'x');
+            GO
+            CREATE TABLE dbo.Q (Id INT NOT NULL, K INT NOT NULL, Pad CHAR(100) NOT NULL DEFAULT 'x');
+            GO
+            CREATE TABLE dbo.R (Id INT NOT NULL, K INT NOT NULL, Pad CHAR(100) NOT NULL DEFAULT 'x');
+            GO
+            CREATE TABLE dbo.S (Id INT NOT NULL, K INT NOT NULL, Pad CHAR(100) NOT NULL DEFAULT 'x');
+            GO
+            CREATE TABLE dbo.U (Id INT NOT NULL, K INT NOT NULL, Pad CHAR(100) NOT NULL DEFAULT 'x');
+            GO
+            CREATE TABLE dbo.V (Id INT NOT NULL, K INT NOT NULL, Pad CHAR(100) NOT NULL DEFAULT 'x');
+            GO
+            CREATE TABLE dbo.W (Id INT NOT NULL, K INT NOT NULL, Pad CHAR(100) NOT NULL DEFAULT 'x');
+            GO
+            CREATE TABLE dbo.X (Id INT NOT NULL, K INT NOT NULL, Pad CHAR(100) NOT NULL DEFAULT 'x');
+            GO
             WITH N AS (SELECT TOP (10) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) n FROM sys.all_objects) INSERT dbo.A(Id, K) SELECT n, n FROM N;
             GO
             WITH N AS (SELECT TOP (10) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) n FROM sys.all_objects) INSERT dbo.B(Id, K) SELECT n, n FROM N;
@@ -45,6 +69,30 @@ public sealed class LoopJoinCostFormulaOracleTests : IAsyncLifetime
             WITH N AS (SELECT TOP (3000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) n FROM sys.all_objects a CROSS JOIN sys.all_objects b) INSERT dbo.D(Id, K) SELECT n, n % 50 FROM N;
             GO
             WITH N AS (SELECT TOP (20000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) n FROM sys.all_objects a CROSS JOIN sys.all_objects b) INSERT dbo.F(K, Id) SELECT CASE WHEN n % 2 = 0 THEN 1 ELSE n % 1000 + 2 END, n FROM N;
+            GO
+            WITH N AS (SELECT TOP (20) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) n FROM sys.all_objects) INSERT dbo.G(Id, K) SELECT n, n FROM N;
+            GO
+            WITH N AS (SELECT TOP (40) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) n FROM sys.all_objects) INSERT dbo.H(Id, K) SELECT n, n % 8 FROM N;
+            GO
+            WITH N AS (SELECT TOP (50) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) n FROM sys.all_objects a CROSS JOIN sys.all_objects b) INSERT dbo.I(Id, K) SELECT n, n % 25 FROM N;
+            GO
+            WITH N AS (SELECT TOP (300) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) n FROM sys.all_objects a CROSS JOIN sys.all_objects b) INSERT dbo.J(Id, K) SELECT n, n % 60 FROM N;
+            GO
+            WITH N AS (SELECT TOP (3) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) n FROM sys.all_objects) INSERT dbo.P(Id, K) SELECT n, n FROM N;
+            GO
+            WITH N AS (SELECT TOP (3) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) n FROM sys.all_objects) INSERT dbo.Q(Id, K) SELECT n, n FROM N;
+            GO
+            WITH N AS (SELECT TOP (7) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) n FROM sys.all_objects) INSERT dbo.R(Id, K) SELECT n, n FROM N;
+            GO
+            WITH N AS (SELECT TOP (7) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) n FROM sys.all_objects) INSERT dbo.S(Id, K) SELECT n, n FROM N;
+            GO
+            WITH N AS (SELECT TOP (40) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) n FROM sys.all_objects) INSERT dbo.U(Id, K) SELECT n, n FROM N;
+            GO
+            WITH N AS (SELECT TOP (300) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) n FROM sys.all_objects a CROSS JOIN sys.all_objects b) INSERT dbo.V(Id, K) SELECT n, n FROM N;
+            GO
+            WITH N AS (SELECT TOP (25) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) n FROM sys.all_objects) INSERT dbo.W(Id, K) SELECT n, n FROM N;
+            GO
+            WITH N AS (SELECT TOP (25) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) n FROM sys.all_objects) INSERT dbo.X(Id, K) SELECT n, n FROM N;
             GO
             CREATE STATISTICS st_F_K ON dbo.F (K) WITH FULLSCAN;
             CREATE STATISTICS st_A_Id ON dbo.A (Id) WITH FULLSCAN;
@@ -59,6 +107,42 @@ public sealed class LoopJoinCostFormulaOracleTests : IAsyncLifetime
             UPDATE STATISTICS dbo.C WITH FULLSCAN;
             UPDATE STATISTICS dbo.D WITH FULLSCAN;
             UPDATE STATISTICS dbo.F WITH FULLSCAN;
+            CREATE STATISTICS st_G_K ON dbo.G (K) WITH FULLSCAN;
+            CREATE STATISTICS st_G_Id ON dbo.G (Id) WITH FULLSCAN;
+            UPDATE STATISTICS dbo.G WITH FULLSCAN;
+            CREATE STATISTICS st_H_K ON dbo.H (K) WITH FULLSCAN;
+            CREATE STATISTICS st_H_Id ON dbo.H (Id) WITH FULLSCAN;
+            UPDATE STATISTICS dbo.H WITH FULLSCAN;
+            CREATE STATISTICS st_I_K ON dbo.I (K) WITH FULLSCAN;
+            CREATE STATISTICS st_I_Id ON dbo.I (Id) WITH FULLSCAN;
+            UPDATE STATISTICS dbo.I WITH FULLSCAN;
+            CREATE STATISTICS st_J_K ON dbo.J (K) WITH FULLSCAN;
+            CREATE STATISTICS st_J_Id ON dbo.J (Id) WITH FULLSCAN;
+            UPDATE STATISTICS dbo.J WITH FULLSCAN;
+            CREATE STATISTICS st_P_K ON dbo.P (K) WITH FULLSCAN;
+            CREATE STATISTICS st_P_Id ON dbo.P (Id) WITH FULLSCAN;
+            UPDATE STATISTICS dbo.P WITH FULLSCAN;
+            CREATE STATISTICS st_Q_K ON dbo.Q (K) WITH FULLSCAN;
+            CREATE STATISTICS st_Q_Id ON dbo.Q (Id) WITH FULLSCAN;
+            UPDATE STATISTICS dbo.Q WITH FULLSCAN;
+            CREATE STATISTICS st_R_K ON dbo.R (K) WITH FULLSCAN;
+            CREATE STATISTICS st_R_Id ON dbo.R (Id) WITH FULLSCAN;
+            UPDATE STATISTICS dbo.R WITH FULLSCAN;
+            CREATE STATISTICS st_S_K ON dbo.S (K) WITH FULLSCAN;
+            CREATE STATISTICS st_S_Id ON dbo.S (Id) WITH FULLSCAN;
+            UPDATE STATISTICS dbo.S WITH FULLSCAN;
+            CREATE STATISTICS st_U_K ON dbo.U (K) WITH FULLSCAN;
+            CREATE STATISTICS st_U_Id ON dbo.U (Id) WITH FULLSCAN;
+            UPDATE STATISTICS dbo.U WITH FULLSCAN;
+            CREATE STATISTICS st_V_K ON dbo.V (K) WITH FULLSCAN;
+            CREATE STATISTICS st_V_Id ON dbo.V (Id) WITH FULLSCAN;
+            UPDATE STATISTICS dbo.V WITH FULLSCAN;
+            CREATE STATISTICS st_W_K ON dbo.W (K) WITH FULLSCAN;
+            CREATE STATISTICS st_W_Id ON dbo.W (Id) WITH FULLSCAN;
+            UPDATE STATISTICS dbo.W WITH FULLSCAN;
+            CREATE STATISTICS st_X_K ON dbo.X (K) WITH FULLSCAN;
+            CREATE STATISTICS st_X_Id ON dbo.X (Id) WITH FULLSCAN;
+            UPDATE STATISTICS dbo.X WITH FULLSCAN;
             """,
             _databaseName);
     }
@@ -77,6 +161,10 @@ public sealed class LoopJoinCostFormulaOracleTests : IAsyncLifetime
         { "left outer join", $"SELECT a.Id, b.Id FROM dbo.A a LEFT JOIN dbo.B b ON a.K = b.K {Hints}" },
         { "semi join", $"SELECT a.Id FROM dbo.A a WHERE EXISTS (SELECT b.K FROM dbo.B b WHERE b.K = a.K) {Hints}" },
         { "anti semi join", $"SELECT a.Id FROM dbo.A a WHERE NOT EXISTS (SELECT b.K FROM dbo.B b WHERE b.K = a.K) {Hints}" },
+        { "anti semi join larger outer", $"SELECT g.Id FROM dbo.G g WHERE NOT EXISTS (SELECT u.K FROM dbo.U u WHERE u.K = g.K) {Hints}" },
+        { "anti semi join three distinct values", $"SELECT p.Id FROM dbo.P p WHERE NOT EXISTS (SELECT q.K FROM dbo.Q q WHERE q.K = p.K) {Hints}" },
+        { "anti semi join seven distinct values", $"SELECT r.Id FROM dbo.R r WHERE NOT EXISTS (SELECT s.K FROM dbo.S s WHERE s.K = r.K) {Hints}" },
+        { "anti semi join twenty five distinct values", $"SELECT w.Id FROM dbo.W w WHERE NOT EXISTS (SELECT x.K FROM dbo.X x WHERE x.K = w.K) {Hints}" },
         { "inner side filter", $"SELECT a.Id, b.Id FROM dbo.A a JOIN dbo.B b ON a.K = b.K AND b.Id > 5 {Hints}" },
         { "larger outer", $"SELECT c.Id, b.Id FROM dbo.C c JOIN dbo.B b ON c.K = b.K {Hints}" },
     };
@@ -118,8 +206,8 @@ public sealed class LoopJoinCostFormulaOracleTests : IAsyncLifetime
         var serverOps = plan.Descendants(Ns + "RelOp").ToList();
         var nodes = new List<PhysicalPlanNode>();
         Flatten(result.Plan!, nodes);
-        var relevant = nodes.Where(n => n.Kind is PhysicalOperatorKind.NestedLoopsJoin or PhysicalOperatorKind.TableScan or PhysicalOperatorKind.TableSpool or PhysicalOperatorKind.IndexSeek).ToList();
-        var serverRelevant = serverOps.Where(o => o.Attribute("PhysicalOp")!.Value is "Nested Loops" or "Table Scan" or "Table Spool" or "Index Seek").ToList();
+        var relevant = nodes.Where(n => n.Kind is PhysicalOperatorKind.NestedLoopsJoin or PhysicalOperatorKind.TableScan or PhysicalOperatorKind.TableSpool or PhysicalOperatorKind.IndexSeek or PhysicalOperatorKind.Top).ToList();
+        var serverRelevant = serverOps.Where(o => o.Attribute("PhysicalOp")!.Value is "Nested Loops" or "Table Scan" or "Table Spool" or "Index Seek" or "Top").ToList();
         Assert.True(
             serverRelevant.Count == relevant.Count,
             $"{label}: server {string.Join(",", serverRelevant.Select(o => o.Attribute("PhysicalOp")!.Value))} vs SilentScan {string.Join(",", relevant.Select(n => $"{n.Kind}:{n.Cost.SubtreeCost:F6}"))}");
@@ -207,6 +295,22 @@ public sealed class LoopJoinCostFormulaOracleTests : IAsyncLifetime
         var rows = (long)Math.Floor((Math.Ceiling(context.AvailableMemoryBytes / 8192.0) + pagesFromSegment) * rowsPerTempPage);
         await ExecuteAsync(cs, $"UPDATE STATISTICS dbo.B WITH ROWCOUNT = {rows}, PAGECOUNT = 2000000;");
         await AssertJoinPlanMatchesAsync(cs, $"spool rows {rows}", $"SELECT a.Id, b.Id FROM dbo.A a CROSS JOIN dbo.B b {Hints}");
+    }
+
+    public static TheoryData<string> UnmodelledAntiSemiTopShapes => new()
+    {
+        { "SELECT g.Id FROM dbo.G g WHERE NOT EXISTS (SELECT h.K FROM dbo.H h WHERE h.K = g.K)" },
+        { "SELECT i.Id FROM dbo.I i WHERE NOT EXISTS (SELECT j.K FROM dbo.J j WHERE j.K = i.K)" },
+        { "SELECT g.Id FROM dbo.G g WHERE NOT EXISTS (SELECT h.K FROM dbo.H h WHERE h.K = g.K AND h.Id = g.Id)" },
+        { "SELECT i.Id FROM dbo.I i WHERE NOT EXISTS (SELECT v.K FROM dbo.V v WHERE v.K = i.K)" },
+    };
+
+    [Theory(Skip = "The server costs the correlated scan under the Top at its first-row goal when several rows qualify per execution, with a combined estimate for several conjuncts, and over an eager index spool for a larger inner; none of these is modelled yet")]
+    [MemberData(nameof(UnmodelledAntiSemiTopShapes))]
+    public async Task AntiSemiJoinTopOverSeveralQualifyingRows_MatchesShowplan(string query)
+    {
+        var cs = Options.BuildConnectionString(_databaseName);
+        await AssertJoinPlanMatchesAsync(cs, "anti semi top unmodelled", $"{query} {Hints}");
     }
 
     public static TheoryData<int, int, string> UnmodelledSpoolAlternatives => new()

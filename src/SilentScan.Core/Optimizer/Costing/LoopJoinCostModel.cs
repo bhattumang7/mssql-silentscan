@@ -30,6 +30,8 @@ public sealed record LoopJoinCostResult(
 
 public static class LoopJoinCostModel
 {
+    public const double ConstantPredicateUnits = 1.0;
+
     private const double ResidualUnitCost = 0.1 / 1_000_000.0;
 
     public static double ResidualPredicateUnits(int comparisonConjuncts) =>
