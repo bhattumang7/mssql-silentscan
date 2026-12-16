@@ -438,6 +438,7 @@ public sealed class JoinEstimateParityOracleTests : IAsyncLifetime
     [InlineData("FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE a.X IN (1, 2, 5, 7, 11, 20, 33, 40, 55, 60, 71, 80, 90, 101, 120, 130, 150, 170, 190, 250) AND b.Z < 5")]
     [InlineData("FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE (a.X BETWEEN 3 AND 20 OR a.X BETWEEN 10 AND 40) AND b.Z < 5")]
     [InlineData("FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE (a.X BETWEEN 3 AND 20 OR a.X BETWEEN 21 AND 40 OR a.X BETWEEN 100 AND 120) AND b.Z < 5")]
+    [InlineData("FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE (a.X BETWEEN 3 AND 20 OR a.X BETWEEN 25 AND 40 OR a.X BETWEEN 100 AND 120 OR a.X BETWEEN 150 AND 170) AND b.Z < 5")]
     [InlineData("FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE (a.X BETWEEN 3 AND 20 OR a.X = 150) AND b.Z < 5")]
     [InlineData("FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE a.X NOT IN (5, 7, 150) AND b.Z < 5")]
     [InlineData("FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE a.X IN (5, 7, NULL) AND b.Z < 5")]
@@ -484,6 +485,9 @@ public sealed class JoinEstimateParityOracleTests : IAsyncLifetime
     [Theory]
     [InlineData("SELECT 1 AS c FROM dbo.IneqA a WHERE (a.X BETWEEN 3 AND 20 OR a.X BETWEEN 21 AND 40)")]
     [InlineData("SELECT 1 AS c FROM dbo.IneqA a WHERE (a.X BETWEEN 3 AND 20 OR a.X BETWEEN 22 AND 40)")]
+    [InlineData("SELECT 1 AS c FROM dbo.IneqA a WHERE (a.X BETWEEN 3 AND 20 OR a.X BETWEEN 25 AND 40 OR a.X BETWEEN 100 AND 120)")]
+    [InlineData("SELECT 1 AS c FROM dbo.IneqA a WHERE (a.X BETWEEN 3 AND 20 OR a.X BETWEEN 25 AND 40 OR a.X BETWEEN 100 AND 120 OR a.X BETWEEN 150 AND 170)")]
+    [InlineData("SELECT 1 AS c FROM dbo.IneqA a WHERE (a.X < 10 OR a.Z < 5 OR a.X > 280)")]
     [InlineData("SELECT 1 AS c FROM dbo.IneqA a WHERE a.X IN (5, 6, 7)")]
     [InlineData("SELECT 1 AS c FROM dbo.IneqA a WHERE a.X IN (5, 7, 150)")]
     public async Task SingleTableMultiRangeFilterMatchesServer(string sql)

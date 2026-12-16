@@ -800,22 +800,7 @@ public static class JoinCeCalculator
             return false;
         }
 
-        if (compatibilityLevel < 140)
-        {
-            return true;
-        }
-
-        for (var i = 1; i < intervals.Count; i++)
-        {
-            if (intervals[i - 1].High.NumericValue is { } previousHigh
-                && intervals[i].Low.NumericValue is { } nextLow
-                && nextLow - previousHigh <= 1m)
-            {
-                return true;
-            }
-        }
-
-        return false;
+        return compatibilityLevel < 140;
     }
 
     private static bool HullImplies(ConstraintDomain side, ConstraintDomain other)
@@ -879,7 +864,7 @@ public static class JoinCeCalculator
         if (HasUnmodeledMultiIntervalFilter(leftStats, pred.LeftCol, options.EffectiveCompatibilityLevel)
             || HasUnmodeledMultiIntervalFilter(rightStats, pred.RightCol, options.EffectiveCompatibilityLevel))
         {
-            throw new UnmodeledEstimateException("A filter with several separate ranges on a join column is not modelled in the join histogram walk for this compatibility level or for adjacent ranges.");
+            throw new UnmodeledEstimateException("A filter with several separate ranges on a join column is not modelled in the join histogram walk for this compatibility level.");
         }
 
         var filteringJoin = actualKind is JoinKind.LeftSemi or JoinKind.RightSemi or JoinKind.LeftAntiSemi or JoinKind.RightAntiSemi;

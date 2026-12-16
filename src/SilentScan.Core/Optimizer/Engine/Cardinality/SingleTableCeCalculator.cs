@@ -310,12 +310,18 @@ public static class SingleTableCeCalculator
         }
     }
 
+    private static IEnumerable<ScalarOp> FlattenDisjuncts(ScalarOp op) =>
+        op is ScaLogical { Operator: LogicalBoolOp.Or } or
+            ? or.Children.SelectMany(FlattenDisjuncts)
+            : [op];
+
     private static double EvaluateDisjunction(
         EngineStatsState stats,
-        EquatableList<ScalarOp> arms,
+        EquatableList<ScalarOp> disjuncts,
         ColRefTable colRefs,
         CardinalityModelOptions options)
     {
+        var arms = EquatableList.From(disjuncts.SelectMany(FlattenDisjuncts));
         if (arms.Count == 0)
         {
             return 0.0;
