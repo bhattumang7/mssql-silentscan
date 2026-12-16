@@ -236,10 +236,10 @@ public static class SingleTableCeCalculator
                 return EvaluateParameterComparison(stats, rCol.ColRef, ScalarOp.FlipComparison(cmp.Operator), cmp.IsNullSafe, colRefs, options);
 
             case ScaComp { Left: ScaColRef lCol, Right: ScaColRef rCol } cmp:
-                return EvaluateSameTableColComparison(stats, lCol.ColRef, rCol.ColRef, cmp.Operator, cmp.IsNullSafe);
+                return EvaluateSameTableColComparison(stats, lCol.ColRef, rCol.ColRef, cmp.Operator, cmp.IsNullSafe, options);
 
             case ScaComp { Left: not (ScaConst or ScaParam or ScaSubquery), Right: not (ScaConst or ScaParam or ScaSubquery) } cmp
-                when cmp.Operator is ComparisonOperator.Equal or ComparisonOperator.NotEqual or ComparisonOperator.GreaterThan
+                when options.Estimator != CardinalityEstimator.Legacy && cmp.Operator is ComparisonOperator.Equal or ComparisonOperator.NotEqual or ComparisonOperator.GreaterThan
                     or ComparisonOperator.GreaterThanOrEqual or ComparisonOperator.LessThan or ComparisonOperator.LessThanOrEqual:
                 return DefaultSelectivityForOperator(cmp.Operator);
 
@@ -580,7 +580,8 @@ public static class SingleTableCeCalculator
         ColRefId leftCol,
         ColRefId rightCol,
         ComparisonOperator op,
-        bool isNullSafe)
+        bool isNullSafe,
+        CardinalityModelOptions options)
     {
         if (leftCol == rightCol)
         {
@@ -590,6 +591,13 @@ public static class SingleTableCeCalculator
             }
 
             return 0.0;
+        }
+
+        if (options.Estimator == CardinalityEstimator.Legacy && op == ComparisonOperator.Equal)
+        {
+            var dLeft = stats.ColumnStats.TryGetValue(leftCol, out var lInfo) ? lInfo.DistinctCount : 10.0;
+            var dRight = stats.ColumnStats.TryGetValue(rightCol, out var rInfo) ? rInfo.DistinctCount : 10.0;
+            return CardinalityConstants.ClampSelectivity(1.0 / Math.Max(1.0, Math.Max(dLeft, dRight)));
         }
 
         return DefaultSelectivityForOperator(op);
