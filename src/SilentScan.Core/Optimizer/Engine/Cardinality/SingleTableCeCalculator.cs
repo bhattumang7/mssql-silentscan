@@ -72,13 +72,125 @@ public static class SingleTableCeCalculator
             return EvaluateSingle(stats, conjuncts[0], colRefs, options, fullPredicate);
         }
 
+        var rangeGroups = GroupRangeConjuncts(conjuncts);
         var selectivities = new List<double>(conjuncts.Count);
-        foreach (var conj in conjuncts)
+        var kept = new List<ScalarOp>(conjuncts.Count);
+        for (var i = 0; i < conjuncts.Count; i++)
         {
-            selectivities.Add(EvaluateSingle(stats, conj, colRefs, options, fullPredicate));
+            if (rangeGroups.TryGetValue(i, out var group))
+            {
+                if (group.Leader != i)
+                {
+                    continue;
+                }
+
+                selectivities.Add(EvaluateInterval(stats, group.ColRef, group.Interval, colRefs, options));
+                kept.Add(conjuncts[i]);
+                continue;
+            }
+
+            selectivities.Add(EvaluateSingle(stats, conjuncts[i], colRefs, options, fullPredicate));
+            kept.Add(conjuncts[i]);
         }
 
-        return CombineConjunctSelectivities(selectivities, stats, conjuncts, options);
+        if (kept.Count == 1)
+        {
+            return selectivities[0];
+        }
+
+        return CombineConjunctSelectivities(selectivities, stats, kept, options);
+    }
+
+    private sealed record RangeGroup(ColRefId ColRef, int Leader, FilterCardinalityEstimator.ScalarInterval Interval);
+
+    private static Dictionary<int, RangeGroup> GroupRangeConjuncts(IReadOnlyList<ScalarOp> conjuncts)
+    {
+        var byColumn = new Dictionary<ColRefId, List<(int Index, FilterCardinalityEstimator.ScalarInterval Interval)>>();
+        for (var i = 0; i < conjuncts.Count; i++)
+        {
+            if (!TryExtractConstantInterval(conjuncts[i], out var colRef, out var interval)
+                || conjuncts[i] is ScaComp { Operator: ComparisonOperator.Equal })
+            {
+                continue;
+            }
+
+            if (!byColumn.TryGetValue(colRef, out var list))
+            {
+                list = [];
+                byColumn[colRef] = list;
+            }
+
+            list.Add((i, interval));
+        }
+
+        var groups = new Dictionary<int, RangeGroup>();
+        foreach (var (colRef, members) in byColumn)
+        {
+            if (members.Count < 2)
+            {
+                continue;
+            }
+
+            var merged = members[0].Interval;
+            foreach (var member in members.Skip(1))
+            {
+                merged = IntersectIntervals(merged, member.Interval);
+            }
+
+            var group = new RangeGroup(colRef, members[0].Index, merged);
+            foreach (var member in members)
+            {
+                groups[member.Index] = group;
+            }
+        }
+
+        return groups;
+    }
+
+    private static FilterCardinalityEstimator.ScalarInterval IntersectIntervals(
+        FilterCardinalityEstimator.ScalarInterval left, FilterCardinalityEstimator.ScalarInterval right)
+    {
+        object? low;
+        bool lowInclusive;
+        if (left.Low is null)
+        {
+            (low, lowInclusive) = (right.Low, right.LowInclusive);
+        }
+        else if (right.Low is null)
+        {
+            (low, lowInclusive) = (left.Low, left.LowInclusive);
+        }
+        else
+        {
+            var compared = HistogramEvaluator.CompareKeys(left.Low, right.Low);
+            (low, lowInclusive) = compared > 0
+                ? (left.Low, left.LowInclusive)
+                : compared < 0
+                    ? (right.Low, right.LowInclusive)
+                    : (left.Low, left.LowInclusive && right.LowInclusive);
+        }
+
+        object? high;
+        bool highInclusive;
+        if (left.High is null)
+        {
+            (high, highInclusive) = (right.High, right.HighInclusive);
+        }
+        else if (right.High is null)
+        {
+            (high, highInclusive) = (left.High, left.HighInclusive);
+        }
+        else
+        {
+            var compared = HistogramEvaluator.CompareKeys(left.High, right.High);
+            (high, highInclusive) = compared < 0
+                ? (left.High, left.HighInclusive)
+                : compared > 0
+                    ? (right.High, right.HighInclusive)
+                    : (left.High, left.HighInclusive && right.HighInclusive);
+        }
+
+        return new FilterCardinalityEstimator.ScalarInterval(low, lowInclusive, high, highInclusive);
     }
 
     private static double EvaluateSingle(
@@ -671,7 +783,7 @@ public static class SingleTableCeCalculator
     private static double CombineConjunctSelectivities(
         List<double> selectivities,
         EngineStatsState stats,
-        IReadOnlyList<ScalarOp> conjuncts,
+        List<ScalarOp> conjuncts,
         CardinalityModelOptions options)
     {
         var eqCols = new List<ColRefId>();
@@ -793,7 +905,7 @@ public static class SingleTableCeCalculator
     private static bool TryGetCompositeUniqueKeySelectivity(
         EngineStatsState stats,
         List<ColRefId> eqCols,
-        IReadOnlyList<ScalarOp> conjuncts,
+        List<ScalarOp> conjuncts,
         CardinalityModelOptions options,
         out double selectivity)
     {
