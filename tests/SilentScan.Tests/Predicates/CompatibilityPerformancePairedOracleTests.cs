@@ -109,6 +109,10 @@ public sealed class MstvfFixedEstimateArgumentPairedOracleTests : RuleOracle
         MstvfArgumentCases.Case("timezone-argument", "SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(150 + LEN(CURRENT_TIMEZONE()) * 0) g ON g.Id = o.Id;", proves: MstvfArgumentCases.ArgumentCondition),
         MstvfArgumentCases.Case("row-count-big-argument", "SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(150 + CAST(ROWCOUNT_BIG() AS INT) * 0) g ON g.Id = o.Id;", proves: MstvfArgumentCases.ArgumentCondition),
         MstvfArgumentCases.Case("host-name-argument", "SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(150 + LEN(HOST_NAME()) * 0) g ON g.Id = o.Id;", proves: MstvfArgumentCases.ArgumentCondition),
+        MstvfArgumentCases.Case("database-name-argument", "SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(150 + LEN(ORIGINAL_DB_NAME()) * 0) g ON g.Id = o.Id;", proves: MstvfArgumentCases.ArgumentCondition),
+        MstvfArgumentCases.Case("max-precision-argument", "SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(@@MAX_PRECISION + 112) g ON g.Id = o.Id;", proves: MstvfArgumentCases.ArgumentCondition),
+        MstvfArgumentCases.Case("version-argument", "SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(150 + LEN(@@VERSION) * 0) g ON g.Id = o.Id;", proves: MstvfArgumentCases.ArgumentCondition),
+        MstvfArgumentCases.Case("timezone-id-argument", "SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(150 + LEN(CURRENT_TIMEZONE_ID()) * 0) g ON g.Id = o.Id;", proves: MstvfArgumentCases.ArgumentCondition),
         MstvfArgumentCases.Case(
             "optimize-for-variable-argument",
             "SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(@p) g ON g.Id = o.Id OPTION (OPTIMIZE FOR (@p = 3));",
@@ -137,6 +141,8 @@ public sealed class MstvfFixedEstimateArgumentPairedOracleTests : RuleOracle
         new(MstvfArgumentCases.Case("folded-current-time-argument", "SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(150 + DATEDIFF(DAY, GETDATE(), GETDATE())) g ON g.Id = o.Id;", proves: MstvfArgumentCases.EvaluableCondition), "new-id-argument", OwnSetup: true),
         new(MstvfArgumentCases.Case("rand-argument", "SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(150 + CAST(RAND() * 0 AS INT)) g ON g.Id = o.Id;", proves: MstvfArgumentCases.EvaluableCondition), "new-id-argument", OwnSetup: true),
         new(MstvfArgumentCases.Case("database-id-argument", "SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(150 + DB_ID() * 0) g ON g.Id = o.Id;", proves: MstvfArgumentCases.EvaluableCondition), "new-id-argument", OwnSetup: true),
+        new(MstvfArgumentCases.Case("user-name-argument", "SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(150 + LEN(USER_NAME()) * 0) g ON g.Id = o.Id;", proves: MstvfArgumentCases.EvaluableCondition), "new-id-argument", OwnSetup: true),
+        new(MstvfArgumentCases.Case("utc-time-argument", "SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(150 + DATEDIFF(DAY, SYSUTCDATETIME(), SYSUTCDATETIME())) g ON g.Id = o.Id;", proves: MstvfArgumentCases.EvaluableCondition), "new-id-argument", OwnSetup: true),
         new(MstvfArgumentCases.Case("folded-global-argument", "SELECT o.Id FROM dbo.Orders o JOIN dbo.GetIds(@@DATEFIRST + 143) g ON g.Id = o.Id;", proves: MstvfArgumentCases.EvaluableCondition), "runtime-global-argument", OwnSetup: true),
         new(
             MstvfArgumentCases.Case(

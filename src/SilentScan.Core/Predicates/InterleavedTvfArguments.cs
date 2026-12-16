@@ -21,43 +21,26 @@ internal static class InterleavedTvfArguments
         "CURRENT_REQUEST_ID",
         "HOST_ID",
         "CURRENT_TIMEZONE",
+        "CURRENT_TIMEZONE_ID",
         "ROWCOUNT_BIG",
+        "SCOPE_IDENTITY",
+        "CONTEXT_INFO",
+        "ERROR_LINE",
+        "ERROR_MESSAGE",
+        "ERROR_NUMBER",
+        "ERROR_PROCEDURE",
+        "ERROR_SEVERITY",
+        "ERROR_STATE",
+        "XACT_STATE",
+        "ORIGINAL_DB_NAME",
+        "CURRENT_TRANSACTION_ID",
+        "COLUMNS_UPDATED",
+        "EVENTDATA",
+        "MIN_ACTIVE_ROWVERSION",
+        "CURRENT_DATE",
     };
 
-    private static readonly HashSet<string> RuntimeGlobals = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "@@VERSION",
-        "@@ERROR",
-        "@@IDENTITY",
-        "@@FETCH_STATUS",
-        "@@LANGUAGE",
-        "@@LANGID",
-        "@@NESTLEVEL",
-        "@@MAX_CONNECTIONS",
-        "@@OPTIONS",
-        "@@TEXTSIZE",
-        "@@LOCK_TIMEOUT",
-        "@@PROCID",
-        "@@CONNECTIONS",
-        "@@CPU_BUSY",
-        "@@IDLE",
-        "@@IO_BUSY",
-        "@@PACK_RECEIVED",
-        "@@PACK_SENT",
-        "@@PACKET_ERRORS",
-        "@@TIMETICKS",
-        "@@TOTAL_ERRORS",
-        "@@TOTAL_READ",
-        "@@TOTAL_WRITE",
-        "@@SERVICENAME",
-        "@@DBTS",
-        "@@MICROSOFTVERSION",
-        "@@CURSOR_ROWS",
-        "@@SPID",
-        "@@ROWCOUNT",
-        "@@TRANCOUNT",
-        "@@SERVERNAME",
-    };
+    private const string EvaluatedGlobal = "@@DATEFIRST";
 
     public static string? FirstBlocker(IEnumerable<ScalarExpression> arguments, StatementOptimizerModel model, DatabaseCatalog catalog)
     {
@@ -89,7 +72,7 @@ internal static class InterleavedTvfArguments
             case VariableReference variable
                 when !model.IgnoresStatementPins && StatementHints.OptimizesForVariable(model.EffectiveHints, variable.Name):
                 return $"an OPTIMIZE FOR hint names {variable.Name}, so its value is not available to interleaved execution";
-            case GlobalVariableExpression global when RuntimeGlobals.Contains(global.Name):
+            case GlobalVariableExpression global when !string.Equals(global.Name, EvaluatedGlobal, StringComparison.OrdinalIgnoreCase):
                 return $"the argument reads {global.Name}, which has no compile-time value";
             case UnaryExpression unary:
                 return BlockerOf(unary.Expression, model, catalog);
