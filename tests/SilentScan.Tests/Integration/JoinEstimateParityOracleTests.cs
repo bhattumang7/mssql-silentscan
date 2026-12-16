@@ -166,20 +166,36 @@ public sealed class JoinEstimateParityOracleTests : IAsyncLifetime
         Assert.InRange(ours, server * 0.97 - 0.01, server * 1.03 + 0.01);
     }
 
-    [Theory(Skip = "The legacy cardinality estimator uses different guess selectivities that are not yet modelled")]
-    [InlineData(110, "SELECT 1 AS c FROM dbo.GuessA a WHERE EXISTS (SELECT 1 FROM dbo.GuessB b WHERE a.X + b.X = 5)")]
-    [InlineData(110, "SELECT 1 AS c FROM dbo.GuessA a WHERE NOT EXISTS (SELECT 1 FROM dbo.GuessB b WHERE a.X + b.X = 5)")]
+    [Theory]
     [InlineData(110, "SELECT 1 AS c FROM dbo.GuessA a WHERE EXISTS (SELECT 1 FROM dbo.GuessB b WHERE a.X + b.X < 5)")]
     [InlineData(110, "SELECT 1 AS c FROM dbo.GuessA a WHERE NOT EXISTS (SELECT 1 FROM dbo.GuessB b WHERE a.X + b.X < 5)")]
     [InlineData(110, "SELECT 1 AS c FROM dbo.GuessA a INNER JOIN dbo.GuessB b ON a.X + b.X < 5")]
+    [InlineData(110, "SELECT 1 AS c FROM dbo.GuessB b WHERE EXISTS (SELECT 1 FROM dbo.GuessA a WHERE a.X + b.X < 5)")]
+    [InlineData(110, "SELECT 1 AS c FROM dbo.GuessB b WHERE b.Z < 5 AND NOT EXISTS (SELECT 1 FROM dbo.GuessA a WHERE a.X + b.X >= 5)")]
+    [InlineData(110, "SELECT 1 AS c FROM dbo.GuessB b INNER JOIN dbo.GuessA a ON a.X + b.X > 5 WHERE b.Z < 5")]
     public async Task LegacyGuessJoinEstimateMatchesServer(int compatibilityLevel, string sql)
     {
         var connStr = Options.BuildConnectionString(_databaseName);
         var catalog = await new LiveCatalogReader(connStr).ReadAsync();
         var hinted = $"{sql} OPTION (RECOMPILE, USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_{compatibilityLevel}'));";
         var server = await ServerRowsAsync(connStr, hinted);
-        var ours = OurJoinRows(sql, catalog, CardinalityModelOptions.New(compatibilityLevel));
+        var ours = OurJoinRows(sql, catalog, CardinalityModelOptions.Legacy(compatibilityLevel));
         Assert.InRange(ours, server * 0.97 - 0.01, server * 1.03 + 0.01);
+    }
+
+    [Theory]
+    [InlineData("SELECT 1 AS c FROM dbo.GuessA a WHERE EXISTS (SELECT 1 FROM dbo.GuessB b WHERE a.X + b.X = 5)", 405.36)]
+    [InlineData("SELECT 1 AS c FROM dbo.GuessA a WHERE NOT EXISTS (SELECT 1 FROM dbo.GuessB b WHERE a.X + b.X = 5)", 2594.64)]
+    [InlineData("SELECT 1 AS c FROM dbo.GuessA a INNER JOIN dbo.GuessB b ON a.X + b.X = 5", 72084.3)]
+    [InlineData("SELECT 1 AS c FROM dbo.GuessB b WHERE EXISTS (SELECT 1 FROM dbo.GuessA a WHERE a.X + b.X = 5)", 177.828)]
+    public async Task LegacyExpressionEqualityGuessIsDeclined(string sql, double recordedServerRows)
+    {
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var server = await ServerRowsAsync(connStr, $"{sql} OPTION (RECOMPILE, USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_110'));");
+        Assert.InRange(server, recordedServerRows * 0.99, recordedServerRows * 1.01);
+        var declined = Assert.Throws<InvalidOperationException>(() => OurJoinRows(sql, catalog, CardinalityModelOptions.Legacy(110)));
+        Assert.Contains("legacy estimator", declined.Message);
     }
 
     [Theory]

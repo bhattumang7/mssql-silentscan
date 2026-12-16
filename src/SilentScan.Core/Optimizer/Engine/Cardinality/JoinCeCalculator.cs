@@ -16,6 +16,11 @@ public static class JoinCeCalculator
         out double selectivity)
     {
         selectivity = 1.0;
+        if (options.Estimator == CardinalityEstimator.Legacy)
+        {
+            return TryGuessLegacyEquality(join, leftStats, rightStats, out selectivity);
+        }
+
         if (options.Estimator != CardinalityEstimator.New
             || join.Predicates.Count != 0
             || join.ResidualPredicate is not ScaComp comparison
@@ -55,6 +60,24 @@ public static class JoinCeCalculator
 
         selectivity = (leftTables == 1 || rightTables == 1) && !anti ? Math.Min(simple, CardinalityConstants.SelectivityEqual) : simple;
         return true;
+    }
+
+    private static bool TryGuessLegacyEquality(
+        RelJoin join,
+        EngineStatsState leftStats,
+        EngineStatsState rightStats,
+        out double selectivity)
+    {
+        selectivity = 1.0;
+        if (join.Predicates.Count != 0
+            || join.ResidualPredicate is not ScaComp { Operator: ComparisonOperator.Equal } comparison
+            || !((comparison.Right is ScaConst { IsNull: false } && SpansBothSides(comparison.Left, leftStats, rightStats))
+                || (comparison.Left is ScaConst { IsNull: false } && SpansBothSides(comparison.Right, leftStats, rightStats))))
+        {
+            return false;
+        }
+
+        throw new UnmodeledEstimateException("An expression equality spanning both inputs is guessed from the input cardinality by the legacy estimator, which is not modelled.");
     }
 
     private static bool TryEstimateOneSidedResiduals(
