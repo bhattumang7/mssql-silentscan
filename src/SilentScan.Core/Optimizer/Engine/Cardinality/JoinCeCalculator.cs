@@ -740,8 +740,7 @@ public static class JoinCeCalculator
     private static bool LacksImpliedRange(EngineStatsState side, ColRefId sideCol, EngineStatsState other, ColRefId otherCol) =>
         side.IsFilteredLeaf
         && side.RowCount < side.BaseRowCount - 0.5
-        && HasNoValueConstraint(side.Constraints.GetDomain(sideCol))
-        && !HasNoValueConstraint(other.Constraints.GetDomain(otherCol));
+        && !side.Constraints.GetDomain(sideCol).Implies(other.Constraints.GetDomain(otherCol));
 
     private static bool TryEstimateRangeJoinSelectivity(
         EngineStatsState leftStats,

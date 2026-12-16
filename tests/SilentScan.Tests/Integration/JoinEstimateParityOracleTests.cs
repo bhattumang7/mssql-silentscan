@@ -272,18 +272,18 @@ public sealed class JoinEstimateParityOracleTests : IAsyncLifetime
     [InlineData("SELECT 1 AS c FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE a.X < 100 AND b.Z < 5", true)]
     [InlineData("SELECT 1 AS c FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE a.X < 100 AND b.Z < 5", false)]
     [InlineData("SELECT 1 AS c FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE a.X > 100 AND b.Z < 5", true)]
-    public async Task FilteredJoinWithRangeImpliedOnOtherSideIsDeclined(string sql, bool assumeJoinPredicateDependsOnFilters)
+    [InlineData("SELECT 1 AS c FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE a.X < 20 AND b.Z < 5", true)]
+    [InlineData("SELECT 1 AS c FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE a.X <= 50 AND b.Z < 5", false)]
+    [InlineData("SELECT 1 AS c FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE a.X > 300 AND b.Z < 5", true)]
+    [InlineData("SELECT 1 AS c FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE a.X < 20 AND b.X < 50 AND b.Z < 5", true)]
+    [InlineData("SELECT 1 AS c FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE a.X < 50 AND b.X < 20 AND b.Z < 5", false)]
+    [InlineData("SELECT 1 AS c FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE a.X >= 10 AND a.X < 50 AND b.X < 30 AND b.Z < 5", true)]
+    [InlineData("SELECT 1 AS c FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE a.X < 100 AND b.X > 50 AND b.Z < 5", true)]
+    [InlineData("SELECT 1 AS c FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE a.X < 100 AND b.X > 50 AND a.Z < 5", true)]
+    [InlineData("SELECT 1 AS c FROM dbo.IneqB b INNER JOIN dbo.IneqA a ON a.X = b.X WHERE a.X < 100 AND b.Z < 5", true)]
+    public async Task FilteredJoinWithRangeImpliedOnOtherSideMatchesServer(string sql, bool assumeJoinPredicateDependsOnFilters)
     {
-        var connStr = Options.BuildConnectionString(_databaseName);
-        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
-        var hint = assumeJoinPredicateDependsOnFilters ? ", USE HINT('ASSUME_JOIN_PREDICATE_DEPENDS_ON_FILTERS')" : string.Empty;
-        var server = await ServerRowsAsync(connStr, $"{sql} OPTION (RECOMPILE{hint});");
-        var explicitSql = sql.Replace("b.Z < 5", sql.Contains("a.X > 100", StringComparison.Ordinal) ? "b.X > 100 AND b.Z < 5" : "b.X < 100 AND b.Z < 5", StringComparison.Ordinal);
-        var explicitServer = await ServerRowsAsync(connStr, $"{explicitSql} OPTION (RECOMPILE{hint});");
-        Assert.InRange(server, explicitServer * 0.97 - 0.01, explicitServer * 1.03 + 0.01);
-        var model = CardinalityModelOptions.New(170) with { AssumeJoinPredicateDependsOnFilters = assumeJoinPredicateDependsOnFilters };
-        var declined = Assert.Throws<InvalidOperationException>(() => OurJoinRows(sql, catalog, model));
-        Assert.Contains("implied on the other side", declined.Message);
+        await AssertFilteredJoinMatchesServer(sql, assumeJoinPredicateDependsOnFilters);
     }
 
     private async Task AssertFilteredJoinMatchesServer(string sql, bool assumeJoinPredicateDependsOnFilters)

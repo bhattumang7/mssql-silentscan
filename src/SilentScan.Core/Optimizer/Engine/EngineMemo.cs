@@ -1,8 +1,10 @@
 using SilentScan.Core.Catalog;
+using SilentScan.Core.Common;
 using SilentScan.Core.Optimizer.Cardinality;
 using SilentScan.Core.Optimizer.Cascades;
 using SilentScan.Core.Optimizer.Engine.Cardinality;
 using SilentScan.Core.Optimizer.Ir;
+using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Optimizer.Engine;
 
@@ -131,7 +133,8 @@ public sealed class EngineMemo
         var props = LogicalPropertyDeriver.DeriveJoin(
             left.Properties, right.Properties, join.Kind, join.Predicates, join.ResidualPredicate, join.IsApply);
 
-        var (estRows, outStats) = JoinCeCalculator.EstimateJoin(left.Stats, right.Stats, join, ColRefs, ceOptions, left.Properties, right.Properties);
+        var (leftStats, rightStats) = ApplyImpliedRanges(left, right, join, ceOptions);
+        var (estRows, outStats) = JoinCeCalculator.EstimateJoin(leftStats, rightStats, join, ColRefs, ceOptions, left.Properties, right.Properties);
         var avgBytes = join.Kind switch
         {
             JoinKind.LeftSemi or JoinKind.LeftAntiSemi => left.AverageRowBytes,
@@ -150,6 +153,98 @@ public sealed class EngineMemo
         group.TryAddExpression(expr);
         _exprToGroup[expr] = group.GroupId;
         return group.GroupId;
+    }
+
+    private (EngineStatsState Left, EngineStatsState Right) ApplyImpliedRanges(
+        EngineGroup left,
+        EngineGroup right,
+        RelJoin join,
+        CardinalityModelOptions ceOptions)
+    {
+        if (join.Kind != JoinKind.Inner || join.IsApply || ceOptions.Estimator != CardinalityEstimator.New)
+        {
+            return (left.Stats, right.Stats);
+        }
+
+        var leftStats = left.Stats;
+        var rightStats = right.Stats;
+        foreach (var pred in join.Predicates)
+        {
+            if (pred.Operator != ComparisonOperator.Equal || pred.IsNullSafeEqual)
+            {
+                continue;
+            }
+
+            var leftImplied = ImpliedRangeConjuncts(leftStats, pred.LeftCol, rightStats, pred.RightCol);
+            if (leftImplied.Count != 0)
+            {
+                rightStats = TryFilterSelectGroup(right, rightStats, leftImplied, ceOptions) ?? rightStats;
+            }
+
+            var rightImplied = ImpliedRangeConjuncts(rightStats, pred.RightCol, leftStats, pred.LeftCol);
+            if (rightImplied.Count != 0)
+            {
+                leftStats = TryFilterSelectGroup(left, leftStats, rightImplied, ceOptions) ?? leftStats;
+            }
+        }
+
+        return (leftStats, rightStats);
+    }
+
+    private List<ScalarOp> ImpliedRangeConjuncts(EngineStatsState source, ColRefId sourceCol, EngineStatsState target, ColRefId targetCol)
+    {
+        var result = new List<ScalarOp>();
+        var domain = source.Constraints.GetDomain(sourceCol);
+        var targetDomain = target.Constraints.GetDomain(targetCol);
+        if (domain.Intervals.Count != 1
+            || targetDomain.Intervals.Count != 1
+            || targetDomain.Implies(domain)
+            || !target.IsFilteredLeaf
+            || ColRefs.Get(targetCol).Type?.Category is not (SqlTypeCategory.TinyInt or SqlTypeCategory.SmallInt or SqlTypeCategory.Int or SqlTypeCategory.BigInt))
+        {
+            return result;
+        }
+
+        var interval = domain.Intervals[0];
+        if (!interval.Low.IsNegativeInfinity && TryIntegerConstant(interval.Low, out var low))
+        {
+            result.Add(new ScaComp(interval.Low.IsInclusive ? ComparisonOperator.GreaterThanOrEqual : ComparisonOperator.GreaterThan, new ScaColRef(targetCol), low));
+        }
+
+        if (!interval.High.IsPositiveInfinity && TryIntegerConstant(interval.High, out var high))
+        {
+            result.Add(new ScaComp(interval.High.IsInclusive ? ComparisonOperator.LessThanOrEqual : ComparisonOperator.LessThan, new ScaColRef(targetCol), high));
+        }
+
+        return result;
+    }
+
+    private static bool TryIntegerConstant(ConstraintBound bound, out ScaConst constant)
+    {
+        constant = null!;
+        if (bound.NumericValue is not { } numeric || numeric != decimal.Truncate(numeric) || numeric < int.MinValue || numeric > int.MaxValue)
+        {
+            return false;
+        }
+
+        constant = new ScaConst((int)numeric, new SqlType(SqlTypeCategory.Int), false);
+        return true;
+    }
+
+    private EngineStatsState? TryFilterSelectGroup(EngineGroup group, EngineStatsState current, List<ScalarOp> implied, CardinalityModelOptions ceOptions)
+    {
+        if (group.Expressions.Count != 1 || group.Expressions[0].Op is not RelSelect select || group.Expressions[0].ChildGroupIds.Count != 1)
+        {
+            return null;
+        }
+
+        var child = _groups[group.Expressions[0].ChildGroupIds[0]];
+        var conjuncts = new List<ScalarOp> { select.Predicate };
+        conjuncts.AddRange(implied);
+        var predicate = new ScaLogical(LogicalBoolOp.And, EquatableList.From(conjuncts));
+        var (_, stats) = SingleTableCeCalculator.EstimateSelect(
+            child.Stats, predicate, ColRefs, ceOptions, child.Properties.EquivalenceClasses);
+        return stats;
     }
 
     public int CreateOrGetSelectGroup(int childId, RelSelect sel, CardinalityModelOptions ceOptions)
