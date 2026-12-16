@@ -47,6 +47,31 @@ public abstract class JoinEliminationTempdbEngineAgreementTests
         }
     }
 
+    [Fact]
+    public async Task ModelKeepsTheParentOfAForeignKeyBetweenTemporaryTablesExactlyWhereTheEngineKeepsIt()
+    {
+        const string ddl = "CREATE TABLE #JoinElimTempP (A INT NOT NULL PRIMARY KEY, V INT NOT NULL); CREATE TABLE #JoinElimTempC (Id INT NOT NULL PRIMARY KEY, A INT NOT NULL CONSTRAINT FK_JoinElimTempC FOREIGN KEY REFERENCES #JoinElimTempP (A));";
+        const string query = "SELECT c.Id FROM #JoinElimTempC AS c JOIN #JoinElimTempP AS p ON c.A = p.A OPTION (MAXDOP 1);";
+        await using var connection = new SqlConnection(Options.BuildConnectionString("tempdb"));
+        await connection.OpenAsync();
+        await Exec(connection, ddl);
+        await Exec(connection, "SET SHOWPLAN_XML ON;");
+        var plan = XDocument.Parse(await ScalarPlan(connection, query));
+        await Exec(connection, "SET SHOWPLAN_XML OFF;");
+        var engineReadsParent = plan.Descendants().Any(e => e.Name.LocalName == "Object" && (string?)e.Attribute("Table") == "[#JoinElimTempP]");
+
+        var catalog = CatalogBuilder.Build([SqlScriptParser.ParseText("ddl.sql", ddl + query)]);
+        var parsed = SqlScriptParser.ParseText("q.sql", ddl + query);
+        var statements = ((TSqlScript)parsed.Fragment!).Batches[0].Statements;
+        var select = Assert.IsType<SelectStatement>(statements[^1]);
+        var result = CascadesEngine.Optimize(
+            select, catalog, CardinalityModelOptions.New(catalog.CompatibilityLevel ?? 170), CostModelContext.From(catalog, statementMaxDop: 1));
+        Assert.NotNull(result.Plan);
+
+        Assert.True(engineReadsParent);
+        Assert.True(CountLeaves(result.Plan) > 1);
+    }
+
     private static bool ModelKeepsJoin(DatabaseCatalog catalog, string sql)
     {
         var parsed = SqlScriptParser.ParseText("oracle.sql", sql);
