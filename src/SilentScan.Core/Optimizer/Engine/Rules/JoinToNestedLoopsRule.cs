@@ -254,7 +254,7 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
             return null;
         }
 
-        var goal = new InnerExecutionGoal(0.0, executions.Counts.Rewinds, executions.Counts.Rebinds, true, executions.Distinct, outerRows);
+        var goal = new InnerExecutionGoal(0.0, executions.Counts.Rewinds, executions.Counts.Rebinds, false, executions.Distinct, outerRows);
         var tablePages = EngineAccessHelper.EstimateTablePages(table, table.RowCount.Value);
         var indexPages = EngineAccessHelper.EstimateIndexPages(table, index, tablePages);
         var rowsInRange = double.MaxValue;

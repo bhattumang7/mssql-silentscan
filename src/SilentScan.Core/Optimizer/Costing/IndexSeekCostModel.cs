@@ -89,7 +89,7 @@ public static class IndexSeekCostModel
             var rebinds = goal.Rebinds;
             var executions = H(rebinds + 1.0);
             var distinct = CorrelatedExecutionModel.DistinctExecutionsWithRowGoal(goal);
-            var physical = CorrelatedExecutionModel.PhysicalIos(executions, distinct, touchedPages, 0.0, goal.Ordered);
+            var physical = CorrelatedExecutionModel.PhysicalIos(executions, distinct, touchedPages, cachedPages, goal.Ordered);
             physical = H(physical - 1.0);
             if (physical <= 0.0)
             {
