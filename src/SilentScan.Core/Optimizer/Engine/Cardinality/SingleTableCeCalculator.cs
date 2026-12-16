@@ -235,6 +235,11 @@ public static class SingleTableCeCalculator
             case ScaComp { Left: ScaParam, Right: ScaColRef rCol } cmp:
                 return EvaluateParameterComparison(stats, rCol.ColRef, ScalarOp.FlipComparison(cmp.Operator), cmp.IsNullSafe, colRefs, options);
 
+            case ScaComp { Left: ScaColRef lCol, Right: ScaColRef rCol } cmp when IsOuterReferenceComparison(stats, lCol.ColRef, rCol.ColRef, colRefs):
+                return stats.ColumnStats.ContainsKey(lCol.ColRef)
+                    ? EvaluateParameterComparison(stats, lCol.ColRef, cmp.Operator, cmp.IsNullSafe, colRefs, options)
+                    : EvaluateParameterComparison(stats, rCol.ColRef, ScalarOp.FlipComparison(cmp.Operator), cmp.IsNullSafe, colRefs, options);
+
             case ScaComp { Left: ScaColRef lCol, Right: ScaColRef rCol } cmp:
                 return EvaluateSameTableColComparison(stats, lCol.ColRef, rCol.ColRef, cmp.Operator, cmp.IsNullSafe, options);
 
@@ -583,6 +588,21 @@ public static class SingleTableCeCalculator
         }
 
         return DefaultSelectivityForOperator(op);
+    }
+
+    private static bool IsOuterReferenceComparison(EngineStatsState stats, ColRefId left, ColRefId right, ColRefTable colRefs)
+    {
+        if (left.Value < 0 || right.Value < 0 || left.Value >= colRefs.Count || right.Value >= colRefs.Count)
+        {
+            return false;
+        }
+
+        var leftTable = colRefs.All[left.Value].BaseTable;
+        var rightTable = colRefs.All[right.Value].BaseTable;
+        return leftTable is not null
+            && rightTable is not null
+            && !ReferenceEquals(leftTable, rightTable)
+            && stats.ColumnStats.ContainsKey(left) != stats.ColumnStats.ContainsKey(right);
     }
 
     private static double EvaluateSameTableColComparison(
