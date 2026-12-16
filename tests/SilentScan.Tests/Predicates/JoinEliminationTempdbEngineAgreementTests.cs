@@ -48,7 +48,7 @@ public abstract class JoinEliminationTempdbEngineAgreementTests
     }
 
     [Fact]
-    public async Task ModelKeepsTheParentOfAForeignKeyBetweenTemporaryTablesExactlyWhereTheEngineKeepsIt()
+    public async Task ModelKeepsTheJoinBetweenTemporaryTablesBecauseTheEngineCreatesNoForeignKeyOnThem()
     {
         const string ddl = "CREATE TABLE #JoinElimTempP (A INT NOT NULL PRIMARY KEY, V INT NOT NULL); CREATE TABLE #JoinElimTempC (Id INT NOT NULL PRIMARY KEY, A INT NOT NULL CONSTRAINT FK_JoinElimTempC FOREIGN KEY REFERENCES #JoinElimTempP (A));";
         const string query = "SELECT c.Id FROM #JoinElimTempC AS c JOIN #JoinElimTempP AS p ON c.A = p.A OPTION (MAXDOP 1);";
