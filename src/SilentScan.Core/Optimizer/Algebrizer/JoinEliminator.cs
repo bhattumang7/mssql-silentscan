@@ -64,7 +64,7 @@ public static class JoinEliminator
                     req = req.Union(ColRefSet.From(aggInputs));
                 }
 
-                var childDuplicateInsensible = !gb.HasAggregateExpressions && !gb.HasGroupingSets;
+                var childDuplicateInsensible = (!gb.HasAggregateExpressions || gb.AllAggregatesInvariantToDuplicates) && !gb.HasGroupingSets;
                 var child = EliminateWithRequired(gb.Child, req, colTable, catalog, childDuplicateInsensible);
 
                 if (child is RelConstTableGet { RowCount: 0 } && gb.GroupByCols.Count > 0 && !gb.HasGroupingSets)
@@ -179,6 +179,17 @@ public static class JoinEliminator
             }
         }
 
+        if (join.IsApply
+            && join.Kind == JoinKind.LeftOuter
+            && !requiredAbove.IsEmpty
+            && join.Predicates.Count == 0
+            && join.ResidualPredicate is null
+            && !requiredAbove.Overlaps(rightProps.OutputCols)
+            && (duplicateInsensible || AtMostOneRowPerOuterRow(join.Right, rightProps, colTable)))
+        {
+            return EliminateWithRequired(join.Left, requiredAbove, colTable, catalog, duplicateInsensible);
+        }
+
         var leftReq = requiredAbove;
         foreach (var p in join.Predicates)
         {
@@ -226,6 +237,60 @@ public static class JoinEliminator
         }
 
         return join with { Left = newLeft, Right = newRight };
+    }
+
+    private static bool AtMostOneRowPerOuterRow(RelOp right, LogicalProperties rightProps, ColRefTable colTable)
+    {
+        if (rightProps.MaxCardinality is <= 1)
+        {
+            return true;
+        }
+
+        var predicates = new List<ScalarOp>();
+        var current = right;
+        while (current is RelProject or RelSelect)
+        {
+            if (current is RelSelect select)
+            {
+                predicates.AddRange(ScalarOp.FlattenConjuncts(select.Predicate));
+                current = select.Child;
+            }
+            else
+            {
+                current = ((RelProject)current).Child;
+            }
+        }
+
+        var baseProps = LogicalPropertyDeriver.Derive(current, colTable);
+        var bound = ColRefSet.Empty;
+        var equivalences = baseProps.EquivalenceClasses;
+        foreach (var predicate in predicates)
+        {
+            switch (predicate)
+            {
+                case ScaComp { Operator: ComparisonOperator.Equal, IsNullSafe: false, Left: ScaColRef inside, Right: ScaColRef outside }
+                    when baseProps.OutputCols.Contains(inside.ColRef) && !baseProps.OutputCols.Contains(outside.ColRef):
+                    bound = bound.Add(inside.ColRef);
+                    break;
+                case ScaComp { Operator: ComparisonOperator.Equal, IsNullSafe: false, Left: ScaColRef outside, Right: ScaColRef inside }
+                    when baseProps.OutputCols.Contains(inside.ColRef) && !baseProps.OutputCols.Contains(outside.ColRef):
+                    bound = bound.Add(inside.ColRef);
+                    break;
+                case ScaComp { Operator: ComparisonOperator.Equal, IsNullSafe: false, Left: ScaColRef a, Right: ScaColRef b }
+                    when baseProps.OutputCols.Contains(a.ColRef) && baseProps.OutputCols.Contains(b.ColRef):
+                    equivalences = equivalences.AddEquality(a.ColRef, b.ColRef);
+                    break;
+                case ScaComp { Operator: ComparisonOperator.Equal, IsNullSafe: false, Left: ScaColRef constBound, Right: ScaConst { IsNull: false } or ScaParam }:
+                    bound = bound.Add(constBound.ColRef);
+                    break;
+                case ScaComp { Operator: ComparisonOperator.Equal, IsNullSafe: false, Left: ScaConst { IsNull: false } or ScaParam, Right: ScaColRef constBound }:
+                    bound = bound.Add(constBound.ColRef);
+                    break;
+            }
+        }
+
+        return baseProps.MaxCardinality is <= 1
+            || baseProps.UniqueKeys.Any(key => LogicalProperties.IsKeyCovered(key, bound, equivalences));
     }
 
     private static RelOp ProjectNullsForEmptyOuterSide(RelOp surviving, RelOp emptySide, ColRefSet requiredAbove, ColRefTable colTable)

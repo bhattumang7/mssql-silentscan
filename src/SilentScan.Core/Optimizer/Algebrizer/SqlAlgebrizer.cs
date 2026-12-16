@@ -428,7 +428,8 @@ public static class SqlAlgebrizer
                 hasGroupingSets,
                 distinctAggCols.Count > 0 ? EquatableList.From(distinctAggCols) : null,
                 aggInputCols.Count > 0 ? EquatableList.From(aggInputCols) : null,
-                HasMinMaxOrDistinctAggregate(spec.SelectElements, spec.HavingClause?.SearchCondition));
+                HasMinMaxOrDistinctAggregate(spec.SelectElements, spec.HavingClause?.SearchCondition),
+                AllAggregatesInvariantToDuplicates(spec.SelectElements, spec.HavingClause?.SearchCondition));
 
             if (spec.HavingClause?.SearchCondition is { } havingExpr)
             {
@@ -1494,6 +1495,20 @@ public static class SqlAlgebrizer
         return collector.Functions.Any(fn =>
             fn.UniqueRowFilter == UniqueRowFilter.Distinct
             || fn.FunctionName.Value.Equals("MIN", StringComparison.OrdinalIgnoreCase)
+            || fn.FunctionName.Value.Equals("MAX", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static bool AllAggregatesInvariantToDuplicates(IList<SelectElement> elements, BooleanExpression? havingExpr)
+    {
+        var collector = new AggregateCollector(distinctOnly: false);
+        foreach (var elem in elements)
+        {
+            elem.Accept(collector);
+        }
+
+        havingExpr?.Accept(collector);
+        return collector.Functions.All(fn =>
+            fn.FunctionName.Value.Equals("MIN", StringComparison.OrdinalIgnoreCase)
             || fn.FunctionName.Value.Equals("MAX", StringComparison.OrdinalIgnoreCase));
     }
 
