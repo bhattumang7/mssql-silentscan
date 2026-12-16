@@ -510,7 +510,7 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
             ? filteredSecond
             : filteredFirst;
         var scanLines = scan.Cost.Lines!;
-        var topCost = TopCostModel.Cost(scanLines, scan.Cost, 1.0, 0.0, false);
+        var topCost = TopCostModel.Cost(scanLines, scan.Cost, 1.0, 0.0, false, true);
         if (topCost?.Lines is not { } topLines)
         {
             return null;
@@ -530,8 +530,8 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
             topCost,
             [shownScan],
             new PhysicalPlanMetadata(TopN: 1));
-        var info = LoopJoinCostModel.CalcCachedInfo(outerLines, topLines, join.Kind, outputRows, true, executions.Counts, rowGoal);
-        return info is null ? null : CostWithInner(join, outerPlan, topNode, outputRows, 0, info, executions.Counts, rowGoal, LoopJoinCostModel.ConstantPredicateUnits);
+        var info = LoopJoinCostModel.CalcCachedInfo(outerLines, topLines, join.Kind, outputRows, false, executions.Counts, rowGoal);
+        return info is null ? null : CostWithInner(join, outerPlan, topNode, outputRows, 0, info, executions.Counts, rowGoal);
     }
 
     private static double StoredDensityDistinct(double distinct)
@@ -579,8 +579,7 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
         int conjuncts,
         LoopJoinCachedInfo info,
         CorrelatedRewindsAndRebinds? correlated = null,
-        double rowGoal = 0.0,
-        double? residualUnits = null)
+        double rowGoal = 0.0)
     {
         var inner = candidate.Kind == PhysicalOperatorKind.TableSpool
             ? candidate
@@ -598,8 +597,7 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
             outerPlan.Node.Cost.EffectiveSubtreeIoCost,
             inner.Cost.EffectiveSubtreeIoCost,
             correlated,
-            rowGoal,
-            residualUnits);
+            rowGoal);
         if (result is null)
         {
             return null;

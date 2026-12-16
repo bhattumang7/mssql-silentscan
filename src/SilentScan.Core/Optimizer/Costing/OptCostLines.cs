@@ -36,6 +36,8 @@ public sealed record OptCostLines(
 
     public double PredicateCpu { get; init; }
 
+    public OptCostLines? DisplayedLines { get; init; }
+
     private const double CardEpsilonDivisor = 1_000_000_000.0;
 
     public static double RowsAtGoal(double card, double goal)
@@ -89,6 +91,11 @@ public sealed record OptCostLines(
 
     public OptCostLines Displayed()
     {
+        if (DisplayedLines is not null)
+        {
+            return DisplayedLines;
+        }
+
         if (Vectors is null || PredicateCpu == 0.0)
         {
             return this;

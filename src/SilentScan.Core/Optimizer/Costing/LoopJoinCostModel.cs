@@ -30,8 +30,6 @@ public sealed record LoopJoinCostResult(
 
 public static class LoopJoinCostModel
 {
-    public const double ConstantPredicateUnits = 1.0;
-
     private const double ResidualUnitCost = 0.1 / 1_000_000.0;
 
     public static double ResidualPredicateUnits(int comparisonConjuncts) =>
@@ -270,16 +268,15 @@ public static class LoopJoinCostModel
         double outerSubtreeIo = 0.0,
         double innerSubtreeIo = 0.0,
         CorrelatedRewindsAndRebinds? correlated = null,
-        double rowGoal = 0.0,
-        double? residualUnits = null)
+        double rowGoal = 0.0)
     {
-        var info = CalcCachedInfo(outer, inner, kind, outputRows, comparisonConjuncts > 0 || residualUnits is not null, correlated, rowGoal);
+        var info = CalcCachedInfo(outer, inner, kind, outputRows, comparisonConjuncts > 0, correlated, rowGoal);
         if (info is null)
         {
             return null;
         }
 
-        var residual = (residualUnits ?? ResidualPredicateUnits(comparisonConjuncts)) * ResidualUnitCost;
+        var residual = ResidualPredicateUnits(comparisonConjuncts) * ResidualUnitCost;
         var outerGoalRows = OptCostLines.RowsAtGoal(outer.Card, info.OuterGoal);
         var innerGoalRows = OptCostLines.RowsAtGoal(inner.Card, info.InnerGoal);
         var innerUsedRows = OptCostLines.RowsAtGoal(inner.Card, info.InnerRowsUsed);

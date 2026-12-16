@@ -9,7 +9,8 @@ public static class TopCostModel
         OperatorCost childCost,
         double outputRows,
         double offsetRows,
-        bool childUnbound)
+        bool childUnbound,
+        bool emptyComputeScalarAbove = false)
     {
         ArgumentNullException.ThrowIfNull(child);
         ArgumentNullException.ThrowIfNull(childCost);
@@ -44,10 +45,25 @@ public static class TopCostModel
             rebindLast,
             outputRows,
             new CpuIo(cpuLast, 0.0));
+        var shift = emptyComputeScalarAbove ? H(CostConstants.ComputeScalarCpuPerRow * outputRows) : 0.0;
+        var displayed = lines;
+        if (shift != 0.0)
+        {
+            lines = OptCostLines.FromTotals(
+                H(initialFirst + shift),
+                H(initialLast + shift),
+                H(rewindFirst + shift),
+                H(rewindLast + shift),
+                H(rebindFirst + shift),
+                H(rebindLast + shift),
+                outputRows,
+                new CpuIo(cpuLast, 0.0)) with { DisplayedLines = displayed };
+        }
+
         return new OperatorCost(
             0.0,
             cpuLast,
-            lines.InitialAtGoal(0.0),
+            displayed.InitialAtGoal(0.0),
             childCost.MemoryGrantKb,
             childCost.SpillIoCost,
             0.0,
