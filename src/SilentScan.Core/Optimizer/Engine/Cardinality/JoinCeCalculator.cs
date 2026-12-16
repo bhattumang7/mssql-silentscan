@@ -787,22 +787,6 @@ public static class JoinCeCalculator
         && side.RowCount < side.BaseRowCount - 0.5
         && !HullImplies(side.Constraints.GetDomain(sideCol), other.Constraints.GetDomain(otherCol));
 
-    private static bool HasUnmodeledMultiIntervalFilter(EngineStatsState side, ColRefId sideCol, int compatibilityLevel)
-    {
-        if (!side.IsFilteredLeaf || side.RowCount >= side.BaseRowCount - 0.5)
-        {
-            return false;
-        }
-
-        var intervals = side.Constraints.GetDomain(sideCol).Intervals;
-        if (intervals.Count < 2)
-        {
-            return false;
-        }
-
-        return compatibilityLevel < 140;
-    }
-
     private static bool HullImplies(ConstraintDomain side, ConstraintDomain other)
     {
         if (side.IsContradiction || other.Intervals.Count == 0)
@@ -859,12 +843,6 @@ public static class JoinCeCalculator
             && (leftStats.ParameterBoundColumns.Contains(pred.LeftCol) || rightStats.ParameterBoundColumns.Contains(pred.RightCol)))
         {
             throw new UnmodeledEstimateException("A variable or parameter bound on an equality join column is pushed to the other side's input, which is not modelled.");
-        }
-
-        if (HasUnmodeledMultiIntervalFilter(leftStats, pred.LeftCol, options.EffectiveCompatibilityLevel)
-            || HasUnmodeledMultiIntervalFilter(rightStats, pred.RightCol, options.EffectiveCompatibilityLevel))
-        {
-            throw new UnmodeledEstimateException("A filter with several separate ranges on a join column is not modelled in the join histogram walk for this compatibility level.");
         }
 
         var filteringJoin = actualKind is JoinKind.LeftSemi or JoinKind.RightSemi or JoinKind.LeftAntiSemi or JoinKind.RightAntiSemi;
