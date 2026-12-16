@@ -480,7 +480,7 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
             || alternate.Cost.Lines is null
             || rightGroup.Stats.RowCount != rightGroup.Stats.BaseRowCount
             || !rightGroup.Stats.ColumnStats.TryGetValue(join.Predicates[0].RightCol, out var rightColumn)
-            || rightColumn.DistinctCount < 1.0)
+            || HistogramDistinctCount(rightColumn) is not { } histogramDistinct)
         {
             return null;
         }
@@ -491,8 +491,7 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
             return null;
         }
 
-        var distinct = StoredDensityDistinct(rightColumn.DistinctCount);
-        var cardPerExecution = Math.Max(1.0, rightGroup.BaseRows / distinct);
+        var cardPerExecution = Math.Max(1.0, rightGroup.BaseRows * Math.Min(1.0, 1.0 / histogramDistinct));
         if (cardPerExecution != 1.0 || cardPerExecution >= inner.EstimatedRows)
         {
             return null;
@@ -534,13 +533,16 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
         return info is null ? null : CostWithInner(join, outerPlan, topNode, outputRows, 0, info, executions.Counts, rowGoal);
     }
 
-    private static double StoredDensityDistinct(double distinct)
+    private static double? HistogramDistinctCount(ColRefStatInfo column)
     {
-        var rounded = Math.Round(distinct);
-        return rounded >= 1.0 && Math.Abs(distinct - rounded) <= rounded * SinglePrecisionRelativeError ? rounded : distinct;
-    }
+        if (column.LeadingStats is not { HistogramSteps.Count: > 0 } stats)
+        {
+            return null;
+        }
 
-    private const double SinglePrecisionRelativeError = 1.2e-7;
+        var distinct = stats.HistogramSteps.Sum(s => s.DistinctRangeRows + (s.EqualRows > 0 ? 1.0 : 0.0));
+        return distinct >= 1.0 ? distinct : null;
+    }
 
     private static PhysicalPlanNode? FilteredScan(PhysicalPlanNode scan, double card, double units)
     {
