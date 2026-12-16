@@ -299,7 +299,7 @@ internal sealed class WalkHistogram
             return true;
         }
 
-        throw new UnmodeledEstimateException("A join on a string column whose collation has no modelled sort order is not modelled in the join histogram walk.");
+        throw new UnmodeledEstimateException("A string column whose collation has no modelled sort order is not modelled in the histogram walk.");
     }
 
     private static bool TryPredecessor(object value, SqlType type, out WalkKey predecessor)
@@ -909,7 +909,7 @@ internal sealed class EngineHistogramJoinWalk
         return true;
     }
 
-    private static bool TryStringFraction(WalkKey search, WalkKey lower, WalkKey upper, out double fraction)
+    internal static bool TryStringFraction(WalkKey search, WalkKey lower, WalkKey upper, out double fraction)
     {
         fraction = 0.5;
         if (search.Value is not SqlSortString searchText

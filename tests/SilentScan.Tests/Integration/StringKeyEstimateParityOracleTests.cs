@@ -119,4 +119,96 @@ public sealed class StringKeyEstimateParityOracleTests : IAsyncLifetime
 
         Assert.InRange(ours, server * (1.0 - RelativePrecision) - 0.01, server * (1.0 + RelativePrecision) + 0.01);
     }
+
+    [Theory]
+    [InlineData("a.VDefault < 'Dd'")]
+    [InlineData("a.VDefault <= 'Dd'")]
+    [InlineData("a.VDefault > 'Dd'")]
+    [InlineData("a.VDefault >= 'Dd'")]
+    [InlineData("a.VDefault < 'dd50'")]
+    [InlineData("a.VDefault <= 'dd50'")]
+    [InlineData("a.VDefault > 'dd50'")]
+    [InlineData("a.VDefault >= 'dd50'")]
+    [InlineData("a.VDefault < 'Dd5'")]
+    [InlineData("a.VDefault <= 'Dd5'")]
+    [InlineData("a.VDefault > 'Dd5'")]
+    [InlineData("a.VDefault >= 'Dd5'")]
+    [InlineData("a.VDefault < 'b'")]
+    [InlineData("a.VDefault <= 'b'")]
+    [InlineData("a.VDefault > 'b'")]
+    [InlineData("a.VDefault >= 'b'")]
+    [InlineData("a.VDefault < 'q'")]
+    [InlineData("a.VDefault <= 'q'")]
+    [InlineData("a.VDefault > 'q'")]
+    [InlineData("a.VDefault >= 'q'")]
+    [InlineData("a.VDefault < 'Ccc'")]
+    [InlineData("a.VDefault <= 'Ccc'")]
+    [InlineData("a.VDefault > 'Ccc'")]
+    [InlineData("a.VDefault >= 'Ccc'")]
+    [InlineData("a.VDefault < 'M0'")]
+    [InlineData("a.VDefault <= 'M0'")]
+    [InlineData("a.VDefault > 'M0'")]
+    [InlineData("a.VDefault >= 'M0'")]
+    [InlineData("a.VDefault < 'dc47'")]
+    [InlineData("a.VDefault <= 'dc47'")]
+    [InlineData("a.VDefault > 'dc47'")]
+    [InlineData("a.VDefault >= 'dc47'")]
+    [InlineData("a.VDefault < 'DF43'")]
+    [InlineData("a.VDefault <= 'DF43'")]
+    [InlineData("a.VDefault > 'DF43'")]
+    [InlineData("a.VDefault >= 'DF43'")]
+    [InlineData("a.VDefault BETWEEN 'A' AND 'Zz99'")]
+    [InlineData("a.VDefault >= 'A' AND a.VDefault < 'Zz99'")]
+    [InlineData("a.VDefault > 'A' AND a.VDefault <= 'Zz99'")]
+    [InlineData("a.VDefault BETWEEN 'Dd' AND 'Df'")]
+    [InlineData("a.VDefault >= 'Dd' AND a.VDefault < 'Df'")]
+    [InlineData("a.VDefault > 'Dd' AND a.VDefault <= 'Df'")]
+    [InlineData("a.VDefault BETWEEN 'dc47' AND 'Df43'")]
+    [InlineData("a.VDefault >= 'dc47' AND a.VDefault < 'Df43'")]
+    [InlineData("a.VDefault > 'dc47' AND a.VDefault <= 'Df43'")]
+    [InlineData("a.VDefault BETWEEN 'Dd5' AND 'Dd9'")]
+    [InlineData("a.VDefault >= 'Dd5' AND a.VDefault < 'Dd9'")]
+    [InlineData("a.VDefault > 'Dd5' AND a.VDefault <= 'Dd9'")]
+    [InlineData("a.VDefault BETWEEN 'b' AND 'q'")]
+    [InlineData("a.VDefault >= 'b' AND a.VDefault < 'q'")]
+    [InlineData("a.VDefault > 'b' AND a.VDefault <= 'q'")]
+    [InlineData("a.VDefault BETWEEN 'a' AND 'c'")]
+    [InlineData("a.VDefault >= 'a' AND a.VDefault < 'c'")]
+    [InlineData("a.VDefault > 'a' AND a.VDefault <= 'c'")]
+    [InlineData("a.VDefault BETWEEN 'Ee' AND 'Ev'")]
+    [InlineData("a.VDefault >= 'Ee' AND a.VDefault < 'Ev'")]
+    [InlineData("a.VDefault > 'Ee' AND a.VDefault <= 'Ev'")]
+    public async Task SqlSortOrderRangeEstimateMatchesServer(string predicate)
+    {
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var sql = $"SELECT 1 AS c FROM dbo.SA a WHERE {predicate}";
+        var server = await JoinEstimateParityOracleTests.ServerRowsAsync(connStr, $"{sql} OPTION (RECOMPILE);");
+        var ours = JoinEstimateParityOracleTests.OurJoinRows(sql, catalog, SilentScan.Core.Optimizer.Cardinality.CardinalityModelOptions.From(catalog));
+        Assert.InRange(ours, server * (1.0 - RelativePrecision) - 0.01, server * (1.0 + RelativePrecision) + 0.01);
+    }
+
+    [Theory]
+    [InlineData("a.VDefault < 'A'")]
+    [InlineData("a.VDefault <= '0'")]
+    [InlineData("a.VDefault > 'Zz99'")]
+    [InlineData("a.VDefault >= 'zzzzzzzzzzzzzzzz'")]
+    [InlineData("a.VDefault >= 'Ee12abcdefghi'")]
+    [InlineData("a.VDefault < 'Ee12abcdefghi'")]
+    [InlineData("a.VDefault LIKE 'Dd%'")]
+    [InlineData("a.VDefault LIKE 'D_1%'")]
+    [InlineData("a.VDefault LIKE '%d1%'")]
+    [InlineData("a.CWinCi < 'Dd'")]
+    [InlineData("a.NDefault >= 'Dd'")]
+    [InlineData("a.VBin2 < 'Dd'")]
+    [InlineData("a.VTurkish BETWEEN 'D' AND 'F'")]
+    public async Task UnmodelledStringRangeShapesAreDeclined(string predicate)
+    {
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var sql = $"SELECT 1 AS c FROM dbo.SA a WHERE {predicate}";
+        var server = await JoinEstimateParityOracleTests.ServerRowsAsync(connStr, $"{sql} OPTION (RECOMPILE);");
+        Assert.True(server > 0.0);
+        Assert.Throws<InvalidOperationException>(() => JoinEstimateParityOracleTests.OurJoinRows(sql, catalog, SilentScan.Core.Optimizer.Cardinality.CardinalityModelOptions.From(catalog)));
+    }
 }

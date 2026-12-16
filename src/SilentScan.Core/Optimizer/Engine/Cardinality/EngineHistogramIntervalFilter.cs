@@ -152,16 +152,21 @@ internal static class EngineHistogramIntervalFilter
         out WalkHistogram? result)
     {
         result = null;
-        if (hist.Kind != WalkKeyKind.Numeric
-            || !IsIntegral(hist.MinKey.Value)
-            || hist.Steps.Length == 0)
+        var isString = hist.Kind == WalkKeyKind.SortOrderString;
+        if (hist.Steps.Length == 0
+            || (!isString && (hist.Kind != WalkKeyKind.Numeric || !IsIntegral(hist.MinKey.Value))))
         {
             return false;
         }
 
         foreach (var element in elements)
         {
-            if (!IsIntegral(element.Value) || element.Code is not (LessThan or LessThanOrEqual or GreaterThan or GreaterThanOrEqual))
+            if (isString ? element.Value is not SqlSortString : !IsIntegral(element.Value))
+            {
+                return false;
+            }
+
+            if (element.Code is not (LessThan or LessThanOrEqual or GreaterThan or GreaterThanOrEqual))
             {
                 return false;
             }
@@ -537,6 +542,16 @@ internal static class EngineHistogramIntervalFilter
             return 0.5;
         }
 
+        if (value.Value is SqlSortString)
+        {
+            if (!EngineHistogramJoinWalk.TryStringFraction(value, low, high, out var stringFraction))
+            {
+                throw new UnmodeledEstimateException("A string key that cannot be reduced to single-byte sort-order weights is not modelled in the histogram interval filter.");
+            }
+
+            return stringFraction;
+        }
+
         var lowValue = ToDouble(low);
         var highValue = ToDouble(high);
         var point = ToDouble(value);
@@ -622,6 +637,11 @@ internal static class EngineHistogramIntervalFilter
     {
         var high = stepIndex == -1 ? hist.MinKey : hist.Steps[stepIndex].Key;
         var low = stepIndex == 0 ? hist.MinKey : hist.Steps[stepIndex - 1].Key;
+        if (hist.Kind == WalkKeyKind.SortOrderString)
+        {
+            return EngineHistogramJoinWalk.Clamp(offset) < 0.0 ? 0.0 : EngineHistogramJoinWalk.Clamp(offset);
+        }
+
         var lowValue = ToDouble(low);
         var highValue = ToDouble(high);
         var singleton = 1.0;

@@ -1768,7 +1768,7 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
         Assert.Contains(XDocument.Parse(escLikeXml).Descendants(ns + "RelOp"), e => e.Attribute("PhysicalOp")?.Value == "Index Seek");
         var escOpt = CascadesEngine.Optimize(ParseSelect(escLikeSql), catalog, ce, ctx);
         Assert.Null(escOpt.Plan);
-        Assert.Contains("string column is not modelled", escOpt.UnmodeledReason, StringComparison.Ordinal);
+        Assert.Contains("string summary, which is not modelled", escOpt.UnmodeledReason, StringComparison.Ordinal);
 
         var table = catalog.Find("dbo.LikeStr")!;
         var colTable = new SilentScan.Core.Optimizer.Ir.ColRefTable();

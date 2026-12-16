@@ -488,7 +488,7 @@ public static class SingleTableCeCalculator
 
             if (stats.ColumnStats.TryGetValue(colRef, out var info) && info.LeadingStats is { } stat)
             {
-                return EngineHistogramCalculator.EvaluateInterval(stat, iv.Low, iv.LowInclusive, iv.High, iv.HighInclusive, stats.BaseRowCount, options);
+                return EngineHistogramCalculator.EvaluateInterval(stat, iv.Low, iv.LowInclusive, iv.High, iv.HighInclusive, stats.BaseRowCount, options, ColumnTypeOf(info));
             }
 
             return CardinalityConstants.SelectivityGreaterThan * CardinalityConstants.SelectivityGreaterThan;
@@ -595,10 +595,10 @@ public static class SingleTableCeCalculator
                 ComparisonOperator.NotEqual => isNullSafe
                     ? CardinalityConstants.ClampSelectivity(1.0 - EngineHistogramCalculator.EvaluateEquality(stat, value, stats.BaseRowCount, options))
                     : CardinalityConstants.ClampSelectivity(1.0 - info.NullFraction - EngineHistogramCalculator.EvaluateEquality(stat, value, stats.BaseRowCount, options)),
-                ComparisonOperator.LessThan => EngineHistogramCalculator.EvaluateInterval(stat, null, false, value, false, stats.BaseRowCount, options),
-                ComparisonOperator.LessThanOrEqual => EngineHistogramCalculator.EvaluateInterval(stat, null, false, value, true, stats.BaseRowCount, options),
-                ComparisonOperator.GreaterThan => EngineHistogramCalculator.EvaluateInterval(stat, value, false, null, false, stats.BaseRowCount, options),
-                ComparisonOperator.GreaterThanOrEqual => EngineHistogramCalculator.EvaluateInterval(stat, value, true, null, false, stats.BaseRowCount, options),
+                ComparisonOperator.LessThan => EngineHistogramCalculator.EvaluateInterval(stat, null, false, value, false, stats.BaseRowCount, options, ColumnTypeOf(info)),
+                ComparisonOperator.LessThanOrEqual => EngineHistogramCalculator.EvaluateInterval(stat, null, false, value, true, stats.BaseRowCount, options, ColumnTypeOf(info)),
+                ComparisonOperator.GreaterThan => EngineHistogramCalculator.EvaluateInterval(stat, value, false, null, false, stats.BaseRowCount, options, ColumnTypeOf(info)),
+                ComparisonOperator.GreaterThanOrEqual => EngineHistogramCalculator.EvaluateInterval(stat, value, true, null, false, stats.BaseRowCount, options, ColumnTypeOf(info)),
                 _ => DefaultSelectivityForOperator(op),
             };
         }
@@ -687,7 +687,7 @@ public static class SingleTableCeCalculator
         double sel;
         if (stats.ColumnStats.TryGetValue(colRef, out var info) && info.LeadingStats is { } stat)
         {
-            sel = EngineHistogramCalculator.EvaluateInterval(stat, low, true, high, true, stats.BaseRowCount, options);
+            sel = EngineHistogramCalculator.EvaluateInterval(stat, low, true, high, true, stats.BaseRowCount, options, ColumnTypeOf(info));
         }
         else
         {
@@ -784,6 +784,9 @@ public static class SingleTableCeCalculator
             : clamped;
     }
 
+    private static TypeInference.SqlType? ColumnTypeOf(ColRefStatInfo info) =>
+        info.SourceTable?.Columns.FirstOrDefault(c => string.Equals(c.Name, info.ColumnName, StringComparison.OrdinalIgnoreCase))?.Type;
+
     private static double EvaluateLike(
         EngineStatsState stats,
         ColRefId colRef,
@@ -805,17 +808,12 @@ public static class SingleTableCeCalculator
         }
         else if (wildcardIdx > 0)
         {
-            var prefix = pattern[..wildcardIdx];
-            var upper = FilterCardinalityEstimator.NextPrefix(prefix);
-            if (stats.ColumnStats.TryGetValue(colRef, out var info) && info.LeadingStats is { } stat)
+            if (stats.ColumnStats.TryGetValue(colRef, out var patternWithPrefixInfo) && patternWithPrefixInfo.LeadingStats is not null)
             {
-                sel = EngineHistogramCalculator.EvaluateInterval(stat, prefix, true, upper, false, stats.BaseRowCount, options);
-            }
-            else
-            {
-                sel = CardinalityConstants.SelectivityGreaterThan * CardinalityConstants.SelectivityGreaterThan;
+                throw new UnmodeledEstimateException("A pattern with a literal prefix on a column with statistics is estimated from the string summary, which is not modelled.");
             }
 
+            sel = CardinalityConstants.SelectivityGreaterThan * CardinalityConstants.SelectivityGreaterThan;
             if (wildcardIdx < pattern.Length - 1 || pattern[wildcardIdx] != '%')
             {
                 sel = CardinalityConstants.ClampSelectivity(sel * CardinalityConstants.SelectivityLike);
