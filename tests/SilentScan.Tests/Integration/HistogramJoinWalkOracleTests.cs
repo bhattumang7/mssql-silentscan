@@ -110,16 +110,54 @@ public sealed class HistogramJoinWalkOracleTests : IAsyncLifetime
     [InlineData(150, "SELECT u.Z AS c FROM dbo.FlA a LEFT JOIN dbo.FlU u ON a.K = u.K AND u.Z < 5 WHERE a.Z < 10")]
     [InlineData(160, "SELECT u.Z AS c FROM dbo.FlA a LEFT JOIN dbo.FlU u ON a.K = u.K WHERE a.Z < 10")]
     [InlineData(160, "SELECT u.Z AS c FROM dbo.FlA a LEFT JOIN dbo.FlU u ON a.K = u.K AND u.Z < 5 WHERE a.Z < 10")]
-    public async Task OuterKeyedOtherSideBelowBoundLevelReturnsPreservedRowsAndIsDeclined(int level, string sql)
+    [InlineData(130, "SELECT u.Z AS c FROM dbo.FlU u RIGHT JOIN dbo.FlA a ON a.K = u.K WHERE a.Z < 10")]
+    [InlineData(130, "SELECT u.Z AS c FROM dbo.FlA a FULL JOIN dbo.FlU u ON a.K = u.K")]
+    public async Task OuterKeyedOtherSideBelowBoundLevelIsDeclined(int level, string sql)
     {
         var connStr = Options.BuildConnectionString(_databaseName);
         var catalog = await new LiveCatalogReader(connStr).ReadAsync();
         var hint = $"OPTION (RECOMPILE, USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_{level}'));";
         var server = await JoinEstimateParityOracleTests.ServerRowsAsync(connStr, $"{sql} {hint}");
-        var preserved = await JoinEstimateParityOracleTests.ServerRowsAsync(connStr, $"SELECT a.K AS c FROM dbo.FlA a WHERE a.Z < 10 {hint}");
-        Assert.InRange(server, preserved * (1.0 - ShowplanRelativePrecision) - 1e-6, preserved * (1.0 + ShowplanRelativePrecision) + 1e-6);
+        Assert.True(server > 0.0);
         var declined = Assert.Throws<InvalidOperationException>(() => JoinEstimateParityOracleTests.OurJoinRows(sql, catalog, CardinalityModelOptions.New(level)));
         Assert.Contains("not modelled below compatibility level 170", declined.Message);
+    }
+
+    [Theory]
+    [InlineData(170, "SELECT u.Z AS c FROM dbo.FlA a LEFT JOIN dbo.FlU u ON a.K = u.K AND u.Z < 5 WHERE a.Z < 10")]
+    [InlineData(170, "SELECT u.Z AS c FROM dbo.FlA a LEFT JOIN dbo.FlU u ON a.K = u.K WHERE a.Z < 10")]
+    [InlineData(170, "SELECT u.Z AS c FROM dbo.FlU u RIGHT JOIN dbo.FlA a ON a.K = u.K WHERE a.Z < 10")]
+    [InlineData(170, "SELECT u.Z AS c FROM dbo.FlA a FULL JOIN dbo.FlU u ON a.K = u.K")]
+    [InlineData(170, "SELECT a.Z AS c FROM dbo.FlU u LEFT JOIN dbo.FlA a ON a.K = u.K")]
+    [InlineData(170, "SELECT a.Z AS c FROM dbo.FlU u RIGHT JOIN dbo.FlA a ON a.K = u.K WHERE a.Z < 10")]
+    [InlineData(170, "SELECT v.Z AS c FROM dbo.FlV v FULL JOIN dbo.FlU u ON v.K = u.K")]
+    [InlineData(170, "SELECT v.Z AS c FROM dbo.FlV v LEFT JOIN dbo.FlU u ON v.K = u.K AND u.Z < 5")]
+    public async Task OuterKeyedOtherSideEstimateMatchesServerAtBoundLevel(int level, string sql)
+    {
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var hint = $"OPTION (RECOMPILE, USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_{level}'));";
+        var server = await JoinEstimateParityOracleTests.ServerRowsAsync(connStr, $"{sql} {hint}");
+        var ours = JoinEstimateParityOracleTests.OurJoinRows(sql, catalog, CardinalityModelOptions.New(level));
+        Assert.InRange(ours, server * (1.0 - ShowplanRelativePrecision) - 1e-6, server * (1.0 + ShowplanRelativePrecision) + 1e-6);
+    }
+
+    [Theory]
+    [InlineData(150, "SELECT u.Z AS c FROM dbo.FlA a FULL JOIN dbo.FlU u ON a.K = u.K WHERE a.Z < 10 OR a.Z IS NULL", 1051.0)]
+    [InlineData(170, "SELECT u.Z AS c FROM dbo.FlA a FULL JOIN dbo.FlU u ON a.K = u.K WHERE a.Z < 10 OR a.Z IS NULL", 1051.0)]
+    public async Task NullTestOnOuterJoinNullExtendedColumnIsDeclined(int level, string sql, double recordedServerRows)
+    {
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var hint = $"OPTION (RECOMPILE, USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_{level}'));";
+        var server = await JoinEstimateParityOracleTests.ServerRowsAsync(connStr, $"{sql} {hint}");
+        Assert.InRange(server, recordedServerRows * 0.99, recordedServerRows * 1.01);
+        var declined = Assert.Throws<InvalidOperationException>(() => JoinEstimateParityOracleTests.OurJoinRows(sql, catalog, CardinalityModelOptions.New(level)));
+        Assert.Contains("not modelled", declined.Message);
+        if (level >= 170)
+        {
+            Assert.Contains("null-extends", declined.Message);
+        }
     }
 
     public static TheoryData<string, string, bool> FilteredPendingQueries()

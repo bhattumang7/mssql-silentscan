@@ -43,6 +43,8 @@ public sealed class EngineStatsState
 
     public bool IsFilteredLeaf { get; private init; }
 
+    public IReadOnlySet<ColRefId> NullExtendedColumns { get; private init; } = new HashSet<ColRefId>();
+
     public double BaseRowCount { get; }
 
     public IReadOnlyDictionary<ColRefId, ColRefStatInfo> ColumnStats { get; }
@@ -172,6 +174,7 @@ public sealed class EngineStatsState
             nextConstraints)
         {
             IsFilteredLeaf = byFilter && IsFilteredLeaf,
+            NullExtendedColumns = NullExtendedColumns,
         };
     }
 
@@ -186,12 +189,19 @@ public sealed class EngineStatsState
 
         var safeJoinRows = Math.Max(0.0, joinRowCount);
         var mergedCols = new Dictionary<ColRefId, ColRefStatInfo>(ColumnStats.Count + right.ColumnStats.Count);
+        var nullExtended = new HashSet<ColRefId>(NullExtendedColumns);
+        nullExtended.UnionWith(right.NullExtendedColumns);
 
         if (kind is not (JoinKind.RightSemi or JoinKind.RightAntiSemi))
         {
             var adjustLeftNull = kind is JoinKind.RightOuter or JoinKind.FullOuter && leftNullExtendedFraction > 0.0;
             foreach (var (colId, info) in ColumnStats)
             {
+                if (adjustLeftNull)
+                {
+                    nullExtended.Add(colId);
+                }
+
                 var nextNull = adjustLeftNull
                     ? Math.Clamp(info.NullFraction + (1.0 - info.NullFraction) * leftNullExtendedFraction, 0.0, 1.0)
                     : info.NullFraction;
@@ -208,6 +218,11 @@ public sealed class EngineStatsState
             var adjustRightNull = kind is JoinKind.LeftOuter or JoinKind.FullOuter && rightNullExtendedFraction > 0.0;
             foreach (var (colId, info) in right.ColumnStats)
             {
+                if (adjustRightNull)
+                {
+                    nullExtended.Add(colId);
+                }
+
                 var nextNull = adjustRightNull
                     ? Math.Clamp(info.NullFraction + (1.0 - info.NullFraction) * rightNullExtendedFraction, 0.0, 1.0)
                     : info.NullFraction;
@@ -251,7 +266,10 @@ public sealed class EngineStatsState
             mergedCols,
             mergedDensities,
             mergedFiltered,
-            mergedConstraints);
+            mergedConstraints)
+        {
+            NullExtendedColumns = nullExtended,
+        };
     }
 
     public bool TryFindMultiColDensity(IReadOnlyList<ColRefId> cols, out double allDensity)

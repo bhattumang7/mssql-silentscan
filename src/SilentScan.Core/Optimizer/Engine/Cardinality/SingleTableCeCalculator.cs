@@ -487,6 +487,11 @@ public static class SingleTableCeCalculator
 
     private static double EvaluateNullPredicate(EngineStatsState stats, ColRefId colRef, bool isNotNull)
     {
+        if (stats.NullExtendedColumns.Contains(colRef))
+        {
+            throw new UnmodeledEstimateException("A null test on a column that an outer join null-extends is not modelled.");
+        }
+
         if (!stats.ColumnStats.TryGetValue(colRef, out var info))
         {
             return isNotNull ? 1.0 : 0.0;
