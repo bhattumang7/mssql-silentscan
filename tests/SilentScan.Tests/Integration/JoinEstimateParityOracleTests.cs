@@ -432,6 +432,55 @@ public sealed class JoinEstimateParityOracleTests : IAsyncLifetime
         Assert.InRange(ours, server * 0.97 - 0.01, server * 1.03 + 0.01);
     }
 
+    [Theory]
+    [InlineData("FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE a.X IN (5, 150) AND b.Z < 5")]
+    [InlineData("FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE a.X IN (1, 5, 40, 90, 150) AND b.Z < 5")]
+    [InlineData("FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE a.X IN (1, 2, 5, 7, 11, 20, 33, 40, 55, 60, 71, 80, 90, 101, 120, 130, 150, 170, 190, 250) AND b.Z < 5")]
+    [InlineData("FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE (a.X BETWEEN 3 AND 20 OR a.X BETWEEN 10 AND 40) AND b.Z < 5")]
+    [InlineData("FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE (a.X BETWEEN 3 AND 20 OR a.X BETWEEN 21 AND 40 OR a.X BETWEEN 100 AND 120) AND b.Z < 5")]
+    [InlineData("FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE (a.X BETWEEN 3 AND 20 OR a.X = 150) AND b.Z < 5")]
+    [InlineData("FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE a.X NOT IN (5, 7, 150) AND b.Z < 5")]
+    [InlineData("FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE a.X IN (5, 7, NULL) AND b.Z < 5")]
+    [InlineData("FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE a.X IN (5, 7, 150) AND b.X IN (7, 9, 150, 190)")]
+    [InlineData("FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE a.X IN (5, 7, 150)")]
+    [InlineData("FROM dbo.IneqA a WHERE a.X IN (5, 7, 150) AND EXISTS (SELECT 1 FROM dbo.IneqB b WHERE a.X = b.X AND b.Z < 5)")]
+    [InlineData("FROM dbo.IneqA a WHERE a.X IN (5, 7, 150) AND NOT EXISTS (SELECT 1 FROM dbo.IneqB b WHERE a.X = b.X AND b.Z < 5)")]
+    [InlineData("FROM dbo.IneqB b WHERE b.Z < 5 AND EXISTS (SELECT 1 FROM dbo.IneqA a WHERE a.X = b.X AND a.X IN (5, 7, 150))")]
+    [InlineData("FROM dbo.IneqA a LEFT JOIN dbo.IneqB b ON a.X = b.X WHERE a.X IN (5, 7, 150)")]
+    [InlineData("FROM dbo.IneqA a LEFT JOIN dbo.IneqB b ON a.X = b.X AND b.X IN (5, 7, 150)")]
+    public async Task MultiRangeJoinColumnEstimateEitherMatchesServerOrDeclines(string fromClause)
+    {
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var sql = "SELECT 1 AS c " + fromClause;
+        var mismatches = new List<string>();
+        foreach (var compat in new[] { 130, 150, 170 })
+        {
+            foreach (var assume in new[] { false, true })
+            {
+                var hint = $"QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_{compat}" + (assume ? "', 'ASSUME_JOIN_PREDICATE_DEPENDS_ON_FILTERS" : string.Empty);
+                var server = await ServerRowsAsync(connStr, $"{sql} OPTION (RECOMPILE, USE HINT('{hint}'));");
+                var model = CardinalityModelOptions.New(compat) with { AssumeJoinPredicateDependsOnFilters = assume };
+                double ours;
+                try
+                {
+                    ours = OurJoinRows(sql, catalog, model);
+                }
+                catch (InvalidOperationException)
+                {
+                    continue;
+                }
+
+                if (ours < server * 0.97 - 0.01 || ours > server * 1.03 + 0.01)
+                {
+                    mismatches.Add(string.Create(CultureInfo.InvariantCulture, $"compat {compat} assume {assume}: ours {ours} server {server}"));
+                }
+            }
+        }
+
+        Assert.True(mismatches.Count == 0, sql + " " + string.Join("; ", mismatches));
+    }
+
     private async Task AssertFilteredJoinMatchesServer(string sql, bool assumeJoinPredicateDependsOnFilters)
     {
         var connStr = Options.BuildConnectionString(_databaseName);
