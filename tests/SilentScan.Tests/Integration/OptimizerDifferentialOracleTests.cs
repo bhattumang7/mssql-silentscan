@@ -394,6 +394,21 @@ public sealed class OptimizerDifferentialOracleTests : IAsyncLifetime
         var unpinnedModel = CascadesEngine.Optimize(ParseSelect(unpinnedSql), catalog, ceOpts, costCtx, registry);
         Assert.False(unpinnedModel.IsUnmodeled);
         Assert.Matches("Hash|Merge", unpinnedModel.Plan!.Signature());
+
+        var keyedShapes = new[]
+        {
+            "SELECT o.OrderId, r.RegionName FROM dbo.Orders o FULL OUTER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode AND r.RegionCode = 3 OPTION (MAXDOP 1);",
+            "SELECT o.OrderId, r.RegionName FROM dbo.Orders o FULL OUTER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode AND o.RegionCode = 3 OPTION (MAXDOP 1);",
+            "SELECT o.OrderId, r.RegionName FROM dbo.Orders o INNER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode AND o.RegionCode > 3 OPTION (MAXDOP 1);",
+        };
+
+        foreach (var sql in keyedShapes)
+        {
+            Assert.NotEqual("Nested Loops", await GetFirstJoinPhysicalOpAsync(sql));
+            var keyedModel = CascadesEngine.Optimize(ParseSelect(sql), catalog, ceOpts, costCtx, registry);
+            Assert.False(keyedModel.IsUnmodeled, sql + " => " + keyedModel.UnmodeledReason);
+            Assert.Matches("Hash|Merge", keyedModel.Plan!.Signature());
+        }
     }
 
     private async Task<string> GetFirstJoinPhysicalOpAsync(string sql)

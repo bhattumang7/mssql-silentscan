@@ -18,7 +18,7 @@ public static class JoinEquiKeyAvailability
             Union(parent, predicate.LeftCol, predicate.RightCol);
         }
 
-        var residualBound = join.ResidualPredicate is { } residual
+        var residualBound = join.Kind != JoinKind.FullOuter && join.ResidualPredicate is { } residual
             ? EngineAccessHelper.ExtractEqualityBoundColumns(residual, left.Properties.OutputCols.Union(right.Properties.OutputCols))
             : ColRefSet.Empty;
         var pinnedRoots = new HashSet<ColRefId>();
