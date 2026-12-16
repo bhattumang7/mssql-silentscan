@@ -99,7 +99,12 @@ public static class SingleTableCeCalculator
             return EvaluateSingle(stats, conjuncts[0], colRefs, options, fullPredicate);
         }
 
-        var rangeGroups = GroupRangeConjuncts(conjuncts);
+        var rangeGroups = GroupRangeConjuncts(stats, conjuncts);
+        foreach (var group in rangeGroups.Values)
+        {
+            RequireModelledStringOrder(stats, group.ColRef, group.Interval.Low, group.Interval.High);
+        }
+
         var selectivities = new List<double>(conjuncts.Count);
         var kept = new List<ScalarOp>(conjuncts.Count);
         for (var i = 0; i < conjuncts.Count; i++)
@@ -130,7 +135,7 @@ public static class SingleTableCeCalculator
 
     private sealed record RangeGroup(ColRefId ColRef, int Leader, FilterCardinalityEstimator.ScalarInterval Interval);
 
-    private static Dictionary<int, RangeGroup> GroupRangeConjuncts(IReadOnlyList<ScalarOp> conjuncts)
+    private static Dictionary<int, RangeGroup> GroupRangeConjuncts(EngineStatsState stats, IReadOnlyList<ScalarOp> conjuncts)
     {
         var byColumn = new Dictionary<ColRefId, List<(int Index, FilterCardinalityEstimator.ScalarInterval Interval)>>();
         for (var i = 0; i < conjuncts.Count; i++)
@@ -158,10 +163,11 @@ public static class SingleTableCeCalculator
                 continue;
             }
 
+            var compare = StringOrderComparison(stats, colRef);
             var merged = members[0].Interval;
             foreach (var member in members.Skip(1))
             {
-                merged = IntersectIntervals(merged, member.Interval);
+                merged = IntersectIntervals(merged, member.Interval, compare);
             }
 
             var group = new RangeGroup(colRef, members[0].Index, merged);
@@ -175,7 +181,7 @@ public static class SingleTableCeCalculator
     }
 
     private static FilterCardinalityEstimator.ScalarInterval IntersectIntervals(
-        FilterCardinalityEstimator.ScalarInterval left, FilterCardinalityEstimator.ScalarInterval right)
+        FilterCardinalityEstimator.ScalarInterval left, FilterCardinalityEstimator.ScalarInterval right, Comparison<object?> compare)
     {
         object? low;
         bool lowInclusive;
@@ -189,7 +195,7 @@ public static class SingleTableCeCalculator
         }
         else
         {
-            var compared = HistogramEvaluator.CompareKeys(left.Low, right.Low);
+            var compared = compare(left.Low, right.Low);
             (low, lowInclusive) = compared > 0
                 ? (left.Low, left.LowInclusive)
                 : compared < 0
@@ -209,7 +215,7 @@ public static class SingleTableCeCalculator
         }
         else
         {
-            var compared = HistogramEvaluator.CompareKeys(left.High, right.High);
+            var compared = compare(left.High, right.High);
             (high, highInclusive) = compared < 0
                 ? (left.High, left.HighInclusive)
                 : compared > 0
@@ -382,6 +388,14 @@ public static class SingleTableCeCalculator
                 }
             }
 
+            if (mergedIntervals.Count > 1)
+            {
+                foreach (var interval in mergedIntervals)
+                {
+                    RequireModelledStringOrder(stats, col, interval.Low, interval.High);
+                }
+            }
+
             double nonNullSel = 0.0;
             if (mergedIntervals.Count == 1)
             {
@@ -399,7 +413,7 @@ public static class SingleTableCeCalculator
                 }
                 else
                 {
-                    var unioned = FilterCardinalityEstimator.MergeSortedIntervals(mergedIntervals);
+                    var unioned = FilterCardinalityEstimator.MergeSortedIntervals(mergedIntervals, StringOrderComparison(stats, col));
                     foreach (var u in unioned)
                     {
                         nonNullSel += EvaluateInterval(stats, col, u, colRefs, options);
@@ -464,6 +478,42 @@ public static class SingleTableCeCalculator
             default:
                 interval = default;
                 return false;
+        }
+    }
+
+    private static Comparison<object?> StringOrderComparison(EngineStatsState stats, ColRefId colRef)
+    {
+        var columnType = stats.ColumnStats.TryGetValue(colRef, out var info) ? ColumnTypeOf(info) : null;
+        return (left, right) =>
+        {
+            if (left is not string leftText || right is not string rightText)
+            {
+                return HistogramEvaluator.CompareKeys(left, right);
+            }
+
+            return columnType is null
+                ? HistogramEvaluator.CompareKeys(left, right)
+                : EngineSqlSortOrder.CompareStrings(columnType, leftText, rightText);
+        };
+    }
+
+    private static void RequireModelledStringOrder(EngineStatsState stats, ColRefId colRef, object? low, object? high)
+    {
+        if (low is not string && high is not string)
+        {
+            return;
+        }
+
+        if (!stats.ColumnStats.TryGetValue(colRef, out var info) || ColumnTypeOf(info) is not { } type)
+        {
+            return;
+        }
+
+        if (type.Category is not (SilentScan.Core.TypeInference.SqlTypeCategory.Char or SilentScan.Core.TypeInference.SqlTypeCategory.VarChar)
+            || EngineSqlSortOrder.SortIdOf(type.Collation) is not { } sortId
+            || !EngineSqlSortOrder.IsCaseInsensitiveOrder(sortId))
+        {
+            throw new UnmodeledEstimateException("Combining string ranges on a column whose collation has no modelled sort order is not modelled in the histogram estimate.");
         }
     }
 

@@ -649,7 +649,8 @@ public sealed class CardinalityEstimatorUnitTests
         Assert.Equal(950.0, isDistinctConst, 1);
         Assert.False(FilterPredicateSubsumption.ConjunctSubsumes(
             new ColumnComparisonPredicate("N", ComparisonOperator.NotEqual, 10, IsDistinctFrom: true),
-            new ColumnNullPredicate("N", IsNotNull: true)));
+            new ColumnNullPredicate("N", IsNotNull: true),
+            tbl));
 
         var topNullRows = GroupByAndTopCardinalityEstimator.EstimateTop(1000.0, new TopSpecification(null, null, null, false, IsNullTop: true), opts160);
         Assert.Equal(100.0, topNullRows, 1);
@@ -869,7 +870,8 @@ public sealed class CardinalityEstimatorUnitTests
 
         Assert.True(FilterPredicateSubsumption.ConjunctSubsumes(
             new ColumnComparisonPredicate("A", ComparisonOperator.Equal, 1),
-            new ColumnInListPredicate("A", [1, 2])));
+            new ColumnInListPredicate("A", [1, 2]),
+            t));
 
         Assert.Throws<UnmodeledEstimateException>(() => HistogramEvaluator.InterpolateFraction("0040", "0001", "1000"));
 
@@ -1031,10 +1033,12 @@ public sealed class CardinalityEstimatorUnitTests
 
         Assert.False(FilterPredicateSubsumption.ConjunctSubsumes(
             new ColumnInListPredicate("A", [10], IsNot: true),
-            new ColumnComparisonPredicate("A", ComparisonOperator.GreaterThan, 5)));
+            new ColumnComparisonPredicate("A", ComparisonOperator.GreaterThan, 5),
+            t1));
         Assert.False(FilterPredicateSubsumption.ConjunctSubsumes(
             new ColumnComparisonPredicate("A", ComparisonOperator.NotEqual, 5, IsDistinctFrom: true),
-            new ColumnComparisonPredicate("A", ComparisonOperator.NotEqual, 5)));
+            new ColumnComparisonPredicate("A", ComparisonOperator.NotEqual, 5),
+            t1));
     }
 
     [Fact]

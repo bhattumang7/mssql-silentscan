@@ -505,6 +505,20 @@ public static class FilterCardinalityEstimator
         }
     }
 
+    private static Comparison<object?> StringOrderComparison(CatalogTable table, string columnName)
+    {
+        var columnType = ColumnTypeByName(table, columnName);
+        return (left, right) =>
+        {
+            if (left is not string leftText || right is not string rightText)
+            {
+                return HistogramEvaluator.CompareKeys(left, right);
+            }
+
+            return Engine.Cardinality.EngineSqlSortOrder.CompareStrings(columnType, leftText, rightText);
+        };
+    }
+
     private static TypeInference.SqlType? ColumnTypeByName(CatalogTable table, string columnName) =>
         table.Columns.FirstOrDefault(c => string.Equals(c.Name, columnName, StringComparison.OrdinalIgnoreCase))?.Type;
 
@@ -906,7 +920,7 @@ public static class FilterCardinalityEstimator
                 else
                 {
                     var remSel = EstimateSelectivityWithStat(table, rem, tableRows, options, statOverride: null);
-                    var subsumedStatConj = statFilterConjuncts.FirstOrDefault(sc => FilterPredicateSubsumption.ConjunctSubsumes(rem, sc));
+                    var subsumedStatConj = statFilterConjuncts.FirstOrDefault(sc => FilterPredicateSubsumption.ConjunctSubsumes(rem, sc, table));
                     if (subsumedStatConj is not null)
                     {
                         var statConjSel = EstimateSelectivityWithStat(table, subsumedStatConj, tableRows, options, statOverride: null);
@@ -1093,7 +1107,7 @@ public static class FilterCardinalityEstimator
             }
             else
             {
-                var mergedIntervals = MergeSortedIntervals(intervals);
+                var mergedIntervals = MergeSortedIntervals(intervals, StringOrderComparison(table, colName));
                 var sumSel = 0.0;
                 foreach (var mergedInterval in mergedIntervals)
                 {
@@ -1154,8 +1168,9 @@ public static class FilterCardinalityEstimator
         }
     }
 
-    internal static List<ScalarInterval> MergeSortedIntervals(List<ScalarInterval> intervals)
+    internal static List<ScalarInterval> MergeSortedIntervals(List<ScalarInterval> intervals, Comparison<object?>? compare = null)
     {
+        compare ??= HistogramEvaluator.CompareKeys;
         intervals.Sort((a, b) =>
         {
             if (a.Low is null && b.Low is null)
@@ -1173,7 +1188,7 @@ public static class FilterCardinalityEstimator
                 return 1;
             }
 
-            var cmp = HistogramEvaluator.CompareKeys(a.Low, b.Low);
+            var cmp = compare(a.Low, b.Low);
             if (cmp != 0)
             {
                 return cmp;
@@ -1192,9 +1207,9 @@ public static class FilterCardinalityEstimator
         {
             var prev = merged[^1];
             var curr = intervals[i];
-            if (IntervalsOverlapOrTouch(prev, curr))
+            if (IntervalsOverlapOrTouch(prev, curr, compare))
             {
-                merged[^1] = UnionIntervals(prev, curr);
+                merged[^1] = UnionIntervals(prev, curr, compare);
             }
             else
             {
@@ -1205,25 +1220,25 @@ public static class FilterCardinalityEstimator
         return merged;
     }
 
-    private static bool IntervalsOverlapOrTouch(ScalarInterval left, ScalarInterval right)
+    private static bool IntervalsOverlapOrTouch(ScalarInterval left, ScalarInterval right, Comparison<object?> compare)
     {
         if (left.High is null || right.Low is null)
         {
             return true;
         }
 
-        var cmp = HistogramEvaluator.CompareKeys(left.High, right.Low);
+        var cmp = compare(left.High, right.Low);
         return cmp > 0 || (cmp == 0 && (left.HighInclusive || right.LowInclusive));
     }
 
-    private static ScalarInterval UnionIntervals(ScalarInterval left, ScalarInterval right)
+    private static ScalarInterval UnionIntervals(ScalarInterval left, ScalarInterval right, Comparison<object?> compare)
     {
         if (left.High is null || right.High is null)
         {
             return new ScalarInterval(left.Low, left.LowInclusive, null, false);
         }
 
-        var cmp = HistogramEvaluator.CompareKeys(left.High, right.High);
+        var cmp = compare(left.High, right.High);
         if (cmp > 0)
         {
             return left;

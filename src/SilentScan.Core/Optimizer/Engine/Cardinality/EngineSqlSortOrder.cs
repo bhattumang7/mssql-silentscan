@@ -63,6 +63,32 @@ internal sealed class EngineSqlSortOrder
         return columnType.IsMax || columnType.Length is not { } length || literal.TrimEnd(' ').Length <= length;
     }
 
+    public static int CompareStrings(SqlType? columnType, string left, string right)
+    {
+        if (columnType is not null
+            && columnType.Category is SqlTypeCategory.Char or SqlTypeCategory.VarChar
+            && SortIdOf(columnType.Collation) is { } sortId
+            && IsCaseInsensitiveOrder(sortId)
+            && TryRawBytes(left, false, out _)
+            && TryRawBytes(right, false, out _))
+        {
+            return new SqlSortString(left, sortId).CompareTo(new SqlSortString(right, sortId));
+        }
+
+        throw new UnmodeledEstimateException("Ordering string constants on a column whose collation has no modelled sort order is not modelled.");
+    }
+
+    public static bool IsLatin1CaseInsensitiveWindowsCollation(Collation? collation)
+    {
+        if (collation is null)
+        {
+            return false;
+        }
+
+        var name = collation.Name.ToUpperInvariant();
+        return name.StartsWith("LATIN1_GENERAL_CI_", StringComparison.Ordinal);
+    }
+
     public static bool EqualityMatchesCaseInsensitiveKeyCompare(Collation? collation)
     {
         if (collation is null)

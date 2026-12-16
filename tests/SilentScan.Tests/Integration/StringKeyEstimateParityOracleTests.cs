@@ -121,6 +121,9 @@ public sealed class StringKeyEstimateParityOracleTests : IAsyncLifetime
     }
 
     [Theory]
+    [InlineData("a.VDefault > 'Dd' AND a.VDefault < 'Gg'")]
+    [InlineData("a.VDefault >= 'Dd' AND a.VDefault < 'Gg'")]
+    [InlineData("a.VDefault < 'Cc' OR a.VDefault > 'Rr'")]
     [InlineData("a.VDefault < 'Ee12abcdefghi'")]
     [InlineData("a.VDefault <= 'Ee12abcdefghi'")]
     [InlineData("a.VDefault > 'Ee12abcdefghi'")]
@@ -212,6 +215,10 @@ public sealed class StringKeyEstimateParityOracleTests : IAsyncLifetime
     [InlineData("a.VDefault = 'Ee12abcdefghi'")]
     [InlineData("a.VDefault <> 'Ee12abcdefghi'")]
     [InlineData("a.VBin2 = 'Dd'")]
+    [InlineData("a.VWinCs > 'Dd' AND a.VWinCs < 'Gg'")]
+    [InlineData("a.VBin2 > 'Dd' AND a.VBin2 < 'Gg'")]
+    [InlineData("a.VWinCi > 'Dd' AND a.VWinCi < 'Gg'")]
+    [InlineData("a.VWinCs < 'Cc' OR a.VWinCs > 'Rr'")]
     [InlineData("a.VDefault LIKE 'Dd%'")]
     [InlineData("a.VDefault LIKE 'D_1%'")]
     [InlineData("a.VDefault LIKE '%d1%'")]

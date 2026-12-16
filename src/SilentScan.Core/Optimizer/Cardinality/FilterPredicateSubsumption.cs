@@ -43,7 +43,7 @@ public static class FilterPredicateSubsumption
         var requiredConjuncts = FlattenAndConjuncts(filterPred);
         var queryConjuncts = FlattenAndConjuncts(queryPredicate);
 
-        return requiredConjuncts.All(req => queryConjuncts.Any(q => ConjunctSubsumes(q, req)));
+        return requiredConjuncts.All(req => queryConjuncts.Any(q => ConjunctSubsumes(q, req, table)));
     }
 
     public static bool TryMatchFilteredStatistics(
@@ -77,10 +77,10 @@ public static class FilterPredicateSubsumption
             for (var i = 0; i < queryConjuncts.Count; i++)
             {
                 var q = queryConjuncts[i];
-                if (ConjunctSubsumes(q, req))
+                if (ConjunctSubsumes(q, req, table))
                 {
                     matched = true;
-                    if (AreEquivalentConjuncts(q, req))
+                    if (AreEquivalentConjuncts(q, req, table))
                     {
                         consumedQueryIndices.Add(i);
                     }
@@ -106,14 +106,14 @@ public static class FilterPredicateSubsumption
         return true;
     }
 
-    public static bool ConjunctSubsumes(IFilterPredicate queryConjunct, IFilterPredicate requiredConjunct)
+    public static bool ConjunctSubsumes(IFilterPredicate queryConjunct, IFilterPredicate requiredConjunct, CatalogTable table)
     {
         return requiredConjunct switch
         {
             ColumnComparisonPredicate { IsUnknownVariable: false, ConstantValue: not null } reqCmp =>
-                ComparisonSubsumedBy(queryConjunct, reqCmp),
+                ComparisonSubsumedBy(queryConjunct, reqCmp, table),
             ColumnInListPredicate { IsNot: false, HasUnknownVariables: false } reqIn =>
-                InListSubsumedBy(queryConjunct, reqIn),
+                InListSubsumedBy(queryConjunct, reqIn, table),
             ColumnNullPredicate reqNull when queryConjunct is ColumnNullPredicate qNull
                 && string.Equals(qNull.ColumnName, reqNull.ColumnName, StringComparison.OrdinalIgnoreCase)
                 => qNull.IsNotNull == reqNull.IsNotNull,
@@ -132,14 +132,14 @@ public static class FilterPredicateSubsumption
         };
     }
 
-    private static bool AreEquivalentConjuncts(IFilterPredicate queryConjunct, IFilterPredicate requiredConjunct)
+    private static bool AreEquivalentConjuncts(IFilterPredicate queryConjunct, IFilterPredicate requiredConjunct, CatalogTable table)
     {
         if (queryConjunct is ColumnComparisonPredicate { IsUnknownVariable: false, ConstantValue: not null } qCmp
             && requiredConjunct is ColumnComparisonPredicate { IsUnknownVariable: false, ConstantValue: not null } reqCmp
             && string.Equals(qCmp.ColumnName, reqCmp.ColumnName, StringComparison.OrdinalIgnoreCase))
         {
             return qCmp.Operator == reqCmp.Operator
-                && HistogramEvaluator.CompareKeys(qCmp.ConstantValue, reqCmp.ConstantValue) == 0;
+                && Compare(table, qCmp.ColumnName, qCmp.ConstantValue, reqCmp.ConstantValue) == 0;
         }
 
         if (queryConjunct is ColumnNullPredicate qNull
@@ -153,38 +153,42 @@ public static class FilterPredicateSubsumption
             && requiredConjunct is ColumnInListPredicate { IsNot: false, HasUnknownVariables: false } reqIn
             && string.Equals(qIn.ColumnName, reqIn.ColumnName, StringComparison.OrdinalIgnoreCase))
         {
-            return qIn.Values.All(qv => qv is not null && reqIn.Values.Any(rv => rv is not null && HistogramEvaluator.CompareKeys(qv, rv) == 0))
-                && reqIn.Values.All(rv => rv is not null && qIn.Values.Any(qv => qv is not null && HistogramEvaluator.CompareKeys(qv, rv) == 0));
+            return qIn.Values.All(qv => qv is not null && reqIn.Values.Any(rv => rv is not null && Compare(table, qIn.ColumnName, qv, rv) == 0))
+                && reqIn.Values.All(rv => rv is not null && qIn.Values.Any(qv => qv is not null && Compare(table, qIn.ColumnName, qv, rv) == 0));
         }
 
         return false;
     }
 
-    private static bool InListSubsumedBy(IFilterPredicate queryConjunct, ColumnInListPredicate reqIn)
+    private static bool InListSubsumedBy(IFilterPredicate queryConjunct, ColumnInListPredicate reqIn, CatalogTable table)
     {
         if (queryConjunct is ColumnComparisonPredicate { Operator: ComparisonOperator.Equal, IsUnknownVariable: false, ConstantValue: not null } qEq
             && string.Equals(qEq.ColumnName, reqIn.ColumnName, StringComparison.OrdinalIgnoreCase))
         {
-            return reqIn.Values.Any(v => v is not null && HistogramEvaluator.CompareKeys(qEq.ConstantValue, v) == 0);
+            return reqIn.Values.Any(v => v is not null && Compare(table, qEq.ColumnName, qEq.ConstantValue, v) == 0);
         }
 
         if (queryConjunct is ColumnInListPredicate { IsNot: false, HasUnknownVariables: false } qIn
             && string.Equals(qIn.ColumnName, reqIn.ColumnName, StringComparison.OrdinalIgnoreCase)
             && qIn.Values.Count > 0)
         {
-            return qIn.Values.All(qv => qv is not null && reqIn.Values.Any(rv => rv is not null && HistogramEvaluator.CompareKeys(qv, rv) == 0));
+            return qIn.Values.All(qv => qv is not null && reqIn.Values.Any(rv => rv is not null && Compare(table, qIn.ColumnName, qv, rv) == 0));
         }
 
         return false;
     }
 
-    private static bool ComparisonSubsumedBy(IFilterPredicate queryConjunct, ColumnComparisonPredicate reqCmp)
+    private static bool ComparisonSubsumedBy(IFilterPredicate queryConjunct, ColumnComparisonPredicate reqCmp, CatalogTable table)
     {
         if (queryConjunct is ColumnComparisonPredicate { IsUnknownVariable: false, ConstantValue: not null } qCmp
             && !(qCmp.IsDistinctFrom && qCmp.Operator == ComparisonOperator.NotEqual)
             && string.Equals(qCmp.ColumnName, reqCmp.ColumnName, StringComparison.OrdinalIgnoreCase))
         {
-            var cmp = HistogramEvaluator.CompareKeys(qCmp.ConstantValue, reqCmp.ConstantValue);
+            if (Compare(table, qCmp.ColumnName, qCmp.ConstantValue, reqCmp.ConstantValue) is not { } cmp)
+            {
+                return false;
+            }
+
             return reqCmp.Operator switch
             {
                 ComparisonOperator.Equal => qCmp.Operator == ComparisonOperator.Equal && cmp == 0,
@@ -207,8 +211,12 @@ public static class FilterPredicateSubsumption
         if (queryConjunct is ColumnBetweenPredicate { IsUnknownVariable: false, LowValue: not null, HighValue: not null } qBtw
             && string.Equals(qBtw.ColumnName, reqCmp.ColumnName, StringComparison.OrdinalIgnoreCase))
         {
-            var cmpLow = HistogramEvaluator.CompareKeys(qBtw.LowValue, reqCmp.ConstantValue);
-            var cmpHigh = HistogramEvaluator.CompareKeys(qBtw.HighValue, reqCmp.ConstantValue);
+            if (Compare(table, qBtw.ColumnName, qBtw.LowValue, reqCmp.ConstantValue) is not { } cmpLow
+                || Compare(table, qBtw.ColumnName, qBtw.HighValue, reqCmp.ConstantValue) is not { } cmpHigh)
+            {
+                return false;
+            }
+
             return reqCmp.Operator switch
             {
                 ComparisonOperator.GreaterThan => cmpLow > 0 || (cmpLow == 0 && !qBtw.LowInclusive),
@@ -224,9 +232,42 @@ public static class FilterPredicateSubsumption
             && string.Equals(qIn.ColumnName, reqCmp.ColumnName, StringComparison.OrdinalIgnoreCase))
         {
             return qIn.Values.All(v => v is not null
-                && ComparisonSubsumedBy(new ColumnComparisonPredicate(qIn.ColumnName, ComparisonOperator.Equal, v), reqCmp));
+                && ComparisonSubsumedBy(new ColumnComparisonPredicate(qIn.ColumnName, ComparisonOperator.Equal, v), reqCmp, table));
         }
 
         return false;
+    }
+
+    private static int? Compare(CatalogTable table, string columnName, object? left, object? right)
+    {
+        if (left is string leftText && right is string rightText)
+        {
+            var type = table.FindColumn(columnName)?.Type;
+            if (type is not null
+                && type.Category is SilentScan.Core.TypeInference.SqlTypeCategory.Char or SilentScan.Core.TypeInference.SqlTypeCategory.VarChar
+                && Engine.Cardinality.EngineSqlSortOrder.SortIdOf(type.Collation) is { } sortId
+                && Engine.Cardinality.EngineSqlSortOrder.IsCaseInsensitiveOrder(sortId)
+                && Engine.Cardinality.EngineSqlSortOrder.TryRawBytes(leftText, false, out _)
+                && Engine.Cardinality.EngineSqlSortOrder.TryRawBytes(rightText, false, out _))
+            {
+                return new Engine.Cardinality.SqlSortString(leftText, sortId).CompareTo(new Engine.Cardinality.SqlSortString(rightText, sortId));
+            }
+
+            if (type is not null
+                && Engine.Cardinality.EngineSqlSortOrder.IsLatin1CaseInsensitiveWindowsCollation(type.Collation)
+                && string.Equals(leftText, rightText, StringComparison.OrdinalIgnoreCase))
+            {
+                return 0;
+            }
+
+            throw new Engine.Cardinality.UnmodeledEstimateException("Comparing string constants on a column whose collation has no modelled sort order is not modelled.");
+        }
+
+        if (left is string || right is string)
+        {
+            return null;
+        }
+
+        return HistogramEvaluator.CompareKeys(left, right);
     }
 }
