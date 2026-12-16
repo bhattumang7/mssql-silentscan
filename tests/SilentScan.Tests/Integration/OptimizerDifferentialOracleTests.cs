@@ -284,7 +284,9 @@ public sealed class OptimizerDifferentialOracleTests : IAsyncLifetime
 
         var badConvertSql = "SELECT Code, SaleId FROM dbo.Sales WHERE Code = 42 OPTION (MAXDOP 1);";
         var badConvertModel = CascadesEngine.Optimize(ParseSelect(badConvertSql), catalog, ceOpts, costCtx, registry);
-        Assert.NotEqual(PhysicalOperatorKind.IndexSeek, badConvertModel.Plan!.Kind);
+        Assert.True(badConvertModel.IsUnmodeled);
+        Assert.Null(badConvertModel.Plan);
+        Assert.Contains("implicit conversion", badConvertModel.UnmodeledReason, StringComparison.Ordinal);
         Assert.Contains("Scan", await GetRootPhysicalOpAsync(badConvertSql), StringComparison.OrdinalIgnoreCase);
 
         var ivSql = "SELECT RegionId, RowCnt FROM dbo.vw_SalesByRegion WITH (NOEXPAND) WHERE RegionId = 3 OPTION (MAXDOP 1);";
