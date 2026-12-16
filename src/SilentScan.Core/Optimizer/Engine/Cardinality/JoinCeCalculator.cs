@@ -716,31 +716,33 @@ public static class JoinCeCalculator
     private static bool TryIntervalElements(ConstraintDomain domain, out IReadOnlyList<IntervalElement>? elements)
     {
         elements = null;
-        if (domain.Intervals.Count != 1)
+        if (domain.Intervals.Count == 0)
         {
             return false;
         }
 
-        var interval = domain.Intervals[0];
         var list = new List<IntervalElement>();
-        if (!interval.Low.IsNegativeInfinity)
+        foreach (var interval in domain.Intervals)
         {
-            if (!TryIntegerBound(interval.Low, out var low))
+            if (!interval.Low.IsNegativeInfinity)
             {
-                return false;
+                if (!TryIntegerBound(interval.Low, out var low))
+                {
+                    return false;
+                }
+
+                list.Add(new IntervalElement(low, interval.Low.IsInclusive ? EngineHistogramIntervalFilter.GreaterThanOrEqual : EngineHistogramIntervalFilter.GreaterThan));
             }
 
-            list.Add(new IntervalElement(low, interval.Low.IsInclusive ? EngineHistogramIntervalFilter.GreaterThanOrEqual : EngineHistogramIntervalFilter.GreaterThan));
-        }
-
-        if (!interval.High.IsPositiveInfinity)
-        {
-            if (!TryIntegerBound(interval.High, out var high))
+            if (!interval.High.IsPositiveInfinity)
             {
-                return false;
-            }
+                if (!TryIntegerBound(interval.High, out var high))
+                {
+                    return false;
+                }
 
-            list.Add(new IntervalElement(high, interval.High.IsInclusive ? EngineHistogramIntervalFilter.LessThanOrEqual : EngineHistogramIntervalFilter.LessThan));
+                list.Add(new IntervalElement(high, interval.High.IsInclusive ? EngineHistogramIntervalFilter.LessThanOrEqual : EngineHistogramIntervalFilter.LessThan));
+            }
         }
 
         elements = list;
@@ -769,11 +771,6 @@ public static class JoinCeCalculator
         side.IsFilteredLeaf
         && side.RowCount < side.BaseRowCount - 0.5
         && !HullImplies(side.Constraints.GetDomain(sideCol), other.Constraints.GetDomain(otherCol));
-
-    private static bool HasMultiIntervalFilter(EngineStatsState side, ColRefId sideCol) =>
-        side.IsFilteredLeaf
-        && side.RowCount < side.BaseRowCount - 0.5
-        && side.Constraints.GetDomain(sideCol).Intervals.Count > 1;
 
     private static bool HullImplies(ConstraintDomain side, ConstraintDomain other)
     {
@@ -831,11 +828,6 @@ public static class JoinCeCalculator
             && (leftStats.ParameterBoundColumns.Contains(pred.LeftCol) || rightStats.ParameterBoundColumns.Contains(pred.RightCol)))
         {
             throw new UnmodeledEstimateException("A variable or parameter bound on an equality join column is pushed to the other side's input, which is not modelled.");
-        }
-
-        if (HasMultiIntervalFilter(leftStats, pred.LeftCol) || HasMultiIntervalFilter(rightStats, pred.RightCol))
-        {
-            throw new UnmodeledEstimateException("A filter with several separate ranges on a join column is not modelled in the join histogram walk.");
         }
 
         var filteringJoin = actualKind is JoinKind.LeftSemi or JoinKind.RightSemi or JoinKind.LeftAntiSemi or JoinKind.RightAntiSemi;

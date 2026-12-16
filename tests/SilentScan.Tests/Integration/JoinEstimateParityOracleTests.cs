@@ -414,16 +414,22 @@ public sealed class JoinEstimateParityOracleTests : IAsyncLifetime
     [Theory]
     [InlineData("SELECT 1 AS c FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE a.X IN (5, 7, 150) AND b.Z < 5", true, 57.2)]
     [InlineData("SELECT 1 AS c FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE a.X IN (5, 7, 150) AND b.Z < 5", false, 52.67)]
-    public async Task FilteredJoinOnMultiRangeJoinColumnIsDeclined(string sql, bool assumeJoinPredicateDependsOnFilters, double recordedServerRows)
+    [InlineData("SELECT 1 AS c FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE (a.X BETWEEN 3 AND 9 OR a.X BETWEEN 100 AND 120) AND b.Z < 5", true, 0.0)]
+    [InlineData("SELECT 1 AS c FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE (a.X BETWEEN 3 AND 9 OR a.X BETWEEN 100 AND 120) AND b.Z < 5", false, 0.0)]
+    public async Task FilteredJoinOnMultiRangeJoinColumnMatchesServer(string sql, bool assumeJoinPredicateDependsOnFilters, double recordedServerRows)
     {
         var connStr = Options.BuildConnectionString(_databaseName);
         var catalog = await new LiveCatalogReader(connStr).ReadAsync();
         var hint = assumeJoinPredicateDependsOnFilters ? ", USE HINT('ASSUME_JOIN_PREDICATE_DEPENDS_ON_FILTERS')" : string.Empty;
         var server = await ServerRowsAsync(connStr, $"{sql} OPTION (RECOMPILE{hint});");
-        Assert.InRange(server, recordedServerRows * 0.97, recordedServerRows * 1.03);
+        if (recordedServerRows > 0.0)
+        {
+            Assert.InRange(server, recordedServerRows * 0.97, recordedServerRows * 1.03);
+        }
+
         var model = CardinalityModelOptions.New(170) with { AssumeJoinPredicateDependsOnFilters = assumeJoinPredicateDependsOnFilters };
-        var declined = Assert.Throws<InvalidOperationException>(() => OurJoinRows(sql, catalog, model));
-        Assert.Contains("several separate ranges", declined.Message);
+        var ours = OurJoinRows(sql, catalog, model);
+        Assert.InRange(ours, server * 0.97 - 0.01, server * 1.03 + 0.01);
     }
 
     private async Task AssertFilteredJoinMatchesServer(string sql, bool assumeJoinPredicateDependsOnFilters)
