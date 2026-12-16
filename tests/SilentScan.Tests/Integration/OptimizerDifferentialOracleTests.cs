@@ -350,6 +350,12 @@ public sealed class OptimizerDifferentialOracleTests : IAsyncLifetime
             "SELECT o.OrderId, r.RegionName FROM dbo.Orders o LEFT OUTER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode WHERE o.RegionCode = 7 OPTION (MAXDOP 1);",
             "SELECT o.OrderId, r.RegionName FROM dbo.Orders o INNER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode WHERE r.RegionCode = 3 OPTION (MAXDOP 1);",
             "SELECT o.OrderId, r.RegionName FROM dbo.Orders o INNER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode WHERE o.RegionCode BETWEEN 5 AND 5 OPTION (MAXDOP 1);",
+            "SELECT o.OrderId, r.RegionName FROM dbo.Orders o LEFT OUTER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode AND r.RegionCode = 2 OPTION (MAXDOP 1);",
+            "SELECT o.OrderId, r.RegionName FROM dbo.Orders o INNER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode WHERE o.RegionCode = 4 AND r.RegionCode = 4 OPTION (MAXDOP 1);",
+            "SELECT o.OrderId, r.RegionName FROM dbo.Orders o INNER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode WHERE o.RegionCode IN (6) OPTION (MAXDOP 1);",
+            "SELECT o.OrderId, r.RegionName FROM dbo.Orders o INNER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode AND o.OrderId = r.RegionCode WHERE o.RegionCode = 1 OPTION (MAXDOP 1);",
+            "SELECT o.OrderId FROM dbo.Orders o WHERE o.RegionCode = 1 AND EXISTS (SELECT 1 FROM dbo.Regions r WHERE r.RegionCode = o.RegionCode) OPTION (MAXDOP 1);",
+            "SELECT o.OrderId FROM dbo.Orders o WHERE o.RegionCode = 1 AND NOT EXISTS (SELECT 1 FROM dbo.Regions r WHERE r.RegionCode = o.RegionCode) OPTION (MAXDOP 1);",
         };
 
         foreach (var sql in pinnedShapes)
@@ -358,8 +364,7 @@ public sealed class OptimizerDifferentialOracleTests : IAsyncLifetime
             var model = CascadesEngine.Optimize(ParseSelect(sql), catalog, ceOpts, costCtx, registry);
             Assert.False(model.IsUnmodeled);
             var signature = model.Plan!.Signature();
-            Assert.DoesNotContain("Hash", signature, StringComparison.OrdinalIgnoreCase);
-            Assert.DoesNotContain("Merge", signature, StringComparison.OrdinalIgnoreCase);
+            Assert.True(!signature.Contains("Hash", StringComparison.OrdinalIgnoreCase) && !signature.Contains("Merge", StringComparison.OrdinalIgnoreCase), sql + " => " + signature);
         }
 
         var unpinnedSql = "SELECT o.OrderId, r.RegionName FROM dbo.Orders o INNER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode WHERE o.RegionCode <= 10 OPTION (MAXDOP 1);";

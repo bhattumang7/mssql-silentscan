@@ -11,12 +11,44 @@ public static class JoinEquiKeyAvailability
         ArgumentNullException.ThrowIfNull(left);
         ArgumentNullException.ThrowIfNull(right);
 
-        return join.Predicates.Any(p =>
-            p.Operator == ComparisonOperator.Equal
-            && !IsPointBound(left, p.LeftCol)
-            && !IsPointBound(right, p.LeftCol)
-            && !IsPointBound(left, p.RightCol)
-            && !IsPointBound(right, p.RightCol));
+        var equalities = join.Predicates.Where(p => p.Operator == ComparisonOperator.Equal).ToList();
+        var parent = new Dictionary<ColRefId, ColRefId>();
+        foreach (var predicate in equalities)
+        {
+            Union(parent, predicate.LeftCol, predicate.RightCol);
+        }
+
+        var pinnedRoots = new HashSet<ColRefId>();
+        foreach (var column in parent.Keys.ToList())
+        {
+            if (IsPointBound(left, column) || IsPointBound(right, column))
+            {
+                pinnedRoots.Add(Find(parent, column));
+            }
+        }
+
+        return equalities.Any(p => !pinnedRoots.Contains(Find(parent, p.LeftCol)));
+    }
+
+    private static ColRefId Find(Dictionary<ColRefId, ColRefId> parent, ColRefId column)
+    {
+        if (!parent.TryGetValue(column, out var up))
+        {
+            parent[column] = column;
+            return column;
+        }
+
+        return up.Equals(column) ? column : parent[column] = Find(parent, up);
+    }
+
+    private static void Union(Dictionary<ColRefId, ColRefId> parent, ColRefId a, ColRefId b)
+    {
+        var rootA = Find(parent, a);
+        var rootB = Find(parent, b);
+        if (!rootA.Equals(rootB))
+        {
+            parent[rootA] = rootB;
+        }
     }
 
     private static bool IsPointBound(EngineGroup group, ColRefId column)
