@@ -116,7 +116,8 @@ public sealed class OptimizerEnvironmentEngineFactOracleTests : OracleTestFixtur
     public async Task LevelHint_OnlyTheHonouredSetPinsTheLevelAndTheRestIsRejected()
     {
         await SetLevelAsync(160);
-        var environment = OptimizerEnvironment.From(await ReadCatalogAsync());
+        var catalog = await ReadCatalogAsync();
+        var environment = OptimizerEnvironment.From(catalog);
         var failures = new List<string>();
         foreach (var hinted in UnhonouredLevels.Concat(HonouredLevels))
         {
@@ -124,13 +125,28 @@ public sealed class OptimizerEnvironmentEngineFactOracleTests : OracleTestFixtur
             var model = environment.ForStatement(StatementHints.ParseHintText(clause)!);
             var honoured = HonouredLevels.Contains(hinted);
             var rejected = await IsRejectedAsync(Probe + clause);
-            if (rejected == honoured || model.PinsOptimizerLevel != honoured || (honoured && model.OptimizerLevel != hinted) || (!honoured && model.OptimizerLevel != 160))
+            var expectedLevel = honoured ? Math.Min(hinted, catalog.EngineMajorVersion!.Value * 10) : 160;
+            if (rejected == honoured || model.PinsOptimizerLevel != honoured || model.OptimizerLevel != expectedLevel)
             {
                 failures.Add($"hint {hinted}: engine rejected {rejected}, model pins {model.PinsOptimizerLevel}, level {model.OptimizerLevel}");
             }
         }
 
         Assert.True(failures.Count == 0, string.Join('\n', failures));
+    }
+
+    [Theory]
+    [InlineData(110)]
+    [InlineData(130)]
+    public async Task LatestLevelHint_IsCappedAtTheLatestLevelOfTheEngine(int databaseLevel)
+    {
+        await SetLevelAsync(databaseLevel);
+        var catalog = await ReadCatalogAsync();
+        var clause = " OPTION (USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_170'))";
+        var model = OptimizerEnvironment.From(catalog).ForStatement(StatementHints.ParseHintText(clause)!);
+        var observed = ModelVersionOf(await PlanInSessionAsync(string.Empty, Probe + clause));
+        Assert.Equal(observed, model.CardinalityEstimationModelVersion?.ToString(CultureInfo.InvariantCulture));
+        Assert.Equal(Math.Min(170, catalog.EngineMajorVersion!.Value * 10), model.OptimizerLevel);
     }
 
     private async Task<bool> IsRejectedAsync(string probe)

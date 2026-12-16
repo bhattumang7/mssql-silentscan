@@ -10,6 +10,8 @@ internal static class StatementHints
 
     private const int QueryOptimizerHotfixesTraceFlag = 4199;
 
+    private const int EngineMajorVersionToLevelFactor = 10;
+
     private static readonly int[] HonouredCompatibilityLevels = [100, 110, 120, 130, 140, 150, 160, 170];
 
     public static bool UsesHint(IList<OptimizerHint> hints, string hintName) =>
@@ -93,12 +95,11 @@ internal static class StatementHints
             .SelectMany(hint => hint.Pairs)
             .Any(pair => pair.Value is null || string.Equals(pair.Variable.Name, parameterName, StringComparison.OrdinalIgnoreCase));
 
-    public static int? CompatibilityLevelOverride(IList<OptimizerHint> hints, int? engineMaximumLevel = null) =>
+    public static int? CompatibilityLevelOverride(IList<OptimizerHint> hints, int? engineMajorVersion = null) =>
         UseHints(hints)
             .Select(ParseCompatibilityLevel)
-            .Where(level => level is { } value
-                && HonouredCompatibilityLevels.Contains(value)
-                && (engineMaximumLevel is not { } maximum || value <= maximum))
+            .Where(level => level is { } value && HonouredCompatibilityLevels.Contains(value))
+            .Select(level => engineMajorVersion is { } major ? Math.Min(level!.Value, major * EngineMajorVersionToLevelFactor) : level)
             .Min();
 
     private static IEnumerable<string> UseHints(IList<OptimizerHint> hints) =>

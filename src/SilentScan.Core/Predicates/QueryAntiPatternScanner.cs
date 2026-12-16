@@ -1207,7 +1207,8 @@ public static class QueryAntiPatternScanner
                 _tableVariableNames,
                 temps.Written,
                 env.IgnoresStatementPins,
-                env.GlobalTraceFlags?.Contains(11041) == true);
+                env.GlobalTraceFlags?.Contains(11041) == true,
+                env.EngineMajorVersion);
             node.Statement.Accept(collector);
 
             foreach (var read in readSites
@@ -1273,7 +1274,8 @@ public static class QueryAntiPatternScanner
             HashSet<string> knownTableVariables,
             HashSet<string> writtenTempTables,
             bool ignoresStatementPins,
-            bool levelHintDisabled) : TSqlFragmentVisitor
+            bool levelHintDisabled,
+            int? engineMajorVersion) : TSqlFragmentVisitor
         {
             private int _recompileDepth;
             private int? _hintedLevel;
@@ -1343,7 +1345,7 @@ public static class QueryAntiPatternScanner
                 var enclosingOn = _hintedOn;
                 if (!ignoresStatementPins)
                 {
-                    _hintedLevel = (!levelHintDisabled ? StatementHints.CompatibilityLevelOverride(statement.OptimizerHints) : null) ?? enclosingLevel;
+                    _hintedLevel = (!levelHintDisabled ? StatementHints.CompatibilityLevelOverride(statement.OptimizerHints, engineMajorVersion) : null) ?? enclosingLevel;
                     _hintedOff = enclosingOff || StatementHints.UsesHint(statement.OptimizerHints, "DISABLE_DEFERRED_COMPILATION_TV");
                     _hintedOn = enclosingOn || HintsDeferredCompilationOn(statement);
                 }

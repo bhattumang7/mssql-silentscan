@@ -78,7 +78,7 @@ public static class EngineCostingPipeline
             return EngineNonParallelReason.ClrScalarUdfWithDataAccess;
         }
 
-        var effectiveCompatLevel = StatementHints.CompatibilityLevelOverride(hintList) ?? ctx.CompatibilityLevel;
+        var effectiveCompatLevel = StatementHints.CompatibilityLevelOverride(hintList, catalog.EngineMajorVersion) ?? ctx.CompatibilityLevel;
         var hasTf11042 = traceFlags.Contains(11042) || (catalog.EnabledGlobalTraceFlags?.Contains(11042) ?? false);
         if (TreeContainsNonParallelIntrinsic(root, catalog, effectiveCompatLevel, hasTf11042))
         {
