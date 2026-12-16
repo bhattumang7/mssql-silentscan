@@ -83,6 +83,7 @@ public static class EngineHistogramCalculator
             || !EngineHistogramIntervalFilter.TryFilter(histogram, elements, options.EffectiveCompatibilityLevel, out var filtered)
             || filtered is null
             || filtered.TotalRows <= 0.0
+            || filtered.NullRows > 0.0
             || tableRows <= 0.0
             || Math.Abs(histogram.TotalRows - tableRows) > 0.5)
         {

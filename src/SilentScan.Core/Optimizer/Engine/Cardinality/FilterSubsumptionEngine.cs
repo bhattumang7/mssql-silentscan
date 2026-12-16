@@ -74,7 +74,7 @@ public static class FilterSubsumptionEngine
             return preds;
         }
 
-        var hasNullRejecting = preds.Any(p => p.IsNullRejecting(colRef));
+        var hasNullRejecting = preds.Any(p => p is not ScaLike and not ScaIsNull { IsNotNull: true } && p.IsNullRejecting(colRef));
         var filtered = new List<ScalarOp>(preds.Count);
         foreach (var p in preds)
         {
@@ -127,7 +127,7 @@ public static class FilterSubsumptionEngine
                 }
 
                 var otherDom = ConstraintProperty.ExtractFromScalar(filtered[j]);
-                if (cand is not ScaLike && otherDom.Domains.Count > 0 && candDom.Domains.Count > 0 && otherDom.Implies(candDom)
+                if (cand is not ScaLike && filtered[j] is not ScaLike && otherDom.Domains.Count > 0 && candDom.Domains.Count > 0 && otherDom.Implies(candDom)
                     && (!candDom.Implies(otherDom) || j < i))
                 {
                     subsumedByOther = true;

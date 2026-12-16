@@ -19,7 +19,6 @@ public static class SingleTableCeCalculator
         ArgumentNullException.ThrowIfNull(colRefs);
         ArgumentNullException.ThrowIfNull(options);
 
-        RequireNoNullCheckBesideStringSummary(inputStats, predicate);
         var normalized = FilterSubsumptionEngine.Normalize(predicate, inputStats.Constraints, equivalences);
         if (normalized.IsContradiction)
         {
@@ -71,7 +70,6 @@ public static class SingleTableCeCalculator
         ArgumentNullException.ThrowIfNull(colRefs);
         ArgumentNullException.ThrowIfNull(options);
 
-        RequireNoNullCheckBesideStringSummary(stats, predicate);
         var normalized = FilterSubsumptionEngine.Normalize(predicate, stats.Constraints);
         if (normalized.IsContradiction)
         {
@@ -101,7 +99,7 @@ public static class SingleTableCeCalculator
             return EvaluateSingle(stats, conjuncts[0], colRefs, options, fullPredicate);
         }
 
-        var summaryGroups = FindStringSummaryGroups(stats, conjuncts);
+        var summaryGroups = FindStringSummaryGroups(stats, conjuncts, isAnd: true);
         var rangeGroups = GroupRangeConjuncts(stats, conjuncts);
         foreach (var group in rangeGroups.Values)
         {
@@ -506,7 +504,7 @@ public static class SingleTableCeCalculator
             return EvaluateSingle(stats, arms[0], colRefs, options);
         }
 
-        var summaryGroups = FindStringSummaryGroups(stats, arms);
+        var summaryGroups = FindStringSummaryGroups(stats, arms, isAnd: false);
         var inValuesByCol = new Dictionary<ColRefId, List<object>>();
         var intervalsByCol = new Dictionary<ColRefId, List<FilterCardinalityEstimator.ScalarInterval>>();
         var isNullCols = new HashSet<ColRefId>();
@@ -1169,20 +1167,6 @@ public static class SingleTableCeCalculator
             : sel;
     }
 
-    private static void RequireNoNullCheckBesideStringSummary(EngineStatsState stats, ScalarOp predicate)
-    {
-        var conjuncts = new List<ScalarOp>();
-        ScalarOp.CollectConjuncts(predicate, conjuncts);
-        foreach (var conjunct in conjuncts)
-        {
-            if (TryGetStringSummaryTerm(stats, conjunct, out var term)
-                && conjuncts.Any(other => other is ScaIsNull { Child: ScaColRef nullChecked } && nullChecked.ColRef.Equals(term.Column)))
-            {
-                throw new UnmodeledEstimateException("A null check beside a pattern predicate over a string summary is combined by the engine's residual-conjunct planner, which is not modelled.");
-            }
-        }
-    }
-
     private readonly record struct StringSummaryTerm(ColRefId Column, string Pattern, bool Negated);
 
     private static bool TryGetStringSummaryTerm(EngineStatsState stats, ScalarOp predicate, out StringSummaryTerm term)
@@ -1208,7 +1192,7 @@ public static class SingleTableCeCalculator
         return true;
     }
 
-    private static Dictionary<int, List<int>> FindStringSummaryGroups(EngineStatsState stats, IReadOnlyList<ScalarOp> predicates)
+    private static Dictionary<int, List<int>> FindStringSummaryGroups(EngineStatsState stats, IReadOnlyList<ScalarOp> predicates, bool isAnd)
     {
         var byColumn = new Dictionary<ColRefId, List<int>>();
         for (var i = 0; i < predicates.Count; i++)
@@ -1230,7 +1214,9 @@ public static class SingleTableCeCalculator
         {
             for (var j = 0; j < predicates.Count; j++)
             {
-                if (!members.Contains(j) && predicates[j].UsedColRefs().Contains(column))
+                if (!members.Contains(j)
+                    && predicates[j].UsedColRefs().Contains(column)
+                    && !IsIndependentCompanionOfStringSummary(stats, predicates[j], column, predicates, members, isAnd))
                 {
                     throw new UnmodeledEstimateException("A pattern predicate over a string summary is combined with another predicate on the same column, which is not modelled.");
                 }
@@ -1248,6 +1234,107 @@ public static class SingleTableCeCalculator
         }
 
         return result;
+    }
+
+    private static string LiteralPrefix(string pattern)
+    {
+        var end = pattern.IndexOfAny(['%', '_', '[']);
+        return end < 0 ? pattern : pattern[..end];
+    }
+
+    private static bool IsIndependentCompanionOfStringSummary(
+        EngineStatsState stats,
+        ScalarOp companion,
+        ColRefId column,
+        IReadOnlyList<ScalarOp> predicates,
+        List<int> members,
+        bool isAnd)
+    {
+        var info = stats.ColumnStats[column];
+        if (!EngineStringSummary.IsSupportedColumn(ColumnTypeOf(info), out var sortId) || !EngineSqlSortOrder.TryGet(sortId, out var order))
+        {
+            return false;
+        }
+
+        var prefixes = members
+            .Select(member => TryGetStringSummaryTerm(stats, predicates[member], out var term) && !term.Negated ? LiteralPrefix(term.Pattern) : string.Empty)
+            .Where(prefix => prefix.Length > 0)
+            .ToList();
+
+        bool OutsideEveryPrefix(string constant, bool lowerBound, bool upperBound, bool strictUpper = false)
+        {
+            if (!EngineSqlSortOrder.TryRawBytes(constant, false, out var constantBytes))
+            {
+                return true;
+            }
+
+            foreach (var prefix in prefixes)
+            {
+                EngineSqlSortOrder.TryRawBytes(prefix, false, out var prefixBytes);
+                var head = constantBytes.Length >= prefixBytes.Length ? constantBytes[..prefixBytes.Length] : constantBytes;
+                var relation = order.CompareStrings(head, prefixBytes);
+                if (relation == 0 && constantBytes.Length >= prefixBytes.Length)
+                {
+                    if (strictUpper && constantBytes.Length == prefixBytes.Length)
+                    {
+                        return true;
+                    }
+
+                    continue;
+                }
+
+                if (lowerBound && !upperBound && relation < 0)
+                {
+                    continue;
+                }
+
+                if (upperBound && !lowerBound && relation > 0)
+                {
+                    continue;
+                }
+
+                return true;
+            }
+
+            return false;
+        }
+
+        switch (companion)
+        {
+            case ScaIsNull { Child: ScaColRef, IsNotNull: true }:
+                return true;
+            case ScaIsNull { Child: ScaColRef }:
+                return !isAnd;
+            case ScaComp { IsNullSafe: false } comparison:
+            {
+                var (constant, op) = comparison switch
+                {
+                    { Left: ScaColRef, Right: ScaConst { IsNull: false, Value: string value } } => (value, comparison.Operator),
+                    { Left: ScaConst { IsNull: false, Value: string value }, Right: ScaColRef } => (value, ScalarOp.FlipComparison(comparison.Operator)),
+                    _ => (null, comparison.Operator),
+                };
+                if (constant is null)
+                {
+                    return false;
+                }
+
+                if (!isAnd || op == ComparisonOperator.NotEqual)
+                {
+                    return EngineSqlSortOrder.TryRawBytes(constant, false, out _);
+                }
+
+                var lower = op is ComparisonOperator.GreaterThan or ComparisonOperator.GreaterThanOrEqual or ComparisonOperator.Equal;
+                var upper = op is ComparisonOperator.LessThan or ComparisonOperator.LessThanOrEqual or ComparisonOperator.Equal;
+                return !OutsideEveryPrefix(constant, lower, upper, op == ComparisonOperator.LessThan);
+            }
+
+            case ScaBetween { IsNot: false, Column: ScaColRef, Low: ScaConst { IsNull: false, Value: string low }, High: ScaConst { IsNull: false, Value: string high } }:
+                return !isAnd
+                    ? EngineSqlSortOrder.TryRawBytes(low, false, out _) && EngineSqlSortOrder.TryRawBytes(high, false, out _)
+                    : !OutsideEveryPrefix(low, true, false) && !OutsideEveryPrefix(high, false, true);
+            default:
+                return false;
+        }
     }
 
     private static double EvaluateStringSummaryGroup(EngineStatsState stats, IReadOnlyList<ScalarOp> predicates, List<int> members, bool isAnd)
