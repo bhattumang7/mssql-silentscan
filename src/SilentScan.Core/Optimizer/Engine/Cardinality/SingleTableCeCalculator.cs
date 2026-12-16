@@ -353,6 +353,16 @@ public static class SingleTableCeCalculator
 
                 list.Add(interval);
             }
+            else if (TryExtractConjunctionInterval(stats, arm, out var conjunctionCol, out var conjunctionInterval))
+            {
+                if (!intervalsByCol.TryGetValue(conjunctionCol, out var conjunctionList))
+                {
+                    conjunctionList = [];
+                    intervalsByCol[conjunctionCol] = conjunctionList;
+                }
+
+                conjunctionList.Add(conjunctionInterval);
+            }
             else if (arm is ScaInList { IsNot: false, Column: ScaColRef inCol } inList
                 && inList.Values.All(v => v is ScaConst { IsNull: false, Value: not null }))
             {
@@ -453,6 +463,58 @@ public static class SingleTableCeCalculator
         }
 
         return FilterCardinalityEstimator.CombineOr(armSelectivities, options);
+    }
+
+    private static bool TryExtractConjunctionInterval(
+        EngineStatsState stats,
+        ScalarOp arm,
+        out ColRefId colRef,
+        out FilterCardinalityEstimator.ScalarInterval interval)
+    {
+        colRef = default;
+        interval = default;
+        if (arm is not ScaLogical { Operator: LogicalBoolOp.And } and || and.Children.Count < 2)
+        {
+            return false;
+        }
+
+        FilterCardinalityEstimator.ScalarInterval? merged = null;
+        ColRefId? column = null;
+        foreach (var child in and.Children)
+        {
+            if (!TryExtractConstantInterval(child, out var childCol, out var childInterval))
+            {
+                return false;
+            }
+
+            if (column is { } existing && !existing.Equals(childCol))
+            {
+                return false;
+            }
+
+            column = childCol;
+            merged = merged is { } current
+                ? IntersectIntervals(current, childInterval, StringOrderComparison(stats, childCol))
+                : childInterval;
+        }
+
+        if (column is not { } resolved || merged is not { } result)
+        {
+            return false;
+        }
+
+        if (result.Low is not null && result.High is not null)
+        {
+            var order = StringOrderComparison(stats, resolved)(result.Low, result.High);
+            if (order > 0 || (order == 0 && !(result.LowInclusive && result.HighInclusive)))
+            {
+                return false;
+            }
+        }
+
+        colRef = resolved;
+        interval = result;
+        return true;
     }
 
     private static bool TryExtractConstantInterval(ScalarOp expr, out ColRefId colRef, out FilterCardinalityEstimator.ScalarInterval interval)
