@@ -141,6 +141,27 @@ public sealed class HistogramJoinWalkOracleTests : IAsyncLifetime
         await FilteredEstimateMatchesServer(name, sql, assumeJoinPredicateDependsOnFilters);
     }
 
+    public static TheoryData<string, string, bool> MultiEdgeQueries()
+    {
+        var data = new TheoryData<string, string, bool>();
+        foreach (var hint in new[] { false, true })
+        {
+            var tag = hint ? "hint" : "plain";
+            data.Add($"inner two equalities {tag}", "SELECT 1 AS c FROM dbo.FlA a INNER JOIN dbo.FlB b ON a.K = b.K AND a.Z = b.Z", hint);
+            data.Add($"semi two equalities {tag}", "SELECT 1 AS c FROM dbo.FlA a WHERE EXISTS (SELECT 1 FROM dbo.FlB b WHERE a.K = b.K AND a.Z = b.Z)", hint);
+            data.Add($"anti two equalities {tag}", "SELECT 1 AS c FROM dbo.FlA a WHERE NOT EXISTS (SELECT 1 FROM dbo.FlB b WHERE a.K = b.K AND a.Z = b.Z)", hint);
+        }
+
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(MultiEdgeQueries))]
+    public async Task MultiEdgeEstimateMatchesServer(string name, string sql, bool assumeJoinPredicateDependsOnFilters)
+    {
+        await FilteredEstimateMatchesServer(name, sql, assumeJoinPredicateDependsOnFilters);
+    }
+
 
     [Theory]
     [MemberData(nameof(FilteredQueries))]
