@@ -19,8 +19,15 @@ public static class EngineHistogramCalculator
         object? high,
         bool highInclusive,
         double tableRows,
-        CardinalityModelOptions options) =>
-        HistogramEvaluator.EvaluateInterval(stat, low, lowInclusive, high, highInclusive, tableRows, options);
+        CardinalityModelOptions options)
+    {
+        if (low is string || high is string)
+        {
+            throw new UnmodeledEstimateException("A range or prefix predicate on a string column is not modelled in the histogram estimate.");
+        }
+
+        return HistogramEvaluator.EvaluateInterval(stat, low, lowInclusive, high, highInclusive, tableRows, options);
+    }
 
     public static double EvaluateNullCheck(CatalogStatisticsInfo stat, bool isNotNull, double tableRows)
     {

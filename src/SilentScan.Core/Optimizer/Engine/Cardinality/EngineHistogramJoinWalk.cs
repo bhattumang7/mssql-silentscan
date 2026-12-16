@@ -90,6 +90,11 @@ internal sealed class WalkHistogram
 
     public double TotalDistinctUpper { get; }
 
+    public WalkHistogram WithoutNulls() =>
+        NullRows > 0.0
+            ? new WalkHistogram(MinKey, MinDensity, MinDistinct, MinDistinctUpper, Steps, 0.0, 0.0, 0.0, Kind)
+            : this;
+
     public WalkHistogram? Munged(double probability)
     {
         if (probability >= 1.0)

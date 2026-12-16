@@ -45,6 +45,8 @@ public sealed class EngineStatsState
 
     public IReadOnlySet<ColRefId> NullExtendedColumns { get; private init; } = new HashSet<ColRefId>();
 
+    public IReadOnlySet<ColRefId> ParameterBoundColumns { get; private init; } = new HashSet<ColRefId>();
+
     public double BaseRowCount { get; }
 
     public IReadOnlyDictionary<ColRefId, ColRefStatInfo> ColumnStats { get; }
@@ -150,7 +152,7 @@ public sealed class EngineStatsState
         return new EngineStatsState(rowCount, baseRowCount, colStats, multiDensities, filteredStats, constraints) { IsFilteredLeaf = true };
     }
 
-    public EngineStatsState ScaleRows(double newRowCount, ConstraintProperty? additionalConstraints = null, bool byFilter = false)
+    public EngineStatsState ScaleRows(double newRowCount, ConstraintProperty? additionalConstraints = null, bool byFilter = false, IReadOnlySet<ColRefId>? parameterBound = null)
     {
         var safeNewRows = Math.Max(0.0, newRowCount);
         var scaledCols = new Dictionary<ColRefId, ColRefStatInfo>(ColumnStats.Count);
@@ -175,6 +177,7 @@ public sealed class EngineStatsState
         {
             IsFilteredLeaf = byFilter && IsFilteredLeaf,
             NullExtendedColumns = NullExtendedColumns,
+            ParameterBoundColumns = parameterBound is { Count: > 0 } ? new HashSet<ColRefId>(ParameterBoundColumns.Concat(parameterBound)) : ParameterBoundColumns,
         };
     }
 
@@ -191,6 +194,8 @@ public sealed class EngineStatsState
         var mergedCols = new Dictionary<ColRefId, ColRefStatInfo>(ColumnStats.Count + right.ColumnStats.Count);
         var nullExtended = new HashSet<ColRefId>(NullExtendedColumns);
         nullExtended.UnionWith(right.NullExtendedColumns);
+        var parameterBound = new HashSet<ColRefId>(ParameterBoundColumns);
+        parameterBound.UnionWith(right.ParameterBoundColumns);
 
         if (kind is not (JoinKind.RightSemi or JoinKind.RightAntiSemi))
         {
@@ -269,6 +274,7 @@ public sealed class EngineStatsState
             mergedConstraints)
         {
             NullExtendedColumns = nullExtended,
+            ParameterBoundColumns = parameterBound,
         };
     }
 

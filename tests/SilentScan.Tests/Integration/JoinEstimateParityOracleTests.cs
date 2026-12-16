@@ -75,6 +75,20 @@ public sealed class JoinEstimateParityOracleTests : IAsyncLifetime
         INSERT dbo.IneqB SELECT n % 200, n % 30 FROM N;
         CREATE STATISTICS ST_IneqA ON dbo.IneqA (X) WITH FULLSCAN;
         CREATE STATISTICS ST_IneqB ON dbo.IneqB (X) WITH FULLSCAN;
+        CREATE TABLE dbo.TyA (D DATE NOT NULL, M DECIMAL(10,2) NOT NULL, V VARCHAR(12) NOT NULL, N INT NULL, Z INT NOT NULL);
+        CREATE TABLE dbo.TyB (D DATE NOT NULL, M DECIMAL(10,2) NOT NULL, V VARCHAR(12) NOT NULL, N INT NULL, Z INT NOT NULL);
+        WITH N AS (SELECT TOP (3000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+        INSERT dbo.TyA SELECT DATEADD(DAY, n % 300, '2020-01-01'), n % 300, CONCAT('k', RIGHT(CONCAT('000', n % 300), 3)), CASE WHEN n % 20 = 0 THEN NULL ELSE n % 300 END, n % 50 FROM N;
+        WITH N AS (SELECT TOP (1000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+        INSERT dbo.TyB SELECT DATEADD(DAY, n % 200, '2020-01-01'), n % 200, CONCAT('k', RIGHT(CONCAT('000', n % 200), 3)), CASE WHEN n % 10 = 0 THEN NULL ELSE n % 200 END, n % 30 FROM N;
+        CREATE STATISTICS ST_TyAD ON dbo.TyA (D) WITH FULLSCAN;
+        CREATE STATISTICS ST_TyBD ON dbo.TyB (D) WITH FULLSCAN;
+        CREATE STATISTICS ST_TyAM ON dbo.TyA (M) WITH FULLSCAN;
+        CREATE STATISTICS ST_TyBM ON dbo.TyB (M) WITH FULLSCAN;
+        CREATE STATISTICS ST_TyAV ON dbo.TyA (V) WITH FULLSCAN;
+        CREATE STATISTICS ST_TyBV ON dbo.TyB (V) WITH FULLSCAN;
+        CREATE STATISTICS ST_TyAN ON dbo.TyA (N) WITH FULLSCAN;
+        CREATE STATISTICS ST_TyBN ON dbo.TyB (N) WITH FULLSCAN;
         WITH N AS (SELECT TOP (4000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
         INSERT dbo.WideA SELECT n % 1000 FROM N;
         WITH N AS (SELECT TOP (3000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
@@ -326,6 +340,78 @@ public sealed class JoinEstimateParityOracleTests : IAsyncLifetime
     }
 
     [Theory]
+    [InlineData("SELECT 1 AS c FROM dbo.TyA a INNER JOIN dbo.TyB b ON a.D = b.D WHERE a.D < '2020-04-01' AND b.Z < 5")]
+    [InlineData("SELECT 1 AS c FROM dbo.TyA a WHERE EXISTS (SELECT 1 FROM dbo.TyB b WHERE a.D = b.D AND b.Z < 5) AND a.D < '2020-04-01'")]
+    [InlineData("SELECT 1 AS c FROM dbo.TyA a LEFT JOIN dbo.TyB b ON a.D = b.D AND b.Z < 5 WHERE a.D < '2020-04-01'")]
+    [InlineData("SELECT 1 AS c FROM dbo.TyA a INNER JOIN dbo.TyB b ON a.D = b.D WHERE a.D >= '2020-06-01' AND b.Z < 5")]
+    [InlineData("SELECT 1 AS c FROM dbo.TyA a WHERE EXISTS (SELECT 1 FROM dbo.TyB b WHERE a.D = b.D AND b.Z < 5) AND a.D >= '2020-06-01'")]
+    [InlineData("SELECT 1 AS c FROM dbo.TyA a LEFT JOIN dbo.TyB b ON a.D = b.D AND b.Z < 5 WHERE a.D >= '2020-06-01'")]
+    [InlineData("SELECT 1 AS c FROM dbo.TyA a INNER JOIN dbo.TyB b ON a.D = b.D WHERE a.D BETWEEN '2020-02-01' AND '2020-05-01' AND b.D < '2020-04-01' AND b.Z < 5")]
+    [InlineData("SELECT 1 AS c FROM dbo.TyA a LEFT JOIN dbo.TyB b ON a.D = b.D AND b.Z < 5 WHERE a.D BETWEEN '2020-02-01' AND '2020-05-01' AND b.D < '2020-04-01'")]
+    [InlineData("SELECT 1 AS c FROM dbo.TyA a INNER JOIN dbo.TyB b ON a.M = b.M WHERE a.M < 100 AND b.Z < 5")]
+    [InlineData("SELECT 1 AS c FROM dbo.TyA a WHERE EXISTS (SELECT 1 FROM dbo.TyB b WHERE a.M = b.M AND b.Z < 5) AND a.M < 100")]
+    [InlineData("SELECT 1 AS c FROM dbo.TyA a LEFT JOIN dbo.TyB b ON a.M = b.M AND b.Z < 5 WHERE a.M < 100")]
+    [InlineData("SELECT 1 AS c FROM dbo.TyA a INNER JOIN dbo.TyB b ON a.M = b.M WHERE a.M >= 50 AND a.M < 150 AND b.Z < 5")]
+    [InlineData("SELECT 1 AS c FROM dbo.TyA a WHERE EXISTS (SELECT 1 FROM dbo.TyB b WHERE a.M = b.M AND b.Z < 5) AND a.M >= 50 AND a.M < 150")]
+    [InlineData("SELECT 1 AS c FROM dbo.TyA a LEFT JOIN dbo.TyB b ON a.M = b.M AND b.Z < 5 WHERE a.M >= 50 AND a.M < 150")]
+    [InlineData("SELECT 1 AS c FROM dbo.TyA a INNER JOIN dbo.TyB b ON a.M = b.M WHERE a.M < 100 AND b.M < 50 AND b.Z < 5")]
+    [InlineData("SELECT 1 AS c FROM dbo.TyA a LEFT JOIN dbo.TyB b ON a.M = b.M AND b.Z < 5 WHERE a.M < 100 AND b.M < 50")]
+    [InlineData("SELECT 1 AS c FROM dbo.TyA a INNER JOIN dbo.TyB b ON a.V = b.V WHERE a.V < 'k100' AND b.Z < 5")]
+    [InlineData("SELECT 1 AS c FROM dbo.TyA a WHERE EXISTS (SELECT 1 FROM dbo.TyB b WHERE a.V = b.V AND b.Z < 5) AND a.V < 'k100'")]
+    [InlineData("SELECT 1 AS c FROM dbo.TyA a LEFT JOIN dbo.TyB b ON a.V = b.V AND b.Z < 5 WHERE a.V < 'k100'")]
+    [InlineData("SELECT 1 AS c FROM dbo.TyA a INNER JOIN dbo.TyB b ON a.V = b.V WHERE a.V >= 'k050' AND a.V < 'k150' AND b.Z < 5")]
+    [InlineData("SELECT 1 AS c FROM dbo.TyA a WHERE EXISTS (SELECT 1 FROM dbo.TyB b WHERE a.V = b.V AND b.Z < 5) AND a.V >= 'k050' AND a.V < 'k150'")]
+    [InlineData("SELECT 1 AS c FROM dbo.TyA a LEFT JOIN dbo.TyB b ON a.V = b.V AND b.Z < 5 WHERE a.V >= 'k050' AND a.V < 'k150'")]
+    [InlineData("SELECT 1 AS c FROM dbo.TyA a INNER JOIN dbo.TyB b ON a.N = b.N WHERE a.N < 100 AND b.Z < 5")]
+    [InlineData("SELECT 1 AS c FROM dbo.TyA a WHERE EXISTS (SELECT 1 FROM dbo.TyB b WHERE a.N = b.N AND b.Z < 5) AND a.N < 100")]
+    [InlineData("SELECT 1 AS c FROM dbo.TyA a LEFT JOIN dbo.TyB b ON a.N = b.N AND b.Z < 5 WHERE a.N < 100")]
+    [InlineData("SELECT 1 AS c FROM dbo.TyA a INNER JOIN dbo.TyB b ON a.N = b.N WHERE a.N IS NULL AND b.Z < 5")]
+    [InlineData("SELECT 1 AS c FROM dbo.TyA a WHERE EXISTS (SELECT 1 FROM dbo.TyB b WHERE a.N = b.N AND b.Z < 5) AND a.N IS NULL")]
+    [InlineData("SELECT 1 AS c FROM dbo.TyA a LEFT JOIN dbo.TyB b ON a.N = b.N AND b.Z < 5 WHERE a.N IS NULL")]
+    [InlineData("SELECT 1 AS c FROM dbo.TyA a INNER JOIN dbo.TyB b ON a.N = b.N WHERE a.N IS NOT NULL AND b.Z < 5")]
+    [InlineData("SELECT 1 AS c FROM dbo.TyA a WHERE EXISTS (SELECT 1 FROM dbo.TyB b WHERE a.N = b.N AND b.Z < 5) AND a.N IS NOT NULL")]
+    [InlineData("SELECT 1 AS c FROM dbo.TyA a LEFT JOIN dbo.TyB b ON a.N = b.N AND b.Z < 5 WHERE a.N IS NOT NULL")]
+    [InlineData("SELECT 1 AS c FROM dbo.TyA a INNER JOIN dbo.TyB b ON a.N = b.N WHERE a.N < 100 AND b.N > 20 AND b.Z < 5")]
+    [InlineData("SELECT 1 AS c FROM dbo.TyA a LEFT JOIN dbo.TyB b ON a.N = b.N AND b.Z < 5 WHERE a.N < 100 AND b.N > 20")]
+    public async Task FilteredJoinOnTypedJoinColumnMatchesServerOrDeclines(string sql)
+    {
+        try
+        {
+            await AssertFilteredJoinMatchesServer(sql, false);
+        }
+        catch (InvalidOperationException)
+        {
+        }
+        catch (Xunit.Sdk.XunitException ex)
+        {
+            throw new InvalidDataException(sql + " :: " + ex.Message);
+        }
+    }
+
+    [Theory]
+    [InlineData("SELECT 1 AS c FROM dbo.TyA a INNER JOIN dbo.TyB b ON a.N = b.N WHERE a.N IS NOT NULL AND b.Z < 5")]
+    [InlineData("SELECT 1 AS c FROM dbo.TyA a WHERE EXISTS (SELECT 1 FROM dbo.TyB b WHERE a.N = b.N AND b.Z < 5) AND a.N IS NOT NULL")]
+    [InlineData("SELECT 1 AS c FROM dbo.TyA a INNER JOIN dbo.TyB b ON a.N = b.N WHERE b.N IS NOT NULL")]
+    [InlineData("SELECT 1 AS c FROM dbo.TyA a INNER JOIN dbo.TyB b ON a.N = b.N")]
+    public async Task JoinWithNullRejectionOnJoinColumnMatchesServer(string sql) =>
+        await AssertFilteredJoinMatchesServer(sql, false);
+
+    [Theory]
+    [InlineData("DECLARE @p INT = 100; SELECT 1 AS c FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE a.X < @p AND b.Z < 5")]
+    [InlineData("DECLARE @p INT = 100; SELECT 1 AS c FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE a.X < @p")]
+    [InlineData("DECLARE @p INT = 100; SELECT 1 AS c FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE a.X < @p AND b.X < 50 AND b.Z < 5")]
+    [InlineData("DECLARE @p INT = 100; SELECT 1 AS c FROM dbo.IneqA a WHERE a.X < @p AND EXISTS (SELECT 1 FROM dbo.IneqB b WHERE a.X = b.X AND b.Z < 5)")]
+    public async Task FilteredJoinWithVariableBoundOnJoinColumnIsDeclined(string sql)
+    {
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var server = await ServerRowsAsync(connStr, $"{sql} OPTION (RECOMPILE);");
+        Assert.True(server > 0.0);
+        var declined = Assert.Throws<InvalidOperationException>(() => OurJoinRows(sql, catalog, CardinalityModelOptions.New(170)));
+        Assert.Contains("variable or parameter bound", declined.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData("SELECT 1 AS c FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE a.X IN (5, 7, 150) AND b.Z < 5", true, 57.2)]
     [InlineData("SELECT 1 AS c FROM dbo.IneqA a INNER JOIN dbo.IneqB b ON a.X = b.X WHERE a.X IN (5, 7, 150) AND b.Z < 5", false, 52.67)]
     public async Task FilteredJoinOnMultiRangeJoinColumnIsDeclined(string sql, bool assumeJoinPredicateDependsOnFilters, double recordedServerRows)
@@ -379,7 +465,7 @@ public sealed class JoinEstimateParityOracleTests : IAsyncLifetime
     internal static double OurJoinRows(string sql, DatabaseCatalog catalog, CardinalityModelOptions options)
     {
         var script = (TSqlScript)SqlScriptParser.ParseText("j.sql", sql).Fragment!;
-        var stmt = Assert.IsType<SelectStatement>(script.Batches[0].Statements[0]);
+        var stmt = Assert.IsType<SelectStatement>(script.Batches[0].Statements[^1]);
         var result = CascadesEngine.Optimize(stmt, catalog, options, CostModelContext.From(catalog, statementMaxDop: 1), EngineRuleRegistry.CreateDefault());
         return (result.Plan ?? throw new InvalidOperationException(result.UnmodeledReason)).EstimatedRows;
     }

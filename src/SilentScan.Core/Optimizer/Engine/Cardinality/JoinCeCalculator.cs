@@ -643,6 +643,11 @@ public static class JoinCeCalculator
         }
 
         var domain = stats.Constraints.GetDomain(info.ColRef);
+        if (!domain.AllowsNull)
+        {
+            histogram = histogram.WithoutNulls();
+        }
+
         var constrained = !HasNoValueConstraint(domain);
         if (!constrained && Math.Abs(stats.RowCount - stats.BaseRowCount) <= 0.5)
         {
@@ -820,6 +825,12 @@ public static class JoinCeCalculator
                 || LacksImpliedRange(rightStats, pred.RightCol, leftStats, pred.LeftCol)))
         {
             throw new UnmodeledEstimateException("A range filter on one join column is implied on the other side's filtered input, which is not modelled.");
+        }
+
+        if (pred.Operator == ComparisonOperator.Equal
+            && (leftStats.ParameterBoundColumns.Contains(pred.LeftCol) || rightStats.ParameterBoundColumns.Contains(pred.RightCol)))
+        {
+            throw new UnmodeledEstimateException("A variable or parameter bound on an equality join column is pushed to the other side's input, which is not modelled.");
         }
 
         if (HasMultiIntervalFilter(leftStats, pred.LeftCol) || HasMultiIntervalFilter(rightStats, pred.RightCol))

@@ -1182,8 +1182,10 @@ public sealed class CardinalityEstimatorUnitTests
         Assert.Equal(0.8, SingleTableCeCalculator.EstimateSelectivity(stats, likeAll, colRefs, opts), 6);
 
         var likePrefix = new ScaLike(new ScaColRef(sRef), new ScaConst("abc%", strType, false), IsNot: false);
-        var expectedPrefixSel = EngineHistogramCalculator.EvaluateInterval(histS, "abc", true, "abd", false, 1000.0, opts);
-        Assert.Equal(expectedPrefixSel, SingleTableCeCalculator.EstimateSelectivity(stats, likePrefix, colRefs, opts), 6);
+        Assert.Throws<UnmodeledEstimateException>(() => SingleTableCeCalculator.EstimateSelectivity(stats, likePrefix, colRefs, opts));
+
+        var likeContains = new ScaLike(new ScaColRef(sRef), new ScaConst("%abc%", strType, false), IsNot: false);
+        Assert.Throws<UnmodeledEstimateException>(() => SingleTableCeCalculator.EstimateSelectivity(stats, likeContains, colRefs, opts));
 
         var filteredStats = stats.ScaleRows(100.0);
         var singleColGb = GroupByAndSetOpCeCalculator.EstimateGroupBy(filteredStats, [aRef], false, opts);

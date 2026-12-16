@@ -29,7 +29,34 @@ public static class SingleTableCeCalculator
         var selectivity = EvaluateConjunctList(inputStats, normalized.Conjuncts, colRefs, options);
         var estRows = CardinalityConstants.ApplyRowFloor(inputStats.RowCount * selectivity, options.DisableOneRowFloor);
         var predConstraints = ConstraintProperty.ExtractFromScalar(predicate, equivalences);
-        return (estRows, inputStats.ScaleRows(estRows, predConstraints, byFilter: true));
+        return (estRows, inputStats.ScaleRows(estRows, predConstraints, byFilter: true, parameterBound: ParameterBoundColumnsOf(predicate)));
+    }
+
+    private static HashSet<ColRefId> ParameterBoundColumnsOf(ScalarOp predicate)
+    {
+        var columns = new HashSet<ColRefId>();
+        Collect(predicate);
+        return columns;
+
+        void Collect(ScalarOp op)
+        {
+            switch (op)
+            {
+                case ScaLogical { Operator: LogicalBoolOp.And } and:
+                    foreach (var child in and.Children)
+                    {
+                        Collect(child);
+                    }
+
+                    break;
+                case ScaComp { Left: ScaColRef leftColumn, Right: ScaParam }:
+                    columns.Add(leftColumn.ColRef);
+                    break;
+                case ScaComp { Left: ScaParam, Right: ScaColRef rightColumn }:
+                    columns.Add(rightColumn.ColRef);
+                    break;
+            }
+        }
     }
 
     public static double EstimateSelectivity(
@@ -796,6 +823,11 @@ public static class SingleTableCeCalculator
         }
         else
         {
+            if (stats.ColumnStats.TryGetValue(colRef, out var patternInfo) && patternInfo.LeadingStats is not null)
+            {
+                throw new UnmodeledEstimateException("A pattern with a leading wildcard on a column with statistics is estimated from the string summary, which is not modelled.");
+            }
+
             sel = CardinalityConstants.SelectivityLike;
         }
 
