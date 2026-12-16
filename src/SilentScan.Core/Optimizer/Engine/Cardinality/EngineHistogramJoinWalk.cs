@@ -261,19 +261,6 @@ internal sealed class WalkHistogram
     private static bool IsNumericKey(object value) =>
         value is byte or short or int or long or decimal or double or float or DateTime or TimeSpan;
 
-    private static bool IsAlphanumericAscii(string text)
-    {
-        foreach (var unit in text)
-        {
-            if (!char.IsAsciiLetterOrDigit(unit))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
     private static bool TryClassifyKeys(List<(object Key, CatalogHistogramStep Step)> keyed, SqlType type, out WalkKeyKind kind)
     {
         kind = WalkKeyKind.Unsupported;
@@ -307,7 +294,7 @@ internal sealed class WalkHistogram
             return true;
         }
 
-        return texts.All(IsAlphanumericAscii);
+        throw new UnmodeledEstimateException("A join on a string column whose collation has no modelled sort order is not modelled in the join histogram walk.");
     }
 
     private static bool TryPredecessor(object value, SqlType type, out WalkKey predecessor)

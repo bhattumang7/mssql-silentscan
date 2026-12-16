@@ -195,6 +195,28 @@ public sealed class TypedHistogramJoinEstimateParityOracleTests : TypedHistogram
     [InlineData("anti", "U", ">=")]
     public async Task SortOrderStringInequalityJoinEstimateMatchesServer(string shape, string column, string op) =>
         await AssertStringMatchesServerAsync(170, shape, column, op);
+
+    [Theory]
+    [InlineData("inner", "T", "=")]
+    [InlineData("semi", "T", "=")]
+    [InlineData("anti", "T", "=")]
+    public async Task SortOrderStringEqualityJoinEstimateMatchesServer(string shape, string column, string op) =>
+        await AssertStringMatchesServerAsync(170, shape, column, op);
+
+    [Theory]
+    [InlineData("inner", "=")]
+    [InlineData("semi", "=")]
+    [InlineData("anti", "=")]
+    [InlineData("inner", "<")]
+    [InlineData("inner", ">=")]
+    [InlineData("inner", "<>")]
+    [InlineData("semi", "<")]
+    [InlineData("anti", ">")]
+    public async Task WindowsCollationStringJoinIsDeclined(string shape, string op)
+    {
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => AssertStringMatchesServerAsync(170, shape, "R", op));
+        Assert.Contains("no modelled sort order", ex.Message, StringComparison.Ordinal);
+    }
 }
 
 [Trait("Category", "Oracle")]
