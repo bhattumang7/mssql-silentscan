@@ -149,6 +149,15 @@ internal sealed class JsonObjectDuplicateKeyRule : IPerFileRule
     public IReadOnlyList<IFinding> HarvestFindings(SqlParseResult parseResult, RuleContext context, object? state, IModuleRule moduleRule) => JsonObjectDuplicateKeyScanner.Harvest((JsonObjectDuplicateKeyScanner.Rule)moduleRule);
 }
 
+internal sealed class JsonReturningFloatRoundedRule : IPerFileRule
+{
+    public string Id => "JsonReturningFloatRoundedScanner";
+    public DynamicSqlApplicability DynamicSql => DynamicSqlApplicability.Always;
+    public IReadOnlyList<IFinding> Scan(SqlParseResult parseResult, RuleContext context, object? state) => JsonReturningFloatRoundedScanner.Scan(parseResult, context.Catalog);
+    public IModuleRule CreateModuleRule(SqlParseResult parseResult, RuleContext context, object? state) => JsonReturningFloatRoundedScanner.CreateRule(parseResult.SourcePath, context.Catalog);
+    public IReadOnlyList<IFinding> HarvestFindings(SqlParseResult parseResult, RuleContext context, object? state, IModuleRule moduleRule) => JsonReturningFloatRoundedScanner.Harvest((JsonReturningFloatRoundedScanner.Rule)moduleRule);
+}
+
 internal sealed class UnistrUnpairedSurrogateRule : IPerFileRule
 {
     public string Id => "UnistrUnpairedSurrogateScanner";

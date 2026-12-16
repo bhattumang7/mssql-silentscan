@@ -179,6 +179,7 @@ public static class SarifRuleCatalog
     public const string ForXmlPathMissingOrderRuleId = FindingRuleIds.ForXmlPathMissingOrderRuleId;
     public const string JsonArrayAggMissingOrderRuleId = FindingRuleIds.JsonArrayAggMissingOrderRuleId;
     public const string JsonObjectDuplicateKeyRuleId = FindingRuleIds.JsonObjectDuplicateKeyRuleId;
+    public const string JsonReturningFloatRoundedRuleId = FindingRuleIds.JsonReturningFloatRoundedRuleId;
     public const string EditDistanceCappedComparisonRuleId = FindingRuleIds.EditDistanceCappedComparisonRuleId;
     public const string UnistrUnpairedSurrogateRuleId = FindingRuleIds.UnistrUnpairedSurrogateRuleId;
     public const string RegexpReplaceDollarBackreferenceRuleId = FindingRuleIds.RegexpReplaceDollarBackreferenceRuleId;

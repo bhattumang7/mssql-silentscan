@@ -134,6 +134,7 @@ public static class SarifReportWriter
         results.AddRange(report.Find<ForXmlPathMissingOrderFinding>("ForXmlPathMissingOrderScanner").Select(ToResult));
         results.AddRange(report.Find<JsonArrayAggMissingOrderFinding>("JsonArrayAggMissingOrderScanner").Select(ToResult));
         results.AddRange(report.Find<JsonObjectDuplicateKeyFinding>("JsonObjectDuplicateKeyScanner").Select(ToResult));
+        results.AddRange(report.Find<JsonReturningFloatRoundedFinding>("JsonReturningFloatRoundedScanner").Select(ToResult));
         results.AddRange(report.Find<EditDistanceCappedComparisonFinding>("EditDistanceCappedComparisonScanner").Select(ToResult));
         results.AddRange(report.Find<UnistrUnpairedSurrogateFinding>("UnistrUnpairedSurrogateScanner").Select(ToResult));
         results.AddRange(report.Find<RegexpReplaceBackreferenceFinding>("RegexpReplaceBackreferenceScanner").Select(ToResult));
@@ -815,6 +816,15 @@ public static class SarifReportWriter
         var ruleId = SarifRuleCatalog.RuleId(SarifRuleCatalog.JsonObjectDuplicateKeyRuleId, finding.Confidence);
         var level = FloorLevelForConfidence(LevelWarning, finding.Confidence);
         var message = $"JSON_OBJECT call repeats the literal key '{finding.DuplicateKey}' - the engine accepts this with no error and emits both keys (with RETURNING json only the first is kept); JSON_VALUE and similar readers silently resolve to the first occurrence, discarding every later value written under the same key.";
+
+        return BuildResult(ruleId, level, message, finding.SourcePath, finding.Line, finding.Column);
+    }
+
+    private static SarifResult ToResult(JsonReturningFloatRoundedFinding finding)
+    {
+        var ruleId = SarifRuleCatalog.RuleId(SarifRuleCatalog.JsonReturningFloatRoundedRuleId, finding.Confidence);
+        var level = FloorLevelForConfidence(LevelWarning, finding.Confidence);
+        var message = $"{finding.FunctionName} ... RETURNING json stores the {finding.ArgumentType} value '{finding.ArgumentText}' as numeric(38,10) - fractional digits past the tenth are rounded away and a magnitude of 1e28 or more raises an overflow error, where the same call without RETURNING json writes the full float text. Whether a stored value loses digits depends on the data.";
 
         return BuildResult(ruleId, level, message, finding.SourcePath, finding.Line, finding.Column);
     }

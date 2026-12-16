@@ -268,7 +268,7 @@ footer { margin-top: 4rem; padding-top: 1.4rem; border-top: 1px solid var(--edge
 </header>
 <main id="main" class="catalog">
   <h1>SilentScan rules</h1>
-  <p class="tagline">256 rules. 221 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own <code>rules</code> block reads &mdash; never hand-edited.</p>
+  <p class="tagline">257 rules. 222 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own <code>rules</code> block reads &mdash; never hand-edited.</p>
 
   <div class="filter" hidden>
     <label for="rule-filter">Filter rules</label>
@@ -278,7 +278,7 @@ footer { margin-top: 4rem; padding-top: 1.4rem; border-top: 1px solid var(--edge
 
   <nav class="jump" aria-label="Rule families">
     <ul>
-      <li><a href="#conversions">Conversions &amp; silent write loss <span class="count">55</span></a></li>
+      <li><a href="#conversions">Conversions &amp; silent write loss <span class="count">56</span></a></li>
       <li><a href="#sargability">Sargability &amp; index shape <span class="count">23</span></a></li>
       <li><a href="#wrong-results">Silently wrong results <span class="count">61</span></a></li>
       <li><a href="#predicates">Predicates &amp; parameters <span class="count">15</span></a></li>
@@ -292,7 +292,7 @@ footer { margin-top: 4rem; padding-top: 1.4rem; border-top: 1px solid var(--edge
   </nav>
 
   <section class="family-section" id="conversions" aria-labelledby="conversions-title">
-    <h2 id="conversions-title">Conversions &amp; silent write loss <span class="count">55 rules</span></h2>
+    <h2 id="conversions-title">Conversions &amp; silent write loss <span class="count">56 rules</span></h2>
     <p class="family-blurb">Which side of a comparison gets converted and whether the seek survives, plus assignments and built-ins that truncate, round, or drop a fraction or an offset with no error.</p>
     <div class="rule-group">
       <h3>verdict</h3>
@@ -377,6 +377,7 @@ footer { margin-top: 4rem; padding-top: 1.4rem; border-top: 1px solid var(--edge
         <li><a class="id" href="rules/json-builtin-json-object-duplicate-key.html">JSON_OBJECT Duplicate Key</a> <code class="rule-key">silentscan/json-builtin/json-object-duplicate-key</code><span class="snippet">A JSON_OBJECT call repeats the same literal key string across two or more of its key/value pairs.</span></li>
         <li><a class="id" href="rules/json-builtin-json-value-long-result-null.html">JSON_VALUE Long Result NULL</a> <code class="rule-key">silentscan/json-builtin/json-value-long-result-null</code><span class="snippet">JSON_VALUE reads a document that can be longer than 4000 characters - in lax mode a scalar longer than 4000 characters is returned as NULL with no error.</span></li>
         <li><a class="id" href="rules/json-builtin-openjson-column-truncated.html">OPENJSON Column Truncated</a> <code class="rule-key">silentscan/json-builtin/openjson-column-truncated</code><span class="snippet">An OPENJSON WITH column is declared shorter than the document it reads from - a longer JSON string is silently cut to the declared length.</span></li>
+        <li><a class="id" href="rules/json-builtin-returning-json-float-rounded.html">Returning JSON Float Rounded</a> <code class="rule-key">silentscan/json-builtin/returning-json-float-rounded</code><span class="snippet">A JSON_OBJECT, JSON_ARRAY, JSON_OBJECTAGG or JSON_ARRAYAGG call with RETURNING json passes a float or real value taken from a column.</span></li>
       </ul>
     </div>
   </section>
