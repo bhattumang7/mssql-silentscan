@@ -27,6 +27,10 @@ internal static class SpExecuteSqlParameterMismatch
             built from a variable or concatenation, the declared types aren't statically decidable
             and nothing is reported.
 
+            A literal default in the parameter-definition string - `N'@p varchar(3) = ''abcdef'''` -
+            is narrowed the same way when the call omits the argument: the engine converts the
+            default to the declared type without an error, so the parameter holds `abc`.
+
             The same assignment happens in reverse for an OUTPUT parameter: at the end of the call,
             the dynamic batch's own final parameter value is implicitly converted to the caller-side
             variable's declared type and assigned back. A narrower caller-side variable loses

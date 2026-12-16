@@ -235,7 +235,7 @@ public static class ProcCallGraphBuilder
                 return;
             }
 
-            if (!TryParseParameterDefinitions(definitionLiteral.Value, out var declaredParameters))
+            if (!TryParseParameterDefinitions(definitionLiteral.Value, out var declaredParameters, out var parameterDefaults))
             {
                 ledger.Record(
                     AnalysisPass.Predicates, sourcePath, node.StartLine, node.StartColumn, SpExecuteSqlParameterConstructKind,
@@ -246,6 +246,7 @@ public static class ProcCallGraphBuilder
             var byName = declaredParameters.ToDictionary(p => p.Name, catalog.IdentifierComparer);
             var bindings = new List<SpExecuteSqlParameterBinding>();
             var positionalCursor = 0;
+            var supplied = new HashSet<string>(catalog.IdentifierComparer);
 
             for (var i = 2; i < parameters.Count; i++)
             {
@@ -254,6 +255,8 @@ public static class ProcCallGraphBuilder
                 {
                     continue;
                 }
+
+                supplied.Add(declared.Name);
 
                 var callerVariableName = actual.ParameterValue is VariableReference variableRef ? variableRef.Name : null;
                 var callerArgumentType = ScalarExpressionResolver.ResolveScalarType(
@@ -268,6 +271,21 @@ public static class ProcCallGraphBuilder
                     actual.IsOutput, actual.ParameterValue, assignmentFlow.Assigned, assignmentFlow.Approximate));
             }
 
+            foreach (var declared in declaredParameters)
+            {
+                if (supplied.Contains(declared.Name) || declared.IsOutput || !parameterDefaults.TryGetValue(declared.Name, out var defaultValue))
+                {
+                    continue;
+                }
+
+                var defaultType = ScalarExpressionResolver.ResolveScalarType(
+                    defaultValue, [], sourcePath,
+                    new ScalarExpressionResolver.ScalarTypeContext(null, catalog.TypeAliases, catalog, _variableTypes));
+                bindings.Add(new SpExecuteSqlParameterBinding(
+                    declared.Name, declared.Type, DeclaredIsOutput: false, CallerVariableName: null, defaultType,
+                    CallSiteHasOutputKeyword: false, defaultValue, CallerVariableWasAssignedBeforeCall: true, CallerFlowApproximate: false));
+            }
+
             if (bindings.Count > 0)
             {
                 SpExecuteSqlCallSites.Add(new SpExecuteSqlCallSite(
@@ -275,9 +293,11 @@ public static class ProcCallGraphBuilder
             }
         }
 
-        private bool TryParseParameterDefinitions(string definitionText, out List<ProcedureParameterInfo> parameters)
+        private bool TryParseParameterDefinitions(
+            string definitionText, out List<ProcedureParameterInfo> parameters, out Dictionary<string, ScalarExpression> defaults)
         {
             parameters = [];
+            defaults = new Dictionary<string, ScalarExpression>(catalog.IdentifierComparer);
             if (string.IsNullOrWhiteSpace(definitionText))
             {
                 return true;
@@ -294,6 +314,10 @@ public static class ProcCallGraphBuilder
             {
                 var resolvedType = SqlTypeReferenceResolver.Resolve(parameter.DataType, columnCollation: null, catalog.TypeAliases, unsizedStringOrBinaryDefaultLength: 1);
                 parameters.Add(new ProcedureParameterInfo(parameter.VariableName.Value, resolvedType, parameter.Modifier == ParameterModifier.Output));
+                if (parameter.Value is Literal defaultLiteral)
+                {
+                    defaults[parameter.VariableName.Value] = defaultLiteral;
+                }
             }
 
             return true;
