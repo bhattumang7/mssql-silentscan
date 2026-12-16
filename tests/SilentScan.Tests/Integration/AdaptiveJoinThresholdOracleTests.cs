@@ -42,7 +42,8 @@ public sealed class AdaptiveJoinThresholdOracleTests : IAsyncLifetime
             SELECT TOP (1500000) ROW_NUMBER() OVER (ORDER BY (SELECT 1)), ROW_NUMBER() OVER (ORDER BY (SELECT 1)) % 100000
             FROM sys.all_columns a, sys.all_columns b, sys.all_columns c;
             GO
-            UPDATE STATISTICS dbo.BuildSide WITH FULLSCAN;
+            CREATE STATISTICS s_id ON dbo.BuildSide (id) WITH FULLSCAN;
+            CREATE STATISTICS s_k ON dbo.BuildSide (k) WITH FULLSCAN;
             UPDATE STATISTICS dbo.ProbeSide WITH FULLSCAN;
             """,
             _databaseName);

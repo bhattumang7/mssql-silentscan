@@ -14,7 +14,7 @@ public static class AdaptiveJoinThreshold
 
     private const double Limit = double.MaxValue;
 
-    private static readonly double CardMax = BitConverter.Int64BitsToDouble(0x5fefffffffcd1186L);
+    public static readonly double CardMax = BitConverter.Int64BitsToDouble(0x5fefffffffcd1186L);
 
     public static double Solve(double inputCard, Func<double, double> costA, Func<double, double> costB)
     {
@@ -42,11 +42,12 @@ public static class AdaptiveJoinThreshold
         return Clamp(numerator / determinant);
     }
 
-    public static bool IsValid(double threshold, double buildUpperCard, double buildLowerCard) =>
+    public static bool IsValid(double threshold, double buildUpperCard, double buildLowerCard, double rowGoal) =>
         threshold < buildUpperCard
         && threshold > buildLowerCard
         && threshold > CardOne
-        && threshold < CardMax;
+        && threshold < CardMax
+        && !(rowGoal > 0.0 && rowGoal < threshold);
 
     public static double ScaledOutput(double joinCard, double outerCard, double newOuter)
     {

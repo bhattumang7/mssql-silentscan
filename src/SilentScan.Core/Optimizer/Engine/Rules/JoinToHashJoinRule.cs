@@ -60,7 +60,7 @@ public sealed class JoinToHashJoinRule : IEngineRule
         }
 
         var batchMode = ctx.BatchModeEnabled
-            && Math.Max(leftGroup.EstimatedRows, rightGroup.EstimatedRows) >= CostConstants.BatchModeRowstoreThreshold
+            && BatchModeRowstoreJoinHeuristic.IsPromising(leftGroup, rightGroup, join, context.Memo.ColRefs)
             && Costing.EngineOperatorCostVerifier.SupportsBatchModeTypes(context.Group.Properties.OutputCols, context.Memo.ColRefs);
         var hashOpts = HashJoinOptionsFactory.Create(join, leftGroup, rightGroup, context, batchMode);
 

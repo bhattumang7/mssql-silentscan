@@ -48,7 +48,7 @@ public sealed class AdaptiveJoinRule : IEngineRule
 
         if (!context.CostContext.BatchModeEnabled
             || context.CeOptions.EffectiveCompatibilityLevel < 150
-            || leftGroup.EstimatedRows < CostConstants.BatchModeRowstoreThreshold
+            || !BatchModeRowstoreJoinHeuristic.IsPromising(leftGroup, rightGroup, join, context.Memo.ColRefs)
             || !Costing.EngineOperatorCostVerifier.SupportsBatchModeTypes(context.Group.Properties.OutputCols, context.Memo.ColRefs))
         {
             yield break;
@@ -113,7 +113,9 @@ public sealed class AdaptiveJoinRule : IEngineRule
             leftGroup.EstimatedRows,
             outer => HashAt(outer).SubtreeCost,
             outer => NestedLoopsAt(outer).SubtreeCost);
-        if (!AdaptiveJoinThreshold.IsValid(threshold, leftGroup.EstimatedRows, AdaptiveJoinThreshold.CardOne))
+        var buildUpper = leftGroup.Properties.MaxCardinality is { } maxCardinality ? maxCardinality : AdaptiveJoinThreshold.CardMax;
+        if (buildUpper <= AdaptiveJoinThreshold.CardOne
+            || !AdaptiveJoinThreshold.IsValid(threshold, buildUpper, 0.0, context.RequiredProperties.RowGoal))
         {
             yield break;
         }

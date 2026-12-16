@@ -43,7 +43,7 @@ public sealed class BitmapFilterPushdownRule : IEngineRule
         var parallel = context.RequiredProperties.Parallel && context.CostContext.EffectiveDop > 1;
         var hasCs = EngineAccessHelper.HasColumnstoreAccess(rightGroup);
         var batchMode = (hasCs && context.CostContext.ColumnstoreBatchModeEnabled)
-            || (!hasCs && context.CostContext.BatchModeEnabled && rightGroup.EstimatedRows >= CostConstants.BatchModeRowstoreThreshold);
+            || (!hasCs && context.CostContext.BatchModeEnabled && BatchModeRowstoreJoinHeuristic.IsPromising(leftGroup, rightGroup, join, context.Memo.ColRefs));
 
         if (!parallel && !batchMode)
         {

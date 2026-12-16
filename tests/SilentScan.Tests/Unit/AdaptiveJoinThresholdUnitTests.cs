@@ -29,10 +29,13 @@ public sealed class AdaptiveJoinThresholdUnitTests
     [Fact]
     public void IsValid_RejectsThresholdsOutsideTheBuildCardinalityRange()
     {
-        Assert.True(AdaptiveJoinThreshold.IsValid(17000.0, 208487.0, 1.0));
-        Assert.False(AdaptiveJoinThreshold.IsValid(208487.0, 208487.0, 1.0));
-        Assert.False(AdaptiveJoinThreshold.IsValid(1.0, 208487.0, 1.0));
-        Assert.False(AdaptiveJoinThreshold.IsValid(double.PositiveInfinity, double.PositiveInfinity, 1.0));
+        Assert.True(AdaptiveJoinThreshold.IsValid(17000.0, 208487.0, 0.0, 0.0));
+        Assert.False(AdaptiveJoinThreshold.IsValid(208487.0, 208487.0, 0.0, 0.0));
+        Assert.False(AdaptiveJoinThreshold.IsValid(1.0, 208487.0, 0.0, 0.0));
+        Assert.False(AdaptiveJoinThreshold.IsValid(17000.0, 208487.0, 17000.0, 0.0));
+        Assert.False(AdaptiveJoinThreshold.IsValid(double.PositiveInfinity, double.PositiveInfinity, 0.0, 0.0));
+        Assert.False(AdaptiveJoinThreshold.IsValid(17000.0, 208487.0, 0.0, 100.0));
+        Assert.True(AdaptiveJoinThreshold.IsValid(17000.0, 208487.0, 0.0, 17000.0));
     }
 
     [Fact]
