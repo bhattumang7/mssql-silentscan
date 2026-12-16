@@ -313,11 +313,13 @@ public sealed class LoopJoinCostFormulaOracleTests : IAsyncLifetime
 
     public static TheoryData<string> UnmodelledAntiSemiTopShapes => new()
     {
-        { "SELECT g.Id FROM dbo.G g WHERE NOT EXISTS (SELECT h.K FROM dbo.H h WHERE h.K = g.K AND h.Id = g.Id)" },
         { "SELECT i.Id FROM dbo.I i WHERE NOT EXISTS (SELECT v.K FROM dbo.V v WHERE v.K = i.K)" },
+        { "SELECT g.Id FROM dbo.G g WHERE NOT EXISTS (SELECT h.K FROM dbo.H h WHERE h.K = g.K AND h.Id = g.Id)" },
+        { "SELECT i.Id FROM dbo.I i WHERE NOT EXISTS (SELECT j.K FROM dbo.J j WHERE j.K = i.K AND j.Id = i.Id)" },
+        { "SELECT h.Id FROM dbo.H h WHERE NOT EXISTS (SELECT g.K FROM dbo.G g WHERE g.K = h.K AND g.Id = h.Id)" },
     };
 
-    [Theory(Skip = "The server combines the distinct counts of several conjuncts and plans an eager index spool under the Top for a larger inner; neither is modelled yet")]
+    [Theory(Skip = "The server plans an eager index spool under the Top for a larger inner, and several correlated conjuncts need the outer distinct count over several columns, which is not proven against the engine; neither is modelled yet")]
     [MemberData(nameof(UnmodelledAntiSemiTopShapes))]
     public async Task AntiSemiJoinTopOverUnmodelledShapes_MatchesShowplan(string query)
     {

@@ -106,7 +106,7 @@ public static class GroupByAndTopCardinalityEstimator
             return 0.0;
         }
 
-        if (rows <= 1.0 || distinctCounts.Count == 0)
+        if (rows <= 1.0)
         {
             return rows;
         }
@@ -128,7 +128,12 @@ public static class GroupByAndTopCardinalityEstimator
         for (var i = 0; i < ordered.Length; i++)
         {
             var distinct = ordered[i];
-            if (distinct <= 0.0 || distinct > rows)
+            if (distinct <= 0.0)
+            {
+                return 1.0;
+            }
+
+            if (distinct > rows)
             {
                 return rows;
             }
@@ -148,7 +153,7 @@ public static class GroupByAndTopCardinalityEstimator
             }
 
             accumulated *= effective;
-            remaining = Math.Max(1.0, remaining / effective);
+            remaining /= effective;
         }
 
         return Math.Min(rows, Math.Max(maxDistinct, accumulated));
