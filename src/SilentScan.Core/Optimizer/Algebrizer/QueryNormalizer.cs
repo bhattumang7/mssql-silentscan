@@ -120,7 +120,11 @@ public static class QueryNormalizer
                 return proj with { Child = child, Assignments = EquatableList.From(newAssigns) };
             }
             case RelJoin join:
-                return join with { Left = LowerSubqueries(join.Left, colTable), Right = LowerSubqueries(join.Right, colTable) };
+            {
+                var lowered = join with { Left = LowerSubqueries(join.Left, colTable), Right = LowerSubqueries(join.Right, colTable) };
+                return lowered.IsApply ? DecorrelateApply(lowered, colTable) : lowered;
+            }
+
             case RelGroupBy gb:
                 return gb with { Child = LowerSubqueries(gb.Child, colTable) };
             case RelSort sort:
@@ -136,6 +140,49 @@ public static class QueryNormalizer
             default:
                 return op;
         }
+    }
+
+    private static RelJoin DecorrelateApply(RelJoin join, ColRefTable colTable)
+    {
+        if (join.Kind is not (JoinKind.Inner or JoinKind.LeftOuter) || join.ResidualPredicate is not null)
+        {
+            return join;
+        }
+
+        var leftCols = LogicalPropertyDeriver.Derive(join.Left, colTable).OutputCols;
+        var pulled = new List<JoinColPredicate>();
+        var spanning = new List<ScalarOp>();
+        var inner = PullCorrelatedComparisons(join.Right, leftCols, colTable, pulled, spanning);
+        if (pulled.Count == 0 || spanning.Count > 0)
+        {
+            return join;
+        }
+
+        inner = ExposeColumns(inner, pulled.Select(p => p.RightCol).ToList());
+        var stillCorrelated = !LogicalPropertyDeriver.Derive(inner, colTable).OuterRefs.IsEmpty;
+        return join with
+        {
+            Right = inner,
+            Predicates = EquatableList.From(join.Predicates.Concat(pulled)),
+            IsApply = stillCorrelated,
+        };
+    }
+
+    private static RelOp ExposeColumns(RelOp op, IReadOnlyList<ColRefId> columns)
+    {
+        if (op is not RelProject project)
+        {
+            return op;
+        }
+
+        var child = ExposeColumns(project.Child, columns);
+        var outputs = new List<ColRefId>(project.OutputCols);
+        foreach (var column in columns.Where(column => !outputs.Contains(column)))
+        {
+            outputs.Add(column);
+        }
+
+        return project with { Child = child, OutputCols = EquatableList.From(outputs) };
     }
 
     private static RelJoin BuildExistenceJoin(RelOp outer, RelOp sub, JoinKind kind, ColRefTable colTable)

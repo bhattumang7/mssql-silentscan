@@ -19,7 +19,7 @@ public static class CascadesEngine
 
     private sealed record ExploreGroupTask(int GroupId, EngineStages Stage) : IOptTask;
 
-    private sealed record ExploreExprTask(int GroupId, EngineGroupExpr Expr, EngineStages Stage) : IOptTask;
+    private sealed record ExploreExprTask(int GroupId, EngineGroupExpr Expr, EngineStages Stage, bool InputsExplored = false) : IOptTask;
 
     public static OptimizationResult Optimize(
         SelectStatement statement,
@@ -259,9 +259,15 @@ public static class CascadesEngine
 
                 case ExploreExprTask ee:
                 {
-                    foreach (var childId in ee.Expr.ChildGroupIds.Where(childId => !exploredGroups.Contains(childId)))
+                    if (!ee.InputsExplored)
                     {
-                        stack.Push(new ExploreGroupTask(childId, ee.Stage));
+                        stack.Push(ee with { InputsExplored = true });
+                        foreach (var childId in ee.Expr.ChildGroupIds.Where(childId => !exploredGroups.Contains(childId)))
+                        {
+                            stack.Push(new ExploreGroupTask(childId, ee.Stage));
+                        }
+
+                        break;
                     }
 
                     var ruleCtx = new EngineRuleContext(

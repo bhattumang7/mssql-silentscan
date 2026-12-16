@@ -809,7 +809,7 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
     {
         await new ScriptDeployer(Options).DeployAsync(
             """
-            ALTER DATABASE CURRENT SET COMPATIBILITY_LEVEL = 160;
+            ALTER DATABASE CURRENT SET COMPATIBILITY_LEVEL = 170;
             GO
             CREATE TABLE dbo.LoProbeA (Id INT NOT NULL PRIMARY KEY CLUSTERED, Pad CHAR(100) NOT NULL DEFAULT ('a'));
             CREATE TABLE dbo.LoProbeB (Id INT NOT NULL PRIMARY KEY CLUSTERED, Pad CHAR(100) NOT NULL DEFAULT ('b'));
@@ -832,7 +832,7 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
 
         var connectionString = Options.BuildConnectionString(_databaseName);
         var catalog = await new LiveCatalogReader(connectionString).ReadAsync();
-        var ceOpts = CardinalityModelOptions.New(160);
+        var ceOpts = CardinalityModelOptions.New(170);
         var costCtx = CostModelContext.From(catalog, statementMaxDop: 1);
 
         var leftAntiSql = "SELECT TOP (1) a.Id FROM dbo.LoProbeA a WHERE NOT EXISTS (SELECT 1 FROM dbo.LoProbeB b WHERE b.Id = a.Id) OPTION (HASH JOIN, FORCE ORDER, MAXDOP 1);";

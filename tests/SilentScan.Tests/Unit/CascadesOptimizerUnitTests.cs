@@ -650,8 +650,8 @@ public sealed class CascadesOptimizerUnitTests
     public void LeftOuterJoin_CanSwapToRightOuterForSmallerHashBuild_AndExistsDoesNotDoubleCount()
     {
         var catalog = BuildSampleCatalog();
-        var ceOpts = CardinalityModelOptions.New(160);
-        var costCtx = CostModelContext.Serial(160);
+        var ceOpts = CardinalityModelOptions.New(170);
+        var costCtx = CostModelContext.Serial(170);
 
         var lojStmt = ParseSelect("SELECT o.OrderId, o.CategoryCode, r.RegionCode FROM dbo.Orders o LEFT OUTER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode OPTION (HASH JOIN);");
         var lojPlan = CascadesEngine.Optimize(lojStmt, catalog, ceOpts, costCtx);
@@ -1378,7 +1378,8 @@ public sealed class CascadesOptimizerUnitTests
             out _);
         var applyProj = Assert.IsType<RelProject>(applyOp);
         var applyJoin = Assert.IsType<RelJoin>(applyProj.Child);
-        Assert.True(applyJoin.IsApply);
+        Assert.False(applyJoin.IsApply);
+        Assert.Single(applyJoin.Predicates);
 
         var intersectOp = BuildNormalized(
             ParseSelect("SELECT Id FROM dbo.L4A INTERSECT SELECT AId FROM dbo.L4B;"),
