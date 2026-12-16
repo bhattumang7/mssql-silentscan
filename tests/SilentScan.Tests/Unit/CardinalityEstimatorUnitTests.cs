@@ -569,7 +569,7 @@ public sealed class CardinalityEstimatorUnitTests
     public void Commit3_MultiColDensityMonotonicity_UnknownEqDensityNull_IsDistinctFrom_AndFilteredStatTieBreak()
     {
         var intType = new SqlType(SqlTypeCategory.Int);
-        var char5Type = new SqlType(SqlTypeCategory.Char, Length: 5);
+        var char5Type = new SqlType(SqlTypeCategory.Char, Length: 5, Collation: new Collation("SQL_Latin1_General_CP1_CI_AS"));
         var statA = new CatalogStatisticsInfo(
             "ST_A", false, false, ["A"],
             Properties: new CatalogStatisticsProperties(1000, 1000, 2, 1000, 0),
@@ -680,7 +680,7 @@ public sealed class CardinalityEstimatorUnitTests
     public void Pass3B_MissingStatsJoins_DistinctFromNormalization_Compat170Oor_LikePercent_AndUnknownComparisons()
     {
         var intType = new SqlType(SqlTypeCategory.Int);
-        var vcType = new SqlType(SqlTypeCategory.VarChar, Length: 50);
+        var vcType = new SqlType(SqlTypeCategory.VarChar, Length: 50, Collation: new Collation("SQL_Latin1_General_CP1_CI_AS"));
         var j10Stat = new CatalogStatisticsInfo(
             "ST_K", false, false, ["K"],
             Properties: new CatalogStatisticsProperties(1000, 1000, 1, 1000, 0),
@@ -762,7 +762,7 @@ public sealed class CardinalityEstimatorUnitTests
     public void Pass4Ce_MultiColDensity120AndLegacy_NotInVars_OobBounded_NonEquiJoin_LegacyGroupByTopNull_FilteredIn_AndStringInterp()
     {
         var intType = new SqlType(SqlTypeCategory.Int);
-        var vcType = new SqlType(SqlTypeCategory.VarChar, 20);
+        var vcType = new SqlType(SqlTypeCategory.VarChar, 20, Collation: new Collation("SQL_Latin1_General_CP1_CI_AS"));
         var new120 = CardinalityModelOptions.New(120);
         var new130 = CardinalityModelOptions.New(130);
         var new160 = CardinalityModelOptions.New(160);
@@ -885,7 +885,7 @@ public sealed class CardinalityEstimatorUnitTests
     {
         var intType = new SqlType(SqlTypeCategory.Int);
         var bitType = new SqlType(SqlTypeCategory.Bit);
-        var vcType = new SqlType(SqlTypeCategory.VarChar, 20);
+        var vcType = new SqlType(SqlTypeCategory.VarChar, 20, Collation: new Collation("SQL_Latin1_General_CP1_CI_AS"));
         var new160 = CardinalityModelOptions.New(160);
         var legacy110 = CardinalityModelOptions.Legacy(110);
 
@@ -970,7 +970,7 @@ public sealed class CardinalityEstimatorUnitTests
     public void Pass6Ce_BaseContainmentSemiScaling_LegacyMultiColEquijoin_CiStringKeys_AndSubsumptionGuards()
     {
         var intType = new SqlType(SqlTypeCategory.Int);
-        var vcType = new SqlType(SqlTypeCategory.VarChar, 20);
+        var vcType = new SqlType(SqlTypeCategory.VarChar, 20, Collation: new Collation("SQL_Latin1_General_CP1_CI_AS"));
         var new170 = CardinalityModelOptions.New(170);
         var legacy110 = CardinalityModelOptions.Legacy(110);
 

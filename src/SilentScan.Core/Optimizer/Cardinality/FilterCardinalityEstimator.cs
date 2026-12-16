@@ -140,6 +140,9 @@ public static class FilterCardinalityEstimator
             return CardinalityConstants.ClampSelectivity(filtBaseSel * remSel);
         }
 
+        using var stringOrder = PredicateColumnName(predicate) is { } orderColumn
+            ? HistogramEvaluator.UseStringOrder(ColumnTypeByName(table, orderColumn))
+            : null;
         return predicate switch
         {
             ColumnComparisonPredicate cmp => EstimateComparison(table, cmp, tableRows, options, statOverride),
@@ -154,6 +157,16 @@ public static class FilterCardinalityEstimator
             _ => CardinalityConstants.SelectivityUnknown,
         };
     }
+
+    private static string? PredicateColumnName(IFilterPredicate predicate) => predicate switch
+    {
+        ColumnComparisonPredicate cmp => cmp.ColumnName,
+        ColumnBetweenPredicate btw => btw.ColumnName,
+        ColumnInListPredicate inList => inList.ColumnName,
+        ColumnNullPredicate nullPred => nullPred.ColumnName,
+        ColumnLikePredicate like => like.ColumnName,
+        _ => null,
+    };
 
     public static double CombineAnd(IReadOnlyList<double> selectivities, CardinalityModelOptions options)
     {

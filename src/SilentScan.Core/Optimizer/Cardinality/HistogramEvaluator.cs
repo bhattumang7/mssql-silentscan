@@ -870,6 +870,21 @@ public static class HistogramEvaluator
     private static double InterpolateStringFraction(string value, string lowKey, string highKey) =>
         throw new Engine.Cardinality.UnmodeledEstimateException("A string interpolation is estimated only through the engine sort-order interpolation.");
 
+    [ThreadStatic]
+    private static Func<string, string, int>? ambientStringOrder;
+
+    public static IDisposable UseStringOrder(SilentScan.Core.TypeInference.SqlType? columnType)
+    {
+        var previous = ambientStringOrder;
+        ambientStringOrder = (left, right) => Engine.Cardinality.EngineSqlSortOrder.CompareStrings(columnType, left, right);
+        return new StringOrderScope(previous);
+    }
+
+    private sealed class StringOrderScope(Func<string, string, int>? previous) : IDisposable
+    {
+        public void Dispose() => ambientStringOrder = previous;
+    }
+
     public static bool IsSameKey(object? left, object? right)
     {
         if (left is string leftText && right is string rightText)
@@ -899,8 +914,13 @@ public static class HistogramEvaluator
 
         if (left is string ls && right is string rs)
         {
-            return string.Equals(ls, rs, StringComparison.Ordinal)
-                ? 0
+            if (string.Equals(ls, rs, StringComparison.Ordinal))
+            {
+                return 0;
+            }
+
+            return ambientStringOrder is { } order
+                ? order(ls, rs)
                 : throw new Engine.Cardinality.UnmodeledEstimateException("Two different string values are ordered only through the column's sort order.");
         }
 

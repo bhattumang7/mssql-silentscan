@@ -105,7 +105,7 @@ public static class SingleTableCeCalculator
             RequireModelledStringOrder(stats, group.ColRef, group.Interval.Low, group.Interval.High);
         }
 
-        var consumed = ResolveFilteredStatConsumption(stats, conjuncts, fullPredicate, colRefs);
+        var consumed = ResolveFilteredStatConsumption(stats, conjuncts, fullPredicate, colRefs, options, rangeGroups.Keys, out var filteredStatGroup);
         if (consumed.Overlaps(rangeGroups.Keys))
         {
             throw new UnmodeledEstimateException("A conjunct implied by a filtered statistic's filter is part of a range on the same column.");
@@ -141,6 +141,11 @@ public static class SingleTableCeCalculator
             return 1.0;
         }
 
+        if (filteredStatGroup)
+        {
+            return CardinalityConstants.ClampSelectivity(selectivities.Aggregate(1.0, (product, value) => product * value));
+        }
+
         if (kept.Count == 1)
         {
             return selectivities[0];
@@ -153,8 +158,12 @@ public static class SingleTableCeCalculator
         EngineStatsState stats,
         IReadOnlyList<ScalarOp> conjuncts,
         ScalarOp fullPredicate,
-        ColRefTable colRefs)
+        ColRefTable colRefs,
+        CardinalityModelOptions options,
+        IReadOnlyCollection<int> rangeGroupMembers,
+        out bool filteredStatGroup)
     {
+        filteredStatGroup = false;
         var consumed = new HashSet<int>();
         if (stats.FilteredStats.Count == 0)
         {
@@ -165,7 +174,7 @@ public static class SingleTableCeCalculator
         ConstraintProperty? selectedFilter = null;
         for (var i = 0; i < conjuncts.Count; i++)
         {
-            if (!TryGetSimpleComparisonColumn(conjuncts[i], out var column))
+            if (!TryGetFilterableColumn(conjuncts[i], out var column))
             {
                 continue;
             }
@@ -174,6 +183,11 @@ public static class SingleTableCeCalculator
             if (chosen is null)
             {
                 continue;
+            }
+
+            if (!TryGetSimpleComparisonColumn(conjuncts[i], out _) || rangeGroupMembers.Contains(i))
+            {
+                throw new UnmodeledEstimateException("A filtered statistic serves a conjunct that is not a single comparison.");
             }
 
             if (selectedIndex >= 0 || impliedCount > 1)
@@ -219,12 +233,42 @@ public static class SingleTableCeCalculator
             }
         }
 
-        if (consumed.Count > 0 && conjuncts.Count - consumed.Count > 1)
+        if (options.EffectiveCompatibilityLevel < 130
+            || options.FilterStrategy == FilterCombinationStrategy.MinSelectivity)
         {
-            throw new UnmodeledEstimateException("Conjuncts remain beside a filtered statistic's group.");
+            throw new UnmodeledEstimateException("A filtered statistic is combined with the other conjuncts by a strategy that is not modelled.");
         }
 
+        for (var i = 0; i < conjuncts.Count; i++)
+        {
+            if (!consumed.Contains(i) && conjuncts[i] is not (ScaComp { Left: ScaColRef, Right: ScaConst } or ScaComp { Left: ScaConst, Right: ScaColRef } or ScaBetween { IsNot: false }))
+            {
+                throw new UnmodeledEstimateException("A conjunct that is not a single-column interval stands beside a filtered statistic's group.");
+            }
+        }
+
+        if (consumed.Count == 0 && conjuncts.Count > 1)
+        {
+            throw new UnmodeledEstimateException("A filtered statistic implied without a consumed conjunct is not modelled.");
+        }
+
+        filteredStatGroup = true;
         return consumed;
+    }
+
+    private static bool TryGetFilterableColumn(ScalarOp conjunct, out ColRefId column)
+    {
+        switch (conjunct)
+        {
+            case ScaBetween { Column: ScaColRef between }:
+                column = between.ColRef;
+                return true;
+            case ScaInList { Column: ScaColRef listed }:
+                column = listed.ColRef;
+                return true;
+            default:
+                return TryGetSimpleComparisonColumn(conjunct, out column);
+        }
     }
 
     private static bool TryGetSimpleComparisonColumn(ScalarOp conjunct, out ColRefId column)
