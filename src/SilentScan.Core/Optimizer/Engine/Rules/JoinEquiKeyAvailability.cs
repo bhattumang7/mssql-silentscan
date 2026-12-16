@@ -18,10 +18,13 @@ public static class JoinEquiKeyAvailability
             Union(parent, predicate.LeftCol, predicate.RightCol);
         }
 
+        var residualBound = join.ResidualPredicate is { } residual
+            ? EngineAccessHelper.ExtractEqualityBoundColumns(residual, left.Properties.OutputCols.Union(right.Properties.OutputCols))
+            : ColRefSet.Empty;
         var pinnedRoots = new HashSet<ColRefId>();
         foreach (var column in parent.Keys.ToList())
         {
-            if (IsPointBound(left, column) || IsPointBound(right, column))
+            if (IsPointBound(left, column) || IsPointBound(right, column) || residualBound.Contains(column))
             {
                 pinnedRoots.Add(Find(parent, column));
             }

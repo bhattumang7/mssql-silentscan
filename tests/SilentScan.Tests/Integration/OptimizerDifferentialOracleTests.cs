@@ -356,15 +356,29 @@ public sealed class OptimizerDifferentialOracleTests : IAsyncLifetime
             "SELECT o.OrderId, r.RegionName FROM dbo.Orders o INNER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode AND o.OrderId = r.RegionCode WHERE o.RegionCode = 1 OPTION (MAXDOP 1);",
             "SELECT o.OrderId FROM dbo.Orders o WHERE o.RegionCode = 1 AND EXISTS (SELECT 1 FROM dbo.Regions r WHERE r.RegionCode = o.RegionCode) OPTION (MAXDOP 1);",
             "SELECT o.OrderId FROM dbo.Orders o WHERE o.RegionCode = 1 AND NOT EXISTS (SELECT 1 FROM dbo.Regions r WHERE r.RegionCode = o.RegionCode) OPTION (MAXDOP 1);",
+            "SELECT o.OrderId, r.RegionName FROM dbo.Orders o LEFT OUTER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode AND o.RegionCode = 3 OPTION (MAXDOP 1);",
+            "SELECT o.OrderId, r.RegionName FROM dbo.Orders o FULL OUTER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode WHERE o.RegionCode = 1 OPTION (MAXDOP 1);",
         };
 
-        foreach (var sql in pinnedShapes)
+        foreach (var level in new[] { 170, 140 })
         {
-            Assert.Equal("Nested Loops", await GetFirstJoinPhysicalOpAsync(sql));
-            var model = CascadesEngine.Optimize(ParseSelect(sql), catalog, ceOpts, costCtx, registry);
-            Assert.False(model.IsUnmodeled);
-            var signature = model.Plan!.Signature();
-            Assert.True(!signature.Contains("Hash", StringComparison.OrdinalIgnoreCase) && !signature.Contains("Merge", StringComparison.OrdinalIgnoreCase), sql + " => " + signature);
+            await new ScriptDeployer(Options).DeployAsync(
+                string.Concat("ALTER DATABASE [", _databaseName, "] SET COMPATIBILITY_LEVEL = ", level.ToString(System.Globalization.CultureInfo.InvariantCulture), ";"),
+                _databaseName);
+            var levelOpts = CardinalityModelOptions.New(level);
+            foreach (var sql in pinnedShapes)
+            {
+                Assert.Equal("Nested Loops", await GetFirstJoinPhysicalOpAsync(sql));
+                var model = CascadesEngine.Optimize(ParseSelect(sql), catalog, levelOpts, costCtx, registry);
+                if (model.IsUnmodeled && level < 170)
+                {
+                    continue;
+                }
+
+                Assert.False(model.IsUnmodeled, string.Concat(level.ToString(System.Globalization.CultureInfo.InvariantCulture), " ", sql, " => ", model.UnmodeledReason));
+                var signature = model.Plan!.Signature();
+                Assert.True(!signature.Contains("Hash", StringComparison.OrdinalIgnoreCase) && !signature.Contains("Merge", StringComparison.OrdinalIgnoreCase), string.Concat(level.ToString(System.Globalization.CultureInfo.InvariantCulture), " ", sql, " => ", signature));
+            }
         }
 
         var unpinnedSql = "SELECT o.OrderId, r.RegionName FROM dbo.Orders o INNER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode WHERE o.RegionCode <= 10 OPTION (MAXDOP 1);";
