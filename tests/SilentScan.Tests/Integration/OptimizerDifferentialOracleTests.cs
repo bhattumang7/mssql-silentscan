@@ -301,6 +301,74 @@ public sealed class OptimizerDifferentialOracleTests : IAsyncLifetime
         Assert.Contains("Seek", tvfLiveXml, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Fact]
+    public async Task CascadesEngine_MatchesLiveSqlServer2025_WhenAJoinKeyIsPinnedToOneValueByTheFilter()
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            CREATE TABLE dbo.Regions (
+                RegionCode INT NOT NULL PRIMARY KEY CLUSTERED,
+                RegionName NVARCHAR(40) NOT NULL
+            );
+            GO
+            CREATE TABLE dbo.Orders (
+                OrderId INT NOT NULL PRIMARY KEY CLUSTERED,
+                RegionCode INT NOT NULL,
+                Payload CHAR(200) NOT NULL DEFAULT ('x')
+            );
+            GO
+            CREATE NONCLUSTERED INDEX IX_Orders_RegionCov ON dbo.Orders (RegionCode) INCLUDE (Payload);
+            GO
+            WITH R AS (
+                SELECT TOP (20) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n
+                FROM sys.all_objects
+            )
+            INSERT INTO dbo.Regions (RegionCode, RegionName)
+            SELECT n, CONCAT(N'Region-', n) FROM R;
+            GO
+            WITH N AS (
+                SELECT TOP (10000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n
+                FROM sys.all_objects a CROSS JOIN sys.all_objects b
+            )
+            INSERT INTO dbo.Orders (OrderId, RegionCode)
+            SELECT n, ((n - 1) % 20) + 1 FROM N;
+            GO
+            UPDATE STATISTICS dbo.Regions WITH FULLSCAN;
+            UPDATE STATISTICS dbo.Orders WITH FULLSCAN;
+            """,
+            _databaseName);
+
+        var connectionString = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connectionString).ReadAsync();
+        var ceOpts = CardinalityModelOptions.New(170);
+        var costCtx = CostModelContext.From(catalog, statementMaxDop: 1);
+        var registry = EngineRuleRegistry.CreateDefault();
+
+        var pinnedShapes = new[]
+        {
+            "SELECT o.OrderId, r.RegionName FROM dbo.Orders o LEFT OUTER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode WHERE o.RegionCode = 1 OPTION (MAXDOP 1);",
+            "SELECT o.OrderId, r.RegionName FROM dbo.Orders o LEFT OUTER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode WHERE o.RegionCode = 7 OPTION (MAXDOP 1);",
+            "SELECT o.OrderId, r.RegionName FROM dbo.Orders o INNER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode WHERE r.RegionCode = 3 OPTION (MAXDOP 1);",
+            "SELECT o.OrderId, r.RegionName FROM dbo.Orders o INNER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode WHERE o.RegionCode BETWEEN 5 AND 5 OPTION (MAXDOP 1);",
+        };
+
+        foreach (var sql in pinnedShapes)
+        {
+            Assert.Equal("Nested Loops", await GetFirstJoinPhysicalOpAsync(sql));
+            var model = CascadesEngine.Optimize(ParseSelect(sql), catalog, ceOpts, costCtx, registry);
+            Assert.False(model.IsUnmodeled);
+            var signature = model.Plan!.Signature();
+            Assert.DoesNotContain("Hash", signature, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("Merge", signature, StringComparison.OrdinalIgnoreCase);
+        }
+
+        var unpinnedSql = "SELECT o.OrderId, r.RegionName FROM dbo.Orders o INNER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode WHERE o.RegionCode <= 10 OPTION (MAXDOP 1);";
+        Assert.NotEqual("Nested Loops", await GetFirstJoinPhysicalOpAsync(unpinnedSql));
+        var unpinnedModel = CascadesEngine.Optimize(ParseSelect(unpinnedSql), catalog, ceOpts, costCtx, registry);
+        Assert.False(unpinnedModel.IsUnmodeled);
+        Assert.Matches("Hash|Merge", unpinnedModel.Plan!.Signature());
+    }
+
     private async Task<string> GetFirstJoinPhysicalOpAsync(string sql)
     {
         var xml = await new PlanXmlCapture(Options).CaptureAsync(_databaseName, sql);

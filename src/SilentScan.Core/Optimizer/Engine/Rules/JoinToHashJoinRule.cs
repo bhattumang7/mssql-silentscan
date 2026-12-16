@@ -30,6 +30,11 @@ public sealed class JoinToHashJoinRule : IEngineRule
             return false;
         }
 
+        if (!context.ForceHash)
+        {
+            return JoinEquiKeyAvailability.HasKeys(join, context.Memo.GetGroup(expr.ChildGroupIds[0]), context.Memo.GetGroup(expr.ChildGroupIds[1]));
+        }
+
         return join.Predicates.Any(p => p.Operator == ComparisonOperator.Equal);
     }
 

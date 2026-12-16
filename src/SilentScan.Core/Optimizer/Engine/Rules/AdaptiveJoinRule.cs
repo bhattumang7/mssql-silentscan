@@ -21,7 +21,7 @@ public sealed class AdaptiveJoinRule : IEngineRule
     public bool Matches(EngineGroupExpr expr, EngineRuleContext context) =>
         expr.Op is RelJoin { Kind: JoinKind.Inner or JoinKind.LeftOuter, IsApply: false } join
         && expr.ChildGroupIds.Count == 2
-        && join.Predicates.Any(p => p.Operator == ComparisonOperator.Equal)
+        && JoinEquiKeyAvailability.HasKeys(join, context.Memo.GetGroup(expr.ChildGroupIds[0]), context.Memo.GetGroup(expr.ChildGroupIds[1]))
         && context.CeOptions.EffectiveCompatibilityLevel >= 140
         && (context.CostContext.BatchModeEnabled || context.CostContext.ColumnstoreBatchModeEnabled)
         && !context.ForceLoop

@@ -31,6 +31,11 @@ public sealed class JoinToMergeJoinRule : IEngineRule
             return false;
         }
 
+        if (!context.ForceMerge)
+        {
+            return JoinEquiKeyAvailability.HasKeys(join, context.Memo.GetGroup(expr.ChildGroupIds[0]), context.Memo.GetGroup(expr.ChildGroupIds[1]));
+        }
+
         return join.Predicates.Any(p => p.Operator == ComparisonOperator.Equal);
     }
 
