@@ -104,7 +104,7 @@ public static class FilterSubsumptionEngine
                 }
 
                 var pDom = ConstraintProperty.ExtractFromScalar(p);
-                if (pDom.Domains.Count == 0 || !eqDom.Implies(pDom))
+                if (p is ScaLike || pDom.Domains.Count == 0 || !eqDom.Implies(pDom))
                 {
                     kept.Add(p);
                 }
@@ -127,7 +127,7 @@ public static class FilterSubsumptionEngine
                 }
 
                 var otherDom = ConstraintProperty.ExtractFromScalar(filtered[j]);
-                if (otherDom.Domains.Count > 0 && candDom.Domains.Count > 0 && otherDom.Implies(candDom)
+                if (cand is not ScaLike && otherDom.Domains.Count > 0 && candDom.Domains.Count > 0 && otherDom.Implies(candDom)
                     && (!candDom.Implies(otherDom) || j < i))
                 {
                     subsumedByOther = true;

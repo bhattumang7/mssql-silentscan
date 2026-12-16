@@ -197,6 +197,9 @@ public sealed class StringKeyEstimateParityOracleTests : IAsyncLifetime
     [InlineData("a.VDefault BETWEEN 'Ee' AND 'Ev'")]
     [InlineData("a.VDefault >= 'Ee' AND a.VDefault < 'Ev'")]
     [InlineData("a.VDefault > 'Ee' AND a.VDefault <= 'Ev'")]
+    [InlineData("a.VDefault LIKE 'Dd%'")]
+    [InlineData("a.VDefault LIKE 'D_1%'")]
+    [InlineData("a.VDefault LIKE '%d1%'")]
     public async Task SqlSortOrderRangeEstimateMatchesServer(string predicate)
     {
         var connStr = Options.BuildConnectionString(_databaseName);
@@ -219,9 +222,6 @@ public sealed class StringKeyEstimateParityOracleTests : IAsyncLifetime
     [InlineData("a.VBin2 > 'Dd' AND a.VBin2 < 'Gg'")]
     [InlineData("a.VWinCi > 'Dd' AND a.VWinCi < 'Gg'")]
     [InlineData("a.VWinCs < 'Cc' OR a.VWinCs > 'Rr'")]
-    [InlineData("a.VDefault LIKE 'Dd%'")]
-    [InlineData("a.VDefault LIKE 'D_1%'")]
-    [InlineData("a.VDefault LIKE '%d1%'")]
     [InlineData("a.CWinCi < 'Dd'")]
     [InlineData("a.NDefault >= 'Dd'")]
     [InlineData("a.VBin2 < 'Dd'")]

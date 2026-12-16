@@ -1624,6 +1624,7 @@ public sealed class LiveCatalogReader
         var propertiesByStat = await ReadStatisticsPropertiesAsync(connection, cancellationToken);
         var histogramsByStat = await ReadStatisticsHistogramsAsync(connection, cancellationToken);
         var densityVectorsByStat = await ReadStatisticsDensityVectorsAsync(connection, rowsByStat, propertiesByStat, cancellationToken);
+        var statsStreamsByStat = await ReadStatisticsStatsStreamsAsync(connection, rowsByStat, propertiesByStat, cancellationToken);
 
         var statisticsByTable = new Dictionary<int, List<CatalogStatisticsInfo>>();
         foreach (var (objectId, order) in statOrderByTable)
@@ -1640,7 +1641,8 @@ public sealed class LiveCatalogReader
                         row.Filter,
                         propertiesByStat.GetValueOrDefault(key),
                         histogramsByStat.GetValueOrDefault(key),
-                        densityVectorsByStat.GetValueOrDefault(key));
+                        densityVectorsByStat.GetValueOrDefault(key),
+                        statsStreamsByStat.GetValueOrDefault(key));
                 })
                 .ToList();
         }
@@ -1743,6 +1745,61 @@ public sealed class LiveCatalogReader
         await reader.IsDBNullAsync(ordinal, cancellationToken)
             ? 0.0
             : Convert.ToDouble(reader.GetValue(ordinal), CultureInfo.InvariantCulture);
+
+    private static async Task<Dictionary<(int ObjectId, int StatsId), byte[]>> ReadStatisticsStatsStreamsAsync(
+        SqlConnection connection,
+        Dictionary<(int ObjectId, int StatsId), (string Name, bool NoRecompute, bool IsAutoCreated, List<string> KeyColumns, string? Filter, string SchemaName, string TableName)> rowsByStat,
+        Dictionary<(int ObjectId, int StatsId), CatalogStatisticsProperties> propertiesByStat,
+        CancellationToken cancellationToken)
+    {
+        const string sql = """
+            SELECT sc.object_id, sc.stats_id
+            FROM sys.stats_columns sc
+            JOIN sys.columns c ON c.object_id = sc.object_id AND c.column_id = sc.column_id
+            JOIN sys.objects o ON o.object_id = sc.object_id AND o.type IN ('U', 'V')
+            WHERE sc.stats_column_id = 1 AND c.system_type_id IN (167, 175) AND o.is_ms_shipped = 0;
+            """;
+
+        var result = new Dictionary<(int ObjectId, int StatsId), byte[]>();
+        var stringLeading = new HashSet<(int ObjectId, int StatsId)>();
+        try
+        {
+            await using var command = connection.CreateReadOnlyCommand(sql);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                stringLeading.Add((reader.GetInt32(0), reader.GetInt32(1)));
+            }
+        }
+        catch (SqlException)
+        {
+            return result;
+        }
+
+        foreach (var (key, row) in rowsByStat)
+        {
+            if (!stringLeading.Contains(key) || (propertiesByStat.TryGetValue(key, out var props) && props.Steps is <= 0))
+            {
+                continue;
+            }
+
+            try
+            {
+                await using var command = connection.CreateShowStatisticsStatsStreamCommand(row.SchemaName, row.TableName, row.Name);
+                await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+                if (await reader.ReadAsync(cancellationToken) && !await reader.IsDBNullAsync(0, cancellationToken))
+                {
+                    result[key] = (byte[])reader.GetValue(0);
+                }
+            }
+            catch (SqlException)
+            {
+                continue;
+            }
+        }
+
+        return result;
+    }
 
     private static async Task<Dictionary<(int ObjectId, int StatsId), List<CatalogDensityVectorEntry>>> ReadStatisticsDensityVectorsAsync(
         SqlConnection connection,

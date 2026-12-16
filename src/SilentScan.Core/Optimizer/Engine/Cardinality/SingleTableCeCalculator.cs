@@ -19,6 +19,7 @@ public static class SingleTableCeCalculator
         ArgumentNullException.ThrowIfNull(colRefs);
         ArgumentNullException.ThrowIfNull(options);
 
+        RequireNoNullCheckBesideStringSummary(inputStats, predicate);
         var normalized = FilterSubsumptionEngine.Normalize(predicate, inputStats.Constraints, equivalences);
         if (normalized.IsContradiction)
         {
@@ -70,6 +71,7 @@ public static class SingleTableCeCalculator
         ArgumentNullException.ThrowIfNull(colRefs);
         ArgumentNullException.ThrowIfNull(options);
 
+        RequireNoNullCheckBesideStringSummary(stats, predicate);
         var normalized = FilterSubsumptionEngine.Normalize(predicate, stats.Constraints);
         if (normalized.IsContradiction)
         {
@@ -99,6 +101,7 @@ public static class SingleTableCeCalculator
             return EvaluateSingle(stats, conjuncts[0], colRefs, options, fullPredicate);
         }
 
+        var summaryGroups = FindStringSummaryGroups(stats, conjuncts);
         var rangeGroups = GroupRangeConjuncts(stats, conjuncts);
         foreach (var group in rangeGroups.Values)
         {
@@ -117,6 +120,18 @@ public static class SingleTableCeCalculator
         {
             if (consumed.Contains(i))
             {
+                continue;
+            }
+
+            if (summaryGroups.TryGetValue(i, out var summaryMembers))
+            {
+                if (summaryMembers[0] != i)
+                {
+                    continue;
+                }
+
+                selectivities.Add(EvaluateStringSummaryGroup(stats, conjuncts, summaryMembers, isAnd: true));
+                kept.Add(conjuncts[i]);
                 continue;
             }
 
@@ -400,6 +415,11 @@ public static class SingleTableCeCalculator
 
             case ScaLogical { Operator: LogicalBoolOp.Not } notOp when notOp.Children.Count == 1:
             {
+                if (notOp.Children[0] is ScaLike negatedLike && TryGetStringSummaryTerm(stats, negatedLike, out _))
+                {
+                    return EvaluateSingle(stats, negatedLike with { IsNot = !negatedLike.IsNot }, colRefs, options);
+                }
+
                 var innerSel = EvaluateSingle(stats, notOp.Children[0], colRefs, options);
                 var nullProb = TryGetNullRejectingColumn(notOp.Children[0]) is { } nullCol
                     ? EvaluateNullPredicate(stats, nullCol, isNotNull: false)
@@ -454,7 +474,7 @@ public static class SingleTableCeCalculator
                 return EvaluateInList(stats, inCol.ColRef, inList.Values, inList.IsNot, colRefs, options);
 
             case ScaLike { Column: ScaColRef likeCol, Pattern: ScaConst { Value: string pat } } like:
-                return EvaluateLike(stats, likeCol.ColRef, pat, like.IsNot, colRefs, options);
+                return EvaluateLike(stats, likeCol.ColRef, pat, like.IsNot, like.Escape is not null, colRefs, options);
 
             case ScaIntrinsic { FunctionName: var fn } when fn.Equals("REGEXP_LIKE", StringComparison.OrdinalIgnoreCase):
                 return (double)0.09f;
@@ -486,13 +506,20 @@ public static class SingleTableCeCalculator
             return EvaluateSingle(stats, arms[0], colRefs, options);
         }
 
+        var summaryGroups = FindStringSummaryGroups(stats, arms);
         var inValuesByCol = new Dictionary<ColRefId, List<object>>();
         var intervalsByCol = new Dictionary<ColRefId, List<FilterCardinalityEstimator.ScalarInterval>>();
         var isNullCols = new HashSet<ColRefId>();
         var otherArms = new List<ScalarOp>();
 
-        foreach (var arm in arms)
+        for (var armIndex = 0; armIndex < arms.Count; armIndex++)
         {
+            var arm = arms[armIndex];
+            if (summaryGroups.ContainsKey(armIndex))
+            {
+                continue;
+            }
+
             if (arm is ScaIsNull { IsNotNull: false, Child: ScaColRef isNullCol })
             {
                 isNullCols.Add(isNullCol.ColRef);
@@ -614,6 +641,11 @@ public static class SingleTableCeCalculator
         foreach (var other in otherArms)
         {
             armSelectivities.Add(EvaluateSingle(stats, other, colRefs, options));
+        }
+
+        foreach (var members in summaryGroups.Values.Distinct())
+        {
+            armSelectivities.Add(EvaluateStringSummaryGroup(stats, arms, members, isAnd: false));
         }
 
         return FilterCardinalityEstimator.CombineOr(armSelectivities, options);
@@ -1084,6 +1116,7 @@ public static class SingleTableCeCalculator
         ColRefId colRef,
         string pattern,
         bool isNot,
+        bool hasEscape,
         ColRefTable colRefs,
         CardinalityModelOptions options)
     {
@@ -1102,6 +1135,11 @@ public static class SingleTableCeCalculator
         {
             if (stats.ColumnStats.TryGetValue(colRef, out var patternWithPrefixInfo) && patternWithPrefixInfo.LeadingStats is not null)
             {
+                if (TryEvaluateStringSummaryLike(patternWithPrefixInfo, pattern, isNot, hasEscape, out var prefixSummarySel))
+                {
+                    return prefixSummarySel;
+                }
+
                 throw new UnmodeledEstimateException("A pattern with a literal prefix on a column with statistics is estimated from the string summary, which is not modelled.");
             }
 
@@ -1115,6 +1153,11 @@ public static class SingleTableCeCalculator
         {
             if (stats.ColumnStats.TryGetValue(colRef, out var patternInfo) && patternInfo.LeadingStats is not null)
             {
+                if (TryEvaluateStringSummaryLike(patternInfo, pattern, isNot, hasEscape, out var summarySel))
+                {
+                    return summarySel;
+                }
+
                 throw new UnmodeledEstimateException("A pattern with a leading wildcard on a column with statistics is estimated from the string summary, which is not modelled.");
             }
 
@@ -1124,6 +1167,131 @@ public static class SingleTableCeCalculator
         return isNot
             ? CardinalityConstants.ClampSelectivity(1.0 - sel - nullFraction)
             : sel;
+    }
+
+    private static void RequireNoNullCheckBesideStringSummary(EngineStatsState stats, ScalarOp predicate)
+    {
+        var conjuncts = new List<ScalarOp>();
+        ScalarOp.CollectConjuncts(predicate, conjuncts);
+        foreach (var conjunct in conjuncts)
+        {
+            if (TryGetStringSummaryTerm(stats, conjunct, out var term)
+                && conjuncts.Any(other => other is ScaIsNull { Child: ScaColRef nullChecked } && nullChecked.ColRef.Equals(term.Column)))
+            {
+                throw new UnmodeledEstimateException("A null check beside a pattern predicate over a string summary is combined by the engine's residual-conjunct planner, which is not modelled.");
+            }
+        }
+    }
+
+    private readonly record struct StringSummaryTerm(ColRefId Column, string Pattern, bool Negated);
+
+    private static bool TryGetStringSummaryTerm(EngineStatsState stats, ScalarOp predicate, out StringSummaryTerm term)
+    {
+        term = default;
+        var negated = false;
+        if (predicate is ScaLogical { Operator: LogicalBoolOp.Not } notOp && notOp.Children.Count == 1)
+        {
+            negated = true;
+            predicate = notOp.Children[0];
+        }
+
+        if (predicate is not ScaLike { Column: ScaColRef likeColumn, Pattern: ScaConst { Value: string pattern }, Escape: null } like
+            || (!pattern.Contains('%') && !pattern.Contains('_'))
+            || pattern.All(static ch => ch == '%')
+            || !stats.ColumnStats.TryGetValue(likeColumn.ColRef, out var info)
+            || info.LeadingStats is not { StatsStreamRaw: not null })
+        {
+            return false;
+        }
+
+        term = new StringSummaryTerm(likeColumn.ColRef, pattern, negated ^ like.IsNot);
+        return true;
+    }
+
+    private static Dictionary<int, List<int>> FindStringSummaryGroups(EngineStatsState stats, IReadOnlyList<ScalarOp> predicates)
+    {
+        var byColumn = new Dictionary<ColRefId, List<int>>();
+        for (var i = 0; i < predicates.Count; i++)
+        {
+            if (TryGetStringSummaryTerm(stats, predicates[i], out var term))
+            {
+                if (!byColumn.TryGetValue(term.Column, out var members))
+                {
+                    members = [];
+                    byColumn[term.Column] = members;
+                }
+
+                members.Add(i);
+            }
+        }
+
+        var result = new Dictionary<int, List<int>>();
+        foreach (var (column, members) in byColumn)
+        {
+            for (var j = 0; j < predicates.Count; j++)
+            {
+                if (!members.Contains(j) && predicates[j].UsedColRefs().Contains(column))
+                {
+                    throw new UnmodeledEstimateException("A pattern predicate over a string summary is combined with another predicate on the same column, which is not modelled.");
+                }
+            }
+
+            if (members.Count < 2)
+            {
+                continue;
+            }
+
+            foreach (var member in members)
+            {
+                result[member] = members;
+            }
+        }
+
+        return result;
+    }
+
+    private static double EvaluateStringSummaryGroup(EngineStatsState stats, IReadOnlyList<ScalarOp> predicates, List<int> members, bool isAnd)
+    {
+        var terms = new List<(string Pattern, bool Negated)>(members.Count);
+        var column = default(ColRefId);
+        foreach (var member in members)
+        {
+            if (!TryGetStringSummaryTerm(stats, predicates[member], out var term))
+            {
+                throw new UnmodeledEstimateException("A pattern predicate over a string summary could not be resolved.");
+            }
+
+            column = term.Column;
+            terms.Add((term.Pattern, term.Negated));
+        }
+
+        var info = stats.ColumnStats[column];
+        if (info.LeadingStats is not { FilterDefinition: null, StatsStreamRaw: { } stream }
+            || !EngineStringSummary.IsSupportedColumn(ColumnTypeOf(info), out var sortId)
+            || EngineStringSummary.TryParse(stream) is not { } summary
+            || !summary.TryProbability(terms, isAnd, sortId, out var probability))
+        {
+            throw new UnmodeledEstimateException("The string summary of the column cannot answer the combined pattern predicates.");
+        }
+
+        return CardinalityConstants.ClampSelectivity(probability);
+    }
+
+    private static bool TryEvaluateStringSummaryLike(ColRefStatInfo info, string pattern, bool isNot, bool hasEscape, out double selectivity)
+    {
+        selectivity = 0.0;
+        if (hasEscape
+            || info.LeadingStats is not { FilterDefinition: null, StatsStreamRaw: { } stream }
+            || (!pattern.Contains('%') && !pattern.Contains('_'))
+            || !EngineStringSummary.IsSupportedColumn(ColumnTypeOf(info), out var sortId)
+            || EngineStringSummary.TryParse(stream) is not { } summary
+            || !summary.TryProbability(pattern, isNot, sortId, out var probability))
+        {
+            return false;
+        }
+
+        selectivity = CardinalityConstants.ClampSelectivity(probability);
+        return true;
     }
 
     private static ColRefId? TryGetNullRejectingColumn(ScalarOp expr) => expr switch

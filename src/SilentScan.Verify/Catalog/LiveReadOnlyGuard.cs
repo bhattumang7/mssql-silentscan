@@ -68,6 +68,21 @@ public static class LiveReadOnlyGuard
         return command;
     }
 
+    public static SqlCommand CreateShowStatisticsStatsStreamCommand(
+        this SqlConnection connection,
+        string schemaName,
+        string tableName,
+        string statisticsName,
+        int commandTimeoutSeconds = DefaultCommandTimeoutSeconds)
+    {
+        var command = connection.CreateCommand();
+        command.CommandText = "DBCC SHOW_STATISTICS (@object, @statistics) WITH STATS_STREAM, NO_INFOMSGS;";
+        command.Parameters.AddWithValue("@object", $"{SilentScan.Core.Common.SqlIdentifier.Bracket(schemaName)}.{SilentScan.Core.Common.SqlIdentifier.Bracket(tableName)}");
+        command.Parameters.AddWithValue("@statistics", statisticsName);
+        command.CommandTimeout = commandTimeoutSeconds;
+        return command;
+    }
+
     public static SqlCommand CreateReadOnlyCommand(
         this SqlConnection connection,
         string commandText,

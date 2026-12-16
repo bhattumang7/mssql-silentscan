@@ -28,7 +28,8 @@ public sealed record CatalogStatisticsInfo(
     string? FilterDefinition = null,
     CatalogStatisticsProperties? Properties = null,
     IReadOnlyList<CatalogHistogramStep>? HistogramStepsRaw = null,
-    IReadOnlyList<CatalogDensityVectorEntry>? DensityVectorRaw = null)
+    IReadOnlyList<CatalogDensityVectorEntry>? DensityVectorRaw = null,
+    byte[]? StatsStreamRaw = null)
 {
     public IReadOnlyList<string> KeyColumns => KeyColumnsRaw ?? [];
 
