@@ -28,7 +28,7 @@ public static class JoinEliminator
                     req = req.Union(a.Expression.UsedColRefs());
                 }
 
-                var child = EliminateWithRequired(proj.Child, req, colTable, catalog, duplicateInsensible);
+                var child = EliminateWithRequired(proj.Child, req, colTable, catalog, duplicateInsensible && proj.Assignments.All(a => IsDeterministicProjectItem(a.Expression)));
                 return proj with { Child = child };
             }
 
@@ -238,6 +238,51 @@ public static class JoinEliminator
 
         return join with { Left = newLeft, Right = newRight };
     }
+
+    private static readonly HashSet<string> PerRowNonDeterministicFunctions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "NEWID",
+        "NEWSEQUENTIALID",
+        "CRYPT_GEN_RANDOM",
+        "NEXT VALUE FOR",
+        "APPLOCK_MODE",
+        "APPLOCK_TEST",
+        "GET_FILESTREAM_TRANSACTION_CONTEXT",
+    };
+
+    private static bool IsDeterministicProjectItem(ScalarOp expression) => !Flatten(expression).Any(IsPerRowNonDeterministic);
+
+    private static bool IsPerRowNonDeterministic(ScalarOp node) => node switch
+    {
+        ScaIntrinsic i => PerRowNonDeterministicFunctions.Contains(i.FunctionName) || i.FunctionName.Contains('.', StringComparison.Ordinal),
+        ScaUnsupported or ScaSubquery => true,
+        _ => false,
+    };
+
+    private static IEnumerable<ScalarOp> Flatten(ScalarOp node)
+    {
+        yield return node;
+        foreach (var child in Children(node).SelectMany(Flatten))
+        {
+            yield return child;
+        }
+    }
+
+    private static IEnumerable<ScalarOp> Children(ScalarOp node) => node switch
+    {
+        ScaConvert c => [c.Child],
+        ScaComp c => [c.Left, c.Right],
+        ScaIsNull n => [n.Child],
+        ScaLogical l => l.Children,
+        ScaArithmetic a => [a.Left, a.Right],
+        ScaIntrinsic i => i.Arguments,
+        ScaCase c => c.Branches.SelectMany(b => new[] { b.When, b.Then }).Concat(c.Else is null ? [] : [c.Else]),
+        ScaCollate c => [c.Child],
+        ScaInList l => new[] { l.Column }.Concat(l.Values),
+        ScaLike l => l.Escape is null ? [l.Column, l.Pattern] : [l.Column, l.Pattern, l.Escape],
+        ScaBetween b => [b.Column, b.Low, b.High],
+        _ => [],
+    };
 
     private static bool AtMostOneRowPerOuterRow(RelOp right, LogicalProperties rightProps, ColRefTable colTable)
     {
