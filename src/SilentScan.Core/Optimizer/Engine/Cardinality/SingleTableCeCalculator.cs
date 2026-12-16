@@ -420,12 +420,26 @@ public static class SingleTableCeCalculator
                 else
                 {
                     var unioned = FilterCardinalityEstimator.MergeSortedIntervals(mergedIntervals, StringOrderComparison(stats, col));
-                    foreach (var u in unioned)
+                    if (stats.ColumnStats.TryGetValue(col, out var columnInfo) && columnInfo.LeadingStats is not null)
                     {
-                        nonNullSel += EvaluateInterval(stats, col, u, colRefs, options);
-                    }
+                        foreach (var u in unioned)
+                        {
+                            nonNullSel += EvaluateInterval(stats, col, u, colRefs, options);
+                        }
 
-                    nonNullSel = CardinalityConstants.ClampSelectivity(nonNullSel);
+                        nonNullSel = CardinalityConstants.ClampSelectivity(nonNullSel);
+                    }
+                    else
+                    {
+                        var perInterval = unioned.Select(u => EvaluateInterval(stats, col, u, colRefs, options)).ToList();
+                        if (!isNullCols.Contains(col))
+                        {
+                            armSelectivities.AddRange(perInterval.Select(CardinalityConstants.ClampSelectivity));
+                            continue;
+                        }
+
+                        nonNullSel = FilterCardinalityEstimator.CombineOr(perInterval, options);
+                    }
                 }
             }
 

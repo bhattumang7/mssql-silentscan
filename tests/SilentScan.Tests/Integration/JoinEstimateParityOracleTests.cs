@@ -488,6 +488,12 @@ public sealed class JoinEstimateParityOracleTests : IAsyncLifetime
     [InlineData("SELECT 1 AS c FROM dbo.IneqA a WHERE (a.X BETWEEN 3 AND 20 OR a.X BETWEEN 25 AND 40 OR a.X BETWEEN 100 AND 120)")]
     [InlineData("SELECT 1 AS c FROM dbo.IneqA a WHERE (a.X BETWEEN 3 AND 20 OR a.X BETWEEN 25 AND 40 OR a.X BETWEEN 100 AND 120 OR a.X BETWEEN 150 AND 170)")]
     [InlineData("SELECT 1 AS c FROM dbo.IneqA a WHERE (a.X < 10 OR a.Z < 5 OR a.X > 280)")]
+    [InlineData("SELECT 1 AS c FROM dbo.IneqA a WHERE (a.X < 10 OR a.Z < 5 OR a.X > 280 OR a.Z > 45)")]
+    [InlineData("SELECT 1 AS c FROM dbo.IneqA a WHERE (a.Z < 5 OR a.Z > 45)")]
+    [InlineData("SELECT 1 AS c FROM dbo.IneqA a WHERE (a.Z < 5 OR a.Z > 45 OR a.Z > 48)")]
+    [InlineData("SELECT 1 AS c FROM dbo.IneqA a WHERE (a.Z < 10 OR a.Z < 5)")]
+    [InlineData("SELECT 1 AS c FROM dbo.IneqA a WHERE (a.Z BETWEEN 1 AND 5 OR a.Z BETWEEN 20 AND 25 OR a.Z BETWEEN 30 AND 40)")]
+    [InlineData("SELECT 1 AS c FROM dbo.IneqA a WHERE (a.Z < 5 OR a.Z > 45 OR a.X < 10)")]
     [InlineData("SELECT 1 AS c FROM dbo.IneqA a WHERE a.X IN (5, 6, 7)")]
     [InlineData("SELECT 1 AS c FROM dbo.IneqA a WHERE a.X IN (5, 7, 150)")]
     public async Task SingleTableMultiRangeFilterMatchesServer(string sql)
