@@ -1065,7 +1065,7 @@ public static class QueryNormalizer
         }
     }
 
-    private static bool IsAlwaysTrueScalar(ScalarOp op) => op switch
+    internal static bool IsAlwaysTrueScalar(ScalarOp op) => op switch
     {
         ScaConst { IsNull: false, Value: true } => true,
         ScaComp { IsNullSafe: true, Left: ScaConst l, Right: ScaConst r } =>

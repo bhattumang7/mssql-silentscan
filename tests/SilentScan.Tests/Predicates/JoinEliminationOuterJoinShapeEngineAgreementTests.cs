@@ -48,6 +48,13 @@ public abstract class JoinEliminationOuterJoinShapeEngineAgreementTests : Oracle
         new("OuterApplyOnNonKeyUnderDistinct", "SELECT DISTINCT c.Id FROM dbo.C AS c OUTER APPLY (SELECT n.V FROM dbo.N AS n WHERE n.A = c.A) AS x OPTION (MAXDOP 1);", "N", false),
         new("OuterApplyScalarAggregate", "SELECT c.Id FROM dbo.C AS c OUTER APPLY (SELECT MAX(n.V) AS V FROM dbo.N AS n WHERE n.A = c.A) AS x OPTION (MAXDOP 1);", "N", false),
         new("OuterApplyUsedColumn", "SELECT c.Id, x.V FROM dbo.C AS c OUTER APPLY (SELECT TOP (1) n.V FROM dbo.N AS n WHERE n.A = c.A ORDER BY n.V) AS x OPTION (MAXDOP 1);", "N", true),
+        new("OuterApplyGroupByConstantColumn", "SELECT c.Id FROM dbo.C AS c OUTER APPLY (SELECT n.A FROM dbo.N AS n WHERE n.A = 5 GROUP BY n.A) AS x OPTION (MAXDOP 1);", "N", false),
+        new("OuterApplyGroupByTwoConstantColumns", "SELECT c.Id FROM dbo.C AS c OUTER APPLY (SELECT n.A FROM dbo.N AS n WHERE n.A = 5 AND n.V = 7 GROUP BY n.A, n.V) AS x OPTION (MAXDOP 1);", "N", false),
+        new("OuterApplyGroupByOneConstantColumn", "SELECT c.Id FROM dbo.C AS c OUTER APPLY (SELECT n.A FROM dbo.N AS n WHERE n.A = 5 GROUP BY n.A, n.V) AS x OPTION (MAXDOP 1);", "N", true),
+        new("OuterApplyGroupByColumnFilteredOnAnother", "SELECT c.Id FROM dbo.C AS c OUTER APPLY (SELECT n.A FROM dbo.N AS n WHERE n.V = 5 GROUP BY n.A) AS x OPTION (MAXDOP 1);", "N", true),
+        new("OuterApplyGroupByCorrelatedColumn", "SELECT c.Id FROM dbo.C AS c OUTER APPLY (SELECT n.A FROM dbo.N AS n WHERE n.A = c.A GROUP BY n.A) AS x OPTION (MAXDOP 1);", "N", false),
+        new("OuterApplyGroupByConstantColumnWithCount", "SELECT c.Id FROM dbo.C AS c OUTER APPLY (SELECT n.A, COUNT(*) AS K FROM dbo.N AS n WHERE n.A = 5 GROUP BY n.A) AS x OPTION (MAXDOP 1);", "N", false),
+        new("LeftJoinDerivedGroupByConstantColumn", "SELECT c.Id FROM dbo.C AS c LEFT JOIN (SELECT n.A FROM dbo.N AS n WHERE n.A = 5 GROUP BY n.A) AS x ON 1 = 1 OPTION (MAXDOP 1);", "N", false),
         new("CrossApplyTopOne", "SELECT c.Id FROM dbo.C AS c CROSS APPLY (SELECT TOP (1) n.V FROM dbo.N AS n WHERE n.A = c.A ORDER BY n.V) AS x OPTION (MAXDOP 1);", "N", true),
     ];
 

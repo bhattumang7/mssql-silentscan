@@ -179,11 +179,10 @@ public static class JoinEliminator
             }
         }
 
-        if (join.IsApply
-            && join.Kind == JoinKind.LeftOuter
+        if (join.Kind == JoinKind.LeftOuter
             && !requiredAbove.IsEmpty
             && join.Predicates.Count == 0
-            && join.ResidualPredicate is null
+            && (join.ResidualPredicate is null || ScalarOp.FlattenConjuncts(join.ResidualPredicate).All(QueryNormalizer.IsAlwaysTrueScalar))
             && !requiredAbove.Overlaps(rightProps.OutputCols)
             && (duplicateInsensible || AtMostOneRowPerOuterRow(join.Right, rightProps, colTable)))
         {
@@ -293,16 +292,22 @@ public static class JoinEliminator
 
         var predicates = new List<ScalarOp>();
         var current = right;
-        while (current is RelProject or RelSelect)
+        IReadOnlyList<ColRefId>? groupingCols = null;
+        while (current is RelProject or RelSelect or RelGroupBy { HasGroupingSets: false, GroupByCols.Count: > 0 })
         {
-            if (current is RelSelect select)
+            switch (current)
             {
-                predicates.AddRange(ScalarOp.FlattenConjuncts(select.Predicate));
-                current = select.Child;
-            }
-            else
-            {
-                current = ((RelProject)current).Child;
+                case RelSelect select:
+                    predicates.AddRange(ScalarOp.FlattenConjuncts(select.Predicate));
+                    current = select.Child;
+                    break;
+                case RelGroupBy groupBy:
+                    groupingCols ??= groupBy.GroupByCols;
+                    current = groupBy.Child;
+                    break;
+                default:
+                    current = ((RelProject)current).Child;
+                    break;
             }
         }
 
@@ -335,6 +340,7 @@ public static class JoinEliminator
         }
 
         return baseProps.MaxCardinality is <= 1
+            || (groupingCols is not null && groupingCols.All(col => bound.ToList().Exists(b => b == col || equivalences.AreEquivalent(b, col))))
             || baseProps.UniqueKeys.Any(key => LogicalProperties.IsKeyCovered(key, bound, equivalences));
     }
 
@@ -380,6 +386,7 @@ public static class JoinEliminator
             || childGet.Table.IsLedger
             || parentGet.Table.IsLedger
             || (!isSemi && predicates.Count != 1)
+            || (!isSemi && string.Equals(catalog.CurrentDatabaseName, "tempdb", StringComparison.OrdinalIgnoreCase))
             || HasRestrictiveHint(childGet.TableHints)
             || HasRestrictiveHint(parentGet.TableHints))
         {
