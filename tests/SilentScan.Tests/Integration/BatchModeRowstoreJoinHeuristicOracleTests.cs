@@ -68,6 +68,49 @@ public sealed class BatchModeRowstoreJoinHeuristicOracleTests : IAsyncLifetime
         }
     }
 
+    [Fact]
+    public async Task HashJoinMode_RequiresBatchSupportedPredicateColumnTypes()
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            CREATE TABLE dbo.IntA (id INT NOT NULL, k INT NOT NULL);
+            CREATE TABLE dbo.IntB (id INT NOT NULL, k INT NOT NULL);
+            CREATE TABLE dbo.MaxA (id INT NOT NULL, k VARCHAR(MAX) NOT NULL);
+            CREATE TABLE dbo.MaxB (id INT NOT NULL, k VARCHAR(MAX) NOT NULL);
+            CREATE TABLE dbo.VarA (id INT NOT NULL, k VARCHAR(20) NOT NULL);
+            CREATE TABLE dbo.VarB (id INT NOT NULL, k VARCHAR(20) NOT NULL);
+            GO
+            INSERT dbo.IntA SELECT TOP (200000) ROW_NUMBER() OVER (ORDER BY (SELECT 1)), ROW_NUMBER() OVER (ORDER BY (SELECT 1)) % 5000 FROM sys.all_columns a, sys.all_columns b;
+            INSERT dbo.IntB SELECT TOP (200000) ROW_NUMBER() OVER (ORDER BY (SELECT 1)), ROW_NUMBER() OVER (ORDER BY (SELECT 1)) % 5000 FROM sys.all_columns a, sys.all_columns b;
+            INSERT dbo.MaxA SELECT id, CAST(k AS VARCHAR(20)) FROM dbo.IntA;
+            INSERT dbo.MaxB SELECT id, CAST(k AS VARCHAR(20)) FROM dbo.IntB;
+            INSERT dbo.VarA SELECT id, CAST(k AS VARCHAR(20)) FROM dbo.IntA;
+            INSERT dbo.VarB SELECT id, CAST(k AS VARCHAR(20)) FROM dbo.IntB;
+            GO
+            CREATE STATISTICS s_ia ON dbo.IntA (k) WITH FULLSCAN;
+            CREATE STATISTICS s_ib ON dbo.IntB (k) WITH FULLSCAN;
+            CREATE STATISTICS s_ma ON dbo.MaxA (k) WITH FULLSCAN;
+            CREATE STATISTICS s_mb ON dbo.MaxB (k) WITH FULLSCAN;
+            CREATE STATISTICS s_va ON dbo.VarA (k) WITH FULLSCAN;
+            CREATE STATISTICS s_vb ON dbo.VarB (k) WITH FULLSCAN;
+            """,
+            _databaseName);
+
+        var connectionString = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connectionString).ReadAsync();
+        var ce = CardinalityModelOptions.New(170);
+        var cost = CostModelContext.From(catalog, statementMaxDop: 1);
+
+        foreach (var (left, right, expectBatch) in new[] { ("IntA", "IntB", true), ("VarA", "VarB", true), ("MaxA", "MaxB", false) })
+        {
+            var sql = $"SELECT a.id, b.id FROM dbo.{left} a JOIN dbo.{right} b ON a.k = b.k OPTION (MAXDOP 1, HASH JOIN);";
+            Assert.Equal(expectBatch, await ServerHashJoinIsBatchAsync(connectionString, sql));
+            var node = FindHash(CascadesEngine.Optimize(Parse(sql), catalog, ce, cost).Plan);
+            Assert.NotNull(node);
+            Assert.Equal(expectBatch, node!.IsBatchMode);
+        }
+    }
+
     private static PhysicalPlanNode? FindHash(PhysicalPlanNode? node)
     {
         if (node is null)

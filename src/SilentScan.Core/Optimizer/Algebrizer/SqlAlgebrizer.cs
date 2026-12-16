@@ -693,6 +693,10 @@ public static class SqlAlgebrizer
             case JoinParenthesisTableReference paren:
                 return BindTableReference(paren.Join, ctx, outerScope, out localScope);
 
+            case QualifiedJoin { JoinHint: not JoinHint.None }:
+                localScope = new BindScope(outerScope.Parent);
+                return new RelUnmodeled("A join-type hint on a single join fixes its algorithm and order.");
+
             case QualifiedJoin qJoin:
             {
                 var left = BindTableReference(qJoin.FirstTableReference, ctx, outerScope, out var leftScope);

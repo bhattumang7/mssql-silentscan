@@ -18,6 +18,11 @@ public static class BatchModeRowstoreJoinHeuristic
             return false;
         }
 
+        if (!PredicateColumnsBatchSupported(join, colRefs))
+        {
+            return false;
+        }
+
         var secondIsSmaller = second.EstimatedRows < first.EstimatedRows;
         var smaller = secondIsSmaller ? second : first;
         var larger = secondIsSmaller ? first : second;
@@ -48,5 +53,22 @@ public static class BatchModeRowstoreJoinHeuristic
         }
 
         return !table.Indexes.Any(i => i.KeyColumns.Count > 0 && joinColumns.Contains(i.KeyColumns[0]));
+    }
+
+    private static bool PredicateColumnsBatchSupported(RelJoin join, ColRefTable colRefs)
+    {
+        var columns = new List<ColRefId>();
+        foreach (var predicate in join.Predicates)
+        {
+            columns.Add(predicate.LeftCol);
+            columns.Add(predicate.RightCol);
+        }
+
+        if (join.ResidualPredicate is { } residual)
+        {
+            columns.AddRange(residual.UsedColRefs().ToList());
+        }
+
+        return columns.All(c => colRefs.Get(c).Type is not { } type || Costing.EngineOperatorCostVerifier.IsBatchModeEligibleType(type));
     }
 }
