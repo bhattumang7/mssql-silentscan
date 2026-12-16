@@ -161,10 +161,13 @@ public sealed class EngineMemo
         RelJoin join,
         CardinalityModelOptions ceOptions)
     {
-        if (join.Kind != JoinKind.Inner || join.IsApply || ceOptions.Estimator != CardinalityEstimator.New)
+        if (join.IsApply || ceOptions.Estimator != CardinalityEstimator.New || join.Kind == JoinKind.FullOuter)
         {
             return (left.Stats, right.Stats);
         }
+
+        var pushRight = join.Kind is JoinKind.Inner or JoinKind.LeftOuter or JoinKind.LeftSemi or JoinKind.LeftAntiSemi;
+        var pushLeft = join.Kind is JoinKind.Inner or JoinKind.RightOuter or JoinKind.RightSemi or JoinKind.RightAntiSemi;
 
         var leftStats = left.Stats;
         var rightStats = right.Stats;
@@ -175,13 +178,13 @@ public sealed class EngineMemo
                 continue;
             }
 
-            var leftImplied = ImpliedRangeConjuncts(leftStats, pred.LeftCol, rightStats, pred.RightCol);
+            var leftImplied = pushRight ? ImpliedRangeConjuncts(leftStats, pred.LeftCol, rightStats, pred.RightCol) : [];
             if (leftImplied.Count != 0)
             {
                 rightStats = TryFilterSelectGroup(right, rightStats, leftImplied, ceOptions) ?? rightStats;
             }
 
-            var rightImplied = ImpliedRangeConjuncts(rightStats, pred.RightCol, leftStats, pred.LeftCol);
+            var rightImplied = pushLeft ? ImpliedRangeConjuncts(rightStats, pred.RightCol, leftStats, pred.LeftCol) : [];
             if (rightImplied.Count != 0)
             {
                 leftStats = TryFilterSelectGroup(left, leftStats, rightImplied, ceOptions) ?? leftStats;
@@ -196,27 +199,40 @@ public sealed class EngineMemo
         var result = new List<ScalarOp>();
         var domain = source.Constraints.GetDomain(sourceCol);
         var targetDomain = target.Constraints.GetDomain(targetCol);
-        if (domain.Intervals.Count != 1
+        if (domain.Intervals.Count == 0
             || targetDomain.Intervals.Count != 1
-            || targetDomain.Implies(domain)
             || !target.IsFilteredLeaf
             || ColRefs.Get(targetCol).Type?.Category is not (SqlTypeCategory.TinyInt or SqlTypeCategory.SmallInt or SqlTypeCategory.Int or SqlTypeCategory.BigInt))
         {
             return result;
         }
 
-        var interval = domain.Intervals[0];
-        if (!interval.Low.IsNegativeInfinity && TryIntegerConstant(interval.Low, out var low))
+        var sourceLow = domain.Intervals[0].Low;
+        var sourceHigh = domain.Intervals[^1].High;
+        var targetBounds = targetDomain.Intervals[0];
+        if (!sourceLow.IsNegativeInfinity && IsTighterLow(sourceLow, targetBounds.Low) && TryIntegerConstant(sourceLow, out var low))
         {
-            result.Add(new ScaComp(interval.Low.IsInclusive ? ComparisonOperator.GreaterThanOrEqual : ComparisonOperator.GreaterThan, new ScaColRef(targetCol), low));
+            result.Add(new ScaComp(sourceLow.IsInclusive ? ComparisonOperator.GreaterThanOrEqual : ComparisonOperator.GreaterThan, new ScaColRef(targetCol), low));
         }
 
-        if (!interval.High.IsPositiveInfinity && TryIntegerConstant(interval.High, out var high))
+        if (!sourceHigh.IsPositiveInfinity && IsTighterHigh(sourceHigh, targetBounds.High) && TryIntegerConstant(sourceHigh, out var high))
         {
-            result.Add(new ScaComp(interval.High.IsInclusive ? ComparisonOperator.LessThanOrEqual : ComparisonOperator.LessThan, new ScaColRef(targetCol), high));
+            result.Add(new ScaComp(sourceHigh.IsInclusive ? ComparisonOperator.LessThanOrEqual : ComparisonOperator.LessThan, new ScaColRef(targetCol), high));
         }
 
         return result;
+    }
+
+    private static bool IsTighterLow(ConstraintBound source, ConstraintBound target)
+    {
+        var cmp = source.CompareTo(target);
+        return cmp > 0 || (cmp == 0 && !source.IsInclusive && target.IsInclusive);
+    }
+
+    private static bool IsTighterHigh(ConstraintBound source, ConstraintBound target)
+    {
+        var cmp = source.CompareTo(target);
+        return cmp < 0 || (cmp == 0 && !source.IsInclusive && target.IsInclusive);
     }
 
     private static bool TryIntegerConstant(ConstraintBound bound, out ScaConst constant)
@@ -233,6 +249,13 @@ public sealed class EngineMemo
 
     private EngineStatsState? TryFilterSelectGroup(EngineGroup group, EngineStatsState current, List<ScalarOp> implied, CardinalityModelOptions ceOptions)
     {
+        if (group.Expressions.Count == 1
+            && group.Expressions[0].Op is RelProject
+            && group.Expressions[0].ChildGroupIds.Count == 1)
+        {
+            return TryFilterSelectGroup(_groups[group.Expressions[0].ChildGroupIds[0]], current, implied, ceOptions);
+        }
+
         if (group.Expressions.Count != 1 || group.Expressions[0].Op is not RelSelect select || group.Expressions[0].ChildGroupIds.Count != 1)
         {
             return null;

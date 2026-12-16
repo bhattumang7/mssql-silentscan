@@ -740,7 +740,34 @@ public static class JoinCeCalculator
     private static bool LacksImpliedRange(EngineStatsState side, ColRefId sideCol, EngineStatsState other, ColRefId otherCol) =>
         side.IsFilteredLeaf
         && side.RowCount < side.BaseRowCount - 0.5
-        && !side.Constraints.GetDomain(sideCol).Implies(other.Constraints.GetDomain(otherCol));
+        && !HullImplies(side.Constraints.GetDomain(sideCol), other.Constraints.GetDomain(otherCol));
+
+    private static bool HasMultiIntervalFilter(EngineStatsState side, ColRefId sideCol) =>
+        side.IsFilteredLeaf
+        && side.RowCount < side.BaseRowCount - 0.5
+        && side.Constraints.GetDomain(sideCol).Intervals.Count > 1;
+
+    private static bool HullImplies(ConstraintDomain side, ConstraintDomain other)
+    {
+        if (side.IsContradiction || other.Intervals.Count == 0)
+        {
+            return true;
+        }
+
+        if (side.Intervals.Count == 0)
+        {
+            return false;
+        }
+
+        var sideLow = side.Intervals[0].Low;
+        var sideHigh = side.Intervals[^1].High;
+        var otherLow = other.Intervals[0].Low;
+        var otherHigh = other.Intervals[^1].High;
+        var lowCmp = sideLow.CompareTo(otherLow);
+        var highCmp = sideHigh.CompareTo(otherHigh);
+        return (lowCmp > 0 || (lowCmp == 0 && (!sideLow.IsInclusive || otherLow.IsInclusive)))
+            && (highCmp < 0 || (highCmp == 0 && (!sideHigh.IsInclusive || otherHigh.IsInclusive)));
+    }
 
     private static bool TryEstimateRangeJoinSelectivity(
         EngineStatsState leftStats,
@@ -770,6 +797,11 @@ public static class JoinCeCalculator
                 || LacksImpliedRange(rightStats, pred.RightCol, leftStats, pred.LeftCol)))
         {
             throw new UnmodeledEstimateException("A range filter on one join column is implied on the other side's filtered input, which is not modelled.");
+        }
+
+        if (HasMultiIntervalFilter(leftStats, pred.LeftCol) || HasMultiIntervalFilter(rightStats, pred.RightCol))
+        {
+            throw new UnmodeledEstimateException("A filter with several separate ranges on a join column is not modelled in the join histogram walk.");
         }
 
         var filteringJoin = actualKind is JoinKind.LeftSemi or JoinKind.RightSemi or JoinKind.LeftAntiSemi or JoinKind.RightAntiSemi;
