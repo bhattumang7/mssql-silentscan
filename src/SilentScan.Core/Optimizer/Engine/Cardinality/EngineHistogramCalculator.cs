@@ -53,12 +53,19 @@ public static class EngineHistogramCalculator
             throw new UnmodeledEstimateException("A range or prefix predicate on a string column whose collation has no modelled sort order is not modelled in the histogram estimate.");
         }
 
-        if (columnType.IsMax
-            || columnType.Length is not { } declaredLength
-            || (low is string lowBound && lowBound.Length > declaredLength)
-            || (high is string highBound && highBound.Length > declaredLength))
+        if (columnType.IsMax || columnType.Length is not { } declaredLength)
         {
-            throw new UnmodeledEstimateException("A range predicate on a string column against a value longer than the column is not modelled in the histogram estimate.");
+            throw new UnmodeledEstimateException("A range predicate on a length-unbounded string column is not modelled in the histogram estimate.");
+        }
+
+        if (low is string lowLiteral)
+        {
+            (low, lowInclusive) = ConvertBoundToColumnLength(lowLiteral, declaredLength, id, isLowerBound: true, lowInclusive);
+        }
+
+        if (high is string highLiteral)
+        {
+            (high, highInclusive) = ConvertBoundToColumnLength(highLiteral, declaredLength, id, isLowerBound: false, highInclusive);
         }
 
         var elements = new List<IntervalElement>();
@@ -83,6 +90,26 @@ public static class EngineHistogramCalculator
         }
 
         return CardinalityConstants.ClampSelectivity(filtered.TotalRows / tableRows);
+    }
+
+    private static (string Text, bool Inclusive) ConvertBoundToColumnLength(string literal, int columnLength, int sortId, bool isLowerBound, bool inclusive)
+    {
+        if (literal.Length <= columnLength)
+        {
+            return (literal, inclusive);
+        }
+
+        var converted = literal[..columnLength];
+        var comparison = new SqlSortString(converted, sortId).CompareTo(new SqlSortString(literal, sortId));
+        if (comparison == 0)
+        {
+            return (converted, inclusive);
+        }
+
+        var convertedBelowLiteral = comparison < 0;
+        return isLowerBound
+            ? (converted, !convertedBelowLiteral)
+            : (converted, convertedBelowLiteral);
     }
 
     public static double EvaluateNullCheck(CatalogStatisticsInfo stat, bool isNotNull, double tableRows)

@@ -65,6 +65,42 @@ public static class FilterCardinalityEstimator
         return CardinalityConstants.ApplyRowFloor(tableRows * selectivity, options.DisableOneRowFloor);
     }
 
+    public static bool TryEstimateSelectivity(
+        CatalogTable table,
+        IFilterPredicate predicate,
+        CardinalityModelOptions options,
+        out double selectivity)
+    {
+        try
+        {
+            selectivity = EstimateSelectivity(table, predicate, options);
+            return true;
+        }
+        catch (Engine.Cardinality.UnmodeledEstimateException)
+        {
+            selectivity = 0.0;
+            return false;
+        }
+    }
+
+    public static bool TryEstimateRows(
+        CatalogTable table,
+        IFilterPredicate predicate,
+        CardinalityModelOptions options,
+        out double rows)
+    {
+        try
+        {
+            rows = EstimateRows(table, predicate, options);
+            return true;
+        }
+        catch (Engine.Cardinality.UnmodeledEstimateException)
+        {
+            rows = 0.0;
+            return false;
+        }
+    }
+
     public static double EstimateSelectivity(
         CatalogTable table,
         IFilterPredicate predicate,
@@ -316,6 +352,11 @@ public static class FilterCardinalityEstimator
             return 0.0;
         }
 
+        if (stat is not null && cmp.ConstantValue is string)
+        {
+            return EstimateStringComparison(table, stat, cmp, tableRows, options);
+        }
+
         if (stat is not null)
         {
             return HistogramEvaluator.EvaluateRange(stat, cmp.Operator, cmp.ConstantValue, tableRows, options);
@@ -438,6 +479,35 @@ public static class FilterCardinalityEstimator
             : Math.Pow(tableRows, -0.5);
     }
 
+    private static double EstimateStringComparison(
+        CatalogTable table,
+        CatalogStatisticsInfo stat,
+        ColumnComparisonPredicate cmp,
+        double tableRows,
+        CardinalityModelOptions options)
+    {
+        var columnType = ColumnTypeByName(table, cmp.ColumnName);
+        switch (cmp.Operator)
+        {
+            case ComparisonOperator.LessThan:
+                return Engine.Cardinality.EngineHistogramCalculator.EvaluateInterval(stat, null, false, cmp.ConstantValue, false, tableRows, options, columnType);
+            case ComparisonOperator.LessThanOrEqual:
+                return Engine.Cardinality.EngineHistogramCalculator.EvaluateInterval(stat, null, false, cmp.ConstantValue, true, tableRows, options, columnType);
+            case ComparisonOperator.GreaterThan:
+                return Engine.Cardinality.EngineHistogramCalculator.EvaluateInterval(stat, cmp.ConstantValue, false, null, false, tableRows, options, columnType);
+            case ComparisonOperator.GreaterThanOrEqual:
+                return Engine.Cardinality.EngineHistogramCalculator.EvaluateInterval(stat, cmp.ConstantValue, true, null, false, tableRows, options, columnType);
+            case ComparisonOperator.Equal or ComparisonOperator.NotEqual
+                when !Engine.Cardinality.EngineSqlSortOrder.EqualityOnStringLiteralIsModelled(columnType, (string)cmp.ConstantValue!):
+                throw new Engine.Cardinality.UnmodeledEstimateException("An equality predicate on a string column with a case-sensitive or binary collation, or against a value longer than the column, is not modelled in the histogram estimate.");
+            default:
+                return HistogramEvaluator.EvaluateRange(stat, cmp.Operator, cmp.ConstantValue, tableRows, options);
+        }
+    }
+
+    private static TypeInference.SqlType? ColumnTypeByName(CatalogTable table, string columnName) =>
+        table.Columns.FirstOrDefault(c => string.Equals(c.Name, columnName, StringComparison.OrdinalIgnoreCase))?.Type;
+
     private static double EstimateBetween(
         CatalogTable table,
         ColumnBetweenPredicate btw,
@@ -458,7 +528,7 @@ public static class FilterCardinalityEstimator
         var stat = ResolveStatForColumn(table, btw.ColumnName, statOverride);
         if (stat is not null)
         {
-            return HistogramEvaluator.EvaluateInterval(stat, btw.LowValue, btw.LowInclusive, btw.HighValue, btw.HighInclusive, tableRows, options);
+            return Engine.Cardinality.EngineHistogramCalculator.EvaluateInterval(stat, btw.LowValue, btw.LowInclusive, btw.HighValue, btw.HighInclusive, tableRows, options, ColumnTypeByName(table, btw.ColumnName));
         }
 
         if (btw.LowValue is not null && btw.HighValue is not null)
@@ -668,7 +738,7 @@ public static class FilterCardinalityEstimator
             if (TryExtractLiteralPrefix(likePred.Pattern, out var prefix) && stat is not null)
             {
                 var upper = NextPrefix(prefix);
-                var intervalSel = HistogramEvaluator.EvaluateInterval(stat, prefix, true, upper, false, tableRows, options);
+                var intervalSel = Engine.Cardinality.EngineHistogramCalculator.EvaluateInterval(stat, prefix, true, upper, false, tableRows, options, ColumnTypeByName(table, likePred.ColumnName));
                 var hasTrailingResidual = prefix.Length + 1 < likePred.Pattern.Length || likePred.Pattern[prefix.Length] != '%';
                 return hasTrailingResidual
                     ? CardinalityConstants.ClampSelectivity(intervalSel * CardinalityConstants.SelectivityLike)

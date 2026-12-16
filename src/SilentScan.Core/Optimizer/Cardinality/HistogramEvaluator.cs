@@ -455,6 +455,11 @@ public static class HistogramEvaluator
         CardinalityModelOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(stat);
+        if (low is string || high is string)
+        {
+            throw new Engine.Cardinality.UnmodeledEstimateException("A string interval is estimated only through the engine histogram interval filter.");
+        }
+
         var total = TotalHistogramRows(stat, tableRows);
         var steps = stat.HistogramSteps.Where(s => s.RangeHighKey is not null).ToList();
         if (steps.Count == 0 || total <= 0)
@@ -862,72 +867,8 @@ public static class HistogramEvaluator
         return acc;
     }
 
-    private static double InterpolateStringFraction(string value, string lowKey, string highKey)
-    {
-        var prefixLen = 0;
-        var minLen = Math.Min(Math.Min(value.Length, lowKey.Length), highKey.Length);
-        while (prefixLen < minLen && char.ToUpperInvariant(lowKey[prefixLen]) == char.ToUpperInvariant(highKey[prefixLen])
-               && char.ToUpperInvariant(value[prefixLen]) == char.ToUpperInvariant(lowKey[prefixLen]))
-        {
-            prefixLen++;
-        }
-
-        var (radix, minChar) = DetectStringAlphabet(value, lowKey, highKey, prefixLen);
-        var lo = EncodeStringSuffix(lowKey, prefixLen, radix, minChar);
-        var hi = EncodeStringSuffix(highKey, prefixLen, radix, minChar);
-        var val = EncodeStringSuffix(value, prefixLen, radix, minChar);
-        return hi > lo ? Math.Clamp((val - lo) / (hi - lo), 0.0, 1.0) : 0.5;
-    }
-
-    private static (double Radix, int MinChar) DetectStringAlphabet(string a, string b, string c, int start)
-    {
-        var allDigits = true;
-        var allLetters = true;
-        foreach (var s in new[] { a, b, c })
-        {
-            var limit = Math.Min(s.Length, start + 8);
-            for (var i = start; i < limit; i++)
-            {
-                var ch = char.ToUpperInvariant(s[i]);
-                if (ch is < '0' or > '9')
-                {
-                    allDigits = false;
-                }
-
-                if (ch is < 'A' or > 'Z')
-                {
-                    allLetters = false;
-                }
-            }
-        }
-
-        if (allDigits)
-        {
-            return (10.0, '0');
-        }
-
-        if (allLetters)
-        {
-            return (26.0, 'A');
-        }
-
-        return (95.0, 32);
-    }
-
-    private static double EncodeStringSuffix(string text, int start, double radix, int minChar)
-    {
-        var acc = 0.0;
-        var weight = 1.0;
-        var limit = Math.Min(text.Length, start + 8);
-        for (var i = start; i < limit; i++)
-        {
-            weight /= radix;
-            var code = Math.Clamp(char.ToUpperInvariant(text[i]) - minChar, 0, (int)radix - 1);
-            acc += code * weight;
-        }
-
-        return acc;
-    }
+    private static double InterpolateStringFraction(string value, string lowKey, string highKey) =>
+        throw new Engine.Cardinality.UnmodeledEstimateException("A string interpolation is estimated only through the engine sort-order interpolation.");
 
     public static int CompareKeys(object? left, object? right)
     {

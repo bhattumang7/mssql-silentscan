@@ -589,6 +589,12 @@ public static class SingleTableCeCalculator
 
         if (info.LeadingStats is { } stat)
         {
+            if (value is string literal && op is ComparisonOperator.Equal or ComparisonOperator.NotEqual
+                && !EngineSqlSortOrder.EqualityOnStringLiteralIsModelled(ColumnTypeOf(info), literal))
+            {
+                throw new UnmodeledEstimateException("An equality predicate on a string column with a case-sensitive or binary collation, or against a value longer than the column, is not modelled in the histogram estimate.");
+            }
+
             return op switch
             {
                 ComparisonOperator.Equal => EngineHistogramCalculator.EvaluateEquality(stat, value, stats.BaseRowCount, options),

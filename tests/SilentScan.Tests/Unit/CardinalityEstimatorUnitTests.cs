@@ -4,6 +4,7 @@ using SilentScan.Core.Optimizer.Cardinality;
 using SilentScan.Core.Optimizer.Engine;
 using SilentScan.Core.Optimizer.Engine.Cardinality;
 using SilentScan.Core.Optimizer.Ir;
+using SilentScan.Core.Optimizer.Migration;
 using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Tests.Unit;
@@ -172,6 +173,144 @@ public sealed class CardinalityEstimatorUnitTests
 
         var subOneDistinct = GroupByAndTopCardinalityEstimator.ScaleDistinctCountForFilter(100.0, 10.0, 0.5);
         Assert.InRange(subOneDistinct, 0.0, 0.5);
+    }
+
+    [Theory]
+    [InlineData("SQL_Latin1_General_CP1_CI_AS", true)]
+    [InlineData("Latin1_General_CI_AS", false)]
+    [InlineData("SQL_Latin1_General_CP1_CS_AS", false)]
+    public void StringRangeEstimate_IsAvailableOnlyWhereTheEngineSortOrderIsModelled(string collation, bool available)
+    {
+        var stat = new CatalogStatisticsInfo(
+            "ST_S",
+            false,
+            false,
+            ["S"],
+            Properties: new CatalogStatisticsProperties(1000, 1000, 3, 1000, 0),
+            HistogramStepsRaw:
+            [
+                new CatalogHistogramStep("aaaa", "aaaa", 0.0, 10.0, 0.0, 0.0),
+                new CatalogHistogramStep("mmmm", "mmmm", 480.0, 10.0, 48.0, 10.0),
+                new CatalogHistogramStep("zzzz", "zzzz", 490.0, 10.0, 49.0, 10.0),
+            ],
+            DensityVectorRaw: [new CatalogDensityVectorEntry(["S"], 0.001, 12.0)]);
+        var table = new CatalogTable(
+            "dbo", "T", CatalogTableKind.Table,
+            [new CatalogColumn("S", new SqlType(SqlTypeCategory.VarChar, Length: 8, Collation: new Collation(collation)), false, false, false, false)],
+            [], "dbo.T", 0, Statistics: [stat], RowCount: 1000);
+        var predicate = new ColumnBetweenPredicate("S", "bbbb", "cccc");
+
+        var ok = FilterCardinalityEstimator.TryEstimateSelectivity(table, predicate, CardinalityModelOptions.New(160), out var selectivity);
+        var rowsOk = FilterCardinalityEstimator.TryEstimateRows(table, predicate, CardinalityModelOptions.New(160), out var rows);
+
+        Assert.Equal(available, ok);
+        Assert.Equal(available, rowsOk);
+        if (available)
+        {
+            Assert.InRange(selectivity, 0.0, 1.0);
+            Assert.True(rows > 0.0);
+        }
+    }
+
+    private static CatalogTable StringRangeCallSiteTable()
+    {
+        var stringStat = new CatalogStatisticsInfo(
+            "ST_S",
+            false,
+            false,
+            ["S"],
+            Properties: new CatalogStatisticsProperties(1000, 1000, 3, 1000, 0),
+            HistogramStepsRaw:
+            [
+                new CatalogHistogramStep("aaaa", "aaaa", 0.0, 10.0, 0.0, 0.0),
+                new CatalogHistogramStep("zzzz", "zzzz", 980.0, 10.0, 98.0, 10.0),
+            ],
+            DensityVectorRaw: [new CatalogDensityVectorEntry(["S"], 0.001, 12.0)]);
+        var intStat = new CatalogStatisticsInfo(
+            "ST_K",
+            false,
+            false,
+            ["K"],
+            Properties: new CatalogStatisticsProperties(1000, 1000, 3, 1000, 0),
+            HistogramStepsRaw:
+            [
+                new CatalogHistogramStep(1, "1", 0.0, 10.0, 0.0, 0.0),
+                new CatalogHistogramStep(100, "100", 980.0, 10.0, 98.0, 10.0),
+            ],
+            DensityVectorRaw: [new CatalogDensityVectorEntry(["K"], 0.001, 4.0)]);
+        return new CatalogTable(
+            "dbo", "T", CatalogTableKind.Table,
+            [
+                new CatalogColumn("K", new SqlType(SqlTypeCategory.Int), false, false, false, false),
+                new CatalogColumn("A", new SqlType(SqlTypeCategory.Int), false, false, false, false),
+                new CatalogColumn("S", new SqlType(SqlTypeCategory.VarChar, Length: 8, Collation: new Collation("Latin1_General_CS_AS")), false, false, false, false),
+            ],
+            [], "dbo.T", 0, Statistics: [stringStat, intStat], RowCount: 1000);
+    }
+
+    [Fact]
+    public void EmpiricalFilteredRows_MultiColumnPathSkipsAStringRangeItCannotEstimate()
+    {
+        var table = StringRangeCallSiteTable();
+        var predicate = new AndFilterPredicate(
+        [
+            new ColumnComparisonPredicate("K", ComparisonOperator.Equal, 5),
+            new ColumnComparisonPredicate("A", ComparisonOperator.Equal, 7),
+            new ColumnComparisonPredicate("S", ComparisonOperator.GreaterThan, "bbbb"),
+        ]);
+        var empirical = new EmpiricalCardinalityContext(
+            FilterSelectivityOverrides: new Dictionary<string, double> { [EmpiricalCardinalityContext.FilterKey(table.QualifiedName, ["K", "A"])] = 0.01 });
+
+        var rows = PlanRegressionAnalyzer.ResolveEmpiricalFilteredRows(table, predicate, 77.0, 1000.0, empirical);
+
+        Assert.Equal(77.0, rows);
+    }
+
+    [Fact]
+    public void EmpiricalFilteredRows_AscendingKeyPathSkipsAStringRangeItCannotEstimate()
+    {
+        var table = StringRangeCallSiteTable();
+        var predicate = new AndFilterPredicate(
+        [
+            new ColumnComparisonPredicate("K", ComparisonOperator.GreaterThan, 500),
+            new ColumnComparisonPredicate("S", ComparisonOperator.GreaterThan, "bbbb"),
+        ]);
+        var empirical = new EmpiricalCardinalityContext(
+            AscendingKeyRowOverrides: new Dictionary<string, double> { [EmpiricalCardinalityContext.AscendingKey(table.QualifiedName, "K")] = 400.0 });
+
+        var rows = PlanRegressionAnalyzer.ResolveEmpiricalFilteredRows(table, predicate, 55.0, 1000.0, empirical);
+
+        Assert.Equal(55.0, rows);
+    }
+
+    [Fact]
+    public void EmpiricalFilteredRows_AscendingKeyPathStillCombinesEstimableSiblings()
+    {
+        var table = StringRangeCallSiteTable();
+        var predicate = new AndFilterPredicate(
+        [
+            new ColumnComparisonPredicate("K", ComparisonOperator.GreaterThan, 500),
+            new ColumnComparisonPredicate("A", ComparisonOperator.Equal, 7),
+        ]);
+        var empirical = new EmpiricalCardinalityContext(
+            AscendingKeyRowOverrides: new Dictionary<string, double> { [EmpiricalCardinalityContext.AscendingKey(table.QualifiedName, "K")] = 400.0 });
+
+        var rows = PlanRegressionAnalyzer.ResolveEmpiricalFilteredRows(table, predicate, 55.0, 1000.0, empirical);
+
+        Assert.NotEqual(55.0, rows);
+        Assert.True(rows >= 1.0);
+    }
+
+    [Fact]
+    public void FilterEstimator_CaseSensitiveStringEqualityAndRangeAreNotEstimated()
+    {
+        var table = StringRangeCallSiteTable();
+        var options = CardinalityModelOptions.New(160);
+
+        Assert.False(FilterCardinalityEstimator.TryEstimateSelectivity(table, new ColumnComparisonPredicate("S", ComparisonOperator.Equal, "bbbb"), options, out _));
+        Assert.False(FilterCardinalityEstimator.TryEstimateSelectivity(table, new ColumnComparisonPredicate("S", ComparisonOperator.LessThan, "bbbb"), options, out _));
+        Assert.True(FilterCardinalityEstimator.TryEstimateSelectivity(table, new ColumnComparisonPredicate("K", ComparisonOperator.LessThan, 50), options, out var selectivity));
+        Assert.InRange(selectivity, 0.0, 1.0);
     }
 
     [Fact]
@@ -732,8 +871,7 @@ public sealed class CardinalityEstimatorUnitTests
             new ColumnComparisonPredicate("A", ComparisonOperator.Equal, 1),
             new ColumnInListPredicate("A", [1, 2])));
 
-        var strInterp = HistogramEvaluator.InterpolateFraction("0040", "0001", "1000");
-        Assert.InRange(strInterp, 0.01, 0.15);
+        Assert.Throws<UnmodeledEstimateException>(() => HistogramEvaluator.InterpolateFraction("0040", "0001", "1000"));
 
         var genSeries = GroupByAndTopCardinalityEstimator.EstimateTableSource(
             t, null, new160, builtInTvfName: "GENERATE_SERIES", generateSeriesConstantRows: 1000.0);

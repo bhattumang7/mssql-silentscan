@@ -298,7 +298,8 @@ public static class PlanRegressionAnalyzer
         {
             var seekPred = meta.SeekPredicate ?? meta.Predicate;
             var fallbackSeekRows = meta.SeekPredicate is not null && meta.ResidualPredicate is not null && meta.Table is not null
-                ? FilterCardinalityEstimator.EstimateRows(meta.Table, meta.SeekPredicate, CardinalityModelOptions.New(ctx.CompatibilityLevel))
+                && FilterCardinalityEstimator.TryEstimateRows(meta.Table, meta.SeekPredicate, CardinalityModelOptions.New(ctx.CompatibilityLevel), out var seekEstimate)
+                ? seekEstimate
                 : plan.EstimatedRows;
             var rawSeekRows = Math.Min(baseRows, ResolveEmpiricalFilteredRows(meta.Table, seekPred, fallbackSeekRows, baseRows, empirical));
             var outRows = Math.Min(baseRows, ResolveEmpiricalFilteredRows(meta.Table, meta.Predicate, plan.EstimatedRows, baseRows, empirical));
@@ -779,7 +780,7 @@ public static class PlanRegressionAnalyzer
         return availKb > 0.0 ? Math.Min(compiledGrantKb, availKb) : compiledGrantKb;
     }
 
-    private static double ResolveEmpiricalFilteredRows(
+    internal static double ResolveEmpiricalFilteredRows(
         CatalogTable? table,
         IFilterPredicate? predicate,
         double estimatedRows,
@@ -852,7 +853,12 @@ public static class PlanRegressionAnalyzer
         var sels = new List<double>(extraPreds.Count + 1) { clampedMulti };
         foreach (var extra in extraPreds)
         {
-            sels.Add(FilterCardinalityEstimator.EstimateSelectivity(table, extra, defaultOpts));
+            if (!FilterCardinalityEstimator.TryEstimateSelectivity(table, extra, defaultOpts, out var extraSel))
+            {
+                return null;
+            }
+
+            sels.Add(extraSel);
         }
 
         var combined = FilterCardinalityEstimator.CombineAnd(sels, defaultOpts);
@@ -915,7 +921,12 @@ public static class PlanRegressionAnalyzer
                     {
                         if (j != i)
                         {
-                            sels.Add(FilterCardinalityEstimator.EstimateSelectivity(table, andPred.Children[j], defaultOpts));
+                            if (!FilterCardinalityEstimator.TryEstimateSelectivity(table, andPred.Children[j], defaultOpts, out var childSel))
+                            {
+                                return null;
+                            }
+
+                            sels.Add(childSel);
                         }
                     }
 

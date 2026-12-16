@@ -48,6 +48,32 @@ internal sealed class EngineSqlSortOrder
 
     public static bool IsCaseInsensitiveOrder(int sortId) => sortId is 52 or 53 or 54;
 
+    public static bool EqualityOnStringLiteralIsModelled(SqlType? columnType, string literal)
+    {
+        if (columnType is null)
+        {
+            return true;
+        }
+
+        if (!EqualityMatchesCaseInsensitiveKeyCompare(columnType.Collation))
+        {
+            return false;
+        }
+
+        return columnType.IsMax || columnType.Length is not { } length || literal.TrimEnd(' ').Length <= length;
+    }
+
+    public static bool EqualityMatchesCaseInsensitiveKeyCompare(Collation? collation)
+    {
+        if (collation is null)
+        {
+            return true;
+        }
+
+        var name = collation.Name.ToUpperInvariant();
+        return !name.Contains("_CS", StringComparison.Ordinal) && !name.Contains("_BIN", StringComparison.Ordinal);
+    }
+
     public static bool TryGet(int sortId, out EngineSqlSortOrder order) => Orders.TryGetValue(sortId, out order!);
 
     public static bool TryRawBytes(string text, bool truncateToInterpolationWidth, out byte[] bytes)
