@@ -126,17 +126,37 @@ public sealed class HistogramJoinWalkOracleTests : IAsyncLifetime
     {
         var data = new TheoryData<string, string, bool>();
         data.Add("inner key statistics not yet built", "SELECT 1 AS c FROM dbo.FlA a INNER JOIN dbo.FlV v ON a.K = v.K WHERE a.Z < 10", false);
+        return data;
+    }
+
+    public static TheoryData<string, string, bool> OneSidedOuterQueries()
+    {
+        var data = new TheoryData<string, string, bool>();
         foreach (var hint in new[] { false, true })
         {
-            data.Add($"full outer {(hint ? "hint" : "plain")}", "SELECT 1 AS c FROM dbo.FlA a FULL JOIN dbo.FlB b ON a.K = b.K AND a.Z < 10 AND b.Z < 5", hint);
+            var tag = hint ? "hint" : "plain";
+            data.Add($"full outer both sides {tag}", "SELECT 1 AS c FROM dbo.FlA a FULL JOIN dbo.FlB b ON a.K = b.K AND a.Z < 10 AND b.Z < 5", hint);
+            data.Add($"full outer left side {tag}", "SELECT 1 AS c FROM dbo.FlA a FULL JOIN dbo.FlB b ON a.K = b.K AND a.Z < 10", hint);
+            data.Add($"full outer right side {tag}", "SELECT 1 AS c FROM dbo.FlA a FULL JOIN dbo.FlB b ON a.K = b.K AND b.Z < 5", hint);
+            data.Add($"left outer preserved side {tag}", "SELECT 1 AS c FROM dbo.FlA a LEFT JOIN dbo.FlB b ON a.K = b.K AND a.Z < 10", hint);
+            data.Add($"left outer both sides {tag}", "SELECT 1 AS c FROM dbo.FlA a LEFT JOIN dbo.FlB b ON a.K = b.K AND a.Z < 10 AND b.Z < 5", hint);
+            data.Add($"right outer preserved side {tag}", "SELECT 1 AS c FROM dbo.FlA a RIGHT JOIN dbo.FlB b ON a.K = b.K AND b.Z < 5", hint);
+            data.Add($"right outer both sides {tag}", "SELECT 1 AS c FROM dbo.FlA a RIGHT JOIN dbo.FlB b ON a.K = b.K AND a.Z < 10 AND b.Z < 5", hint);
         }
 
         return data;
     }
 
-    [Theory(Skip = "A full outer join whose ON clause carries one-sided predicates on both sides needs the one-sided selectivity wrapping and the pass-through predicate handling of the outer-join statistics, which are not modelled to the server value yet; and statistics the engine builds at compile time on first use are absent from the catalog snapshot the tool reads")]
+    [Theory(Skip = "Statistics the engine builds at compile time on first use are absent from the catalog snapshot the tool reads")]
     [MemberData(nameof(FilteredPendingQueries))]
     public async Task FilteredOuterPendingEstimateMatchesServer(string name, string sql, bool assumeJoinPredicateDependsOnFilters)
+    {
+        await FilteredEstimateMatchesServer(name, sql, assumeJoinPredicateDependsOnFilters);
+    }
+
+    [Theory]
+    [MemberData(nameof(OneSidedOuterQueries))]
+    public async Task OneSidedOuterEstimateMatchesServer(string name, string sql, bool assumeJoinPredicateDependsOnFilters)
     {
         await FilteredEstimateMatchesServer(name, sql, assumeJoinPredicateDependsOnFilters);
     }

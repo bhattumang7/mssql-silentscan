@@ -57,6 +57,66 @@ public static class JoinCeCalculator
         return true;
     }
 
+    private static bool TryEstimateOneSidedResiduals(
+        EngineStatsState leftStats,
+        EngineStatsState rightStats,
+        ScalarOp residual,
+        ColRefTable colRefs,
+        CardinalityModelOptions options,
+        out double leftSel,
+        out double rightSel)
+    {
+        leftSel = 1.0;
+        rightSel = 1.0;
+        var conjuncts = new List<ScalarOp>();
+        FlattenConjuncts(residual, conjuncts);
+        var leftCount = 0;
+        var rightCount = 0;
+        foreach (var conjunct in conjuncts)
+        {
+            var used = conjunct.UsedColRefs().ToList();
+            if (used.Count == 0)
+            {
+                return false;
+            }
+
+            var onLeft = used.All(leftStats.ColumnStats.ContainsKey);
+            var onRight = used.All(rightStats.ColumnStats.ContainsKey);
+            if (onLeft == onRight)
+            {
+                return false;
+            }
+
+            if (onLeft)
+            {
+                leftCount++;
+                leftSel = SingleTableCeCalculator.EstimateSelectivity(leftStats, conjunct, colRefs, options);
+            }
+            else
+            {
+                rightCount++;
+                rightSel = SingleTableCeCalculator.EstimateSelectivity(rightStats, conjunct, colRefs, options);
+            }
+        }
+
+        return leftCount <= 1 && rightCount <= 1;
+    }
+
+    private static void FlattenConjuncts(ScalarOp predicate, List<ScalarOp> conjuncts)
+    {
+        if (predicate is ScaLogical { Operator: LogicalBoolOp.And } and)
+        {
+            foreach (var child in and.Children)
+            {
+                FlattenConjuncts(child, conjuncts);
+            }
+
+            return;
+        }
+
+        conjuncts.Add(predicate);
+    }
+
     private static bool TryCountTables(IEnumerable<ColRefId> columns, ColRefTable colRefs, out int tables)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -122,15 +182,29 @@ public static class JoinCeCalculator
         var rightRows = Math.Max(0.0, rightStats.RowCount);
 
         double residualSel = 1.0;
+        var leftResidualSel = 1.0;
+        var rightResidualSel = 1.0;
         var guessed = TryGuessSpanningComparison(join, leftStats, rightStats, colRefs, options, out var guessSel);
         if (guessed)
         {
             residualSel = guessSel;
+            leftResidualSel = guessSel;
+            rightResidualSel = guessSel;
         }
         else if (join.ResidualPredicate is not null)
         {
-            var combined = leftStats.CombineForJoin(rightStats, Math.Max(1.0, leftRows * rightRows), JoinKind.Inner);
-            residualSel = SingleTableCeCalculator.EstimateSelectivity(combined, join.ResidualPredicate, colRefs, options);
+            if (join.Kind is JoinKind.LeftOuter or JoinKind.RightOuter or JoinKind.FullOuter
+                && TryEstimateOneSidedResiduals(leftStats, rightStats, join.ResidualPredicate, colRefs, options, out leftResidualSel, out rightResidualSel))
+            {
+                residualSel = leftResidualSel * rightResidualSel;
+            }
+            else
+            {
+                var combined = leftStats.CombineForJoin(rightStats, Math.Max(1.0, leftRows * rightRows), JoinKind.Inner);
+                residualSel = SingleTableCeCalculator.EstimateSelectivity(combined, join.ResidualPredicate, colRefs, options);
+                leftResidualSel = residualSel;
+                rightResidualSel = residualSel;
+            }
         }
 
         double estRows;
@@ -158,7 +232,7 @@ public static class JoinCeCalculator
         {
             var leftKeyed = SideIsDistinct(leftStats, leftProps, join.Predicates.Select(p => p.LeftCol));
             var rightKeyed = SideIsDistinct(rightStats, rightProps, join.Predicates.Select(p => p.RightCol));
-            estRows = EstimatePredicateJoinRows(leftStats, rightStats, join, residualSel, options, leftKeyed, rightKeyed, out var leftAnti, out var rightAnti);
+            estRows = EstimatePredicateJoinRows(leftStats, rightStats, join, residualSel, leftResidualSel, rightResidualSel, options, leftKeyed, rightKeyed, out var leftAnti, out var rightAnti);
             if (estRows > 0.0)
             {
                 leftNullExtFrac = Math.Clamp(rightAnti / estRows, 0.0, 1.0);
@@ -182,6 +256,8 @@ public static class JoinCeCalculator
         EngineStatsState rightStats,
         RelJoin join,
         double residualSel,
+        double leftResidualSel,
+        double rightResidualSel,
         CardinalityModelOptions options,
         bool leftKeyed,
         bool rightKeyed,
@@ -281,10 +357,10 @@ public static class JoinCeCalculator
         if (join.Kind is JoinKind.LeftOuter or JoinKind.RightOuter or JoinKind.FullOuter)
         {
             leftAnti = join.Kind is JoinKind.LeftOuter or JoinKind.FullOuter
-                ? EstimateOuterUnmatchedRows(leftStats, rightStats, join.Predicates, isLeftExposed: true, residualSel, options)
+                ? EstimateOuterUnmatchedRows(leftStats, rightStats, join.Predicates, isLeftExposed: true, leftResidualSel, options)
                 : 0.0;
             rightAnti = join.Kind is JoinKind.RightOuter or JoinKind.FullOuter
-                ? EstimateOuterUnmatchedRows(leftStats, rightStats, join.Predicates, isLeftExposed: false, residualSel, options)
+                ? EstimateOuterUnmatchedRows(leftStats, rightStats, join.Predicates, isLeftExposed: false, rightResidualSel, options)
                 : 0.0;
             var leftCapApplies = join.Kind is JoinKind.LeftOuter or JoinKind.FullOuter && rightKeyed;
             var rightCapApplies = join.Kind is JoinKind.RightOuter or JoinKind.FullOuter && leftKeyed;
