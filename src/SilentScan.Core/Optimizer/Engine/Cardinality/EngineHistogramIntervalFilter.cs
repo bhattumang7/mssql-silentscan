@@ -302,12 +302,12 @@ internal static class EngineHistogramIntervalFilter
             lowFraction = moved < 0.0 ? 0.0 : moved;
         }
 
+        var highFraction = last.Fraction;
         if (last.Index != 0 && (last.Kind & 2) == 0)
         {
-            return false;
+            highFraction = SubtractSingletonWidth(hist, highFraction, last.Index - 1);
         }
 
-        var highFraction = last.Fraction;
         if (first.Index == last.Index)
         {
             var only = hist.Steps[first.Index - 1];
