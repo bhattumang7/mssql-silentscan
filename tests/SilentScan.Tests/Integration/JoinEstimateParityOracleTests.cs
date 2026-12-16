@@ -228,6 +228,24 @@ public sealed class JoinEstimateParityOracleTests : IAsyncLifetime
     }
 
     [Theory]
+    [InlineData("SELECT 1 AS c FROM dbo.IneqA a WHERE a.X = a.Z")]
+    [InlineData("SELECT 1 AS c FROM dbo.IneqA a WHERE a.Z = a.X")]
+    [InlineData("SELECT 1 AS c FROM dbo.IneqA a WHERE a.X <> a.Z")]
+    [InlineData("SELECT 1 AS c FROM dbo.IneqA a WHERE a.X < a.Z")]
+    [InlineData("SELECT 1 AS c FROM dbo.IneqA a WHERE a.X >= a.Z")]
+    [InlineData("SELECT 1 AS c FROM dbo.IneqA a WHERE a.X = a.Z AND a.Z < 10")]
+    [InlineData("SELECT 1 AS c FROM dbo.IneqA a WHERE a.X = a.Z AND a.X = a.Z + 0")]
+    [InlineData("SELECT 1 AS c FROM dbo.WideA a WHERE a.X = a.X + 1")]
+    public async Task SingleTableColumnToColumnEstimateMatchesServer(string sql)
+    {
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var server = await ServerRowsAsync(connStr, $"{sql} OPTION (RECOMPILE);");
+        var ours = OurJoinRows(sql, catalog, CardinalityModelOptions.New(170));
+        Assert.InRange(ours, server * 0.97 - 0.01, server * 1.03 + 0.01);
+    }
+
+    [Theory]
     [InlineData("SELECT 1 AS c FROM dbo.WideA a WHERE a.X >= 113 AND a.X <= 677")]
     [InlineData("SELECT 1 AS c FROM dbo.WideA a WHERE a.X > 113 AND a.X < 677")]
     [InlineData("SELECT 1 AS c FROM dbo.WideA a WHERE a.X >= 113 AND a.X < 677")]

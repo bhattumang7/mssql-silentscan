@@ -238,6 +238,11 @@ public static class SingleTableCeCalculator
             case ScaComp { Left: ScaColRef lCol, Right: ScaColRef rCol } cmp:
                 return EvaluateSameTableColComparison(stats, lCol.ColRef, rCol.ColRef, cmp.Operator, cmp.IsNullSafe);
 
+            case ScaComp { Left: not (ScaConst or ScaParam or ScaSubquery), Right: not (ScaConst or ScaParam or ScaSubquery) } cmp
+                when cmp.Operator is ComparisonOperator.Equal or ComparisonOperator.NotEqual or ComparisonOperator.GreaterThan
+                    or ComparisonOperator.GreaterThanOrEqual or ComparisonOperator.LessThan or ComparisonOperator.LessThanOrEqual:
+                return DefaultSelectivityForOperator(cmp.Operator);
+
             case ScaBetween { Column: ScaColRef btwCol, Low: ScaConst low, High: ScaConst high } btw:
                 return EvaluateBetween(stats, btwCol.ColRef, low.Value, high.Value, btw.IsNot, colRefs, options);
 
@@ -587,14 +592,7 @@ public static class SingleTableCeCalculator
             return 0.0;
         }
 
-        if (op == ComparisonOperator.Equal)
-        {
-            var dLeft = stats.ColumnStats.TryGetValue(leftCol, out var lInfo) ? lInfo.DistinctCount : 10.0;
-            var dRight = stats.ColumnStats.TryGetValue(rightCol, out var rInfo) ? rInfo.DistinctCount : 10.0;
-            return CardinalityConstants.ClampSelectivity(1.0 / Math.Max(1.0, Math.Max(dLeft, dRight)));
-        }
-
-        return isNullSafe && op == ComparisonOperator.NotEqual ? 0.9 : DefaultSelectivityForOperator(op);
+        return DefaultSelectivityForOperator(op);
     }
 
     private static double EvaluateBetween(
