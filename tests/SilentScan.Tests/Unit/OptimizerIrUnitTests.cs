@@ -1599,11 +1599,13 @@ public sealed class OptimizerIrUnitTests
 
         var innerJoin = new RelJoin(oGet, rGet, JoinKind.Inner, EquatableList.Of(new JoinColPredicate(oReg, rCode, ComparisonOperator.Equal)));
         var joinId = memo.InsertRelOp(innerJoin, ce170);
+        var uniqueLeftJoin = new RelJoin(rGet, oGet, JoinKind.Inner, EquatableList.Of(new JoinColPredicate(rCode, oReg, ComparisonOperator.Equal)));
+        var uniqueLeftJoinId = memo.InsertRelOp(uniqueLeftJoin, ce170);
         var mergeSubs = new JoinToMergeJoinRule().Apply(
-            memo.GetGroup(joinId).Expressions[0],
+            memo.GetGroup(uniqueLeftJoinId).Expressions[0],
             new EngineRuleContext(
                 memo,
-                joinId,
+                uniqueLeftJoinId,
                 EngineStages.Search1,
                 new SearchSettings(ce170, costCtx),
                 new RequiredProperties(EquatableList.Of(new ColRefSortKey(oReg, Descending: true)), Parallel: false),
