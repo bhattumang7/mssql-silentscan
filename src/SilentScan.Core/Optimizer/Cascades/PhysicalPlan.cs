@@ -183,6 +183,8 @@ public sealed record PhysicalPlanMetadata(
 
     public double CompiledMemoryGrantKb { get; init; }
 
+    public double? AdaptiveThresholdRows { get; init; }
+
     public bool IsSeek { get; init; }
 
     public PhysicalPlanNode? HeapScanAlternate { get; init; }
