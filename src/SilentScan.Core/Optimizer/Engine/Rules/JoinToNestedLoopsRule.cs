@@ -56,7 +56,9 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
         var outerOrderReq = canPushOrderToOuter
             ? context.RequiredProperties.RequiredOrder
             : EquatableList<ColRefSortKey>.Empty;
-        var outerReq = new RequiredProperties(outerOrderReq, parallel, rowGoal);
+        var singleOuterRow = leftGroup.EstimatedRows == 1.0;
+        var useBroadcast = parallel && singleOuterRow && join.Kind is not (JoinKind.RightOuter or JoinKind.FullOuter);
+        var outerReq = new RequiredProperties(outerOrderReq, parallel && !useBroadcast, rowGoal);
         var outerPlan = context.OptimizeChild(leftId, outerReq);
         if (outerPlan is null)
         {
@@ -145,7 +147,10 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
                 new DeliveredPlan(nlNode, outerPlan.DeliveredOrder, outerPlan.EqualityBound, parallel, IsBatchMode: false));
         }
 
-        var innerPlan = context.OptimizeChild(rightId, RequiredProperties.AnySerial);
+        var innerReq = useBroadcast
+            ? new RequiredProperties(EquatableList<ColRefSortKey>.Empty, Parallel: true)
+            : RequiredProperties.AnySerial;
+        var innerPlan = context.OptimizeChild(rightId, innerReq);
         if (innerPlan is not null)
         {
             var joinPreds = EngineCardinalityBridge.ToJoinPredicates(join.Predicates, context.Memo.ColRefs);
