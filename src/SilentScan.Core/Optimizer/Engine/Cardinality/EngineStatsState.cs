@@ -319,6 +319,40 @@ public sealed class EngineStatsState
         return false;
     }
 
+    public (IReadOnlyList<MultiColDensity> Matched, IReadOnlyList<ColRefId> Remaining) PartitionMultiColDensities(IReadOnlyList<ColRefId> cols)
+    {
+        if (cols.Count == 0)
+        {
+            return ([], []);
+        }
+
+        var distinctCols = cols.Distinct().ToList();
+        if (TryFindMultiColDensity(distinctCols, out var exactDensity))
+        {
+            return ([new MultiColDensity(EquatableList.From(distinctCols), exactDensity, 0.0)], []);
+        }
+
+        var remaining = new HashSet<ColRefId>(distinctCols);
+        var matched = new List<MultiColDensity>();
+        foreach (var dv in MultiColDensities
+            .Where(d => d.Columns.Count >= 2 && d.AllDensity > 0.0)
+            .OrderByDescending(d => d.Columns.Count)
+            .ThenBy(d => d.AllDensity))
+        {
+            if (dv.Columns.All(remaining.Contains))
+            {
+                matched.Add(dv);
+                foreach (var c in dv.Columns)
+                {
+                    remaining.Remove(c);
+                }
+            }
+        }
+
+        var remainingList = distinctCols.Where(remaining.Contains).ToList();
+        return (matched, remainingList);
+    }
+
     public static double ScaleDistinctCount(double baseDistinct, double targetRows, double baseRows = 0.0, CardinalityModelOptions? options = null)
     {
         if (targetRows <= 0.0)

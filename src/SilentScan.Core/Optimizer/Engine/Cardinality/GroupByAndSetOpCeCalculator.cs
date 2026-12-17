@@ -36,29 +36,43 @@ public static class GroupByAndSetOpCeCalculator
         {
             estGroups = 1.0;
         }
-        else if (groupByCols.Count >= 2 && childStats.TryFindMultiColDensity(groupByCols, out var allDensity))
-        {
-            var rawGroups = 1.0 / Math.Max(1e-12, allDensity);
-            var scaled = GroupByAndTopCardinalityEstimator.ScaleDistinctCountForFilter(
-                childStats.BaseRowCount, rawGroups, childStats.RowCount, options.Estimator);
-            estGroups = Math.Min(Math.Max(1.0, childStats.RowCount), scaled);
-        }
         else if (groupByCols.Count == 1 && childStats.ColumnStats.TryGetValue(groupByCols[0], out var singleInfo))
         {
             estGroups = Math.Min(Math.Max(1.0, childStats.RowCount), ColumnDistinct(childStats, groupByCols[0], singleInfo, options));
         }
         else if (groupByCols.Count > 1)
         {
-            var distincts = new List<double>(groupByCols.Count);
-            foreach (var col in groupByCols)
+            var (matchedDensities, remainingCols) = childStats.PartitionMultiColDensities(groupByCols);
+            if (matchedDensities.Count == 1 && remainingCols.Count == 0)
             {
-                var d = childStats.ColumnStats.TryGetValue(col, out var info)
-                    ? ColumnDistinct(childStats, col, info, options)
-                    : Math.Sqrt(Math.Max(1.0, childStats.RowCount));
-                distincts.Add(d);
+                var rawGroups = 1.0 / Math.Max(1e-12, matchedDensities[0].AllDensity);
+                var scaled = GroupByAndTopCardinalityEstimator.ScaleDistinctCountForFilter(
+                    childStats.BaseRowCount, rawGroups, childStats.RowCount, options.Estimator);
+                estGroups = Math.Min(Math.Max(1.0, childStats.RowCount), scaled);
             }
+            else
+            {
+                var distincts = new List<double>(matchedDensities.Count + remainingCols.Count);
+                foreach (var dv in matchedDensities)
+                {
+                    var rawGroups = 1.0 / Math.Max(1e-12, dv.AllDensity);
+                    var scaled = GroupByAndTopCardinalityEstimator.ScaleDistinctCountForFilter(
+                        childStats.BaseRowCount, rawGroups, childStats.RowCount, options.Estimator);
+                    distincts.Add(Math.Min(Math.Max(1.0, childStats.RowCount), scaled));
+                }
 
-            estGroups = GroupByAndTopCardinalityEstimator.CombineDistinctCounts(childStats.RowCount, distincts, options);
+                foreach (var col in remainingCols)
+                {
+                    var d = childStats.ColumnStats.TryGetValue(col, out var info)
+                        ? ColumnDistinct(childStats, col, info, options)
+                        : Math.Sqrt(Math.Max(1.0, childStats.RowCount));
+                    distincts.Add(d);
+                }
+
+                estGroups = distincts.Count == 1
+                    ? distincts[0]
+                    : GroupByAndTopCardinalityEstimator.CombineDistinctCounts(childStats.RowCount, distincts, options);
+            }
         }
         else
         {
