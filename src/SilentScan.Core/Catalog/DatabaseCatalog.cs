@@ -24,8 +24,12 @@ public sealed class DatabaseCatalog
     public void SetProcedureResultColumns(string qualifiedName, IReadOnlyList<SqlType?> columnTypes) =>
         _procedureResultColumns[qualifiedName] = columnTypes;
 
-    public bool TryGetProcedureResultColumns(string qualifiedName, out IReadOnlyList<SqlType?> columnTypes) =>
-        _procedureResultColumns.TryGetValue(qualifiedName, out columnTypes!);
+    public bool TryGetProcedureResultColumns(string qualifiedName, out IReadOnlyList<SqlType?> columnTypes)
+    {
+        columnTypes = [];
+        return !SystemProcedureShadowing.Shadows(qualifiedName)
+            && _procedureResultColumns.TryGetValue(qualifiedName, out columnTypes!);
+    }
 
     private CatalogTable? FindThroughCallers(string qualifiedName, string scope)
     {
@@ -394,8 +398,12 @@ public sealed class DatabaseCatalog
         _procedureParametersByQualifiedName[qualifiedName] = parameters;
     }
 
-    public bool TryGetProcedureParameters(string qualifiedName, out IReadOnlyList<ProcedureParameterInfo> parameters) =>
-        _procedureParametersByQualifiedName.TryGetValue(qualifiedName, out parameters!);
+    public bool TryGetProcedureParameters(string qualifiedName, out IReadOnlyList<ProcedureParameterInfo> parameters)
+    {
+        parameters = [];
+        return !SystemProcedureShadowing.Shadows(qualifiedName)
+            && _procedureParametersByQualifiedName.TryGetValue(qualifiedName, out parameters!);
+    }
 
     public void AddColumnMasterKey(string name, bool supportsEnclaveComputations) =>
         _columnMasterKeyEnclaveSupportByName[name] = supportsEnclaveComputations;
