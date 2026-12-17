@@ -38,6 +38,33 @@ public static class DynamicDataMaskingScanner
 
         private readonly Dictionary<QuerySpecification, ScopeChain> _scopesBySpecification = [];
 
+        private readonly HashSet<QueryExpression> _rootQueryExpressions = [];
+
+        private readonly HashSet<SelectElement> _elementsOfNestedUnions = [];
+
+        public void OnEnterSelectStatementScope(SelectStatement node, ModuleWalker walker)
+        {
+            if (node.QueryExpression is { } root)
+            {
+                _rootQueryExpressions.Add(root);
+            }
+        }
+
+        public void OnEnterBinaryQueryExpression(BinaryQueryExpression node, ModuleWalker walker)
+        {
+            if (_rootQueryExpressions.Contains(node))
+            {
+                return;
+            }
+
+            var branches = new List<QuerySpecification>();
+            CollectUnionBranches(node, branches);
+            foreach (var element in branches.SelectMany(branch => branch.SelectElements))
+            {
+                _elementsOfNestedUnions.Add(element);
+            }
+        }
+
         public void OnEnterQuerySpecificationScope(QuerySpecification node, ScopeChain scopeChain, ModuleWalker walker)
         {
             _scopesBySpecification[node] = scopeChain;
@@ -88,7 +115,7 @@ public static class DynamicDataMaskingScanner
         public void OnEnterSelectScalarExpression(SelectScalarExpression node, ModuleWalker walker)
         {
             var expression = Unwrap(node.Expression);
-            if (expression is null or ColumnReferenceExpression)
+            if (expression is null or ColumnReferenceExpression || _elementsOfNestedUnions.Contains(node))
             {
                 return;
             }

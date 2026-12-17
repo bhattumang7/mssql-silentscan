@@ -245,6 +245,7 @@ public sealed class DynamicDataMaskingOracleTests : OracleTestFixture
     [InlineData("SELECT Tag AS V FROM dbo.MaskProbe WHERE Id = 1 UNION ALL SELECT Mail FROM dbo.MaskProbe WHERE Id = 1 UNION ALL SELECT Mail FROM dbo.MaskProbe WHERE Id = 1", true)]
     [InlineData("SELECT Mail AS V FROM dbo.MaskProbe WHERE Id = 1 UNION ALL SELECT UPPER(Mail) FROM dbo.MaskProbe WHERE Id = 1", true)]
     [InlineData("SELECT COALESCE(Mail, 'z') AS V FROM dbo.MaskProbe WHERE Id = 1 UNION ALL SELECT Mail FROM dbo.MaskProbe WHERE Id = 1", false)]
+    [InlineData("SELECT x FROM (SELECT UPPER(Mail) AS x FROM dbo.MaskProbe WHERE Id = 1 UNION ALL SELECT Mail FROM dbo.MaskProbe WHERE Id = 1) AS d", false)]
     public async Task UnionShape_FlagsExactlyWhenTheEngineReplacesTheSourceMaskWithDefault(string query, bool collapses)
     {
         var scanned = await EngineAuthoritativeScan.ScanAsync($"{Ddl}\nGO\nCREATE PROCEDURE dbo.GetProbe AS {query};");
