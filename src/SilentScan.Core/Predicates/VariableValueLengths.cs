@@ -10,7 +10,7 @@ internal sealed record LengthTerm(int Length, IReadOnlyList<string> Variables)
 
     public static LengthTerm OfType(SqlType? type) => Of(type is { IsStringFamily: true } ? CapacityOf(type) : 0);
 
-    public static int CapacityOf(SqlType type) => type.IsMax || type.IsLegacyLob ? int.MaxValue : type.Length ?? 0;
+    public static int CapacityOf(SqlType type) => type.IsMax || type.IsLegacyLob || type.Category == SqlTypeCategory.Json ? int.MaxValue : type.Length ?? 0;
 
     public static int Sum(int first, int second) => (int)Math.Min((long)first + second, int.MaxValue);
 

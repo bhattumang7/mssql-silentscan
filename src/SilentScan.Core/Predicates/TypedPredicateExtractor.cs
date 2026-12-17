@@ -1086,8 +1086,9 @@ public static class TypedPredicateExtractor
             {
                 var columnType = SqlTypeReferenceResolver.Resolve(item.ColumnDefinition.DataType, columnCollation: null, catalog.TypeAliases);
                 if (columnType is not { IsStringFamily: true, IsMax: false, Length: { } length }
-                    || OperandType(ResolveOperand(document, walker.CurrentScopeChain(), walker)) is not { IsStringFamily: true } documentType
-                    || !(documentType.IsMax || documentType.Length > length))
+                    || OperandType(ResolveOperand(document, walker.CurrentScopeChain(), walker)) is not { } documentType
+                    || !(documentType.IsStringFamily || documentType.Category == SqlTypeCategory.Json)
+                    || !(documentType.IsMax || documentType.Category == SqlTypeCategory.Json || documentType.Length > length))
                 {
                     continue;
                 }
