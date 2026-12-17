@@ -1332,7 +1332,8 @@ public sealed class LiveCatalogReader
 
         var encryptionType = await ReadEncryptionTypeAsync(reader, cancellationToken);
         var isMasked = reader.GetBoolean(18);
-        var maskingFunctionName = MaskingFunctionNameNormalizer.Normalize(await ReadNullableStringAsync(reader, 19, cancellationToken));
+        var maskingFunctionLiteral = await ReadNullableStringAsync(reader, 19, cancellationToken);
+        var maskingFunctionName = MaskingFunctionNameNormalizer.Normalize(maskingFunctionLiteral);
         var generatedAlwaysType = await reader.IsDBNullAsync(20, cancellationToken) ? 0 : reader.GetByte(20);
         var column = new CatalogColumn(
             columnName, type, reader.GetBoolean(9), reader.GetBoolean(10), reader.GetBoolean(11),
@@ -1343,6 +1344,7 @@ public sealed class LiveCatalogReader
             EnclaveSupport: ColumnEncryptionEnclaveSupport.Unknown,
             IsMasked: isMasked,
             MaskingFunctionName: maskingFunctionName,
+            MaskingFunctionIdentity: MaskingFunctionNameNormalizer.Identity(maskingFunctionLiteral),
             IsGeneratedAlwaysPeriod: generatedAlwaysType is 1 or 2,
             IsHidden: reader.GetBoolean(21),
             IsDeterministic: reader.GetBoolean(22),

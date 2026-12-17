@@ -1335,7 +1335,7 @@ public static partial class CatalogBuilder
                 var isNullable = alterColumn.AlterTableAlterColumnOption != AlterTableAlterColumnOption.NotNull;
                 updatedColumns = existing.Columns
                     .Select(c => catalog.IdentifierComparer.Equals(c.Name, columnName)
-                        ? c with { Type = newType, IsNullable = isNullable, IsMasked = false, MaskingFunctionName = null }
+                        ? c with { Type = newType, IsNullable = isNullable, IsMasked = false, MaskingFunctionName = null, MaskingFunctionIdentity = null }
                         : c)
                     .ToList();
             }
@@ -1369,8 +1369,9 @@ public static partial class CatalogBuilder
             {
                 IsMasked = true,
                 MaskingFunctionName = MaskingFunctionNameNormalizer.Normalize(maskingFunction?.Value),
+                MaskingFunctionIdentity = MaskingFunctionNameNormalizer.Identity(maskingFunction?.Value),
             },
-            AlterTableAlterColumnOption.DropMaskingFunction => column with { IsMasked = false, MaskingFunctionName = null },
+            AlterTableAlterColumnOption.DropMaskingFunction => column with { IsMasked = false, MaskingFunctionName = null, MaskingFunctionIdentity = null },
             _ => column,
         };
 
@@ -1731,6 +1732,7 @@ public static partial class CatalogBuilder
             EncryptionKeyName: ResolveEncryptionKeyName(columnDefinition.Encryption),
             IsMasked: columnDefinition.IsMasked,
             MaskingFunctionName: MaskingFunctionNameNormalizer.Normalize(columnDefinition.MaskingFunction?.Value),
+            MaskingFunctionIdentity: MaskingFunctionNameNormalizer.Identity(columnDefinition.MaskingFunction?.Value),
             IsGeneratedAlwaysPeriod: columnDefinition.GeneratedAlways is GeneratedAlwaysType.RowStart or GeneratedAlwaysType.RowEnd,
             IsHidden: columnDefinition.IsHidden,
             IsSparse: columnDefinition.StorageOptions?.SparseOption == SparseColumnOption.Sparse);

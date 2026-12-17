@@ -13,4 +13,9 @@ public static class MaskingFunctionNameNormalizer
         var name = parenIndex >= 0 ? rawLiteral[..parenIndex] : rawLiteral;
         return name.Trim().ToLowerInvariant();
     }
+
+    public static string? Identity(string? rawLiteral) =>
+        string.IsNullOrWhiteSpace(rawLiteral)
+            ? null
+            : string.Concat(rawLiteral.Where(c => !char.IsWhiteSpace(c))).ToLowerInvariant();
 }

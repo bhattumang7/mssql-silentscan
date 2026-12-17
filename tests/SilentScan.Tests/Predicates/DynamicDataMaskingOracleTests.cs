@@ -16,10 +16,12 @@ public sealed class DynamicDataMaskingOracleTests : OracleTestFixture
             Amt INT MASKED WITH (FUNCTION = 'default()') NOT NULL,
             Dt  DATETIME MASKED WITH (FUNCTION = 'default()') NOT NULL,
             Mail VARCHAR(60) MASKED WITH (FUNCTION = 'email()') NULL,
-            Tag  VARCHAR(60) MASKED WITH (FUNCTION = 'partial(1, "XXX", 1)') NULL
+            Tag  VARCHAR(60) MASKED WITH (FUNCTION = 'partial(1, "XXX", 1)') NULL,
+            TagOther VARCHAR(60) MASKED WITH (FUNCTION = 'partial(2, "YYY", 2)') NULL,
+            TagSame VARCHAR(60) MASKED WITH (FUNCTION = 'partial(1,"XXX",1)') NULL
         );
         GO
-        INSERT INTO dbo.MaskProbe (Id, Amt, Dt, Mail, Tag) VALUES (1, 100, '2024-05-01', 'alice@example.com', 'abcdefgh');
+        INSERT INTO dbo.MaskProbe (Id, Amt, Dt, Mail, Tag, TagOther, TagSame) VALUES (1, 100, '2024-05-01', 'alice@example.com', 'abcdefgh', 'abcdefgh', 'abcdefgh');
         GO
         CREATE USER MaskProbeLowPriv WITHOUT LOGIN;
         GRANT SELECT ON dbo.MaskProbe TO MaskProbeLowPriv;
@@ -243,6 +245,8 @@ public sealed class DynamicDataMaskingOracleTests : OracleTestFixture
     [InlineData("SELECT Mail AS V FROM dbo.MaskProbe WHERE Id = 1 UNION ALL SELECT Tag FROM dbo.MaskProbe WHERE Id = 1", true)]
     [InlineData("SELECT Mail AS V FROM dbo.MaskProbe WHERE Id = 1 UNION SELECT Tag FROM dbo.MaskProbe WHERE Id = 1", true)]
     [InlineData("SELECT Tag AS V FROM dbo.MaskProbe WHERE Id = 1 UNION ALL SELECT Mail FROM dbo.MaskProbe WHERE Id = 1 UNION ALL SELECT Mail FROM dbo.MaskProbe WHERE Id = 1", true)]
+    [InlineData("SELECT Tag AS V FROM dbo.MaskProbe WHERE Id = 1 UNION ALL SELECT TagOther FROM dbo.MaskProbe WHERE Id = 1", true)]
+    [InlineData("SELECT Tag AS V FROM dbo.MaskProbe WHERE Id = 1 UNION ALL SELECT TagSame FROM dbo.MaskProbe WHERE Id = 1", false)]
     [InlineData("SELECT Mail AS V FROM dbo.MaskProbe WHERE Id = 1 UNION ALL SELECT UPPER(Mail) FROM dbo.MaskProbe WHERE Id = 1", true)]
     [InlineData("SELECT COALESCE(Mail, 'z') AS V FROM dbo.MaskProbe WHERE Id = 1 UNION ALL SELECT Mail FROM dbo.MaskProbe WHERE Id = 1", false)]
     [InlineData("SELECT x FROM (SELECT UPPER(Mail) AS x FROM dbo.MaskProbe WHERE Id = 1 UNION ALL SELECT Mail FROM dbo.MaskProbe WHERE Id = 1) AS d", false)]

@@ -191,7 +191,7 @@ public static class DynamicDataMaskingScanner
                 }
             }
 
-            if (resolved.Select(r => r.Column.MaskingFunctionName ?? "default").Distinct(StringComparer.Ordinal).Count() <= 1)
+            if (resolved.Select(r => MaskFunctionKey(r.Column)).Distinct().Count() <= 1)
             {
                 return;
             }
@@ -202,9 +202,15 @@ public static class DynamicDataMaskingScanner
             }
         }
 
+        private static (string Identity, SqlType? Type) MaskFunctionKey(CatalogColumn column)
+        {
+            var identity = column.MaskingFunctionIdentity ?? column.MaskingFunctionName ?? "default";
+            return (identity, identity.StartsWith("default", StringComparison.Ordinal) ? null : column.Type);
+        }
+
         private int DistinctMaskFunctionCount(List<ColumnReferenceExpression> leaves, ScopeChain scopeChain, ModuleWalker walker)
         {
-            var functions = new HashSet<string>(StringComparer.Ordinal);
+            var functions = new HashSet<(string Identity, SqlType? Type)>();
             foreach (var leaf in leaves)
             {
                 var leafSink = new HashSet<(string Table, string Column)>(TableColumnKeyComparer.For(catalog));
@@ -213,7 +219,7 @@ public static class DynamicDataMaskingScanner
                 {
                     if (catalog.Find(table, walker.CurrentProcScope)?.FindColumn(columnName, catalog.IdentifierComparer) is { IsMasked: true } column)
                     {
-                        functions.Add(column.MaskingFunctionName ?? "default");
+                        functions.Add(MaskFunctionKey(column));
                     }
                 }
             }

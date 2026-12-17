@@ -21,4 +21,5 @@ public sealed record CatalogColumn(
     bool IsGeneratedAlwaysPeriod = false,
     bool IsSparse = false,
     bool IsHidden = false,
-    bool IsDeterministic = false);
+    bool IsDeterministic = false,
+    string? MaskingFunctionIdentity = null);
