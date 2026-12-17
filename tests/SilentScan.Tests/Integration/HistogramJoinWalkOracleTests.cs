@@ -41,6 +41,7 @@ public sealed class HistogramJoinWalkOracleTests : IAsyncLifetime
             + Pair("Sk", "CASE WHEN n % 3 = 0 THEN 50 + n % 7 ELSE n % 600 END", 4000, "CASE WHEN n % 4 = 0 THEN 400 + n % 5 ELSE 300 + (n * 11) % 700 END", 2500)
             + Pair("Dn", "n % 150", 3000, "(n % 90) * 2", 1200)
             + Pair("Sm", "n % 40", 3000, "n % 25 + 10", 1200)
+            + Pair("Hh", "CASE WHEN n % 5 < 2 THEN 150 ELSE n % 400 + 1 END", 5000, "CASE WHEN n % 20 < 9 THEN 220 ELSE (n * 3) % 300 + 101 END", 3000)
             + Pair("Wd", "(n * 13) % 5000", 6000, "(n * 17) % 4000 + 500", 2000)
             + Shaped + "\n"
             + FilteredShape;
@@ -299,7 +300,7 @@ public sealed class HistogramJoinWalkOracleTests : IAsyncLifetime
     public static TheoryData<string, string> Queries()
     {
         var data = new TheoryData<string, string>();
-        foreach (var s in new[] { "Na", "Sp", "Sk", "Dn", "Sm", "Wd" })
+        foreach (var s in new[] { "Na", "Sp", "Sk", "Dn", "Sm", "Hh", "Wd" })
         {
             data.Add($"{s} inner", $"SELECT 1 AS c FROM dbo.{s}A a INNER JOIN dbo.{s}B b ON a.K = b.K");
             data.Add($"{s} semi", $"SELECT 1 AS c FROM dbo.{s}A a WHERE EXISTS (SELECT 1 FROM dbo.{s}B b WHERE a.K = b.K)");
