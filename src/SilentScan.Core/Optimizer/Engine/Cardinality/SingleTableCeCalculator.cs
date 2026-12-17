@@ -837,12 +837,7 @@ public static class SingleTableCeCalculator
     {
         if (stats.NullExtendedColumns.Contains(colRef))
         {
-            if (!stats.KeyedNullExtendedColumns.Contains(colRef) || !stats.ColumnStats.TryGetValue(colRef, out var extendedInfo))
-            {
-                throw new UnmodeledEstimateException("A null test on a column that an outer join null-extends is not modelled.");
-            }
-
-            return isNotNull ? 1.0 - extendedInfo.NullFraction : extendedInfo.NullFraction;
+            throw new UnmodeledEstimateException("A null test on a column that an outer join null-extends is not modelled.");
         }
 
         if (!stats.ColumnStats.TryGetValue(colRef, out var info))

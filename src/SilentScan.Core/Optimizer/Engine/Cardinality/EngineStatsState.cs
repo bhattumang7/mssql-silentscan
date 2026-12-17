@@ -45,8 +45,6 @@ public sealed class EngineStatsState
 
     public IReadOnlySet<ColRefId> NullExtendedColumns { get; private init; } = new HashSet<ColRefId>();
 
-    public IReadOnlySet<ColRefId> KeyedNullExtendedColumns { get; private init; } = new HashSet<ColRefId>();
-
     public IReadOnlySet<ColRefId> ParameterBoundColumns { get; private init; } = new HashSet<ColRefId>();
 
     public double BaseRowCount { get; }
@@ -179,7 +177,6 @@ public sealed class EngineStatsState
         {
             IsFilteredLeaf = byFilter && IsFilteredLeaf,
             NullExtendedColumns = NullExtendedColumns,
-            KeyedNullExtendedColumns = KeyedNullExtendedColumns,
             ParameterBoundColumns = parameterBound is { Count: > 0 } ? new HashSet<ColRefId>(ParameterBoundColumns.Concat(parameterBound)) : ParameterBoundColumns,
         };
     }
@@ -190,9 +187,8 @@ public sealed class EngineStatsState
         JoinKind kind,
         double leftNullExtendedFraction = 0.0,
         double rightNullExtendedFraction = 0.0,
-        bool leftExtendedIsKeyed = false,
-        bool rightExtendedIsKeyed = false,
-        IReadOnlySet<ColRefId>? joinKeyColumns = null)
+        ColRefSet leftOutputCols = default,
+        ColRefSet rightOutputCols = default)
     {
         ArgumentNullException.ThrowIfNull(right);
 
@@ -200,10 +196,18 @@ public sealed class EngineStatsState
         var mergedCols = new Dictionary<ColRefId, ColRefStatInfo>(ColumnStats.Count + right.ColumnStats.Count);
         var nullExtended = new HashSet<ColRefId>(NullExtendedColumns);
         nullExtended.UnionWith(right.NullExtendedColumns);
-        var keyedNullExtended = new HashSet<ColRefId>(KeyedNullExtendedColumns);
-        keyedNullExtended.UnionWith(right.KeyedNullExtendedColumns);
         var parameterBound = new HashSet<ColRefId>(ParameterBoundColumns);
         parameterBound.UnionWith(right.ParameterBoundColumns);
+
+        if (kind is JoinKind.RightOuter or JoinKind.FullOuter && leftNullExtendedFraction > 0.0)
+        {
+            nullExtended.UnionWith(leftOutputCols.ToList());
+        }
+
+        if (kind is JoinKind.LeftOuter or JoinKind.FullOuter && rightNullExtendedFraction > 0.0)
+        {
+            nullExtended.UnionWith(rightOutputCols.ToList());
+        }
 
         if (kind is not (JoinKind.RightSemi or JoinKind.RightAntiSemi))
         {
@@ -213,10 +217,6 @@ public sealed class EngineStatsState
                 if (adjustLeftNull)
                 {
                     nullExtended.Add(colId);
-                    if (leftExtendedIsKeyed && joinKeyColumns?.Contains(colId) != true)
-                    {
-                        keyedNullExtended.Add(colId);
-                    }
                 }
 
                 var nextNull = adjustLeftNull
@@ -238,10 +238,6 @@ public sealed class EngineStatsState
                 if (adjustRightNull)
                 {
                     nullExtended.Add(colId);
-                    if (rightExtendedIsKeyed && joinKeyColumns?.Contains(colId) != true)
-                    {
-                        keyedNullExtended.Add(colId);
-                    }
                 }
 
                 var nextNull = adjustRightNull
@@ -290,7 +286,6 @@ public sealed class EngineStatsState
             mergedConstraints)
         {
             NullExtendedColumns = nullExtended,
-            KeyedNullExtendedColumns = keyedNullExtended,
             ParameterBoundColumns = parameterBound,
         };
     }

@@ -288,7 +288,6 @@ public sealed class EngineMemo
         }
         else
         {
-            RejectCompoundNullTestOnNullExtended(child.Stats, sel.Predicate);
             (estRows, outStats) = SingleTableCeCalculator.EstimateSelect(
                 child.Stats, sel.Predicate, ColRefs, ceOptions, child.Properties.EquivalenceClasses);
         }
@@ -299,29 +298,6 @@ public sealed class EngineMemo
         return group.GroupId;
     }
 
-    private static void RejectCompoundNullTestOnNullExtended(EngineStatsState stats, ScalarOp predicate)
-    {
-        if (stats.KeyedNullExtendedColumns.Count == 0)
-        {
-            return;
-        }
-
-        foreach (var conjunct in ScalarOp.FlattenConjuncts(predicate))
-        {
-            if (conjunct is ScaLogical && ContainsNullTestOn(conjunct, stats.KeyedNullExtendedColumns))
-            {
-                throw new UnmodeledEstimateException("A null test on a column that an outer join null-extends inside a disjunction or negation is not modelled.");
-            }
-        }
-    }
-
-    private static bool ContainsNullTestOn(ScalarOp op, IReadOnlySet<ColRefId> columns) => op switch
-    {
-        ScaIsNull { Child: ScaColRef colRef } => columns.Contains(colRef.ColRef),
-        ScaLogical logical => logical.Children.Any(c => ContainsNullTestOn(c, columns)),
-        _ => false,
-    };
-
     private bool TryEstimateNullTestOverOuterJoin(
         EngineGroup child,
         ScalarOp predicate,
@@ -331,7 +307,7 @@ public sealed class EngineMemo
     {
         rows = 0.0;
         stats = child.Stats;
-        if (ceOptions.Estimator != CardinalityEstimator.New || ceOptions.EffectiveCompatibilityLevel < 170)
+        if (ceOptions.Estimator != CardinalityEstimator.New)
         {
             return false;
         }
@@ -366,12 +342,10 @@ public sealed class EngineMemo
             return false;
         }
 
-        var joinCols = join.Predicates.Select(p => leftOuter ? p.RightCol : p.LeftCol).ToList();
         var anchored = nullTested.Any(c =>
             join.Predicates.Any(p => !p.IsNullSafeEqual && (leftOuter ? p.RightCol : p.LeftCol) == c)
             || (join.ResidualPredicate?.IsNullRejecting(c) ?? false));
-        var extendedIsKeyed = extended.Stats.RowCount == 1.0 || extended.Properties.HasUniqueKey(ColRefSet.From(joinCols));
-        if (!anchored || !extendedIsKeyed)
+        if (!anchored)
         {
             return false;
         }
