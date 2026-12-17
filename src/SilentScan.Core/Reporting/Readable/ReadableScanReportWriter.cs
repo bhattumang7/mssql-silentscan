@@ -152,6 +152,7 @@ public static class ReadableScanReportWriter
         blocks.AddRange(StaleSelectStarView(report, headingLevel, pathBase));
         blocks.AddRange(BareTopNoOrderBy(report, headingLevel, pathBase));
         blocks.AddRange(OrderByCollationTertiaryKey(report, headingLevel, pathBase));
+        blocks.AddRange(VariableAccumulationOrderByExpression(report, headingLevel, pathBase));
         blocks.AddRange(StringAggMissingOrder(report, headingLevel, pathBase));
         blocks.AddRange(ForXmlPathMissingOrder(report, headingLevel, pathBase));
         blocks.AddRange(JsonArrayAggMissingOrder(report, headingLevel, pathBase));
@@ -228,6 +229,7 @@ public static class ReadableScanReportWriter
         AddCount(counts, "SELECT * view stale against base table's current shape", report.Find<StaleSelectStarViewFinding>(nameof(StaleSelectStarViewScanner)).Count);
         AddCount(counts, "Bare TOP with no ORDER BY", report.Find<BareTopNoOrderByFinding>(nameof(BareTopNoOrderByScanner)).Count);
         AddCount(counts, "ORDER BY on a SQL collation that adds a tertiary sort key", report.Find<OrderByCollationTertiaryKeyFinding>(nameof(OrderByCollationTertiaryKeyScanner)).Count);
+        AddCount(counts, "Variable accumulation ordered by an expression", report.Find<VariableAccumulationOrderByExpressionFinding>(nameof(VariableAccumulationOrderByExpressionScanner)).Count);
         AddCount(counts, "STRING_AGG with no WITHIN GROUP (ORDER BY ...)", report.Find<StringAggMissingOrderFinding>(nameof(StringAggMissingOrderScanner)).Count);
         AddCount(counts, "FOR XML PATH concatenation with no ORDER BY", report.Find<ForXmlPathMissingOrderFinding>(nameof(ForXmlPathMissingOrderScanner)).Count);
         AddCount(counts, "JSON_ARRAYAGG with no ORDER BY", report.Find<JsonArrayAggMissingOrderFinding>(nameof(JsonArrayAggMissingOrderScanner)).Count);
@@ -1524,6 +1526,31 @@ public static class ReadableScanReportWriter
             [.. report.Find<BareTopNoOrderByFinding>(nameof(BareTopNoOrderByScanner)).Select(f => new List<string>
             {
                 Where(f.SourcePath, f.Line, dynamicSqlCallSite: DynamicSqlCallSiteOf(f), pathBase, f.Confidence),
+            })]);
+    }
+
+    private static IEnumerable<ReadableBlock> VariableAccumulationOrderByExpression(ScanReport report, int level, string? pathBase)
+    {
+        var findings = report.Find<VariableAccumulationOrderByExpressionFinding>(nameof(VariableAccumulationOrderByExpressionScanner));
+        if (findings.Count == 0)
+        {
+            yield break;
+        }
+
+        yield return new ReadableBlock.Heading(level, $"Variable accumulation ordered by an expression ({findings.Count})");
+        yield return new ReadableBlock.Paragraph(
+            "A SELECT that assigns a variable from an expression reading that variable, ordered by an expression the engine cannot map back to an input column. The Sort then sits above the computed values, so the assignment runs for every row before sorting, each row sees the variable's starting value, and only the last sorted row's contribution is kept, with no error.");
+
+        yield return new ReadableBlock.Paragraph(RuleDocSite.Url(SarifRuleCatalog.VariableAccumulationOrderByExpressionRuleId));
+        yield return new ReadableBlock.Table(
+            [WhereHeader, "Table", "Variable", "ORDER BY", "Shape"],
+            [.. findings.Select(f => new List<string>
+            {
+                Where(f.SourcePath, f.Line, dynamicSqlCallSite: DynamicSqlCallSiteOf(f), pathBase, f.Confidence),
+                f.TableQualifiedName,
+                f.Variable,
+                f.OrderByText,
+                f.Shape,
             })]);
     }
 

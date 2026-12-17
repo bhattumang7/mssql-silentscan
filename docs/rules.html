@@ -268,7 +268,7 @@ footer { margin-top: 4rem; padding-top: 1.4rem; border-top: 1px solid var(--edge
 </header>
 <main id="main" class="catalog">
   <h1>SilentScan rules</h1>
-  <p class="tagline">257 rules. 222 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own <code>rules</code> block reads &mdash; never hand-edited.</p>
+  <p class="tagline">258 rules. 223 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own <code>rules</code> block reads &mdash; never hand-edited.</p>
 
   <div class="filter" hidden>
     <label for="rule-filter">Filter rules</label>
@@ -286,7 +286,7 @@ footer { margin-top: 4rem; padding-top: 1.4rem; border-top: 1px solid var(--edge
       <li><a href="#control-flow">Control flow &amp; transactions <span class="count">9</span></a></li>
       <li><a href="#dynamic-sql">Dynamic SQL <span class="count">4</span></a></li>
       <li><a href="#catalog">Catalog, indexes &amp; settings <span class="count">28</span></a></li>
-      <li><a href="#query-patterns">Query anti-patterns <span class="count">18</span></a></li>
+      <li><a href="#query-patterns">Query anti-patterns <span class="count">19</span></a></li>
       <li><a href="#cross-module">Triggers &amp; cross-module calls <span class="count">9</span></a></li>
     </ul>
   </nav>
@@ -717,7 +717,7 @@ footer { margin-top: 4rem; padding-top: 1.4rem; border-top: 1px solid var(--edge
   </section>
 
   <section class="family-section" id="query-patterns" aria-labelledby="query-patterns-title">
-    <h2 id="query-patterns-title">Query anti-patterns <span class="count">18 rules</span></h2>
+    <h2 id="query-patterns-title">Query anti-patterns <span class="count">19 rules</span></h2>
     <p class="family-blurb">Row-by-row DML in a loop, MERGE without HOLDLOCK, DISTINCT masking a join fan-out, TOP without ORDER BY, and table variables estimated at one row.</p>
     <div class="rule-group">
       <h3>query</h3>
@@ -739,6 +739,7 @@ footer { margin-top: 4rem; padding-top: 1.4rem; border-top: 1px solid var(--edge
         <li><a class="id" href="rules/query-table-variable-stale-estimate-in-loop.html">Table Variable Stale Estimate In Loop</a> <code class="rule-key">silentscan/query/table-variable-stale-estimate-in-loop</code><span class="snippet">A table variable is read as a query source inside a WHILE loop that also writes to it - oracle-confirmed the cardinality estimate freezes at the row count from the first iteration that executed the read and never re-adjusts as the loop keeps growing the table variable.</span></li>
         <li><a class="id" href="rules/query-temp-table-cache-defeated-by-ddl.html">Temp Table Cache Defeated By DDL</a> <code class="rule-key">silentscan/query/temp-table-cache-defeated-by-ddl</code><span class="snippet">A local temporary table that a procedure or trigger changes with DDL (such as CREATE/ALTER/DROP INDEX, ALTER TABLE, or CREATE/DROP STATISTICS) after CREATE TABLE is not cached: it is dropped and created again on every execution (oracle-confirmed on SQL Server 2022 and 2025).</span></li>
         <li><a class="id" href="rules/query-unqualified-table-reference.html">Unqualified Table Reference</a> <code class="rule-key">silentscan/query/unqualified-table-reference</code><span class="snippet">A table reference at a real query site carries no explicit schema qualifier - the plan cache holds a separate entry per schema-resolution context and compilation takes an extra schema-stability lock.</span></li>
+        <li><a class="id" href="rules/query-variable-accumulation-order-by-expression.html">Variable Accumulation ORDER BY Expression</a> <code class="rule-key">silentscan/query/variable-accumulation-order-by-expression</code><span class="snippet">A SELECT over one table assigns a variable from an expression that reads the same variable (SELECT @v = @v &#x2B; col FROM t ORDER BY expr) and its first ORDER BY item is an expression the engine cannot map back to an input column: a function of a column, a division or modulo, a constant minus a column, an operation between two columns, a string concatenation, a multiplication by zero or a negative constant, a unary minus, or a CASE-style expression.</span></li>
       </ul>
     </div>
     <div class="rule-group">

@@ -18,6 +18,7 @@ public static class RuleRegistry
         new CatchAllPredicateRule(),
         new BareTopNoOrderByRule(),
         new OrderByCollationTertiaryKeyRule(),
+        new VariableAccumulationOrderByExpressionRule(),
         new StringAggMissingOrderRule(),
         new ForXmlPathMissingOrderRule(),
         new JsonArrayAggMissingOrderRule(),

@@ -130,6 +130,7 @@ public static class SarifReportWriter
         results.AddRange(report.Find<StaleSelectStarViewFinding>("StaleSelectStarViewScanner").Select(ToResult));
         results.AddRange(report.Find<BareTopNoOrderByFinding>("BareTopNoOrderByScanner").Select(ToResult));
         results.AddRange(report.Find<OrderByCollationTertiaryKeyFinding>("OrderByCollationTertiaryKeyScanner").Select(ToResult));
+        results.AddRange(report.Find<VariableAccumulationOrderByExpressionFinding>("VariableAccumulationOrderByExpressionScanner").Select(ToResult));
         results.AddRange(report.Find<StringAggMissingOrderFinding>("StringAggMissingOrderScanner").Select(ToResult));
         results.AddRange(report.Find<ForXmlPathMissingOrderFinding>("ForXmlPathMissingOrderScanner").Select(ToResult));
         results.AddRange(report.Find<JsonArrayAggMissingOrderFinding>("JsonArrayAggMissingOrderScanner").Select(ToResult));
@@ -771,6 +772,15 @@ public static class SarifReportWriter
         var ruleId = SarifRuleCatalog.RuleId(SarifRuleCatalog.BareTopNoOrderByRuleId, finding.Confidence);
         var level = FloorLevelForConfidence(LevelWarning, finding.Confidence);
         var message = "TOP with no ORDER BY anywhere in this query - SQL Server does not guarantee which rows TOP returns, or their order, without an ORDER BY; the returned row set can change run to run with plan choice, parallelism, or statistics drift.";
+
+        return BuildResult(ruleId, level, message, finding.SourcePath, finding.Line, finding.Column);
+    }
+
+    private static SarifResult ToResult(VariableAccumulationOrderByExpressionFinding finding)
+    {
+        var ruleId = SarifRuleCatalog.RuleId(SarifRuleCatalog.VariableAccumulationOrderByExpressionRuleId, finding.Confidence);
+        var level = FloorLevelForConfidence(LevelWarning, finding.Confidence);
+        var message = $"This SELECT accumulates into '{finding.Variable}' while ordering by '{finding.OrderByText}' on '{finding.TableQualifiedName}' - the engine cannot push a sort on this expression below the assignment, so the assignment is evaluated before the Sort, every row sees the variable's starting value, and only the last sorted row's contribution survives (order the rows by a plain column, or build the value with STRING_AGG or a set-based aggregate).";
 
         return BuildResult(ruleId, level, message, finding.SourcePath, finding.Line, finding.Column);
     }
