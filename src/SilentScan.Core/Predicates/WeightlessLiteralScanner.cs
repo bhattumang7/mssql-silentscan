@@ -78,6 +78,32 @@ public static class WeightlessLiteralScanner
             return bare;
         }
 
+        private static int WeightlessUnits(string value, int version, bool variationSelectorAware)
+        {
+            var count = 0;
+            for (var i = 0; i < value.Length; i++)
+            {
+                var isVariationSelector = version >= 140 && value[i] == '\uDB40' && i + 1 < value.Length && value[i + 1] is >= '\uDD00' and <= '\uDDEF';
+                if (isVariationSelector)
+                {
+                    if (!variationSelectorAware)
+                    {
+                        count += 2;
+                    }
+
+                    i++;
+                    continue;
+                }
+
+                if (WeightlessCodeUnits.Contains(version, value[i]))
+                {
+                    count++;
+                }
+            }
+
+            return count;
+        }
+
         private static bool IsColumnOperand(ScalarExpression expression) => expression is ColumnReferenceExpression;
 
         private void Inspect(string comparison, ScalarExpression subject, IReadOnlyList<ScalarExpression> operands, TSqlFragment node, ModuleWalker walker)
@@ -107,7 +133,7 @@ public static class WeightlessLiteralScanner
             var fires = false;
             foreach (var literal in literals)
             {
-                var weightless = literal.Value.Count(unit => WeightlessCodeUnits.Contains(version, unit));
+                var weightless = WeightlessUnits(literal.Value, version, collation.IsVariationSelectorAware);
                 if (weightless == 0)
                 {
                     continue;
