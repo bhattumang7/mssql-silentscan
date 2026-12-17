@@ -166,8 +166,8 @@ public sealed class EngineMemo
             return (left.Stats, right.Stats);
         }
 
-        var pushRight = join.Kind is JoinKind.Inner or JoinKind.LeftOuter or JoinKind.LeftSemi or JoinKind.LeftAntiSemi;
-        var pushLeft = join.Kind is JoinKind.Inner or JoinKind.RightOuter or JoinKind.RightSemi or JoinKind.RightAntiSemi;
+        var pushRight = join.Kind is JoinKind.Inner or JoinKind.LeftOuter or JoinKind.LeftSemi or JoinKind.RightSemi or JoinKind.LeftAntiSemi;
+        var pushLeft = join.Kind is JoinKind.Inner or JoinKind.RightOuter or JoinKind.LeftSemi or JoinKind.RightSemi or JoinKind.RightAntiSemi;
 
         var leftStats = left.Stats;
         var rightStats = right.Stats;
@@ -201,8 +201,7 @@ public sealed class EngineMemo
         var targetDomain = target.Constraints.GetDomain(targetCol);
         if (domain.Intervals.Count == 0
             || targetDomain.Intervals.Count != 1
-            || !target.IsFilteredLeaf
-            || ColRefs.Get(targetCol).Type?.Category is not (SqlTypeCategory.TinyInt or SqlTypeCategory.SmallInt or SqlTypeCategory.Int or SqlTypeCategory.BigInt))
+            || !target.IsFilteredLeaf)
         {
             return result;
         }
@@ -210,18 +209,60 @@ public sealed class EngineMemo
         var sourceLow = domain.Intervals[0].Low;
         var sourceHigh = domain.Intervals[^1].High;
         var targetBounds = targetDomain.Intervals[0];
-        if (!sourceLow.IsNegativeInfinity && IsTighterLow(sourceLow, targetBounds.Low) && TryIntegerConstant(sourceLow, out var low))
+        var pushLow = !sourceLow.IsNegativeInfinity && IsTighterLow(sourceLow, targetBounds.Low);
+        var pushHigh = !sourceHigh.IsPositiveInfinity && IsTighterHigh(sourceHigh, targetBounds.High);
+        if (!pushLow && !pushHigh)
+        {
+            return result;
+        }
+
+        var targetType = ColRefs.Get(targetCol).Type;
+        var sourceType = ColRefs.Get(sourceCol).Type;
+        if (!TryImpliedConstantFactory(sourceType, targetType, out var makeConstant))
+        {
+            throw new UnmodeledEstimateException("A constant or range filter on one join column is implied on the other side's input, which is not modelled for these column types.");
+        }
+
+        if (pushLow && makeConstant(sourceLow) is { } low)
         {
             result.Add(new ScaComp(sourceLow.IsInclusive ? ComparisonOperator.GreaterThanOrEqual : ComparisonOperator.GreaterThan, new ScaColRef(targetCol), low));
         }
+        else if (pushLow)
+        {
+            throw new UnmodeledEstimateException("A constant or range filter on one join column is implied on the other side's input, which is not modelled for this bound.");
+        }
 
-        if (!sourceHigh.IsPositiveInfinity && IsTighterHigh(sourceHigh, targetBounds.High) && TryIntegerConstant(sourceHigh, out var high))
+        if (pushHigh && makeConstant(sourceHigh) is { } high)
         {
             result.Add(new ScaComp(sourceHigh.IsInclusive ? ComparisonOperator.LessThanOrEqual : ComparisonOperator.LessThan, new ScaColRef(targetCol), high));
+        }
+        else if (pushHigh)
+        {
+            throw new UnmodeledEstimateException("A constant or range filter on one join column is implied on the other side's input, which is not modelled for this bound.");
         }
 
         return result;
     }
+
+    private static bool TryImpliedConstantFactory(SqlType? sourceType, SqlType? targetType, out Func<ConstraintBound, ScaConst?> factory)
+    {
+        factory = static _ => null;
+        if (sourceType is null || targetType is null)
+        {
+            return false;
+        }
+
+        if (IsIntegerCategory(sourceType.Category) && IsIntegerCategory(targetType.Category))
+        {
+            factory = static bound => TryIntegerConstant(bound, out var constant) ? constant : null;
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool IsIntegerCategory(SqlTypeCategory category) =>
+        category is SqlTypeCategory.TinyInt or SqlTypeCategory.SmallInt or SqlTypeCategory.Int or SqlTypeCategory.BigInt;
 
     private static bool IsTighterLow(ConstraintBound source, ConstraintBound target)
     {
@@ -254,6 +295,14 @@ public sealed class EngineMemo
             && group.Expressions[0].ChildGroupIds.Count == 1)
         {
             return TryFilterSelectGroup(_groups[group.Expressions[0].ChildGroupIds[0]], current, implied, ceOptions);
+        }
+
+        if (group.Expressions.Count == 1 && group.Expressions[0].Op is RelGet)
+        {
+            var implicitPredicate = implied.Count == 1 ? implied[0] : new ScaLogical(LogicalBoolOp.And, EquatableList.From(implied));
+            var (_, pushed) = SingleTableCeCalculator.EstimateSelect(
+                current, implicitPredicate, ColRefs, ceOptions, group.Properties.EquivalenceClasses);
+            return pushed;
         }
 
         if (group.Expressions.Count != 1 || group.Expressions[0].Op is not RelSelect select || group.Expressions[0].ChildGroupIds.Count != 1)

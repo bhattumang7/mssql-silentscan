@@ -2,6 +2,7 @@ using SilentScan.Core.Catalog;
 using SilentScan.Core.Common;
 using SilentScan.Core.Optimizer.Cardinality;
 using SilentScan.Core.Optimizer.Ir;
+using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Optimizer.Engine.Cardinality;
 
@@ -296,6 +297,35 @@ public static class JoinCeCalculator
         foreach (var p in join.Predicates)
         {
             predSelectivities.Add(EstimateSingleJoinPredicateSelectivity(leftStats, rightStats, p, join.Kind, options));
+        }
+
+        if (join.Predicates.Count > 1
+            && !leftKeyed
+            && !rightKeyed
+            && join.Predicates.Any(p => p.Operator == ComparisonOperator.Equal
+                && leftStats.ColumnStats.TryGetValue(p.LeftCol, out var constrainedLeft)
+                && rightStats.ColumnStats.TryGetValue(p.RightCol, out var constrainedRight)
+                && constrainedLeft.LeadingStats is { HistogramSteps.Count: > 0 }
+                && constrainedRight.LeadingStats is { HistogramSteps.Count: > 0 }
+                && (!HasNoValueConstraint(leftStats.Constraints.GetDomain(p.LeftCol)) || !HasNoValueConstraint(rightStats.Constraints.GetDomain(p.RightCol)))))
+        {
+            throw new UnmodeledEstimateException("A multi-column join with a filter on one of its join columns is not modelled.");
+        }
+
+        if (join.Kind is JoinKind.LeftOuter or JoinKind.RightOuter
+            && join.ResidualPredicate is { } outerResidual
+            && ScalarOp.FlattenConjuncts(outerResidual).Any(c => c is ScaComp { Operator: ComparisonOperator.Equal } eq
+                && ((eq.Left is ScaColRef lc && eq.Right is ScaConst && join.Predicates.Any(p => p.LeftCol == lc.ColRef || p.RightCol == lc.ColRef))
+                    || (eq.Right is ScaColRef rc && eq.Left is ScaConst && join.Predicates.Any(p => p.LeftCol == rc.ColRef || p.RightCol == rc.ColRef)))))
+        {
+            throw new UnmodeledEstimateException("An outer join whose ON clause pins a join column to a constant is not modelled.");
+        }
+
+        if (join.Kind is JoinKind.LeftAntiSemi or JoinKind.RightAntiSemi
+            && join.Predicates.Any(p => p.Operator == ComparisonOperator.Equal
+                && IsSinglePoint((join.Kind == JoinKind.LeftAntiSemi ? leftStats : rightStats).Constraints.GetDomain(join.Kind == JoinKind.LeftAntiSemi ? p.LeftCol : p.RightCol))))
+        {
+            throw new UnmodeledEstimateException("An anti join whose exposed input is pinned to one value on the join column is not modelled.");
         }
 
         double innerSel;
@@ -779,6 +809,19 @@ public static class JoinCeCalculator
         return true;
     }
 
+    private static bool IsConstrainedNonIntegerHistogramColumn(ColRefStatInfo? info, EngineStatsState stats, ColRefId col) =>
+        info?.LeadingStats is { HistogramSteps.Count: > 0 }
+        && ColumnType(info)?.Category is not (SqlTypeCategory.TinyInt or SqlTypeCategory.SmallInt or SqlTypeCategory.Int or SqlTypeCategory.BigInt)
+        && !HasNoValueConstraint(stats.Constraints.GetDomain(col));
+
+    private static bool IsSinglePoint(ConstraintDomain domain) =>
+        domain.Intervals.Count == 1
+        && !domain.Intervals[0].Low.IsNegativeInfinity
+        && !domain.Intervals[0].High.IsPositiveInfinity
+        && domain.Intervals[0].Low.IsInclusive
+        && domain.Intervals[0].High.IsInclusive
+        && domain.Intervals[0].Low.CompareTo(domain.Intervals[0].High) == 0;
+
     private static bool HasNoValueConstraint(ConstraintDomain domain) =>
         domain.Intervals.Count == 1 && domain.Intervals[0].Low.IsNegativeInfinity && domain.Intervals[0].High.IsPositiveInfinity;
 
@@ -850,6 +893,13 @@ public static class JoinCeCalculator
         var assumeDependent = options.AssumeJoinPredicateDependsOnFilters;
         var leftHist = BuildRangeJoinHistogram(lInfo, leftStats, assumeDependent || (filteringJoin && !leftExposedJoin), options.EffectiveCompatibilityLevel);
         var rightHist = BuildRangeJoinHistogram(rInfo, rightStats, assumeDependent || (filteringJoin && leftExposedJoin), options.EffectiveCompatibilityLevel);
+        if (pred.Operator == ComparisonOperator.Equal
+            && ((leftHist is null && IsConstrainedNonIntegerHistogramColumn(lInfo, leftStats, pred.LeftCol))
+                || (rightHist is null && IsConstrainedNonIntegerHistogramColumn(rInfo, rightStats, pred.RightCol))))
+        {
+            throw new UnmodeledEstimateException("A filtered join column whose histogram cannot be restricted to the filter is not modelled.");
+        }
+
         if (leftHist is null
             || rightHist is null
             || lInfo is null
