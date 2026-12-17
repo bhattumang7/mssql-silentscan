@@ -6,8 +6,6 @@ namespace SilentScan.Core.Predicates;
 
 internal static class JsonIndexPathCoverage
 {
-    private const string Root = "$";
-
     public static string? QueriedPath(FunctionCall call)
     {
         if (call.FunctionName.Value.Equals("JSON_CONTAINS", StringComparison.OrdinalIgnoreCase))
@@ -127,10 +125,10 @@ internal static class JsonIndexPathCoverage
 
     public static bool Covers(CatalogIndex index, string queriedPath)
     {
-        var normalizedQueried = NormalizePath(queriedPath);
-        if (normalizedQueried is null)
+        var queried = ParsePath(queriedPath);
+        if (queried.Outcome == PathOutcome.Unknown)
         {
-            return false;
+            return true;
         }
 
         if (index.JsonPaths is not { } paths)
@@ -138,36 +136,262 @@ internal static class JsonIndexPathCoverage
             return true;
         }
 
+        var anyUnderstood = false;
         foreach (var path in paths)
         {
-            var normalizedIndexed = NormalizePath(path);
-            if (normalizedIndexed is not null && IsPrefix(normalizedIndexed, normalizedQueried))
+            if (string.Equals(path, queriedPath, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            var indexed = ParsePath(path);
+            if (indexed.Outcome == PathOutcome.Unknown)
+            {
+                return true;
+            }
+
+            if (indexed.Outcome != PathOutcome.Steps)
+            {
+                continue;
+            }
+
+            anyUnderstood = true;
+            if (indexed.Steps.Count <= queried.Steps.Count && indexed.Steps.SequenceEqual(queried.Steps.Take(indexed.Steps.Count)))
             {
                 return true;
             }
         }
 
-        return false;
+        return !anyUnderstood && paths.Count > 0;
     }
 
-    private static string? NormalizePath(string rawPath)
+    private enum PathOutcome
     {
-        var trimmed = rawPath.Trim();
-        if (trimmed.StartsWith("strict ", StringComparison.OrdinalIgnoreCase))
+        Steps,
+        Unknown,
+    }
+
+    private readonly record struct PathStep(bool IsProperty, string Name, ulong Index);
+
+    private readonly record struct ParsedPath(PathOutcome Outcome, bool Strict, IReadOnlyList<PathStep> Steps);
+
+    private static readonly ParsedPath UnknownPath = new(PathOutcome.Unknown, false, []);
+
+    private static ParsedPath ParsePath(string raw)
+    {
+        var position = 0;
+        SkipWhitespace(raw, ref position);
+        var strict = false;
+        if (TakeKeyword(raw, ref position, "strict"))
+        {
+            strict = true;
+        }
+        else
+        {
+            TakeKeyword(raw, ref position, "lax");
+        }
+
+        SkipWhitespace(raw, ref position);
+        if (position >= raw.Length || raw[position] != '$')
+        {
+            return UnknownPath;
+        }
+
+        position++;
+        var steps = new List<PathStep>();
+        var ineligible = false;
+        while (true)
+        {
+            SkipWhitespace(raw, ref position);
+            if (position >= raw.Length)
+            {
+                return ineligible ? UnknownPath : new ParsedPath(PathOutcome.Steps, strict, steps);
+            }
+
+            if (raw[position] == '.')
+            {
+                position++;
+                SkipWhitespace(raw, ref position);
+                if (position < raw.Length && raw[position] == '*')
+                {
+                    ineligible = true;
+                    position++;
+                    continue;
+                }
+
+                if (ReadPropertyName(raw, ref position) is not { } name)
+                {
+                    return UnknownPath;
+                }
+
+                steps.Add(new PathStep(true, name, 0));
+                continue;
+            }
+
+            if (raw[position] != '[')
+            {
+                return UnknownPath;
+            }
+
+            position++;
+            SkipWhitespace(raw, ref position);
+            if (position < raw.Length && raw[position] == '*')
+            {
+                position++;
+                SkipWhitespace(raw, ref position);
+                if (position >= raw.Length || raw[position] != ']')
+                {
+                    return UnknownPath;
+                }
+
+                position++;
+                steps.Add(new PathStep(false, "*", 0));
+                continue;
+            }
+
+            if (TakeKeyword(raw, ref position, "last"))
+            {
+                ineligible = true;
+                if ((position = raw.IndexOf(']', position)) < 0)
+                {
+                    return UnknownPath;
+                }
+
+                position++;
+                continue;
+            }
+
+            if (ReadNumber(raw, ref position) is not { } first)
+            {
+                return UnknownPath;
+            }
+
+            SkipWhitespace(raw, ref position);
+            if (position < raw.Length && raw[position] == ']')
+            {
+                position++;
+                steps.Add(new PathStep(false, string.Empty, first));
+                continue;
+            }
+
+            if (position < raw.Length && raw[position] == ',')
+            {
+                ineligible = true;
+                if ((position = raw.IndexOf(']', position)) < 0)
+                {
+                    return UnknownPath;
+                }
+
+                position++;
+                continue;
+            }
+
+            if (!TakeKeyword(raw, ref position, "to"))
+            {
+                return UnknownPath;
+            }
+
+            SkipWhitespace(raw, ref position);
+            if (TakeKeyword(raw, ref position, "last"))
+            {
+                ineligible = true;
+                SkipWhitespace(raw, ref position);
+                if (position >= raw.Length || raw[position] != ']')
+                {
+                    return UnknownPath;
+                }
+
+                position++;
+                continue;
+            }
+
+            if (ReadNumber(raw, ref position) is not { } second)
+            {
+                return UnknownPath;
+            }
+
+            SkipWhitespace(raw, ref position);
+            if (position >= raw.Length || raw[position] != ']')
+            {
+                return UnknownPath;
+            }
+
+            position++;
+            if (first == second)
+            {
+                steps.Add(new PathStep(false, string.Empty, first));
+            }
+            else
+            {
+                ineligible = true;
+            }
+        }
+    }
+
+    private static void SkipWhitespace(string text, ref int position)
+    {
+        while (position < text.Length && char.IsWhiteSpace(text[position]))
+        {
+            position++;
+        }
+    }
+
+    private static bool TakeKeyword(string text, ref int position, string keyword)
+    {
+        if (string.CompareOrdinal(text, position, keyword, 0, keyword.Length) != 0)
+        {
+            return false;
+        }
+
+        var after = position + keyword.Length;
+        if (after < text.Length && (char.IsAsciiLetterOrDigit(text[after]) || text[after] == '_'))
+        {
+            return false;
+        }
+
+        position = after;
+        return true;
+    }
+
+    private static ulong? ReadNumber(string text, ref int position)
+    {
+        var start = position;
+        while (position < text.Length && char.IsAsciiDigit(text[position]))
+        {
+            position++;
+        }
+
+        return position > start && position - start <= 18 && ulong.TryParse(text.AsSpan(start, position - start), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var value)
+            ? value
+            : null;
+    }
+
+    private static string? ReadPropertyName(string text, ref int position)
+    {
+        if (position >= text.Length)
         {
             return null;
         }
 
-        if (trimmed.StartsWith("lax ", StringComparison.OrdinalIgnoreCase))
+        if (text[position] == '"')
         {
-            trimmed = trimmed[4..].TrimStart();
+            var close = text.IndexOf('"', position + 1);
+            if (close < 0 || text.IndexOf('\\', position + 1, close - position - 1) >= 0)
+            {
+                return null;
+            }
+
+            var quoted = text.Substring(position + 1, close - position - 1);
+            position = close + 1;
+            return quoted;
         }
 
-        return trimmed.StartsWith('$') ? trimmed : null;
-    }
+        var start = position;
+        while (position < text.Length && (char.IsAsciiLetterOrDigit(text[position]) || text[position] == '_'))
+        {
+            position++;
+        }
 
-    private static bool IsPrefix(string indexed, string queried) =>
-        indexed == Root
-        || queried.StartsWith(indexed, StringComparison.Ordinal)
-        && (queried.Length == indexed.Length || queried[indexed.Length] is '.' or '[');
+        return position > start ? text[start..position] : null;
+    }
 }

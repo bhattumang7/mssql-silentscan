@@ -21,6 +21,12 @@ public sealed class Tier1JsonIndexPathNotCoveredPairedOracleTests : RuleOracle
 
     private const string Listed = Table + "CREATE JSON INDEX IXJ ON dbo.T (D) FOR ('$.a');\nGO\n";
 
+    private const string ListedElement = Table + "CREATE JSON INDEX IXJ ON dbo.T (D) FOR ('$.t[0]');\nGO\n";
+
+    private const string ListedStrict = Table + "CREATE JSON INDEX IXJ ON dbo.T (D) FOR ('strict $.a');\nGO\n";
+
+    private const string ListedQuoted = Table + "CREATE JSON INDEX IXJ ON dbo.T (D) FOR ('$.\"a\"');\nGO\n";
+
     private const string Whole = Table + "CREATE JSON INDEX IXJ ON dbo.T (D);\nGO\n";
 
     protected override IReadOnlyList<Func<IFinding, IFinding>> ClaimMutations { get; } =
@@ -37,6 +43,14 @@ public sealed class Tier1JsonIndexPathNotCoveredPairedOracleTests : RuleOracle
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
     [
         new(new("listed-path", Listed, "SELECT Id, Pad FROM dbo.T WHERE JSON_CONTAINS(D, 'k7', '$.a') = 1;"), Contains),
+        new(new("quoted-name-for-a-plain-listed-name", Listed, "SELECT Id, Pad FROM dbo.T WHERE JSON_CONTAINS(D, 'k7', '$.\"a\"') = 1;"), Contains),
+        new(new("plain-name-for-a-quoted-listed-name", ListedQuoted, "SELECT Id, Pad FROM dbo.T WHERE JSON_CONTAINS(D, 'k7', '$.a') = 1;"), Contains, OwnSetup: true),
+        new(new("path-differing-from-a-listed-path-only-in-letter-case", Listed, "SELECT Id, Pad FROM dbo.T WHERE JSON_CONTAINS(D, 'k7', '$.A') = 1;"), Contains),
+        new(new("whitespace-inside-the-path", Listed, "SELECT Id, Pad FROM dbo.T WHERE JSON_CONTAINS(D, 'k7', '$ .a') = 1;"), Contains),
+        new(new("mode-keyword-without-a-space", Listed, "SELECT Id, Pad FROM dbo.T WHERE JSON_CONTAINS(D, 'k7', 'lax$.a') = 1;"), Contains),
+        new(new("leading-zeros-in-a-subscript", ListedElement, "SELECT Id, Pad FROM dbo.T WHERE JSON_CONTAINS(D, '7', '$.t[00]') = 1;"), Contains, OwnSetup: true),
+        new(new("single-element-range", ListedElement, "SELECT Id, Pad FROM dbo.T WHERE JSON_CONTAINS(D, '7', '$.t[0 to 0]') = 1;"), Contains, OwnSetup: true),
+        new(new("strict-mode-listed-path", ListedStrict, "SELECT Id, Pad FROM dbo.T WHERE JSON_CONTAINS(D, 'k7', '$.a') = 1;"), Contains, OwnSetup: true),
         new(new("index-over-the-whole-document", Whole, "SELECT Id, Pad FROM dbo.T WHERE JSON_CONTAINS(D, 'k7', '$.b') = 1;"), Contains, OwnSetup: true),
         new(new("omitted-path-whole-index", Whole, "SELECT Id, Pad FROM dbo.T WHERE JSON_CONTAINS(D, 'k7') = 1;"), Contains, OwnSetup: true),
         new(new("returning-varchar-vs-nvarchar-literal", Listed, "SELECT Id, Pad FROM dbo.T WHERE JSON_VALUE(D, '$.b' RETURNING VARCHAR(10)) = N'k7';"), Contains),
