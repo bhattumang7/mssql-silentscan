@@ -20,7 +20,7 @@ public static class LazyTableSpoolCostModel
 
     private const ulong TempPageBytes = 8060;
 
-    public static double ExtraPages(double rows, long recordBytes, double segmentMemoryBytes)
+    public static double TempPages(double rows, long recordBytes)
     {
         uint rowsPerPage = 1;
         if ((ulong)recordBytes - 1UL < TempPageBytes - 1UL)
@@ -33,7 +33,12 @@ public static class LazyTableSpoolCostModel
         }
 
         var pages = Math.Ceiling(BestPlanComparison.Clamp(rows / rowsPerPage));
-        var tempPages = pages >= uint.MaxValue ? (double)uint.MaxValue : pages > 0.0 ? (double)(uint)pages : 0.0;
+        return pages >= uint.MaxValue ? (double)uint.MaxValue : pages > 0.0 ? (double)(uint)pages : 0.0;
+    }
+
+    public static double ExtraPages(double rows, long recordBytes, double segmentMemoryBytes)
+    {
+        var tempPages = TempPages(rows, recordBytes);
         var segmentPages = BestPlanComparison.Clamp(segmentMemoryBytes / SegmentPageBytes);
         var beyondSegment = BestPlanComparison.Clamp(tempPages - segmentPages);
         if (beyondSegment <= 1.0)

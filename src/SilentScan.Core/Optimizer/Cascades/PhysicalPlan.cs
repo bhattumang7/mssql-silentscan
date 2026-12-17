@@ -39,6 +39,7 @@ public enum PhysicalOperatorKind
     HashAggregate,
     Top,
     TableSpool,
+    IndexSpool,
     Concatenation,
     ParallelExchange,
     ConstantScan,

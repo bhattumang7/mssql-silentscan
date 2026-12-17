@@ -206,8 +206,8 @@ public sealed class LoopJoinCostFormulaOracleTests : IAsyncLifetime
         var serverOps = plan.Descendants(Ns + "RelOp").ToList();
         var nodes = new List<PhysicalPlanNode>();
         Flatten(result.Plan!, nodes);
-        var relevant = nodes.Where(n => n.Kind is PhysicalOperatorKind.NestedLoopsJoin or PhysicalOperatorKind.TableScan or PhysicalOperatorKind.TableSpool or PhysicalOperatorKind.IndexSeek or PhysicalOperatorKind.Top).ToList();
-        var serverRelevant = serverOps.Where(o => o.Attribute("PhysicalOp")!.Value is "Nested Loops" or "Table Scan" or "Table Spool" or "Index Seek" or "Top").ToList();
+        var relevant = nodes.Where(n => n.Kind is PhysicalOperatorKind.NestedLoopsJoin or PhysicalOperatorKind.TableScan or PhysicalOperatorKind.TableSpool or PhysicalOperatorKind.IndexSeek or PhysicalOperatorKind.Top or PhysicalOperatorKind.IndexSpool or PhysicalOperatorKind.Sort).ToList();
+        var serverRelevant = serverOps.Where(o => o.Attribute("PhysicalOp")!.Value is "Nested Loops" or "Table Scan" or "Table Spool" or "Index Seek" or "Top" or "Index Spool" or "Sort").ToList();
         Assert.True(
             serverRelevant.Count == relevant.Count,
             $"{label}: server {string.Join(",", serverRelevant.Select(o => o.Attribute("PhysicalOp")!.Value))} vs SilentScan {string.Join(",", relevant.Select(n => $"{n.Kind}:{n.Cost.SubtreeCost:F6}"))}");
@@ -329,13 +329,27 @@ public sealed class LoopJoinCostFormulaOracleTests : IAsyncLifetime
         await AssertJoinPlanMatchesAsync(cs, "anti semi top unmodelled", $"{query} {Hints}");
     }
 
-    public static TheoryData<int, int, string> UnmodelledSpoolAlternatives => new()
+    public static TheoryData<int, int, string> EagerIndexSpoolInners => new()
     {
         { 1000, 200000, "SELECT a.Id, b.Id FROM dbo.A a JOIN dbo.B b ON a.K < b.K" },
+        { 1000, 200000, "SELECT a.Id, b.Id FROM dbo.A a JOIN dbo.B b ON a.K >= b.K" },
+    };
+
+    [Theory]
+    [MemberData(nameof(EagerIndexSpoolInners))]
+    public async Task LoopJoinInnerThatNeedsEagerIndexSpool_MatchesShowplan(int rows, int pages, string query)
+    {
+        var cs = Options.BuildConnectionString(_databaseName);
+        await ExecuteAsync(cs, $"UPDATE STATISTICS dbo.B WITH ROWCOUNT = {rows}, PAGECOUNT = {pages};");
+        await AssertJoinPlanMatchesAsync(cs, $"index spool rows {rows} pages {pages}", $"{query} {Hints}");
+    }
+
+    public static TheoryData<int, int, string> UnmodelledSpoolAlternatives => new()
+    {
         { 1000, 200000, "SELECT a.Id FROM dbo.A a WHERE EXISTS (SELECT b.K FROM dbo.B b WHERE b.K = a.K)" },
     };
 
-    [Theory(Skip = "The server plans an eager index spool for a non-equality probe and a hash-distinct inner under a lazy spool for a semi join; neither alternative is modelled yet")]
+    [Theory(Skip = "The server plans a hash-distinct inner under a lazy spool for a semi join; that alternative is not modelled yet")]
     [MemberData(nameof(UnmodelledSpoolAlternatives))]
     public async Task LoopJoinInnerWithUnmodelledSpoolAlternative_MatchesShowplan(int rows, int pages, string query)
     {
