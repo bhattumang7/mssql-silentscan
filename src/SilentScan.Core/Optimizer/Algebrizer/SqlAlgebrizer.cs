@@ -864,6 +864,12 @@ public static class SqlAlgebrizer
         var baseName = named.SchemaObject.BaseIdentifier.Value;
         var alias = named.Alias?.Value ?? baseName;
 
+        if (named.TemporalClause is not null)
+        {
+            localScope = new BindScope(outerScope.Parent);
+            return new RelUnmodeled("A FOR SYSTEM_TIME clause reads the history table as well.");
+        }
+
         if (named.SchemaObject.SchemaIdentifier is null && ctx.ActiveRecursiveCtes.TryGetValue(baseName, out var recInfo))
         {
             localScope = new BindScope(outerScope.Parent);

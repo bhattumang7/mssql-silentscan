@@ -387,8 +387,8 @@ public static class JoinEliminator
             || parentGet.Table.IsLedger
             || (!isSemi && predicates.Count != 1)
             || (!isSemi && string.Equals(catalog.CurrentDatabaseName, "tempdb", StringComparison.OrdinalIgnoreCase))
-            || HasRestrictiveHint(childGet.TableHints)
-            || HasRestrictiveHint(parentGet.TableHints))
+            || (isSemi && (HasRestrictiveHint(childGet.TableHints) || HasRestrictiveHint(parentGet.TableHints)))
+            || childGet.TableHints is { ForceSeek: true })
         {
             return false;
         }
