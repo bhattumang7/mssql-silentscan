@@ -549,7 +549,7 @@ public sealed class CompatibilityMigrationAdvisoryTests
         catalog.AddOrReplace(table);
         catalog.AddOrReplace(dim);
 
-        var parsed = SqlScriptParser.ParseText("dbo.DivergentProc", "SELECT e.Id, d.Name FROM dbo.Events e INNER JOIN dbo.Dim d ON d.Id = e.ColB WHERE e.ColA = 1 AND e.ColB = 1;");
+        var parsed = SqlScriptParser.ParseText("dbo.DivergentProc", "SELECT e.Id, d.Name FROM dbo.Events e INNER JOIN dbo.Dim d ON d.Id = e.ColB WHERE e.ColA = 1 AND e.ColB <= 1;");
         Assert.False(parsed.HasErrors);
         var stmt = ((TSqlScript)parsed.Fragment!).Batches[0].Statements[0];
 
@@ -683,7 +683,7 @@ public sealed class CompatibilityMigrationAdvisoryTests
             SELECT e.Id, d.Name
             FROM dbo.Events e
             INNER JOIN dbo.Dim d ON d.Id = e.ColB
-            WHERE e.ColA = 1 AND e.ColB = 1
+            WHERE e.ColA = 1 AND e.ColB <= 1
             OPTION (USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_150'));
             """);
         Assert.False(queryParsed.HasErrors);
@@ -835,7 +835,7 @@ public sealed class CompatibilityMigrationAdvisoryTests
             SELECT i.Id, d.Name
             FROM dbo.Items i
             INNER JOIN dbo.ItemDim d ON d.Id = i.B
-            WHERE i.A = 1 AND i.B = 1
+            WHERE i.A = 1 AND i.B <= 1
             OPTION (QUERYTRACEON 2312);
             """);
         Assert.False(queryParsed.HasErrors);

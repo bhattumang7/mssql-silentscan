@@ -311,7 +311,7 @@ public sealed class CompatibilityMigrationAdvisoryOracleTests : EngineDivergence
                 SELECT e.Id, d.Name
                 FROM dbo.CorrelatedItems e
                 INNER JOIN dbo.CorrelatedDim d ON d.Id = e.ColB
-                WHERE e.ColA = 1 AND e.ColB = 1
+                WHERE e.ColA = 1 AND e.ColB <= 1
                 OPTION (USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_150'));
             END;
             """);
@@ -474,7 +474,7 @@ public sealed class CompatibilityMigrationAdvisoryOracleTests : EngineDivergence
             SELECT i.Id, d.Name
             FROM dbo.Tf2312Items i
             INNER JOIN dbo.Tf2312Dim d ON d.Id = i.ColB
-            WHERE i.ColA = 1 AND i.ColB = 1
+            WHERE i.ColA = 1 AND i.ColB <= 1
             OPTION (QUERYTRACEON 9481);
             """;
 
@@ -782,7 +782,7 @@ public sealed class CompatibilityMigrationAdvisoryOracleTests : EngineDivergence
                 SELECT e.Id, d.Label
                 FROM dbo.CeHintEvents e
                 INNER JOIN dbo.CeDim d ON d.Id = e.StatusId
-                WHERE e.CategoryId = 1 AND e.StatusId = 1
+                WHERE e.CategoryId = 1 AND e.StatusId <= 1
                 OPTION (USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_110'));
             END;
             """;
