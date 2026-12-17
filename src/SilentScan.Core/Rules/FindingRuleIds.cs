@@ -261,6 +261,7 @@ public static class FindingRuleIds
         IndexHintFindingKind.HintedIndexNotSeekable => IndexHintHintedIndexNotSeekableRuleId,
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
     };
+    public const string DateFirstDependentWeekFunctionRuleId = "silentscan/session-date/datefirst-dependent-week-function";
     public const string AmbiguousDateLiteralConversionRuleId = "silentscan/session-date/ambiguous-date-literal-conversion";
     public const string CartesianJoinCommaJoinRuleId = "silentscan/join/cartesian-comma-join";
     public const string CartesianJoinExplicitCrossJoinRuleId = "silentscan/join/cartesian-cross-join";

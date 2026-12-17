@@ -75,6 +75,7 @@ public static class RuleDocCatalog
         [Predicate.StringConcatNull.RuleId] = Predicate.StringConcatNull.Content,
 
 
+        [SessionDate.DateFirstDependentWeekFunction.RuleId] = SessionDate.DateFirstDependentWeekFunction.Content,
         [SessionDate.AmbiguousDateLiteralConversion.RuleId] = SessionDate.AmbiguousDateLiteralConversion.Content,
 
         [Hint.HintedIndexNotSeekable.RuleId] = Hint.HintedIndexNotSeekable.Content,

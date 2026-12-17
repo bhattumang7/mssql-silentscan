@@ -58,6 +58,15 @@ internal sealed class AmbiguousDateLiteralConversionRule : IPerFileRule
     public IReadOnlyList<IFinding> HarvestFindings(SqlParseResult parseResult, RuleContext context, object? state, IModuleRule moduleRule) => AmbiguousDateLiteralConversionScanner.Harvest((AmbiguousDateLiteralConversionScanner.Rule)moduleRule);
 }
 
+internal sealed class DateFirstDependentWeekFunctionRule : IPerFileRule
+{
+    public string Id => "DateFirstDependentWeekFunctionScanner";
+    public DynamicSqlApplicability DynamicSql => DynamicSqlApplicability.Always;
+    public IReadOnlyList<IFinding> Scan(SqlParseResult parseResult, RuleContext context, object? state) => DateFirstDependentWeekFunctionScanner.Scan(parseResult, context.Catalog);
+    public IModuleRule CreateModuleRule(SqlParseResult parseResult, RuleContext context, object? state) => DateFirstDependentWeekFunctionScanner.CreateRule(parseResult.SourcePath);
+    public IReadOnlyList<IFinding> HarvestFindings(SqlParseResult parseResult, RuleContext context, object? state, IModuleRule moduleRule) => DateFirstDependentWeekFunctionScanner.Harvest((DateFirstDependentWeekFunctionScanner.Rule)moduleRule);
+}
+
 internal sealed class CartesianJoinRule : IPerFileRule
 {
     public string Id => "CartesianJoinScanner";

@@ -103,6 +103,7 @@ public static class SarifReportWriter
         results.AddRange(report.Find<LaterKeyPredicatesResidualFinding>("LaterKeyPredicatesResidualScanner").Select(ToResult));
         results.AddRange(report.Find<IndexHintFinding>("IndexHintScanner").Select(ToResult));
         results.AddRange(report.Find<AmbiguousDateLiteralConversionFinding>("AmbiguousDateLiteralConversionScanner").Select(ToResult));
+        results.AddRange(report.Find<DateFirstDependentWeekFunctionFinding>("DateFirstDependentWeekFunctionScanner").Select(ToResult));
         results.AddRange(report.Find<CartesianJoinFinding>("CartesianJoinScanner").Select(ToResult));
         results.AddRange(report.Find<TruncateSwallowedFinding>("TruncateSwallowedScanner").Select(ToResult));
         results.AddRange(report.Find<UnindexedTempTableUsageFinding>("UnindexedTempTableUsageScanner").Select(ToResult));
@@ -1059,6 +1060,13 @@ public static class SarifReportWriter
         var level = FloorLevelForConfidence(LevelWarning, finding.Confidence);
 
         return BuildResult(ruleId, level, message, finding.SourcePath, finding.Line, finding.Column);
+    }
+
+    private static SarifResult ToResult(DateFirstDependentWeekFunctionFinding finding)
+    {
+        var ruleId = SarifRuleCatalog.RuleId(SarifRuleCatalog.DateFirstDependentWeekFunctionRuleId, finding.Confidence);
+        var message = $"{finding.FunctionName} with the '{finding.DatePart}' date part returns a different value depending on the session's DATEFIRST, which the caller's language sets - oracle-confirmed, the same date gives a different weekday number or week start under each of the seven DATEFIRST values, and nothing in this module fixes it.";
+        return BuildResult(ruleId, FloorLevelForConfidence(LevelNote, finding.Confidence), message, finding.SourcePath, finding.Line, finding.Column);
     }
 
     private static SarifResult ToResult(AmbiguousDateLiteralConversionFinding finding)

@@ -10,6 +10,7 @@ public static class RuleRegistry
         new LaterKeyPredicatesResidualRule(),
         new MissingStatisticsRule(),
         new AmbiguousDateLiteralConversionRule(),
+        new DateFirstDependentWeekFunctionRule(),
         new CartesianJoinRule(),
         new OuterJoinPredicateCollapseRule(),
         new OrAcrossColumnsRule(),

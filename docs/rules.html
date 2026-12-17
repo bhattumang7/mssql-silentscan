@@ -268,7 +268,7 @@ footer { margin-top: 4rem; padding-top: 1.4rem; border-top: 1px solid var(--edge
 </header>
 <main id="main" class="catalog">
   <h1>SilentScan rules</h1>
-  <p class="tagline">258 rules. 223 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own <code>rules</code> block reads &mdash; never hand-edited.</p>
+  <p class="tagline">259 rules. 224 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own <code>rules</code> block reads &mdash; never hand-edited.</p>
 
   <div class="filter" hidden>
     <label for="rule-filter">Filter rules</label>
@@ -278,7 +278,7 @@ footer { margin-top: 4rem; padding-top: 1.4rem; border-top: 1px solid var(--edge
 
   <nav class="jump" aria-label="Rule families">
     <ul>
-      <li><a href="#conversions">Conversions &amp; silent write loss <span class="count">56</span></a></li>
+      <li><a href="#conversions">Conversions &amp; silent write loss <span class="count">57</span></a></li>
       <li><a href="#sargability">Sargability &amp; index shape <span class="count">23</span></a></li>
       <li><a href="#wrong-results">Silently wrong results <span class="count">61</span></a></li>
       <li><a href="#predicates">Predicates &amp; parameters <span class="count">15</span></a></li>
@@ -292,7 +292,7 @@ footer { margin-top: 4rem; padding-top: 1.4rem; border-top: 1px solid var(--edge
   </nav>
 
   <section class="family-section" id="conversions" aria-labelledby="conversions-title">
-    <h2 id="conversions-title">Conversions &amp; silent write loss <span class="count">56 rules</span></h2>
+    <h2 id="conversions-title">Conversions &amp; silent write loss <span class="count">57 rules</span></h2>
     <p class="family-blurb">Which side of a comparison gets converted and whether the seek survives, plus assignments and built-ins that truncate, round, or drop a fraction or an offset with no error.</p>
     <div class="rule-group">
       <h3>verdict</h3>
@@ -342,6 +342,7 @@ footer { margin-top: 4rem; padding-top: 1.4rem; border-top: 1px solid var(--edge
       <h3>session-date</h3>
       <ul class="rule-list">
         <li><a class="id" href="rules/session-date-ambiguous-date-literal-conversion.html">Ambiguous Date Literal Conversion</a> <code class="rule-key">silentscan/session-date/ambiguous-date-literal-conversion</code><span class="snippet">A string literal that becomes a date or time value - by CAST, TRY_CAST or style-less CONVERT, by comparison with or assignment to a date/time column or variable, or as a procedure or date function argument - is one where both the day and month positions parse as valid month numbers (e.g. &#x27;03/04/2026&#x27;, with or without a trailing time such as &#x27; 10:00&#x27;) - oracle-confirmed the identical literal resolves to a different real date depending purely on the session&#x27;s own DATEFORMAT/LANGUAGE, with no SET DATEFORMAT statement required anywhere in the module for the risk to exist.</span></li>
+        <li><a class="id" href="rules/session-date-datefirst-dependent-week-function.html">Datefirst Dependent Week Function</a> <code class="rule-key">silentscan/session-date/datefirst-dependent-week-function</code><span class="snippet">DATEPART with the weekday part (weekday, dw or w) or DATETRUNC with the week part (week, wk or ww) returns a value that depends on the session&#x27;s DATEFIRST, which the connection&#x27;s language sets: the same date gives a different weekday number, or a different week start, under each of the seven DATEFIRST values (oracle-confirmed on SQL Server 2022 and 2025), and nothing in the module&#x27;s own text fixes it unless the module itself runs SET DATEFIRST or SET LANGUAGE before the call.</span></li>
       </ul>
     </div>
     <div class="rule-group">

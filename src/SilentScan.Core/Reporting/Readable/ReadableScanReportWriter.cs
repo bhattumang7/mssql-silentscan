@@ -127,6 +127,7 @@ public static class ReadableScanReportWriter
         blocks.AddRange(MissingStatistics(report, headingLevel, pathBase));
         blocks.AddRange(IndexHint(report, headingLevel, pathBase));
         blocks.AddRange(AmbiguousDateLiteralConversion(report, headingLevel, pathBase));
+        blocks.AddRange(DateFirstDependentWeekFunction(report, headingLevel, pathBase));
         blocks.AddRange(CartesianJoin(report, headingLevel, pathBase));
         blocks.AddRange(TruncateSwallowed(report, headingLevel, pathBase));
         blocks.AddRange(UnindexedTempTableUsage(report, headingLevel, pathBase));
@@ -266,6 +267,7 @@ public static class ReadableScanReportWriter
         AddCount(counts, "Later key predicates that become residual", report.Find<LaterKeyPredicatesResidualFinding>(nameof(LaterKeyPredicatesResidualScanner)).Count);
         AddCount(counts, "Predicate columns with no applicable statistic and auto-create disabled", report.Find<MissingStatisticsFinding>(nameof(MissingStatisticsScanner)).Count);
         AddCount(counts, "INDEX hints naming a nonexistent or non-seekable index", report.Find<IndexHintFinding>(nameof(IndexHintScanner)).Count);
+        AddCount(counts, "Week function that depends on the session DATEFIRST", report.Find<DateFirstDependentWeekFunctionFinding>(nameof(DateFirstDependentWeekFunctionScanner)).Count);
         AddCount(counts, "Ambiguous date literal cast/converted with no explicit style", report.Find<AmbiguousDateLiteralConversionFinding>(nameof(AmbiguousDateLiteralConversionScanner)).Count);
         AddCount(counts, "Cartesian and always-false joins", report.Find<CartesianJoinFinding>(nameof(CartesianJoinScanner)).Count);
         AddCount(counts, "TRUNCATE swallowed by an empty/non-rethrowing CATCH", report.Find<TruncateSwallowedFinding>(nameof(TruncateSwallowedScanner)).Count);
@@ -2227,6 +2229,29 @@ public static class ReadableScanReportWriter
                     $"Leading column {f.LeadingColumnName} never bound",
                 })]);
         }
+    }
+
+    private static IEnumerable<ReadableBlock> DateFirstDependentWeekFunction(ScanReport report, int level, string? pathBase)
+    {
+        var findings = report.Find<DateFirstDependentWeekFunctionFinding>(nameof(DateFirstDependentWeekFunctionScanner));
+        if (findings.Count == 0)
+        {
+            yield break;
+        }
+
+        yield return new ReadableBlock.Heading(level, $"Week function that depends on the session DATEFIRST ({findings.Count})");
+        yield return new ReadableBlock.Paragraph(
+            "DATEPART with the weekday part, or DATETRUNC with the week part, returns a value that depends on the session's DATEFIRST, which the connection's language sets and the module's own text never fixes. The same date yields a different weekday number, or a different week start, for callers on a different language.");
+
+        yield return new ReadableBlock.Paragraph(RuleDocSite.Url(SarifRuleCatalog.DateFirstDependentWeekFunctionRuleId));
+        yield return new ReadableBlock.Table(
+            ["Function", "Date part", WhereHeader],
+            [.. findings.Select(f => new List<string>
+            {
+                f.FunctionName,
+                f.DatePart,
+                Where(f.SourcePath, f.Line, dynamicSqlCallSite: DynamicSqlCallSiteOf(f), pathBase, f.Confidence),
+            })]);
     }
 
     private static IEnumerable<ReadableBlock> AmbiguousDateLiteralConversion(ScanReport report, int level, string? pathBase)

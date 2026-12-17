@@ -199,6 +199,7 @@ public static class SarifRuleCatalog
     public const string LaterKeyPredicatesResidualRuleId = FindingRuleIds.LaterKeyPredicatesResidualRuleId;
     public const string MissingStatisticsRuleId = FindingRuleIds.MissingStatisticsRuleId;
     public static string IndexHintRuleId(IndexHintFindingKind kind) => FindingRuleIds.IndexHintRuleId(kind);
+    public const string DateFirstDependentWeekFunctionRuleId = FindingRuleIds.DateFirstDependentWeekFunctionRuleId;
     public const string AmbiguousDateLiteralConversionRuleId = FindingRuleIds.AmbiguousDateLiteralConversionRuleId;
     public static string CartesianJoinRuleId(CartesianJoinKind kind) => FindingRuleIds.CartesianJoinRuleId(kind);
     public const string TruncateSwallowedRuleId = FindingRuleIds.TruncateSwallowedRuleId;
