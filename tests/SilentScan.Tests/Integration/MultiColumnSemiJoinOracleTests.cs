@@ -48,6 +48,13 @@ public sealed class MultiColumnSemiJoinOracleTests : IAsyncLifetime
     [InlineData("SELECT 1 AS c FROM dbo.McA a WHERE EXISTS (SELECT 1 FROM dbo.McB b WHERE a.Y = b.Y AND a.Z = b.Z)")]
     [InlineData("SELECT 1 AS c FROM dbo.McA a WHERE NOT EXISTS (SELECT 1 FROM dbo.McB b WHERE a.Y = b.Y AND a.Z = b.Z)")]
     [InlineData("SELECT 1 AS c FROM dbo.McB b WHERE EXISTS (SELECT 1 FROM dbo.McA a WHERE a.Y = b.Y AND a.Z = b.Z)")]
+    [InlineData("SELECT 1 AS c FROM dbo.McA a WHERE EXISTS (SELECT 1 FROM dbo.McB b WHERE a.X = b.X AND a.Y = b.Y AND a.Z = b.Z)")]
+    [InlineData("SELECT 1 AS c FROM dbo.McA a WHERE NOT EXISTS (SELECT 1 FROM dbo.McB b WHERE a.X = b.X AND a.Y = b.Y AND a.Z = b.Z)")]
+    [InlineData("SELECT 1 AS c FROM dbo.McB b WHERE EXISTS (SELECT 1 FROM dbo.McA a WHERE a.X = b.X AND a.Y = b.Y AND a.Z = b.Z)")]
+    [InlineData("SELECT 1 AS c FROM dbo.McB b WHERE NOT EXISTS (SELECT 1 FROM dbo.McA a WHERE a.X = b.X AND a.Y = b.Y AND a.Z = b.Z)")]
+    [InlineData("SELECT 1 AS c FROM dbo.McB b WHERE NOT EXISTS (SELECT 1 FROM dbo.McA a WHERE a.X = b.X AND a.Y = b.Y)")]
+    [InlineData("SELECT 1 AS c FROM dbo.McB b WHERE NOT EXISTS (SELECT 1 FROM dbo.McA a WHERE a.X = b.X AND a.Z = b.Z)")]
+    [InlineData("SELECT 1 AS c FROM dbo.McB b WHERE NOT EXISTS (SELECT 1 FROM dbo.McA a WHERE a.Y = b.Y AND a.Z = b.Z)")]
     public async Task MultiColumnSemiAndAntiJoinMatchesServer(string sql)
     {
         var connStr = Options.BuildConnectionString(_databaseName);
@@ -67,23 +74,5 @@ public sealed class MultiColumnSemiJoinOracleTests : IAsyncLifetime
         Assert.True(
             ours >= server * (1.0 - ShowplanRelativePrecision) - 1e-6 && ours <= server * (1.0 + ShowplanRelativePrecision) + 1e-6,
             $"{sql} server={server} ours={ours}");
-    }
-
-    [Theory]
-    [InlineData("SELECT 1 AS c FROM dbo.McA a WHERE EXISTS (SELECT 1 FROM dbo.McB b WHERE a.X = b.X AND a.Y = b.Y AND a.Z = b.Z)")]
-    [InlineData("SELECT 1 AS c FROM dbo.McA a WHERE NOT EXISTS (SELECT 1 FROM dbo.McB b WHERE a.X = b.X AND a.Y = b.Y AND a.Z = b.Z)")]
-    [InlineData("SELECT 1 AS c FROM dbo.McB b WHERE EXISTS (SELECT 1 FROM dbo.McA a WHERE a.X = b.X AND a.Y = b.Y AND a.Z = b.Z)")]
-    [InlineData("SELECT 1 AS c FROM dbo.McB b WHERE NOT EXISTS (SELECT 1 FROM dbo.McA a WHERE a.X = b.X AND a.Y = b.Y AND a.Z = b.Z)")]
-    [InlineData("SELECT 1 AS c FROM dbo.McB b WHERE NOT EXISTS (SELECT 1 FROM dbo.McA a WHERE a.X = b.X AND a.Y = b.Y)")]
-    [InlineData("SELECT 1 AS c FROM dbo.McB b WHERE NOT EXISTS (SELECT 1 FROM dbo.McA a WHERE a.X = b.X AND a.Z = b.Z)")]
-    [InlineData("SELECT 1 AS c FROM dbo.McB b WHERE NOT EXISTS (SELECT 1 FROM dbo.McA a WHERE a.Y = b.Y AND a.Z = b.Z)")]
-    public async Task MultiColumnSemiAndAntiJoinShapesBeyondTheModelAreDeclined(string sql)
-    {
-        var connStr = Options.BuildConnectionString(_databaseName);
-        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
-        var server = await JoinEstimateParityOracleTests.ServerRowsAsync(connStr, $"{sql} OPTION (RECOMPILE, USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_170'));");
-        Assert.True(server > 0.0);
-        var declined = Assert.Throws<InvalidOperationException>(() => JoinEstimateParityOracleTests.OurJoinRows(sql, catalog, CardinalityModelOptions.New(170)));
-        Assert.False(string.IsNullOrEmpty(declined.Message));
     }
 }

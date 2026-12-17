@@ -568,34 +568,10 @@ public static class JoinCeCalculator
         }
         else
         {
-            if (eqPreds.Count > 2)
-            {
-                throw new UnmodeledEstimateException("A semi or anti join on more than two equality predicates is not modelled.");
-            }
-
             var exposedCols = eqPreds.Select(p => isLeftExposed ? p.LeftCol : p.RightCol).ToList();
             var otherCols = eqPreds.Select(p => isLeftExposed ? p.RightCol : p.LeftCol).ToList();
-            double dExposed;
-            if (exposedStats.TryFindMultiColDensity(exposedCols, out var eDens))
-            {
-                dExposed = Math.Max(1.0, 1.0 / Math.Max(1e-12, eDens));
-            }
-            else
-            {
-                var exposedDistincts = exposedCols.Select(c => exposedStats.ColumnStats.TryGetValue(c, out var info) ? Math.Max(1.0, info.DistinctCount) : Math.Sqrt(Math.Max(1.0, exposedRows))).ToList();
-                dExposed = GroupByAndTopCardinalityEstimator.CombineDistinctCounts(exposedRows, exposedDistincts, options);
-            }
-
-            double dOtherBase;
-            if (otherStats.TryFindMultiColDensity(otherCols, out var oDens))
-            {
-                dOtherBase = Math.Max(1.0, 1.0 / Math.Max(1e-12, oDens));
-            }
-            else
-            {
-                var otherDistincts = otherCols.Select(c => otherStats.ColumnStats.TryGetValue(c, out var info) ? Math.Max(1.0, info.DistinctCount) : Math.Sqrt(Math.Max(1.0, otherStats.BaseRowCount))).ToList();
-                dOtherBase = GroupByAndTopCardinalityEstimator.CombineDistinctCounts(otherStats.BaseRowCount, otherDistincts, options);
-            }
+            var dExposed = MultiColDistinct(exposedStats, exposedCols, exposedRows, options);
+            var dOtherBase = MultiColDistinct(otherStats, otherCols, otherStats.BaseRowCount, options);
 
             var dOther = otherRows < otherStats.BaseRowCount
                 ? GroupByAndTopCardinalityEstimator.ScaleDistinctCountForFilter(otherStats.BaseRowCount, dOtherBase, otherRows, options.Estimator)
@@ -631,12 +607,41 @@ public static class JoinCeCalculator
             }
         }
 
-        if (eqPreds.Count > 1 && exposedRows * (1.0 - semiSel) < 1.0)
+        if (eqPreds.Count > 1 && exposedRows > 0.0)
         {
-            throw new UnmodeledEstimateException("An anti join on several equality predicates whose every exposed row is estimated to match is not modelled.");
+            var exposedCols = eqPreds.Select(p => isLeftExposed ? p.LeftCol : p.RightCol).ToList();
+            var dExp = MultiColDistinct(exposedStats, exposedCols, exposedRows, options);
+            if (dExp > 0.0)
+            {
+                return Math.Max(exposedRows / dExp, exposedRows * (1.0 - semiSel));
+            }
         }
 
         return Math.Max(0.0, exposedRows * (1.0 - semiSel));
+    }
+
+    private static double MultiColDistinct(EngineStatsState stats, IReadOnlyList<ColRefId> cols, double targetRows, CardinalityModelOptions options)
+    {
+        var (matched, remaining) = stats.PartitionMultiColDensities(cols);
+        if (matched.Count == 1 && remaining.Count == 0)
+        {
+            return Math.Max(1.0, 1.0 / Math.Max(1e-12, matched[0].AllDensity));
+        }
+
+        var distincts = new List<double>(matched.Count + remaining.Count);
+        foreach (var dv in matched)
+        {
+            distincts.Add(Math.Max(1.0, 1.0 / Math.Max(1e-12, dv.AllDensity)));
+        }
+
+        foreach (var c in remaining)
+        {
+            distincts.Add(stats.ColumnStats.TryGetValue(c, out var info) ? Math.Max(1.0, info.DistinctCount) : Math.Sqrt(Math.Max(1.0, targetRows)));
+        }
+
+        return distincts.Count == 1
+            ? distincts[0]
+            : GroupByAndTopCardinalityEstimator.CombineDistinctCounts(targetRows, distincts, options);
     }
 
     private static TypeInference.SqlType? ColumnType(ColRefStatInfo info) =>
