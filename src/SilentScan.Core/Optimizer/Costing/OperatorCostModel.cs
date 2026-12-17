@@ -23,6 +23,8 @@ public sealed record JoinChildInput(
     double Rows,
     int RowBytes = 32);
 
+public readonly record struct FrequentValuePair(double BuildRows, double ProbeRows);
+
 public sealed record HashJoinOptions(
     int HashKeyColumns = 1,
     JoinKind Kind = JoinKind.Inner,
@@ -34,7 +36,8 @@ public sealed record HashJoinOptions(
     int? BuildDistributionCount = null,
     int? ProbeDistributionCount = null,
     double? BuildRecordWidth = null,
-    double? ProbeRecordWidth = null);
+    double? ProbeRecordWidth = null,
+    IReadOnlyList<FrequentValuePair>? FrequentValues = null);
 
 public sealed record MergeJoinOptions(
     JoinKind Kind = JoinKind.Inner,
@@ -370,30 +373,63 @@ public static class OperatorCostModel
         }
 
         var matchRows = Math.Max(0.0, outputRows);
-        var probeRowsPerThread = Saturate(probeRows / probeDop);
-        var matchPerThread = Saturate(matchRows / dop);
-        var chainMatch = Saturate(chain * probeRowsPerThread);
-        if (matchPerThread <= chainMatch)
+        double rawCpu;
+        if (opts.HashKeyColumns == 1 && opts.FrequentValues is { Count: > 0 } frequentPairs)
         {
-            matchPerThread = chainMatch;
+            double totalFreqBuild = 0.0;
+            double totalFreqProbe = 0.0;
+            double totalFreqMatch = 0.0;
+            var threadFreqCpu = new double[buildDop];
+            var threadIdx = 0;
+            foreach (var pair in frequentPairs)
+            {
+                var bFreq = Math.Max(0.0, pair.BuildRows);
+                var pFreq = Math.Max(0.0, pair.ProbeRows);
+                var mFreq = bFreq * pFreq;
+                totalFreqBuild += bFreq;
+                totalFreqProbe += pFreq;
+                totalFreqMatch += mFreq;
+                var pairCpu = HashPerRowCpu(bFreq, pFreq, mFreq, chain, widthSteps, extraKeys, opts.Kind);
+                threadFreqCpu[threadIdx] = Saturate(threadFreqCpu[threadIdx] + pairCpu);
+                threadIdx = threadIdx + 1 == buildDop ? 0 : threadIdx + 1;
+            }
+
+            totalFreqBuild = Math.Min(buildRows, totalFreqBuild);
+            totalFreqProbe = Math.Min(probeRows, totalFreqProbe);
+            totalFreqMatch = Math.Min(matchRows, totalFreqMatch);
+            var nonFreqBuild = Math.Max(0.0, buildRows - totalFreqBuild);
+            var nonFreqProbe = Math.Max(0.0, probeRows - totalFreqProbe);
+            var nonFreqMatch = Math.Max(0.0, matchRows - totalFreqMatch);
+            var nonFreqCpu = HashPerRowCpu(
+                Saturate(nonFreqBuild / buildDop),
+                Saturate(nonFreqProbe / probeDop),
+                Saturate(nonFreqMatch / dop),
+                chain,
+                widthSteps,
+                extraKeys,
+                opts.Kind);
+            var maxFreqCpu = threadFreqCpu.Max();
+            var outputCpu = Saturate(matchRows * CostConstants.HashOutputCpuPerRow);
+            rawCpu = Saturate(Saturate(nonFreqCpu + maxFreqCpu) + outputCpu);
+        }
+        else
+        {
+            var probeRowsPerThread = Saturate(probeRows / probeDop);
+            var matchPerThread = Saturate(matchRows / dop);
+            var chainMatch = Saturate(chain * probeRowsPerThread);
+            if (matchPerThread <= chainMatch)
+            {
+                matchPerThread = chainMatch;
+            }
+
+            var buildRowsPerThread = Saturate((buildRows > 0.0 ? buildRows : 0.0) / buildDop);
+            var probeCpuRows = Saturate((probeRows > 0.0 ? probeRows : 0.0) / probeDop);
+
+            var perRowCpu = HashPerRowCpu(buildRowsPerThread, probeCpuRows, matchPerThread, chain, widthSteps, extraKeys, opts.Kind);
+            var outputCpu = Saturate(matchRows * CostConstants.HashOutputCpuPerRow);
+            rawCpu = Saturate(perRowCpu + outputCpu);
         }
 
-        var buildRowsPerThread = Saturate((buildRows > 0.0 ? buildRows : 0.0) / buildDop);
-        var probeCpuRows = Saturate((probeRows > 0.0 ? probeRows : 0.0) / probeDop);
-
-        var widthCpu = Saturate(Saturate(buildRowsPerThread * CostConstants.HashExtraWidthCpu) * widthSteps);
-        var keyCpu = Saturate(Saturate(buildRowsPerThread * CostConstants.HashExtraKeyColCpu) * extraKeys);
-        var baseCpu = Saturate(buildRowsPerThread * CostConstants.HashBuildBaseCpuPerRow);
-        var buildCpu = Saturate(widthCpu + Saturate(baseCpu + keyCpu));
-        if (opts.Kind == JoinKind.LeftOuter)
-        {
-            buildCpu = Saturate(buildCpu * 1.001);
-        }
-
-        var probeCpu = Saturate(CostConstants.HashProbeCpuPerRow * probeCpuRows);
-        var matchCpu = Saturate(CostConstants.HashMatchCpuPerRow * matchPerThread);
-        var outputCpu = Saturate(matchRows * CostConstants.HashOutputCpuPerRow);
-        var rawCpu = Saturate(Saturate(Saturate(probeCpu + buildCpu) + matchCpu) + outputCpu);
         if (!opts.FastHash)
         {
             rawCpu = Saturate(rawCpu * CostConstants.HashSlowKeyCpuFactor);
@@ -417,6 +453,31 @@ public static class OperatorCostModel
         var totalGrant = grant.DesiredKb + Math.Max(build.Cost.MemoryGrantKb, probe.Cost.MemoryGrantKb);
         var totalSpill = build.Cost.SpillIoCost + probe.Cost.SpillIoCost + spillIo;
         return new OperatorCost(spillIo, rawCpu, subtree, totalGrant, totalSpill, grant.DesiredKb, subtreeIo);
+    }
+
+    private static double HashPerRowCpu(
+        double buildRowsPerThread,
+        double probeRowsPerThread,
+        double matchRowsPerThread,
+        double chain,
+        double widthSteps,
+        double extraKeys,
+        JoinKind kind)
+    {
+        var chainMatch = Saturate(chain * probeRowsPerThread);
+        var effectiveMatch = matchRowsPerThread <= chainMatch ? chainMatch : matchRowsPerThread;
+        var widthCpu = Saturate(Saturate(buildRowsPerThread * CostConstants.HashExtraWidthCpu) * widthSteps);
+        var keyCpu = Saturate(Saturate(buildRowsPerThread * CostConstants.HashExtraKeyColCpu) * extraKeys);
+        var baseCpu = Saturate(buildRowsPerThread * CostConstants.HashBuildBaseCpuPerRow);
+        var buildCpu = Saturate(widthCpu + Saturate(baseCpu + keyCpu));
+        if (kind == JoinKind.LeftOuter)
+        {
+            buildCpu = Saturate(buildCpu * 1.001);
+        }
+
+        var probeCpu = Saturate(CostConstants.HashProbeCpuPerRow * probeRowsPerThread);
+        var matchCpu = Saturate(CostConstants.HashMatchCpuPerRow * effectiveMatch);
+        return Saturate(Saturate(probeCpu + buildCpu) + matchCpu);
     }
 
     private static double Saturate(double value)

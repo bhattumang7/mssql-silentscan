@@ -29,7 +29,63 @@ internal static class HashJoinOptionsFactory
             BuildDistinct: buildDistinct,
             BuildDistributionCount: buildDistributionCount,
             BuildRecordWidth: RecordWidth(leftGroup, context.Memo.ColRefs),
-            ProbeRecordWidth: RecordWidth(rightGroup, context.Memo.ColRefs));
+            ProbeRecordWidth: RecordWidth(rightGroup, context.Memo.ColRefs),
+            FrequentValues: ExtractFrequentValues(eqPreds, leftGroup, rightGroup));
+    }
+
+    private static List<FrequentValuePair>? ExtractFrequentValues(
+        List<JoinColPredicate> eqPreds,
+        EngineGroup leftGroup,
+        EngineGroup rightGroup)
+    {
+        if (eqPreds.Count != 1)
+        {
+            return null;
+        }
+
+        const double frequentThreshold = 0.009999999776482582;
+        if (!leftGroup.Stats.ColumnStats.TryGetValue(eqPreds[0].LeftCol, out var lInfo)
+            || !rightGroup.Stats.ColumnStats.TryGetValue(eqPreds[0].RightCol, out var rInfo)
+            || lInfo.LeadingStats is not { HistogramSteps.Count: > 0 } lStat
+            || rInfo.LeadingStats is not { HistogramSteps.Count: > 0 } rStat)
+        {
+            return null;
+        }
+
+        var lScale = leftGroup.Stats.RowCount / Math.Max(1.0, leftGroup.Stats.BaseRowCount);
+        var rScale = rightGroup.Stats.RowCount / Math.Max(1.0, rightGroup.Stats.BaseRowCount);
+        var rLookup = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+        foreach (var step in rStat.HistogramSteps)
+        {
+            if (step.EqualRows > 0.0 && Convert.ToString(step.RangeHighKey, System.Globalization.CultureInfo.InvariantCulture) is { } rKey)
+            {
+                rLookup[rKey] = step.EqualRows * rScale;
+            }
+        }
+
+        var pairs = new List<FrequentValuePair>();
+        var lThreshold = frequentThreshold * Math.Max(1.0, leftGroup.Stats.RowCount);
+        var rThreshold = frequentThreshold * Math.Max(1.0, rightGroup.Stats.RowCount);
+        foreach (var step in lStat.HistogramSteps)
+        {
+            if (step.EqualRows <= 0.0 || Convert.ToString(step.RangeHighKey, System.Globalization.CultureInfo.InvariantCulture) is not { } lKey)
+            {
+                continue;
+            }
+
+            var bFreq = step.EqualRows * lScale;
+            if (!rLookup.TryGetValue(lKey, out var pFreq) || pFreq <= 0.0)
+            {
+                continue;
+            }
+
+            if (bFreq >= lThreshold || pFreq >= rThreshold)
+            {
+                pairs.Add(new FrequentValuePair(bFreq, pFreq));
+            }
+        }
+
+        return pairs.Count > 0 ? pairs : null;
     }
 
     private static double? RecordWidth(EngineGroup group, ColRefTable colRefs)
