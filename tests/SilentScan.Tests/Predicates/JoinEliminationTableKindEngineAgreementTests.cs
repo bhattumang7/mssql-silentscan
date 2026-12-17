@@ -41,6 +41,18 @@ public abstract class JoinEliminationTableKindEngineAgreementTests : OracleTestF
         new("ChildHintForcescan", "SELECT c.Id FROM dbo.KPlainChild AS c WITH (FORCESCAN) JOIN dbo.KPlainParent AS p ON p.Id = c.P OPTION (MAXDOP 1);", false),
         new("ChildHintNolock", "SELECT c.Id FROM dbo.KPlainChild AS c WITH (NOLOCK) JOIN dbo.KPlainParent AS p ON p.Id = c.P OPTION (MAXDOP 1);", false),
         new("ChildHintTablock", "SELECT c.Id FROM dbo.KPlainChild AS c WITH (TABLOCK) JOIN dbo.KPlainParent AS p ON p.Id = c.P OPTION (MAXDOP 1);", false),
+        new("ExistsParentForceseek", "SELECT c.Id FROM dbo.KPlainChild AS c WHERE EXISTS (SELECT 1 FROM dbo.KPlainParent AS p WITH (FORCESEEK) WHERE p.Id = c.P) OPTION (MAXDOP 1);", false),
+        new("ExistsParentForcescan", "SELECT c.Id FROM dbo.KPlainChild AS c WHERE EXISTS (SELECT 1 FROM dbo.KPlainParent AS p WITH (FORCESCAN) WHERE p.Id = c.P) OPTION (MAXDOP 1);", false),
+        new("ExistsParentIndex1", "SELECT c.Id FROM dbo.KPlainChild AS c WHERE EXISTS (SELECT 1 FROM dbo.KPlainParent AS p WITH (INDEX (1)) WHERE p.Id = c.P) OPTION (MAXDOP 1);", false),
+        new("ExistsParentNolock", "SELECT c.Id FROM dbo.KPlainChild AS c WHERE EXISTS (SELECT 1 FROM dbo.KPlainParent AS p WITH (NOLOCK) WHERE p.Id = c.P) OPTION (MAXDOP 1);", false),
+        new("ExistsParentHoldlock", "SELECT c.Id FROM dbo.KPlainChild AS c WHERE EXISTS (SELECT 1 FROM dbo.KPlainParent AS p WITH (HOLDLOCK) WHERE p.Id = c.P) OPTION (MAXDOP 1);", false),
+        new("ExistsChildForcescan", "SELECT c.Id FROM dbo.KPlainChild AS c WITH (FORCESCAN) WHERE EXISTS (SELECT 1 FROM dbo.KPlainParent AS p WHERE p.Id = c.P) OPTION (MAXDOP 1);", false),
+        new("ExistsChildNolock", "SELECT c.Id FROM dbo.KPlainChild AS c WITH (NOLOCK) WHERE EXISTS (SELECT 1 FROM dbo.KPlainParent AS p WHERE p.Id = c.P) OPTION (MAXDOP 1);", false),
+        new("InParentForceseek", "SELECT c.Id FROM dbo.KPlainChild AS c WHERE c.P IN (SELECT p.Id FROM dbo.KPlainParent AS p WITH (FORCESEEK)) OPTION (MAXDOP 1);", false),
+        new("InParentForcescan", "SELECT c.Id FROM dbo.KPlainChild AS c WHERE c.P IN (SELECT p.Id FROM dbo.KPlainParent AS p WITH (FORCESCAN)) OPTION (MAXDOP 1);", false),
+        new("InParentNolock", "SELECT c.Id FROM dbo.KPlainChild AS c WHERE c.P IN (SELECT p.Id FROM dbo.KPlainParent AS p WITH (NOLOCK)) OPTION (MAXDOP 1);", false),
+        new("ExistsPlain", "SELECT c.Id FROM dbo.KPlainChild AS c WHERE EXISTS (SELECT 1 FROM dbo.KPlainParent AS p WHERE p.Id = c.P) OPTION (MAXDOP 1);", false),
+        new("InPlain", "SELECT c.Id FROM dbo.KPlainChild AS c WHERE c.P IN (SELECT p.Id FROM dbo.KPlainParent AS p) OPTION (MAXDOP 1);", false),
     ];
 
     protected override string Ddl =>

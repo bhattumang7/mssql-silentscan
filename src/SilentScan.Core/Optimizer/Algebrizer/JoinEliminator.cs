@@ -387,7 +387,6 @@ public static class JoinEliminator
             || parentGet.Table.IsLedger
             || (!isSemi && predicates.Count != 1)
             || (!isSemi && string.Equals(catalog.CurrentDatabaseName, "tempdb", StringComparison.OrdinalIgnoreCase))
-            || (isSemi && (HasRestrictiveHint(childGet.TableHints) || HasRestrictiveHint(parentGet.TableHints)))
             || childGet.TableHints is { ForceSeek: true })
         {
             return false;
@@ -460,10 +459,6 @@ public static class JoinEliminator
 
         return false;
     }
-
-    private static bool HasRestrictiveHint(LogGetTableHints? hints) =>
-        hints is { ForceSeek: true } or { ForceScan: true }
-        || hints?.ForcedIndexes is { Count: > 0 };
 
     private static RelGet? UnwrapChildGet(RelOp op) => op switch
     {
