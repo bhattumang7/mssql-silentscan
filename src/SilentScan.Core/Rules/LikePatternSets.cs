@@ -29,17 +29,17 @@ internal static class LikePatternSets
                 continue;
             }
 
-            if (string.CompareOrdinal(pattern, index, EmptyNegatedSet, 0, EmptyNegatedSet.Length) == 0
-                && pattern.IndexOf(SetClosing, index + EmptyNegatedSet.Length) < 0)
-            {
-                return !pattern.StartsWith(EmptyNegatedSet + AnyString, StringComparison.Ordinal);
-            }
-
-            var firstMember = index + (index + 1 < pattern.Length && pattern[index + 1] == Negation ? 2 : 1);
-            var close = pattern.IndexOf(SetClosing, Math.Min(firstMember + 1, pattern.Length));
+            var negated = index + 1 < pattern.Length && pattern[index + 1] == Negation;
+            var firstMember = index + (negated ? 2 : 1);
+            var close = pattern.IndexOf(SetClosing, Math.Min(firstMember, pattern.Length));
             if (close < 0)
             {
                 return false;
+            }
+
+            if (close == firstMember)
+            {
+                return negated && !pattern.StartsWith(EmptyNegatedSet + AnyString, StringComparison.Ordinal);
             }
 
             index = close + 1;

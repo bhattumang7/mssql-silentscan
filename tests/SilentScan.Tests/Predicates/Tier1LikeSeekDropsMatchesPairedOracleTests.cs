@@ -14,7 +14,7 @@ public sealed class Tier1LikeSeekDropsMatchesPairedOracleTests : RuleOracle
         GO
         CREATE INDEX IX_T_Name ON dbo.T (Name);
         GO
-        INSERT INTO dbo.T (Name) VALUES ('ab'), ('ac'), ('a^'), ('a'), ('b'), ('ax'), ('a-'), ('a]'), ('a^b'), ('axb'), ('a^x'), ('ab^'), ('a b'), ('abc'), ('a^]');
+        INSERT INTO dbo.T (Name) VALUES ('ab'), ('ac'), ('a^'), ('a'), ('b'), ('ax'), ('a-'), ('a]'), ('a^b'), ('axb'), ('a^x'), ('ab^'), ('a b'), ('abc'), ('a^]'), ('ab]'), ('xa]'), ('abx]');
         GO
         INSERT INTO dbo.T (Name) SELECT TOP (2000) CONCAT('k', ROW_NUMBER() OVER (ORDER BY (SELECT NULL))) FROM sys.all_columns;
         GO
@@ -36,11 +36,12 @@ public sealed class Tier1LikeSeekDropsMatchesPairedOracleTests : RuleOracle
         new(EmptyNegatedSet, Setup, Counting("a[^]")),
         new("empty-negated-set-in-the-middle", Setup, Counting("a[^]b"), EmptyNegatedSet),
         new("empty-negated-set-before-a-wildcard", Setup, Counting("a[^]%"), EmptyNegatedSet),
+        new("empty-negated-set-before-a-closing-bracket", Setup, Counting("a[^]]"), EmptyNegatedSet),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
     [
-        new(new("set-closed-by-a-later-bracket", Setup, Counting("a[^]]")), EmptyNegatedSet),
+        new(new("empty-set-before-an-empty-negated-set", Setup, Counting("[]a][^]")), EmptyNegatedSet),
         new(new("negated-member", Setup, Counting("a[^a]")), EmptyNegatedSet),
     ];
 }

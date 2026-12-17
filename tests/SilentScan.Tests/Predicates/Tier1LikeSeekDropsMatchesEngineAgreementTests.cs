@@ -17,7 +17,7 @@ public abstract class Tier1LikeSeekDropsMatchesEngineAgreementTests : OracleTest
         public string ScanStatement => $"SELECT COUNT(*) FROM {Table} AS l WITH (FORCESCAN) {Join} WHERE {Predicate}";
     }
 
-    private static readonly string[] Values = ["ab", "ac", "a^", "a", "b", "ax", "a-", "a]", "a^b", "axb", "a^x", "ab^", "a b", "abc", "a^]"];
+    private static readonly string[] Values = ["ab", "ac", "a^", "a", "b", "ax", "a-", "a]", "a^b", "axb", "a^x", "ab^", "a b", "abc", "a^]", "ab]", "xa]", "abx]"];
 
     private static readonly Case[] Cases =
     [
@@ -29,8 +29,10 @@ public abstract class Tier1LikeSeekDropsMatchesEngineAgreementTests : OracleTest
         new("SetAfterTwoLetters", "V LIKE 'ab[^]'", true, true),
         new("LeadingSetThenUnderscore", "V LIKE '[^]_'", true, true),
         new("LeadingSetThenPercent", "V LIKE '[^]%'", null, false),
-        new("SetHoldingBracketAndLetter", "V LIKE '[^]a]%'", false, false),
-        new("SetClosedByLaterBracket", "V LIKE 'a[^]]'", false, false),
+        new("SetHoldingBracketAndLetter", "V LIKE '[^]a]%'", true, true),
+        new("SetClosedByLaterBracket", "V LIKE 'a[^]]'", true, true),
+        new("SetClosedByLaterBracketAndLetter", "V LIKE 'a[^]x]'", true, true),
+        new("EmptySetBeforeEmptyNegatedSet", "V LIKE '[]a][^]'", false, false),
         new("NegatedMember", "V LIKE 'a[^a]'", false, false),
         new("ClosingBracketMember", "V LIKE 'a[]]'", false, false),
         new("PlainPrefix", "V LIKE 'a%'", false, false),
