@@ -24,6 +24,7 @@ public static class RuleRegistry
         new ForXmlPathMissingOrderRule(),
         new JsonArrayAggMissingOrderRule(),
         new JsonObjectDuplicateKeyRule(),
+        new JsonPathCaseCollisionRule(),
         new JsonObjectKeyNotSupportedRule(),
         new JsonReturningFloatRoundedRule(),
         new EditDistanceCappedComparisonRule(),

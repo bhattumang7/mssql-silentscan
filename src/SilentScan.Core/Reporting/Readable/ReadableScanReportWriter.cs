@@ -158,6 +158,7 @@ public static class ReadableScanReportWriter
         blocks.AddRange(ForXmlPathMissingOrder(report, headingLevel, pathBase));
         blocks.AddRange(JsonArrayAggMissingOrder(report, headingLevel, pathBase));
         blocks.AddRange(JsonObjectDuplicateKey(report, headingLevel, pathBase));
+        blocks.AddRange(JsonPathCaseCollision(report, headingLevel, pathBase));
         blocks.AddRange(JsonObjectKeyNotSupported(report, headingLevel, pathBase));
         blocks.AddRange(JsonReturningFloatRounded(report, headingLevel, pathBase));
         blocks.AddRange(EditDistanceCappedComparison(report, headingLevel, pathBase));
@@ -236,6 +237,7 @@ public static class ReadableScanReportWriter
         AddCount(counts, "FOR XML PATH concatenation with no ORDER BY", report.Find<ForXmlPathMissingOrderFinding>(nameof(ForXmlPathMissingOrderScanner)).Count);
         AddCount(counts, "JSON_ARRAYAGG with no ORDER BY", report.Find<JsonArrayAggMissingOrderFinding>(nameof(JsonArrayAggMissingOrderScanner)).Count);
         AddCount(counts, "JSON_OBJECT with a repeated literal key", report.Find<JsonObjectDuplicateKeyFinding>(nameof(JsonObjectDuplicateKeyScanner)).Count);
+        AddCount(counts, "json paths differing only in letter case in one query", report.Find<JsonPathCaseCollisionFinding>(nameof(JsonPathCaseCollisionScanner)).Count);
         AddCount(counts, "JSON_OBJECT RETURNING json with an unsupported key type", report.Find<JsonObjectKeyNotSupportedFinding>(nameof(JsonObjectKeyNotSupportedScanner)).Count);
         AddCount(counts, "JSON constructor storing a float as numeric(38,10)", report.Find<JsonReturningFloatRoundedFinding>(nameof(JsonReturningFloatRoundedScanner)).Count);
         AddCount(counts, "EDIT_DISTANCE compared with a value above its own max_distance", report.Find<EditDistanceCappedComparisonFinding>(nameof(EditDistanceCappedComparisonScanner)).Count);
@@ -1661,6 +1663,30 @@ public static class ReadableScanReportWriter
             {
                 Where(f.SourcePath, f.Line, dynamicSqlCallSite: DynamicSqlCallSiteOf(f), pathBase, f.Confidence),
                 f.DuplicateKey,
+            })]);
+    }
+
+    private static IEnumerable<ReadableBlock> JsonPathCaseCollision(ScanReport report, int level, string? pathBase)
+    {
+        var findings = report.Find<JsonPathCaseCollisionFinding>(nameof(JsonPathCaseCollisionScanner));
+        if (findings.Count == 0)
+        {
+            yield break;
+        }
+
+        yield return new ReadableBlock.Heading(level, $"json paths differing only in letter case in one query ({findings.Count})");
+        yield return new ReadableBlock.Paragraph(
+            "Two json paths used on json columns in one query differ only in letter case. The engine parses both through one case-insensitive path cache, so the later path is evaluated as the first one and returns that key's value instead of the key with the different case. Whether the result differs depends on the keys the documents hold.");
+
+        yield return new ReadableBlock.Paragraph(RuleDocSite.Url(SarifRuleCatalog.JsonPathCaseCollisionRuleId));
+        yield return new ReadableBlock.Table(
+            [WhereHeader, "Function", "Path", "Earlier path"],
+            [.. findings.Select(f => new List<string>
+            {
+                Where(f.SourcePath, f.Line, dynamicSqlCallSite: DynamicSqlCallSiteOf(f), pathBase, f.Confidence),
+                f.FunctionName,
+                f.PathText,
+                f.FirstPathText,
             })]);
     }
 

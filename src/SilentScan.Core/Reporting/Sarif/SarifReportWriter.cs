@@ -136,6 +136,7 @@ public static class SarifReportWriter
         results.AddRange(report.Find<ForXmlPathMissingOrderFinding>("ForXmlPathMissingOrderScanner").Select(ToResult));
         results.AddRange(report.Find<JsonArrayAggMissingOrderFinding>("JsonArrayAggMissingOrderScanner").Select(ToResult));
         results.AddRange(report.Find<JsonObjectDuplicateKeyFinding>("JsonObjectDuplicateKeyScanner").Select(ToResult));
+        results.AddRange(report.Find<JsonPathCaseCollisionFinding>("JsonPathCaseCollisionScanner").Select(ToResult));
         results.AddRange(report.Find<JsonObjectKeyNotSupportedFinding>("JsonObjectKeyNotSupportedScanner").Select(ToResult));
         results.AddRange(report.Find<JsonReturningFloatRoundedFinding>("JsonReturningFloatRoundedScanner").Select(ToResult));
         results.AddRange(report.Find<EditDistanceCappedComparisonFinding>("EditDistanceCappedComparisonScanner").Select(ToResult));
@@ -828,6 +829,15 @@ public static class SarifReportWriter
         var ruleId = SarifRuleCatalog.RuleId(SarifRuleCatalog.JsonObjectDuplicateKeyRuleId, finding.Confidence);
         var level = FloorLevelForConfidence(LevelWarning, finding.Confidence);
         var message = $"JSON_OBJECT call repeats the literal key '{finding.DuplicateKey}' - the engine accepts this with no error and emits both keys (with RETURNING json only the first is kept); JSON_VALUE and similar readers silently resolve to the first occurrence, discarding every later value written under the same key.";
+
+        return BuildResult(ruleId, level, message, finding.SourcePath, finding.Line, finding.Column);
+    }
+
+    private static SarifResult ToResult(JsonPathCaseCollisionFinding finding)
+    {
+        var ruleId = SarifRuleCatalog.RuleId(SarifRuleCatalog.JsonPathCaseCollisionRuleId, finding.Confidence);
+        var level = FloorLevelForConfidence(LevelWarning, finding.Confidence);
+        var message = $"{finding.FunctionName} reads the json path '{finding.PathText}', which differs from the path '{finding.FirstPathText}' used earlier in the same query only in letter case - on a json column the engine parses both through one case-insensitive path cache, so the later path is evaluated as the first one and returns that key's value. Whether the result differs depends on the keys the documents hold.";
 
         return BuildResult(ruleId, level, message, finding.SourcePath, finding.Line, finding.Column);
     }

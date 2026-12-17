@@ -93,6 +93,7 @@ public static class RuleDocCatalog
         [StringBuiltin.RegexpAccentInsensitiveColumn.RuleId] = StringBuiltin.RegexpAccentInsensitiveColumn.Content,
         [JsonBuiltin.JsonArrayAggMissingOrder.RuleId] = JsonBuiltin.JsonArrayAggMissingOrder.Content,
         [JsonBuiltin.JsonObjectDuplicateKey.RuleId] = JsonBuiltin.JsonObjectDuplicateKey.Content,
+        [JsonBuiltin.JsonPathCaseCollision.RuleId] = JsonBuiltin.JsonPathCaseCollision.Content,
         [JsonBuiltin.JsonObjectKeyNotSupported.RuleId] = JsonBuiltin.JsonObjectKeyNotSupported.Content,
         [JsonBuiltin.JsonReturningFloatRounded.RuleId] = JsonBuiltin.JsonReturningFloatRounded.Content,
         [Query.ForXmlPathMissingOrder.RuleId] = Query.ForXmlPathMissingOrder.Content,

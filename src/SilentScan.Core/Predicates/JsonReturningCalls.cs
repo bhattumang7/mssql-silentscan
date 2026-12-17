@@ -43,6 +43,24 @@ internal static class JsonReturningCalls
     }
 
 
+    public static (string Call, string Replaced)? CallTextsWithPath(FunctionCall call, StringLiteral path, string replacementValue)
+    {
+        if (call.ScriptTokenStream is not { } tokens || call.FirstTokenIndex < 0 || call.LastTokenIndex >= tokens.Count
+            || path.FirstTokenIndex < call.FirstTokenIndex || path.LastTokenIndex > call.LastTokenIndex
+            || path.FirstTokenIndex != path.LastTokenIndex)
+        {
+            return null;
+        }
+
+        var original = tokens[path.FirstTokenIndex].Text;
+        var prefix = original.StartsWith('N') || original.StartsWith('n') ? original[..1] : string.Empty;
+        var replacement = prefix + "'" + replacementValue.Replace("'", "''", StringComparison.Ordinal) + "'";
+        var range = Enumerable.Range(call.FirstTokenIndex, call.LastTokenIndex - call.FirstTokenIndex + 1);
+        return (
+            string.Concat(range.Select(i => tokens[i].Text)),
+            string.Concat(range.Select(i => i == path.FirstTokenIndex ? replacement : tokens[i].Text)));
+    }
+
     internal sealed class Collector(QuerySpecification root, HashSet<string> names) : TSqlFragmentVisitor
     {
         public List<FunctionCall> Calls { get; } = [];
