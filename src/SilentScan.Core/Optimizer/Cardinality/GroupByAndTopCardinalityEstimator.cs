@@ -1,5 +1,6 @@
 using SilentScan.Core.Catalog;
 using SilentScan.Core.Common;
+using SilentScan.Core.Optimizer.Engine.Cardinality;
 
 namespace SilentScan.Core.Optimizer.Cardinality;
 
@@ -80,6 +81,48 @@ public static class GroupByAndTopCardinalityEstimator
         var factor = ProbSampleWithoutReplacement(baseRows, groupSize, filteredRows);
         var minDistinct = Math.Min(1.0, filteredRows);
         return Math.Clamp(baseDistinct * factor, minDistinct, filteredRows);
+    }
+
+    private static double? CardDistinctMunged(
+        CatalogStatisticsInfo stat,
+        CatalogTable table,
+        string column,
+        double selectivity,
+        double baseRows,
+        double baseDistinct)
+    {
+        var columnType = table.Columns.FirstOrDefault(c => string.Equals(c.Name, column, StringComparison.OrdinalIgnoreCase))?.Type;
+        var histogram = WalkHistogram.Build(stat, columnType);
+        if (histogram is null)
+        {
+            return null;
+        }
+
+        var totalRows = histogram.TotalRows;
+        var sampleRows = EngineHistogramJoinWalk.Clamp(totalRows * selectivity);
+        var distinct = EngineHistogramJoinWalk.Clamp(
+            ProbSampleWithoutReplacement(totalRows, histogram.MinDensity, sampleRows) * histogram.MinDistinct);
+        if (histogram.NullRows > 0.0)
+        {
+            distinct = EngineHistogramJoinWalk.Clamp(
+                distinct + EngineHistogramJoinWalk.Clamp(
+                    ProbSampleWithoutReplacement(totalRows, histogram.NullDensity, sampleRows) * histogram.NullDistinct));
+        }
+
+        foreach (var step in histogram.Steps)
+        {
+            var groupSize = step.Distinct > 0.0 ? EngineHistogramJoinWalk.Clamp(step.Rows / step.Distinct) : 0.0;
+            var term = EngineHistogramJoinWalk.Clamp(
+                step.Distinct * ProbSampleWithoutReplacement(totalRows, groupSize, sampleRows));
+            distinct = EngineHistogramJoinWalk.Clamp(distinct + term);
+        }
+
+        if (histogram.TotalDistinct > 0.0 && distinct <= 0.0)
+        {
+            return ScaleDistinctCountForFilter(baseRows, baseDistinct, baseRows * selectivity);
+        }
+
+        return distinct;
     }
 
     public static double CardGuessedDistinctCount(double rows, int columnCount)
@@ -229,9 +272,18 @@ public static class GroupByAndTopCardinalityEstimator
         if (multiDensity is { } density && density > 0)
         {
             var baseDistinct = Math.Clamp(1.0 / density, 1.0, safeBase);
-            var scaled = safeFiltered < safeBase
-                ? ScaleDistinctCountForFilter(safeBase, baseDistinct, safeFiltered, options.Estimator)
-                : Math.Min(baseDistinct, safeFiltered);
+            double? munged = null;
+            if (groupByColumns.Count == 1 && safeFiltered < safeBase && options.Estimator == CardinalityEstimator.New
+                && HistogramEvaluator.FindLeadingColumnStatistics(table, groupByColumns[0]) is { } leading)
+            {
+                munged = CardDistinctMunged(leading, table, groupByColumns[0], safeFiltered / safeBase, safeBase, baseDistinct);
+            }
+
+            var scaled = munged is { } mungedDistinct
+                ? Math.Clamp(mungedDistinct, Math.Min(1.0, safeFiltered), safeFiltered)
+                : safeFiltered < safeBase
+                    ? ScaleDistinctCountForFilter(safeBase, baseDistinct, safeFiltered, options.Estimator)
+                    : Math.Min(baseDistinct, safeFiltered);
             return CardinalityConstants.ApplyRowFloor(scaled, options.DisableOneRowFloor);
         }
 
@@ -304,9 +356,14 @@ public static class GroupByAndTopCardinalityEstimator
             }
 
             var baseColDistinct = HistogramEvaluator.DistinctCount(stat, safeBase);
-            var scaledCol = safeFiltered < safeBase
-                ? ScaleDistinctCountForFilter(safeBase, baseColDistinct, safeFiltered, options.Estimator)
-                : Math.Min(baseColDistinct, safeFiltered);
+            var mungedDistinct = safeFiltered < safeBase && options.Estimator == CardinalityEstimator.New
+                ? CardDistinctMunged(stat, table, col, safeFiltered / safeBase, safeBase, baseColDistinct)
+                : null;
+            var scaledCol = mungedDistinct is { } munged
+                ? Math.Clamp(munged, Math.Min(1.0, safeFiltered), safeFiltered)
+                : safeFiltered < safeBase
+                    ? ScaleDistinctCountForFilter(safeBase, baseColDistinct, safeFiltered, options.Estimator)
+                    : Math.Min(baseColDistinct, safeFiltered);
             columnDistincts.Add(Math.Max(1.0, scaledCol));
         }
 

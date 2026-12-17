@@ -235,7 +235,7 @@ public sealed class CardinalityEstimatorParityOracleTests : IAsyncLifetime
             0.05);
     }
 
-    private static async Task AssertParityAsync(
+    internal static async Task AssertParityAsync(
         string connectionString,
         string sql,
         double ourEstimate,
@@ -460,7 +460,7 @@ public sealed class CardinalityEstimatorParityOracleTests : IAsyncLifetime
         Assert.InRange(ourBtwRows, serverBtwRows * 0.90, serverBtwRows * 1.10);
     }
 
-    private static async Task<double> GetShowplanStatementEstimateRowsAsync(string connectionString, string sql)
+    internal static async Task<double> GetShowplanStatementEstimateRowsAsync(string connectionString, string sql)
     {
         await using var connection = new SqlConnection(connectionString);
         await connection.OpenAsync();
