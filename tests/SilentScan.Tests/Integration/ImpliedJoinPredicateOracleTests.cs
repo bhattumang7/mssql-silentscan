@@ -59,7 +59,6 @@ public sealed class ImpliedJoinPredicateOracleTests : IAsyncLifetime
     [InlineData("SELECT 1 AS c FROM dbo.IjA a LEFT JOIN dbo.IjB b ON a.K = b.K AND a.Z < 5")]
     [InlineData("SELECT 1 AS c FROM dbo.IjA a RIGHT JOIN dbo.IjB b ON a.K = b.K WHERE b.K = 100")]
     [InlineData("SELECT 1 AS c FROM dbo.IjA a RIGHT JOIN dbo.IjB b ON a.K = b.K WHERE a.K = 100")]
-    [InlineData("SELECT 1 AS c FROM dbo.IjA a WHERE EXISTS (SELECT 1 FROM dbo.IjB b WHERE a.K = b.K) AND a.K = 100")]
     [InlineData("SELECT 1 AS c FROM dbo.IjA a WHERE EXISTS (SELECT 1 FROM dbo.IjB b WHERE a.K = b.K) AND a.K > 100")]
     [InlineData("SELECT 1 AS c FROM dbo.IjA a WHERE EXISTS (SELECT 1 FROM dbo.IjB b WHERE a.K = b.K AND b.K > 100)")]
     [InlineData("SELECT 1 AS c FROM dbo.IjA a WHERE NOT EXISTS (SELECT 1 FROM dbo.IjB b WHERE a.K = b.K) AND a.K > 100")]
@@ -73,6 +72,8 @@ public sealed class ImpliedJoinPredicateOracleTests : IAsyncLifetime
     }
 
     [Theory]
+    [InlineData("SELECT 1 AS c FROM dbo.IjA a WHERE EXISTS (SELECT 1 FROM dbo.IjB b WHERE a.K = b.K) AND a.K = 100")]
+    [InlineData("SELECT 1 AS c FROM dbo.IjA a WHERE EXISTS (SELECT 1 FROM dbo.IjB b WHERE a.K = b.K AND b.K = 100)")]
     [InlineData("SELECT 1 AS c FROM dbo.IjA a WHERE NOT EXISTS (SELECT 1 FROM dbo.IjB b WHERE a.K = b.K) AND a.K = 100")]
     [InlineData("SELECT 1 AS c FROM dbo.IjA a WHERE NOT EXISTS (SELECT 1 FROM dbo.IjB b WHERE a.K = b.K) AND a.K = 101")]
     [InlineData("SELECT 1 AS c FROM dbo.IjB b WHERE NOT EXISTS (SELECT 1 FROM dbo.IjA a WHERE a.K = b.K) AND b.K = 101")]

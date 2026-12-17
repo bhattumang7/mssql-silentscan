@@ -321,11 +321,15 @@ public static class JoinCeCalculator
             throw new UnmodeledEstimateException("An outer join whose ON clause pins a join column to a constant is not modelled.");
         }
 
-        if (join.Kind is JoinKind.LeftAntiSemi or JoinKind.RightAntiSemi
-            && join.Predicates.Any(p => p.Operator == ComparisonOperator.Equal
-                && IsSinglePoint((join.Kind == JoinKind.LeftAntiSemi ? leftStats : rightStats).Constraints.GetDomain(join.Kind == JoinKind.LeftAntiSemi ? p.LeftCol : p.RightCol))))
+        if (join.Kind is JoinKind.LeftSemi or JoinKind.RightSemi or JoinKind.LeftAntiSemi or JoinKind.RightAntiSemi)
         {
-            throw new UnmodeledEstimateException("An anti join whose exposed input is pinned to one value on the join column is not modelled.");
+            var exposedLeft = join.Kind is JoinKind.LeftSemi or JoinKind.LeftAntiSemi;
+            var exposedStats = exposedLeft ? leftStats : rightStats;
+            if (join.Predicates.Any(p => p.Operator == ComparisonOperator.Equal
+                && IsSinglePoint(exposedStats.Constraints.GetDomain(exposedLeft ? p.LeftCol : p.RightCol))))
+            {
+                throw new UnmodeledEstimateException("A semi or anti join whose exposed input is pinned to one value on the join column is not modelled.");
+            }
         }
 
         double innerSel;
