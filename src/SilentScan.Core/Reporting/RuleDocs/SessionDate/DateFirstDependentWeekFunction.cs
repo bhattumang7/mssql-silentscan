@@ -18,7 +18,11 @@ internal static class DateFirstDependentWeekFunction
             10 May, 11 May and 12 May.
 
             Nothing in the module's own text fixes the setting unless the module itself runs
-            `SET DATEFIRST` or `SET LANGUAGE` before the call, so that case is not reported.
+            `SET DATEFIRST` or `SET LANGUAGE` before the call, so that case is not reported. A
+            `SET DATEFIRST` run by a caller before it executes this module, or by the session
+            itself, is not visible to a per-module scan and also changes the result; the finding
+            therefore says the value depends on the session's `DATEFIRST` at run time, and a
+            procedure's own `SET DATEFIRST` does not leak back to its caller.
             `DATEDIFF` with the week part, `DATE_BUCKET`, `DATEADD`, `DATEPART(iso_week)` and
             `DATENAME(weekday)` return the same value under every `DATEFIRST` and are not reported.
             """,
