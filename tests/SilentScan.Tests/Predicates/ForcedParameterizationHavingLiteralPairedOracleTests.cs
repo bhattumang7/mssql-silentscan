@@ -12,8 +12,8 @@ public sealed class ForcedParameterizationHavingLiteralPairedOracleTests : Force
     [
         new("value-in-a-having-list", Setup, Splicing("N'SELECT Val FROM dbo.T GROUP BY Val HAVING MAX(Name) IN (''' + CAST(@v AS NVARCHAR(10)) + N''', ''z'')'")),
         new(Kept, Setup, Splicing("N'SELECT Val FROM dbo.T GROUP BY Val HAVING MAX(Name) > ''' + CAST(@v AS NVARCHAR(10)) + N''''")),
-        new("value-nested-in-a-having-aggregate", Setup, Splicing("N'SELECT Val FROM dbo.T GROUP BY Val HAVING MAX(CONCAT(Name, ''' + CAST(@v AS NVARCHAR(10)) + N''')) > ''z'''")),
-        new("value-inside-a-having-subquery", Setup, Splicing("N'SELECT Val FROM dbo.T GROUP BY Val HAVING Val IN (SELECT i.Val FROM dbo.T AS i WHERE i.Name = ''' + CAST(@v AS NVARCHAR(10)) + N''')'")),
+        new("value-nested-in-a-having-aggregate", Setup, Splicing("N'SELECT Val FROM dbo.T GROUP BY Val HAVING MAX(CONCAT(Name, ''' + CAST(@v AS NVARCHAR(10)) + N''')) > ''z'''"), Kept),
+        new("value-inside-a-having-subquery", Setup, Splicing("N'SELECT Val FROM dbo.T GROUP BY Val HAVING Val IN (SELECT i.Val FROM dbo.T AS i WHERE i.Name = ''' + CAST(@v AS NVARCHAR(10)) + N''')'"), Kept),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =

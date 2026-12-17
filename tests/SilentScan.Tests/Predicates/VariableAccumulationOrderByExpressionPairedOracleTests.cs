@@ -58,6 +58,31 @@ public sealed class VariableAccumulationOrderByExpressionPairedOracleTests : Rul
             FunctionOfColumn,
             Differing: finding => ((VariableAccumulationOrderByExpressionFinding)finding) with { OrderByText = "ABS(M)", ColumnName = "M", Shape = "scalar-function" },
             OwnSetup: true),
+        new(
+            new("key-plus-zero", Module("@r + S", "K + 0"), Statement),
+            FunctionOfColumn,
+            Differing: finding => ((VariableAccumulationOrderByExpressionFinding)finding) with { OrderByText = "K + 0", ColumnName = "K", Shape = "two-column-operands" },
+            OwnSetup: true),
+        new(
+            new("parenthesized-monotone", Module("@r + S", "(N + 1)"), Statement),
+            FunctionOfColumn,
+            Differing: finding => ((VariableAccumulationOrderByExpressionFinding)finding) with { OrderByText = "(N + 1)", ColumnName = "N", Shape = "two-column-operands" },
+            OwnSetup: true),
+        new(
+            new("isnull-of-not-null-column", Module("@r + S", "ISNULL(N, 0)"), Statement),
+            FunctionOfColumn,
+            Differing: finding => ((VariableAccumulationOrderByExpressionFinding)finding) with { OrderByText = "ISNULL(N, 0)", ColumnName = "N", Shape = "two-column-operands" },
+            OwnSetup: true),
+        new(
+            new("positive-constant-multiply", Module("@r + S", "N * 2"), Statement),
+            FunctionOfColumn,
+            Differing: finding => ((VariableAccumulationOrderByExpressionFinding)finding) with { OrderByText = "N * 2", ColumnName = "N", Shape = "two-column-operands" },
+            OwnSetup: true),
+        new(
+            new("safe-conversion-to-float", Module("@r + S", "CAST(N AS FLOAT)"), Statement),
+            FunctionOfColumn,
+            Differing: finding => ((VariableAccumulationOrderByExpressionFinding)finding) with { OrderByText = "CAST(N AS FLOAT)", ColumnName = "N", Shape = "two-column-operands" },
+            OwnSetup: true),
     ];
 
     private static string Module(string assignment, string orderBy) =>
