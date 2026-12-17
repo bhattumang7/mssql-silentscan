@@ -34,6 +34,7 @@ public abstract class LevelSemanticsPairedOracle : RuleOracle
         Silent(Case("style-not-null", "SELECT CONVERT(INT, '5', 1) AS V;"), "null-style-literal", "CONVERT(INT, '5', 1)"),
         Silent(Case("character-target", "SELECT CONVERT(VARCHAR(10), 5, NULL) AS V;"), "null-style-literal", "CONVERT(VARCHAR(10), 5, NULL)"),
         Silent(Case("string-to-date-target", "SELECT CONVERT(DATE, '2020-01-02', NULL) AS V;"), "null-style-literal", "CONVERT(DATE, '2020-01-02', NULL)"),
+        Silent(Case("max-string-to-numeric-target", "SELECT CONVERT(INT, CAST('5' AS VARCHAR(MAX)), NULL) AS V;"), "null-style-literal", "CONVERT(INT, CAST('5' AS VARCHAR(MAX)), NULL)"),
     ];
 
     protected static SilentCase Silent(OracleCase silent, string partner, string expression) =>

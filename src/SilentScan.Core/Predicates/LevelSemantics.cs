@@ -59,11 +59,10 @@ internal static class LevelSemantics
         SqlTypeCategory.Date => target.Category is SqlTypeCategory.Date or SqlTypeCategory.DateTime or SqlTypeCategory.SmallDateTime,
         SqlTypeCategory.Time or SqlTypeCategory.DateTime2 or SqlTypeCategory.DateTimeOffset => IdenticalType(source, target),
         SqlTypeCategory.UniqueIdentifier => BinaryTargets.Contains(target.Category) || target.Category == SqlTypeCategory.UniqueIdentifier,
-        SqlTypeCategory.Binary or SqlTypeCategory.VarBinary => BinarySourceTargets.Contains(target.Category),
+        SqlTypeCategory.Binary or SqlTypeCategory.VarBinary => !(source.IsMax && !target.IsMax) && BinarySourceTargets.Contains(target.Category),
         SqlTypeCategory.Timestamp => NumericTargets.Contains(target.Category) || BinaryTargets.Contains(target.Category),
         var category when StringSources.Contains(category) =>
-            NumericTargets.Contains(target.Category)
-            || target.Category == SqlTypeCategory.UniqueIdentifier
+            (!source.IsMax && (NumericTargets.Contains(target.Category) || target.Category == SqlTypeCategory.UniqueIdentifier))
             || IdenticalType(source, target)
             || (source.IsMax && target.IsMax && target.Category == SqlTypeCategory.VarBinary),
         var category when NumericTargets.Contains(category) => NumericTargets.Contains(target.Category) || BinaryTargets.Contains(target.Category),
