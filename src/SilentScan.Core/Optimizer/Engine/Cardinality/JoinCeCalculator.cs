@@ -233,6 +233,8 @@ public static class JoinCeCalculator
         double estRows;
         var leftNullExtFrac = 0.0;
         var rightNullExtFrac = 0.0;
+        var leftExtendedKeyed = false;
+        var rightExtendedKeyed = false;
         if (join.Predicates.Count == 0)
         {
             estRows = guessed && join.Kind is JoinKind.LeftAntiSemi or JoinKind.RightAntiSemi
@@ -261,9 +263,12 @@ public static class JoinCeCalculator
                 leftNullExtFrac = Math.Clamp(rightAnti / estRows, 0.0, 1.0);
                 rightNullExtFrac = Math.Clamp(leftAnti / estRows, 0.0, 1.0);
             }
+
+            leftExtendedKeyed = leftKeyed;
+            rightExtendedKeyed = rightKeyed;
         }
 
-        var outStats = leftStats.CombineForJoin(rightStats, estRows, join.Kind, leftNullExtFrac, rightNullExtFrac);
+        var outStats = leftStats.CombineForJoin(rightStats, estRows, join.Kind, leftNullExtFrac, rightNullExtFrac, leftExtendedKeyed, rightExtendedKeyed, join.Predicates.SelectMany(p => new[] { p.LeftCol, p.RightCol }).ToHashSet());
         return (estRows, outStats);
     }
 

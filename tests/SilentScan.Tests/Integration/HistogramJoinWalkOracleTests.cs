@@ -50,13 +50,14 @@ public sealed class HistogramJoinWalkOracleTests : IAsyncLifetime
     private const string FilteredShape = """
         CREATE TABLE dbo.FlA (K INT NOT NULL, Z INT NOT NULL);
         CREATE TABLE dbo.FlB (K INT NOT NULL, Z INT NOT NULL);
-        CREATE TABLE dbo.FlU (K INT NOT NULL PRIMARY KEY, Z INT NOT NULL);
+        CREATE TABLE dbo.FlU (K INT NOT NULL PRIMARY KEY, Z INT NOT NULL, Y INT NULL);
         CREATE TABLE dbo.FlV (K INT NOT NULL PRIMARY KEY, Z INT NOT NULL);
         GO
         INSERT dbo.FlV SELECT TOP (250) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) * 2, ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) % 20 FROM sys.all_objects;
-        INSERT dbo.FlU SELECT TOP (250) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) * 2, ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) % 20 FROM sys.all_objects;
+        INSERT dbo.FlU SELECT TOP (250) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) * 2, ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) % 20, CASE WHEN ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) % 7 = 0 THEN NULL ELSE ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) % 9 END FROM sys.all_objects;
         UPDATE STATISTICS dbo.FlU WITH FULLSCAN;
         CREATE STATISTICS ST_FlUZ ON dbo.FlU (Z) WITH FULLSCAN;
+        CREATE STATISTICS ST_FlUY ON dbo.FlU (Y) WITH FULLSCAN;
         WITH N AS (SELECT TOP (5000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
         INSERT dbo.FlA SELECT n % 400, n % 50 FROM N;
         WITH N AS (SELECT TOP (2500) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
@@ -159,6 +160,49 @@ public sealed class HistogramJoinWalkOracleTests : IAsyncLifetime
         {
             Assert.Contains("null-extends", declined.Message);
         }
+    }
+
+    [Theory]
+    [InlineData("SELECT 1 AS c FROM dbo.FlA a LEFT JOIN dbo.FlU u ON a.K = u.K WHERE u.K IS NULL")]
+    [InlineData("SELECT 1 AS c FROM dbo.FlA a LEFT JOIN dbo.FlU u ON a.K = u.K WHERE u.K IS NULL AND a.Z < 10")]
+    [InlineData("SELECT 1 AS c FROM dbo.FlA a LEFT JOIN dbo.FlU u ON a.K = u.K WHERE u.K IS NULL AND a.Z < 10 AND a.K > 100")]
+    [InlineData("SELECT 1 AS c FROM dbo.FlA a LEFT JOIN dbo.FlU u ON a.K = u.K AND u.Z < 5 WHERE u.K IS NULL")]
+    [InlineData("SELECT 1 AS c FROM dbo.FlA a LEFT JOIN dbo.FlU u ON a.K = u.K WHERE u.K IS NULL AND u.Z < 3")]
+    [InlineData("SELECT 1 AS c FROM dbo.FlU u RIGHT JOIN dbo.FlA a ON a.K = u.K WHERE u.K IS NULL")]
+    [InlineData("SELECT 1 AS c FROM dbo.FlA a LEFT JOIN dbo.FlU u ON a.K = u.K WHERE u.Z IS NULL")]
+    [InlineData("SELECT 1 AS c FROM dbo.FlA a LEFT JOIN dbo.FlU u ON a.K = u.K WHERE u.Z IS NOT NULL")]
+    [InlineData("SELECT 1 AS c FROM dbo.FlA a LEFT JOIN dbo.FlU u ON a.K = u.K AND u.Z < 5 WHERE u.Z IS NULL")]
+    [InlineData("SELECT 1 AS c FROM dbo.FlU u RIGHT JOIN dbo.FlA a ON a.K = u.K WHERE u.Z IS NULL")]
+    [InlineData("SELECT 1 AS c FROM dbo.FlA a LEFT JOIN dbo.FlU u ON a.K = u.K WHERE u.Y IS NULL")]
+    [InlineData("SELECT 1 AS c FROM dbo.FlA a LEFT JOIN dbo.FlU u ON a.K = u.K WHERE u.Y IS NOT NULL")]
+    [InlineData("SELECT 1 AS c FROM dbo.FlA a LEFT JOIN dbo.FlU u ON a.K = u.K WHERE u.Y = 3")]
+    [InlineData("SELECT 1 AS c FROM dbo.FlA a LEFT JOIN dbo.FlU u ON a.K = u.K WHERE u.Y IS NULL AND a.Z < 10")]
+    [InlineData("SELECT 1 AS c FROM dbo.FlU u RIGHT JOIN dbo.FlA a ON a.K = u.K WHERE u.Y IS NULL")]
+    [InlineData("SELECT 1 AS c FROM dbo.FlU u LEFT JOIN dbo.FlA a ON a.K = u.K WHERE u.Y IS NULL")]
+    public async Task NullTestOnKeyedNullExtendedColumnMatchesServer(string sql)
+    {
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var server = await JoinEstimateParityOracleTests.ServerRowsAsync(connStr, $"{sql} OPTION (RECOMPILE);");
+        var ours = JoinEstimateParityOracleTests.OurJoinRows(sql, catalog, CardinalityModelOptions.New(170));
+        Assert.InRange(ours, server * (1.0 - ShowplanRelativePrecision) - 1e-6, server * (1.0 + ShowplanRelativePrecision) + 1e-6);
+    }
+
+    [Theory]
+    [InlineData("SELECT 1 AS c FROM dbo.FlA a LEFT JOIN dbo.FlU u ON a.K = u.K WHERE u.K IS NULL OR a.Z < 3")]
+    [InlineData("SELECT 1 AS c FROM dbo.FlA a LEFT JOIN dbo.FlU u ON a.K = u.K WHERE u.Y IS NULL OR u.Z < 5")]
+    [InlineData("SELECT 1 AS c FROM dbo.FlA a FULL JOIN dbo.FlU u ON a.K = u.K WHERE u.K IS NULL")]
+    [InlineData("SELECT 1 AS c FROM dbo.FlA a FULL JOIN dbo.FlU u ON a.K = u.K WHERE a.K IS NULL")]
+    [InlineData("SELECT 1 AS c FROM dbo.GrowB a LEFT JOIN dbo.GrowA b ON a.K = b.K WHERE b.K IS NULL")]
+    [InlineData("SELECT 1 AS c FROM dbo.NullA a LEFT JOIN dbo.NullB b ON a.K = b.K WHERE b.K IS NULL")]
+    public async Task NullTestOnNullExtendedColumnBeyondTheModelledShapesIsDeclined(string sql)
+    {
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var server = await JoinEstimateParityOracleTests.ServerRowsAsync(connStr, $"{sql} OPTION (RECOMPILE);");
+        Assert.True(server > 0.0);
+        var declined = Assert.Throws<InvalidOperationException>(() => JoinEstimateParityOracleTests.OurJoinRows(sql, catalog, CardinalityModelOptions.New(170)));
+        Assert.Contains("not modelled", declined.Message);
     }
 
     public static TheoryData<string, string, bool> FilteredPendingQueries()

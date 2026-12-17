@@ -280,13 +280,119 @@ public sealed class EngineMemo
 
         var child = _groups[childId];
         var props = LogicalPropertyDeriver.DeriveSelect(child.Properties, sel.Predicate);
-        var (estRows, outStats) = SingleTableCeCalculator.EstimateSelect(
-            child.Stats, sel.Predicate, ColRefs, ceOptions, child.Properties.EquivalenceClasses);
+        double estRows;
+        EngineStatsState outStats;
+        if (TryEstimateNullTestOverOuterJoin(child, sel.Predicate, ceOptions, out var antiRows, out var antiStats))
+        {
+            (estRows, outStats) = (antiRows, antiStats);
+        }
+        else
+        {
+            RejectCompoundNullTestOnNullExtended(child.Stats, sel.Predicate);
+            (estRows, outStats) = SingleTableCeCalculator.EstimateSelect(
+                child.Stats, sel.Predicate, ColRefs, ceOptions, child.Properties.EquivalenceClasses);
+        }
 
         var group = CreateGroup(child.TableCount, child.BaseRows, estRows, child.AverageRowBytes, child.SingleTable, props, outStats);
         group.TryAddExpression(expr);
         _exprToGroup[expr] = group.GroupId;
         return group.GroupId;
+    }
+
+    private static void RejectCompoundNullTestOnNullExtended(EngineStatsState stats, ScalarOp predicate)
+    {
+        if (stats.KeyedNullExtendedColumns.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var conjunct in ScalarOp.FlattenConjuncts(predicate))
+        {
+            if (conjunct is ScaLogical && ContainsNullTestOn(conjunct, stats.KeyedNullExtendedColumns))
+            {
+                throw new UnmodeledEstimateException("A null test on a column that an outer join null-extends inside a disjunction or negation is not modelled.");
+            }
+        }
+    }
+
+    private static bool ContainsNullTestOn(ScalarOp op, IReadOnlySet<ColRefId> columns) => op switch
+    {
+        ScaIsNull { Child: ScaColRef colRef } => columns.Contains(colRef.ColRef),
+        ScaLogical logical => logical.Children.Any(c => ContainsNullTestOn(c, columns)),
+        _ => false,
+    };
+
+    private bool TryEstimateNullTestOverOuterJoin(
+        EngineGroup child,
+        ScalarOp predicate,
+        CardinalityModelOptions ceOptions,
+        out double rows,
+        out EngineStatsState stats)
+    {
+        rows = 0.0;
+        stats = child.Stats;
+        if (ceOptions.Estimator != CardinalityEstimator.New || ceOptions.EffectiveCompatibilityLevel < 170)
+        {
+            return false;
+        }
+
+        var joinExpr = child.Expressions.FirstOrDefault(e =>
+            e.Op is RelJoin { Kind: JoinKind.LeftOuter or JoinKind.RightOuter, IsApply: false } && e.ChildGroupIds.Count == 2);
+        if (joinExpr is null)
+        {
+            return false;
+        }
+
+        var join = (RelJoin)joinExpr.Op;
+        var leftOuter = join.Kind == JoinKind.LeftOuter;
+        var extended = _groups[leftOuter ? joinExpr.ChildGroupIds[1] : joinExpr.ChildGroupIds[0]];
+        var extendedCols = extended.Properties.OutputCols;
+        var nullTested = new List<ColRefId>();
+        var remaining = new List<ScalarOp>();
+        foreach (var conjunct in ScalarOp.FlattenConjuncts(predicate))
+        {
+            if (conjunct is ScaIsNull { IsNotNull: false, Child: ScaColRef colRef } && extendedCols.Contains(colRef.ColRef))
+            {
+                nullTested.Add(colRef.ColRef);
+            }
+            else
+            {
+                remaining.Add(conjunct);
+            }
+        }
+
+        if (nullTested.Count == 0 || join.Predicates.Count == 0)
+        {
+            return false;
+        }
+
+        var joinCols = join.Predicates.Select(p => leftOuter ? p.RightCol : p.LeftCol).ToList();
+        var anchored = nullTested.Any(c =>
+            join.Predicates.Any(p => !p.IsNullSafeEqual && (leftOuter ? p.RightCol : p.LeftCol) == c)
+            || (join.ResidualPredicate?.IsNullRejecting(c) ?? false));
+        var extendedIsKeyed = extended.Stats.RowCount == 1.0 || extended.Properties.HasUniqueKey(ColRefSet.From(joinCols));
+        if (!anchored || !extendedIsKeyed)
+        {
+            return false;
+        }
+
+        if (remaining.Any(r => r.UsedColRefs().Overlaps(extendedCols)))
+        {
+            throw new UnmodeledEstimateException("A filter beside a null test on an outer join's null-extended column also reads that side's columns, which is not modelled.");
+        }
+
+        var antiJoin = join with { Kind = leftOuter ? JoinKind.LeftAntiSemi : JoinKind.RightAntiSemi };
+        var anti = _groups[CreateOrGetJoinGroup(joinExpr.ChildGroupIds[0], joinExpr.ChildGroupIds[1], antiJoin, ceOptions)];
+        if (remaining.Count == 0)
+        {
+            rows = anti.EstimatedRows;
+            stats = anti.Stats;
+            return true;
+        }
+
+        var rest = remaining.Count == 1 ? remaining[0] : new ScaLogical(LogicalBoolOp.And, EquatableList.From(remaining));
+        (rows, stats) = SingleTableCeCalculator.EstimateSelect(anti.Stats, rest, ColRefs, ceOptions, anti.Properties.EquivalenceClasses);
+        return true;
     }
 
     public int InsertRelOpWithChild(RelOp op, int childGroupId, CardinalityModelOptions ceOptions)
