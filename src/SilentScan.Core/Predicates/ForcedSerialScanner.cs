@@ -181,7 +181,7 @@ public static class ForcedSerialScanner
                 || target.SchemaObject.BaseIdentifier.Value.StartsWith('#')
                 || catalog.Find(catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(target.SchemaObject))) is not { Kind: CatalogTableKind.Table } table
                 || table.Indexes.Any(i => !i.IsDisabled && !(i.IsClustered && i.IsColumnstore))
-                || catalog.TriggerEvents.Any(trigger => catalog.IdentifierComparer.Equals(trigger.TableQualifiedName, table.QualifiedName)))
+                || catalog.TriggerEvents.Any(trigger => !trigger.IsDisabled && catalog.IdentifierComparer.Equals(trigger.TableQualifiedName, table.QualifiedName)))
             {
                 return;
             }

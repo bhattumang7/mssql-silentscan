@@ -32,11 +32,13 @@ public sealed class InsertBelowParallelInsertLevelPairedOracleTests : RuleOracle
     protected override IReadOnlyList<OracleCase> FiringCases { get; } =
     [
         new(Fired, Setup, "INSERT INTO dbo.H WITH (TABLOCK) SELECT a.Id, a.Grp, a.P FROM dbo.Big AS a JOIN dbo.Big AS b ON a.Id = b.Id + 0;"),
+        new("tablock-insert-into-a-heap-with-a-disabled-trigger", Setup + "\nCREATE TRIGGER dbo.TrH ON dbo.H AFTER INSERT AS BEGIN SET NOCOUNT ON; END;\nGO\nALTER TABLE dbo.H DISABLE TRIGGER TrH;\nGO\n", "INSERT INTO dbo.H WITH (TABLOCK) SELECT a.Id, a.Grp, a.P FROM dbo.Big AS a JOIN dbo.Big AS b ON a.Id = b.Id + 0;"),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
     [
         new(new("insert-without-tablock", Setup, "INSERT INTO dbo.H SELECT a.Id, a.Grp, a.P FROM dbo.Big AS a JOIN dbo.Big AS b ON a.Id = b.Id + 0;"), Fired),
         new(new("tablock-insert-into-an-indexed-table", Setup + "\nCREATE INDEX IH ON dbo.H (Id);\nGO\n", "INSERT INTO dbo.H WITH (TABLOCK) SELECT a.Id, a.Grp, a.P FROM dbo.Big AS a JOIN dbo.Big AS b ON a.Id = b.Id + 0;"), Fired, OwnSetup: true),
+        new(new("tablock-insert-into-a-heap-with-an-enabled-trigger", Setup + "\nCREATE TRIGGER dbo.TrH ON dbo.H AFTER INSERT AS BEGIN SET NOCOUNT ON; END;\nGO\n", "INSERT INTO dbo.H WITH (TABLOCK) SELECT a.Id, a.Grp, a.P FROM dbo.Big AS a JOIN dbo.Big AS b ON a.Id = b.Id + 0;"), Fired, OwnSetup: true),
     ];
 }
