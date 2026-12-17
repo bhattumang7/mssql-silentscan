@@ -83,14 +83,20 @@ public static class EngineHistogramCalculator
             || !EngineHistogramIntervalFilter.TryFilter(histogram, elements, options.EffectiveCompatibilityLevel, out var filtered)
             || filtered is null
             || filtered.TotalRows <= 0.0
-            || filtered.NullRows > 0.0
             || tableRows <= 0.0
             || Math.Abs(histogram.TotalRows - tableRows) > 0.5)
         {
             throw new UnmodeledEstimateException("A range or prefix predicate on a string column outside the histogram or on a modified table is not modelled in the histogram estimate.");
         }
 
-        return CardinalityConstants.ClampSelectivity(filtered.TotalRows / tableRows);
+        var histogramRows = histogram.TotalRows - histogram.NullRows;
+        var filteredRows = filtered.TotalRows - filtered.NullRows;
+        if (histogramRows <= 0.0)
+        {
+            throw new UnmodeledEstimateException("A range or prefix predicate on a string column whose histogram has no non-null rows is not modelled in the histogram estimate.");
+        }
+
+        return CardinalityConstants.ClampSelectivity(EngineHistogramJoinWalk.Clamp(filteredRows / histogramRows) * (histogramRows / tableRows));
     }
 
     private static (string Text, bool Inclusive) ConvertBoundToColumnLength(string literal, int columnLength, int sortId, bool isLowerBound, bool inclusive)

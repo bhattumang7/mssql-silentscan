@@ -105,7 +105,7 @@ public sealed class EngineMemo
         return op switch
         {
             RelGet get => InsertGet(get, ceOptions),
-            RelConstTableGet c => InsertConstTableGet(c),
+            RelConstTableGet c => InsertConstTableGet(c, ceOptions),
             RelSelect sel => InsertSelect(sel, ceOptions),
             RelProject proj => InsertProject(proj, ceOptions),
             RelJoin join => InsertJoin(join, ceOptions),
@@ -402,7 +402,7 @@ public sealed class EngineMemo
         return group.GroupId;
     }
 
-    private int InsertConstTableGet(RelConstTableGet c)
+    private int InsertConstTableGet(RelConstTableGet c, CardinalityModelOptions ceOptions)
     {
         var expr = new EngineGroupExpr(c, EquatableList<int>.Empty);
         if (_exprToGroup.TryGetValue(expr, out var existingId))
@@ -413,7 +413,7 @@ public sealed class EngineMemo
         var props = LogicalPropertyDeriver.DeriveConstTableGet(c.RowCount, ColRefSet.From(c.OutputCols));
         var rows = Math.Max(0.0, c.RowCount);
         var stats = EngineStatsState.Empty(rows);
-        var group = CreateGroup(0, Math.Max(1.0, rows), rows, Math.Max(11, c.OutputCols.Count * 8), null, props, stats);
+        var group = CreateGroup(0, Math.Max(1.0, rows), CardinalityConstants.ApplyRowFloor(rows, ceOptions.DisableOneRowFloor), Math.Max(11, c.OutputCols.Count * 8), null, props, stats);
         group.TryAddExpression(expr);
         _exprToGroup[expr] = group.GroupId;
         return group.GroupId;
