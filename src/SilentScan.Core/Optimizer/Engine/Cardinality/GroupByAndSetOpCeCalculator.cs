@@ -45,7 +45,7 @@ public static class GroupByAndSetOpCeCalculator
         }
         else if (groupByCols.Count == 1 && childStats.ColumnStats.TryGetValue(groupByCols[0], out var singleInfo))
         {
-            estGroups = Math.Min(Math.Max(1.0, childStats.RowCount), Math.Max(1.0, singleInfo.DistinctCount));
+            estGroups = Math.Min(Math.Max(1.0, childStats.RowCount), ColumnDistinct(childStats, groupByCols[0], singleInfo, options));
         }
         else if (groupByCols.Count > 1)
         {
@@ -53,7 +53,7 @@ public static class GroupByAndSetOpCeCalculator
             foreach (var col in groupByCols)
             {
                 var d = childStats.ColumnStats.TryGetValue(col, out var info)
-                    ? Math.Max(1.0, info.DistinctCount)
+                    ? ColumnDistinct(childStats, col, info, options)
                     : Math.Sqrt(Math.Max(1.0, childStats.RowCount));
                 distincts.Add(d);
             }
@@ -70,6 +70,25 @@ public static class GroupByAndSetOpCeCalculator
     }
 
     private const int MaxExpandedGroupingSets = 5;
+
+    private static double ColumnDistinct(EngineStatsState stats, ColRefId col, ColRefStatInfo info, CardinalityModelOptions options)
+    {
+        var domain = stats.Constraints.GetDomain(col);
+        var filtered = stats.RowCount < stats.BaseRowCount - 0.5 || !domain.IsUnconstrained;
+        if (!filtered || options.Estimator != CardinalityEstimator.New)
+        {
+            return Math.Max(1.0, info.DistinctCount);
+        }
+
+        if (domain.Intervals.Count == 0 && domain.AllowsNull)
+        {
+            return 1.0;
+        }
+
+        return JoinCeCalculator.BuildRangeJoinHistogram(info, stats, true, options.EffectiveCompatibilityLevel) is { } histogram
+            ? Math.Max(1.0, histogram.TotalDistinct)
+            : Math.Max(1.0, info.DistinctCount);
+    }
 
     private static double EstimateWithGroupingSetList(
         EngineStatsState childStats,

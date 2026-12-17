@@ -677,7 +677,7 @@ public static class JoinCeCalculator
         return true;
     }
 
-    private static WalkHistogram? BuildRangeJoinHistogram(ColRefStatInfo? info, EngineStatsState stats, bool munge, int compatibilityLevel)
+    internal static WalkHistogram? BuildRangeJoinHistogram(ColRefStatInfo? info, EngineStatsState stats, bool munge, int compatibilityLevel)
     {
         if (info?.LeadingStats is not { HistogramSteps.Count: > 0 } stat
             || info.SourceTable is null)
