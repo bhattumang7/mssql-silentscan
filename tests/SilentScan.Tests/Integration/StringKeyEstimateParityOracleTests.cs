@@ -18,6 +18,7 @@ public sealed class StringKeyEstimateParityOracleTests : IAsyncLifetime
         ("VWinCs", "VARCHAR(12) COLLATE Latin1_General_CS_AS"),
         ("VBin2", "VARCHAR(12) COLLATE Latin1_General_BIN2"),
         ("VBin", "VARCHAR(12) COLLATE Latin1_General_BIN"),
+        ("VSqlCs", "VARCHAR(12) COLLATE SQL_Latin1_General_CP1_CS_AS"),
         ("VJapanese", "VARCHAR(12) COLLATE Japanese_CI_AS"),
         ("VTurkish", "VARCHAR(12) COLLATE Turkish_CI_AS"),
         ("NDefault", "NVARCHAR(12)"),
@@ -255,6 +256,27 @@ public sealed class StringKeyEstimateParityOracleTests : IAsyncLifetime
     [InlineData("a.VBin BETWEEN 'Ee' AND 'Ev'")]
     [InlineData("a.VBin < 'Cc' OR a.VBin > 'Rr'")]
     [InlineData("a.VBin > 'Zz99'")]
+    [InlineData("a.VSqlCs < 'Dd'")]
+    [InlineData("a.VSqlCs <= 'Dd'")]
+    [InlineData("a.VSqlCs > 'Dd'")]
+    [InlineData("a.VSqlCs >= 'Dd'")]
+    [InlineData("a.VSqlCs = 'Dd12'")]
+    [InlineData("a.VSqlCs <> 'Dd12'")]
+    [InlineData("a.VSqlCs < 'dd50'")]
+    [InlineData("a.VSqlCs > 'dd50'")]
+    [InlineData("a.VSqlCs < 'Ee12abcdefghi'")]
+    [InlineData("a.VSqlCs >= 'Ee12abcdefghijklmno'")]
+    [InlineData("a.VSqlCs < 'b'")]
+    [InlineData("a.VSqlCs > 'q'")]
+    [InlineData("a.VSqlCs < 'M0'")]
+    [InlineData("a.VSqlCs > 'DF43'")]
+    [InlineData("a.VSqlCs >= 'dc47'")]
+    [InlineData("a.VSqlCs > 'Dd' AND a.VSqlCs < 'Gg'")]
+    [InlineData("a.VSqlCs >= 'A' AND a.VSqlCs < 'Zz99'")]
+    [InlineData("a.VSqlCs BETWEEN 'Dd5' AND 'Dd9'")]
+    [InlineData("a.VSqlCs BETWEEN 'a' AND 'c'")]
+    [InlineData("a.VSqlCs BETWEEN 'Ee' AND 'Ev'")]
+    [InlineData("a.VSqlCs < 'Cc' OR a.VSqlCs > 'Rr'")]
     public async Task BinaryOrderRangeEstimateMatchesServer(string predicate)
     {
         var connStr = Options.BuildConnectionString(_databaseName);
@@ -269,6 +291,7 @@ public sealed class StringKeyEstimateParityOracleTests : IAsyncLifetime
     [InlineData("a.VDefault < 'A'")]
     [InlineData("a.VBin2 < 'A'")]
     [InlineData("a.VBin < 'A'")]
+    [InlineData("a.VSqlCs > 'Zz99'")]
     [InlineData("a.VDefault <= '0'")]
     [InlineData("a.VDefault > 'Zz99'")]
     [InlineData("a.VDefault >= 'zzzzzzzzzzzzzzzz'")]

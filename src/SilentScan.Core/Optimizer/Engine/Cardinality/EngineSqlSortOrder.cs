@@ -59,7 +59,7 @@ internal sealed class EngineSqlSortOrder
 
     public static bool IsCaseInsensitiveOrder(int sortId) => sortId is 52 or 53 or 54;
 
-    public static bool IsModelledKeyOrder(int sortId) => sortId == BinarySortId || IsCaseInsensitiveOrder(sortId);
+    public static bool IsModelledKeyOrder(int sortId) => sortId == BinarySortId || sortId == 51 || IsCaseInsensitiveOrder(sortId);
 
     public static int CompareBinary(byte[] left, byte[] right)
     {
@@ -153,7 +153,7 @@ internal sealed class EngineSqlSortOrder
         }
 
         if (!EqualityMatchesCaseInsensitiveKeyCompare(columnType.Collation)
-            && !(SortKeyIdOf(columnType.Collation) == BinarySortId && columnType.Category is SqlTypeCategory.Char or SqlTypeCategory.VarChar))
+            && !(SortKeyIdOf(columnType.Collation) is BinarySortId or 51 && columnType.Category is SqlTypeCategory.Char or SqlTypeCategory.VarChar))
         {
             return false;
         }
