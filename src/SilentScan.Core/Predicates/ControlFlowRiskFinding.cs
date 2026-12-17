@@ -83,6 +83,7 @@ public enum ControlFlowRiskFindingKind
     RandSequentialSeed,
 
     HashBytesUnknownAlgorithm,
+    UnistrOutOfRangeCodePoint,
     ProcedureReturnCoerced,
     SetRowCountWithoutOrderBy,
     CursorLoopReadsAnotherFetchStatus,

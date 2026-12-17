@@ -220,6 +220,7 @@ public static class RuleDocCatalog
         [ControlFlow.StringBuiltinNullForLiteral.RuleId] = ControlFlow.StringBuiltinNullForLiteral.Content,
         [ControlFlow.RandSequentialSeed.RuleId] = ControlFlow.RandSequentialSeed.Content,
         [ControlFlow.HashBytesUnknownAlgorithm.RuleId] = ControlFlow.HashBytesUnknownAlgorithm.Content,
+        [StringBuiltin.UnistrOutOfRangeCodePoint.RuleId] = StringBuiltin.UnistrOutOfRangeCodePoint.Content,
         [ControlFlow.LagLeadDefaultConverted.RuleId] = ControlFlow.LagLeadDefaultConverted.Content,
         [ControlFlow.InsertTopIgnoresOrderBy.RuleId] = ControlFlow.InsertTopIgnoresOrderBy.Content,
         [ControlFlow.ProcedureReturnCoerced.RuleId] = ControlFlow.ProcedureReturnCoerced.Content,

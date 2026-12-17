@@ -283,6 +283,46 @@ public static partial class ControlFlowRiskScanner
 
         public void OnEnterLeftFunctionCall(LeftFunctionCall node, ModuleWalker walker) => InspectTrailingSpaceSeparator(node, walker);
 
+        private void InspectUnistrOutOfRangeCodePoint(FunctionCall node, ModuleWalker walker)
+        {
+            if (node.Parameters.Count is < 1 or > 2 || node.Parameters[0] is not StringLiteral literal)
+            {
+                return;
+            }
+
+            var escapeChar = '\\';
+            if (node.Parameters.Count == 2)
+            {
+                if (node.Parameters[1] is not StringLiteral { Value.Length: 1 } escapeLiteral)
+                {
+                    return;
+                }
+
+                escapeChar = escapeLiteral.Value[0];
+            }
+
+            var outOfRange = UnistrEscapeParser.ParseEscapes(literal.Value, escapeChar)
+                .Where(e => e.CodePoint > 0x10FFFF)
+                .Cast<UnistrEscapeParser.UnicodeEscape?>()
+                .FirstOrDefault();
+            if (outOfRange is not { } escape)
+            {
+                return;
+            }
+
+            var prefix = literal.IsNational ? "N" : string.Empty;
+            var escapeArg = node.Parameters.Count == 2 ? $", {GlobalReadAfterResetDetector.TextOf(node.Parameters[1], node.Parameters[1])}" : string.Empty;
+            var replacement = $"UNISTR({prefix}'{escapeChar}+10FFFF'{escapeArg})";
+            Findings.Add(new ControlFlowRiskFinding(
+                ControlFlowRiskFindingKind.UnistrOutOfRangeCodePoint,
+                CurrentModule(walker), sourcePath, node.StartLine, node.StartColumn,
+                $"UNISTR escape '{escape.Text}' exceeds U+10FFFF and wraps UTF-16 surrogate arithmetic into corrupted characters.",
+                FindingConfidence.High,
+                RewritableFragmentText: GlobalReadAfterResetDetector.TextOf(node, node),
+                FragmentOffsetInModule: walker.OffsetInCurrentModule(node),
+                ReplacementFragmentText: replacement));
+        }
+
         private void InspectTrailingSpaceSeparator(ScalarExpression node, ModuleWalker walker)
         {
             if (_batch is null || TrailingSpaceSeparatorDetector.Detect(node, _batch) is not { } hit)
@@ -562,6 +602,9 @@ public static partial class ControlFlowRiskScanner
                     break;
                 case "ISNULL":
                     _nullReplaced.UnionWith(node.Parameters);
+                    break;
+                case "UNISTR" when node.CallTarget is null:
+                    InspectUnistrOutOfRangeCodePoint(node, walker);
                     break;
                 case "GREATEST" or "LEAST" when node.CallTarget is null:
                     InspectBranchMerge(node, [.. node.Parameters], walker);

@@ -180,6 +180,7 @@ public static class FindingRuleIds
     public const string ControlFlowRiskStringBuiltinNullForLiteralRuleId = "silentscan/correctness/string-function-null-for-literal-argument";
     public const string ControlFlowRiskRandSequentialSeedRuleId = "silentscan/correctness/rand-seeded-by-row-value";
     public const string ControlFlowRiskHashBytesUnknownAlgorithmRuleId = "silentscan/correctness/hashbytes-unknown-algorithm";
+    public const string ControlFlowRiskUnistrOutOfRangeCodePointRuleId = "silentscan/string-builtin/unistr-out-of-range-codepoint";
     public const string NonUniqueUpdateSourceRuleId = "silentscan/correctness/nonunique-update-source";
     public const string CheckConstraintPredicateContradictionIntervalRuleId = "silentscan/correctness/check-constraint-predicate-contradiction";
     public const string NotNullPredicateContradictionRuleId = "silentscan/correctness/not-null-predicate-contradiction";
@@ -454,6 +455,7 @@ public static class FindingRuleIds
         ControlFlowRiskFindingKind.StringBuiltinNullForLiteral => ControlFlowRiskStringBuiltinNullForLiteralRuleId,
         ControlFlowRiskFindingKind.RandSequentialSeed => ControlFlowRiskRandSequentialSeedRuleId,
         ControlFlowRiskFindingKind.HashBytesUnknownAlgorithm => ControlFlowRiskHashBytesUnknownAlgorithmRuleId,
+        ControlFlowRiskFindingKind.UnistrOutOfRangeCodePoint => ControlFlowRiskUnistrOutOfRangeCodePointRuleId,
         ControlFlowRiskFindingKind.LikeOnDateTimeDigitPattern => ControlFlowRiskLikeOnDateTimeDigitPatternRuleId,
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unhandled ControlFlowRiskFindingKind."),
     };

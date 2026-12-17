@@ -773,6 +773,7 @@ public sealed class SarifReportWriterCoverageTests
     [InlineData(ControlFlowRiskFindingKind.StringBuiltinNullForLiteral, "error")]
     [InlineData(ControlFlowRiskFindingKind.RandSequentialSeed, "error")]
     [InlineData(ControlFlowRiskFindingKind.HashBytesUnknownAlgorithm, "error")]
+    [InlineData(ControlFlowRiskFindingKind.UnistrOutOfRangeCodePoint, "error")]
     [InlineData(ControlFlowRiskFindingKind.NonDeterministicOperandCopied, "error")]
     [InlineData(ControlFlowRiskFindingKind.BranchTypeMergeLoss, "error")]
     [InlineData(ControlFlowRiskFindingKind.AggregateDecimalScaleCut, "error")]
