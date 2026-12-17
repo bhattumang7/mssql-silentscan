@@ -46,6 +46,11 @@ public static class EngineHistogramCalculator
             throw new UnmodeledEstimateException("A range or prefix predicate on a string column is not modelled in the histogram estimate.");
         }
 
+        if (options.StringSummaryRangeEstimation)
+        {
+            throw new UnmodeledEstimateException("A range predicate on a string column is estimated from the statistics string summary under the trace flag that enables it, which is not modelled for ranges.");
+        }
+
         var histogram = WalkHistogram.Build(stat, columnType);
         var sortId = EngineSqlSortOrder.SortKeyIdOf(columnType.Collation);
         if (histogram is null || histogram.Kind != WalkKeyKind.SortOrderString || sortId is not { } id)

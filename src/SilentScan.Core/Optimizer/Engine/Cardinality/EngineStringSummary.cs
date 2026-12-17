@@ -120,7 +120,8 @@ internal sealed class EngineStringSummary
             return false;
         }
 
-        if (EngineSqlSortOrder.SortIdOf(type.Collation) is not { } id)
+        if (EngineSqlSortOrder.SortKeyIdOf(type.Collation) is not { } id
+            || (id != EngineSqlSortOrder.BinarySortId && !EngineSqlSortOrder.TryGet(id, out _)))
         {
             return false;
         }
@@ -135,7 +136,8 @@ internal sealed class EngineStringSummary
     public bool TryProbability(IReadOnlyList<(string Pattern, bool Negated)> terms, bool isAnd, int sortId, out double probability)
     {
         probability = 0.0;
-        if (!EngineSqlSortOrder.TryGet(sortId, out var order))
+        EngineSqlSortOrder? order = null;
+        if (sortId != EngineSqlSortOrder.BinarySortId && !EngineSqlSortOrder.TryGet(sortId, out order))
         {
             return false;
         }
@@ -282,7 +284,7 @@ internal sealed class EngineStringSummary
         }
     }
 
-    private sealed class Matcher(EngineStringSummary summary, EngineSqlSortOrder order, byte[] rawPattern)
+    private sealed class Matcher(EngineStringSummary summary, EngineSqlSortOrder? order, byte[] rawPattern)
     {
         private bool[] _bits = new bool[summary._nodes.Length];
         private long _work;
@@ -378,7 +380,7 @@ internal sealed class EngineStringSummary
                 throw new UnmodeledEstimateException("A non-ASCII character in a LIKE pattern or string summary is ordered through the collation's secondary weights, which is not modelled.");
             }
 
-            var comparison = order.CompareStrings([left], [right]);
+            var comparison = order is null ? left.CompareTo(right) : order.CompareStrings([left], [right]);
             return comparison == 0 ? 2 : comparison < 0 ? 1 : 4;
         }
 

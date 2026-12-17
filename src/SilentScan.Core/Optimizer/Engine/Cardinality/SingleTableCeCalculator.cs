@@ -1252,7 +1252,7 @@ public static class SingleTableCeCalculator
         bool isAnd)
     {
         var info = stats.ColumnStats[column];
-        if (!EngineStringSummary.IsSupportedColumn(ColumnTypeOf(info), out var sortId) || !EngineSqlSortOrder.TryGet(sortId, out var order))
+        if (!EngineStringSummary.IsSupportedColumn(ColumnTypeOf(info), out var sortId))
         {
             return false;
         }
@@ -1273,7 +1273,7 @@ public static class SingleTableCeCalculator
             {
                 EngineSqlSortOrder.TryRawBytes(prefix, false, out var prefixBytes);
                 var head = constantBytes.Length >= prefixBytes.Length ? constantBytes[..prefixBytes.Length] : constantBytes;
-                var relation = order.CompareStrings(head, prefixBytes);
+                var relation = sortId == EngineSqlSortOrder.BinarySortId ? EngineSqlSortOrder.CompareBinary(head, prefixBytes) : EngineSqlSortOrder.TryGet(sortId, out var order) ? order.CompareStrings(head, prefixBytes) : 0;
                 if (relation == 0 && constantBytes.Length >= prefixBytes.Length)
                 {
                     if (strictUpper && constantBytes.Length == prefixBytes.Length)

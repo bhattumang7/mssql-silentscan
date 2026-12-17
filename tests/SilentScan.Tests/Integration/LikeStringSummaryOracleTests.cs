@@ -135,7 +135,16 @@ public sealed class LikeStringSummaryOracleTests : IAsyncLifetime
     [InlineData("t.Vi LIKE 'abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz%'", false)]
     [InlineData("t.Vi LIKE '%a%a%a%a%a%a%a%a%a%a%a%a%a%a%a%a%a%a%a%a%a%a%a%a%a%a%a%a%a%a%a%a%a%a%a%a%a%a%a%a%a%a%a%a%a%a%a%a%'", false)]
     [InlineData("t.Vw LIKE 'a%'", false)]
-    [InlineData("t.Vb LIKE 'a%'", false)]
+    [InlineData("t.Vb LIKE 'a%'", true)]
+    [InlineData("t.Vb LIKE 'A%'", true)]
+    [InlineData("t.Vb LIKE '%1%'", true)]
+    [InlineData("t.Vb LIKE '_a%'", true)]
+    [InlineData("t.Vb LIKE 'a%1'", true)]
+    [InlineData("t.Vb NOT LIKE 'a%'", true)]
+    [InlineData("t.Vb LIKE 'a%' AND t.Vb LIKE '%1'", true)]
+    [InlineData("t.Vb LIKE 'a%' OR t.Vb LIKE 'D%'", true)]
+    [InlineData("t.Vb LIKE 'a%' AND t.Vb > 'a'", true)]
+    [InlineData("t.Vb LIKE 'a%' AND t.Vb IS NOT NULL", true)]
     public async Task LikeOverStringSummaryMatchesServer(string predicate, bool mustBeModelled)
     {
         var connStr = Options.BuildConnectionString(_databaseName);
@@ -154,5 +163,24 @@ public sealed class LikeStringSummaryOracleTests : IAsyncLifetime
         }
 
         Assert.InRange(ours, server * (1.0 - RelativePrecision) - 0.01, server * (1.0 + RelativePrecision) + 0.01);
+    }
+
+    [Theory]
+    [InlineData("t.Vi > 'b'")]
+    [InlineData("t.Vi BETWEEN 'a' AND 'c'")]
+    [InlineData("t.Vi < 'b'")]
+    public async Task StringRangeUnderTheSummaryTraceFlagIsDeclinedAndTheFlagChangesTheServerEstimate(string predicate)
+    {
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var sql = $"SELECT 1 AS c FROM dbo.T t WHERE {predicate}";
+        var plain = await JoinEstimateParityOracleTests.ServerRowsAsync(connStr, $"{sql} OPTION (RECOMPILE);");
+        var flagged = await JoinEstimateParityOracleTests.ServerRowsAsync(connStr, $"{sql} OPTION (RECOMPILE, QUERYTRACEON 9490);");
+        Assert.NotEqual(plain, flagged);
+        var flaggedSql = $"{sql} OPTION (QUERYTRACEON 9490)";
+        Assert.Throws<InvalidOperationException>(() =>
+            JoinEstimateParityOracleTests.OurJoinRows(flaggedSql, catalog, SilentScan.Core.Optimizer.Cardinality.CardinalityModelOptions.From(catalog, ((Microsoft.SqlServer.TransactSql.ScriptDom.SelectStatement)((Microsoft.SqlServer.TransactSql.ScriptDom.TSqlScript)SilentScan.Core.Parsing.SqlScriptParser.ParseText("j.sql", flaggedSql).Fragment!).Batches[0].Statements[0]).OptimizerHints)));
+        var ours = JoinEstimateParityOracleTests.OurJoinRows(sql, catalog, SilentScan.Core.Optimizer.Cardinality.CardinalityModelOptions.From(catalog));
+        Assert.InRange(ours, plain * (1.0 - RelativePrecision) - 0.01, plain * (1.0 + RelativePrecision) + 0.01);
     }
 }
