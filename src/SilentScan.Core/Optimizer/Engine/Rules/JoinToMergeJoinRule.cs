@@ -62,13 +62,17 @@ public sealed class JoinToMergeJoinRule : IEngineRule
             Kind: join.Kind,
             IsManyToMany: isManyToMany,
             LeftDistinct: leftDistinct,
-            RightDistinct: rightDistinct);
+            RightDistinct: rightDistinct,
+            RowGoal: context.RequiredProperties.RowGoal);
         var joinPreds = EngineCardinalityBridge.ToJoinPredicates(join.Predicates, context.Memo.ColRefs);
+
+        var leftRowGoal = CalculateChildsRowGoal(leftGroup.EstimatedRows, group.EstimatedRows, context.RequiredProperties.RowGoal);
+        var rightRowGoal = CalculateChildsRowGoal(rightGroup.EstimatedRows, group.EstimatedRows, context.RequiredProperties.RowGoal);
 
         foreach (var (leftKeys, rightKeys) in BuildCandidateOrders(eqPreds, context.RequiredProperties.RequiredOrder, group.Properties.EquivalenceClasses))
         {
-            var leftPlan = context.OptimizeChild(leftId, new RequiredProperties(leftKeys, parallel));
-            var rightPlan = context.OptimizeChild(rightId, new RequiredProperties(rightKeys, parallel));
+            var leftPlan = context.OptimizeChild(leftId, new RequiredProperties(leftKeys, parallel, RowGoal: leftRowGoal));
+            var rightPlan = context.OptimizeChild(rightId, new RequiredProperties(rightKeys, parallel, RowGoal: rightRowGoal));
             if (leftPlan is null || rightPlan is null)
             {
                 continue;
@@ -111,6 +115,22 @@ public sealed class JoinToMergeJoinRule : IEngineRule
             yield return EngineSubstitute.FromPhysical(
                 new DeliveredPlan(node, deliveredOrder, eqBound, parallel, IsBatchMode: false));
         }
+    }
+
+    private static double CalculateChildsRowGoal(double childCard, double outCard, double parentGoal)
+    {
+        if (parentGoal <= 0.0 || parentGoal > outCard || childCard <= 0.0 || outCard <= 0.0)
+        {
+            return 0.0;
+        }
+
+        var childGoal = parentGoal * (childCard / outCard);
+        if (childGoal < 1.0)
+        {
+            childGoal = 1.0;
+        }
+
+        return childCard <= childGoal ? 0.0 : childGoal;
     }
 
     private static IEnumerable<(EquatableList<ColRefSortKey> LeftKeys, EquatableList<ColRefSortKey> RightKeys)> BuildCandidateOrders(

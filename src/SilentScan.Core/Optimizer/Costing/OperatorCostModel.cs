@@ -40,7 +40,8 @@ public sealed record MergeJoinOptions(
     JoinKind Kind = JoinKind.Inner,
     bool IsManyToMany = false,
     double? LeftDistinct = null,
-    double? RightDistinct = null);
+    double? RightDistinct = null,
+    double RowGoal = 0.0);
 
 public sealed record SortOptions(
     bool IsTopNSort = false,
@@ -57,7 +58,9 @@ public sealed record HashAggregateOptions(
     bool FastHash = true,
     double? GroupDistinct = null,
     double? RecordWidth = null,
-    double? RecordKeyBytes = null);
+    double? RecordKeyBytes = null,
+    double RowGoal = 0.0,
+    bool FlowDistinct = false);
 
 public sealed record ExchangeOptions(
     bool IsOrderPreserving = false,
@@ -543,6 +546,58 @@ public static class OperatorCostModel
         ArgumentNullException.ThrowIfNull(ctx);
 
         var opts = options ?? new MergeJoinOptions();
+        var (io, cpu) = MergeJoinLocalCost(left, right, outputRows, ctx, opts);
+        var outRows = Math.Max(1.0, outputRows);
+        var leftRows = Math.Max(1.0, left.Rows);
+        var rightRows = Math.Max(1.0, right.Rows);
+        var leftFirstRows = ChildOneRowGoal(leftRows, outRows);
+        var rightFirstRows = ChildOneRowGoal(rightRows, outRows);
+        var (_, localFirstCpu) = MergeJoinLocalCost(
+            left with { Rows = leftFirstRows },
+            right with { Rows = rightFirstRows },
+            Math.Min(outRows, 1.0),
+            ctx,
+            opts);
+        var leftFirstSubtree = left.Cost.Lines is not null ? left.Cost.Lines.InitialAtGoal(leftFirstRows) : left.Cost.SubtreeCost;
+        var rightFirstSubtree = right.Cost.Lines is not null ? right.Cost.Lines.InitialAtGoal(rightFirstRows) : right.Cost.SubtreeCost;
+        var leftLastSubtree = left.Cost.Lines is not null ? left.Cost.Lines.InitialAtGoal(0.0) : left.Cost.SubtreeCost;
+        var rightLastSubtree = right.Cost.Lines is not null ? right.Cost.Lines.InitialAtGoal(0.0) : right.Cost.SubtreeCost;
+        var lines = OptCostLines.FromTotals(
+            localFirstCpu + leftFirstSubtree + rightFirstSubtree,
+            io + cpu + leftLastSubtree + rightLastSubtree,
+            0.0, 0.0, 0.0, 0.0, outRows,
+            new CpuIo(cpu, io));
+        var subtree = opts.RowGoal > 0.0
+            ? lines.InitialAtGoal(opts.RowGoal)
+            : left.Cost.SubtreeCost + right.Cost.SubtreeCost + cpu + io;
+        var subtreeIo = left.Cost.EffectiveSubtreeIoCost + right.Cost.EffectiveSubtreeIoCost + io;
+        var maxGrant = left.Cost.MemoryGrantKb + right.Cost.MemoryGrantKb;
+        return new OperatorCost(io, cpu, subtree, maxGrant, left.Cost.SpillIoCost + right.Cost.SpillIoCost, 0.0, subtreeIo, lines);
+    }
+
+    private static double ChildOneRowGoal(double childCard, double outCard)
+    {
+        if (childCard <= 0.0 || outCard <= 0.0)
+        {
+            return 1.0;
+        }
+
+        var g = childCard / outCard;
+        if (g < 1.0)
+        {
+            return 1.0;
+        }
+
+        return childCard <= g ? childCard : g;
+    }
+
+    private static (double Io, double Cpu) MergeJoinLocalCost(
+        JoinChildInput left,
+        JoinChildInput right,
+        double outputRows,
+        CostModelContext ctx,
+        MergeJoinOptions opts)
+    {
         var dop = Math.Max(1, ctx.EffectiveDop);
         var joinType = EngineMergeJoinType(opts.Kind);
 
@@ -619,11 +674,7 @@ public static class OperatorCostModel
 
         cpu /= dop;
         io /= dop;
-
-        var subtree = left.Cost.SubtreeCost + right.Cost.SubtreeCost + cpu + io;
-        var subtreeIo = left.Cost.EffectiveSubtreeIoCost + right.Cost.EffectiveSubtreeIoCost + io;
-        var maxGrant = left.Cost.MemoryGrantKb + right.Cost.MemoryGrantKb;
-        return new OperatorCost(io, cpu, subtree, maxGrant, left.Cost.SpillIoCost + right.Cost.SpillIoCost, 0.0, subtreeIo);
+        return (io, cpu);
     }
 
     private static int EngineMergeJoinType(JoinKind kind) => kind switch
@@ -702,7 +753,8 @@ public static class OperatorCostModel
         double inputRows,
         double outputGroups,
         bool hasAggregateExpressions,
-        CostModelContext ctx)
+        CostModelContext ctx,
+        double rowGoal = 0.0)
     {
         ArgumentNullException.ThrowIfNull(childCost);
         ArgumentNullException.ThrowIfNull(ctx);
@@ -715,7 +767,16 @@ public static class OperatorCostModel
                    + safeOut * CostConstants.StreamAggCpuPerOutputGroup
                    + (hasAggregateExpressions ? safeIn * CostConstants.AggregateExprCpuPerRow : 0.0)) / dop;
 
-        return new OperatorCost(0.0, cpu, childCost.SubtreeCost + cpu, childCost.MemoryGrantKb, childCost.SpillIoCost, 0.0, childCost.EffectiveSubtreeIoCost);
+        var rowsPerGroup = safeOut >= 1.0 ? safeIn / safeOut : safeIn;
+        var firstCpu = (rowsPerGroup * CostConstants.StreamAggCpuPerInputRow
+                        + Math.Min(safeOut, 1.0) * CostConstants.StreamAggCpuPerOutputGroup
+                        + (hasAggregateExpressions ? rowsPerGroup * CostConstants.AggregateExprCpuPerRow : 0.0)) / dop;
+        var childFirst = childCost.Lines is not null ? childCost.Lines.InitialAtGoal(rowsPerGroup) : childCost.SubtreeCost;
+        var childLast = childCost.Lines is not null ? childCost.Lines.InitialAtGoal(0.0) : childCost.SubtreeCost;
+        var lines = OptCostLines.FromTotals(firstCpu + childFirst, cpu + childLast, 0.0, 0.0, 0.0, 0.0, safeOut, new CpuIo(cpu, 0.0));
+        var subtree = rowGoal > 0.0 ? lines.InitialAtGoal(rowGoal) : childCost.SubtreeCost + cpu;
+
+        return new OperatorCost(0.0, cpu, subtree, childCost.MemoryGrantKb, childCost.SpillIoCost, 0.0, childCost.EffectiveSubtreeIoCost, lines);
     }
 
     public static OperatorCost CostHashAggregate(
@@ -804,10 +865,41 @@ public static class OperatorCostModel
             cpu /= speedup;
         }
 
-        var subtree = childCost.SubtreeCost + cpu + spillIo;
+        var childLast = childCost.Lines is not null ? childCost.Lines.InitialAtGoal(0.0) : childCost.SubtreeCost;
+        OptCostLines lines;
+        if (opts.FlowDistinct)
+        {
+            var firstGroups = Math.Min(groups, 1.0);
+            var firstIn = Math.Min(inRows, 1.0);
+            var firstProbe = Saturate((firstIn / dop) * CostConstants.HashProbeCpuPerRow);
+            var firstBuild = Saturate((firstGroups / dop) * CostConstants.HashBuildBaseCpuPerRow);
+            var firstMatch = Saturate((firstIn / dop) * CostConstants.HashMatchCpuPerRow);
+            var firstOut = Saturate(firstGroups * CostConstants.HashOutputCpuPerRow);
+            var firstRaw = Saturate(firstOut + Saturate(Saturate(firstProbe + firstBuild) + firstMatch));
+            if (!opts.FastHash)
+            {
+                firstRaw = Saturate(firstRaw * CostConstants.HashSlowKeyCpuFactor);
+            }
+            var firstCpu = Saturate(firstRaw + CostConstants.HashStartupCpu);
+            if (opts.BatchMode)
+            {
+                var speedup = dop > 1 ? CostConstants.BatchModeCpuSpeedup : CostConstants.BatchModeSerialCpuSpeedup;
+                firstCpu /= speedup;
+            }
+            var childFirst = childCost.Lines is not null ? childCost.Lines.InitialAtGoal(firstGroups) : childCost.SubtreeCost;
+            lines = OptCostLines.FromTotals(firstCpu + childFirst, cpu + spillIo + childLast, 0.0, 0.0, 0.0, 0.0, Math.Max(1.0, groups), new CpuIo(cpu, spillIo));
+        }
+        else
+        {
+            lines = OptCostLines.FromTotals(cpu + spillIo + childLast, cpu + spillIo + childLast, 0.0, 0.0, 0.0, 0.0, Math.Max(1.0, groups), new CpuIo(cpu, spillIo));
+        }
+
+        var subtree = opts.FlowDistinct && opts.RowGoal > 0.0
+            ? lines.InitialAtGoal(opts.RowGoal)
+            : childCost.SubtreeCost + cpu + spillIo;
         var subtreeIo = childCost.EffectiveSubtreeIoCost + spillIo;
         var totalGrant = grant.DesiredKb + childCost.MemoryGrantKb;
-        return new OperatorCost(spillIo, cpu, subtree, totalGrant, childCost.SpillIoCost + spillIo, grant.DesiredKb, subtreeIo);
+        return new OperatorCost(spillIo, cpu, subtree, totalGrant, childCost.SpillIoCost + spillIo, grant.DesiredKb, subtreeIo, lines);
     }
 
     private static double HashAggregateSpillIo(double inputRows, double groups, double width, int dop, double memoryBytes)

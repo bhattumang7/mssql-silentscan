@@ -33,11 +33,12 @@ public sealed class GroupByToAggregateRule : IEngineRule
             .ToList();
         var sortKeys = EquatableList.From(gb.GroupByCols.Select(c => new ColRefSortKey(c)));
 
+        var streamRowGoal = StreamAggregateChildRowGoal(context.RequiredProperties.RowGoal, childGroup.EstimatedRows, group.EstimatedRows);
         if (!context.ForceHashGroup)
         {
             if (gb.GroupByCols.Count > 1)
             {
-                var unreqChild = context.OptimizeChild(childId, new RequiredProperties(EquatableList<ColRefSortKey>.Empty, parallel));
+                var unreqChild = context.OptimizeChild(childId, new RequiredProperties(EquatableList<ColRefSortKey>.Empty, parallel, RowGoal: streamRowGoal));
                 if (unreqChild is not null && IsOrderPermutationOfGroupBy(unreqChild.DeliveredOrder, gb.GroupByCols))
                 {
                     var permOrder = EquatableList.From(unreqChild.DeliveredOrder.Take(gb.GroupByCols.Count).ToList());
@@ -46,7 +47,8 @@ public sealed class GroupByToAggregateRule : IEngineRule
                         childGroup.EstimatedRows,
                         group.EstimatedRows,
                         gb.HasAggregateExpressions,
-                        ctx);
+                        ctx,
+                        context.RequiredProperties.RowGoal);
                     var permNode = new PhysicalPlanNode(
                         PhysicalOperatorKind.StreamAggregate,
                         $"Stream Aggregate ({string.Join(", ", gbColNames)})",
@@ -64,7 +66,7 @@ public sealed class GroupByToAggregateRule : IEngineRule
             }
 
             var streamChild = gb.GroupByCols.Count > 0 || !parallel
-                ? context.OptimizeChild(childId, new RequiredProperties(sortKeys, parallel))
+                ? context.OptimizeChild(childId, new RequiredProperties(sortKeys, parallel, RowGoal: streamRowGoal))
                 : null;
             if (streamChild is not null)
             {
@@ -73,7 +75,8 @@ public sealed class GroupByToAggregateRule : IEngineRule
                     childGroup.EstimatedRows,
                     group.EstimatedRows,
                     gb.HasAggregateExpressions,
-                    ctx);
+                    ctx,
+                    context.RequiredProperties.RowGoal);
                 var streamNode = new PhysicalPlanNode(
                     PhysicalOperatorKind.StreamAggregate,
                     $"Stream Aggregate ({string.Join(", ", gbColNames)})",
@@ -92,14 +95,21 @@ public sealed class GroupByToAggregateRule : IEngineRule
 
         if (gb.GroupByCols.Count > 0 && !context.ForceOrderGroup)
         {
-            var hashChild = context.OptimizeChild(childId, new RequiredProperties(EquatableList<ColRefSortKey>.Empty, parallel));
+            var flowDistinctGoal = !gb.HasAggregateExpressions
+                ? FlowDistinctChildRowGoal(context.RequiredProperties.RowGoal, childGroup.EstimatedRows, group.EstimatedRows)
+                : 0.0;
+            var hashChild = context.OptimizeChild(childId, new RequiredProperties(EquatableList<ColRefSortKey>.Empty, parallel, RowGoal: flowDistinctGoal));
             if (hashChild is not null)
             {
                 var batchMode = ctx.BatchModeEnabled
                     && childGroup.EstimatedRows >= CostConstants.BatchModeRowstoreThreshold
                     && Costing.EngineOperatorCostVerifier.SupportsBatchModeTypes(group.Properties.OutputCols, context.Memo.ColRefs)
                     && Costing.EngineOperatorCostVerifier.SupportsBatchModeTypes(childGroup.Properties.OutputCols, context.Memo.ColRefs);
-                var hashOpts = HashAggregateOptionsFactory.Create(gb, childGroup, group, context, batchMode);
+                var hashOpts = HashAggregateOptionsFactory.Create(gb, childGroup, group, context, batchMode) with
+                {
+                    RowGoal = context.RequiredProperties.RowGoal,
+                    FlowDistinct = !gb.HasAggregateExpressions,
+                };
                 var hashCost = OperatorCostModel.CostHashAggregate(
                     hashChild.Node.Cost,
                     childGroup.EstimatedRows,
@@ -122,6 +132,48 @@ public sealed class GroupByToAggregateRule : IEngineRule
                     new DeliveredPlan(hashNode, EquatableList<ColRefSortKey>.Empty, ColRefSet.Empty, parallel, batchMode));
             }
         }
+    }
+
+    private static double StreamAggregateChildRowGoal(double parentGoal, double childRows, double outputRows)
+    {
+        if (parentGoal <= 0.0 || childRows <= 0.0)
+        {
+            return 0.0;
+        }
+
+        var effectiveOut = Math.Min(childRows, outputRows);
+        var scale = effectiveOut >= 1.0 ? childRows / effectiveOut : childRows;
+        var childGoal = parentGoal * scale;
+        return childRows <= childGoal ? 0.0 : childGoal;
+    }
+
+    private static double FlowDistinctChildRowGoal(double parentGoal, double childRows, double outputRows)
+    {
+        var effectiveOut = Math.Min(childRows, outputRows);
+        if (parentGoal <= 0.0 || childRows <= 0.0 || effectiveOut <= 0.0 || childRows < effectiveOut)
+        {
+            return 0.0;
+        }
+
+        if (parentGoal == 1.0)
+        {
+            return 1.0;
+        }
+
+        var bMinus1 = Math.Max(0.0, effectiveOut - 1.0);
+        var aMinus1 = Math.Max(0.0, childRows - 1.0);
+        double childGoal;
+        if (bMinus1 >= 1.0 && aMinus1 >= 1.0)
+        {
+            var gMinus1 = Math.Max(0.0, parentGoal - 1.0);
+            childGoal = 1.0 + (aMinus1 / bMinus1) * gMinus1;
+        }
+        else
+        {
+            childGoal = parentGoal;
+        }
+
+        return childRows <= childGoal ? 0.0 : childGoal;
     }
 
     private static bool IsOrderPermutationOfGroupBy(

@@ -26,7 +26,13 @@ public sealed class TopToPhysicalTopRule : IEngineRule
         var group = context.Group;
         var ctx = context.CostContext with { EffectiveDop = 1 };
 
-        var childGoal = context.DisableRowGoal || top.WithTies ? 0.0 : group.EstimatedRows + (top.Offset ?? 0L);
+        var childGroup = context.Memo.GetGroup(childId);
+        var rawGoal = group.EstimatedRows + (top.Offset ?? 0L);
+        var childGoal = context.DisableRowGoal || childGroup.EstimatedRows <= rawGoal
+            ? 0.0
+            : rawGoal != 0.0 && rawGoal < 1.0
+                ? 1.0
+                : rawGoal;
         var childPlan = context.OptimizeChild(
             childId,
             new RequiredProperties(context.RequiredProperties.RequiredOrder, Parallel: false, RowGoal: childGoal));
