@@ -348,6 +348,8 @@ public sealed class OptimizerDifferentialOracleTests : IAsyncLifetime
 
         var pinnedShapes = new[]
         {
+            "SELECT o.OrderId FROM dbo.Orders o WHERE o.RegionCode = 1 AND EXISTS (SELECT 1 FROM dbo.Regions r WHERE r.RegionCode = o.RegionCode) OPTION (MAXDOP 1);",
+            "SELECT o.OrderId FROM dbo.Orders o WHERE o.RegionCode = 1 AND NOT EXISTS (SELECT 1 FROM dbo.Regions r WHERE r.RegionCode = o.RegionCode) OPTION (MAXDOP 1);",
             "SELECT o.OrderId, r.RegionName FROM dbo.Orders o LEFT OUTER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode WHERE o.RegionCode = 1 OPTION (MAXDOP 1);",
             "SELECT o.OrderId, r.RegionName FROM dbo.Orders o LEFT OUTER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode WHERE o.RegionCode = 7 OPTION (MAXDOP 1);",
             "SELECT o.OrderId, r.RegionName FROM dbo.Orders o INNER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode WHERE r.RegionCode = 3 OPTION (MAXDOP 1);",
@@ -385,8 +387,6 @@ public sealed class OptimizerDifferentialOracleTests : IAsyncLifetime
 
         foreach (var declinedSql in new[]
         {
-            "SELECT o.OrderId FROM dbo.Orders o WHERE o.RegionCode = 1 AND EXISTS (SELECT 1 FROM dbo.Regions r WHERE r.RegionCode = o.RegionCode) OPTION (MAXDOP 1);",
-            "SELECT o.OrderId FROM dbo.Orders o WHERE o.RegionCode = 1 AND NOT EXISTS (SELECT 1 FROM dbo.Regions r WHERE r.RegionCode = o.RegionCode) OPTION (MAXDOP 1);",
             "SELECT o.OrderId, r.RegionName FROM dbo.Orders o LEFT OUTER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode AND o.RegionCode = 3 OPTION (MAXDOP 1);",
         })
         {

@@ -154,15 +154,16 @@ internal static class EngineHistogramIntervalFilter
     {
         result = null;
         var isString = hist.Kind == WalkKeyKind.SortOrderString;
+        var continuous = !isString && hist.Kind == WalkKeyKind.Numeric && !hist.Discrete && IsContinuous(hist.MinKey.Value);
         if (hist.Steps.Length == 0
-            || (!isString && (hist.Kind != WalkKeyKind.Numeric || !IsIntegral(hist.MinKey.Value))))
+            || (!isString && !continuous && (hist.Kind != WalkKeyKind.Numeric || !IsIntegral(hist.MinKey.Value))))
         {
             return false;
         }
 
         foreach (var element in elements)
         {
-            if (isString ? element.Value is not SqlSortString : !IsIntegral(element.Value))
+            if (isString ? element.Value is not SqlSortString : continuous ? !IsContinuous(element.Value) : !IsIntegral(element.Value))
             {
                 return false;
             }
@@ -197,12 +198,12 @@ internal static class EngineHistogramIntervalFilter
                 return false;
             }
 
-            result = new WalkHistogram(hist.MinKey, 0.0, 0.0, 0.0, [], 0.0, 0.0, 0.0, hist.Kind);
+            result = new WalkHistogram(hist.MinKey, 0.0, 0.0, 0.0, [], 0.0, 0.0, 0.0, hist.Kind, hist.Discrete);
             return true;
         }
 
         var min = output.Min.Value;
-        result = new WalkHistogram(min.Key, min.Density, min.Distinct, min.Upper, output.Steps.ToArray(), 0.0, 0.0, 0.0, hist.Kind);
+        result = new WalkHistogram(min.Key, min.Density, min.Distinct, min.Upper, output.Steps.ToArray(), 0.0, 0.0, 0.0, hist.Kind, hist.Discrete);
         return true;
     }
 
@@ -638,7 +639,7 @@ internal static class EngineHistogramIntervalFilter
     {
         var high = stepIndex == -1 ? hist.MinKey : hist.Steps[stepIndex].Key;
         var low = stepIndex == 0 ? hist.MinKey : hist.Steps[stepIndex - 1].Key;
-        if (hist.Kind == WalkKeyKind.SortOrderString)
+        if (hist.Kind == WalkKeyKind.SortOrderString || !hist.Discrete)
         {
             return EngineHistogramJoinWalk.Clamp(offset) < 0.0 ? 0.0 : EngineHistogramJoinWalk.Clamp(offset);
         }
@@ -781,6 +782,8 @@ internal static class EngineHistogramIntervalFilter
     private static WalkKey Key(object value) => new(value, 0);
 
     private static bool IsIntegral(object value) => value is byte or short or int or long;
+
+    private static bool IsContinuous(object value) => value is decimal;
 
     private static double ToDouble(WalkKey key) => Convert.ToDouble(key.Value, CultureInfo.InvariantCulture);
 }

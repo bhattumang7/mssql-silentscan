@@ -328,7 +328,12 @@ public static class JoinCeCalculator
             if (join.Predicates.Any(p => p.Operator == ComparisonOperator.Equal
                 && IsSinglePoint(exposedStats.Constraints.GetDomain(exposedLeft ? p.LeftCol : p.RightCol))))
             {
-                throw new UnmodeledEstimateException("A semi or anti join whose exposed input is pinned to one value on the join column is not modelled.");
+                if (join.Predicates.Count != 1)
+                {
+                    throw new UnmodeledEstimateException("A semi or anti join whose exposed input is pinned to one value on a join column is not modelled for several join columns.");
+                }
+
+                return CardinalityConstants.ApplyRowFloor(exposedStats.RowCount, options.DisableOneRowFloor);
             }
         }
 
@@ -697,7 +702,7 @@ public static class JoinCeCalculator
         }
 
         IReadOnlyList<IntervalElement>? elements = null;
-        if (constrained && !TryIntervalElements(domain, out elements))
+        if (constrained && !TryIntervalElements(domain, !histogram.Discrete, out elements))
         {
             return null;
         }
@@ -747,7 +752,7 @@ public static class JoinCeCalculator
         return filtered;
     }
 
-    private static bool TryIntervalElements(ConstraintDomain domain, out IReadOnlyList<IntervalElement>? elements)
+    private static bool TryIntervalElements(ConstraintDomain domain, bool continuous, out IReadOnlyList<IntervalElement>? elements)
     {
         elements = null;
         if (domain.Intervals.Count == 0)
@@ -764,7 +769,7 @@ public static class JoinCeCalculator
                 && interval.High.IsInclusive
                 && interval.Low.NumericValue == interval.High.NumericValue)
             {
-                if (!TryIntegerBound(interval.Low, out var point))
+                if (!TryBound(interval.Low, continuous, out var point))
                 {
                     return false;
                 }
@@ -775,7 +780,7 @@ public static class JoinCeCalculator
 
             if (!interval.Low.IsNegativeInfinity)
             {
-                if (!TryIntegerBound(interval.Low, out var low))
+                if (!TryBound(interval.Low, continuous, out var low))
                 {
                     return false;
                 }
@@ -785,7 +790,7 @@ public static class JoinCeCalculator
 
             if (!interval.High.IsPositiveInfinity)
             {
-                if (!TryIntegerBound(interval.High, out var high))
+                if (!TryBound(interval.High, continuous, out var high))
                 {
                     return false;
                 }
@@ -796,6 +801,29 @@ public static class JoinCeCalculator
 
         elements = list;
         return list.Count > 0;
+    }
+
+    private static bool TryBound(ConstraintBound bound, bool continuous, out object value)
+    {
+        value = 0L;
+        if (!continuous)
+        {
+            if (!TryIntegerBound(bound, out var integral))
+            {
+                return false;
+            }
+
+            value = integral;
+            return true;
+        }
+
+        if (bound.NumericValue is not { } numeric)
+        {
+            return false;
+        }
+
+        value = numeric;
+        return true;
     }
 
     private static bool TryIntegerBound(ConstraintBound bound, out long value)

@@ -258,6 +258,15 @@ public sealed class EngineMemo
             return true;
         }
 
+        if (sourceType.Category == SqlTypeCategory.Decimal
+            && targetType.Category == SqlTypeCategory.Decimal
+            && sourceType.Precision == targetType.Precision
+            && sourceType.Scale == targetType.Scale)
+        {
+            factory = bound => bound.NumericValue is { } numeric ? new ScaConst(numeric, targetType, false) : null;
+            return true;
+        }
+
         return false;
     }
 

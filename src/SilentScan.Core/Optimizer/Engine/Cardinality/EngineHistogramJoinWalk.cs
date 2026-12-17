@@ -41,8 +41,10 @@ internal sealed class WalkHistogram
         double nullDensity,
         double nullDistinct,
         double nullDistinctUpper,
-        WalkKeyKind kind)
+        WalkKeyKind kind,
+        bool discrete = true)
     {
+        Discrete = discrete;
         MinKey = minKey;
         MinDensity = minDensity;
         MinDistinct = minDistinct;
@@ -84,6 +86,8 @@ internal sealed class WalkHistogram
 
     public WalkKeyKind Kind { get; }
 
+    public bool Discrete { get; }
+
     public double TotalRows { get; }
 
     public double TotalDistinct { get; }
@@ -92,7 +96,7 @@ internal sealed class WalkHistogram
 
     public WalkHistogram WithoutNulls() =>
         NullRows > 0.0
-            ? new WalkHistogram(MinKey, MinDensity, MinDistinct, MinDistinctUpper, Steps, 0.0, 0.0, 0.0, Kind)
+            ? new WalkHistogram(MinKey, MinDensity, MinDistinct, MinDistinctUpper, Steps, 0.0, 0.0, 0.0, Kind, Discrete)
             : this;
 
     public WalkHistogram? Munged(double probability)
@@ -129,7 +133,7 @@ internal sealed class WalkHistogram
             return null;
         }
 
-        return new WalkHistogram(MinKey, minDensity, minDistinct, minDistinctUpper, munged, nullDensity, nullDistinct, nullDistinctUpper, Kind);
+        return new WalkHistogram(MinKey, minDensity, minDistinct, minDistinctUpper, munged, nullDensity, nullDistinct, nullDistinctUpper, Kind, Discrete);
     }
 
     private static (double Density, double Distinct, double DistinctUpper) MungeValueStats(
@@ -260,8 +264,14 @@ internal sealed class WalkHistogram
             nullRows,
             nullRows > 0.0 ? 1.0 : 0.0,
             nullRows > 0.0 ? 1.0 : 0.0,
-            kind);
+            kind,
+            IsDiscreteType(type!));
     }
+
+    private static bool IsDiscreteType(SqlType type) =>
+        type.Category is SqlTypeCategory.TinyInt or SqlTypeCategory.SmallInt or SqlTypeCategory.Int or SqlTypeCategory.BigInt
+        || (type.Category == SqlTypeCategory.Decimal && (type.Scale ?? 0) == 0)
+        || type.Category is not (SqlTypeCategory.Decimal or SqlTypeCategory.Float or SqlTypeCategory.Real or SqlTypeCategory.Money or SqlTypeCategory.SmallMoney);
 
     private static bool IsNumericKey(object value) =>
         value is byte or short or int or long or decimal or double or float or DateTime or TimeSpan;
