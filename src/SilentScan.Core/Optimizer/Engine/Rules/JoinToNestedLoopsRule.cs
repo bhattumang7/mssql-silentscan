@@ -56,7 +56,7 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
         var outerOrderReq = canPushOrderToOuter
             ? context.RequiredProperties.RequiredOrder
             : EquatableList<ColRefSortKey>.Empty;
-        var singleOuterRow = leftGroup.EstimatedRows == 1.0;
+        var singleOuterRow = Math.Abs(leftGroup.EstimatedRows - 1.0) < 1e-12;
         var useBroadcast = parallel && singleOuterRow && join.Kind is not (JoinKind.RightOuter or JoinKind.FullOuter);
         var outerReq = new RequiredProperties(outerOrderReq, parallel && !useBroadcast, rowGoal);
         var outerPlan = context.OptimizeChild(leftId, outerReq);

@@ -52,7 +52,6 @@ public sealed class JoinToMergeJoinRule : IEngineRule
         var ctx = parallel ? context.CostContext : context.CostContext with { EffectiveDop = 1 };
 
         var leftEqCols = ColRefSet.From(eqPreds.Select(p => p.LeftCol));
-        var rightEqCols = ColRefSet.From(eqPreds.Select(p => p.RightCol));
         var isManyToMany = !leftGroup.Properties.HasUniqueKey(leftEqCols);
         var leftDistinct = GroupByAndSetOpCeCalculator.EstimateGroupBy(
             leftGroup.Stats, eqPreds.Select(p => p.LeftCol).Distinct().ToList(), false, context.CeOptions).EstimatedRows;

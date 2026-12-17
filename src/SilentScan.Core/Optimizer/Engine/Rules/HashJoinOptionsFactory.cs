@@ -54,38 +54,66 @@ internal static class HashJoinOptionsFactory
 
         var lScale = leftGroup.Stats.RowCount / Math.Max(1.0, leftGroup.Stats.BaseRowCount);
         var rScale = rightGroup.Stats.RowCount / Math.Max(1.0, rightGroup.Stats.BaseRowCount);
-        var rLookup = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
-        foreach (var step in rStat.HistogramSteps)
-        {
-            if (step.EqualRows > 0.0 && Convert.ToString(step.RangeHighKey, System.Globalization.CultureInfo.InvariantCulture) is { } rKey)
-            {
-                rLookup[rKey] = step.EqualRows * rScale;
-            }
-        }
+        var rLookup = BuildStepFrequencyLookup(rStat.HistogramSteps, rScale);
 
         var pairs = new List<FrequentValuePair>();
         var lThreshold = frequentThreshold * Math.Max(1.0, leftGroup.Stats.RowCount);
         var rThreshold = frequentThreshold * Math.Max(1.0, rightGroup.Stats.RowCount);
         foreach (var step in lStat.HistogramSteps)
         {
-            if (step.EqualRows <= 0.0 || Convert.ToString(step.RangeHighKey, System.Globalization.CultureInfo.InvariantCulture) is not { } lKey)
+            if (TryBuildFrequentPair(step, lScale, lThreshold, rThreshold, rLookup, out var pair))
             {
-                continue;
-            }
-
-            var bFreq = step.EqualRows * lScale;
-            if (!rLookup.TryGetValue(lKey, out var pFreq) || pFreq <= 0.0)
-            {
-                continue;
-            }
-
-            if (bFreq >= lThreshold || pFreq >= rThreshold)
-            {
-                pairs.Add(new FrequentValuePair(bFreq, pFreq));
+                pairs.Add(pair);
             }
         }
 
         return pairs.Count > 0 ? pairs : null;
+    }
+
+    private static Dictionary<string, double> BuildStepFrequencyLookup(
+        IReadOnlyList<Catalog.CatalogHistogramStep> steps,
+        double scale)
+    {
+        var lookup = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+        foreach (var step in steps)
+        {
+            if (step.EqualRows > 0.0 && Convert.ToString(step.RangeHighKey, System.Globalization.CultureInfo.InvariantCulture) is { } key)
+            {
+                lookup[key] = step.EqualRows * scale;
+            }
+        }
+
+        return lookup;
+    }
+
+    private static bool TryBuildFrequentPair(
+        Catalog.CatalogHistogramStep step,
+        double lScale,
+        double lThreshold,
+        double rThreshold,
+        Dictionary<string, double> rLookup,
+        out FrequentValuePair pair)
+    {
+        pair = default;
+        if (step.EqualRows <= 0.0
+            || Convert.ToString(step.RangeHighKey, System.Globalization.CultureInfo.InvariantCulture) is not { } lKey)
+        {
+            return false;
+        }
+
+        var bFreq = step.EqualRows * lScale;
+        if (!rLookup.TryGetValue(lKey, out var pFreq) || pFreq <= 0.0)
+        {
+            return false;
+        }
+
+        if (bFreq < lThreshold && pFreq < rThreshold)
+        {
+            return false;
+        }
+
+        pair = new FrequentValuePair(bFreq, pFreq);
+        return true;
     }
 
     private static double? RecordWidth(EngineGroup group, ColRefTable colRefs)

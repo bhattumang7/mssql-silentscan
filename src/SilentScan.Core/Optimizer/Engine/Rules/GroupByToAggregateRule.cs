@@ -155,7 +155,7 @@ public sealed class GroupByToAggregateRule : IEngineRule
             return 0.0;
         }
 
-        if (parentGoal == 1.0)
+        if (Math.Abs(parentGoal - 1.0) < 1e-12)
         {
             return 1.0;
         }
