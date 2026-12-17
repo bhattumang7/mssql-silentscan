@@ -158,6 +158,7 @@ public static class ReadableScanReportWriter
         blocks.AddRange(ForXmlPathMissingOrder(report, headingLevel, pathBase));
         blocks.AddRange(JsonArrayAggMissingOrder(report, headingLevel, pathBase));
         blocks.AddRange(JsonObjectDuplicateKey(report, headingLevel, pathBase));
+        blocks.AddRange(JsonObjectKeyNotSupported(report, headingLevel, pathBase));
         blocks.AddRange(JsonReturningFloatRounded(report, headingLevel, pathBase));
         blocks.AddRange(EditDistanceCappedComparison(report, headingLevel, pathBase));
         blocks.AddRange(UnistrUnpairedSurrogate(report, headingLevel, pathBase));
@@ -235,6 +236,7 @@ public static class ReadableScanReportWriter
         AddCount(counts, "FOR XML PATH concatenation with no ORDER BY", report.Find<ForXmlPathMissingOrderFinding>(nameof(ForXmlPathMissingOrderScanner)).Count);
         AddCount(counts, "JSON_ARRAYAGG with no ORDER BY", report.Find<JsonArrayAggMissingOrderFinding>(nameof(JsonArrayAggMissingOrderScanner)).Count);
         AddCount(counts, "JSON_OBJECT with a repeated literal key", report.Find<JsonObjectDuplicateKeyFinding>(nameof(JsonObjectDuplicateKeyScanner)).Count);
+        AddCount(counts, "JSON_OBJECT RETURNING json with an unsupported key type", report.Find<JsonObjectKeyNotSupportedFinding>(nameof(JsonObjectKeyNotSupportedScanner)).Count);
         AddCount(counts, "JSON constructor storing a float as numeric(38,10)", report.Find<JsonReturningFloatRoundedFinding>(nameof(JsonReturningFloatRoundedScanner)).Count);
         AddCount(counts, "EDIT_DISTANCE compared with a value above its own max_distance", report.Find<EditDistanceCappedComparisonFinding>(nameof(EditDistanceCappedComparisonScanner)).Count);
         AddCount(counts, "UNISTR escape with an unpaired surrogate", report.Find<UnistrUnpairedSurrogateFinding>(nameof(UnistrUnpairedSurrogateScanner)).Count);
@@ -1659,6 +1661,29 @@ public static class ReadableScanReportWriter
             {
                 Where(f.SourcePath, f.Line, dynamicSqlCallSite: DynamicSqlCallSiteOf(f), pathBase, f.Confidence),
                 f.DuplicateKey,
+            })]);
+    }
+
+    private static IEnumerable<ReadableBlock> JsonObjectKeyNotSupported(ScanReport report, int level, string? pathBase)
+    {
+        var findings = report.Find<JsonObjectKeyNotSupportedFinding>(nameof(JsonObjectKeyNotSupportedScanner));
+        if (findings.Count == 0)
+        {
+            yield break;
+        }
+
+        yield return new ReadableBlock.Heading(level, $"JSON_OBJECT RETURNING json with an unsupported key type ({findings.Count})");
+        yield return new ReadableBlock.Paragraph(
+            "A JSON_OBJECT call with RETURNING json whose key is a char, nchar, binary, varbinary, money, smallmoney, uniqueidentifier or xml value. The json constructor does not support those key types and writes the literal key \"KeyNotSupported\" instead of the key value, with no error.");
+
+        yield return new ReadableBlock.Paragraph(RuleDocSite.Url(SarifRuleCatalog.JsonObjectKeyNotSupportedRuleId));
+        yield return new ReadableBlock.Table(
+            [WhereHeader, "Key", "Type"],
+            [.. findings.Select(f => new List<string>
+            {
+                Where(f.SourcePath, f.Line, dynamicSqlCallSite: DynamicSqlCallSiteOf(f), pathBase, f.Confidence),
+                f.KeyText,
+                f.KeyType,
             })]);
     }
 

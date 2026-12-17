@@ -167,6 +167,15 @@ internal sealed class JsonObjectDuplicateKeyRule : IPerFileRule
     public IReadOnlyList<IFinding> HarvestFindings(SqlParseResult parseResult, RuleContext context, object? state, IModuleRule moduleRule) => JsonObjectDuplicateKeyScanner.Harvest((JsonObjectDuplicateKeyScanner.Rule)moduleRule);
 }
 
+internal sealed class JsonObjectKeyNotSupportedRule : IPerFileRule
+{
+    public string Id => "JsonObjectKeyNotSupportedScanner";
+    public DynamicSqlApplicability DynamicSql => DynamicSqlApplicability.Always;
+    public IReadOnlyList<IFinding> Scan(SqlParseResult parseResult, RuleContext context, object? state) => JsonObjectKeyNotSupportedScanner.Scan(parseResult, context.Catalog);
+    public IModuleRule CreateModuleRule(SqlParseResult parseResult, RuleContext context, object? state) => JsonObjectKeyNotSupportedScanner.CreateRule(parseResult.SourcePath, context.Catalog);
+    public IReadOnlyList<IFinding> HarvestFindings(SqlParseResult parseResult, RuleContext context, object? state, IModuleRule moduleRule) => JsonObjectKeyNotSupportedScanner.Harvest((JsonObjectKeyNotSupportedScanner.Rule)moduleRule);
+}
+
 internal sealed class JsonReturningFloatRoundedRule : IPerFileRule
 {
     public string Id => "JsonReturningFloatRoundedScanner";

@@ -69,6 +69,7 @@ public static class TestScanReports
         IReadOnlyList<ForXmlPathMissingOrderFinding>? ForXmlPathMissingOrderFindings = null,
         IReadOnlyList<JsonArrayAggMissingOrderFinding>? JsonArrayAggMissingOrderFindings = null,
         IReadOnlyList<JsonObjectDuplicateKeyFinding>? JsonObjectDuplicateKeyFindings = null,
+        IReadOnlyList<JsonObjectKeyNotSupportedFinding>? JsonObjectKeyNotSupportedFindings = null,
         IReadOnlyList<EditDistanceCappedComparisonFinding>? EditDistanceCappedComparisonFindings = null,
         IReadOnlyList<UnistrUnpairedSurrogateFinding>? UnistrUnpairedSurrogateFindings = null,
         IReadOnlyList<RegexpReplaceBackreferenceFinding>? RegexpReplaceBackreferenceFindings = null,
@@ -156,6 +157,7 @@ public static class TestScanReports
         Set("ForXmlPathMissingOrderScanner", ForXmlPathMissingOrderFindings);
         Set("JsonArrayAggMissingOrderScanner", JsonArrayAggMissingOrderFindings);
         Set("JsonObjectDuplicateKeyScanner", JsonObjectDuplicateKeyFindings);
+        Set("JsonObjectKeyNotSupportedScanner", JsonObjectKeyNotSupportedFindings);
         Set("UnistrUnpairedSurrogateScanner", UnistrUnpairedSurrogateFindings);
         Set("EditDistanceCappedComparisonScanner", EditDistanceCappedComparisonFindings);
         Set("RegexpReplaceBackreferenceScanner", RegexpReplaceBackreferenceFindings);
