@@ -209,27 +209,28 @@ public static class ValueDomainAnalyzer
         return ValueDomainInfo.Unknown(c.Type, canBeNull: false);
     }
 
-    private static ValueDomainInfo AnalyzeIntrinsic(ScaIntrinsic fn, ColRefTable colRefs, ConstraintProperty? constraints)
+    private static int? LengthArgumentIndex(ScaIntrinsic fn)
     {
-        if ((fn.FunctionName.Equals("LEFT", StringComparison.OrdinalIgnoreCase)
-                || fn.FunctionName.Equals("RIGHT", StringComparison.OrdinalIgnoreCase))
-            && fn.Arguments.Count == 2
-            && fn.Arguments[1] is ScaConst { Value: long or int } lenConst)
+        if (fn.Arguments.Count == 2
+            && (fn.FunctionName.Equals("LEFT", StringComparison.OrdinalIgnoreCase) || fn.FunctionName.Equals("RIGHT", StringComparison.OrdinalIgnoreCase)))
         {
-            var src = Analyze(fn.Arguments[0], colRefs, constraints);
-            var bound = Convert.ToInt32(lenConst.Value, CultureInfo.InvariantCulture);
-            var maxLen = src.MaxCharLength.HasValue ? Math.Min(src.MaxCharLength.Value, Math.Max(0, bound)) : Math.Max(0, bound);
-            return src with { MaxCharLength = maxLen };
+            return 1;
         }
 
-        if (fn.FunctionName.Equals("SUBSTRING", StringComparison.OrdinalIgnoreCase)
-            && fn.Arguments.Count == 3
-            && fn.Arguments[2] is ScaConst { Value: long or int } subLenConst)
+        return fn.Arguments.Count == 3 && fn.FunctionName.Equals("SUBSTRING", StringComparison.OrdinalIgnoreCase) ? 2 : null;
+    }
+
+    private static ValueDomainInfo Truncated(ValueDomainInfo source, ScaConst length)
+    {
+        var bound = Math.Max(0, Convert.ToInt32(length.Value, CultureInfo.InvariantCulture));
+        return source with { MaxCharLength = source.MaxCharLength.HasValue ? Math.Min(source.MaxCharLength.Value, bound) : bound };
+    }
+
+    private static ValueDomainInfo AnalyzeIntrinsic(ScaIntrinsic fn, ColRefTable colRefs, ConstraintProperty? constraints)
+    {
+        if (LengthArgumentIndex(fn) is { } index && fn.Arguments[index] is ScaConst { Value: long or int } lenConst)
         {
-            var src = Analyze(fn.Arguments[0], colRefs, constraints);
-            var bound = Convert.ToInt32(subLenConst.Value, CultureInfo.InvariantCulture);
-            var maxLen = src.MaxCharLength.HasValue ? Math.Min(src.MaxCharLength.Value, Math.Max(0, bound)) : Math.Max(0, bound);
-            return src with { MaxCharLength = maxLen };
+            return Truncated(Analyze(fn.Arguments[0], colRefs, constraints), lenConst);
         }
 
         if (fn.FunctionName.Equals("ISNULL", StringComparison.OrdinalIgnoreCase) && fn.Arguments.Count == 2)

@@ -1,0 +1,88 @@
+---
+title: "Argument Type Mismatch - SilentScan rules"
+description: "A real EXEC call site passes a caller-side variable whose declared type risks silent data loss against the callee's own declared parameter type - an assignment-shaped conversion at parameter marshalling, not a predicate, classified the same way an INSERT/UPDATE assignment's silent data loss is."
+---
+
+[SilentScan](../index.md) / [All rules](../rules.md) / [Triggers &amp; cross-module calls](../rules.md#cross-module)
+
+# Argument Type Mismatch
+
+`silentscan/call-graph/argument-type-mismatch`
+
+A medium-confidence or low-confidence finding of this same rule links here too - only the finding's certainty differs, not the underlying issue.
+
+## Why is this an issue?
+
+A real EXEC call site passes a caller-side variable whose declared type risks silent data loss against the callee's own declared parameter type - an assignment-shaped conversion at parameter marshalling, not a predicate, classified the same way an INSERT/UPDATE assignment's silent data loss is. Fires when argument longer than the callee parameter. Never fires when argument fits the callee parameter.
+
+This rule follows the actual call graph, not just a single procedure's own declaration: it resolves a real `EXEC dbo.SomeProc @arg = @callerVariable` call site, looks up the caller's own declared type for `@callerVariable`, and compares it against the callee's declared parameter type from `sys.parameters`. When the caller's type risks losing information on the way in - a DECIMAL variable with more fractional digits than the parameter's declared scale, a string variable longer than the parameter's declared length - the value is silently narrowed or truncated during parameter marshalling, before the procedure body ever runs a single statement. No error is raised for an implicit narrowing conversion at parameter binding; the procedure simply receives a value that's already lost precision, scale, or characters relative to what the caller thought it was passing.
+
+This is classified the same way an INSERT or UPDATE assignment's silent data loss is, because the underlying mechanism is identical - it's an assignment, not a predicate. A parameter binding at a call site is SQL Server implicitly converting a source value to a target's declared type and assigning it, exactly like an INSERT column list assigning expressions to column types; the fact that the assignment happens at a procedure boundary rather than inside a DML statement doesn't change the mechanism, only where in the code the loss happens - which is also why it's easy to miss in review, since neither the caller's variable declaration nor the callee's parameter declaration looks wrong in isolation, only the pairing across the call site does.
+
+The same assignment happens in reverse for an OUTPUT parameter: at the end of the call, SQL Server implicitly converts the callee's own final parameter value to the caller-side variable's declared type and assigns it back. A narrower caller-side variable loses information at that point exactly as it would on the way in - the direction is reported on each finding so it's clear which side of the call is silently narrowing.
+
+## How can I fix it?
+
+### A wider caller variable silently rounded at the call site
+
+**Noncompliant code example**
+
+```sql
+CREATE PROCEDURE dbo.usp_ApplyDiscount
+    @DiscountRate DECIMAL(9,2)
+AS
+BEGIN
+    UPDATE dbo.Products SET Price = Price * (1 - @DiscountRate);
+END;
+GO
+
+-- Caller:
+DECLARE @rate DECIMAL(9,4) = 0.1567;
+EXEC dbo.usp_ApplyDiscount @DiscountRate = @rate;
+```
+
+@rate holds 0.1567, but the DECIMAL(9,2) parameter can only carry two fractional digits - the value is silently rounded to 0.16 at the call boundary before the procedure body ever runs, and the mismatch is invisible unless the two declarations are compared side by side.
+
+**Compliant solution**
+
+```sql
+-- Caller:
+DECLARE @rate DECIMAL(9,2) = 0.16;
+EXEC dbo.usp_ApplyDiscount @DiscountRate = @rate;
+```
+
+The caller's variable now matches the parameter's declared type and scale exactly - the value crosses the call boundary with no implicit narrowing conversion.
+
+### An OUTPUT parameter's final value silently rounded on the way back
+
+**Noncompliant code example**
+
+```sql
+CREATE PROCEDURE dbo.usp_ComputeTax
+    @Tax DECIMAL(10,4) OUTPUT
+AS
+BEGIN
+    SET @Tax = 12.3456;
+END;
+GO
+
+-- Caller:
+DECLARE @tax DECIMAL(4,1);
+EXEC dbo.usp_ComputeTax @Tax = @tax OUTPUT;
+```
+
+@usp\_ComputeTax computes a DECIMAL(10,4) result, but @tax can only hold one fractional digit - the value is silently rounded when SQL Server copies the callee's final parameter value back into @tax at the end of the call, not when @usp\_ComputeTax itself runs.
+
+**Compliant solution**
+
+```sql
+-- Caller:
+DECLARE @tax DECIMAL(10,4);
+EXEC dbo.usp_ComputeTax @Tax = @tax OUTPUT;
+```
+
+@tax now matches the OUTPUT parameter's declared type and scale exactly - the final value crosses back over the call boundary with no implicit narrowing conversion.
+
+---
+
+Generated by `silentscan rules-doc` from RuleCatalog/RuleDocs - do not hand-edit.

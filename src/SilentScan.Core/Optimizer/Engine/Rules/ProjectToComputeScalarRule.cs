@@ -19,20 +19,8 @@ public sealed class ProjectToComputeScalarRule : IEngineRule
     public bool Matches(EngineGroupExpr expr, EngineRuleContext context) =>
         expr.Op is RelProject && expr.ChildGroupIds.Count == 1;
 
-    public IEnumerable<EngineSubstitute> Apply(EngineGroupExpr expr, EngineRuleContext context)
+    private static (Dictionary<ColRefId, ColRefId> AliasToSource, Dictionary<ColRefId, List<ColRefId>> SourceToTargets, HashSet<ColRefId> OverwrittenNonIdentity) ClassifyAssignments(RelProject proj)
     {
-        var proj = (RelProject)expr.Op;
-        if (proj.Assignments.Count == 0)
-        {
-            var passPlan = context.OptimizeChild(expr.ChildGroupIds[0], context.RequiredProperties);
-            if (passPlan is not null)
-            {
-                yield return EngineSubstitute.FromPhysical(passPlan);
-            }
-
-            yield break;
-        }
-
         var aliasToSource = new Dictionary<ColRefId, ColRefId>();
         var sourceToTargets = new Dictionary<ColRefId, List<ColRefId>>();
         var overwrittenNonIdentity = new HashSet<ColRefId>();
@@ -54,6 +42,25 @@ public sealed class ProjectToComputeScalarRule : IEngineRule
                 overwrittenNonIdentity.Add(assignment.OutputCol);
             }
         }
+
+        return (aliasToSource, sourceToTargets, overwrittenNonIdentity);
+    }
+
+    public IEnumerable<EngineSubstitute> Apply(EngineGroupExpr expr, EngineRuleContext context)
+    {
+        var proj = (RelProject)expr.Op;
+        if (proj.Assignments.Count == 0)
+        {
+            var passPlan = context.OptimizeChild(expr.ChildGroupIds[0], context.RequiredProperties);
+            if (passPlan is not null)
+            {
+                yield return EngineSubstitute.FromPhysical(passPlan);
+            }
+
+            yield break;
+        }
+
+        var (aliasToSource, sourceToTargets, overwrittenNonIdentity) = ClassifyAssignments(proj);
 
         var mappedReqOrder = RemapRequiredOrder(
             context.RequiredProperties.RequiredOrder,

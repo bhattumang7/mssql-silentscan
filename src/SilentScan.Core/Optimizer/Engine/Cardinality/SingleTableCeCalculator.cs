@@ -29,7 +29,7 @@ public static class SingleTableCeCalculator
         var selectivity = EvaluateConjunctList(inputStats, normalized.Conjuncts, colRefs, options);
         var estRows = CardinalityConstants.ApplyRowFloor(inputStats.RowCount * selectivity, options.DisableOneRowFloor);
         var predConstraints = ConstraintProperty.ExtractFromScalar(predicate, equivalences);
-        return (estRows, inputStats.ScaleRows(estRows, predConstraints, byFilter: true, parameterBound: ParameterBoundColumnsOf(predicate)));
+        return (estRows, inputStats.ScaleRowsForFilter(estRows, predConstraints, predicate.UsedColRefs(), options, ParameterBoundColumnsOf(predicate)));
     }
 
     private static HashSet<ColRefId> ParameterBoundColumnsOf(ScalarOp predicate)
@@ -783,6 +783,30 @@ public static class SingleTableCeCalculator
         }
     }
 
+    private static double EvaluateBoundedInterval(
+        EngineStatsState stats,
+        ColRefId colRef,
+        FilterCardinalityEstimator.ScalarInterval iv,
+        ColRefTable colRefs,
+        CardinalityModelOptions options)
+    {
+        var low = iv.Low!;
+        var high = iv.High!;
+        if (iv.LowInclusive && iv.HighInclusive)
+        {
+            return HistogramEvaluator.IsSameKey(low, high)
+                ? EvaluateComparison(stats, colRef, new ComparisonTerm(ComparisonOperator.Equal, low, false), colRefs, options)
+                : EvaluateBetween(stats, colRef, low, high, isNot: false, colRefs, options);
+        }
+
+        if (stats.ColumnStats.TryGetValue(colRef, out var info) && info.LeadingStats is { } stat)
+        {
+            return EngineHistogramCalculator.EvaluateInterval(stat, low, iv.LowInclusive, high, iv.HighInclusive, stats.BaseRowCount, options, ColumnTypeOf(info));
+        }
+
+        return CardinalityConstants.SelectivityGreaterThan * CardinalityConstants.SelectivityGreaterThan;
+    }
+
     private static double EvaluateInterval(
         EngineStatsState stats,
         ColRefId colRef,
@@ -792,22 +816,7 @@ public static class SingleTableCeCalculator
     {
         if (iv.Low is not null && iv.High is not null)
         {
-            if (HistogramEvaluator.IsSameKey(iv.Low, iv.High) && iv.LowInclusive && iv.HighInclusive)
-            {
-                return EvaluateComparison(stats, colRef, new ComparisonTerm(ComparisonOperator.Equal, iv.Low, false), colRefs, options);
-            }
-
-            if (iv.LowInclusive && iv.HighInclusive)
-            {
-                return EvaluateBetween(stats, colRef, iv.Low, iv.High, isNot: false, colRefs, options);
-            }
-
-            if (stats.ColumnStats.TryGetValue(colRef, out var info) && info.LeadingStats is { } stat)
-            {
-                return EngineHistogramCalculator.EvaluateInterval(stat, iv.Low, iv.LowInclusive, iv.High, iv.HighInclusive, stats.BaseRowCount, options, ColumnTypeOf(info));
-            }
-
-            return CardinalityConstants.SelectivityGreaterThan * CardinalityConstants.SelectivityGreaterThan;
+            return EvaluateBoundedInterval(stats, colRef, iv, colRefs, options);
         }
 
         if (iv.Low is not null)
@@ -837,7 +846,12 @@ public static class SingleTableCeCalculator
     {
         if (stats.NullExtendedColumns.Contains(colRef))
         {
-            throw new UnmodeledEstimateException("A null test on a column that an outer join null-extends is not modelled.");
+            if (!stats.KeyedNullExtendedColumns.Contains(colRef) || !stats.ColumnStats.TryGetValue(colRef, out var extendedInfo))
+            {
+                throw new UnmodeledEstimateException("A null test on a column that an outer join null-extends is not modelled.");
+            }
+
+            return isNotNull ? 1.0 - extendedInfo.NullFraction : extendedInfo.NullFraction;
         }
 
         if (!stats.ColumnStats.TryGetValue(colRef, out var info))

@@ -13,7 +13,7 @@ public static class RulesDocCommand
         var outputOption = new Option<string>("--output")
         {
             Description = outputOptionDescription,
-            DefaultValueFactory = _ => "docs/rules.html",
+            DefaultValueFactory = _ => "docs/rules.md",
         };
 
         var rulesDirOption = new Option<string>("--rules-dir")
@@ -22,8 +22,8 @@ public static class RulesDocCommand
             DefaultValueFactory = _ => "docs/rules",
         };
 
-        var description = "Regenerate docs/rules.html and docs/rules/*.html from RuleCatalog.\n\nOptions:\n"
-            + $"  --output <output> (default: docs/rules.html) - {outputOptionDescription}\n"
+        var description = "Regenerate docs/rules.md and docs/rules/*.md from RuleCatalog.\n\nOptions:\n"
+            + $"  --output <output> (default: docs/rules.md) - {outputOptionDescription}\n"
             + $"  --rules-dir <rules-dir> (default: docs/rules) - {rulesDirOptionDescription}";
 
         var command = new Command("rules-doc", description)

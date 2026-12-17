@@ -34,6 +34,17 @@ internal static class DateAddArithmetic
         _ => false,
     };
 
+    private static bool LeavesSmallDateTimeUnchanged(long amount, long unit, long distance) =>
+        unit >= NanosecondsPerSecond / 1000
+        && SmallDateTimeMinuteUnchanged(amount * (unit / (NanosecondsPerSecond / 1000)));
+
+    private static bool RoundsAway(int scale, long amount, long roundedNs) => scale switch
+    {
+        7 => roundedNs == 0,
+        >= 0 and <= 6 => roundedNs < HalfStep(scale) || (amount < 0 && roundedNs == HalfStep(scale)),
+        _ => false,
+    };
+
     public static bool LeavesTheValueUnchanged(string part, long amount, SqlType dateType)
     {
         if (amount == 0 || NanosecondsPer(part) is not { } unit)
@@ -52,15 +63,9 @@ internal static class DateAddArithmetic
         return dateType.Category switch
         {
             SqlTypeCategory.DateTime => unit == NanosecondsPerSecond / 1000 && Math.Abs(amount) == 1,
-            SqlTypeCategory.SmallDateTime => unit >= NanosecondsPerSecond / 1000
-                && SmallDateTimeMinuteUnchanged(amount * (unit / (NanosecondsPerSecond / 1000))),
+            SqlTypeCategory.SmallDateTime => LeavesSmallDateTimeUnchanged(amount, unit, distance),
             SqlTypeCategory.Time or SqlTypeCategory.DateTime2 or SqlTypeCategory.DateTimeOffset =>
-                (dateType.Scale ?? 7) switch
-                {
-                    7 => roundedNs == 0,
-                    var scale and >= 0 and <= 6 => roundedNs < HalfStep(scale) || (amount < 0 && roundedNs == HalfStep(scale)),
-                    _ => false,
-                },
+                RoundsAway(dateType.Scale ?? 7, amount, roundedNs),
             _ => false,
         };
     }

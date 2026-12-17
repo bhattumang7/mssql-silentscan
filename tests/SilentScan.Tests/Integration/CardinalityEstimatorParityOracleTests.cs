@@ -460,6 +460,54 @@ public sealed class CardinalityEstimatorParityOracleTests : IAsyncLifetime
         Assert.InRange(ourBtwRows, serverBtwRows * 0.90, serverBtwRows * 1.10);
     }
 
+    [Fact]
+    public async Task FilterThenGroupByOnSkewedColumn_MatchesSqlServer2025()
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            CREATE TABLE dbo.FgbSkew (Id INT NOT NULL PRIMARY KEY CLUSTERED, A INT NOT NULL, C INT NOT NULL);
+            GO
+            WITH N AS (SELECT TOP (40000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+            INSERT INTO dbo.FgbSkew
+            SELECT n,
+                   (n * 7) % 40000,
+                   CASE WHEN n % 10 < 5 THEN n % 5
+                        WHEN n % 10 < 8 THEN 5 + n % 50
+                        ELSE 100 + (n * 7919) % 6000 END
+            FROM N;
+            GO
+            CREATE STATISTICS ST_FgbSkew_A ON dbo.FgbSkew (A) WITH FULLSCAN;
+            CREATE STATISTICS ST_FgbSkew_C ON dbo.FgbSkew (C) WITH FULLSCAN;
+            """,
+            _databaseName);
+
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var opts = CardinalityModelOptions.New(170);
+
+        const string sql = "SELECT C FROM dbo.FgbSkew WHERE A < 8000 GROUP BY C OPTION (RECOMPILE);";
+        var serverRows = await GetShowplanStatementEstimateRowsAsync(connStr, sql);
+        var bound = SqlAlgebrizer.Bind(Assert.IsType<Microsoft.SqlServer.TransactSql.ScriptDom.SelectStatement>(((Microsoft.SqlServer.TransactSql.ScriptDom.TSqlScript)SqlScriptParser.ParseText("fg.sql", sql).Fragment!).Batches[0].Statements[0]), catalog);
+        RelGroupBy? gb = null;
+        RelOp cur = bound.Root;
+        while (gb is null && cur is RelProject p)
+        {
+            gb = p.Child as RelGroupBy;
+            cur = p.Child;
+        }
+
+        Assert.NotNull(gb);
+        var sel = Assert.IsType<RelSelect>(gb!.Child);
+        var get = Assert.IsType<RelGet>(sel.Child);
+        var (_, filtered) = SingleTableCeCalculator.EstimateSelect(
+            EngineStatsState.FromTable(get.Table, get.ColumnBindings, bound.ColRefs, catalog, opts),
+            sel.Predicate,
+            bound.ColRefs,
+            opts);
+        var (ourRows, _) = GroupByAndSetOpCeCalculator.EstimateGroupBy(filtered, gb.GroupByCols, gb.HasGroupingSets, opts);
+        Assert.InRange(ourRows, serverRows * 0.97, serverRows * 1.03);
+    }
+
     internal static async Task<double> GetShowplanStatementEstimateRowsAsync(string connectionString, string sql)
     {
         await using var connection = new SqlConnection(connectionString);

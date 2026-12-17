@@ -14,6 +14,14 @@ public static partial class WriteLossClassifier
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
     }
 
+    private static bool IsBinaryOrFixedSizeTruncation(SqlType target, SqlType source, Literal? literal, ScalarExpression? sourceExpression) =>
+        IsRowVersionCutToSmallNumber(target, source)
+        || IsLongTextCutToGuid(target, literal)
+        || (target.Category == SqlTypeCategory.Bit && source.IsBinaryFamily && (source.IsMax || source.Length > 1) && literal is null)
+        || IsBinaryTruncationOfFixedSizeValue(target, source, literal, IsNegated(sourceExpression))
+        || IsFixedSizeTruncationOfBinaryValue(target, source, literal)
+        || IsIntegerTooLongForString(target, source, literal, IsNegated(sourceExpression));
+
     public static Predicates.WriteLossKind? Classify(
         SqlType? target, SqlType? source, ScalarExpression? sourceExpression, bool isVariableTarget,
         Func<ScalarExpression, SqlType?>? operandType = null, Collation? defaultCollation = null, int? compatibilityLevel = null) =>
@@ -98,12 +106,7 @@ public static partial class WriteLossClassifier
     private static bool IsLengthTruncation(
         SqlType collated, SqlType effectiveSource, Literal? literal, ScalarExpression? sourceExpression, bool isVariableTarget,
         Func<ScalarExpression, SqlType?>? effectiveOperandType) =>
-        IsRowVersionCutToSmallNumber(collated, effectiveSource)
-        || IsLongTextCutToGuid(collated, literal)
-        || collated.Category == SqlTypeCategory.Bit && effectiveSource.IsBinaryFamily && (effectiveSource.IsMax || effectiveSource.Length > 1) && literal is null
-        || IsBinaryTruncationOfFixedSizeValue(collated, effectiveSource, literal, IsNegated(sourceExpression))
-        || IsFixedSizeTruncationOfBinaryValue(collated, effectiveSource, literal)
-        || IsIntegerTooLongForString(collated, effectiveSource, literal, IsNegated(sourceExpression))
+        IsBinaryOrFixedSizeTruncation(collated, effectiveSource, literal, sourceExpression)
         || (ExceedsDeclaredLength(collated, effectiveSource, isVariableTarget)
             && !WriteLossDomainBridge.IsProvablyWithinStringLength(sourceExpression, collated))
         || isVariableTarget && ExceedsDeclaredBytes(collated, effectiveSource, sourceExpression, effectiveOperandType);

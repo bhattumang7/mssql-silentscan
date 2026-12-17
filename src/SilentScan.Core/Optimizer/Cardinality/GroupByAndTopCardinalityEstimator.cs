@@ -422,6 +422,28 @@ public static class GroupByAndTopCardinalityEstimator
         return CardinalityConstants.ApplyRowFloor(estimated, options.DisableOneRowFloor);
     }
 
+    private static double EstimateMultiStatementFunction(CardinalityModelOptions options, double? interleavedActualRows)
+    {
+        if (options.InterleavedExecutionEnabled && interleavedActualRows is { } actual)
+        {
+            return CardinalityConstants.ApplyRowFloor(actual, options.DisableOneRowFloor);
+        }
+
+        if (options.MstvfRowOverride is { } overrideRows)
+        {
+            return CardinalityConstants.ApplyRowFloor(overrideRows, options.DisableOneRowFloor);
+        }
+
+        if (options.ForceMstvfOneRow)
+        {
+            return 1.0;
+        }
+
+        return options.Estimator == CardinalityEstimator.Legacy
+            ? CardinalityConstants.LegacyMstvfRows
+            : CardinalityConstants.NewMstvfRows;
+    }
+
     public static double EstimateTableSource(
         CatalogTable table,
         TableValuedFunctionKind? tvfKind,
@@ -447,24 +469,7 @@ public static class GroupByAndTopCardinalityEstimator
 
         if (tvfKind == TableValuedFunctionKind.MultiStatement)
         {
-            if (options.InterleavedExecutionEnabled && interleavedActualRows is { } actual)
-            {
-                return CardinalityConstants.ApplyRowFloor(actual, options.DisableOneRowFloor);
-            }
-
-            if (options.MstvfRowOverride is { } overrideRows)
-            {
-                return CardinalityConstants.ApplyRowFloor(overrideRows, options.DisableOneRowFloor);
-            }
-
-            if (options.ForceMstvfOneRow)
-            {
-                return 1.0;
-            }
-
-            return options.Estimator == CardinalityEstimator.Legacy
-                ? CardinalityConstants.LegacyMstvfRows
-                : CardinalityConstants.NewMstvfRows;
+            return EstimateMultiStatementFunction(options, interleavedActualRows);
         }
 
         if (table.Kind == CatalogTableKind.TableVariable && !options.DeferredTableVariableCompilation)

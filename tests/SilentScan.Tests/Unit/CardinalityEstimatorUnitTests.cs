@@ -1582,4 +1582,24 @@ public sealed class CardinalityEstimatorUnitTests
                 new ScaUnsupported("unsupported", ColRefSet.Empty)));
         Assert.Null(EngineCardinalityBridge.ToFilterPredicate(partialOr, colRefs));
     }
+
+    [Fact]
+    public void HistogramDistinctSampler_SumsPerStepSampledGroups_AndRejectsStaleOrFullSelectivity()
+    {
+        var stat = new CatalogStatisticsInfo(
+            "S",
+            false,
+            false,
+            HistogramStepsRaw:
+            [
+                new CatalogHistogramStep(1, "1", 0.0, 10.0, 0.0, 0.0),
+                new CatalogHistogramStep(5, "5", 30.0, 10.0, 3.0, 10.0),
+            ]);
+
+        Assert.True(HistogramDistinctSampler.TryDistinctAtSelectivity(stat, 50.0, 0.2, out var distinct));
+        Assert.Equal(3.6698313750947493, distinct, 9);
+
+        Assert.False(HistogramDistinctSampler.TryDistinctAtSelectivity(stat, 60.0, 0.2, out _));
+        Assert.False(HistogramDistinctSampler.TryDistinctAtSelectivity(stat, 50.0, 1.0, out _));
+    }
 }

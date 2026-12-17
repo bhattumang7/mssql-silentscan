@@ -46,6 +46,19 @@ public static class HistogramEvaluator
             && CompareKeys(value, nonNullSteps[^1].RangeHighKey) <= 0;
     }
 
+    private readonly record struct FilteredStatisticsFit(bool HasRemainingOnKey, double Rows, int MatchedCount)
+    {
+        public bool Beats(FilteredStatisticsFit other)
+        {
+            if (HasRemainingOnKey != other.HasRemainingOnKey)
+            {
+                return HasRemainingOnKey;
+            }
+
+            return Rows < other.Rows - 1e-6 || (Math.Abs(Rows - other.Rows) <= 1e-6 && MatchedCount > other.MatchedCount);
+        }
+    }
+
     public static bool TryFindMatchingFilteredStatistics(
         CatalogTable table,
         IReadOnlyList<IFilterPredicate> queryConjuncts,
@@ -62,9 +75,7 @@ public static class HistogramEvaluator
 
         CatalogStatisticsInfo? bestStat = null;
         List<IFilterPredicate>? bestRemaining = null;
-        var bestHasRemainingOnKey = false;
-        var bestRows = double.MaxValue;
-        var bestMatchedCount = -1;
+        var bestFit = new FilteredStatisticsFit(false, double.MaxValue, -1);
 
         foreach (var stat in table.EffectiveStatistics)
         {
@@ -87,18 +98,12 @@ public static class HistogramEvaluator
             }
 
             var statRows = TotalHistogramRows(stat, table.RowCount ?? 1.0);
-            var matchedCount = queryConjuncts.Count - remaining.Count;
-            if (bestStat is null
-                || (hasRemainingOnKey && !bestHasRemainingOnKey)
-                || (hasRemainingOnKey == bestHasRemainingOnKey
-                    && (statRows < bestRows - 1e-6
-                        || (Math.Abs(statRows - bestRows) <= 1e-6 && matchedCount > bestMatchedCount))))
+            var candidate = new FilteredStatisticsFit(hasRemainingOnKey, statRows, queryConjuncts.Count - remaining.Count);
+            if (bestStat is null || candidate.Beats(bestFit))
             {
                 bestStat = stat;
                 bestRemaining = remaining;
-                bestHasRemainingOnKey = hasRemainingOnKey;
-                bestRows = statRows;
-                bestMatchedCount = matchedCount;
+                bestFit = candidate;
             }
         }
 
@@ -774,6 +779,14 @@ public static class HistogramEvaluator
         return true;
     }
 
+    private static double? TryInterpolateTemporal(object value, object lowKey, object highKey) => (value, lowKey, highKey) switch
+    {
+        (DateTime v, DateTime lo, DateTime hi) => Interpolate(v.Ticks - lo.Ticks, hi.Ticks - lo.Ticks, v.Ticks >= lo.Ticks),
+        (DateTimeOffset v, DateTimeOffset lo, DateTimeOffset hi) => Interpolate(v.UtcTicks - lo.UtcTicks, hi.UtcTicks - lo.UtcTicks, v.UtcTicks >= lo.UtcTicks),
+        (TimeSpan v, TimeSpan lo, TimeSpan hi) => Interpolate(v.Ticks - lo.Ticks, hi.Ticks - lo.Ticks, v.Ticks >= lo.Ticks),
+        _ => null,
+    };
+
     public static double InterpolateFraction(object? value, object? lowKey, object? highKey)
     {
         if (value is null || lowKey is null || highKey is null)
@@ -789,22 +802,9 @@ public static class HistogramEvaluator
             return Interpolate(v - lo, hi - lo, v >= lo);
         }
 
-        if (value is DateTime dt && lowKey is DateTime dtLo && highKey is DateTime dtHi)
+        if (TryInterpolateTemporal(value, lowKey, highKey) is { } temporal)
         {
-            var span = (double)(dtHi.Ticks - dtLo.Ticks);
-            return Interpolate(dt.Ticks - dtLo.Ticks, span, dt.Ticks >= dtLo.Ticks);
-        }
-
-        if (value is DateTimeOffset dto && lowKey is DateTimeOffset dtoLo && highKey is DateTimeOffset dtoHi)
-        {
-            var span = (double)(dtoHi.UtcTicks - dtoLo.UtcTicks);
-            return Interpolate(dto.UtcTicks - dtoLo.UtcTicks, span, dto.UtcTicks >= dtoLo.UtcTicks);
-        }
-
-        if (value is TimeSpan ts && lowKey is TimeSpan tsLo && highKey is TimeSpan tsHi)
-        {
-            var span = (double)(tsHi.Ticks - tsLo.Ticks);
-            return Interpolate(ts.Ticks - tsLo.Ticks, span, ts.Ticks >= tsLo.Ticks);
+            return temporal;
         }
 
         if (value is string sVal && lowKey is string sLo && highKey is string sHi)
@@ -912,6 +912,11 @@ public static class HistogramEvaluator
             return 1;
         }
 
+        return TryCompareTyped(left, right) ?? CompareAsText(left, right);
+    }
+
+    private static int? TryCompareTyped(object left, object right)
+    {
         if (left is string ls && right is string rs)
         {
             if (string.Equals(ls, rs, StringComparison.Ordinal))
@@ -945,16 +950,11 @@ public static class HistogramEvaluator
                 .CompareTo(Convert.ToDecimal(right, CultureInfo.InvariantCulture));
         }
 
-        if (left is DateTime ldt && right is DateTime rdt)
-        {
-            return ldt.CompareTo(rdt);
-        }
+        return null;
+    }
 
-        if (left is DateTimeOffset ldto && right is DateTimeOffset rdto)
-        {
-            return ldto.CompareTo(rdto);
-        }
-
+    private static int CompareAsText(object left, object right)
+    {
         if (left is string || right is string)
         {
             throw new Engine.Cardinality.UnmodeledEstimateException("A string value is ordered against a non-string value only through the engine's implicit conversion.");

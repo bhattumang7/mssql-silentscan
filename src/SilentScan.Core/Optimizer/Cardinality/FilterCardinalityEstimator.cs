@@ -818,30 +818,14 @@ public static class FilterCardinalityEstimator
         while (++i < pattern.Length)
         {
             var ch = pattern[i];
-            if (ch == '%' || ch == '_')
+            var closeIdx = ch == '[' ? pattern.IndexOf(']', i + 1) : -1;
+            if (ch == '%' || ch == '_' || closeIdx > i)
             {
+                i = Math.Max(i, closeIdx);
                 if (!inWildcard)
                 {
                     runs++;
                     inWildcard = true;
-                }
-            }
-            else if (ch == '[')
-            {
-                var closeIdx = pattern.IndexOf(']', i + 1);
-                if (closeIdx > i)
-                {
-                    i = closeIdx;
-                    if (!inWildcard)
-                    {
-                        runs++;
-                        inWildcard = true;
-                    }
-                }
-                else
-                {
-                    literals++;
-                    inWildcard = false;
                 }
             }
             else
@@ -1181,39 +1165,26 @@ public static class FilterCardinalityEstimator
         }
     }
 
+    private static int CompareByLowBound(ScalarInterval a, ScalarInterval b, Comparison<object?> compare)
+    {
+        if (a.Low is null || b.Low is null)
+        {
+            return (a.Low is null ? 0 : 1) - (b.Low is null ? 0 : 1);
+        }
+
+        var cmp = compare(a.Low, b.Low);
+        if (cmp != 0 || a.LowInclusive == b.LowInclusive)
+        {
+            return cmp;
+        }
+
+        return a.LowInclusive ? -1 : 1;
+    }
+
     internal static List<ScalarInterval> MergeSortedIntervals(List<ScalarInterval> intervals, Comparison<object?>? compare = null)
     {
         compare ??= HistogramEvaluator.CompareKeys;
-        intervals.Sort((a, b) =>
-        {
-            if (a.Low is null && b.Low is null)
-            {
-                return 0;
-            }
-
-            if (a.Low is null)
-            {
-                return -1;
-            }
-
-            if (b.Low is null)
-            {
-                return 1;
-            }
-
-            var cmp = compare(a.Low, b.Low);
-            if (cmp != 0)
-            {
-                return cmp;
-            }
-
-            if (a.LowInclusive == b.LowInclusive)
-            {
-                return 0;
-            }
-
-            return a.LowInclusive ? -1 : 1;
-        });
+        intervals.Sort((a, b) => CompareByLowBound(a, b, compare));
 
         var merged = new List<ScalarInterval>(intervals.Count) { intervals[0] };
         for (var i = 1; i < intervals.Count; i++)
@@ -1716,6 +1687,17 @@ public static class FilterCardinalityEstimator
             && idx.KeyColumns.Count == 1
             && string.Equals(idx.KeyColumns[0], columnName, StringComparison.OrdinalIgnoreCase));
 
+    private static bool IsOutsideHistogram(CatalogTable table, ColumnComparisonPredicate predicate)
+    {
+        if (predicate.IsUnknownVariable || predicate.ConstantValue is null)
+        {
+            return false;
+        }
+
+        var stat = HistogramEvaluator.FindLeadingColumnStatistics(table, predicate.ColumnName);
+        return stat is not null && !HistogramEvaluator.IsValueInHistogramRange(stat, predicate.ConstantValue);
+    }
+
     private static bool HasUniqueKeyEquality(CatalogTable table, List<IFilterPredicate> predicates, CardinalityModelOptions options)
     {
         var checkOob = options.EffectiveCompatibilityLevel >= 160 || options.QueryOptimizerHotfixesEnabled;
@@ -1727,13 +1709,9 @@ public static class FilterCardinalityEstimator
                 continue;
             }
 
-            if (checkOob && !p.IsUnknownVariable && p.ConstantValue is not null)
+            if (checkOob && IsOutsideHistogram(table, p))
             {
-                var stat = HistogramEvaluator.FindLeadingColumnStatistics(table, p.ColumnName);
-                if (stat is not null && !HistogramEvaluator.IsValueInHistogramRange(stat, p.ConstantValue))
-                {
-                    continue;
-                }
+                continue;
             }
 
             equalityCols.Add(p.ColumnName);

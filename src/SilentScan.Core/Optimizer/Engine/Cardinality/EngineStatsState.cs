@@ -45,6 +45,8 @@ public sealed class EngineStatsState
 
     public IReadOnlySet<ColRefId> NullExtendedColumns { get; private init; } = new HashSet<ColRefId>();
 
+    public IReadOnlySet<ColRefId> KeyedNullExtendedColumns { get; private init; } = new HashSet<ColRefId>();
+
     public IReadOnlySet<ColRefId> ParameterBoundColumns { get; private init; } = new HashSet<ColRefId>();
 
     public double BaseRowCount { get; }
@@ -152,6 +154,50 @@ public sealed class EngineStatsState
         return new EngineStatsState(rowCount, baseRowCount, colStats, multiDensities, filteredStats, constraints) { IsFilteredLeaf = true };
     }
 
+    public EngineStatsState ScaleRowsForFilter(
+        double newRowCount,
+        ConstraintProperty? additionalConstraints,
+        ColRefSet predicateColumns,
+        CardinalityModelOptions options,
+        IReadOnlySet<ColRefId>? parameterBound = null)
+    {
+        var scaled = ScaleRows(newRowCount, additionalConstraints, byFilter: true, parameterBound: parameterBound);
+        if (options.Estimator != CardinalityEstimator.New || newRowCount <= 0.0 || RowCount <= 0.0 || newRowCount >= RowCount)
+        {
+            return scaled;
+        }
+
+        var selectivity = newRowCount / RowCount;
+        var refined = new Dictionary<ColRefId, ColRefStatInfo>(scaled.ColumnStats.Count);
+        foreach (var (colId, info) in scaled.ColumnStats)
+        {
+            if (!predicateColumns.Contains(colId)
+                && info.LeadingStats is { } stat
+                && HistogramDistinctSampler.TryDistinctAtSelectivity(stat, RowCount, selectivity, out var distinct))
+            {
+                refined[colId] = info with { DistinctCount = Math.Clamp(distinct, Math.Min(1.0, newRowCount), newRowCount) };
+            }
+            else
+            {
+                refined[colId] = info;
+            }
+        }
+
+        return new EngineStatsState(
+            scaled.RowCount,
+            scaled.BaseRowCount,
+            refined,
+            scaled.MultiColDensities,
+            scaled.FilteredStats,
+            scaled.Constraints)
+        {
+            IsFilteredLeaf = scaled.IsFilteredLeaf,
+            NullExtendedColumns = scaled.NullExtendedColumns,
+            KeyedNullExtendedColumns = scaled.KeyedNullExtendedColumns,
+            ParameterBoundColumns = scaled.ParameterBoundColumns,
+        };
+    }
+
     public EngineStatsState ScaleRows(double newRowCount, ConstraintProperty? additionalConstraints = null, bool byFilter = false, IReadOnlySet<ColRefId>? parameterBound = null)
     {
         var safeNewRows = Math.Max(0.0, newRowCount);
@@ -177,6 +223,7 @@ public sealed class EngineStatsState
         {
             IsFilteredLeaf = byFilter && IsFilteredLeaf,
             NullExtendedColumns = NullExtendedColumns,
+            KeyedNullExtendedColumns = KeyedNullExtendedColumns,
             ParameterBoundColumns = parameterBound is { Count: > 0 } ? new HashSet<ColRefId>(ParameterBoundColumns.Concat(parameterBound)) : ParameterBoundColumns,
         };
     }
@@ -196,6 +243,8 @@ public sealed class EngineStatsState
         var mergedCols = new Dictionary<ColRefId, ColRefStatInfo>(ColumnStats.Count + right.ColumnStats.Count);
         var nullExtended = new HashSet<ColRefId>(NullExtendedColumns);
         nullExtended.UnionWith(right.NullExtendedColumns);
+        var keyedNullExtended = new HashSet<ColRefId>(KeyedNullExtendedColumns);
+        keyedNullExtended.UnionWith(right.KeyedNullExtendedColumns);
         var parameterBound = new HashSet<ColRefId>(ParameterBoundColumns);
         parameterBound.UnionWith(right.ParameterBoundColumns);
 
@@ -286,6 +335,7 @@ public sealed class EngineStatsState
             mergedConstraints)
         {
             NullExtendedColumns = nullExtended,
+            KeyedNullExtendedColumns = keyedNullExtended,
             ParameterBoundColumns = parameterBound,
         };
     }

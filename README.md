@@ -120,7 +120,7 @@ flowchart TD
     WRITERS --> SARIF["SARIF (CI gating,<br/>helpUri → rule docs)"]
 
     RULECAT["RuleCatalog<br/>(id, rationale, fix guidance)"] --> WRITERS
-    RULECAT --> RULEDOCS["rules-doc verb →<br/>docs/rules.html + docs/rules/*.html"]
+    RULECAT --> RULEDOCS["rules-doc verb →<br/>docs/rules.md + docs/rules/*.md"]
 
     subgraph Verify["SilentScan.Verify (offline, Docker)"]
         ORACLE["Oracle: real SQL Server<br/>engine check per published rule"]

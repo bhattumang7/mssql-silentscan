@@ -43,7 +43,7 @@ public static class RuleDocSite
 
     public static string Url(string ruleId) => $"{BaseUrl}{Slug(ruleId)}.html";
 
-    public static string RelativePath(string ruleId) => $"rules/{Slug(ruleId)}.html";
+    public static string RelativePath(string ruleId) => $"rules/{Slug(ruleId)}.md";
 
     private static readonly HashSet<string> UppercaseWords = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -110,22 +110,4 @@ public static class RuleDocSite
     private static bool StartsWithPhrase(string[] words, int index, string[] phrase) =>
         index + phrase.Length <= words.Length
         && phrase.Select((word, offset) => string.Equals(words[index + offset], word, StringComparison.OrdinalIgnoreCase)).All(match => match);
-
-    public static string EncodeInline(string text)
-    {
-        var parts = text.Split('`');
-        if (parts.Length % 2 == 0)
-        {
-            return System.Text.Encodings.Web.HtmlEncoder.Default.Encode(text);
-        }
-
-        var sb = new System.Text.StringBuilder();
-        for (var i = 0; i < parts.Length; i++)
-        {
-            var encoded = System.Text.Encodings.Web.HtmlEncoder.Default.Encode(parts[i]);
-            sb.Append(i % 2 == 1 ? "<code>" + encoded + "</code>" : encoded);
-        }
-
-        return sb.ToString();
-    }
 }

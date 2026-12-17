@@ -1452,6 +1452,33 @@ public sealed class LiveCatalogReader
         return paths;
     }
 
+    private static void AddIndexColumn(SqlDataReader reader, IndexRow row)
+    {
+        var isIncluded = reader.GetBoolean(12);
+        var columnName = reader.GetString(14);
+        var keyOrdinal = reader.GetByte(11);
+        if (!isIncluded && keyOrdinal == 0 && IsSpecialKeyIndexType(row.TypeDesc))
+        {
+            var isDescending = reader.GetBoolean(15);
+            row.KeyColumns.Add(((byte)Math.Clamp(reader.GetInt32(13), 1, 255), columnName, isDescending));
+        }
+        else if (isIncluded || keyOrdinal == 0)
+        {
+            row.IncludedColumns.Add(columnName);
+        }
+        else
+        {
+            var isDescending = reader.GetBoolean(15);
+            row.KeyColumns.Add((keyOrdinal, columnName, isDescending));
+        }
+    }
+
+    private static bool IsSpecialKeyIndexType(string typeDesc) =>
+        string.Equals(typeDesc, "JSON", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(typeDesc, "XML", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(typeDesc, "SPATIAL", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(typeDesc, "VECTOR", StringComparison.OrdinalIgnoreCase);
+
     private static async Task AccumulateIndexRowAsync(
         SqlDataReader reader,
         Dictionary<(int ObjectId, int IndexId), IndexRow> rowsByIndex,
@@ -1493,29 +1520,8 @@ public sealed class LiveCatalogReader
             return;
         }
 
-        var isIncluded = reader.GetBoolean(12);
-        var columnName = reader.GetString(14);
-        var keyOrdinal = reader.GetByte(11);
-        var isSpecialKeyIndex = !isIncluded
-            && keyOrdinal == 0
-            && (string.Equals(row.TypeDesc, "JSON", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(row.TypeDesc, "XML", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(row.TypeDesc, "SPATIAL", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(row.TypeDesc, "VECTOR", StringComparison.OrdinalIgnoreCase));
-        if (isSpecialKeyIndex)
-        {
-            var isDescending = reader.GetBoolean(15);
-            row.KeyColumns.Add(((byte)Math.Clamp(reader.GetInt32(13), 1, 255), columnName, isDescending));
-        }
-        else if (isIncluded || keyOrdinal == 0)
-        {
-            row.IncludedColumns.Add(columnName);
-        }
-        else
-        {
-            var isDescending = reader.GetBoolean(15);
-            row.KeyColumns.Add((keyOrdinal, columnName, isDescending));
-        }
+        AddIndexColumn(reader, row);
+
     }
 
     private static Dictionary<int, List<CatalogIndex>> BuildIndexesByTable(
@@ -1951,8 +1957,8 @@ public sealed class LiveCatalogReader
             }
 
             var cpuCount = 4;
-            var physicalMemMb = configuredMaxMemMb;
             int? schedulerCount = null;
+            var physicalMemMb = configuredMaxMemMb;
             try
             {
                 await using var sysInfoCmd = connection.CreateReadOnlyCommand("SELECT cpu_count, physical_memory_kb / 1024, scheduler_count FROM sys.dm_os_sys_info;");

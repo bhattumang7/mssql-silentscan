@@ -490,6 +490,50 @@ public static partial class DynamicSqlPipeline
             : (DynamicSqlOutcome.AnalyzedLiteral, null);
     }
 
+    private static void AddExtraction(
+        PredicateExtractionResult extraction, DynamicSqlScript script, Func<int, int, SourceSpan> map, ResultAccumulator accumulator)
+    {
+        foreach (var typedFinding in extraction.TypedFindings)
+        {
+            accumulator.Typed.Add(Remap(typedFinding, script, map));
+        }
+
+        foreach (var expressionFinding in extraction.ExpressionDerivedFindings)
+        {
+            accumulator.ExpressionDerived.Add(Remap(expressionFinding, script, map));
+        }
+
+        foreach (var writeLoss in extraction.WriteLossFindings)
+        {
+            accumulator.WriteLoss.Add(Remap(writeLoss, script, map));
+        }
+
+        foreach (var skippedConstruct in extraction.SkippedConstructs)
+        {
+            accumulator.Skipped.Add(Remap(skippedConstruct, map));
+        }
+    }
+
+    private static void AddNested(DynamicSqlPipelineResult nested, ResultAccumulator accumulator)
+    {
+        accumulator.Findings.AddRange(nested.Findings);
+        if (nested.ParsedUnits is { Count: > 0 } nestedUnits)
+        {
+            accumulator.ParsedUnits.AddRange(nestedUnits);
+        }
+        accumulator.Tier1.AddRange(nested.Tier1Findings);
+        accumulator.TemporalBoundary.AddRange(nested.TemporalBoundaryFindings ?? []);
+        accumulator.Typed.AddRange(nested.TypedFindings);
+        accumulator.ExpressionDerived.AddRange(nested.ExpressionDerivedFindings);
+        accumulator.WriteLoss.AddRange(nested.WriteLossFindings);
+        accumulator.TvfFence.AddRange(nested.TvfFenceFindings);
+        accumulator.ScalarUdf.AddRange(nested.ScalarUdfFindings);
+        accumulator.Unparameterized.AddRange(nested.UnparameterizedFindings);
+        accumulator.ForcedParameterization.AddRange(nested.ForcedParameterizationFindings ?? []);
+        accumulator.Skipped.AddRange(nested.SkippedConstructs);
+        MergeHarness(accumulator.Harness, nested.HarnessFindings);
+    }
+
     private static void ProcessScript(
         DynamicSqlScript script,
         IReadOnlyList<IReadOnlyList<(int Offset, string Value)>> callSiteVariants,
@@ -552,45 +596,12 @@ public static partial class DynamicSqlPipeline
             ? MergeSeededParameters(ownDeclaredParameters, seed, context.Catalog.IdentifierComparer)
             : ownDeclaredParameters;
         var extraction = TypedPredicateExtractor.Extract(innerParseResult, context.Catalog, context.Lineage, declaredParameters, script.Scope, context.CallerScopeByCalleeScope);
-        foreach (var typedFinding in extraction.TypedFindings)
-        {
-            accumulator.Typed.Add(Remap(typedFinding, script, map));
-        }
-
-        foreach (var expressionFinding in extraction.ExpressionDerivedFindings)
-        {
-            accumulator.ExpressionDerived.Add(Remap(expressionFinding, script, map));
-        }
-
-        foreach (var writeLoss in extraction.WriteLossFindings)
-        {
-            accumulator.WriteLoss.Add(Remap(writeLoss, script, map));
-        }
-
-        foreach (var skippedConstruct in extraction.SkippedConstructs)
-        {
-            accumulator.Skipped.Add(Remap(skippedConstruct, map));
-        }
+        AddExtraction(extraction, script, map, accumulator);
 
         var nested = placeholders is { Count: > 0 }
             ? RefuseNestedCandidates(innerParseResult, script, map)
             : AnalyzeNested(innerParseResult, script, declaredParameters, context, depth);
-        accumulator.Findings.AddRange(nested.Findings);
-        if (nested.ParsedUnits is { Count: > 0 } nestedUnits)
-        {
-            accumulator.ParsedUnits.AddRange(nestedUnits);
-        }
-        accumulator.Tier1.AddRange(nested.Tier1Findings);
-        accumulator.TemporalBoundary.AddRange(nested.TemporalBoundaryFindings ?? []);
-        accumulator.Typed.AddRange(nested.TypedFindings);
-        accumulator.ExpressionDerived.AddRange(nested.ExpressionDerivedFindings);
-        accumulator.WriteLoss.AddRange(nested.WriteLossFindings);
-        accumulator.TvfFence.AddRange(nested.TvfFenceFindings);
-        accumulator.ScalarUdf.AddRange(nested.ScalarUdfFindings);
-        accumulator.Unparameterized.AddRange(nested.UnparameterizedFindings);
-        accumulator.ForcedParameterization.AddRange(nested.ForcedParameterizationFindings ?? []);
-        accumulator.Skipped.AddRange(nested.SkippedConstructs);
-        MergeHarness(accumulator.Harness, nested.HarnessFindings);
+        AddNested(nested, accumulator);
     }
 
     private static void RunHarnessRules(

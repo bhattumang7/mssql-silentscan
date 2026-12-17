@@ -775,42 +775,38 @@ public static partial class CatalogBuilder
             catalog.AddProcedureParameters(_currentScope!, registered);
         }
 
-        private void VisitFunctionBody(FunctionStatementBody node, SchemaObjectName name, FunctionReturnType returnType)
+        private void RegisterScalarFunction(FunctionStatementBody node, SchemaObjectName name, ScalarFunctionReturnType scalarReturn)
         {
-            if (phase is BuildPhase.CollectScalarFunctions or BuildPhase.ApplyEverythingElse && returnType is ScalarFunctionReturnType scalarReturn)
+            var resolvedType = SqlTypeReferenceResolver.Resolve(scalarReturn.DataType, columnCollation: null, catalog.TypeAliases, unsizedStringOrBinaryDefaultLength: 1);
+            if (resolvedType is { IsStringFamily: true, Collation: null } && catalog.DefaultCollation is not null)
             {
-                var resolvedType = SqlTypeReferenceResolver.Resolve(scalarReturn.DataType, columnCollation: null, catalog.TypeAliases, unsizedStringOrBinaryDefaultLength: 1);
-                if (resolvedType is { IsStringFamily: true, Collation: null } && catalog.DefaultCollation is not null)
-                {
-                    resolvedType = resolvedType with { Collation = catalog.DefaultCollation with { Source = CollationSource.CoercibleDefault } };
-                }
-
-                var qualifiedName = SchemaObjectNameHelper.Qualify(name);
-                catalog.AddScalarFunctionReturnType(qualifiedName, resolvedType);
-                if (phase == BuildPhase.ApplyEverythingElse)
-                {
-                    RegisterScalarUdfInfo(node, qualifiedName);
-                }
+                resolvedType = resolvedType with { Collation = catalog.DefaultCollation with { Source = CollationSource.CoercibleDefault } };
             }
 
-            if (phase == BuildPhase.ApplyEverythingElse && returnType is not ScalarFunctionReturnType)
+            var qualifiedName = SchemaObjectNameHelper.Qualify(name);
+            catalog.AddScalarFunctionReturnType(qualifiedName, resolvedType);
+            if (phase == BuildPhase.ApplyEverythingElse)
             {
-                var tvfKind = returnType switch
-                {
-                    SelectFunctionReturnType => (TableValuedFunctionKind?)TableValuedFunctionKind.Inline,
-                    TableValuedFunctionReturnType { DeclareTableVariableBody.VariableName: not null } => TableValuedFunctionKind.MultiStatement,
-                    TableValuedFunctionReturnType => TableValuedFunctionKind.Clr,
-                    _ => null,
-                };
+                RegisterScalarUdfInfo(node, qualifiedName);
+            }
+        }
 
-                if (tvfKind is { } resolvedKind)
-                {
-                    catalog.AddTableValuedFunctionKind(SchemaObjectNameHelper.Qualify(name), resolvedKind);
-                }
+        private void RegisterTableValuedFunction(SchemaObjectName name, FunctionReturnType returnType)
+        {
+            var tvfKind = returnType switch
+            {
+                SelectFunctionReturnType => (TableValuedFunctionKind?)TableValuedFunctionKind.Inline,
+                TableValuedFunctionReturnType { DeclareTableVariableBody.VariableName: not null } => TableValuedFunctionKind.MultiStatement,
+                TableValuedFunctionReturnType => TableValuedFunctionKind.Clr,
+                _ => null,
+            };
+
+            if (tvfKind is { } resolvedKind)
+            {
+                catalog.AddTableValuedFunctionKind(SchemaObjectNameHelper.Qualify(name), resolvedKind);
             }
 
-            if (phase == BuildPhase.ApplyEverythingElse
-                && returnType is TableValuedFunctionReturnType { DeclareTableVariableBody: { VariableName: { } variableName, Definition: { } definition } body })
+            if (returnType is TableValuedFunctionReturnType { DeclareTableVariableBody: { VariableName: { } variableName, Definition: { } definition } body })
             {
                 var (columns, indexesFromColumns) = BuildColumns(definition, new ColumnSourceContext(catalog.DefaultCollation, catalog.TypeAliases, catalog.Skipped, sourcePath, catalog), defaultNullable: true);
                 var indexesFromConstraints = BuildIndexesFromTableConstraints(definition.TableConstraints);
@@ -825,6 +821,19 @@ public static partial class CatalogBuilder
                     body.StartLine);
 
                 catalog.AddOrReplace(returnTable, SchemaObjectNameHelper.Qualify(name));
+            }
+        }
+
+        private void VisitFunctionBody(FunctionStatementBody node, SchemaObjectName name, FunctionReturnType returnType)
+        {
+            if (phase is BuildPhase.CollectScalarFunctions or BuildPhase.ApplyEverythingElse && returnType is ScalarFunctionReturnType scalarReturn)
+            {
+                RegisterScalarFunction(node, name, scalarReturn);
+            }
+
+            if (phase == BuildPhase.ApplyEverythingElse)
+            {
+                RegisterTableValuedFunction(name, returnType);
             }
 
             VisitScopedBody(node, name);

@@ -14,6 +14,8 @@ public static class EngineMemoryGrantModel
 {
     private const double BytesPerKb = 1024.0;
 
+    private static double BatchAdjusted(double spill, PhysicalPlanNode node) => node.IsBatchMode ? spill / 3.0 : spill;
+
     public static EngineGrantSpec ComputeGrantForNode(
         PhysicalPlanNode node,
         CostModelContext ctx,
@@ -36,12 +38,7 @@ public static class EngineMemoryGrantModel
                     effRows, node.AverageRowBytes, node.Details.IsTopNSort, node.Details.TopN, node.IsBatchMode, dop);
                 var cappedDesired = Math.Min(maxServerGrantKb, grant.DesiredKb);
                 var effAvail = availableGrantOverrideKb ?? maxServerGrantKb;
-                var spill = MemoryGrantCalculator.EstimateSortSpillIo(effRows, node.AverageRowBytes, effAvail, dop) / dop;
-                if (node.IsBatchMode)
-                {
-                    spill /= 3.0;
-                }
-
+                var spill = BatchAdjusted(MemoryGrantCalculator.EstimateSortSpillIo(effRows, node.AverageRowBytes, effAvail, dop) / dop, node);
                 return new EngineGrantSpec(grant.RequiredKb, cappedDesired, maxServerGrantKb, spill, spill > 0.0);
             }
 
@@ -55,11 +52,7 @@ public static class EngineMemoryGrantModel
                 var childRowBytes = node.Children.Count > 0 ? node.Children[0].AverageRowBytes : node.AverageRowBytes;
                 var spill = MemoryGrantCalculator.EstimateHashSpillIo(
                     node.EstimatedRows, node.AverageRowBytes, childRows, childRowBytes, effAvail, dop) / dop;
-                if (node.IsBatchMode)
-                {
-                    spill /= 3.0;
-                }
-
+                spill = BatchAdjusted(spill, node);
                 return new EngineGrantSpec(grant.RequiredKb, cappedDesired, maxServerGrantKb, spill, spill > 0.0);
             }
 
@@ -74,11 +67,7 @@ public static class EngineMemoryGrantModel
                 var effAvail = availableGrantOverrideKb ?? maxServerGrantKb;
                 var spill = MemoryGrantCalculator.EstimateHashSpillIo(
                     build.EstimatedRows, build.AverageRowBytes, probe.EstimatedRows, probe.AverageRowBytes, effAvail, dop) / dop;
-                if (node.IsBatchMode)
-                {
-                    spill /= 3.0;
-                }
-
+                spill = BatchAdjusted(spill, node);
                 return new EngineGrantSpec(grant.RequiredKb, cappedDesired, maxServerGrantKb, spill, spill > 0.0);
             }
 

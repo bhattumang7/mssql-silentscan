@@ -42,7 +42,7 @@ public sealed partial class RuleDocSiteTests
     [Fact]
     public void RelativePath_MatchesUrlsOwnSlug()
     {
-        Assert.Equal("rules/tier1-function-wrapped-column.html", RuleDocSite.RelativePath("silentscan/tier1/function-wrapped-column"));
+        Assert.Equal("rules/tier1-function-wrapped-column.md", RuleDocSite.RelativePath("silentscan/tier1/function-wrapped-column"));
         Assert.Equal(
             RuleDocSite.RelativePath("silentscan/tier1/function-wrapped-column"),
             RuleDocSite.RelativePath("silentscan/tier1/function-wrapped-column/medium-confidence"));

@@ -86,6 +86,8 @@ public sealed class EngineMemo
         Catalog = catalog;
     }
 
+    public bool ExpandNAryJoins { get; init; } = true;
+
     public ColRefTable ColRefs { get; }
 
     public DatabaseCatalog? Catalog { get; }
@@ -584,8 +586,21 @@ public sealed class EngineMemo
         return group.GroupId;
     }
 
+    public void AddJoinAlternative(int groupId, EngineGroupExpr expr)
+    {
+        if (_groups[groupId].TryAddExpression(expr))
+        {
+            _exprToGroup.TryAdd(expr, groupId);
+        }
+    }
+
     private int InsertJoin(RelJoin join, CardinalityModelOptions ceOptions)
     {
+        if (ExpandNAryJoins && NAryJoinExpansion.TryExpand(this, join, ceOptions, out var expandedGroupId))
+        {
+            return expandedGroupId;
+        }
+
         var leftId = InsertRelOp(join.Left, ceOptions);
         var rightId = InsertRelOp(join.Right, ceOptions);
         return CreateOrGetJoinGroup(leftId, rightId, join, ceOptions);

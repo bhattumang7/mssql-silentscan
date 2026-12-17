@@ -3,7 +3,7 @@
 Open work and the decisions that close it. The research behind it — anti-pattern
 space, incumbent survey, measured engine facts, calibrated thresholds, killed
 candidates — is in `detection-reference.md`. Every shipped rule is in
-`rules.html`.
+`rules.md`.
 
 A shipped item's entry is deleted, not annotated. Only two things outlive an
 item: a fact that can't be re-derived from the code, and a decision that

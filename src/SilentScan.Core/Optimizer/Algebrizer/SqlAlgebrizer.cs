@@ -600,6 +600,26 @@ public static class SqlAlgebrizer
         return (proj, outputScope, outCols);
     }
 
+    private static RelOp BindSetOperationTail(
+        RelOp setOp,
+        BinaryQueryExpression bin,
+        BindScope outputScope,
+        List<ColRefId> columns,
+        AlgebrizerContext ctx)
+    {
+        if (bin.OrderByClause is not null)
+        {
+            setOp = BindOrderBy(setOp, bin.OrderByClause, outputScope, outputScope, columns, ctx);
+        }
+
+        if (bin.OffsetClause is not null)
+        {
+            setOp = BindTop(setOp, null, bin.OffsetClause);
+        }
+
+        return setOp;
+    }
+
     private static RelOp BindBinaryQuery(
         BinaryQueryExpression bin,
         AlgebrizerContext ctx,
@@ -631,17 +651,7 @@ public static class SqlAlgebrizer
             RelOp setOp = new RelJoin(left, right, joinKind, EquatableList.From(joinPreds));
             var gbCols = EquatableList.From(distinctCols);
             setOp = new RelGroupBy(setOp, gbCols, gbCols, HasAggregateExpressions: false);
-            if (bin.OrderByClause is not null)
-            {
-                setOp = BindOrderBy(setOp, bin.OrderByClause, outputScope, outputScope, distinctCols, ctx);
-            }
-
-            if (bin.OffsetClause is not null)
-            {
-                setOp = BindTop(setOp, null, bin.OffsetClause);
-            }
-
-            return setOp;
+            return BindSetOperationTail(setOp, bin, outputScope, distinctCols, ctx);
         }
 
         var maps = new List<UnionColumnMap>(count);
@@ -670,17 +680,7 @@ public static class SqlAlgebrizer
             unionOp = new RelGroupBy(unionOp, gbCols, gbCols, HasAggregateExpressions: false);
         }
 
-        if (bin.OrderByClause is not null)
-        {
-            unionOp = BindOrderBy(unionOp, bin.OrderByClause, outputScope, outputScope, outCols, ctx);
-        }
-
-        if (bin.OffsetClause is not null)
-        {
-            unionOp = BindTop(unionOp, null, bin.OffsetClause);
-        }
-
-        return unionOp;
+        return BindSetOperationTail(unionOp, bin, outputScope, outCols, ctx);
     }
 
     internal static RelOp BindTableReference(
@@ -980,6 +980,21 @@ public static class SqlAlgebrizer
         return BindCatalogTable(table, alias, tvfKind: null, ExtractTableHints(named.TableHints, named.TableSampleClause is not null), ctx, outerScope, out localScope);
     }
 
+    private static IEnumerable<string> IndexNames(IndexTableHint hint)
+    {
+        foreach (var value in hint.IndexValues)
+        {
+            if (value.Identifier?.Value is { } name)
+            {
+                yield return name;
+            }
+            else if (!string.IsNullOrEmpty(value.Value))
+            {
+                yield return value.Value;
+            }
+        }
+    }
+
     private static LogGetTableHints? ExtractTableHints(IList<TableHint>? hints, bool tableSample)
     {
         if ((hints is null || hints.Count == 0) && !tableSample)
@@ -995,17 +1010,7 @@ public static class SqlAlgebrizer
             if (hint is IndexTableHint idxHint)
             {
                 forcedIndexes ??= [];
-                foreach (var val in idxHint.IndexValues)
-                {
-                    if (val.Identifier?.Value is { } idxName)
-                    {
-                        forcedIndexes.Add(idxName);
-                    }
-                    else if (!string.IsNullOrEmpty(val.Value))
-                    {
-                        forcedIndexes.Add(val.Value);
-                    }
-                }
+                forcedIndexes.AddRange(IndexNames(idxHint));
             }
             else if (hint.HintKind == TableHintKind.ForceSeek)
             {

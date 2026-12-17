@@ -14,18 +14,18 @@ public static class RulesDocGenerator
     {
         Directory.CreateDirectory(rulesDir);
 
-        WriteLf(indexPath, RuleCatalogHtmlWriter.Write());
+        WriteLf(indexPath, RuleCatalogMarkdownWriter.Write());
 
         var expectedFileNames = new HashSet<string>(StringComparer.Ordinal);
         foreach (var rule in RuleCatalog.BaseRules)
         {
             var examples = rule.Examples.Select(firesPath => ReadExample(repoRoot, firesPath)).ToList();
-            var fileName = RuleDocSite.Slug(rule.Id) + ".html";
+            var fileName = RuleDocSite.Slug(rule.Id) + ".md";
             expectedFileNames.Add(fileName);
-            WriteLf(Path.Combine(rulesDir, fileName), RulePageHtmlWriter.Write(rule, examples));
+            WriteLf(Path.Combine(rulesDir, fileName), RulePageMarkdownWriter.Write(rule, examples));
         }
 
-        var stale = Directory.EnumerateFiles(rulesDir, "*.html")
+        var stale = Directory.EnumerateFiles(rulesDir, "*.md")
             .Where(existing => !expectedFileNames.Contains(Path.GetFileName(existing)) && !SamePath(existing, indexPath))
             .ToList();
         foreach (var existing in stale)

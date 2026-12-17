@@ -75,6 +75,27 @@ public static class TransactionHygieneScanner
         private static IList<TSqlStatement> Unwrap(IList<TSqlStatement> statements) =>
             statements is [BeginEndBlockStatement singleBlock] ? singleBlock.StatementList.Statements : statements;
 
+        private static FlowState ApplyTransactionStatement(FlowState state, TSqlStatement statement)
+        {
+            if (statement is BeginTransactionStatement begin)
+            {
+                return state.OpenSite is null
+                    ? state with { OpenSite = begin, TranDepth = 1 }
+                    : state with { TranDepth = state.TranDepth + 1 };
+            }
+
+            if (statement is CommitTransactionStatement)
+            {
+                return state.TranDepth > 1
+                    ? state with { TranDepth = state.TranDepth - 1 }
+                    : state with { OpenSite = null, TranDepth = 0 };
+            }
+
+            return statement is RollbackTransactionStatement { Name: null }
+                ? state with { OpenSite = null, TranDepth = 0 }
+                : state;
+        }
+
         private FlowState AnalyzeSequential(IList<TSqlStatement> statements, FlowState state)
         {
             foreach (var statement in statements)
@@ -90,22 +111,8 @@ public static class TransactionHygieneScanner
                         state = ApplySetOptions(state, options, isOn);
                         break;
 
-                    case BeginTransactionStatement begin:
-                        state = state.OpenSite is null
-                            ? state with { OpenSite = begin, TranDepth = 1 }
-                            : state with { TranDepth = state.TranDepth + 1 };
-                        break;
-
-                    case CommitTransactionStatement:
-                        state = state.TranDepth > 1
-                            ? state with { TranDepth = state.TranDepth - 1 }
-                            : state with { OpenSite = null, TranDepth = 0 };
-                        break;
-
-                    case RollbackTransactionStatement rollback:
-                        state = rollback.Name is not null
-                            ? state
-                            : state with { OpenSite = null, TranDepth = 0 };
+                    case BeginTransactionStatement or CommitTransactionStatement or RollbackTransactionStatement:
+                        state = ApplyTransactionStatement(state, statement);
                         break;
 
                     case ReturnStatement or ThrowStatement:

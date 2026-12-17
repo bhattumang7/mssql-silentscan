@@ -149,33 +149,11 @@ public static class LogicalPropertyDeriver
             Tables: child.Tables);
     }
 
-    public static LogicalProperties DeriveGet(
-        CatalogTable table,
-        IReadOnlyDictionary<string, ColRefId> columnMap,
-        ColRefSet outputCols,
-        ColRefTable colTable)
+    private static List<ColRefSet> UniqueKeysInOutput(CatalogTable table, IReadOnlyDictionary<string, ColRefId> columnMap, ColRefSet outputCols)
     {
-        ArgumentNullException.ThrowIfNull(table);
-        ArgumentNullException.ThrowIfNull(columnMap);
-        ArgumentNullException.ThrowIfNull(colTable);
-
-        var notNull = ColRefSet.Empty;
-        foreach (var colId in outputCols.ToList())
-        {
-            if (!colTable.Get(colId).IsNullable)
-            {
-                notNull = notNull.Add(colId);
-            }
-        }
-
         var keys = new List<ColRefSet>();
-        foreach (var index in table.Indexes)
+        foreach (var index in table.Indexes.Where(index => index.IsUnique && !index.IsFiltered && !index.IsDisabled && index.KeyColumns.Count > 0))
         {
-            if (!index.IsUnique || index.IsFiltered || index.IsDisabled || index.KeyColumns.Count == 0)
-            {
-                continue;
-            }
-
             var keySet = ColRefSet.Empty;
             var allInOutput = true;
             foreach (var keyCol in index.KeyColumns)
@@ -196,6 +174,30 @@ public static class LogicalPropertyDeriver
                 keys.Add(keySet);
             }
         }
+
+        return keys;
+    }
+
+    public static LogicalProperties DeriveGet(
+        CatalogTable table,
+        IReadOnlyDictionary<string, ColRefId> columnMap,
+        ColRefSet outputCols,
+        ColRefTable colTable)
+    {
+        ArgumentNullException.ThrowIfNull(table);
+        ArgumentNullException.ThrowIfNull(columnMap);
+        ArgumentNullException.ThrowIfNull(colTable);
+
+        var notNull = ColRefSet.Empty;
+        foreach (var colId in outputCols.ToList())
+        {
+            if (!colTable.Get(colId).IsNullable)
+            {
+                notNull = notNull.Add(colId);
+            }
+        }
+
+        var keys = UniqueKeysInOutput(table, columnMap, outputCols);
 
         return new LogicalProperties(
             OutputCols: outputCols,

@@ -40,6 +40,23 @@ public static class ColumnProvenanceAnalysis
 
     private const int MaxDecimalPrecision = 38;
 
+    private static SqlType? Combine(SqlType agreed, SqlType branch)
+    {
+        if (agreed.Category != branch.Category)
+        {
+            return ExpressionTypeInferencer.MergeCompatibleBranchTypes(agreed, branch);
+        }
+
+        if (agreed.IsStringFamily)
+        {
+            return string.Equals(agreed.Collation?.Name, branch.Collation?.Name, StringComparison.OrdinalIgnoreCase)
+                ? WidenStringFacets(agreed, branch)
+                : agreed with { Collation = null, Length = null, LengthKnown = false };
+        }
+
+        return agreed.Category == SqlTypeCategory.Decimal ? WidenDecimalFacets(agreed, branch) : agreed;
+    }
+
     private static bool AllBranchesAgree(IReadOnlyList<ColumnProvenance> branches, out SqlType? agreedType)
     {
         agreedType = null;
@@ -60,28 +77,13 @@ public static class ColumnProvenanceAnalysis
             {
                 agreedType = branchType;
             }
-            else if (agreedType.Category != branchType.Category)
+            else if (Combine(agreedType, branchType) is { } combined)
             {
-                if (ExpressionTypeInferencer.MergeCompatibleBranchTypes(agreedType, branchType) is not { } merged)
-                {
-                    return false;
-                }
-
-                agreedType = merged;
+                agreedType = combined;
             }
-            else if (agreedType.IsStringFamily
-                && !string.Equals(agreedType.Collation?.Name, branchType.Collation?.Name, StringComparison.OrdinalIgnoreCase))
+            else
             {
-
-                agreedType = agreedType with { Collation = null, Length = null, LengthKnown = false };
-            }
-            else if (agreedType.IsStringFamily)
-            {
-                agreedType = WidenStringFacets(agreedType, branchType);
-            }
-            else if (agreedType.Category == SqlTypeCategory.Decimal)
-            {
-                agreedType = WidenDecimalFacets(agreedType, branchType);
+                return false;
             }
         }
 

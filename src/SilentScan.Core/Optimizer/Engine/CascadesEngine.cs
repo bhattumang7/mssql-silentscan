@@ -77,7 +77,7 @@ public static class CascadesEngine
         }
 
         var activeRegistry = registry ?? EngineRuleRegistry.CreateDefault();
-        var memo = new EngineMemo(colRefs, catalog);
+        var memo = new EngineMemo(colRefs, catalog) { ExpandNAryJoins = !HasJoinHint(hints ?? [], OptimizerHintKind.ForceOrder) && Environment.GetEnvironmentVariable("SS_NARY") is not null };
         var rootGroupId = memo.InsertRelOp(rootOp, ceOptions);
         var rootGroup = memo.GetGroup(rootGroupId);
 

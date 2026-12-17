@@ -725,7 +725,6 @@ public static class JoinCardinalityEstimator
         bool isAnti = false)
     {
         var exposedTotal = Math.Max(1.0, HistogramEvaluator.TotalHistogramRows(exposedStat, exposed.BaseRows));
-        var otherTotalBase = Math.Max(1.0, HistogramEvaluator.TotalHistogramRows(otherStat, other.BaseRows));
         var scaleExposed = exposed.BaseRows > 0 ? Math.Clamp(exposed.FilteredRows / exposed.BaseRows, 0.0, 1.0) : 1.0;
         var scaleOther = other.BaseRows > 0 ? Math.Clamp(other.FilteredRows / other.BaseRows, 0.0, 1.0) : 1.0;
 
@@ -736,7 +735,7 @@ public static class JoinCardinalityEstimator
             return CardinalityConstants.SelectivityEqual;
         }
 
-        var useFine = ShouldUseFineHistogramAlignment(exposedStat, exposedTotal, otherStat, otherTotalBase, options);
+        var useFine = options.UseFineHistogramJoinAlignment;
         var coarseAlignment = !useFine;
         var boundaries = useFine
             ? CollectMergedBoundaries(exposedSteps, otherSteps)
@@ -824,7 +823,7 @@ public static class JoinCardinalityEstimator
             return 1.0 / Math.Max(leftTotalBase, rightTotalBase);
         }
 
-        var useFine = ShouldUseFineHistogramAlignment(leftStat, leftTotalBase, rightStat, rightTotalBase, options);
+        var useFine = options.UseFineHistogramJoinAlignment;
         var coarseAlignment = !useFine;
         var boundaries = useFine
             ? CollectMergedBoundaries(leftSteps, rightSteps)
@@ -956,46 +955,6 @@ public static class JoinCardinalityEstimator
 
         return (NullRows(stat) <= 0.0 && totalRows <= distinctCount * 1.1)
             || distinctCount >= totalRows * 0.999;
-    }
-
-    internal static bool ShouldUseFineHistogramAlignment(
-        CatalogStatisticsInfo leftStat,
-        double leftTotalRows,
-        CatalogStatisticsInfo rightStat,
-        double rightTotalRows,
-        CardinalityModelOptions options) =>
-        options.UseFineHistogramJoinAlignment
-        || (options.Estimator == CardinalityEstimator.New
-            && HasHeavyHitterStep(leftStat, leftTotalRows)
-            && HasHeavyHitterStep(rightStat, rightTotalRows));
-
-    internal static bool HasHeavyHitterStep(CatalogStatisticsInfo stat, double totalRows)
-    {
-        if (totalRows <= 0.0 || stat.HistogramSteps.Count == 0)
-        {
-            return false;
-        }
-
-        var threshold = totalRows / 3.0;
-        foreach (var step in stat.HistogramSteps)
-        {
-            if (step.RangeHighKey is null)
-            {
-                continue;
-            }
-
-            if (step.EqualRows >= threshold)
-            {
-                return true;
-            }
-
-            if (step.DistinctRangeRows > 0.0 && (step.EqualRows / step.DistinctRangeRows) >= threshold)
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     private static double NullRows(CatalogStatisticsInfo stat)

@@ -76,6 +76,7 @@ public static class TestScanReports
         IReadOnlyList<RegexpReplaceBackreferenceFinding>? RegexpReplaceBackreferenceFindings = null,
         IReadOnlyList<RegexpDefaultCaseSensitiveOnCiColumnFinding>? RegexpDefaultCaseSensitiveOnCiColumnFindings = null,
         IReadOnlyList<RegexpAccentInsensitiveColumnFinding>? RegexpAccentInsensitiveColumnFindings = null,
+        IReadOnlyList<WeightlessLiteralFinding>? WeightlessLiteralFindings = null,
         IReadOnlyList<StringConcatNullFinding>? StringConcatNullFindings = null,
         IReadOnlyList<SecurityPredicateIndexFinding>? SecurityPredicateIndexFindings = null,
         IReadOnlyList<ForcedParameterizationFinding>? ForcedParameterizationFindings = null,
@@ -160,11 +161,12 @@ public static class TestScanReports
         Set("JsonObjectDuplicateKeyScanner", JsonObjectDuplicateKeyFindings);
         Set("JsonObjectKeyNotSupportedScanner", JsonObjectKeyNotSupportedFindings);
         Set("JsonPathCaseCollisionScanner", JsonPathCaseCollisionFindings);
-        Set("UnistrUnpairedSurrogateScanner", UnistrUnpairedSurrogateFindings);
         Set("EditDistanceCappedComparisonScanner", EditDistanceCappedComparisonFindings);
+        Set("UnistrUnpairedSurrogateScanner", UnistrUnpairedSurrogateFindings);
         Set("RegexpReplaceBackreferenceScanner", RegexpReplaceBackreferenceFindings);
         Set("RegexpDefaultCaseSensitiveOnCiColumnScanner", RegexpDefaultCaseSensitiveOnCiColumnFindings);
         Set("RegexpAccentInsensitiveColumnScanner", RegexpAccentInsensitiveColumnFindings);
+        Set("WeightlessLiteralScanner", WeightlessLiteralFindings);
         Set("StringConcatNullScanner", StringConcatNullFindings);
         Set("SecurityPredicateIndexScanner", SecurityPredicateIndexFindings);
         Set("ForcedParameterizationScanner", ForcedParameterizationFindings);

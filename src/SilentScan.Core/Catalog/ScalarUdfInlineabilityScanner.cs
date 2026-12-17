@@ -43,9 +43,18 @@ public static class ScalarUdfInlineabilityScanner
     {
         var visitor = new Visitor(ownQualifiedName, catalog);
         body?.Accept(visitor);
-        var keepsBodyBlocker = visitor.Blocker?.StartsWith(TimeDependentBlockerPrefix, StringComparison.Ordinal) ?? false;
-        var blocker = keepsBodyBlocker ? visitor.Blocker : DeclarationBlocker(catalog, parameters, options) ?? visitor.Blocker;
+        var blocker = PreferredBlocker(visitor.Blocker, catalog, parameters, options);
         return (blocker, visitor.TableReferenceCount);
+    }
+
+    private static string? PreferredBlocker(string? bodyBlocker, DatabaseCatalog catalog, IList<ProcedureParameter>? parameters, IList<FunctionOption>? options)
+    {
+        if (bodyBlocker is not null && bodyBlocker.StartsWith(TimeDependentBlockerPrefix, StringComparison.Ordinal))
+        {
+            return bodyBlocker;
+        }
+
+        return DeclarationBlocker(catalog, parameters, options) ?? bodyBlocker;
     }
 
     private static string? DeclarationBlocker(DatabaseCatalog catalog, IList<ProcedureParameter>? parameters, IList<FunctionOption>? options)
