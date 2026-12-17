@@ -100,6 +100,11 @@ public sealed class IndexedViewSubstitutionRule : IEngineRule
 
             if (viewCols.Count != outputCols.Count || viewCols.Count == 0)
             {
+                if (expr.Op is RelGroupBy)
+                {
+                    throw new Cardinality.UnmodeledEstimateException("A grouped indexed view over the same tables can serve this aggregation by re-aggregating its rows, which is not modelled.");
+                }
+
                 continue;
             }
 
