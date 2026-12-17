@@ -47,7 +47,7 @@ public static class EngineHistogramCalculator
         }
 
         var histogram = WalkHistogram.Build(stat, columnType);
-        var sortId = EngineSqlSortOrder.SortIdOf(columnType.Collation);
+        var sortId = EngineSqlSortOrder.SortKeyIdOf(columnType.Collation);
         if (histogram is null || histogram.Kind != WalkKeyKind.SortOrderString || sortId is not { } id)
         {
             throw new UnmodeledEstimateException("A range or prefix predicate on a string column whose collation has no modelled sort order is not modelled in the histogram estimate.");

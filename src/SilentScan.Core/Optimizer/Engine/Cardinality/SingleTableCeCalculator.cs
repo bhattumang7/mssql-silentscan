@@ -776,8 +776,8 @@ public static class SingleTableCeCalculator
         }
 
         if (type.Category is not (SilentScan.Core.TypeInference.SqlTypeCategory.Char or SilentScan.Core.TypeInference.SqlTypeCategory.VarChar)
-            || EngineSqlSortOrder.SortIdOf(type.Collation) is not { } sortId
-            || !EngineSqlSortOrder.IsCaseInsensitiveOrder(sortId))
+            || EngineSqlSortOrder.SortKeyIdOf(type.Collation) is not { } sortId
+            || !EngineSqlSortOrder.IsModelledKeyOrder(sortId))
         {
             throw new UnmodeledEstimateException("Combining string ranges on a column whose collation has no modelled sort order is not modelled in the histogram estimate.");
         }
@@ -911,6 +911,7 @@ public static class SingleTableCeCalculator
                 throw new UnmodeledEstimateException("An equality predicate on a string column with a case-sensitive or binary collation, or against a value longer than the column, is not modelled in the histogram estimate.");
             }
 
+            using var stringOrder = value is string ? HistogramEvaluator.UseStringOrder(ColumnTypeOf(info)) : null;
             return op switch
             {
                 ComparisonOperator.Equal => EngineHistogramCalculator.EvaluateEquality(stat, value, stats.BaseRowCount, options),

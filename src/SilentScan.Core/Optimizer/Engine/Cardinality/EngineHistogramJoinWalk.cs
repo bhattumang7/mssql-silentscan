@@ -285,9 +285,9 @@ internal sealed class WalkHistogram
         }
 
         var texts = keyed.Select(entry => (string)entry.Key).ToList();
-        var sortId = type.Category is SqlTypeCategory.Char or SqlTypeCategory.VarChar ? EngineSqlSortOrder.SortIdOf(type.Collation) : null;
+        var sortId = type.Category is SqlTypeCategory.Char or SqlTypeCategory.VarChar ? EngineSqlSortOrder.SortKeyIdOf(type.Collation) : null;
         if (sortId is { } id
-            && EngineSqlSortOrder.IsCaseInsensitiveOrder(id)
+            && EngineSqlSortOrder.IsModelledKeyOrder(id)
             && texts.All(text => text.Length <= EngineSqlSortOrder.MaxComparedBytes && EngineSqlSortOrder.TryRawBytes(text, false, out _)))
         {
             for (var i = 0; i < keyed.Count; i++)
@@ -915,7 +915,6 @@ internal sealed class EngineHistogramJoinWalk
         if (search.Value is not SqlSortString searchText
             || lower.Value is not SqlSortString lowerText
             || upper.Value is not SqlSortString upperText
-            || !EngineSqlSortOrder.TryGet(searchText.SortId, out var order)
             || !EngineSqlSortOrder.TryRawBytes(searchText.Text, true, out var valueBytes)
             || !EngineSqlSortOrder.TryRawBytes(lowerText.Text, true, out var lowBytes)
             || !EngineSqlSortOrder.TryRawBytes(upperText.Text, true, out var highBytes))
@@ -923,7 +922,22 @@ internal sealed class EngineHistogramJoinWalk
             return false;
         }
 
-        if (order.Interpolate(lowBytes, valueBytes, highBytes, out var interpolated) == EngineSqlSortOrder.InterpolationOutcome.Interpolated)
+        var outcome = EngineSqlSortOrder.InterpolationOutcome.Unsupported;
+        double interpolated = 0.0;
+        if (searchText.SortId == EngineSqlSortOrder.BinarySortId)
+        {
+            outcome = EngineSqlSortOrder.InterpolateBinary(lowBytes, valueBytes, highBytes, out interpolated);
+        }
+        else if (EngineSqlSortOrder.TryGet(searchText.SortId, out var order))
+        {
+            outcome = order.Interpolate(lowBytes, valueBytes, highBytes, out interpolated);
+        }
+        else
+        {
+            return false;
+        }
+
+        if (outcome == EngineSqlSortOrder.InterpolationOutcome.Interpolated)
         {
             fraction = interpolated;
         }

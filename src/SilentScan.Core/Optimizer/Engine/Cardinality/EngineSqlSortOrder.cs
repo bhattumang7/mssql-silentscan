@@ -9,6 +9,7 @@ internal sealed class EngineSqlSortOrder
     private const int SpaceCode = 0x20;
     private const int MaxVarcharBytes = 0x20;
     public const int MaxComparedBytes = 0x40;
+    public const int BinarySortId = -1;
 
     private static readonly Dictionary<int, EngineSqlSortOrder> Orders = LoadEmbedded();
 
@@ -46,7 +47,103 @@ internal sealed class EngineSqlSortOrder
         return sortId != 0 && Orders.ContainsKey(sortId) ? sortId : null;
     }
 
+    public static int? SortKeyIdOf(Collation? collation)
+    {
+        if (collation is not null && collation.Name.Contains("_BIN", StringComparison.OrdinalIgnoreCase))
+        {
+            return BinarySortId;
+        }
+
+        return SortIdOf(collation);
+    }
+
     public static bool IsCaseInsensitiveOrder(int sortId) => sortId is 52 or 53 or 54;
+
+    public static bool IsModelledKeyOrder(int sortId) => sortId == BinarySortId || IsCaseInsensitiveOrder(sortId);
+
+    public static int CompareBinary(byte[] left, byte[] right)
+    {
+        var length = Math.Max(left.Length, right.Length);
+        for (var i = 0; i < length; i++)
+        {
+            var l = i < left.Length ? left[i] : SpaceCode;
+            var r = i < right.Length ? right[i] : SpaceCode;
+            if (l != r)
+            {
+                return l < r ? -1 : 1;
+            }
+        }
+
+        return 0;
+    }
+
+    public static InterpolationOutcome InterpolateBinary(byte[] low, byte[] value, byte[] high, out double fraction)
+    {
+        fraction = 0.0;
+        var minRaw = Math.Min(low.Length, Math.Min(high.Length, value.Length));
+        var first = 0;
+        while (first < minRaw && low[first] == high[first])
+        {
+            first++;
+        }
+
+        if (first == minRaw)
+        {
+            return InterpolationOutcome.Declined;
+        }
+
+        var limit = minRaw;
+        var index = 0;
+        while (index < limit)
+        {
+            if (low[index] != high[index])
+            {
+                break;
+            }
+
+            if (value[index] != low[index])
+            {
+                return InterpolationOutcome.Declined;
+            }
+
+            index++;
+        }
+
+        if (index >= limit || low[index] >= high[index])
+        {
+            return InterpolationOutcome.Declined;
+        }
+
+        var accumulatedLow = 0.0;
+        var accumulatedHigh = 0.0;
+        var accumulatedValue = 0.0;
+        var taken = 0;
+        for (; index < limit; index++)
+        {
+            accumulatedLow = accumulatedLow * 256.0 + low[index];
+            accumulatedHigh = accumulatedHigh * 256.0 + high[index];
+            accumulatedValue = accumulatedValue * 256.0 + value[index];
+            taken++;
+            if (taken > 7)
+            {
+                break;
+            }
+        }
+
+        if (accumulatedValue < accumulatedLow)
+        {
+            return InterpolationOutcome.Declined;
+        }
+
+        if (accumulatedValue <= accumulatedHigh && accumulatedLow != accumulatedHigh)
+        {
+            var ratio = (accumulatedValue - accumulatedLow) / (accumulatedHigh - accumulatedLow);
+            fraction = Math.Max(0.0, Math.Min(ratio, 1.0));
+            return InterpolationOutcome.Interpolated;
+        }
+
+        return InterpolationOutcome.Declined;
+    }
 
     public static bool EqualityOnStringLiteralIsModelled(SqlType? columnType, string literal)
     {
@@ -55,7 +152,8 @@ internal sealed class EngineSqlSortOrder
             return true;
         }
 
-        if (!EqualityMatchesCaseInsensitiveKeyCompare(columnType.Collation))
+        if (!EqualityMatchesCaseInsensitiveKeyCompare(columnType.Collation)
+            && !(SortKeyIdOf(columnType.Collation) == BinarySortId && columnType.Category is SqlTypeCategory.Char or SqlTypeCategory.VarChar))
         {
             return false;
         }
@@ -67,8 +165,8 @@ internal sealed class EngineSqlSortOrder
     {
         if (columnType is not null
             && columnType.Category is SqlTypeCategory.Char or SqlTypeCategory.VarChar
-            && SortIdOf(columnType.Collation) is { } sortId
-            && IsCaseInsensitiveOrder(sortId)
+            && SortKeyIdOf(columnType.Collation) is { } sortId
+            && IsModelledKeyOrder(sortId)
             && TryRawBytes(left, false, out _)
             && TryRawBytes(right, false, out _))
         {
@@ -339,6 +437,13 @@ internal readonly record struct SqlSortString(string Text, int SortId) : ICompar
 {
     public int CompareTo(SqlSortString other)
     {
+        if (SortId == EngineSqlSortOrder.BinarySortId
+            && EngineSqlSortOrder.TryRawBytes(Text, false, out var binaryLeft)
+            && EngineSqlSortOrder.TryRawBytes(other.Text, false, out var binaryRight))
+        {
+            return EngineSqlSortOrder.CompareBinary(binaryLeft, binaryRight);
+        }
+
         if (!EngineSqlSortOrder.TryGet(SortId, out var order)
             || !EngineSqlSortOrder.TryRawBytes(Text, false, out var left)
             || !EngineSqlSortOrder.TryRawBytes(other.Text, false, out var right))
