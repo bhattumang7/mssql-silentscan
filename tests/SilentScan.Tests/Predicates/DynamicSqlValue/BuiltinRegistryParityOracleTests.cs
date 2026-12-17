@@ -19,7 +19,8 @@ public sealed class BuiltinRegistryParityOracleTests
         string Sql,
         string FunctionName,
         BuiltinArgument[] Args,
-        SqlType? CastTarget = null);
+        SqlType? CastTarget = null,
+        bool MustDecline = false);
 
     [Fact]
     [Trait("Category", "Oracle")]
@@ -44,6 +45,11 @@ public sealed class BuiltinRegistryParityOracleTests
             new("SELECT TRIM(NULL)", "TRIM", [Null]),
             new("SELECT TRIM('x' FROM NULL)", "TRIM", [Text("x"), Null]),
             new("SELECT TRIM(NULL FROM 'abc')", "TRIM", [Null, Text("abc")]),
+            new("SELECT TRIM('A' FROM 'aXa')", "TRIM", [Text("A"), Text("aXa")], MustDecline: true),
+            new("SELECT TRIM('' FROM '  a  ')", "TRIM", [Text(""), Text("  a  ")], MustDecline: true),
+            new("SELECT RIGHT(N'a\U0001F600b' COLLATE Latin1_General_100_CI_AS_SC, 2)", "RIGHT", [Text("a\U0001F600b"), Num(2)], MustDecline: true),
+            new("SELECT SUBSTRING(N'a\U0001F600b' COLLATE Latin1_General_100_CI_AS_SC, 2, 1)", "SUBSTRING", [Text("a\U0001F600b"), Num(2), Num(1)], MustDecline: true),
+            new("SELECT STUFF(N'a\U0001F600b' COLLATE Latin1_General_100_CI_AS_SC, 2, 1, N'x')", "STUFF", [Text("a\U0001F600b"), Num(2), Num(1), Text("x")], MustDecline: true),
             new("SELECT LEFT('abc', -1)", "LEFT", [Text("abc"), Num(-1)]),
             new("SELECT LEFT('abc', 0)", "LEFT", [Text("abc"), Num(0)]),
             new("SELECT LEFT('abc', NULL)", "LEFT", [Text("abc"), Null]),
@@ -159,6 +165,16 @@ public sealed class BuiltinRegistryParityOracleTests
             catch (Exception ex)
             {
                 mismatches.Add($"{c.Sql} => CRASH:{ex.GetType().Name}:{ex.Message}");
+                continue;
+            }
+
+            if (c.MustDecline)
+            {
+                if (scanResult is not BuiltinFoldResult.Fail)
+                {
+                    mismatches.Add($"{c.Sql} => the engine result depends on collation or character-set matching, SCAN=[{scanResult}]");
+                }
+
                 continue;
             }
 

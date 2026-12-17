@@ -335,6 +335,11 @@ public static class ExpressionEvaluator
 
         var foldContext = new FunctionCallFoldContext(functionName, parameters, Span(sourcePath, site), state, sourcePath, cap, catalog);
 
+        if (site is FunctionCall { TrimOptions: not null })
+        {
+            return ToSqlTextValue(new BuiltinFoldResult.Fail("non-literal-expression:trim-with-position"), foldContext.Site);
+        }
+
         var isConcat = string.Equals(functionName, "CONCAT", StringComparison.OrdinalIgnoreCase)
             || string.Equals(functionName, "CONCAT_WS", StringComparison.OrdinalIgnoreCase);
 

@@ -207,6 +207,11 @@ public static class BuiltinRegistry
             return NullOrNonLiteral(call.Arguments.Take(3));
         }
 
+        if (ContainsSurrogate(source))
+        {
+            return new BuiltinFoldResult.Fail(NonLiteralFunctionCall);
+        }
+
         if (start < 1 || length < 0 || start > source.Length)
         {
             return new BuiltinFoldResult.Fail("non-literal-expression:stuff-null-result");
@@ -370,10 +375,10 @@ public static class BuiltinRegistry
             }
 
             if (call.Arguments.Count == 2
-                && TryConcreteText(call.Arguments[0], out var chars)
-                && TryConcreteText(call.Arguments[1], out var twoArgInput))
+                && TryConcreteText(call.Arguments[0], out _)
+                && TryConcreteText(call.Arguments[1], out _))
             {
-                return BuiltinFoldResult.OkText(twoArgInput.Trim(chars.ToCharArray()), call.Site);
+                return new BuiltinFoldResult.Fail("non-literal-expression:trim-character-set");
             }
 
             return NullOrNonLiteral(call.Arguments);
@@ -795,6 +800,8 @@ public static class BuiltinRegistry
         return new string(chars);
     }
 
+    private static bool ContainsSurrogate(string text) => text.Any(char.IsSurrogate);
+
     private static BuiltinSpec LeftOrRight(string name, Func<string, int, string> slice) => new(
         name,
         Evaluate: call =>
@@ -804,6 +811,11 @@ public static class BuiltinRegistry
                 || call.Arguments[1] is not BuiltinArgument.Number { Value: var length })
             {
                 return NullOrNonLiteral(call.Arguments);
+            }
+
+            if (ContainsSurrogate(input))
+            {
+                return new BuiltinFoldResult.Fail(NonLiteralFunctionCall);
             }
 
             return length < 0
@@ -826,6 +838,11 @@ public static class BuiltinRegistry
                 || call.Arguments[2] is not BuiltinArgument.Number { Value: var length })
             {
                 return NullOrNonLiteral(call.Arguments);
+            }
+
+            if (ContainsSurrogate(input))
+            {
+                return new BuiltinFoldResult.Fail(NonLiteralFunctionCall);
             }
 
             if (length < 0)

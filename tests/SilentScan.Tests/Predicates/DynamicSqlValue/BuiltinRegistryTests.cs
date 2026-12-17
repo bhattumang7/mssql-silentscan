@@ -87,11 +87,11 @@ public sealed class BuiltinRegistryTests
     }
 
     [Fact]
-    public void TrimBuiltin_TwoArgs_TrimsSpecifiedCharacters()
+    public void TrimBuiltin_TwoArgs_DeclinesBecauseTheCharacterSetIsMatchedByCollation()
     {
         var result = BuiltinRegistry.Fold(Call("TRIM", new BuiltinArgument.Text("., "), new BuiltinArgument.Text(".. abc ,.")));
 
-        Assert.Equal("abc", OkText(result));
+        Assert.IsType<BuiltinFoldResult.Fail>(result);
     }
 
     [Fact]
