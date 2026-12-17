@@ -429,7 +429,8 @@ public static class SqlAlgebrizer
                 distinctAggCols.Count > 0 ? EquatableList.From(distinctAggCols) : null,
                 aggInputCols.Count > 0 ? EquatableList.From(aggInputCols) : null,
                 HasMinMaxOrDistinctAggregate(spec.SelectElements, spec.HavingClause?.SearchCondition),
-                AllAggregatesInvariantToDuplicates(spec.SelectElements, spec.HavingClause?.SearchCondition));
+                AllAggregatesInvariantToDuplicates(spec.SelectElements, spec.HavingClause?.SearchCondition),
+                hasGroupingSets ? TryResolveGroupingSets(spec.GroupByClause!, ctx, scope) : null);
 
             if (spec.HavingClause?.SearchCondition is { } havingExpr)
             {
@@ -2045,6 +2046,82 @@ public static class SqlAlgebrizer
 
             base.Visit(node);
         }
+    }
+
+    private static EquatableList<EquatableList<ColRefId>>? TryResolveGroupingSets(GroupByClause clause, AlgebrizerContext ctx, BindScope scope)
+    {
+        if (clause.GroupingSpecifications.Count != 1)
+        {
+            return null;
+        }
+
+        List<List<ColRefId>>? sets;
+        switch (clause.GroupingSpecifications[0])
+        {
+            case RollupGroupingSpecification rollup:
+            {
+                var units = ResolveColumnUnits(rollup.Arguments, ctx, scope);
+                sets = units is null ? null : [.. Enumerable.Range(0, units.Count + 1).Select(n => units.Take(n).ToList())];
+                break;
+            }
+            case CubeGroupingSpecification cube:
+            {
+                var units = ResolveColumnUnits(cube.Arguments, ctx, scope);
+                sets = units is null || units.Count > 10
+                    ? null
+                    : [.. Enumerable.Range(0, 1 << units.Count).Select(mask => units.Where((_, i) => (mask & (1 << i)) != 0).ToList())];
+                break;
+            }
+            case GroupingSetsGroupingSpecification groupingSets:
+            {
+                sets = [];
+                foreach (var item in groupingSets.Sets)
+                {
+                    var cols = item switch
+                    {
+                        GrandTotalGroupingSpecification => [],
+                        CompositeGroupingSpecification composite => ResolveColumnUnits(composite.Items, ctx, scope),
+                        _ => ResolveColumnUnits([item], ctx, scope),
+                    };
+                    if (cols is null)
+                    {
+                        return null;
+                    }
+
+                    sets.Add(cols);
+                }
+
+                break;
+            }
+            default:
+                return null;
+        }
+
+        if (sets is null || sets.Count == 0
+            || sets.Select(s => string.Join(',', s.Select(c => c.Value).OrderBy(v => v))).Distinct().Count() != sets.Count)
+        {
+            return null;
+        }
+
+        return EquatableList.From(sets.Select(s => EquatableList.From(s)));
+    }
+
+    private static List<ColRefId>? ResolveColumnUnits(IEnumerable<GroupingSpecification> items, AlgebrizerContext ctx, BindScope scope)
+    {
+        var cols = new List<ColRefId>();
+        foreach (var item in items)
+        {
+            if (item is not ExpressionGroupingSpecification { Expression: var expression }
+                || BindScalar(expression, ctx, scope) is not ScaColRef colRef
+                || cols.Contains(colRef.ColRef))
+            {
+                return null;
+            }
+
+            cols.Add(colRef.ColRef);
+        }
+
+        return cols;
     }
 
     private static void BindGroupingSpecification(

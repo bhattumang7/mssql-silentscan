@@ -455,7 +455,7 @@ public sealed class EngineMemo
                     gb.HasGroupingSets,
                     gb.AggInputCols is not null ? ColRefSet.From(gb.AggInputCols) : ColRefSet.Empty);
                 (estRows, outStats) = GroupByAndSetOpCeCalculator.EstimateGroupBy(
-                    child.Stats, gb.GroupByCols, gb.HasGroupingSets, ceOptions);
+                    child.Stats, gb.GroupByCols, gb.HasGroupingSets, ceOptions, gb.GroupingSets);
                 singleTable = null;
                 break;
 
@@ -609,7 +609,7 @@ public sealed class EngineMemo
             gb.AggInputCols is not null ? ColRefSet.From(gb.AggInputCols) : ColRefSet.Empty);
 
         var (estRows, outStats) = GroupByAndSetOpCeCalculator.EstimateGroupBy(
-            child.Stats, gb.GroupByCols, gb.HasGroupingSets, ceOptions);
+            child.Stats, gb.GroupByCols, gb.HasGroupingSets, ceOptions, gb.GroupingSets);
 
         var group = CreateGroup(child.TableCount, child.BaseRows, estRows, child.AverageRowBytes, null, props, outStats);
         group.TryAddExpression(expr);

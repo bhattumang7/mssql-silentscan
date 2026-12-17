@@ -1503,8 +1503,13 @@ public sealed class CardinalityEstimatorUnitTests
             [gbA] = new(gbA, null, "A", null, 10.0, 0.0, 4.0, false, false),
             [gbB] = new(gbB, null, "B", null, 20.0, 0.0, 4.0, false, false),
         }, [], [], ConstraintProperty.Empty);
-        var (rollupRows, _) = GroupByAndSetOpCeCalculator.EstimateGroupBy(gbStats, [gbA, gbB], hasGroupingSets: true, opts);
-        Assert.InRange(rollupRows, 195.0, 240.0);
+        var (rollupRows, _) = GroupByAndSetOpCeCalculator.EstimateGroupBy(gbStats, [gbA, gbB], hasGroupingSets: true, opts, [[gbA, gbB], [gbA], []]);
+        var expectedRollup = GroupByAndSetOpCeCalculator.EstimateGroupBy(gbStats, [gbA, gbB], false, opts).EstimatedRows
+            + GroupByAndSetOpCeCalculator.EstimateGroupBy(gbStats, [gbA], false, opts).EstimatedRows
+            + 1.0;
+        Assert.Equal(expectedRollup, rollupRows, 6);
+
+        Assert.Throws<UnmodeledEstimateException>(() => GroupByAndSetOpCeCalculator.EstimateGroupBy(gbStats, [gbA, gbB], hasGroupingSets: true, opts));
 
         var cUnique = colRefs.AllocateComputed("uniq", intType, false);
         var cOther = colRefs.AllocateComputed("other", intType, false);

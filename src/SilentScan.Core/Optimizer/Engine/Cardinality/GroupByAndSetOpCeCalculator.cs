@@ -10,14 +10,29 @@ public static class GroupByAndSetOpCeCalculator
         EngineStatsState childStats,
         IReadOnlyList<ColRefId> groupByCols,
         bool hasGroupingSets,
-        CardinalityModelOptions options)
+        CardinalityModelOptions options,
+        IReadOnlyList<IReadOnlyList<ColRefId>>? groupingSets = null)
     {
         ArgumentNullException.ThrowIfNull(childStats);
         ArgumentNullException.ThrowIfNull(groupByCols);
         ArgumentNullException.ThrowIfNull(options);
 
+        if (hasGroupingSets)
+        {
+            if (groupingSets is null)
+            {
+                throw new UnmodeledEstimateException("GROUP BY with grouping sets whose set list is not a plain column rollup, cube or grouping sets is not modelled.");
+            }
+
+            var total = groupingSets.Count < MaxExpandedGroupingSets
+                ? groupingSets.Sum(set => set.Count == 0 ? 1.0 : EstimateGroupBy(childStats, set, false, options).EstimatedRows)
+                : EstimateWithGroupingSetList(childStats, groupByCols, groupingSets, options);
+            total = CardinalityConstants.ApplyRowFloor(total, options.DisableOneRowFloor);
+            return (total, childStats.ScaleRows(total));
+        }
+
         double estGroups;
-        if (groupByCols.Count == 0 && !hasGroupingSets)
+        if (groupByCols.Count == 0)
         {
             estGroups = 1.0;
         }
@@ -50,20 +65,33 @@ public static class GroupByAndSetOpCeCalculator
             estGroups = GroupByAndTopCardinalityEstimator.CardGuessedDistinctCount(childStats.RowCount, groupByCols.Count);
         }
 
-        if (hasGroupingSets && groupByCols.Count > 0)
-        {
-            var perCol = Math.Pow(Math.Max(1.0, estGroups), 1.0 / groupByCols.Count);
-            var sumSets = 0.0;
-            for (var k = 0; k <= groupByCols.Count; k++)
-            {
-                sumSets += Math.Pow(perCol, k);
-            }
-
-            estGroups = Math.Max(estGroups, sumSets);
-        }
-
         estGroups = CardinalityConstants.ApplyRowFloor(estGroups, options.DisableOneRowFloor);
         return (estGroups, childStats.ScaleRows(estGroups));
+    }
+
+    private const int MaxExpandedGroupingSets = 5;
+
+    private static double EstimateWithGroupingSetList(
+        EngineStatsState childStats,
+        IReadOnlyList<ColRefId> groupByCols,
+        IReadOnlyList<IReadOnlyList<ColRefId>> groupingSets,
+        CardinalityModelOptions options)
+    {
+        var allGroups = EstimateGroupBy(childStats, groupByCols, false, options).EstimatedRows;
+        var perColumn = Math.Abs(Math.Pow(allGroups, 1.0 / groupByCols.Distinct().Count()));
+        var total = 0.0;
+        foreach (var set in groupingSets)
+        {
+            var setCard = 1.0;
+            foreach (var _ in set)
+            {
+                setCard *= perColumn;
+            }
+
+            total += setCard;
+        }
+
+        return total;
     }
 
     public static (double EstimatedRows, EngineStatsState OutputStats) EstimateTop(
