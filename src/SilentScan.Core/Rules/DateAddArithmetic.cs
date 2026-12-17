@@ -53,7 +53,7 @@ internal static class DateAddArithmetic
         {
             SqlTypeCategory.DateTime => unit == NanosecondsPerSecond / 1000 && Math.Abs(amount) == 1,
             SqlTypeCategory.SmallDateTime => unit >= NanosecondsPerSecond / 1000
-                && (distance < 30 * NanosecondsPerSecond || (amount < 0 && distance == 30 * NanosecondsPerSecond)),
+                && SmallDateTimeMinuteUnchanged(amount * (unit / (NanosecondsPerSecond / 1000))),
             SqlTypeCategory.Time or SqlTypeCategory.DateTime2 or SqlTypeCategory.DateTimeOffset =>
                 (dateType.Scale ?? 7) switch
                 {
@@ -63,6 +63,18 @@ internal static class DateAddArithmetic
                 },
             _ => false,
         };
+    }
+
+    private static bool SmallDateTimeMinuteUnchanged(long milliseconds)
+    {
+        if (Math.Abs(milliseconds) > 1_000_000)
+        {
+            return false;
+        }
+
+        var ticks = milliseconds >= 0 ? ((3 * milliseconds) + 5) / 10 : ((3 * milliseconds) - 5) / 10;
+        var shifted = ticks + 9000;
+        return shifted >= 0 && shifted < 18000;
     }
 
     private static long HalfStep(int scale)

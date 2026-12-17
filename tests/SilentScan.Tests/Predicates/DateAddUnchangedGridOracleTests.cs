@@ -13,7 +13,7 @@ public abstract class DateAddUnchangedGridOracleTests : OracleTestFixture
     private static readonly long[] Amounts =
     [
         1, 2, 5, 49, 50, 51, 99, 100, 101, 149, 150, 151, 249, 250, 251, 499, 500, 501, 999, 1000, 1001,
-        4999, 5000, 5001, 29, 30, 31, 15, 45, 60, 5000000, 5000001, 50000, 500000, 50000000, 500000000,
+        4999, 5000, 5001, 29, 30, 31, 15, 45, 60, 29997, 29998, 29999, 30000, 30001, 30002, 30003, 5000000, 5000001, 50000, 500000, 50000000, 500000000,
     ];
 
     protected override string Ddl => "CREATE TABLE dbo.Holder (Id INT NOT NULL);";
