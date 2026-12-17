@@ -50,7 +50,24 @@ internal static class LevelSemantics
         SqlTypeCategory.Binary, SqlTypeCategory.VarBinary,
     ];
 
-    public static bool NullStyleGated(SqlType source, SqlType target) => source.Category switch
+    public static bool NullStyleGated(SqlType source, SqlType target) =>
+        NullStyleGatedByPair(source, target) || NullStyleGatedToLongOrBinaryTarget(source, target);
+
+    private static bool NullStyleGatedToLongOrBinaryTarget(SqlType source, SqlType target) => target.Category switch
+    {
+        SqlTypeCategory.VarChar when target.IsMax => source.Category is SqlTypeCategory.Char or SqlTypeCategory.VarChar
+            || (source.Category == SqlTypeCategory.NVarChar && source.IsMax)
+            || BinaryTargets.Contains(source.Category),
+        SqlTypeCategory.NVarChar when target.IsMax => source.Category is SqlTypeCategory.NChar or SqlTypeCategory.NVarChar
+            || (source.Category == SqlTypeCategory.VarChar && source.IsMax)
+            || BinaryTargets.Contains(source.Category),
+        SqlTypeCategory.VarBinary when target.IsMax => StringSources.Contains(source.Category)
+            || source.Category is SqlTypeCategory.Date or SqlTypeCategory.Time or SqlTypeCategory.DateTime2 or SqlTypeCategory.DateTimeOffset,
+        SqlTypeCategory.Binary or SqlTypeCategory.VarBinary => source.Category is SqlTypeCategory.Date or SqlTypeCategory.Time or SqlTypeCategory.DateTime2,
+        _ => false,
+    };
+
+    private static bool NullStyleGatedByPair(SqlType source, SqlType target) => source.Category switch
     {
         SqlTypeCategory.DateTime => NumericTargets.Contains(target.Category) || BinaryTargets.Contains(target.Category)
             || target.Category is SqlTypeCategory.Date or SqlTypeCategory.DateTime,
