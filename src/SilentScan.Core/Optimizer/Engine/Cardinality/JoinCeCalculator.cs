@@ -568,6 +568,11 @@ public static class JoinCeCalculator
         }
         else
         {
+            if (eqPreds.Count > 2)
+            {
+                throw new UnmodeledEstimateException("A semi or anti join on more than two equality predicates is not modelled.");
+            }
+
             var exposedCols = eqPreds.Select(p => isLeftExposed ? p.LeftCol : p.RightCol).ToList();
             var otherCols = eqPreds.Select(p => isLeftExposed ? p.RightCol : p.LeftCol).ToList();
             double dExposed;
@@ -624,6 +629,11 @@ public static class JoinCeCalculator
                 var unmatchedDistinct = Math.Max(Math.Min(dExp, 1.0), dExp - dExp * semiSel);
                 return Math.Max(unmatchedDistinct, exposedRows * (1.0 - semiSel));
             }
+        }
+
+        if (eqPreds.Count > 1 && exposedRows * (1.0 - semiSel) < 1.0)
+        {
+            throw new UnmodeledEstimateException("An anti join on several equality predicates whose every exposed row is estimated to match is not modelled.");
         }
 
         return Math.Max(0.0, exposedRows * (1.0 - semiSel));

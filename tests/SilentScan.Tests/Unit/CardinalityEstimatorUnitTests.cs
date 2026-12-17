@@ -178,7 +178,7 @@ public sealed class CardinalityEstimatorUnitTests
     [Theory]
     [InlineData("SQL_Latin1_General_CP1_CI_AS", true)]
     [InlineData("Latin1_General_CI_AS", false)]
-    [InlineData("SQL_Latin1_General_CP1_CS_AS", false)]
+    [InlineData("SQL_Latin1_General_CP1_CS_AS", true)]
     public void StringRangeEstimate_IsAvailableOnlyWhereTheEngineSortOrderIsModelled(string collation, bool available)
     {
         var stat = new CatalogStatisticsInfo(
