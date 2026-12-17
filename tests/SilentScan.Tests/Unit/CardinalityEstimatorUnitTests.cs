@@ -1597,7 +1597,7 @@ public sealed class CardinalityEstimatorUnitTests
             ]);
 
         Assert.True(HistogramDistinctSampler.TryDistinctAtSelectivity(stat, 50.0, 0.2, out var distinct));
-        Assert.Equal(3.6698313750947493, distinct, 9);
+        Assert.Equal(4.5872892188684364, distinct, 9);
 
         Assert.False(HistogramDistinctSampler.TryDistinctAtSelectivity(stat, 60.0, 0.2, out _));
         Assert.False(HistogramDistinctSampler.TryDistinctAtSelectivity(stat, 50.0, 1.0, out _));

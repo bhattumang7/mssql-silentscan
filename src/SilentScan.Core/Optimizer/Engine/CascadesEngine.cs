@@ -377,6 +377,22 @@ public static class CascadesEngine
 
                             var enforced = EnginePropertyEnforcer.Enforce(
                                 candidate, required, group.Properties.EquivalenceClasses, memo.ColRefs, costContext);
+                            if (enforced.Node.Kind == PhysicalOperatorKind.Sort
+                                && required.RowGoal > 0.0
+                                && candidate.Node.ActiveRowGoal > 0.0)
+                            {
+                                var fullCandidate = OptimizeGroup(
+                                    groupId,
+                                    new RequiredProperties(EquatableList<ColRefSortKey>.Empty, required.Parallel, 0.0),
+                                    bestCost);
+                                if (fullCandidate is null)
+                                {
+                                    continue;
+                                }
+
+                                enforced = EnginePropertyEnforcer.Enforce(
+                                    fullCandidate, required, group.Properties.EquivalenceClasses, memo.ColRefs, costContext);
+                            }
                             var candidateCost = enforced.Node.Cost.SubtreeCost;
                             if (best is null ? candidateCost < bestCost : BestPlanComparison.ReplacesIncumbent(bestCost, candidateCost))
                             {

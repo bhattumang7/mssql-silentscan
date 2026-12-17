@@ -442,7 +442,8 @@ public sealed class CardinalityEstimatorParityOracleTests : IAsyncLifetime
             EngineStatsState.FromTable(lGet.Table, lGet.ColumnBindings, boundRollup.ColRefs, catalog, opts),
             gb!.GroupByCols,
             gb.HasGroupingSets,
-            opts);
+            opts,
+            gb.GroupingSets);
         Assert.InRange(ourRollupRows, serverRollupRows * 0.85, serverRollupRows * 1.15);
 
         const string btwSql = "DECLARE @lo INT = 1, @hi INT = 2; SELECT A FROM dbo.U6bLeft WHERE A BETWEEN @lo AND @hi;";
