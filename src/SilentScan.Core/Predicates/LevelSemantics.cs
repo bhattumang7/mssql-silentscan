@@ -270,7 +270,7 @@ internal static class LevelSemantics
     }
 
     private static char KeepSoundexCodeAcrossZero(char ch, bool modern, char previousCode) =>
-        modern && (ch == 'H' || ch == 'W') ? previousCode : '0';
+        modern && char.ToUpperInvariant(ch) is 'H' or 'W' ? previousCode : '0';
 
     private static char? SoundexDigit(char ch) => char.ToUpperInvariant(ch) switch
     {
