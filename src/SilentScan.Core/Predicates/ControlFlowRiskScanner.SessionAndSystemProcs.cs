@@ -145,6 +145,7 @@ public static partial class ControlFlowRiskScanner
             else if (IsSysOrUnqualified(procName))
             {
                 InspectLegacySystemProc(procRef, baseName, walker);
+                InspectBatch5Execute(node, procRef, baseName, walker);
             }
         }
 

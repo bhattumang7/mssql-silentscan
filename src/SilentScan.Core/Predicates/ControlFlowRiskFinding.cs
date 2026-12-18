@@ -114,6 +114,19 @@ public enum ControlFlowRiskFindingKind
     FloatLiteralUnderflow,
     TryParseAndFormatPitfalls,
     SpatialPrecisionAndNoOp,
+    TempTableForeignKeySkipped,
+    TempTableDbPrefixIgnored,
+    LocalJoinHintForcesOrder,
+    ViewIndexHintIgnored,
+    AutoParamRecompileHintIgnored,
+    IndexDisableCascade,
+    IndexReorganizeInUserTransaction,
+    HeapRebuildIndexOptionsIgnored,
+    PartitioningDdlWarning,
+    FullTextSilentWarning,
+    ExternalRestUserAgentOverwritten,
+    ColumnstoreBatchPushdownDisqualifier,
+    OptimizedLockingLaqDisqualified,
 }
 
 public sealed record ControlFlowRiskFinding(
