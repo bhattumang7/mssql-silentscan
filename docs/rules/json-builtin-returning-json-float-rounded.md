@@ -1,6 +1,6 @@
 ---
 title: "Returning JSON Float Rounded - SilentScan rules"
-description: "A JSON_OBJECT, JSON_ARRAY, JSON_OBJECTAGG or JSON_ARRAYAGG call with RETURNING json passes a float or real value taken from a column."
+description: "A JSON_OBJECT, JSON_ARRAY, JSON_OBJECTAGG or JSON_ARRAYAGG call with RETURNING json, a JSON_MODIFY call on a json-typed target, or a CAST/CONVERT to json passes a float, real or vector value taken from a column."
 ---
 
 [SilentScan](../index.md) / [All rules](../rules.md) / [Conversions &amp; silent write loss](../rules.md#conversions)
@@ -13,9 +13,9 @@ A medium-confidence or low-confidence finding of this same rule links here too -
 
 ## Why is this an issue?
 
-A JSON\_OBJECT, JSON\_ARRAY, JSON\_OBJECTAGG or JSON\_ARRAYAGG call with RETURNING json passes a float or real value taken from a column. The json type stores such a value as numeric(38,10), so fractional digits past the tenth are rounded away (1.123456789012345 is stored as 1.1234567890, 0.0000000000123 as 0.0000000000) and a magnitude of 1e28 or more raises an overflow error; the same call without RETURNING json writes the full float text. Whether a stored value loses digits depends on the data, so the finding is reported at medium confidence. Fires when a float or real column is an argument of a JSON constructor that returns json. Never fires when a decimal column keeps its own scale. Applies only at database compatibility level 170 or higher.
+A JSON\_OBJECT, JSON\_ARRAY, JSON\_OBJECTAGG or JSON\_ARRAYAGG call with RETURNING json, a JSON\_MODIFY call on a json-typed target, or a CAST/CONVERT to json passes a float, real or vector value taken from a column. The json type stores such values as numeric(38,10), so fractional digits past the tenth are rounded away (1.123456789012345 is stored as 1.1234567890, 0.0000000000123 as 0.0000000000) and a magnitude of 1e28 or more raises an overflow error; the same call targeting nvarchar(max) or without RETURNING json writes the full float text. Whether a stored value loses digits depends on the data, so the finding is reported at medium confidence. Fires when a float, real or vector column is stored into a json value via RETURNING json, JSON\_MODIFY on json, or CAST/CONVERT to json. Never fires when a decimal column keeps its own scale; JSON\_MODIFY on an nvarchar target formats float values without numeric(38,10) rounding. Applies only at database compatibility level 170 or higher.
 
-The json type keeps numbers in a fixed format. When JSON\_OBJECT, JSON\_ARRAY, JSON\_OBJECTAGG or JSON\_ARRAYAGG is asked to RETURNING json, a float or real argument is converted to numeric(38,10) on the way in. Fractional digits past the tenth are rounded away: 1.123456789012345 is stored as 1.1234567890, and 0.0000000000123 is stored as 0.0000000000. A magnitude of 1e28 or more does not fit and raises an overflow error. The same call without RETURNING json writes the float as text, with every digit it holds.
+The json type keeps numbers in a fixed format. When JSON\_OBJECT, JSON\_ARRAY, JSON\_OBJECTAGG or JSON\_ARRAYAGG is asked to RETURNING json, when JSON\_MODIFY updates a json-typed target, or when a vector is cast or converted to json, a float, real, or vector element is converted to numeric(38,10) on the way in. Fractional digits past the tenth are rounded away: 1.123456789012345 is stored as 1.1234567890, and 0.0000000000123 is stored as 0.0000000000. A magnitude of 1e28 or more does not fit and raises an overflow error. Building text without RETURNING json or targeting a text type writes the float as text, with every digit it holds.
 
 Nothing in the call or in the later reads reports the change, so measurements, rates and scientific values that were exact in the float column come back rounded from the json document.
 

@@ -9,11 +9,13 @@ internal static class JsonReturningFloatRounded
     public static RuleDocContent Content { get; } = new(
         WhyItMatters: """
             The json type keeps numbers in a fixed format. When JSON_OBJECT, JSON_ARRAY,
-            JSON_OBJECTAGG or JSON_ARRAYAGG is asked to RETURNING json, a float or real argument is
-            converted to numeric(38,10) on the way in. Fractional digits past the tenth are rounded
-            away: 1.123456789012345 is stored as 1.1234567890, and 0.0000000000123 is stored as
-            0.0000000000. A magnitude of 1e28 or more does not fit and raises an overflow error. The
-            same call without RETURNING json writes the float as text, with every digit it holds.
+            JSON_OBJECTAGG or JSON_ARRAYAGG is asked to RETURNING json, when JSON_MODIFY updates a
+            json-typed target, or when a vector is cast or converted to json, a float, real, or
+            vector element is converted to numeric(38,10) on the way in. Fractional digits past the
+            tenth are rounded away: 1.123456789012345 is stored as 1.1234567890, and
+            0.0000000000123 is stored as 0.0000000000. A magnitude of 1e28 or more does not fit
+            and raises an overflow error. Building text without RETURNING json or targeting a text
+            type writes the float as text, with every digit it holds.
 
             Nothing in the call or in the later reads reports the change, so measurements, rates and
             scientific values that were exact in the float column come back rounded from the json

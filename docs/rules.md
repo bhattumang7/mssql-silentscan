@@ -7,9 +7,9 @@ description: "Every SilentScan rule for SQL Server / T-SQL in 10 families: what 
 
 # SilentScan rules
 
-262 rules. 227 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
+265 rules. 230 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
 
-- [Conversions &amp; silent write loss](#conversions) (60)
+- [Conversions &amp; silent write loss](#conversions) (61)
 - [Sargability &amp; index shape](#sargability) (23)
 - [Silently wrong results](#wrong-results) (61)
 - [Predicates &amp; parameters](#predicates) (15)
@@ -17,12 +17,12 @@ description: "Every SilentScan rule for SQL Server / T-SQL in 10 families: what 
 - [Control flow &amp; transactions](#control-flow) (9)
 - [Dynamic SQL](#dynamic-sql) (4)
 - [Catalog, indexes &amp; settings](#catalog) (28)
-- [Query anti-patterns](#query-patterns) (19)
+- [Query anti-patterns](#query-patterns) (21)
 - [Triggers &amp; cross-module calls](#cross-module) (9)
 
 <a id="conversions"></a>
 
-## Conversions &amp; silent write loss (60 rules)
+## Conversions &amp; silent write loss (61 rules)
 
 Which side of a comparison gets converted and whether the seek survives, plus assignments and built-ins that truncate, round, or drop a fraction or an offset with no error.
 
@@ -79,6 +79,7 @@ Which side of a comparison gets converted and whether the seek survives, plus as
 ### string-builtin
 
 - [Edit Distance Capped Comparison](rules/string-builtin-edit-distance-capped-comparison.md) `silentscan/string-builtin/edit-distance-capped-comparison`<br>EDIT\_DISTANCE called with a literal max\_distance of k is compared with a value the result can never reach.
+- [Edit Distance Multi Byte Varchar](rules/string-builtin-edit-distance-multi-byte-varchar.md) `silentscan/string-builtin/edit-distance-multi-byte-varchar`<br>EDIT\_DISTANCE\_SIMILARITY scores all varchar columns (including UTF-8 and DBCS) byte-wise, and EDIT\_DISTANCE, JARO\_WINKLER\_DISTANCE and JARO\_WINKLER\_SIMILARITY score non-UTF-8 DBCS varchar columns byte-wise rather than by characters.
 - [FORMAT Minutes As Month](rules/string-builtin-format-minutes-as-month.md) `silentscan/string-builtin/format-minutes-as-month`<br>A FORMAT pattern writes mm beside a year or day part - in .NET format patterns mm means minutes and MM means the month, so the minutes are silently printed where the month was meant.
 - [FORMATMESSAGE Truncated](rules/string-builtin-formatmessage-truncated.md) `silentscan/string-builtin/formatmessage-truncated`<br>A value that the module or a caller can make longer than 2047 characters is formatted by FORMATMESSAGE - the result is silently cut at 2047 characters, with the last three replaced by dots.
 - [REGEXP Accent Insensitive Column Unsupported](rules/string-builtin-regexp-accent-insensitive-column-unsupported.md) `silentscan/string-builtin/regexp-accent-insensitive-column-unsupported`<br>A REGEXP\_LIKE/REGEXP\_REPLACE/REGEXP\_COUNT/REGEXP\_SUBSTR/REGEXP\_MATCHES/REGEXP\_SPLIT\_TO\_TABLE call's subject is a column with an accent-insensitive collation, and the call's literal pattern contains a literal letter outside escapes and POSIX classes.
@@ -102,7 +103,7 @@ Which side of a comparison gets converted and whether the seek survives, plus as
 - [JSON Path Case Collision](rules/json-builtin-json-path-case-collision.md) `silentscan/json-builtin/json-path-case-collision`<br>A query reads json columns with two literal paths, in JSON\_VALUE, JSON\_QUERY, JSON\_PATH\_EXISTS or JSON\_MODIFY, that differ only in letter case ('\$.a' and '\$.A').
 - [JSON\_VALUE Long Result NULL](rules/json-builtin-json-value-long-result-null.md) `silentscan/json-builtin/json-value-long-result-null`<br>JSON\_VALUE reads a document that can be longer than 4000 characters - in lax mode a scalar longer than 4000 characters is returned as NULL with no error.
 - [OPENJSON Column Truncated](rules/json-builtin-openjson-column-truncated.md) `silentscan/json-builtin/openjson-column-truncated`<br>An OPENJSON WITH column is declared shorter than the document it reads from - a longer JSON string is silently cut to the declared length.
-- [Returning JSON Float Rounded](rules/json-builtin-returning-json-float-rounded.md) `silentscan/json-builtin/returning-json-float-rounded`<br>A JSON\_OBJECT, JSON\_ARRAY, JSON\_OBJECTAGG or JSON\_ARRAYAGG call with RETURNING json passes a float or real value taken from a column.
+- [Returning JSON Float Rounded](rules/json-builtin-returning-json-float-rounded.md) `silentscan/json-builtin/returning-json-float-rounded`<br>A JSON\_OBJECT, JSON\_ARRAY, JSON\_OBJECTAGG or JSON\_ARRAYAGG call with RETURNING json, a JSON\_MODIFY call on a json-typed target, or a CAST/CONVERT to json passes a float, real or vector value taken from a column.
 
 <a id="sargability"></a>
 
@@ -397,7 +398,7 @@ Untrusted foreign keys and CHECK constraints, duplicate and subsumed indexes, un
 
 <a id="query-patterns"></a>
 
-## Query anti-patterns (19 rules)
+## Query anti-patterns (21 rules)
 
 Row-by-row DML in a loop, MERGE without HOLDLOCK, DISTINCT masking a join fan-out, TOP without ORDER BY, and table variables estimated at one row.
 
@@ -408,9 +409,11 @@ Row-by-row DML in a loop, MERGE without HOLDLOCK, DISTINCT masking a join fan-ou
 - [Count Star Variable Existence Check](rules/query-count-star-variable-existence-check.md) `silentscan/query/count-star-variable-existence-check`<br>COUNT(\*) is assigned to a variable and the very next statement compares that variable only to zero - oracle-confirmed this shape forces a real full-set aggregation, unlike the inline scalar-subquery form (IF (SELECT COUNT(\*) ...) &gt; 0), which the optimizer already rewrites into an EXISTS-equivalent short-circuiting plan.
 - [Cursor Model Downgraded](rules/query-cursor-model-downgraded.md) `silentscan/query/cursor-model-downgraded`<br>A cursor declared KEYSET or DYNAMIC over a query the engine cannot keep that way (DISTINCT, GROUP BY, HAVING, an aggregate or window function in the select list, a set operator, or for KEYSET a single table that is a heap with no unique index) is silently created as a STATIC read-only snapshot - rows changed by other sessions after OPEN are never seen, and the declared type is not honoured; no error or warning is raised.
 - [DISTINCT Masking Join Fanout](rules/query-distinct-masking-join-fanout.md) `silentscan/query/distinct-masking-join-fanout`<br>A SELECT DISTINCT joins a table whose own join columns are not backed by a unique index - DISTINCT may be silently papering over row duplication the join itself introduces.
+- [For XML Auto Missing Order](rules/query-for-xml-auto-missing-order.md) `silentscan/query/for-xml-auto-missing-order`<br>A 'SELECT ... FOR XML AUTO' query with no ORDER BY has no guaranteed row order.
 - [FOR XML PATH Missing Order](rules/query-for-xml-path-missing-order.md) `silentscan/query/for-xml-path-missing-order`<br>The classic 'SELECT ... FOR XML PATH('')' string-concatenation idiom with no ORDER BY has no guaranteed row order - oracle-confirmed the same underlying rows concatenate into a different string purely because a supporting index changed the pre-aggregate access path, identical to STRING\_AGG's own missing-order finding, with no error.
 - [GROUP BY All Rereads](rules/query-group-by-all-rereads.md) `silentscan/query/group-by-all-rereads`<br>GROUP BY ALL beside a WHERE clause reads the table a second time to keep the groups the filter removed (oracle-confirmed on SQL Server 2022 and 2025).
 - [MERGE Missing HOLDLOCK](rules/query-merge-missing-holdlock.md) `silentscan/query/merge-missing-holdlock`<br>A MERGE target carries no HOLDLOCK, SERIALIZABLE, TABLOCK or TABLOCKX hint (UPDLOCK or XLOCK alone does not close the race) - the documented MERGE race where two concurrent sessions can both take the WHEN NOT MATCHED branch under READ COMMITTED and both insert the same key where no unique index on the matched columns rejects the second row.
+- [Module Ignored Set Option](rules/query-module-ignored-set-option.md) `silentscan/query/module-ignored-set-option`<br>SET ANSI\_NULLS or SET QUOTED\_IDENTIFIER inside a stored procedure, function, or trigger body is silently ignored by SQL Server with no error or warning.
 - [Multi Row Insert IGNORE\_DUP\_KEY Drop](rules/query-multi-row-insert-ignore-dup-key-drop.md) `silentscan/query/multi-row-insert-ignore-dup-key-drop`<br>A multi-row INSERT ... VALUES, an INSERT ... SELECT over a row source, or an INSERT ... EXEC without an OUTPUT clause targets a table with a UNIQUE index built WITH (IGNORE\_DUP\_KEY = ON) - oracle-confirmed a duplicate-key row is skipped with only an informational message (no error, no exception) while the rest of the batch commits; an UPDATE creating the same duplicate still raises a real error regardless of this option.
 - [ORDER BY Collation Tertiary Key](rules/query-order-by-collation-tertiary-key.md) `silentscan/query/order-by-collation-tertiary-key`<br>An ORDER BY on a char or varchar column whose SQL collation carries the tertiary flag (the Pref collations, the accent-insensitive SQL collations and the SQL code-page collations other than the common CP1 case- and accent-sensitive ones).
 - [RBAR Single Row Loop DML](rules/query-rbar-single-row-loop-dml.md) `silentscan/query/rbar-single-row-loop-dml`<br>A WHILE loop issues a single-row UPDATE/DELETE, matching a unique single-column key to a variable the same loop advances per iteration (row-by-row processing) - a set-based statement over the whole matching set would do the same work without the per-iteration overhead.
