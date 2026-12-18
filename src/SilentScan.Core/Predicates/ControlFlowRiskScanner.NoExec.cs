@@ -9,76 +9,38 @@ public static partial class ControlFlowRiskScanner
     {
         private void InspectNoExecOn(ProcedureStatementBodyBase node, ModuleWalker walker)
         {
-            if (node is not ProcedureStatementBody { StatementList: { } list })
-            {
-                return;
-            }
-
-            InspectExecutionSkipSetOption(
-                list,
-                SetOptions.NoExec,
-                ControlFlowRiskFindingKind.NoExecSkipsRestOfModule,
-                "SET NOEXEC ON makes the engine skip every later statement of this procedure, with no error or message, until a SET NOEXEC OFF - data changes and result sets after it never run.",
-                "SET NOEXEC OFF",
-                walker);
-
-            InspectExecutionSkipSetOption(
-                list,
-                SetOptions.FmtOnly,
-                ControlFlowRiskFindingKind.SetFmtOnlyOrParseOnlySkipsExecution,
-                "SET FMTONLY ON skips executing every later statement of this procedure, returning only metadata until SET FMTONLY OFF.",
-                "SET FMTONLY OFF",
-                walker);
-
-            InspectExecutionSkipSetOption(
-                list,
-                SetOptions.ParseOnly,
-                ControlFlowRiskFindingKind.SetFmtOnlyOrParseOnlySkipsExecution,
-                "SET PARSEONLY ON executes at parse time and skips running every later statement until SET PARSEONLY OFF.",
-                "SET PARSEONLY OFF",
-                walker);
-        }
-
-        private void InspectExecutionSkipSetOption(
-            StatementList list,
-            SetOptions targetOption,
-            ControlFlowRiskFindingKind kind,
-            string detail,
-            string replacement,
-            ModuleWalker walker)
-        {
-            if (ContainsJumpOrLabel(list))
+            if (node is not ProcedureStatementBody { StatementList: { } list } || ContainsJumpOrLabel(list))
             {
                 return;
             }
 
             var statements = new List<TSqlStatement>();
-            if (!FlattenPlainBlocks(list.Statements, statements, targetOption))
+            if (!FlattenPlainBlocks(list.Statements, statements))
             {
                 return;
             }
 
-            PredicateSetStatement? enabledOn = null;
+            PredicateSetStatement? noExecOn = null;
             var skippedStatements = 0;
             foreach (var statement in statements)
             {
-                if (statement is PredicateSetStatement setStatement && (setStatement.Options & targetOption) != 0)
+                if (statement is PredicateSetStatement setStatement && (setStatement.Options & SetOptions.NoExec) != 0)
                 {
                     if (setStatement.IsOn)
                     {
-                        enabledOn ??= setStatement;
+                        noExecOn ??= setStatement;
                     }
                     else
                     {
-                        ReportExecutionSkipSetOption(enabledOn, skippedStatements, kind, detail, replacement, walker);
-                        enabledOn = null;
+                        ReportNoExecOn(noExecOn, skippedStatements, walker);
+                        noExecOn = null;
                         skippedStatements = 0;
                     }
 
                     continue;
                 }
 
-                if (enabledOn is null)
+                if (noExecOn is null)
                 {
                     if (statement is ReturnStatement)
                     {
@@ -94,7 +56,7 @@ public static partial class ControlFlowRiskScanner
                 }
             }
 
-            ReportExecutionSkipSetOption(enabledOn, skippedStatements, kind, detail, replacement, walker);
+            ReportNoExecOn(noExecOn, skippedStatements, walker);
         }
 
         private static bool ContainsJumpOrLabel(StatementList list)
@@ -104,13 +66,13 @@ public static partial class ControlFlowRiskScanner
             return finder.Found;
         }
 
-        private static bool FlattenPlainBlocks(IList<TSqlStatement> statements, List<TSqlStatement> flattened, SetOptions targetOption)
+        private static bool FlattenPlainBlocks(IList<TSqlStatement> statements, List<TSqlStatement> flattened)
         {
             foreach (var statement in statements)
             {
                 if (statement is BeginEndBlockStatement block)
                 {
-                    if (!FlattenPlainBlocks(block.StatementList.Statements, flattened, targetOption))
+                    if (!FlattenPlainBlocks(block.StatementList.Statements, flattened))
                     {
                         return false;
                     }
@@ -118,7 +80,7 @@ public static partial class ControlFlowRiskScanner
                     continue;
                 }
 
-                if (statement is not PredicateSetStatement && ContainsSetOption(statement, targetOption))
+                if (statement is not PredicateSetStatement && ContainsNoExecSet(statement))
                 {
                     return false;
                 }
@@ -129,43 +91,37 @@ public static partial class ControlFlowRiskScanner
             return true;
         }
 
-        private static bool ContainsSetOption(TSqlStatement statement, SetOptions targetOption)
+        private static bool ContainsNoExecSet(TSqlStatement statement)
         {
-            var finder = new SetOptionFinder(targetOption);
+            var finder = new NoExecSetFinder();
             statement.Accept(finder);
             return finder.Found;
         }
 
-        private void ReportExecutionSkipSetOption(
-            PredicateSetStatement? enabledOn,
-            int skippedStatements,
-            ControlFlowRiskFindingKind kind,
-            string detail,
-            string replacement,
-            ModuleWalker walker)
+        private void ReportNoExecOn(PredicateSetStatement? noExecOn, int skippedStatements, ModuleWalker walker)
         {
-            if (enabledOn is null || skippedStatements == 0)
+            if (noExecOn is null || skippedStatements == 0)
             {
                 return;
             }
 
             Findings.Add(new ControlFlowRiskFinding(
-                kind,
-                CurrentModule(walker), sourcePath, enabledOn.StartLine, enabledOn.StartColumn,
-                detail,
+                ControlFlowRiskFindingKind.NoExecSkipsRestOfModule,
+                CurrentModule(walker), sourcePath, noExecOn.StartLine, noExecOn.StartColumn,
+                "SET NOEXEC ON makes the engine skip every later statement of this procedure, with no error or message, until a SET NOEXEC OFF - data changes and result sets after it never run.",
                 FindingConfidence.High,
-                RewritableFragmentText: GlobalReadAfterResetDetector.TextOf(enabledOn, enabledOn),
-                FragmentOffsetInModule: walker.OffsetInCurrentModule(enabledOn),
-                ReplacementFragmentText: replacement));
+                RewritableFragmentText: GlobalReadAfterResetDetector.TextOf(noExecOn, noExecOn),
+                FragmentOffsetInModule: walker.OffsetInCurrentModule(noExecOn),
+                ReplacementFragmentText: "SET NOEXEC OFF"));
         }
 
-        private sealed class SetOptionFinder(SetOptions targetOption) : TSqlFragmentVisitor
+        private sealed class NoExecSetFinder : TSqlFragmentVisitor
         {
             public bool Found { get; private set; }
 
             public override void ExplicitVisit(PredicateSetStatement node)
             {
-                if ((node.Options & targetOption) != 0)
+                if ((node.Options & SetOptions.NoExec) != 0)
                 {
                     Found = true;
                 }

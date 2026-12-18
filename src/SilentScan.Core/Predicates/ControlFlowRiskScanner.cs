@@ -347,7 +347,6 @@ public static partial class ControlFlowRiskScanner
         public void OnEnterTSqlBatch(TSqlBatch node, ModuleWalker walker)
         {
             _batch = node;
-            ResetTransactionMarkTracking();
             node.Accept(new IdentityReadCollector(catalog, _identityReadsThatCannotDiverge));
         }
 
@@ -820,7 +819,6 @@ public static partial class ControlFlowRiskScanner
             _scalarReturnType = node is FunctionStatementBody { ReturnType: ScalarFunctionReturnType scalarReturn }
                 ? SqlTypeReferenceResolver.Resolve(scalarReturn.DataType, columnCollation: null, catalog.TypeAliases)
                 : null;
-            ResetTransactionMarkTracking();
             InspectNoExecOn(node, walker);
         }
 
@@ -950,7 +948,6 @@ public static partial class ControlFlowRiskScanner
 
         public void OnEnterExecuteStatement(ExecuteStatement node, ModuleWalker walker)
         {
-            InspectBatch3ExecuteStatement(node, walker);
 
             var text = node.ExecuteSpecification?.ExecutableEntity switch
             {
