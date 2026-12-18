@@ -7,11 +7,11 @@ description: "Every SilentScan rule for SQL Server / T-SQL in 10 families: what 
 
 # SilentScan rules
 
-275 rules. 240 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
+280 rules. 245 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
 
 - [Conversions &amp; silent write loss](#conversions) (64)
 - [Sargability &amp; index shape](#sargability) (23)
-- [Silently wrong results](#wrong-results) (68)
+- [Silently wrong results](#wrong-results) (73)
 - [Predicates &amp; parameters](#predicates) (15)
 - [Plan shape &amp; parallelism](#plan-shape) (34)
 - [Control flow &amp; transactions](#control-flow) (9)
@@ -154,7 +154,7 @@ Function-wrapped columns, leading-wildcard LIKE, column arithmetic, composite-in
 
 <a id="wrong-results"></a>
 
-## Silently wrong results (68 rules)
+## Silently wrong results (73 rules)
 
 Queries that run without an error and return the wrong rows or values: NOT IN over a nullable subquery, a subquery column bound to the outer query, = NULL, an outer join collapsed by its own predicate.
 
@@ -182,6 +182,7 @@ Queries that run without an error and return the wrong rows or values: NOT IN ov
 - [Empty String Compared With Number Or Date](rules/correctness-empty-string-compared-with-number-or-date.md) `silentscan/correctness/empty-string-compared-with-number-or-date`<br>An integer, float, money or date and time value is compared with an empty string or a string of spaces, which the engine converts to 0 or 1900-01-01 without any error (oracle-confirmed on SQL Server 2022 and 2025).
 - [Eomonth NULL Month As Zero](rules/correctness-eomonth-null-month-as-zero.md) `silentscan/correctness/eomonth-null-month-as-zero`<br>EOMONTH(start\_date, NULL) ignores the NULL month offset and returns the end of start\_date's own month instead of NULL (oracle-confirmed on SQL Server 2022 and 2025).
 - [Float To Decimal Digits](rules/correctness-float-to-decimal-digits.md) `silentscan/correctness/float-to-decimal-digits`<br>A FLOAT or REAL value is converted to DECIMAL or NUMERIC with a precision of 18 or more.
+- [For XML Missing Type](rules/correctness-for-xml-missing-type.md) `silentscan/correctness/for-xml-missing-type`<br>Nested FOR XML without TYPE returns NVARCHAR(MAX) instead of XML, silently entity-encoding markup in the outer FOR XML query (oracle-confirmed on SQL Server 2022 and 2025).
 - [FORMAT Returns NULL](rules/correctness-format-returns-null.md) `silentscan/correctness/format-returns-null`<br>FORMAT with a literal format string that is not valid for the value type - the result is NULL with no error (oracle-confirmed on SQL Server 2022 and 2025: an unescaped separator on TIME, D on a decimal, R on an integer).
 - [Hash Of Varchar Compared With Nvarchar](rules/correctness-hash-of-varchar-compared-with-nvarchar.md) `silentscan/correctness/hash-of-varchar-compared-with-nvarchar`<br>Two HASHBYTES calls with the same algorithm are compared while one input is a narrow string and the other Unicode - equal text never produces equal hashes (oracle-confirmed on SQL Server 2022 and 2025).
 - [HASHBYTES Unknown Algorithm](rules/correctness-hashbytes-unknown-algorithm.md) `silentscan/correctness/hashbytes-unknown-algorithm`<br>HASHBYTES with an algorithm literal that is not one of MD2, MD4, MD5, SHA, SHA1, SHA2\_256 or SHA2\_512 - the function returns NULL with no error (oracle-confirmed on SQL Server 2022 and 2025 for SHA256, SHA2\_384 and SHA3\_256).
@@ -201,6 +202,7 @@ Queries that run without an error and return the wrong rows or values: NOT IN ov
 - [Raiserror Low Severity Error Zero](rules/correctness-raiserror-low-severity-error-zero.md) `silentscan/correctness/raiserror-low-severity-error-zero`<br>RAISERROR with severity 10 or lower and no WITH SETERROR leaves @@ERROR at 0, so a later @@ERROR check sees success (oracle-confirmed on SQL Server 2022 and 2025).
 - [RAND Same For Every Row](rules/correctness-rand-same-for-every-row.md) `silentscan/correctness/rand-same-for-every-row`<br>RAND() with no argument, or one that does not change per row, is computed once per query, so ORDER BY RAND() does not shuffle and rows of a multi-row SELECT or UPDATE share one value (oracle-confirmed on SQL Server 2022 and 2025).
 - [RAND Seeded By Row Value](rules/correctness-rand-seeded-by-row-value.md) `silentscan/correctness/rand-seeded-by-row-value`<br>RAND seeded with an integer column or ROW\_NUMBER - nearby seeds give nearby results in the same order, so the values rise with the seed instead of being random (oracle-confirmed on SQL Server 2022 and 2025: RAND(1) to RAND(4) increase in equal small steps).
+- [Reverse Splits Surrogates](rules/correctness-reverse-splits-surrogates.md) `silentscan/correctness/reverse-splits-surrogates`<br>REVERSE() on NVARCHAR without an \_SC collation reverses UTF-16 code units individually, splitting surrogate pairs (oracle-confirmed on SQL Server 2022 and 2025).
 - [Round NULL Function Ignored](rules/correctness-round-null-function-ignored.md) `silentscan/correctness/round-null-function-ignored`<br>ROUND(expression, length, NULL) treats the NULL third argument as 0 and rounds instead of returning NULL (oracle-confirmed on SQL Server 2022 and 2025).
 - [SCOPE\_IDENTITY After Insert Without Identity](rules/correctness-scope-identity-after-insert-without-identity.md) `silentscan/correctness/scope-identity-after-insert-without-identity`<br>SCOPE\_IDENTITY is read after an INSERT into a table with no identity column or with an INSTEAD OF INSERT trigger - that insert generates no identity value in the current scope, so the read returns NULL instead of a key (oracle-confirmed on SQL Server 2022 and 2025).
 - [Set Noexec Skips Rest Of Module](rules/correctness-set-noexec-skips-rest-of-module.md) `silentscan/correctness/set-noexec-skips-rest-of-module`<br>SET NOEXEC ON in the top-level statements of a stored procedure makes the engine skip every statement that follows it until a SET NOEXEC OFF, with no error or message, and the skipped statements include data changes and result sets; the option reverts when the procedure ends (oracle-confirmed on SQL Server 2022 and 2025).
@@ -213,6 +215,9 @@ Queries that run without an error and return the wrong rows or values: NOT IN ov
 - [Subquery Column Binds To Outer Query](rules/correctness-subquery-column-binds-to-outer-query.md) `silentscan/correctness/subquery-column-binds-to-outer-query`<br>The select list of an IN, ANY or ALL subquery names a bare column that none of the subquery's own FROM sources has but an enclosing query does, so SQL Server silently binds it to the enclosing query's column instead of raising an error - oracle-confirmed on SQL Server 2022 and 2025: WHERE id IN (SELECT id FROM t) with no id in t compares each outer row's id with itself, so the IN is true for every row with a non-NULL id and the NOT IN form returns nothing.
 - [Subquery Column Compared With Itself](rules/correctness-subquery-column-compared-with-itself.md) `silentscan/correctness/subquery-column-compared-with-itself`<br>A bare column name in a subquery binds to the subquery's own FROM source before the enclosing query, so a comparison between a column qualified with that source and the same name unqualified - written as a correlation with the enclosing query's column of that name - compares the column with itself.
 - [Trailing Space Separator Cut By LEN](rules/correctness-trailing-space-separator-cut-by-len.md) `silentscan/correctness/trailing-space-separator-cut-by-len`<br>A string built with a separator that ends in a space is shortened by LEFT(@s, LEN(@s) - n) with n equal to the whole separator - LEN ignores the trailing space, so characters of the data are silently cut as well (oracle-confirmed on SQL Server 2022 and 2025).
+- [Try Parse Float Rejects Thousands](rules/correctness-try-parse-float-rejects-thousands.md) `silentscan/correctness/try-parse-float-rejects-thousands`<br>TRY\_PARSE() to FLOAT or REAL rejects thousands separators and silently returns NULL (oracle-confirmed on SQL Server 2022 and 2025).
+- [Try Parse Int Zero Fraction](rules/correctness-try-parse-int-zero-fraction.md) `silentscan/correctness/try-parse-int-zero-fraction`<br>TRY\_PARSE() to an integer type accepts trailing zero decimals such as '1.0' unlike TRY\_CAST/TRY\_CONVERT (oracle-confirmed on SQL Server 2022 and 2025).
+- [Try Parse Time Defaults Today](rules/correctness-try-parse-time-defaults-today.md) `silentscan/correctness/try-parse-time-defaults-today`<br>PARSE() or TRY\_PARSE() on a time-only or month-day-only string defaults the missing date to today's server OS date instead of 1900-01-01 (oracle-confirmed on SQL Server 2022 and 2025).
 - [Weightless Literal Matches Empty String](rules/correctness-weightless-literal-matches-empty-string.md) `silentscan/correctness/weightless-literal-matches-empty-string`<br>A column whose collation is not binary is compared with =, &lt;&gt;, IN, BETWEEN or LIKE against an N'...' literal that contains a character the collation version gives no sort weight, so the engine skips it.
 - [XML Exist NULL Polarity](rules/correctness-xml-exist-null-polarity.md) `silentscan/correctness/xml-exist-null-polarity`<br>A nullable xml column is tested with .exist(...) = 0 or .exist(...) &lt;&gt; 1.
 

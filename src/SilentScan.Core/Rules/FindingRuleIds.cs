@@ -190,6 +190,11 @@ public static class FindingRuleIds
     public const string ControlFlowRiskRoundNullFunctionIgnoredRuleId = "silentscan/correctness/round-null-function-ignored";
     public const string ControlFlowRiskMoneyLiteralRoundingRuleId = "silentscan/write-loss/money-literal-rounding";
     public const string ControlFlowRiskDateTimeFromPartsMsRoundingRuleId = "silentscan/write-loss/datetimefromparts-ms-rounding";
+    public const string ControlFlowRiskTryParseIntAcceptsZeroFractionRuleId = "silentscan/correctness/try-parse-int-zero-fraction";
+    public const string ControlFlowRiskTryParseFloatRejectsThousandsRuleId = "silentscan/correctness/try-parse-float-rejects-thousands";
+    public const string ControlFlowRiskTryParseTimeOnlyDefaultsTodayRuleId = "silentscan/correctness/try-parse-time-defaults-today";
+    public const string ControlFlowRiskForXmlMissingTypeRuleId = "silentscan/correctness/for-xml-missing-type";
+    public const string ControlFlowRiskReverseSplitsSurrogatesRuleId = "silentscan/correctness/reverse-splits-surrogates";
     public const string ControlFlowRiskRaiserrorLowSeverityLeavesErrorZeroRuleId = "silentscan/correctness/raiserror-low-severity-error-zero";
     public const string NonUniqueUpdateSourceRuleId = "silentscan/correctness/nonunique-update-source";
     public const string CheckConstraintPredicateContradictionIntervalRuleId = "silentscan/correctness/check-constraint-predicate-contradiction";
@@ -478,6 +483,11 @@ public static class FindingRuleIds
         ControlFlowRiskFindingKind.RoundNullFunctionIgnored => ControlFlowRiskRoundNullFunctionIgnoredRuleId,
         ControlFlowRiskFindingKind.MoneyLiteralRounding => ControlFlowRiskMoneyLiteralRoundingRuleId,
         ControlFlowRiskFindingKind.DateTimeFromPartsMsRounding => ControlFlowRiskDateTimeFromPartsMsRoundingRuleId,
+        ControlFlowRiskFindingKind.TryParseIntAcceptsZeroFraction => ControlFlowRiskTryParseIntAcceptsZeroFractionRuleId,
+        ControlFlowRiskFindingKind.TryParseFloatRejectsThousands => ControlFlowRiskTryParseFloatRejectsThousandsRuleId,
+        ControlFlowRiskFindingKind.TryParseTimeOnlyDefaultsToday => ControlFlowRiskTryParseTimeOnlyDefaultsTodayRuleId,
+        ControlFlowRiskFindingKind.ForXmlMissingType => ControlFlowRiskForXmlMissingTypeRuleId,
+        ControlFlowRiskFindingKind.ReverseSplitsSurrogates => ControlFlowRiskReverseSplitsSurrogatesRuleId,
         ControlFlowRiskFindingKind.RaiserrorLowSeverityLeavesErrorZero => ControlFlowRiskRaiserrorLowSeverityLeavesErrorZeroRuleId,
         ControlFlowRiskFindingKind.LikeOnDateTimeDigitPattern => ControlFlowRiskLikeOnDateTimeDigitPatternRuleId,
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unhandled ControlFlowRiskFindingKind."),

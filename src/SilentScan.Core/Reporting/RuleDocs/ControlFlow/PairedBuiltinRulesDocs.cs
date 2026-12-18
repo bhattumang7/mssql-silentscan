@@ -92,4 +92,69 @@ internal static class PairedBuiltinRulesDocs
                 CompliantSql: "SELECT DATETIME2FROMPARTS(2024, 1, 1, 10, 0, 0, 5, 3);",
                 CompliantExplanation: "All three digits of the milliseconds are kept."),
         ]);
+
+    public static RuleDocContent ReverseSplitsSurrogates { get; } = new(
+        WhyItMatters: "Without an _SC collation, REVERSE() reverses UTF-16 code units one by one, putting the low surrogate before the high surrogate and corrupting supplementary characters.",
+        HowToFixIt: "Apply a supplementary-character (_SC) collation before calling REVERSE().",
+        Examples:
+        [
+            new RuleDocExample(
+                Title: "ReverseSplitsSurrogates",
+                NoncompliantSql: "SELECT REVERSE(N'😀');",
+                NoncompliantExplanation: "Splits the surrogate pair into two invalid UTF-16 code units.",
+                CompliantSql: "SELECT REVERSE(N'😀' COLLATE Latin1_General_100_CI_AS_SC);",
+                CompliantExplanation: "Keeps the surrogate pair intact."),
+        ]);
+
+    public static RuleDocContent ForXmlMissingType { get; } = new(
+        WhyItMatters: "Without TYPE, FOR XML returns NVARCHAR(MAX). When nested inside another FOR XML query, SQL Server entity-encodes the inner tags as &lt; and &gt;.",
+        HowToFixIt: "Add , TYPE to the inner FOR XML clause.",
+        Examples:
+        [
+            new RuleDocExample(
+                Title: "ForXmlMissingType",
+                NoncompliantSql: "SELECT (SELECT 1 AS a FOR XML PATH('b')) FOR XML PATH('r');",
+                NoncompliantExplanation: "Entity-encodes the inner <b> element.",
+                CompliantSql: "SELECT (SELECT 1 AS a FOR XML PATH('b'), TYPE) FOR XML PATH('r');",
+                CompliantExplanation: "Embeds the inner <b> element as XML."),
+        ]);
+
+    public static RuleDocContent TryParseTimeOnlyDefaultsToday { get; } = new(
+        WhyItMatters: "PARSE() and TRY_PARSE() omit DateTimeStyles.NoCurrentDateDefault, so a time-only string such as '12:30' picks up today's server date rather than 1900-01-01.",
+        HowToFixIt: "Use CAST() or TRY_CAST() when parsing time-only strings without a date part.",
+        Examples:
+        [
+            new RuleDocExample(
+                Title: "TryParseTimeOnlyDefaultsToday",
+                NoncompliantSql: "SELECT TRY_PARSE('12:30' AS DATETIME);",
+                NoncompliantExplanation: "Returns today's date at 12:30 instead of 1900-01-01 12:30.",
+                CompliantSql: "SELECT TRY_CAST('12:30' AS DATETIME);",
+                CompliantExplanation: "Uses 1900-01-01 as the base date."),
+        ]);
+
+    public static RuleDocContent TryParseFloatRejectsThousands { get; } = new(
+        WhyItMatters: "TRY_PARSE() to FLOAT or REAL uses NumberStyles.Float without AllowThousands, so '1,000' silently evaluates to NULL.",
+        HowToFixIt: "Parse via DECIMAL(38, 10) or remove the thousands separators.",
+        Examples:
+        [
+            new RuleDocExample(
+                Title: "TryParseFloatRejectsThousands",
+                NoncompliantSql: "SELECT TRY_PARSE('1,000' AS FLOAT);",
+                NoncompliantExplanation: "Silently returns NULL.",
+                CompliantSql: "SELECT CAST(TRY_PARSE('1,000' AS DECIMAL(38, 10)) AS FLOAT);",
+                CompliantExplanation: "Parses 1000.0."),
+        ]);
+
+    public static RuleDocContent TryParseIntAcceptsZeroFraction { get; } = new(
+        WhyItMatters: "TRY_PARSE() to an integer type uses NumberStyles.Number, which allows '.0', whereas TRY_CAST() and TRY_CONVERT() return NULL.",
+        HowToFixIt: "Use TRY_CAST() when strict integer syntax is intended.",
+        Examples:
+        [
+            new RuleDocExample(
+                Title: "TryParseIntAcceptsZeroFraction",
+                NoncompliantSql: "SELECT TRY_PARSE('1.0' AS INT);",
+                NoncompliantExplanation: "Returns 1 even though the input contains a decimal point.",
+                CompliantSql: "SELECT TRY_CAST('1.0' AS INT);",
+                CompliantExplanation: "Rejects the decimal syntax consistently with CAST/CONVERT."),
+        ]);
 }

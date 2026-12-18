@@ -539,6 +539,13 @@ public interface IModuleRule
     void OnEnterMoneyLiteral(MoneyLiteral node, ModuleWalker walker)
     {
     }
+    void OnEnterTryParseCall(TryParseCall node, ModuleWalker walker)
+    {
+    }
+
+    void OnEnterParseCall(ParseCall node, ModuleWalker walker)
+    {
+    }
 
     void OnEnterTriggerStatementScope(TriggerStatementBody node, SchemaObjectName name, TriggerObject triggerObject, ModuleWalker walker)
     {

@@ -155,6 +155,11 @@ public static class SarifRuleCatalog
     public const string ControlFlowRiskStuffNullReplacementDeletesCharsRuleId = FindingRuleIds.ControlFlowRiskStuffNullReplacementDeletesCharsRuleId;
     public const string ControlFlowRiskRoundNullFunctionIgnoredRuleId = FindingRuleIds.ControlFlowRiskRoundNullFunctionIgnoredRuleId;
     public const string ControlFlowRiskDateTimeFromPartsMsRoundingRuleId = FindingRuleIds.ControlFlowRiskDateTimeFromPartsMsRoundingRuleId;
+    public const string ControlFlowRiskTryParseIntAcceptsZeroFractionRuleId = FindingRuleIds.ControlFlowRiskTryParseIntAcceptsZeroFractionRuleId;
+    public const string ControlFlowRiskTryParseFloatRejectsThousandsRuleId = FindingRuleIds.ControlFlowRiskTryParseFloatRejectsThousandsRuleId;
+    public const string ControlFlowRiskTryParseTimeOnlyDefaultsTodayRuleId = FindingRuleIds.ControlFlowRiskTryParseTimeOnlyDefaultsTodayRuleId;
+    public const string ControlFlowRiskForXmlMissingTypeRuleId = FindingRuleIds.ControlFlowRiskForXmlMissingTypeRuleId;
+    public const string ControlFlowRiskReverseSplitsSurrogatesRuleId = FindingRuleIds.ControlFlowRiskReverseSplitsSurrogatesRuleId;
     public const string ControlFlowRiskMoneyLiteralRoundingRuleId = FindingRuleIds.ControlFlowRiskMoneyLiteralRoundingRuleId;
     public const string ControlFlowRiskRaiserrorLowSeverityLeavesErrorZeroRuleId = FindingRuleIds.ControlFlowRiskRaiserrorLowSeverityLeavesErrorZeroRuleId;
     public const string NonUniqueUpdateSourceRuleId = FindingRuleIds.NonUniqueUpdateSourceRuleId;

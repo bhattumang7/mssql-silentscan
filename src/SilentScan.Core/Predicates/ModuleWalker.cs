@@ -1121,6 +1121,20 @@ public sealed class ModuleWalker : TSqlFragmentVisitor
         base.ExplicitVisit(node);
     }
 
+    public sealed override void ExplicitVisit(TryParseCall node)
+    {
+        Dispatch(rule => rule.OnEnterTryParseCall(node, this));
+
+        base.ExplicitVisit(node);
+    }
+
+    public sealed override void ExplicitVisit(ParseCall node)
+    {
+        Dispatch(rule => rule.OnEnterParseCall(node, this));
+
+        base.ExplicitVisit(node);
+    }
+
     public sealed override void ExplicitVisit(BooleanComparisonExpression node)
     {
         Dispatch(rule => rule.OnEnterBooleanComparisonExpressionScope(node, this));
