@@ -744,6 +744,10 @@ public static class TypedPredicateExtractor
             {
                 CheckUnstyledTextConversion(node, "CONVERT", node.DataType, node.Parameter, walker);
             }
+            else
+            {
+                CheckStyledTextConversion(node, "CONVERT", node.DataType, node.Parameter, node.Style, walker);
+            }
         }
 
         public void OnEnterTryConvertCall(TryConvertCall node, ModuleWalker walker)
@@ -752,6 +756,10 @@ public static class TypedPredicateExtractor
             if (node.Style is null)
             {
                 CheckUnstyledTextConversion(node, "TRY_CONVERT", node.DataType, node.Parameter, walker);
+            }
+            else
+            {
+                CheckStyledTextConversion(node, "TRY_CONVERT", node.DataType, node.Parameter, node.Style, walker);
             }
             CheckTryConversionUnderNumericRoundAbort(node, node.DataType, node.Parameter, walker);
         }
@@ -1444,6 +1452,59 @@ public static class TypedPredicateExtractor
         }
 
         private const int DateOnlyTextLength = 11;
+
+        private void CheckStyledTextConversion(
+            ScalarExpression node, string conversion, DataTypeReference dataType, ScalarExpression source, ScalarExpression style, ModuleWalker walker)
+        {
+            if (ReferencedName(source) is not { } name
+                || style is not IntegerLiteral styleLit
+                || !int.TryParse(styleLit.Value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var styleCode))
+            {
+                return;
+            }
+
+            var target = Parsing.SqlTypeReferenceResolver.Resolve(dataType, columnCollation: null, catalog.TypeAliases, unsizedStringOrBinaryDefaultLength: UnspecifiedConversionLength);
+            var operand = ResolveOperand(source, walker.CurrentScopeChain(), walker);
+            if (target is not { IsStringFamily: true, IsMax: false, Length: { } targetLength }
+                || OperandType(operand) is not { } sourceType)
+            {
+                return;
+            }
+
+            int? requiredLength = null;
+            if (sourceType.IsBinaryFamily)
+            {
+                if (styleCode is 1 or 2)
+                {
+                    if (sourceType.IsMax)
+                    {
+                        requiredLength = int.MaxValue;
+                    }
+                    else if (sourceType.Length is { } binaryLen)
+                    {
+                        requiredLength = styleCode == 1 ? binaryLen * 2 + 2 : binaryLen * 2;
+                    }
+                }
+            }
+            else if (sourceType.Category is SqlTypeCategory.DateTime or SqlTypeCategory.SmallDateTime)
+            {
+                requiredLength = styleCode switch
+                {
+                    109 or 130 => 26,
+                    131 => 25,
+                    113 => 24,
+                    121 or 126 or 127 => 23,
+                    _ => null,
+                };
+            }
+
+            if (requiredLength > targetLength)
+            {
+                WriteLossFindings.Add(new WriteLossFinding(
+                    null, name, WriteLossKind.LengthTruncation, target, sourceType, sourcePath, node.StartLine, node.StartColumn,
+                    Confidence: FindingConfidence.High, Site: WriteLossTarget.ExplicitConversion));
+            }
+        }
 
         private void CheckUnstyledTextConversion(
             ScalarExpression node, string conversion, DataTypeReference dataType, ScalarExpression source, ModuleWalker walker)
