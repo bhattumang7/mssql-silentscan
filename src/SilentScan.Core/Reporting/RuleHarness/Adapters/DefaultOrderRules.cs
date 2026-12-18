@@ -158,6 +158,15 @@ internal sealed class ForXmlAutoMissingOrderRule : IPerFileRule
     public IReadOnlyList<IFinding> HarvestFindings(SqlParseResult parseResult, RuleContext context, object? state, IModuleRule moduleRule) => ForXmlAutoMissingOrderScanner.Harvest((ForXmlAutoMissingOrderScanner.Rule)moduleRule);
 }
 
+internal sealed class ModuleIgnoredSetOptionRule : IPerFileRule
+{
+    public string Id => "ModuleIgnoredSetOptionScanner";
+    public DynamicSqlApplicability DynamicSql => DynamicSqlApplicability.LiteralOnly;
+    public IReadOnlyList<IFinding> Scan(SqlParseResult parseResult, RuleContext context, object? state) => ModuleIgnoredSetOptionScanner.Scan(parseResult, context.Catalog);
+    public IModuleRule CreateModuleRule(SqlParseResult parseResult, RuleContext context, object? state) => ModuleIgnoredSetOptionScanner.CreateRule(parseResult.SourcePath, context.Catalog);
+    public IReadOnlyList<IFinding> HarvestFindings(SqlParseResult parseResult, RuleContext context, object? state, IModuleRule moduleRule) => ModuleIgnoredSetOptionScanner.Harvest((ModuleIgnoredSetOptionScanner.Rule)moduleRule);
+}
+
 internal sealed class JsonArrayAggMissingOrderRule : IPerFileRule
 {
     public string Id => "JsonArrayAggMissingOrderScanner";

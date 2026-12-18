@@ -213,6 +213,7 @@ public static class FindingRuleIds
     public const string StringAggMissingOrderRuleId = "silentscan/string-builtin/string-agg-missing-order";
     public const string ForXmlPathMissingOrderRuleId = "silentscan/query/for-xml-path-missing-order";
     public const string ForXmlAutoMissingOrderRuleId = "silentscan/query/for-xml-auto-missing-order";
+    public const string ModuleIgnoredSetOptionRuleId = "silentscan/query/module-ignored-set-option";
     public const string JsonArrayAggMissingOrderRuleId = "silentscan/json-builtin/json-arrayagg-missing-order";
     public const string JsonObjectDuplicateKeyRuleId = "silentscan/json-builtin/json-object-duplicate-key";
     public const string JsonPathCaseCollisionRuleId = "silentscan/json-builtin/json-path-case-collision";

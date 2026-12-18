@@ -23,6 +23,7 @@ public static class RuleRegistry
         new StringAggMissingOrderRule(),
         new ForXmlPathMissingOrderRule(),
         new ForXmlAutoMissingOrderRule(),
+        new ModuleIgnoredSetOptionRule(),
         new JsonArrayAggMissingOrderRule(),
         new JsonObjectDuplicateKeyRule(),
         new JsonPathCaseCollisionRule(),

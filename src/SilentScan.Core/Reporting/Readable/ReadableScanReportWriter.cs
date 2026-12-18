@@ -157,6 +157,7 @@ public static class ReadableScanReportWriter
         blocks.AddRange(StringAggMissingOrder(report, headingLevel, pathBase));
         blocks.AddRange(ForXmlPathMissingOrder(report, headingLevel, pathBase));
         blocks.AddRange(ForXmlAutoMissingOrder(report, headingLevel, pathBase));
+        blocks.AddRange(ModuleIgnoredSetOption(report, headingLevel, pathBase));
         blocks.AddRange(JsonArrayAggMissingOrder(report, headingLevel, pathBase));
         blocks.AddRange(JsonObjectDuplicateKey(report, headingLevel, pathBase));
         blocks.AddRange(JsonPathCaseCollision(report, headingLevel, pathBase));
@@ -238,6 +239,7 @@ public static class ReadableScanReportWriter
         AddCount(counts, "STRING_AGG with no WITHIN GROUP (ORDER BY ...)", report.Find<StringAggMissingOrderFinding>(nameof(StringAggMissingOrderScanner)).Count);
         AddCount(counts, "FOR XML PATH concatenation with no ORDER BY", report.Find<ForXmlPathMissingOrderFinding>(nameof(ForXmlPathMissingOrderScanner)).Count);
         AddCount(counts, "FOR XML AUTO with no ORDER BY", report.Find<ForXmlAutoMissingOrderFinding>(nameof(ForXmlAutoMissingOrderScanner)).Count);
+        AddCount(counts, "SET ANSI_NULLS / QUOTED_IDENTIFIER ignored inside module", report.Find<ModuleIgnoredSetOptionFinding>(nameof(ModuleIgnoredSetOptionScanner)).Count);
         AddCount(counts, "JSON_ARRAYAGG with no ORDER BY", report.Find<JsonArrayAggMissingOrderFinding>(nameof(JsonArrayAggMissingOrderScanner)).Count);
         AddCount(counts, "JSON_OBJECT with a repeated literal key", report.Find<JsonObjectDuplicateKeyFinding>(nameof(JsonObjectDuplicateKeyScanner)).Count);
         AddCount(counts, "json paths differing only in letter case in one query", report.Find<JsonPathCaseCollisionFinding>(nameof(JsonPathCaseCollisionScanner)).Count);
@@ -1647,6 +1649,30 @@ public static class ReadableScanReportWriter
             [.. findings.Select(f => new List<string>
             {
                 Where(f.SourcePath, f.Line, dynamicSqlCallSite: DynamicSqlCallSiteOf(f), pathBase, f.Confidence),
+            })]);
+    }
+
+    private static IEnumerable<ReadableBlock> ModuleIgnoredSetOption(ScanReport report, int level, string? pathBase)
+    {
+        var findings = report.Find<ModuleIgnoredSetOptionFinding>(nameof(ModuleIgnoredSetOptionScanner));
+        if (findings.Count == 0)
+        {
+            yield break;
+        }
+
+        yield return new ReadableBlock.Heading(level, $"SET ANSI_NULLS / QUOTED_IDENTIFIER ignored inside module ({findings.Count})");
+        yield return new ReadableBlock.Paragraph(
+            "SET ANSI_NULLS and SET QUOTED_IDENTIFIER inside a stored procedure, function, or trigger body are silently ignored; the module uses its CREATE-time setting.");
+
+        yield return new ReadableBlock.Paragraph(RuleDocSite.Url(SarifRuleCatalog.ModuleIgnoredSetOptionRuleId));
+        yield return new ReadableBlock.Table(
+            [WhereHeader, "Module", "Option", "Setting"],
+            [.. findings.Select(f => new List<string>
+            {
+                Where(f.SourcePath, f.Line, dynamicSqlCallSite: DynamicSqlCallSiteOf(f), pathBase, f.Confidence),
+                f.ModuleName,
+                f.OptionName,
+                f.RequestedSetting,
             })]);
     }
 

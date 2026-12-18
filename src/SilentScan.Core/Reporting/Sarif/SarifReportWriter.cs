@@ -135,6 +135,7 @@ public static class SarifReportWriter
         results.AddRange(report.Find<StringAggMissingOrderFinding>("StringAggMissingOrderScanner").Select(ToResult));
         results.AddRange(report.Find<ForXmlPathMissingOrderFinding>("ForXmlPathMissingOrderScanner").Select(ToResult));
         results.AddRange(report.Find<ForXmlAutoMissingOrderFinding>("ForXmlAutoMissingOrderScanner").Select(ToResult));
+        results.AddRange(report.Find<ModuleIgnoredSetOptionFinding>("ModuleIgnoredSetOptionScanner").Select(ToResult));
         results.AddRange(report.Find<JsonArrayAggMissingOrderFinding>("JsonArrayAggMissingOrderScanner").Select(ToResult));
         results.AddRange(report.Find<JsonObjectDuplicateKeyFinding>("JsonObjectDuplicateKeyScanner").Select(ToResult));
         results.AddRange(report.Find<JsonPathCaseCollisionFinding>("JsonPathCaseCollisionScanner").Select(ToResult));
@@ -823,6 +824,15 @@ public static class SarifReportWriter
         var ruleId = SarifRuleCatalog.RuleId(SarifRuleCatalog.ForXmlAutoMissingOrderRuleId, finding.Confidence);
         var level = FloorLevelForConfidence(LevelWarning, finding.Confidence);
         const string message = "SELECT ... FOR XML AUTO with no ORDER BY - element order and parent-child nesting depend on the plan's row order.";
+
+        return BuildResult(ruleId, level, message, finding.SourcePath, finding.Line, finding.Column);
+    }
+
+    private static SarifResult ToResult(ModuleIgnoredSetOptionFinding finding)
+    {
+        var ruleId = SarifRuleCatalog.RuleId(SarifRuleCatalog.ModuleIgnoredSetOptionRuleId, finding.Confidence);
+        var level = FloorLevelForConfidence(LevelWarning, finding.Confidence);
+        var message = $"SET {finding.OptionName} {finding.RequestedSetting} inside '{finding.ModuleName}' is silently ignored by SQL Server; the module uses its CREATE-time setting.";
 
         return BuildResult(ruleId, level, message, finding.SourcePath, finding.Line, finding.Column);
     }
