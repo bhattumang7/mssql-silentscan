@@ -2168,6 +2168,33 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task IntersectWithNotNullRightBranch_TightensOutputNullability_MatchingSqlServer2025()
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            CREATE TABLE dbo.ILeft (Id INT NULL);
+            CREATE TABLE dbo.IRight (Id INT NOT NULL);
+            INSERT INTO dbo.ILeft VALUES (1), (NULL);
+            INSERT INTO dbo.IRight VALUES (1);
+            """,
+            _databaseName);
+
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var ce = CardinalityModelOptions.New(160);
+        var ctx = CostModelContext.From(catalog, statementMaxDop: 1);
+
+        const string sql = "SELECT x.Id FROM (SELECT Id FROM dbo.ILeft INTERSECT SELECT Id FROM dbo.IRight) AS x WHERE x.Id IS NULL OPTION (MAXDOP 1);";
+        var xml = XDocument.Parse(await CaptureShowplanAsync(connStr, sql));
+        var ns = XNamespace.Get("http://schemas.microsoft.com/sqlserver/2004/07/showplan");
+        Assert.Equal("Constant Scan", xml.Descendants(ns + "RelOp").First().Attribute("PhysicalOp")?.Value);
+
+        var opt = CascadesEngine.Optimize(ParseSelect(sql), catalog, ce, ctx);
+        Assert.NotNull(opt.Plan);
+        Assert.Equal(PhysicalOperatorKind.ConstantScan, opt.Plan!.Kind);
+    }
+
+    [Fact]
     public async Task RedundantSelectTrueProjectAndTopOnSingleRow_AreEliminatedMatchingSqlServer2025()
     {
         await new ScriptDeployer(Options).DeployAsync(

@@ -634,24 +634,48 @@ public static class SqlAlgebrizer
         var count = Math.Min(leftCols.Count, rightCols.Count);
         if (bin.BinaryQueryExpressionType is BinaryQueryExpressionType.Intersect or BinaryQueryExpressionType.Except)
         {
+            var isIntersect = bin.BinaryQueryExpressionType == BinaryQueryExpressionType.Intersect;
             outputScope = new BindScope(parentScope);
             var joinPreds = new List<JoinColPredicate>(count);
             var distinctCols = new List<ColRefId>(count);
+            var outColsSetOp = new List<ColRefId>(count);
+            var tightened = false;
             for (var i = 0; i < count; i++)
             {
-                joinPreds.Add(new JoinColPredicate(leftCols[i], rightCols[i], ComparisonOperator.Equal, IsNullSafeEqual: true));
                 var lMeta = ctx.ColRefs.Get(leftCols[i]);
+                var rMeta = ctx.ColRefs.Get(rightCols[i]);
+                joinPreds.Add(new JoinColPredicate(leftCols[i], rightCols[i], ComparisonOperator.Equal, IsNullSafeEqual: lMeta.IsNullable && rMeta.IsNullable));
                 distinctCols.Add(leftCols[i]);
-                outputScope.AddColumn("setop", lMeta.BaseColumnName ?? $"set_col_{i}", leftCols[i]);
+                var colName = lMeta.BaseColumnName ?? $"set_col_{i}";
+                if (isIntersect && lMeta.IsNullable && !rMeta.IsNullable)
+                {
+                    var outCol = ctx.ColRefs.AllocateComputed(colName, lMeta.Type, isNullable: false);
+                    outColsSetOp.Add(outCol);
+                    outputScope.AddColumn("setop", colName, outCol);
+                    tightened = true;
+                }
+                else
+                {
+                    outColsSetOp.Add(leftCols[i]);
+                    outputScope.AddColumn("setop", colName, leftCols[i]);
+                }
             }
 
-            var joinKind = bin.BinaryQueryExpressionType == BinaryQueryExpressionType.Intersect
+            var joinKind = isIntersect
                 ? JoinKind.LeftSemi
                 : JoinKind.LeftAntiSemi;
             RelOp setOp = new RelJoin(left, right, joinKind, EquatableList.From(joinPreds));
             var gbCols = EquatableList.From(distinctCols);
             setOp = new RelGroupBy(setOp, gbCols, gbCols, HasAggregateExpressions: false);
-            return BindSetOperationTail(setOp, bin, outputScope, distinctCols, ctx);
+            if (tightened)
+            {
+                var projections = Enumerable.Range(0, count)
+                    .Select(i => new ProjectAssignment(outColsSetOp[i], new ScaColRef(distinctCols[i])))
+                    .ToList();
+                setOp = new RelProject(setOp, EquatableList.From(outColsSetOp), EquatableList.From(projections));
+            }
+
+            return BindSetOperationTail(setOp, bin, outputScope, outColsSetOp, ctx);
         }
 
         var maps = new List<UnionColumnMap>(count);
