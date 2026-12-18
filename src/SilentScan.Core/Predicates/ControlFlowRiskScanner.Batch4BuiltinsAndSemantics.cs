@@ -544,6 +544,7 @@ public static partial class ControlFlowRiskScanner
                     || TypeOfCallTarget(node.CallTarget, walker)?.Category == SqlTypeCategory.Geography;
                 if (!isGeography)
                 {
+                    InspectPlanarGeometryBuffer(node, method, dist, walker);
                     return;
                 }
 
@@ -628,7 +629,7 @@ public static partial class ControlFlowRiskScanner
                 detail,
                 confidence));
 
-        private sealed class Batch4PreScanVisitor(Rule owner, ModuleWalker walker) : TSqlFragmentVisitor
+        private sealed partial class Batch4PreScanVisitor(Rule owner, ModuleWalker walker) : TSqlFragmentVisitor
         {
             public override void ExplicitVisit(RealLiteral node)
             {
@@ -758,8 +759,145 @@ public static partial class ControlFlowRiskScanner
                         $"{(isTryParse ? "TRY_PARSE" : "PARSE")}('{lit.Value}' AS {target}) converts the explicit timezone offset to the host OS timezone and drops the offset.",
                         FindingConfidence.High,
                         walker);
+                    return;
+                }
+
+                if (target.Category is SqlTypeCategory.TinyInt or SqlTypeCategory.SmallInt or SqlTypeCategory.Int or SqlTypeCategory.BigInt)
+                {
+                    var trimmed = lit.Value.Trim();
+                    if (ZeroFractionNumberRegex().IsMatch(trimmed))
+                    {
+                        owner.EmitBatch4(
+                            ControlFlowRiskFindingKind.TryParseAndFormatPitfalls,
+                            node,
+                            $"{(isTryParse ? "TRY_PARSE" : "PARSE")}('{lit.Value}' AS {target}) uses NumberStyles.Number and accepts zero-fraction decimals unlike CAST/CONVERT.",
+                            FindingConfidence.High,
+                            walker);
+                        return;
+                    }
+
+                    if (isTryParse && (ParenthesizedOrCurrencyNumberRegex().IsMatch(trimmed)))
+                    {
+                        owner.EmitBatch4(
+                            ControlFlowRiskFindingKind.TryParseAndFormatPitfalls,
+                            node,
+                            $"TRY_PARSE('{lit.Value}' AS {target}) uses NumberStyles.Number without AllowParentheses/AllowCurrencySymbol and silently returns NULL.",
+                            FindingConfidence.High,
+                            walker);
+                        return;
+                    }
+                }
+
+                if (isTryParse && target.Category == SqlTypeCategory.Decimal && ParenthesizedOrCurrencyNumberRegex().IsMatch(lit.Value.Trim()))
+                {
+                    owner.EmitBatch4(
+                        ControlFlowRiskFindingKind.TryParseAndFormatPitfalls,
+                        node,
+                        $"TRY_PARSE('{lit.Value}' AS {target}) uses NumberStyles.Number without AllowParentheses/AllowCurrencySymbol and silently returns NULL.",
+                        FindingConfidence.High,
+                        walker);
+                    return;
+                }
+
+                if (target.Category is SqlTypeCategory.Date or SqlTypeCategory.Time or SqlTypeCategory.SmallDateTime
+                    or SqlTypeCategory.DateTime or SqlTypeCategory.DateTime2 or SqlTypeCategory.DateTimeOffset
+                    && (TimeOnlyLiteralRegex().IsMatch(lit.Value) || MonthDayOnlyLiteralRegex().IsMatch(lit.Value)))
+                {
+                    owner.EmitBatch4(
+                        ControlFlowRiskFindingKind.TryParseAndFormatPitfalls,
+                        node,
+                        $"{(isTryParse ? "TRY_PARSE" : "PARSE")}('{lit.Value}' AS {target}) omits DateTimeStyles.NoCurrentDateDefault and silently fills today's server OS date.",
+                        FindingConfidence.High,
+                        walker);
+                }
+            }
+
+            [System.Text.RegularExpressions.GeneratedRegex(@"^[+-]?\d+\.0+$")]
+            private static partial System.Text.RegularExpressions.Regex ZeroFractionNumberRegex();
+
+            [System.Text.RegularExpressions.GeneratedRegex(@"^(\(.*\)|\$)")]
+            private static partial System.Text.RegularExpressions.Regex ParenthesizedOrCurrencyNumberRegex();
+
+            [System.Text.RegularExpressions.GeneratedRegex(@"^\s*\d{1,2}:\d{2}(:\d{2}(\.\d+)?)?\s*(AM|PM)?\s*$", System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
+            private static partial System.Text.RegularExpressions.Regex TimeOnlyLiteralRegex();
+
+            [System.Text.RegularExpressions.GeneratedRegex(@"^\s*\d{1,2}[/-]\d{1,2}\s*$")]
+            private static partial System.Text.RegularExpressions.Regex MonthDayOnlyLiteralRegex();
+        }
+
+        private void InspectPlanarGeometryBuffer(FunctionCall node, string method, double dist, ModuleWalker walker)
+        {
+            if (node.CallTarget is not ExpressionCallTarget { Expression: FunctionCall { FunctionName.Value: var ctorName, Parameters: [StringLiteral wktLit, ..] } }
+                || (!ctorName.Equals("STGeomFromText", StringComparison.OrdinalIgnoreCase) && !ctorName.Equals("Parse", StringComparison.OrdinalIgnoreCase))
+                || TryComputeWktDiagonal(wktLit.Value) is not { } diag
+                || diag <= 0d)
+            {
+                return;
+            }
+
+            if (Math.Abs(dist) <= diag * 1e-12d)
+            {
+                EmitBatch4(
+                    ControlFlowRiskFindingKind.SpatialPrecisionAndNoOp,
+                    node,
+                    $"geometry.{method}({dist.ToString(CultureInfo.InvariantCulture)}) is <= bounding-box diagonal * 1e-12 and silently returns the unbuffered input.",
+                    FindingConfidence.High,
+                    walker);
+                return;
+            }
+
+            if (string.Equals(method, "BufferWithTolerance", StringComparison.OrdinalIgnoreCase)
+                && node.Parameters.Count >= 3
+                && TryFoldDouble(node.Parameters[1]) is { } tol && tol > 0d
+                && LiteralComparisonFolder.TryFoldToNumeric(node.Parameters[2]) is { } rel)
+            {
+                var effectiveTol = rel == 1m ? tol * Math.Abs(dist) : tol;
+                if (dist <= effectiveTol)
+                {
+                    effectiveTol = dist;
+                }
+
+                if (diag < effectiveTol)
+                {
+                    EmitBatch4(
+                        ControlFlowRiskFindingKind.SpatialPrecisionAndNoOp,
+                        node,
+                        $"geometry.BufferWithTolerance() with tolerance {effectiveTol.ToString(CultureInfo.InvariantCulture)} >= bounding-box diagonal collapses multi-point geometry to a single point buffer.",
+                        FindingConfidence.High,
+                        walker);
                 }
             }
         }
+
+        private static double? TryComputeWktDiagonal(string wkt)
+        {
+            var matches = CoordinatePairRegex().Matches(wkt);
+            if (matches.Count < 2)
+            {
+                return null;
+            }
+
+            double minX = double.MaxValue, minY = double.MaxValue, maxX = double.MinValue, maxY = double.MinValue;
+            foreach (System.Text.RegularExpressions.Match m in matches)
+            {
+                if (!double.TryParse(m.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var x)
+                    || !double.TryParse(m.Groups[2].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var y))
+                {
+                    return null;
+                }
+
+                if (x < minX) minX = x;
+                if (x > maxX) maxX = x;
+                if (y < minY) minY = y;
+                if (y > maxY) maxY = y;
+            }
+
+            var dx = maxX - minX;
+            var dy = maxY - minY;
+            return Math.Sqrt(dx * dx + dy * dy);
+        }
+
+        [System.Text.RegularExpressions.GeneratedRegex(@"([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\s+([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)")]
+        private static partial System.Text.RegularExpressions.Regex CoordinatePairRegex();
     }
 }

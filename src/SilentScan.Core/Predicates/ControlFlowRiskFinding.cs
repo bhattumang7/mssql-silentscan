@@ -141,6 +141,21 @@ public enum ControlFlowRiskFindingKind
     MultipleDistinctAggregatesReread,
     RepeatedScalarSubqueryOrExists,
     UniqueKeyUpdateWideSpool,
+    DecompressEmptyBinaryNoError,
+    SetBitBinaryCoercesInvalidBit,
+    RoundNullFunctionIgnored,
+    RegexpInstrNullReturnOptionIgnored,
+    Base64EncodeNullUrlSafeIgnored,
+    MoneyOrDecimalAnglePrecisionLoss,
+    ChangeCaseUtf8ExpansionTruncatesToEmpty,
+    StuffNullReplacementDeletesChars,
+    XmlSchemaFacetWarning,
+    VectorZeroNormSilentResult,
+    ConvertXmlStripsDoctypeDtd,
+    DdmBypassedByIndexedViewNoExpand,
+    BinaryChecksumDropsNonComparableOrNull,
+    CursorDowngradedByOptionsOrTrigger,
+    FastForwardCursorTempdbWorktable,
 }
 
 public sealed record ControlFlowRiskFinding(

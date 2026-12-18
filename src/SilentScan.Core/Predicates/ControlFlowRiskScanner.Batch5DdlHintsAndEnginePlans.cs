@@ -524,6 +524,26 @@ public static partial class ControlFlowRiskScanner
                 base.ExplicitVisit(node);
             }
 
+            public override void ExplicitVisit(CreateFullTextIndexStatement node)
+            {
+                if (node.OnName is not null && !IsChangeTrackingOff(node.Options))
+                {
+                    var table = owner.Catalog.Find(SchemaObjectNameHelper.Qualify(node.OnName), walker.CurrentProcScope);
+                    if (table is not null && node.FullTextIndexColumns.Any(c =>
+                        table.FindColumn(c.Name.Value, owner.Catalog.IdentifierComparer)?.Type?.IsLegacyLob == true))
+                    {
+                        owner.EmitBatch4(
+                            ControlFlowRiskFindingKind.FullTextSilentWarning,
+                            node,
+                            "Full-text change tracking cannot track WRITETEXT or UPDATETEXT operations on legacy text/ntext/image columns (warning 7657).",
+                            FindingConfidence.High,
+                            walker);
+                    }
+                }
+
+                base.ExplicitVisit(node);
+            }
+
             public override void ExplicitVisit(AlterFullTextIndexStatement node)
             {
                 if (node.Action is SetSearchPropertyListAlterFullTextIndexAction { WithNoPopulation: true })
@@ -535,9 +555,21 @@ public static partial class ControlFlowRiskScanner
                         FindingConfidence.High,
                         walker);
                 }
+                else if (node.Action is SetStopListAlterFullTextIndexAction { WithNoPopulation: true })
+                {
+                    owner.EmitBatch4(
+                        ControlFlowRiskFindingKind.FullTextSilentWarning,
+                        node,
+                        "ALTER FULLTEXT INDEX ... SET STOPLIST ... WITH NO POPULATION puts the full-text index into an inconsistent state (warning 30022).",
+                        FindingConfidence.High,
+                        walker);
+                }
 
                 base.ExplicitVisit(node);
             }
+
+            private static bool IsChangeTrackingOff(IList<FullTextIndexOption> options) =>
+                options.OfType<ChangeTrackingFullTextIndexOption>().Any(o => o.Value == ChangeTrackingOption.Off);
 
             private static bool HasOptimizeForUnknownHint(IList<OptimizerHint>? hints)
             {
