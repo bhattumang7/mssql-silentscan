@@ -204,6 +204,11 @@ public static class SarifRuleCatalog
     public const string ControlFlowRiskWideExchangeColumnLimitRuleId = FindingRuleIds.ControlFlowRiskWideExchangeColumnLimitRuleId;
     public const string ControlFlowRiskTablockInsertWithNciForcedSerialRuleId = FindingRuleIds.ControlFlowRiskTablockInsertWithNciForcedSerialRuleId;
     public const string ControlFlowRiskBatchModeWindowOrSortDisqualifierRuleId = FindingRuleIds.ControlFlowRiskBatchModeWindowOrSortDisqualifierRuleId;
+    public const string ControlFlowRiskProcOutputKeywordOmittedRuleId = FindingRuleIds.ControlFlowRiskProcOutputKeywordOmittedRuleId;
+    public const string ControlFlowRiskColumnsUpdatedIntegerConversionRuleId = FindingRuleIds.ControlFlowRiskColumnsUpdatedIntegerConversionRuleId;
+    public const string ControlFlowRiskCryptoFunctionNullOverwritesColumnRuleId = FindingRuleIds.ControlFlowRiskCryptoFunctionNullOverwritesColumnRuleId;
+    public const string ControlFlowRiskPermissionAllIsNotEveryPermissionRuleId = FindingRuleIds.ControlFlowRiskPermissionAllIsNotEveryPermissionRuleId;
+    public const string ControlFlowRiskSequenceCacheOneBecomesNoCacheRuleId = FindingRuleIds.ControlFlowRiskSequenceCacheOneBecomesNoCacheRuleId;
     public const string ControlFlowRiskToDateTimeOffsetRelabelsRuleId = FindingRuleIds.ControlFlowRiskToDateTimeOffsetRelabelsRuleId;
     public const string ControlFlowRiskEmptyStringComparedAsZeroRuleId = FindingRuleIds.ControlFlowRiskEmptyStringComparedAsZeroRuleId;
     public const string ControlFlowRiskHashOfNarrowAndUnicodeTextComparedRuleId = FindingRuleIds.ControlFlowRiskHashOfNarrowAndUnicodeTextComparedRuleId;

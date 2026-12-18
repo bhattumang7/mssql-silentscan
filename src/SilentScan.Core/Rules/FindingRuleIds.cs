@@ -238,6 +238,11 @@ public static class FindingRuleIds
     public const string ControlFlowRiskWideExchangeColumnLimitRuleId = "silentscan/forced-serial/wide-exchange-column-limit";
     public const string ControlFlowRiskTablockInsertWithNciForcedSerialRuleId = "silentscan/forced-serial/tablock-insert-with-nci";
     public const string ControlFlowRiskBatchModeWindowOrSortDisqualifierRuleId = "silentscan/perf/batch-mode-window-or-sort-disqualified";
+    public const string ControlFlowRiskProcOutputKeywordOmittedRuleId = "silentscan/correctness/proc-output-keyword-omitted";
+    public const string ControlFlowRiskColumnsUpdatedIntegerConversionRuleId = "silentscan/correctness/columns-updated-integer-conversion";
+    public const string ControlFlowRiskCryptoFunctionNullOverwritesColumnRuleId = "silentscan/write-loss/crypto-null-overwrites-column";
+    public const string ControlFlowRiskPermissionAllIsNotEveryPermissionRuleId = "silentscan/correctness/permission-all-not-every-permission";
+    public const string ControlFlowRiskSequenceCacheOneBecomesNoCacheRuleId = "silentscan/perf/sequence-cache-one-no-cache";
     public const string ControlFlowRiskToDateTimeOffsetRelabelsRuleId = "silentscan/write-loss/todatetimeoffset-relabels-offset";
     public const string ControlFlowRiskEmptyStringComparedAsZeroRuleId = "silentscan/correctness/empty-string-compared-with-number-or-date";
     public const string ControlFlowRiskHashOfNarrowAndUnicodeTextComparedRuleId = "silentscan/correctness/hash-of-varchar-compared-with-nvarchar";
@@ -590,6 +595,11 @@ public static class FindingRuleIds
         ControlFlowRiskFindingKind.WideExchangeColumnLimit => ControlFlowRiskWideExchangeColumnLimitRuleId,
         ControlFlowRiskFindingKind.TablockInsertWithNciForcedSerial => ControlFlowRiskTablockInsertWithNciForcedSerialRuleId,
         ControlFlowRiskFindingKind.BatchModeWindowOrSortDisqualifier => ControlFlowRiskBatchModeWindowOrSortDisqualifierRuleId,
+        ControlFlowRiskFindingKind.ProcOutputKeywordOmitted => ControlFlowRiskProcOutputKeywordOmittedRuleId,
+        ControlFlowRiskFindingKind.ColumnsUpdatedIntegerConversion => ControlFlowRiskColumnsUpdatedIntegerConversionRuleId,
+        ControlFlowRiskFindingKind.CryptoFunctionNullOverwritesColumn => ControlFlowRiskCryptoFunctionNullOverwritesColumnRuleId,
+        ControlFlowRiskFindingKind.PermissionAllIsNotEveryPermission => ControlFlowRiskPermissionAllIsNotEveryPermissionRuleId,
+        ControlFlowRiskFindingKind.SequenceCacheOneBecomesNoCache => ControlFlowRiskSequenceCacheOneBecomesNoCacheRuleId,
         ControlFlowRiskFindingKind.HashOfNarrowAndUnicodeTextCompared => ControlFlowRiskHashOfNarrowAndUnicodeTextComparedRuleId,
         ControlFlowRiskFindingKind.RandSameForEveryRow => ControlFlowRiskRandSameForEveryRowRuleId,
         ControlFlowRiskFindingKind.TrailingSpaceSeparatorCutByLen => ControlFlowRiskTrailingSpaceSeparatorCutByLenRuleId,

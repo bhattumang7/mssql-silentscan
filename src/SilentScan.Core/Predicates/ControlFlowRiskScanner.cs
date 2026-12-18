@@ -365,6 +365,7 @@ public static partial class ControlFlowRiskScanner
             OnBatch6EnterScope(node, walker);
             OnBatch8EnterScope(node, walker);
             OnBatch9EnterScope(node, walker);
+            OnBatch10EnterScope(node, walker);
             node.Accept(new IdentityReadCollector(catalog, _identityReadsThatCannotDiverge));
         }
 

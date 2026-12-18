@@ -162,6 +162,11 @@ public enum ControlFlowRiskFindingKind
     WideExchangeColumnLimit,
     TablockInsertWithNciForcedSerial,
     BatchModeWindowOrSortDisqualifier,
+    ProcOutputKeywordOmitted,
+    ColumnsUpdatedIntegerConversion,
+    CryptoFunctionNullOverwritesColumn,
+    PermissionAllIsNotEveryPermission,
+    SequenceCacheOneBecomesNoCache,
 }
 
 public sealed record ControlFlowRiskFinding(
