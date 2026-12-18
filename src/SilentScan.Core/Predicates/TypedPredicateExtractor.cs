@@ -1077,27 +1077,40 @@ public static class TypedPredicateExtractor
 
         public void OnEnterOpenJsonTableReference(OpenJsonTableReference node, ModuleWalker walker)
         {
-            if (node.Variable is not { } document || ReferencedName(document) is not { } name)
+            if (node.Variable is not { } document || ReferencedName(document) is not { } name
+                || OperandType(ResolveOperand(document, walker.CurrentScopeChain(), walker)) is not { } documentType)
             {
                 return;
             }
 
             foreach (var item in node.SchemaDeclarationItems.OfType<SchemaDeclarationItemOpenjson>().Where(item => !item.AsJson))
             {
-                var columnType = SqlTypeReferenceResolver.Resolve(item.ColumnDefinition.DataType, columnCollation: null, catalog.TypeAliases);
-                if (columnType is not { IsStringFamily: true, IsMax: false, Length: { } length }
-                    || OperandType(ResolveOperand(document, walker.CurrentScopeChain(), walker)) is not { } documentType
-                    || !(documentType.IsStringFamily || documentType.Category == SqlTypeCategory.Json)
-                    || !(documentType.IsMax || documentType.Category == SqlTypeCategory.Json || documentType.Length > length))
+                var columnType = SqlTypeReferenceResolver.Resolve(item.ColumnDefinition.DataType, item.ColumnDefinition.Collation, catalog.TypeAliases);
+                if (columnType is null)
                 {
                     continue;
                 }
 
-                AddWhereALongerValueCanArrive(
-                    new WriteLossFinding(
-                        null, name, WriteLossKind.OpenJsonTruncation, columnType, documentType,
-                        sourcePath, item.StartLine, item.StartColumn, Site: WriteLossTarget.FunctionArgument),
-                    document, length);
+                var targetCollation = columnType.Collation ?? catalog.DefaultCollation;
+                if (columnType is { IsNonUnicodeString: true }
+                    && targetCollation is not { IsUtf8: true }
+                    && (documentType.IsUnicodeString
+                        || documentType.Category == SqlTypeCategory.Json
+                        || (documentType.IsNonUnicodeString && documentType.Collation is { IsUtf8: true })))
+                {
+                    AddFunctionArgumentFinding(name, WriteLossKind.UnicodeToNonUnicodeReplacement, columnType, documentType, item);
+                }
+
+                if (columnType is { IsStringFamily: true, IsMax: false, Length: { } length }
+                    && (documentType.IsStringFamily || documentType.Category == SqlTypeCategory.Json)
+                    && (documentType.IsMax || documentType.Category == SqlTypeCategory.Json || documentType.Length > length))
+                {
+                    AddWhereALongerValueCanArrive(
+                        new WriteLossFinding(
+                            null, name, WriteLossKind.OpenJsonTruncation, columnType, documentType,
+                            sourcePath, item.StartLine, item.StartColumn, Site: WriteLossTarget.FunctionArgument),
+                        document, length);
+                }
             }
         }
 
