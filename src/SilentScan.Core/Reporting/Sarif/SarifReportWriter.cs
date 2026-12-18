@@ -134,6 +134,7 @@ public static class SarifReportWriter
         results.AddRange(report.Find<VariableAccumulationOrderByExpressionFinding>("VariableAccumulationOrderByExpressionScanner").Select(ToResult));
         results.AddRange(report.Find<StringAggMissingOrderFinding>("StringAggMissingOrderScanner").Select(ToResult));
         results.AddRange(report.Find<ForXmlPathMissingOrderFinding>("ForXmlPathMissingOrderScanner").Select(ToResult));
+        results.AddRange(report.Find<ForXmlAutoMissingOrderFinding>("ForXmlAutoMissingOrderScanner").Select(ToResult));
         results.AddRange(report.Find<JsonArrayAggMissingOrderFinding>("JsonArrayAggMissingOrderScanner").Select(ToResult));
         results.AddRange(report.Find<JsonObjectDuplicateKeyFinding>("JsonObjectDuplicateKeyScanner").Select(ToResult));
         results.AddRange(report.Find<JsonPathCaseCollisionFinding>("JsonPathCaseCollisionScanner").Select(ToResult));
@@ -813,6 +814,15 @@ public static class SarifReportWriter
         var ruleId = SarifRuleCatalog.RuleId(SarifRuleCatalog.ForXmlPathMissingOrderRuleId, finding.Confidence);
         var level = FloorLevelForConfidence(LevelWarning, finding.Confidence);
         var message = "SELECT ... FOR XML PATH with no ORDER BY - the row order feeding this classic string-concatenation idiom is not guaranteed and changes silently with the chosen plan (e.g. an added or dropped index), the same missing-order gap STRING_AGG has.";
+
+        return BuildResult(ruleId, level, message, finding.SourcePath, finding.Line, finding.Column);
+    }
+
+    private static SarifResult ToResult(ForXmlAutoMissingOrderFinding finding)
+    {
+        var ruleId = SarifRuleCatalog.RuleId(SarifRuleCatalog.ForXmlAutoMissingOrderRuleId, finding.Confidence);
+        var level = FloorLevelForConfidence(LevelWarning, finding.Confidence);
+        const string message = "SELECT ... FOR XML AUTO with no ORDER BY - element order and parent-child nesting depend on the plan's row order.";
 
         return BuildResult(ruleId, level, message, finding.SourcePath, finding.Line, finding.Column);
     }

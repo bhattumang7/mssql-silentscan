@@ -22,6 +22,7 @@ public static class RuleRegistry
         new VariableAccumulationOrderByExpressionRule(),
         new StringAggMissingOrderRule(),
         new ForXmlPathMissingOrderRule(),
+        new ForXmlAutoMissingOrderRule(),
         new JsonArrayAggMissingOrderRule(),
         new JsonObjectDuplicateKeyRule(),
         new JsonPathCaseCollisionRule(),

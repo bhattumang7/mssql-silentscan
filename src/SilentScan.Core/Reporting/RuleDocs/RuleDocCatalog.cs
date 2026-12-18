@@ -98,6 +98,7 @@ public static class RuleDocCatalog
         [JsonBuiltin.JsonObjectKeyNotSupported.RuleId] = JsonBuiltin.JsonObjectKeyNotSupported.Content,
         [JsonBuiltin.JsonReturningFloatRounded.RuleId] = JsonBuiltin.JsonReturningFloatRounded.Content,
         [Query.ForXmlPathMissingOrder.RuleId] = Query.ForXmlPathMissingOrder.Content,
+        [Query.ForXmlAutoMissingOrder.RuleId] = Query.ForXmlAutoMissingOrder.Content,
         [Query.BareTopNoOrderBy.RuleId] = Query.BareTopNoOrderBy.Content,
         [Query.OrderByCollationTertiaryKey.RuleId] = Query.OrderByCollationTertiaryKey.Content,
         [Query.VariableAccumulationOrderByExpression.RuleId] = Query.VariableAccumulationOrderByExpression.Content,

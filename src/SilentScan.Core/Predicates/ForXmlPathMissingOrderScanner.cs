@@ -39,12 +39,15 @@ public static class ForXmlPathMissingOrderScanner
         {
             if (node.ForClause is XmlForClause { Options: { } options }
                 && options.Any(o => o.OptionKind == XmlForClauseOptions.Path)
-                && (node.OrderByClause is null || RowIndependentExpression.OrderKeysAreAllRowIndependent(node.OrderByClause.OrderByElements, node.SelectElements))
-                && !node.SelectElements.All(e => e is SelectScalarExpression { Expression: { } expression } && RowIndependentExpression.Is(expression))
-                && !SingleRowKeyPinning.QueryReadsAtMostOneRow(node, catalog))
+                && HasMissingOrder(node, catalog))
             {
                 Findings.Add(new ForXmlPathMissingOrderFinding(sourcePath, node.StartLine, node.StartColumn));
             }
         }
     }
+
+    internal static bool HasMissingOrder(QuerySpecification node, DatabaseCatalog catalog) =>
+        (node.OrderByClause is null || RowIndependentExpression.OrderKeysAreAllRowIndependent(node.OrderByClause.OrderByElements, node.SelectElements))
+        && !node.SelectElements.All(e => e is SelectScalarExpression { Expression: { } expression } && RowIndependentExpression.Is(expression))
+        && !SingleRowKeyPinning.QueryReadsAtMostOneRow(node, catalog);
 }

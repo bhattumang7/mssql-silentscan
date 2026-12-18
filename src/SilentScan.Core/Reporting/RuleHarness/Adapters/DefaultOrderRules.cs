@@ -149,6 +149,15 @@ internal sealed class ForXmlPathMissingOrderRule : IPerFileRule
     public IReadOnlyList<IFinding> HarvestFindings(SqlParseResult parseResult, RuleContext context, object? state, IModuleRule moduleRule) => ForXmlPathMissingOrderScanner.Harvest((ForXmlPathMissingOrderScanner.Rule)moduleRule);
 }
 
+internal sealed class ForXmlAutoMissingOrderRule : IPerFileRule
+{
+    public string Id => "ForXmlAutoMissingOrderScanner";
+    public DynamicSqlApplicability DynamicSql => DynamicSqlApplicability.LiteralOnly;
+    public IReadOnlyList<IFinding> Scan(SqlParseResult parseResult, RuleContext context, object? state) => ForXmlAutoMissingOrderScanner.Scan(parseResult, context.Catalog);
+    public IModuleRule CreateModuleRule(SqlParseResult parseResult, RuleContext context, object? state) => ForXmlAutoMissingOrderScanner.CreateRule(parseResult.SourcePath, context.Catalog);
+    public IReadOnlyList<IFinding> HarvestFindings(SqlParseResult parseResult, RuleContext context, object? state, IModuleRule moduleRule) => ForXmlAutoMissingOrderScanner.Harvest((ForXmlAutoMissingOrderScanner.Rule)moduleRule);
+}
+
 internal sealed class JsonArrayAggMissingOrderRule : IPerFileRule
 {
     public string Id => "JsonArrayAggMissingOrderScanner";

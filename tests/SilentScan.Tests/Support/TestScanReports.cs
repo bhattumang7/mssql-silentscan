@@ -67,6 +67,7 @@ public static class TestScanReports
         IReadOnlyList<BareTopNoOrderByFinding>? BareTopNoOrderByFindings = null,
         IReadOnlyList<StringAggMissingOrderFinding>? StringAggMissingOrderFindings = null,
         IReadOnlyList<ForXmlPathMissingOrderFinding>? ForXmlPathMissingOrderFindings = null,
+        IReadOnlyList<ForXmlAutoMissingOrderFinding>? ForXmlAutoMissingOrderFindings = null,
         IReadOnlyList<JsonArrayAggMissingOrderFinding>? JsonArrayAggMissingOrderFindings = null,
         IReadOnlyList<JsonObjectDuplicateKeyFinding>? JsonObjectDuplicateKeyFindings = null,
         IReadOnlyList<JsonObjectKeyNotSupportedFinding>? JsonObjectKeyNotSupportedFindings = null,
@@ -158,6 +159,7 @@ public static class TestScanReports
         Set("BareTopNoOrderByScanner", BareTopNoOrderByFindings);
         Set("StringAggMissingOrderScanner", StringAggMissingOrderFindings);
         Set("ForXmlPathMissingOrderScanner", ForXmlPathMissingOrderFindings);
+        Set("ForXmlAutoMissingOrderScanner", ForXmlAutoMissingOrderFindings);
         Set("JsonArrayAggMissingOrderScanner", JsonArrayAggMissingOrderFindings);
         Set("JsonObjectDuplicateKeyScanner", JsonObjectDuplicateKeyFindings);
         Set("JsonObjectKeyNotSupportedScanner", JsonObjectKeyNotSupportedFindings);
