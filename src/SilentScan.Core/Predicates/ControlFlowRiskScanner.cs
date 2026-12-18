@@ -52,7 +52,6 @@ public static partial class ControlFlowRiskScanner
 
         public void OnEnterQuerySpecificationScope(QuerySpecification node, ScopeChain scopeChain, ModuleWalker walker)
         {
-            InspectForXmlWithoutType(node, walker);
             InspectRandOverRows(node, walker);
             foreach (var element in node.SelectElements.OfType<SelectScalarExpression>())
             {
@@ -349,7 +348,6 @@ public static partial class ControlFlowRiskScanner
         {
             _batch = node;
             ResetTransactionMarkTracking();
-            OnBatch4EnterScope(node, walker);
             node.Accept(new IdentityReadCollector(catalog, _identityReadsThatCannotDiverge));
         }
 
@@ -657,7 +655,6 @@ public static partial class ControlFlowRiskScanner
 
         public void OnEnterFunctionCall(FunctionCall node, ModuleWalker walker)
         {
-            InspectBatch4FunctionCall(node, walker);
             switch (node.FunctionName.Value.ToUpperInvariant())
             {
                 case "SUBSTRING":

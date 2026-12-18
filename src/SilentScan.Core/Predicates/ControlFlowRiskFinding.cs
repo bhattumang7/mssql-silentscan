@@ -98,22 +98,6 @@ public enum ControlFlowRiskFindingKind
     SpGetAppLockPitfall,
     SpSendDbMailPitfall,
     SystemProcAntiPattern,
-    UnpivotDropsNullRows,
-    ForXmlMissingType,
-    ProductDecimalScaleNarrowed,
-    VectorPropertyUnknownName,
-    GenerateSeriesEmptyRange,
-    GenerateSeriesFixedEstimateBelow170,
-    DateBucketUtcOrNullOrigin,
-    JsonObjectAggDuplicateKey,
-    DifferenceUsesLegacySoundex,
-    DateTimeFromPartsMsRounding,
-    DateNameLanguageDependent,
-    ReverseSplitsSurrogates,
-    FuzzyMatchCollationBlind,
-    FloatLiteralUnderflow,
-    TryParseAndFormatPitfalls,
-    SpatialPrecisionAndNoOp,
 }
 
 public sealed record ControlFlowRiskFinding(
