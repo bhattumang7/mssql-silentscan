@@ -53,6 +53,76 @@ public static class JsonReturningFloatRoundedScanner
             }
         }
 
+        public void OnEnterFunctionCall(FunctionCall node, ModuleWalker walker)
+        {
+            if (node.CallTarget is not null
+                || !string.Equals(node.FunctionName?.Value, "JSON_MODIFY", StringComparison.OrdinalIgnoreCase)
+                || node.Parameters.Count != 3)
+            {
+                return;
+            }
+
+            var scopeChain = walker.CurrentScopeChain();
+            var context = new ScalarExpressionResolver.ScalarTypeContext(walker.Ledger, catalog.TypeAliases, catalog);
+            var target = node.Parameters[0];
+            var value = node.Parameters[2];
+            if (ScalarExpressionResolver.ResolveScalarType(target, scopeChain, sourcePath, context) is not { Category: SqlTypeCategory.Json }
+                || !ContainsColumnReference(value)
+                || ScalarExpressionResolver.ResolveScalarType(value, scopeChain, sourcePath, context) is not { Category: SqlTypeCategory.Float or SqlTypeCategory.Real or SqlTypeCategory.Vector } type)
+            {
+                return;
+            }
+
+            var callText = TokenText(node) ?? FragmentTextRenderer.Render(node);
+            var targetText = TokenText(target) ?? FragmentTextRenderer.Render(target);
+            var pathText = TokenText(node.Parameters[1]) ?? FragmentTextRenderer.Render(node.Parameters[1]);
+            var valueText = TokenText(value) ?? FragmentTextRenderer.Render(value);
+            var baseline = $"JSON_MODIFY(CAST({targetText} AS NVARCHAR(MAX)), {pathText}, {valueText})";
+            Findings.Add(new JsonReturningFloatRoundedFinding(
+                "JSON_MODIFY", valueText, type.ToString(), callText, baseline,
+                sourcePath, node.StartLine, node.StartColumn));
+        }
+
+        public void OnEnterCastCall(CastCall node, ModuleWalker walker) =>
+            InspectCastOrConvert("CAST", node, node.Parameter, node.DataType, walker);
+
+        public void OnEnterTryCastCall(TryCastCall node, ModuleWalker walker) =>
+            InspectCastOrConvert("TRY_CAST", node, node.Parameter, node.DataType, walker);
+
+        public void OnEnterConvertCall(ConvertCall node, ModuleWalker walker) =>
+            InspectCastOrConvert("CONVERT", node, node.Parameter, node.DataType, walker);
+
+        public void OnEnterTryConvertCall(TryConvertCall node, ModuleWalker walker) =>
+            InspectCastOrConvert("TRY_CONVERT", node, node.Parameter, node.DataType, walker);
+
+        private void InspectCastOrConvert(string opName, ScalarExpression node, ScalarExpression source, DataTypeReference targetDataType, ModuleWalker walker)
+        {
+            var targetType = SqlTypeReferenceResolver.Resolve(targetDataType, columnCollation: null, catalog.TypeAliases);
+            if (targetType is not { Category: SqlTypeCategory.Json } || !ContainsColumnReference(source))
+            {
+                return;
+            }
+
+            var scopeChain = walker.CurrentScopeChain();
+            var context = new ScalarExpressionResolver.ScalarTypeContext(walker.Ledger, catalog.TypeAliases, catalog);
+            if (ScalarExpressionResolver.ResolveScalarType(source, scopeChain, sourcePath, context) is not { Category: SqlTypeCategory.Vector } type)
+            {
+                return;
+            }
+
+            var callText = TokenText(node) ?? FragmentTextRenderer.Render(node);
+            var sourceText = TokenText(source) ?? FragmentTextRenderer.Render(source);
+            var baseline = $"CAST({sourceText} AS NVARCHAR(MAX))";
+            Findings.Add(new JsonReturningFloatRoundedFinding(
+                opName, sourceText, type.ToString(), callText, baseline,
+                sourcePath, node.StartLine, node.StartColumn));
+        }
+
+        private static string? TokenText(TSqlFragment fragment) =>
+            fragment.ScriptTokenStream is { } tokens && fragment.FirstTokenIndex >= 0 && fragment.LastTokenIndex < tokens.Count
+                ? string.Concat(Enumerable.Range(fragment.FirstTokenIndex, fragment.LastTokenIndex - fragment.FirstTokenIndex + 1).Select(i => tokens[i].Text))
+                : null;
+
         private void Inspect(FunctionCall call, ScopeChain scopeChain, ScalarExpressionResolver.ScalarTypeContext context)
         {
             if (!JsonReturningCalls.ReturnsJson(call))
@@ -65,7 +135,7 @@ public static class JsonReturningFloatRoundedScanner
             {
                 if (value is null
                     || !ContainsColumnReference(value)
-                    || ScalarExpressionResolver.ResolveScalarType(value, scopeChain, sourcePath, context) is not { Category: SqlTypeCategory.Float or SqlTypeCategory.Real } type
+                    || ScalarExpressionResolver.ResolveScalarType(value, scopeChain, sourcePath, context) is not { Category: SqlTypeCategory.Float or SqlTypeCategory.Real or SqlTypeCategory.Vector } type
                     || JsonReturningCalls.CallTexts(call) is not { } texts)
                 {
                     continue;
