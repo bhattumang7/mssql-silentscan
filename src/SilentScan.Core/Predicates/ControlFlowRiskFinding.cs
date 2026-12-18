@@ -127,6 +127,20 @@ public enum ControlFlowRiskFindingKind
     ExternalRestUserAgentOverwritten,
     ColumnstoreBatchPushdownDisqualifier,
     OptimizedLockingLaqDisqualified,
+    EomonthNullMonthAsZero,
+    RlsBlockPredicateBypassedByInsteadOfTrigger,
+    RlsFilterPredicateSilentDmlNoop,
+    DdmPersistedByInsertOrSelectInto,
+    CollateCodePageCorruption,
+    StringLiteralBackslashNewlineContinuation,
+    MoneyLiteralRounding,
+    LikeOnNonStringStyleZero,
+    RepeatedNextValueForSameSequence,
+    RaiserrorLowSeverityLeavesErrorZero,
+    BuiltinIntArgTruncated,
+    MultipleDistinctAggregatesReread,
+    RepeatedScalarSubqueryOrExists,
+    UniqueKeyUpdateWideSpool,
 }
 
 public sealed record ControlFlowRiskFinding(
