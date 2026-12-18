@@ -2134,6 +2134,40 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task RowModeWindowWithoutPartitionBy_ForcesSerialZone_MatchingSqlServer2025()
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            CREATE TABLE dbo.WinPar (
+                Id INT IDENTITY(1,1) NOT NULL PRIMARY KEY CLUSTERED,
+                Grp INT NOT NULL,
+                Val INT NOT NULL
+            );
+            GO
+            UPDATE STATISTICS dbo.WinPar WITH ROWCOUNT = 1000000, PAGECOUNT = 10000;
+            """,
+            _databaseName);
+
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var ce = CardinalityModelOptions.New(160);
+        var ctx = CostModelContext.From(catalog, statementMaxDop: 4, batchModeDisabledByHint: true);
+        var ns = XNamespace.Get("http://schemas.microsoft.com/sqlserver/2004/07/showplan");
+
+        const string noPartSql = "SELECT Id, SUM(Val) OVER (ORDER BY Val ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS S FROM dbo.WinPar OPTION (MAXDOP 4, USE HINT('DISALLOW_BATCH_MODE'));";
+        var noPartXml = XDocument.Parse(await CaptureShowplanAsync(connStr, noPartSql));
+        var seqOpXml = noPartXml.Descendants(ns + "RelOp").First(e => e.Attribute("PhysicalOp")?.Value == "Sequence Project");
+        Assert.Equal("0", seqOpXml.Attribute("Parallel")?.Value);
+
+        var noPartOpt = CascadesEngine.Optimize(ParseSelect(noPartSql), catalog, ce, ctx);
+        Assert.NotNull(noPartOpt.Plan);
+        var seqNode = FindNodeByKind(noPartOpt.Plan!, PhysicalOperatorKind.Filter);
+        Assert.NotNull(seqNode);
+        Assert.True(seqNode!.Description is "Sequence Project" or "Window Spool");
+        Assert.False(seqNode.IsParallel);
+    }
+
+    [Fact]
     public async Task RedundantSelectTrueProjectAndTopOnSingleRow_AreEliminatedMatchingSqlServer2025()
     {
         await new ScriptDeployer(Options).DeployAsync(

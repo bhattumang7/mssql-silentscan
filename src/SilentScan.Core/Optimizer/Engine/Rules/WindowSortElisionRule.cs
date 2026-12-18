@@ -90,7 +90,9 @@ internal static class WindowSortHelper
         string description)
     {
         var group = context.Group;
-        var parallel = context.RequiredProperties.Parallel && context.CostContext.EffectiveDop > 1;
+        var forcesSerialZone = seq.PartitionByCols.Count == 0
+            && (seq.IsWindowAggregate || context.CeOptions.EffectiveCompatibilityLevel < 160);
+        var parallel = !forcesSerialZone && context.RequiredProperties.Parallel && context.CostContext.EffectiveDop > 1;
         var ctx = parallel ? context.CostContext : context.CostContext with { EffectiveDop = 1 };
 
         var sortOrder = BuildRequiredOrder(seq, context.RequiredProperties);
