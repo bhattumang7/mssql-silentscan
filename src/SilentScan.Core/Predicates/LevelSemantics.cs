@@ -46,7 +46,7 @@ internal static class LevelSemantics
     private static readonly HashSet<SqlTypeCategory> BinarySourceTargets =
     [
         SqlTypeCategory.TinyInt, SqlTypeCategory.SmallInt, SqlTypeCategory.Int, SqlTypeCategory.BigInt, SqlTypeCategory.Bit,
-        SqlTypeCategory.Decimal, SqlTypeCategory.Money, SqlTypeCategory.UniqueIdentifier,
+        SqlTypeCategory.Decimal, SqlTypeCategory.Money, SqlTypeCategory.SmallMoney, SqlTypeCategory.UniqueIdentifier,
         SqlTypeCategory.Binary, SqlTypeCategory.VarBinary,
     ];
 
@@ -78,10 +78,17 @@ internal static class LevelSemantics
         SqlTypeCategory.UniqueIdentifier => BinaryTargets.Contains(target.Category) || target.Category == SqlTypeCategory.UniqueIdentifier,
         SqlTypeCategory.Binary or SqlTypeCategory.VarBinary => !(source.IsMax && !target.IsMax) && BinarySourceTargets.Contains(target.Category),
         SqlTypeCategory.Timestamp => NumericTargets.Contains(target.Category) || BinaryTargets.Contains(target.Category),
+        SqlTypeCategory.SqlVariant => target.Category is SqlTypeCategory.Time or SqlTypeCategory.DateTime2
+            or SqlTypeCategory.DateTimeOffset or SqlTypeCategory.Decimal
+            or SqlTypeCategory.Binary or SqlTypeCategory.VarBinary
+            or SqlTypeCategory.Char or SqlTypeCategory.VarChar
+            or SqlTypeCategory.NChar or SqlTypeCategory.NVarChar,
+        SqlTypeCategory.Json => target.Category is SqlTypeCategory.Char or SqlTypeCategory.VarChar && target.Collation is { IsUtf8: true },
         var category when StringSources.Contains(category) =>
             (!source.IsMax && (NumericTargets.Contains(target.Category) || target.Category == SqlTypeCategory.UniqueIdentifier))
             || IdenticalType(source, target)
-            || (source.IsMax && target.IsMax && target.Category == SqlTypeCategory.VarBinary),
+            || (source.IsMax && target.IsMax && target.Category == SqlTypeCategory.VarBinary)
+            || (source.Collation is { IsUtf8: true } && target.Category == SqlTypeCategory.Json),
         var category when NumericTargets.Contains(category) => NumericTargets.Contains(target.Category) || BinaryTargets.Contains(target.Category),
         _ => false,
     };
@@ -109,8 +116,9 @@ internal static class LevelSemantics
 
     public static bool FloatDigitsDiffer(SqlType source, SqlType target) =>
         source.Category is SqlTypeCategory.Float or SqlTypeCategory.Real
-        && target.Category == SqlTypeCategory.Decimal
-        && (target.Precision ?? MinimumTiePronePrecision) >= MinimumTiePronePrecision;
+        && ((target.Category == SqlTypeCategory.Decimal
+            && (target.Precision ?? MinimumTiePronePrecision) >= MinimumTiePronePrecision)
+            || target.Category is SqlTypeCategory.Money or SqlTypeCategory.SmallMoney);
 
     public static bool IdenticalType(SqlType first, SqlType second) =>
         first.Category == second.Category

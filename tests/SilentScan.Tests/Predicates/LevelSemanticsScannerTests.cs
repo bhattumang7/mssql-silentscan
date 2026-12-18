@@ -238,7 +238,7 @@ public sealed class LevelSemanticsScannerTests
         Assert.Single(at100, f => f.Kind == LevelSemanticsKind.XmlExistNullPolarity);
         Assert.Single(at100, f => f.Kind == LevelSemanticsKind.DbcsSubstringEmptyVsNull);
         Assert.Single(at100, f => f.Kind == LevelSemanticsKind.OpenXmlAliasDecimalScale);
-        Assert.Equal(2, at100.Count(f => f.Kind == LevelSemanticsKind.SoundexAlgorithmChange));
+        Assert.Equal(3, at100.Count(f => f.Kind == LevelSemanticsKind.SoundexAlgorithmChange));
 
         catalog.CompatibilityLevel = 110;
         var at110 = LevelSemanticsScanner.Scan(result, catalog);
@@ -315,5 +315,26 @@ public sealed class LevelSemanticsScannerTests
 
         var findings = LevelSemanticsScanner.Scan(result, catalog);
         Assert.Single(findings, f => f.Kind == LevelSemanticsKind.DatetimeSubsecondPart && f.Detail.Contains("DATENAME", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Batch8ALevel130Gaps_FireBelow130_AndRoundMoneyAndFloat()
+    {
+        const string sql = """
+            DECLARE @f FLOAT = 0.00035e0;
+            SELECT CONVERT(SMALLMONEY, 0x00000001, NULL),
+                   CONVERT(DECIMAL(10, 2), CAST(1.23 AS SQL_VARIANT), NULL),
+                   CAST(@f AS MONEY),
+                   ROUND(CAST(0.15e0 AS FLOAT), 1),
+                   ROUND(CAST(1 AS SMALLMONEY), -16);
+            """;
+        var result = SqlScriptParser.ParseText("test.sql", sql);
+        Assert.False(result.HasErrors, string.Join("; ", result.Errors.Select(e => e.Message)));
+        var catalog = new SilentScan.Core.Catalog.DatabaseCatalog { CompatibilityLevel = 120 };
+
+        var findings = LevelSemanticsScanner.Scan(result, catalog);
+        Assert.Equal(2, findings.Count(f => f.Kind == LevelSemanticsKind.ConvertNullStyle));
+        Assert.Single(findings, f => f.Kind == LevelSemanticsKind.FloatToDecimalDigits);
+        Assert.Equal(2, findings.Count(f => f.Kind == LevelSemanticsKind.BigintRoundLength));
     }
 }

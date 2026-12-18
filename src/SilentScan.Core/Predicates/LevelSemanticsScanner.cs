@@ -396,11 +396,23 @@ public static class LevelSemanticsScanner
 
         private void InspectRound(FunctionCall node, ModuleWalker walker)
         {
-            if (TypeOf(node.Parameters[0], walker.CurrentScopeChain())?.Category == SqlTypeCategory.BigInt
+            var sourceCategory = TypeOf(node.Parameters[0], walker.CurrentScopeChain())?.Category;
+            if (sourceCategory == SqlTypeCategory.BigInt
                 && IntegerLiteralValue(node.Parameters[1]) is { } length
                 && length <= LongestBigintRoundLength)
             {
                 Emit(LevelSemanticsKind.BigintRoundLength, node, $"ROUND of bigint to length {length.ToString(CultureInfo.InvariantCulture)}", FindingConfidence.High);
+            }
+            else if (sourceCategory is SqlTypeCategory.Money or SqlTypeCategory.SmallMoney
+                && IntegerLiteralValue(node.Parameters[1]) is { } moneyLength
+                && moneyLength <= -16)
+            {
+                Emit(LevelSemanticsKind.BigintRoundLength, node, $"ROUND of money/smallmoney to length {moneyLength.ToString(CultureInfo.InvariantCulture)}", FindingConfidence.High);
+            }
+            else if (sourceCategory is SqlTypeCategory.Float or SqlTypeCategory.Real
+                && IntegerLiteralValue(node.Parameters[1]) is >= 0)
+            {
+                Emit(LevelSemanticsKind.BigintRoundLength, node, "ROUND of float/real differs below compatibility level 130", FindingConfidence.Medium);
             }
         }
 
