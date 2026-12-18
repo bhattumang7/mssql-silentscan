@@ -845,6 +845,9 @@ public static class TypedPredicateExtractor
                 case "ASCII" or "SOUNDEX" when node.Parameters.Count == 1:
                     CheckNarrowOnlyArgument(node.Parameters[0], walker);
                     break;
+                case "REGEXP_REPLACE" when node.Parameters.Count is >= 3 and <= 6:
+                    CheckRegexpReplaceUnicodeLoss(node.Parameters[0], node.Parameters[2], walker);
+                    break;
                 case "PATINDEX" when node.Parameters.Count == 2:
                     CheckPatternRange(node.Parameters[1], node.Parameters[0], node, walker);
                     break;
@@ -1354,6 +1357,32 @@ public static class TypedPredicateExtractor
             {
                 AddFunctionArgumentFinding(
                     name, WriteLossKind.UnicodeToNonUnicodeReplacement, new SqlType(SqlTypeCategory.VarChar), type, argument);
+            }
+        }
+
+        private void CheckRegexpReplaceUnicodeLoss(ScalarExpression subject, ScalarExpression replacement, ModuleWalker walker)
+        {
+            var scopeChain = walker.CurrentScopeChain();
+            if (OperandType(ResolveOperand(subject, scopeChain, walker)) is not { IsNonUnicodeString: true } subjectType
+                || (subjectType.Collation ?? catalog.DefaultCollation) is { IsUtf8: true }
+                || OperandType(ResolveOperand(replacement, scopeChain, walker)) is not { } repType
+                || !(repType.IsUnicodeString || (repType.IsNonUnicodeString && repType.Collation is { IsUtf8: true })))
+            {
+                return;
+            }
+
+            if (replacement is StringLiteral lit && lit.Value.All(char.IsAscii))
+            {
+                return;
+            }
+
+            if (ReferencedName(replacement) is { } repName)
+            {
+                AddFunctionArgumentFinding(repName, WriteLossKind.UnicodeToNonUnicodeReplacement, subjectType, repType, replacement);
+            }
+            else if (ReferencedName(subject) is { } subjName)
+            {
+                AddFunctionArgumentFinding(subjName, WriteLossKind.UnicodeToNonUnicodeReplacement, subjectType, repType, replacement);
             }
         }
 
