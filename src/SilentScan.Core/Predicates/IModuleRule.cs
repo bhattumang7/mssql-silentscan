@@ -280,6 +280,10 @@ public interface IModuleRule
     {
     }
 
+    void OnEnterSetTextSizeStatement(SetTextSizeStatement node, ModuleWalker walker)
+    {
+    }
+
     void OnEnterCreateViewStatement(CreateViewStatement node, ModuleWalker walker)
     {
     }

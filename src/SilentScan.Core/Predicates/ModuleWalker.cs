@@ -702,6 +702,13 @@ public sealed class ModuleWalker : TSqlFragmentVisitor
         base.ExplicitVisit(node);
     }
 
+    public sealed override void ExplicitVisit(SetTextSizeStatement node)
+    {
+        Dispatch(rule => rule.OnEnterSetTextSizeStatement(node, this));
+
+        base.ExplicitVisit(node);
+    }
+
     public sealed override void ExplicitVisit(CreateViewStatement node)
     {
         Dispatch(rule => rule.OnEnterCreateViewStatement(node, this));

@@ -90,6 +90,14 @@ public enum ControlFlowRiskFindingKind
     BulkInsertSkipsConstraints,
     DateDiffCountsUtcBoundaries,
     NoExecSkipsRestOfModule,
+    SetTextSizeSilentCap,
+    SetFmtOnlyOrParseOnlySkipsExecution,
+    SetArithIgnoreSuppressesWarnings,
+    SetForcePlanFreezesJoinOrder,
+    NestedBeginTranWithMarkIgnored,
+    SpGetAppLockPitfall,
+    SpSendDbMailPitfall,
+    SystemProcAntiPattern,
 }
 
 public sealed record ControlFlowRiskFinding(

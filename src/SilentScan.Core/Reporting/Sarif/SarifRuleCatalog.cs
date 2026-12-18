@@ -132,6 +132,14 @@ public static class SarifRuleCatalog
     public const string ControlFlowRiskColonFractionReadAsMillisecondsRuleId = FindingRuleIds.ControlFlowRiskColonFractionReadAsMillisecondsRuleId;
     public const string ControlFlowRiskDateDiffCountsUtcBoundariesRuleId = FindingRuleIds.ControlFlowRiskDateDiffCountsUtcBoundariesRuleId;
     public const string ControlFlowRiskNoExecSkipsRestOfModuleRuleId = FindingRuleIds.ControlFlowRiskNoExecSkipsRestOfModuleRuleId;
+    public const string ControlFlowRiskSetTextSizeSilentCapRuleId = FindingRuleIds.ControlFlowRiskSetTextSizeSilentCapRuleId;
+    public const string ControlFlowRiskSetFmtOnlyOrParseOnlySkipsExecutionRuleId = FindingRuleIds.ControlFlowRiskSetFmtOnlyOrParseOnlySkipsExecutionRuleId;
+    public const string ControlFlowRiskSetArithIgnoreSuppressesWarningsRuleId = FindingRuleIds.ControlFlowRiskSetArithIgnoreSuppressesWarningsRuleId;
+    public const string ControlFlowRiskSetForcePlanFreezesJoinOrderRuleId = FindingRuleIds.ControlFlowRiskSetForcePlanFreezesJoinOrderRuleId;
+    public const string ControlFlowRiskNestedBeginTranWithMarkIgnoredRuleId = FindingRuleIds.ControlFlowRiskNestedBeginTranWithMarkIgnoredRuleId;
+    public const string ControlFlowRiskSpGetAppLockPitfallRuleId = FindingRuleIds.ControlFlowRiskSpGetAppLockPitfallRuleId;
+    public const string ControlFlowRiskSpSendDbMailPitfallRuleId = FindingRuleIds.ControlFlowRiskSpSendDbMailPitfallRuleId;
+    public const string ControlFlowRiskSystemProcAntiPatternRuleId = FindingRuleIds.ControlFlowRiskSystemProcAntiPatternRuleId;
     public const string ControlFlowRiskToDateTimeOffsetRelabelsRuleId = FindingRuleIds.ControlFlowRiskToDateTimeOffsetRelabelsRuleId;
     public const string ControlFlowRiskEmptyStringComparedAsZeroRuleId = FindingRuleIds.ControlFlowRiskEmptyStringComparedAsZeroRuleId;
     public const string ControlFlowRiskHashOfNarrowAndUnicodeTextComparedRuleId = FindingRuleIds.ControlFlowRiskHashOfNarrowAndUnicodeTextComparedRuleId;
