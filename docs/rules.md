@@ -7,11 +7,11 @@ description: "Every SilentScan rule for SQL Server / T-SQL in 10 families: what 
 
 # SilentScan rules
 
-265 rules. 230 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
+268 rules. 233 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
 
-- [Conversions &amp; silent write loss](#conversions) (61)
+- [Conversions &amp; silent write loss](#conversions) (62)
 - [Sargability &amp; index shape](#sargability) (23)
-- [Silently wrong results](#wrong-results) (61)
+- [Silently wrong results](#wrong-results) (63)
 - [Predicates &amp; parameters](#predicates) (15)
 - [Plan shape &amp; parallelism](#plan-shape) (34)
 - [Control flow &amp; transactions](#control-flow) (9)
@@ -22,7 +22,7 @@ description: "Every SilentScan rule for SQL Server / T-SQL in 10 families: what 
 
 <a id="conversions"></a>
 
-## Conversions &amp; silent write loss (61 rules)
+## Conversions &amp; silent write loss (62 rules)
 
 Which side of a comparison gets converted and whether the seek survives, plus assignments and built-ins that truncate, round, or drop a fraction or an offset with no error.
 
@@ -40,6 +40,7 @@ Which side of a comparison gets converted and whether the seek survives, plus as
 - [Branch Type MERGE](rules/write-loss-branch-type-merge.md) `silentscan/write-loss/branch-type-merge`<br>The branches of a CASE, COALESCE or IIF, or the arguments of GREATEST or LEAST, are merged into one result type by data type precedence, and a column branch loses data in that type: a decimal column of lower scale merged with a wide decimal column keeps only the smaller scale, an integer or wide decimal merged with float or real is rounded to binary precision, and a varchar longer than 4000 merged with an nvarchar is cut to nvarchar(4000) - oracle-confirmed on SQL Server 2022 and 2025: CASE over decimal(10,4) and decimal(38,0) columns returns 1 for 1.2345, and COALESCE of a varchar(8000) and an nvarchar(50) column keeps 4000 characters while ISNULL keeps them all.
 - [Character Code Returns NULL](rules/write-loss-character-code-returns-null.md) `silentscan/write-loss/character-code-returns-null`<br>CHAR or NCHAR is given a literal code with no character - CHAR outside 0 to 255, or above 127 in a database with a UTF-8 default collation or on a lead byte of a double-byte default collation; NCHAR below 0 or above 1114111, or above 65535 where the database default collation has no supplementary characters - and silently returns NULL.
 - [Concatenation Truncation](rules/write-loss-concatenation-truncation.md) `silentscan/write-loss/concatenation-truncation`<br>Strings that are not MAX types are joined with +, CONCAT, CONCAT\_WS or STUFF, or repeated with REPLICATE, their declared lengths add up to more than 8000 characters (4000 for Unicode), and the result goes to a MAX target - the joined value is silently cut at that limit before it is assigned, however large the target is.
+- [Crypto NULL Overwrites Column](rules/write-loss-crypto-null-overwrites-column.md) `silentscan/write-loss/crypto-null-overwrites-column`<br>ENCRYPTBYKEY, ENCRYPTBYCERT, ENCRYPTBYASYMKEY, DECRYPTBYKEY, DECRYPTBYCERT, DECRYPTBYASYMKEY, SIGNBYCERT and SIGNBYASYMKEY return NULL instead of raising an error when the key is not open or the certificate is missing, so an UPDATE assigning the result to a nullable column overwrites the stored value with NULL (oracle-confirmed on SQL Server 2022 and 2025).
 - [Decimal Scale Cut](rules/write-loss-decimal-scale-cut.md) `silentscan/write-loss/decimal-scale-cut`<br>Multiplying, dividing, adding or subtracting these decimal operands needs more than 38 digits of precision - SQL Server reduces the result scale below that of an operand and silently drops decimal places.
 - [Exact To Approximate Precision Loss](rules/write-loss-exact-to-approximate-precision-loss.md) `silentscan/write-loss/exact-to-approximate-precision-loss`<br>An exact numeric value (an integer, DECIMAL/NUMERIC or MONEY/SMALLMONEY) is stored into a FLOAT or REAL target that keeps fewer significant digits than the source type can hold - the extra digits are silently lost, with no error.
 - [Hex Text Truncated](rules/write-loss-hex-text-truncated.md) `silentscan/write-loss/hex-text-truncated`<br>CONVERT with style 1 or 2 turns bytes of known length into a character type too short for the hex text - the text is cut with no error (oracle-confirmed on SQL Server 2022 and 2025).
@@ -151,7 +152,7 @@ Function-wrapped columns, leading-wildcard LIKE, column arithmetic, composite-in
 
 <a id="wrong-results"></a>
 
-## Silently wrong results (61 rules)
+## Silently wrong results (63 rules)
 
 Queries that run without an error and return the wrong rows or values: NOT IN over a nullable subquery, a subquery column bound to the outer query, = NULL, an outer join collapsed by its own predicate.
 
@@ -164,6 +165,7 @@ Queries that run without an error and return the wrong rows or values: NOT IN ov
 - [Check Constraint Predicate Contradiction](rules/correctness-check-constraint-predicate-contradiction.md) `silentscan/correctness/check-constraint-predicate-contradiction`<br>A WHERE predicate compares a column to a literal (or literal range/BETWEEN) that is provably disjoint from a trusted, enabled CHECK constraint's own single-column numeric interval on that same column - oracle-confirmed that inside a procedure, function or trigger the optimizer itself proves this unsatisfiable at compile time and folds the statement to a Constant Scan, so the branch can never return a row.
 - [CHOOSE Nondeterministic Index](rules/correctness-choose-nondeterministic-index.md) `silentscan/correctness/choose-nondeterministic-index`<br>CHOOSE with an index expression that calls NEWID or CRYPT\_GEN\_RANDOM -the index is copied into each choice's comparison and drawn again each time, so no comparison may match and the result is NULL for a share of the rows (oracle-confirmed on SQL Server 2022 and 2025: about 29 percent NULL with three choices over 20000 rows, none when the index is a stored value).
 - [Colon Fraction Read As Milliseconds](rules/correctness-colon-fraction-read-as-milliseconds.md) `silentscan/correctness/colon-fraction-read-as-milliseconds`<br>A time literal with one or two digits after a third colon is converted to a date or time type - the engine reads them as milliseconds, not as a decimal fraction (oracle-confirmed on SQL Server 2022 and 2025).
+- [Columns Updated Byte Order](rules/correctness-columns-updated-byte-order.md) `silentscan/correctness/columns-updated-byte-order`<br>COLUMNS\_UPDATED() returns a varbinary bitmask with columns 1 to 8 in its first byte, but a bitwise AND with an integer literal reads it as a big-endian integer.
 - [Convert NULL Style](rules/correctness-convert-null-style.md) `silentscan/correctness/convert-null-style`<br>CONVERT or TRY\_CONVERT is given a style that is NULL - the literal NULL, a procedure parameter, or a nullable column - for a conversion between numeric, bit, money, binary, uniqueidentifier, string-to-number or like date types.
 - [Cursor Loop Reads Another Fetch Status](rules/correctness-cursor-loop-reads-another-fetch-status.md) `silentscan/correctness/cursor-loop-reads-another-fetch-status`<br>@@FETCH\_STATUS is one value per session: when another cursor is fetched after the last FETCH of the cursor that drives a WHILE @@FETCH\_STATUS loop, the loop condition tests the other cursor.
 - [Date To String Language](rules/correctness-date-to-string-language.md) `silentscan/correctness/date-to-string-language`<br>CONVERT or TRY\_CONVERT converts a date value to a character string using a style that formats month names (0, 6, 7, 9, 13, 100, 106, 107, 109 or 113).
@@ -190,6 +192,7 @@ Queries that run without an error and return the wrong rows or values: NOT IN ov
 - [Opaque Bytes Cast To Text](rules/correctness-opaque-bytes-cast-to-text.md) `silentscan/correctness/opaque-bytes-cast-to-text`<br>The output of HASHBYTES, an ENCRYPTBY function, CRYPT\_GEN\_RANDOM, COMPRESS or a rowversion is converted to a character type without a style - the bytes are reinterpreted as characters, not written as hex (oracle-confirmed on SQL Server 2022 and 2025).
 - [Openxml Alias Decimal Scale](rules/correctness-openxml-alias-decimal-scale.md) `silentscan/correctness/openxml-alias-decimal-scale`<br>OPENXML WITH declares a column using a user-defined alias type whose base type is decimal or numeric.
 - [ORDER BY Name Binds To Converted Alias](rules/correctness-order-by-name-binds-to-converted-alias.md) `silentscan/correctness/order-by-name-binds-to-converted-alias`<br>A bare name in ORDER BY is matched against the select list names before the FROM columns, so ORDER BY d sorts by the select alias d - here an expression of the column d that does not keep the column's order - the date or time column converted to text with a format that does not sort like the date (day or month first, month names, or the default text of DATETIME and SMALLDATETIME), a number converted to text, or a negation, a subtraction from a constant, a multiplication or division by a negative constant, or a multiplication by zero - and not by the column; the qualified name d sorts by the column.
+- [Proc Output Keyword Omitted](rules/correctness-proc-output-keyword-omitted.md) `silentscan/correctness/proc-output-keyword-omitted`<br>A variable is passed to an OUTPUT parameter of a stored procedure without the OUTPUT keyword at the call site: the procedure runs, nothing is copied back, and the caller's variable keeps its old value with no error (oracle-confirmed on SQL Server 2022 and 2025).
 - [Procedure Return Coerced](rules/correctness-procedure-return-coerced.md) `silentscan/correctness/procedure-return-coerced`<br>Stored procedure RETURN only carries an INT: RETURN NULL emits a severity-10 warning and silently coerces NULL to 0, and returning a fractional numeric (DECIMAL, FLOAT, REAL, MONEY) silently truncates the fraction to INT - oracle-confirmed on SQL Server 2022 and 2025.
 - [RAND Same For Every Row](rules/correctness-rand-same-for-every-row.md) `silentscan/correctness/rand-same-for-every-row`<br>RAND() with no argument, or one that does not change per row, is computed once per query, so ORDER BY RAND() does not shuffle and rows of a multi-row SELECT or UPDATE share one value (oracle-confirmed on SQL Server 2022 and 2025).
 - [RAND Seeded By Row Value](rules/correctness-rand-seeded-by-row-value.md) `silentscan/correctness/rand-seeded-by-row-value`<br>RAND seeded with an integer column or ROW\_NUMBER - nearby seeds give nearby results in the same order, so the values rise with the seed instead of being random (oracle-confirmed on SQL Server 2022 and 2025: RAND(1) to RAND(4) increase in equal small steps).

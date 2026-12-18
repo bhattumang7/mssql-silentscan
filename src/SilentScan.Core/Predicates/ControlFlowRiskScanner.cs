@@ -734,6 +734,7 @@ public static partial class ControlFlowRiskScanner
 
         public void OnEnterBinaryExpression(BinaryExpression node, ModuleWalker walker)
         {
+            InspectColumnsUpdatedByteOrder(node, walker);
             InspectMoneyProduct(node, walker);
             InspectAverageBesideFraction(node.FirstExpression, node.SecondExpression, node.BinaryExpressionType, walker);
             InspectAverageBesideFraction(node.SecondExpression, node.FirstExpression, node.BinaryExpressionType, walker);
@@ -860,6 +861,7 @@ public static partial class ControlFlowRiskScanner
 
         public void OnEnterAssignmentSetClause(AssignmentSetClause node, ModuleWalker walker)
         {
+            InspectCryptoNullOverwrite(node, walker);
             InspectSubqueryColumn(node.NewValue as ScalarSubquery, walker);
 
             if (node is { Column: { } column, AssignmentKind: AssignmentKind.Equals, NewValue: { } value })
@@ -948,6 +950,7 @@ public static partial class ControlFlowRiskScanner
 
         public void OnEnterExecuteStatement(ExecuteStatement node, ModuleWalker walker)
         {
+            InspectProcOutputKeywordOmitted(node, walker);
 
             var text = node.ExecuteSpecification?.ExecutableEntity switch
             {

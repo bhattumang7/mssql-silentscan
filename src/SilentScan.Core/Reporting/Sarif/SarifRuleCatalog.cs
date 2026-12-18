@@ -147,6 +147,9 @@ public static class SarifRuleCatalog
     public const string ControlFlowRiskRandSequentialSeedRuleId = FindingRuleIds.ControlFlowRiskRandSequentialSeedRuleId;
     public const string ControlFlowRiskHashBytesUnknownAlgorithmRuleId = FindingRuleIds.ControlFlowRiskHashBytesUnknownAlgorithmRuleId;
     public const string ControlFlowRiskUnistrOutOfRangeCodePointRuleId = FindingRuleIds.ControlFlowRiskUnistrOutOfRangeCodePointRuleId;
+    public const string ControlFlowRiskProcOutputKeywordOmittedRuleId = FindingRuleIds.ControlFlowRiskProcOutputKeywordOmittedRuleId;
+    public const string ControlFlowRiskColumnsUpdatedByteOrderRuleId = FindingRuleIds.ControlFlowRiskColumnsUpdatedByteOrderRuleId;
+    public const string ControlFlowRiskCryptoFunctionNullOverwritesColumnRuleId = FindingRuleIds.ControlFlowRiskCryptoFunctionNullOverwritesColumnRuleId;
     public const string NonUniqueUpdateSourceRuleId = FindingRuleIds.NonUniqueUpdateSourceRuleId;
     public const string CheckConstraintPredicateContradictionIntervalRuleId = FindingRuleIds.CheckConstraintPredicateContradictionIntervalRuleId;
     public const string NotNullPredicateContradictionRuleId = FindingRuleIds.NotNullPredicateContradictionRuleId;

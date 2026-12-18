@@ -181,6 +181,9 @@ public static class FindingRuleIds
     public const string ControlFlowRiskRandSequentialSeedRuleId = "silentscan/correctness/rand-seeded-by-row-value";
     public const string ControlFlowRiskHashBytesUnknownAlgorithmRuleId = "silentscan/correctness/hashbytes-unknown-algorithm";
     public const string ControlFlowRiskUnistrOutOfRangeCodePointRuleId = "silentscan/string-builtin/unistr-out-of-range-codepoint";
+    public const string ControlFlowRiskProcOutputKeywordOmittedRuleId = "silentscan/correctness/proc-output-keyword-omitted";
+    public const string ControlFlowRiskColumnsUpdatedByteOrderRuleId = "silentscan/correctness/columns-updated-byte-order";
+    public const string ControlFlowRiskCryptoFunctionNullOverwritesColumnRuleId = "silentscan/write-loss/crypto-null-overwrites-column";
     public const string NonUniqueUpdateSourceRuleId = "silentscan/correctness/nonunique-update-source";
     public const string CheckConstraintPredicateContradictionIntervalRuleId = "silentscan/correctness/check-constraint-predicate-contradiction";
     public const string NotNullPredicateContradictionRuleId = "silentscan/correctness/not-null-predicate-contradiction";
@@ -459,6 +462,9 @@ public static class FindingRuleIds
         ControlFlowRiskFindingKind.RandSequentialSeed => ControlFlowRiskRandSequentialSeedRuleId,
         ControlFlowRiskFindingKind.HashBytesUnknownAlgorithm => ControlFlowRiskHashBytesUnknownAlgorithmRuleId,
         ControlFlowRiskFindingKind.UnistrOutOfRangeCodePoint => ControlFlowRiskUnistrOutOfRangeCodePointRuleId,
+        ControlFlowRiskFindingKind.ProcOutputKeywordOmitted => ControlFlowRiskProcOutputKeywordOmittedRuleId,
+        ControlFlowRiskFindingKind.ColumnsUpdatedByteOrder => ControlFlowRiskColumnsUpdatedByteOrderRuleId,
+        ControlFlowRiskFindingKind.CryptoFunctionNullOverwritesColumn => ControlFlowRiskCryptoFunctionNullOverwritesColumnRuleId,
         ControlFlowRiskFindingKind.LikeOnDateTimeDigitPattern => ControlFlowRiskLikeOnDateTimeDigitPatternRuleId,
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unhandled ControlFlowRiskFindingKind."),
     };

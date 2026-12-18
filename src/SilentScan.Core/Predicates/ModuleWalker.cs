@@ -1191,7 +1191,9 @@ public sealed class ModuleWalker : TSqlFragmentVisitor
     private void VisitTriggerBody(TriggerStatementBody node, SchemaObjectName name, TriggerObject triggerObject)
     {
         var previousScope = CurrentProcScope;
+        var previousStart = CurrentModuleStartOffset;
         CurrentProcScope = SchemaObjectNameHelper.Qualify(name);
+        CurrentModuleStartOffset = node.StartOffset;
 
         Dispatch(rule => rule.OnEnterTriggerBody(node, this));
 
@@ -1204,6 +1206,7 @@ public sealed class ModuleWalker : TSqlFragmentVisitor
                 DdlOrLogonTriggerConstructKind, $"trigger scope '{triggerObject.TriggerScope}' has no target table - no inserted/deleted pseudo-tables to resolve");
             node.AcceptChildren(this);
             CurrentProcScope = previousScope;
+            CurrentModuleStartOffset = previousStart;
 
             Dispatch(rule => rule.OnLeaveTriggerBody(node, this));
 
@@ -1215,6 +1218,7 @@ public sealed class ModuleWalker : TSqlFragmentVisitor
         PopCteScope();
 
         CurrentProcScope = previousScope;
+        CurrentModuleStartOffset = previousStart;
 
         Dispatch(rule => rule.OnLeaveTriggerBody(node, this));
     }

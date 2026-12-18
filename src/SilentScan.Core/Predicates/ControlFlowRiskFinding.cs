@@ -84,6 +84,9 @@ public enum ControlFlowRiskFindingKind
 
     HashBytesUnknownAlgorithm,
     UnistrOutOfRangeCodePoint,
+    ProcOutputKeywordOmitted,
+    ColumnsUpdatedByteOrder,
+    CryptoFunctionNullOverwritesColumn,
     ProcedureReturnCoerced,
     SetRowCountWithoutOrderBy,
     CursorLoopReadsAnotherFetchStatus,
