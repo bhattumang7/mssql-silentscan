@@ -55,7 +55,6 @@ public static partial class ControlFlowRiskScanner
             InspectForXmlWithoutType(node, walker);
             InspectBatch5QuerySpecification(node, scopeChain, walker);
             InspectBatch6QuerySpecification(node, scopeChain, walker);
-            InspectBatch9QuerySpecification(node, scopeChain, walker);
             InspectRandOverRows(node, walker);
             foreach (var element in node.SelectElements.OfType<SelectScalarExpression>())
             {
@@ -145,7 +144,6 @@ public static partial class ControlFlowRiskScanner
             var specification = node.UpdateSpecification;
             InspectBatch5DmlLaq(node, specification.TopRowFilter, specification.FromClause, walker);
             InspectBatch6UpdateStatement(node, walker);
-            InspectBatch9UpdateStatement(node, walker);
             CollectIgnoredDmlTargetNoLockHints(specification.Target, specification.FromClause);
             if (specification.WhereClause is null && specification.TopRowFilter is null && specification.Target is NamedTableReference)
             {
@@ -157,7 +155,6 @@ public static partial class ControlFlowRiskScanner
         {
             InspectBatch5DmlLaq(node, node.DeleteSpecification.TopRowFilter, node.DeleteSpecification.FromClause, walker);
             InspectBatch6DeleteStatement(node, walker);
-            InspectBatch9DeleteStatement(node, walker);
             CollectIgnoredDmlTargetNoLockHints(node.DeleteSpecification.Target, node.DeleteSpecification.FromClause);
         }
 
@@ -364,7 +361,6 @@ public static partial class ControlFlowRiskScanner
             OnBatch5EnterScope(node, walker);
             OnBatch6EnterScope(node, walker);
             OnBatch8EnterScope(node, walker);
-            OnBatch9EnterScope(node, walker);
             node.Accept(new IdentityReadCollector(catalog, _identityReadsThatCannotDiverge));
         }
 
@@ -461,7 +457,6 @@ public static partial class ControlFlowRiskScanner
         public void OnEnterInsertStatementScope(InsertStatement node, ModuleWalker walker)
         {
             InspectBatch6InsertStatement(node, walker);
-            InspectBatch9InsertStatement(node, walker);
             InspectInsertSource(node.InsertSpecification, walker);
             InspectInsertTop(node, walker);
         }
@@ -470,7 +465,6 @@ public static partial class ControlFlowRiskScanner
         {
             _currentMerge = node.MergeSpecification;
             InspectBatch6MergeStatement(node, walker);
-            InspectBatch9MergeStatement(node, walker);
         }
 
         public void OnLeaveMergeStatementScope(MergeStatement node, ScopeChain scopeChain, ModuleWalker walker) =>

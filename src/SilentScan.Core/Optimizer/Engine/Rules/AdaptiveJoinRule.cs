@@ -49,10 +49,7 @@ public sealed class AdaptiveJoinRule : IEngineRule
         if (!context.CostContext.BatchModeEnabled
             || context.CeOptions.EffectiveCompatibilityLevel < 150
             || !BatchModeRowstoreJoinHeuristic.IsPromising(leftGroup, rightGroup, join, context.Memo.ColRefs)
-            || !Costing.EngineOperatorCostVerifier.SupportsBatchModeTypes(
-                context.Group.Properties.OutputCols,
-                context.Memo.ColRefs,
-                allowMaxStringOrBinaryLob: context.CeOptions.EffectiveCompatibilityLevel >= 170))
+            || !Costing.EngineOperatorCostVerifier.SupportsBatchModeTypes(context.Group.Properties.OutputCols, context.Memo.ColRefs))
         {
             yield break;
         }

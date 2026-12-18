@@ -156,12 +156,6 @@ public enum ControlFlowRiskFindingKind
     BinaryChecksumDropsNonComparableOrNull,
     CursorDowngradedByOptionsOrTrigger,
     FastForwardCursorTempdbWorktable,
-    NoParallelForJsonIndexUpdate,
-    LobSelfReferencingDml,
-    MstvfWithNonConstantArgument,
-    WideExchangeColumnLimit,
-    TablockInsertWithNciForcedSerial,
-    BatchModeWindowOrSortDisqualifier,
 }
 
 public sealed record ControlFlowRiskFinding(

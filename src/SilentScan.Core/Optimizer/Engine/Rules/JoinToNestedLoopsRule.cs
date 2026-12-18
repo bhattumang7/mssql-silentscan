@@ -171,14 +171,13 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
                 context);
             if (vectorCosted is { } costed)
             {
-                var serialInner = costed.Inner with { IsParallel = false };
                 var vectorNode = new PhysicalPlanNode(
                     PhysicalOperatorKind.NestedLoopsJoin,
                     $"Nested Loops ({join.Kind})",
                     group.EstimatedRows,
                     group.AverageRowBytes,
                     costed.Cost,
-                    [costed.Outer, serialInner],
+                    [costed.Outer, costed.Inner],
                     new PhysicalPlanMetadata(JoinKind: join.Kind) { JoinPredicates = joinPreds })
                 {
                     IsParallel = parallel,

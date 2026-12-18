@@ -26,7 +26,7 @@ public static class ForcedSerialScanner
         "COLUMNPROPERTYEX", "CERTPRIVATEKEY", "DEFAULT_DOMAIN", "ENCRYPTBYASYMKEY", "ENCRYPTBYCERT", "ENCRYPTBYKEY", "EVENTDATA",
         "GET_FILESTREAM_TRANSACTION_CONTEXT", "GET_TRANSMISSION_STATUS", "IS_OBJECTSIGNED", "TEXTVALID", "USER_OID", "COLUMNS_UPDATED",
         "TYPEPROPERTYEX", "CERTPFX", "UPDATE", "GETFILENAMESPACEPATH", "HAS_PERMS_BY_ID", "FILEPROPERTYBYID", "FILEPROPERTYEXBYID",
-        "ENGINEEDITION", "ENTITY_NAME", "HAS_EXTERNAL_POLICY_ACTIONS_BY_NAME",
+        "ENGINEEDITION", "ENTITY_NAME",
     };
 
     private static readonly ConditionalWeakTable<IReadOnlyList<ViewDefinition>, HashSet<string>> CatalogReadingViewsByDefinitions = [];
@@ -200,20 +200,6 @@ public static class ForcedSerialScanner
 
             _queryWithFromDepth++;
             InspectDataModification(node.UpdateSpecification, node.WithCtesAndXmlNamespaces);
-            foreach (var setClause in node.UpdateSpecification.SetClauses.OfType<FunctionCallSetClause>())
-            {
-                if (setClause.MutatorFunction is { FunctionName.Value: var fnName } && fnName.Equals("modify", StringComparison.OrdinalIgnoreCase))
-                {
-                    Findings.Add(new ForcedSerialFinding(
-                        ForcedSerialFindingKind.NonParallelizableIntrinsic,
-                        sourcePath,
-                        sourcePath,
-                        setClause.StartLine,
-                        setClause.StartColumn,
-                        "XML .modify() (PartialDiffUpdate)",
-                        FindingConfidence.High));
-                }
-            }
         }
 
         public void OnLeaveUpdateStatementScope(UpdateStatement node, ScopeChain scopeChain, ModuleWalker walker)
