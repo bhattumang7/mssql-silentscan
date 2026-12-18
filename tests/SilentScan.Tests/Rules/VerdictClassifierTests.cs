@@ -900,4 +900,28 @@ public sealed class VerdictClassifierTests
         var floatVal = new SqlType(SqlTypeCategory.Float);
         Assert.Equal(Verdict.SeekPreserved, VerdictClassifier.Classify(decCol, floatVal, operatorText: "in"));
     }
+
+    [Fact]
+    public void Classify_CrossCategoryBoundedColumnVsMaxValue_RangeSeek()
+    {
+        var nv20 = new SqlType(SqlTypeCategory.NVarChar, Length: 20, Collation: WindowsCollation);
+        var vmax = new SqlType(SqlTypeCategory.VarChar, IsMax: true, Collation: WindowsCollation);
+        Assert.Equal(Verdict.RangeSeek, VerdictClassifier.Classify(nv20, vmax));
+
+        var vb20 = new SqlType(SqlTypeCategory.VarBinary, Length: 20);
+        var vbmax = new SqlType(SqlTypeCategory.VarBinary, IsMax: true);
+        Assert.Equal(Verdict.RangeSeek, VerdictClassifier.Classify(vb20, vbmax));
+
+        var nchar20 = new SqlType(SqlTypeCategory.NChar, Length: 20, Collation: WindowsCollation);
+        var nvmax = new SqlType(SqlTypeCategory.NVarChar, IsMax: true, Collation: WindowsCollation);
+        Assert.Equal(Verdict.RangeSeek, VerdictClassifier.Classify(nchar20, nvmax));
+    }
+
+    [Fact]
+    public void Classify_Cp437BinaryVarcharColumnVsNVarcharValue_RangeSeek()
+    {
+        var cp437Col = new SqlType(SqlTypeCategory.VarChar, Length: 20, Collation: new Collation("SQL_Latin1_General_CP437_BIN"));
+        var nv = new SqlType(SqlTypeCategory.NVarChar, Length: 20, Collation: new Collation("SQL_Latin1_General_CP437_BIN"));
+        Assert.Equal(Verdict.RangeSeek, VerdictClassifier.Classify(cp437Col, nv));
+    }
 }

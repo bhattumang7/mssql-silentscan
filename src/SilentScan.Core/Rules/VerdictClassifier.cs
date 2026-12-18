@@ -43,12 +43,12 @@ public static class VerdictClassifier
 
         if (ExplicitlyAppliedCollation(columnType, otherType) is { } applied)
         {
-            return ClassifyByModel(columnType, otherType, applied, operatorText, otherIsLiteral, compatibilityLevel);
+            return ClassifyByModel(columnType, otherType, applied, operatorText, otherIsLiteral, compatibilityLevel, otherIsColumn);
         }
 
         return columnType.Category == otherType.Category
             ? ClassifySameCategory(columnType, otherType, operatorText, otherIsLiteral, otherIsColumn, compatibilityLevel)
-            : ClassifyByModel(columnType, otherType, null, operatorText, otherIsLiteral, compatibilityLevel);
+            : ClassifyByModel(columnType, otherType, null, operatorText, otherIsLiteral, compatibilityLevel, otherIsColumn);
     }
 
     public static bool HasGenuineCollationMismatch(SqlType? columnType, SqlType? otherType) =>
@@ -116,7 +116,7 @@ public static class VerdictClassifier
     {
         if (!columnType.IsStringFamily)
         {
-            return ClassifyByModel(columnType, otherType, null, operatorText, otherIsLiteral, compatibilityLevel);
+            return ClassifyByModel(columnType, otherType, null, operatorText, otherIsLiteral, compatibilityLevel, otherIsColumn);
         }
 
         if (columnType.IsMax != otherType.IsMax)
@@ -135,11 +135,11 @@ public static class VerdictClassifier
         }
 
         var comparisonCollation = ExpressionTypeInferencer.DominantCollation(columnType.Collation, otherType.Collation);
-        return ClassifyByModel(columnType, otherType, comparisonCollation, operatorText, otherIsLiteral, compatibilityLevel);
+        return ClassifyByModel(columnType, otherType, comparisonCollation, operatorText, otherIsLiteral, compatibilityLevel, otherIsColumn);
     }
 
     private static (Verdict Verdict, string? UnknownReason) ClassifyByModel(
-        SqlType columnType, SqlType otherType, Collation? comparisonCollation, string? operatorText, bool otherIsLiteral, int? compatibilityLevel = null)
+        SqlType columnType, SqlType otherType, Collation? comparisonCollation, string? operatorText, bool otherIsLiteral, int? compatibilityLevel = null, bool otherIsColumn = false)
     {
         if (ConversionModel.Compare(columnType, otherType, comparisonCollation, compatibilityLevel) is not { } outcome)
         {
@@ -151,9 +151,23 @@ public static class VerdictClassifier
             return (Verdict.OperandClash, null);
         }
 
-        return outcome.Decision is { } decision
-            ? (VerdictOf(outcome.ColumnConverted, decision, operatorText, otherIsLiteral, columnType.IsMax), null)
-            : (Verdict.Unknown, NoModelledOutcome);
+        if (outcome.Decision is not { } decision)
+        {
+            return (Verdict.Unknown, NoModelledOutcome);
+        }
+
+        var verdict = VerdictOf(outcome.ColumnConverted, decision, operatorText, otherIsLiteral, columnType.IsMax);
+        if (verdict == Verdict.SeekPreserved
+            && !columnType.IsMax
+            && otherType.IsMax
+            && ((columnType.IsStringFamily && otherType.IsStringFamily) || (columnType.IsBinaryFamily && otherType.IsBinaryFamily)))
+        {
+            return otherIsColumn
+                ? (Verdict.Unknown, "max-length-column-comparison")
+                : (Verdict.RangeSeek, null);
+        }
+
+        return (verdict, null);
     }
 
     private static Verdict VerdictOf(bool columnConverted, ConvertSeekDecision decision, string? operatorText, bool otherIsLiteral, bool columnIsLargeObject)

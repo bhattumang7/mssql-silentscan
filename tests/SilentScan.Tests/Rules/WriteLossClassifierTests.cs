@@ -351,4 +351,19 @@ public sealed class WriteLossClassifierTests
 
         Assert.True(BuiltinConstantResults.ShiftClearsEveryBit(new SqlType(SqlTypeCategory.BigInt), long.MinValue));
     }
+
+    [Theory]
+    [InlineData(SqlTypeCategory.Json)]
+    [InlineData(SqlTypeCategory.Xml)]
+    public void JsonOrXmlIntoNonUtf8VarChar_FlagsUnicodeToNonUnicodeReplacement(SqlTypeCategory sourceCategory)
+    {
+        var nonUtf8Target = new SqlType(SqlTypeCategory.VarChar, Length: 200, Collation: new Collation("SQL_Latin1_General_CP1_CI_AS"));
+        var source = new SqlType(sourceCategory);
+        Assert.Equal(
+            WriteLossKind.UnicodeToNonUnicodeReplacement,
+            WriteLossClassifier.Classify(nonUtf8Target, source, sourceExpression: null, isVariableTarget: true));
+
+        var utf8Target = new SqlType(SqlTypeCategory.VarChar, Length: 200, Collation: new Collation("Latin1_General_100_CI_AS_SC_UTF8"));
+        Assert.Null(WriteLossClassifier.Classify(utf8Target, source, sourceExpression: null, isVariableTarget: true));
+    }
 }

@@ -422,7 +422,8 @@ public static partial class WriteLossClassifier
 
         var sourceCanExceedTargetCodePage = source.IsUnicodeString
             || source.Collation is { IsUtf8: true }
-            || (source.IsNonUnicodeString && HasDifferentCodePage(source, target));
+            || (source.IsNonUnicodeString && HasDifferentCodePage(source, target))
+            || source.Category is SqlTypeCategory.Json or SqlTypeCategory.Xml;
         return sourceCanExceedTargetCodePage && !IsRepresentableInTargetCodePage(target, literal);
     }
 
