@@ -35,17 +35,32 @@ public static class RegexpReplaceBackreferenceScanner
 
         public void OnEnterFunctionCall(FunctionCall node, ModuleWalker walker)
         {
-            if (!string.Equals(node.FunctionName?.Value, "REGEXP_REPLACE", StringComparison.OrdinalIgnoreCase)
-                || node.Parameters.Count < 3
-                || node.Parameters[1] is not StringLiteral patternLiteral
-                || node.Parameters[2] is not StringLiteral replacementLiteral)
+            var name = node.FunctionName?.Value;
+            if (node.Parameters.Count < 2 || node.Parameters[1] is not StringLiteral patternLiteral)
             {
                 return;
             }
 
-            var groupCount = RegexCaptureGroups.Count(patternLiteral.Value);
-            Report(RegexpReplaceBackreferenceFindingKind.DollarToken, FindDollarBackreferenceTokens(replacementLiteral.Value, groupCount), node);
-            Report(RegexpReplaceBackreferenceFindingKind.MissingGroup, FindMissingGroupTokens(replacementLiteral.Value, groupCount), node);
+            if (string.Equals(name, "REGEXP_REPLACE", StringComparison.OrdinalIgnoreCase)
+                && node.Parameters.Count >= 3
+                && node.Parameters[2] is StringLiteral replacementLiteral)
+            {
+                var groupCount = RegexCaptureGroups.Count(patternLiteral.Value);
+                Report(RegexpReplaceBackreferenceFindingKind.DollarToken, FindDollarBackreferenceTokens(replacementLiteral.Value, groupCount), node);
+                Report(RegexpReplaceBackreferenceFindingKind.MissingGroup, FindMissingGroupTokens(replacementLiteral.Value, groupCount), node);
+            }
+            else if ((string.Equals(name, "REGEXP_SUBSTR", StringComparison.OrdinalIgnoreCase) && node.Parameters.Count >= 6)
+                || (string.Equals(name, "REGEXP_INSTR", StringComparison.OrdinalIgnoreCase) && node.Parameters.Count >= 7))
+            {
+                var groupIndex = string.Equals(name, "REGEXP_SUBSTR", StringComparison.OrdinalIgnoreCase) ? 5 : 6;
+                if (LiteralComparisonFolder.TryFoldToNumeric(node.Parameters[groupIndex]) is { } rawGroup
+                    && decimal.Truncate(rawGroup) == rawGroup
+                    && rawGroup > RegexCaptureGroups.Count(patternLiteral.Value))
+                {
+                    var groupNumber = rawGroup > long.MaxValue ? long.MaxValue : (long)rawGroup;
+                    Report(RegexpReplaceBackreferenceFindingKind.MissingGroup, [$"group {groupNumber.ToString(System.Globalization.CultureInfo.InvariantCulture)}"], node);
+                }
+            }
         }
 
         private void Report(RegexpReplaceBackreferenceFindingKind kind, IEnumerable<string> tokens, FunctionCall node) =>

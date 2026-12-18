@@ -64,6 +64,10 @@ public static class BoundedStringBuiltinTruncationScanner
             {
                 CheckStuff(node);
             }
+            else if (string.Equals(name, "TRANSLATE", StringComparison.OrdinalIgnoreCase) && node.Parameters.Count == 3)
+            {
+                CheckTranslate(node);
+            }
         }
 
         private void CheckReplicate(FunctionCall node)
@@ -259,6 +263,52 @@ public static class BoundedStringBuiltinTruncationScanner
             }
 
             Add(BoundedStringBuiltinTruncationFindingKind.StuffResultTruncated, "STUFF", computed, cap, node);
+        }
+
+        private void CheckTranslate(FunctionCall node)
+        {
+            if (node.Parameters[0] is not StringLiteral input
+                || node.Parameters[1] is not StringLiteral characters
+                || node.Parameters[2] is not StringLiteral translations)
+            {
+                return;
+            }
+
+            var inputCollation = ExplicitCollation(input);
+            var inputOwnCap = input.IsNational ? UnicodeCapBytes : NonUnicodeCapBytes;
+            if (LengthInCapUnits(input.Value, input.IsNational, inputCollation) > inputOwnCap)
+            {
+                return;
+            }
+
+            var charRunes = characters.Value.EnumerateRunes().ToArray();
+            var transRunes = translations.Value.EnumerateRunes().ToArray();
+            if (charRunes.Length == 0 || charRunes.Length != transRunes.Length)
+            {
+                return;
+            }
+
+            var map = new Dictionary<Rune, Rune>();
+            for (var i = 0; i < charRunes.Length; i++)
+            {
+                map.TryAdd(charRunes[i], transRunes[i]);
+            }
+
+            var translated = new StringBuilder(input.Value.Length);
+            foreach (var rune in input.Value.EnumerateRunes())
+            {
+                translated.Append(map.TryGetValue(rune, out var replacement) ? replacement : rune);
+            }
+
+            var isUnicode = input.IsNational || characters.IsNational || translations.IsNational;
+            var cap = isUnicode ? UnicodeCapBytes : NonUnicodeCapBytes;
+            var computed = LengthInCapUnits(translated.ToString(), isUnicode, inputCollation);
+            if (computed <= cap)
+            {
+                return;
+            }
+
+            Add(BoundedStringBuiltinTruncationFindingKind.ReplaceResultTruncated, "TRANSLATE", computed, cap, node);
         }
 
         private void Add(BoundedStringBuiltinTruncationFindingKind kind, string functionName, long computedLength, int cap, FunctionCall node) =>

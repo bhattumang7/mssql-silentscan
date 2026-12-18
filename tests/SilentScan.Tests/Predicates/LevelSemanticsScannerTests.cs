@@ -304,4 +304,16 @@ public sealed class LevelSemanticsScannerTests
         Assert.Single(levelFindings, f => f.Kind == LevelSemanticsKind.ConvertNullStyle);
         Assert.Single(dtFindings);
     }
+
+    [Fact]
+    public void DatenameSubsecondPart_OnDatetimeBelowCompat130_Fires()
+    {
+        const string sql = "SELECT DATENAME(ms, CAST('2024-01-01 00:00:00.007' AS datetime));";
+        var result = SqlScriptParser.ParseText("test.sql", sql);
+        Assert.False(result.HasErrors, string.Join("; ", result.Errors.Select(e => e.Message)));
+        var catalog = new SilentScan.Core.Catalog.DatabaseCatalog { CompatibilityLevel = 120 };
+
+        var findings = LevelSemanticsScanner.Scan(result, catalog);
+        Assert.Single(findings, f => f.Kind == LevelSemanticsKind.DatetimeSubsecondPart && f.Detail.Contains("DATENAME", StringComparison.Ordinal));
+    }
 }

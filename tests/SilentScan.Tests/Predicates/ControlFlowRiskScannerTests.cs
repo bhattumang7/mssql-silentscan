@@ -501,4 +501,20 @@ public sealed class ControlFlowRiskScannerTests
 
         Assert.Contains(findings, f => f.Kind == expected);
     }
+
+    [Fact]
+    public void DirtyReadIsolationHint_SuppressedOnDmlFromTarget_StillFiresOnJoinedSource()
+    {
+        const string sql = """
+            UPDATE t SET t.A = u.A FROM dbo.T AS t WITH (NOLOCK) JOIN dbo.U AS u WITH (READUNCOMMITTED) ON u.Id = t.Id;
+            DELETE t FROM dbo.T AS t WITH (NOLOCK);
+            """;
+
+        var findings = Scan(sql, new DatabaseCatalog())
+            .Where(f => f.Kind == ControlFlowRiskFindingKind.DirtyReadIsolationHint)
+            .ToList();
+
+        var single = Assert.Single(findings);
+        Assert.Equal(1, single.Line);
+    }
 }

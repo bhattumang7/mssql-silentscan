@@ -97,7 +97,9 @@ public static class LevelSemanticsScanner
         public void OnEnterFunctionCall(FunctionCall node, ModuleWalker walker)
         {
             var name = node.FunctionName?.Value;
-            if (string.Equals(name, "DATEPART", StringComparison.OrdinalIgnoreCase) && node.Parameters.Count == 2)
+            if ((string.Equals(name, "DATEPART", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(name, "DATENAME", StringComparison.OrdinalIgnoreCase))
+                && node.Parameters.Count == 2)
             {
                 InspectDatePart(node, walker);
             }
@@ -361,13 +363,14 @@ public static class LevelSemanticsScanner
             }
 
             var operand = node.Parameters[1];
+            var functionName = node.FunctionName.Value.ToUpperInvariant();
             if (HasDataInput(operand))
             {
-                Emit(LevelSemanticsKind.DatetimeSubsecondPart, node, $"DATEPART({unit}) of datetime", FindingConfidence.Medium);
+                Emit(LevelSemanticsKind.DatetimeSubsecondPart, node, $"{functionName}({unit}) of datetime", FindingConfidence.Medium);
             }
             else if (DatetimeLiteral(operand) is { } value && LevelSemantics.TickResidue(value) is { } residue && (millisecond ? residue == 2 : residue != 0))
             {
-                Emit(LevelSemanticsKind.DatetimeSubsecondPart, node, $"DATEPART({unit}) of datetime", FindingConfidence.High);
+                Emit(LevelSemanticsKind.DatetimeSubsecondPart, node, $"{functionName}({unit}) of datetime", FindingConfidence.High);
             }
         }
 

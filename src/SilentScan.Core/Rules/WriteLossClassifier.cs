@@ -17,7 +17,8 @@ public static partial class WriteLossClassifier
     private static bool IsBinaryOrFixedSizeTruncation(SqlType target, SqlType source, Literal? literal, ScalarExpression? sourceExpression) =>
         IsRowVersionCutToSmallNumber(target, source)
         || IsLongTextCutToGuid(target, literal)
-        || (target.Category == SqlTypeCategory.Bit && source.IsBinaryFamily && (source.IsMax || source.Length > 1) && literal is null)
+        || (target.Category == SqlTypeCategory.Bit && source.IsBinaryFamily && (source.IsMax || source.Length > 1)
+            && !(literal is BinaryLiteral binary && IsBinaryLiteralThatFits(binary, target, 1)))
         || IsBinaryTruncationOfFixedSizeValue(target, source, literal, IsNegated(sourceExpression))
         || IsFixedSizeTruncationOfBinaryValue(target, source, literal)
         || IsIntegerTooLongForString(target, source, literal, IsNegated(sourceExpression));
@@ -142,7 +143,12 @@ public static partial class WriteLossClassifier
             or SqlTypeCategory.Date or SqlTypeCategory.DateTime or SqlTypeCategory.SmallDateTime or SqlTypeCategory.DateTime2
             or SqlTypeCategory.Time or SqlTypeCategory.DateTimeOffset
         && literal is StringLiteral { Value: var text }
-        && text.All(character => character == ' ');
+        && (text.All(character => character == ' ')
+            || target.Category is SqlTypeCategory.Money or SqlTypeCategory.SmallMoney && MoneyDigitlessRegex().IsMatch(text));
+
+    [System.Text.RegularExpressions.GeneratedRegex(
+        @"^ *(?:[+-] *(?:[\p{Sc}\\] *)?|[\p{Sc}\\] *(?:[+-] *)?)?[.,]*\s*$", System.Text.RegularExpressions.RegexOptions.None, matchTimeoutMilliseconds: 100)]
+    private static partial System.Text.RegularExpressions.Regex MoneyDigitlessRegex();
 
     private static bool IsMoneyTextCommaIgnored(SqlType target, Literal? literal) =>
         target.Category is SqlTypeCategory.Money or SqlTypeCategory.SmallMoney
@@ -152,11 +158,11 @@ public static partial class WriteLossClassifier
         && !MoneyThousandsGroupingRegex().IsMatch(text);
 
     [System.Text.RegularExpressions.GeneratedRegex(
-        @"^ *(?:[+-] *(?:[$\\] *)?|[$\\] *(?:[+-] *)?)?(?=[\d.,]*\d)[\d,]*\.?[\d,]* *$", System.Text.RegularExpressions.RegexOptions.None, matchTimeoutMilliseconds: 100)]
+        @"^ *(?:[+-] *(?:[\p{Sc}\\] *)?|[\p{Sc}\\] *(?:[+-] *)?)?(?=[\d.,]*\d)[\d,]*\.?[\d,]*\s*$", System.Text.RegularExpressions.RegexOptions.None, matchTimeoutMilliseconds: 100)]
     private static partial System.Text.RegularExpressions.Regex MoneyTextShapeRegex();
 
     [System.Text.RegularExpressions.GeneratedRegex(
-        @"^ *(?:[+-] *(?:[$\\] *)?|[$\\] *(?:[+-] *)?)?\d{1,3}(?:,\d{3})+(?:\.\d*)? *$", System.Text.RegularExpressions.RegexOptions.None, matchTimeoutMilliseconds: 100)]
+        @"^ *(?:[+-] *(?:[\p{Sc}\\] *)?|[\p{Sc}\\] *(?:[+-] *)?)?\d{1,3}(?:,\d{3})+(?:\.\d*)?\s*$", System.Text.RegularExpressions.RegexOptions.None, matchTimeoutMilliseconds: 100)]
     private static partial System.Text.RegularExpressions.Regex MoneyThousandsGroupingRegex();
 
     private const int GuidTextLength = 36;

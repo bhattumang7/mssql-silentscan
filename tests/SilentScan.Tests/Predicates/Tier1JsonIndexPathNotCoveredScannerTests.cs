@@ -56,4 +56,16 @@ public sealed class Tier1JsonIndexPathNotCoveredScannerTests
         var findings = Scan("SELECT Id FROM dbo.T WHERE JSON_VALUE(D, '$.b') NOT LIKE 'k%';");
         Assert.DoesNotContain(findings, f => f.Kind == SargabilityFindingKind.JsonIndexPathNotCovered);
     }
+
+    [Fact]
+    public void ReturningUtf8VarCharComparedToMultiByteLiteralExceedingBytes_DoesNotClaimIndexCoverage()
+    {
+        var parseResult = SqlScriptParser.ParseText("json_index.sql", $"{Schema}\nGO\nSELECT Id FROM dbo.T WHERE JSON_VALUE(D, '$.b' RETURNING VARCHAR(4)) = 'ééé';");
+        Assert.False(parseResult.HasErrors);
+        var catalog = CatalogBuilder.Build([parseResult]);
+        catalog.DefaultCollation = new SilentScan.Core.TypeInference.Collation("Latin1_General_100_CI_AS_SC_UTF8");
+        var lineage = LineageResolver.Resolve(catalog, [parseResult]);
+        var findings = NonSargablePredicateScanner.Scan(parseResult, catalog, lineage);
+        Assert.DoesNotContain(findings, f => f.Kind == SargabilityFindingKind.JsonIndexPathNotCovered);
+    }
 }

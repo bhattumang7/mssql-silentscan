@@ -147,4 +147,23 @@ public sealed class RegexpReplaceBackreferenceScannerTests
     {
         Assert.Empty(Scan(@"SELECT REGEXP_REPLACE('abc', '(a)', 'X\\0Y');"));
     }
+
+    [Theory]
+    [InlineData("SELECT REGEXP_SUBSTR('abc', '(a)', 1, 1, 'c', 2);", true, "group 2")]
+    [InlineData("SELECT REGEXP_SUBSTR('abc', '(a)', 1, 1, 'c', 1);", false, "")]
+    [InlineData("SELECT REGEXP_INSTR('abc', '(a)', 1, 1, 0, 'c', 2);", true, "group 2")]
+    [InlineData("SELECT REGEXP_INSTR('abc', '(a)', 1, 1, 0, 'c', 1);", false, "")]
+    public void RegexpSubstrAndInstr_OutOfRangeGroup_FiresMissingGroup(string sql, bool fires, string expectedToken)
+    {
+        var findings = Scan(sql);
+        if (!fires)
+        {
+            Assert.Empty(findings);
+            return;
+        }
+
+        var finding = Assert.Single(findings);
+        Assert.Equal(RegexpReplaceBackreferenceFindingKind.MissingGroup, finding.Kind);
+        Assert.Equal(expectedToken, finding.Token);
+    }
 }

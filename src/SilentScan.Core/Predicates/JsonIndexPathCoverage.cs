@@ -104,10 +104,15 @@ internal static class JsonIndexPathCoverage
         if (returningType.Category is SqlTypeCategory.VarChar or SqlTypeCategory.NVarChar
             && !returningType.IsMax
             && returningType.Length is { } maxLen
-            && literal is StringLiteral strLit
-            && strLit.Value.Length > maxLen)
+            && literal is StringLiteral strLit)
         {
-            return false;
+            var length = returningType.Category == SqlTypeCategory.VarChar && returningType.Collation?.IsUtf8 == true
+                ? System.Text.Encoding.UTF8.GetByteCount(strLit.Value)
+                : strLit.Value.Length;
+            if (length > maxLen)
+            {
+                return false;
+            }
         }
 
         return true;

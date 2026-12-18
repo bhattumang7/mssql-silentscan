@@ -139,10 +139,79 @@ public static partial class ControlFlowRiskScanner
         public void OnEnterUpdateStatementScope(UpdateStatement node, ScopeChain scopeChain, ModuleWalker walker)
         {
             var specification = node.UpdateSpecification;
+            CollectIgnoredDmlTargetNoLockHints(specification.Target, specification.FromClause);
             if (specification.WhereClause is null && specification.TopRowFilter is null && specification.Target is NamedTableReference)
             {
                 ReportRandOncePerQuery(specification.SetClauses.OfType<AssignmentSetClause>(), walker);
             }
+        }
+
+        public void OnEnterDeleteStatementScope(DeleteStatement node, ScopeChain scopeChain, ModuleWalker walker) =>
+            CollectIgnoredDmlTargetNoLockHints(node.DeleteSpecification.Target, node.DeleteSpecification.FromClause);
+
+        private readonly HashSet<TableHint> _ignoredDmlTargetNoLockHints = [];
+
+        private void CollectIgnoredDmlTargetNoLockHints(TableReference? target, FromClause? fromClause)
+        {
+            if (target is not NamedTableReference targetNamed || fromClause is null)
+            {
+                return;
+            }
+
+            foreach (var fromTable in EnumerateJoinedTables(fromClause.TableReferences))
+            {
+                if (IsTargetTableReference(targetNamed, fromTable))
+                {
+                    foreach (var hint in fromTable.TableHints)
+                    {
+                        if (hint.HintKind is TableHintKind.NoLock or TableHintKind.ReadUncommitted)
+                        {
+                            _ignoredDmlTargetNoLockHints.Add(hint);
+                        }
+                    }
+                }
+            }
+        }
+
+        private static IEnumerable<NamedTableReference> EnumerateJoinedTables(IEnumerable<TableReference> references)
+        {
+            foreach (var reference in references)
+            {
+                switch (reference)
+                {
+                    case NamedTableReference named:
+                        yield return named;
+                        break;
+                    case JoinTableReference join:
+                        foreach (var left in EnumerateJoinedTables([join.FirstTableReference]))
+                        {
+                            yield return left;
+                        }
+
+                        foreach (var right in EnumerateJoinedTables([join.SecondTableReference]))
+                        {
+                            yield return right;
+                        }
+
+                        break;
+                }
+            }
+        }
+
+        private bool IsTargetTableReference(NamedTableReference target, NamedTableReference candidate)
+        {
+            var comparer = catalog.IdentifierComparer;
+            if (target.SchemaObject.Identifiers.Count == 1
+                && candidate.Alias is { Value: var alias }
+                && comparer.Equals(target.SchemaObject.BaseIdentifier.Value, alias))
+            {
+                return true;
+            }
+
+            return candidate.Alias is null
+                && (comparer.Equals(SchemaObjectNameHelper.Qualify(target.SchemaObject), SchemaObjectNameHelper.Qualify(candidate.SchemaObject))
+                    || (target.SchemaObject.Identifiers.Count == 1
+                        && comparer.Equals(target.SchemaObject.BaseIdentifier.Value, candidate.SchemaObject.BaseIdentifier.Value)));
         }
 
         private void ReportRandOncePerQuery(IEnumerable<TSqlFragment> positions, ModuleWalker walker)
@@ -210,7 +279,9 @@ public static partial class ControlFlowRiskScanner
 
         public void OnEnterTableHint(TableHint node, ModuleWalker walker)
         {
-            if (node.HintKind is TableHintKind.NoLock or TableHintKind.ReadUncommitted && !HintIsOnSessionLocalTemporaryTable(node))
+            if (node.HintKind is TableHintKind.NoLock or TableHintKind.ReadUncommitted
+                && !HintIsOnSessionLocalTemporaryTable(node)
+                && !_ignoredDmlTargetNoLockHints.Contains(node))
             {
                 Findings.Add(new ControlFlowRiskFinding(
                     ControlFlowRiskFindingKind.DirtyReadIsolationHint,

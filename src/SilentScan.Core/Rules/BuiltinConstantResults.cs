@@ -31,7 +31,7 @@ internal static class BuiltinConstantResults
         Array.Exists(prefixes, prefix => collation.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
 
     public static bool ShiftClearsEveryBit(SqlType shifted, long count) =>
-        BitWidth(shifted) is { } width && Math.Abs(count) >= width;
+        BitWidth(shifted) is { } width && (count == long.MinValue || Math.Abs(count) >= width);
 
     private static int? BitWidth(SqlType type) => type switch
     {

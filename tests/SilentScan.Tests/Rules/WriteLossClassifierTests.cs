@@ -334,4 +334,21 @@ public sealed class WriteLossClassifierTests
         var sciExpr = ParseExpression("1.2345e102");
         Assert.Null(WriteLossClassifier.Classify(new SqlType(SqlTypeCategory.VarChar, Length: 30), new SqlType(SqlTypeCategory.Float), sciExpr, isVariableTarget: true));
     }
+
+    [Fact]
+    public void BinaryLiteralToBit_MoneyDigitlessAndUnicodeCurrency_AndLongMinShift_ClassifyAccurately()
+    {
+        var bit = new SqlType(SqlTypeCategory.Bit);
+        var bin4 = new SqlType(SqlTypeCategory.VarBinary, Length: 4);
+        Assert.Equal(WriteLossKind.LengthTruncation, WriteLossClassifier.Classify(bit, bin4, ParseExpression("0x0100"), isVariableTarget: true));
+        Assert.Null(WriteLossClassifier.Classify(bit, bin4, ParseExpression("0x0001"), isVariableTarget: true));
+
+        var money = new SqlType(SqlTypeCategory.Money);
+        var str = new SqlType(SqlTypeCategory.NVarChar, Length: 20);
+        Assert.Equal(WriteLossKind.BlankTextConvertedToDefault, WriteLossClassifier.Classify(money, str, ParseExpression("N'$'"), isVariableTarget: true));
+        Assert.Equal(WriteLossKind.BlankTextConvertedToDefault, WriteLossClassifier.Classify(money, str, ParseExpression("N'-'"), isVariableTarget: true));
+        Assert.Equal(WriteLossKind.MoneyTextCommaIgnored, WriteLossClassifier.Classify(money, str, ParseExpression("N'€1,50'"), isVariableTarget: true));
+
+        Assert.True(BuiltinConstantResults.ShiftClearsEveryBit(new SqlType(SqlTypeCategory.BigInt), long.MinValue));
+    }
 }
