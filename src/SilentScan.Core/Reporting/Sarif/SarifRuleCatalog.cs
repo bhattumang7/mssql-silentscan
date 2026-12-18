@@ -198,6 +198,12 @@ public static class SarifRuleCatalog
     public const string ControlFlowRiskBinaryChecksumDropsNonComparableOrNullRuleId = FindingRuleIds.ControlFlowRiskBinaryChecksumDropsNonComparableOrNullRuleId;
     public const string ControlFlowRiskCursorDowngradedByOptionsOrTriggerRuleId = FindingRuleIds.ControlFlowRiskCursorDowngradedByOptionsOrTriggerRuleId;
     public const string ControlFlowRiskFastForwardCursorTempdbWorktableRuleId = FindingRuleIds.ControlFlowRiskFastForwardCursorTempdbWorktableRuleId;
+    public const string ControlFlowRiskNoParallelForJsonIndexUpdateRuleId = FindingRuleIds.ControlFlowRiskNoParallelForJsonIndexUpdateRuleId;
+    public const string ControlFlowRiskLobSelfReferencingDmlRuleId = FindingRuleIds.ControlFlowRiskLobSelfReferencingDmlRuleId;
+    public const string ControlFlowRiskMstvfWithNonConstantArgumentRuleId = FindingRuleIds.ControlFlowRiskMstvfWithNonConstantArgumentRuleId;
+    public const string ControlFlowRiskWideExchangeColumnLimitRuleId = FindingRuleIds.ControlFlowRiskWideExchangeColumnLimitRuleId;
+    public const string ControlFlowRiskTablockInsertWithNciForcedSerialRuleId = FindingRuleIds.ControlFlowRiskTablockInsertWithNciForcedSerialRuleId;
+    public const string ControlFlowRiskBatchModeWindowOrSortDisqualifierRuleId = FindingRuleIds.ControlFlowRiskBatchModeWindowOrSortDisqualifierRuleId;
     public const string ControlFlowRiskToDateTimeOffsetRelabelsRuleId = FindingRuleIds.ControlFlowRiskToDateTimeOffsetRelabelsRuleId;
     public const string ControlFlowRiskEmptyStringComparedAsZeroRuleId = FindingRuleIds.ControlFlowRiskEmptyStringComparedAsZeroRuleId;
     public const string ControlFlowRiskHashOfNarrowAndUnicodeTextComparedRuleId = FindingRuleIds.ControlFlowRiskHashOfNarrowAndUnicodeTextComparedRuleId;

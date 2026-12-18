@@ -46,12 +46,20 @@ internal static class JsonIndexPathCoverage
                 return false;
             }
 
-            if (call.Parameters.Count >= 2 && call.Parameters[1] is not Literal)
+            if (call.Parameters.Count >= 2)
             {
-                var argType = resolveType(call.Parameters[1]);
-                if (ExceedsJsonIndexStringParameterLimit(argType))
+                if (call.Parameters[1] is PrimaryExpression { Collation: not null })
                 {
                     return false;
+                }
+
+                if (call.Parameters[1] is not Literal)
+                {
+                    var argType = resolveType(call.Parameters[1]);
+                    if (ExceedsJsonIndexStringParameterLimit(argType))
+                    {
+                        return false;
+                    }
                 }
             }
 
@@ -63,7 +71,7 @@ internal static class JsonIndexPathCoverage
             return false;
         }
 
-        if (QueriedPath(call) is { } path && path.Contains('[', StringComparison.Ordinal))
+        if (QueriedPath(call) is { } path && path.Contains("[*]", StringComparison.Ordinal))
         {
             return false;
         }

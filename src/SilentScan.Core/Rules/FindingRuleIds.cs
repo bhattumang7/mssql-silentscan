@@ -232,6 +232,12 @@ public static class FindingRuleIds
     public const string ControlFlowRiskBinaryChecksumDropsNonComparableOrNullRuleId = "silentscan/correctness/binary-checksum-drops-noncomparable";
     public const string ControlFlowRiskCursorDowngradedByOptionsOrTriggerRuleId = "silentscan/perf/cursor-downgraded-by-options-or-trigger";
     public const string ControlFlowRiskFastForwardCursorTempdbWorktableRuleId = "silentscan/perf/fast-forward-cursor-tempdb-worktable";
+    public const string ControlFlowRiskNoParallelForJsonIndexUpdateRuleId = "silentscan/forced-serial/json-index-update";
+    public const string ControlFlowRiskLobSelfReferencingDmlRuleId = "silentscan/forced-serial/lob-self-referencing-dml";
+    public const string ControlFlowRiskMstvfWithNonConstantArgumentRuleId = "silentscan/forced-serial/mstvf-non-constant-argument";
+    public const string ControlFlowRiskWideExchangeColumnLimitRuleId = "silentscan/forced-serial/wide-exchange-column-limit";
+    public const string ControlFlowRiskTablockInsertWithNciForcedSerialRuleId = "silentscan/forced-serial/tablock-insert-with-nci";
+    public const string ControlFlowRiskBatchModeWindowOrSortDisqualifierRuleId = "silentscan/perf/batch-mode-window-or-sort-disqualified";
     public const string ControlFlowRiskToDateTimeOffsetRelabelsRuleId = "silentscan/write-loss/todatetimeoffset-relabels-offset";
     public const string ControlFlowRiskEmptyStringComparedAsZeroRuleId = "silentscan/correctness/empty-string-compared-with-number-or-date";
     public const string ControlFlowRiskHashOfNarrowAndUnicodeTextComparedRuleId = "silentscan/correctness/hash-of-varchar-compared-with-nvarchar";
@@ -578,6 +584,12 @@ public static class FindingRuleIds
         ControlFlowRiskFindingKind.BinaryChecksumDropsNonComparableOrNull => ControlFlowRiskBinaryChecksumDropsNonComparableOrNullRuleId,
         ControlFlowRiskFindingKind.CursorDowngradedByOptionsOrTrigger => ControlFlowRiskCursorDowngradedByOptionsOrTriggerRuleId,
         ControlFlowRiskFindingKind.FastForwardCursorTempdbWorktable => ControlFlowRiskFastForwardCursorTempdbWorktableRuleId,
+        ControlFlowRiskFindingKind.NoParallelForJsonIndexUpdate => ControlFlowRiskNoParallelForJsonIndexUpdateRuleId,
+        ControlFlowRiskFindingKind.LobSelfReferencingDml => ControlFlowRiskLobSelfReferencingDmlRuleId,
+        ControlFlowRiskFindingKind.MstvfWithNonConstantArgument => ControlFlowRiskMstvfWithNonConstantArgumentRuleId,
+        ControlFlowRiskFindingKind.WideExchangeColumnLimit => ControlFlowRiskWideExchangeColumnLimitRuleId,
+        ControlFlowRiskFindingKind.TablockInsertWithNciForcedSerial => ControlFlowRiskTablockInsertWithNciForcedSerialRuleId,
+        ControlFlowRiskFindingKind.BatchModeWindowOrSortDisqualifier => ControlFlowRiskBatchModeWindowOrSortDisqualifierRuleId,
         ControlFlowRiskFindingKind.HashOfNarrowAndUnicodeTextCompared => ControlFlowRiskHashOfNarrowAndUnicodeTextComparedRuleId,
         ControlFlowRiskFindingKind.RandSameForEveryRow => ControlFlowRiskRandSameForEveryRowRuleId,
         ControlFlowRiskFindingKind.TrailingSpaceSeparatorCutByLen => ControlFlowRiskTrailingSpaceSeparatorCutByLenRuleId,
