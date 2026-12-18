@@ -54,7 +54,6 @@ public static partial class ControlFlowRiskScanner
         {
             InspectForXmlWithoutType(node, walker);
             InspectBatch5QuerySpecification(node, scopeChain, walker);
-            InspectBatch6QuerySpecification(node, scopeChain, walker);
             InspectRandOverRows(node, walker);
             foreach (var element in node.SelectElements.OfType<SelectScalarExpression>())
             {
@@ -143,7 +142,6 @@ public static partial class ControlFlowRiskScanner
         {
             var specification = node.UpdateSpecification;
             InspectBatch5DmlLaq(node, specification.TopRowFilter, specification.FromClause, walker);
-            InspectBatch6UpdateStatement(node, walker);
             CollectIgnoredDmlTargetNoLockHints(specification.Target, specification.FromClause);
             if (specification.WhereClause is null && specification.TopRowFilter is null && specification.Target is NamedTableReference)
             {
@@ -154,7 +152,6 @@ public static partial class ControlFlowRiskScanner
         public void OnEnterDeleteStatementScope(DeleteStatement node, ScopeChain scopeChain, ModuleWalker walker)
         {
             InspectBatch5DmlLaq(node, node.DeleteSpecification.TopRowFilter, node.DeleteSpecification.FromClause, walker);
-            InspectBatch6DeleteStatement(node, walker);
             CollectIgnoredDmlTargetNoLockHints(node.DeleteSpecification.Target, node.DeleteSpecification.FromClause);
         }
 
@@ -359,28 +356,12 @@ public static partial class ControlFlowRiskScanner
             ResetTransactionMarkTracking();
             OnBatch4EnterScope(node, walker);
             OnBatch5EnterScope(node, walker);
-            OnBatch6EnterScope(node, walker);
             node.Accept(new IdentityReadCollector(catalog, _identityReadsThatCannotDiverge));
         }
 
         private TSqlBatch? _batch;
 
-        public void OnEnterLeftFunctionCall(LeftFunctionCall node, ModuleWalker walker)
-        {
-            InspectTrailingSpaceSeparator(node, walker);
-            if (node.Parameters.Count == 2)
-            {
-                InspectBatch6LeftRightCall(node.Parameters[1], walker, "LEFT");
-            }
-        }
-
-        public void OnEnterRightFunctionCall(RightFunctionCall node, ModuleWalker walker)
-        {
-            if (node.Parameters.Count == 2)
-            {
-                InspectBatch6LeftRightCall(node.Parameters[1], walker, "RIGHT");
-            }
-        }
+        public void OnEnterLeftFunctionCall(LeftFunctionCall node, ModuleWalker walker) => InspectTrailingSpaceSeparator(node, walker);
 
         private void InspectUnistrOutOfRangeCodePoint(FunctionCall node, ModuleWalker walker)
         {
@@ -455,16 +436,12 @@ public static partial class ControlFlowRiskScanner
 
         public void OnEnterInsertStatementScope(InsertStatement node, ModuleWalker walker)
         {
-            InspectBatch6InsertStatement(node, walker);
             InspectInsertSource(node.InsertSpecification, walker);
             InspectInsertTop(node, walker);
         }
 
-        public void OnEnterMergeStatementScope(MergeStatement node, ScopeChain scopeChain, ModuleWalker walker)
-        {
+        public void OnEnterMergeStatementScope(MergeStatement node, ScopeChain scopeChain, ModuleWalker walker) =>
             _currentMerge = node.MergeSpecification;
-            InspectBatch6MergeStatement(node, walker);
-        }
 
         public void OnLeaveMergeStatementScope(MergeStatement node, ScopeChain scopeChain, ModuleWalker walker) =>
             _currentMerge = null;
@@ -687,7 +664,6 @@ public static partial class ControlFlowRiskScanner
         public void OnEnterFunctionCall(FunctionCall node, ModuleWalker walker)
         {
             InspectBatch4FunctionCall(node, walker);
-            InspectBatch6FunctionCall(node, walker);
             switch (node.FunctionName.Value.ToUpperInvariant())
             {
                 case "SUBSTRING":
