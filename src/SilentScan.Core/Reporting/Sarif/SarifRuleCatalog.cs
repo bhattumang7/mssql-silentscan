@@ -154,6 +154,7 @@ public static class SarifRuleCatalog
     public const string ControlFlowRiskDecompressEmptyBinaryNoErrorRuleId = FindingRuleIds.ControlFlowRiskDecompressEmptyBinaryNoErrorRuleId;
     public const string ControlFlowRiskStuffNullReplacementDeletesCharsRuleId = FindingRuleIds.ControlFlowRiskStuffNullReplacementDeletesCharsRuleId;
     public const string ControlFlowRiskRoundNullFunctionIgnoredRuleId = FindingRuleIds.ControlFlowRiskRoundNullFunctionIgnoredRuleId;
+    public const string ControlFlowRiskDateTimeFromPartsMsRoundingRuleId = FindingRuleIds.ControlFlowRiskDateTimeFromPartsMsRoundingRuleId;
     public const string ControlFlowRiskMoneyLiteralRoundingRuleId = FindingRuleIds.ControlFlowRiskMoneyLiteralRoundingRuleId;
     public const string ControlFlowRiskRaiserrorLowSeverityLeavesErrorZeroRuleId = FindingRuleIds.ControlFlowRiskRaiserrorLowSeverityLeavesErrorZeroRuleId;
     public const string NonUniqueUpdateSourceRuleId = FindingRuleIds.NonUniqueUpdateSourceRuleId;

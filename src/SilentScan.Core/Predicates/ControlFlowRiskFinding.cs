@@ -92,6 +92,7 @@ public enum ControlFlowRiskFindingKind
     StuffNullReplacementDeletesChars,
     RoundNullFunctionIgnored,
     MoneyLiteralRounding,
+    DateTimeFromPartsMsRounding,
     RaiserrorLowSeverityLeavesErrorZero,
     ProcedureReturnCoerced,
     SetRowCountWithoutOrderBy,

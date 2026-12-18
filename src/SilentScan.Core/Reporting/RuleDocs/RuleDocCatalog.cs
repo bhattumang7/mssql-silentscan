@@ -218,6 +218,7 @@ public static class RuleDocCatalog
         [Sarif.SarifRuleCatalog.ControlFlowRiskDecompressEmptyBinaryNoErrorRuleId] = ControlFlow.PairedBuiltinRulesDocs.DecompressEmptyBinaryNoError,
         [Sarif.SarifRuleCatalog.ControlFlowRiskStuffNullReplacementDeletesCharsRuleId] = ControlFlow.PairedBuiltinRulesDocs.StuffNullReplacementDeletesChars,
         [Sarif.SarifRuleCatalog.ControlFlowRiskRoundNullFunctionIgnoredRuleId] = ControlFlow.PairedBuiltinRulesDocs.RoundNullFunctionIgnored,
+        [Sarif.SarifRuleCatalog.ControlFlowRiskDateTimeFromPartsMsRoundingRuleId] = ControlFlow.PairedBuiltinRulesDocs.DateTimeFromPartsMsRounding,
         [Sarif.SarifRuleCatalog.ControlFlowRiskMoneyLiteralRoundingRuleId] = ControlFlow.PairedBuiltinRulesDocs.MoneyLiteralRounding,
         [Sarif.SarifRuleCatalog.ControlFlowRiskRaiserrorLowSeverityLeavesErrorZeroRuleId] = ControlFlow.PairedBuiltinRulesDocs.RaiserrorLowSeverityLeavesErrorZero,
         [ControlFlow.HashOfNarrowAndUnicodeTextCompared.RuleId] = ControlFlow.HashOfNarrowAndUnicodeTextCompared.Content,

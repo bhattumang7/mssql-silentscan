@@ -189,6 +189,7 @@ public static class FindingRuleIds
     public const string ControlFlowRiskStuffNullReplacementDeletesCharsRuleId = "silentscan/correctness/stuff-null-replacement-deletes";
     public const string ControlFlowRiskRoundNullFunctionIgnoredRuleId = "silentscan/correctness/round-null-function-ignored";
     public const string ControlFlowRiskMoneyLiteralRoundingRuleId = "silentscan/write-loss/money-literal-rounding";
+    public const string ControlFlowRiskDateTimeFromPartsMsRoundingRuleId = "silentscan/write-loss/datetimefromparts-ms-rounding";
     public const string ControlFlowRiskRaiserrorLowSeverityLeavesErrorZeroRuleId = "silentscan/correctness/raiserror-low-severity-error-zero";
     public const string NonUniqueUpdateSourceRuleId = "silentscan/correctness/nonunique-update-source";
     public const string CheckConstraintPredicateContradictionIntervalRuleId = "silentscan/correctness/check-constraint-predicate-contradiction";
@@ -476,6 +477,7 @@ public static class FindingRuleIds
         ControlFlowRiskFindingKind.StuffNullReplacementDeletesChars => ControlFlowRiskStuffNullReplacementDeletesCharsRuleId,
         ControlFlowRiskFindingKind.RoundNullFunctionIgnored => ControlFlowRiskRoundNullFunctionIgnoredRuleId,
         ControlFlowRiskFindingKind.MoneyLiteralRounding => ControlFlowRiskMoneyLiteralRoundingRuleId,
+        ControlFlowRiskFindingKind.DateTimeFromPartsMsRounding => ControlFlowRiskDateTimeFromPartsMsRoundingRuleId,
         ControlFlowRiskFindingKind.RaiserrorLowSeverityLeavesErrorZero => ControlFlowRiskRaiserrorLowSeverityLeavesErrorZeroRuleId,
         ControlFlowRiskFindingKind.LikeOnDateTimeDigitPattern => ControlFlowRiskLikeOnDateTimeDigitPatternRuleId,
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unhandled ControlFlowRiskFindingKind."),

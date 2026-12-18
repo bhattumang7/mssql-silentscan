@@ -7,9 +7,9 @@ description: "Every SilentScan rule for SQL Server / T-SQL in 10 families: what 
 
 # SilentScan rules
 
-274 rules. 239 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
+275 rules. 240 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
 
-- [Conversions &amp; silent write loss](#conversions) (63)
+- [Conversions &amp; silent write loss](#conversions) (64)
 - [Sargability &amp; index shape](#sargability) (23)
 - [Silently wrong results](#wrong-results) (68)
 - [Predicates &amp; parameters](#predicates) (15)
@@ -22,7 +22,7 @@ description: "Every SilentScan rule for SQL Server / T-SQL in 10 families: what 
 
 <a id="conversions"></a>
 
-## Conversions &amp; silent write loss (63 rules)
+## Conversions &amp; silent write loss (64 rules)
 
 Which side of a comparison gets converted and whether the seek survives, plus assignments and built-ins that truncate, round, or drop a fraction or an offset with no error.
 
@@ -41,6 +41,7 @@ Which side of a comparison gets converted and whether the seek survives, plus as
 - [Character Code Returns NULL](rules/write-loss-character-code-returns-null.md) `silentscan/write-loss/character-code-returns-null`<br>CHAR or NCHAR is given a literal code with no character - CHAR outside 0 to 255, or above 127 in a database with a UTF-8 default collation or on a lead byte of a double-byte default collation; NCHAR below 0 or above 1114111, or above 65535 where the database default collation has no supplementary characters - and silently returns NULL.
 - [Concatenation Truncation](rules/write-loss-concatenation-truncation.md) `silentscan/write-loss/concatenation-truncation`<br>Strings that are not MAX types are joined with +, CONCAT, CONCAT\_WS or STUFF, or repeated with REPLICATE, their declared lengths add up to more than 8000 characters (4000 for Unicode), and the result goes to a MAX target - the joined value is silently cut at that limit before it is assigned, however large the target is.
 - [Crypto NULL Overwrites Column](rules/write-loss-crypto-null-overwrites-column.md) `silentscan/write-loss/crypto-null-overwrites-column`<br>ENCRYPTBYKEY, ENCRYPTBYCERT, ENCRYPTBYASYMKEY, DECRYPTBYKEY, DECRYPTBYCERT, DECRYPTBYASYMKEY, SIGNBYCERT and SIGNBYASYMKEY return NULL instead of raising an error when the key is not open or the certificate is missing, so an UPDATE assigning the result to a nullable column overwrites the stored value with NULL (oracle-confirmed on SQL Server 2022 and 2025).
+- [Datetimefromparts Ms Rounding](rules/write-loss-datetimefromparts-ms-rounding.md) `silentscan/write-loss/datetimefromparts-ms-rounding`<br>DATETIMEFROMPARTS rounds a millisecond value that is not on a DATETIME tick (oracle-confirmed on SQL Server 2022 and 2025).
 - [Decimal Scale Cut](rules/write-loss-decimal-scale-cut.md) `silentscan/write-loss/decimal-scale-cut`<br>Multiplying, dividing, adding or subtracting these decimal operands needs more than 38 digits of precision - SQL Server reduces the result scale below that of an operand and silently drops decimal places.
 - [Exact To Approximate Precision Loss](rules/write-loss-exact-to-approximate-precision-loss.md) `silentscan/write-loss/exact-to-approximate-precision-loss`<br>An exact numeric value (an integer, DECIMAL/NUMERIC or MONEY/SMALLMONEY) is stored into a FLOAT or REAL target that keeps fewer significant digits than the source type can hold - the extra digits are silently lost, with no error.
 - [Hex Text Truncated](rules/write-loss-hex-text-truncated.md) `silentscan/write-loss/hex-text-truncated`<br>CONVERT with style 1 or 2 turns bytes of known length into a character type too short for the hex text - the text is cut with no error (oracle-confirmed on SQL Server 2022 and 2025).

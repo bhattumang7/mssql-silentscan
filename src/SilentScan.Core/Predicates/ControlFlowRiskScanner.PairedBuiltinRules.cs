@@ -51,6 +51,22 @@ public static partial class ControlFlowRiskScanner
                     node,
                     "CAST(NULL AS VARCHAR(8000))");
             }
+            else if (name.Equals("DATETIMEFROMPARTS", StringComparison.OrdinalIgnoreCase)
+                && node.Parameters.Count == 7
+                && LiteralComparisonFolder.TryFoldToNumeric(node.Parameters[6]) is { } ms
+                && decimal.Truncate(ms) == ms
+                && ms is >= 0m and <= 999m
+                && (int)ms % 10 is not (0 or 3 or 7))
+            {
+                var arguments = string.Join(", ", node.Parameters.Select(p => GlobalReadAfterResetDetector.TextOf(p, p)));
+                EmitRewritable(
+                    ControlFlowRiskFindingKind.DateTimeFromPartsMsRounding,
+                    node,
+                    $"DATETIMEFROMPARTS rounds millisecond {(int)ms} to 1/300-second DATETIME ticks.",
+                    walker,
+                    node,
+                    $"DATETIME2FROMPARTS({arguments}, 3)");
+            }
             else if (name.Equals("ROUND", StringComparison.OrdinalIgnoreCase)
                 && node.Parameters.Count == 3
                 && UnwrapParens(node.Parameters[2]) is NullLiteral)

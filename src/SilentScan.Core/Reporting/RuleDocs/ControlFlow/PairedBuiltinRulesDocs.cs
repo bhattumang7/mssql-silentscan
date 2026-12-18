@@ -79,4 +79,17 @@ internal static class PairedBuiltinRulesDocs
                 CompliantSql: "RAISERROR('warn', 10, 1) WITH SETERROR; IF @@ERROR <> 0 RETURN;",
                 CompliantExplanation: "@@ERROR carries the message number."),
         ]);
+
+    public static RuleDocContent DateTimeFromPartsMsRounding { get; } = new(
+        WhyItMatters: "DATETIME stores time in 1/300-second ticks, so DATETIMEFROMPARTS rounds a millisecond value such as 5 to the nearest tick and can roll 23:59:59.999 over to the next day.",
+        HowToFixIt: "Use DATETIME2FROMPARTS with precision 3 to keep the exact milliseconds.",
+        Examples:
+        [
+            new RuleDocExample(
+                Title: "DateTimeFromPartsMsRounding",
+                NoncompliantSql: "SELECT DATETIMEFROMPARTS(2024, 1, 1, 10, 0, 0, 5);",
+                NoncompliantExplanation: "The 5 milliseconds are rounded to a DATETIME tick.",
+                CompliantSql: "SELECT DATETIME2FROMPARTS(2024, 1, 1, 10, 0, 0, 5, 3);",
+                CompliantExplanation: "All three digits of the milliseconds are kept."),
+        ]);
 }
