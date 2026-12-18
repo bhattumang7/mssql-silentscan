@@ -654,6 +654,7 @@ public static partial class ControlFlowRiskScanner
 
         public void OnEnterFunctionCall(FunctionCall node, ModuleWalker walker)
         {
+            InspectPairedBuiltinCall(node, walker);
             switch (node.FunctionName.Value.ToUpperInvariant())
             {
                 case "SUBSTRING":
@@ -1913,6 +1914,7 @@ public static partial class ControlFlowRiskScanner
 
         public void OnEnterStatementList(StatementList node, ModuleWalker walker)
         {
+            InspectRaiserrorLowSeverityBeforeErrorCheck(node.Statements, walker);
             InspectScopeIdentityReads(node.Statements, walker);
             InspectCursorLoops(node, walker);
             InspectRowCountLimits(node, walker);

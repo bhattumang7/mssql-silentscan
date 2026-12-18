@@ -184,6 +184,12 @@ public static class FindingRuleIds
     public const string ControlFlowRiskProcOutputKeywordOmittedRuleId = "silentscan/correctness/proc-output-keyword-omitted";
     public const string ControlFlowRiskColumnsUpdatedByteOrderRuleId = "silentscan/correctness/columns-updated-byte-order";
     public const string ControlFlowRiskCryptoFunctionNullOverwritesColumnRuleId = "silentscan/write-loss/crypto-null-overwrites-column";
+    public const string ControlFlowRiskEomonthNullMonthAsZeroRuleId = "silentscan/correctness/eomonth-null-month-as-zero";
+    public const string ControlFlowRiskDecompressEmptyBinaryNoErrorRuleId = "silentscan/correctness/decompress-empty-binary-no-error";
+    public const string ControlFlowRiskStuffNullReplacementDeletesCharsRuleId = "silentscan/correctness/stuff-null-replacement-deletes";
+    public const string ControlFlowRiskRoundNullFunctionIgnoredRuleId = "silentscan/correctness/round-null-function-ignored";
+    public const string ControlFlowRiskMoneyLiteralRoundingRuleId = "silentscan/write-loss/money-literal-rounding";
+    public const string ControlFlowRiskRaiserrorLowSeverityLeavesErrorZeroRuleId = "silentscan/correctness/raiserror-low-severity-error-zero";
     public const string NonUniqueUpdateSourceRuleId = "silentscan/correctness/nonunique-update-source";
     public const string CheckConstraintPredicateContradictionIntervalRuleId = "silentscan/correctness/check-constraint-predicate-contradiction";
     public const string NotNullPredicateContradictionRuleId = "silentscan/correctness/not-null-predicate-contradiction";
@@ -465,6 +471,12 @@ public static class FindingRuleIds
         ControlFlowRiskFindingKind.ProcOutputKeywordOmitted => ControlFlowRiskProcOutputKeywordOmittedRuleId,
         ControlFlowRiskFindingKind.ColumnsUpdatedByteOrder => ControlFlowRiskColumnsUpdatedByteOrderRuleId,
         ControlFlowRiskFindingKind.CryptoFunctionNullOverwritesColumn => ControlFlowRiskCryptoFunctionNullOverwritesColumnRuleId,
+        ControlFlowRiskFindingKind.EomonthNullMonthAsZero => ControlFlowRiskEomonthNullMonthAsZeroRuleId,
+        ControlFlowRiskFindingKind.DecompressEmptyBinaryNoError => ControlFlowRiskDecompressEmptyBinaryNoErrorRuleId,
+        ControlFlowRiskFindingKind.StuffNullReplacementDeletesChars => ControlFlowRiskStuffNullReplacementDeletesCharsRuleId,
+        ControlFlowRiskFindingKind.RoundNullFunctionIgnored => ControlFlowRiskRoundNullFunctionIgnoredRuleId,
+        ControlFlowRiskFindingKind.MoneyLiteralRounding => ControlFlowRiskMoneyLiteralRoundingRuleId,
+        ControlFlowRiskFindingKind.RaiserrorLowSeverityLeavesErrorZero => ControlFlowRiskRaiserrorLowSeverityLeavesErrorZeroRuleId,
         ControlFlowRiskFindingKind.LikeOnDateTimeDigitPattern => ControlFlowRiskLikeOnDateTimeDigitPatternRuleId,
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unhandled ControlFlowRiskFindingKind."),
     };

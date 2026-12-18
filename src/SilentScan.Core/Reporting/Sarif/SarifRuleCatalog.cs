@@ -150,6 +150,12 @@ public static class SarifRuleCatalog
     public const string ControlFlowRiskProcOutputKeywordOmittedRuleId = FindingRuleIds.ControlFlowRiskProcOutputKeywordOmittedRuleId;
     public const string ControlFlowRiskColumnsUpdatedByteOrderRuleId = FindingRuleIds.ControlFlowRiskColumnsUpdatedByteOrderRuleId;
     public const string ControlFlowRiskCryptoFunctionNullOverwritesColumnRuleId = FindingRuleIds.ControlFlowRiskCryptoFunctionNullOverwritesColumnRuleId;
+    public const string ControlFlowRiskEomonthNullMonthAsZeroRuleId = FindingRuleIds.ControlFlowRiskEomonthNullMonthAsZeroRuleId;
+    public const string ControlFlowRiskDecompressEmptyBinaryNoErrorRuleId = FindingRuleIds.ControlFlowRiskDecompressEmptyBinaryNoErrorRuleId;
+    public const string ControlFlowRiskStuffNullReplacementDeletesCharsRuleId = FindingRuleIds.ControlFlowRiskStuffNullReplacementDeletesCharsRuleId;
+    public const string ControlFlowRiskRoundNullFunctionIgnoredRuleId = FindingRuleIds.ControlFlowRiskRoundNullFunctionIgnoredRuleId;
+    public const string ControlFlowRiskMoneyLiteralRoundingRuleId = FindingRuleIds.ControlFlowRiskMoneyLiteralRoundingRuleId;
+    public const string ControlFlowRiskRaiserrorLowSeverityLeavesErrorZeroRuleId = FindingRuleIds.ControlFlowRiskRaiserrorLowSeverityLeavesErrorZeroRuleId;
     public const string NonUniqueUpdateSourceRuleId = FindingRuleIds.NonUniqueUpdateSourceRuleId;
     public const string CheckConstraintPredicateContradictionIntervalRuleId = FindingRuleIds.CheckConstraintPredicateContradictionIntervalRuleId;
     public const string NotNullPredicateContradictionRuleId = FindingRuleIds.NotNullPredicateContradictionRuleId;
