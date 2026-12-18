@@ -360,7 +360,6 @@ public static partial class ControlFlowRiskScanner
             OnBatch4EnterScope(node, walker);
             OnBatch5EnterScope(node, walker);
             OnBatch6EnterScope(node, walker);
-            OnBatch8EnterScope(node, walker);
             node.Accept(new IdentityReadCollector(catalog, _identityReadsThatCannotDiverge));
         }
 
@@ -689,7 +688,6 @@ public static partial class ControlFlowRiskScanner
         {
             InspectBatch4FunctionCall(node, walker);
             InspectBatch6FunctionCall(node, walker);
-            InspectBatch8FunctionCall(node, walker);
             switch (node.FunctionName.Value.ToUpperInvariant())
             {
                 case "SUBSTRING":
@@ -825,7 +823,6 @@ public static partial class ControlFlowRiskScanner
         public void OnEnterConvertCall(ConvertCall node, ModuleWalker walker)
         {
             InspectHexText(node, walker);
-            InspectBatch8ConvertCall(node, walker);
 
             if (node.Style is null)
             {
