@@ -66,7 +66,10 @@ public sealed class JoinToHashJoinRule : IEngineRule
 
         var batchMode = ctx.BatchModeEnabled
             && BatchModeRowstoreJoinHeuristic.IsPromising(leftGroup, rightGroup, join, context.Memo.ColRefs)
-            && Costing.EngineOperatorCostVerifier.SupportsBatchModeTypes(context.Group.Properties.OutputCols, context.Memo.ColRefs);
+            && Costing.EngineOperatorCostVerifier.SupportsBatchModeTypes(
+                context.Group.Properties.OutputCols,
+                context.Memo.ColRefs,
+                allowMaxStringOrBinaryLob: context.CeOptions.EffectiveCompatibilityLevel >= 170);
         var hashOpts = HashJoinOptionsFactory.Create(join, leftGroup, rightGroup, context, batchMode);
 
         var cost = OperatorCostModel.CostHashJoin(

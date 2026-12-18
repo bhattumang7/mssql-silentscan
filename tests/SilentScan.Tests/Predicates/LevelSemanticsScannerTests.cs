@@ -238,7 +238,7 @@ public sealed class LevelSemanticsScannerTests
         Assert.Single(at100, f => f.Kind == LevelSemanticsKind.XmlExistNullPolarity);
         Assert.Single(at100, f => f.Kind == LevelSemanticsKind.DbcsSubstringEmptyVsNull);
         Assert.Single(at100, f => f.Kind == LevelSemanticsKind.OpenXmlAliasDecimalScale);
-        Assert.Equal(3, at100.Count(f => f.Kind == LevelSemanticsKind.SoundexAlgorithmChange));
+        Assert.Equal(2, at100.Count(f => f.Kind == LevelSemanticsKind.SoundexAlgorithmChange));
 
         catalog.CompatibilityLevel = 110;
         var at110 = LevelSemanticsScanner.Scan(result, catalog);

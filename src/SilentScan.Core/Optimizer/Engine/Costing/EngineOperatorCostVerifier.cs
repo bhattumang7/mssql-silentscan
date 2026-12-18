@@ -66,11 +66,11 @@ public static class EngineOperatorCostVerifier
             && node.EstimatedRows >= CostConstants.BatchModeRowstoreThreshold;
     }
 
-    internal static bool SupportsBatchModeTypes(ColRefSet outputCols, ColRefTable colRefs)
+    internal static bool SupportsBatchModeTypes(ColRefSet outputCols, ColRefTable colRefs, bool allowMaxStringOrBinaryLob = false)
     {
         foreach (var col in outputCols.ToList())
         {
-            if (colRefs.Get(col).Type is { } type && !IsBatchModeEligibleType(type))
+            if (colRefs.Get(col).Type is { } type && !IsBatchModeEligibleType(type, allowMaxStringOrBinaryLob))
             {
                 return false;
             }
@@ -79,11 +79,16 @@ public static class EngineOperatorCostVerifier
         return true;
     }
 
-    internal static bool IsBatchModeEligibleType(SqlType type)
+    internal static bool IsBatchModeEligibleType(SqlType type, bool allowMaxStringOrBinaryLob = false)
     {
-        if (type.IsMax || type.IsLegacyLob)
+        if (type.IsLegacyLob)
         {
             return false;
+        }
+
+        if (type.IsMax)
+        {
+            return allowMaxStringOrBinaryLob && (type.IsStringFamily || type.IsBinaryFamily);
         }
 
         return type.Category is SqlTypeCategory.UniqueIdentifier
