@@ -272,4 +272,42 @@ public sealed class DynamicDataMaskingOracleTests : OracleTestFixture
             scanned.Find<DynamicDataMaskingFinding>(nameof(DynamicDataMaskingScanner))
                 .Any(f => f.Kind == DynamicDataMaskingFindingKind.ComputedExpressionCollapse));
     }
+
+    [Fact]
+    public async Task ScalarUdfReadingMaskedColumn_CollapsesMaskToDefault()
+    {
+        const string readMailUdf = """
+            CREATE FUNCTION dbo.ReadMail(@id INT) RETURNS VARCHAR(60)
+            AS
+            BEGIN
+                RETURN (SELECT Mail FROM dbo.MaskProbe WHERE Id = @id);
+            END
+            """;
+        const string readIdUdf = """
+            CREATE FUNCTION dbo.ReadId(@id INT) RETURNS INT
+            AS
+            BEGIN
+                RETURN (SELECT Id FROM dbo.MaskProbe WHERE Id = @id);
+            END
+            """;
+
+        await ExecuteAsync(readMailUdf);
+        await ExecuteAsync(readIdUdf);
+        await ExecuteAsync("GRANT EXECUTE ON dbo.ReadMail TO MaskProbeLowPriv; GRANT EXECUTE ON dbo.ReadId TO MaskProbeLowPriv;");
+
+        var script = $"{Ddl}\nGO\n{readMailUdf}\nGO\n{readIdUdf}\nGO\nCREATE PROCEDURE dbo.GetUdfMail AS SELECT dbo.ReadMail(Id) FROM dbo.MaskProbe WHERE Id = 1;\nGO\nCREATE PROCEDURE dbo.GetUdfId AS SELECT dbo.ReadId(Id) FROM dbo.MaskProbe WHERE Id = 1;";
+        var scanned = await EngineAuthoritativeScan.ScanAsync(script);
+
+        await using var connection = await OpenConnectionAsync();
+        var udfValue = await RunAsLowPrivAsync(connection, "SELECT dbo.ReadMail(Id) FROM dbo.MaskProbe WHERE Id = 1;", async reader =>
+        {
+            Assert.True(await reader.ReadAsync());
+            return reader.GetString(0);
+        });
+
+        Assert.Equal("xxxx", udfValue);
+        var findings = scanned.Find<DynamicDataMaskingFinding>(nameof(DynamicDataMaskingScanner));
+        Assert.Contains(findings, f => f.Kind == DynamicDataMaskingFindingKind.ComputedExpressionCollapse && f.ColumnName == "Mail");
+        Assert.DoesNotContain(findings, f => f.ColumnName == "Id");
+    }
 }

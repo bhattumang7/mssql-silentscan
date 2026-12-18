@@ -791,6 +791,7 @@ public sealed class DatabaseCatalog
                 ? liveInfo with
                 {
                     InlineabilityBlocker = liveInfo.InlineabilityBlocker ?? fileInfo.InlineabilityBlocker,
+                    MaskedColumnsRead = fileInfo.MaskedColumnsRead ?? liveInfo.MaskedColumnsRead,
                     InlineabilityTableReferenceCount = liveInfo.InlineabilityTableReferenceCount ?? fileInfo.InlineabilityTableReferenceCount,
                 }
                 : fileInfo;

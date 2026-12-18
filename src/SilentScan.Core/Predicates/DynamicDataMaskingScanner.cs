@@ -123,6 +123,12 @@ public static class DynamicDataMaskingScanner
             var scopeChain = walker.CurrentScopeChain();
             var sink = new HashSet<(string Table, string Column)>(TableColumnKeyComparer.For(catalog));
             expression.Accept(new BaseColumnResolver.ColumnReferenceCollector(sourcePath, scopeChain, sink, catalog, valuePositionsOnly: true));
+            var udfCollector = new ScalarUdfMaskedColumnCollector(catalog);
+            expression.Accept(udfCollector);
+            foreach (var item in udfCollector.MaskedColumns)
+            {
+                sink.Add(item);
+            }
 
             if (PassThroughLeaves(expression, ColumnTypeResolver(scopeChain, walker)) is { } leaves && DistinctMaskFunctionCount(leaves, scopeChain, walker) <= 1)
             {
@@ -308,5 +314,24 @@ public static class DynamicDataMaskingScanner
 
         private static ScalarExpression? Unwrap(ScalarExpression? expression) =>
             SilentScan.Core.Common.AstUnwrap.Scalar(expression);
+
+        private sealed class ScalarUdfMaskedColumnCollector(DatabaseCatalog catalog) : TSqlFragmentVisitor
+        {
+            public List<(string Table, string Column)> MaskedColumns { get; } = [];
+
+            public override void Visit(FunctionCall node)
+            {
+                if (node.CallTarget is MultiPartIdentifierCallTarget { MultiPartIdentifier.Identifiers: { Count: >= 1 } ids }
+                    && node.FunctionName?.Value is { } fnName)
+                {
+                    var schema = ids[^1].Value;
+                    var qualifiedName = $"{schema}.{fnName}";
+                    if (catalog.TryGetScalarUdfInfo(qualifiedName, out var info) && info?.MaskedColumnsRead is { Count: > 0 } cols)
+                    {
+                        MaskedColumns.AddRange(cols);
+                    }
+                }
+            }
+        }
     }
 }

@@ -6,4 +6,5 @@ public sealed record ScalarUdfInfo(
     bool? EngineIsInlineable,
     string? InlineabilityBlocker,
     bool? ClrDataAccess,
-    int? InlineabilityTableReferenceCount = null);
+    int? InlineabilityTableReferenceCount = null,
+    IReadOnlyList<(string Table, string Column)>? MaskedColumnsRead = null);
