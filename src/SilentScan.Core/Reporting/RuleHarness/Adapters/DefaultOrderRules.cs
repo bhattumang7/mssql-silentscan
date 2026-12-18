@@ -248,6 +248,15 @@ internal sealed class EditDistanceCappedComparisonRule : IPerFileRule
     public IReadOnlyList<IFinding> HarvestFindings(SqlParseResult parseResult, RuleContext context, object? state, IModuleRule moduleRule) => EditDistanceCappedComparisonScanner.Harvest((EditDistanceCappedComparisonScanner.Rule)moduleRule);
 }
 
+internal sealed class EditDistanceMultiByteVarcharRule : IPerFileRule
+{
+    public string Id => "EditDistanceMultiByteVarcharScanner";
+    public DynamicSqlApplicability DynamicSql => DynamicSqlApplicability.Always;
+    public IReadOnlyList<IFinding> Scan(SqlParseResult parseResult, RuleContext context, object? state) => EditDistanceMultiByteVarcharScanner.Scan(parseResult, context.Catalog);
+    public IModuleRule CreateModuleRule(SqlParseResult parseResult, RuleContext context, object? state) => EditDistanceMultiByteVarcharScanner.CreateRule(parseResult.SourcePath, context.Catalog);
+    public IReadOnlyList<IFinding> HarvestFindings(SqlParseResult parseResult, RuleContext context, object? state, IModuleRule moduleRule) => EditDistanceMultiByteVarcharScanner.Harvest((EditDistanceMultiByteVarcharScanner.Rule)moduleRule);
+}
+
 internal sealed class StringConcatNullRule : IPerFileRule
 {
     public string Id => "StringConcatNullScanner";

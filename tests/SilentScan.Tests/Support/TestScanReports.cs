@@ -72,6 +72,7 @@ public static class TestScanReports
         IReadOnlyList<JsonObjectKeyNotSupportedFinding>? JsonObjectKeyNotSupportedFindings = null,
         IReadOnlyList<JsonPathCaseCollisionFinding>? JsonPathCaseCollisionFindings = null,
         IReadOnlyList<EditDistanceCappedComparisonFinding>? EditDistanceCappedComparisonFindings = null,
+        IReadOnlyList<EditDistanceMultiByteVarcharFinding>? EditDistanceMultiByteVarcharFindings = null,
         IReadOnlyList<UnistrUnpairedSurrogateFinding>? UnistrUnpairedSurrogateFindings = null,
         IReadOnlyList<RegexpReplaceBackreferenceFinding>? RegexpReplaceBackreferenceFindings = null,
         IReadOnlyList<RegexpDefaultCaseSensitiveOnCiColumnFinding>? RegexpDefaultCaseSensitiveOnCiColumnFindings = null,
@@ -162,6 +163,7 @@ public static class TestScanReports
         Set("JsonObjectKeyNotSupportedScanner", JsonObjectKeyNotSupportedFindings);
         Set("JsonPathCaseCollisionScanner", JsonPathCaseCollisionFindings);
         Set("EditDistanceCappedComparisonScanner", EditDistanceCappedComparisonFindings);
+        Set("EditDistanceMultiByteVarcharScanner", EditDistanceMultiByteVarcharFindings);
         Set("UnistrUnpairedSurrogateScanner", UnistrUnpairedSurrogateFindings);
         Set("RegexpReplaceBackreferenceScanner", RegexpReplaceBackreferenceFindings);
         Set("RegexpDefaultCaseSensitiveOnCiColumnScanner", RegexpDefaultCaseSensitiveOnCiColumnFindings);

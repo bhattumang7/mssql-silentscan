@@ -218,6 +218,7 @@ public static class FindingRuleIds
     public const string JsonObjectKeyNotSupportedRuleId = "silentscan/json-builtin/json-object-key-not-supported";
     public const string JsonReturningFloatRoundedRuleId = "silentscan/json-builtin/returning-json-float-rounded";
     public const string EditDistanceCappedComparisonRuleId = "silentscan/string-builtin/edit-distance-capped-comparison";
+    public const string EditDistanceMultiByteVarcharRuleId = "silentscan/string-builtin/edit-distance-multi-byte-varchar";
     public const string UnistrUnpairedSurrogateRuleId = "silentscan/string-builtin/unistr-unpaired-surrogate";
     public const string RegexpReplaceDollarBackreferenceRuleId = "silentscan/string-builtin/regexp-replace-dollar-backreference";
     public const string RegexpReplaceMissingGroupRuleId = "silentscan/string-builtin/regexp-replace-missing-group";

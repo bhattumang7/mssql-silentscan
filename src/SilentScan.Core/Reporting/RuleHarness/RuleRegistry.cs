@@ -28,6 +28,7 @@ public static class RuleRegistry
         new JsonObjectKeyNotSupportedRule(),
         new JsonReturningFloatRoundedRule(),
         new EditDistanceCappedComparisonRule(),
+        new EditDistanceMultiByteVarcharRule(),
         new UnistrUnpairedSurrogateRule(),
         new RegexpReplaceBackreferenceRule(),
         new RegexpDefaultCaseSensitiveOnCiColumnRule(),

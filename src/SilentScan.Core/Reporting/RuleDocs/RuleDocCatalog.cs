@@ -86,6 +86,7 @@ public static class RuleDocCatalog
         [BoundedStringBuiltinTruncation.SpaceResultTruncated.RuleId] = BoundedStringBuiltinTruncation.SpaceResultTruncated.Content,
         [StringBuiltin.StringAggMissingOrder.RuleId] = StringBuiltin.StringAggMissingOrder.Content,
         [StringBuiltin.EditDistanceCappedComparison.RuleId] = StringBuiltin.EditDistanceCappedComparison.Content,
+        [StringBuiltin.EditDistanceMultiByteVarchar.RuleId] = StringBuiltin.EditDistanceMultiByteVarchar.Content,
         [StringBuiltin.UnistrUnpairedSurrogate.RuleId] = StringBuiltin.UnistrUnpairedSurrogate.Content,
         [StringBuiltin.RegexpReplaceMissingGroup.RuleId] = StringBuiltin.RegexpReplaceMissingGroup.Content,
         [StringBuiltin.RegexpReplaceDollarBackreference.RuleId] = StringBuiltin.RegexpReplaceDollarBackreference.Content,

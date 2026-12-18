@@ -140,6 +140,7 @@ public static class SarifReportWriter
         results.AddRange(report.Find<JsonObjectKeyNotSupportedFinding>("JsonObjectKeyNotSupportedScanner").Select(ToResult));
         results.AddRange(report.Find<JsonReturningFloatRoundedFinding>("JsonReturningFloatRoundedScanner").Select(ToResult));
         results.AddRange(report.Find<EditDistanceCappedComparisonFinding>("EditDistanceCappedComparisonScanner").Select(ToResult));
+        results.AddRange(report.Find<EditDistanceMultiByteVarcharFinding>("EditDistanceMultiByteVarcharScanner").Select(ToResult));
         results.AddRange(report.Find<UnistrUnpairedSurrogateFinding>("UnistrUnpairedSurrogateScanner").Select(ToResult));
         results.AddRange(report.Find<RegexpReplaceBackreferenceFinding>("RegexpReplaceBackreferenceScanner").Select(ToResult));
         results.AddRange(report.Find<RegexpDefaultCaseSensitiveOnCiColumnFinding>("RegexpDefaultCaseSensitiveOnCiColumnScanner").Select(ToResult));
@@ -915,6 +916,15 @@ public static class SarifReportWriter
         var ruleId = SarifRuleCatalog.RuleId(SarifRuleCatalog.EditDistanceCappedComparisonRuleId, finding.Confidence);
         var level = FloorLevelForConfidence(LevelWarning, finding.Confidence);
         var message = $"EDIT_DISTANCE(..., {finding.MaxDistance}) never returns more than {finding.MaxDistance}, so this comparison '{finding.Operator} {finding.Comparand}' is never true - the third argument caps the result instead of only bounding the work.";
+
+        return BuildResult(ruleId, level, message, finding.SourcePath, finding.Line, finding.Column);
+    }
+
+    private static SarifResult ToResult(EditDistanceMultiByteVarcharFinding finding)
+    {
+        var ruleId = SarifRuleCatalog.RuleId(SarifRuleCatalog.EditDistanceMultiByteVarcharRuleId, finding.Confidence);
+        var level = FloorLevelForConfidence(LevelWarning, finding.Confidence);
+        var message = $"{finding.FunctionName} scores '{finding.ColumnName}' ({finding.CollationName}) byte-wise rather than by characters.";
 
         return BuildResult(ruleId, level, message, finding.SourcePath, finding.Line, finding.Column);
     }

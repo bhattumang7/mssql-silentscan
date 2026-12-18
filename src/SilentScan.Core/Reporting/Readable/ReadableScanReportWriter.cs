@@ -162,6 +162,7 @@ public static class ReadableScanReportWriter
         blocks.AddRange(JsonObjectKeyNotSupported(report, headingLevel, pathBase));
         blocks.AddRange(JsonReturningFloatRounded(report, headingLevel, pathBase));
         blocks.AddRange(EditDistanceCappedComparison(report, headingLevel, pathBase));
+        blocks.AddRange(EditDistanceMultiByteVarchar(report, headingLevel, pathBase));
         blocks.AddRange(UnistrUnpairedSurrogate(report, headingLevel, pathBase));
         blocks.AddRange(RegexpReplaceDollarBackreference(report, headingLevel, pathBase));
         blocks.AddRange(RegexpDefaultCaseSensitiveOnCiColumn(report, headingLevel, pathBase));
@@ -241,6 +242,7 @@ public static class ReadableScanReportWriter
         AddCount(counts, "JSON_OBJECT RETURNING json with an unsupported key type", report.Find<JsonObjectKeyNotSupportedFinding>(nameof(JsonObjectKeyNotSupportedScanner)).Count);
         AddCount(counts, "JSON constructor storing a float as numeric(38,10)", report.Find<JsonReturningFloatRoundedFinding>(nameof(JsonReturningFloatRoundedScanner)).Count);
         AddCount(counts, "EDIT_DISTANCE compared with a value above its own max_distance", report.Find<EditDistanceCappedComparisonFinding>(nameof(EditDistanceCappedComparisonScanner)).Count);
+        AddCount(counts, "Edit distance or Jaro-Winkler scoring multi-byte varchar byte-wise", report.Find<EditDistanceMultiByteVarcharFinding>(nameof(EditDistanceMultiByteVarcharScanner)).Count);
         AddCount(counts, "UNISTR escape with an unpaired surrogate", report.Find<UnistrUnpairedSurrogateFinding>(nameof(UnistrUnpairedSurrogateScanner)).Count);
         AddCount(counts, "REGEXP_REPLACE backreference that does not substitute", report.Find<RegexpReplaceBackreferenceFinding>(nameof(RegexpReplaceBackreferenceScanner)).Count);
         AddCount(counts, "REGEXP_* call defaults to case-sensitive on a case-insensitive column", report.Find<RegexpDefaultCaseSensitiveOnCiColumnFinding>(nameof(RegexpDefaultCaseSensitiveOnCiColumnScanner)).Count);
@@ -1756,6 +1758,30 @@ public static class ReadableScanReportWriter
                 Where(f.SourcePath, f.Line, dynamicSqlCallSite: DynamicSqlCallSiteOf(f), pathBase, f.Confidence),
                 f.MaxDistance.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 $"{f.Operator} {f.Comparand}",
+            })]);
+    }
+
+    private static IEnumerable<ReadableBlock> EditDistanceMultiByteVarchar(ScanReport report, int level, string? pathBase)
+    {
+        var findings = report.Find<EditDistanceMultiByteVarcharFinding>(nameof(EditDistanceMultiByteVarcharScanner));
+        if (findings.Count == 0)
+        {
+            yield break;
+        }
+
+        yield return new ReadableBlock.Heading(level, $"Edit distance or Jaro-Winkler scoring multi-byte varchar byte-wise ({findings.Count})");
+        yield return new ReadableBlock.Paragraph(
+            "EDIT_DISTANCE_SIMILARITY scores all varchar operands on raw bytes, and EDIT_DISTANCE, JARO_WINKLER_DISTANCE, and JARO_WINKLER_SIMILARITY score DBCS varchar operands on raw bytes.");
+
+        yield return new ReadableBlock.Paragraph(RuleDocSite.Url(SarifRuleCatalog.EditDistanceMultiByteVarcharRuleId));
+        yield return new ReadableBlock.Table(
+            [WhereHeader, "Function", "Column", "Collation"],
+            [.. findings.Select(f => new List<string>
+            {
+                Where(f.SourcePath, f.Line, dynamicSqlCallSite: DynamicSqlCallSiteOf(f), pathBase, f.Confidence),
+                f.FunctionName,
+                f.ColumnName,
+                f.CollationName,
             })]);
     }
 
