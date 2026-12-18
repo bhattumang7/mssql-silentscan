@@ -53,7 +53,6 @@ public static partial class ControlFlowRiskScanner
         public void OnEnterQuerySpecificationScope(QuerySpecification node, ScopeChain scopeChain, ModuleWalker walker)
         {
             InspectForXmlWithoutType(node, walker);
-            InspectBatch5QuerySpecification(node, scopeChain, walker);
             InspectRandOverRows(node, walker);
             foreach (var element in node.SelectElements.OfType<SelectScalarExpression>())
             {
@@ -141,7 +140,6 @@ public static partial class ControlFlowRiskScanner
         public void OnEnterUpdateStatementScope(UpdateStatement node, ScopeChain scopeChain, ModuleWalker walker)
         {
             var specification = node.UpdateSpecification;
-            InspectBatch5DmlLaq(node, specification.TopRowFilter, specification.FromClause, walker);
             CollectIgnoredDmlTargetNoLockHints(specification.Target, specification.FromClause);
             if (specification.WhereClause is null && specification.TopRowFilter is null && specification.Target is NamedTableReference)
             {
@@ -149,11 +147,8 @@ public static partial class ControlFlowRiskScanner
             }
         }
 
-        public void OnEnterDeleteStatementScope(DeleteStatement node, ScopeChain scopeChain, ModuleWalker walker)
-        {
-            InspectBatch5DmlLaq(node, node.DeleteSpecification.TopRowFilter, node.DeleteSpecification.FromClause, walker);
+        public void OnEnterDeleteStatementScope(DeleteStatement node, ScopeChain scopeChain, ModuleWalker walker) =>
             CollectIgnoredDmlTargetNoLockHints(node.DeleteSpecification.Target, node.DeleteSpecification.FromClause);
-        }
 
         private readonly HashSet<TableHint> _ignoredDmlTargetNoLockHints = [];
 
@@ -355,7 +350,6 @@ public static partial class ControlFlowRiskScanner
             _batch = node;
             ResetTransactionMarkTracking();
             OnBatch4EnterScope(node, walker);
-            OnBatch5EnterScope(node, walker);
             node.Accept(new IdentityReadCollector(catalog, _identityReadsThatCannotDiverge));
         }
 
