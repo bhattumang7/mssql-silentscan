@@ -225,4 +225,30 @@ public sealed class TvfFenceScannerTests
 
         Assert.Equal(fires, findings.Any(f => f.Kind == TvfFenceFindingKind.NestedUnderViewOrTvf));
     }
+
+    [Fact]
+    public void TriggerBody_BlocksInterleavedExecutionAtCompat140AndLater()
+    {
+        const string sql = """
+            CREATE TABLE dbo.Other (Id INT NOT NULL);
+            CREATE TABLE dbo.Sink (Id INT NOT NULL);
+            GO
+            CREATE FUNCTION dbo.Ms() RETURNS @t TABLE (Id INT) AS BEGIN INSERT @t VALUES (1); RETURN; END;
+            GO
+            CREATE VIEW dbo.VMs AS SELECT Id FROM dbo.Ms();
+            GO
+            CREATE TRIGGER dbo.Tr_Other ON dbo.Other AFTER INSERT AS
+            BEGIN
+                SELECT v.Id FROM dbo.VMs v JOIN dbo.Other o ON o.Id = v.Id;
+            END;
+            """;
+        var result = SqlScriptParser.ParseText("test.sql", sql);
+        var catalog = CatalogBuilder.Build([result]);
+        catalog.CompatibilityLevel = 160;
+        var (views, _) = ViewDefinitionExtractor.Extract([result], catalog.DefaultCollation, catalog.TypeAliases);
+
+        var findings = TvfFenceScanner.Scan(result, catalog, TvfFenceMap.Build(views, catalog));
+
+        Assert.Single(findings, f => f.Kind == TvfFenceFindingKind.NestedUnderViewOrTvf);
+    }
 }

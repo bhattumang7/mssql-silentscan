@@ -109,7 +109,13 @@ public static class ScalarUdfScanner
                 return false;
             }
 
-            var qualifiedName = catalog.ResolveSynonymName(SchemaObjectNameHelper.QualifyFunctionCall(node));
+            var rawQualifiedName = SchemaObjectNameHelper.QualifyFunctionCall(node);
+            var qualifiedName = catalog.ResolveSynonymName(rawQualifiedName);
+            if (!string.Equals(rawQualifiedName, qualifiedName, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
             return catalog.TryGetScalarUdfInfo(qualifiedName, out var info)
                 && info is not null
                 && ScalarUdfInlineabilityClassifier.Classify(info, model.PreOptimizerLevel, catalog.IsScopedConfigurationDisabled("TSQL_SCALAR_UDF_INLINING")).Inlineability == ScalarUdfInlineability.Inlineable;
@@ -265,7 +271,7 @@ public static class ScalarUdfScanner
             if (node.CallTarget is MultiPartIdentifierCallTarget)
             {
                 var qualifiedName = catalog.ResolveSynonymName(SchemaObjectNameHelper.QualifyFunctionCall(node));
-                if (catalog.TryGetScalarUdfInfo(qualifiedName, out var info) && info is not null && Emit(node, qualifiedName, info))
+                if (catalog.TryGetScalarUdfInfo(qualifiedName, out var info) && info is not null && Emit(node, qualifiedName, info, walker))
                 {
                     ClaimNestedFunctionCalls(node);
                 }
@@ -391,6 +397,13 @@ public static class ScalarUdfScanner
                 ReferenceFragmentText: fragmentText));
         }
 
+        private bool HasHierarchyIdArgument(IList<ScalarExpression> parameters, ModuleWalker walker)
+        {
+            var chain = walker.CurrentScopeChain();
+            var context = new ScalarExpressionResolver.ScalarTypeContext(null, catalog.TypeAliases, catalog);
+            return parameters.Any(p => ScalarExpressionResolver.ResolveScalarType(p, chain, sourcePath, context)?.Category == TypeInference.SqlTypeCategory.HierarchyId);
+        }
+
         private static bool ContainsAggregateWindowOrSubqueryArgument(IList<ScalarExpression> parameters)
         {
             if (parameters.Count == 0)
@@ -428,7 +441,7 @@ public static class ScalarUdfScanner
             }
         }
 
-        private bool Emit(FunctionCall node, string qualifiedName, ScalarUdfInfo info)
+        private bool Emit(FunctionCall node, string qualifiedName, ScalarUdfInfo info, ModuleWalker walker)
         {
             var context = ResolveContext(node);
             var kind = ScalarUdfClassifier.ClassifyInvocationKind(context);
@@ -442,7 +455,11 @@ public static class ScalarUdfScanner
             var (inlineability, blocker) = ScalarUdfInlineabilityClassifier.Classify(info, model.PreOptimizerLevel, catalog.IsScopedConfigurationDisabled("TSQL_SCALAR_UDF_INLINING"));
             if (inlineability == ScalarUdfInlineability.Inlineable && !enclosing.Exists(r => r.Disabled))
             {
-                if (context == ScalarUdfContext.GroupBy)
+                if (!string.Equals(SchemaObjectNameHelper.QualifyFunctionCall(node), qualifiedName, StringComparison.OrdinalIgnoreCase))
+                {
+                    (inlineability, blocker) = (ScalarUdfInlineability.NotInlineable, "a scalar UDF called through a synonym is not inlined");
+                }
+                else if (context == ScalarUdfContext.GroupBy)
                 {
                     (inlineability, blocker) = (ScalarUdfInlineability.NotInlineable, "a scalar UDF call in GROUP BY is not inlined");
                 }
@@ -457,6 +474,10 @@ public static class ScalarUdfScanner
                 else if (ContainsAggregateWindowOrSubqueryArgument(node.Parameters))
                 {
                     (inlineability, blocker) = (ScalarUdfInlineability.NotInlineable, "a scalar UDF call with an aggregate, window, or subquery argument is not inlined");
+                }
+                else if (HasHierarchyIdArgument(node.Parameters, walker))
+                {
+                    (inlineability, blocker) = (ScalarUdfInlineability.NotInlineable, "a scalar UDF call with a hierarchyid argument is not inlined");
                 }
                 else
                 {

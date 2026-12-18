@@ -19,6 +19,24 @@ internal sealed class InterleavedExecutionBlockers(
 
     public override void Visit(MergeStatement node) => Block(node);
 
+    public override void ExplicitVisit(CreateTriggerStatement node)
+    {
+        Block(node);
+        base.ExplicitVisit(node);
+    }
+
+    public override void ExplicitVisit(AlterTriggerStatement node)
+    {
+        Block(node);
+        base.ExplicitVisit(node);
+    }
+
+    public override void ExplicitVisit(CreateOrAlterTriggerStatement node)
+    {
+        Block(node);
+        base.ExplicitVisit(node);
+    }
+
     public override void Visit(DeclareCursorStatement node) => Block(node);
 
     public override void Visit(IfStatement node) => Block(node.Predicate);

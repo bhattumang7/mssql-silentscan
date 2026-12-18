@@ -692,4 +692,44 @@ public sealed class ScalarUdfScannerTests
         var finding = Assert.Single(findings, f => f.FunctionQualifiedName == "dbo.fn_ManyTables");
         Assert.Equal(ScalarUdfInlineability.Unknown, finding.Inlineability);
     }
+
+    [Fact]
+    public void InlineableUdfCalledViaSynonym_IsFlaggedAsNotInlineable()
+    {
+        var findings = ScanSql(
+            """
+            CREATE FUNCTION dbo.fn_Compute(@x INT) RETURNS INT WITH SCHEMABINDING AS BEGIN RETURN @x + 1; END;
+            GO
+            CREATE SYNONYM dbo.syn_Compute FOR dbo.fn_Compute;
+            GO
+            CREATE TABLE dbo.T (Id INT NOT NULL);
+            GO
+            SELECT dbo.syn_Compute(Id) FROM dbo.T;
+            """,
+            compatibilityLevel: 160,
+            engineIsInlineable: true);
+
+        var finding = Assert.Single(findings, f => f.FunctionQualifiedName == "dbo.fn_Compute");
+        Assert.Equal(ScalarUdfInlineability.NotInlineable, finding.Inlineability);
+        Assert.Contains("synonym", finding.InlineabilityBlocker!, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void InlineableUdfWithHierarchyIdArgument_IsFlaggedAsNotInlineable()
+    {
+        var findings = ScanSql(
+            """
+            CREATE FUNCTION dbo.fn_Compute(@h HIERARCHYID) RETURNS INT WITH SCHEMABINDING AS BEGIN RETURN 1; END;
+            GO
+            CREATE TABLE dbo.T (Id INT NOT NULL, Node HIERARCHYID NOT NULL);
+            GO
+            SELECT dbo.fn_Compute(Node) FROM dbo.T;
+            """,
+            compatibilityLevel: 160,
+            engineIsInlineable: true);
+
+        var finding = Assert.Single(findings, f => f.FunctionQualifiedName == "dbo.fn_Compute");
+        Assert.Equal(ScalarUdfInlineability.NotInlineable, finding.Inlineability);
+        Assert.Contains("hierarchyid", finding.InlineabilityBlocker!, StringComparison.OrdinalIgnoreCase);
+    }
 }
