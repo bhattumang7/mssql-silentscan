@@ -7,4 +7,5 @@ public sealed record ScalarUdfInfo(
     string? InlineabilityBlocker,
     bool? ClrDataAccess,
     int? InlineabilityTableReferenceCount = null,
-    IReadOnlyList<(string Table, string Column)>? MaskedColumnsRead = null);
+    IReadOnlyList<(string Table, string Column)>? MaskedColumnsRead = null,
+    bool HasCrossDbMetadataBuiltin = false);

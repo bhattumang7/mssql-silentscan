@@ -33,6 +33,41 @@ public static class ScalarUdfInlineabilityScanner
         "@@CONNECTIONS", "@@CPU_BUSY", "@@IDLE", "@@IO_BUSY", "@@MAX_CONNECTIONS", "@@PACKET_ERRORS", "@@PACK_RECEIVED", "@@PACK_SENT", "@@TIMETICKS", "@@TOTAL_ERRORS", "@@TOTAL_READ", "@@TOTAL_WRITE",
     };
 
+    private static readonly HashSet<string> CrossDbMetadataBuiltins = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "DATABASEPROPERTYEX", "SCHEMA_NAME", "STATS_DATE", "USER_NAME", "OBJECTPROPERTY", "SERVERPROPERTY",
+        "OBJECT_ID", "DB_NAME", "PARSENAME", "IS_MEMBER", "COL_NAME", "TYPE_ID", "INDEXPROPERTY",
+        "DB_ID", "TYPE_NAME", "SCHEMA_ID", "OBJECT_SCHEMA_NAME", "HAS_DBACCESS", "OBJECTPROPERTYEX",
+        "TYPEPROPERTY", "OBJECT_NAME", "SUSER_NAME",
+    };
+
+    public static bool ContainsCrossDbMetadataBuiltin(StatementList? body)
+    {
+        if (body is null)
+        {
+            return false;
+        }
+
+        var finder = new CrossDbBuiltinFinder();
+        body.Accept(finder);
+        return finder.Found;
+    }
+
+    private sealed class CrossDbBuiltinFinder : TSqlFragmentVisitor
+    {
+        public bool Found { get; private set; }
+
+        public override void ExplicitVisit(FunctionCall node)
+        {
+            if (node.CallTarget is null && CrossDbMetadataBuiltins.Contains(node.FunctionName.Value))
+            {
+                Found = true;
+            }
+
+            base.ExplicitVisit(node);
+        }
+    }
+
     internal const string TimeDependentBlockerPrefix = "time-dependent intrinsic";
 
     private static readonly ConditionalWeakTable<DatabaseCatalog, List<(string Caller, string Callee)>> CallGraphsByCatalog = [];
@@ -184,6 +219,28 @@ public static class ScalarUdfInlineabilityScanner
                 Report("system catalog access (sys." + node.SchemaObject.BaseIdentifier.Value + ")");
             }
 
+            if (catalog.IdentifierComparer.Equals(node.SchemaObject.DatabaseIdentifier?.Value, "tempdb"))
+            {
+                Report("permanent table reference in tempdb");
+            }
+
+            base.ExplicitVisit(node);
+        }
+
+        public override void ExplicitVisit(TemporalClause node)
+        {
+            if ((node.StartTime is not null && node.StartTime is not StringLiteral)
+                || (node.EndTime is not null && node.EndTime is not StringLiteral))
+            {
+                Report("FOR SYSTEM_TIME with non-literal argument");
+            }
+
+            base.ExplicitVisit(node);
+        }
+
+        public override void ExplicitVisit(PartitionFunctionCall node)
+        {
+            Report("$PARTITION function");
             base.ExplicitVisit(node);
         }
 
@@ -221,6 +278,11 @@ public static class ScalarUdfInlineabilityScanner
                         CountConditionalVariableReEvaluation(setVariable.Variable?.Name, expression, setVariable.AssignmentKind);
                     }
                 }
+            }
+
+            if (node.UniqueRowFilter == UniqueRowFilter.Distinct && node.SelectElements.OfType<SelectSetVariable>().Count() >= 2)
+            {
+                Report("SELECT DISTINCT with multiple variable assignments");
             }
 
             if (node.OrderByClause is not null && node.TopRowFilter is null && node.OffsetClause is null)

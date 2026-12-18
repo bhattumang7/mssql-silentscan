@@ -732,4 +732,54 @@ public sealed class ScalarUdfScannerTests
         Assert.Equal(ScalarUdfInlineability.NotInlineable, finding.Inlineability);
         Assert.Contains("hierarchyid", finding.InlineabilityBlocker!, StringComparison.OrdinalIgnoreCase);
     }
+
+    [Fact]
+    public void Batch8FroidBlockers_TempdbTable_Partition_TemporalVar_SelectDistinctMultiVar_And_StatementWithQuery_AreNotInlineable()
+    {
+        var tempdbFindings = ScanSql("""
+            CREATE FUNCTION dbo.fn_TempDb(@x INT) RETURNS INT AS BEGIN RETURN (SELECT TOP 1 Id FROM tempdb.dbo.PermT); END;
+            GO
+            CREATE TABLE dbo.T (Id INT NOT NULL);
+            GO
+            SELECT dbo.fn_TempDb(Id) FROM dbo.T;
+            """, compatibilityLevel: 160);
+        Assert.Equal(ScalarUdfInlineability.NotInlineable, Assert.Single(tempdbFindings).Inlineability);
+
+        var partFindings = ScanSql("""
+            CREATE FUNCTION dbo.fn_Part(@x INT) RETURNS INT AS BEGIN RETURN $PARTITION.PF(@x); END;
+            GO
+            CREATE TABLE dbo.T (Id INT NOT NULL);
+            GO
+            SELECT dbo.fn_Part(Id) FROM dbo.T;
+            """, compatibilityLevel: 160);
+        Assert.Equal(ScalarUdfInlineability.NotInlineable, Assert.Single(partFindings).Inlineability);
+
+        var temporalFindings = ScanSql("""
+            CREATE FUNCTION dbo.fn_Temp(@d DATETIME2) RETURNS INT AS BEGIN RETURN (SELECT TOP 1 Id FROM dbo.Hist FOR SYSTEM_TIME AS OF @d); END;
+            GO
+            CREATE TABLE dbo.T (Id INT NOT NULL, D DATETIME2 NOT NULL);
+            GO
+            SELECT dbo.fn_Temp(D) FROM dbo.T;
+            """, compatibilityLevel: 160);
+        Assert.Equal(ScalarUdfInlineability.NotInlineable, Assert.Single(temporalFindings).Inlineability);
+
+        var distinctFindings = ScanSql("""
+            CREATE FUNCTION dbo.fn_Dist(@x INT) RETURNS INT AS BEGIN DECLARE @a INT, @b INT; SELECT DISTINCT @a = Id, @b = Id FROM dbo.Source WHERE Id = @x; RETURN @a; END;
+            GO
+            CREATE TABLE dbo.Source (Id INT NOT NULL);
+            CREATE TABLE dbo.T (Id INT NOT NULL);
+            GO
+            SELECT dbo.fn_Dist(Id) FROM dbo.T;
+            """, compatibilityLevel: 160);
+        Assert.Equal(ScalarUdfInlineability.NotInlineable, Assert.Single(distinctFindings).Inlineability);
+
+        var stmtQueryFindings = ScanSql("""
+            CREATE FUNCTION dbo.fn_Compute(@x INT) RETURNS INT WITH SCHEMABINDING AS BEGIN RETURN @x + 1; END;
+            GO
+            CREATE TABLE dbo.T (Id INT NOT NULL);
+            GO
+            IF (SELECT TOP 1 Id FROM dbo.T WHERE dbo.fn_Compute(Id) = 2) = 1 SELECT 1;
+            """, compatibilityLevel: 160, engineIsInlineable: true);
+        Assert.Equal(ScalarUdfInlineability.NotInlineable, Assert.Single(stmtQueryFindings).Inlineability);
+    }
 }

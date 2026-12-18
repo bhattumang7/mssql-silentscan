@@ -253,6 +253,103 @@ public static class ScalarUdfScanner
             RecordRowSource(node.MergeSpecification);
         }
 
+        public void OnEnterTSqlBatch(TSqlBatch node, ModuleWalker walker)
+        {
+            var collector = new Batch8UdfCallSiteCollector(this);
+            node.Accept(collector);
+        }
+
+        private readonly List<(int Start, int End)> _statementWithQueryRegions = [];
+        private readonly List<(int Start, int End)> _viewOrItvfWithSystemAccessRegions = [];
+
+        private sealed class Batch8UdfCallSiteCollector(Rule owner) : TSqlFragmentVisitor
+        {
+            public override void ExplicitVisit(IfStatement node)
+            {
+                CheckQuerySpan(node.Predicate);
+                base.ExplicitVisit(node);
+            }
+
+            public override void ExplicitVisit(ReturnStatement node)
+            {
+                CheckQuerySpan(node.Expression);
+                base.ExplicitVisit(node);
+            }
+
+            public override void ExplicitVisit(SetVariableStatement node)
+            {
+                CheckQuerySpan(node.Expression);
+                base.ExplicitVisit(node);
+            }
+
+            public override void ExplicitVisit(CreateViewStatement node) => RecordViewIfSystemAccess(node.SelectStatement);
+            public override void ExplicitVisit(AlterViewStatement node) => RecordViewIfSystemAccess(node.SelectStatement);
+            public override void ExplicitVisit(CreateOrAlterViewStatement node) => RecordViewIfSystemAccess(node.SelectStatement);
+
+            public override void ExplicitVisit(CreateFunctionStatement node) => RecordItvfIfSystemAccess(node);
+            public override void ExplicitVisit(AlterFunctionStatement node) => RecordItvfIfSystemAccess(node);
+            public override void ExplicitVisit(CreateOrAlterFunctionStatement node) => RecordItvfIfSystemAccess(node);
+
+            private void CheckQuerySpan(TSqlFragment? expr)
+            {
+                if (expr is null)
+                {
+                    return;
+                }
+
+                var subCollector = new SubqueryDetector();
+                expr.Accept(subCollector);
+                if (subCollector.Found)
+                {
+                    owner._statementWithQueryRegions.Add((expr.StartOffset, expr.StartOffset + expr.FragmentLength));
+                }
+            }
+
+            private void RecordViewIfSystemAccess(TSqlFragment? body)
+            {
+                if (body is null)
+                {
+                    return;
+                }
+
+                var sysDetector = new SysTableDetector();
+                body.Accept(sysDetector);
+                if (sysDetector.Found)
+                {
+                    owner._viewOrItvfWithSystemAccessRegions.Add((body.StartOffset, body.StartOffset + body.FragmentLength));
+                }
+            }
+
+            private void RecordItvfIfSystemAccess(FunctionStatementBody fn)
+            {
+                if (fn.ReturnType is SelectFunctionReturnType { SelectStatement: { } sel })
+                {
+                    RecordViewIfSystemAccess(sel);
+                }
+            }
+
+            private sealed class SubqueryDetector : TSqlFragmentVisitor
+            {
+                public bool Found { get; private set; }
+                public override void ExplicitVisit(ScalarSubquery node) => Found = true;
+            }
+
+            private sealed class SysTableDetector : TSqlFragmentVisitor
+            {
+                public bool Found { get; private set; }
+
+                public override void ExplicitVisit(NamedTableReference node)
+                {
+                    if (string.Equals(node.SchemaObject.SchemaIdentifier?.Value, "sys", StringComparison.OrdinalIgnoreCase))
+                    {
+                        Found = true;
+                    }
+
+                    base.ExplicitVisit(node);
+                }
+            }
+        }
+
         public void OnEnterFromClause(FromClause node, ModuleWalker walker)
         {
             foreach (var tableReference in node.TableReferences)
@@ -478,6 +575,18 @@ public static class ScalarUdfScanner
                 else if (HasHierarchyIdArgument(node.Parameters, walker))
                 {
                     (inlineability, blocker) = (ScalarUdfInlineability.NotInlineable, "a scalar UDF call with a hierarchyid argument is not inlined");
+                }
+                else if (info.HasCrossDbMetadataBuiltin && node.CallTarget is MultiPartIdentifierCallTarget { MultiPartIdentifier.Identifiers.Count: >= 2 })
+                {
+                    (inlineability, blocker) = (ScalarUdfInlineability.NotInlineable, "a cross-database scalar UDF calling metadata built-ins is not inlined");
+                }
+                else if (_statementWithQueryRegions.Exists(region => node.StartOffset >= region.Start && node.StartOffset < region.End))
+                {
+                    (inlineability, blocker) = (ScalarUdfInlineability.NotInlineable, "a scalar UDF call inside a conditional, RETURN, or variable assignment subquery is not inlined");
+                }
+                else if (_viewOrItvfWithSystemAccessRegions.Exists(region => node.StartOffset >= region.Start && node.StartOffset < region.End))
+                {
+                    (inlineability, blocker) = (ScalarUdfInlineability.NotInlineable, "a scalar UDF call inside a view or inline TVF that accesses system objects is not inlined");
                 }
                 else
                 {

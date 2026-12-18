@@ -850,6 +850,7 @@ public static partial class CatalogBuilder
             var maskedColumnsRead = isClr || node.StatementList is null
                 ? null
                 : CollectMaskedColumnsRead(node);
+            var hasCrossDbBuiltin = !isClr && ScalarUdfInlineabilityScanner.ContainsCrossDbMetadataBuiltin(node.StatementList);
 
             catalog.AddScalarUdfInfo(
                 qualifiedName,
@@ -860,7 +861,8 @@ public static partial class CatalogBuilder
                     InlineabilityBlocker: blocker,
                     ClrDataAccess: null,
                     InlineabilityTableReferenceCount: isClr ? null : tableReferenceCount,
-                    MaskedColumnsRead: maskedColumnsRead));
+                    MaskedColumnsRead: maskedColumnsRead,
+                    HasCrossDbMetadataBuiltin: hasCrossDbBuiltin));
         }
 
         private IReadOnlyList<(string Table, string Column)>? CollectMaskedColumnsRead(FunctionStatementBody node)
