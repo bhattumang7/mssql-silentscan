@@ -7,11 +7,11 @@ description: "Every SilentScan rule for SQL Server / T-SQL in 10 families: what 
 
 # SilentScan rules
 
-314 rules. 279 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
+317 rules. 282 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
 
-- [Conversions &amp; silent write loss](#conversions) (71)
+- [Conversions &amp; silent write loss](#conversions) (72)
 - [Sargability &amp; index shape](#sargability) (23)
-- [Silently wrong results](#wrong-results) (95)
+- [Silently wrong results](#wrong-results) (97)
 - [Predicates &amp; parameters](#predicates) (15)
 - [Plan shape &amp; parallelism](#plan-shape) (39)
 - [Control flow &amp; transactions](#control-flow) (9)
@@ -22,7 +22,7 @@ description: "Every SilentScan rule for SQL Server / T-SQL in 10 families: what 
 
 <a id="conversions"></a>
 
-## Conversions &amp; silent write loss (71 rules)
+## Conversions &amp; silent write loss (72 rules)
 
 Which side of a comparison gets converted and whether the seek survives, plus assignments and built-ins that truncate, round, or drop a fraction or an offset with no error.
 
@@ -60,6 +60,7 @@ Which side of a comparison gets converted and whether the seek survives, plus as
 - [NUMERIC\_ROUNDABORT Try Conversion NULL](rules/write-loss-numeric-roundabort-try-conversion-null.md) `silentscan/write-loss/numeric-roundabort-try-conversion-null`<br>TRY\_CAST or TRY\_CONVERT turns a DECIMAL, NUMERIC, MONEY or SMALLMONEY column or variable into a DECIMAL or NUMERIC with fewer decimal places where the module has set NUMERIC\_ROUNDABORT ON - every value comes back as NULL, with no error.
 - [Numeric Scale Narrowing](rules/write-loss-numeric-scale-narrowing.md) `silentscan/write-loss/numeric-scale-narrowing`<br>An INSERT/UPDATE, SET/SELECT variable assignment, scalar-function RETURN, parameter default value, or proc-call argument assigns a numeric value (DECIMAL/NUMERIC or MONEY/SMALLMONEY), or a literal string spelling more decimal places than the target keeps, to a target with a smaller effective scale - digits past the target's scale are silently lost, with no error (a DECIMAL/NUMERIC value into an integer type truncates, other pairs round).
 - [Numeric To Bit](rules/write-loss-numeric-to-bit.md) `silentscan/write-loss/numeric-to-bit`<br>A numeric value (an integer, DECIMAL/NUMERIC, MONEY/SMALLMONEY, REAL or FLOAT) is assigned to a BIT target - every non-zero value is silently stored as 1, with no error.
+- [Parse Offset Shifted](rules/write-loss-parse-offset-shifted.md) `silentscan/write-loss/parse-offset-shifted`<br>PARSE and TRY\_PARSE of a text with a UTC offset into DATETIME or DATETIME2 convert it to the server time zone and drop the offset, while CAST keeps the written time (confirmed on SQL Server 2022 and 2025).
 - [Percentile Cont Rounding](rules/write-loss-percentile-cont-rounding.md) `silentscan/write-loss/percentile-cont-rounding`<br>PERCENTILE\_CONT is ordered by a BIGINT, MONEY or DECIMAL column wider than 15 digits - it computes and returns FLOAT, so a value with more significant digits than FLOAT can hold comes back rounded, with no error.
 - [POWER Result Truncated](rules/write-loss-power-result-truncated.md) `silentscan/write-loss/power-result-truncated`<br>POWER is given an integer or DECIMAL base and a negative or fractional exponent - the result takes the scale of the base, so decimal places it cannot hold are silently dropped.
 - [Product Decimal Scale](rules/write-loss-product-decimal-scale.md) `silentscan/write-loss/product-decimal-scale`<br>PRODUCT is applied to a DECIMAL column with more than 6 decimal places - the inputs and the result are converted to scale 6 before multiplying, so the remaining places are silently dropped.
@@ -161,7 +162,7 @@ Function-wrapped columns, leading-wildcard LIKE, column arithmetic, composite-in
 
 <a id="wrong-results"></a>
 
-## Silently wrong results (95 rules)
+## Silently wrong results (97 rules)
 
 Queries that run without an error and return the wrong rows or values: NOT IN over a nullable subquery, a subquery column bound to the outer query, = NULL, an outer join collapsed by its own predicate.
 
@@ -180,6 +181,7 @@ Queries that run without an error and return the wrong rows or values: NOT IN ov
 - [Convert NULL Style](rules/correctness-convert-null-style.md) `silentscan/correctness/convert-null-style`<br>CONVERT or TRY\_CONVERT is given a style that is NULL - the literal NULL, a procedure parameter, or a nullable column - for a conversion between numeric, bit, money, binary, uniqueidentifier, string-to-number or like date types.
 - [Cursor Loop Reads Another Fetch Status](rules/correctness-cursor-loop-reads-another-fetch-status.md) `silentscan/correctness/cursor-loop-reads-another-fetch-status`<br>@@FETCH\_STATUS is one value per session: when another cursor is fetched after the last FETCH of the cursor that drives a WHILE @@FETCH\_STATUS loop, the loop condition tests the other cursor.
 - [Date Bucket Fractional Width](rules/correctness-date-bucket-fractional-width.md) `silentscan/correctness/date-bucket-fractional-width`<br>DATE\_BUCKET(part, width, date, ...) silently truncates a fractional bucket width toward zero instead of rounding or raising an error (oracle-confirmed on SQL Server 2022 and 2025).
+- [Date Bucket Offset Utc](rules/correctness-date-bucket-offset-utc.md) `silentscan/correctness/date-bucket-offset-utc`<br>DATE\_BUCKET with a day or larger part buckets a datetimeoffset value by its UTC instant, not by its local date (confirmed on SQL Server 2025).
 - [Date To String Language](rules/correctness-date-to-string-language.md) `silentscan/correctness/date-to-string-language`<br>CONVERT or TRY\_CONVERT converts a date value to a character string using a style that formats month names (0, 6, 7, 9, 13, 100, 106, 107, 109 or 113).
 - [Datediff Datetimeoffset Counts Utc Boundaries](rules/correctness-datediff-datetimeoffset-counts-utc-boundaries.md) `silentscan/correctness/datediff-datetimeoffset-counts-utc-boundaries`<br>DATEDIFF or DATEDIFF\_BIG counts year, quarter, month, day of year, day, week and weekday boundaries between DATETIMEOFFSET values in UTC, while DATEPART, DATETRUNC and DATEADD work on the stored local parts, so an operand with a statically known non-zero offset can return a count that disagrees with its own local dates - for example 23:00 and 01:00 at -05:00 are on two local days and DATEDIFF(day) returns 0 (oracle-confirmed on SQL Server 2022 and 2025).
 - [Datename Language Dependent](rules/correctness-datename-language-dependent.md) `silentscan/correctness/datename-language-dependent`<br>DATENAME of a month or weekday returns a name in the session language, so comparing it with a literal stops matching under another SET LANGUAGE (confirmed on SQL Server 2022 and 2025).
@@ -196,6 +198,7 @@ Queries that run without an error and return the wrong rows or values: NOT IN ov
 - [For XML Missing Type](rules/correctness-for-xml-missing-type.md) `silentscan/correctness/for-xml-missing-type`<br>Nested FOR XML without TYPE returns NVARCHAR(MAX) instead of XML, silently entity-encoding markup in the outer FOR XML query (oracle-confirmed on SQL Server 2022 and 2025).
 - [FORMAT Returns NULL](rules/correctness-format-returns-null.md) `silentscan/correctness/format-returns-null`<br>FORMAT with a literal format string that is not valid for the value type - the result is NULL with no error (oracle-confirmed on SQL Server 2022 and 2025: an unescaped separator on TIME, D on a decimal, R on an integer).
 - [FORMATMESSAGE NULL Arg As Text](rules/correctness-formatmessage-null-arg-as-text.md) `silentscan/correctness/formatmessage-null-arg-as-text`<br>FORMATMESSAGE() with a %s placeholder and a NULL argument silently formats the literal text '(null)' instead of returning NULL (oracle-confirmed on SQL Server 2022 and 2025).
+- [Generate Series Empty](rules/correctness-generate-series-empty.md) `silentscan/correctness/generate-series-empty`<br>GENERATE\_SERIES whose constant step points away from the stop value returns no rows and raises no error (confirmed on SQL Server 2022 and 2025).
 - [Hash Of Varchar Compared With Nvarchar](rules/correctness-hash-of-varchar-compared-with-nvarchar.md) `silentscan/correctness/hash-of-varchar-compared-with-nvarchar`<br>Two HASHBYTES calls with the same algorithm are compared while one input is a narrow string and the other Unicode - equal text never produces equal hashes (oracle-confirmed on SQL Server 2022 and 2025).
 - [HASHBYTES Unknown Algorithm](rules/correctness-hashbytes-unknown-algorithm.md) `silentscan/correctness/hashbytes-unknown-algorithm`<br>HASHBYTES with an algorithm literal that is not one of MD2, MD4, MD5, SHA, SHA1, SHA2\_256 or SHA2\_512 - the function returns NULL with no error (oracle-confirmed on SQL Server 2022 and 2025 for SHA256, SHA2\_384 and SHA3\_256).
 - [Insert TOP Ignores ORDER BY](rules/correctness-insert-top-ignores-order-by.md) `silentscan/correctness/insert-top-ignores-order-by`<br>INSERT TOP (n) INTO t SELECT ... ORDER BY x puts the TOP on the INSERT, not on the SELECT, so the ORDER BY only orders the rows being fed in and does not choose which n rows are inserted - oracle-confirmed on SQL Server 2022 and 2025: the three largest keys are not the ones inserted, while INSERT INTO t SELECT TOP (3) ... ORDER BY inserts them.

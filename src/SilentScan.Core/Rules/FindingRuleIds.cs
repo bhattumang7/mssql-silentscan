@@ -177,6 +177,9 @@ public static class FindingRuleIds
     public const string ControlFlowRiskColonFractionReadAsMillisecondsRuleId = "silentscan/correctness/colon-fraction-read-as-milliseconds";
     public const string ControlFlowRiskDateDiffCountsUtcBoundariesRuleId = "silentscan/correctness/datediff-datetimeoffset-counts-utc-boundaries";
     public const string ControlFlowRiskNoExecSkipsRestOfModuleRuleId = "silentscan/correctness/set-noexec-skips-rest-of-module";
+    public const string ControlFlowRiskParseShiftsOffsetToHostTimeRuleId = "silentscan/write-loss/parse-offset-shifted";
+    public const string ControlFlowRiskDateBucketOffsetBucketsInUtcRuleId = "silentscan/correctness/date-bucket-offset-utc";
+    public const string ControlFlowRiskGenerateSeriesAlwaysEmptyRuleId = "silentscan/correctness/generate-series-empty";
     public const string ControlFlowRiskToDateTimeOffsetRelabelsRuleId = "silentscan/write-loss/todatetimeoffset-relabels-offset";
     public const string ControlFlowRiskEmptyStringComparedAsZeroRuleId = "silentscan/correctness/empty-string-compared-with-number-or-date";
     public const string ControlFlowRiskHashOfNarrowAndUnicodeTextComparedRuleId = "silentscan/correctness/hash-of-varchar-compared-with-nvarchar";
@@ -507,6 +510,9 @@ public static class FindingRuleIds
         ControlFlowRiskFindingKind.ToDateTimeOffsetRelabels => ControlFlowRiskToDateTimeOffsetRelabelsRuleId,
         ControlFlowRiskFindingKind.EmptyStringComparedAsZero => ControlFlowRiskEmptyStringComparedAsZeroRuleId,
         ControlFlowRiskFindingKind.NoExecSkipsRestOfModule => ControlFlowRiskNoExecSkipsRestOfModuleRuleId,
+        ControlFlowRiskFindingKind.ParseShiftsOffsetToHostTime => ControlFlowRiskParseShiftsOffsetToHostTimeRuleId,
+        ControlFlowRiskFindingKind.DateBucketOffsetBucketsInUtc => ControlFlowRiskDateBucketOffsetBucketsInUtcRuleId,
+        ControlFlowRiskFindingKind.GenerateSeriesAlwaysEmpty => ControlFlowRiskGenerateSeriesAlwaysEmptyRuleId,
         ControlFlowRiskFindingKind.HashOfNarrowAndUnicodeTextCompared => ControlFlowRiskHashOfNarrowAndUnicodeTextComparedRuleId,
         ControlFlowRiskFindingKind.RandSameForEveryRow => ControlFlowRiskRandSameForEveryRowRuleId,
         ControlFlowRiskFindingKind.TrailingSpaceSeparatorCutByLen => ControlFlowRiskTrailingSpaceSeparatorCutByLenRuleId,

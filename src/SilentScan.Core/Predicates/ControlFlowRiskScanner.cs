@@ -430,6 +430,25 @@ public static partial class ControlFlowRiskScanner
             }
         }
 
+        public void OnEnterGlobalFunctionTableReference(GlobalFunctionTableReference node, ModuleWalker walker)
+        {
+            if (!node.Name.Value.Equals("GENERATE_SERIES", StringComparison.OrdinalIgnoreCase)
+                || node.Parameters.Count != 3
+                || LiteralComparisonFolder.TryFoldToNumeric(node.Parameters[0]) is not { } start
+                || LiteralComparisonFolder.TryFoldToNumeric(node.Parameters[1]) is not { } stop
+                || LiteralComparisonFolder.TryFoldToNumeric(node.Parameters[2]) is not { } step
+                || !(start < stop && step < 0 || start > stop && step > 0))
+            {
+                return;
+            }
+
+            EmitRewritable(
+                ControlFlowRiskFindingKind.GenerateSeriesAlwaysEmpty, node,
+                "GENERATE_SERIES returns no rows when the step points away from the stop value.",
+                walker, node,
+                $"GENERATE_SERIES({GlobalReadAfterResetDetector.TextOf(node.Parameters[0], node.Parameters[0])}, {GlobalReadAfterResetDetector.TextOf(node.Parameters[1], node.Parameters[1])})");
+        }
+
         public void OnEnterSetTextSizeStatement(SetTextSizeStatement node, ModuleWalker walker)
         {
             if (LiteralComparisonFolder.TryFoldToNumeric(node.TextSize) is not { } value

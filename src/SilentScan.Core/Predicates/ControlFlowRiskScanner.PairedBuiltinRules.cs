@@ -1,3 +1,4 @@
+using SilentScan.Core.Rules;
 using System.Globalization;
 using System.Text.RegularExpressions;
 using Microsoft.SqlServer.TransactSql.ScriptDom;
@@ -11,11 +12,25 @@ public static partial class ControlFlowRiskScanner
 {
     internal sealed partial class Rule
     {
+        private static readonly HashSet<string> CalendarBucketParts = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "day", "dd", "d", "week", "wk", "ww", "month", "mm", "m", "quarter", "qq", "q", "year", "yy", "yyyy",
+        };
+
         private void InspectCoercedArgument(FunctionCall node, ModuleWalker walker)
         {
             var arguments = node.Parameters;
             switch (node.FunctionName.Value.ToUpperInvariant())
             {
+                case "DATE_BUCKET" when arguments.Count == 3
+                    && WriteLossClassifier.DatePartName(arguments[0]) is { } part && CalendarBucketParts.Contains(part)
+                    && TypeOf(arguments[2], walker) is { Category: SqlTypeCategory.DateTimeOffset }:
+                    EmitRewritable(
+                        ControlFlowRiskFindingKind.DateBucketOffsetBucketsInUtc, node,
+                        "DATE_BUCKET puts a datetimeoffset value into day or larger buckets by its UTC instant, so it can fall in the previous or next local day.",
+                        walker, node,
+                        $"DATE_BUCKET({GlobalReadAfterResetDetector.TextOf(arguments[0], arguments[0])}, {GlobalReadAfterResetDetector.TextOf(arguments[1], arguments[1])}, CAST({GlobalReadAfterResetDetector.TextOf(arguments[2], arguments[2])} AS DATETIME2))");
+                    break;
                 case "VECTORPROPERTY" when arguments.Count == 2
                     && UnwrapParens(arguments[1]) is StringLiteral property
                     && !property.Value.TrimEnd(' ').Equals("BaseType", StringComparison.OrdinalIgnoreCase)
@@ -646,6 +661,9 @@ public static partial class ControlFlowRiskScanner
                 GlobalReadAfterResetDetector.TextOf(xmlFor, xmlFor).TrimEnd() + ", TYPE");
         }
 
+        [System.Text.RegularExpressions.GeneratedRegex(@"\d\s*[+-]\d{2}:\d{2}\s*$")]
+        private static partial System.Text.RegularExpressions.Regex TrailingUtcOffsetRegex();
+
         private void InspectParsePitfalls(TSqlFragment node, ScalarExpression stringValue, DataTypeReference dataType, bool isTryParse, ModuleWalker walker)
         {
             if (UnwrapParens(stringValue) is not StringLiteral lit
@@ -656,6 +674,19 @@ public static partial class ControlFlowRiskScanner
 
             var valueText = GlobalReadAfterResetDetector.TextOf(stringValue, stringValue);
             var typeText = GlobalReadAfterResetDetector.TextOf(dataType, dataType);
+
+            if (target.Category is SqlTypeCategory.DateTime or SqlTypeCategory.DateTime2
+                && TrailingUtcOffsetRegex().IsMatch(lit.Value))
+            {
+                EmitRewritable(
+                    ControlFlowRiskFindingKind.ParseShiftsOffsetToHostTime,
+                    node,
+                    $"PARSE moves '{lit.Value}' to the server's own time zone and drops the offset, unlike CAST which keeps the written time.",
+                    walker,
+                    node,
+                    $"CAST({valueText} AS {typeText})");
+                return;
+            }
 
             if (isTryParse
                 && target.Category is SqlTypeCategory.Float or SqlTypeCategory.Real

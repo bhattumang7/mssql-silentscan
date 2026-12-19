@@ -141,6 +141,12 @@ public enum ControlFlowRiskFindingKind
     BulkInsertSkipsConstraints,
     DateDiffCountsUtcBoundaries,
     NoExecSkipsRestOfModule,
+
+    ParseShiftsOffsetToHostTime,
+
+    DateBucketOffsetBucketsInUtc,
+
+    GenerateSeriesAlwaysEmpty,
 }
 
 public sealed record ControlFlowRiskFinding(
