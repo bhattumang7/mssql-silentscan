@@ -200,6 +200,10 @@ public static class FindingRuleIds
     public const string ControlFlowRiskJsonModifyNativeNullPathRuleId = "silentscan/correctness/json-modify-native-null-path";
     public const string ControlFlowRiskStringAggNullSeparatorRuleId = "silentscan/correctness/string-agg-null-separator";
     public const string ControlFlowRiskNcharLoneSurrogateRuleId = "silentscan/correctness/nchar-lone-surrogate";
+    public const string ControlFlowRiskRegexpReplaceEmptyPatternRuleId = "silentscan/correctness/regexp-replace-empty-pattern";
+    public const string ControlFlowRiskRegexpLikeUnicodePatternOnVarCharRuleId = "silentscan/correctness/regexp-like-unicode-pattern-on-varchar";
+    public const string ControlFlowRiskStrNullDecimalAsZeroRuleId = "silentscan/correctness/str-null-decimal-as-zero";
+    public const string ControlFlowRiskFormatMessageNullArgAsTextRuleId = "silentscan/correctness/formatmessage-null-arg-as-text";
     public const string ControlFlowRiskQuotenameInvalidQuoteReturnsNullRuleId = "silentscan/correctness/quotename-invalid-quote-returns-null";
     public const string ControlFlowRiskChangeTrackingMaskNullArgsRuleId = "silentscan/correctness/change-tracking-mask-null-args";
     public const string ControlFlowRiskVerifySignedNullReturnsZeroRuleId = "silentscan/correctness/verifysigned-null-returns-zero";
@@ -506,6 +510,10 @@ public static class FindingRuleIds
         ControlFlowRiskFindingKind.JsonModifyNativeNullPath => ControlFlowRiskJsonModifyNativeNullPathRuleId,
         ControlFlowRiskFindingKind.StringAggNullSeparator => ControlFlowRiskStringAggNullSeparatorRuleId,
         ControlFlowRiskFindingKind.NcharLoneSurrogate => ControlFlowRiskNcharLoneSurrogateRuleId,
+        ControlFlowRiskFindingKind.RegexpReplaceEmptyPattern => ControlFlowRiskRegexpReplaceEmptyPatternRuleId,
+        ControlFlowRiskFindingKind.RegexpLikeUnicodePatternOnVarChar => ControlFlowRiskRegexpLikeUnicodePatternOnVarCharRuleId,
+        ControlFlowRiskFindingKind.StrNullDecimalAsZero => ControlFlowRiskStrNullDecimalAsZeroRuleId,
+        ControlFlowRiskFindingKind.FormatMessageNullArgAsText => ControlFlowRiskFormatMessageNullArgAsTextRuleId,
         ControlFlowRiskFindingKind.QuotenameInvalidQuoteReturnsNull => ControlFlowRiskQuotenameInvalidQuoteReturnsNullRuleId,
         ControlFlowRiskFindingKind.ChangeTrackingMaskNullArgs => ControlFlowRiskChangeTrackingMaskNullArgsRuleId,
         ControlFlowRiskFindingKind.VerifySignedNullReturnsZero => ControlFlowRiskVerifySignedNullReturnsZeroRuleId,

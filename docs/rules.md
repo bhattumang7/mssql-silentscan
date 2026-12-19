@@ -7,11 +7,11 @@ description: "Every SilentScan rule for SQL Server / T-SQL in 10 families: what 
 
 # SilentScan rules
 
-293 rules. 258 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
+297 rules. 262 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
 
 - [Conversions &amp; silent write loss](#conversions) (64)
 - [Sargability &amp; index shape](#sargability) (23)
-- [Silently wrong results](#wrong-results) (86)
+- [Silently wrong results](#wrong-results) (90)
 - [Predicates &amp; parameters](#predicates) (15)
 - [Plan shape &amp; parallelism](#plan-shape) (34)
 - [Control flow &amp; transactions](#control-flow) (9)
@@ -154,7 +154,7 @@ Function-wrapped columns, leading-wildcard LIKE, column arithmetic, composite-in
 
 <a id="wrong-results"></a>
 
-## Silently wrong results (86 rules)
+## Silently wrong results (90 rules)
 
 Queries that run without an error and return the wrong rows or values: NOT IN over a nullable subquery, a subquery column bound to the outer query, = NULL, an outer join collapsed by its own predicate.
 
@@ -187,6 +187,7 @@ Queries that run without an error and return the wrong rows or values: NOT IN ov
 - [Float To Decimal Digits](rules/correctness-float-to-decimal-digits.md) `silentscan/correctness/float-to-decimal-digits`<br>A FLOAT or REAL value is converted to DECIMAL or NUMERIC with a precision of 18 or more.
 - [For XML Missing Type](rules/correctness-for-xml-missing-type.md) `silentscan/correctness/for-xml-missing-type`<br>Nested FOR XML without TYPE returns NVARCHAR(MAX) instead of XML, silently entity-encoding markup in the outer FOR XML query (oracle-confirmed on SQL Server 2022 and 2025).
 - [FORMAT Returns NULL](rules/correctness-format-returns-null.md) `silentscan/correctness/format-returns-null`<br>FORMAT with a literal format string that is not valid for the value type - the result is NULL with no error (oracle-confirmed on SQL Server 2022 and 2025: an unescaped separator on TIME, D on a decimal, R on an integer).
+- [FORMATMESSAGE NULL Arg As Text](rules/correctness-formatmessage-null-arg-as-text.md) `silentscan/correctness/formatmessage-null-arg-as-text`<br>FORMATMESSAGE() with a %s placeholder and a NULL argument silently formats the literal text '(null)' instead of returning NULL (oracle-confirmed on SQL Server 2022 and 2025).
 - [Hash Of Varchar Compared With Nvarchar](rules/correctness-hash-of-varchar-compared-with-nvarchar.md) `silentscan/correctness/hash-of-varchar-compared-with-nvarchar`<br>Two HASHBYTES calls with the same algorithm are compared while one input is a narrow string and the other Unicode - equal text never produces equal hashes (oracle-confirmed on SQL Server 2022 and 2025).
 - [HASHBYTES Unknown Algorithm](rules/correctness-hashbytes-unknown-algorithm.md) `silentscan/correctness/hashbytes-unknown-algorithm`<br>HASHBYTES with an algorithm literal that is not one of MD2, MD4, MD5, SHA, SHA1, SHA2\_256 or SHA2\_512 - the function returns NULL with no error (oracle-confirmed on SQL Server 2022 and 2025 for SHA256, SHA2\_384 and SHA3\_256).
 - [Insert TOP Ignores ORDER BY](rules/correctness-insert-top-ignores-order-by.md) `silentscan/correctness/insert-top-ignores-order-by`<br>INSERT TOP (n) INTO t SELECT ... ORDER BY x puts the TOP on the INSERT, not on the SELECT, so the ORDER BY only orders the rows being fed in and does not choose which n rows are inserted - oracle-confirmed on SQL Server 2022 and 2025: the three largest keys are not the ones inserted, while INSERT INTO t SELECT TOP (3) ... ORDER BY inserts them.
@@ -210,6 +211,8 @@ Queries that run without an error and return the wrong rows or values: NOT IN ov
 - [RAND Same For Every Row](rules/correctness-rand-same-for-every-row.md) `silentscan/correctness/rand-same-for-every-row`<br>RAND() with no argument, or one that does not change per row, is computed once per query, so ORDER BY RAND() does not shuffle and rows of a multi-row SELECT or UPDATE share one value (oracle-confirmed on SQL Server 2022 and 2025).
 - [RAND Seeded By Row Value](rules/correctness-rand-seeded-by-row-value.md) `silentscan/correctness/rand-seeded-by-row-value`<br>RAND seeded with an integer column or ROW\_NUMBER - nearby seeds give nearby results in the same order, so the values rise with the seed instead of being random (oracle-confirmed on SQL Server 2022 and 2025: RAND(1) to RAND(4) increase in equal small steps).
 - [REGEXP Instr NULL Option](rules/correctness-regexp-instr-null-option.md) `silentscan/correctness/regexp-instr-null-option`<br>REGEXP\_INSTR(..., NULL) treats the NULL return\_option argument as 0 and returns the match start position instead of NULL (oracle-confirmed on SQL Server 2025).
+- [REGEXP LIKE Unicode Pattern On Varchar](rules/correctness-regexp-like-unicode-pattern-on-varchar.md) `silentscan/correctness/regexp-like-unicode-pattern-on-varchar`<br>REGEXP\_LIKE(varchar\_expr, N'pattern') converts the Unicode pattern to non-Unicode VARCHAR, turning unrepresentable characters into '?' (the regex optional quantifier) and silently matching wrong rows (oracle-confirmed on SQL Server 2025).
+- [REGEXP\_REPLACE Empty Pattern](rules/correctness-regexp-replace-empty-pattern.md) `silentscan/correctness/regexp-replace-empty-pattern`<br>REGEXP\_REPLACE(text, '', replacement) silently leaves the input unchanged instead of inserting replacement at empty positions (oracle-confirmed on SQL Server 2025).
 - [Reverse Splits Surrogates](rules/correctness-reverse-splits-surrogates.md) `silentscan/correctness/reverse-splits-surrogates`<br>REVERSE() on NVARCHAR without an \_SC collation reverses UTF-16 code units individually, splitting surrogate pairs (oracle-confirmed on SQL Server 2022 and 2025).
 - [Round Fractional Function](rules/correctness-round-fractional-function.md) `silentscan/correctness/round-fractional-function`<br>ROUND(expression, length, function) silently truncates a fractional third argument toward zero, so values like 0.9 become 0 (round) instead of 1 (truncate) (oracle-confirmed on SQL Server 2022 and 2025).
 - [Round NULL Function Ignored](rules/correctness-round-null-function-ignored.md) `silentscan/correctness/round-null-function-ignored`<br>ROUND(expression, length, NULL) treats the NULL third argument as 0 and rounds instead of returning NULL (oracle-confirmed on SQL Server 2022 and 2025).
@@ -218,6 +221,7 @@ Queries that run without an error and return the wrong rows or values: NOT IN ov
 - [Set Rowcount Without ORDER BY](rules/correctness-set-rowcount-without-order-by.md) `silentscan/correctness/set-rowcount-without-order-by`<br>While SET ROWCOUNT n is in effect, a SELECT without ORDER BY returns n rows that SQL Server does not guarantee - like TOP (n) without ORDER BY, but with nothing on the SELECT to show it - oracle-confirmed on SQL Server 2022 and 2025.
 - [Smallmoney Product Sign](rules/correctness-smallmoney-product-sign.md) `silentscan/correctness/smallmoney-product-sign`<br>Two SMALLMONEY values are multiplied.
 - [Soundex Algorithm Change](rules/correctness-soundex-algorithm-change.md) `silentscan/correctness/soundex-algorithm-change`<br>SOUNDEX is called on a string constant whose code differs between compatibility level 100 and level 110+.
+- [STR NULL Decimal As Zero](rules/correctness-str-null-decimal-as-zero.md) `silentscan/correctness/str-null-decimal-as-zero`<br>STR(number, length, NULL) silently treats a NULL decimal argument as 0 and returns a rounded string instead of NULL (oracle-confirmed on SQL Server 2022 and 2025).
 - [STR Out Of Range Returns NULL](rules/correctness-str-out-of-range-returns-null.md) `silentscan/correctness/str-out-of-range-returns-null`<br>STR() silently returns NULL when length is &lt;= 0, length &gt; 8000, or decimal &lt; 0 instead of raising an error or formatting (oracle-confirmed on SQL Server 2022 and 2025).
 - [STRING\_AGG NULL Separator](rules/correctness-string-agg-null-separator.md) `silentscan/correctness/string-agg-null-separator`<br>STRING\_AGG(expression, NULL) silently concatenates values with an empty separator instead of returning NULL (oracle-confirmed on SQL Server 2022 and 2025).
 - [String Function NULL For Literal Argument](rules/correctness-string-function-null-for-literal-argument.md) `silentscan/correctness/string-function-null-for-literal-argument`<br>SPACE or REPLICATE with a negative literal count, or STUFF with a literal start below 1, a literal start past the end of its input, or a negative literal length - the call returns NULL with no error (oracle-confirmed on SQL Server 2022 and 2025).

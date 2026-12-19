@@ -326,4 +326,56 @@ internal static class PairedBuiltinRulesDocs
                 CompliantSql: "SELECT NCHAR(65533);",
                 CompliantExplanation: "Produces the valid replacement character U+FFFD."),
         ]);
+
+    public static RuleDocContent RegexpReplaceEmptyPattern { get; } = new(
+        WhyItMatters: "REGEXP_REPLACE() with an empty string pattern silently returns the input unchanged instead of inserting the replacement.",
+        HowToFixIt: "Use a non-empty pattern or CONCAT/STUFF explicitly.",
+        Examples:
+        [
+            new RuleDocExample(
+                Title: "RegexpReplaceEmptyPattern",
+                NoncompliantSql: "SELECT REGEXP_REPLACE('abc', '', 'X');",
+                NoncompliantExplanation: "Silently returns 'abc'.",
+                CompliantSql: "SELECT CONCAT('X', 'abc');",
+                CompliantExplanation: "Performs the insertion explicitly."),
+        ]);
+
+    public static RuleDocContent RegexpLikeUnicodePatternOnVarChar { get; } = new(
+        WhyItMatters: "REGEXP_LIKE converts a Unicode pattern to non-Unicode VARCHAR when the input text is non-MAX VARCHAR/CHAR, turning unrepresentable characters into regex '?' quantifiers.",
+        HowToFixIt: "Cast the input text to NVARCHAR(MAX) so the pattern is evaluated as Unicode.",
+        Examples:
+        [
+            new RuleDocExample(
+                Title: "RegexpLikeUnicodePatternOnVarChar",
+                NoncompliantSql: "SELECT CASE WHEN REGEXP_LIKE(CAST('' AS VARCHAR(20)), N'^a中') THEN 1 ELSE 0 END;",
+                NoncompliantExplanation: "Converts N'^a中' to '^a?' and matches the empty string.",
+                CompliantSql: "SELECT CASE WHEN REGEXP_LIKE(CAST(CAST('' AS VARCHAR(20)) AS NVARCHAR(MAX)), N'^a中') THEN 1 ELSE 0 END;",
+                CompliantExplanation: "Preserves Unicode in the pattern and does not match ''."),
+        ]);
+
+    public static RuleDocContent StrNullDecimalAsZero { get; } = new(
+        WhyItMatters: "STR(number, length, NULL) treats a NULL decimal count as 0 and returns a formatted integer instead of NULL.",
+        HowToFixIt: "Guard NULL decimal arguments or return CAST(NULL AS VARCHAR(8000)).",
+        Examples:
+        [
+            new RuleDocExample(
+                Title: "StrNullDecimalAsZero",
+                NoncompliantSql: "SELECT STR(1.5, 5, NULL);",
+                NoncompliantExplanation: "Returns '    2' instead of NULL.",
+                CompliantSql: "SELECT CAST(NULL AS VARCHAR(8000));",
+                CompliantExplanation: "Preserves NULL semantics."),
+        ]);
+
+    public static RuleDocContent FormatMessageNullArgAsText { get; } = new(
+        WhyItMatters: "FORMATMESSAGE() substitutes the literal text '(null)' for NULL arguments in %s placeholders instead of returning NULL.",
+        HowToFixIt: "Guard NULL arguments before calling FORMATMESSAGE().",
+        Examples:
+        [
+            new RuleDocExample(
+                Title: "FormatMessageNullArgAsText",
+                NoncompliantSql: "SELECT FORMATMESSAGE('val=%s', CAST(NULL AS VARCHAR(10)));",
+                NoncompliantExplanation: "Returns 'val=(null)' instead of NULL.",
+                CompliantSql: "SELECT CAST(NULL AS NVARCHAR(MAX));",
+                CompliantExplanation: "Preserves NULL semantics."),
+        ]);
 }

@@ -250,6 +250,44 @@ public static partial class ControlFlowRiskScanner
                     node,
                     "NCHAR(65533)");
             }
+            else if (name.Equals("REGEXP_REPLACE", StringComparison.OrdinalIgnoreCase)
+                && node.Parameters.Count >= 3
+                && UnwrapParens(node.Parameters[1]) is StringLiteral { Value: "" })
+            {
+                EmitRewritable(
+                    ControlFlowRiskFindingKind.RegexpReplaceEmptyPattern,
+                    node,
+                    "REGEXP_REPLACE() with an empty pattern silently returns the input unchanged.",
+                    walker,
+                    node,
+                    $"CONCAT({GlobalReadAfterResetDetector.TextOf(node.Parameters[2], node.Parameters[2])}, {GlobalReadAfterResetDetector.TextOf(node.Parameters[0], node.Parameters[0])})");
+            }
+            else if (name.Equals("STR", StringComparison.OrdinalIgnoreCase)
+                && node.Parameters.Count == 3
+                && UnwrapParens(node.Parameters[2]) is NullLiteral)
+            {
+                EmitRewritable(
+                    ControlFlowRiskFindingKind.StrNullDecimalAsZero,
+                    node,
+                    "STR(number, length, NULL) silently treats the NULL decimal argument as 0 instead of returning NULL.",
+                    walker,
+                    node,
+                    "CAST(NULL AS VARCHAR(8000))");
+            }
+            else if (name.Equals("FORMATMESSAGE", StringComparison.OrdinalIgnoreCase)
+                && node.Parameters.Count >= 2
+                && UnwrapParens(node.Parameters[0]) is StringLiteral { Value: var fmt }
+                && fmt.Contains("%s", StringComparison.Ordinal)
+                && node.Parameters.Skip(1).Any(IsNullOrTypedNull))
+            {
+                EmitRewritable(
+                    ControlFlowRiskFindingKind.FormatMessageNullArgAsText,
+                    node,
+                    "FORMATMESSAGE() substitutes literal '(null)' for NULL arguments in %s placeholders instead of returning NULL.",
+                    walker,
+                    node,
+                    "CAST(NULL AS NVARCHAR(MAX))");
+            }
         }
 
         private bool IsTypedNullOfCategory(ScalarExpression expression, SqlTypeCategory category) =>
@@ -278,6 +316,37 @@ public static partial class ControlFlowRiskScanner
                 ConvertCall convert => SqlTypeReferenceResolver.Resolve(convert.DataType, null, catalog.TypeAliases)?.Category == SqlTypeCategory.Json,
                 _ => false,
             };
+
+        public void OnEnterRegexpLikePredicate(RegexpLikePredicate node, ModuleWalker walker)
+        {
+            if (UnwrapParens(node.Pattern) is not StringLiteral { IsNational: true, Value: var pattern }
+                || !pattern.Any(c => c > 0xFF))
+            {
+                return;
+            }
+
+            var text = UnwrapParens(node.Text);
+            var textType = text switch
+            {
+                CastCall cast => SqlTypeReferenceResolver.Resolve(cast.DataType, null, catalog.TypeAliases),
+                ConvertCall convert => SqlTypeReferenceResolver.Resolve(convert.DataType, null, catalog.TypeAliases),
+                ColumnReferenceExpression col => walker.ResolveCatalogColumn(col, walker.CurrentScopeChain())?.Column.Type,
+                _ => null,
+            };
+            if (textType is not { Category: SqlTypeCategory.Char or SqlTypeCategory.VarChar, IsMax: false }
+                || textType.Collation?.IsUtf8 == true)
+            {
+                return;
+            }
+
+            EmitRewritable(
+                ControlFlowRiskFindingKind.RegexpLikeUnicodePatternOnVarChar,
+                node,
+                "REGEXP_LIKE() converts the Unicode pattern to non-Unicode VARCHAR, turning unrepresentable characters into '?' quantifiers.",
+                walker,
+                node.Text,
+                $"CAST({GlobalReadAfterResetDetector.TextOf(node.Text, node.Text)} AS NVARCHAR(MAX))");
+        }
 
         private static bool IsNonIntegerNumericLiteral(ScalarExpression expression, out string literalText)
         {

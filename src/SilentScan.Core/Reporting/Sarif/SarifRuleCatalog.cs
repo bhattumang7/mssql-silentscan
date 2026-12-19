@@ -165,6 +165,10 @@ public static class SarifRuleCatalog
     public const string ControlFlowRiskJsonModifyNativeNullPathRuleId = FindingRuleIds.ControlFlowRiskJsonModifyNativeNullPathRuleId;
     public const string ControlFlowRiskStringAggNullSeparatorRuleId = FindingRuleIds.ControlFlowRiskStringAggNullSeparatorRuleId;
     public const string ControlFlowRiskNcharLoneSurrogateRuleId = FindingRuleIds.ControlFlowRiskNcharLoneSurrogateRuleId;
+    public const string ControlFlowRiskRegexpReplaceEmptyPatternRuleId = FindingRuleIds.ControlFlowRiskRegexpReplaceEmptyPatternRuleId;
+    public const string ControlFlowRiskRegexpLikeUnicodePatternOnVarCharRuleId = FindingRuleIds.ControlFlowRiskRegexpLikeUnicodePatternOnVarCharRuleId;
+    public const string ControlFlowRiskStrNullDecimalAsZeroRuleId = FindingRuleIds.ControlFlowRiskStrNullDecimalAsZeroRuleId;
+    public const string ControlFlowRiskFormatMessageNullArgAsTextRuleId = FindingRuleIds.ControlFlowRiskFormatMessageNullArgAsTextRuleId;
     public const string ControlFlowRiskQuotenameInvalidQuoteReturnsNullRuleId = FindingRuleIds.ControlFlowRiskQuotenameInvalidQuoteReturnsNullRuleId;
     public const string ControlFlowRiskChangeTrackingMaskNullArgsRuleId = FindingRuleIds.ControlFlowRiskChangeTrackingMaskNullArgsRuleId;
     public const string ControlFlowRiskVerifySignedNullReturnsZeroRuleId = FindingRuleIds.ControlFlowRiskVerifySignedNullReturnsZeroRuleId;
