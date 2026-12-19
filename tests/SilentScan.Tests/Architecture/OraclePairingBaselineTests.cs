@@ -2,7 +2,7 @@ namespace SilentScan.Tests.Architecture;
 
 public sealed class OraclePairingBaselineTests
 {
-    private const int MaxUnpairedRules = 70;
+    private const int MaxUnpairedRules = 69;
 
     private static string BaselinePath()
     {

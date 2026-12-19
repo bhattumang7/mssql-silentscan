@@ -13,7 +13,7 @@ A medium-confidence or low-confidence finding of this same rule links here too -
 
 ## Why is this an issue?
 
-A window function's OVER clause has an ORDER BY but no explicit frame clause at all - T-SQL silently defaults this to RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW, oracle-confirmed to carry the identical measured cost as an explicit RANGE frame, invisible in the source text.
+A window function's OVER clause has an ORDER BY but no explicit frame clause at all - T-SQL silently defaults this to RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW, oracle-confirmed to carry the identical measured cost as an explicit RANGE frame, invisible in the source text. Fires when ORDER BY with no frame clause on a frame-capable function. Never fires when an explicit ROWS frame within the in-memory limit.
 
 A window function's `OVER` clause can carry an `ORDER BY` with no frame clause at all - no `ROWS`/`RANGE` keyword anywhere in the source text. T-SQL doesn't leave this undefined: it silently defaults to `RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`, the exact same mechanism (and, oracle-confirmed, the exact same measured cost) as writing that `RANGE` frame explicitly. Nothing in the query text says RANGE at all - a reader has to already know T-SQL's own default-frame rule to realize the more expensive path is the one actually running.
 

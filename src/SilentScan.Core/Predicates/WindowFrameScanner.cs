@@ -103,8 +103,7 @@ public static class WindowFrameScanner
                     && unframed.Contains(name.Value)
                     && !FrameIncapableFunctions.Contains(call.FunctionName?.Value ?? string.Empty))
                 {
-                    Findings.Add(new WindowFrameFinding(
-                        WindowFrameFindingKind.ImplicitDefaultRangeFrame, sourcePath, over.StartLine, over.StartColumn));
+                    AddImplicit(over, walker, $"OVER ({name.Value} ROWS UNBOUNDED PRECEDING)");
                 }
             }
         }
@@ -160,6 +159,13 @@ public static class WindowFrameScanner
                 ? offset
                 : 0;
 
+        private void AddImplicit(OverClause over, ModuleWalker walker, string replacement) =>
+            Findings.Add(new WindowFrameFinding(
+                WindowFrameFindingKind.ImplicitDefaultRangeFrame, sourcePath, over.StartLine, over.StartColumn,
+                RewritableFragmentText: TextOf(over),
+                FragmentOffsetInModule: walker.OffsetInCurrentModule(over),
+                ReplacementFragmentText: replacement));
+
         private void Add(WindowFrameFindingKind kind, WindowFrameClause frame, ModuleWalker walker, string replacement) =>
             Findings.Add(new WindowFrameFinding(
                 kind, sourcePath, frame.StartLine, frame.StartColumn,
@@ -194,8 +200,8 @@ public static class WindowFrameScanner
 
             if (overClause.WindowFrameClause is null)
             {
-                Findings.Add(new WindowFrameFinding(
-                    WindowFrameFindingKind.ImplicitDefaultRangeFrame, sourcePath, overClause.StartLine, overClause.StartColumn));
+                var text = TextOf(overClause);
+                AddImplicit(overClause, walker, text[..^1] + " ROWS UNBOUNDED PRECEDING)");
             }
         }
 
