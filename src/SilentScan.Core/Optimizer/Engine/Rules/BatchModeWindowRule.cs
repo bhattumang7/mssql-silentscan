@@ -21,6 +21,7 @@ public sealed class BatchModeWindowRule : IEngineRule
         && expr.ChildGroupIds.Count == 1
         && context.CeOptions.EffectiveCompatibilityLevel >= 130
         && (!seq.HasFramingClause || seq.IsWindowAggregate)
+        && !seq.HasMinMaxOverStringOrBinary
         && ((context.CostContext.ColumnstoreBatchModeEnabled && HasColumnstoreSource(context.Memo.GetGroup(expr.ChildGroupIds[0])))
             || (context.CostContext.BatchModeEnabled
                 && context.CeOptions.EffectiveCompatibilityLevel >= 150

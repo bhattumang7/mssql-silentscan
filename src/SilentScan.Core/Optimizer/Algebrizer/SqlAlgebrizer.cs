@@ -519,7 +519,8 @@ public static class SqlAlgebrizer
                 IsWindowAggregate: !isRanking,
                 HasFramingClause: hasFrame,
                 IsRowNumber: isRowNumber,
-                AggInputCols: winAggInputs.IsEmpty ? null : EquatableList.From(winAggInputs.ToList()));
+                AggInputCols: winAggInputs.IsEmpty ? null : EquatableList.From(winAggInputs.ToList()),
+                HasMinMaxOverStringOrBinary: IsMinMaxOverStringOrBinary(winCall, ctx, scope));
         }
 
         var (projectedOp, projScope, projCols) = BindProjection(current, spec.SelectElements, ctx, scope);
@@ -1566,13 +1567,15 @@ public static class SqlAlgebrizer
         }
 
         havingExpr?.Accept(collector);
-        return collector.Functions.Any(fn =>
-            (fn.FunctionName.Value.Equals("MIN", StringComparison.OrdinalIgnoreCase)
-                || fn.FunctionName.Value.Equals("MAX", StringComparison.OrdinalIgnoreCase))
-            && fn.Parameters is [var argument]
-            && ScalarTypeBinder.InferType(BindScalar(argument, ctx, scope), ctx.ColRefs, ctx.Catalog) is { } type
-            && (type.IsStringFamily || type.IsBinaryFamily));
+        return collector.Functions.Any(fn => IsMinMaxOverStringOrBinary(fn, ctx, scope));
     }
+
+    private static bool IsMinMaxOverStringOrBinary(FunctionCall fn, AlgebrizerContext ctx, BindScope scope) =>
+        (fn.FunctionName.Value.Equals("MIN", StringComparison.OrdinalIgnoreCase)
+            || fn.FunctionName.Value.Equals("MAX", StringComparison.OrdinalIgnoreCase))
+        && fn.Parameters is [var argument]
+        && ScalarTypeBinder.InferType(BindScalar(argument, ctx, scope), ctx.ColRefs, ctx.Catalog) is { } type
+        && (type.IsStringFamily || type.IsBinaryFamily);
 
     private static List<ColRefId> CollectAggregateInputCols(
         IList<SelectElement> elements,

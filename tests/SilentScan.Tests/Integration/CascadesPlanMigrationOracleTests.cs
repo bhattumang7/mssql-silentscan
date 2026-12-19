@@ -2513,6 +2513,7 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
     [Theory]
     [InlineData("SELECT Grp, MAX(Label) FROM dbo.BatchTextFact GROUP BY Grp OPTION (MAXDOP 4);")]
     [InlineData("SELECT Grp, MIN(Code) FROM dbo.BatchTextFact GROUP BY Grp OPTION (MAXDOP 4);")]
+    [InlineData("SELECT Grp, MIN(Label) OVER (PARTITION BY Grp) FROM dbo.BatchTextFact OPTION (MAXDOP 4);")]
     public async Task BatchModeOnRowstore_MinMaxOverStringOrBinaryStaysInRowMode_MatchSqlServer(string sql)
     {
         await new ScriptDeployer(Options).DeployAsync(
@@ -2550,7 +2551,7 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
     }
 
     private static bool HasBatchModeAggregate(PhysicalPlanNode node) =>
-        (node.IsBatchMode && node.Kind == PhysicalOperatorKind.HashAggregate) || node.Children.Any(HasBatchModeAggregate);
+        (node.IsBatchMode && node.Kind is PhysicalOperatorKind.HashAggregate or PhysicalOperatorKind.WindowAggregate) || node.Children.Any(HasBatchModeAggregate);
 
     private static async Task<bool> HasBatchModeAggregateAtCompatAsync(string connectionString, string sql, int compatibilityLevel)
     {

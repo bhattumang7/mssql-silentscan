@@ -74,7 +74,8 @@ public sealed record RelSequenceProject(
     bool IsWindowAggregate = false,
     bool HasFramingClause = false,
     bool IsRowNumber = false,
-    EquatableList<ColRefId>? AggInputCols = null) : RelOp;
+    EquatableList<ColRefId>? AggInputCols = null,
+    bool HasMinMaxOverStringOrBinary = false) : RelOp;
 
 public sealed record RelTop(
     RelOp Child,
