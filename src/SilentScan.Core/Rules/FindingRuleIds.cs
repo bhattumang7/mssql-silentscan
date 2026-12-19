@@ -196,6 +196,10 @@ public static class FindingRuleIds
     public const string ControlFlowRiskRegexpInstrNullOptionRuleId = "silentscan/correctness/regexp-instr-null-option";
     public const string ControlFlowRiskDateBucketFractionalWidthRuleId = "silentscan/correctness/date-bucket-fractional-width";
     public const string ControlFlowRiskRoundFractionalFunctionRuleId = "silentscan/correctness/round-fractional-function";
+    public const string ControlFlowRiskPatindexNullTextReturnsZeroRuleId = "silentscan/correctness/patindex-null-text-returns-zero";
+    public const string ControlFlowRiskJsonModifyNativeNullPathRuleId = "silentscan/correctness/json-modify-native-null-path";
+    public const string ControlFlowRiskStringAggNullSeparatorRuleId = "silentscan/correctness/string-agg-null-separator";
+    public const string ControlFlowRiskNcharLoneSurrogateRuleId = "silentscan/correctness/nchar-lone-surrogate";
     public const string ControlFlowRiskQuotenameInvalidQuoteReturnsNullRuleId = "silentscan/correctness/quotename-invalid-quote-returns-null";
     public const string ControlFlowRiskChangeTrackingMaskNullArgsRuleId = "silentscan/correctness/change-tracking-mask-null-args";
     public const string ControlFlowRiskVerifySignedNullReturnsZeroRuleId = "silentscan/correctness/verifysigned-null-returns-zero";
@@ -498,6 +502,10 @@ public static class FindingRuleIds
         ControlFlowRiskFindingKind.RegexpInstrNullOption => ControlFlowRiskRegexpInstrNullOptionRuleId,
         ControlFlowRiskFindingKind.DateBucketFractionalWidth => ControlFlowRiskDateBucketFractionalWidthRuleId,
         ControlFlowRiskFindingKind.RoundFractionalFunction => ControlFlowRiskRoundFractionalFunctionRuleId,
+        ControlFlowRiskFindingKind.PatindexNullTextReturnsZero => ControlFlowRiskPatindexNullTextReturnsZeroRuleId,
+        ControlFlowRiskFindingKind.JsonModifyNativeNullPath => ControlFlowRiskJsonModifyNativeNullPathRuleId,
+        ControlFlowRiskFindingKind.StringAggNullSeparator => ControlFlowRiskStringAggNullSeparatorRuleId,
+        ControlFlowRiskFindingKind.NcharLoneSurrogate => ControlFlowRiskNcharLoneSurrogateRuleId,
         ControlFlowRiskFindingKind.QuotenameInvalidQuoteReturnsNull => ControlFlowRiskQuotenameInvalidQuoteReturnsNullRuleId,
         ControlFlowRiskFindingKind.ChangeTrackingMaskNullArgs => ControlFlowRiskChangeTrackingMaskNullArgsRuleId,
         ControlFlowRiskFindingKind.VerifySignedNullReturnsZero => ControlFlowRiskVerifySignedNullReturnsZeroRuleId,

@@ -274,4 +274,56 @@ internal static class PairedBuiltinRulesDocs
                 CompliantSql: "SELECT ROUND(12.39, 1, CAST(ROUND(CAST(0.9 AS DECIMAL(38, 10)), 0) AS INT));",
                 CompliantExplanation: "Rounds the mode flag explicitly."),
         ]);
+
+    public static RuleDocContent PatindexNullTextReturnsZero { get; } = new(
+        WhyItMatters: "PATINDEX(pattern, CAST(NULL AS TEXT)) silently returns 0 instead of NULL, unlike NTEXT and VARCHAR(MAX).",
+        HowToFixIt: "Avoid legacy TEXT or guard NULL values explicitly.",
+        Examples:
+        [
+            new RuleDocExample(
+                Title: "PatindexNullTextReturnsZero",
+                NoncompliantSql: "SELECT PATINDEX('%a%', CAST(NULL AS TEXT));",
+                NoncompliantExplanation: "Silently returns 0 instead of NULL.",
+                CompliantSql: "SELECT CAST(NULL AS INT);",
+                CompliantExplanation: "Preserves NULL semantics."),
+        ]);
+
+    public static RuleDocContent JsonModifyNativeNullPath { get; } = new(
+        WhyItMatters: "JSON_MODIFY on a native JSON value with a NULL path silently returns the unchanged JSON document instead of NULL.",
+        HowToFixIt: "Guard NULL paths explicitly before calling JSON_MODIFY.",
+        Examples:
+        [
+            new RuleDocExample(
+                Title: "JsonModifyNativeNullPath",
+                NoncompliantSql: "SELECT JSON_MODIFY(CAST('{\"a\":1}' AS JSON), CAST(NULL AS NVARCHAR(20)), 2);",
+                NoncompliantExplanation: "Returns {\"a\":1} instead of NULL.",
+                CompliantSql: "SELECT CAST(NULL AS JSON);",
+                CompliantExplanation: "Preserves NULL semantics."),
+        ]);
+
+    public static RuleDocContent StringAggNullSeparator { get; } = new(
+        WhyItMatters: "STRING_AGG treats a NULL separator as an empty string and concatenates all values instead of propagating NULL.",
+        HowToFixIt: "Pass '' explicitly if empty concatenation is desired, or guard NULL separators.",
+        Examples:
+        [
+            new RuleDocExample(
+                Title: "StringAggNullSeparator",
+                NoncompliantSql: "SELECT STRING_AGG(v, CAST(NULL AS VARCHAR(10))) FROM (VALUES ('a'), ('b')) AS t(v);",
+                NoncompliantExplanation: "Returns 'ab' instead of NULL.",
+                CompliantSql: "SELECT CAST(NULL AS VARCHAR(MAX));",
+                CompliantExplanation: "Preserves NULL semantics."),
+        ]);
+
+    public static RuleDocContent NcharLoneSurrogate { get; } = new(
+        WhyItMatters: "NCHAR() accepts code points 55296..57343 (0xD800..0xDFFF), producing an unpaired UTF-16 surrogate half.",
+        HowToFixIt: "Pass a valid Unicode scalar value outside 0xD800..0xDFFF or use NCHAR(65533).",
+        Examples:
+        [
+            new RuleDocExample(
+                Title: "NcharLoneSurrogate",
+                NoncompliantSql: "SELECT NCHAR(55296);",
+                NoncompliantExplanation: "Produces an unpaired UTF-16 high surrogate.",
+                CompliantSql: "SELECT NCHAR(65533);",
+                CompliantExplanation: "Produces the valid replacement character U+FFFD."),
+        ]);
 }

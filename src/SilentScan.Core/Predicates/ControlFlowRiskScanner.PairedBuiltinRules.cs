@@ -199,7 +199,85 @@ public static partial class ControlFlowRiskScanner
                     node,
                     "CAST(NULL AS INT)");
             }
+            else if (name.Equals("PATINDEX", StringComparison.OrdinalIgnoreCase)
+                && node.Parameters.Count == 2
+                && IsTypedNullOfCategory(node.Parameters[1], SqlTypeCategory.Text))
+            {
+                EmitRewritable(
+                    ControlFlowRiskFindingKind.PatindexNullTextReturnsZero,
+                    node,
+                    "PATINDEX(pattern, CAST(NULL AS TEXT)) silently returns 0 instead of NULL.",
+                    walker,
+                    node,
+                    "CAST(NULL AS INT)");
+            }
+            else if (name.Equals("JSON_MODIFY", StringComparison.OrdinalIgnoreCase)
+                && node.Parameters.Count == 3
+                && IsNativeJsonExpression(node.Parameters[0])
+                && IsNullOrTypedNull(node.Parameters[1]))
+            {
+                EmitRewritable(
+                    ControlFlowRiskFindingKind.JsonModifyNativeNullPath,
+                    node,
+                    "JSON_MODIFY() on native JSON with a NULL path silently returns the unchanged document instead of NULL.",
+                    walker,
+                    node,
+                    "CAST(NULL AS JSON)");
+            }
+            else if (name.Equals("STRING_AGG", StringComparison.OrdinalIgnoreCase)
+                && node.Parameters.Count == 2
+                && IsNullOrTypedNull(node.Parameters[1]))
+            {
+                EmitRewritable(
+                    ControlFlowRiskFindingKind.StringAggNullSeparator,
+                    node,
+                    "STRING_AGG() with a NULL separator silently concatenates values with an empty separator instead of returning NULL.",
+                    walker,
+                    node,
+                    "CAST(NULL AS NVARCHAR(MAX))");
+            }
+            else if (name.Equals("NCHAR", StringComparison.OrdinalIgnoreCase)
+                && node.Parameters.Count == 1
+                && UnwrapParens(node.Parameters[0]) is IntegerLiteral cpLiteral
+                && int.TryParse(cpLiteral.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var cp)
+                && cp is >= 0xD800 and <= 0xDFFF)
+            {
+                EmitRewritable(
+                    ControlFlowRiskFindingKind.NcharLoneSurrogate,
+                    node,
+                    $"NCHAR({cp}) produces an unpaired UTF-16 surrogate half.",
+                    walker,
+                    node,
+                    "NCHAR(65533)");
+            }
         }
+
+        private bool IsTypedNullOfCategory(ScalarExpression expression, SqlTypeCategory category) =>
+            UnwrapParens(expression) switch
+            {
+                CastCall cast when UnwrapParens(cast.Parameter) is NullLiteral =>
+                    SqlTypeReferenceResolver.Resolve(cast.DataType, null, catalog.TypeAliases)?.Category == category,
+                ConvertCall convert when UnwrapParens(convert.Parameter) is NullLiteral =>
+                    SqlTypeReferenceResolver.Resolve(convert.DataType, null, catalog.TypeAliases)?.Category == category,
+                _ => false,
+            };
+
+        private static bool IsNullOrTypedNull(ScalarExpression expression) =>
+            UnwrapParens(expression) switch
+            {
+                NullLiteral => true,
+                CastCall cast => UnwrapParens(cast.Parameter) is NullLiteral,
+                ConvertCall convert => UnwrapParens(convert.Parameter) is NullLiteral,
+                _ => false,
+            };
+
+        private bool IsNativeJsonExpression(ScalarExpression expression) =>
+            UnwrapParens(expression) switch
+            {
+                CastCall cast => SqlTypeReferenceResolver.Resolve(cast.DataType, null, catalog.TypeAliases)?.Category == SqlTypeCategory.Json,
+                ConvertCall convert => SqlTypeReferenceResolver.Resolve(convert.DataType, null, catalog.TypeAliases)?.Category == SqlTypeCategory.Json,
+                _ => false,
+            };
 
         private static bool IsNonIntegerNumericLiteral(ScalarExpression expression, out string literalText)
         {

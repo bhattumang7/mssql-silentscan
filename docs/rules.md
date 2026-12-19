@@ -7,11 +7,11 @@ description: "Every SilentScan rule for SQL Server / T-SQL in 10 families: what 
 
 # SilentScan rules
 
-289 rules. 254 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
+293 rules. 258 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
 
 - [Conversions &amp; silent write loss](#conversions) (64)
 - [Sargability &amp; index shape](#sargability) (23)
-- [Silently wrong results](#wrong-results) (82)
+- [Silently wrong results](#wrong-results) (86)
 - [Predicates &amp; parameters](#predicates) (15)
 - [Plan shape &amp; parallelism](#plan-shape) (34)
 - [Control flow &amp; transactions](#control-flow) (9)
@@ -154,7 +154,7 @@ Function-wrapped columns, leading-wildcard LIKE, column arithmetic, composite-in
 
 <a id="wrong-results"></a>
 
-## Silently wrong results (82 rules)
+## Silently wrong results (86 rules)
 
 Queries that run without an error and return the wrong rows or values: NOT IN over a nullable subquery, a subquery column bound to the outer query, = NULL, an outer join collapsed by its own predicate.
 
@@ -192,7 +192,9 @@ Queries that run without an error and return the wrong rows or values: NOT IN ov
 - [Insert TOP Ignores ORDER BY](rules/correctness-insert-top-ignores-order-by.md) `silentscan/correctness/insert-top-ignores-order-by`<br>INSERT TOP (n) INTO t SELECT ... ORDER BY x puts the TOP on the INSERT, not on the SELECT, so the ORDER BY only orders the rows being fed in and does not choose which n rows are inserted - oracle-confirmed on SQL Server 2022 and 2025: the three largest keys are not the ones inserted, while INSERT INTO t SELECT TOP (3) ... ORDER BY inserts them.
 - [Integer Quotient Compared With Fraction](rules/correctness-integer-quotient-compared-with-fraction.md) `silentscan/correctness/integer-quotient-compared-with-fraction`<br>The quotient of two integers is compared with a literal that has a non-zero fraction - the quotient is already cut, so a different set of rows qualifies (oracle-confirmed on SQL Server 2022 and 2025).
 - [ISNUMERIC Filter Accepts Non Numbers](rules/correctness-isnumeric-filter-accepts-non-numbers.md) `silentscan/correctness/isnumeric-filter-accepts-non-numbers`<br>Rows are filtered with ISNUMERIC(string column) = 1 - the function accepts currency signs, separators and signs that are not numbers, so those rows are silently kept (oracle-confirmed on SQL Server 2022 and 2025).
+- [JSON Modify Native NULL Path](rules/correctness-json-modify-native-null-path.md) `silentscan/correctness/json-modify-native-null-path`<br>JSON\_MODIFY(json\_value, NULL, new\_value) on native JSON silently returns the unchanged document instead of NULL (oracle-confirmed on SQL Server 2025).
 - [MERGE Action Collation](rules/correctness-merge-action-collation.md) `silentscan/correctness/merge-action-collation`<br>MERGE ... OUTPUT references \$action in a database whose default collation differs from the server catalog collation.
+- [Nchar Lone Surrogate](rules/correctness-nchar-lone-surrogate.md) `silentscan/correctness/nchar-lone-surrogate`<br>NCHAR(code\_point) with a code point in 0xD800..0xDFFF (55296..57343) produces an unpaired UTF-16 surrogate half (oracle-confirmed on SQL Server 2022 and 2025).
 - [Non Deterministic Operand Copied](rules/correctness-non-deterministic-operand-copied.md) `silentscan/correctness/non-deterministic-operand-copied`<br>A row-dependent expression that calls NEWID or CRYPT\_GEN\_RANDOM is the tested operand of IN, NOT IN or BETWEEN, or the first argument of NULLIF - the parser copies the operand into one comparison per list element or bound, so the random value is drawn again for each copy and a different share of rows qualifies than the predicate reads (oracle-confirmed on SQL Server 2022 and 2025: ABS(CHECKSUM(NEWID(), i)) % 3 IN (0, 1, 2) keeps about 70 percent of the rows instead of all, while the same operand computed once keeps all).
 - [Nonunique Update Source](rules/correctness-nonunique-update-source.md) `silentscan/correctness/nonunique-update-source`<br>UPDATE ... FROM ... JOIN where the joined source's own join columns carry no unique index/constraint - if a target row matches more than one source row, SQL Server silently picks a value from an unspecified one of them (plan-dependent, not guaranteed stable across executions).
 - [Not In Nullable Subquery](rules/correctness-not-in-nullable-subquery.md) `silentscan/correctness/not-in-nullable-subquery`<br>WHERE x NOT IN (SELECT y FROM t) where y is a nullable column - a three-valued-logic correctness trap.
@@ -200,6 +202,7 @@ Queries that run without an error and return the wrong rows or values: NOT IN ov
 - [Opaque Bytes Cast To Text](rules/correctness-opaque-bytes-cast-to-text.md) `silentscan/correctness/opaque-bytes-cast-to-text`<br>The output of HASHBYTES, an ENCRYPTBY function, CRYPT\_GEN\_RANDOM, COMPRESS or a rowversion is converted to a character type without a style - the bytes are reinterpreted as characters, not written as hex (oracle-confirmed on SQL Server 2022 and 2025).
 - [Openxml Alias Decimal Scale](rules/correctness-openxml-alias-decimal-scale.md) `silentscan/correctness/openxml-alias-decimal-scale`<br>OPENXML WITH declares a column using a user-defined alias type whose base type is decimal or numeric.
 - [ORDER BY Name Binds To Converted Alias](rules/correctness-order-by-name-binds-to-converted-alias.md) `silentscan/correctness/order-by-name-binds-to-converted-alias`<br>A bare name in ORDER BY is matched against the select list names before the FROM columns, so ORDER BY d sorts by the select alias d - here an expression of the column d that does not keep the column's order - the date or time column converted to text with a format that does not sort like the date (day or month first, month names, or the default text of DATETIME and SMALLDATETIME), a number converted to text, or a negation, a subtraction from a constant, a multiplication or division by a negative constant, or a multiplication by zero - and not by the column; the qualified name d sorts by the column.
+- [Patindex NULL Text Returns Zero](rules/correctness-patindex-null-text-returns-zero.md) `silentscan/correctness/patindex-null-text-returns-zero`<br>PATINDEX(pattern, CAST(NULL AS TEXT)) silently returns 0 instead of NULL, unlike VARCHAR(MAX) and NTEXT which return NULL (oracle-confirmed on SQL Server 2022 and 2025).
 - [Proc Output Keyword Omitted](rules/correctness-proc-output-keyword-omitted.md) `silentscan/correctness/proc-output-keyword-omitted`<br>A variable is passed to an OUTPUT parameter of a stored procedure without the OUTPUT keyword at the call site: the procedure runs, nothing is copied back, and the caller's variable keeps its old value with no error (oracle-confirmed on SQL Server 2022 and 2025).
 - [Procedure Return Coerced](rules/correctness-procedure-return-coerced.md) `silentscan/correctness/procedure-return-coerced`<br>Stored procedure RETURN only carries an INT: RETURN NULL emits a severity-10 warning and silently coerces NULL to 0, and returning a fractional numeric (DECIMAL, FLOAT, REAL, MONEY) silently truncates the fraction to INT - oracle-confirmed on SQL Server 2022 and 2025.
 - [QUOTENAME Invalid Quote Returns NULL](rules/correctness-quotename-invalid-quote-returns-null.md) `silentscan/correctness/quotename-invalid-quote-returns-null`<br>QUOTENAME() silently returns NULL for unsupported quote characters (and unquoted text for CHAR(0)/NCHAR(0)) instead of quoting the identifier (oracle-confirmed on SQL Server 2022 and 2025).
@@ -216,6 +219,7 @@ Queries that run without an error and return the wrong rows or values: NOT IN ov
 - [Smallmoney Product Sign](rules/correctness-smallmoney-product-sign.md) `silentscan/correctness/smallmoney-product-sign`<br>Two SMALLMONEY values are multiplied.
 - [Soundex Algorithm Change](rules/correctness-soundex-algorithm-change.md) `silentscan/correctness/soundex-algorithm-change`<br>SOUNDEX is called on a string constant whose code differs between compatibility level 100 and level 110+.
 - [STR Out Of Range Returns NULL](rules/correctness-str-out-of-range-returns-null.md) `silentscan/correctness/str-out-of-range-returns-null`<br>STR() silently returns NULL when length is &lt;= 0, length &gt; 8000, or decimal &lt; 0 instead of raising an error or formatting (oracle-confirmed on SQL Server 2022 and 2025).
+- [STRING\_AGG NULL Separator](rules/correctness-string-agg-null-separator.md) `silentscan/correctness/string-agg-null-separator`<br>STRING\_AGG(expression, NULL) silently concatenates values with an empty separator instead of returning NULL (oracle-confirmed on SQL Server 2022 and 2025).
 - [String Function NULL For Literal Argument](rules/correctness-string-function-null-for-literal-argument.md) `silentscan/correctness/string-function-null-for-literal-argument`<br>SPACE or REPLICATE with a negative literal count, or STUFF with a literal start below 1, a literal start past the end of its input, or a negative literal length - the call returns NULL with no error (oracle-confirmed on SQL Server 2022 and 2025).
 - [String To Bit Sign Or Space](rules/correctness-string-to-bit-sign-or-space.md) `silentscan/correctness/string-to-bit-sign-or-space`<br>A string constant that starts with spaces or a sign is converted to BIT.
 - [Stuff NULL Replacement Deletes](rules/correctness-stuff-null-replacement-deletes.md) `silentscan/correctness/stuff-null-replacement-deletes`<br>STUFF(expression, start, length, NULL) treats the NULL replacement as an empty string and deletes length characters instead of returning NULL (oracle-confirmed on SQL Server 2022 and 2025).
