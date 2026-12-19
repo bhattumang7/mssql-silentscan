@@ -21,6 +21,7 @@ public sealed class WriteLossConcatenationTruncationPairedOracleTests : RuleOrac
         new("spaces-appended", Module("VARCHAR(8000)", 8000, "@left + SPACE(100)"), "EXEC dbo.P;", "bounded-parts-longer-than-the-cap"),
         new("growth-that-depends-on-the-data", Module("VARCHAR(8000)", 8000, "REPLACE(@left, 'a', 'bb')"), "EXEC dbo.P;"),
         new("repeat-count-not-known", Module("VARCHAR(8000)", 8000, "REPLICATE(@left, DATALENGTH(@right) / 50)"), "EXEC dbo.P;", "growth-that-depends-on-the-data"),
+        new("full-width-target-filled-past-the-cap", FullWidth("@left + @right"), "EXEC dbo.P;"),
         new("long-parts-hashed", Consumed("CONVERT(VARCHAR(64), HASHBYTES('SHA2_256', @left + @right), 2)"), "EXEC dbo.P;"),
         new("long-parts-cast-to-max", Consumed("DATALENGTH(CAST(@left + @right AS VARCHAR(MAX)))"), "EXEC dbo.P;"),
         new("bounded-binary-parts-longer-than-the-cap", BinaryModule("VARBINARY(5000)", "VARBINARY(5000)", "@left + @right"), "EXEC dbo.P;"),
@@ -50,6 +51,9 @@ public sealed class WriteLossConcatenationTruncationPairedOracleTests : RuleOrac
 
     private static string Consumed(string expression) =>
         $"CREATE PROCEDURE dbo.P AS BEGIN DECLARE @left VARCHAR(8000) = REPLICATE('a', 8000), @right VARCHAR(100) = REPLICATE('b', 100); SELECT {expression} AS V; END\nGO\n";
+
+    private static string FullWidth(string expression) =>
+        $"CREATE PROCEDURE dbo.P AS BEGIN DECLARE @left VARCHAR(8000) = REPLICATE('a', 8000), @right VARCHAR(100) = REPLICATE('b', 100); DECLARE @target VARCHAR(8000); SET @target = {expression}; SELECT DATALENGTH(@target) AS V; END\nGO\n";
 
     private static string Module(string leftType, int leftLength, string expression) =>
         $"CREATE PROCEDURE dbo.P AS BEGIN DECLARE @left {leftType} = REPLICATE('a', {leftLength}), @right VARCHAR(100) = REPLICATE('b', 100); DECLARE @target VARCHAR(MAX); SET @target = {expression}; SELECT DATALENGTH(@target) AS V; END\nGO\n";

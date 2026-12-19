@@ -6,9 +6,9 @@ namespace SilentScan.Core.Rules;
 
 internal readonly record struct ConcatenationLength(int Length, bool IsUnicode, bool IsMax, int? TruncatedLength, bool DependsOnData = false, bool IsBinary = false)
 {
-    private const int NonUnicodeCap = 8000;
+    internal const int NonUnicodeCap = 8000;
 
-    private const int UnicodeCap = 4000;
+    internal const int UnicodeCap = 4000;
 
     public static ConcatenationLength? Measure(ScalarExpression expression, Func<ScalarExpression, SqlType?> operandType) => expression switch
     {

@@ -1961,8 +1961,9 @@ public static class TypedPredicateExtractor
                 ? null
                 : leaf => OperandType(ResolveOperand(leaf, site.Scope, site.Walker));
             var targetType = WithDeclaredDefaultLength(site.TargetType);
-            if (targetType is { IsMax: true } && (targetType.IsStringFamily || targetType.IsBinaryFamily) && site.Source is ScalarExpression concatenation && operandType is not null
-                && Rules.ConcatenationLength.Measure(concatenation, operandType) is { TruncatedLength: { } truncatedLength, IsUnicode: var isUnicode, IsBinary: var isBinary, DependsOnData: var dependsOnData })
+            if (targetType is not null && (targetType.IsStringFamily || targetType.IsBinaryFamily) && site.Source is ScalarExpression concatenation && operandType is not null
+                && Rules.ConcatenationLength.Measure(concatenation, operandType) is { TruncatedLength: { } truncatedLength, IsUnicode: var isUnicode, IsBinary: var isBinary, DependsOnData: var dependsOnData }
+                && (targetType.IsMax || targetType.Length >= (targetType.IsUnicodeString ? Rules.ConcatenationLength.UnicodeCap : Rules.ConcatenationLength.NonUnicodeCap)))
             {
                 var truncatedCategory = VariableLengthCategory(isBinary, isUnicode);
                 WriteLossFindings.Add(new WriteLossFinding(
