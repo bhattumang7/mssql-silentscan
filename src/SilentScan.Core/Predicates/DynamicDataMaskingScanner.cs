@@ -326,9 +326,37 @@ public static class DynamicDataMaskingScanner
                 {
                     var schema = ids[^1].Value;
                     var qualifiedName = $"{schema}.{fnName}";
-                    if (catalog.TryGetScalarUdfInfo(qualifiedName, out var info) && info?.MaskedColumnsRead is { Count: > 0 } cols)
+                    if (catalog.TryGetScalarUdfInfo(qualifiedName, out var info) && info?.Body is { } body)
                     {
-                        MaskedColumns.AddRange(cols);
+                        MaskedColumns.AddRange(MaskedColumnsReadBy(body));
+                    }
+                }
+            }
+
+            private IEnumerable<(string Table, string Column)> MaskedColumnsReadBy(FunctionStatementBody body)
+            {
+                var collector = new FunctionBodyMaskedColumnCollector(catalog);
+                body.Accept(new ModuleWalker(string.Empty, catalog, EmptyFunctionViews, rules: [collector]));
+                return collector.Found;
+            }
+        }
+
+        private static readonly IReadOnlyDictionary<string, ResolvedRelation> EmptyFunctionViews =
+            new Dictionary<string, ResolvedRelation>();
+
+        private sealed class FunctionBodyMaskedColumnCollector(DatabaseCatalog catalog) : IModuleRule
+        {
+            public HashSet<(string Table, string Column)> Found { get; } = [];
+
+            public void OnEnterQuerySpecificationScope(QuerySpecification node, IReadOnlyList<(IReadOnlyDictionary<string, ScopeEntry> ByAlias, IReadOnlyList<ScopeEntry> Ordered)> scopeChain, ModuleWalker walker)
+            {
+                var sink = new HashSet<(string Table, string Column)>(TableColumnKeyComparer.For(catalog));
+                node.Accept(new BaseColumnResolver.ColumnReferenceCollector(string.Empty, scopeChain, sink, catalog, valuePositionsOnly: true));
+                foreach (var (table, columnName) in sink)
+                {
+                    if (catalog.Find(table, walker.CurrentProcScope)?.FindColumn(columnName, catalog.IdentifierComparer) is { IsMasked: true })
+                    {
+                        Found.Add((table, columnName));
                     }
                 }
             }

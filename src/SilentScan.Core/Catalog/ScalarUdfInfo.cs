@@ -1,3 +1,5 @@
+using Microsoft.SqlServer.TransactSql.ScriptDom;
+
 namespace SilentScan.Core.Catalog;
 
 public sealed record ScalarUdfInfo(
@@ -7,5 +9,5 @@ public sealed record ScalarUdfInfo(
     string? InlineabilityBlocker,
     bool? ClrDataAccess,
     int? InlineabilityTableReferenceCount = null,
-    IReadOnlyList<(string Table, string Column)>? MaskedColumnsRead = null,
+    FunctionStatementBody? Body = null,
     bool HasCrossDbMetadataBuiltin = false);

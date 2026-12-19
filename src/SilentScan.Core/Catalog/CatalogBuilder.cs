@@ -847,9 +847,6 @@ public static partial class CatalogBuilder
                 ? (null, 0)
                 : ScalarUdfInlineabilityScanner.FindBlocker(node.StatementList, qualifiedName, catalog, node.Parameters, node.Options);
 
-            var maskedColumnsRead = isClr || node.StatementList is null
-                ? null
-                : CollectMaskedColumnsRead(node);
             var hasCrossDbBuiltin = !isClr && ScalarUdfInlineabilityScanner.ContainsCrossDbMetadataBuiltin(node.StatementList);
 
             catalog.AddScalarUdfInfo(
@@ -861,37 +858,8 @@ public static partial class CatalogBuilder
                     InlineabilityBlocker: blocker,
                     ClrDataAccess: null,
                     InlineabilityTableReferenceCount: isClr ? null : tableReferenceCount,
-                    MaskedColumnsRead: maskedColumnsRead,
+                    Body: isClr || node.StatementList is null ? null : node,
                     HasCrossDbMetadataBuiltin: hasCrossDbBuiltin));
-        }
-
-        private IReadOnlyList<(string Table, string Column)>? CollectMaskedColumnsRead(FunctionStatementBody node)
-        {
-            var collector = new MaskedColumnCollector(sourcePath, catalog);
-            var walker = new Predicates.ModuleWalker(sourcePath, catalog, EmptyResolvedViews, rules: [collector]);
-            node.Accept(walker);
-            return collector.Found.Count == 0 ? null : [.. collector.Found];
-        }
-
-        private static readonly IReadOnlyDictionary<string, Lineage.ResolvedRelation> EmptyResolvedViews =
-            new Dictionary<string, Lineage.ResolvedRelation>();
-
-        private sealed class MaskedColumnCollector(string sourcePath, DatabaseCatalog catalog) : Predicates.IModuleRule
-        {
-            public HashSet<(string Table, string Column)> Found { get; } = [];
-
-            public void OnEnterQuerySpecificationScope(QuerySpecification node, IReadOnlyList<(IReadOnlyDictionary<string, Lineage.ScopeEntry> ByAlias, IReadOnlyList<Lineage.ScopeEntry> Ordered)> scopeChain, Predicates.ModuleWalker walker)
-            {
-                var sink = new HashSet<(string Table, string Column)>(Predicates.TableColumnKeyComparer.For(catalog));
-                node.Accept(new Predicates.BaseColumnResolver.ColumnReferenceCollector(sourcePath, scopeChain, sink, catalog, valuePositionsOnly: true));
-                foreach (var (table, columnName) in sink)
-                {
-                    if (catalog.Find(table, walker.CurrentProcScope)?.FindColumn(columnName, catalog.IdentifierComparer) is { IsMasked: true })
-                    {
-                        Found.Add((table, columnName));
-                    }
-                }
-            }
         }
 
         private void VisitCreateTypeAlias(CreateTypeUddtStatement createType)
