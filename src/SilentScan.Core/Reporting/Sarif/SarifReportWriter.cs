@@ -681,6 +681,7 @@ public static class SarifReportWriter
             or ControlFlowRiskFindingKind.TertiaryWeightsAlwaysNull
             or ControlFlowRiskFindingKind.RepeatedNextValueInOneRow
             or ControlFlowRiskFindingKind.DistinctAggregatesReadInputTwice
+            or ControlFlowRiskFindingKind.RepeatedScalarSubquery
             or ControlFlowRiskFindingKind.UnistrOutOfRangeCodePoint            ? LevelError
             : LevelWarning;
         var level = FloorLevelForConfidence(baseLevel, finding.Confidence);

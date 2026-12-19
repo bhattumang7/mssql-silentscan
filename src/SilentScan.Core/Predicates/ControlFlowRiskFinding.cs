@@ -159,6 +159,8 @@ public enum ControlFlowRiskFindingKind
     RepeatedNextValueInOneRow,
 
     DistinctAggregatesReadInputTwice,
+
+    RepeatedScalarSubquery,
 }
 
 public sealed record ControlFlowRiskFinding(

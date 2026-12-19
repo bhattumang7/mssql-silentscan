@@ -53,6 +53,7 @@ public static partial class ControlFlowRiskScanner
         public void OnEnterQuerySpecificationScope(QuerySpecification node, ScopeChain scopeChain, ModuleWalker walker)
         {
             InspectRepeatedDistinctScans(node, walker);
+            InspectRepeatedScalarSubquery(node, walker);
             InspectRepeatedNextValue(node.SelectElements.OfType<SelectScalarExpression>().Select(element => element.Expression), walker);
             InspectRandOverRows(node, walker);
             foreach (var element in node.SelectElements.OfType<SelectScalarExpression>())
@@ -2079,6 +2080,52 @@ public static partial class ControlFlowRiskScanner
         private bool IsUniqueKey(CatalogTable table, ColumnReferenceExpression column) =>
             table.Indexes.Any(index => index.IsUnique && !index.IsDisabled && !index.IsFiltered && index.KeyColumns.Count == 1
                 && catalog.IdentifierComparer.Equals(index.KeyColumns[0], column.MultiPartIdentifier.Identifiers[^1].Value));
+
+        private void InspectRepeatedScalarSubquery(QuerySpecification node, ModuleWalker walker)
+        {
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var subquery in node.SelectElements.OfType<SelectScalarExpression>().Select(element => element.Expression).OfType<ScalarSubquery>())
+            {
+                if (subquery.QueryExpression is not QuerySpecification
+                    {
+                        FromClause.TableReferences: [NamedTableReference],
+                        SelectElements: [SelectScalarExpression { Expression: FunctionCall { OverClause: null } aggregate }],
+                        GroupByClause: null,
+                    }
+                    || !AggregateFunctions.Names.Contains(aggregate.FunctionName.Value)
+                    || HasRunDependentValue(subquery))
+                {
+                    continue;
+                }
+
+                var text = GlobalReadAfterResetDetector.TextOf(subquery, subquery);
+                if (seen.Add(string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))))
+                {
+                    continue;
+                }
+
+                EmitRewritable(
+                    ControlFlowRiskFindingKind.RepeatedScalarSubquery, subquery,
+                    "This subquery is written twice in one SELECT list and the table is read again for each copy.",
+                    walker, subquery, "(SELECT NULL)");
+            }
+        }
+
+        private static bool HasRunDependentValue(TSqlFragment fragment)
+        {
+            var finder = new RunDependentValueFinder();
+            fragment.Accept(finder);
+            return finder.Found;
+        }
+
+        private sealed class RunDependentValueFinder : TSqlFragmentVisitor
+        {
+            private static readonly HashSet<string> RunDependent = new(StringComparer.OrdinalIgnoreCase) { "NEWID", "RAND", "NEWSEQUENTIALID", "CRYPT_GEN_RANDOM" };
+
+            public bool Found { get; private set; }
+
+            public override void Visit(FunctionCall node) => Found |= RunDependent.Contains(node.FunctionName.Value);
+        }
 
         private void InspectRepeatedNextValue(IEnumerable<ScalarExpression?> row, ModuleWalker walker)
         {
