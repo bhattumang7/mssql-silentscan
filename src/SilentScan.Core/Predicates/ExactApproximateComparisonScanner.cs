@@ -104,15 +104,8 @@ public static class ExactApproximateComparisonScanner
         }
 
         private SqlType? ResolveOperandType(ScalarExpression expression, ScopeChain scopeChain) =>
-            ExpressionTypeInferencer.Resolve(
-                expression,
-                leaf => leaf switch
-                {
-                    ColumnReferenceExpression col => BaseColumnResolver.ResolveBaseColumn(col, sourcePath, scopeChain, catalog)?.Type,
-                    VariableReference variable when _variables.TryGetValue(variable.Name, out var variableType) => variableType,
-                    _ => null,
-                },
-                catalog.TypeAliases);
+            ScalarExpressionResolver.ResolveScalarType(
+                expression, scopeChain, sourcePath, new ScalarExpressionResolver.ScalarTypeContext(null, catalog.TypeAliases, catalog, _variables));
 
         private static string DescribeExact(ScalarExpression expression, ColumnProvenance.BaseColumn? column) =>
             column is not null
