@@ -139,7 +139,7 @@ internal static class JsonIndexPathCoverage
     public static bool Covers(CatalogIndex index, string queriedPath)
     {
         var queried = ParsePath(queriedPath);
-        if (queried.Strict)
+        if (queried.Strict || queried.Outcome == PathOutcome.Ineligible)
         {
             return false;
         }
@@ -163,7 +163,7 @@ internal static class JsonIndexPathCoverage
             }
 
             var indexed = ParsePath(path);
-            if (indexed.Outcome == PathOutcome.Unknown)
+            if (indexed.Outcome is PathOutcome.Unknown or PathOutcome.Ineligible)
             {
                 return true;
             }
@@ -187,6 +187,7 @@ internal static class JsonIndexPathCoverage
     {
         Steps,
         Unknown,
+        Ineligible,
     }
 
     private readonly record struct PathStep(bool IsProperty, string Name, ulong Index);
@@ -223,7 +224,7 @@ internal static class JsonIndexPathCoverage
             SkipWhitespace(raw, ref position);
             if (position >= raw.Length)
             {
-                return ineligible ? UnknownPath : new ParsedPath(PathOutcome.Steps, strict, steps);
+                return ineligible ? UnknownPath with { Outcome = PathOutcome.Ineligible } : new ParsedPath(PathOutcome.Steps, strict, steps);
             }
 
             if (raw[position] == '.')

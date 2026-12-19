@@ -1,4 +1,5 @@
 using Microsoft.Data.SqlClient;
+using System.Text.RegularExpressions;
 using SilentScan.Core.Predicates;
 using SilentScan.Core.Rules;
 
@@ -16,8 +17,9 @@ public sealed class Tier1JsonIndexPathNotCoveredVerifier : RuleVerifier<Sargabil
         }
 
         const string StrictMode = "strict ";
-        var strict = path.StartsWith(StrictMode, StringComparison.OrdinalIgnoreCase);
-        var served = strict ? path[StrictMode.Length..] : path;
+        var served = path.StartsWith(StrictMode, StringComparison.OrdinalIgnoreCase) ? path[StrictMode.Length..] : path;
+        served = VerifierRegex.Create(@"\[[^\]]*(?:last|,|to)[^\]]*\]", RegexOptions.IgnoreCase).Replace(served, "[0]").Replace(".*", string.Empty, StringComparison.Ordinal);
+        var rewritten = !string.Equals(served, path, StringComparison.Ordinal);
         var tableLiteral = table.Table.Replace("'", "''", StringComparison.Ordinal);
         var listed = served.Split('[')[0].Replace("'", "''''", StringComparison.Ordinal);
         var columnLiteral = finding.ColumnName.Replace("'", "''", StringComparison.Ordinal);
@@ -38,7 +40,7 @@ public sealed class Tier1JsonIndexPathNotCoveredVerifier : RuleVerifier<Sargabil
             async (connection, transaction, cancellationToken) =>
             {
                 var rebuilt = await TableAddress.ExecuteAsync(connection, transaction, rebuild, cancellationToken);
-                if (strict && await IsModuleAsync(connection, transaction, finding.SourcePath, cancellationToken))
+                if (rewritten && await IsModuleAsync(connection, transaction, finding.SourcePath, cancellationToken))
                 {
                     await ModuleRecompiler.RecompileAsync(
                         connection, transaction, finding.SourcePath, string.Empty,
@@ -51,7 +53,7 @@ public sealed class Tier1JsonIndexPathNotCoveredVerifier : RuleVerifier<Sargabil
             static _ => false,
             options: new PerturbationOptions(
                 TouchesReadAfterCondition: true,
-                AppliedStatement: strict ? statement => statement.Replace(path.Replace("'", "''", StringComparison.Ordinal), served, StringComparison.Ordinal) : null,
+                AppliedStatement: rewritten ? statement => statement.Replace(path.Replace("'", "''", StringComparison.Ordinal), served, StringComparison.Ordinal) : null,
                 Claim: PlanClaims.FullScanReplacedByTheProbeIndex(table.Touched.Name)));
     }
 
