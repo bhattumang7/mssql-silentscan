@@ -183,6 +183,7 @@ public static class FindingRuleIds
     public const string ControlFlowRiskFuzzyMatchIgnoresCaseInsensitivityRuleId = "silentscan/correctness/fuzzy-match-case";
     public const string ControlFlowRiskFormatMessageSpecifierTypeMismatchRuleId = "silentscan/correctness/formatmessage-specifier-type";
     public const string ControlFlowRiskUtf8ColumnComparedWithCodePageLiteralRuleId = "silentscan/correctness/utf8-column-code-page-literal";
+    public const string ControlFlowRiskTertiaryWeightsAlwaysNullRuleId = "silentscan/correctness/tertiary-weights-null";
     public const string ControlFlowRiskToDateTimeOffsetRelabelsRuleId = "silentscan/write-loss/todatetimeoffset-relabels-offset";
     public const string ControlFlowRiskEmptyStringComparedAsZeroRuleId = "silentscan/correctness/empty-string-compared-with-number-or-date";
     public const string ControlFlowRiskHashOfNarrowAndUnicodeTextComparedRuleId = "silentscan/correctness/hash-of-varchar-compared-with-nvarchar";
@@ -519,6 +520,7 @@ public static class FindingRuleIds
         ControlFlowRiskFindingKind.FuzzyMatchIgnoresCaseInsensitivity => ControlFlowRiskFuzzyMatchIgnoresCaseInsensitivityRuleId,
         ControlFlowRiskFindingKind.FormatMessageSpecifierTypeMismatch => ControlFlowRiskFormatMessageSpecifierTypeMismatchRuleId,
         ControlFlowRiskFindingKind.Utf8ColumnComparedWithCodePageLiteral => ControlFlowRiskUtf8ColumnComparedWithCodePageLiteralRuleId,
+        ControlFlowRiskFindingKind.TertiaryWeightsAlwaysNull => ControlFlowRiskTertiaryWeightsAlwaysNullRuleId,
         ControlFlowRiskFindingKind.HashOfNarrowAndUnicodeTextCompared => ControlFlowRiskHashOfNarrowAndUnicodeTextComparedRuleId,
         ControlFlowRiskFindingKind.RandSameForEveryRow => ControlFlowRiskRandSameForEveryRowRuleId,
         ControlFlowRiskFindingKind.TrailingSpaceSeparatorCutByLen => ControlFlowRiskTrailingSpaceSeparatorCutByLenRuleId,

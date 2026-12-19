@@ -128,6 +128,17 @@ public static partial class ControlFlowRiskScanner
                 case "CHARINDEX" when arguments.Count >= 2:
                     InspectLiteralRelabelledAsUtf8(arguments[1], arguments[0], walker);
                     break;
+                case "TERTIARY_WEIGHTS" when arguments.Count == 1
+                    && UnwrapParens(arguments[0]) is ColumnReferenceExpression weighed
+                    && TypeOf(weighed, walker) is { IsNonUnicodeString: true } weighedType
+                    && (weighedType.Collation ?? catalog.DefaultCollation)?.Name is { } collationName
+                    && !OrderByCollationTertiaryKeyScanner.TertiarySortCollations.Contains(collationName):
+                    EmitRewritable(
+                        ControlFlowRiskFindingKind.TertiaryWeightsAlwaysNull, node,
+                        $"TERTIARY_WEIGHTS returns NULL for every value under the collation {collationName}.",
+                        walker, node,
+                        $"TERTIARY_WEIGHTS({GlobalReadAfterResetDetector.TextOf(weighed, weighed)} COLLATE SQL_Latin1_General_Pref_CP1_CI_AS)");
+                    break;
                 case "VECTORPROPERTY" when arguments.Count == 2
                     && UnwrapParens(arguments[1]) is StringLiteral property
                     && !property.Value.TrimEnd(' ').Equals("BaseType", StringComparison.OrdinalIgnoreCase)

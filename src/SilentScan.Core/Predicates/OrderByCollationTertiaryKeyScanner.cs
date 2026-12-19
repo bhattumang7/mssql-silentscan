@@ -12,7 +12,7 @@ public static class OrderByCollationTertiaryKeyScanner
 {
     private static readonly IReadOnlyDictionary<string, ResolvedRelation> EmptyResolvedViews = new Dictionary<string, ResolvedRelation>();
 
-    private static readonly HashSet<string> TertiarySortCollations = new(StringComparer.OrdinalIgnoreCase)
+    internal static readonly HashSet<string> TertiarySortCollations = new(StringComparer.OrdinalIgnoreCase)
     {
         "SQL_Latin1_General_Pref_CP437_CI_AS",
         "SQL_Latin1_General_CP437_CI_AI",

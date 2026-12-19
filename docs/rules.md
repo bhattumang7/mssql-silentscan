@@ -7,11 +7,11 @@ description: "Every SilentScan rule for SQL Server / T-SQL in 10 families: what 
 
 # SilentScan rules
 
-320 rules. 285 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
+321 rules. 286 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
 
 - [Conversions &amp; silent write loss](#conversions) (72)
 - [Sargability &amp; index shape](#sargability) (23)
-- [Silently wrong results](#wrong-results) (100)
+- [Silently wrong results](#wrong-results) (101)
 - [Predicates &amp; parameters](#predicates) (15)
 - [Plan shape &amp; parallelism](#plan-shape) (39)
 - [Control flow &amp; transactions](#control-flow) (9)
@@ -162,7 +162,7 @@ Function-wrapped columns, leading-wildcard LIKE, column arithmetic, composite-in
 
 <a id="wrong-results"></a>
 
-## Silently wrong results (100 rules)
+## Silently wrong results (101 rules)
 
 Queries that run without an error and return the wrong rows or values: NOT IN over a nullable subquery, a subquery column bound to the outer query, = NULL, an outer join collapsed by its own predicate.
 
@@ -243,6 +243,7 @@ Queries that run without an error and return the wrong rows or values: NOT IN ov
 - [Stuff NULL Replacement Deletes](rules/correctness-stuff-null-replacement-deletes.md) `silentscan/correctness/stuff-null-replacement-deletes`<br>STUFF(expression, start, length, NULL) treats the NULL replacement as an empty string and deletes length characters instead of returning NULL (oracle-confirmed on SQL Server 2022 and 2025).
 - [Subquery Column Binds To Outer Query](rules/correctness-subquery-column-binds-to-outer-query.md) `silentscan/correctness/subquery-column-binds-to-outer-query`<br>The select list of an IN, ANY or ALL subquery names a bare column that none of the subquery's own FROM sources has but an enclosing query does, so SQL Server silently binds it to the enclosing query's column instead of raising an error - oracle-confirmed on SQL Server 2022 and 2025: WHERE id IN (SELECT id FROM t) with no id in t compares each outer row's id with itself, so the IN is true for every row with a non-NULL id and the NOT IN form returns nothing.
 - [Subquery Column Compared With Itself](rules/correctness-subquery-column-compared-with-itself.md) `silentscan/correctness/subquery-column-compared-with-itself`<br>A bare column name in a subquery binds to the subquery's own FROM source before the enclosing query, so a comparison between a column qualified with that source and the same name unqualified - written as a correlation with the enclosing query's column of that name - compares the column with itself.
+- [Tertiary Weights NULL](rules/correctness-tertiary-weights-null.md) `silentscan/correctness/tertiary-weights-null`<br>TERTIARY\_WEIGHTS returns NULL for every value unless the collation is one of the SQL tertiary sort orders, so sorting by it orders nothing (confirmed on SQL Server 2022 and 2025).
 - [Textvalid NULL Returns Zero](rules/correctness-textvalid-null-returns-zero.md) `silentscan/correctness/textvalid-null-returns-zero`<br>TEXTVALID() returns non-NULL 0 instead of NULL when either argument is NULL (oracle-confirmed on SQL Server 2022 and 2025).
 - [Trailing Space Separator Cut By LEN](rules/correctness-trailing-space-separator-cut-by-len.md) `silentscan/correctness/trailing-space-separator-cut-by-len`<br>A string built with a separator that ends in a space is shortened by LEFT(@s, LEN(@s) - n) with n equal to the whole separator - LEN ignores the trailing space, so characters of the data are silently cut as well (oracle-confirmed on SQL Server 2022 and 2025).
 - [Try Parse Float Rejects Thousands](rules/correctness-try-parse-float-rejects-thousands.md) `silentscan/correctness/try-parse-float-rejects-thousands`<br>TRY\_PARSE() to FLOAT or REAL rejects thousands separators and silently returns NULL (oracle-confirmed on SQL Server 2022 and 2025).

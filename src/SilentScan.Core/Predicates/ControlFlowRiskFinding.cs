@@ -153,6 +153,8 @@ public enum ControlFlowRiskFindingKind
     FormatMessageSpecifierTypeMismatch,
 
     Utf8ColumnComparedWithCodePageLiteral,
+
+    TertiaryWeightsAlwaysNull,
 }
 
 public sealed record ControlFlowRiskFinding(

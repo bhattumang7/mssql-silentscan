@@ -232,6 +232,7 @@ public static class RuleDocCatalog
         [ControlFlow.FuzzyMatchIgnoresCaseInsensitivity.RuleId] = ControlFlow.FuzzyMatchIgnoresCaseInsensitivity.Content,
         [ControlFlow.FormatMessageSpecifierTypeMismatch.RuleId] = ControlFlow.FormatMessageSpecifierTypeMismatch.Content,
         [ControlFlow.Utf8ColumnComparedWithCodePageLiteral.RuleId] = ControlFlow.Utf8ColumnComparedWithCodePageLiteral.Content,
+        [ControlFlow.TertiaryWeightsAlwaysNull.RuleId] = ControlFlow.TertiaryWeightsAlwaysNull.Content,
         [Sarif.SarifRuleCatalog.ControlFlowRiskProcOutputKeywordOmittedRuleId] = ControlFlow.PairedAuditRulesDocs.ProcOutputKeywordOmitted,
         [Sarif.SarifRuleCatalog.ControlFlowRiskColumnsUpdatedByteOrderRuleId] = ControlFlow.PairedAuditRulesDocs.ColumnsUpdatedByteOrder,
         [Sarif.SarifRuleCatalog.ControlFlowRiskCryptoFunctionNullOverwritesColumnRuleId] = ControlFlow.PairedAuditRulesDocs.CryptoFunctionNullOverwritesColumn,
