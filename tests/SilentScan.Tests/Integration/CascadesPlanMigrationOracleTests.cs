@@ -2596,6 +2596,9 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
     [InlineData("SELECT Grp, MAX(Label) FROM dbo.BatchTextFact GROUP BY Grp OPTION (MAXDOP 4);")]
     [InlineData("SELECT Grp, MIN(Code) FROM dbo.BatchTextFact GROUP BY Grp OPTION (MAXDOP 4);")]
     [InlineData("SELECT Grp, MIN(Label) OVER (PARTITION BY Grp) FROM dbo.BatchTextFact OPTION (MAXDOP 4);")]
+    [InlineData("SELECT Grp, FIRST_VALUE(FactId) OVER (PARTITION BY Grp ORDER BY FactId) FROM dbo.BatchTextFact OPTION (MAXDOP 4);")]
+    [InlineData("SELECT Grp, LAST_VALUE(FactId) OVER (PARTITION BY Grp ORDER BY FactId) FROM dbo.BatchTextFact OPTION (MAXDOP 4);")]
+    [InlineData("SELECT Grp, CHECKSUM_AGG(FactId) OVER (PARTITION BY Grp) FROM dbo.BatchTextFact OPTION (MAXDOP 4);")]
     public async Task BatchModeOnRowstore_MinMaxOverStringOrBinaryStaysInRowMode_MatchSqlServer(string sql)
     {
         await new ScriptDeployer(Options).DeployAsync(

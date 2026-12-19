@@ -510,7 +510,7 @@ public static class SqlAlgebrizer
 
             var outList = new List<ColRefId>(scope.AllLocalCols());
             outList.AddRange(allocatedWinCols);
-            var hasFrame = window.Framed;
+            var hasFrame = window.Frame is not null;
             var isRowNumber = winCall.FunctionName.Value.Equals("ROW_NUMBER", StringComparison.OrdinalIgnoreCase);
             current = new RelSequenceProject(
                 current,
@@ -521,7 +521,7 @@ public static class SqlAlgebrizer
                 HasFramingClause: hasFrame,
                 IsRowNumber: isRowNumber,
                 AggInputCols: winAggInputs.IsEmpty ? null : EquatableList.From(winAggInputs.ToList()),
-                HasMinMaxOverStringOrBinary: IsMinMaxOverStringOrBinary(winCall, ctx, scope));
+                RequiresRowMode: IsMinMaxOverStringOrBinary(winCall, ctx, scope) || RunsOnlyInRowMode(winCall, window.Order, window.Frame));
         }
 
         var (projectedOp, projScope, projCols) = BindProjection(current, spec.SelectElements, ctx, scope);
@@ -547,12 +547,25 @@ public static class SqlAlgebrizer
         return current;
     }
 
-    private static (IList<ScalarExpression>? Partitions, OrderByClause? Order, bool Framed) ResolveWindow(
+    private static bool RunsOnlyInRowMode(FunctionCall call, OrderByClause? order, WindowFrameClause? frame)
+    {
+        var name = call.FunctionName.Value.ToUpperInvariant();
+        var isDefaultOrRangeToCurrentRow = frame is null
+            || frame.WindowFrameType == WindowFrameType.Range && frame.Bottom?.WindowDelimiterType != WindowDelimiterType.UnboundedFollowing;
+        return name switch
+        {
+            "FIRST_VALUE" or "LAST_VALUE" => order is not null && isDefaultOrRangeToCurrentRow,
+            "CHECKSUM_AGG" => frame is null,
+            _ => false,
+        };
+    }
+
+    private static (IList<ScalarExpression>? Partitions, OrderByClause? Order, WindowFrameClause? Frame) ResolveWindow(
         OverClause? over, WindowClause? clause)
     {
         var partitions = over?.Partitions is { Count: > 0 } own ? own : null;
         var order = over?.OrderByClause;
-        var framed = over?.WindowFrameClause is not null;
+        var frame = over?.WindowFrameClause;
         var name = over?.WindowName?.Value;
         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         while (name is not null && visited.Add(name))
@@ -566,11 +579,11 @@ public static class SqlAlgebrizer
 
             partitions ??= definition.Partitions is { Count: > 0 } inherited ? inherited : null;
             order ??= definition.OrderByClause;
-            framed |= definition.WindowFrameClause is not null;
+            frame ??= definition.WindowFrameClause;
             name = definition.RefWindowName?.Value;
         }
 
-        return (partitions, order, framed);
+        return (partitions, order, frame);
     }
 
     private static (RelOp Op, BindScope OutputScope, List<ColRefId> OrderedCols) BindProjection(
