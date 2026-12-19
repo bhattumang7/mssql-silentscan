@@ -234,6 +234,7 @@ public static class RuleDocCatalog
         [ControlFlow.FormatMessageSpecifierTypeMismatch.RuleId] = ControlFlow.FormatMessageSpecifierTypeMismatch.Content,
         [ControlFlow.Utf8ColumnComparedWithCodePageLiteral.RuleId] = ControlFlow.Utf8ColumnComparedWithCodePageLiteral.Content,
         [ControlFlow.TertiaryWeightsAlwaysNull.RuleId] = ControlFlow.TertiaryWeightsAlwaysNull.Content,
+        [ControlFlow.RepeatedNextValueInOneRow.RuleId] = ControlFlow.RepeatedNextValueInOneRow.Content,
         [Sarif.SarifRuleCatalog.ControlFlowRiskProcOutputKeywordOmittedRuleId] = ControlFlow.PairedAuditRulesDocs.ProcOutputKeywordOmitted,
         [Sarif.SarifRuleCatalog.ControlFlowRiskColumnsUpdatedByteOrderRuleId] = ControlFlow.PairedAuditRulesDocs.ColumnsUpdatedByteOrder,
         [Sarif.SarifRuleCatalog.ControlFlowRiskCryptoFunctionNullOverwritesColumnRuleId] = ControlFlow.PairedAuditRulesDocs.CryptoFunctionNullOverwritesColumn,

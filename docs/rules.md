@@ -7,11 +7,11 @@ description: "Every SilentScan rule for SQL Server / T-SQL in 10 families: what 
 
 # SilentScan rules
 
-322 rules. 287 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
+323 rules. 288 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
 
 - [Conversions &amp; silent write loss](#conversions) (72)
 - [Sargability &amp; index shape](#sargability) (23)
-- [Silently wrong results](#wrong-results) (101)
+- [Silently wrong results](#wrong-results) (102)
 - [Predicates &amp; parameters](#predicates) (15)
 - [Plan shape &amp; parallelism](#plan-shape) (40)
 - [Control flow &amp; transactions](#control-flow) (9)
@@ -162,7 +162,7 @@ Function-wrapped columns, leading-wildcard LIKE, column arithmetic, composite-in
 
 <a id="wrong-results"></a>
 
-## Silently wrong results (101 rules)
+## Silently wrong results (102 rules)
 
 Queries that run without an error and return the wrong rows or values: NOT IN over a nullable subquery, a subquery column bound to the outer query, = NULL, an outer join collapsed by its own predicate.
 
@@ -226,6 +226,7 @@ Queries that run without an error and return the wrong rows or values: NOT IN ov
 - [REGEXP Instr NULL Option](rules/correctness-regexp-instr-null-option.md) `silentscan/correctness/regexp-instr-null-option`<br>REGEXP\_INSTR(..., NULL) treats the NULL return\_option argument as 0 and returns the match start position instead of NULL (oracle-confirmed on SQL Server 2025).
 - [REGEXP LIKE Unicode Pattern On Varchar](rules/correctness-regexp-like-unicode-pattern-on-varchar.md) `silentscan/correctness/regexp-like-unicode-pattern-on-varchar`<br>REGEXP\_LIKE(varchar\_expr, N'pattern') converts the Unicode pattern to non-Unicode VARCHAR, turning unrepresentable characters into '?' (the regex optional quantifier) and silently matching wrong rows (oracle-confirmed on SQL Server 2025).
 - [REGEXP\_REPLACE Empty Pattern](rules/correctness-regexp-replace-empty-pattern.md) `silentscan/correctness/regexp-replace-empty-pattern`<br>REGEXP\_REPLACE(text, '', replacement) silently leaves the input unchanged instead of inserting replacement at empty positions (oracle-confirmed on SQL Server 2025).
+- [Repeated Next Value For](rules/correctness-repeated-next-value-for.md) `silentscan/correctness/repeated-next-value-for`<br>Two NEXT VALUE FOR references to one sequence in the same row return the same number (confirmed on SQL Server 2022 and 2025).
 - [Reverse Splits Surrogates](rules/correctness-reverse-splits-surrogates.md) `silentscan/correctness/reverse-splits-surrogates`<br>REVERSE() on NVARCHAR without an \_SC collation reverses UTF-16 code units individually, splitting surrogate pairs (oracle-confirmed on SQL Server 2022 and 2025).
 - [Round Fractional Function](rules/correctness-round-fractional-function.md) `silentscan/correctness/round-fractional-function`<br>ROUND(expression, length, function) silently truncates a fractional third argument toward zero, so values like 0.9 become 0 (round) instead of 1 (truncate) (oracle-confirmed on SQL Server 2022 and 2025).
 - [Round NULL Function Ignored](rules/correctness-round-null-function-ignored.md) `silentscan/correctness/round-null-function-ignored`<br>ROUND(expression, length, NULL) treats the NULL third argument as 0 and rounds instead of returning NULL (oracle-confirmed on SQL Server 2022 and 2025).

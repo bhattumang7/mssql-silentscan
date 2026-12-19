@@ -155,6 +155,8 @@ public enum ControlFlowRiskFindingKind
     Utf8ColumnComparedWithCodePageLiteral,
 
     TertiaryWeightsAlwaysNull,
+
+    RepeatedNextValueInOneRow,
 }
 
 public sealed record ControlFlowRiskFinding(

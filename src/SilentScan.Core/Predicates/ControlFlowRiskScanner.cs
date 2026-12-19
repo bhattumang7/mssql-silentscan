@@ -52,6 +52,7 @@ public static partial class ControlFlowRiskScanner
 
         public void OnEnterQuerySpecificationScope(QuerySpecification node, ScopeChain scopeChain, ModuleWalker walker)
         {
+            InspectRepeatedNextValue(node.SelectElements.OfType<SelectScalarExpression>().Select(element => element.Expression), walker);
             InspectRandOverRows(node, walker);
             foreach (var element in node.SelectElements.OfType<SelectScalarExpression>())
             {
@@ -139,6 +140,7 @@ public static partial class ControlFlowRiskScanner
 
         public void OnEnterUpdateStatementScope(UpdateStatement node, ScopeChain scopeChain, ModuleWalker walker)
         {
+            InspectRepeatedNextValue(node.UpdateSpecification.SetClauses.OfType<AssignmentSetClause>().Select(clause => clause.NewValue), walker);
             var specification = node.UpdateSpecification;
             CollectIgnoredDmlTargetNoLockHints(specification.Target, specification.FromClause);
             if (specification.WhereClause is null && specification.TopRowFilter is null && specification.Target is NamedTableReference)
@@ -491,6 +493,14 @@ public static partial class ControlFlowRiskScanner
 
         public void OnEnterInsertStatementScope(InsertStatement node, ModuleWalker walker)
         {
+            if (node.InsertSpecification.InsertSource is ValuesInsertSource values)
+            {
+                foreach (var row in values.RowValues)
+                {
+                    InspectRepeatedNextValue(row.ColumnValues, walker);
+                }
+            }
+
             InspectInsertSource(node.InsertSpecification, walker);
             InspectInsertTop(node, walker);
         }
@@ -2018,6 +2028,40 @@ public static partial class ControlFlowRiskScanner
                 InspectLiteralRelabelledAsUtf8(node.FirstExpression, node.SecondExpression, walker);
                 InspectLiteralRelabelledAsUtf8(node.FirstExpression, node.ThirdExpression, walker);
                 InspectQuotientAgainstFraction(node.FirstExpression, [node.SecondExpression, node.ThirdExpression], walker);
+            }
+        }
+
+        private void InspectRepeatedNextValue(IEnumerable<ScalarExpression?> row, ModuleWalker walker)
+        {
+            var collector = new NextValueCollector();
+            foreach (var value in row)
+            {
+                value?.Accept(collector);
+            }
+
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var reference in collector.Found)
+            {
+                if (seen.Add(SchemaObjectNameHelper.Qualify(reference.SequenceName)))
+                {
+                    continue;
+                }
+
+                EmitRewritable(
+                    ControlFlowRiskFindingKind.RepeatedNextValueInOneRow, reference,
+                    $"Every NEXT VALUE FOR {SchemaObjectNameHelper.Qualify(reference.SequenceName)} in one row returns the same number.",
+                    walker, reference, "0");
+            }
+        }
+
+        private sealed class NextValueCollector : TSqlFragmentVisitor
+        {
+            public List<NextValueForExpression> Found { get; } = [];
+
+            public override void Visit(NextValueForExpression node) => Found.Add(node);
+
+            public override void ExplicitVisit(ScalarSubquery node)
+            {
             }
         }
 
