@@ -110,7 +110,7 @@ public sealed record Collation(string Name, CollationSource Source = CollationSo
     {
         get
         {
-            if (IsVariationSelectorAware)
+            if (IsVariationSelectorAware || (!IsBinary && SortVersion == 140))
             {
                 return 4;
             }

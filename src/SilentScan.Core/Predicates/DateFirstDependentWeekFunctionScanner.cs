@@ -68,5 +68,15 @@ public static class DateFirstDependentWeekFunctionScanner
                 Findings.Add(new DateFirstDependentWeekFunctionFinding(name.ToUpperInvariant(), datePart, sourcePath, node.StartLine, node.StartColumn));
             }
         }
+
+        public void OnEnterOdbcFunctionCall(OdbcFunctionCall node, ModuleWalker walker)
+        {
+            if (_firstDayPinned || !node.Name.Value.Equals("DAYOFWEEK", StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            Findings.Add(new DateFirstDependentWeekFunctionFinding("DAYOFWEEK", "weekday", sourcePath, node.StartLine, node.StartColumn));
+        }
     }
 }

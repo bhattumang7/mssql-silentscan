@@ -597,8 +597,14 @@ public static partial class NonSargablePredicateScanner
 
         private void InspectRegexpLikePredicate(RegexpLikePredicate node, ScopeChain scopeChain, ModuleWalker walker)
         {
-            if (node.Text is not ColumnReferenceExpression columnRef || ColumnName(columnRef) is not { } columnName)
+            var text = UnwrapParentheses(node.Text);
+            if (text is not ColumnReferenceExpression columnRef || ColumnName(columnRef) is not { } columnName)
             {
+                if (node.Pattern is StringLiteral seekableLiteral && RegexSeekPrefix.CanBeDerived(seekableLiteral.Value))
+                {
+                    InspectSide(text, scopeChain, walker);
+                }
+
                 return;
             }
 

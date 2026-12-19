@@ -17,7 +17,7 @@ public static class DerivedResultFunctionTypes
 
     private static readonly HashSet<string> ValueOfFirstArgument = new(StringComparer.OrdinalIgnoreCase)
     {
-        "LAG", "LEAD", "FIRST_VALUE", "LAST_VALUE", "LEFT_SHIFT", "RIGHT_SHIFT", "SET_BIT", "VECTOR_NORMALIZE",
+        "LAG", "LEAD", "FIRST_VALUE", "LAST_VALUE", "VECTOR_NORMALIZE",
     };
 
     private static readonly HashSet<string> OrderedSetDistributionFunctions = new(StringComparer.OrdinalIgnoreCase)
@@ -46,6 +46,7 @@ public static class DerivedResultFunctionTypes
     {
         "LAG", "LEAD", "FIRST_VALUE", "LAST_VALUE", "GREATEST", "LEAST", "STR", "SPACE", "REPLICATE", "CONCAT", "CONCAT_WS", "JSON_QUERY", "JSON_MODIFY", "JSON_VALUE", "SOUNDEX", "DATETRUNC", "DATE_BUCKET",
         "REGEXP_REPLACE", "REGEXP_SUBSTR", "UNISTR", "TERTIARY_WEIGHTS", "BASE64_ENCODE", "BASE64_DECODE",
+        "LEFT_SHIFT", "RIGHT_SHIFT", "SET_BIT",
         DateTime2FromParts, DateTimeOffsetFromParts, "TIMEFROMPARTS",
     };
 
@@ -90,6 +91,7 @@ public static class DerivedResultFunctionTypes
             "TERTIARY_WEIGHTS" when parameters.Count == 1 => TertiaryWeightsType(resolve(parameters[0])),
             "BASE64_ENCODE" when parameters.Count >= 1 => Base64EncodedType(resolve(parameters[0])),
             "BASE64_DECODE" when parameters.Count == 1 => Base64DecodedType(resolve(parameters[0])),
+            "LEFT_SHIFT" or "RIGHT_SHIFT" or "SET_BIT" when parameters.Count >= 1 => BitwiseBinaryCap(resolve(parameters[0])),
             DateTime2FromParts or DateTimeOffsetFromParts or "TIMEFROMPARTS" => ResolveFromParts(functionName, parameters),
             _ => null,
         };
@@ -459,6 +461,11 @@ public static class DerivedResultFunctionTypes
         var total = parts.Sum(p => (long)p!.Length!.Value) + (separator is null ? 0 : (long)separator.Length!.Value * (parts.Count - 1));
         return new SqlType(category, Length: (int)Math.Min(total, unicode ? UnicodeCap : NonUnicodeCap), Collation: collation);
     }
+
+    private static SqlType? BitwiseBinaryCap(SqlType? argument) =>
+        argument is { IsBinaryFamily: true, IsMax: true }
+            ? argument with { IsMax = false, Length = NonUnicodeCap }
+            : argument;
 
     private static bool IsIntegerCategory(SqlType? type) =>
         type?.Category is SqlTypeCategory.TinyInt or SqlTypeCategory.SmallInt or SqlTypeCategory.Int or SqlTypeCategory.BigInt;

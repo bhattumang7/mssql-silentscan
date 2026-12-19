@@ -68,6 +68,8 @@ public sealed class ExactApproximateComparisonPairedOracleTests : RuleOracle
         new("wide-decimal-against-float", WideDecimalSetup, Statement),
         new("int-against-real", IntAgainstRealSetup, Statement),
         new("range-comparison", BigintAgainstFloatSetup, "SELECT Id FROM dbo.Accounts JOIN dbo.Imports ON Ref < Id;"),
+        new("bigint-param-against-float-column", BigintAgainstFloatSetup + "\nCREATE PROCEDURE dbo.P (@p BIGINT) AS SELECT Ref FROM dbo.Imports WHERE Ref = @p;\nGO\n", "EXEC dbo.P @p = 9007199254740993;"),
+        new("wide-int-literal-against-float-column", BigintAgainstFloatSetup, "SELECT Ref FROM dbo.Imports WHERE Ref = 9007199254740993;"),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =

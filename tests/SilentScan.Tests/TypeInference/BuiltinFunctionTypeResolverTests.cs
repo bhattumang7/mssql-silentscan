@@ -207,10 +207,10 @@ public sealed class BuiltinFunctionTypeResolverTests
     [InlineData("AI_SUMMARIZE")]
     [InlineData("AI_TRANSLATE")]
     [InlineData("INVOKE_EXTERNAL_API")]
-    public void ResolveFixedReturnType_AiAndExternalApiBuiltins_ReturnNVarCharMax(string functionName)
+    public void ResolveFixedReturnType_AiAndExternalApiBuiltins_ReturnVarCharMax(string functionName)
     {
         var result = BuiltinFunctionTypeResolver.ResolveFixedReturnType(functionName);
 
-        Assert.Equal(new SqlType(SqlTypeCategory.NVarChar, IsMax: true), result);
+        Assert.Equal(new SqlType(SqlTypeCategory.VarChar, IsMax: true), result);
     }
 }

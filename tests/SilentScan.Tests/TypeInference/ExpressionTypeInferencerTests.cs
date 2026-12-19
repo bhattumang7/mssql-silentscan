@@ -1036,6 +1036,9 @@ public sealed class ExpressionTypeInferencerTests
     [Theory]
     [InlineData(SqlTypeCategory.NVarChar, 100, "Latin1_General_100_CI_AS_SC", "LEFT(A, 5)", 10)]
     [InlineData(SqlTypeCategory.NVarChar, 100, "Japanese_Bushu_Kakusu_140_CI_AI_VSS", "LEFT(A, 5)", 20)]
+    [InlineData(SqlTypeCategory.NVarChar, 100, "Japanese_XJIS_140_CI_AS", "LEFT(A, 5)", 20)]
+    [InlineData(SqlTypeCategory.NVarChar, 100, "Japanese_XJIS_140_BIN2", "LEFT(A, 5)", 5)]
+    [InlineData(SqlTypeCategory.NVarChar, 100, "Chinese_Simplified_Pinyin_160_CI_AS_SC_UTF8", "LEFT(A, 5)", 10)]
     [InlineData(SqlTypeCategory.VarChar, 100, "Latin1_General_100_CI_AS_SC_UTF8", "RIGHT(A, 5)", 40)]
     [InlineData(SqlTypeCategory.VarChar, 100, "Japanese_CI_AS", "SUBSTRING(A, 1, 5)", 10)]
     [InlineData(SqlTypeCategory.VarChar, 100, "SQL_Latin1_General_CP1_CI_AS", "LEFT(A, 0)", 1)]
@@ -1100,5 +1103,23 @@ public sealed class ExpressionTypeInferencerTests
         Assert.Equal(SqlTypeCategory.VarBinary, result!.Category);
         Assert.True(result.IsMax);
         Assert.Null(result.Length);
+    }
+
+    [Theory]
+    [InlineData("LEFT_SHIFT(A, 1)")]
+    [InlineData("RIGHT_SHIFT(A, 1)")]
+    [InlineData("SET_BIT(A, 1)")]
+    public void Resolve_BitwiseShiftAndSetBitOnVarBinaryMax_CapsAt8000(string expr)
+    {
+        var typesByName = new Dictionary<string, SqlType?>
+        {
+            ["A"] = new SqlType(SqlTypeCategory.VarBinary, IsMax: true),
+        };
+
+        var result = Resolve(expr, typesByName);
+
+        Assert.Equal(SqlTypeCategory.VarBinary, result!.Category);
+        Assert.False(result.IsMax);
+        Assert.Equal(8000, result.Length);
     }
 }

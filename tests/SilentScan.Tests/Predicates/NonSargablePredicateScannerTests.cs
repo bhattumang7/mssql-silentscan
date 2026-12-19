@@ -896,6 +896,18 @@ public sealed partial class NonSargablePredicateScannerTests
         Assert.Equal(SargabilityFindingKind.RegexpPatternNoLiteralPrefix, finding.Kind);
     }
 
+    [Fact]
+    public void RegexpLikeOnWrappedColumn_WithAnchoredLiteralPrefix_FiresCaseFold()
+    {
+        var sql = RegexpFlagQuery("^ABC", string.Empty, "Latin1_General_100_CI_AS")
+            .Replace("REGEXP_LIKE(DisplayName,", "REGEXP_LIKE(UPPER(DisplayName),", StringComparison.Ordinal);
+
+        var finding = Assert.Single(ScanSqlWithCatalog(sql));
+
+        Assert.Equal(SargabilityFindingKind.CaseFoldOnColumn, finding.Kind);
+        Assert.Equal("DisplayName", finding.ColumnName);
+    }
+
     [Theory]
     [InlineData("^abc", "m", "Latin1_General_100_CI_AS")]
     [InlineData("^abc", "im", "Latin1_General_100_CI_AS")]

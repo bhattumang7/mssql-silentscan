@@ -21,6 +21,7 @@ public sealed class DateFirstDependentWeekFunctionPairedOracleTests : RuleOracle
         new(DatepartWeekday, Module("DATEPART(weekday, CAST('20240515' AS date))"), Statement),
         new("datepart-dw-abbreviation", Module("DATEPART(dw, CAST('20240515' AS date))"), Statement),
         new("datetrunc-week", Module("DATETRUNC(week, CAST('20240515' AS date))"), Statement),
+        new("odbc-dayofweek", Module("{fn DAYOFWEEK(CAST('20240515' AS date))}"), Statement),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
