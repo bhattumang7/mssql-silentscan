@@ -163,6 +163,7 @@ public static class FindingRuleIds
     public const string ControlFlowRiskSetTextSizeSilentCapRuleId = "silentscan/write-loss/set-textsize-silent-cap";
     public const string ControlFlowRiskVectorPropertyUnknownNameRuleId = "silentscan/correctness/vectorproperty-unknown-name";
     public const string ControlFlowRiskDateNameLanguageDependentRuleId = "silentscan/correctness/datename-language-dependent";
+    public const string ControlFlowRiskSetForcePlanFreezesJoinOrderRuleId = "silentscan/perf/set-forceplan-join-order";
     public const string ControlFlowRiskNonDeterministicOperandCopiedRuleId = "silentscan/correctness/non-deterministic-operand-copied";
     public const string ControlFlowRiskBranchTypeMergeLossRuleId = "silentscan/write-loss/branch-type-merge";
     public const string ControlFlowRiskAggregateDecimalScaleCutRuleId = "silentscan/write-loss/aggregate-decimal-scale-cut";
@@ -482,6 +483,7 @@ public static class FindingRuleIds
         ControlFlowRiskFindingKind.SetTextSizeSilentCap => ControlFlowRiskSetTextSizeSilentCapRuleId,
         ControlFlowRiskFindingKind.VectorPropertyUnknownName => ControlFlowRiskVectorPropertyUnknownNameRuleId,
         ControlFlowRiskFindingKind.DateNameLanguageDependent => ControlFlowRiskDateNameLanguageDependentRuleId,
+        ControlFlowRiskFindingKind.SetForcePlanFreezesJoinOrder => ControlFlowRiskSetForcePlanFreezesJoinOrderRuleId,
         ControlFlowRiskFindingKind.NonDeterministicOperandCopied => ControlFlowRiskNonDeterministicOperandCopiedRuleId,
         ControlFlowRiskFindingKind.BranchTypeMergeLoss => ControlFlowRiskBranchTypeMergeLossRuleId,
         ControlFlowRiskFindingKind.AggregateDecimalScaleCut => ControlFlowRiskAggregateDecimalScaleCutRuleId,

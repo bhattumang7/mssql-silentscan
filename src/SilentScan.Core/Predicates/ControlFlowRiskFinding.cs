@@ -48,6 +48,8 @@ public enum ControlFlowRiskFindingKind
 
     DateNameLanguageDependent,
 
+    SetForcePlanFreezesJoinOrder,
+
     NonDeterministicOperandCopied,
 
     BranchTypeMergeLoss,

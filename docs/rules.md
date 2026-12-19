@@ -7,13 +7,13 @@ description: "Every SilentScan rule for SQL Server / T-SQL in 10 families: what 
 
 # SilentScan rules
 
-311 rules. 276 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
+312 rules. 277 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
 
 - [Conversions &amp; silent write loss](#conversions) (71)
 - [Sargability &amp; index shape](#sargability) (23)
 - [Silently wrong results](#wrong-results) (95)
 - [Predicates &amp; parameters](#predicates) (15)
-- [Plan shape &amp; parallelism](#plan-shape) (36)
+- [Plan shape &amp; parallelism](#plan-shape) (37)
 - [Control flow &amp; transactions](#control-flow) (9)
 - [Dynamic SQL](#dynamic-sql) (4)
 - [Catalog, indexes &amp; settings](#catalog) (28)
@@ -301,7 +301,7 @@ Catch-all parameters, local variables and reassigned parameters the estimate can
 
 <a id="plan-shape"></a>
 
-## Plan shape &amp; parallelism (36 rules)
+## Plan shape &amp; parallelism (37 rules)
 
 Scalar UDFs that block inlining, table-valued functions used as row-count fences, forced-serial constructs, literals forced parameterization cannot replace, and CTEs re-run per reference.
 
@@ -360,6 +360,7 @@ Scalar UDFs that block inlining, table-valued functions used as row-count fences
 - [Mstvf Fixed Estimate](rules/perf-mstvf-fixed-estimate.md) `silentscan/perf/mstvf-fixed-estimate`<br>A multi-statement table-valued function is joined or consumed where interleaved execution does not run: below compatibility level 140, in DML or SELECT INTO, disabled by hint, trace flag or configuration, parameter sniffing is off for the statement, or an argument cannot be evaluated at compile time (a subquery, a column of the outer query, a scalar UDF that is not inlined, an @@ function with no compile-time value, or a variable named by an OPTIMIZE FOR hint).
 - [Ncci Wide DML Below 140](rules/perf-ncci-wide-dml-below-140.md) `silentscan/perf/ncci-wide-dml-below-140`<br>An INSERT, UPDATE, DELETE or MERGE modifies a table with a nonclustered columnstore index below compatibility level 140.
 - [Or Index UNION Limit Below 160](rules/perf-or-index-union-limit-below-160.md) `silentscan/perf/or-index-union-limit-below-160`<br>An OR or IN predicate with 65 to 100 indexed equality arms runs below compatibility level 160 without query optimizer hotfixes.
+- [Set Forceplan Join Order](rules/perf-set-forceplan-join-order.md) `silentscan/perf/set-forceplan-join-order`<br>SET FORCEPLAN ON forces joins to run in the order they are written, so the optimizer cannot start from the selective side (confirmed on SQL Server 2022 and 2025).
 - [Spatial Srid Filter Below 140](rules/perf-spatial-srid-filter-below-140.md) `silentscan/perf/spatial-srid-filter-below-140`<br>A spatial method predicate on an indexed geometry or geography column runs below compatibility level 140 without query optimizer hotfixes.
 
 <a id="control-flow"></a>

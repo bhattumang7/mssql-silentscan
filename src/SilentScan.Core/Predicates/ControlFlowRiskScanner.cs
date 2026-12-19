@@ -1952,6 +1952,19 @@ public static partial class ControlFlowRiskScanner
             InspectDateNameComparedWithText(node.SecondExpression, [node.FirstExpression], walker);
         }
 
+        public void OnEnterPredicateSetStatement(PredicateSetStatement node, ModuleWalker walker)
+        {
+            if (!node.IsOn || (node.Options & SetOptions.ForcePlan) == 0)
+            {
+                return;
+            }
+
+            EmitRewritable(
+                ControlFlowRiskFindingKind.SetForcePlanFreezesJoinOrder, node,
+                "SET FORCEPLAN ON makes every later join of the module run in the order it is written, whatever the data looks like.",
+                walker, node, "SET FORCEPLAN OFF");
+        }
+
         public void OnInPredicate(InPredicate node, ModuleWalker walker)
         {
             InspectDateNameComparedWithText(node.Expression, node.Values, walker);
