@@ -524,7 +524,7 @@ public abstract class RuleVerifier<TFinding> : IRuleVerifier
             }
 
             await reader.CloseAsync();
-            return new Observation([], reads);
+            return new Observation([], reads > 0 ? 1 : 0);
         }
         finally
         {
