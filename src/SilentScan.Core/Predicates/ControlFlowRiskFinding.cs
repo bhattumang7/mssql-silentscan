@@ -165,6 +165,8 @@ public enum ControlFlowRiskFindingKind
     FormatMessageSystemNumberIsNull,
 
     GeographyBufferIgnored,
+
+    FractionTruncatedByIntegerArgument,
 }
 
 public sealed record ControlFlowRiskFinding(

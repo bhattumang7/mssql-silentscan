@@ -125,6 +125,19 @@ public static partial class ControlFlowRiskScanner
                 walker, node, written[..open] + "1" + written[(open + argument.Length)..]);
         }
 
+        private bool IsFractionalValue(ScalarExpression argument, ModuleWalker walker) =>
+            UnwrapParens(argument) is VariableReference or ColumnReferenceExpression
+            && TypeOf(argument, walker) is { Category: SqlTypeCategory.Decimal, Scale: > 0 };
+
+        private void EmitTruncatedIntegerArgument(FunctionCall node, ScalarExpression argument, ModuleWalker walker)
+        {
+            var written = GlobalReadAfterResetDetector.TextOf(argument, argument);
+            EmitRewritable(
+                ControlFlowRiskFindingKind.FractionTruncatedByIntegerArgument, argument,
+                $"{node.FunctionName.Value} takes a whole number here, so the fraction of {written} is dropped with no error.",
+                walker, argument, $"CEILING({written})");
+        }
+
         private void InspectCoercedArgument(FunctionCall node, ModuleWalker walker)
         {
             var arguments = node.Parameters;
@@ -180,6 +193,12 @@ public static partial class ControlFlowRiskScanner
                         ControlFlowRiskFindingKind.FormatMessageSystemNumberIsNull, node,
                         $"FORMATMESSAGE returns NULL for system message {number.Value}.",
                         walker, node, $"FORMATMESSAGE('message {number.Value}')");
+                    break;
+                case "ROUND" when arguments.Count == 3 && IsFractionalValue(arguments[2], walker):
+                    EmitTruncatedIntegerArgument(node, arguments[2], walker);
+                    break;
+                case "DATE_BUCKET" when arguments.Count >= 3 && IsFractionalValue(arguments[1], walker):
+                    EmitTruncatedIntegerArgument(node, arguments[1], walker);
                     break;
                 case "VECTORPROPERTY" when arguments.Count == 2
                     && UnwrapParens(arguments[1]) is StringLiteral property
