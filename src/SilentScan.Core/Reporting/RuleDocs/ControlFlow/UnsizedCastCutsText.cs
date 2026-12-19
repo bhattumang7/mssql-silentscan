@@ -9,8 +9,8 @@ internal static class UnsizedCastCutsText
 
     public static RuleDocContent Content { get; } = new(
         WhyItMatters: """
-            In `CAST` and `CONVERT`, `VARCHAR`, `NVARCHAR`, `CHAR` and `NCHAR` written without a length mean
-            30 characters. Longer text is cut off with no error or warning.
+            In `CAST` and `CONVERT`, `VARCHAR`, `NVARCHAR`, `CHAR`, `NCHAR`, `BINARY` and `VARBINARY` written
+            without a length mean 30 characters or bytes. Longer values are cut off with no error or warning.
             """,
         HowToFixIt: """
             Write the length: `CAST(Note AS VARCHAR(200))` or `CAST(Note AS VARCHAR(MAX))`.

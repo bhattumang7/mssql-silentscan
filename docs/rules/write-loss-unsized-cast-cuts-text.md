@@ -1,6 +1,6 @@
 ---
 title: "Unsized Cast Cuts Text - SilentScan rules"
-description: "CAST or CONVERT of a character value to CHAR, VARCHAR, NCHAR or NVARCHAR with no length keeps only the first 30 characters, with no error, when the source is declared longer than 30 (confirmed on SQL Server 2022 and 2025)."
+description: "CAST or CONVERT of a character or binary value to CHAR, VARCHAR, NCHAR, NVARCHAR, BINARY or VARBINARY with no length keeps only the first 30 characters or bytes, with no error, when the source is declared longer than 30 (confirmed on SQL Server 2022 and 2025)."
 ---
 
 [SilentScan](../index.md) / [All rules](../rules.md) / [Conversions &amp; silent write loss](../rules.md#conversions)
@@ -13,9 +13,9 @@ A medium-confidence or low-confidence finding of this same rule links here too -
 
 ## Why is this an issue?
 
-CAST or CONVERT of a character value to CHAR, VARCHAR, NCHAR or NVARCHAR with no length keeps only the first 30 characters, with no error, when the source is declared longer than 30 (confirmed on SQL Server 2022 and 2025). Whether text is lost depends on the stored values. Fires when CAST of a column wider than 30; CONVERT of a MAX column. Never fires when the source cannot exceed 30; the length is written out.
+CAST or CONVERT of a character or binary value to CHAR, VARCHAR, NCHAR, NVARCHAR, BINARY or VARBINARY with no length keeps only the first 30 characters or bytes, with no error, when the source is declared longer than 30 (confirmed on SQL Server 2022 and 2025). Whether text is lost depends on the stored values. Fires when CAST of a column wider than 30; CONVERT of a MAX column; CAST of binary wider than 30 bytes. Never fires when the source cannot exceed 30; the length is written out.
 
-In `CAST` and `CONVERT`, `VARCHAR`, `NVARCHAR`, `CHAR` and `NCHAR` written without a length mean 30 characters. Longer text is cut off with no error or warning.
+In `CAST` and `CONVERT`, `VARCHAR`, `NVARCHAR`, `CHAR`, `NCHAR`, `BINARY` and `VARBINARY` written without a length mean 30 characters or bytes. Longer values are cut off with no error or warning.
 
 ## How can I fix it?
 

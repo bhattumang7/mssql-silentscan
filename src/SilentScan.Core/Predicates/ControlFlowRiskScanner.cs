@@ -1714,9 +1714,13 @@ public static partial class ControlFlowRiskScanner
             if (dataType is not SqlDataTypeReference
                 {
                     Parameters.Count: 0,
-                    SqlDataTypeOption: SqlDataTypeOption.Char or SqlDataTypeOption.VarChar or SqlDataTypeOption.NChar or SqlDataTypeOption.NVarChar,
+                    SqlDataTypeOption: SqlDataTypeOption.Char or SqlDataTypeOption.VarChar or SqlDataTypeOption.NChar or SqlDataTypeOption.NVarChar
+                        or SqlDataTypeOption.Binary or SqlDataTypeOption.VarBinary,
                 } target
-                || TypeOf(source, walker) is not { IsStringFamily: true } sourceType
+                || TypeOf(source, walker) is not { } sourceType
+                || !(target.SqlDataTypeOption is SqlDataTypeOption.Binary or SqlDataTypeOption.VarBinary
+                    ? sourceType.Category is SqlTypeCategory.Binary or SqlTypeCategory.VarBinary
+                    : sourceType.IsStringFamily)
                 || !(sourceType.IsMax || sourceType.Length > UnsizedConversionLength))
             {
                 return;
@@ -1726,11 +1730,16 @@ public static partial class ControlFlowRiskScanner
             var widened = GlobalReadAfterResetDetector.TokenRun(node.ScriptTokenStream, node.FirstTokenIndex, target.LastTokenIndex)
                 + "(MAX)"
                 + GlobalReadAfterResetDetector.TokenRun(node.ScriptTokenStream, target.LastTokenIndex + 1, node.LastTokenIndex);
-            var full = target.SqlDataTypeOption is SqlDataTypeOption.NChar or SqlDataTypeOption.NVarChar ? "NVARCHAR(MAX)" : "VARCHAR(MAX)";
+            var full = target.SqlDataTypeOption switch
+            {
+                SqlDataTypeOption.NChar or SqlDataTypeOption.NVarChar => "NVARCHAR(MAX)",
+                SqlDataTypeOption.Binary or SqlDataTypeOption.VarBinary => "VARBINARY(MAX)",
+                _ => "VARCHAR(MAX)",
+            };
             Findings.Add(new ControlFlowRiskFinding(
                 ControlFlowRiskFindingKind.UnsizedCastCutsText,
                 CurrentModule(walker), sourcePath, node.StartLine, node.StartColumn,
-                $"Converting to {target.SqlDataTypeOption.ToString().ToUpperInvariant()} with no length keeps only {UnsizedConversionLength} characters, with no error; the value being converted can be longer.",
+                $"Converting to {target.SqlDataTypeOption.ToString().ToUpperInvariant()} with no length keeps only {UnsizedConversionLength} characters or bytes, with no error; the value being converted can be longer.",
                 FindingConfidence.Medium,
                 RewritableFragmentText: call,
                 FragmentOffsetInModule: walker.OffsetInCurrentModule(node),
