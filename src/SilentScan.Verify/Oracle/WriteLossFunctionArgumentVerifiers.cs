@@ -46,3 +46,15 @@ public sealed class WriteLossFormatMinutesVerifier : RuleVerifier<WriteLossFindi
                 definition, match => match.Groups[1].Value + match.Groups[2].Value.Replace("mm", "MM", StringComparison.Ordinal)));
     }
 }
+
+public sealed class WriteLossPercentileContRoundingVerifier : RuleVerifier<WriteLossFinding>
+{
+    public override string RuleId => FindingRuleIds.WriteLossPercentileContRoundingRuleId;
+
+    protected override Perturbation Describe(WriteLossFinding finding)
+    {
+        var call = VerifierRegex.Create(
+            @"\bPERCENTILE_CONT(?=\s*\([^)]*\)\s*WITHIN\s+GROUP\s*\(\s*ORDER\s+BY\s+(?:\[?\w+\]?\.)*\[?" + Regex.Escape(finding.ColumnName) + @"\]?[\s)])", RegexOptions.IgnoreCase);
+        return RewrittenModuleProbe.Describe(finding.SourcePath, definition => call.Replace(definition, "PERCENTILE_DISC"));
+    }
+}

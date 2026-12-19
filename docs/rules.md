@@ -7,9 +7,9 @@ description: "Every SilentScan rule for SQL Server / T-SQL in 10 families: what 
 
 # SilentScan rules
 
-298 rules. 263 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
+299 rules. 264 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
 
-- [Conversions &amp; silent write loss](#conversions) (64)
+- [Conversions &amp; silent write loss](#conversions) (65)
 - [Sargability &amp; index shape](#sargability) (23)
 - [Silently wrong results](#wrong-results) (91)
 - [Predicates &amp; parameters](#predicates) (15)
@@ -22,7 +22,7 @@ description: "Every SilentScan rule for SQL Server / T-SQL in 10 families: what 
 
 <a id="conversions"></a>
 
-## Conversions &amp; silent write loss (64 rules)
+## Conversions &amp; silent write loss (65 rules)
 
 Which side of a comparison gets converted and whether the seek survives, plus assignments and built-ins that truncate, round, or drop a fraction or an offset with no error.
 
@@ -58,6 +58,7 @@ Which side of a comparison gets converted and whether the seek survives, plus as
 - [NUMERIC\_ROUNDABORT Try Conversion NULL](rules/write-loss-numeric-roundabort-try-conversion-null.md) `silentscan/write-loss/numeric-roundabort-try-conversion-null`<br>TRY\_CAST or TRY\_CONVERT turns a DECIMAL, NUMERIC, MONEY or SMALLMONEY column or variable into a DECIMAL or NUMERIC with fewer decimal places where the module has set NUMERIC\_ROUNDABORT ON - every value comes back as NULL, with no error.
 - [Numeric Scale Narrowing](rules/write-loss-numeric-scale-narrowing.md) `silentscan/write-loss/numeric-scale-narrowing`<br>An INSERT/UPDATE, SET/SELECT variable assignment, scalar-function RETURN, parameter default value, or proc-call argument assigns a numeric value (DECIMAL/NUMERIC or MONEY/SMALLMONEY), or a literal string spelling more decimal places than the target keeps, to a target with a smaller effective scale - digits past the target's scale are silently lost, with no error (a DECIMAL/NUMERIC value into an integer type truncates, other pairs round).
 - [Numeric To Bit](rules/write-loss-numeric-to-bit.md) `silentscan/write-loss/numeric-to-bit`<br>A numeric value (an integer, DECIMAL/NUMERIC, MONEY/SMALLMONEY, REAL or FLOAT) is assigned to a BIT target - every non-zero value is silently stored as 1, with no error.
+- [Percentile Cont Rounding](rules/write-loss-percentile-cont-rounding.md) `silentscan/write-loss/percentile-cont-rounding`<br>PERCENTILE\_CONT is ordered by a BIGINT, MONEY or DECIMAL column wider than 15 digits - it computes and returns FLOAT, so a value with more significant digits than FLOAT can hold comes back rounded, with no error.
 - [POWER Result Truncated](rules/write-loss-power-result-truncated.md) `silentscan/write-loss/power-result-truncated`<br>POWER is given an integer or DECIMAL base and a negative or fractional exponent - the result takes the scale of the base, so decimal places it cannot hold are silently dropped.
 - [QUOTENAME NULL](rules/write-loss-quotename-null.md) `silentscan/write-loss/quotename-null`<br>A column declared longer than 128 characters, or a variable that the module or a caller in the database can give a longer value, is passed to QUOTENAME - for any value longer than 128 characters QUOTENAME returns NULL with no error, and anything concatenated with that result becomes NULL as well.
 - [Shift Clears All Bits](rules/write-loss-shift-clears-all-bits.md) `silentscan/write-loss/shift-clears-all-bits`<br>A bit shift uses a literal count at least as large as the width of the shifted integer or binary type, in either direction - every bit is shifted out and the result is silently zero.

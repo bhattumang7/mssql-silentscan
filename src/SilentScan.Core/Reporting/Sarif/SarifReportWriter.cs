@@ -1536,6 +1536,7 @@ public static class SarifReportWriter
     {
         WriteLossKind.LikeRangeMatchesBeyondAscii => "is matched against a pattern character range",
         WriteLossKind.StrOutputLoss => "is formatted by STR",
+        WriteLossKind.PercentileContRounding => "is ordered by PERCENTILE_CONT",
         WriteLossKind.FormatMinutesAsMonth => "is formatted by FORMAT",
         WriteLossKind.FormatMessageTruncation => "is formatted by FORMATMESSAGE",
         WriteLossKind.JsonValueNull => "is read by JSON_VALUE",

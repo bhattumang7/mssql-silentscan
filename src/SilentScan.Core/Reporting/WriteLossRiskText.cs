@@ -48,6 +48,9 @@ internal static class WriteLossRiskText
         [WriteLossKind.LikeRangeMatchesBeyondAscii] = (
             "a LIKE range also matches characters beyond the ones it spells out",
             "the range also matches characters beyond the ones it spells out"),
+        [WriteLossKind.PercentileContRounding] = (
+            "PERCENTILE_CONT silently rounds values through FLOAT",
+            "PERCENTILE_CONT computes in FLOAT and silently rounds values with more than 15 digits"),
         [WriteLossKind.StrOutputLoss] = (
             "asterisks or rounded digits are silently printed",
             "STR silently prints asterisks or rounds away digits"),

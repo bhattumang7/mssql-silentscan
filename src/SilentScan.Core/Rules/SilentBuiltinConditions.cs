@@ -85,6 +85,10 @@ internal static partial class SilentBuiltinConditions
     private static bool SpellsOneLetterCase(LikeSet set) =>
         set.Ranges.Contains(new LikeRange('a', 'z')) != set.Ranges.Contains(new LikeRange('A', 'Z'));
 
+    public static bool FloatCannotHoldEveryValue(SqlType source) =>
+        source.Category is SqlTypeCategory.BigInt or SqlTypeCategory.Money
+        || (source.Category == SqlTypeCategory.Decimal && (source.Precision ?? 18) > ExactDigitsThroughFloat);
+
     public static bool StrCanLoseDigits(SqlType source, int? length, int? decimalDigits = null)
     {
         var (integerDigits, digits, scale, isUnsigned) = source.Category switch

@@ -862,6 +862,9 @@ public static class TypedPredicateExtractor
                 case "STR" when node.Parameters.Count > 0:
                     CheckStr(node, walker);
                     break;
+                case "PERCENTILE_CONT" when node.WithinGroupClause?.OrderByClause.OrderByElements is [var ordered]:
+                    CheckPercentileCont(ordered.Expression, node, walker);
+                    break;
                 case "FORMAT" when node.Parameters.Count > 1:
                     CheckFormat(node, walker);
                     break;
@@ -1291,6 +1294,16 @@ public static class TypedPredicateExtractor
                 && Rules.SilentBuiltinConditions.StrCanLoseDigits(sourceType, length, decimalDigits))
             {
                 AddFunctionArgumentFinding(name, WriteLossKind.StrOutputLoss, new SqlType(SqlTypeCategory.VarChar, length ?? 10), sourceType, node);
+            }
+        }
+
+        private void CheckPercentileCont(ScalarExpression ordered, FunctionCall node, ModuleWalker walker)
+        {
+            if (ReferencedName(ordered) is { } name
+                && OperandType(ResolveOperand(ordered, walker.CurrentScopeChain(), walker)) is { } sourceType
+                && Rules.SilentBuiltinConditions.FloatCannotHoldEveryValue(sourceType))
+            {
+                AddFunctionArgumentFinding(name, WriteLossKind.PercentileContRounding, new SqlType(SqlTypeCategory.Float), sourceType, node);
             }
         }
 

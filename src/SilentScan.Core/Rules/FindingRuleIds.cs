@@ -19,6 +19,7 @@ public static class FindingRuleIds
     public const string WriteLossQuoteNameNullRuleId = "silentscan/write-loss/quotename-null";
     public const string WriteLossLikeRangeRuleId = "silentscan/predicates/like-range-matches-other-characters";
     public const string WriteLossStrOutputRuleId = "silentscan/string-builtin/str-silent-loss";
+    public const string WriteLossPercentileContRoundingRuleId = "silentscan/write-loss/percentile-cont-rounding";
     public const string WriteLossFormatMinutesRuleId = "silentscan/string-builtin/format-minutes-as-month";
     public const string WriteLossFormatMessageRuleId = "silentscan/string-builtin/formatmessage-truncated";
     public const string WriteLossJsonValueNullRuleId = "silentscan/json-builtin/json-value-long-result-null";
@@ -607,6 +608,7 @@ public static class FindingRuleIds
         WriteLossKind.QuoteNameNull => WriteLossQuoteNameNullRuleId,
         WriteLossKind.LikeRangeMatchesBeyondAscii => WriteLossLikeRangeRuleId,
         WriteLossKind.StrOutputLoss => WriteLossStrOutputRuleId,
+        WriteLossKind.PercentileContRounding => WriteLossPercentileContRoundingRuleId,
         WriteLossKind.FormatMinutesAsMonth => WriteLossFormatMinutesRuleId,
         WriteLossKind.FormatMessageTruncation => WriteLossFormatMessageRuleId,
         WriteLossKind.JsonValueNull => WriteLossJsonValueNullRuleId,
