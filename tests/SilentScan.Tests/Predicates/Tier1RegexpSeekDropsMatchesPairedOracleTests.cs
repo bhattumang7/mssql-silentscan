@@ -20,7 +20,7 @@ public sealed class Tier1RegexpSeekDropsMatchesPairedOracleTests : RuleOracle
     private const string CountedSingleClass = "counted-single-class";
 
     private const string Rows = """
-        INSERT INTO dbo.T (Name) VALUES ('john1'), ('JOHN2'), ('John3'), (CONCAT('x', CHAR(10), 'john4')), ('1201'), ('1202');
+        INSERT INTO dbo.T (Name) VALUES ('_abc1'), ('_ABC2'), ('john1'), ('JOHN2'), ('John3'), (CONCAT('x', CHAR(10), 'john4')), ('1201'), ('1202');
         GO
         INSERT INTO dbo.T (Name) SELECT TOP (2000) CONCAT('k', ROW_NUMBER() OVER (ORDER BY (SELECT NULL))) FROM sys.all_columns;
         GO
@@ -66,6 +66,7 @@ public sealed class Tier1RegexpSeekDropsMatchesPairedOracleTests : RuleOracle
     [
         new(Multiline, Insensitive, Counting("^john", "m")),
         new(BinaryIgnoreCase, Binary, Counting("^john", "i")),
+        new("ignore-case-flag-behind-an-underscore", Binary, Counting("^_abc", "i"), BinaryIgnoreCase),
         new(AlternationAfterQuantifier, CoveringInsensitive, CountingWithoutFlags("^ab+|cd")),
         new("alternation-after-star-quantifier", CoveringInsensitive, CountingWithoutFlags("^ab*|cd"), AlternationAfterQuantifier),
         new("alternation-after-quantifier-with-case-flag", CoveringInsensitive, Counting("^ab+|cd", "c"), AlternationAfterQuantifier),
