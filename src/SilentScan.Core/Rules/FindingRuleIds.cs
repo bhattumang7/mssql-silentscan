@@ -189,6 +189,7 @@ public static class FindingRuleIds
     public const string ControlFlowRiskCryptoFunctionNullOverwritesColumnRuleId = "silentscan/write-loss/crypto-null-overwrites-column";
     public const string ControlFlowRiskEomonthNullMonthAsZeroRuleId = "silentscan/correctness/eomonth-null-month-as-zero";
     public const string ControlFlowRiskDecompressEmptyBinaryNoErrorRuleId = "silentscan/correctness/decompress-empty-binary-no-error";
+    public const string ControlFlowRiskSetBitInvalidValueRuleId = "silentscan/correctness/set-bit-invalid-value";
     public const string ControlFlowRiskStuffNullReplacementDeletesCharsRuleId = "silentscan/correctness/stuff-null-replacement-deletes";
     public const string ControlFlowRiskRoundNullFunctionIgnoredRuleId = "silentscan/correctness/round-null-function-ignored";
     public const string ControlFlowRiskMoneyLiteralRoundingRuleId = "silentscan/write-loss/money-literal-rounding";
@@ -500,6 +501,7 @@ public static class FindingRuleIds
         ControlFlowRiskFindingKind.CryptoFunctionNullOverwritesColumn => ControlFlowRiskCryptoFunctionNullOverwritesColumnRuleId,
         ControlFlowRiskFindingKind.EomonthNullMonthAsZero => ControlFlowRiskEomonthNullMonthAsZeroRuleId,
         ControlFlowRiskFindingKind.DecompressEmptyBinaryNoError => ControlFlowRiskDecompressEmptyBinaryNoErrorRuleId,
+        ControlFlowRiskFindingKind.SetBitInvalidValue => ControlFlowRiskSetBitInvalidValueRuleId,
         ControlFlowRiskFindingKind.StuffNullReplacementDeletesChars => ControlFlowRiskStuffNullReplacementDeletesCharsRuleId,
         ControlFlowRiskFindingKind.RoundNullFunctionIgnored => ControlFlowRiskRoundNullFunctionIgnoredRuleId,
         ControlFlowRiskFindingKind.MoneyLiteralRounding => ControlFlowRiskMoneyLiteralRoundingRuleId,

@@ -155,6 +155,7 @@ public static class SarifRuleCatalog
     public const string ControlFlowRiskCryptoFunctionNullOverwritesColumnRuleId = FindingRuleIds.ControlFlowRiskCryptoFunctionNullOverwritesColumnRuleId;
     public const string ControlFlowRiskEomonthNullMonthAsZeroRuleId = FindingRuleIds.ControlFlowRiskEomonthNullMonthAsZeroRuleId;
     public const string ControlFlowRiskDecompressEmptyBinaryNoErrorRuleId = FindingRuleIds.ControlFlowRiskDecompressEmptyBinaryNoErrorRuleId;
+    public const string ControlFlowRiskSetBitInvalidValueRuleId = FindingRuleIds.ControlFlowRiskSetBitInvalidValueRuleId;
     public const string ControlFlowRiskStuffNullReplacementDeletesCharsRuleId = FindingRuleIds.ControlFlowRiskStuffNullReplacementDeletesCharsRuleId;
     public const string ControlFlowRiskRoundNullFunctionIgnoredRuleId = FindingRuleIds.ControlFlowRiskRoundNullFunctionIgnoredRuleId;
     public const string ControlFlowRiskDateTimeFromPartsMsRoundingRuleId = FindingRuleIds.ControlFlowRiskDateTimeFromPartsMsRoundingRuleId;

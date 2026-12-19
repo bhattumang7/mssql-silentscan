@@ -15,6 +15,28 @@ internal static class PairedBuiltinRulesDocs
                 CompliantExplanation: "State the offset you mean."),
         ]);
 
+    public static RuleDocContent SetBitInvalidValue { get; } = new(
+        WhyItMatters: """
+            SET_BIT on a binary value does not reject a bit value other than 0 or 1. Only the low byte is
+            used, so 2 sets the bit and 256 clears it.
+            """,
+        HowToFixIt: """
+            Pass 0 or 1 as the bit value.
+            """,
+        Examples:
+        [
+            new RuleDocExample(
+                Title: "A bit value outside 0 and 1",
+                NoncompliantSql: """
+                    SELECT SET_BIT(0x00, 0, 256);
+                    """,
+                NoncompliantExplanation: "The bit is cleared although the value is not 0.",
+                CompliantSql: """
+                    SELECT SET_BIT(0x00, 0, 1);
+                    """,
+                CompliantExplanation: "The intent is explicit."),
+        ]);
+
     public static RuleDocContent DecompressEmptyBinaryNoError { get; } = new(
         WhyItMatters: "DECOMPRESS(0x) skips the gzip check and returns an empty value, while any other invalid payload raises an error.",
         HowToFixIt: "Guard the call so that an empty payload gives NULL.",

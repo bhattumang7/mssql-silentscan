@@ -7,11 +7,11 @@ description: "Every SilentScan rule for SQL Server / T-SQL in 10 families: what 
 
 # SilentScan rules
 
-301 rules. 266 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
+302 rules. 267 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
 
 - [Conversions &amp; silent write loss](#conversions) (67)
 - [Sargability &amp; index shape](#sargability) (23)
-- [Silently wrong results](#wrong-results) (91)
+- [Silently wrong results](#wrong-results) (92)
 - [Predicates &amp; parameters](#predicates) (15)
 - [Plan shape &amp; parallelism](#plan-shape) (34)
 - [Control flow &amp; transactions](#control-flow) (9)
@@ -157,7 +157,7 @@ Function-wrapped columns, leading-wildcard LIKE, column arithmetic, composite-in
 
 <a id="wrong-results"></a>
 
-## Silently wrong results (91 rules)
+## Silently wrong results (92 rules)
 
 Queries that run without an error and return the wrong rows or values: NOT IN over a nullable subquery, a subquery column bound to the outer query, = NULL, an outer join collapsed by its own predicate.
 
@@ -220,6 +220,7 @@ Queries that run without an error and return the wrong rows or values: NOT IN ov
 - [Round Fractional Function](rules/correctness-round-fractional-function.md) `silentscan/correctness/round-fractional-function`<br>ROUND(expression, length, function) silently truncates a fractional third argument toward zero, so values like 0.9 become 0 (round) instead of 1 (truncate) (oracle-confirmed on SQL Server 2022 and 2025).
 - [Round NULL Function Ignored](rules/correctness-round-null-function-ignored.md) `silentscan/correctness/round-null-function-ignored`<br>ROUND(expression, length, NULL) treats the NULL third argument as 0 and rounds instead of returning NULL (oracle-confirmed on SQL Server 2022 and 2025).
 - [SCOPE\_IDENTITY After Insert Without Identity](rules/correctness-scope-identity-after-insert-without-identity.md) `silentscan/correctness/scope-identity-after-insert-without-identity`<br>SCOPE\_IDENTITY is read after an INSERT into a table with no identity column or with an INSTEAD OF INSERT trigger - that insert generates no identity value in the current scope, so the read returns NULL instead of a key (oracle-confirmed on SQL Server 2022 and 2025).
+- [Set Bit Invalid Value](rules/correctness-set-bit-invalid-value.md) `silentscan/correctness/set-bit-invalid-value`<br>SET\_BIT on a binary value accepts a bit value other than 0 or 1 and uses only its low byte, so 2 sets the bit and 256 clears it, with no error.
 - [Set Noexec Skips Rest Of Module](rules/correctness-set-noexec-skips-rest-of-module.md) `silentscan/correctness/set-noexec-skips-rest-of-module`<br>SET NOEXEC ON in the top-level statements of a stored procedure makes the engine skip every statement that follows it until a SET NOEXEC OFF, with no error or message, and the skipped statements include data changes and result sets; the option reverts when the procedure ends (oracle-confirmed on SQL Server 2022 and 2025).
 - [Set Rowcount Without ORDER BY](rules/correctness-set-rowcount-without-order-by.md) `silentscan/correctness/set-rowcount-without-order-by`<br>While SET ROWCOUNT n is in effect, a SELECT without ORDER BY returns n rows that SQL Server does not guarantee - like TOP (n) without ORDER BY, but with nothing on the SELECT to show it - oracle-confirmed on SQL Server 2022 and 2025.
 - [Smallmoney Product Sign](rules/correctness-smallmoney-product-sign.md) `silentscan/correctness/smallmoney-product-sign`<br>Two SMALLMONEY values are multiplied.

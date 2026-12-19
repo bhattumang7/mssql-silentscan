@@ -43,6 +43,20 @@ public static partial class ControlFlowRiskScanner
                     node,
                     "CAST(NULL AS VARBINARY(MAX))");
             }
+            else if (name.Equals("SET_BIT", StringComparison.OrdinalIgnoreCase)
+                && node.Parameters.Count == 3
+                && LiteralComparisonFolder.TryFoldToNumeric(node.Parameters[2]) is { } bitValue
+                && bitValue is not (0m or 1m)
+                && TypeOf(node.Parameters[0], walker) is { IsBinaryFamily: true })
+            {
+                EmitRewritable(
+                    ControlFlowRiskFindingKind.SetBitInvalidValue,
+                    node,
+                    "SET_BIT on a binary value uses only the low byte of an out-of-range bit value instead of raising an error.",
+                    walker,
+                    node,
+                    $"SET_BIT({GlobalReadAfterResetDetector.TextOf(node.Parameters[0], node.Parameters[0])}, {GlobalReadAfterResetDetector.TextOf(node.Parameters[1], node.Parameters[1])}, {(decimal.Remainder(bitValue, 256m) == 0m ? 1 : 0)})");
+            }
             else if (name.Equals("STUFF", StringComparison.OrdinalIgnoreCase)
                 && node.Parameters.Count == 4
                 && IsNullOrTypedNull(node.Parameters[3]))

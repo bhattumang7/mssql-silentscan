@@ -89,6 +89,8 @@ public enum ControlFlowRiskFindingKind
     CryptoFunctionNullOverwritesColumn,
     EomonthNullMonthAsZero,
     DecompressEmptyBinaryNoError,
+
+    SetBitInvalidValue,
     StuffNullReplacementDeletesChars,
     RoundNullFunctionIgnored,
     MoneyLiteralRounding,
