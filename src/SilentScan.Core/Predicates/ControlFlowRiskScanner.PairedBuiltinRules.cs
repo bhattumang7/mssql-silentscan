@@ -435,7 +435,8 @@ public static partial class ControlFlowRiskScanner
             }
             else if (name is not null
                 && (name.Equals("UNICODE", StringComparison.OrdinalIgnoreCase)
-                    || name.Equals("SUBSTRING", StringComparison.OrdinalIgnoreCase)))
+                    || name.Equals("SUBSTRING", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("STUFF", StringComparison.OrdinalIgnoreCase)))
             {
                 InspectUnicodeSurrogateSplit(node, node.Parameters, walker);
             }
@@ -510,7 +511,7 @@ public static partial class ControlFlowRiskScanner
             }
 
             if (UnwrapParens(parameters[0]) is not StringLiteral { IsNational: true } literal
-                || !HasSurrogatePair(literal.Value)
+                || !CutsSurrogatePair(node, parameters, literal.Value)
                 || (literal.Collation?.Value ?? catalog.DefaultCollation?.Name) is not { Length: > 0 } collationName)
             {
                 return;
@@ -536,18 +537,31 @@ public static partial class ControlFlowRiskScanner
                 targetText);
         }
 
-        private static bool HasSurrogatePair(string text)
+        private static bool CutsSurrogatePair(TSqlFragment node, IList<ScalarExpression> parameters, string text)
         {
-            for (var i = 0; i + 1 < text.Length; i++)
+            var name = (node as FunctionCall)?.FunctionName.Value.ToUpperInvariant();
+            if (name == "UNICODE")
             {
-                if (char.IsHighSurrogate(text[i]) && char.IsLowSurrogate(text[i + 1]))
-                {
-                    return true;
-                }
+                return text.Length > 1 && char.IsSurrogatePair(text, 0);
             }
 
-            return false;
+            var cuts = (name, node) switch
+            {
+                (_, LeftFunctionCall) when IntegerAt(parameters, 1) is { } count => [count],
+                (_, RightFunctionCall) when IntegerAt(parameters, 1) is { } count => [text.Length - count],
+                ("SUBSTRING" or "STUFF", _) when IntegerAt(parameters, 1) is { } start && IntegerAt(parameters, 2) is { } length =>
+                    new[] { start - 1, start - 1 + length },
+                _ => [],
+            };
+
+            return cuts.Any(cut => cut > 0 && cut < text.Length && char.IsSurrogatePair(text, cut - 1));
         }
+
+        private static int? IntegerAt(IList<ScalarExpression> parameters, int index) =>
+            index < parameters.Count && UnwrapParens(parameters[index]) is IntegerLiteral literal
+            && int.TryParse(literal.Value, System.Globalization.CultureInfo.InvariantCulture, out var value)
+                ? value
+                : null;
 
         private static bool IsNonIntegerNumericLiteral(ScalarExpression expression, out string literalText)
         {

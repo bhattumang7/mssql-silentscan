@@ -21,11 +21,13 @@ public sealed class UnicodeSurrogateSplitPairedOracleTests : RuleOracle
         new("left-non-sc-surrogate-split", Module("SELECT UNICODE(LEFT(N'\uD83D\uDE00a' COLLATE Latin1_General_100_CI_AS, 1)) AS V;"), Statement),
         new("right-non-sc-surrogate-split", Module("SELECT UNICODE(RIGHT(N'a\uD83D\uDE00' COLLATE Latin1_General_100_CI_AS, 1)) AS V;"), Statement),
         new("substring-non-sc-surrogate-split", Module("SELECT UNICODE(SUBSTRING(N'\uD83D\uDE00a' COLLATE Latin1_General_100_CI_AS, 1, 1)) AS V;"), Statement),
+        new("stuff-non-sc-surrogate-split", Module("SELECT UNICODE(SUBSTRING(STUFF(N'a\uD83D\uDE00b' COLLATE Latin1_General_100_CI_AS, 3, 1, N'X'), 2, 1)) AS V;"), Statement, "non-sc-surrogate-split"),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
     [
         new(new("sc-collation", Module("SELECT UNICODE(N'\uD83D\uDE00' COLLATE Latin1_General_100_CI_AS_SC) AS V;"), Statement), "non-sc-surrogate-split", OwnSetup: true),
+        new(new("cut-outside-the-pair", Module("SELECT UNICODE(SUBSTRING(N'ab\uD83D\uDE00' COLLATE Latin1_General_100_CI_AS, 1, 1)) AS V;"), Statement), "non-sc-surrogate-split", OwnSetup: true),
     ];
 
     private static string Module(string body) =>

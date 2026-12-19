@@ -13,7 +13,7 @@ A medium-confidence or low-confidence finding of this same rule links here too -
 
 ## Why is this an issue?
 
-UNICODE(), LEFT(), RIGHT(), and SUBSTRING() operate on UTF-16 code units under non-\_SC collations, splitting supplementary characters into lone surrogate halves (oracle-confirmed on SQL Server 2022 and 2025). Fires when UNICODE, LEFT, RIGHT, or SUBSTRING is called on a literal containing a surrogate pair under a non-\_SC collation; LEFT cuts through a surrogate pair under a non-\_SC collation; RIGHT cuts through a surrogate pair under a non-\_SC collation; SUBSTRING cuts through a surrogate pair under a non-\_SC collation. Never fires when collation is supplementary-character aware (\_SC/\_VSS or non-binary \_140\_).
+UNICODE(), LEFT(), RIGHT(), and SUBSTRING() operate on UTF-16 code units under non-\_SC collations, splitting supplementary characters into lone surrogate halves (oracle-confirmed on SQL Server 2022 and 2025). Fires when UNICODE, LEFT, RIGHT, or SUBSTRING is called on a literal containing a surrogate pair under a non-\_SC collation; LEFT cuts through a surrogate pair under a non-\_SC collation; RIGHT cuts through a surrogate pair under a non-\_SC collation; SUBSTRING cuts through a surrogate pair under a non-\_SC collation. Never fires when collation is supplementary-character aware (\_SC/\_VSS or non-binary \_140\_); the cut does not fall inside a surrogate pair.
 
 Under non-\_SC collations, UNICODE(), LEFT(), RIGHT(), and SUBSTRING() count UTF-16 code units rather than Unicode scalar values, splitting supplementary characters into lone surrogates.
 
