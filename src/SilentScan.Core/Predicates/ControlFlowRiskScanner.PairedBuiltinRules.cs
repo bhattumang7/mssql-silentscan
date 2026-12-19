@@ -30,6 +30,50 @@ public static partial class ControlFlowRiskScanner
             expression is FunctionCall { FunctionName.Value: var name }
             && (name.Equals("UPPER", StringComparison.OrdinalIgnoreCase) || name.Equals("LOWER", StringComparison.OrdinalIgnoreCase));
 
+        [System.Text.RegularExpressions.GeneratedRegex(@"%(?<lead>%|(?<flags>[-+0 #]*\d*(?:\.\d+)?)(?<size>I64|h|l)?(?<kind>[diouxXs]))")]
+        private static partial System.Text.RegularExpressions.Regex MessageSpecifierRegex();
+
+        private string? CorrectedSpecifiers(string format, IList<ScalarExpression> arguments, ModuleWalker walker)
+        {
+            if (format.Contains('*', StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            var next = 1;
+            var mismatched = false;
+            var corrected = MessageSpecifierRegex().Replace(format, match =>
+            {
+                if (match.Groups["lead"].Value == "%" || next >= arguments.Count)
+                {
+                    return match.Value;
+                }
+
+                var type = TypeOf(arguments[next++], walker)?.Category;
+                if (SpecifierFor(type, match.Groups["size"].Value, match.Groups["kind"].Value) is not { } replacement)
+                {
+                    return match.Value;
+                }
+
+                mismatched = true;
+                return "%" + match.Groups["flags"].Value + replacement;
+            });
+
+            return mismatched ? corrected : null;
+        }
+
+        private static string? SpecifierFor(SqlTypeCategory? type, string size, string kind)
+        {
+            var isText = kind == "s";
+            return type switch
+            {
+                SqlTypeCategory.BigInt when isText || size != "I64" => "I64d",
+                SqlTypeCategory.TinyInt or SqlTypeCategory.SmallInt or SqlTypeCategory.Int when isText || size == "I64" => "d",
+                SqlTypeCategory.Char or SqlTypeCategory.VarChar or SqlTypeCategory.NChar or SqlTypeCategory.NVarChar when !isText => "s",
+                _ => null,
+            };
+        }
+
         private void InspectCoercedArgument(FunctionCall node, ModuleWalker walker)
         {
             var arguments = node.Parameters;
@@ -52,6 +96,16 @@ public static partial class ControlFlowRiskScanner
                         $"{node.FunctionName.Value} compares character codes, so it counts differences in letter case that the column collation ignores.",
                         walker, node,
                         $"{node.FunctionName.Value}(UPPER({GlobalReadAfterResetDetector.TextOf(arguments[0], arguments[0])}), UPPER({GlobalReadAfterResetDetector.TextOf(arguments[1], arguments[1])}){rest})");
+                    break;
+                case "FORMATMESSAGE" when arguments.Count > 1
+                    && arguments[0] is StringLiteral message
+                    && CorrectedSpecifiers(message.Value, arguments, walker) is { } corrected:
+                    var values = string.Concat(arguments.Skip(1).Select(value => ", " + GlobalReadAfterResetDetector.TextOf(value, value)));
+                    EmitRewritable(
+                        ControlFlowRiskFindingKind.FormatMessageSpecifierTypeMismatch, node,
+                        "A FORMATMESSAGE specifier does not match the type of its argument, so the function returns an error message as text and raises no error.",
+                        walker, node,
+                        $"FORMATMESSAGE({(message.IsNational ? "N" : string.Empty)}'{corrected.Replace("'", "''", StringComparison.Ordinal)}'{values})");
                     break;
                 case "VECTORPROPERTY" when arguments.Count == 2
                     && UnwrapParens(arguments[1]) is StringLiteral property

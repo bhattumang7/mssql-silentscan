@@ -149,6 +149,8 @@ public enum ControlFlowRiskFindingKind
     GenerateSeriesAlwaysEmpty,
 
     FuzzyMatchIgnoresCaseInsensitivity,
+
+    FormatMessageSpecifierTypeMismatch,
 }
 
 public sealed record ControlFlowRiskFinding(

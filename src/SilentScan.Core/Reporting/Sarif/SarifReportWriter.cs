@@ -676,6 +676,7 @@ public static class SarifReportWriter
             or ControlFlowRiskFindingKind.DateBucketOffsetBucketsInUtc
             or ControlFlowRiskFindingKind.GenerateSeriesAlwaysEmpty
             or ControlFlowRiskFindingKind.FuzzyMatchIgnoresCaseInsensitivity
+            or ControlFlowRiskFindingKind.FormatMessageSpecifierTypeMismatch
             or ControlFlowRiskFindingKind.UnistrOutOfRangeCodePoint            ? LevelError
             : LevelWarning;
         var level = FloorLevelForConfidence(baseLevel, finding.Confidence);
