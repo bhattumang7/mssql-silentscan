@@ -7,6 +7,7 @@ using SilentScan.Core.Optimizer.Cascades;
 using SilentScan.Core.Optimizer.Costing;
 using SilentScan.Core.Optimizer.Engine;
 using SilentScan.Core.Optimizer.Engine.Costing;
+using SilentScan.Core.Optimizer.Ir;
 using SilentScan.Core.Optimizer.Migration;
 using SilentScan.Core.Parsing;
 using SilentScan.Core.Reporting;
@@ -2550,6 +2551,46 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
             ModelOperators(CascadesEngine.Optimize(ParseSelect(inline), catalog, ce, ctx).Plan!),
             ModelOperators(CascadesEngine.Optimize(ParseSelect(named), catalog, ce, ctx).Plan!));
     }
+
+    [Theory]
+    [InlineData("SELECT a.Id FROM dbo.AntiL a LEFT JOIN dbo.AntiR b ON a.Id = b.Id WHERE b.Id IS NULL;", 170, true)]
+    [InlineData("SELECT a.Id FROM dbo.AntiL a LEFT JOIN dbo.AntiR b ON a.Id = b.Id WHERE b.Req IS NULL;", 170, true)]
+    [InlineData("SELECT a.Id FROM dbo.AntiL a LEFT JOIN dbo.AntiR b ON a.K = b.K WHERE b.K IS NULL;", 170, true)]
+    [InlineData("SELECT a.Id, b.Req FROM dbo.AntiL a LEFT JOIN dbo.AntiR b ON a.Id = b.Id WHERE b.Id IS NULL;", 170, true)]
+    [InlineData("SELECT a.Id FROM dbo.AntiL a LEFT JOIN dbo.AntiR b ON a.Id = b.Id WHERE b.K IS NULL;", 170, false)]
+    [InlineData("SELECT a.Id FROM dbo.AntiL a LEFT JOIN dbo.AntiR b ON a.Id = b.Id WHERE b.Id IS NULL;", 160, false)]
+    public async Task OuterJoinKeptOnlyForUnmatchedRows_IsNormalizedToAntiSemiJoin_MatchingSqlServer(string sql, int compatibilityLevel, bool antiSemi)
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            CREATE TABLE dbo.AntiL (Id INT NOT NULL PRIMARY KEY, K INT NULL);
+            CREATE TABLE dbo.AntiR (Id INT NOT NULL PRIMARY KEY, K INT NULL, Req INT NOT NULL);
+            GO
+            INSERT INTO dbo.AntiL SELECT TOP (1000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)), 1 FROM sys.all_columns;
+            INSERT INTO dbo.AntiR SELECT Id, K, 1 FROM dbo.AntiL;
+            """,
+            _databaseName);
+
+        await new DatabaseProvisioner(Options).SetCompatibilityLevelAsync(_databaseName, compatibilityLevel);
+
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+
+        var plan = await CaptureShowplanAsync(connStr, sql);
+        Assert.Equal(antiSemi, plan.Contains("Anti Semi Join", StringComparison.Ordinal));
+
+        var bound = SqlAlgebrizer.Bind(ParseSelect(sql), catalog);
+        var normalized = QueryNormalizer.Normalize(bound.Root, bound.ColRefs, catalog);
+        Assert.Equal(antiSemi, ContainsAntiSemiJoin(normalized));
+    }
+
+    private static bool ContainsAntiSemiJoin(RelOp op) => op switch
+    {
+        RelJoin join => join.Kind == JoinKind.LeftAntiSemi || ContainsAntiSemiJoin(join.Left) || ContainsAntiSemiJoin(join.Right),
+        RelSelect select => ContainsAntiSemiJoin(select.Child),
+        RelProject project => ContainsAntiSemiJoin(project.Child),
+        _ => false,
+    };
 
     [Theory]
     [InlineData("SELECT Grp, MAX(Label) FROM dbo.BatchTextFact GROUP BY Grp OPTION (MAXDOP 4);")]

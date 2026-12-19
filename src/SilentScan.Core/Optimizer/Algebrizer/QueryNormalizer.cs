@@ -17,6 +17,11 @@ public static class QueryNormalizer
         current = PushDownPredicates(current, colTable);
         current = SimplifyOuterJoins(current, colTable);
         current = PushDownPredicates(current, colTable);
+        if (catalog?.CompatibilityLevel >= FirstCompatibilityLevelWithAntiSemiReduction)
+        {
+            current = ReduceToAntiSemiJoins(current, colTable);
+        }
+
         if (literals == LiteralBinding.SimpleParameterized
             && TrivialPlanEligibility.Evaluate(current, colTable, catalog?.IdentifierComparer ?? StringComparer.OrdinalIgnoreCase) == TrivialPlanVerdict.NotEligible)
         {
@@ -375,6 +380,48 @@ public static class QueryNormalizer
             default:
                 return op;
         }
+    }
+
+    private const int FirstCompatibilityLevelWithAntiSemiReduction = 170;
+
+    private static RelOp ReduceToAntiSemiJoins(RelOp op, ColRefTable colTable) => op switch
+    {
+        RelSelect select => ReduceToAntiSemiJoin(select with { Child = ReduceToAntiSemiJoins(select.Child, colTable) }, colTable),
+        RelProject project => project with { Child = ReduceToAntiSemiJoins(project.Child, colTable) },
+        RelGroupBy groupBy => groupBy with { Child = ReduceToAntiSemiJoins(groupBy.Child, colTable) },
+        RelSort sort => sort with { Child = ReduceToAntiSemiJoins(sort.Child, colTable) },
+        RelTop top => top with { Child = ReduceToAntiSemiJoins(top.Child, colTable) },
+        RelSequenceProject sequence => sequence with { Child = ReduceToAntiSemiJoins(sequence.Child, colTable) },
+        RelJoin join => join with { Left = ReduceToAntiSemiJoins(join.Left, colTable), Right = ReduceToAntiSemiJoins(join.Right, colTable) },
+        RelUnionAll union => union with { Left = ReduceToAntiSemiJoins(union.Left, colTable), Right = ReduceToAntiSemiJoins(union.Right, colTable) },
+        _ => op,
+    };
+
+    private static RelOp ReduceToAntiSemiJoin(RelSelect select, ColRefTable colTable)
+    {
+        if (select.Child is not RelJoin { Kind: JoinKind.LeftOuter } join)
+        {
+            return select;
+        }
+
+        var rightProps = LogicalPropertyDeriver.Derive(join.Right, colTable);
+        var neverNullWhenMatched = rightProps.NotNullCols.Union(CollectJoinConditionRejected(join, rightProps.OutputCols, isLeft: false));
+        var conjuncts = SplitConjuncts(select.Predicate);
+        var remaining = conjuncts
+            .Where(conjunct => conjunct is not ScaIsNull { IsNotNull: false, Child: ScaColRef column }
+                || !rightProps.OutputCols.Contains(column.ColRef)
+                || !neverNullWhenMatched.Contains(column.ColRef))
+            .ToList();
+        if (remaining.Count == conjuncts.Count)
+        {
+            return select;
+        }
+
+        var joinOutputCols = EquatableList.From(LogicalPropertyDeriver.Derive(join, colTable).OutputCols.ToList());
+        var antiJoin = join with { Kind = JoinKind.LeftAntiSemi };
+        var reduced = ProjectEmptySideAsNulls(
+            antiJoin, LogicalPropertyDeriver.Derive(antiJoin, colTable), rightProps, joinOutputCols, colTable);
+        return remaining.Count == 0 ? reduced : new RelSelect(reduced, CombineConjuncts(remaining));
     }
 
     private static ColRefSet CollectJoinConditionRejected(RelJoin join, ColRefSet sideCols, bool isLeft)
