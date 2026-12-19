@@ -1,6 +1,6 @@
 ---
 title: "Tablock Insert Blocked - SilentScan rules"
-description: "An INSERT ... SELECT that takes a table lock into a heap that has a nonclustered index or an enabled trigger - at compatibility level 130 or higher the insert still runs in a serial zone, although a bare heap inserts in parallel."
+description: "An INSERT ... SELECT that takes a table lock into a heap that has a nonclustered index or an enabled trigger, or that the SELECT also reads - at compatibility level 130 or higher the insert still runs in a serial zone, although a bare heap inserts in parallel."
 ---
 
 [SilentScan](../index.md) / [All rules](../rules.md) / [Plan shape &amp; parallelism](../rules.md#plan-shape)
@@ -13,7 +13,7 @@ A medium-confidence or low-confidence finding of this same rule links here too -
 
 ## Why is this an issue?
 
-An INSERT ... SELECT that takes a table lock into a heap that has a nonclustered index or an enabled trigger - at compatibility level 130 or higher the insert still runs in a serial zone, although a bare heap inserts in parallel. Confirmed in real plans on SQL Server 2022 and 2025. Fires when the heap has an enabled nonclustered index; the heap has an enabled trigger. Never fires when the heap has neither; no table lock is asked for. Applies only at database compatibility level 130 or higher.
+An INSERT ... SELECT that takes a table lock into a heap that has a nonclustered index or an enabled trigger, or that the SELECT also reads - at compatibility level 130 or higher the insert still runs in a serial zone, although a bare heap inserts in parallel. Confirmed in real plans on SQL Server 2022 and 2025. Fires when the heap has an enabled nonclustered index; the heap has an enabled trigger; the SELECT reads the heap being loaded. Never fires when the heap has neither; no table lock is asked for. Applies only at database compatibility level 130 or higher.
 
 TABLOCK is normally written to let a load into a heap insert in parallel. A nonclustered index or an enabled trigger on the target keeps the insert in a serial zone, so the hint buys no parallelism. Whether the difference matters depends on how much data is loaded.
 

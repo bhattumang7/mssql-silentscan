@@ -24,7 +24,14 @@ public sealed class TablockInsertBlockedVerifier : RuleVerifier<ForcedSerialFind
             (connection, transaction, cancellationToken) => RemoveBlockersAsync(connection, transaction, table, cancellationToken),
             static _ => false,
             baselineStatement: Prefer,
-            options: new PerturbationOptions(AppliedStatement: Prefer, Claim: PlanClaims.InsertGainedParallelZone()));
+            options: new PerturbationOptions(AppliedStatement: statement => Prefer(ReadFromCopy(statement, table)), Claim: PlanClaims.InsertGainedParallelZone()));
+    }
+
+    private static string ReadFromCopy(string statement, string table)
+    {
+        var name = string.Join(@"\.", table.Split('.').Select(part => @"\[?" + Regex.Escape(part) + @"\]?"));
+        var source = VerifierRegex.Create(@"(\b(?:FROM|JOIN)\s+)" + name + @"(?!\w)", RegexOptions.IgnoreCase);
+        return source.Replace(statement, "$1" + table + "_Copy");
     }
 
     private static async Task<int> RemoveBlockersAsync(
@@ -37,6 +44,8 @@ public sealed class TablockInsertBlockedVerifier : RuleVerifier<ForcedSerialFind
             FROM sys.indexes AS i WHERE i.object_id = OBJECT_ID(@table) AND i.type = 2 AND i.is_disabled = 0;
             SELECT @sql += N'DISABLE TRIGGER ALL ON ' + @table + N';'
             WHERE EXISTS (SELECT 1 FROM sys.triggers AS t WHERE t.parent_id = OBJECT_ID(@table) AND t.is_disabled = 0);
+            IF OBJECT_ID(@table + N'_Copy') IS NULL
+                SET @sql += N'SELECT * INTO ' + @table + N'_Copy FROM ' + @table + N';';
             EXEC sys.sp_executesql @sql;
             SELECT LEN(@sql);
             """, connection, transaction);

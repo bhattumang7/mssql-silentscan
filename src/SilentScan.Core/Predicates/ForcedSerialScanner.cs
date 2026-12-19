@@ -190,7 +190,7 @@ public static class ForcedSerialScanner
                 Knowledge.No when !hasTrigger && !table.Indexes.Any(i => !i.IsDisabled && !(i.IsClustered && i.IsColumnstore)) =>
                     ForcedSerialFindingKind.InsertBelowParallelInsertLevel,
                 Knowledge.Yes when !table.Indexes.Any(i => i.IsClustered && !i.IsDisabled)
-                    && (hasTrigger || table.Indexes.Any(i => !i.IsDisabled && !i.IsClustered && !i.IsColumnstore)) =>
+                    && (hasTrigger || ReadsTarget(node, table.QualifiedName) || table.Indexes.Any(i => !i.IsDisabled && !i.IsClustered && !i.IsColumnstore)) =>
                     ForcedSerialFindingKind.TablockInsertBlocked,
                 _ => null,
             };
@@ -202,6 +202,13 @@ public static class ForcedSerialScanner
             Findings.Add(new ForcedSerialFinding(
                 found, sourcePath, sourcePath,
                 node.StartLine, node.StartColumn, DetailText: Annotated(table.QualifiedName, node, procScope), Confidence: LevelConfidence(node, procScope)));
+        }
+
+        private bool ReadsTarget(InsertStatement node, string targetName)
+        {
+            var references = ReferencedTables(((SelectInsertSource)node.InsertSpecification.InsertSource).Select);
+            return references.Any(reference => catalog!.IdentifierComparer.Equals(
+                catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(reference.SchemaObject)), targetName));
         }
 
         public void OnEnterUpdateStatementScope(UpdateStatement node, ScopeChain scopeChain, ModuleWalker walker)
