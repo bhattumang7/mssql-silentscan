@@ -255,8 +255,18 @@ internal static class CursorModelDowngrade
             return "STRING_SPLIT as the row source";
         }
 
+        if (specification.FromClause.TableReferences.SelectMany(JoinedTables).Any(named => IsTriggerPseudoTable(named, catalog)))
+        {
+            return "the inserted or deleted table";
+        }
+
         return isKeyset && IsHeapWithoutUniqueIndex(specification, catalog) ? "a table with no unique index" : null;
     }
+
+    private static bool IsTriggerPseudoTable(NamedTableReference named, DatabaseCatalog catalog) =>
+        named.SchemaObject is { SchemaIdentifier: null, BaseIdentifier.Value: var name }
+        && (name.Equals("inserted", StringComparison.OrdinalIgnoreCase) || name.Equals("deleted", StringComparison.OrdinalIgnoreCase))
+        && catalog.Find(catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(named.SchemaObject))) is null;
 
     private static bool IsStringSplit(TableReference source) =>
         (source switch

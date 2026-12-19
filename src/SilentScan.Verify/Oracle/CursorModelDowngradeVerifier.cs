@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Microsoft.Data.SqlClient;
 using SilentScan.Core.Predicates;
 using SilentScan.Core.Rules;
 
@@ -14,6 +15,9 @@ public sealed partial class CursorModelDowngradeVerifier : RuleVerifier<QueryAnt
     [GeneratedRegex(@"\b(KEYSET|DYNAMIC)\b", RegexOptions.IgnoreCase)]
     private static partial Regex DeclaredType();
 
+    [GeneratedRegex(@"^\s*(?:INSERT|UPDATE|DELETE)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex FiresATrigger();
+
     [GeneratedRegex(@"\bLOCAL\b", RegexOptions.IgnoreCase)]
     private static partial Regex LocalScope();
 
@@ -24,14 +28,44 @@ public sealed partial class CursorModelDowngradeVerifier : RuleVerifier<QueryAnt
             return Perturbation.NotApplicable("The finding does not name a cursor the probe can describe.");
         }
 
+        string? written = null;
+        var declaredInTrigger = false;
         return new Perturbation(
             [],
             Difference.ResultUnchanged,
-            static (_, _, _) => Task.FromResult(0),
-            static (_, _, _) => Task.FromResult(0),
+            (connection, transaction, cancellationToken) => RewriteTriggerAsync(
+                connection, transaction, finding.SourcePath,
+                definition =>
+                {
+                    written = definition;
+                    var described = DescribedInModule(definition, name);
+                    declaredInTrigger = !string.Equals(described, definition, StringComparison.Ordinal);
+                    return DescribedInModule(DeclaredType().Replace(definition, finding.CursorBecomes ?? "STATIC"), name);
+                },
+                cancellationToken),
+            (connection, transaction, cancellationToken) => RewriteTriggerAsync(
+                connection, transaction, finding.SourcePath, definition => DescribedInModule(written ?? definition, name), cancellationToken),
             static _ => true,
-            baselineStatement: statement => DeclaredType().IsMatch(statement) ? Described(DeclaredType().Replace(statement, finding.CursorBecomes ?? "STATIC"), name) : null,
-            options: new PerturbationOptions(AppliedStatement: statement => Described(statement, name)));
+            baselineStatement: statement => DeclaredType().IsMatch(statement)
+                ? Described(DeclaredType().Replace(statement, finding.CursorBecomes ?? "STATIC"), name)
+                : declaredInTrigger && FiresATrigger().IsMatch(statement) ? statement + "\n" : null,
+            options: new PerturbationOptions(AppliedStatement: statement => DeclaredType().IsMatch(statement) ? Described(statement, name) : statement));
+    }
+
+    private static async Task<int> RewriteTriggerAsync(
+        SqlConnection connection, SqlTransaction transaction, string modulePath, Func<string, string> rewrite, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand("SELECT COUNT(*) FROM sys.triggers WHERE object_id = OBJECT_ID(@name);", connection, transaction);
+        command.Parameters.AddWithValue("@name", modulePath);
+        return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken), System.Globalization.CultureInfo.InvariantCulture) == 0
+            ? 0
+            : await ModuleRecompiler.RecompileAsync(connection, transaction, modulePath, string.Empty, rewrite, cancellationToken);
+    }
+
+    private static string DescribedInModule(string definition, string name)
+    {
+        var declaration = VerifierRegex.Create(@"\bDECLARE\s+" + name + @"\s+CURSOR\b[^;]*;", RegexOptions.IgnoreCase);
+        return declaration.Replace(definition, match => Described(match.Value, name), 1);
     }
 
     private static string Described(string statement, string name)
