@@ -18,6 +18,7 @@ public sealed class WriteLossDateAddNoEffectPairedOracleTests : RuleOracle
     protected override IReadOnlyList<OracleCase> FiringCases { get; } =
     [
         new(Firing, "CREATE PROCEDURE dbo.P AS BEGIN DECLARE @d DATETIME = '20240101';  SELECT DATEADD(millisecond, 1, @d) AS V; END\nGO\n", "EXEC dbo.P;"),
+        new("time-full-day-wrap", "CREATE PROCEDURE dbo.P AS BEGIN DECLARE @d TIME(7) = '10:00:00'; SELECT DATEADD(hour, 24, @d) AS V; END\nGO\n", "EXEC dbo.P;", Proves: Firing),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =

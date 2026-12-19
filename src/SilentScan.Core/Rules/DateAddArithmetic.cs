@@ -47,7 +47,17 @@ internal static class DateAddArithmetic
 
     public static bool LeavesTheValueUnchanged(string part, long amount, SqlType dateType)
     {
-        if (amount == 0 || NanosecondsPer(part) is not { } unit)
+        if (amount == 0)
+        {
+            return false;
+        }
+
+        if (dateType.Category == SqlTypeCategory.Time && TimePartsPerDay(part) is { } partsPerDay && amount % partsPerDay == 0)
+        {
+            return true;
+        }
+
+        if (NanosecondsPer(part) is not { } unit)
         {
             return false;
         }
@@ -92,6 +102,17 @@ internal static class DateAddArithmetic
 
         return step / 2;
     }
+
+    private static long? TimePartsPerDay(string part) => part switch
+    {
+        "HOUR" or "HH" => 24L,
+        "MINUTE" or "MI" or "N" => 1440L,
+        "SECOND" or "SS" or "S" => 86_400L,
+        "MILLISECOND" or "MS" => 86_400_000L,
+        "MICROSECOND" or "MCS" => 86_400_000_000L,
+        "NANOSECOND" or "NS" => 86_400_000_000_000L,
+        _ => null,
+    };
 
     private static long? NanosecondsPer(string part) => part switch
     {
