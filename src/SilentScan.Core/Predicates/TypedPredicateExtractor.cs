@@ -853,6 +853,7 @@ public static class TypedPredicateExtractor
                 case "ASCII" or "SOUNDEX" when node.Parameters.Count == 1:
                     CheckNarrowOnlyArgument(node.Parameters[0], walker);
                     break;
+
                 case "REGEXP_REPLACE" when node.Parameters.Count is >= 3 and <= 6:
                     CheckRegexpReplaceUnicodeLoss(node.Parameters[0], node.Parameters[2], walker);
                     break;
@@ -868,7 +869,7 @@ public static class TypedPredicateExtractor
                 case "STR" when node.Parameters.Count > 0:
                     CheckStr(node, walker);
                     break;
-                case "PERCENTILE_CONT" when node.WithinGroupClause?.OrderByClause.OrderByElements is [var ordered]:
+                case "PERCENTILE_CONT" or "APPROX_PERCENTILE_CONT" when node.WithinGroupClause?.OrderByClause.OrderByElements is [var ordered]:
                     CheckPercentileCont(ordered.Expression, node, walker);
                     break;
                 case "FORMAT" when node.Parameters.Count > 1:

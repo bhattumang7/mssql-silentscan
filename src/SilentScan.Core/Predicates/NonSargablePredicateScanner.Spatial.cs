@@ -121,7 +121,7 @@ public static partial class NonSargablePredicateScanner
                 || first.SortOrder == SortOrder.Descending
                 || ReadSpatialCall(SortedExpression(node, first.Expression), scopeChain, walker) is not { Method: SpatialDistanceMethod } distance
                 || UnwrapParentheses(distance.Argument) is not (VariableReference or Literal)
-                || HasDistanceNonNullFilter(node.WhereClause, distance, scopeChain, walker))
+                || InnerFilters(node).Any(filter => RejectsNullDistance(filter, distance, scopeChain, walker)))
             {
                 return;
             }
@@ -136,39 +136,47 @@ public static partial class NonSargablePredicateScanner
                     .FirstOrDefault(element => catalog.IdentifierComparer.Equals(element.ColumnName?.Value, alias.Value))?.Expression ?? sorted
                 : sorted;
 
-        private bool HasDistanceNonNullFilter(WhereClause? where, SpatialCall distance, ScopeChain scopeChain, ModuleWalker walker)
+        private static IEnumerable<BooleanExpression> InnerFilters(QuerySpecification node)
         {
-            if (where?.SearchCondition is null)
+            if (node.WhereClause?.SearchCondition is { } where)
             {
-                return false;
+                yield return where;
             }
 
-            foreach (var conjunct in PredicateTreeWalker.FlattenAnd(where.SearchCondition))
+            var joins = new Stack<TableReference>(node.FromClause.TableReferences);
+            while (joins.TryPop(out var reference))
             {
-                var unwrapped = UnwrapBooleanParentheses(conjunct);
-                if (unwrapped is BooleanIsNullExpression { IsNot: true } isNotNull
-                    && MatchesDistanceCall(isNotNull.Expression, distance, scopeChain, walker))
+                if (reference is not QualifiedJoin join)
                 {
-                    return true;
+                    continue;
                 }
 
-                if (unwrapped is BooleanComparisonExpression
-                    {
-                        ComparisonType: BooleanComparisonType.Equals
-                            or BooleanComparisonType.LessThan
-                            or BooleanComparisonType.LessThanOrEqualTo
-                            or BooleanComparisonType.GreaterThan
-                            or BooleanComparisonType.GreaterThanOrEqualTo,
-                    } cmp
-                    && (MatchesDistanceCall(cmp.FirstExpression, distance, scopeChain, walker)
-                        || MatchesDistanceCall(cmp.SecondExpression, distance, scopeChain, walker)))
+                joins.Push(join.FirstTableReference);
+                joins.Push(join.SecondTableReference);
+                if (join.QualifiedJoinType == QualifiedJoinType.Inner)
                 {
-                    return true;
+                    yield return join.SearchCondition;
                 }
             }
-
-            return false;
         }
+
+        private bool RejectsNullDistance(BooleanExpression filter, SpatialCall distance, ScopeChain scopeChain, ModuleWalker walker) =>
+            PredicateTreeWalker.FlattenAnd(filter).Any(conjunct => UnwrapBooleanParentheses(conjunct) switch
+            {
+                BooleanIsNullExpression { IsNot: true } isNotNull => MatchesDistanceCall(isNotNull.Expression, distance, scopeChain, walker),
+                BooleanComparisonExpression comparison => MatchesDistanceCall(comparison.FirstExpression, distance, scopeChain, walker)
+                    || MatchesDistanceCall(comparison.SecondExpression, distance, scopeChain, walker),
+                BooleanTernaryExpression { TernaryExpressionType: BooleanTernaryExpressionType.Between } between =>
+                    MatchesDistanceCall(between.FirstExpression, distance, scopeChain, walker),
+                BooleanNotExpression negated => UnwrapBooleanParentheses(negated.Expression) switch
+                {
+                    BooleanIsNullExpression { IsNot: false } isNull => MatchesDistanceCall(isNull.Expression, distance, scopeChain, walker),
+                    BooleanComparisonExpression inner => MatchesDistanceCall(inner.FirstExpression, distance, scopeChain, walker)
+                        || MatchesDistanceCall(inner.SecondExpression, distance, scopeChain, walker),
+                    _ => false,
+                },
+                _ => false,
+            });
 
         private bool MatchesDistanceCall(ScalarExpression expression, SpatialCall target, ScopeChain scopeChain, ModuleWalker walker) =>
             ReadSpatialCall(expression, scopeChain, walker) is { Method: SpatialDistanceMethod } candidate

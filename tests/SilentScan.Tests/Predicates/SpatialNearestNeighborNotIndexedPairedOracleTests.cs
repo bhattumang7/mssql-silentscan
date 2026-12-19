@@ -46,6 +46,9 @@ public sealed class SpatialNearestNeighborNotIndexedPairedOracleTests : RuleOrac
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
     [
         new(new("distance-filtered-for-null", Setup, Parameterized($"SELECT TOP (5) Id FROM dbo.S WHERE {Distance} IS NOT NULL ORDER BY {Distance};")), Unfiltered),
+        new(new("distance-compared-with-not-equal", Setup, Parameterized($"SELECT TOP (5) Id FROM dbo.S WHERE {Distance} <> 0 ORDER BY {Distance};"), "distance-filtered-for-null"), Unfiltered),
+        new(new("distance-between-bounds", Setup, Parameterized($"SELECT TOP (5) Id FROM dbo.S WHERE {Distance} BETWEEN 0 AND 100000 ORDER BY {Distance};"), "distance-filtered-for-null"), Unfiltered),
+        new(new("negated-distance-comparison", Setup, Parameterized($"SELECT TOP (5) Id FROM dbo.S WHERE NOT {Distance} = 0 ORDER BY {Distance};"), "distance-filtered-for-null"), Unfiltered),
         new(new("descending-distance-sort", Setup, Parameterized($"SELECT TOP (5) Id FROM dbo.S ORDER BY {Distance} DESC;")), Unfiltered),
         new(
             new("distance-to-an-inline-value", Setup, $"SELECT TOP (5) Id FROM dbo.S ORDER BY {Inline};"),

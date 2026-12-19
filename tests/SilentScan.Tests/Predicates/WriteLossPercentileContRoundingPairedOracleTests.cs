@@ -18,6 +18,7 @@ public sealed class WriteLossPercentileContRoundingPairedOracleTests : RuleOracl
     protected override IReadOnlyList<OracleCase> FiringCases { get; } =
     [
         new(Firing, Module("BIGINT", "9007199254740993", "PERCENTILE_CONT"), "EXEC dbo.P;"),
+        new("bigint-ordered-by-approx-percentile-cont", "CREATE TABLE dbo.T (V BIGINT NOT NULL);\nINSERT INTO dbo.T VALUES (9007199254740993);\nGO\nCREATE PROCEDURE dbo.P AS BEGIN SELECT APPROX_PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY V) AS R FROM dbo.T; END\nGO\n", "EXEC dbo.P;", Firing),
         new("wide-decimal-ordered-by-percentile-cont", Module("DECIMAL(20,0)", "90071992547409931", "PERCENTILE_CONT"), "EXEC dbo.P;"),
     ];
 

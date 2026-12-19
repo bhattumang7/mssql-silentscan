@@ -55,7 +55,7 @@ public sealed class WriteLossPercentileContRoundingVerifier : RuleVerifier<Write
     protected override Perturbation Describe(WriteLossFinding finding)
     {
         var call = VerifierRegex.Create(
-            @"\bPERCENTILE_CONT(?=\s*\([^)]*\)\s*WITHIN\s+GROUP\s*\(\s*ORDER\s+BY\s+(?:\[?\w+\]?\.)*\[?" + Regex.Escape(finding.ColumnName) + @"\]?[\s)])", RegexOptions.IgnoreCase);
+            @"(?:(?<=\bAPPROX_)|\b)PERCENTILE_CONT(?=\s*\([^)]*\)\s*WITHIN\s+GROUP\s*\(\s*ORDER\s+BY\s+(?:\[?\w+\]?\.)*\[?" + Regex.Escape(finding.ColumnName) + @"\]?[\s)])", RegexOptions.IgnoreCase);
         return RewrittenModuleProbe.Describe(finding.SourcePath, definition => call.Replace(definition, "PERCENTILE_DISC"));
     }
 }
