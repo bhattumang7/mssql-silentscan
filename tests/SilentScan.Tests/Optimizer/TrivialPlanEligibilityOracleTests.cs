@@ -66,6 +66,9 @@ public sealed class TrivialPlanEligibilityOracleTests : OracleTestFixture
     [InlineData("SELECT * FROM dbo.Hp TABLESAMPLE (10 PERCENT) WHERE a = 5")]
     [InlineData("SELECT id FROM dbo.Pk WITH (FORCESEEK) WHERE id = 5")]
     [InlineData("SELECT id FROM dbo.Ix WITH (FORCESEEK) WHERE a = 5")]
+    [InlineData("SELECT TOP (10) id FROM dbo.Pk")]
+    [InlineData("SELECT TOP (10) PERCENT id FROM dbo.Pk")]
+    [InlineData("SELECT TOP (10) WITH TIES id FROM dbo.Pk ORDER BY id")]
     public async Task EligibilityVerdictAgreesWithTheOptimizationLevelTheEngineReports(string sql)
     {
         var verdict = Verdict(sql + ";");
@@ -88,6 +91,7 @@ public sealed class TrivialPlanEligibilityOracleTests : OracleTestFixture
     [Theory]
     [InlineData("SELECT id FROM dbo.Pk WHERE a <> 5", TrivialPlanVerdict.NotEligible)]
     [InlineData("SELECT id FROM dbo.Pk WHERE a = 1 OR a = 2", TrivialPlanVerdict.NotEligible)]
+    [InlineData("SELECT TOP (10) PERCENT id FROM dbo.Pk", TrivialPlanVerdict.NotEligible)]
     [InlineData("SELECT * FROM dbo.Pk TABLESAMPLE (10 PERCENT)", TrivialPlanVerdict.NotEligible)]
     [InlineData("SELECT * FROM dbo.Hp TABLESAMPLE (10 PERCENT) WHERE a = 5", TrivialPlanVerdict.NotEligible)]
     [InlineData("SELECT MIN(a) FROM dbo.Pk", TrivialPlanVerdict.NotEligible)]

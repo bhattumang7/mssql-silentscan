@@ -57,6 +57,8 @@ internal static class TrivialPlanEligibility
                     referenced.Add(ColRefSet.From(sort.OrderBy.Select(k => k.ColRef)));
                     current = sort.Child;
                     continue;
+                case RelTop { Percent: not null }:
+                    return TrivialPlanVerdict.NotEligible;
                 case RelTop top:
                     current = top.Child;
                     continue;
