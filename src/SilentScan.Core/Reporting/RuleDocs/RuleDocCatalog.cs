@@ -229,6 +229,7 @@ public static class RuleDocCatalog
         [ControlFlow.ParseShiftsOffsetToHostTime.RuleId] = ControlFlow.ParseShiftsOffsetToHostTime.Content,
         [ControlFlow.DateBucketOffsetBucketsInUtc.RuleId] = ControlFlow.DateBucketOffsetBucketsInUtc.Content,
         [ControlFlow.GenerateSeriesAlwaysEmpty.RuleId] = ControlFlow.GenerateSeriesAlwaysEmpty.Content,
+        [ControlFlow.FuzzyMatchIgnoresCaseInsensitivity.RuleId] = ControlFlow.FuzzyMatchIgnoresCaseInsensitivity.Content,
         [Sarif.SarifRuleCatalog.ControlFlowRiskProcOutputKeywordOmittedRuleId] = ControlFlow.PairedAuditRulesDocs.ProcOutputKeywordOmitted,
         [Sarif.SarifRuleCatalog.ControlFlowRiskColumnsUpdatedByteOrderRuleId] = ControlFlow.PairedAuditRulesDocs.ColumnsUpdatedByteOrder,
         [Sarif.SarifRuleCatalog.ControlFlowRiskCryptoFunctionNullOverwritesColumnRuleId] = ControlFlow.PairedAuditRulesDocs.CryptoFunctionNullOverwritesColumn,

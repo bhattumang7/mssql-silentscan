@@ -17,6 +17,19 @@ public static partial class ControlFlowRiskScanner
             "day", "dd", "d", "week", "wk", "ww", "month", "mm", "m", "quarter", "qq", "q", "year", "yy", "yyyy",
         };
 
+        private bool ComparesLetterCase(ScalarExpression first, ScalarExpression second, ModuleWalker walker)
+        {
+            ScalarExpression[] sides = [UnwrapParens(first), UnwrapParens(second)];
+            return !sides.All(IsCaseFolded)
+                && sides.OfType<ColumnReferenceExpression>().Any(column =>
+                    TypeOf(column, walker) is { IsStringFamily: true } type
+                    && (type.Collation ?? catalog.DefaultCollation)?.Name.Contains("_CI", StringComparison.OrdinalIgnoreCase) == true);
+        }
+
+        private static bool IsCaseFolded(ScalarExpression expression) =>
+            expression is FunctionCall { FunctionName.Value: var name }
+            && (name.Equals("UPPER", StringComparison.OrdinalIgnoreCase) || name.Equals("LOWER", StringComparison.OrdinalIgnoreCase));
+
         private void InspectCoercedArgument(FunctionCall node, ModuleWalker walker)
         {
             var arguments = node.Parameters;
@@ -30,6 +43,15 @@ public static partial class ControlFlowRiskScanner
                         "DATE_BUCKET puts a datetimeoffset value into day or larger buckets by its UTC instant, so it can fall in the previous or next local day.",
                         walker, node,
                         $"DATE_BUCKET({GlobalReadAfterResetDetector.TextOf(arguments[0], arguments[0])}, {GlobalReadAfterResetDetector.TextOf(arguments[1], arguments[1])}, CAST({GlobalReadAfterResetDetector.TextOf(arguments[2], arguments[2])} AS DATETIME2))");
+                    break;
+                case "EDIT_DISTANCE" or "EDIT_DISTANCE_SIMILARITY" or "JARO_WINKLER_DISTANCE" or "JARO_WINKLER_SIMILARITY"
+                    when arguments.Count >= 2 && ComparesLetterCase(arguments[0], arguments[1], walker):
+                    var rest = string.Concat(arguments.Skip(2).Select(extra => ", " + GlobalReadAfterResetDetector.TextOf(extra, extra)));
+                    EmitRewritable(
+                        ControlFlowRiskFindingKind.FuzzyMatchIgnoresCaseInsensitivity, node,
+                        $"{node.FunctionName.Value} compares character codes, so it counts differences in letter case that the column collation ignores.",
+                        walker, node,
+                        $"{node.FunctionName.Value}(UPPER({GlobalReadAfterResetDetector.TextOf(arguments[0], arguments[0])}), UPPER({GlobalReadAfterResetDetector.TextOf(arguments[1], arguments[1])}){rest})");
                     break;
                 case "VECTORPROPERTY" when arguments.Count == 2
                     && UnwrapParens(arguments[1]) is StringLiteral property

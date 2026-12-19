@@ -7,11 +7,11 @@ description: "Every SilentScan rule for SQL Server / T-SQL in 10 families: what 
 
 # SilentScan rules
 
-317 rules. 282 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
+318 rules. 283 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
 
 - [Conversions &amp; silent write loss](#conversions) (72)
 - [Sargability &amp; index shape](#sargability) (23)
-- [Silently wrong results](#wrong-results) (97)
+- [Silently wrong results](#wrong-results) (98)
 - [Predicates &amp; parameters](#predicates) (15)
 - [Plan shape &amp; parallelism](#plan-shape) (39)
 - [Control flow &amp; transactions](#control-flow) (9)
@@ -162,7 +162,7 @@ Function-wrapped columns, leading-wildcard LIKE, column arithmetic, composite-in
 
 <a id="wrong-results"></a>
 
-## Silently wrong results (97 rules)
+## Silently wrong results (98 rules)
 
 Queries that run without an error and return the wrong rows or values: NOT IN over a nullable subquery, a subquery column bound to the outer query, = NULL, an outer join collapsed by its own predicate.
 
@@ -198,6 +198,7 @@ Queries that run without an error and return the wrong rows or values: NOT IN ov
 - [For XML Missing Type](rules/correctness-for-xml-missing-type.md) `silentscan/correctness/for-xml-missing-type`<br>Nested FOR XML without TYPE returns NVARCHAR(MAX) instead of XML, silently entity-encoding markup in the outer FOR XML query (oracle-confirmed on SQL Server 2022 and 2025).
 - [FORMAT Returns NULL](rules/correctness-format-returns-null.md) `silentscan/correctness/format-returns-null`<br>FORMAT with a literal format string that is not valid for the value type - the result is NULL with no error (oracle-confirmed on SQL Server 2022 and 2025: an unescaped separator on TIME, D on a decimal, R on an integer).
 - [FORMATMESSAGE NULL Arg As Text](rules/correctness-formatmessage-null-arg-as-text.md) `silentscan/correctness/formatmessage-null-arg-as-text`<br>FORMATMESSAGE() with a %s placeholder and a NULL argument silently formats the literal text '(null)' instead of returning NULL (oracle-confirmed on SQL Server 2022 and 2025).
+- [Fuzzy Match Case](rules/correctness-fuzzy-match-case.md) `silentscan/correctness/fuzzy-match-case`<br>EDIT\_DISTANCE and the JARO\_WINKLER functions compare character codes, so letters that differ only in case count as different even when the column collation is case-insensitive (confirmed on SQL Server 2025).
 - [Generate Series Empty](rules/correctness-generate-series-empty.md) `silentscan/correctness/generate-series-empty`<br>GENERATE\_SERIES whose constant step points away from the stop value returns no rows and raises no error (confirmed on SQL Server 2022 and 2025).
 - [Hash Of Varchar Compared With Nvarchar](rules/correctness-hash-of-varchar-compared-with-nvarchar.md) `silentscan/correctness/hash-of-varchar-compared-with-nvarchar`<br>Two HASHBYTES calls with the same algorithm are compared while one input is a narrow string and the other Unicode - equal text never produces equal hashes (oracle-confirmed on SQL Server 2022 and 2025).
 - [HASHBYTES Unknown Algorithm](rules/correctness-hashbytes-unknown-algorithm.md) `silentscan/correctness/hashbytes-unknown-algorithm`<br>HASHBYTES with an algorithm literal that is not one of MD2, MD4, MD5, SHA, SHA1, SHA2\_256 or SHA2\_512 - the function returns NULL with no error (oracle-confirmed on SQL Server 2022 and 2025 for SHA256, SHA2\_384 and SHA3\_256).

@@ -146,6 +146,7 @@ public static class SarifRuleCatalog
     public const string ControlFlowRiskParseShiftsOffsetToHostTimeRuleId = FindingRuleIds.ControlFlowRiskParseShiftsOffsetToHostTimeRuleId;
     public const string ControlFlowRiskDateBucketOffsetBucketsInUtcRuleId = FindingRuleIds.ControlFlowRiskDateBucketOffsetBucketsInUtcRuleId;
     public const string ControlFlowRiskGenerateSeriesAlwaysEmptyRuleId = FindingRuleIds.ControlFlowRiskGenerateSeriesAlwaysEmptyRuleId;
+    public const string ControlFlowRiskFuzzyMatchIgnoresCaseInsensitivityRuleId = FindingRuleIds.ControlFlowRiskFuzzyMatchIgnoresCaseInsensitivityRuleId;
     public const string ControlFlowRiskToDateTimeOffsetRelabelsRuleId = FindingRuleIds.ControlFlowRiskToDateTimeOffsetRelabelsRuleId;
     public const string ControlFlowRiskEmptyStringComparedAsZeroRuleId = FindingRuleIds.ControlFlowRiskEmptyStringComparedAsZeroRuleId;
     public const string ControlFlowRiskHashOfNarrowAndUnicodeTextComparedRuleId = FindingRuleIds.ControlFlowRiskHashOfNarrowAndUnicodeTextComparedRuleId;

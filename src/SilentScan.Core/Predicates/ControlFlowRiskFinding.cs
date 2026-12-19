@@ -147,6 +147,8 @@ public enum ControlFlowRiskFindingKind
     DateBucketOffsetBucketsInUtc,
 
     GenerateSeriesAlwaysEmpty,
+
+    FuzzyMatchIgnoresCaseInsensitivity,
 }
 
 public sealed record ControlFlowRiskFinding(
