@@ -92,6 +92,39 @@ public static partial class ControlFlowRiskScanner
                 $"N'{literal.Value.Replace("'", "''", StringComparison.Ordinal)}'");
         }
 
+        private const int LastSystemMessageNumber = 12999;
+
+        private const decimal LargestIgnoredGeographyBuffer = 0.006356752m;
+
+        private static bool IsGeographyPoint(FunctionCall node) =>
+            node.CallTarget is ExpressionCallTarget
+            {
+                Expression: FunctionCall { FunctionName.Value: var method, CallTarget: UserDefinedTypeCallTarget type, Parameters: [_, _, IntegerLiteral { Value: "4326" }] },
+            }
+            && method.Equals("Point", StringComparison.OrdinalIgnoreCase)
+            && type.SchemaObjectName.BaseIdentifier.Value.Equals("geography", StringComparison.OrdinalIgnoreCase);
+
+        private void InspectGeographyBuffer(FunctionCall node, ModuleWalker walker)
+        {
+            var arguments = node.Parameters;
+            if (!node.FunctionName.Value.Equals("STBuffer", StringComparison.OrdinalIgnoreCase)
+                || arguments.Count != 1
+                || !IsGeographyPoint(node)
+                || LiteralComparisonFolder.TryFoldToNumeric(arguments[0]) is not { } distance
+                || distance == 0 || Math.Abs(distance) > LargestIgnoredGeographyBuffer)
+            {
+                return;
+            }
+
+            var written = GlobalReadAfterResetDetector.TextOf(node, node);
+            var argument = GlobalReadAfterResetDetector.TextOf(arguments[0], arguments[0]);
+            var open = written.LastIndexOf(argument, StringComparison.Ordinal);
+            EmitRewritable(
+                ControlFlowRiskFindingKind.GeographyBufferIgnored, node,
+                "STBuffer with a distance this small returns the input unchanged on an Earth-sized ellipsoid.",
+                walker, node, written[..open] + "1" + written[(open + argument.Length)..]);
+        }
+
         private void InspectCoercedArgument(FunctionCall node, ModuleWalker walker)
         {
             var arguments = node.Parameters;
@@ -139,6 +172,15 @@ public static partial class ControlFlowRiskScanner
                         walker, node,
                         $"TERTIARY_WEIGHTS({GlobalReadAfterResetDetector.TextOf(weighed, weighed)} COLLATE SQL_Latin1_General_Pref_CP1_CI_AS)");
                     break;
+                case "FORMATMESSAGE" when arguments.Count >= 1
+                    && arguments[0] is IntegerLiteral number
+                    && int.TryParse(number.Value, System.Globalization.CultureInfo.InvariantCulture, out var messageId)
+                    && messageId <= LastSystemMessageNumber:
+                    EmitRewritable(
+                        ControlFlowRiskFindingKind.FormatMessageSystemNumberIsNull, node,
+                        $"FORMATMESSAGE returns NULL for system message {number.Value}.",
+                        walker, node, $"FORMATMESSAGE('message {number.Value}')");
+                    break;
                 case "VECTORPROPERTY" when arguments.Count == 2
                     && UnwrapParens(arguments[1]) is StringLiteral property
                     && !property.Value.TrimEnd(' ').Equals("BaseType", StringComparison.OrdinalIgnoreCase)
@@ -155,6 +197,7 @@ public static partial class ControlFlowRiskScanner
         {
             if (node.CallTarget is not null)
             {
+                InspectGeographyBuffer(node, walker);
                 return;
             }
 

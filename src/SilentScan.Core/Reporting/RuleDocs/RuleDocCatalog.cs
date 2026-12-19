@@ -237,6 +237,8 @@ public static class RuleDocCatalog
         [ControlFlow.RepeatedNextValueInOneRow.RuleId] = ControlFlow.RepeatedNextValueInOneRow.Content,
         [ControlFlow.DistinctAggregatesReadInputTwice.RuleId] = ControlFlow.DistinctAggregatesReadInputTwice.Content,
         [ControlFlow.RepeatedScalarSubquery.RuleId] = ControlFlow.RepeatedScalarSubquery.Content,
+        [ControlFlow.FormatMessageSystemNumberIsNull.RuleId] = ControlFlow.FormatMessageSystemNumberIsNull.Content,
+        [ControlFlow.GeographyBufferIgnored.RuleId] = ControlFlow.GeographyBufferIgnored.Content,
         [Sarif.SarifRuleCatalog.ControlFlowRiskProcOutputKeywordOmittedRuleId] = ControlFlow.PairedAuditRulesDocs.ProcOutputKeywordOmitted,
         [Sarif.SarifRuleCatalog.ControlFlowRiskColumnsUpdatedByteOrderRuleId] = ControlFlow.PairedAuditRulesDocs.ColumnsUpdatedByteOrder,
         [Sarif.SarifRuleCatalog.ControlFlowRiskCryptoFunctionNullOverwritesColumnRuleId] = ControlFlow.PairedAuditRulesDocs.CryptoFunctionNullOverwritesColumn,

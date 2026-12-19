@@ -161,6 +161,10 @@ public enum ControlFlowRiskFindingKind
     DistinctAggregatesReadInputTwice,
 
     RepeatedScalarSubquery,
+
+    FormatMessageSystemNumberIsNull,
+
+    GeographyBufferIgnored,
 }
 
 public sealed record ControlFlowRiskFinding(

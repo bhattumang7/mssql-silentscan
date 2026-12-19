@@ -153,6 +153,8 @@ public static class SarifRuleCatalog
     public const string ControlFlowRiskRepeatedNextValueInOneRowRuleId = FindingRuleIds.ControlFlowRiskRepeatedNextValueInOneRowRuleId;
     public const string ControlFlowRiskDistinctAggregatesReadInputTwiceRuleId = FindingRuleIds.ControlFlowRiskDistinctAggregatesReadInputTwiceRuleId;
     public const string ControlFlowRiskRepeatedScalarSubqueryRuleId = FindingRuleIds.ControlFlowRiskRepeatedScalarSubqueryRuleId;
+    public const string ControlFlowRiskFormatMessageSystemNumberIsNullRuleId = FindingRuleIds.ControlFlowRiskFormatMessageSystemNumberIsNullRuleId;
+    public const string ControlFlowRiskGeographyBufferIgnoredRuleId = FindingRuleIds.ControlFlowRiskGeographyBufferIgnoredRuleId;
     public const string ControlFlowRiskToDateTimeOffsetRelabelsRuleId = FindingRuleIds.ControlFlowRiskToDateTimeOffsetRelabelsRuleId;
     public const string ControlFlowRiskEmptyStringComparedAsZeroRuleId = FindingRuleIds.ControlFlowRiskEmptyStringComparedAsZeroRuleId;
     public const string ControlFlowRiskHashOfNarrowAndUnicodeTextComparedRuleId = FindingRuleIds.ControlFlowRiskHashOfNarrowAndUnicodeTextComparedRuleId;
