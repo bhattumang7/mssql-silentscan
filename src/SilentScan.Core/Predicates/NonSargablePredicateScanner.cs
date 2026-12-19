@@ -934,6 +934,11 @@ public static partial class NonSargablePredicateScanner
         {
             var (tableQualifiedName, _, sourceType) = ResolveIndexInfo(found.Ref, scopeChain, walker);
             sourceType = StoredTypeBehindRecollation(found.Ref, scopeChain, walker) ?? sourceType;
+            if (IsSeekableThroughJsonIndex(castOrConvert, tableQualifiedName, found))
+            {
+                return;
+            }
+
             if (tableQualifiedName is { } table && HasRescuingComputedColumn(table, castOrConvert))
             {
                 return;
@@ -1024,6 +1029,32 @@ public static partial class NonSargablePredicateScanner
             }
 
             Add(SargabilityFindingKind.FunctionWrappedColumn, named.Name, functionCall.FunctionName.Value, functionCall, named.Ref, scopeChain, walker);
+        }
+
+        private bool IsSeekableThroughJsonIndex(
+            ScalarExpression castOrConvert, string? tableQualifiedName, (ColumnReferenceExpression Ref, string Name) found)
+        {
+            var operand = castOrConvert switch
+            {
+                CastCall cast => cast.Parameter,
+                ConvertCall convert => convert.Parameter,
+                TryCastCall tryCast => tryCast.Parameter,
+                TryConvertCall tryConvert => tryConvert.Parameter,
+                _ => null,
+            };
+
+            return tableQualifiedName is not null
+                && _otherSide is not null
+                && _currentComparisonType is null or BooleanComparisonType.Equals
+                    or BooleanComparisonType.GreaterThan or BooleanComparisonType.LessThan
+                    or BooleanComparisonType.GreaterThanOrEqualTo or BooleanComparisonType.LessThanOrEqualTo
+                    or BooleanComparisonType.NotLessThan or BooleanComparisonType.NotGreaterThan
+                && operand is not null
+                && UnwrapParentheses(operand) is FunctionCall call
+                && call.FunctionName.Value.Equals("JSON_VALUE", StringComparison.OrdinalIgnoreCase)
+                && JsonIndexPathCoverage.QueriedPath(call) is { } path
+                && JsonIndexPathCoverage.FindJsonIndex(catalog, tableQualifiedName, found.Name) is { } index
+                && JsonIndexPathCoverage.Covers(index, path);
         }
 
         private bool TryJudgeByJsonIndex(FunctionCall functionCall, (ColumnReferenceExpression Ref, string Name) named, ScopeChain scopeChain, ModuleWalker walker)
