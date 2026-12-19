@@ -157,4 +157,69 @@ internal static class PairedBuiltinRulesDocs
                 CompliantSql: "SELECT TRY_CAST('1.0' AS INT);",
                 CompliantExplanation: "Rejects the decimal syntax consistently with CAST/CONVERT."),
         ]);
+
+    public static RuleDocContent TextvalidNullReturnsZero { get; } = new(
+        WhyItMatters: "TEXTVALID(table_column, text_ptr) does not propagate NULL. Passing NULL as either argument returns 0 instead of NULL, so IS NULL and ISNULL() checks take the wrong branch.",
+        HowToFixIt: "Return CAST(NULL AS INT) when an argument is NULL.",
+        Examples:
+        [
+            new RuleDocExample(
+                Title: "TextvalidNullReturnsZero",
+                NoncompliantSql: "SELECT TEXTVALID('dbo.T.c', NULL);",
+                NoncompliantExplanation: "Returns 0 instead of NULL.",
+                CompliantSql: "SELECT CAST(NULL AS INT);",
+                CompliantExplanation: "Preserves NULL semantics."),
+        ]);
+
+    public static RuleDocContent VerifySignedNullReturnsZero { get; } = new(
+        WhyItMatters: "VERIFYSIGNEDBYCERT and VERIFYSIGNEDBYASYMKEY only propagate NULL from their first argument. A NULL clear_text or signature silently returns 0.",
+        HowToFixIt: "Return CAST(NULL AS INT) when clear_text or signature is NULL.",
+        Examples:
+        [
+            new RuleDocExample(
+                Title: "VerifySignedNullReturnsZero",
+                NoncompliantSql: "SELECT VERIFYSIGNEDBYCERT(1, CAST(NULL AS VARBINARY(MAX)), 0x01);",
+                NoncompliantExplanation: "Returns 0 instead of NULL.",
+                CompliantSql: "SELECT CAST(NULL AS INT);",
+                CompliantExplanation: "Preserves NULL semantics."),
+        ]);
+
+    public static RuleDocContent ChangeTrackingMaskNullArgs { get; } = new(
+        WhyItMatters: "CHANGE_TRACKING_IS_COLUMN_IN_MASK returns 0 when column_id is NULL and 1 when change_columns is NULL, violating NULL propagation.",
+        HowToFixIt: "Guard NULL inputs and return CAST(NULL AS INT).",
+        Examples:
+        [
+            new RuleDocExample(
+                Title: "ChangeTrackingMaskNullArgs",
+                NoncompliantSql: "SELECT CHANGE_TRACKING_IS_COLUMN_IN_MASK(CAST(NULL AS INT), 0x0000000001000000);",
+                NoncompliantExplanation: "Returns 0 instead of NULL.",
+                CompliantSql: "SELECT CAST(NULL AS INT);",
+                CompliantExplanation: "Preserves NULL semantics."),
+        ]);
+
+    public static RuleDocContent QuotenameInvalidQuoteReturnsNull { get; } = new(
+        WhyItMatters: "QUOTENAME only accepts a small set of delimiter characters. Any other character silently returns NULL, and CHAR(0)/NCHAR(0) skips quoting altogether.",
+        HowToFixIt: "Use a supported delimiter or omit the second argument to default to brackets.",
+        Examples:
+        [
+            new RuleDocExample(
+                Title: "QuotenameInvalidQuoteReturnsNull",
+                NoncompliantSql: "SELECT QUOTENAME('a', '-');",
+                NoncompliantExplanation: "Silently returns NULL.",
+                CompliantSql: "SELECT QUOTENAME('a');",
+                CompliantExplanation: "Quotes the identifier with brackets."),
+        ]);
+
+    public static RuleDocContent StrOutOfRangeReturnsNull { get; } = new(
+        WhyItMatters: "STR(x, length, decimal) does not raise an error when length is outside 1..8000 or decimal is negative; it silently returns NULL.",
+        HowToFixIt: "Use a valid length (1..8000) and non-negative decimal count.",
+        Examples:
+        [
+            new RuleDocExample(
+                Title: "StrOutOfRangeReturnsNull",
+                NoncompliantSql: "SELECT STR(1.5, 0);",
+                NoncompliantExplanation: "Silently returns NULL.",
+                CompliantSql: "SELECT CAST(1.5 AS VARCHAR(8000));",
+                CompliantExplanation: "Formats the number instead of returning NULL."),
+        ]);
 }

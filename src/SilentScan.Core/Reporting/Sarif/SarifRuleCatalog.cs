@@ -156,6 +156,11 @@ public static class SarifRuleCatalog
     public const string ControlFlowRiskRoundNullFunctionIgnoredRuleId = FindingRuleIds.ControlFlowRiskRoundNullFunctionIgnoredRuleId;
     public const string ControlFlowRiskDateTimeFromPartsMsRoundingRuleId = FindingRuleIds.ControlFlowRiskDateTimeFromPartsMsRoundingRuleId;
     public const string ControlFlowRiskTryParseIntAcceptsZeroFractionRuleId = FindingRuleIds.ControlFlowRiskTryParseIntAcceptsZeroFractionRuleId;
+    public const string ControlFlowRiskStrOutOfRangeReturnsNullRuleId = FindingRuleIds.ControlFlowRiskStrOutOfRangeReturnsNullRuleId;
+    public const string ControlFlowRiskQuotenameInvalidQuoteReturnsNullRuleId = FindingRuleIds.ControlFlowRiskQuotenameInvalidQuoteReturnsNullRuleId;
+    public const string ControlFlowRiskChangeTrackingMaskNullArgsRuleId = FindingRuleIds.ControlFlowRiskChangeTrackingMaskNullArgsRuleId;
+    public const string ControlFlowRiskVerifySignedNullReturnsZeroRuleId = FindingRuleIds.ControlFlowRiskVerifySignedNullReturnsZeroRuleId;
+    public const string ControlFlowRiskTextvalidNullReturnsZeroRuleId = FindingRuleIds.ControlFlowRiskTextvalidNullReturnsZeroRuleId;
     public const string ControlFlowRiskTryParseFloatRejectsThousandsRuleId = FindingRuleIds.ControlFlowRiskTryParseFloatRejectsThousandsRuleId;
     public const string ControlFlowRiskTryParseTimeOnlyDefaultsTodayRuleId = FindingRuleIds.ControlFlowRiskTryParseTimeOnlyDefaultsTodayRuleId;
     public const string ControlFlowRiskForXmlMissingTypeRuleId = FindingRuleIds.ControlFlowRiskForXmlMissingTypeRuleId;

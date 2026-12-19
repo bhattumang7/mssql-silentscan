@@ -191,6 +191,11 @@ public static class FindingRuleIds
     public const string ControlFlowRiskMoneyLiteralRoundingRuleId = "silentscan/write-loss/money-literal-rounding";
     public const string ControlFlowRiskDateTimeFromPartsMsRoundingRuleId = "silentscan/write-loss/datetimefromparts-ms-rounding";
     public const string ControlFlowRiskTryParseIntAcceptsZeroFractionRuleId = "silentscan/correctness/try-parse-int-zero-fraction";
+    public const string ControlFlowRiskStrOutOfRangeReturnsNullRuleId = "silentscan/correctness/str-out-of-range-returns-null";
+    public const string ControlFlowRiskQuotenameInvalidQuoteReturnsNullRuleId = "silentscan/correctness/quotename-invalid-quote-returns-null";
+    public const string ControlFlowRiskChangeTrackingMaskNullArgsRuleId = "silentscan/correctness/change-tracking-mask-null-args";
+    public const string ControlFlowRiskVerifySignedNullReturnsZeroRuleId = "silentscan/correctness/verifysigned-null-returns-zero";
+    public const string ControlFlowRiskTextvalidNullReturnsZeroRuleId = "silentscan/correctness/textvalid-null-returns-zero";
     public const string ControlFlowRiskTryParseFloatRejectsThousandsRuleId = "silentscan/correctness/try-parse-float-rejects-thousands";
     public const string ControlFlowRiskTryParseTimeOnlyDefaultsTodayRuleId = "silentscan/correctness/try-parse-time-defaults-today";
     public const string ControlFlowRiskForXmlMissingTypeRuleId = "silentscan/correctness/for-xml-missing-type";
@@ -484,6 +489,11 @@ public static class FindingRuleIds
         ControlFlowRiskFindingKind.MoneyLiteralRounding => ControlFlowRiskMoneyLiteralRoundingRuleId,
         ControlFlowRiskFindingKind.DateTimeFromPartsMsRounding => ControlFlowRiskDateTimeFromPartsMsRoundingRuleId,
         ControlFlowRiskFindingKind.TryParseIntAcceptsZeroFraction => ControlFlowRiskTryParseIntAcceptsZeroFractionRuleId,
+        ControlFlowRiskFindingKind.StrOutOfRangeReturnsNull => ControlFlowRiskStrOutOfRangeReturnsNullRuleId,
+        ControlFlowRiskFindingKind.QuotenameInvalidQuoteReturnsNull => ControlFlowRiskQuotenameInvalidQuoteReturnsNullRuleId,
+        ControlFlowRiskFindingKind.ChangeTrackingMaskNullArgs => ControlFlowRiskChangeTrackingMaskNullArgsRuleId,
+        ControlFlowRiskFindingKind.VerifySignedNullReturnsZero => ControlFlowRiskVerifySignedNullReturnsZeroRuleId,
+        ControlFlowRiskFindingKind.TextvalidNullReturnsZero => ControlFlowRiskTextvalidNullReturnsZeroRuleId,
         ControlFlowRiskFindingKind.TryParseFloatRejectsThousands => ControlFlowRiskTryParseFloatRejectsThousandsRuleId,
         ControlFlowRiskFindingKind.TryParseTimeOnlyDefaultsToday => ControlFlowRiskTryParseTimeOnlyDefaultsTodayRuleId,
         ControlFlowRiskFindingKind.ForXmlMissingType => ControlFlowRiskForXmlMissingTypeRuleId,

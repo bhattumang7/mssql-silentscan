@@ -77,6 +77,68 @@ public static partial class ControlFlowRiskScanner
             {
                 InspectReverseSurrogates(node.Parameters[0], revLit, walker);
             }
+            else if (name.Equals("TEXTVALID", StringComparison.OrdinalIgnoreCase)
+                && node.Parameters.Count == 2
+                && (IsLiteralNullExpression(node.Parameters[0]) || IsLiteralNullExpression(node.Parameters[1])))
+            {
+                EmitRewritable(
+                    ControlFlowRiskFindingKind.TextvalidNullReturnsZero,
+                    node,
+                    "TEXTVALID() returns non-NULL 0 instead of NULL when either argument is NULL.",
+                    walker,
+                    node,
+                    "CAST(NULL AS INT)");
+            }
+            else if ((name.Equals("VERIFYSIGNEDBYCERT", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("VERIFYSIGNEDBYASYMKEY", StringComparison.OrdinalIgnoreCase))
+                && node.Parameters.Count == 3
+                && !IsLiteralNullExpression(node.Parameters[0])
+                && (IsLiteralNullExpression(node.Parameters[1]) || IsLiteralNullExpression(node.Parameters[2])))
+            {
+                EmitRewritable(
+                    ControlFlowRiskFindingKind.VerifySignedNullReturnsZero,
+                    node,
+                    $"{name.ToUpperInvariant()}() returns 0 instead of NULL when clear_text or signature is NULL.",
+                    walker,
+                    node,
+                    "CAST(NULL AS INT)");
+            }
+            else if (name.Equals("CHANGE_TRACKING_IS_COLUMN_IN_MASK", StringComparison.OrdinalIgnoreCase)
+                && node.Parameters.Count == 2
+                && (IsLiteralNullExpression(node.Parameters[0]) || IsLiteralNullExpression(node.Parameters[1])))
+            {
+                EmitRewritable(
+                    ControlFlowRiskFindingKind.ChangeTrackingMaskNullArgs,
+                    node,
+                    "CHANGE_TRACKING_IS_COLUMN_IN_MASK() returns non-NULL 0 when column_id is NULL and non-NULL 1 when change_columns is NULL.",
+                    walker,
+                    node,
+                    "CAST(NULL AS INT)");
+            }
+            else if (name.Equals("QUOTENAME", StringComparison.OrdinalIgnoreCase)
+                && node.Parameters.Count == 2
+                && IsUnsupportedQuoteDelimiter(node.Parameters[1]))
+            {
+                EmitRewritable(
+                    ControlFlowRiskFindingKind.QuotenameInvalidQuoteReturnsNull,
+                    node,
+                    "QUOTENAME() returns NULL for unsupported quote characters and unquoted text for CHAR(0)/NCHAR(0).",
+                    walker,
+                    node,
+                    $"QUOTENAME({GlobalReadAfterResetDetector.TextOf(node.Parameters[0], node.Parameters[0])})");
+            }
+            else if (name.Equals("STR", StringComparison.OrdinalIgnoreCase)
+                && node.Parameters.Count is 2 or 3
+                && IsStrOutOfRange(node.Parameters))
+            {
+                EmitRewritable(
+                    ControlFlowRiskFindingKind.StrOutOfRangeReturnsNull,
+                    node,
+                    "STR() silently returns NULL when length <= 0, length > 8000, or decimal < 0.",
+                    walker,
+                    node,
+                    $"CAST({GlobalReadAfterResetDetector.TextOf(node.Parameters[0], node.Parameters[0])} AS VARCHAR(8000))");
+            }
             else if (name.Equals("ROUND", StringComparison.OrdinalIgnoreCase)
                 && node.Parameters.Count == 3
                 && UnwrapParens(node.Parameters[2]) is NullLiteral)
@@ -171,6 +233,56 @@ public static partial class ControlFlowRiskScanner
 
         public void OnEnterParseCall(ParseCall node, ModuleWalker walker) =>
             InspectParsePitfalls(node, node.StringValue, node.DataType, isTryParse: false, walker);
+
+
+        private static bool IsLiteralNullExpression(ScalarExpression expr) => UnwrapParens(expr) switch
+        {
+            NullLiteral => true,
+            CastCall cast => IsLiteralNullExpression(cast.Parameter),
+            ConvertCall convert => IsLiteralNullExpression(convert.Parameter),
+            _ => false,
+        };
+
+        private static bool IsUnsupportedQuoteDelimiter(ScalarExpression expr)
+        {
+            var unwrapped = UnwrapParens(expr);
+            if (unwrapped is StringLiteral { Value: var q })
+            {
+                if (q.Length == 0)
+                {
+                    return false;
+                }
+
+                return q[0] is not ('"' or '\'' or '`' or '[' or ']' or '(' or ')' or '<' or '>' or '{' or '}');
+            }
+
+            if (unwrapped is FunctionCall
+                {
+                    CallTarget: null,
+                    Parameters.Count: 1,
+                } fn
+                && (fn.FunctionName.Value.Equals("CHAR", StringComparison.OrdinalIgnoreCase)
+                    || fn.FunctionName.Value.Equals("NCHAR", StringComparison.OrdinalIgnoreCase))
+                && LiteralComparisonFolder.TryFoldToNumeric(fn.Parameters[0]) is 0m)
+            {
+                return true;
+            }
+
+            return false;
+        }
+
+        private static bool IsStrOutOfRange(IList<ScalarExpression> parameters)
+        {
+            if (LiteralComparisonFolder.TryFoldToNumeric(parameters[1]) is { } len
+                && (len < 1m || len > 8000m))
+            {
+                return true;
+            }
+
+            return parameters.Count == 3
+                && LiteralComparisonFolder.TryFoldToNumeric(parameters[2]) is { } dec
+                && dec < 0m;
+        }
 
         private void InspectReverseSurrogates(ScalarExpression arg, StringLiteral lit, ModuleWalker walker)
         {
