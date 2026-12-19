@@ -150,6 +150,14 @@ public static class ForcedParameterizationScanner
             AddFirstValue(ForcedParameterizationFindingKind.LikePatternLiteral, node.EscapeExpression, "LIKE ESCAPE character", anyBareToken: false);
         }
 
+        public void OnEnterFunctionCall(FunctionCall node, ModuleWalker walker)
+        {
+            if (node.Parameters.Count >= 2 && node.FunctionName.Value.Equals("JSON_VALUE", StringComparison.OrdinalIgnoreCase))
+            {
+                AddFirstValue(ForcedParameterizationFindingKind.JsonValuePathLiteral, node.Parameters[1], "JSON_VALUE path", anyBareToken: false);
+            }
+        }
+
         public void OnEnterTopRowFilter(TopRowFilter node, ModuleWalker walker) =>
             AddRowCount(node.Expression, "TOP row count");
 

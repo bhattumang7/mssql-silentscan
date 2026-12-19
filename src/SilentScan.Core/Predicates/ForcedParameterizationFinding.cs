@@ -7,6 +7,8 @@ public enum ForcedParameterizationFindingKind
 {
     LikePatternLiteral,
 
+    JsonValuePathLiteral,
+
     TopOrPagingLiteral,
 
     SelectListLiteral,

@@ -394,6 +394,7 @@ public static class FindingRuleIds
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
     };
     public const string ForcedParameterizationLikePatternLiteralRuleId = "silentscan/forced-parameterization/like-pattern-literal";
+    public const string ForcedParameterizationJsonValuePathLiteralRuleId = "silentscan/forced-parameterization/json-value-path-literal";
     public const string ForcedParameterizationTopOrPagingLiteralRuleId = "silentscan/forced-parameterization/top-or-paging-literal";
     public const string ForcedParameterizationSelectListLiteralRuleId = "silentscan/forced-parameterization/select-list-literal";
     public const string ForcedParameterizationHavingLiteralRuleId = "silentscan/forced-parameterization/having-literal";
@@ -412,6 +413,7 @@ public static class FindingRuleIds
         ForcedParameterizationFindingKind.TsEqualArgumentLiteral => ForcedParameterizationTsEqualArgumentLiteralRuleId,
         ForcedParameterizationFindingKind.DoubleColonFunctionArgumentLiteral => ForcedParameterizationDoubleColonFunctionArgumentLiteralRuleId,
         ForcedParameterizationFindingKind.LikePatternLiteral => ForcedParameterizationLikePatternLiteralRuleId,
+        ForcedParameterizationFindingKind.JsonValuePathLiteral => ForcedParameterizationJsonValuePathLiteralRuleId,
         ForcedParameterizationFindingKind.TopOrPagingLiteral => ForcedParameterizationTopOrPagingLiteralRuleId,
         ForcedParameterizationFindingKind.SelectListLiteral => ForcedParameterizationSelectListLiteralRuleId,
         ForcedParameterizationFindingKind.HavingLiteral => ForcedParameterizationHavingLiteralRuleId,

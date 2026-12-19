@@ -322,6 +322,7 @@ public static class RuleDocCatalog
         [IndexDesign.NoRecomputeStatistics.RuleId] = IndexDesign.NoRecomputeStatistics.Content,
         [IndexDesign.RowOrPageLockingDisabled.RuleId] = IndexDesign.RowOrPageLockingDisabled.Content,
         [ForcedParameterization.LikePatternLiteral.RuleId] = ForcedParameterization.LikePatternLiteral.Content,
+        [ForcedParameterization.JsonValuePathLiteral.RuleId] = ForcedParameterization.JsonValuePathLiteral.Content,
         [ForcedParameterization.TopOrPagingLiteral.RuleId] = ForcedParameterization.TopOrPagingLiteral.Content,
         [ForcedParameterization.SelectListLiteral.RuleId] = ForcedParameterization.SelectListLiteral.Content,
         [ForcedParameterization.HavingLiteral.RuleId] = ForcedParameterization.HavingLiteral.Content,
