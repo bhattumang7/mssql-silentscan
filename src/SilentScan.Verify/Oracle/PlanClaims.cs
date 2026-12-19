@@ -49,6 +49,9 @@ public sealed class PlanView(IReadOnlyList<XElement> statements)
 
     public bool HasSort => Operators.Any(e => PhysicalOp(e)?.Contains("Sort", StringComparison.Ordinal) == true);
 
+    public bool HasNonParallelReason(string reason) =>
+        statements.SelectMany(s => s.DescendantsAndSelf()).Any(e => (string?)e.Attribute("NonParallelPlanReason") == reason);
+
     public bool HasParallelOperator => Operators.Any(e => PhysicalOp(e) == "Parallelism");
 
     public bool JoinsOnAKey => Operators.Any(e => PhysicalOp(e) is "Hash Match" or "Merge Join");
@@ -269,6 +272,11 @@ internal static class PlanClaims
         new(
             (baseline, perturbed) => baseline.InsertsInSerialZone && perturbed.InsertsInParallelZone,
             "a table insert that runs in the parallel zone once the compatibility level is 130");
+
+    public static PlanClaim NonParallelReasonGone(string reason) =>
+        new(
+            (baseline, perturbed) => baseline.HasNonParallelReason(reason) && !perturbed.HasNonParallelReason(reason),
+            $"a plan that no longer reports {reason}");
 
     public static PlanClaim FewerAggregates(string description) =>
         new((baseline, perturbed) => perturbed.Aggregates < baseline.Aggregates, description);

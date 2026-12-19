@@ -7,13 +7,13 @@ description: "Every SilentScan rule for SQL Server / T-SQL in 10 families: what 
 
 # SilentScan rules
 
-304 rules. 269 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
+305 rules. 270 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
 
 - [Conversions &amp; silent write loss](#conversions) (68)
 - [Sargability &amp; index shape](#sargability) (23)
 - [Silently wrong results](#wrong-results) (92)
 - [Predicates &amp; parameters](#predicates) (15)
-- [Plan shape &amp; parallelism](#plan-shape) (35)
+- [Plan shape &amp; parallelism](#plan-shape) (36)
 - [Control flow &amp; transactions](#control-flow) (9)
 - [Dynamic SQL](#dynamic-sql) (4)
 - [Catalog, indexes &amp; settings](#catalog) (28)
@@ -295,7 +295,7 @@ Catch-all parameters, local variables and reassigned parameters the estimate can
 
 <a id="plan-shape"></a>
 
-## Plan shape &amp; parallelism (35 rules)
+## Plan shape &amp; parallelism (36 rules)
 
 Scalar UDFs that block inlining, table-valued functions used as row-count fences, forced-serial constructs, literals forced parameterization cannot replace, and CTEs re-run per reference.
 
@@ -317,6 +317,7 @@ Scalar UDFs that block inlining, table-valued functions used as row-count fences
 - [Fast Forward Cursor](rules/forced-serial-fast-forward-cursor.md) `silentscan/forced-serial/fast-forward-cursor`<br>A cursor declared FAST\_FORWARD (or the equivalent READ\_ONLY without STATIC, KEYSET, DYNAMIC, SCROLL or INSENSITIVE) forces the cursor's own defining query plan serial, confirmed as NonParallelPlanReason="NoParallelFastForwardCursor".
 - [Identity Into Serial Insert](rules/forced-serial-identity-into-serial-insert.md) `silentscan/forced-serial/identity-into-serial-insert`<br>A SELECT ... INTO that computes IDENTITY() over a row source - confirmed in real plans on SQL Server 2022 and 2025: the identity Compute Scalar and the Table Insert sit in a serial zone above the Gather Streams, while the same SELECT INTO without IDENTITY(), or with ROW\_NUMBER(), inserts inside the parallel zone.
 - [Insert Below Parallel Insert Level](rules/forced-serial-insert-below-parallel-insert-level.md) `silentscan/forced-serial/insert-below-parallel-insert-level`<br>An INSERT ... SELECT that takes a table lock into a heap with no index and no trigger, in a database below compatibility level 130 - confirmed in real plans on SQL Server 2022 and 2025: the insert operator sits in a serial zone, while at level 130 the same statement inserts in parallel.
+- [JSON Index Update](rules/forced-serial-json-index-update.md) `silentscan/forced-serial/json-index-update`<br>An UPDATE that writes a column with a JSON index - SQL Server gives the statement a serial plan (NoParallelForJsonIndexUpdate), confirmed in real plans on SQL Server 2025.
 - [Nonparallelizable Intrinsic](rules/forced-serial-nonparallelizable-intrinsic.md) `silentscan/forced-serial/nonparallelizable-intrinsic`<br>One of a finite, oracle-confirmed list of intrinsic functions/globals (for example OBJECT\_ID, IDENT\_CURRENT, ENCRYPTBYKEY, the ERROR\_\* functions and @@TRANCOUNT, and SESSION\_CONTEXT below compatibility level 150) referenced inside a query with a real FROM clause forces that query's plan serial, confirmed as NonParallelPlanReason="NonParallelizableIntrinsicFunction".
 - [Output Returned To Client](rules/forced-serial-output-returned-to-client.md) `silentscan/forced-serial/output-returned-to-client`<br>An INSERT/UPDATE/DELETE/MERGE has an OUTPUT clause without INTO, so its rows are returned to the client - the engine forces that statement's own plan serial (effective MAXDOP 1), confirmed as NonParallelPlanReason="DMLQueryReturnsOutputToClient" in a real executed plan.
 - [Table Variable Modification](rules/forced-serial-table-variable-modification.md) `silentscan/forced-serial/table-variable-modification`<br>A DECLARE'd table variable is the write target of an INSERT/UPDATE/DELETE/MERGE, or the INTO target of an OUTPUT clause - the engine forces that one statement's own plan serial (effective MAXDOP 1), confirmed as NonParallelPlanReason="TableVariableTransactionsDoNotSupportParallelNestedTransaction" in a real executed plan.

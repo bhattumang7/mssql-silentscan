@@ -193,6 +193,7 @@ public static class SarifRuleCatalog
     public const string ForcedSerialOutputReturnedToClientRuleId = FindingRuleIds.ForcedSerialOutputReturnedToClientRuleId;
     public const string ForcedSerialInsertBelowParallelInsertLevelRuleId = FindingRuleIds.ForcedSerialInsertBelowParallelInsertLevelRuleId;
     public const string ForcedSerialTablockInsertBlockedRuleId = FindingRuleIds.ForcedSerialTablockInsertBlockedRuleId;
+    public const string ForcedSerialJsonIndexUpdateRuleId = FindingRuleIds.ForcedSerialJsonIndexUpdateRuleId;
     public const string ForcedSerialIdentityIntoSerialInsertRuleId = FindingRuleIds.ForcedSerialIdentityIntoSerialInsertRuleId;
     public const string ForcedSerialUpdatingWritebackVariableRuleId = FindingRuleIds.ForcedSerialUpdatingWritebackVariableRuleId;
     public const string ForcedSerialFastForwardCursorRuleId =FindingRuleIds.ForcedSerialFastForwardCursorRuleId;

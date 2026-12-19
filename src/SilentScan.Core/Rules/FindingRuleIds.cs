@@ -227,6 +227,7 @@ public static class FindingRuleIds
     public const string ForcedSerialUpdatingWritebackVariableRuleId = "silentscan/forced-serial/updating-writeback-variable";
     public const string ForcedSerialInsertBelowParallelInsertLevelRuleId = "silentscan/forced-serial/insert-below-parallel-insert-level";
     public const string ForcedSerialTablockInsertBlockedRuleId = "silentscan/forced-serial/tablock-insert-blocked";
+    public const string ForcedSerialJsonIndexUpdateRuleId = "silentscan/forced-serial/json-index-update";
     public const string ForcedSerialIdentityIntoSerialInsertRuleId = "silentscan/forced-serial/identity-into-serial-insert";
     public const string ForcedSerialFastForwardCursorRuleId ="silentscan/forced-serial/fast-forward-cursor";
     public const string ForcedSerialDynamicCursorRuleId = "silentscan/forced-serial/dynamic-cursor";
@@ -444,6 +445,7 @@ public static class FindingRuleIds
         ForcedSerialFindingKind.UpdatingWritebackVariable => ForcedSerialUpdatingWritebackVariableRuleId,
         ForcedSerialFindingKind.InsertBelowParallelInsertLevel => ForcedSerialInsertBelowParallelInsertLevelRuleId,
         ForcedSerialFindingKind.TablockInsertBlocked => ForcedSerialTablockInsertBlockedRuleId,
+        ForcedSerialFindingKind.JsonIndexUpdate => ForcedSerialJsonIndexUpdateRuleId,
         ForcedSerialFindingKind.IdentityIntoSerialInsert => ForcedSerialIdentityIntoSerialInsertRuleId,
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unhandled ForcedSerialFindingKind."),
     };

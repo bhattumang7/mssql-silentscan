@@ -21,6 +21,8 @@ public enum ForcedSerialFindingKind
     InsertBelowParallelInsertLevel,
 
     TablockInsertBlocked,
+
+    JsonIndexUpdate,
 }
 
 public sealed record ForcedSerialFinding(

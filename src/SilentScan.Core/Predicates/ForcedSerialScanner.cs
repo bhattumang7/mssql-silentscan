@@ -445,6 +445,11 @@ public static class ForcedSerialScanner
             }
 
             var fromClause = (spec as UpdateDeleteSpecificationBase)?.FromClause;
+            if (spec is UpdateSpecification update && WrittenSource(spec.Target, fromClause, with) is NamedTableReference written)
+            {
+                InspectJsonIndexedColumnWrite(update, written);
+            }
+
             var targetVariable = TableVariableName(WrittenSource(spec.Target, fromClause, with));
             var outputVariable = TableVariableName(spec.OutputIntoClause?.IntoTable);
             var variableName = targetVariable ?? outputVariable;
@@ -456,6 +461,30 @@ public static class ForcedSerialScanner
             Findings.Add(new ForcedSerialFinding(
                 ForcedSerialFindingKind.TableVariableModification, sourcePath, sourcePath,
                 spec.StartLine, spec.StartColumn, DetailText: variableName));
+        }
+
+        private void InspectJsonIndexedColumnWrite(UpdateSpecification update, NamedTableReference written)
+        {
+            if (catalog?.Find(catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(written.SchemaObject))) is not { Kind: CatalogTableKind.Table } table)
+            {
+                return;
+            }
+
+            var assigned = update.SetClauses.Select(clause => clause switch
+            {
+                AssignmentSetClause { Column.MultiPartIdentifier.Identifiers: [.., var column] } => column.Value,
+                FunctionCallSetClause { MutatorFunction.CallTarget: MultiPartIdentifierCallTarget { MultiPartIdentifier.Identifiers: [.., var column] } } => column.Value,
+                _ => null,
+            }).OfType<string>().ToHashSet(catalog.IdentifierComparer);
+            var index = table.Indexes.FirstOrDefault(i => i.IsJsonIndex && !i.IsDisabled && i.KeyColumns.Any(assigned.Contains));
+            if (index is null)
+            {
+                return;
+            }
+
+            Findings.Add(new ForcedSerialFinding(
+                ForcedSerialFindingKind.JsonIndexUpdate, sourcePath, sourcePath,
+                update.StartLine, update.StartColumn, DetailText: $"{table.QualifiedName}:{index.Name}"));
         }
 
         private sealed class VariableReadFinder(HashSet<string> names) : TSqlFragmentVisitor
