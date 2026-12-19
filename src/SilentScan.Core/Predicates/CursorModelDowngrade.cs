@@ -250,8 +250,22 @@ internal static class CursorModelDowngrade
             return ReasonForQuery(inner, catalog, isKeyset);
         }
 
+        if (specification.FromClause.TableReferences is [var source] && IsStringSplit(source))
+        {
+            return "STRING_SPLIT as the row source";
+        }
+
         return isKeyset && IsHeapWithoutUniqueIndex(specification, catalog) ? "a table with no unique index" : null;
     }
+
+    private static bool IsStringSplit(TableReference source) =>
+        (source switch
+        {
+            GlobalFunctionTableReference global => global.Name.Value,
+            SchemaObjectFunctionTableReference { SchemaObject: { SchemaIdentifier: null } name } => name.BaseIdentifier.Value,
+            BuiltInFunctionTableReference builtIn => builtIn.Name.Value,
+            _ => null,
+        })?.Equals("STRING_SPLIT", StringComparison.OrdinalIgnoreCase) == true;
 
     private static bool IsHeapWithoutUniqueIndex(QuerySpecification specification, DatabaseCatalog catalog) =>
         specification.FromClause is { } from && from.TableReferences.SelectMany(JoinedTables).Any(named =>

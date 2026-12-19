@@ -22,6 +22,8 @@ public sealed class CursorModelDowngradePairedOracleTests : RuleOracle
 
     private const string Distinct = "keyset-over-distinct";
 
+    protected override int? MinimumCompatibilityLevel => 130;
+
     private static IFinding OnAnotherCursor(IFinding finding) =>
         ((QueryAntiPatternFinding)finding) with { CursorName = "other_cursor" };
 
@@ -41,6 +43,8 @@ public sealed class CursorModelDowngradePairedOracleTests : RuleOracle
         new("dynamic-over-offset", Setup, "DECLARE c CURSOR LOCAL DYNAMIC FOR SELECT Id FROM dbo.K ORDER BY Id OFFSET 0 ROWS;"),
         new("dynamic-join-ordered-without-an-index", Setup, "DECLARE c CURSOR LOCAL DYNAMIC FOR SELECT v.Id FROM dbo.V AS v JOIN dbo.K AS k ON k.Id = v.Id ORDER BY v.Rank;"),
         new("keyset-without-from", Setup, "DECLARE c CURSOR LOCAL KEYSET FOR SELECT 1 AS X;", Distinct),
+        new("keyset-over-string-split", Setup, "DECLARE c CURSOR LOCAL KEYSET FOR SELECT value FROM STRING_SPLIT('1,2', ',');", Distinct),
+        new("dynamic-over-string-split", Setup, "DECLARE c CURSOR LOCAL DYNAMIC FOR SELECT value FROM STRING_SPLIT('1,2', ',');", Distinct),
         new("keyset-over-heap", Setup, "DECLARE c CURSOR LOCAL KEYSET FOR SELECT Id FROM dbo.H;"),
     ];
 
