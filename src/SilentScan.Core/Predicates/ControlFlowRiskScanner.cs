@@ -795,12 +795,14 @@ public static partial class ControlFlowRiskScanner
             InspectConversion(node.DataType, node.Parameter, walker);
             InspectBytesAsText(node, node.DataType, node.Parameter, walker);
             InspectUnsizedTextConversion(node, node.DataType, node.Parameter, walker);
+            InspectUnsizedDecimalConversion(node, node.DataType, node.Parameter, walker);
         }
 
         public void OnEnterConvertCall(ConvertCall node, ModuleWalker walker)
         {
             InspectHexText(node, walker);
             InspectUnsizedTextConversion(node, node.DataType, node.Parameter, walker);
+            InspectUnsizedDecimalConversion(node, node.DataType, node.Parameter, walker);
 
             if (node.Style is null)
             {
@@ -1734,6 +1736,36 @@ public static partial class ControlFlowRiskScanner
                 FragmentOffsetInModule: walker.OffsetInCurrentModule(node),
                 ReplacementFragmentText: $"CAST({widened} AS {full})",
                 BaselineFragmentText: $"CAST({call} AS {full})"));
+        }
+
+        private void InspectUnsizedDecimalConversion(
+            TSqlFragment node, DataTypeReference dataType, ScalarExpression source, ModuleWalker walker)
+        {
+            if (dataType is not SqlDataTypeReference
+                {
+                    Parameters.Count: 0,
+                    SqlDataTypeOption: SqlDataTypeOption.Decimal or SqlDataTypeOption.Numeric,
+                } target
+                || TypeOf(source, walker) is not { } sourceType
+                || !(sourceType.Category is SqlTypeCategory.Money or SqlTypeCategory.SmallMoney or SqlTypeCategory.Float or SqlTypeCategory.Real
+                    || sourceType is { Category: SqlTypeCategory.Decimal, Scale: > 0 }))
+            {
+                return;
+            }
+
+            var call = GlobalReadAfterResetDetector.TextOf(node, node);
+            var widened = GlobalReadAfterResetDetector.TokenRun(node.ScriptTokenStream, node.FirstTokenIndex, target.LastTokenIndex)
+                + "(38, 10)"
+                + GlobalReadAfterResetDetector.TokenRun(node.ScriptTokenStream, target.LastTokenIndex + 1, node.LastTokenIndex);
+            Findings.Add(new ControlFlowRiskFinding(
+                ControlFlowRiskFindingKind.UnsizedDecimalDropsFraction,
+                CurrentModule(walker), sourcePath, node.StartLine, node.StartColumn,
+                "Converting to DECIMAL with no precision and scale means DECIMAL(18,0), so the fraction is rounded away with no error.",
+                FindingConfidence.High,
+                RewritableFragmentText: call,
+                FragmentOffsetInModule: walker.OffsetInCurrentModule(node),
+                ReplacementFragmentText: $"CAST({widened} AS DECIMAL(38, 10))",
+                BaselineFragmentText: $"CAST({call} AS DECIMAL(38, 10))"));
         }
 
         private void InspectChoose(FunctionCall node, ModuleWalker walker)

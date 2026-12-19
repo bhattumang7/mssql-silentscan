@@ -641,6 +641,7 @@ public static class SarifReportWriter
             or ControlFlowRiskFindingKind.IntegerRadiansDegrees
             or ControlFlowRiskFindingKind.CaseChangeUtf8ExpansionEmpties
             or ControlFlowRiskFindingKind.UnsizedCastCutsText
+            or ControlFlowRiskFindingKind.UnsizedDecimalDropsFraction
             or ControlFlowRiskFindingKind.NonDeterministicOperandCopied
             or ControlFlowRiskFindingKind.BranchTypeMergeLoss
             or ControlFlowRiskFindingKind.AggregateDecimalScaleCut

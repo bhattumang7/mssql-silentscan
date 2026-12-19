@@ -38,6 +38,8 @@ public enum ControlFlowRiskFindingKind
 
     UnsizedCastCutsText,
 
+    UnsizedDecimalDropsFraction,
+
     NonDeterministicOperandCopied,
 
     BranchTypeMergeLoss,

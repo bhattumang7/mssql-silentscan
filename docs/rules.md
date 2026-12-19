@@ -7,9 +7,9 @@ description: "Every SilentScan rule for SQL Server / T-SQL in 10 families: what 
 
 # SilentScan rules
 
-306 rules. 271 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
+307 rules. 272 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
 
-- [Conversions &amp; silent write loss](#conversions) (69)
+- [Conversions &amp; silent write loss](#conversions) (70)
 - [Sargability &amp; index shape](#sargability) (23)
 - [Silently wrong results](#wrong-results) (92)
 - [Predicates &amp; parameters](#predicates) (15)
@@ -22,7 +22,7 @@ description: "Every SilentScan rule for SQL Server / T-SQL in 10 families: what 
 
 <a id="conversions"></a>
 
-## Conversions &amp; silent write loss (69 rules)
+## Conversions &amp; silent write loss (70 rules)
 
 Which side of a comparison gets converted and whether the seek survives, plus assignments and built-ins that truncate, round, or drop a fraction or an offset with no error.
 
@@ -73,6 +73,7 @@ Which side of a comparison gets converted and whether the seek survives, plus as
 - [TODATETIMEOFFSET Relabels Offset](rules/write-loss-todatetimeoffset-relabels-offset.md) `silentscan/write-loss/todatetimeoffset-relabels-offset`<br>TODATETIMEOFFSET applied to a value that is already DATETIMEOFFSET replaces its offset while keeping the clock digits, silently changing the instant (oracle-confirmed on SQL Server 2022 and 2025).
 - [Unicode To Non Unicode](rules/write-loss-unicode-to-non-unicode.md) `silentscan/write-loss/unicode-to-non-unicode`<br>An INSERT/UPDATE or SET variable assignment assigns a Unicode (NVARCHAR/NCHAR) value to a non-Unicode (VARCHAR/CHAR) target - any character outside the target collation's codepage is silently replaced with a best-fit character or '?', with no error.
 - [Unsized Cast Cuts Text](rules/write-loss-unsized-cast-cuts-text.md) `silentscan/write-loss/unsized-cast-cuts-text`<br>CAST or CONVERT of a character value to CHAR, VARCHAR, NCHAR or NVARCHAR with no length keeps only the first 30 characters, with no error, when the source is declared longer than 30 (confirmed on SQL Server 2022 and 2025).
+- [Unsized Decimal Drops Fraction](rules/write-loss-unsized-decimal-drops-fraction.md) `silentscan/write-loss/unsized-decimal-drops-fraction`<br>CAST or CONVERT to DECIMAL or NUMERIC with no precision and scale means DECIMAL(18,0): a MONEY, FLOAT, REAL or scaled DECIMAL value loses its fraction with no error (confirmed on SQL Server 2022 and 2025).
 
 ### session-date
 
