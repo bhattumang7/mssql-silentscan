@@ -161,6 +161,7 @@ public static class FindingRuleIds
     public const string ControlFlowRiskUnsizedDecimalDropsFractionRuleId = "silentscan/write-loss/unsized-decimal-drops-fraction";
     public const string ControlFlowRiskUnpivotDropsNullRowsRuleId = "silentscan/correctness/unpivot-drops-null-rows";
     public const string ControlFlowRiskSetTextSizeSilentCapRuleId = "silentscan/write-loss/set-textsize-silent-cap";
+    public const string ControlFlowRiskVectorPropertyUnknownNameRuleId = "silentscan/correctness/vectorproperty-unknown-name";
     public const string ControlFlowRiskNonDeterministicOperandCopiedRuleId = "silentscan/correctness/non-deterministic-operand-copied";
     public const string ControlFlowRiskBranchTypeMergeLossRuleId = "silentscan/write-loss/branch-type-merge";
     public const string ControlFlowRiskAggregateDecimalScaleCutRuleId = "silentscan/write-loss/aggregate-decimal-scale-cut";
@@ -478,6 +479,7 @@ public static class FindingRuleIds
         ControlFlowRiskFindingKind.UnsizedDecimalDropsFraction => ControlFlowRiskUnsizedDecimalDropsFractionRuleId,
         ControlFlowRiskFindingKind.UnpivotDropsNullRows => ControlFlowRiskUnpivotDropsNullRowsRuleId,
         ControlFlowRiskFindingKind.SetTextSizeSilentCap => ControlFlowRiskSetTextSizeSilentCapRuleId,
+        ControlFlowRiskFindingKind.VectorPropertyUnknownName => ControlFlowRiskVectorPropertyUnknownNameRuleId,
         ControlFlowRiskFindingKind.NonDeterministicOperandCopied => ControlFlowRiskNonDeterministicOperandCopiedRuleId,
         ControlFlowRiskFindingKind.BranchTypeMergeLoss => ControlFlowRiskBranchTypeMergeLossRuleId,
         ControlFlowRiskFindingKind.AggregateDecimalScaleCut => ControlFlowRiskAggregateDecimalScaleCutRuleId,

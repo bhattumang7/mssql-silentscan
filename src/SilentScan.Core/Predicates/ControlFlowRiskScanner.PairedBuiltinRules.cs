@@ -11,12 +11,31 @@ public static partial class ControlFlowRiskScanner
 {
     internal sealed partial class Rule
     {
+        private void InspectCoercedArgument(FunctionCall node, ModuleWalker walker)
+        {
+            var arguments = node.Parameters;
+            switch (node.FunctionName.Value.ToUpperInvariant())
+            {
+                case "VECTORPROPERTY" when arguments.Count == 2
+                    && UnwrapParens(arguments[1]) is StringLiteral property
+                    && !property.Value.TrimEnd(' ').Equals("BaseType", StringComparison.OrdinalIgnoreCase)
+                    && !property.Value.TrimEnd(' ').Equals("Dimensions", StringComparison.OrdinalIgnoreCase):
+                    EmitRewritable(
+                        ControlFlowRiskFindingKind.VectorPropertyUnknownName, node,
+                        $"VECTORPROPERTY knows only 'BaseType' and 'Dimensions'; '{property.Value}' returns NULL with no error.",
+                        walker, node, $"VECTORPROPERTY({GlobalReadAfterResetDetector.TextOf(arguments[0], arguments[0])}, 'Dimensions')");
+                    break;
+            }
+        }
+
         private void InspectPairedBuiltinCall(FunctionCall node, ModuleWalker walker)
         {
             if (node.CallTarget is not null)
             {
                 return;
             }
+
+            InspectCoercedArgument(node, walker);
 
             var name = node.FunctionName.Value;
             if (name.Equals("EOMONTH", StringComparison.OrdinalIgnoreCase)

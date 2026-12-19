@@ -44,6 +44,8 @@ public enum ControlFlowRiskFindingKind
 
     SetTextSizeSilentCap,
 
+    VectorPropertyUnknownName,
+
     NonDeterministicOperandCopied,
 
     BranchTypeMergeLoss,
