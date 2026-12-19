@@ -7,11 +7,11 @@ description: "Every SilentScan rule for SQL Server / T-SQL in 10 families: what 
 
 # SilentScan rules
 
-319 rules. 284 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
+320 rules. 285 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
 
 - [Conversions &amp; silent write loss](#conversions) (72)
 - [Sargability &amp; index shape](#sargability) (23)
-- [Silently wrong results](#wrong-results) (99)
+- [Silently wrong results](#wrong-results) (100)
 - [Predicates &amp; parameters](#predicates) (15)
 - [Plan shape &amp; parallelism](#plan-shape) (39)
 - [Control flow &amp; transactions](#control-flow) (9)
@@ -162,7 +162,7 @@ Function-wrapped columns, leading-wildcard LIKE, column arithmetic, composite-in
 
 <a id="wrong-results"></a>
 
-## Silently wrong results (99 rules)
+## Silently wrong results (100 rules)
 
 Queries that run without an error and return the wrong rows or values: NOT IN over a nullable subquery, a subquery column bound to the outer query, = NULL, an outer join collapsed by its own predicate.
 
@@ -250,6 +250,7 @@ Queries that run without an error and return the wrong rows or values: NOT IN ov
 - [Try Parse Time Defaults Today](rules/correctness-try-parse-time-defaults-today.md) `silentscan/correctness/try-parse-time-defaults-today`<br>PARSE() or TRY\_PARSE() on a time-only or month-day-only string defaults the missing date to today's server OS date instead of 1900-01-01 (oracle-confirmed on SQL Server 2022 and 2025).
 - [Unicode Surrogate Split](rules/correctness-unicode-surrogate-split.md) `silentscan/correctness/unicode-surrogate-split`<br>UNICODE(), LEFT(), RIGHT(), and SUBSTRING() operate on UTF-16 code units under non-\_SC collations, splitting supplementary characters into lone surrogate halves (oracle-confirmed on SQL Server 2022 and 2025).
 - [Unpivot Drops NULL Rows](rules/correctness-unpivot-drops-null-rows.md) `silentscan/correctness/unpivot-drops-null-rows`<br>UNPIVOT returns no row for a NULL value, so a nullable column among the unpivoted ones makes rows disappear from the result (documented behaviour, confirmed on SQL Server 2022 and 2025).
+- [Utf8 Column Code Page Literal](rules/correctness-utf8-column-code-page-literal.md) `silentscan/correctness/utf8-column-code-page-literal`<br>A non-ASCII literal without the N prefix compared with a UTF-8 column, in a database whose default collation is not UTF-8, keeps its code page bytes and matches nothing (confirmed on SQL Server 2022 and 2025).
 - [Vectorproperty Unknown Name](rules/correctness-vectorproperty-unknown-name.md) `silentscan/correctness/vectorproperty-unknown-name`<br>VECTORPROPERTY accepts only 'BaseType' and 'Dimensions'; any other property name returns NULL with no error (confirmed on SQL Server 2025).
 - [Verifysigned NULL Returns Zero](rules/correctness-verifysigned-null-returns-zero.md) `silentscan/correctness/verifysigned-null-returns-zero`<br>VERIFYSIGNEDBYCERT() and VERIFYSIGNEDBYASYMKEY() return 0 instead of NULL when the first argument is non-NULL and clear\_text or signature is NULL (oracle-confirmed on SQL Server 2022 and 2025).
 - [Weightless Literal Matches Empty String](rules/correctness-weightless-literal-matches-empty-string.md) `silentscan/correctness/weightless-literal-matches-empty-string`<br>A column whose collation is not binary is compared with =, &lt;&gt;, IN, BETWEEN or LIKE against an N'...' literal that contains a character the collation version gives no sort weight, so the engine skips it.

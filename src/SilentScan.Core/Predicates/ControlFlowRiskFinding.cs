@@ -151,6 +151,8 @@ public enum ControlFlowRiskFindingKind
     FuzzyMatchIgnoresCaseInsensitivity,
 
     FormatMessageSpecifierTypeMismatch,
+
+    Utf8ColumnComparedWithCodePageLiteral,
 }
 
 public sealed record ControlFlowRiskFinding(

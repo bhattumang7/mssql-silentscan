@@ -74,6 +74,24 @@ public static partial class ControlFlowRiskScanner
             };
         }
 
+        private void InspectLiteralRelabelledAsUtf8(ScalarExpression column, ScalarExpression other, ModuleWalker walker)
+        {
+            if (UnwrapParens(other) is not StringLiteral { IsNational: false } literal
+                || literal.Value.All(char.IsAscii)
+                || catalog.DefaultCollation is not { IsUtf8: false }
+                || UnwrapParens(column) is not ColumnReferenceExpression reference
+                || TypeOf(reference, walker) is not { IsNonUnicodeString: true, Collation.IsUtf8: true })
+            {
+                return;
+            }
+
+            EmitRewritable(
+                ControlFlowRiskFindingKind.Utf8ColumnComparedWithCodePageLiteral, literal,
+                $"'{literal.Value}' keeps its code page bytes when it takes the column's UTF-8 collation, so its non-ASCII characters match nothing.",
+                walker, literal,
+                $"N'{literal.Value.Replace("'", "''", StringComparison.Ordinal)}'");
+        }
+
         private void InspectCoercedArgument(FunctionCall node, ModuleWalker walker)
         {
             var arguments = node.Parameters;
@@ -106,6 +124,9 @@ public static partial class ControlFlowRiskScanner
                         "A FORMATMESSAGE specifier does not match the type of its argument, so the function returns an error message as text and raises no error.",
                         walker, node,
                         $"FORMATMESSAGE({(message.IsNational ? "N" : string.Empty)}'{corrected.Replace("'", "''", StringComparison.Ordinal)}'{values})");
+                    break;
+                case "CHARINDEX" when arguments.Count >= 2:
+                    InspectLiteralRelabelledAsUtf8(arguments[1], arguments[0], walker);
                     break;
                 case "VECTORPROPERTY" when arguments.Count == 2
                     && UnwrapParens(arguments[1]) is StringLiteral property

@@ -1927,6 +1927,7 @@ public static partial class ControlFlowRiskScanner
 
         public void OnLikePredicate(LikePredicate node, ModuleWalker walker)
         {
+            InspectLiteralRelabelledAsUtf8(node.FirstExpression, node.SecondExpression, walker);
             if (node.SecondExpression is not StringLiteral { Value: [>= '0' and <= '9', ..] } pattern
                 || node.FirstExpression is not ColumnReferenceExpression column
                 || ScalarExpressionResolver.ResolveColumnReference(column, walker.CurrentScopeChain(), sourcePath, ledger: null, catalog) is not { } provenance
@@ -1969,6 +1970,8 @@ public static partial class ControlFlowRiskScanner
         {
             InspectDateNameComparedWithText(node.FirstExpression, [node.SecondExpression], walker);
             InspectDateNameComparedWithText(node.SecondExpression, [node.FirstExpression], walker);
+            InspectLiteralRelabelledAsUtf8(node.FirstExpression, node.SecondExpression, walker);
+            InspectLiteralRelabelledAsUtf8(node.SecondExpression, node.FirstExpression, walker);
         }
 
         public void OnEnterPredicateSetStatement(PredicateSetStatement node, ModuleWalker walker)
@@ -1987,6 +1990,11 @@ public static partial class ControlFlowRiskScanner
         public void OnInPredicate(InPredicate node, ModuleWalker walker)
         {
             InspectDateNameComparedWithText(node.Expression, node.Values, walker);
+            foreach (var value in node.Values)
+            {
+                InspectLiteralRelabelledAsUtf8(node.Expression, value, walker);
+            }
+
             InspectSubqueryColumn(node.Subquery, walker);
             if (node.Subquery is null && node.Values.Count >= 2)
             {
@@ -1999,6 +2007,8 @@ public static partial class ControlFlowRiskScanner
             if (node.TernaryExpressionType is BooleanTernaryExpressionType.Between or BooleanTernaryExpressionType.NotBetween)
             {
                 InspectCopiedOperand(node, node.FirstExpression, walker);
+                InspectLiteralRelabelledAsUtf8(node.FirstExpression, node.SecondExpression, walker);
+                InspectLiteralRelabelledAsUtf8(node.FirstExpression, node.ThirdExpression, walker);
                 InspectQuotientAgainstFraction(node.FirstExpression, [node.SecondExpression, node.ThirdExpression], walker);
             }
         }
