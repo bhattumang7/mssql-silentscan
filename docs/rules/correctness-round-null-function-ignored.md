@@ -13,7 +13,7 @@ A medium-confidence or low-confidence finding of this same rule links here too -
 
 ## Why is this an issue?
 
-ROUND(expression, length, NULL) treats the NULL third argument as 0 and rounds instead of returning NULL (oracle-confirmed on SQL Server 2022 and 2025). Fires when the third argument of ROUND is the literal NULL. Never fires when the third argument is 0 or 1.
+ROUND(expression, length, NULL) treats the NULL third argument as 0 and rounds instead of returning NULL (oracle-confirmed on SQL Server 2022 and 2025). Fires when the third argument of ROUND is the literal NULL; the third argument of ROUND is a NULL converted to a type. Never fires when the third argument is 0 or 1.
 
 ROUND with a NULL third argument does not return NULL. It rounds as if 0 had been passed.
 

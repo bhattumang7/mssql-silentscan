@@ -13,7 +13,7 @@ A medium-confidence or low-confidence finding of this same rule links here too -
 
 ## Why is this an issue?
 
-EOMONTH(start\_date, NULL) ignores the NULL month offset and returns the end of start\_date's own month instead of NULL (oracle-confirmed on SQL Server 2022 and 2025). Fires when the second argument of EOMONTH is the literal NULL. Never fires when a month offset is given.
+EOMONTH(start\_date, NULL) ignores the NULL month offset and returns the end of start\_date's own month instead of NULL (oracle-confirmed on SQL Server 2022 and 2025). Fires when the second argument of EOMONTH is the literal NULL; the second argument of EOMONTH is a NULL converted to a type. Never fires when a month offset is given.
 
 EOMONTH(start\_date, NULL) does not return NULL. SQL Server treats the NULL month offset as 0 and returns the end of start\_date's own month.
 

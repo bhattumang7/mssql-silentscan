@@ -13,7 +13,7 @@ A medium-confidence or low-confidence finding of this same rule links here too -
 
 ## Why is this an issue?
 
-STUFF(expression, start, length, NULL) treats the NULL replacement as an empty string and deletes length characters instead of returning NULL (oracle-confirmed on SQL Server 2022 and 2025). Fires when the replacement argument of STUFF is the literal NULL. Never fires when a replacement string is given.
+STUFF(expression, start, length, NULL) treats the NULL replacement as an empty string and deletes length characters instead of returning NULL (oracle-confirmed on SQL Server 2022 and 2025). Fires when the replacement argument of STUFF is the literal NULL; the replacement argument of STUFF is a NULL converted to a type. Never fires when a replacement string is given.
 
 STUFF with a NULL replacement does not return NULL. It deletes length characters, as if the replacement were an empty string.
 
