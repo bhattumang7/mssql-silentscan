@@ -242,6 +242,7 @@ public static class RuleDocCatalog
         [ControlFlow.FractionTruncatedByIntegerArgument.RuleId] = ControlFlow.FractionTruncatedByIntegerArgument.Content,
         [ControlFlow.GenerateSeriesEstimatesFiftyRows.RuleId] = ControlFlow.GenerateSeriesEstimatesFiftyRows.Content,
         [ControlFlow.AggregateNotPushedIntoColumnstoreScan.RuleId] = ControlFlow.AggregateNotPushedIntoColumnstoreScan.Content,
+        [ControlFlow.FormatMessageCutsLongFormat.RuleId] = ControlFlow.FormatMessageCutsLongFormat.Content,
         [Sarif.SarifRuleCatalog.ControlFlowRiskProcOutputKeywordOmittedRuleId] = ControlFlow.PairedAuditRulesDocs.ProcOutputKeywordOmitted,
         [Sarif.SarifRuleCatalog.ControlFlowRiskColumnsUpdatedByteOrderRuleId] = ControlFlow.PairedAuditRulesDocs.ColumnsUpdatedByteOrder,
         [Sarif.SarifRuleCatalog.ControlFlowRiskCryptoFunctionNullOverwritesColumnRuleId] = ControlFlow.PairedAuditRulesDocs.CryptoFunctionNullOverwritesColumn,

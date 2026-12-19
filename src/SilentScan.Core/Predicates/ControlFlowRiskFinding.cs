@@ -171,6 +171,8 @@ public enum ControlFlowRiskFindingKind
     GenerateSeriesEstimatesFiftyRows,
 
     AggregateNotPushedIntoColumnstoreScan,
+
+    FormatMessageCutsLongFormat,
 }
 
 public sealed record ControlFlowRiskFinding(

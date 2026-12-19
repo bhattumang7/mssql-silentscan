@@ -192,6 +192,7 @@ public static class FindingRuleIds
     public const string ControlFlowRiskFractionTruncatedByIntegerArgumentRuleId = "silentscan/write-loss/fraction-dropped-by-integer-argument";
     public const string ControlFlowRiskGenerateSeriesEstimatesFiftyRowsRuleId = "silentscan/performance/generate-series-fixed-estimate";
     public const string ControlFlowRiskAggregateNotPushedIntoColumnstoreScanRuleId = "silentscan/performance/columnstore-aggregate-not-pushed";
+    public const string ControlFlowRiskFormatMessageCutsLongFormatRuleId = "silentscan/write-loss/formatmessage-long-format";
     public const string ControlFlowRiskToDateTimeOffsetRelabelsRuleId = "silentscan/write-loss/todatetimeoffset-relabels-offset";
     public const string ControlFlowRiskEmptyStringComparedAsZeroRuleId = "silentscan/correctness/empty-string-compared-with-number-or-date";
     public const string ControlFlowRiskHashOfNarrowAndUnicodeTextComparedRuleId = "silentscan/correctness/hash-of-varchar-compared-with-nvarchar";
@@ -541,6 +542,7 @@ public static class FindingRuleIds
         ControlFlowRiskFindingKind.FractionTruncatedByIntegerArgument => ControlFlowRiskFractionTruncatedByIntegerArgumentRuleId,
         ControlFlowRiskFindingKind.GenerateSeriesEstimatesFiftyRows => ControlFlowRiskGenerateSeriesEstimatesFiftyRowsRuleId,
         ControlFlowRiskFindingKind.AggregateNotPushedIntoColumnstoreScan => ControlFlowRiskAggregateNotPushedIntoColumnstoreScanRuleId,
+        ControlFlowRiskFindingKind.FormatMessageCutsLongFormat => ControlFlowRiskFormatMessageCutsLongFormatRuleId,
         ControlFlowRiskFindingKind.HashOfNarrowAndUnicodeTextCompared => ControlFlowRiskHashOfNarrowAndUnicodeTextComparedRuleId,
         ControlFlowRiskFindingKind.RandSameForEveryRow => ControlFlowRiskRandSameForEveryRowRuleId,
         ControlFlowRiskFindingKind.TrailingSpaceSeparatorCutByLen => ControlFlowRiskTrailingSpaceSeparatorCutByLenRuleId,

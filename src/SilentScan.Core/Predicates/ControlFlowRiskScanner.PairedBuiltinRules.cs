@@ -200,6 +200,14 @@ public static partial class ControlFlowRiskScanner
                 case "DATE_BUCKET" when arguments.Count >= 3 && IsFractionalValue(arguments[1], walker):
                     EmitTruncatedIntegerArgument(node, arguments[1], walker);
                     break;
+                case "FORMATMESSAGE" when arguments.Count == 1
+                    && arguments[0] is VariableReference or ColumnReferenceExpression
+                    && TypeOf(arguments[0], walker) is { IsStringFamily: true, IsMax: true }:
+                    EmitRewritable(
+                        ControlFlowRiskFindingKind.FormatMessageCutsLongFormat, node,
+                        "FORMATMESSAGE keeps at most 2047 characters of its format string, so a longer value is cut with no error.",
+                        walker, node, GlobalReadAfterResetDetector.TextOf(arguments[0], arguments[0]));
+                    break;
                 case "VECTORPROPERTY" when arguments.Count == 2
                     && UnwrapParens(arguments[1]) is StringLiteral property
                     && !property.Value.TrimEnd(' ').Equals("BaseType", StringComparison.OrdinalIgnoreCase)
