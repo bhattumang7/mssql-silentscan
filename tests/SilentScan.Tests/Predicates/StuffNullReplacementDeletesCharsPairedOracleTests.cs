@@ -18,6 +18,7 @@ public sealed class StuffNullReplacementDeletesCharsPairedOracleTests : RuleOrac
     protected override IReadOnlyList<OracleCase> FiringCases { get; } =
     [
         new("null-replacement-literal", Module("SELECT STUFF('abcdef', 2, 3, NULL) AS V;"), Statement),
+        new("typed-null-replacement", Module("SELECT STUFF('abcdef', 2, 3, CAST(NULL AS VARCHAR(10))) AS V;"), Statement),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =

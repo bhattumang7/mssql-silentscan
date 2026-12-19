@@ -108,7 +108,6 @@ public enum ControlFlowRiskFindingKind
     StrNullDecimalAsZero,
     FormatMessageNullArgAsText,
     UnicodeSurrogateSplit,
-    BinaryTrailingZeroIgnored,
     QuotenameInvalidQuoteReturnsNull,
     ChangeTrackingMaskNullArgs,
     VerifySignedNullReturnsZero,

@@ -205,7 +205,6 @@ public static class FindingRuleIds
     public const string ControlFlowRiskStrNullDecimalAsZeroRuleId = "silentscan/correctness/str-null-decimal-as-zero";
     public const string ControlFlowRiskFormatMessageNullArgAsTextRuleId = "silentscan/correctness/formatmessage-null-arg-as-text";
     public const string ControlFlowRiskUnicodeSurrogateSplitRuleId = "silentscan/correctness/unicode-surrogate-split";
-    public const string ControlFlowRiskBinaryTrailingZeroIgnoredRuleId = "silentscan/correctness/binary-trailing-zero-ignored";
     public const string ControlFlowRiskQuotenameInvalidQuoteReturnsNullRuleId = "silentscan/correctness/quotename-invalid-quote-returns-null";
     public const string ControlFlowRiskChangeTrackingMaskNullArgsRuleId = "silentscan/correctness/change-tracking-mask-null-args";
     public const string ControlFlowRiskVerifySignedNullReturnsZeroRuleId = "silentscan/correctness/verifysigned-null-returns-zero";
@@ -517,7 +516,6 @@ public static class FindingRuleIds
         ControlFlowRiskFindingKind.StrNullDecimalAsZero => ControlFlowRiskStrNullDecimalAsZeroRuleId,
         ControlFlowRiskFindingKind.FormatMessageNullArgAsText => ControlFlowRiskFormatMessageNullArgAsTextRuleId,
         ControlFlowRiskFindingKind.UnicodeSurrogateSplit => ControlFlowRiskUnicodeSurrogateSplitRuleId,
-        ControlFlowRiskFindingKind.BinaryTrailingZeroIgnored => ControlFlowRiskBinaryTrailingZeroIgnoredRuleId,
         ControlFlowRiskFindingKind.QuotenameInvalidQuoteReturnsNull => ControlFlowRiskQuotenameInvalidQuoteReturnsNullRuleId,
         ControlFlowRiskFindingKind.ChangeTrackingMaskNullArgs => ControlFlowRiskChangeTrackingMaskNullArgsRuleId,
         ControlFlowRiskFindingKind.VerifySignedNullReturnsZero => ControlFlowRiskVerifySignedNullReturnsZeroRuleId,

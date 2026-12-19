@@ -391,17 +391,4 @@ internal static class PairedBuiltinRulesDocs
                 CompliantSql: "SELECT UNICODE(N'😀' COLLATE Latin1_General_100_CI_AS_SC);",
                 CompliantExplanation: "Returns the full Unicode scalar value 128512."),
         ]);
-
-    public static RuleDocContent BinaryTrailingZeroIgnored { get; } = new(
-        WhyItMatters: "Binary equality and inequality ignore trailing 0x00 bytes, so 0x01 = 0x0100 and 0x00 = 0x evaluate to true.",
-        HowToFixIt: "Check DATALENGTH() alongside the comparison when trailing zero bytes are significant.",
-        Examples:
-        [
-            new RuleDocExample(
-                Title: "BinaryTrailingZeroIgnored",
-                NoncompliantSql: "SELECT CASE WHEN 0x01 = 0x0100 THEN 1 ELSE 0 END;",
-                NoncompliantExplanation: "Evaluates to 1 despite different byte lengths.",
-                CompliantSql: "SELECT CASE WHEN 0x01 = 0x0100 AND DATALENGTH(0x01) = DATALENGTH(0x0100) THEN 1 ELSE 0 END;",
-                CompliantExplanation: "Distinguishes values with different trailing zero lengths."),
-        ]);
 }

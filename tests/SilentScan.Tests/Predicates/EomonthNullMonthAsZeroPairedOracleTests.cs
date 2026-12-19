@@ -18,6 +18,7 @@ public sealed class EomonthNullMonthAsZeroPairedOracleTests : RuleOracle
     protected override IReadOnlyList<OracleCase> FiringCases { get; } =
     [
         new("literal-null-month-offset", Module("SELECT EOMONTH('2024-03-15', NULL) AS V;"), Statement),
+        new("typed-null-month-offset", Module("SELECT EOMONTH('2024-03-15', CAST(NULL AS INT)) AS V;"), Statement),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =

@@ -21,7 +21,7 @@ public static partial class ControlFlowRiskScanner
             var name = node.FunctionName.Value;
             if (name.Equals("EOMONTH", StringComparison.OrdinalIgnoreCase)
                 && node.Parameters.Count == 2
-                && UnwrapParens(node.Parameters[1]) is NullLiteral)
+                && IsNullOrTypedNull(node.Parameters[1]))
             {
                 EmitRewritable(
                     ControlFlowRiskFindingKind.EomonthNullMonthAsZero,
@@ -45,7 +45,7 @@ public static partial class ControlFlowRiskScanner
             }
             else if (name.Equals("STUFF", StringComparison.OrdinalIgnoreCase)
                 && node.Parameters.Count == 4
-                && UnwrapParens(node.Parameters[3]) is NullLiteral)
+                && IsNullOrTypedNull(node.Parameters[3]))
             {
                 EmitRewritable(
                     ControlFlowRiskFindingKind.StuffNullReplacementDeletesChars,
@@ -141,7 +141,7 @@ public static partial class ControlFlowRiskScanner
             }
             else if (name.Equals("ROUND", StringComparison.OrdinalIgnoreCase)
                 && node.Parameters.Count == 3
-                && UnwrapParens(node.Parameters[2]) is NullLiteral)
+                && IsNullOrTypedNull(node.Parameters[2]))
             {
                 EmitRewritable(
                     ControlFlowRiskFindingKind.RoundNullFunctionIgnored,
@@ -177,7 +177,7 @@ public static partial class ControlFlowRiskScanner
             }
             else if (name.Equals("BASE64_ENCODE", StringComparison.OrdinalIgnoreCase)
                 && node.Parameters.Count == 2
-                && UnwrapParens(node.Parameters[1]) is NullLiteral)
+                && IsNullOrTypedNull(node.Parameters[1]))
             {
                 EmitRewritable(
                     ControlFlowRiskFindingKind.Base64EncodeNullUrlSafe,
@@ -189,7 +189,7 @@ public static partial class ControlFlowRiskScanner
             }
             else if (name.Equals("REGEXP_INSTR", StringComparison.OrdinalIgnoreCase)
                 && node.Parameters.Count >= 5
-                && UnwrapParens(node.Parameters[4]) is NullLiteral)
+                && IsNullOrTypedNull(node.Parameters[4]))
             {
                 EmitRewritable(
                     ControlFlowRiskFindingKind.RegexpInstrNullOption,
@@ -264,7 +264,7 @@ public static partial class ControlFlowRiskScanner
             }
             else if (name.Equals("STR", StringComparison.OrdinalIgnoreCase)
                 && node.Parameters.Count == 3
-                && UnwrapParens(node.Parameters[2]) is NullLiteral)
+                && IsNullOrTypedNull(node.Parameters[2]))
             {
                 EmitRewritable(
                     ControlFlowRiskFindingKind.StrNullDecimalAsZero,
@@ -402,65 +402,6 @@ public static partial class ControlFlowRiskScanner
             }
 
             return false;
-        }
-
-        public void OnEnterBooleanComparisonExpressionScope(BooleanComparisonExpression node, ModuleWalker walker)
-        {
-            if (node.ComparisonType is not (BooleanComparisonType.Equals or BooleanComparisonType.NotEqualToBrackets or BooleanComparisonType.NotEqualToExclamation))
-            {
-                return;
-            }
-
-            if (UnwrapParens(node.FirstExpression) is not BinaryLiteral left
-                || UnwrapParens(node.SecondExpression) is not BinaryLiteral right)
-            {
-                return;
-            }
-
-            var leftBytes = NormalizeHexBytes(left.Value);
-            var rightBytes = NormalizeHexBytes(right.Value);
-            if (leftBytes.Length == rightBytes.Length
-                || !TrimTrailingZeroBytes(leftBytes).SequenceEqual(TrimTrailingZeroBytes(rightBytes)))
-            {
-                return;
-            }
-
-            var leftText = GlobalReadAfterResetDetector.TextOf(node.FirstExpression, node.FirstExpression);
-            var rightText = GlobalReadAfterResetDetector.TextOf(node.SecondExpression, node.SecondExpression);
-            var original = GlobalReadAfterResetDetector.TextOf(node, node);
-            var replacement = node.ComparisonType == BooleanComparisonType.Equals
-                ? $"({original} AND DATALENGTH({leftText}) = DATALENGTH({rightText}))"
-                : $"({original} OR DATALENGTH({leftText}) <> DATALENGTH({rightText}))";
-            EmitRewritable(
-                ControlFlowRiskFindingKind.BinaryTrailingZeroIgnored,
-                node,
-                "Binary comparison ignores trailing 0x00 bytes, treating values of different lengths as equal.",
-                walker,
-                node,
-                replacement);
-        }
-
-        private static byte[] NormalizeHexBytes(string hexLiteral)
-        {
-            var span = hexLiteral.AsSpan(2);
-            if (span.Length == 0)
-            {
-                return [];
-            }
-
-            var padded = span.Length % 2 == 1 ? "0" + span.ToString() : span.ToString();
-            return Convert.FromHexString(padded);
-        }
-
-        private static ReadOnlySpan<byte> TrimTrailingZeroBytes(byte[] bytes)
-        {
-            var end = bytes.Length;
-            while (end > 0 && bytes[end - 1] == 0)
-            {
-                end--;
-            }
-
-            return bytes.AsSpan(0, end);
         }
 
         private static bool IsNonIntegerNumericLiteral(ScalarExpression expression, out string literalText)

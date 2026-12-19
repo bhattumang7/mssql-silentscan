@@ -170,7 +170,6 @@ public static class SarifRuleCatalog
     public const string ControlFlowRiskStrNullDecimalAsZeroRuleId = FindingRuleIds.ControlFlowRiskStrNullDecimalAsZeroRuleId;
     public const string ControlFlowRiskFormatMessageNullArgAsTextRuleId = FindingRuleIds.ControlFlowRiskFormatMessageNullArgAsTextRuleId;
     public const string ControlFlowRiskUnicodeSurrogateSplitRuleId = FindingRuleIds.ControlFlowRiskUnicodeSurrogateSplitRuleId;
-    public const string ControlFlowRiskBinaryTrailingZeroIgnoredRuleId = FindingRuleIds.ControlFlowRiskBinaryTrailingZeroIgnoredRuleId;
     public const string ControlFlowRiskQuotenameInvalidQuoteReturnsNullRuleId = FindingRuleIds.ControlFlowRiskQuotenameInvalidQuoteReturnsNullRuleId;
     public const string ControlFlowRiskChangeTrackingMaskNullArgsRuleId = FindingRuleIds.ControlFlowRiskChangeTrackingMaskNullArgsRuleId;
     public const string ControlFlowRiskVerifySignedNullReturnsZeroRuleId = FindingRuleIds.ControlFlowRiskVerifySignedNullReturnsZeroRuleId;

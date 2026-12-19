@@ -18,6 +18,7 @@ public sealed class RoundNullFunctionIgnoredPairedOracleTests : RuleOracle
     protected override IReadOnlyList<OracleCase> FiringCases { get; } =
     [
         new("null-operation-flag", Module("SELECT ROUND(1.56, 1, NULL) AS V;"), Statement),
+        new("typed-null-operation-flag", Module("SELECT ROUND(1.56, 1, CAST(NULL AS INT)) AS V;"), Statement),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
