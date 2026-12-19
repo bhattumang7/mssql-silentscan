@@ -27,6 +27,8 @@ public abstract class LevelSemanticsPairedOracle : RuleOracle
         Case("try-convert-null-style", "SELECT TRY_CONVERT(INT, '5', NULL) AS V;", proves: "null-style-literal"),
         Case("datetime-to-date", "SELECT CONVERT(DATE, CAST('2020-01-02' AS DATETIME), NULL) AS V;", proves: "null-style-literal"),
         Case("nullable-style-column", "SELECT CONVERT(INT, '5', S) AS V FROM dbo.Events;", NullableStyle),
+        Case("sqlvariant-to-int", "SELECT CONVERT(INT, CAST('42' AS SQL_VARIANT), NULL) AS V;", proves: "null-style-literal"),
+        Case("datetimeoffset-to-binary", "SELECT CONVERT(BINARY(11), CAST('2024-01-01 00:00:00 +00:00' AS DATETIMEOFFSET(7)), NULL) AS V;", proves: "null-style-literal"),
     ];
 
     protected static readonly SilentCase[] NullStyleSilent =
@@ -35,6 +37,7 @@ public abstract class LevelSemanticsPairedOracle : RuleOracle
         Silent(Case("character-target", "SELECT CONVERT(VARCHAR(10), 5, NULL) AS V;"), "null-style-literal", "CONVERT(VARCHAR(10), 5, NULL)"),
         Silent(Case("string-to-date-target", "SELECT CONVERT(DATE, '2020-01-02', NULL) AS V;"), "null-style-literal", "CONVERT(DATE, '2020-01-02', NULL)"),
         Silent(Case("max-string-to-numeric-target", "SELECT CONVERT(INT, CAST('5' AS VARCHAR(MAX)), NULL) AS V;"), "null-style-literal", "CONVERT(INT, CAST('5' AS VARCHAR(MAX)), NULL)"),
+        Silent(Case("sqlvariant-to-varchar", "SELECT CONVERT(VARCHAR(10), CAST('x' AS SQL_VARIANT), NULL) AS V;", proves: "character-target"), "null-style-literal", "CONVERT(VARCHAR(10), CAST('x' AS SQL_VARIANT), NULL)"),
     ];
 
     protected static SilentCase Silent(OracleCase silent, string partner, string expression) =>

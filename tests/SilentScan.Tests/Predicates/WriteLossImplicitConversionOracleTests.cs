@@ -437,13 +437,22 @@ public sealed class WriteLossImplicitConversionOracleTests : OracleTestFixture
     public void IntegerLiteralThatFitsTheBinaryTarget_IsNotReported(string script) => Assert.Empty(Extract(script));
 
     [Fact]
-    public async Task BigIntAndHighPrecisionTemporalToShortStringOrBinary_ReportsWriteLoss()
+    public async Task IntegerAndHighPrecisionTemporalToShortStringOrBinary_MatchesEngineBehavior()
     {
         var binLen = await ScalarAsync<int>("DECLARE @d DATETIME2(7) = SYSUTCDATETIME(); SELECT DATALENGTH(CONVERT(VARBINARY(MAX), @d));");
         Assert.True(binLen > 4);
 
-        var bigIntFindings = Extract("DECLARE @b BIGINT = 123456789012345; DECLARE @s VARCHAR(10) = @b;");
-        Assert.Contains(bigIntFindings, f => f.Kind == WriteLossKind.LengthTruncation);
+        var intToVarChar = await ScalarAsync<string>("DECLARE @i INT = 100; DECLARE @s VARCHAR(2) = @i; SELECT @s;");
+        Assert.Equal("*", intToVarChar?.TrimEnd());
+
+        await Assert.ThrowsAnyAsync<Microsoft.Data.SqlClient.SqlException>(() =>
+            ScalarAsync<string>("DECLARE @b BIGINT = 123456789012345; DECLARE @s VARCHAR(10) = @b; SELECT @s;"));
+        await Assert.ThrowsAnyAsync<Microsoft.Data.SqlClient.SqlException>(() =>
+            ScalarAsync<string>("DECLARE @i INT = 100; DECLARE @s NVARCHAR(2) = @i; SELECT @s;"));
+
+        Assert.Contains(Extract("DECLARE @i INT = 100; DECLARE @s VARCHAR(2) = @i;"), f => f.Kind == WriteLossKind.LengthTruncation);
+        Assert.DoesNotContain(Extract("DECLARE @b BIGINT = 123456789012345; DECLARE @s VARCHAR(10) = @b;"), f => f.Kind == WriteLossKind.LengthTruncation);
+        Assert.DoesNotContain(Extract("DECLARE @i INT = 100; DECLARE @s NVARCHAR(2) = @i;"), f => f.Kind == WriteLossKind.LengthTruncation);
 
         var dt2Findings = Extract("DECLARE @d DATETIME2(7) = SYSUTCDATETIME(); DECLARE @bin VARBINARY(4) = @d;");
         Assert.Contains(dt2Findings, f => f.Kind == WriteLossKind.LengthTruncation);

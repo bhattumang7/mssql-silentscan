@@ -221,7 +221,8 @@ public static partial class WriteLossClassifier
             or SqlTypeCategory.Money or SqlTypeCategory.SmallMoney or SqlTypeCategory.DateTime;
 
     private static bool IsIntegerTooLongForString(SqlType target, SqlType source, Literal? literal, bool negated) =>
-        target is { IsStringFamily: true, IsMax: false, Length: { } targetLength }
+        target is { Category: SqlTypeCategory.Char or SqlTypeCategory.VarChar, IsMax: false, Length: { } targetLength }
+        && source.Category is SqlTypeCategory.TinyInt or SqlTypeCategory.SmallInt or SqlTypeCategory.Int
         && IntegerTextLength(source) > targetLength
         && !(literal is IntegerLiteral && literal.Value.Length + (negated ? 1 : 0) <= targetLength);
 
