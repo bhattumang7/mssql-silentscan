@@ -173,7 +173,7 @@ public static class ForcedSerialScanner
                     Target: NamedTableReference { TableHints: var hints } target,
                     InsertSource: SelectInsertSource { Select: QuerySpecification { FromClause: not null } },
                 }
-                || !hints.Any(hint => hint.HintKind == TableHintKind.TabLock)
+                || !hints.Any(hint => hint.HintKind is TableHintKind.TabLock or TableHintKind.TabLockX)
                 || InStatementLimitedToOneDegree(node)
                 || node.InsertSpecification.OutputClause is not null
                 || node.InsertSpecification.OutputIntoClause is not null
@@ -189,8 +189,10 @@ public static class ForcedSerialScanner
             {
                 Knowledge.No when !hasTrigger && !table.IsLedger && !table.Indexes.Any(i => !i.IsDisabled && !(i.IsClustered && i.IsColumnstore)) =>
                     ForcedSerialFindingKind.InsertBelowParallelInsertLevel,
-                Knowledge.Yes when !table.Indexes.Any(i => i.IsClustered && !i.IsDisabled)
-                    && (hasTrigger || table.IsLedger || ReadsTarget(node, table.QualifiedName) || table.Indexes.Any(i => !i.IsDisabled && !i.IsClustered && !i.IsColumnstore)) =>
+                Knowledge.Yes when !table.Indexes.Any(i => i.IsClustered && !i.IsDisabled && !i.IsColumnstore)
+                    && (hasTrigger || table.IsLedger
+                        || table.Indexes.Any(i => !i.IsDisabled && !(i.IsClustered && i.IsColumnstore))
+                        || !table.Indexes.Any(i => i.IsClustered && !i.IsDisabled) && ReadsTarget(node, table.QualifiedName)) =>
                     ForcedSerialFindingKind.TablockInsertBlocked,
                 _ => null,
             };

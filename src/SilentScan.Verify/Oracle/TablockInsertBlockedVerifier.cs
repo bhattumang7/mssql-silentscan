@@ -47,7 +47,7 @@ public sealed class TablockInsertBlockedVerifier : RuleVerifier<ForcedSerialFind
                 SET @sql += N'SELECT * INTO ' + @table + N' FROM ' + QUOTENAME(OBJECT_SCHEMA_NAME(OBJECT_ID(PARSENAME(@table, 2) + N'.' + @renamed))) + N'.' + QUOTENAME(@renamed) + N' WHERE 1 = 0;';
             END;
             SELECT @sql += N'ALTER INDEX ' + QUOTENAME(i.name) + N' ON ' + @table + N' DISABLE;'
-            FROM sys.indexes AS i WHERE i.object_id = OBJECT_ID(@table) AND i.type = 2 AND i.is_disabled = 0;
+            FROM sys.indexes AS i WHERE i.object_id = OBJECT_ID(@table) AND i.type IN (2, 6) AND i.is_disabled = 0;
             SELECT @sql += N'DISABLE TRIGGER ALL ON ' + @table + N';'
             WHERE EXISTS (SELECT 1 FROM sys.triggers AS t WHERE t.parent_id = OBJECT_ID(@table) AND t.is_disabled = 0);
             IF OBJECT_ID(@table + N'_Copy') IS NULL
