@@ -103,6 +103,7 @@ public sealed class GroupByToAggregateRule : IEngineRule
             {
                 var batchMode = ctx.BatchModeEnabled
                     && childGroup.EstimatedRows >= CostConstants.BatchModeRowstoreThreshold
+                    && !gb.HasMinMaxOverStringOrBinary
                     && Costing.EngineOperatorCostVerifier.SupportsBatchModeTypes(group.Properties.OutputCols, context.Memo.ColRefs)
                     && Costing.EngineOperatorCostVerifier.SupportsBatchModeTypes(childGroup.Properties.OutputCols, context.Memo.ColRefs);
                 var hashOpts = HashAggregateOptionsFactory.Create(gb, childGroup, group, context, batchMode) with

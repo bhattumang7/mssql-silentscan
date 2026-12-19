@@ -2510,6 +2510,87 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
         Assert.False(HasAnyBatchModeNode(lobPlan));
     }
 
+    [Theory]
+    [InlineData("SELECT Grp, MAX(Label) FROM dbo.BatchTextFact GROUP BY Grp OPTION (MAXDOP 4);")]
+    [InlineData("SELECT Grp, MIN(Code) FROM dbo.BatchTextFact GROUP BY Grp OPTION (MAXDOP 4);")]
+    public async Task BatchModeOnRowstore_MinMaxOverStringOrBinaryStaysInRowMode_MatchSqlServer(string sql)
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            CREATE TABLE dbo.BatchTextFact (
+                FactId INT NOT NULL PRIMARY KEY CLUSTERED,
+                Grp INT NOT NULL,
+                Label VARCHAR(50) NOT NULL,
+                Code VARBINARY(16) NOT NULL
+            );
+            GO
+            WITH N AS (
+                SELECT TOP (150000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n
+                FROM sys.all_objects a CROSS JOIN sys.all_objects b
+            )
+            INSERT INTO dbo.BatchTextFact (FactId, Grp, Label, Code)
+            SELECT n, ((n - 1) % 100) + 1, 'x', 0x01 FROM N;
+            GO
+            UPDATE STATISTICS dbo.BatchTextFact WITH FULLSCAN;
+            """,
+            _databaseName);
+
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+
+        var serverBatch = await HasBatchModeAggregateAtCompatAsync(connStr, sql, 160);
+        Assert.False(serverBatch);
+
+        var bound = SqlAlgebrizer.Bind(ParseSelect(sql), catalog);
+        var normalized = QueryNormalizer.Normalize(bound.Root, bound.ColRefs, catalog);
+        var plan = CascadesEngine.OptimizeRelOp(
+            normalized, bound.ColRefs, CardinalityModelOptions.New(160),
+            CostModelContext.From(catalog, statementMaxDop: 4, compatibilityLevelOverride: 160)).Plan!;
+        Assert.False(HasBatchModeAggregate(plan));
+    }
+
+    private static bool HasBatchModeAggregate(PhysicalPlanNode node) =>
+        (node.IsBatchMode && node.Kind == PhysicalOperatorKind.HashAggregate) || node.Children.Any(HasBatchModeAggregate);
+
+    private static async Task<bool> HasBatchModeAggregateAtCompatAsync(string connectionString, string sql, int compatibilityLevel)
+    {
+        await using var connection = new SqlConnection(connectionString);
+        await connection.OpenAsync();
+        await using (var compat = connection.CreateCommand())
+        {
+            compat.CommandText = $"ALTER DATABASE CURRENT SET COMPATIBILITY_LEVEL = {compatibilityLevel};";
+            await compat.ExecuteNonQueryAsync();
+        }
+
+        await using (var on = connection.CreateCommand())
+        {
+            on.CommandText = "SET STATISTICS XML ON;";
+            await on.ExecuteNonQueryAsync();
+        }
+
+        var documents = new List<string>();
+        await using (var command = connection.CreateCommand())
+        {
+            command.CommandText = sql;
+            await using var reader = await command.ExecuteReaderAsync();
+            do
+            {
+                while (await reader.ReadAsync())
+                {
+                    if (reader.FieldCount == 1 && reader.GetFieldType(0) == typeof(string) && reader.GetString(0).Contains("ShowPlanXML", StringComparison.Ordinal))
+                    {
+                        documents.Add(reader.GetString(0));
+                    }
+                }
+            }
+            while (await reader.NextResultAsync());
+        }
+
+        return documents.SelectMany(plan => XDocument.Parse(plan).Descendants())
+            .Where(e => e.Name.LocalName == "RelOp" && (string?)e.Attribute("LogicalOp") == "Aggregate")
+            .Any(e => e.Descendants().Any(d => (string?)d.Attribute("ActualExecutionMode") == "Batch" && d.Ancestors().First(a => a.Name.LocalName == "RelOp") == e));
+    }
+
     private static bool HasAnyBatchModeNode(PhysicalPlanNode node) =>
         node.IsBatchMode || node.Children.Any(HasAnyBatchModeNode);
 

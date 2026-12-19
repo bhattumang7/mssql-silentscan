@@ -430,7 +430,8 @@ public static class SqlAlgebrizer
                 aggInputCols.Count > 0 ? EquatableList.From(aggInputCols) : null,
                 HasMinMaxOrDistinctAggregate(spec.SelectElements, spec.HavingClause?.SearchCondition),
                 AllAggregatesInvariantToDuplicates(spec.SelectElements, spec.HavingClause?.SearchCondition),
-                hasGroupingSets ? TryResolveGroupingSets(spec.GroupByClause!, ctx, scope) : null);
+                hasGroupingSets ? TryResolveGroupingSets(spec.GroupByClause!, ctx, scope) : null,
+                HasMinMaxOverStringOrBinary(spec.SelectElements, spec.HavingClause?.SearchCondition, ctx, scope));
 
             if (spec.HavingClause?.SearchCondition is { } havingExpr)
             {
@@ -1550,6 +1551,27 @@ public static class SqlAlgebrizer
         return collector.Functions.All(fn =>
             fn.FunctionName.Value.Equals("MIN", StringComparison.OrdinalIgnoreCase)
             || fn.FunctionName.Value.Equals("MAX", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static bool HasMinMaxOverStringOrBinary(
+        IList<SelectElement> elements,
+        BooleanExpression? havingExpr,
+        AlgebrizerContext ctx,
+        BindScope scope)
+    {
+        var collector = new AggregateCollector(distinctOnly: false);
+        foreach (var elem in elements)
+        {
+            elem.Accept(collector);
+        }
+
+        havingExpr?.Accept(collector);
+        return collector.Functions.Any(fn =>
+            (fn.FunctionName.Value.Equals("MIN", StringComparison.OrdinalIgnoreCase)
+                || fn.FunctionName.Value.Equals("MAX", StringComparison.OrdinalIgnoreCase))
+            && fn.Parameters is [var argument]
+            && ScalarTypeBinder.InferType(BindScalar(argument, ctx, scope), ctx.ColRefs, ctx.Catalog) is { } type
+            && (type.IsStringFamily || type.IsBinaryFamily));
     }
 
     private static List<ColRefId> CollectAggregateInputCols(
