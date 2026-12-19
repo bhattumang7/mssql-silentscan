@@ -357,6 +357,22 @@ public sealed class WriteLossImplicitConversionOracleTests : OracleTestFixture
     }
 
     [Theory]
+    [InlineData("STR(@s, 0)")]
+    [InlineData("STR(@s, -1)")]
+    [InlineData("STR(@s, 8001)")]
+    [InlineData("STR(@s, 30, -1)")]
+    [Trait("Rule", FindingRuleIds.WriteLossStrOutputRuleId)]
+    public async Task Str_ThatReturnsNullIsNotReportedAsLosingDigits(string expression)
+    {
+        var script = $"DECLARE @s BIGINT = 12345678901234567; SELECT {expression};";
+        var isNull = await ScalarAsync<int>(
+            $"DECLARE @s BIGINT = 12345678901234567; SELECT CASE WHEN {expression} IS NULL THEN 1 ELSE 0 END;");
+
+        Assert.Equal(1, isNull);
+        Assert.Empty(Extract(script));
+    }
+
+    [Theory]
     [InlineData("yyyy-mm-dd", true)]
     [InlineData("dd/mm/yyyy", true)]
     [InlineData("yyyymmdd", true)]

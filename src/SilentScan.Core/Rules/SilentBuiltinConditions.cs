@@ -8,6 +8,7 @@ internal readonly record struct LikeComparison(char? Escape, bool NationalOperan
 internal static partial class SilentBuiltinConditions
 {
     private const int DefaultStrLength = 10;
+    private const int MaxStrLength = 8000;
 
     private const int MaxStrDecimal = 16;
 
@@ -97,7 +98,7 @@ internal static partial class SilentBuiltinConditions
             SqlTypeCategory.Decimal => ((source.Precision ?? 18) - (source.Scale ?? 0), source.Precision ?? 18, source.Scale ?? 0, false),
             _ => (0, 0, 0, false),
         };
-        if (digits == 0)
+        if (digits == 0 || length is < 1 or > MaxStrLength || decimalDigits < 0)
         {
             return false;
         }
