@@ -21,6 +21,7 @@ public enum ForcedSerialFindingKind
     InsertBelowParallelInsertLevel,
 
     TablockInsertBlocked,
+    RowCountLimitForcesSerialInsert,
 
     JsonIndexUpdate,
 }

@@ -157,6 +157,33 @@ public static class ForcedSerialScanner
             }
         }
 
+        public void OnEnterStatementList(StatementList node, ModuleWalker walker)
+        {
+            var limited = false;
+            foreach (var statement in node.Statements)
+            {
+                if (statement is SetRowCountStatement set)
+                {
+                    limited = set.NumberRows is IntegerLiteral literal && literal.Value.Any(digit => digit != '0');
+                    continue;
+                }
+
+                var target = statement switch
+                {
+                    InsertStatement { InsertSpecification: { Target: NamedTableReference named, InsertSource: SelectInsertSource { Select: QuerySpecification { FromClause: not null } } } } =>
+                        named.SchemaObject,
+                    SelectStatement { Into: { } into, QueryExpression: QuerySpecification { FromClause: not null } } => into,
+                    _ => null,
+                };
+                if (limited && target is not null && !target.BaseIdentifier.Value.StartsWith('@'))
+                {
+                    Findings.Add(new ForcedSerialFinding(
+                        ForcedSerialFindingKind.RowCountLimitForcesSerialInsert, sourcePath, sourcePath,
+                        statement.StartLine, statement.StartColumn, DetailText: SchemaObjectNameHelper.Qualify(target), Confidence: FindingConfidence.High));
+                }
+            }
+        }
+
         public void OnEnterInsertStatementScope(InsertStatement node, ModuleWalker walker)
         {
             InspectDataModification(node.InsertSpecification, node.WithCtesAndXmlNamespaces);
