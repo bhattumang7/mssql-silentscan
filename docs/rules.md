@@ -7,11 +7,11 @@ description: "Every SilentScan rule for SQL Server / T-SQL in 10 families: what 
 
 # SilentScan rules
 
-307 rules. 272 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
+309 rules. 274 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
 
-- [Conversions &amp; silent write loss](#conversions) (70)
+- [Conversions &amp; silent write loss](#conversions) (71)
 - [Sargability &amp; index shape](#sargability) (23)
-- [Silently wrong results](#wrong-results) (92)
+- [Silently wrong results](#wrong-results) (93)
 - [Predicates &amp; parameters](#predicates) (15)
 - [Plan shape &amp; parallelism](#plan-shape) (36)
 - [Control flow &amp; transactions](#control-flow) (9)
@@ -22,7 +22,7 @@ description: "Every SilentScan rule for SQL Server / T-SQL in 10 families: what 
 
 <a id="conversions"></a>
 
-## Conversions &amp; silent write loss (70 rules)
+## Conversions &amp; silent write loss (71 rules)
 
 Which side of a comparison gets converted and whether the seek survives, plus assignments and built-ins that truncate, round, or drop a fraction or an offset with no error.
 
@@ -64,6 +64,7 @@ Which side of a comparison gets converted and whether the seek survives, plus as
 - [POWER Result Truncated](rules/write-loss-power-result-truncated.md) `silentscan/write-loss/power-result-truncated`<br>POWER is given an integer or DECIMAL base and a negative or fractional exponent - the result takes the scale of the base, so decimal places it cannot hold are silently dropped.
 - [Product Decimal Scale](rules/write-loss-product-decimal-scale.md) `silentscan/write-loss/product-decimal-scale`<br>PRODUCT is applied to a DECIMAL column with more than 6 decimal places - the inputs and the result are converted to scale 6 before multiplying, so the remaining places are silently dropped.
 - [QUOTENAME NULL](rules/write-loss-quotename-null.md) `silentscan/write-loss/quotename-null`<br>A column declared longer than 128 characters, or a variable that the module or a caller in the database can give a longer value, is passed to QUOTENAME - for any value longer than 128 characters QUOTENAME returns NULL with no error, and anything concatenated with that result becomes NULL as well.
+- [Set Textsize Silent Cap](rules/write-loss-set-textsize-silent-cap.md) `silentscan/write-loss/set-textsize-silent-cap`<br>SET TEXTSIZE 0 does not remove the limit: it restores the 4096-byte default, and longer (MAX) values come back cut off with no error (confirmed on SQL Server 2022 and 2025).
 - [Shift Clears All Bits](rules/write-loss-shift-clears-all-bits.md) `silentscan/write-loss/shift-clears-all-bits`<br>A bit shift uses a literal count at least as large as the width of the shifted integer or binary type, in either direction - every bit is shifted out and the result is silently zero.
 - [Smalldatetime Rounding](rules/write-loss-smalldatetime-rounding.md) `silentscan/write-loss/smalldatetime-rounding`<br>An INSERT/UPDATE or SET variable assignment assigns a DATETIME, DATETIME2 or TIME value, or a FLOAT, REAL, MONEY or fractional DECIMAL day count (or a string literal with a seconds component) to a SMALLDATETIME target - SMALLDATETIME stores whole minutes only, so the seconds and fractional seconds are silently rounded to the nearest minute (30 seconds or more rounds up), with no error.
 - [Temporal Offset Dropped](rules/write-loss-temporal-offset-dropped.md) `silentscan/write-loss/temporal-offset-dropped`<br>An INSERT/UPDATE, SET variable assignment, or proc-call argument assigns a DATETIMEOFFSET value, or a string literal ending in a non-zero offset, to a target type that cannot carry a UTC offset (DATETIME2/DATETIME/SMALLDATETIME/DATE/TIME) - the offset is silently discarded and the target keeps the source's local date/time digits unchanged, it is not adjusted to UTC first, with no error.
@@ -160,7 +161,7 @@ Function-wrapped columns, leading-wildcard LIKE, column arithmetic, composite-in
 
 <a id="wrong-results"></a>
 
-## Silently wrong results (92 rules)
+## Silently wrong results (93 rules)
 
 Queries that run without an error and return the wrong rows or values: NOT IN over a nullable subquery, a subquery column bound to the outer query, = NULL, an outer join collapsed by its own predicate.
 
@@ -242,6 +243,7 @@ Queries that run without an error and return the wrong rows or values: NOT IN ov
 - [Try Parse Int Zero Fraction](rules/correctness-try-parse-int-zero-fraction.md) `silentscan/correctness/try-parse-int-zero-fraction`<br>TRY\_PARSE() to an integer type accepts trailing zero decimals such as '1.0' unlike TRY\_CAST/TRY\_CONVERT (oracle-confirmed on SQL Server 2022 and 2025).
 - [Try Parse Time Defaults Today](rules/correctness-try-parse-time-defaults-today.md) `silentscan/correctness/try-parse-time-defaults-today`<br>PARSE() or TRY\_PARSE() on a time-only or month-day-only string defaults the missing date to today's server OS date instead of 1900-01-01 (oracle-confirmed on SQL Server 2022 and 2025).
 - [Unicode Surrogate Split](rules/correctness-unicode-surrogate-split.md) `silentscan/correctness/unicode-surrogate-split`<br>UNICODE(), LEFT(), RIGHT(), and SUBSTRING() operate on UTF-16 code units under non-\_SC collations, splitting supplementary characters into lone surrogate halves (oracle-confirmed on SQL Server 2022 and 2025).
+- [Unpivot Drops NULL Rows](rules/correctness-unpivot-drops-null-rows.md) `silentscan/correctness/unpivot-drops-null-rows`<br>UNPIVOT returns no row for a NULL value, so a nullable column among the unpivoted ones makes rows disappear from the result (documented behaviour, confirmed on SQL Server 2022 and 2025).
 - [Verifysigned NULL Returns Zero](rules/correctness-verifysigned-null-returns-zero.md) `silentscan/correctness/verifysigned-null-returns-zero`<br>VERIFYSIGNEDBYCERT() and VERIFYSIGNEDBYASYMKEY() return 0 instead of NULL when the first argument is non-NULL and clear\_text or signature is NULL (oracle-confirmed on SQL Server 2022 and 2025).
 - [Weightless Literal Matches Empty String](rules/correctness-weightless-literal-matches-empty-string.md) `silentscan/correctness/weightless-literal-matches-empty-string`<br>A column whose collation is not binary is compared with =, &lt;&gt;, IN, BETWEEN or LIKE against an N'...' literal that contains a character the collation version gives no sort weight, so the engine skips it.
 - [XML Exist NULL Polarity](rules/correctness-xml-exist-null-polarity.md) `silentscan/correctness/xml-exist-null-polarity`<br>A nullable xml column is tested with .exist(...) = 0 or .exist(...) &lt;&gt; 1.

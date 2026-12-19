@@ -516,6 +516,10 @@ public interface IModuleRule
     {
     }
 
+    void OnEnterSetTextSizeStatement(SetTextSizeStatement node, ModuleWalker walker)
+    {
+    }
+
     void OnEnterSetRowCountStatement(SetRowCountStatement node, ModuleWalker walker)
     {
     }

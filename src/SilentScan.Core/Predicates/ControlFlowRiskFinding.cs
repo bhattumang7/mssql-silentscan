@@ -42,6 +42,8 @@ public enum ControlFlowRiskFindingKind
 
     UnpivotDropsNullRows,
 
+    SetTextSizeSilentCap,
+
     NonDeterministicOperandCopied,
 
     BranchTypeMergeLoss,

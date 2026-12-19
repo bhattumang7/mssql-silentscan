@@ -430,6 +430,21 @@ public static partial class ControlFlowRiskScanner
             }
         }
 
+        public void OnEnterSetTextSizeStatement(SetTextSizeStatement node, ModuleWalker walker)
+        {
+            if (LiteralComparisonFolder.TryFoldToNumeric(node.TextSize) is not { } value
+                || decimal.Truncate(value) != value
+                || (value != 0m && value >= -1m))
+            {
+                return;
+            }
+
+            EmitRewritable(
+                ControlFlowRiskFindingKind.SetTextSizeSilentCap, node,
+                "SET TEXTSIZE with 0 or a value below -1 restores the 4096-byte default, so longer values are returned cut off with no error.",
+                walker, node, "SET TEXTSIZE -1");
+        }
+
         public void OnEnterUnpivotedTableReference(UnpivotedTableReference node, ModuleWalker walker) =>
             InspectUnpivotedNulls(node, walker);
 
