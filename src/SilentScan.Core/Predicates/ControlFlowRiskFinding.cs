@@ -40,6 +40,8 @@ public enum ControlFlowRiskFindingKind
 
     UnsizedDecimalDropsFraction,
 
+    UnpivotDropsNullRows,
+
     NonDeterministicOperandCopied,
 
     BranchTypeMergeLoss,

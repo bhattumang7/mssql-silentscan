@@ -159,6 +159,7 @@ public static class FindingRuleIds
     public const string ControlFlowRiskCaseChangeUtf8ExpansionEmptiesRuleId = "silentscan/write-loss/case-change-utf8-empties";
     public const string ControlFlowRiskUnsizedCastCutsTextRuleId = "silentscan/write-loss/unsized-cast-cuts-text";
     public const string ControlFlowRiskUnsizedDecimalDropsFractionRuleId = "silentscan/write-loss/unsized-decimal-drops-fraction";
+    public const string ControlFlowRiskUnpivotDropsNullRowsRuleId = "silentscan/correctness/unpivot-drops-null-rows";
     public const string ControlFlowRiskNonDeterministicOperandCopiedRuleId = "silentscan/correctness/non-deterministic-operand-copied";
     public const string ControlFlowRiskBranchTypeMergeLossRuleId = "silentscan/write-loss/branch-type-merge";
     public const string ControlFlowRiskAggregateDecimalScaleCutRuleId = "silentscan/write-loss/aggregate-decimal-scale-cut";
@@ -474,6 +475,7 @@ public static class FindingRuleIds
         ControlFlowRiskFindingKind.CaseChangeUtf8ExpansionEmpties => ControlFlowRiskCaseChangeUtf8ExpansionEmptiesRuleId,
         ControlFlowRiskFindingKind.UnsizedCastCutsText => ControlFlowRiskUnsizedCastCutsTextRuleId,
         ControlFlowRiskFindingKind.UnsizedDecimalDropsFraction => ControlFlowRiskUnsizedDecimalDropsFractionRuleId,
+        ControlFlowRiskFindingKind.UnpivotDropsNullRows => ControlFlowRiskUnpivotDropsNullRowsRuleId,
         ControlFlowRiskFindingKind.NonDeterministicOperandCopied => ControlFlowRiskNonDeterministicOperandCopiedRuleId,
         ControlFlowRiskFindingKind.BranchTypeMergeLoss => ControlFlowRiskBranchTypeMergeLossRuleId,
         ControlFlowRiskFindingKind.AggregateDecimalScaleCut => ControlFlowRiskAggregateDecimalScaleCutRuleId,

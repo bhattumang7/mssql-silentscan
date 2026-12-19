@@ -430,6 +430,31 @@ public static partial class ControlFlowRiskScanner
             }
         }
 
+        public void OnEnterUnpivotedTableReference(UnpivotedTableReference node, ModuleWalker walker) =>
+            InspectUnpivotedNulls(node, walker);
+
+        private void InspectUnpivotedNulls(UnpivotedTableReference node, ModuleWalker walker)
+        {
+            if (node.TableReference is not NamedTableReference named
+                || catalog.Find(catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(named.SchemaObject))) is not { } table
+                || !node.InColumns.Any(column =>
+                    table.FindColumn(column.MultiPartIdentifier.Identifiers[^1].Value, catalog.IdentifierComparer) is { IsNullable: true }))
+            {
+                return;
+            }
+
+            var names = node.InColumns.Select(column => column.MultiPartIdentifier.Identifiers[^1]).ToList();
+            var rows = string.Join(", ", names.Select(name =>
+                $"(N'{name.Value.Replace("'", "''", StringComparison.Ordinal)}', {GlobalReadAfterResetDetector.TextOf(name, name)})"));
+            var replacement = $"{GlobalReadAfterResetDetector.TextOf(named, named)} CROSS APPLY (VALUES {rows}) AS "
+                + $"{GlobalReadAfterResetDetector.TextOf(node.Alias, node.Alias)}"
+                + $"({GlobalReadAfterResetDetector.TextOf(node.PivotColumn, node.PivotColumn)}, {GlobalReadAfterResetDetector.TextOf(node.ValueColumn, node.ValueColumn)})";
+            EmitRewritable(
+                ControlFlowRiskFindingKind.UnpivotDropsNullRows, node,
+                "UNPIVOT leaves out every row whose value is NULL, and one of the unpivoted columns is nullable.",
+                walker, node, replacement);
+        }
+
         public void OnEnterInsertStatementScope(InsertStatement node, ModuleWalker walker)
         {
             InspectInsertSource(node.InsertSpecification, walker);

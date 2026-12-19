@@ -125,6 +125,7 @@ public static class SarifRuleCatalog
     public const string ControlFlowRiskCaseChangeUtf8ExpansionEmptiesRuleId = FindingRuleIds.ControlFlowRiskCaseChangeUtf8ExpansionEmptiesRuleId;
     public const string ControlFlowRiskUnsizedCastCutsTextRuleId = FindingRuleIds.ControlFlowRiskUnsizedCastCutsTextRuleId;
     public const string ControlFlowRiskUnsizedDecimalDropsFractionRuleId = FindingRuleIds.ControlFlowRiskUnsizedDecimalDropsFractionRuleId;
+    public const string ControlFlowRiskUnpivotDropsNullRowsRuleId = FindingRuleIds.ControlFlowRiskUnpivotDropsNullRowsRuleId;
     public const string ControlFlowRiskNonDeterministicOperandCopiedRuleId = FindingRuleIds.ControlFlowRiskNonDeterministicOperandCopiedRuleId;
     public const string ControlFlowRiskBranchTypeMergeLossRuleId = FindingRuleIds.ControlFlowRiskBranchTypeMergeLossRuleId;
     public const string ControlFlowRiskAggregateDecimalScaleCutRuleId = FindingRuleIds.ControlFlowRiskAggregateDecimalScaleCutRuleId;
