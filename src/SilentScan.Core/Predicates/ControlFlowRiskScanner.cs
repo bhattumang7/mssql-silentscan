@@ -54,6 +54,7 @@ public static partial class ControlFlowRiskScanner
         {
             InspectRepeatedDistinctScans(node, walker);
             InspectRepeatedScalarSubquery(node, walker);
+            InspectAggregatesKeptOutOfTheColumnstoreScan(node, walker);
             InspectRepeatedNextValue(node.SelectElements.OfType<SelectScalarExpression>().Select(element => element.Expression), walker);
             InspectRandOverRows(node, walker);
             foreach (var element in node.SelectElements.OfType<SelectScalarExpression>())
@@ -2113,6 +2114,41 @@ public static partial class ControlFlowRiskScanner
         private bool IsUniqueKey(CatalogTable table, ColumnReferenceExpression column) =>
             table.Indexes.Any(index => index.IsUnique && !index.IsDisabled && !index.IsFiltered && index.KeyColumns.Count == 1
                 && catalog.IdentifierComparer.Equals(index.KeyColumns[0], column.MultiPartIdentifier.Identifiers[^1].Value));
+
+        private const int LargestPushedDecimalPrecision = 18;
+
+        private void InspectAggregatesKeptOutOfTheColumnstoreScan(QuerySpecification node, ModuleWalker walker)
+        {
+            if (node.FromClause?.TableReferences is not [NamedTableReference source]
+                || catalog.Find(catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(source.SchemaObject))) is not { Kind: CatalogTableKind.Table } table
+                || table.Indexes.Where(index => !index.IsDisabled).ToList() is not [{ IsColumnstore: true, IsClustered: true }])
+            {
+                return;
+            }
+
+            foreach (var call in node.SelectElements.OfType<SelectScalarExpression>().Select(element => element.Expression).OfType<FunctionCall>())
+            {
+                if (call.OverClause is null && call.Parameters is [ColumnReferenceExpression column]
+                    && PushableAggregates.Contains(call.FunctionName.Value)
+                    && table.FindColumn(column.MultiPartIdentifier.Identifiers[^1].Value, catalog.IdentifierComparer)?.Type is { } type
+                    && KeepsAggregateAboveTheScan(type))
+                {
+                    EmitRewritable(
+                        ControlFlowRiskFindingKind.AggregateNotPushedIntoColumnstoreScan, call,
+                        $"{call.FunctionName.Value} over a {type.Category} column is computed above the columnstore scan, and so is every other aggregate of the query. This matters once the table holds compressed rowgroups.",
+                        walker, call, "COUNT_BIG(*)");
+                    return;
+                }
+            }
+        }
+
+        private static readonly HashSet<string> PushableAggregates = new(StringComparer.OrdinalIgnoreCase) { "SUM", "AVG", "MIN", "MAX" };
+
+        private static bool KeepsAggregateAboveTheScan(SqlType type) =>
+            type.IsStringFamily
+            || type.Category is SqlTypeCategory.Float or SqlTypeCategory.Real or SqlTypeCategory.DateTimeOffset or SqlTypeCategory.UniqueIdentifier
+                or SqlTypeCategory.Binary or SqlTypeCategory.VarBinary
+            || type is { Category: SqlTypeCategory.Decimal, Precision: > LargestPushedDecimalPrecision };
 
         private void InspectRepeatedScalarSubquery(QuerySpecification node, ModuleWalker walker)
         {

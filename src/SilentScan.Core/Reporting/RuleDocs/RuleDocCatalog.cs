@@ -241,6 +241,7 @@ public static class RuleDocCatalog
         [ControlFlow.GeographyBufferIgnored.RuleId] = ControlFlow.GeographyBufferIgnored.Content,
         [ControlFlow.FractionTruncatedByIntegerArgument.RuleId] = ControlFlow.FractionTruncatedByIntegerArgument.Content,
         [ControlFlow.GenerateSeriesEstimatesFiftyRows.RuleId] = ControlFlow.GenerateSeriesEstimatesFiftyRows.Content,
+        [ControlFlow.AggregateNotPushedIntoColumnstoreScan.RuleId] = ControlFlow.AggregateNotPushedIntoColumnstoreScan.Content,
         [Sarif.SarifRuleCatalog.ControlFlowRiskProcOutputKeywordOmittedRuleId] = ControlFlow.PairedAuditRulesDocs.ProcOutputKeywordOmitted,
         [Sarif.SarifRuleCatalog.ControlFlowRiskColumnsUpdatedByteOrderRuleId] = ControlFlow.PairedAuditRulesDocs.ColumnsUpdatedByteOrder,
         [Sarif.SarifRuleCatalog.ControlFlowRiskCryptoFunctionNullOverwritesColumnRuleId] = ControlFlow.PairedAuditRulesDocs.CryptoFunctionNullOverwritesColumn,

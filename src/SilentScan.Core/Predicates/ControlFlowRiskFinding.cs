@@ -169,6 +169,8 @@ public enum ControlFlowRiskFindingKind
     FractionTruncatedByIntegerArgument,
 
     GenerateSeriesEstimatesFiftyRows,
+
+    AggregateNotPushedIntoColumnstoreScan,
 }
 
 public sealed record ControlFlowRiskFinding(

@@ -73,6 +73,9 @@ public sealed class PlanView(IReadOnlyList<XElement> statements)
             .SelectMany(s => s.Descendants().Attributes("ScalarString"))
             .Any(a => a.Value.Contains(fragment, StringComparison.Ordinal) && a.Value.Contains("[" + column + "]", StringComparison.OrdinalIgnoreCase));
 
+    public bool AggregatesInsideTheScan() =>
+        statements.SelectMany(s => s.DescendantsAndSelf()).Attributes("ActualLocallyAggregatedRows").Any(a => a.Value != "0");
+
     public double? TableFunctionEstimate(string function) =>
         Operators
             .Where(op => PhysicalOp(op) == "Table-valued function"
