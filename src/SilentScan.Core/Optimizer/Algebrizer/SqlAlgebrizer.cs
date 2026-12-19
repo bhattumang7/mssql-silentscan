@@ -446,7 +446,8 @@ public static class SqlAlgebrizer
         {
             var preWinAssigns = new List<ProjectAssignment>();
             var partCols = new List<ColRefId>();
-            if (winCall.OverClause?.Partitions is { Count: > 0 } partitions)
+            var window = ResolveWindow(winCall.OverClause, spec.WindowClause);
+            if (window.Partitions is { Count: > 0 } partitions)
             {
                 foreach (var partExpr in partitions)
                 {
@@ -466,7 +467,7 @@ public static class SqlAlgebrizer
             }
 
             var winOrder = new List<ColRefSortKey>();
-            if (winCall.OverClause?.OrderByClause is { OrderByElements.Count: > 0 } winOrderBy)
+            if (window.Order is { OrderByElements.Count: > 0 } winOrderBy)
             {
                 foreach (var elem in winOrderBy.OrderByElements)
                 {
@@ -509,7 +510,7 @@ public static class SqlAlgebrizer
 
             var outList = new List<ColRefId>(scope.AllLocalCols());
             outList.AddRange(allocatedWinCols);
-            var hasFrame = winCall.OverClause?.WindowFrameClause is not null;
+            var hasFrame = window.Framed;
             var isRowNumber = winCall.FunctionName.Value.Equals("ROW_NUMBER", StringComparison.OrdinalIgnoreCase);
             current = new RelSequenceProject(
                 current,
@@ -544,6 +545,32 @@ public static class SqlAlgebrizer
 
         outputScope = projScope;
         return current;
+    }
+
+    private static (IList<ScalarExpression>? Partitions, OrderByClause? Order, bool Framed) ResolveWindow(
+        OverClause? over, WindowClause? clause)
+    {
+        var partitions = over?.Partitions is { Count: > 0 } own ? own : null;
+        var order = over?.OrderByClause;
+        var framed = over?.WindowFrameClause is not null;
+        var name = over?.WindowName?.Value;
+        var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        while (name is not null && visited.Add(name))
+        {
+            var definition = clause?.WindowDefinition.FirstOrDefault(
+                candidate => string.Equals(candidate.WindowName.Value, name, StringComparison.OrdinalIgnoreCase));
+            if (definition is null)
+            {
+                break;
+            }
+
+            partitions ??= definition.Partitions is { Count: > 0 } inherited ? inherited : null;
+            order ??= definition.OrderByClause;
+            framed |= definition.WindowFrameClause is not null;
+            name = definition.RefWindowName?.Value;
+        }
+
+        return (partitions, order, framed);
     }
 
     private static (RelOp Op, BindScope OutputScope, List<ColRefId> OrderedCols) BindProjection(

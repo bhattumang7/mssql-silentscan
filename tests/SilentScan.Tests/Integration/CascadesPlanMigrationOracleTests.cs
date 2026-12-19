@@ -2511,6 +2511,47 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
     }
 
     [Theory]
+    [InlineData(
+        "SELECT Id, SUM(Val) OVER w FROM dbo.NamedWin WINDOW w AS (PARTITION BY Grp ORDER BY Val) OPTION (MAXDOP 1);",
+        "SELECT Id, SUM(Val) OVER (PARTITION BY Grp ORDER BY Val) FROM dbo.NamedWin OPTION (MAXDOP 1);")]
+    [InlineData(
+        "SELECT Id, ROW_NUMBER() OVER (w ORDER BY Val) FROM dbo.NamedWin WINDOW w AS (PARTITION BY Grp) OPTION (MAXDOP 1);",
+        "SELECT Id, ROW_NUMBER() OVER (PARTITION BY Grp ORDER BY Val) FROM dbo.NamedWin OPTION (MAXDOP 1);")]
+    [InlineData(
+        "SELECT Id, COUNT(*) OVER w2 FROM dbo.NamedWin WINDOW w1 AS (PARTITION BY Grp), w2 AS (w1 ORDER BY Val) OPTION (MAXDOP 1);",
+        "SELECT Id, COUNT(*) OVER (PARTITION BY Grp ORDER BY Val) FROM dbo.NamedWin OPTION (MAXDOP 1);")]
+    public async Task NamedWindow_IsBoundLikeTheSameWindowWrittenInline_MatchingSqlServer(string named, string inline)
+    {
+        await new ScriptDeployer(Options).DeployAsync(
+            """
+            CREATE TABLE dbo.NamedWin (Id INT NOT NULL PRIMARY KEY CLUSTERED, Grp INT NOT NULL, Val INT NOT NULL);
+            GO
+            UPDATE STATISTICS dbo.NamedWin WITH ROWCOUNT = 100000, PAGECOUNT = 1000;
+            """,
+            _databaseName);
+
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var ce = CardinalityModelOptions.New(160);
+        var ctx = CostModelContext.From(catalog, statementMaxDop: 1);
+        var ns = XNamespace.Get("http://schemas.microsoft.com/sqlserver/2004/07/showplan");
+
+        List<string?> ServerOperators(string xml) =>
+            [.. XDocument.Parse(xml).Descendants(ns + "RelOp").Select(e => e.Attribute("PhysicalOp")?.Value)];
+
+        Assert.Equal(
+            ServerOperators(await CaptureShowplanAsync(connStr, inline)),
+            ServerOperators(await CaptureShowplanAsync(connStr, named)));
+
+        static List<PhysicalOperatorKind> ModelOperators(PhysicalPlanNode node) =>
+            [node.Kind, .. node.Children.SelectMany(ModelOperators)];
+
+        Assert.Equal(
+            ModelOperators(CascadesEngine.Optimize(ParseSelect(inline), catalog, ce, ctx).Plan!),
+            ModelOperators(CascadesEngine.Optimize(ParseSelect(named), catalog, ce, ctx).Plan!));
+    }
+
+    [Theory]
     [InlineData("SELECT Grp, MAX(Label) FROM dbo.BatchTextFact GROUP BY Grp OPTION (MAXDOP 4);")]
     [InlineData("SELECT Grp, MIN(Code) FROM dbo.BatchTextFact GROUP BY Grp OPTION (MAXDOP 4);")]
     [InlineData("SELECT Grp, MIN(Label) OVER (PARTITION BY Grp) FROM dbo.BatchTextFact OPTION (MAXDOP 4);")]
