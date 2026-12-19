@@ -156,6 +156,7 @@ public static class SarifRuleCatalog
     public const string ControlFlowRiskFormatMessageSystemNumberIsNullRuleId = FindingRuleIds.ControlFlowRiskFormatMessageSystemNumberIsNullRuleId;
     public const string ControlFlowRiskGeographyBufferIgnoredRuleId = FindingRuleIds.ControlFlowRiskGeographyBufferIgnoredRuleId;
     public const string ControlFlowRiskFractionTruncatedByIntegerArgumentRuleId = FindingRuleIds.ControlFlowRiskFractionTruncatedByIntegerArgumentRuleId;
+    public const string ControlFlowRiskGenerateSeriesEstimatesFiftyRowsRuleId = FindingRuleIds.ControlFlowRiskGenerateSeriesEstimatesFiftyRowsRuleId;
     public const string ControlFlowRiskToDateTimeOffsetRelabelsRuleId = FindingRuleIds.ControlFlowRiskToDateTimeOffsetRelabelsRuleId;
     public const string ControlFlowRiskEmptyStringComparedAsZeroRuleId = FindingRuleIds.ControlFlowRiskEmptyStringComparedAsZeroRuleId;
     public const string ControlFlowRiskHashOfNarrowAndUnicodeTextComparedRuleId = FindingRuleIds.ControlFlowRiskHashOfNarrowAndUnicodeTextComparedRuleId;

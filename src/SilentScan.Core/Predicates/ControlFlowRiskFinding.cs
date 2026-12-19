@@ -167,6 +167,8 @@ public enum ControlFlowRiskFindingKind
     GeographyBufferIgnored,
 
     FractionTruncatedByIntegerArgument,
+
+    GenerateSeriesEstimatesFiftyRows,
 }
 
 public sealed record ControlFlowRiskFinding(

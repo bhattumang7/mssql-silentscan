@@ -436,6 +436,8 @@ public static partial class ControlFlowRiskScanner
 
         public void OnEnterGlobalFunctionTableReference(GlobalFunctionTableReference node, ModuleWalker walker)
         {
+            InspectSeriesWithVariableBounds(node, walker);
+
             if (!node.Name.Value.Equals("GENERATE_SERIES", StringComparison.OrdinalIgnoreCase)
                 || node.Parameters.Count != 3
                 || LiteralComparisonFolder.TryFoldToNumeric(node.Parameters[0]) is not { } start
@@ -451,6 +453,37 @@ public static partial class ControlFlowRiskScanner
                 "GENERATE_SERIES returns no rows when the step points away from the stop value.",
                 walker, node,
                 $"GENERATE_SERIES({GlobalReadAfterResetDetector.TextOf(node.Parameters[0], node.Parameters[0])}, {GlobalReadAfterResetDetector.TextOf(node.Parameters[1], node.Parameters[1])})");
+        }
+
+        private void InspectSeriesWithVariableBounds(GlobalFunctionTableReference node, ModuleWalker walker)
+        {
+            if (!node.Name.Value.Equals("GENERATE_SERIES", StringComparison.OrdinalIgnoreCase)
+                || node.Parameters.Count < 2
+                || node.Parameters[1] is not VariableReference stop
+                || _batch is null)
+            {
+                return;
+            }
+
+            var finder = new DeclaredVariableFinder(stop.Name);
+            _batch.Accept(finder);
+            if (!finder.Declared)
+            {
+                return;
+            }
+
+            EmitRewritable(
+                ControlFlowRiskFindingKind.GenerateSeriesEstimatesFiftyRows, node,
+                $"GENERATE_SERIES bounded by the local variable {stop.Name} is estimated at 50 rows however many it returns.",
+                walker, stop, "1000000");
+        }
+
+        private sealed class DeclaredVariableFinder(string name) : TSqlFragmentVisitor
+        {
+            public bool Declared { get; private set; }
+
+            public override void Visit(DeclareVariableElement node) =>
+                Declared |= node is not ProcedureParameter && node.VariableName.Value.Equals(name, StringComparison.OrdinalIgnoreCase);
         }
 
         public void OnEnterSetTextSizeStatement(SetTextSizeStatement node, ModuleWalker walker)

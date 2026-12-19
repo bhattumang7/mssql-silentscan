@@ -685,6 +685,7 @@ public static class SarifReportWriter
             or ControlFlowRiskFindingKind.FormatMessageSystemNumberIsNull
             or ControlFlowRiskFindingKind.GeographyBufferIgnored
             or ControlFlowRiskFindingKind.FractionTruncatedByIntegerArgument
+            or ControlFlowRiskFindingKind.GenerateSeriesEstimatesFiftyRows
             or ControlFlowRiskFindingKind.UnistrOutOfRangeCodePoint            ? LevelError
             : LevelWarning;
         var level = FloorLevelForConfidence(baseLevel, finding.Confidence);
