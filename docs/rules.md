@@ -7,11 +7,11 @@ description: "Every SilentScan rule for SQL Server / T-SQL in 10 families: what 
 
 # SilentScan rules
 
-310 rules. 275 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
+311 rules. 276 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
 
 - [Conversions &amp; silent write loss](#conversions) (71)
 - [Sargability &amp; index shape](#sargability) (23)
-- [Silently wrong results](#wrong-results) (94)
+- [Silently wrong results](#wrong-results) (95)
 - [Predicates &amp; parameters](#predicates) (15)
 - [Plan shape &amp; parallelism](#plan-shape) (36)
 - [Control flow &amp; transactions](#control-flow) (9)
@@ -161,7 +161,7 @@ Function-wrapped columns, leading-wildcard LIKE, column arithmetic, composite-in
 
 <a id="wrong-results"></a>
 
-## Silently wrong results (94 rules)
+## Silently wrong results (95 rules)
 
 Queries that run without an error and return the wrong rows or values: NOT IN over a nullable subquery, a subquery column bound to the outer query, = NULL, an outer join collapsed by its own predicate.
 
@@ -182,6 +182,7 @@ Queries that run without an error and return the wrong rows or values: NOT IN ov
 - [Date Bucket Fractional Width](rules/correctness-date-bucket-fractional-width.md) `silentscan/correctness/date-bucket-fractional-width`<br>DATE\_BUCKET(part, width, date, ...) silently truncates a fractional bucket width toward zero instead of rounding or raising an error (oracle-confirmed on SQL Server 2022 and 2025).
 - [Date To String Language](rules/correctness-date-to-string-language.md) `silentscan/correctness/date-to-string-language`<br>CONVERT or TRY\_CONVERT converts a date value to a character string using a style that formats month names (0, 6, 7, 9, 13, 100, 106, 107, 109 or 113).
 - [Datediff Datetimeoffset Counts Utc Boundaries](rules/correctness-datediff-datetimeoffset-counts-utc-boundaries.md) `silentscan/correctness/datediff-datetimeoffset-counts-utc-boundaries`<br>DATEDIFF or DATEDIFF\_BIG counts year, quarter, month, day of year, day, week and weekday boundaries between DATETIMEOFFSET values in UTC, while DATEPART, DATETRUNC and DATEADD work on the stored local parts, so an operand with a statically known non-zero offset can return a count that disagrees with its own local dates - for example 23:00 and 01:00 at -05:00 are on two local days and DATEDIFF(day) returns 0 (oracle-confirmed on SQL Server 2022 and 2025).
+- [Datename Language Dependent](rules/correctness-datename-language-dependent.md) `silentscan/correctness/datename-language-dependent`<br>DATENAME of a month or weekday returns a name in the session language, so comparing it with a literal stops matching under another SET LANGUAGE (confirmed on SQL Server 2022 and 2025).
 - [Datetime Conversion Rounding](rules/correctness-datetime-conversion-rounding.md) `silentscan/correctness/datetime-conversion-rounding`<br>A DATETIME converted to an integer type, a DATETIME converted to DECIMAL with four or more decimals, MONEY or SMALLMONEY, a TIME converted to DATETIME, SMALLDATETIME, DATETIME2 or DATETIMEOFFSET close to midnight, or a FLOAT, REAL, DECIMAL, MONEY or SMALLMONEY value converted to DATETIME (explicitly, or by adding it to or subtracting it from a DATETIME).
 - [Datetime Datetime2 Equality](rules/correctness-datetime-datetime2-equality.md) `silentscan/correctness/datetime-datetime2-equality`<br>A DATETIME value is compared with a DATETIME2 or DATETIMEOFFSET value that keeps three or more decimal places, with =, &lt;&gt;, &lt;, &lt;=, &gt;, &gt;=, BETWEEN, IN or in a join.
 - [Datetime Floor By Integer Cast](rules/correctness-datetime-floor-by-integer-cast.md) `silentscan/correctness/datetime-floor-by-integer-cast`<br>CAST(CAST(dt AS INT) AS DATETIME), or DATEADD(DAY, CAST(dt AS INT), 0), over any DATETIME or SMALLDATETIME value that is not already midnight - casting a datetime to INT rounds to the nearest day, so a time at or after 12:00 returns the next day's number and the idiom moves every afternoon value to the next date (oracle-confirmed on SQL Server 2022 and 2025: 2024-03-05 12:00:00.003 becomes 2024-03-06).

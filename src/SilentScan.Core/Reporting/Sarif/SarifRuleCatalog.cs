@@ -128,6 +128,7 @@ public static class SarifRuleCatalog
     public const string ControlFlowRiskUnpivotDropsNullRowsRuleId = FindingRuleIds.ControlFlowRiskUnpivotDropsNullRowsRuleId;
     public const string ControlFlowRiskSetTextSizeSilentCapRuleId = FindingRuleIds.ControlFlowRiskSetTextSizeSilentCapRuleId;
     public const string ControlFlowRiskVectorPropertyUnknownNameRuleId = FindingRuleIds.ControlFlowRiskVectorPropertyUnknownNameRuleId;
+    public const string ControlFlowRiskDateNameLanguageDependentRuleId = FindingRuleIds.ControlFlowRiskDateNameLanguageDependentRuleId;
     public const string ControlFlowRiskNonDeterministicOperandCopiedRuleId = FindingRuleIds.ControlFlowRiskNonDeterministicOperandCopiedRuleId;
     public const string ControlFlowRiskBranchTypeMergeLossRuleId = FindingRuleIds.ControlFlowRiskBranchTypeMergeLossRuleId;
     public const string ControlFlowRiskAggregateDecimalScaleCutRuleId = FindingRuleIds.ControlFlowRiskAggregateDecimalScaleCutRuleId;

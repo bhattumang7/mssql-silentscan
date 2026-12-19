@@ -46,6 +46,8 @@ public enum ControlFlowRiskFindingKind
 
     VectorPropertyUnknownName,
 
+    DateNameLanguageDependent,
+
     NonDeterministicOperandCopied,
 
     BranchTypeMergeLoss,

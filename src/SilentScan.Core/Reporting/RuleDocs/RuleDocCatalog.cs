@@ -214,6 +214,7 @@ public static class RuleDocCatalog
         [ControlFlow.UnpivotDropsNullRows.RuleId] = ControlFlow.UnpivotDropsNullRows.Content,
         [ControlFlow.SetTextSizeSilentCap.RuleId] = ControlFlow.SetTextSizeSilentCap.Content,
         [ControlFlow.VectorPropertyUnknownName.RuleId] = ControlFlow.VectorPropertyUnknownName.Content,
+        [ControlFlow.DateNameLanguageDependent.RuleId] = ControlFlow.DateNameLanguageDependent.Content,
         [ControlFlow.IntegerQuotientRounded.RuleId] = ControlFlow.IntegerQuotientRounded.Content,
         [ControlFlow.BulkInsertSkipsTriggers.RuleId] = ControlFlow.BulkInsertSkipsTriggers.Content,
         [ControlFlow.IsNumericAcceptsNonNumbers.RuleId] = ControlFlow.IsNumericAcceptsNonNumbers.Content,

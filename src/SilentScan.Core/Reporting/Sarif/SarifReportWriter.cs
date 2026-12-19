@@ -645,6 +645,7 @@ public static class SarifReportWriter
             or ControlFlowRiskFindingKind.UnpivotDropsNullRows
             or ControlFlowRiskFindingKind.SetTextSizeSilentCap
             or ControlFlowRiskFindingKind.VectorPropertyUnknownName
+            or ControlFlowRiskFindingKind.DateNameLanguageDependent
             or ControlFlowRiskFindingKind.NonDeterministicOperandCopied
             or ControlFlowRiskFindingKind.BranchTypeMergeLoss
             or ControlFlowRiskFindingKind.AggregateDecimalScaleCut

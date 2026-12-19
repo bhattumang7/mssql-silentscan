@@ -1926,8 +1926,35 @@ public static partial class ControlFlowRiskScanner
                 ReplacementFragmentText: "'%'"));
         }
 
+        private void InspectDateNameComparedWithText(
+            ScalarExpression candidate, IEnumerable<ScalarExpression> others, ModuleWalker walker)
+        {
+            if (UnwrapParens(candidate) is not FunctionCall { Parameters.Count: 2, CallTarget: null } call
+                || !call.FunctionName.Value.Equals("DATENAME", StringComparison.OrdinalIgnoreCase)
+                || WriteLossClassifier.DatePartName(call.Parameters[0]) is not { } part
+                || !NamePartsInWords.Contains(part)
+                || !others.Any(other => UnwrapParens(other) is StringLiteral))
+            {
+                return;
+            }
+
+            EmitRewritable(
+                ControlFlowRiskFindingKind.DateNameLanguageDependent, call,
+                "DATENAME returns month and weekday names in the session language, so comparing one with a literal gives a different answer under another SET LANGUAGE.",
+                walker, call, GlobalReadAfterResetDetector.TextOf(call, call));
+        }
+
+        private static readonly HashSet<string> NamePartsInWords = new(StringComparer.OrdinalIgnoreCase) { "month", "mm", "m", "weekday", "dw" };
+
+        public void OnEnterBooleanComparisonExpressionScope(BooleanComparisonExpression node, ModuleWalker walker)
+        {
+            InspectDateNameComparedWithText(node.FirstExpression, [node.SecondExpression], walker);
+            InspectDateNameComparedWithText(node.SecondExpression, [node.FirstExpression], walker);
+        }
+
         public void OnInPredicate(InPredicate node, ModuleWalker walker)
         {
+            InspectDateNameComparedWithText(node.Expression, node.Values, walker);
             InspectSubqueryColumn(node.Subquery, walker);
             if (node.Subquery is null && node.Values.Count >= 2)
             {
