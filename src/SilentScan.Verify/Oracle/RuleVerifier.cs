@@ -576,6 +576,7 @@ public abstract class RuleVerifier<TFinding> : IRuleVerifier
         DBNull => NullCell,
         DateTime moment => moment.ToString("O", CultureInfo.InvariantCulture),
         DateTimeOffset moment => moment.ToString("O", CultureInfo.InvariantCulture),
+        byte[] bytes => Convert.ToHexString(bytes),
         _ => Convert.ToString(value, CultureInfo.InvariantCulture),
     };
 
