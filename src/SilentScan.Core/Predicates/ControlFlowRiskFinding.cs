@@ -157,6 +157,8 @@ public enum ControlFlowRiskFindingKind
     TertiaryWeightsAlwaysNull,
 
     RepeatedNextValueInOneRow,
+
+    DistinctAggregatesReadInputTwice,
 }
 
 public sealed record ControlFlowRiskFinding(

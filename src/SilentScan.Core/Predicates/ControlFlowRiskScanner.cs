@@ -52,6 +52,7 @@ public static partial class ControlFlowRiskScanner
 
         public void OnEnterQuerySpecificationScope(QuerySpecification node, ScopeChain scopeChain, ModuleWalker walker)
         {
+            InspectRepeatedDistinctScans(node, walker);
             InspectRepeatedNextValue(node.SelectElements.OfType<SelectScalarExpression>().Select(element => element.Expression), walker);
             InspectRandOverRows(node, walker);
             foreach (var element in node.SelectElements.OfType<SelectScalarExpression>())
@@ -2030,6 +2031,54 @@ public static partial class ControlFlowRiskScanner
                 InspectQuotientAgainstFraction(node.FirstExpression, [node.SecondExpression, node.ThirdExpression], walker);
             }
         }
+
+        private const int FirstCompatibilityLevelThatSharesDistinctScans = 150;
+
+        private void InspectRepeatedDistinctScans(QuerySpecification node, ModuleWalker walker)
+        {
+            if (catalog.CompatibilityLevel is not < FirstCompatibilityLevelThatSharesDistinctScans
+                || node.FromClause?.TableReferences is not [NamedTableReference source]
+                || catalog.Find(catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(source.SchemaObject))) is not { Kind: CatalogTableKind.Table } table
+                || table.Indexes.Any(index => index.IsColumnstore && !index.IsDisabled))
+            {
+                return;
+            }
+
+            var distinct = node.SelectElements.OfType<SelectScalarExpression>()
+                .Select(element => element.Expression)
+                .OfType<FunctionCall>()
+                .Where(call => call.UniqueRowFilter == UniqueRowFilter.Distinct && call.OverClause is null && call.Parameters.Count == 1
+                    && ReScanningAggregates.Contains(call.FunctionName.Value)
+                    && call.Parameters[0] is ColumnReferenceExpression column && !IsUniqueKey(table, column))
+                .ToList();
+            if (distinct.Count < 2)
+            {
+                return;
+            }
+
+            var first = GlobalReadAfterResetDetector.TextOf(distinct[0].Parameters[0], distinct[0].Parameters[0]);
+            var other = distinct.Skip(1).FirstOrDefault(call =>
+                !catalog.IdentifierComparer.Equals(ColumnName(call), ColumnName(distinct[0])));
+            if (other is null)
+            {
+                return;
+            }
+
+            EmitRewritable(
+                ControlFlowRiskFindingKind.DistinctAggregatesReadInputTwice, other,
+                $"Aggregating DISTINCT over two different columns reads {table.QualifiedName} once for each below compatibility level {FirstCompatibilityLevelThatSharesDistinctScans}.",
+                walker, other,
+                $"{other.FunctionName.Value}(DISTINCT {first})");
+
+            static string ColumnName(FunctionCall call) =>
+                ((ColumnReferenceExpression)call.Parameters[0]).MultiPartIdentifier.Identifiers[^1].Value;
+        }
+
+        private static readonly HashSet<string> ReScanningAggregates = new(StringComparer.OrdinalIgnoreCase) { "COUNT", "COUNT_BIG", "SUM", "AVG" };
+
+        private bool IsUniqueKey(CatalogTable table, ColumnReferenceExpression column) =>
+            table.Indexes.Any(index => index.IsUnique && !index.IsDisabled && !index.IsFiltered && index.KeyColumns.Count == 1
+                && catalog.IdentifierComparer.Equals(index.KeyColumns[0], column.MultiPartIdentifier.Identifiers[^1].Value));
 
         private void InspectRepeatedNextValue(IEnumerable<ScalarExpression?> row, ModuleWalker walker)
         {

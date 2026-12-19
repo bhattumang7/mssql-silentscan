@@ -185,6 +185,7 @@ public static class FindingRuleIds
     public const string ControlFlowRiskUtf8ColumnComparedWithCodePageLiteralRuleId = "silentscan/correctness/utf8-column-code-page-literal";
     public const string ControlFlowRiskTertiaryWeightsAlwaysNullRuleId = "silentscan/correctness/tertiary-weights-null";
     public const string ControlFlowRiskRepeatedNextValueInOneRowRuleId = "silentscan/correctness/repeated-next-value-for";
+    public const string ControlFlowRiskDistinctAggregatesReadInputTwiceRuleId = "silentscan/performance/multiple-distinct-aggregates";
     public const string ControlFlowRiskToDateTimeOffsetRelabelsRuleId = "silentscan/write-loss/todatetimeoffset-relabels-offset";
     public const string ControlFlowRiskEmptyStringComparedAsZeroRuleId = "silentscan/correctness/empty-string-compared-with-number-or-date";
     public const string ControlFlowRiskHashOfNarrowAndUnicodeTextComparedRuleId = "silentscan/correctness/hash-of-varchar-compared-with-nvarchar";
@@ -527,6 +528,7 @@ public static class FindingRuleIds
         ControlFlowRiskFindingKind.Utf8ColumnComparedWithCodePageLiteral => ControlFlowRiskUtf8ColumnComparedWithCodePageLiteralRuleId,
         ControlFlowRiskFindingKind.TertiaryWeightsAlwaysNull => ControlFlowRiskTertiaryWeightsAlwaysNullRuleId,
         ControlFlowRiskFindingKind.RepeatedNextValueInOneRow => ControlFlowRiskRepeatedNextValueInOneRowRuleId,
+        ControlFlowRiskFindingKind.DistinctAggregatesReadInputTwice => ControlFlowRiskDistinctAggregatesReadInputTwiceRuleId,
         ControlFlowRiskFindingKind.HashOfNarrowAndUnicodeTextCompared => ControlFlowRiskHashOfNarrowAndUnicodeTextComparedRuleId,
         ControlFlowRiskFindingKind.RandSameForEveryRow => ControlFlowRiskRandSameForEveryRowRuleId,
         ControlFlowRiskFindingKind.TrailingSpaceSeparatorCutByLen => ControlFlowRiskTrailingSpaceSeparatorCutByLenRuleId,
