@@ -21,6 +21,7 @@ public static partial class WriteLossClassifier
             && !(literal is BinaryLiteral binary && IsBinaryLiteralThatFits(binary, target, 1)))
         || IsBinaryTruncationOfFixedSizeValue(target, source, literal, IsNegated(sourceExpression))
         || IsFixedSizeTruncationOfBinaryValue(target, source, literal)
+        || IsStringToBinaryTruncation(target, source, literal)
         || IsIntegerTooLongForString(target, source, literal, IsNegated(sourceExpression));
 
     public static Predicates.WriteLossKind? Classify(
@@ -204,6 +205,22 @@ public static partial class WriteLossClassifier
         && (source.IsMax || source.Length > targetSize)
         && !(literal is BinaryLiteral binary && IsBinaryLiteralThatFits(binary, target, targetSize));
 
+    private static bool IsStringToBinaryTruncation(SqlType target, SqlType source, Literal? literal)
+    {
+        if (target is not { IsBinaryFamily: true, IsMax: false, Length: { } targetLength } || !source.IsStringFamily)
+        {
+            return false;
+        }
+
+        var bytesPerUnit = source.IsUnicodeString ? 2 : 1;
+        if (literal is StringLiteral stringLiteral)
+        {
+            return stringLiteral.Value.Length * bytesPerUnit > targetLength;
+        }
+
+        return source.IsMax || source.IsLegacyLob || (source.Length is { } sourceLength && sourceLength * bytesPerUnit > targetLength);
+    }
+
     private static bool IsBinaryLiteralThatFits(BinaryLiteral literal, SqlType target, int targetSize)
     {
         var digits = literal.Value.AsSpan(HexPrefixLength);
@@ -308,10 +325,32 @@ public static partial class WriteLossClassifier
         && (targetLength >= sizeof(long) || value < 1L << (targetLength * 8));
 
     private static bool IsNumberToBitRisk(
-        SqlType target, SqlType source, ScalarExpression? expression, Func<ScalarExpression, SqlType?>? operandType) =>
-        target.Category == SqlTypeCategory.Bit
-        && source.IsNumericFamily
-        && !IsAlreadyAFlag(expression, operandType);
+        SqlType target, SqlType source, ScalarExpression? expression, Func<ScalarExpression, SqlType?>? operandType)
+    {
+        if (target.Category != SqlTypeCategory.Bit)
+        {
+            return false;
+        }
+
+        if (source.IsNumericFamily)
+        {
+            return !IsAlreadyAFlag(expression, operandType);
+        }
+
+        if (source.IsStringFamily && Unwrap(expression) is StringLiteral stringLiteral)
+        {
+            var trimmed = stringLiteral.Value.AsSpan().Trim();
+            if (trimmed is "+" or "-")
+            {
+                return true;
+            }
+
+            return long.TryParse(trimmed, System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out var value)
+                && value is not (0 or 1);
+        }
+
+        return false;
+    }
 
     private static bool IsAlreadyAFlag(ScalarExpression? expression, Func<ScalarExpression, SqlType?>? operandType) => expression switch
     {

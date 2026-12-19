@@ -468,14 +468,13 @@ public static class BuiltinRegistry
                 return BuiltinFoldResult.OkHole(new SqlType(SqlTypeCategory.NVarChar, Length: 128), call.Site, HoleKind.ArgumentIndependentReturnType);
             }
 
-            var segments = input.Split('.');
-            if (segments.Length > 4)
+            if (!TryParseNameSegments(input, out var segments))
             {
                 return BuiltinFoldResult.OkHole(new SqlType(SqlTypeCategory.NVarChar, Length: 128), call.Site, HoleKind.ArgumentIndependentReturnType);
             }
 
-            var index = segments.Length - part;
-            return index >= 0 && index < segments.Length
+            var index = segments.Count - part;
+            return index >= 0 && index < segments.Count
                 ? BuiltinFoldResult.OkText(segments[index], call.Site)
                 : BuiltinFoldResult.OkHole(new SqlType(SqlTypeCategory.NVarChar, Length: 128), call.Site, HoleKind.ArgumentIndependentReturnType);
         },
@@ -483,6 +482,90 @@ public static class BuiltinRegistry
         ReturnType: new SqlType(SqlTypeCategory.NVarChar, Length: 128),
         ReturnKind: HoleKind.ArgumentIndependentReturnType,
         UnconditionalFailReason: null);
+
+    private static bool TryParseNameSegments(string input, out List<string> segments)
+    {
+        segments = [];
+        if (string.IsNullOrEmpty(input))
+        {
+            return false;
+        }
+
+        var i = 0;
+        while (true)
+        {
+            string segment;
+            if (i < input.Length && input[i] is '[' or '"')
+            {
+                var close = input[i] == '[' ? ']' : '"';
+                i++;
+                var sb = new System.Text.StringBuilder();
+                var closed = false;
+                while (i < input.Length)
+                {
+                    if (input[i] == close)
+                    {
+                        if (i + 1 < input.Length && input[i + 1] == close)
+                        {
+                            sb.Append(close);
+                            i += 2;
+                            continue;
+                        }
+
+                        i++;
+                        closed = true;
+                        break;
+                    }
+
+                    sb.Append(input[i++]);
+                }
+
+                if (!closed || (i < input.Length && input[i] != '.'))
+                {
+                    return false;
+                }
+
+                segment = sb.ToString();
+            }
+            else
+            {
+                var start = i;
+                while (i < input.Length && input[i] != '.')
+                {
+                    if (input[i] is '[' or ']' or '"')
+                    {
+                        return false;
+                    }
+
+                    i++;
+                }
+
+                segment = input[start..i];
+            }
+
+            if (segment.Length > 128)
+            {
+                return false;
+            }
+
+            segments.Add(segment);
+            if (segments.Count > 4)
+            {
+                return false;
+            }
+
+            if (i >= input.Length)
+            {
+                return true;
+            }
+
+            i++;
+            if (i == input.Length)
+            {
+                return false;
+            }
+        }
+    }
 
     private static BuiltinSpec StringEscape() => new(
         "STRING_ESCAPE",
@@ -1014,6 +1097,11 @@ public static class BuiltinRegistry
         if (input.Length > 128 || input.Contains('\0', StringComparison.Ordinal))
         {
             return null;
+        }
+
+        if (delimiter is { Length: > 0 } && delimiter[0] == '\0')
+        {
+            return input;
         }
 
         var quoteChar = delimiter is { Length: > 0 } ? delimiter[0] : '[';

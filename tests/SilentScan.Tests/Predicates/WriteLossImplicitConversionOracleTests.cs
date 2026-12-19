@@ -95,6 +95,11 @@ public sealed class WriteLossImplicitConversionOracleTests : OracleTestFixture
     [InlineData("DECLARE @s INT = 250; DECLARE @t BIT; SET @t = ISNULL(CASE @s WHEN 1 THEN 1 END, 0);", false)]
     [InlineData("DECLARE @m MONEY = CAST(5 AS INT); DECLARE @t VARCHAR(30); SET @t = CAST(7 AS MONEY);", false)]
     [InlineData("DECLARE @t VARCHAR(30); SET @t = CAST(CAST(GETDATE() AS DATE) AS DATETIME);", false)]
+    [InlineData("DECLARE @t BIT; SET @t = '42';", true)]
+    [InlineData("DECLARE @t BIT; SET @t = '+';", true)]
+    [InlineData("DECLARE @t BIT; SET @t = '-';", true)]
+    [InlineData("DECLARE @t BIT; SET @t = '1';", false)]
+    [InlineData("DECLARE @t BIT; SET @t = 'true';", false)]
     public void ScannerReportsBitAndTextAssignmentsOnlyWhereTheValueCanChange(string script, bool reported) =>
         Assert.Equal(reported, Extract(script).Count > 0);
 
