@@ -32,6 +32,11 @@ public sealed class SetOptionNumericRoundabortOnPairedOracleTests : RuleOracle
     protected override IReadOnlyList<OracleCase> FiringCases { get; } =
     [
         new(Compiled, Tables + "\nCREATE PROCEDURE dbo.P AS \nSET NUMERIC_ROUNDABORT ON; \n" + Query + "\nGO\n", Statement),
+        new("index-that-only-includes-a-computed-column",
+            "CREATE TABLE dbo.C (A INT NOT NULL, B INT NOT NULL, C2 AS (B * 2), P CHAR(200) NOT NULL DEFAULT 'x');\nGO\nCREATE INDEX IX_C_A ON dbo.C (A) INCLUDE (C2);\nGO\n"
+            + "INSERT INTO dbo.C (A, B) SELECT TOP (20000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)), 1 FROM sys.all_objects x CROSS JOIN sys.all_objects y;\nGO\n"
+            + "CREATE PROCEDURE dbo.P AS \nSET NUMERIC_ROUNDABORT ON; \nSELECT A FROM dbo.C WHERE A = 5;\nGO\n",
+            Statement, Compiled),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =

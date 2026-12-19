@@ -101,7 +101,9 @@ public static class ModuleReachableObjectWalker
             foreach (var index in table.Indexes.Where(SeekPrefixWalker.IsSeekStructure))
             {
                 var leading = index.KeyColumns[0];
-                if (table.FindColumn(leading, catalog.IdentifierComparer) is not { IsComputed: true })
+                if (!HoldsAComputedColumn(table, index, catalog)
+                    || table.Indexes.Where(SeekPrefixWalker.IsSeekStructure).Any(other =>
+                        !HoldsAComputedColumn(table, other, catalog) && catalog.IdentifierComparer.Equals(other.KeyColumns[0], leading)))
                 {
                     continue;
                 }
@@ -118,6 +120,10 @@ public static class ModuleReachableObjectWalker
         touch = default;
         return false;
     }
+
+    private static bool HoldsAComputedColumn(CatalogTable table, CatalogIndex index, DatabaseCatalog catalog) =>
+        index.KeyColumns.Concat(index.IncludedColumns)
+            .Any(column => table.FindColumn(column, catalog.IdentifierComparer)?.IsComputed == true);
 
     private static List<int> StatementsComparing(
         string columnName, string tableQualifiedName, DatabaseCatalog catalog, IReadOnlyList<StatementPredicates> statements) =>
