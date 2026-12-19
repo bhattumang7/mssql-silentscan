@@ -51,6 +51,11 @@ public static class WindowFrameScanner
                 return;
             }
 
+            foreach (var definition in definitions)
+            {
+                InspectExplicitFrame(definition.WindowFrameClause, walker);
+            }
+
             var byName = new Dictionary<string, WindowDefinition>(StringComparer.OrdinalIgnoreCase);
             foreach (var def in definitions)
             {
@@ -104,8 +109,62 @@ public static class WindowFrameScanner
             }
         }
 
+        private const int FirstSpilledPreceding = 9999;
+
+        private const int FirstSpilledFollowing = 10000;
+
+        private void InspectExplicitFrame(WindowFrameClause? frame, ModuleWalker walker)
+        {
+            if (frame is null || IsWholePartition(frame))
+            {
+                return;
+            }
+
+            if (frame.WindowFrameType == WindowFrameType.Range)
+            {
+                Add(WindowFrameFindingKind.ExplicitRangeFrame, frame, walker, "ROWS" + TextOf(frame)["RANGE".Length..]);
+            }
+            else if (IsLarge(frame.Top) || (frame.Bottom is { } bottom && IsLarge(bottom)))
+            {
+                Add(WindowFrameFindingKind.LargeRowsFrame, frame, walker, "ROWS 1 PRECEDING");
+            }
+        }
+
+        private static bool IsWholePartition(WindowFrameClause frame) =>
+            frame.Top.WindowDelimiterType == WindowDelimiterType.UnboundedPreceding
+            && frame.Bottom?.WindowDelimiterType == WindowDelimiterType.UnboundedFollowing;
+
+        private static bool IsLarge(WindowDelimiter delimiter) =>
+            delimiter.OffsetValue is IntegerLiteral literal
+            && long.TryParse(literal.Value, System.Globalization.CultureInfo.InvariantCulture, out var offset)
+            && offset >= (delimiter.WindowDelimiterType == WindowDelimiterType.ValuePreceding ? FirstSpilledPreceding : FirstSpilledFollowing);
+
+        private void Add(WindowFrameFindingKind kind, WindowFrameClause frame, ModuleWalker walker, string replacement) =>
+            Findings.Add(new WindowFrameFinding(
+                kind, sourcePath, frame.StartLine, frame.StartColumn,
+                RewritableFragmentText: TextOf(frame),
+                FragmentOffsetInModule: walker.OffsetInCurrentModule(frame),
+                ReplacementFragmentText: replacement));
+
+        private static string TextOf(TSqlFragment fragment)
+        {
+            var next = fragment.LastTokenIndex + 1;
+            while (fragment.ScriptTokenStream[next].TokenType == TSqlTokenType.WhiteSpace)
+            {
+                next++;
+            }
+
+            var last = fragment.ScriptTokenStream[next].Text.Equals("ROW", StringComparison.OrdinalIgnoreCase) ? next : fragment.LastTokenIndex;
+            return GlobalReadAfterResetDetector.TokenRun(fragment.ScriptTokenStream, fragment.FirstTokenIndex, last);
+        }
+
         public void OnEnterFunctionCall(FunctionCall node, ModuleWalker walker)
         {
+            if (!FrameIncapableFunctions.Contains(node.FunctionName?.Value ?? string.Empty))
+            {
+                InspectExplicitFrame(node.OverClause?.WindowFrameClause, walker);
+            }
+
             if (node.OverClause is not { OrderByClause: not null } overClause
                 || FrameIncapableFunctions.Contains(node.FunctionName?.Value ?? string.Empty))
             {

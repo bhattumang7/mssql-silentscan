@@ -1006,6 +1006,10 @@ public static class SarifReportWriter
         {
             WindowFrameFindingKind.ImplicitDefaultRangeFrame =>
                 "This window function has an ORDER BY but no explicit frame clause - T-SQL silently defaults this to a RANGE frame, oracle-confirmed to carry the same measured cost as writing RANGE explicitly.",
+            WindowFrameFindingKind.ExplicitRangeFrame =>
+                "A RANGE window frame makes the Window Spool keep its rows in a tempdb worktable instead of memory.",
+            WindowFrameFindingKind.LargeRowsFrame =>
+                "This ROWS frame reaches far enough that the Window Spool keeps its rows in a tempdb worktable instead of memory.",
             _ => throw new ArgumentOutOfRangeException(nameof(finding), finding.Kind, null),
         };
 

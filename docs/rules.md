@@ -7,13 +7,13 @@ description: "Every SilentScan rule for SQL Server / T-SQL in 10 families: what 
 
 # SilentScan rules
 
-312 rules. 277 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
+314 rules. 279 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
 
 - [Conversions &amp; silent write loss](#conversions) (71)
 - [Sargability &amp; index shape](#sargability) (23)
 - [Silently wrong results](#wrong-results) (95)
 - [Predicates &amp; parameters](#predicates) (15)
-- [Plan shape &amp; parallelism](#plan-shape) (37)
+- [Plan shape &amp; parallelism](#plan-shape) (39)
 - [Control flow &amp; transactions](#control-flow) (9)
 - [Dynamic SQL](#dynamic-sql) (4)
 - [Catalog, indexes &amp; settings](#catalog) (28)
@@ -301,7 +301,7 @@ Catch-all parameters, local variables and reassigned parameters the estimate can
 
 <a id="plan-shape"></a>
 
-## Plan shape &amp; parallelism (37 rules)
+## Plan shape &amp; parallelism (39 rules)
 
 Scalar UDFs that block inlining, table-valued functions used as row-count fences, forced-serial constructs, literals forced parameterization cannot replace, and CTEs re-run per reference.
 
@@ -353,7 +353,9 @@ Scalar UDFs that block inlining, table-valued functions used as row-count fences
 
 ### window-frame
 
+- [Explicit Range](rules/window-frame-explicit-range.md) `silentscan/window-frame/explicit-range`<br>A RANGE window frame makes the Window Spool keep its rows in a tempdb worktable instead of memory (confirmed on SQL Server 2025).
 - [Implicit Default Range](rules/window-frame-implicit-default-range.md) `silentscan/window-frame/implicit-default-range`<br>A window function's OVER clause has an ORDER BY but no explicit frame clause at all - T-SQL silently defaults this to RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW, oracle-confirmed to carry the identical measured cost as an explicit RANGE frame, invisible in the source text.
+- [Large Rows](rules/window-frame-large-rows.md) `silentscan/window-frame/large-rows`<br>A ROWS frame reaching 9999 or more rows back, or 10000 or more rows ahead, makes the Window Spool keep its rows in a tempdb worktable instead of memory (confirmed on SQL Server 2025).
 
 ### perf
 

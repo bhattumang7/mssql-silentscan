@@ -1,5 +1,6 @@
 using System.Data;
 using System.Globalization;
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Microsoft.Data.SqlClient;
 using SilentScan.Core.Predicates;
@@ -50,6 +51,8 @@ public enum Difference
     ParallelismChanged,
 
     ResultUnchanged,
+
+    WorktableReadsAppeared,
 }
 
 public interface ITouch
@@ -361,6 +364,13 @@ public abstract class RuleVerifier<TFinding> : IRuleVerifier
             return ClassifyPlan(perturbation.Claim, baseline, perturbed);
         }
 
+        if (expected == Difference.WorktableReadsAppeared)
+        {
+            return baseline.RecordsAffected == 0 && perturbed.RecordsAffected > 0
+                ? new EngineVerification(EngineVerdict.Confirmed, "Applying the condition made the statement read a tempdb worktable.")
+                : new EngineVerification(EngineVerdict.Refuted, "Applying the condition did not make the statement start reading a tempdb worktable.");
+        }
+
         if (expected is Difference.ResultEmptied or Difference.NullAppeared && baseline.IsEmpty)
         {
             return NotDecided("The statement returns nothing even before the condition, so there is nothing for the condition to act on.");
@@ -455,6 +465,11 @@ public abstract class RuleVerifier<TFinding> : IRuleVerifier
             return await ObservePlanAsync(connection, transaction, statement, observe, cancellationToken);
         }
 
+        if (observe.Expected == Difference.WorktableReadsAppeared)
+        {
+            return await ObserveWorktableReadsAsync(connection, transaction, statement, cancellationToken);
+        }
+
         var allowFailure = observe.Expected == Difference.FailureSuppressed;
         await transaction.SaveAsync(StatementSavepoint, cancellationToken);
         try
@@ -485,6 +500,35 @@ public abstract class RuleVerifier<TFinding> : IRuleVerifier
         }
         finally
         {
+            await transaction.RollbackAsync(StatementSavepoint, CancellationToken.None);
+        }
+    }
+
+    private static async Task<Observation> ObserveWorktableReadsAsync(
+        SqlConnection connection, SqlTransaction transaction, string statement, CancellationToken cancellationToken)
+    {
+        var reads = 0;
+        var pattern = VerifierRegex.Create(@"Table 'Worktable'\. Scan count \d+, logical reads (\d+)", RegexOptions.None);
+        void Count(object sender, SqlInfoMessageEventArgs args) =>
+            reads += pattern.Matches(args.Message).Sum(match => int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture));
+
+        await transaction.SaveAsync(StatementSavepoint, cancellationToken);
+        connection.InfoMessage += Count;
+        try
+        {
+            await using var command = new SqlCommand(
+                "SET STATISTICS IO ON;\n" + statement + "\nSET STATISTICS IO OFF;", connection, transaction) { CommandTimeout = 120 };
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.NextResultAsync(cancellationToken))
+            {
+            }
+
+            await reader.CloseAsync();
+            return new Observation([], reads);
+        }
+        finally
+        {
+            connection.InfoMessage -= Count;
             await transaction.RollbackAsync(StatementSavepoint, CancellationToken.None);
         }
     }

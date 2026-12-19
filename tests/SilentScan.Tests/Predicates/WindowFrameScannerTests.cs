@@ -14,7 +14,7 @@ public sealed class WindowFrameScannerTests
 
     [Theory]
     [InlineData("SELECT SUM(Amt) OVER w FROM dbo.Sales WINDOW w AS (ORDER BY D ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW);", false)]
-    [InlineData("SELECT SUM(Amt) OVER w FROM dbo.Sales WINDOW w AS (ORDER BY D RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW);", false)]
+    [InlineData("SELECT SUM(Amt) OVER w FROM dbo.Sales WINDOW w AS (ORDER BY D RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW);", true)]
     [InlineData("SELECT SUM(Amt) OVER w FROM dbo.Sales WINDOW w AS (ORDER BY D);", true)]
     [InlineData("SELECT SUM(Amt) OVER (w ROWS UNBOUNDED PRECEDING) FROM dbo.Sales WINDOW w AS (ORDER BY D);", false)]
     [InlineData("SELECT ROW_NUMBER() OVER w FROM dbo.Sales WINDOW w AS (ORDER BY D);", false)]
@@ -32,11 +32,13 @@ public sealed class WindowFrameScannerTests
     }
 
     [Fact]
-    public void ExplicitRangeFrame_NeverFires()
+    public void ExplicitRangeFrame_FiresAsExplicitRange()
     {
         var findings = Scan("SELECT SUM(Amt) OVER (PARTITION BY GroupId ORDER BY D RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) FROM dbo.Sales;");
 
-        Assert.Empty(findings);
+        var finding = Assert.Single(findings);
+        Assert.Equal(WindowFrameFindingKind.ExplicitRangeFrame, finding.Kind);
+        Assert.Equal("RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW", finding.RewritableFragmentText);
     }
 
     [Fact]

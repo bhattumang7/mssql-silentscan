@@ -268,7 +268,7 @@ public static class ReadableScanReportWriter
         AddCount(counts, "EXEC ... WITH RESULT SETS shape mismatches", report.Find<ExecResultSetsShapeFinding>(ExecResultSetsShapeRuleId).Count);
         AddCount(counts, "Self-referencing DML (Halloween Protection risk)", report.Find<SelfReferencingDmlFinding>(nameof(SelfReferencingDmlScanner)).Count);
         AddCount(counts, "Temporal table history-side index gaps", report.Find<TemporalTableHistoryIndexGapFinding>(nameof(TemporalTableHistoryIndexGapScanner)).Count);
-        AddCount(counts, "RANGE window-function frames", report.Find<WindowFrameFinding>(nameof(WindowFrameScanner)).Count);
+        AddCount(counts, "Window-function frames that spool to tempdb", report.Find<WindowFrameFinding>(nameof(WindowFrameScanner)).Count);
         AddCount(counts, "REPLICATE/REPLACE/SPACE constant-provable result truncation", report.Find<BoundedStringBuiltinTruncationFinding>(nameof(BoundedStringBuiltinTruncationScanner)).Count);
         AddCount(counts, "View/inline TVF ordering not guaranteed", report.Find<ViewOrderingFinding>(nameof(ViewOrderingScanner)).Count);
         AddCount(counts, "ORs across different columns of one table with an outer reference", report.Find<OrAcrossColumnsFinding>(nameof(OrAcrossColumnsScanner)).Count);
@@ -2151,14 +2151,19 @@ public static class ReadableScanReportWriter
             yield break;
         }
 
-        yield return new ReadableBlock.Heading(level, $"RANGE window-function frames ({report.Find<WindowFrameFinding>(nameof(WindowFrameScanner)).Count})");
+        yield return new ReadableBlock.Heading(level, $"Window-function frames that spool to tempdb ({report.Find<WindowFrameFinding>(nameof(WindowFrameScanner)).Count})");
         yield return new ReadableBlock.Paragraph(
-            "A window function's OVER clause uses (explicitly, or by T-SQL's own silent default when ORDER BY is present with no frame clause at all) a RANGE frame rather than ROWS - oracle-measured to cost materially more CPU at the Window Spool operator than the equivalent ROWS frame, though both compile to the identical Window Spool physical operator, not an on-disk-vs-not distinction.");
+            "A RANGE frame, written or implied by ORDER BY with no frame clause, and a ROWS frame reaching 9999 or more rows back or 10000 or more rows ahead make the Window Spool use a tempdb worktable instead of memory.");
 
         foreach (var group in report.Find<WindowFrameFinding>(nameof(WindowFrameScanner)).GroupBy(f => f.Kind).OrderBy(g => g.Key))
         {
             var ordered = group.ToList();
-            var title = "Implicit default (RANGE)";
+            var title = group.Key switch
+            {
+                WindowFrameFindingKind.ImplicitDefaultRangeFrame => "Implicit default (RANGE)",
+                WindowFrameFindingKind.ExplicitRangeFrame => "Explicit RANGE",
+                _ => "Large ROWS frame",
+            };
             yield return new ReadableBlock.Heading(level + 1, $"{title} ({ordered.Count})");
             yield return new ReadableBlock.Paragraph(RuleDocSite.Url(SarifRuleCatalog.WindowFrameRuleId(group.Key)));
             yield return new ReadableBlock.Table(

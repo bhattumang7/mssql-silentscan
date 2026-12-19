@@ -280,9 +280,13 @@ public static class FindingRuleIds
     public const string StringConcatNullRuleId = "silentscan/predicate/plus-operator-null-propagation";
     public const string SecurityPredicateIndexRuleId = "silentscan/catalog/rls-predicate-unindexed-column";
     public const string WindowFrameImplicitDefaultRangeFrameRuleId = "silentscan/window-frame/implicit-default-range";
+    public const string WindowFrameExplicitRangeFrameRuleId = "silentscan/window-frame/explicit-range";
+    public const string WindowFrameLargeRowsFrameRuleId = "silentscan/window-frame/large-rows";
     public static string WindowFrameRuleId(WindowFrameFindingKind kind) => kind switch
     {
         WindowFrameFindingKind.ImplicitDefaultRangeFrame => WindowFrameImplicitDefaultRangeFrameRuleId,
+        WindowFrameFindingKind.ExplicitRangeFrame => WindowFrameExplicitRangeFrameRuleId,
+        WindowFrameFindingKind.LargeRowsFrame => WindowFrameLargeRowsFrameRuleId,
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
     };
     public const string BoundedStringBuiltinTruncationReplicateResultTruncatedRuleId = "silentscan/string-builtin/replicate-truncated";

@@ -1,0 +1,12 @@
+using SilentScan.Core.Predicates;
+using SilentScan.Core.Rules;
+
+namespace SilentScan.Verify.Oracle;
+
+public sealed class LargeRowsFrameVerifier : RuleVerifier<WindowFrameFinding>
+{
+    public override string RuleId => FindingRuleIds.WindowFrameLargeRowsFrameRuleId;
+
+    protected override Perturbation Describe(WindowFrameFinding finding) =>
+        WindowSpoolSpillProbe.Describe(finding.SourcePath, finding.RewritableFragmentText, finding.ReplacementFragmentText);
+}

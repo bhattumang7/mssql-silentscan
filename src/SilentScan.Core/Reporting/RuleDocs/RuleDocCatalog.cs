@@ -84,6 +84,8 @@ public static class RuleDocCatalog
         [Hint.HintedIndexNotSeekable.RuleId] = Hint.HintedIndexNotSeekable.Content,
 
         [WindowFrame.ImplicitDefaultRangeFrame.RuleId] = WindowFrame.ImplicitDefaultRangeFrame.Content,
+        [WindowFrame.ExplicitRangeFrame.RuleId] = WindowFrame.ExplicitRangeFrame.Content,
+        [WindowFrame.LargeRowsFrame.RuleId] = WindowFrame.LargeRowsFrame.Content,
         [BoundedStringBuiltinTruncation.ReplicateResultTruncated.RuleId] = BoundedStringBuiltinTruncation.ReplicateResultTruncated.Content,
         [BoundedStringBuiltinTruncation.ReplaceResultTruncated.RuleId] = BoundedStringBuiltinTruncation.ReplaceResultTruncated.Content,
         [BoundedStringBuiltinTruncation.SpaceResultTruncated.RuleId] = BoundedStringBuiltinTruncation.SpaceResultTruncated.Content,

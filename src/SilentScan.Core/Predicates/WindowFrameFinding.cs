@@ -8,6 +8,10 @@ public enum WindowFrameFindingKind
 {
 
     ImplicitDefaultRangeFrame,
+
+    ExplicitRangeFrame,
+
+    LargeRowsFrame,
 }
 
 public sealed record WindowFrameFinding(
@@ -16,7 +20,10 @@ public sealed record WindowFrameFinding(
     [property: JsonIgnore] int Line,
     [property: JsonIgnore] int Column,
     FindingConfidence Confidence = FindingConfidence.High,
-    SourceSpan? DynamicSqlCallSite = null) : IRelocatableFinding<WindowFrameFinding>, IFinding
+    SourceSpan? DynamicSqlCallSite = null,
+    string? RewritableFragmentText = null,
+    int? FragmentOffsetInModule = null,
+    string? ReplacementFragmentText = null) : IRelocatableFinding<WindowFrameFinding>, IFinding
 {
     public string RuleId { get; } = FindingRuleIds.WindowFrameRuleId(Kind);
 
