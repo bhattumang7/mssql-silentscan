@@ -36,6 +36,8 @@ public enum ControlFlowRiskFindingKind
 
     CaseChangeUtf8ExpansionEmpties,
 
+    UnsizedCastCutsText,
+
     NonDeterministicOperandCopied,
 
     BranchTypeMergeLoss,

@@ -794,11 +794,13 @@ public static partial class ControlFlowRiskScanner
             InspectFloor(node, node.DataType, node.Parameter, walker);
             InspectConversion(node.DataType, node.Parameter, walker);
             InspectBytesAsText(node, node.DataType, node.Parameter, walker);
+            InspectUnsizedTextConversion(node, node.DataType, node.Parameter, walker);
         }
 
         public void OnEnterConvertCall(ConvertCall node, ModuleWalker walker)
         {
             InspectHexText(node, walker);
+            InspectUnsizedTextConversion(node, node.DataType, node.Parameter, walker);
 
             if (node.Style is null)
             {
@@ -1700,6 +1702,38 @@ public static partial class ControlFlowRiskScanner
                 FragmentOffsetInModule: walker.OffsetInCurrentModule(node),
                 ReplacementFragmentText: $"CAST({widened} AS VARCHAR(MAX))",
                 BaselineFragmentText: $"CAST({call} AS VARCHAR(MAX))"));
+        }
+
+        private const int UnsizedConversionLength = 30;
+
+        private void InspectUnsizedTextConversion(
+            TSqlFragment node, DataTypeReference dataType, ScalarExpression source, ModuleWalker walker)
+        {
+            if (dataType is not SqlDataTypeReference
+                {
+                    Parameters.Count: 0,
+                    SqlDataTypeOption: SqlDataTypeOption.Char or SqlDataTypeOption.VarChar or SqlDataTypeOption.NChar or SqlDataTypeOption.NVarChar,
+                } target
+                || TypeOf(source, walker) is not { IsStringFamily: true } sourceType
+                || !(sourceType.IsMax || sourceType.Length > UnsizedConversionLength))
+            {
+                return;
+            }
+
+            var call = GlobalReadAfterResetDetector.TextOf(node, node);
+            var widened = GlobalReadAfterResetDetector.TokenRun(node.ScriptTokenStream, node.FirstTokenIndex, target.LastTokenIndex)
+                + "(MAX)"
+                + GlobalReadAfterResetDetector.TokenRun(node.ScriptTokenStream, target.LastTokenIndex + 1, node.LastTokenIndex);
+            var full = target.SqlDataTypeOption is SqlDataTypeOption.NChar or SqlDataTypeOption.NVarChar ? "NVARCHAR(MAX)" : "VARCHAR(MAX)";
+            Findings.Add(new ControlFlowRiskFinding(
+                ControlFlowRiskFindingKind.UnsizedCastCutsText,
+                CurrentModule(walker), sourcePath, node.StartLine, node.StartColumn,
+                $"Converting to {target.SqlDataTypeOption.ToString().ToUpperInvariant()} with no length keeps only {UnsizedConversionLength} characters, with no error; the value being converted can be longer.",
+                FindingConfidence.Medium,
+                RewritableFragmentText: call,
+                FragmentOffsetInModule: walker.OffsetInCurrentModule(node),
+                ReplacementFragmentText: $"CAST({widened} AS {full})",
+                BaselineFragmentText: $"CAST({call} AS {full})"));
         }
 
         private void InspectChoose(FunctionCall node, ModuleWalker walker)

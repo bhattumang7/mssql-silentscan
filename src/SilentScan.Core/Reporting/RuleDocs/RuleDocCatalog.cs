@@ -209,6 +209,7 @@ public static class RuleDocCatalog
         [ControlFlow.DynamicSetHasNoEffect.RuleId] = ControlFlow.DynamicSetHasNoEffect.Content,
         [ControlFlow.IntegerRadiansDegrees.RuleId] = ControlFlow.IntegerRadiansDegrees.Content,
         [ControlFlow.CaseChangeUtf8ExpansionEmpties.RuleId] = ControlFlow.CaseChangeUtf8ExpansionEmpties.Content,
+        [ControlFlow.UnsizedCastCutsText.RuleId] = ControlFlow.UnsizedCastCutsText.Content,
         [ControlFlow.IntegerQuotientRounded.RuleId] = ControlFlow.IntegerQuotientRounded.Content,
         [ControlFlow.BulkInsertSkipsTriggers.RuleId] = ControlFlow.BulkInsertSkipsTriggers.Content,
         [ControlFlow.IsNumericAcceptsNonNumbers.RuleId] = ControlFlow.IsNumericAcceptsNonNumbers.Content,
