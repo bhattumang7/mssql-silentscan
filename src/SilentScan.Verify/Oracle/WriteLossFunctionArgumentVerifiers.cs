@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using SilentScan.Core.Predicates;
 using SilentScan.Core.Rules;
+using Microsoft.Data.SqlClient;
 
 namespace SilentScan.Verify.Oracle;
 
@@ -68,5 +69,47 @@ public sealed class WriteLossProductScaleVerifier : RuleVerifier<WriteLossFindin
         var call = VerifierRegex.Create(
             @"(\bPRODUCT\s*\(\s*)((?:\[?\w+\]?\.)*\[?" + Regex.Escape(finding.ColumnName) + @"\]?)\s*\)", RegexOptions.IgnoreCase);
         return RewrittenModuleProbe.Describe(finding.SourcePath, definition => call.Replace(definition, "CAST($1CAST($2 AS FLOAT)) AS DECIMAL(38,6))"));
+    }
+}
+
+public sealed class WriteLossBinaryChecksumIgnoredVerifier : RuleVerifier<WriteLossFinding>
+{
+    public override string RuleId => FindingRuleIds.WriteLossBinaryChecksumIgnoredRuleId;
+
+    protected override Perturbation Describe(WriteLossFinding finding)
+    {
+        var argument = VerifierRegex.Create(
+            @"(\bBINARY_CHECKSUM\s*\((?:[^()]*,)?\s*)((?:\[?\w+\]?\.)*\[?" + Regex.Escape(finding.ColumnName) + @"\]?)(?=\s*[,)])", RegexOptions.IgnoreCase);
+        string? original = null;
+        return new Perturbation(
+            [],
+            Difference.ResultChanged,
+            async (connection, transaction, cancellationToken) =>
+            {
+                var target = await IsImageAsync(connection, transaction, finding.ColumnName, cancellationToken) ? "VARBINARY(MAX)" : "NVARCHAR(MAX)";
+                return await ModuleRecompiler.RecompileAsync(
+                    connection,
+                    transaction,
+                    finding.SourcePath,
+                    string.Empty,
+                    definition =>
+                    {
+                        original = definition;
+                        return argument.Replace(definition, $"$1CONVERT({target}, $2)");
+                    },
+                    cancellationToken);
+            },
+            (connection, transaction, cancellationToken) => ModuleRecompiler.RecompileAsync(
+                connection, transaction, finding.SourcePath, string.Empty, definition => original ?? definition, cancellationToken),
+            static _ => false);
+    }
+
+    private static async Task<bool> IsImageAsync(
+        SqlConnection connection, SqlTransaction transaction, string column, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand(
+            "SELECT COUNT(*) FROM sys.columns WHERE name = @column AND system_type_id = TYPE_ID(N'image');", connection, transaction);
+        command.Parameters.AddWithValue("@column", column);
+        return (int)(await command.ExecuteScalarAsync(cancellationToken))! > 0;
     }
 }

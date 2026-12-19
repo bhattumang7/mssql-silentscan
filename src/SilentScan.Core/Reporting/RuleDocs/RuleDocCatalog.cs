@@ -39,6 +39,7 @@ public static class RuleDocCatalog
         [WriteLoss.StrOutput.RuleId] = WriteLoss.StrOutput.Content,
         [WriteLoss.PercentileContRounding.RuleId] = WriteLoss.PercentileContRounding.Content,
         [WriteLoss.ProductScale.RuleId] = WriteLoss.ProductScale.Content,
+        [WriteLoss.BinaryChecksumIgnored.RuleId] = WriteLoss.BinaryChecksumIgnored.Content,
         [WriteLoss.FormatMinutes.RuleId] = WriteLoss.FormatMinutes.Content,
         [WriteLoss.FormatMessageCut.RuleId] = WriteLoss.FormatMessageCut.Content,
         [WriteLoss.JsonValueNull.RuleId] = WriteLoss.JsonValueNull.Content,

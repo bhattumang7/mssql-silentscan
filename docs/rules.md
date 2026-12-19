@@ -7,9 +7,9 @@ description: "Every SilentScan rule for SQL Server / T-SQL in 10 families: what 
 
 # SilentScan rules
 
-300 rules. 265 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
+301 rules. 266 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
 
-- [Conversions &amp; silent write loss](#conversions) (66)
+- [Conversions &amp; silent write loss](#conversions) (67)
 - [Sargability &amp; index shape](#sargability) (23)
 - [Silently wrong results](#wrong-results) (91)
 - [Predicates &amp; parameters](#predicates) (15)
@@ -22,7 +22,7 @@ description: "Every SilentScan rule for SQL Server / T-SQL in 10 families: what 
 
 <a id="conversions"></a>
 
-## Conversions &amp; silent write loss (66 rules)
+## Conversions &amp; silent write loss (67 rules)
 
 Which side of a comparison gets converted and whether the seek survives, plus assignments and built-ins that truncate, round, or drop a fraction or an offset with no error.
 
@@ -36,6 +36,7 @@ Which side of a comparison gets converted and whether the seek survives, plus as
 
 - [Aggregate Decimal Scale Cut](rules/write-loss-aggregate-decimal-scale-cut.md) `silentscan/write-loss/aggregate-decimal-scale-cut`<br>A SUM of a decimal column (always precision 38) is added to or subtracted from a decimal of a different scale - the sum needs more than 38 digits, so SQL Server keeps the integer digits and reduces the scale to the smaller of the two, silently rounding the other away (oracle-confirmed on SQL Server 2022 and 2025: SUM(decimal(18,2)) + SUM(decimal(18,4)) is decimal(38,2) and returns 34.51 for 34.5101).
 - [Approximate To Exact Truncation](rules/write-loss-approximate-to-exact-truncation.md) `silentscan/write-loss/approximate-to-exact-truncation`<br>An INSERT/UPDATE, SET/SELECT variable assignment, scalar-function RETURN, parameter default value, or proc-call argument assigns an approximate-numeric (REAL/FLOAT) value to an exact numeric target (an integer, DECIMAL/NUMERIC, or MONEY/SMALLMONEY) - the fractional part beyond the target's own scale is silently lost, with no error: an integer target truncates, a DECIMAL/NUMERIC or MONEY/SMALLMONEY target rounds.
+- [Binary CHECKSUM Ignored Argument](rules/write-loss-binary-checksum-ignored-argument.md) `silentscan/write-loss/binary-checksum-ignored-argument`<br>BINARY\_CHECKSUM is given an xml, text, ntext or image column - those types are skipped, so rows that differ only in them get the same checksum, with no error.
 - [Blank Text Converted To Default](rules/write-loss-blank-text-converted-to-default.md) `silentscan/write-loss/blank-text-converted-to-default`<br>A string literal that is empty or holds only spaces is assigned, inserted, converted or passed to an integer, BIT, REAL/FLOAT, MONEY/SMALLMONEY, or date and time target - the engine parses it as zero (1900-01-01 for date and time types, 00:00:00 for TIME) with no error, so a value that meant 'nothing' is stored as a real value.
 - [Branch Type MERGE](rules/write-loss-branch-type-merge.md) `silentscan/write-loss/branch-type-merge`<br>The branches of a CASE, COALESCE or IIF, or the arguments of GREATEST or LEAST, are merged into one result type by data type precedence, and a column branch loses data in that type: a decimal column of lower scale merged with a wide decimal column keeps only the smaller scale, an integer or wide decimal merged with float or real is rounded to binary precision, and a varchar longer than 4000 merged with an nvarchar is cut to nvarchar(4000) - oracle-confirmed on SQL Server 2022 and 2025: CASE over decimal(10,4) and decimal(38,0) columns returns 1 for 1.2345, and COALESCE of a varchar(8000) and an nvarchar(50) column keeps 4000 characters while ISNULL keeps them all.
 - [Character Code Returns NULL](rules/write-loss-character-code-returns-null.md) `silentscan/write-loss/character-code-returns-null`<br>CHAR or NCHAR is given a literal code with no character - CHAR outside 0 to 255, or above 127 in a database with a UTF-8 default collation or on a lead byte of a double-byte default collation; NCHAR below 0 or above 1114111, or above 65535 where the database default collation has no supplementary characters - and silently returns NULL.

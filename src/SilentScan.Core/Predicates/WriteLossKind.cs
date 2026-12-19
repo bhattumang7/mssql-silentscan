@@ -36,6 +36,8 @@ public enum WriteLossKind
 
     ProductScaleNarrowing,
 
+    BinaryChecksumIgnoredArgument,
+
     FormatMinutesAsMonth,
 
     FormatMessageTruncation,

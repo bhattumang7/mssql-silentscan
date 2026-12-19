@@ -1538,6 +1538,7 @@ public static class SarifReportWriter
         WriteLossKind.StrOutputLoss => "is formatted by STR",
         WriteLossKind.PercentileContRounding => "is ordered by PERCENTILE_CONT",
         WriteLossKind.ProductScaleNarrowing => "is multiplied by PRODUCT",
+        WriteLossKind.BinaryChecksumIgnoredArgument => "is passed to BINARY_CHECKSUM",
         WriteLossKind.FormatMinutesAsMonth => "is formatted by FORMAT",
         WriteLossKind.FormatMessageTruncation => "is formatted by FORMATMESSAGE",
         WriteLossKind.JsonValueNull => "is read by JSON_VALUE",

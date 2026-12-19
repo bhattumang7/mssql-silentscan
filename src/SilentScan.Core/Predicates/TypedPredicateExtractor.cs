@@ -862,6 +862,9 @@ public static class TypedPredicateExtractor
                 case "PRODUCT" when node.Parameters.Count == 1:
                     CheckProduct(node.Parameters[0], node, walker);
                     break;
+                case "BINARY_CHECKSUM":
+                    CheckBinaryChecksum(node, walker);
+                    break;
                 case "STR" when node.Parameters.Count > 0:
                     CheckStr(node, walker);
                     break;
@@ -1297,6 +1300,19 @@ public static class TypedPredicateExtractor
                 && Rules.SilentBuiltinConditions.StrCanLoseDigits(sourceType, length, decimalDigits))
             {
                 AddFunctionArgumentFinding(name, WriteLossKind.StrOutputLoss, new SqlType(SqlTypeCategory.VarChar, length ?? 10), sourceType, node);
+            }
+        }
+
+        private void CheckBinaryChecksum(FunctionCall node, ModuleWalker walker)
+        {
+            foreach (var argument in node.Parameters)
+            {
+                if (ReferencedName(argument) is { } name
+                    && OperandType(ResolveOperand(argument, walker.CurrentScopeChain(), walker)) is
+                        { Category: SqlTypeCategory.Xml or SqlTypeCategory.Text or SqlTypeCategory.NText or SqlTypeCategory.Image } sourceType)
+                {
+                    AddFunctionArgumentFinding(name, WriteLossKind.BinaryChecksumIgnoredArgument, new SqlType(SqlTypeCategory.Int), sourceType, argument);
+                }
             }
         }
 
