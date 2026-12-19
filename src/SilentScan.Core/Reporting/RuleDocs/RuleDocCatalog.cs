@@ -233,6 +233,8 @@ public static class RuleDocCatalog
         [Sarif.SarifRuleCatalog.ControlFlowRiskRegexpLikeUnicodePatternOnVarCharRuleId] = ControlFlow.PairedBuiltinRulesDocs.RegexpLikeUnicodePatternOnVarChar,
         [Sarif.SarifRuleCatalog.ControlFlowRiskStrNullDecimalAsZeroRuleId] = ControlFlow.PairedBuiltinRulesDocs.StrNullDecimalAsZero,
         [Sarif.SarifRuleCatalog.ControlFlowRiskFormatMessageNullArgAsTextRuleId] = ControlFlow.PairedBuiltinRulesDocs.FormatMessageNullArgAsText,
+        [Sarif.SarifRuleCatalog.ControlFlowRiskUnicodeSurrogateSplitRuleId] = ControlFlow.PairedBuiltinRulesDocs.UnicodeSurrogateSplit,
+        [Sarif.SarifRuleCatalog.ControlFlowRiskBinaryTrailingZeroIgnoredRuleId] = ControlFlow.PairedBuiltinRulesDocs.BinaryTrailingZeroIgnored,
         [Sarif.SarifRuleCatalog.ControlFlowRiskQuotenameInvalidQuoteReturnsNullRuleId] = ControlFlow.PairedBuiltinRulesDocs.QuotenameInvalidQuoteReturnsNull,
         [Sarif.SarifRuleCatalog.ControlFlowRiskChangeTrackingMaskNullArgsRuleId] = ControlFlow.PairedBuiltinRulesDocs.ChangeTrackingMaskNullArgs,
         [Sarif.SarifRuleCatalog.ControlFlowRiskVerifySignedNullReturnsZeroRuleId] = ControlFlow.PairedBuiltinRulesDocs.VerifySignedNullReturnsZero,

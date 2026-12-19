@@ -7,11 +7,11 @@ description: "Every SilentScan rule for SQL Server / T-SQL in 10 families: what 
 
 # SilentScan rules
 
-297 rules. 262 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
+299 rules. 264 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
 
 - [Conversions &amp; silent write loss](#conversions) (64)
 - [Sargability &amp; index shape](#sargability) (23)
-- [Silently wrong results](#wrong-results) (90)
+- [Silently wrong results](#wrong-results) (92)
 - [Predicates &amp; parameters](#predicates) (15)
 - [Plan shape &amp; parallelism](#plan-shape) (34)
 - [Control flow &amp; transactions](#control-flow) (9)
@@ -154,7 +154,7 @@ Function-wrapped columns, leading-wildcard LIKE, column arithmetic, composite-in
 
 <a id="wrong-results"></a>
 
-## Silently wrong results (90 rules)
+## Silently wrong results (92 rules)
 
 Queries that run without an error and return the wrong rows or values: NOT IN over a nullable subquery, a subquery column bound to the outer query, = NULL, an outer join collapsed by its own predicate.
 
@@ -163,6 +163,7 @@ Queries that run without an error and return the wrong rows or values: NOT IN ov
 - [Base64 Encode NULL Url Safe](rules/correctness-base64-encode-null-url-safe.md) `silentscan/correctness/base64-encode-null-url-safe`<br>BASE64\_ENCODE(expression, NULL) treats the NULL url\_safe flag as 0 and returns standard Base64 instead of NULL (oracle-confirmed on SQL Server 2025).
 - [Between End Of Period Boundary](rules/correctness-between-end-of-period-boundary.md) `silentscan/correctness/between-end-of-period-boundary`<br>The upper bound of a range on a date and time column stops short of the end of its last period - a BETWEEN, or a &gt;= / &lt;= pair, whose upper bound is a date with no time of day (a date-only literal or a DATE value) on a DATETIME, SMALLDATETIME, DATETIME2 or DATETIMEOFFSET column keeps only midnight of the last day, and a time-of-day literal with fewer fractional digits than the column leaves a gap before the next second.
 - [Bigint Round Length](rules/correctness-bigint-round-length.md) `silentscan/correctness/bigint-round-length`<br>ROUND of a BIGINT value to a length of -20 or lower.
+- [Binary Trailing Zero Ignored](rules/correctness-binary-trailing-zero-ignored.md) `silentscan/correctness/binary-trailing-zero-ignored`<br>Binary equality comparisons ignore trailing 0x00 bytes, so values like 0x01 and 0x0100 (or 0x00 and 0x) compare equal (oracle-confirmed on SQL Server 2022 and 2025).
 - [BULK INSERT Skips Constraints](rules/correctness-bulk-insert-skips-constraints.md) `silentscan/correctness/bulk-insert-skips-constraints`<br>BULK INSERT does not check CHECK and FOREIGN KEY constraints unless CHECK\_CONSTRAINTS is given: rows that break them are loaded without error and the constraints are marked not trusted, which also stops the optimizer from using them - oracle-confirmed on SQL Server 2022 and 2025.
 - [BULK INSERT Skips Triggers](rules/correctness-bulk-insert-skips-triggers.md) `silentscan/correctness/bulk-insert-skips-triggers`<br>BULK INSERT without FIRE\_TRIGGERS loads a table that has an enabled insert trigger - the trigger is silently skipped (oracle-confirmed on SQL Server 2022 and 2025).
 - [Change Tracking Mask NULL Args](rules/correctness-change-tracking-mask-null-args.md) `silentscan/correctness/change-tracking-mask-null-args`<br>CHANGE\_TRACKING\_IS\_COLUMN\_IN\_MASK() returns non-NULL 0 when column\_id is NULL and non-NULL 1 when change\_columns is NULL (oracle-confirmed on SQL Server 2022 and 2025).
@@ -234,6 +235,7 @@ Queries that run without an error and return the wrong rows or values: NOT IN ov
 - [Try Parse Float Rejects Thousands](rules/correctness-try-parse-float-rejects-thousands.md) `silentscan/correctness/try-parse-float-rejects-thousands`<br>TRY\_PARSE() to FLOAT or REAL rejects thousands separators and silently returns NULL (oracle-confirmed on SQL Server 2022 and 2025).
 - [Try Parse Int Zero Fraction](rules/correctness-try-parse-int-zero-fraction.md) `silentscan/correctness/try-parse-int-zero-fraction`<br>TRY\_PARSE() to an integer type accepts trailing zero decimals such as '1.0' unlike TRY\_CAST/TRY\_CONVERT (oracle-confirmed on SQL Server 2022 and 2025).
 - [Try Parse Time Defaults Today](rules/correctness-try-parse-time-defaults-today.md) `silentscan/correctness/try-parse-time-defaults-today`<br>PARSE() or TRY\_PARSE() on a time-only or month-day-only string defaults the missing date to today's server OS date instead of 1900-01-01 (oracle-confirmed on SQL Server 2022 and 2025).
+- [Unicode Surrogate Split](rules/correctness-unicode-surrogate-split.md) `silentscan/correctness/unicode-surrogate-split`<br>UNICODE(), LEFT(), RIGHT(), and SUBSTRING() operate on UTF-16 code units under non-\_SC collations, splitting supplementary characters into lone surrogate halves (oracle-confirmed on SQL Server 2022 and 2025).
 - [Verifysigned NULL Returns Zero](rules/correctness-verifysigned-null-returns-zero.md) `silentscan/correctness/verifysigned-null-returns-zero`<br>VERIFYSIGNEDBYCERT() and VERIFYSIGNEDBYASYMKEY() return 0 instead of NULL when the first argument is non-NULL and clear\_text or signature is NULL (oracle-confirmed on SQL Server 2022 and 2025).
 - [Weightless Literal Matches Empty String](rules/correctness-weightless-literal-matches-empty-string.md) `silentscan/correctness/weightless-literal-matches-empty-string`<br>A column whose collation is not binary is compared with =, &lt;&gt;, IN, BETWEEN or LIKE against an N'...' literal that contains a character the collation version gives no sort weight, so the engine skips it.
 - [XML Exist NULL Polarity](rules/correctness-xml-exist-null-polarity.md) `silentscan/correctness/xml-exist-null-polarity`<br>A nullable xml column is tested with .exist(...) = 0 or .exist(...) &lt;&gt; 1.

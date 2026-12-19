@@ -353,7 +353,11 @@ public static partial class ControlFlowRiskScanner
 
         private TSqlBatch? _batch;
 
-        public void OnEnterLeftFunctionCall(LeftFunctionCall node, ModuleWalker walker) => InspectTrailingSpaceSeparator(node, walker);
+        public void OnEnterLeftFunctionCall(LeftFunctionCall node, ModuleWalker walker)
+        {
+            InspectTrailingSpaceSeparator(node, walker);
+            InspectUnicodeSurrogateSplit(node, node.Parameters, walker);
+        }
 
         private void InspectUnistrOutOfRangeCodePoint(FunctionCall node, ModuleWalker walker)
         {

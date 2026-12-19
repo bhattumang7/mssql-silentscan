@@ -288,6 +288,12 @@ public static partial class ControlFlowRiskScanner
                     node,
                     "CAST(NULL AS NVARCHAR(MAX))");
             }
+            else if (name is not null
+                && (name.Equals("UNICODE", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("SUBSTRING", StringComparison.OrdinalIgnoreCase)))
+            {
+                InspectUnicodeSurrogateSplit(node, node.Parameters, walker);
+            }
         }
 
         private bool IsTypedNullOfCategory(ScalarExpression expression, SqlTypeCategory category) =>
@@ -346,6 +352,115 @@ public static partial class ControlFlowRiskScanner
                 walker,
                 node.Text,
                 $"CAST({GlobalReadAfterResetDetector.TextOf(node.Text, node.Text)} AS NVARCHAR(MAX))");
+        }
+
+        public void OnEnterRightFunctionCall(RightFunctionCall node, ModuleWalker walker) =>
+            InspectUnicodeSurrogateSplit(node, node.Parameters, walker);
+
+        private void InspectUnicodeSurrogateSplit(TSqlFragment node, IList<ScalarExpression> parameters, ModuleWalker walker)
+        {
+            if (parameters.Count == 0)
+            {
+                return;
+            }
+
+            if (UnwrapParens(parameters[0]) is not StringLiteral { IsNational: true } literal
+                || !HasSurrogatePair(literal.Value)
+                || (literal.Collation?.Value ?? catalog.DefaultCollation?.Name) is not { Length: > 0 } collationName)
+            {
+                return;
+            }
+
+            var collation = new Collation(collationName);
+            if (collation.UnicodeSliceFactor >= 2)
+            {
+                return;
+            }
+
+            var originalText = GlobalReadAfterResetDetector.TextOf(node, node);
+            var targetLiteral = $"N'{literal.Value.Replace("'", "''", StringComparison.Ordinal)}' COLLATE Latin1_General_100_CI_AS_SC";
+            var targetText = literal.Collation is not null
+                ? originalText.Replace(collationName, "Latin1_General_100_CI_AS_SC", StringComparison.OrdinalIgnoreCase)
+                : originalText.Replace(GlobalReadAfterResetDetector.TextOf(parameters[0], parameters[0]), targetLiteral, StringComparison.Ordinal);
+            EmitRewritable(
+                ControlFlowRiskFindingKind.UnicodeSurrogateSplit,
+                node,
+                "Non-_SC collation operates on UTF-16 code units and splits supplementary characters into lone surrogates.",
+                walker,
+                node,
+                targetText);
+        }
+
+        private static bool HasSurrogatePair(string text)
+        {
+            for (var i = 0; i + 1 < text.Length; i++)
+            {
+                if (char.IsHighSurrogate(text[i]) && char.IsLowSurrogate(text[i + 1]))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        public void OnEnterBooleanComparisonExpressionScope(BooleanComparisonExpression node, ModuleWalker walker)
+        {
+            if (node.ComparisonType is not (BooleanComparisonType.Equals or BooleanComparisonType.NotEqualToBrackets or BooleanComparisonType.NotEqualToExclamation))
+            {
+                return;
+            }
+
+            if (UnwrapParens(node.FirstExpression) is not BinaryLiteral left
+                || UnwrapParens(node.SecondExpression) is not BinaryLiteral right)
+            {
+                return;
+            }
+
+            var leftBytes = NormalizeHexBytes(left.Value);
+            var rightBytes = NormalizeHexBytes(right.Value);
+            if (leftBytes.Length == rightBytes.Length
+                || !TrimTrailingZeroBytes(leftBytes).SequenceEqual(TrimTrailingZeroBytes(rightBytes)))
+            {
+                return;
+            }
+
+            var leftText = GlobalReadAfterResetDetector.TextOf(node.FirstExpression, node.FirstExpression);
+            var rightText = GlobalReadAfterResetDetector.TextOf(node.SecondExpression, node.SecondExpression);
+            var original = GlobalReadAfterResetDetector.TextOf(node, node);
+            var replacement = node.ComparisonType == BooleanComparisonType.Equals
+                ? $"({original} AND DATALENGTH({leftText}) = DATALENGTH({rightText}))"
+                : $"({original} OR DATALENGTH({leftText}) <> DATALENGTH({rightText}))";
+            EmitRewritable(
+                ControlFlowRiskFindingKind.BinaryTrailingZeroIgnored,
+                node,
+                "Binary comparison ignores trailing 0x00 bytes, treating values of different lengths as equal.",
+                walker,
+                node,
+                replacement);
+        }
+
+        private static byte[] NormalizeHexBytes(string hexLiteral)
+        {
+            var span = hexLiteral.AsSpan(2);
+            if (span.Length == 0)
+            {
+                return [];
+            }
+
+            var padded = span.Length % 2 == 1 ? "0" + span.ToString() : span.ToString();
+            return Convert.FromHexString(padded);
+        }
+
+        private static ReadOnlySpan<byte> TrimTrailingZeroBytes(byte[] bytes)
+        {
+            var end = bytes.Length;
+            while (end > 0 && bytes[end - 1] == 0)
+            {
+                end--;
+            }
+
+            return bytes.AsSpan(0, end);
         }
 
         private static bool IsNonIntegerNumericLiteral(ScalarExpression expression, out string literalText)
