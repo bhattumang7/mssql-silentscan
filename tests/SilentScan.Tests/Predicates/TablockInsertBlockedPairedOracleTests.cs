@@ -39,6 +39,7 @@ public sealed class TablockInsertBlockedPairedOracleTests : RuleOracle
     [
         new(Indexed, Setup + "\nCREATE INDEX IH ON dbo.H (Id);\nGO\n", Insert),
         new(SelfRead, Setup + "\nINSERT INTO dbo.H SELECT Id, Grp, P FROM dbo.Big;\nGO\nUPDATE STATISTICS dbo.H WITH FULLSCAN;\nGO\n", "INSERT INTO dbo.H WITH (TABLOCK) SELECT a.Id, a.Grp, a.P FROM dbo.H AS a JOIN dbo.Big AS b ON a.Id = b.Id + 0;"),
+        new("tablock-insert-into-a-ledger-heap", Setup.Replace("P CHAR(50) NOT NULL);", "P CHAR(50) NOT NULL) WITH (LEDGER = ON (APPEND_ONLY = ON));", StringComparison.Ordinal), Insert),
         new(Triggered, Setup + "\nCREATE TRIGGER dbo.TrH ON dbo.H AFTER INSERT AS BEGIN SET NOCOUNT ON; END;\nGO\n", Insert),
     ];
 

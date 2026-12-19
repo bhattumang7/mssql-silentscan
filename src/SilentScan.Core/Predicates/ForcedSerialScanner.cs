@@ -187,10 +187,10 @@ public static class ForcedSerialScanner
             var level = ModelOf(node, procScope).OptimizerLevelAtLeast(FirstCompatibilityLevelWithParallelInsert);
             ForcedSerialFindingKind? kind = level switch
             {
-                Knowledge.No when !hasTrigger && !table.Indexes.Any(i => !i.IsDisabled && !(i.IsClustered && i.IsColumnstore)) =>
+                Knowledge.No when !hasTrigger && !table.IsLedger && !table.Indexes.Any(i => !i.IsDisabled && !(i.IsClustered && i.IsColumnstore)) =>
                     ForcedSerialFindingKind.InsertBelowParallelInsertLevel,
                 Knowledge.Yes when !table.Indexes.Any(i => i.IsClustered && !i.IsDisabled)
-                    && (hasTrigger || ReadsTarget(node, table.QualifiedName) || table.Indexes.Any(i => !i.IsDisabled && !i.IsClustered && !i.IsColumnstore)) =>
+                    && (hasTrigger || table.IsLedger || ReadsTarget(node, table.QualifiedName) || table.Indexes.Any(i => !i.IsDisabled && !i.IsClustered && !i.IsColumnstore)) =>
                     ForcedSerialFindingKind.TablockInsertBlocked,
                 _ => null,
             };
