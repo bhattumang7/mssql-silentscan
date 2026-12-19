@@ -1777,10 +1777,7 @@ public static partial class ControlFlowRiskScanner
                         or SqlDataTypeOption.Binary or SqlDataTypeOption.VarBinary,
                 } target
                 || TypeOf(source, walker) is not { } sourceType
-                || !(target.SqlDataTypeOption is SqlDataTypeOption.Binary or SqlDataTypeOption.VarBinary
-                    ? sourceType.Category is SqlTypeCategory.Binary or SqlTypeCategory.VarBinary
-                    : sourceType.IsStringFamily)
-                || !(sourceType.IsMax || sourceType.Length > UnsizedConversionLength))
+                || !OutgrowsUnsizedTarget(sourceType, target.SqlDataTypeOption))
             {
                 return;
             }
@@ -1804,6 +1801,17 @@ public static partial class ControlFlowRiskScanner
                 FragmentOffsetInModule: walker.OffsetInCurrentModule(node),
                 ReplacementFragmentText: $"CAST({widened} AS {full})",
                 BaselineFragmentText: $"CAST({call} AS {full})"));
+        }
+
+        private static bool OutgrowsUnsizedTarget(SqlType source, SqlDataTypeOption target)
+        {
+            var isBinarySource = source.Category is SqlTypeCategory.Binary or SqlTypeCategory.VarBinary;
+            var bytesPerCharacter = target is SqlDataTypeOption.NChar or SqlDataTypeOption.NVarChar ? 2 : 1;
+            var accepted = target is SqlDataTypeOption.Binary or SqlDataTypeOption.VarBinary
+                ? isBinarySource
+                : isBinarySource || source.IsStringFamily;
+            return accepted
+                && (source.IsMax || source.Length > UnsizedConversionLength * (isBinarySource && target is not (SqlDataTypeOption.Binary or SqlDataTypeOption.VarBinary) ? bytesPerCharacter : 1));
         }
 
         private void InspectUnsizedDecimalConversion(

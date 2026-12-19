@@ -24,6 +24,9 @@ public sealed class UnsizedCastCutsTextPairedOracleTests : RuleOracle
         new("cast-of-a-long-binary-to-unsized-varbinary",
             "CREATE TABLE dbo.T (B VARBINARY(100) NOT NULL);\nGO\nINSERT INTO dbo.T (B) VALUES (CAST(REPLICATE('a', 40) AS VARBINARY(100)));\nGO\nCREATE PROCEDURE dbo.P AS BEGIN\nSELECT CAST(B AS VARBINARY) AS V FROM dbo.T;\nEND\nGO\n",
             Statement),
+        new("cast-of-a-long-binary-to-unsized-varchar",
+            "CREATE TABLE dbo.T (B VARBINARY(100) NOT NULL);\nGO\nINSERT INTO dbo.T (B) VALUES (CAST(REPLICATE('a', 40) AS VARBINARY(100)));\nGO\nCREATE PROCEDURE dbo.P AS BEGIN\nSELECT CAST(B AS VARCHAR) AS V FROM dbo.T;\nEND\nGO\n",
+            Statement, "cast-of-a-long-binary-to-unsized-varbinary"),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
