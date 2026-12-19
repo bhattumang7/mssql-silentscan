@@ -19,6 +19,7 @@ public static class SarifRuleCatalog
     public const string WriteLossLikeRangeRuleId = FindingRuleIds.WriteLossLikeRangeRuleId;
     public const string WriteLossStrOutputRuleId = FindingRuleIds.WriteLossStrOutputRuleId;
     public const string WriteLossPercentileContRoundingRuleId = FindingRuleIds.WriteLossPercentileContRoundingRuleId;
+    public const string WriteLossProductScaleRuleId = FindingRuleIds.WriteLossProductScaleRuleId;
     public const string WriteLossFormatMinutesRuleId = FindingRuleIds.WriteLossFormatMinutesRuleId;
     public const string WriteLossFormatMessageRuleId = FindingRuleIds.WriteLossFormatMessageRuleId;
     public const string WriteLossJsonValueNullRuleId = FindingRuleIds.WriteLossJsonValueNullRuleId;

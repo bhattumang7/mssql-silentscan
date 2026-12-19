@@ -34,6 +34,8 @@ public enum WriteLossKind
 
     PercentileContRounding,
 
+    ProductScaleNarrowing,
+
     FormatMinutesAsMonth,
 
     FormatMessageTruncation,

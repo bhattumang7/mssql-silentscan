@@ -38,6 +38,7 @@ public static class RuleDocCatalog
         [WriteLoss.LikeRange.RuleId] = WriteLoss.LikeRange.Content,
         [WriteLoss.StrOutput.RuleId] = WriteLoss.StrOutput.Content,
         [WriteLoss.PercentileContRounding.RuleId] = WriteLoss.PercentileContRounding.Content,
+        [WriteLoss.ProductScale.RuleId] = WriteLoss.ProductScale.Content,
         [WriteLoss.FormatMinutes.RuleId] = WriteLoss.FormatMinutes.Content,
         [WriteLoss.FormatMessageCut.RuleId] = WriteLoss.FormatMessageCut.Content,
         [WriteLoss.JsonValueNull.RuleId] = WriteLoss.JsonValueNull.Content,

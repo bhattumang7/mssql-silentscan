@@ -859,6 +859,9 @@ public static class TypedPredicateExtractor
                 case "PATINDEX" when node.Parameters.Count == 2:
                     CheckPatternRange(node.Parameters[1], node.Parameters[0], node, walker);
                     break;
+                case "PRODUCT" when node.Parameters.Count == 1:
+                    CheckProduct(node.Parameters[0], node, walker);
+                    break;
                 case "STR" when node.Parameters.Count > 0:
                     CheckStr(node, walker);
                     break;
@@ -1294,6 +1297,15 @@ public static class TypedPredicateExtractor
                 && Rules.SilentBuiltinConditions.StrCanLoseDigits(sourceType, length, decimalDigits))
             {
                 AddFunctionArgumentFinding(name, WriteLossKind.StrOutputLoss, new SqlType(SqlTypeCategory.VarChar, length ?? 10), sourceType, node);
+            }
+        }
+
+        private void CheckProduct(ScalarExpression factor, FunctionCall node, ModuleWalker walker)
+        {
+            if (ReferencedName(factor) is { } name
+                && OperandType(ResolveOperand(factor, walker.CurrentScopeChain(), walker)) is { Category: SqlTypeCategory.Decimal, Scale: > 6 } sourceType)
+            {
+                AddFunctionArgumentFinding(name, WriteLossKind.ProductScaleNarrowing, new SqlType(SqlTypeCategory.Decimal, Precision: 38, Scale: 6), sourceType, node);
             }
         }
 

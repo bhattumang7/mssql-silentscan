@@ -13,7 +13,7 @@ public sealed class WriteLossLikeRangeVerifier : RuleVerifier<WriteLossFinding>
         var predicate = VerifierRegex.Create(
             @"(?<![\w@])(\[?" + Regex.Escape(finding.ColumnName) + @"\]?\s+(?:NOT\s+)?LIKE\s+N?'(?:[^']|'')*')", RegexOptions.IgnoreCase);
         var position = VerifierRegex.Create(
-            @"(\bPATINDEX\s*\(\s*N?'(?:[^']|'')*'\s*,\s*(?:\[?\w+\]?\.)*\[?" + Regex.Escape(finding.ColumnName) + @"\]?)(?=\s*\))", RegexOptions.IgnoreCase);
+            @"(\bPATINDEX\s*\(\s*N?'(?:[^']|'')*'\s*,\s*(?:\[?\w+\]?\.)*\[?" + Regex.Escape(finding.ColumnName) + @"\]?)\s*\)", RegexOptions.IgnoreCase);
         return RewrittenModuleProbe.Describe(
             finding.SourcePath,
             definition => position.Replace(predicate.Replace(definition, "$1 COLLATE Latin1_General_BIN2"), "$1 COLLATE Latin1_General_BIN2"));
@@ -56,5 +56,17 @@ public sealed class WriteLossPercentileContRoundingVerifier : RuleVerifier<Write
         var call = VerifierRegex.Create(
             @"\bPERCENTILE_CONT(?=\s*\([^)]*\)\s*WITHIN\s+GROUP\s*\(\s*ORDER\s+BY\s+(?:\[?\w+\]?\.)*\[?" + Regex.Escape(finding.ColumnName) + @"\]?[\s)])", RegexOptions.IgnoreCase);
         return RewrittenModuleProbe.Describe(finding.SourcePath, definition => call.Replace(definition, "PERCENTILE_DISC"));
+    }
+}
+
+public sealed class WriteLossProductScaleVerifier : RuleVerifier<WriteLossFinding>
+{
+    public override string RuleId => FindingRuleIds.WriteLossProductScaleRuleId;
+
+    protected override Perturbation Describe(WriteLossFinding finding)
+    {
+        var call = VerifierRegex.Create(
+            @"(\bPRODUCT\s*\(\s*)((?:\[?\w+\]?\.)*\[?" + Regex.Escape(finding.ColumnName) + @"\]?)\s*\)", RegexOptions.IgnoreCase);
+        return RewrittenModuleProbe.Describe(finding.SourcePath, definition => call.Replace(definition, "CAST($1CAST($2 AS FLOAT)) AS DECIMAL(38,6))"));
     }
 }
