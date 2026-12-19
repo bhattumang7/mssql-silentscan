@@ -7,13 +7,13 @@ description: "Every SilentScan rule for SQL Server / T-SQL in 10 families: what 
 
 # SilentScan rules
 
-302 rules. 267 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
+303 rules. 268 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
 
 - [Conversions &amp; silent write loss](#conversions) (67)
 - [Sargability &amp; index shape](#sargability) (23)
 - [Silently wrong results](#wrong-results) (92)
 - [Predicates &amp; parameters](#predicates) (15)
-- [Plan shape &amp; parallelism](#plan-shape) (34)
+- [Plan shape &amp; parallelism](#plan-shape) (35)
 - [Control flow &amp; transactions](#control-flow) (9)
 - [Dynamic SQL](#dynamic-sql) (4)
 - [Catalog, indexes &amp; settings](#catalog) (28)
@@ -294,7 +294,7 @@ Catch-all parameters, local variables and reassigned parameters the estimate can
 
 <a id="plan-shape"></a>
 
-## Plan shape &amp; parallelism (34 rules)
+## Plan shape &amp; parallelism (35 rules)
 
 Scalar UDFs that block inlining, table-valued functions used as row-count fences, forced-serial constructs, literals forced parameterization cannot replace, and CTEs re-run per reference.
 
@@ -319,6 +319,7 @@ Scalar UDFs that block inlining, table-valued functions used as row-count fences
 - [Nonparallelizable Intrinsic](rules/forced-serial-nonparallelizable-intrinsic.md) `silentscan/forced-serial/nonparallelizable-intrinsic`<br>One of a finite, oracle-confirmed list of intrinsic functions/globals (for example OBJECT\_ID, IDENT\_CURRENT, ENCRYPTBYKEY, the ERROR\_\* functions and @@TRANCOUNT, and SESSION\_CONTEXT below compatibility level 150) referenced inside a query with a real FROM clause forces that query's plan serial, confirmed as NonParallelPlanReason="NonParallelizableIntrinsicFunction".
 - [Output Returned To Client](rules/forced-serial-output-returned-to-client.md) `silentscan/forced-serial/output-returned-to-client`<br>An INSERT/UPDATE/DELETE/MERGE has an OUTPUT clause without INTO, so its rows are returned to the client - the engine forces that statement's own plan serial (effective MAXDOP 1), confirmed as NonParallelPlanReason="DMLQueryReturnsOutputToClient" in a real executed plan.
 - [Table Variable Modification](rules/forced-serial-table-variable-modification.md) `silentscan/forced-serial/table-variable-modification`<br>A DECLARE'd table variable is the write target of an INSERT/UPDATE/DELETE/MERGE, or the INTO target of an OUTPUT clause - the engine forces that one statement's own plan serial (effective MAXDOP 1), confirmed as NonParallelPlanReason="TableVariableTransactionsDoNotSupportParallelNestedTransaction" in a real executed plan.
+- [Tablock Insert Blocked](rules/forced-serial-tablock-insert-blocked.md) `silentscan/forced-serial/tablock-insert-blocked`<br>An INSERT ... SELECT that takes a table lock into a heap that has a nonclustered index or an enabled trigger - at compatibility level 130 or higher the insert still runs in a serial zone, although a bare heap inserts in parallel.
 - [Updating Writeback Variable](rules/forced-serial-updating-writeback-variable.md) `silentscan/forced-serial/updating-writeback-variable`<br>A SELECT over a joined row source assigns a variable from an expression that reads the same variable (SELECT @v = @v + x.n FROM x JOIN y ...) - the engine plans that statement serial, confirmed as NonParallelPlanReason="UpdatingWritebackVariable" in a real plan on SQL Server 2022 and 2025, while the same statement that does not read the variable it assigns can get a parallel plan.
 
 ### forced-parameterization

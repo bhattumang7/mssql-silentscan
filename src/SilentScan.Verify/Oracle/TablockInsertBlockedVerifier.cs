@@ -1,0 +1,46 @@
+using System.Text.RegularExpressions;
+using Microsoft.Data.SqlClient;
+using SilentScan.Core.Predicates;
+using SilentScan.Core.Rules;
+
+namespace SilentScan.Verify.Oracle;
+
+public sealed class TablockInsertBlockedVerifier : RuleVerifier<ForcedSerialFinding>
+{
+    private const string Hint = " OPTION (USE HINT('ENABLE_PARALLEL_PLAN_PREFERENCE'));";
+
+    public override string RuleId => FindingRuleIds.ForcedSerialTablockInsertBlockedRuleId;
+
+    protected override Perturbation Describe(ForcedSerialFinding finding)
+    {
+        var table = finding.DetailText ?? string.Empty;
+        bool Names(string statement) => statement.Replace("[", string.Empty, StringComparison.Ordinal).Replace("]", string.Empty, StringComparison.Ordinal).Contains(table, StringComparison.OrdinalIgnoreCase);
+        var tail = VerifierRegex.Create(@"\s*;?\s*$", RegexOptions.None);
+        string? Prefer(string statement) => !Names(statement) ? null : tail.Replace(statement, Hint, 1);
+        return new Perturbation(
+            [],
+            Difference.PlanChanged,
+            static (_, _, _) => Task.FromResult(0),
+            (connection, transaction, cancellationToken) => RemoveBlockersAsync(connection, transaction, table, cancellationToken),
+            static _ => false,
+            baselineStatement: Prefer,
+            options: new PerturbationOptions(AppliedStatement: Prefer, Claim: PlanClaims.InsertGainedParallelZone()));
+    }
+
+    private static async Task<int> RemoveBlockersAsync(
+        SqlConnection connection, SqlTransaction transaction, string table, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand(
+            """
+            DECLARE @sql nvarchar(max) = N'';
+            SELECT @sql += N'ALTER INDEX ' + QUOTENAME(i.name) + N' ON ' + @table + N' DISABLE;'
+            FROM sys.indexes AS i WHERE i.object_id = OBJECT_ID(@table) AND i.type = 2 AND i.is_disabled = 0;
+            SELECT @sql += N'DISABLE TRIGGER ALL ON ' + @table + N';'
+            WHERE EXISTS (SELECT 1 FROM sys.triggers AS t WHERE t.parent_id = OBJECT_ID(@table) AND t.is_disabled = 0);
+            EXEC sys.sp_executesql @sql;
+            SELECT LEN(@sql);
+            """, connection, transaction);
+        command.Parameters.AddWithValue("@table", table);
+        return (int)Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken), System.Globalization.CultureInfo.InvariantCulture);
+    }
+}

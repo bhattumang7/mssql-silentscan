@@ -1437,6 +1437,7 @@ public static class ReadableScanReportWriter
         ForcedSerialFindingKind.OutputReturnedToClient => "OUTPUT returned to client",
         ForcedSerialFindingKind.UpdatingWritebackVariable => "Variable assigned from itself",
         ForcedSerialFindingKind.InsertBelowParallelInsertLevel => "Serial INSERT below compatibility level 130",
+        ForcedSerialFindingKind.TablockInsertBlocked => "Serial INSERT despite TABLOCK",
         ForcedSerialFindingKind.IdentityIntoSerialInsert => "SELECT INTO with IDENTITY()",
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unhandled ForcedSerialFindingKind."),
     };

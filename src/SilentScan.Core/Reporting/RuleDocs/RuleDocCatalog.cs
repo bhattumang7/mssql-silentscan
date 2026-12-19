@@ -129,6 +129,7 @@ public static class RuleDocCatalog
         [ForcedSerial.OutputReturnedToClient.RuleId] = ForcedSerial.OutputReturnedToClient.Content,
         [ForcedSerial.UpdatingWritebackVariable.RuleId] = ForcedSerial.UpdatingWritebackVariable.Content,
         [ForcedSerial.InsertBelowParallelInsertLevel.RuleId] = ForcedSerial.InsertBelowParallelInsertLevel.Content,
+        [ForcedSerial.TablockInsertBlocked.RuleId] = ForcedSerial.TablockInsertBlocked.Content,
         [ForcedSerial.IdentityIntoSerialInsert.RuleId] = ForcedSerial.IdentityIntoSerialInsert.Content,
         [ForcedSerial.FastForwardCursor.RuleId] = ForcedSerial.FastForwardCursor.Content,
         [ForcedSerial.DynamicCursor.RuleId] = ForcedSerial.DynamicCursor.Content,

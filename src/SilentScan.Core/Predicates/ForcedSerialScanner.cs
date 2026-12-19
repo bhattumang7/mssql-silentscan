@@ -174,20 +174,33 @@ public static class ForcedSerialScanner
                     InsertSource: SelectInsertSource { Select: QuerySpecification { FromClause: not null } },
                 }
                 || !hints.Any(hint => hint.HintKind == TableHintKind.TabLock)
-                || ModelOf(node, procScope).OptimizerLevelAtLeast(FirstCompatibilityLevelWithParallelInsert) != Knowledge.No
                 || InStatementLimitedToOneDegree(node)
                 || node.InsertSpecification.OutputClause is not null
                 || node.InsertSpecification.OutputIntoClause is not null
                 || target.SchemaObject.BaseIdentifier.Value.StartsWith('#')
-                || catalog.Find(catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(target.SchemaObject))) is not { Kind: CatalogTableKind.Table } table
-                || table.Indexes.Any(i => !i.IsDisabled && !(i.IsClustered && i.IsColumnstore))
-                || catalog.TriggerEvents.Any(trigger => !trigger.IsDisabled && catalog.IdentifierComparer.Equals(trigger.TableQualifiedName, table.QualifiedName)))
+                || catalog.Find(catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(target.SchemaObject))) is not { Kind: CatalogTableKind.Table } table)
+            {
+                return;
+            }
+
+            var hasTrigger = catalog.TriggerEvents.Any(trigger => !trigger.IsDisabled && catalog.IdentifierComparer.Equals(trigger.TableQualifiedName, table.QualifiedName));
+            var level = ModelOf(node, procScope).OptimizerLevelAtLeast(FirstCompatibilityLevelWithParallelInsert);
+            ForcedSerialFindingKind? kind = level switch
+            {
+                Knowledge.No when !hasTrigger && !table.Indexes.Any(i => !i.IsDisabled && !(i.IsClustered && i.IsColumnstore)) =>
+                    ForcedSerialFindingKind.InsertBelowParallelInsertLevel,
+                Knowledge.Yes when !table.Indexes.Any(i => i.IsClustered && !i.IsDisabled)
+                    && (hasTrigger || table.Indexes.Any(i => !i.IsDisabled && !i.IsClustered && !i.IsColumnstore)) =>
+                    ForcedSerialFindingKind.TablockInsertBlocked,
+                _ => null,
+            };
+            if (kind is not { } found)
             {
                 return;
             }
 
             Findings.Add(new ForcedSerialFinding(
-                ForcedSerialFindingKind.InsertBelowParallelInsertLevel, sourcePath, sourcePath,
+                found, sourcePath, sourcePath,
                 node.StartLine, node.StartColumn, DetailText: Annotated(table.QualifiedName, node, procScope), Confidence: LevelConfidence(node, procScope)));
         }
 

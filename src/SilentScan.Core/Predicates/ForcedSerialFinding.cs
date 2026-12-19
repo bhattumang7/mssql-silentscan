@@ -19,6 +19,8 @@ public enum ForcedSerialFindingKind
     IdentityIntoSerialInsert,
 
     InsertBelowParallelInsertLevel,
+
+    TablockInsertBlocked,
 }
 
 public sealed record ForcedSerialFinding(

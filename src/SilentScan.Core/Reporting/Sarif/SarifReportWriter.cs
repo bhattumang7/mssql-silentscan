@@ -711,6 +711,8 @@ public static class SarifReportWriter
                 $"'{finding.ModuleQualifiedName}': this SELECT ... INTO computes IDENTITY() - the identity compute and the table insert run in a serial zone above the parallel part of the plan, where the same SELECT INTO without IDENTITY() inserts in parallel.",
             ForcedSerialFindingKind.InsertBelowParallelInsertLevel =>
                 $"'{finding.ModuleQualifiedName}': this INSERT ... SELECT with TABLOCK into a heap runs its insert in a serial zone at a compatibility level below 130, where level 130 or higher can insert in parallel.",
+            ForcedSerialFindingKind.TablockInsertBlocked =>
+                $"'{finding.ModuleQualifiedName}': this INSERT ... SELECT with TABLOCK into a heap stays in a serial zone because '{finding.DetailText}' has a nonclustered index or an enabled trigger.",
             ForcedSerialFindingKind.DynamicCursor =>
                 $"'{finding.ModuleQualifiedName}': cursor '{finding.DetailText}' is DYNAMIC - its own defining query plan is forced serial.",
             ForcedSerialFindingKind.FastForwardCursor =>
