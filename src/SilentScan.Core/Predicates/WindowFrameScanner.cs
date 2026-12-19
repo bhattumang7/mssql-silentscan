@@ -109,9 +109,9 @@ public static class WindowFrameScanner
             }
         }
 
-        private const int FirstSpilledPreceding = 9999;
+        private const int FirstSpilledSlidingPreceding = 9999;
 
-        private const int FirstSpilledFollowing = 10000;
+        private const int FirstSpilledOffset = 10000;
 
         private void InspectExplicitFrame(WindowFrameClause? frame, ModuleWalker walker)
         {
@@ -124,7 +124,7 @@ public static class WindowFrameScanner
             {
                 Add(WindowFrameFindingKind.ExplicitRangeFrame, frame, walker, "ROWS" + TextOf(frame)["RANGE".Length..]);
             }
-            else if (IsLarge(frame.Top) || (frame.Bottom is { } bottom && IsLarge(bottom)))
+            else if (SpillsBySize(frame))
             {
                 Add(WindowFrameFindingKind.LargeRowsFrame, frame, walker, "ROWS 1 PRECEDING");
             }
@@ -134,10 +134,31 @@ public static class WindowFrameScanner
             frame.Top.WindowDelimiterType == WindowDelimiterType.UnboundedPreceding
             && frame.Bottom?.WindowDelimiterType == WindowDelimiterType.UnboundedFollowing;
 
-        private static bool IsLarge(WindowDelimiter delimiter) =>
+        private static bool SpillsBySize(WindowFrameClause frame)
+        {
+            if (frame.Bottom?.WindowDelimiterType == WindowDelimiterType.UnboundedFollowing)
+            {
+                return OffsetOf(frame.Top) >= FirstSpilledOffset;
+            }
+
+            var upper = frame.Bottom;
+            if (upper is not null && OffsetOf(upper) >= FirstSpilledOffset
+                && (upper.WindowDelimiterType == WindowDelimiterType.ValueFollowing
+                    || frame.Top.WindowDelimiterType == WindowDelimiterType.UnboundedPreceding))
+            {
+                return true;
+            }
+
+            return frame.Top.WindowDelimiterType == WindowDelimiterType.ValuePreceding
+                && OffsetOf(frame.Top) >= FirstSpilledSlidingPreceding
+                && upper?.WindowDelimiterType is null or WindowDelimiterType.CurrentRow or WindowDelimiterType.ValueFollowing;
+        }
+
+        private static long OffsetOf(WindowDelimiter delimiter) =>
             delimiter.OffsetValue is IntegerLiteral literal
             && long.TryParse(literal.Value, System.Globalization.CultureInfo.InvariantCulture, out var offset)
-            && offset >= (delimiter.WindowDelimiterType == WindowDelimiterType.ValuePreceding ? FirstSpilledPreceding : FirstSpilledFollowing);
+                ? offset
+                : 0;
 
         private void Add(WindowFrameFindingKind kind, WindowFrameClause frame, ModuleWalker walker, string replacement) =>
             Findings.Add(new WindowFrameFinding(

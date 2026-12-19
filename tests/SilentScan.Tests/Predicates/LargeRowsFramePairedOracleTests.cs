@@ -20,11 +20,13 @@ public sealed class LargeRowsFramePairedOracleTests : RuleOracle
     protected override IReadOnlyList<OracleCase> FiringCases { get; } =
     [
         new(Fired, Module("ROWS 20000 PRECEDING"), Statement),
+        new("reversed-following-offset", Module("ROWS BETWEEN 10000 FOLLOWING AND UNBOUNDED FOLLOWING"), Statement, Fired),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
     [
         new(new("small-rows-frame", Module("ROWS 9998 PRECEDING"), Statement), Fired, OwnSetup: true),
+        new(new("reversed-preceding-offset-in-memory", Module("ROWS BETWEEN 9999 PRECEDING AND UNBOUNDED FOLLOWING"), Statement, "small-rows-frame"), Fired, OwnSetup: true),
     ];
 
     private static string Module(string frame) =>

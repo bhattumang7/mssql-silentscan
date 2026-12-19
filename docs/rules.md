@@ -355,7 +355,7 @@ Scalar UDFs that block inlining, table-valued functions used as row-count fences
 
 - [Explicit Range](rules/window-frame-explicit-range.md) `silentscan/window-frame/explicit-range`<br>A RANGE window frame makes the Window Spool keep its rows in a tempdb worktable instead of memory (confirmed on SQL Server 2025).
 - [Implicit Default Range](rules/window-frame-implicit-default-range.md) `silentscan/window-frame/implicit-default-range`<br>A window function's OVER clause has an ORDER BY but no explicit frame clause at all - T-SQL silently defaults this to RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW, oracle-confirmed to carry the identical measured cost as an explicit RANGE frame, invisible in the source text.
-- [Large Rows](rules/window-frame-large-rows.md) `silentscan/window-frame/large-rows`<br>A ROWS frame reaching 9999 or more rows back, or 10000 or more rows ahead, makes the Window Spool keep its rows in a tempdb worktable instead of memory (confirmed on SQL Server 2025).
+- [Large Rows](rules/window-frame-large-rows.md) `silentscan/window-frame/large-rows`<br>A ROWS frame that slides from 9999 or more rows back, or ends 10000 or more rows ahead, makes the Window Spool keep its rows in a tempdb worktable instead of memory (confirmed on SQL Server 2025).
 
 ### perf
 

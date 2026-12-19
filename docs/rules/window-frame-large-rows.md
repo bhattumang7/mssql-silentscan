@@ -1,6 +1,6 @@
 ---
 title: "Large Rows - SilentScan rules"
-description: "A ROWS frame reaching 9999 or more rows back, or 10000 or more rows ahead, makes the Window Spool keep its rows in a tempdb worktable instead of memory (confirmed on SQL Server 2025)."
+description: "A ROWS frame that slides from 9999 or more rows back, or ends 10000 or more rows ahead, makes the Window Spool keep its rows in a tempdb worktable instead of memory (confirmed on SQL Server 2025)."
 ---
 
 [SilentScan](../index.md) / [All rules](../rules.md) / [Plan shape &amp; parallelism](../rules.md#plan-shape)
@@ -13,7 +13,7 @@ A medium-confidence or low-confidence finding of this same rule links here too -
 
 ## Why is this an issue?
 
-A ROWS frame reaching 9999 or more rows back, or 10000 or more rows ahead, makes the Window Spool keep its rows in a tempdb worktable instead of memory (confirmed on SQL Server 2025). Fires when the offset reaches the limit. Never fires when the offset is below the limit.
+A ROWS frame that slides from 9999 or more rows back, or ends 10000 or more rows ahead, makes the Window Spool keep its rows in a tempdb worktable instead of memory (confirmed on SQL Server 2025). Fires when the offset reaches the limit. Never fires when the offset is below the limit.
 
 The Window Spool stays in memory only for short frames. A `ROWS` frame reaching 9999 or more rows back, or 10000 or more ahead, uses a tempdb worktable.
 
