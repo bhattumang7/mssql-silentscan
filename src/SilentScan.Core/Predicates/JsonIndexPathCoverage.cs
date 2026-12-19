@@ -139,6 +139,11 @@ internal static class JsonIndexPathCoverage
     public static bool Covers(CatalogIndex index, string queriedPath)
     {
         var queried = ParsePath(queriedPath);
+        if (queried.Strict)
+        {
+            return false;
+        }
+
         if (queried.Outcome == PathOutcome.Unknown)
         {
             return true;

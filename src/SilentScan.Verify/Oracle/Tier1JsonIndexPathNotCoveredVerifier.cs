@@ -1,3 +1,4 @@
+using Microsoft.Data.SqlClient;
 using SilentScan.Core.Predicates;
 using SilentScan.Core.Rules;
 
@@ -14,8 +15,11 @@ public sealed class Tier1JsonIndexPathNotCoveredVerifier : RuleVerifier<Sargabil
             return Perturbation.NotApplicable("The finding does not name a table and path the probe can address.");
         }
 
+        const string StrictMode = "strict ";
+        var strict = path.StartsWith(StrictMode, StringComparison.OrdinalIgnoreCase);
+        var served = strict ? path[StrictMode.Length..] : path;
         var tableLiteral = table.Table.Replace("'", "''", StringComparison.Ordinal);
-        var listed = path.Split('[')[0].Replace("'", "''''", StringComparison.Ordinal);
+        var listed = served.Split('[')[0].Replace("'", "''''", StringComparison.Ordinal);
         var columnLiteral = finding.ColumnName.Replace("'", "''", StringComparison.Ordinal);
         var rebuild = $"""
             DECLARE @statement NVARCHAR(MAX) = (
@@ -31,10 +35,30 @@ public sealed class Tier1JsonIndexPathNotCoveredVerifier : RuleVerifier<Sargabil
             [table.Touched],
             Difference.PlanChanged,
             static (_, _, _) => Task.FromResult(0),
-            (connection, transaction, cancellationToken) => TableAddress.ExecuteAsync(connection, transaction, rebuild, cancellationToken),
+            async (connection, transaction, cancellationToken) =>
+            {
+                var rebuilt = await TableAddress.ExecuteAsync(connection, transaction, rebuild, cancellationToken);
+                if (strict && await IsModuleAsync(connection, transaction, finding.SourcePath, cancellationToken))
+                {
+                    await ModuleRecompiler.RecompileAsync(
+                        connection, transaction, finding.SourcePath, string.Empty,
+                        definition => definition.Replace(path.Replace("'", "''", StringComparison.Ordinal), served, StringComparison.Ordinal),
+                        cancellationToken);
+                }
+
+                return rebuilt;
+            },
             static _ => false,
             options: new PerturbationOptions(
                 TouchesReadAfterCondition: true,
+                AppliedStatement: strict ? statement => statement.Replace(path.Replace("'", "''", StringComparison.Ordinal), served, StringComparison.Ordinal) : null,
                 Claim: PlanClaims.FullScanReplacedByTheProbeIndex(table.Touched.Name)));
+    }
+
+    private static async Task<bool> IsModuleAsync(SqlConnection connection, SqlTransaction transaction, string sourcePath, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand("SELECT CASE WHEN OBJECT_ID(@name) IS NULL THEN 0 ELSE 1 END;", connection, transaction);
+        command.Parameters.AddWithValue("@name", sourcePath);
+        return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken), System.Globalization.CultureInfo.InvariantCulture) == 1;
     }
 }
