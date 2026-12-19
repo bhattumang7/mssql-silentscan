@@ -1,6 +1,6 @@
 ---
 title: "Set Noexec Skips Rest Of Module - SilentScan rules"
-description: "SET NOEXEC ON in the top-level statements of a stored procedure makes the engine skip every statement that follows it until a SET NOEXEC OFF, with no error or message, and the skipped statements include data changes and result sets; the option reverts when the procedure ends (oracle-confirmed on SQL Server 2022 and 2025)."
+description: "SET FMTONLY ON also skips data changes."
 ---
 
 [SilentScan](../index.md) / [All rules](../rules.md) / [Silently wrong results](../rules.md#wrong-results)
@@ -13,7 +13,7 @@ A medium-confidence or low-confidence finding of this same rule links here too -
 
 ## Why is this an issue?
 
-SET NOEXEC ON in the top-level statements of a stored procedure makes the engine skip every statement that follows it until a SET NOEXEC OFF, with no error or message, and the skipped statements include data changes and result sets; the option reverts when the procedure ends (oracle-confirmed on SQL Server 2022 and 2025). Fires when a query follows the SET NOEXEC ON; a data change follows the SET NOEXEC ON; the SET NOEXEC ON sits in a plain BEGIN and END block; an assignment follows the SET NOEXEC ON; an EXEC of a string follows the SET NOEXEC ON. Never fires when SET NOEXEC OFF follows before the next statement; nothing follows the SET NOEXEC ON; only SET NOEXEC OFF is present; the SET NOEXEC ON runs only on one branch.
+SET FMTONLY ON also skips data changes. SET NOEXEC ON in the top-level statements of a stored procedure makes the engine skip every statement that follows it until a SET NOEXEC OFF, with no error or message, and the skipped statements include data changes and result sets; the option reverts when the procedure ends (oracle-confirmed on SQL Server 2022 and 2025). Fires when SET FMTONLY ON precedes a data change; a query follows the SET NOEXEC ON; a data change follows the SET NOEXEC ON; the SET NOEXEC ON sits in a plain BEGIN and END block; an assignment follows the SET NOEXEC ON; an EXEC of a string follows the SET NOEXEC ON. Never fires when SET NOEXEC OFF follows before the next statement; nothing follows the SET NOEXEC ON; only SET NOEXEC OFF is present; the SET NOEXEC ON runs only on one branch.
 
 While SET NOEXEC is ON the engine compiles the statements that follow but does not run them. The only statement that still runs is the one that turns NOEXEC off. Inside a stored procedure every later statement is skipped without an error or a message, including data changes, result sets and variable assignments, and the option reverts when the procedure returns, so the caller continues as normal and nothing shows that part of the procedure never ran.
 

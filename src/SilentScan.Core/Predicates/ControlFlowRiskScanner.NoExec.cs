@@ -7,6 +7,8 @@ public static partial class ControlFlowRiskScanner
 {
     internal sealed partial class Rule
     {
+        private const SetOptions SkippingOptions = SetOptions.NoExec | SetOptions.FmtOnly;
+
         private void InspectNoExecOn(ProcedureStatementBodyBase node, ModuleWalker walker)
         {
             if (node is not ProcedureStatementBody { StatementList: { } list } || ContainsJumpOrLabel(list))
@@ -24,7 +26,7 @@ public static partial class ControlFlowRiskScanner
             var skippedStatements = 0;
             foreach (var statement in statements)
             {
-                if (statement is PredicateSetStatement setStatement && (setStatement.Options & SetOptions.NoExec) != 0)
+                if (statement is PredicateSetStatement setStatement && (setStatement.Options & SkippingOptions) != 0)
                 {
                     if (setStatement.IsOn)
                     {
@@ -105,14 +107,15 @@ public static partial class ControlFlowRiskScanner
                 return;
             }
 
+            var option = (noExecOn.Options & SetOptions.FmtOnly) != 0 ? "FMTONLY" : "NOEXEC";
             Findings.Add(new ControlFlowRiskFinding(
                 ControlFlowRiskFindingKind.NoExecSkipsRestOfModule,
                 CurrentModule(walker), sourcePath, noExecOn.StartLine, noExecOn.StartColumn,
-                "SET NOEXEC ON makes the engine skip every later statement of this procedure, with no error or message, until a SET NOEXEC OFF - data changes and result sets after it never run.",
+                $"SET {option} ON makes the engine skip the data changes of every later statement of this procedure, with no error or message, until a SET {option} OFF.",
                 FindingConfidence.High,
                 RewritableFragmentText: GlobalReadAfterResetDetector.TextOf(noExecOn, noExecOn),
                 FragmentOffsetInModule: walker.OffsetInCurrentModule(noExecOn),
-                ReplacementFragmentText: "SET NOEXEC OFF"));
+                ReplacementFragmentText: $"SET {option} OFF"));
         }
 
         private sealed class NoExecSetFinder : TSqlFragmentVisitor
@@ -121,7 +124,7 @@ public static partial class ControlFlowRiskScanner
 
             public override void ExplicitVisit(PredicateSetStatement node)
             {
-                if ((node.Options & SetOptions.NoExec) != 0)
+                if ((node.Options & SkippingOptions) != 0)
                 {
                     Found = true;
                 }
