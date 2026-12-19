@@ -157,6 +157,10 @@ public static class SarifRuleCatalog
     public const string ControlFlowRiskDateTimeFromPartsMsRoundingRuleId = FindingRuleIds.ControlFlowRiskDateTimeFromPartsMsRoundingRuleId;
     public const string ControlFlowRiskTryParseIntAcceptsZeroFractionRuleId = FindingRuleIds.ControlFlowRiskTryParseIntAcceptsZeroFractionRuleId;
     public const string ControlFlowRiskStrOutOfRangeReturnsNullRuleId = FindingRuleIds.ControlFlowRiskStrOutOfRangeReturnsNullRuleId;
+    public const string ControlFlowRiskBase64EncodeNullUrlSafeRuleId = FindingRuleIds.ControlFlowRiskBase64EncodeNullUrlSafeRuleId;
+    public const string ControlFlowRiskRegexpInstrNullOptionRuleId = FindingRuleIds.ControlFlowRiskRegexpInstrNullOptionRuleId;
+    public const string ControlFlowRiskDateBucketFractionalWidthRuleId = FindingRuleIds.ControlFlowRiskDateBucketFractionalWidthRuleId;
+    public const string ControlFlowRiskRoundFractionalFunctionRuleId = FindingRuleIds.ControlFlowRiskRoundFractionalFunctionRuleId;
     public const string ControlFlowRiskQuotenameInvalidQuoteReturnsNullRuleId = FindingRuleIds.ControlFlowRiskQuotenameInvalidQuoteReturnsNullRuleId;
     public const string ControlFlowRiskChangeTrackingMaskNullArgsRuleId = FindingRuleIds.ControlFlowRiskChangeTrackingMaskNullArgsRuleId;
     public const string ControlFlowRiskVerifySignedNullReturnsZeroRuleId = FindingRuleIds.ControlFlowRiskVerifySignedNullReturnsZeroRuleId;

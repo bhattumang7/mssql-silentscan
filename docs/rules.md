@@ -7,11 +7,11 @@ description: "Every SilentScan rule for SQL Server / T-SQL in 10 families: what 
 
 # SilentScan rules
 
-285 rules. 250 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
+289 rules. 254 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
 
 - [Conversions &amp; silent write loss](#conversions) (64)
 - [Sargability &amp; index shape](#sargability) (23)
-- [Silently wrong results](#wrong-results) (78)
+- [Silently wrong results](#wrong-results) (82)
 - [Predicates &amp; parameters](#predicates) (15)
 - [Plan shape &amp; parallelism](#plan-shape) (34)
 - [Control flow &amp; transactions](#control-flow) (9)
@@ -154,12 +154,13 @@ Function-wrapped columns, leading-wildcard LIKE, column arithmetic, composite-in
 
 <a id="wrong-results"></a>
 
-## Silently wrong results (78 rules)
+## Silently wrong results (82 rules)
 
 Queries that run without an error and return the wrong rows or values: NOT IN over a nullable subquery, a subquery column bound to the outer query, = NULL, an outer join collapsed by its own predicate.
 
 ### correctness
 
+- [Base64 Encode NULL Url Safe](rules/correctness-base64-encode-null-url-safe.md) `silentscan/correctness/base64-encode-null-url-safe`<br>BASE64\_ENCODE(expression, NULL) treats the NULL url\_safe flag as 0 and returns standard Base64 instead of NULL (oracle-confirmed on SQL Server 2025).
 - [Between End Of Period Boundary](rules/correctness-between-end-of-period-boundary.md) `silentscan/correctness/between-end-of-period-boundary`<br>The upper bound of a range on a date and time column stops short of the end of its last period - a BETWEEN, or a &gt;= / &lt;= pair, whose upper bound is a date with no time of day (a date-only literal or a DATE value) on a DATETIME, SMALLDATETIME, DATETIME2 or DATETIMEOFFSET column keeps only midnight of the last day, and a time-of-day literal with fewer fractional digits than the column leaves a gap before the next second.
 - [Bigint Round Length](rules/correctness-bigint-round-length.md) `silentscan/correctness/bigint-round-length`<br>ROUND of a BIGINT value to a length of -20 or lower.
 - [BULK INSERT Skips Constraints](rules/correctness-bulk-insert-skips-constraints.md) `silentscan/correctness/bulk-insert-skips-constraints`<br>BULK INSERT does not check CHECK and FOREIGN KEY constraints unless CHECK\_CONSTRAINTS is given: rows that break them are loaded without error and the constraints are marked not trusted, which also stops the optimizer from using them - oracle-confirmed on SQL Server 2022 and 2025.
@@ -171,6 +172,7 @@ Queries that run without an error and return the wrong rows or values: NOT IN ov
 - [Columns Updated Byte Order](rules/correctness-columns-updated-byte-order.md) `silentscan/correctness/columns-updated-byte-order`<br>COLUMNS\_UPDATED() returns a varbinary bitmask with columns 1 to 8 in its first byte, but a bitwise AND with an integer literal reads it as a big-endian integer.
 - [Convert NULL Style](rules/correctness-convert-null-style.md) `silentscan/correctness/convert-null-style`<br>CONVERT or TRY\_CONVERT is given a style that is NULL - the literal NULL, a procedure parameter, or a nullable column - for a conversion between numeric, bit, money, binary, uniqueidentifier, string-to-number or like date types.
 - [Cursor Loop Reads Another Fetch Status](rules/correctness-cursor-loop-reads-another-fetch-status.md) `silentscan/correctness/cursor-loop-reads-another-fetch-status`<br>@@FETCH\_STATUS is one value per session: when another cursor is fetched after the last FETCH of the cursor that drives a WHILE @@FETCH\_STATUS loop, the loop condition tests the other cursor.
+- [Date Bucket Fractional Width](rules/correctness-date-bucket-fractional-width.md) `silentscan/correctness/date-bucket-fractional-width`<br>DATE\_BUCKET(part, width, date, ...) silently truncates a fractional bucket width toward zero instead of rounding or raising an error (oracle-confirmed on SQL Server 2022 and 2025).
 - [Date To String Language](rules/correctness-date-to-string-language.md) `silentscan/correctness/date-to-string-language`<br>CONVERT or TRY\_CONVERT converts a date value to a character string using a style that formats month names (0, 6, 7, 9, 13, 100, 106, 107, 109 or 113).
 - [Datediff Datetimeoffset Counts Utc Boundaries](rules/correctness-datediff-datetimeoffset-counts-utc-boundaries.md) `silentscan/correctness/datediff-datetimeoffset-counts-utc-boundaries`<br>DATEDIFF or DATEDIFF\_BIG counts year, quarter, month, day of year, day, week and weekday boundaries between DATETIMEOFFSET values in UTC, while DATEPART, DATETRUNC and DATEADD work on the stored local parts, so an operand with a statically known non-zero offset can return a count that disagrees with its own local dates - for example 23:00 and 01:00 at -05:00 are on two local days and DATEDIFF(day) returns 0 (oracle-confirmed on SQL Server 2022 and 2025).
 - [Datetime Conversion Rounding](rules/correctness-datetime-conversion-rounding.md) `silentscan/correctness/datetime-conversion-rounding`<br>A DATETIME converted to an integer type, a DATETIME converted to DECIMAL with four or more decimals, MONEY or SMALLMONEY, a TIME converted to DATETIME, SMALLDATETIME, DATETIME2 or DATETIMEOFFSET close to midnight, or a FLOAT, REAL, DECIMAL, MONEY or SMALLMONEY value converted to DATETIME (explicitly, or by adding it to or subtracting it from a DATETIME).
@@ -204,7 +206,9 @@ Queries that run without an error and return the wrong rows or values: NOT IN ov
 - [Raiserror Low Severity Error Zero](rules/correctness-raiserror-low-severity-error-zero.md) `silentscan/correctness/raiserror-low-severity-error-zero`<br>RAISERROR with severity 10 or lower and no WITH SETERROR leaves @@ERROR at 0, so a later @@ERROR check sees success (oracle-confirmed on SQL Server 2022 and 2025).
 - [RAND Same For Every Row](rules/correctness-rand-same-for-every-row.md) `silentscan/correctness/rand-same-for-every-row`<br>RAND() with no argument, or one that does not change per row, is computed once per query, so ORDER BY RAND() does not shuffle and rows of a multi-row SELECT or UPDATE share one value (oracle-confirmed on SQL Server 2022 and 2025).
 - [RAND Seeded By Row Value](rules/correctness-rand-seeded-by-row-value.md) `silentscan/correctness/rand-seeded-by-row-value`<br>RAND seeded with an integer column or ROW\_NUMBER - nearby seeds give nearby results in the same order, so the values rise with the seed instead of being random (oracle-confirmed on SQL Server 2022 and 2025: RAND(1) to RAND(4) increase in equal small steps).
+- [REGEXP Instr NULL Option](rules/correctness-regexp-instr-null-option.md) `silentscan/correctness/regexp-instr-null-option`<br>REGEXP\_INSTR(..., NULL) treats the NULL return\_option argument as 0 and returns the match start position instead of NULL (oracle-confirmed on SQL Server 2025).
 - [Reverse Splits Surrogates](rules/correctness-reverse-splits-surrogates.md) `silentscan/correctness/reverse-splits-surrogates`<br>REVERSE() on NVARCHAR without an \_SC collation reverses UTF-16 code units individually, splitting surrogate pairs (oracle-confirmed on SQL Server 2022 and 2025).
+- [Round Fractional Function](rules/correctness-round-fractional-function.md) `silentscan/correctness/round-fractional-function`<br>ROUND(expression, length, function) silently truncates a fractional third argument toward zero, so values like 0.9 become 0 (round) instead of 1 (truncate) (oracle-confirmed on SQL Server 2022 and 2025).
 - [Round NULL Function Ignored](rules/correctness-round-null-function-ignored.md) `silentscan/correctness/round-null-function-ignored`<br>ROUND(expression, length, NULL) treats the NULL third argument as 0 and rounds instead of returning NULL (oracle-confirmed on SQL Server 2022 and 2025).
 - [SCOPE\_IDENTITY After Insert Without Identity](rules/correctness-scope-identity-after-insert-without-identity.md) `silentscan/correctness/scope-identity-after-insert-without-identity`<br>SCOPE\_IDENTITY is read after an INSERT into a table with no identity column or with an INSTEAD OF INSERT trigger - that insert generates no identity value in the current scope, so the read returns NULL instead of a key (oracle-confirmed on SQL Server 2022 and 2025).
 - [Set Noexec Skips Rest Of Module](rules/correctness-set-noexec-skips-rest-of-module.md) `silentscan/correctness/set-noexec-skips-rest-of-module`<br>SET NOEXEC ON in the top-level statements of a stored procedure makes the engine skip every statement that follows it until a SET NOEXEC OFF, with no error or message, and the skipped statements include data changes and result sets; the option reverts when the procedure ends (oracle-confirmed on SQL Server 2022 and 2025).

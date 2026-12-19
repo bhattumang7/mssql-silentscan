@@ -151,6 +151,69 @@ public static partial class ControlFlowRiskScanner
                     node,
                     "CAST(NULL AS FLOAT)");
             }
+            else if (name.Equals("ROUND", StringComparison.OrdinalIgnoreCase)
+                && node.Parameters.Count == 3
+                && IsNonIntegerNumericLiteral(node.Parameters[2], out var roundModeText))
+            {
+                EmitRewritable(
+                    ControlFlowRiskFindingKind.RoundFractionalFunction,
+                    node,
+                    $"ROUND() silently truncates the fractional third argument {roundModeText} toward zero.",
+                    walker,
+                    node.Parameters[2],
+                    $"CAST(ROUND(CAST({roundModeText} AS DECIMAL(38, 10)), 0) AS INT)");
+            }
+            else if (name.Equals("DATE_BUCKET", StringComparison.OrdinalIgnoreCase)
+                && node.Parameters.Count >= 3
+                && IsNonIntegerNumericLiteral(node.Parameters[1], out var bucketWidthText))
+            {
+                EmitRewritable(
+                    ControlFlowRiskFindingKind.DateBucketFractionalWidth,
+                    node,
+                    $"DATE_BUCKET() silently truncates the fractional bucket width {bucketWidthText} toward zero.",
+                    walker,
+                    node.Parameters[1],
+                    $"CAST(ROUND(CAST({bucketWidthText} AS DECIMAL(38, 10)), 0) AS INT)");
+            }
+            else if (name.Equals("BASE64_ENCODE", StringComparison.OrdinalIgnoreCase)
+                && node.Parameters.Count == 2
+                && UnwrapParens(node.Parameters[1]) is NullLiteral)
+            {
+                EmitRewritable(
+                    ControlFlowRiskFindingKind.Base64EncodeNullUrlSafe,
+                    node,
+                    "BASE64_ENCODE(expression, NULL) treats the NULL url_safe flag as 0 instead of returning NULL.",
+                    walker,
+                    node,
+                    "CAST(NULL AS VARCHAR(MAX))");
+            }
+            else if (name.Equals("REGEXP_INSTR", StringComparison.OrdinalIgnoreCase)
+                && node.Parameters.Count >= 5
+                && UnwrapParens(node.Parameters[4]) is NullLiteral)
+            {
+                EmitRewritable(
+                    ControlFlowRiskFindingKind.RegexpInstrNullOption,
+                    node,
+                    "REGEXP_INSTR(..., NULL) treats the NULL return_option argument as 0 instead of returning NULL.",
+                    walker,
+                    node,
+                    "CAST(NULL AS INT)");
+            }
+        }
+
+        private static bool IsNonIntegerNumericLiteral(ScalarExpression expression, out string literalText)
+        {
+            var unwrapped = UnwrapParens(expression);
+            if (unwrapped is NumericLiteral numeric
+                && decimal.TryParse(numeric.Value, NumberStyles.Number, CultureInfo.InvariantCulture, out var value)
+                && value != decimal.Truncate(value))
+            {
+                literalText = numeric.Value;
+                return true;
+            }
+
+            literalText = string.Empty;
+            return false;
         }
 
         private void InspectMoneyLiteralRounding(MoneyLiteral node, ModuleWalker walker)

@@ -222,4 +222,56 @@ internal static class PairedBuiltinRulesDocs
                 CompliantSql: "SELECT CAST(1.5 AS VARCHAR(8000));",
                 CompliantExplanation: "Formats the number instead of returning NULL."),
         ]);
+
+    public static RuleDocContent Base64EncodeNullUrlSafe { get; } = new(
+        WhyItMatters: "BASE64_ENCODE(expression, NULL) treats a NULL url_safe flag as 0 and returns standard Base64 instead of propagating NULL.",
+        HowToFixIt: "Guard NULL url_safe arguments with CASE WHEN arg IS NULL THEN NULL ELSE BASE64_ENCODE(...) END.",
+        Examples:
+        [
+            new RuleDocExample(
+                Title: "Base64EncodeNullUrlSafe",
+                NoncompliantSql: "SELECT BASE64_ENCODE(CAST('a' AS VARBINARY(10)), NULL);",
+                NoncompliantExplanation: "Returns standard Base64 instead of NULL.",
+                CompliantSql: "SELECT CASE WHEN NULL IS NULL THEN CAST(NULL AS VARCHAR(MAX)) ELSE BASE64_ENCODE(CAST('a' AS VARBINARY(10)), NULL) END;",
+                CompliantExplanation: "Preserves NULL semantics."),
+        ]);
+
+    public static RuleDocContent RegexpInstrNullOption { get; } = new(
+        WhyItMatters: "REGEXP_INSTR(..., NULL) treats a NULL return_option argument as 0 and returns the start position instead of propagating NULL.",
+        HowToFixIt: "Guard NULL return_option arguments with CASE WHEN arg IS NULL THEN NULL ELSE REGEXP_INSTR(...) END.",
+        Examples:
+        [
+            new RuleDocExample(
+                Title: "RegexpInstrNullOption",
+                NoncompliantSql: "SELECT REGEXP_INSTR('abc', 'b', 1, 1, NULL);",
+                NoncompliantExplanation: "Returns 2 instead of NULL.",
+                CompliantSql: "SELECT CASE WHEN NULL IS NULL THEN CAST(NULL AS INT) ELSE REGEXP_INSTR('abc', 'b', 1, 1, NULL) END;",
+                CompliantExplanation: "Preserves NULL semantics."),
+        ]);
+
+    public static RuleDocContent DateBucketFractionalWidth { get; } = new(
+        WhyItMatters: "DATE_BUCKET silently truncates a fractional bucket width toward zero, shifting bucket boundaries without raising an error.",
+        HowToFixIt: "Pass an integer bucket width or explicitly ROUND/CAST it.",
+        Examples:
+        [
+            new RuleDocExample(
+                Title: "DateBucketFractionalWidth",
+                NoncompliantSql: "SELECT DATE_BUCKET(day, 1.9, CAST('2025-01-06' AS DATE));",
+                NoncompliantExplanation: "Truncates 1.9 to 1 and returns 2025-01-06.",
+                CompliantSql: "SELECT DATE_BUCKET(day, CAST(ROUND(CAST(1.9 AS DECIMAL(38, 10)), 0) AS INT), CAST('2025-01-06' AS DATE));",
+                CompliantExplanation: "Rounds the width explicitly."),
+        ]);
+
+    public static RuleDocContent RoundFractionalFunction { get; } = new(
+        WhyItMatters: "ROUND(expression, length, function) silently truncates a fractional third argument toward zero, so values like 0.9 round instead of truncating.",
+        HowToFixIt: "Pass an integer 0 or 1 as the third argument of ROUND().",
+        Examples:
+        [
+            new RuleDocExample(
+                Title: "RoundFractionalFunction",
+                NoncompliantSql: "SELECT ROUND(12.39, 1, 0.9);",
+                NoncompliantExplanation: "Truncates 0.9 to 0 and rounds to 12.40.",
+                CompliantSql: "SELECT ROUND(12.39, 1, CAST(ROUND(CAST(0.9 AS DECIMAL(38, 10)), 0) AS INT));",
+                CompliantExplanation: "Rounds the mode flag explicitly."),
+        ]);
 }

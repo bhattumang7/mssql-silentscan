@@ -192,6 +192,10 @@ public static class FindingRuleIds
     public const string ControlFlowRiskDateTimeFromPartsMsRoundingRuleId = "silentscan/write-loss/datetimefromparts-ms-rounding";
     public const string ControlFlowRiskTryParseIntAcceptsZeroFractionRuleId = "silentscan/correctness/try-parse-int-zero-fraction";
     public const string ControlFlowRiskStrOutOfRangeReturnsNullRuleId = "silentscan/correctness/str-out-of-range-returns-null";
+    public const string ControlFlowRiskBase64EncodeNullUrlSafeRuleId = "silentscan/correctness/base64-encode-null-url-safe";
+    public const string ControlFlowRiskRegexpInstrNullOptionRuleId = "silentscan/correctness/regexp-instr-null-option";
+    public const string ControlFlowRiskDateBucketFractionalWidthRuleId = "silentscan/correctness/date-bucket-fractional-width";
+    public const string ControlFlowRiskRoundFractionalFunctionRuleId = "silentscan/correctness/round-fractional-function";
     public const string ControlFlowRiskQuotenameInvalidQuoteReturnsNullRuleId = "silentscan/correctness/quotename-invalid-quote-returns-null";
     public const string ControlFlowRiskChangeTrackingMaskNullArgsRuleId = "silentscan/correctness/change-tracking-mask-null-args";
     public const string ControlFlowRiskVerifySignedNullReturnsZeroRuleId = "silentscan/correctness/verifysigned-null-returns-zero";
@@ -490,6 +494,10 @@ public static class FindingRuleIds
         ControlFlowRiskFindingKind.DateTimeFromPartsMsRounding => ControlFlowRiskDateTimeFromPartsMsRoundingRuleId,
         ControlFlowRiskFindingKind.TryParseIntAcceptsZeroFraction => ControlFlowRiskTryParseIntAcceptsZeroFractionRuleId,
         ControlFlowRiskFindingKind.StrOutOfRangeReturnsNull => ControlFlowRiskStrOutOfRangeReturnsNullRuleId,
+        ControlFlowRiskFindingKind.Base64EncodeNullUrlSafe => ControlFlowRiskBase64EncodeNullUrlSafeRuleId,
+        ControlFlowRiskFindingKind.RegexpInstrNullOption => ControlFlowRiskRegexpInstrNullOptionRuleId,
+        ControlFlowRiskFindingKind.DateBucketFractionalWidth => ControlFlowRiskDateBucketFractionalWidthRuleId,
+        ControlFlowRiskFindingKind.RoundFractionalFunction => ControlFlowRiskRoundFractionalFunctionRuleId,
         ControlFlowRiskFindingKind.QuotenameInvalidQuoteReturnsNull => ControlFlowRiskQuotenameInvalidQuoteReturnsNullRuleId,
         ControlFlowRiskFindingKind.ChangeTrackingMaskNullArgs => ControlFlowRiskChangeTrackingMaskNullArgsRuleId,
         ControlFlowRiskFindingKind.VerifySignedNullReturnsZero => ControlFlowRiskVerifySignedNullReturnsZeroRuleId,
