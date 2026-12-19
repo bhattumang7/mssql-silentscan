@@ -671,6 +671,9 @@ public static partial class ControlFlowRiskScanner
                 case "RADIANS" or "DEGREES":
                     InspectIntegerAngle(node, node.FunctionName.Value, node.Parameters, walker);
                     break;
+                case "UPPER" or "LOWER" when node.CallTarget is null:
+                    InspectCaseChangeExpansion(node, walker);
+                    break;
                 case "CHOOSE":
                     InspectChoose(node, walker);
                     break;
@@ -1662,6 +1665,41 @@ public static partial class ControlFlowRiskScanner
                 FragmentOffsetInModule: walker.OffsetInCurrentModule(node),
                 ReplacementFragmentText: $"CAST({widened} AS FLOAT)",
                 BaselineFragmentText: $"CAST({call} AS FLOAT)"));
+        }
+
+        private const int MaxNonMaxStringBytes = 8000;
+
+        private void InspectCaseChangeExpansion(FunctionCall node, ModuleWalker walker)
+        {
+            if (node.Parameters is not [var argument]
+                || TypeOf(argument, walker) is not { IsNonUnicodeString: true, IsMax: false, Length: { } length, Collation: { IsUtf8: true } collation })
+            {
+                return;
+            }
+
+            var isTurkic = collation.Name.StartsWith("Turkish", StringComparison.OrdinalIgnoreCase)
+                || collation.Name.StartsWith("Azeri", StringComparison.OrdinalIgnoreCase);
+            var largestResult = isTurkic ? length * 2 : length * 3 / 2;
+            if (largestResult <= MaxNonMaxStringBytes)
+            {
+                return;
+            }
+
+            var functionName = node.FunctionName.Value.ToUpperInvariant();
+            var call = GlobalReadAfterResetDetector.TextOf(node, node);
+            var argumentText = GlobalReadAfterResetDetector.TextOf(argument, argument);
+            var widened = GlobalReadAfterResetDetector.TokenRun(node.ScriptTokenStream, node.FirstTokenIndex, argument.FirstTokenIndex - 1)
+                + $"CAST({argumentText} AS VARCHAR(MAX))"
+                + GlobalReadAfterResetDetector.TokenRun(node.ScriptTokenStream, argument.LastTokenIndex + 1, node.LastTokenIndex);
+            Findings.Add(new ControlFlowRiskFinding(
+                ControlFlowRiskFindingKind.CaseChangeUtf8ExpansionEmpties,
+                CurrentModule(walker), sourcePath, node.StartLine, node.StartColumn,
+                $"{functionName} of a non-MAX UTF-8 string returns an empty string, with no error, when changing case makes the text longer than 8000 bytes; this value can hold text that does so.",
+                FindingConfidence.Medium,
+                RewritableFragmentText: call,
+                FragmentOffsetInModule: walker.OffsetInCurrentModule(node),
+                ReplacementFragmentText: $"CAST({widened} AS VARCHAR(MAX))",
+                BaselineFragmentText: $"CAST({call} AS VARCHAR(MAX))"));
         }
 
         private void InspectChoose(FunctionCall node, ModuleWalker walker)

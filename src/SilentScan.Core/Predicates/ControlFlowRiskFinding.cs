@@ -34,6 +34,8 @@ public enum ControlFlowRiskFindingKind
 
     IntegerRadiansDegrees,
 
+    CaseChangeUtf8ExpansionEmpties,
+
     NonDeterministicOperandCopied,
 
     BranchTypeMergeLoss,

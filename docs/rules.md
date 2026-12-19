@@ -7,9 +7,9 @@ description: "Every SilentScan rule for SQL Server / T-SQL in 10 families: what 
 
 # SilentScan rules
 
-303 rules. 268 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
+304 rules. 269 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
 
-- [Conversions &amp; silent write loss](#conversions) (67)
+- [Conversions &amp; silent write loss](#conversions) (68)
 - [Sargability &amp; index shape](#sargability) (23)
 - [Silently wrong results](#wrong-results) (92)
 - [Predicates &amp; parameters](#predicates) (15)
@@ -22,7 +22,7 @@ description: "Every SilentScan rule for SQL Server / T-SQL in 10 families: what 
 
 <a id="conversions"></a>
 
-## Conversions &amp; silent write loss (67 rules)
+## Conversions &amp; silent write loss (68 rules)
 
 Which side of a comparison gets converted and whether the seek survives, plus assignments and built-ins that truncate, round, or drop a fraction or an offset with no error.
 
@@ -39,6 +39,7 @@ Which side of a comparison gets converted and whether the seek survives, plus as
 - [Binary CHECKSUM Ignored Argument](rules/write-loss-binary-checksum-ignored-argument.md) `silentscan/write-loss/binary-checksum-ignored-argument`<br>BINARY\_CHECKSUM is given an xml, text, ntext or image column - those types are skipped, so rows that differ only in them get the same checksum, with no error.
 - [Blank Text Converted To Default](rules/write-loss-blank-text-converted-to-default.md) `silentscan/write-loss/blank-text-converted-to-default`<br>A string literal that is empty or holds only spaces is assigned, inserted, converted or passed to an integer, BIT, REAL/FLOAT, MONEY/SMALLMONEY, or date and time target - the engine parses it as zero (1900-01-01 for date and time types, 00:00:00 for TIME) with no error, so a value that meant 'nothing' is stored as a real value.
 - [Branch Type MERGE](rules/write-loss-branch-type-merge.md) `silentscan/write-loss/branch-type-merge`<br>The branches of a CASE, COALESCE or IIF, or the arguments of GREATEST or LEAST, are merged into one result type by data type precedence, and a column branch loses data in that type: a decimal column of lower scale merged with a wide decimal column keeps only the smaller scale, an integer or wide decimal merged with float or real is rounded to binary precision, and a varchar longer than 4000 merged with an nvarchar is cut to nvarchar(4000) - oracle-confirmed on SQL Server 2022 and 2025: CASE over decimal(10,4) and decimal(38,0) columns returns 1 for 1.2345, and COALESCE of a varchar(8000) and an nvarchar(50) column keeps 4000 characters while ISNULL keeps them all.
+- [Case Change Utf8 Empties](rules/write-loss-case-change-utf8-empties.md) `silentscan/write-loss/case-change-utf8-empties`<br>UPPER or LOWER of a CHAR or VARCHAR value in a UTF-8 collation returns an empty string, with no error, when changing case makes the text longer than 8000 bytes (confirmed on SQL Server 2022 and 2025).
 - [Character Code Returns NULL](rules/write-loss-character-code-returns-null.md) `silentscan/write-loss/character-code-returns-null`<br>CHAR or NCHAR is given a literal code with no character - CHAR outside 0 to 255, or above 127 in a database with a UTF-8 default collation or on a lead byte of a double-byte default collation; NCHAR below 0 or above 1114111, or above 65535 where the database default collation has no supplementary characters - and silently returns NULL.
 - [Concatenation Truncation](rules/write-loss-concatenation-truncation.md) `silentscan/write-loss/concatenation-truncation`<br>Strings that are not MAX types are joined with +, CONCAT, CONCAT\_WS or STUFF, or repeated with REPLICATE, their declared lengths add up to more than 8000 characters (4000 for Unicode), and the result goes to a MAX target - the joined value is silently cut at that limit before it is assigned, however large the target is.
 - [Crypto NULL Overwrites Column](rules/write-loss-crypto-null-overwrites-column.md) `silentscan/write-loss/crypto-null-overwrites-column`<br>ENCRYPTBYKEY, ENCRYPTBYCERT, ENCRYPTBYASYMKEY, DECRYPTBYKEY, DECRYPTBYCERT, DECRYPTBYASYMKEY, SIGNBYCERT and SIGNBYASYMKEY return NULL instead of raising an error when the key is not open or the certificate is missing, so an UPDATE assigning the result to a nullable column overwrites the stored value with NULL (oracle-confirmed on SQL Server 2022 and 2025).

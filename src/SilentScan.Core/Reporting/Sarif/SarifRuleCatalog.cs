@@ -122,6 +122,7 @@ public static class SarifRuleCatalog
     public const string ControlFlowRiskChooseNondeterministicIndexRuleId = FindingRuleIds.ControlFlowRiskChooseNondeterministicIndexRuleId;
     public const string ControlFlowRiskDynamicSetHasNoEffectRuleId = FindingRuleIds.ControlFlowRiskDynamicSetHasNoEffectRuleId;
     public const string ControlFlowRiskIntegerRadiansDegreesRuleId = FindingRuleIds.ControlFlowRiskIntegerRadiansDegreesRuleId;
+    public const string ControlFlowRiskCaseChangeUtf8ExpansionEmptiesRuleId = FindingRuleIds.ControlFlowRiskCaseChangeUtf8ExpansionEmptiesRuleId;
     public const string ControlFlowRiskNonDeterministicOperandCopiedRuleId = FindingRuleIds.ControlFlowRiskNonDeterministicOperandCopiedRuleId;
     public const string ControlFlowRiskBranchTypeMergeLossRuleId = FindingRuleIds.ControlFlowRiskBranchTypeMergeLossRuleId;
     public const string ControlFlowRiskAggregateDecimalScaleCutRuleId = FindingRuleIds.ControlFlowRiskAggregateDecimalScaleCutRuleId;
