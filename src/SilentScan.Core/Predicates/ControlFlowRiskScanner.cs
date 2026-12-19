@@ -1641,7 +1641,7 @@ public static partial class ControlFlowRiskScanner
         {
             if (parameters is not [var argument]
                 || argument is IntegerLiteral { Value: "0" }
-                || TypeOf(argument, walker) is not { Category: SqlTypeCategory.TinyInt or SqlTypeCategory.SmallInt or SqlTypeCategory.Int or SqlTypeCategory.BigInt })
+                || TypeOf(argument, walker) is not { Category: SqlTypeCategory.TinyInt or SqlTypeCategory.SmallInt or SqlTypeCategory.Int or SqlTypeCategory.BigInt or SqlTypeCategory.Money or SqlTypeCategory.SmallMoney } argumentType)
             {
                 return;
             }
@@ -1654,7 +1654,9 @@ public static partial class ControlFlowRiskScanner
             Findings.Add(new ControlFlowRiskFinding(
                 ControlFlowRiskFindingKind.IntegerRadiansDegrees,
                 CurrentModule(walker), sourcePath, node.StartLine, node.StartColumn,
-                $"{functionName.ToUpperInvariant()} of an integer returns an integer, so the fractional part of the result is dropped.",
+                argumentType.Category is SqlTypeCategory.Money or SqlTypeCategory.SmallMoney
+                    ? $"{functionName.ToUpperInvariant()} of a money value returns money, so digits past four decimal places are dropped."
+                    : $"{functionName.ToUpperInvariant()} of an integer returns an integer, so the fractional part of the result is dropped.",
                 FindingConfidence.High,
                 RewritableFragmentText: call,
                 FragmentOffsetInModule: walker.OffsetInCurrentModule(node),

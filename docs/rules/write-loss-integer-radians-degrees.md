@@ -1,6 +1,6 @@
 ---
 title: "Integer Radians Degrees - SilentScan rules"
-description: "RADIANS or DEGREES with an integer column or integer literal argument returns an integer, silently dropping the fraction (oracle-confirmed on SQL Server 2022 and 2025: RADIANS(180) is 3, DEGREES(1) is 57, RADIANS(180e0) keeps 3.14159)."
+description: "RADIANS or DEGREES returns the type of its argument: an integer argument drops the whole fraction and a MONEY or SMALLMONEY argument keeps only four decimal places, with no error (oracle-confirmed on SQL Server 2022 and 2025: RADIANS(180) is 3, DEGREES(1) is 57, RADIANS of the MONEY value 45 is 0.7854)."
 ---
 
 [SilentScan](../index.md) / [All rules](../rules.md) / [Conversions &amp; silent write loss](../rules.md#conversions)
@@ -13,7 +13,7 @@ A medium-confidence or low-confidence finding of this same rule links here too -
 
 ## Why is this an issue?
 
-RADIANS or DEGREES with an integer column or integer literal argument returns an integer, silently dropping the fraction (oracle-confirmed on SQL Server 2022 and 2025: RADIANS(180) is 3, DEGREES(1) is 57, RADIANS(180e0) keeps 3.14159). Fires when RADIANS over an integer column; DEGREES over an integer column; RADIANS over an integer literal; radians of a negative literal; degrees of a tinyint column; radians of a smallint column; radians of a bigint column; radians of an integer expression; radians of an integer variable; degrees of a smallint variable. Never fires when a float argument keeps the fraction; radians of a decimal column; radians of an integer column cast to float; radians of a float variable; radians of an integer literal with a fraction.
+RADIANS or DEGREES returns the type of its argument: an integer argument drops the whole fraction and a MONEY or SMALLMONEY argument keeps only four decimal places, with no error (oracle-confirmed on SQL Server 2022 and 2025: RADIANS(180) is 3, DEGREES(1) is 57, RADIANS of the MONEY value 45 is 0.7854). Fires when RADIANS over an integer column; DEGREES over an integer column; RADIANS over an integer literal; radians of a negative literal; radians of a money column; degrees of a smallmoney column; degrees of a tinyint column; radians of a smallint column; radians of a bigint column; radians of an integer expression; radians of an integer variable; degrees of a smallint variable. Never fires when a float argument keeps the fraction; radians of a decimal column; radians of an integer column cast to float; radians of a float variable; radians of an integer literal with a fraction.
 
 `RADIANS` and `DEGREES` return the type of their argument, so an integer argument gives an integer result: `RADIANS(180)` is 3 and `DEGREES(1)` is 57. The fractional part is dropped without an error. A `FLOAT` or a decimal literal such as `180.0` keeps its fraction.
 
