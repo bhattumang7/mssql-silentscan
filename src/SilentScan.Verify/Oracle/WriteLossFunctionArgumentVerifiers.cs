@@ -17,7 +17,7 @@ public sealed class WriteLossLikeRangeVerifier : RuleVerifier<WriteLossFinding>
             @"(\bPATINDEX\s*\(\s*N?'(?:[^']|'')*'\s*,\s*(?:\[?\w+\]?\.)*\[?" + Regex.Escape(finding.ColumnName) + @"\]?)\s*\)", RegexOptions.IgnoreCase);
         return RewrittenModuleProbe.Describe(
             finding.SourcePath,
-            definition => position.Replace(predicate.Replace(definition, "$1 COLLATE Latin1_General_BIN2"), "$1 COLLATE Latin1_General_BIN2"));
+            definition => position.Replace(predicate.Replace(definition, "$1 COLLATE Latin1_General_BIN2"), "$1 COLLATE Latin1_General_BIN2)"));
     }
 }
 
