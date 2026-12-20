@@ -1439,6 +1439,7 @@ public static class ReadableScanReportWriter
         ForcedSerialFindingKind.InsertBelowParallelInsertLevel => "Serial INSERT below compatibility level 130",
         ForcedSerialFindingKind.TablockInsertBlocked => "Serial INSERT despite TABLOCK",
         ForcedSerialFindingKind.RowCountLimitForcesSerialInsert => "Serial insert under SET ROWCOUNT",
+        ForcedSerialFindingKind.TooManyColumnsForExchange => "Serial plan from too many columns",
         ForcedSerialFindingKind.JsonIndexUpdate => "Serial UPDATE of a JSON-indexed column",
         ForcedSerialFindingKind.IdentityIntoSerialInsert => "SELECT INTO with IDENTITY()",
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unhandled ForcedSerialFindingKind."),

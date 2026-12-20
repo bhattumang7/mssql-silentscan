@@ -251,6 +251,7 @@ public static class FindingRuleIds
     public const string ForcedSerialInsertBelowParallelInsertLevelRuleId = "silentscan/forced-serial/insert-below-parallel-insert-level";
     public const string ForcedSerialTablockInsertBlockedRuleId = "silentscan/forced-serial/tablock-insert-blocked";
     public const string ForcedSerialRowCountLimitForcesSerialInsertRuleId = "silentscan/forced-serial/set-rowcount-insert";
+    public const string ForcedSerialTooManyColumnsForExchangeRuleId = "silentscan/forced-serial/too-many-columns-for-exchange";
     public const string ForcedSerialJsonIndexUpdateRuleId = "silentscan/forced-serial/json-index-update";
     public const string ForcedSerialIdentityIntoSerialInsertRuleId = "silentscan/forced-serial/identity-into-serial-insert";
     public const string ForcedSerialFastForwardCursorRuleId ="silentscan/forced-serial/fast-forward-cursor";
@@ -476,6 +477,7 @@ public static class FindingRuleIds
         ForcedSerialFindingKind.InsertBelowParallelInsertLevel => ForcedSerialInsertBelowParallelInsertLevelRuleId,
         ForcedSerialFindingKind.TablockInsertBlocked => ForcedSerialTablockInsertBlockedRuleId,
         ForcedSerialFindingKind.RowCountLimitForcesSerialInsert => ForcedSerialRowCountLimitForcesSerialInsertRuleId,
+        ForcedSerialFindingKind.TooManyColumnsForExchange => ForcedSerialTooManyColumnsForExchangeRuleId,
         ForcedSerialFindingKind.JsonIndexUpdate => ForcedSerialJsonIndexUpdateRuleId,
         ForcedSerialFindingKind.IdentityIntoSerialInsert => ForcedSerialIdentityIntoSerialInsertRuleId,
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unhandled ForcedSerialFindingKind."),

@@ -76,6 +76,8 @@ public sealed class PlanView(IReadOnlyList<XElement> statements)
     public bool AggregatesInsideTheScan() =>
         statements.SelectMany(s => s.DescendantsAndSelf()).Attributes("ActualLocallyAggregatedRows").Any(a => a.Value != "0");
 
+    public bool RunsInParallel() => Operators.Any(op => PhysicalOp(op) == "Parallelism");
+
     public double? TableFunctionEstimate(string function) =>
         Operators
             .Where(op => PhysicalOp(op) == "Table-valued function"

@@ -396,6 +396,78 @@ public static class ForcedSerialScanner
             }
         }
 
+        private const int LargestExchangedColumnCount = 2046;
+
+        private void InspectExchangeWidth(QuerySpecification node)
+        {
+            if (catalog is null
+                || node.OrderByClause is not { OrderByElements: var sorts }
+                || node.TopRowFilter is not null
+                || node.GroupByClause is not null
+                || node.UniqueRowFilter == UniqueRowFilter.Distinct
+                || node.FromClause is null
+                || InStatementLimitedToOneDegree(node))
+            {
+                return;
+            }
+
+            var tables = new List<(string Alias, CatalogTable Table)>();
+            if (!CollectTables(node.FromClause.TableReferences, tables))
+            {
+                return;
+            }
+
+            var crossing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var element in node.SelectElements)
+            {
+                if (element is SelectStarExpression star)
+                {
+                    var qualifier = star.Qualifier?.Identifiers[^1].Value;
+                    crossing.UnionWith(tables.Where(table => qualifier is null || catalog.IdentifierComparer.Equals(table.Alias, qualifier))
+                        .SelectMany(table => table.Table.Columns.Select(column => table.Alias + "." + column.Name)));
+                }
+                else if (element is SelectScalarExpression { Expression: ColumnReferenceExpression column })
+                {
+                    crossing.Add(Exchanged(column, tables));
+                }
+            }
+
+            crossing.UnionWith(sorts.Select(sort => sort.Expression).OfType<ColumnReferenceExpression>().Select(column => Exchanged(column, tables)));
+            if (crossing.Count <= LargestExchangedColumnCount)
+            {
+                return;
+            }
+
+            Findings.Add(new ForcedSerialFinding(
+                ForcedSerialFindingKind.TooManyColumnsForExchange, sourcePath, sourcePath,
+                node.StartLine, node.StartColumn, DetailText: crossing.Count.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        }
+
+        private bool CollectTables(IEnumerable<TableReference> references, List<(string Alias, CatalogTable Table)> tables) =>
+            references.All(reference => reference switch
+            {
+                QualifiedJoin join => CollectTables([join.FirstTableReference, join.SecondTableReference], tables),
+                NamedTableReference named when catalog!.Find(catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(named.SchemaObject))) is { } table =>
+                    AddTable(tables, named.Alias?.Value ?? named.SchemaObject.BaseIdentifier.Value, table),
+                _ => false,
+            });
+
+        private static bool AddTable(List<(string Alias, CatalogTable Table)> tables, string alias, CatalogTable table)
+        {
+            tables.Add((alias, table));
+            return true;
+        }
+
+        private string Exchanged(ColumnReferenceExpression column, List<(string Alias, CatalogTable Table)> tables)
+        {
+            var parts = column.MultiPartIdentifier.Identifiers;
+            var name = parts[^1].Value;
+            var alias = parts.Count > 1
+                ? parts[^2].Value
+                : tables.FirstOrDefault(table => table.Table.FindColumn(name, catalog!.IdentifierComparer) is not null).Alias;
+            return alias + "." + name;
+        }
+
         public void OnEnterQuerySpecificationScope(QuerySpecification node, ScopeChain scopeChain, ModuleWalker walker)
         {
             if (node.FromClause is { TableReferences: { Count: > 0 } refs }
@@ -418,6 +490,8 @@ public static class ForcedSerialScanner
                     }
                 }
             }
+
+            InspectExchangeWidth(node);
 
             if (node.FromClause is not null)
             {

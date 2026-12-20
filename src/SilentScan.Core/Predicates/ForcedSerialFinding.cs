@@ -22,6 +22,7 @@ public enum ForcedSerialFindingKind
 
     TablockInsertBlocked,
     RowCountLimitForcesSerialInsert,
+    TooManyColumnsForExchange,
 
     JsonIndexUpdate,
 }
