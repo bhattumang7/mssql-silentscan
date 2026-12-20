@@ -15,6 +15,7 @@ namespace SilentScan.Core.Predicates;
 public static partial class DynamicSqlPipeline
 {
     private const int MaxNestingDepth = 5;
+    private const int FirstEngineVersionThatKeepsTheJsonPathLiteral = 17;
 
     private static readonly IReadOnlyDictionary<string, SqlType?> NoDeclaredParameters = new Dictionary<string, SqlType?>();
 
@@ -695,7 +696,7 @@ public static partial class DynamicSqlPipeline
             && !(script.Scope.ProcScope is { } module && catalog.TryGetModuleUsesAnsiNulls(module, out var usesAnsiNulls) && !usesAnsiNulls);
         if (forcedApplies)
         {
-            DetectForcedParameterizationGaps(script, innerParseResult, placeholders, map, accumulator);
+            DetectForcedParameterizationGaps(catalog, script, innerParseResult, placeholders, map, accumulator);
         }
         else
         {
@@ -704,7 +705,7 @@ public static partial class DynamicSqlPipeline
     }
 
     private static void DetectForcedParameterizationGaps(
-        DynamicSqlScript script, SqlParseResult innerParseResult, IReadOnlyList<PlaceholderOccurrence>? placeholders,
+        DatabaseCatalog catalog, DynamicSqlScript script, SqlParseResult innerParseResult, IReadOnlyList<PlaceholderOccurrence>? placeholders,
         Func<int, int, SourceSpan> map, ResultAccumulator accumulator)
     {
         if (placeholders is not { Count: > 0 })
@@ -715,6 +716,12 @@ public static partial class DynamicSqlPipeline
         foreach (var finding in ForcedParameterizationScanner.ScanDynamicStatements(
                      innerParseResult, placeholders, script.Scope.ProcScope ?? script.CallSite.SourcePath, script.Confidence))
         {
+            if (finding.Kind == ForcedParameterizationFindingKind.JsonValuePathLiteral
+                && catalog.EngineMajorVersion < FirstEngineVersionThatKeepsTheJsonPathLiteral)
+            {
+                continue;
+            }
+
             var span = map(finding.Line, finding.Column);
             accumulator.ForcedParameterization.Add(finding with { SourcePath = span.SourcePath, Line = span.Line, Column = span.Column });
         }
