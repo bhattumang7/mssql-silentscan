@@ -737,6 +737,8 @@ public static class SarifReportWriter
                 $"'{finding.ModuleQualifiedName}': this INSERT ... SELECT with TABLOCK into a heap runs its insert in a serial zone at a compatibility level below 130, where level 130 or higher can insert in parallel.",
             ForcedSerialFindingKind.JsonIndexUpdate =>
                 $"'{finding.ModuleQualifiedName}': this UPDATE writes a column that has a JSON index ({finding.DetailText}) - the statement's plan is forced serial (NoParallelForJsonIndexUpdate).",
+            ForcedSerialFindingKind.SelfReferencingLobModification =>
+                $"The statement reads {finding.DetailText} while removing or rewriting its large object data, so it can only run serial.",
             ForcedSerialFindingKind.MemoryOptimizedModification =>
                 $"Modifying the memory-optimized table {finding.DetailText} keeps the whole statement serial, including the reads that feed it.",
             ForcedSerialFindingKind.TooManyColumnsForExchange =>

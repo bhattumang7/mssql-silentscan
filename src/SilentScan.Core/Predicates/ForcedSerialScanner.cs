@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 using SilentScan.Core.Catalog;
+using SilentScan.Core.TypeInference;
 using SilentScan.Core.Common;
 using SilentScan.Core.Lineage;
 using SilentScan.Core.Optimizer.Algebrizer;
@@ -562,6 +563,8 @@ public static class ForcedSerialScanner
                     spec.StartLine, spec.StartColumn, DetailText: optimized.QualifiedName));
             }
 
+            InspectSelfReferencingLobChange(spec, fromClause, with);
+
             var targetVariable = TableVariableName(WrittenSource(spec.Target, fromClause, with));
             var outputVariable = TableVariableName(spec.OutputIntoClause?.IntoTable);
             var variableName = targetVariable ?? outputVariable;
@@ -573,6 +576,50 @@ public static class ForcedSerialScanner
             Findings.Add(new ForcedSerialFinding(
                 ForcedSerialFindingKind.TableVariableModification, sourcePath, sourcePath,
                 spec.StartLine, spec.StartColumn, DetailText: variableName));
+        }
+
+        private void InspectSelfReferencingLobChange(DataModificationSpecification spec, FromClause? fromClause, WithCtesAndXmlNamespaces? with)
+        {
+            if (spec is not (UpdateSpecification or DeleteSpecification)
+                || WrittenSource(spec.Target, fromClause, with) is not NamedTableReference target
+                || Resolve(target) is not { Kind: CatalogTableKind.Table, IsMemoryOptimized: false } table)
+            {
+                return;
+            }
+
+            var lobColumns = table.Columns.Where(column => HoldsLargeObjects(column.Type)).ToList();
+            var touched = spec is DeleteSpecification
+                ? lobColumns.Count > 0
+                : ((UpdateSpecification)spec).SetClauses.OfType<AssignmentSetClause>().Any(set =>
+                    set.Column is not null && lobColumns.Exists(column => catalog!.IdentifierComparer.Equals(column.Name, set.Column.MultiPartIdentifier.Identifiers[^1].Value)));
+            if (!touched)
+            {
+                return;
+            }
+
+            var counter = new TableReadCounter(reference => Resolve(reference) is { } read && read.QualifiedName == table.QualifiedName);
+            spec.Accept(counter);
+            if (counter.Count < 2)
+            {
+                return;
+            }
+
+            Findings.Add(new ForcedSerialFinding(
+                ForcedSerialFindingKind.SelfReferencingLobModification, sourcePath, sourcePath,
+                spec.StartLine, spec.StartColumn, DetailText: table.QualifiedName));
+        }
+
+        private CatalogTable? Resolve(NamedTableReference reference) =>
+            catalog?.Find(catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(reference.SchemaObject)));
+
+        private static bool HoldsLargeObjects(SqlType? type) =>
+            type is { IsMax: true } or { Category: SqlTypeCategory.Xml };
+
+        private sealed class TableReadCounter(Func<NamedTableReference, bool> matches) : TSqlFragmentVisitor
+        {
+            public int Count { get; private set; }
+
+            public override void Visit(NamedTableReference node) => Count += matches(node) ? 1 : 0;
         }
 
         private void InspectJsonIndexedColumnWrite(UpdateSpecification update, NamedTableReference written)

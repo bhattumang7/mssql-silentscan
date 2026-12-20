@@ -24,6 +24,7 @@ public enum ForcedSerialFindingKind
     RowCountLimitForcesSerialInsert,
     TooManyColumnsForExchange,
     MemoryOptimizedModification,
+    SelfReferencingLobModification,
 
     JsonIndexUpdate,
 }
