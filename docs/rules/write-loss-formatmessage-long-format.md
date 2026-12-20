@@ -1,6 +1,6 @@
 ---
 title: "FORMATMESSAGE Long FORMAT - SilentScan rules"
-description: "FORMATMESSAGE of a MAX string returns at most 2047 characters, with no error (confirmed on SQL Server 2022 and 2025)."
+description: "FORMATMESSAGE keeps at most 2047 characters of its format string, so a longer one is cut with no error (confirmed on SQL Server 2022 and 2025)."
 ---
 
 [SilentScan](../index.md) / [All rules](../rules.md) / [Conversions &amp; silent write loss](../rules.md#conversions)
@@ -13,7 +13,7 @@ A medium-confidence or low-confidence finding of this same rule links here too -
 
 ## Why is this an issue?
 
-FORMATMESSAGE of a MAX string returns at most 2047 characters, with no error (confirmed on SQL Server 2022 and 2025). Fires when the format string is a MAX variable or column. Never fires when the format string has a length within the limit.
+FORMATMESSAGE keeps at most 2047 characters of its format string, so a longer one is cut with no error (confirmed on SQL Server 2022 and 2025). Fires when the format string is a MAX variable or column; the format string variable or column is declared longer than 2047 characters; the format string is a literal longer than 2047 characters. Never fires when the format string has a length within the limit.
 
 Long text is cut.
 
