@@ -58,6 +58,7 @@ public sealed class WriteLossLengthTruncationPairedOracleTests : RuleOracle
         new(ColumnTruncating, ColumnTruncated, "EXEC dbo.P;"),
         new(ConversionTruncating, "CREATE PROCEDURE dbo.P AS BEGIN DECLARE @src VARCHAR(200) = REPLICATE('a', 100); SELECT CAST(@src AS VARCHAR) AS V; END\nGO\n", "EXEC dbo.P;"),
         new(IntegerOverflowing, "CREATE PROCEDURE dbo.P AS BEGIN DECLARE @src INT = 12345; SELECT CAST(@src AS VARCHAR(2)) AS V; END\nGO\n", "EXEC dbo.P;"),
+        new("unsized-conversion-of-a-function-result", "CREATE PROCEDURE dbo.P AS BEGIN DECLARE @d DATETIMEOFFSET = '2024-01-02 03:04:05.1234567 +05:30'; SELECT CAST(SWITCHOFFSET(@d, '+01:00') AS VARCHAR) AS V; END\nGO\n", "EXEC dbo.P;", ConversionTruncating),
         new("integer-convert-too-short", "CREATE PROCEDURE dbo.P AS BEGIN DECLARE @src SMALLINT = 12345; SELECT CONVERT(CHAR(3), @src) AS V; END\nGO\n", "EXEC dbo.P;", IntegerOverflowing),
     ];
 

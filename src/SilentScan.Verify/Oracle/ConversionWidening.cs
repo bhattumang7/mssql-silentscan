@@ -10,7 +10,7 @@ internal static class ConversionWidening
     public static string WidenUnspecifiedLength(string definition, string conversion)
     {
         var head = conversion.EndsWith("CAST", StringComparison.Ordinal)
-            ? @"(\b" + Regex.Escape(conversion) + @"\s*\((?:[^()']|'[^']*')*?\bAS\s+)" + UnspecifiedType + @"(?=\s*\))"
+            ? @"(\b" + Regex.Escape(conversion) + @"\s*\((?:[^()']|'[^']*'|\((?:[^()']|'[^']*')*\))*?\bAS\s+)" + UnspecifiedType + @"(?=\s*\))"
             : @"(\b" + Regex.Escape(conversion) + @"\s*\(\s*)" + UnspecifiedType + @"(?=\s*,)";
         return VerifierRegex.Create(head, RegexOptions.IgnoreCase).Replace(definition, Widened);
     }
@@ -19,7 +19,7 @@ internal static class ConversionWidening
     {
         const string sized = @"(\[?\b(?:n?varchar|n?char)\b\]?)\s*\(\s*\d+\s*\)";
         var head = conversion.EndsWith("CAST", StringComparison.Ordinal)
-            ? @"(\b" + Regex.Escape(conversion) + @"\s*\((?:[^()']|'[^']*')*?\bAS\s+)" + sized
+            ? @"(\b" + Regex.Escape(conversion) + @"\s*\((?:[^()']|'[^']*'|\((?:[^()']|'[^']*')*\))*?\bAS\s+)" + sized
             : @"(\b" + Regex.Escape(conversion) + @"\s*\(\s*)" + sized;
         return VerifierRegex.Create(head, RegexOptions.IgnoreCase).Replace(definition, Widened);
     }

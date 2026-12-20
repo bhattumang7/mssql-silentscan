@@ -1469,7 +1469,7 @@ public static class TypedPredicateExtractor
                         or SqlDataTypeOption.Binary or SqlDataTypeOption.VarBinary,
                     Parameters.Count: 0,
                 } target
-                || ReferencedName(source) is null
+                || ReferencedName(source) is null && source is not FunctionCall
                 || OperandType(ResolveOperand(source, walker.CurrentScopeChain(), walker)) is not { } sourceType)
             {
                 return;
