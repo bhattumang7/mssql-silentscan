@@ -496,6 +496,20 @@ public static class QueryNormalizer
                         : result;
                 }
 
+                if (child is RelSequenceProject window)
+                {
+                    var partition = ColRefSet.From(window.PartitionByCols).ToList();
+                    var below = conjuncts.Where(c => IsSafeProjectExpressionForPushdown(c)
+                        && !c.UsedColRefs().IsEmpty
+                        && c.UsedColRefs().ToList().All(partition.Contains)).ToList();
+                    if (below.Count > 0)
+                    {
+                        var above = conjuncts.Except(below).ToList();
+                        RelOp lowered = window with { Child = PushDownPredicates(new RelSelect(window.Child, CombineConjuncts(below)), colTable) };
+                        return above.Count > 0 ? new RelSelect(lowered, CombineConjuncts(above)) : lowered;
+                    }
+                }
+
                 if (child is RelJoin join)
                 {
                     return PushDownJoinWithPredicates(join, conjuncts, colTable);
