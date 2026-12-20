@@ -360,6 +360,11 @@ public static partial class ControlFlowRiskScanner
 
         public void OnEnterLeftFunctionCall(LeftFunctionCall node, ModuleWalker walker)
         {
+            if (node.Parameters.Count == 2)
+            {
+                InspectIntegerArguments("LEFT", [node.Parameters[1]], walker);
+            }
+
             InspectTrailingSpaceSeparator(node, walker);
             InspectUnicodeSurrogateSplit(node, node.Parameters, walker);
         }

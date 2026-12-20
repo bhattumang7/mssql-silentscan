@@ -130,13 +130,21 @@ public static partial class ControlFlowRiskScanner
             UnwrapParens(argument) is VariableReference or ColumnReferenceExpression
             && TypeOf(argument, walker) is { Category: SqlTypeCategory.Decimal, Scale: > 0 };
 
-        private void EmitTruncatedIntegerArgument(FunctionCall node, ScalarExpression argument, ModuleWalker walker)
+        private void EmitTruncatedIntegerArgument(string functionName, ScalarExpression argument, ModuleWalker walker)
         {
             var written = GlobalReadAfterResetDetector.TextOf(argument, argument);
             EmitRewritable(
                 ControlFlowRiskFindingKind.FractionTruncatedByIntegerArgument, argument,
-                $"{node.FunctionName.Value} takes a whole number here, so the fraction of {written} is dropped with no error.",
+                $"{functionName} takes a whole number here, so the fraction of {written} is dropped with no error.",
                 walker, argument, $"CEILING({written})");
+        }
+
+        private void InspectIntegerArguments(string functionName, IEnumerable<ScalarExpression> arguments, ModuleWalker walker)
+        {
+            foreach (var argument in arguments.Where(argument => IsFractionalValue(argument, walker)))
+            {
+                EmitTruncatedIntegerArgument(functionName, argument, walker);
+            }
         }
 
         private void InspectCoercedArgument(FunctionCall node, ModuleWalker walker)
@@ -196,10 +204,22 @@ public static partial class ControlFlowRiskScanner
                         walker, node, $"FORMATMESSAGE('message {number.Value}')");
                     break;
                 case "ROUND" when arguments.Count == 3 && IsFractionalValue(arguments[2], walker):
-                    EmitTruncatedIntegerArgument(node, arguments[2], walker);
+                    EmitTruncatedIntegerArgument(node.FunctionName.Value, arguments[2], walker);
+                    break;
+                case "SUBSTRING" or "STUFF" when arguments.Count >= 3:
+                    InspectIntegerArguments(node.FunctionName.Value, [arguments[1], arguments[2]], walker);
+                    break;
+                case "REPLICATE" when arguments.Count == 2:
+                    InspectIntegerArguments(node.FunctionName.Value, [arguments[1]], walker);
+                    break;
+                case "SPACE" when arguments.Count == 1:
+                    InspectIntegerArguments(node.FunctionName.Value, [arguments[0]], walker);
+                    break;
+                case "DATEFROMPARTS" when arguments.Count == 3:
+                    InspectIntegerArguments(node.FunctionName.Value, arguments, walker);
                     break;
                 case "DATE_BUCKET" when arguments.Count >= 3 && IsFractionalValue(arguments[1], walker):
-                    EmitTruncatedIntegerArgument(node, arguments[1], walker);
+                    EmitTruncatedIntegerArgument(node.FunctionName.Value, arguments[1], walker);
                     break;
                 case "FORMATMESSAGE" when arguments.Count == 1
                     && arguments[0] is VariableReference or ColumnReferenceExpression
