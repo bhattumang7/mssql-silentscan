@@ -95,6 +95,51 @@ public sealed class WriteLossLengthAndTextClaimsOracleTests : OracleTestFixture
         Assert.Equal(kept != "abc", findings.Count > 0);
     }
 
+    [Fact]
+    [Trait("Rule", FindingRuleIds.WriteLossLengthTruncationRuleId)]
+    public async Task AStringPassedToAShortBinaryParameterRaisesInsteadOfTruncating()
+    {
+        const string callee = "CREATE PROCEDURE dbo.BinaryCallee @b VARBINARY(2) AS BEGIN SELECT @b; END";
+        const string caller = "CREATE PROCEDURE dbo.BinaryCaller @s VARCHAR(10) AS BEGIN EXEC dbo.BinaryCallee @b = @s; END";
+        await ExecuteAsync(callee);
+        await ExecuteAsync(caller);
+        var error = await Assert.ThrowsAsync<Microsoft.Data.SqlClient.SqlException>(() => ExecuteAsync("EXEC dbo.BinaryCaller @s = 'abc';"));
+        Assert.Equal(257, error.Number);
+
+        var parsed = SqlScriptParser.ParseText("test.sql", callee + "\nGO\n" + caller);
+        var catalog = CatalogBuilder.Build([parsed]);
+
+        Assert.Empty(ProcCallArgumentMismatchScanner.Scan(ProcCallGraphBuilder.Build([parsed], catalog, new SkipLedger())));
+    }
+
+    [Theory]
+    [Trait("Rule", FindingRuleIds.WriteLossLengthTruncationRuleId)]
+    [InlineData("SMALLDATETIME", 126, 19, false)]
+    [InlineData("SMALLDATETIME", 127, 19, false)]
+    [InlineData("DATETIME", 126, 19, true)]
+    public async Task IsoStylesAreFlaggedOnlyWhereTheTextIsLongerThanTheTarget(string type, int style, int length, bool cut)
+    {
+        var whole = await ScalarAsync<int>($"DECLARE @d {type} = '2020-12-28 23:59:59.997'; SELECT LEN(CONVERT(VARCHAR(40), @d, {style}));");
+        Assert.Equal(cut, whole > length);
+
+        var report = await EngineAuthoritativeScan.ScanAsync(
+            $"CREATE PROCEDURE dbo.ProbeStyle @d {type} AS BEGIN SELECT CONVERT(VARCHAR({length}), @d, {style}); END");
+
+        Assert.Equal(cut, report.Find<WriteLossFinding>("TypedPredicateExtractor").Any(f => f.Kind == WriteLossKind.LengthTruncation));
+    }
+
+    [Fact]
+    [Trait("Rule", FindingRuleIds.WriteLossNumericToBitRuleId)]
+    public async Task ADigitStringLongerThanAnyIntegerBecomesOneInABitAndIsFlagged()
+    {
+        const string statement = "DECLARE @v BIT; SET @v = '99999999999999999999'; SELECT CAST(@v AS INT);";
+        Assert.Equal(1, await ScalarAsync<int>(statement));
+
+        var report = await EngineAuthoritativeScan.ScanAsync("CREATE PROCEDURE dbo.ProbeBit AS BEGIN " + statement + " END");
+
+        Assert.Contains(report.Find<WriteLossFinding>("TypedPredicateExtractor"), f => f.Kind == WriteLossKind.NumericToBit);
+    }
+
     private async Task AssertStoredAsync(string sourceType, string value, string targetType, string stored)
     {
         var result = await ScalarAsync<string>(

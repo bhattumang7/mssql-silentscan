@@ -21,7 +21,6 @@ public static partial class WriteLossClassifier
             && !(literal is BinaryLiteral binary && IsBinaryLiteralThatFits(binary, target, 1)))
         || IsBinaryTruncationOfFixedSizeValue(target, source, literal, IsNegated(sourceExpression))
         || IsFixedSizeTruncationOfBinaryValue(target, source, literal)
-        || IsStringToBinaryTruncation(target, source, literal)
         || IsIntegerTooLongForString(target, source, literal, IsNegated(sourceExpression));
 
     public static Predicates.WriteLossKind? Classify(
@@ -95,7 +94,7 @@ public static partial class WriteLossClassifier
             return [Predicates.WriteLossKind.LengthTruncation];
         }
 
-        if (IsNumberToBitRisk(collated, effectiveSource, sourceExpression, effectiveOperandType))
+        if (IsNumberToBitRisk(collated, effectiveSource, sourceExpression, effectiveOperandType, compatibilityLevel))
         {
             return [Predicates.WriteLossKind.NumericToBit];
         }
@@ -205,22 +204,6 @@ public static partial class WriteLossClassifier
         && (source.IsMax || source.Length > targetSize)
         && !(literal is BinaryLiteral binary && IsBinaryLiteralThatFits(binary, target, targetSize));
 
-    private static bool IsStringToBinaryTruncation(SqlType target, SqlType source, Literal? literal)
-    {
-        if (target is not { IsBinaryFamily: true, IsMax: false, Length: { } targetLength } || !source.IsStringFamily)
-        {
-            return false;
-        }
-
-        var bytesPerUnit = source.IsUnicodeString ? 2 : 1;
-        if (literal is StringLiteral stringLiteral)
-        {
-            return stringLiteral.Value.Length * bytesPerUnit > targetLength;
-        }
-
-        return source.IsMax || source.IsLegacyLob || (source.Length is { } sourceLength && sourceLength * bytesPerUnit > targetLength);
-    }
-
     private static bool IsBinaryLiteralThatFits(BinaryLiteral literal, SqlType target, int targetSize)
     {
         var digits = literal.Value.AsSpan(HexPrefixLength);
@@ -325,7 +308,7 @@ public static partial class WriteLossClassifier
         && (targetLength >= sizeof(long) || value < 1L << (targetLength * 8));
 
     private static bool IsNumberToBitRisk(
-        SqlType target, SqlType source, ScalarExpression? expression, Func<ScalarExpression, SqlType?>? operandType)
+        SqlType target, SqlType source, ScalarExpression? expression, Func<ScalarExpression, SqlType?>? operandType, int? compatibilityLevel)
     {
         if (target.Category != SqlTypeCategory.Bit)
         {
@@ -339,17 +322,35 @@ public static partial class WriteLossClassifier
 
         if (source.IsStringFamily && Unwrap(expression) is StringLiteral stringLiteral)
         {
-            var trimmed = stringLiteral.Value.AsSpan().Trim();
-            if (trimmed is "+" or "-")
-            {
-                return true;
-            }
-
-            return long.TryParse(trimmed, System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out var value)
-                && value is not (0 or 1);
+            return LosesValueAsBit(stringLiteral.Value.AsSpan().Trim(' '), compatibilityLevel);
         }
 
         return false;
+    }
+
+    private const int FirstCompatibilityLevelThatSkipsASignBeforeBit = 130;
+
+    private static bool LosesValueAsBit(ReadOnlySpan<char> text, int? compatibilityLevel)
+    {
+        var signed = text.Length > 0 && text[0] is '+' or '-';
+        if (signed && compatibilityLevel is < FirstCompatibilityLevelThatSkipsASignBeforeBit)
+        {
+            return false;
+        }
+
+        var digits = signed ? text[1..] : text;
+        if (digits.IsEmpty)
+        {
+            return signed;
+        }
+
+        if (digits.IndexOfAnyExceptInRange('0', '9') >= 0)
+        {
+            return false;
+        }
+
+        var magnitude = digits.TrimStart('0');
+        return !magnitude.IsEmpty && (!magnitude.SequenceEqual("1") || (signed && text[0] == '-'));
     }
 
     private static bool IsAlreadyAFlag(ScalarExpression? expression, Func<ScalarExpression, SqlType?>? operandType) => expression switch

@@ -1535,7 +1535,8 @@ public static class TypedPredicateExtractor
                     109 or 130 => 26,
                     131 => 25,
                     113 => 24,
-                    121 or 126 or 127 => 23,
+                    126 or 127 => sourceType.Category == SqlTypeCategory.SmallDateTime ? 19 : 23,
+                    121 => 23,
                     _ => null,
                 };
             }
