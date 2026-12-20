@@ -2058,6 +2058,50 @@ public static partial class ControlFlowRiskScanner
             }
         }
 
+        public void OnEnterStringLiteral(StringLiteral node, ModuleWalker walker)
+        {
+            var written = GlobalReadAfterResetDetector.TextOf(node, node);
+            var found = ContinuedLineRegex().Match(written);
+            if (!found.Success)
+            {
+                return;
+            }
+
+            var national = node.IsNational ? "N" : string.Empty;
+            EmitRewritable(
+                ControlFlowRiskFindingKind.BackslashNewlineRemoved, node,
+                "A backslash before a line break inside a string literal removes both from the value.",
+                walker, node,
+                ContinuedLineRegex().Replace(written, $"\\' + CHAR(13) + CHAR(10) + {national}'"));
+        }
+
+        [System.Text.RegularExpressions.GeneratedRegex(@"\\\r?\n")]
+        private static partial System.Text.RegularExpressions.Regex ContinuedLineRegex();
+
+        public void OnEnterSelectScalarExpression(SelectScalarExpression node, ModuleWalker walker)
+        {
+            if (node.Expression is not PrimaryExpression { Collation: { } collation } value
+                || value is not (ColumnReferenceExpression or VariableReference)
+                || TypeOf(value, walker) is not { IsNonUnicodeString: true } type
+                || (type.Collation ?? catalog.DefaultCollation)?.Name is not { } sourceName
+                || TypeInference.CollationCodePageCatalog.TryGetCodePage(sourceName) is not { } sourcePage
+                || TypeInference.CollationCodePageCatalog.TryGetCodePage(collation.Value) is not { } targetPage
+                || sourcePage == targetPage
+                || targetPage == Utf8CodePage)
+            {
+                return;
+            }
+
+            var written = GlobalReadAfterResetDetector.TextOf(value, value);
+            var bare = written[..written.LastIndexOf("COLLATE", StringComparison.OrdinalIgnoreCase)].TrimEnd();
+            EmitRewritable(
+                ControlFlowRiskFindingKind.CollateChangesCodePage, value,
+                $"COLLATE {collation.Value} moves this value to another code page, so characters it lacks are replaced.",
+                walker, value, bare);
+        }
+
+        private const int Utf8CodePage = 65001;
+
         public void OnLikePredicate(LikePredicate node, ModuleWalker walker)
         {
             InspectLiteralRelabelledAsUtf8(node.FirstExpression, node.SecondExpression, walker);

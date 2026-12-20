@@ -233,6 +233,8 @@ public static class RuleDocCatalog
         [ControlFlow.ParseShiftsOffsetToHostTime.RuleId] = ControlFlow.ParseShiftsOffsetToHostTime.Content,
         [ControlFlow.DateBucketOffsetBucketsInUtc.RuleId] = ControlFlow.DateBucketOffsetBucketsInUtc.Content,
         [ControlFlow.GenerateSeriesAlwaysEmpty.RuleId] = ControlFlow.GenerateSeriesAlwaysEmpty.Content,
+        [ControlFlow.CollateChangesCodePage.RuleId] = ControlFlow.CollateChangesCodePage.Content,
+        [ControlFlow.BackslashNewlineRemoved.RuleId] = ControlFlow.BackslashNewlineRemoved.Content,
         [ControlFlow.LikeNeverMatchesNumericText.RuleId] = ControlFlow.LikeNeverMatchesNumericText.Content,
         [ControlFlow.FormatPrecisionTakenAsCustom.RuleId] = ControlFlow.FormatPrecisionTakenAsCustom.Content,
         [ControlFlow.FuzzyMatchIgnoresCaseInsensitivity.RuleId] = ControlFlow.FuzzyMatchIgnoresCaseInsensitivity.Content,

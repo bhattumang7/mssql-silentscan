@@ -7,11 +7,11 @@ description: "Every SilentScan rule for SQL Server / T-SQL in 10 families: what 
 
 # SilentScan rules
 
-337 rules. 302 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
+339 rules. 304 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
 
 - [Conversions &amp; silent write loss](#conversions) (74)
 - [Sargability &amp; index shape](#sargability) (23)
-- [Silently wrong results](#wrong-results) (106)
+- [Silently wrong results](#wrong-results) (108)
 - [Predicates &amp; parameters](#predicates) (15)
 - [Plan shape &amp; parallelism](#plan-shape) (48)
 - [Control flow &amp; transactions](#control-flow) (9)
@@ -164,12 +164,13 @@ Function-wrapped columns, leading-wildcard LIKE, column arithmetic, composite-in
 
 <a id="wrong-results"></a>
 
-## Silently wrong results (106 rules)
+## Silently wrong results (108 rules)
 
 Queries that run without an error and return the wrong rows or values: NOT IN over a nullable subquery, a subquery column bound to the outer query, = NULL, an outer join collapsed by its own predicate.
 
 ### correctness
 
+- [Backslash Newline Literal](rules/correctness-backslash-newline-literal.md) `silentscan/correctness/backslash-newline-literal`<br>A backslash at the end of a line inside a string literal removes both the backslash and the line break from the value, with no error (confirmed on SQL Server 2022 and 2025).
 - [Base64 Encode NULL Url Safe](rules/correctness-base64-encode-null-url-safe.md) `silentscan/correctness/base64-encode-null-url-safe`<br>BASE64\_ENCODE(expression, NULL) treats the NULL url\_safe flag as 0 and returns standard Base64 instead of NULL (oracle-confirmed on SQL Server 2025).
 - [Between End Of Period Boundary](rules/correctness-between-end-of-period-boundary.md) `silentscan/correctness/between-end-of-period-boundary`<br>The upper bound of a range on a date and time column stops short of the end of its last period - a BETWEEN, or a &gt;= / &lt;= pair, whose upper bound is a date with no time of day (a date-only literal or a DATE value) on a DATETIME, SMALLDATETIME, DATETIME2 or DATETIMEOFFSET column keeps only midnight of the last day, and a time-of-day literal with fewer fractional digits than the column leaves a gap before the next second.
 - [Bigint Round Length](rules/correctness-bigint-round-length.md) `silentscan/correctness/bigint-round-length`<br>ROUND of a BIGINT value to a length of -20 or lower.
@@ -178,6 +179,7 @@ Queries that run without an error and return the wrong rows or values: NOT IN ov
 - [Change Tracking Mask NULL Args](rules/correctness-change-tracking-mask-null-args.md) `silentscan/correctness/change-tracking-mask-null-args`<br>CHANGE\_TRACKING\_IS\_COLUMN\_IN\_MASK() returns non-NULL 0 when column\_id is NULL and non-NULL 1 when change\_columns is NULL (oracle-confirmed on SQL Server 2022 and 2025).
 - [Check Constraint Predicate Contradiction](rules/correctness-check-constraint-predicate-contradiction.md) `silentscan/correctness/check-constraint-predicate-contradiction`<br>A WHERE predicate compares a column to a literal (or literal range/BETWEEN) that is provably disjoint from a trusted, enabled CHECK constraint's own single-column numeric interval on that same column - oracle-confirmed that inside a procedure, function or trigger the optimizer itself proves this unsatisfiable at compile time and folds the statement to a Constant Scan, so the branch can never return a row.
 - [CHOOSE Nondeterministic Index](rules/correctness-choose-nondeterministic-index.md) `silentscan/correctness/choose-nondeterministic-index`<br>CHOOSE with an index expression that calls NEWID or CRYPT\_GEN\_RANDOM -the index is copied into each choice's comparison and drawn again each time, so no comparison may match and the result is NULL for a share of the rows (oracle-confirmed on SQL Server 2022 and 2025: about 29 percent NULL with three choices over 20000 rows, none when the index is a stored value).
+- [Collate Code Page](rules/correctness-collate-code-page.md) `silentscan/correctness/collate-code-page`<br>COLLATE moves a VARCHAR or CHAR value to a collation with another code page, so characters the new code page lacks are replaced, with no error (confirmed on SQL Server 2022 and 2025).
 - [Colon Fraction Read As Milliseconds](rules/correctness-colon-fraction-read-as-milliseconds.md) `silentscan/correctness/colon-fraction-read-as-milliseconds`<br>A time literal with one or two digits after a third colon is converted to a date or time type - the engine reads them as milliseconds, not as a decimal fraction (oracle-confirmed on SQL Server 2022 and 2025).
 - [Columns Updated Byte Order](rules/correctness-columns-updated-byte-order.md) `silentscan/correctness/columns-updated-byte-order`<br>COLUMNS\_UPDATED() returns a varbinary bitmask with columns 1 to 8 in its first byte, but a bitwise AND with an integer literal reads it as a big-endian integer.
 - [Convert NULL Style](rules/correctness-convert-null-style.md) `silentscan/correctness/convert-null-style`<br>CONVERT or TRY\_CONVERT is given a style that is NULL - the literal NULL, a procedure parameter, or a nullable column - for a conversion between numeric, bit, money, binary, uniqueidentifier, string-to-number or like date types.

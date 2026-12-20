@@ -675,6 +675,8 @@ public static class SarifReportWriter
             or ControlFlowRiskFindingKind.ParseShiftsOffsetToHostTime
             or ControlFlowRiskFindingKind.DateBucketOffsetBucketsInUtc
             or ControlFlowRiskFindingKind.GenerateSeriesAlwaysEmpty
+            or ControlFlowRiskFindingKind.CollateChangesCodePage
+            or ControlFlowRiskFindingKind.BackslashNewlineRemoved
             or ControlFlowRiskFindingKind.LikeNeverMatchesNumericText
             or ControlFlowRiskFindingKind.FormatPrecisionTakenAsCustom
             or ControlFlowRiskFindingKind.FuzzyMatchIgnoresCaseInsensitivity

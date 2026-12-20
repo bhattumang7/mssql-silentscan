@@ -182,6 +182,8 @@ public static class FindingRuleIds
     public const string ControlFlowRiskGenerateSeriesAlwaysEmptyRuleId = "silentscan/correctness/generate-series-empty";
     public const string ControlFlowRiskFormatPrecisionTakenAsCustomRuleId = "silentscan/correctness/format-precision-custom";
     public const string ControlFlowRiskLikeNeverMatchesNumericTextRuleId = "silentscan/correctness/like-numeric-text";
+    public const string ControlFlowRiskBackslashNewlineRemovedRuleId = "silentscan/correctness/backslash-newline-literal";
+    public const string ControlFlowRiskCollateChangesCodePageRuleId = "silentscan/correctness/collate-code-page";
     public const string ControlFlowRiskFuzzyMatchIgnoresCaseInsensitivityRuleId = "silentscan/correctness/fuzzy-match-case";
     public const string ControlFlowRiskFormatMessageSpecifierTypeMismatchRuleId = "silentscan/correctness/formatmessage-specifier-type";
     public const string ControlFlowRiskUtf8ColumnComparedWithCodePageLiteralRuleId = "silentscan/correctness/utf8-column-code-page-literal";
@@ -538,6 +540,8 @@ public static class FindingRuleIds
         ControlFlowRiskFindingKind.ParseShiftsOffsetToHostTime => ControlFlowRiskParseShiftsOffsetToHostTimeRuleId,
         ControlFlowRiskFindingKind.DateBucketOffsetBucketsInUtc => ControlFlowRiskDateBucketOffsetBucketsInUtcRuleId,
         ControlFlowRiskFindingKind.GenerateSeriesAlwaysEmpty => ControlFlowRiskGenerateSeriesAlwaysEmptyRuleId,
+        ControlFlowRiskFindingKind.CollateChangesCodePage => ControlFlowRiskCollateChangesCodePageRuleId,
+        ControlFlowRiskFindingKind.BackslashNewlineRemoved => ControlFlowRiskBackslashNewlineRemovedRuleId,
         ControlFlowRiskFindingKind.LikeNeverMatchesNumericText => ControlFlowRiskLikeNeverMatchesNumericTextRuleId,
         ControlFlowRiskFindingKind.FormatPrecisionTakenAsCustom => ControlFlowRiskFormatPrecisionTakenAsCustomRuleId,
         ControlFlowRiskFindingKind.FuzzyMatchIgnoresCaseInsensitivity => ControlFlowRiskFuzzyMatchIgnoresCaseInsensitivityRuleId,
