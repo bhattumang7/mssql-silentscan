@@ -917,6 +917,18 @@ public sealed class VerdictClassifierTests
         Assert.Equal(Verdict.RangeSeek, VerdictClassifier.Classify(nchar20, nvmax));
     }
 
+    [Theory]
+    [InlineData(SqlTypeCategory.Int, SqlTypeCategory.NVarChar)]
+    [InlineData(SqlTypeCategory.SmallInt, SqlTypeCategory.VarChar)]
+    [InlineData(SqlTypeCategory.DateTime, SqlTypeCategory.VarChar)]
+    [InlineData(SqlTypeCategory.Money, SqlTypeCategory.NVarChar)]
+    [InlineData(SqlTypeCategory.UniqueIdentifier, SqlTypeCategory.VarChar)]
+    public void Classify_NonStringColumnVsMaxValue_SeekPreservedBecauseTheValueBecomesTheColumnType(SqlTypeCategory columnCategory, SqlTypeCategory valueCategory)
+    {
+        var value = new SqlType(valueCategory, IsMax: true, Collation: WindowsCollation);
+        Assert.Equal(Verdict.SeekPreserved, VerdictClassifier.Classify(new SqlType(columnCategory), value, operatorText: "="));
+    }
+
     [Fact]
     public void Classify_Cp437BinaryVarcharColumnVsNVarcharValue_RangeSeek()
     {

@@ -83,7 +83,7 @@ internal static class ConversionModel
             return new ComparisonOutcome(false, !BothIntegers(column.Ordinal, target.Ordinal), ThroughConvert(column, target, compatibilityLevel));
         }
 
-        return new ComparisonOutcome(false, false, WithMismatchedTypes(column, other));
+        return new ComparisonOutcome(false, false, WithMismatchedTypes(column, ConvertedToColumnType(other, column)));
     }
 
     internal static ConvertSeekDecision? ExplicitConvert(SqlType columnType, SqlType targetType, int? compatibilityLevel = null)
@@ -233,6 +233,12 @@ internal static class ConversionModel
         || left.IsLargeObject != right.IsLargeObject
         || (ConversionTables.IsNumber(left.Ordinal) && (left.Precision != right.Precision || left.Scale != right.Scale))
         || (ConversionTables.IsVariableTime(left.Ordinal) && left.Scale != right.Scale);
+
+    private static ConversionType ConvertedToColumnType(ConversionType other, ConversionType column) =>
+        HoldsUnlimitedLength(column.Ordinal) ? other : column;
+
+    private static bool HoldsUnlimitedLength(int ordinal) =>
+        ConversionTables.IsString(ordinal) || ConversionTables.IsWideString(ordinal) || ConversionTables.IsBinary(ordinal);
 
     private static ConvertSeekDecision WithMismatchedTypes(ConversionType column, ConversionType other)
     {
