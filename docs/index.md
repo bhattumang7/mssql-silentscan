@@ -39,7 +39,7 @@ SELECT * FROM dbo.Orders WHERE OrderCode = @code
 
 | | |
 | --- | --- |
-| 333 | rules, one schema |
+| 334 | rules, one schema |
 | Read-only | SELECTs, no DDL or DML |
 | SARIF | plus JSON, HTML, text |
 | Local | runs on a dev copy |
@@ -60,7 +60,7 @@ Every rule is provable from the code and the schema, which is what lets the scan
 
 Coverage
 
-## 333 rules in ten families. One finding schema.
+## 334 rules in ten families. One finding schema.
 
 Some rules are oracle-backed and carry a verdict about what the plan will do. Some are pure catalog facts. Some are syntax-only and cheap. All of them read the same code and schema, report the same way, filter the same way, and gate CI the same way.
 

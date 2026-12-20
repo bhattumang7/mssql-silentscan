@@ -553,6 +553,15 @@ public static class ForcedSerialScanner
                 InspectJsonIndexedColumnWrite(update, written);
             }
 
+            if (!InsertHasNoRowSource(spec)
+                && WrittenSource(spec.Target, fromClause, with) is NamedTableReference target
+                && catalog?.Find(catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(target.SchemaObject))) is { IsMemoryOptimized: true } optimized)
+            {
+                Findings.Add(new ForcedSerialFinding(
+                    ForcedSerialFindingKind.MemoryOptimizedModification, sourcePath, sourcePath,
+                    spec.StartLine, spec.StartColumn, DetailText: optimized.QualifiedName));
+            }
+
             var targetVariable = TableVariableName(WrittenSource(spec.Target, fromClause, with));
             var outputVariable = TableVariableName(spec.OutputIntoClause?.IntoTable);
             var variableName = targetVariable ?? outputVariable;

@@ -134,6 +134,7 @@ public static class RuleDocCatalog
         [ForcedSerial.TablockInsertBlocked.RuleId] = ForcedSerial.TablockInsertBlocked.Content,
         [ForcedSerial.RowCountLimitForcesSerialInsert.RuleId] = ForcedSerial.RowCountLimitForcesSerialInsert.Content,
         [ForcedSerial.TooManyColumnsForExchange.RuleId] = ForcedSerial.TooManyColumnsForExchange.Content,
+        [ForcedSerial.MemoryOptimizedModification.RuleId] = ForcedSerial.MemoryOptimizedModification.Content,
         [ForcedSerial.JsonIndexUpdate.RuleId] = ForcedSerial.JsonIndexUpdate.Content,
         [ForcedSerial.IdentityIntoSerialInsert.RuleId] = ForcedSerial.IdentityIntoSerialInsert.Content,
         [ForcedSerial.FastForwardCursor.RuleId] = ForcedSerial.FastForwardCursor.Content,
