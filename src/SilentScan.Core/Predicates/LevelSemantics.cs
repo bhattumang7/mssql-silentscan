@@ -55,8 +55,9 @@ internal static class LevelSemantics
 
     private static bool NullStyleGatedToLongOrBinaryTarget(SqlType source, SqlType target) => target.Category switch
     {
-        SqlTypeCategory.VarChar or SqlTypeCategory.NVarChar when target.IsMax => source.Category is SqlTypeCategory.Char or SqlTypeCategory.VarChar
-            or SqlTypeCategory.NChar or SqlTypeCategory.NVarChar or SqlTypeCategory.Text or SqlTypeCategory.NText
+        SqlTypeCategory.VarChar or SqlTypeCategory.NVarChar when target.IsMax => (StringSources.Contains(source.Category)
+                && (source.IsMax || source.IsUnicodeString == target.IsUnicodeString))
+            || source.Category is SqlTypeCategory.Text or SqlTypeCategory.NText
             || BinaryTargets.Contains(source.Category),
         SqlTypeCategory.Text => source.Category is SqlTypeCategory.Text or SqlTypeCategory.NText
             || (source.Category is SqlTypeCategory.VarChar or SqlTypeCategory.NVarChar && source.IsMax)
@@ -66,7 +67,7 @@ internal static class LevelSemantics
             or SqlTypeCategory.NChar or SqlTypeCategory.NVarChar
             || (source.Category == SqlTypeCategory.VarChar && source.IsMax),
         SqlTypeCategory.Image => source.Category is SqlTypeCategory.Image or SqlTypeCategory.Binary
-            or SqlTypeCategory.VarBinary or SqlTypeCategory.Timestamp,
+            or SqlTypeCategory.VarBinary or SqlTypeCategory.Timestamp or SqlTypeCategory.Char or SqlTypeCategory.VarChar,
         SqlTypeCategory.VarBinary when target.IsMax => StringSources.Contains(source.Category)
             || source.Category is SqlTypeCategory.Image
             || source.Category is SqlTypeCategory.Date or SqlTypeCategory.Time or SqlTypeCategory.DateTime2 or SqlTypeCategory.DateTimeOffset,
@@ -100,8 +101,11 @@ internal static class LevelSemantics
             (!source.IsMax && (NumericTargets.Contains(target.Category) || target.Category == SqlTypeCategory.UniqueIdentifier))
             || IdenticalType(source, target)
             || (source.IsMax && target.IsMax && target.Category == SqlTypeCategory.VarBinary)
-            || (source.IsMax && source.Category is SqlTypeCategory.VarChar or SqlTypeCategory.NVarChar
-                && target.Category is SqlTypeCategory.Json or SqlTypeCategory.Vector),
+            || (source.IsMax && source.Category is SqlTypeCategory.VarChar or SqlTypeCategory.NVarChar && target.Category == SqlTypeCategory.Json)
+            || (source.IsMax && source.Category is SqlTypeCategory.VarChar or SqlTypeCategory.NVarChar && target.Category == SqlTypeCategory.Vector
+                && source.Collation?.IsUtf8 != true)
+            || (target.Category == SqlTypeCategory.Json && source.Category is SqlTypeCategory.Char or SqlTypeCategory.VarChar
+                && source.Collation?.IsUtf8 == true),
         var category when NumericTargets.Contains(category) => NumericTargets.Contains(target.Category) || BinaryTargets.Contains(target.Category),
         _ => false,
     };

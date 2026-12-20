@@ -68,6 +68,7 @@ public sealed class NullStyleConvertGridOracleTests : IAsyncLifetime
         ("datetime2(3)", new(SqlTypeCategory.DateTime2, Scale: 3)),
         ("datetimeoffset", new(SqlTypeCategory.DateTimeOffset)),
         ("uniqueidentifier", new(SqlTypeCategory.UniqueIdentifier)),
+        ("image", new(SqlTypeCategory.Image)),
     ];
 
     private static readonly Dictionary<string, string> Values = new(StringComparer.Ordinal)
