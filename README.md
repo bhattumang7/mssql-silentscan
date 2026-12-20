@@ -35,13 +35,9 @@ guessed.
 ## Build & test
 
 ```
-scripts/dotnet-safe.sh build
-scripts/dotnet-safe.sh test
+dotnet build
+dotnet test
 ```
-
-Always go through `dotnet-safe.sh`, not `dotnet` directly — it works around a
-known VBCSCompiler race that plain `dotnet build`/`test` can hit under
-repeated invocations.
 
 ## Scan a live database
 

@@ -57,13 +57,13 @@ in this compose setup can unblock a FILESTREAM-dependent oracle probe.
 ## Build & test
 
 ```
-scripts/dotnet-safe.sh build
-scripts/dotnet-safe.sh test
-scripts/dotnet-safe.sh test --filter "FullyQualifiedName~DynamicSql"
-scripts/dotnet-safe.sh test --filter "Category!=Oracle&Category!=Sweep"   # fast loop, no DB: about a minute
-scripts/dotnet-safe.sh test --filter "Category=Oracle"    # DB-backed (needs Docker SQL Server)
-scripts/dotnet-safe.sh test --filter "Category=Sweep"     # rule corpus sweeps against SQL Server: about ten minutes
-SILENTSCAN_ORACLE_FULL=1 scripts/dotnet-safe.sh test --filter "FullyQualifiedName~SomeOracleClass"   # paired-oracle classes on 14 engine targets instead of the default 3
+dotnet build
+dotnet test
+dotnet test --filter "FullyQualifiedName~DynamicSql"
+dotnet test --filter "Category!=Oracle&Category!=Sweep"   # fast loop, no DB: about a minute
+dotnet test --filter "Category=Oracle"    # DB-backed (needs Docker SQL Server)
+dotnet test --filter "Category=Sweep"     # rule corpus sweeps against SQL Server: about ten minutes
+SILENTSCAN_ORACLE_FULL=1 dotnet test --filter "FullyQualifiedName~SomeOracleClass"   # paired-oracle classes on 14 engine targets instead of the default 3
 ```
 
 Every test class that deploys to or queries the live Docker SQL Server
@@ -73,42 +73,13 @@ the DB-touching set — `OracleTestFixture`, `EngineAuthoritativeScan`,
 anywhere in the file). A new test class that touches any of those needs the
 same trait, or it silently drops out of the DB-backed tier's coverage while
 still slowing down the "fast" one. `Category!=Oracle` is the tight edit-loop
-filter; plain `scripts/dotnet-safe.sh test` (no filter) still runs everything
+filter; plain `dotnet test` (no filter) still runs everything
 and is what a pre-commit/pre-publish gate must use.
-
-Always go through `scripts/dotnet-safe.sh`, never a bare `dotnet build`/
-`dotnet test` piped into `tail`/`head`/`grep`/etc. Both commands spawn
-detached MSBuild "node reuse" worker processes that inherit the invoking
-shell's stdout/stderr and deliberately outlive the command so a later build
-can reuse them. Piping the output into another process makes the shell wait
-for EVERY holder of the pipe's write end to close it - the reused workers
-never do, so the pipeline hangs indefinitely even though the real command
-already finished. Reproduced directly in this repo (2026-08-03): a `dotnet
-test | tail -60` sat for 20+ minutes after `dotnet test` itself had already
-exited, and repeated kill-instead-of-exit across sessions left thousands of
-orphaned `/tmp/MSBuildTemp*` directories. `scripts/dotnet-safe.sh` sets
-`MSBUILDDISABLENODEREUSE=1` (so there is no worker process left to hold a
-pipe open in the first place), always redirects to a real log file instead
-of a pipe, and wraps the run in a hard `timeout` as a backstop. It prints the
-last 60 lines and the full log path; read the log file directly for more.
-
-Roslyn's shared compiler server (VBCSCompiler) is left running between
-invocations so each build reuses a warm compiler instead of starting a cold
-one. The script shuts the build servers down only when a run crashes, times
-out or is interrupted; a run that finishes, passing or failing, leaves the
-server alone.
 
 `Directory.Build.props` treats warnings as errors and enables recommended
 analyzers solution-wide; a red build is a real defect, not noise to suppress.
-Two `dotnet build` invocations against this checkout racing the shared
-compiler server as it starts or stops can crash it outright ("Internal CLR
-error 0x80131506"), and they can also race writing the same obj/bin output
-(MSB3026/MSB3030) - never run two `dotnet build`/`dotnet test` invocations
-against this checkout at the same time. `scripts/dotnet-safe.sh` serialises
-its own runs with a lock (`.dotnet-safe.lock`) and retries once on that exact
-crash; `sonar-scan.ps1` builds through it and holds its own lock
-(`.sonar-scan.lock`). A manually-run `dotnet build` or `dotnet test` you
-launch yourself isn't covered by either.
+Do not run two `dotnet build`/`dotnet test` invocations against this checkout
+at the same time: they race writing the same obj/bin output.
 
 `tests/SilentScan.Tests/xunit.runner.json` pins `maxParallelThreads` to 6,
 overriding xUnit's own default of "one thread per logical CPU"
