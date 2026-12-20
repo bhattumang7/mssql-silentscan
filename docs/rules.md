@@ -7,11 +7,11 @@ description: "Every SilentScan rule for SQL Server / T-SQL in 10 families: what 
 
 # SilentScan rules
 
-343 rules. 308 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
+344 rules. 309 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
 
 - [Conversions &amp; silent write loss](#conversions) (74)
 - [Sargability &amp; index shape](#sargability) (23)
-- [Silently wrong results](#wrong-results) (109)
+- [Silently wrong results](#wrong-results) (110)
 - [Predicates &amp; parameters](#predicates) (15)
 - [Plan shape &amp; parallelism](#plan-shape) (51)
 - [Control flow &amp; transactions](#control-flow) (9)
@@ -164,7 +164,7 @@ Function-wrapped columns, leading-wildcard LIKE, column arithmetic, composite-in
 
 <a id="wrong-results"></a>
 
-## Silently wrong results (109 rules)
+## Silently wrong results (110 rules)
 
 Queries that run without an error and return the wrong rows or values: NOT IN over a nullable subquery, a subquery column bound to the outer query, = NULL, an outer join collapsed by its own predicate.
 
@@ -256,6 +256,7 @@ Queries that run without an error and return the wrong rows or values: NOT IN ov
 - [Tertiary Weights NULL](rules/correctness-tertiary-weights-null.md) `silentscan/correctness/tertiary-weights-null`<br>TERTIARY\_WEIGHTS returns NULL for every value unless the collation is one of the SQL tertiary sort orders, so sorting by it orders nothing (confirmed on SQL Server 2022 and 2025).
 - [Textvalid NULL Returns Zero](rules/correctness-textvalid-null-returns-zero.md) `silentscan/correctness/textvalid-null-returns-zero`<br>TEXTVALID() returns non-NULL 0 instead of NULL when either argument is NULL (oracle-confirmed on SQL Server 2022 and 2025).
 - [Trailing Space Separator Cut By LEN](rules/correctness-trailing-space-separator-cut-by-len.md) `silentscan/correctness/trailing-space-separator-cut-by-len`<br>A string built with a separator that ends in a space is shortened by LEFT(@s, LEN(@s) - n) with n equal to the whole separator - LEN ignores the trailing space, so characters of the data are silently cut as well (oracle-confirmed on SQL Server 2022 and 2025).
+- [Try Parse Decimal Over 38 Digits](rules/correctness-try-parse-decimal-over-38-digits.md) `silentscan/correctness/try-parse-decimal-over-38-digits`<br>TRY\_PARSE() into decimal of a string with more than 38 digits returns NULL although the value fits the type, where TRY\_CAST converts it (confirmed on SQL Server 2022 and 2025).
 - [Try Parse Float Rejects Thousands](rules/correctness-try-parse-float-rejects-thousands.md) `silentscan/correctness/try-parse-float-rejects-thousands`<br>TRY\_PARSE() to FLOAT or REAL rejects thousands separators and silently returns NULL (oracle-confirmed on SQL Server 2022 and 2025).
 - [Try Parse Int Zero Fraction](rules/correctness-try-parse-int-zero-fraction.md) `silentscan/correctness/try-parse-int-zero-fraction`<br>TRY\_PARSE() to an integer type accepts trailing zero decimals such as '1.0' unlike TRY\_CAST/TRY\_CONVERT (oracle-confirmed on SQL Server 2022 and 2025).
 - [Try Parse Time Defaults Today](rules/correctness-try-parse-time-defaults-today.md) `silentscan/correctness/try-parse-time-defaults-today`<br>PARSE() or TRY\_PARSE() on a time-only or month-day-only string defaults the missing date to today's server OS date instead of 1900-01-01 (oracle-confirmed on SQL Server 2022 and 2025).

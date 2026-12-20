@@ -909,6 +909,29 @@ public static partial class ControlFlowRiskScanner
         [System.Text.RegularExpressions.GeneratedRegex(@"\d\s*[+-]\d{2}:\d{2}\s*$")]
         private static partial System.Text.RegularExpressions.Regex TrailingUtcOffsetRegex();
 
+        private const int MaximumDecimalDigits = 38;
+
+        private const int FirstCompatibilityLevelThatConvertsLongDecimals = 130;
+
+        private static bool ExceedsParsedDigits(string text, SqlType target)
+        {
+            var number = text.Trim(' ');
+            if (number.StartsWith('-') || number.StartsWith('+'))
+            {
+                number = number[1..];
+            }
+
+            var parts = number.Split('.');
+            if (parts.Length > 2 || !parts.All(part => part.All(char.IsAsciiDigit)))
+            {
+                return false;
+            }
+
+            var integerDigits = parts[0].TrimStart('0').Length;
+            var digits = integerDigits + (parts.Length == 2 ? parts[1].Length : 0);
+            return digits > MaximumDecimalDigits && target.ExactNumericFacets() is var (precision, scale) && integerDigits <= precision - scale;
+        }
+
         private void InspectParsePitfalls(TSqlFragment node, ScalarExpression stringValue, DataTypeReference dataType, bool isTryParse, ModuleWalker walker)
         {
             if (UnwrapParens(stringValue) is not StringLiteral lit
@@ -919,6 +942,21 @@ public static partial class ControlFlowRiskScanner
 
             var valueText = GlobalReadAfterResetDetector.TextOf(stringValue, stringValue);
             var typeText = GlobalReadAfterResetDetector.TextOf(dataType, dataType);
+
+            if (node is TryParseCall { Culture: null }
+                && catalog.CompatibilityLevel is not < FirstCompatibilityLevelThatConvertsLongDecimals
+                && target.Category is SqlTypeCategory.Decimal
+                && ExceedsParsedDigits(lit.Value, target))
+            {
+                EmitRewritable(
+                    ControlFlowRiskFindingKind.TryParseDecimalOverPrecision,
+                    node,
+                    $"TRY_PARSE returns NULL for this number because it has more than 38 digits, although TRY_CAST converts it to {typeText}.",
+                    walker,
+                    node,
+                    $"TRY_CAST({valueText} AS {typeText})");
+                return;
+            }
 
             if (target.Category is SqlTypeCategory.DateTime or SqlTypeCategory.DateTime2 or SqlTypeCategory.Date or SqlTypeCategory.Time
                 && TrailingUtcOffsetRegex().IsMatch(lit.Value))

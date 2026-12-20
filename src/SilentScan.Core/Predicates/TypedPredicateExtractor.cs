@@ -850,8 +850,12 @@ public static class TypedPredicateExtractor
                 case "HASHBYTES" when node.Parameters.Count == 2:
                     CheckConcatenationCutBeforeUse(consumerIsMax: true, node.Parameters[1], walker);
                     break;
-                case "ASCII" or "SOUNDEX" when node.Parameters.Count == 1:
+                case "ASCII" or "SOUNDEX" or "ISNUMERIC" when node.Parameters.Count == 1:
                     CheckNarrowOnlyArgument(node.Parameters[0], walker);
+                    break;
+                case "DIFFERENCE" when node.Parameters.Count == 2:
+                    CheckNarrowOnlyArgument(node.Parameters[0], walker);
+                    CheckNarrowOnlyArgument(node.Parameters[1], walker);
                     break;
 
                 case "REGEXP_REPLACE" when node.Parameters.Count is >= 3 and <= 6:
