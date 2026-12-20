@@ -108,6 +108,21 @@ public static class PredicateSurvivalAnalyzer
         }
     }
 
+    private static void MarkAbsorbedConjunctions(IReadOnlyList<BooleanExpression> disjuncts, HashSet<TSqlFragment> dead)
+    {
+        foreach (var conjunction in disjuncts.Where(d => Unwrap(d) is BooleanBinaryExpression { BinaryExpressionType: BooleanBinaryExpressionType.And }))
+        {
+            var members = Flatten(Unwrap(conjunction), BooleanBinaryExpressionType.And);
+            if (members.Any(member => disjuncts.Any(disjunct => !ReferenceEquals(disjunct, conjunction) && SamePredicate(disjunct, member))))
+            {
+                MarkAllLeavesDead(conjunction, dead);
+            }
+        }
+    }
+
+    private static BooleanExpression Unwrap(BooleanExpression expression) =>
+        expression is BooleanParenthesisExpression parenthesis ? Unwrap(parenthesis.Expression) : expression;
+
     private static void MarkSubsumedDisjuncts(
         IReadOnlyList<BooleanExpression> disjuncts, Func<ColumnReferenceExpression, ColumnFacts> resolveColumnFacts, HashSet<TSqlFragment> dead)
     {
@@ -204,6 +219,7 @@ public static class PredicateSurvivalAnalyzer
 
             case BooleanBinaryExpression { BinaryExpressionType: BooleanBinaryExpressionType.Or }:
                 var disjuncts = Flatten(node, BooleanBinaryExpressionType.Or);
+                MarkAbsorbedConjunctions(disjuncts, dead);
                 MarkSubsumedDisjuncts(disjuncts, resolveColumnFacts, dead);
                 foreach (var d in disjuncts)
                 {

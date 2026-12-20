@@ -1,3 +1,4 @@
+using SilentScan.Core.Predicates;
 using Microsoft.Data.SqlClient;
 using SilentScan.Tests.Support;
 
@@ -108,6 +109,23 @@ public sealed class CatchAllPredicateOracleTests : OracleTestFixture
             "DECLARE @p VARCHAR(20) = 'R5'; SELECT Id FROM dbo.Customers WHERE Region = @p AND (Region = @p OR @p IS NULL);");
 
         Assert.Contains("PhysicalOp=\"Index Seek\"", planXml);
+    }
+
+    [Fact]
+    public async Task FunctionOverColumn_InsideAnAbsorbedDisjunct_IsNeitherPlannedNorReported()
+    {
+        const string Absorbed = "Region = @p OR (Region = @p AND LEFT(Region, 1) = 'R')";
+        var planXml = await CaptureRealExecutionPlanAsync(
+            $"DECLARE @p VARCHAR(20) = 'R5', @i INT = 3; SELECT Id FROM dbo.Customers WHERE {Absorbed};");
+
+        Assert.Contains("PhysicalOp=\"Index Seek\"", planXml);
+        Assert.DoesNotContain("substring(", planXml.Split("<RelOp", 2)[1]);
+
+        var report = await EngineAuthoritativeScan.ScanAsync(
+            "CREATE TABLE dbo.Customers (Id INT NOT NULL, Region VARCHAR(20) NOT NULL);\nCREATE INDEX IX ON dbo.Customers (Region);\nGO\n"
+            + $"CREATE PROCEDURE dbo.P @p VARCHAR(20), @i INT AS SELECT Id FROM dbo.Customers WHERE {Absorbed};");
+
+        Assert.DoesNotContain(report.FindingsByRuleId.Values.SelectMany(found => found), found => found is SargabilityFinding);
     }
 
     [Fact]
