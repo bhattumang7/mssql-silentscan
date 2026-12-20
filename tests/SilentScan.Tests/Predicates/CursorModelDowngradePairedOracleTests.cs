@@ -45,6 +45,10 @@ public sealed class CursorModelDowngradePairedOracleTests : RuleOracle
         new("keyset-without-from", Setup, "DECLARE c CURSOR LOCAL KEYSET FOR SELECT 1 AS X;", Distinct),
         new("keyset-over-string-split", Setup, "DECLARE c CURSOR LOCAL KEYSET FOR SELECT value FROM STRING_SPLIT('1,2', ',');", Distinct),
         new("dynamic-over-string-split", Setup, "DECLARE c CURSOR LOCAL DYNAMIC FOR SELECT value FROM STRING_SPLIT('1,2', ',');", Distinct),
+        new("keyset-over-openjson", Setup, "DECLARE c CURSOR LOCAL KEYSET FOR SELECT [key] FROM OPENJSON('[1,2]');", Distinct),
+        new("dynamic-over-generate-series", Setup, "DECLARE c CURSOR LOCAL DYNAMIC FOR SELECT value FROM GENERATE_SERIES(1, 2);", Distinct),
+        new("keyset-over-values", Setup, "DECLARE c CURSOR LOCAL KEYSET FOR SELECT a FROM (VALUES (1), (2)) AS x(a);", Distinct),
+        new("keyset-over-a-cte-of-string-split", Setup, "DECLARE c CURSOR LOCAL KEYSET FOR WITH q AS (SELECT value AS z FROM STRING_SPLIT('1,2', ',')) SELECT z FROM q;", Distinct),
         new("keyset-over-inserted", Setup + "\nCREATE TRIGGER dbo.TrK ON dbo.K AFTER INSERT AS BEGIN SET NOCOUNT ON; DECLARE c CURSOR LOCAL KEYSET FOR SELECT Id FROM inserted; END\nGO\n", "INSERT INTO dbo.K (Id) VALUES (10);", Distinct),
         new("keyset-over-heap", Setup, "DECLARE c CURSOR LOCAL KEYSET FOR SELECT Id FROM dbo.H;"),
     ];

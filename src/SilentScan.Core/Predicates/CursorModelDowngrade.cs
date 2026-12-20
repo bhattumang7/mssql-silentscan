@@ -201,9 +201,15 @@ internal static class CursorModelDowngrade
 
     private static string? ReasonForStatic(SelectStatement select, DatabaseCatalog catalog, bool isKeyset)
     {
-        if (select.WithCtesAndXmlNamespaces is not null)
+        if (select.WithCtesAndXmlNamespaces is { } with)
         {
-            return null;
+            return select.QueryExpression is QuerySpecification { FromClause.TableReferences: [NamedTableReference { SchemaObject: { SchemaIdentifier: null, BaseIdentifier.Value: var name } }] } outer
+                && with.CommonTableExpressions is [{ QueryExpression: QuerySpecification { FromClause.TableReferences: [var source] } } only]
+                && catalog.IdentifierComparer.Equals(only.ExpressionName.Value, name)
+                && RowSourceName(source) is { } generator
+                && outer.WhereClause is null
+                    ? $"{generator} as the row source"
+                    : null;
         }
 
         return ReasonForQuery(select.QueryExpression, catalog, isKeyset);
@@ -250,9 +256,9 @@ internal static class CursorModelDowngrade
             return ReasonForQuery(inner, catalog, isKeyset);
         }
 
-        if (specification.FromClause.TableReferences is [var source] && IsStringSplit(source))
+        if (specification.FromClause.TableReferences is [var source] && RowSourceName(source) is { } generator)
         {
-            return "STRING_SPLIT as the row source";
+            return $"{generator} as the row source";
         }
 
         if (specification.FromClause.TableReferences.SelectMany(JoinedTables).Any(named => IsTriggerPseudoTable(named, catalog)))
@@ -268,14 +274,30 @@ internal static class CursorModelDowngrade
         && (name.Equals("inserted", StringComparison.OrdinalIgnoreCase) || name.Equals("deleted", StringComparison.OrdinalIgnoreCase))
         && catalog.Find(catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(named.SchemaObject))) is null;
 
-    private static bool IsStringSplit(TableReference source) =>
-        (source switch
+    private static string? RowSourceName(TableReference source)
+    {
+        if (source is OpenJsonTableReference)
+        {
+            return "OPENJSON";
+        }
+
+        if (source is InlineDerivedTable)
+        {
+            return "VALUES";
+        }
+
+        var function = source switch
         {
             GlobalFunctionTableReference global => global.Name.Value,
             SchemaObjectFunctionTableReference { SchemaObject: { SchemaIdentifier: null } name } => name.BaseIdentifier.Value,
             BuiltInFunctionTableReference builtIn => builtIn.Name.Value,
             _ => null,
-        })?.Equals("STRING_SPLIT", StringComparison.OrdinalIgnoreCase) == true;
+        };
+
+        return RowGeneratorFunctions.FirstOrDefault(generator => generator.Equals(function, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static readonly string[] RowGeneratorFunctions = ["STRING_SPLIT", "GENERATE_SERIES"];
 
     private static bool IsHeapWithoutUniqueIndex(QuerySpecification specification, DatabaseCatalog catalog) =>
         specification.FromClause is { } from && from.TableReferences.SelectMany(JoinedTables).Any(named =>
