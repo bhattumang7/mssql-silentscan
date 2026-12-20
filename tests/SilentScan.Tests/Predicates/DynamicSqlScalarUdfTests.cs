@@ -23,7 +23,7 @@ public sealed class DynamicSqlScalarUdfTests
         SELECT Id, dbo.fn_IsActive(Id) AS IsActive FROM dbo.T;
         """;
 
-    private static (DatabaseCatalog Catalog, LineageCatalog Lineage, IReadOnlyDictionary<string, ScalarUdfOrigin> ScalarUdfMap) BuildContext()
+    private static (DatabaseCatalog Catalog, LineageCatalog Lineage, ScalarUdfViewDictionary ScalarUdfMap) BuildContext()
     {
         var schema = SqlScriptParser.ParseText("schema.sql", SchemaSql);
         Assert.False(schema.HasErrors, string.Join("; ", schema.Errors.Select(e => e.Message)));
@@ -75,7 +75,7 @@ public sealed class DynamicSqlScalarUdfTests
             "CREATE PROCEDURE dbo.usp_Find\n" +
             "AS\n" +
             "BEGIN\n" +
-            "    EXEC('SELECT Id FROM dbo.vw_Computed');\n" +
+            "    EXEC('SELECT IsActive FROM dbo.vw_Computed');\n" +
             "END\n";
         var parseResult = SqlScriptParser.ParseText("app.sql", appSql);
         Assert.False(parseResult.HasErrors, string.Join("; ", parseResult.Errors.Select(e => e.Message)));

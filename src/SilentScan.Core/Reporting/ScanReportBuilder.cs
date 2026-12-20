@@ -49,7 +49,7 @@ public static class ScanReportBuilder
         }
 
         IReadOnlyDictionary<string, Lineage.TvfFenceOrigin> tvfFenceMap;
-        IReadOnlyDictionary<string, Lineage.ScalarUdfOrigin> scalarUdfMap;
+        Lineage.ScalarUdfViewDictionary scalarUdfMap;
         IReadOnlyDictionary<string, Lineage.ViewExpansionOrigin> viewExpansionMap;
         List<Lineage.ViewDefinition> viewDefinitions;
         using (var fenceMapStage = progress.Begin("mapping TVF fences and scalar UDFs", usableCount))

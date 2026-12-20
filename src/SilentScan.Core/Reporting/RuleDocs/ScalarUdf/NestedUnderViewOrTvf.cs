@@ -11,13 +11,11 @@ internal static class NestedUnderViewOrTvf
             This is reported only for a function the engine does not inline.
 
             A view or inline TVF is transparent to the optimizer - referencing one expands its
-            defining query into the caller before optimization, exactly as if the caller had written
-            that query out by hand. That means if the view's own SELECT list, or an inline TVF it in
-            turn depends on, calls a scalar UDF anywhere in the chain, the per-row execution cost -
-            and, when the function isn't provably inlineable, the forced-serial plan - is inherited
-            by every query that touches the view, regardless of how many layers of views sit between
-            the final caller and the function call.
-            A CLR function without data access inherits only the per-row cost, not a serial plan.
+            defining query into the caller before optimization. A scalar UDF in that query is then
+            evaluated when the caller uses the column it computes, at any depth of views, or when it
+            sits where the rows depend on it, such as WHERE, a join condition or GROUP BY. A column
+            the caller never uses is removed and its function is not run. A CLR function without
+            data access inherits only the per-row cost, not a serial plan.
 
             This is easy to miss for the same reason the TVF-fence nesting case is: the query that
             finally pays the cost reads `SELECT ... FROM dbo.vw_LineItemPricing WHERE

@@ -10,7 +10,7 @@ namespace SilentScan.Core.Predicates;
 public static class ScalarUdfScanner
 {
     public static IReadOnlyList<ScalarUdfFinding> Scan(
-        SqlParseResult parseResult, DatabaseCatalog catalog, IReadOnlyDictionary<string, ScalarUdfOrigin> scalarUdfMap)
+        SqlParseResult parseResult, DatabaseCatalog catalog, ScalarUdfViewDictionary scalarUdfMap)
     {
         var rule = CreateRule(parseResult.SourcePath, catalog, scalarUdfMap);
         var walker = new ModuleWalker(parseResult.SourcePath, catalog, EmptyResolvedViews, rules: [rule]);
@@ -18,7 +18,7 @@ public static class ScalarUdfScanner
         return Harvest(rule);
     }
 
-    internal static Rule CreateRule(string sourcePath, DatabaseCatalog catalog, IReadOnlyDictionary<string, ScalarUdfOrigin> scalarUdfMap) =>
+    internal static Rule CreateRule(string sourcePath, DatabaseCatalog catalog, ScalarUdfViewDictionary scalarUdfMap) =>
         new(sourcePath, catalog, scalarUdfMap);
 
     internal static IReadOnlyList<ScalarUdfFinding> Harvest(Rule rule) => rule.Findings;
@@ -36,7 +36,7 @@ public static class ScalarUdfScanner
 
     private const int MaxInlinedReferencesPerStatement = 100;
 
-    internal sealed class Rule(string sourcePath, DatabaseCatalog catalog, IReadOnlyDictionary<string, ScalarUdfOrigin> scalarUdfMap) : IModuleRule
+    internal sealed class Rule(string sourcePath, DatabaseCatalog catalog, ScalarUdfViewDictionary scalarUdfMap) : IModuleRule
     {
 
         private readonly List<(int Start, int End, ScalarUdfContext Context)> _regions = [];
@@ -58,6 +58,7 @@ public static class ScalarUdfScanner
         private readonly List<NamedTableReference> _namedReferences = [];
 
         private readonly List<InliningStatement> _inliningStatements = [];
+        private readonly Dictionary<TableReference, ScalarUdfOrigin> _evaluatedReferences = [];
 
         private OptimizerEnvironment? _environment;
 
@@ -255,6 +256,11 @@ public static class ScalarUdfScanner
 
         public void OnEnterTSqlBatch(TSqlBatch node, ModuleWalker walker)
         {
+            foreach (var (reference, origin) in scalarUdfMap.EvaluatedReferences(node))
+            {
+                _evaluatedReferences[reference] = origin;
+            }
+
             var collector = new Batch8UdfCallSiteCollector(this);
             node.Accept(collector);
         }
@@ -455,20 +461,20 @@ public static class ScalarUdfScanner
                     }
 
                     var functionQualifiedName = catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(function.SchemaObject));
-                    TryEmitNested(functionQualifiedName, function.StartLine, function.StartColumn, FragmentTextRenderer.Render(function));
+                    TryEmitNested(function, functionQualifiedName);
                     break;
 
                 case NamedTableReference named:
                     var namedQualifiedName = catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(named.SchemaObject));
-                    TryEmitNested(namedQualifiedName, named.StartLine, named.StartColumn, FragmentTextRenderer.Render(named));
+                    TryEmitNested(named, namedQualifiedName);
                     break;
             }
 
         }
 
-        private void TryEmitNested(string qualifiedName, int line, int column, string fragmentText)
+        private void TryEmitNested(TableReference reference, string qualifiedName)
         {
-            if (!scalarUdfMap.TryGetValue(qualifiedName, out var origin) || origin.IsInlined)
+            if (!_evaluatedReferences.TryGetValue(reference, out var origin) || origin.IsInlined)
             {
                 return;
             }
@@ -486,12 +492,12 @@ public static class ScalarUdfScanner
                 Context: origin.OriginContext,
                 SchemaDependencyKind: null,
                 SourcePath: sourcePath,
-                Line: line,
-                Column: column,
+                Line: reference.StartLine,
+                Column: reference.StartColumn,
                 Depth: origin.Depth,
                 OriginSourcePath: origin.OriginSourcePath,
                 OriginLine: origin.OriginLine,
-                ReferenceFragmentText: fragmentText));
+                ReferenceFragmentText: FragmentTextRenderer.Render(reference)));
         }
 
         private bool HasHierarchyIdArgument(IList<ScalarExpression> parameters, ModuleWalker walker)

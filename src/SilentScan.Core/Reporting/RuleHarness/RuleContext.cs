@@ -12,7 +12,7 @@ public sealed record RuleContext(
     SkipLedger Ledger,
     ProcCallGraph ProcCallGraph,
     IReadOnlyDictionary<string, TvfFenceOrigin> TvfFenceMap,
-    IReadOnlyDictionary<string, ScalarUdfOrigin> ScalarUdfMap,
+    ScalarUdfViewDictionary ScalarUdfMap,
     IReadOnlyDictionary<string, ViewExpansionOrigin> ViewExpansionMap,
     IReadOnlyList<ViewDefinition> ViewDefinitions,
     IReadOnlyDictionary<string, IReadOnlyList<string>> CallerScopeByCalleeScope)

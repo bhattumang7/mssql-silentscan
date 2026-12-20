@@ -24,7 +24,7 @@ public static partial class DynamicSqlPipeline
 
     private static readonly IReadOnlyDictionary<string, TvfFenceOrigin> NoTvfFenceMap = new Dictionary<string, TvfFenceOrigin>();
 
-    private static readonly IReadOnlyDictionary<string, ScalarUdfOrigin> NoScalarUdfMap = new Dictionary<string, ScalarUdfOrigin>();
+    private static readonly ScalarUdfViewDictionary NoScalarUdfMap = ScalarUdfViewDictionary.Empty;
 
     private static readonly IReadOnlyDictionary<string, ResolvedRelation> NoResolvedViews = new Dictionary<string, ResolvedRelation>();
 
@@ -39,7 +39,7 @@ public static partial class DynamicSqlPipeline
         DatabaseCatalog Catalog,
         LineageCatalog Lineage,
         IReadOnlyDictionary<string, TvfFenceOrigin> TvfFenceMap,
-        IReadOnlyDictionary<string, ScalarUdfOrigin> ScalarUdfMap,
+        ScalarUdfViewDictionary ScalarUdfMap,
         IReadOnlyDictionary<string, IReadOnlyList<string>>? CallerScopeByCalleeScope,
         RuleContext? RuleContext = null,
         IReadOnlyDictionary<string, List<UnindexedTempTableUsageScanner.Declaration>>? OuterTempTableDeclarationsByScope = null,
@@ -55,7 +55,7 @@ public static partial class DynamicSqlPipeline
         Analyze(scripts, catalog, lineage, tvfFenceMap, NoScalarUdfMap, callerScopeByCalleeScope);
 
     public static DynamicSqlPipelineResult Analyze(
-        IReadOnlyList<DynamicSqlScript> scripts, DatabaseCatalog catalog, LineageCatalog lineage, IReadOnlyDictionary<string, TvfFenceOrigin> tvfFenceMap, IReadOnlyDictionary<string, ScalarUdfOrigin> scalarUdfMap,
+        IReadOnlyList<DynamicSqlScript> scripts, DatabaseCatalog catalog, LineageCatalog lineage, IReadOnlyDictionary<string, TvfFenceOrigin> tvfFenceMap, ScalarUdfViewDictionary scalarUdfMap,
         IReadOnlyDictionary<string, IReadOnlyList<string>>? callerScopeByCalleeScope = null, DynamicSqlHarnessOptions harnessOptions = default) =>
         Analyze(
             scripts,

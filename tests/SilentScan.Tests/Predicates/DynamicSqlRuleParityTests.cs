@@ -24,7 +24,7 @@ public sealed class DynamicSqlRuleParityTests
 
         var ruleContext = new RuleContext(
             catalog, lineage, new SkipLedger(), procCallGraph,
-            new Dictionary<string, TvfFenceOrigin>(), new Dictionary<string, ScalarUdfOrigin>(),
+            new Dictionary<string, TvfFenceOrigin>(), ScalarUdfViewDictionary.Empty,
             new Dictionary<string, ViewExpansionOrigin>(), [],
             new Dictionary<string, IReadOnlyList<string>>());
 
@@ -34,7 +34,7 @@ public sealed class DynamicSqlRuleParityTests
 
         return DynamicSqlPipeline.Analyze(
             extraction.AnalyzableScripts, catalog, lineage,
-            new Dictionary<string, TvfFenceOrigin>(), new Dictionary<string, ScalarUdfOrigin>(),
+            new Dictionary<string, TvfFenceOrigin>(), ScalarUdfViewDictionary.Empty,
             null, new DynamicSqlPipeline.DynamicSqlHarnessOptions(ruleContext, outerTempTableDeclarationsByScope));
     }
 

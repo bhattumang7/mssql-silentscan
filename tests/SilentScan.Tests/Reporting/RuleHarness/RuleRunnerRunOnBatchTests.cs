@@ -63,7 +63,7 @@ public sealed class RuleRunnerRunOnBatchTests
         var lineage = LineageResolver.Resolve(catalog, []);
         return new RuleContext(
             catalog, lineage, new SkipLedger(), new ProcCallGraph([]),
-            new Dictionary<string, TvfFenceOrigin>(), new Dictionary<string, ScalarUdfOrigin>(),
+            new Dictionary<string, TvfFenceOrigin>(), ScalarUdfViewDictionary.Empty,
             new Dictionary<string, ViewExpansionOrigin>(), [],
             new Dictionary<string, IReadOnlyList<string>>());
     }

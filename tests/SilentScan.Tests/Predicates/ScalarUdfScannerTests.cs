@@ -456,7 +456,7 @@ public sealed class ScalarUdfScannerTests
             GO
             CREATE VIEW dbo.vw_Computed AS SELECT Id, dbo.fn_Compute(Id) AS Computed FROM dbo.T;
             GO
-            SELECT Id FROM dbo.vw_Computed;
+            SELECT Computed FROM dbo.vw_Computed;
             """);
 
         var nested = Assert.Single(findings, f => f.Kind == ScalarUdfFindingKind.NestedUnderViewOrTvf);
