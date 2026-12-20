@@ -7,10 +7,10 @@ description: "Every SilentScan rule for SQL Server / T-SQL in 10 families: what 
 
 # SilentScan rules
 
-344 rules. 309 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
+345 rules. 310 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
 
 - [Conversions &amp; silent write loss](#conversions) (74)
-- [Sargability &amp; index shape](#sargability) (23)
+- [Sargability &amp; index shape](#sargability) (24)
 - [Silently wrong results](#wrong-results) (110)
 - [Predicates &amp; parameters](#predicates) (15)
 - [Plan shape &amp; parallelism](#plan-shape) (51)
@@ -120,7 +120,7 @@ Which side of a comparison gets converted and whether the seek survives, plus as
 
 <a id="sargability"></a>
 
-## Sargability &amp; index shape (23 rules)
+## Sargability &amp; index shape (24 rules)
 
 Function-wrapped columns, leading-wildcard LIKE, column arithmetic, composite-index predicates that leave the leading key open, and seeks that turn into key lookups.
 
@@ -142,6 +142,7 @@ Function-wrapped columns, leading-wildcard LIKE, column arithmetic, composite-in
 - [Selective XML Index Type Mismatch](rules/tier1-selective-xml-index-type-mismatch.md) `silentscan/tier1/selective-xml-index-type-mismatch`<br>A predicate reads an XML path with value() and asks for a type that is not compatible with the SQL type a selective XML index declares for that path, so the engine reads the XML of every row instead of the index.
 - [Spatial Index Bypassed](rules/tier1-spatial-index-bypassed.md) `silentscan/tier1/spatial-index-bypassed`<br>A column with a spatial index is tested in a form the engine does not match to that index - the constant is written on the left of the comparison, the method result is compared with &lt;&gt; 0 or &gt; 0, or STDisjoint = 0 is used - and no other predicate in the same filter uses the index, so the method is evaluated for every row of the table.
 - [Spatial Nearest Neighbor Not Indexed](rules/tier1-spatial-nearest-neighbor-not-indexed.md) `silentscan/tier1/spatial-nearest-neighbor-not-indexed`<br>A TOP query sorts by STDistance between a column that has a spatial index and a variable or parameter, and its WHERE clause does not test that column - the engine reads the index in distance order only when the filter rules out a NULL distance, so without it the distance is computed for every row and the rows are sorted.
+- [Spatial Nearest Neighbor Target Not Constant](rules/tier1-spatial-nearest-neighbor-target-not-constant.md) `silentscan/tier1/spatial-nearest-neighbor-target-not-constant`<br>A TOP query sorts by STDistance between a column that has a spatial index and a point written inline or held in a variable of another type - the engine cannot read the index in distance order for such a target, so the distance is computed for every row and the rows are sorted (confirmed on SQL Server 2025).
 
 ### index-shape
 

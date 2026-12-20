@@ -298,6 +298,12 @@ public static class SarifReportWriter
             return BuildResult(ruleId, FloorLevelForConfidence(LevelWarning, finding.Confidence), nearestMessage, finding.SourcePath, finding.Line, finding.Column);
         }
 
+        if (finding.Kind == SargabilityFindingKind.SpatialNearestNeighborTargetNotConstant)
+        {
+            var targetMessage = $"TOP sorts by {finding.Detail} from a point that is not a variable of the column's type, so the spatial index on '{finding.TableQualifiedName}' is never used; assign the point to such a variable first and add IS NOT NULL.{DynamicSqlOriginNote(finding.DynamicSqlCallSite)}";
+            return BuildResult(ruleId, FloorLevelForConfidence(LevelWarning, finding.Confidence), targetMessage, finding.SourcePath, finding.Line, finding.Column);
+        }
+
         if (finding.Kind == SargabilityFindingKind.SelectiveXmlIndexTypeMismatch)
         {
             var xmlMessage = $"value() on '{finding.TableQualifiedName}.{finding.ColumnName}' asks for a type the selective XML index does not serve ({finding.Detail}), so every row's XML is read.{DynamicSqlOriginNote(finding.DynamicSqlCallSite)}";

@@ -33,6 +33,11 @@ public sealed class JsonIndexCastSeekOracleTests : OracleTestFixture
     [InlineData("CAST(JSON_VALUE(D, '$.a') AS INT) IN (1, 2)", true)]
     [InlineData("CAST(JSON_VALUE(D, '$.a') AS INT) <> 5", false)]
     [InlineData("CAST(JSON_VALUE(D, '$.b') AS INT) = 5", false)]
+    [InlineData("CAST(JSON_VALUE(D, '$.a') AS INT) = 5 OR CAST(JSON_VALUE(D, '$.a') AS INT) = 7", true)]
+    [InlineData("Id > 0 AND (CAST(JSON_VALUE(D, '$.a') AS INT) = 5 OR CAST(JSON_VALUE(D, '$.a') AS INT) IN (7, 8))", true)]
+    [InlineData("CAST(JSON_VALUE(D, '$.a') AS INT) = 5 OR Id = 9", false)]
+    [InlineData("CAST(JSON_VALUE(D, '$.a') AS INT) = 5 OR CAST(JSON_VALUE(D, '$.a') AS INT) = Id", false)]
+    [InlineData("(CAST(JSON_VALUE(D, '$.a') AS INT) = 5 AND Id > 0) OR CAST(JSON_VALUE(D, '$.a') AS INT) = 7", false)]
     public async Task CastOverAnIndexedJsonPathIsReportedOnlyWhenTheIndexCannotSeekIt(string predicate, bool seekable)
     {
         var sql = $"SELECT Id FROM dbo.J WHERE {predicate};";

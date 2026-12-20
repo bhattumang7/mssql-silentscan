@@ -67,6 +67,8 @@ public static partial class NonSargablePredicateScanner
         private HashSet<TSqlFragment> _negatedLeaves = [];
 
         private bool _leafBlocksComputedColumnRewrite;
+        private bool _jsonIndexBlocked;
+        private HashSet<TSqlFragment> _leavesJsonIndexesCannotServe = [];
 
         private Dictionary<TSqlFragment, IReadOnlyList<TableHintsOptimizerHint>> _optionHintsByScope = [];
 
@@ -340,6 +342,7 @@ public static partial class NonSargablePredicateScanner
             _conjuncts = [.. siblings.SelectMany(PredicateTreeWalker.FlattenAnd)];
             (_seekable, _equalityBound) = CollectBareSeekableColumns(siblings, scopeChain);
             _filteringLeaves = [.. FilteringLeaves(condition)];
+            _leavesJsonIndexesCannotServe = LeavesUnderMixedOr(condition, scopeChain, walker);
 
             var collector = new PredicateLeafCollector();
             condition.Accept(collector);
@@ -360,6 +363,7 @@ public static partial class NonSargablePredicateScanner
 
             _leafBlocksComputedColumnRewrite = leaf is LikePredicate like && (like.NotDefined || _negatedLeaves.Contains(leaf));
             _partitionLeaf = leaf;
+            _jsonIndexBlocked = _leavesJsonIndexesCannotServe.Contains(leaf);
             switch (leaf)
             {
                 case BooleanComparisonExpression comparison:
@@ -390,6 +394,91 @@ public static partial class NonSargablePredicateScanner
 
             RecordPartitionConversion(leaf, scopeChain, walker);
             _partitionLeaf = null;
+        }
+
+        private HashSet<TSqlFragment> LeavesUnderMixedOr(BooleanExpression condition, ScopeChain scopeChain, ModuleWalker walker)
+        {
+            var blocked = new HashSet<TSqlFragment>();
+            var ors = new TopmostOrCollector();
+            condition.Accept(ors);
+            foreach (var or in ors.Found)
+            {
+                if (FlattenOr(or).All(disjunct => IsJsonIndexDisjunct(disjunct, scopeChain, walker)))
+                {
+                    continue;
+                }
+
+                var collector = new PredicateLeafCollector();
+                or.Accept(collector);
+                blocked.UnionWith(collector.Leaves);
+            }
+
+            return blocked;
+        }
+
+        private static IEnumerable<BooleanExpression> FlattenOr(BooleanExpression condition) => condition switch
+        {
+            BooleanParenthesisExpression parenthesis => FlattenOr(parenthesis.Expression),
+            BooleanBinaryExpression { BinaryExpressionType: BooleanBinaryExpressionType.Or } binary => FlattenOr(binary.FirstExpression).Concat(FlattenOr(binary.SecondExpression)),
+            _ => [condition],
+        };
+
+        private bool IsJsonIndexDisjunct(BooleanExpression disjunct, ScopeChain scopeChain, ModuleWalker walker) => disjunct switch
+        {
+            InPredicate { NotDefined: false, Subquery: null } inPredicate =>
+                inPredicate.Values.All(IsConstantOrVariable) && ReadsIndexedJsonPath(inPredicate.Expression, scopeChain, walker),
+            BooleanComparisonExpression comparison when comparison.ComparisonType is BooleanComparisonType.Equals
+                    or BooleanComparisonType.GreaterThan or BooleanComparisonType.LessThan
+                    or BooleanComparisonType.GreaterThanOrEqualTo or BooleanComparisonType.LessThanOrEqualTo
+                    or BooleanComparisonType.NotLessThan or BooleanComparisonType.NotGreaterThan =>
+                IsConstantOrVariable(comparison.SecondExpression) && ReadsIndexedJsonPath(comparison.FirstExpression, scopeChain, walker)
+                || IsConstantOrVariable(comparison.FirstExpression) && ReadsIndexedJsonPath(comparison.SecondExpression, scopeChain, walker),
+            _ => false,
+        };
+
+        private static bool IsConstantOrVariable(ScalarExpression expression) => UnwrapParentheses(expression) is Literal or VariableReference;
+
+        private bool ReadsIndexedJsonPath(ScalarExpression expression, ScopeChain scopeChain, ModuleWalker walker)
+        {
+            var operand = UnwrapParentheses(expression) switch
+            {
+                CastCall cast => cast.Parameter,
+                ConvertCall convert => convert.Parameter,
+                TryCastCall tryCast => tryCast.Parameter,
+                TryConvertCall tryConvert => tryConvert.Parameter,
+                var other => other,
+            };
+
+            return UnwrapParentheses(operand) is FunctionCall { Parameters: [var first, ..] } call
+                && JsonIndexPathCoverage.QueriedPath(call) is { } path
+                && first is ColumnReferenceExpression { MultiPartIdentifier.Identifiers: [.., var column] } reference
+                && ResolveIndexInfo(reference, scopeChain, walker).TableQualifiedName is { } table
+                && JsonIndexPathCoverage.FindJsonIndex(catalog, table, column.Value) is { } index
+                && JsonIndexPathCoverage.Covers(index, path);
+        }
+
+        private sealed class TopmostOrCollector : TSqlFragmentVisitor
+        {
+            public List<BooleanBinaryExpression> Found { get; } = [];
+
+            public override void ExplicitVisit(BooleanBinaryExpression node)
+            {
+                if (node.BinaryExpressionType == BooleanBinaryExpressionType.Or)
+                {
+                    Found.Add(node);
+                    return;
+                }
+
+                base.ExplicitVisit(node);
+            }
+
+            public override void ExplicitVisit(ScalarSubquery node)
+            {
+            }
+
+            public override void ExplicitVisit(QueryDerivedTable node)
+            {
+            }
         }
 
         private static IEnumerable<BooleanExpression> FilteringLeaves(BooleanExpression condition) => condition switch
@@ -1074,7 +1163,8 @@ public static partial class NonSargablePredicateScanner
                 _ => null,
             };
 
-            return tableQualifiedName is not null
+            return !_jsonIndexBlocked
+                && tableQualifiedName is not null
                 && _otherSide is not null
                 && _currentComparisonType is null or BooleanComparisonType.Equals
                     or BooleanComparisonType.GreaterThan or BooleanComparisonType.LessThan
@@ -1090,7 +1180,8 @@ public static partial class NonSargablePredicateScanner
 
         private bool TryJudgeByJsonIndex(FunctionCall functionCall, (ColumnReferenceExpression Ref, string Name) named, ScopeChain scopeChain, ModuleWalker walker)
         {
-            if (JsonIndexPathCoverage.QueriedPath(functionCall) is not { } path
+            if (_jsonIndexBlocked
+                || JsonIndexPathCoverage.QueriedPath(functionCall) is not { } path
                 || ResolveIndexInfo(named.Ref, scopeChain, walker).TableQualifiedName is not { } table
                 || JsonIndexPathCoverage.FindJsonIndex(catalog, table, named.Name) is not { } index)
             {

@@ -465,6 +465,7 @@ public static class ReadableScanReportWriter
         SargabilityFindingKind.PartitionedViewMemberEliminationLost => "Partitioned view column wrapped, so every member table is read",
         SargabilityFindingKind.SpatialIndexBypassed => "Spatial predicate written so the spatial index is not used",
         SargabilityFindingKind.SpatialNearestNeighborNotIndexed => "Nearest-neighbour query that cannot use the spatial index",
+        SargabilityFindingKind.SpatialNearestNeighborTargetNotConstant => "Nearest-neighbour target the spatial index cannot take",
         SargabilityFindingKind.SelectiveXmlIndexTypeMismatch => "value() type keeps the selective XML index out",
         SargabilityFindingKind.JsonIndexPathNotCovered => "JSON path the JSON index does not list",
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unhandled SargabilityFindingKind."),
@@ -496,6 +497,8 @@ public static class ReadableScanReportWriter
             "A spatial index is used only when the method comes first in the comparison and is compared in a recognised form. See the finding's own Detail for the form that uses the index.",
         SargabilityFindingKind.SpatialNearestNeighborNotIndexed =>
             "The spatial index is read in distance order only when the WHERE clause rules out a NULL distance; without that condition every row's distance is computed and sorted.",
+        SargabilityFindingKind.SpatialNearestNeighborTargetNotConstant =>
+            "The spatial index is read in distance order only when the other point is a variable or parameter of the column's type or a column of an outer row. Assign the point to a variable first.",
         SargabilityFindingKind.SelectiveXmlIndexTypeMismatch =>
             "A selective XML index answers value() only for a type compatible with the one declared for the path. See the finding's own Detail for the requested and the indexed type.",
         SargabilityFindingKind.JsonIndexPathNotCovered =>

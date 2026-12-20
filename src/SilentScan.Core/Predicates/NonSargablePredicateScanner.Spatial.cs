@@ -61,7 +61,7 @@ public static partial class NonSargablePredicateScanner
                 ? new SpatialComparison(call.Column, call.Method, call.ColumnIsTarget, call.Argument, comparison, comparand)
                 : null;
 
-        private SpatialCall? ReadSpatialCall(ScalarExpression expression, ScopeChain scopeChain, ModuleWalker walker)
+        private SpatialCall? ReadSpatialCall(ScalarExpression expression, ScopeChain scopeChain, ModuleWalker walker, Func<ScalarExpression, bool>? accepts = null)
         {
             if (UnwrapParentheses(expression) is not FunctionCall { Parameters: [var argument] } call)
             {
@@ -69,16 +69,17 @@ public static partial class NonSargablePredicateScanner
             }
 
             var method = call.FunctionName.Value;
+            accepts ??= IsColumnFree;
             if (UnwrapNullOnInvalidTarget(call.CallTarget) is { } target)
             {
                 var column = new ColumnReferenceExpression { MultiPartIdentifier = target.MultiPartIdentifier };
-                return IsColumnFree(argument) && HasSpatialIndexForMethod(column, method, scopeChain, walker)
+                return accepts(argument) && HasSpatialIndexForMethod(column, method, scopeChain, walker)
                     ? new SpatialCall(column, method, true, argument)
                     : null;
             }
 
             return call.CallTarget is ExpressionCallTarget { Expression: var receiver }
-                && IsColumnFree(receiver)
+                && accepts(receiver)
                 && UnwrapNullOnInvalidColumn(argument) is { } passed
                 && HasSpatialIndexForMethod(passed, method, scopeChain, walker)
                     ? new SpatialCall(passed, method, false, receiver)
@@ -111,22 +112,69 @@ public static partial class NonSargablePredicateScanner
             return null;
         }
 
+        private bool IsOuterReference(ScalarExpression expression, QuerySpecification node)
+        {
+            if (UnwrapParentheses(expression) is not ColumnReferenceExpression { MultiPartIdentifier.Identifiers: [.., var qualifier, _] })
+            {
+                return false;
+            }
+
+            var local = new LocalSourceNames();
+            node.FromClause?.Accept(local);
+            return !local.Names.Contains(qualifier.Value, catalog.IdentifierComparer);
+        }
+
+        private sealed class LocalSourceNames : TSqlFragmentVisitor
+        {
+            public List<string> Names { get; } = [];
+
+            public override void Visit(NamedTableReference node) => Names.Add(node.Alias?.Value ?? node.SchemaObject.BaseIdentifier.Value);
+
+            public override void Visit(QueryDerivedTable node) => Names.Add(node.Alias?.Value ?? string.Empty);
+
+            public override void Visit(VariableTableReference node) => Names.Add(node.Alias?.Value ?? node.Variable.Name);
+        }
+
         private void InspectNearestNeighbor(QuerySpecification node, ScopeChain scopeChain, ModuleWalker walker)
         {
+            bool Accepts(ScalarExpression expression) => IsColumnFree(expression) || IsOuterReference(expression, node);
+
             if (node.TopRowFilter is not { Percent: false, WithTies: false }
                 || node.UniqueRowFilter == UniqueRowFilter.Distinct
                 || node.GroupByClause is not null
                 || node.FromClause?.TableReferences is not { Count: > 0 }
                 || node.OrderByClause?.OrderByElements is not [var first, ..]
                 || first.SortOrder == SortOrder.Descending
-                || ReadSpatialCall(SortedExpression(node, first.Expression), scopeChain, walker) is not { Method: SpatialDistanceMethod } distance
-                || UnwrapParentheses(distance.Argument) is not (VariableReference or Literal)
-                || InnerFilters(node).Any(filter => RejectsNullDistance(filter, distance, scopeChain, walker)))
+                || ReadSpatialCall(SortedExpression(node, first.Expression), scopeChain, walker, Accepts) is not { Method: SpatialDistanceMethod } distance)
             {
                 return;
             }
 
             var sorted = Common.FragmentTextRenderer.Render(SortedExpression(node, first.Expression));
+            var target = UnwrapParentheses(distance.Argument);
+            if (!IsOuterReference(target, node))
+            {
+                var columnType = ResolveIndexInfo(distance.Column, scopeChain, walker).Type?.Category;
+                var targetType = target is ScalarSubquery ? null : ScalarExpressionResolver.ResolveScalarType(
+                    target, scopeChain, sourcePath, new ScalarExpressionResolver.ScalarTypeContext(walker.Ledger, catalog.TypeAliases, catalog, VariableTypes))?.Category;
+                if (target is Literal or FunctionCall || target is VariableReference && targetType is not null && targetType != columnType)
+                {
+                    var typeName = columnType == SqlTypeCategory.Geography ? "geography" : "geometry";
+                    Add(SargabilityFindingKind.SpatialNearestNeighborTargetNotConstant, ColumnName(distance.Column)!, $"{sorted} as {typeName}", first, distance.Column, scopeChain, walker);
+                    return;
+                }
+
+                if (target is not VariableReference)
+                {
+                    return;
+                }
+            }
+
+            if (InnerFilters(node).Any(filter => RejectsNullDistance(filter, distance, scopeChain, walker, Accepts)))
+            {
+                return;
+            }
+
             Add(SargabilityFindingKind.SpatialNearestNeighborNotIndexed, ColumnName(distance.Column)!, sorted, first, distance.Column, scopeChain, walker);
         }
 
@@ -160,26 +208,27 @@ public static partial class NonSargablePredicateScanner
             }
         }
 
-        private bool RejectsNullDistance(BooleanExpression filter, SpatialCall distance, ScopeChain scopeChain, ModuleWalker walker) =>
+        private bool RejectsNullDistance(BooleanExpression filter, SpatialCall distance, ScopeChain scopeChain, ModuleWalker walker, Func<ScalarExpression, bool> accepts) =>
             PredicateTreeWalker.FlattenAnd(filter).Any(conjunct => UnwrapBooleanParentheses(conjunct) switch
             {
-                BooleanIsNullExpression { IsNot: true } isNotNull => MatchesDistanceCall(isNotNull.Expression, distance, scopeChain, walker),
-                BooleanComparisonExpression comparison => MatchesDistanceCall(comparison.FirstExpression, distance, scopeChain, walker)
-                    || MatchesDistanceCall(comparison.SecondExpression, distance, scopeChain, walker),
+                BooleanIsNullExpression { IsNot: true } isNotNull => MatchesDistanceCall(isNotNull.Expression, distance, scopeChain, walker, accepts),
+                BooleanComparisonExpression comparison => MatchesDistanceCall(comparison.FirstExpression, distance, scopeChain, walker, accepts)
+                    || MatchesDistanceCall(comparison.SecondExpression, distance, scopeChain, walker, accepts),
                 BooleanTernaryExpression { TernaryExpressionType: BooleanTernaryExpressionType.Between } between =>
-                    MatchesDistanceCall(between.FirstExpression, distance, scopeChain, walker),
+                    MatchesDistanceCall(between.FirstExpression, distance, scopeChain, walker, accepts),
                 BooleanNotExpression negated => UnwrapBooleanParentheses(negated.Expression) switch
                 {
-                    BooleanIsNullExpression { IsNot: false } isNull => MatchesDistanceCall(isNull.Expression, distance, scopeChain, walker),
-                    BooleanComparisonExpression inner => MatchesDistanceCall(inner.FirstExpression, distance, scopeChain, walker)
-                        || MatchesDistanceCall(inner.SecondExpression, distance, scopeChain, walker),
+                    BooleanIsNullExpression { IsNot: false } isNull => MatchesDistanceCall(isNull.Expression, distance, scopeChain, walker, accepts),
+                    BooleanComparisonExpression inner => MatchesDistanceCall(inner.FirstExpression, distance, scopeChain, walker, accepts)
+                        || MatchesDistanceCall(inner.SecondExpression, distance, scopeChain, walker, accepts),
                     _ => false,
                 },
                 _ => false,
             });
 
-        private bool MatchesDistanceCall(ScalarExpression expression, SpatialCall target, ScopeChain scopeChain, ModuleWalker walker) =>
-            ReadSpatialCall(expression, scopeChain, walker) is { Method: SpatialDistanceMethod } candidate
+        private bool MatchesDistanceCall(ScalarExpression expression, SpatialCall target, ScopeChain scopeChain, ModuleWalker walker, Func<ScalarExpression, bool> accepts) =>
+            ReadSpatialCall(expression, scopeChain, walker, accepts) is { Method: SpatialDistanceMethod } candidate
+            && candidate.ColumnIsTarget == target.ColumnIsTarget
             && SameSpatialColumn(candidate.Column, target.Column, scopeChain, walker)
             && string.Equals(
                 Common.FragmentTextRenderer.Render(candidate.Argument),

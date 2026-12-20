@@ -32,4 +32,6 @@ public enum SargabilityFindingKind
     SelectiveXmlIndexTypeMismatch,
 
     JsonIndexPathNotCovered,
+
+    SpatialNearestNeighborTargetNotConstant,
 }
