@@ -2061,6 +2061,7 @@ public static partial class ControlFlowRiskScanner
         public void OnLikePredicate(LikePredicate node, ModuleWalker walker)
         {
             InspectLiteralRelabelledAsUtf8(node.FirstExpression, node.SecondExpression, walker);
+            InspectLikeOnNumericText(node, walker);
             if (node.SecondExpression is not StringLiteral { Value: [>= '0' and <= '9', ..] } pattern
                 || node.FirstExpression is not ColumnReferenceExpression column
                 || ScalarExpressionResolver.ResolveColumnReference(column, walker.CurrentScopeChain(), sourcePath, ledger: null, catalog) is not { } provenance
@@ -2078,6 +2079,39 @@ public static partial class ControlFlowRiskScanner
                 FragmentOffsetInModule: walker.OffsetInCurrentModule(pattern),
                 ReplacementFragmentText: "'%'"));
         }
+
+        private void InspectLikeOnNumericText(LikePredicate node, ModuleWalker walker)
+        {
+            if (node.EscapeExpression is not null
+                || node.SecondExpression is not StringLiteral pattern
+                || pattern.Value.Contains('[', StringComparison.Ordinal)
+                || node.FirstExpression is not ColumnReferenceExpression column
+                || ColumnTypeOf(column, walker) is not { } type
+                || !CanNeverMatchNumericText(type.Category, pattern.Value))
+            {
+                return;
+            }
+
+            EmitRewritable(
+                ControlFlowRiskFindingKind.LikeNeverMatchesNumericText, node,
+                type.Category is SqlTypeCategory.Money or SqlTypeCategory.SmallMoney
+                    ? "A money value is compared as text with two decimal places, so this LIKE pattern can never match."
+                    : "A float or real value is compared as text with at most six significant digits, so this LIKE pattern can never match.",
+                walker, pattern, "'%'");
+        }
+
+        private static bool CanNeverMatchNumericText(SqlTypeCategory category, string pattern) => category switch
+        {
+            SqlTypeCategory.Money or SqlTypeCategory.SmallMoney => MoneyTextNeverHasRegex().IsMatch(pattern),
+            SqlTypeCategory.Float or SqlTypeCategory.Real => FloatTextNeverHasRegex().IsMatch(pattern),
+            _ => false,
+        };
+
+        [System.Text.RegularExpressions.GeneratedRegex(@"\.\d{3}|\d{3}\z")]
+        private static partial System.Text.RegularExpressions.Regex MoneyTextNeverHasRegex();
+
+        [System.Text.RegularExpressions.GeneratedRegex(@"\d{7}")]
+        private static partial System.Text.RegularExpressions.Regex FloatTextNeverHasRegex();
 
         private void InspectDateNameComparedWithText(
             ScalarExpression candidate, IEnumerable<ScalarExpression> others, ModuleWalker walker)

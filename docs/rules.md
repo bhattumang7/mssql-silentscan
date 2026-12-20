@@ -7,11 +7,11 @@ description: "Every SilentScan rule for SQL Server / T-SQL in 10 families: what 
 
 # SilentScan rules
 
-336 rules. 301 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
+337 rules. 302 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
 
 - [Conversions &amp; silent write loss](#conversions) (74)
 - [Sargability &amp; index shape](#sargability) (23)
-- [Silently wrong results](#wrong-results) (105)
+- [Silently wrong results](#wrong-results) (106)
 - [Predicates &amp; parameters](#predicates) (15)
 - [Plan shape &amp; parallelism](#plan-shape) (48)
 - [Control flow &amp; transactions](#control-flow) (9)
@@ -164,7 +164,7 @@ Function-wrapped columns, leading-wildcard LIKE, column arithmetic, composite-in
 
 <a id="wrong-results"></a>
 
-## Silently wrong results (105 rules)
+## Silently wrong results (106 rules)
 
 Queries that run without an error and return the wrong rows or values: NOT IN over a nullable subquery, a subquery column bound to the outer query, = NULL, an outer join collapsed by its own predicate.
 
@@ -212,6 +212,7 @@ Queries that run without an error and return the wrong rows or values: NOT IN ov
 - [Integer Quotient Compared With Fraction](rules/correctness-integer-quotient-compared-with-fraction.md) `silentscan/correctness/integer-quotient-compared-with-fraction`<br>The quotient of two integers is compared with a literal that has a non-zero fraction - the quotient is already cut, so a different set of rows qualifies (oracle-confirmed on SQL Server 2022 and 2025).
 - [ISNUMERIC Filter Accepts Non Numbers](rules/correctness-isnumeric-filter-accepts-non-numbers.md) `silentscan/correctness/isnumeric-filter-accepts-non-numbers`<br>Rows are filtered with ISNUMERIC(string column) = 1 - the function accepts currency signs, separators and signs that are not numbers, so those rows are silently kept (oracle-confirmed on SQL Server 2022 and 2025).
 - [JSON Modify Native NULL Path](rules/correctness-json-modify-native-null-path.md) `silentscan/correctness/json-modify-native-null-path`<br>JSON\_MODIFY(json\_value, NULL, new\_value) on native JSON silently returns the unchanged document instead of NULL (oracle-confirmed on SQL Server 2025).
+- [LIKE Numeric Text](rules/correctness-like-numeric-text.md) `silentscan/correctness/like-numeric-text`<br>LIKE over a money, float or real column compares the default text of the number: money has exactly two decimal places and float at most six significant digits, so a pattern that needs more never matches, with no error (confirmed on SQL Server 2022 and 2025).
 - [MERGE Action Collation](rules/correctness-merge-action-collation.md) `silentscan/correctness/merge-action-collation`<br>MERGE ... OUTPUT references \$action in a database whose default collation differs from the server catalog collation.
 - [Nchar Lone Surrogate](rules/correctness-nchar-lone-surrogate.md) `silentscan/correctness/nchar-lone-surrogate`<br>NCHAR(code\_point) with a code point in 0xD800..0xDFFF (55296..57343) produces an unpaired UTF-16 surrogate half (oracle-confirmed on SQL Server 2022 and 2025).
 - [Non Deterministic Operand Copied](rules/correctness-non-deterministic-operand-copied.md) `silentscan/correctness/non-deterministic-operand-copied`<br>A row-dependent expression that calls NEWID or CRYPT\_GEN\_RANDOM is the tested operand of IN, NOT IN or BETWEEN, or the first argument of NULLIF - the parser copies the operand into one comparison per list element or bound, so the random value is drawn again for each copy and a different share of rows qualifies than the predicate reads (oracle-confirmed on SQL Server 2022 and 2025: ABS(CHECKSUM(NEWID(), i)) % 3 IN (0, 1, 2) keeps about 70 percent of the rows instead of all, while the same operand computed once keeps all).
