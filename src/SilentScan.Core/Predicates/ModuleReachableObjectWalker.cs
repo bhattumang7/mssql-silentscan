@@ -167,7 +167,7 @@ public static class ModuleReachableObjectWalker
             }
 
             var satisfied = required.All(need => statement.Conjuncts.Any(have =>
-                have.Text == need.Text
+                (have.Text == need.Text || Implies(have.Bound, need.Bound, catalog.IdentifierComparer))
                 && have.Qualifiers.All(q => aliases.Contains(q, catalog.IdentifierComparer))));
             if (satisfied)
             {
@@ -209,7 +209,48 @@ public static class ModuleReachableObjectWalker
             position++;
         }
 
-        return new NormalizedPredicate(text.ToString().ToUpperInvariant(), qualifiers);
+        return new NormalizedPredicate(text.ToString().ToUpperInvariant(), qualifiers, BoundOf(expression));
+    }
+
+    private static ColumnBound? BoundOf(BooleanExpression expression) => expression switch
+    {
+        BooleanParenthesisExpression parenthesis => BoundOf(parenthesis.Expression),
+        BooleanComparisonExpression { FirstExpression: ColumnReferenceExpression { MultiPartIdentifier.Identifiers: [.., var column] } } comparison
+            when NumberOf(comparison.SecondExpression) is { } value => new ColumnBound(column.Value, comparison.ComparisonType, value),
+        _ => null,
+    };
+
+    private static decimal? NumberOf(ScalarExpression expression) => expression switch
+    {
+        ParenthesisExpression parenthesis => NumberOf(parenthesis.Expression),
+        UnaryExpression { UnaryExpressionType: UnaryExpressionType.Negative } negated => -NumberOf(negated.Expression),
+        IntegerLiteral or NumericLiteral => decimal.TryParse(((Literal)expression).Value, System.Globalization.CultureInfo.InvariantCulture, out var number) ? number : null,
+        _ => null,
+    };
+
+    private static bool Implies(ColumnBound? have, ColumnBound? need, StringComparer comparer)
+    {
+        if (have is not { } given || need is not { } required || !comparer.Equals(given.Column, required.Column))
+        {
+            return false;
+        }
+
+        var givenIsPoint = given.Comparison == BooleanComparisonType.Equals;
+        var givenIsLower = given.Comparison is BooleanComparisonType.GreaterThan or BooleanComparisonType.GreaterThanOrEqualTo;
+        var givenIsUpper = given.Comparison is BooleanComparisonType.LessThan or BooleanComparisonType.LessThanOrEqualTo;
+        var strictness = given.Comparison is BooleanComparisonType.GreaterThan or BooleanComparisonType.LessThan;
+        return required.Comparison switch
+        {
+            BooleanComparisonType.GreaterThan =>
+                givenIsPoint && given.Value > required.Value
+                || givenIsLower && (given.Value > required.Value || strictness && given.Value == required.Value),
+            BooleanComparisonType.GreaterThanOrEqualTo => (givenIsPoint || givenIsLower) && given.Value >= required.Value,
+            BooleanComparisonType.LessThan =>
+                givenIsPoint && given.Value < required.Value
+                || givenIsUpper && (given.Value < required.Value || strictness && given.Value == required.Value),
+            BooleanComparisonType.LessThanOrEqualTo => (givenIsPoint || givenIsUpper) && given.Value <= required.Value,
+            _ => false,
+        };
     }
 
     private static string Unquote(string identifier) =>
@@ -217,7 +258,9 @@ public static class ModuleReachableObjectWalker
             ? identifier[1..^1]
             : identifier;
 
-    private readonly record struct NormalizedPredicate(string Text, List<string> Qualifiers);
+    private readonly record struct NormalizedPredicate(string Text, List<string> Qualifiers, ColumnBound? Bound);
+
+    private readonly record struct ColumnBound(string Column, BooleanComparisonType Comparison, decimal Value);
 
     private readonly record struct StatementTable(string QualifiedName, string AliasKey, IReadOnlyList<string> HintedIndexes);
 
@@ -257,7 +300,21 @@ public static class ModuleReachableObjectWalker
         }
 
         public override void Visit(QuerySpecification node) =>
-            Record(node.FromClause, node.WhereClause, node.StartOffset, isQuery: true);
+            Record(node.FromClause, node.WhereClause, node.StartOffset, isQuery: true, OrderingColumns(node));
+
+        private static IEnumerable<ComparedColumn> OrderingColumns(QuerySpecification node)
+        {
+            IEnumerable<ScalarExpression> first = node.OrderByClause?.OrderByElements is [var element, ..] ? [element.Expression] : [];
+            var grouped = node.GroupByClause?.GroupingSpecifications.OfType<ExpressionGroupingSpecification>().Select(g => g.Expression) ?? [];
+            return Named(first.Concat(grouped));
+        }
+
+        private static IEnumerable<BooleanExpression> JoinConditions(TableReference reference) => reference switch
+        {
+            QualifiedJoin join => JoinConditions(join.FirstTableReference).Concat(JoinConditions(join.SecondTableReference)).Append(join.SearchCondition),
+            JoinParenthesisTableReference parenthesis => JoinConditions(parenthesis.Join),
+            _ => [],
+        };
 
         public override void Visit(UpdateSpecification node)
         {
@@ -332,15 +389,26 @@ public static class ModuleReachableObjectWalker
                 _ => [],
             };
 
+            return Named(operands);
+        }
+
+        private static IEnumerable<ComparedColumn> Named(IEnumerable<ScalarExpression> operands)
+        {
             return operands.OfType<ColumnReferenceExpression>()
                 .Where(column => column.MultiPartIdentifier is not null)
                 .Select(column => column.MultiPartIdentifier.Identifiers)
                 .Select(parts => new ComparedColumn(parts.Count > 1 ? parts[^2].Value : null, parts[^1].Value));
         }
 
-        private void Record(FromClause? fromClause, WhereClause? whereClause, int offset, bool isQuery = false)
+        private void Record(FromClause? fromClause, WhereClause? whereClause, int offset, bool isQuery = false, IEnumerable<ComparedColumn>? ordering = null)
         {
-            if (whereClause?.SearchCondition is not { } condition)
+            var conjuncts = whereClause?.SearchCondition is { } condition ? PredicateTreeWalker.FlattenAnd(condition).ToList() : [];
+            var compared = conjuncts
+                .Concat((fromClause?.TableReferences ?? []).SelectMany(JoinConditions).SelectMany(PredicateTreeWalker.FlattenAnd))
+                .SelectMany(ComparedColumns)
+                .Concat(ordering ?? [])
+                .ToList();
+            if (conjuncts.Count == 0 && compared.Count == 0)
             {
                 return;
             }
@@ -357,9 +425,7 @@ public static class ModuleReachableObjectWalker
                         .Select(value => value.Identifier?.Value).OfType<string>()]));
             }
 
-            var conjuncts = PredicateTreeWalker.FlattenAnd(condition).ToList();
-            Statements.Add(new StatementPredicates(
-                tables, [.. conjuncts.Select(Normalize)], offset, [.. conjuncts.SelectMany(ComparedColumns)], isQuery));
+            Statements.Add(new StatementPredicates(tables, [.. conjuncts.Select(Normalize)], offset, compared, isQuery));
         }
     }
 }
