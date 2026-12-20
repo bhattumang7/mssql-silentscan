@@ -1026,7 +1026,6 @@ public sealed partial class NonSargablePredicateScannerTests
     [InlineData("^ab[b]{2}")]
     [InlineData("^ab[c]{1}")]
     [InlineData("^ab[c]{0,2}")]
-    [InlineData("^a[b]{2}$")]
     [InlineData("^a[B]{2}")]
     [InlineData("^[b]c")]
     [InlineData("^ab[c]{2}x(y)")]

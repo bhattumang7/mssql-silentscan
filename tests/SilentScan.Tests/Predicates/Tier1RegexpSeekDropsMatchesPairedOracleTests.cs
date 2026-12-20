@@ -82,6 +82,8 @@ public sealed class Tier1RegexpSeekDropsMatchesPairedOracleTests : RuleOracle
         new("alternation-after-quantifier-on-sensitive-collation", CoveringSensitive, CountingWithoutFlags("^ab+|cd"), AlternationAfterQuantifier),
         new("optional-class-on-sensitive-collation", CoveringSensitive, CountingWithoutFlags("^[ab]?c"), OptionalClass),
         new("counted-single-class-on-sensitive-collation", CoveringSensitive, CountingWithoutFlags("^a[b]{2}"), CountedSingleClass),
+        new("counted-single-class-anchored-on-insensitive-collation", CoveringInsensitive, CountingWithoutFlags("^a[b]{2}$"), CountedSingleClass),
+        new("three-counted-characters-anchored-on-sensitive-collation", CoveringSensitive, CountingWithoutFlags("^a[b]{3}$"), CountedSingleClass),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =

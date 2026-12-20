@@ -35,7 +35,7 @@ internal static partial class RegexSeekRangeGaps
             return OptionalClass;
         }
 
-        return CountedSingleClassCorruptsRange(pattern, range, found, maxValueLength) ? CountedClass : null;
+        return CountedSingleClassCorruptsRange(pattern, range, found, maxValueLength, rangeEnd) ? CountedClass : null;
     }
 
     private static bool HasAlternativeOutsideRange(string pattern, RegexSeekRange range, PlainClass? plainClass, int maxValueLength, bool paddedToLength, RangeEnd rangeEnd)
@@ -173,7 +173,7 @@ internal static partial class RegexSeekRangeGaps
             && !(tail.Length == 1 && IsIncludedNextCharacter(found.Highest, tail[0], rangeEnd, false));
     }
 
-    private static bool CountedSingleClassCorruptsRange(string pattern, RegexSeekRange range, PlainClass found, int maxValueLength)
+    private static bool CountedSingleClassCorruptsRange(string pattern, RegexSeekRange range, PlainClass found, int maxValueLength, RangeEnd rangeEnd)
     {
         if (found.Body.Length != 1 || found.End >= pattern.Length || pattern[found.End] != '{'
             || ParseQuantifier(pattern, found.End) is not { Minimum: >= 2 } quantifier
@@ -182,10 +182,25 @@ internal static partial class RegexSeekRangeGaps
             return false;
         }
 
-        return FirstBranchFrom(pattern, quantifier.End) is { } branch
-            && AlphanumericTail().IsMatch(branch)
-            && range.Run.Length + quantifier.Minimum + branch.Length + 1 <= maxValueLength;
+        if (FirstBranchFrom(pattern, quantifier.End) is not { } branch)
+        {
+            return false;
+        }
+
+        if (!branch.EndsWith('$'))
+        {
+            return AlphanumericTail().IsMatch(branch)
+                && range.Run.Length + quantifier.Minimum + branch.Length + 1 <= maxValueLength;
+        }
+
+        var tail = branch[..^1];
+        var endReachesOneCharacterFurther = rangeEnd is RangeEnd.IncludesNextLowercaseLetter or RangeEnd.IncludesNextLowercaseLetterOrDigitNine;
+        return AlphanumericTail().IsMatch(tail)
+            && (!endReachesOneCharacterFurther || quantifier.Minimum + tail.Length >= ShortestAnchoredRepeatLostUnderCaseSensitiveOrder)
+            && range.Run.Length + quantifier.Minimum + tail.Length <= maxValueLength;
     }
+
+    private const int ShortestAnchoredRepeatLostUnderCaseSensitiveOrder = 3;
 
     private static string? FirstBranchFrom(string pattern, int start)
     {
