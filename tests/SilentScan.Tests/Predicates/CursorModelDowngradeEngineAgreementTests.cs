@@ -36,6 +36,11 @@ public abstract class CursorModelDowngradeEngineAgreementTests : OracleTestFixtu
         new("DynamicDerivedGroupBy", "DYNAMIC", "SELECT * FROM (SELECT Id, COUNT(*) AS C FROM dbo.K GROUP BY Id) AS W", Static, true),
         new("KeysetDerivedHeap", "KEYSET", "SELECT * FROM (SELECT Id FROM dbo.H) AS W", Static, true),
         new("KeysetDerivedPrimaryKey", "KEYSET", "SELECT * FROM (SELECT Id FROM dbo.K) AS W", Keyset, false),
+        new("DynamicJoinSplit", "DYNAMIC", "SELECT K.Id FROM dbo.K JOIN STRING_SPLIT('1,2', ',') AS s ON s.value = K.Id", Keyset, true),
+        new("DynamicApplyJson", "DYNAMIC", "SELECT K.Id FROM dbo.K CROSS APPLY OPENJSON(N'[1]') AS s", Keyset, true),
+        new("DynamicJoinSeries", "DYNAMIC", "SELECT K.Id FROM dbo.K JOIN GENERATE_SERIES(1, 3) AS s ON s.value = K.Id", Keyset, true),
+        new("DynamicSplitOverHeap", "DYNAMIC", "SELECT H.Id FROM dbo.H JOIN STRING_SPLIT('1,2', ',') AS s ON s.value = H.Id", Static, true),
+        new("DynamicJoinValues", "DYNAMIC", "SELECT K.Id FROM dbo.K JOIN (VALUES (1)) AS v(Id) ON v.Id = K.Id", Dynamic, false),
     ];
 
     protected override string Ddl => FullDdl;

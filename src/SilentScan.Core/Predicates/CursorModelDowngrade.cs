@@ -41,6 +41,14 @@ internal static class CursorModelDowngrade
             return null;
         }
 
+        if (specification.FromClause?.TableReferences.SelectMany(JoinedSources).Select(RowSourceName)
+                .FirstOrDefault(name => name is not null and not "VALUES") is { } generator)
+        {
+            return IsHeapWithoutUniqueIndex(specification, catalog)
+                ? (declared, $"{generator} joined to a table with no unique index", "STATIC read-only snapshot")
+                : (declared, $"{generator} joined into the query", "KEYSET cursor");
+        }
+
         var ordering = OrdersWithoutSupportingIndex(specification, catalog) ? "an ORDER BY no index supports" : null;
         var operation = LimitsRows(specification) ? "TOP or OFFSET" : ordering;
         if (operation is null)
@@ -304,13 +312,14 @@ internal static class CursorModelDowngrade
             catalog.Find(catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(named.SchemaObject))) is { Kind: CatalogTableKind.Table } table
             && table.Indexes.All(index => !IsActiveBTreeIndex(index) || (!index.IsUnique && !index.IsClustered)));
 
-    private static IEnumerable<NamedTableReference> JoinedTables(TableReference reference) => reference switch
+    private static IEnumerable<NamedTableReference> JoinedTables(TableReference reference) => JoinedSources(reference).OfType<NamedTableReference>();
+
+    private static IEnumerable<TableReference> JoinedSources(TableReference reference) => reference switch
     {
-        NamedTableReference named => [named],
-        QualifiedJoin join => JoinedTables(join.FirstTableReference).Concat(JoinedTables(join.SecondTableReference)),
-        UnqualifiedJoin join => JoinedTables(join.FirstTableReference).Concat(JoinedTables(join.SecondTableReference)),
-        JoinParenthesisTableReference parenthesis => JoinedTables(parenthesis.Join),
-        _ => [],
+        QualifiedJoin join => JoinedSources(join.FirstTableReference).Concat(JoinedSources(join.SecondTableReference)),
+        UnqualifiedJoin join => JoinedSources(join.FirstTableReference).Concat(JoinedSources(join.SecondTableReference)),
+        JoinParenthesisTableReference parenthesis => JoinedSources(parenthesis.Join),
+        _ => [reference],
     };
 
     private sealed class AggregateCollector : TSqlFragmentVisitor
