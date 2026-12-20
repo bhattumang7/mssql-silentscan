@@ -88,9 +88,12 @@ public sealed class NonSargableLikeWrappedColumnTests
     public void NegatedLeadingClass_IsFlagged(string predicate) =>
         Assert.Contains(Scan("VARCHAR(20) COLLATE Latin1_General_CI_AS", "VARCHAR(20)", predicate), f => f.Kind == SargabilityFindingKind.LeadingWildcardLike);
 
+    [Fact]
+    public void EmptyNegatedClassFollowedByText_IsReportedAsDroppingMatches() =>
+        Assert.Contains(Scan("VARCHAR(20) COLLATE Latin1_General_CI_AS", "VARCHAR(20)", "c LIKE '[^]a]%'"), f => f.Kind == SargabilityFindingKind.LikeSeekDropsMatches);
+
     [Theory]
     [InlineData("c LIKE '[^]%'")]
-    [InlineData("c LIKE '[^]a]%'")]
     [InlineData("c LIKE '[a-c]%'")]
     [InlineData("c LIKE '[a^]%'")]
     public void LeadingClassTheEngineSeeksThrough_IsNotFlagged(string predicate) =>

@@ -6,7 +6,7 @@ namespace SilentScan.Core.Predicates;
 internal static partial class RegexpSeekability
 {
     public static bool RangeHoldsALetter(string pattern) =>
-        RegexSeekPrefix.Derive(pattern) is { } range && range.Run.Any(char.IsAsciiLetter);
+        RegexSeekPrefix.Derive(pattern) is { } range && RegexSeekPrefix.SoughtRun(pattern, range).Any(char.IsAsciiLetter);
 
     public static int? MaximumValueLength(SqlType type, string flags)
     {

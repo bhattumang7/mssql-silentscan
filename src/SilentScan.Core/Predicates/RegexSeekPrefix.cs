@@ -130,6 +130,11 @@ internal static class RegexSeekPrefix
             ? new RegexSeekRange(atoms, RegexSeekStop.Quantifier, index)
             : null;
 
+    public static string SoughtRun(string pattern, RegexSeekRange range) =>
+        range.Stop == RegexSeekStop.Quantifier && AtomsBeforeQuantifier(pattern, range.StopIndex) > 1
+            ? range.Run[..^1]
+            : range.Run;
+
     private static int AtomsBeforeQuantifier(string pattern, int index)
     {
         if (pattern[index] is '*' or '?')
