@@ -67,6 +67,18 @@ internal static class ComputedColumnMatcher
             .Any(definition => expressions.Any(
                 expression => StructurallyEqual(definition.Definition, expression, catalog.IdentifierComparer)));
 
+    private const int LargestColumnBytesWithoutPrefixSeek = 900;
+
+    public static bool HasIndexedPrefixOfLargeColumn(DatabaseCatalog catalog, string tableQualifiedName, string baseColumnName) =>
+        catalog.Find(tableQualifiedName)?.FindColumn(baseColumnName, catalog.IdentifierComparer)?.Type is { Length: { } length } type
+        && (type.IsUnicodeString ? length * 2 : length) > LargestColumnBytesWithoutPrefixSeek
+        && IndexedComputedColumnDefinitions(catalog, tableQualifiedName).Any(definition =>
+            Unwrap(definition.Definition) is FunctionCall { Parameters: [var source, var start, _] } call
+            && call.FunctionName.Value.Equals("SUBSTRING", StringComparison.OrdinalIgnoreCase)
+            && Unwrap(start) is IntegerLiteral { Value: "1" }
+            && Unwrap(source) is ColumnReferenceExpression column
+            && catalog.IdentifierComparer.Equals(LastIdentifier(column), baseColumnName));
+
     public static bool HasIndexedMatchingCastComputedColumn(
         DatabaseCatalog catalog, string tableQualifiedName, string baseColumnName, SqlType explicitType)
     {

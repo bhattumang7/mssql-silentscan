@@ -175,7 +175,9 @@ public static class CompositeIndexLeadingColumnScanner
             List<CatalogIndex> usableIndexes,
             string constrainedColumn,
             HashSet<ColumnProvenance.BaseColumn> constantComparedColumns) =>
-            usableIndexes.Exists(other =>
+            constantComparedColumns.Contains(new ColumnProvenance.BaseColumn(table.QualifiedName, constrainedColumn, Type: null))
+                && ComputedColumnMatcher.HasIndexedPrefixOfLargeColumn(Catalog, table.QualifiedName, constrainedColumn)
+            || usableIndexes.Exists(other =>
                 !ReferenceEquals(other, index)
                 && SeekPrefixWalker.Seeks(other, column =>
                     Catalog.IdentifierComparer.Equals(column, constrainedColumn)
