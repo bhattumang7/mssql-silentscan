@@ -1,6 +1,6 @@
 ---
 title: "Parse Offset Shifted - SilentScan rules"
-description: "PARSE and TRY_PARSE of a text with a UTC offset into DATETIME or DATETIME2 convert it to the server time zone and drop the offset, while CAST keeps the written time (confirmed on SQL Server 2022 and 2025)."
+description: "PARSE and TRY_PARSE of a text with a UTC offset into DATETIME, DATETIME2, DATE or TIME convert it to the server time zone and drop the offset, while CAST keeps the written time (confirmed on SQL Server 2022 and 2025)."
 ---
 
 [SilentScan](../index.md) / [All rules](../rules.md) / [Conversions &amp; silent write loss](../rules.md#conversions)
@@ -13,7 +13,7 @@ A medium-confidence or low-confidence finding of this same rule links here too -
 
 ## Why is this an issue?
 
-PARSE and TRY\_PARSE of a text with a UTC offset into DATETIME or DATETIME2 convert it to the server time zone and drop the offset, while CAST keeps the written time (confirmed on SQL Server 2022 and 2025). Fires when a literal with an offset parsed into a type without one. Never fires when the target keeps the offset.
+PARSE and TRY\_PARSE of a text with a UTC offset into DATETIME, DATETIME2, DATE or TIME convert it to the server time zone and drop the offset, while CAST keeps the written time (confirmed on SQL Server 2022 and 2025). Fires when a literal with an offset parsed into a type without one. Never fires when the target keeps the offset.
 
 `PARSE` converts an offset to the server time zone and then throws it away.
 

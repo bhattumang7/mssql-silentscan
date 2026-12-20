@@ -180,6 +180,7 @@ public static class FindingRuleIds
     public const string ControlFlowRiskParseShiftsOffsetToHostTimeRuleId = "silentscan/write-loss/parse-offset-shifted";
     public const string ControlFlowRiskDateBucketOffsetBucketsInUtcRuleId = "silentscan/correctness/date-bucket-offset-utc";
     public const string ControlFlowRiskGenerateSeriesAlwaysEmptyRuleId = "silentscan/correctness/generate-series-empty";
+    public const string ControlFlowRiskFormatPrecisionTakenAsCustomRuleId = "silentscan/correctness/format-precision-custom";
     public const string ControlFlowRiskFuzzyMatchIgnoresCaseInsensitivityRuleId = "silentscan/correctness/fuzzy-match-case";
     public const string ControlFlowRiskFormatMessageSpecifierTypeMismatchRuleId = "silentscan/correctness/formatmessage-specifier-type";
     public const string ControlFlowRiskUtf8ColumnComparedWithCodePageLiteralRuleId = "silentscan/correctness/utf8-column-code-page-literal";
@@ -536,6 +537,7 @@ public static class FindingRuleIds
         ControlFlowRiskFindingKind.ParseShiftsOffsetToHostTime => ControlFlowRiskParseShiftsOffsetToHostTimeRuleId,
         ControlFlowRiskFindingKind.DateBucketOffsetBucketsInUtc => ControlFlowRiskDateBucketOffsetBucketsInUtcRuleId,
         ControlFlowRiskFindingKind.GenerateSeriesAlwaysEmpty => ControlFlowRiskGenerateSeriesAlwaysEmptyRuleId,
+        ControlFlowRiskFindingKind.FormatPrecisionTakenAsCustom => ControlFlowRiskFormatPrecisionTakenAsCustomRuleId,
         ControlFlowRiskFindingKind.FuzzyMatchIgnoresCaseInsensitivity => ControlFlowRiskFuzzyMatchIgnoresCaseInsensitivityRuleId,
         ControlFlowRiskFindingKind.FormatMessageSpecifierTypeMismatch => ControlFlowRiskFormatMessageSpecifierTypeMismatchRuleId,
         ControlFlowRiskFindingKind.Utf8ColumnComparedWithCodePageLiteral => ControlFlowRiskUtf8ColumnComparedWithCodePageLiteralRuleId,

@@ -1,6 +1,6 @@
 ---
 title: "Generate Series Empty - SilentScan rules"
-description: "GENERATE_SERIES whose constant step points away from the stop value returns no rows and raises no error (confirmed on SQL Server 2022 and 2025)."
+description: "GENERATE_SERIES whose constant step points away from the stop value, or which has no step and descending tinyint bounds, returns no rows and raises no error (confirmed on SQL Server 2022 and 2025)."
 ---
 
 [SilentScan](../index.md) / [All rules](../rules.md) / [Silently wrong results](../rules.md#wrong-results)
@@ -13,7 +13,7 @@ A medium-confidence or low-confidence finding of this same rule links here too -
 
 ## Why is this an issue?
 
-GENERATE\_SERIES whose constant step points away from the stop value returns no rows and raises no error (confirmed on SQL Server 2022 and 2025). Fires when a constant step that cannot reach the stop value. Never fires when no step is given. Applies only at database compatibility level 160 or higher.
+GENERATE\_SERIES whose constant step points away from the stop value, or which has no step and descending tinyint bounds, returns no rows and raises no error (confirmed on SQL Server 2022 and 2025). Fires when a constant step that cannot reach the stop value; tinyint bounds count down with no step. Never fires when no step is given. Applies only at database compatibility level 160 or higher.
 
 `GENERATE_SERIES` returns nothing when the step has the wrong sign.
 

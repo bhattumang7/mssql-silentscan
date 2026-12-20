@@ -443,6 +443,7 @@ public static partial class ControlFlowRiskScanner
         public void OnEnterGlobalFunctionTableReference(GlobalFunctionTableReference node, ModuleWalker walker)
         {
             InspectSeriesWithVariableBounds(node, walker);
+            InspectDescendingTinyintSeries(node, walker);
 
             if (!node.Name.Value.Equals("GENERATE_SERIES", StringComparison.OrdinalIgnoreCase)
                 || node.Parameters.Count != 3
@@ -460,6 +461,29 @@ public static partial class ControlFlowRiskScanner
                 walker, node,
                 $"GENERATE_SERIES({GlobalReadAfterResetDetector.TextOf(node.Parameters[0], node.Parameters[0])}, {GlobalReadAfterResetDetector.TextOf(node.Parameters[1], node.Parameters[1])})");
         }
+
+        private void InspectDescendingTinyintSeries(GlobalFunctionTableReference node, ModuleWalker walker)
+        {
+            if (!node.Name.Value.Equals("GENERATE_SERIES", StringComparison.OrdinalIgnoreCase)
+                || node.Parameters.Count != 2
+                || TinyintConstant(node.Parameters[0], walker) is not { } start
+                || TinyintConstant(node.Parameters[1], walker) is not { } stop
+                || start <= stop)
+            {
+                return;
+            }
+
+            EmitRewritable(
+                ControlFlowRiskFindingKind.GenerateSeriesAlwaysEmpty, node,
+                "GENERATE_SERIES over descending tinyint bounds without a step returns no rows.",
+                walker, node,
+                $"GENERATE_SERIES(CAST({GlobalReadAfterResetDetector.TextOf(node.Parameters[0], node.Parameters[0])} AS INT), CAST({GlobalReadAfterResetDetector.TextOf(node.Parameters[1], node.Parameters[1])} AS INT))");
+        }
+
+        private decimal? TinyintConstant(ScalarExpression expression, ModuleWalker walker) =>
+            UnwrapParens(expression) is CastCall cast && TypeOf(cast, walker) is { Category: SqlTypeCategory.TinyInt }
+                ? LiteralComparisonFolder.TryFoldToNumeric(cast.Parameter)
+                : null;
 
         private void InspectSeriesWithVariableBounds(GlobalFunctionTableReference node, ModuleWalker walker)
         {
@@ -825,6 +849,7 @@ public static partial class ControlFlowRiskScanner
                     break;
                 case "FORMAT" when node.CallTarget is null:
                     InspectFormatString(node, walker);
+                    InspectFormatPrecision(node, walker);
                     break;
                 case "TODATETIMEOFFSET" when node.Parameters.Count == 2:
                     InspectOffsetRelabel(node, walker);
@@ -1393,6 +1418,31 @@ public static partial class ControlFlowRiskScanner
                 FragmentOffsetInModule: walker.OffsetInCurrentModule(format),
                 ReplacementFragmentText: $"'{valid}'"));
         }
+
+        private void InspectFormatPrecision(FunctionCall node, ModuleWalker walker)
+        {
+            if (node.Parameters is not [var value, StringLiteral format, ..]
+                || TypeOf(value, walker) is not { } type
+                || !NumericCategories.Contains(type.Category)
+                || !PrecisionTakenAsCustomRegex().IsMatch(format.Value))
+            {
+                return;
+            }
+
+            EmitRewritable(
+                ControlFlowRiskFindingKind.FormatPrecisionTakenAsCustom, node,
+                $"'{format.Value}' has a precision above 99, so FORMAT reads it as a custom pattern and prints its characters instead of the number.",
+                walker, format, $"'{format.Value[0]}99'");
+        }
+
+        [System.Text.RegularExpressions.GeneratedRegex(@"^[CDEFGNPRXcdefgnprx]0*[1-9]\d{2,}\z")]
+        private static partial System.Text.RegularExpressions.Regex PrecisionTakenAsCustomRegex();
+
+        private static readonly HashSet<SqlTypeCategory> NumericCategories =
+        [
+            SqlTypeCategory.TinyInt, SqlTypeCategory.SmallInt, SqlTypeCategory.Int, SqlTypeCategory.BigInt,
+            SqlTypeCategory.Decimal, SqlTypeCategory.Money, SqlTypeCategory.SmallMoney, SqlTypeCategory.Float, SqlTypeCategory.Real,
+        ];
 
         private static string? ValidFormatFor(SqlTypeCategory category, string format) =>
             Rules.FormatStringValidity.ReturnsNull(category, format) ? Rules.FormatStringValidity.ValidReplacement(category) : null;

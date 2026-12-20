@@ -916,7 +916,7 @@ public static partial class ControlFlowRiskScanner
             var valueText = GlobalReadAfterResetDetector.TextOf(stringValue, stringValue);
             var typeText = GlobalReadAfterResetDetector.TextOf(dataType, dataType);
 
-            if (target.Category is SqlTypeCategory.DateTime or SqlTypeCategory.DateTime2
+            if (target.Category is SqlTypeCategory.DateTime or SqlTypeCategory.DateTime2 or SqlTypeCategory.Date or SqlTypeCategory.Time
                 && TrailingUtcOffsetRegex().IsMatch(lit.Value))
             {
                 EmitRewritable(

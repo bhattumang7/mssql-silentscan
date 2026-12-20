@@ -20,6 +20,8 @@ public sealed class ParseShiftsOffsetToHostTimePairedOracleTests : RuleOracle
     protected override IReadOnlyList<OracleCase> FiringCases { get; } =
     [
         new(Fired, Module("SELECT PARSE('2026-03-01 10:00 +05:00' AS datetime2) AS V;"), Statement),
+        new("offset-parsed-into-date", Module("SELECT PARSE('2026-03-01 01:00 +05:00' AS date) AS V;"), Statement, Fired),
+        new("offset-parsed-into-time", Module("SELECT PARSE('2026-03-01 01:00 +05:00' AS time) AS V;"), Statement, Fired),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =

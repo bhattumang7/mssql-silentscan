@@ -7,11 +7,11 @@ description: "Every SilentScan rule for SQL Server / T-SQL in 10 families: what 
 
 # SilentScan rules
 
-335 rules. 300 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
+336 rules. 301 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
 
 - [Conversions &amp; silent write loss](#conversions) (74)
 - [Sargability &amp; index shape](#sargability) (23)
-- [Silently wrong results](#wrong-results) (104)
+- [Silently wrong results](#wrong-results) (105)
 - [Predicates &amp; parameters](#predicates) (15)
 - [Plan shape &amp; parallelism](#plan-shape) (48)
 - [Control flow &amp; transactions](#control-flow) (9)
@@ -62,7 +62,7 @@ Which side of a comparison gets converted and whether the seek survives, plus as
 - [NUMERIC\_ROUNDABORT Try Conversion NULL](rules/write-loss-numeric-roundabort-try-conversion-null.md) `silentscan/write-loss/numeric-roundabort-try-conversion-null`<br>TRY\_CAST or TRY\_CONVERT turns a DECIMAL, NUMERIC, MONEY or SMALLMONEY column or variable into a DECIMAL or NUMERIC with fewer decimal places where the module has set NUMERIC\_ROUNDABORT ON - every value comes back as NULL, with no error.
 - [Numeric Scale Narrowing](rules/write-loss-numeric-scale-narrowing.md) `silentscan/write-loss/numeric-scale-narrowing`<br>An INSERT/UPDATE, SET/SELECT variable assignment, scalar-function RETURN, parameter default value, or proc-call argument assigns a numeric value (DECIMAL/NUMERIC or MONEY/SMALLMONEY), or a literal string spelling more decimal places than the target keeps, to a target with a smaller effective scale - digits past the target's scale are silently lost, with no error (a DECIMAL/NUMERIC value into an integer type truncates, other pairs round).
 - [Numeric To Bit](rules/write-loss-numeric-to-bit.md) `silentscan/write-loss/numeric-to-bit`<br>A numeric value (an integer, DECIMAL/NUMERIC, MONEY/SMALLMONEY, REAL or FLOAT) is assigned to a BIT target - every non-zero value is silently stored as 1, with no error.
-- [Parse Offset Shifted](rules/write-loss-parse-offset-shifted.md) `silentscan/write-loss/parse-offset-shifted`<br>PARSE and TRY\_PARSE of a text with a UTC offset into DATETIME or DATETIME2 convert it to the server time zone and drop the offset, while CAST keeps the written time (confirmed on SQL Server 2022 and 2025).
+- [Parse Offset Shifted](rules/write-loss-parse-offset-shifted.md) `silentscan/write-loss/parse-offset-shifted`<br>PARSE and TRY\_PARSE of a text with a UTC offset into DATETIME, DATETIME2, DATE or TIME convert it to the server time zone and drop the offset, while CAST keeps the written time (confirmed on SQL Server 2022 and 2025).
 - [Percentile Cont Rounding](rules/write-loss-percentile-cont-rounding.md) `silentscan/write-loss/percentile-cont-rounding`<br>PERCENTILE\_CONT is ordered by a BIGINT, MONEY or DECIMAL column wider than 15 digits - it computes and returns FLOAT, so a value with more significant digits than FLOAT can hold comes back rounded, with no error.
 - [POWER Result Truncated](rules/write-loss-power-result-truncated.md) `silentscan/write-loss/power-result-truncated`<br>POWER is given an integer or DECIMAL base and a negative or fractional exponent - the result takes the scale of the base, so decimal places it cannot hold are silently dropped.
 - [Product Decimal Scale](rules/write-loss-product-decimal-scale.md) `silentscan/write-loss/product-decimal-scale`<br>PRODUCT is applied to a DECIMAL column with more than 6 decimal places - the inputs and the result are converted to scale 6 before multiplying, so the remaining places are silently dropped.
@@ -164,7 +164,7 @@ Function-wrapped columns, leading-wildcard LIKE, column arithmetic, composite-in
 
 <a id="wrong-results"></a>
 
-## Silently wrong results (104 rules)
+## Silently wrong results (105 rules)
 
 Queries that run without an error and return the wrong rows or values: NOT IN over a nullable subquery, a subquery column bound to the outer query, = NULL, an outer join collapsed by its own predicate.
 
@@ -198,12 +198,13 @@ Queries that run without an error and return the wrong rows or values: NOT IN ov
 - [Eomonth NULL Month As Zero](rules/correctness-eomonth-null-month-as-zero.md) `silentscan/correctness/eomonth-null-month-as-zero`<br>EOMONTH(start\_date, NULL) ignores the NULL month offset and returns the end of start\_date's own month instead of NULL (oracle-confirmed on SQL Server 2022 and 2025).
 - [Float To Decimal Digits](rules/correctness-float-to-decimal-digits.md) `silentscan/correctness/float-to-decimal-digits`<br>A FLOAT or REAL value is converted to DECIMAL or NUMERIC with a precision of 18 or more.
 - [For XML Missing Type](rules/correctness-for-xml-missing-type.md) `silentscan/correctness/for-xml-missing-type`<br>Nested FOR XML without TYPE returns NVARCHAR(MAX) instead of XML, silently entity-encoding markup in the outer FOR XML query (oracle-confirmed on SQL Server 2022 and 2025).
+- [FORMAT Precision Custom](rules/correctness-format-precision-custom.md) `silentscan/correctness/format-precision-custom`<br>FORMAT of a number with a standard letter and a precision of 100 or more is read as a custom pattern, so it prints the letters and digits of the pattern instead of the number (confirmed on SQL Server 2022 and 2025).
 - [FORMAT Returns NULL](rules/correctness-format-returns-null.md) `silentscan/correctness/format-returns-null`<br>FORMAT with a literal format string that is not valid for the value type - the result is NULL with no error (oracle-confirmed on SQL Server 2022 and 2025: an unescaped separator on TIME, D on a decimal, R on an integer).
 - [FORMATMESSAGE NULL Arg As Text](rules/correctness-formatmessage-null-arg-as-text.md) `silentscan/correctness/formatmessage-null-arg-as-text`<br>FORMATMESSAGE() with a %s placeholder and a NULL argument silently formats the literal text '(null)' instead of returning NULL (oracle-confirmed on SQL Server 2022 and 2025).
 - [FORMATMESSAGE Specifier Type](rules/correctness-formatmessage-specifier-type.md) `silentscan/correctness/formatmessage-specifier-type`<br>A FORMATMESSAGE specifier that does not match its argument type, such as %d for a BIGINT, returns an error message as the result and raises no error (confirmed on SQL Server 2022 and 2025).
 - [FORMATMESSAGE System Number](rules/correctness-formatmessage-system-number.md) `silentscan/correctness/formatmessage-system-number`<br>FORMATMESSAGE with a message number of 12999 or lower returns NULL (confirmed on SQL Server 2022 and 2025).
 - [Fuzzy Match Case](rules/correctness-fuzzy-match-case.md) `silentscan/correctness/fuzzy-match-case`<br>EDIT\_DISTANCE and the JARO\_WINKLER functions compare character codes, so letters that differ only in case count as different even when the column collation is case-insensitive (confirmed on SQL Server 2025).
-- [Generate Series Empty](rules/correctness-generate-series-empty.md) `silentscan/correctness/generate-series-empty`<br>GENERATE\_SERIES whose constant step points away from the stop value returns no rows and raises no error (confirmed on SQL Server 2022 and 2025).
+- [Generate Series Empty](rules/correctness-generate-series-empty.md) `silentscan/correctness/generate-series-empty`<br>GENERATE\_SERIES whose constant step points away from the stop value, or which has no step and descending tinyint bounds, returns no rows and raises no error (confirmed on SQL Server 2022 and 2025).
 - [Geography Buffer Ignored](rules/correctness-geography-buffer-ignored.md) `silentscan/correctness/geography-buffer-ignored`<br>STBuffer on an SRID 4326 geography point with a non-zero distance of about 6 millimetres or less returns the point itself (confirmed on SQL Server).
 - [Hash Of Varchar Compared With Nvarchar](rules/correctness-hash-of-varchar-compared-with-nvarchar.md) `silentscan/correctness/hash-of-varchar-compared-with-nvarchar`<br>Two HASHBYTES calls with the same algorithm are compared while one input is a narrow string and the other Unicode - equal text never produces equal hashes (oracle-confirmed on SQL Server 2022 and 2025).
 - [HASHBYTES Unknown Algorithm](rules/correctness-hashbytes-unknown-algorithm.md) `silentscan/correctness/hashbytes-unknown-algorithm`<br>HASHBYTES with an algorithm literal that is not one of MD2, MD4, MD5, SHA, SHA1, SHA2\_256 or SHA2\_512 - the function returns NULL with no error (oracle-confirmed on SQL Server 2022 and 2025 for SHA256, SHA2\_384 and SHA3\_256).

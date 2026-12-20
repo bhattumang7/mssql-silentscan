@@ -20,6 +20,7 @@ public sealed class GenerateSeriesAlwaysEmptyPairedOracleTests : RuleOracle
     protected override IReadOnlyList<OracleCase> FiringCases { get; } =
     [
         new(Fired, Module("SELECT value FROM GENERATE_SERIES(10, 1, 1);"), Statement),
+        new("descending-tinyint-bounds", Module("SELECT value FROM GENERATE_SERIES(CAST(5 AS TINYINT), CAST(1 AS TINYINT));"), Statement),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
