@@ -208,7 +208,8 @@ internal static partial class RegexSeekRangeGaps
         char.ToLowerInvariant(character) < char.ToLowerInvariant(found.Lowest)
         || char.ToLowerInvariant(character) > char.ToLowerInvariant(found.Highest);
 
-    private static bool SameKind(string characters) => characters.Select(KindOf).Distinct().Count() == 1;
+    private static bool SameKind(string characters) =>
+        characters.Where(char.IsAsciiLetter).Select(KindOf).Distinct().Count() <= 1;
 
     private static char KindOf(char character)
     {

@@ -77,7 +77,7 @@ public sealed class Tier1RegexpSeekDropsMatchesEngineAgreementTests(ITestOutputH
         "^AB+|^AC$", "^ab+|^AC$", "^AB+|^ac$", "^a1+|^a2$", "^a9+|^aa$", "^a9+|^aA$", "^[ab]?d$",
     ];
 
-    private static readonly int[] NextValueMixedKindClasses = [2, 3, 5, 6];
+    private static readonly int[] NextValueMixedCaseClasses = [2, 3];
 
     internal static readonly (string Collation, string Type, string Losses)[] NextValueGroups =
     [
@@ -106,7 +106,7 @@ public sealed class Tier1RegexpSeekDropsMatchesEngineAgreementTests(ITestOutputH
         {
             for (var index = 0; index < NextValuePatterns.Length; index++)
             {
-                cases.Add(collation, type, NextValuePatterns[index], losses[index] == '1' && !NextValueMixedKindClasses.Contains(index));
+                cases.Add(collation, type, NextValuePatterns[index], losses[index] == '1' && !NextValueMixedCaseClasses.Contains(index));
             }
         }
 
@@ -237,7 +237,7 @@ public sealed class Tier1RegexpSeekDropsMatchesEngineAgreementTests(ITestOutputH
         foreach (var (collation, type, losses) in NextValueGroups)
         {
             var shapes = NextValuePatterns
-                .Select((pattern, index) => new Shape(pattern, string.Empty, $"REGEXP_LIKE(Name, '{pattern}')", losses[index] == '1' && !NextValueMixedKindClasses.Contains(index), losses[index] == '1'))
+                .Select((pattern, index) => new Shape(pattern, string.Empty, $"REGEXP_LIKE(Name, '{pattern}')", losses[index] == '1' && !NextValueMixedCaseClasses.Contains(index), losses[index] == '1'))
                 .ToList();
             var statements = shapes.Select(s => $"SELECT COUNT(*) FROM dbo.T WHERE {s.Where}").ToList();
             var outcomes = await JudgeAsync(CoveringSetup(collation, type, 10, 2000) + extraRows, statements, scanWhere: i => shapes[i].Where);

@@ -77,6 +77,7 @@ public sealed class Tier1RegexpSeekDropsMatchesPairedOracleTests : RuleOracle
         new(CountedSingleClass, CoveringInsensitive, CountingWithoutFlags("^a[b]{2}")),
         new("alternation-after-quantifier-on-binary-collation", CoveringBinary, CountingWithoutFlags("^ab+|cd"), AlternationAfterQuantifier),
         new("optional-class-on-binary-collation", CoveringBinary, CountingWithoutFlags("^[ab]?c"), OptionalClass),
+        new("optional-mixed-digit-letter-class", CoveringSensitive, CountingWithoutFlags("^[a9]?c"), OptionalClass),
         new("counted-single-class-on-binary-collation", CoveringBinary, CountingWithoutFlags("^a[b]{2}"), CountedSingleClass),
         new("alternation-after-quantifier-on-sensitive-collation", CoveringSensitive, CountingWithoutFlags("^ab+|cd"), AlternationAfterQuantifier),
         new("optional-class-on-sensitive-collation", CoveringSensitive, CountingWithoutFlags("^[ab]?c"), OptionalClass),

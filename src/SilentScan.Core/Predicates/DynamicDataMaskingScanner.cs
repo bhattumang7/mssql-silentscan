@@ -333,7 +333,7 @@ public static class DynamicDataMaskingScanner
                 }
             }
 
-            private IEnumerable<(string Table, string Column)> MaskedColumnsReadBy(FunctionStatementBody body)
+            private HashSet<(string Table, string Column)> MaskedColumnsReadBy(FunctionStatementBody body)
             {
                 var collector = new FunctionBodyMaskedColumnCollector(catalog);
                 body.Accept(new ModuleWalker(string.Empty, catalog, EmptyFunctionViews, rules: [collector]));

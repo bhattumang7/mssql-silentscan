@@ -7,13 +7,13 @@ description: "Every SilentScan rule for SQL Server / T-SQL in 10 families: what 
 
 # SilentScan rules
 
-324 rules. 289 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
+335 rules. 300 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
 
-- [Conversions &amp; silent write loss](#conversions) (72)
+- [Conversions &amp; silent write loss](#conversions) (74)
 - [Sargability &amp; index shape](#sargability) (23)
-- [Silently wrong results](#wrong-results) (102)
+- [Silently wrong results](#wrong-results) (104)
 - [Predicates &amp; parameters](#predicates) (15)
-- [Plan shape &amp; parallelism](#plan-shape) (41)
+- [Plan shape &amp; parallelism](#plan-shape) (48)
 - [Control flow &amp; transactions](#control-flow) (9)
 - [Dynamic SQL](#dynamic-sql) (4)
 - [Catalog, indexes &amp; settings](#catalog) (28)
@@ -22,7 +22,7 @@ description: "Every SilentScan rule for SQL Server / T-SQL in 10 families: what 
 
 <a id="conversions"></a>
 
-## Conversions &amp; silent write loss (72 rules)
+## Conversions &amp; silent write loss (74 rules)
 
 Which side of a comparison gets converted and whether the seek survives, plus assignments and built-ins that truncate, round, or drop a fraction or an offset with no error.
 
@@ -46,6 +46,8 @@ Which side of a comparison gets converted and whether the seek survives, plus as
 - [Datetimefromparts Ms Rounding](rules/write-loss-datetimefromparts-ms-rounding.md) `silentscan/write-loss/datetimefromparts-ms-rounding`<br>DATETIMEFROMPARTS rounds a millisecond value that is not on a DATETIME tick (oracle-confirmed on SQL Server 2022 and 2025).
 - [Decimal Scale Cut](rules/write-loss-decimal-scale-cut.md) `silentscan/write-loss/decimal-scale-cut`<br>Multiplying, dividing, adding or subtracting these decimal operands needs more than 38 digits of precision - SQL Server reduces the result scale below that of an operand and silently drops decimal places.
 - [Exact To Approximate Precision Loss](rules/write-loss-exact-to-approximate-precision-loss.md) `silentscan/write-loss/exact-to-approximate-precision-loss`<br>An exact numeric value (an integer, DECIMAL/NUMERIC or MONEY/SMALLMONEY) is stored into a FLOAT or REAL target that keeps fewer significant digits than the source type can hold - the extra digits are silently lost, with no error.
+- [FORMATMESSAGE Long FORMAT](rules/write-loss-formatmessage-long-format.md) `silentscan/write-loss/formatmessage-long-format`<br>FORMATMESSAGE of a MAX string returns at most 2047 characters, with no error (confirmed on SQL Server 2022 and 2025).
+- [Fraction Dropped By Integer Argument](rules/write-loss-fraction-dropped-by-integer-argument.md) `silentscan/write-loss/fraction-dropped-by-integer-argument`<br>A DECIMAL variable or column passed where DATE\_BUCKET wants a width or ROUND wants a function code loses its fraction with no error (confirmed on SQL Server).
 - [Hex Text Truncated](rules/write-loss-hex-text-truncated.md) `silentscan/write-loss/hex-text-truncated`<br>CONVERT with style 1 or 2 turns bytes of known length into a character type too short for the hex text - the text is cut with no error (oracle-confirmed on SQL Server 2022 and 2025).
 - [Integer Average Converted To Fraction](rules/write-loss-integer-average-converted-to-fraction.md) `silentscan/write-loss/integer-average-converted-to-fraction`<br>AVG of a TINYINT, SMALLINT, INT or BIGINT column returns an integer type (INT for the three smaller ones) and truncates the average while computing it, so converting the result to DECIMAL with a scale, FLOAT, REAL or MONEY afterwards, assigning it to such a target or combining it with a fractional literal cannot restore the fraction - oracle-confirmed on SQL Server 2022 and 2025: AVG of 1, 2 and 2 is 1 and CAST(AVG(i) AS DECIMAL(10, 2)) is 1.00, where AVG(CAST(i AS DECIMAL(38, 6))) gives 1.666666.
 - [Integer Division Converted To Fraction](rules/write-loss-integer-division-converted-to-fraction.md) `silentscan/write-loss/integer-division-converted-to-fraction`<br>A division of two integer operands is an integer division, so converting its quotient to DECIMAL with a scale, FLOAT, REAL or MONEY afterwards cannot bring the fraction back - oracle-confirmed on SQL Server 2022 and 2025: CAST(7 / 2 AS DECIMAL(9, 2)) from two INT columns is 3.00, CAST(a / b \* 100.0 AS DECIMAL(9, 2)) with a = 1 and b = 3 is 0.00, where CAST(a \* 1.0 / b AS DECIMAL(9, 2)) is 0.33.
@@ -162,7 +164,7 @@ Function-wrapped columns, leading-wildcard LIKE, column arithmetic, composite-in
 
 <a id="wrong-results"></a>
 
-## Silently wrong results (102 rules)
+## Silently wrong results (104 rules)
 
 Queries that run without an error and return the wrong rows or values: NOT IN over a nullable subquery, a subquery column bound to the outer query, = NULL, an outer join collapsed by its own predicate.
 
@@ -199,8 +201,10 @@ Queries that run without an error and return the wrong rows or values: NOT IN ov
 - [FORMAT Returns NULL](rules/correctness-format-returns-null.md) `silentscan/correctness/format-returns-null`<br>FORMAT with a literal format string that is not valid for the value type - the result is NULL with no error (oracle-confirmed on SQL Server 2022 and 2025: an unescaped separator on TIME, D on a decimal, R on an integer).
 - [FORMATMESSAGE NULL Arg As Text](rules/correctness-formatmessage-null-arg-as-text.md) `silentscan/correctness/formatmessage-null-arg-as-text`<br>FORMATMESSAGE() with a %s placeholder and a NULL argument silently formats the literal text '(null)' instead of returning NULL (oracle-confirmed on SQL Server 2022 and 2025).
 - [FORMATMESSAGE Specifier Type](rules/correctness-formatmessage-specifier-type.md) `silentscan/correctness/formatmessage-specifier-type`<br>A FORMATMESSAGE specifier that does not match its argument type, such as %d for a BIGINT, returns an error message as the result and raises no error (confirmed on SQL Server 2022 and 2025).
+- [FORMATMESSAGE System Number](rules/correctness-formatmessage-system-number.md) `silentscan/correctness/formatmessage-system-number`<br>FORMATMESSAGE with a message number of 12999 or lower returns NULL (confirmed on SQL Server 2022 and 2025).
 - [Fuzzy Match Case](rules/correctness-fuzzy-match-case.md) `silentscan/correctness/fuzzy-match-case`<br>EDIT\_DISTANCE and the JARO\_WINKLER functions compare character codes, so letters that differ only in case count as different even when the column collation is case-insensitive (confirmed on SQL Server 2025).
 - [Generate Series Empty](rules/correctness-generate-series-empty.md) `silentscan/correctness/generate-series-empty`<br>GENERATE\_SERIES whose constant step points away from the stop value returns no rows and raises no error (confirmed on SQL Server 2022 and 2025).
+- [Geography Buffer Ignored](rules/correctness-geography-buffer-ignored.md) `silentscan/correctness/geography-buffer-ignored`<br>STBuffer on an SRID 4326 geography point with a non-zero distance of about 6 millimetres or less returns the point itself (confirmed on SQL Server).
 - [Hash Of Varchar Compared With Nvarchar](rules/correctness-hash-of-varchar-compared-with-nvarchar.md) `silentscan/correctness/hash-of-varchar-compared-with-nvarchar`<br>Two HASHBYTES calls with the same algorithm are compared while one input is a narrow string and the other Unicode - equal text never produces equal hashes (oracle-confirmed on SQL Server 2022 and 2025).
 - [HASHBYTES Unknown Algorithm](rules/correctness-hashbytes-unknown-algorithm.md) `silentscan/correctness/hashbytes-unknown-algorithm`<br>HASHBYTES with an algorithm literal that is not one of MD2, MD4, MD5, SHA, SHA1, SHA2\_256 or SHA2\_512 - the function returns NULL with no error (oracle-confirmed on SQL Server 2022 and 2025 for SHA256, SHA2\_384 and SHA3\_256).
 - [Insert TOP Ignores ORDER BY](rules/correctness-insert-top-ignores-order-by.md) `silentscan/correctness/insert-top-ignores-order-by`<br>INSERT TOP (n) INTO t SELECT ... ORDER BY x puts the TOP on the INSERT, not on the SELECT, so the ORDER BY only orders the rows being fed in and does not choose which n rows are inserted - oracle-confirmed on SQL Server 2022 and 2025: the three largest keys are not the ones inserted, while INSERT INTO t SELECT TOP (3) ... ORDER BY inserts them.
@@ -309,7 +313,7 @@ Catch-all parameters, local variables and reassigned parameters the estimate can
 
 <a id="plan-shape"></a>
 
-## Plan shape &amp; parallelism (41 rules)
+## Plan shape &amp; parallelism (48 rules)
 
 Scalar UDFs that block inlining, table-valued functions used as row-count fences, forced-serial constructs, literals forced parameterization cannot replace, and CTEs re-run per reference.
 
@@ -332,11 +336,14 @@ Scalar UDFs that block inlining, table-valued functions used as row-count fences
 - [Identity Into Serial Insert](rules/forced-serial-identity-into-serial-insert.md) `silentscan/forced-serial/identity-into-serial-insert`<br>A SELECT ... INTO that computes IDENTITY() over a row source - confirmed in real plans on SQL Server 2022 and 2025: the identity Compute Scalar and the Table Insert sit in a serial zone above the Gather Streams, while the same SELECT INTO without IDENTITY(), or with ROW\_NUMBER(), inserts inside the parallel zone.
 - [Insert Below Parallel Insert Level](rules/forced-serial-insert-below-parallel-insert-level.md) `silentscan/forced-serial/insert-below-parallel-insert-level`<br>An INSERT ... SELECT that takes a table lock into a heap with no index and no trigger, in a database below compatibility level 130 - confirmed in real plans on SQL Server 2022 and 2025: the insert operator sits in a serial zone, while at level 130 the same statement inserts in parallel.
 - [JSON Index Update](rules/forced-serial-json-index-update.md) `silentscan/forced-serial/json-index-update`<br>An UPDATE that writes a column with a JSON index - SQL Server gives the statement a serial plan (NoParallelForJsonIndexUpdate), confirmed in real plans on SQL Server 2025.
+- [Memory Optimized Modification](rules/forced-serial-memory-optimized-modification.md) `silentscan/forced-serial/memory-optimized-modification`<br>INSERT, UPDATE, DELETE and MERGE against a memory-optimized table run serial, including the query feeding them (confirmed on SQL Server 2022 and 2025).
 - [Nonparallelizable Intrinsic](rules/forced-serial-nonparallelizable-intrinsic.md) `silentscan/forced-serial/nonparallelizable-intrinsic`<br>One of a finite, oracle-confirmed list of intrinsic functions/globals (for example OBJECT\_ID, IDENT\_CURRENT, ENCRYPTBYKEY, the ERROR\_\* functions and @@TRANCOUNT, and SESSION\_CONTEXT below compatibility level 150) referenced inside a query with a real FROM clause forces that query's plan serial, confirmed as NonParallelPlanReason="NonParallelizableIntrinsicFunction".
 - [Output Returned To Client](rules/forced-serial-output-returned-to-client.md) `silentscan/forced-serial/output-returned-to-client`<br>An INSERT/UPDATE/DELETE/MERGE has an OUTPUT clause without INTO, so its rows are returned to the client - the engine forces that statement's own plan serial (effective MAXDOP 1), confirmed as NonParallelPlanReason="DMLQueryReturnsOutputToClient" in a real executed plan.
+- [Self Referencing Lob Modification](rules/forced-serial-self-referencing-lob-modification.md) `silentscan/forced-serial/self-referencing-lob-modification`<br>A DELETE from a table with MAX or XML columns, or an UPDATE of such a column, that also reads the same table cannot use a parallel plan (confirmed on SQL Server 2025 and 2022).
 - [Set Rowcount Insert](rules/forced-serial-set-rowcount-insert.md) `silentscan/forced-serial/set-rowcount-insert`<br>An INSERT ... SELECT or SELECT INTO that runs while SET ROWCOUNT is in force cannot use a parallel plan (confirmed on SQL Server 2022 and 2025).
 - [Table Variable Modification](rules/forced-serial-table-variable-modification.md) `silentscan/forced-serial/table-variable-modification`<br>A DECLARE'd table variable is the write target of an INSERT/UPDATE/DELETE/MERGE, or the INTO target of an OUTPUT clause - the engine forces that one statement's own plan serial (effective MAXDOP 1), confirmed as NonParallelPlanReason="TableVariableTransactionsDoNotSupportParallelNestedTransaction" in a real executed plan.
 - [Tablock Insert Blocked](rules/forced-serial-tablock-insert-blocked.md) `silentscan/forced-serial/tablock-insert-blocked`<br>An INSERT ... SELECT that takes a table lock into a heap that has a nonclustered index or an enabled trigger, or that the SELECT also reads or that is a ledger table - at compatibility level 130 or higher the insert still runs in a serial zone, although a bare heap inserts in parallel.
+- [Too Many Columns For Exchange](rules/forced-serial-too-many-columns-for-exchange.md) `silentscan/forced-serial/too-many-columns-for-exchange`<br>A sorted query that moves more than 2046 columns cannot use a parallel plan (confirmed on SQL Server 2022 and 2025).
 - [Updating Writeback Variable](rules/forced-serial-updating-writeback-variable.md) `silentscan/forced-serial/updating-writeback-variable`<br>A SELECT over a joined row source assigns a variable from an expression that reads the same variable (SELECT @v = @v + x.n FROM x JOIN y ...) - the engine plans that statement serial, confirmed as NonParallelPlanReason="UpdatingWritebackVariable" in a real plan on SQL Server 2022 and 2025, while the same statement that does not read the variable it assigns can get a parallel plan.
 
 ### forced-parameterization
@@ -374,6 +381,13 @@ Scalar UDFs that block inlining, table-valued functions used as row-count fences
 - [Or Index UNION Limit Below 160](rules/perf-or-index-union-limit-below-160.md) `silentscan/perf/or-index-union-limit-below-160`<br>An OR or IN predicate with 65 to 100 indexed equality arms runs below compatibility level 160 without query optimizer hotfixes.
 - [Set Forceplan Join Order](rules/perf-set-forceplan-join-order.md) `silentscan/perf/set-forceplan-join-order`<br>SET FORCEPLAN ON forces joins to run in the order they are written, so the optimizer cannot start from the selective side (confirmed on SQL Server 2022 and 2025).
 - [Spatial Srid Filter Below 140](rules/perf-spatial-srid-filter-below-140.md) `silentscan/perf/spatial-srid-filter-below-140`<br>A spatial method predicate on an indexed geometry or geography column runs below compatibility level 140 without query optimizer hotfixes.
+
+### performance
+
+- [Columnstore Aggregate Not Pushed](rules/performance-columnstore-aggregate-not-pushed.md) `silentscan/performance/columnstore-aggregate-not-pushed`<br>SUM, AVG, MIN or MAX over a float, decimal of precision 19 or more, datetimeoffset, uniqueidentifier, string or binary column cannot be computed inside a columnstore scan (confirmed on SQL Server 2022 and 2025).
+- [Generate Series Fixed Estimate](rules/performance-generate-series-fixed-estimate.md) `silentscan/performance/generate-series-fixed-estimate`<br>GENERATE\_SERIES bounded by a local variable is estimated at 50 rows whatever the variable holds (confirmed on SQL Server 2022 and 2025).
+- [Multiple DISTINCT Aggregates](rules/performance-multiple-distinct-aggregates.md) `silentscan/performance/multiple-distinct-aggregates`<br>Below compatibility level 150, DISTINCT aggregates over two different columns of one table read the table once for each column (confirmed on SQL Server).
+- [Repeated Scalar Subquery](rules/performance-repeated-scalar-subquery.md) `silentscan/performance/repeated-scalar-subquery`<br>An aggregate subquery written twice in one SELECT list reads its table once for each copy (confirmed on SQL Server 2022 and 2025).
 
 <a id="control-flow"></a>
 

@@ -19,7 +19,7 @@ public static partial class ControlFlowRiskScanner
 
         private bool ComparesLetterCase(ScalarExpression first, ScalarExpression second, ModuleWalker walker)
         {
-            ScalarExpression[] sides = [UnwrapParens(first), UnwrapParens(second)];
+            ScalarExpression[] sides = [UnwrapParens(first)!, UnwrapParens(second)!];
             return !sides.All(IsCaseFolded)
                 && sides.OfType<ColumnReferenceExpression>().Any(column =>
                     TypeOf(column, walker) is { IsStringFamily: true } type
