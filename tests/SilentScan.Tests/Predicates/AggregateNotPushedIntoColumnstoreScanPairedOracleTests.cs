@@ -25,6 +25,8 @@ public sealed class AggregateNotPushedIntoColumnstoreScanPairedOracleTests : Rul
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
     [
         new(new("eligible-aggregate-over-columnstore", Module("SELECT SUM(N) AS S FROM dbo.T;"), Statement), Fired, OwnSetup: true),
+        new(new("filter-already-keeps-rows-above-the-scan", Module("SELECT SUM(F) AS S FROM dbo.T WHERE N + N > 3;"), Statement), Fired, OwnSetup: true),
+        new(new("grouping-expression-already-keeps-rows-above-the-scan", Module("SELECT SUM(F) AS S FROM dbo.T GROUP BY N % 2;"), Statement), Fired, OwnSetup: true),
     ];
 
     private static string Module(string statement) =>

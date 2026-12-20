@@ -13,7 +13,7 @@ A medium-confidence or low-confidence finding of this same rule links here too -
 
 ## Why is this an issue?
 
-SUM, AVG, MIN or MAX over a float, decimal of precision 19 or more, datetimeoffset, uniqueidentifier, string or binary column cannot be computed inside a columnstore scan (confirmed on SQL Server 2022 and 2025). The effect grows with the number of compressed rows. Fires when an aggregate over a type the scan cannot aggregate. Never fires when the column type can be aggregated in the scan. Applies only at database compatibility level 150 or higher.
+SUM, AVG, MIN or MAX over a float, decimal of precision 19 or more, datetimeoffset, uniqueidentifier, string or binary column cannot be computed inside a columnstore scan (confirmed on SQL Server 2022 and 2025). The effect grows with the number of compressed rows. Fires when an aggregate over a type the scan cannot aggregate. Never fires when the query filters rows; the query groups by an expression; the column type can be aggregated in the scan. Applies only at database compatibility level 150 or higher.
 
 The scan has to pass every row up to an aggregate operator.
 

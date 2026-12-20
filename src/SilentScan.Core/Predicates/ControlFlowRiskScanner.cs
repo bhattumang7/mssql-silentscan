@@ -2121,7 +2121,9 @@ public static partial class ControlFlowRiskScanner
         {
             if (node.FromClause?.TableReferences is not [NamedTableReference source]
                 || catalog.Find(catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(source.SchemaObject))) is not { Kind: CatalogTableKind.Table } table
-                || table.Indexes.Where(index => !index.IsDisabled).ToList() is not [{ IsColumnstore: true, IsClustered: true }])
+                || table.Indexes.Where(index => !index.IsDisabled).ToList() is not [{ IsColumnstore: true, IsClustered: true }]
+                || node.WhereClause is not null
+                || node.GroupByClause?.GroupingSpecifications.Any(grouping => grouping is not ExpressionGroupingSpecification { Expression: ColumnReferenceExpression }) == true)
             {
                 return;
             }
