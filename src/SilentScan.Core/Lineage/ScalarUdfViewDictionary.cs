@@ -6,7 +6,7 @@ using SilentScan.Core.Common;
 
 namespace SilentScan.Core.Lineage;
 
-public sealed class ScalarUdfViewDictionary : IReadOnlyDictionary<string, ScalarUdfOrigin>
+public sealed partial class ScalarUdfViewDictionary : IReadOnlyDictionary<string, ScalarUdfOrigin>
 {
     private enum ExistsInput
     {
@@ -193,6 +193,9 @@ public sealed class ScalarUdfViewDictionary : IReadOnlyDictionary<string, Scalar
         return ctes;
     }
 
+    private IReadOnlyDictionary<string, CommonTableExpression> CtesInScope(Scope? scope) =>
+        scope?.Ctes ?? CtesOf(with: null, parent: null);
+
     private ScalarUdfOrigin? Evaluate(
         QueryExpression query, HashSet<int>? needed, Scope outer, Run run, ExistsInput exists = ExistsInput.None)
     {
@@ -225,6 +228,11 @@ public sealed class ScalarUdfViewDictionary : IReadOnlyDictionary<string, Scalar
 
     private void EvaluateSpecification(QuerySpecification query, HashSet<int>? needed, Scope outer, Run run, ExistsInput exists)
     {
+        if (exists == ExistsInput.Top && IsTopZero(query))
+        {
+            return;
+        }
+
         var scope = new Scope(outer, outer.Ctes);
         var joins = new List<QualifiedJoin>();
         foreach (var reference in query.FromClause?.TableReferences ?? [])
@@ -329,7 +337,13 @@ public sealed class ScalarUdfViewDictionary : IReadOnlyDictionary<string, Scalar
 
         var joinWalker = new Walker(this, run, scope, ScalarUdfContext.JoinOn);
         var removed = new HashSet<TableReference>();
-        foreach (var join in joins)
+        var unioned = exists == ExistsInput.Top ? UnionedFullJoins(query) : [];
+        foreach (var source in scope.Sources.Where(s => unioned.Exists(u => u.Sides.Contains(s.Reference))))
+        {
+            source.Exists = ExistsInput.Top;
+        }
+
+        foreach (var join in joins.Where(j => !unioned.Exists(u => ReferenceEquals(u.Join, j))))
         {
             if (RemovableInnerSide(join, scope) is { } inner)
             {
@@ -345,6 +359,38 @@ public sealed class ScalarUdfViewDictionary : IReadOnlyDictionary<string, Scalar
             if (!removed.Contains(scope.Sources[i].Reference))
             {
                 EvaluateSource(scope.Sources[i], scope, run);
+            }
+        }
+    }
+
+    private static bool IsTopZero(QuerySpecification query) =>
+        query.TopRowFilter is { } top && IntegerLiteral(top.Expression) == 0;
+
+    private static List<(QualifiedJoin Join, TableReference[] Sides)> UnionedFullJoins(QuerySpecification query)
+    {
+        var found = new List<(QualifiedJoin, TableReference[])>();
+        if (query.WhereClause is null
+            && !StopsExistsSimplification(query)
+            && query.FromClause?.TableReferences is [var only])
+        {
+            Collect(only);
+        }
+
+        return found;
+
+        void Collect(TableReference reference)
+        {
+            switch (reference)
+            {
+                case JoinParenthesisTableReference parenthesis:
+                    Collect(parenthesis.Join);
+                    break;
+
+                case QualifiedJoin { QualifiedJoinType: QualifiedJoinType.FullOuter } join:
+                    found.Add((join, [join.FirstTableReference, join.SecondTableReference]));
+                    Collect(join.FirstTableReference);
+                    Collect(join.SecondTableReference);
+                    break;
             }
         }
     }
@@ -416,7 +462,7 @@ public sealed class ScalarUdfViewDictionary : IReadOnlyDictionary<string, Scalar
 
     private static bool StopsExistsSimplification(QuerySpecification query) =>
         query.HavingClause is not null
-        || query.OffsetClause is not null
+        || (query.OffsetClause is { } offset && IntegerLiteral(offset.OffsetExpression) != 0)
         || query.TopRowFilter is { WithTies: true }
         || (query.TopRowFilter is { } top && Unparenthesized(top.Expression) is not Literal);
 
@@ -737,7 +783,7 @@ public sealed class ScalarUdfViewDictionary : IReadOnlyDictionary<string, Scalar
         public override void ExplicitVisit(ExistsPredicate node)
         {
             var query = node.Subquery.QueryExpression;
-            if (query is QuerySpecification { GroupByClause: null, HavingClause: null } aggregate && HasAggregate(aggregate))
+            if (map.MinimumRows(query, map.CtesInScope(scope), []) >= 1)
             {
                 return;
             }

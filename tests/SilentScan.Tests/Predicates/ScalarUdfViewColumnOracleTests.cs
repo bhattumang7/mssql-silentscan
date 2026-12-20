@@ -49,6 +49,13 @@ public sealed class ScalarUdfViewColumnOracleTests : OracleTestFixture
         ("vGroupBare", "SELECT V AS Id, V AS C FROM dbo.T GROUP BY V, dbo.F(V)", true),
         ("vDistinctOverDistinct", "SELECT DISTINCT Id, C FROM dbo.vDistinct", true),
         ("vDistinctTopHundred", "SELECT TOP (100) PERCENT Id, C FROM dbo.vDistinct", true),
+        ("vScalarAggregate", "SELECT MAX(Id) AS Id, MAX(dbo.F(V)) AS C FROM dbo.T", true),
+        ("vNoFrom", "SELECT 1 AS Id, dbo.F(1) AS C", true),
+        ("vAggregateBranch", "SELECT Id, dbo.F(V) AS C FROM dbo.T UNION ALL SELECT MAX(Id), 0 FROM dbo.T", true),
+        ("vValues", "SELECT v.Id, dbo.F(v.Id) AS C FROM (VALUES (1), (2)) AS v(Id)", true),
+        ("vFullJoinViews", "SELECT a.Id, b.C FROM dbo.vSelect AS a FULL JOIN dbo.vSelect AS b ON a.Id = b.Id", true),
+        ("vCrossOneRow", "SELECT a.Id, b.C FROM (SELECT 1 AS Id) AS a CROSS JOIN (SELECT dbo.F(1) AS C) AS b", true),
+        ("vApplyOneRow", "SELECT a.Id, b.C FROM (SELECT 1 AS Id) AS a CROSS APPLY (SELECT dbo.F(a.Id) AS C) AS b", true),
     ];
 
     private static readonly (string Query, bool NeedsC)[] Consumers =
@@ -69,6 +76,9 @@ public sealed class ScalarUdfViewColumnOracleTests : OracleTestFixture
         ("SELECT Id FROM dbo.T AS t WHERE EXISTS (SELECT * FROM (SELECT * FROM dbo.{0}) AS d);", false),
         ("SELECT Id FROM dbo.T AS t WHERE EXISTS (SELECT * FROM dbo.{0} AS v JOIN dbo.T AS x ON x.Id = v.Id);", false),
         ("SELECT Id FROM dbo.T AS t WHERE EXISTS (SELECT MAX(Id) FROM dbo.{0});", false),
+        ("SELECT Id FROM dbo.T AS t WHERE EXISTS (SELECT TOP (0) * FROM dbo.{0});", false),
+        ("SELECT Id FROM dbo.T AS t WHERE EXISTS (SELECT TOP (1) * FROM dbo.{0});", false),
+        ("SELECT Id FROM dbo.T AS t WHERE EXISTS (SELECT Id FROM dbo.{0} ORDER BY Id OFFSET 0 ROWS);", false),
         ("SELECT DISTINCT Id FROM dbo.{0};", false),
         ("SELECT Id FROM dbo.{0} GROUP BY Id;", false),
         (InSubquery, false),
