@@ -242,6 +242,7 @@ public static class CompatibilityPerformanceScanner
                 || distinctColumns.Count < 2
                 || targetTable.RowCount is not { } tableRows
                 || tableRows < 10L * arms.Count
+                || !targetTable.IsMemoryOptimized && arms.Count > 2 * targetTable.DataPageCount
                 || HasForceSeekHint(targetTable, state))
             {
                 return;

@@ -230,6 +230,15 @@ public sealed class OrIndexUnionLimitBelow160PairedOracleTests : RuleOracle
 
         """;
 
+    private const string NarrowSetup = """
+        CREATE TABLE dbo.Items (Id INT NOT NULL PRIMARY KEY, A INT NOT NULL, B INT NOT NULL, INDEX IX_A (A), INDEX IX_B (B));
+        INSERT INTO dbo.Items (Id, A, B)
+        SELECT TOP (1000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)), ROW_NUMBER() OVER (ORDER BY (SELECT NULL)), ROW_NUMBER() OVER (ORDER BY (SELECT NULL))
+        FROM sys.all_columns;
+        GO
+
+        """;
+
     protected override int? MaximumCompatibilityLevel => 150;
 
     protected override IReadOnlyList<Func<IFinding, IFinding>> ClaimMutations { get; } =
@@ -245,6 +254,7 @@ public sealed class OrIndexUnionLimitBelow160PairedOracleTests : RuleOracle
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
     [
         new(new("or-arms-within-64", $"{Setup}CREATE PROCEDURE dbo.P AS BEGIN SELECT Id FROM dbo.Items WHERE {Arms64}; END;", "EXEC dbo.P;"), Condition, OwnSetup: true),
+        new(new("or-arms-beyond-twice-the-data-pages", $"{NarrowSetup}CREATE PROCEDURE dbo.P AS BEGIN SELECT Id FROM dbo.Items WHERE {Arms70}; END;", "EXEC dbo.P;"), Condition, OwnSetup: true),
     ];
 }
 
