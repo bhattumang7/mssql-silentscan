@@ -41,6 +41,14 @@ public sealed class ScalarUdfViewColumnOracleTests : OracleTestFixture
         ("vSubquery", "SELECT a.Id, (SELECT dbo.F(b.V) FROM dbo.T AS b WHERE b.Id = a.Id) AS C FROM dbo.T AS a", true),
         ("vApply", "SELECT a.Id, x.C FROM dbo.T AS a CROSS APPLY (SELECT dbo.F(a.V) AS C) AS x", true),
         ("vApplyUnused", "SELECT a.Id FROM dbo.T AS a CROSS APPLY (SELECT dbo.F(a.V) AS C) AS x", false),
+        ("vOverDistinct", "SELECT Id, C FROM dbo.vDistinct", true),
+        ("vComputedOverDistinct", "SELECT Id + 0 AS Id, C FROM dbo.vDistinct", true),
+        ("vFilteredDistinct", "SELECT DISTINCT V AS Id, dbo.F(V) AS C FROM dbo.T WHERE V > 0", true),
+        ("vFilterOverDistinct", "SELECT Id, C FROM dbo.vDistinct WHERE Id > 0", true),
+        ("vDistinctComputed", "SELECT DISTINCT V + 0 AS Id, dbo.F(V) AS C FROM dbo.T", true),
+        ("vGroupBare", "SELECT V AS Id, V AS C FROM dbo.T GROUP BY V, dbo.F(V)", true),
+        ("vDistinctOverDistinct", "SELECT DISTINCT Id, C FROM dbo.vDistinct", true),
+        ("vDistinctTopHundred", "SELECT TOP (100) PERCENT Id, C FROM dbo.vDistinct", true),
     ];
 
     private static readonly (string Query, bool NeedsC)[] Consumers =
@@ -73,14 +81,6 @@ public sealed class ScalarUdfViewColumnOracleTests : OracleTestFixture
 
     private const string InSubquery = "SELECT Id FROM dbo.T WHERE Id IN (SELECT Id FROM dbo.{0});";
 
-    private static readonly string[] DistinctViewRemovedByTheEngineButStillReported =
-    [
-        InSubquery,
-        "SELECT Id FROM dbo.T WHERE Id NOT IN (SELECT Id FROM dbo.{0});",
-        "SELECT Id FROM dbo.T WHERE Id = ANY (SELECT Id FROM dbo.{0});",
-        "SELECT Id FROM dbo.T WHERE Id > ALL (SELECT Id FROM dbo.{0});",
-    ];
-
     protected override string Ddl => """
         CREATE TABLE dbo.T (Id INT NOT NULL PRIMARY KEY, V INT NOT NULL);
         GO
@@ -104,8 +104,7 @@ public sealed class ScalarUdfViewColumnOracleTests : OracleTestFixture
                 var before = await ScalarAsync<long>(counter);
                 await ExecuteAsync(statement);
                 var runs = await ScalarAsync<long>(counter) > before;
-                var knownDisagreement = view.Name == "vDistinct" && DistinctViewRemovedByTheEngineButStillReported.Contains(consumer.Query);
-                if (Reports(statement) != (runs || knownDisagreement))
+                if (Reports(statement) != runs)
                 {
                     mismatches.Add($"{view.Name} | {statement} | engine runs: {runs}");
                 }

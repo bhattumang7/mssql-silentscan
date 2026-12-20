@@ -232,18 +232,21 @@ public sealed class ScalarUdfViewDictionary : IReadOnlyDictionary<string, Scalar
             AddSources(reference, scope, joins, run);
         }
 
-        var deduplicationRemoved = exists == ExistsInput.Top && !StopsExistsSimplification(query);
-        PassExistsInput(query, scope, exists);
+        var quantifiedRemoves = exists == ExistsInput.Quantified && IsGroupingOnTop(query, run);
+        var removedForExists = exists == ExistsInput.Top && !StopsExistsSimplification(query);
+        var distinctRemoved = removedForExists || (quantifiedRemoves && query.UniqueRowFilter == UniqueRowFilter.Distinct);
+        var groupingRemoved = removedForExists || (quantifiedRemoves && query.UniqueRowFilter != UniqueRowFilter.Distinct);
+        PassExistsInput(query, scope, exists, run);
 
         var keyedByGrouping = query.GroupByClause is { } groupBy
             && groupBy.GroupingSpecifications.All(g => g is ExpressionGroupingSpecification)
             && CoversAKeyOfEverySource(
                 scope, groupBy.GroupingSpecifications.OfType<ExpressionGroupingSpecification>().Select(g => g.Expression));
-        var distinctNeedsAll = !deduplicationRemoved
+        var distinctNeedsAll = !distinctRemoved
             && query.UniqueRowFilter == UniqueRowFilter.Distinct
             && !CoversAKeyOfEverySource(scope, query.SelectElements.OfType<SelectScalarExpression>().Select(e => e.Expression));
         var orderRuns = query.OrderByClause is not null
-            && !deduplicationRemoved
+            && !removedForExists
             && !(run.InView && IsTopHundredPercent(query.TopRowFilter));
         var orderNames = orderRuns
             ? query.OrderByClause!.OrderByElements
@@ -307,7 +310,7 @@ public sealed class ScalarUdfViewDictionary : IReadOnlyDictionary<string, Scalar
         query.WhereClause?.Accept(new Walker(this, run, scope, ScalarUdfContext.Where));
         query.HavingClause?.Accept(new Walker(this, run, scope, ScalarUdfContext.Having));
         query.WindowClause?.Accept(selectWalker);
-        if (query.GroupByClause is { } grouping && !deduplicationRemoved)
+        if (query.GroupByClause is { } grouping && !groupingRemoved)
         {
             var groupWalker = new Walker(this, run, scope, ScalarUdfContext.GroupBy);
             foreach (var specification in grouping.GroupingSpecifications)
@@ -346,25 +349,61 @@ public sealed class ScalarUdfViewDictionary : IReadOnlyDictionary<string, Scalar
         }
     }
 
-    private static void PassExistsInput(QuerySpecification query, Scope scope, ExistsInput exists)
+    private static bool IsGroupingOnTop(QuerySpecification query, Run run)
+    {
+        if (query.HavingClause is not null || query.OffsetClause is not null || HasTop(query, run))
+        {
+            return false;
+        }
+
+        return query.UniqueRowFilter == UniqueRowFilter.Distinct
+            || (query.GroupByClause is not null && !HasAggregate(query) && SelectsOnlyColumns(query));
+    }
+
+    private static bool HasTop(QuerySpecification query, Run run) =>
+        query.TopRowFilter is not null && !(run.InView && IsTopHundredPercent(query.TopRowFilter));
+
+    private static bool SelectsOnlyColumns(QuerySpecification query) =>
+        query.SelectElements.All(e => e is SelectStarExpression or SelectScalarExpression { Expression: ColumnReferenceExpression });
+
+    private static ExistsInput QuantifiedInput(QuerySpecification query, Run run)
+    {
+        if (IsGroupingOnTop(query, run))
+        {
+            return ExistsInput.UnderFilter;
+        }
+
+        if (HasTop(query, run)
+            || query.HavingClause is not null
+            || query.OffsetClause is not null
+            || query.GroupByClause is not null
+            || HasAggregate(query))
+        {
+            return ExistsInput.None;
+        }
+
+        return query.WhereClause is null && SelectsOnlyColumns(query) ? ExistsInput.Quantified : ExistsInput.UnderFilter;
+    }
+
+    private static void PassExistsInput(QuerySpecification query, Scope scope, ExistsInput exists, Run run)
     {
         if (exists == ExistsInput.None
             || scope.Sources.Count != 1
-            || query.FromClause.TableReferences[0] is JoinTableReference or JoinParenthesisTableReference
-            || (exists == ExistsInput.UnderFilter && query.TopRowFilter is not null)
-            || StopsExistsSimplification(query)
-            || (query.GroupByClause is null && HasAggregate(query)))
+            || query.FromClause.TableReferences[0] is JoinTableReference or JoinParenthesisTableReference)
         {
             return;
         }
 
         if (exists == ExistsInput.Quantified)
         {
-            if (query.GroupByClause is null)
-            {
-                scope.Sources[0].Exists = ExistsInput.UnderFilter;
-            }
+            scope.Sources[0].Exists = QuantifiedInput(query, run);
+            return;
+        }
 
+        if ((exists == ExistsInput.UnderFilter && query.TopRowFilter is not null)
+            || StopsExistsSimplification(query)
+            || (query.GroupByClause is null && HasAggregate(query)))
+        {
             return;
         }
 
