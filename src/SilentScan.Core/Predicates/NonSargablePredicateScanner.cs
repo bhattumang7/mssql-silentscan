@@ -449,15 +449,45 @@ public static partial class NonSargablePredicateScanner
             }
         }
 
-        private static bool IsRangedByTrailingTrim(LikePredicate node) =>
-            node is { NotDefined: false }
-            && UnwrapParentheses(node.FirstExpression) is FunctionCall { CallTarget: null, Parameters: [ColumnReferenceExpression] } call
-            && call.FunctionName.Value.Equals("RTRIM", StringComparison.OrdinalIgnoreCase)
-            && UnwrapParentheses(node.SecondExpression) is VariableReference;
+        private static bool IsRangedByTrailingTrim(LikePredicate node, ScopeChain scopeChain, ModuleWalker walker)
+        {
+            if (node.NotDefined
+                || UnwrapParentheses(node.FirstExpression) is not FunctionCall { CallTarget: null, Parameters: [ColumnReferenceExpression column, ..] parameters } call
+                || parameters.Count > 2
+                || !call.FunctionName.Value.Equals("RTRIM", StringComparison.OrdinalIgnoreCase)
+                || walker.ResolveCatalogColumn(column, scopeChain) is not { } trimmed)
+            {
+                return false;
+            }
+
+            var pattern = new RunTimeValueFinder(trimmed.TableQualifiedName, scopeChain, walker);
+            node.SecondExpression.Accept(pattern);
+            return pattern.ReadsRunTimeValue && !pattern.ReadsFilteredTable;
+        }
+
+        private sealed class RunTimeValueFinder(string filteredTable, ScopeChain scopeChain, ModuleWalker walker) : TSqlFragmentVisitor
+        {
+            public bool ReadsRunTimeValue { get; private set; }
+
+            public bool ReadsFilteredTable { get; private set; }
+
+            public override void Visit(VariableReference node) => ReadsRunTimeValue = true;
+
+            public override void Visit(ColumnReferenceExpression node)
+            {
+                if (walker.ResolveCatalogColumn(node, scopeChain) is not { } resolved)
+                {
+                    return;
+                }
+
+                ReadsRunTimeValue = true;
+                ReadsFilteredTable |= string.Equals(resolved.TableQualifiedName, filteredTable, StringComparison.OrdinalIgnoreCase);
+            }
+        }
 
         private void InspectLikePredicate(LikePredicate node, ScopeChain scopeChain, ModuleWalker walker)
         {
-            if (IsRangedByTrailingTrim(node))
+            if (IsRangedByTrailingTrim(node, scopeChain, walker))
             {
                 return;
             }

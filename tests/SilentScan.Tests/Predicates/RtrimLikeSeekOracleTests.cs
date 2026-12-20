@@ -21,6 +21,10 @@ public sealed class RtrimLikeSeekOracleTests : OracleTestFixture
     [InlineData("RTRIM(N) LIKE @p", true)]
     [InlineData("RTRIM(V) LIKE 'ab%'", false)]
     [InlineData("LTRIM(V) LIKE @p", false)]
+    [InlineData("RTRIM(V) LIKE @p + '%'", true)]
+    [InlineData("RTRIM(V) LIKE CONCAT(@p, '%')", true)]
+    [InlineData("RTRIM(V, '3') LIKE @p", true)]
+    [InlineData("RTRIM(V) LIKE CAST('ab%' AS VARCHAR(10))", false)]
     public async Task TrimWrappedLike_IsReportedOnlyWhenItLosesTheSeek(string predicate, bool seeks)
     {
         var plan = await PlanInSessionAsync(string.Empty, $"DECLARE @p VARCHAR(40) = 'ab%'; SELECT 1 FROM dbo.T WHERE {predicate};");
