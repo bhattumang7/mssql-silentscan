@@ -473,10 +473,34 @@ public static partial class ControlFlowRiskScanner
                 return;
             }
 
+            if (catalog.CompatibilityLevel is null or >= FirstCompatibilityLevelThatSniffsSeriesBounds)
+            {
+                var recompiled = new RecompiledStatementFinder(node.StartOffset);
+                _batch.Accept(recompiled);
+                if (recompiled.Found)
+                {
+                    return;
+                }
+            }
+
             EmitRewritable(
                 ControlFlowRiskFindingKind.GenerateSeriesEstimatesFiftyRows, node,
                 $"GENERATE_SERIES bounded by the local variable {stop.Name} is estimated at 50 rows however many it returns.",
                 walker, stop, "1000000");
+        }
+
+        private const int FirstCompatibilityLevelThatSniffsSeriesBounds = 170;
+
+        private sealed class RecompiledStatementFinder(int offset) : TSqlFragmentVisitor
+        {
+            public bool Found { get; private set; }
+
+            public override void Visit(StatementWithCtesAndXmlNamespaces node) =>
+                Found |= node.StartOffset <= offset && offset < node.StartOffset + node.FragmentLength
+                    && node.OptimizerHints.Any(hint => hint.HintKind == OptimizerHintKind.Recompile);
+
+            public override void Visit(ProcedureStatementBody node) =>
+                Found |= node.Options.Any(option => option.OptionKind == ProcedureOptionKind.Recompile);
         }
 
         private sealed class DeclaredVariableFinder(string name) : TSqlFragmentVisitor
@@ -2072,6 +2096,7 @@ public static partial class ControlFlowRiskScanner
         private void InspectRepeatedDistinctScans(QuerySpecification node, ModuleWalker walker)
         {
             if (catalog.CompatibilityLevel is not < FirstCompatibilityLevelThatSharesDistinctScans
+                || node.WhereClause is not null
                 || node.FromClause?.TableReferences is not [NamedTableReference source]
                 || catalog.Find(catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(source.SchemaObject))) is not { Kind: CatalogTableKind.Table } table
                 || table.Indexes.Any(index => index.IsColumnstore && !index.IsDisabled))

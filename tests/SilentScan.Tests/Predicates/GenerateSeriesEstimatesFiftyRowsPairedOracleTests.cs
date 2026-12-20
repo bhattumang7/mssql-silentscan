@@ -25,6 +25,7 @@ public sealed class GenerateSeriesEstimatesFiftyRowsPairedOracleTests : RuleOrac
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
     [
         new(new("series-bounded-by-literals", Module("DECLARE @n INT = 100000;\nSELECT COUNT(*) AS C FROM GENERATE_SERIES(1, 100000) AS g JOIN dbo.T AS t ON t.A = g.value;"), Statement), Fired, OwnSetup: true),
+        new(new("series-recompiled-with-the-variable-value", Module("DECLARE @n INT = 100000;\nSELECT COUNT(*) AS C FROM GENERATE_SERIES(1, @n) AS g JOIN dbo.T AS t ON t.A = g.value OPTION (RECOMPILE);"), Statement), Fired, OwnSetup: true, MinimumCompatibilityLevel: 170),
     ];
 
     private static string Module(string statement) =>

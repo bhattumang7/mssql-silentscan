@@ -13,7 +13,7 @@ A medium-confidence or low-confidence finding of this same rule links here too -
 
 ## Why is this an issue?
 
-Below compatibility level 150, DISTINCT aggregates over two different columns of one table read the table once for each column (confirmed on SQL Server). Fires when DISTINCT aggregates over two different columns. Never fires when the DISTINCT aggregates share one column.
+Below compatibility level 150, DISTINCT aggregates over two different columns of one table read the table once for each column (confirmed on SQL Server). Fires when DISTINCT aggregates over two different columns. Never fires when the input is filtered, so it can be read once into a spool; the DISTINCT aggregates share one column.
 
 Each distinct column set is aggregated from its own read of the table.
 

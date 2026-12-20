@@ -27,6 +27,7 @@ public sealed class DistinctAggregatesReadInputTwicePairedOracleTests : RuleOrac
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
     [
         new(new("one-distinct-column", Module("SELECT COUNT(DISTINCT A) AS A, SUM(DISTINCT A) AS B FROM dbo.T;"), Statement), Fired, OwnSetup: true),
+        new(new("filtered-input-spooled-once", Module("SELECT COUNT(DISTINCT A) AS A, COUNT(DISTINCT B) AS B FROM dbo.T WHERE P <> 'y';"), Statement), Fired, OwnSetup: true),
     ];
 
     private static string Module(string statement) =>

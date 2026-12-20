@@ -13,7 +13,7 @@ A medium-confidence or low-confidence finding of this same rule links here too -
 
 ## Why is this an issue?
 
-GENERATE\_SERIES bounded by a local variable is estimated at 50 rows whatever the variable holds (confirmed on SQL Server 2022 and 2025). Whether that matters depends on the real row count. Fires when the stop value is a local variable. Never fires when the bounds are literals. Applies only at database compatibility level 160 or higher.
+GENERATE\_SERIES bounded by a local variable is estimated at 50 rows whatever the variable holds (confirmed on SQL Server 2022 and 2025). Whether that matters depends on the real row count. Fires when the stop value is a local variable. Never fires when the statement is recompiled at compatibility level 170; the bounds are literals. Applies only at database compatibility level 160 or higher.
 
 A large series estimated at 50 rows leads to small memory grants and loop joins.
 

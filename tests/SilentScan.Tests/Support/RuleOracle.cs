@@ -17,7 +17,7 @@ public sealed record OracleCase(string Name, string Setup, string Statement, str
     public string Entry => Proves ?? Name;
 }
 
-public sealed record SilentCase(OracleCase Case, string FiringPartner, Func<IFinding, IFinding>? Differing = null, bool OwnSetup = false);
+public sealed record SilentCase(OracleCase Case, string FiringPartner, Func<IFinding, IFinding>? Differing = null, bool OwnSetup = false, int? MinimumCompatibilityLevel = null);
 
 public sealed record EngineTarget(SqlServerOptions Options, int? CompatibilityLevel)
 {
@@ -223,7 +223,7 @@ public abstract class RuleOracle
         foreach (var silentCase in cases)
         {
             var partner = FiringCases.Single(f => string.Equals(f.Name, silentCase.FiringPartner, StringComparison.Ordinal));
-            var perTarget = await Task.WhenAll(EffectiveTargets.Select(target => SilentOnTargetAsync(silentCase, partner, target, excluded)));
+            var perTarget = await Task.WhenAll(EffectiveTargets.Where(target => target.CompatibilityLevel is not { } level || level >= (silentCase.MinimumCompatibilityLevel ?? 0)).Select(target => SilentOnTargetAsync(silentCase, partner, target, excluded)));
             failures.AddRange(perTarget.SelectMany(r => r.Failures));
             refutedByPerturbation += perTarget.Sum(r => r.RefutedByPerturbation);
 
