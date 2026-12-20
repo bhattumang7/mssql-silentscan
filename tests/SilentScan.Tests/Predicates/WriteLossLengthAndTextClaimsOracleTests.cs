@@ -117,6 +117,10 @@ public sealed class WriteLossLengthAndTextClaimsOracleTests : OracleTestFixture
     [InlineData("SMALLDATETIME", 126, 19, false)]
     [InlineData("SMALLDATETIME", 127, 19, false)]
     [InlineData("DATETIME", 126, 19, true)]
+    [InlineData("DATETIME", 0, 15, true)]
+    [InlineData("DATETIME", 120, 16, true)]
+    [InlineData("DATETIME", 14, 8, true)]
+    [InlineData("DATETIME", 120, 19, false)]
     public async Task IsoStylesAreFlaggedOnlyWhereTheTextIsLongerThanTheTarget(string type, int style, int length, bool cut)
     {
         var whole = await ScalarAsync<int>($"DECLARE @d {type} = '2020-12-28 23:59:59.997'; SELECT LEN(CONVERT(VARCHAR(40), @d, {style}));");
@@ -138,6 +142,23 @@ public sealed class WriteLossLengthAndTextClaimsOracleTests : OracleTestFixture
         var report = await EngineAuthoritativeScan.ScanAsync("CREATE PROCEDURE dbo.ProbeBit AS BEGIN " + statement + " END");
 
         Assert.Contains(report.Find<WriteLossFinding>("TypedPredicateExtractor"), f => f.Kind == WriteLossKind.NumericToBit);
+    }
+
+    [Theory]
+    [Trait("Rule", FindingRuleIds.WriteLossLengthTruncationRuleId)]
+    [InlineData("VARBINARY(60)", "CAST(REPLICATE('a', 60) AS VARBINARY(60))", "VARCHAR", true)]
+    [InlineData("VARBINARY(60)", "CAST(REPLICATE('a', 60) AS VARBINARY(60))", "NVARCHAR", false)]
+    [InlineData("DATETIMEOFFSET(7)", "'2024-01-02 03:04:05.1234567 +05:30'", "VARCHAR", true)]
+    [InlineData("DATETIMEOFFSET(3)", "'2024-01-02 03:04:05.123 +05:30'", "VARCHAR", false)]
+    public async Task AnUnsizedConversionCutsAtThirtyWithoutAnError(string type, string value, string target, bool cut)
+    {
+        var whole = await ScalarAsync<string>($"DECLARE @s {type} = {value}; SELECT CONVERT({target}(200), @s);");
+        var unsized = await ScalarAsync<string>($"DECLARE @s {type} = {value}; SELECT CAST(@s AS {target});");
+        Assert.Equal(cut, unsized!.Length < whole!.Length);
+
+        var report = await EngineAuthoritativeScan.ScanAsync($"CREATE PROCEDURE dbo.ProbeUnsized @s {type} AS BEGIN SELECT CAST(@s AS {target}); END");
+
+        Assert.Equal(cut, report.Find<WriteLossFinding>("TypedPredicateExtractor").Any(f => f.Kind == WriteLossKind.LengthTruncation));
     }
 
     private async Task AssertStoredAsync(string sourceType, string value, string targetType, string stored)

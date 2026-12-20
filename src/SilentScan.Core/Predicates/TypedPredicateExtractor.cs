@@ -1475,25 +1475,39 @@ public static class TypedPredicateExtractor
             }
 
             var isBinaryTarget = target.SqlDataTypeOption is SqlDataTypeOption.Binary or SqlDataTypeOption.VarBinary;
-            if (isBinaryTarget ? !sourceType.IsBinaryFamily : !sourceType.IsStringFamily)
-            {
-                return;
-            }
-
-            if (!(sourceType.IsMax || sourceType.IsLegacyLob || sourceType.Length > UnspecifiedConversionLength))
+            var isUnicodeTarget = target.SqlDataTypeOption is SqlDataTypeOption.NChar or SqlDataTypeOption.NVarChar;
+            if (!CutsAtTheUnspecifiedLength(sourceType, isBinaryTarget, isUnicodeTarget))
             {
                 return;
             }
 
             var category = Parsing.SqlDataTypeMapper.Map(target.SqlDataTypeOption) ?? SqlTypeCategory.VarChar;
-            AddWhereALongerValueCanArrive(
-                new WriteLossFinding(
-                    null, conversion, WriteLossKind.LengthTruncation, new SqlType(category, UnspecifiedConversionLength), sourceType,
-                    sourcePath, node.StartLine, node.StartColumn, Site: WriteLossTarget.ExplicitConversion),
-                source, UnspecifiedConversionLength);
+            var finding = new WriteLossFinding(
+                null, conversion, WriteLossKind.LengthTruncation, new SqlType(category, UnspecifiedConversionLength), sourceType,
+                sourcePath, node.StartLine, node.StartColumn, Site: WriteLossTarget.ExplicitConversion);
+            if (isBinaryTarget || sourceType.IsStringFamily)
+            {
+                AddWhereALongerValueCanArrive(finding, source, UnspecifiedConversionLength);
+                return;
+            }
+
+            WriteLossFindings.Add(finding);
         }
 
         private const int DateOnlyTextLength = 11;
+
+        private static int? StyledDateTimeLength(SqlTypeCategory category, int style) => style switch
+        {
+            9 or 109 or 130 => 26,
+            131 => 25,
+            13 or 113 => 24,
+            21 or 25 or 121 => 23,
+            126 or 127 => category == SqlTypeCategory.SmallDateTime ? 19 : 23,
+            22 => 20,
+            0 or 100 or 20 or 120 => 19,
+            14 or 114 => 12,
+            _ => null,
+        };
 
         private void CheckStyledTextConversion(
             ScalarExpression node, string conversion, DataTypeReference dataType, ScalarExpression source, ScalarExpression style, ModuleWalker walker)
@@ -1530,15 +1544,11 @@ public static class TypedPredicateExtractor
             }
             else if (sourceType.Category is SqlTypeCategory.DateTime or SqlTypeCategory.SmallDateTime)
             {
-                requiredLength = styleCode switch
+                requiredLength = StyledDateTimeLength(sourceType.Category, styleCode);
+                if (targetLength <= DateOnlyTextLength && styleCode is not (14 or 114))
                 {
-                    109 or 130 => 26,
-                    131 => 25,
-                    113 => 24,
-                    126 or 127 => sourceType.Category == SqlTypeCategory.SmallDateTime ? 19 : 23,
-                    121 => 23,
-                    _ => null,
-                };
+                    requiredLength = null;
+                }
             }
 
             if (requiredLength > targetLength)
@@ -1592,6 +1602,30 @@ public static class TypedPredicateExtractor
         }
 
         private const int UnspecifiedConversionLength = 30;
+
+        private const int FixedTextLengthOfDateTimeOffset = 27;
+
+        private const int DefaultTemporalScale = 7;
+
+        private static bool CutsAtTheUnspecifiedLength(SqlType source, bool isBinaryTarget, bool isUnicodeTarget)
+        {
+            if (isBinaryTarget)
+            {
+                return source.IsBinaryFamily && (source.IsMax || source.Length > UnspecifiedConversionLength);
+            }
+
+            if (source.IsBinaryFamily)
+            {
+                return source.IsMax || source.Length > UnspecifiedConversionLength * (isUnicodeTarget ? 2 : 1);
+            }
+
+            if (source.Category == SqlTypeCategory.DateTimeOffset)
+            {
+                return FixedTextLengthOfDateTimeOffset + (source.Scale ?? DefaultTemporalScale) > UnspecifiedConversionLength;
+            }
+
+            return source.IsStringFamily && (source.IsMax || source.IsLegacyLob || source.Length > UnspecifiedConversionLength);
+        }
 
         public void OnEnterFetchCursorStatement(FetchCursorStatement node, ModuleWalker walker)
         {
