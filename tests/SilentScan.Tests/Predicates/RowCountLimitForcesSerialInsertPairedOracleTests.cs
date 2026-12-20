@@ -30,6 +30,7 @@ public sealed class RowCountLimitForcesSerialInsertPairedOracleTests : RuleOracl
     protected override IReadOnlyList<OracleCase> FiringCases { get; } =
     [
         new(Fired, Module("SET ROWCOUNT 1000000000;"), "EXEC dbo.P;"),
+        new("insert-of-a-union-under-set-rowcount", Setup + "\nCREATE PROCEDURE dbo.P AS BEGIN\nSET ROWCOUNT 1000000000;\nINSERT INTO dbo.H WITH (TABLOCK) SELECT a.Id, a.Grp, a.P FROM dbo.Big AS a JOIN dbo.Big AS b ON a.Id = b.Id + 0 UNION ALL SELECT a.Id, a.Grp, a.P FROM dbo.Big AS a JOIN dbo.Big AS b ON a.Id = b.Id + 1 OPTION (USE HINT('ENABLE_PARALLEL_PLAN_PREFERENCE'));\nEND\nGO\n", "EXEC dbo.P;", Fired),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =

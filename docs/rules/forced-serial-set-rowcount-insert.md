@@ -1,6 +1,6 @@
 ---
 title: "Set Rowcount Insert - SilentScan rules"
-description: "An INSERT ... SELECT or SELECT INTO that runs while SET ROWCOUNT is in force cannot use a parallel plan (confirmed on SQL Server 2022 and 2025)."
+description: "An INSERT ... SELECT or SELECT INTO that runs while SET ROWCOUNT is in force cannot insert in parallel (confirmed on SQL Server 2022 and 2025)."
 ---
 
 [SilentScan](../index.md) / [All rules](../rules.md) / [Plan shape &amp; parallelism](../rules.md#plan-shape)
@@ -13,7 +13,7 @@ A medium-confidence or low-confidence finding of this same rule links here too -
 
 ## Why is this an issue?
 
-An INSERT ... SELECT or SELECT INTO that runs while SET ROWCOUNT is in force cannot use a parallel plan (confirmed on SQL Server 2022 and 2025). Fires when SET ROWCOUNT with a positive literal precedes the statement. Never fires when the limit is switched off first. Applies only at database compatibility level 130 or higher.
+An INSERT ... SELECT or SELECT INTO that runs while SET ROWCOUNT is in force cannot insert in parallel (confirmed on SQL Server 2022 and 2025). Fires when SET ROWCOUNT with a positive literal precedes the statement. Never fires when the limit is switched off first. Applies only at database compatibility level 130 or higher.
 
 `SET ROWCOUNT` adds a row limit to every data-changing statement, and the limit operator needs a serial plan.
 

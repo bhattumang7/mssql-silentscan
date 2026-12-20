@@ -37,13 +37,16 @@ public sealed class TablockInsertBlockedVerifier : RuleVerifier<ForcedSerialFind
         var name = Regex.Escape(table) + @"(?![\w@$#])";
         var separate = VerifierRegex.Create(@"\bCREATE\s+(?:UNIQUE\s+)?(?:NONCLUSTERED\s+)?INDEX\s+\S+\s+ON\s+" + name + @"\s*\([^)]*\)\s*;?", RegexOptions.IgnoreCase);
         var inline = VerifierRegex.Create(@"(\bCREATE\s+TABLE\s+" + name + @"[^;]*?),\s*INDEX\s+\S+(?:\s+NONCLUSTERED)?\s*\([^)]*\)", RegexOptions.IgnoreCase);
+        var selfRead = VerifierRegex.Create(@"(?<insert>\bINSERT\s+(?:INTO\s+)?" + name + @"\s*WITH\b[^;]*?\b(?:FROM|JOIN)\s+)" + name, RegexOptions.IgnoreCase);
+        var copy = table + "_Copy";
         return new Perturbation(
             [],
             Difference.PlanChanged,
             static (_, _, _) => Task.FromResult(0),
             (connection, transaction, cancellationToken) => ModuleRecompiler.RecompileAsync(
                 connection, transaction, module, string.Empty,
-                definition => inline.Replace(separate.Replace(definition, string.Empty), "$1"), cancellationToken),
+                definition => selfRead.Replace(
+                    inline.Replace(separate.Replace(definition, string.Empty), "$1"), $"SELECT * INTO {copy} FROM {table}; ${{insert}}{copy}"), cancellationToken),
             static _ => false,
             options: new PerturbationOptions(
                 PlanCompiledInModule: true,

@@ -174,7 +174,7 @@ public static class ForcedSerialScanner
 
                 var target = statement switch
                 {
-                    InsertStatement { InsertSpecification: { Target: NamedTableReference named, InsertSource: SelectInsertSource { Select: QuerySpecification { FromClause: not null } } } } =>
+                    InsertStatement { InsertSpecification: { Target: NamedTableReference named, InsertSource: SelectInsertSource { Select: { } source } } } when ReadsATable(source) =>
                         named.SchemaObject,
                     SelectStatement { Into: { } into, QueryExpression: QuerySpecification { FromClause: not null } } => into,
                     _ => null,
@@ -187,6 +187,14 @@ public static class ForcedSerialScanner
                 }
             }
         }
+
+        private static bool ReadsATable(QueryExpression query) => query switch
+        {
+            QuerySpecification specification => specification.FromClause is not null,
+            BinaryQueryExpression binary => ReadsATable(binary.FirstQueryExpression) || ReadsATable(binary.SecondQueryExpression),
+            QueryParenthesisExpression parenthesis => ReadsATable(parenthesis.QueryExpression),
+            _ => false,
+        };
 
         public void OnEnterInsertStatementScope(InsertStatement node, ModuleWalker walker)
         {
@@ -218,12 +226,12 @@ public static class ForcedSerialScanner
             var level = ModelOf(node, procScope).OptimizerLevelAtLeast(FirstCompatibilityLevelWithParallelInsert);
             ForcedSerialFindingKind? kind = level switch
             {
-                Knowledge.No when !hasTrigger && !table.IsLedger && !table.Indexes.Any(i => !i.IsDisabled && !(i.IsClustered && i.IsColumnstore)) =>
+                Knowledge.No when !hasTrigger && !table.IsLedger && !ReadsTarget(node, table.QualifiedName) && !table.Indexes.Any(i => !i.IsDisabled && !(i.IsClustered && i.IsColumnstore)) =>
                     ForcedSerialFindingKind.InsertBelowParallelInsertLevel,
                 Knowledge.Yes when !table.Indexes.Any(i => i.IsClustered && !i.IsDisabled && !i.IsColumnstore)
                     && (hasTrigger || table.IsLedger
                         || table.Indexes.Any(i => !i.IsDisabled && !(i.IsClustered && i.IsColumnstore))
-                        || !table.Indexes.Any(i => i.IsClustered && !i.IsDisabled) && ReadsTarget(node, table.QualifiedName)) =>
+                        || ReadsTarget(node, table.QualifiedName)) =>
                     ForcedSerialFindingKind.TablockInsertBlocked,
                 _ => null,
             };
@@ -246,7 +254,8 @@ public static class ForcedSerialScanner
 
             var finder = new TempTableIndexFinder(name, node.StartOffset);
             _batch?.Accept(finder);
-            if (finder is { Definitions: 1, HasNonclustered: true, HasClustered: false }
+            if (finder is { Definitions: 1, HasClustered: false }
+                && (finder.HasNonclustered || ReadsTempTarget(node, name))
                 && ModelOf(node, procScope).OptimizerLevelAtLeast(FirstCompatibilityLevelWithParallelInsert) == Knowledge.Yes)
             {
                 Findings.Add(new ForcedSerialFinding(
@@ -275,7 +284,10 @@ public static class ForcedSerialScanner
                 Definitions++;
                 foreach (var index in node.Definition.Indexes.Concat(node.Definition.ColumnDefinitions.Select(column => column.Index).OfType<IndexDefinition>()))
                 {
-                    Record(index.IndexType?.IndexTypeKind is IndexTypeKind.Clustered or IndexTypeKind.ClusteredColumnStore);
+                    if (index.IndexType?.IndexTypeKind != IndexTypeKind.ClusteredColumnStore)
+                    {
+                        Record(index.IndexType?.IndexTypeKind == IndexTypeKind.Clustered);
+                    }
                 }
 
                 foreach (var unique in node.Definition.TableConstraints
@@ -296,9 +308,9 @@ public static class ForcedSerialScanner
 
             public override void Visit(CreateColumnStoreIndexStatement node)
             {
-                if (Names(node.OnName))
+                if (node.Clustered != true && Names(node.OnName))
                 {
-                    HasClustered = true;
+                    HasNonclustered = true;
                 }
             }
 
@@ -310,6 +322,10 @@ public static class ForcedSerialScanner
                 HasNonclustered |= !clustered;
             }
         }
+
+        private static bool ReadsTempTarget(InsertStatement node, string name) =>
+            ReferencedTables(((SelectInsertSource)node.InsertSpecification.InsertSource).Select)
+                .Any(reference => reference.SchemaObject.BaseIdentifier.Value.Equals(name, StringComparison.OrdinalIgnoreCase));
 
         private bool ReadsTarget(InsertStatement node, string targetName)
         {
