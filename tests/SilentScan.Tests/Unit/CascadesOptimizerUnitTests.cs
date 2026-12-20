@@ -89,6 +89,17 @@ public sealed class CascadesOptimizerUnitTests
     }
 
     [Fact]
+    public void RecostPlan_KeepsTheEstimateOfASpoolThatHasNoChild()
+    {
+        var spool = new PhysicalPlanNode(PhysicalOperatorKind.TableSpool, "Table Spool (Lazy Spool)", 42.0, 16, OperatorCost.Zero, []);
+
+        var recosted = PlanRegressionAnalyzer.RecostPlan(spool, EmpiricalCardinalityContext.Empty, CostModelContext.Serial());
+
+        Assert.Equal(42.0, recosted.EstimatedRows);
+        Assert.Equal(OperatorCost.Zero, recosted.Cost);
+    }
+
+    [Fact]
     public void IndexTippingPoint_AndCoveringIndex_MatchOptimizerCosting()
     {
         var catalog = BuildSampleCatalog();

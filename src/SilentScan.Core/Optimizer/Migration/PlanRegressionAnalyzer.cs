@@ -276,7 +276,7 @@ public static class PlanRegressionAnalyzer
             PhysicalOperatorKind.StreamAggregate => RecostStreamAgg(plan, children[0], effectiveCtx, activeRowGoal),
             PhysicalOperatorKind.HashAggregate => RecostHashAgg(plan, children[0], effectiveCtx),
             PhysicalOperatorKind.Top => RecostTop(plan, children[0], effectiveCtx),
-            PhysicalOperatorKind.TableSpool => (children[0].EstimatedRows, OperatorCostModel.CostTableSpool(children[0].Cost, children[0].EstimatedRows, children[0].AverageRowBytes, Math.Max(1, children[0].AverageRowBytes / 8), effectiveCtx)),
+            PhysicalOperatorKind.TableSpool when children.Count > 0 => (children[0].EstimatedRows, OperatorCostModel.CostTableSpool(children[0].Cost, children[0].EstimatedRows, children[0].AverageRowBytes, Math.Max(1, children[0].AverageRowBytes / 8), effectiveCtx)),
             PhysicalOperatorKind.Concatenation => RecostConcatenation(children, effectiveCtx, activeRowGoal),
             PhysicalOperatorKind.ParallelExchange => RecostParallelExchange(plan, children[0], ctx),
             _ => (plan.EstimatedRows, plan.Cost),
