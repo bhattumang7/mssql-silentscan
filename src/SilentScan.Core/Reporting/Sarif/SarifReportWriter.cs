@@ -750,7 +750,7 @@ public static class SarifReportWriter
             ForcedSerialFindingKind.RowCountLimitForcesSerialInsert =>
                 $"SET ROWCOUNT is in force, so this insert into {finding.DetailText} runs serial.",
             ForcedSerialFindingKind.TablockInsertBlocked =>
-                $"'{finding.ModuleQualifiedName}': this INSERT ... SELECT with TABLOCK into a heap stays in a serial zone because '{finding.DetailText}' has a nonclustered index or an enabled trigger, or is also read by the SELECT or is a ledger table.",
+                $"'{finding.ModuleQualifiedName}': this INSERT ... SELECT with TABLOCK into a table without a rowstore clustered index stays in a serial zone because '{finding.DetailText}' has a nonclustered index or an enabled trigger, or is also read by the SELECT or is a ledger table.",
             ForcedSerialFindingKind.DynamicCursor =>
                 $"'{finding.ModuleQualifiedName}': cursor '{finding.DetailText}' is DYNAMIC - its own defining query plan is forced serial.",
             ForcedSerialFindingKind.FastForwardCursor =>

@@ -309,6 +309,15 @@ public static class ForcedSerialScanner
 
             var finder = new TempTableIndexFinder(name, node.StartOffset);
             _batch?.Accept(finder);
+            if (finder is { Definitions: 1, HasClustered: false, HasNonclustered: false }
+                && !ReadsTempTarget(node, name)
+                && ModelOf(node, procScope).OptimizerLevelAtLeast(FirstCompatibilityLevelWithParallelInsert) == Knowledge.No)
+            {
+                Findings.Add(new ForcedSerialFinding(
+                    ForcedSerialFindingKind.InsertBelowParallelInsertLevel, sourcePath, sourcePath,
+                    node.StartLine, node.StartColumn, DetailText: name, Confidence: LevelConfidence(node, procScope)));
+            }
+
             if (finder is { Definitions: 1, HasClustered: false }
                 && (finder.HasNonclustered || ReadsTempTarget(node, name))
                 && ModelOf(node, procScope).OptimizerLevelAtLeast(FirstCompatibilityLevelWithParallelInsert) == Knowledge.Yes)
