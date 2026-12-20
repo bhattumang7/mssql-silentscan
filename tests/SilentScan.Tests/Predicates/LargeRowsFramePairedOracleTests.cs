@@ -21,11 +21,14 @@ public sealed class LargeRowsFramePairedOracleTests : RuleOracle
     [
         new(Fired, Module("ROWS 20000 PRECEDING"), Statement),
         new("reversed-following-offset", Module("ROWS BETWEEN 10000 FOLLOWING AND UNBOUNDED FOLLOWING"), Statement, Fired),
+        new("lag-with-a-variable-offset", Module("ROWS 1 PRECEDING").Replace("SUM(V) OVER (ORDER BY I ROWS 1 PRECEDING)", "LAG(V, @n) OVER (ORDER BY I)", StringComparison.Ordinal).Replace("BEGIN\n", "BEGIN\nDECLARE @n INT = 1;\n", StringComparison.Ordinal), Statement, Fired),
+        new("lead-with-a-distant-offset", Module("ROWS 1 PRECEDING").Replace("SUM(V) OVER (ORDER BY I ROWS 1 PRECEDING)", "LEAD(V, 10000) OVER (ORDER BY I)", StringComparison.Ordinal), Statement, Fired),
         new("both-bounds-preceding", Module("ROWS BETWEEN 20000 PRECEDING AND 10000 PRECEDING"), Statement, Fired),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
     [
+        new(new("lag-with-a-constant-offset", Module("ROWS 1 PRECEDING").Replace("SUM(V) OVER (ORDER BY I ROWS 1 PRECEDING)", "LAG(V, 2 + 3) OVER (ORDER BY I)", StringComparison.Ordinal), Statement), Fired, OwnSetup: true),
         new(new("small-rows-frame", Module("ROWS 9998 PRECEDING"), Statement), Fired, OwnSetup: true),
         new(new("reversed-preceding-offset-in-memory", Module("ROWS BETWEEN 9999 PRECEDING AND UNBOUNDED FOLLOWING"), Statement, "small-rows-frame"), Fired, OwnSetup: true),
     ];

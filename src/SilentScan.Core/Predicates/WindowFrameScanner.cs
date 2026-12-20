@@ -193,6 +193,8 @@ public static class WindowFrameScanner
 
         public void OnEnterFunctionCall(FunctionCall node, ModuleWalker walker)
         {
+            InspectDistantRowOffset(node, walker);
+
             if (!FrameIncapableFunctions.Contains(node.FunctionName?.Value ?? string.Empty))
             {
                 InspectExplicitFrame(node.OverClause?.WindowFrameClause, walker);
@@ -209,6 +211,44 @@ public static class WindowFrameScanner
                 var text = TextOf(overClause);
                 AddImplicit(overClause, walker, text[..^1] + " ROWS UNBOUNDED PRECEDING)");
             }
+        }
+
+        private void InspectDistantRowOffset(FunctionCall node, ModuleWalker walker)
+        {
+            if (node.OverClause is null
+                || node.Parameters.Count < 2
+                || !(node.FunctionName.Value.Equals("LAG", StringComparison.OrdinalIgnoreCase) || node.FunctionName.Value.Equals("LEAD", StringComparison.OrdinalIgnoreCase)))
+            {
+                return;
+            }
+
+            var offset = node.Parameters[1];
+            var reads = new RunTimeOffsetFinder();
+            offset.Accept(reads);
+            var distant = offset is IntegerLiteral literal
+                && long.TryParse(literal.Value, System.Globalization.CultureInfo.InvariantCulture, out var rows)
+                && rows >= FirstSpilledOffset;
+            if (!reads.Found && !distant)
+            {
+                return;
+            }
+
+            var text = GlobalReadAfterResetDetector.TextOf(node, node);
+            var start = offset.StartOffset - node.StartOffset;
+            Findings.Add(new WindowFrameFinding(
+                WindowFrameFindingKind.LargeRowsFrame, sourcePath, node.StartLine, node.StartColumn,
+                RewritableFragmentText: text,
+                FragmentOffsetInModule: walker.OffsetInCurrentModule(node),
+                ReplacementFragmentText: string.Concat(text.AsSpan(0, start), "1", text.AsSpan(start + offset.FragmentLength))));
+        }
+
+        private sealed class RunTimeOffsetFinder : TSqlFragmentVisitor
+        {
+            public bool Found { get; private set; }
+
+            public override void Visit(VariableReference node) => Found = true;
+
+            public override void Visit(ColumnReferenceExpression node) => Found = true;
         }
 
         private sealed class NamedOverCollector : TSqlFragmentVisitor

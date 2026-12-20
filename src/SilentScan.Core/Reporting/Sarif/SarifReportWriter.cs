@@ -1033,7 +1033,7 @@ public static class SarifReportWriter
             WindowFrameFindingKind.ExplicitRangeFrame =>
                 "A RANGE window frame makes the Window Spool keep its rows in a tempdb worktable instead of memory.",
             WindowFrameFindingKind.LargeRowsFrame =>
-                "This ROWS frame reaches far enough that the Window Spool keeps its rows in a tempdb worktable instead of memory.",
+                "This window reaches far enough, or an unknown distance, so that the Window Spool keeps its rows in a tempdb worktable instead of memory.",
             _ => throw new ArgumentOutOfRangeException(nameof(finding), finding.Kind, null),
         };
 

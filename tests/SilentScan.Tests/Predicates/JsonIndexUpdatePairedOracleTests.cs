@@ -29,6 +29,7 @@ public sealed class JsonIndexUpdatePairedOracleTests : RuleOracle
     [
         new(Fired, Setup, "UPDATE dbo.Docs SET Body = '{\"a\":2}' WHERE Id > 0;"),
         new("modify-of-a-json-indexed-column", Setup, "UPDATE dbo.Docs SET Body.modify('$.a', 2) WHERE Id > 0;"),
+        new("merge-update-of-a-json-indexed-column", Setup, "MERGE dbo.Docs AS d USING (SELECT Id FROM dbo.Docs) AS s ON d.Id = s.Id WHEN MATCHED THEN UPDATE SET d.Body = '{\"a\":2}';", Fired),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
