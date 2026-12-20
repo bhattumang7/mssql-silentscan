@@ -789,7 +789,7 @@ public sealed class VerdictClassifierTests
     {
         { SqlTypeCategory.Decimal, 1, 0, SqlTypeCategory.Float, "=", Verdict.SeekPreserved },
         { SqlTypeCategory.Decimal, 15, 0, SqlTypeCategory.Float, "=", Verdict.SeekPreserved },
-        { SqlTypeCategory.Decimal, 15, 0, SqlTypeCategory.Float, "<", Verdict.SeekPreserved },
+        { SqlTypeCategory.Decimal, 15, 0, SqlTypeCategory.Float, "<", Verdict.RangeSeek },
         { SqlTypeCategory.Decimal, 15, 0, SqlTypeCategory.Float, "IN", Verdict.SeekPreserved },
         { SqlTypeCategory.Decimal, 16, 0, SqlTypeCategory.Float, "=", Verdict.RangeSeek },
         { SqlTypeCategory.Decimal, 38, 0, SqlTypeCategory.Float, "=", Verdict.RangeSeek },
@@ -801,10 +801,10 @@ public sealed class VerdictClassifierTests
         { SqlTypeCategory.Decimal, null, null, SqlTypeCategory.Float, "=", Verdict.RangeSeek },
         { SqlTypeCategory.Decimal, 10, 0, SqlTypeCategory.Float, "LIKE", Verdict.ScanForced },
         { SqlTypeCategory.Decimal, 10, 0, SqlTypeCategory.Float, "<>", Verdict.SeekPreserved },
-        { SqlTypeCategory.Decimal, 10, 0, SqlTypeCategory.Float, "<=", Verdict.SeekPreserved },
-        { SqlTypeCategory.Decimal, 10, 0, SqlTypeCategory.Float, ">=", Verdict.SeekPreserved },
-        { SqlTypeCategory.Decimal, 10, 0, SqlTypeCategory.Float, "!<", Verdict.SeekPreserved },
-        { SqlTypeCategory.Decimal, 10, 0, SqlTypeCategory.Float, "!>", Verdict.SeekPreserved },
+        { SqlTypeCategory.Decimal, 10, 0, SqlTypeCategory.Float, "<=", Verdict.RangeSeek },
+        { SqlTypeCategory.Decimal, 10, 0, SqlTypeCategory.Float, ">=", Verdict.RangeSeek },
+        { SqlTypeCategory.Decimal, 10, 0, SqlTypeCategory.Float, "!<", Verdict.RangeSeek },
+        { SqlTypeCategory.Decimal, 10, 0, SqlTypeCategory.Float, "!>", Verdict.RangeSeek },
         { SqlTypeCategory.Decimal, 10, 0, SqlTypeCategory.Float, "NOT IN", Verdict.RangeSeek },
         { SqlTypeCategory.Decimal, 10, 0, SqlTypeCategory.Float, "IS DISTINCT FROM", Verdict.RangeSeek },
         { SqlTypeCategory.Decimal, 10, 0, SqlTypeCategory.Float, null, Verdict.SeekPreserved },
@@ -816,6 +816,10 @@ public sealed class VerdictClassifierTests
         { SqlTypeCategory.Money, null, null, SqlTypeCategory.Float, "=", Verdict.RangeSeek },
         { SqlTypeCategory.Int, null, null, SqlTypeCategory.Real, "=", Verdict.RangeSeek },
         { SqlTypeCategory.Int, null, null, SqlTypeCategory.Float, "=", Verdict.SeekPreserved },
+        { SqlTypeCategory.Int, null, null, SqlTypeCategory.Float, "<", Verdict.RangeSeek },
+        { SqlTypeCategory.Int, null, null, SqlTypeCategory.Float, ">=", Verdict.RangeSeek },
+        { SqlTypeCategory.Int, null, null, SqlTypeCategory.Float, "<>", Verdict.SeekPreserved },
+        { SqlTypeCategory.Int, null, null, SqlTypeCategory.Float, "IN", Verdict.SeekPreserved },
     };
 
     [Theory]

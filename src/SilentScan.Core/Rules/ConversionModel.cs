@@ -21,7 +21,7 @@ internal readonly record struct ConvertSeekDecision(ConvertSeek Seek, bool Needs
     internal static ConvertSeekDecision Dynamic(bool needsRuntimeRange) => new(ConvertSeek.Dynamic, needsRuntimeRange);
 }
 
-internal readonly record struct ComparisonOutcome(bool ImplicitConversionFails, bool ColumnConverted, ConvertSeekDecision? Decision);
+internal readonly record struct ComparisonOutcome(bool ImplicitConversionFails, bool ColumnConverted, ConvertSeekDecision? Decision, bool MismatchedTypes = false);
 
 internal static class ConversionModel
 {
@@ -80,10 +80,19 @@ internal static class ConversionModel
         if (precedence < 0 || recollated)
         {
             var target = column.RetypedAs(precedence < 0 ? other.Ordinal : column.Ordinal, TargetCollation(column, other, comparisonCollation, recollated));
-            return new ComparisonOutcome(false, !BothIntegers(column.Ordinal, target.Ordinal), ThroughConvert(column, target, compatibilityLevel));
+            var throughConvert = ThroughConvert(column, target, compatibilityLevel);
+            return new ComparisonOutcome(
+                false,
+                !BothIntegers(column.Ordinal, target.Ordinal),
+                throughConvert,
+                (throughConvert is { Seek: ConvertSeek.Kept } || KeptAsTheyAre(column.Ordinal, other.Ordinal)) && AreMismatchedTypes(column, other));
         }
 
-        return new ComparisonOutcome(false, false, WithMismatchedTypes(column, ConvertedToColumnType(other, column)));
+        var convertedOther = ConvertedOperand(column, other);
+        var mismatched = KeptAsTheyAre(column.Ordinal, other.Ordinal) && !ConversionTables.IsExactDecimal(column.Ordinal)
+            ? !IsSafeConvert(other, column, compatibilityLevel)
+            : AreMismatchedTypes(column, convertedOther);
+        return new ComparisonOutcome(false, false, WithMismatchedTypes(column, convertedOther), mismatched);
     }
 
     internal static ConvertSeekDecision? ExplicitConvert(SqlType columnType, SqlType targetType, int? compatibilityLevel = null)
@@ -228,11 +237,55 @@ internal static class ConversionModel
         ordinal is ConversionTables.Date or ConversionTables.SmallDateTime or ConversionTables.DateTime
             or ConversionTables.DateTime2 or ConversionTables.DateTimeOffset;
 
+    private static readonly byte[] EquivalentType =
+    [
+        0x1f, 0x34, 0x38, 0x3b, 0x3e, 0x3c, 0x30, 0x30, 0x7f, 0x24, 0x6c, 0x6c, 0xa5, 0xa7, 0xe7, 0xa5, 0xa7, 0xe7,
+        0x3d, 0x3a, 0x7a, 0xbd, 0x23, 0x23, 0x23, 0xfa, 0x62, 0xf0, 0x01, 0xf1, 0xf2, 0x28, 0x29, 0x2a, 0x2b, 0xf3, 0xf4,
+    ];
+
     private static bool AreMismatchedTypes(ConversionType left, ConversionType right) =>
-        left.Ordinal != right.Ordinal
+        EquivalentType[left.Ordinal] != EquivalentType[right.Ordinal]
         || left.IsLargeObject != right.IsLargeObject
-        || (ConversionTables.IsNumber(left.Ordinal) && (left.Precision != right.Precision || left.Scale != right.Scale))
-        || (ConversionTables.IsVariableTime(left.Ordinal) && left.Scale != right.Scale);
+        || (ConversionTables.IsExactDecimal(right.Ordinal) && (left.Precision != right.Precision || left.Scale != right.Scale))
+        || (ConversionTables.IsVariableTime(right.Ordinal) && left.Scale != right.Scale);
+
+    private static bool KeptAsTheyAre(int firstOrdinal, int secondOrdinal) =>
+        (KeptDateOrdinals.Contains(firstOrdinal) && KeptDateOrdinals.Contains(secondOrdinal))
+        || (KeptNumberOrdinals.Contains(firstOrdinal) && KeptNumberOrdinals.Contains(secondOrdinal));
+
+    private static readonly HashSet<int> KeptDateOrdinals =
+    [
+        ConversionTables.Date, ConversionTables.DateTime2, ConversionTables.DateTimeOffset,
+        ConversionTables.SmallDateTime, ConversionTables.DateTime,
+    ];
+
+    private static readonly HashSet<int> KeptNumberOrdinals =
+    [
+        ConversionTables.Bit, ConversionTables.Tinyint, ConversionTables.Smallint, ConversionTables.Int,
+        ConversionTables.Bigint, ConversionTables.Money, ConversionTables.SmallMoney, ConversionTables.Decimal,
+    ];
+
+    private static ConversionType ConvertedOperand(ConversionType column, ConversionType other)
+    {
+        if (ConversionTables.IsExactDecimal(column.Ordinal) && ConversionTables.IsExactDecimal(other.Ordinal))
+        {
+            return other;
+        }
+
+        if (ConversionTables.IsExactDecimal(column.Ordinal)
+            && !ConversionTables.IsExactDecimal(other.Ordinal)
+            && other.Ordinal is not (ConversionTables.Real or ConversionTables.Float)
+            && column.Precision is { } columnPrecision && column.Scale is { } columnScale
+            && other.Precision is { } otherPrecision && other.Scale is { } otherScale)
+        {
+            var scale = Math.Max(columnScale, otherScale);
+            var digits = Math.Max(columnPrecision - columnScale, otherPrecision - otherScale);
+            var precision = Math.Min(digits + scale, 38);
+            return other with { Ordinal = column.Ordinal, Precision = precision, Scale = Math.Min(scale, precision - digits) };
+        }
+
+        return HoldsUnlimitedLength(column.Ordinal) ? other with { Ordinal = column.Ordinal } : column;
+    }
 
     private static ConversionType ConvertedToColumnType(ConversionType other, ConversionType column) =>
         HoldsUnlimitedLength(column.Ordinal) ? other : column;

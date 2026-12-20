@@ -125,7 +125,7 @@ public static class VerdictClassifier
             {
                 (true, _) => (Verdict.SeekPreserved, null),
                 (false, true) => (Verdict.Unknown, "max-length-column-comparison"),
-                _ => (Verdict.RangeSeek, null),
+                _ => (NeverSeeks(operatorText) ? Verdict.SeekPreserved : Verdict.RangeSeek, null),
             };
         }
 
@@ -157,6 +157,18 @@ public static class VerdictClassifier
         }
 
         var verdict = VerdictOf(outcome.ColumnConverted, decision, operatorText, otherIsLiteral, columnType.IsMax);
+        if (verdict == Verdict.RangeSeek && !outcome.ColumnConverted && NeverSeeks(operatorText))
+        {
+            verdict = Verdict.SeekPreserved;
+        }
+
+        if (verdict == Verdict.SeekPreserved
+            && IsRangeOperator(operatorText)
+            && outcome.MismatchedTypes)
+        {
+            verdict = Verdict.RangeSeek;
+        }
+
         if (verdict == Verdict.SeekPreserved
             && !columnType.IsMax
             && otherType.IsMax
@@ -164,11 +176,17 @@ public static class VerdictClassifier
         {
             return otherIsColumn
                 ? (Verdict.Unknown, "max-length-column-comparison")
-                : (Verdict.RangeSeek, null);
+                : (NeverSeeks(operatorText) ? Verdict.SeekPreserved : Verdict.RangeSeek, null);
         }
 
         return (verdict, null);
     }
+
+    private static bool NeverSeeks(string? operatorText) =>
+        operatorText is "<>" or "!=";
+
+    private static bool IsRangeOperator(string? operatorText) =>
+        operatorText is "<" or "<=" or ">" or ">=" or "!<" or "!>";
 
     private static Verdict VerdictOf(bool columnConverted, ConvertSeekDecision decision, string? operatorText, bool otherIsLiteral, bool columnIsLargeObject)
     {

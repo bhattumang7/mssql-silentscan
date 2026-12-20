@@ -89,19 +89,19 @@ public sealed class DecimalApproximateSeekEngineAgreementTests(DecimalApproximat
         new("ReversedRealD8", "D8", "SELECT D8 FROM dbo.Probe WHERE @r = D8;", Verdict.RangeSeek, true, Equality: true),
         new("LiteralFloatD15", "D15", FloatD15 + "D15 = 5e0;", Verdict.SeekPreserved, false, Equality: true),
         new("LiteralFloatD16", "D16", FloatD16 + "D16 = 5e0;", Verdict.RangeSeek, true, Equality: true),
-        new("LessThanFloatD15", "D15", FloatD15 + "D15 < @f;", Verdict.SeekPreserved, false),
+        new("LessThanFloatD15", "D15", FloatD15 + "D15 < @f;", Verdict.RangeSeek, false),
         new("LessThanFloatD16", "D16", FloatD16 + "D16 < @f;", Verdict.RangeSeek, true),
-        new("GreaterThanFloatD15", "D15", FloatD15 + "D15 > @f;", Verdict.SeekPreserved, false),
+        new("GreaterThanFloatD15", "D15", FloatD15 + "D15 > @f;", Verdict.RangeSeek, false),
         new("GreaterThanFloatD16", "D16", FloatD16 + "D16 > @f;", Verdict.RangeSeek, true),
-        new("LessEqualFloatD15", "D15", FloatD15 + "D15 <= @f;", Verdict.SeekPreserved, false),
+        new("LessEqualFloatD15", "D15", FloatD15 + "D15 <= @f;", Verdict.RangeSeek, false),
         new("LessEqualFloatD16", "D16", FloatD16 + "D16 <= @f;", Verdict.RangeSeek, true),
-        new("ReversedGreaterThanFloatD15", "D15", FloatD15 + "@f > D15;", Verdict.SeekPreserved, false),
+        new("ReversedGreaterThanFloatD15", "D15", FloatD15 + "@f > D15;", Verdict.RangeSeek, false),
         new("ReversedGreaterThanFloatD16", "D16", FloatD16 + "@f > D16;", Verdict.RangeSeek, true),
-        new("GreaterEqualRealD7", "D7", "SELECT D7 FROM dbo.Probe WHERE D7 >= @r;", Verdict.SeekPreserved, false),
+        new("GreaterEqualRealD7", "D7", "SELECT D7 FROM dbo.Probe WHERE D7 >= @r;", Verdict.RangeSeek, false),
         new("GreaterEqualRealD8", "D8", "SELECT D8 FROM dbo.Probe WHERE D8 >= @r;", Verdict.RangeSeek, true),
-        new("NotLessFloatD15", "D15", FloatD15 + "D15 !< @f;", Verdict.SeekPreserved, false),
+        new("NotLessFloatD15", "D15", FloatD15 + "D15 !< @f;", Verdict.RangeSeek, false),
         new("NotLessFloatD16", "D16", FloatD16 + "D16 !< @f;", Verdict.RangeSeek, true),
-        new("NotGreaterFloatD15", "D15", FloatD15 + "D15 !> @f;", Verdict.SeekPreserved, false),
+        new("NotGreaterFloatD15", "D15", FloatD15 + "D15 !> @f;", Verdict.RangeSeek, false),
         new("NotGreaterFloatD16", "D16", FloatD16 + "D16 !> @f;", Verdict.RangeSeek, true),
         new("NotEqualFloatD15", "D15", FloatD15 + "D15 <> @f;", Verdict.SeekPreserved, false),
         new("NotEqualFloatD16", "D16", FloatD16 + "D16 <> @f;", Verdict.RangeSeek, true),
@@ -109,9 +109,9 @@ public sealed class DecimalApproximateSeekEngineAgreementTests(DecimalApproximat
         new("BangNotEqualFloatD16", "D16", FloatD16 + "D16 != @f;", Verdict.RangeSeek, true),
         new("NegatedEqualFloatD15", "D15", FloatD15 + "NOT (D15 = @f);", Verdict.SeekPreserved, false),
         new("NegatedEqualFloatD16", "D16", FloatD16 + "NOT (D16 = @f);", Verdict.RangeSeek, true),
-        new("BetweenFloatD15", "D15", FloatD15 + "D15 BETWEEN @f AND @f2;", Verdict.SeekPreserved, false),
+        new("BetweenFloatD15", "D15", FloatD15 + "D15 BETWEEN @f AND @f2;", Verdict.RangeSeek, false),
         new("BetweenFloatD16", "D16", FloatD16 + "D16 BETWEEN @f AND @f2;", Verdict.RangeSeek, true),
-        new("NotBetweenFloatD15", "D15", FloatD15 + "D15 NOT BETWEEN @f AND @f2;", Verdict.SeekPreserved, false),
+        new("NotBetweenFloatD15", "D15", FloatD15 + "D15 NOT BETWEEN @f AND @f2;", Verdict.RangeSeek, false),
         new("NotBetweenFloatD16", "D16", FloatD16 + "D16 NOT BETWEEN @f AND @f2;", Verdict.RangeSeek, true),
         new("InListFloatD15", "D15", FloatD15 + "D15 IN (@f, @f2);", Verdict.SeekPreserved, false),
         new("InListFloatD16", "D16", FloatD16 + "D16 IN (@f, @f2);", Verdict.RangeSeek, true),
@@ -220,7 +220,8 @@ public sealed class DecimalApproximateSeekEngineAgreementTests(DecimalApproximat
     [InlineData("<=", "D15 NOT BETWEEN @f AND @f2")]
     public async Task EveryExemptOperatorSeeksTheColumnWithoutConvertingItAndOnlyAScanEvaluatesTheConversionOnBothServers(string operatorText, string predicate)
     {
-        Assert.Equal(Verdict.SeekPreserved, VerdictClassifier.Classify(new SqlType(SqlTypeCategory.Decimal, Precision: 15, Scale: 0), new SqlType(SqlTypeCategory.Float), operatorText: operatorText));
+        var rangeOperator = operatorText is "<" or ">" or "<=" or ">=" or "!<" or "!>";
+        Assert.Equal(rangeOperator ? Verdict.RangeSeek : Verdict.SeekPreserved, VerdictClassifier.Classify(new SqlType(SqlTypeCategory.Decimal, Precision: 15, Scale: 0), new SqlType(SqlTypeCategory.Float), operatorText: operatorText));
         Assert.NotEmpty(fixture.Servers);
 
         foreach (var server in fixture.Servers)
@@ -230,6 +231,11 @@ public sealed class DecimalApproximateSeekEngineAgreementTests(DecimalApproximat
                 var plan = await PlanAsync(server, statement);
                 Assert.False(ColumnConverted(plan.Xml, "D15"), $"{statement} on {server.Label}: the seek plan converts D15.");
                 Assert.Contains(ShowPlan.PhysicalOpsOnTable(plan.Document, "Probe"), op => op.EndsWith("Seek", StringComparison.Ordinal));
+            }
+
+            if (rangeOperator)
+            {
+                Assert.Contains("GetRange", (await PlanAsync(server, $"SELECT D15 FROM dbo.Probe WHERE {predicate};")).Xml, StringComparison.Ordinal);
             }
 
             var scan = await PlanAsync(server, $"SELECT D15 FROM dbo.Probe WITH (FORCESCAN) WHERE {predicate};");
