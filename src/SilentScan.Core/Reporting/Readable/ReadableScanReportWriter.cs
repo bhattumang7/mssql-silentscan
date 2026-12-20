@@ -1443,6 +1443,8 @@ public static class ReadableScanReportWriter
         ForcedSerialFindingKind.MemoryOptimizedModification => "Serial plan from modifying a memory-optimized table",
         ForcedSerialFindingKind.SelfReferencingLobModification => "Serial plan from a self-reading change to LOB data",
         ForcedSerialFindingKind.JsonIndexUpdate => "Serial UPDATE of a JSON-indexed column",
+        ForcedSerialFindingKind.ClrTableFunctionDataAccess => "Serial plan from a CLR table function that reads data",
+        ForcedSerialFindingKind.MemoryOptimizedReadBelowParallelLevel => "Serial read of a memory-optimized table below compatibility level 130",
         ForcedSerialFindingKind.IdentityIntoSerialInsert => "SELECT INTO with IDENTITY()",
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unhandled ForcedSerialFindingKind."),
     };

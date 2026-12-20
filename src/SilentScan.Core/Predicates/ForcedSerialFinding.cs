@@ -27,6 +27,10 @@ public enum ForcedSerialFindingKind
     SelfReferencingLobModification,
 
     JsonIndexUpdate,
+
+    ClrTableFunctionDataAccess,
+
+    MemoryOptimizedReadBelowParallelLevel,
 }
 
 public sealed record ForcedSerialFinding(

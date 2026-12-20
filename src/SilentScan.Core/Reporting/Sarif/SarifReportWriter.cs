@@ -749,6 +749,10 @@ public static class SarifReportWriter
                 $"{finding.DetailText} columns would have to cross a parallel exchange, so the query can only run serial.",
             ForcedSerialFindingKind.RowCountLimitForcesSerialInsert =>
                 $"SET ROWCOUNT is in force, so this insert into {finding.DetailText} runs serial.",
+            ForcedSerialFindingKind.ClrTableFunctionDataAccess =>
+                $"'{finding.ModuleQualifiedName}': the CLR table-valued function {finding.DetailText} is declared to read data, so this statement can only run serial.",
+            ForcedSerialFindingKind.MemoryOptimizedReadBelowParallelLevel =>
+                $"'{finding.ModuleQualifiedName}': this statement reads the memory-optimized table {finding.DetailText} at a compatibility level below 130, so it can only run serial.",
             ForcedSerialFindingKind.TablockInsertBlocked =>
                 $"'{finding.ModuleQualifiedName}': this INSERT ... SELECT with TABLOCK into a table without a rowstore clustered index stays in a serial zone because '{finding.DetailText}' has a nonclustered index or an enabled trigger, or is also read by the SELECT or is a ledger table.",
             ForcedSerialFindingKind.DynamicCursor =>

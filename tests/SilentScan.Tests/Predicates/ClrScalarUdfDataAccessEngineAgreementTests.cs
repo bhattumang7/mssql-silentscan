@@ -13,6 +13,7 @@ namespace SilentScan.Tests.Predicates;
 
 [Trait("Category", "Oracle")]
 [Trait("Rule", FindingRuleIds.ScalarUdfProjectionInvocationRuleId)]
+[Collection(ClrServerSettings.Collection)]
 public abstract class ClrScalarUdfDataAccessEngineAgreementTests : OracleTestFixture
 {
     private const string DataAccessReason = "CLRUserDefinedFunctionRequiresDataAccess";
@@ -107,10 +108,12 @@ public abstract class ClrScalarUdfDataAccessEngineAgreementTests : OracleTestFix
     }
 }
 
+[Collection(ClrServerSettings.Collection)]
 public sealed class ClrScalarUdfDataAccessOnDockerTests : ClrScalarUdfDataAccessEngineAgreementTests
 {
 }
 
+[Collection(ClrServerSettings.Collection)]
 public sealed class ClrScalarUdfDataAccessOnLatestTests : ClrScalarUdfDataAccessEngineAgreementTests
 {
     protected override SqlServerOptions Options => SqlServerOptions.LocalDockerLatest;

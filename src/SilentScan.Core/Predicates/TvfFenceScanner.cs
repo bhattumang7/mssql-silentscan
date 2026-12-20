@@ -221,7 +221,8 @@ public static class TvfFenceScanner
 
         private void TryEmitNestedFinding(string qualifiedName, TableReference reference, string fragmentText, bool blockedByArgument)
         {
-            if (!(EstimateIsInheritedFromTheFence || blockedByArgument) || !fenceMap.TryGetValue(qualifiedName, out var origin))
+            if (!fenceMap.TryGetValue(qualifiedName, out var origin)
+                || !(EstimateIsInheritedFromTheFence || blockedByArgument || origin.FunctionKind == TableValuedFunctionKind.Clr))
             {
                 return;
             }

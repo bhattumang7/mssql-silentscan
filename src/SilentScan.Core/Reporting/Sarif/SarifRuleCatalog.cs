@@ -225,6 +225,8 @@ public static class SarifRuleCatalog
     public const string ForcedSerialMemoryOptimizedModificationRuleId = FindingRuleIds.ForcedSerialMemoryOptimizedModificationRuleId;
     public const string ForcedSerialSelfReferencingLobModificationRuleId = FindingRuleIds.ForcedSerialSelfReferencingLobModificationRuleId;
     public const string ForcedSerialJsonIndexUpdateRuleId = FindingRuleIds.ForcedSerialJsonIndexUpdateRuleId;
+    public const string ForcedSerialClrTableFunctionDataAccessRuleId = FindingRuleIds.ForcedSerialClrTableFunctionDataAccessRuleId;
+    public const string ForcedSerialMemoryOptimizedReadBelowParallelLevelRuleId = FindingRuleIds.ForcedSerialMemoryOptimizedReadBelowParallelLevelRuleId;
     public const string ForcedSerialIdentityIntoSerialInsertRuleId = FindingRuleIds.ForcedSerialIdentityIntoSerialInsertRuleId;
     public const string ForcedSerialUpdatingWritebackVariableRuleId = FindingRuleIds.ForcedSerialUpdatingWritebackVariableRuleId;
     public const string ForcedSerialFastForwardCursorRuleId =FindingRuleIds.ForcedSerialFastForwardCursorRuleId;

@@ -158,6 +158,11 @@ public sealed class LiveCatalogReader
             catalog.AddTableValuedFunctionKind(qualifiedName, kind);
         }
 
+        foreach (var qualifiedName in await ReadClrTableFunctionsReadingDataAsync(connection, cancellationToken))
+        {
+            catalog.AddClrTableFunctionDataAccess(qualifiedName);
+        }
+
         foreach (var (qualifiedName, info) in await ReadScalarUdfInfoAsync(connection, cancellationToken))
         {
             catalog.AddScalarUdfInfo(qualifiedName, info);
@@ -360,6 +365,29 @@ public sealed class LiveCatalogReader
         {
             return null;
         }
+    }
+
+    private static async Task<List<string>> ReadClrTableFunctionsReadingDataAsync(
+        SqlConnection connection, CancellationToken cancellationToken)
+    {
+        const string sql = """
+            SELECT s.name AS schema_name, o.name AS function_name
+            FROM sys.objects o
+            JOIN sys.schemas s ON s.schema_id = o.schema_id
+            WHERE o.type = 'FT' AND o.is_ms_shipped = 0
+              AND (OBJECTPROPERTYEX(o.object_id, 'UserDataAccess') = 1 OR OBJECTPROPERTYEX(o.object_id, 'SystemDataAccess') = 1);
+            """;
+
+        await using var command = connection.CreateReadOnlyCommand(sql);
+
+        var functions = new List<string>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            functions.Add($"{reader.GetString(0)}.{reader.GetString(1)}");
+        }
+
+        return functions;
     }
 
     private static async Task<List<(string QualifiedName, TableValuedFunctionKind Kind)>> ReadTableValuedFunctionKindsAsync(

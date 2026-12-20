@@ -137,6 +137,8 @@ public static class RuleDocCatalog
         [ForcedSerial.MemoryOptimizedModification.RuleId] = ForcedSerial.MemoryOptimizedModification.Content,
         [ForcedSerial.SelfReferencingLobModification.RuleId] = ForcedSerial.SelfReferencingLobModification.Content,
         [ForcedSerial.JsonIndexUpdate.RuleId] = ForcedSerial.JsonIndexUpdate.Content,
+        [ForcedSerial.ClrTableFunctionDataAccess.RuleId] = ForcedSerial.ClrTableFunctionDataAccess.Content,
+        [ForcedSerial.MemoryOptimizedReadBelowParallelLevel.RuleId] = ForcedSerial.MemoryOptimizedReadBelowParallelLevel.Content,
         [ForcedSerial.IdentityIntoSerialInsert.RuleId] = ForcedSerial.IdentityIntoSerialInsert.Content,
         [ForcedSerial.FastForwardCursor.RuleId] = ForcedSerial.FastForwardCursor.Content,
         [ForcedSerial.DynamicCursor.RuleId] = ForcedSerial.DynamicCursor.Content,

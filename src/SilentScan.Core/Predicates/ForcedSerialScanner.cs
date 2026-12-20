@@ -128,10 +128,16 @@ public static class ForcedSerialScanner
             _statements.Clear();
             _outermostQueryReadsSystemCatalogView = false;
             node.Accept(new LimitedStatementCollector(_statementsLimitedToOneDegree, _statements, databaseLimitsToOneDegree));
+            _nativelyCompiled = false;
+            FlowRowCount(node.Statements, false);
         }
+
+        private bool _nativelyCompiled;
 
         public void OnEnterProcedureOrFunctionBody(ProcedureStatementBodyBase node, ModuleWalker walker)
         {
+            _nativelyCompiled = node is ProcedureStatementBody procedure && procedure.Options.Any(option => option.OptionKind == ProcedureOptionKind.NativeCompilation);
+
             if (node is FunctionStatementBody { ReturnType: TableValuedFunctionReturnType { DeclareTableVariableBody.VariableName: { } returned } })
             {
                 _tableVariableNames.Add(returned.Value);
@@ -161,31 +167,79 @@ public static class ForcedSerialScanner
             }
         }
 
-        public void OnEnterStatementList(StatementList node, ModuleWalker walker)
-        {
-            var limited = false;
-            foreach (var statement in node.Statements)
-            {
-                if (statement is SetRowCountStatement set)
-                {
-                    limited = set.NumberRows is IntegerLiteral literal && literal.Value.Any(digit => digit != '0');
-                    continue;
-                }
+        private bool FlowRowCount(IList<TSqlStatement> statements, bool limited) =>
+            statements.Aggregate(limited, (current, statement) => FlowRowCount(statement, current));
 
-                var target = statement switch
-                {
-                    InsertStatement { InsertSpecification: { Target: NamedTableReference named, InsertSource: SelectInsertSource { Select: { } source } } } when ReadsATable(source) =>
-                        named.SchemaObject,
-                    SelectStatement { Into: { } into, QueryExpression: QuerySpecification { FromClause: not null } } => into,
-                    _ => null,
-                };
-                if (limited && target is not null && !target.BaseIdentifier.Value.StartsWith('@')
-                    && (statement is not InsertStatement insert || CouldInsertInParallel(insert)))
-                {
-                    Findings.Add(new ForcedSerialFinding(
-                        ForcedSerialFindingKind.RowCountLimitForcesSerialInsert, sourcePath, sourcePath,
-                        statement.StartLine, statement.StartColumn, DetailText: SchemaObjectNameHelper.Qualify(target), Confidence: FindingConfidence.High));
-                }
+        private bool FlowRowCount(TSqlStatement statement, bool limited)
+        {
+            switch (statement)
+            {
+                case SetRowCountStatement set:
+                    return SetsPositiveRowCount(set);
+                case ProcedureStatementBodyBase { StatementList: { } body }:
+                    FlowRowCount(body.Statements, false);
+                    return limited;
+                case TriggerStatementBody { StatementList: { } body }:
+                    FlowRowCount(body.Statements, false);
+                    return limited;
+                case BeginEndBlockStatement block:
+                    return FlowRowCount(block.StatementList.Statements, limited);
+                case IfStatement branch:
+                    var then = FlowRowCount(branch.ThenStatement, limited);
+                    var otherwise = branch.ElseStatement is null ? limited : FlowRowCount(branch.ElseStatement, limited);
+                    return then && otherwise;
+                case WhileStatement loop:
+                    var entry = limited && !LiftsRowCount(loop.Statement);
+                    FlowRowCount(loop.Statement, entry);
+                    return entry;
+                case TryCatchStatement attempt:
+                    var tried = FlowRowCount(attempt.TryStatements.Statements, limited);
+                    var handled = FlowRowCount(attempt.CatchStatements.Statements, limited && !LiftsRowCount(attempt.TryStatements));
+                    return tried && handled;
+                case LabelStatement:
+                    return false;
+                default:
+                    if (limited)
+                    {
+                        InspectRowCountLimitedStatement(statement);
+                    }
+
+                    return limited;
+            }
+        }
+
+        private static bool SetsPositiveRowCount(SetRowCountStatement set) =>
+            set.NumberRows is IntegerLiteral literal && literal.Value.Any(digit => digit != '0');
+
+        private static bool LiftsRowCount(TSqlFragment fragment)
+        {
+            var finder = new RowCountLiftFinder();
+            fragment.Accept(finder);
+            return finder.Found;
+        }
+
+        private sealed class RowCountLiftFinder : TSqlFragmentVisitor
+        {
+            public bool Found { get; private set; }
+
+            public override void Visit(SetRowCountStatement node) => Found |= !SetsPositiveRowCount(node);
+        }
+
+        private void InspectRowCountLimitedStatement(TSqlStatement statement)
+        {
+            var target = statement switch
+            {
+                InsertStatement { InsertSpecification: { Target: NamedTableReference named, InsertSource: SelectInsertSource { Select: { } source } } } when ReadsATable(source) =>
+                    named.SchemaObject,
+                SelectStatement { Into: { } into, QueryExpression: QuerySpecification { FromClause: not null } } => into,
+                _ => null,
+            };
+            if (target is not null && !target.BaseIdentifier.Value.StartsWith('@')
+                && (statement is not InsertStatement insert || CouldInsertInParallel(insert)))
+            {
+                Findings.Add(new ForcedSerialFinding(
+                    ForcedSerialFindingKind.RowCountLimitForcesSerialInsert, sourcePath, sourcePath,
+                    statement.StartLine, statement.StartColumn, DetailText: SchemaObjectNameHelper.Qualify(target), Confidence: FindingConfidence.High));
             }
         }
 
@@ -252,6 +306,12 @@ public static class ForcedSerialScanner
 
         public void OnEnterInsertStatementScope(InsertStatement node, ModuleWalker walker)
         {
+            InspectClrTableFunctionReads(node);
+            if (node.InsertSpecification.InsertSource is SelectInsertSource)
+            {
+                InspectMemoryOptimizedRead(node, node.InsertSpecification.Target, walker.CurrentProcScope);
+            }
+
             InspectDataModification(node.InsertSpecification, node.WithCtesAndXmlNamespaces);
             InspectTablockInsert(node, walker.CurrentProcScope);
         }
@@ -407,6 +467,8 @@ public static class ForcedSerialScanner
 
             _queryWithFromDepth++;
             InspectDataModification(node.UpdateSpecification, node.WithCtesAndXmlNamespaces);
+            InspectClrTableFunctionReads(node);
+            InspectMemoryOptimizedRead(node, WrittenSource(node.UpdateSpecification.Target, node.UpdateSpecification.FromClause, node.WithCtesAndXmlNamespaces), walker.CurrentProcScope);
             foreach (var setClause in node.UpdateSpecification.SetClauses.OfType<FunctionCallSetClause>())
             {
                 if (setClause.MutatorFunction is { FunctionName.Value: var fnName } && fnName.Equals("modify", StringComparison.OrdinalIgnoreCase))
@@ -440,6 +502,8 @@ public static class ForcedSerialScanner
 
             _queryWithFromDepth++;
             InspectDataModification(node.DeleteSpecification, node.WithCtesAndXmlNamespaces);
+            InspectClrTableFunctionReads(node);
+            InspectMemoryOptimizedRead(node, WrittenSource(node.DeleteSpecification.Target, node.DeleteSpecification.FromClause, node.WithCtesAndXmlNamespaces), walker.CurrentProcScope);
         }
 
         public void OnLeaveDeleteStatementScope(DeleteStatement node, ScopeChain scopeChain, ModuleWalker walker)
@@ -459,6 +523,8 @@ public static class ForcedSerialScanner
 
             _queryWithFromDepth++;
             InspectDataModification(node.MergeSpecification, node.WithCtesAndXmlNamespaces);
+            InspectClrTableFunctionReads(node);
+            InspectMemoryOptimizedRead(node, node.MergeSpecification.Target, walker.CurrentProcScope);
         }
 
         public void OnLeaveMergeStatementScope(MergeStatement node, ScopeChain scopeChain, ModuleWalker walker)
@@ -543,6 +609,9 @@ public static class ForcedSerialScanner
 
         public void OnEnterSelectStatementScope(SelectStatement node, ModuleWalker walker)
         {
+            InspectClrTableFunctionReads(node);
+            InspectMemoryOptimizedRead(node, null, walker.CurrentProcScope);
+
             if (node is { Into: not null, QueryExpression: QuerySpecification { FromClause: not null } query }
                 && !InStatementLimitedToOneDegree(node)
                 && query.SelectElements.OfType<SelectScalarExpression>().Select(element => element.Expression).OfType<IdentityFunctionCall>().FirstOrDefault() is { } identity)
@@ -551,6 +620,56 @@ public static class ForcedSerialScanner
                     ForcedSerialFindingKind.IdentityIntoSerialInsert, sourcePath, sourcePath,
                     identity.StartLine, identity.StartColumn));
             }
+        }
+
+        private void InspectClrTableFunctionReads(TSqlStatement statement)
+        {
+            if (catalog is null || InStatementLimitedToOneDegree(statement))
+            {
+                return;
+            }
+
+            var found = new ClrTableFunctionFinder(name => catalog.ClrTableFunctionReadsData(catalog.ResolveSynonymName(name)));
+            statement.Accept(found);
+            if (found.Name is { } function)
+            {
+                Findings.Add(new ForcedSerialFinding(
+                    ForcedSerialFindingKind.ClrTableFunctionDataAccess, sourcePath, sourcePath,
+                    statement.StartLine, statement.StartColumn, DetailText: function));
+            }
+        }
+
+        private sealed class ClrTableFunctionFinder(Func<string, bool> readsData) : TSqlFragmentVisitor
+        {
+            public string? Name { get; private set; }
+
+            public override void Visit(SchemaObjectFunctionTableReference node)
+            {
+                var name = SchemaObjectNameHelper.Qualify(node.SchemaObject);
+                if (Name is null && readsData(name))
+                {
+                    Name = name;
+                }
+            }
+        }
+
+        private const int FirstCompatibilityLevelWithParallelMemoryOptimizedReads = 130;
+
+        private void InspectMemoryOptimizedRead(TSqlStatement statement, TableReference? written, string? procScope)
+        {
+            if (catalog is null
+                || _nativelyCompiled
+                || InStatementLimitedToOneDegree(statement)
+                || written is NamedTableReference target && Resolve(target) is { IsMemoryOptimized: true }
+                || ModelOf(statement, procScope).OptimizerLevelAtLeast(FirstCompatibilityLevelWithParallelMemoryOptimizedReads) != Knowledge.No
+                || ReferencedTables(statement).Select(Resolve).FirstOrDefault(table => table is { IsMemoryOptimized: true }) is not { } read)
+            {
+                return;
+            }
+
+            Findings.Add(new ForcedSerialFinding(
+                ForcedSerialFindingKind.MemoryOptimizedReadBelowParallelLevel, sourcePath, sourcePath,
+                statement.StartLine, statement.StartColumn, DetailText: Annotated(read.QualifiedName, statement, procScope), Confidence: LevelConfidence(statement, procScope)));
         }
 
         private const int LargestExchangedColumnCount = 2046;

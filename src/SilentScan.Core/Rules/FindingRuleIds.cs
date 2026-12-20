@@ -259,6 +259,10 @@ public static class FindingRuleIds
     public const string ForcedSerialMemoryOptimizedModificationRuleId = "silentscan/forced-serial/memory-optimized-modification";
     public const string ForcedSerialSelfReferencingLobModificationRuleId = "silentscan/forced-serial/self-referencing-lob-modification";
     public const string ForcedSerialJsonIndexUpdateRuleId = "silentscan/forced-serial/json-index-update";
+
+    public const string ForcedSerialClrTableFunctionDataAccessRuleId = "silentscan/forced-serial/clr-table-function-data-access";
+
+    public const string ForcedSerialMemoryOptimizedReadBelowParallelLevelRuleId = "silentscan/forced-serial/memory-optimized-read-below-compat-130";
     public const string ForcedSerialIdentityIntoSerialInsertRuleId = "silentscan/forced-serial/identity-into-serial-insert";
     public const string ForcedSerialFastForwardCursorRuleId ="silentscan/forced-serial/fast-forward-cursor";
     public const string ForcedSerialDynamicCursorRuleId = "silentscan/forced-serial/dynamic-cursor";
@@ -487,6 +491,8 @@ public static class FindingRuleIds
         ForcedSerialFindingKind.MemoryOptimizedModification => ForcedSerialMemoryOptimizedModificationRuleId,
         ForcedSerialFindingKind.SelfReferencingLobModification => ForcedSerialSelfReferencingLobModificationRuleId,
         ForcedSerialFindingKind.JsonIndexUpdate => ForcedSerialJsonIndexUpdateRuleId,
+        ForcedSerialFindingKind.ClrTableFunctionDataAccess => ForcedSerialClrTableFunctionDataAccessRuleId,
+        ForcedSerialFindingKind.MemoryOptimizedReadBelowParallelLevel => ForcedSerialMemoryOptimizedReadBelowParallelLevelRuleId,
         ForcedSerialFindingKind.IdentityIntoSerialInsert => ForcedSerialIdentityIntoSerialInsertRuleId,
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unhandled ForcedSerialFindingKind."),
     };
