@@ -1,6 +1,6 @@
 ---
 title: "Too Many Columns For Exchange - SilentScan rules"
-description: "A sorted query that moves more than 2046 columns cannot use a parallel plan (confirmed on SQL Server 2022 and 2025)."
+description: "A query that moves more than 2046 columns cannot use a parallel plan (confirmed on SQL Server 2022 and 2025)."
 ---
 
 [SilentScan](../index.md) / [All rules](../rules.md) / [Plan shape &amp; parallelism](../rules.md#plan-shape)
@@ -13,7 +13,7 @@ A medium-confidence or low-confidence finding of this same rule links here too -
 
 ## Why is this an issue?
 
-A sorted query that moves more than 2046 columns cannot use a parallel plan (confirmed on SQL Server 2022 and 2025). Fires when more than 2046 columns are selected or sorted. Never fires when 2046 columns or fewer.
+A query that moves more than 2046 columns cannot use a parallel plan (confirmed on SQL Server 2022 and 2025). Fires when more than 2046 columns are selected or sorted. Never fires when 2046 columns or fewer.
 
 An exchange between parallel threads carries a limited number of columns. A sorted query above the limit can only run serial.
 

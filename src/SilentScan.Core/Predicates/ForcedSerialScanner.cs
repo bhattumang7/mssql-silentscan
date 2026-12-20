@@ -479,8 +479,7 @@ public static class ForcedSerialScanner
 
         public void OnEnterSelectStatementScope(SelectStatement node, ModuleWalker walker)
         {
-            if (node is { Into: not null, QueryExpression: QuerySpecification { FromClause.TableReferences: { } references } query }
-                && (references.Count > 1 || references[0] is JoinTableReference or JoinParenthesisTableReference)
+            if (node is { Into: not null, QueryExpression: QuerySpecification { FromClause: not null } query }
                 && !InStatementLimitedToOneDegree(node)
                 && query.SelectElements.OfType<SelectScalarExpression>().Select(element => element.Expression).OfType<IdentityFunctionCall>().FirstOrDefault() is { } identity)
             {
@@ -495,10 +494,6 @@ public static class ForcedSerialScanner
         private void InspectExchangeWidth(QuerySpecification node)
         {
             if (catalog is null
-                || node.OrderByClause is not { OrderByElements: var sorts }
-                || node.TopRowFilter is not null
-                || node.GroupByClause is not null
-                || node.UniqueRowFilter == UniqueRowFilter.Distinct
                 || node.FromClause is null
                 || InStatementLimitedToOneDegree(node))
             {
@@ -526,7 +521,7 @@ public static class ForcedSerialScanner
                 }
             }
 
-            crossing.UnionWith(sorts.Select(sort => sort.Expression).OfType<ColumnReferenceExpression>().Select(column => Exchanged(column, tables)));
+            crossing.UnionWith((node.OrderByClause?.OrderByElements ?? []).Select(sort => sort.Expression).OfType<ColumnReferenceExpression>().Select(column => Exchanged(column, tables)));
             if (crossing.Count <= LargestExchangedColumnCount)
             {
                 return;

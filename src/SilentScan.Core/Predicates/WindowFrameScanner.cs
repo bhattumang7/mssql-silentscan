@@ -148,6 +148,12 @@ public static class WindowFrameScanner
                 return true;
             }
 
+            if (frame.Top.WindowDelimiterType == WindowDelimiterType.ValuePreceding
+                && upper?.WindowDelimiterType == WindowDelimiterType.ValuePreceding)
+            {
+                return OffsetOf(frame.Top) >= FirstSpilledOffset;
+            }
+
             return frame.Top.WindowDelimiterType == WindowDelimiterType.ValuePreceding
                 && OffsetOf(frame.Top) >= FirstSpilledSlidingPreceding
                 && upper?.WindowDelimiterType is null or WindowDelimiterType.CurrentRow or WindowDelimiterType.ValueFollowing;

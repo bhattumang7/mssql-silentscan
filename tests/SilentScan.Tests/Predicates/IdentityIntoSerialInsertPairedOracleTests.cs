@@ -32,6 +32,7 @@ public sealed class IdentityIntoSerialInsertPairedOracleTests : RuleOracle
     protected override IReadOnlyList<OracleCase> FiringCases { get; } =
     [
         new(IdentityInto, Module($"SELECT IDENTITY(INT, 1, 1) AS Rid, a.Grp INTO #X {Join} OPTION ({Prefer});"), Statement),
+        new("identity-select-into-over-one-table", Module($"SELECT IDENTITY(INT, 1, 1) AS Rid, a.Grp INTO #X FROM dbo.BigTable a WHERE a.Grp >= 0 OPTION ({Prefer});").Replace("TOP (60000)", "TOP (1500000)", StringComparison.Ordinal), Statement, IdentityInto),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =

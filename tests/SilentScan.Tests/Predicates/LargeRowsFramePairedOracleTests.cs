@@ -21,6 +21,7 @@ public sealed class LargeRowsFramePairedOracleTests : RuleOracle
     [
         new(Fired, Module("ROWS 20000 PRECEDING"), Statement),
         new("reversed-following-offset", Module("ROWS BETWEEN 10000 FOLLOWING AND UNBOUNDED FOLLOWING"), Statement, Fired),
+        new("both-bounds-preceding", Module("ROWS BETWEEN 20000 PRECEDING AND 10000 PRECEDING"), Statement, Fired),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =

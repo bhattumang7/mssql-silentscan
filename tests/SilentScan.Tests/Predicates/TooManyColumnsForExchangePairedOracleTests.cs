@@ -19,6 +19,8 @@ public sealed class TooManyColumnsForExchangePairedOracleTests : RuleOracle
     protected override IReadOnlyList<OracleCase> FiringCases { get; } =
     [
         new(Fired, Module("a.*, b.*, c.*"), Statement),
+        new("unsorted-result", Module("a.*, b.*, c.*").Replace(" ORDER BY a.V1 + 0", string.Empty, StringComparison.Ordinal), Statement, Fired),
+        new("limited-result", Module("TOP (100) a.*, b.*, c.*"), Statement, Fired),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
