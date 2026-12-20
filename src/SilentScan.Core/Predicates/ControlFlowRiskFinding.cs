@@ -148,6 +148,8 @@ public enum ControlFlowRiskFindingKind
 
     GenerateSeriesAlwaysEmpty,
 
+    ChangeTrackingMaskWithoutColumnTracking,
+
     CollateChangesCodePage,
 
     BackslashNewlineRemoved,

@@ -64,6 +64,7 @@ public static partial class ControlFlowRiskScanner
 
 
             InspectForXmlWithoutType(node, walker);
+            InspectMaskWithoutColumnTracking(node, walker);
             _querySpecifications.Push(node);
             InspectOrderByAlias(node, scopeChain, walker);
             if (_insertSelectTargets.Remove(node, out var targetColumns))

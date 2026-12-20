@@ -184,6 +184,7 @@ public static class FindingRuleIds
     public const string ControlFlowRiskLikeNeverMatchesNumericTextRuleId = "silentscan/correctness/like-numeric-text";
     public const string ControlFlowRiskBackslashNewlineRemovedRuleId = "silentscan/correctness/backslash-newline-literal";
     public const string ControlFlowRiskCollateChangesCodePageRuleId = "silentscan/correctness/collate-code-page";
+    public const string ControlFlowRiskChangeTrackingMaskWithoutColumnTrackingRuleId = "silentscan/correctness/change-tracking-mask-without-column-tracking";
     public const string ControlFlowRiskFuzzyMatchIgnoresCaseInsensitivityRuleId = "silentscan/correctness/fuzzy-match-case";
     public const string ControlFlowRiskFormatMessageSpecifierTypeMismatchRuleId = "silentscan/correctness/formatmessage-specifier-type";
     public const string ControlFlowRiskUtf8ColumnComparedWithCodePageLiteralRuleId = "silentscan/correctness/utf8-column-code-page-literal";
@@ -546,6 +547,7 @@ public static class FindingRuleIds
         ControlFlowRiskFindingKind.ParseShiftsOffsetToHostTime => ControlFlowRiskParseShiftsOffsetToHostTimeRuleId,
         ControlFlowRiskFindingKind.DateBucketOffsetBucketsInUtc => ControlFlowRiskDateBucketOffsetBucketsInUtcRuleId,
         ControlFlowRiskFindingKind.GenerateSeriesAlwaysEmpty => ControlFlowRiskGenerateSeriesAlwaysEmptyRuleId,
+        ControlFlowRiskFindingKind.ChangeTrackingMaskWithoutColumnTracking => ControlFlowRiskChangeTrackingMaskWithoutColumnTrackingRuleId,
         ControlFlowRiskFindingKind.CollateChangesCodePage => ControlFlowRiskCollateChangesCodePageRuleId,
         ControlFlowRiskFindingKind.BackslashNewlineRemoved => ControlFlowRiskBackslashNewlineRemovedRuleId,
         ControlFlowRiskFindingKind.LikeNeverMatchesNumericText => ControlFlowRiskLikeNeverMatchesNumericTextRuleId,

@@ -161,6 +161,7 @@ public sealed class DatabaseCatalog
 
     private HashSet<string> _clrUserDefinedTypeNames;
     private HashSet<string> _clrTableFunctionsReadingData;
+    private HashSet<string> _tablesTrackedWithoutColumns;
 
     private const int MaxSynonymHops = 8;
 
@@ -188,6 +189,7 @@ public sealed class DatabaseCatalog
         _msShippedObjectNames = new(_identifierComparer);
         _clrUserDefinedTypeNames = new(_identifierComparer);
         _clrTableFunctionsReadingData = new(_identifierComparer);
+        _tablesTrackedWithoutColumns = new(_identifierComparer);
     }
 
     public StringComparer IdentifierComparer => _identifierComparer;
@@ -216,6 +218,10 @@ public sealed class DatabaseCatalog
 
     public bool TryGetScalarFunctionReturnType(string qualifiedName, out SqlType? returnType) =>
         _scalarFunctionReturnTypesByQualifiedName.TryGetValue(qualifiedName, out returnType);
+
+    public void AddTableTrackedWithoutColumns(string qualifiedName) => _tablesTrackedWithoutColumns.Add(qualifiedName);
+
+    public bool IsTrackedWithoutColumns(string qualifiedName) => _tablesTrackedWithoutColumns.Contains(qualifiedName);
 
     public void AddClrTableFunctionDataAccess(string qualifiedName) => _clrTableFunctionsReadingData.Add(qualifiedName);
 
@@ -546,6 +552,7 @@ public sealed class DatabaseCatalog
         _msShippedObjectNames = new(_msShippedObjectNames, comparer);
         _clrUserDefinedTypeNames = new(_clrUserDefinedTypeNames, comparer);
         _clrTableFunctionsReadingData = new(_clrTableFunctionsReadingData, comparer);
+        _tablesTrackedWithoutColumns = new(_tablesTrackedWithoutColumns, comparer);
         _viewDefinitionTextByQualifiedName = new(_viewDefinitionTextByQualifiedName, comparer);
         _tvfDefinitionTextByQualifiedName = new(_tvfDefinitionTextByQualifiedName, comparer);
         _partitionFunctionSignatureBySchemeName = new(_partitionFunctionSignatureBySchemeName, comparer);

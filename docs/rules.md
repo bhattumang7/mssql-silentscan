@@ -7,11 +7,11 @@ description: "Every SilentScan rule for SQL Server / T-SQL in 10 families: what 
 
 # SilentScan rules
 
-341 rules. 306 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
+342 rules. 307 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
 
 - [Conversions &amp; silent write loss](#conversions) (74)
 - [Sargability &amp; index shape](#sargability) (23)
-- [Silently wrong results](#wrong-results) (108)
+- [Silently wrong results](#wrong-results) (109)
 - [Predicates &amp; parameters](#predicates) (15)
 - [Plan shape &amp; parallelism](#plan-shape) (50)
 - [Control flow &amp; transactions](#control-flow) (9)
@@ -164,7 +164,7 @@ Function-wrapped columns, leading-wildcard LIKE, column arithmetic, composite-in
 
 <a id="wrong-results"></a>
 
-## Silently wrong results (108 rules)
+## Silently wrong results (109 rules)
 
 Queries that run without an error and return the wrong rows or values: NOT IN over a nullable subquery, a subquery column bound to the outer query, = NULL, an outer join collapsed by its own predicate.
 
@@ -177,6 +177,7 @@ Queries that run without an error and return the wrong rows or values: NOT IN ov
 - [BULK INSERT Skips Constraints](rules/correctness-bulk-insert-skips-constraints.md) `silentscan/correctness/bulk-insert-skips-constraints`<br>BULK INSERT does not check CHECK and FOREIGN KEY constraints unless CHECK\_CONSTRAINTS is given: rows that break them are loaded without error and the constraints are marked not trusted, which also stops the optimizer from using them - oracle-confirmed on SQL Server 2022 and 2025.
 - [BULK INSERT Skips Triggers](rules/correctness-bulk-insert-skips-triggers.md) `silentscan/correctness/bulk-insert-skips-triggers`<br>BULK INSERT without FIRE\_TRIGGERS loads a table that has an enabled insert trigger - the trigger is silently skipped (oracle-confirmed on SQL Server 2022 and 2025).
 - [Change Tracking Mask NULL Args](rules/correctness-change-tracking-mask-null-args.md) `silentscan/correctness/change-tracking-mask-null-args`<br>CHANGE\_TRACKING\_IS\_COLUMN\_IN\_MASK() returns non-NULL 0 when column\_id is NULL and non-NULL 1 when change\_columns is NULL (oracle-confirmed on SQL Server 2022 and 2025).
+- [Change Tracking Mask Without Column Tracking](rules/correctness-change-tracking-mask-without-column-tracking.md) `silentscan/correctness/change-tracking-mask-without-column-tracking`<br>CHANGE\_TRACKING\_IS\_COLUMN\_IN\_MASK() over SYS\_CHANGE\_COLUMNS of a table tracked without TRACK\_COLUMNS\_UPDATED: the mask is NULL for every update, so the function returns 1 for every column, including columns that did not change (confirmed on SQL Server 2022 and 2025).
 - [Check Constraint Predicate Contradiction](rules/correctness-check-constraint-predicate-contradiction.md) `silentscan/correctness/check-constraint-predicate-contradiction`<br>A WHERE predicate compares a column to a literal (or literal range/BETWEEN) that is provably disjoint from a trusted, enabled CHECK constraint's own single-column numeric interval on that same column - oracle-confirmed that inside a procedure, function or trigger the optimizer itself proves this unsatisfiable at compile time and folds the statement to a Constant Scan, so the branch can never return a row.
 - [CHOOSE Nondeterministic Index](rules/correctness-choose-nondeterministic-index.md) `silentscan/correctness/choose-nondeterministic-index`<br>CHOOSE with an index expression that calls NEWID or CRYPT\_GEN\_RANDOM -the index is copied into each choice's comparison and drawn again each time, so no comparison may match and the result is NULL for a share of the rows (oracle-confirmed on SQL Server 2022 and 2025: about 29 percent NULL with three choices over 20000 rows, none when the index is a stored value).
 - [Collate Code Page](rules/correctness-collate-code-page.md) `silentscan/correctness/collate-code-page`<br>COLLATE moves a VARCHAR or CHAR value to a collation with another code page, so characters the new code page lacks are replaced, with no error (confirmed on SQL Server 2022 and 2025).

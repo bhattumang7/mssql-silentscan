@@ -158,6 +158,11 @@ public sealed class LiveCatalogReader
             catalog.AddTableValuedFunctionKind(qualifiedName, kind);
         }
 
+        foreach (var qualifiedName in await ReadTablesTrackedWithoutColumnsAsync(connection, cancellationToken))
+        {
+            catalog.AddTableTrackedWithoutColumns(qualifiedName);
+        }
+
         foreach (var qualifiedName in await ReadClrTableFunctionsReadingDataAsync(connection, cancellationToken))
         {
             catalog.AddClrTableFunctionDataAccess(qualifiedName);
@@ -365,6 +370,29 @@ public sealed class LiveCatalogReader
         {
             return null;
         }
+    }
+
+    private static async Task<List<string>> ReadTablesTrackedWithoutColumnsAsync(
+        SqlConnection connection, CancellationToken cancellationToken)
+    {
+        const string sql = """
+            SELECT s.name AS schema_name, t.name AS table_name
+            FROM sys.change_tracking_tables c
+            JOIN sys.tables t ON t.object_id = c.object_id
+            JOIN sys.schemas s ON s.schema_id = t.schema_id
+            WHERE c.is_track_columns_updated_on = 0;
+            """;
+
+        await using var command = connection.CreateReadOnlyCommand(sql);
+
+        var tables = new List<string>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            tables.Add($"{reader.GetString(0)}.{reader.GetString(1)}");
+        }
+
+        return tables;
     }
 
     private static async Task<List<string>> ReadClrTableFunctionsReadingDataAsync(
