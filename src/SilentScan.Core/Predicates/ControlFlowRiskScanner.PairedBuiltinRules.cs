@@ -128,7 +128,7 @@ public static partial class ControlFlowRiskScanner
 
         private bool IsFractionalValue(ScalarExpression argument, ModuleWalker walker) =>
             UnwrapParens(argument) is VariableReference or ColumnReferenceExpression
-            && TypeOf(argument, walker) is { Category: SqlTypeCategory.Decimal, Scale: > 0 };
+            && TypeOf(argument, walker) is { Category: SqlTypeCategory.Decimal, Scale: > 0 } or { Category: SqlTypeCategory.Float or SqlTypeCategory.Real };
 
         private void EmitTruncatedIntegerArgument(string functionName, ScalarExpression argument, ModuleWalker walker)
         {

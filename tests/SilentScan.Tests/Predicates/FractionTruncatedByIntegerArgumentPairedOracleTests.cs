@@ -20,6 +20,8 @@ public sealed class FractionTruncatedByIntegerArgumentPairedOracleTests : RuleOr
     protected override IReadOnlyList<OracleCase> FiringCases { get; } =
     [
         new(Fired, Module("DECLARE @f decimal(3,1) = 0.5;\nSELECT ROUND(2.567, 2, @f) AS V;"), Statement),
+        new("float-left-length", Module("DECLARE @f float = 2.5;\nSELECT LEFT('abcdef', @f) AS V;"), Statement, Fired),
+        new("real-replicate-count", Module("DECLARE @f real = 2.5;\nSELECT REPLICATE('x', @f) AS V;"), Statement, Fired),
         new("decimal-substring-start", Module("DECLARE @f decimal(3,1) = 2.5;\nSELECT SUBSTRING('abcdef', @f, 2) AS V;"), Statement, Fired),
         new("decimal-left-length", Module("DECLARE @f decimal(3,1) = 2.5;\nSELECT LEFT('abcdef', @f) AS V;"), Statement, Fired),
         new("decimal-replicate-count", Module("DECLARE @f decimal(3,1) = 2.5;\nSELECT REPLICATE('x', @f) AS V;"), Statement, Fired),

@@ -1,6 +1,6 @@
 ---
 title: "Fraction Dropped By Integer Argument - SilentScan rules"
-description: "A DECIMAL variable or column passed where a function such as SUBSTRING, LEFT, REPLICATE, SPACE, STUFF, DATEFROMPARTS, DATE_BUCKET or ROUND wants a whole number loses its fraction with no error (confirmed on SQL Server)."
+description: "A DECIMAL, FLOAT or REAL variable or column passed where a function such as SUBSTRING, LEFT, REPLICATE, SPACE, STUFF, DATEFROMPARTS, DATE_BUCKET or ROUND wants a whole number loses its fraction with no error (confirmed on SQL Server)."
 ---
 
 [SilentScan](../index.md) / [All rules](../rules.md) / [Conversions &amp; silent write loss](../rules.md#conversions)
@@ -13,7 +13,7 @@ A medium-confidence or low-confidence finding of this same rule links here too -
 
 ## Why is this an issue?
 
-A DECIMAL variable or column passed where a function such as SUBSTRING, LEFT, REPLICATE, SPACE, STUFF, DATEFROMPARTS, DATE\_BUCKET or ROUND wants a whole number loses its fraction with no error (confirmed on SQL Server). Fires when a decimal value with a scale is passed. Never fires when the value is an integer.
+A DECIMAL, FLOAT or REAL variable or column passed where a function such as SUBSTRING, LEFT, REPLICATE, SPACE, STUFF, DATEFROMPARTS, DATE\_BUCKET or ROUND wants a whole number loses its fraction with no error (confirmed on SQL Server). Fires when a decimal value with a scale is passed. Never fires when the value is an integer.
 
 The fraction is dropped before the function runs.
 
