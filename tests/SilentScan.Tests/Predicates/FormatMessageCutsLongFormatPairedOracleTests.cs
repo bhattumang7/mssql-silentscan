@@ -20,6 +20,8 @@ public sealed class FormatMessageCutsLongFormatPairedOracleTests : RuleOracle
     protected override IReadOnlyList<OracleCase> FiringCases { get; } =
     [
         new(Fired, Module("DECLARE @m NVARCHAR(MAX) = REPLICATE(CAST('a' AS NVARCHAR(MAX)), 3000);\nSELECT FORMATMESSAGE(@m) AS V;"), Statement),
+        new("long-declared-format-string", Module("DECLARE @m NVARCHAR(4000) = REPLICATE(N'a', 3000);\nSELECT FORMATMESSAGE(@m) AS V;"), Statement),
+        new("long-literal-format-string", Module("SELECT FORMATMESSAGE('" + new string('a', 2100) + "') AS V;"), Statement),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =

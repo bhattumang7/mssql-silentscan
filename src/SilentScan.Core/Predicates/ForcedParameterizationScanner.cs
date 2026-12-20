@@ -48,6 +48,8 @@ public static class ForcedParameterizationScanner
         public override void Visit(TSEqualCall node) => rule.CheckTsEqual(node);
 
         public override void Visit(BuiltInFunctionTableReference node) => rule.CheckBuiltInFunctionTable(node);
+
+        public override void Visit(OdbcLiteral node) => rule.CheckOdbcLiteral(node);
     }
 
     private sealed class ParameterizedComparisonFinder(ChangingValues values) : TSqlFragmentVisitor
@@ -243,6 +245,9 @@ public static class ForcedParameterizationScanner
             }
         }
 
+        public void CheckOdbcLiteral(OdbcLiteral node) =>
+            AddFirstValueWhereSimpleParameterizationDoesNotApply(ForcedParameterizationFindingKind.OdbcEscapeLiteral, node, "value in an ODBC escape literal");
+
         private bool IsFoldable(ScalarExpression expression) => expression switch
         {
             Literal => true,
@@ -312,7 +317,7 @@ public static class ForcedParameterizationScanner
         {
             if (ForcedParameterizationPosition.EnclosingStatement(inner.Fragment, site.StartOffset) is not { } statement
                 || ForcedParameterizationPosition.IsRecompiled(statement)
-                || ForcedParameterizationPosition.UsesVariables(statement)
+                || ForcedParameterizationPosition.IsIgnoredByForced(statement)
                 || Findings.Exists(f => f.Kind == kind && f.Line == site.StartLine && f.Column == site.StartColumn))
             {
                 return;

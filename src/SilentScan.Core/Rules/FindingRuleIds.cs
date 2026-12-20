@@ -427,6 +427,7 @@ public static class FindingRuleIds
     public const string ForcedParameterizationArithmeticOperandLiteralRuleId = "silentscan/forced-parameterization/arithmetic-operand-literal";
     public const string ForcedParameterizationTsEqualArgumentLiteralRuleId = "silentscan/forced-parameterization/tsequal-argument-literal";
     public const string ForcedParameterizationDoubleColonFunctionArgumentLiteralRuleId = "silentscan/forced-parameterization/double-colon-function-argument-literal";
+    public const string ForcedParameterizationOdbcEscapeLiteralRuleId = "silentscan/forced-parameterization/odbc-escape-literal";
     public static string ForcedParameterizationRuleId(ForcedParameterizationFindingKind kind) => kind switch
     {
         ForcedParameterizationFindingKind.ArithmeticOperandLiteral => ForcedParameterizationArithmeticOperandLiteralRuleId,
@@ -442,6 +443,7 @@ public static class FindingRuleIds
         ForcedParameterizationFindingKind.DmlOutputListLiteral => ForcedParameterizationDmlOutputListLiteralRuleId,
         ForcedParameterizationFindingKind.UnionHintLiteral => ForcedParameterizationUnionHintLiteralRuleId,
         ForcedParameterizationFindingKind.ConvertStyleCodeLiteral => ForcedParameterizationConvertStyleCodeLiteralRuleId,
+        ForcedParameterizationFindingKind.OdbcEscapeLiteral => ForcedParameterizationOdbcEscapeLiteralRuleId,
         ForcedParameterizationFindingKind.GroupByExpressionLiteral => ForcedParameterizationGroupByExpressionLiteralRuleId,
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
     };

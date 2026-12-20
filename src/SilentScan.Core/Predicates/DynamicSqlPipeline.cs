@@ -693,6 +693,7 @@ public static partial class DynamicSqlPipeline
         IReadOnlyList<IReadOnlyList<(int Offset, string Value)>> callSiteVariants, Func<int, int, SourceSpan> map, ResultAccumulator accumulator)
     {
         var forcedApplies = isForced
+            && !script.AnsiPaddingOff
             && !(script.Scope.ProcScope is { } module && catalog.TryGetModuleUsesAnsiNulls(module, out var usesAnsiNulls) && !usesAnsiNulls);
         if (forcedApplies)
         {
@@ -730,7 +731,7 @@ public static partial class DynamicSqlPipeline
             .Where(p => p.ChangesPerExecution)
             .Any(p => DynamicSqlOperandPositionClassifier.Classify(innerParseResult.Fragment, p.InnerStartOffset) == DynamicSqlOperandPosition.Value
                 && ForcedParameterizationPosition.EnclosingStatement(innerParseResult.Fragment, p.InnerStartOffset) is { } statement
-                && ForcedParameterizationPosition.UsesVariables(statement)
+                && ForcedParameterizationPosition.IsIgnoredByForced(statement)
                 && !ForcedParameterizationPosition.IsRecompiled(statement));
         if (ignoredStatementTakesAValue)
         {

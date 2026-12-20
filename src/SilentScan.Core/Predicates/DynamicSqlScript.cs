@@ -25,4 +25,5 @@ public sealed record DynamicSqlScript(
     IReadOnlyDictionary<string, string>? ArgumentBindings = null,
     FindingConfidence Confidence = FindingConfidence.High,
     IReadOnlyList<PlaceholderOccurrence>? PlaceholderOccurrences = null,
-    bool IsExecString = false);
+    bool IsExecString = false,
+    bool AnsiPaddingOff = false);

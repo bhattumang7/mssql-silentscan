@@ -934,7 +934,8 @@ public static class TypedPredicateExtractor
 
             if (node.Parameters[0] is StringLiteral formatLit)
             {
-                var specs = ParseFormatSpecifiers(formatLit.Value);
+                var (specs, literalLength) = ParseFormatSpecifiers(formatLit.Value);
+                var room = Math.Max(FormatMessageCap - literalLength, 0);
                 var argIndex = 1;
                 foreach (var spec in specs)
                 {
@@ -956,7 +957,7 @@ public static class TypedPredicateExtractor
                     var arg = node.Parameters[argIndex++];
                     if (spec.IsString && (spec.Precision is null || spec.Precision > FormatMessageCap))
                     {
-                        CheckLongArgument(arg, WriteLossKind.FormatMessageTruncation, FormatMessageCap, walker);
+                        CheckLongArgument(arg, WriteLossKind.FormatMessageTruncation, room, walker);
                     }
                 }
 
@@ -971,14 +972,16 @@ public static class TypedPredicateExtractor
 
         private readonly record struct FormatSpecifier(bool IsString, bool HasStarWidth, bool HasStarPrecision, int? Precision);
 
-        private static List<FormatSpecifier> ParseFormatSpecifiers(string format)
+        private static (List<FormatSpecifier> Specifiers, int LiteralLength) ParseFormatSpecifiers(string format)
         {
             var specs = new List<FormatSpecifier>();
+            var literalLength = 0;
             var i = -1;
             while (++i < format.Length)
             {
                 if (format[i] != '%')
                 {
+                    literalLength++;
                     continue;
                 }
 
@@ -990,6 +993,7 @@ public static class TypedPredicateExtractor
 
                 if (format[i] == '%')
                 {
+                    literalLength++;
                     continue;
                 }
 
@@ -1060,7 +1064,7 @@ public static class TypedPredicateExtractor
                 }
             }
 
-            return specs;
+            return (specs, literalLength);
         }
 
         private void CheckJsonValue(FunctionCall node, ModuleWalker walker)

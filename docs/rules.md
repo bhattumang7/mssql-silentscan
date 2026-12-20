@@ -7,13 +7,13 @@ description: "Every SilentScan rule for SQL Server / T-SQL in 10 families: what 
 
 # SilentScan rules
 
-342 rules. 307 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
+343 rules. 308 carry fix guidance; 17 link a real fixture example. Generated from the same catalog SARIF's own `rules` block reads &mdash; never hand-edited.
 
 - [Conversions &amp; silent write loss](#conversions) (74)
 - [Sargability &amp; index shape](#sargability) (23)
 - [Silently wrong results](#wrong-results) (109)
 - [Predicates &amp; parameters](#predicates) (15)
-- [Plan shape &amp; parallelism](#plan-shape) (50)
+- [Plan shape &amp; parallelism](#plan-shape) (51)
 - [Control flow &amp; transactions](#control-flow) (9)
 - [Dynamic SQL](#dynamic-sql) (4)
 - [Catalog, indexes &amp; settings](#catalog) (28)
@@ -318,7 +318,7 @@ Catch-all parameters, local variables and reassigned parameters the estimate can
 
 <a id="plan-shape"></a>
 
-## Plan shape &amp; parallelism (50 rules)
+## Plan shape &amp; parallelism (51 rules)
 
 Scalar UDFs that block inlining, table-valued functions used as row-count fences, forced-serial constructs, literals forced parameterization cannot replace, and CTEs re-run per reference.
 
@@ -363,6 +363,7 @@ Scalar UDFs that block inlining, table-valued functions used as row-count fences
 - [HAVING Literal](rules/forced-parameterization-having-literal.md) `silentscan/forced-parameterization/having-literal`<br>A changing value is spliced into a HAVING comparison in a dynamic SQL string on a database with PARAMETERIZATION FORCED - the engine leaves that position unparameterized, so each distinct value compiles its own plan.
 - [JSON\_VALUE Path Literal](rules/forced-parameterization-json-value-path-literal.md) `silentscan/forced-parameterization/json-value-path-literal`<br>A changing path spliced into JSON\_VALUE stays a literal under PARAMETERIZATION FORCED, so each path compiles its own plan (confirmed on SQL Server 2025).
 - [LIKE Pattern Literal](rules/forced-parameterization-like-pattern-literal.md) `silentscan/forced-parameterization/like-pattern-literal`<br>A changing value is spliced into a LIKE pattern in a dynamic SQL string on a database with PARAMETERIZATION FORCED - the engine leaves that position unparameterized, so each distinct value compiles its own plan.
+- [Odbc Escape Literal](rules/forced-parameterization-odbc-escape-literal.md) `silentscan/forced-parameterization/odbc-escape-literal`<br>A changing value is spliced into an ODBC escape literal in a dynamic SQL string on a database with PARAMETERIZATION FORCED - the engine keeps that literal in the statement text, so each distinct value compiles its own plan.
 - [ORDER BY Expression Literal](rules/forced-parameterization-order-by-expression-literal.md) `silentscan/forced-parameterization/order-by-expression-literal`<br>A changing value is spliced into an ORDER BY expression in a dynamic SQL string on a database with PARAMETERIZATION FORCED - the engine leaves that position unparameterized, so each distinct value compiles its own plan.
 - [Select List Literal](rules/forced-parameterization-select-list-literal.md) `silentscan/forced-parameterization/select-list-literal`<br>A changing value is spliced into the select list in a dynamic SQL string on a database with PARAMETERIZATION FORCED - the engine leaves that position unparameterized, so each distinct value compiles its own plan.
 - [Table Sample Size Literal](rules/forced-parameterization-table-sample-size-literal.md) `silentscan/forced-parameterization/table-sample-size-literal`<br>A changing value is spliced into a TABLESAMPLE size in a dynamic SQL string on a database with PARAMETERIZATION FORCED - the engine leaves that position unparameterized, so each distinct value compiles its own plan.

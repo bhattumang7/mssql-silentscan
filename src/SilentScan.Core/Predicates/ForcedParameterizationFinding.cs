@@ -32,6 +32,8 @@ public enum ForcedParameterizationFindingKind
     TsEqualArgumentLiteral,
 
     DoubleColonFunctionArgumentLiteral,
+
+    OdbcEscapeLiteral,
 }
 
 public sealed record ForcedParameterizationFinding(

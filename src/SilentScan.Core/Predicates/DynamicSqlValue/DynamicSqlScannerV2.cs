@@ -29,7 +29,7 @@ public static class DynamicSqlScannerV2
                 var context = new TransferContext(
                     new Dictionary<string, SqlType>(StringComparer.OrdinalIgnoreCase),
                     parseResult.SourcePath, Cap, enclosingScope ?? DynamicSqlScope.None,
-                    findings, scripts, outputSummaries, callGraph, outputSummaryIndex, catalog, rowValueFetcher);
+                    findings, scripts, outputSummaries, callGraph, outputSummaryIndex, catalog, rowValueFetcher, batch);
                 SolveBatch(batch, context);
             }
         }

@@ -349,6 +349,7 @@ public static class RuleDocCatalog
         [ForcedParameterization.DmlOutputListLiteral.RuleId] = ForcedParameterization.DmlOutputListLiteral.Content,
         [ForcedParameterization.UnionHintLiteral.RuleId] = ForcedParameterization.UnionHintLiteral.Content,
         [ForcedParameterization.ConvertStyleCodeLiteral.RuleId] = ForcedParameterization.ConvertStyleCodeLiteral.Content,
+        [ForcedParameterization.OdbcEscapeLiteral.RuleId] = ForcedParameterization.OdbcEscapeLiteral.Content,
         [ForcedParameterization.GroupByExpressionLiteral.RuleId] = ForcedParameterization.GroupByExpressionLiteral.Content,
         [ForcedParameterization.ArithmeticOperandLiteral.RuleId] = ForcedParameterization.ArithmeticOperandLiteral.Content,
         [ForcedParameterization.TsEqualArgumentLiteral.RuleId] = ForcedParameterization.TsEqualArgumentLiteral.Content,

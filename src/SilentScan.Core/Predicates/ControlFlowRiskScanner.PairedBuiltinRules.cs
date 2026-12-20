@@ -95,6 +95,8 @@ public static partial class ControlFlowRiskScanner
 
         private const int LastSystemMessageNumber = 12999;
 
+        private const int FormatMessageLimit = 2047;
+
         private const decimal LargestIgnoredGeographyBuffer = 0.006356752m;
 
         private static bool IsGeographyPoint(FunctionCall node) =>
@@ -221,9 +223,11 @@ public static partial class ControlFlowRiskScanner
                 case "DATE_BUCKET" when arguments.Count >= 3 && IsFractionalValue(arguments[1], walker):
                     EmitTruncatedIntegerArgument(node.FunctionName.Value, arguments[1], walker);
                     break;
-                case "FORMATMESSAGE" when arguments.Count == 1
-                    && arguments[0] is VariableReference or ColumnReferenceExpression
-                    && TypeOf(arguments[0], walker) is { IsStringFamily: true, IsMax: true }:
+                case "FORMATMESSAGE" when arguments.Count >= 1
+                    && (arguments[0] is StringLiteral { Value.Length: > FormatMessageLimit } literalFormat && !literalFormat.Value.Contains('%')
+                        || arguments[0] is VariableReference or ColumnReferenceExpression
+                        && TypeOf(arguments[0], walker) is { IsStringFamily: true } formatType
+                        && (formatType.IsMax || formatType.Length > FormatMessageLimit)):
                     EmitRewritable(
                         ControlFlowRiskFindingKind.FormatMessageCutsLongFormat, node,
                         "FORMATMESSAGE keeps at most 2047 characters of its format string, so a longer value is cut with no error.",

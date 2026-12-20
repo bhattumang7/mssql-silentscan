@@ -18,7 +18,8 @@ public sealed record TransferContext(
     ProcCallGraph? CallGraph = null,
     IReadOnlyDictionary<(string ProcedureQualifiedName, string ParameterName), IReadOnlyList<string>>? OutputSummaryIndex = null,
     DatabaseCatalog? Catalog = null,
-    ILiveRowValueFetcher? RowValueFetcher = null)
+    ILiveRowValueFetcher? RowValueFetcher = null,
+    TSqlFragment? Batch = null)
 {
     public SourceSpan Span(TSqlFragment fragment) => new(SourcePath, fragment.StartLine, fragment.StartColumn);
 }
@@ -895,10 +896,30 @@ public static class DynamicSqlTransfer
             context.Scripts.Add(new DynamicSqlScript(
                 CallSite(node, context), rendered.InnerText, rendered.SegmentMap, parameterDeclarationText,
                 context.Scope, argumentBindings, confidence,
-                rendered.Placeholders.Count > 0 ? rendered.Placeholders : null, isExecString));
+                rendered.Placeholders.Count > 0 ? rendered.Placeholders : null, isExecString, TurnsAnsiPaddingOffBefore(context.Batch, node.StartOffset)));
         }
 
         return null;
+    }
+
+    private static bool TurnsAnsiPaddingOffBefore(TSqlFragment? batch, int offset)
+    {
+        var finder = new AnsiPaddingSettingFinder(offset);
+        batch?.Accept(finder);
+        return finder.Last is false;
+    }
+
+    private sealed class AnsiPaddingSettingFinder(int offset) : TSqlFragmentVisitor
+    {
+        public bool? Last { get; private set; }
+
+        public override void Visit(PredicateSetStatement node)
+        {
+            if (node.StartOffset < offset && node.Options.HasFlag(SetOptions.AnsiPadding))
+            {
+                Last = node.IsOn;
+            }
+        }
     }
 
     private static void TaintReferencedVariables(ExecuteStatement node, TransferContext context, Dictionary<string, SqlTextValue> state)
