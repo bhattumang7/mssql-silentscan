@@ -35,4 +35,16 @@ public sealed class RtrimLikeSeekOracleTests : OracleTestFixture
 
         Assert.Equal(!seeks, report.FindingsByRuleId.Values.SelectMany(group => group).Any(finding => finding is not IndexDesignFinding));
     }
+
+    [Fact]
+    public async Task TrimWrappedLikeAgainstAnotherRowOfTheSameTableSeeks()
+    {
+        const string query = "SELECT a.V FROM dbo.T AS b JOIN dbo.T AS a ON RTRIM(a.V) LIKE b.V + '%'";
+        var plan = await PlanInSessionAsync(string.Empty, query + " OPTION (LOOP JOIN, FORCE ORDER, TABLE HINT(a, FORCESEEK));");
+        Assert.Contains(plan.Descendants(), element => (string?)element.Attribute("PhysicalOp") == "Index Seek");
+
+        var report = await EngineAuthoritativeScan.ScanOnAsync(Ddl + $"\nGO\nCREATE PROCEDURE dbo.Q AS BEGIN {query}; END\nGO\n", Options, null);
+
+        Assert.DoesNotContain(report.FindingsByRuleId.Values.SelectMany(group => group).OfType<SargabilityFinding>(), finding => finding.Kind == SargabilityFindingKind.FunctionWrappedColumn);
+    }
 }

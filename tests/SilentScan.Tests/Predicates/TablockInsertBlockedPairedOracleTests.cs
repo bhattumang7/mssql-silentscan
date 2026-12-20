@@ -54,6 +54,7 @@ public sealed class TablockInsertBlockedPairedOracleTests : RuleOracle
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
     [
+        new(new("tablock-insert-of-few-rows", Setup + "\nCREATE INDEX IH ON dbo.H (Id);\nGO\n", Insert.Replace("SELECT ", "SELECT TOP (10) ", StringComparison.Ordinal)), Indexed, OwnSetup: true),
         new(new("tablock-insert-into-a-bare-heap", Setup, Insert), Indexed, OwnSetup: true),
         new(new("tablock-insert-into-a-bare-clustered-columnstore", Setup + "\nCREATE CLUSTERED COLUMNSTORE INDEX CH ON dbo.H;\nGO\n", Insert), Indexed, OwnSetup: true),
         new(new("insert-without-tablock-into-an-indexed-heap", Setup + "\nCREATE INDEX IH ON dbo.H (Id);\nGO\n", "INSERT INTO dbo.H SELECT a.Id, a.Grp, a.P FROM dbo.Big AS a JOIN dbo.Big AS b ON a.Id = b.Id + 0;"), Indexed, OwnSetup: true),

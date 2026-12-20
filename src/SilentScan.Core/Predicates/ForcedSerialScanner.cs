@@ -179,13 +179,67 @@ public static class ForcedSerialScanner
                     SelectStatement { Into: { } into, QueryExpression: QuerySpecification { FromClause: not null } } => into,
                     _ => null,
                 };
-                if (limited && target is not null && !target.BaseIdentifier.Value.StartsWith('@'))
+                if (limited && target is not null && !target.BaseIdentifier.Value.StartsWith('@')
+                    && (statement is not InsertStatement insert || CouldInsertInParallel(insert)))
                 {
                     Findings.Add(new ForcedSerialFinding(
                         ForcedSerialFindingKind.RowCountLimitForcesSerialInsert, sourcePath, sourcePath,
                         statement.StartLine, statement.StartColumn, DetailText: SchemaObjectNameHelper.Qualify(target), Confidence: FindingConfidence.High));
                 }
             }
+        }
+
+        private const int LargestAlwaysSerialInsertRowCount = 250;
+
+        private static bool IsSerialWhateverTheTarget(QueryExpression source) =>
+            source is QuerySpecification specification
+            && (specification.TopRowFilter is { Percent: false, WithTies: false } top
+                && UnwrapParentheses(top.Expression) is IntegerLiteral literal
+                && long.TryParse(literal.Value, System.Globalization.CultureInfo.InvariantCulture, out var rows)
+                && rows <= LargestAlwaysSerialInsertRowCount
+                || specification.GroupByClause is null && ReturnsOneAggregatedRow(specification));
+
+        private static bool ReturnsOneAggregatedRow(QuerySpecification specification)
+        {
+            var finder = new ScalarAggregateFinder();
+            foreach (var element in specification.SelectElements)
+            {
+                element.Accept(finder);
+            }
+
+            return finder.Found;
+        }
+
+        private static ScalarExpression UnwrapParentheses(ScalarExpression expression) =>
+            expression is ParenthesisExpression parenthesis ? UnwrapParentheses(parenthesis.Expression) : expression;
+
+        private sealed class ScalarAggregateFinder : TSqlFragmentVisitor
+        {
+            public bool Found { get; private set; }
+
+            public override void Visit(FunctionCall node) =>
+                Found |= node.OverClause is null && AggregateFunctions.Names.Contains(node.FunctionName.Value);
+
+            public override void ExplicitVisit(ScalarSubquery node)
+            {
+            }
+        }
+
+        private bool CouldInsertInParallel(InsertStatement insert)
+        {
+            if (insert.InsertSpecification.Target is not NamedTableReference { TableHints: var hints } target
+                || !hints.Any(hint => hint.HintKind is TableHintKind.TabLock or TableHintKind.TabLockX))
+            {
+                return false;
+            }
+
+            if (catalog?.Find(catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(target.SchemaObject))) is not { Kind: CatalogTableKind.Table } table)
+            {
+                return true;
+            }
+
+            return !table.Indexes.Any(index => !index.IsDisabled && !(index.IsClustered && index.IsColumnstore))
+                && !catalog.TriggerEvents.Any(trigger => !trigger.IsDisabled && catalog.IdentifierComparer.Equals(trigger.TableQualifiedName, table.QualifiedName));
         }
 
         private static bool ReadsATable(QueryExpression query) => query switch
@@ -214,6 +268,7 @@ public static class ForcedSerialScanner
                 }
                 || !hints.Any(hint => hint.HintKind is TableHintKind.TabLock or TableHintKind.TabLockX)
                 || InStatementLimitedToOneDegree(node)
+                || IsSerialWhateverTheTarget(((SelectInsertSource)node.InsertSpecification.InsertSource).Select)
                 || node.InsertSpecification.OutputClause is not null
                 || node.InsertSpecification.OutputIntoClause is not null
                 || InspectedAsTempTableInsert(node, target.SchemaObject.BaseIdentifier.Value, procScope)

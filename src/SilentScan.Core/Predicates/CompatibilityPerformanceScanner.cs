@@ -635,7 +635,7 @@ public static class CompatibilityPerformanceScanner
                 {
                     var key = Common.SchemaObjectNameHelper.AliasOf(node);
                     TablesByAlias[key] = table;
-                    if (node.TableHints.Any(h => h.HintKind == TableHintKind.ForceSeek))
+                    if (node.TableHints.Any(h => h.HintKind == TableHintKind.ForceSeek || h is IndexTableHint))
                     {
                         ForceSeekTables.Add(table.QualifiedName);
                     }
@@ -655,7 +655,7 @@ public static class CompatibilityPerformanceScanner
                 {
                     var key = Common.SchemaObjectNameHelper.AliasOf(node);
                     tables[key] = table;
-                    if (node.TableHints.Any(h => h.HintKind == TableHintKind.ForceSeek))
+                    if (node.TableHints.Any(h => h.HintKind == TableHintKind.ForceSeek || h is IndexTableHint))
                     {
                         forceSeekTables.Add(table.QualifiedName);
                     }

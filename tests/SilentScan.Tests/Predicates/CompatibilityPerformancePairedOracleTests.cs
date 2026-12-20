@@ -254,6 +254,7 @@ public sealed class OrIndexUnionLimitBelow160PairedOracleTests : RuleOracle
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
     [
         new(new("or-arms-within-64", $"{Setup}CREATE PROCEDURE dbo.P AS BEGIN SELECT Id FROM dbo.Items WHERE {Arms64}; END;", "EXEC dbo.P;"), Condition, OwnSetup: true),
+        new(new("or-arms-with-named-indexes", $"{Setup}CREATE PROCEDURE dbo.P AS BEGIN SELECT Id FROM dbo.Items WITH (INDEX(IX_A, IX_B)) WHERE {Arms70}; END;", "EXEC dbo.P;"), Condition, OwnSetup: true),
         new(new("or-arms-beyond-twice-the-data-pages", $"{NarrowSetup}CREATE PROCEDURE dbo.P AS BEGIN SELECT Id FROM dbo.Items WHERE {Arms70}; END;", "EXEC dbo.P;"), Condition, OwnSetup: true),
     ];
 }

@@ -449,7 +449,7 @@ public static partial class NonSargablePredicateScanner
             }
         }
 
-        private static bool IsRangedByTrailingTrim(LikePredicate node, ScopeChain scopeChain, ModuleWalker walker)
+        private bool IsRangedByTrailingTrim(LikePredicate node, ScopeChain scopeChain, ModuleWalker walker)
         {
             if (node.NotDefined
                 || UnwrapParentheses(node.FirstExpression) is not FunctionCall { CallTarget: null, Parameters: [ColumnReferenceExpression column, ..] parameters } call
@@ -460,12 +460,13 @@ public static partial class NonSargablePredicateScanner
                 return false;
             }
 
-            var pattern = new RunTimeValueFinder(trimmed.TableQualifiedName, scopeChain, walker);
+            var pattern = new RunTimeValueFinder(
+                other => IsSameRelation(column, trimmed.TableQualifiedName, other, scopeChain, walker), scopeChain, walker);
             node.SecondExpression.Accept(pattern);
             return pattern.ReadsRunTimeValue && !pattern.ReadsFilteredTable;
         }
 
-        private sealed class RunTimeValueFinder(string filteredTable, ScopeChain scopeChain, ModuleWalker walker) : TSqlFragmentVisitor
+        private sealed class RunTimeValueFinder(Func<ColumnReferenceExpression, bool> readsFilteredRow, ScopeChain scopeChain, ModuleWalker walker) : TSqlFragmentVisitor
         {
             public bool ReadsRunTimeValue { get; private set; }
 
@@ -475,13 +476,13 @@ public static partial class NonSargablePredicateScanner
 
             public override void Visit(ColumnReferenceExpression node)
             {
-                if (walker.ResolveCatalogColumn(node, scopeChain) is not { } resolved)
+                if (walker.ResolveCatalogColumn(node, scopeChain) is null)
                 {
                     return;
                 }
 
                 ReadsRunTimeValue = true;
-                ReadsFilteredTable |= string.Equals(resolved.TableQualifiedName, filteredTable, StringComparison.OrdinalIgnoreCase);
+                ReadsFilteredTable |= readsFilteredRow(node);
             }
         }
 

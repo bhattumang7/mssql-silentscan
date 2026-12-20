@@ -13,7 +13,7 @@ A medium-confidence or low-confidence finding of this same rule links here too -
 
 ## Why is this an issue?
 
-An OR or IN predicate with 65 to 100 indexed equality arms runs below compatibility level 160 without query optimizer hotfixes. Below level 160 the optimizer skips index union past 64 arms, whereas level 160+ supports up to 100 arms. Fires when an OR or IN predicate has 65 to 100 indexed arms below level 160 without hotfixes. Never fires when the table has fewer than half as many data pages as there are OR arms; the predicate has 64 or fewer arms.
+An OR or IN predicate with 65 to 100 indexed equality arms runs below compatibility level 160 without query optimizer hotfixes. Below level 160 the optimizer skips index union past 64 arms, whereas level 160+ supports up to 100 arms. Fires when an OR or IN predicate has 65 to 100 indexed arms below level 160 without hotfixes. Never fires when the table has fewer than half as many data pages as there are OR arms; an index hint already decides the access path; the predicate has 64 or fewer arms.
 
 Below compatibility level 160 (without query optimizer hotfixes), the optimizer skips index-union plans when an OR or IN predicate has more than 64 arms. From level 160, up to 100 arms are eligible.
 
