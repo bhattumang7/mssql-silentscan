@@ -35,7 +35,8 @@ internal static class JsonIndexPathCoverage
         ScalarExpression? otherSide,
         SqlType? otherSideType,
         BooleanComparisonType? comparisonType,
-        Func<ScalarExpression, SqlType?> resolveType)
+        Func<ScalarExpression, SqlType?> resolveType,
+        string? databaseCollation)
     {
         var isContains = call.FunctionName.Value.Equals("JSON_CONTAINS", StringComparison.OrdinalIgnoreCase);
         if (isContains)
@@ -48,7 +49,9 @@ internal static class JsonIndexPathCoverage
 
             if (call.Parameters.Count >= 2)
             {
-                if (call.Parameters[1] is PrimaryExpression { Collation: not null })
+                if (call.Parameters[1] is PrimaryExpression { Collation.Value: { } named }
+                    && !named.Equals("DATABASE_DEFAULT", StringComparison.OrdinalIgnoreCase)
+                    && !named.Equals(databaseCollation, StringComparison.OrdinalIgnoreCase))
                 {
                     return false;
                 }

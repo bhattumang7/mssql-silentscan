@@ -1100,7 +1100,7 @@ public static partial class NonSargablePredicateScanner
             SqlType? ResolveExpr(ScalarExpression expr) => ScalarExpressionResolver.ResolveScalarType(expr, scopeChain, sourcePath, typeCtx);
             var unwrappedOther = _otherSide is not null ? UnwrapParentheses(_otherSide) : null;
             var otherType = unwrappedOther is not null ? ResolveExpr(unwrappedOther) : null;
-            if (!JsonIndexPathCoverage.IsPredicateEligible(functionCall, unwrappedOther, otherType, _currentComparisonType, ResolveExpr))
+            if (!JsonIndexPathCoverage.IsPredicateEligible(functionCall, unwrappedOther, otherType, _currentComparisonType, ResolveExpr, catalog.DefaultCollation?.Name))
             {
                 return false;
             }

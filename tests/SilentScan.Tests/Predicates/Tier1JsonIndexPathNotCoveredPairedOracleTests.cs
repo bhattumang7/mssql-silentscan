@@ -38,6 +38,7 @@ public sealed class Tier1JsonIndexPathNotCoveredPairedOracleTests : RuleOracle
     protected override IReadOnlyList<OracleCase> FiringCases { get; } =
     [
         new(Contains, Listed, "SELECT Id, Pad FROM dbo.T WHERE JSON_CONTAINS(D, 'k7', '$.b') = 1;"),
+        new("value-collated-with-the-database-default", Listed, "SELECT Id, Pad FROM dbo.T WHERE JSON_CONTAINS(D, 'k7' COLLATE DATABASE_DEFAULT, '$.b') = 1;", Contains),
         new("strict-mode-queried-path", Listed, "SELECT Id, Pad FROM dbo.T WHERE JSON_CONTAINS(D, 'k7', 'strict $.a') = 1;", Contains),
         new("last-element-subscript", ListedElement, "SELECT Id, Pad FROM dbo.T WHERE JSON_CONTAINS(D, '7', '$.t[last]') = 1;", Contains),
     ];
