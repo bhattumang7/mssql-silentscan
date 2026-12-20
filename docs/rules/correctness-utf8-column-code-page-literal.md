@@ -1,6 +1,6 @@
 ---
 title: "Utf8 Column Code Page Literal - SilentScan rules"
-description: "A non-ASCII literal without the N prefix compared with a UTF-8 column, in a database whose default collation is not UTF-8, keeps its code page bytes and matches nothing (confirmed on SQL Server 2022 and 2025)."
+description: "A non-ASCII literal without the N prefix compared with a UTF-8 column, in a database whose default collation is not UTF-8, keeps its code page bytes, so the comparison matches the wrong rows (confirmed on SQL Server 2022 and 2025)."
 ---
 
 [SilentScan](../index.md) / [All rules](../rules.md) / [Silently wrong results](../rules.md#wrong-results)
@@ -13,7 +13,7 @@ A medium-confidence or low-confidence finding of this same rule links here too -
 
 ## Why is this an issue?
 
-A non-ASCII literal without the N prefix compared with a UTF-8 column, in a database whose default collation is not UTF-8, keeps its code page bytes and matches nothing (confirmed on SQL Server 2022 and 2025). Fires when a non-ASCII literal without N against a UTF-8 column. Never fires when the literal is plain ASCII.
+A non-ASCII literal without the N prefix compared with a UTF-8 column, in a database whose default collation is not UTF-8, keeps its code page bytes, so the comparison matches the wrong rows (confirmed on SQL Server 2022 and 2025). Fires when a non-ASCII literal without N against a UTF-8 column. Never fires when the literal is plain ASCII.
 
 The literal is relabelled with the UTF-8 collation without being converted, so rows that hold the same text are not found.
 

@@ -21,6 +21,8 @@ public sealed class Utf8ColumnComparedWithCodePageLiteralPairedOracleTests : Rul
     [
         new(Fired, Module("SELECT U FROM dbo.T WHERE U = 'caf\u00e9';"), Statement),
         new("in-list-literal", Module("SELECT U FROM dbo.T WHERE U IN ('caf\u00e9', 'zz');"), Statement, Fired),
+        new("unequal-literal", Module("SELECT U FROM dbo.T WHERE U <> 'caf\u00e9';"), Statement, Fired),
+        new("like-suffix-literal", Module("SELECT U FROM dbo.T WHERE U LIKE '%\u00e9';"), Statement, Fired),
         new("charindex-literal", Module("SELECT CHARINDEX('\u00e9', U) AS P FROM dbo.T;"), Statement, Fired),
     ];
 
@@ -30,5 +32,5 @@ public sealed class Utf8ColumnComparedWithCodePageLiteralPairedOracleTests : Rul
     ];
 
     private static string Module(string statement) =>
-        "CREATE TABLE dbo.T (U VARCHAR(20) COLLATE Latin1_General_100_CI_AS_SC_UTF8 NOT NULL, L VARCHAR(20) NOT NULL);\nGO\nINSERT INTO dbo.T (U, L) VALUES (N'caf\u00e9', N'caf\u00e9');\nGO\nCREATE PROCEDURE dbo.P AS BEGIN\n" + statement + "\nEND\nGO\n";
+        "CREATE TABLE dbo.T (U VARCHAR(20) COLLATE Latin1_General_100_CI_AS_SC_UTF8 NOT NULL, L VARCHAR(20) NOT NULL);\nGO\nINSERT INTO dbo.T (U, L) VALUES (N'caf\u00e9', N'caf\u00e9'), (N'zz', N'zz');\nGO\nCREATE PROCEDURE dbo.P AS BEGIN\n" + statement + "\nEND\nGO\n";
 }

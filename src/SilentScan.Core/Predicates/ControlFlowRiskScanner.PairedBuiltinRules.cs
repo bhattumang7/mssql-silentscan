@@ -88,7 +88,7 @@ public static partial class ControlFlowRiskScanner
 
             EmitRewritable(
                 ControlFlowRiskFindingKind.Utf8ColumnComparedWithCodePageLiteral, literal,
-                $"'{literal.Value}' keeps its code page bytes when it takes the column's UTF-8 collation, so its non-ASCII characters match nothing.",
+                $"'{literal.Value}' keeps its code page bytes when it takes the column's UTF-8 collation, so the comparison matches the wrong rows.",
                 walker, literal,
                 $"N'{literal.Value.Replace("'", "''", StringComparison.Ordinal)}'");
         }
