@@ -128,9 +128,18 @@ public static partial class ControlFlowRiskScanner
                 walker, node, written[..open] + "1" + written[(open + argument.Length)..]);
         }
 
-        private bool IsFractionalValue(ScalarExpression argument, ModuleWalker walker) =>
-            UnwrapParens(argument) is VariableReference or ColumnReferenceExpression
-            && TypeOf(argument, walker) is { Category: SqlTypeCategory.Decimal, Scale: > 0 } or { Category: SqlTypeCategory.Float or SqlTypeCategory.Real };
+        private bool IsFractionalValue(ScalarExpression argument, ModuleWalker walker) => UnwrapParens(argument) switch
+        {
+            VariableReference or ColumnReferenceExpression => TypeOf(argument, walker) is
+                { Category: SqlTypeCategory.Decimal, Scale: > 0 }
+                or { Category: SqlTypeCategory.Float or SqlTypeCategory.Real },
+            BinaryExpression
+            {
+                BinaryExpressionType: BinaryExpressionType.Add or BinaryExpressionType.Subtract
+                    or BinaryExpressionType.Multiply or BinaryExpressionType.Divide,
+            } binary => IsFractionalValue(binary.FirstExpression, walker) || IsFractionalValue(binary.SecondExpression, walker),
+            _ => false,
+        };
 
         private void EmitTruncatedIntegerArgument(string functionName, ScalarExpression argument, ModuleWalker walker)
         {
@@ -356,7 +365,8 @@ public static partial class ControlFlowRiskScanner
             }
             else if (name.Equals("CHANGE_TRACKING_IS_COLUMN_IN_MASK", StringComparison.OrdinalIgnoreCase)
                 && node.Parameters.Count == 2
-                && (IsLiteralNullExpression(node.Parameters[0]) || IsLiteralNullExpression(node.Parameters[1])))
+                && (IsLiteralNullExpression(node.Parameters[0]) || IsLiteralNullExpression(node.Parameters[1])
+                    || NamesAMissingColumn(node.Parameters[0])))
             {
                 EmitRewritable(
                     ControlFlowRiskFindingKind.ChangeTrackingMaskNullArgs,
@@ -616,6 +626,7 @@ public static partial class ControlFlowRiskScanner
                 CastCall cast => SqlTypeReferenceResolver.Resolve(cast.DataType, null, catalog.TypeAliases),
                 ConvertCall convert => SqlTypeReferenceResolver.Resolve(convert.DataType, null, catalog.TypeAliases),
                 ColumnReferenceExpression col => walker.ResolveCatalogColumn(col, walker.CurrentScopeChain())?.Column.Type,
+                VariableReference variable => TypeOf(variable, walker),
                 _ => null,
             };
             if (textType is not { Category: SqlTypeCategory.Char or SqlTypeCategory.VarChar, IsMax: false }
@@ -801,6 +812,27 @@ public static partial class ControlFlowRiskScanner
             ConvertCall convert => IsLiteralNullExpression(convert.Parameter),
             _ => false,
         };
+
+        private bool NamesAMissingColumn(ScalarExpression expression)
+        {
+            if (UnwrapParens(expression) is not FunctionCall
+                {
+                    CallTarget: null,
+                    FunctionName.Value: var property,
+                    Parameters: [FunctionCall { CallTarget: null, FunctionName.Value: var identify, Parameters: [StringLiteral table] }, StringLiteral column, StringLiteral attribute],
+                }
+                || !property.Equals("COLUMNPROPERTY", StringComparison.OrdinalIgnoreCase)
+                || !identify.Equals("OBJECT_ID", StringComparison.OrdinalIgnoreCase)
+                || !attribute.Value.Equals("ColumnId", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            var parts = table.Value.Split('.').Select(part => part.Trim('[', ']')).ToList();
+            return parts.Count <= 2
+                && catalog.Find(catalog.ResolveSynonymName(parts.Count == 2 ? $"{parts[0]}.{parts[1]}" : $"dbo.{parts[0]}")) is { } named
+                && !named.Columns.Any(known => catalog.IdentifierComparer.Equals(known.Name, column.Value));
+        }
 
         private static bool IsUnsupportedQuoteDelimiter(ScalarExpression expr)
         {

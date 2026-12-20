@@ -1398,6 +1398,13 @@ public static partial class ControlFlowRiskScanner
                 };
             }
 
+            if (source is FunctionCall { CallTarget: null, Parameters: [IntegerLiteral count, ..] } random
+                && random.FunctionName.Value.Equals("CRYPT_GEN_RANDOM", StringComparison.OrdinalIgnoreCase)
+                && int.TryParse(count.Value, System.Globalization.CultureInfo.InvariantCulture, out var requested))
+            {
+                return requested;
+            }
+
             return TypeOf(source, walker) is { Category: SqlTypeCategory.Binary, Length: { } length } ? length : null;
         }
 

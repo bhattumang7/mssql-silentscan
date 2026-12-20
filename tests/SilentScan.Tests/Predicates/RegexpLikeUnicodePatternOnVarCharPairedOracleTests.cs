@@ -18,6 +18,7 @@ public sealed class RegexpLikeUnicodePatternOnVarCharPairedOracleTests : RuleOra
     protected override IReadOnlyList<OracleCase> FiringCases { get; } =
     [
         new("unicode-pattern-on-varchar", Module("SELECT CASE WHEN REGEXP_LIKE(CAST('' AS VARCHAR(20)), N'^a\u4E2D') THEN 1 ELSE 0 END AS V;"), Statement),
+        new("varchar-variable-input", Module("DECLARE @v VARCHAR(20) = '';\nSELECT CASE WHEN REGEXP_LIKE(@v, N'^a\u4E2D') THEN 1 ELSE 0 END AS V;"), Statement, "unicode-pattern-on-varchar"),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
