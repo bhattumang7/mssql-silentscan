@@ -60,6 +60,7 @@ public sealed class LaterKeyPredicatesResidualPairedOracleTests : RuleOracle
         new(OppositeDirection, Mixed, "SELECT Id FROM dbo.T WHERE A IN (1, 2) AND B > 5;"),
         new(AfterRange, Ascending, "SELECT Id FROM dbo.T WHERE A > 90 AND B = 5;"),
         new("is-null-is-an-equality-before-a-range", DenseNulls, "SELECT Id FROM dbo.T WHERE A IS NULL AND C > 40 AND B = 5;", AfterRange),
+        new("null-safe-equality-is-an-equality-before-a-range", DenseNulls + "\nCREATE PROCEDURE dbo.P @x INT AS BEGIN SELECT Id FROM dbo.T WHERE (A = @x OR (A IS NULL AND @x IS NULL)) AND C > 40 AND B = 5; END\nGO\n", "EXEC dbo.P 5;", AfterRange),
         new("is-not-null-is-a-range", SparseValues, "SELECT Id FROM dbo.T WHERE A IS NOT NULL AND B = 5;", AfterRange),
         new("like-without-a-wildcard-is-a-range", Text, "SELECT Id FROM dbo.T WHERE S LIKE 'k12' AND B = 5;", AfterRange),
         new("like-with-a-literal-prefix-is-a-range", Text, "SELECT Id FROM dbo.T WHERE S LIKE 'k12%' AND B = 5;", AfterRange),

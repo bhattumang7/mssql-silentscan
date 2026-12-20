@@ -214,6 +214,11 @@ internal sealed class KeyPredicateCollector(
     private Classified? ClassifyDisjunction(BooleanBinaryExpression disjunction)
     {
         var disjuncts = Disjuncts(disjunction).ToList();
+        if (ClassifyNullSafeEquality(disjuncts) is { } nullSafe)
+        {
+            return nullSafe;
+        }
+
         var equalities = disjuncts.Select(d => d is BooleanComparisonExpression c ? ClassifyComparison(c) : null).ToList();
         if (equalities.Any(e => e is not { Part: Part.Equality })
             || equalities.Select(e => e!.Column).Distinct(TableColumnKeyComparer.For(catalog)).Count() != 1)
@@ -226,6 +231,36 @@ internal sealed class KeyPredicateCollector(
             ? new Classified(equalities[0]!.Column, PointsPart(count), count, operands)
             : null;
     }
+
+    private Classified? ClassifyNullSafeEquality(List<BooleanExpression> disjuncts)
+    {
+        if (disjuncts.Count != 2)
+        {
+            return null;
+        }
+
+        var comparison = disjuncts.OfType<BooleanComparisonExpression>().FirstOrDefault(c => c.ComparisonType == BooleanComparisonType.Equals);
+        var nullTests = disjuncts.OfType<BooleanBinaryExpression>().FirstOrDefault(b => b.BinaryExpressionType == BooleanBinaryExpressionType.And);
+        if (comparison is not { FirstExpression: ColumnReferenceExpression column, SecondExpression: VariableReference variable }
+            || nullTests is not
+            {
+                FirstExpression: BooleanIsNullExpression { IsNot: false } first,
+                SecondExpression: BooleanIsNullExpression { IsNot: false } second,
+            }
+            || !new[] { first, second }.Any(test => test.Expression is VariableReference tested && tested.Name.Equals(variable.Name, StringComparison.OrdinalIgnoreCase))
+            || !new[] { first, second }.Any(test => test.Expression is ColumnReferenceExpression tested && SameColumn(tested, column)))
+        {
+            return null;
+        }
+
+        return ClassifyComparison(comparison);
+    }
+
+    private bool SameColumn(ColumnReferenceExpression left, ColumnReferenceExpression right) =>
+        BaseColumnResolver.ResolveBaseColumn(left, sourcePath, statement.ScopeChain, catalog) is { } first
+        && BaseColumnResolver.ResolveBaseColumn(right, sourcePath, statement.ScopeChain, catalog) is { } second
+        && first.TableQualifiedName == second.TableQualifiedName
+        && catalog.IdentifierComparer.Equals(first.ColumnName, second.ColumnName);
 
     private static IEnumerable<BooleanExpression> Disjuncts(BooleanExpression expression)
     {
