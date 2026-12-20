@@ -355,9 +355,9 @@ public static class QueryNormalizer
             case RelSort sort:
                 return sort with { Child = SimplifyOuterJoins(sort.Child, colTable, rejectedAbove) };
             case RelSequenceProject seq:
-                return seq with { Child = SimplifyOuterJoins(seq.Child, colTable, rejectedAbove) };
+                return seq with { Child = SimplifyOuterJoins(seq.Child, colTable, rejectedAbove.Intersect(ColRefSet.From(seq.PartitionByCols))) };
             case RelTop top:
-                return top with { Child = SimplifyOuterJoins(top.Child, colTable, rejectedAbove) };
+                return top with { Child = SimplifyOuterJoins(top.Child, colTable) };
             case RelUnionAll union:
             {
                 var leftRejected = ColRefSet.Empty;
