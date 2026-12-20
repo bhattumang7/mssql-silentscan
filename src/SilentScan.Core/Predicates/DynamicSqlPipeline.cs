@@ -32,7 +32,8 @@ public static partial class DynamicSqlPipeline
 
     public readonly record struct DynamicSqlHarnessOptions(
         RuleContext? RuleContext = null,
-        IReadOnlyDictionary<string, List<UnindexedTempTableUsageScanner.Declaration>>? OuterTempTableDeclarationsByScope = null);
+        IReadOnlyDictionary<string, List<UnindexedTempTableUsageScanner.Declaration>>? OuterTempTableDeclarationsByScope = null,
+        IScanStage? Stage = null);
 
     private readonly record struct PipelineContext(
         DatabaseCatalog Catalog,
@@ -41,7 +42,9 @@ public static partial class DynamicSqlPipeline
         IReadOnlyDictionary<string, ScalarUdfOrigin> ScalarUdfMap,
         IReadOnlyDictionary<string, IReadOnlyList<string>>? CallerScopeByCalleeScope,
         RuleContext? RuleContext = null,
-        IReadOnlyDictionary<string, List<UnindexedTempTableUsageScanner.Declaration>>? OuterTempTableDeclarationsByScope = null);
+        IReadOnlyDictionary<string, List<UnindexedTempTableUsageScanner.Declaration>>? OuterTempTableDeclarationsByScope = null,
+        IScanStage? Stage = null,
+        SkipLedger? ScriptCatalogSkips = null);
 
     public static DynamicSqlPipelineResult Analyze(
         IReadOnlyList<DynamicSqlScript> scripts, DatabaseCatalog catalog, LineageCatalog lineage, IReadOnlyDictionary<string, IReadOnlyList<string>>? callerScopeByCalleeScope = null) =>
@@ -56,7 +59,7 @@ public static partial class DynamicSqlPipeline
         IReadOnlyDictionary<string, IReadOnlyList<string>>? callerScopeByCalleeScope = null, DynamicSqlHarnessOptions harnessOptions = default) =>
         Analyze(
             scripts,
-            new PipelineContext(catalog, lineage, tvfFenceMap, scalarUdfMap, callerScopeByCalleeScope, harnessOptions.RuleContext, harnessOptions.OuterTempTableDeclarationsByScope),
+            new PipelineContext(catalog, lineage, tvfFenceMap, scalarUdfMap, callerScopeByCalleeScope, harnessOptions.RuleContext, harnessOptions.OuterTempTableDeclarationsByScope, harnessOptions.Stage),
             depth: 1,
             seeds: null);
 
@@ -67,15 +70,16 @@ public static partial class DynamicSqlPipeline
         Dictionary<DynamicSqlScript, IReadOnlyDictionary<string, SqlType?>>? seeds)
     {
         var accumulator = new ResultAccumulator();
+        var callSites = scripts.GroupBy(s => s.CallSite)
+            .AsParallel()
+            .AsOrdered()
+            .WithMergeOptions(ParallelMergeOptions.NotBuffered)
+            .Select(group => AnalyzeCallSite([.. group], context, depth, seeds));
 
-        foreach (var group in scripts.GroupBy(s => s.CallSite))
+        foreach (var (perCallSite, ruleSkips, catalogSkips) in callSites.ToList())
         {
-            var perCallSite = new ResultAccumulator();
-            foreach (var script in group)
-            {
-                ProcessScript(script, [.. group.Select(s => s.SegmentMap.ConcatenatedLiterals)], context, depth, seeds, perCallSite);
-            }
-
+            context.RuleContext?.Ledger.AddRange(ruleSkips.Entries);
+            (context.ScriptCatalogSkips ?? context.Catalog.Skipped).AddRange(catalogSkips.Entries);
             accumulator.Findings.AddRange(perCallSite.Findings);
             accumulator.Skipped.AddRange(perCallSite.Skipped);
             accumulator.Tier1.AddRange(DedupeTier1(PreferBestConfidencePerKey(perCallSite.Tier1, Tier1Key, f => f.Confidence)));
@@ -92,6 +96,30 @@ public static partial class DynamicSqlPipeline
         }
 
         return accumulator.ToResult();
+    }
+
+    private static (ResultAccumulator Results, SkipLedger RuleSkips, SkipLedger CatalogSkips) AnalyzeCallSite(
+        IReadOnlyList<DynamicSqlScript> scripts,
+        PipelineContext context,
+        int depth,
+        Dictionary<DynamicSqlScript, IReadOnlyDictionary<string, SqlType?>>? seeds)
+    {
+        var ruleSkips = new SkipLedger();
+        var catalogSkips = new SkipLedger();
+        context = context with
+        {
+            RuleContext = context.RuleContext is { } ruleContext ? ruleContext with { Ledger = ruleSkips } : null,
+            ScriptCatalogSkips = catalogSkips,
+        };
+
+        var results = new ResultAccumulator();
+        foreach (var script in scripts)
+        {
+            ProcessScript(script, [.. scripts.Select(s => s.SegmentMap.ConcatenatedLiterals)], context, depth, seeds, results);
+            context.Stage?.Advance(currentItem: script.CallSite.SourcePath);
+        }
+
+        return (results, ruleSkips, catalogSkips);
     }
 
     private static void MergeHarness(Dictionary<string, List<IFinding>> target, Dictionary<string, List<IFinding>> source)
@@ -555,6 +583,7 @@ public static partial class DynamicSqlPipeline
         if (script.Scope.ProcScope is { Length: > 0 } procScope
             && DynamicSqlTempTableDiscovery.BuildScriptCatalog(context.Catalog, context.Lineage, procScope, script.InnerText, innerParseResult) is { } scriptCatalog)
         {
+            context.ScriptCatalogSkips?.AddRange(scriptCatalog.Skipped.Entries);
             context = context with { Catalog = scriptCatalog };
         }
 

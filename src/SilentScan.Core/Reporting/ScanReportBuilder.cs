@@ -170,9 +170,13 @@ public static class ScanReportBuilder
         var outerTempTableDeclarationsByScope = dynamicSqlScripts.Count > 0
             ? UnindexedTempTableUsageScanner.CollectDeclarationsByScope(usableParseResults, catalog)
             : null;
-        var dynamicSqlResult = DynamicSqlPipeline.Analyze(
-            dynamicSqlScripts, catalog, lineage, tvfFenceMap, scalarUdfMap, callerScopeByCalleeScope,
-            new DynamicSqlPipeline.DynamicSqlHarnessOptions(ruleContext, outerTempTableDeclarationsByScope));
+        DynamicSqlPipelineResult dynamicSqlResult;
+        using (var analysisStage = progress.Begin("analyzing dynamic SQL", dynamicSqlScripts.Count))
+        {
+            dynamicSqlResult = DynamicSqlPipeline.Analyze(
+                dynamicSqlScripts, catalog, lineage, tvfFenceMap, scalarUdfMap, callerScopeByCalleeScope,
+                new DynamicSqlPipeline.DynamicSqlHarnessOptions(ruleContext, outerTempTableDeclarationsByScope, analysisStage));
+        }
         dynamicSqlFindings = [.. dynamicSqlFindings, .. dynamicSqlResult.Findings];
         tier1Findings = [.. tier1Findings, .. dynamicSqlResult.Tier1Findings];
         temporalBoundaryFindings = [.. temporalBoundaryFindings, .. dynamicSqlResult.TemporalBoundaryFindings ?? []];

@@ -39,7 +39,7 @@ public static class CheckConstraintScanner
             return;
         }
 
-        var searchCondition = TryParse(check.DefinitionText, catalog.CompatibilityLevel);
+        var searchCondition = TryParse(catalog, check.DefinitionText);
         if (searchCondition is null)
         {
             return;
@@ -76,10 +76,10 @@ public static class CheckConstraintScanner
         }
     }
 
-    internal static BooleanExpression? TryParse(string definitionText, int? compatibilityLevel)
+    internal static BooleanExpression? TryParse(DatabaseCatalog catalog, string definitionText)
     {
         var wrapped = $"SELECT 1 WHERE {definitionText};";
-        var result = SqlScriptParser.ParseText("check-constraint.sql", wrapped, initialQuotedIdentifiers: true, compatibilityLevel);
+        var result = SqlScriptParser.ParseCatalogText(catalog, "check-constraint.sql", wrapped, compatibilityLevel: catalog.CompatibilityLevel);
         if (result.HasErrors || result.Fragment is not TSqlScript script)
         {
             return null;

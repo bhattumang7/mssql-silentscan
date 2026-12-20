@@ -996,7 +996,7 @@ public static class SqlAlgebrizer
             && !ctx.ActiveViews.Contains(resolvedQualifiedName)
             && ctx.Depth < MaxExpansionDepth)
         {
-            var parsedView = SqlScriptParser.ParseText(resolvedQualifiedName, viewSql);
+            var parsedView = SqlScriptParser.ParseCatalogText(ctx.Catalog, resolvedQualifiedName, viewSql);
             if (!parsedView.HasErrors
                 && parsedView.Fragment is TSqlScript { Batches: [{ Statements: [SelectStatement viewSelect] }] })
             {

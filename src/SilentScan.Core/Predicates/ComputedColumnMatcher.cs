@@ -122,16 +122,16 @@ internal static class ComputedColumnMatcher
                 continue;
             }
 
-            if (TryParseTopLevelExpression(expression.DefinitionText, catalog.CompatibilityLevel) is { } definitionExpression)
+            if (TryParseTopLevelExpression(catalog, expression.DefinitionText) is { } definitionExpression)
             {
                 yield return (computedColumnName, definitionExpression);
             }
         }
     }
 
-    private static ScalarExpression? TryParseTopLevelExpression(string definitionText, int? compatibilityLevel)
+    private static ScalarExpression? TryParseTopLevelExpression(DatabaseCatalog catalog, string definitionText)
     {
-        var result = SqlScriptParser.ParseText("schema-expression.sql", $"SELECT {definitionText};", initialQuotedIdentifiers: true, compatibilityLevel);
+        var result = SqlScriptParser.ParseCatalogText(catalog, "schema-expression.sql", $"SELECT {definitionText};", compatibilityLevel: catalog.CompatibilityLevel);
         if (result.HasErrors || result.Fragment is not TSqlScript { Batches: [{ Statements: [SelectStatement { QueryExpression: QuerySpecification { SelectElements: [SelectScalarExpression selectScalar] } } ] }] })
         {
             return null;

@@ -17,6 +17,8 @@ public sealed class LiveLineageParityChecker
         _connectionString = connectionString;
     }
 
+    private const int ConcurrentDescribeConnections = 8;
+
     public async Task<LiveLineageParityReport> CheckAsync(
         LineageCatalog lineage, IScanStage? stage = null, CancellationToken cancellationToken = default)
     {
@@ -38,7 +40,7 @@ public sealed class LiveLineageParityChecker
         return Classify(lineage, actualByObject, described, unrenderable, stage);
     }
 
-    private static async Task<(Dictionary<string, DescribedObject> Described, Dictionary<string, string> Unrenderable)> DescribeProbeableObjectsAsync(
+    private async Task<(Dictionary<string, DescribedObject> Described, Dictionary<string, string> Unrenderable)> DescribeProbeableObjectsAsync(
         SqlConnection connection, HashSet<string> wanted, Dictionary<string, ActualObject> actualByObject, IScanStage? stage, CancellationToken cancellationToken)
     {
         var described = new Dictionary<string, DescribedObject>(StringComparer.OrdinalIgnoreCase);
@@ -61,23 +63,49 @@ public sealed class LiveLineageParityChecker
         if (probeableFunctions.Count > 0)
         {
             var parametersByObject = await LiveDescribedColumnReader.ReadFunctionParametersAsync(connection, cancellationToken);
+            var probes = new List<(string Name, string Probe)>();
             foreach (var name in probeableFunctions.OrderBy(n => n, StringComparer.Ordinal))
             {
-                stage?.Advance(currentItem: name);
-
                 var parameters = parametersByObject.TryGetValue(name, out var p) ? p : [];
                 var (probe, reason) = LiveDescribeProbeBuilder.BuildFunctionProbe(name, parameters);
                 if (probe is null)
                 {
+                    stage?.Advance(currentItem: name);
                     unrenderable[name] = reason!;
                     continue;
                 }
 
-                described[name] = await LiveDescribedColumnReader.DescribeFunctionAsync(connection, probe, cancellationToken);
+                probes.Add((name, probe));
+            }
+
+            foreach (var (name, result) in await DescribeConcurrentlyAsync(probes, stage, cancellationToken))
+            {
+                described[name] = result;
             }
         }
 
         return (described, unrenderable);
+    }
+
+    private async Task<IEnumerable<(string Name, DescribedObject Result)>> DescribeConcurrentlyAsync(
+        List<(string Name, string Probe)> probes, IScanStage? stage, CancellationToken cancellationToken)
+    {
+        var workers = Enumerable.Range(0, Math.Min(ConcurrentDescribeConnections, probes.Count)).Select(async worker =>
+        {
+            await using var connection = new SqlConnection(_connectionString);
+            await connection.OpenAsync(cancellationToken);
+
+            var results = new List<(string Name, DescribedObject Result)>();
+            for (var i = worker; i < probes.Count; i += ConcurrentDescribeConnections)
+            {
+                stage?.Advance(currentItem: probes[i].Name);
+                results.Add((probes[i].Name, await LiveDescribedColumnReader.DescribeFunctionAsync(connection, probes[i].Probe, cancellationToken)));
+            }
+
+            return results;
+        });
+
+        return (await Task.WhenAll(workers)).SelectMany(results => results);
     }
 
     private static LiveLineageParityReport Classify(

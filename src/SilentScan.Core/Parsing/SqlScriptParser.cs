@@ -1,6 +1,8 @@
 using System.Text;
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 
+using SilentScan.Core.Catalog;
+
 namespace SilentScan.Core.Parsing;
 
 public static class SqlScriptParser
@@ -53,6 +55,12 @@ public static class SqlScriptParser
 
         return result;
     }
+
+    internal static SqlParseResult ParseCatalogText(
+        DatabaseCatalog catalog, string sourcePath, string sql, bool initialQuotedIdentifiers = true, int? compatibilityLevel = null) =>
+        catalog.ParsedTexts.GetOrAdd(
+            (sourcePath, sql, initialQuotedIdentifiers, compatibilityLevel),
+            static key => ParseText(key.SourcePath, key.Sql, key.QuotedIdentifiers, key.CompatibilityLevel));
 
     private static SqlParseResult ParseWithParser(string sourcePath, string sql, TSqlParser parser)
     {

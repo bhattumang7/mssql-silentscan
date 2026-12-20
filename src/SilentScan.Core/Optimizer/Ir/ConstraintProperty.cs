@@ -476,7 +476,7 @@ public sealed class ConstraintProperty
                 continue;
             }
 
-            var parsed = SqlScriptParser.ParseText(check.ConstraintName, $"SELECT 1 WHERE {check.DefinitionText};");
+            var parsed = SqlScriptParser.ParseCatalogText(catalog, check.ConstraintName, $"SELECT 1 WHERE {check.DefinitionText};");
             if (parsed.HasErrors
                 || parsed.Fragment is not TSqlScript { Batches: [{ Statements: [SelectStatement { QueryExpression: QuerySpecification { WhereClause.SearchCondition: { } boolExpr } }] }] })
             {

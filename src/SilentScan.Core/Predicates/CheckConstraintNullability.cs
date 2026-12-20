@@ -12,7 +12,7 @@ internal static class CheckConstraintNullability
             if (check.IsDisabled || check.IsNotTrusted || check.IsNotForReplication
                 || string.IsNullOrWhiteSpace(check.DefinitionText)
                 || !catalog.IdentifierComparer.Equals(check.TableQualifiedName, tableQualifiedName)
-                || CheckConstraintScanner.TryParse(check.DefinitionText, catalog.CompatibilityLevel) is not { } condition)
+                || CheckConstraintScanner.TryParse(catalog, check.DefinitionText) is not { } condition)
             {
                 continue;
             }

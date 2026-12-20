@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 using SilentScan.Core.Catalog;
 using SilentScan.Core.Lineage;
@@ -36,13 +37,15 @@ public static class CheckConstraintPredicateContradictionScanner
         private readonly Dictionary<(string Table, string Column), List<(string ConstraintName, NumericValueRangeSet Domain)>> _domains;
         private readonly DatabaseCatalog _catalog;
 
+        private static readonly ConditionalWeakTable<DatabaseCatalog, Dictionary<(string Table, string Column), List<(string ConstraintName, NumericValueRangeSet Domain)>>> DomainsByCatalog = [];
+
         public List<CheckConstraintPredicateContradictionFinding> Findings { get; } = [];
 
         public Rule(string sourcePath, DatabaseCatalog catalog)
         {
             SourcePath = sourcePath;
             _catalog = catalog;
-            _domains = BuildDomains(catalog);
+            _domains = DomainsByCatalog.GetValue(catalog, BuildDomains);
         }
 
         private string SourcePath { get; }
@@ -398,7 +401,7 @@ public static class CheckConstraintPredicateContradictionScanner
                     continue;
                 }
 
-                var condition = CheckConstraintScanner.TryParse(check.DefinitionText, catalog.CompatibilityLevel);
+                var condition = CheckConstraintScanner.TryParse(catalog, check.DefinitionText);
                 if (condition is null)
                 {
                     continue;

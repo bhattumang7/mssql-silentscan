@@ -25,7 +25,7 @@ internal static class InlineTvfExpander
             return false;
         }
 
-        var parsed = SqlScriptParser.ParseText(tvfName, tvfSql);
+        var parsed = SqlScriptParser.ParseCatalogText(ctx.Catalog, tvfName, tvfSql);
         if (parsed.HasErrors
             || parsed.Fragment is not TSqlScript
             {

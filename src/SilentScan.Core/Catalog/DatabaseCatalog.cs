@@ -16,6 +16,8 @@ public sealed class DatabaseCatalog
 
     private IReadOnlyDictionary<string, IReadOnlyList<string>>? _callerScopesByCalleeScope;
 
+    internal System.Collections.Concurrent.ConcurrentDictionary<(string SourcePath, string Sql, bool QuotedIdentifiers, int? CompatibilityLevel), Parsing.SqlParseResult> ParsedTexts { get; } = new();
+
     public void SetCallerScopes(IReadOnlyDictionary<string, IReadOnlyList<string>> callerScopesByCalleeScope) =>
         _callerScopesByCalleeScope = callerScopesByCalleeScope;
 
@@ -657,7 +659,7 @@ public sealed class DatabaseCatalog
 
     public bool? IsReadCommittedSnapshotOn { get; set; }
 
-    public SkipLedger Skipped { get; } = new();
+    public SkipLedger Skipped { get; private set; } = new();
 
     public void AddOrReplace(CatalogTable table) => AddOrReplace(table, scope: null);
 
@@ -676,6 +678,7 @@ public sealed class DatabaseCatalog
     public DatabaseCatalog WithScriptTables(string scope, IEnumerable<CatalogTable> tables)
     {
         var clone = (DatabaseCatalog)MemberwiseClone();
+        clone.Skipped = new SkipLedger();
         clone._scriptTablesByScopedName = new Dictionary<string, CatalogTable>(_scriptTablesByScopedName ?? [], _identifierComparer);
         foreach (var table in tables)
         {
