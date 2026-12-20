@@ -1,3 +1,4 @@
+using System.Text;
 using SilentScan.Core.Rules;
 using System.Globalization;
 using System.Text.RegularExpressions;
@@ -550,10 +551,21 @@ public static partial class ControlFlowRiskScanner
                 _ => false,
             };
 
+        private static bool LacksACharacterOf(Collation? collation, string text)
+        {
+            if (CollationCodePageCatalog.TryGetCodePage(collation?.Name) is not { } codePage
+                || CodePagesEncodingProvider.Instance.GetEncoding(codePage, EncoderFallback.ReplacementFallback, DecoderFallback.ReplacementFallback) is not { } encoding)
+            {
+                return false;
+            }
+
+            return !string.Equals(encoding.GetString(encoding.GetBytes(text)), text, StringComparison.Ordinal);
+        }
+
         public void OnEnterRegexpLikePredicate(RegexpLikePredicate node, ModuleWalker walker)
         {
             if (UnwrapParens(node.Pattern) is not StringLiteral { IsNational: true, Value: var pattern }
-                || !pattern.Any(c => c > 0xFF))
+                || pattern.All(char.IsAscii))
             {
                 return;
             }
@@ -567,7 +579,8 @@ public static partial class ControlFlowRiskScanner
                 _ => null,
             };
             if (textType is not { Category: SqlTypeCategory.Char or SqlTypeCategory.VarChar, IsMax: false }
-                || textType.Collation?.IsUtf8 == true)
+                || textType.Collation?.IsUtf8 == true
+                || !LacksACharacterOf(textType.Collation ?? catalog.DefaultCollation, pattern))
             {
                 return;
             }

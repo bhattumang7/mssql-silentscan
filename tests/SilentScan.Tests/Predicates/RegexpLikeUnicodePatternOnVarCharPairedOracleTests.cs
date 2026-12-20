@@ -23,6 +23,7 @@ public sealed class RegexpLikeUnicodePatternOnVarCharPairedOracleTests : RuleOra
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =
     [
         new(new("nvarchar-input", Module("SELECT CASE WHEN REGEXP_LIKE(CAST(N'' AS NVARCHAR(20)), N'^a\u4E2D') THEN 1 ELSE 0 END AS V;"), Statement), "unicode-pattern-on-varchar", OwnSetup: true),
+        new(new("pattern-characters-held-by-the-code-page", Module("SELECT CASE WHEN REGEXP_LIKE(CAST('' AS VARCHAR(20)), N'^a\u20AC') THEN 1 ELSE 0 END AS V;"), Statement), "unicode-pattern-on-varchar", OwnSetup: true),
     ];
 
     private static string Module(string body) =>

@@ -13,7 +13,7 @@ A medium-confidence or low-confidence finding of this same rule links here too -
 
 ## Why is this an issue?
 
-REGEXP\_LIKE(varchar\_expr, N'pattern') converts the Unicode pattern to non-Unicode VARCHAR, turning unrepresentable characters into '?' (the regex optional quantifier) and silently matching wrong rows (oracle-confirmed on SQL Server 2025). Fires when REGEXP\_LIKE evaluates a Unicode pattern containing non-Latin1 characters against a non-MAX CHAR/VARCHAR expression. Never fires when input text is NVARCHAR. Applies only at database compatibility level 170 or higher.
+REGEXP\_LIKE(varchar\_expr, N'pattern') converts the Unicode pattern to non-Unicode VARCHAR, turning unrepresentable characters into '?' (the regex optional quantifier) and silently matching wrong rows (oracle-confirmed on SQL Server 2025). Fires when REGEXP\_LIKE evaluates a Unicode pattern holding characters the expression's code page lacks against a non-MAX CHAR/VARCHAR expression. Never fires when every pattern character exists in the code page; input text is NVARCHAR. Applies only at database compatibility level 170 or higher.
 
 REGEXP\_LIKE converts a Unicode pattern to non-Unicode VARCHAR when the input text is non-MAX VARCHAR/CHAR, turning unrepresentable characters into regex '?' quantifiers.
 
