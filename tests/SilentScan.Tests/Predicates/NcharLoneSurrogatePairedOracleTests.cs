@@ -18,6 +18,7 @@ public sealed class NcharLoneSurrogatePairedOracleTests : RuleOracle
     protected override IReadOnlyList<OracleCase> FiringCases { get; } =
     [
         new("surrogate-code-point", Module("SELECT UNICODE(NCHAR(55296)) AS V;"), Statement),
+        new("surrogate-hexadecimal-code-point", Module("SELECT UNICODE(NCHAR(0xD800)) AS V;"), Statement, "surrogate-code-point"),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =

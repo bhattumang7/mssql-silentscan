@@ -18,6 +18,7 @@ public sealed class JsonModifyNativeNullPathPairedOracleTests : RuleOracle
     protected override IReadOnlyList<OracleCase> FiringCases { get; } =
     [
         new("native-json-null-path", Module("SELECT JSON_MODIFY(CAST('{\"a\":1}' AS JSON), CAST(NULL AS NVARCHAR(20)), 2) AS V;"), Statement),
+        new("native-json-column-null-path", "CREATE TABLE dbo.T (D JSON NOT NULL);\nINSERT INTO dbo.T VALUES ('{\"a\":1}');\nGO\n" + Module("SELECT JSON_MODIFY(D, CAST(NULL AS NVARCHAR(20)), 2) AS V FROM dbo.T;"), Statement, "native-json-null-path"),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =

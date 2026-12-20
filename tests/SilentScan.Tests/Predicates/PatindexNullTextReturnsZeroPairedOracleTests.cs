@@ -18,6 +18,7 @@ public sealed class PatindexNullTextReturnsZeroPairedOracleTests : RuleOracle
     protected override IReadOnlyList<OracleCase> FiringCases { get; } =
     [
         new("null-text-argument", Module("SELECT PATINDEX('%a%', CAST(NULL AS TEXT)) AS V;"), Statement),
+        new("null-pattern-over-a-text-column", "CREATE TABLE dbo.T (V TEXT NULL);\nINSERT INTO dbo.T VALUES ('abc');\nGO\n" + Module("SELECT PATINDEX(NULL, V) AS V FROM dbo.T;"), Statement, "null-text-argument"),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =

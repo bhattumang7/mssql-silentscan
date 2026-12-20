@@ -20,6 +20,8 @@ public sealed class WriteLossBinaryChecksumIgnoredPairedOracleTests : RuleOracle
         new(Firing, Module("XML", "N'<a/>'"), "EXEC dbo.P;"),
         new("text-argument-of-binary-checksum", Module("TEXT", "'abc'"), "EXEC dbo.P;"),
         new("image-argument-of-binary-checksum", Module("IMAGE", "0x01"), "EXEC dbo.P;"),
+        new("geometry-argument-of-binary-checksum", Module("GEOMETRY", "geometry::Point(1, 1, 0)"), "EXEC dbo.P;", Firing),
+        new("geography-argument-of-binary-checksum", Module("GEOGRAPHY", "geography::Point(1, 1, 4326)"), "EXEC dbo.P;", Firing),
     ];
 
     protected override IReadOnlyList<SilentCase> SilentCases { get; } =

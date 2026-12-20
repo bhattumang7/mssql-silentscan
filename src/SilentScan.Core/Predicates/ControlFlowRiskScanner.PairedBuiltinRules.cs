@@ -428,7 +428,8 @@ public static partial class ControlFlowRiskScanner
             }
             else if (name.Equals("PATINDEX", StringComparison.OrdinalIgnoreCase)
                 && node.Parameters.Count == 2
-                && IsTypedNullOfCategory(node.Parameters[1], SqlTypeCategory.Text))
+                && (IsTypedNullOfCategory(node.Parameters[1], SqlTypeCategory.Text)
+                    || IsNullOrTypedNull(node.Parameters[0]) && IsColumnOfLegacyText(node.Parameters[1], walker)))
             {
                 EmitRewritable(
                     ControlFlowRiskFindingKind.PatindexNullTextReturnsZero,
@@ -440,7 +441,7 @@ public static partial class ControlFlowRiskScanner
             }
             else if (name.Equals("JSON_MODIFY", StringComparison.OrdinalIgnoreCase)
                 && node.Parameters.Count == 3
-                && IsNativeJsonExpression(node.Parameters[0])
+                && (IsNativeJsonExpression(node.Parameters[0]) || IsColumnOfType(node.Parameters[0], SqlTypeCategory.Json, walker))
                 && IsNullOrTypedNull(node.Parameters[1]))
             {
                 EmitRewritable(
@@ -465,8 +466,7 @@ public static partial class ControlFlowRiskScanner
             }
             else if (name.Equals("NCHAR", StringComparison.OrdinalIgnoreCase)
                 && node.Parameters.Count == 1
-                && UnwrapParens(node.Parameters[0]) is IntegerLiteral cpLiteral
-                && int.TryParse(cpLiteral.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var cp)
+                && CodePointOf(node.Parameters[0]) is { } cp
                 && cp is >= 0xD800 and <= 0xDFFF)
             {
                 EmitRewritable(
@@ -542,6 +542,22 @@ public static partial class ControlFlowRiskScanner
                 ConvertCall convert => UnwrapParens(convert.Parameter) is NullLiteral,
                 _ => false,
             };
+
+        private const int HexPrefixLength = 2;
+
+        private static int? CodePointOf(ScalarExpression expression) => UnwrapParens(expression) switch
+        {
+            IntegerLiteral literal when int.TryParse(literal.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var decimalValue) => decimalValue,
+            BinaryLiteral binary when int.TryParse(binary.Value.AsSpan(HexPrefixLength), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var hexValue) => hexValue,
+            _ => null,
+        };
+
+        private static bool IsColumnOfType(ScalarExpression expression, SqlTypeCategory category, ModuleWalker walker) =>
+            UnwrapParens(expression) is ColumnReferenceExpression column
+            && walker.ResolveCatalogColumn(column, walker.CurrentScopeChain())?.Column.Type?.Category == category;
+
+        private static bool IsColumnOfLegacyText(ScalarExpression expression, ModuleWalker walker) =>
+            IsColumnOfType(expression, SqlTypeCategory.Text, walker);
 
         private bool IsNativeJsonExpression(ScalarExpression expression) =>
             UnwrapParens(expression) switch

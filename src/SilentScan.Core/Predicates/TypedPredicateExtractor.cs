@@ -1310,7 +1310,8 @@ public static class TypedPredicateExtractor
             {
                 if (ReferencedName(argument) is { } name
                     && OperandType(ResolveOperand(argument, walker.CurrentScopeChain(), walker)) is
-                        { Category: SqlTypeCategory.Xml or SqlTypeCategory.Text or SqlTypeCategory.NText or SqlTypeCategory.Image } sourceType)
+                        { Category: SqlTypeCategory.Xml or SqlTypeCategory.Text or SqlTypeCategory.NText or SqlTypeCategory.Image
+                            or SqlTypeCategory.Geometry or SqlTypeCategory.Geography or SqlTypeCategory.Vector or SqlTypeCategory.Json } sourceType)
                 {
                     AddFunctionArgumentFinding(name, WriteLossKind.BinaryChecksumIgnoredArgument, new SqlType(SqlTypeCategory.Int), sourceType, argument);
                 }

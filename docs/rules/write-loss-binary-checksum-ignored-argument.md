@@ -1,6 +1,6 @@
 ---
 title: "Binary CHECKSUM Ignored Argument - SilentScan rules"
-description: "BINARY_CHECKSUM is given an xml, text, ntext or image column - those types are skipped, so rows that differ only in them get the same checksum, with no error."
+description: "BINARY_CHECKSUM is given an xml, json, vector, spatial, text, ntext or image column - those types are skipped, so rows that differ only in them get the same checksum, with no error."
 ---
 
 [SilentScan](../index.md) / [All rules](../rules.md) / [Conversions &amp; silent write loss](../rules.md#conversions)
@@ -13,7 +13,7 @@ A medium-confidence or low-confidence finding of this same rule links here too -
 
 ## Why is this an issue?
 
-BINARY\_CHECKSUM is given an xml, text, ntext or image column - those types are skipped, so rows that differ only in them get the same checksum, with no error. Fires when an xml column is passed; a text or ntext column is passed; an image column is passed. Never fires when the column type takes part in the checksum.
+BINARY\_CHECKSUM is given an xml, json, vector, spatial, text, ntext or image column - those types are skipped, so rows that differ only in them get the same checksum, with no error. Fires when an xml column is passed; a text or ntext column is passed; an image column is passed. Never fires when the column type takes part in the checksum.
 
 BINARY\_CHECKSUM skips arguments of the types xml, text, ntext and image. Two rows that differ only in such a column get the same checksum, so change detection built on it misses the change, with no error.
 
