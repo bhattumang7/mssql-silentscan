@@ -118,8 +118,11 @@ public static class ForcedSerialScanner
         private bool ReadsSystemCatalogView(TSqlFragment query) =>
             ReferencedTables(query).Exists(reference => ReadsSystemCatalog(reference, catalogReadingViews));
 
+        private TSqlBatch? _batch;
+
         public void OnEnterTSqlBatch(TSqlBatch node, ModuleWalker walker)
         {
+            _batch = node;
             _tableVariableNames.Clear();
             _statementsLimitedToOneDegree.Clear();
             _statements.Clear();
@@ -205,7 +208,7 @@ public static class ForcedSerialScanner
                 || InStatementLimitedToOneDegree(node)
                 || node.InsertSpecification.OutputClause is not null
                 || node.InsertSpecification.OutputIntoClause is not null
-                || target.SchemaObject.BaseIdentifier.Value.StartsWith('#')
+                || InspectedAsTempTableInsert(node, target.SchemaObject.BaseIdentifier.Value, procScope)
                 || catalog.Find(catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(target.SchemaObject))) is not { Kind: CatalogTableKind.Table } table)
             {
                 return;
@@ -232,6 +235,80 @@ public static class ForcedSerialScanner
             Findings.Add(new ForcedSerialFinding(
                 found, sourcePath, sourcePath,
                 node.StartLine, node.StartColumn, DetailText: Annotated(table.QualifiedName, node, procScope), Confidence: LevelConfidence(node, procScope)));
+        }
+
+        private bool InspectedAsTempTableInsert(InsertStatement node, string name, string? procScope)
+        {
+            if (!name.StartsWith('#'))
+            {
+                return false;
+            }
+
+            var finder = new TempTableIndexFinder(name, node.StartOffset);
+            _batch?.Accept(finder);
+            if (finder is { Definitions: 1, HasNonclustered: true, HasClustered: false }
+                && ModelOf(node, procScope).OptimizerLevelAtLeast(FirstCompatibilityLevelWithParallelInsert) == Knowledge.Yes)
+            {
+                Findings.Add(new ForcedSerialFinding(
+                    ForcedSerialFindingKind.TablockInsertBlocked, sourcePath, sourcePath,
+                    node.StartLine, node.StartColumn, DetailText: name, Confidence: LevelConfidence(node, procScope)));
+            }
+
+            return true;
+        }
+
+        private sealed class TempTableIndexFinder(string name, int insertOffset) : TSqlFragmentVisitor
+        {
+            public int Definitions { get; private set; }
+
+            public bool HasNonclustered { get; private set; }
+
+            public bool HasClustered { get; private set; }
+
+            public override void Visit(CreateTableStatement node)
+            {
+                if (node.Definition is null || !Names(node.SchemaObjectName))
+                {
+                    return;
+                }
+
+                Definitions++;
+                foreach (var index in node.Definition.Indexes.Concat(node.Definition.ColumnDefinitions.Select(column => column.Index).OfType<IndexDefinition>()))
+                {
+                    Record(index.IndexType?.IndexTypeKind is IndexTypeKind.Clustered or IndexTypeKind.ClusteredColumnStore);
+                }
+
+                foreach (var unique in node.Definition.TableConstraints
+                    .Concat(node.Definition.ColumnDefinitions.SelectMany(column => column.Constraints))
+                    .OfType<UniqueConstraintDefinition>())
+                {
+                    Record(unique.Clustered ?? unique.IsPrimaryKey);
+                }
+            }
+
+            public override void Visit(CreateIndexStatement node)
+            {
+                if (node.StartOffset < insertOffset && Names(node.OnName))
+                {
+                    Record(node.Clustered == true);
+                }
+            }
+
+            public override void Visit(CreateColumnStoreIndexStatement node)
+            {
+                if (Names(node.OnName))
+                {
+                    HasClustered = true;
+                }
+            }
+
+            private bool Names(SchemaObjectName table) => table.BaseIdentifier.Value.Equals(name, StringComparison.OrdinalIgnoreCase);
+
+            private void Record(bool clustered)
+            {
+                HasClustered |= clustered;
+                HasNonclustered |= !clustered;
+            }
         }
 
         private bool ReadsTarget(InsertStatement node, string targetName)

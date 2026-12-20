@@ -27,7 +27,7 @@ public sealed class TooManyColumnsForExchangePairedOracleTests : RuleOracle
     ];
 
     private static string Module(string columns) =>
-        string.Concat(new[] { "A", "B", "C" }.Select(Table))
+        string.Concat(Table("A"), Table("B"), Table("C"))
         + "CREATE PROCEDURE dbo.P AS BEGIN\nSELECT " + columns
         + " FROM dbo.A AS a JOIN dbo.B AS b ON b.Id = a.Id JOIN dbo.C AS c ON c.Id = a.Id ORDER BY a.V1 + 0 OPTION (USE HINT('ENABLE_PARALLEL_PLAN_PREFERENCE'));\nEND\nGO\n";
 

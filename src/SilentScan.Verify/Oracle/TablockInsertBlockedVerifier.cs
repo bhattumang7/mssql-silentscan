@@ -14,6 +14,11 @@ public sealed class TablockInsertBlockedVerifier : RuleVerifier<ForcedSerialFind
     protected override Perturbation Describe(ForcedSerialFinding finding)
     {
         var table = finding.DetailText ?? string.Empty;
+        if (table.StartsWith('#'))
+        {
+            return DescribeTempTable(finding.SourcePath, table);
+        }
+
         bool Names(string statement) => statement.Replace("[", string.Empty, StringComparison.Ordinal).Replace("]", string.Empty, StringComparison.Ordinal).Contains(table, StringComparison.OrdinalIgnoreCase);
         var tail = VerifierRegex.Create(@"\s*;?\s*$", RegexOptions.None);
         string? Prefer(string statement) => !Names(statement) ? null : tail.Replace(statement, Hint, 1);
@@ -25,6 +30,25 @@ public sealed class TablockInsertBlockedVerifier : RuleVerifier<ForcedSerialFind
             static _ => false,
             baselineStatement: Prefer,
             options: new PerturbationOptions(AppliedStatement: statement => Prefer(ReadFromCopy(statement, table)), Claim: PlanClaims.InsertGainedParallelZone()));
+    }
+
+    private static Perturbation DescribeTempTable(string module, string table)
+    {
+        var name = Regex.Escape(table) + @"(?![\w@$#])";
+        var separate = VerifierRegex.Create(@"\bCREATE\s+(?:UNIQUE\s+)?(?:NONCLUSTERED\s+)?INDEX\s+\S+\s+ON\s+" + name + @"\s*\([^)]*\)\s*;?", RegexOptions.IgnoreCase);
+        var inline = VerifierRegex.Create(@"(\bCREATE\s+TABLE\s+" + name + @"[^;]*?),\s*INDEX\s+\S+(?:\s+NONCLUSTERED)?\s*\([^)]*\)", RegexOptions.IgnoreCase);
+        return new Perturbation(
+            [],
+            Difference.PlanChanged,
+            static (_, _, _) => Task.FromResult(0),
+            (connection, transaction, cancellationToken) => ModuleRecompiler.RecompileAsync(
+                connection, transaction, module, string.Empty,
+                definition => inline.Replace(separate.Replace(definition, string.Empty), "$1"), cancellationToken),
+            static _ => false,
+            options: new PerturbationOptions(
+                PlanCompiledInModule: true,
+                JudgedStatement: statement => statement.TrimStart().StartsWith("INSERT", StringComparison.OrdinalIgnoreCase) && statement.Contains(table, StringComparison.OrdinalIgnoreCase),
+                Claim: PlanClaims.InsertGainedParallelZone()));
     }
 
     private static string ReadFromCopy(string statement, string table)
