@@ -13,7 +13,7 @@ A medium-confidence or low-confidence finding of this same rule links here too -
 
 ## Why is this an issue?
 
-A DELETE from a table with MAX or XML columns, or an UPDATE of such a column, that also reads the same table cannot use a parallel plan (confirmed on SQL Server 2025 and 2022). Whether that matters depends on the number of rows processed. Fires when the written table has large object columns that are removed or rewritten and is read again. Never fires when no large object data is removed or rewritten.
+A DELETE from a table with MAX or XML columns, or an UPDATE of such a column, that also reads the same table cannot use a parallel plan (confirmed on SQL Server 2025 and 2022). Whether that matters depends on the number of rows processed. Fires when the written table has large object columns that are removed or rewritten and is read again. Never fires when the only other reference is the target repeated in FROM; no large object data is removed or rewritten.
 
 A statement that reads the table it is changing protects itself with a spool. When large object data is removed or rewritten, that protection keeps the plan on one thread.
 

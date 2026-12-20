@@ -657,26 +657,24 @@ public static class ForcedSerialScanner
 
         private void InspectSelfReferencingLobChange(DataModificationSpecification spec, FromClause? fromClause, WithCtesAndXmlNamespaces? with)
         {
-            if (spec is not (UpdateSpecification or DeleteSpecification)
-                || WrittenSource(spec.Target, fromClause, with) is not NamedTableReference target
+            if (WrittenSource(spec.Target, fromClause, with) is not NamedTableReference target
                 || Resolve(target) is not { Kind: CatalogTableKind.Table, IsMemoryOptimized: false } table)
             {
                 return;
             }
 
             var lobColumns = table.Columns.Where(column => HoldsLargeObjects(column.Type)).ToList();
-            var touched = spec is DeleteSpecification
-                ? lobColumns.Count > 0
-                : ((UpdateSpecification)spec).SetClauses.OfType<AssignmentSetClause>().Any(set =>
-                    set.Column is not null && lobColumns.Exists(column => catalog!.IdentifierComparer.Equals(column.Name, set.Column.MultiPartIdentifier.Identifiers[^1].Value)));
-            if (!touched)
+            if (!ChangesLargeObjects(spec, lobColumns))
             {
                 return;
             }
 
-            var counter = new TableReadCounter(reference => Resolve(reference) is { } read && read.QualifiedName == table.QualifiedName);
+            bool Reads(NamedTableReference reference) => Resolve(reference) is { } read && read.QualifiedName == table.QualifiedName;
+            var counter = new TableReadCounter(Reads);
             spec.Accept(counter);
-            if (counter.Count < 2)
+            var repeatedTarget = spec.Target is NamedTableReference named && Reads(named) && fromClause is not null && fromClause.TableReferences.Any(source => JoinsDirectly(source, Reads));
+            var references = counter.Count - (repeatedTarget ? 1 : 0);
+            if (references < 2 && !RewritesLargeObjectsFromEachOther(spec, table, lobColumns))
             {
                 return;
             }
@@ -686,11 +684,60 @@ public static class ForcedSerialScanner
                 spec.StartLine, spec.StartColumn, DetailText: table.QualifiedName));
         }
 
+        private bool ChangesLargeObjects(DataModificationSpecification spec, List<CatalogColumn> lobColumns) =>
+            lobColumns.Count > 0 && spec switch
+            {
+                DeleteSpecification => true,
+                UpdateSpecification update => AssignedColumns(update.SetClauses, lobColumns).Any(),
+                MergeSpecification merge => merge.ActionClauses.Any(clause => clause.Action switch
+                {
+                    DeleteMergeAction => true,
+                    UpdateMergeAction update => AssignedColumns(update.SetClauses, lobColumns).Any(),
+                    _ => false,
+                }),
+                _ => false,
+            };
+
+        private IEnumerable<AssignmentSetClause> AssignedColumns(IList<SetClause> clauses, List<CatalogColumn> lobColumns) =>
+            clauses.OfType<AssignmentSetClause>().Where(set =>
+                set.Column is not null && lobColumns.Exists(column => catalog!.IdentifierComparer.Equals(column.Name, set.Column.MultiPartIdentifier.Identifiers[^1].Value)));
+
+        private bool RewritesLargeObjectsFromEachOther(DataModificationSpecification spec, CatalogTable table, List<CatalogColumn> lobColumns)
+        {
+            if (spec is not UpdateSpecification update)
+            {
+                return false;
+            }
+
+            return AssignedColumns(update.SetClauses, lobColumns).Count(set =>
+            {
+                var finder = new LobColumnFinder(name => table.Columns.Any(column => HoldsLargeObjects(column.Type) && catalog!.IdentifierComparer.Equals(column.Name, name)));
+                set.NewValue.Accept(finder);
+                return finder.Found;
+            }) > 1;
+        }
+
+        private static bool JoinsDirectly(TableReference source, Func<NamedTableReference, bool> matches) => source switch
+        {
+            NamedTableReference named => matches(named),
+            JoinTableReference join => JoinsDirectly(join.FirstTableReference, matches) || JoinsDirectly(join.SecondTableReference, matches),
+            JoinParenthesisTableReference parenthesis => JoinsDirectly(parenthesis.Join, matches),
+            _ => false,
+        };
+
+        private sealed class LobColumnFinder(Func<string, bool> isLargeObject) : TSqlFragmentVisitor
+        {
+            public bool Found { get; private set; }
+
+            public override void Visit(ColumnReferenceExpression node) =>
+                Found |= node.MultiPartIdentifier is { Identifiers: [.., var last] } && isLargeObject(last.Value);
+        }
+
         private CatalogTable? Resolve(NamedTableReference reference) =>
             catalog?.Find(catalog.ResolveSynonymName(SchemaObjectNameHelper.Qualify(reference.SchemaObject)));
 
         private static bool HoldsLargeObjects(SqlType? type) =>
-            type is { IsMax: true } or { Category: SqlTypeCategory.Xml };
+            type is { IsMax: true } or { Category: SqlTypeCategory.Xml or SqlTypeCategory.Text or SqlTypeCategory.NText or SqlTypeCategory.Image };
 
         private sealed class TableReadCounter(Func<NamedTableReference, bool> matches) : TSqlFragmentVisitor
         {

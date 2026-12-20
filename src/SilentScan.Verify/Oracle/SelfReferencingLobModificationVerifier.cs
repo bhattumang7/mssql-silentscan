@@ -8,7 +8,11 @@ namespace SilentScan.Verify.Oracle;
 public sealed class SelfReferencingLobModificationVerifier : RuleVerifier<ForcedSerialFinding>
 {
     private const string Narrow =
-        "DECLARE @sql NVARCHAR(MAX) = N''; "
+        "DECLARE @widen NVARCHAR(MAX) = N''; "
+        + "SELECT @widen += N'ALTER TABLE ' + @table + N' ALTER COLUMN ' + QUOTENAME(c.name) + CASE WHEN t.name = N'ntext' THEN N' NVARCHAR(MAX) NULL; ' ELSE N' VARCHAR(MAX) NULL; ' END "
+        + "FROM sys.columns AS c JOIN sys.types AS t ON t.user_type_id = c.user_type_id "
+        + "WHERE c.object_id = OBJECT_ID(@table) AND t.name IN (N'text', N'ntext') AND OBJECT_DEFINITION(OBJECT_ID(@module)) LIKE N'%' + OBJECT_NAME(c.object_id) + N'%'; EXEC (@widen); "
+        + "DECLARE @sql NVARCHAR(MAX) = N''; "
         + "SELECT @sql += N'ALTER TABLE ' + @table + N' ALTER COLUMN ' + QUOTENAME(c.name) + N' ' "
         + "+ CASE WHEN t.name = N'xml' THEN N'NVARCHAR(4000)' WHEN t.name LIKE N'n%' THEN t.name + N'(4000)' ELSE t.name + N'(8000)' END "
         + "+ CASE WHEN c.is_nullable = 1 THEN N' NULL; ' ELSE N' NOT NULL; ' END "
@@ -39,6 +43,6 @@ public sealed class SelfReferencingLobModificationVerifier : RuleVerifier<Forced
             static _ => false,
             options: new PerturbationOptions(
                 PlanCompiledInModule: true,
-                JudgedStatement: text => VerifierRegex.Create(@"^\s*(?:UPDATE|DELETE)\b", RegexOptions.IgnoreCase).IsMatch(text)));
+                JudgedStatement: text => VerifierRegex.Create(@"^\s*(?:UPDATE|DELETE|MERGE)\b", RegexOptions.IgnoreCase).IsMatch(text)));
     }
 }
