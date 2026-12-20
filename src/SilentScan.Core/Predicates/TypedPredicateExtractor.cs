@@ -1329,7 +1329,8 @@ public static class TypedPredicateExtractor
 
         private void CheckPercentileCont(ScalarExpression ordered, FunctionCall node, ModuleWalker walker)
         {
-            if (ReferencedName(ordered) is { } name
+            var name = ReferencedName(ordered) ?? (ordered is BinaryExpression ? GlobalReadAfterResetDetector.TextOf(ordered, ordered) : null);
+            if (name is not null
                 && OperandType(ResolveOperand(ordered, walker.CurrentScopeChain(), walker)) is { } sourceType
                 && Rules.SilentBuiltinConditions.FloatCannotHoldEveryValue(sourceType))
             {
