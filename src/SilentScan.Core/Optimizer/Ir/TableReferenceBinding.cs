@@ -2,13 +2,20 @@ namespace SilentScan.Core.Optimizer.Ir;
 
 public readonly record struct TableBindError(int Number, int Severity, int State);
 
-public readonly record struct OptionTableHint(bool MatchesExposedName, bool SkippedForTarget, bool AlreadyApplied, bool Accepted);
+public readonly record struct OptionTableHint(bool MatchesExposedName, bool SkippedForTarget, bool AlreadyApplied, ulong HintFlags)
+{
+    private const ulong ComparedFlagBits = 0xFFFFFFFF9BFFFFFF;
+
+    public bool AcceptedBy(ulong tableHintFlags) => ((tableHintFlags ^ HintFlags) & ComparedFlagBits) == 0;
+}
 
 public sealed record TableReferenceFacts
 {
     public IReadOnlyList<OptionTableHint> OptionHints { get; init; } = [];
 
     public bool HasHintsObject { get; init; }
+
+    public ulong TableHintFlags { get; init; }
 
     public bool ResolvesToCte { get; init; }
 
@@ -148,7 +155,7 @@ public static class TableReferenceBinding
                 errors.Add(new TableBindError(AlreadyHinted, ErrorSeverity, 1));
                 errors.Add(new TableBindError(AlreadyHinted, FatalSeverity, 1));
             }
-            else if (!hint.Accepted)
+            else if (!hint.AcceptedBy(facts.TableHintFlags))
             {
                 errors.Add(new TableBindError(HintsRejected, FatalSeverity, 1));
             }

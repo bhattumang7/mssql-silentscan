@@ -19,6 +19,8 @@ public sealed class TableReferenceBindingOracleTests
         { "SELECT * FROM #t FOR SYSTEM_TIME ALL", 13544 },
         { "WITH c AS (SELECT 1 a) SELECT * FROM c FOR SYSTEM_TIME ALL", 13544 },
         { "SELECT * FROM #t OPTION (TABLE HINT(#t, NOLOCK))", 8722 },
+        { "SELECT * FROM #t WITH (NOLOCK) OPTION (TABLE HINT(#t, NOLOCK))", 0 },
+        { "SELECT * FROM #t WITH (NOLOCK) OPTION (TABLE HINT(#t))", 8722 },
         { "SELECT * FROM #t", 0 },
     };
 
@@ -31,7 +33,9 @@ public sealed class TableReferenceBindingOracleTests
         "SELECT * FROM #t WITH (SNAPSHOT)" => new TableReferenceFacts { IsTable = true, HasArgument = true, ArgumentIsKeywordHint = true, SnapshotHint = true },
         "SELECT * FROM #t FOR SYSTEM_TIME ALL" => new TableReferenceFacts { IsTable = true, HasTemporalClause = true },
         "WITH c AS (SELECT 1 a) SELECT * FROM c FOR SYSTEM_TIME ALL" => new TableReferenceFacts { ResolvesToCte = true, HasTemporalClause = true },
-        "SELECT * FROM #t OPTION (TABLE HINT(#t, NOLOCK))" => new TableReferenceFacts { IsTable = true, HasHintsObject = true, OptionHints = [new OptionTableHint(true, false, false, false)] },
+        "SELECT * FROM #t OPTION (TABLE HINT(#t, NOLOCK))" => new TableReferenceFacts { IsTable = true, HasHintsObject = true, OptionHints = [new OptionTableHint(true, false, false, 0x40)] },
+        "SELECT * FROM #t WITH (NOLOCK) OPTION (TABLE HINT(#t, NOLOCK))" => new TableReferenceFacts { IsTable = true, HasHintsObject = true, TableHintFlags = 0x40, OptionHints = [new OptionTableHint(true, false, false, 0x40)] },
+        "SELECT * FROM #t WITH (NOLOCK) OPTION (TABLE HINT(#t))" => new TableReferenceFacts { IsTable = true, HasHintsObject = true, TableHintFlags = 0x40, OptionHints = [new OptionTableHint(true, false, false, 0)] },
         _ => new TableReferenceFacts { IsTable = true },
     };
 

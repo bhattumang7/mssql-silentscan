@@ -70,11 +70,13 @@ public sealed class TableReferenceBindingTests
     [Fact]
     public void OptionHintsReportMissingDuplicateAndRejectedHints()
     {
-        var match = new OptionTableHint(true, false, false, true);
+        var match = new OptionTableHint(true, false, false, 0x40);
         Assert.Equal([8724, 8724], Numbers(new TableReferenceFacts { OptionHints = [match] }));
         Assert.Equal([8721, 8721], Numbers(new TableReferenceFacts { HasHintsObject = true, OptionHints = [match with { AlreadyApplied = true }] }));
-        Assert.Equal([8722], Numbers(new TableReferenceFacts { HasHintsObject = true, OptionHints = [match with { Accepted = false }] }));
-        Assert.Empty(TableReferenceBinding.Check(new TableReferenceFacts { HasHintsObject = true, OptionHints = [match, match with { MatchesExposedName = false }, match with { SkippedForTarget = true }] }));
+        Assert.Equal([8722], Numbers(new TableReferenceFacts { HasHintsObject = true, OptionHints = [match] }));
+        Assert.Empty(TableReferenceBinding.Check(new TableReferenceFacts { HasHintsObject = true, TableHintFlags = 0x40, OptionHints = [match] }));
+        Assert.Empty(TableReferenceBinding.Check(new TableReferenceFacts { HasHintsObject = true, TableHintFlags = 0x40, OptionHints = [match with { HintFlags = 0x40 | 0x4000000 }] }));
+        Assert.Empty(TableReferenceBinding.Check(new TableReferenceFacts { HasHintsObject = true, TableHintFlags = 0x40, OptionHints = [match, match with { MatchesExposedName = false }, match with { SkippedForTarget = true }] }));
     }
 
     [Fact]
