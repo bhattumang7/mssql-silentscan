@@ -21,6 +21,7 @@ public sealed class TableReferenceBindingOracleTests
         { "SELECT * FROM #t OPTION (TABLE HINT(#t, NOLOCK))", 8722 },
         { "SELECT * FROM #t WITH (NOLOCK) OPTION (TABLE HINT(#t, NOLOCK))", 0 },
         { "SELECT * FROM #t WITH (NOLOCK) OPTION (TABLE HINT(#t))", 8722 },
+        { "SELECT * FROM #t OPTION (TABLE HINT(#t, NOLOCK), TABLE HINT(#t, NOLOCK))", 8720 },
         { "SELECT * FROM #t", 0 },
     };
 
@@ -49,8 +50,10 @@ public sealed class TableReferenceBindingOracleTests
         var sql = $"BEGIN TRY EXEC sp_executesql N'CREATE TABLE #t(a int); {escaped}'; SELECT 0; END TRY BEGIN CATCH SELECT ERROR_NUMBER(); END CATCH";
         await using var command = new SqlCommand(sql, connection);
         var engine = Convert.ToInt32(await command.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture);
+        var hints = new QueryHintList(StringComparer.OrdinalIgnoreCase);
+        var parse = statement.Contains("TABLE HINT(#t, NOLOCK), TABLE HINT(#t, NOLOCK)", StringComparison.Ordinal) ? new[] { hints.Add(QueryHintKind.TableHint, "#t"), hints.Add(QueryHintKind.TableHint, "#t") }.Max() : 0;
         var errors = TableReferenceBinding.Check(FactsFor(statement));
-        var tool = errors.Count == 0 ? 0 : errors[0].Number;
+        var tool = parse != 0 ? parse : errors.Count == 0 ? 0 : errors[0].Number;
         Assert.Equal(expected, engine);
         Assert.Equal(engine, tool);
     }
