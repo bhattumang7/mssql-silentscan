@@ -420,7 +420,7 @@ internal static class ConversionModel
     }
 
     private static bool IsSafeBinaryConvert(ConversionType from, ConversionType to) =>
-        from.CbMax is { } fromBytes && (to.IsMax || ConversionTables.IsLargeObject(to.Ordinal) || to.CbMax is { } toBytes && fromBytes <= toBytes);
+        from.BoundedCbMax is { } fromBytes && to.BoundedCbMax is { } toBytes && toBytes >= fromBytes;
 
     private static bool IsSafeStringConvert(ConversionType from, ConversionType to)
     {

@@ -75,6 +75,24 @@ public sealed class ConversionModelTests
         Assert.Equal(expectedLoss, ConversionModel.CouldLosePrecision(from, to, level));
     }
 
+    [Theory]
+    [InlineData(SqlTypeCategory.VarBinary, true, null, SqlTypeCategory.VarBinary, true, null, true)]
+    [InlineData(SqlTypeCategory.VarBinary, false, 8000, SqlTypeCategory.VarBinary, true, null, true)]
+    [InlineData(SqlTypeCategory.VarBinary, true, null, SqlTypeCategory.VarBinary, false, 8000, false)]
+    [InlineData(SqlTypeCategory.Image, false, null, SqlTypeCategory.VarBinary, true, null, false)]
+    [InlineData(SqlTypeCategory.VarBinary, false, 4, SqlTypeCategory.Image, false, null, false)]
+    [InlineData(SqlTypeCategory.Image, false, null, SqlTypeCategory.VarBinary, false, 8000, false)]
+    [InlineData(SqlTypeCategory.VarBinary, false, 8, SqlTypeCategory.VarBinary, false, 8, true)]
+    [InlineData(SqlTypeCategory.VarBinary, false, 9, SqlTypeCategory.VarBinary, false, 8, false)]
+    public void BinarySafeConvert_ComparesLengthsWithLargeObjectsBounded(
+        SqlTypeCategory fromCategory, bool fromMax, int? fromLength, SqlTypeCategory toCategory, bool toMax, int? toLength, bool expectedSafe)
+    {
+        var from = ConversionType.From(new SqlType(fromCategory, Length: fromLength, IsMax: fromMax))!.Value;
+        var to = ConversionType.From(new SqlType(toCategory, Length: toLength, IsMax: toMax))!.Value;
+
+        Assert.Equal(expectedSafe, ConversionModel.IsSafeConvert(from, to));
+    }
+
     [Fact]
     public void SafeConvert_HandlesBinaryAndStringAndUdtClasses()
     {

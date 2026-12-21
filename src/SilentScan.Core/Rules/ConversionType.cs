@@ -16,7 +16,11 @@ internal readonly record struct ConversionType(int Ordinal, int? CbMax, bool IsM
 
     private const int DefaultFractionalSeconds = 7;
 
+    private const int LargeObjectBoundedBytes = 0x1fa4;
+
     internal bool IsLargeObject => IsMax || ConversionTables.IsLargeObject(Ordinal);
+
+    internal int? BoundedCbMax => IsLargeObject ? LargeObjectBoundedBytes : CbMax;
 
     internal bool IsLimitedString => ConversionTables.IsString(Ordinal) && !IsMax;
 
