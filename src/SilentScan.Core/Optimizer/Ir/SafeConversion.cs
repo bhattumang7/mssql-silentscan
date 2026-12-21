@@ -159,7 +159,7 @@ public static class SafeConversion
 
     private static bool IsUnicodeOrdinal(int ordinal) => ordinal is ConversionTables.NChar or ConversionTables.NVarChar or ConversionTables.NText;
 
-    private static int DefaultPrecisionOf(TypeInfo type) => type.Ordinal is { } ordinal && ordinal < OrdinalCount ? DefaultPrecision[ordinal] : 0;
+    internal static int DefaultPrecisionOf(TypeInfo type) => type.Ordinal is { } ordinal && ordinal < OrdinalCount ? DefaultPrecision[ordinal] : 0;
 
-    private static int DefaultScaleOf(TypeInfo type) => type.Ordinal is { } ordinal && ordinal < OrdinalCount ? DefaultScale[ordinal] : 0;
+    internal static int DefaultScaleOf(TypeInfo type) => type.Ordinal is { } ordinal && ordinal < OrdinalCount ? DefaultScale[ordinal] : 0;
 }
