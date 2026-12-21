@@ -6,6 +6,26 @@ public readonly record struct TypeInfo(byte Xvt, byte Flags, ushort Length, byte
 {
     public const ushort UnlimitedLength = 0xffff;
 
+    public ushort Word2 { get; init; }
+
+    public uint Dword4 { get; init; }
+
+    public ulong Qword8 { get; init; }
+
+    public ushort EncryptionWord18 { get; init; }
+
+    public byte EncryptionByte1A { get; init; }
+
+    public byte UnencryptedXvt { get; init; }
+
+    public ushort EncryptionWord1C { get; init; }
+
+    public byte EncryptionByte1E { get; init; }
+
+    public byte EncryptionByte1F { get; init; }
+
+    public uint CollectionWord10 => Length | ((uint)Precision << 16) | ((uint)Scale << 24);
+
     private static readonly Dictionary<byte, int> OrdinalByXvt = new()
     {
         [TdsTypeCode.Image] = ConversionTables.Image,
