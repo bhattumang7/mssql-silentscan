@@ -4,6 +4,8 @@ public static class TdsTypeCode
 {
     public const byte Image = 0x22;
     public const byte Text = 0x23;
+
+    public const byte Table = 0xf3;
     public const byte UniqueIdentifier = 0x24;
     public const byte Date = 0x28;
     public const byte Time = 0x29;
