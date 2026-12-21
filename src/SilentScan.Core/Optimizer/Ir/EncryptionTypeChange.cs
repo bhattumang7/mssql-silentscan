@@ -198,5 +198,5 @@ public static class EncryptionTypeChange
 
     private static int EncryptionKind(TypeInfo type) => (type.EncryptionByte1A >> 4) & 7;
 
-    private static bool IsNonUnicode(byte xvt) => xvt is TdsTypeCode.SqlChar or TdsTypeCode.VarChar or TdsTypeCode.Text;
+    internal static bool IsNonUnicode(byte xvt) => xvt is TdsTypeCode.SqlChar or TdsTypeCode.VarChar or TdsTypeCode.Text;
 }
