@@ -28,6 +28,12 @@ public readonly record struct TypeInfo(byte Xvt, byte Flags, ushort Length, byte
 
     private static readonly Dictionary<byte, int> OrdinalByXvt = new()
     {
+        [0x00] = 0,
+        [0x01] = 28,
+        [0x1f] = 0,
+        [0xf2] = 30,
+        [0xf3] = 35,
+        [0xfa] = 25,
         [TdsTypeCode.Image] = ConversionTables.Image,
         [TdsTypeCode.Text] = ConversionTables.Text,
         [TdsTypeCode.UniqueIdentifier] = ConversionTables.UniqueIdentifier,

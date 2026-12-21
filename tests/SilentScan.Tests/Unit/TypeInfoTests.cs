@@ -23,8 +23,8 @@ public sealed class TypeInfoTests
 
     [Theory]
     [InlineData(0xff)]
-    [InlineData(0x00)]
     [InlineData(0x02)]
+    [InlineData(0x03)]
     public void Ordinal_IsNullForAByteTheTableDoesNotMap(int xvt) =>
         Assert.Null(new TypeInfo((byte)xvt, 0, 0, 0, 0, 0).Ordinal);
 
