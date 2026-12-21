@@ -131,6 +131,7 @@ public sealed record Collation(string Name, CollationSource Source = CollationSo
 
     public bool KeepsSeekWhenComparedUnder(Collation applied) =>
         IsWindowsFamily && applied is { IsBinary: false }
+        && IsUtf8 == applied.IsUtf8
         && string.Equals(StripUtf8(Name), MostInsensitiveForm(StripUtf8(applied.Name)), StringComparison.OrdinalIgnoreCase);
 
     private static string StripUtf8(string name) =>
