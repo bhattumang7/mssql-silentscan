@@ -12,6 +12,7 @@ internal static class ConversionTables
     internal const int Bigint = 8;
     internal const int UniqueIdentifier = 9;
     internal const int Decimal = 10;
+    internal const int Numeric = 11;
     internal const int Binary = 12;
     internal const int Char = 13;
     internal const int NChar = 14;

@@ -12,6 +12,7 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Rules/AssignMatrix.json" />
+    <EmbeddedResource Include="Optimizer/Ir/CollationWords.csv" />
     <EmbeddedResource Include="Rules/CastMatrix.json" />
     <EmbeddedResource Include="Rules/OperatorMatrix.json" />
     <EmbeddedResource Include="Rules/BuiltinMatrix.json" />
