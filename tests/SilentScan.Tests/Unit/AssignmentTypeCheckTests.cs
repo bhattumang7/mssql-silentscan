@@ -41,14 +41,14 @@ public sealed class AssignmentTypeCheckTests
 
     private static TypeInfo Of(byte xvt, ushort length = 4, byte flags = 0) => new(xvt, flags, length, 10, 2, 0x0409);
 
-    private static int Error(TypeInfo left, TypeInfo right, Environment? environment = null) =>
-        AssignmentTypeCheck.Check(left, right, environment ?? new Environment()).ErrorNumber;
+    private static int Error(TypeInfo column, TypeInfo variable, Environment? environment = null) =>
+        AssignmentTypeCheck.Check(column, variable, environment ?? new Environment()).ErrorNumber;
 
     [Fact]
     public void EqualTypesAreAccepted() => Assert.Equal(0, Error(Of(TdsTypeCode.SqlInt), Of(TdsTypeCode.SqlInt)));
 
     [Fact]
-    public void ANullRightTypeIsNotChecked() => Assert.Equal(0, Error(Of(TdsTypeCode.SqlInt), Of(0)));
+    public void ANullVariableTypeIsNotChecked() => Assert.Equal(0, Error(Of(TdsTypeCode.SqlInt), Of(0)));
 
     [Fact]
     public void DifferentTypesRaise425() => Assert.Equal(425, Error(Of(TdsTypeCode.SqlInt), Of(TdsTypeCode.SmallInt, 2)));
@@ -66,8 +66,8 @@ public sealed class AssignmentTypeCheckTests
         Assert.Equal(0, Error(Of(TdsTypeCode.VarChar, 10), Of(TdsTypeCode.VarChar, 20)));
         var result = AssignmentTypeCheck.Check(Of(TdsTypeCode.VarChar, 20), Of(TdsTypeCode.VarChar, 10), new Environment());
         Assert.Equal(426, result.ErrorNumber);
-        Assert.Equal(20, result.LeftLength);
-        Assert.Equal(10, result.RightLength);
+        Assert.Equal(20, result.ColumnLength);
+        Assert.Equal(10, result.VariableLength);
     }
 
     [Fact]

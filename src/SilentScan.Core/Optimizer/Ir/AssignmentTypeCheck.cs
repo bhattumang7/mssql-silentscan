@@ -7,7 +7,7 @@ public interface IAssignmentEnvironment : IImplicitConversionEnvironment, ISafeC
     bool CharacterCollationsDiffer(TypeInfo first, TypeInfo second);
 }
 
-public readonly record struct AssignmentCheckResult(int ErrorNumber, int LeftLength, int RightLength);
+public readonly record struct AssignmentCheckResult(int ErrorNumber, int ColumnLength, int VariableLength);
 
 public static class AssignmentTypeCheck
 {
@@ -23,57 +23,57 @@ public static class AssignmentTypeCheck
 
     private static readonly byte[] NumericOrTimeTypes = [0x6a, 0x6c, 0x29, 0x2a, 0x2b];
 
-    public static AssignmentCheckResult Check(TypeInfo left, TypeInfo right, IAssignmentEnvironment environment)
+    public static AssignmentCheckResult Check(TypeInfo column, TypeInfo variable, IAssignmentEnvironment environment)
     {
-        if (right.Xvt == 0)
+        if (variable.Xvt == 0)
         {
             return default;
         }
 
-        if (!Compatible(left, right, environment))
+        if (!Compatible(column, variable, environment))
         {
-            var sameKind = left.Xvt == right.Xvt && Array.IndexOf(NumericOrTimeTypes, left.Xvt) >= 0;
+            var sameKind = column.Xvt == variable.Xvt && Array.IndexOf(NumericOrTimeTypes, column.Xvt) >= 0;
             return new AssignmentCheckResult(sameKind ? SameKindMismatch : Mismatch, 0, 0);
         }
 
-        var leftLarge = CastCheck.IsLargeObject(left);
-        var rightLarge = CastCheck.IsLargeObject(right);
-        var truncates = !leftLarge && !rightLarge && SafeConversion.MaxLength(left) > SafeConversion.MaxLength(right)
-            || leftLarge && !rightLarge;
-        if (truncates && !IsEncrypted(left) && !IsEncrypted(right))
+        var columnLarge = CastCheck.IsLargeObject(column);
+        var variableLarge = CastCheck.IsLargeObject(variable);
+        var truncates = !columnLarge && !variableLarge && SafeConversion.MaxLength(column) > SafeConversion.MaxLength(variable)
+            || columnLarge && !variableLarge;
+        if (truncates && !IsEncrypted(column) && !IsEncrypted(variable))
         {
-            return new AssignmentCheckResult(Truncation, SafeConversion.MaxLength(left), SafeConversion.MaxLength(right));
+            return new AssignmentCheckResult(Truncation, SafeConversion.MaxLength(column), SafeConversion.MaxLength(variable));
         }
 
-        return environment.CharacterCollationsDiffer(left, right) ? new AssignmentCheckResult(CollationConflict, 0, 0) : default;
+        return environment.CharacterCollationsDiffer(column, variable) ? new AssignmentCheckResult(CollationConflict, 0, 0) : default;
     }
 
-    private static bool Compatible(TypeInfo left, TypeInfo right, IAssignmentEnvironment environment)
+    private static bool Compatible(TypeInfo column, TypeInfo variable, IAssignmentEnvironment environment)
     {
-        if (!IsEncrypted(left) && !IsEncrypted(right))
+        if (!IsEncrypted(column) && !IsEncrypted(variable))
         {
-            if (left.Xvt != right.Xvt)
+            if (column.Xvt != variable.Xvt)
             {
                 return false;
             }
 
-            if (left.Xvt == TdsTypeCode.UserDefined && !environment.AreUdtsEquivalent(left, right))
+            if (column.Xvt == TdsTypeCode.UserDefined && !environment.AreUdtsEquivalent(column, variable))
             {
                 return false;
             }
 
-            if (Array.IndexOf(NumericOrTimeTypes, left.Xvt) >= 0 && !SafeConversion.Check(left, right, environment))
+            if (Array.IndexOf(NumericOrTimeTypes, column.Xvt) >= 0 && !SafeConversion.Check(column, variable, environment))
             {
                 return false;
             }
 
-            if (left.Xvt == TdsTypeCode.Xml && !environment.CollectionsEqual(left, right))
+            if (column.Xvt == TdsTypeCode.Xml && !environment.CollectionsEqual(column, variable))
             {
                 return false;
             }
         }
 
-        return ImplicitConversionCheck.Check(left, right, false, false, environment).Allowed;
+        return ImplicitConversionCheck.Check(column, variable, false, false, environment).Allowed;
     }
 
     private static bool IsEncrypted(TypeInfo type) => (type.Flags & EncryptedFlag) != 0 && type.Xvt != TdsTypeCode.UserDefined;
