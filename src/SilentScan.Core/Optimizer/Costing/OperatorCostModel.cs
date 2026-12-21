@@ -1,5 +1,6 @@
 using SilentScan.Core.Catalog;
 using SilentScan.Core.Optimizer.Cardinality;
+using SilentScan.Core.Optimizer.Ir;
 using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Optimizer.Costing;
@@ -115,7 +116,7 @@ public static class OperatorCostModel
             SqlTypeCategory.DateTime2 or SqlTypeCategory.Time => 8,
             SqlTypeCategory.DateTimeOffset => 10,
             SqlTypeCategory.UniqueIdentifier => 16,
-            SqlTypeCategory.Decimal => EstimateDecimalBytes(type.Precision ?? 18),
+            SqlTypeCategory.Decimal => DecimalStorageLength.OfPrecision(type.Precision ?? 18),
             SqlTypeCategory.Char or SqlTypeCategory.Binary => Math.Max(1, type.Length ?? 10),
             SqlTypeCategory.NChar => Math.Max(2, (type.Length ?? 10) * 2),
             SqlTypeCategory.VarChar or SqlTypeCategory.VarBinary => EstimateVarBytes(type.Length, type.IsMax, isUnicode: false),
@@ -123,14 +124,6 @@ public static class OperatorCostModel
             _ => 16,
         };
     }
-
-    private static int EstimateDecimalBytes(int precision) => precision switch
-    {
-        <= 9 => 5,
-        <= 19 => 9,
-        <= 28 => 13,
-        _ => 17,
-    };
 
     private static int EstimateVarBytes(int? length, bool isMax, bool isUnicode)
     {

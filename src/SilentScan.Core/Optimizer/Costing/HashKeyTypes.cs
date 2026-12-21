@@ -1,3 +1,4 @@
+using SilentScan.Core.Optimizer.Ir;
 using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Optimizer.Costing;
@@ -89,7 +90,7 @@ public static class HashKeyTypes
             SqlTypeCategory.DateTime2 => (type.Scale ?? 7) switch { <= 2 => 6, <= 4 => 7, _ => 8 },
             SqlTypeCategory.DateTimeOffset => (type.Scale ?? 7) switch { <= 2 => 8, <= 4 => 9, _ => 10 },
             SqlTypeCategory.UniqueIdentifier => 16,
-            SqlTypeCategory.Decimal => (type.Precision ?? 18) switch { <= 9 => 5, <= 19 => 9, <= 28 => 13, _ => 17 },
+            SqlTypeCategory.Decimal => DecimalStorageLength.OfPrecision(type.Precision ?? 18),
             SqlTypeCategory.Char or SqlTypeCategory.Binary or SqlTypeCategory.VarChar or SqlTypeCategory.VarBinary => type.Length is > 0 ? type.Length.Value : 8000,
             SqlTypeCategory.NChar or SqlTypeCategory.NVarChar => type.Length is > 0 ? type.Length.Value * 2 : 8000,
             _ => 0,
