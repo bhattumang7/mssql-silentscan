@@ -21,6 +21,10 @@ public enum SubqueryKind
 
 public abstract record ScalarOp
 {
+    public const int UnknownClassNo = -1;
+
+    public virtual int ClassNo => UnknownClassNo;
+
     public ColRefSet UsedColRefs() => CollectColRefsCore(this, includeAgg: true);
 
     internal ColRefSet UsedNonAggColRefs() => CollectColRefsCore(this, includeAgg: false);
@@ -279,10 +283,17 @@ public abstract record ScalarOp
 
 public sealed record ScaColRef(ColRefId ColRef) : ScalarOp
 {
+    public override int ClassNo => ScalarClassNo.Identifier;
+
     public override bool IsNullRejecting(ColRefId colRef) => ColRef == colRef;
 }
 
-public sealed record ScaConst(object? Value, SqlType? Type, bool IsNull) : ScalarOp;
+public sealed record ScaConst(object? Value, SqlType? Type, bool IsNull) : ScalarOp
+{
+    public byte VariantTag { get; init; }
+
+    public override int ClassNo => ScalarClassNo.Constant;
+}
 
 public sealed record ScaParam(string Name, SqlType? Type) : ScalarOp;
 
