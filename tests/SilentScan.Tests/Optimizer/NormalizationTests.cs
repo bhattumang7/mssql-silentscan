@@ -147,7 +147,7 @@ public sealed class NormalizationTests
         shadow.Run(
             [SqlScriptParser.ParseText("ddl.sql", Schema), SqlScriptParser.ParseText("q.sql", "SELECT a.id FROM dbo.a LEFT JOIN dbo.u ON u.pk = a.id;")],
             CatalogBuilder.Build([SqlScriptParser.ParseText("ddl.sql", Schema)]));
-        var record = Assert.Single(shadow.Records);
+        var record = Assert.Single(shadow.Records, item => item.SourcePath == "q.sql");
         Assert.Equal((BoundPipelineOutcome.Bound, string.Empty), (record.Outcome, record.Detail));
     }
 }

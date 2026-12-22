@@ -30,7 +30,7 @@ public sealed class BoundPipelineShadow
         ArgumentNullException.ThrowIfNull(scanned);
         var catalog = CatalogBuilder.Build(parseResults);
         catalog.DefaultCollation = scanned.DefaultCollation;
-        var statements = new List<(string SourcePath, SelectStatement Statement, Dictionary<string, DataTypeReference> Variables, bool WithinFunction)>();
+        var statements = new List<(string SourcePath, TSqlStatement Statement, Dictionary<string, DataTypeReference> Variables, bool WithinFunction)>();
         foreach (var parsed in parseResults)
         {
             var collector = new Collector();
@@ -81,20 +81,26 @@ public sealed class BoundPipelineShadow
         return types;
     }
 
-    private static BoundPipelineRecord Bind(DatabaseCatalog catalog, string sourcePath, SelectStatement statement, Dictionary<string, DataTypeReference> variables, bool withinFunction)
+    private static BoundPipelineRecord Bind(DatabaseCatalog catalog, string sourcePath, TSqlStatement statement, Dictionary<string, DataTypeReference> variables, bool withinFunction)
     {
         var (outcome, detail) = Attempt(catalog, statement, Resolve(catalog, variables), withinFunction);
         return new BoundPipelineRecord(sourcePath, statement.StartLine, outcome, detail);
     }
 
-    private static (BoundPipelineOutcome Outcome, string Detail) Attempt(DatabaseCatalog catalog, SelectStatement statement, Dictionary<string, SqlType> variables, bool withinFunction)
+    private static (BoundPipelineOutcome Outcome, string Detail) Attempt(DatabaseCatalog catalog, TSqlStatement statement, Dictionary<string, SqlType> variables, bool withinFunction)
     {
         BindSession? session = null;
         try
         {
             session = BindSession.For(catalog);
+            if (statement is not SelectStatement select)
+            {
+                new DdlStatementBinder(session, catalog.IdentifierComparer).Bind(statement);
+                return (BoundPipelineOutcome.Bound, string.Empty);
+            }
+
             var binder = new SelectBinder(session) { WithinFunction = withinFunction };
-            var tree = new QueryTreeBuilder(session, binder.Arena, variables).Build(statement);
+            var tree = new QueryTreeBuilder(session, binder.Arena, variables).Build(select);
             binder.Bind(tree);
             return (BoundPipelineOutcome.Bound, Normalize(session, tree));
         }
@@ -136,7 +142,7 @@ public sealed class BoundPipelineShadow
     {
         private Dictionary<string, DataTypeReference> variables = new(StringComparer.OrdinalIgnoreCase);
 
-        public List<(SelectStatement Statement, Dictionary<string, DataTypeReference> Variables)> Statements { get; } = [];
+        public List<(TSqlStatement Statement, Dictionary<string, DataTypeReference> Variables)> Statements { get; } = [];
 
         public List<ViewStatementBody> Views { get; } = [];
 
@@ -158,6 +164,10 @@ public sealed class BoundPipelineShadow
         public override void Visit(CreateOrAlterFunctionStatement node) => Functions.Add(node);
 
         public override void Visit(SelectStatement node) => Statements.Add((node, variables));
+
+        public override void Visit(CreateTableStatement node) => Statements.Add((node, variables));
+
+        public override void Visit(CreateIndexStatement node) => Statements.Add((node, variables));
 
         public override void Visit(CreateViewStatement node) => Views.Add(node);
 
