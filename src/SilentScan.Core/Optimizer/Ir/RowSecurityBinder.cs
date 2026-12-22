@@ -79,8 +79,6 @@ public sealed record SecuritySession
     public byte SetOptionsByte48 { get; init; }
 }
 
-public sealed record SecurityApplication(ISecurityNode Result, IReadOnlyList<TableBindError> Errors);
-
 public abstract class RowSecurityBinder
 {
     public const int FilterPredicateFailed = 33512;
@@ -194,7 +192,7 @@ public abstract class RowSecurityBinder
         SecuritySession session,
         ref bool blockPredicate,
         ref uint predicateClass,
-        ICollection<TableBindError> errors)
+        IEngineErrorSink errors)
     {
         ArgumentNullException.ThrowIfNull(table);
         ArgumentNullException.ThrowIfNull(query);
@@ -236,14 +234,14 @@ public abstract class RowSecurityBinder
         return result;
     }
 
-    public ISecurityNode? LoadPredicate(object predicate, TableBinding table, ICollection<TableBindError> errors)
+    public ISecurityNode? LoadPredicate(object predicate, TableBinding table, IEngineErrorSink errors)
     {
         ArgumentNullException.ThrowIfNull(errors);
         var bound = BindPredicateDefinition(predicate, table, PredicateSetOptions);
         if (bound is null)
         {
-            errors.Add(new TableBindError(PredicateDefinitionFailed, 16, 0));
-            errors.Add(new TableBindError(PredicateDefinitionFailed, 25, 0));
+            errors.Report(new EngineError(PredicateDefinitionFailed, 16, 0));
+            errors.Report(new EngineError(PredicateDefinitionFailed, 25, 0));
         }
 
         return CopyTree(bound);
@@ -254,31 +252,32 @@ public abstract class RowSecurityBinder
         QueryBindState query,
         PredicateBindContext context,
         bool useRelationalBind,
-        ICollection<TableBindError> errors)
+        IEngineErrorSink errors)
     {
         ArgumentNullException.ThrowIfNull(query);
         ArgumentNullException.ThrowIfNull(errors);
         var bound = useRelationalBind ? RelationalBind(apply, context) : BindTree(apply, context);
         if (!context.BlockPredicate && (bound is null || QueryHasErrors()))
         {
-            errors.Add(new TableBindError(FilterPredicateFailed, 16, 2));
+            errors.Report(new EngineError(FilterPredicateFailed, 16, 2));
         }
 
         query.SecurityFlags |= 4;
         return bound;
     }
 
-    public SecurityApplication Apply(
+    public ISecurityNode Apply(
         ISecurityNode input,
         TableBinding table,
         QueryBindState query,
         SecuritySession session,
-        bool useRelationalBind)
+        bool useRelationalBind,
+        IEngineErrorSink errors)
     {
         ArgumentNullException.ThrowIfNull(input);
+        ArgumentNullException.ThrowIfNull(errors);
         ArgumentNullException.ThrowIfNull(table);
         ArgumentNullException.ThrowIfNull(session);
-        var errors = new List<TableBindError>();
         var blockPredicate = true;
         uint predicateClass = 0;
         var externalFlag = false;
@@ -294,14 +293,14 @@ public abstract class RowSecurityBinder
             if (table.TypeCode != TableObjectKinds.ExternalTable
                 || !((session.PolybaseRlsSwitch && session.PolybaseEnabled && externalFlag) || WarehouseFeaturesExposed(session)))
             {
-                return new SecurityApplication(input, errors);
+                return input;
             }
         }
 
         var predicate = FindPredicateExpression(table, query, session, ref blockPredicate, ref predicateClass, errors);
         if (predicate is null)
         {
-            return new SecurityApplication(input, errors);
+            return input;
         }
 
         var databaseId = table.Found!.DatabaseId;
@@ -316,7 +315,7 @@ public abstract class RowSecurityBinder
         }
         else if (child.ClassNo != ViewAnchorClass)
         {
-            errors.Add(new TableBindError(PredicateShapeInvalid, 16, 2));
+            errors.Report(new EngineError(PredicateShapeInvalid, 16, 2));
         }
 
         if (ShouldTag(session))
@@ -324,6 +323,6 @@ public abstract class RowSecurityBinder
             TagIgnoredForEstimates(child);
         }
 
-        return new SecurityApplication(result, errors);
+        return result;
     }
 }

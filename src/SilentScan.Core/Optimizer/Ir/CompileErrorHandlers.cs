@@ -46,9 +46,9 @@ public abstract class CompileErrorHandlers(HandlerContext context)
 
     private CompileRepresentation Representation => Context.Representation;
 
-    public HandlerAnswer AnswerWhileCompiling(RaisedError error)
+    public HandlerAnswer AnswerWhileCompiling(EngineError error)
     {
-        var (errorClass, state, severity, argument) = (error.Class, error.State, error.Severity, error.Argument);
+        var (errorClass, state, severity, argument) = Parts(error);
         if (errorClass == 0x29 && state == 0x31)
         {
             return HandlerAnswer.NextHandler;
@@ -221,7 +221,7 @@ public abstract class CompileErrorHandlers(HandlerContext context)
         return second || (flags & 0x80) != 0;
     }
 
-    public HandlerAnswer AnswerByDefault(RaisedError error)
+    public HandlerAnswer AnswerByDefault(EngineError error)
     {
         if (!Context.HasExecutionContext || !Context.HasErrorState)
         {
@@ -230,10 +230,7 @@ public abstract class CompileErrorHandlers(HandlerContext context)
 
         var representation = Context.RepresentationActive ? Representation : null;
         var hasStatementObject = Context.RepresentationActive && Context.HasStatementObject;
-        var errorClass = error.Class;
-        var state = error.State;
-        var severity = error.Severity;
-        var argument = error.Argument;
+        var (errorClass, state, severity, argument) = Parts(error);
         var print = severity != FatalSeverity;
 
         if (errorClass == EncryptionClass && state == EncryptionInvalidationState)
@@ -362,7 +359,16 @@ public abstract class CompileErrorHandlers(HandlerContext context)
 
     private void InvalidatePlans() => Trace.PlansInvalidated = ((Errors.InvalidationFlags >> 3) & 1) != 0;
 
-    private void Print(int number, int severity, int argument) => Trace.Printed.Add(new PrintedError(number, severity, argument));
+    private void Print(int number, int severity, int argument) => Trace.Printed.Report(new EngineError(number, severity, null, argument));
+
+    private static (int ErrorClass, int State, int Severity, int Argument) Parts(EngineError error)
+    {
+        ArgumentNullException.ThrowIfNull(error);
+        var severity = error.Severity ?? throw new ArgumentException("The error has no severity.", nameof(error));
+        var argument = error.Arguments is [int first, ..] ? first : throw new ArgumentException("The error has no argument.", nameof(error));
+        var errorClass = error.Arguments is [_, int major] ? major : error.Number / 100;
+        return (errorClass, error.Number - (errorClass * 100), severity, argument);
+    }
 
     private static void SetError(FailingStatement statement)
     {

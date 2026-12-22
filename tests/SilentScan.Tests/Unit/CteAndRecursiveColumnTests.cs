@@ -79,11 +79,12 @@ public class RecursiveColumnBindingTests
     public void UntypedAnchorColumnRaisesUnlessQueryAlreadyFailed(byte type, bool failed, int errors)
     {
         var counter = 0;
-        var set = RecursiveColumnBinding.Bind([new Column(type, false)], () => failed, () => 1, ref counter);
-        Assert.Equal(errors, set.Errors.Count);
+        var raised = new BindErrors();
+        RecursiveColumnBinding.Bind([new Column(type, false)], () => failed, () => 1, raised, ref counter);
+        Assert.Equal(errors, raised.Raised.Count);
         if (errors == 1)
         {
-            Assert.Equal(new TableBindError(11502, 16, 11), set.Errors[0]);
+            Assert.Equal(new EngineError(11502, 16, 11), raised.Raised[0]);
         }
     }
 
@@ -94,7 +95,7 @@ public class RecursiveColumnBindingTests
     public void NullTypedColumnBecomesInt(byte type, bool accepts, byte expected)
     {
         var counter = 10;
-        var set = RecursiveColumnBinding.Bind([new Column(type, accepts)], () => false, () => 1, ref counter);
+        var set = RecursiveColumnBinding.Bind([new Column(type, accepts)], () => false, () => 1, new BindErrors(), ref counter);
         Assert.Equal(expected, set.Recursive[0].Type.TypeCode);
         Assert.Equal((byte)0xfe, set.Recursive[0].Type.FlagByte);
         Assert.Equal((11, 12, 12), (set.Recursive[0].Id, set.Working[0].Id, counter));
@@ -105,7 +106,7 @@ public class RecursiveColumnBindingTests
     public void ColumnFlagIsCopiedOnlyWhenSet()
     {
         var counter = 0;
-        var set = RecursiveColumnBinding.Bind([new Column(0x38, false) { ColumnFlags = 0xfb }], () => false, () => 1, ref counter);
+        var set = RecursiveColumnBinding.Bind([new Column(0x38, false) { ColumnFlags = 0xfb }], () => false, () => 1, new BindErrors(), ref counter);
         Assert.Equal((byte)0, set.Working[0].ColumnFlags);
     }
 }

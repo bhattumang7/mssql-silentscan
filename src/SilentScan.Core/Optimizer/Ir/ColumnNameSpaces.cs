@@ -75,8 +75,8 @@ public abstract class ColumnNameSpace
             if (RejectsMissingColumn && column is null)
             {
                 var (line, displayName) = MissingColumnSource();
-                Session.Errors.Raise(new LookupError(line, MissingColumnError, 16, 2, displayName));
-                Session.Errors.Raise(new LookupError(line, MissingColumnError, 25, 2, null));
+                Session.Errors.Report(new EngineError(MissingColumnError, 16, 2, displayName) { Line = (uint)line });
+                Session.Errors.Report(new EngineError(MissingColumnError, 25, 2) { Line = (uint)line });
             }
 
             if (column is null)
@@ -144,7 +144,7 @@ public abstract class ColumnNameSpace
 
         if (Session.CurrentDatabaseId != owner)
         {
-            Session.Errors.Raise(new LookupError(table.ErrorLine, ExtendedColumnDatabaseError, 16, state, name));
+            Session.Errors.Report(new EngineError(ExtendedColumnDatabaseError, 16, state, name) { Line = (uint)table.ErrorLine });
         }
 
         return true;
@@ -676,7 +676,7 @@ public abstract class PseudoTableNameSpace : ColumnNameSpace
         var column = result.RequireColumn();
         if (column.RequiresReadNotice && !column.WaivesReadNotice && !Session.SuppressesReadNotice)
         {
-            Session.Errors.Raise(new LookupError(0, DisallowedReadNoticeError, 16, 2, name));
+            Session.Errors.Report(new EngineError(DisallowedReadNoticeError, 16, 2, name) { Line = 0 });
         }
     }
 

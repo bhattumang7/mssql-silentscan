@@ -2,13 +2,13 @@ using SilentScan.Core.Optimizer.Ir;
 
 namespace SilentScan.Tests.Unit;
 
-internal sealed class FakeSink : ILookupErrorSink
+internal sealed class FakeSink : IEngineErrorSink
 {
-    public List<LookupError> Errors { get; } = [];
+    public List<EngineError> Errors { get; } = [];
 
     public IEnumerable<int> Numbers => Errors.Select(e => e.Number);
 
-    public void Raise(LookupError failure) => Errors.Add(failure);
+    public void Report(EngineError raised) => Errors.Add(raised);
 }
 
 internal sealed class FakeSession : ColumnLookupSession

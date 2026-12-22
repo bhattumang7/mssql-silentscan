@@ -126,7 +126,7 @@ public static class TypedPredicateExtractor
 
         public List<EncryptedSite> EncryptedSites { get; } = [];
 
-        public void ResolveEncryptedSites(StatementParameterization parameterization) => EncryptedSiteResolver.Apply(Findings, EncryptedSites, parameterization);
+        public void ResolveEncryptedSites(StatementParameterization parameterization) => EncryptedSiteResolver.Apply(Findings, EncryptedSites, parameterization, Optimizer.Ir.BindSession.For(catalog));
 
         public List<ExpressionDerivedFinding> ExpressionDerivedFindings { get; } = [];
 

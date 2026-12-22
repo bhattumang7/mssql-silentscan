@@ -55,8 +55,6 @@ public interface IConstantFoldEnvironment : IEngineErrorSink
     ExecutionLevelStatement ExecutionLevelStatement { get; }
 
     NativeTargetFacts NativeTargetOf(QueryBindState query);
-
-    void ReportErrorWithMessages(int errorNumber, int firstMessage, int secondMessage);
 }
 
 public static class ConstantFold
@@ -180,12 +178,12 @@ public static class ConstantFold
 
         if (environment.ExecutionLevelIsNativelyCompiled)
         {
-            environment.ReportErrorWithMessages(NativeFoldError, NativeExecutionFirstMessage, NativeExecutionSecondMessage);
+            environment.Report(new EngineError(NativeFoldError, null, null, NativeExecutionFirstMessage, NativeExecutionSecondMessage));
         }
 
         if (CreatesOrAltersTable(environment.ExecutionLevelStatement) && query is not null && TargetsNativeTable(environment.NativeTargetOf(query)))
         {
-            environment.ReportErrorWithMessages(NativeFoldError, NativeTableFirstMessage, NativeTableSecondMessage);
+            environment.Report(new EngineError(NativeFoldError, null, null, NativeTableFirstMessage, NativeTableSecondMessage));
         }
 
         return expr;

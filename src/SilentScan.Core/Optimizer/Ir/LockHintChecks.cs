@@ -46,12 +46,14 @@ public static class LockHintChecks
         return TryAddEffective(table.Hints, effective);
     }
 
-    public static IReadOnlyList<TableBindError> CheckHistoryTable(
+    public static void CheckHistoryTable(
         TableBinding table,
         TableBinding? accessSource,
         Func<ICatalogAccess, uint, uint, ICatalogObject?> findCurrentTable,
+        IEngineErrorSink errors,
         out bool? memoryOptimizedCurrent)
     {
+        ArgumentNullException.ThrowIfNull(errors);
         ArgumentNullException.ThrowIfNull(table);
         ArgumentNullException.ThrowIfNull(findCurrentTable);
         memoryOptimizedCurrent = null;
@@ -61,13 +63,13 @@ public static class LockHintChecks
         var current = findCurrentTable(access, table.DatabaseId, table.CurrentTableHistoryLink);
         if (current is null)
         {
-            return [];
+            return;
         }
 
         var relation = current.Relation ?? throw new InvalidOperationException("current table has no relation");
         if (!relation.IsTemporalCurrentTable)
         {
-            return [];
+            return;
         }
 
         var parsed = (accessSource ?? table).Hints?.ParsedFlags ?? 0;
@@ -75,9 +77,9 @@ public static class LockHintChecks
         memoryOptimizedCurrent = memoryOptimized;
         if (!memoryOptimized || (parsed & HistoryRejectedHints) == 0)
         {
-            return [];
+            return;
         }
 
-        return [new TableBindError(HintOnHistoryTable, 16, 1)];
+        errors.Report(new EngineError(HintOnHistoryTable, 16, 1));
     }
 }

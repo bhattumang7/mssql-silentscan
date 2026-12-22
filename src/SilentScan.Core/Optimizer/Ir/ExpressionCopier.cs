@@ -1,9 +1,7 @@
 namespace SilentScan.Core.Optimizer.Ir;
 
-public interface ICopyEnvironment : IEngineErrorSink
+public interface ICopyEnvironment : IEngineErrorSink, IStackBudget
 {
-    ulong AvailableStackBytes { get; }
-
     string ComposeName(IReadOnlyList<string> parts);
 
     void InitializeRemoteReference(RemoteTableValueReference copy);
@@ -54,7 +52,7 @@ public static class ExpressionCopier
     {
         if (environment.AvailableStackBytes < MinimumStackBytes)
         {
-            environment.ReportError(StackExhaustedError);
+            environment.Report(new EngineError(StackExhaustedError));
         }
 
         if (map is not null)

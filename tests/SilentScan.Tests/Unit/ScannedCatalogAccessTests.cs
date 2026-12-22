@@ -40,7 +40,9 @@ public sealed class ScannedCatalogAccessTests
         Assert.Same(access.FindObject("dbo.t"), table.Version.Refresh(access));
 
         var binder = new TableMetadataBinderTests.Binder();
-        Assert.Empty(binder.Bind(table, new QueryBindState(), new TableBindSession()));
+        var errors = new BindErrors();
+        binder.Bind(table, new QueryBindState(), new TableBindSession(), errors);
+        Assert.Empty(errors.Raised);
         Assert.Equal(["columns", "register"], binder.Calls);
     }
 

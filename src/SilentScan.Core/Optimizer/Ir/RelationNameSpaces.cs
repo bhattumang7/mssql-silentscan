@@ -261,7 +261,7 @@ public abstract class RelationNameSpace : ColumnNameSpace
         result.Column = column;
         if (Session.CurrentDatabaseId != owner)
         {
-            Session.Errors.Raise(new LookupError(table.ErrorLine, 13923, 16, state, name));
+            Session.Errors.Report(new EngineError(13923, 16, state, name) { Line = (uint)table.ErrorLine });
         }
 
         return ColumnLookupStatus.Found;
@@ -389,7 +389,7 @@ public abstract class StoredTableNameSpace : BaseTableNameSpace
         var column = result.RequireColumn();
         if (column.RequiresReadNotice && !column.WaivesReadNotice && !Session.SuppressesReadNotice)
         {
-            Session.Errors.Raise(new LookupError(RequireSource().ErrorLine, DisallowedReadNoticeError, 16, 1, name));
+            Session.Errors.Report(new EngineError(DisallowedReadNoticeError, 16, 1, name) { Line = (uint)RequireSource().ErrorLine });
         }
     }
 }

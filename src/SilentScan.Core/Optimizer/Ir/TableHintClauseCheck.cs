@@ -1,7 +1,5 @@
 namespace SilentScan.Core.Optimizer.Ir;
 
-public readonly record struct TableHintClauseError(int Number, int Severity, int State, string Hint, string PresentIn, string ObjectName, string MissingFrom);
-
 public static class TableHintClauseCheck
 {
     public const int HintNotInBothClauses = 8722;
@@ -48,11 +46,11 @@ public static class TableHintClauseCheck
         ("broadcast", 0x1000000000),
     ];
 
-    public static IReadOnlyList<TableHintClauseError> Check(ulong tableClauseFlags, ulong optionClauseFlags, string objectName)
+    public static void Check(ulong tableClauseFlags, ulong optionClauseFlags, string objectName, IEngineErrorSink errors)
     {
+        ArgumentNullException.ThrowIfNull(errors);
         var onlyTable = ~optionClauseFlags & tableClauseFlags;
         var onlyOption = ~tableClauseFlags & optionClauseFlags;
-        var errors = new List<TableHintClauseError>();
         foreach (var (name, mask) in Hints)
         {
             if ((mask & ComparedFlagBits) == 0)
@@ -62,15 +60,13 @@ public static class TableHintClauseCheck
 
             if ((onlyTable & mask) != 0)
             {
-                errors.Add(new TableHintClauseError(HintNotInBothClauses, ErrorSeverity, ErrorState, name, TableClause, objectName, OptionClause));
+                errors.Report(new EngineError(HintNotInBothClauses, ErrorSeverity, ErrorState, name, TableClause, objectName, OptionClause));
             }
 
             if ((onlyOption & mask) != 0)
             {
-                errors.Add(new TableHintClauseError(HintNotInBothClauses, ErrorSeverity, ErrorState, name, OptionClause, objectName, TableClause));
+                errors.Report(new EngineError(HintNotInBothClauses, ErrorSeverity, ErrorState, name, OptionClause, objectName, TableClause));
             }
         }
-
-        return errors;
     }
 }

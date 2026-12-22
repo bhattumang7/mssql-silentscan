@@ -287,12 +287,12 @@ public sealed class IndexRowsetDrop(
             var indexName = table.Name;
             if (record.State < OnlineFilegroupState)
             {
-                host.Raise(new DdlRaisedError(4710, 16, 1, indexName, filegroupName));
+                host.Report(new EngineError(4710, 16, 1, indexName, filegroupName));
             }
 
             if (record.State <= OnlineFilegroupState || (record.Flags & FilegroupBlockedFlag) != 0)
             {
-                host.Raise(new DdlRaisedError(4707, 16, 1, indexName, filegroupName));
+                host.Report(new EngineError(4707, 16, 1, indexName, filegroupName));
             }
 
             return;
@@ -300,12 +300,12 @@ public sealed class IndexRowsetDrop(
 
         if (record.State < OnlineFilegroupState)
         {
-            host.Raise(new DdlRaisedError(1931, 16, 3, filegroupName, null));
+            host.Report(new EngineError(1931, 16, 3, filegroupName, null));
         }
 
         if (record.State <= OnlineFilegroupState || (record.Flags & FilegroupBlockedFlag) != 0)
         {
-            host.Raise(new DdlRaisedError(1924, 16, 2, filegroupName, null));
+            host.Report(new EngineError(1924, 16, 2, filegroupName, null));
         }
     }
 }

@@ -198,7 +198,7 @@ public sealed class ObjectDropTests
         target.NativeModule = new FakeModule(0x80, 3);
         Drop();
         Assert.Equal(
-            [new DdlRaisedError(12331, 16, 101, null, null), new(12331, 16, 101, null, null)],
+            [new EngineError(12331, 16, 101, null, null), new(12331, 16, 101, null, null)],
             host.Rowsets.Errors);
     }
 

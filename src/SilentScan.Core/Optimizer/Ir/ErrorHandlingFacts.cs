@@ -7,13 +7,6 @@ public enum HandlerAnswer
     Raise = 3,
 }
 
-public readonly record struct RaisedError(int Class, int State, int Severity, int Argument)
-{
-    public int Number => (Class * 100) + State;
-}
-
-public readonly record struct PrintedError(int Number, int Severity, int Argument);
-
 public sealed class BatchSource
 {
     private const byte ModeOwner = 2;
@@ -215,7 +208,7 @@ public sealed record CaughtError
 
 public sealed class HandlerTrace
 {
-    public List<PrintedError> Printed { get; } = [];
+    public BindErrors Printed { get; } = new();
 
     public bool? PlansInvalidated { get; set; }
 

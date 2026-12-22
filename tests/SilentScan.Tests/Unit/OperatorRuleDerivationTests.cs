@@ -53,8 +53,15 @@ public sealed class OperatorRuleDerivationTests
         public int CodePageOfCollation(int collationWord) => 1252;
     }
 
-    private sealed class Derivation(RuleOperator expression, params RuleOperand[] operands) : OperatorRuleDerivation(expression, operands)
+    private sealed class Derivation(RuleOperator expression, BindErrors errors, RuleOperand[] operands) : OperatorRuleDerivation(expression, operands, errors)
     {
+        public Derivation(RuleOperator expression, params RuleOperand[] operands)
+            : this(expression, new BindErrors(), operands)
+        {
+        }
+
+        public IReadOnlyList<EngineError> Errors => errors.Raised;
+
         public bool AnsiNulls { get; init; } = true;
 
         public bool AnsiPadding { get; init; } = true;
@@ -180,7 +187,7 @@ public sealed class OperatorRuleDerivationTests
     {
         var derivation = Run(out var result, Equal, Operand(first), Operand(second));
         Assert.Equal(succeeded, result);
-        Assert.Equal([new RuleError(error, 1)], derivation.Errors);
+        Assert.Equal([new EngineError(error, null, 1)], derivation.Errors);
     }
 
     [Fact]
@@ -188,7 +195,7 @@ public sealed class OperatorRuleDerivationTests
     {
         var derivation = new Derivation(Compare(), Operand(0x1f, operatorClass: ScalarClassNo.Constant), Operand(TdsTypeCode.Text));
         Assert.False(derivation.Derive(EqualityFirst, EqualityCount, true));
-        Assert.Equal([new RuleError(306, 1)], derivation.Errors);
+        Assert.Equal([new EngineError(306, null, 1)], derivation.Errors);
         var lenient = new Derivation(Compare(), Operand(0x1f, operatorClass: ScalarClassNo.Constant), Operand(TdsTypeCode.Text)) { AnsiNulls = false };
         Assert.True(lenient.Derive(EqualityFirst, EqualityCount, true));
     }
@@ -198,7 +205,7 @@ public sealed class OperatorRuleDerivationTests
     {
         var derivation = new Derivation(Compare(), Operand(TdsTypeCode.VarChar, collation: 5), Operand(TdsTypeCode.VarChar, collation: 6));
         Assert.False(derivation.Derive(EqualityFirst, EqualityCount, true));
-        Assert.Equal([new RuleError(468, 9)], derivation.Errors);
+        Assert.Equal([new EngineError(468, null, 9)], derivation.Errors);
     }
 
     [Fact]
@@ -230,7 +237,7 @@ public sealed class OperatorRuleDerivationTests
         var encrypted = Operand(xvt) with { Type = TypeInfoConstruction.Init(xvt) with { Flags = flags } };
         var derivation = new Derivation(Compare(), encrypted, encrypted);
         Assert.False(derivation.Derive(ComparisonFirst, 0, false));
-        Assert.Equal(raises ? [new RuleError(33276, 3)] : [], derivation.Errors);
+        Assert.Equal(raises ? [new EngineError(33276, null, 3)] : [], derivation.Errors);
     }
 
     [Fact]
@@ -295,7 +302,7 @@ public sealed class OperatorRuleDerivationTests
         var derivation = new Derivation(new RuleOperator(operatorClass, 0, intrinsic, 1), Operand(xvt)) { Question = question };
         var score = 0;
         Assert.Equal(4, derivation.Matches(0x9f, ref score));
-        Assert.Equal(error == 0 ? [] : [new RuleError(error, state)], derivation.Errors);
+        Assert.Equal(error == 0 ? [] : [new EngineError(error, null, state)], derivation.Errors);
     }
 
     [Theory]
@@ -310,7 +317,7 @@ public sealed class OperatorRuleDerivationTests
         var derivation = new Derivation(new RuleOperator(operatorClass, 0, intrinsic, 1), Vector(0, 3)) { Question = question };
         var score = 0;
         derivation.Matches(0x9f, ref score);
-        Assert.Equal(refused ? [new RuleError(8116, 6)] : [], derivation.Errors);
+        Assert.Equal(refused ? [new EngineError(8116, null, 6)] : [], derivation.Errors);
     }
 
     [Theory]

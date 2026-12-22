@@ -128,13 +128,6 @@ public readonly record struct ColumnQualifier(uint Flags, uint Word4, ObjectName
         this with { Flags = ObjectIdKind, Name = null, Word8 = databaseId, WordC = objectId, Word10 = number };
 }
 
-public readonly record struct LookupError(int Line, int Number, int Severity, int State, string? Argument);
-
-public interface ILookupErrorSink
-{
-    void Raise(LookupError failure);
-}
-
 public sealed class LookupResult
 {
     public const byte AmbiguousAttributeTypeBit = 2;

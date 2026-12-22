@@ -2,13 +2,11 @@ using SilentScan.Core.Rules;
 
 namespace SilentScan.Core.Optimizer.Ir;
 
-public interface ICastCheckEnvironment
+public interface ICastCheckEnvironment : ICodePages
 {
     bool AreUdtsEquivalent(TypeInfo source, TypeInfo target);
 
     int VectorDimensionCapacity(TypeInfo vector);
-
-    int CodePageOfCollation(int collationWord);
 }
 
 public enum CastCheckError

@@ -116,8 +116,8 @@ public sealed class NameLookupScope
         }
 
         var number = Kind == NameSpaceFreeKind ? AmbiguousOuterError : InvalidOuterError;
-        Session.Errors.Raise(new LookupError(0, number, 15, 1, name));
-        Session.Errors.Raise(new LookupError(0, AmbiguousOuterError, 25, 1, name));
+        Session.Errors.Report(new EngineError(number, 15, 1, name) { Line = 0 });
+        Session.Errors.Report(new EngineError(AmbiguousOuterError, 25, 1, name) { Line = 0 });
         return status;
     }
 

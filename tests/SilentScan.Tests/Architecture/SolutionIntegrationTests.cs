@@ -10,7 +10,7 @@ public sealed partial class SolutionIntegrationTests
     private static readonly Lazy<SourceMap> Sources = new(() => SourceMap.Load(SourceRoot()));
 
     [Fact]
-    public void Every_optimizer_file_is_reached_from_the_scanner() =>
+    public void Every_core_file_is_reached_from_the_program() =>
         AssertMatchesBaseline("file ", Sources.Value.UnreachedFiles());
 
     [Fact]
@@ -25,7 +25,7 @@ public sealed partial class SolutionIntegrationTests
             .ToHashSet(StringComparer.Ordinal);
         var added = actual.Where(name => !allowed.Contains(name)).Order(StringComparer.Ordinal).ToList();
         var settled = allowed.Where(name => !actual.Contains(name)).Order(StringComparer.Ordinal).ToList();
-        Assert.True(added.Count == 0, $"Not connected to the scanner: {string.Join(", ", added)}");
+        Assert.True(added.Count == 0, $"Not connected to the program: {string.Join(", ", added)}");
         Assert.True(settled.Count == 0, $"Now connected, remove from {BaselineName}: {string.Join(", ", settled)}");
     }
 
@@ -38,13 +38,23 @@ public sealed partial class SolutionIntegrationTests
     [GeneratedRegex(@"^(?:public|internal) (?<modifiers>(?:static |sealed |abstract |readonly |partial )*)(?<kind>class|record struct|record|struct|interface|enum) (?<name>\w+)", RegexOptions.Multiline | RegexOptions.ExplicitCapture)]
     private static partial Regex Declaration();
 
+    [GeneratedRegex(@"static [\w<>\[\]?,. ]+ (?<name>\w+)(?:<[^>]*>)?\(\s*this ", RegexOptions.ExplicitCapture)]
+    private static partial Regex Extension();
+
     [GeneratedRegex(@"\w+")]
     private static partial Regex Word();
 
     [GeneratedRegex(@"(?:class|record|struct|interface) \w+[^{;:]*:(?<bases>[^{;]*)", RegexOptions.ExplicitCapture)]
     private static partial Regex Inheritance();
 
-    private sealed record SourceFile(string Name, bool InOptimizer, HashSet<string> Words, HashSet<string> Bases);
+    private sealed record SourceFile(string Name, HashSet<string> Words, HashSet<string> Bases)
+    {
+        public bool IsProgram => Name == "SilentScan.Cli/Program.cs";
+
+        public bool InCore => Name.StartsWith("SilentScan.Core/", StringComparison.Ordinal);
+
+        public bool InOptimizer => Name.Contains("/Optimizer/", StringComparison.Ordinal);
+    }
 
     private sealed record DeclaredType(string Name, SourceFile File, bool IsAbstraction);
 
@@ -64,12 +74,10 @@ public sealed partial class SolutionIntegrationTests
 
                 var text = File.ReadAllText(path);
                 var bases = Inheritance().Matches(text).SelectMany(match => Words(match.Groups["bases"].Value));
-                var file = new SourceFile(name, name.Contains("/Optimizer/", StringComparison.Ordinal), Words(text).ToHashSet(StringComparer.Ordinal), bases.ToHashSet(StringComparer.Ordinal));
+                var file = new SourceFile(name, Words(text).ToHashSet(StringComparer.Ordinal), bases.ToHashSet(StringComparer.Ordinal));
                 files.Add(file);
-                if (file.InOptimizer)
-                {
-                    types.AddRange(Declaration().Matches(text).Select(match => new DeclaredType(match.Groups["name"].Value, file, IsAbstract(match))));
-                }
+                types.AddRange(Declaration().Matches(text).Select(match => new DeclaredType(match.Groups["name"].Value, file, file.InOptimizer && IsAbstract(match))));
+                types.AddRange(Extension().Matches(text).Select(match => new DeclaredType(match.Groups["name"].Value, file, false)));
             }
 
             return new SourceMap(files, types);
@@ -78,7 +86,7 @@ public sealed partial class SolutionIntegrationTests
         public List<string> UnreachedFiles()
         {
             var owners = types.ToLookup(type => type.Name, type => type.File, StringComparer.Ordinal);
-            var reached = files.Where(file => !file.InOptimizer).ToHashSet();
+            var reached = files.Where(file => file.IsProgram).ToHashSet();
             var pending = new Queue<SourceFile>(reached);
             while (pending.TryDequeue(out var file))
             {
@@ -88,7 +96,7 @@ public sealed partial class SolutionIntegrationTests
                 }
             }
 
-            return files.Where(file => !reached.Contains(file)).Select(file => file.Name).ToList();
+            return files.Where(file => file.InCore && !reached.Contains(file)).Select(file => file.Name).ToList();
         }
 
         public List<string> UnimplementedAbstractions()

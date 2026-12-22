@@ -11,9 +11,7 @@ public sealed class GroupingBindScope
     public byte Byte70 { get; init; }
 }
 
-public readonly record struct GroupingError(int Number, int Severity, int State, uint Line, string ObjectName, string ColumnName);
-
-public interface IGroupingEnvironment
+public interface IGroupingEnvironment : IEngineErrorSink
 {
     bool UdfInliningGroupByFixActive { get; }
 
@@ -30,8 +28,6 @@ public interface IGroupingEnvironment
     bool ChecksGroupingBelow(BoundOperator child);
 
     string ObjectNameOf(ValueReference reference);
-
-    void Report(GroupingError finding);
 }
 
 public static class GroupingChecks
@@ -113,13 +109,10 @@ public static class GroupingChecks
             SelectClause => SelectListError,
             _ => OrderError,
         };
-        environment.Report(new GroupingError(
-            number,
-            ErrorSeverity,
-            ErrorState,
-            expression.Operator.LineNumber,
-            environment.ObjectNameOf(reference),
-            reference.Name));
+        environment.Report(new EngineError(number, ErrorSeverity, ErrorState, environment.ObjectNameOf(reference), reference.Name)
+        {
+            Line = expression.Operator.LineNumber,
+        });
     }
 
     public static ValueReference? FindGroupingExpression(GroupingBindScope scope, BoundExpression expression, IGroupingEnvironment environment)

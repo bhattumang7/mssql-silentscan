@@ -7,8 +7,7 @@ public sealed record RecursiveColumn(int Id, string Name, int DefaultCollation, 
 public sealed record RecursiveColumnSet(
     IReadOnlyList<ValueReference> Anchor,
     IReadOnlyList<RecursiveColumn> Recursive,
-    IReadOnlyList<RecursiveColumn> Working,
-    IReadOnlyList<TableBindError> Errors);
+    IReadOnlyList<RecursiveColumn> Working);
 
 public static class RecursiveColumnBinding
 {
@@ -28,21 +27,22 @@ public static class RecursiveColumnBinding
         IReadOnlyList<ValueReference> anchorColumns,
         Func<bool> queryHasErrors,
         Func<int> defaultCollation,
+        IEngineErrorSink errors,
         ref int columnCounter)
     {
+        ArgumentNullException.ThrowIfNull(errors);
         ArgumentNullException.ThrowIfNull(anchorColumns);
         ArgumentNullException.ThrowIfNull(queryHasErrors);
         ArgumentNullException.ThrowIfNull(defaultCollation);
         var anchor = new List<ValueReference>();
         var recursive = new List<RecursiveColumn>();
         var working = new List<RecursiveColumn>();
-        var errors = new List<TableBindError>();
         foreach (var column in anchorColumns)
         {
             anchor.Add(column);
             if (!queryHasErrors() && column.TypeDescriptor.TypeCode == UnresolvedTypeCode)
             {
-                errors.Add(new TableBindError(UntypedAnchorColumn, 16, 11));
+                errors.Report(new EngineError(UntypedAnchorColumn, 16, 11));
             }
 
             if (column.TypeDescriptor.TypeCode == NullTypeCode && column.AcceptsAssignedType)
@@ -57,7 +57,7 @@ public static class RecursiveColumnBinding
             working.Add(Create(column, type, collation, defaultCollation(), ref columnCounter));
         }
 
-        return new RecursiveColumnSet(anchor, recursive, working, errors);
+        return new RecursiveColumnSet(anchor, recursive, working);
     }
 
     private static RecursiveColumn Create(ValueReference column, ColumnTypeDescriptor type, int collation, int defaultCollation, ref int counter)

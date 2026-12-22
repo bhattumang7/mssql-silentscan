@@ -136,7 +136,7 @@ public sealed class BinderLevelAndMatchTests
 
     private sealed class Matching : IExpressionMatchEnvironment
     {
-        public long AvailableStackBytes { get; init; } = 0x18000;
+        public ulong AvailableStackBytes { get; init; } = 0x18000;
 
         public bool Operators { get; init; } = true;
 
@@ -144,7 +144,7 @@ public sealed class BinderLevelAndMatchTests
 
         public List<int> Errors { get; } = [];
 
-        public void ReportError(int errorNumber) => Errors.Add(errorNumber);
+        public void Report(EngineError raised) => Errors.Add(raised.Number);
 
         public bool MatchesAnyTree(BoundOperator pattern) => ((Node)pattern).AnyTree;
 

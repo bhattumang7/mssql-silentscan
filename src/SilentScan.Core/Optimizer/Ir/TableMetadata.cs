@@ -74,11 +74,11 @@ public abstract class ValueReferenceMap
     {
         if (State == FirstRestrictedState)
         {
-            errors.ReportError(FirstRestrictedContextError);
+            errors.Report(new EngineError(FirstRestrictedContextError));
         }
         else if (State == SecondRestrictedState)
         {
-            errors.ReportError(SecondRestrictedContextError);
+            errors.Report(new EngineError(SecondRestrictedContextError));
         }
     }
 }

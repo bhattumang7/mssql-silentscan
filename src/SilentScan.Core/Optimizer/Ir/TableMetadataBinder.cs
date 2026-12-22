@@ -93,12 +93,12 @@ public abstract class TableMetadataBinder
 
     protected abstract void RegisterTable(QueryBindState query, TableBinding table);
 
-    public IReadOnlyList<TableBindError> Bind(TableBinding table, QueryBindState query, TableBindSession session)
+    public void Bind(TableBinding table, QueryBindState query, TableBindSession session, IEngineErrorSink errors)
     {
         ArgumentNullException.ThrowIfNull(table);
         ArgumentNullException.ThrowIfNull(query);
         ArgumentNullException.ThrowIfNull(session);
-        var errors = new List<TableBindError>();
+        ArgumentNullException.ThrowIfNull(errors);
         CheckTempName(table, session, errors);
         if (session.InTrigger && !session.InExtendedTrigger)
         {
@@ -112,7 +112,7 @@ public abstract class TableMetadataBinder
 
         if (!PartialBind(table, query))
         {
-            errors.Add(new TableBindError(
+            errors.Report(new EngineError(
                 table.IsBoundViaSynonym ? SynonymTargetInvalid : ObjectNotFound,
                 FatalSeverity,
                 BadTableState));
@@ -127,7 +127,7 @@ public abstract class TableMetadataBinder
 
         if ((query.ReferenceFlags & ColumnstoreQueryFlag) != 0 && HasClusteredColumnstoreIndex(table))
         {
-            errors.Add(new TableBindError(ColumnstoreUnsupported, ErrorSeverity, 1));
+            errors.Report(new EngineError(ColumnstoreUnsupported, ErrorSeverity, 1));
         }
 
         if (table.HasStreamingSource)
@@ -139,7 +139,7 @@ public abstract class TableMetadataBinder
             }
 
             RegisterTable(query, table);
-            return errors;
+            return;
         }
 
         CheckTableRestrictions(table, query, session, errors);
@@ -151,7 +151,6 @@ public abstract class TableMetadataBinder
         }
 
         RegisterTable(query, table);
-        return errors;
     }
 
     public static bool IsLocalTempName(string name)
@@ -187,7 +186,7 @@ public abstract class TableMetadataBinder
         }
     }
 
-    private void CheckTempName(TableBinding table, TableBindSession session, List<TableBindError> errors)
+    private void CheckTempName(TableBinding table, TableBindSession session, IEngineErrorSink errors)
     {
         if (session.DmlTargetName is null || table.ReferenceName is not { } name || !IsLocalTempName(name.Text))
         {
@@ -196,12 +195,12 @@ public abstract class TableMetadataBinder
 
         if (CollationEquals(session.DmlTargetName, name.Text))
         {
-            errors.Add(new TableBindError(TempNameIsDmlTarget, ErrorSeverity, 1));
-            errors.Add(new TableBindError(TempNameIsDmlTarget, FatalSeverity, 1));
+            errors.Report(new EngineError(TempNameIsDmlTarget, ErrorSeverity, 1));
+            errors.Report(new EngineError(TempNameIsDmlTarget, FatalSeverity, 1));
         }
     }
 
-    private void BindTriggerReference(TableBinding table, QueryBindState query, TableBindSession session, List<TableBindError> errors)
+    private void BindTriggerReference(TableBinding table, QueryBindState query, TableBindSession session, IEngineErrorSink errors)
     {
         if (table.ReferenceName is not { PartCount: 1 } name)
         {
@@ -229,26 +228,26 @@ public abstract class TableMetadataBinder
 
         if (table.InsertExecTarget)
         {
-            errors.Add(new TableBindError(TriggerTableIsInsertTarget, ErrorSeverity, 1));
-            errors.Add(new TableBindError(TriggerTableIsInsertTarget, FatalSeverity, 1));
+            errors.Report(new EngineError(TriggerTableIsInsertTarget, ErrorSeverity, 1));
+            errors.Report(new EngineError(TriggerTableIsInsertTarget, FatalSeverity, 1));
         }
 
         BindTriggerDeltaTable(table, query);
     }
 
-    private void CheckTableRestrictions(TableBinding table, QueryBindState query, TableBindSession session, List<TableBindError> errors)
+    private void CheckTableRestrictions(TableBinding table, QueryBindState query, TableBindSession session, IEngineErrorSink errors)
     {
         if ((table.ScopeDeclared || table.InternalRowset || table.IsTableFunction)
             && (table.Hints is null || (table.Hints.EffectiveFlags & NoLockBit) == 0)
             && !LockHintChecks.TryAdd(table, RequiredLockHints, 0))
         {
-            errors.Add(new TableBindError(LockHintsRefused, ErrorSeverity, 1));
-            errors.Add(new TableBindError(LockHintsRefused, FatalSeverity, 1));
+            errors.Report(new EngineError(LockHintsRefused, ErrorSeverity, 1));
+            errors.Report(new EngineError(LockHintsRefused, FatalSeverity, 1));
         }
 
         if (table.IsTemporalHistory)
         {
-            errors.AddRange(LockHintChecks.CheckHistoryTable(table, null, FindCurrentTable, out _));
+            LockHintChecks.CheckHistoryTable(table, null, FindCurrentTable, errors, out _);
         }
 
         if (table.TypeCode == TableObjectKinds.ExternalTable
@@ -256,7 +255,7 @@ public abstract class TableMetadataBinder
             && (hints.EffectiveFlags != 0 || hints.IndexHintWord != 0)
             && !session.IsStatisticsQuery)
         {
-            errors.Add(new TableBindError(HintOnExternalTable, ErrorSeverity, 1));
+            errors.Report(new EngineError(HintOnExternalTable, ErrorSeverity, 1));
         }
 
         if (table.IsLedgerTable || table.IsLedgerHistoryTable)

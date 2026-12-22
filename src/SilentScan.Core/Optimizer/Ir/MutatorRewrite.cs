@@ -1,12 +1,8 @@
 namespace SilentScan.Core.Optimizer.Ir;
 
-public interface IAssignmentBuildEnvironment : ICopyEnvironment
+public interface IAssignmentBuildEnvironment : ICopyEnvironment, ILineContextSource
 {
-    LineNumberContext LineContext { get; }
-
     BoundExpression BuildArithmetic(object arena, BoundExpression target, BoundExpression source, int arithmeticOperator, int lineNumber);
-
-    void ReportCompoundAssignmentError(int errorNumber, string? operatorText, int lineNumber);
 }
 
 public interface IMutatorRewriteEnvironment : IAssignmentBuildEnvironment, IAssignmentTypingEnvironment;
@@ -85,7 +81,7 @@ public static class MutatorRewrite
             if (source.Operator.ClassNo == DefaultValueClassNo)
             {
                 var text = (uint)arithmeticOperator < (uint)CompoundOperatorTexts.Length ? CompoundOperatorTexts[arithmeticOperator] : null;
-                environment.ReportCompoundAssignmentError(CompoundAssignmentOfDefaultError, text, lineNumber);
+                environment.Report(new EngineError(CompoundAssignmentOfDefaultError, null, null, text) { Line = unchecked((uint)lineNumber) });
                 return null;
             }
 

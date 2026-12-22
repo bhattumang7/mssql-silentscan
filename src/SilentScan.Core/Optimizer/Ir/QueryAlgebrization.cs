@@ -348,5 +348,5 @@ public static class QueryAlgebrization
     }
 
     private static void RaiseStackOverflow(IQueryAlgebrizationEnvironment environment) =>
-        environment.ReportError(StackOverflowError);
+        environment.Report(new EngineError(StackOverflowError));
 }

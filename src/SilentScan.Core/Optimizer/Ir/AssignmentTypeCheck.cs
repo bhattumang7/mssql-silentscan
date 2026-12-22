@@ -1,9 +1,7 @@
 namespace SilentScan.Core.Optimizer.Ir;
 
-public interface IAssignmentEnvironment : IImplicitConversionEnvironment, ISafeConversionEnvironment
+public interface IAssignmentEnvironment : IImplicitConversionEnvironment, ISafeConversionEnvironment, IConversionNeedEnvironment
 {
-    bool CollectionsEqual(TypeInfo first, TypeInfo second);
-
     bool CharacterCollationsDiffer(TypeInfo first, TypeInfo second);
 }
 

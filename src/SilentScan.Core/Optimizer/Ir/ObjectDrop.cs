@@ -271,7 +271,7 @@ public sealed class ObjectDrop(ObjectDropHost host, ObjectDropSwitches switches,
     {
         if (!host.StatementAllowsNativeDrop)
         {
-            host.RowsetHost.Raise(new DdlRaisedError(12331, 16, 101, null, null));
+            host.RowsetHost.Report(new EngineError(12331, 16, 101, null, null));
         }
     }
 

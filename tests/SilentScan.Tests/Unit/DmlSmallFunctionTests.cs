@@ -4,13 +4,6 @@ namespace SilentScan.Tests.Unit;
 
 public sealed class DmlSmallFunctionTests
 {
-    private sealed class Errors : IDisallowedOutputErrorSink
-    {
-        public DisallowedOutputError Last { get; private set; }
-
-        public void ReportDisallowedOutput(DisallowedOutputError failure) => Last = failure;
-    }
-
     private sealed class Negating : IArithmeticBuildEnvironment
     {
         public int Negated { get; private set; }
@@ -19,7 +12,7 @@ public sealed class DmlSmallFunctionTests
 
         public void NegateConstant(BoundOperator constant) => Negated++;
 
-        public void ReportError(int errorNumber)
+        public void Report(EngineError raised)
         {
         }
 
@@ -50,9 +43,9 @@ public sealed class DmlSmallFunctionTests
     [InlineData(1, 1, null)]
     public void DisallowedOutputNamesPseudoTable(byte nameOnly, byte inserted, string? pseudo)
     {
-        var errors = new Errors();
+        var errors = new BindErrors();
         new DisallowedOutputReference { MajorNumber = 1, MinorNumber = 2, Name = "n", NameOnlyByte = nameOnly, InsertedByte = inserted }.Raise(9, errors);
-        Assert.Equal(new DisallowedOutputError(102, 16, 1, 9, pseudo, "n"), errors.Last);
+        Assert.Equal(new EngineError(102, 16, 1, pseudo, "n") { Line = 9 }, Assert.Single(errors.Raised));
     }
 
     [Theory]

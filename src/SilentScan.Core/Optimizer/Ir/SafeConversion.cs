@@ -2,11 +2,9 @@ using SilentScan.Core.Rules;
 
 namespace SilentScan.Core.Optimizer.Ir;
 
-public interface ISafeConversionEnvironment
+public interface ISafeConversionEnvironment : ICodePages
 {
     bool UsesCorrectDateTimeConversion { get; }
-
-    int CodePageOfCollation(int collationWord);
 }
 
 public static class SafeConversion

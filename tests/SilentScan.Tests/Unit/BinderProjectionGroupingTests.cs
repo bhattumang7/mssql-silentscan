@@ -201,7 +201,7 @@ public sealed class BinderProjectionGroupingTests
 
         public bool Below { get; init; }
 
-        public List<GroupingError> Errors { get; } = [];
+        public List<EngineError> Errors { get; } = [];
 
         public GroupingBindScope? ScopeOf(ValueReference reference) => Scope;
 
@@ -215,7 +215,7 @@ public sealed class BinderProjectionGroupingTests
 
         public string ObjectNameOf(ValueReference reference) => "t";
 
-        public void Report(GroupingError error) => Errors.Add(error);
+        public void Report(EngineError raised) => Errors.Add(raised);
     }
 
     private static GroupingBindScope Scope(int kind) => new()
@@ -247,7 +247,7 @@ public sealed class BinderProjectionGroupingTests
         Assert.Equal(number, environment.Errors.Count == 0 ? null : environment.Errors[0].Number);
         if (number is { } expected)
         {
-            Assert.Equal(new GroupingError(expected, 16, 1, 4, "t", "c"), environment.Errors[0]);
+            Assert.Equal(new EngineError(expected, 16, 1, "t", "c") { Line = 4 }, environment.Errors[0]);
         }
     }
 

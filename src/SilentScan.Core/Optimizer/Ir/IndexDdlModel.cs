@@ -1,7 +1,5 @@
 namespace SilentScan.Core.Optimizer.Ir;
 
-public readonly record struct DdlRaisedError(int Number, int Severity, int State, string? First, string? Second);
-
 public readonly record struct RowsetTransactionStamp(ulong Low, ulong High);
 
 public readonly record struct FilegroupRecord(int State, byte Flags);
@@ -83,7 +81,7 @@ public interface IDdlIndex
     void SetState(uint state, int argument, bool notDisabled, bool force);
 }
 
-public abstract class IndexDdlHost
+public abstract class IndexDdlHost : IEngineErrorSink
 {
     public abstract uint SchemeFilegroup(uint schemeId, uint partition);
 
@@ -99,7 +97,7 @@ public abstract class IndexDdlHost
 
     public abstract uint PhysicalDatabaseId { get; }
 
-    public abstract void Raise(DdlRaisedError raised);
+    public abstract void Report(EngineError raised);
 
     public abstract void DropRowsets(
         RowsetTransactionStamp stamp,

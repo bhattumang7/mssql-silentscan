@@ -5,10 +5,8 @@ public interface IScopeStampTarget
     void Stamp(object? scope);
 }
 
-public interface IScalarTreeEntryEnvironment : IEngineErrorSink
+public interface IScalarTreeEntryEnvironment : IEngineErrorSink, IStackBudget
 {
-    ulong AvailableStackBytes { get; }
-
     object? CurrentScope { get; }
 
     BoundExpression BindOperator(BoundExpression expr, int mode);
@@ -28,7 +26,7 @@ public static class ScalarTreeEntry
         ArgumentNullException.ThrowIfNull(environment);
         if (environment.AvailableStackBytes < RequiredStackBytes)
         {
-            environment.ReportError(ExpressionCopier.StackExhaustedError);
+            environment.Report(new EngineError(ExpressionCopier.StackExhaustedError));
         }
 
         var bound = environment.BindOperator(expr, mode);

@@ -77,7 +77,7 @@ internal sealed class FakeDdlHost(List<string> log) : IndexDdlHost
 
     public Dictionary<uint, uint[]> Schemes { get; } = [];
 
-    public List<DdlRaisedError> Errors { get; } = [];
+    public List<EngineError> Errors { get; } = [];
 
     public List<RowsetSpecificInfo> Infos { get; } = [];
 
@@ -99,7 +99,7 @@ internal sealed class FakeDdlHost(List<string> log) : IndexDdlHost
 
     public override string DataSpaceName(uint dataSpaceId) => dataSpaceId.ToString(CultureInfo.InvariantCulture);
 
-    public override void Raise(DdlRaisedError raised) => Errors.Add(raised);
+    public override void Report(EngineError raised) => Errors.Add(raised);
 
     public override void DropRowsets(RowsetTransactionStamp stamp, IDdlIndex index, uint partition, int dropMode, IDdlIndex? replacement, bool flagged) =>
         log.Add($"drop {partition} opt {dropMode} stamp {stamp.Low} repl {replacement is not null} flag {flagged}");
@@ -203,7 +203,7 @@ public sealed class IndexRowsetDropTests
         Drop().CheckDataSpace(1, true, 0, 0);
         Drop().CheckDataSpace(1, false, 0, 0);
         Assert.Equal(
-            [new DdlRaisedError(4710, 16, 1, "t", "1"), new(4707, 16, 1, "t", "1"), new(1931, 16, 3, "1", null), new(1924, 16, 2, "1", null)],
+            [new EngineError(4710, 16, 1, "t", "1"), new(4707, 16, 1, "t", "1"), new(1931, 16, 3, "1", null), new(1924, 16, 2, "1", null)],
             host.Errors);
     }
 

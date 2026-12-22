@@ -69,10 +69,14 @@ public class TableMetadataBinderTests
 
     private static TableBinding Table(ushort type = TableObjectKinds.UserTable) => new() { TypeCode = type };
 
-    private static int[] Numbers(IReadOnlyList<TableBindError> errors) => [.. errors.Select(e => e.Number)];
+    private static int[] Numbers(IReadOnlyList<EngineError> errors) => [.. errors.Select(e => e.Number)];
 
-    private static IReadOnlyList<TableBindError> Run(Binder binder, TableBinding table, TableBindSession? session = null, QueryBindState? query = null) =>
-        binder.Bind(table, query ?? new QueryBindState(), session ?? new TableBindSession());
+    private static IReadOnlyList<EngineError> Run(Binder binder, TableBinding table, TableBindSession? session = null, QueryBindState? query = null)
+    {
+        var errors = new BindErrors();
+        binder.Bind(table, query ?? new QueryBindState(), session ?? new TableBindSession(), errors);
+        return errors.Raised;
+    }
 
     [Theory]
     [InlineData("#a", "#a", 2)]
@@ -89,7 +93,7 @@ public class TableMetadataBinderTests
         Assert.Equal(count, errors.Count);
         if (count == 2)
         {
-            Assert.Equal([new TableBindError(2770, 16, 1), new TableBindError(2770, 25, 1)], errors);
+            Assert.Equal([new EngineError(2770, 16, 1), new EngineError(2770, 25, 1)], errors);
         }
     }
 
@@ -148,7 +152,7 @@ public class TableMetadataBinderTests
         table.ReferenceName = new BindName("deleted", 1);
         table.InsertExecTarget = true;
         var errors = Run(new Binder(), table, new TableBindSession { InTrigger = true });
-        Assert.Equal([new TableBindError(286, 16, 1), new TableBindError(286, 25, 1)], errors);
+        Assert.Equal([new EngineError(286, 16, 1), new EngineError(286, 25, 1)], errors);
     }
 
     [Theory]
@@ -177,7 +181,7 @@ public class TableMetadataBinderTests
         }
 
         var errors = Run(new Binder { Partial = false }, table);
-        Assert.Equal(new TableBindError(number, 25, 0xdc), errors[0]);
+        Assert.Equal(new EngineError(number, 25, 0xdc), errors[0]);
     }
 
     [Fact]
@@ -366,6 +370,13 @@ public class TableMetadataBinderTests
 
 public class LockHintChecksTests
 {
+    private static IReadOnlyList<EngineError> History(TableBinding table, TableBinding? source, Func<ICatalogAccess, uint, uint, ICatalogObject?> find, out bool? memoryOptimized)
+    {
+        var errors = new BindErrors();
+        LockHintChecks.CheckHistoryTable(table, source, find, errors, out memoryOptimized);
+        return errors.Raised;
+    }
+
     [Theory]
     [InlineData(1ul, 4ul, false)]
     [InlineData(0x10ul, 0x40ul, false)]
@@ -403,7 +414,7 @@ public class LockHintChecksTests
     public void HistoryHints(ulong parsed, bool eligible, byte attribute, int count)
     {
         var table = new TableBinding { Access = new FakeAccess(), Hints = new TableHintState { ParsedFlags = parsed } };
-        var errors = LockHintChecks.CheckHistoryTable(table, null, (_, _, _) => Current(eligible, attribute), out var flag);
+        var errors = History(table, null, (_, _, _) => Current(eligible, attribute), out var flag);
         Assert.Equal(count, errors.Count);
         Assert.Equal(eligible ? attribute == 4 : null, flag);
     }
@@ -412,10 +423,10 @@ public class LockHintChecksTests
     public void HistoryLookupFailuresAndAccessSource()
     {
         var source = new TableBinding { Access = new FakeAccess(), Hints = new TableHintState { ParsedFlags = 1 } };
-        Assert.Empty(LockHintChecks.CheckHistoryTable(new TableBinding(), source, (_, _, _) => null, out _));
-        var errors = LockHintChecks.CheckHistoryTable(new TableBinding(), source, (_, _, _) => Current(true, 4), out _);
-        Assert.Equal(new TableBindError(13761, 16, 1), Assert.Single(errors));
-        Assert.Throws<InvalidOperationException>(() => LockHintChecks.CheckHistoryTable(new TableBinding(), null, (_, _, _) => null, out _));
-        Assert.Throws<InvalidOperationException>(() => LockHintChecks.CheckHistoryTable(source, null, (_, _, _) => new FakeObject { Relation = null }, out _));
+        Assert.Empty(History(new TableBinding(), source, (_, _, _) => null, out _));
+        var errors = History(new TableBinding(), source, (_, _, _) => Current(true, 4), out _);
+        Assert.Equal(new EngineError(13761, 16, 1), Assert.Single(errors));
+        Assert.Throws<InvalidOperationException>(() => History(new TableBinding(), null, (_, _, _) => null, out _));
+        Assert.Throws<InvalidOperationException>(() => History(source, null, (_, _, _) => new FakeObject { Relation = null }, out _));
     }
 }

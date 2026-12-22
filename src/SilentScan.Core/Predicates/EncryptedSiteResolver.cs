@@ -12,14 +12,14 @@ internal static class EncryptedSiteResolver
 
     private const string NegatedLikeNotAttributed = "negated-like-is-not-a-seek-position";
 
-    public static void Apply(List<TypedPredicateFinding> findings, IReadOnlyList<EncryptedSite> sites, StatementParameterization parameterization)
+    public static void Apply(List<TypedPredicateFinding> findings, IReadOnlyList<EncryptedSite> sites, StatementParameterization parameterization, BindSession session)
     {
         var batches = new Dictionary<int, List<(EncryptedSite Site, StatementPlacement Placement)>>();
         foreach (var site in sites)
         {
             if (!parameterization.TryGet(site.Node, out var placement))
             {
-                ApplyAlone(findings, site);
+                ApplyAlone(findings, site, session);
                 continue;
             }
 
@@ -33,11 +33,11 @@ internal static class EncryptedSiteResolver
 
         foreach (var members in batches.Values)
         {
-            ApplyBatch(findings, members);
+            ApplyBatch(findings, members, session);
         }
     }
 
-    private static void ApplyAlone(List<TypedPredicateFinding> findings, EncryptedSite site)
+    private static void ApplyAlone(List<TypedPredicateFinding> findings, EncryptedSite site, BindSession session)
     {
         if (site.Operands is not { } operands || site.OtherIsLiteral)
         {
@@ -46,7 +46,7 @@ internal static class EncryptedSiteResolver
         }
 
         var statement = new BatchStatement(false, [Comparison(operands, ComparedValueSource.Variable)]);
-        var errors = EncryptedComparisonBatch.Evaluate([statement], EncryptedColumnVerdict.Environment);
+        var errors = EncryptedComparisonBatch.Evaluate([statement], session);
         if (errors.Count > 0)
         {
             Replace(findings, site, Verdict.OperandClash, errors[0].Number, null);
@@ -57,7 +57,7 @@ internal static class EncryptedSiteResolver
         }
     }
 
-    private static void ApplyBatch(List<TypedPredicateFinding> findings, List<(EncryptedSite Site, StatementPlacement Placement)> members)
+    private static void ApplyBatch(List<TypedPredicateFinding> findings, List<(EncryptedSite Site, StatementPlacement Placement)> members, BindSession session)
     {
         if (members.Any(member => member.Site.Operands is null || member.Placement.Outcome == ParameterizationOutcome.NotModelled))
         {
@@ -80,7 +80,7 @@ internal static class EncryptedSiteResolver
             perStatement.Add(inStatement);
         }
 
-        var errors = EncryptedComparisonBatch.Evaluate(statements, EncryptedColumnVerdict.Environment);
+        var errors = EncryptedComparisonBatch.Evaluate(statements, session);
         foreach (var error in errors)
         {
             var (site, _) = perStatement[error.Statement][error.Comparison];

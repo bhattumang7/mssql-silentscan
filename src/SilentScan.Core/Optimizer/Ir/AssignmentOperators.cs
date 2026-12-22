@@ -146,7 +146,7 @@ public sealed class AssignOperator : BoundOperator
         var plan = ImplicitCastInsertion.Plan(sourceOperator.Type, sourceOperator.Coercibility, castTarget, raise, exact, false, environment);
         if (plan.ErrorNumber != 0)
         {
-            environment.ReportError(plan.ErrorNumber);
+            environment.Report(new EngineError(plan.ErrorNumber));
         }
 
         if (plan.Outcome == CastOutcome.Refused)

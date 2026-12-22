@@ -22,7 +22,7 @@ public abstract class ColumnLookupSession
         TableObjectKinds.InternalTable,
     ];
 
-    public required ILookupErrorSink Errors { get; init; }
+    public required IEngineErrorSink Errors { get; init; }
 
     public required IEqualityComparer<string> CurrentDatabaseNames { get; init; }
 
@@ -88,7 +88,7 @@ public abstract class ColumnLookupSession
 
             if (name.Length(2) == 0 || name.Length(1) == 0)
             {
-                Errors.Raise(new LookupError(0, InvalidServerQualifierError, 16, 1, LocalServerLabel));
+                Errors.Report(new EngineError(InvalidServerQualifierError, 16, 1, LocalServerLabel) { Line = 0 });
             }
 
             lookedUp = name with { Server = null };

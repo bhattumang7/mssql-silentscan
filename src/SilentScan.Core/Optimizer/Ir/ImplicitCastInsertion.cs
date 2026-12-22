@@ -2,10 +2,8 @@ using SilentScan.Core.Rules;
 
 namespace SilentScan.Core.Optimizer.Ir;
 
-public interface IImplicitCastEnvironment : IImplicitConversionEnvironment
+public interface IImplicitCastEnvironment : IImplicitConversionEnvironment, IAnsiPaddingSetting
 {
-    bool AnsiPaddingOn { get; }
-
     bool QueryRestrictsEncryptedTargets { get; }
 
     bool LargeLiteralOptionOn { get; }

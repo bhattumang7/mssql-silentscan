@@ -69,8 +69,12 @@ public class RowSecurityBinderTests
 
     private static TableBinding Table(ushort type = TableObjectKinds.UserTable) => new() { TypeCode = type, Found = new FakeObject() };
 
-    private static SecurityApplication Run(Binder binder, TableBinding? table = null, SecuritySession? session = null, bool relational = false, QueryBindState? query = null) =>
-        binder.Apply(Leaf(), table ?? Table(), query ?? new QueryBindState(), session ?? new SecuritySession(), relational);
+    private static (ISecurityNode Result, IReadOnlyList<EngineError> Errors) Run(Binder binder, TableBinding? table = null, SecuritySession? session = null, bool relational = false, QueryBindState? query = null)
+    {
+        var errors = new BindErrors();
+        var result = binder.Apply(Leaf(), table ?? Table(), query ?? new QueryBindState(), session ?? new SecuritySession(), relational, errors);
+        return (result, errors.Raised);
+    }
 
     [Theory]
     [InlineData(TableObjectKinds.UserTable, true)]
@@ -198,7 +202,7 @@ public class RowSecurityBinderTests
     {
         var binder = new Binder { DefinitionBinds = false };
         var result = Run(binder);
-        Assert.Equal([new TableBindError(33272, 16, 0), new TableBindError(33272, 25, 0)], result.Errors);
+        Assert.Equal([new EngineError(33272, 16, 0), new EngineError(33272, 25, 0)], result.Errors);
         Assert.Empty(binder.Calls);
     }
 
@@ -212,7 +216,7 @@ public class RowSecurityBinderTests
         binder.Policies[0] = new Policy(flags);
         var query = new QueryBindState();
         var result = Run(binder, query: query);
-        Assert.Equal(count, result.Errors.Count(e => e == new TableBindError(33512, 16, 2)));
+        Assert.Equal(count, result.Errors.Count(e => e == new EngineError(33512, 16, 2)));
         Assert.Equal(4, query.SecurityFlags);
     }
 
@@ -220,7 +224,7 @@ public class RowSecurityBinderTests
     public void FilterPredicateShapeAndBindMode()
     {
         var binder = new Binder { Child = Leaf(0xee) };
-        Assert.Equal(new TableBindError(33513, 16, 2), Assert.Single(Run(binder, relational: true).Errors));
+        Assert.Equal(new EngineError(33513, 16, 2), Assert.Single(Run(binder, relational: true).Errors));
         Assert.Contains("relational", binder.Calls);
         binder = new Binder();
         Assert.Empty(Run(binder).Errors);

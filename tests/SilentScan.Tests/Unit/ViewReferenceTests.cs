@@ -91,13 +91,13 @@ public class ViewReferenceTests
 
         protected override IReadOnlyList<StoredColumnShape> StoredColumns(TableBinding view) => Stored;
 
-        protected override bool IsViewIndexable(IBoundViewBody body, TableBinding view, bool strict, int errorId, ICollection<TableBindError> errors)
+        protected override bool IsViewIndexable(IBoundViewBody body, TableBinding view, bool strict, int errorId, IEngineErrorSink errors)
         {
             (Strict, ErrorId) = (strict, errorId);
             return Indexable;
         }
 
-        protected override bool IsViewSnapshotIndexable(IBoundViewBody body, TableBinding view, bool strict, int errorId, ICollection<TableBindError> errors)
+        protected override bool IsViewSnapshotIndexable(IBoundViewBody body, TableBinding view, bool strict, int errorId, IEngineErrorSink errors)
         {
             Snapshot = true;
             return Indexable;
@@ -149,7 +149,7 @@ public class ViewReferenceTests
 
         protected override ViewTableSet? CreateTableSet(int tableCount, uint optionWord, TableBinding view, QueryBindState query) => Set;
 
-        protected override bool ScanBody(IViewNode body, TableBinding view, ViewTableSet tables, ICollection<TableBindError> errors) => ScanOk;
+        protected override bool ScanBody(IViewNode body, TableBinding view, ViewTableSet tables, IEngineErrorSink errors) => ScanOk;
 
         protected override void CountScanFailure() => Calls.Add("count");
 
@@ -160,8 +160,12 @@ public class ViewReferenceTests
 
     private static TableBinding View() => new() { TypeCode = TableObjectKinds.View, DatabaseId = 5, ObjectId = 9, SchemaId = 1 };
 
-    private static ViewResolution Run(Binder binder, TableBinding? view = null, ViewBindSession? session = null, QueryBindState? query = null, object? temporal = null) =>
-        binder.Resolve(new ViewAnchorState { Table = view ?? View(), TemporalClause = temporal }, query ?? new QueryBindState(), new FakeAccess(), session ?? new ViewBindSession());
+    private static (bool Succeeded, IReadOnlyList<EngineError> Errors) Run(Binder binder, TableBinding? view = null, ViewBindSession? session = null, QueryBindState? query = null, object? temporal = null)
+    {
+        var errors = new BindErrors();
+        var result = binder.Resolve(new ViewAnchorState { Table = view ?? View(), TemporalClause = temporal }, query ?? new QueryBindState(), new FakeAccess(), session ?? new ViewBindSession(), errors);
+        return (result.Succeeded, errors.Raised);
+    }
 
     [Fact]
     public void SelfReferenceIsFoundOnTheChain()
@@ -169,7 +173,7 @@ public class ViewReferenceTests
         var view = View();
         view.Enclosing = new TableBinding { DatabaseId = 5, ObjectId = 8, Enclosing = new TableBinding { DatabaseId = 0x10005, ObjectId = 9 } };
         var result = Run(new Binder(new Scan()), view);
-        Assert.Equal([new TableBindError(4429, 16, 1), new TableBindError(200, 25, 1)], result.Errors);
+        Assert.Equal([new EngineError(4429, 16, 1), new EngineError(200, 25, 1)], result.Errors);
         view.Enclosing = new TableBinding { DatabaseId = 6, ObjectId = 9 };
         Assert.True(Run(new Binder(new Scan()), view).Succeeded);
     }
@@ -179,7 +183,7 @@ public class ViewReferenceTests
     {
         var result = Run(new Binder(new Scan()) { Definition = null });
         Assert.False(result.Succeeded);
-        Assert.Equal(new TableBindError(4413, 16, 2), Assert.Single(result.Errors));
+        Assert.Equal(new EngineError(4413, 16, 2), Assert.Single(result.Errors));
     }
 
     [Theory]
@@ -218,7 +222,7 @@ public class ViewReferenceTests
     {
         var binder = new Binder(new Scan()) { Indexable = false };
         var result = Run(binder, session: new ViewBindSession { CompileFlags = 0x40 }, query: new QueryBindState { ClassNo = classNo, SwitchFlags = switches });
-        Assert.Equal(raised, result.Errors.Contains(new TableBindError(200, 25, 1)));
+        Assert.Equal(raised, result.Errors.Contains(new EngineError(200, 25, 1)));
         Assert.True(result.Succeeded);
     }
 
@@ -255,7 +259,7 @@ public class ViewReferenceTests
         var binder = new Binder(new Scan());
         binder.Definition!.Outputs[0] = null;
         var sources = new List<ViewOutput?>();
-        binder.Resolve(new ViewAnchorState { Table = View(), Sources = sources }, new QueryBindState(), new FakeAccess(), new ViewBindSession());
+        binder.Resolve(new ViewAnchorState { Table = View(), Sources = sources }, new QueryBindState(), new FakeAccess(), new ViewBindSession(), new BindErrors());
         Assert.Contains("source3:", binder.Calls);
         Assert.Null(Assert.Single(sources));
     }
@@ -269,7 +273,7 @@ public class ViewReferenceTests
         var binder = new Binder(new Scan());
         binder.Definition!.SwitchFlags = body;
         var anchor = new ViewAnchorState { Table = View() };
-        binder.Resolve(anchor, new QueryBindState(), new FakeAccess(), new ViewBindSession());
+        binder.Resolve(anchor, new QueryBindState(), new FakeAccess(), new ViewBindSession(), new BindErrors());
         Assert.Equal(anchorFlags, anchor.Flags);
     }
 
@@ -339,7 +343,7 @@ public class ViewReferenceTests
         binder.Set.Flags = 2;
         binder.Definition!.HintWord = 6;
         var anchor = new ViewAnchorState { Table = View() };
-        binder.Resolve(anchor, new QueryBindState(), new FakeAccess(), new ViewBindSession());
+        binder.Resolve(anchor, new QueryBindState(), new FakeAccess(), new ViewBindSession(), new BindErrors());
         Assert.Equal((0x0e, 3), ((int)anchor.Flags, (int)binder.Set.Flags));
         Assert.Contains("hints6", binder.Calls);
     }
@@ -457,12 +461,12 @@ public class ViewReferenceTests
     [InlineData(32, true, 0)]
     public void NestingLimit(int parentLevel, bool chained, int errorCount)
     {
-        var errors = new List<TableBindError>();
+        var errors = new BindErrors();
         var parent = new TableBinding { NestLevel = parentLevel, ScanChained = chained };
         var scan = new Scan { Marks = true };
         var table = new TableBinding();
         Assert.True(scan.ScanInView(table, parent, new QueryBindState(), new FakeAccess(), new ViewTableSet(), errors));
-        Assert.Equal(errorCount, errors.Count);
+        Assert.Equal(errorCount, errors.Raised.Count);
         Assert.True(table.QueryMarked);
         Assert.Same(parent, table.Enclosing);
     }
@@ -473,13 +477,13 @@ public class ViewReferenceTests
         var synonym = new TableBinding { TypeCode = TableObjectKinds.Synonym };
         var table = new TableBinding { Enclosing = synonym };
         var parent = new TableBinding();
-        Assert.True(new Scan().ScanInView(table, parent, new QueryBindState(), new FakeAccess(), new ViewTableSet(), []));
+        Assert.True(new Scan().ScanInView(table, parent, new QueryBindState(), new FakeAccess(), new ViewTableSet(), new BindErrors()));
         Assert.Same(synonym, table.Enclosing);
         Assert.Same(parent, synonym.Enclosing);
         var scan = new Scan();
         scan.Children.Add(null);
         scan.Children.Add(new Dependent(false));
-        Assert.False(scan.ScanInView(table, null, new QueryBindState(), new FakeAccess(), new ViewTableSet(), []));
+        Assert.False(scan.ScanInView(table, null, new QueryBindState(), new FakeAccess(), new ViewTableSet(), new BindErrors()));
     }
 
     [Fact]

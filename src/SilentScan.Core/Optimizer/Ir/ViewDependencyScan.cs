@@ -111,7 +111,7 @@ public abstract class ViewDependencyScan
         QueryBindState query,
         ICatalogAccess access,
         ViewTableSet view,
-        ICollection<TableBindError> errors)
+        IEngineErrorSink errors)
     {
         ArgumentNullException.ThrowIfNull(table);
         ArgumentNullException.ThrowIfNull(query);
@@ -127,8 +127,8 @@ public abstract class ViewDependencyScan
             table.NestLevel = unchecked(parent.NestLevel + 1);
             if (table.NestLevel > NestingLimit)
             {
-                errors.Add(new TableBindError(NestingTooDeep, 16, 2));
-                errors.Add(new TableBindError(NestingTooDeep, 25, 2));
+                errors.Report(new EngineError(NestingTooDeep, 16, 2));
+                errors.Report(new EngineError(NestingTooDeep, 25, 2));
             }
         }
 

@@ -41,25 +41,32 @@ public sealed class ParsedObjectNameTests
 
 public sealed class TableHintClauseCheckTests
 {
+    private static IReadOnlyList<EngineError> Check(ulong tableClauseFlags, ulong optionClauseFlags)
+    {
+        var errors = new BindErrors();
+        TableHintClauseCheck.Check(tableClauseFlags, optionClauseFlags, "t", errors);
+        return errors.Raised;
+    }
+
     [Fact]
     public void AHintInOnlyOneClauseIsReportedForThatDirection()
     {
-        var table = Assert.Single(TableHintClauseCheck.Check(0x40, 0, "t"));
-        Assert.Equal((8722, 16, 1, "nolock", "WITH", "TABLE HINT"), (table.Number, table.Severity, table.State, table.Hint, table.PresentIn, table.MissingFrom));
-        var option = Assert.Single(TableHintClauseCheck.Check(0, 0x20, "t"));
-        Assert.Equal(("updlock", "TABLE HINT", "WITH"), (option.Hint, option.PresentIn, option.MissingFrom));
-        Assert.Empty(TableHintClauseCheck.Check(0x40, 0x40, "t"));
+        var table = Assert.Single(Check(0x40, 0));
+        Assert.Equal((8722, 16, 1, "nolock", "WITH", "TABLE HINT"), (table.Number, table.Severity, table.State, table.Arguments[0], table.Arguments[1], table.Arguments[3]));
+        var option = Assert.Single(Check(0, 0x20));
+        Assert.Equal(("updlock", "TABLE HINT", "WITH"), (option.Arguments[0], option.Arguments[1], option.Arguments[3]));
+        Assert.Empty(Check(0x40, 0x40));
     }
 
     [Theory]
     [InlineData(0x4000000UL)]
     [InlineData(0x20000000UL)]
     [InlineData(0x40000000UL)]
-    public void SomeBitsAreNotCompared(ulong bit) => Assert.Empty(TableHintClauseCheck.Check(bit, 0, "t"));
+    public void SomeBitsAreNotCompared(ulong bit) => Assert.Empty(Check(bit, 0));
 
     [Fact]
     public void ReportsFollowTheTableOrder() =>
-        Assert.Equal(["nolock", "updlock", "broadcast"], TableHintClauseCheck.Check(0x1000000060, 0, "t").Select(e => e.Hint));
+        Assert.Equal(["nolock", "updlock", "broadcast"], Check(0x1000000060, 0).Select(e => e.Arguments[0]));
 }
 
 public sealed class ScalarTreeEntryTests
@@ -78,7 +85,7 @@ public sealed class ScalarTreeEntryTests
 
         public object? Stamped { get; private set; }
 
-        public void ReportError(int errorNumber) => Raised.Add(errorNumber);
+        public void Report(EngineError raised) => Raised.Add(raised.Number);
 
         public BoundExpression BindOperator(BoundExpression expr, int mode) => new(expr.Operator);
 

@@ -52,7 +52,9 @@ public sealed class TableReferenceBindingOracleTests
         var engine = Convert.ToInt32(await command.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture);
         var hints = new QueryHintList(StringComparer.OrdinalIgnoreCase);
         var parse = statement.Contains("TABLE HINT(#t, NOLOCK), TABLE HINT(#t, NOLOCK)", StringComparison.Ordinal) ? new[] { hints.Add(QueryHintKind.TableHint, "#t"), hints.Add(QueryHintKind.TableHint, "#t") }.Max() : 0;
-        var errors = TableReferenceBinding.Check(FactsFor(statement));
+        var raised = new BindErrors();
+        TableReferenceBinding.Check(FactsFor(statement), raised);
+        var errors = raised.Raised;
         var tool = parse != 0 ? parse : errors.Count == 0 ? 0 : errors[0].Number;
         Assert.Equal(expected, engine);
         Assert.Equal(engine, tool);

@@ -34,10 +34,8 @@ public abstract class ProjectElementOperator : BoundOperator
     public ComputedValueReference Value { get; }
 }
 
-public interface IProjectElementEnvironment
+public interface IProjectElementEnvironment : ILineContextSource
 {
-    LineNumberContext LineContext { get; }
-
     ProjectElementOperator CreateProjectElement(object arena, ComputedValueReference value, uint lineNumber);
 
     bool DerivedMarkOf(ValueReference reference);

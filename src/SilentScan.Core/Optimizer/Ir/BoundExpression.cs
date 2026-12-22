@@ -1,10 +1,5 @@
 namespace SilentScan.Core.Optimizer.Ir;
 
-public interface IEngineErrorSink
-{
-    void ReportError(int errorNumber);
-}
-
 public readonly record struct LineNumberContext(bool HasContextObject, byte ContextByteA1, byte StatementByte20, int StatementMode, uint StatementLine)
 {
     private const byte StatementFlag = 2;

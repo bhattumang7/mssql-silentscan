@@ -93,14 +93,15 @@ internal sealed class FakeConvertEnvironment : IConvertAndFoldEnvironment
 
     public void CompleteFold(BoundExpression expr, bool prepared) => Calls.Add("complete");
 
-    public void ReportError(int errorNumber) => Raised.Add(errorNumber);
+        public ConvertOperator CreateConvertOperator(object arena, TypeInfo target, uint flags, int style, uint lineNumber) => new FakeConvert(arena, target, flags, style, lineNumber);
 
-    public ConvertOperator CreateConvertOperator(object arena, TypeInfo target, uint flags, int style, uint lineNumber) => new FakeConvert(arena, target, flags, style, lineNumber);
-
-    public void ReportErrorWithMessages(int errorNumber, int firstMessage, int secondMessage)
+    public void Report(EngineError raised)
     {
-        Raised.Add(errorNumber);
-        Messages.Add((firstMessage, secondMessage));
+        Raised.Add(raised.Number);
+        if (raised.Arguments is [int first, int second])
+        {
+            Messages.Add((first, second));
+        }
     }
 
     public int XmlSourceKind(BoundExpression expr) => SourceKind;

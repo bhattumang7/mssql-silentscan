@@ -24,10 +24,8 @@ public abstract class ColumnValueReference : ValueReference
 
 public readonly record struct ConvertRequest(object Arena, TypeInfo Target, BoundExpression Child, byte Coercibility, uint Flags, int Style, ValueReference? Column);
 
-public interface IConvertBindEnvironment
+public interface IConvertBindEnvironment : ILineContextSource
 {
-    LineNumberContext LineContext { get; }
-
     ConvertOperator CreateConvertOperator(object arena, TypeInfo target, uint flags, int style, uint lineNumber);
 
     ICatalogAccess OpenReadOnlyMetadata();

@@ -13,19 +13,19 @@ public class TableReferenceCalleeChecksTests
     [InlineData(0x8000000000000000ul, false, 1)]
     public void MemoryOptimizedHintsRaisePerRefusedBit(ulong parsed, bool statistics, int count)
     {
-        var errors = new List<TableBindError>();
+        var errors = new BindErrors();
         var accepted = TableReferenceCalleeChecks.CheckMemoryOptimizedHints(new TableHintState { ParsedFlags = parsed }, 0, statistics, errors);
-        Assert.Equal((count == 0, count), (accepted, errors.Count));
-        Assert.All(errors, error => Assert.Equal(new TableBindError(10794, 16, 82), error));
+        Assert.Equal((count == 0, count), (accepted, errors.Raised.Count));
+        Assert.All(errors.Raised, error => Assert.Equal(new EngineError(10794, 16, 82), error));
     }
 
     [Fact]
     public void StripModeRemovesRefusedHints()
     {
         var hints = new TableHintState { ParsedFlags = 0x41, EffectiveFlags = 0x41 };
-        Assert.True(TableReferenceCalleeChecks.CheckMemoryOptimizedHints(hints, 2, false, []));
+        Assert.True(TableReferenceCalleeChecks.CheckMemoryOptimizedHints(hints, 2, false, new BindErrors()));
         Assert.Equal((0x40ul, 0x40ul), (hints.ParsedFlags, hints.EffectiveFlags));
-        Assert.True(TableReferenceCalleeChecks.CheckMemoryOptimizedHints(null, 2, false, []));
+        Assert.True(TableReferenceCalleeChecks.CheckMemoryOptimizedHints(null, 2, false, new BindErrors()));
     }
 
     [Theory]
@@ -37,8 +37,8 @@ public class TableReferenceCalleeChecksTests
     [InlineData(null, 0, false, true, new[] { 216, 216 })]
     public void StreamingArguments(int? supplied, int declared, bool target, bool transformed, int[] numbers)
     {
-        var result = TableReferenceCalleeChecks.CheckStreamingArguments(supplied, declared, target);
-        Assert.Equal(transformed, result.Transformed);
-        Assert.Equal(numbers, result.Errors.Select(e => e.Number));
+        var errors = new BindErrors();
+        Assert.Equal(transformed, TableReferenceCalleeChecks.CheckStreamingArguments(supplied, declared, target, errors));
+        Assert.Equal(numbers, errors.Raised.Select(e => e.Number));
     }
 }

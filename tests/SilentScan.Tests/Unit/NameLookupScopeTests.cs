@@ -241,7 +241,7 @@ public sealed class NameLookupScopeTests
         Assert.True(session.TryFindTableId(name, out _, out _, out var flag, out _));
         Assert.Equal(unresolved, flag);
         Assert.Equal(errors, session.Sink.Errors.Count);
-        Assert.All(session.Sink.Errors, e => Assert.Equal((7313, 16, 1, "Local Server"), (e.Number, e.Severity, e.State, e.Argument)));
+        Assert.All(session.Sink.Errors, e => Assert.Equal((7313, 16, 1, "Local Server"), (e.Number, e.Severity!.Value, e.State!.Value, (string?)e.Arguments[0])));
         Assert.All(session.Looked, n => Assert.Null(n.Server));
     }
 

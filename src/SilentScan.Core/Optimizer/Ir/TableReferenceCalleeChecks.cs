@@ -1,7 +1,5 @@
 namespace SilentScan.Core.Optimizer.Ir;
 
-public readonly record struct StreamingArgumentResult(bool Transformed, IReadOnlyList<TableBindError> Errors);
-
 public static class TableReferenceCalleeChecks
 {
     public const int MemoryOptimizedHint = 10794;
@@ -20,7 +18,7 @@ public static class TableReferenceCalleeChecks
 
     private const int StripOnlyMode = 2;
 
-    public static bool CheckMemoryOptimizedHints(TableHintState? hints, int mode, bool isStatisticsQuery, ICollection<TableBindError> errors)
+    public static bool CheckMemoryOptimizedHints(TableHintState? hints, int mode, bool isStatisticsQuery, IEngineErrorSink errors)
     {
         ArgumentNullException.ThrowIfNull(errors);
         var parsed = hints?.ParsedFlags ?? 0;
@@ -41,43 +39,43 @@ public static class TableReferenceCalleeChecks
         {
             if ((parsed & bit) != 0 && (bit & accepted) == 0)
             {
-                errors.Add(new TableBindError(MemoryOptimizedHint, 16, 82));
+                errors.Report(new EngineError(MemoryOptimizedHint, 16, 82));
             }
         }
 
         return false;
     }
 
-    public static StreamingArgumentResult CheckStreamingArguments(int? argumentCount, int declaredCount, bool hasTargetClause)
+    public static bool CheckStreamingArguments(int? argumentCount, int declaredCount, bool hasTargetClause, IEngineErrorSink errors)
     {
-        var errors = new List<TableBindError>();
+        ArgumentNullException.ThrowIfNull(errors);
         if (argumentCount is null)
         {
-            errors.Add(new TableBindError(ParameterlessCall, 16, 2));
-            errors.Add(new TableBindError(ParameterlessCall, 25, 1));
+            errors.Report(new EngineError(ParameterlessCall, 16, 2));
+            errors.Report(new EngineError(ParameterlessCall, 25, 1));
         }
 
         var supplied = argumentCount ?? 0;
         if (supplied < declaredCount)
         {
-            errors.Add(new TableBindError(TooFewArguments, 16, 3));
-            errors.Add(new TableBindError(TooFewArguments, 25, 3));
-            return new StreamingArgumentResult(false, errors);
+            errors.Report(new EngineError(TooFewArguments, 16, 3));
+            errors.Report(new EngineError(TooFewArguments, 25, 3));
+            return false;
         }
 
         if (supplied > declaredCount)
         {
-            errors.Add(new TableBindError(TooManyArguments, 16, 3));
-            errors.Add(new TableBindError(TooManyArguments, 25, 3));
-            return new StreamingArgumentResult(false, errors);
+            errors.Report(new EngineError(TooManyArguments, 16, 3));
+            errors.Report(new EngineError(TooManyArguments, 25, 3));
+            return false;
         }
 
         if (hasTargetClause)
         {
-            errors.Add(new TableBindError(ArgumentTargetNotAllowed, 16, 1));
-            errors.Add(new TableBindError(ArgumentTargetNotAllowed, 25, 1));
+            errors.Report(new EngineError(ArgumentTargetNotAllowed, 16, 1));
+            errors.Report(new EngineError(ArgumentTargetNotAllowed, 25, 1));
         }
 
-        return new StreamingArgumentResult(true, errors);
+        return true;
     }
 }

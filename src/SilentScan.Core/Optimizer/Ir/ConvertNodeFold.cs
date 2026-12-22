@@ -42,7 +42,7 @@ public static class ConvertNodeFold
             && EncryptionTypeChange.IsNonUnicode(target.Xvt)
             && (target.CollationWord & Utf8CollationBit) != 0)
         {
-            environment.ReportError(Utf8NativeProcedureError);
+            environment.Report(new EngineError(Utf8NativeProcedureError));
         }
 
         var folded = ConstantFold.Fold(convert, expr, query, environment, alternateLargeValueStore, evaluateAnyway);

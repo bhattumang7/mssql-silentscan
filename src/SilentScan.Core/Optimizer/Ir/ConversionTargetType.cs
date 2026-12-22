@@ -11,11 +11,9 @@ public readonly record struct ConversionTargetOptions(
     bool UnlimitedLength,
     uint CollationOverride);
 
-public interface IConversionTargetEnvironment : IImplicitConversionEnvironment, ISafeConversionEnvironment
+public interface IConversionTargetEnvironment : IImplicitConversionEnvironment, ISafeConversionEnvironment, IAnsiPaddingSetting
 {
     int DefaultCollationWord { get; }
-
-    bool AnsiPaddingOn { get; }
 }
 
 public readonly record struct ConversionTargetResult(bool Succeeded, AlgTypeInfo Type);

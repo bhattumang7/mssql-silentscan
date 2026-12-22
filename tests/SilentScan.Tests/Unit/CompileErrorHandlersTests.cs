@@ -62,7 +62,9 @@ public sealed class CompileErrorHandlersTests
             HasErrorState = hasErrorState,
         };
 
-    private static int FirstPrinted(Handlers handlers) => handlers.Trace.Printed.Count == 0 ? -1 : handlers.Trace.Printed[0].Number;
+    private static EngineError Raised(int errorClass, int state, int severity, int argument) => new((errorClass * 100) + state, severity, null, argument, errorClass);
+
+    private static int FirstPrinted(Handlers handlers) => handlers.Trace.Printed.Raised.Count == 0 ? -1 : handlers.Trace.Printed.Raised[0].Number;
 
     [Theory]
     [InlineData(0x0, 0x0, 0x10, 0x3, 0x8, 0x0)]
@@ -1257,7 +1259,7 @@ public sealed class CompileErrorHandlersTests
         var context = Context();
         var handlers = new Handlers(context);
 
-        Assert.Equal((HandlerAnswer)answer, handlers.AnswerByDefault(new RaisedError(errorClass, state, severity, 1)));
+        Assert.Equal((HandlerAnswer)answer, handlers.AnswerByDefault(Raised(errorClass, state, severity, 1)));
         Assert.Equal(stored, context.Errors.Action);
         Assert.Equal(printed, FirstPrinted(handlers));
     }
@@ -1348,7 +1350,7 @@ public sealed class CompileErrorHandlersTests
         var context = Context(session: new HandlerSession { CurrentDatabaseId = 1, UserOptions = options });
         var handlers = new Handlers(context);
 
-        Assert.Equal((HandlerAnswer)answer, handlers.AnswerByDefault(new RaisedError(errorClass, state, 0x10, 1)));
+        Assert.Equal((HandlerAnswer)answer, handlers.AnswerByDefault(Raised(errorClass, state, 0x10, 1)));
         Assert.Equal(stored, context.Errors.Action);
         Assert.Equal(printed, FirstPrinted(handlers));
         Assert.Equal(marks, handlers.Trace.TaskMarks);
@@ -1672,7 +1674,7 @@ public sealed class CompileErrorHandlersTests
         };
         var handlers = new Handlers(Context(Source((byte)sourceFlags, (byte)errorMode), errors, session)) { Prefers = prefers };
 
-        Assert.Equal((HandlerAnswer)answer, handlers.AnswerByDefault(new RaisedError(errorClass, state, severity, 1)));
+        Assert.Equal((HandlerAnswer)answer, handlers.AnswerByDefault(Raised(errorClass, state, severity, 1)));
         Assert.Equal(stored, errors.Action);
         Assert.Equal(printed, FirstPrinted(handlers));
     }
@@ -1845,7 +1847,7 @@ public sealed class CompileErrorHandlersTests
         var session = new HandlerSession { CurrentDatabaseId = 1, TransactionAbortOn = abortOn, ServerStateFlags = serverFlags };
         var handlers = new Handlers(Context(source, errors, session, (byte)buildFlags, (byte)retryFlags));
 
-        Assert.Equal((HandlerAnswer)answer, handlers.AnswerWhileCompiling(new RaisedError(errorClass, state, severity, 1)));
+        Assert.Equal((HandlerAnswer)answer, handlers.AnswerWhileCompiling(Raised(errorClass, state, severity, 1)));
         Assert.Equal(stored, errors.Action);
         Assert.Equal(printed, FirstPrinted(handlers));
         Assert.Equal(marksStatement, (source.CompileFlags & 0x10) != 0);
@@ -1969,19 +1971,19 @@ public sealed class CompileErrorHandlersTests
     {
         var handlers = new Handlers(Context());
 
-        Assert.Equal(HandlerAnswer.Raise, handlers.AnswerWhileCompiling(new RaisedError(0x24, 1, 0x19, 0)));
-        Assert.Empty(handlers.Trace.Printed);
+        Assert.Equal(HandlerAnswer.Raise, handlers.AnswerWhileCompiling(Raised(0x24, 1, 0x19, 0)));
+        Assert.Empty(handlers.Trace.Printed.Raised);
     }
 
     [Fact]
     public void WithoutAContextOrErrorStateTheDefaultHandlerRaises()
     {
-        var error = new RaisedError(0x88, 0x24, 0x10, 0);
+        var error = Raised(0x88, 0x24, 0x10, 0);
         foreach (var context in new[] { Context(hasExecutionContext: false), Context(hasErrorState: false) })
         {
             var handlers = new Handlers(context);
             Assert.Equal(HandlerAnswer.Raise, handlers.AnswerByDefault(error));
-            Assert.Empty(handlers.Trace.Printed);
+            Assert.Empty(handlers.Trace.Printed.Raised);
         }
     }
 
@@ -1994,7 +1996,7 @@ public sealed class CompileErrorHandlersTests
     {
         var handlers = new Handlers(Context(session: new HandlerSession { CheckDepth = depth, CheckRemapDisabled = disabled }));
 
-        handlers.AnswerByDefault(new RaisedError(0x47, 0x50, 0x10, 0));
+        handlers.AnswerByDefault(Raised(0x47, 0x50, 0x10, 0));
 
         Assert.Equal(remapped ? 601 : 7180, FirstPrinted(handlers));
     }
@@ -2004,7 +2006,7 @@ public sealed class CompileErrorHandlersTests
     {
         var handlers = new Handlers(Context(session: new HandlerSession { CheckDepth = 1, ConsistencyCheckRunning = true }));
 
-        handlers.AnswerByDefault(new RaisedError(6, 0x50, 0x10, 0));
+        handlers.AnswerByDefault(Raised(6, 0x50, 0x10, 0));
 
         Assert.Equal(680, FirstPrinted(handlers));
     }
@@ -2018,7 +2020,7 @@ public sealed class CompileErrorHandlersTests
     {
         var handlers = new Handlers(Context(session: new HandlerSession { SubprocessManagerExists = exists, WorstSubprocessError = worst }));
 
-        handlers.AnswerByDefault(new RaisedError(errorClass, state, 0x10, 0));
+        handlers.AnswerByDefault(Raised(errorClass, state, 0x10, 0));
 
         Assert.Equal(printed, FirstPrinted(handlers));
     }
@@ -2032,7 +2034,7 @@ public sealed class CompileErrorHandlersTests
     {
         var context = Context(session: new HandlerSession { RankedNumberOption = true });
 
-        new Handlers(context).AnswerByDefault(new RaisedError(number / 100, number % 100, severity, 0));
+        new Handlers(context).AnswerByDefault(new EngineError(number, severity, null, 0));
 
         Assert.Equal(stored == 8, context.Errors.Action == 8);
     }
@@ -2045,7 +2047,7 @@ public sealed class CompileErrorHandlersTests
         var context = Context();
         var handlers = new Handlers(context) { OfflineRequested = true, OfflineSucceeds = succeeds };
 
-        Assert.Equal(HandlerAnswer.Raise, handlers.AnswerByDefault(new RaisedError(0x88, 0x24, 0x10, 0)));
+        Assert.Equal(HandlerAnswer.Raise, handlers.AnswerByDefault(Raised(0x88, 0x24, 0x10, 0)));
         Assert.Equal(stored, context.Errors.Action);
         Assert.Equal(exits, handlers.Trace.ProcessExits);
     }
@@ -2060,7 +2062,7 @@ public sealed class CompileErrorHandlersTests
         var context = Context(hasStatementObject: hasObject);
         var handlers = new Handlers(context) { PropertyHeld = property };
 
-        handlers.AnswerByDefault(new RaisedError(0x47, 0x17, 0x10, 0));
+        handlers.AnswerByDefault(Raised(0x47, 0x17, 0x10, 0));
 
         Assert.Equal(stored, context.Errors.Action);
     }
@@ -2077,7 +2079,7 @@ public sealed class CompileErrorHandlersTests
         var context = Context(source);
         var handlers = new Handlers(context) { FirstResync = first, SecondResync = second, FinalResync = final };
 
-        handlers.AnswerByDefault(new RaisedError(0xA9, 0, 0x10, 0));
+        handlers.AnswerByDefault(Raised(0xA9, 0, 0x10, 0));
 
         Assert.Equal(resyncs ? 7 : 1, context.Errors.Action);
     }
@@ -2096,7 +2098,7 @@ public sealed class CompileErrorHandlersTests
         source.Kind28 = (ushort)kind;
         var context = Context(source);
 
-        new Handlers(context).AnswerByDefault(new RaisedError(0xA9, 0, 0x10, 0));
+        new Handlers(context).AnswerByDefault(Raised(0xA9, 0, 0x10, 0));
 
         Assert.Equal(stored, context.Errors.Action);
     }
@@ -2117,7 +2119,7 @@ public sealed class CompileErrorHandlersTests
         var source = Source();
         var handlers = new Handlers(Context(source, statement: statement));
 
-        handlers.AnswerWhileCompiling(new RaisedError(errorClass, state, 0x10, 1));
+        handlers.AnswerWhileCompiling(Raised(errorClass, state, 0x10, 1));
 
         Assert.Equal(contained, handlers.Trace.ContainmentChecked);
         Assert.Equal(contained, (source.CompileFlags & 0x10) == 0);
@@ -2132,7 +2134,7 @@ public sealed class CompileErrorHandlersTests
         var errors = new CompileErrorState { InvalidationFlags = invalidationFlags };
         var handlers = new Handlers(Context(errors: errors));
 
-        Assert.Equal(HandlerAnswer.ReturnToRaiser, handlers.AnswerWhileCompiling(new RaisedError(0x14c, 0x4c, 0x10, 0)));
+        Assert.Equal(HandlerAnswer.ReturnToRaiser, handlers.AnswerWhileCompiling(Raised(0x14c, 0x4c, 0x10, 0)));
         Assert.True(errors.EncryptionInvalidation);
         Assert.Equal(expected, handlers.Trace.PlansInvalidated);
     }

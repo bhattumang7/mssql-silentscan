@@ -1,7 +1,5 @@
 namespace SilentScan.Core.Optimizer.Ir;
 
-public readonly record struct TableBindError(int Number, int Severity, int State);
-
 public readonly record struct OptionTableHint(bool MatchesExposedName, bool SkippedForTarget, bool AlreadyApplied, ulong HintFlags)
 {
     private const ulong ComparedFlagBits = 0xFFFFFFFF9BFFFFFF;
@@ -104,39 +102,39 @@ public static class TableReferenceBinding
 
     private const int FatalSeverity = 25;
 
-    public static IReadOnlyList<TableBindError> Check(TableReferenceFacts facts)
+    public static void Check(TableReferenceFacts facts, IEngineErrorSink errors)
     {
-        var errors = new List<TableBindError>();
+        ArgumentNullException.ThrowIfNull(facts);
+        ArgumentNullException.ThrowIfNull(errors);
         OptionHints(facts, errors);
         if (facts.ResolvesToCte)
         {
             CteErrors(facts, errors);
-            return errors;
+            return;
         }
 
         if (facts.HasTemporalClause && facts.HasDefaultTemporalClause)
         {
-            errors.Add(new TableBindError(TemporalGivenTwice, ErrorSeverity, 1));
+            errors.Report(new EngineError(TemporalGivenTwice, ErrorSeverity, 1));
         }
 
         if (facts.IsCatalogObjectWithRestriction && !facts.RestrictionExempt)
         {
-            errors.Add(new TableBindError(CatalogObjectRestricted, ErrorSeverity, 1));
-            errors.Add(new TableBindError(CatalogObjectRestricted, FatalSeverity, 1));
+            errors.Report(new EngineError(CatalogObjectRestricted, ErrorSeverity, 1));
+            errors.Report(new EngineError(CatalogObjectRestricted, FatalSeverity, 1));
         }
 
         ArgumentErrors(facts, errors);
         HintErrors(facts, errors);
         if (!facts.ViewAnchorResolved)
         {
-            errors.Add(new TableBindError(ViewAnchorUnresolved, FatalSeverity, 1));
+            errors.Report(new EngineError(ViewAnchorUnresolved, FatalSeverity, 1));
         }
 
         TemporalErrors(facts, errors);
-        return errors;
     }
 
-    private static void OptionHints(TableReferenceFacts facts, List<TableBindError> errors)
+    private static void OptionHints(TableReferenceFacts facts, IEngineErrorSink errors)
     {
         foreach (var hint in facts.OptionHints)
         {
@@ -147,49 +145,49 @@ public static class TableReferenceBinding
 
             if (!facts.HasHintsObject)
             {
-                errors.Add(new TableBindError(NoHintsObject, ErrorSeverity, 1));
-                errors.Add(new TableBindError(NoHintsObject, FatalSeverity, 1));
+                errors.Report(new EngineError(NoHintsObject, ErrorSeverity, 1));
+                errors.Report(new EngineError(NoHintsObject, FatalSeverity, 1));
             }
             else if (hint.AlreadyApplied)
             {
-                errors.Add(new TableBindError(AlreadyHinted, ErrorSeverity, 1));
-                errors.Add(new TableBindError(AlreadyHinted, FatalSeverity, 1));
+                errors.Report(new EngineError(AlreadyHinted, ErrorSeverity, 1));
+                errors.Report(new EngineError(AlreadyHinted, FatalSeverity, 1));
             }
             else if (!hint.AcceptedBy(facts.TableHintFlags))
             {
-                errors.Add(new TableBindError(HintsRejected, FatalSeverity, 1));
+                errors.Report(new EngineError(HintsRejected, FatalSeverity, 1));
             }
         }
     }
 
-    private static void CteErrors(TableReferenceFacts facts, List<TableBindError> errors)
+    private static void CteErrors(TableReferenceFacts facts, IEngineErrorSink errors)
     {
         if (facts.HasArgument)
         {
-            errors.Add(new TableBindError(NotATableFunction, ErrorSeverity, 1));
-            errors.Add(new TableBindError(BindFailure, FatalSeverity, 0xc0));
+            errors.Report(new EngineError(NotATableFunction, ErrorSeverity, 1));
+            errors.Report(new EngineError(BindFailure, FatalSeverity, 0xc0));
         }
 
         if (facts.HasSecondChild)
         {
-            errors.Add(new TableBindError(ExtraArguments, ErrorSeverity, 1));
-            errors.Add(new TableBindError(ExtraArguments, FatalSeverity, 1));
+            errors.Report(new EngineError(ExtraArguments, ErrorSeverity, 1));
+            errors.Report(new EngineError(ExtraArguments, FatalSeverity, 1));
         }
 
         if (facts.HasTemporalClause)
         {
-            errors.Add(new TableBindError(TemporalOnUnsupported, ErrorSeverity, 1));
+            errors.Report(new EngineError(TemporalOnUnsupported, ErrorSeverity, 1));
         }
     }
 
-    private static void ArgumentErrors(TableReferenceFacts facts, List<TableBindError> errors)
+    private static void ArgumentErrors(TableReferenceFacts facts, IEngineErrorSink errors)
     {
         if (facts.IsTableFunction)
         {
             if (!facts.HasArgument)
             {
-                errors.Add(new TableBindError(FunctionWithoutArguments, ErrorSeverity, 1));
-                errors.Add(new TableBindError(BindFailure, FatalSeverity, 0xc1));
+                errors.Report(new EngineError(FunctionWithoutArguments, ErrorSeverity, 1));
+                errors.Report(new EngineError(BindFailure, FatalSeverity, 0xc1));
             }
 
             return;
@@ -204,20 +202,20 @@ public static class TableReferenceBinding
         {
             for (var i = 0; i < facts.NonEmptyArgumentTexts; i++)
             {
-                errors.Add(new TableBindError(ArgumentOnTable, ErrorSeverity, 1));
+                errors.Report(new EngineError(ArgumentOnTable, ErrorSeverity, 1));
             }
 
             if (facts.NonEmptyArgumentTexts > 0)
             {
-                errors.Add(new TableBindError(ArgumentOnTable, FatalSeverity, 1));
+                errors.Report(new EngineError(ArgumentOnTable, FatalSeverity, 1));
             }
         }
 
-        errors.Add(new TableBindError(NotATableFunction, ErrorSeverity, 1));
-        errors.Add(new TableBindError(BindFailure, FatalSeverity, 0xc2));
+        errors.Report(new EngineError(NotATableFunction, ErrorSeverity, 1));
+        errors.Report(new EngineError(BindFailure, FatalSeverity, 0xc2));
     }
 
-    private static void HintErrors(TableReferenceFacts facts, List<TableBindError> errors)
+    private static void HintErrors(TableReferenceFacts facts, IEngineErrorSink errors)
     {
         if (!facts.ArgumentIsKeywordHint)
         {
@@ -226,25 +224,25 @@ public static class TableReferenceBinding
 
         if (facts.NoExpandHint && !facts.IsIndexedView)
         {
-            errors.Add(new TableBindError(NoExpandOnNonIndexedView, ErrorSeverity, 2));
-            errors.Add(new TableBindError(NoExpandOnNonIndexedView, FatalSeverity, 1));
+            errors.Report(new EngineError(NoExpandOnNonIndexedView, ErrorSeverity, 2));
+            errors.Report(new EngineError(NoExpandOnNonIndexedView, FatalSeverity, 1));
         }
 
         if (facts.IsHekatonTable)
         {
             if (!facts.HekatonHintsValid)
             {
-                errors.Add(new TableBindError(HekatonHintsRejected, FatalSeverity, 1));
+                errors.Report(new EngineError(HekatonHintsRejected, FatalSeverity, 1));
             }
         }
         else if (facts.SnapshotHint)
         {
-            errors.Add(new TableBindError(SnapshotOnNonHekaton, ErrorSeverity, 2));
-            errors.Add(new TableBindError(SnapshotOnNonHekaton, FatalSeverity, 1));
+            errors.Report(new EngineError(SnapshotOnNonHekaton, ErrorSeverity, 2));
+            errors.Report(new EngineError(SnapshotOnNonHekaton, FatalSeverity, 1));
         }
     }
 
-    private static void TemporalErrors(TableReferenceFacts facts, List<TableBindError> errors)
+    private static void TemporalErrors(TableReferenceFacts facts, IEngineErrorSink errors)
     {
         if (!facts.HasTemporalClause)
         {
@@ -253,7 +251,7 @@ public static class TableReferenceBinding
 
         if (facts.IsExternal && !facts.HasDefaultTemporalClause)
         {
-            errors.Add(new TableBindError(TemporalOnExternal, ErrorSeverity, 1));
+            errors.Report(new EngineError(TemporalOnExternal, ErrorSeverity, 1));
         }
 
         if (facts.IsSystemTemporalTable)
@@ -265,12 +263,12 @@ public static class TableReferenceBinding
         {
             if (!facts.ViewAllowsTemporal)
             {
-                errors.Add(new TableBindError(TemporalOnUnsupported, ErrorSeverity, 1));
+                errors.Report(new EngineError(TemporalOnUnsupported, ErrorSeverity, 1));
             }
         }
         else if (!facts.HasDefaultTemporalClause)
         {
-            errors.Add(new TableBindError(TemporalOnUnsupported, ErrorSeverity, 2));
+            errors.Report(new EngineError(TemporalOnUnsupported, ErrorSeverity, 2));
         }
     }
 }

@@ -96,7 +96,7 @@ public sealed class QueryAlgebrizationTests
             Throw(LoadError);
         }
 
-        public void ReportError(int errorNumber) => Raised.Add(errorNumber);
+        public void Report(EngineError raised) => Raised.Add(raised.Number);
     }
 
     private static BoundExpression Node() => new(new FakeOperator(1));

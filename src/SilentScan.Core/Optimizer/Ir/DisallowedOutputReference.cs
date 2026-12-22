@@ -1,18 +1,5 @@
 namespace SilentScan.Core.Optimizer.Ir;
 
-public readonly record struct DisallowedOutputError(
-    int Number,
-    int Severity,
-    int State,
-    uint LineNumber,
-    string? PseudoTable,
-    string Name);
-
-public interface IDisallowedOutputErrorSink
-{
-    void ReportDisallowedOutput(DisallowedOutputError failure);
-}
-
 public sealed class DisallowedOutputReference
 {
     private const int NumberBase = 100;
@@ -31,7 +18,7 @@ public sealed class DisallowedOutputReference
 
     public byte InsertedByte { get; init; }
 
-    public void Raise(uint lineNumber, IDisallowedOutputErrorSink errors)
+    public void Raise(uint lineNumber, IEngineErrorSink errors)
     {
         string? pseudoTable = null;
         if (NameOnlyByte == 0)
@@ -40,6 +27,6 @@ public sealed class DisallowedOutputReference
         }
 
         var number = (MajorNumber * NumberBase) + MinorNumber;
-        errors.ReportDisallowedOutput(new DisallowedOutputError(number, ErrorSeverity, ErrorState, lineNumber, pseudoTable, Name));
+        errors.Report(new EngineError(number, ErrorSeverity, ErrorState, pseudoTable, Name) { Line = lineNumber });
     }
 }

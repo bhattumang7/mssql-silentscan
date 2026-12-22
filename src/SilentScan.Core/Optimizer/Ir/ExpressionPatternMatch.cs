@@ -1,9 +1,7 @@
 namespace SilentScan.Core.Optimizer.Ir;
 
-public interface IExpressionMatchEnvironment : IEngineErrorSink
+public interface IExpressionMatchEnvironment : IEngineErrorSink, IStackBudget
 {
-    long AvailableStackBytes { get; }
-
     bool MatchesAnyTree(BoundOperator pattern);
 
     bool MatchesAnyOperator(BoundOperator pattern);
@@ -32,7 +30,7 @@ public static class ExpressionPatternMatch
         ArgumentNullException.ThrowIfNull(environment);
         if (environment.AvailableStackBytes < MinimumStackBytes)
         {
-            environment.ReportError(StackExhaustedError);
+            environment.Report(new EngineError(StackExhaustedError));
         }
 
         var subject = pattern.Operator;

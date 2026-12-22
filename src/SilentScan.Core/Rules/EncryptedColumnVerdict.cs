@@ -23,8 +23,6 @@ public static class EncryptedColumnVerdict
         return new EncryptedOperands(AsEncryptedColumn(column, encryption), other, kind);
     }
 
-    public static IComparisonEnvironment Environment { get; } = new RuleEnvironment();
-
     private static TypeInfo? Convert(SqlType type) => SqlTypeInfo.From(type, type.Collation?.Name ?? DefaultCollation);
 
     private static int? ComparisonKindOf(string? operatorText) => operatorText?.ToUpperInvariant() switch
@@ -51,29 +49,4 @@ public static class EncryptedColumnVerdict
             Qword8 = 7,
             Word2 = 3,
         };
-
-    private sealed class RuleEnvironment : IComparisonEnvironment
-    {
-        public bool UsesAlternateCollationRule => false;
-
-        public bool ConsultsEncryptionChange => false;
-
-        public bool HasBindEnvironment => false;
-
-        public bool HasExpression => false;
-
-        public bool ExpressionNamesSimpleColumn => false;
-
-        public bool AreUdtsEquivalent(TypeInfo source, TypeInfo target) => false;
-
-        public int VectorDimensionCapacity(TypeInfo vector) => 0;
-
-        public int CodePageOfCollation(int collationWord) => CollationClassification.CodePageOfCollation(collationWord);
-
-        public bool CanCollateNonNChar(int collationWord) => true;
-
-        public bool IsCodePageSupported(int codePage) => true;
-
-        public bool IsLegacyLobTargetEligible(TypeInfo target) => true;
-    }
 }

@@ -76,7 +76,7 @@ public sealed class ViewAnchorState
     public IList<ViewOutput?>? Sources { get; init; }
 }
 
-public sealed record ViewResolution(bool Succeeded, ViewTableSet? Tables, IViewNode? Body, IReadOnlyList<TableBindError> Errors);
+public sealed record ViewResolution(bool Succeeded, ViewTableSet? Tables, IViewNode? Body);
 
 public abstract class ViewReferenceBinder(ViewDependencyScan scan)
 {
@@ -110,9 +110,9 @@ public abstract class ViewReferenceBinder(ViewDependencyScan scan)
 
     protected abstract IReadOnlyList<StoredColumnShape> StoredColumns(TableBinding view);
 
-    protected abstract bool IsViewIndexable(IBoundViewBody body, TableBinding view, bool strict, int errorId, ICollection<TableBindError> errors);
+    protected abstract bool IsViewIndexable(IBoundViewBody body, TableBinding view, bool strict, int errorId, IEngineErrorSink errors);
 
-    protected abstract bool IsViewSnapshotIndexable(IBoundViewBody body, TableBinding view, bool strict, int errorId, ICollection<TableBindError> errors);
+    protected abstract bool IsViewSnapshotIndexable(IBoundViewBody body, TableBinding view, bool strict, int errorId, IEngineErrorSink errors);
 
     protected abstract void FailCompile();
 
@@ -160,7 +160,7 @@ public abstract class ViewReferenceBinder(ViewDependencyScan scan)
 
     protected abstract ViewTableSet? CreateTableSet(int tableCount, uint optionWord, TableBinding view, QueryBindState query);
 
-    protected abstract bool ScanBody(IViewNode body, TableBinding view, ViewTableSet tables, ICollection<TableBindError> errors);
+    protected abstract bool ScanBody(IViewNode body, TableBinding view, ViewTableSet tables, IEngineErrorSink errors);
 
     protected abstract void CountScanFailure();
 
@@ -228,20 +228,20 @@ public abstract class ViewReferenceBinder(ViewDependencyScan scan)
         return true;
     }
 
-    public ViewResolution Resolve(ViewAnchorState anchor, QueryBindState query, ICatalogAccess access, ViewBindSession session)
+    public ViewResolution Resolve(ViewAnchorState anchor, QueryBindState query, ICatalogAccess access, ViewBindSession session, IEngineErrorSink errors)
     {
         ArgumentNullException.ThrowIfNull(anchor);
         ArgumentNullException.ThrowIfNull(query);
         ArgumentNullException.ThrowIfNull(session);
-        var errors = new List<TableBindError>();
+        ArgumentNullException.ThrowIfNull(errors);
         var view = anchor.Table;
         for (var outer = view.Enclosing; outer is not null; outer = outer.Enclosing)
         {
             if ((ushort)view.DatabaseId == (ushort)outer.DatabaseId && view.ObjectId == outer.ObjectId)
             {
-                errors.Add(new TableBindError(SelfReference, 16, 1));
-                errors.Add(new TableBindError(FollowOnFailure, 25, 1));
-                return Fail(errors);
+                errors.Report(new EngineError(SelfReference, 16, 1));
+                errors.Report(new EngineError(FollowOnFailure, 25, 1));
+                return Fail();
             }
         }
 
@@ -249,15 +249,15 @@ public abstract class ViewReferenceBinder(ViewDependencyScan scan)
         var body = BindDefinition(options);
         if (body is null)
         {
-            errors.Add(new TableBindError(DefinitionFailed, 16, 2));
-            return Fail(errors);
+            errors.Report(new EngineError(DefinitionFailed, 16, 2));
+            return Fail();
         }
 
         var stale = false;
         if (!(session.PlanVersion == view.ViewVersion && session.PlanVersion != 0)
             && !ColumnsMatch(unchecked((int)view.ColumnCount), body.Columns, StoredColumns(view)))
         {
-            return Discard(view, errors);
+            return Discard(view);
         }
 
         CheckIndexable(body, view, query, session, errors);
@@ -307,7 +307,7 @@ public abstract class ViewReferenceBinder(ViewDependencyScan scan)
         stale |= MergeBuiltinChecks(body);
         if (stale)
         {
-            return Discard(view, errors);
+            return Discard(view);
         }
 
         AddHints(query, hintWord);
@@ -317,7 +317,7 @@ public abstract class ViewReferenceBinder(ViewDependencyScan scan)
         {
             CountScanFailure();
             RemoveCachedPlan(view.DatabaseId, view.ObjectId, 4, 2);
-            return Fail(errors);
+            return Fail();
         }
 
         if (anchor.TemporalClause is not null)
@@ -337,7 +337,7 @@ public abstract class ViewReferenceBinder(ViewDependencyScan scan)
             if (!scan.ScanInView(securable, view, query, access, tables, errors))
             {
                 RemoveCachedPlan(view.DatabaseId, view.ObjectId, 4, 3);
-                return Fail(errors);
+                return Fail();
             }
 
             AddSecurityCheck(query, securable);
@@ -347,10 +347,10 @@ public abstract class ViewReferenceBinder(ViewDependencyScan scan)
         {
             if (hints.IndexHintCount > 0)
             {
-                errors.Add(new TableBindError(HintsNotAllowedOnView, 16, 1));
+                errors.Report(new EngineError(HintsNotAllowedOnView, 16, 1));
             }
 
-            errors.Add(new TableBindError(IndexHintIgnoredMessage, 10, 1));
+            errors.Report(new EngineError(IndexHintIgnoredMessage, 10, 1));
         }
 
         if (IsUpdatableUnion(copy))
@@ -369,7 +369,7 @@ public abstract class ViewReferenceBinder(ViewDependencyScan scan)
         }
 
         anchor.Flags |= 8;
-        return new ViewResolution(true, tables, copy, errors);
+        return new ViewResolution(true, tables, copy);
     }
 
     public ViewCompileOptions CompileOptions(ViewAnchorState anchor, QueryBindState query, ViewBindSession session)
@@ -440,12 +440,12 @@ public abstract class ViewReferenceBinder(ViewDependencyScan scan)
         return new ViewCompileOptions(caching, option, anchor.TemporalClause);
     }
 
-    private static ViewResolution Fail(List<TableBindError> errors) => new(false, null, null, errors);
+    private static ViewResolution Fail() => new(false, null, null);
 
-    private ViewResolution Discard(TableBinding view, List<TableBindError> errors)
+    private ViewResolution Discard(TableBinding view)
     {
         RemoveCachedPlan(view.DatabaseId, view.ObjectId, 1, 5);
-        return Fail(errors);
+        return Fail();
     }
 
     private void CheckIndexable(
@@ -453,7 +453,7 @@ public abstract class ViewReferenceBinder(ViewDependencyScan scan)
         TableBinding view,
         QueryBindState query,
         ViewBindSession session,
-        List<TableBindError> errors)
+        IEngineErrorSink errors)
     {
         var first = session.CompileFlags & 0x40;
         var second = session.CompileFlags & 0x100;
@@ -472,7 +472,7 @@ public abstract class ViewReferenceBinder(ViewDependencyScan scan)
         if (!indexable && !exempt)
         {
             FailCompile();
-            errors.Add(new TableBindError(FollowOnFailure, 25, 1));
+            errors.Report(new EngineError(FollowOnFailure, 25, 1));
         }
     }
 

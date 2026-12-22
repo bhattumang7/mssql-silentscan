@@ -8,8 +8,6 @@ public sealed record RuleOperand(TypeInfo Type, byte Coercibility, int ClassNo, 
 
 public readonly record struct RuleOperator(int ClassNo, int Kind, int IntrinsicId, uint LabelCode);
 
-public readonly record struct RuleError(int Number, int State);
-
 public readonly record struct OperatorRule(ushort FirstParameter, byte ParameterCount, byte ResultTypeCode, byte PairMode, byte ConvertsUnlimited, byte NullabilityMode, byte CollationFlags, byte Callback)
 {
     public const int Count = 1147;
@@ -25,7 +23,7 @@ public readonly record struct OperatorRule(ushort FirstParameter, byte Parameter
     }
 }
 
-public abstract class OperatorRuleDerivation(RuleOperator expression, IReadOnlyList<RuleOperand> operands)
+public abstract class OperatorRuleDerivation(RuleOperator expression, IReadOnlyList<RuleOperand> operands, IEngineErrorSink errors)
 {
     public const int NoRuleForEncryptedOperand = 33276;
 
@@ -85,10 +83,6 @@ public abstract class OperatorRuleDerivation(RuleOperator expression, IReadOnlyL
 
     public IReadOnlyList<AlgTypeInfo> Elements => _elements;
 
-    public IReadOnlyList<RuleError> Errors => _errors;
-
-    private readonly List<RuleError> _errors = [];
-
     private AlgTypeInfo[] _elements = [];
 
     protected abstract bool AnsiNullsOn { get; }
@@ -146,7 +140,7 @@ public abstract class OperatorRuleDerivation(RuleOperator expression, IReadOnlyL
         {
             if ((operand.Type.Flags & EncryptedBit) != 0 && operand.Type.Xvt != TdsTypeCode.UserDefined)
             {
-                _errors.Add(new RuleError(NoRuleForEncryptedOperand, 3));
+                errors.Report(new EngineError(NoRuleForEncryptedOperand, null, 3));
                 break;
             }
         }
@@ -573,7 +567,7 @@ public abstract class OperatorRuleDerivation(RuleOperator expression, IReadOnlyL
             var type = operands[index].Type;
             if (type.Ordinal is { } ordinal && ConversionTables.IsBinary(ordinal) && !(type.Xvt == TdsTypeCode.VarBinary && type.Dword4 == VectorMarker))
             {
-                _errors.Add(new RuleError(InvalidOperandDataType, 5));
+                errors.Report(new EngineError(InvalidOperandDataType, null, 5));
             }
 
             return;
@@ -594,7 +588,7 @@ public abstract class OperatorRuleDerivation(RuleOperator expression, IReadOnlyL
             return;
         }
 
-        _errors.Add(new RuleError(InvalidOperandDataType, 6));
+        errors.Report(new EngineError(InvalidOperandDataType, null, 6));
     }
 
     private bool ChecksBinaryOperand()
@@ -743,7 +737,7 @@ public abstract class OperatorRuleDerivation(RuleOperator expression, IReadOnlyL
         {
             if (derived.ErrorNumber != 0)
             {
-                _errors.Add(new RuleError(derived.ErrorNumber, 9));
+                errors.Report(new EngineError(derived.ErrorNumber, null, 9));
             }
 
             return false;
@@ -822,7 +816,7 @@ public abstract class OperatorRuleDerivation(RuleOperator expression, IReadOnlyL
 
         if (outcome.ErrorNumber != 0)
         {
-            _errors.Add(new RuleError(outcome.ErrorNumber, 1));
+            errors.Report(new EngineError(outcome.ErrorNumber, null, 1));
         }
 
         return outcome.Succeeded;

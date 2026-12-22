@@ -60,7 +60,17 @@ internal sealed class RewriteEnvironment : IMutatorRewriteEnvironment
 
     public bool UdtNeedsTwoSteps(TypeInfo source, TypeInfo target) => false;
 
-    public void ReportError(int errorNumber) => Errors.Add(errorNumber);
+    public void Report(EngineError raised)
+    {
+        if (raised.Arguments is [var operatorText])
+        {
+            Log.Add($"compound {raised.Number} {operatorText} {raised.Line}");
+        }
+        else
+        {
+            Errors.Add(raised.Number);
+        }
+    }
 
     public BoundExpression BuildConversion(BoundExpression source, CastInsertion plan)
     {
@@ -73,9 +83,6 @@ internal sealed class RewriteEnvironment : IMutatorRewriteEnvironment
         Log.Add($"arithmetic {arithmeticOperator} {lineNumber}");
         return new BoundExpression(new StubOperator(source.Operator.Type), target, source);
     }
-
-    public void ReportCompoundAssignmentError(int errorNumber, string? operatorText, int lineNumber) =>
-        Log.Add($"compound {errorNumber} {operatorText} {lineNumber}");
 
     public string ComposeName(IReadOnlyList<string> parts) => string.Join('.', parts);
 
