@@ -17,7 +17,8 @@ public sealed record TypedPredicateFinding(
     string? UnknownReason = null,
     string? PredicateFragmentText = null,
     string? Fingerprint = null,
-    FindingConfidence Confidence = FindingConfidence.High) : IRelocatableFinding<TypedPredicateFinding>, IFinding
+    FindingConfidence Confidence = FindingConfidence.High,
+    int? EngineErrorNumber = null) : IRelocatableFinding<TypedPredicateFinding>, IFinding
 {
     public string? RuleId { get; } = Verdict is Verdict.Unknown or Verdict.OperandClash ? null : FindingRuleIds.VerdictRuleId(Verdict);
 

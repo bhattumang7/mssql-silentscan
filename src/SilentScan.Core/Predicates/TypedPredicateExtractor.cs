@@ -2383,10 +2383,24 @@ public static class TypedPredicateExtractor
             var otherIsLiteral = other is PredicateOperand.Value { IsLiteral: true };
             var otherType = other is PredicateOperand.Value value ? value.Type : ((PredicateOperand.Column)other).Type;
             var (verdict, unknownReason) = VerdictClassifier.ClassifyWithReason(column.Type, otherType, otherIsLiteral, operatorText, otherIsColumn: other is PredicateOperand.Column, compatibilityLevel: catalog.CompatibilityLevel);
+            int? engineError = null;
+            var encryption = catalog.Find(column.TableQualifiedName, walker.CurrentProcScope)?.FindColumn(column.ColumnName, catalog.IdentifierComparer)?.EncryptionType ?? SilentScan.Core.Catalog.ColumnEncryptionType.None;
+            var otherKind = other switch
+            {
+                PredicateOperand.Column => PredicateOperandKind.Column,
+                PredicateOperand.Value { IsLiteral: true } => PredicateOperandKind.Literal,
+                PredicateOperand.Value { VariableName: not null } or PredicateOperand.Value { IsFormalParameter: true } => PredicateOperandKind.Variable,
+                _ => PredicateOperandKind.Other,
+            };
+            if (EncryptedColumnVerdict.Classify(encryption, column.Type, otherKind, otherType, operatorText) is { } encrypted)
+            {
+                (verdict, engineError, unknownReason) = (encrypted.Verdict, encrypted.EngineError, encrypted.UnknownReason);
+            }
 
             Findings.Add(new TypedPredicateFinding(
                 verdict, column, other, operatorText, sourcePath, node.StartLine, node.StartColumn,
                 UnknownReason: unknownReason,
+                EngineErrorNumber: engineError,
                 PredicateFragmentText: _currentPredicateFragment is { } fragment ? Common.FragmentTextRenderer.Render(fragment) : null,
                 Fingerprint: TypedPredicateFindingIdentity.ComputeFingerprint(column, other, operatorText)));
 
