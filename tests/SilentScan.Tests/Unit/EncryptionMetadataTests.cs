@@ -75,10 +75,10 @@ public sealed class EncryptionMetadataTests
     }
 
     [Fact]
-    public void Meet_LeavesTheRichRulesToTheCallerWhenAnEnclaveBitIsSet()
+    public void Meet_UsesTheRichRulesOnlyWhenAnEnclaveBitIsSetAndTheyAreOn()
     {
-        var rich = Column(2) with { Flags = EncryptionMetadata.RichBit };
-        Assert.Equal(EncryptionMeet.RichRuleNotRead, EncryptionMeet.Of(rich, rich, true).Code);
+        var rich = Column(2) with { Flags = EncryptionMetadata.RichBit, EffectiveKind = 4 };
+        Assert.True(EncryptionMeet.Of(rich, rich, true).Succeeded);
         Assert.True(EncryptionMeet.Of(rich, rich, false).Succeeded);
     }
 
@@ -107,7 +107,7 @@ public sealed class EncryptionDeductionScenarioTests
         new(7, 3, 0x1234, kind, 2, 1, 0, kind);
 
     private static int Compare(int kind, byte columnKind, bool nullOperand = false) =>
-        EncryptionDeduction.CompareOperands(Column(columnKind), EncryptionMetadata.Variable, EncryptionDeduction.ForCompare(kind, false, nullOperand, true, false));
+        EncryptionDeduction.CompareOperands(Column(columnKind), EncryptionMetadata.Variable, EncryptionDeduction.ForCompare(kind, false, nullOperand, false, true));
 
     [Fact]
     public void ADeterministicColumnCanBeComparedForEqualityWithAVariable() => Assert.Equal(0, Compare(EncryptionDeduction.Equal, EncryptionMetadata.DeterministicKind));
@@ -129,4 +129,70 @@ public sealed class EncryptionDeductionScenarioTests
         Assert.Equal(0, Compare(EncryptionDeduction.IsNull, EncryptionMetadata.DeterministicKind, true));
         Assert.Equal(0, Compare(EncryptionDeduction.IsNull, EncryptionMetadata.RandomizedKind, true));
     }
+}
+
+public sealed class RichMeetTests
+{
+    private static EncryptionMetadata Exact(byte kind, byte level) =>
+        new(7, 3, 0x1234, kind, 2, 1, level >= 4 ? EncryptionMetadata.RichBit : (byte)0, level);
+
+    [Theory]
+    [InlineData(0, 0, true)]
+    [InlineData(0, 1, false)]
+    [InlineData(0, 2, false)]
+    [InlineData(0, 4, false)]
+    [InlineData(1, 0, true)]
+    [InlineData(1, 1, true)]
+    [InlineData(1, 2, false)]
+    [InlineData(1, 4, false)]
+    [InlineData(4, 0, true)]
+    [InlineData(4, 1, false)]
+    [InlineData(4, 2, false)]
+    [InlineData(4, 4, true)]
+    [InlineData(5, 0, true)]
+    [InlineData(5, 1, true)]
+    [InlineData(5, 2, false)]
+    [InlineData(5, 4, true)]
+    public void AFlaggedConstantAgainstAnExactColumnFollowsTheWeakerMatrix(int constantLevel, int columnLevel, bool accepted)
+    {
+        var constant = constantLevel switch
+        {
+            0 => EncryptionMetadata.Plaintext,
+            1 => EncryptionMetadata.Deterministic,
+            4 => EncryptionMetadata.RandomizedForQueries,
+            _ => EncryptionMetadata.RandomizedForRichComparison,
+        };
+        var kind = (byte)(columnLevel is 0 ? 0 : columnLevel is 1 ? 1 : 2);
+        var column = Exact(kind, (byte)columnLevel);
+        Assert.Equal(accepted, EncryptionMeet.Of(column, constant, true).Succeeded);
+        Assert.Equal(accepted, EncryptionMeet.Of(constant, column, true).Succeeded);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(4)]
+    public void TheFlaggedVariableAcceptsEveryEncryptedColumnLevel(int level) =>
+        Assert.True(EncryptionMeet.Of(Exact((byte)(level == 1 ? 1 : 2), (byte)level), EncryptionMetadata.Variable, true).Succeeded);
+
+    [Fact]
+    public void TwoFlaggedSidesCombineToTheWeakerLevel()
+    {
+        var result = EncryptionMeet.Of(EncryptionMetadata.RandomizedForRichComparison, EncryptionMetadata.Variable, true);
+        Assert.True(result.Succeeded);
+        Assert.Equal(5, result.Result.EffectiveKind);
+        var weak = EncryptionMeet.Of(EncryptionMetadata.RandomizedForQueries, EncryptionMetadata.Deterministic, true);
+        Assert.Equal(0, weak.Result.EffectiveKind);
+    }
+
+    [Theory]
+    [InlineData(5, 2, true)]
+    [InlineData(0, 3, true)]
+    [InlineData(1, 4, true)]
+    [InlineData(2, 1, false)]
+    [InlineData(3, 1, false)]
+    [InlineData(4, 5, true)]
+    [InlineData(4, 3, false)]
+    [InlineData(1, 1, false)]
+    public void IsWeakerFollowsTheLevelRules(int level, int other, bool weaker) => Assert.Equal(weaker, EncryptionMeet.IsWeaker(level, other));
 }

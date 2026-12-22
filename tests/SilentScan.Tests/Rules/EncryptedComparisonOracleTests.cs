@@ -156,7 +156,7 @@ public sealed class EncryptedComparisonOracleTests : IAsyncLifetime
                 await using var command = new SqlCommand(statement, connection);
                 var engine = Convert.ToInt32(await command.ExecuteScalarAsync(), CultureInfo.InvariantCulture);
                 var metadata = new EncryptionMetadata(7, 3, 0x1234, kind, 2, 1, 0, kind);
-                var strongest = EncryptionDeduction.ForCompare(comparison, false, nullOperand, true, false);
+                var strongest = EncryptionDeduction.ForCompare(comparison, false, nullOperand, false, true);
                 var tool = EncryptionDeduction.CompareOperands(metadata, EncryptionMetadata.Variable, strongest);
                 if (tool != engine)
                 {

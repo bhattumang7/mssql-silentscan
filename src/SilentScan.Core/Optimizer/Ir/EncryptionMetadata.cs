@@ -60,8 +60,6 @@ public readonly record struct EncryptionMeet(int Code, EncryptionMetadata Result
 
     public const int WeakOrderViolated = 2;
 
-    public const int RichRuleNotRead = -1;
-
     private const int KindDiffers = 4;
 
     private const int KeyWordDiffers = 8;
@@ -80,7 +78,7 @@ public readonly record struct EncryptionMeet(int Code, EncryptionMetadata Result
     {
         if (richRules && ((a.Flags | b.Flags) & EncryptionMetadata.RichBit) != 0)
         {
-            return new EncryptionMeet(RichRuleNotRead, EncryptionMetadata.Plaintext);
+            return OfRich(a, b);
         }
 
         if (a.Kind != EncryptionMetadata.PlaintextKind)
@@ -95,6 +93,53 @@ public readonly record struct EncryptionMeet(int Code, EncryptionMetadata Result
 
         return new EncryptionMeet(Success, a);
     }
+
+    public static bool IsWeaker(int level, int other) => level != other && level switch
+    {
+        5 => other == 2,
+        0 => true,
+        1 => other is 2 or 4 or 5,
+        4 => other is 1 or 2 or 5,
+        _ => false,
+    };
+
+    private static EncryptionMeet OfRich(EncryptionMetadata a, EncryptionMetadata b)
+    {
+        if (RichEqual(a, b))
+        {
+            return new EncryptionMeet(Success, a);
+        }
+
+        if (!a.IsFlagged && !b.IsFlagged)
+        {
+            return new EncryptionMeet(Mismatch(a, b), EncryptionMetadata.Plaintext);
+        }
+
+        if (!a.IsFlagged)
+        {
+            return IsWeaker(b.EffectiveKind, a.EffectiveKind) ? new EncryptionMeet(WeakOrderViolated, EncryptionMetadata.Plaintext) : new EncryptionMeet(Success, a);
+        }
+
+        if (!b.IsFlagged)
+        {
+            return IsWeaker(a.EffectiveKind, b.EffectiveKind) ? new EncryptionMeet(WeakOrderViolated, EncryptionMetadata.Plaintext) : new EncryptionMeet(Success, b);
+        }
+
+        var (x, y) = a.EffectiveKind is 4 or 5 ? (a.EffectiveKind, b.EffectiveKind) : (b.EffectiveKind, a.EffectiveKind);
+        var level = x switch
+        {
+            5 => y == 2 ? 5 : y,
+            4 => y < 2 ? 0 : 4,
+            _ => y is 0 or 4 ? 0 : x,
+        };
+        var kind = (byte)(level < 2 ? level : 2);
+        return new EncryptionMeet(Success, EncryptionMetadata.Plaintext with { Kind = kind, EffectiveKind = (byte)level });
+    }
+
+    private static bool RichEqual(EncryptionMetadata a, EncryptionMetadata b) =>
+        a.Kind == 0
+            ? b.Kind == 0 && a.IsFlagged == b.IsFlagged
+            : a.Kind == b.Kind && IsExact(a, b);
 
     private static bool IsExact(EncryptionMetadata a, EncryptionMetadata b) =>
         a.Algorithm == b.Algorithm && a.KeyWord == b.KeyWord && a.Detail == b.Detail && a.Identity == b.Identity && a.KeyId == b.KeyId && a.IsFlagged == b.IsFlagged;
@@ -170,12 +215,12 @@ public static class EncryptionDeduction
 
     public static int CompareOperands(EncryptionMetadata column, EncryptionMetadata variable, EncryptionMetadata strongest)
     {
-        var unified = EncryptionMeet.Of(column, variable, false);
+        var unified = EncryptionMeet.Of(column, variable, true);
         if (!unified.Succeeded)
         {
             return UnificationError;
         }
 
-        return EncryptionMeet.Of(unified.Result, strongest with { Flags = EncryptionMetadata.FlaggedBit }, false).Succeeded ? 0 : UnificationError;
+        return EncryptionMeet.Of(unified.Result, strongest, true).Succeeded ? 0 : UnificationError;
     }
 }
