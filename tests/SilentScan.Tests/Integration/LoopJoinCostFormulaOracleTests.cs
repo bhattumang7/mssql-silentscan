@@ -457,13 +457,30 @@ public sealed class LoopJoinCostFormulaOracleTests(LoopJoinCostDatabase database
         await AssertJoinPlanMatchesAsync(cs, $"no spool rows {rows} pages {pages}", $"{query} OPTION (LOOP JOIN, FORCE ORDER, MAXDOP 1, NO_PERFORMANCE_SPOOL)");
     }
 
-    [Theory(Skip = "Without a spool the join on the inner side runs once per outer row, and its own children are costed for those repeats; the tool does not pass the executions of the outer join down to an inner join yet")]
+    [Theory]
     [InlineData("SELECT a.Id, d.Id FROM dbo.A a CROSS JOIN (dbo.P p JOIN dbo.D d ON p.K = d.Id)")]
     [InlineData("SELECT a.Id, d.Id FROM dbo.A a JOIN (dbo.P p JOIN dbo.D d ON p.K = d.Id) ON a.K = p.Id")]
+    [InlineData("SELECT a.Id, d.Id FROM dbo.A a CROSS JOIN (dbo.R r CROSS JOIN (dbo.P p JOIN dbo.D d ON p.K = d.Id))")]
     public async Task LoopJoinRepeatedInnerJoinWithoutSpool_MatchesShowplan(string query)
     {
         var cs = Options.BuildConnectionString(_databaseName);
         await AssertJoinPlanMatchesAsync(cs, "repeated inner join", $"{query} OPTION (LOOP JOIN, FORCE ORDER, MAXDOP 1, NO_PERFORMANCE_SPOOL)");
+    }
+
+    [Theory(Skip = "An aggregate or sort on a repeated inner side has no rewind and rebind cost lines yet and does not pass the loop join context to its child")]
+    [InlineData("SELECT a.Id, g.K FROM dbo.A a CROSS JOIN (SELECT p.K, COUNT(*) AS n FROM dbo.P p GROUP BY p.K) g")]
+    public async Task LoopJoinRepeatedInnerAggregateWithoutSpool_MatchesShowplan(string query)
+    {
+        var cs = Options.BuildConnectionString(_databaseName);
+        await AssertJoinPlanMatchesAsync(cs, "repeated inner aggregate", $"{query} OPTION (LOOP JOIN, FORCE ORDER, MAXDOP 1, NO_PERFORMANCE_SPOOL)");
+    }
+
+    [Theory(Skip = "The server pushes the outer join condition down into the scan inside the inner join and runs that join as an apply; the tool does not rewrite an outer join over a join that way yet")]
+    [InlineData("SELECT a.Id, q.Id FROM dbo.A a LEFT JOIN (dbo.P p LEFT JOIN dbo.Q q ON p.K = q.K) ON a.K = p.K")]
+    public async Task LoopJoinPushedOuterJoinCondition_MatchesShowplan(string query)
+    {
+        var cs = Options.BuildConnectionString(_databaseName);
+        await AssertJoinPlanMatchesAsync(cs, "pushed outer join condition", $"{query} OPTION (LOOP JOIN, FORCE ORDER, MAXDOP 1, NO_PERFORMANCE_SPOOL)");
     }
 
     [Theory]

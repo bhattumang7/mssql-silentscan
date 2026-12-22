@@ -59,7 +59,10 @@ public sealed class IndexStrategyInputFactoryTests
             colRefs,
             predicates(new ScaColRef(a), new ScaColRef(b)),
             [a],
-            new IndexStrategyContext());
+            new IndexStrategyContext())
+        {
+            CeOptions = CardinalityModelOptions.New(160),
+        };
         return (request, a, b);
     }
 
@@ -147,6 +150,74 @@ public sealed class IndexStrategyInputFactoryTests
     }
 
     [Fact]
+    public void ANegationKeepsItsOperand()
+    {
+        var (request, _, _) = Request((_, b) => [new ScaLogical(LogicalBoolOp.Not, EquatableList.Of(EqualB(b)))]);
+
+        var negation = Assert.Single(IndexStrategyInputFactory.TryCreate(request)!.PredicateConjuncts!);
+
+        Assert.Equal(1, negation.LogicalKind);
+        Assert.Equal(1U, negation.Arity);
+        Assert.Equal(2, Assert.Single(negation.Operands).ComparisonType);
+    }
+
+    [Fact]
+    public void LockWordsAndSeekColumnsReachTheHints()
+    {
+        var (request, _, _) = Request(
+            (_, b) => EqualB(b),
+            hints: new LogGetTableHints(ForceSeek: true, LockWords: 0x8, SeekIndex: "IX_B", SeekColumnCount: 1));
+
+        var input = IndexStrategyInputFactory.TryCreate(request)!;
+
+        Assert.Equal(0x4000001UL, input.Get.Hints!.Flags);
+        Assert.Equal(1U, input.Get.Hints.Value30);
+        Assert.Equal([2], input.Get.ForcedIndexIds);
+        Assert.True(input.Table.HasSeekColumnsHint);
+    }
+
+    [Fact]
+    public void TheKeyColumnsAreTheIndexedColumns()
+    {
+        var (request, a, b) = Request((_, right) => EqualB(right));
+
+        var input = IndexStrategyInputFactory.TryCreate(request)!;
+
+        Assert.Equal(ColRefSet.From([a, b]), input.Table.IndexedColumns);
+        Assert.NotNull(input.Callees);
+        Assert.Null(input.Callees!.SetOptions);
+    }
+
+    [Fact]
+    public void ANotNullTestNeedsTheNullRejectionSwitchFromLevel170()
+    {
+        var (request, _, _) = Request((_, b) => [new ScaIsNull(b, true)]);
+        var modern = request with { Context = new IndexStrategyContext { CompatibilityLevel = 170 } };
+
+        Assert.Null(IndexStrategyInputFactory.TryCreate(modern));
+        Assert.True(IndexStrategyInputFactory.TryCreate(modern with { FeatureSwitches = _ => true })!.Context.OptionBit(271));
+        Assert.NotNull(IndexStrategyInputFactory.TryCreate(request));
+    }
+
+    [Fact]
+    public void AConvertedTableColumnIsFoundByTheImplicitAndSafeTests()
+    {
+        var column = new IndexStrategyColumnRef(new ColRefId(3), 0x23);
+        var operand = new IndexStrategyOperand(0x60)
+        {
+            Type = new SqlType(SqlTypeCategory.BigInt),
+            Implicit = true,
+            Source = new IndexStrategyOperand(0x63) { Column = column, Type = Int },
+        };
+
+        Assert.Equal(new ColRefId(3), IndexStrategyIndexBuildCallees.ImplicitConvertOfTableColumn(operand));
+        Assert.Null(IndexStrategyIndexBuildCallees.ImplicitConvertOfTableColumn(operand with { Implicit = false }));
+        Assert.Equal(new ColRefId(3), IndexStrategyIndexBuildCallees.SafeConvertOfTableColumn(operand, 160));
+        Assert.Null(IndexStrategyIndexBuildCallees.SafeConvertOfTableColumn(operand with { Type = new SqlType(SqlTypeCategory.TinyInt) }, 160));
+        Assert.Null(IndexStrategyIndexBuildCallees.SafeConvertOfTableColumn(operand.Source!, 160));
+    }
+
+    [Fact]
     public void WhatCannotBeSuppliedGivesNoInput()
     {
         IndexStrategyFactoryRequest[] requests =
@@ -155,7 +226,10 @@ public sealed class IndexStrategyInputFactoryTests
             Request((_, b) => EqualB(b), hints: new LogGetTableHints(TableSample: true)).Request,
             Request((_, b) => EqualB(b), hints: new LogGetTableHints(["missing"])).Request,
             Request((a, _) => [new ScaLike(a, Number(1), false)]).Request,
-            Request((_, b) => [new ScaLogical(LogicalBoolOp.Not, EquatableList.Of(EqualB(b)))]).Request,
+            Request((_, b) => EqualB(b), [Clustered, OnB with { IsColumnstore = true }]).Request,
+            Request((_, b) => EqualB(b), hints: new LogGetTableHints(["7"])).Request,
+            Request((a, b) => [new ScaLogical(LogicalBoolOp.Or, EquatableList.Of<ScalarOp>(EqualB(a)[0], EqualB(b)[0]))]).Request,
+            Request((a, b) => [new ScaComp(ComparisonOperator.NotEqual, a, b)]).Request,
         ];
 
         Assert.All(requests, request => Assert.Null(IndexStrategyInputFactory.TryCreate(request)));

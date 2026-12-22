@@ -6,6 +6,7 @@ public enum TableDefinitionFacts
     None = 0,
     ClusteredKey = 0x1,
     NonclusteredKey = 0x2,
+    LargeObject = 0x4,
     Timestamp = 0x10,
     Identity = 0x20,
     PrimaryKey = 0x100,
@@ -41,6 +42,12 @@ public sealed class TableDefineState
     private const int NotEligibleReason = 0xc;
 
     private const int NoColumnSet = -1;
+
+    private readonly List<DefinedColumn> columns = [];
+
+    public IReadOnlyList<DefinedColumn> Columns => columns;
+
+    public int? PlanState { get; set; }
 
     public uint ObjectId { get; set; }
 
@@ -126,6 +133,18 @@ public sealed class TableDefineState
         }
 
         return state;
+    }
+
+    public void AddColumn(DefinedColumn column)
+    {
+        ArgumentNullException.ThrowIfNull(column);
+        columns.Add(column);
+    }
+
+    public DefinedColumn? FindColumn(string name, StringComparer names)
+    {
+        ArgumentNullException.ThrowIfNull(names);
+        return columns.Find(column => names.Equals(column.Name, name));
     }
 
     private static bool Bit(uint value, int position) => ((value >> position) & 1) != 0;

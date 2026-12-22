@@ -1076,6 +1076,9 @@ public static partial class SqlAlgebrizer
         List<string>? forcedIndexes = null;
         var forceSeek = false;
         var forceScan = false;
+        var lockWords = 0UL;
+        string? seekIndex = null;
+        var seekColumnCount = 0;
         foreach (var hint in hints ?? [])
         {
             if (hint is IndexTableHint idxHint)
@@ -1086,15 +1089,24 @@ public static partial class SqlAlgebrizer
             else if (hint.HintKind == TableHintKind.ForceSeek)
             {
                 forceSeek = true;
+                if (hint is ForceSeekTableHint { IndexValue: { } index } seek)
+                {
+                    seekIndex = index.Identifier?.Value ?? index.Value;
+                    seekColumnCount = seek.ColumnValues.Count;
+                }
             }
             else if (hint.HintKind == TableHintKind.ForceScan)
             {
                 forceScan = true;
             }
+            else
+            {
+                lockWords |= ParsedTableHints.LockWordFlag(hint.HintKind);
+            }
         }
 
-        return forcedIndexes is not null || forceSeek || forceScan || tableSample
-            ? new LogGetTableHints(forcedIndexes, forceSeek, forceScan, tableSample)
+        return forcedIndexes is not null || forceSeek || forceScan || tableSample || lockWords != 0
+            ? new LogGetTableHints(forcedIndexes, forceSeek, forceScan, tableSample, lockWords, seekIndex, seekColumnCount)
             : null;
     }
 

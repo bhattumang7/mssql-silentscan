@@ -1,8 +1,10 @@
 using System.Globalization;
+using Microsoft.SqlServer.TransactSql.ScriptDom;
 using SilentScan.Core.Catalog;
 using SilentScan.Core.Optimizer.Cardinality;
 using SilentScan.Core.Optimizer.Cascades;
 using SilentScan.Core.Optimizer.Ir;
+using SilentScan.Core.Parsing;
 using SilentScan.Core.Rules;
 using SilentScan.Core.TypeInference;
 
@@ -15,9 +17,13 @@ public sealed record IndexStrategyFactoryRequest(
     IReadOnlyList<ColRefId> RequiredColumns,
     IndexStrategyContext Context)
 {
-    public int RequiredOrderCount { get; init; }
+    public required CardinalityModelOptions CeOptions { get; init; }
+
+    public IReadOnlyList<ColRefSortKey> RequiredOrder { get; init; } = [];
 
     public double Selectivity { get; init; }
+
+    public Func<int, bool>? FeatureSwitches { get; init; }
 }
 
 public static class IndexStrategyInputFactory
@@ -40,10 +46,27 @@ public static class IndexStrategyInputFactory
     private const int GreaterOrEqualKind = 6;
     private const int ColumnMember = 1;
     private const int ConstantMember = 4;
-    private const byte ColumnstoreType = 2;
     private const byte ClusteredType = 4;
     private const ulong ParserForceSeek = 0x4000000;
     private const ulong ParserForceScan = 0x40000000;
+    private const int LikeFlagsPosition = 5;
+    private const int LikeLowerBoundFlag = 4;
+    private const int LikeUpperBoundFlag = 8;
+    private const int LikeInclusiveLowerFlag = 0x10;
+    private const int RangeTraceFlag = 4119;
+    private const int NullRejectionSwitch = 271;
+    private const int NullRejectionLevel = 170;
+
+    public static IndexStrategyContext Context(CardinalityModelOptions ceOptions, DatabaseCatalog? catalog)
+    {
+        ArgumentNullException.ThrowIfNull(ceOptions);
+
+        return new IndexStrategyContext
+        {
+            CompatibilityLevel = ceOptions.EffectiveCompatibilityLevel,
+            TraceFlag = flag => catalog?.EnabledGlobalTraceFlags?.Contains(flag) == true,
+        };
+    }
 
     public static IndexStrategyConstructorInput? TryCreate(IndexStrategyFactoryRequest request)
     {
@@ -57,20 +80,57 @@ public static class IndexStrategyInputFactory
 
         var columns = ColRefSet.From(get.OutputCols);
         var indexes = Indexes(get, columns, request.TableGroup.BaseRows);
-        if (indexes is null || !ForcedIndexIds(get, indexes.Value.Named, out var forced))
+        if (indexes is null
+            || !ForcedIndexIds(get, indexes.Value.Named, indexes.Value.All, out var forced)
+            || !ComputedColumns(get, out var computed))
         {
             return null;
         }
 
+        var virtualColumns = ColRefSet.From(computed.Virtual);
         var conjuncts = new List<IndexStrategyConjunct>();
         foreach (var predicate in request.Predicates)
         {
-            if (Conjunct(predicate, request.ColRefs, columns) is not { } conjunct)
+            if (predicate.UsedColRefs().Overlaps(virtualColumns)
+                || Conjunct(predicate, request.ColRefs, columns) is not { } conjunct)
             {
                 return null;
             }
 
             conjuncts.AddRange(Flatten(conjunct));
+        }
+
+        if (conjuncts.Any(conjunct => SeeksDisjointIntervals(conjunct, columns)))
+        {
+            return null;
+        }
+
+        var context = request.Context;
+        if (request.FeatureSwitches is { } switches)
+        {
+            context = context with { OptionBit = switches, FeatureSwitch = switches };
+        }
+        else if (context.CompatibilityLevel >= NullRejectionLevel
+            && !context.OptionBit(NullRejectionSwitch)
+            && conjuncts.Any(IndexStrategyConjunctAnalysis.IsNotNullTest))
+        {
+            return null;
+        }
+
+        var sources = new IndexStrategyCalleeSources(request.TableGroup, request.ColRefs, request.CeOptions, get.ColumnBindings)
+        {
+            IndexesByPosition = indexes.Value.ByPosition,
+            Conjuncts = conjuncts,
+            RequiredOrder = request.RequiredOrder,
+            SelectRows = request.Selectivity,
+            CompatibilityLevel = context.CompatibilityLevel,
+        };
+        if (context.TraceFlag(RangeTraceFlag))
+        {
+            for (var i = 0; i < conjuncts.Count; i++)
+            {
+                conjuncts[i] = conjuncts[i] with { EstimatedRows = IndexStrategyIndexBuildCallees.DerivedRows(sources, [i]) };
+            }
         }
 
         var rows = request.TableGroup.BaseRows;
@@ -79,6 +139,10 @@ public static class IndexStrategyInputFactory
             Columns = columns,
             Pages = (long)Math.Ceiling(EngineAccessHelper.EstimateTablePages(get.Table, rows)),
             HasForceSeekHint = get.TableHints is { ForceSeek: true },
+            HasSeekColumnsHint = get.TableHints is { SeekColumnCount: > 0 },
+            IndexedColumns = ColRefSet.From(indexes.Value.All.SelectMany(static index => index.KeyColumns)),
+            ComputedColumnMap = computed.Map,
+            ComputedInputs = computed.Inputs,
             StatisticsRows = rows,
             CardinalityObjectRows = rows,
             Rows = get.Table.RowCount ?? (long)rows,
@@ -88,7 +152,7 @@ public static class IndexStrategyInputFactory
         };
 
         return new IndexStrategyConstructorInput(
-            request.Context,
+            context,
             new IndexStrategyGetExpression
             {
                 Hints = Hints(get.TableHints),
@@ -99,18 +163,76 @@ public static class IndexStrategyInputFactory
             new IndexStrategyRequirements
             {
                 RequiredColumns = request.RequiredColumns.Select(id => Column(id, request.ColRefs, columns)).ToList(),
-                RequiredOrderCount = request.RequiredOrderCount,
+                RequiredOrderCount = request.RequiredOrder.Count,
             })
         {
+            Callees = IndexStrategyIndexBuildCallees.From(sources),
             PredicateConjuncts = conjuncts,
             Selectivity = request.Selectivity,
         };
+    }
+
+    private static bool SeeksDisjointIntervals(IndexStrategyConjunct conjunct, ColRefSet tableColumns)
+    {
+        var disjunction = conjunct.OperatorId == LogicalOperator && conjunct.LogicalKind == OrKind
+            || conjunct.OperatorId == ComparisonClass && conjunct.ComparisonType == OperatorTypeCallbacks.NotEqualKind;
+        return disjunction && conjunct.UsedColumns.Count(column => tableColumns.Contains(column.Column)) > 1;
+    }
+
+    private static bool ComputedColumns(
+        RelGet get,
+        out (List<IndexStrategyComputedMapEntry> Map, List<IndexStrategyComputedInput> Inputs, List<ColRefId> Virtual) computed)
+    {
+        List<IndexStrategyComputedMapEntry> map = [];
+        List<IndexStrategyComputedInput> inputs = [];
+        List<ColRefId> virtualColumns = [];
+        computed = (map, inputs, virtualColumns);
+        var bindings = get.ColumnBindings.ToDictionary(
+            static binding => binding.ColumnName,
+            static binding => binding.ColRef,
+            StringComparer.OrdinalIgnoreCase);
+        foreach (var column in get.Table.Columns.Where(static column => column.IsComputed))
+        {
+            if (!bindings.TryGetValue(column.Name, out var id))
+            {
+                continue;
+            }
+
+            if (DefinitionColumns(column.ComputedDefinitionText) is not { } names || !names.All(bindings.ContainsKey))
+            {
+                return false;
+            }
+
+            var used = ColRefSet.From(names.Select(name => bindings[name]));
+            map.Add(new IndexStrategyComputedMapEntry(used, id));
+            inputs.Add(new IndexStrategyComputedInput(id, used));
+            if (!column.IsPersisted)
+            {
+                virtualColumns.Add(id);
+            }
+        }
+
+        return true;
+    }
+
+    private static List<string>? DefinitionColumns(string? definition)
+    {
+        if (definition is null
+            || SqlScriptParser.ParseText("computed column", $"SELECT {definition};") is not { Errors.Count: 0, Fragment: { } fragment })
+        {
+            return null;
+        }
+
+        var collector = new ColumnNameCollector();
+        fragment.Accept(collector);
+        return collector.Names;
     }
 
     private static bool IsSupported(CatalogTable table) =>
         table.PartitionSchemeName is null
         && !table.Indexes.Any(static index => !index.IsDisabled
             && (index.IsFiltered
+                || index.IsColumnstore
                 || index.IsXmlIndex
                 || index.IsSpatialIndex
                 || index.IsJsonIndex
@@ -125,14 +247,24 @@ public static class IndexStrategyInputFactory
             return null;
         }
 
-        var flags = (hints.ForceSeek ? ParserForceSeek : 0) | (hints.ForceScan ? ParserForceScan : 0);
-        return IndexStrategyHintTranslation.Translate(new IndexStrategyHintSource(flags), new IndexStrategyHintStatement()).Hints;
+        var flags = hints.LockWords
+            | (hints.ForceSeek ? ParserForceSeek : 0)
+            | (hints.ForceScan ? ParserForceScan : 0);
+        var source = new IndexStrategyHintSource(flags) { SeekColumnCount = (uint)hints.SeekColumnCount };
+        return IndexStrategyHintTranslation.Translate(source, new IndexStrategyHintStatement()).Hints;
     }
 
-    private static bool ForcedIndexIds(RelGet get, IReadOnlyDictionary<string, int> named, out IReadOnlyList<int>? ids)
+    private static bool ForcedIndexIds(
+        RelGet get,
+        IReadOnlyDictionary<string, int> named,
+        IReadOnlyList<IndexStrategyIndexFacts> indexes,
+        out IReadOnlyList<int>? ids)
     {
         ids = null;
-        if (get.TableHints?.ForcedIndexes is not { Count: > 0 } forced)
+        var forced = (get.TableHints?.ForcedIndexes ?? [])
+            .Concat(get.TableHints?.SeekIndex is { } seekIndex ? [seekIndex] : Array.Empty<string>())
+            .ToList();
+        if (forced.Count == 0)
         {
             return true;
         }
@@ -140,7 +272,8 @@ public static class IndexStrategyInputFactory
         var found = new List<int>(forced.Count);
         foreach (var name in forced)
         {
-            if (named.TryGetValue(name, out var id) || int.TryParse(name, NumberStyles.None, CultureInfo.InvariantCulture, out id))
+            if ((named.TryGetValue(name, out var id) || int.TryParse(name, NumberStyles.None, CultureInfo.InvariantCulture, out id))
+                && indexes.Any(index => index.IndexId == id))
             {
                 found.Add(id);
                 continue;
@@ -153,7 +286,11 @@ public static class IndexStrategyInputFactory
         return true;
     }
 
-    private static (IReadOnlyList<IndexStrategyIndexFacts> All, IndexStrategyIndexFacts Base, IReadOnlyDictionary<string, int> Named)? Indexes(
+    private static (
+        IReadOnlyList<IndexStrategyIndexFacts> All,
+        IndexStrategyIndexFacts Base,
+        IReadOnlyDictionary<string, int> Named,
+        IReadOnlyDictionary<int, CatalogIndex> ByPosition)? Indexes(
         RelGet get,
         ColRefSet columns,
         double rows)
@@ -167,6 +304,7 @@ public static class IndexStrategyInputFactory
         var tablePages = EngineAccessHelper.EstimateTablePages(get.Table, rows);
         var named = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var all = new List<IndexStrategyIndexFacts>();
+        var catalogIndexes = new Dictionary<int, CatalogIndex>();
         IndexStrategyIndexFacts? baseIndex = null;
         var nextId = 2;
         foreach (var index in get.Table.Indexes.Where(static index => !index.IsDisabled))
@@ -190,13 +328,15 @@ public static class IndexStrategyInputFactory
                     .Select(name => bindings[name]));
             var facts = new IndexStrategyIndexFacts(id)
             {
-                TypeBits = (byte)((index.IsColumnstore ? ColumnstoreType : 0) | (index.IsClustered ? ClusteredType : 0)),
+                TypeBits = index.IsClustered ? ClusteredType : (byte)0,
+                StorageAnswersVirtual18 = !get.Table.IsMemoryOptimized,
                 CoveredColumns = covered,
                 KeyColumns = keys,
                 KeyDescending = index.KeyColumnIsDescending,
                 Pages = (long)Math.Ceiling(EngineAccessHelper.EstimateIndexPages(get.Table, index, tablePages)),
             };
             all.Add(facts);
+            catalogIndexes[id] = index;
             if (index.IsClustered)
             {
                 baseIndex = facts;
@@ -218,7 +358,17 @@ public static class IndexStrategyInputFactory
             all.Add(baseIndex);
         }
 
-        return (all.OrderBy(static facts => facts.IndexId).ToList(), baseIndex, named);
+        var ordered = all.OrderBy(static facts => facts.IndexId).ToList();
+        var byPosition = new Dictionary<int, CatalogIndex>();
+        for (var i = 0; i < ordered.Count; i++)
+        {
+            if (catalogIndexes.TryGetValue(ordered[i].IndexId, out var catalogIndex))
+            {
+                byPosition[i] = catalogIndex;
+            }
+        }
+
+        return (ordered, baseIndex, named, byPosition);
     }
 
     private static IndexStrategyColumnRef Column(ColRefId id, ColRefTable colRefs, ColRefSet tableColumns)
@@ -270,10 +420,15 @@ public static class IndexStrategyInputFactory
                         tableColumns);
             case ScaInList list:
                 return InList(list, colRefs, tableColumns);
-            case ScaLogical { Operator: not LogicalBoolOp.Not } logical:
+            case ScaLogical logical:
                 return Logical(
                     op,
-                    logical.Operator == LogicalBoolOp.And ? AndKind : OrKind,
+                    logical.Operator switch
+                    {
+                        LogicalBoolOp.And => AndKind,
+                        LogicalBoolOp.Or => OrKind,
+                        _ => NotKind,
+                    },
                     logical.Children.Select(child => Conjunct(child, colRefs, tableColumns)).ToList(),
                     colRefs,
                     tableColumns);
@@ -317,6 +472,7 @@ public static class IndexStrategyInputFactory
         var used = op.UsedColRefs().ToList().Select(id => Column(id, colRefs, tableColumns)).ToList();
         return new IndexStrategyConjunct
         {
+            Source = op,
             OperatorId = operatorId,
             UsedColumns = used,
             NullRejectingColumns = used.Where(column => op.IsNullRejecting(column.Column)).ToList(),
@@ -332,11 +488,25 @@ public static class IndexStrategyInputFactory
         ColRefSet tableColumns) =>
         Operand(left, colRefs, tableColumns) is { } first && Operand(right, colRefs, tableColumns) is { } second
             ? Comparison(
-                Shell(source as ScaComp ?? new ScaComp(ComparisonOperator.Equal, left, right), ComparisonClass, colRefs, tableColumns),
+                Shell(source as ScaComp ?? Compare(kind, left, right), ComparisonClass, colRefs, tableColumns),
                 kind,
                 first,
                 second)
             : null;
+
+    private static ScaComp Compare(int kind, ScalarOp left, ScalarOp right) =>
+        new(
+            kind switch
+            {
+                LessKind => ComparisonOperator.LessThan,
+                LessOrEqualKind => ComparisonOperator.LessThanOrEqual,
+                GreaterKind => ComparisonOperator.GreaterThan,
+                GreaterOrEqualKind => ComparisonOperator.GreaterThanOrEqual,
+                OperatorTypeCallbacks.NotEqualKind => ComparisonOperator.NotEqual,
+                _ => ComparisonOperator.Equal,
+            },
+            left,
+            right);
 
     private static IndexStrategyConjunct Comparison(
         IndexStrategyConjunct shell,
@@ -397,21 +567,67 @@ public static class IndexStrategyInputFactory
 
     private static IndexStrategyConjunct? Like(ScaLike like, ColRefTable colRefs, ColRefSet tableColumns)
     {
-        if (like.Pattern is ScaConst
-            || Operand(like.Column, colRefs, tableColumns) is not { } column
+        if (Operand(like.Column, colRefs, tableColumns) is not { } column
             || Operand(like.Pattern, colRefs, tableColumns) is not { } pattern)
         {
             return null;
         }
 
+        List<IndexStrategyOperand> values = [column, pattern];
+        if (like.Pattern is ScaConst constant)
+        {
+            if (constant.Value is not string text || !TryEscape(like.Escape, out var escape))
+            {
+                return null;
+            }
+
+            var outcome = LikePrefixExtraction.Extract(
+                text,
+                complete: true,
+                escape,
+                LikePrefixExtraction.RegularityOf(column.Type));
+            if (outcome == LikeRangeOutcome.Undecided)
+            {
+                return null;
+            }
+
+            if (outcome == LikeRangeOutcome.Range)
+            {
+                var bound = pattern with { IsNullConstant = false };
+                while (values.Count < LikeFlagsPosition)
+                {
+                    values.Add(bound);
+                }
+
+                values.Add(bound with { ConstantNumber = LikeLowerBoundFlag | LikeUpperBoundFlag | LikeInclusiveLowerFlag });
+            }
+        }
+
         var intrinsic = Shell(like, IntrinsicOperator, colRefs, tableColumns) with
         {
             IntrinsicId = LikeIntrinsic,
-            Values = [column, pattern],
+            Values = values,
         };
         return like.IsNot
             ? Shell(like, LogicalOperator, colRefs, tableColumns) with { LogicalKind = NotKind, Arity = 1, Operands = [intrinsic] }
             : intrinsic;
+    }
+
+    private static bool TryEscape(ScalarOp? escape, out char? marker)
+    {
+        marker = null;
+        if (escape is null)
+        {
+            return true;
+        }
+
+        if (escape is ScaConst { Value: string { Length: > 0 } text })
+        {
+            marker = text[0];
+            return true;
+        }
+
+        return false;
     }
 
     private static IndexStrategyOperand? Operand(ScalarOp op, ColRefTable colRefs, ColRefSet tableColumns)
@@ -442,7 +658,7 @@ public static class IndexStrategyInputFactory
                     MemberKind = ConstantMember,
                 };
             case ScaConvert convert when Operand(convert.Child, colRefs, tableColumns) is { } source:
-                return Converted(source, convert.TargetType);
+                return Converted(source, convert);
             case ScaIntrinsic or ScaArithmetic or ScaCase or ScaSubquery when !used.Intersect(tableColumns).IsEmpty:
                 return new IndexStrategyOperand(OtherOperator) { UsedColumns = used };
             case ScaIntrinsic { ExplicitReturnType: { } returnType }:
@@ -452,13 +668,27 @@ public static class IndexStrategyInputFactory
         }
     }
 
-    private static IndexStrategyOperand Converted(IndexStrategyOperand source, SqlType target) =>
+    private static IndexStrategyOperand Converted(IndexStrategyOperand source, ScaConvert convert) =>
         source.OperatorId == ConstantOperator
-            ? source with { Type = target }
+            ? source with { Type = convert.TargetType }
             : new IndexStrategyOperand(ConversionOperator)
             {
-                Type = target,
+                Type = convert.TargetType,
+                Implicit = convert.IsImplicit,
                 Source = source,
                 UsedColumns = source.UsedColumns,
             };
+
+    private sealed class ColumnNameCollector : TSqlFragmentVisitor
+    {
+        public List<string> Names { get; } = [];
+
+        public override void Visit(ColumnReferenceExpression node)
+        {
+            if (node?.MultiPartIdentifier is { Count: > 0 } name)
+            {
+                Names.Add(name.Identifiers[^1].Value);
+            }
+        }
+    }
 }

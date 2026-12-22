@@ -55,6 +55,32 @@ public sealed class CreateTableCompilationOracleTests(CreateTableCompilationData
     [InlineData("CREATE TABLE t(a varchar(9000));")]
     [InlineData("CREATE TABLE t(a int, b int, a int IDENTITY);")]
     [InlineData("CREATE TABLE t(a varchar(10) IDENTITY, b uniqueidentifier, b int);")]
+    [InlineData("CREATE TABLE t(a int PRIMARY KEY, b int UNIQUE, c int, INDEX i (c, b));")]
+    [InlineData("CREATE TABLE t(a int, b AS a + 1 PERSISTED PRIMARY KEY);")]
+    [InlineData("CREATE TABLE t(a int, b AS ISNULL(a, 0) PRIMARY KEY);")]
+    [InlineData("CREATE TABLE t(a int, b AS a UNIQUE);")]
+    [InlineData("CREATE TABLE t(a int, b AS a PERSISTED NOT NULL);")]
+    [InlineData("CREATE TABLE t(a nvarchar(max), b xml, c sysname, d hierarchyid PRIMARY KEY) TEXTIMAGE_ON [PRIMARY];")]
+    [InlineData("CREATE TABLE t(a int NULL PRIMARY KEY);")]
+    [InlineData("CREATE TABLE t(a int, PRIMARY KEY (zz));")]
+    [InlineData("CREATE TABLE t(a int, INDEX i (zz));")]
+    [InlineData("CREATE TABLE t(a varchar(max) PRIMARY KEY);")]
+    [InlineData("CREATE TABLE t(a xml UNIQUE);")]
+    [InlineData("CREATE TABLE t(a geometry, INDEX i (a));")]
+    [InlineData("CREATE TABLE t(a int, b int, PRIMARY KEY (a, A));")]
+    [InlineData("CREATE TABLE t(a int, b AS a + 1 PRIMARY KEY);")]
+    [InlineData("CREATE TABLE t(a int, b AS a, c AS b + 1);")]
+    [InlineData("CREATE TABLE t(a int, b AS zz);")]
+    [InlineData("CREATE TABLE t(a int, b AS b);")]
+    [InlineData("CREATE TABLE t(a int, a AS 1);")]
+    [InlineData("CREATE TABLE t(a int) TEXTIMAGE_ON [PRIMARY];")]
+    [InlineData("CREATE TABLE t(a sysname(10));")]
+    [InlineData("CREATE TABLE t(a AS 1);")]
+    [InlineData("CREATE TABLE t(a AS 1, a AS 2);")]
+    [InlineData("CREATE TABLE t(a nvarchar(4001));")]
+    [InlineData("CREATE TABLE t(a decimal(39, 2));")]
+    [InlineData("CREATE TABLE t(a float(54));")]
+    [InlineData("CREATE TABLE t(a int COLLATE Latin1_General_CI_AS);")]
     public async Task TheFirstErrorNumberMatchesTheServer(string sql) => await Compare(sql);
 
     [Theory]
@@ -86,7 +112,10 @@ public sealed class CreateTableCompilationOracleTests(CreateTableCompilationData
     {
         var binder = new DdlStatementBinder(
             new BindSession { Settings = new BindSettings { LedgerDatabase = false } },
-            StringComparer.OrdinalIgnoreCase);
+            StringComparer.OrdinalIgnoreCase)
+        {
+            AnsiNullDefaultOn = true,
+        };
         var script = (TSqlScript)SqlScriptParser.ParseText("ddl.sql", sql).Fragment!;
         try
         {
@@ -96,7 +125,7 @@ public sealed class CreateTableCompilationOracleTests(CreateTableCompilationData
         {
             return raised.Number;
         }
-        catch (NotSupportedException stopped) when (stopped.Message is "TableCreationExecution is not ported." or "IndexConstraintCompilation is not ported.")
+        catch (NotSupportedException stopped) when (stopped.Message is "TableCreationExecution is not ported.")
         {
             return 0;
         }

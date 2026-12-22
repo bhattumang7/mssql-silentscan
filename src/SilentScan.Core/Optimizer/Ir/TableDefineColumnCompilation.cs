@@ -1,6 +1,7 @@
 using System.Globalization;
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 using SilentScan.Core.Parsing;
+using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Optimizer.Ir;
 
@@ -27,6 +28,24 @@ public sealed class TableDefineColumnCompilation(
 
     private const int RowGuidColumnType = 2761;
 
+    private const int TextImageWithoutLargeObject = 1709;
+
+    private const int CollationOnType = 447;
+
+    private const int CollationNotForNonNational = 459;
+
+    private const int WidthOnType = 2716;
+
+    private const int SizeAboveTypeMaximum = 2717;
+
+    private const int InvalidDataType = 2724;
+
+    private const int PrecisionAboveMaximum = 2750;
+
+    private const int IdentityPlanState = 0xe;
+
+    private const int TimestampPlanState = 0xf;
+
     private const int LargestNationalSize = 4000;
 
     private const int LargestPrecision = 38;
@@ -39,16 +58,17 @@ public sealed class TableDefineColumnCompilation(
     {
         ArgumentNullException.ThrowIfNull(columns);
         var declared = new HashSet<string>(names);
+        var computed = new List<(ColumnDefinition Column, int ColumnId)>();
         var regular = 0;
         foreach (var column in columns)
         {
             regular++;
-            CompileColumn(column, declared, regular);
+            CompileColumn(column, declared, computed, regular);
         }
 
-        if (hasTextImageClause)
+        if (hasTextImageClause && (state.Facts & TableDefinitionFacts.LargeObject) == 0)
         {
-            throw DdlStatementBinder.NotPorted("TextImageOnClause");
+            throw binder.Raise(TextImageWithoutLargeObject, 1);
         }
 
         if (state.TableName[0] != TemporaryPrefix && IsLedgerDatabase())
@@ -64,9 +84,15 @@ public sealed class TableDefineColumnCompilation(
 
         TableDefineColumnChecks.ValidateTemporalGeneratedColumns(
             state, binder, default, () => throw DdlStatementBinder.NotPorted("AlteredRelation"));
+
+        new TableDefineComputedColumnCompilation(binder, names, state).Compile(computed, declared);
     }
 
-    private void CompileColumn(ColumnDefinition column, HashSet<string> declared, int regular)
+    private void CompileColumn(
+        ColumnDefinition column,
+        HashSet<string> declared,
+        List<(ColumnDefinition Column, int ColumnId)> computed,
+        int regular)
     {
         var name = column.ColumnIdentifier.Value;
         if (!TableDefineColumnChecks.ValidateColumnIdAndCount(state, errors, regular, 0, 0, name))
@@ -77,7 +103,8 @@ public sealed class TableDefineColumnCompilation(
         state.ColumnCount++;
         if (column.ComputedColumnExpression is not null)
         {
-            throw DdlStatementBinder.NotPorted("ComputedColumnCompilation");
+            computed.Add((column, state.ColumnCount));
+            return;
         }
 
         if (!declared.Add(name))
@@ -85,23 +112,28 @@ public sealed class TableDefineColumnCompilation(
             throw binder.Raise(DuplicateColumn, 3, name, state.TableName);
         }
 
-        var type = ColumnType(column);
+        var defined = DefineColumn(column, name);
         if (column.IdentityOptions is { } identity)
         {
-            CompileIdentity(identity, type, name);
+            CompileIdentity(identity, defined.Type, name);
+            defined.Identity = true;
+            defined.NotForReplication = identity.IsIdentityNotForReplication;
+            defined.ForceNotNull();
+            state.PlanState = IdentityPlanState;
         }
 
         if (column.IsRowGuidCol)
         {
-            if (type.Xvt != TdsTypeCode.UniqueIdentifier)
+            if (defined.Type.Xvt != TdsTypeCode.UniqueIdentifier)
             {
                 throw binder.Raise(RowGuidColumnType, 2);
             }
 
+            defined.RowGuid = true;
             state.Operation |= TableOperations.HasRowGuidColumn;
         }
 
-        if (type.Xvt == TdsTypeCode.Timestamp)
+        if (defined.Type.Xvt == TdsTypeCode.Timestamp)
         {
             if ((state.Facts & TableDefinitionFacts.Timestamp) != 0)
             {
@@ -109,52 +141,203 @@ public sealed class TableDefineColumnCompilation(
             }
 
             state.Facts |= TableDefinitionFacts.Timestamp;
+            state.PlanState = defined.NotNullable ? TimestampPlanState : null;
         }
+
+        if (defined.IsLargeObject)
+        {
+            state.Facts |= TableDefinitionFacts.LargeObject;
+        }
+
+        state.AddColumn(defined);
+    }
+
+    private DefinedColumn DefineColumn(ColumnDefinition column, string name)
+    {
+        var declaredNull = false;
+        var declaredNotNull = false;
+        foreach (var constraint in column.Constraints.OfType<NullableConstraintDefinition>())
+        {
+            declaredNull |= constraint.Nullable;
+            declaredNotNull |= !constraint.Nullable;
+        }
+
+        var nullable = !declaredNotNull && (declaredNull || binder.AnsiNullDefaultOn != false);
+        var (sqlType, type) = ColumnType(column, state.ColumnCount, nullable);
+        var defined = new DefinedColumn
+        {
+            Name = name,
+            ColumnId = state.ColumnCount,
+            Type = type,
+            SqlType = sqlType,
+            DeclaredNull = declaredNull,
+        };
+        var notNullByType = !declaredNull && (type.Xvt == TdsTypeCode.Timestamp || IsSysName(column.DataType));
+        defined.NullabilityUnknown = !declaredNull && !notNullByType && binder.AnsiNullDefaultOn is null;
+        if (declaredNotNull || notNullByType)
+        {
+            defined.ForceNotNull();
+        }
+
+        return defined;
     }
 
     private bool IsLedgerDatabase() =>
         settings.LedgerDatabase ?? throw new NotSupportedException($"The setting {nameof(settings.LedgerDatabase)} has no known value.");
 
-    private static TypeInfo ColumnType(ColumnDefinition column)
+    private (SqlType Declared, TypeInfo Type) ColumnType(ColumnDefinition column, int ordinal, bool nullable)
     {
-        if (column.DataType is SqlDataTypeReference reference
-            && ArgumentsResolve(reference)
-            && SqlTypeReferenceResolver.Resolve(reference, column.Collation, unsizedStringOrBinaryDefaultLength: 1) is { } resolved
-            && (column.Collation is null || resolved.IsStringFamily)
-            && SqlTypeInfo.ToOperandType(resolved, null, nullable: true) is { } type)
+        var name = column.ColumnIdentifier.Value;
+        switch (column.DataType)
         {
-            return type;
+            case SqlDataTypeReference reference:
+                CheckCollation(column.Collation, SqlDataTypeMapper.Map(reference.SqlDataTypeOption));
+                CheckWidth(reference, ordinal, name);
+                break;
+            case UserDataTypeReference user when IsSystemTypeName(user.Name):
+                CheckUserType(user, column.Collation, ordinal);
+                break;
+            case XmlDataTypeReference { XmlSchemaCollection: null }:
+                CheckCollation(column.Collation, SqlTypeCategory.Xml);
+                break;
+            default:
+                throw DdlStatementBinder.NotPorted("ColumnTypeResolution");
+        }
+
+        if (SqlTypeReferenceResolver.Resolve(column.DataType, column.Collation, unsizedStringOrBinaryDefaultLength: 1) is { } resolved
+            && SqlTypeInfo.ToOperandType(resolved, column.Collation?.Value, nullable) is { } type)
+        {
+            return (resolved, type);
         }
 
         throw DdlStatementBinder.NotPorted("ColumnTypeResolution");
     }
 
-    private static bool ArgumentsResolve(SqlDataTypeReference reference)
+    private static bool IsSysName(DataTypeReference dataType) =>
+        dataType is UserDataTypeReference user
+        && string.Equals(user.Name.BaseIdentifier.Value, "sysname", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsSystemTypeName(SchemaObjectName name) =>
+        (name.SchemaIdentifier is null || string.Equals(name.SchemaIdentifier.Value, "sys", StringComparison.OrdinalIgnoreCase))
+        && name.BaseIdentifier.Value.ToUpperInvariant() is "SYSNAME" or "HIERARCHYID" or "GEOMETRY" or "GEOGRAPHY";
+
+    private void CheckUserType(UserDataTypeReference user, Identifier? collation, int ordinal)
+    {
+        var typeName = user.Name.BaseIdentifier.Value;
+        var sysname = string.Equals(typeName, "sysname", StringComparison.OrdinalIgnoreCase);
+        CheckCollation(collation, sysname ? SqlTypeCategory.NVarChar : null);
+        if (user.Parameters.Count != 0)
+        {
+            throw binder.Raise(WidthOnType, sysname ? 3 : 1, ordinal, typeName);
+        }
+    }
+
+    private void CheckCollation(Identifier? collation, SqlTypeCategory? category)
+    {
+        if (collation is null)
+        {
+            return;
+        }
+
+        switch (category)
+        {
+            case SqlTypeCategory.NChar or SqlTypeCategory.NVarChar or SqlTypeCategory.NText:
+                return;
+            case SqlTypeCategory.Char or SqlTypeCategory.VarChar or SqlTypeCategory.Text:
+                if (CollationWords.TryGet(collation.Value, out var word) && !binder.CanCollateNonNChar(word))
+                {
+                    throw binder.Raise(CollationNotForNonNational, 2, collation.Value);
+                }
+
+                return;
+            default:
+                throw binder.Raise(CollationOnType, 1, category?.ToString().ToUpperInvariant());
+        }
+    }
+
+    private void CheckWidth(SqlDataTypeReference reference, int ordinal, string name)
     {
         var parameters = reference.Parameters;
         if (parameters.Count == 0)
         {
-            return true;
+            return;
         }
 
-        var single = parameters.Count == 1;
-        return reference.SqlDataTypeOption switch
+        var option = reference.SqlDataTypeOption;
+        if (option is SqlDataTypeOption.Vector)
         {
-            SqlDataTypeOption.Char or SqlDataTypeOption.Binary => single && parameters[0] is IntegerLiteral,
-            SqlDataTypeOption.VarChar or SqlDataTypeOption.VarBinary => single,
-            SqlDataTypeOption.NChar => single && AtMost(parameters[0], LargestNationalSize),
-            SqlDataTypeOption.NVarChar => single && (parameters[0] is MaxLiteral || AtMost(parameters[0], LargestNationalSize)),
-            SqlDataTypeOption.Decimal or SqlDataTypeOption.Numeric => AtMost(parameters[0], LargestPrecision),
-            SqlDataTypeOption.Float => single && AtMost(parameters[0], LargestFloatPrecision),
-            SqlDataTypeOption.Time or SqlDataTypeOption.DateTime2 or SqlDataTypeOption.DateTimeOffset => single,
-            _ => false,
-        };
+            throw DdlStatementBinder.NotPorted("ColumnTypeResolution");
+        }
+
+        var exact = option is SqlDataTypeOption.Decimal or SqlDataTypeOption.Numeric;
+        var temporal = option is SqlDataTypeOption.Time or SqlDataTypeOption.DateTime2 or SqlDataTypeOption.DateTimeOffset;
+        if (parameters.Count != 1 && !exact)
+        {
+            throw binder.Raise(InvalidDataType, temporal ? 5 : 4, name);
+        }
+
+        if (exact)
+        {
+            CheckPrecision(parameters[0], ordinal, LargestPrecision);
+        }
+        else if (option is SqlDataTypeOption.Float)
+        {
+            CheckPrecision(parameters[0], ordinal, LargestFloatPrecision);
+        }
+        else if (option is SqlDataTypeOption.Char or SqlDataTypeOption.VarChar or SqlDataTypeOption.NChar
+            or SqlDataTypeOption.NVarChar or SqlDataTypeOption.Binary or SqlDataTypeOption.VarBinary)
+        {
+            CheckLength(option, parameters[0], name);
+        }
+        else if (temporal)
+        {
+            if (parameters[0] is not IntegerLiteral)
+            {
+                throw DdlStatementBinder.NotPorted("ColumnTypeResolution");
+            }
+        }
+        else if (parameters[0] is IntegerLiteral)
+        {
+            throw binder.Raise(WidthOnType, 1, ordinal, reference.Name.BaseIdentifier.Value);
+        }
+        else
+        {
+            throw DdlStatementBinder.NotPorted("ColumnTypeResolution");
+        }
     }
 
-    private static bool AtMost(Literal literal, int largest) =>
-        literal is IntegerLiteral
-        && int.TryParse(literal.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value)
-        && value <= largest;
+    private void CheckPrecision(Literal literal, int ordinal, int largest)
+    {
+        var precision = Width(literal);
+        if (precision > largest)
+        {
+            throw binder.Raise(PrecisionAboveMaximum, 1, ordinal, precision, largest);
+        }
+    }
+
+    private void CheckLength(SqlDataTypeOption option, Literal literal, string name)
+    {
+        if (literal is MaxLiteral)
+        {
+            if (option is SqlDataTypeOption.VarChar or SqlDataTypeOption.NVarChar or SqlDataTypeOption.VarBinary)
+            {
+                return;
+            }
+
+            throw DdlStatementBinder.NotPorted("ColumnTypeResolution");
+        }
+
+        var length = Width(literal);
+        if (option is SqlDataTypeOption.NChar or SqlDataTypeOption.NVarChar && length > LargestNationalSize)
+        {
+            throw binder.Raise(SizeAboveTypeMaximum, 2, length, "column", name, LargestNationalSize);
+        }
+    }
+
+    private static int Width(Literal literal) =>
+        literal is IntegerLiteral && int.TryParse(literal.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value)
+            ? value
+            : throw DdlStatementBinder.NotPorted("ColumnTypeResolution");
 
     private void CompileIdentity(IdentityOptions options, TypeInfo type, string name)
     {

@@ -665,6 +665,11 @@ public static class JoinCardinalityEstimator
         return bound > 0.0 ? (added, bound) : null;
     }
 
+    internal static bool FApplyAscendingKeyLogic(CatalogStatisticsInfo stat, double currentRows) =>
+        stat.Properties is { Rows: { } rows, RowsSampled: { } rowsSampled, ModificationCounter: not null }
+            ? rowsSampled < rows || AscendingKeyDelta(stat, currentRows) > 0.0
+            : throw new Engine.Cardinality.UnmodeledEstimateException("A value outside the histogram is estimated from the statistics row count, rows sampled and modification counter, which are not all known.");
+
     internal static bool AscendingKeyApplies(
         CatalogStatisticsInfo firstStat,
         double firstBaseRows,

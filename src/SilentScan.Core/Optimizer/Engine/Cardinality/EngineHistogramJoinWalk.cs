@@ -481,9 +481,9 @@ internal sealed class EngineHistogramJoinWalk
             CombineMinStats(valueStats);
             while (!walkers[0].Finished && !walkers[1].Finished)
             {
-                var compare = _hist[0].Steps[^1].Key.CompareTo(_hist[1].Steps[^1].Key);
+                var compare = _hist[0].LastKey.CompareTo(_hist[1].LastKey);
                 var toEnd = new[] { compare <= 0, compare >= 0 };
-                var key = compare <= 0 ? _hist[0].Steps[^1].Key : _hist[1].Steps[^1].Key;
+                var key = compare <= 0 ? _hist[0].LastKey : _hist[1].LastKey;
                 var stats = new (double Rows, double A, double B)[2];
                 for (var i = 0; i < 2; i++)
                 {

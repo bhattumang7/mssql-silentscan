@@ -1,3 +1,4 @@
+using SilentScan.Core.Optimizer.Costing;
 using SilentScan.Core.Optimizer.Ir;
 
 namespace SilentScan.Core.Optimizer.Engine;
@@ -6,7 +7,8 @@ public sealed record RequiredProperties(
     EquatableList<ColRefSortKey> RequiredOrder,
     bool Parallel,
     double RowGoal = 0.0,
-    bool PreferBatchMode = false) : IEquatable<RequiredProperties>
+    bool PreferBatchMode = false,
+    LoopJoinContext? Context = null) : IEquatable<RequiredProperties>
 {
     public static readonly RequiredProperties AnySerial = new(EquatableList<ColRefSortKey>.Empty, Parallel: false);
 
@@ -22,11 +24,12 @@ public sealed record RequiredProperties(
         return Parallel == other.Parallel
             && PreferBatchMode == other.PreferBatchMode
             && Math.Abs(RowGoal - other.RowGoal) < 1e-6
-            && RequiredOrder.Equals(other.RequiredOrder);
+            && RequiredOrder.Equals(other.RequiredOrder)
+            && Equals(Context, other.Context);
     }
 
     public override int GetHashCode() =>
-        HashCode.Combine(RequiredOrder, Parallel, PreferBatchMode, Math.Round(RowGoal, 4));
+        HashCode.Combine(RequiredOrder, Parallel, PreferBatchMode, Math.Round(RowGoal, 4), Context);
 
     public static bool OrderSatisfies(
         IReadOnlyList<ColRefSortKey> delivered,

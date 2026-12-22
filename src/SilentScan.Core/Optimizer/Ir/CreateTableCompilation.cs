@@ -8,9 +8,12 @@ public sealed class CreateTableCompilation(DdlStatementBinder binder, BindSettin
 
     private const string ParserStep = "InlineConstraintParse";
 
+    private const int SyntaxError = 102;
+
     public void Compile(CreateTableStatement statement)
     {
         ArgumentNullException.ThrowIfNull(statement);
+        CheckOrdinaryColumn(statement.Definition);
         CheckStatementShape(statement);
         var definition = BuildDefinition(statement);
         var name = statement.SchemaObjectName;
@@ -42,10 +45,20 @@ public sealed class CreateTableCompilation(DdlStatementBinder binder, BindSettin
         throw DdlStatementBinder.NotPorted("TableCreationExecution");
     }
 
+    private void CheckOrdinaryColumn(TableDefinition? definition)
+    {
+        if (definition is { ColumnDefinitions.Count: > 0, TableConstraints.Count: 0, Indexes.Count: 0, SystemTimePeriod: null }
+            && definition.ColumnDefinitions.All(column => column.ComputedColumnExpression is not null))
+        {
+            throw binder.RaiseFromParser(SyntaxError, 1, ")");
+        }
+    }
+
     private void CompileConstraints(TableDefineState state, TableDefineErrors errors, List<TableDefinitionNode> definition)
     {
         var constraints = definition.OfType<ConstraintDefinitionNode>().Select(Pending).OfType<PendingConstraint>().ToList();
-        var host = new CreateTableConstraintHost(binder);
+        var indexes = new IndexConstraintCompilation(binder, settings, names, state, errors);
+        var host = new CreateTableConstraintHost(binder, indexes);
         new TableDefineConstraintCompilation(state, errors, binder, host).Compile(
             constraints,
             existing: null,

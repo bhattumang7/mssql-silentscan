@@ -15,13 +15,46 @@ public sealed class SelectToIndexSeekRule : IEngineRule
 
     public EngineStages Stages => EngineStages.TrivialPlan | EngineStages.AllSearch;
 
+    public Action<IndexStrategyState>? StrategyBuilt { get; set; }
+
     public int Promise(EngineGroupExpr expr, EngineRuleContext context) => 15;
 
     public bool Matches(EngineGroupExpr expr, EngineRuleContext context) =>
         expr.Op is RelSelect && expr.ChildGroupIds.Count == 1;
 
+    public static IndexStrategyState? BuildStrategy(EngineGroupExpr expr, EngineRuleContext context)
+    {
+        ArgumentNullException.ThrowIfNull(expr);
+        ArgumentNullException.ThrowIfNull(context);
+
+        var sel = (RelSelect)expr.Op;
+        var childGroup = context.Memo.GetGroup(expr.ChildGroupIds[0]);
+        if (childGroup.Expressions.Select(static child => child.Op).OfType<RelGet>().FirstOrDefault() is not { } get)
+        {
+            return null;
+        }
+
+        var input = IndexStrategyInputFactory.TryCreate(new IndexStrategyFactoryRequest(
+            childGroup,
+            context.Memo.ColRefs,
+            [sel.Predicate],
+            get.OutputCols,
+            IndexStrategyInputFactory.Context(context.CeOptions, context.Memo.Catalog))
+        {
+            CeOptions = context.CeOptions,
+            RequiredOrder = context.RequiredProperties.RequiredOrder,
+            Selectivity = context.Group.EstimatedRows,
+        });
+        return input is null ? null : IndexStrategyConstructor.Construct(input);
+    }
+
     public IEnumerable<EngineSubstitute> Apply(EngineGroupExpr expr, EngineRuleContext context)
     {
+        if (StrategyBuilt is { } built && BuildStrategy(expr, context) is { } strategy)
+        {
+            built(strategy);
+        }
+
         var sel = (RelSelect)expr.Op;
         var childId = expr.ChildGroupIds[0];
         var childGroup = context.Memo.GetGroup(childId);

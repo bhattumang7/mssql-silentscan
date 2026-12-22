@@ -85,7 +85,7 @@ public static class EngineHistogramCalculator
         }
 
         if (elements.Count == 0
-            || !EngineHistogramIntervalFilter.TryFilter(histogram, elements, options.EffectiveCompatibilityLevel, out var filtered)
+            || !EngineHistogramIntervalFilter.TryFilter(histogram, elements, options.IntervalTranslationLevel, out var filtered)
             || filtered is null
             || filtered.TotalRows <= 0.0
             || tableRows <= 0.0

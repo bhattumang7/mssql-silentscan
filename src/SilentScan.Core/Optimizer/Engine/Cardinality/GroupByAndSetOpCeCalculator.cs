@@ -99,7 +99,7 @@ public static class GroupByAndSetOpCeCalculator
             return 1.0;
         }
 
-        return JoinCeCalculator.BuildRangeJoinHistogram(info, stats, true, options.EffectiveCompatibilityLevel) is { } histogram
+        return JoinCeCalculator.BuildRangeJoinHistogram(info, stats, true, options.IntervalTranslationLevel) is { } histogram
             ? Math.Max(1.0, histogram.TotalDistinct)
             : Math.Max(1.0, info.DistinctCount);
     }

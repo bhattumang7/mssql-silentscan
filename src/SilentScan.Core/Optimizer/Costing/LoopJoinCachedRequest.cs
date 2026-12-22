@@ -12,6 +12,8 @@ public sealed record LoopJoinContext
 
     public double Executions { get; init; }
 
+    public double ExecutionRows { get; init; }
+
     public double OuterCard { get; init; } = -1.0;
 
     public double InnerCard { get; init; } = -1.0;

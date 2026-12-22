@@ -232,12 +232,9 @@ public static partial class CatalogBuilder
         private string? _currentScope;
 
         private bool ResolveDefaultNullable(TSqlStatement node, bool isTempTable) =>
-            _ansiNullDfltByStatement.TryGetValue(node, out var setting) switch
-            {
-                true when setting == AnsiNullDfltSetting.SessionOff => false,
-                true when setting == AnsiNullDfltSetting.DatabaseDefault => !isTempTable && (catalog.IsAnsiNullDefaultOn ?? false),
-                _ => true,
-            };
+            !_ansiNullDfltByStatement.TryGetValue(node, out var setting)
+            || (AnsiNullDfltFlowResolver.DefaultNullable(setting, catalog.IsAnsiNullDefaultOn, isTempTable)
+                ?? setting == AnsiNullDfltSetting.Unknown);
 
         public override void ExplicitVisit(CreateTypeUddtStatement node)
         {

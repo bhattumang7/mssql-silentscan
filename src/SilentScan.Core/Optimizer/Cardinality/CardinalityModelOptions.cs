@@ -30,6 +30,9 @@ public sealed record CardinalityModelOptions(
     bool? ScopedLegacyCardinalityEstimation = null,
     bool StringSummaryRangeEstimation = false)
 {
+    public int IntervalTranslationLevel =>
+        QueryOptimizerHotfixesEnabled ? Math.Max(170, EffectiveCompatibilityLevel) : EffectiveCompatibilityLevel;
+
     public static CardinalityModelOptions Legacy(int compatibilityLevel = 110) => new(
         Estimator: CardinalityEstimator.Legacy,
         EffectiveCompatibilityLevel: compatibilityLevel,

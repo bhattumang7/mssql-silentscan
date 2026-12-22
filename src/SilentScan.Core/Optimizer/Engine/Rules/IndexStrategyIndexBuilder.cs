@@ -35,7 +35,8 @@ public sealed class IndexStrategyIndexBuilder(IndexStrategyConstructorInput inpu
             ? index.CoveredColumns.Intersect(state.ReferencedColumns)
             : index.CoveredColumns;
         if (columns.Overlaps(table.UnavailableColumns)
-            || index.HasFilter && !callees.SetOptions.AllowsFilteredIndex
+            || index.HasFilter && !(callees.SetOptions
+                ?? throw new NotSupportedException("SetOptions: the session options of a filtered index")).AllowsFilteredIndex
             || (index.SecondTypeBits & HiddenIndexBit) != 0 && !request.Forced)
         {
             return new IndexStrategyIndexBuildResult((IndexStrategyCoveringCandidate?)null);

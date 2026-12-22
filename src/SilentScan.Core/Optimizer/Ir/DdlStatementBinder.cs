@@ -1,4 +1,6 @@
 using Microsoft.SqlServer.TransactSql.ScriptDom;
+using SilentScan.Core.Catalog;
+using SilentScan.Core.Optimizer.Algebrizer;
 
 namespace SilentScan.Core.Optimizer.Ir;
 
@@ -17,6 +19,8 @@ public sealed class DdlStatementBinder
         this.session = session;
         this.names = names;
     }
+
+    public bool? AnsiNullDefaultOn { get; init; }
 
     public void Bind(TSqlStatement statement)
     {
@@ -47,6 +51,35 @@ public sealed class DdlStatementBinder
     }
 
     internal void Report(EngineError message) => session.Report(message);
+
+    internal string DatabaseCollationName => session.Collations.DatabaseCollationName;
+
+    internal bool CanCollateNonNChar(int collationWord) => session.CanCollateNonNChar(collationWord);
+
+    internal TypeInfo BindSelected(SelectStatement select, DatabaseCatalog catalog)
+    {
+        var inner = new BindSession
+        {
+            Settings = session.Settings,
+            Catalog = BindCatalog.From(catalog),
+            Collations = session.Collations,
+        };
+        try
+        {
+            var selection = new SelectBinder(inner);
+            var tree = new QueryTreeBuilder(inner, selection.Arena).Build(select);
+            return selection.Bind(tree)[0].Type;
+        }
+        catch (EngineErrorException)
+        {
+            foreach (var raised in inner.Errors.Raised)
+            {
+                session.Report(raised);
+            }
+
+            throw;
+        }
+    }
 
     internal static NotSupportedException NotPorted(string step) => new($"{step} is not ported.");
 }

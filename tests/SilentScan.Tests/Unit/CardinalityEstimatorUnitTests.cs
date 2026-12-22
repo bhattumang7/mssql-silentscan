@@ -755,7 +755,7 @@ public sealed class CardinalityEstimatorUnitTests
         Assert.InRange(eqUnkLeg, 490.0, 510.0);
 
         var oor170 = HistogramEvaluator.EvaluateEquality(nullStat, 999, 10500.0, new170) * 10500.0;
-        Assert.InRange(oor170, 40.0, 55.0);
+        Assert.InRange(oor170, 102.0, 103.0);
     }
 
     [Fact]
@@ -1174,7 +1174,7 @@ public sealed class CardinalityEstimatorUnitTests
                 new CatalogHistogramStep(100, "100", 800.0, 100.0, 89.0, 10.0),
             ],
             DensityVectorRaw: [new CatalogDensityVectorEntry(["K"], 0.01, 4.0)]);
-        Assert.Equal(0.0, HistogramEvaluator.EvaluateEquality(ascStat, 5, 1500.0, opts), 6);
+        Assert.Equal(1000.0 / 82.0 / 1500.0, HistogramEvaluator.EvaluateEquality(ascStat, 5, 1500.0, opts), 6);
         Assert.True(HistogramEvaluator.EvaluateEquality(ascStat, 150, 1500.0, opts) > 0.0);
     }
 

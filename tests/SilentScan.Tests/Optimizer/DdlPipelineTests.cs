@@ -10,8 +10,6 @@ public sealed class DdlPipelineTests
 {
     private const string CreationStep = "TableCreationExecution is not ported.";
 
-    private const string IndexConstraintStep = "IndexConstraintCompilation is not ported.";
-
     private const string ExecutionStep = "IndexCreationExecution is not ported.";
 
     private static BoundPipelineRecord Run(string sql)
@@ -65,7 +63,7 @@ public sealed class DdlPipelineTests
     [InlineData("CREATE TABLE t(a int NOT NULL PRIMARY KEY, b int NULL UNIQUE, c int IDENTITY NOT NULL);")]
     [InlineData("CREATE TABLE t(a int PRIMARY KEY NONCLUSTERED, b int UNIQUE CLUSTERED, CHECK (a > 0), CHECK (a < 9));")]
     [InlineData("CREATE TABLE #t(a int CONSTRAINT c DEFAULT 1, b int CONSTRAINT d DEFAULT 2, INDEX i (a));")]
-    public void KeyedCreateTableStopsAtIndexConstraintCompilation(string sql) => StopsAt(sql, IndexConstraintStep);
+    public void KeyedCreateTableStopsAtExecution(string sql) => StopsAt(sql, CreationStep);
 
     [Theory]
     [InlineData("CREATE TABLE t(a int REFERENCES r (x), b int, c int, FOREIGN KEY (b, c) REFERENCES r (x, y));")]
@@ -94,6 +92,89 @@ public sealed class DdlPipelineTests
     public void ColumnCompilationRaisesTheEngineError(string sql, string number) => Raises(sql, number);
 
     [Theory]
+    [InlineData("CREATE TABLE t(a int NULL PRIMARY KEY);", "8111")]
+    [InlineData("CREATE TABLE t(a int NULL, PRIMARY KEY (a));", "8111")]
+    [InlineData("CREATE TABLE t(a int, PRIMARY KEY (zz));", "1911")]
+    [InlineData("CREATE TABLE t(a int, INDEX i (zz));", "1911")]
+    [InlineData("CREATE TABLE t(a varchar(max) PRIMARY KEY);", "1919")]
+    [InlineData("CREATE TABLE t(a xml UNIQUE);", "1919")]
+    [InlineData("CREATE TABLE t(a geometry, INDEX i (a));", "1919")]
+    [InlineData("CREATE TABLE t(a int, b text, UNIQUE (b));", "1919")]
+    [InlineData("CREATE TABLE t(a int, b int, PRIMARY KEY (a, A));", "1909")]
+    [InlineData("CREATE TABLE t(a int, b AS a + 1 PRIMARY KEY);", "1711")]
+    [InlineData("CREATE TABLE t(a int, b AS a, c AS b + 1);", "1759")]
+    [InlineData("CREATE TABLE t(a int, b AS zz);", "207")]
+    [InlineData("CREATE TABLE t(a int, b AS b);", "1759")]
+    [InlineData("CREATE TABLE t(a int, b AS c, c AS 1);", "1759")]
+    [InlineData("CREATE TABLE t(a int, a AS 1);", "2705")]
+    [InlineData("CREATE TABLE t(a int) TEXTIMAGE_ON [PRIMARY];", "1709")]
+    [InlineData("CREATE TABLE t(a sysname(10));", "2716")]
+    [InlineData("CREATE TABLE t(a AS 1);", "102")]
+    [InlineData("CREATE TABLE t(a AS 1, a AS 2);", "102")]
+    [InlineData("CREATE TABLE t(a nvarchar(4001));", "2717")]
+    [InlineData("CREATE TABLE t(a nchar(5000));", "2717")]
+    [InlineData("CREATE TABLE t(a decimal(39, 2));", "2750")]
+    [InlineData("CREATE TABLE t(a float(54));", "2750")]
+    [InlineData("CREATE TABLE t(a int COLLATE Latin1_General_CI_AS);", "447")]
+    public void KeyComputedAndTypeErrorsAreRaised(string sql, string number) => Raises(sql, number);
+
+    [Fact]
+    public void KeyColumnLimitAppliesToATableConstraint()
+    {
+        var names = Enumerable.Range(0, 33).Select(i => $"c{i}").ToList();
+        Raises(
+            $"CREATE TABLE t({string.Join(", ", names.Select(name => $"{name} int NOT NULL"))}, PRIMARY KEY ({string.Join(", ", names)}));",
+            "1904");
+    }
+
+    [Theory]
+    [InlineData("CREATE TABLE t(a int PRIMARY KEY, b int UNIQUE, c int, INDEX i (c, b));")]
+    [InlineData("CREATE TABLE t(a int, b AS a + 1 PERSISTED PRIMARY KEY);")]
+    [InlineData("CREATE TABLE t(a int, b AS ISNULL(a, 0) PRIMARY KEY);")]
+    [InlineData("CREATE TABLE t(a int, b AS a UNIQUE);")]
+    [InlineData("CREATE TABLE t(a int, b AS a PERSISTED NOT NULL);")]
+    [InlineData("CREATE TABLE t(a nvarchar(max), b xml, c sysname, d hierarchyid PRIMARY KEY) TEXTIMAGE_ON [PRIMARY];")]
+    public void KeysAndComputedColumnsStopAtExecution(string sql) => StopsAt(sql, CreationStep);
+
+    [Fact]
+    public void CompiledColumnsAreKeptInTheTableState()
+    {
+        var state = CompileColumns("CREATE TABLE t(a int IDENTITY NOT FOR REPLICATION, b int NULL, c varchar(max), d AS b PERSISTED, e rowversion NOT NULL);");
+
+        Assert.Equal("a,b,c,e,d", string.Join(",", state.Columns.Select(column => column.Name)));
+        Assert.Equal("1,2,3,5,4", string.Join(",", state.Columns.Select(column => column.ColumnId)));
+        var identity = state.Columns[0];
+        Assert.True(identity.Identity && identity.NotForReplication && identity.NotNullable);
+        Assert.True(state.Columns[1].DeclaredNull);
+        Assert.False(state.Columns[1].NotNullable);
+        Assert.True(state.Columns[4].Computed && state.Columns[4].Persisted);
+        Assert.Equal(
+            TableDefinitionFacts.Identity | TableDefinitionFacts.LargeObject | TableDefinitionFacts.Timestamp,
+            state.Facts);
+        Assert.Equal(0xa, state.PlanState);
+    }
+
+    [Theory]
+    [InlineData("CREATE TABLE t(a int IDENTITY);", 0xe)]
+    [InlineData("CREATE TABLE t(a rowversion NOT NULL);", 0xf)]
+    [InlineData("CREATE TABLE t(a rowversion);", 0xf)]
+    [InlineData("CREATE TABLE t(a int);", null)]
+    public void PlanStateFollowsTheColumns(string sql, int? expected) => Assert.Equal(expected, CompileColumns(sql).PlanState);
+
+    private static TableDefineState CompileColumns(string sql)
+    {
+        var settings = new BindSettings { LedgerDatabase = false };
+        var binder = new DdlStatementBinder(new BindSession { Settings = settings }, StringComparer.OrdinalIgnoreCase) { AnsiNullDefaultOn = true };
+        var script = (TSqlScript)SqlScriptParser.ParseText("ddl.sql", sql).Fragment!;
+        var statement = (CreateTableStatement)script.Batches[0].Statements[0];
+        var state = new TableDefineState { TableName = "t" };
+        var errors = new TableDefineErrors(binder, _ => false, state);
+        new TableDefineColumnCompilation(binder, settings, StringComparer.OrdinalIgnoreCase, state, errors)
+            .Compile(statement.Definition.ColumnDefinitions, hasTextImageClause: false);
+        return state;
+    }
+
+    [Theory]
     [InlineData(1024, null)]
     [InlineData(1025, "1702")]
     public void CreateTableColumnCountIsLimited(int count, string? number)
@@ -110,10 +191,10 @@ public sealed class DdlPipelineTests
 
     [Theory]
     [InlineData("CREATE TABLE t(a dbo.alias);", "ColumnTypeResolution is not ported.")]
-    [InlineData("CREATE TABLE t(a nvarchar(4001));", "ColumnTypeResolution is not ported.")]
-    [InlineData("CREATE TABLE t(a AS 1);", "ComputedColumnCompilation is not ported.")]
-    [InlineData("CREATE TABLE t(a int, a AS 1);", "ComputedColumnCompilation is not ported.")]
-    [InlineData("CREATE TABLE t(a int) TEXTIMAGE_ON [PRIMARY];", "TextImageOnClause is not ported.")]
+    [InlineData("CREATE TABLE t(a AS 1, CHECK (a > 0));", "TableWithoutDataColumn is not ported.")]
+    [InlineData("CREATE TABLE t(a int, b AS SUM(a));", "ComputedColumnAggregate is not ported.")]
+    [InlineData("CREATE TABLE t(a int, b AS dbo.f(a));", "ComputedColumnUserFunction is not ported.")]
+    [InlineData("CREATE TABLE t(a int, b AS GETDATE() PERSISTED);", "PersistedDeterminism is not ported.")]
     [InlineData("CREATE TABLE t(a int) FILESTREAM_ON [PRIMARY];", "TableOptionParse is not ported.")]
     [InlineData("CREATE TABLE t(a int) ON scheme (a);", "TableOptionParse is not ported.")]
     [InlineData("CREATE TABLE t(a bigint IDENTITY(3000000000, 1));", "IdentityValueLoad is not ported.")]

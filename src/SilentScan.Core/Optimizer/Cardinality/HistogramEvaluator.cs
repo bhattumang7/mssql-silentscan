@@ -240,12 +240,7 @@ public static class HistogramEvaluator
             }
 
             seen.Add(val);
-            if (CompareKeys(val, minKey) < 0)
-            {
-                continue;
-            }
-
-            if (CompareKeys(val, maxKey) > 0)
+            if (CompareKeys(val, minKey) < 0 || CompareKeys(val, maxKey) > 0)
             {
                 anyOutOfRange = true;
                 continue;
@@ -257,7 +252,7 @@ public static class HistogramEvaluator
 
         if (!anyInRange && anyOutOfRange)
         {
-            return EvaluateOutOfRangeEquality(stat, tableRows, total, options);
+            return EvaluateOutOfBounds(stat, tableRows, rangeGuess: null, options);
         }
 
         return CardinalityConstants.ClampSelectivity(sum);
@@ -305,14 +300,10 @@ public static class HistogramEvaluator
             return 0.0;
         }
 
-        if (CompareKeys(value, nonNullSteps[0].RangeHighKey) < 0)
+        if (CompareKeys(value, nonNullSteps[0].RangeHighKey) < 0
+            || CompareKeys(value, nonNullSteps[^1].RangeHighKey) > 0)
         {
-            return 0.0;
-        }
-
-        if (CompareKeys(value, nonNullSteps[^1].RangeHighKey) > 0)
-        {
-            return EvaluateOutOfRangeEquality(stat, tableRows, total, options);
+            return EvaluateOutOfBounds(stat, tableRows, rangeGuess: null, options);
         }
 
         foreach (var step in nonNullSteps)
@@ -333,46 +324,84 @@ public static class HistogramEvaluator
         return 0.0;
     }
 
-    private static double EvaluateOutOfRangeEquality(
+    private static double EvaluateOutOfBounds(
         CatalogStatisticsInfo stat,
         double tableRows,
-        double histRows,
+        double? rangeGuess,
         CardinalityModelOptions options)
     {
-        if (options.Estimator == CardinalityEstimator.Legacy || options.DisableAscendingKeyLogic)
+        if (options.Estimator == CardinalityEstimator.Legacy
+            || options.DisableAscendingKeyLogic
+            || !JoinCardinalityEstimator.FApplyAscendingKeyLogic(stat, tableRows))
         {
             return 0.0;
         }
 
-        var modRows = stat.Properties?.ModificationCounter ?? 0;
-        if (modRows <= 0)
+        if (stat.FilterDefinition is not null)
+        {
+            throw new Engine.Cardinality.UnmodeledEstimateException("A value outside the histogram of a filtered statistic is estimated from the table cardinality and the filter selectivity, which is not modelled.");
+        }
+
+        var (histogramRows, histogramDistinct) = HistogramTotals(stat);
+        if (histogramRows <= 0.0 || histogramDistinct <= 0.0)
         {
             return 0.0;
         }
 
-        var effectiveTableRows = tableRows > 0.0 ? tableRows : histRows;
-        var estimatedAddedRows = Math.Max(0.0, (modRows + (effectiveTableRows - histRows)) * 0.5);
-        if (estimatedAddedRows <= 0.0)
+        var properties = stat.Properties!;
+        var cardinality = tableRows > 0.0 ? tableRows : histogramRows;
+        var added = JoinCardinalityEstimator.AscendingKeyDelta(stat, cardinality);
+        var denominator = added + histogramRows;
+        double estimated;
+        if (rangeGuess is { } guess && added > 0.0)
         {
-            return 0.0;
-        }
-
-        var distinct = DistinctCount(stat, histRows);
-        var denom = Math.Max(1.0, histRows + estimatedAddedRows);
-        double estRows;
-        if (options.EffectiveCompatibilityLevel >= 170 || options.QueryOptimizerHotfixesEnabled)
-        {
-            var netAdded = Math.Max(1.0, effectiveTableRows - histRows);
-            estRows = Math.Min(netAdded / distinct, Math.Sqrt(denom));
+            estimated = added * guess;
         }
         else
         {
-            var avgFreq = histRows / distinct;
-            var cappedFreq = Math.Min(avgFreq, estimatedAddedRows);
-            estRows = Math.Min(cappedFreq, Math.Sqrt(denom));
+            var numerator = options.EffectiveCompatibilityLevel >= 170 || options.QueryOptimizerHotfixesEnabled
+                ? Math.Max(1.0, cardinality - properties.RowsSampled!.Value)
+                : histogramRows;
+            var frequency = numerator / histogramDistinct;
+            if (properties.RowsSampled!.Value >= properties.Rows!.Value)
+            {
+                frequency = Math.Min(frequency, added);
+            }
+
+            estimated = Math.Min(frequency, Math.Sqrt(denominator));
         }
 
-        return CardinalityConstants.ClampSelectivity(estRows / denom);
+        return CardinalityConstants.ClampSelectivity(estimated / denominator);
+    }
+
+    private static (double Rows, double Distinct) HistogramTotals(CatalogStatisticsInfo stat)
+    {
+        var rows = 0.0;
+        var distinct = 0.0;
+        var atMinimum = true;
+        foreach (var step in stat.HistogramSteps)
+        {
+            if (step.RangeHighKey is null)
+            {
+                rows += step.EqualRows;
+                distinct += step.EqualRows > 0.0 ? 1.0 : 0.0;
+                continue;
+            }
+
+            var stepRows = step.RangeRows + step.EqualRows;
+            rows += stepRows;
+            if (atMinimum)
+            {
+                distinct += Math.Min(1.0, stepRows);
+                atMinimum = false;
+                continue;
+            }
+
+            var average = step.RangeRows > 0.0 ? AverageRowsPerRangeValue(step) : 0.0;
+            distinct += (average > 0.0 ? step.RangeRows / average : 0.0) + 1.0;
+        }
+
+        return (rows, distinct);
     }
 
     public static double EvaluateRange(
@@ -457,7 +486,9 @@ public static class HistogramEvaluator
 
         if (IsStrictlyOutOfBounds(steps, low, lowInclusive, high, highInclusive))
         {
-            return EvaluateOutOfRangeInterval(stat, tableRows, total, isTwoSided: low is not null && high is not null, options);
+            return options is null
+                ? 0.0
+                : EvaluateOutOfBounds(stat, tableRows, RangeGuess(low, lowInclusive, high, highInclusive), options);
         }
 
         var matched = 0.0;
@@ -501,37 +532,22 @@ public static class HistogramEvaluator
         return false;
     }
 
-    private static double EvaluateOutOfRangeInterval(
-        CatalogStatisticsInfo stat,
-        double tableRows,
-        double histRows,
-        bool isTwoSided,
-        CardinalityModelOptions? options)
+    private static double RangeGuess(object? low, bool lowInclusive, object? high, bool highInclusive)
     {
-        if (options is null || options.Estimator == CardinalityEstimator.Legacy || options.DisableAscendingKeyLogic)
+        var guess = 1.0;
+        if (low is not null)
         {
-            return 0.0;
+            guess *= Engine.Cardinality.CardUtilSql12.ProbGuessFromCmp(Engine.Cardinality.EngineHistogramJoinWalk.CmpCode(
+                lowInclusive ? ComparisonOperator.GreaterThanOrEqual : ComparisonOperator.GreaterThan)!.Value);
         }
 
-        var modRows = stat.Properties?.ModificationCounter ?? 0;
-        if (modRows <= 0)
+        if (high is not null)
         {
-            return 0.0;
+            guess *= Engine.Cardinality.CardUtilSql12.ProbGuessFromCmp(Engine.Cardinality.EngineHistogramJoinWalk.CmpCode(
+                highInclusive ? ComparisonOperator.LessThanOrEqual : ComparisonOperator.LessThan)!.Value);
         }
 
-        var effectiveTableRows = tableRows > 0.0 ? tableRows : histRows;
-        var estimatedAddedRows = Math.Max(0.0, (modRows + (effectiveTableRows - histRows)) * 0.5);
-        if (estimatedAddedRows <= 0.0)
-        {
-            return 0.0;
-        }
-
-        var denom = Math.Max(1.0, histRows + estimatedAddedRows);
-        var factor = isTwoSided
-            ? CardinalityConstants.SelectivityGreaterThan * CardinalityConstants.SelectivityGreaterThan
-            : CardinalityConstants.SelectivityGreaterThan;
-        var estRows = estimatedAddedRows * factor;
-        return CardinalityConstants.ClampSelectivity(estRows / denom);
+        return guess;
     }
 
     private static double EvaluateStepContribution(

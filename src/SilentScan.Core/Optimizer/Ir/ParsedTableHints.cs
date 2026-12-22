@@ -169,7 +169,7 @@ public static class ParsedTableHints
         return item;
     }
 
-    private static ulong LockWordFlag(TableHintKind kind) => kind switch
+    internal static ulong LockWordFlag(TableHintKind kind) => kind switch
     {
         TableHintKind.Rowlock => 0x1,
         TableHintKind.RepeatableRead => 0x2,

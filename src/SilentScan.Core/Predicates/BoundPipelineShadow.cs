@@ -1,5 +1,6 @@
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 using SilentScan.Core.Catalog;
+using SilentScan.Core.Common;
 using SilentScan.Core.Optimizer.Algebrizer;
 using SilentScan.Core.Optimizer.Ir;
 using SilentScan.Core.Optimizer.Ir.Normalization;
@@ -31,12 +32,15 @@ public sealed class BoundPipelineShadow
         var catalog = CatalogBuilder.Build(parseResults);
         catalog.DefaultCollation = scanned.DefaultCollation;
         catalog.IsLedgerOn = scanned.IsLedgerOn;
-        var statements = new List<(string SourcePath, TSqlStatement Statement, Dictionary<string, DataTypeReference> Variables, bool WithinFunction)>();
+        catalog.IsAnsiNullDefaultOn = scanned.IsAnsiNullDefaultOn;
+        var statements = new List<(string SourcePath, TSqlStatement Statement, Dictionary<string, DataTypeReference> Variables, bool WithinFunction, bool? DefaultNullable)>();
         foreach (var parsed in parseResults)
         {
             var collector = new Collector();
             parsed.Fragment.Accept(collector);
-            statements.AddRange(collector.Statements.Select(item => (parsed.SourcePath, item.Statement, item.Variables, collector.Encloses(item.Statement))));
+            var nullDefaults = AnsiNullDfltFlowResolver.ResolveSettings(parsed.Fragment);
+            statements.AddRange(collector.Statements.Select(item =>
+                (parsed.SourcePath, item.Statement, item.Variables, collector.Encloses(item.Statement), DefaultNullable(catalog, nullDefaults, item.Statement))));
             foreach (var view in collector.Views)
             {
                 Register(catalog, view);
@@ -44,7 +48,19 @@ public sealed class BoundPipelineShadow
         }
 
         ScriptViewColumns.Fill(catalog, parseResults);
-        records.AddRange(statements.Select(item => Bind(catalog, item.SourcePath, item.Statement, item.Variables, item.WithinFunction)));
+        records.AddRange(statements.Select(item => Bind(catalog, item.SourcePath, item.Statement, item.Variables, item.WithinFunction, item.DefaultNullable)));
+    }
+
+    private static bool? DefaultNullable(DatabaseCatalog catalog, Dictionary<TSqlStatement, AnsiNullDfltSetting> settings, TSqlStatement statement)
+    {
+        if (statement is not CreateTableStatement table)
+        {
+            return null;
+        }
+
+        return settings.TryGetValue(table, out var setting)
+            ? AnsiNullDfltFlowResolver.DefaultNullable(setting, catalog.IsAnsiNullDefaultOn, table.SchemaObjectName.BaseIdentifier.Value.StartsWith('#'))
+            : true;
     }
 
     private static void Register(DatabaseCatalog catalog, ViewStatementBody view)
@@ -82,13 +98,13 @@ public sealed class BoundPipelineShadow
         return types;
     }
 
-    private static BoundPipelineRecord Bind(DatabaseCatalog catalog, string sourcePath, TSqlStatement statement, Dictionary<string, DataTypeReference> variables, bool withinFunction)
+    private static BoundPipelineRecord Bind(DatabaseCatalog catalog, string sourcePath, TSqlStatement statement, Dictionary<string, DataTypeReference> variables, bool withinFunction, bool? defaultNullable)
     {
-        var (outcome, detail) = Attempt(catalog, statement, Resolve(catalog, variables), withinFunction);
+        var (outcome, detail) = Attempt(catalog, statement, Resolve(catalog, variables), withinFunction, defaultNullable);
         return new BoundPipelineRecord(sourcePath, statement.StartLine, outcome, detail);
     }
 
-    private static (BoundPipelineOutcome Outcome, string Detail) Attempt(DatabaseCatalog catalog, TSqlStatement statement, Dictionary<string, SqlType> variables, bool withinFunction)
+    private static (BoundPipelineOutcome Outcome, string Detail) Attempt(DatabaseCatalog catalog, TSqlStatement statement, Dictionary<string, SqlType> variables, bool withinFunction, bool? defaultNullable)
     {
         BindSession? session = null;
         try
@@ -96,7 +112,7 @@ public sealed class BoundPipelineShadow
             session = BindSession.For(catalog);
             if (statement is not SelectStatement select)
             {
-                new DdlStatementBinder(session, catalog.IdentifierComparer).Bind(statement);
+                new DdlStatementBinder(session, catalog.IdentifierComparer) { AnsiNullDefaultOn = defaultNullable }.Bind(statement);
                 return (BoundPipelineOutcome.Bound, string.Empty);
             }
 

@@ -10,7 +10,10 @@ public sealed record LogGetTableHints(
     IReadOnlyList<string>? ForcedIndexes = null,
     bool ForceSeek = false,
     bool ForceScan = false,
-    bool TableSample = false);
+    bool TableSample = false,
+    ulong LockWords = 0,
+    string? SeekIndex = null,
+    int SeekColumnCount = 0);
 
 public enum OptimizationStage
 {

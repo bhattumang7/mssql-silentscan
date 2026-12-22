@@ -63,22 +63,38 @@ public static class LoopJoinCostModel
         double outputRows,
         bool hasPredicate,
         CorrelatedRewindsAndRebinds? correlated = null,
-        double rowGoal = 0.0)
+        double rowGoal = 0.0,
+        LoopJoinContext? context = null,
+        double? distinctOuter = null)
     {
         ArgumentNullException.ThrowIfNull(outer);
         ArgumentNullException.ThrowIfNull(inner);
+        return CalcCachedInfo(outer.Card, inner.Card, kind, outputRows, hasPredicate, correlated, rowGoal, context, distinctOuter);
+    }
+
+    public static LoopJoinCachedInfo? CalcCachedInfo(
+        double outerCard,
+        double innerCard,
+        JoinKind kind,
+        double outputRows,
+        bool hasPredicate,
+        CorrelatedRewindsAndRebinds? correlated = null,
+        double rowGoal = 0.0,
+        LoopJoinContext? context = null,
+        double? distinctOuter = null)
+    {
         if (!IsSupported(kind))
         {
             return null;
         }
 
-        var request = new LoopJoinCachedRequest(RowGoalModel.EngineJoinType(kind), outer.Card, inner.Card, outputRows)
+        var request = new LoopJoinCachedRequest(RowGoalModel.EngineJoinType(kind), outerCard, innerCard, outputRows)
         {
             HasPredicate = hasPredicate,
             InnerHasUnboundParameters = correlated is not null,
-            Context = new LoopJoinContext { RowGoal = rowGoal },
+            Context = (context ?? new LoopJoinContext()) with { RowGoal = rowGoal },
             References = correlated is { } counts
-                ? new LoopJoinReboundReferences([0], counts.Rebinds + 1.0, [], []) { KnownExecutions = counts }
+                ? new LoopJoinReboundReferences([0], distinctOuter ?? (counts.Rebinds + 1.0), [], []) { KnownExecutions = counts }
                 : null,
         };
         return CalcLoopJoinCachedInfo(request);

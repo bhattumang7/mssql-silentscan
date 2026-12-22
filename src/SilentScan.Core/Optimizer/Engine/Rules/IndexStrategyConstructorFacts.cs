@@ -43,12 +43,16 @@ public sealed record IndexStrategyOperand(int OperatorId)
     public int ConstantNumber { get; init; }
 
     public int MemberKind { get; init; }
+
+    public bool Implicit { get; init; }
 }
 
 public sealed record IndexStrategyComputedMapEntry(ColRefSet UsedColumns, ColRefId Column);
 
 public sealed record IndexStrategyConjunct
 {
+    public ScalarOp? Source { get; init; }
+
     public IReadOnlyList<IndexStrategyColumnRef> UsedColumns { get; init; } = [];
 
     public int OperatorId { get; init; }

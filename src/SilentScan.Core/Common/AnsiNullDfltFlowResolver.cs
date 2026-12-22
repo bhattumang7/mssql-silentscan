@@ -23,6 +23,15 @@ internal static class AnsiNullDfltFlowResolver
             },
             (IEqualityComparer<TSqlStatement>)ReferenceEqualityComparer.Instance);
 
+    public static bool? DefaultNullable(AnsiNullDfltSetting setting, bool? databaseDefault, bool isTempTable) =>
+        setting switch
+        {
+            AnsiNullDfltSetting.SessionOn => true,
+            AnsiNullDfltSetting.SessionOff => false,
+            AnsiNullDfltSetting.DatabaseDefault => isTempTable ? false : databaseDefault,
+            _ => null,
+        };
+
     public static Dictionary<TSqlStatement, AnsiNullDfltSetting> ResolveSettings(TSqlFragment fragment)
     {
         var map = new Dictionary<TSqlStatement, FlowState>(ReferenceEqualityComparer.Instance);
