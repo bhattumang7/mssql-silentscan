@@ -52,6 +52,8 @@ public sealed class TableObjectKindsTests
         Assert.False(TableObjectKinds.IsTemporalHistory(Of("V ", history: 5)));
         Assert.True(TableObjectKinds.IsSystemTemporal(Of("U ", start: 1, end: 2)));
         Assert.False(TableObjectKinds.IsSystemTemporal(Of("U ", start: 1)));
+        Assert.True(TableObjectKinds.IsView(Of("V ")));
+        Assert.False(TableObjectKinds.IsView(Of("U ")));
         Assert.True(TableObjectKinds.IsLedgerView(Of("V ", ledger: true)));
         Assert.False(TableObjectKinds.IsLedgerView(Of("U ", ledger: true)));
     }

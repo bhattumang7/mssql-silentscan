@@ -56,5 +56,7 @@ public static class TableObjectKinds
     public static bool IsSystemTemporal(TableObjectTraits traits) =>
         traits.TypeCode == UserTable && traits.SystemTemporalStart != 0 && traits.SystemTemporalEnd != 0;
 
+    public static bool IsView(TableObjectTraits traits) => traits.TypeCode == View;
+
     public static bool IsLedgerView(TableObjectTraits traits) => traits.TypeCode == View && traits.LedgerMarker;
 }
