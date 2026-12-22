@@ -82,6 +82,7 @@ public enum IntrinsicCallbackKind
     NumericMaximumScaleZeroKeepType = 84,
     ReplicationColumnUpdate = 85,
     NumberToString = 86,
+    SixtyFourByteString = 87,
     HostIdentifier = 88,
     Substring = 89,
     Like = 90,

@@ -1331,6 +1331,7 @@ public static partial class SqlAlgebrizer
             VariableReference varRef => ctx.TryResolveParam(varRef.Name, out var boundParam)
                 ? boundParam
                 : new ScaParam(varRef.Name, null),
+            BinaryExpression signed when UnarySignPrecedence.Apply(signed) is var regrouped && !ReferenceEquals(regrouped, signed) => BindScalar(regrouped, ctx, scope),
             BinaryExpression binExpr => new ScaArithmetic(
                 binExpr.BinaryExpressionType.ToString(),
                 BindScalar(binExpr.FirstExpression, ctx, scope),
@@ -1338,22 +1339,34 @@ public static partial class SqlAlgebrizer
             CastCall cast => new ScaConvert(
                 BindScalar(cast.Parameter, ctx, scope),
                 ResolveTargetType(cast.DataType, ctx),
-                IsImplicit: false),
+                IsImplicit: false)
+            {
+                DeclarationError = DeclaredTypeCheck.Check(cast.DataType, ctx.Catalog.TypeAliases),
+            },
             ConvertCall convert => new ScaConvert(
                 BindScalar(convert.Parameter, ctx, scope),
                 ResolveTargetType(convert.DataType, ctx),
                 IsImplicit: false,
-                ConvertFlavor(isTry: false, convert.Style)),
+                ConvertFlavor(isTry: false, convert.Style))
+            {
+                DeclarationError = DeclaredTypeCheck.Check(convert.DataType, ctx.Catalog.TypeAliases),
+            },
             TryCastCall tryCast => new ScaConvert(
                 BindScalar(tryCast.Parameter, ctx, scope),
                 ResolveTargetType(tryCast.DataType, ctx),
                 IsImplicit: false,
-                ConvertFlavor(isTry: true, style: null)),
+                ConvertFlavor(isTry: true, style: null))
+            {
+                DeclarationError = DeclaredTypeCheck.Check(tryCast.DataType, ctx.Catalog.TypeAliases),
+            },
             TryConvertCall tryConvert => new ScaConvert(
                 BindScalar(tryConvert.Parameter, ctx, scope),
                 ResolveTargetType(tryConvert.DataType, ctx),
                 IsImplicit: false,
-                ConvertFlavor(isTry: true, tryConvert.Style)),
+                ConvertFlavor(isTry: true, tryConvert.Style))
+            {
+                DeclarationError = DeclaredTypeCheck.Check(tryConvert.DataType, ctx.Catalog.TypeAliases),
+            },
             SearchedCaseExpression searchedCase => new ScaCase(
                 EquatableList.From(searchedCase.WhenClauses.Select(w => new ScaCaseBranch(BindScalar(w.WhenExpression, ctx, scope), BindScalar(w.ThenExpression, ctx, scope)))),
                 searchedCase.ElseExpression is not null ? BindScalar(searchedCase.ElseExpression, ctx, scope) : null),

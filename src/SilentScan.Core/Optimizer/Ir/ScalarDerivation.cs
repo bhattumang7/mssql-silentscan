@@ -65,6 +65,11 @@ public sealed partial class ScalarDerivation
             return LeaveUnknown(node) || DeriveConcat(node, raise);
         }
 
+        if (entry.Id is GreatestId or LeastId)
+        {
+            return DeriveGreatestLeast(node, raise);
+        }
+
         var (first, count) = IntrinsicRules(entry, node.Children.Length);
         if (count == 0)
         {

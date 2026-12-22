@@ -125,8 +125,9 @@ public sealed partial class BoundExpressionBuilder(ColRefTable colRefs, BindSess
             throw new NotSupportedException($"type of {subject}");
         }
 
-        return SqlTypeInfo.ToOperandType(type, CollationNameOf(type), nullable)
+        var operand = SqlTypeInfo.ToOperandType(type, CollationNameOf(type), nullable)
             ?? throw new NotSupportedException($"operand of category {type.Category}");
+        return session.Settings.AnsiPaddingOn ? TrimFlagRules.SetNoTrimOn(operand) : operand;
     }
 
     private BoundExpression Identifier(TypeInfo type, byte coercibility, ValueReference value) =>
@@ -183,6 +184,12 @@ public sealed partial class BoundExpressionBuilder(ColRefTable colRefs, BindSess
 
     private BoundExpression BuildConvert(ScaConvert convert)
     {
+        if (convert.DeclarationError != 0)
+        {
+            session.Report(new EngineError(convert.DeclarationError, null, 1));
+            return UntypedNull();
+        }
+
         var declared = convert.TargetType;
         var target = SqlTypeInfo.ToOperandType(declared, CollationNameOf(declared), true)
             ?? throw new NotSupportedException($"conversion target of category {declared.Category}");
@@ -226,6 +233,11 @@ public sealed partial class BoundExpressionBuilder(ColRefTable colRefs, BindSess
         if (name == "IIF" && arguments.Length == 3)
         {
             return Case(DominantOperator.Case, [Build(arguments[0])], [Build(arguments[1]), Build(arguments[2])]);
+        }
+
+        if (name == "CHOOSE" && arguments.Length >= 2)
+        {
+            return BuildChoose(arguments);
         }
 
         var declared = function.ExplicitReturnType;
@@ -283,6 +295,14 @@ public sealed partial class BoundExpressionBuilder(ColRefTable colRefs, BindSess
         BoundExpression[] conditions = [.. arguments.Take(arguments.Length - 1).Select(argument => BuildNullTest(new ScaIsNull(argument, true)))];
         BoundExpression[] results = [.. arguments.Select(Build)];
         return Case(DominantOperator.Coalesce, conditions, results);
+    }
+
+    private BoundExpression BuildChoose(ScalarOp[] arguments)
+    {
+        BoundExpression[] conditions = [.. Enumerable.Range(1, arguments.Length - 1).Select(position =>
+            BuildComparison(new ScaComp(ComparisonOperator.Equal, arguments[0], new ScaConst((long)position, new SqlType(SqlTypeCategory.Int), false))))];
+        BoundExpression[] results = [.. arguments.Skip(1).Select(Build), UntypedNull()];
+        return Case(DominantOperator.Choose, conditions, results);
     }
 
     private BoundExpression BuildNullIf(ScalarOp first, ScalarOp second)

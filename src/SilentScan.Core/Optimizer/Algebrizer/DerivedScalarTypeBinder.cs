@@ -24,10 +24,10 @@ public static class DerivedScalarTypeBinder
         {
             var builder = new BoundExpressionBuilder(colRefs, session, derivation);
             var root = builder.Build(expr);
-            var derived = ScalarTreeTypeDerivation.Derive(root, derivation, false, true);
+            var derived = ScalarTreeTypeDerivation.Derive(root, derivation, false, true, out var result);
             var raised = derivation.Errors.Raised;
             derived = derived && raised.Count == raisedBefore && ChecksPass(builder.Clauses, derivation);
-            if (derived && root.Operator.Coercibility == NoCollationLabel && TypeInfoConstruction.IsCharacterOrEncryptedCharacter(root.Operator.Type))
+            if (derived && result.Operator.Coercibility == NoCollationLabel && TypeInfoConstruction.IsCharacterOrEncryptedCharacter(result.Operator.Type))
             {
                 session.Report(new EngineError(NoCollationForResultColumn, 16, 1));
             }
@@ -37,7 +37,7 @@ public static class DerivedScalarTypeBinder
                 return new DerivedScalarType(null, Refused: true, ErrorNumber: raised.Count > raisedBefore ? raised[raisedBefore].Number : 0);
             }
 
-            var output = root.Operator.Type.Xvt == UntypedCode ? TypeInfoConstruction.Create(TdsTypeCode.SqlInt, true) : root.Operator.Type;
+            var output = result.Operator.Type.Xvt == UntypedCode ? TypeInfoConstruction.Create(TdsTypeCode.SqlInt, true) : result.Operator.Type;
             return new DerivedScalarType(SqlTypeInfo.ToSqlType(output, CollationOf));
         }
         catch (NotSupportedException missing)

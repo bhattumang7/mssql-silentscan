@@ -49,8 +49,16 @@ public sealed class IntrinsicSimpleCallbackTests
     }
 
     [Fact]
+    public void TheSixtyFourByteCallbackSetsTheLength()
+    {
+        var held = State(Int(), Int());
+        Run(IntrinsicCallbackKind.SixtyFourByteString, held);
+        Assert.Equal((ushort)64, held.ResultType.Length);
+    }
+
+    [Fact]
     public void AnUnknownCallbackThrows() =>
-        Assert.Throws<ArgumentOutOfRangeException>(() => Run((IntrinsicCallbackKind)87, State(Int(), Int())));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Run((IntrinsicCallbackKind)99, State(Int(), Int())));
 
     [Fact]
     public void CopyingKeepsOrClearsNotNull()

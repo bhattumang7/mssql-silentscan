@@ -79,6 +79,7 @@ public abstract partial class OperatorRuleDerivation
         {
             IntrinsicCallbackKind.SystemName => 0x100,
             IntrinsicCallbackKind.ContextInformation => 0x80,
+            IntrinsicCallbackKind.SixtyFourByteString => 0x40,
             IntrinsicCallbackKind.DatePartNameLength => 0x3c,
             IntrinsicCallbackKind.ApproximateDistinctCompress => 0xc00,
             IntrinsicCallbackKind.ReplicationColumnVector => 0x800,
