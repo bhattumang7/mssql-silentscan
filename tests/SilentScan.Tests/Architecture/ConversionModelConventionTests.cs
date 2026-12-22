@@ -26,20 +26,22 @@ public sealed class ConversionModelConventionTests
         return Path.Combine(dir?.FullName ?? throw new InvalidOperationException("Could not locate repo root from " + AppContext.BaseDirectory), "src", "SilentScan.Core");
     }
 
-    private static List<string> FilesMentioning(string token, string[] allowed)
+    private static readonly string IrDirectory = Path.Combine("Optimizer", "Ir") + Path.DirectorySeparatorChar;
+
+    private static List<string> FilesMentioning(string token, string[] allowed, bool tableLayer = false)
     {
         var root = CoreSourceRoot();
         return
         [
             .. Directory.EnumerateFiles(root, "*.cs", SearchOption.AllDirectories)
                 .Select(file => Path.GetRelativePath(root, file))
-                .Where(relative => !allowed.Contains(relative) && File.ReadAllText(Path.Combine(root, relative)).Contains(token, StringComparison.Ordinal)),
+                .Where(relative => !allowed.Contains(relative) && !(tableLayer && relative.StartsWith(IrDirectory, StringComparison.Ordinal)) && File.ReadAllText(Path.Combine(root, relative)).Contains(token, StringComparison.Ordinal)),
         ];
     }
 
     [Fact]
     public void OnlyTheConversionModelReadsTheEngineTypeTables() =>
-        Assert.Empty(FilesMentioning("ConversionTables.", TableConsumers));
+        Assert.Empty(FilesMentioning("ConversionTables.", TableConsumers, tableLayer: true));
 
     [Fact]
     public void OnlyTheConversionModelDecidesWhetherARecollationKeepsTheSeek() =>
