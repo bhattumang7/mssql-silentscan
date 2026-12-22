@@ -31,9 +31,9 @@ public sealed record ViewBindSession
 
 public sealed record ViewCompileOptions(uint CachingWord, uint OptionWord, object? TemporalClause);
 
-public sealed record BoundColumnShape(TypeInfo Type, bool NullabilityBit, bool SecondBit);
+public sealed record BoundColumnShape(TypeInfo Type, bool Identity, bool Filestream);
 
-public sealed record StoredColumnShape(TypeInfo Type, int NullabilityValue, int SecondValue);
+public sealed record StoredColumnShape(TypeInfo Type, int IdentityValue, int FilestreamValue);
 
 public interface IViewNode
 {
@@ -184,12 +184,12 @@ public abstract class ViewReferenceBinder(ViewDependencyScan scan)
                 return false;
             }
 
-            if ((bound[i].NullabilityBit ? 1 : 0) != stored[i].NullabilityValue)
+            if ((bound[i].Identity ? 1 : 0) != stored[i].IdentityValue)
             {
                 return false;
             }
 
-            if (bound[i].SecondBit != (stored[i].SecondValue != 0))
+            if (bound[i].Filestream != (stored[i].FilestreamValue != 0))
             {
                 return false;
             }

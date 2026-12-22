@@ -17,6 +17,8 @@ public sealed class ScannedRelation : ICatalogRelation
 
     private readonly IReadOnlyList<string> columnNames;
 
+    private readonly IReadOnlyList<CatalogColumn>? viewColumns;
+
     internal ScannedRelation(DatabaseCatalog catalog, CatalogTable table)
     {
         this.catalog = catalog;
@@ -29,6 +31,9 @@ public sealed class ScannedRelation : ICatalogRelation
         this.catalog = catalog;
         columnNames = viewColumnNames;
     }
+
+    internal ScannedRelation(DatabaseCatalog catalog, IReadOnlyList<CatalogColumn> storedViewColumns)
+        : this(catalog, [.. storedViewColumns.Select(column => column.Name)]) => viewColumns = storedViewColumns;
 
     public RelationAttributes Attributes
     {
@@ -128,9 +133,9 @@ public sealed class ScannedRelation : ICatalogRelation
     }
 
     public ICatalogColumn ColumnAt(int index) =>
-        table is null
-            ? throw new NotSupportedException($"The scanned catalog has no column types for view column {columnNames[index]}.")
-            : new ScannedColumn(catalog, table.Columns[index], index);
+        (table?.Columns ?? viewColumns) is { } columns
+            ? new ScannedColumn(catalog, columns[index], index)
+            : throw new NotSupportedException($"The scanned catalog has no column types for view column {columnNames[index]}.");
 
     public ICatalogColumn? FindColumn(int columnId) =>
         columnId > 0 && columnId <= columnNames.Count ? ColumnAt(columnId - 1) : null;

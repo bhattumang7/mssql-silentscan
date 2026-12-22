@@ -25,7 +25,7 @@ public sealed partial class SelectBinder
         operation.Table = table;
         if (table.TypeCode == TableObjectKinds.View)
         {
-            BindView(node, operation, table, query, access, frame);
+            BindView(node, operation, table, access, frame);
             return;
         }
 
@@ -35,20 +35,6 @@ public sealed partial class SelectBinder
         }
 
         frame.NameSpace = new BoundTableNameSpace(lookup, table) { Alias = operation.Correlation };
-    }
-
-    private void BindView(BoundExpression node, GetOperator operation, TableBinding table, QueryBindState query, ICatalogAccess access, SelectFrame frame)
-    {
-        var binder = new BoundViewReferenceBinder(session, operation.QualifiedName, new SelectBinder(session, table));
-        table.ColumnCount = 0;
-        var resolution = binder.Resolve(new ViewAnchorState { Table = table }, query, access, new ViewBindSession(), session);
-        StopOnFatal();
-        var body = binder.Body;
-        if (!resolution.Succeeded || body is null)
-        {
-            throw new NotSupportedException($"recompilation of view {operation.QualifiedName}");
-        }
-
-        throw new NotSupportedException("view name space construction");
+        ProjectComputedColumns(node, operation, table, frame);
     }
 }

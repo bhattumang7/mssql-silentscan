@@ -17,6 +17,10 @@ public abstract class RelationalOperator(object arena, uint lineNumber) : BoundO
         ArgumentNullException.ThrowIfNull(frame);
         BindNode(node, binder, frame);
         NameSpace = frame.NameSpace;
+        if (node.Operator is RelationalOperator current && !ReferenceEquals(current, this))
+        {
+            current.NameSpace = frame.NameSpace;
+        }
     }
 
     protected abstract void BindNode(BoundExpression node, SelectBinder binder, SelectFrame frame);

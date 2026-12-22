@@ -361,6 +361,14 @@ public sealed class DatabaseCatalog
     public bool TryGetViewCompiledColumns(string qualifiedName, out IReadOnlyList<string> columnNames) =>
         _viewCompiledColumnsByQualifiedName.TryGetValue(qualifiedName, out columnNames!);
 
+    private readonly Dictionary<string, IReadOnlyList<CatalogColumn>> viewStoredColumns = new(StringComparer.OrdinalIgnoreCase);
+
+    public void AddViewStoredColumns(string qualifiedName, IReadOnlyList<CatalogColumn> columns) =>
+        viewStoredColumns[qualifiedName] = columns;
+
+    public bool TryGetViewStoredColumns(string qualifiedName, out IReadOnlyList<CatalogColumn> columns) =>
+        viewStoredColumns.TryGetValue(qualifiedName, out columns!);
+
     public void AddViewDefinitionText(string qualifiedName, string definitionText) =>
         _viewDefinitionTextByQualifiedName[qualifiedName] = definitionText;
 

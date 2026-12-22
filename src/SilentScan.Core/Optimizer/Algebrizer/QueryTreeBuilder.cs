@@ -186,9 +186,15 @@ public sealed class QueryTreeBuilder(BindSession session, object arena)
 
     private BoundExpression Element(SelectElement element)
     {
+        if (element is SelectStarExpression star)
+        {
+            string[] prefix = star.Qualifier is { } qualifier ? [.. qualifier.Identifiers.Select(part => part.Value)] : [];
+            return new BoundExpression(new StarElementOperator(arena, Line(star), prefix));
+        }
+
         if (element is not SelectScalarExpression scalar)
         {
-            throw new NotSupportedException(element is SelectStarExpression ? "star expansion" : element.GetType().Name);
+            throw new NotSupportedException(element.GetType().Name);
         }
 
         var alias = scalar.ColumnName?.Value;
@@ -223,7 +229,7 @@ public sealed class QueryTreeBuilder(BindSession session, object arena)
         _ => throw new NotSupportedException($"comparison {type}"),
     };
 
-    private BoundExpression Scalar(ScalarExpression expression)
+    internal BoundExpression Scalar(ScalarExpression expression)
     {
         switch (expression)
         {

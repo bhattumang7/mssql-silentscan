@@ -79,6 +79,10 @@ public sealed class BindColumnSession : ColumnLookupSession
 
     public override ValueReference? CachedColumn(TableBinding table, int ordinal) => columns.GetValueOrDefault((table, ordinal));
 
+    public void Replace(TableBinding table, int ordinal, ValueReference column) => columns[(table, ordinal)] = column;
+
+    public IDictionary<TableBinding, IReadOnlyList<CatalogColumn>> Declared { get; } = new Dictionary<TableBinding, IReadOnlyList<CatalogColumn>>();
+
     public override ValueReference BuildColumn(TableBinding table, ICatalogColumn column)
     {
         ArgumentNullException.ThrowIfNull(table);
@@ -90,6 +94,21 @@ public sealed class BindColumnSession : ColumnLookupSession
 
     public override void CheckColumnNameCollation(ColumnQualifier qualifier, int attribute, string name, ValueReference column) =>
         throw new NotSupportedException(nameof(CheckColumnNameCollation));
+}
+
+public sealed class BoundViewNameSpace : ViewNameSpace
+{
+    public BoundViewNameSpace(ColumnLookupSession session, TableBinding table)
+        : base(session, new ColumnHash(session.CurrentDatabaseNames))
+    {
+        Table = table;
+        SourceTable = table;
+    }
+
+    protected override void EnsureColumnsLoaded() =>
+        LoadedColumnCount = (int)(SourceTable?.Found?.Relation?.ColumnCount ?? throw new NotSupportedException("columns of the view"));
+
+    protected override IEnumerable<int> ColumnOrdinals() => Enumerable.Range(0, LoadedColumnCount);
 }
 
 public sealed class BoundTableNameSpace : DatabaseTableNameSpace

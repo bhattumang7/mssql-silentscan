@@ -123,5 +123,4 @@ type TriggerDeltaNameSpace
 type UdtBinaryTypeDerivation
 type ValueReferenceMap
 type VariableDeclarationBinder
-type ViewNameSpace
 type XmlDataSourceNameSpace

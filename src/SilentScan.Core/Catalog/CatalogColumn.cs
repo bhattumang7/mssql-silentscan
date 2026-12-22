@@ -22,4 +22,7 @@ public sealed record CatalogColumn(
     bool IsSparse = false,
     bool IsHidden = false,
     bool IsDeterministic = false,
-    string? MaskingFunctionIdentity = null);
+    string? MaskingFunctionIdentity = null,
+    bool IsColumnSet = false,
+    string? ComputedDefinitionText = null,
+    bool IsFilestream = false);

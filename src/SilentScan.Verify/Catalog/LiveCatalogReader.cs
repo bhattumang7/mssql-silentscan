@@ -9,7 +9,7 @@ using SilentScan.Core.Common;
 
 namespace SilentScan.Verify.Catalog;
 
-public sealed class LiveCatalogReader
+public sealed partial class LiveCatalogReader
 {
     private readonly string _connectionString;
 
@@ -233,6 +233,11 @@ public sealed class LiveCatalogReader
         foreach (var (qualifiedName, columnNames) in await ReadViewCompiledColumnsAsync(connection, cancellationToken))
         {
             catalog.AddViewCompiledColumns(qualifiedName, columnNames);
+        }
+
+        foreach (var (qualifiedName, columns) in await ReadViewStoredColumnsAsync(connection, cancellationToken))
+        {
+            catalog.AddViewStoredColumns(qualifiedName, columns);
         }
 
         foreach (var (qualifiedName, definitionText) in await ReadViewDefinitionTextAsync(connection, cancellationToken))

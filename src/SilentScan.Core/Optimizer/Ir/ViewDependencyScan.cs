@@ -62,7 +62,7 @@ public abstract class ViewDependencyScan
                 }
             }
 
-            CatalogObjectAttach.Attach(current, access, found, false, LedgerColumnId);
+            CatalogObjectAttach.Attach(current, access, found, access is Catalog.ScannedCatalogAccess { Catalog.CurrentDatabaseName: null }, LedgerColumnId);
             if (current.Enclosing is not { ScanChained: true } next)
             {
                 return true;

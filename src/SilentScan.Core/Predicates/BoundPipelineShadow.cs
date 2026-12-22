@@ -41,6 +41,7 @@ public sealed class BoundPipelineShadow
             }
         }
 
+        ScriptViewColumns.Fill(catalog, parseResults);
         records.AddRange(statements.Select(item => Bind(catalog, item.SourcePath, item.Statement)));
     }
 

@@ -63,6 +63,11 @@ public sealed class ScannedCatalogAccess : ICatalogAccess
             return database.Add(qualifiedName, schema, name, typeCode, new ScannedRelation(Catalog, table));
         }
 
+        if (Catalog.TryGetViewStoredColumns(qualifiedName, out var stored))
+        {
+            return database.Add(qualifiedName, schema, name, TableObjectKinds.View, new ScannedRelation(Catalog, stored));
+        }
+
         if (Catalog.TryGetViewCompiledColumns(qualifiedName, out var columns))
         {
             return database.Add(qualifiedName, schema, name, TableObjectKinds.View, new ScannedRelation(Catalog, columns));

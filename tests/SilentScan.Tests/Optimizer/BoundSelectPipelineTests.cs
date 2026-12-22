@@ -16,8 +16,7 @@ public sealed class BoundSelectPipelineTests
     private const string View = "CREATE VIEW v AS SELECT a.id, a.k, b.n FROM a JOIN b ON a.id = b.id;";
 
     [Theory]
-    [InlineData("CREATE TABLE t(id int, c AS id + 1);", "LoadComputedColumns")]
-    [InlineData("CREATE TABLE t(id int, x int SPARSE NULL);", "LoadColumnsHelper: sparse column")]
+    [InlineData("CREATE TABLE t(id int, c AS id + 1);", "BinaryExpression")]
     [InlineData("CREATE TABLE t(id int, x varchar(max) COLLATE Latin1_General_BIN2, INDEX i CLUSTERED COLUMNSTORE);", "LoadColumnsHelper: large column under a clustered columnstore index")]
     public void LoadingAColumnNamesTheStepThatIsNotPorted(string table, string member)
     {
@@ -115,7 +114,7 @@ public sealed class BoundSelectPipelineTests
         Assert.Equal(notNull, (Bind(sql).Output[0].Type.Flags & 1) != 0);
     }
 
-    private static string Shape(BoundExpression node)
+    internal static string Shape(BoundExpression node)
     {
         var name = node.Operator.GetType().Name.Replace("Operator", string.Empty, StringComparison.Ordinal);
         var children = node.Children.Where(child => child?.Operator is SilentScan.Core.Optimizer.Ir.Operators.RelationalOperator).ToArray();
@@ -129,7 +128,6 @@ public sealed class BoundSelectPipelineTests
     }
 
     [Theory]
-    [InlineData("SELECT * FROM a;", "star expansion")]
     [InlineData("SELECT z.id FROM a;", "multi-part name that no table prefix matches")]
     [InlineData("SELECT v.k FROM v;", "LoadViewColumns: stored view column descriptors")]
     [InlineData("SELECT TOP 3 a.k FROM a;", "BindTop")]

@@ -60,6 +60,8 @@ public static class BoundClassCode
 
     public const int ElementList = 0x89;
 
+    public const int StarElement = 0x80;
+
     public const int DerivedTable = 0xf4;
 
     public const int Union = 0xd8;

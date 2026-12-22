@@ -41,13 +41,23 @@ public sealed class QuerySpecificationOperator(object arena, uint lineNumber) : 
 
         var values = new List<ValueReference>();
         var columns = new ColumnHash(binder.ColumnNames);
-        foreach (var element in list.Children)
+        List<BoundExpression> elements = [.. list.Children.Select(element => element!)];
+        for (var index = 0; index < elements.Count; index++)
         {
-            var value = binder.BindElement(element!, child);
+            if (elements[index].Operator is StarElementOperator star)
+            {
+                elements.RemoveAt(index);
+                elements.InsertRange(index, binder.ExpandStar(star, child));
+                index--;
+                continue;
+            }
+
+            var value = binder.BindElement(elements[index], child);
             values.Add(value);
             columns.Add(value);
         }
 
+        list.Replacement = new BoundExpression(list.Operator, [.. elements]);
         var space = binder.SelectListSpace(columns, values);
         if (HasTop)
         {

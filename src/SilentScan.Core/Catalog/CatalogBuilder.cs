@@ -1748,7 +1748,12 @@ public static partial class CatalogBuilder
             MaskingFunctionIdentity: MaskingFunctionNameNormalizer.Identity(columnDefinition.MaskingFunction?.Value),
             IsGeneratedAlwaysPeriod: columnDefinition.GeneratedAlways is GeneratedAlwaysType.RowStart or GeneratedAlwaysType.RowEnd,
             IsHidden: columnDefinition.IsHidden,
-            IsSparse: columnDefinition.StorageOptions?.SparseOption == SparseColumnOption.Sparse);
+            IsSparse: columnDefinition.StorageOptions?.SparseOption == SparseColumnOption.Sparse,
+            IsColumnSet: columnDefinition.StorageOptions?.SparseOption == SparseColumnOption.ColumnSetForAllSparseColumns,
+            IsFilestream: columnDefinition.StorageOptions?.IsFileStream == true,
+            ComputedDefinitionText: columnDefinition.ComputedColumnExpression is { } definition
+                ? FragmentTextRenderer.SourceText(definition, definition.LastTokenIndex) ?? FragmentTextRenderer.Render(definition)
+                : null);
     }
 
     private static ColumnEncryptionEnclaveSupport ResolveEnclaveSupport(ColumnEncryptionDefinition? encryption, DatabaseCatalog? catalog) =>

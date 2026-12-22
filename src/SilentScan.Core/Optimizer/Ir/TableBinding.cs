@@ -168,6 +168,14 @@ public sealed class TableBinding
 
     public uint ColumnCount { get; set; }
 
+    public IList<int> ComputedColumns { get; } = [];
+
+    public IList<BoundExpression> ComputedExpressions { get; } = [];
+
+    public bool SelectAll { get; set; }
+
+    public bool RemappedIntoCaller { get; set; }
+
     public uint PredicateObjectId { get; set; }
 
     public bool HasPeriodBlock { get; set; }
