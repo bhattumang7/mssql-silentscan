@@ -4,7 +4,7 @@ using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Rules;
 
-public readonly record struct EncryptedColumnOutcome(Verdict Verdict, int? EngineError, string? UnknownReason);
+public readonly record struct EncryptedOperands(TypeInfo Column, TypeInfo Other, int Kind);
 
 public static class EncryptedColumnVerdict
 {
@@ -12,46 +12,20 @@ public static class EncryptedColumnVerdict
 
     private const string DefaultCollation = "Latin1_General_BIN2";
 
-    private const string UnmodelledOperand = "encrypted-column-operand-not-modelled";
-
-    private const string UnmodelledType = "encrypted-column-type-not-modelled";
-
-    private const string UnmodelledOperator = "encrypted-column-operator-not-modelled";
-
-    public static EncryptedColumnOutcome? Classify(
-        ColumnEncryptionType encryption, SqlType? columnType, PredicateOperandKind otherKind, SqlType? otherType, string? operatorText)
+    public static EncryptedOperands? Describe(ColumnEncryptionType encryption, SqlType? columnType, SqlType? otherType, string? operatorText)
     {
-        if (encryption == ColumnEncryptionType.None)
+        if (encryption == ColumnEncryptionType.None
+            || ComparisonKindOf(operatorText) is not { } kind
+            || columnType is null || otherType is null
+            || ToTypeInfo(columnType) is not { } column || ToTypeInfo(otherType) is not { } other)
         {
             return null;
         }
 
-        if (otherKind != PredicateOperandKind.Variable)
-        {
-            return new EncryptedColumnOutcome(Verdict.Unknown, null, UnmodelledOperand);
-        }
-
-        if (ComparisonKindOf(operatorText) is not { } kind)
-        {
-            return new EncryptedColumnOutcome(Verdict.Unknown, null, UnmodelledOperator);
-        }
-
-        if (columnType is null || otherType is null || ToTypeInfo(columnType) is not { } column || ToTypeInfo(otherType) is not { } variable)
-        {
-            return new EncryptedColumnOutcome(Verdict.Unknown, null, UnmodelledType);
-        }
-
-        if (kind == EncryptionDeduction.Like && !(IsCharacter(column.Xvt) && IsCharacter(variable.Xvt)))
-        {
-            return new EncryptedColumnOutcome(Verdict.OperandClash, EncryptedComparisonBatch.IncompatibleOperatorTypes, null);
-        }
-
-        var encrypted = AsEncryptedColumn(column, encryption);
-        var errors = EncryptedComparisonBatch.Check([[new EncryptedComparison(encrypted, variable, kind, false)]], new RuleEnvironment());
-        return errors.Count == 0 ? null : new EncryptedColumnOutcome(Verdict.OperandClash, errors[0].Number, null);
+        return new EncryptedOperands(AsEncryptedColumn(column, encryption), other, kind);
     }
 
-    private static bool IsCharacter(byte xvt) => xvt is TdsTypeCode.VarChar or TdsTypeCode.SqlChar or TdsTypeCode.NVarChar or TdsTypeCode.NChar;
+    public static IComparisonEnvironment Environment { get; } = new RuleEnvironment();
 
     private static int? ComparisonKindOf(string? operatorText) => operatorText?.ToUpperInvariant() switch
     {
@@ -144,12 +118,4 @@ public static class EncryptedColumnVerdict
 
         public bool IsLegacyLobTargetEligible(TypeInfo target) => true;
     }
-}
-
-public enum PredicateOperandKind
-{
-    Other = 0,
-    Variable = 1,
-    Literal = 2,
-    Column = 3,
 }

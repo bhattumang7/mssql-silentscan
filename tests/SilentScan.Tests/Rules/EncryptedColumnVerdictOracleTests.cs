@@ -103,4 +103,98 @@ public sealed class EncryptedColumnVerdictOracleTests : IAsyncLifetime
         var extraction = TypedPredicateExtractor.Extract(parsed, catalog, LineageResolver.Resolve(catalog, [parsed]));
         return extraction.TypedFindings.FirstOrDefault(f => f.EngineErrorNumber is not null)?.EngineErrorNumber ?? 0;
     }
+
+    private static readonly string[] Statements =
+    [
+        "SELECT Id FROM dbo.t WHERE cv = 'a'",
+        "SELECT Id FROM dbo.t WHERE cv <> 'a'",
+        "SELECT Id FROM dbo.t WHERE ci = 5",
+        "SELECT Id FROM dbo.t WHERE cn = N'a'",
+        "SELECT Id FROM dbo.t WHERE cv = N'a'",
+        "SELECT Id FROM dbo.t WHERE cv < 'a'",
+        "SELECT Id FROM dbo.t WHERE cv >= 'a'",
+        "SELECT Id FROM dbo.t WHERE cv BETWEEN 'a' AND 'b'",
+        "SELECT Id FROM dbo.t WHERE rv = 'a'",
+        "SELECT Id FROM dbo.t WHERE cv = 'a' AND Id = 1",
+        "SELECT Id FROM dbo.t WHERE cv = 'a' OR Id = 1",
+        "SELECT Id FROM dbo.t WHERE NOT (cv = 'a')",
+        "SELECT Id FROM dbo.t WHERE cv = 'a' AND cv = @v",
+        "SELECT Id FROM dbo.t WHERE cv = 'a' AND cv < 'b'",
+        "SELECT Id FROM dbo.t WHERE cv = @v",
+        "SELECT Id FROM dbo.t WHERE cv < @v",
+        "SELECT Id FROM dbo.t WHERE cn = @v",
+        "SELECT Id FROM dbo.t WHERE cv IN ('a')",
+        "SELECT Id FROM dbo.t WHERE cv IN ('a', 'b')",
+        "SELECT Id FROM dbo.t WHERE cv LIKE 'a%'",
+        "SELECT Id FROM dbo.t WHERE cv = 'a' ORDER BY Id",
+        "SELECT TOP 1 Id FROM dbo.t WHERE cv = 'a'",
+        "SELECT Id FROM dbo.t WITH (NOLOCK) WHERE cv = 'a'",
+        "DELETE dbo.t WHERE cv = 'a'",
+        "SELECT Id FROM dbo.t WHERE Id = 1",
+    ];
+
+    [Fact]
+    public async Task Scan_ReportsTheEngineErrorsOfBatchesMixingLiteralsAndVariables()
+    {
+        var batches = new List<string>();
+        foreach (var first in Statements)
+        {
+            batches.Add(first);
+            foreach (var second in Statements)
+            {
+                batches.Add(first + ";\n" + second);
+            }
+        }
+
+        var random = new Random(4242);
+        for (var count = 0; count < 600; count++)
+        {
+            batches.Add(string.Join(";\n", Enumerable.Range(0, 3 + count % 3).Select(_ => Statements[random.Next(Statements.Length)])));
+        }
+
+        await using var connection = new SqlConnection(Options.BuildConnectionString(_databaseName));
+        await connection.OpenAsync();
+        var mismatches = new List<string>();
+        var skipped = 0;
+        foreach (var body in batches)
+        {
+            var query = "DECLARE @v nvarchar(20);\n" + body + ";";
+            var engine = new List<int>();
+            try
+            {
+                await using var command = new SqlCommand(query, connection);
+                await command.ExecuteNonQueryAsync();
+            }
+            catch (SqlException exception)
+            {
+                engine.AddRange(exception.Errors.Cast<SqlError>().Select(e => e.Number));
+            }
+
+            var (tool, unknown) = ToolErrors(query);
+            if (unknown)
+            {
+                skipped++;
+                continue;
+            }
+
+            if (!engine.SequenceEqual(tool))
+            {
+                mismatches.Add($"{body.Replace("SELECT Id FROM dbo.t WHERE ", "", StringComparison.Ordinal).Replace("\n", " ", StringComparison.Ordinal)} => engine [{string.Join(",", engine)}], tool [{string.Join(",", tool)}]");
+            }
+        }
+
+        Assert.True(mismatches.Count == 0, $"{mismatches.Count} of {batches.Count - skipped} ({skipped} not modelled): " + string.Join(System.Environment.NewLine, mismatches.Take(30)));
+    }
+
+    private static (List<int> Errors, bool Unknown) ToolErrors(string query)
+    {
+        var ddl = Keys + Table(EncryptedValueHex()).Replace("CREATE TABLE t", "CREATE TABLE dbo.t", StringComparison.Ordinal);
+        var parsed = SqlScriptParser.ParseText("fixture.sql", ddl + "\nGO\n" + query);
+        Assert.False(parsed.HasErrors, string.Join("; ", parsed.Errors.Select(e => e.Message)));
+        var catalog = CatalogBuilder.Build([parsed]);
+        var extraction = TypedPredicateExtractor.Extract(parsed, catalog, LineageResolver.Resolve(catalog, [parsed]));
+        var errors = extraction.TypedFindings.Where(f => f.EngineErrorNumber is not null).OrderBy(f => f.Line).ThenBy(f => f.ColumnPosition).Select(f => f.EngineErrorNumber!.Value).ToList();
+        var unknown = extraction.TypedFindings.Any(f => f.UnknownReason == "encrypted-column-statement-not-modelled");
+        return (errors, unknown);
+    }
 }
