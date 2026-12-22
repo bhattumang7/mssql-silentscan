@@ -26,13 +26,13 @@ public sealed class CompileErrorDeferralTests
 
     [Fact]
     public void TheOptionBitStopsDeferral() =>
-        Assert.False(CompileErrorDeferral.Defers(Facts(optionFlags: 4, deferredId: 3), 4));
+        Assert.False(CompileErrorDeferral.Defers(Facts(optionFlags: 2, deferredId: 3), 4));
 
     [Fact]
     public void ATrackedSequenceAnswersWithItsResultBit()
     {
-        Assert.True(CompileErrorDeferral.Defers(Facts(deferFlags: 5, deferredId: 3), 3));
-        Assert.False(CompileErrorDeferral.Defers(Facts(deferFlags: 4, deferredId: 3), 4));
+        Assert.True(CompileErrorDeferral.Defers(Facts(deferFlags: 3, deferredId: 3), 3));
+        Assert.False(CompileErrorDeferral.Defers(Facts(deferFlags: 2, deferredId: 3), 4));
     }
 
     [Fact]
@@ -60,5 +60,12 @@ public sealed class CompileErrorDeferralTests
         Assert.True(CompileErrorDeferral.IsSchemaBound(Facts(hasStatementSource: true, hasParser: true, head: direct)));
         Assert.True(CompileErrorDeferral.IsSchemaBound(Facts(hasStatementSource: true, hasParser: true, head: fallback)));
         Assert.False(CompileErrorDeferral.IsSchemaBound(Facts(hasStatementSource: true, hasParser: true, head: wrongKind)));
+    }
+
+    [Fact]
+    public void OnlyTheValueTwoBitsCount()
+    {
+        Assert.True(CompileErrorDeferral.Defers(Facts(optionFlags: 4, deferredId: 3), 4));
+        Assert.True(CompileErrorDeferral.DefersForStatement(Facts(deferFlags: 5, deferredId: 3), 4));
     }
 }

@@ -18,7 +18,7 @@ public readonly record struct ExecutionLevelFacts(
 
 public static class CompileErrorDeferral
 {
-    private const byte NoDeferralOption = 4;
+    private const byte NoDeferralOption = 2;
 
     private const byte SchemaBoundContext = 8;
 
@@ -26,7 +26,7 @@ public static class CompileErrorDeferral
 
     private const uint SchemaBoundStatementFlag = 0x100;
 
-    private const byte SequenceTracked = 4;
+    private const byte SequenceTracked = 2;
 
     private const byte SequenceResult = 1;
 
