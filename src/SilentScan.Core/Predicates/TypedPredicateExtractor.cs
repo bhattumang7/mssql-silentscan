@@ -95,6 +95,8 @@ public static class TypedPredicateExtractor
 
         private bool _negated;
 
+        private bool _recordEncryptedOnly;
+
         private readonly Stack<bool> _negatedStack = new();
 
         private TSqlFragment? _currentPredicateFragment;
@@ -2117,6 +2119,18 @@ public static class TypedPredicateExtractor
 
             if (node.NotDefined || _negated)
             {
+                if (walker.CurrentScopeChain().Count > 0)
+                {
+                    _recordEncryptedOnly = true;
+                    try
+                    {
+                        TryAddFinding(node.FirstExpression, node.SecondExpression, "LIKE", node, walker);
+                    }
+                    finally
+                    {
+                        _recordEncryptedOnly = false;
+                    }
+                }
 
                 if (walker.CurrentScopeChain().Count > 0 && _position == PredicatePosition.Seekable)
                 {
@@ -2199,8 +2213,8 @@ public static class TypedPredicateExtractor
 
             var allLiterals = node.Subquery is null && node.Values.All(value => value is Literal);
             var allVariables = node.Subquery is null && node.Values.All(value => value is VariableReference);
-            EncryptedOperands? operands = !isNotIn && (allLiterals || allVariables) ? EncryptedColumnVerdict.Describe(encryption, column.Type, otherType, "=") : null;
-            EncryptedSites.Add(new EncryptedSite(Findings.Count, node, operands, allLiterals));
+            EncryptedOperands? operands = allLiterals || allVariables ? EncryptedColumnVerdict.Describe(encryption, column.Type, otherType, isNotIn ? "<>" : "=") : null;
+            EncryptedSites.Add(new EncryptedSite(Findings.Count, node, operands, allLiterals, false));
         }
 
         public void OnSubqueryComparisonPredicate(SubqueryComparisonPredicate node, ModuleWalker walker)
@@ -2404,12 +2418,17 @@ public static class TypedPredicateExtractor
             var otherType = other is PredicateOperand.Value value ? value.Type : ((PredicateOperand.Column)other).Type;
             var (verdict, unknownReason) = VerdictClassifier.ClassifyWithReason(column.Type, otherType, otherIsLiteral, operatorText, otherIsColumn: other is PredicateOperand.Column, compatibilityLevel: catalog.CompatibilityLevel);
             var encryption = catalog.Find(column.TableQualifiedName, walker.CurrentProcScope)?.FindColumn(column.ColumnName, catalog.IdentifierComparer)?.EncryptionType ?? SilentScan.Core.Catalog.ColumnEncryptionType.None;
+            if (_recordEncryptedOnly && encryption == SilentScan.Core.Catalog.ColumnEncryptionType.None)
+            {
+                return;
+            }
+
             if (encryption != SilentScan.Core.Catalog.ColumnEncryptionType.None)
             {
                 var isLiteral = other is PredicateOperand.Value { IsLiteral: true };
                 var isVariable = other is PredicateOperand.Value { VariableName: not null } or PredicateOperand.Value { IsFormalParameter: true };
                 EncryptedOperands? operands = isLiteral || isVariable ? EncryptedColumnVerdict.Describe(encryption, column.Type, otherType, operatorText) : null;
-                EncryptedSites.Add(new EncryptedSite(Findings.Count, node, operands, isLiteral));
+                EncryptedSites.Add(new EncryptedSite(Findings.Count, node, operands, isLiteral, _recordEncryptedOnly));
             }
 
             Findings.Add(new TypedPredicateFinding(
@@ -2417,6 +2436,11 @@ public static class TypedPredicateExtractor
                 UnknownReason: unknownReason,
                 PredicateFragmentText: _currentPredicateFragment is { } fragment ? Common.FragmentTextRenderer.Render(fragment) : null,
                 Fingerprint: TypedPredicateFindingIdentity.ComputeFingerprint(column, other, operatorText)));
+
+            if (_recordEncryptedOnly)
+            {
+                return;
+            }
 
             RecordColumnPinnedByValue(column, other, operatorText, node);
             if (verdict == Verdict.SeekPreserved

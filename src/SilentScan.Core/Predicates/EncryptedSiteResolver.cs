@@ -4,11 +4,13 @@ using SilentScan.Core.Rules;
 
 namespace SilentScan.Core.Predicates;
 
-public sealed record EncryptedSite(int FindingIndex, TSqlFragment Node, EncryptedOperands? Operands, bool OtherIsLiteral);
+public sealed record EncryptedSite(int FindingIndex, TSqlFragment Node, EncryptedOperands? Operands, bool OtherIsLiteral, bool NegatedLike);
 
 internal static class EncryptedSiteResolver
 {
     private const string NotModelled = "encrypted-column-statement-not-modelled";
+
+    private const string NegatedLikeNotAttributed = "negated-like-is-not-a-seek-position";
 
     public static void Apply(List<TypedPredicateFinding> findings, IReadOnlyList<EncryptedSite> sites, StatementParameterization parameterization)
     {
@@ -49,6 +51,10 @@ internal static class EncryptedSiteResolver
         {
             Replace(findings, site, Verdict.OperandClash, errors[0].Number, null);
         }
+        else if (site.NegatedLike)
+        {
+            Replace(findings, site, Verdict.Unknown, null, NegatedLikeNotAttributed);
+        }
     }
 
     private static void ApplyBatch(List<TypedPredicateFinding> findings, List<(EncryptedSite Site, StatementPlacement Placement)> members)
@@ -79,6 +85,11 @@ internal static class EncryptedSiteResolver
         {
             var (site, _) = perStatement[error.Statement][error.Comparison];
             Replace(findings, site, Verdict.OperandClash, error.Number, null);
+        }
+
+        foreach (var (site, _) in members.Where(member => member.Site.NegatedLike && findings[member.Site.FindingIndex].Verdict != Verdict.OperandClash))
+        {
+            Replace(findings, site, Verdict.Unknown, null, NegatedLikeNotAttributed);
         }
     }
 

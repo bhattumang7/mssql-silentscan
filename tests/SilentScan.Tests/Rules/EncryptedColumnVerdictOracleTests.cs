@@ -131,6 +131,15 @@ public sealed class EncryptedColumnVerdictOracleTests : IAsyncLifetime
         "SELECT Id FROM dbo.t WITH (NOLOCK) WHERE cv = 'a'",
         "DELETE dbo.t WHERE cv = 'a'",
         "SELECT Id FROM dbo.t WHERE Id = 1",
+        "SELECT Id FROM dbo.t WHERE cv NOT LIKE 'a%'",
+        "SELECT Id FROM dbo.t WHERE cv LIKE @v",
+        "SELECT Id FROM dbo.t WHERE cv NOT LIKE @v",
+        "SELECT Id FROM dbo.t WHERE cv LIKE @v ESCAPE '!'",
+        "SELECT Id FROM dbo.t WHERE cn LIKE @v",
+        "SELECT Id FROM dbo.t WHERE ci LIKE @v",
+        "SELECT Id FROM dbo.t WHERE cv NOT IN ('a')",
+        "SELECT Id FROM dbo.t WHERE cv NOT BETWEEN 'a' AND 'b'",
+        "SELECT Id FROM dbo.t WHERE cv <> @v",
     ];
 
     [Fact]
@@ -183,7 +192,7 @@ public sealed class EncryptedColumnVerdictOracleTests : IAsyncLifetime
             }
         }
 
-        Assert.True(mismatches.Count == 0, $"{mismatches.Count} of {batches.Count - skipped} ({skipped} not modelled): " + string.Join(System.Environment.NewLine, mismatches.Take(30)));
+        Assert.True(mismatches.Count == 0 && skipped == 0, $"{mismatches.Count} of {batches.Count - skipped} ({skipped} not modelled): " + string.Join(System.Environment.NewLine, mismatches.Take(30)));
     }
 
     private static (List<int> Errors, bool Unknown) ToolErrors(string query)
