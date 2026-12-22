@@ -9,7 +9,7 @@ using System.Globalization;
 
 namespace SilentScan.Core.Optimizer.Algebrizer;
 
-public sealed class QueryTreeBuilder(BindSession session, object arena, IReadOnlyDictionary<string, SqlType>? variables = null)
+public sealed partial class QueryTreeBuilder(BindSession session, object arena, IReadOnlyDictionary<string, SqlType>? variables = null)
 {
     private const byte CoercibleLabel = 1;
 

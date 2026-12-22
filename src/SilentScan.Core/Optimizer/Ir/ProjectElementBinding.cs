@@ -19,6 +19,8 @@ public sealed class ComputedValueReference : ValueReference
 
     public byte ElementFlags { get; set; }
 
+    public bool IsMutator { get; set; }
+
     public int ColumnFlags { get; set; }
 
     public IReadOnlyList<string>? Qualifier { get; set; }

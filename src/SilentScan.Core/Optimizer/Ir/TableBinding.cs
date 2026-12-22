@@ -22,7 +22,7 @@ public sealed class TableHintState
 
 public sealed record BindName(string Text, int PartCount);
 
-public sealed class TableBinding
+public sealed partial class TableBinding
 {
     public const byte MemoryOptimizedBit = 4;
 
@@ -53,6 +53,16 @@ public sealed class TableBinding
     public byte AttributeByte219 { get; set; }
 
     public byte AttributeByte28 { get; set; }
+
+    public byte AttributeByte21E { get; set; }
+
+    public byte AttributeByte21F { get; set; }
+
+    public bool IsReadOnlyParameter { get; set; }
+
+    public bool IsModificationTarget { get; set; }
+
+    public bool IsDroppedLedger { get; set; }
 
     public object? MemoryScope { get; set; }
 

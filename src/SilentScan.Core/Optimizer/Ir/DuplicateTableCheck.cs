@@ -108,7 +108,10 @@ public static class DuplicateTableCheck
 
     private static ObjectNameParts? ExposedName(RelationNameSpace relation) => relation.Alias ?? relation.Table?.GetExposedName();
 
-    private static (int Status, RelationNameSpace? Found) LookupTable(ColumnNameSpace space, ColumnQualifier qualifier)
+    private static (int Status, RelationNameSpace? Found) LookupTable(ColumnNameSpace space, ColumnQualifier qualifier) =>
+        LookupTable(space, relation => relation.MatchesPrefix(qualifier) ? (qualifier.Kind == 0 ? FoundByName : FoundByObject) : NotFound);
+
+    internal static (int Status, RelationNameSpace? Found) LookupTable(ColumnNameSpace space, Func<RelationNameSpace, int> match)
     {
         if ((space.StateFlags & EmptyBit) != 0)
         {
@@ -118,13 +121,13 @@ public static class DuplicateTableCheck
         switch (space)
         {
             case JoinNameSpace join:
-                var first = LookupTable(join.Left, qualifier);
+                var first = LookupTable(join.Left, match);
                 if (first.Status == Ambiguous)
                 {
                     return first;
                 }
 
-                var second = LookupTable(join.Right, qualifier);
+                var second = LookupTable(join.Right, match);
                 if (second.Status == Ambiguous)
                 {
                     return second;
@@ -137,9 +140,8 @@ public static class DuplicateTableCheck
 
                 return first.Status > second.Status ? first : second;
             case RelationNameSpace relation:
-                return relation.MatchesPrefix(qualifier)
-                    ? (qualifier.Kind == 0 ? FoundByName : FoundByObject, relation)
-                    : (NotFound, null);
+                var status = match(relation);
+                return status == NotFound ? (NotFound, null) : (status, relation);
             default:
                 return (NotFound, null);
         }

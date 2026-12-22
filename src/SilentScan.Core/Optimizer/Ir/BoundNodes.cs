@@ -54,6 +54,14 @@ public static class BoundClassCode
 
     public const int GroupBy = 0xd3;
 
+    public const int Update = 0xf0;
+
+    public const int Delete = 0xf2;
+
+    public const int UpdateQuery = 0xf8;
+
+    public const int DeleteQuery = 0xfa;
+
     public const int SelectQuery = 0xf7;
 
     public const int QuerySpecification = 0x103;
@@ -71,6 +79,10 @@ public static class BoundClassCode
     public const int UnionAll = 0xda;
 
     public const int MergeQuery = 0xf9;
+
+    public const int ConstantList = 0x8c;
+
+    public const int ExpressionList = 0x8e;
 }
 
 public abstract class ConstantOperator : BoundOperator

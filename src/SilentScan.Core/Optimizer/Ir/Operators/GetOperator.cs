@@ -15,4 +15,25 @@ public sealed class GetOperator(object arena, ObjectNameParts name, ObjectNamePa
 
     protected override void BindNode(BoundExpression node, SelectBinder binder, SelectFrame frame) =>
         binder.BindGet(node, this, frame);
+
+    public override BoundOperator Copy(object arena, ValueReferenceMap? map, ICopyEnvironment environment)
+    {
+        var table = map switch
+        {
+            null => Table?.Copy(),
+            TargetCopyMap target => Table is null ? null : target.CopyTable(Table),
+            _ => throw new NotSupportedException("the copy of a table source through another value reference map"),
+        };
+        var copy = new GetOperator(arena, Name, Correlation, QualifiedName, LineNumber) { Table = table };
+        copy.CopyHeaderFrom(this);
+        return copy;
+    }
+
+    public override void AfterCopy(BoundExpression node)
+    {
+        if (Table is not null)
+        {
+            Table.HostExpression = node;
+        }
+    }
 }

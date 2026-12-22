@@ -1,6 +1,6 @@
 namespace SilentScan.Core.Optimizer.Ir;
 
-public sealed class QueryBindState
+public sealed partial class QueryBindState
 {
     public int ClassNo { get; set; }
 

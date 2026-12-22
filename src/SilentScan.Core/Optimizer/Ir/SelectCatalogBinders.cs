@@ -28,18 +28,23 @@ public sealed partial class BoundTableMetadataBinder(string qualifiedName, BindS
     protected override bool MarksTableForQuery(QueryBindState query)
     {
         ArgumentNullException.ThrowIfNull(query);
-        return query.ClassNo == BoundClassCode.SelectQuery
-            ? query.InnerSide
-            : throw new NotSupportedException(nameof(MarksTableForQuery));
+        return query.ClassNo switch
+        {
+            BoundClassCode.SelectQuery => query.InnerSide,
+            BoundClassCode.DeleteQuery or BoundClassCode.UpdateQuery => false,
+            _ => throw new NotSupportedException(nameof(MarksTableForQuery)),
+        };
     }
 
     protected override bool ForcesKindNine(QueryBindState query)
     {
         ArgumentNullException.ThrowIfNull(query);
-        return query.ClassNo == BoundClassCode.SelectQuery ? false : throw new NotSupportedException(nameof(ForcesKindNine));
+        return query.ClassNo is BoundClassCode.SelectQuery or BoundClassCode.DeleteQuery or BoundClassCode.UpdateQuery ? false : throw new NotSupportedException(nameof(ForcesKindNine));
     }
 
-    protected override void RegisterTable(QueryBindState query, TableBinding table)
+    protected override void RegisterTable(QueryBindState query, TableBinding table) => Register(query, table);
+
+    internal static void Register(QueryBindState query, TableBinding table)
     {
         ArgumentNullException.ThrowIfNull(query);
         ArgumentNullException.ThrowIfNull(table);

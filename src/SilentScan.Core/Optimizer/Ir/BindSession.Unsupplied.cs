@@ -10,7 +10,7 @@ public sealed partial class BindSession
 
     public bool OptionTypesXmlSchemas => throw Unsupported(nameof(OptionTypesXmlSchemas));
 
-    public bool LargeLiteralOptionOn => throw Unsupported(nameof(LargeLiteralOptionOn));
+    public bool LargeLiteralOptionOn => Settings.LargeLiteralOption ?? throw Unsupported(nameof(LargeLiteralOptionOn));
 
     public bool RemoteFlagOn => throw Unsupported(nameof(RemoteFlagOn));
 

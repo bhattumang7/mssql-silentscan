@@ -16,6 +16,8 @@ public sealed class SelectFrame(NameLookupScope? outer)
 
     public byte Byte56 { get; set; }
 
+    public ColumnNameSpace? ModificationTargetSpace { get; set; }
+
     public bool UngroupedColumn { get; set; }
 
     public BoundExpression? CreatedGrouping { get; set; }

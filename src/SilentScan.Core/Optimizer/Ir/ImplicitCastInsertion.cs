@@ -212,7 +212,7 @@ public static class ImplicitCastInsertion
     private static uint ConversionFlagsFor(TypeInfo source, TypeInfo target, CastTarget original, bool exactEquality, IImplicitCastEnvironment environment)
     {
         uint flags = 0;
-        if (exactEquality && environment.LargeLiteralOptionOn && IsStringOrWideOrBinaryType(target.Xvt))
+        if (exactEquality && IsStringOrWideOrBinaryType(target.Xvt) && environment.LargeLiteralOptionOn)
         {
             flags = 0x11;
         }

@@ -139,7 +139,11 @@ public static class ExpressionCopier
 
     private static void RebindLocator(BoundExpression source, BoundExpression copy, ValueReferenceMap map)
     {
-        var locator = (ILocatorTableOperator)source.Operator;
+        if (source.Operator is not ILocatorTableOperator locator)
+        {
+            return;
+        }
+
         if ((locator.Table!.TableFlags & LocatorTableFlag) == 0 || !locator.HasSecondReference || map.NestedSource() is not { } nested)
         {
             return;

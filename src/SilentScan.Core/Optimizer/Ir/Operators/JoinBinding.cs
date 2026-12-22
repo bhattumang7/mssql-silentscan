@@ -37,9 +37,12 @@ public static class JoinBinding
             binder.QueryState.NullExtendingJoin = true;
         }
 
-        int? reason = type == BoundJoinType.Inner
-            ? (facts.Hint != NoHint ? InnerHintReason : null)
-            : OuterJoinReason;
+        int? reason = type switch
+        {
+            BoundJoinType.Inner => facts.Hint != NoHint ? InnerHintReason : null,
+            BoundJoinType.TargetSource => null,
+            _ => OuterJoinReason,
+        };
         if (reason is { } code && binder.QueryState.ViewBlockReason == -1)
         {
             binder.QueryState.ViewBlockReason = code;

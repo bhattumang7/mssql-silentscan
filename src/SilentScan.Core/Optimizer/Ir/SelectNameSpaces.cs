@@ -14,6 +14,10 @@ public sealed class TableColumnValueReference(string name, TypeInfo type, TableB
 
     public override byte Kind => ScannedValueReferenceKind.TableColumn;
 
+    public bool RejectsModification { get; set; }
+
+    public bool MarkedUsed { get; set; }
+
     public TypeInfo Type { get; private set; } = type;
 
     public TableBinding Table { get; } = table;

@@ -76,7 +76,6 @@ type ClientEncryptedParameterReader
 type CompileErrorHandlers
 type ComputedTableNameSpace
 type ConversionShowplan
-type CopyNameSpace
 type DerivedGroupProperties
 type EmptyTableNameSpace
 type EncryptionAnalysisState
@@ -121,6 +120,5 @@ type SystemProcedureFilter
 type TableMetadata
 type TriggerDeltaNameSpace
 type UdtBinaryTypeDerivation
-type ValueReferenceMap
 type VariableDeclarationBinder
 type XmlDataSourceNameSpace

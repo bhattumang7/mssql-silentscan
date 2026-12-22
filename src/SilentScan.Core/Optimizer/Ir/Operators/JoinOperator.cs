@@ -3,6 +3,7 @@ namespace SilentScan.Core.Optimizer.Ir.Operators;
 public enum BoundJoinType
 {
     Inner = 1,
+    TargetSource = 3,
     LeftOuter = 6,
     RightOuter = 7,
     FullOuter = 8,
