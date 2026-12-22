@@ -21,6 +21,7 @@ public sealed partial class PassOrderTests
         (Path.Combine("Lineage", "ProcedureResultShapePass.cs"), "Predicates"),
         (Path.Combine("Catalog", "DynamicSqlTempTableDiscovery.cs"), "Lineage"),
         (Path.Combine("Predicates", "DynamicSqlPipeline.cs"), "Reporting"),
+        (Path.Combine("Parsing", "SqlScriptParser.cs"), "Catalog"),
     ];
 
     [GeneratedRegex(@"/\*.*?\*/", RegexOptions.Singleline)]
