@@ -134,7 +134,7 @@ public static class RowsetClassification
             return false;
         }
 
-        return !TableUpdateCheck.Allows(table.Found.DatabaseId, table.Found.Header.TypeCode, table.Found.SchemaId, facts);
+        return !TableUpdateCheck.Allows(table.Found.DatabaseId, unchecked((ushort)table.Found.Header.TypeCode), table.Found.SchemaId, facts);
     }
 
     public static void MarkRoutineRowset(TableBinding table, QueryBindState query, Func<bool> isSystemTable)

@@ -49,7 +49,7 @@ public class CatalogObjectAttachTests
     [InlineData(TableObjectKinds.UserTable, 4u, 9u, "db.s.t")]
     public void SystemFunctionUsesModuleDatabase(ushort type, uint schema, uint module, string expected)
     {
-        var found = new FakeObject { SchemaId = schema, Header = new(type, 0) };
+        var found = new FakeObject { SchemaId = schema, Header = FakeObject.HeaderOf(type) };
         Assert.Equal(expected, Attach(found, table: new TableBinding { ModuleDatabaseId = module }).FullName);
     }
 
@@ -117,9 +117,9 @@ public class CatalogObjectAttachTests
         relation.Indexes.Add(new FakeIndex { IndexId = 3, Descriptor = new(0, 0, 0) });
         Assert.True(CatalogObjectAttach.HasIndexedViewShape(relation, new FakeExpression()));
         Assert.False(CatalogObjectAttach.HasIndexedViewShape(new FakeRelation(), new FakeExpression()));
-        var view = new FakeObject { Relation = relation, Header = new(TableObjectKinds.View, 0) };
+        var view = new FakeObject { Relation = relation, Header = FakeObject.HeaderOf(TableObjectKinds.View) };
         Assert.True(Attach(view).IndexedViewFlag);
-        view.Header = new(TableObjectKinds.View, 1);
+        view.Header = FakeObject.HeaderOf(TableObjectKinds.View, 1);
         Assert.False(Attach(view).IndexedViewFlag);
     }
 }

@@ -29,6 +29,62 @@ public abstract class ValueReference
 
     public byte NameFlags { get; set; }
 
+    public NameLookupScope? Owner { get; set; }
+
+    public virtual IEqualityComparer<string> NameComparer => throw Unported(nameof(NameComparer));
+
+    public virtual ColumnTypeDescriptor TypeDescriptor => throw Unported(nameof(TypeDescriptor));
+
+    public virtual byte TypeByte => TypeDescriptor.TypeCode;
+
+    public virtual TableBinding? OwnerTable => throw Unported(nameof(OwnerTable));
+
+    public virtual bool IsIdentity => throw Unported(nameof(IsIdentity));
+
+    public virtual bool IsRowGuid => throw Unported(nameof(IsRowGuid));
+
+    public virtual bool IsFullTextKey => throw Unported(nameof(IsFullTextKey));
+
+    public virtual bool RequiresReadNotice => throw Unported(nameof(RequiresReadNotice));
+
+    public virtual bool WaivesReadNotice => throw Unported(nameof(WaivesReadNotice));
+
+    public virtual bool HasFirstExtendedTrait => throw Unported(nameof(HasFirstExtendedTrait));
+
+    public virtual bool HasThirdExtendedTrait => throw Unported(nameof(HasThirdExtendedTrait));
+
+    public virtual bool HasFourthExtendedTrait => throw Unported(nameof(HasFourthExtendedTrait));
+
+    public virtual bool HasFirstSubstitutionTrait => throw Unported(nameof(HasFirstSubstitutionTrait));
+
+    public virtual bool HasSecondSubstitutionTrait => throw Unported(nameof(HasSecondSubstitutionTrait));
+
+    public virtual bool IsDeltaOwnColumn => throw Unported(nameof(IsDeltaOwnColumn));
+
+    public virtual bool AcceptsAssignedType => throw Unported(nameof(AcceptsAssignedType));
+
+    public virtual bool Nullability => throw Unported(nameof(Nullability));
+
+    public virtual int CollationValue => throw Unported(nameof(CollationValue));
+
+    public virtual byte TypeColumnFlags => throw Unported(nameof(TypeColumnFlags));
+
+    public virtual int ColumnId() => throw Unported(nameof(ColumnId));
+
+    public virtual void MarkNullExtended() => throw Unported(nameof(MarkNullExtended));
+
+    public virtual void ApplySourceMode(int mode) => throw Unported(nameof(ApplySourceMode));
+
+    public virtual ValueReference TableColumn() => throw Unported(nameof(TableColumn));
+
+    public virtual ValueReference? BaseColumn() => throw Unported(nameof(BaseColumn));
+
+    public virtual void AssignType(byte typeCode, bool nullable) => throw Unported(nameof(AssignType));
+
+    public virtual ColumnTypeDescriptor BuildType(bool nullable) => throw Unported(nameof(BuildType));
+
+    private NotSupportedException Unported(string member) => new($"{member} is not ported for {GetType().Name}");
+
     protected void CopyNameFlags(ValueReference source, byte mask) => NameFlags = (byte)((NameFlags & ~mask) | (source.NameFlags & mask));
 }
 

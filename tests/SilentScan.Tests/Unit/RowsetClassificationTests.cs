@@ -5,7 +5,7 @@ namespace SilentScan.Tests.Unit;
 public class RowsetClassificationTests
 {
     private static TableBinding Table(ushort type, uint schema = 1) =>
-        new() { TypeCode = type, Found = new FakeObject { SchemaId = schema, Header = new(type, 0) } };
+        new() { TypeCode = type, Found = new FakeObject { SchemaId = schema, Header = FakeObject.HeaderOf(type) } };
 
     [Theory]
     [InlineData(1u, false, 0x100u)]

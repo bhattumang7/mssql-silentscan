@@ -4,7 +4,7 @@ namespace SilentScan.Tests.Unit;
 
 public class TableMetadataBinderTests
 {
-    private sealed class Binder : TableMetadataBinder
+    internal sealed class Binder : TableMetadataBinder
     {
         public bool Partial { get; set; } = true;
 
@@ -18,7 +18,7 @@ public class TableMetadataBinderTests
 
         public bool Marks { get; set; }
 
-        public IHistoryObject? History { get; set; }
+        public ICatalogObject? History { get; set; }
 
         public List<string> Calls { get; } = [];
 
@@ -44,7 +44,7 @@ public class TableMetadataBinderTests
 
         protected override bool HasClusteredColumnstoreIndex(TableBinding table) => Columnstore;
 
-        protected override IHistoryObject? FindCurrentTable(ICatalogAccess access, uint databaseId, uint tableId) => History;
+        protected override ICatalogObject? FindCurrentTable(ICatalogAccess access, uint databaseId, uint tableId) => History;
 
         protected override bool MarksTableForQuery(QueryBindState query) => Marks;
 
@@ -390,9 +390,8 @@ public class LockHintChecksTests
         Assert.Equal(8ul, table.Hints.ParsedFlags);
     }
 
-    private sealed record Relation(bool IsEligible, byte AttributeByte23) : IHistoryRelation;
-
-    private sealed record Current(IHistoryRelation? Relation) : IHistoryObject;
+    private static FakeObject Current(bool eligible, byte attribute) =>
+        new() { Relation = new FakeRelation { IsTemporalCurrentTable = eligible, Attributes = new RelationAttributes(attribute, 0) } };
 
     [Theory]
     [InlineData(1ul, true, 4, 1)]
@@ -404,7 +403,7 @@ public class LockHintChecksTests
     public void HistoryHints(ulong parsed, bool eligible, byte attribute, int count)
     {
         var table = new TableBinding { Access = new FakeAccess(), Hints = new TableHintState { ParsedFlags = parsed } };
-        var errors = LockHintChecks.CheckHistoryTable(table, null, (_, _, _) => new Current(new Relation(eligible, attribute)), out var flag);
+        var errors = LockHintChecks.CheckHistoryTable(table, null, (_, _, _) => Current(eligible, attribute), out var flag);
         Assert.Equal(count, errors.Count);
         Assert.Equal(eligible ? attribute == 4 : null, flag);
     }
@@ -414,9 +413,9 @@ public class LockHintChecksTests
     {
         var source = new TableBinding { Access = new FakeAccess(), Hints = new TableHintState { ParsedFlags = 1 } };
         Assert.Empty(LockHintChecks.CheckHistoryTable(new TableBinding(), source, (_, _, _) => null, out _));
-        var errors = LockHintChecks.CheckHistoryTable(new TableBinding(), source, (_, _, _) => new Current(new Relation(true, 4)), out _);
+        var errors = LockHintChecks.CheckHistoryTable(new TableBinding(), source, (_, _, _) => Current(true, 4), out _);
         Assert.Equal(new TableBindError(13761, 16, 1), Assert.Single(errors));
         Assert.Throws<InvalidOperationException>(() => LockHintChecks.CheckHistoryTable(new TableBinding(), null, (_, _, _) => null, out _));
-        Assert.Throws<InvalidOperationException>(() => LockHintChecks.CheckHistoryTable(source, null, (_, _, _) => new Current(null), out _));
+        Assert.Throws<InvalidOperationException>(() => LockHintChecks.CheckHistoryTable(source, null, (_, _, _) => new FakeObject { Relation = null }, out _));
     }
 }

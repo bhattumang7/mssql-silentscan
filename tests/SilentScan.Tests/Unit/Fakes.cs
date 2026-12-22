@@ -2,7 +2,7 @@ using SilentScan.Core.Optimizer.Ir;
 
 namespace SilentScan.Tests.Unit;
 
-internal sealed class FakeConvertEnvironment : IConvertAndFoldEnvironment, IColumnMetadataSource, IColumnMetadataDatabase, IColumnMetadataObject, IColumnMetadataColumns, IColumnMetadataColumn
+internal sealed class FakeConvertEnvironment : IConvertAndFoldEnvironment
 {
     public List<string> Calls { get; } = [];
 
@@ -50,19 +50,18 @@ internal sealed class FakeConvertEnvironment : IConvertAndFoldEnvironment, IColu
 
     public bool KnownSchema { get; set; }
 
-    public string Name => ColumnName;
+    public ICatalogAccess OpenReadOnlyMetadata()
+    {
+        var relation = new FakeRelation();
+        if (ColumnExists)
+        {
+            relation.AnyColumn = new FakeCatalogColumn { Name = ColumnName, Declared = ColumnType };
+        }
 
-    public TypeInfo Type() => ColumnType;
-
-    public IColumnMetadataDatabase? FindDatabase(int databaseId) => this;
-
-    public IColumnMetadataObject? FindObject(int objectId) => this;
-
-    public IColumnMetadataColumns? Columns() => this;
-
-    public IColumnMetadataColumn? FindColumn(int columnId) => ColumnExists ? this : null;
-
-    public IColumnMetadataSource OpenReadOnlyMetadata() => this;
+        var access = new FakeAccess();
+        access.Main.Child = new FakeObject { Relation = relation };
+        return access;
+    }
 
     public bool IsNativelyCompiled(QueryBindState query) => NativeProcedure;
 

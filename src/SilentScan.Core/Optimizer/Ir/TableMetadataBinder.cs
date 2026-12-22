@@ -71,7 +71,7 @@ public abstract class TableMetadataBinder
 
     protected abstract bool HasClusteredColumnstoreIndex(TableBinding table);
 
-    protected abstract IHistoryObject? FindCurrentTable(ICatalogAccess access, uint databaseId, uint tableId);
+    protected abstract ICatalogObject? FindCurrentTable(ICatalogAccess access, uint databaseId, uint tableId);
 
     protected abstract bool MarksTableForQuery(QueryBindState query);
 

@@ -397,7 +397,7 @@ public class ViewReferenceTests
         var view = View();
         view.LedgerCurrentTableId = 1;
         view.ReplicatedSystemObject = true;
-        view.Found = new FakeObject { Header = new(TableObjectKinds.View, 0), SchemaId = 4 };
+        view.Found = new FakeObject { Header = FakeObject.HeaderOf(TableObjectKinds.View), SchemaId = 4 };
         var session = new ViewBindSession { ReplicatedMasterEnabled = true, InModuleEncryptionDeduction = true, ExecutionOptions = 2, EnvironmentFlags = 8, HasOuterEnvironment = true };
         var options = new Binder(new Scan()).CompileOptions(new ViewAnchorState { Table = view, TemporalClause = new object() }, new QueryBindState(), session);
         Assert.Equal((0x1020092u, 0x40u), (options.OptionWord, options.CachingWord));

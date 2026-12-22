@@ -8,23 +8,23 @@ public sealed class ColumnNameLookupTests
     public void AFoundColumnGivesNameLengthAndType()
     {
         var environment = new FakeConvertEnvironment { ColumnName = "ab", ColumnType = new TypeInfo { Xvt = TdsTypeCode.SqlInt } };
-        var found = ColumnNameLookup.Find(1, 2, 3, environment, () => throw new InvalidOperationException(), true);
+        var found = ColumnNameLookup.Find(1, 2, 3, environment.OpenReadOnlyMetadata(), () => throw new InvalidOperationException(), true);
         Assert.Equal((true, "ab", 4, TdsTypeCode.SqlInt), (found.Found, found.Name, found.NameByteLength, found.Type.Xvt));
-        Assert.Equal(0, ColumnNameLookup.Find(1, 2, 3, null, () => environment, false).Type.Xvt);
+        Assert.Equal(0, ColumnNameLookup.Find(1, 2, 3, null, () => environment.OpenReadOnlyMetadata(), false).Type.Xvt);
     }
 
     [Fact]
     public void AMissingColumnGivesAnEmptyName()
     {
-        var found = ColumnNameLookup.Find(1, 2, 3, new FakeConvertEnvironment { ColumnExists = false }, () => throw new InvalidOperationException(), true);
+        var found = ColumnNameLookup.Find(1, 2, 3, new FakeConvertEnvironment { ColumnExists = false }.OpenReadOnlyMetadata(), () => throw new InvalidOperationException(), true);
         Assert.Equal((false, string.Empty, 0), (found.Found, found.Name, found.NameByteLength));
     }
 
     [Fact]
     public void ANameLongerThanTheBufferIsRefused()
     {
-        Assert.True(ColumnNameLookup.Find(1, 2, 3, new FakeConvertEnvironment { ColumnName = new string('a', 128) }, () => null!, false).Found);
-        Assert.Throws<ArgumentOutOfRangeException>(() => ColumnNameLookup.Find(1, 2, 3, new FakeConvertEnvironment { ColumnName = new string('a', 129) }, () => null!, false));
+        Assert.True(ColumnNameLookup.Find(1, 2, 3, new FakeConvertEnvironment { ColumnName = new string('a', 128) }.OpenReadOnlyMetadata(), () => null!, false).Found);
+        Assert.Throws<ArgumentOutOfRangeException>(() => ColumnNameLookup.Find(1, 2, 3, new FakeConvertEnvironment { ColumnName = new string('a', 129) }.OpenReadOnlyMetadata(), () => null!, false));
     }
 }
 

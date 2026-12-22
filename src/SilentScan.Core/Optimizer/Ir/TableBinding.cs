@@ -26,6 +26,22 @@ public sealed class TableBinding
 {
     public const byte MemoryOptimizedBit = 4;
 
+    private const int TemporaryContextKind = 0xfd;
+
+    private const byte TemporaryContextBit = 0x10;
+
+    private const ushort PersistedExpansionCode = 0xc1;
+
+    private const byte KeptPersistedColumnBit = 0x10;
+
+    private const byte SkipComputedColumnBit = 0x20;
+
+    private const uint RestrictedComputedKind = 4;
+
+    private const byte RestrictedComputedAllowedBits = 6;
+
+    private const uint TriggerKind = 5;
+
     public ushort TypeCode { get; set; }
 
     public uint Kind { get; set; }
@@ -154,6 +170,48 @@ public sealed class TableBinding
 
     public bool HasPeriodBlock { get; set; }
 
+    public ObjectNameParts? ExposedName { get; set; }
+
+    public ObjectNameParts? ParsedName { get; set; }
+
+    public uint ViewSubKind { get; set; }
+
+    public uint ObjectNumber { get; set; }
+
+    public bool IsTransient { get; set; }
+
+    public bool LoadsContextComputedColumns { get; set; }
+
+    public byte ElementStateFlags { get; set; }
+
+    public byte ExtendedMetadataFlags { get; set; }
+
+    public int ErrorLine { get; set; }
+
+    public TableBinding? LoadSource { get; set; }
+
+    public ValueReference? Special4Column { get; set; }
+
+    public ValueReference? Special400Column { get; set; }
+
+    public ValueReference? Special1000Column { get; set; }
+
+    public ValueReference? Special1000FallbackColumn { get; set; }
+
+    public ValueReference? Special10000Column { get; set; }
+
+    public ValueReference? Special20000Column { get; set; }
+
+    public ValueReference? ColumnstoreIndexColumn { get; set; }
+
+    public ValueReference? Special200000Column { get; set; }
+
+    public ValueReference? Special400000Column { get; set; }
+
+    public ExtendedTableColumns? ExtendedColumns { get; set; }
+
+    public uint OwningDatabaseId => Found?.DatabaseId ?? CatalogDatabaseId;
+
     public TableObjectTraits Traits =>
         new(TypeCode, false, (AttributeByte23 & MemoryOptimizedBit) != 0, unchecked((int)CurrentTableHistoryLink), 0, 0, false);
 
@@ -173,7 +231,73 @@ public sealed class TableBinding
 
     public bool IsBoundViaSynonym => Enclosing is { TypeCode: TableObjectKinds.Synonym };
 
-    public bool IsTriggerTable => Kind == 5 || IsTriggerCopy;
+    public bool IsTriggerTable => Kind == TriggerKind || IsTriggerCopy;
 
     public int NameByteLength => DisplayName.Length * 2;
+
+    public ObjectNameParts? GetParsedName() => IsBoundViaSynonym ? Enclosing!.ParsedName : ParsedName;
+
+    public ObjectNameParts? GetExposedName() => ExposedName ?? GetParsedName();
+
+    public bool IsSameObject(ushort databaseId, uint objectId, ushort number)
+    {
+        var table = this;
+        while (table.IsBoundViaSynonym)
+        {
+            table = table.Enclosing!;
+        }
+
+        if (table.IsTransient || table.IsTriggerTable)
+        {
+            return false;
+        }
+
+        if (objectId != table.ObjectId || databaseId != table.DatabaseId)
+        {
+            return false;
+        }
+
+        return number == table.ObjectNumber || number == 0 || table.ObjectNumber == 0;
+    }
+
+    public ValueReference? LoadColumn(ColumnLookupSession session, ICatalogColumn column)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(column);
+        var cached = session.CachedColumn(this, column.Ordinal);
+        if (cached is not null)
+        {
+            return cached;
+        }
+
+        var context = session.LoadContext;
+        var persisted = context.SkipsPersistedComputedExpansion && column.ExpansionCode == PersistedExpansionCode;
+        var temporaryContext = context.Kind == TemporaryContextKind;
+        var skipped = temporaryContext && (context.Flags318 & TemporaryContextBit) != 0;
+        var computedGate = column.IsComputed
+            && !(persisted && (column.Flags53 & KeptPersistedColumnBit) != 0)
+            && !skipped
+            && (column.Flags55 & SkipComputedColumnBit) == 0;
+        if (computedGate)
+        {
+            if (temporaryContext
+                && (!LoadsContextComputedColumns || (column.Flags53 & KeptPersistedColumnBit) == 0))
+            {
+                return null;
+            }
+
+            if (Kind == RestrictedComputedKind && (AttributeByte28 & RestrictedComputedAllowedBits) == 0)
+            {
+                return null;
+            }
+        }
+
+        return session.BuildColumn(this, column);
+    }
+
+    public ValueReference? LoadColumnById(ColumnLookupSession session, int columnId)
+    {
+        var column = Found?.Relation?.FindColumn(columnId);
+        return column is null ? null : LoadColumn(session, column);
+    }
 }

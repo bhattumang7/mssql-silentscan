@@ -1,7 +1,5 @@
 namespace SilentScan.Core.Optimizer.Ir;
 
-public readonly record struct CatalogObjectHeader(ushort TypeCode, byte Flags);
-
 public readonly record struct RelationAttributes(byte Byte23, byte Byte28);
 
 public readonly record struct IndexDescriptor(byte Byte1, byte Byte4, uint DwordC);
@@ -11,6 +9,23 @@ public interface ICatalogIndex
     int IndexId { get; }
 
     IndexDescriptor Describe();
+}
+
+public interface ICatalogColumn
+{
+    string Name { get; }
+
+    TypeInfo Type();
+
+    int Ordinal { get; }
+
+    bool IsComputed { get; }
+
+    byte Flags53 { get; }
+
+    byte Flags55 { get; }
+
+    ushort ExpansionCode { get; }
 }
 
 public interface IViewDefinitionExpression
@@ -37,6 +52,22 @@ public interface ICatalogRelation
     uint InternalTableKind { get; }
 
     ICatalogIndex? NextIndex(ICatalogIndex? previous);
+
+    bool IsTemporalCurrentTable { get; }
+
+    int IndexOfName(string name);
+
+    ICatalogColumn ColumnAt(int index);
+
+    ICatalogColumn? FindColumn(int columnId);
+
+    int RowVersionColumnId { get; }
+
+    ICatalogColumn? IdentityColumn { get; }
+
+    int RowGuidColumnId { get; }
+
+    int FullTextKeyColumnId { get; }
 }
 
 public interface ICatalogObject : IMetadataObject
@@ -47,7 +78,7 @@ public interface ICatalogObject : IMetadataObject
 
     long OnlineVersion { get; }
 
-    CatalogObjectHeader Header { get; }
+    ObjectAttributeBlock Header { get; }
 
     uint SchemaId { get; }
 
@@ -117,7 +148,7 @@ public static class CatalogObjectAttach
         table.DatabaseId = found.DatabaseId;
         table.ObjectId = found.ObjectId;
         var header = found.Header;
-        table.TypeCode = header.TypeCode;
+        table.TypeCode = unchecked((ushort)header.TypeCode);
         table.CatalogFlags = header.Flags;
         table.SchemaId = found.SchemaId;
         table.OwnerId = unchecked((uint)OwnerId(found));
@@ -182,13 +213,13 @@ public static class CatalogObjectAttach
     {
         ArgumentNullException.ThrowIfNull(relation);
         ArgumentNullException.ThrowIfNull(expression);
-        var expressionByte = expression.PropertyByte0;
         var index = relation.NextIndex(null);
         if (index is null)
         {
             return false;
         }
 
+        var expressionByte = expression.PropertyByte0;
         var descriptor = index.Describe();
         if ((expressionByte & 4) == 0 && (relation.Attributes.Byte28 & 0x20) == 0)
         {

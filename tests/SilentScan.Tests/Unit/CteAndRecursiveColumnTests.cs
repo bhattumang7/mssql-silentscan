@@ -49,25 +49,27 @@ public class CteNameLookupTests
 
 public class RecursiveColumnBindingTests
 {
-    private sealed class Column(byte typeCode, bool accepts) : IAnchorColumn
+    private sealed class Column(byte typeCode, bool accepts) : ValueReference("c", 0)
     {
         private byte _type = typeCode;
 
-        public string Name => "c";
+        public override byte Kind => ColumnValueReference.ColumnKind;
 
-        public ColumnTypeDescriptor Type => new(_type, 0xff);
+        public override ColumnTypeDescriptor TypeDescriptor => new(_type, 0xff);
 
-        public bool AcceptsAssignedType => accepts;
+        public override bool AcceptsAssignedType => accepts;
 
-        public bool Nullability => true;
+        public override bool Nullability => true;
 
-        public int CollationValue => 8;
+        public override int CollationValue => 8;
 
         public byte ColumnFlags { get; init; } = 0xff;
 
-        public void AssignType(byte typeCode, bool nullable) => _type = typeCode;
+        public override byte TypeColumnFlags => ColumnFlags;
 
-        public ColumnTypeDescriptor BuildType(bool nullable) => Type;
+        public override void AssignType(byte typeCode, bool nullable) => _type = typeCode;
+
+        public override ColumnTypeDescriptor BuildType(bool nullable) => TypeDescriptor;
     }
 
     [Theory]

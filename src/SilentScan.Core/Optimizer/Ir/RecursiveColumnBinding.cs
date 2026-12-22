@@ -2,29 +2,10 @@ namespace SilentScan.Core.Optimizer.Ir;
 
 public readonly record struct ColumnTypeDescriptor(byte TypeCode, byte FlagByte);
 
-public interface IAnchorColumn
-{
-    string Name { get; }
-
-    ColumnTypeDescriptor Type { get; }
-
-    bool AcceptsAssignedType { get; }
-
-    bool Nullability { get; }
-
-    int CollationValue { get; }
-
-    byte ColumnFlags { get; }
-
-    void AssignType(byte typeCode, bool nullable);
-
-    ColumnTypeDescriptor BuildType(bool nullable);
-}
-
 public sealed record RecursiveColumn(int Id, string Name, int DefaultCollation, int CollationValue, ColumnTypeDescriptor Type, byte ColumnFlags);
 
 public sealed record RecursiveColumnSet(
-    IReadOnlyList<IAnchorColumn> Anchor,
+    IReadOnlyList<ValueReference> Anchor,
     IReadOnlyList<RecursiveColumn> Recursive,
     IReadOnlyList<RecursiveColumn> Working,
     IReadOnlyList<TableBindError> Errors);
@@ -44,7 +25,7 @@ public static class RecursiveColumnBinding
     private const byte ClearedTypeFlag = 1;
 
     public static RecursiveColumnSet Bind(
-        IReadOnlyList<IAnchorColumn> anchorColumns,
+        IReadOnlyList<ValueReference> anchorColumns,
         Func<bool> queryHasErrors,
         Func<int> defaultCollation,
         ref int columnCounter)
@@ -52,19 +33,19 @@ public static class RecursiveColumnBinding
         ArgumentNullException.ThrowIfNull(anchorColumns);
         ArgumentNullException.ThrowIfNull(queryHasErrors);
         ArgumentNullException.ThrowIfNull(defaultCollation);
-        var anchor = new List<IAnchorColumn>();
+        var anchor = new List<ValueReference>();
         var recursive = new List<RecursiveColumn>();
         var working = new List<RecursiveColumn>();
         var errors = new List<TableBindError>();
         foreach (var column in anchorColumns)
         {
             anchor.Add(column);
-            if (!queryHasErrors() && column.Type.TypeCode == UnresolvedTypeCode)
+            if (!queryHasErrors() && column.TypeDescriptor.TypeCode == UnresolvedTypeCode)
             {
                 errors.Add(new TableBindError(UntypedAnchorColumn, 16, 11));
             }
 
-            if (column.Type.TypeCode == NullTypeCode && column.AcceptsAssignedType)
+            if (column.TypeDescriptor.TypeCode == NullTypeCode && column.AcceptsAssignedType)
             {
                 column.AssignType(IntTypeCode, false);
             }
@@ -79,9 +60,9 @@ public static class RecursiveColumnBinding
         return new RecursiveColumnSet(anchor, recursive, working, errors);
     }
 
-    private static RecursiveColumn Create(IAnchorColumn column, ColumnTypeDescriptor type, int collation, int defaultCollation, ref int counter)
+    private static RecursiveColumn Create(ValueReference column, ColumnTypeDescriptor type, int collation, int defaultCollation, ref int counter)
     {
         counter++;
-        return new RecursiveColumn(counter, column.Name, defaultCollation, collation, type, (byte)(column.ColumnFlags & CopiedColumnFlag));
+        return new RecursiveColumn(counter, column.Name, defaultCollation, collation, type, (byte)(column.TypeColumnFlags & CopiedColumnFlag));
     }
 }

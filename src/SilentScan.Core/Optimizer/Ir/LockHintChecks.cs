@@ -1,17 +1,5 @@
 namespace SilentScan.Core.Optimizer.Ir;
 
-public interface IHistoryRelation
-{
-    bool IsEligible { get; }
-
-    byte AttributeByte23 { get; }
-}
-
-public interface IHistoryObject
-{
-    IHistoryRelation? Relation { get; }
-}
-
 public static class LockHintChecks
 {
     public const int HintOnHistoryTable = 13761;
@@ -61,7 +49,7 @@ public static class LockHintChecks
     public static IReadOnlyList<TableBindError> CheckHistoryTable(
         TableBinding table,
         TableBinding? accessSource,
-        Func<ICatalogAccess, uint, uint, IHistoryObject?> findCurrentTable,
+        Func<ICatalogAccess, uint, uint, ICatalogObject?> findCurrentTable,
         out bool? memoryOptimizedCurrent)
     {
         ArgumentNullException.ThrowIfNull(table);
@@ -77,13 +65,13 @@ public static class LockHintChecks
         }
 
         var relation = current.Relation ?? throw new InvalidOperationException("current table has no relation");
-        if (!relation.IsEligible)
+        if (!relation.IsTemporalCurrentTable)
         {
             return [];
         }
 
         var parsed = (accessSource ?? table).Hints?.ParsedFlags ?? 0;
-        var memoryOptimized = (relation.AttributeByte23 & MemoryOptimizedBit) != 0;
+        var memoryOptimized = (relation.Attributes.Byte23 & MemoryOptimizedBit) != 0;
         memoryOptimizedCurrent = memoryOptimized;
         if (!memoryOptimized || (parsed & HistoryRejectedHints) == 0)
         {

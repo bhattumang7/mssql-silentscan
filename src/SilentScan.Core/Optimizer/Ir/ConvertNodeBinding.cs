@@ -17,7 +17,7 @@ public abstract class ColumnValueReference : ValueReference
 
     public ColumnSourceId? Source { get; init; }
 
-    public abstract int ColumnId();
+    public abstract override int ColumnId();
 
     public abstract bool DescribesColumn();
 }
@@ -30,7 +30,7 @@ public interface IConvertBindEnvironment
 
     ConvertOperator CreateConvertOperator(object arena, TypeInfo target, uint flags, int style, uint lineNumber);
 
-    IColumnMetadataSource OpenReadOnlyMetadata();
+    ICatalogAccess OpenReadOnlyMetadata();
 }
 
 public static class ConvertNodeBinding
