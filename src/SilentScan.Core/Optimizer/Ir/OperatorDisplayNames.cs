@@ -32,8 +32,8 @@ public static class OperatorDisplayNames
         4 => "greater than",
         5 => "not equal to",
         6 => "greater than or equal to",
-        0x25 => "is",
-        0x42 => "is not",
+        0x25 => "is not",
+        0x42 => "is",
         0xc0 => "binary is",
         _ => Unknown,
     };

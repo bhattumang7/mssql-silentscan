@@ -397,7 +397,7 @@ public static class PlanRegressionAnalyzer
             ? PhysicalProperties.CalculateChildRowGoal(child.EstimatedRows, outRows, activeRowGoal)
             : 0.0;
         var effectiveIn = childGoal > 0.0 && childGoal < child.EstimatedRows ? childGoal : child.EstimatedRows;
-        var cost = OperatorCostModel.CostFilter(child.Cost, effectiveIn, ctx);
+        var cost = OperatorCostModel.CostFilter(child.Cost, effectiveIn, ctx, outputRows: outRows);
         return (outRows, cost);
     }
 

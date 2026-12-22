@@ -963,7 +963,7 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
             "Filter",
             outRows,
             avgRowBytes,
-            OperatorCostModel.CostFilter(child.Cost, outRows, ctx),
+            OperatorCostModel.CostFilter(child.Cost, outRows, ctx, childHasUnboundParameters: true),
             [child],
             new PhysicalPlanMetadata() { Predicate = predicate });
 }

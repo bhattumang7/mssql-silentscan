@@ -67,7 +67,7 @@ public sealed partial class QueryTreeBuilder
     }
 
     private BoundExpression Target(TableReference target) =>
-        target is NamedTableReference named ? Get(named) : throw new NotSupportedException($"modification target {target.GetType().Name}");
+        target is NamedTableReference named ? Get(named, HintTarget.UpdateOrDeleteTarget) : throw new NotSupportedException($"modification target {target.GetType().Name}");
 
     private BoundExpression? Source(FromClause? from) =>
         from is null

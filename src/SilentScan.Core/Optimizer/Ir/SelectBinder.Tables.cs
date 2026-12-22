@@ -14,6 +14,7 @@ public sealed partial class SelectBinder
             ErrorLine = (int)operation.LineNumber,
             Enclosing = enclosing,
         };
+        table.MergeHints(operation.Hints?.Copy(), session);
         var access = session.Catalog.Access ?? throw new NotSupportedException("binding without catalog access");
         var metadata = new BoundTableMetadataBinder(operation.QualifiedName, session, lookup);
         metadata.Bind(table, query, new TableBindSession(), session);

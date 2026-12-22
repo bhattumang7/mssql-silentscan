@@ -223,7 +223,7 @@ internal static class EngineAccessHelper
         {
             if (residualPred is not null)
             {
-                var resCost = OperatorCostModel.CostFilter(seekNode.Cost, seekRows, ctx);
+                var resCost = OperatorCostModel.CostFilter(seekNode.Cost, seekRows, ctx, outputRows: outRows);
                 seekNode = seekNode with
                 {
                     EstimatedRows = outRows,
@@ -243,7 +243,7 @@ internal static class EngineAccessHelper
             ctx);
         if (residualPred is not null)
         {
-            nlCost = OperatorCostModel.CostFilter(nlCost, seekRows, ctx);
+            nlCost = OperatorCostModel.CostFilter(nlCost, seekRows, ctx, outputRows: outRows);
         }
 
         return new PhysicalPlanNode(
@@ -295,10 +295,18 @@ internal static class EngineAccessHelper
             and not { ColumnConverted: true, Decision.KeepsSeek: false };
     }
 
-    public static double ResolveHashJoinProbeRowGoal(JoinKind kind, double rowGoal) =>
-        kind is JoinKind.Inner or JoinKind.RightOuter or JoinKind.RightSemi or JoinKind.RightAntiSemi or JoinKind.FullOuter
-            ? rowGoal
-            : 0.0;
+    public static double ResolveHashJoinProbeRowGoal(
+        JoinKind kind,
+        double probeRows,
+        double outputRows,
+        double rowGoal,
+        JoinWithoutResidualEstimate? withoutResidual = null)
+    {
+        var joinType = RowGoalModel.EngineJoinType(kind);
+        var cards = RowGoalModel.CalcCardWithoutResidualPredicate(joinType, -1.0, outputRows, null, withoutResidual);
+        var goals = RowGoalModel.CalculateHashJoinProbeRowGoals(joinType, -1.0, outputRows, null, rowGoal, probeRows, cards, 0.0);
+        return goals.ProbeRowGoal ?? 0.0;
+    }
 
     public static bool HasColumnstoreAccess(EngineGroup group) =>
         group.SingleTable is { Indexes: { } idxs } && idxs.Any(i => i.IsColumnstore && !i.IsDisabled);

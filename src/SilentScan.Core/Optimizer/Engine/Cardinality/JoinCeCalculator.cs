@@ -53,13 +53,13 @@ public static class JoinCeCalculator
         }
 
         var used = comparison.UsedColRefs().ToList();
-        if (!TryCountTables(used.Where(leftStats.ColumnStats.ContainsKey), colRefs, out var leftTables)
-            || !TryCountTables(used.Where(rightStats.ColumnStats.ContainsKey), colRefs, out var rightTables))
+        if (!TryGetSource(used.Where(leftStats.ColumnStats.ContainsKey), colRefs, out var leftSource)
+            || !TryGetSource(used.Where(rightStats.ColumnStats.ContainsKey), colRefs, out var rightSource))
         {
             return false;
         }
 
-        selectivity = (leftTables == 1 || rightTables == 1) && !anti ? Math.Min(simple, CardinalityConstants.SelectivityEqual) : simple;
+        selectivity = (leftSource.Kind == ScalarSourceKind.OneSource || rightSource.Kind == ScalarSourceKind.OneSource) && !anti ? Math.Min(simple, CardinalityConstants.SelectivityEqual) : simple;
         return true;
     }
 
@@ -141,24 +141,32 @@ public static class JoinCeCalculator
         conjuncts.Add(predicate);
     }
 
-    private static bool TryCountTables(IEnumerable<ColRefId> columns, ColRefTable colRefs, out int tables)
+    private static bool TryGetSource(IEnumerable<ColRefId> columns, ColRefTable colRefs, out ScalarStatsInfo source)
     {
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var tables = new Dictionary<string, int>(StringComparer.Ordinal);
+        var children = new List<ScalarStatsInfo>();
         foreach (var column in columns)
         {
             var metadata = colRefs.Get(column);
             if (metadata.BaseTable is null)
             {
-                tables = 0;
+                source = ScalarStatsInfo.None;
                 return false;
             }
 
             var name = metadata.DebugName;
             var dot = name.LastIndexOf('.');
-            seen.Add(dot < 0 ? name : name[..dot]);
+            var table = dot < 0 ? name : name[..dot];
+            if (!tables.TryGetValue(table, out var id))
+            {
+                id = tables.Count;
+                tables.Add(table, id);
+            }
+
+            children.Add(new ScalarStatsInfo(ScalarSourceKind.OneSource, id));
         }
 
-        tables = seen.Count;
+        source = CardUtilSql12.CombineChildStatsInfo(children);
         return true;
     }
 

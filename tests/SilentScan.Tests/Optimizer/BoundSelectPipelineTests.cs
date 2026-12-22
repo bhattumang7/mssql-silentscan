@@ -125,6 +125,16 @@ public sealed class BoundSelectPipelineTests
         Assert.Equal(number, Assert.Throws<EngineErrorException>(() => Bind(sql)).Number);
     }
 
+    [Theory]
+    [InlineData("SELECT id FROM a WHERE k IS NULL;", 0x42)]
+    [InlineData("SELECT id FROM a WHERE k IS NOT NULL;", 0x25)]
+    public void BindsTheNullTestsWithTheEngineOperatorCodes(string sql, int kind)
+    {
+        var predicate = Bind(sql).Tree.Children[0]!.Children[0]!.Children[1]!;
+
+        Assert.Equal(kind, Assert.IsType<BoundComparison>(predicate.Operator).Kind);
+    }
+
     [Fact]
     public void PushesANegationDownToTheComparisons()
     {
@@ -134,7 +144,7 @@ public sealed class BoundSelectPipelineTests
 
         Assert.Equal(BoundLogical.OrKind, Assert.IsType<BoundLogical>(predicate.Operator).Kind);
         Assert.Equal(
-            [OperatorTypeCallbacks.NotEqualKind, OperatorTypeCallbacks.NullTestNegatedKind, BoundComparison.LessOrEqualKind],
+            [OperatorTypeCallbacks.NotEqualKind, OperatorTypeCallbacks.IsNotKind, BoundComparison.LessOrEqualKind],
             predicate.Children.Select(child => Assert.IsType<BoundComparison>(child!.Operator).Kind));
     }
 

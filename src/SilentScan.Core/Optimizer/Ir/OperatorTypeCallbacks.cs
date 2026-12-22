@@ -16,9 +16,9 @@ public static class OperatorTypeCallbacks
 
     public const int EqualKind = 2;
 
-    public const int NullTestKind = 0x25;
+    public const int IsNotKind = 0x25;
 
-    public const int NullTestNegatedKind = 0x42;
+    public const int IsKind = 0x42;
 
     public const int XmlExemptIntrinsic = 0x11c;
 
@@ -50,7 +50,7 @@ public static class OperatorTypeCallbacks
             return new OperatorCallbackResult(true, 0);
         }
 
-        if (operatorKind == NullTestNegatedKind || operatorKind == NullTestKind)
+        if (operatorKind == IsKind || operatorKind == IsNotKind)
         {
             return new OperatorCallbackResult(true, 0);
         }
@@ -60,7 +60,7 @@ public static class OperatorTypeCallbacks
 
     public static OperatorCallbackResult JsonComparison(int operatorKind, bool raise)
     {
-        if (operatorKind == NullTestNegatedKind || operatorKind == NullTestKind)
+        if (operatorKind == IsKind || operatorKind == IsNotKind)
         {
             return new OperatorCallbackResult(true, 0);
         }

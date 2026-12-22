@@ -9,7 +9,7 @@ public interface IRemoteRowset
     TableBinding? Inner { get; }
 }
 
-public sealed class TableHintState
+public sealed partial class TableHintState
 {
     public ulong ParsedFlags { get; set; }
 
@@ -24,6 +24,20 @@ public sealed class TableHintState
     public int TargetIndexId { get; set; } = -1;
 
     public uint TargetPartitionOrdinal { get; set; }
+
+    public float SampleSize { get; set; }
+
+    public double? ForcedCardinality { get; set; }
+
+    public int SpatialMaxCells { get; set; }
+
+    public uint RedistributePrefix { get; set; }
+
+    public int ArchiveOverride { get; set; }
+
+    public IReadOnlyList<IndexHint> Indexes { get; private set; } = [];
+
+    public IReadOnlyList<string> SeekColumns { get; private set; } = [];
 
     public TableHintState Copy() => (TableHintState)MemberwiseClone();
 }
@@ -119,6 +133,10 @@ public sealed partial class TableBinding
     public uint ModuleDatabaseId { get; set; }
 
     public TableHintState? Hints { get; set; }
+
+    public bool HasIndexHint { get; set; }
+
+    public int UnionCursorState { get; set; }
 
     public IRemoteRowset? Remote { get; set; }
 

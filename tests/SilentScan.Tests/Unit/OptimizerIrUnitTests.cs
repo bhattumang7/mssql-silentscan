@@ -1637,7 +1637,10 @@ public sealed class OptimizerIrUnitTests
                         new PhysicalPlanNode(PhysicalOperatorKind.TableScan, "Scan", 100, 16, new OperatorCost(0.1, 0.1, 0.2, 0, 0), [], new PhysicalPlanMetadata()),
                         EquatableList<ColRefSortKey>.Empty, ColRefSet.Empty, false, false);
                 })).ToList();
-        Assert.Equal(10.0, observedProbeGoal);
+        var probeRows = memo.GetGroup(memo.GetGroup(joinId).Expressions[0].ChildGroupIds[1]).EstimatedRows;
+        var joinRows = memo.GetGroup(joinId).EstimatedRows;
+        Assert.True(joinRows > 10.0 * probeRows);
+        Assert.Equal(1.0, observedProbeGoal);
 
         var rowstoreJoinId = memo.InsertRelOp(new RelJoin(oGet, rGet, JoinKind.Inner, EquatableList.Of(new JoinColPredicate(oReg, rCode, ComparisonOperator.Equal))), CardinalityModelOptions.New(140));
         var adapt140Ctx = new EngineRuleContext(

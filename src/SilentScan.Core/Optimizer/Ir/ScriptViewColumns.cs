@@ -67,7 +67,7 @@ public static class ScriptViewColumns
         {
             var session = BindSession.For(before);
             var binder = new SelectBinder(session);
-            var tree = new QueryTreeBuilder(session, binder.Arena).Build(view.SelectStatement);
+            var tree = new QueryTreeBuilder(session, binder.Arena) { InViewOrFunctionDefinition = true }.Build(view.SelectStatement);
             var outputs = binder.Bind(tree);
             var flags = binder.OutputColumnFlags(((RelationalOperator)tree.Operator).NameSpace!);
             return Columns(before, view, outputs, flags);

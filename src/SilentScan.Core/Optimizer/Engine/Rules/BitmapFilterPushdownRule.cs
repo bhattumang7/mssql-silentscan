@@ -66,7 +66,7 @@ public sealed class BitmapFilterPushdownRule : IEngineRule
         var group = context.Group;
         var ctx = parallel ? context.CostContext : context.CostContext with { EffectiveDop = 1 };
         var buildReq = new RequiredProperties(EquatableList<ColRefSortKey>.Empty, parallel, PreferBatchMode: batchMode);
-        var probeRowGoal = EngineAccessHelper.ResolveHashJoinProbeRowGoal(join.Kind, context.RequiredProperties.RowGoal);
+        var probeRowGoal = EngineAccessHelper.ResolveHashJoinProbeRowGoal(join.Kind, rightGroup.EstimatedRows, group.EstimatedRows, context.RequiredProperties.RowGoal);
         var probeReq = new RequiredProperties(EquatableList<ColRefSortKey>.Empty, parallel, probeRowGoal, PreferBatchMode: batchMode);
 
         var buildPlan = context.OptimizeChild(leftId, buildReq);

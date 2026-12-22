@@ -1,6 +1,23 @@
+using SilentScan.Core.Optimizer.Ir;
+
 namespace SilentScan.Core.Optimizer.Engine.Rules;
 
-public sealed record IndexStrategyPredicateInfo(int Kind, int Column);
+public sealed record IndexStrategyPredicateInfo(int Kind, int Column)
+{
+    public const byte ReferencesSeekSpecification = 0x01;
+
+    public const byte AddsSecondEquality = 0x02;
+
+    public const byte Implied = 0x04;
+
+    public const byte SkipsOtherColumnSet = 0x30;
+
+    public byte Marks { get; init; }
+
+    public ColRefSet Columns { get; init; }
+
+    public IndexStrategyMissingIndexPredicate ToMissingIndexPredicate() => new(Kind, new ColRefId(Column), Columns);
+}
 
 public sealed record IndexStrategyInequalitySeeks(IReadOnlyCollection<int> Added, int Count);
 

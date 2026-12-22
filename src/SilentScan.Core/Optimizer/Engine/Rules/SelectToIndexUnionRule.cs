@@ -92,9 +92,9 @@ public sealed class SelectToIndexUnionRule : IEngineRule
                 var armOutRows = armSeekRows;
                 if (residualPred is not null)
                 {
-                    armCost = OperatorCostModel.CostFilter(armCost, armSeekRows, ctx);
                     var fullSel = EngineCardinalityBridge.EstimateSelectivity(table, arm, context.Memo.ColRefs, context.CeOptions);
                     armOutRows = CardinalityConstants.ApplyRowFloor(totalRows * fullSel, context.CeOptions.DisableOneRowFloor);
+                    armCost = OperatorCostModel.CostFilter(armCost, armSeekRows, ctx, outputRows: armOutRows);
                 }
 
                 if (bestArm is null || armCost.SubtreeCost < bestArm.Cost.SubtreeCost)

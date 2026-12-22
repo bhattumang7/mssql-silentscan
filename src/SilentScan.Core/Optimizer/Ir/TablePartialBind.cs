@@ -67,9 +67,9 @@ public static class TablePartialBind
 
     public const int ForceSeekWithForceScan = 10746;
 
-    public const int ForceScanWithIndexHint = 10747;
+    public const int SeekColumnsWithForceSeek = 10747;
 
-    public const int ForceSeekWithSeveralIndexes = 10750;
+    public const int ForceScanWithSeveralIndexes = 10750;
 
     private const int ErrorSeverity = 16;
 
@@ -91,9 +91,9 @@ public static class TablePartialBind
 
     private const ulong IsolationHints = 0x8003c2;
 
-    private const ulong ForceSeekHint = 0x40000000;
+    private const ulong ForceSeekHint = 0x4000000;
 
-    private const ulong ForceScanHint = 0x4000000;
+    private const ulong ForceScanHint = 0x40000000;
 
     private const byte MayDeclareScopeBit = 0x20;
 
@@ -156,20 +156,21 @@ public static class TablePartialBind
         ArgumentNullException.ThrowIfNull(hints);
         ArgumentNullException.ThrowIfNull(errors);
         var forceSeek = (hints.EffectiveFlags & ForceSeekHint) != 0;
+        var forceScan = (hints.EffectiveFlags & ForceScanHint) != 0;
         var number = 0;
-        if (forceSeek && hints.IndexHintWord != hints.IndexHintTail)
+        if (forceScan && hints.IndexHintWord != hints.IndexHintTail)
         {
-            number = ForceSeekWithSeveralIndexes;
+            number = ForceScanWithSeveralIndexes;
         }
-        else if ((hints.EffectiveFlags & (ForceSeekHint | ForceScanHint)) == (ForceSeekHint | ForceScanHint))
+        else if (forceSeek && forceScan)
         {
             number = ForceSeekWithForceScan;
         }
-        else if (hints.IndexHintCount > 0 && (hints.EffectiveFlags & ForceScanHint) != 0)
-        {
-            number = ForceScanWithIndexHint;
-        }
         else if (hints.IndexHintCount > 0 && forceSeek)
+        {
+            number = SeekColumnsWithForceSeek;
+        }
+        else if (hints.IndexHintCount > 0 && forceScan)
         {
             number = ForceSeekWithForceScan;
         }

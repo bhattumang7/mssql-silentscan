@@ -82,7 +82,7 @@ public sealed partial class BoundExpressionBuilder(ColRefTable colRefs, BindSess
 
     private BoundExpression BuildNullTest(ScaIsNull test)
     {
-        var kind = test.IsNotNull ? OperatorTypeCallbacks.NullTestNegatedKind : OperatorTypeCallbacks.NullTestKind;
+        var kind = test.IsNotNull ? OperatorTypeCallbacks.IsNotKind : OperatorTypeCallbacks.IsKind;
         return new BoundExpression(new BoundComparison(derivation.Arena, kind), Build(test.Child), UntypedNull());
     }
 

@@ -13,6 +13,8 @@ public sealed class GetOperator(object arena, ObjectNameParts name, ObjectNamePa
 
     public TableBinding? Table { get; set; }
 
+    public TableHintState? Hints { get; init; }
+
     protected override void BindNode(BoundExpression node, SelectBinder binder, SelectFrame frame) =>
         binder.BindGet(node, this, frame);
 
@@ -24,7 +26,7 @@ public sealed class GetOperator(object arena, ObjectNameParts name, ObjectNamePa
             TargetCopyMap target => Table is null ? null : target.CopyTable(Table),
             _ => throw new NotSupportedException("the copy of a table source through another value reference map"),
         };
-        var copy = new GetOperator(arena, Name, Correlation, QualifiedName, LineNumber) { Table = table };
+        var copy = new GetOperator(arena, Name, Correlation, QualifiedName, LineNumber) { Table = table, Hints = Hints };
         copy.CopyHeaderFrom(this);
         return copy;
     }

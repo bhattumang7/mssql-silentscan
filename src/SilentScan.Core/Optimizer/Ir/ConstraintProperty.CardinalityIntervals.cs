@@ -2,13 +2,32 @@ using SilentScan.Core.Optimizer.Engine.Cardinality;
 
 namespace SilentScan.Core.Optimizer.Ir;
 
-internal sealed record IntervalForCE(bool IsNullable, IReadOnlyList<IntervalElement>? Bounds);
+internal sealed record IntervalForCE(bool IsNullable, IReadOnlyList<IntervalElement>? Bounds)
+{
+    public IntervalForCE Intersect(IntervalForCE other) =>
+        new(IsNullable && other.IsNullable, CardUtilSql12.CombineBounds([Bounds, other.Bounds], isOr: false));
+}
 
 internal sealed class IntervalCollectionForCE
 {
     public Dictionary<ColRefId, IntervalForCE> Columns { get; } = [];
 
     public bool IsContradiction { get; set; }
+
+    public void Add(ColRefId column, IntervalForCE interval)
+    {
+        if (Columns.TryGetValue(column, out var existing))
+        {
+            interval = existing.Intersect(interval);
+        }
+
+        if (!interval.IsNullable && interval.Bounds is null)
+        {
+            IsContradiction = true;
+        }
+
+        Columns[column] = interval;
+    }
 }
 
 public sealed partial class ConstraintProperty
@@ -35,15 +54,10 @@ public sealed partial class ConstraintProperty
         {
             var domain = ClassDomain(members);
             var bounds = HasInterval(domain) && domain.Intervals.Count > 0 ? Bounds(domain) : null;
-            if (!domain.AllowsNull && bounds is null)
-            {
-                result.IsContradiction = true;
-            }
-
             var interval = new IntervalForCE(domain.AllowsNull, bounds);
             foreach (var column in members)
             {
-                result.Columns[column] = interval;
+                result.Add(column, interval);
             }
         }
 

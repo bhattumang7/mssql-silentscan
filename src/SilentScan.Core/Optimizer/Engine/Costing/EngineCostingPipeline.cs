@@ -290,9 +290,7 @@ public static class EngineCostingPipeline
                 var build = node.Children[0];
                 var probe = node.Children[1];
                 var joinKind = node.Details.JoinKind ?? JoinKind.Inner;
-                var probeGoal = Rules.EngineAccessHelper.ResolveHashJoinProbeRowGoal(joinKind, activeGoal) > 0.0
-                    ? PhysicalProperties.CalculateChildRowGoal(probe.EstimatedRows, node.EstimatedRows, activeGoal)
-                    : 0.0;
+                var probeGoal = Rules.EngineAccessHelper.ResolveHashJoinProbeRowGoal(joinKind, probe.EstimatedRows, node.EstimatedRows, activeGoal);
                 var newProbe = probeGoal > 0.0 ? ApplyRowGoalCore(probe, probeGoal, ctx) : probe;
                 var outRows = Math.Min(node.EstimatedRows, activeGoal);
                 var newCost = OperatorCostModel.CostHashJoin(
@@ -406,7 +404,7 @@ public static class EngineCostingPipeline
                 var child = node.Children[0];
                 var childGoal = PhysicalProperties.CalculateChildRowGoal(child.EstimatedRows, node.EstimatedRows, activeGoal);
                 var newChild = childGoal > 0.0 ? ApplyRowGoalCore(child, childGoal, ctx) : child;
-                var newCost = OperatorCostModel.CostFilter(newChild.Cost, newChild.EstimatedRows, effCtx);
+                var newCost = OperatorCostModel.CostFilter(newChild.Cost, newChild.EstimatedRows, effCtx, outputRows: node.EstimatedRows);
                 return node with
                 {
                     EstimatedRows = Math.Min(node.EstimatedRows, activeGoal),

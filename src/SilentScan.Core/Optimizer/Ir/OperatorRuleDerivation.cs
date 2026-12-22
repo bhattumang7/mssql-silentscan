@@ -74,9 +74,9 @@ public abstract partial class OperatorRuleDerivation(RuleOperator expression, IR
 
     private const uint VectorMarker = 0xff;
 
-    private const uint NullTestKind = 0x25;
+    private const uint IsNotKind = 0x25;
 
-    private const uint NullTestNegatedKind = 0x42;
+    private const uint IsKind = 0x42;
 
     private const ushort WideHeldLength = 0x1f40;
 
@@ -331,7 +331,7 @@ public abstract partial class OperatorRuleDerivation(RuleOperator expression, IR
         return firstVector;
     }
 
-    public static bool IsEqualComparison(uint kind) => kind is 2 or 5 or NullTestKind or NullTestNegatedKind;
+    public static bool IsEqualComparison(uint kind) => kind is 2 or 5 or IsNotKind or IsKind;
 
     public static byte FinalizeParameterType(byte target, byte own, byte other)
     {
@@ -611,7 +611,7 @@ public abstract partial class OperatorRuleDerivation(RuleOperator expression, IR
         return expression.ClassNo == ScalarClassNo.Aggregate && (AggregateAnswers(0x44) || AggregateAnswers(0x49));
     }
 
-    private bool IsNullTest() => expression.ClassNo == ScalarClassNo.Comparison && (uint)expression.Kind is NullTestNegatedKind or NullTestKind;
+    private bool IsNullTest() => expression.ClassNo == ScalarClassNo.Comparison && (uint)expression.Kind is IsKind or IsNotKind;
 
     private static int ParameterRow(int parameter) => OperatorRuleData.ParameterIndexes[parameter] * 4;
 

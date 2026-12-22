@@ -250,8 +250,8 @@ public sealed class OperatorDisplayNamesTests
     [InlineData(4, "greater than")]
     [InlineData(5, "not equal to")]
     [InlineData(6, "greater than or equal to")]
-    [InlineData(0x25, "is")]
-    [InlineData(0x42, "is not")]
+    [InlineData(0x25, "is not")]
+    [InlineData(0x42, "is")]
     [InlineData(0xc0, "binary is")]
     [InlineData(7, "Unknown operator")]
     public void Comparison_kinds_are_named(int kind, string expected) =>

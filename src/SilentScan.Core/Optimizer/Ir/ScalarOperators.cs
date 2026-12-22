@@ -92,7 +92,7 @@ public sealed class BoundConvert : ConvertOperator
     }
 }
 
-public sealed class BoundComparison(object arena, int kind) : BoundOperator(arena, EmptyType, 1, 0)
+public sealed class BoundComparison(object arena, int kind) : BoundOperator(arena, ComparisonTraits.ResultType(kind), 1, 0)
 {
     public const int LessKind = 1;
 
@@ -122,8 +122,8 @@ public sealed class BoundComparison(object arena, int kind) : BoundOperator(aren
         GreaterKind => LessOrEqualKind,
         OperatorTypeCallbacks.NotEqualKind => OperatorTypeCallbacks.EqualKind,
         GreaterOrEqualKind => LessKind,
-        OperatorTypeCallbacks.NullTestKind => OperatorTypeCallbacks.NullTestNegatedKind,
-        OperatorTypeCallbacks.NullTestNegatedKind => OperatorTypeCallbacks.NullTestKind,
+        OperatorTypeCallbacks.IsKind => OperatorTypeCallbacks.IsNotKind,
+        OperatorTypeCallbacks.IsNotKind => OperatorTypeCallbacks.IsKind,
         _ => throw new NotSupportedException($"negation of comparison {Kind}"),
     };
 

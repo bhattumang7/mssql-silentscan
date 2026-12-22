@@ -100,7 +100,7 @@ public sealed class BoundPipelineShadow
             }
 
             var binder = new SelectBinder(session) { WithinFunction = withinFunction };
-            var tree = new QueryTreeBuilder(session, binder.Arena, variables).Build(select);
+            var tree = new QueryTreeBuilder(session, binder.Arena, variables) { InViewOrFunctionDefinition = withinFunction }.Build(select);
             binder.Bind(tree);
             return (BoundPipelineOutcome.Bound, Normalize(session, tree));
         }

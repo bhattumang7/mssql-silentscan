@@ -25,6 +25,8 @@ public sealed partial class QueryTreeBuilder(BindSession session, object arena, 
 
     private const string CurrentTimestampName = "CURRENTTIMESTAMP";
 
+    public bool InViewOrFunctionDefinition { get; init; }
+
     public BoundExpression Build(SelectStatement statement)
     {
         ArgumentNullException.ThrowIfNull(statement);
@@ -175,12 +177,14 @@ public sealed partial class QueryTreeBuilder(BindSession session, object arena, 
             Condition(join.SearchCondition));
     }
 
-    private BoundExpression Get(NamedTableReference named)
+    private BoundExpression Get(NamedTableReference named, HintTarget target = HintTarget.FromClause)
     {
-        if (named.TableHints.Count > 0 || named.TableSampleClause is not null || named.TemporalClause is not null)
-        {
-            throw new NotSupportedException("table hints, TABLESAMPLE or FOR SYSTEM_TIME");
-        }
+        Refuse(named.TemporalClause, "FOR SYSTEM_TIME");
+        var hints = ParsedTableHints.Parse(
+            named.TableHints,
+            named.TableSampleClause,
+            new HintParseContext(target, session.Settings.NativelyCompiledModule, InViewOrFunctionDefinition, Line(named)),
+            session);
 
         var schemaObject = named.SchemaObject;
         var parts = schemaObject.Identifiers.Count;
@@ -192,7 +196,7 @@ public sealed partial class QueryTreeBuilder(BindSession session, object arena, 
         var name = new ObjectNameParts(null, null, schemaObject.SchemaIdentifier?.Value, schemaObject.BaseIdentifier.Value, parts);
         var correlation = named.Alias is { } alias ? new ObjectNameParts(null, null, null, alias.Value, 1) : null;
         var qualified = $"{schemaObject.SchemaIdentifier?.Value ?? "dbo"}.{schemaObject.BaseIdentifier.Value}";
-        return new BoundExpression(new GetOperator(arena, name, correlation, qualified, Line(named)));
+        return new BoundExpression(new GetOperator(arena, name, correlation, qualified, Line(named)) { Hints = hints });
     }
 
     private BoundExpression Element(SelectElement element)
@@ -454,7 +458,7 @@ public sealed partial class QueryTreeBuilder(BindSession session, object arena, 
         negated ? new BoundExpression(new BoundLogical(arena, BoundLogical.NotKind), test) : test;
 
     private BoundExpression NullTest(BoundExpression operand, bool negated) =>
-        Compare(negated ? OperatorTypeCallbacks.NullTestNegatedKind : OperatorTypeCallbacks.NullTestKind, operand, UntypedNull());
+        Compare(negated ? OperatorTypeCallbacks.IsNotKind : OperatorTypeCallbacks.IsKind, operand, UntypedNull());
 
     private BoundExpression Between(BooleanTernaryExpression between)
     {

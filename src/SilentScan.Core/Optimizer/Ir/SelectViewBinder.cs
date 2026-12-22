@@ -142,7 +142,7 @@ public sealed class BoundViewReferenceBinder : ViewReferenceBinder
             throw new NotSupportedException($"definition of view {qualifiedName}");
         }
 
-        var tree = new QueryTreeBuilder(session, binder.Arena).Build(view.SelectStatement);
+        var tree = new QueryTreeBuilder(session, binder.Arena) { InViewOrFunctionDefinition = true }.Build(view.SelectStatement);
         try
         {
             var outputs = binder.Bind(tree);

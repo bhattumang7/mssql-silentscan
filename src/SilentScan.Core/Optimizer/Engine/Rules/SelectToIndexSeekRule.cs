@@ -56,7 +56,7 @@ public sealed class SelectToIndexSeekRule : IEngineRule
                     : null;
                 var filterCost = foldedLines is not null
                     ? childPlan.Node.Cost with { SubtreeCost = foldedLines.Displayed().InitialAtGoal(0.0), Lines = foldedLines }
-                    : OperatorCostModel.CostFilter(childPlan.Node.Cost, filterInRows, ctx);
+                    : OperatorCostModel.CostFilter(childPlan.Node.Cost, filterInRows, ctx, outputRows: group.EstimatedRows);
                 var filterPred = EngineCardinalityBridge.ToFilterPredicate(sel.Predicate, context.Memo.ColRefs);
                 var selEqBound = EngineAccessHelper.ExtractEqualityBoundColumns(sel.Predicate, childGroup.Properties.OutputCols);
                 var mergedEqBound = childPlan.EqualityBound.Union(selEqBound);

@@ -1026,15 +1026,20 @@ public static class OperatorCostModel
         OperatorCost childCost,
         double inputRows,
         CostModelContext ctx,
-        double predicateCostUnits = 3.0)
+        double predicateCostUnits = 3.0,
+        double? outputRows = null,
+        bool childHasUnboundParameters = false)
     {
         ArgumentNullException.ThrowIfNull(childCost);
         ArgumentNullException.ThrowIfNull(ctx);
 
-        var safeIn = Math.Max(1.0, inputRows);
-        var dop = Math.Max(1, ctx.EffectiveDop);
-        var cpu = (safeIn * (CostConstants.FilterBaseCpuPerRow + Math.Max(0.0, predicateCostUnits) * CostConstants.PredicateExprCpuPerUnit)) / dop;
-        return new OperatorCost(0.0, cpu, childCost.SubtreeCost + cpu, childCost.MemoryGrantKb, childCost.SpillIoCost, 0.0, childCost.EffectiveSubtreeIoCost);
+        return FilterCostModel.Cost(
+            childCost,
+            inputRows,
+            outputRows ?? inputRows,
+            Math.Max(1, ctx.EffectiveDop),
+            predicateCostUnits,
+            childHasUnboundParameters);
     }
 
     public static OperatorCost CostTop(

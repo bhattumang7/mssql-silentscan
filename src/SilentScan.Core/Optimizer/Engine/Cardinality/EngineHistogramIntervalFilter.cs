@@ -12,7 +12,7 @@ internal static class EngineHistogramIntervalFilter
     public const int GreaterThan = 4;
     public const int GreaterThanOrEqual = 6;
 
-    private sealed class Boundary(WalkKey value, int index, double fraction, int kind)
+    internal sealed class Boundary(WalkKey value, int index, double fraction, int kind)
     {
         public WalkKey Value { get; } = value;
 
@@ -25,7 +25,7 @@ internal static class EngineHistogramIntervalFilter
         public Boundary WithKind(int newKind) => new(Value, Index, Fraction, newKind);
     }
 
-    private sealed class IntervalBuilder
+    internal sealed class IntervalBuilder
     {
         public List<Boundary> List { get; } = [];
 

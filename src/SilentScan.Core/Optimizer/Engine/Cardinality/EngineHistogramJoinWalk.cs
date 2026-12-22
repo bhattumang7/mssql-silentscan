@@ -429,7 +429,7 @@ internal sealed class EngineHistogramJoinWalk
 
     internal static int NullSafeCode => NullSafeEqual;
 
-    private static bool IsEquals(int cmp) => cmp is Equal or NullSafeEqual;
+    private static bool IsEquals(int cmp) => CardUtilSql12.FEquals(cmp);
 
     internal static int Commute(int cmp) => cmp switch
     {
