@@ -87,9 +87,13 @@ internal readonly record struct ConversionType(int Ordinal, int? CbMax, bool IsM
     {
         var (precision, scale) = FixedFacets(ordinal);
         var characters = CharactersOf();
-        var overflows = ConversionTables.IsWideString(ordinal) && characters > MaxCharactersOfWideString;
+        if (ConversionTables.IsWideString(ordinal) && characters > MaxCharactersOfWideString)
+        {
+            characters = MaxCharactersOfWideString;
+        }
+
         var cbMax = characters is { } count ? count * BytesPerCharacter(ordinal) : CbMax;
-        return new ConversionType(ordinal, cbMax, IsMax || overflows, precision ?? Precision, scale ?? Scale, collation);
+        return new ConversionType(ordinal, cbMax, IsMax, precision ?? Precision, scale ?? Scale, collation);
     }
 
     private int? CharactersOf()

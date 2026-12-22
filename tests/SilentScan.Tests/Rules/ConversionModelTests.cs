@@ -222,4 +222,29 @@ public sealed class ConversionModelTests
             comparisonCollation: sqlCiAs);
         Assert.True(sqlOutcome?.Decision?.KeepsSeek);
     }
+
+    [Theory]
+    [InlineData(100, false, 200, false)]
+    [InlineData(4000, false, 8000, false)]
+    [InlineData(5000, false, 8000, false)]
+    [InlineData(8000, false, 8000, false)]
+    public void RetypingAByteStringAsAWideString_CapsTheLengthAtFourThousandCharacters(int length, bool isMax, int expectedBytes, bool expectedMax)
+    {
+        var column = ConversionType.From(new SqlType(SqlTypeCategory.VarChar, Length: length, IsMax: isMax, Collation: Windows))!.Value;
+
+        var retyped = column.RetypedAs(ConversionTables.NVarChar, Windows);
+
+        Assert.Equal(expectedBytes, retyped.CbMax);
+        Assert.Equal(expectedMax, retyped.IsMax);
+    }
+
+    [Fact]
+    public void RetypingAnUnboundedByteStringAsAWideString_StaysUnbounded()
+    {
+        var column = ConversionType.From(new SqlType(SqlTypeCategory.VarChar, IsMax: true, Collation: Windows))!.Value;
+
+        var retyped = column.RetypedAs(ConversionTables.NVarChar, Windows);
+
+        Assert.True(retyped.IsMax);
+    }
 }
